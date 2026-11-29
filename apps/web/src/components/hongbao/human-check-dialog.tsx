@@ -3,55 +3,50 @@ import { AnimatePresence, motion } from "motion/react";
 import { useEffect, useRef, useState } from "react";
 import { solveCap } from "../../lib/cap";
 import { CapProblem, capProblemText } from "../../lib/cap-problem";
-import { type HumanCheckRequest, humanCheckAtom } from "../../lib/human-check";
+import { humanCheckAtom } from "../../lib/human-check";
 import { durations, ease } from "../../lib/motion";
 import { currentTheme } from "../../lib/theme";
-import { loadTurnstile } from "../../lib/turnstile";
+import { loadTurnstile, turnstileProblemText } from "../../lib/turnstile";
 import { ConfirmDialog } from "../shell/confirm-dialog";
 import { Button } from "../ui/button";
 import { Reveal, RevealInline, Swap } from "../ui/reveal";
 
-/** What went wrong, said to the claimant; Turnstile's code kept for a report. */
-function problemText(code: string) {
-  if (code === "unreachable" || code.startsWith("2005"))
-    return "人机验证加载不出来，可能是网络连不上 Cloudflare 的验证服务（中国大陆网络常见）。换个网络后点“重试”。";
-  if (code === "unsupported")
-    return "这个浏览器不支持人机验证，换个浏览器再试。";
-  if (code.startsWith("110"))
-    return `本站的人机验证设置有问题（错误码 ${code}），请稍后再试。`;
-  return `人机验证没有通过（错误码 ${code}）。点“重试”；一直不过的话，关掉广告拦截插件或换个浏览器再试。`;
-}
-
 /** Said while Turnstile's script loads (shown, and in the status line). */
-const TURNSTILE_WAIT = "正在加载人机验证…";
+export const TURNSTILE_WAIT = "正在加载人机验证…";
 /** Said while Cap works (shown, and in the status line). */
-const CAP_WAIT = "浏览器正在自动验证，不用操作，一两秒就好。";
+export const CAP_WAIT = "浏览器正在自动验证，不用操作，一两秒就好。";
 
-/** The widget: Turnstile draws its own spinner, then passes on its own. */
-function TurnstileWidget({
-  request,
+/**
+ * The widget: Turnstile draws its own spinner, then passes on its own. The
+ * 红包's dialog shows it, and the 领红包 help's 人机验证测试.
+ */
+export function TurnstileWidget({
+  challenge,
+  onToken,
   onProblem,
   onLoaded,
 }: {
-  request: HumanCheckRequest;
+  /** Null: not known yet, and only the wait is drawn. */
+  challenge: { siteKey: string; action: string; cData?: string } | null;
+  onToken: (token: string) => void;
   onProblem: (code: string) => void;
   /** Its script is here and the widget drawn: nothing to wait for. */
-  onLoaded: () => void;
+  onLoaded?: () => void;
 }) {
   const box = useRef<HTMLDivElement>(null);
   const [loaded, setLoaded] = useState(false);
-  const latest = useRef({ request, onProblem, onLoaded });
-  latest.current = { request, onProblem, onLoaded };
-  const { challenge } = request;
+  const latest = useRef({ onToken, onProblem, onLoaded });
+  latest.current = { onToken, onProblem, onLoaded };
 
   useEffect(() => {
+    if (!challenge) return;
     let widget: string | undefined;
     let gone = false;
     loadTurnstile().then(
       (turnstile) => {
         if (gone || !box.current) return;
         setLoaded(true);
-        latest.current.onLoaded();
+        latest.current.onLoaded?.();
         widget = turnstile.render(box.current, {
           sitekey: challenge.siteKey,
           action: challenge.action,
@@ -60,7 +55,7 @@ function TurnstileWidget({
           language: "zh-cn",
           size: "flexible",
           appearance: "always",
-          callback: (token) => latest.current.request.resolve(token),
+          callback: (token) => latest.current.onToken(token),
           "error-callback": (code) => latest.current.onProblem(String(code)),
           "unsupported-callback": () => latest.current.onProblem("unsupported"),
           // Left waiting too long: a fresh challenge, as Turnstile suggests.
@@ -105,30 +100,33 @@ function TurnstileWidget({
  * Cap: the browser works out its puzzles on its own, a second or two; the
  * bar fills as it goes, the loading sheen sweeping it. Passed, it stays,
  * full and still sweeping while the claim goes on, and only its line
- * changes (sweep 2026-11-21).
+ * changes (sweep 2026-11-21). The 领红包 help's 人机验证测试 shows it too.
  */
-function CapWidget({
-  request,
+export function CapWidget({
+  challenge,
+  onToken,
   onProblem,
   done,
 }: {
-  request: HumanCheckRequest;
+  /** Null: not known yet, and only the wait is drawn. */
+  challenge: { endpoint?: string } | null;
+  onToken: (token: string) => void;
   onProblem: (code: string) => void;
   /** Passed: what it says while the claim goes on. */
   done: string | null;
 }) {
   const [progress, setProgress] = useState(0);
-  const latest = useRef({ request, onProblem });
-  latest.current = { request, onProblem };
-  const { challenge } = request;
+  const latest = useRef({ onToken, onProblem });
+  latest.current = { onToken, onProblem };
 
   useEffect(() => {
     // Asked again, it stays mounted (passed, it waited): the new puzzles
     // fill the bar from the start.
     setProgress(0);
+    if (!challenge) return;
     const controller = new AbortController();
     solveCap(challenge.endpoint ?? "", setProgress, controller.signal).then(
-      (token) => latest.current.request.resolve(token),
+      (token) => latest.current.onToken(token),
       (error) => {
         if (controller.signal.aborted) return;
         latest.current.onProblem(
@@ -211,7 +209,7 @@ export function HumanCheckDialog() {
         problem && !passed
           ? shown?.challenge.method === "cap"
             ? capProblemText(problem, "点“重试”")
-            : problemText(problem)
+            : turnstileProblemText(problem, "点“重试”")
           : null
       }
       // The row stays as it is (sweep 2026-11-21): passed, 取消 waits
@@ -251,7 +249,8 @@ export function HumanCheckDialog() {
         <Reveal show={!problem}>
           <CapWidget
             key={round}
-            request={shown}
+            challenge={shown.challenge}
+            onToken={shown.resolve}
             onProblem={setProblem}
             done={passed ? passedText : null}
           />
@@ -261,7 +260,8 @@ export function HumanCheckDialog() {
         <>
           <TurnstileWidget
             key={round}
-            request={shown}
+            challenge={shown.challenge}
+            onToken={shown.resolve}
             onProblem={setProblem}
             onLoaded={() => setLoadedRound(round)}
           />

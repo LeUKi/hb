@@ -559,3 +559,17 @@ describe("领取前人机验证：Cap", () => {
     expect(off.config.humanCheckMethod).toBeUndefined();
   });
 });
+
+describe("人机验证测试", () => {
+  it("gives each kind's public keys, bound to no 红包, and null where one is missing", async () => {
+    const keys = async (environment: ApiBindings) =>
+      (await app.request("/api/site/human-check", {}, environment)).json();
+    expect(await keys(bindings)).toEqual({
+      turnstile: { siteKey: testSiteKey, action: "test" },
+      cap: { endpoint: "https://cap.test/hb-test/scope/test/" },
+    });
+    expect(
+      await keys({ ...bindings, CAP_ORIGIN: "", TURNSTILE_SITE_KEY: "" }),
+    ).toEqual({ turnstile: null, cap: null });
+  });
+});

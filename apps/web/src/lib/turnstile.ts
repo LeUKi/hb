@@ -81,3 +81,18 @@ export function loadTurnstile(): Promise<Turnstile> {
     element.addEventListener("error", failed);
   });
 }
+
+/**
+ * What went wrong, said to the person; Turnstile's code kept for a report.
+ * `retry` says how to try again where it is shown: the 红包's dialog has
+ * 重试, the 领红包 help's test its own button.
+ */
+export function turnstileProblemText(code: string, retry: string) {
+  if (code === "unreachable" || code.startsWith("2005"))
+    return `人机验证加载不出来，可能是网络连不上 Cloudflare 的验证服务（中国大陆网络常见）。换个网络后${retry}。`;
+  if (code === "unsupported")
+    return "这个浏览器不支持人机验证，换个浏览器再试。";
+  if (code.startsWith("110"))
+    return `本站的人机验证设置有问题（错误码 ${code}），请稍后再试。`;
+  return `人机验证没有通过（错误码 ${code}）。${retry}；一直不过的话，关掉广告拦截插件或换个浏览器再试。`;
+}

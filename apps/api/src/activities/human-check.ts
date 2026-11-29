@@ -1,4 +1,8 @@
-import type { HumanCheckChallenge, HumanCheckMethod } from "@hb/contracts";
+import type {
+  HumanCheckChallenge,
+  HumanCheckMethod,
+  HumanCheckTest,
+} from "@hb/contracts";
 import type { ApiBindings } from "../env";
 import { ActivityError } from "./errors";
 import type { ActivityRow } from "./storage";
@@ -249,6 +253,22 @@ export function capEndpoint(env: ApiBindings, scope: string) {
   return cap
     ? `${cap.origin}/${encodeURIComponent(cap.siteKey)}/scope/${scope}/`
     : null;
+}
+
+/**
+ * 人机验证测试 (领红包 help): both kinds as this site has them, bound to no
+ * 红包 (Turnstile's action and Cap's scope are "test"). Nothing checks what
+ * a test passes with: it is only for the person to see whether it passes.
+ */
+export function humanCheckTestOf(env: ApiBindings): HumanCheckTest {
+  const turnstile = keys(env);
+  const cap = capEndpoint(env, "test");
+  return {
+    turnstile: turnstile
+      ? { siteKey: turnstile.siteKey, action: "test" }
+      : null,
+    cap: cap ? { endpoint: cap } : null,
+  };
 }
 
 /**

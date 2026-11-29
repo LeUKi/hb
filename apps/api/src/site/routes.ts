@@ -1,4 +1,5 @@
 import { Hono } from "hono";
+import { humanCheckTestOf } from "../activities/human-check";
 import type { ApiContext } from "../env";
 import { type PreviewKind, readPreview } from "./preview";
 
@@ -24,6 +25,9 @@ export const siteRoutes = new Hono<ApiContext>()
       return c.json({ error: { code: "NOT_FOUND", message: "没有预览" } }, 404);
     return c.json(preview);
   })
+  // 人机验证测试 (领红包 help): the public keys a page needs to try each
+  // kind on its own; nothing it passes with comes back here.
+  .get("/site/human-check", (c) => c.json(humanCheckTestOf(c.env)))
   // 私信站长 (docs/help-center-design.md §4.4): the 站长's page on LINUX DO,
   // where a 社区私信 starts. Found by the id the site already knows its 站长
   // by (ADMIN_LINUX_DO_IDS, the first), never written into the page, and

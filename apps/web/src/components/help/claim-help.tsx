@@ -18,6 +18,7 @@ import { GateChip } from "../omnibox/suggestions";
 import { CommandLink } from "../shell/command-link";
 import { radius, Squircle } from "../ui/squircle";
 import { type HelpChapter, HelpDoc, HelpLink } from "./help-doc";
+import { HumanCheckTest } from "./human-check-test";
 
 // 领红包 (docs/help-center-design.md §4.1).
 
@@ -219,6 +220,8 @@ export const claimChapters: HelpChapter[] = [
               加载不出来多半是网络连不上验证服务，换个网络后点“重试”。没有通过的，点“重试”；一直不过的话，关掉广告拦截插件或换个浏览器再试。
             </p>
             <p>人机验证只能在网页上完成，用个人令牌领取时过不了。</p>
+            <p>可以先在这里分别测一下，不会领取任何红包。</p>
+            <HumanCheckTest />
           </>
         ),
       },

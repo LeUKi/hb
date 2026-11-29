@@ -1331,6 +1331,14 @@ export type HumanCheckChallenge = {
   /** Cap: where to ask for a challenge, on this site (`/api/cap/<scope>/`). */
   endpoint?: string;
 };
+/**
+ * 人机验证测试 (/api/site/human-check, 领红包 help): each kind this site
+ * has, bound to no 红包 and never verified, or null where it has none.
+ */
+export type HumanCheckTest = {
+  turnstile: { siteKey: string; action: "test" } | null;
+  cap: { endpoint: string } | null;
+};
 export type ActivityError = {
   error: { code: string; message: string; issues?: ActivityIssue[] };
   attemptCooldown?: AttemptCooldown;

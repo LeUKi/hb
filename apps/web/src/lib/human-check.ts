@@ -1,4 +1,4 @@
-import type { HumanCheckChallenge } from "@hb/contracts";
+import type { HumanCheckChallenge, HumanCheckTest } from "@hb/contracts";
 import { atom, type useStore } from "jotai";
 
 /**
@@ -50,4 +50,23 @@ export function askHumanCheck(
 export function endHumanCheck(store: Store) {
   store.get(humanCheckAtom)?.resolve(null);
   store.set(humanCheckAtom, null);
+}
+
+let testKeys: Promise<HumanCheckTest> | null = null;
+
+/**
+ * 人机验证测试's keys (领红包 help), asked once a page; one that failed is
+ * asked again by the next 测试.
+ */
+export function loadHumanCheckTest(): Promise<HumanCheckTest> {
+  testKeys ??= fetch("/api/site/human-check", { cache: "no-store" })
+    .then((response) => {
+      if (!response.ok) throw new Error(`HTTP ${response.status}`);
+      return response.json() as Promise<HumanCheckTest>;
+    })
+    .catch((error: unknown) => {
+      testKeys = null;
+      throw error;
+    });
+  return testKeys;
 }

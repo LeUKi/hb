@@ -148,4 +148,117 @@ test.describe("帮助中心", () => {
         ).toBeVisible();
     }
   });
+
+  test("领红包：人机验证两种分开测，不领任何红包；加载不出来时说原因，再按一次重测", async ({
+    page,
+  }) => {
+    await mockSession(page, viewer);
+    await page.route("**/api/site/human-check", (route) =>
+      route.fulfill({
+        json: {
+          turnstile: { siteKey: "1x00000000000000000000AA", action: "test" },
+          cap: { endpoint: "https://cap.example.test/hb-local/scope/test/" },
+        },
+      }),
+    );
+    // Turnstile's script: unreachable the first time, then a stand-in that
+    // passes on its own.
+    let turnstileLoads = 0;
+    await page.route(
+      "https://challenges.cloudflare.com/turnstile/v0/api.js**",
+      (route) => {
+        turnstileLoads += 1;
+        if (turnstileLoads === 1) return route.abort();
+        return route.fulfill({
+          contentType: "text/javascript",
+          body: `window.__turnstileRenders = [];
+            window.turnstile = {
+              render(container, options) {
+                window.__turnstileRenders.push({ action: options.action, cData: options.cData });
+                container.textContent = "成功！";
+                setTimeout(() => options.callback("e2e-turnstile-token"), 200);
+                return "widget";
+              },
+              reset() {},
+              remove() {},
+            };`,
+        });
+      },
+    );
+    const cors = {
+      "Access-Control-Allow-Origin": "http://127.0.0.1:5173",
+      "Access-Control-Allow-Methods": "POST",
+      "Access-Control-Allow-Headers": "Content-Type",
+    };
+    const cap: string[] = [];
+    await page.route(
+      "https://cap.example.test/hb-local/scope/test/*",
+      (route, request) => {
+        if (request.method() === "OPTIONS")
+          return route.fulfill({ status: 204, headers: cors });
+        const step = new URL(request.url()).pathname.split("/").pop() ?? "";
+        cap.push(step);
+        return route.fulfill({
+          headers: cors,
+          json:
+            step === "challenge"
+              ? {
+                  challenge: { c: 3, s: 16, d: 2 },
+                  token: "e2e-cap-challenge",
+                  expires: Date.now() + 600_000,
+                }
+              : {
+                  success: true,
+                  token: "e2e-cap-token",
+                  expires: Date.now() + 300_000,
+                },
+        });
+      },
+    );
+    // A test goes to no 红包 and back to nothing on this site.
+    const writes: string[] = [];
+    page.on("request", (request) => {
+      if (request.method() === "POST" && request.url().includes("/api/"))
+        writes.push(request.url());
+    });
+
+    await openApp(page, "/help/claim#q-human-check");
+    const question = page.locator("#q-human-check");
+    await expect(question).toContainText(
+      "可以先在这里分别测一下，不会领取任何红包。",
+    );
+
+    const cloudflare = question.getByRole("button", {
+      name: "测试 Cloudflare 验证",
+    });
+    await cloudflare.click();
+    await expect(question.getByRole("alert")).toHaveText(
+      "人机验证加载不出来，可能是网络连不上 Cloudflare 的验证服务（中国大陆网络常见）。换个网络后再测一次。",
+    );
+    await cloudflare.click();
+    const cloudflarePassed =
+      "通过了，现在的网络和浏览器能完成 Cloudflare 验证。";
+    await expect(
+      question.getByRole("paragraph").filter({ hasText: cloudflarePassed }),
+    ).toBeVisible();
+    await expect(
+      question.getByRole("status").filter({ hasText: cloudflarePassed }),
+    ).toHaveCount(1);
+    await expect(question.getByRole("alert")).toBeHidden();
+    expect(
+      await page.evaluate(
+        () => (window as { __turnstileRenders?: unknown[] }).__turnstileRenders,
+      ),
+    ).toEqual([{ action: "test" }]);
+
+    await question.getByRole("button", { name: "测试 Cap 验证" }).click();
+    // Cap's own line is drawn for the eye; the status line says it.
+    const capPassed = "通过了，现在的网络和浏览器能完成 Cap 验证。";
+    await expect(question.getByText(capPassed).first()).toBeVisible();
+    await expect(
+      question.getByRole("status").filter({ hasText: capPassed }),
+    ).toHaveCount(1);
+    expect(cap).toEqual(["challenge", "redeem"]);
+    expect(writes).toEqual([]);
+  });
 });
