@@ -168,6 +168,21 @@ describe("代码判定红包: sending one", () => {
     const broken = await check(author, "export function judge( {");
     expect(broken.body.check.passed).toBe(false);
     expect(broken.body.check.loadProblem).toContain("代码加载不了");
+    // tests.json given as the code, its tests with params: it says the code
+    // will not load, not that the params are unknown.
+    const testsText = JSON.stringify({
+      params: { answer: 42 },
+      tests: [{ name: "猜中", input: "42", expect: { ok: true } }],
+    });
+    const swapped = await check(author, testsText, testsText);
+    expect(swapped.status).toBe(200);
+    expect(swapped.body.check).toMatchObject({
+      passed: false,
+      loadProblem: expect.stringMatching(
+        /^代码加载不了：.*SyntaxError: Unexpected token/s,
+      ),
+      tests: [],
+    });
     const badTests = await check(
       author,
       JUDGE,

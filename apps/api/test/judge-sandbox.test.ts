@@ -263,6 +263,59 @@ export function judge(submission, tools) {
         failure: "unavailable",
         detail: "Dynamic Worker loader unavailable",
       });
+    expect(
+      await describeJudge(down, { code: "", fingerprint: "down" }),
+    ).toEqual({
+      failure: "unavailable",
+      detail: "Dynamic Worker loader unavailable",
+    });
+  });
+
+  // Cloudflare throws the SyntaxError itself, its message without the name
+  // (seen on Stage 2026-12-03): code that does not compile, in a deploy.
+  it("takes Cloudflare's own SyntaxError as code that does not compile", async () => {
+    const strict = {
+      LOADER: {
+        get: () => ({
+          getEntrypoint: () => ({
+            fetch: () =>
+              Promise.reject(new SyntaxError("Unexpected token ':'")),
+          }),
+        }),
+      },
+    } as unknown as typeof env;
+    const run = {
+      code: "",
+      fingerprint: "strict",
+      submission: submission(),
+      seeds,
+    };
+    expect(await runJudge(strict, run, true)).toEqual({
+      failure: "load",
+      detail: "SyntaxError: Unexpected token ':'",
+    });
+    // Code that loaded once: the platform's failure.
+    expect(await runJudge(strict, run, false)).toMatchObject({
+      failure: "unavailable",
+    });
+    expect(await describeJudge(strict, run)).toEqual({
+      failure: "load",
+      detail: "SyntaxError: Unexpected token ':'",
+    });
+  });
+
+  it("says when code to describe will not load or has no judge", async () => {
+    for (const code of [`{ "tests": [] }`, `export function judge( {`])
+      expect(
+        await describeJudge(env, { code, fingerprint: sha256Text(code) }),
+      ).toMatchObject({
+        failure: "load",
+        detail: expect.stringContaining("SyntaxError"),
+      });
+    const none = "export const meta = {};";
+    expect(
+      await describeJudge(env, { code: none, fingerprint: sha256Text(none) }),
+    ).toEqual({ failure: "no-judge", detail: "judge.js 没有导出 judge 函数" });
   });
 
   // 协议第三版 (docs/judge-square-design.md §3, §4).
@@ -282,7 +335,8 @@ export function judge(submission) {
   return { ok: Number(submission.input) === submission.params.answer };
 }`;
     const run = { code, fingerprint: sha256Text(code) };
-    const described = await describeJudge(env, run);
+    const describing = await describeJudge(env, run);
+    const described = "described" in describing ? describing.described : null;
     expect(readDeclarations(described)).toEqual({
       meta: { name: "猜数字" },
       params: [
@@ -327,7 +381,11 @@ export const hongbao = { count: { min: 5, max: 2 } };
 export const check = 3;
 export function judge() { return { ok: false }; }`;
     const run = { code, fingerprint: sha256Text(code) };
-    expect(readDeclarations(await describeJudge(env, run)).problems).toEqual([
+    const describing = await describeJudge(env, run);
+    expect(
+      readDeclarations("described" in describing ? describing.described : null)
+        .problems,
+    ).toEqual([
       "params 第 1 项（a-b）：type 只能是 text、textarea、integer、money、switch、choice、list、table、key、url",
       "hongbao.count.min 不能大于 hongbao.count.max",
       "check 要是一个函数",

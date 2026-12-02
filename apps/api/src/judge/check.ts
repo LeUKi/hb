@@ -365,12 +365,22 @@ async function runChecks(
   };
   if (problems.length === 0 && "tests" in read && read.tests.length > 0) {
     await prepare(0);
-    const described = await describeJudge(env, {
+    const describing = await describeJudge(env, {
       code: input.code,
       fingerprint,
       fresh: 0,
     });
-    // Code that will not load says so in its first test.
+    // Code that will not load says so before any test: a test's params
+    // would otherwise be held to declarations it never made. One that
+    // timed out or answered wrongly goes on, and its tests say so.
+    if ("failure" in describing) {
+      if (describing.failure === "load")
+        loadProblem = `代码加载不了：${describing.detail}`;
+      else if (describing.failure === "no-judge")
+        loadProblem = describing.detail;
+      else if (describing.failure === "unavailable") unavailable = true;
+    }
+    const described = "described" in describing ? describing.described : null;
     if (described) {
       const unreadable = Array.isArray(described.unreadable)
         ? described.unreadable
@@ -476,6 +486,7 @@ async function runChecks(
       return answer;
     };
     for (const test of read.tests) {
+      if (loadProblem || unavailable) break;
       if (timeouts >= SANDBOXES) {
         tests.push({
           name: test.name,

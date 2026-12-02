@@ -159,12 +159,27 @@ function classify(error: unknown, loading: boolean): SandboxOutcome {
       detail: "代码一直没有返回（在等一个永远不会完成的 Promise）",
       hung: true,
     };
-  // Only code that does not compile fails to start this way (workerd's
-  // "Uncaught SyntaxError"); a throw at its top level comes back from
-  // main.mjs. Anything else is taken as the platform failing us, and code
-  // that loaded once (its deploy passed) only fails to load again if it does.
-  if (loading && /Uncaught|SyntaxError/.test(detail))
-    return { failure: "load", detail };
+  // Only code that does not compile fails to start this way; a throw at its
+  // top level comes back from main.mjs. Local workerd says "Uncaught
+  // SyntaxError: …" in its message; Cloudflare throws the SyntaxError itself,
+  // its message without the name ("Unexpected token ':'"). Anything else is
+  // taken as the platform failing us, and code that loaded once (its deploy
+  // passed) only fails to load again if it does.
+  const syntax = error instanceof Error && error.name === "SyntaxError";
+  if (loading && (syntax || /Uncaught|SyntaxError/.test(detail)))
+    return {
+      failure: "load",
+      detail:
+        syntax && !detail.includes("SyntaxError")
+          ? `SyntaxError: ${detail}`.slice(0, 500)
+          : detail,
+    };
+  // What the platform said, for the next time it fails us.
+  console.warn("judge_unavailable", {
+    loading,
+    name: error instanceof Error ? error.name : typeof error,
+    detail,
+  });
   return { failure: "unavailable", detail };
 }
 
@@ -224,13 +239,18 @@ export async function warmJudge(
  * What judge.js exports besides judge, read by main.mjs once it is loaded:
  * `network` (§9.2) and from v3 `meta`, `params`, `hongbao` and `check`
  * (docs/judge-square-design.md §3, §4), each as JSON (null for none, named
- * in `unreadable` when it is not JSON); null when the sandbox could not
- * say (it will not load). readNetwork and readDeclarations read it.
+ * in `unreadable` when it is not JSON), as `described`. Code that will not
+ * load, or has no judge, says so as a deploy's failure; `described` is null
+ * when the sandbox could not say in time. readNetwork and readDeclarations
+ * read it.
  */
 export async function describeJudge(
   env: ApiBindings,
   run: Pick<JudgeRun, "code" | "fingerprint" | "fresh">,
-): Promise<Record<string, unknown> | null> {
+): Promise<
+  | { described: Record<string, unknown> | null }
+  | { failure: SandboxFailure; detail: string }
+> {
   let timer: ReturnType<typeof setTimeout> | undefined;
   try {
     const answer = await Promise.race([
@@ -244,11 +264,25 @@ export async function describeJudge(
         timer = setTimeout(() => resolve(null), JUDGE_WAIT_MS);
       }),
     ]);
-    return answer && typeof answer === "object" && "network" in answer
-      ? answer
-      : null;
-  } catch {
-    return null;
+    if (!answer || typeof answer !== "object") return { described: null };
+    if ("network" in answer) return { described: answer };
+    // main.mjs's own words (load, no-judge); judge.js can forge them, and
+    // only fails its own deploy.
+    const error = answer.error as
+      | { kind?: SandboxFailure; detail?: unknown }
+      | undefined;
+    return error && typeof error === "object"
+      ? {
+          failure:
+            error.kind && REPORTED.has(error.kind) ? error.kind : "invalid",
+          detail: String(error.detail ?? "").slice(0, 500),
+        }
+      : { described: null };
+  } catch (error) {
+    const outcome = classify(error, true);
+    return "failure" in outcome
+      ? { failure: outcome.failure, detail: outcome.detail }
+      : { described: null };
   } finally {
     clearTimeout(timer);
   }
