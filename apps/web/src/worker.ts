@@ -1,4 +1,5 @@
 import {
+  helpQuestionMeta,
   type PageLookup,
   type PageMeta,
   pageMetaHtml,
@@ -81,11 +82,18 @@ async function withPreview(
     !response.headers.get("Content-Type")?.startsWith("text/html")
   )
     return response;
-  const page = pageOf(url.pathname);
+  // A 帮助中心 question's own link (?q=): that question, its own address.
+  const q = url.searchParams.get("q");
+  const question = helpQuestionMeta(url.pathname, q);
+  const page = question ?? pageOf(url.pathname);
   const meta = "kind" in page ? await lookUp(env, context, url, page) : page;
   const html = withPageMeta(
     await response.text(),
-    pageMetaHtml(meta, { origin: url.origin, pathname: url.pathname }),
+    pageMetaHtml(meta, {
+      origin: url.origin,
+      pathname: url.pathname,
+      search: question && q ? `?q=${encodeURIComponent(q)}` : "",
+    }),
   );
   const out = new Headers(response.headers);
   out.delete("ETag");

@@ -1,4 +1,5 @@
 import { expect, test } from "@playwright/test";
+import { helpQuestions } from "../apps/web/src/lib/help-questions";
 import { mockSession, openApp, viewer } from "./support/app";
 
 // 帮助中心 (docs/help-center-design.md).
@@ -142,11 +143,41 @@ test.describe("帮助中心", () => {
       expect(ids.length, path).toBeGreaterThan(3);
       expect(new Set(ids).size, path).toBe(ids.length);
       for (const id of ids) expect(id, path).toMatch(/^q-[a-z0-9-]+$/);
+      // The Worker's list (link previews, ?q=) says each as the page does
+      // (it has those this viewer is not shown too: 🐟额 PLUS's).
+      const asked = await page
+        .locator("[data-question]")
+        .evaluateAll((blocks) =>
+          blocks.map((block) => [
+            block.id.replace(/^q-/, ""),
+            block.querySelector("h3")?.textContent?.trim() ?? "",
+          ]),
+        );
+      for (const [id, text] of asked)
+        expect(helpQuestions[path]?.[id ?? ""], `${path} ${id}`).toBe(text);
       if (path !== "/help/start" && path !== "/help/points")
         await expect(
           page.getByRole("heading", { level: 1, name }),
         ).toBeVisible();
     }
+  });
+
+  // A question's own link (docs/link-preview-design.md §6): ?q= for link
+  // previews, #q-… for the page; with only ?q= it still goes there.
+  test("问题的链接带 ?q=，复制出来的也是；只有 ?q= 打开也滚到那一条", async ({
+    page,
+  }) => {
+    await mockSession(page, viewer);
+    await page
+      .context()
+      .grantPermissions(["clipboard-read", "clipboard-write"]);
+    await openApp(page, "/help/claim?q=no-credit");
+    const question = page.locator("#q-no-credit");
+    await expect(question).toBeInViewport();
+    await question.getByRole("button", { name: /这个问题的链接/ }).click();
+    expect(await page.evaluate(() => navigator.clipboard.readText())).toMatch(
+      /\/help\/claim\?q=no-credit#q-no-credit$/,
+    );
   });
 
   // 验证 LINUX DO Credit 账户 (docs/ldc-verify-design.md §6).

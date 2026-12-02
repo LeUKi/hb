@@ -139,7 +139,11 @@ export function HelpFrame({ children }: { children: ReactNode }) {
   const [outline, setOutline] = useState<Outline>([]);
   const [spot, setSpot] = useState<Spot>({ chapter: "", question: null });
   const [sheet, setSheet] = useState(false);
-  const hash = useLocation().hash.replace(/^#/, "");
+  const location = useLocation();
+  // A question's own link: #q-… on the page, ?q=… for link previews (no
+  // server sees #); one with only ?q= goes to its question too.
+  const asked = new URLSearchParams(location.searchStr).get("q");
+  const hash = location.hash.replace(/^#/, "") || (asked ? `q-${asked}` : "");
   // In this page only: the page before may still be fading out, with the
   // same ids (#ai, #faq, q-what).
   const find = useCallback(
@@ -371,11 +375,16 @@ export function HelpDoc({
   );
 }
 
+/**
+ * One question, and its own link: ?q= names it to link previews (the
+ * Worker; docs/link-preview-design.md §6), #q-… takes the page to it.
+ */
 function Question({ question }: { question: HelpQuestion }) {
+  const asked = `?q=${encodeURIComponent(question.id.replace(/^q-/, ""))}#${question.id}`;
   const href =
     typeof window === "undefined"
-      ? `#${question.id}`
-      : `${window.location.origin}${window.location.pathname}#${question.id}`;
+      ? asked
+      : `${window.location.origin}${window.location.pathname}${asked}`;
   return (
     <Squircle radius={radius.row}>
       <div

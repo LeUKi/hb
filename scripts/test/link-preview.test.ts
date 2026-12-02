@@ -110,6 +110,23 @@ describe("link previews", () => {
     expect(page.response.headers.get("X-Frame-Options")).toBe("SAMEORIGIN");
   });
 
+  it("names a help question its link asks for (?q=), and keeps the page's when there is none", async () => {
+    const asked = await visit("/help/claim?q=no-credit");
+    expect(asked.meta("og:title")).toBe("提示没有 Credit 账户怎么办？");
+    expect(asked.meta("og:description")).toBe("领红包 · 帮助中心");
+    expect(asked.meta("og:url")).toBe(`${ORIGIN}/help/claim?q=no-credit`);
+    // The tab as the page itself sets it.
+    expect(asked.title).toBe("领红包 · lafish的红包站");
+    // No such question there, or another page's: the page's own lines.
+    for (const path of ["/help/claim?q=nothing", "/help/send?q=no-credit"]) {
+      const page = await visit(path);
+      expect(page.meta("og:title"), path).not.toBe(
+        "提示没有 Credit 账户怎么办？",
+      );
+      expect(page.meta("og:url"), path).toBe(`${ORIGIN}${path.split("?")[0]}`);
+    }
+  });
+
   it("asks the API for a 红包's words, and its 🎲's", async () => {
     const code = encodeActivityEmoji("cecef876-ddbb-4ed5-93ce-9b311e3df3ea");
     const words = {

@@ -1,4 +1,5 @@
 import { brand, documentTitle } from "./brand";
+import { helpQuestions } from "./help-questions";
 
 // What a page says of itself to link previews (docs/link-preview-design.md):
 // the web Worker writes it into index.html's head for every page, and the
@@ -159,6 +160,25 @@ export function pageOf(pathname: string): PageMeta | PageLookup {
   return privatePage;
 }
 
+/**
+ * A 帮助中心 question asked for by the address (/help/claim?q=no-credit):
+ * the question is the preview's bold line, its page under it; the tab
+ * stays the page's, as the page sets it. null: no such question there.
+ */
+export function helpQuestionMeta(
+  pathname: string,
+  q: string | null,
+): PageMeta | null {
+  const question = q ? helpQuestions[pathname]?.[q] : undefined;
+  const page = pages[pathname];
+  if (!question || !page) return null;
+  return {
+    title: question,
+    description: page.title,
+    tab: page.tab,
+  };
+}
+
 function escapeHtml(value: string) {
   return value
     .replaceAll("&", "&amp;")
@@ -173,7 +193,7 @@ function escapeHtml(value: string) {
  */
 export function pageMetaHtml(
   meta: PageMeta,
-  at?: { origin: string; pathname: string },
+  at?: { origin: string; pathname: string; search?: string },
 ) {
   const tag = (attribute: "name" | "property", key: string, value: string) =>
     `<meta ${attribute}="${key}" content="${escapeHtml(value)}" />`;
@@ -187,7 +207,11 @@ export function pageMetaHtml(
     tag("property", "og:description", meta.description),
     ...(at
       ? [
-          tag("property", "og:url", `${at.origin}${at.pathname}`),
+          tag(
+            "property",
+            "og:url",
+            `${at.origin}${at.pathname}${at.search ?? ""}`,
+          ),
           tag("property", "og:image", `${at.origin}${previewImage.path}`),
           tag("property", "og:image:width", String(previewImage.width)),
           tag("property", "og:image:height", String(previewImage.height)),
