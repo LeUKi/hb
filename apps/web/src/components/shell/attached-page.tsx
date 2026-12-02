@@ -62,6 +62,7 @@ import {
   useMedia,
   WIDE,
 } from "./attached-page-state";
+import { clickOutsideDialogs } from "./outside-click";
 import { usePageBridge } from "./page-bridge";
 
 export { useAttachedPageOpener };
@@ -645,6 +646,7 @@ function SideWindow({
   const reduced = useReducedMotionPref();
   const { loaded } = useAtomValue(heldAtom);
   const dialogOpen = useWindowDialogOpen();
+  const router = useRouter();
   // Full screen, the window reaches from its place in the row (kept, so
   // nothing beside it moves) to the page's edges: where that place is,
   // read as it goes (its first frame already starts from there) and again
@@ -680,6 +682,15 @@ function SideWindow({
     });
     return () => controls.stop();
   }, [full, cornerRadius, reduced, moving, corner]);
+  // Where the window is drawn, in its place or over the whole page.
+  const box = {
+    ...(full
+      ? { left: -at.x, top: -at.y, width: "100vw", height: "100dvh" }
+      : { left: 0, top: 0, width: "100%", height: "100%" }),
+    transition: moving
+      ? `left ${MOVE}, top ${MOVE}, width ${MOVE}, height ${MOVE}`
+      : undefined,
+  };
   return (
     // Over all of the 红包 window's parts (they stack with the desktop's:
     // the 指令框, its dialogs, its passing blur at 100), which only meet it
@@ -697,20 +708,14 @@ function SideWindow({
           : undefined,
       }}
       aria-hidden={!open}
-      // Hidden, or waiting with the 红包 window's page while one of its
-      // dialogs is open.
-      inert={!open || dialogOpen}
+      inert={!open}
     >
       <div
         className="absolute"
-        style={{
-          ...(full
-            ? { left: -at.x, top: -at.y, width: "100vw", height: "100dvh" }
-            : { left: 0, top: 0, width: "100%", height: "100%" }),
-          transition: moving
-            ? `left ${MOVE}, top ${MOVE}, width ${MOVE}, height ${MOVE}`
-            : undefined,
-        }}
+        style={box}
+        // Waiting with the 红包 window's page while one of its dialogs is
+        // open.
+        inert={dialogOpen}
       >
         <SquirclePlate className="window-plate" radius={corner} />
         <GlassBar radius={corner} />
@@ -810,6 +815,19 @@ function SideWindow({
           </div>
         </Squircle>
       </div>
+      {/* Over it while a dialog is open, unseen: a click here is the
+          dialog's, as one on its 压暗层 is (outside-click.ts), rather than
+          nothing at all (2026-12-02). */}
+      {open && dialogOpen && (
+        <div
+          aria-hidden="true"
+          className="absolute z-[999] cursor-default"
+          style={box}
+          onClick={() => {
+            if (!clickOutsideDialogs()) closeOverlay(router);
+          }}
+        />
+      )}
     </div>
   );
 }

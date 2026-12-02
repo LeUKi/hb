@@ -523,6 +523,61 @@ test.describe("附带网页", () => {
     await expect.poll(() => frameWidth(page)).toBeCloseTo(1200, 0);
   });
 
+  // 2026-12-02: while a dialog was open the page beside it was out of
+  // reach and a click there did nothing at all. Now it is the dialog's, as
+  // a click on its 压暗层 is; the page itself never gets it.
+  test("宽屏：弹窗开着时点旁边的网页窗口，等于点压暗层：弹窗关上，网页没收到这一下", async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await mockSession(page, viewer);
+    await mock(page);
+    await openApp(page, path);
+    await page.locator("#page-button").click();
+    const frame = page.locator("iframe[title='puzzle.example.com 的网页']");
+    await expect(
+      page
+        .frameLocator("iframe[title='puzzle.example.com 的网页']")
+        .getByText("今日第 3 题"),
+    ).toBeVisible();
+    const middle = async () => {
+      const at = await frame.boundingBox();
+      return {
+        x: (at?.x ?? 0) + (at?.width ?? 0) / 2,
+        y: (at?.y ?? 0) + (at?.height ?? 0) / 2,
+      };
+    };
+    // Counted inside the page (another origin: read through its frame).
+    const inner = page.frames().find((each) => each.url() === pageUrl);
+    if (!inner) throw new Error("no page frame");
+    await inner.evaluate(() => {
+      window.addEventListener("click", () => {
+        document.body.dataset.clicks = String(
+          Number(document.body.dataset.clicks ?? 0) + 1,
+        );
+      });
+    });
+    const clicks = () =>
+      inner.evaluate(() => Number(document.body.dataset.clicks ?? 0));
+    // A window dialog (分享), then a 红包 panel (参与名单).
+    for (const open of [
+      () => page.getByRole("button", { name: "分享" }).click(),
+      () => page.locator("#roster-entry").click(),
+    ]) {
+      await open();
+      const dialog = page.getByRole("dialog");
+      await expect(dialog).toBeVisible();
+      const { x, y } = await middle();
+      await page.mouse.click(x, y);
+      await expect(dialog).toHaveCount(0);
+      expect(await clicks()).toBe(0);
+    }
+    // No dialog: the page has its clicks again.
+    const { x, y } = await middle();
+    await page.mouse.click(x, y);
+    await expect.poll(clicks).toBe(1);
+  });
+
   test("宽屏：这个浏览器记住开着的网页窗口，下次进来照样开着；关了就不再开", async ({
     page,
   }) => {

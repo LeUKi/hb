@@ -2626,6 +2626,41 @@ html[data-embed] .build-stamp {
   display: none;
 }
 
+/* A dialog that cannot close yet, clicked outside (its 压暗层, or the
+   附带网页 beside the window; shell/outside-click.ts): a short shake, or
+   for less motion a short dim. translate adds to the transform the dialog's
+   own motion sets. */
+@keyframes hb-dialog-nudge {
+  20% {
+    translate: -6px 0;
+  }
+  40% {
+    translate: 5px 0;
+  }
+  60% {
+    translate: -3px 0;
+  }
+  80% {
+    translate: 2px 0;
+  }
+}
+@keyframes hb-dialog-nudge-still {
+  50% {
+    opacity: 0.82;
+  }
+}
+.hb-dialog-nudge {
+  animation: hb-dialog-nudge 360ms ease-out;
+}
+[data-motion="reduce"] .hb-dialog-nudge {
+  animation-name: hb-dialog-nudge-still;
+}
+@media (prefers-reduced-motion: reduce) {
+  .hb-dialog-nudge {
+    animation-name: hb-dialog-nudge-still;
+  }
+}
+
 @keyframes hb-nudge-up {
   50% {
     transform: translateY(-4px);

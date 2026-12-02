@@ -15,6 +15,7 @@ import { createPortal } from "react-dom";
 import { ease, useReducedMotionPref } from "../../lib/motion";
 import { windowDialogsAtom } from "../../lib/store";
 import { radius, Squircle, SquirclePlate } from "../ui/squircle";
+import { nudge, useOutsideClick } from "./outside-click";
 import { WindowClip } from "./window-clip";
 import { useWindowInfo } from "./window-info";
 
@@ -161,9 +162,13 @@ export function WindowDialog({
     return () => release.current?.();
   }, [open]);
 
+  // Busy, it cannot close: a click on its 压暗层 or outside it shows so
+  // rather than doing nothing (2026-12-02).
   const cancel = () => {
-    if (!busy) onClose();
+    if (busy) nudge(panelRef.current);
+    else onClose();
   };
+  useOutsideClick(open, cancel);
   const fade = {
     initial: { opacity: 0 },
     animate: { opacity: 1 },
@@ -208,6 +213,10 @@ export function WindowDialog({
               aria-labelledby={labelledBy}
               tabIndex={-1}
               inert={inert || covers > 0}
+              onAnimationEnd={(event) => {
+                if (event.animationName.startsWith("hb-dialog-nudge"))
+                  event.currentTarget.classList.remove("hb-dialog-nudge");
+              }}
               onKeyDown={(event) => {
                 if (event.key === "Escape") {
                   // This dialog only, not one it was opened from.
