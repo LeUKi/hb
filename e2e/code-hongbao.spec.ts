@@ -1337,6 +1337,8 @@ test.describe("代码判定红包", () => {
     await expect(row.getByText("已存入🐟额")).toHaveCount(0);
     const open = row.getByRole("button", { name: /输入/ });
     await expect(open).toHaveAttribute("aria-expanded", "false");
+    // Its ⌄ says it opens.
+    await expect(open.locator("svg")).toBeVisible();
     const text = row.getByText(ticket, { exact: true });
     const closed = (await text.boundingBox())?.height ?? 0;
     expect(

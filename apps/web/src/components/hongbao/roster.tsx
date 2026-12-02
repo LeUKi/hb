@@ -5,7 +5,7 @@ import {
   PAYMENT_LABELS,
   type PaymentState,
 } from "@hb/contracts";
-import { KeyRound, RotateCw } from "lucide-react";
+import { ChevronDown, KeyRound, RotateCw } from "lucide-react";
 import { AnimatePresence } from "motion/react";
 import { type ReactElement, useEffect, useState } from "react";
 import type { RosterRow } from "../../lib/hongbao";
@@ -102,8 +102,10 @@ const pulledIn = {
 /**
  * What was typed (口令 or 代码判定's 输入), on one line cut short: a long
  * one (a game's ticket ran to six lines, 2026-12-02) opens to the whole of
- * it on a tap, and closes on another. Short ones never cut, so they are
- * plain text.
+ * it on a tap, and closes on another, a small gold ⌄ after it saying so (it
+ * turns up when open), as 展开全部 N 行 has. Long is what a phone's line
+ * cannot hold; no row measures itself (a long 名单 scrolls), so on a wide
+ * window one just fitting still has its ⌄. Short ones are plain text.
  */
 function Typed({
   label,
@@ -117,20 +119,18 @@ function Typed({
   seed: string;
 }) {
   const [open, setOpen] = useState(false);
-  const inner = (
-    <>
-      <span className="shrink-0">{label}</span>
-      <PasswordText
-        text={text}
-        shown={shown}
-        seed={seed}
-        wrap={open}
-        className="min-w-0"
-      />
-    </>
+  const caption = <span className="shrink-0">{label}</span>;
+  const typed = (
+    <PasswordText
+      text={text}
+      shown={shown}
+      seed={seed}
+      wrap={open}
+      className="min-w-0"
+    />
   );
   const shape = "flex min-w-[8em] flex-1 items-baseline gap-1";
-  return text.length > 12 ? (
+  return text.length > 20 ? (
     <button
       type="button"
       aria-expanded={open}
@@ -138,10 +138,20 @@ function Typed({
       onClick={() => setOpen((value) => !value)}
       className={`${shape} cursor-pointer text-left`}
     >
-      {inner}
+      {caption}
+      {typed}
+      <ChevronDown
+        aria-hidden="true"
+        className={`mb-px size-3.5 shrink-0 self-end text-gold-ink transition-transform ${
+          open ? "rotate-180" : ""
+        }`}
+      />
     </button>
   ) : (
-    <span className={shape}>{inner}</span>
+    <span className={shape}>
+      {caption}
+      {typed}
+    </span>
   );
 }
 
