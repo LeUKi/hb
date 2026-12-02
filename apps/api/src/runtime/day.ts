@@ -17,3 +17,11 @@ export function startOfBeijingDay(now = Date.now()) {
 export function nextBeijingMidnight(now = Date.now()) {
   return startOfBeijingDay(now) + DAY_MS;
 }
+
+/** The first midnight of this month in Beijing: where monthly limits start. */
+export function startOfBeijingMonth(now = Date.now()) {
+  const local = new Date(now + BEIJING_OFFSET_MS);
+  return (
+    Date.UTC(local.getUTCFullYear(), local.getUTCMonth(), 1) - BEIJING_OFFSET_MS
+  );
+}

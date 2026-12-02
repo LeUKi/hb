@@ -4,6 +4,8 @@
 import {
   isNoticeCategory,
   NOTICE_CATEGORIES,
+  NOTICE_CLOUDFLARE_CAP_MAX,
+  NOTICE_LINUX_DO_CAP_MAX,
   type NoticeAvailability,
   type NoticeCategory,
   type NoticeRecent,
@@ -258,7 +260,8 @@ export const noticeRoutes = new Hono<ApiContext>()
     await requireAdmin(c);
     return c.json(await noticeAdminStats(c.env));
   })
-  // How far apart mails go (§2.3), changed by the 站长 at any time.
+  // How far apart mails go (§2.3) and how many each way may send (§2.5),
+  // changed by the 站长 at any time.
   .get("/admin/notifications/pace", async (c) => {
     await requireAdmin(c);
     return c.json({ pace: await readNoticePace(c.env) });
@@ -272,16 +275,24 @@ export const noticeRoutes = new Hono<ApiContext>()
       throw new ActivityError(
         400,
         "INVALID_NOTICE_PACE",
-        "间隔要填 0 到 600 秒、0 到 3600 秒的整数",
+        `间隔要填 0 到 600 秒、0 到 3600 秒的整数，额度要填 0 到 ${NOTICE_LINUX_DO_CAP_MAX} 封、0 到 ${NOTICE_CLOUDFLARE_CAP_MAX} 封的整数`,
       );
-    const { expectedVersion, anyGapSeconds, samePersonGapSeconds } = input.data;
+    const {
+      expectedVersion,
+      anyGapSeconds,
+      samePersonGapSeconds,
+      linuxDoDailyCap,
+      cloudflareMonthlyCap,
+    } = input.data;
     const saved = await c.env.DB.prepare(
-      `UPDATE notice_settings SET any_gap_seconds=?,same_person_gap_seconds=?,version=version+1,
-        updated_by=?,updated_at=? WHERE id='global' AND version=?`,
+      `UPDATE notice_settings SET any_gap_seconds=?,same_person_gap_seconds=?,linux_do_daily_cap=?,
+        cloudflare_monthly_cap=?,version=version+1,updated_by=?,updated_at=? WHERE id='global' AND version=?`,
     )
       .bind(
         anyGapSeconds,
         samePersonGapSeconds,
+        linuxDoDailyCap,
+        cloudflareMonthlyCap,
         session.user.id,
         Date.now(),
         expectedVersion,

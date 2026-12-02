@@ -6,13 +6,16 @@ import {
   env,
   waitOnExecutionContext,
 } from "cloudflare:test";
+import type { NoticeAdminStats } from "@hb/contracts";
 import { afterEach, describe, expect, it } from "vitest";
 import { createActivity, openActivity } from "../src/activities/service";
 import { app } from "../src/app";
 import { emailAssociatedData } from "../src/auth/oauth";
 import type { ApiBindings } from "../src/env";
+import { sendByCloudflare } from "../src/notices/cloudflare";
 import {
   handleNoticeBatch,
+  noticeUsage,
   notify,
   paced,
   sweepNotices,
@@ -245,14 +248,14 @@ describe("SMTP to the 社区's mail server", () => {
       async () => server,
     );
     expect(outcomes).toEqual([
-      { id: "a", ok: true, at: expect.any(Number) },
+      { id: "a", ok: true, at: expect.any(Number), via: "linux_do" },
       {
         id: "b",
         ok: false,
         permanent: true,
         reason: expect.stringContaining("550"),
       },
-      { id: "c", ok: true, at: expect.any(Number) },
+      { id: "c", ok: true, at: expect.any(Number), via: "linux_do" },
     ]);
     expect(server.commands.filter((c) => c.startsWith("AUTH"))).toHaveLength(1);
     expect(atob(server.commands[1]?.slice("AUTH PLAIN ".length) ?? "")).toBe(
@@ -315,7 +318,7 @@ describe("SMTP to the 社区's mail server", () => {
     );
     const sentAt = outcomes[0]?.ok ? outcomes[0].at : Number.NaN;
     expect(outcomes).toEqual([
-      { id: "a", ok: true, at: sentAt },
+      { id: "a", ok: true, at: sentAt, via: "linux_do" },
       { id: "b", ok: false, due: sentAt + 60_000 },
     ]);
     expect(server.data).toHaveLength(1);
@@ -364,8 +367,8 @@ describe("SMTP to the 社区's mail server", () => {
       ["b", 2],
     ]);
     expect(outcomes).toEqual([
-      { id: "a", ok: true, at: expect.any(Number) },
-      { id: "b", ok: true, at: expect.any(Number) },
+      { id: "a", ok: true, at: expect.any(Number), via: "linux_do" },
+      { id: "b", ok: true, at: expect.any(Number), via: "linux_do" },
       { id: "c", ok: false, due: expect.any(Number) },
     ]);
     expect(server.data).toHaveLength(2);
@@ -382,6 +385,110 @@ describe("SMTP to the 社区's mail server", () => {
     );
     expect(outcomes).toEqual([
       { id: "a", ok: false, permanent: false, reason: expect.any(String) },
+    ]);
+  });
+
+  it("goes the other way once the 社区's allowance is used up, by our count or by its server's word", async () => {
+    const other: string[] = [];
+    const fallback = async (each: Mail) => {
+      other.push(each.id);
+      return { ok: true as const, at: Date.now() };
+    };
+    const told: string[] = [];
+    const onSent = async ({ id, via }: { id: string; via: string }) => {
+      told.push(`${id}:${via}`);
+      return true;
+    };
+
+    // Our count: one left.
+    const counted = fakeServer();
+    expect(
+      await sendMails(
+        account,
+        [
+          mail("a", "a@privaterelay.linux.do"),
+          mail("b", "b@privaterelay.linux.do"),
+        ],
+        async () => counted,
+        undefined,
+        { linuxDoLeft: 1, fallback, onSent },
+      ),
+    ).toEqual([
+      { id: "a", ok: true, at: expect.any(Number), via: "linux_do" },
+      { id: "b", ok: true, at: expect.any(Number), via: "cloudflare" },
+    ]);
+    expect(counted.data).toHaveLength(1);
+    expect(told).toEqual(["a:linux_do", "b:cloudflare"]);
+
+    // Its server's word (the 站长's own mail counts too): that one and the
+    // rest go the other way, and SMTP sends no more in the run.
+    const refusing = fakeServer((command) =>
+      command === "RCPT TO:<b@privaterelay.linux.do>"
+        ? "450 4.2.1 <site@linux.do>: SASL login name rejected: You are sending too many emails too fast."
+        : undefined,
+    );
+    other.length = 0;
+    expect(
+      (
+        await sendMails(
+          account,
+          [
+            mail("a", "a@privaterelay.linux.do"),
+            mail("b", "b@privaterelay.linux.do"),
+            mail("c", "c@privaterelay.linux.do"),
+          ],
+          async () => refusing,
+          undefined,
+          { fallback },
+        )
+      ).map((each) => (each.ok ? each.via : "failed")),
+    ).toEqual(["linux_do", "cloudflare", "cloudflare"]);
+    expect(other).toEqual(["b", "c"]);
+    expect(
+      refusing.commands.filter((each) => each.startsWith("MAIL FROM")),
+    ).toHaveLength(2);
+    expect(refusing.commands.at(-1)).toBe("QUIT");
+
+    // Without the other way, such a mail waits to be tried again.
+    expect(
+      await sendMails(
+        account,
+        [mail("a", "a@privaterelay.linux.do")],
+        async () => fakeServer(),
+        undefined,
+        { linuxDoLeft: 0 },
+      ),
+    ).toEqual([
+      {
+        id: "a",
+        ok: false,
+        permanent: false,
+        reason: "社区邮箱的发信额度用完了",
+      },
+    ]);
+  });
+
+  it("logs in for none when no 社区 mailbox is set up, and sends all the other way", async () => {
+    let opened = 0;
+    const outcomes = await sendMails(
+      null,
+      [mail("a", "a@privaterelay.linux.do")],
+      async () => {
+        opened += 1;
+        return fakeServer();
+      },
+      undefined,
+      {
+        fallback: async () => ({
+          ok: false,
+          permanent: true,
+          reason: "额度用完",
+        }),
+      },
+    );
+    expect(opened).toBe(0);
+    expect(outcomes).toEqual([
+      { id: "a", ok: false, permanent: true, reason: "额度用完" },
     ]);
   });
 
@@ -559,7 +666,12 @@ describe("the outbox", () => {
               permanent: false,
               reason: "smtp 421",
             }
-          : { id: each.id, ok: true as const, at: Date.now() },
+          : {
+              id: each.id,
+              ok: true as const,
+              at: Date.now(),
+              via: "linux_do" as const,
+            },
       );
     });
     expect(sent.map((each) => each.id).sort()).toEqual([ids[0], ids[4]].sort());
@@ -630,7 +742,9 @@ describe("the outbox", () => {
         async (_account, mails, _open, _pace, limits) => {
           sentId = mails[0]?.id ?? "";
           sentAt = Date.now();
-          expect(await limits?.onSent?.({ id: sentId, at: sentAt })).toBe(true);
+          expect(
+            await limits?.onSent?.({ id: sentId, at: sentAt, via: "linux_do" }),
+          ).toBe(true);
           // The queue stops the consumer here (its 15 minutes are up).
           throw new Error("stopped");
         },
@@ -661,6 +775,7 @@ describe("the outbox", () => {
           id: each.id,
           ok: true as const,
           at: Date.now(),
+          via: "linux_do" as const,
         }));
       },
     );
@@ -692,8 +807,8 @@ describe("the outbox", () => {
         const outcomes: MailOutcome[] = [];
         for (const each of mails) {
           const at = Date.now();
-          await limits?.onSent?.({ id: each.id, at });
-          outcomes.push({ id: each.id, ok: true, at });
+          await limits?.onSent?.({ id: each.id, at, via: "linux_do" });
+          outcomes.push({ id: each.id, ok: true, at, via: "linux_do" });
         }
         return outcomes;
       },
@@ -713,6 +828,7 @@ describe("the outbox", () => {
         id: each.id,
         ok: true as const,
         at: Date.now(),
+        via: "linux_do" as const,
       }));
     });
     expect(sends).toBe(0);
@@ -755,7 +871,221 @@ describe("the outbox", () => {
   });
 });
 
+describe("each way's allowance", () => {
+  const sendingBoth = (
+    sentByCloudflare: unknown[],
+    refuse?: { code: string; message: string },
+  ) =>
+    bindings({
+      NOTICE_QUEUE: undefined,
+      NOTICE_SMTP_USER: "site@linux.do",
+      NOTICE_SMTP_TOKEN: "token",
+      NOTICE_EMAIL_FROM: "notice@lafi.sh",
+      NOTICE_EMAIL: {
+        send: async (message: unknown) => {
+          if (refuse)
+            throw Object.assign(new Error(refuse.message), {
+              code: refuse.code,
+            });
+          sentByCloudflare.push(message);
+          return { messageId: "m" };
+        },
+      } as unknown as SendEmail,
+    });
+
+  /** The real sending, to a fake mail server and with no gaps. */
+  const fast: typeof sendMails = (account, mails, _open, _pace, limits) =>
+    sendMails(
+      account,
+      mails,
+      async () => fakeServer(),
+      { anyGapMs: 0, samePersonGapMs: 0 },
+      limits,
+    );
+
+  /** Leaves `linuxDo` and `cloudflare` more of each; undoes it after. */
+  async function withRoom(
+    room: { linuxDo: number; cloudflare: number },
+    run: () => Promise<void>,
+  ) {
+    const used = await noticeUsage(bindings());
+    const before = await env.DB.prepare(
+      "SELECT linux_do_daily_cap AS l, cloudflare_monthly_cap AS c FROM notice_settings WHERE id='global'",
+    ).first<{ l: number; c: number }>();
+    const set = (l: number, c: number) =>
+      env.DB.prepare(
+        "UPDATE notice_settings SET linux_do_daily_cap=?,cloudflare_monthly_cap=? WHERE id='global'",
+      )
+        .bind(l, c)
+        .run();
+    await set(used.linuxDo + room.linuxDo, used.cloudflare + room.cloudflare);
+    try {
+      await run();
+    } finally {
+      await set(before?.l ?? 50, before?.c ?? 3000);
+    }
+  }
+
+  async function queued(count: number, more: Partial<ApiBindings>) {
+    const people = await Promise.all(
+      Array.from({ length: count }, () => person()),
+    );
+    await notify(
+      bindings({ NOTICE_QUEUE: undefined, ...more }),
+      people.map((who, index) => ({
+        userId: who.id,
+        kind: "tip_received" as const,
+        key: `tip_received:allowance-${counter}-${index}`,
+        ...said,
+      })),
+    );
+    return (await Promise.all(people.map((who) => noticesOf(who.id)))).map(
+      (rows) => rows[0]?.id ?? "",
+    );
+  }
+
+  const rowOf = (id: string) =>
+    env.DB.prepare(
+      "SELECT status,reason,channel,attempts FROM notifications WHERE id=?",
+    )
+      .bind(id)
+      .first();
+
+  it("sends by the 社区's mailbox, then by Cloudflare, then fails for good, and says which way each went", async () => {
+    const byCloudflare: unknown[] = [];
+    const more = sendingBoth(byCloudflare);
+    const ids = await queued(3, more);
+    await withRoom({ linuxDo: 1, cloudflare: 1 }, async () => {
+      const { batch, acked, retried } = batchOf(ids);
+      await handleNoticeBatch(batch, more, fast);
+      expect(acked.sort()).toEqual([...ids].sort());
+      expect(retried).toEqual([]);
+    });
+    const rows = await Promise.all(ids.map(rowOf));
+    expect(rows.map((row) => `${row?.status}:${row?.channel}`).sort()).toEqual([
+      "failed:null",
+      "sent:cloudflare",
+      "sent:linux_do",
+    ]);
+    expect(rows.find((row) => row?.status === "failed")).toMatchObject({
+      reason: "社区邮箱和 Cloudflare 本月的发信额度都用完了",
+      attempts: 1,
+    });
+    expect(byCloudflare).toEqual([
+      {
+        from: { email: "notice@lafi.sh", name: "红包站" },
+        to: expect.stringMatching(/@privaterelay\.linux\.do$/),
+        subject: said.subject,
+        text: said.body,
+        html: expect.stringContaining("正文"),
+      },
+    ]);
+    // Counted from the rows: what the 站长 sees in 网站管理.
+    const owner = await person();
+    admins = [owner.externalId];
+    const stats = (await call("GET", "/admin/notifications", owner))
+      .json as NoticeAdminStats;
+    expect(stats.usage.linuxDo.used).toBeGreaterThanOrEqual(1);
+    expect(stats.usage.cloudflare).toMatchObject({
+      used: 1,
+      cap: 3000,
+      configured: false,
+    });
+  });
+
+  it("fails what is left once Cloudflare says its day is full, asking it no more", async () => {
+    const refusals: unknown[] = [];
+    const more = sendingBoth(refusals, {
+      code: "E_DAILY_LIMIT_EXCEEDED",
+      message: "daily limit",
+    });
+    let asked = 0;
+    const ids = await queued(2, more);
+    await withRoom({ linuxDo: 0, cloudflare: 10 }, async () => {
+      await handleNoticeBatch(
+        batchOf(ids).batch,
+        more,
+        fast,
+        async (mailer, each) => {
+          asked += 1;
+          return sendByCloudflare(mailer, each);
+        },
+      );
+    });
+    expect(asked).toBe(1);
+    for (const id of ids)
+      expect(await rowOf(id)).toMatchObject({
+        status: "failed",
+        reason: expect.stringContaining("Cloudflare 今天的也用完了"),
+      });
+  });
+
+  it("tries again later what Cloudflare turns away for now", async () => {
+    const more = sendingBoth([], {
+      code: "E_RATE_LIMIT_EXCEEDED",
+      message: "slow down",
+    });
+    const ids = await queued(1, more);
+    const { batch, retried } = batchOf(ids);
+    await withRoom({ linuxDo: 0, cloudflare: 10 }, () =>
+      handleNoticeBatch(batch, more, fast),
+    );
+    expect(retried).toEqual(ids);
+    expect(await rowOf(ids[0] ?? "")).toMatchObject({
+      status: "queued",
+      attempts: 1,
+      reason: expect.stringContaining("E_RATE_LIMIT_EXCEEDED"),
+    });
+  });
+});
+
 describe("the outbox's cron", () => {
+  it("puts a mail waiting out its retry back on the queue only once it is 10 minutes past due", async () => {
+    const someone = await person();
+    const local = bindings({
+      NOTICE_QUEUE: undefined,
+      NOTICE_SMTP_USER: "site@linux.do",
+      NOTICE_SMTP_TOKEN: "token",
+    });
+    await notify(local, {
+      userId: someone.id,
+      kind: "tip_received",
+      key: `tip_received:retry-${counter}`,
+      ...said,
+    });
+    const id = (await noticesOf(someone.id))[0]?.id ?? "";
+    // Its third try failed: the next is 15 minutes on.
+    await env.DB.prepare("UPDATE notifications SET attempts=2 WHERE id=?")
+      .bind(id)
+      .run();
+    const started = Date.now();
+    const { batch, delays } = batchOf([id]);
+    await handleNoticeBatch(batch, local, async (_account, mails) =>
+      mails.map((each) => ({
+        id: each.id,
+        ok: false as const,
+        permanent: false,
+        reason: "smtp 421",
+      })),
+    );
+    expect(delays.get(id)).toBe(900);
+    const dueOf = async () =>
+      (
+        await env.DB.prepare("SELECT updated_at FROM notifications WHERE id=?")
+          .bind(id)
+          .first<{ updated_at: number }>()
+      )?.updated_at ?? 0;
+    const due = await dueOf();
+    expect(due).toBeGreaterThanOrEqual(started + 900_000);
+    // 12 minutes on, it waits for its own message still.
+    await sweepNotices(local, started + 12 * 60_000);
+    expect(await dueOf()).toBe(due);
+    // 10 minutes past due with no try: that message was lost.
+    const late = due + 10 * 60_000 + 1;
+    await sweepNotices(local, late);
+    expect(await dueOf()).toBe(late);
+  });
+
   it("clears bodies once past 30 days, looking back no further than two days past that", async () => {
     const someone = await person();
     const now = Date.now();
@@ -803,39 +1133,58 @@ describe("私信通知's pace in 网站管理", () => {
     ).toBe(403);
     const read = await call("GET", "/admin/notifications/pace", owner);
     expect(read.json).toMatchObject({
-      pace: { anyGapSeconds: 20, samePersonGapSeconds: 20 },
+      pace: {
+        anyGapSeconds: 20,
+        samePersonGapSeconds: 20,
+        linuxDoDailyCap: 50,
+        cloudflareMonthlyCap: 3000,
+      },
     });
     const version = (read.json as { pace: { version: number } }).pace.version;
     const saved = await call("PATCH", "/admin/notifications/pace", owner, {
       expectedVersion: version,
       anyGapSeconds: 5,
       samePersonGapSeconds: 30,
+      linuxDoDailyCap: 45,
+      cloudflareMonthlyCap: 2000,
     });
     expect(saved.json).toMatchObject({
       pace: {
         version: version + 1,
         anyGapSeconds: 5,
         samePersonGapSeconds: 30,
+        linuxDoDailyCap: 45,
+        cloudflareMonthlyCap: 2000,
       },
     });
+    const valid = {
+      anyGapSeconds: 1,
+      samePersonGapSeconds: 1,
+      linuxDoDailyCap: 50,
+      cloudflareMonthlyCap: 3000,
+    };
     expect(
       (
         await call("PATCH", "/admin/notifications/pace", owner, {
           expectedVersion: version,
-          anyGapSeconds: 1,
-          samePersonGapSeconds: 1,
+          ...valid,
         })
       ).status,
     ).toBe(409);
-    expect(
-      (
-        await call("PATCH", "/admin/notifications/pace", owner, {
-          expectedVersion: version + 1,
-          anyGapSeconds: -1,
-          samePersonGapSeconds: 1,
-        })
-      ).status,
-    ).toBe(400);
+    for (const wrong of [
+      { anyGapSeconds: -1 },
+      { linuxDoDailyCap: 1001 },
+      { cloudflareMonthlyCap: 1.5 },
+    ])
+      expect(
+        (
+          await call("PATCH", "/admin/notifications/pace", owner, {
+            expectedVersion: version + 1,
+            ...valid,
+            ...wrong,
+          })
+        ).status,
+      ).toBe(400);
   });
 });
 

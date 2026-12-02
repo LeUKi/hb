@@ -3,8 +3,9 @@
 // one nothing) and puts its id on the notices queue. The queue's consumer
 // decides at sending time: the kind turned off, no 隐私邮箱, not a
 // privaterelay address, or (on Stage) not on the list are skipped; the rest
-// go out in one SMTP session. The 站长 never gets a row: the 社区 cannot
-// message an account itself.
+// go out in one SMTP session while the 社区's mailbox has allowance left,
+// then by Cloudflare's 发信 while its month's has, then fail (§2.5). The
+// 站长 never gets a row: the 社区 cannot message an account itself.
 
 import {
   isNoticeCategory,
@@ -14,10 +15,21 @@ import {
 } from "@hb/contracts";
 import { emailAssociatedData } from "../auth/oauth";
 import type { ApiBindings } from "../env";
-import { startOfBeijingDay } from "../runtime/day";
+import { startOfBeijingDay, startOfBeijingMonth } from "../runtime/day";
 import { inMaintenanceMode } from "../runtime/maintenance-mode";
 import { decryptString } from "../security/crypto";
-import { type Mail, type SmtpAccount, sendMails } from "./smtp";
+import {
+  type CloudflareMailer,
+  cloudflareMailerOf,
+  sendByCloudflare,
+} from "./cloudflare";
+import {
+  type FallbackOutcome,
+  type Mail,
+  type MailChannel,
+  type SmtpAccount,
+  sendMails,
+} from "./smtp";
 
 export type NoticeInput = {
   userId: string;
@@ -35,8 +47,16 @@ const NOTIFY_CHUNK = 100;
 /** A message is tried this many times before it is failed for good. */
 export const NOTICE_MAX_ATTEMPTS = 5;
 const RETRY_DELAYS_SECONDS = [60, 300, 900, 3600];
-/** Queued this long without a try: put on the queue again (cron). */
+/**
+ * Queued and this long past due without a try: put on the queue again
+ * (cron). A queued row's updated_at is when it is due, so one waiting out
+ * a retry's delay is not put on early (2026-12-02: rows waiting 15 or 60
+ * minutes went again after 10, twice over, and used up their five tries in
+ * 20 minutes).
+ */
 const STALE_MS = 10 * 60_000;
+/** The 社区's mailbox counts its allowance over any 24 hours (§2.1). */
+const LINUX_DO_WINDOW_MS = 86_400_000;
 /**
  * A run starts no mail after this long (sweep 2026-11-21): a queue consumer
  * is stopped at 15 minutes and its whole batch delivered again, and the
@@ -162,17 +182,28 @@ export function smtpAccountOf(env: ApiBindings): SmtpAccount | null {
   };
 }
 
-/** Before 网站管理 has set it (migration 0067 sets these too). */
-const DEFAULT_PACE = { anyGapSeconds: 20, samePersonGapSeconds: 20 };
+/** Before 网站管理 has set it (migrations 0067 and 0077 set these too). */
+const DEFAULT_PACE = {
+  anyGapSeconds: 20,
+  samePersonGapSeconds: 20,
+  linuxDoDailyCap: 50,
+  cloudflareMonthlyCap: 3000,
+};
 
-/** How far apart mails go, as the 站长 set it in 网站管理 → 设置. */
+/**
+ * How far apart mails go and how many each way may send, as the 站长 set
+ * it in 网站管理 → 设置.
+ */
 export async function readNoticePace(env: ApiBindings): Promise<NoticePace> {
   const row = await env.DB.prepare(
-    "SELECT version, any_gap_seconds, same_person_gap_seconds, updated_at FROM notice_settings WHERE id='global'",
+    `SELECT version, any_gap_seconds, same_person_gap_seconds, linux_do_daily_cap,
+      cloudflare_monthly_cap, updated_at FROM notice_settings WHERE id='global'`,
   ).first<{
     version: number;
     any_gap_seconds: number;
     same_person_gap_seconds: number;
+    linux_do_daily_cap: number;
+    cloudflare_monthly_cap: number;
     updated_at: number;
   }>();
   return row
@@ -180,9 +211,58 @@ export async function readNoticePace(env: ApiBindings): Promise<NoticePace> {
         version: row.version,
         anyGapSeconds: row.any_gap_seconds,
         samePersonGapSeconds: row.same_person_gap_seconds,
+        linuxDoDailyCap: row.linux_do_daily_cap,
+        cloudflareMonthlyCap: row.cloudflare_monthly_cap,
         updatedAt: new Date(row.updated_at).toISOString(),
       }
     : { version: 0, ...DEFAULT_PACE, updatedAt: new Date(0).toISOString() };
+}
+
+/**
+ * How many each way has sent (§2.5): the 社区's mailbox over the last 24
+ * hours, Cloudflare's 发信 since this month began in Beijing.
+ */
+export async function noticeUsage(env: ApiBindings, now = Date.now()) {
+  const count = (channel: MailChannel, since: number) =>
+    env.DB.prepare(
+      `SELECT count(*) AS n FROM notifications WHERE channel=? AND sent_at>=?`,
+    )
+      .bind(channel, since)
+      .first<{ n: number }>()
+      .then((row) => row?.n ?? 0);
+  const [linuxDo, cloudflare] = await Promise.all([
+    count("linux_do", now - LINUX_DO_WINDOW_MS),
+    count("cloudflare", startOfBeijingMonth(now)),
+  ]);
+  return { linuxDo, cloudflare };
+}
+
+/**
+ * The other way (§2.5): Cloudflare's 发信 while its month's allowance
+ * lasts and it has not said its day is full; then every mail fails for
+ * good, as one that neither way may send.
+ */
+function cloudflareFallback(
+  mailer: CloudflareMailer | null,
+  left: number,
+  send: typeof sendByCloudflare,
+): (mail: Mail) => Promise<FallbackOutcome> {
+  let remaining = mailer ? left : 0;
+  let full = mailer
+    ? "社区邮箱和 Cloudflare 本月的发信额度都用完了"
+    : "社区邮箱的发信额度用完了，Cloudflare 发信没有配置";
+  return async (mail) => {
+    if (!mailer || remaining <= 0)
+      return { ok: false, permanent: true, reason: full };
+    const outcome = await send(mailer, mail);
+    if (outcome.ok) remaining -= 1;
+    else if ("dayFull" in outcome) {
+      remaining = 0;
+      full = `社区邮箱的发信额度用完了，Cloudflare 今天的也用完了（${outcome.reason}）`;
+      return { ok: false, permanent: true, reason: full };
+    }
+    return outcome;
+  };
 }
 
 /**
@@ -282,6 +362,7 @@ export async function handleNoticeBatch(
   batch: MessageBatch<unknown>,
   env: ApiBindings,
   send: typeof sendMails = sendMails,
+  sendOther: typeof sendByCloudflare = sendByCloudflare,
 ) {
   const stopAt = Date.now() + SENDING_MS;
   // 维护模式: nothing writes, so every message waits.
@@ -321,6 +402,7 @@ export async function handleNoticeBatch(
   const now = Date.now();
   const decisions = await Promise.all(rows.map((row) => decide(env, row)));
   const account = smtpAccountOf(env);
+  const mailer = cloudflareMailerOf(env);
   const local = env.APP_ENV === "local" || env.APP_ENV === "test";
   const userOf = new Map(rows.map((row) => [row.id, row.user_id]));
   const mails = paced(
@@ -336,15 +418,17 @@ export async function handleNoticeBatch(
     status: "sent" | "skipped" | "failed",
     reason: string | null,
     at = now,
+    via: MailChannel | null = null,
   ) =>
     env.DB.prepare(
-      `UPDATE notifications SET status=?,reason=?,attempts=attempts+?,updated_at=?,sent_at=? WHERE id=? AND status='queued'`,
+      `UPDATE notifications SET status=?,reason=?,attempts=attempts+?,updated_at=?,sent_at=?,channel=? WHERE id=? AND status='queued'`,
     ).bind(
       status,
       reason,
       status === "skipped" ? 0 : 1,
       at,
       status === "sent" ? at : null,
+      status === "sent" ? via : null,
       id,
     );
   const finish = (...end: Parameters<typeof ended>) =>
@@ -353,7 +437,7 @@ export async function handleNoticeBatch(
     if ("skip" in decision) finish(decision.id, "skipped", decision.skip);
 
   const retries: { id: string; delay: number }[] = [];
-  if (mails.length && !account) {
+  if (mails.length && !account && !mailer) {
     // Local runs show what would go out; elsewhere nothing is set up yet.
     for (const mail of mails) {
       if (local) {
@@ -361,9 +445,18 @@ export async function handleNoticeBatch(
         finish(mail.id, "sent", "local");
       } else finish(mail.id, "skipped", "not_configured");
     }
-  } else if (mails.length && account) {
+  } else if (mails.length) {
     const attempts = new Map(rows.map((row) => [row.id, row.attempts]));
     const pace = await readNoticePace(env).catch(() => ({ ...DEFAULT_PACE }));
+    // Counted before the run (the queue runs one batch at a time). Not
+    // known: the whole batch waits, as a mail sent over the allowance or
+    // failed under it would both be wrong.
+    const used = await noticeUsage(env).catch(() => null);
+    if (!used) {
+      for (const message of messages.values())
+        message.retry({ delaySeconds: 60 });
+      return;
+    }
     // When each of them last got one (an earlier batch), and when anyone
     // did: the gap holds from one batch to the next as well.
     const [last, lastAny] = await Promise.all([
@@ -401,13 +494,19 @@ export async function handleNoticeBatch(
       },
       {
         stopAt,
+        linuxDoLeft: Math.max(0, pace.linuxDoDailyCap - used.linuxDo),
+        fallback: cloudflareFallback(
+          mailer,
+          Math.max(0, pace.cloudflareMonthlyCap - used.cloudflare),
+          sendOther,
+        ),
         // Written down the moment it has gone (sweep 2026-11-21), so a run
         // stopped later, or a failed write at its end, never sends it again.
         // Two tries; then the run stops, as more would only go out twice.
-        onSent: async ({ id, at }) => {
+        onSent: async ({ id, at, via }) => {
           for (let tries = 0; tries < 2; tries += 1) {
             try {
-              await ended(id, "sent", null, at).run();
+              await ended(id, "sent", null, at, via).run();
               written.add(id);
               return true;
             } catch {}
@@ -416,19 +515,19 @@ export async function handleNoticeBatch(
         },
       },
     );
-    // Rows let go of now, not when the run began: the cron re-queues a row
-    // left queued for 10 minutes.
+    // Rows let go of now, not when the run began: a queued row's updated_at
+    // is when it is due, and the cron re-queues one 10 minutes past that.
     const done = Date.now();
-    const later: string[] = [];
+    const later: { id: string; due: number }[] = [];
     for (const outcome of outcomes) {
       if (outcome.ok) {
         if (!written.has(outcome.id))
-          finish(outcome.id, "sent", null, outcome.at);
+          finish(outcome.id, "sent", null, outcome.at, outcome.via);
         continue;
       }
       if ("due" in outcome) {
         // Not tried, so no try counted: back on the queue when it is due.
-        later.push(outcome.id);
+        later.push({ id: outcome.id, due: outcome.due });
         retries.push({ id: outcome.id, delay: delayUntil(outcome.due) });
         continue;
       }
@@ -437,19 +536,29 @@ export async function handleNoticeBatch(
         finish(outcome.id, "failed", outcome.reason);
         continue;
       }
+      const delay = retryDelay(tried);
       statements.push(
         env.DB.prepare(
           `UPDATE notifications SET attempts=attempts+1,reason=?,updated_at=? WHERE id=? AND status='queued'`,
-        ).bind(outcome.reason, done, outcome.id),
+        ).bind(outcome.reason, done + delay * 1000, outcome.id),
       );
-      retries.push({ id: outcome.id, delay: retryDelay(tried) });
+      retries.push({ id: outcome.id, delay });
       console.log("notice.retry", { id: outcome.id, reason: outcome.reason });
     }
     if (later.length) {
       statements.push(
         env.DB.prepare(
-          `UPDATE notifications SET updated_at=? WHERE id IN (SELECT value FROM json_each(?)) AND status='queued'`,
-        ).bind(done, JSON.stringify(later)),
+          `UPDATE notifications SET updated_at=(SELECT json_extract(j.value,'$.due') FROM json_each(?1) j
+             WHERE json_extract(j.value,'$.id')=notifications.id)
+           WHERE id IN (SELECT json_extract(value,'$.id') FROM json_each(?1)) AND status='queued'`,
+        ).bind(
+          JSON.stringify(
+            later.map((each) => ({
+              id: each.id,
+              due: Math.max(each.due, done),
+            })),
+          ),
+        ),
       );
       console.log("notice.later", { count: later.length });
     }
@@ -471,9 +580,10 @@ export async function handleNoticeBatch(
 }
 
 /**
- * Cron: notices left queued (no queue binding then, or a message lost) go
- * on the queue again, and bodies past 30 days are cleared (those that got
- * there in the last two days: earlier runs cleared the rest).
+ * Cron: notices still queued 10 minutes past due (no queue binding then,
+ * or a message lost) go on the queue again, and bodies past 30 days are
+ * cleared (those that got there in the last two days: earlier runs cleared
+ * the rest).
  */
 export async function sweepNotices(env: ApiBindings, now = Date.now()) {
   const stale = await env.DB.prepare(
@@ -503,13 +613,17 @@ export async function noticeAdminStats(
   env: ApiBindings,
   now = Date.now(),
 ): Promise<NoticeAdminStats> {
-  const [counts, failures] = await env.DB.batch([
-    env.DB.prepare(
-      `SELECT status, count(*) AS n FROM notifications WHERE created_at>=? GROUP BY status`,
-    ).bind(startOfBeijingDay(now)),
-    env.DB.prepare(
-      `SELECT id,kind,subject,reason,created_at FROM notifications WHERE status='failed' ORDER BY created_at DESC LIMIT 20`,
-    ),
+  const [[counts, failures], used, pace] = await Promise.all([
+    env.DB.batch([
+      env.DB.prepare(
+        `SELECT status, count(*) AS n FROM notifications WHERE created_at>=? GROUP BY status`,
+      ).bind(startOfBeijingDay(now)),
+      env.DB.prepare(
+        `SELECT id,kind,subject,reason,created_at FROM notifications WHERE status='failed' ORDER BY created_at DESC LIMIT 20`,
+      ),
+    ]),
+    noticeUsage(env, now),
+    readNoticePace(env),
   ]);
   const today = { sent: 0, skipped: 0, failed: 0, queued: 0 };
   for (const row of (counts?.results ?? []) as { status: string; n: number }[])
@@ -517,6 +631,18 @@ export async function noticeAdminStats(
   return {
     today,
     configured: smtpAccountOf(env) !== null,
+    usage: {
+      linuxDo: {
+        used: used.linuxDo,
+        cap: pace.linuxDoDailyCap,
+        configured: smtpAccountOf(env) !== null,
+      },
+      cloudflare: {
+        used: used.cloudflare,
+        cap: pace.cloudflareMonthlyCap,
+        configured: cloudflareMailerOf(env) !== null,
+      },
+    },
     failures: (
       (failures?.results ?? []) as {
         id: string;

@@ -160,6 +160,15 @@ export type NoticeAdminStats = {
   today: { sent: number; skipped: number; failed: number; queued: number };
   /** Sending is set up: an SMTP account and its token. */
   configured: boolean;
+  /**
+   * Each way's allowance (§2.5): the 社区's mailbox over the last 24 hours,
+   * Cloudflare's 发信 this month (Beijing time). `configured` false: that
+   * way is not set up, so it sends none.
+   */
+  usage: {
+    linuxDo: { used: number; cap: number; configured: boolean };
+    cloudflare: { used: number; cap: number; configured: boolean };
+  };
   failures: {
     id: string;
     kind: string;
@@ -185,8 +194,9 @@ export type SquareWatchView = {
 };
 
 /**
- * 私信通知's pace (§2.3), set in 网站管理 → 设置: the 社区 drops mail that
- * comes too close together.
+ * 私信通知's pace and allowances (§2.3, §2.5), set in 网站管理 → 设置: the
+ * 社区 drops mail that comes too close together, and each way of sending
+ * takes only so many.
  */
 export type NoticePace = {
   version: number;
@@ -194,12 +204,21 @@ export type NoticePace = {
   anyGapSeconds: number;
   /** Two mails to one person. */
   samePersonGapSeconds: number;
+  /** The 社区's mailbox: at most this many in any 24 hours. */
+  linuxDoDailyCap: number;
+  /** Cloudflare's 发信, once the 社区's is full: at most this many a month. */
+  cloudflareMonthlyCap: number;
   updatedAt: string;
 };
+
+export const NOTICE_LINUX_DO_CAP_MAX = 1000;
+export const NOTICE_CLOUDFLARE_CAP_MAX = 100_000;
 
 export const updateNoticePaceSchema = z.strictObject({
   expectedVersion: z.number().int().positive().safe(),
   anyGapSeconds: z.number().int().min(0).max(600),
   samePersonGapSeconds: z.number().int().min(0).max(3600),
+  linuxDoDailyCap: z.number().int().min(0).max(NOTICE_LINUX_DO_CAP_MAX),
+  cloudflareMonthlyCap: z.number().int().min(0).max(NOTICE_CLOUDFLARE_CAP_MAX),
 });
 export type UpdateNoticePaceInput = z.infer<typeof updateNoticePaceSchema>;

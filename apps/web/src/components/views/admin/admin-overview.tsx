@@ -385,18 +385,21 @@ function OverviewPage({ overview }: { overview: Overview }) {
 }
 
 /**
- * 私信通知 (docs/notification-design.md §2.3): today's, and the last that
- * never reached the 社区, with why. Read once, not with the 30 s poll.
+ * 私信通知 (docs/notification-design.md §2.3, §2.5): today's, how much of
+ * each way's allowance is used, and the last that never reached the 社区,
+ * with why. Read once, not with the 30 s poll.
  */
 function NoticeStats() {
   const stats = useNoticeAdmin(true).data;
+  const usage = (way: { used: number; cap: number; configured: boolean }) =>
+    way.configured ? `${way.used} / ${way.cap}` : "没有配置";
   return (
     <Reveal show={Boolean(stats)}>
       {stats && (
         <PageSection
           title="私信通知"
           description={
-            stats.configured
+            stats.configured || stats.usage.cloudflare.configured
               ? "今天（北京时间）发给社区隐私邮箱的。跳过的是关了这一类、没有隐私邮箱的。"
               : "还没配置发信：Worker 机密 NOTICE_SMTP_USER 和 NOTICE_SMTP_TOKEN。"
           }
@@ -410,6 +413,14 @@ function NoticeStats() {
                 { label: "发送中", value: stats.today.queued },
                 { label: "跳过", value: stats.today.skipped },
                 { label: "发送失败", value: stats.today.failed },
+                {
+                  label: "社区邮箱 24 小时内",
+                  value: usage(stats.usage.linuxDo),
+                },
+                {
+                  label: "Cloudflare 本月",
+                  value: usage(stats.usage.cloudflare),
+                },
               ]}
             />
             {stats.failures.length > 0 && (

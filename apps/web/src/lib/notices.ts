@@ -190,7 +190,7 @@ export function useNoticeAdmin(enabled: boolean) {
   });
 }
 
-/** 私信通知's pace (网站管理 → 设置): how far apart mails go. */
+/** 私信通知's pace and allowances (网站管理 → 设置). */
 export function useNoticePace() {
   return useQuery({
     queryKey: noticeKeys.pace,

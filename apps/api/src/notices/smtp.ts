@@ -27,8 +27,14 @@ export type Mail = {
   html?: string;
 };
 
+/**
+ * Which way a mail went (§2.5): the 社区's mailbox over SMTP, or
+ * Cloudflare's 发信 once that mailbox has used its allowance.
+ */
+export type MailChannel = "linux_do" | "cloudflare";
+
 export type MailOutcome =
-  | { id: string; ok: true; at: number }
+  | { id: string; ok: true; at: number; via: MailChannel }
   | { id: string; ok: false; permanent: boolean; reason: string }
   /**
    * Not tried: left for a later session (its turn came after `stopAt`, or
@@ -45,6 +51,11 @@ export type SmtpConnection = {
 const READ_TIMEOUT_MS = 20_000;
 const encoder = new TextEncoder();
 
+/** What the other way (§2.5) did with one mail. */
+export type FallbackOutcome =
+  | { ok: true; at: number }
+  | { ok: false; permanent: boolean; reason: string };
+
 class SmtpError extends Error {
   constructor(
     readonly code: number,
@@ -54,6 +65,17 @@ class SmtpError extends Error {
   }
   get permanent() {
     return this.code >= 500 && this.code < 600;
+  }
+  /**
+   * Mailu's answer once the mailbox's allowance is used up (§2.1, seen
+   * 2026-12-01): "450 4.2.1 … You are sending too many emails too fast."
+   */
+  get tooMany() {
+    return (
+      this.code >= 400 &&
+      this.code < 500 &&
+      /too many emails|too fast|rate ?limit/i.test(this.message)
+    );
   }
 }
 
@@ -237,18 +259,35 @@ export type SessionLimits = {
    * Hears of each mail that went out before the next one starts; false (or
    * a throw) stops the session there, the rest coming back `due`.
    */
-  onSent?: (sent: { id: string; at: number }) => Promise<boolean>;
+  onSent?: (sent: {
+    id: string;
+    at: number;
+    via: MailChannel;
+  }) => Promise<boolean>;
+  /**
+   * How many more the 社区's mailbox may send in this run: what is left of
+   * its allowance (§2.5). Unset: no count of our own.
+   */
+  linuxDoLeft?: number;
+  /**
+   * Sends a mail the 社区's mailbox cannot: its allowance used up, by our
+   * count or by its server's word (§2.5). Without one such a mail is left
+   * to be tried again.
+   */
+  fallback?: (mail: Mail) => Promise<FallbackOutcome>;
 };
 
 /**
- * Sends each mail in one session, logged in once the first is due. A mail
- * the server turns down for good (5xx) is permanent; anything else that
- * stops a mail, including a session that cannot start or breaks off, leaves
- * it to be tried again. One whose turn comes after `stopAt`, or after
- * `onSent` said stop, is not tried and comes back with when it is due.
+ * Sends each mail in turn, keeping the pace: over SMTP while the 社区's
+ * mailbox has allowance left (one session, logged in once the first is
+ * due), then by `fallback` (§2.5). A mail the server turns down for good
+ * (5xx) is permanent; anything else that stops a mail, including a session
+ * that cannot start or breaks off, leaves it to be tried again. One whose
+ * turn comes after `stopAt`, or after `onSent` said stop, is not tried and
+ * comes back with when it is due.
  */
 export async function sendMails(
-  account: SmtpAccount,
+  account: SmtpAccount | null,
   mails: Mail[],
   open: (account: SmtpAccount) => Promise<SmtpConnection> = openTls,
   pace: MailPace = { anyGapMs: 0, samePersonGapMs: 0 },
@@ -261,11 +300,21 @@ export async function sendMails(
         outcomes.set(mail.id, { id: mail.id, ok: false, permanent, reason });
   };
   let connection: SmtpConnection | undefined;
+  let session: Session | undefined;
   try {
-    let session: Session | undefined;
     const lastTo = new Map(pace.lastSent ?? []);
     let last = pace.lastAny ?? Number.NEGATIVE_INFINITY;
     let stopped = false;
+    let linuxDoLeft = account
+      ? (limits.linuxDoLeft ?? Number.POSITIVE_INFINITY)
+      : 0;
+    let full = account ? "社区邮箱的发信额度用完了" : "没有配置社区邮箱";
+    // Used up after all (the 站长's own mail counts too): no more over SMTP
+    // in this run, this mail and the rest go the other way.
+    const usedUp = (error: SmtpError) => {
+      linuxDoLeft = 0;
+      full = `smtp ${error.code}: ${error.message}`.slice(0, 200);
+    };
     for (const mail of mails) {
       const due = Math.max(
         last + pace.anyGapMs,
@@ -279,43 +328,79 @@ export async function sendMails(
       }
       const wait = due - Date.now();
       if (wait > 0) await new Promise((resolve) => setTimeout(resolve, wait));
-      if (!session) {
+      if (account && linuxDoLeft > 0 && !session) {
         // Only now: a run that leaves every mail for later logs in for none.
-        connection = await open(account);
-        session = new Session(connection);
-        await session.expect([220]);
-        await session.send(`EHLO ${account.domain}`, [250]);
-        const credentials = base64(
-          encoder.encode(`\0${account.user}\0${account.password}`),
-        );
-        await session.send(`AUTH PLAIN ${credentials}`, [235]);
+        try {
+          connection = await open(account);
+          const opened = new Session(connection);
+          await opened.expect([220]);
+          await opened.send(`EHLO ${account.domain}`, [250]);
+          const credentials = base64(
+            encoder.encode(`\0${account.user}\0${account.password}`),
+          );
+          await opened.send(`AUTH PLAIN ${credentials}`, [235]);
+          session = opened;
+        } catch (error) {
+          if (!(error instanceof SmtpError && error.tooMany)) throw error;
+          usedUp(error);
+        }
       }
-      try {
-        await session.send(`MAIL FROM:<${address(account.user)}>`, [250]);
-        await session.send(`RCPT TO:<${address(mail.to)}>`, [250, 251]);
-        await session.send("DATA", [354]);
-        await session.write(messageOf(account, mail));
-        await session.expect([250]);
-        last = Date.now();
-        lastTo.set(mail.to, last);
-        outcomes.set(mail.id, { id: mail.id, ok: true, at: last });
-      } catch (error) {
-        if (!(error instanceof SmtpError) || error.code === 0) throw error;
-        outcomes.set(mail.id, {
-          id: mail.id,
+      let sent: { at: number; via: MailChannel } | undefined;
+      if (account && session && linuxDoLeft > 0) {
+        try {
+          await session.send(`MAIL FROM:<${address(account.user)}>`, [250]);
+          await session.send(`RCPT TO:<${address(mail.to)}>`, [250, 251]);
+          await session.send("DATA", [354]);
+          await session.write(messageOf(account, mail));
+          await session.expect([250]);
+          sent = { at: Date.now(), via: "linux_do" };
+          linuxDoLeft -= 1;
+        } catch (error) {
+          if (!(error instanceof SmtpError) || error.code === 0) throw error;
+          if (error.tooMany) usedUp(error);
+          else {
+            outcomes.set(mail.id, {
+              id: mail.id,
+              ok: false,
+              permanent: error.permanent,
+              reason: `smtp ${error.code}: ${error.message}`.slice(0, 200),
+            });
+            await session.send("RSET", [250]);
+            continue;
+          }
+        }
+      }
+      if (!sent) {
+        let other: FallbackOutcome = {
           ok: false,
-          permanent: error.permanent,
-          reason: `smtp ${error.code}: ${error.message}`.slice(0, 200),
-        });
-        await session.send("RSET", [250]);
-        continue;
+          permanent: false,
+          reason: full,
+        };
+        if (limits.fallback)
+          try {
+            other = await limits.fallback(mail);
+          } catch (error) {
+            other = {
+              ok: false,
+              permanent: false,
+              reason: `fallback: ${String(error)}`.slice(0, 200),
+            };
+          }
+        if (!other.ok) {
+          outcomes.set(mail.id, { id: mail.id, ...other });
+          continue;
+        }
+        sent = { at: other.at, via: "cloudflare" };
       }
+      last = sent.at;
+      lastTo.set(mail.to, last);
+      outcomes.set(mail.id, { id: mail.id, ok: true, ...sent });
       // Heard of before the next one starts: what went out is written down
       // before more can go.
       if (limits.onSent) {
         let goOn = false;
         try {
-          goOn = await limits.onSent({ id: mail.id, at: last });
+          goOn = await limits.onSent({ id: mail.id, ...sent });
         } catch {}
         if (!goOn) stopped = true;
       }

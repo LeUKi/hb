@@ -26,6 +26,7 @@
     "MINI_APP_CHANNEL": "sandbox",
     "MINI_APP_PUBLIC_KEY": "{\"keys\":[{\"kty\":\"EC\",\"crv\":\"P-256\",\"use\":\"sig\",\"alg\":\"ES256\",\"kid\":\"217dfe8a1dd6eaa1047673483e345d6808c171af4f66a6da98c580f36c003a88\",\"x\":\"pbVvvJPTHPqaWFO_BfVQU9ZsJ1cR-MNQfVQyGFgwyOI\",\"y\":\"T2EVZVbVR4xjnxZUxCFAYkj1yTQI5LruEs8umXxrwf4\"}]}",
     "LDC_TIMED_DRAW_ENABLED": "false",
+    "NOTICE_EMAIL_FROM": "notice@lafi.sh",
     "STAGE_SIMULATED_PAYMENTS": "true"
   },
   "d1_databases": [
@@ -128,6 +129,9 @@
     { "binding": "TOKEN_EVENTS", "dataset": "hb_token_requests_staging" }
   ],
   "services": [{ "binding": "CAP", "service": "hb-cap-staging" }],
+  "send_email": [
+    { "name": "NOTICE_EMAIL", "allowed_sender_addresses": ["notice@lafi.sh"] }
+  ],
   "triggers": {
     "crons": ["*/5 * * * *"]
   },

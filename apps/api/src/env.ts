@@ -67,6 +67,13 @@ type ApiEnvVars = {
   NOTICE_SMTP_PORT?: string;
   NOTICE_ALLOWED_LINUX_DO_IDS?: string;
   /**
+   * Cloudflare's 发信 (§2.5), for when the 社区's mailbox is full: the
+   * send_email binding, and the address on an onboarded domain it sends
+   * from. Without both, mail past the 社区's allowance fails.
+   */
+  NOTICE_EMAIL?: SendEmail;
+  NOTICE_EMAIL_FROM?: string;
+  /**
    * 个人令牌's statistics (docs/personal-token-design.md §8): each request
    * with a token is a data point here; the account and an API token with
    * Account Analytics Read let the pages read them back.

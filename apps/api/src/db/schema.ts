@@ -3394,14 +3394,21 @@ export const notifications = sqliteTable(
     reason: text("reason"),
     attempts: integer("attempts").notNull().default(0),
     createdAt: integer("created_at").notNull(),
+    /** A queued row's: when it is next due (§2.3); the cron goes by it. */
     updatedAt: integer("updated_at").notNull(),
     sentAt: integer("sent_at"),
+    /**
+     * Which way a sent one went (§2.5): the 社区's mailbox, or Cloudflare's
+     * 发信 once that is full. Each way's allowance is counted from these.
+     */
+    channel: text("channel", { enum: ["linux_do", "cloudflare"] }),
   },
   (table) => [
     uniqueIndex("notifications_dedupe_key_unique").on(table.dedupeKey),
     index("notifications_user_created_idx").on(table.userId, table.createdAt),
     index("notifications_status_updated_idx").on(table.status, table.updatedAt),
     index("notifications_created_idx").on(table.createdAt),
+    index("notifications_channel_sent_idx").on(table.channel, table.sentAt),
   ],
 );
 
@@ -3449,9 +3456,12 @@ export const squareWatchers = sqliteTable("square_watchers", {
 });
 
 /**
- * 私信通知's pace (docs/notification-design.md §2.3), set by the 站长 in
- * 网站管理: the 社区 drops mail that comes too close together, so any two
- * wait `any_gap_seconds` and two to one person `same_person_gap_seconds`.
+ * 私信通知's pace and allowances (docs/notification-design.md §2.3, §2.5),
+ * set by the 站长 in 网站管理: the 社区 drops mail that comes too close
+ * together, so any two wait `any_gap_seconds` and two to one person
+ * `same_person_gap_seconds`; the 社区's mailbox sends at most
+ * `linux_do_daily_cap` in any 24 hours, then Cloudflare's 发信 at most
+ * `cloudflare_monthly_cap` a month (Beijing time), then none.
  */
 export const noticeSettings = sqliteTable(
   "notice_settings",
@@ -3459,6 +3469,10 @@ export const noticeSettings = sqliteTable(
     id: text("id").primaryKey(),
     anyGapSeconds: integer("any_gap_seconds").notNull(),
     samePersonGapSeconds: integer("same_person_gap_seconds").notNull(),
+    linuxDoDailyCap: integer("linux_do_daily_cap").notNull().default(50),
+    cloudflareMonthlyCap: integer("cloudflare_monthly_cap")
+      .notNull()
+      .default(3000),
     version: integer("version").notNull().default(1),
     updatedBy: text("updated_by").references(() => users.id),
     updatedAt: integer("updated_at").notNull(),

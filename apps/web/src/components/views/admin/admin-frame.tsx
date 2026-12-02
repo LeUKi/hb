@@ -100,7 +100,7 @@ const tabs: {
     to: "/admin/settings",
     label: "网站设置",
     description:
-      "口令尝试间隔、私信通知的间隔、个人令牌、🐟额和它的平台应用，保存后立即生效。",
+      "口令尝试间隔、私信通知的间隔和额度、个人令牌、🐟额和它的平台应用，保存后立即生效。",
     refreshable: false,
   },
   {
