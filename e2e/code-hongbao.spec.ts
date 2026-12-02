@@ -1263,9 +1263,9 @@ test.describe("代码判定红包", () => {
   });
 
   // The sender's 名单 line under a name (roster.tsx, the detail span) holds
-  // 第 N 次领到, the 输入, 判定器给 …，按上限发 … and 已存入🐟额: in the 480px
-  // dialog it wraps rather than squeezing the input or running over the
-  // time and the amount (07 §6 “写他的输入和发了多少”).
+  // 第 N 次领到, the 输入 and 判定器给 …，按上限发 …: in the 480px dialog it
+  // wraps rather than squeezing the input or running over the time and the
+  // amount (07 §6 “写他的输入和发了多少”).
   test("名单（红包作者）：输入看得见，那行小字不压到右边的时间和金额", async ({
     page,
   }) => {
@@ -1286,6 +1286,69 @@ test.describe("代码判定红包", () => {
         (element) => element.scrollWidth <= element.clientWidth,
       ),
     ).toBe(true);
+  });
+
+  // 2026-12-02: a game's ticket as the 输入 ran to six lines a row, every
+  // row said 第 1 次领到 and 已存入🐟额. Now the 输入 is one line that opens
+  // on a tap, 第 N 次 shows from the second, and 🐟额 is said once above.
+  test("名单（红包作者）：长输入一行，点开看全；第 1 次不写；🐟额只在上面说一次", async ({
+    page,
+  }) => {
+    const ticket = `kd3.1794568432781.328152.464.k1.${"wchauvC2LPROWWBNKER_fdj88B2FVeS053".repeat(3)}`;
+    await mockSession(page, author);
+    await mockCodeHongbao(page);
+    await mockLive(page);
+    await mockSenderReads(page);
+    // Registered last, so it answers first: one more row, a first claim.
+    await page.route(`**/api/me/activities/${id}/claims**`, (route) =>
+      route.fulfill({
+        json: {
+          items: [
+            {
+              id: "claim-白菜",
+              activity: { id, title, status: "active", funding: "balance" },
+              rewardType: "ldc",
+              claimedAt: new Date(Date.parse(openedAt) + 30_000).toISOString(),
+              amount: "0.30",
+              judge: { input: ticket, attempt: 1 },
+              claimant: {
+                id: "cabbage",
+                username: "白菜",
+                displayName: "白菜",
+                avatarUrl: null,
+              },
+            },
+          ],
+          nextCursor: null,
+        } satisfies AuthorClaimList,
+      }),
+    );
+    await openApp(page, path);
+    await page.locator("#roster-entry").click();
+    const roster = page.getByRole("dialog", { name: "参与名单" });
+    await expect(
+      roster.getByText(
+        "这是你发的红包，每个人下面会多显示输入，只有你能看到。领到的都已存入各自的🐟额。",
+      ),
+    ).toBeVisible();
+    const row = roster.getByRole("listitem").filter({ hasText: "白菜" });
+    await expect(row).toBeVisible();
+    await expect(row).not.toContainText("次领到");
+    await expect(row.getByText("已存入🐟额")).toHaveCount(0);
+    const open = row.getByRole("button", { name: /输入/ });
+    await expect(open).toHaveAttribute("aria-expanded", "false");
+    const text = row.getByText(ticket, { exact: true });
+    const closed = (await text.boundingBox())?.height ?? 0;
+    expect(
+      await text.evaluate(
+        (element) => element.scrollWidth > element.clientWidth,
+      ),
+    ).toBe(true);
+    await open.click();
+    await expect(open).toHaveAttribute("aria-expanded", "true");
+    expect((await text.boundingBox())?.height ?? 0).toBeGreaterThan(closed * 2);
+    await open.click();
+    await expect(open).toHaveAttribute("aria-expanded", "false");
   });
 
   test("代码弹窗（领的人，进行中）：代码结束后才公开，只有指纹、封存值和不联网", async ({

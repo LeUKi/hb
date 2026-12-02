@@ -59,6 +59,28 @@ function metaLine(activity: HongbaoActivity, view: PublicView) {
   return parts.join(" · ");
 }
 
+/**
+ * The line above the sender's own 名单: what the rows show only them, and
+ * for a 🐟额红包 that every share went into 🐟额, said once here rather
+ * than on every row (2026-12-02).
+ */
+function senderNote(
+  participation: HongbaoActivity["participation"],
+  fish: boolean,
+) {
+  const typed =
+    participation === "password"
+      ? "口令"
+      : participation === "code"
+        ? "输入"
+        : "";
+  if (!fish)
+    return `这是你发的红包，每个人下面会多显示${typed ? `${typed}和` : ""}付款状态，只有你能看到。`;
+  return typed
+    ? `这是你发的红包，每个人下面会多显示${typed}，只有你能看到。领到的都已存入各自的🐟额。`
+    : "这是你发的红包，领到的都已存入各自的🐟额。";
+}
+
 /** How many people a list holds, as the public counts say (none if fuzzy). */
 function totalOf(view: PublicView, kind: RosterKind) {
   if (view.quantity.kind !== "exact") return null;
@@ -150,15 +172,12 @@ export function RosterPanel({
     const payment = row.payment
       ? { id: row.payment.id, state: row.payment.status }
       : null;
-    // A 🐟额红包's claims and prizes went into 🐟额 (balance-design §14).
-    const fish = activity.fish && kind !== "registrations";
     // 自领: the sender's own, no payment (docs/self-claim-design.md).
     const self = row.titles.includes("self");
-    if (!row.password && !payment && !fish && !self && !row.judge) return null;
+    if (!row.password && !payment && !self && !row.judge) return null;
     return {
       password: row.password ?? null,
       payment,
-      fish,
       self,
       ...(row.judge ? { judge: row.judge } : {}),
     };
@@ -196,16 +215,7 @@ export function RosterPanel({
         {proof}
         {data.author && (
           <p className="flex items-center justify-between gap-2 text-xs text-gold-ink">
-            <span>
-              这是你发的红包，每个人下面会多显示
-              {activity.participation === "password"
-                ? "口令和"
-                : activity.participation === "code"
-                  ? "输入和"
-                  : ""}
-              {activity.fish ? "到账状态" : "付款状态"}
-              ，只有你能看到。
-            </span>
+            <span>{senderNote(activity.participation, activity.fish)}</span>
             {/* 代码判定's inputs show as typed (05 §3); 口令 hide until asked. */}
             {activity.participation === "password" && !view.ended && (
               <RevealToggle

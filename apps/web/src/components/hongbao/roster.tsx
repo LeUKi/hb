@@ -78,12 +78,14 @@ export function RosterHeader({
   );
 }
 
-/** What only the sender sees on a row: the 口令 used and the payment. */
+/**
+ * What only the sender sees on a row: the 口令 used and the payment. A
+ * 🐟额红包's shares all went into 🐟额, said once above the list rather
+ * than on every row (2026-12-02).
+ */
 export type RowDetail = {
   password: string | null;
   payment: { id: string; state: PaymentState } | null;
-  /** A 🐟额红包's share: in the person's 🐟额, no payment to follow. */
-  fish?: boolean;
   /** 自领: the sender's own share, never paid (docs/self-claim-design.md). */
   self?: boolean;
   /** 代码判定: what was typed, and the code's own number when pulled in. */
@@ -96,6 +98,52 @@ const pulledIn = {
   floor: "按每份至少发",
   last: "最后一份发",
 } as const;
+
+/**
+ * What was typed (口令 or 代码判定's 输入), on one line cut short: a long
+ * one (a game's ticket ran to six lines, 2026-12-02) opens to the whole of
+ * it on a tap, and closes on another. Short ones never cut, so they are
+ * plain text.
+ */
+function Typed({
+  label,
+  text,
+  shown,
+  seed,
+}: {
+  label: string;
+  text: string;
+  shown: boolean;
+  seed: string;
+}) {
+  const [open, setOpen] = useState(false);
+  const inner = (
+    <>
+      <span className="shrink-0">{label}</span>
+      <PasswordText
+        text={text}
+        shown={shown}
+        seed={seed}
+        wrap={open}
+        className="min-w-0"
+      />
+    </>
+  );
+  const shape = "flex min-w-[8em] flex-1 items-baseline gap-1";
+  return text.length > 12 ? (
+    <button
+      type="button"
+      aria-expanded={open}
+      title={open ? "收起" : "展开完整内容"}
+      onClick={() => setOpen((value) => !value)}
+      className={`${shape} cursor-pointer text-left`}
+    >
+      {inner}
+    </button>
+  ) : (
+    <span className={shape}>{inner}</span>
+  );
+}
 
 /**
  * A row's line, a squircle only when it is the viewer's own: no other row
@@ -125,13 +173,16 @@ function Row({
   passwordsShown: boolean;
   onPayment?: (id: string) => void;
 }) {
+  // 代码判定: from the second time on; the first is what every claim is.
+  const again =
+    row.attempt !== undefined && row.attempt !== null && row.attempt > 1;
   return (
     <ListItem>
       <RowShape you={row.you}>
         <div
           title={fullTime(row.at)}
           className={`grid items-center gap-x-2 px-4 transition-[grid-template-columns,column-gap] duration-[420ms] ease-[cubic-bezier(0.2,0,0,1)] @wide/window:gap-x-2.5 ${columns[kind]} ${
-            detail || row.attempt ? "py-1.5" : "h-10"
+            detail || again ? "py-1.5" : "h-10"
           } ${row.you ? "bg-gold-soft" : ""}`}
         >
           {/* The column heads are hidden from screen readers (the list
@@ -170,36 +221,29 @@ function Row({
               )}
               <TitleBadges titles={row.titles} className="shrink-0" />
             </span>
-            {(detail || row.attempt) && (
-              // Wraps rather than squeezing: the input needs room to read.
+            {(detail || again) && (
+              // One line: what was typed, cut short, then the state at its
+              // end; the rest wraps only when the window is too narrow.
               <span className="flex min-w-0 flex-wrap items-baseline gap-x-2 gap-y-0.5 text-xs text-ink-3">
                 {/* 代码判定: on which of their judged submissions (05 §7). */}
-                {row.attempt && (
+                {again && (
                   <span className="shrink-0">第 {row.attempt} 次领到</span>
                 )}
                 {detail?.password && (
-                  <span className="flex min-w-0 items-baseline gap-1">
-                    <span className="shrink-0">口令</span>
-                    <PasswordText
-                      text={detail.password}
-                      shown={passwordsShown}
-                      seed={row.id}
-                      wrap
-                      className="min-w-0"
-                    />
-                  </span>
+                  <Typed
+                    label="口令"
+                    text={detail.password}
+                    shown={passwordsShown}
+                    seed={row.id}
+                  />
                 )}
                 {detail?.judge && (
-                  <span className="flex min-w-0 max-w-full items-baseline gap-1">
-                    <span className="shrink-0">输入</span>
-                    <PasswordText
-                      text={detail.judge.input}
-                      shown={passwordsShown}
-                      seed={row.id}
-                      wrap
-                      className="min-w-0"
-                    />
-                  </span>
+                  <Typed
+                    label="输入"
+                    text={detail.judge.input}
+                    shown={passwordsShown}
+                    seed={row.id}
+                  />
                 )}
                 {detail?.judge?.asked && detail.judge.note && (
                   <span className="shrink-0">
@@ -208,7 +252,7 @@ function Row({
                     {row.amount ? shownAmount(row.amount, unit).text : ""}
                   </span>
                 )}
-                {detail?.self ? (
+                {detail?.self && (
                   <span className="inline-flex shrink-0 items-center gap-1 text-ink-3">
                     <span
                       aria-hidden="true"
@@ -216,18 +260,6 @@ function Row({
                     />
                     自领
                   </span>
-                ) : (
-                  detail?.fish && (
-                    <span
-                      className={`inline-flex shrink-0 items-center gap-1 ${paymentText.success}`}
-                    >
-                      <span
-                        aria-hidden="true"
-                        className="size-1.5 rounded-full bg-current"
-                      />
-                      已存入🐟额
-                    </span>
-                  )
                 )}
                 {/* A 三方积分 payout (pp_…) has no 付款详情 page here:
                     its state only (third-party-points §15 no. 8). */}
