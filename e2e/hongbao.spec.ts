@@ -911,6 +911,29 @@ test.describe("红包页", () => {
     ).toBeVisible();
     await expect(main.getByText("发放异常")).toHaveCount(0);
     expect(resends).toHaveLength(1);
+
+    // Under it, 验证 LINUX DO Credit 账户 for the next one (docs/ldc-verify-design.md §6).
+    await page.route("**/api/me/credit-verification", (route) =>
+      route.fulfill({
+        json: {
+          verification: {
+            block: null,
+            retryAt: null,
+            verifiedAt: null,
+            latest: null,
+          },
+        },
+      }),
+    );
+    await page.reload();
+    await expect(
+      main.getByText(
+        "开好账户后，可以验证一下你的 LINUX DO Credit 账户，下次领到的就能到账。",
+      ),
+    ).toBeVisible();
+    await expect(
+      main.getByRole("button", { name: "验证 LINUX DO Credit 账户" }),
+    ).toHaveCount(1);
   });
 
   test("社区里复制的地址，表情成了 :名字:：打开和粘进指令框都到这个红包", async ({

@@ -278,8 +278,9 @@ async function checkTransfer(
         "站长的 Credit 账户收不了本站发出的 LDC",
       );
     const hour = await env.DB.prepare(
+      // 验证 LINUX DO Credit 账户's, paid from the 站长's 🐟额, are not theirs.
       `SELECT COUNT(*) AS count,MIN(created_at) AS oldest FROM balance_withdrawals
-      WHERE user_id=? AND created_at>?`,
+      WHERE user_id=? AND created_at>? AND request_id NOT LIKE 'credit-verify:%'`,
     )
       .bind(senderId, Date.now() - HOUR_MS)
       .first<{ count: number; oldest: number | null }>();

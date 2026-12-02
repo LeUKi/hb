@@ -14,6 +14,7 @@ import {
 } from "../../lib/commands";
 import { schemeLabels } from "../../lib/scheme";
 import { useSessionUser } from "../../lib/session";
+import { CreditVerify } from "../hongbao/credit-verify";
 import { GateChip } from "../omnibox/suggestions";
 import { CommandLink } from "../shell/command-link";
 import { radius, Squircle } from "../ui/squircle";
@@ -286,7 +287,14 @@ export const claimChapters: HelpChapter[] = [
       {
         id: "q-no-credit",
         q: "提示没有 Credit 账户怎么办？",
-        a: `领 LDC 要有 LINUX DO Credit 账户，没有时这一笔先不发。去 Credit 站开好账户，在被拒后 ${PAYMENT_RESEND_MINUTES} 分钟内回到红包站的红包页点“重新发送”（只能一次），就会到账；过了时间，这一份就不再发放。`,
+        a: (
+          <>
+            <p>
+              {`领 LDC 要有 LINUX DO Credit 账户，没有时这一笔先不发。去 Credit 站开好账户，在被拒后 ${PAYMENT_RESEND_MINUTES} 分钟内回到红包站的红包页点“重新发送”（只能一次），就会到账；过了时间，这一份就不再发放。`}
+            </p>
+            <CreditVerify variant="help" />
+          </>
+        ),
       },
       {
         id: "q-points-reward",

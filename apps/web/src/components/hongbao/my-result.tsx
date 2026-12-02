@@ -50,6 +50,7 @@ import { Squircle } from "../ui/squircle";
 import { StatusChip } from "../ui/status-chip";
 import { useNow } from "./clock";
 import { Countdown } from "./cover-data";
+import { CreditVerify } from "./credit-verify";
 import { CountUp } from "./parts";
 import { TitleBadges } from "./title-badge";
 
@@ -317,13 +318,21 @@ function NoCreditAccount({
   );
 }
 
-/** Past its one 重新发送: it is not paid. */
+/**
+ * Past its one 重新发送: it is not paid. Under it, 验证 LINUX DO Credit 账户
+ * (docs/ldc-verify-design.md §6), so the next one gets there.
+ */
 function NotResent() {
   return (
     <Callout icon={UserRoundX} title="发放失败" className="w-full text-left">
-      LINUX DO Credit 站未找到你的账户。重新发送仅限被拒后{" "}
-      {PAYMENT_RESEND_MINUTES}{" "}
-      分钟内一次，现已无法重新发送，本次奖励发放已终止。
+      <p>
+        LINUX DO Credit 站未找到你的账户。重新发送仅限被拒后{" "}
+        {PAYMENT_RESEND_MINUTES}{" "}
+        分钟内一次，现已无法重新发送，本次奖励发放已终止。
+      </p>
+      <div className="mt-2.5">
+        <CreditVerify variant="result" />
+      </div>
     </Callout>
   );
 }
@@ -892,10 +901,17 @@ export function MyResult({
                 resend={resend}
               />
             ) : (
-              <PaymentNote
-                payment={payment}
-                resending={resent && payment.status !== "confirmed"}
-              />
+              <>
+                <PaymentNote
+                  payment={payment}
+                  resending={resent && payment.status !== "confirmed"}
+                />
+                {/* Ended for want of an account (docs/ldc-verify-design.md §6). */}
+                {payment.status === "failed" &&
+                  payment.reason === "recipient" && (
+                    <CreditVerify variant="result" />
+                  )}
+              </>
             )
           ) : (
             mine.kind === "registered" && (

@@ -153,7 +153,12 @@ function WithdrawalRow({ withdrawal }: { withdrawal: BalanceWithdrawal }) {
             aria-hidden="true"
           />
           <span className="grid min-w-0 flex-1 gap-0.5">
-            <span className="text-sm font-medium text-ink">转出</span>
+            <span className="truncate text-sm font-medium text-ink">
+              {/* 验证 LINUX DO Credit 账户: the 站长's 0.01 to someone. */}
+              {withdrawal.verification
+                ? `验证 @${withdrawal.recipientUsername} 的 Credit 账户`
+                : "转出"}
+            </span>
             <span className="text-xs text-ink-3 tabular-nums">
               {clockSeconds(withdrawal.createdAt)}
             </span>

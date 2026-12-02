@@ -149,6 +149,11 @@ export const balanceSettingsSchema = z.strictObject({
   tipEnabled: z.boolean().optional(),
   /** 免密打赏: from one's own 商户 or 🐟额; left as it is when absent. */
   tipPasswordFreeEnabled: z.boolean().optional(),
+  /**
+   * 验证 LINUX DO Credit 账户 (docs/ldc-verify-design.md); left as it is
+   * when absent.
+   */
+  creditVerifyEnabled: z.boolean().optional(),
 });
 export type BalanceSettingsInput = z.infer<typeof balanceSettingsSchema>;
 
@@ -294,6 +299,81 @@ export type BalanceWithdrawal = {
   wait: WithdrawalWait | null;
   /** When a wait for the daily limit ends. */
   resumeAt: number | null;
+  /**
+   * 验证 LINUX DO Credit 账户: the 站长's 0.01 to someone else's account
+   * (docs/ldc-verify-design.md), not a 转出 to their own.
+   */
+  verification?: true;
+};
+
+/**
+ * 验证 LINUX DO Credit 账户 (docs/ldc-verify-design.md): 0.01 LDC to the
+ * person's own Credit account, from the 站长's 🐟额; once it gets there,
+ * never again. A try that did not (no account) may be made again 10
+ * minutes on, 3 a day (Beijing).
+ */
+export const CREDIT_VERIFY = {
+  amountMinor: 1,
+  retryMinutes: 10,
+  triesPerDay: 3,
+  /** Its 转出's request id starts so: the 站长's records tell it apart. */
+  requestPrefix: "credit-verify:",
+} as const;
+
+/** How a try ended, or that it has not yet. */
+export type CreditVerifyResult =
+  | "sending"
+  | "passed"
+  | "no_account"
+  | "unavailable";
+
+/**
+ * Why one cannot be started now: switched off (or 转出 is), the 站长
+ * (Credit pays no one to themselves), paid here before, verified, one under
+ * way, three today, or ten minutes not yet past the last.
+ */
+export type CreditVerifyBlock =
+  | "off"
+  | "owner"
+  | "paid"
+  | "verified"
+  | "sending"
+  | "daily"
+  | "wait";
+
+export type CreditVerifyView = {
+  block: CreditVerifyBlock | null;
+  /** daily / wait: when one may be started again (ms). */
+  retryAt: number | null;
+  /** verified: when its 0.01 arrived (ms). */
+  verifiedAt: number | null;
+  /** The latest try. */
+  latest: {
+    id: string;
+    result: CreditVerifyResult;
+    /** While sending: what its 转出's payment waits on. */
+    wait: WithdrawalWait | null;
+    createdAt: number;
+    endedAt: number | null;
+  } | null;
+};
+
+export const startCreditVerifySchema = z.strictObject({
+  requestId: z.uuid(),
+});
+export type StartCreditVerifyInput = z.infer<typeof startCreditVerifySchema>;
+
+/** 网站管理: how it went, and what the 站长 has left to pay with. */
+export type CreditVerifyStats = {
+  enabled: boolean;
+  passedToday: number;
+  passed: number;
+  noAccount: number;
+  sending: number;
+  /** What the passed ones took from the 站长's 🐟额. */
+  spentMinor: number;
+  /** The 站长's 🐟额 可用: each try takes 0.01 of it. */
+  ownerAvailableMinor: number;
 };
 
 export type BalanceEntryKind =

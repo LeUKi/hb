@@ -15,6 +15,12 @@ export function claimPaymentRemark(author: string, title: string) {
 /** What a person reads with their own 🐟额 转出. */
 export const WITHDRAWAL_REMARK = "hb.lafi.sh 🐟额转出";
 
+/**
+ * What someone reads with the 0.01 of 验证 LINUX DO Credit 账户
+ * (docs/ldc-verify-design.md §2).
+ */
+export const CREDIT_VERIFY_REMARK = "hb.lafi.sh 账户验证";
+
 /** What a 转账's recipient reads with it, in Credit (balance-design §16). */
 export function transferPaymentRemark(sender: string) {
   return `hb.lafi.sh 🐟额转账 @${sender}`;
@@ -37,6 +43,12 @@ export async function paymentRemark(
   if (task.source === "withdrawal") {
     if (!task.withdrawalId) return WITHDRAWAL_REMARK;
     try {
+      const verification = await env.DB.prepare(
+        "SELECT 1 AS found FROM credit_verifications WHERE withdrawal_id=?",
+      )
+        .bind(task.withdrawalId)
+        .first<{ found: number }>();
+      if (verification) return CREDIT_VERIFY_REMARK;
       const transfer = await env.DB.prepare(
         `SELECT u.username FROM balance_transfers t JOIN users u ON u.id=t.from_user_id
          WHERE t.withdrawal_id=?`,

@@ -170,7 +170,9 @@ export function ordinaryPaymentSql(alias: "p") {
 /**
  * Rechecked in the send-intent batch: the 转出 is still 发放中 with its 🐟
  * held whole, from the platform app, to its own person's Credit account or,
- * for a 转账 to a Credit account, its recipient's (balance-design §16);
+ * for a 转账 to a Credit account, its recipient's (balance-design §16), or
+ * for 验证 LINUX DO Credit 账户, the 0.01 to the person it is for
+ * (docs/ldc-verify-design.md; trigger payment_claim_policy_insert, 0078);
  * never the platform app's author's, whom Credit cannot pay.
  */
 export function withdrawalPaymentIdentitySql(alias: "p" | "payment_tasks") {
@@ -179,7 +181,8 @@ export function withdrawalPaymentIdentitySql(alias: "p" | "payment_tasks") {
     AND ${alias}.recovery_policy='withdrawal_same_order_v1'
     AND EXISTS(SELECT 1 FROM balance_withdrawals w
       JOIN balance_locks l ON l.withdrawal_id=w.id AND l.status='active' AND l.remaining_minor=w.debit_minor
-      JOIN users u ON u.id=COALESCE((SELECT t.to_user_id FROM balance_transfers t WHERE t.withdrawal_id=w.id), w.user_id)
+      JOIN users u ON u.id=COALESCE((SELECT t.to_user_id FROM balance_transfers t WHERE t.withdrawal_id=w.id),
+        (SELECT v.user_id FROM credit_verifications v WHERE v.withdrawal_id=w.id AND w.debit_minor=1), w.user_id)
       JOIN merchants m ON m.id=w.merchant_id
       WHERE w.id=${alias}.withdrawal_id AND w.status='sending'
         AND m.kind='platform' AND m.mode='real' AND m.author_id!=u.id

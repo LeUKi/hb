@@ -933,6 +933,11 @@ export const paymentTasks = sqliteTable(
       sql`${table.createdAt} DESC`,
       sql`${table.id} DESC`,
     ),
+    /** Whether someone was ever paid here (docs/ldc-verify-design.md §1). */
+    index("payment_tasks_recipient_status_idx").on(
+      table.recipientId,
+      table.status,
+    ),
     check(
       "payment_tasks_mode_valid",
       sql`${table.mode} IN ('simulation','real')`,
@@ -1294,6 +1299,13 @@ export const balanceSettings = sqliteTable(
     tipPasswordFreeEnabled: integer("tip_password_free_enabled", {
       mode: "boolean",
     })
+      .notNull()
+      .default(false),
+    /**
+     * 验证 LINUX DO Credit 账户 (docs/ldc-verify-design.md): someone never
+     * paid here may have 0.01 LDC sent to their own Credit account.
+     */
+    creditVerifyEnabled: integer("credit_verify_enabled", { mode: "boolean" })
       .notNull()
       .default(false),
     updatedAt: integer("updated_at").notNull(),
@@ -1757,6 +1769,39 @@ export const balanceWithdrawals = sqliteTable(
       sql`(${table.status} = 'sending' AND ${table.sentAt} IS NULL AND ${table.failedAt} IS NULL AND ${table.failureReason} IS NULL)
         OR (${table.status} = 'sent' AND ${table.sentAt} IS NOT NULL AND ${table.failedAt} IS NULL AND ${table.failureReason} IS NULL)
         OR (${table.status} = 'failed' AND ${table.sentAt} IS NULL AND ${table.failedAt} IS NOT NULL AND ${table.failureReason} IN ('recipient','self_payment','configuration','validation'))`,
+    ),
+  ],
+);
+
+/**
+ * 验证 LINUX DO Credit 账户 (docs/ldc-verify-design.md): each try, a 0.01
+ * LDC 转出 from the 站长's 🐟额 to the person's own Credit account. Its
+ * result is its 转出's.
+ */
+export const creditVerifications = sqliteTable(
+  "credit_verifications",
+  {
+    id: text("id").primaryKey(),
+    userId: text("user_id")
+      .notNull()
+      .references(() => users.id),
+    withdrawalId: text("withdrawal_id")
+      .notNull()
+      .references(() => balanceWithdrawals.id),
+    requestId: text("request_id").notNull(),
+    createdAt: integer("created_at").notNull(),
+  },
+  (table) => [
+    uniqueIndex("credit_verifications_withdrawal_unique").on(
+      table.withdrawalId,
+    ),
+    uniqueIndex("credit_verifications_request_unique").on(
+      table.userId,
+      table.requestId,
+    ),
+    index("credit_verifications_user_time_idx").on(
+      table.userId,
+      table.createdAt,
     ),
   ],
 );

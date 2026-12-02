@@ -149,6 +149,105 @@ test.describe("帮助中心", () => {
     }
   });
 
+  // 验证 LINUX DO Credit 账户 (docs/ldc-verify-design.md §6).
+  test("领红包：没有 Credit 账户那一问里验证 LINUX DO Credit 账户，先问一句，等结果，没找到账户说去开通", async ({
+    page,
+  }) => {
+    await mockSession(page, viewer);
+    type View = {
+      block: string | null;
+      retryAt: number | null;
+      verifiedAt: number | null;
+      latest: {
+        id: string;
+        result: string;
+        wait: string | null;
+        createdAt: number;
+        endedAt: number | null;
+      } | null;
+    };
+    let view: View = {
+      block: null,
+      retryAt: null,
+      verifiedAt: null,
+      latest: null,
+    };
+    const posts: unknown[] = [];
+    await page.route("**/api/me/credit-verification", (route, request) => {
+      if (request.method() === "POST") {
+        posts.push(request.postDataJSON());
+        view = {
+          block: "sending",
+          retryAt: null,
+          verifiedAt: null,
+          latest: {
+            id: "v1",
+            result: "sending",
+            wait: "queued",
+            createdAt: Date.now(),
+            endedAt: null,
+          },
+        };
+      }
+      return route.fulfill({ json: { verification: view } });
+    });
+    await openApp(page, "/help/claim#q-no-credit");
+    const question = page.locator("#q-no-credit");
+    const button = question.getByRole("button", {
+      name: "验证 LINUX DO Credit 账户",
+    });
+    await expect(button).toBeVisible();
+
+    // Asked first; 再等等 sends nothing.
+    await button.click();
+    const ask = page.getByRole("dialog", { name: "确定验证？" });
+    await expect(ask).toContainText("hb.lafi.sh 账户验证");
+    await ask.getByRole("button", { name: "再等等" }).click();
+    await expect(ask).toHaveCount(0);
+    expect(posts).toEqual([]);
+    await button.click();
+    await ask.getByRole("button", { name: "验证", exact: true }).click();
+    await expect(ask).toHaveCount(0);
+    expect(posts).toEqual([{ requestId: expect.any(String) }]);
+    await expect(question.locator("p[role=status]")).toHaveText(
+      "正在给你的 Credit 账户打 0.01 LDC，稍等十几秒。",
+    );
+    await expect(
+      question.getByRole("button", { name: "正在验证…" }),
+    ).toHaveAttribute("aria-disabled", "true");
+
+    // Credit found no account: say so, where to open one, when to try again.
+    const retryAt = Date.now() + 10 * 60_000;
+    view = {
+      block: "wait",
+      retryAt,
+      verifiedAt: null,
+      latest: {
+        id: "v1",
+        result: "no_account",
+        wait: null,
+        createdAt: Date.now(),
+        endedAt: Date.now(),
+      },
+    };
+    await expect(question.locator("p[role=status]")).toHaveText(
+      "Credit 站没有找到你的账户。去 credit.linux.do 开通后，再回来验证。",
+      { timeout: 6_000 },
+    );
+    await expect(
+      question.getByRole("link", { name: /开通 Credit 账户/ }),
+    ).toHaveAttribute("href", "https://credit.linux.do");
+    await expect(question).toContainText("以后可以再验证一次。");
+
+    // Someone paid here before is told why, with no button.
+    view = { block: "paid", retryAt: null, verifiedAt: null, latest: null };
+    await page.reload();
+    await expect(question).toContainText(
+      "你在本站收到过 LDC，你的 Credit 账户没问题，不用验证。",
+    );
+    await expect(button).toHaveCount(0);
+  });
+
   test("领红包：人机验证两种分开测，不领任何红包；加载不出来时说原因，再按一次重测", async ({
     page,
   }) => {
@@ -242,7 +341,7 @@ test.describe("帮助中心", () => {
       question.getByRole("paragraph").filter({ hasText: cloudflarePassed }),
     ).toBeVisible();
     await expect(
-      question.getByRole("status").filter({ hasText: cloudflarePassed }),
+      question.locator("p[role=status]").filter({ hasText: cloudflarePassed }),
     ).toHaveCount(1);
     await expect(question.getByRole("alert")).toBeHidden();
     expect(
@@ -256,7 +355,7 @@ test.describe("帮助中心", () => {
     const capPassed = "通过了，现在的网络和浏览器能完成 Cap 验证。";
     await expect(question.getByText(capPassed).first()).toBeVisible();
     await expect(
-      question.getByRole("status").filter({ hasText: capPassed }),
+      question.locator("p[role=status]").filter({ hasText: capPassed }),
     ).toHaveCount(1);
     expect(cap).toEqual(["challenge", "redeem"]);
     expect(writes).toEqual([]);

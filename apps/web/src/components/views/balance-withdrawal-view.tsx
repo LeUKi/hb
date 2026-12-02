@@ -52,12 +52,25 @@ const failureText = {
   validation: "Credit 站没有接受这个数量，换个数量再试。",
 } as const;
 
+/**
+ * 验证 LINUX DO Credit 账户 (docs/ldc-verify-design.md): the 站长's 0.01 to
+ * someone else's account reads as that, not as a 转出 to their own.
+ */
+const titleOf = (withdrawal: BalanceWithdrawal) =>
+  withdrawal.verification
+    ? `验证 @${withdrawal.recipientUsername} 的 Credit 账户`
+    : "转出";
+const accountOf = (withdrawal: BalanceWithdrawal) =>
+  withdrawal.verification
+    ? `@${withdrawal.recipientUsername} 的 Credit 账户`
+    : `你的 Credit 账户 @${withdrawal.recipientUsername}`;
+
 /** What a 转出 has been through, oldest first. */
 function withdrawalSteps(withdrawal: BalanceWithdrawal): PaymentStep[] {
   const steps: PaymentStep[] = [
     {
       at: withdrawal.createdAt,
-      title: "申请转出",
+      title: withdrawal.verification ? titleOf(withdrawal) : "申请转出",
       detail: `从可用里转出 ${fishText(withdrawal.debitMinor)} 🐟`,
       tone: "done",
     },
@@ -66,7 +79,7 @@ function withdrawalSteps(withdrawal: BalanceWithdrawal): PaymentStep[] {
     steps.push({
       at: withdrawal.sentAt,
       title: "已发放",
-      detail: `发到你的 Credit 账户 @${withdrawal.recipientUsername}`,
+      detail: `发到${accountOf(withdrawal)}`,
       tone: "done",
     });
   else if (withdrawal.status === "failed" && withdrawal.failedAt !== null)
@@ -112,7 +125,7 @@ function Withdrawal({ user, id }: { user: SessionUser; id: string }) {
         <Page>
           <PageHeader
             back={{ label: "🐟额", href: "/balance" }}
-            title="转出"
+            title={titleOf(withdrawal)}
             description={clockSeconds(withdrawal.createdAt)}
           />
           <Panel className="grid gap-4 p-5">
@@ -134,9 +147,16 @@ function Withdrawal({ user, id }: { user: SessionUser; id: string }) {
             <p role="status" className="text-sm text-ink-2">
               <MorphLabel fit={false}>
                 {withdrawal.status === "sent"
-                  ? `已发到你的 Credit 账户 @${withdrawal.recipientUsername}。`
+                  ? `已发到${accountOf(withdrawal)}。`
                   : withdrawal.status === "failed"
-                    ? `转出失败，🐟 已退回你的🐟额。${withdrawal.failure ? failureText[withdrawal.failure] : ""}`
+                    ? `转出失败，🐟 已退回你的🐟额。${
+                        withdrawal.verification &&
+                        withdrawal.failure === "recipient"
+                          ? `Credit 站里找不到 @${withdrawal.recipientUsername} 的账户。`
+                          : withdrawal.failure
+                            ? failureText[withdrawal.failure]
+                            : ""
+                      }`
                     : withdrawalWaitText(withdrawal)}
               </MorphLabel>
             </p>

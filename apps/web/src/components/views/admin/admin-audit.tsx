@@ -28,6 +28,10 @@ const balanceLabels: Record<
   pageEnabled: ["附带网页", (value) => (value ? "开" : "关")],
   tipEnabled: ["打赏", (value) => (value ? "开" : "关")],
   tipPasswordFreeEnabled: ["免密打赏", (value) => (value ? "开" : "关")],
+  creditVerifyEnabled: [
+    "验证 LINUX DO Credit 账户",
+    (value) => (value ? "开" : "关"),
+  ],
   topupFeePercent: ["流转费率", (value) => `${value}%`],
   // Named as in 网站设置 (sweep 2026-11-21 ADM-10).
   withdrawFeePercent: ["分发费率", (value) => `${value}%`],

@@ -7,6 +7,7 @@ import {
   amountToMinor,
   BALANCE_LIMITS,
   type BalanceWithdrawal,
+  CREDIT_VERIFY,
   type CreateWithdrawalInput,
   formatAmount,
   quoteWithdraw,
@@ -110,6 +111,9 @@ export function withdrawalView(
     failure: row.failure_reason,
     wait: waiting?.wait ?? (row.status === "sending" ? "queued" : null),
     resumeAt: waiting?.resumeAt ?? null,
+    ...(row.request_id.startsWith(CREDIT_VERIFY.requestPrefix)
+      ? { verification: true as const }
+      : {}),
   };
 }
 
@@ -351,6 +355,11 @@ export type WithdrawalPlan = {
   requestId: string;
   digest: string;
   now: number;
+  /**
+   * The least it may be: 1 🐟 for a 转出, unless all of 可用; 0.01 for
+   * 验证 LINUX DO Credit 账户 (docs/ldc-verify-design.md).
+   */
+  minimumMinor?: number;
 };
 
 export function newWithdrawalPlan(
@@ -427,7 +436,7 @@ export async function withdrawalStatements(
         settings.version,
         // Under 1 🐟 only all of 可用, as it is now (createWithdrawal).
         quote.debitMinor,
-        BALANCE_LIMITS.withdrawMinMinor,
+        plan.minimumMinor ?? BALANCE_LIMITS.withdrawMinMinor,
         quote.debitMinor,
         userId,
       ),

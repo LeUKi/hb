@@ -9,6 +9,7 @@ import {
   type BalanceSettingsResponse,
   useBalanceAdmin,
 } from "../../../lib/admin-balance";
+import { useCreditVerifyStats } from "../../../lib/credit-verify";
 import { clockLabel } from "../../../lib/roster-time";
 import { useIdentity } from "../../../lib/session";
 import { PageSection, Panel } from "../../page/page";
@@ -70,12 +71,14 @@ type Draft = {
   pageEnabled?: boolean;
   tipEnabled?: boolean;
   tipPasswordFreeEnabled?: boolean;
+  creditVerifyEnabled?: boolean;
 };
 
 /**
  * 🐟额's settings (docs/balance-design.md §7, §14, §16): the switches for
  * 转入, 转出, 🐟额红包, 转账, 附带网页 (docs/attached-page-design.md) and
- * 打赏 with 免密打赏 (docs/tip-design.md),
+ * 打赏 with 免密打赏 (docs/tip-design.md), 验证 LINUX DO Credit 账户
+ * (docs/ldc-verify-design.md) with its numbers,
  * the two rates and the cap on one 转出 (who may 转入 is by invitation).
  * Saved against the version read, like the attempt intervals. 代码判定红包's
  * are in 判定器 (07 §10).
@@ -112,7 +115,9 @@ export function BalanceSettingsSection({
     tipEnabled: draft.tipEnabled ?? shown.tipEnabled,
     tipPasswordFreeEnabled:
       draft.tipPasswordFreeEnabled ?? shown.tipPasswordFreeEnabled,
+    creditVerifyEnabled: draft.creditVerifyEnabled ?? shown.creditVerifyEnabled,
   };
+  const verifyStats = useCreditVerifyStats().data;
   const cap = capMinor(values.withdrawMax);
   const ok =
     percentValid(values.topupFee) &&
@@ -141,6 +146,7 @@ export function BalanceSettingsSection({
       pageEnabled: values.pageEnabled,
       tipEnabled: values.tipEnabled,
       tipPasswordFreeEnabled: values.tipPasswordFreeEnabled,
+      creditVerifyEnabled: values.creditVerifyEnabled,
     };
     try {
       await actions.saveSettings({ expectedVersion: expected, ...next });
@@ -242,6 +248,28 @@ export function BalanceSettingsSection({
             onChange={(tipPasswordFreeEnabled) =>
               edit({ tipPasswordFreeEnabled })
             }
+          />
+          <Switch
+            label="验证 LINUX DO Credit 账户"
+            description={
+              <>
+                开着时，没在本站收到过 LDC 的人能让红包站往自己的 Credit 账户打
+                0.01
+                LDC，看账户能不能收款，从站长的🐟额里出；转出关着时也不能验证。
+                {verifyStats && (
+                  <>
+                    {" "}
+                    已验证通过 {verifyStats.passed} 人（今天{" "}
+                    {verifyStats.passedToday} 人），没找到账户{" "}
+                    {verifyStats.noAccount} 次，共花{" "}
+                    {fishText(verifyStats.spentMinor)} 🐟；站长的🐟额可用{" "}
+                    {fishText(verifyStats.ownerAvailableMinor)} 🐟。
+                  </>
+                )}
+              </>
+            }
+            checked={values.creditVerifyEnabled}
+            onChange={(creditVerifyEnabled) => edit({ creditVerifyEnabled })}
           />
           <div className="grid gap-4 @wide/window:grid-cols-3">
             <Field
