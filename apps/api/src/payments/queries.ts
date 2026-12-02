@@ -26,6 +26,7 @@ type PaymentSqlRow = {
   status: PaymentState;
   reason: string | null;
   created_at: number;
+  updated_at: number;
   next_run_at: number;
   confirmed_at: number | null;
   recipient_id: string;
@@ -275,6 +276,8 @@ export async function merchantPaymentDetail(
     orderObservedAt: iso(row.order_observed_at),
     orderEvidence: row.order_evidence,
     recoveryPolicy: row.recovery_policy,
+    // Set failed is its last change: nothing moves a failed payment again.
+    endedAt: row.status === "failed" ? iso(row.updated_at) : null,
     firstSendAt: iso(row.first_send_at),
     retryAuthorization:
       row.source === "acceptance" && grant

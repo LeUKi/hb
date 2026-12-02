@@ -478,15 +478,22 @@ describe("a payment past its resend", () => {
     const failed = await listAccountPayments(f.bindings, f.owner, "failed");
     expect(failed.total).toBe(1);
     expect(failed.items.map((item) => item.id)).toEqual([f.taskId]);
+    // Its 经过 shows it ended when it did, not at the refusal.
+    const endedAt = new Date(
+      rejectedAt + PAYMENT_RESEND_WINDOW_MS,
+    ).toISOString();
     expect(
       (await accountPaymentDetail(f.bindings, f.owner, f.taskId)).payment,
-    ).toMatchObject({ status: "failed", nextAction: "none" });
+    ).toMatchObject({ status: "failed", nextAction: "none", endedAt });
     // Nothing moves it again.
     const later = upstream(receipt(f), { kind: "not_found" });
     now += 3_600_000;
     await cycle(f, later);
     expect(later.send).not.toHaveBeenCalled();
     expect((await task(f)).status).toBe("failed");
+    expect(
+      (await accountPaymentDetail(f.bindings, f.owner, f.taskId)).payment,
+    ).toMatchObject({ endedAt });
   });
 
   it("ends one sent again and refused again on the next run", async () => {

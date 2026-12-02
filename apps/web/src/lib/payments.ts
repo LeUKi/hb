@@ -3,6 +3,7 @@ import {
   type AccountPaymentFilter,
   type AccountPaymentList,
   type MerchantPaymentDetail,
+  PAYMENT_RESEND_WINDOW_MS,
   PAYOUT_FUNDS_WAIT_DAYS,
   type PaymentAttemptView,
 } from "@hb/contracts";
@@ -14,6 +15,7 @@ import {
   paymentAttemptOutcome,
   paymentReason,
 } from "./payment-display";
+import { clockLabel } from "./roster-time";
 
 // 付款记录 (/payments, 🧾) and 付款详情 (/payments/<编号>): the account's
 // payments across its merchants, and how one of them got where it is.
@@ -121,10 +123,19 @@ export function needsMerchantKey(payment: MerchantPaymentDetail) {
   );
 }
 
-/** What LDC made of the first send, in a phrase. */
+/** LDC's 收款人不存在: the claimant may send it again (resend-rules.ts). */
+const refusedForRecipient = (attempt: PaymentAttemptView) =>
+  attempt.operation === "send" &&
+  attempt.outcome === "rejected" &&
+  attempt.reason === "recipient";
+
+/** What LDC made of a send, in a phrase. */
 function sendDetail(attempt: PaymentAttemptView) {
   if (attempt.outcome === "succeeded") return "LDC 已建单";
   if (attempt.outcome === "started") return "正在等 LDC 回应";
+  // What it means for the claimant is the next step's (等领取者重新发送).
+  if (refusedForRecipient(attempt))
+    return "LDC 拒绝：收款人还没有 LINUX DO Credit 账户";
   const reason = paymentReason(attempt.reason)?.replace(/。$/u, "");
   if (attempt.outcome === "rejected")
     return reason ? `LDC 拒绝：${reason}` : "LDC 拒绝了这次请求";
@@ -134,7 +145,11 @@ function sendDetail(attempt: PaymentAttemptView) {
 /**
  * 经过: what happened to the payment, for people (06 §9): created, sent to
  * LDC and how LDC answered, then where it stands now. 处理记录 keeps every
- * request as it was.
+ * request as it was. Refused for want of a Credit account, it waits for its
+ * claimant to send it again until a deadline (等领取者重新发送), shows when
+ * they did (领取者重新发送), and ends 发放失败 when it ended, not at its
+ * last request (2026-12-02: one sent 21:46:19 read 发放失败 21:46:19, and
+ * ended 22:05:18).
  */
 export function paymentSteps(
   payment: MerchantPaymentDetail,
@@ -164,7 +179,8 @@ export function paymentSteps(
       tone:
         !first || first.outcome === "succeeded"
           ? "done"
-          : payment.status === "attention" || payment.status === "failed"
+          : payment.status === "failed" ||
+              (payment.status === "attention" && !refusedForRecipient(first))
             ? "stop"
             : "warn",
     });
@@ -174,6 +190,51 @@ export function paymentSteps(
     ...payment.attempts.map((attempt) => Date.parse(attempt.startedAt)),
     time(payment.orderObservedAt) ?? 0,
   );
+  // 收款人不存在: from the first such answer, the claimant has the window
+  // (the server counts it so too, resend-rules.ts).
+  const refusal = sends.find(refusedForRecipient);
+  const refusedAt = refusal
+    ? (time(refusal.finishedAt) ?? Date.parse(refusal.startedAt))
+    : null;
+  const resendBy =
+    refusedAt === null ? null : refusedAt + PAYMENT_RESEND_WINDOW_MS;
+  const held =
+    payment.status === "attention" && payment.sendBlockReason === "recipient";
+  // Sent again: the first request after the refusal (a check of the order
+  // comes first), and how the send after it went.
+  const again =
+    refusedAt === null
+      ? []
+      : payment.attempts
+          .filter((attempt) => Date.parse(attempt.startedAt) > refusedAt)
+          .sort((a, b) => Date.parse(a.startedAt) - Date.parse(b.startedAt));
+  if (refusedAt !== null && resendBy !== null) {
+    steps.push({
+      at: refusedAt,
+      title: "等领取者重新发送",
+      detail: `领取者可在 ${clockLabel(resendBy, refusedAt)} 前注册 Credit 账户后重新发送一次`,
+      tone: held ? "now" : "done",
+    });
+    const resent = again[0];
+    if (resent) {
+      const send = again.find((attempt) => attempt.operation === "send");
+      steps.push({
+        at: Date.parse(resent.startedAt),
+        title: "领取者重新发送",
+        detail: !send
+          ? "先核对原订单，再发给 LDC"
+          : refusedForRecipient(send)
+            ? "LDC 仍然拒绝：收款人还没有 LINUX DO Credit 账户"
+            : sendDetail(send),
+        tone:
+          !send || send.outcome === "succeeded"
+            ? "done"
+            : payment.status === "failed"
+              ? "stop"
+              : "warn",
+      });
+    }
+  }
   const lastQuery = payment.attempts
     .filter((attempt) => attempt.operation === "query")
     .map((attempt) => Date.parse(attempt.startedAt))
@@ -188,19 +249,26 @@ export function paymentSteps(
       });
       break;
     case "attention":
-      steps.push({
-        at: latest,
-        title: "发放已暂停",
-        detail: "这笔付款不会自动重新发送",
-        tone: "stop",
-      });
+      // Held for its claimant: 等领取者重新发送 says where it stands.
+      if (!held)
+        steps.push({
+          at: latest,
+          title: "发放已暂停",
+          detail: "这笔付款不会自动重新发送",
+          tone: "stop",
+        });
       break;
     case "failed":
       steps.push({
-        at: latest,
+        at: Math.max(time(payment.endedAt) ?? latest, latest),
         title: "发放失败",
         // The detail page's words, as a step: no closing mark.
-        detail: failedPaymentNote(payment).replace(/。$/u, ""),
+        detail:
+          payment.reason === "recipient" && resendBy !== null
+            ? again.length
+              ? "重新发送后仍然被拒，本次发放已终止"
+              : `${clockLabel(resendBy, refusedAt ?? resendBy)} 前没有重新发送，本次发放已终止`
+            : failedPaymentNote(payment).replace(/。$/u, ""),
         tone: "stop",
       });
       break;

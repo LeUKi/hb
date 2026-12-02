@@ -216,6 +216,7 @@ function paymentDetail(): AdminPaymentDetailResponse {
     },
     recoveryPolicy: "claim_same_order_v1",
     firstSendAt: created,
+    endedAt: null,
     usernameCorrection: null,
     nextAction: "none",
     nextSendAt: null,

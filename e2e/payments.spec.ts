@@ -142,6 +142,7 @@ function detail(repaired: boolean): AccountPaymentDetail {
     recipientProfile: base.recipientProfile,
     recoveryPolicy: "claim_same_order_v1",
     firstSendAt: base.createdAt,
+    endedAt: null,
     usernameCorrection: null,
     nextAction: repaired ? "query" : "none",
     nextSendAt: null,

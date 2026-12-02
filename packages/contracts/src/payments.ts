@@ -285,6 +285,12 @@ export type MerchantPaymentDetail = MerchantPayment & {
   recipientProfile: PublicUserProfile | null;
   recoveryPolicy: "claim_same_order_v1" | null;
   firstSendAt: string | null;
+  /**
+   * When it ended 发放失败 (status failed; ISO), null otherwise: its 经过
+   * shows it then, not at its last request (a lapsed 重新发送 ends up to 20
+   * minutes after it, 2026-12-02).
+   */
+  endedAt: string | null;
   usernameCorrection: {
     originalUsername: string;
     correctedUsername: string;
