@@ -140,7 +140,7 @@ const aiPrompt = (
    - 不能用时显示按钮“使用已登录的账号”，在点击里调用 document.requestStorageAccess()，成功后 location.reload()；失败就打开登录窗口。
    - 没登录时显示“登录”按钮，在点击里用 window.open(登录页, "login", "popup,width=520,height=720") 打开新窗口登录。不要在 iframe 里跳到登录页：登录页（比如 LINUX DO）不许被嵌入，红包页也不许整页跳转。
    - 登录页可能断开新窗口和 iframe 的联系（window.opener 变成 null），登录完别靠 postMessage 通知；在 iframe 里显示“我已登录，继续”按钮，点击时同样请求使用 Cookie 并刷新。
-4. 红包页给 iframe 的权限：脚本、表单、自己的 Cookie 和存储、新窗口、提示框、下载、全屏、写剪贴板、自动播放；没有整页跳转、摄像头、麦克风、定位、支付、读剪贴板，不要用这些。
+4. 红包页给 iframe 的权限：脚本、表单、自己的 Cookie 和存储、新窗口、提示框、下载、全屏、写剪贴板、自动播放、动作和方向传感器；没有整页跳转、摄像头、麦克风、定位、支付、读剪贴板，不要用这些。
 5. 想知道是哪个红包，读 document.referrer（红包页的地址）。
 6. 网页里不要收钱、交易，不要让人输账号密码。
 7. 附带网页可以接红包站的 SDK：页面里加 <script src="${origin}/sdk/v1.js"></script>，就有全局的 hb。每个方法的返回和没成功的原因，以开发包 AGENTS.md 的“SDK”（${KIT_AGENTS_URL}）和类型 page/hb.d.ts（${KIT_SDK_TYPES_URL}）为准，两个都是纯文本，能直接读；读不了就告诉我。
@@ -392,7 +392,7 @@ export function HelpPageView() {
           items={[
             {
               name: "能用",
-              note: "脚本、表单、自己的 Cookie 和存储、新窗口、提示框、下载、全屏、写剪贴板、自动播放、画中画、系统分享、屏幕常亮、手柄。",
+              note: "脚本、表单、自己的 Cookie 和存储、新窗口、提示框、下载、全屏、写剪贴板、自动播放、画中画、系统分享、屏幕常亮、手柄、动作和方向传感器（歪手机操作，iPhone 上会先问一次）。",
             },
             {
               name: "不能用",

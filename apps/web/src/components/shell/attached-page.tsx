@@ -310,8 +310,10 @@ export function MorphVeil({
  * What the page may do (§3, as freely as is safe, for those who build
  * on it): run, send forms, open windows (to log in), show its own
  * dialogs, download, lock the pointer and the screen's turn, go full
- * screen, write the clipboard, play sound and video, and ask (on a click)
- * for its own cookies (the Storage Access API). Never move this page away,
+ * screen, write the clipboard, play sound and video, read how the phone
+ * is tilted and moved (games steer by it; an iPhone asks first, on a tap in
+ * the page), and ask (on a click) for its own cookies (the Storage Access
+ * API). Never move this page away,
  * nor use the camera, the microphone, the place or payments (their prompts
  * would bear this site's name). It is told which 红包 page it is on.
  */
@@ -337,6 +339,12 @@ const PAGE_FEATURES = [
   "web-share",
   "screen-wake-lock",
   "gamepad",
+  // deviceorientation needs all three in Safari, the first two in Chrome.
+  // An iPhone's prompt names this site (Safari names only the top one), but
+  // all it gives is how the phone is tilted and moved.
+  "accelerometer",
+  "gyroscope",
+  "magnetometer",
   "storage-access",
 ].join("; ");
 

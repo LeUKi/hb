@@ -495,7 +495,7 @@ test.describe("附带网页", () => {
     );
     await expect(frame).toHaveAttribute(
       "allow",
-      /fullscreen; clipboard-write; .*storage-access/,
+      /fullscreen; clipboard-write; .*accelerometer; gyroscope; magnetometer; storage-access/,
     );
     // It is told which 红包 page it is on.
     await expect(frame).toHaveAttribute(

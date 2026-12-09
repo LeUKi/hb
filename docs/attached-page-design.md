@@ -121,7 +121,7 @@
 
 按宽松的来（2026-10-26 用户定：方便开发者自行接入、二次开发）：不会伤到本站和看的人的能力都给，只挡会被拿来骗人的。
 
-- **给**（iframe 的 `sandbox` 和 `allow`）：运行脚本、提交表单、保留自己的来源（`allow-same-origin`，有自己的 Cookie 和存储）、开新窗口（`allow-popups`，新窗口不受沙箱限制，用来登录）、自己的提示框（`allow-modals`）、下载（`allow-downloads`）、锁定指针和屏幕方向（游戏）、演示、点击后申请自己的 Cookie（`allow-storage-access-by-user-activation`，即 Storage Access API）；全屏、写剪贴板、自动播放、加密媒体、画中画、系统分享、屏幕常亮、手柄。
+- **给**（iframe 的 `sandbox` 和 `allow`）：运行脚本、提交表单、保留自己的来源（`allow-same-origin`，有自己的 Cookie 和存储）、开新窗口（`allow-popups`，新窗口不受沙箱限制，用来登录）、自己的提示框（`allow-modals`）、下载（`allow-downloads`）、锁定指针和屏幕方向（游戏）、演示、点击后申请自己的 Cookie（`allow-storage-access-by-user-activation`，即 Storage Access API）；全屏、写剪贴板、自动播放、加密媒体、画中画、系统分享、屏幕常亮、手柄、动作和方向传感器（`accelerometer`、`gyroscope`、`magnetometer`，2026-12-09 加，游戏靠歪手机操作：Safari 的 `deviceorientation` 三个都要，Chrome 要前两个；iPhone 上由网页在点按时自己申请，询问框写的是红包站的名字（Safari 只写最外层网站），但只能读手机怎么歪、怎么动，所以照给）。
 - **不给**：
   - 把整个红包页导走（没有 `allow-top-navigation` 的任何一种）：嵌入的网页不能把看的人带到一个假的红包站。
   - 摄像头、麦克风、定位、支付、读剪贴板、USB 之类：浏览器问权限时写的是红包站的名字，看的人会以为是本站要的。
