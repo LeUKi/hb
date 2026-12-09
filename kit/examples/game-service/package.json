@@ -1,0 +1,15 @@
+{
+  "name": "game-service",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "bun run service/server.ts",
+    "sign": "bun run service/sign-tests.ts",
+    "test": "bun test",
+    "check": "tsc -p ."
+  },
+  "devDependencies": {
+    "@types/bun": "^1.4.5",
+    "typescript": "^7.0.2"
+  }
+}

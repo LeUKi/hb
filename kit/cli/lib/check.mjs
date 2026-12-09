@@ -133,8 +133,16 @@ async function runAll(code, tests) {
  * 附带网页 not opening by itself or its button not on the note's first
  * line. Reminders only: the judge can still be deployed.
  */
-export function defaultsReminders({ meta, hongbao }) {
+export function defaultsReminders({ meta, hongbao, params = [] }) {
   const lines = [];
+  if (params.some((item) => item.type === "money") && meta?.points !== true)
+    lines.push(
+      "有金额参数，没写 meta.points: true，三方积分红包用不了这个判定器。金额都按奖池和参数算、代码里没写死金额的，写上它（见 AGENTS.md 的“三方积分红包”）。",
+    );
+  if (params.length > 6)
+    lines.push(
+      `参数有 ${params.length} 项，发红包的人不好填。把细的数值合进一个难度预设（choice 选项的 set），只留几个关键开关。`,
+    );
   if (hongbao?.humanCheck === true)
     lines.push(
       "hongbao.humanCheck 会让用它发的红包默认打开领取前人机验证，有些网络和浏览器加载不出验证，这些人领不了。红包作者没要求就删掉。",

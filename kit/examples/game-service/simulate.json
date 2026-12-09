@@ -1,0 +1,22 @@
+{
+  "$schema": "../../simulate.schema.json",
+  "hongbao": {
+    "title": "翻牌配对",
+    "total": 1000
+  },
+  "params": {
+    "level": "normal",
+    "rounds": 3,
+    "prize": 30
+  },
+  "submissions": [
+    {
+      "who": "小李",
+      "input": "v1.1792810800000.10001.60.k1.2jCwFMnMlqC9EKbBobFnz9XMHARglGWYcgUMP3eJy0k8HchEl9Kg1496xU6hbiBKs_pym5kcIzPJYLs5ZJL_gg"
+    },
+    {
+      "who": "小明",
+      "input": "我配完了"
+    }
+  ]
+}

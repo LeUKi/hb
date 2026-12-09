@@ -43,12 +43,12 @@ const aiPrompt = (
 - 本地开发包：${KIT_URL} ，用 npx degit LeUKi/hb/kit 我的红包 取到本地，里面有能跑通的模板、npm test 和 npm run check。
 - 开发包里写给 AI 的完整说明 AGENTS.md（纯文本，能直接读）：${KIT_AGENTS_URL}
 - 开发文档：${origin}/help/code （网页要用浏览器打开，直接抓取读不到内容）
-- 附带网页、认人和自有后端的做法：AGENTS.md 的“选做法”“带网页的玩法”“后端认人和读红包”“自有后端”“发红包的人自己部署的服务”“热闹的玩法”“中大型游戏”，接入说明 ${origin}/help/page
+- 附带网页、认人和自有后端的做法：AGENTS.md 的“选做法”“带网页的玩法”“后端认人和读红包”“自有后端”“发红包的人自己部署的服务”“热闹的玩法”“中大型游戏”“做游戏的经验”，接入说明 ${origin}/help/page
 
 要点（先读）：
 ${keyPoints}
 
-选做法（能简单就简单）：
+选做法（做游戏首选“游戏放在自己的服务上”，不是游戏的能简单就简单）：
 ${approachLines}
 
 谁信谁：网页发来的请求验 hb.identity() 的令牌（iss ${origin}），判定器发来的请求验 X-Hb-Token（iss ${origin}/judge），两种同一把公钥 ${origin}/api/page-identity/keys，都带 hongbao、sender（发红包的人的数字 ID）和 judge（判定器编号，作者大家共用的后端要核对是自己的判定器）；后端要玩法参数和红包状态，读红包信息 ${origin}/api/hongbao/<红包编号>（参数开放后不变，可以缓存），别用本站别的接口；昵称、hb.ready() 里的参数、X-Hb-Hongbao 和网页交来的分数都可能是伪造的；钱只由判定器发，后端的结果要判定器核对（联网问它，或者验它签的凭证）。

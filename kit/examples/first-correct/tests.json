@@ -41,6 +41,21 @@
         "messageIncludes": "不能再答",
         "settled": null
       }
+    },
+    {
+      "name": "三方积分红包：第一个答对拿 2000 星星",
+      "input": "hello world",
+      "hongbao": {
+        "points": {
+          "name": "星星",
+          "unit": "星星",
+          "step": "1"
+        }
+      },
+      "expect": {
+        "message": "第 1 个答对！",
+        "settled": 2000
+      }
     }
   ]
 }

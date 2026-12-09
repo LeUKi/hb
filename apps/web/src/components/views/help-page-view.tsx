@@ -152,7 +152,7 @@ const aiPrompt = (
    - hb.me() 的 why 或 hb.submit() 的 reason 是 paused 时，红包暂停领取：判定器连续出错，或者红包作者的 LDC 商户余额不足；余额不足时 hb.submit() 带的 message 是原因，照着显示。
    - await hb.identity({ nonce }) 拿一个红包站签名的身份令牌，见第 8 条。
    - 做不到：读红包站的 Cookie 和登录信息、看别人的输入、转账、发红包、改红包、绕过冷却和人机验证。
-   - 开发包（npx degit LeUKi/hb/kit）里有网页模板 page/index.html、SDK 的类型 page/hb.d.ts、本地的模拟器（npm run page，宽屏、手机、多人三种布局；npm run page -- --shot 截宽屏和手机三张图、列出网页报错，改完网页跑一次）和数字炸弹、刮刮乐两个样例。
+   - 开发包（npx degit LeUKi/hb/kit）里有网页模板 page/index.html、SDK 的类型 page/hb.d.ts、本地的模拟器（npm run page，宽屏、手机、多人三种布局；npm run page -- --shot 截宽屏和手机五张图、列出网页报错，改完网页跑一次）和数字炸弹、刮刮乐两个样例。
 8. 后端要知道是谁（存档、排行榜、防冒充）时，不用接 LINUX DO 登录，用 hb.identity()：
    - 在看的人点“开始”这类按钮时再要；后端可以先发一个一次性的 nonce（8–128 个字母、数字或 -_.~），网页带着它要令牌。
    - 令牌放在内存里，用 Authorization: Bearer 请求头发给后端，不放进本地存储、网址和日志；过期（10 分钟）了再调一次 hb.identity()，不会再问他。
@@ -376,7 +376,7 @@ export function HelpPageView() {
             <Code>npm run page</Code>{" "}
             在本地打开一个模拟器（宽屏、手机、多人三种布局），提交交给本地的
             judge.js 跑；<Code>npm run page -- --shot</Code>{" "}
-            不开窗口，截宽屏和手机三张图到 <Code>shots/</Code>
+            不开窗口，截宽屏和手机五张图到 <Code>shots/</Code>
             ，列出网页报错，给 AI 用；还有数字炸弹、刮刮乐两个带网页的样例。
           </p>
         </Panel>

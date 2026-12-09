@@ -3,11 +3,12 @@
 // - 拼手气用 tools.money.lucky("double", n)（微信同款），n 是前几个加上拼手气的
 //   份数；结束后公开种子，谁都能重放。
 // - 答对就加钱并且马上结算；每人最多答几次是参数，答满了结算（没领到）。
-// 金额都是整数，单位是分。
+// 金额都是整数个最小单位（LDC 和🐟是分）；金额都从参数来，写了 meta.points，三方积分红包也能用。
 
 export const meta = {
   name: "前 N 个答对的",
   description: "前几个答对的拿大份，之后答对的拼手气",
+  points: true,
 };
 
 export const params = [

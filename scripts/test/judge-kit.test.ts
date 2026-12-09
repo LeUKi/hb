@@ -1584,6 +1584,22 @@ describe("kit/examples", () => {
   });
 });
 
+// 游戏放在自己的服务上 (docs/kit-game-guide-design.md §5): the sample's
+// judge passes its own tests and check, takes 三方积分 and has no reminders.
+describe("kit/examples/game-service", () => {
+  it("passes npm test and npm run check with nothing to remind of", async () => {
+    const dir = join(kitDir, "examples", "game-service");
+    const tested = await run(testCommand, { dir, cwd: dir, args: [] });
+    expect(tested.lines.at(-1)).toMatch(/^测试 (\d+) \/ \1 通过$/);
+    const checked = await run(checkCommand, { dir, cwd: dir, args: [] });
+    expect(checked.lines.at(-1)).toBe("可以去网站部署了");
+    expect(checked.lines.filter((line) => line.startsWith("提醒"))).toEqual([]);
+    const file = (name: string) => readFileSync(join(dir, name), "utf8");
+    expect(file("judge.js")).toContain("points: true");
+    expect(file("tests.json")).toContain('"points"');
+  }, 40_000);
+});
+
 // 判定器带的标题和说明 (docs/judge-square-design.md §4.1).
 describe("hongbao.title 和 hongbao.note", () => {
   it("keeps them trimmed, line ends as LF, and says what is wrong", () => {
@@ -2138,6 +2154,31 @@ describe("开发文档的要点", () => {
     ).toEqual([
       "hongbao.note 的第一行不是打开网页的按钮。把 [文字](#附带网页) 放在第一行：说明长了会折叠，放在后面要点“展开”才看得到。",
     ]);
+  });
+
+  it("npm run check reminds of money params without meta.points, and of more than 6 params", () => {
+    const money = { type: "money" };
+    expect(
+      defaultsReminders({ meta: null, hongbao: null, params: [money] }),
+    ).toEqual([
+      "有金额参数，没写 meta.points: true，三方积分红包用不了这个判定器。金额都按奖池和参数算、代码里没写死金额的，写上它（见 AGENTS.md 的“三方积分红包”）。",
+    ]);
+    expect(
+      defaultsReminders({
+        meta: { points: true },
+        hongbao: null,
+        params: [money],
+      }),
+    ).toEqual([]);
+    const seven = Array.from({ length: 7 }, () => ({ type: "integer" }));
+    expect(
+      defaultsReminders({ meta: null, hongbao: null, params: seven }),
+    ).toEqual([
+      "参数有 7 项，发红包的人不好填。把细的数值合进一个难度预设（choice 选项的 set），只留几个关键开关。",
+    ]);
+    expect(
+      defaultsReminders({ meta: null, hongbao: null, params: seven.slice(1) }),
+    ).toEqual([]);
   });
 
   it("the examples do as the key points say: no 人机验证, the page ones open by themselves with their button first", () => {
@@ -2802,12 +2843,18 @@ describe("npm run page --shot", () => {
       throw error;
     }
     expect(answer.exitCode).toBe(0);
-    for (const file of ["wide.png", "phone.png", "phone-open.png"])
+    for (const file of [
+      "wide.png",
+      "wide-720.png",
+      "phone.png",
+      "phone-open.png",
+      "phone-turned.png",
+    ])
       expect(readFileSync(join(out, file)).subarray(1, 4).toString()).toBe(
         "PNG",
       );
     expect(lines).toContain("✓ 网页接上了红包站的 SDK");
     expect(lines).toContain("✓ 网页没有报错，请求都加载成功");
-    expect(lines.at(-1)).toBe("没有发现问题：看看三张图，宽屏和手机都对就行");
+    expect(lines.at(-1)).toBe("没有发现问题：看看五张图，宽屏和手机都对就行");
   }, 120_000);
 });

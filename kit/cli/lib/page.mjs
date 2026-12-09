@@ -940,9 +940,10 @@ async function browserOf() {
 }
 
 /**
- * npm run page --shot: the simulator in a browser no one sees, three
- * shots (wide with the page open, the phone with its sheet down, and
- * up), and what went wrong in the page: its errors, requests that failed,
+ * npm run page --shot: the simulator in a browser no one sees, five
+ * shots (wide with the page open, a smaller 1280×720 screen the same way,
+ * the phone with its sheet down, and up, and turned on its side with the
+ * sheet up), and what went wrong in the page: its errors, requests that failed,
  * whether it reached the SDK. Not 0 when something did.
  */
 export async function shotCommand({ root, out, play, live, print }) {
@@ -993,6 +994,14 @@ export async function shotCommand({ root, out, play, live, print }) {
         connects: true,
       },
       {
+        file: "wide-720.png",
+        what: "1280×720 的屏幕，网页窗口打开",
+        size: { width: 1280, height: 720 },
+        query: "layout=wide&open=1&accept=1",
+        part: null,
+        connects: true,
+      },
+      {
         file: "phone.png",
         what: "手机，抽屉露一条",
         size: { width: 600, height: 1040 },
@@ -1005,6 +1014,14 @@ export async function shotCommand({ root, out, play, live, print }) {
         what: "手机，抽屉拉起",
         size: { width: 600, height: 1040 },
         query: "layout=phone&open=1&accept=1",
+        part: ".phone-screen",
+        connects: true,
+      },
+      {
+        file: "phone-turned.png",
+        what: "手机横过来，抽屉拉起",
+        size: { width: 1100, height: 640 },
+        query: "layout=phone&turn=1&open=1&accept=1",
         part: ".phone-screen",
         connects: true,
       },
@@ -1050,7 +1067,7 @@ export async function shotCommand({ root, out, play, live, print }) {
     else for (const problem of unique) print(`✗ ${problem}`);
     print(
       unique.length === 0
-        ? "没有发现问题：看看三张图，宽屏和手机都对就行"
+        ? "没有发现问题：看看五张图，宽屏和手机都对就行"
         : `发现 ${unique.length} 个问题`,
     );
     return { exitCode: unique.length === 0 ? 0 : 1 };

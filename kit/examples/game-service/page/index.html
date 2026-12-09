@@ -1,0 +1,410 @@
+<!doctype html>
+<!--
+  翻牌配对的网页：线上由服务自己给（WebSocket 同源），本机由模拟器给（npm run page -- examples/game-service，
+  服务另开：bun run dev）。照 AGENTS.md 的“做游戏的经验”：
+  - 第一屏：标题、一句怎么玩、规则卡（这个红包的参数）、游戏里还剩、排行榜、开始按钮；
+  - 单独打开时只说到红包页里去玩；没登录、不在范围、还没开放、领过了、玩到一半回来，都有一句话和下一步；
+  - 先按手机竖屏做，宽屏分两栏；牌够大、点哪张翻哪张，不靠悬停；没有每帧的循环；
+  - 结束时服务签好凭证，网页马上 hb.submit() 替他领；冷却、忙、网页藏在后面时过一会儿再领。
+-->
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>翻牌配对</title>
+    <script src="https://hb.lafi.sh/sdk/v1.js"></script>
+    <style>
+      :root { --ink: #2a1a1c; --ink-2: #6f5b5e; --line: #ecdfe0; --fill: #f7efef; --red: #d0213a; --gold: #f3c44b; --ok: #2f8a4c; }
+      * { box-sizing: border-box; }
+      html { font-size: clamp(15px, min(2.4vh, 1.7vw), 22px); }
+      body { margin: 0; font-family: system-ui, -apple-system, "PingFang SC", sans-serif; color: var(--ink); background: #fff; -webkit-tap-highlight-color: transparent; }
+      main { max-width: 64rem; margin: 0 auto; padding: 1rem; display: grid; gap: 1rem; }
+      h1 { margin: 0; font-size: 1.5rem; }
+      p { margin: 0; }
+      .muted { color: var(--ink-2); font-size: 0.9rem; }
+      .panel { background: var(--fill); border-radius: 0.9rem; padding: 0.8rem 1rem; display: grid; gap: 0.5rem; }
+      .panel h2 { margin: 0; font-size: 1rem; }
+      dl { margin: 0; display: grid; grid-template-columns: auto 1fr; gap: 0.35rem 1rem; }
+      dt { color: var(--ink-2); }
+      dd { margin: 0; }
+      ol { margin: 0; padding: 0; list-style: none; display: grid; gap: 0.4rem; }
+      li { display: grid; grid-template-columns: 1.6rem 1fr auto; gap: 0 0.5rem; align-items: baseline; }
+      li small { grid-column: 2 / 4; color: var(--ink-2); font-size: 0.8rem; }
+      li.me { font-weight: 600; }
+      li .n { color: var(--ink-2); }
+      button { font: inherit; min-height: 2.9rem; min-width: 44px; padding: 0 1.4rem; border: 0; border-radius: 0.8rem; background: var(--red); color: #fff; touch-action: manipulation; cursor: pointer; }
+      button:disabled { opacity: 0.5; }
+      #say { min-height: 1.4em; }
+      .actions { display: flex; gap: 0.6rem; align-items: center; flex-wrap: wrap; }
+      /* 一局：牌按屏幕高度缩放，竖屏、横屏都一屏放得下 */
+      #hud { display: flex; flex-wrap: wrap; gap: 0.3rem 1rem; font-size: 0.95rem; }
+      #hud b { font-variant-numeric: tabular-nums; }
+      .grid { --cols: 4; --rows: 4; container-type: inline-size; display: grid; grid-template-columns: repeat(var(--cols), 1fr); gap: 0.5rem; width: min(100%, calc((100dvh - 11rem) * var(--cols) / var(--rows) * 0.75)); margin: 0 auto; touch-action: manipulation; user-select: none; }
+      .card { aspect-ratio: 3 / 4; min-height: 44px; padding: 0; border-radius: 0.6rem; background: linear-gradient(160deg, #d4213b, #a80f26); font-size: calc(48cqw / var(--cols)); line-height: 1; transition: background-color 0.2s; }
+      .card.open { background: #fff; box-shadow: inset 0 0 0 2px var(--line); }
+      .card.matched { background: #f1fbf3; box-shadow: inset 0 0 0 2px #bfe5c9; }
+      .card:disabled { opacity: 1; }
+      .won { color: var(--ok); }
+      /* 写在后面，压过上面的 display */
+      [hidden] { display: none; }
+      /* 宽屏：左边玩，右边规则和排行榜 */
+      @media (min-width: 760px) and (min-aspect-ratio: 1 / 1) {
+        main { grid-template-columns: minmax(0, 1.4fr) minmax(16rem, 1fr); align-items: start; }
+        #side { grid-column: 2; grid-row: 1 / span 3; }
+        .grid { width: min(100%, calc((100dvh - 9rem) * var(--cols) / var(--rows) * 0.75)); }
+      }
+    </style>
+  </head>
+  <body>
+    <main>
+      <header>
+        <h1>翻牌配对</h1>
+        <p class="muted">每次翻两张，一样的就配上；全配上算赢一局，翻错的次数有限。</p>
+      </header>
+      <section id="start" class="actions">
+        <p id="say">正在接上红包页…</p>
+        <button id="go" type="button" hidden>开始</button>
+      </section>
+      <section id="game" hidden>
+        <div id="hud"></div>
+        <div id="grid" class="grid"></div>
+        <div class="actions" style="margin-top: 0.8rem">
+          <p id="result"></p>
+          <button id="next" type="button" hidden>下一局</button>
+        </div>
+      </section>
+      <aside id="side" style="display: grid; gap: 1rem">
+        <div class="panel" id="rules" hidden>
+          <h2>这个红包的规则</h2>
+          <dl id="rules-list"></dl>
+        </div>
+        <div class="panel" id="board" hidden>
+          <h2>这个红包里已得最多</h2>
+          <ol id="board-list"></ol>
+        </div>
+      </aside>
+    </main>
+    <script>
+      const LEVELS = {
+        easy: { name: "简单", cards: 12, misses: 8 },
+        normal: { name: "普通", cards: 16, misses: 10 },
+        hard: { name: "困难", cards: 20, misses: 10 },
+      };
+      const OVER = { rounds: "你的几局都玩完了。", empty: "游戏里的奖励分完了。", closing: "快截止了，游戏停了。", ended: "红包已经结束了。" };
+      const CLOSED = { empty: "游戏里的奖励已经分完了。", closing: "快截止了，不再开新局。", ended: "红包已经结束了。" };
+      const STATE = { playing: "在玩", unclaimed: "还没领", claimed: "已领" };
+      // 服务：线上和网页同源；本机开发时网页在模拟器上（localhost），服务在 bun run dev 开的地址
+      const SERVICE = location.hostname === "localhost" ? "http://127.0.0.1:8800" : location.origin;
+      const $ = (id) => document.getElementById(id);
+      const esc = (t) => String(t).replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
+
+      const S = {
+        id: "", params: {}, unit: "LDC", step: "0.01",
+        hello: null, board: [], left: null,
+        ws: null, authed: false, joining: false, intent: "", replaced: false, delay: 1000,
+        game: null, busy: false, claiming: false, inGame: false,
+      };
+      const playedKey = () => `game-service.${S.id}`;
+      const digits = () => (S.step.includes(".") ? S.step.split(".")[1].length : 0);
+      const money = (units) => `${(units * Number(S.step)).toFixed(digits())} ${S.unit}`;
+
+      // ---- 门口 ----
+      function say(text, button) {
+        S.inGame = false;
+        $("start").hidden = false;
+        $("game").hidden = true;
+        $("say").textContent = text;
+        const go = $("go");
+        go.hidden = !button;
+        go.disabled = false;
+        if (button) {
+          go.textContent = button[0];
+          go.onclick = () => { go.disabled = true; setTimeout(() => (go.disabled = false), 1500); button[1](); };
+        }
+      }
+
+      async function boot() {
+        if (window.parent === window || !window.hb) {
+          $("say").textContent = "这是红包里的玩法，请到红包页里打开玩。";
+          return;
+        }
+        const { hongbao } = await hb.ready();
+        S.id = hongbao.id;
+        S.params = hongbao.params ?? {};
+        S.unit = hongbao.unit;
+        S.step = hongbao.step;
+        renderRules();
+        hb.on("me", () => { if (!S.inGame && !S.joining && !S.authed) void gate(); });
+        await gate();
+      }
+
+      async function gate() {
+        void peekBoard();
+        const me = await hb.me();
+        if (!me.signedIn) return say("登录以后才能玩。", ["登录", () => hb.login()]);
+        if (me.settled) return say(me.claim ? `你已经领取了 ${me.claim.amount} ${me.claim.unit}。` : "你已经领取过了。");
+        if (me.open === false && me.why === "not_in_scope") return say("你不在这个红包的领取范围内。");
+        if (me.open === false && me.why === "not_open") return say("红包还没开放。");
+        // 玩过的回来：直接认人（不会再问他），看他那一局
+        if (localStorage.getItem(playedKey())) return join("look");
+        if (me.open === false && me.why === "ended") return say("红包已经结束了。");
+        say("", ["开始", () => join("play")]);
+      }
+
+      /** 规则卡：开放后参数就不变了；认过人以后用服务读到的，加上游戏里还剩 */
+      function renderRules() {
+        const p = S.hello?.settings ?? S.params;
+        const level = LEVELS[p.level] ?? LEVELS.normal;
+        const rounds = Number(p.rounds ?? 3);
+        const prize = Number(p.prize ?? 30);
+        const rows = [
+          ["难度", `${level.name}：${level.cards} 张牌，每局最多翻错 ${level.misses} 次`],
+          ["每局奖励", `配完拿 ${money(prize)}`],
+          ["每人", `${rounds} 局，最多 ${money(prize * rounds)}`],
+        ];
+        if (S.left !== null) rows.push(["游戏里还剩", money(S.left)]);
+        $("rules-list").innerHTML = rows.map(([k, v]) => `<dt>${k}</dt><dd>${esc(v)}</dd>`).join("");
+        $("rules").hidden = false;
+      }
+
+      function renderBoard() {
+        const me = S.hello?.me;
+        $("board-list").innerHTML = S.board
+          .map((r, i) => `<li class="${r.id === me ? "me" : ""}"><span class="n">${i + 1}</span><span>${esc(r.name)}</span><span>${money(r.total)}</span><small>赢了 ${r.wins} 局 · ${STATE[r.state]}</small></li>`)
+          .join("");
+        $("board").hidden = S.board.length === 0;
+      }
+
+      /** 还没认人时先看排行榜（公开的） */
+      async function peekBoard() {
+        try {
+          const r = await (await fetch(`${SERVICE}/api/board?hb=${encodeURIComponent(S.id)}`)).json();
+          if (S.hello) return; // 认过人以后用服务推过来的
+          S.board = r.board ?? [];
+          if (r.left !== null) S.left = r.left;
+          renderBoard();
+          renderRules();
+        } catch {
+          // 看不到就算了
+        }
+      }
+
+      // ---- 连服务、认人 ----
+      function join(intent) {
+        S.intent = intent;
+        S.replaced = false;
+        if (S.authed && S.ws?.readyState === 1) return intent === "play" && send({ t: "play" });
+        S.joining = true;
+        say("正在连接…");
+        connect();
+      }
+
+      function send(m) {
+        if (S.ws?.readyState === 1) S.ws.send(JSON.stringify(m));
+      }
+
+      function connect() {
+        const ws = new WebSocket(`${SERVICE.replace(/^http/, "ws")}/ws`);
+        S.ws = ws;
+        ws.onopen = () => send({ t: "nonce" });
+        ws.onmessage = (e) => onMessage(JSON.parse(e.data));
+        ws.onclose = () => {
+          if (S.ws !== ws) return;
+          S.ws = null;
+          S.authed = false;
+          // 断线：在玩、在连的，过一会儿自己连回去（1、2、4…最多 15 秒）
+          if (S.replaced || !(S.inGame || S.joining)) return;
+          if (!S.inGame) say("连接断了，正在重连…");
+          setTimeout(connect, S.delay);
+          S.delay = Math.min(S.delay * 2, 15000);
+        };
+      }
+
+      async function identify(nonce) {
+        const id = await hb.identity({ nonce });
+        if (id.identified) return send({ t: "auth", token: id.token });
+        S.joining = false;
+        S.ws?.close();
+        if (id.reason === "login") return say("登录以后才能玩。", ["登录", () => hb.login()]);
+        if (id.reason === "denied") return say("要允许翻牌配对确认你是谁，才能开始。", ["重试", () => join(S.intent || "play")]);
+        say(id.message || "没能确认你是谁，请重试。", ["重试", () => join(S.intent || "play")]);
+      }
+
+      function onMessage(m) {
+        switch (m.t) {
+          case "nonce": return void identify(m.nonce);
+          case "deny":
+            S.joining = false;
+            S.ws?.close();
+            return say(m.why, m.retry ? ["重试", () => join(S.intent || "play")] : undefined);
+          case "hello": return onHello(m);
+          case "closed": return say(CLOSED[m.why] ?? "现在开不了新局。");
+          case "state": return showGame(m);
+          case "flip": return onFlip(m);
+          case "over": return onOver(m);
+          case "left":
+            S.left = m.left;
+            S.board = m.board;
+            renderRules();
+            return renderBoard();
+          case "elsewhere":
+            S.replaced = true;
+            return say("你在别的网页里接着玩了。", ["在这里玩", () => join("play")]);
+        }
+      }
+
+      function onHello(m) {
+        S.authed = true;
+        S.joining = false;
+        S.delay = 1000;
+        S.hello = m;
+        S.unit = m.unit;
+        S.step = m.step;
+        S.left = m.left;
+        S.board = m.board;
+        renderRules();
+        renderBoard();
+        const run = m.run;
+        if (run?.state === "over") return onOver(run);
+        // 断线重连回来、或者点了开始：接着玩
+        if (S.inGame || S.intent === "play") {
+          if (!run && m.paused) return say("红包暂停领取了，请稍后再来。");
+          if (!run && m.why) return say(CLOSED[m.why] ?? "现在开不了新局。");
+          localStorage.setItem(playedKey(), "1");
+          return send({ t: "play" });
+        }
+        if (run) return say(`你玩到第 ${run.round} 局，已得 ${money(run.total)}。`, ["接着玩", () => join("play")]);
+        if (m.why) return say(CLOSED[m.why] ?? "现在开不了新局。");
+        say("", ["开始", () => join("play")]);
+      }
+
+      // ---- 一局 ----
+      function showGame(m) {
+        S.inGame = true;
+        S.game = m;
+        S.busy = false;
+        $("start").hidden = true;
+        $("game").hidden = false;
+        const grid = $("grid");
+        grid.style.setProperty("--cols", m.cols);
+        grid.style.setProperty("--rows", Math.ceil(m.size / m.cols));
+        grid.replaceChildren(
+          ...Array.from({ length: m.size }, (_, i) => {
+            const b = document.createElement("button");
+            b.type = "button";
+            b.className = "card";
+            b.setAttribute("aria-label", `第 ${i + 1} 张`);
+            b.onclick = () => tap(i);
+            return b;
+          }),
+        );
+        for (const [i, face] of Object.entries(m.open)) setCard(Number(i), face, m.up === Number(i) ? "open" : "matched");
+        renderHud();
+        showResult(m.result);
+      }
+
+      function setCard(i, face, look) {
+        const b = $("grid").children[i];
+        b.textContent = face ?? "";
+        b.className = `card${look ? ` ${look}` : ""}`;
+        b.disabled = look === "matched";
+      }
+
+      function renderHud() {
+        const g = S.game;
+        $("hud").innerHTML = `<span>第 <b>${g.round}</b> / ${g.rounds} 局</span><span>翻错 <b>${g.misses}</b> / ${g.limit}</span><span>已得 <b>${esc(money(g.total))}</b></span>`;
+      }
+
+      function tap(i) {
+        if (S.busy || S.game.result) return;
+        S.busy = true;
+        send({ t: "flip", i });
+      }
+
+      function onFlip(m) {
+        const g = S.game;
+        g.misses = m.misses;
+        g.total = m.total;
+        g.result = m.result;
+        renderHud();
+        if (!("other" in m)) {
+          setCard(m.i, m.face, "open");
+          S.busy = false;
+          return;
+        }
+        if (m.match) {
+          setCard(m.other, m.otherFace, "matched");
+          setCard(m.i, m.face, "matched");
+          S.busy = false;
+          return showResult(m.result);
+        }
+        // 翻错：两张都给他看一眼再盖回去
+        setCard(m.i, m.face, "open");
+        setTimeout(() => {
+          setCard(m.i, null);
+          setCard(m.other, null);
+          S.busy = false;
+          showResult(m.result);
+        }, 800);
+      }
+
+      function showResult(result) {
+        const next = $("next");
+        const text = !result ? "" : result.won ? (result.amount > 0 ? `配完了，拿到 ${money(result.amount)}。` : "配完了，但游戏里的奖励已经分完了。") : `翻错超过 ${S.game.limit} 次，这一局没有奖励。`;
+        $("result").textContent = text;
+        $("result").className = result?.won ? "won" : "";
+        // 最后一局完了，服务接着发来结果；不是最后一局才有“下一局”
+        next.hidden = !result || S.game.round >= S.game.rounds;
+        next.onclick = () => { next.hidden = true; send({ t: "next" }); };
+      }
+
+      // ---- 结束和领取 ----
+      function onOver(m) {
+        S.inGame = false;
+        const why = OVER[m.reason] ?? "";
+        if (!m.voucher) {
+          localStorage.removeItem(playedKey());
+          return say(`${why}这次没有拿到奖励。`);
+        }
+        void claim(m.voucher, m.total, why);
+      }
+
+      /** 把凭证交给判定器领取；冷却、忙、网页藏在后面就过一会儿再交，不用他自己点 */
+      async function claim(voucher, total, why) {
+        if (S.claiming) return;
+        S.claiming = true;
+        const again = () => void claim(voucher, total, why);
+        const tell = (text, button) => say(`${why}你一共得了 ${money(total)}。${text}`, button);
+        tell("正在领取…");
+        let r;
+        try {
+          r = await hb.submit(voucher);
+        } catch {
+          r = { judged: false, reason: "error" };
+        }
+        S.claiming = false;
+        if (r.judged) {
+          localStorage.removeItem(playedKey());
+          if (r.claimed) send({ t: "claimed" });
+          return tell(r.claimed ? `领到了 ${r.amount} ${r.unit}。` : r.reply || "已经交上去了。");
+        }
+        const wait = { cooldown: 0, busy: 3, try_later: 5, judge_failed: 3, unconfirmed: 5, away: 5 }[r.reason];
+        if (wait !== undefined) {
+          setTimeout(again, Math.max(1, r.seconds ?? wait) * 1000);
+          return tell("过一会儿自动再领…");
+        }
+        if (r.reason === "already_claimed") {
+          localStorage.removeItem(playedKey());
+          return tell("你已经领取过了。");
+        }
+        if (r.reason === "login") return tell("登录以后才能领取。", ["领取", again]);
+        if (r.reason === "denied") return tell("要允许翻牌配对替你提交，才能领取。", ["领取", again]);
+        if (r.reason === "human_check") return tell("要先完成人机验证，才能领取。", ["领取", again]);
+        if (r.reason === "ended") return tell("红包已经结束了，没能领取。");
+        tell(r.message || "没有领取成功。", ["再领一次", again]);
+      }
+
+      void boot();
+    </script>
+  </body>
+</html>

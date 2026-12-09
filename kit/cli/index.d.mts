@@ -57,10 +57,14 @@ export function testCommand(
 /**
  * npm run check's reminders of what a 红包 from this judge would start with
  * that its sender would not want by default (人机验证 on; a 附带网页 not
- * opening by itself, or its button not on the note's first line).
+ * opening by itself, or its button not on the note's first line), and what
+ * keeps it from being easy to use (money params without meta.points, so no
+ * 三方积分红包; more than 6 params).
  */
 export function defaultsReminders(declared: {
-  meta: { page?: string } | null;
+  meta: { page?: string; points?: boolean } | null;
+  /** The declared params: money ones without meta.points, and more than 6. */
+  params?: readonly { type: string }[];
   hongbao: {
     humanCheck?: boolean;
     pageAutoOpen?: boolean;

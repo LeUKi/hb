@@ -17,9 +17,13 @@
 
 ## 带附带网页的例子
 
-判定器加一个网页（`page/index.html`），网页通过红包站的 SDK 读公开数据、替人提交。在开发包根目录运行 `npm run page -- examples/number-bomb`（或 `examples/scratch-card`），在本地的模拟器里看效果（宽屏、手机、多人三种布局）；`npm run page -- examples/number-bomb --shot` 不开窗口，截宽屏和手机三张图到 `shots/`，列出网页报错，给 AI 用。
+判定器加一个网页（`page/index.html`），网页通过红包站的 SDK 读公开数据、替人提交。在开发包根目录运行 `npm run page -- examples/number-bomb`（或 `examples/scratch-card`），在本地的模拟器里看效果（宽屏、手机、多人三种布局）；`npm run page -- examples/number-bomb --shot` 不开窗口，截宽屏和手机五张图到 `shots/`，列出网页报错，给 AI 用。
 
 | 目录 | 名字 | 玩法 |
 | --- | --- | --- |
 | `number-bomb` | 数字炸弹 | 1 到最大里埋一颗炸弹，大家轮流猜，猜过的数和安全区间公开；踩中的领一份，接着埋下一颗，几颗炸弹是参数；网页是一排数字格子 |
 | `scratch-card` | 刮刮乐 | 5×5 的卡，几格有奖（参数，金额开放时随机分好），每人刮一格就结算；奖刮完奖池就空了，红包自动结束，整张卡公开；网页是那张卡 |
+
+## 游戏放在自己服务上的例子
+
+`game-service`（翻牌配对）：游戏跑在一个 Bun 服务上（认人、读红包信息、发牌、管预算、排行榜、签凭证），网页玩完替人 `hb.submit(凭证)`，判定器只验凭证。做游戏照着它改，怎么跑见它的 `README.md`。

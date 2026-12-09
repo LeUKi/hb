@@ -71,6 +71,21 @@
       "expect": {
         "settled": 300
       }
+    },
+    {
+      "name": "三方积分红包：2 级发 200 星星",
+      "input": "佬友好",
+      "hongbao": {
+        "points": {
+          "name": "星星",
+          "unit": "星星",
+          "step": "1"
+        }
+      },
+      "expect": {
+        "message": "2 级，发 200",
+        "settled": 200
+      }
     }
   ]
 }

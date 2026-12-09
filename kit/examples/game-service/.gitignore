@@ -1,0 +1,4 @@
+node_modules/
+# 服务的数据和签名私钥：只在本机、服务器上，别提交出去
+data/
+secrets/
