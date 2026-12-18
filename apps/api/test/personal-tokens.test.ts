@@ -249,6 +249,43 @@ describe("个人令牌的管理", () => {
 });
 
 describe("个人令牌能做的事", () => {
+  it("finds people by username, one or many, as 指定的人 does", async () => {
+    const { token } = await newToken(alice);
+    // Only someone who has signed in is found by name (users/find.ts).
+    const { username } = (await env.DB.prepare(
+      "UPDATE users SET last_login_at=1 WHERE id=? RETURNING username",
+    )
+      .bind(owner.id)
+      .first<{ username: string }>()) ?? { username: "" };
+    const name = encodeURIComponent(username);
+    const person = { linuxDoId: owner.externalId, username };
+
+    const one = await call("GET", `/api/people?username=${name}`, { token });
+    expect(one.status).toBe(200);
+    expect(one.body).toMatchObject({ person });
+    expect(one.headers.get("Cache-Control")).toBe("no-store");
+    const nobody = await call("GET", "/api/people?username=nobody_here", {
+      token,
+    });
+    expect(nobody.body).toEqual({ person: null });
+    const many = await call(
+      "GET",
+      `/api/people/batch?username=${name}&username=nobody_here`,
+      { token },
+    );
+    expect(many.status).toBe(200);
+    expect(many.body).toMatchObject({ people: [person] });
+
+    for (const path of ["/api/people", "/api/people/batch"]) {
+      const at = `${path}?username=${name}`;
+      expect((await call("GET", at)).status).toBe(401);
+      // A bad token never falls back to the cookie sent with it.
+      const bad = await call("GET", at, { user: alice, token: "hbp_wrong" });
+      expect(bad.status).toBe(401);
+      expect(bad.body.error?.code).toBe("INVALID_PERSONAL_TOKEN");
+    }
+  });
+
   it("reads who it stands for, with no CSRF token and no cookie set", async () => {
     const { token } = await newToken(alice);
     const session = await call("GET", "/api/session", { token });

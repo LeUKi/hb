@@ -27,6 +27,8 @@ const endpoints = [
   ["POST /redemptions", "口令兑换：找到一个就领"],
   ["GET /redemptions/{id}", "口令兑换的结果"],
   ["POST /activities/{id}/page-identity", "附带网页确认身份"],
+  ["GET /people?username={用户名}", "按用户名找来过本站的人"],
+  ["GET /people/batch?username={用户名}", "一次找多个，重复写 username"],
 ] as const;
 
 const errors = [

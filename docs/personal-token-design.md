@@ -25,6 +25,7 @@
 - **领取**：`POST /api/activities/:id/claim`。
 - **口令兑换**：`POST /api/redemptions/discover`、`POST /api/redemptions`。
 - **附带网页认人**：`POST /api/activities/:id/page-identity`（[page-identity-design](page-identity-design.md)），终端客户端也能进附带网页的游戏。
+- **按用户名找人**（2026-12-18 加）：`GET /api/people?username=`、`GET /api/people/batch?username=…&username=…`（一次最多 100 个），和“领取范围 → 指定的人”用的是同一个：返回来过本站的人的数字 ID、用户名、昵称和头像，没来过的查不到。给客户端在付 LDC 前核对收款人用。算读取的次数，批量查一次算一次。
 
 发红包的人可以给自己的红包关掉“允许用令牌领”，那个红包的领取、口令兑换和附带网页认人就只能在网页上做（第 8 节）。每个账号每分钟的次数也有上限（第 8 节）。
 

@@ -559,8 +559,9 @@ export const activityRoutes = new Hono<ApiContext>()
     c.header("Cache-Control", "no-store");
     return c.json(await checkAttachedPage(c.env, url));
   })
+  // A 个人令牌 may ask too (2026-12-18): a client checks who it is about to pay.
   .get("/people", async (c) => {
-    await requireAuth(c);
+    await requireActor(c);
     const parsed = inviteUsernameSchema.safeParse(
       c.req.query("username") ?? "",
     );
@@ -576,7 +577,7 @@ export const activityRoutes = new Hono<ApiContext>()
   // 批量添加 (docs/claim-scope-design.md §5): as many names as 指定的人
   // holds, ?username=…&username=…; those who have been here come back.
   .get("/people/batch", async (c) => {
-    await requireAuth(c);
+    await requireActor(c);
     const names = c.req.queries("username") ?? [];
     if (names.length > CLAIM_SCOPE_LIMITS.users)
       throw new ActivityError(
