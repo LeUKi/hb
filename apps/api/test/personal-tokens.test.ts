@@ -4,6 +4,7 @@ import {
   type ClaimResult,
   type CreatedPersonalToken,
   emptyActivityInput,
+  type JudgeCheck,
   type LdcActivityInput,
   PERSONAL_TOKEN_RATE_LIMITS,
   type PersonalToken,
@@ -20,13 +21,16 @@ import {
   actor,
   bindings,
   give,
+  judgeSettings,
   origin,
   plus,
   settings,
+  TESTS,
+  unique,
 } from "./code-fixtures";
 
 // 个人令牌 (docs/personal-token-design.md): one account's token, good for its
-// own records, 领取, 口令兑换 and 附带网页认人, and for nothing else.
+// own records, 领取, 口令兑换, 附带网页认人 and 写判定器, and for nothing else.
 
 let owner: Actor;
 let alice: Actor;
@@ -260,6 +264,23 @@ describe("个人令牌能做的事", () => {
     expect(session.headers.get("Set-Cookie")).toBeNull();
     const claims = await call("GET", "/api/me/claims", { token });
     expect(claims.status).toBe(200);
+    const activity = await opened(ldc());
+    for (const path of [
+      "/api/me/activities",
+      "/api/me/history-summary",
+      `/api/activities/${activity.id}/registration`,
+      `/api/activities/${activity.id}/participation`,
+    ])
+      expect((await call("GET", path, { token })).status).toBe(200);
+    // What a 红包's sender alone reads of it stays the page's.
+    const sender = await newToken(owner);
+    expect(
+      (
+        await call("GET", `/api/me/activities/${activity.id}`, {
+          token: sender.token,
+        })
+      ).status,
+    ).toBe(401);
     // Its last use, at most once a minute.
     await call("GET", "/api/me/claims", { token });
     const row = await env.DB.prepare(
@@ -437,6 +458,205 @@ describe("个人令牌与附带网页", () => {
     );
     expect(refused.status).toBe(403);
     expect(refused.body.error?.code).toBe("TOKEN_CLAIMS_OFF");
+  });
+});
+
+describe("个人令牌与判定器", () => {
+  beforeEach(async () => {
+    await judgeSettings({
+      enabled: 1,
+      daily_deploy_limit: 20,
+      daily_open_limit: 20,
+    });
+    await plus(alice);
+  });
+
+  const deploy = (token: string, judge: unknown) =>
+    call("POST", "/api/judge/check", {
+      token,
+      body: { code: unique(), tests: TESTS, judge },
+    });
+
+  it("deploys, reads, tries and withdraws one's own, with no Origin or CSRF", async () => {
+    const { token } = await newToken(alice);
+    const made = await deploy(token, { name: "命令行写的" });
+    expect(made.status).toBe(200);
+    const check = made.body.check as JudgeCheck;
+    expect(check).toMatchObject({ passed: true, judge: { version: 1 } });
+    const id = check.judge?.id ?? "";
+
+    // It is the account's own, private to it, and counted with the page's.
+    const onThePage = await call("GET", `/api/me/judges/${id}`, {
+      user: alice,
+    });
+    expect(onThePage.body.judge).toMatchObject({
+      name: "命令行写的",
+      listed: false,
+      codePublic: "ended",
+    });
+    const again = await call("POST", "/api/judge/check", {
+      user: alice,
+      body: { code: unique(), tests: TESTS, judge: { id } },
+    });
+    expect((again.body.check as JudgeCheck).deploysLeft).toBe(
+      check.deploysLeft - 1,
+    );
+
+    const list = await call("GET", "/api/me/judges", { token });
+    expect(list.body.items).toEqual([expect.objectContaining({ id })]);
+    const version = await call("GET", `/api/me/judges/${id}/versions/1`, {
+      token,
+    });
+    expect(version.body).toMatchObject({ tests: TESTS });
+    // Out of the 广场: its author's page with the token, nobody's without.
+    expect((await call("GET", `/api/judges/${id}`, { token })).status).toBe(
+      200,
+    );
+    expect((await call("GET", `/api/judges/${id}`)).status).toBe(404);
+
+    const tried = await call("POST", `/api/me/judges/${id}/versions/2/try`, {
+      token,
+      body: {
+        params: {},
+        hongbao: { title: "试", total: 100, count: 3, minEach: 1 },
+        input: "flag{ok}",
+      },
+    });
+    expect(tried.status).toBe(200);
+    expect(tried.body).not.toHaveProperty("failure");
+    const withdrawn = await call(
+      "POST",
+      `/api/me/judges/${id}/versions/2/withdraw`,
+      { token },
+    );
+    expect(withdrawn.status).toBe(200);
+
+    // The cookie still wants its Origin.
+    const cookieOnly = await call("POST", "/api/judge/check", {
+      user: alice,
+      withOrigin: false,
+      body: { code: unique(), tests: TESTS },
+    });
+    expect(cookieOnly.status).toBe(403);
+  });
+
+  it("never reaches another's, and the 站长's token reads as anyone's", async () => {
+    const mine = await newToken(alice);
+    const made = await deploy(mine.token, { name: "别人的" });
+    const id = (made.body.check as JudgeCheck).judge?.id ?? "";
+    const asAdmin = { ...bindings, ADMIN_LINUX_DO_IDS: owner.externalId };
+    const { token } = await newToken(owner);
+    for (const path of [
+      `/api/judges/${id}`,
+      `/api/judges/${id}/versions/1`,
+      `/api/me/judges/${id}`,
+      `/api/me/judges/${id}/versions/1`,
+    ])
+      expect((await call("GET", path, { token, env: asAdmin })).status).toBe(
+        404,
+      );
+    expect(
+      (await call("GET", `/api/judges/${id}`, { user: owner, env: asAdmin }))
+        .status,
+    ).toBe(200);
+  });
+
+  it("does not make code public, nor change what others see", async () => {
+    const { token } = await newToken(alice);
+    for (const extra of [
+      { codePublic: "always" },
+      { listing: { listed: true, featurable: true } },
+    ]) {
+      const refused = await deploy(token, { name: "要公开", ...extra });
+      expect(refused.status).toBe(403);
+      expect(refused.body.error?.code).toBe("PERSONAL_TOKEN_NOT_ALLOWED");
+    }
+    // Refused before the run: nothing made, nothing counted.
+    expect((await call("GET", "/api/me/judges", { token })).body.items).toEqual(
+      [],
+    );
+    const made = await deploy(token, {
+      name: "不公开",
+      codePublic: "ended",
+      listing: { listed: false, featurable: true },
+    });
+    const check = made.body.check as JudgeCheck;
+    const full = await newToken(alice, "对照");
+    const next = await deploy(full.token, { id: check.judge?.id });
+    expect(next.status).toBe(200);
+    const runs = await env.DB.prepare(
+      "SELECT COUNT(*) AS n FROM judge_versions v JOIN judges j ON j.id=v.judge_id WHERE j.author_id=?",
+    )
+      .bind(alice.id)
+      .first<number>("n");
+    expect(runs).toBe(2);
+    expect((next.body.check as JudgeCheck).deploysLeft).toBe(
+      check.deploysLeft - 1,
+    );
+    const id = check.judge?.id ?? "";
+    for (const [path, body] of [
+      [`/api/me/judges/${id}/listing`, { listed: true, featurable: true }],
+      [`/api/me/judges/${id}/notice`, { notice: "公告", outdated: false }],
+      [
+        `/api/me/judges/${id}`,
+        { name: "改名", description: "", codePublic: "always" },
+      ],
+    ] as const) {
+      const refused = await call("PUT", path, { token, body });
+      expect([401, 403]).toContain(refused.status);
+    }
+    const after = await call("GET", `/api/me/judges/${id}`, { token });
+    expect(after.body.judge).toMatchObject({
+      name: "不公开",
+      listed: false,
+      codePublic: "ended",
+    });
+  });
+
+  it("stops with the 站长's switch, never falls back to the cookie, and is limited and counted as 写判定器", async () => {
+    const { token } = await newToken(alice);
+    const wrong = await call("GET", "/api/me/judges", {
+      user: alice,
+      authorization: `Bearer hbp_${"a".repeat(32)}`,
+    });
+    expect(wrong.status).toBe(401);
+    const written: { blobs?: unknown[] }[] = [];
+    const counted = {
+      ...bindings,
+      TOKEN_EVENTS: {
+        writeDataPoint: (point: { blobs?: unknown[] }) =>
+          void written.push(point),
+      },
+    } as unknown as ApiBindings;
+    const missing = `/api/me/judges/${crypto.randomUUID()}/versions/1/withdraw`;
+    const limit = PERSONAL_TOKEN_RATE_LIMITS.judge;
+    for (let index = 0; index < limit; index++)
+      expect(
+        (await call("POST", missing, { token, env: counted })).status,
+      ).toBe(404);
+    expect((await call("POST", missing, { token, env: counted })).status).toBe(
+      429,
+    );
+    expect(
+      (await call("GET", "/api/me/judges", { token, env: counted })).status,
+    ).toBe(200);
+    expect(written[0]?.blobs?.slice(0, 2)).toEqual(["judge", "ok"]);
+    expect(written[limit]?.blobs?.slice(0, 2)).toEqual(["judge", "limited"]);
+    expect(written.at(-1)?.blobs?.slice(0, 2)).toEqual(["read", "ok"]);
+
+    const setSwitch = (enabled: number) =>
+      env.DB.prepare(
+        "UPDATE personal_token_settings SET enabled=? WHERE id='global'",
+      )
+        .bind(enabled)
+        .run();
+    await setSwitch(0);
+    try {
+      const paused = await call("GET", "/api/me/judges", { token });
+      expect(paused.body.error?.code).toBe("PERSONAL_TOKENS_PAUSED");
+    } finally {
+      await setSwitch(1);
+    }
   });
 });
 

@@ -18,16 +18,57 @@ const endpoints = [
   ["GET /me/claims", "我领到的，可以带 cursor 翻页"],
   ["GET /me/claims/{id}", "一笔领取的详情"],
   ["GET /me/participations", "我参与的（限时开奖的报名等）"],
+  ["GET /me/activities", "我发的"],
+  ["GET /me/history-summary", "发了多少、领了多少"],
   ["GET /me/balance", "我的🐟额"],
   ["GET /discovery/activities", "红包广场"],
   ["GET /activities/{id}", "一个红包"],
   ["GET /activities/{id}/claim", "我在这个红包领到的"],
+  ["GET /activities/{id}/registration", "我在这个红包的报名"],
+  ["GET /activities/{id}/participation", "我在这个红包的领取和报名"],
+  ["GET /activities/{id}/judgments", "我在这个代码判定红包的提交"],
   ["POST /activities/{id}/claim", "领取"],
   ["POST /redemptions/discover", "口令兑换：只找，不领"],
   ["POST /redemptions", "口令兑换：找到一个就领"],
   ["GET /redemptions/{id}", "口令兑换的结果"],
   ["POST /activities/{id}/page-identity", "附带网页确认身份"],
 ] as const;
+
+const judgeEndpoints = [
+  ["GET /me/judges", "我的判定器"],
+  ["GET /me/judges/{id}", "一个判定器和它的版本"],
+  ["GET /me/judges/{id}/versions/{n}", "一版的代码和测试"],
+  ["GET /judges/{id}", "判定器页，自己的没进广场也能看"],
+  ["GET /judges/{id}/versions/{n}", "判定器页上一版的代码"],
+  ["GET /judges/{id}/activities", "用它的红包"],
+  ["POST /judge/check", "部署并跑测试"],
+  ["POST /me/judges/{id}/versions/{n}/check", "检查填的参数"],
+  ["POST /me/judges/{id}/versions/{n}/fill", "填表试算"],
+  ["POST /me/judges/{id}/versions/{n}/try", "试一试，不发钱、不留记录"],
+  ["POST /me/judges/{id}/versions/{n}/withdraw", "撤回没开放过红包的最新版"],
+] as const;
+
+function Endpoints({
+  items,
+}: {
+  items: readonly (readonly [string, string])[];
+}) {
+  return (
+    <Panel as="ul" className="grid px-4">
+      {items.map(([path, use]) => (
+        <li
+          key={path}
+          className="grid gap-x-4 gap-y-0.5 border-line border-b py-2.5 last:border-b-0 @wide/window:grid-cols-[minmax(0,1fr)_14rem]"
+        >
+          <span className="min-w-0 font-mono text-sm text-ink [overflow-wrap:anywhere]">
+            {path}
+          </span>
+          <span className="text-sm text-ink-2">{use}</span>
+        </li>
+      ))}
+    </Panel>
+  );
+}
 
 const errors = [
   ["INVALID_PERSONAL_TOKEN", "401", "令牌不对、已过期或已停用"],
@@ -57,6 +98,11 @@ curl -X POST ${base}/activities/红包编号/claim \\
   -H "Authorization: Bearer ${PERSONAL_TOKEN_PREFIX}你的令牌" \\
   -H "Content-Type: application/json" \\
   -d '{"submissionId":"'"$(uuidgen)"'","password":"口令"}'`;
+  const deploy = `jq -n --rawfile code judge.js --rawfile tests tests.json \\
+  '{code: $code, tests: $tests, judge: {name: "我的判定器"}}' |
+curl -X POST ${base}/judge/check \\
+  -H "Authorization: Bearer ${PERSONAL_TOKEN_PREFIX}你的令牌" \\
+  -H "Content-Type: application/json" -d @-`;
   const python = `import os, requests
 
 headers = {"Authorization": f"Bearer {os.environ['HB_TOKEN']}"}
@@ -122,21 +168,9 @@ for claim in page["items"]:
       <PageSection
         id="endpoints"
         title="接口"
-        description="只有下面这些认令牌，别的接口不认。"
+        description="只有这些和下面写判定器的认令牌，别的接口不认。"
       >
-        <Panel as="ul" className="grid px-4">
-          {endpoints.map(([path, use]) => (
-            <li
-              key={path}
-              className="grid gap-x-4 gap-y-0.5 border-line border-b py-2.5 last:border-b-0 @wide/window:grid-cols-[minmax(0,1fr)_14rem]"
-            >
-              <span className="min-w-0 font-mono text-sm text-ink [overflow-wrap:anywhere]">
-                {path}
-              </span>
-              <span className="text-sm text-ink-2">{use}</span>
-            </li>
-          ))}
-        </Panel>
+        <Endpoints items={endpoints} />
       </PageSection>
       <PageSection
         id="claim"
@@ -197,6 +231,22 @@ for claim in page["items"]:
           ，再到那个红包领）。发红包的人关了“允许用令牌领”的红包，带令牌找不到。
         </p>
       </PageSection>
+      <PageSection
+        id="judges"
+        title="写判定器"
+        description="在自己的编辑器里写，用命令行部署、跑测试。谁能部署、每天的次数，和网页上合在一起算。"
+      >
+        <Endpoints items={judgeEndpoints} />
+        <Block label="curl" code={deploy} />
+        <p className="px-1 text-sm text-ink-2">
+          <Code>judge</Code> 填 <Code>{'{ "name" }'}</Code>{" "}
+          新建一个，以后填返回的 <Code>{'{ "id" }'}</Code>
+          部署新版本。新建的是“结束后公开”，也不进判定器广场；这两样要改，到网页上改。
+        </p>
+        <p className="px-1 text-sm text-ink-2">
+          已经在广场里的判定器（站长精选的除外），新版本测试全过后会显示“在更新”，别人暂时不能选它发新红包，到你用新版本开放一个红包为止。部署错了可以撤回这一版。
+        </p>
+      </PageSection>
       <PageSection id="records" title="看记录">
         <Block label="Python" code={python} />
       </PageSection>
@@ -212,6 +262,9 @@ for claim in page["items"]:
             </Link>
             。
           </p>
+          <p>
+            公开判定器的代码、加入判定器广场、写公告：别人会看到，只能在网页上做。
+          </p>
           <p>发红包、改设置、新建和停用令牌：只能在网页上做。</p>
         </Panel>
       </PageSection>
@@ -222,7 +275,8 @@ for claim in page["items"]:
             {PERSONAL_TOKEN_RATE_LIMITS.read} 次，红包广场{" "}
             {PERSONAL_TOKEN_RATE_LIMITS.square} 次，领取和口令兑换合计{" "}
             {PERSONAL_TOKEN_RATE_LIMITS.claim} 次，附带网页确认身份{" "}
-            {PERSONAL_TOKEN_RATE_LIMITS.identity} 次。
+            {PERSONAL_TOKEN_RATE_LIMITS.identity} 次，写判定器{" "}
+            {PERSONAL_TOKEN_RATE_LIMITS.judge} 次。
           </p>
           <p>
             超了返回 429，带 <Code>Retry-After</Code>

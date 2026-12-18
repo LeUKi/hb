@@ -11,7 +11,7 @@ import { Segmented } from "../ui/segmented";
 // over the minute's share, in red. Shared by 我的 and 网站管理.
 
 const callsOf = (bucket: PersonalTokenUsageBucket) =>
-  bucket.read + bucket.square + bucket.claim + bucket.identity;
+  bucket.read + bucket.square + bucket.claim + bucket.identity + bucket.judge;
 
 function label(at: string, span: "hours" | "days") {
   const date = new Date(at);
@@ -26,14 +26,15 @@ function detail(bucket: PersonalTokenUsageBucket, span: "hours" | "days") {
     `红包广场 ${bucket.square}`,
     `领取和口令 ${bucket.claim}`,
     `确认身份 ${bucket.identity}`,
+    `写判定器 ${bucket.judge}`,
   ];
   if (bucket.limited) parts.push(`限流 ${bucket.limited}`);
   if (bucket.paused) parts.push(`站长关闭令牌时被拒 ${bucket.paused}`);
   return `${label(bucket.at, span)}：${parts.join("，")}`;
 }
 
-/** “每分钟最多：读取 60，红包广场 20，领取和口令 20，确认身份 20”. */
-export const limitsLine = `每个账号每分钟最多：读取 ${PERSONAL_TOKEN_RATE_LIMITS.read} 次，红包广场列表 ${PERSONAL_TOKEN_RATE_LIMITS.square} 次，领取和口令兑换合计 ${PERSONAL_TOKEN_RATE_LIMITS.claim} 次，附带网页确认身份 ${PERSONAL_TOKEN_RATE_LIMITS.identity} 次。`;
+/** “每分钟最多：读取 60，红包广场 20，领取和口令 20，确认身份 20，写判定器 20”. */
+export const limitsLine = `每个账号每分钟最多：读取 ${PERSONAL_TOKEN_RATE_LIMITS.read} 次，红包广场列表 ${PERSONAL_TOKEN_RATE_LIMITS.square} 次，领取和口令兑换合计 ${PERSONAL_TOKEN_RATE_LIMITS.claim} 次，附带网页确认身份 ${PERSONAL_TOKEN_RATE_LIMITS.identity} 次，写判定器 ${PERSONAL_TOKEN_RATE_LIMITS.judge} 次。`;
 
 export function TokenUsageChart({ usage }: { usage: PersonalTokenUsage }) {
   const [span, setSpan] = useState<"hours" | "days">("hours");

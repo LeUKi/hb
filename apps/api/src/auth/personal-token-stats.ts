@@ -21,6 +21,7 @@ const KINDS: PersonalTokenRequestKind[] = [
   "square",
   "claim",
   "identity",
+  "judge",
 ];
 
 type Point = { at: number; kind: string; outcome: string; n: number };
@@ -128,6 +129,7 @@ function buckets(
     square: 0,
     claim: 0,
     identity: 0,
+    judge: 0,
     limited: 0,
     paused: 0,
   }));

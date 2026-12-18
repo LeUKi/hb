@@ -21,10 +21,21 @@
 
 令牌没有单独的权限范围：每个令牌都能做下面这些，别的都不能。
 
-- **看**：`GET /api/session`（我是谁，`csrfToken` 为 `null`）、`/api/me/claims`、`/api/me/claims/:id`、`/api/me/participations`、`/api/me/balance`、`/api/discovery/activities`（广场）、`/api/activities/:id`、`/api/activities/:id/claim`、`/api/redemptions/:id`。
+- **看**：`GET /api/session`（我是谁，`csrfToken` 为 `null`）、`/api/me/claims`、`/api/me/claims/:id`、`/api/me/participations`、`/api/me/activities`（我发的，只有列表）、`/api/me/history-summary`、`/api/me/balance`、`/api/discovery/activities`（广场）、`/api/activities/:id`、`/api/activities/:id/claim`、`/api/activities/:id/registration`、`/api/activities/:id/participation`、`/api/activities/:id/judgments`（我的提交）、`/api/redemptions/:id`。
 - **领取**：`POST /api/activities/:id/claim`。
 - **口令兑换**：`POST /api/redemptions/discover`、`POST /api/redemptions`。
 - **附带网页认人**：`POST /api/activities/:id/page-identity`（[page-identity-design](page-identity-design.md)），终端客户端也能进附带网页的游戏。
+- **写判定器**（2026-12-18 加）：在自己的编辑器里写，用命令行部署、跑测试。只碰自己的判定器：
+  - 看：`GET /api/me/judges`、`/api/me/judges/:id`、`/api/me/judges/:id/versions/:n`（代码和测试）；`/api/judges/:id`、`/api/judges/:id/versions/:n`、`/api/judges/:id/activities` 带令牌时按本人看，没进广场的自己的判定器也看得到。
+  - 部署和跑测试：`POST /api/judge/check`；新建的是“结束后公开”、不进广场。
+  - 试：`POST /api/me/judges/:id/versions/:n/check`、`…/fill`、`…/try`。
+  - 撤回：`POST /api/me/judges/:id/versions/:n/withdraw`，和网页上一样只能撤回没开放过红包的最新版。
+
+写判定器能放开，是因为令牌不能让别人用上新代码：新版本要等本人在网页上用它开放一个红包，别人才用得到；已经开放的红包用的是当时那一版。
+
+对别人有一样影响，和在网页上部署相同：已经在广场里的判定器（站长精选的除外）部署了测试全过的新版本，就显示“在更新”，别人暂时不能选它发新红包，直到本人用新版本开放红包或者撤回（[judge-square-design](judge-square-design.md) §17）。撤回也能用令牌做；只能退回一步，连着部署了几版时，撤回最新的一版不一定就恢复。
+
+谁能部署、每天能部署和试跑几次，和网页上合在一起算，没有多给。
 
 发红包的人可以给自己的红包关掉“允许用令牌领”，那个红包的领取、口令兑换和附带网页认人就只能在网页上做（第 8 节）。每个账号每分钟的次数也有上限（第 8 节）。
 
@@ -35,6 +46,8 @@
 - **跳过人机验证**：要人机验证的红包，带令牌领照样回 `HUMAN_CHECK_REQUIRED`。Turnstile 校验网站域名，Cap 的令牌只在本站拿得到，所以这类红包只能在网页上领。
 - **转账、转出**：还是只有🐟额开放接口密钥能做。
 - **管理令牌**：建、看、停用令牌只能在网页上登录后做（第 5 节）；带令牌的请求一律回 `PERSONAL_TOKEN_NOT_ALLOWED`，令牌不能给自己续期，也不能再建令牌。
+- **公开代码、进判定器广场**：公开以后收不回来，别人也看得到，所以只能在网页上做。`POST /api/judge/check` 新建时带 `codePublic: "always"` 或 `listing.listed: true`，带令牌回 403 `PERSONAL_TOKEN_NOT_ALLOWED`，不部署也不算次数；改名称和说明、加入广场、公告和过时这几个接口不认令牌。
+- **站长的身份**：站长自己的令牌看判定器时和普通账号一样，看不到别人没公开的、已下架的。
 - **别的写操作**：发红包、改设置、管理后台等等，照旧只认 cookie 会话加来源和 CSRF 校验。
 - 在第 3 节的接口上，带了 `Authorization: Bearer` 却不是有效令牌（写错、过期、停用、账号停用、或者是 `hbk_` 密钥），回 401 `INVALID_PERSONAL_TOKEN`，**不会**退回去用同一个请求里的 cookie。别的接口不看这个请求头。
 
@@ -68,12 +81,13 @@
   - 红包广场列表：20 次
   - 领取和口令兑换，合计：20 次
   - 附带网页认人：20 次
+  - 写判定器（部署、校验、试跑、撤回），合计：20 次
 
-  用 Cloudflare 的限流绑定（`TOKEN_READS`、`TOKEN_SQUARE`、`TOKEN_CLAIMS`、`TOKEN_IDENTITY`，周期 60 秒），各个机房分开数，是大致的上限。
+  用 Cloudflare 的限流绑定（`TOKEN_READS`、`TOKEN_SQUARE`、`TOKEN_CLAIMS`、`TOKEN_IDENTITY`、`TOKEN_JUDGE`，周期 60 秒），各个机房分开数，是大致的上限。
 - **总开关**：网站管理 → 网站设置 → 个人令牌 →“允许用个人令牌”。关掉后带令牌的请求一律回 403 `PERSONAL_TOKENS_PAUSED`，网页上照常；令牌本身不停用，打开后接着能用。保存时核对版本（`PATCH /api/admin/personal-tokens/settings`，请求 `{ expectedVersion, enabled }`，版本不对回 409 `TOKEN_SETTINGS_CHANGED`）。
 - **允许用令牌领**：发红包的人在“更多设置”里开关，默认开，开放以后也能改。关掉后，带令牌领这个红包、认人回 403 `TOKEN_CLAIMS_OFF`，带令牌兑口令不会兑到这个红包。判定器那一层不另做限制。
 - **名单上的标记**：用令牌领的，名单上名字后面有一把灰色钥匙，点开提示“用个人令牌领的：脚本或客户端，不是在网页上点的。”名单开头写“其中 N 人用令牌领”。领取记录的 `via` 记成 `token`；限时开奖记在报名上，开奖时带到领取记录。
-- **统计**：每个带令牌的请求在 Analytics Engine 里记一个数据点（绑定 `TOKEN_EVENTS`，数据集 `hb_token_requests_staging`、`hb_token_requests_production`）：账号、类别（读取、广场、领取、认人）、结果（`ok`、`limited`、`paused`）、令牌编号。写不进去不影响请求。
+- **统计**：每个带令牌的请求在 Analytics Engine 里记一个数据点（绑定 `TOKEN_EVENTS`，数据集 `hb_token_requests_staging`、`hb_token_requests_production`）：账号、类别（读取、广场、领取、认人、写判定器）、结果（`ok`、`limited`、`paused`）、令牌编号。写不进去不影响请求。
   - 本人在“我的 → 个人令牌”看自己的：最近 24 小时按小时，最近 30 天按天（按北京时间分天），被限流的标红；每个令牌后面写近 30 天的次数。接口 `GET /api/me/personal-tokens/usage`，带令牌的请求不能看。
   - 站长在网站设置里看所有账号的这两张图，和最近 24 小时调用最多的 20 个账号（`GET /api/admin/personal-tokens`）。
   - 读的时候走 Analytics Engine 的 SQL 接口，同样的查询一分钟只问一次。要一个只有“Account Analytics → Read”权限的 Cloudflare API 令牌，用 `bun scripts/token-stats-secret.ts --env staging|production|both --execute` 存成 API 的 `TOKEN_STATS_API_TOKEN`：输入时不显示，先试读一次再存。账号写在 wrangler 配置的 `TOKEN_STATS_ACCOUNT_ID`。没配好时页面写“用量统计暂时看不到。”
