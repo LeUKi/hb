@@ -25,6 +25,7 @@
 - **领取**：`POST /api/activities/:id/claim`。
 - **口令兑换**：`POST /api/redemptions/discover`、`POST /api/redemptions`。
 - **附带网页认人**：`POST /api/activities/:id/page-identity`（[page-identity-design](page-identity-design.md)），终端客户端也能进附带网页的游戏。
+- **按用户名找人**（2026-12-18 加）：`GET /api/people?username=`、`GET /api/people/batch?username=…&username=…`（一次最多 100 个），和“领取范围 → 指定的人”用的是同一个：返回来过本站的人的数字 ID、用户名、昵称和头像，没来过的查不到。给客户端在付 LDC 前核对收款人用。算读取的次数，批量查一次算一次。
 - **写判定器**（2026-12-18 加）：在自己的编辑器里写，用命令行部署、跑测试。只碰自己的判定器：
   - 看：`GET /api/me/judges`、`/api/me/judges/:id`、`/api/me/judges/:id/versions/:n`（代码和测试）；`/api/judges/:id`、`/api/judges/:id/versions/:n`、`/api/judges/:id/activities` 带令牌时按本人看，没进广场的自己的判定器也看得到。
   - 部署和跑测试：`POST /api/judge/check`；新建的是“结束后公开”、不进广场。
