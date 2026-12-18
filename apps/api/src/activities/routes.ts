@@ -273,7 +273,7 @@ export const activityRoutes = new Hono<ApiContext>()
     },
   )
   .get("/me/activities", historyQuery, async (c) => {
-    const session = await requireAuth(c);
+    const session = await requireActor(c);
     const query = c.req.valid("query");
     return c.json(
       await listActivities(c.env, session.user.id, query.cursor, query),
@@ -287,7 +287,7 @@ export const activityRoutes = new Hono<ApiContext>()
     );
   })
   .get("/me/history-summary", async (c) => {
-    const session = await requireAuth(c);
+    const session = await requireActor(c);
     return c.json(await accountHistorySummary(c.env, session.user.id));
   })
   .get("/me/payment-activities", paymentActivityQuery, async (c) => {
@@ -336,7 +336,7 @@ export const activityRoutes = new Hono<ApiContext>()
     );
   })
   .get("/activities/:id/registration", async (c) => {
-    const session = await requireAuth(c);
+    const session = await requireActor(c);
     const id = c.req.param("id");
     const activity = await findActivity(c.env, id);
     // A draft too (05 §5): nobody has taken part in it yet.
@@ -351,7 +351,7 @@ export const activityRoutes = new Hono<ApiContext>()
     });
   })
   .get("/activities/:id/participation", participationQuery, async (c) => {
-    const session = await requireAuth(c);
+    const session = await requireActor(c);
     const id = c.req.param("id");
     const activity = await findActivity(c.env, id);
     // A draft too (05 §5): nobody has taken part in it yet.

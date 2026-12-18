@@ -22,7 +22,13 @@ import { validator } from "hono/validator";
 import { ActivityError } from "../activities/errors";
 import { ActivityValidationError } from "../activities/routes";
 import {
-  getOptionalSession,
+  getOptionalActor,
+  refuseTokenPublishing,
+  requireActor,
+  requireActorMutation,
+} from "../auth/personal-token";
+import {
+  type AuthenticatedSession,
   requireAdmin,
   requireAdminMutation,
   requireAuth,
@@ -109,6 +115,21 @@ function parsedWith<T>(schema: {
 const badCursor = () =>
   new ActivityValidationError([{ path: "cursor", message: "分页位置无效" }]);
 
+/**
+ * Who looks at a 判定器. A 个人令牌 is its account and no more: the 站长's
+ * reads as anyone's does (docs/personal-token-design.md §4).
+ */
+const viewerOf = (session: AuthenticatedSession | null) =>
+  session
+    ? {
+        id: session.user.id,
+        isAdmin: session.user.isAdmin && session.personalTokenId === undefined,
+      }
+    : null;
+
+// 个人令牌 may read and write one's own 判定器 here (docs/personal-token-
+// design.md §3): the routes that ask for an actor. What others see of one
+// (加入广场, 公告, its settings) is the page's alone.
 export const judgeRoutes = new Hono<ApiContext>()
   .use("*", async (c, next) => {
     c.header("Cache-Control", "no-store");
@@ -138,9 +159,16 @@ export const judgeRoutes = new Hono<ApiContext>()
       return parsed.data;
     }),
     async (c) => {
-      const session = await requireProtectedMutation(c);
+      const session = await requireActorMutation(c);
+      const input = c.req.valid("json");
+      if (
+        input.judge &&
+        "name" in input.judge &&
+        (input.judge.codePublic === "always" || input.judge.listing?.listed)
+      )
+        refuseTokenPublishing(session);
       return c.json({
-        check: await deployJudge(c.env, session.user.id, c.req.valid("json")),
+        check: await deployJudge(c.env, session.user.id, input),
       });
     },
   )
@@ -157,35 +185,27 @@ export const judgeRoutes = new Hono<ApiContext>()
     );
   })
   .get("/judges/:id", async (c) => {
-    const session = await getOptionalSession(c);
+    const session = await getOptionalActor(c);
     return c.json({
-      judge: await judgePage(
-        c.env,
-        c.req.param("id"),
-        session ? { id: session.user.id, isAdmin: session.user.isAdmin } : null,
-      ),
+      judge: await judgePage(c.env, c.req.param("id"), viewerOf(session)),
     });
   })
   .get("/judges/:id/versions/:n", async (c) => {
-    const session = await getOptionalSession(c);
+    const session = await getOptionalActor(c);
     return c.json(
       await judgePageCode(
         c.env,
         c.req.param("id"),
         versionNumber(c.req.param("n")),
-        session ? { id: session.user.id, isAdmin: session.user.isAdmin } : null,
+        viewerOf(session),
       ),
     );
   })
   // 用它的红包: those listed in 红包广场.
   .get("/judges/:id/activities", async (c) => {
-    const session = await getOptionalSession(c);
+    const session = await getOptionalActor(c);
     const judgeId = c.req.param("id");
-    await canSeeJudge(
-      c.env,
-      judgeId,
-      session ? { id: session.user.id, isAdmin: session.user.isAdmin } : null,
-    );
+    await canSeeJudge(c.env, judgeId, viewerOf(session));
     return c.json(
       await listJudgeActivities(
         c.env,
@@ -231,18 +251,18 @@ export const judgeRoutes = new Hono<ApiContext>()
   )
   // 我的判定器 (docs/judge-square-design.md §1, §8).
   .get("/me/judges", async (c) => {
-    const session = await requireAuth(c);
+    const session = await requireActor(c);
     return c.json({ items: await listMyJudges(c.env, session.user.id) });
   })
   .get("/me/judges/:id", async (c) => {
-    const session = await requireAuth(c);
+    const session = await requireActor(c);
     return c.json({
       judge: await getMyJudge(c.env, session.user.id, c.req.param("id")),
     });
   })
   // One version's code and tests: 查看代码, or picking it for a draft.
   .get("/me/judges/:id/versions/:n", async (c) => {
-    const session = await requireAuth(c);
+    const session = await requireActor(c);
     return c.json(
       await myJudgeVersion(
         c.env,
@@ -254,7 +274,7 @@ export const judgeRoutes = new Hono<ApiContext>()
   })
   // 撤回 (§17): the newest version that has not opened a 红包.
   .post("/me/judges/:id/versions/:n/withdraw", async (c) => {
-    const session = await requireProtectedMutation(c);
+    const session = await requireActorMutation(c);
     return c.json({
       judge: await withdrawMyJudgeVersion(
         c.env,
@@ -269,7 +289,7 @@ export const judgeRoutes = new Hono<ApiContext>()
     "/me/judges/:id/versions/:n/check",
     validator("json", parsedWith(judgeParamsCheckSchema)),
     async (c) => {
-      const session = await requireProtectedMutation(c);
+      const session = await requireActorMutation(c);
       return c.json(
         await checkMyParams(
           c.env,
@@ -286,7 +306,7 @@ export const judgeRoutes = new Hono<ApiContext>()
     "/me/judges/:id/versions/:n/fill",
     validator("json", parsedWith(judgeParamsFillSchema)),
     async (c) => {
-      const session = await requireProtectedMutation(c);
+      const session = await requireActorMutation(c);
       return c.json(
         await fillMyParams(
           c.env,
@@ -303,7 +323,7 @@ export const judgeRoutes = new Hono<ApiContext>()
     "/me/judges/:id/versions/:n/try",
     validator("json", parsedWith(judgeTrySchema)),
     async (c) => {
-      const session = await requireProtectedMutation(c);
+      const session = await requireActorMutation(c);
       return c.json(
         await tryMyJudge(
           c.env,
@@ -354,7 +374,7 @@ export const judgeRoutes = new Hono<ApiContext>()
       return { cursor: parsed };
     }),
     async (c) => {
-      const session = await requireAuth(c);
+      const session = await requireActor(c);
       return c.json(
         await myJudgments(
           c.env,

@@ -73,14 +73,15 @@ export type CreatedPersonalToken = {
 
 /**
  * Each account's share of a minute, all its tokens together (§8): reads,
- * the 红包广场's list, 领取 and 口令兑换, 附带网页认人. Over it, 429. The
- * same numbers are the limiters in the API's wrangler configs.
+ * the 红包广场's list, 领取 and 口令兑换, 附带网页认人, 写判定器 (a deploy, a
+ * run, 撤回). Over it, 429. The same numbers are the limiters in the API's wrangler configs.
  */
 export const PERSONAL_TOKEN_RATE_LIMITS = {
   read: 60,
   square: 20,
   claim: 20,
   identity: 20,
+  judge: 20,
 } as const;
 
 export type PersonalTokenRequestKind = keyof typeof PERSONAL_TOKEN_RATE_LIMITS;
@@ -92,6 +93,7 @@ export type PersonalTokenUsageBucket = {
   square: number;
   claim: number;
   identity: number;
+  judge: number;
   /** Over the minute's share. */
   limited: number;
   /** While the 站长's switch was off. */

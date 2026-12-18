@@ -2,7 +2,7 @@
 // and clients that cannot carry the site's cookie. It stands for that one
 // account, nothing else, and is good only on the routes that ask for an
 // actor (requireActor, requireActorMutation): reading one's own records,
-// 领取, 口令兑换 and 附带网页认人. Everything else still wants the cookie,
+// 领取, 口令兑换, 附带网页认人 and 写判定器. Everything else still wants the cookie,
 // the exact Origin and CSRF, as before; human checks are not skipped.
 //
 // A token is shown once, as it is made; only its digest is kept. It runs out
@@ -14,6 +14,7 @@ import {
   PERSONAL_TOKEN_LIMITS,
   PERSONAL_TOKEN_PREFIX,
   type PersonalToken,
+  type PersonalTokenRequestKind,
 } from "@hb/contracts";
 import type { Context } from "hono";
 import { ActivityError } from "../activities/errors";
@@ -238,7 +239,7 @@ export function personalTokenSession(
 const asked = new WeakMap<Request, Promise<AuthenticatedSession | null>>();
 
 /** What a request with a token asks for, as it is limited and counted (§8). */
-export type TokenRequestKind = "read" | "square" | "claim" | "identity";
+export type TokenRequestKind = PersonalTokenRequestKind;
 
 export function tokenRequestKind(
   method: string,
@@ -251,6 +252,11 @@ export function tokenRequestKind(
       /^\/api\/redemptions(\/discover)?$/.test(path))
   )
     return "claim";
+  if (
+    method === "POST" &&
+    (path === "/api/judge/check" || path.startsWith("/api/me/judges/"))
+  )
+    return "judge";
   if (path === "/api/discovery/activities") return "square";
   return "read";
 }
@@ -261,6 +267,7 @@ function limiterOf(env: ApiBindings, kind: TokenRequestKind) {
     square: env.TOKEN_SQUARE,
     claim: env.TOKEN_CLAIMS,
     identity: env.TOKEN_IDENTITY,
+    judge: env.TOKEN_JUDGE,
   }[kind] as RateLimit | undefined;
 }
 
@@ -378,6 +385,19 @@ export async function requireActorMutation(
   c: Context<ApiContext>,
 ): Promise<AuthenticatedSession> {
   return (await personalTokenSession(c)) ?? requireProtectedMutation(c);
+}
+
+/**
+ * What a token does not do on a route it may use otherwise: 写判定器 stops
+ * short of making code public, which cannot be taken back (§4).
+ */
+export function refuseTokenPublishing(session: AuthenticatedSession) {
+  if (session.personalTokenId !== undefined)
+    tokenError(
+      403,
+      "PERSONAL_TOKEN_NOT_ALLOWED",
+      "公开代码、加入判定器广场只能在网页上做，令牌不行。",
+    );
 }
 
 /**

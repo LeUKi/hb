@@ -120,6 +120,11 @@
       "simple": { "limit": 20, "period": 60 }
     },
     {
+      "name": "TOKEN_JUDGE",
+      "namespace_id": "1108",
+      "simple": { "limit": 20, "period": 60 }
+    },
+    {
       "name": "OUTBOUND_CHECKS",
       "namespace_id": "1107",
       "simple": { "limit": 20, "period": 60 }
