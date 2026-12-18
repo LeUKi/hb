@@ -338,7 +338,7 @@ function NewTokenDialog({
       }}
       busy={create.isPending}
       title="新建个人令牌"
-      text="拿到它的程序能代表你查看记录、领取红包和兑换口令，不能转账、发红包或管理令牌。"
+      text="拿到它的程序能代表你查看记录、领取红包、兑换口令，还能查看和部署你的判定器，不能转账、发红包或管理令牌。"
       error={error}
       actions={
         token ? (
@@ -499,7 +499,7 @@ function TokenDialog({
                 ? "已停用，用它的脚本和客户端都用不了了。"
                 : shown.status === "expired"
                   ? "已过期，要用就再新建一个。"
-                  : "拿到它的程序能代表你查看记录、领取红包和兑换口令。"
+                  : "拿到它的程序能代表你查看记录、领取红包、兑换口令，还能查看和部署你的判定器。"
             : ""}
         </MorphLabel>
       }

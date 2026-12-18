@@ -248,6 +248,9 @@ for claim in page["items"]:
         <p className="px-1 text-sm text-ink-2">
           已经在广场里的判定器（站长精选的除外），新版本测试全过后会显示“在更新”，别人暂时不能选它发新红包，到你用新版本开放一个红包为止。部署错了可以撤回这一版。
         </p>
+        <p className="px-1 text-sm text-ink-2">
+          用自己的判定器发红包时，默认选测试通过的最新一版，用令牌部署的也算。令牌泄露了，先停用它，再检查判定器的版本。
+        </p>
       </PageSection>
       <PageSection id="records" title="看记录">
         <Block label="Python" code={python} />
