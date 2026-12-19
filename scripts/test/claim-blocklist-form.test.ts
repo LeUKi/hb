@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   blockedAndNamed,
   blockedFormOf,
@@ -128,16 +128,30 @@ describe("in 黑名单 and among 指定的人", () => {
   });
 });
 
-describe("a form kept by a build without 黑名单", () => {
-  afterEach(() => vi.unstubAllGlobals());
-
-  it("comes back with the list its 红包 has, or an empty one on /new", () => {
+describe("a form kept by an older build", () => {
+  beforeEach(() => {
     const items = new Map<string, string>();
     vi.stubGlobal("sessionStorage", {
       getItem: (key: string) => items.get(key) ?? null,
       setItem: (key: string, value: string) => items.set(key, value),
       removeItem: (key: string) => items.delete(key),
     });
+  });
+  afterEach(() => vi.unstubAllGlobals());
+
+  it("comes back to a 红包 now answered with 允许加注 and 改发到对方的🐟额 off, not with one turned on since", () => {
+    const typed = (activity: ManagedActivity) => {
+      const older = saved(undefined);
+      keepForm("user", older, { ...formOf(older), title: "没存的标题" });
+      return takeKeptForm("user", activity)?.form.title;
+    };
+    const off = { allowRaise: false, convertToBalance: false };
+    expect(typed(saved(undefined, {}, off))).toBe("没存的标题");
+    for (const on of [{ allowRaise: true }, { convertToBalance: true }])
+      expect(typed(saved(undefined, {}, { ...off, ...on }))).toBeUndefined();
+  });
+
+  it("comes back with the 黑名单 its 红包 has, or an empty one on /new", () => {
     const older = ({ blocked: _blocked, ...form }: FormState) =>
       ({ ...form, title: "没存的标题" }) as FormState;
     const activity = saved([a]);

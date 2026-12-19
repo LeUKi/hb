@@ -156,6 +156,17 @@ export function useKeptFor(activityId?: string) {
 }
 
 /**
+ * As compared: 允许加注 and 改发到对方的🐟额 off are the same as not there,
+ * which is how a build before them kept it.
+ */
+const compared = (config: Kept["base"]) =>
+  config && {
+    ...config,
+    allowRaise: config.allowRaise || undefined,
+    convertToBalance: config.convertToBalance || undefined,
+  };
+
+/**
  * Read once as the form opens, and cleared: what was typed on this page.
  * Another page's is left for it; another account's is dropped.
  */
@@ -169,7 +180,8 @@ export function takeKeptForm(
   clear();
   if (kept.userId !== userId || Date.now() - kept.at >= KEEP_MS) return null;
   // Changed since (not only its counts and version): not laid over it.
-  if (activity && !sameJson(activity.config, kept.base)) return null;
+  if (activity && !sameJson(compared(activity.config), compared(kept.base)))
+    return null;
   // Written by an older build: what it lacks is as the 红包 has it saved, or
   // as a new form starts.
   const start = activity ? formOf(activity) : emptyForm();
