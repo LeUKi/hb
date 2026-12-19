@@ -1,4 +1,4 @@
-import { env } from "cloudflare:test";
+import { env, runInDurableObject } from "cloudflare:test";
 import { type LdcMoney, raiseCommitment, raiseSplit } from "@hb/contracts";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import {
@@ -18,6 +18,7 @@ import {
   updateActivity,
 } from "../src/activities/service";
 import { listRecords } from "../src/balance/ledger";
+import { activityObject } from "../src/runtime/objects";
 import { decryptString } from "../src/security/crypto";
 import { type Actor, actor, coded, give, rejects } from "./code-fixtures";
 import {
@@ -1088,29 +1089,39 @@ describe("one confirmation is one 加注", () => {
 });
 
 describe("the claims beside it", () => {
-  it("wait for one refused 加注 of a person, not for all they sent", async () => {
+  it("never find more than one 加注 of a person ahead of them in the line", async () => {
     const { id } = await opened(author, MONEY.fixed());
     const poor = await actor();
-    let answered = 0;
-    let some: () => void = () => {};
-    const begun = new Promise<void>((resolve) => {
-      some = resolve;
+    let most = 0;
+    await runInDurableObject(activityObject(bindings, id), (instance) => {
+      const line = instance as unknown as {
+        serialize<T>(turn: () => Promise<T>): Promise<T>;
+      };
+      const serialize = line.serialize.bind(instance);
+      let inLine = 0;
+      line.serialize = async (turn) => {
+        most = Math.max(most, ++inLine);
+        try {
+          return await serialize(turn);
+        } finally {
+          inLine--;
+        }
+      };
     });
-    const sent = Array.from({ length: 30 }, () =>
-      raise(poor, id, {
-        kind: "amount",
-        perShare: "1.00",
-        maxAmount: "4.00",
-      }).then(({ status }) => {
-        if (++answered === 5) some();
-        return status;
-      }),
+    const answers = await Promise.all(
+      Array.from({ length: 30 }, () =>
+        raise(poor, id, {
+          kind: "amount",
+          perShare: "1.00",
+          maxAmount: "4.00",
+        }),
+      ),
     );
-    await begun;
-    await take(id, await actor());
-    expect(answered).toBeLessThan(25);
-    expect(new Set(await Promise.all(sent))).toEqual(new Set([409]));
+    expect(new Set(answers.map(({ status }) => status))).toEqual(
+      new Set([409]),
+    );
     expect(await totals(id)).toMatchObject({ raise_count: 0 });
+    expect(most).toBe(1);
   });
 });
 
