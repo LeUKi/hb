@@ -4,7 +4,9 @@ import {
   type AmountUnit,
   amountToMinor,
   boundedMeanLimits,
+  CLAIM_BLOCK_LIMITS,
   CLAIM_SCOPE_LIMITS,
+  type ClaimBlocked,
   type ClaimScope,
   DEFAULT_DRAW_COUNTDOWN_SECONDS,
   formatAmount,
@@ -24,7 +26,9 @@ import {
   PAYOUT_SAFE_SHARE_MINOR,
   pageUrlProblem,
   payoutShareCap,
+  sameBlocked,
   sameLdcMoney,
+  sameNamedPerson,
   TRUST_LEVEL_MAX,
   TRUST_LEVEL_MIN,
 } from "@hb/contracts";
@@ -147,6 +151,8 @@ export type FormState = {
   humanCheckMethod: HumanCheckMethod;
   /** 领取范围 (docs/claim-scope-design.md): everyone, or by 等级 and/or by name. */
   scope: ScopeForm;
+  /** 黑名单 (docs/claim-blocklist-design.md): who may not, whatever the range says. */
+  blocked: ScopePerson[];
 };
 
 /**
@@ -181,9 +187,11 @@ export type BorrowedJudge = {
   networkAck: string[] | null;
 };
 
-/** Someone added to 指定的人: their face once found (the server notes their ID). */
+/** Someone added to 指定的人 or 黑名单: their face and ID once found. */
 export type ScopePerson = {
   username: string;
+  /** 黑名单 is sent with it; 指定的人's is the server's to note. */
+  linuxDoId?: string | null;
   displayName?: string;
   avatarUrl?: string | null;
   /** Found here when added: false shows they will be known by name. */
@@ -282,6 +290,7 @@ export function emptyForm(now = Date.now()): FormState {
       levels: [],
       users: [],
     },
+    blocked: [],
   };
 }
 
@@ -301,6 +310,60 @@ export function scopeInputOf(form: FormState): ClaimScope | undefined {
         }
       : {}),
   };
+}
+
+/** A saved 黑名单 as the form holds it. */
+export function blockedFormOf(blocked: ClaimBlocked = []): ScopePerson[] {
+  return blocked.map((user) => ({
+    username: user.username,
+    linuxDoId: user.linuxDoId,
+    known: user.linuxDoId !== null,
+  }));
+}
+
+/** The 黑名单 of the 红包 a form is open on. */
+export type SavedBlocked = {
+  /** As the form started from, or last saved it. */
+  before: ScopePerson[];
+  /** As last read: it may have been changed elsewhere since. */
+  now: ClaimBlocked | undefined;
+};
+
+/**
+ * 黑名单 as sent (docs/claim-blocklist-design.md §7). 📝 reads its 红包
+ * again while the form stays as it is, so a list left alone here goes back
+ * as last read: the form's own may be out of date, and would undo a change
+ * made elsewhere. An empty list takes everyone off; a new 红包 with none
+ * says nothing of it.
+ */
+export function blockedInputOf(
+  form: FormState,
+  saved?: SavedBlocked,
+): ClaimBlocked | undefined {
+  const sent = (people: ScopePerson[]): ClaimBlocked =>
+    people.map(({ username, linuxDoId }) => ({
+      username,
+      linuxDoId: linuxDoId ?? null,
+    }));
+  const typed = sent(form.blocked);
+  if (!saved) return typed.length > 0 ? typed : undefined;
+  return sameBlocked(typed, sent(saved.before)) ? saved.now : typed;
+}
+
+/**
+ * On 黑名单 and among 指定的人 both: the 黑名单 wins. `named`: those of a
+ * range that is fixed by now, as saved; the form has no ID for them.
+ */
+export function blockedAndNamed(
+  form: FormState,
+  named: readonly { username: string; linuxDoId?: string | null }[] = form.scope
+    .limited
+    ? form.scope.users
+    : [],
+) {
+  return form.blocked.filter((person) =>
+    named.some((user) => sameNamedPerson(user, person)),
+  );
 }
 
 /** A timed draw's default: the latest draw 180 seconds after opening. */
@@ -680,6 +743,21 @@ export function issuesOf(
     if (scope.users.length > CLAIM_SCOPE_LIMITS.users)
       add("hb-scope-user", `最多指定 ${CLAIM_SCOPE_LIMITS.users} 人`);
   }
+  // 黑名单 (docs/claim-blocklist-design.md §4): opened or timed, the range
+  // is fixed and someone named may be blocked; a draft says one or the other.
+  const both = fixed ? [] : blockedAndNamed(form);
+  if (form.blocked.length > CLAIM_BLOCK_LIMITS.users)
+    add("hb-blocked-user", `黑名单最多 ${CLAIM_BLOCK_LIMITS.users} 人`);
+  else if (both.length > 0)
+    add(
+      "hb-blocked-user",
+      `${both
+        .slice(0, 3)
+        .map((person) => `@${person.username}`)
+        .join("、")} ${
+        both.length > 3 ? `等 ${both.length} 人` : ""
+      }也在“指定的人”里，从其中一边去掉才能保存。`,
+    );
   // 每人上限 (docs/payout-cap-design.md §1), on amounts that are otherwise
   // fine; one opened or timed keeps what it saved.
   const cap = fixed ? null : formShareCap(form);
@@ -881,6 +959,7 @@ export function formOf(activity: ManagedActivity, now = Date.now()): FormState {
           })),
         }
       : base.scope,
+    blocked: blockedFormOf(config.blocked),
   };
   // The default filled in at saving (withDefaultTitle) comes back as the
   // default, so it follows 份数 and 玩法 again rather than standing as if
@@ -958,9 +1037,14 @@ export function presetFormOf(
 
 /**
  * The form as production saves it, paid by `merchantId` (none for a
- * 🐟额红包). Checked first.
+ * 🐟额红包). Checked first. `saved`: the 黑名单 of the draft it is open on.
  */
-export function inputOf(form: FormState, merchantId: string): ActivityInput {
+export function inputOf(
+  form: FormState,
+  merchantId: string,
+  saved?: SavedBlocked,
+): ActivityInput {
+  const blocked = blockedInputOf(form, saved);
   const { total, shares, unit } = plan(form);
   const pool = ldc(total ?? 0);
   const count = shares ?? 1;
@@ -1053,6 +1137,7 @@ export function inputOf(form: FormState, merchantId: string): ActivityInput {
         }
       : {}),
     ...(scopeInputOf(form) ? { scope: scopeInputOf(form) } : {}),
+    ...(blocked ? { blocked } : {}),
     // 每人上限 raised: 商户直发 only, left out when off (idempotency).
     ...(form.largeShares && form.funding === "merchant"
       ? { largeShares: true }
@@ -1126,6 +1211,34 @@ export function withKeysKept(form: FormState, sent: FormState = form) {
   };
 }
 
+/**
+ * After the same save: those on 黑名单 sent by name alone take the ID the
+ * answer noted them by, so the next save still means them, renamed since or
+ * not (docs/claim-blocklist-design.md §6).
+ */
+export function withBlockedNoted(
+  form: FormState,
+  saved: ClaimBlocked = [],
+): FormState {
+  const noted = (person: ScopePerson) =>
+    person.linuxDoId
+      ? undefined
+      : saved.find((user) => user.linuxDoId && sameNamedPerson(user, person));
+  if (!form.blocked.some(noted)) return form;
+  const seen = new Set(form.blocked.map((person) => person.linuxDoId));
+  return {
+    ...form,
+    blocked: form.blocked.flatMap((person) => {
+      const user = noted(person);
+      if (!user) return [person];
+      // Already on it by ID, under an earlier name.
+      if (seen.has(user.linuxDoId)) return [];
+      seen.add(user.linuxDoId);
+      return [{ ...person, ...user, known: true }];
+    }),
+  };
+}
+
 /** 密钥 typed (judge-key §3): sent once, those left blank keep theirs. */
 function keysTyped(form: FormState) {
   const typed = Object.entries(form.judge.keys)
@@ -1138,12 +1251,14 @@ function keysTyped(form: FormState) {
  * An opened 红包's input with this form's edits: after opening only its
  * words, the post link, 加入广场, how quantities show and 领取前人机验证
  * may change, and its 附带网页 once it is over (attached-page §1) unless
- * the 站长 stopped it, and a 口令红包 still running takes more 口令 after
- * its own, so everything else is sent back as it was saved.
+ * the 站长 stopped it; until it is over its 黑名单 may change too, and a
+ * 口令红包 takes more 口令 after its own. Everything else is sent back as
+ * it was saved. `before`: its 黑名单 as the form started from.
  */
 export function openedInputOf(
   activity: ManagedActivity,
   form: FormState,
+  before: ScopePerson[],
 ): ActivityInput {
   const over = activity.status === "ended" || activity.status === "archived";
   const page = normalizePageUrl(form.page);
@@ -1161,6 +1276,14 @@ export function openedInputOf(
           ],
         }
       : {}),
+    ...(over
+      ? {}
+      : {
+          blocked: blockedInputOf(form, {
+            before,
+            now: activity.config.blocked,
+          }),
+        }),
     ...(over && !activity.pageStopped
       ? {
           pageUrl: page ?? "",
@@ -1239,6 +1362,7 @@ export function sameInput(saved: ActivityInput, sent: ActivityInput) {
   // 每人上限 as saved comes of funding and largeShares, compared above.
   return (
     comparable(savedRest) === comparable(sentRest) &&
+    sameBlocked(savedRest.blocked, sentRest.blocked) &&
     sameLdcMoney(withoutMaxEach(savedMoney), withoutMaxEach(sentMoney))
   );
 }

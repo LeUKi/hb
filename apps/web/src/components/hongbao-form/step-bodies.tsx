@@ -347,7 +347,7 @@ export function ClaimStep({
           />
           <QuietLine
             id="hb-quiet-scope"
-            text={scopeLine(form)}
+            text={scopeLine(form, true)}
             error={scopeError}
             onOpen={() => openSheet("scope")}
           />

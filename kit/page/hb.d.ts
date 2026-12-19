@@ -76,7 +76,7 @@ export type HbReason =
   | "busy"
   /** 没完成或没通过人机验证 */
   | "human_check"
-  /** 不在领取范围 */
+  /** 不在领取范围，或在黑名单里（hb.submit() 会带 message，先显示它） */
   | "not_in_scope"
   /** 已经领到过或已经结算了 */
   | "already_claimed"
@@ -145,7 +145,7 @@ export type HbFillReason =
   | "paused"
   /** 已经领到过、报过名或已经结算了 */
   | "already_claimed"
-  /** 不在领取范围 */
+  /** 不在领取范围，或在黑名单里（hb.submit() 会带 message，先显示它） */
   | "not_in_scope"
   /** 指令框正在提交，等有了结果再填 */
   | "busy"

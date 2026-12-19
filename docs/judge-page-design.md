@@ -317,7 +317,7 @@ return {
 | `cooldown` | 冷却中，`seconds` 是还剩几秒 |
 | `busy` | 上一次提交还没有结果 |
 | `human_check` | 没完成或没通过人机验证 |
-| `not_in_scope` | 不在领取范围 |
+| `not_in_scope` | 不在领取范围，或在黑名单里（黑名单的多带 `message`，先显示它） |
 | `already_claimed` | 已经领到过（每人领一次） |
 | `not_open` | 还没开放 |
 | `ended` | 红包已结束 |
@@ -429,7 +429,7 @@ return {
 | `ended` | 红包已结束 |
 | `paused` | 暂停领取：判定器连续出错，或红包作者的 LDC 商户余额不足（2026-11-21 起，同上） |
 | `already_claimed` | 已经领到过或报过名（验证其他口令不算，`fill` 只填领取） |
-| `not_in_scope` | 不在领取范围 |
+| `not_in_scope` | 不在领取范围，或在黑名单里 |
 | `busy` | 指令框正在提交，等有了结果再填 |
 | `invalid_input` | 超过 200 字或有换行，`message` 是原因 |
 | `away` | 看的人不在这个红包页上（网页还开着，但没在显示） |

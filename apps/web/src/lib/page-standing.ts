@@ -39,6 +39,8 @@ export function pageStanding(
     participation?.standing?.settled
   )
     return "already_claimed";
+  // 黑名单 reads to a page as outside the range (claim-blocklist §3).
+  if (participation?.blocked) return "not_in_scope";
   if (
     !publicScopeAllows(activity.scope, {
       username: account.username,

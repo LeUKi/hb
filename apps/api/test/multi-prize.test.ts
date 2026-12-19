@@ -9,9 +9,11 @@ import {
 } from "../src/activities/lifecycle";
 import {
   createActivity,
+  getManagedActivity,
   getPublicActivity,
   listActivities,
   openActivity,
+  updateActivity,
 } from "../src/activities/service";
 import { app } from "../src/app";
 import { readAccount } from "../src/balance/ledger";
@@ -322,6 +324,45 @@ describe("能赢好几次 (protocol 5)", () => {
         .bind(opened.id)
         .first<string>("detail"),
     ).toBe("others 第 1 项（123）没有在这个红包里被判定过");
+  });
+
+  // docs/claim-blocklist-design.md §1: the table they sat down at plays on.
+  it("still moves and settles someone at the table added to the 黑名单 since, and pays them", async () => {
+    const opened = await open();
+    const [waiting, second] = [await actor(), await actor()];
+    await submit(opened.id, waiting, "seat 10");
+    const managed = await getManagedActivity(bindings, opened.id, author.id);
+    await updateActivity(bindings, opened.id, author.id, {
+      version: managed.version,
+      activity: {
+        ...managed.config,
+        blocked: [
+          {
+            username: `code_${waiting.id.slice(0, 8)}`,
+            linuxDoId: waiting.externalId,
+          },
+        ],
+      },
+    });
+    await rejects(submit(opened.id, waiting, "add 1"), "CLAIM_BLOCKED");
+    expect(await submit(opened.id, second, "seat 20")).toMatchObject({
+      result: "judged",
+      settled: { claim: { amount: "0.20" } },
+    });
+    expect(await part(opened.id, waiting)).toEqual({
+      pending: 0,
+      settled: 15,
+      claimed: 1,
+    });
+    expect((await readAccount(bindings, waiting.id)).availableMinor).toBe(15);
+    // Not the code's error: enough of those in a row pause the 红包.
+    expect(
+      await env.DB.prepare(
+        "SELECT COUNT(*) AS n FROM code_failures WHERE activity_id = ?",
+      )
+        .bind(opened.id)
+        .first("n"),
+    ).toBe(0);
   });
 
   it("ends as the pool is taken, settles everyone (结算中), then gives back", async () => {

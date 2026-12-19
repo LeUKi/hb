@@ -531,6 +531,32 @@ describe("社区小程序's routes", () => {
     );
   });
 
+  // docs/claim-blocklist-design.md §2: here the name they told counts.
+  it("keeps out a first-timer whose name is in the 黑名单, and shows no one the list", async () => {
+    const activity = await running({
+      blocked: [{ username: "Named_One", linuxDoId: null }],
+      scope: { users: [{ username: "named_one", linuxDoId: null }] },
+    });
+    const refused = await claim(activity.id, {
+      submissionId: crypto.randomUUID(),
+      password: "社区里的口令",
+      forumUser: { username: "named_one", name: "黑名单里的人" },
+    });
+    expect(refused.status).toBe(403);
+    expect(await refused.json()).toMatchObject({
+      error: {
+        code: "CLAIM_BLOCKED",
+        message: "你在这个红包的黑名单里，不能领取。",
+      },
+    });
+    const plain = await running({
+      blocked: [{ username: "Named_One", linuxDoId: null }],
+    });
+    const shown = await (await read(plain.id)).text();
+    expect(shown).not.toContain("blocked");
+    expect(shown.toLowerCase()).not.toContain("named_one");
+  });
+
   it("lets no one find a first-timer by the name the mini app told until LINUX DO vouches for it", async () => {
     // The name comes in the request body, unsigned: anyone could take one
     // not yet here (sweep 2026-11-21).

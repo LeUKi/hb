@@ -9,6 +9,7 @@ import {
   type KeyboardEvent,
   useEffect,
   useLayoutEffect,
+  useMemo,
   useRef,
   useState,
 } from "react";
@@ -43,6 +44,7 @@ import {
   type Update,
 } from "./fields";
 import {
+  blockedFormOf,
   carriedPage,
   emptyForm,
   type FormState,
@@ -52,6 +54,7 @@ import {
   plan,
   type RewardMode,
   timingLine,
+  withBlockedNoted,
   withDefaultTitle,
   withKeysKept,
   withMode,
@@ -108,6 +111,7 @@ const quietLineOf: Partial<Record<SettingsGroup, string>> = {
   // turns red for them: a save lands there, not on a field in the closed
   // panel (sweep 2026-11-21).
   scope: "hb-quiet-more",
+  blocked: "hb-quiet-more",
   notes: "hb-quiet-more",
   public: "hb-quiet-more",
 };
@@ -121,7 +125,8 @@ const quietLineOf: Partial<Record<SettingsGroup, string>> = {
  * ones collapsed into strips above it that open again when pressed; on
  * 📝 every step is a strip, opened one at a time. Before a 红包 opens
  * everything can change; after, only its title, the post link, 加入广场
- * (off → on), the texts and how quantities show (production's rule).
+ * (off → on), the texts and how quantities show (production's rule), and
+ * its 黑名单 until it is over.
  */
 export function HongbaoForm({
   activity,
@@ -159,6 +164,7 @@ export function HongbaoForm({
   const scheduledAt = timedAt ? Date.parse(timedAt) : null;
   const scheduled = scheduledAt !== null;
   const fixed = opened || scheduled;
+  const over = activity?.status === "ended" || activity?.status === "archived";
   const [scheduleAt, setScheduleAt] = useState<number | null>(null);
   const [scheduleOpen, setScheduleOpen] = useState(false);
   const [cancelSchedule, setCancelSchedule] = useState(false);
@@ -170,11 +176,21 @@ export function HongbaoForm({
   const [baseline, setBaseline] = useState<FormState>(() =>
     activity ? formOf(activity) : (preset ?? emptyForm()),
   );
-  const [form, setForm] = useState(() => kept?.form ?? baseline);
+  const [typed, setForm] = useState(() => kept?.form ?? baseline);
+  // Over, its 黑名单 is the one saved: a change not saved in time no longer
+  // counts, on screen or as an unsaved one (claim-blocklist §4).
+  const savedBlocked = activity?.config.blocked;
+  const form = useMemo(
+    () => (over ? { ...typed, blocked: blockedFormOf(savedBlocked) } : typed),
+    [typed, over, savedBlocked],
+  );
   // As JSON.stringify would tell, without writing the 判定器's code and the
   // texts out on every render: only the parts a change replaced are looked
   // into (sweep 2026-11-21).
-  const dirty = !sameJson(form, baseline);
+  const dirty = !sameJson(
+    form,
+    over ? { ...baseline, blocked: form.blocked } : baseline,
+  );
   // A new 红包 from someone with no merchant but 🐟额 to send starts on
   // 🐟额 (balance-design §14): set as the starting point, before anything
   // is typed, so it is not an unsaved change.
@@ -218,12 +234,15 @@ export function HongbaoForm({
     user,
     csrfToken,
     form,
+    baseline,
     dirty,
     scheduleAt: scheduled ? null : scheduleAt,
     onSaved,
-    onSettled: (saved) => {
-      setBaseline(withKeysKept(saved));
-      setForm((current) => withKeysKept(current, saved));
+    onSettled: (saved, answer) => {
+      const settled = (form: FormState) =>
+        withBlockedNoted(withKeysKept(form, saved), answer.config.blocked);
+      setBaseline(settled(saved));
+      setForm(settled);
     },
     kept,
   });
@@ -725,6 +744,7 @@ export function HongbaoForm({
       : "不加入红包广场",
     // Said only when turned off: on is how every 红包 starts.
     ...(form.allowTokens ? [] : ["不让令牌领"]),
+    ...(form.blocked.length > 0 ? [`黑名单 ${form.blocked.length} 人`] : []),
     form.quantity === "exact" ? "精确数量" : "模糊数量",
     // 代码判定 is only ever on its page: not a setting to mention.
     ...(form.mode !== "code" &&
@@ -810,7 +830,7 @@ export function HongbaoForm({
               timingError={groupError(["timing"])}
               scopeError={groupError(["scope"])}
               timeLine={timingLine(form)}
-              scopeLine={scopeLine(form)}
+              scopeLine={scopeLine(form, !locked)}
               userId={user.id}
               borrow={borrow}
               start={start}
@@ -844,10 +864,10 @@ export function HongbaoForm({
             errorOf={errorOf}
             openSheet={(group) => openSheet(group)}
             moreLine={moreLine}
-            moreError={groupError(["scope", "notes", "public"])}
+            moreError={groupError(["scope", "blocked", "notes", "public"])}
             // Red for a problem: 更多设置 opens at it (sweep 2026-11-21).
             moreAt={
-              (["scope", "notes", "public"] as const).find((group) =>
+              (["scope", "blocked", "notes", "public"] as const).find((group) =>
                 groupError([group]),
               ) ?? "notes"
             }
@@ -1112,8 +1132,16 @@ export function HongbaoForm({
                   </span>
                 </span>
               }
-              error={groupError(["timing", "scope", "notes", "public"])}
-              onOpen={() => openSheet(groupsOf(form, fixed)[0] ?? "notes")}
+              error={groupError([
+                "timing",
+                "scope",
+                "blocked",
+                "notes",
+                "public",
+              ])}
+              onOpen={() =>
+                openSheet(groupsOf(form, fixed, over)[0] ?? "notes")
+              }
             />
           )}
 
@@ -1190,14 +1218,13 @@ export function HongbaoForm({
           update={update}
           errorOf={liveErrorOf}
           opened={fixed}
+          scopeUsers={activity?.config.scope?.users}
           merchantId={activity?.config.merchantId}
           listedLocked={listedLocked}
           pageOffered={funding?.page === true}
           pageCarried={pageCarried}
           pageStopped={activity?.pageStopped === true}
-          pageOver={
-            activity?.status === "ended" || activity?.status === "archived"
-          }
+          pageOver={over}
           humanCheckSuggested={declarations?.hongbao?.humanCheck === true}
           pageAutoOpenSuggested={declarations?.hongbao?.pageAutoOpen === true}
           covered={scheduleOpen}

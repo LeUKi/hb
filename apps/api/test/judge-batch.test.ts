@@ -1,7 +1,12 @@
 import { env, runInDurableObject } from "cloudflare:test";
 import type { ActivityInput, ActivityLiveMessage } from "@hb/contracts";
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { createActivity, openActivity } from "../src/activities/service";
+import {
+  createActivity,
+  getManagedActivity,
+  openActivity,
+  updateActivity,
+} from "../src/activities/service";
 import { app } from "../src/app";
 import { judgeBatch, type QueuedJudgment } from "../src/judge/batch";
 import { admitCodeClaim } from "../src/judge/claims";
@@ -16,6 +21,7 @@ import {
   judgeSettings,
   origin,
   plus,
+  rejects,
   settings,
 } from "./code-fixtures";
 
@@ -85,6 +91,21 @@ async function queued(
     items.push(admitted.item);
   }
   return items;
+}
+
+/** Its author adds them to the 黑名单 while it runs, by LINUX DO ID. */
+async function block(activityId: string, ...people: Actor[]) {
+  const managed = await getManagedActivity(bindings, activityId, author.id);
+  await updateActivity(bindings, activityId, author.id, {
+    version: managed.version,
+    activity: {
+      ...managed.config,
+      blocked: people.map((person) => ({
+        username: `code_${person.id.slice(0, 8)}`,
+        linuxDoId: person.externalId,
+      })),
+    },
+  });
 }
 
 const part = (activityId: string, user: Actor) =>
@@ -221,6 +242,48 @@ describe("一批一起写", () => {
       expect(row.written).toBeGreaterThanOrEqual(came + 4_000 - 50);
       expect(row.judged).toBe(row.written);
     }
+  });
+
+  // 黑名单 (docs/claim-blocklist-design.md §6).
+  it("turns away someone in the 黑名单, its code not run", async () => {
+    const opened = await open();
+    const barred = await actor();
+    await block(opened.id, barred);
+    await rejects(queued(opened.id, [[barred, "add 5"]]), "CLAIM_BLOCKED");
+    expect(await part(opened.id, barred)).toBeNull();
+    expect(
+      await env.DB.prepare(
+        `SELECT (SELECT COUNT(*) FROM code_judgments WHERE activity_id = ?1)
+          + (SELECT COUNT(*) FROM code_failures WHERE activity_id = ?1) AS n`,
+      )
+        .bind(opened.id)
+        .first("n"),
+    ).toBe(0);
+  });
+
+  it("holds one waiting to a 黑名单 saved meanwhile; the rest of the batch is judged", async () => {
+    const opened = await open();
+    const [first, barred, last] = [await actor(), await actor(), await actor()];
+    const items = await queued(opened.id, [
+      [first, "add 1"],
+      [barred, "add 2"],
+      [last, "add 3"],
+    ]);
+    await block(opened.id, barred);
+    expect(await judgeBatch(bindings, opened.id, items)).toEqual([
+      { result: expect.objectContaining({ result: "judged" }) },
+      {
+        error: expect.objectContaining({
+          status: 403,
+          code: "CLAIM_BLOCKED",
+          message: "你在这个红包的黑名单里，不能领取。",
+        }),
+      },
+      { result: expect.objectContaining({ result: "judged" }) },
+    ]);
+    expect(await part(opened.id, first)).toMatchObject({ pending: 1 });
+    expect(await part(opened.id, barred)).toBeNull();
+    expect(await part(opened.id, last)).toMatchObject({ pending: 3 });
   });
 
   it("leaves those after the pool is taken to be judged on their own", async () => {

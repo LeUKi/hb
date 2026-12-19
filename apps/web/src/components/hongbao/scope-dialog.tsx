@@ -14,7 +14,8 @@ import { Button } from "../ui/button";
 /**
  * 领取范围 (docs/claim-scope-design.md §5): pressed by someone outside it,
  * the 红包 says who may — its 等级 and its people, by name — and where the
- * viewer stands.
+ * viewer stands. Someone on its 黑名单 is told only that, whatever the range
+ * says (docs/claim-blocklist-design.md §3).
  */
 export function ScopeDialog() {
   const [notice, setNotice] = useAtom(scopeNoticeAtom);
@@ -25,15 +26,19 @@ export function ScopeDialog() {
         activityKeys.public(notice.activityId, user?.id ?? null),
       )?.activity
     : undefined;
+  const open =
+    notice !== null && (notice.blocked === true || Boolean(read?.scope));
   // Closing, it keeps showing what it showed as it fades.
-  const last = useRef(read);
-  if (read?.scope) last.current = read;
-  const shown = read?.scope ? read : last.current;
-  const scope = shown?.scope;
+  const last = useRef<{ read: typeof read; blocked: boolean }>({
+    read,
+    blocked: false,
+  });
+  if (open) last.current = { read, blocked: notice.blocked === true };
+  const { read: shown, blocked } = last.current;
+  const scope = blocked ? undefined : shown?.scope;
   const draw = shown?.reward?.mode === "timed_draw";
   const verb = draw ? "报名" : "领";
   const close = () => setNotice(null);
-  const open = notice !== null && Boolean(read?.scope);
   // Felt as it opens: the press was turned away (震动反馈).
   useEffect(() => {
     if (open) haptic("warning");
@@ -52,8 +57,14 @@ export function ScopeDialog() {
     <ConfirmDialog
       open={open}
       onClose={close}
-      title={`这个红包只有部分人能${verb}`}
-      text={scope ? scopeSentence(scope, verb) : ""}
+      title={blocked ? `你不能${verb}这个红包` : `这个红包只有部分人能${verb}`}
+      text={
+        blocked
+          ? `你（@${user?.username ?? ""}）在这个红包的黑名单里。黑名单由红包作者设置。`
+          : scope
+            ? scopeSentence(scope, verb)
+            : ""
+      }
       actions={
         <>
           {scope?.levels && (

@@ -61,7 +61,7 @@ const answer = await hb.identity({ nonce }); // nonce 可以不带
   - `away`：网页不在它的红包页上（比如换到了别的页面）；
   - `busy`：上一次还没回来；
   - `unavailable`：这个红包没有附带网页，或者红包站暂时签不了；
-  - `error`：别的错，`message` 是原因。
+  - `error`：别的错，`message` 是原因，比如他在这个红包的[黑名单](claim-blocklist-design.md)里、又没参加过。
 - 用之前先看 `typeof hb.identity === "function"`（文件缓存一小时）。
 - 开发包的模拟器也能签：启动时生成一把本地密钥，`iss` 是模拟器的地址，公钥在它的 `/api/page-identity/keys`。后端在开发时信它，上线时只信 `https://hb.lafi.sh`。
 

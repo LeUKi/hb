@@ -25,6 +25,12 @@ import {
   sourcePasswordsBatch,
 } from "./claim-queries";
 import {
+  blockedOf,
+  type ScopeViewer,
+  scopeViewerStatement,
+  viewerBlocked,
+} from "./claim-scope";
+import {
   findRegistration,
   type RegistrationRow,
   registrationStatus,
@@ -208,7 +214,7 @@ export async function getCurrentParticipationForActivity(
   activity: ActivityRow,
   userId: string,
 ): Promise<ActivityParticipationResponse> {
-  const [claim, registration, standing, waiting] = await Promise.all([
+  const [claim, registration, standing, waiting, viewer] = await Promise.all([
     findUserClaim(env, activity.id, userId),
     findRegistration(env, activity.id, userId),
     // Protocol 5: their own part (docs/multi-prize-design.md §4.1).
@@ -226,6 +232,10 @@ export async function getCurrentParticipationForActivity(
         )
           .bind(activity.id, userId)
           .first<string>("submission_id"),
+    // 黑名单 (docs/claim-blocklist-design.md §6): read only where there is one.
+    blockedOf(activity).length > 0
+      ? scopeViewerStatement(env, userId).first<ScopeViewer>()
+      : null,
   ]);
   const claimDetails = claim
     ? await claimDetailsBatch(env, [{ claim, activity }])
@@ -251,6 +261,7 @@ export async function getCurrentParticipationForActivity(
       : null,
     ...(standing ? { standing } : {}),
     ...(waiting && !claim ? { waiting: { submissionId: waiting } } : {}),
+    ...(viewerBlocked(activity, viewer) ? { blocked: true as const } : {}),
   };
 }
 

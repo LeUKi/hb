@@ -6,7 +6,7 @@ import {
   env,
   waitOnExecutionContext,
 } from "cloudflare:test";
-import type { NoticeAdminStats } from "@hb/contracts";
+import type { ClaimBlocked, NoticeAdminStats } from "@hb/contracts";
 import { afterEach, describe, expect, it } from "vitest";
 import { createActivity, openActivity } from "../src/activities/service";
 import { app } from "../src/app";
@@ -1228,7 +1228,11 @@ describe("私信通知 page", () => {
 
 describe("红包广场's 下一个红包开放时提醒我", () => {
   const merchants = new Map<string, string>();
-  async function squareHongbao(authorId: string, scope?: { levels: number[] }) {
+  async function squareHongbao(
+    authorId: string,
+    scope?: { levels: number[] },
+    blocked?: ClaimBlocked,
+  ) {
     const local = bindings({ NOTICE_QUEUE: undefined });
     const input = merchants.has(authorId)
       ? ldcInput({ merchantId: merchants.get(authorId) })
@@ -1241,6 +1245,7 @@ describe("红包广场's 下一个红包开放时提醒我", () => {
         title: "周五摸鱼",
         joinSquare: true,
         ...(scope ? { scope } : {}),
+        ...(blocked ? { blocked } : {}),
       },
     });
     return openActivity(local, draft.id, authorId, draft.version);
@@ -1298,9 +1303,58 @@ describe("红包广场's 下一个红包开放时提醒我", () => {
     expect(await noticesOf(newcomer.id)).toHaveLength(1);
     expect(first.id).toBeTruthy();
   });
+
+  // docs/claim-blocklist-design.md §1.
+  it("passes over someone in its 黑名单, who waits for the next", async () => {
+    const author = await person();
+    const watcher = await person();
+    const barred = await person();
+    await env.DB.prepare("DELETE FROM square_watchers").run();
+    for (const who of [watcher, barred])
+      await call("PUT", "/square/watch", who, { watching: true });
+    await squareHongbao(author.id, undefined, [
+      { username: barred.username, linuxDoId: null },
+    ]);
+    expect(await noticesOf(watcher.id)).toHaveLength(1);
+    expect(await noticesOf(barred.id)).toEqual([]);
+    expect((await call("GET", "/square/watch", barred)).json).toEqual({
+      squareWatch: { watching: true },
+      waiting: 1,
+    });
+    await squareHongbao(author.id);
+    expect(await noticesOf(barred.id)).toHaveLength(1);
+  });
 });
 
 describe("开放时提醒我 on a timed 红包", () => {
+  it("still tells someone in its 黑名单, who asked for this one", async () => {
+    const author = await person();
+    const barred = await person();
+    const local = bindings({ NOTICE_QUEUE: undefined });
+    const draft = await createActivity(local, author.id, {
+      requestId: crypto.randomUUID(),
+      activity: {
+        ...(await simulatedLdcInput(local, author.id)),
+        title: "定时摸鱼",
+        blocked: [{ username: barred.username, linuxDoId: null }],
+      },
+    });
+    await env.DB.prepare("UPDATE activities SET scheduled_open_at=? WHERE id=?")
+      .bind(Date.now() + 3_600_000, draft.id)
+      .run();
+    expect(
+      (
+        await call("PUT", `/activities/${draft.id}/opening-watch`, barred, {
+          watching: true,
+        })
+      ).json,
+    ).toEqual({ openingWatch: { watching: true } });
+    await openActivity(local, draft.id, author.id, draft.version);
+    expect(await noticesOf(barred.id)).toEqual([
+      expect.objectContaining({ kind: "opening_watch" }),
+    ]);
+  });
+
   it("is for others than its sender, tells each once when it opens, then lets them go", async () => {
     const author = await person();
     const viewer = await person();

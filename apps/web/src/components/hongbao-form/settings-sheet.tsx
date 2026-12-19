@@ -1,4 +1,4 @@
-import { normalizePageUrl } from "@hb/contracts";
+import { type ClaimScope, normalizePageUrl } from "@hb/contracts";
 import { BookOpen, ChevronRight, X } from "lucide-react";
 import { type ReactNode, useId, useRef, useState } from "react";
 import { useAttachedPageCheck } from "../../lib/activities";
@@ -9,6 +9,7 @@ import { Button } from "../ui/button";
 import { ChoiceCards, Field, Switch, TextInput } from "../ui/field";
 import { Reveal } from "../ui/reveal";
 import { radius, Squircle } from "../ui/squircle";
+import { BlockedFields } from "./blocked-fields";
 import {
   AlgorithmCards,
   DrawLimitField,
@@ -56,16 +57,20 @@ const notes: {
   },
 ];
 
-/** The groups that apply to this 红包, in order. */
-export function groupsOf(form: FormState, opened: boolean): SettingsGroup[] {
+/** The groups that apply to this 红包, in order. `over`: ended or archived. */
+export function groupsOf(
+  form: FormState,
+  opened: boolean,
+  over = false,
+): SettingsGroup[] {
   const groups: SettingsGroup[] = [];
   if (!opened) {
     // 代码判定 has no 分法 or 发放顺序, and no 首页领取 (07 §5).
     if (form.mode !== "fixed" && form.mode !== "code") groups.push("split");
-    groups.push("timing", "scope");
+    groups.push("timing", "scope", "blocked");
     if (form.mode !== "code" && form.participation === "password")
       groups.push("password");
-  }
+  } else if (!over || form.blocked.length > 0) groups.push("blocked");
   groups.push("notes", "public");
   // 🐟额红包 and 三方积分红包 have no merchant to show (balance-design §14).
   if (form.funding === "merchant") groups.push("payment");
@@ -143,6 +148,7 @@ export function SettingsSheet({
   update,
   errorOf,
   opened,
+  scopeUsers,
   merchantId,
   listedLocked,
   pageOffered,
@@ -165,6 +171,8 @@ export function SettingsSheet({
   /** Problems here are shown as soon as they are made. */
   errorOf: ErrorOf;
   opened: boolean;
+  /** 指定的人 as saved, IDs and all, for 黑名单 to tell who is in both. */
+  scopeUsers?: ClaimScope["users"];
   /** An opened 红包's merchant (it keeps paying it). */
   merchantId?: string;
   listedLocked: boolean;
@@ -174,7 +182,10 @@ export function SettingsSheet({
   pageCarried?: string | null;
   /** The 站长 stopped this 红包's 附带网页. */
   pageStopped: boolean;
-  /** It is over: its 附带网页 may change again (attached-page §1). */
+  /**
+   * It is over: its 附带网页 may change again (attached-page §1), its
+   * 黑名单 no more (claim-blocklist §1).
+   */
   pageOver?: boolean;
   /** Its 判定器 suggests 领取前人机验证 (judge-square §4). */
   humanCheckSuggested?: boolean;
@@ -192,7 +203,7 @@ export function SettingsSheet({
   const noteTitleId = useId();
   const scroller = useRef<HTMLDivElement>(null);
   const [editing, setEditing] = useState<NoteKey | null>(null);
-  const groups = groupsOf(form, opened);
+  const groups = groupsOf(form, opened, pageOver);
   // 附带网页: the address last left, and whether that page may be framed.
   const [checkedPage, setCheckedPage] = useState(() =>
     normalizePageUrl(form.page),
@@ -414,6 +425,18 @@ export function SettingsSheet({
                 title={form.mode === "timed_draw" ? "报名范围" : "领取范围"}
               >
                 <ScopeFields form={form} update={update} errorOf={errorOf} />
+              </Setting>
+            )}
+            {groups.includes("blocked") && (
+              <Setting group="blocked" title="黑名单">
+                <BlockedFields
+                  form={form}
+                  update={update}
+                  errorOf={errorOf}
+                  opened={opened}
+                  over={pageOver}
+                  scopeUsers={scopeUsers}
+                />
               </Setting>
             )}
             {groups.includes("password") && (

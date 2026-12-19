@@ -221,15 +221,17 @@ function EditPage({
             <HoverNote
               note={
                 scheduled
-                  ? `和开放后一样，只能改标题、说明这些文字${
+                  ? `和开放后一样，只能改标题、说明这些文字和黑名单${
                       passwords ? "，口令只能添加" : ""
                     }；要改别的，先取消定时。`
                   : draft
                     ? "开放前什么都能改；拿到链接的人能看到，还不能领。"
                     : `开放后还能改标题、关联帖子、加入红包广场、说明、数量展示和领取前人机验证${
-                        passwords && activity.status === "active"
-                          ? "，还能添加口令"
-                          : ""
+                        activity.status !== "active"
+                          ? ""
+                          : passwords
+                            ? "，还能改黑名单、添加口令"
+                            : "，还能改黑名单"
                       }。`
               }
             >

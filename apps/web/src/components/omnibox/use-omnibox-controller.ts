@@ -27,7 +27,7 @@ import {
   sessionScope,
 } from "../../lib/auth";
 import { useCachedQueryData } from "../../lib/cached-query";
-import { noteOutOfScope } from "../../lib/claim-scope";
+import { noteBlocked, noteOutOfScope } from "../../lib/claim-scope";
 import { useClaimReward } from "../../lib/claims";
 import {
   type Command,
@@ -887,6 +887,22 @@ export function useOmniboxController() {
           noteOutOfScope(store, activityId);
           return;
         }
+        // 黑名单 (docs/claim-blocklist-design.md §3): the same, told so.
+        if (
+          error instanceof ActivityRequestError &&
+          error.code === "CLAIM_BLOCKED"
+        ) {
+          store.set(
+            unconfirmedAtom,
+            withClaim(store.get(unconfirmedAtom), activityId, null),
+          );
+          noteBlocked(store, activityId);
+          void queryClient.invalidateQueries({
+            queryKey: participationKey(account.id, activityId),
+            exact: true,
+          });
+          return;
+        }
         // Tokens kept failing: nothing was written, so nothing to retry.
         if (
           error instanceof ActivityRequestError &&
@@ -1113,6 +1129,13 @@ export function useOmniboxController() {
           case "NOT_IN_SCOPE":
             noteOutOfScope(store, activityId);
             return notJudged("not_in_scope");
+          case "CLAIM_BLOCKED":
+            noteBlocked(store, activityId);
+            void queryClient.invalidateQueries({
+              queryKey: participationKey(account.id, activityId),
+              exact: true,
+            });
+            return notJudged("not_in_scope", { message: error.message });
           case "HUMAN_CHECK_REQUIRED":
             return notJudged("human_check");
           // Protocol 5: settled already, with or without money.

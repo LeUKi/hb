@@ -7,7 +7,7 @@
 // 红包 changed meanwhile.
 import type { CreateActivityInput, ManagedActivity } from "@hb/contracts";
 import { useSyncExternalStore } from "react";
-import { emptyForm, type FormState } from "./form-state";
+import { emptyForm, type FormState, formOf } from "./form-state";
 import { sameJson } from "./same-json";
 
 const KEPT = "hb.form-kept";
@@ -170,14 +170,15 @@ export function takeKeptForm(
   if (kept.userId !== userId || Date.now() - kept.at >= KEEP_MS) return null;
   // Changed since (not only its counts and version): not laid over it.
   if (activity && !sameJson(activity.config, kept.base)) return null;
-  // Written by an older build: what it lacks starts as a new form has it.
-  const empty = emptyForm();
+  // Written by an older build: what it lacks is as the 红包 has it saved, or
+  // as a new form starts.
+  const start = activity ? formOf(activity) : emptyForm();
   const lost = kept.lostCreate;
   return {
     form: {
-      ...empty,
+      ...start,
       ...kept.form,
-      judge: { ...empty.judge, ...kept.form.judge, keys: {} },
+      judge: { ...start.judge, ...kept.form.judge, keys: {} },
     },
     keysDropped: kept.keysDropped === true,
     // Only /new creates; one read back malformed is not sent.

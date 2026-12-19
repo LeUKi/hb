@@ -13,6 +13,7 @@ export const helpQuestions: Record<string, Record<string, string>> = {
     topic: "社区帖子里的红包怎么领？",
     commands: "有哪些命令？",
     "not-in-scope": "为什么说我不在领取范围里？",
+    blocked: "为什么说我在黑名单里？",
     "level-stale": "信任等级升了，为什么还是领不了？",
     "human-check": "人机验证加载不出来，或者没有通过",
     "too-often": "提示“尝试过于频繁”",

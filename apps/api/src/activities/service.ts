@@ -30,6 +30,7 @@ import {
   type PublicJudge,
   type PublicQuantity,
   readClaimScope,
+  sameBlocked,
   sameLdcMoney,
   shareCapMessage,
   shareCapOf,
@@ -114,6 +115,7 @@ import {
 import {
   publicScope,
   publicScopeWithPeople,
+  resolveBlocked,
   resolveScope,
   sameScope,
 } from "./claim-scope";
@@ -501,6 +503,8 @@ async function managed(
     author: activityAuthor,
     config: storedActivitySchema.parse({
       ...configuration(snapshot.row),
+      // 黑名单 under the names its people have now.
+      blocked: await resolveBlocked(env, configuration(snapshot.row).blocked),
       passwords: snapshot.content.passwords,
       ...(judgeRow ? { judge: await readJudgeInput(env, judgeRow) } : {}),
     }),
@@ -837,6 +841,7 @@ export async function createActivity(
   const config = {
     ...storedConfig(input.activity),
     scope: await resolveScope(env, input.activity.scope),
+    blocked: await resolveBlocked(env, input.activity.blocked),
     points: pointsSystem ? snapshotOf(pointsSystem) : undefined,
   };
   const [passwords, inventory, judge] = await Promise.all([
@@ -964,6 +969,15 @@ export async function updateActivity(
       invalidActivity("开放后不能修改领取范围");
     config.scope = storedScope;
   } else config.scope = await resolveScope(env, input.activity.scope);
+  // 黑名单 changes until the 红包 ends (docs/claim-blocklist-design.md §1).
+  // A save without it, as a page from before it sends, keeps the one there.
+  const storedBlocked = configuration(row).blocked;
+  const blocked = input.activity.blocked ?? storedBlocked;
+  if (row.openedAt !== null && activityStatus(row) !== "active") {
+    if (!sameBlocked(blocked, storedBlocked))
+      invalidActivity("红包已经结束，不能再修改黑名单");
+    config.blocked = storedBlocked;
+  } else config.blocked = await resolveBlocked(env, blocked);
   const funding = fundingOf(input.activity);
   const balance = funding === "balance";
   const points = funding === "points";
@@ -1525,6 +1539,7 @@ export async function openActivity(
     points: openingPoints ?? undefined,
     // Names noted by LINUX DO ID as late as can be, before they are fixed.
     scope: await resolveScope(env, checked.data.scope),
+    blocked: await resolveBlocked(env, checked.data.blocked),
     deadline: timed
       ? checked.data.deadline
       : { mode: "at", at: new Date(deadline).toISOString() },

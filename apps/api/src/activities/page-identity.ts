@@ -15,6 +15,7 @@ import { requireActorMutation } from "../auth/personal-token";
 import type { ApiBindings, ApiContext } from "../env";
 import { base64UrlEncode } from "../security/crypto";
 import { attachedPagesOn } from "./attached-page";
+import { claimBlockedError, viewerBlocked } from "./claim-scope";
 import { ActivityError, activityNotFound } from "./errors";
 import { ActivityValidationError } from "./routes";
 import { configuration } from "./service";
@@ -120,6 +121,18 @@ export function judgeClaims(
     : {};
 }
 
+/** Claimed from, signed up for or judged in this 红包. */
+async function tookPart(env: ApiBindings, activityId: string, userId: string) {
+  const took = await env.DB.prepare(
+    `SELECT EXISTS(SELECT 1 FROM claims WHERE activity_id = ?1 AND user_id = ?2)
+      OR EXISTS(SELECT 1 FROM activity_registrations WHERE activity_id = ?1 AND user_id = ?2)
+      OR EXISTS(SELECT 1 FROM code_judge_people WHERE activity_id = ?1 AND user_id = ?2) AS took`,
+  )
+    .bind(activityId, userId)
+    .first<number>("took");
+  return took === 1;
+}
+
 /**
  * A token for the viewer on this 红包's 附带网页 (§2): only while it has
  * one that is shown (its switch on, not stopped by the 站长); `aud` is that
@@ -176,6 +189,17 @@ export async function signPageIdentity(
   const pageUrl = configuration(row).pageUrl;
   if (!pageUrl || row.pageStoppedAt !== null || !(await attachedPagesOn(env)))
     throw new ActivityError(404, "PAGE_NOT_FOUND", "这个红包没有附带网页。");
+  // 黑名单 (docs/claim-blocklist-design.md §1): the page's server cannot
+  // read the list, so no token is what keeps them out of its game. One who
+  // took part before still gets theirs, to see how it went.
+  if (
+    viewerBlocked(row, {
+      external_id: String(person.id),
+      username: person.username,
+    }) &&
+    !(await tookPart(env, row.id, input.userId))
+  )
+    throw claimBlockedError(row);
   const issuedAt = Math.floor(Date.now() / 1000);
   const expires = issuedAt + LIFETIME_SECONDS;
   const user = {

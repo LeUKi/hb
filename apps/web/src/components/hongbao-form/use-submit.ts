@@ -92,6 +92,7 @@ export function useSubmit({
   user,
   csrfToken,
   form,
+  baseline,
   dirty,
   scheduleAt = null,
   onSaved,
@@ -102,13 +103,15 @@ export function useSubmit({
   user: SessionUser;
   csrfToken: string;
   form: FormState;
+  /** What the form started from, or last saved. */
+  baseline: FormState;
   dirty: boolean;
   /** 定时开放 (scheduled-opening §1): the primary press times it instead. */
   scheduleAt?: number | null;
   /** After a save that stays on the page (📝): the header shows the change. */
   onSaved?: () => void;
-  /** The saved form becomes the page's new baseline (📝). */
-  onSettled: (saved: FormState) => void;
+  /** The saved form becomes the page's new baseline (📝), with the answer. */
+  onSettled: (saved: FormState, answer: ManagedActivity) => void;
   /**
    * What was typed here before the sign-in ended, as the form brought it
    * back (kept-form.ts; null: nothing). Passed by a form that brings it
@@ -234,9 +237,9 @@ export function useSubmit({
     });
   };
   // A save on 📝 stays on the page: it becomes the new baseline.
-  const settle = (note: Notice, saved: FormState) => {
+  const settle = (note: Notice, saved: FormState, answer: ManagedActivity) => {
     if (!here.current) return;
-    onSettled(saved);
+    onSettled(saved, answer);
     onSaved?.();
     notify(note);
   };
@@ -264,7 +267,7 @@ export function useSubmit({
           tone: "danger",
           text: `定时没有完成：${reason}${reason.includes("草稿已保存") ? "" : "草稿已保存，可以再试一次。"}`,
         };
-        if (activity) settle(note, pending.form);
+        if (activity) settle(note, pending.form, saved);
         else goTo(saved, "edit", note);
       } finally {
         setScheduling(false);
@@ -284,7 +287,7 @@ export function useSubmit({
           tone: "danger",
           text: `开放没有完成：${reason}${reason.includes("草稿已保存") ? "" : "草稿已保存，可以再试一次。"}`,
         };
-        if (activity) settle(note, pending.form);
+        if (activity) settle(note, pending.form, saved);
         else goTo(saved, "edit", note);
       }
       return;
@@ -293,6 +296,7 @@ export function useSubmit({
       settle(
         { tone: "success", text: opened ? "已保存修改" : "草稿已保存" },
         pending.form,
+        saved,
       );
     else {
       // Its 红包 page, not 📝: shared or not, that is the page (07 §5).
@@ -323,8 +327,15 @@ export function useSubmit({
     // A draft is paid by the current merchant; an opened one keeps its own.
     const input =
       activity && opened
-        ? openedInputOf(activity, payload)
-        : inputOf(payload, merchant?.id ?? paying ?? "");
+        ? openedInputOf(activity, payload, baseline.blocked)
+        : inputOf(
+            payload,
+            merchant?.id ?? paying ?? "",
+            activity && {
+              before: baseline.blocked,
+              now: activity.config.blocked,
+            },
+          );
     // The form as typed becomes 📝's baseline, its title left empty when it
     // was: the default filled in above is only sent, so the form is not
     // left changed by it (sweep 2026-11-21).

@@ -22,6 +22,7 @@ import {
   userSeed,
 } from "../../../../kit/runtime/index.mjs";
 import { getClaimDetail } from "../activities/claim-queries";
+import { claimBlockedError, viewerBlocked } from "../activities/claim-scope";
 import {
   type Admitted,
   resumePendingActivityClaims,
@@ -345,6 +346,17 @@ export async function judgeBatch(
     }
     if (own.settled) {
       outcomes[index] = { error: settledAlready() };
+      continue;
+    }
+    // Checked as they were let in, and here again: a 黑名单 saved while they
+    // waited counts (docs/claim-blocklist-design.md §6).
+    if (
+      viewerBlocked(activity, {
+        external_id: account.externalId,
+        username: account.username,
+      })
+    ) {
+      outcomes[index] = { error: claimBlockedError(activity) };
       continue;
     }
     try {

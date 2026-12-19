@@ -4,6 +4,8 @@
 
 import {
   type AmountUnit,
+  blockedHas,
+  type ClaimBlocked,
   FISH_UNIT,
   formatAmountWithUnit,
   LDC_UNIT,
@@ -562,19 +564,24 @@ export function noticeSquareOpened(env: ApiBindings, activityId: string) {
       .bind(activity.author_id)
       .all<ScopeViewer & { user_id: string }>();
     if (!watchers.results.length) return;
-    // 领取范围, as a claim checks it (activities/claim-scope.ts).
-    const scope = readClaimScope(
-      (JSON.parse(activity.config) as { scope?: StoredClaimScope }).scope,
+    // 领取范围 and 黑名单, as a claim checks them (activities/claim-scope.ts).
+    const config = JSON.parse(activity.config) as {
+      scope?: StoredClaimScope;
+      blocked?: ClaimBlocked;
+    };
+    const scope = readClaimScope(config.scope);
+    const inScope = watchers.results.filter(
+      (viewer) =>
+        scopeAllows(scope, {
+          linuxDoId: viewer.external_id,
+          username: viewer.profile_seen_at === null ? "" : viewer.username,
+          trustLevel: viewer.trust_level,
+        }) &&
+        !blockedHas(config.blocked, {
+          linuxDoId: viewer.external_id,
+          username: viewer.username,
+        }),
     );
-    const inScope = scope
-      ? watchers.results.filter((viewer) =>
-          scopeAllows(scope, {
-            linuxDoId: viewer.external_id,
-            username: viewer.profile_seen_at === null ? "" : viewer.username,
-            trustLevel: viewer.trust_level,
-          }),
-        )
-      : watchers.results;
     if (!inScope.length) return;
     const taken = await env.DB.prepare(
       "DELETE FROM square_watchers WHERE user_id IN (SELECT value FROM json_each(?)) RETURNING user_id",

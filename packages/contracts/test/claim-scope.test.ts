@@ -1,9 +1,16 @@
 import { describe, expect, it } from "vitest";
 import {
+  activityInputSchema,
+  blockedHas,
+  CLAIM_BLOCK_LIMITS,
+  claimBlockedSchema,
   claimScopeSchema,
+  emptyActivityInput,
   levelsText,
   readClaimScope,
   readUsernameList,
+  sameBlocked,
+  sameNamedPerson,
   scopeAllows,
   scopeSentence,
   scopeTag,
@@ -152,5 +159,83 @@ linux.do/u/ivan  @@judy\talice ALICE
       names: [],
       invalid: ["x".repeat(61), "@"],
     });
+  });
+});
+
+// 黑名单 (docs/claim-blocklist-design.md).
+describe("黑名单", () => {
+  const problem = (value: unknown) =>
+    claimBlockedSchema.safeParse(value).error?.issues[0]?.message;
+
+  it("takes 100 people, each once by LINUX DO ID, or by name when there is none", () => {
+    const people = Array.from({ length: CLAIM_BLOCK_LIMITS.users }, (_, i) =>
+      named(`u${i}`),
+    );
+    expect(claimBlockedSchema.safeParse(people).success).toBe(true);
+    expect(problem([...people, named("one-more")])).toBe("黑名单最多 100 人");
+    expect(problem([named("a", "1"), named("b", "1")])).toBe(
+      "黑名单里有重复的人",
+    );
+    expect(problem([named("a"), named("@A")])).toBe("黑名单里有重复的人");
+    // The same name here, two people: one renamed and not back since.
+    expect(
+      claimBlockedSchema.parse([named("a", "1"), named("A", "2"), named("a")]),
+    ).toHaveLength(3);
+    // A name that is all digits is not someone's ID.
+    expect(
+      claimBlockedSchema.safeParse([named("1"), named("a", "1")]).success,
+    ).toBe(true);
+    expect(claimBlockedSchema.parse([named("@bob")])).toEqual([named("bob")]);
+    expect(claimBlockedSchema.parse([])).toEqual([]);
+  });
+
+  it("knows someone by ID once noted, by name otherwise", () => {
+    expect(blockedHas(undefined, viewer)).toBe(false);
+    expect(blockedHas([], viewer)).toBe(false);
+    expect(blockedHas([named("old-name", "100")], viewer)).toBe(true);
+    // Someone else has the name now.
+    expect(blockedHas([named("alice", "200")], viewer)).toBe(false);
+    expect(blockedHas([named("ALICE")], viewer)).toBe(true);
+    expect(blockedHas([named("bob"), named("carol", "300")], viewer)).toBe(
+      false,
+    );
+    // The form's people may have no ID at all.
+    expect(sameNamedPerson({ username: "Bob" }, named("bob", "1"))).toBe(true);
+    expect(sameNamedPerson(named("bob", "2"), named("bob", "1"))).toBe(false);
+  });
+
+  it("compares two lists by who is on them", () => {
+    expect(sameBlocked(undefined, [])).toBe(true);
+    expect(sameBlocked(undefined, [named("a")])).toBe(false);
+    expect(sameBlocked([named("a")], [named("a"), named("b")])).toBe(false);
+    expect(
+      sameBlocked([named("b"), named("A")], [named("a"), named("b")]),
+    ).toBe(true);
+    // Noted since, on one side only.
+    expect(sameBlocked([named("a", "1")], [named("a")])).toBe(true);
+    expect(sameBlocked([named("a", "1")], [named("a", "2")])).toBe(false);
+    // One person down twice: by ID, and by the name they have now.
+    expect(sameBlocked([named("a", "1"), named("a")], [named("a", "1")])).toBe(
+      true,
+    );
+  });
+
+  it("comes with a 红包's input or not at all", () => {
+    const input = {
+      ...emptyActivityInput(),
+      title: "LDC 活动",
+      passwords: ["ABC123"],
+      merchantId: "3423508c-4d81-44c5-86c2-0fba29ab868c",
+    };
+    expect(Object.hasOwn(activityInputSchema.parse(input), "blocked")).toBe(
+      false,
+    );
+    const blocked = [named("someone", "12345"), named("not_here_yet")];
+    expect(activityInputSchema.parse({ ...input, blocked }).blocked).toEqual(
+      blocked,
+    );
+    expect(
+      activityInputSchema.parse({ ...input, blocked: [] }).blocked,
+    ).toEqual([]);
   });
 });

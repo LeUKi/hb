@@ -143,7 +143,7 @@
         const me = await hb.me();
         if (!me.signedIn) return say("登录以后才能玩。", ["登录", () => hb.login()]);
         if (me.settled) return say(me.claim ? `你已经领取了 ${me.claim.amount} ${me.claim.unit}。` : "你已经领取过了。");
-        if (me.open === false && me.why === "not_in_scope") return say("你不在这个红包的领取范围内。");
+        if (me.open === false && me.why === "not_in_scope") return say("你不能领这个红包。");
         if (me.open === false && me.why === "not_open") return say("红包还没开放。");
         // 玩过的回来：直接认人（不会再问他），看他那一局
         if (localStorage.getItem(playedKey())) return join("look");

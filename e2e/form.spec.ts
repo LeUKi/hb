@@ -1281,7 +1281,7 @@ test.describe("发红包", () => {
     await expect(
       shown(
         page,
-        "和开放后一样，只能改标题、说明这些文字，口令只能添加；要改别的，先取消定时。",
+        "和开放后一样，只能改标题、说明这些文字和黑名单，口令只能添加；要改别的，先取消定时。",
       ),
     ).toBeVisible();
     // The money and the rules: as once it is open.
@@ -1597,11 +1597,16 @@ test.describe("发红包：带着玩法打开", () => {
     );
   });
 
-  test("再发一个同样的：/new?from= 照自己发过的红包填好，口令空着", async ({
+  test("再发一个同样的：/new?from= 照自己发过的红包填好，口令空着，黑名单连同 ID 带上", async ({
     page,
   }) => {
     await mockSession(page, viewer);
     await mockMerchants(page, [merchant]);
+    const sent = await mockCreate(page);
+    const blocked = [
+      { username: "XiaoMan", linuxDoId: "730001" },
+      { username: "newcomer", linuxDoId: null },
+    ];
     const input = {
       ...emptyActivityInput(),
       title: "周末红包",
@@ -1609,6 +1614,7 @@ test.describe("发红包：带着玩法打开", () => {
       merchantId,
       money: { mode: "fixed", totalAmount: "0.30", count: 3 },
       beforeInfo: "周末快乐",
+      blocked,
     } satisfies CreateActivityInput["activity"];
     await page.route(`**/api/me/activities/${createdId}`, (route) =>
       route.fulfill({
@@ -1633,5 +1639,8 @@ test.describe("发红包：带着玩法打开", () => {
     await page.getByLabel("口令 1").fill("新口令2026");
     await page.getByLabel("口令 1").press("Enter");
     await expect(page.locator("#hb-title")).toHaveValue("周末红包");
+    await page.getByRole("button", { name: "存草稿" }).first().click();
+    await expect.poll(() => sent.length).toBe(1);
+    expect(sent[0]?.activity.blocked).toEqual(blocked);
   });
 });

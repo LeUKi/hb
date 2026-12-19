@@ -1,5 +1,9 @@
 import { z } from "zod";
-import { claimScopeSchema, type PublicClaimScope } from "./claim-scope";
+import {
+  claimBlockedSchema,
+  claimScopeSchema,
+  type PublicClaimScope,
+} from "./claim-scope";
 import {
   type JudgeAnnouncement,
   type JudgeNote,
@@ -243,6 +247,12 @@ const baseActivitySchema = z.strictObject({
    * 信任等级 or by name. Absent: everyone. Fixed once opened.
    */
   scope: claimScopeSchema.optional(),
+  /**
+   * 黑名单 (docs/claim-blocklist-design.md): who may not claim or sign up,
+   * whatever the 领取范围 says; only the author reads it. Changeable until
+   * the 红包 ends. Not defaulted: a save without it keeps the one there.
+   */
+  blocked: claimBlockedSchema.optional(),
   /**
    * 附带网页 (docs/attached-page-design.md): an https page shown beside the
    * 红包's own. Absent (or empty): none. Anyone's while its switch is on;
@@ -1497,6 +1507,8 @@ export type RegistrationDetail = {
 export type ActivityParticipationResponse = {
   claim: ClaimDetail | null;
   registration: RegistrationDetail | null;
+  /** They are in this 红包's 黑名单 (docs/claim-blocklist-design.md §6); absent: not. */
+  blocked?: true;
   /**
    * A direct or 口令 claim of theirs checked and waiting for its share
    * (docs/claim-capacity-design.md §3 第 1 期): a page opened or reloaded

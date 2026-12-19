@@ -1,5 +1,6 @@
 import {
   ACTIVITY_LIMITS,
+  CLAIM_BLOCK_LIMITS,
   CLAIM_SCOPE_LIMITS,
   PAYMENT_RESEND_MINUTES,
   PAYOUT_FUNDS_WAIT_DAYS,
@@ -256,7 +257,7 @@ export const sendChapters: HelpChapter[] = [
     id: "settings",
     title: "设置",
     questions: [
-      // source: docs/claim-scope-design.md §1, §2, §5; apps/web/src/components/hongbao-form/scope-fields.tsx
+      // source: docs/claim-scope-design.md §1, §2, §5; docs/claim-blocklist-design.md §1, §2; apps/web/src/components/hongbao-form/scope-fields.tsx, blocked-fields.tsx
       {
         id: "q-scope",
         q: "领取范围怎么设？",
@@ -274,6 +275,11 @@ export const sendChapters: HelpChapter[] = [
                 信任等级升了，为什么还是领不了
               </HelpLink>
               。你自己领也要在范围里。
+            </p>
+            <p>
+              不想让某几个人领，在“更多设置”的“黑名单”里填对方的 LINUX DO
+              用户名，最多 {CLAIM_BLOCK_LIMITS.users}{" "}
+              人，可以批量添加。名单里的人就算在领取范围里，也不能领这个红包；来领的时候会知道自己在黑名单里，整份名单只有你看得到。红包结束前随时能改，保存后马上生效，已经领到的人不受影响。没来过本站的人只能按用户名拦，对方改过用户名的话，可能拦不住。
             </p>
           </>
         ),
@@ -319,7 +325,7 @@ export const sendChapters: HelpChapter[] = [
               天后），再按“保存并定时”。到点自动开放；开放前拿到链接的人能看到红包，还不能领。
             </p>
             <p>
-              定时以后和开放后一样，只能改标题、说明这些文字，口令只能添加；要改别的，先在编辑页取消定时。从🐟额发的，定时的时候就锁住🐟额。到点开放不了的会退回草稿，红包页上写着原因。
+              定时以后和开放后一样，只能改标题、说明这些文字和黑名单，口令只能添加；要改别的，先在编辑页取消定时。从🐟额发的，定时的时候就锁住🐟额。到点开放不了的会退回草稿，红包页上写着原因。
             </p>
           </>
         ),

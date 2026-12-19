@@ -1,6 +1,7 @@
 // 领取范围 (docs/claim-scope-design.md): who may claim a 红包 or sign up
 // for it, by LINUX DO 信任等级 or by name. Absent: everyone. Either part
-// lets someone in.
+// lets someone in. 黑名单 (docs/claim-blocklist-design.md): who may not,
+// whatever the range says.
 import { z } from "zod";
 import { inviteUsernameSchema } from "./balance";
 
@@ -16,6 +17,7 @@ export const TRUST_LEVEL_NAMES = [
   "领导者",
 ] as const;
 export const CLAIM_SCOPE_LIMITS = { users: 100 } as const;
+export const CLAIM_BLOCK_LIMITS = { users: 100 } as const;
 
 /** A LINUX DO username as 指定的人 takes it, without its @. */
 const usernamePattern = /^[A-Za-z0-9_.-]{1,60}$/;
@@ -74,6 +76,15 @@ const levelsSchema = z
   .refine((levels) => levels.length > 0, "至少选一个等级")
   .refine((levels) => levels.length < levelCount, "等级全选就等于所有人");
 
+/** One of 指定的人 or 黑名单: the LINUX DO ID is null until they are known here. */
+const namedPersonSchema = z.strictObject({
+  username: inviteUsernameSchema,
+  linuxDoId: z
+    .string()
+    .regex(/^\d{1,20}$/)
+    .nullable(),
+});
+
 export const claimScopeSchema = z
   .strictObject({
     /** The 信任等级 let in, any of Lv0–Lv4 but not all of them. */
@@ -83,15 +94,7 @@ export const claimScopeSchema = z
      * here when it saves; the others it knows by name only.
      */
     users: z
-      .array(
-        z.strictObject({
-          username: inviteUsernameSchema,
-          linuxDoId: z
-            .string()
-            .regex(/^\d{1,20}$/)
-            .nullable(),
-        }),
-      )
+      .array(namedPersonSchema)
       .max(CLAIM_SCOPE_LIMITS.users, "最多指定 100 人")
       .refine(
         (value) =>
@@ -107,6 +110,56 @@ export const claimScopeSchema = z
   );
 
 export type ClaimScope = z.infer<typeof claimScopeSchema>;
+
+/**
+ * 黑名单 (docs/claim-blocklist-design.md §6), each person once. By ID, not
+ * by name: someone renamed who has not been back, and whoever has the name
+ * now, may both be under it here.
+ */
+export const claimBlockedSchema = z
+  .array(namedPersonSchema)
+  .max(CLAIM_BLOCK_LIMITS.users, "黑名单最多 100 人")
+  .refine(
+    (value) =>
+      new Set(
+        value.map(
+          (user) => user.linuxDoId ?? `@${user.username.toLowerCase()}`,
+        ),
+      ).size === value.length,
+    "黑名单里有重复的人",
+  );
+
+export type ClaimBlocked = z.infer<typeof claimBlockedSchema>;
+
+type NamedPerson = { username: string; linuxDoId?: string | null };
+
+/** The same person: by LINUX DO ID when both have one, by name otherwise. */
+export function sameNamedPerson(left: NamedPerson, right: NamedPerson) {
+  return left.linuxDoId && right.linuxDoId
+    ? left.linuxDoId === right.linuxDoId
+    : left.username.toLowerCase() === right.username.toLowerCase();
+}
+
+/** In a 红包's 黑名单. */
+export function blockedHas(
+  blocked: ClaimBlocked | undefined,
+  viewer: { linuxDoId: string; username: string },
+): boolean {
+  return (blocked ?? []).some((user) => sameNamedPerson(user, viewer));
+}
+
+/**
+ * The same people in both, not the same count: one known only by name may
+ * turn out to be another already on the list.
+ */
+export function sameBlocked(
+  left: ClaimBlocked | undefined,
+  right: ClaimBlocked | undefined,
+): boolean {
+  const covers = (list: ClaimBlocked, other: ClaimBlocked) =>
+    other.every((user) => list.some((each) => sameNamedPerson(each, user)));
+  return covers(left ?? [], right ?? []) && covers(right ?? [], left ?? []);
+}
 
 /**
  * A 领取范围 as a 红包's config holds it: one saved by the first version

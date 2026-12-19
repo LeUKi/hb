@@ -1,5 +1,8 @@
 import {
+  blockedHas,
+  type ClaimBlocked,
   type ClaimScope,
+  inviteUsernameSchema,
   type PublicClaimScope,
   readClaimScope,
   type StoredClaimScope,
@@ -16,7 +19,8 @@ import { ActivityError } from "./errors";
 import type { ActivityRow } from "./storage";
 
 // 领取范围 (docs/claim-scope-design.md): who may claim or sign up, by
-// 信任等级 or by name; either part lets someone in.
+// 信任等级 or by name; either part lets someone in. 黑名单
+// (docs/claim-blocklist-design.md): who may not, whatever the range says.
 
 type Person = {
   external_id: string;
@@ -116,6 +120,81 @@ export async function resolveScope(
   };
 }
 
+/**
+ * 黑名单 as saved, as it opens and as its author reads it. One with an ID
+ * is found by it alone, unlike 指定的人: renamed, and the name someone
+ * else's now, the list still means the same person. One without is whoever
+ * has the name here now, never who the saved list noted under it: they may
+ * have been renamed since. Those not found stay as they came.
+ */
+export async function resolveBlocked(
+  env: ApiBindings,
+  blocked: ClaimBlocked | undefined,
+): Promise<ClaimBlocked | undefined> {
+  if (!blocked?.length) return undefined;
+  const found = await people(
+    env,
+    blocked.filter((user) => !user.linuxDoId).map((user) => user.username),
+    blocked.flatMap((user) => (user.linuxDoId ? [user.linuxDoId] : [])),
+  );
+  const byName = vouchedByName(found);
+  const byId = new Map(found.map((one) => [one.external_id, one]));
+  const seen = new Set<string>();
+  return blocked
+    .map((user) => {
+      const person = user.linuxDoId
+        ? byId.get(user.linuxDoId)
+        : byName.get(user.username.toLowerCase());
+      if (!person) return user;
+      // Sign-in keeps names the list's schema refuses: one taken here would
+      // leave the 红包 unreadable to its author.
+      const current =
+        person.vouched &&
+        inviteUsernameSchema.safeParse(person.username).success;
+      return {
+        username: current ? person.username : user.username,
+        linuxDoId: person.external_id,
+      };
+    })
+    .filter((user) => {
+      const key = user.linuxDoId ?? `@${user.username.toLowerCase()}`;
+      if (seen.has(key)) return false;
+      seen.add(key);
+      return true;
+    });
+}
+
+export function blockedOf(row: ActivityRow): ClaimBlocked {
+  return (JSON.parse(row.config) as { blocked?: ClaimBlocked }).blocked ?? [];
+}
+
+/**
+ * In this 红包's 黑名单. A name LINUX DO has not vouched for counts too,
+ * unlike 指定的人: there a wrong match lets someone in, here it keeps them out.
+ */
+export function viewerBlocked(
+  row: ActivityRow,
+  viewer: { external_id: string; username: string } | null | undefined,
+) {
+  return Boolean(
+    viewer &&
+      blockedHas(blockedOf(row), {
+        linuxDoId: viewer.external_id,
+        username: viewer.username,
+      }),
+  );
+}
+
+export function claimBlockedError(row: ActivityRow) {
+  return new ActivityError(
+    403,
+    "CLAIM_BLOCKED",
+    row.drawState === null
+      ? "你在这个红包的黑名单里，不能领取。"
+      : "你在这个红包的黑名单里，不能报名。",
+  );
+}
+
 export function scopeOf(row: ActivityRow) {
   return readClaimScope(
     (JSON.parse(row.config) as { scope?: StoredClaimScope }).scope,
@@ -143,7 +222,7 @@ export async function assertInScope(
   row: ActivityRow,
   userId: string,
 ) {
-  if (!scopeOf(row)) return;
+  if (!scopeOf(row) && blockedOf(row).length === 0) return;
   checkInScope(
     row,
     await scopeViewerStatement(env, userId).first<ScopeViewer>(),
@@ -155,6 +234,7 @@ export function checkInScope(
   row: ActivityRow,
   viewer: ScopeViewer | null | undefined,
 ) {
+  if (viewerBlocked(row, viewer)) throw claimBlockedError(row);
   const scope = scopeOf(row);
   if (!scope) return;
   if (

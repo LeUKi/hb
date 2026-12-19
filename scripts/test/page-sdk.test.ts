@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { mineOf } from "../../apps/web/src/components/shell/page-mine";
 import { pageStanding } from "../../apps/web/src/lib/page-standing";
+import type { ParticipationCache } from "../../apps/web/src/lib/participation-cache";
 import { sdkUnitOf } from "../../apps/web/src/lib/units";
 import type {
   MyJudgmentList,
@@ -47,6 +48,24 @@ describe("where the viewer stands, as the page can tell", () => {
         undefined,
       ),
     ).toBe("paused");
+  });
+});
+
+// 黑名单 (docs/claim-blocklist-design.md §3).
+describe("on the 红包's 黑名单", () => {
+  it("reads as outside the range, whatever the range says; one who has claimed still has", () => {
+    const named = running({ scope: { users: [{ username: "viewer" }] } });
+    expect(pageStanding(named, account, { blocked: true })).toBe(
+      "not_in_scope",
+    );
+    expect(pageStanding(running(), account, { blocked: true })).toBe(
+      "not_in_scope",
+    );
+    expect(pageStanding(running(), account, {})).toBeNull();
+    const claim = { id: "claim" } as ParticipationCache["claim"];
+    expect(pageStanding(running(), account, { blocked: true, claim })).toBe(
+      "already_claimed",
+    );
   });
 });
 

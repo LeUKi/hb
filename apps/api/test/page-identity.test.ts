@@ -1,7 +1,13 @@
 import { type ActivityInput, emptyActivityInput } from "@hb/contracts";
 import { beforeEach, describe, expect, it } from "vitest";
 import { stopAttachedPage } from "../src/activities/attached-page";
-import { createActivity, openActivity } from "../src/activities/service";
+import { claimActivity } from "../src/activities/claim-service";
+import {
+  createActivity,
+  getManagedActivity,
+  openActivity,
+  updateActivity,
+} from "../src/activities/service";
 import { app } from "../src/app";
 import {
   type Actor,
@@ -166,6 +172,39 @@ describe("附带网页认人", () => {
     // No nonce asked, none signed.
     const plain = await ask(activity.id, viewer);
     expect(await verify(plain.body.token ?? "")).not.toHaveProperty("nonce");
+  });
+
+  // docs/claim-blocklist-design.md §1.
+  it("signs none for someone in the 黑名单, unless they took part before", async () => {
+    const activity = await opened();
+    const [claimed, barred, other] = [
+      await actor(),
+      await actor(),
+      await actor(),
+    ];
+    await claimActivity(bindings, activity.id, claimed.id, {
+      submissionId: crypto.randomUUID(),
+      participationMode: "direct",
+    });
+    const managed = await getManagedActivity(bindings, activity.id, author.id);
+    await updateActivity(bindings, activity.id, author.id, {
+      version: managed.version,
+      activity: {
+        ...managed.config,
+        blocked: [claimed, barred].map((person) => ({
+          username: `code_${person.id.slice(0, 8)}`,
+          linuxDoId: person.externalId,
+        })),
+      },
+    });
+    const refused = await ask(activity.id, barred);
+    expect(refused.status).toBe(403);
+    expect(refused.body.error).toMatchObject({
+      code: "CLAIM_BLOCKED",
+      message: "你在这个红包的黑名单里，不能领取。",
+    });
+    expect((await ask(activity.id, claimed)).status).toBe(200);
+    expect((await ask(activity.id, other)).status).toBe(200);
   });
 
   it("publishes public keys only, open to anyone", async () => {

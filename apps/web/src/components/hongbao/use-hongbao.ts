@@ -56,6 +56,8 @@ export type HongbaoData = {
    * participation (a page reloaded meanwhile): 领取中, 取消排队.
    */
   waiting?: { submissionId: string } | null;
+  /** On its 黑名单 (docs/claim-blocklist-design.md), as last read. */
+  blocked?: boolean;
 };
 
 /**
@@ -214,6 +216,16 @@ export function useHongbao(data: HongbaoData) {
     if (gate) {
       haptic("light");
       controller.openAccount();
+      return;
+    }
+    // 黑名单, before 领取范围: told so, nothing is sent. Read once more, so
+    // that pressing again works once they are taken off it.
+    if (user && data.blocked) {
+      showScope({ activityId: activity.id, blocked: true });
+      void queryClient.invalidateQueries({
+        queryKey: participationKey(user.id, activity.id),
+        exact: true,
+      });
       return;
     }
     // 领取范围: someone outside is told who may, nothing is sent.

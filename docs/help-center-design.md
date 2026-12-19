@@ -93,6 +93,7 @@
 
 **领不到**
 - 为什么说我不在领取范围里？`q-not-in-scope`（claim-scope-design：信任等级或指定的人，满足一个就行）
+- 为什么说我在黑名单里？`q-blocked`（claim-blocklist-design：只管这一个红包，只有红包作者能去掉）
 - 信任等级升了，为什么还是领不了？`q-level-stale`（信任等级按最近一次登录时的记，重新登录一次）
 - 人机验证加载不出来或没有通过 `q-human-check`（cap-design）
 - 提示“尝试过于频繁” `q-too-often`（口令尝试间隔）
