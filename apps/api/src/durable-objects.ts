@@ -1349,7 +1349,8 @@ export class ActivityDO extends DurableObject<ApiBindings> {
 
   /**
    * 加注 (docs/raise-design.md §5): its turn among the claims. One person's
-   * go one after another, so however many are sent, claims wait for one.
+   * go one after another, so however many are sent, a round of claims waits
+   * for one at most.
    */
   private raiseInLine(id: string, input: Record<string, unknown>) {
     const { userId, ...fields } = input;
@@ -2108,7 +2109,12 @@ export class ActivityDO extends DurableObject<ApiBindings> {
       }
       if (operation === "raise") {
         try {
-          return await this.raiseInLine(id, await request.json());
+          // Not JSON, or null: refused as any other body without its fields.
+          const body = await request.json().catch(() => null);
+          return await this.raiseInLine(
+            id,
+            (body ?? {}) as Record<string, unknown>,
+          );
         } catch (error) {
           return mutationError(error);
         }

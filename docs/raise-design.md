@@ -440,7 +440,7 @@ BEGIN SELECT RAISE(ABORT, 'balance_lock_immutable'); END;
   2. 按第 1、2 节检查，算出扣多少、每份加多少或者新的一批。
   3. 一个写的批次，顺序是：核对红包还是读到的样子（`claimed_count`、`total_count`、`raise_count`、状态、`deadline > 数据库现在`、开关）→ 加注记录 → `raise` 明细（可用不够在这里作废）→ `raise_lock` 明细（锁定单变多）→ 改份或者插份 → 核对（4.5）→ 红包的合计和 `raise_count + 1`（4.6 的对账）。任何一句不过，整批作废，一分不扣。
   4. 成功后 `announce`（给开着页面的人推一次），加注的人不是红包作者时再 `tellMine` 告诉红包作者那边刷新。
-- 同一个人的几笔一笔一笔排，前一笔有结果了下一笔才进线（和领取一样）：连发多少次，领取的人最多等他一笔。
+- 同一个人的几笔一笔一笔排，前一笔有结果了下一笔才进线（和领取一样）：连发多少次，领取的每一轮（最多 20 份）最多等他一笔。
 - **不动 `activities.version`**：正在领的人、红包作者开着的编辑页都不受影响。
 - 领取能不能进行的那道闸（`allowsRealClaim`、`stageBalanceHongbao`、本地模拟）加注同样要过。
 - 入口用 `requireProtectedMutation`（要登录的网页会话和 CSRF），个人令牌进不来。

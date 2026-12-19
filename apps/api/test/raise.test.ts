@@ -1125,6 +1125,18 @@ describe("the claims beside it", () => {
   });
 });
 
+it("answers 400 to a body its object cannot read", async () => {
+  const { id } = await opened(author, MONEY.fixed());
+  for (const body of ["{oops", "", "null", "[]", "{}"]) {
+    const response = await activityObject(bindings, id).fetch(
+      `https://activity.internal/internal/activities/${id}/raise`,
+      { method: "POST", body },
+    );
+    expect([body, response.status]).toEqual([body, 400]);
+    await response.text();
+  }
+});
+
 it("is neither offered nor taken once its author's account is stopped", async () => {
   const { id } = await opened(author, MONEY.fixed());
   await env.DB.prepare("UPDATE users SET active=0 WHERE id=?")
