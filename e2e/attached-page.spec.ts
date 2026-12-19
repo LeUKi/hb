@@ -996,6 +996,39 @@ test.describe("附带网页", () => {
     expect(loads).toEqual([pageUrl]);
   });
 
+  test("打开红包页时自动打开（§2.7），宽屏，标签页在后台加载（一帧画面都没有）：网页窗口照样就位、网页照样加载，不等画面", async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width: 1440, height: 900 });
+    // A tab opened in the background: hidden, and no frame is drawn.
+    await page.addInitScript(() => {
+      if (window.top !== window) return;
+      window.requestAnimationFrame = () => 0;
+      Object.defineProperty(document, "hidden", { get: () => true });
+      Object.defineProperty(document, "visibilityState", {
+        get: () => "hidden",
+      });
+    });
+    await mockSession(page, viewer);
+    const loads = await mock(page, true, note, true, true);
+    await page.goto(path);
+    // openApp's wait is paced by frames: by the clock here.
+    await page.waitForFunction(
+      () =>
+        (window as unknown as { hbBoot?: { done: boolean } }).hbBoot?.done ===
+        true,
+      null,
+      { polling: 100 },
+    );
+    await expect(page.locator("#page-button")).toHaveAttribute(
+      "aria-pressed",
+      "true",
+    );
+    // Beside its page, not left whole with the button pressed in.
+    await expect.poll(() => frameWidth(page)).toBe(460);
+    await expect.poll(() => loads).toEqual([pageUrl]);
+  });
+
   test("打开红包页时自动打开（§2.7），手机：一进来抽屉就拉满；没确认过的网站在抽屉里先问；自己拉回去以后，刷新不再拉起", async ({
     page,
   }) => {

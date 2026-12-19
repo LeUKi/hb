@@ -152,6 +152,8 @@ const PULL_CLOSE = 96;
 /** How much of a pull past the end the windows give (rubber). */
 const pullGive = (pull: number) => Math.min(pull, 240) * 0.35;
 const MOVE_MS = 520;
+/** The page's window is placed by now even where no frame was drawn. */
+const PLACE_LATE_MS = 400;
 const MOVE_BEZIER = [0.2, 0, 0, 1] as const;
 const MOVE = `${MOVE_MS}ms cubic-bezier(${MOVE_BEZIER.join(", ")})`;
 
@@ -1537,13 +1539,19 @@ export function AttachedPageLayout({ children }: { children: ReactNode }) {
       setPlaced(null);
       return;
     }
+    const place = () => setPlaced(url);
     let second = 0;
     const first = requestAnimationFrame(() => {
-      second = requestAnimationFrame(() => setPlaced(url));
+      second = requestAnimationFrame(place);
     });
+    // A tab that is not being drawn (loaded or left in the background)
+    // gets no frames: without this its window stayed out, 附带网页 pressed
+    // in beside nothing, until frames came again (seen 2026-12-19).
+    const late = window.setTimeout(place, PLACE_LATE_MS);
     return () => {
       cancelAnimationFrame(first);
       cancelAnimationFrame(second);
+      window.clearTimeout(late);
     };
   }, [wide, url]);
   const split = here && wide && held.open && placed === url;
