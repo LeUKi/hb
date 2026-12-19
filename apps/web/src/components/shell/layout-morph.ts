@@ -18,7 +18,16 @@
 // sections of a page, rows of a list). A part inside a moving one only
 // makes up its own share of the move.
 // Heights that follow on their own a frame later (the 红包 cover's) ask
-// `crossedJustNow()` and animate instead of jumping.
+// `crossedAt()` and animate instead of jumping.
+//
+// While the window's width is being moved (the 附带网页's window opening or
+// closing beside it, 520 ms), the window crosses its lines on the way, each
+// at its own moment. A part that jumps there does not take its own 420 ms
+// from then (it would still be on its way after the window has stopped,
+// each part ending at another time): what it has left to go shrinks as the
+// window's edge has left to go, so every part, the ones the layout places
+// in each frame and the ones moved here, is in place when the edge is
+// (`morphTiming`).
 import { ease } from "../../lib/motion";
 
 type Mode = "move" | "centre" | "scale" | "fade" | "swap" | "panel";
@@ -33,14 +42,82 @@ export function layoutKey(width: number) {
   return [640, 960, 1056].map((line) => (width < line ? 0 : 1)).join("");
 }
 
-let last: { key: string; at: number; rects: Map<Element, DOMRect> } | null =
-  null;
-let crossedAt = Number.NEGATIVE_INFINITY;
+type Box = { left: number; top: number; width: number; height: number };
+/** One measurement: the window's own box and each part's, on the screen. */
+type Pass = { key: string; at: number; frame: Box; rects: Map<Element, Box> };
+let last: Pass | null = null;
+let prior: Pass | null = null;
+let crossed = Number.NEGATIVE_INFINITY;
 
-/** Whether the layout crossed a line within the last few frames. */
-export function crossedJustNow() {
-  return performance.now() - crossedAt < 200;
+/** When the layout crossed a line, if within the last few frames. */
+export function crossedAt() {
+  return performance.now() - crossed < 200 ? crossed : null;
 }
+
+type Bezier = readonly [number, number, number, number];
+let move: { start: number; ms: number; bezier: Bezier } | null = null;
+
+/** The window's width starts moving to a new one, in `ms` along `bezier`. */
+export function moveBegan(ms: number, bezier: Bezier) {
+  move = { start: performance.now(), ms, bezier };
+}
+export function moveEnded() {
+  move = null;
+}
+
+/**
+ * The rest of a cubic Bézier easing from `done` of its time on, as an
+ * easing of its own (de Casteljau: the later part of a cubic is a cubic);
+ * null where nearly nothing is left.
+ */
+function restOf([x1, y1, x2, y2]: Bezier, done: number): Bezier | null {
+  const along = (a: number, b: number, at: number) =>
+    3 * (1 - at) * (1 - at) * at * a + 3 * (1 - at) * at * at * b + at ** 3;
+  let low = 0;
+  let high = 1;
+  for (let step = 0; step < 24; step++) {
+    const middle = (low + high) / 2;
+    if (along(x1, x2, middle) < done) low = middle;
+    else high = middle;
+  }
+  const at = (low + high) / 2;
+  const mix = (a: number, b: number) => a + (b - a) * at;
+  // The later part's points: where it starts, and its two handles.
+  const part = (first: number, second: number) => {
+    const a = mix(0, first);
+    const b = mix(first, second);
+    const c = mix(second, 1);
+    const far = mix(b, c);
+    return [mix(mix(a, b), far), far, c] as const;
+  };
+  const [x0, xa, xb] = part(x1, x2);
+  const [y0, ya, yb] = part(y1, y2);
+  if (1 - x0 < 0.02 || 1 - y0 < 0.002) return null;
+  const inTime = (x: number) => Math.min(1, Math.max(0, (x - x0) / (1 - x0)));
+  const inWay = (y: number) => (y - y0) / (1 - y0);
+  return [inTime(xa), inWay(ya), inTime(xb), inWay(yb)];
+}
+
+/**
+ * How a part that jumps now gets to its place: with the window's edge
+ * while the window's width is being moved (`tied`: in the time the move
+ * has left, along the rest of its easing), else in MORPH_MS.
+ */
+export function morphTiming(now = performance.now()): {
+  ms: number;
+  ease: Bezier;
+  tied: boolean;
+} {
+  if (move) {
+    const left = move.start + move.ms - now;
+    const rest = left > 60 ? restOf(move.bezier, 1 - left / move.ms) : null;
+    if (rest) return { ms: left, ease: rest, tied: true };
+    // Crossed as the window was coming to rest: a short way of its own.
+    if (left > -80) return { ms: 160, ease, tied: false };
+  }
+  return { ms: MORPH_MS, ease, tied: false };
+}
+const css = (bezier: Bezier) => `cubic-bezier(${bezier.join(", ")})`;
 
 /** One measurement, after each commit of a new window size. */
 export function morphPass(root: HTMLElement, key: string, reduced: boolean) {
@@ -58,36 +135,85 @@ export function morphPass(root: HTMLElement, key: string, reduced: boolean) {
   const parts = [...modes.keys()].sort((a, b) =>
     a.compareDocumentPosition(b) & Node.DOCUMENT_POSITION_FOLLOWING ? -1 : 1,
   );
-  const rects = new Map<Element, DOMRect>();
+  const frame: Box = root.getBoundingClientRect();
+  const rects = new Map<Element, Box>();
   for (const part of parts) rects.set(part, part.getBoundingClientRect());
   const before = last;
-  last = { key, at: now, rects };
+  const earlier = prior;
+  prior = last;
+  last = { key, at: now, frame, rects };
   if (!before || before.key === key || reduced) return;
   if (now - before.at > FRESH_MS) return;
-  crossedAt = now;
+  // Where a part would be in this frame had the layout not changed. The
+  // measurement is a frame old, and the window has gone on since (moved
+  // beside the 附带网页 it goes a hundred px in a frame): the part went
+  // with it, by as much of the window's change of width as it did over
+  // the two frames before (none hung from the left edge, half in the
+  // middle, all of it from the right edge). Starting from where it was a
+  // frame ago instead would leave it behind the window's edge, cut off.
+  const lead =
+    earlier &&
+    before.at - earlier.at < 80 &&
+    Math.abs(before.frame.width - earlier.frame.width) >= 1
+      ? earlier
+      : null;
+  const grown = frame.width - before.frame.width;
+  const carried = (part: Element): Box | undefined => {
+    const was = before.rects.get(part);
+    if (!was) return undefined;
+    let alongX = 0;
+    let alongY = 0;
+    const first = lead?.rects.get(part);
+    if (lead && first) {
+      const span = before.frame.width - lead.frame.width;
+      const x =
+        (was.left - before.frame.left - (first.left - lead.frame.left)) / span;
+      const y =
+        (was.top - before.frame.top - (first.top - lead.frame.top)) / span;
+      if (x > -0.05 && x < 1.05) alongX = x;
+      if (Math.abs(y) < 1) alongY = y;
+    }
+    return {
+      left: was.left + frame.left - before.frame.left + alongX * grown,
+      top: was.top + frame.top - before.frame.top + alongY * grown,
+      width: was.width,
+      height: was.height,
+    };
+  };
+  const starts = new Map<Element, Box>();
+  for (const part of parts) {
+    const from = carried(part);
+    if (from) starts.set(part, from);
+  }
+  crossed = now;
+  const timing = morphTiming(now);
+  const duration = timing.ms;
+  const easing = css(timing.ease);
+  // What fades in is there before the part has arrived.
+  const fadeMs = (share: number) => Math.min(MORPH_MS * share, duration);
 
   const moved = new Map<Element, readonly [number, number]>();
   for (const part of parts) {
     const mode = modes.get(part) as Mode;
-    const from = before.rects.get(part);
+    const from = starts.get(part);
     const to = rects.get(part);
     if (!to) continue;
     if (!from) {
       if (mode === "fade")
         part.animate(
           { opacity: [0, 1] },
-          { duration: MORPH_MS * 0.7, easing: EASING },
+          { duration: fadeMs(0.7), easing: EASING },
         );
       continue;
     }
     if (mode === "panel") {
-      morphPanel(part, from, to);
+      morphPanel(part, from, to, duration, easing);
       continue;
     }
     if (mode === "swap") {
       part.animate(
         { opacity: [0.15, 1] },
-        { duration: MORPH_MS * 0.8, easing: EASING },
+        { duration: fadeMs(0.8), easing: EASING },
       );
       continue;
     }
@@ -119,7 +245,7 @@ export function morphPass(root: HTMLElement, key: string, reduced: boolean) {
     if (Math.abs(dx) >= 0.5 || Math.abs(dy) >= 0.5)
       part.animate(
         { translate: [`${dx}px ${dy}px`, "0px 0px"] },
-        { duration: MORPH_MS, easing: EASING, composite: "add" },
+        { duration, easing, composite: "add" },
       );
     // Text whose size changed grows or shrinks from its first letter.
     if (mode === "scale" && to.height > 0) {
@@ -127,13 +253,13 @@ export function morphPass(root: HTMLElement, key: string, reduced: boolean) {
       if (Math.abs(factor - 1) > 0.01)
         part.animate(
           { scale: [`${factor}`, "1"], transformOrigin: ["0 0", "0 0"] },
-          { duration: MORPH_MS, easing: EASING },
+          { duration, easing },
         );
     }
     if (mode === "fade" && resized) {
       part.animate(
         { opacity: [0.15, 1] },
-        { duration: MORPH_MS * 0.8, easing: EASING },
+        { duration: fadeMs(0.8), easing: EASING },
       );
       // A button's face goes from its old size to its new one while its
       // words or icon fade in.
@@ -144,10 +270,7 @@ export function morphPass(root: HTMLElement, key: string, reduced: boolean) {
         const sx = from.width / to.width;
         const sy = from.height / to.height;
         if (Math.abs(sx - 1) > 0.01 || Math.abs(sy - 1) > 0.01) {
-          face.animate(
-            { scale: [`${sx} ${sy}`, "1 1"] },
-            { duration: MORPH_MS, easing: EASING },
-          );
+          face.animate({ scale: [`${sx} ${sy}`, "1 1"] }, { duration, easing });
           // The button's own drop shadow keeps its new size: it waits
           // until the face has got there.
           face.parentElement?.animate(
@@ -159,17 +282,14 @@ export function morphPass(root: HTMLElement, key: string, reduced: boolean) {
               ],
               offset: [0, 0.75, 1],
             },
-            { duration: MORPH_MS, easing: "linear" },
+            { duration, easing: "linear" },
           );
         }
       }
     }
   }
-  // This frame shows them where they were: the next one starts from there.
-  for (const part of parts) {
-    const from = before.rects.get(part);
-    if (from) rects.set(part, from);
-  }
+  // This frame shows them there: the next one starts from that.
+  for (const [part, from] of starts) rects.set(part, from);
 }
 
 /**
@@ -178,7 +298,13 @@ export function morphPass(root: HTMLElement, key: string, reduced: boolean) {
  * it widens or narrows, so its corner travels straight whichever edge (or
  * middle) it hangs from.
  */
-function morphPanel(part: HTMLElement, from: DOMRect, to: DOMRect) {
+function morphPanel(
+  part: HTMLElement,
+  from: Box,
+  to: Box,
+  duration: number,
+  easing: string,
+) {
   if (Math.abs(from.width - to.width) < 1 && Math.abs(from.top - to.top) < 1)
     return;
   const { width, maxWidth } = part.style;
@@ -200,7 +326,7 @@ function morphPanel(part: HTMLElement, from: DOMRect, to: DOMRect) {
         offset: 0,
       },
     ],
-    { duration: MORPH_MS, easing: EASING },
+    { duration, easing },
   );
   void tween.finished
     .catch(() => {})
@@ -212,6 +338,6 @@ function morphPanel(part: HTMLElement, from: DOMRect, to: DOMRect) {
         "0px 0px",
       ],
     },
-    { duration: MORPH_MS, easing: EASING, composite: "add" },
+    { duration, easing, composite: "add" },
   );
 }

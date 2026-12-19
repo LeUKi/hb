@@ -39,7 +39,7 @@ import { useSessionUser } from "../../lib/session";
 import { viewEdgeAtom, windowDialogsAtom } from "../../lib/store";
 import { JudgmentRecord } from "../hongbao/my-judgments";
 import { keyboardInsetAtom } from "../shell/keyboard";
-import { MORPH_MS } from "../shell/layout-morph";
+import { MORPH_MS, morphTiming } from "../shell/layout-morph";
 import { type SlotRect, useSlotRect } from "../shell/slots";
 import { isPhoneLike, useWindowInfo } from "../shell/window-info";
 import {
@@ -256,8 +256,14 @@ function useSlotGeometry(
     }
     // In the crossing's frame the slot may move in steps (the page's own
     // rules first, its parts a moment later): each step's jump fades out
-    // (MORPH_MS, as the rest of the window), never the pace it keeps.
+    // (as the rest of the window's parts do: morphTiming), never the pace
+    // it keeps.
     if (now - crossedAt.current < 14) {
+      const timing = morphTiming(now);
+      const arrive = {
+        duration: timing.ms / 1000,
+        ease: [...timing.ease] as [number, number, number, number],
+      };
       pairs.forEach(([value, shift, to], index) => {
         const from = step.current[index] ?? to;
         step.current[index] = to;
@@ -265,9 +271,9 @@ function useSlotGeometry(
         value.jump(to);
         if (Math.abs(to - from) < 1) return;
         shift.jump(shift.get() + from - to);
-        animate(shift, 0, { duration: MORPH_MS / 1000, ease });
+        animate(shift, 0, arrive);
       });
-      animate(radius, cornerRadius, { duration: MORPH_MS / 1000, ease });
+      animate(radius, cornerRadius, arrive);
       flight.current = null;
       remember(now);
       paint();

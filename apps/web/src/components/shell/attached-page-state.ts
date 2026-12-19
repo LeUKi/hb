@@ -17,6 +17,8 @@ export type Held = {
   url: string | null;
   /** The 红包 author's LINUX DO username: whose page this is. */
   author: string | null;
+  /** The 红包's title: what its page is called while put away. */
+  title: string | null;
   open: boolean;
   loaded: boolean;
   mainWidth: number;
@@ -25,6 +27,7 @@ export const heldAtom = atom<Held>({
   forId: null,
   url: null,
   author: null,
+  title: null,
   open: false,
   loaded: false,
   mainWidth: 460,

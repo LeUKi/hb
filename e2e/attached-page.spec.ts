@@ -4,7 +4,7 @@ import { mockSession, omniboxInput, openApp, viewer } from "./support/app";
 
 // 附带网页 (docs/attached-page-design.md §2): the page beside a 红包 on a
 // wide screen and in a sheet on a narrow one, loaded once opened (not
-// before), and kept loaded while hidden.
+// before), kept loaded while put away (docked, §2.8) and closed from there.
 
 const id = "77777777-6666-4777-8888-999999999999";
 const path = `/🧧/${encodeActivityEmoji(id)}`;
@@ -511,7 +511,7 @@ test.describe("附带网页", () => {
     expect(decodeURI(referrers[0] ?? "")).toContain(path);
 
     // Hidden, it stays loaded: back again, the same page, not read again.
-    await page.getByRole("button", { name: "隐藏（网页不会关闭）" }).click();
+    await page.getByRole("button", { name: "收起（网页不会关闭）" }).click();
     await expect.poll(() => frameWidth(page)).toBeCloseTo(1200, 0);
     await expect(toggle).toHaveAttribute("aria-pressed", "false");
     await expect(frame).toHaveCount(1);
@@ -521,6 +521,127 @@ test.describe("附带网页", () => {
     // The same button closes it.
     await toggle.click();
     await expect.poll(() => frameWidth(page)).toBeCloseTo(1200, 0);
+  });
+
+  // §2.8 (2026-12-19): 收起 does not close the page, and hidden it went on
+  // playing with nothing on the screen to say so, on every page of the
+  // site. Loaded and out of sight, it is docked at the screen's edge.
+  test("宽屏：收起后网页窗口缩成红包窗口右上角外的停靠条，点它展开（别的页面上先回红包页）；× 才关闭网页，再打开重新加载", async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await mockSession(page, viewer);
+    const loads = await mock(page);
+    await openApp(page, path);
+    const toggle = page.locator("#page-button");
+    const dock = page.locator("[data-page-dock]");
+    const frame = page.locator("iframe[title='puzzle.example.com 的网页']");
+    const putAway = page.getByRole("button", { name: "收起（网页不会关闭）" });
+    // Nothing loaded, nothing docked.
+    await expect(toggle).toBeVisible();
+    await expect(dock).toBeHidden();
+    await toggle.click();
+    await expect(frame).toHaveCount(1);
+    await expect(dock).toBeHidden();
+    await putAway.click();
+    await expect.poll(() => frameWidth(page)).toBeCloseTo(1200, 0);
+    await expect(dock).toBeVisible();
+    await expect(frame).toHaveCount(1);
+    // Beside the 红包 window's upper right corner, a strip only as long as
+    // what it holds: ×, then 展开, the page's mark and the 红包's title.
+    const main = page.locator(".app-window-frame");
+    await expect
+      .poll(async () => {
+        const [strip, window] = await Promise.all([
+          dock.boundingBox(),
+          main.boundingBox(),
+        ]);
+        if (!strip || !window) return null;
+        return {
+          gap: Math.round(strip.x - (window.x + window.width)),
+          top: Math.round(strip.y - window.y),
+          width: Math.round(strip.width),
+          short: strip.height < 361 && strip.height < window.height / 2,
+        };
+      })
+      .toEqual({ gap: 16, top: 0, width: 56, short: true });
+    await expect(dock).toContainText("谜题红包");
+    await dock
+      .getByRole("button", { name: "展开附带网页：puzzle.example.com" })
+      .click();
+    await expect.poll(() => frameWidth(page)).toBeCloseTo(460, 0);
+    await expect(dock).toBeHidden();
+    // Off its 红包's page it is docked too (it was open); from there it
+    // goes back to the 红包's page and opens, the same page, not read again.
+    await page.getByRole("link", { name: "首页" }).click();
+    await expect(dock).toBeVisible();
+    await expect(frame).toHaveCount(1);
+    await dock
+      .getByRole("button", {
+        name: "回到红包页，展开附带网页：puzzle.example.com",
+      })
+      .click();
+    await expect.poll(() => decodeURI(page.url())).toContain(path);
+    await expect.poll(() => frameWidth(page)).toBeCloseTo(460, 0);
+    expect(loads).toEqual([pageUrl]);
+    // × closes it: the page is gone; opened again, it is read again.
+    await putAway.click();
+    await dock.getByRole("button", { name: "关闭附带网页" }).click();
+    await expect(frame).toHaveCount(0);
+    await expect(dock).toBeHidden();
+    await toggle.click();
+    await expect(frame).toHaveCount(1);
+    expect(loads).toEqual([pageUrl, pageUrl]);
+  });
+
+  // The same on a narrow screen, where the sheet's bar is the dock on the
+  // 红包's page and a pill in the corner is elsewhere.
+  test("手机：加载过的网页，横栏上有 × 关闭；离开红包页留一个小圆钮，点它回红包页、抽屉拉满", async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width: 390, height: 844 });
+    await mockSession(page, viewer);
+    const loads = await mock(page);
+    await openApp(page, path);
+    const bar = page.getByRole("button", {
+      name: "上拉查看附带网页：puzzle.example.com",
+    });
+    const down = page.getByRole("button", { name: "收起", exact: true });
+    const close = page.getByRole("button", { name: "关闭附带网页" });
+    const dock = page.locator("[data-page-dock]");
+    const frame = page.locator("iframe[title='puzzle.example.com 的网页']");
+    await expect(bar).toBeVisible();
+    // Not loaded: nothing to close.
+    await expect(close).toHaveCount(0);
+    await bar.click();
+    await expect(frame).toHaveCount(1);
+    await down.click();
+    await expect(close).toBeVisible();
+    await expect(dock).toHaveCount(0);
+    // Off its 红包's page: a pill in the lower right corner.
+    await page.getByRole("link", { name: "首页" }).click();
+    await expect(dock).toBeVisible();
+    await expect
+      .poll(async () => {
+        const box = await dock.boundingBox();
+        return box ? Math.round(box.x + box.width) : 0;
+      })
+      .toBeGreaterThan(390 - 24);
+    const box = await dock.boundingBox();
+    expect((box?.y ?? 0) + (box?.height ?? 0)).toBeGreaterThan(844 - 24);
+    await expect(frame).toHaveCount(1);
+    await dock
+      .getByRole("button", {
+        name: "回到红包页，展开附带网页：puzzle.example.com",
+      })
+      .click();
+    await expect(down).toBeVisible();
+    expect(loads).toEqual([pageUrl]);
+    await down.click();
+    await close.click();
+    await expect(frame).toHaveCount(0);
+    await expect(close).toHaveCount(0);
+    await expect(bar).toBeVisible();
   });
 
   // 2026-12-02: while a dialog was open the page beside it was out of
@@ -732,7 +853,7 @@ test.describe("附带网页", () => {
       "在新标签页打开",
       "收窄",
       "放宽",
-      "隐藏（网页不会关闭）",
+      "收起（网页不会关闭）",
     ])
       await expect(page.getByRole("button", { name })).toHaveCount(0);
     await expect(page.getByRole("separator")).toHaveCount(0);
@@ -760,7 +881,7 @@ test.describe("附带网页", () => {
     await expect.poll(box).toEqual(beside);
     await expect(main).not.toHaveAttribute("inert");
     await expect(page.getByRole("separator")).toBeVisible();
-    for (const name of ["在新标签页打开", "收窄", "隐藏（网页不会关闭）"])
+    for (const name of ["在新标签页打开", "收窄", "收起（网页不会关闭）"])
       await expect(page.getByRole("button", { name })).toBeVisible();
 
     // And with its button; not kept: reloaded, the windows side by side.
@@ -789,7 +910,7 @@ test.describe("附带网页", () => {
     await page.locator("button.hb-chip-hit", { hasText: "附带网页" }).click();
     await expect.poll(() => frameWidth(page)).toBeCloseTo(460, 0);
     await expect.poll(() => loads).toEqual([pageUrl]);
-    await page.getByRole("button", { name: "隐藏（网页不会关闭）" }).click();
+    await page.getByRole("button", { name: "收起（网页不会关闭）" }).click();
     await expect.poll(() => frameWidth(page)).toBeCloseTo(1200, 0);
     // `[打开谜题](#附带网页)` in the 说明 is a button, not a link.
     await expect(page.getByRole("link", { name: "打开谜题" })).toHaveCount(0);
@@ -797,7 +918,7 @@ test.describe("附带网页", () => {
     await expect.poll(() => frameWidth(page)).toBeCloseTo(460, 0);
   });
 
-  test("宽屏：把手拖过头，松手关闭网页窗口；拖回来就不关", async ({ page }) => {
+  test("宽屏：把手拖过头，松手收起网页窗口；拖回来就不关", async ({ page }) => {
     await page.setViewportSize({ width: 1440, height: 900 });
     await mockSession(page, viewer);
     await mock(page);
@@ -809,7 +930,7 @@ test.describe("附带网页", () => {
     if (!box) throw new Error("no handle");
     const x = box.x + box.width / 2;
     const y = box.y + box.height / 2;
-    const closing = page.getByText("松手关闭网页");
+    const closing = page.getByText("松手收起网页");
     // Past the end (1000 wide here) and 96 more: it would close…
     await page.mouse.move(x, y);
     await page.mouse.down();
@@ -866,7 +987,7 @@ test.describe("附带网页", () => {
         .getByText("今日第 3 题"),
     ).toBeVisible();
     expect(loads).toEqual([pageUrl]);
-    await page.getByRole("button", { name: "隐藏（网页不会关闭）" }).click();
+    await page.getByRole("button", { name: "收起（网页不会关闭）" }).click();
     await expect(toggle).toHaveAttribute("aria-pressed", "false");
     await page.reload();
     await expect(toggle).toBeVisible();

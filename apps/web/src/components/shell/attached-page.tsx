@@ -2,7 +2,8 @@
 // sender gave it, in a second window. On a wide screen the 红包 window
 // narrows to the left — its layout follows the window, so it turns to the
 // narrow one by itself — and the page opens on the right, in a window of
-// the same make; it narrows, widens or hides (and stays loaded). On a
+// the same make; it narrows, widens or is put away (收起: still loaded, a
+// small dock at the screen's edge says so and closes it for good). On a
 // narrow one it is a sheet pulled up from the bottom. The layout changes
 // behind a passing blur, the windows' widths moving. Full screen, the
 // page's window covers the whole page, the 红包 window still under it.
@@ -10,6 +11,8 @@ import { useLocation, useRouter } from "@tanstack/react-router";
 import { atom, useAtom, useAtomValue, useSetAtom, useStore } from "jotai";
 import {
   ArrowUpRight,
+  ChevronsLeft,
+  ChevronsRight,
   ChevronUp,
   Globe,
   LoaderCircle,
@@ -43,7 +46,8 @@ import {
   useSyncExternalStore,
 } from "react";
 import { activityKeys, type PublicActivityDetail } from "../../lib/activities";
-import { useCurrentActivityId } from "../../lib/activity-route";
+import { activityPath, useCurrentActivityId } from "../../lib/activity-route";
+import { useBootGone } from "../../lib/boot";
 import { useCachedQueryData } from "../../lib/cached-query";
 import { ease, useReducedMotionPref } from "../../lib/motion";
 import { closeOverlay } from "../../lib/overlay";
@@ -62,6 +66,7 @@ import {
   useMedia,
   WIDE,
 } from "./attached-page-state";
+import { moveBegan, moveEnded } from "./layout-morph";
 import { clickOutsideDialogs } from "./outside-click";
 import { usePageBridge } from "./page-bridge";
 
@@ -130,12 +135,25 @@ const SIDE_MIN = 360;
 const GAP = 16;
 /** The 红包 window's width when the page beside it is wide. */
 const MAIN_BESIDE = 460;
+/**
+ * The page's window put away: a strip beside the 红包 window's upper right
+ * corner, as long as what it holds and no longer than this.
+ */
+const RAIL = 56;
+const RAIL_MAX = 360;
+/**
+ * Its corners, at every width of the browser (the user, 2026-12-19): the
+ * medium window's. The wide window's, on a strip this narrow, came out as
+ * half circles.
+ */
+const RAIL_RADIUS = radius.windowMid;
 /** Dragged this far past its end, the line closes the page on letting go. */
 const PULL_CLOSE = 96;
 /** How much of a pull past the end the windows give (rubber). */
 const pullGive = (pull: number) => Math.min(pull, 240) * 0.35;
 const MOVE_MS = 520;
-const MOVE = `${MOVE_MS}ms cubic-bezier(0.2, 0, 0, 1)`;
+const MOVE_BEZIER = [0.2, 0, 0, 1] as const;
+const MOVE = `${MOVE_MS}ms cubic-bezier(${MOVE_BEZIER.join(", ")})`;
 
 function useViewport() {
   return useSyncExternalStore(
@@ -153,7 +171,8 @@ const hostOf = (url: string) => new URL(url).hostname;
 
 /**
  * The 红包 page's 附带网页 and its author's username, from what that page
- * has read (no read of its own).
+ * has read (no read of its own): null without one, undefined until the
+ * 红包 has been read.
  */
 function useCurrentPage(activityId: string | null) {
   const userId = useIdentity().user?.id ?? null;
@@ -161,10 +180,12 @@ function useCurrentPage(activityId: string | null) {
   const activity = useCachedQueryData<PublicActivityDetail>(
     activityId ? activityKeys.public(activityId, userId) : null,
   )?.activity;
-  return activity?.page
+  if (!activity) return undefined;
+  return activity.page
     ? {
         url: activity.page.url,
         author: activity.author.username,
+        title: activity.title,
         autoOpen: activity.page.autoOpen === true,
       }
     : null;
@@ -620,10 +641,13 @@ function Reload() {
 function SideWindow({
   url,
   author,
+  title,
   width,
   height,
   cornerRadius,
   open,
+  rail,
+  away,
   frame,
   sideIsNarrow,
   closing,
@@ -632,16 +656,27 @@ function SideWindow({
   onToggleWidth,
   onToggleFull,
   onHide,
+  onOpen,
+  onClose,
 }: {
   url: string;
   author: string | null;
+  /** Its 红包's title: written down the strip. */
+  title: string | null;
   width: number;
   height: number;
   cornerRadius: number;
   open: boolean;
+  /**
+   * 停靠条 (§2.8): loaded and put away, the window is a strip beside the
+   * 红包 window, on every page, until it is opened again or closed.
+   */
+  rail: boolean;
+  /** Off its 红包's page: opening it goes back there. */
+  away: boolean;
   frame: Frame;
   sideIsNarrow: boolean;
-  /** The line is dragged past its end: let go and the page closes. */
+  /** The line is dragged past its end: let go and the page is put away. */
   closing: boolean;
   /** Over the whole page, the 红包 window still where it was under it. */
   full: boolean;
@@ -650,10 +685,50 @@ function SideWindow({
   onToggleWidth: () => void;
   onToggleFull: () => void;
   onHide: () => void;
+  /** The strip opened again. */
+  onOpen: () => void;
+  /** × on the strip: the page is closed. */
+  onClose: () => void;
 }) {
   const reduced = useReducedMotionPref();
   const { loaded } = useAtomValue(heldAtom);
   const dialogOpen = useWindowDialogOpen();
+  const host = hostOf(url);
+  const shown = open || rail;
+  const openLabel = away
+    ? `回到红包页，展开附带网页：${host}`
+    : `展开附带网页：${host}`;
+  // The window's own parts and the strip's change places by fading; what
+  // is not seen is not drawn (the page inside keeps running).
+  const fade = reduced ? undefined : "opacity 200ms, visibility 200ms";
+  // The strip is as long as what it holds: down to the end of the title,
+  // which is cut short past RAIL_MAX. Measured where the title starts and
+  // how long it is written out whole.
+  const label = useRef<HTMLSpanElement>(null);
+  const railText = title ?? host;
+  const [natural, setNatural] = useState(200);
+  // biome-ignore lint/correctness/useExhaustiveDependencies: measured again when the words change.
+  useLayoutEffect(() => {
+    const words = label.current;
+    if (!words) return;
+    // The words' own length, whatever room their box has just now.
+    const range = document.createRange();
+    range.selectNodeContents(words);
+    const length = range.getBoundingClientRect().height;
+    setNatural(Math.ceil(words.offsetTop + length + 20));
+  }, [railText, rail]);
+  const railHeight = Math.min(natural, RAIL_MAX, height);
+  // Tall as the 红包 window while it is open, short as a strip; closed
+  // from the strip (×) it goes as it is, and is tall again once gone.
+  const [short, setShort] = useState(rail);
+  if (rail && !short) setShort(true);
+  else if (short && (open || (!rail && !frame.moving))) setShort(false);
+  // The page in it keeps the open window's height from the strip until the
+  // window has opened again: it is not laid out anew at every step of the
+  // way. Otherwise it follows the window (full screen and back).
+  const [folded, setFolded] = useState(false);
+  if (short && !open && !folded) setFolded(true);
+  else if (folded && open && !frame.moving) setFolded(false);
   const router = useRouter();
   // Full screen, the window reaches from its place in the row (kept, so
   // nothing beside it moves) to the page's edges: where that place is,
@@ -678,18 +753,19 @@ function SideWindow({
   // Its corners square off as it reaches the edges, and round again.
   const corner = useMotionValue(cornerRadius);
   const moving = frame.moving;
+  const stripped = short && !open;
   useEffect(() => {
-    const to = full ? 0 : cornerRadius;
+    const to = full ? 0 : stripped ? RAIL_RADIUS : cornerRadius;
     if (reduced || !moving) {
       corner.set(to);
       return;
     }
     const controls = animate(corner, to, {
       duration: MOVE_MS / 1000,
-      ease: [0.2, 0, 0, 1],
+      ease: [...MOVE_BEZIER],
     });
     return () => controls.stop();
-  }, [full, cornerRadius, reduced, moving, corner]);
+  }, [full, stripped, cornerRadius, reduced, moving, corner]);
   // Where the window is drawn, in its place or over the whole page.
   const box = {
     ...(full
@@ -705,18 +781,18 @@ function SideWindow({
     // full screen.
     <div
       ref={place}
-      className="relative z-[120] shrink-0"
+      className="relative z-[120] shrink-0 self-start"
       style={{
-        height,
-        width: open ? width : 0,
-        marginLeft: open ? GAP : 0,
-        opacity: open ? 1 : 0,
+        height: stripped ? railHeight : height,
+        width: open ? width : rail ? RAIL : 0,
+        marginLeft: shown ? GAP : 0,
+        opacity: shown ? 1 : 0,
         transition: frame.moving
-          ? `width ${MOVE}, margin-left ${MOVE}, opacity ${MOVE}`
+          ? `width ${MOVE}, height ${MOVE}, margin-left ${MOVE}, opacity ${MOVE}`
           : undefined,
       }}
-      aria-hidden={!open}
-      inert={!open}
+      aria-hidden={!shown}
+      inert={!shown}
     >
       <div
         className="absolute"
@@ -730,10 +806,18 @@ function SideWindow({
         <Squircle radius={corner}>
           <div className="window-glass window-glass-split absolute inset-0 overflow-hidden">
             <div
-              className="absolute inset-y-0 left-0 flex w-full flex-col"
-              style={{ minWidth: SIDE_MIN }}
+              className="absolute top-0 left-0 flex w-full flex-col"
+              style={{
+                minWidth: SIDE_MIN,
+                height: folded ? height : "100%",
+                opacity: open ? 1 : 0,
+                visibility: open ? "visible" : "hidden",
+                transition: fade,
+              }}
+              aria-hidden={!open}
+              inert={!open}
             >
-              <TitleBar host={hostOf(url)} author={author}>
+              <TitleBar host={host} author={author}>
                 <Fold shown={loaded}>
                   <Reload />
                 </Fold>
@@ -768,9 +852,14 @@ function SideWindow({
                     </motion.span>
                   </BarButton>
                 </Fold>
+                {/* Put away, not closed: the dock at the screen's edge
+                    closes it (§2.8). Nothing loaded, nothing to keep. */}
                 <Fold shown={!full}>
-                  <BarButton label="隐藏（网页不会关闭）" onClick={onHide}>
-                    <X />
+                  <BarButton
+                    label={loaded ? "收起（网页不会关闭）" : "收起"}
+                    onClick={onHide}
+                  >
+                    <ChevronsRight />
                   </BarButton>
                 </Fold>
               </TitleBar>
@@ -783,6 +872,52 @@ function SideWindow({
               >
                 <Page url={url} active={open} />
               </div>
+            </div>
+            {/* 停靠条, top to bottom (2026-12-19, the user's order): 关闭 in
+                line with the 顶栏's buttons, then all the rest opens it:
+                展开, the page's mark, and its 红包's title written down
+                the strip, cut short where the strip ends. */}
+            <div
+              data-page-dock=""
+              className="absolute inset-0 flex flex-col items-center"
+              style={{
+                opacity: rail ? 1 : 0,
+                visibility: rail ? "visible" : "hidden",
+                transition: fade,
+              }}
+              aria-hidden={!rail}
+              inert={!rail}
+            >
+              <div className="grid h-16 shrink-0 place-items-center">
+                <Button
+                  variant="ghost"
+                  size="icon-sm"
+                  aria-label="关闭附带网页"
+                  title="关闭附带网页"
+                  onClick={onClose}
+                >
+                  <X />
+                </Button>
+              </div>
+              <button
+                type="button"
+                aria-label={openLabel}
+                title={openLabel}
+                onClick={onOpen}
+                className="group flex min-h-0 w-full flex-1 flex-col items-center gap-3 pt-3 pb-5"
+              >
+                <ChevronsLeft
+                  aria-hidden="true"
+                  className="size-[18px] shrink-0 text-ink-2 transition-[translate,color] duration-150 group-hover:-translate-x-0.5 group-hover:text-accent"
+                />
+                <PageMark />
+                <span
+                  ref={label}
+                  className="min-h-0 flex-1 truncate text-start text-sm font-semibold tracking-[0.08em] text-ink [writing-mode:vertical-rl]"
+                >
+                  {railText}
+                </span>
+              </button>
             </div>
             <MorphVeil tick={veilTick} hold={frame.holding} />
             {/* Dragged past its end: the whole window under a red blur. */}
@@ -808,10 +943,10 @@ function SideWindow({
                           : { type: "spring", stiffness: 520, damping: 22 }
                       }
                     >
-                      <X className="size-7" aria-hidden="true" />
+                      <ChevronsRight className="size-7" aria-hidden="true" />
                     </motion.span>
                     <span className="text-base font-semibold">
-                      松手关闭网页
+                      松手收起网页
                     </span>
                     <span className="text-xs text-[rgb(255_255_255/0.8)]">
                       往回拖可以取消
@@ -903,6 +1038,77 @@ function Divider({
   );
 }
 
+/**
+ * 停靠 (§2.8): a page that is loaded but out of sight stays on the screen,
+ * and only × there closes it, with whatever it was playing. A page that is
+ * not closed is always seen. On a wide screen its window narrows to a strip
+ * beside the 红包 window (SideWindow's `rail`); on a narrow one its 红包's
+ * page has the sheet's bar, and every other page this pill in the lower
+ * right corner: its mark goes back to the 红包's page and pulls the sheet
+ * up.
+ */
+function DockPill({
+  host,
+  inert,
+  onOpen,
+  onClose,
+}: {
+  host: string;
+  inert: boolean;
+  onOpen: () => void;
+  onClose: () => void;
+}) {
+  const reduced = useReducedMotionPref();
+  const open = `回到红包页，展开附带网页：${host}`;
+  return (
+    <motion.div
+      data-page-dock=""
+      className="fixed right-3 bottom-[max(0.75rem,var(--safe-bottom))] z-40"
+      // In from the edge as the sheet goes, out to it again.
+      initial={{ x: "130%", opacity: 0 }}
+      animate={{
+        x: 0,
+        opacity: 1,
+        transition: {
+          duration: reduced ? 0 : 0.36,
+          ease,
+          delay: reduced ? 0 : 0.24,
+        },
+      }}
+      exit={{
+        x: "130%",
+        opacity: 0,
+        transition: { duration: reduced ? 0 : 0.2, ease },
+      }}
+      inert={inert}
+    >
+      <SquirclePlate className="pop-plate" radius={radius.pop} />
+      <Squircle radius={radius.pop}>
+        <div className="glass-pop relative flex items-center gap-1 p-1.5">
+          <button
+            type="button"
+            aria-label={open}
+            title={open}
+            onClick={onOpen}
+            className="flex items-center rounded-full"
+          >
+            <PageMark />
+          </button>
+          <Button
+            variant="ghost"
+            size="icon-xs"
+            aria-label="关闭附带网页"
+            title="关闭附带网页"
+            onClick={onClose}
+          >
+            <X />
+          </Button>
+        </div>
+      </Squircle>
+    </motion.div>
+  );
+}
+
 const SHEET_PEEK = 68;
 /**
  * The sheet has stepped aside for the 红包 window's dialog: it is below the
@@ -917,21 +1123,28 @@ const sheetAwayAtom = atom(false);
  * above the address changes, sliding (上拉查看附带网页 ↔ whose 红包 it comes
  * from); the arrow turns over; 刷新 and 在新标签页打开 open beside it; the
  * line under the head fades in. Down, all of it pulls the sheet up; up, it
- * lets it down.
+ * lets it down. Down with its page loaded, the bar is the page's dock
+ * (§2.8): × opens where 刷新 was, before the arrow (which stays at the
+ * edge), and closes the page.
  */
 function SheetHeader({
   url,
   host,
   author,
   up,
+  loaded,
   onToggle,
+  onClose,
   onPointerDown,
 }: {
   url: string;
   host: string;
   author: string | null;
   up: boolean;
+  /** Its page is loaded (and running, down or up). */
+  loaded: boolean;
   onToggle: () => void;
+  onClose: () => void;
   onPointerDown: (event: ReactPointerEvent) => void;
 }) {
   const reduced = useReducedMotionPref();
@@ -989,6 +1202,13 @@ function SheetHeader({
         {up && (
           <motion.span key="open" {...grow}>
             <OpenElsewhere url={url} />
+          </motion.span>
+        )}
+        {!up && loaded && (
+          <motion.span key="close" {...grow}>
+            <BarButton label="关闭附带网页" onClick={onClose}>
+              <X />
+            </BarButton>
           </motion.span>
         )}
       </AnimatePresence>
@@ -1055,11 +1275,14 @@ function Sheet({
   author,
   shown,
   inset,
+  onClose,
 }: {
   url: string;
   author: string | null;
   shown: boolean;
   inset: number;
+  /** × on the bar: the page is closed, the bar as before it was loaded. */
+  onClose: () => void;
 }) {
   const [, height] = useViewport();
   const reduced = useReducedMotionPref();
@@ -1067,7 +1290,7 @@ function Sheet({
   const host = hostOf(url);
   const full = Math.round(height * 0.92);
   const [stop, go] = useAtom(sheetStopAtom);
-  const forId = useAtomValue(heldAtom).forId;
+  const { forId, loaded } = useAtomValue(heldAtom);
   // The viewer's own moves: pulled back is closed, for a 红包 that opens
   // by itself (§2.7); pulled up, open again.
   const settle = (next: Stop) => {
@@ -1210,6 +1433,8 @@ function Sheet({
                   host={host}
                   author={author}
                   up={up}
+                  loaded={loaded}
+                  onClose={onClose}
                   onPointerDown={(event) => {
                     dragged.current = false;
                     drag.start(event);
@@ -1236,8 +1461,8 @@ function Sheet({
 /**
  * The 红包 window and, on a 红包 page with a 附带网页, the page beside it
  * (wide screens) or under it (narrow ones). Elsewhere the 红包 window is
- * as always; the page, once loaded, stays loaded, hidden, until another
- * 红包's page.
+ * as always; the page, once loaded, stays loaded, in its dock (§2.8),
+ * until it is closed there or another 红包's page is come to.
  */
 export function AttachedPageLayout({ children }: { children: ReactNode }) {
   const activityId = useCurrentActivityId();
@@ -1250,21 +1475,27 @@ export function AttachedPageLayout({ children }: { children: ReactNode }) {
   const [vw, vh] = useViewport();
   // A 红包's page takes its own (or none); other pages keep what is held.
   // On a wide screen it opens again where this browser left it open.
+  const pageKnown = page !== undefined;
   const pageUrl = page?.url ?? null;
   const pageAuthor = page?.author ?? null;
+  const pageTitle = page?.title ?? null;
   const pageAuto = page?.autoOpen === true;
   const store = useStore();
   const pullSheet = useSetAtom(sheetStopAtom);
   useLayoutEffect(() => {
     if (activityId === null) return;
     const current = store.get(heldAtom);
-    if (current.forId === activityId && current.url === pageUrl) return;
+    // Its own 红包's page, come back to (from the dock) before the 红包 has
+    // been read again: what is held stays, still running.
+    if (current.forId === activityId && (current.url === pageUrl || !pageKnown))
+      return;
     // 打开红包页时自动打开 (§2.7): beside it, or the sheet pulled up.
     const byItself = pageUrl !== null && opensByItself(activityId, pageAuto);
     setHeld({
       forId: activityId,
       url: pageUrl,
       author: pageAuthor,
+      title: pageTitle,
       open:
         pageUrl !== null &&
         wide &&
@@ -1275,8 +1506,10 @@ export function AttachedPageLayout({ children }: { children: ReactNode }) {
     if (byItself && !wide) pullSheet("full");
   }, [
     activityId,
+    pageKnown,
     pageUrl,
     pageAuthor,
+    pageTitle,
     pageAuto,
     wide,
     setHeld,
@@ -1286,7 +1519,51 @@ export function AttachedPageLayout({ children }: { children: ReactNode }) {
   const url = held.url;
   const onPage =
     url !== null && activityId !== null && held.forId === activityId;
-  const split = onPage && wide && held.open;
+  // The loader and its hand-over (02 §8) come first, whichever of the 红包
+  // and the bundle was read first: until the loader has left, nothing of
+  // the page shows or moves the 红包 window (a page read early stood alone
+  // beside the loader; one read late jumped in). Then it comes as it does
+  // when opened by hand.
+  const bootGone = useBootGone();
+  const here = onPage && bootGone;
+  // The page's window is put in its place closed, and opens two frames
+  // later: its width, and the 红包 window's, move from there. Put there
+  // already open (a 红包 that opens its page by itself, or one this browser
+  // left open) it was whole in one frame, the row too wide for the screen
+  // and the 红包 window thrown to its left edge (filmed 2026-12-19).
+  const [placed, setPlaced] = useState<string | null>(null);
+  useEffect(() => {
+    if (!wide || url === null) {
+      setPlaced(null);
+      return;
+    }
+    let second = 0;
+    const first = requestAnimationFrame(() => {
+      second = requestAnimationFrame(() => setPlaced(url));
+    });
+    return () => {
+      cancelAnimationFrame(first);
+      cancelAnimationFrame(second);
+    };
+  }, [wide, url]);
+  const split = here && wide && held.open && placed === url;
+  // A window whose page is let go while open (on to another 红包's page)
+  // closes as any other does, then leaves; its page is gone at once.
+  const [side, setSide] = useState({ url, author: held.author });
+  if (url !== null && (side.url !== url || side.author !== held.author))
+    setSide({ url, author: held.author });
+  const sideUrl = url ?? side.url;
+  useEffect(() => {
+    if (url !== null || sideUrl === null) return;
+    const timer = window.setTimeout(
+      () => setSide({ url: null, author: null }),
+      MOVE_MS + 80,
+    );
+    return () => window.clearTimeout(timer);
+  }, [url, sideUrl]);
+  // 停靠条 (§2.8): the page loaded and out of sight, on a wide screen its
+  // window narrowed to a strip beside the 红包 window, on every page.
+  const rail = url !== null && held.loaded && bootGone && wide && !split;
   // Opened or closed beside the 红包 window (not the phone's sheet): kept
   // for the next visit.
   const forId = held.forId;
@@ -1297,7 +1574,11 @@ export function AttachedPageLayout({ children }: { children: ReactNode }) {
   // take the desktop's width, up to SPLIT_MAX.
   const frameHeight = roomy ? Math.min(940, vh - 64) : vh - 32;
   const cornerRadius = roomy ? radius.window : radius.windowMid;
-  const both = Math.min(SPLIT_MAX, vw - (roomy ? 64 : 32));
+  const desk = vw - (roomy ? 64 : 32);
+  const both = Math.min(SPLIT_MAX, desk);
+  // Beside the strip the 红包 window keeps its own width where the desktop
+  // has room for both, and gives the strip its place where it has not.
+  const railMain = Math.min(roomy ? 1200 : desk, desk - GAP - RAIL);
   const maxMain = both - GAP - SIDE_MIN;
   // Dragged past the end, the line gives a little and, far enough, closes
   // the page on letting go (dragged back, it does not).
@@ -1316,7 +1597,7 @@ export function AttachedPageLayout({ children }: { children: ReactNode }) {
   const [dragging, setDragging] = useState(false);
   // On a narrow screen the 红包 window ends where the sheet begins; it
   // grows back, not jumps, when the sheet goes (leaving the 红包 page).
-  const sheetBelow = onPage && !wide;
+  const sheetBelow = here && !wide;
   // Stepped aside for a dialog: the window reaches the bottom at once (the
   // sheet still covers it), not moving.
   const away = useAtomValue(sheetAwayAtom);
@@ -1333,17 +1614,22 @@ export function AttachedPageLayout({ children }: { children: ReactNode }) {
   const [fullTick, setFullTick] = useState(0);
   const setPageFull = useSetAtom(pageFullAtom);
   useEffect(() => setPageFull(full), [full, setPageFull]);
-  const [last, setLast] = useState({ split, sheetBelow, full });
+  const [last, setLast] = useState({ split, sheetBelow, full, rail });
   if (
     last.split !== split ||
     last.sheetBelow !== sheetBelow ||
-    last.full !== full
+    last.full !== full ||
+    last.rail !== rail
   ) {
-    setLast({ split, sheetBelow, full });
+    setLast({ split, sheetBelow, full, rail });
     if (!split && fullAsked) setFullAsked(false);
     if (!reduced) {
       if (last.split !== split) {
         setTick((count) => count + 1);
+        setMoving(true);
+      } else if (last.rail !== rail) {
+        // The strip alone coming or going (closed with ×): the 红包 window
+        // moves by the strip's width at most, with no blur over it.
         setMoving(true);
       } else if (last.full !== full) {
         setFullTick((count) => count + 1);
@@ -1360,6 +1646,14 @@ export function AttachedPageLayout({ children }: { children: ReactNode }) {
     }, MOVE_MS + 80);
     return () => window.clearTimeout(timer);
   }, [moving, lifting]);
+  // 布局补间 goes with the move: what jumps in the 红包 window as its width
+  // crosses a layout line is in place when its edge is (layout-morph.ts).
+  // biome-ignore lint/correctness/useExhaustiveDependencies: each new width the window is sent to starts the move anew.
+  useLayoutEffect(() => {
+    if (!moving) return;
+    moveBegan(MOVE_MS, MOVE_BEZIER);
+    return moveEnded;
+  }, [moving, split, rail]);
   const change = (update: () => void) => {
     if (!reduced) {
       setTick((count) => count + 1);
@@ -1417,8 +1711,39 @@ export function AttachedPageLayout({ children }: { children: ReactNode }) {
     setSheetStop,
   ]);
 
+  // On a narrow screen the page loaded and out of sight has the sheet's
+  // bar on its 红包's page and a pill on every other, which waits while
+  // something of the window's covers the screen (it would lie over the
+  // 压暗层).
+  const pill =
+    url !== null &&
+    held.loaded &&
+    bootGone &&
+    !wide &&
+    !onPage &&
+    !windowCovered;
+  // × on the strip, the pill or the sheet's bar: the page is gone, and
+  // whatever it was playing; opened again, it loads anew.
+  const close = () => {
+    const current = store.get(heldAtom);
+    if (current.forId !== null) rememberOpen(current.forId, false);
+    pullSheet("peek");
+    setHeld((now) => ({ ...now, open: false, loaded: false }));
+  };
+  const openDocked = () => {
+    if (onPage) {
+      if (wide) setOpen(true);
+      else pullSheet("full");
+      return;
+    }
+    // Back on its 红包's page it opens: beside it, or the sheet pulled up.
+    setHeld((now) => ({ ...now, open: true }));
+    if (!wide) pullSheet("full");
+    if (held.forId !== null) router.history.push(activityPath(held.forId));
+  };
+
   const frame: Frame = {
-    width: split ? mainWidth : null,
+    width: split ? mainWidth : rail ? railMain : null,
     height: !above
       ? null
       : mid
@@ -1436,10 +1761,15 @@ export function AttachedPageLayout({ children }: { children: ReactNode }) {
         className={`relative flex items-center justify-center ${above ? (mid ? "mt-4 self-start" : "self-start") : ""}`}
       >
         {children}
-        {wide && url !== null && (
+        {wide && sideUrl !== null && (
           <SideWindow
-            url={url}
-            author={held.author}
+            url={sideUrl}
+            author={url === null ? side.author : held.author}
+            title={held.title}
+            rail={rail}
+            away={!onPage}
+            onOpen={openDocked}
+            onClose={close}
             width={sideWidth}
             height={frameHeight}
             cornerRadius={cornerRadius}
@@ -1512,7 +1842,7 @@ export function AttachedPageLayout({ children }: { children: ReactNode }) {
                       return;
                     }
                     setPull(0);
-                    // Let go past the end: the page closes, and opens
+                    // Let go past the end: the page is put away, and opens
                     // again at the width it had before the drag.
                     if (armed)
                       change(() =>
@@ -1533,10 +1863,22 @@ export function AttachedPageLayout({ children }: { children: ReactNode }) {
         <Sheet
           url={url}
           author={held.author}
-          shown={onPage}
+          shown={here}
           inset={mid ? 16 : 0}
+          onClose={close}
         />
       )}
+      <AnimatePresence>
+        {pill && url !== null && (
+          <DockPill
+            key="dock"
+            host={hostOf(url)}
+            inert={windowDialogOpen}
+            onOpen={openDocked}
+            onClose={close}
+          />
+        )}
+      </AnimatePresence>
     </FrameContext.Provider>
   );
 }

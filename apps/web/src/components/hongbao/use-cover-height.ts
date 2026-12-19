@@ -1,12 +1,12 @@
 import {
+  type AnimationPlaybackControls,
   animate,
   type MotionValue,
   type Transition,
   useMotionValue,
 } from "motion/react";
 import { type RefObject, useLayoutEffect, useRef } from "react";
-import { ease } from "../../lib/motion";
-import { crossedJustNow, MORPH_MS } from "../shell/layout-morph";
+import { crossedAt, morphTiming } from "../shell/layout-morph";
 import { COVER_RESERVE, type CoverState, scrollerOf } from "./use-cover-state";
 
 /**
@@ -38,6 +38,11 @@ export function useCoverHeight({
   from?: number | null;
 }) {
   const height = useMotionValue(0);
+  // What a crossing of a layout line (布局补间) left the red taller or
+  // shorter than its content: it goes down to nothing while the content's
+  // own height, which the window's width keeps changing, is followed.
+  const surplus = useMotionValue(0);
+  const drain = useRef<AnimationPlaybackControls | null>(null);
   const arrival = useRef(from);
   const previous = useRef<CoverState | null>(null);
   /** The small cover's height, for the scroller's scroll-padding. */
@@ -75,6 +80,8 @@ export function useCoverHeight({
     }
     if (before === state) return;
     const { transition, onSettled } = latest.current;
+    drain.current?.stop();
+    surplus.jump(0);
     if (comp.get() > 0) animate(comp, 0, transition);
     animate(height, to, {
       ...transition,
@@ -84,30 +91,52 @@ export function useCoverHeight({
         onSettled();
       },
     });
-  }, [state, height, comp, innerRef, faceRef, frameRef]);
+  }, [state, height, surplus, comp, innerRef, faceRef, frameRef]);
 
   useLayoutEffect(() => {
     const inner = innerRef.current;
     if (!inner) return;
+    let live = inner.offsetHeight;
+    let handled = Number.NEGATIVE_INFINITY;
+    const follow = surplus.on("change", (left) => {
+      if (!height.isAnimating()) height.jump(live + left);
+    });
     const observer = new ResizeObserver(() => {
+      const before = live;
+      live = inner.offsetHeight;
       if (height.isAnimating()) return;
-      // The window crossing a layout line (布局补间) changes the cover's
-      // size: it grows or shrinks there, as the parts in it move.
-      if (crossedJustNow()) {
-        animate(height, inner.offsetHeight, {
-          duration: MORPH_MS / 1000,
-          ease,
-          onComplete: () => height.jump(inner.offsetHeight),
+      if (previous.current === "small") smallHeight.current = live;
+      // The window crossing a layout line changes the cover's size at
+      // once (in a step or two): it grows or shrinks there instead, as
+      // the parts in it move, and is there when they are. While the
+      // window's width is being moved every step is taken up so (what is
+      // left of one goes on the same way); otherwise the first only.
+      const at = crossedAt();
+      const timing = at === null ? null : morphTiming();
+      if (
+        at !== null &&
+        timing &&
+        Math.abs(live - before) > 1 &&
+        (timing.tied || at !== handled)
+      ) {
+        handled = at;
+        drain.current?.stop();
+        surplus.jump(height.get() - live);
+        drain.current = animate(surplus, 0, {
+          duration: timing.ms / 1000,
+          ease: [...timing.ease] as [number, number, number, number],
         });
         return;
       }
-      height.jump(inner.offsetHeight);
-      if (previous.current === "small")
-        smallHeight.current = inner.offsetHeight;
+      height.jump(live + surplus.get());
     });
     observer.observe(inner);
-    return () => observer.disconnect();
-  }, [height, innerRef]);
+    return () => {
+      observer.disconnect();
+      follow();
+      drain.current?.stop();
+    };
+  }, [height, surplus, innerRef]);
 
   return { height, smallHeight };
 }

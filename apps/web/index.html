@@ -517,6 +517,19 @@
             if (api.done) callback();
             else listeners.push(callback);
           },
+          // The loader has left the screen (its hand-over is over): what
+          // must not move under it starts then (the 附带网页's window).
+          gone: false,
+          onGone(callback) {
+            if (api.gone) callback();
+            else goneListeners.push(callback);
+          },
+        };
+        const goneListeners = [];
+        const gone = () => {
+          if (api.gone) return;
+          api.gone = true;
+          for (const callback of goneListeners.splice(0)) callback();
         };
         window.hbBoot = api;
 
@@ -655,6 +668,7 @@
             showPlate();
             removeEventListener("resize", clipSquircles);
             boot.remove();
+            gone();
           };
           const step = (now) => {
             if (ended) return;
@@ -754,6 +768,7 @@
             setTimeout(() => {
               removeEventListener("resize", clipSquircles);
               boot.remove();
+              gone();
             }, reduce ? 0 : 240);
         };
 

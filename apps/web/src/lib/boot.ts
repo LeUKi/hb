@@ -9,9 +9,12 @@ type BootStage = "script" | "identity" | "frame";
 
 type BootApi = {
   done: boolean;
+  /** The loader has left the screen: its hand-over is over. */
+  gone?: boolean;
   mark(stage: BootStage): void;
   fail(reason?: string): void;
   onDone(callback: () => void): void;
+  onGone?(callback: () => void): void;
 };
 
 declare global {
@@ -55,6 +58,30 @@ function subscribe(listener: () => void) {
 /** True once the loader hands over; drives the window launch animation. */
 export function useBootDone() {
   return useSyncExternalStore(subscribe, () => bootDone);
+}
+
+let bootGone = window.hbBoot ? (window.hbBoot.gone ?? false) : true;
+const goneListeners = new Set<() => void>();
+const markGone = () => {
+  bootGone = true;
+  for (const listener of goneListeners) listener();
+};
+if (window.hbBoot?.onGone) window.hbBoot.onGone(markGone);
+// A loader without the signal (an older page kept open over a new bundle).
+else window.hbBoot?.onDone(() => setTimeout(markGone, 2400));
+
+function subscribeGone(listener: () => void) {
+  goneListeners.add(listener);
+  return () => goneListeners.delete(listener);
+}
+
+/**
+ * True once the loader has left the screen, its hand-over over (02 §8):
+ * what would move the window under the hand-over waits for it (the
+ * 附带网页's window, docs/attached-page-design.md §2.2).
+ */
+export function useBootGone() {
+  return useSyncExternalStore(subscribeGone, () => bootGone);
 }
 
 /** The longest the loader waits for the identity check (02 §8). */
