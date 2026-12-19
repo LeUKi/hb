@@ -145,6 +145,46 @@ export function claimStatements(
 }
 
 /**
+ * A 加注 (docs/raise-design.md §4.3): its 🐟 leaves its maker's 可用, then is
+ * added to what the 红包's own lock holds, its author's; a trigger makes the
+ * lock larger. Too little 可用 fails the whole batch, as at opening.
+ */
+export function raiseStatements(
+  env: ApiBindings,
+  raise: {
+    id: string;
+    activityId: string;
+    userId: string;
+    amountMinor: number;
+    createdAt: number;
+  },
+  authorId: string,
+) {
+  const entry = (
+    kind: "raise" | "raise_lock",
+    userId: string,
+    availableMinor: number,
+    lockedMinor: number,
+  ) =>
+    env.DB.prepare(`INSERT INTO balance_entries
+      (id,user_id,kind,available_delta_minor,locked_delta_minor,lock_id,raise_id,created_at)
+      VALUES (?,?,?,?,?,(SELECT id FROM balance_locks WHERE activity_id=? AND status='active'),?,?)`).bind(
+      crypto.randomUUID(),
+      userId,
+      kind,
+      availableMinor,
+      lockedMinor,
+      raise.activityId,
+      raise.id,
+      raise.createdAt,
+    );
+  return [
+    entry("raise", raise.userId, -raise.amountMinor, 0),
+    entry("raise_lock", authorId, 0, raise.amountMinor),
+  ];
+}
+
+/**
  * A drawing's winners, as claimStatements for each, from the published
  * payload ({claimId, userId, amountMinor, deductId, creditId}).
  */

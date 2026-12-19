@@ -67,6 +67,8 @@ export type SentRecord = {
    * one claim each). Its pool has no shares to count them by.
    */
   claimants?: number;
+  /** 加注 on it so far (docs/raise-design.md §3.6). */
+  raise?: ActivitySummary["raise"];
 };
 
 export function sentRecordOf(
@@ -114,6 +116,7 @@ export function sentRecordOf(
     ...(summary.poolLeft !== undefined
       ? { claimants: summary.claimedCount }
       : {}),
+    ...(summary.raise ? { raise: summary.raise } : {}),
     // 定时开放 that did not open (scheduled-opening §5): said on its row.
     ...(summary.scheduleFailure
       ? { scheduleFailure: summary.scheduleFailure }

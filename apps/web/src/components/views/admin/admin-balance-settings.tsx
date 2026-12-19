@@ -68,6 +68,7 @@ type Draft = {
   withdrawFee?: string;
   withdrawMax?: string;
   hongbaoEnabled?: boolean;
+  raiseEnabled?: boolean;
   transferEnabled?: boolean;
   pageEnabled?: boolean;
   tipEnabled?: boolean;
@@ -77,8 +78,8 @@ type Draft = {
 
 /**
  * 🐟额's settings (docs/balance-design.md §7, §14, §16): the switches for
- * 转入, 转出, 🐟额红包, 转账, 附带网页 (docs/attached-page-design.md) and
- * 打赏 with 免密打赏 (docs/tip-design.md), 验证 LINUX DO Credit 账户
+ * 转入, 转出, 🐟额红包, 加注 (docs/raise-design.md), 转账, 附带网页
+ * (docs/attached-page-design.md) and 打赏 with 免密打赏 (docs/tip-design.md), 验证 LINUX DO Credit 账户
  * (docs/ldc-verify-design.md) with its numbers,
  * the two rates and the cap on one 转出. Who may 转入 is by invitation,
  * until 转入对所有人开放 is on (docs/topup-open-design.md).
@@ -113,6 +114,7 @@ export function BalanceSettingsSection({
     withdrawFee: draft.withdrawFee ?? String(shown.withdrawFeePercent),
     withdrawMax: draft.withdrawMax ?? (shown.withdrawMaxMinor / 100).toFixed(2),
     hongbaoEnabled: draft.hongbaoEnabled ?? shown.hongbaoEnabled,
+    raiseEnabled: draft.raiseEnabled ?? shown.raiseEnabled,
     transferEnabled: draft.transferEnabled ?? shown.transferEnabled,
     pageEnabled: draft.pageEnabled ?? shown.pageEnabled,
     tipEnabled: draft.tipEnabled ?? shown.tipEnabled,
@@ -145,6 +147,7 @@ export function BalanceSettingsSection({
       withdrawFeePercent: Number(values.withdrawFee),
       withdrawMaxMinor: cap ?? shown.withdrawMaxMinor,
       hongbaoEnabled: values.hongbaoEnabled,
+      raiseEnabled: values.raiseEnabled,
       transferEnabled: values.transferEnabled,
       pageEnabled: values.pageEnabled,
       tipEnabled: values.tipEnabled,
@@ -229,9 +232,15 @@ export function BalanceSettingsSection({
           />
           <Switch
             label="🐟额红包"
-            description="开着时，🐟额里有可用的人能用🐟额发红包。关掉后不能新建、开放，已经开放的照常能领、照常退回。"
+            description="开着时，🐟额里有可用的人能用🐟额发红包。关掉后不能新建、开放，也不能加注，已经开放的照常能领、照常退回。"
             checked={values.hongbaoEnabled}
             onChange={(hongbaoEnabled) => edit({ hongbaoEnabled })}
+          />
+          <Switch
+            label="加注"
+            description="开着时，红包作者能在🐟额红包上打开“允许加注”，也能给自己的🐟额红包加注。关掉后不能再加注，已经加的不变，红包照常领、照常退回。"
+            checked={values.raiseEnabled}
+            onChange={(raiseEnabled) => edit({ raiseEnabled })}
           />
           <Switch
             label="转账"

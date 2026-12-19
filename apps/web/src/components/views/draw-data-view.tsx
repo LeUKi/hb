@@ -9,17 +9,25 @@ import { useQuery } from "@tanstack/react-query";
 import { ArrowLeft, Copy, Download } from "lucide-react";
 import { type ReactNode, useEffect, useState } from "react";
 import {
+  batchesMatch,
   claimedCount,
   claimedInOrder,
   commitmentMatches,
   DRAND_NODES,
   type DrawData,
   drandRoundUrl,
+  drawnMoney,
+  isRaised,
+  knownVersion,
   nodesAgree,
   proofKey,
   type QueueData,
   queueMatches,
+  raisedTotals,
+  raisesMatch,
+  raisesOf,
   readProofData,
+  replayMatches,
   resultMatches,
   rosterMatches,
   seedMatches,
@@ -33,6 +41,7 @@ import { roundText } from "../hongbao/clock";
 import {
   ProofOutcome,
   type ProofStep,
+  ShortHex,
   StepList,
   useProofCheck,
 } from "../hongbao/draw-proof";
@@ -197,6 +206,108 @@ function Table({
   );
 }
 
+/**
+ * 加注 (docs/raise-design.md §3.10): each in order, what it added, how many
+ * were claimed by then and, for new shares, their batch's 封存值. A 模糊
+ * 红包's numbers come out once it is over.
+ */
+function RaiseSection({
+  data,
+  unit,
+}: {
+  data: DrawData | QueueData;
+  unit: AmountUnit;
+}) {
+  const draw = data.kind === "draw";
+  const raises = raisesOf(data);
+  return (
+    <PageSection
+      title="加注"
+      description={
+        draw
+          ? "每笔加注都加进奖池，名额算进中奖名额。截止时和报名名单一起冻结，算出加注指纹。"
+          : "每笔加注当场公开。加金额加到这时还没领的份上；加名额的几份排在最后，它们的种子结束后公开。"
+      }
+    >
+      <div className="grid gap-3">
+        {draw && (
+          <InfoList
+            items={[
+              {
+                label: "加注指纹",
+                value: data.raiseHash ? (
+                  <FullHex value={data.raiseHash} />
+                ) : (
+                  muted("截止时算出")
+                ),
+                action: data.raiseHash && (
+                  <CopyButton value={data.raiseHash} label="加注指纹" />
+                ),
+              },
+            ]}
+          />
+        )}
+        <Panel as="ul" className="overflow-hidden">
+          {raises.map((raise) => {
+            const added =
+              raise.kind === "amount"
+                ? "加金额"
+                : draw && raise.shares !== undefined
+                  ? "加中奖名额"
+                  : "加名额";
+            const amount =
+              raise.amountMinor === undefined
+                ? null
+                : shownAmount(raise.amountMinor, unit).text;
+            return (
+              <li
+                key={raise.id}
+                className="grid grid-cols-[2.25rem_minmax(0,1fr)_auto] items-baseline gap-x-3 gap-y-1 border-line border-b px-4 py-2 text-sm last:border-b-0"
+              >
+                <span className="text-ink-3 tabular-nums">{raise.seq}</span>
+                <span className="min-w-0 truncate text-ink">
+                  {raise.user.name}
+                </span>
+                <span className="text-right tabular-nums">
+                  {amount === null
+                    ? added
+                    : raise.kind === "amount"
+                      ? `${added} ${amount}`
+                      : `${added} ${raise.shares} ${draw ? "个" : "份"}，共 ${amount}`}
+                </span>
+                <span className="col-span-2 col-start-2 flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-ink-3 tabular-nums">
+                  <span>{clockSeconds(raise.at)}</span>
+                  {!draw && raise.claimedBefore !== undefined && (
+                    <span>这时已经领走 {raise.claimedBefore} 份</span>
+                  )}
+                  {raise.commitment && (
+                    <span className="flex min-w-0 items-center gap-1.5">
+                      封存值
+                      <ShortHex
+                        value={raise.commitment}
+                        label={`第 ${raise.seq} 笔的封存值`}
+                      />
+                    </span>
+                  )}
+                  {raise.secret && (
+                    <span className="flex min-w-0 items-center gap-1.5">
+                      种子
+                      <ShortHex
+                        value={raise.secret}
+                        label={`第 ${raise.seq} 笔的种子`}
+                      />
+                    </span>
+                  )}
+                </span>
+              </li>
+            );
+          })}
+        </Panel>
+      </div>
+    </PageSection>
+  );
+}
+
 /** 复制验证脚本: the script itself, for a file of one's own. */
 function CopyScript() {
   const [state, setState] = useState<"idle" | "done" | "failed">("idle");
@@ -256,7 +367,10 @@ function VerifySection({
           <Button
             variant="primary"
             onClick={() => {
-              if (!check.running) void check.run(async () => checks);
+              if (!check.running)
+                void check.run(async () =>
+                  knownVersion(data) ? checks : "outdated",
+                );
             }}
             aria-disabled={check.running || undefined}
           >
@@ -295,7 +409,11 @@ function DrawPage({ data }: { data: DrawData }) {
   const [all, setAll] = useState(false);
   const { activity, drand, roster, result, stage } = data;
   const unit = proofUnit(activity);
-  const { money } = activity;
+  const raised = isRaised(data);
+  // With its 加注; a 模糊 红包's only as it opened, until they come out.
+  const drawn = drawnMoney(data);
+  const money = drawn ?? activity.money;
+  const asOpened = drawn ? "" : "开放时";
   const open = stage === "registering";
   const registered = roster.entries.length;
   const winners = Math.min(registered, money.count);
@@ -313,8 +431,8 @@ function DrawPage({ data }: { data: DrawData }) {
         title={activity.title}
         description={
           open
-            ? `${activity.author.displayName}的红包 · ${clockSeconds(Date.parse(activity.deadlineAt))} 截止 · 已报名 ${registered} 人 · 抽 ${money.count} 人 · 奖池 ${amountText(money.totalAmount, unit)}`
-            : `${activity.author.displayName}的红包 · ${clockSeconds(Date.parse(activity.closedAt ?? activity.deadlineAt))} 截止 · 报名 ${registered} 人 · 抽 ${winners} 人 · 奖池 ${amountText(money.totalAmount, unit)}`
+            ? `${activity.author.displayName}的红包 · ${clockSeconds(Date.parse(activity.deadlineAt))} 截止 · 已报名 ${registered} 人 · ${asOpened}抽 ${money.count} 人 · ${asOpened}奖池 ${amountText(money.totalAmount, unit)}`
+            : `${activity.author.displayName}的红包 · ${clockSeconds(Date.parse(activity.closedAt ?? activity.deadlineAt))} 截止 · 报名 ${registered} 人 · ${asOpened}抽 ${winners} 人 · ${asOpened}奖池 ${amountText(money.totalAmount, unit)}`
         }
         next={
           stage === "registering"
@@ -469,8 +587,9 @@ function DrawPage({ data }: { data: DrawData }) {
           )}
         </div>
       </PageSection>
+      {raised && <RaiseSection data={data} unit={unit} />}
       <PageSection
-        title="算法：限时开奖 v2"
+        title={`算法：限时开奖 v${raised ? 3 : 2}`}
         description="哈希都是 SHA-256，文字按 UTF-8，各项之间用换行隔开。"
       >
         <Steps
@@ -479,10 +598,21 @@ function DrawPage({ data }: { data: DrawData }) {
               title: "名单哈希：每行“序号:报名编号”，按序号排好，用换行连起来",
               formula: 'SHA-256("1:<报名编号>\\n2:<报名编号>\\n…")',
             },
+            ...(raised
+              ? [
+                  {
+                    title:
+                      "加注指纹：每行一笔，金额的单位是分，加金额写 amount、0 份，加名额写 shares，按第几笔排好，用换行连起来",
+                    formula:
+                      'SHA-256("1:amount:<金额>:0:<加注编号>\\n2:shares:<金额>:<份数>:<加注编号>\\n…")',
+                  },
+                ]
+              : []),
             {
               title: "种子",
-              formula:
-                'SHA-256("hb.lafi.sh/draw/v2\\n<红包编号>\\n<名单哈希>\\n<轮次>\\n<随机值>")',
+              formula: raised
+                ? 'SHA-256("hb.lafi.sh/draw/v3\\n<红包编号>\\n<名单哈希>\\n<加注指纹>\\n<轮次>\\n<随机值>")'
+                : 'SHA-256("hb.lafi.sh/draw/v2\\n<红包编号>\\n<名单哈希>\\n<轮次>\\n<随机值>")',
             },
             {
               title: "随机字节：依次算下面这些，接成一条字节流",
@@ -492,19 +622,35 @@ function DrawPage({ data }: { data: DrawData }) {
               title:
                 "取整：取够位数的字节，按大端读成整数，超出范围就丢掉重取，不偏向任何结果",
             },
-            {
-              title: open
-                ? `抽中奖者：Floyd 抽样，从 1…报名人数里抽 ${money.count} 个序号，报名不到 ${money.count} 人就全部中奖`
-                : `抽中奖者：Floyd 抽样，从 1…${registered} 里抽 ${winners} 个序号`,
-            },
+            ...(raised
+              ? [
+                  {
+                    title: drawn
+                      ? `奖池和名额：开放时的奖池 ${activity.money.totalAmount}、${activity.money.count} 个名额，加上每笔加注，共 ${money.totalAmount}、${money.count} 个名额`
+                      : `奖池和名额：开放时的奖池 ${activity.money.totalAmount}、${activity.money.count} 个名额，加上每笔加注`,
+                  },
+                ]
+              : []),
+            !drawn
+              ? {
+                  title:
+                    "抽中奖者：Floyd 抽样，从 1…报名人数里抽名额那么多个序号，报名的人不够就全部中奖",
+                }
+              : {
+                  title: open
+                    ? `抽中奖者：Floyd 抽样，从 1…报名人数里抽 ${money.count} 个序号，报名不到 ${money.count} 人就全部中奖`
+                    : `抽中奖者：Floyd 抽样，从 1…${registered} 里抽 ${winners} 个序号`,
+                },
             {
               title: `生成金额：${ruleOf(money.algorithm)}，${
-                !money.distributeFullPool
-                  ? `${money.count} 份`
-                  : open
-                    ? "份数等于中奖人数"
-                    : `${winners} 份`
-              }，合计 ${money.totalAmount}${capWords(money)}`,
+                !drawn
+                  ? `份数等于${money.distributeFullPool ? "中奖人数" : "名额"}`
+                  : !money.distributeFullPool
+                    ? `${money.count} 份`
+                    : open
+                      ? "份数等于中奖人数"
+                      : `${winners} 份`
+              }，合计 ${drawn ? money.totalAmount : "整个奖池"}${capWords(money)}`,
             },
             { title: "分配：从金额里抽位置再洗牌，按序号从小到大对到中奖者" },
           ]}
@@ -566,16 +712,18 @@ function DrawPage({ data }: { data: DrawData }) {
           steps={[
             `从两个 drand 节点取 ${roundText(drand.round)}，两个节点给的一样`,
             `重算名单哈希（${registered} 人）`,
+            ...(raised ? ["核对加注指纹"] : []),
             "重算种子",
             "重算抽到的序号、金额和分配",
           ]}
           checks={[
             () => nodesAgree(data),
             () => rosterMatches(data),
+            ...(raised ? [() => raisesMatch(data)] : []),
             () => seedMatches(data),
             () => resultMatches(data),
           ]}
-          success="重算出的名单哈希、种子、中奖者和金额，和公布的一样。"
+          success={`重算出的名单哈希、${raised ? "加注指纹、" : ""}种子、中奖者和金额，和公布的一样。`}
           data={data}
           name="开奖数据.json"
         />
@@ -598,6 +746,12 @@ function QueuePage({ data }: { data: QueueData }) {
   const split = random
     ? `拼手气（${ruleOf(money.algorithm)}）`
     : "自定义金额（随机顺序）";
+  const raised = isRaised(data);
+  // With its 加注; a 模糊 红包's only as it opened, until they come out.
+  const added = raisedTotals(data);
+  const asOpened = added ? "" : "开放时 ";
+  const shares = count + (added?.shares ?? 0);
+  const whole = formatAmount(amountToMinor(total) + (added?.amountMinor ?? 0));
   usePageTitle(`发放数据 · ${activity.title}`);
   return (
     <Page>
@@ -605,7 +759,7 @@ function QueuePage({ data }: { data: QueueData }) {
         id={activity.id}
         eyebrow="🎲 发放数据"
         title={activity.title}
-        description={`${activity.author.displayName}的红包 · ${clockSeconds(Date.parse(activity.openedAt))} 开放 · ${split} · ${count} 份 · 总额 ${amountText(total, unit)}`}
+        description={`${activity.author.displayName}的红包 · ${clockSeconds(Date.parse(activity.openedAt))} 开放 · ${split} · ${asOpened}${shares} 份 · ${asOpened.trim()}总额 ${amountText(whole, unit)}`}
         next={
           data.stage === "running"
             ? "还在发放。结束后公开种子和没领的份额，就能核对整个队列。"
@@ -614,7 +768,11 @@ function QueuePage({ data }: { data: QueueData }) {
       />
       <PageSection
         title="封存"
-        description="金额和顺序在开放时用种子定好；开放时公布种子的指纹（封存值），结束后公开种子。"
+        description={
+          raised
+            ? "原来的金额和顺序在开放时用种子定好；开放时公布种子的指纹（封存值），结束后公开种子。"
+            : "金额和顺序在开放时用种子定好；开放时公布种子的指纹（封存值），结束后公开种子。"
+        }
       >
         <InfoList
           items={[
@@ -638,8 +796,9 @@ function QueuePage({ data }: { data: QueueData }) {
           ]}
         />
       </PageSection>
+      {raised && <RaiseSection data={data} unit={unit} />}
       <PageSection
-        title={random ? "算法：拼手气 v2" : "算法：随机顺序 v2"}
+        title={`算法：${random ? "拼手气 v2" : "随机顺序 v2"}${raised ? "，加注 v1" : ""}`}
         description="哈希都是 SHA-256，文字按 UTF-8，各项之间用换行隔开。"
       >
         <Steps
@@ -665,6 +824,28 @@ function QueuePage({ data }: { data: QueueData }) {
             {
               title: random ? "洗牌，排成队列" : "按填写的顺序洗牌，排成队列",
             },
+            ...(raised
+              ? [
+                  {
+                    title:
+                      "加注按第几笔的顺序一笔一笔算。加金额：这时还没领的每份先加下面这个数（取整到分），剩下的零头一分一分给余数最大的几份，余数一样时位置靠前的先得",
+                    formula: "⌊<加的金额> × <这一份> ÷ <还没领的合计>⌋",
+                  },
+                  {
+                    title: random
+                      ? "加名额：这一批的封存值"
+                      : "加名额：这一批的封存值，最后一行是加注的人填的各份金额（单位是分，用逗号隔开）",
+                    formula: `SHA-256("hb.lafi.sh/raise/v1\\n<红包编号>\\n<第几笔>\\n<这一批的种子>${random ? "" : "\\n<各份金额>"}")`,
+                  },
+                  {
+                    title: random
+                      ? "这一批的队列种子，用它按同样的算法生成这几份的金额，再洗牌，接在队列最后"
+                      : "这一批的队列种子，用它把填的各份金额洗牌，接在队列最后",
+                    formula:
+                      'SHA-256("hb.lafi.sh/raise/v1/seed\\n<红包编号>\\n<第几笔>\\n<这一批的种子>")',
+                  },
+                ]
+              : []),
             { title: "第 k 个领取的人，拿队列里的第 k 份" },
           ]}
         />
@@ -698,23 +879,30 @@ function QueuePage({ data }: { data: QueueData }) {
           ) : (
             <Panel className="p-5 text-sm text-ink-3">还没有人领取。</Panel>
           )}
-          {data.stage === "running" && data.queue.length < count && (
-            <p className="px-1 text-sm text-ink-3">
-              还有 {count - data.queue.length} 份，结束后公开。
-            </p>
-          )}
+          {data.stage === "running" &&
+            (!added || data.queue.length < shares) && (
+              <p className="px-1 text-sm text-ink-3">
+                {added
+                  ? `还有 ${shares - data.queue.length} 份，结束后公开。`
+                  : "没领的份额结束后公开。"}
+              </p>
+            )}
         </div>
       </PageSection>
       {data.secret && (
         <VerifySection
           steps={[
             "核对封存值",
+            ...(raised ? ["核对每批加注的封存值"] : []),
             "重算金额和顺序",
+            ...(raised ? ["按加注重算队列"] : []),
             `对照每份领到的人（${claimedCount(data)} 人）`,
           ]}
           checks={[
             () => commitmentMatches(data),
+            ...(raised ? [() => batchesMatch(data)] : []),
             () => queueMatches(data),
+            ...(raised ? [() => replayMatches(data)] : []),
             () => claimedInOrder(data),
           ]}
           success="种子对得上开放时公布的封存值，重算出的队列和每个人领到的一样。"

@@ -1,6 +1,7 @@
 import { useAtomValue } from "jotai";
 import { ChevronRight } from "lucide-react";
 import { AnimatePresence, motion } from "motion/react";
+import type { ReactNode } from "react";
 import { cn } from "../../lib/cn";
 import type { HongbaoActivity, PublicView, Roster } from "../../lib/hongbao";
 import { liveJudgedAtom } from "../../lib/live-state";
@@ -219,7 +220,7 @@ function RosterEntry({
  * 公开数据 on the red cover (no card): amount, quantity and time, then the
  * roster entry. Fuzzy quantity hides counts the way production does. On the
  * small cover the three cells share one line, and on a wide window the
- * roster entry joins them.
+ * roster entry joins them; the 红包 page's 加注 line has one of its own.
  */
 export function CoverData({
   activity,
@@ -227,12 +228,15 @@ export function CoverData({
   roster,
   onOpenRoster,
   motions,
+  raiseLine,
 }: {
   activity: HongbaoActivity;
   view: PublicView;
   roster: Roster;
   onOpenRoster: () => void;
   motions: CoverMotion;
+  /** 加注 (docs/raise-design.md §3.1): the 红包 page's alone. */
+  raiseLine?: (motions: CoverMotion) => ReactNode;
 }) {
   const small = motions.state === "small";
   // 已判定 N 次: the read and the push each know a count; the later one is
@@ -273,6 +277,7 @@ export function CoverData({
         onOpen={onOpenRoster}
         motions={motions}
       />
+      {raiseLine?.(motions)}
     </div>
   );
 }

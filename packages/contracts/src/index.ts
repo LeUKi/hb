@@ -33,6 +33,7 @@ import {
 } from "./payments";
 import { type ActivityPoints, pointsSnapshotSchema } from "./points";
 import type { PublicUserProfile } from "./profile";
+import type { ActivityRaise, ProofRaise, RaiseEntry } from "./raise";
 import type { AttemptCooldown } from "./rate-limits";
 import type { RecipientSpeedTitle } from "./recipient-speed";
 
@@ -52,6 +53,7 @@ export * from "./payments";
 export * from "./personal-tokens";
 export * from "./points";
 export * from "./profile";
+export * from "./raise";
 export * from "./random";
 export * from "./rank";
 export * from "./rate-limits";
@@ -215,6 +217,12 @@ const baseActivitySchema = z.strictObject({
    * absent is on.
    */
   allowTokens: z.boolean().optional(),
+  /**
+   * 允许加注 (docs/raise-design.md): anyone signed in may add 🐟 to it while
+   * it runs; its sender may either way. 🐟额红包 with exact numbers only.
+   * Changeable once opened too; absent is off.
+   */
+  allowRaise: z.boolean().optional(),
   deadline: deadlineSchema,
   allocation: z.enum(["sequential", "random"]),
   passwords: z
@@ -446,6 +454,27 @@ function validateActivity(
           ? "请选择一种三方积分"
           : "只有三方积分红包选三方积分",
     });
+  if (activity.allowRaise) {
+    // 每份加多少 tells how many are left (docs/raise-design.md §2).
+    if (activity.quantityVisibility !== "exact")
+      context.addIssue({
+        code: "custom",
+        path: ["allowRaise"],
+        message: "允许加注和模糊数量不能同时开。",
+      });
+    if (funding !== "balance")
+      context.addIssue({
+        code: "custom",
+        path: ["allowRaise"],
+        message: "只有🐟额红包能允许加注。",
+      });
+    if (activity.money.mode === "code")
+      context.addIssue({
+        code: "custom",
+        path: ["allowRaise"],
+        message: "代码判定红包不能允许加注。",
+      });
+  }
   // 首页领取 off: it is found in 红包广场 (docs/redesign/07 §6).
   if (activity.forceDedicated && !activity.joinSquare)
     context.addIssue({
@@ -893,6 +922,8 @@ export type AccountHistorySummary = {
   sentAmount: string;
   /** What this account took: its claims and prizes. */
   receivedAmount: string;
+  /** Its own 加注 (docs/raise-design.md §3.6): 我加注的, shown from the first. */
+  raisedCount?: number;
 };
 
 export type ActivityAuthor = PublicUserProfile & {
@@ -942,11 +973,15 @@ export type ProofRosterEntry = {
  * from, for the 🎲 page, the check in the browser and the verification
  * script (docs/draw-proof-design.md). Whatever is public at its stage is
  * here; the rest is null until it comes. Amounts are in 0.01 LDC.
+ *
+ * Version 3 (docs/raise-design.md §6): someone raised it (加注), and its
+ * `raises` are part of the sum. Its activity's money is always what it
+ * opened with.
  */
 export type ActivityProofData =
   | {
       kind: "draw";
-      version: 2;
+      version: 2 | 3;
       /**
        * registering: the roster is open; waiting: frozen, the round not
        * fetched yet; drawing: drawn, payments being made; drawn: published.
@@ -978,6 +1013,9 @@ export type ActivityProofData =
       };
       /** The sign-ups so far; the hash once closed. */
       roster: { hash: string | null; entries: ProofRosterEntry[] };
+      /** Version 3: every 加注 in order; their 加注指纹 once closed. */
+      raises?: ProofRaise[];
+      raiseHash?: string | null;
       seed: string | null;
       /**
        * Once drawn: the ordinals in the order they were picked, the prize
@@ -991,7 +1029,7 @@ export type ActivityProofData =
     }
   | {
       kind: "queue";
-      version: 2;
+      version: 2 | 3;
       stage: "running" | "ended";
       activity: {
         id: string;
@@ -1013,6 +1051,8 @@ export type ActivityProofData =
         amountMinor: number;
         claim: { user: PublicUserProfile; claimedAt: string } | null;
       }[];
+      /** Version 3: every 加注 in order. */
+      raises?: ProofRaise[];
     }
   /** Opened before v2, or nothing random about it. */
   | { kind: "none" };
@@ -1054,6 +1094,11 @@ export type ActivitySummary = {
   scheduledOpenAt?: string;
   /** Its last timing did not open it: when, and why in words. */
   scheduleFailure?: { at: string; reason: string };
+  /**
+   * 加注 on it so far (docs/raise-design.md), for its sender, 模糊 or not;
+   * absent when nobody raised it.
+   */
+  raise?: { amount: string; people: number; count: number };
 };
 
 export type ManagedActivity = ActivitySummary & {
@@ -1156,6 +1201,11 @@ export type PublicActivity = {
    * ones looked. Missing when nobody was counted (over before 2026-11-19).
    */
   viewers?: ViewerStats;
+  /**
+   * 加注 (docs/raise-design.md §3.1): only while it can be raised, or once
+   * somebody did. The totals and shares above already count them.
+   */
+  raise?: ActivityRaise;
 };
 
 /**
@@ -1221,7 +1271,12 @@ export type ActivityLiveMessage =
    */
   | { type: "queued"; ahead: number; seconds?: number; submissionId?: string }
   | ((
-      | { type: "activity"; activity: PublicActivity }
+      | {
+          type: "activity";
+          activity: PublicActivity;
+          /** The 加注 written since the last one sent (raise-design §7). */
+          raises?: RaiseEntry[];
+        }
       | {
           type: "viewers";
           count: number;

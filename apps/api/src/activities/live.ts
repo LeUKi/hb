@@ -4,6 +4,7 @@ import type {
   JudgeView,
   MiniLiveMessage,
   PublicActivity,
+  RaiseEntry,
 } from "@hb/contracts";
 import type { ApiBindings } from "../env";
 import { activityObject } from "../runtime/objects";
@@ -98,10 +99,16 @@ export const viewersOver = (activity: LiveState) =>
 // up each time, kept by the 红包's object): a page that sees one skipped
 // reads the 红包 whole again. What goes to one person carries none.
 
-export function liveMessage(activity: PublicActivity, seq: number) {
+/** `raises`: the 加注 written since the last one sent (raise-design §7). */
+export function liveMessage(
+  activity: PublicActivity,
+  seq: number,
+  raises: RaiseEntry[] = [],
+) {
   return JSON.stringify({
     type: "activity",
     activity,
+    ...(raises.length > 0 ? { raises } : {}),
     seq,
   } satisfies ActivityLiveMessage);
 }

@@ -3,6 +3,7 @@ import { DoorOpen, KeyRound, Plus } from "lucide-react";
 import { type ReactNode, useId, useRef, useState } from "react";
 import { flushSync } from "react-dom";
 import { cn } from "../../lib/cn";
+import { amountText, minorOf, shownAmount } from "../../lib/units";
 import { Button } from "../ui/button";
 import { ChoiceCards, Field, TextInput } from "../ui/field";
 import { Reveal } from "../ui/reveal";
@@ -23,6 +24,7 @@ import {
   defaultTitle,
   type FormState,
   LIMITS,
+  plan,
   type RewardMode,
   timingLine,
 } from "./form-state";
@@ -213,6 +215,7 @@ export function AmountStep({
   locked,
   openSheet,
   judgeRefusesPoints,
+  raised,
   after,
 }: {
   form: FormState;
@@ -225,10 +228,14 @@ export function AmountStep({
    * 从哪发 says 三方积分 will not do (sweep 2026-11-21).
    */
   judgeRefusesPoints?: boolean;
+  /** 📝: 加注 on it so far (docs/raise-design.md §3.8), and its shares now. */
+  raised?: { amount: string; shares: number };
   /** Under it all: 代码判定's 试一试 when its 判定器 has no params step. */
   after?: ReactNode;
 }) {
   const split = splitLine(form);
+  const { total } = plan(form);
+  const added = raised ? minorOf(raised.amount) : null;
   return (
     <div className="grid gap-4">
       <FundingChoice
@@ -243,6 +250,13 @@ export function AmountStep({
         errorOf={errorOf}
         locked={locked}
       />
+      {/* The fields keep the numbers it opened with. */}
+      {raised && added !== null && total !== null && (
+        <p className="px-1 text-sm text-ink-2 tabular-nums">
+          含加注 {shownAmount(added).text}，现在共 {amountText(total + added)} ·{" "}
+          {raised.shares} {form.mode === "timed_draw" ? "个名额" : "份"}
+        </p>
+      )}
       {split &&
         (locked ? (
           <p className="px-1 text-sm text-ink-2">{split}</p>

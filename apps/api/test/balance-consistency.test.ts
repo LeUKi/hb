@@ -13,6 +13,8 @@ import { createDb } from "../src/db/client";
 import { users } from "../src/db/schema";
 import type { ApiBindings } from "../src/env";
 import { advanceAttemptCooldown } from "./advance-attempt-cooldown";
+import { actor, give } from "./code-fixtures";
+import * as raises from "./raise-fixtures";
 
 // 网站管理 · 🐟额's consistency check (balance/admin.ts MISMATCHES): what it
 // reads, and that it still finds a 🐟额红包 lock that does not add up. A file
@@ -145,5 +147,84 @@ describe("网站管理 · 🐟额's consistency check", () => {
       await env.DB.prepare(guard ?? "").run();
     }
     expect((await adminBalanceOverview(bindings)).mismatches).toBe(1);
+  }, 60_000);
+
+  it("counts a 加注 short of an entry, a lock or a total off by one, and none when they add up (raise-design §4.4)", async () => {
+    const before = (await adminBalanceOverview(bindings)).mismatches;
+    await raises.switches();
+    const [admin, author, helper] = await Promise.all([
+      actor(),
+      actor(),
+      actor(),
+    ]);
+    await give(admin, author, "50.00");
+    await give(admin, helper, "50.00");
+    const { id } = await raises.opened(author, raises.MONEY.random());
+    const ended = await raises.opened(author, raises.MONEY.fixed("1.00", 1));
+    await raises.raise(helper, ended.id, {
+      kind: "shares",
+      count: 1,
+      amount: "1.00",
+    });
+    await raises.take(ended.id, helper);
+    await raises.take(ended.id, author);
+    const made = await raises.raise(helper, id, {
+      kind: "amount",
+      amount: "3.00",
+    });
+    await raises.raise(author, id, {
+      kind: "shares",
+      count: 2,
+      amount: "4.00",
+    });
+    await raises.take(id, helper);
+    const mismatches = async () =>
+      (await adminBalanceOverview(bindings)).mismatches - before;
+    expect(await mismatches()).toBe(0);
+
+    // Each broken past the triggers that refuse it, then put right again.
+    const broken = async (table: string, breaks: string, mends: string) => {
+      const guards = (
+        await env.DB.prepare(
+          "SELECT name,sql FROM sqlite_master WHERE type='trigger' AND tbl_name=?",
+        )
+          .bind(table)
+          .all<{ name: string; sql: string }>()
+      ).results;
+      await env.DB.batch([
+        ...guards.map(({ name }) => env.DB.prepare(`DROP TRIGGER ${name}`)),
+        env.DB.prepare(breaks),
+      ]);
+      const count = await mismatches();
+      await env.DB.batch([
+        env.DB.prepare(mends),
+        ...guards.map(({ sql }) => env.DB.prepare(sql)),
+      ]);
+      expect(await mismatches()).toBe(0);
+      return count;
+    };
+    expect(
+      await broken(
+        "activities",
+        `UPDATE activities SET raised_minor=raised_minor+1 WHERE id='${id}'`,
+        `UPDATE activities SET raised_minor=raised_minor-1 WHERE id='${id}'`,
+      ),
+    ).toBe(1);
+    // More than its opening and its 加注 put in, and than its account says.
+    expect(
+      await broken(
+        "balance_locks",
+        `UPDATE balance_locks SET amount_minor=amount_minor+1,remaining_minor=remaining_minor+1 WHERE activity_id='${id}'`,
+        `UPDATE balance_locks SET amount_minor=amount_minor-1,remaining_minor=remaining_minor-1 WHERE activity_id='${id}'`,
+      ),
+    ).toBe(2);
+    // One whose entries are somebody else's.
+    expect(
+      await broken(
+        "activity_raises",
+        `UPDATE activity_raises SET user_id='${admin.id}' WHERE id='${made.raise.id}'`,
+        `UPDATE activity_raises SET user_id='${helper.id}' WHERE id='${made.raise.id}'`,
+      ),
+    ).toBe(1);
   }, 60_000);
 });

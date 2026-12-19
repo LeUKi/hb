@@ -65,7 +65,7 @@ export const fishChaptersOf = (topupOpen: boolean): HelpChapter[] => [
           </>
         ),
       },
-      // source: docs/balance-design.md §4, §14, §16; apps/web/src/components/views/balance-view.tsx
+      // source: docs/balance-design.md §4, §14, §16; docs/raise-design.md §3.11; apps/web/src/components/views/balance-view.tsx
       {
         id: "q-columns",
         q: "可用、转出中、发出未领各是什么？",
@@ -82,7 +82,7 @@ export const fishChaptersOf = (topupOpen: boolean): HelpChapter[] => [
             </li>
             <li>
               <b className="font-medium text-ink">发出未领</b>
-              ：你发的🐟额红包里还没被领走的部分，红包结束后剩下的退回可用。
+              ：你发的🐟额红包里还没被领走的部分，红包结束后剩下的退回可用。有人给你的红包加注，这个数也会变大。
             </li>
           </ul>
         ),
@@ -132,6 +132,18 @@ export const fishChaptersOf = (topupOpen: boolean): HelpChapter[] => [
             </p>
           </>
         ),
+      },
+      // source: docs/raise-design.md §3.11
+      {
+        id: "q-raise",
+        q: "加注是什么？",
+        a: "往一个还没结束的🐟额红包里加🐟，可以加金额，也可以加名额。红包作者打开“允许加注”以后，登录的人都能加。加注不换任何东西，你领取和中奖的机会不变。",
+      },
+      // source: docs/raise-design.md §3.11
+      {
+        id: "q-raise-undo",
+        q: "加注能撤回吗？",
+        a: "不能。红包结束时没领完的，全部退回红包作者，加注的人加的也在里面。",
       },
     ],
   },

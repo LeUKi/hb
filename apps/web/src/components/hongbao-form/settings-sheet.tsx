@@ -24,6 +24,8 @@ import {
   formShareCap,
   normalizeTopic,
   plan,
+  raiseAllowed,
+  raiseApplies,
   randomRange,
   wholeLdc,
 } from "./form-state";
@@ -151,6 +153,7 @@ export function SettingsSheet({
   scopeUsers,
   merchantId,
   listedLocked,
+  raiseOffered,
   pageOffered,
   pageCarried = null,
   pageStopped,
@@ -176,6 +179,8 @@ export function SettingsSheet({
   /** An opened 红包's merchant (it keeps paying it). */
   merchantId?: string;
   listedLocked: boolean;
+  /** 允许加注 may be turned on: the site's switch (raise-design §3.8). */
+  raiseOffered: boolean;
   /** 附带网页 may be set: anyone, while its switch is on. */
   pageOffered: boolean;
   /** The page its 判定器 carries (judge-page §11.9): said so under it. */
@@ -227,6 +232,11 @@ export function SettingsSheet({
     (square?.waiting ?? 0) - (square?.squareWatch?.watching ? 1 : 0);
   const squareRequired =
     coded || (form.participation === "password" && form.pageOnly);
+  // 允许加注, and 模糊 it cannot be with: each greys the other, while it is
+  // on screen to be turned off (raise-design §3.8).
+  const raiseShown = raiseOffered && raiseApplies(form);
+  const raiseOn = raiseShown && raiseAllowed(form);
+  const fuzzy = form.quantity === "fuzzy";
   const { total, shares } = plan(form);
   const money = useFormUnit(form);
   const range = (algorithm: FormState["random"]["algorithm"]) =>
@@ -733,6 +743,23 @@ export function SettingsSheet({
                 }
               />
             </Setting>
+            {raiseShown && (
+              <Setting>
+                <Switch
+                  label="允许加注"
+                  description={
+                    fuzzy
+                      ? "数量展示选了“模糊”，不能允许加注。"
+                      : "开着时，登录的人都能用自己的🐟额给这个红包加金额或者加名额；结束时没领完的退回给你。你自己加注不看这个开关。开放后也能改。"
+                  }
+                  checked={raiseOn}
+                  disabled={fuzzy}
+                  onChange={(allowRaise) =>
+                    update((current) => ({ ...current, allowRaise }))
+                  }
+                />
+              </Setting>
+            )}
             <Setting title="数量展示">
               <ChoiceCards
                 label="数量展示"
@@ -750,9 +777,13 @@ export function SettingsSheet({
                     value: "fuzzy",
                     title: "模糊",
                     description: "只显示“充足 / 有限 / 少量”",
+                    disabled: raiseOn,
                   },
                 ]}
               />
+              <Reveal show={raiseOn}>
+                <p className="text-xs text-ink-3">允许加注开着，不能选模糊。</p>
+              </Reveal>
               <p className="text-xs text-ink-3">
                 领取名单一律公开：昵称、领取时间和金额。
               </p>

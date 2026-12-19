@@ -489,6 +489,7 @@ describe("retired text reward data", () => {
         participatedCount: 0,
         sentAmount: "0.00",
         receivedAmount: "0.00",
+        raisedCount: 0,
       });
     }
     expect(

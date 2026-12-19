@@ -69,11 +69,14 @@ export async function ownerHolding(env: ApiBindings) {
 /**
  * A 🐟额红包 in 明细: 发红包 (its total locked), 红包结束退回 (what was left),
  * 取消定时退回 (its 定时开放 taken back or failed, before it opened), or
- * 领到红包 (a share). The amount is signed as 可用 moved.
+ * 领到红包 (a share). 加注 (docs/raise-design.md §3.7) is what its maker
+ * added to one; 收到加注 (raiseLocked) is what others or the author added to
+ * theirs, in an admin's read only. The amount is signed as 可用 moved,
+ * 收到加注's as what is locked did.
  */
 export type BalanceHongbaoView = {
   id: string;
-  kind: "sent" | "refund" | "untimed" | "received";
+  kind: "sent" | "refund" | "untimed" | "received" | "raised" | "raiseLocked";
   amountMinor: number;
   activityId: string;
   title: string;
@@ -140,6 +143,8 @@ export async function listRecords(
   userId: string,
   filter: BalanceRecordFilter,
   cursor?: string,
+  /** An admin's: 收到加注 too, which moves only what is locked. */
+  { locked = false }: { locked?: boolean } = {},
 ) {
   const before = decodeRecordCursor(cursor);
   const wants = (kind: Exclude<BalanceRecordFilter, "all">) =>
@@ -191,12 +196,23 @@ export async function listRecords(
       `${where} AND (created_at,id)<(?2,?3)`,
       "created_at DESC,id DESC",
     );
+  // 加注 (docs/raise-design.md §4.3): one's own off their partial index; what
+  // a 红包 of theirs received, from its lock to its 加注 to each one's entry.
+  // Their own statement: D1 takes at most five terms in one compound SELECT.
+  const raisePart = (from: string, delta: string, where: string) =>
+    pageOf(
+      `SELECT e.id,e.kind,e.${delta} AS available_delta_minor,e.created_at,a.id AS activity_id,a.title
+      FROM ${from}`,
+      `${where} AND (e.created_at,e.id)<(?2,?3)`,
+      "e.created_at DESC,e.id DESC",
+    );
   // Only what the filter shows is read.
   type Part =
     | "topups"
     | "withdrawals"
     | "adjustments"
     | "hongbao"
+    | "raises"
     | "transfers";
   const parts: [Part, D1PreparedStatement][] = [];
   if (wants("topup")) parts.push(["topups", page("topups")]);
@@ -219,6 +235,26 @@ export async function listRecords(
           "l.user_id=?1 AND l.purpose='activity' AND e.lock_id=l.id AND e.kind='unlock' AND e.user_id=?1",
         )}
       ) ORDER BY created_at DESC,id DESC LIMIT ?4`,
+      ).bind(userId, at, atId, PAGE_SIZE + 1),
+    ]);
+  if (wants("hongbao"))
+    parts.push([
+      "raises",
+      env.DB.prepare(
+        `SELECT * FROM (${raisePart(
+          "balance_entries e JOIN balance_locks l ON l.id=e.lock_id JOIN activities a ON a.id=l.activity_id",
+          "available_delta_minor",
+          "e.user_id=?1 AND e.kind='raise'",
+        )}${
+          locked
+            ? ` UNION ALL ${raisePart(
+                `balance_locks l CROSS JOIN activity_raises r ON r.activity_id=l.activity_id
+                CROSS JOIN balance_entries e ON e.raise_id=r.id AND e.kind='raise_lock' JOIN activities a ON a.id=l.activity_id`,
+                "locked_delta_minor",
+                "l.user_id=?1 AND l.purpose='activity'",
+              )}`
+            : ""
+        }) ORDER BY created_at DESC,id DESC LIMIT ?4`,
       ).bind(userId, at, atId, PAGE_SIZE + 1),
     ]);
   if (wants("transfer"))
@@ -268,6 +304,19 @@ export async function listRecords(
                 ? "untimed"
                 : "refund"
               : "received",
+        amountMinor: Number(row.available_delta_minor),
+        activityId: String(row.activity_id),
+        title: String(row.title),
+        createdAt: Number(row.created_at),
+      },
+    });
+  for (const row of rowsOf("raises"))
+    records.push({
+      type: "hongbao",
+      createdAt: Number(row.created_at),
+      hongbao: {
+        id: String(row.id),
+        kind: row.kind === "raise" ? "raised" : "raiseLocked",
         amountMinor: Number(row.available_delta_minor),
         activityId: String(row.activity_id),
         title: String(row.title),

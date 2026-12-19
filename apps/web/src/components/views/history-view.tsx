@@ -1,10 +1,11 @@
-import { PAYMENT_LABELS } from "@hb/contracts";
+import { type MyRaise, PAYMENT_LABELS } from "@hb/contracts";
 import { ChevronRight, LayoutGrid, Plus } from "lucide-react";
 import { AnimatePresence } from "motion/react";
 import { useEffect } from "react";
 import { useHistorySummary } from "../../lib/activities";
 import { cn } from "../../lib/cn";
-import { paymentTone } from "../../lib/hongbao-text";
+import { paymentTone, statusOf as plainStatusOf } from "../../lib/hongbao-text";
+import { myRaiseText, raisedText, useMyRaises } from "../../lib/raise";
 import {
   type JoinedRecord,
   joinedRecordOf,
@@ -40,7 +41,8 @@ import { ListItem, Reveal } from "../ui/reveal";
 import { radius, Squircle } from "../ui/squircle";
 import { StatusChip } from "../ui/status-chip";
 
-type Tab = "sent" | "joined";
+/** 我加注的 is there once this account has added to one (§3.6). */
+type Tab = "sent" | "joined" | "raised";
 /** In the address as 已结束 reads; the API calls it finished. */
 type SentFilter = "all" | "active" | "draft" | "ended";
 
@@ -104,6 +106,7 @@ function SentRow({ record }: { record: SentRecord }) {
             </span>
             <span className="truncate text-sm text-ink-2">
               {activity.rewardSummary}
+              {record.raise && ` · ${raisedText(record.raise)}`}
               {!activity.draft && ` · ${sentQuantity(record)}`}
             </span>
             <span className="truncate text-xs text-ink-3">
@@ -204,10 +207,52 @@ function JoinedRow({ item }: { item: JoinedRecord }) {
   );
 }
 
+/** One of one's own 加注 (docs/raise-design.md §3.6); it opens the 红包. */
+function RaisedRow({ item }: { item: MyRaise }) {
+  const { leaveTo } = useOmniboxController();
+  const { activity } = item;
+  const status = plainStatusOf({ status: activity.status, deadlineAt: null });
+  return (
+    <ListItem>
+      <Squircle radius={radius.row}>
+        <button
+          type="button"
+          onClick={() => void leaveTo({ to: "activity", id: activity.id })}
+          className="flex w-full items-center gap-3.5 p-3 text-left transition-colors hover:bg-fill-2"
+        >
+          <MiniEnvelope ended={status.ended} />
+          <span className="grid min-w-0 flex-1 gap-0.5">
+            <span className="flex min-w-0 items-center gap-2">
+              <span className="truncate text-base font-medium text-ink">
+                {activity.title}
+              </span>
+              <StatusChip tone={status.tone} dot>
+                {status.ended && activity.status !== "archived"
+                  ? "已结束"
+                  : status.text}
+              </StatusChip>
+            </span>
+            <span className="truncate text-sm text-ink-2 tabular-nums">
+              {myRaiseText(item)}
+            </span>
+            <span className="truncate text-xs text-ink-3">
+              {clockLabel(item.at)}
+            </span>
+          </span>
+          <ChevronRight
+            className="size-5 shrink-0 text-ink-3"
+            aria-hidden="true"
+          />
+        </button>
+      </Squircle>
+    </ListItem>
+  );
+}
+
 /**
  * /history 红包记录: what this account sent (drafts included; the sender's
  * pages from each row) and what it took part in (claims and sign-ups, with
- * the amount and the payment). Newest first, 20 at a time.
+ * the amount and the payment), and its own 加注. Newest first, 20 at a time.
  */
 export function HistoryView() {
   const user = useSessionUser();
@@ -219,7 +264,11 @@ export function HistoryView() {
 function History({ user }: { user: SessionUser }) {
   const { leaveTo } = useOmniboxController();
   // In the address: back from a 红包 opened here lands on the same list.
-  const [tab, setTab] = useSearchChoice<Tab>("tab", "sent", ["sent", "joined"]);
+  const [chosen, setTab] = useSearchChoice<Tab>("tab", "sent", [
+    "sent",
+    "joined",
+    "raised",
+  ]);
   const [filter, setFilter] = useSearchChoice<SentFilter>("filter", "all", [
     "all",
     "active",
@@ -227,6 +276,10 @@ function History({ user }: { user: SessionUser }) {
     "ended",
   ]);
   const summary = useHistorySummary(user.id);
+  const raisedCount = summary.data?.raisedCount ?? 0;
+  // An address for 我加注的 with none of them: 我发的.
+  const tab =
+    chosen === "raised" && summary.data && raisedCount === 0 ? "sent" : chosen;
   // Both are read, so either tab shows at once; only the one on screen
   // polls (sweep 2026-11-21).
   const sent = useSentPages(
@@ -235,7 +288,8 @@ function History({ user }: { user: SessionUser }) {
     tab === "sent",
   );
   const joined = useJoinedPages(user.id, tab === "joined");
-  const query = tab === "sent" ? sent : joined;
+  const raised = useMyRaises(user.id, tab === "raised");
+  const query = tab === "sent" ? sent : tab === "joined" ? joined : raised;
   const list = useQueryLazyList({
     hasNextPage: query.hasNextPage,
     isFetchingNextPage: query.isFetchingNextPage,
@@ -263,6 +317,7 @@ function History({ user }: { user: SessionUser }) {
     ) ?? [];
   const joinedRecords =
     joined.data?.pages.flatMap((page) => page.items.map(joinedRecordOf)) ?? [];
+  const raises = raised.data?.pages.flatMap((page) => page.items) ?? [];
   const counts = sentCounts(sent.data?.pages[0]?.statusCounts);
   const sentTotal = sent.data?.pages[0]?.total ?? sentRecords.length;
   const joinedTotal = joined.data?.pages[0]?.total ?? joinedRecords.length;
@@ -272,7 +327,9 @@ function History({ user }: { user: SessionUser }) {
   const shown =
     tab === "sent"
       ? `sent:${filter}:${sentRecords.length === 0 ? "empty" : "rows"}`
-      : `joined:${joinedRecords.length === 0 ? "empty" : "rows"}`;
+      : tab === "joined"
+        ? `joined:${joinedRecords.length === 0 ? "empty" : "rows"}`
+        : "raised";
 
   return (
     // The title and the switchers stay once shown; the list loads in place.
@@ -301,6 +358,15 @@ function History({ user }: { user: SessionUser }) {
                 label: "我参与的",
                 count: totals?.participatedCount,
               },
+              ...(raisedCount > 0
+                ? [
+                    {
+                      value: "raised" as const,
+                      label: "我加注的",
+                      count: raisedCount,
+                    },
+                  ]
+                : []),
             ]}
           />
           {/* Only what this account sent has states: its own line, opening
@@ -356,6 +422,17 @@ function History({ user }: { user: SessionUser }) {
                 <LazyListEnd list={list} done={`共 ${sentTotal} 个`} />
               </>
             )
+          ) : tab === "raised" ? (
+            <>
+              <Panel as="ul" className="flex flex-col gap-0.5 p-1.5">
+                <AnimatePresence initial={false}>
+                  {raises.map((item) => (
+                    <RaisedRow key={item.id} item={item} />
+                  ))}
+                </AnimatePresence>
+              </Panel>
+              <LazyListEnd list={list} done={`共 ${raisedCount} 笔`} />
+            </>
           ) : joinedRecords.length === 0 ? (
             <EmptyNote
               title="还没有参与过红包"

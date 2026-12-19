@@ -21,6 +21,13 @@ import type { ApiBindings } from "../src/env";
 import { createMerchant } from "../src/payments/merchants";
 import { sha256Hex } from "../src/security/crypto";
 import { advanceAttemptCooldown } from "./advance-attempt-cooldown";
+import {
+  actor as fishActor,
+  origin as fishOrigin,
+  give,
+} from "./code-fixtures";
+import { miniForum } from "./mini-fixtures";
+import * as raises from "./raise-fixtures";
 import { resetMerchantHistory } from "./reset-merchant-history";
 
 // A running 红包's live channel (activities/live.ts): signed-in viewers'
@@ -757,5 +764,99 @@ describe("a running 红包's live channel", () => {
     await vi.waitFor(() => expect(heard).toContain("pong"));
     socket.send("hello");
     await vi.waitFor(() => expect(closed).toEqual([1008]));
+  });
+
+  // Last: what it leaves in the ledger cannot be deleted before another.
+  it("carries the 加注 written since the last push, without their numbers on a 模糊 one; a mini app's has the new totals alone (raise-design §7)", async () => {
+    await raises.switches();
+    const [admin, author, helper] = await Promise.all([
+      fishActor(),
+      fishActor(),
+      fishActor(),
+    ]);
+    await give(admin, author, "50.00");
+    await give(admin, helper, "50.00");
+    const activity = await raises.opened(author, raises.MONEY.random());
+    const { heard } = await connect(activity.id, await actor());
+    const forum = await miniForum(bindings, fishOrigin);
+    const jwt = await forum.token("/api/mini/live", {
+      scopes: ["network.websocket"],
+      query_keys: ["id"],
+    });
+    const mini = await app.request(
+      `${origin}/api/mini/live?id=${activity.id}&mini_app_token=${jwt}`,
+      { headers: { Upgrade: "websocket", Origin: "https://linux.do" } },
+      forum.bindings,
+    );
+    expect(mini.status).toBe(101);
+    const inMini: string[] = [];
+    mini.webSocket?.addEventListener("message", (event) => {
+      inMini.push(String(event.data));
+    });
+    mini.webSocket?.accept();
+    await vi.waitFor(() => expect(reads(heard)).toHaveLength(1));
+    expect(reads(heard)[0]).not.toHaveProperty("raises");
+
+    const made = await raises.raise(helper, activity.id, {
+      kind: "amount",
+      amount: "3.00",
+    });
+    await vi.waitFor(() => expect(reads(heard).at(-1)?.raises).toBeDefined(), {
+      timeout: 3000,
+    });
+    const told = reads(heard).at(-1);
+    expect(told?.raises).toEqual([made.raise]);
+    expect(told?.activity).toMatchObject({
+      reward: { totalAmount: "7.00" },
+      raise: { on: true, count: 1, people: 1, amount: "3.00" },
+    });
+    await vi.waitFor(
+      () => expect(inMini.at(-1)).toContain('"totalAmount":"7.00"'),
+      { timeout: 3000 },
+    );
+    expect(inMini.join()).not.toContain('"raises"');
+    // Told once: the next push has the claim alone.
+    await raises.take(activity.id, helper);
+    const seq = told?.seq ?? 0;
+    expect(
+      (
+        await app.request(
+          `${origin}/api/activities/${activity.id}/raises`,
+          {},
+          bindings,
+        )
+      ).status,
+    ).toBe(200);
+    const second = await raises.raise(author, activity.id, {
+      kind: "shares",
+      count: 1,
+      amount: "3.00",
+    });
+    await vi.waitFor(
+      () => expect(reads(heard).at(-1)?.seq).toBeGreaterThan(seq),
+      { timeout: 3000 },
+    );
+    expect(reads(heard).at(-1)?.raises).toEqual([second.raise]);
+
+    const fuzzy = await raises.opened(author, raises.MONEY.random(), {
+      quantityVisibility: "fuzzy",
+      allowRaise: undefined,
+    });
+    const hidden = await connect(fuzzy.id, await actor());
+    await vi.waitFor(() => expect(reads(hidden.heard)).toHaveLength(1));
+    const own = await raises.raise(author, fuzzy.id, {
+      kind: "amount",
+      amount: "2.00",
+    });
+    // Its maker's own answer has it all.
+    expect(own.raise.amount).toBe("2.00");
+    await vi.waitFor(
+      () => expect(reads(hidden.heard).at(-1)?.raises).toHaveLength(1),
+      { timeout: 3000 },
+    );
+    const { id, seq: first, kind, at, user } = own.raise;
+    expect(reads(hidden.heard).at(-1)?.raises).toEqual([
+      { id, seq: first, kind, at, user },
+    ]);
   });
 });

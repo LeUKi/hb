@@ -53,6 +53,7 @@ import {
   modeLabels,
   plan,
   type RewardMode,
+  raiseAllowed,
   timingLine,
   withBlockedNoted,
   withDefaultTitle,
@@ -205,6 +206,8 @@ export function HongbaoForm({
     : fundingRead.isError
       ? "unknown"
       : "checking";
+  // 允许加注 (raise-design §3.8): shown while the site's switch is on.
+  const raiseOffered = funding?.raise === true;
   const fishReady = funding?.available === true;
   const fishDefault = useRef(false);
   useEffect(() => {
@@ -236,6 +239,7 @@ export function HongbaoForm({
     form,
     baseline,
     dirty,
+    raiseOffered,
     scheduleAt: scheduled ? null : scheduleAt,
     onSaved,
     onSettled: (saved, answer) => {
@@ -744,6 +748,7 @@ export function HongbaoForm({
       : "不加入红包广场",
     // Said only when turned off: on is how every 红包 starts.
     ...(form.allowTokens ? [] : ["不让令牌领"]),
+    ...(raiseOffered && raiseAllowed(form) ? ["允许加注"] : []),
     ...(form.blocked.length > 0 ? [`黑名单 ${form.blocked.length} 人`] : []),
     form.quantity === "exact" ? "精确数量" : "模糊数量",
     // 代码判定 is only ever on its page: not a setting to mention.
@@ -783,6 +788,12 @@ export function HongbaoForm({
             // Said at 从哪发 once both are picked, not at opening (third-
             // party-points §10; sweep 2026-11-21).
             judgeRefusesPoints={judgeRefusesPoints(form, declarations)}
+            raised={
+              activity?.raise && {
+                amount: activity.raise.amount,
+                shares: activity.totalCount,
+              }
+            }
             after={
               // 试一试 after the pool, for a 判定器 with no params step.
               form.mode === "code" && !hasParams ? (
@@ -1221,6 +1232,7 @@ export function HongbaoForm({
           scopeUsers={activity?.config.scope?.users}
           merchantId={activity?.config.merchantId}
           listedLocked={listedLocked}
+          raiseOffered={raiseOffered}
           pageOffered={funding?.page === true}
           pageCarried={pageCarried}
           pageStopped={activity?.pageStopped === true}

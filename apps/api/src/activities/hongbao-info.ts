@@ -18,6 +18,7 @@ import { backendJudge } from "../judge/public";
 import { judgeUnitOf, stepText } from "../points/judge";
 import { publicScopeWithPeople } from "./claim-scope";
 import { activityNotFound } from "./errors";
+import { hidesRaises } from "./raise-rules";
 import { activityStatus, configuration } from "./service";
 import { findActivity } from "./storage";
 
@@ -30,9 +31,12 @@ export async function hongbaoInfo(
   const status = activityStatus(row);
   if (status === "draft") return { id: row.id, status };
   const coded = row.participationMode === "code";
-  const config = configuration(row);
+  const config = configuration(row) as LdcActivityInput;
   const unit = judgeUnitOf(row);
-  const pool = ldcTotalMinor(config as LdcActivityInput);
+  // With what 加注 put in (docs/raise-design.md §7), but for a 模糊 固定均分
+  // one: over 每份, which is public, it tells how many 份 are left.
+  const hidden = hidesRaises(row) && config.money.mode === "fixed";
+  const pool = ldcTotalMinor(config) + (hidden ? 0 : row.raisedMinor);
   const [sender, code, left, scope] = await Promise.all([
     env.DB.prepare("SELECT external_id AS id FROM users WHERE id = ?")
       .bind(row.authorId)

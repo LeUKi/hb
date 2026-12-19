@@ -8,6 +8,8 @@ import { sessions, users } from "../src/db/schema";
 import type { ApiBindings } from "../src/env";
 import { rankPage } from "../src/rank/service";
 import { sha256Hex } from "../src/security/crypto";
+import { actor, give } from "./code-fixtures";
+import * as raises from "./raise-fixtures";
 import { resetMerchantHistory } from "./reset-merchant-history";
 
 const origin = "https://hb.example.com";
@@ -534,5 +536,39 @@ describe("排行榜", () => {
       "extra=1",
     ])
       expect((await request(`/api/rank?${bad}`)).status, bad).toBe(400);
+  });
+
+  // Last: what it leaves in the ledger cannot be deleted before another.
+  it("has a 加注 in its 红包作者's 发出 once claimed, and in its maker's not at all (raise-design §4.6)", async () => {
+    await raises.switches();
+    const [admin, author, helper, taker] = await Promise.all([
+      actor(),
+      actor(),
+      actor(),
+      actor(),
+    ]);
+    await give(admin, author, "10.00");
+    await give(admin, helper, "10.00");
+    const { id } = await raises.opened(author, raises.MONEY.fixed("2.00", 2));
+    await raises.raise(helper, id, {
+      kind: "amount",
+      perShare: "1.50",
+      maxAmount: "3.00",
+    });
+    expect(await raises.take(id, taker)).toBe("2.50");
+    const board = await rankPage(
+      raises.bindings,
+      { board: "sent", range: "all" },
+      author.id,
+    );
+    expect(board.items).toMatchObject([{ me: true, amount: "2.50" }]);
+    expect(board.total).toBe(1);
+    const history = (user: { id: string }) =>
+      accountHistorySummary(raises.bindings, user.id);
+    expect(await history(author)).toMatchObject({ raisedCount: 0 });
+    expect(await history(helper)).toMatchObject({
+      raisedCount: 1,
+      receivedAmount: "0.00",
+    });
   });
 });

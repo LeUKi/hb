@@ -218,6 +218,23 @@ export const activities = sqliteTable(
     allowTokens: integer("allow_tokens", { mode: "boolean" })
       .notNull()
       .default(true),
+    /**
+     * 允许加注 (docs/raise-design.md): whether anyone signed in may add their
+     * own 🐟 to it. Its sender changes it at any time, and may add without it.
+     */
+    allowRaise: integer("allow_raise", { mode: "boolean" })
+      .notNull()
+      .default(false),
+    /**
+     * What its 加注 came to (raise-design §4.6), moved only together with the
+     * next activity_raises row: how many, by how many people, 分 in all,
+     * 份 added, and 分 added to each 份 of a 固定均分.
+     */
+    raiseCount: integer("raise_count").notNull().default(0),
+    raisePeople: integer("raise_people").notNull().default(0),
+    raisedMinor: integer("raised_minor").notNull().default(0),
+    raisedShares: integer("raised_shares").notNull().default(0),
+    raiseUnitMinor: integer("raise_unit_minor").notNull().default(0),
     topicId: text("topic_id"),
     postNumber: integer("post_number").notNull().default(1),
     deletedAt: integer("deleted_at"),
@@ -631,6 +648,12 @@ export const activityRandomProofs = sqliteTable(
     secret: text("secret"),
     revealedAt: integer("revealed_at"),
     createdAt: integer("created_at").notNull(),
+    /**
+     * A raised 限时开奖's 加注指纹 and how many 加注 it covers (raise-design
+     * §4.7): with them the proof is v3, though `version` stays 2.
+     */
+    raiseHash: text("raise_hash"),
+    raiseCount: integer("raise_count"),
   },
   (table) => [
     check(
@@ -645,6 +668,80 @@ export const activityRandomProofs = sqliteTable(
         AND ${table.round} IS NULL AND ${table.roundAt} IS NULL AND ${table.rosterHash} IS NULL AND ${table.rosterCount} IS NULL
         AND ${table.randomness} IS NULL AND ${table.signature} IS NULL AND ${table.seed} IS NULL AND ${table.fetchedAt} IS NULL
         AND ((${table.secret} IS NULL AND ${table.revealedAt} IS NULL) OR (length(${table.secret}) = 64 AND ${table.revealedAt} IS NOT NULL))))`,
+    ),
+  ],
+);
+
+/**
+ * 加注 (docs/raise-design.md §4.2): 🐟 someone added to an opened 🐟额红包,
+ * onto its unclaimed 份 (amount) or as new ones at the end (shares). Only
+ * appended; a batch's secret is written once, after the 红包 ends. The row
+ * whose seq is the 红包's raise_count + 1 is the one being added: it takes
+ * effect as the same batch moves raise_count on to it.
+ */
+export const activityRaises = sqliteTable(
+  "activity_raises",
+  {
+    id: text("id").primaryKey(),
+    activityId: text("activity_id")
+      .notNull()
+      .references(() => activities.id),
+    userId: text("user_id")
+      .notNull()
+      .references(() => users.id),
+    /** Which 加注 of this 红包 it is, from 1. */
+    seq: integer("seq").notNull(),
+    kind: text("kind", { enum: ["amount", "shares"] }).notNull(),
+    amountMinor: integer("amount_minor").notNull(),
+    /** 份 added; 0 for an amount. */
+    shareCount: integer("share_count").notNull(),
+    /** An amount onto a 固定均分: 分 added to each unclaimed 份. */
+    unitMinor: integer("unit_minor"),
+    /** 份 claimed and 份 in all as it was made. */
+    claimedBefore: integer("claimed_before").notNull(),
+    totalBefore: integer("total_before").notNull(),
+    /** New 份 of a 自定义金额: each one's 分 as entered, a JSON array. */
+    amounts: text("amounts"),
+    /** New 份 of a sealed queue: this batch's own 封存值 and secret. */
+    commitment: text("commitment"),
+    secretCiphertext: text("secret_ciphertext"),
+    secret: text("secret"),
+    revealedAt: integer("revealed_at"),
+    requestId: text("request_id").notNull(),
+    requestDigest: text("request_digest").notNull(),
+    /** Later than every claim of this 红包 before it. */
+    createdAt: integer("created_at").notNull(),
+  },
+  (table) => [
+    uniqueIndex("activity_raises_activity_seq_unique").on(
+      table.activityId,
+      table.seq,
+    ),
+    uniqueIndex("activity_raises_request_unique").on(
+      table.userId,
+      table.requestId,
+    ),
+    index("activity_raises_activity_user_idx").on(
+      table.activityId,
+      table.userId,
+    ),
+    index("activity_raises_user_time_idx").on(
+      table.userId,
+      table.createdAt,
+      table.id,
+    ),
+    check(
+      "activity_raises_valid",
+      sql`typeof(${table.seq}) = 'integer' AND ${table.seq} BETWEEN 1 AND 100
+        AND typeof(${table.amountMinor}) = 'integer' AND ${table.amountMinor} >= 100
+        AND typeof(${table.shareCount}) = 'integer' AND ${table.claimedBefore} >= 0 AND ${table.totalBefore} >= 1
+        AND ((${table.kind} = 'amount' AND ${table.shareCount} = 0 AND (${table.unitMinor} IS NULL OR ${table.unitMinor} >= 1) AND ${table.amounts} IS NULL
+            AND ${table.commitment} IS NULL AND ${table.secretCiphertext} IS NULL AND ${table.secret} IS NULL AND ${table.revealedAt} IS NULL)
+          OR (${table.kind} = 'shares' AND ${table.shareCount} BETWEEN 1 AND 1000 AND ${table.unitMinor} IS NULL
+            AND ((${table.commitment} IS NULL AND ${table.secretCiphertext} IS NULL AND ${table.secret} IS NULL AND ${table.revealedAt} IS NULL)
+              OR (${table.commitment} IS NOT NULL AND length(${table.commitment}) = 64 AND ${table.secretCiphertext} IS NOT NULL
+                AND ((${table.secret} IS NULL AND ${table.revealedAt} IS NULL)
+                  OR (${table.secret} IS NOT NULL AND length(${table.secret}) = 64 AND ${table.revealedAt} IS NOT NULL))))))`,
     ),
   ],
 );
@@ -1315,6 +1412,10 @@ export const balanceSettings = sqliteTable(
     topupOpenEnabled: integer("topup_open_enabled", { mode: "boolean" })
       .notNull()
       .default(false),
+    /** 加注 (docs/raise-design.md): 🐟额红包 may take 🐟 others add. */
+    raiseEnabled: integer("raise_enabled", { mode: "boolean" })
+      .notNull()
+      .default(false),
     updatedAt: integer("updated_at").notNull(),
     updatedByUserId: text("updated_by_user_id"),
   },
@@ -1634,7 +1735,9 @@ export const balanceEntries = sqliteTable(
       .references(() => users.id),
     /**
      * hongbao: a 🐟额红包's share, into its claimant's 可用; transfer_out and
-     * transfer_in: a 转账 to the other's 🐟额, out of one and into the other.
+     * transfer_in: a 转账 to the other's 🐟额, out of one and into the other;
+     * raise and raise_lock: a 加注, out of its maker's 可用 and into the
+     * 红包作者's lock (docs/raise-design.md §4.3).
      */
     kind: text("kind", {
       enum: [
@@ -1646,6 +1749,8 @@ export const balanceEntries = sqliteTable(
         "hongbao",
         "transfer_out",
         "transfer_in",
+        "raise",
+        "raise_lock",
       ],
     }).notNull(),
     availableDeltaMinor: integer("available_delta_minor").notNull(),
@@ -1658,6 +1763,8 @@ export const balanceEntries = sqliteTable(
     claimId: text("claim_id").references(() => claims.id),
     /** A 转账 to the other's 🐟额: its two entries. */
     transferId: text("transfer_id").references(() => balanceTransfers.id),
+    /** A 加注's two entries: activity_raises, checked by trigger. */
+    raiseId: text("raise_id"),
     createdAt: integer("created_at").notNull(),
   },
   (table) => [
@@ -1698,16 +1805,29 @@ export const balanceEntries = sqliteTable(
     index("balance_entries_hongbao_idx")
       .on(table.userId, table.createdAt, table.id)
       .where(sql`${table.kind} = 'hongbao'`),
+    // A 加注 leaves its maker once and reaches the lock once.
+    uniqueIndex("balance_entries_raise_unique")
+      .on(table.raiseId)
+      .where(sql`${table.kind} = 'raise'`),
+    uniqueIndex("balance_entries_raise_lock_unique")
+      .on(table.raiseId)
+      .where(sql`${table.kind} = 'raise_lock'`),
+    // 明细's 加注 lines, newest first.
+    index("balance_entries_raise_idx")
+      .on(table.userId, table.createdAt, table.id)
+      .where(sql`${table.kind} = 'raise'`),
     check(
       "balance_entries_shape_valid",
-      sql`(${table.kind} = 'topup' AND ${table.topupId} IS NOT NULL AND ${table.availableDeltaMinor} > 0 AND ${table.lockedDeltaMinor} = 0 AND ${table.claimId} IS NULL)
-        OR (${table.kind} = 'adjustment' AND ${table.adjustmentId} IS NOT NULL AND ${table.availableDeltaMinor} != 0 AND ${table.lockedDeltaMinor} = 0 AND ${table.claimId} IS NULL)
-        OR (${table.kind} = 'lock' AND ${table.lockId} IS NOT NULL AND ${table.availableDeltaMinor} < 0 AND ${table.lockedDeltaMinor} = -${table.availableDeltaMinor} AND ${table.claimId} IS NULL)
-        OR (${table.kind} = 'unlock' AND ${table.lockId} IS NOT NULL AND ${table.availableDeltaMinor} > 0 AND ${table.lockedDeltaMinor} = -${table.availableDeltaMinor} AND ${table.claimId} IS NULL)
-        OR (${table.kind} = 'deduct' AND ${table.lockId} IS NOT NULL AND ${table.availableDeltaMinor} = 0 AND ${table.lockedDeltaMinor} < 0)
-        OR (${table.kind} = 'hongbao' AND ${table.lockId} IS NOT NULL AND ${table.claimId} IS NOT NULL AND ${table.availableDeltaMinor} > 0 AND ${table.lockedDeltaMinor} = 0)
-        OR (${table.kind} = 'transfer_out' AND ${table.transferId} IS NOT NULL AND ${table.availableDeltaMinor} < 0 AND ${table.lockedDeltaMinor} = 0 AND ${table.claimId} IS NULL)
-        OR (${table.kind} = 'transfer_in' AND ${table.transferId} IS NOT NULL AND ${table.availableDeltaMinor} > 0 AND ${table.lockedDeltaMinor} = 0 AND ${table.claimId} IS NULL)`,
+      sql`(${table.kind} = 'topup' AND ${table.topupId} IS NOT NULL AND ${table.availableDeltaMinor} > 0 AND ${table.lockedDeltaMinor} = 0 AND ${table.claimId} IS NULL AND ${table.raiseId} IS NULL)
+        OR (${table.kind} = 'adjustment' AND ${table.adjustmentId} IS NOT NULL AND ${table.availableDeltaMinor} != 0 AND ${table.lockedDeltaMinor} = 0 AND ${table.claimId} IS NULL AND ${table.raiseId} IS NULL)
+        OR (${table.kind} = 'lock' AND ${table.lockId} IS NOT NULL AND ${table.availableDeltaMinor} < 0 AND ${table.lockedDeltaMinor} = -${table.availableDeltaMinor} AND ${table.claimId} IS NULL AND ${table.raiseId} IS NULL)
+        OR (${table.kind} = 'unlock' AND ${table.lockId} IS NOT NULL AND ${table.availableDeltaMinor} > 0 AND ${table.lockedDeltaMinor} = -${table.availableDeltaMinor} AND ${table.claimId} IS NULL AND ${table.raiseId} IS NULL)
+        OR (${table.kind} = 'deduct' AND ${table.lockId} IS NOT NULL AND ${table.availableDeltaMinor} = 0 AND ${table.lockedDeltaMinor} < 0 AND ${table.raiseId} IS NULL)
+        OR (${table.kind} = 'hongbao' AND ${table.lockId} IS NOT NULL AND ${table.claimId} IS NOT NULL AND ${table.availableDeltaMinor} > 0 AND ${table.lockedDeltaMinor} = 0 AND ${table.raiseId} IS NULL)
+        OR (${table.kind} = 'transfer_out' AND ${table.transferId} IS NOT NULL AND ${table.availableDeltaMinor} < 0 AND ${table.lockedDeltaMinor} = 0 AND ${table.claimId} IS NULL AND ${table.raiseId} IS NULL)
+        OR (${table.kind} = 'transfer_in' AND ${table.transferId} IS NOT NULL AND ${table.availableDeltaMinor} > 0 AND ${table.lockedDeltaMinor} = 0 AND ${table.claimId} IS NULL AND ${table.raiseId} IS NULL)
+        OR (${table.kind} = 'raise' AND ${table.raiseId} IS NOT NULL AND ${table.lockId} IS NOT NULL AND ${table.availableDeltaMinor} < 0 AND ${table.lockedDeltaMinor} = 0 AND ${table.claimId} IS NULL)
+        OR (${table.kind} = 'raise_lock' AND ${table.raiseId} IS NOT NULL AND ${table.lockId} IS NOT NULL AND ${table.availableDeltaMinor} = 0 AND ${table.lockedDeltaMinor} > 0 AND ${table.claimId} IS NULL)`,
     ),
   ],
 );

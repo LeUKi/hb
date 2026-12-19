@@ -48,6 +48,7 @@ import {
   lockStatements,
   requireBalanceFunding,
 } from "../balance/hongbao";
+import { readBalanceSettings } from "../balance/settings";
 import { createDb } from "../db/client";
 import { activities, users } from "../db/schema";
 import type { ApiBindings } from "../env";
@@ -140,6 +141,7 @@ import {
 } from "./history-query";
 import { humanCheckAvailable, humanCheckMethodOf } from "./human-check";
 import { viewersOver } from "./live";
+import { activityRaise, takesRaises } from "./raise-rules";
 import {
   openingRandomVersion,
   publicDrawProof,
@@ -166,6 +168,15 @@ export { deleteActivity } from "./deletion";
 type StoredConfig = Omit<LdcActivityInput, "passwords" | "judge">;
 const databaseNow =
   "CAST((julianday('now') - 2440587.5) * 86400000 AS INTEGER)";
+
+/**
+ * As the row keeps it. 允许加注 is a column alone: the version before it refuses
+ * a configuration with a key it does not know, and must still read what this
+ * one saved, should it have to come back.
+ */
+function configJson(config: object) {
+  return JSON.stringify({ ...config, allowRaise: undefined });
+}
 
 function storedConfig(input: ActivityInput): StoredConfig {
   // 代码判定's code is kept apart, encrypted (judge/storage.ts).
@@ -200,6 +211,19 @@ function storedConfig(input: ActivityInput): StoredConfig {
   };
 }
 
+/**
+ * 允许加注 turned on while 加注's switch is off (docs/raise-design.md §3.9);
+ * one already on is kept as it was.
+ */
+async function requireRaiseSwitch(env: ApiBindings) {
+  if (!(await readBalanceSettings(env)).raiseEnabled)
+    throw new ActivityError(
+      409,
+      "RAISE_DISABLED",
+      "加注暂时关闭，现在不能打开“允许加注”。",
+    );
+}
+
 /** Turned on where the chosen check has no keys: claims could not ask for it. */
 function humanCheckUnavailable(): never {
   throw new ActivityError(
@@ -232,6 +256,7 @@ export function configuration(row: ActivityRow): StoredConfig {
     showRecipientAmount: undefined,
     joinSquare: row.joinSquare,
     allowTokens: row.allowTokens,
+    allowRaise: row.allowRaise,
   } as StoredConfig;
 }
 
@@ -283,7 +308,9 @@ export function rewardSummary(
 ): ActivityRewardSummary {
   const config = JSON.parse(row.config) as LdcActivityInput;
   const money = config.money;
-  const total = ldcTotalMinor(config);
+  const opened = ldcTotalMinor(config);
+  // With its 加注 (docs/raise-design.md §4.6); row.totalCount has their 份.
+  const total = opened + row.raisedMinor;
   return {
     mode: money.mode,
     // A fixed unit amount and its pool together disclose the hidden count.
@@ -292,7 +319,10 @@ export function rewardSummary(
       : {}),
     ...(exact ? { count: row.totalCount } : {}),
     ...(money.mode === "fixed"
-      ? { unitAmount: formatAmount(total / money.count) }
+      ? {
+          // An unclaimed one's, every 加金额 on it.
+          unitAmount: formatAmount(opened / money.count + row.raiseUnitMinor),
+        }
       : {}),
     ...("algorithm" in money ? { algorithm: money.algorithm } : {}),
     ...(money.mode === "timed_draw"
@@ -331,6 +361,16 @@ export function projectActivitySummary(row: ActivityRow): ActivitySummary {
     ...(row.endReason === "stopped" ? { stopped: true as const } : {}),
     ...(row.endReason === "funds" ? { fundsStopped: true as const } : {}),
     ...scheduleOf(row),
+    // 加注, for its sender, 模糊 or not (docs/raise-design.md §3.6).
+    ...(row.raiseCount > 0
+      ? {
+          raise: {
+            amount: formatAmount(row.raisedMinor),
+            people: row.raisePeople,
+            count: row.raiseCount,
+          },
+        }
+      : {}),
   };
 }
 
@@ -473,12 +513,14 @@ async function author(env: ApiBindings, authorId: string) {
       username: users.username,
       displayName: users.displayName,
       avatarUrl: users.avatarUrl,
+      active: users.active,
     })
     .from(users)
     .where(eq(users.id, authorId))
     .get();
   if (!result) activityNotFound();
-  return result;
+  const { active, ...shown } = result;
+  return { active, shown };
 }
 
 async function managed(
@@ -491,7 +533,7 @@ async function managed(
     await migrateJudgesOf(env, { activityId: row.id });
   const [snapshot, activityAuthor, judgeRow] = await Promise.all([
     privateSnapshot(env, row.id),
-    author(env, row.authorId),
+    author(env, row.authorId).then((sentBy) => sentBy.shown),
     row.participationMode === "code" ? findJudgeRow(env, row.id) : undefined,
   ]);
   const pool =
@@ -580,24 +622,36 @@ export async function getPublicActivity(
   if (!row) activityNotFound();
   const sender = row.authorId === viewerId;
   const status = activityStatus(row);
-  const [drawProof, scope, judge, pool, funds, viewers] = await Promise.all([
-    publicDrawProof(env, row),
-    publicScopeWithPeople(env, configuration(row).scope),
-    publicJudge(env, row),
-    row.participationMode === "code" ? ledgerPool(env, row.id) : null,
-    // 商户余额不足: claims wait (docs/payout-stop-design.md §6).
-    fundsPausedOf(env, row),
-    // 在看人数 once it is over (docs/viewer-stats-design.md §3).
-    status === "ended" || status === "archived"
-      ? storedViewerStats(env, row.id)
-      : null,
-  ]);
-  const projected = await withPageSwitch(
-    env,
-    projectPublicActivity(row, await author(env, row.authorId)),
+  const [drawProof, scope, judge, pool, funds, viewers, settings] =
+    await Promise.all([
+      publicDrawProof(env, row),
+      publicScopeWithPeople(env, configuration(row).scope),
+      publicJudge(env, row),
+      row.participationMode === "code" ? ledgerPool(env, row.id) : null,
+      // 商户余额不足: claims wait (docs/payout-stop-design.md §6).
+      fundsPausedOf(env, row),
+      // 在看人数 once it is over (docs/viewer-stats-design.md §3).
+      status === "ended" || status === "archived"
+        ? storedViewerStats(env, row.id)
+        : null,
+      // 🐟额设置, one read for 附带网页's switch and 加注's (raise-design §4.8).
+      takesRaises(row) ||
+      (configuration(row).pageUrl && row.pageStoppedAt === null)
+        ? readBalanceSettings(env)
+        : null,
+    ]);
+  const sentBy = await author(env, row.authorId);
+  const projected = withPageSwitch(
+    projectPublicActivity(row, sentBy.shown),
+    settings,
+  );
+  const raise = activityRaise(
+    row,
+    Boolean(settings?.hongbaoEnabled && settings.raiseEnabled && sentBy.active),
   );
   return {
     ...projected,
+    ...(raise ? { raise } : {}),
     ...(viewers && viewersOver(projected) ? { viewers } : {}),
     // Protocol 5 has no shares: 奖池还剩 instead, a draft's whole pool too.
     ...(pool !== null
@@ -814,6 +868,7 @@ export async function createActivity(
     await requireCodeHongbao(env, authorId);
   if (input.activity.pageUrl) await requirePageSwitch(env);
   if (balance) await requireBalanceFunding(env);
+  if (input.activity.allowRaise) await requireRaiseSwitch(env);
   const pointsSystem = points
     ? await requirePointsFunding(env, input.activity, true)
     : null;
@@ -861,8 +916,8 @@ export async function createActivity(
   try {
     await env.DB.batch([
       env.DB.prepare(`INSERT INTO activities
-        (id, author_id, creation_request_id, creation_digest, title, reward_type, participation_mode, merchant_id, payment_mode, funding, force_dedicated, join_square, topic_id, post_number, allocation, config, total_count, draw_state, created_at, updated_at, points_system_id, allow_tokens)
-        VALUES (?, CASE WHEN ?=0 OR EXISTS(SELECT 1 FROM users WHERE id=? AND active=1) THEN ? ELSE NULL END, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`).bind(
+        (id, author_id, creation_request_id, creation_digest, title, reward_type, participation_mode, merchant_id, payment_mode, funding, force_dedicated, join_square, topic_id, post_number, allocation, config, total_count, draw_state, created_at, updated_at, points_system_id, allow_tokens, allow_raise)
+        VALUES (?, CASE WHEN ?=0 OR EXISTS(SELECT 1 FROM users WHERE id=? AND active=1) THEN ? ELSE NULL END, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`).bind(
         id,
         1,
         authorId,
@@ -883,13 +938,14 @@ export async function createActivity(
         normalizeTopicLink(config.topicUrl)?.topicId ?? null,
         normalizeTopicLink(config.topicUrl)?.postNumber ?? 1,
         config.allocation,
-        JSON.stringify(config),
+        configJson(config),
         ldcRewardCount(input.activity),
         input.activity.money.mode === "timed_draw" ? "waiting" : null,
         now,
         now,
         pointsSystem?.id ?? null,
         Number(config.allowTokens ?? true),
+        Number(config.allowRaise ?? false),
       ),
       insertPasswordRows(env.DB, passwords),
       insertInventoryRows(env.DB, inventory),
@@ -989,6 +1045,8 @@ export async function updateActivity(
     invalidActivity("开放后不能修改从哪发");
   if (balance && row.openedAt === null && row.funding !== "balance")
     await requireBalanceFunding(env);
+  if (input.activity.allowRaise && !row.allowRaise)
+    await requireRaiseSwitch(env);
   // 三方积分 (docs/third-party-points-design.md §8): checked while a draft,
   // on offer only when chosen now; a key, or a system paused since, is
   // opening's to check (07 发多少; sweep 2026-11-21).
@@ -1179,7 +1237,10 @@ export async function updateActivity(
       version = CASE WHEN version = ? AND author_id = ? AND deleted_at IS NULL
       AND (?=0 OR EXISTS(SELECT 1 FROM users WHERE id=activities.author_id AND active=1))
       THEN version + 1 ELSE NULL END,
-      title = ?, reward_type = ?, participation_mode = ?, merchant_id = ?, payment_mode = ?, funding = ?, force_dedicated = ?, join_square = ?, topic_id = ?, post_number = ?, allocation = ?, config = ?, total_count = ?, draw_state = ?, updated_at = ?, deadline = ?, points_system_id = ?, allow_tokens = ?
+      title = ?, reward_type = ?, participation_mode = ?, merchant_id = ?, payment_mode = ?, funding = ?, force_dedicated = ?, join_square = ?, topic_id = ?, post_number = ?, allocation = ?, config = ?,
+      -- Opened, it is what 加名额 made it, not the config's (raise-design §4.6).
+      total_count = CASE WHEN opened_at IS NULL THEN ? ELSE total_count END,
+      draw_state = ?, updated_at = ?, deadline = ?, points_system_id = ?, allow_tokens = ?, allow_raise = ?
       WHERE id = ?`).bind(
       input.version,
       authorId,
@@ -1195,7 +1256,7 @@ export async function updateActivity(
       normalizeTopicLink(config.topicUrl)?.topicId ?? null,
       normalizeTopicLink(config.topicUrl)?.postNumber ?? 1,
       config.allocation,
-      JSON.stringify(config),
+      configJson(config),
       ldcRewardCount(input.activity),
       row.openedAt === null
         ? input.activity.money.mode === "timed_draw"
@@ -1207,6 +1268,8 @@ export async function updateActivity(
       points ? (input.activity.pointsSystemId ?? null) : null,
       // 允许用令牌领: its sender's to change, opened or not (§8).
       Number(config.allowTokens ?? true),
+      // 允许加注: the same.
+      Number(config.allowRaise ?? false),
       id,
     ),
   ];
@@ -1644,7 +1707,7 @@ export async function openActivity(
         codeOpeningDay(),
         Number(testPermission),
         expectedCredentialVersion,
-        JSON.stringify(config),
+        configJson(config),
         now,
         now,
         openingDeadlineValue,

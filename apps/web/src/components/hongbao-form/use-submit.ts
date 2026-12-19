@@ -28,6 +28,7 @@ import {
   openedInputOf,
   sameInput,
   withDefaultTitle,
+  withRaiseSent,
 } from "./form-state";
 import { type KeptForm, keepForm } from "./kept-form";
 
@@ -94,6 +95,7 @@ export function useSubmit({
   form,
   baseline,
   dirty,
+  raiseOffered,
   scheduleAt = null,
   onSaved,
   onSettled,
@@ -106,6 +108,8 @@ export function useSubmit({
   /** What the form started from, or last saved. */
   baseline: FormState;
   dirty: boolean;
+  /** 允许加注 is shown: the site's 加注 switch is on (raise-design §3.8). */
+  raiseOffered: boolean;
   /** 定时开放 (scheduled-opening §1): the primary press times it instead. */
   scheduleAt?: number | null;
   /** After a save that stays on the page (📝): the header shows the change. */
@@ -323,7 +327,11 @@ export function useSubmit({
     // Whatever 从哪发 says, the draft saves; opening is checked by the
     // server, the draft kept (07 发多少): no merchant, its 密钥 turned
     // down, 🐟额 short, no 三方积分 key.
-    const payload = withDefaultTitle(form);
+    const payload = withRaiseSent(
+      withDefaultTitle(form),
+      raiseOffered,
+      activity?.config.allowRaise === true,
+    );
     // A draft is paid by the current merchant; an opened one keeps its own.
     const input =
       activity && opened

@@ -25,6 +25,7 @@ const balanceLabels: Record<
   topupOpenEnabled: ["转入对所有人开放", (value) => (value ? "开" : "关")],
   withdrawEnabled: ["转出", (value) => (value ? "开" : "关")],
   hongbaoEnabled: ["🐟额红包", (value) => (value ? "开" : "关")],
+  raiseEnabled: ["加注", (value) => (value ? "开" : "关")],
   transferEnabled: ["转账", (value) => (value ? "开" : "关")],
   pageEnabled: ["附带网页", (value) => (value ? "开" : "关")],
   tipEnabled: ["打赏", (value) => (value ? "开" : "关")],

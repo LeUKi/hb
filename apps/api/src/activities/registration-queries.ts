@@ -519,19 +519,22 @@ export async function accountHistorySummary(
     (SELECT COALESCE(SUM(${claimAmount}),0) ${claimJoins}
       WHERE a.author_id=? AND a.reward_type='ldc' AND a.deleted_at IS NULL AND ${othersOnly} AND ${delivered}) AS sentMinor,
     (SELECT COALESCE(SUM(${claimAmount}),0) ${claimJoins}
-      WHERE c.user_id=? AND a.reward_type='ldc' AND a.deleted_at IS NULL AND ${othersOnly} AND ${delivered}) AS receivedMinor`)
-    .bind(userId, userId, userId, userId, userId)
+      WHERE c.user_id=? AND a.reward_type='ldc' AND a.deleted_at IS NULL AND ${othersOnly} AND ${delivered}) AS receivedMinor,
+    (SELECT COUNT(*) FROM activity_raises WHERE user_id=?) AS raisedCount`)
+    .bind(userId, userId, userId, userId, userId, userId)
     .first<{
       initiatedCount: number;
       participatedCount: number;
       sentMinor: number;
       receivedMinor: number;
+      raisedCount: number;
     }>();
   return {
     initiatedCount: result?.initiatedCount ?? 0,
     participatedCount: result?.participatedCount ?? 0,
     sentAmount: formatAmount(result?.sentMinor ?? 0),
     receivedAmount: formatAmount(result?.receivedMinor ?? 0),
+    raisedCount: result?.raisedCount ?? 0,
   };
 }
 

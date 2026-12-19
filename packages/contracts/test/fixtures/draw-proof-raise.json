@@ -1,0 +1,152 @@
+{
+  "queues": [
+    {
+      "activityId": "6f1c2a9e-3b7d-4c55-9a1e-2d4b8f0c7e31",
+      "secret": "a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7",
+      "commitment": "6231e728804eaca90e08ad1c134c4f677842f1dee16b44ddf2c6a71aae055266",
+      "money": {
+        "mode": "random",
+        "algorithm": "double_mean_v1",
+        "totalAmount": "8.88",
+        "count": 6
+      },
+      "openedAt": "2026-12-20T00:00:00.000Z",
+      "claimed": 5,
+      "raises": [
+        {
+          "id": "00000000-0000-4000-9000-000000000001",
+          "seq": 1,
+          "kind": "amount",
+          "at": 1797724921000,
+          "amountMinor": 130,
+          "shares": 0,
+          "claimedBefore": 2,
+          "totalBefore": 6
+        },
+        {
+          "id": "00000000-0000-4000-9000-000000000002",
+          "seq": 2,
+          "kind": "shares",
+          "at": 1797724982000,
+          "amountMinor": 450,
+          "shares": 2,
+          "claimedBefore": 3,
+          "totalBefore": 6,
+          "commitment": "4e12324595cf5fa676a64ed1a8a8ec33ab4346bf9d28fdcecea56b11efcaa3e7",
+          "secret": "3982dc3664100f48791255450c54d758b3e3d99bb845c7d62eade5672387d442"
+        },
+        {
+          "id": "00000000-0000-4000-9000-000000000003",
+          "seq": 3,
+          "kind": "amount",
+          "at": 1797725043000,
+          "amountMinor": 101,
+          "shares": 0,
+          "claimedBefore": 4,
+          "totalBefore": 8
+        }
+      ],
+      "opened": [107, 140, 403, 90, 65, 83],
+      "queue": [107, 140, 485, 108, 91, 116, 173, 349]
+    },
+    {
+      "activityId": "0b9d5e47-8a2f-4e61-b3c8-91f7d2a6e054",
+      "secret": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+      "commitment": "1a1a84c6708ee6af476b961de8219a3abf114dd6a8978e3a782ecd61ab7fe44a",
+      "money": {
+        "mode": "random",
+        "algorithm": "bounded_mean_v1",
+        "totalAmount": "100.00",
+        "count": 4
+      },
+      "openedAt": "2026-12-20T00:00:00.000Z",
+      "claimed": 4,
+      "raises": [
+        {
+          "id": "00000000-0000-4000-9000-000000000101",
+          "seq": 1,
+          "kind": "shares",
+          "at": 1797724801000,
+          "amountMinor": 7500,
+          "shares": 3,
+          "claimedBefore": 0,
+          "totalBefore": 4,
+          "commitment": "0ee944e2e7364f3faff19feb7ca7465e88b53e741c9cd1e7b98072784d2e2c4c",
+          "secret": "44be9e82fff526ccd8a442e28f0d29d7ff4404611d9a67a7255bd45c85dcf81d"
+        },
+        {
+          "id": "00000000-0000-4000-9000-000000000102",
+          "seq": 2,
+          "kind": "amount",
+          "at": 1797724802000,
+          "amountMinor": 1333,
+          "shares": 0,
+          "claimedBefore": 0,
+          "totalBefore": 7
+        },
+        {
+          "id": "00000000-0000-4000-9000-000000000103",
+          "seq": 3,
+          "kind": "shares",
+          "at": 1797724983000,
+          "amountMinor": 3000,
+          "shares": 1,
+          "claimedBefore": 3,
+          "totalBefore": 7,
+          "commitment": "974de53ef14278cdb82906822d879492c21f86f297a5d701209b101e5777cd58",
+          "secret": "9cb121335ff7382fc70bffaf8d6509111faf609608f4580467c36ee693572503"
+        }
+      ],
+      "opened": [2919, 3302, 2347, 1432],
+      "queue": [3141, 3554, 2526, 1541, 1712, 2733, 3626, 3000]
+    },
+    {
+      "activityId": "c3e8a1f0-5d27-4b9c-8e46-7a0f3b2d9c18",
+      "secret": "ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff",
+      "commitment": "0d63cb1a3275e2a52297c45aa3000cdb71b433b52748d1b9c803ee910d51c0cb",
+      "money": {
+        "mode": "custom",
+        "amounts": ["1.00", "2.50", "0.01", "6.66", "3.00"]
+      },
+      "openedAt": "2026-12-20T00:00:00.000Z",
+      "claimed": 3,
+      "raises": [
+        {
+          "id": "00000000-0000-4000-9000-000000000201",
+          "seq": 1,
+          "kind": "amount",
+          "at": 1797724861000,
+          "amountMinor": 777,
+          "shares": 0,
+          "claimedBefore": 1,
+          "totalBefore": 5
+        },
+        {
+          "id": "00000000-0000-4000-9000-000000000202",
+          "seq": 2,
+          "kind": "shares",
+          "at": 1797724862000,
+          "amountMinor": 1600,
+          "shares": 4,
+          "claimedBefore": 1,
+          "totalBefore": 5,
+          "commitment": "e4c0c9d3909dbb64c1c8b8d4400838f0716def3f12465f2314c6798db221d0b3",
+          "secret": "449d076ad7075611fb8dc799a197b7c4d7fc499ea55ab2ca6480dbe151b94687",
+          "amounts": [500, 100, 900, 100]
+        },
+        {
+          "id": "00000000-0000-4000-9000-000000000203",
+          "seq": 3,
+          "kind": "amount",
+          "at": 1797724983000,
+          "amountMinor": 100,
+          "shares": 0,
+          "claimedBefore": 3,
+          "totalBefore": 9
+        }
+      ],
+      "opened": [666, 1, 250, 100, 300],
+      "queue": [666, 2, 549, 228, 685, 936, 104, 104, 520]
+    }
+  ]
+}

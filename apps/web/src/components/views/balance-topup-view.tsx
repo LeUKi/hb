@@ -1,14 +1,18 @@
 import type { BalanceTopup } from "@hb/contracts";
-import { ExternalLink, RotateCw } from "lucide-react";
+import { ChevronRight, ExternalLink, RotateCw } from "lucide-react";
 import { useState } from "react";
 import { ActivityRequestError, failureText } from "../../lib/activities";
+import { activityPath } from "../../lib/activity-route";
 import { goToCashier, useTopup, useTopupActions } from "../../lib/balance";
 import type { PaymentStep } from "../../lib/payments";
+import { peekRaiseReturn } from "../../lib/raise-return";
 import { clockSeconds, fullTime } from "../../lib/roster-time";
 import { type SessionUser, useSessionUser } from "../../lib/session";
+import { useOmniboxController } from "../omnibox/use-omnibox-controller";
 import { InfoList, Page, PageHeader, PageSection, Panel } from "../page/page";
 import { PageLoad, queryLoad } from "../page/page-state";
 import { Button } from "../ui/button";
+import { ButtonLink } from "../ui/button-link";
 import { CopyButton } from "../ui/copy-button";
 import { Fish, fishText } from "../ui/fish";
 import { MorphLabel } from "../ui/morph-label";
@@ -68,6 +72,9 @@ function Topup({ user, id }: { user: SessionUser; id: string }) {
   const query = useTopup(user.id, id);
   const { pay } = useTopupActions(user.id);
   const [error, setError] = useState<string | null>(null);
+  // Came here from a 加注 short of 🐟 (docs/raise-design.md §3.2).
+  const { leaveTo } = useOmniboxController();
+  const [from] = useState(() => peekRaiseReturn(user.id));
   if (query.error instanceof ActivityRequestError && query.error.status === 404)
     return (
       <MessageView
@@ -104,7 +111,7 @@ function Topup({ user, id }: { user: SessionUser; id: string }) {
             title="转入"
             description={clockSeconds(topup.createdAt)}
           />
-          <Panel className="grid gap-4 p-5">
+          <Panel className="flex flex-col gap-4 p-5">
             <div className="flex flex-wrap items-center justify-between gap-3">
               <p className="text-2xl font-semibold text-ink">
                 <Fish minor={topup.creditMinor} signed />
@@ -124,6 +131,19 @@ function Topup({ user, id }: { user: SessionUser; id: string }) {
                       : "等你在 Credit 站确认。"}
               </MorphLabel>
             </p>
+            <Reveal show={topup.status === "credited" && from !== null}>
+              {from && (
+                <ButtonLink
+                  href={activityPath(from.id)}
+                  onGo={() => void leaveTo({ to: "activity", id: from.id })}
+                  variant="secondary"
+                  title={from.title}
+                >
+                  回到刚才的红包
+                  <ChevronRight aria-hidden="true" />
+                </ButtonLink>
+              )}
+            </Reveal>
             <Reveal show={payable || topup.status === "unpaid"}>
               <div className="flex flex-wrap items-center gap-2">
                 {payable && (

@@ -5,13 +5,18 @@ import { Check, ChevronRight, LoaderCircle, X } from "lucide-react";
 import { type ReactNode, useRef, useState } from "react";
 import { activityCode, activityPath } from "../../lib/activity-route";
 import {
+  batchesMatch,
   claimedInOrder,
   commitmentMatches,
   drandRoundUrl,
+  isRaised,
+  knownVersion,
   nodesAgree,
   proofKey,
   queueMatches,
+  raisesMatch,
   readProofData,
+  replayMatches,
   resultMatches,
   rosterMatches,
   seedMatches,
@@ -49,21 +54,27 @@ export function ShortHex({ value, label }: { value: string; label: string }) {
 export function DrawProofLine({
   proof,
   done,
+  raised = false,
   onOpen,
 }: {
   proof: DrawProof;
   /** Drawn, or (a queue) ended: the proof can be checked. */
   done: boolean;
+  /** Somebody raised it (加注, docs/raise-design.md §3.10). */
+  raised?: boolean;
   onOpen: () => void;
 }) {
+  const queueText = raised
+    ? "原来的金额和顺序在开放时已经封存，加注按公开的算法加上去"
+    : done
+      ? "金额和顺序在开放时封存"
+      : "金额和顺序已在开放时封存";
   const [text, action] =
     proof.kind === "draw"
       ? done
         ? [`用 ${roundText(proof.round)}随机数开奖`, "开奖证明"]
         : [`截止后用 ${roundText(proof.round)}随机数开奖`, "怎么开奖"]
-      : done
-        ? ["金额和顺序在开放时封存", "发放证明"]
-        : ["金额和顺序已在开放时封存", "怎么发的"];
+      : [queueText, done ? "发放证明" : "怎么发的"];
   return (
     <p className="flex items-center justify-between gap-2 text-xs text-ink-3">
       <span className="min-w-0">{text}</span>
@@ -99,36 +110,42 @@ export function StepIcon({ state }: { state: StepState }) {
 /** One step of a check: true when what it redoes matches what was published. */
 export type ProofStep = () => boolean | Promise<boolean>;
 
+/** The steps to run; "outdated" for data of a version not known here. */
+export type ProofSteps = ProofStep[] | "outdated";
+
 /**
  * Runs a check step by step, each held a moment so it can be followed; it
  * stops at the first step that does not match, or whose data did not come.
  */
 export function useProofCheck(count: number) {
   const [states, setStates] = useState<StepState[] | null>(null);
-  const [problem, setProblem] = useState<"mismatch" | "unavailable" | null>(
-    null,
-  );
+  const [problem, setProblem] = useState<
+    "mismatch" | "unavailable" | "outdated" | null
+  >(null);
   const run = useRef(0);
-  const at = (done: number, current: StepState = "running"): StepState[] =>
-    Array.from({ length: count }, (_, index) =>
-      index < done ? "done" : index === done ? current : "waiting",
-    );
-  const start = async (load: () => Promise<ProofStep[]>) => {
+  const start = async (load: () => Promise<ProofSteps>) => {
     const id = ++run.current;
+    // As many as the data turns out to take, once it is here.
+    let length = count;
+    const at = (done: number, current: StepState = "running"): StepState[] =>
+      Array.from({ length }, (_, index) =>
+        index < done ? "done" : index === done ? current : "waiting",
+      );
     setProblem(null);
     setStates(at(0));
-    let steps: ProofStep[];
+    let steps: ProofSteps;
     try {
       steps = await load();
     } catch {
       steps = [];
     }
-    if (steps.length === 0) {
+    if (steps === "outdated" || steps.length === 0) {
       if (id !== run.current) return;
       setStates(at(0, "failed"));
-      setProblem("unavailable");
+      setProblem(steps === "outdated" ? "outdated" : "unavailable");
       return;
     }
+    length = steps.length;
     for (const [index, step] of steps.entries()) {
       const started = Date.now();
       let outcome: "done" | "mismatch" | "unavailable";
@@ -184,6 +201,10 @@ export function ProofOutcome({
           <Callout tone="danger" title="对不上">
             打叉的那一步，重算的结果和公布的不一样。
           </Callout>
+        ) : check.problem === "outdated" ? (
+          <Callout tone="warning" title="没能验证">
+            这份数据要用新版的验证脚本。
+          </Callout>
         ) : (
           <Callout tone="warning" title="没能验证">
             没取到需要的数据，稍后再试一次。
@@ -228,6 +249,7 @@ export function DrawProofDialog({
   activityId,
   proof,
   done,
+  raised: raisedHere = false,
   people,
 }: {
   open: boolean;
@@ -235,21 +257,29 @@ export function DrawProofDialog({
   activityId: string;
   proof: DrawProof;
   done: boolean;
+  /** Somebody raised it (加注, docs/raise-design.md §3.10). */
+  raised?: boolean;
   /** Signed up (a draw) or claimed (a queue). */
   people: number | null;
 }) {
   const navigate = useNavigate();
   const client = useQueryClient();
   const draw = proof.kind === "draw";
+  // The data read says so too, should the 红包 as shown be behind it.
+  const [raisedThere, setRaisedThere] = useState(false);
+  const raised = raisedHere || raisedThere;
   const steps = draw
     ? [
         `取 ${roundText(proof.round)}随机数`,
         people === null ? "读报名名单" : `读报名名单（${people} 人）`,
+        ...(raised ? ["核对加注指纹"] : []),
         "重算中奖者和金额",
       ]
     : [
         "核对封存值",
+        ...(raised ? ["核对每批加注的封存值"] : []),
         "重算金额和顺序",
+        ...(raised ? ["按加注重算队列"] : []),
         people === null ? "对照领取名单" : `对照领取名单（${people} 人）`,
       ];
   const check = useProofCheck(steps.length);
@@ -260,19 +290,24 @@ export function DrawProofDialog({
         queryFn: ({ signal }) => readProofData(activityId, signal),
         staleTime: 0,
       });
+      if (data.kind === "none") return [];
+      if (!knownVersion(data)) return "outdated";
+      const raisedData = isRaised(data);
+      setRaisedThere(raisedData);
       if (data.kind === "draw")
         return [
           () => nodesAgree(data),
           () => rosterMatches(data),
+          ...(raisedData ? [() => raisesMatch(data)] : []),
           () => seedMatches(data) && resultMatches(data),
         ];
-      if (data.kind === "queue")
-        return [
-          () => commitmentMatches(data),
-          () => queueMatches(data),
-          () => claimedInOrder(data),
-        ];
-      return [];
+      return [
+        () => commitmentMatches(data),
+        ...(raisedData ? [() => batchesMatch(data)] : []),
+        () => queueMatches(data),
+        ...(raisedData ? [() => replayMatches(data)] : []),
+        () => claimedInOrder(data),
+      ];
     });
   const at = draw ? clockSeconds(Date.parse(proof.roundAt)) : "";
   const lines: { label: string; value: ReactNode }[] = draw
@@ -331,9 +366,15 @@ export function DrawProofDialog({
     ? done
       ? "中奖者和金额，由截止后的一轮 drand 公开随机数和报名名单算出。开奖前谁都不知道这个随机数。"
       : "截止后，用截止之后的一轮 drand 公开随机数开奖，开奖前谁都不知道这个随机数。开奖后可以在这里自己验证。"
-    : done
-      ? "金额和顺序在开放时定好并封存，按领取先后依次发出。结束后公开了种子，可以核对没有改过。"
-      : "金额和顺序在开放时定好并封存，按领取先后依次发出。结束后公开种子，到时可以核对没有改过。";
+    : raised
+      ? `原来的金额和顺序在开放时定好并封存，按领取先后依次发出。加的金额按公开的算法加到没领的份上，加的名额排在最后。${
+          done
+            ? "结束后公开了种子，可以连同每笔加注一起核对。"
+            : "结束后公开种子，到时可以连同每笔加注一起核对。"
+        }`
+      : done
+        ? "金额和顺序在开放时定好并封存，按领取先后依次发出。结束后公开了种子，可以核对没有改过。"
+        : "金额和顺序在开放时定好并封存，按领取先后依次发出。结束后公开种子，到时可以核对没有改过。";
   return (
     <ConfirmDialog
       open={open}

@@ -2,7 +2,11 @@
 // while its switch is on (since 2026-10-30, the user: “完全放开”; it was
 // 🐟额 PLUS's), the 红包 page's read of it (none while the switch is off),
 // the 站长's 停用 of one, and whether a page lets this site show it at all.
-import type { AttachedPageCheck, PublicActivity } from "@hb/contracts";
+import type {
+  AttachedPageCheck,
+  BalanceSettings,
+  PublicActivity,
+} from "@hb/contracts";
 import { readBalanceSettings } from "../balance/settings";
 import type { ApiBindings } from "../env";
 import { ActivityError } from "./errors";
@@ -27,15 +31,15 @@ export function attachedPageLocked(stopped: boolean): never {
 }
 
 /**
- * A 红包's public read with its page only while the switch is on: read
- * only for a 红包 that has one, so others cost nothing.
+ * A 红包's public read with its page only while the switch is on. The
+ * settings are read for a 红包 that has one (or takes 加注), so others cost
+ * nothing: null for those.
  */
-export async function withPageSwitch<T extends Pick<PublicActivity, "page">>(
-  env: ApiBindings,
+export function withPageSwitch<T extends Pick<PublicActivity, "page">>(
   activity: T,
-): Promise<T> {
-  if (!activity.page || (await readBalanceSettings(env)).pageEnabled)
-    return activity;
+  settings: Pick<BalanceSettings, "pageEnabled"> | null,
+): T {
+  if (!activity.page || settings?.pageEnabled) return activity;
   const { page: _page, ...rest } = activity;
   return rest as T;
 }

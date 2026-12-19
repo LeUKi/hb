@@ -1,11 +1,16 @@
 import { LDC_UNIT } from "@hb/contracts";
+import { useRouter } from "@tanstack/react-router";
 import { useSetAtom } from "jotai";
-import { type RefObject, useEffect, useRef } from "react";
+import { type RefObject, useEffect, useRef, useState } from "react";
 import { useCoverLook } from "../../lib/activity-facts";
 import { cn } from "../../lib/cn";
 import type { HongbaoActivity } from "../../lib/hongbao";
 import { useActivityLive } from "../../lib/live";
+import { switchOverlay } from "../../lib/overlay";
+import { forgetRaiseReturn } from "../../lib/raise-return";
+import { useSessionUser } from "../../lib/session";
 import { activeUnitAtom } from "../../lib/units";
+import { useKeptOnceRequest } from "../balance/transfer";
 import { AuthorTools } from "../hongbao/author-tools";
 import { CodeEntry } from "../hongbao/code-section";
 import { InfoNote } from "../hongbao/details";
@@ -18,8 +23,11 @@ import { PageActions } from "../hongbao/page-actions";
 import { Sparks } from "../hongbao/parts";
 import { PasswordSection } from "../hongbao/passwords";
 import { PlayAgain } from "../hongbao/play-again";
+import { RaiseDialog, raiseOnceKey } from "../hongbao/raise-dialog";
+import { RaiseLine } from "../hongbao/raise-line";
 import { type HongbaoData, useHongbao } from "../hongbao/use-hongbao";
 import { useHongbaoPageData } from "../hongbao/use-hongbao-data";
+import { useOmniboxController } from "../omnibox/use-omnibox-controller";
 import { RefreshContext, RefreshNotice } from "../page/page";
 import { LoadError, usePageLoad } from "../page/page-state";
 import { useWindowInfo } from "../shell/window-info";
@@ -116,6 +124,19 @@ function HongbaoPage({
     setUnit(activity.unit);
     return () => setUnit(LDC_UNIT);
   }, [activity.unit, setUnit]);
+  // 加注 (docs/raise-design.md): the 红包's own answer, the same for all.
+  const user = useSessionUser();
+  const { openAccount } = useOmniboxController();
+  const router = useRouter();
+  const [raising, setRaising] = useState(false);
+  const { raise } = activity;
+  // One whose answer never came can still be asked about, 领完 or not.
+  const unsure = useKeptOnceRequest(raiseOnceKey(activity.id), user?.id ?? "");
+  const mayRaise =
+    Boolean(raise?.on && (raise.everyone || data.author)) ||
+    unsure.kept() !== undefined;
+  // Back here: nothing left to go back to from 转入.
+  useEffect(() => forgetRaiseReturn(activity.id), [activity.id]);
   const info = useWindowInfo();
   const sizes = hongbaoSizes(info);
   const { view, passwords, phase, fresh, reveal, reduced } = hongbao;
@@ -158,7 +179,29 @@ function HongbaoPage({
         hongbao={hongbao}
         arriveFrom={arriveFrom}
         fromRed={fromRed}
+        raiseLine={(motions) => (
+          <RaiseLine
+            activity={activity}
+            mayRaise={mayRaise}
+            onList={() =>
+              switchOverlay(router, { panel: "roster", panelTab: "raises" })
+            }
+            onRaise={() => (user ? setRaising(true) : openAccount())}
+            motions={motions}
+          />
+        )}
       />
+      {user && (raise || raising) && (
+        <RaiseDialog
+          key={user.id}
+          open={raising}
+          onClose={() => setRaising(false)}
+          activity={activity}
+          view={view}
+          author={data.author}
+          user={user}
+        />
+      )}
       <div
         className="hb-under-cover mx-auto flex w-full max-w-[36rem] flex-col gap-8 px-5 pt-8 transition-[padding] duration-[420ms] ease-[cubic-bezier(0.2,0,0,1)] @wide/window:px-8"
         data-morph-children="move"

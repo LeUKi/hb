@@ -54,18 +54,20 @@ function withdrawalNeedsLook(now = Date.now()) {
 /**
  * Where the ledger disagrees with itself (none, normally; the triggers in
  * 0029, 0030 and 0033 keep it so): an account against its entries or its
- * locks, a 转出 against its lock or its payment, a 🐟额红包 against its lock
- * and its claims (docs/balance-design.md §14).
+ * locks, a 转出 against its lock or its payment, a 🐟额红包 against its lock,
+ * its claims (docs/balance-design.md §14) and its 加注.
  */
 const MISMATCHES = `WITH lock_flows AS MATERIALIZED (
   -- What each lock gave out and what its claims took in, summed in one pass:
   -- per lock, three sums over the whole of balance_entries (no index by
   -- lock) read it three times for every 🐟额红包 (06 §12).
   SELECT lock_id,
+    SUM(CASE WHEN kind='lock' THEN locked_delta_minor ELSE 0 END) AS opened,
+    SUM(CASE WHEN kind='raise_lock' THEN locked_delta_minor ELSE 0 END) AS raised,
     -SUM(CASE WHEN kind IN ('deduct','unlock') THEN locked_delta_minor ELSE 0 END) AS released,
     -SUM(CASE WHEN kind='deduct' THEN locked_delta_minor ELSE 0 END) AS deducted,
     SUM(CASE WHEN kind='hongbao' THEN available_delta_minor ELSE 0 END) AS paid
-  FROM balance_entries WHERE kind IN ('deduct','unlock','hongbao') GROUP BY lock_id)
+  FROM balance_entries WHERE kind IN ('lock','raise_lock','deduct','unlock','hongbao') GROUP BY lock_id)
 SELECT
   (SELECT COUNT(*) FROM balance_accounts a WHERE
     a.available_minor!=COALESCE((SELECT SUM(e.available_delta_minor) FROM balance_entries e WHERE e.user_id=a.user_id),0)
@@ -83,7 +85,19 @@ SELECT
     -- lock has its 扣走 and no 领到, and is not one of these).
     OR EXISTS(SELECT 1 FROM balance_locks l LEFT JOIN lock_flows f ON f.lock_id=l.id
       WHERE l.activity_id=a.id AND (l.amount_minor != l.remaining_minor + COALESCE(f.released,0)
-        OR COALESCE(f.deducted,0) != COALESCE(f.paid,0)))))
+        OR COALESCE(f.deducted,0) != COALESCE(f.paid,0)
+        -- It holds what the opening locked and every 加注 since (raise-design §4.4).
+        OR l.amount_minor != COALESCE(f.opened,0) + COALESCE(f.raised,0)))
+    -- What it says its 加注 came to is what they came to.
+    OR (a.raise_count,a.raised_minor,a.raised_shares) != (SELECT COUNT(*),COALESCE(SUM(r.amount_minor),0),
+      COALESCE(SUM(r.share_count),0) FROM activity_raises r WHERE r.activity_id=a.id)))
+  -- A 加注: one entry out of its maker's 可用, one into its 红包's lock, both
+  -- for its amount (raise-design §4.3).
+  + (SELECT COUNT(*) FROM activity_raises r WHERE NOT EXISTS(
+    SELECT 1 FROM balance_entries o JOIN balance_entries i ON i.raise_id=o.raise_id AND i.kind='raise_lock' AND i.lock_id=o.lock_id
+    JOIN balance_locks l ON l.id=o.lock_id AND l.activity_id=r.activity_id AND l.user_id=i.user_id
+    WHERE o.raise_id=r.id AND o.kind='raise' AND o.user_id=r.user_id
+      AND -o.available_delta_minor=r.amount_minor AND i.locked_delta_minor=r.amount_minor))
   -- Each claim of a 🐟额红包: one share out of the lock, the same share in.
   + (SELECT COUNT(*) FROM claims c JOIN activities a ON a.id=c.activity_id WHERE a.funding='balance'
     AND NOT EXISTS(SELECT 1 FROM balance_entries d JOIN balance_entries h ON h.claim_id=d.claim_id AND h.kind='hongbao'
@@ -446,7 +460,7 @@ export async function adminUserBalance(
 ) {
   const [account, records, member, apiKeys, invited] = await Promise.all([
     readAccount(env, userId),
-    listRecords(env, userId, "all", cursor),
+    listRecords(env, userId, "all", cursor, { locked: true }),
     memberOf(env, userId),
     listApiKeys(env, userId),
     // 邀请开通: the people this one invited who accepted.

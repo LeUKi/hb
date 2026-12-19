@@ -3,6 +3,7 @@ import type {
   ActivityParticipationResponse,
   ActivityPasswords,
   ActivityPoints,
+  ActivityRaise,
   AmountUnit,
   AttachedPage,
   AuthorClaim,
@@ -107,6 +108,22 @@ export type HongbaoActivity = {
   openedAt?: number;
   /** 在看人数 once it is over (docs/viewer-stats-design.md). */
   viewers?: ViewerStats;
+  /**
+   * 加注 (docs/raise-design.md): whether it takes one now, and what was
+   * added; a 模糊 红包's amount for its sender only.
+   */
+  raise?: ActivityRaise;
+  /** A 模糊 红包's numbers, from its sender's own read. */
+  own?: {
+    totalAmount: string;
+    total: number;
+    claimed: number;
+    /** 限时开奖: who signed up, and 报名上限. */
+    registered: number | null;
+    limit: number | null;
+  };
+  /** 限时开奖: 人数不足时发完奖池. */
+  fillPool?: boolean;
 };
 
 export type DurationUnit = "seconds" | "minutes" | "hours" | "days";
@@ -305,6 +322,29 @@ export function hongbaoOf(
     ...(reward?.minEach ? { minEach: reward.minEach } : {}),
     ...(config?.judge ? { senderCode: config.judge.code } : {}),
     ...(activity.page ? { page: activity.page } : {}),
+    ...(activity.raise
+      ? {
+          raise: {
+            ...activity.raise,
+            // Only what the public read leaves out: it is the newer one.
+            ...(activity.raise.amount === undefined && managed?.raise
+              ? { amount: managed.raise.amount }
+              : {}),
+          },
+        }
+      : {}),
+    ...(managed && activity.quantity.mode === "fuzzy"
+      ? {
+          own: {
+            totalAmount: managed.reward?.totalAmount ?? "",
+            total: managed.totalCount,
+            claimed: managed.claimedCount,
+            registered: managed.draw?.registeredCount ?? null,
+            limit: managed.draw?.participantLimit ?? null,
+          },
+        }
+      : {}),
+    ...(reward?.distributeFullPool ? { fillPool: true } : {}),
   };
 }
 

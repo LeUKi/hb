@@ -215,6 +215,9 @@ function AdjustmentRow({
 
 export const hongbaoWords = {
   sent: "发红包",
+  raised: "加注",
+  // An admin's read only (balance/ledger.ts): what others added to theirs.
+  raiseLocked: "收到加注（锁定）",
   refund: "红包结束退回",
   untimed: "取消定时退回",
   received: "领到红包",

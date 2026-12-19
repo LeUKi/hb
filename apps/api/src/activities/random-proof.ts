@@ -7,12 +7,15 @@ import {
   drandRoundAt,
   drandRoundMatches,
   drawSeed,
+  drawSeedV3,
   hasQueue,
   type LdcActivityInput,
   type LdcMoney,
   queueAmountsV2,
   queueCommitment,
   queueSeed,
+  raiseCommitment,
+  raiseHash,
   rosterHash,
 } from "@hb/contracts";
 import { eq } from "drizzle-orm";
@@ -24,6 +27,9 @@ import type { DrawPlan } from "./draw-service";
 import { timedDrawMoney } from "./draw-storage";
 import { activityNotFound } from "./errors";
 import { databaseNow } from "./lifecycle";
+import { proofRaise, proofRaiseRows, type RaiseRow } from "./raise-queries";
+import { hidesRaises } from "./raise-rules";
+import { raiseSecretData } from "./raise-service";
 import {
   type ActivityRow,
   findActivity,
@@ -33,9 +39,12 @@ import {
 
 // 开奖证明 v2 (docs/draw-proof-design.md): a 限时开奖 drawn from the drand
 // round right after closing and its frozen roster; a 拼手气 (or 自定义 in
-// random order) handing out a queue sealed when it opened.
+// random order) handing out a queue sealed when it opened. One somebody
+// raised (加注) gives its data out as version 3 (docs/raise-design.md §6);
+// its rows keep 2.
 
 export const RANDOM_VERSION = 2;
+const RAISED_VERSION = 3;
 
 type ProofRow = typeof activityRandomProofs.$inferSelect;
 
@@ -108,7 +117,7 @@ export async function sealQueue(
   };
 }
 
-/** At closing: the round right after it, and the frozen roster's hash. */
+/** At closing: the round right after it, and the hashes of the frozen roster and 加注. */
 async function ensureDrawProof(env: ApiBindings, activityId: string) {
   const existing = await findRandomProof(env, activityId);
   if (existing) return existing;
@@ -126,9 +135,11 @@ async function ensureDrawProof(env: ApiBindings, activityId: string) {
     .all<{ id: string; ordinal: number }>();
   if (roster.results.length !== activity.registeredCount)
     throw new Error("Drawing roster is inconsistent");
+  // None comes in once it is settling (activity_raises_insert_guard).
+  const raises = await proofRaiseRows(env, activity);
   const round = drandRoundAfter(activity.drawClosedAt);
-  await env.DB.prepare(`INSERT OR IGNORE INTO activity_random_proofs (activity_id, kind, version, round, round_at, roster_hash, roster_count, created_at)
-    VALUES (?, 'draw', ?, ?, ?, ?, ?, ${databaseNow})`)
+  await env.DB.prepare(`INSERT OR IGNORE INTO activity_random_proofs (activity_id, kind, version, round, round_at, roster_hash, roster_count, raise_hash, raise_count, created_at)
+    VALUES (?, 'draw', ?, ?, ?, ?, ?, ?, ?, ${databaseNow})`)
     .bind(
       activityId,
       RANDOM_VERSION,
@@ -141,6 +152,12 @@ async function ensureDrawProof(env: ApiBindings, activityId: string) {
         })),
       ),
       activity.registeredCount,
+      raises.length
+        ? raiseHash(
+            raises.map(({ raise }) => ({ ...raise, shares: raise.shareCount })),
+          )
+        : null,
+      raises.length || null,
     )
     .run();
   return findRandomProof(env, activityId);
@@ -215,18 +232,21 @@ export async function drawRandomness(env: ApiBindings, activityId: string) {
   for (const base of drandNodes(env)) {
     const value = await fetchRound(base, round);
     if (!value) continue;
+    const parts = {
+      activityId,
+      rosterHash: hash,
+      round,
+      randomness: value.randomness,
+    };
     try {
       await env.DB.prepare(`UPDATE activity_random_proofs SET randomness = ?, signature = ?, seed = ?, fetched_at = ${databaseNow}
         WHERE activity_id = ? AND kind = 'draw' AND randomness IS NULL`)
         .bind(
           value.randomness,
           value.signature,
-          drawSeed({
-            activityId,
-            rosterHash: hash,
-            round,
-            randomness: value.randomness,
-          }),
+          proof.raiseHash === null
+            ? drawSeed(parts)
+            : drawSeedV3({ ...parts, raiseHash: proof.raiseHash }),
           activityId,
         )
         .run();
@@ -293,13 +313,38 @@ function isOver(row: ActivityRow) {
   );
 }
 
-/** The queue's secret, once its 红包 is over: shown from then on, never changed. */
+/** A batch of new shares' secret, checked against its 封存值. */
+async function raiseSecret(env: ApiBindings, raise: RaiseRow) {
+  const { activityId, seq } = raise;
+  const secret = await decryptString(
+    raise.secretCiphertext as string,
+    env,
+    raiseSecretData(activityId, seq),
+  );
+  const amounts = raise.amounts
+    ? (JSON.parse(raise.amounts) as number[])
+    : null;
+  if (
+    raiseCommitment({ activityId, seq, secret, amounts }) !== raise.commitment
+  )
+    throw new Error("Sealed shares do not match their commitment");
+  return secret;
+}
+
+/**
+ * The queue's secret and its 加注's, once their 红包 is over: shown from then
+ * on, never changed. All of them or none, as the check needs every one.
+ */
 async function revealedSecret(
   env: ApiBindings,
   row: ActivityRow,
   proof: ProofRow,
+  raises: RaiseRow[],
 ) {
-  if (proof.secret) return proof.secret;
+  const sealed = raises.filter(
+    (raise) => raise.secretCiphertext !== null && raise.secret === null,
+  );
+  if (proof.secret && sealed.length === 0) return proof.secret;
   if (!isOver(row) || !proof.secretCiphertext || !proof.commitment) return null;
   const secret = await decryptString(
     proof.secretCiphertext,
@@ -308,16 +353,47 @@ async function revealedSecret(
   );
   if (queueCommitment(row.id, secret) !== proof.commitment)
     throw new Error("Sealed queue does not match its commitment");
+  const batches = await Promise.all(
+    sealed.map(async (raise) => ({
+      raise,
+      secret: await raiseSecret(env, raise),
+    })),
+  );
   try {
-    await env.DB.prepare(`UPDATE activity_random_proofs SET secret = ?, revealed_at = ${databaseNow}
-      WHERE activity_id = ? AND kind = 'queue' AND secret IS NULL`)
-      .bind(secret, row.id)
-      .run();
+    await env.DB.batch([
+      // Not when a 加注 came in since it was read, at the last moment of the
+      // deadline: that one would be missing. The next read has it.
+      env.DB.prepare(`UPDATE activity_random_proofs SET secret = ?1, revealed_at = ${databaseNow}
+        WHERE activity_id = ?2 AND kind = 'queue' AND secret IS NULL
+          AND EXISTS (SELECT 1 FROM activities WHERE id = ?2 AND raise_count = ?3)`).bind(
+        secret,
+        row.id,
+        row.raiseCount,
+      ),
+      ...(batches.length
+        ? [
+            env.DB.prepare(`WITH j(id, secret) AS MATERIALIZED (
+                SELECT json_extract(value, '$.id'), json_extract(value, '$.secret') FROM json_each(?)
+              )
+              UPDATE activity_raises AS r SET secret = j.secret, revealed_at = ${databaseNow}
+              FROM j WHERE r.id = j.id AND r.secret IS NULL`).bind(
+              JSON.stringify(
+                batches.map((batch) => ({
+                  id: batch.raise.id,
+                  secret: batch.secret,
+                })),
+              ),
+            ),
+          ]
+        : []),
+    ]);
   } catch {
     // D1's clock a moment behind the deadline: shown on the next read.
     return null;
   }
-  return (await findRandomProof(env, row.id))?.secret ?? null;
+  const shown = (await findRandomProof(env, row.id))?.secret ?? null;
+  if (shown) for (const batch of batches) batch.raise.secret = batch.secret;
+  return shown;
 }
 
 type ProfileRow = {
@@ -410,6 +486,13 @@ export async function activityProofData(
     .first<ProfileRow>();
   if (!author) activityNotFound();
   const money = (JSON.parse(row.config) as LdcActivityInput).money;
+  const raises = await proofRaiseRows(env, row);
+  const version = raises.length ? RAISED_VERSION : RANDOM_VERSION;
+  // Over, a 模糊 one's numbers are out (§2 there), and every batch's secret.
+  const raised = (over: boolean) =>
+    raises.map((raise) =>
+      proofRaise(raise, { numbers: over || !hidesRaises(row), over }),
+    );
   if (money.mode === "timed_draw") {
     const roster =
       await env.DB.prepare(`SELECT r.id, r.ordinal, r.registered_at, u.username, u.display_name, u.avatar_url
@@ -426,7 +509,7 @@ export async function activityProofData(
     const result = frozen?.seed ? await drawResult(env, row.id, drawn) : null;
     return {
       kind: "draw",
-      version: RANDOM_VERSION,
+      version,
       stage:
         row.drawState === "waiting"
           ? "registering"
@@ -463,6 +546,12 @@ export async function activityProofData(
           user: profile(entry),
         })),
       },
+      ...(raises.length
+        ? {
+            raises: raised(row.drawState !== "waiting"),
+            raiseHash: frozen?.raiseHash ?? null,
+          }
+        : {}),
       seed: frozen?.seed ?? null,
       result,
     };
@@ -473,7 +562,12 @@ export async function activityProofData(
     (money.mode !== "random" && money.mode !== "custom")
   )
     return { kind: "none" };
-  const secret = await revealedSecret(env, row, proof);
+  const secret = await revealedSecret(
+    env,
+    row,
+    proof,
+    raises.map(({ raise }) => raise),
+  );
   const ended =
     row.endedAt ??
     (row.deadline !== null && row.deadline <= Date.now() ? row.deadline : null);
@@ -493,7 +587,7 @@ export async function activityProofData(
       >();
   return {
     kind: "queue",
-    version: RANDOM_VERSION,
+    version,
     stage: secret ? "ended" : "running",
     activity: {
       id: row.id,
@@ -517,6 +611,7 @@ export async function activityProofData(
             }
           : null,
     })),
+    ...(raises.length ? { raises: raised(secret !== null) } : {}),
   };
 }
 

@@ -22,6 +22,11 @@ async function resetLegacyDb(db: D1Database) {
     .all<{ type: "table" | "view" | "trigger"; name: string }>();
   await db.prepare("PRAGMA foreign_keys=OFF").run();
   const tableOrder = [
+    // 🐟额 and 加注 (0029 on): before the claims, 红包 and people they name.
+    "balance_entries",
+    "balance_adjustments",
+    "balance_accounts",
+    "activity_raises",
     // 私信通知 (0066): before the people and 红包 they name.
     "notifications",
     "notification_settings",
@@ -289,6 +294,13 @@ it("upgrades a populated step-3 database without changing IDs, encrypted content
       points_stop_reason: null,
       // 0069: 允许用令牌领, on for every 红包 until its sender turns it off.
       allow_tokens: 1,
+      // 0080: nobody may add 🐟 to it, and nobody has.
+      allow_raise: 0,
+      raise_count: 0,
+      raise_people: 0,
+      raised_minor: 0,
+      raised_shares: 0,
+      raise_unit_minor: 0,
       version: Number(row.version) + 1,
       config: JSON.stringify({
         ...oldConfig,
@@ -631,6 +643,13 @@ it("upgrades populated simulated LDC payment data from 0008 through acceptance m
       points_stop_reason: null,
       // 0069: 允许用令牌领, on for every 红包 until its sender turns it off.
       allow_tokens: 1,
+      // 0080: nobody may add 🐟 to it, and nobody has.
+      allow_raise: 0,
+      raise_count: 0,
+      raise_people: 0,
+      raised_minor: 0,
+      raised_shares: 0,
+      raise_unit_minor: 0,
       version: Number(row.version) + 1,
       config: JSON.stringify({
         ...JSON.parse(String(row.config)),
@@ -1665,4 +1684,237 @@ it("0051 keeps a third-protocol 判定器, its 红包, judgments and 用量 as t
       .bind(crypto.randomUUID(), userId, fingerprint, digest, later)
       .run(),
   ).rejects.toThrow(/invalid_judge_check/);
+});
+
+it("0080 rebuilds 🐟额's entries with every row, index and trigger, reads nothing more for a claim, and takes old code's writes", async () => {
+  const testEnv = env as typeof env & {
+    TEST_LEGACY_DB: D1Database;
+    TEST_MIGRATIONS: D1Migration[];
+  };
+  const db = testEnv.TEST_LEGACY_DB;
+  await resetLegacyDb(db);
+  await applyD1Migrations(
+    db,
+    testEnv.TEST_MIGRATIONS.filter((migration) => migration.name < "0080"),
+  );
+  const now = Date.now();
+  const authorId = crypto.randomUUID();
+  const claimerIds = [crypto.randomUUID(), crypto.randomUUID()];
+  const people = [authorId, ...claimerIds];
+  const adjustmentId = crypto.randomUUID();
+  // Two alike, claimed from before and after; a 代码判定红包 of the kind
+  // opened before 0054, whose total_count old code rewrites as it is saved.
+  const [before, after] = [crypto.randomUUID(), crypto.randomUUID()];
+  const coded = crypto.randomUUID();
+  const activity = (id: string, mode: "fixed" | "code", total: number) =>
+    db
+      .prepare(
+        `INSERT INTO activities(id,author_id,creation_request_id,creation_digest,title,reward_type,participation_mode,
+          payment_mode,funding,force_dedicated,join_square,allocation,config,total_count,created_at,updated_at,opened_at,deadline)
+          VALUES(?,?,?,'digest','旧的🐟额红包','ldc',?,'real','balance',?,?,'sequential',?,?,?,?,?,?)`,
+      )
+      .bind(
+        id,
+        authorId,
+        crypto.randomUUID(),
+        mode === "code" ? "code" : "password",
+        Number(mode === "code"),
+        Number(mode === "code"),
+        JSON.stringify({
+          participationMode: mode === "code" ? "code" : "password",
+          money: { mode, totalAmount: "2.00", count: total },
+        }),
+        total,
+        now,
+        now,
+        now,
+        now + 3_600_000,
+      );
+  const lock = (id: string) => [
+    db
+      .prepare(
+        `INSERT INTO balance_locks(id,user_id,purpose,activity_id,amount_minor,remaining_minor,status,created_at,updated_at)
+          VALUES(?,?,'activity',?,200,200,'active',?,?)`,
+      )
+      .bind(`lock-${id}`, authorId, id, now, now),
+    db
+      .prepare(
+        "INSERT INTO balance_entries(id,user_id,kind,available_delta_minor,locked_delta_minor,lock_id,created_at) VALUES(?,?,'lock',-200,200,?,?)",
+      )
+      .bind(`entry-${id}`, authorId, `lock-${id}`, now),
+  ];
+  const share = (id: string, position: number) =>
+    db
+      .prepare(
+        "INSERT INTO reward_inventory(id,activity_id,position,kind,amount_minor,created_at) VALUES(?,?,?,'ldc',100,?)",
+      )
+      .bind(`share-${position}`, id, position, now);
+  await db.batch([
+    ...people.map((id, index) =>
+      db
+        .prepare(
+          "INSERT INTO users(id,provider,external_id,username,display_name,created_at,updated_at,last_login_at) VALUES(?,'linux_do',?,?,'旧用户',?,?,?)",
+        )
+        .bind(id, `7400${80 + index}`, `fish_${index}`, now, now, now),
+    ),
+    db
+      .prepare(
+        "INSERT INTO balance_adjustments(id,user_id,direction,amount_minor,reason,request_id,request_digest,actor_user_id,created_at) VALUES(?,?,'add',1000,'测试','request','digest',?,?)",
+      )
+      .bind(adjustmentId, authorId, authorId, now),
+    db
+      .prepare(
+        "INSERT INTO balance_entries(id,user_id,kind,available_delta_minor,locked_delta_minor,adjustment_id,created_at) VALUES('entry-add',?,'adjustment',1000,0,?,?)",
+      )
+      .bind(authorId, adjustmentId, now),
+    ...[before, after].flatMap((id) => [
+      activity(id, "fixed", 2),
+      db
+        .prepare(
+          "INSERT INTO activity_passwords(id,activity_id,position,ciphertext,digest,created_at) VALUES(?,?,0,'旧口令',?,?)",
+        )
+        .bind(`password-${id}`, id, id, now),
+      share(id, 0),
+      share(id, 1),
+      ...lock(id),
+    ]),
+    activity(coded, "code", 3),
+  ]);
+
+  // A claim's writes, as claim-service.ts and balance/hongbao.ts make them.
+  const claim = (id: string, position: number) => {
+    const claimId = `claim-${id}-${position}`;
+    const userId = claimerIds[position] ?? "";
+    return [
+      db
+        .prepare(
+          `INSERT INTO claims(id,activity_id,user_id,inventory_id,password_id,claimed_at) VALUES(?,?,?,?,?,
+            MAX(?,COALESCE((SELECT MAX(claimed_at) FROM claims WHERE activity_id=?),0)+1))`,
+        )
+        .bind(
+          claimId,
+          id,
+          userId,
+          `share-${position}`,
+          `password-${id}`,
+          now,
+          id,
+        ),
+      db
+        .prepare(
+          `UPDATE activities SET ended_at=CASE WHEN claimed_count+1=total_count THEN (SELECT claimed_at FROM claims WHERE id=?) ELSE ended_at END,
+            end_reason=CASE WHEN claimed_count+1=total_count THEN 'exhausted' ELSE end_reason END,
+            claimed_count=claimed_count+1,updated_at=? WHERE id=?`,
+        )
+        .bind(claimId, now, id),
+      db
+        .prepare(
+          `INSERT INTO balance_entries(id,user_id,kind,available_delta_minor,locked_delta_minor,lock_id,claim_id,created_at)
+            VALUES(?,(SELECT author_id FROM activities WHERE id=?),'deduct',0,
+              -(SELECT amount_minor FROM reward_inventory WHERE id=? AND activity_id=?),
+              (SELECT id FROM balance_locks WHERE activity_id=? AND status='active'),?,?)`,
+        )
+        .bind(
+          `deduct-${claimId}`,
+          id,
+          `share-${position}`,
+          id,
+          id,
+          claimId,
+          now,
+        ),
+      db
+        .prepare(
+          `INSERT INTO balance_entries(id,user_id,kind,available_delta_minor,locked_delta_minor,lock_id,claim_id,created_at)
+            VALUES(?,?,'hongbao',(SELECT amount_minor FROM reward_inventory WHERE id=? AND activity_id=?),0,
+              (SELECT lock_id FROM balance_entries WHERE claim_id=? AND kind='deduct'),?,?)`,
+        )
+        .bind(
+          `hongbao-${claimId}`,
+          userId,
+          `share-${position}`,
+          id,
+          claimId,
+          claimId,
+          now,
+        ),
+    ];
+  };
+  const read = async (id: string) =>
+    (await db.batch([...claim(id, 0), ...claim(id, 1)])).map(
+      (result) => result.meta.rows_read,
+    );
+  const entries = async () =>
+    (await db.prepare("SELECT * FROM balance_entries ORDER BY id").all())
+      .results;
+  const objects = async () =>
+    Object.fromEntries(
+      (
+        await db
+          .prepare(
+            "SELECT name,sql FROM sqlite_master WHERE tbl_name='balance_entries' AND type IN ('index','trigger') AND sql IS NOT NULL ORDER BY name",
+          )
+          .all<{ name: string; sql: string }>()
+      ).results.map((row) => [row.name, row.sql.replace(/\s+/g, " ")]),
+    );
+
+  const readBefore = await read(before);
+  const rows = await entries();
+  expect(rows).toHaveLength(7);
+  const kept = await objects();
+  expect(Object.keys(kept)).toHaveLength(19);
+  await applyD1Migrations(
+    db,
+    testEnv.TEST_MIGRATIONS.filter((migration) => migration.name < "0081"),
+  );
+  expect(await entries()).toEqual(
+    rows.map((row) => ({ ...row, raise_id: null })),
+  );
+  const now80 = await objects();
+  expect(now80).toMatchObject(kept);
+  expect(Object.keys(now80).filter((name) => !(name in kept))).toEqual([
+    "balance_entries_raise_apply",
+    "balance_entries_raise_guard",
+    "balance_entries_raise_idx",
+    "balance_entries_raise_lock_unique",
+    "balance_entries_raise_unique",
+  ]);
+  expect((await db.prepare("PRAGMA foreign_key_check").all()).results).toEqual(
+    [],
+  );
+  // The same claims, statement by statement.
+  expect(await read(after)).toEqual(readBefore);
+  expect(
+    (
+      await db
+        .prepare(
+          "SELECT available_minor,locked_minor FROM balance_accounts ORDER BY available_minor",
+        )
+        .all()
+    ).results,
+  ).toEqual([
+    { available_minor: 200, locked_minor: 0 },
+    { available_minor: 200, locked_minor: 0 },
+    { available_minor: 600, locked_minor: 0 },
+  ]);
+  // Old code saves an opened 代码判定红包 with its pool in 分 as its 份.
+  await db
+    .prepare(
+      "UPDATE activities SET title='改了标题',total_count=200,version=version+1 WHERE id=?",
+    )
+    .bind(coded)
+    .run();
+  expect(
+    await db
+      .prepare(
+        "SELECT total_count,allow_raise,raise_count,raised_minor FROM activities WHERE id=?",
+      )
+      .bind(coded)
+      .first(),
+  ).toEqual({
+    total_count: 200,
+    allow_raise: 0,
+    raise_count: 0,
+    raised_minor: 0,
+  });
 });

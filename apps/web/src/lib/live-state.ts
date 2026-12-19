@@ -2,6 +2,7 @@ import type {
   JudgeAnnouncement,
   JudgeView,
   PublicActivity,
+  RaiseEntry,
 } from "@hb/contracts";
 import { atom } from "jotai";
 import type { ParticipationCache } from "./participation-cache";
@@ -54,6 +55,14 @@ export const liveAnnouncementsAtom = atom<{
   id: string;
   total: number;
   items: JudgeAnnouncement[];
+} | null>(null);
+/**
+ * 加注 just made (docs/raise-design.md §3.4): said on the cover's line for a
+ * few seconds, newer ones in place of older.
+ */
+export const liveRaisesAtom = atom<{
+  id: string;
+  items: RaiseEntry[];
 } | null>(null);
 /** 动态 the page holds on to, however long it stays open (§2). */
 export const ANNOUNCEMENTS_KEPT = 100;

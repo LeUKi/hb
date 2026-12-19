@@ -1257,6 +1257,10 @@ function balanceAuditValues(json: unknown): Record<string, boolean | number> {
     ...("topupOpenEnabled" in value
       ? { topupOpenEnabled: value.topupOpenEnabled === true }
       : {}),
+    // 加注 (0080): the same.
+    ...("raiseEnabled" in value
+      ? { raiseEnabled: value.raiseEnabled === true }
+      : {}),
     ...("allowlistEnabled" in value
       ? {
           allowlistEnabled: value.allowlistEnabled === true,

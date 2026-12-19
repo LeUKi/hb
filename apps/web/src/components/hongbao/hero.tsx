@@ -33,7 +33,7 @@ import { Reveal, Swap } from "../ui/reveal";
 import { countdown, useNow } from "./clock";
 import { CoverData } from "./cover-data";
 import { CoverHead } from "./cover-head";
-import { coverMotion } from "./cover-motion";
+import { type CoverMotion, coverMotion } from "./cover-motion";
 import { MyResult } from "./my-result";
 import { Seal } from "./parts";
 import { useCoverHeight } from "./use-cover-height";
@@ -300,11 +300,14 @@ export function HongbaoHero({
   arriveFrom = null,
   fromRed = false,
   action,
+  raiseLine,
 }: {
   activity: HongbaoActivity;
   hongbao: Hongbao;
   /** Under the hint: the forum's mini app's own way to take part. */
   action?: ReactNode;
+  /** Under the 名单入口: 加注, the 红包 page's (docs/raise-design.md). */
+  raiseLine?: (motions: CoverMotion) => ReactNode;
   /** The skeleton's cover height, when the page arrived after one. */
   arriveFrom?: number | null;
   /** That skeleton was red: a 代码判定红包's lacquer fades in from it. */
@@ -431,6 +434,7 @@ export function HongbaoHero({
               roster={hongbao.roster}
               onOpenRoster={hongbao.openRoster}
               motions={motions}
+              raiseLine={raiseLine}
             />
           </div>
           <span

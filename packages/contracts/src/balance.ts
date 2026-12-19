@@ -159,6 +159,8 @@ export const balanceSettingsSchema = z.strictObject({
    * absent.
    */
   topupOpenEnabled: z.boolean().optional(),
+  /** 加注 (docs/raise-design.md); left as it is when absent. */
+  raiseEnabled: z.boolean().optional(),
 });
 export type BalanceSettingsInput = z.infer<typeof balanceSettingsSchema>;
 

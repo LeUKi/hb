@@ -77,6 +77,8 @@ export const helpQuestions: Record<string, Record<string, string>> = {
     withdraw: "怎么转出到 Credit，要多久，收多少费？",
     "withdraw-small": "不到 1.00 🐟 怎么转出？",
     "withdraw-failed": "转出失败了",
+    raise: "加注是什么？",
+    "raise-undo": "加注能撤回吗？",
     plus: "🐟额 PLUS 能做什么？",
     "plus-join": "怎么开通🐟额 PLUS？",
     "invite-broken": "邀请链接打不开、过期或名额用完",

@@ -1,8 +1,10 @@
-import type {
-  DrawSummary,
-  LdcActivityInput,
-  RegistrationStatus,
-  TimedDrawMoney,
+import {
+  amountToMinor,
+  type DrawSummary,
+  formatAmount,
+  type LdcActivityInput,
+  type RegistrationStatus,
+  type TimedDrawMoney,
 } from "@hb/contracts";
 import { and, eq } from "drizzle-orm";
 import { createDb } from "../db/client";
@@ -16,6 +18,22 @@ export function timedDrawMoney(row: ActivityRow): TimedDrawMoney | null {
   if (row.rewardType !== "ldc") return null;
   const money = (JSON.parse(row.config) as LdcActivityInput).money;
   return money.mode === "timed_draw" ? money : null;
+}
+
+/**
+ * What a 限时开奖 draws: the pool and 名额 it opened with, and every 加注 on
+ * them (docs/raise-design.md §4.7).
+ */
+export function drawMoney(row: ActivityRow): TimedDrawMoney | null {
+  const money = timedDrawMoney(row);
+  if (!money || row.raiseCount === 0) return money;
+  return {
+    ...money,
+    totalAmount: formatAmount(
+      amountToMinor(money.totalAmount) + row.raisedMinor,
+    ),
+    count: money.count + row.raisedShares,
+  };
 }
 
 export function drawSummary(

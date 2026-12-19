@@ -140,6 +140,11 @@ export type FormState = {
   /** 允许用令牌领 (docs/personal-token-design.md §8): on unless turned off. */
   allowTokens: boolean;
   /**
+   * 允许加注 (docs/raise-design.md §3.8) as chosen; raiseAllowed says
+   * whether it stands with the rest of the form.
+   */
+  allowRaise: boolean;
+  /**
    * 「单份可以超过 800 LDC」 (docs/payout-cap-design.md §1): a 商户直发
    * 红包's 每人上限 is 2000 LDC instead of 800.
    */
@@ -281,6 +286,7 @@ export function emptyForm(now = Date.now()): FormState {
     pageAutoOpen: false,
     listed: false,
     allowTokens: true,
+    allowRaise: false,
     humanCheck: false,
     humanCheckMethod: "cap",
     largeShares: false,
@@ -364,6 +370,32 @@ export function blockedAndNamed(
   return form.blocked.filter((person) =>
     named.some((user) => sameNamedPerson(user, person)),
   );
+}
+
+/** 允许加注 is for 🐟额红包, all 玩法 but 代码判定 (raise-design §2). */
+export function raiseApplies(form: FormState) {
+  return form.funding === "balance" && form.mode !== "code";
+}
+
+/** 允许加注 as it stands: never with 模糊, which 每份加多少 would tell. */
+export function raiseAllowed(form: FormState) {
+  return form.allowRaise && raiseApplies(form) && form.quantity === "exact";
+}
+
+/**
+ * The form as it is sent, its 允许加注 as it stands (raise-design §3.8).
+ * With the site's switch off the setting is not shown, so nothing hidden is
+ * refused: a saved 红包 keeps its own, a new one (a copy too) has it off.
+ */
+export function withRaiseSent(
+  form: FormState,
+  offered: boolean,
+  saved: boolean,
+): FormState {
+  return {
+    ...form,
+    allowRaise: raiseAllowed(offered ? form : { ...form, allowRaise: saved }),
+  };
 }
 
 /** A timed draw's default: the latest draw 180 seconds after opening. */
@@ -941,6 +973,7 @@ export function formOf(activity: ManagedActivity, now = Date.now()): FormState {
     pageAutoOpen: config.pageAutoOpen === true,
     listed: config.joinSquare,
     allowTokens: config.allowTokens !== false,
+    allowRaise: config.allowRaise === true,
     largeShares: config.largeShares === true,
     quantity: config.quantityVisibility === "fuzzy" ? "fuzzy" : "exact",
     humanCheck: config.humanCheck === true,
@@ -1111,6 +1144,8 @@ export function inputOf(
     forceDedicated: pageOnly,
     joinSquare: form.listed || pageOnly,
     allowTokens: form.allowTokens,
+    // Left out when off, as older saved forms are (idempotency).
+    ...(form.allowRaise ? { allowRaise: true } : {}),
     deadline,
     allocation:
       form.mode === "random" || draw
@@ -1294,6 +1329,7 @@ export function openedInputOf(
     topicUrl: normalizeTopic(form.topic).value,
     joinSquare: form.listed,
     allowTokens: form.allowTokens,
+    allowRaise: form.allowRaise || undefined,
     quantityVisibility: form.quantity,
     beforeInfo: form.beforeInfo,
     afterClaimInfo: form.afterClaimInfo,
@@ -1337,6 +1373,7 @@ export function sameInput(saved: ActivityInput, sent: ActivityInput) {
       // 允许用令牌领: a refused save that changed only this must not read
       // as saved (sweep 2026-11-21).
       allowTokens: input.allowTokens !== false,
+      allowRaise: input.allowRaise === true,
       largeShares: input.largeShares === true,
       // What a save sends of its code (its versions come back with it).
       judge: input.judge

@@ -20,6 +20,7 @@ import {
   liveAnnouncementsAtom,
   liveJudgedAtom,
   liveQueuedAtom,
+  liveRaisesAtom,
   liveViewAtom,
   liveViewersAtom,
   mergeAnnouncements,
@@ -30,6 +31,7 @@ import {
   type ParticipationCache,
   participationKey,
 } from "./participation-cache";
+import { raiseNews, takeRaises } from "./raise";
 
 // A 红包's live channel (api: activities/live.ts). While a signed-in viewer
 // has its page open, the 红包's own Durable Object pushes its public read
@@ -155,6 +157,7 @@ export function useActivityLive(
   const setQueued = useSetAtom(liveQueuedAtom);
   const setView = useSetAtom(liveViewAtom);
   const setAnnounced = useSetAtom(liveAnnouncementsAtom);
+  const setRaises = useSetAtom(liveRaisesAtom);
   const wantNow = useRef(want);
   wantNow.current = want;
   const on = want !== null;
@@ -411,6 +414,12 @@ export function useActivityLive(
           return;
         }
         if (message?.type !== "activity" || !message.activity) return;
+        // 加注 made since the last push (docs/raise-design.md §3.4).
+        if (message.raises && message.raises.length > 0) {
+          takeRaises(client, userId, message.raises, message.activity);
+          const { raises } = message;
+          setRaises((current) => raiseNews(current, id, raises));
+        }
         // A poll already on its way could land after this, with older data.
         void client.cancelQueries({ queryKey: key, exact: true }).then(() =>
           client.setQueryData<PublicActivityDetail>(key, (previous) => ({
@@ -488,6 +497,7 @@ export function useActivityLive(
       setQueued((current) => (current?.id === id ? null : current));
       setView((current) => (current?.id === id ? null : current));
       setAnnounced((current) => (current?.id === id ? null : current));
+      setRaises((current) => (current?.id === id ? null : current));
     };
   }, [
     id,
@@ -500,5 +510,6 @@ export function useActivityLive(
     setQueued,
     setView,
     setAnnounced,
+    setRaises,
   ]);
 }

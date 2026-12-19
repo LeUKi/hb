@@ -29,10 +29,21 @@ import {
   endActivity,
   sweepActivityLifecycle,
 } from "../src/activities/lifecycle";
+import {
+  listActivityRaises,
+  listMyRaises,
+} from "../src/activities/raise-queries";
+import { raiseActivity } from "../src/activities/raise-service";
+import { activityProofData } from "../src/activities/random-proof";
 import { registerForDraw } from "../src/activities/registration-service";
-import { createActivity, openActivity } from "../src/activities/service";
+import {
+  createActivity,
+  getPublicActivity,
+  openActivity,
+} from "../src/activities/service";
 import { app } from "../src/app";
 import { listAdminInvites, listMyInvites } from "../src/balance/invites";
+import { listRecords } from "../src/balance/ledger";
 import { createDb } from "../src/db/client";
 import { activities, sessions, users } from "../src/db/schema";
 import type { ApiBindings } from "../src/env";
@@ -42,6 +53,8 @@ import { sweepPointsPayments } from "../src/points/payments";
 import { sha256Hex } from "../src/security/crypto";
 import { findUserByUsername } from "../src/users/find";
 import { advanceAttemptCooldown } from "./advance-attempt-cooldown";
+import { actor as fishActor, give } from "./code-fixtures";
+import * as raises from "./raise-fixtures";
 import { resetMerchantHistory } from "./reset-merchant-history";
 
 const origin = "https://hb.example.com";
@@ -603,12 +616,14 @@ describe("production presentation queries", () => {
       participatedCount: 0,
       sentAmount: "3.00",
       receivedAmount: "0.00",
+      raisedCount: 0,
     });
     expect(await data("/me/history-summary", participant)).toEqual({
       initiatedCount: 0,
       participatedCount: 3,
       sentAmount: "0.00",
       receivedAmount: "3.00",
+      raisedCount: 0,
     });
     const history = await data<ParticipationList>(
       "/me/participations",
@@ -1657,5 +1672,140 @@ describe("D1 reads that would grow with the data (06 §12)", () => {
     }
     expect(statements.some(({ sql }) => /status='held'/.test(sql))).toBe(true);
     expect(scans).toEqual([]);
+  }, 60_000);
+
+  // Last: what it leaves in the ledger cannot be deleted before another.
+  it("reads and writes a 加注 by index; a 红包 nobody 加注 is claimed as before and read with one row more (raise-design §4.8)", async () => {
+    await raises.switches();
+    const [admin, author, helper] = await Promise.all([
+      fishActor(),
+      fishActor(),
+      fishActor(),
+    ]);
+    await give(admin, author, "500.00");
+    await give(admin, helper, "500.00");
+    const plain = await raises.opened(author, raises.MONEY.random(), {
+      allowRaise: undefined,
+    });
+    const random = await raises.opened(author, raises.MONEY.random());
+    const fixed = await raises.opened(author, raises.MONEY.fixed());
+    const amount = { kind: "amount", amount: "2.00" } as const;
+    const add = (activityId: string, input: raises.RaiseFields) =>
+      raiseActivity(raises.bindings, activityId, helper.id, {
+        requestId: crypto.randomUUID(),
+        ...input,
+      });
+    // Its 开奖证明 once over: every 加注, and each batch's secret written out.
+    const over = await raises.opened(author, raises.MONEY.random());
+    await add(over.id, { kind: "shares", count: 2, amount: "4.00" });
+    await raises.passDeadline(over.id);
+    const statements = await statementsDuring(async () => {
+      expect(await activityProofData(raises.bindings, over.id)).toMatchObject({
+        version: 3,
+        stage: "ended",
+      });
+      await add(random.id, amount);
+      await add(random.id, { kind: "shares", count: 2, amount: "4.00" });
+      await add(fixed.id, {
+        kind: "amount",
+        perShare: "1.00",
+        maxAmount: "4.00",
+      });
+      await listActivityRaises(raises.bindings, random.id);
+      await listActivityRaises(raises.bindings, random.id, undefined, "1");
+      const mine = await listMyRaises(raises.bindings, helper.id);
+      expect(mine.items).toHaveLength(4);
+      await listMyRaises(
+        raises.bindings,
+        helper.id,
+        btoa(JSON.stringify({ time: Date.now(), id: random.id })),
+      );
+      for (const locked of [false, true])
+        await listRecords(raises.bindings, author.id, "hongbao", undefined, {
+          locked,
+        });
+    });
+    const plans: { sql: string; details: string[] }[] = [];
+    for (const { sql, params } of statements) {
+      if (!/^\s*(select|with|update|insert)/i.test(sql)) continue;
+      const plan = await env.DB.prepare(`EXPLAIN QUERY PLAN ${sql}`)
+        .bind(...params)
+        .all<{ detail: string }>();
+      plans.push({ sql, details: plan.results.map((row) => row.detail) });
+    }
+    // Only subqueries of its own and the list it brings are walked through.
+    const walked = plans.flatMap(({ sql, details }) =>
+      details
+        .filter(
+          (detail) =>
+            /^SCAN /.test(detail) &&
+            !/^SCAN (json_each|j\b|\(subquery|CONSTANT|\d+ CONSTANT)/.test(
+              detail,
+            ) &&
+            !/VIRTUAL TABLE/.test(detail),
+        )
+        .map(
+          (detail) => `${detail} in ${sql.replace(/\s+/g, " ").slice(0, 90)}`,
+        ),
+    );
+    expect(walked).toEqual([]);
+    const used = plans.flatMap(({ details }) => details).join("\n");
+    for (const index of [
+      "activity_raises_activity_seq_unique",
+      "activity_raises_request_unique",
+      "activity_raises_activity_user_idx",
+      "activity_raises_user_time_idx",
+      "balance_entries_raise_idx",
+    ])
+      expect(used).toContain(index);
+    // §4.5: from the list, each share by its key; not the list per share.
+    const split =
+      plans.find(({ sql }) => /^WITH j\(id, plus\)/.test(sql))?.details ?? [];
+    const order = [
+      split.findIndex((detail) => /^SCAN j\b/.test(detail)),
+      split.findIndex((detail) =>
+        /^SEARCH i USING .*\(activity_id=\? AND id=\?\)/.test(detail),
+      ),
+    ];
+    expect(order[0], split.join("\n")).toBeGreaterThanOrEqual(0);
+    expect(order[1], split.join("\n")).toBeGreaterThan(order[0] as number);
+
+    // A claim knows nothing of 加注, in either.
+    for (const id of [plain.id, random.id]) {
+      const taker = await fishActor();
+      const during = await statementsDuring(() => raises.take(id, taker));
+      expect(during.length).toBeGreaterThan(0);
+      expect(
+        during.filter(({ sql }) => /activity_raises|raise_enabled/.test(sql)),
+      ).toEqual([]);
+    }
+    // The public read: the settings' one row while it may have one.
+    const settingsRows = async (id: string) => {
+      const during = await statementsDuring(() =>
+        getPublicActivity(raises.bindings, id),
+      );
+      const rows: number[] = [];
+      for (const { sql, params } of during)
+        if (/\bbalance_settings\b/.test(sql))
+          rows.push(
+            (
+              await env.DB.prepare(sql)
+                .bind(...params)
+                .all()
+            ).meta.rows_read,
+          );
+      return rows;
+    };
+    expect(await settingsRows(plain.id)).toEqual([1]);
+    const merchant = await create(
+      ldc({ mode: "fixed", totalAmount: "2.00", count: 2 }),
+    );
+    expect(await settingsRows(merchant.id)).toEqual([]);
+    await env.DB.prepare(
+      "UPDATE activities SET ended_at=?1,end_reason='expired',version=version+1 WHERE id=?2",
+    )
+      .bind(Date.now(), plain.id)
+      .run();
+    expect(await settingsRows(plain.id)).toEqual([]);
   }, 60_000);
 });

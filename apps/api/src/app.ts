@@ -5,6 +5,7 @@ import { ActivityError } from "./activities/errors";
 import { hongbaoInfoRoutes } from "./activities/hongbao-info";
 import { pageIdentityRoutes } from "./activities/page-identity";
 import { passwordRoutes } from "./activities/password-routes";
+import { raiseRoutes } from "./activities/raise-routes";
 import { ActivityValidationError, activityRoutes } from "./activities/routes";
 import { viewerRoutes } from "./activities/viewer-routes";
 import { activityImageRoutes } from "./activity-images/routes";
@@ -168,4 +169,6 @@ export type AppType = typeof app;
 (app as unknown as Hono<ApiContext>).route("/api", roadmapRoutes);
 // 在看人数's card (docs/viewer-stats-design.md §3), the same way.
 (app as unknown as Hono<ApiContext>).route("/api", viewerRoutes);
+// 加注 (docs/raise-design.md §7), the same way.
+(app as unknown as Hono<ApiContext>).route("/api", raiseRoutes);
 (app as unknown as Hono<ApiContext>).route("/api", siteRoutes);

@@ -12,6 +12,8 @@ import {
   openActivitySchema,
   type PublicActivity,
   passwordSolveSchema,
+  type RaiseEntry,
+  raiseInputSchema,
   scheduleActivitySchema,
   updateActivitySchema,
 } from "@hb/contracts";
@@ -69,6 +71,8 @@ import {
   viewersOver,
 } from "./activities/live";
 import { solveActivityPassword } from "./activities/password-service";
+import { withoutNumbers } from "./activities/raise-queries";
+import { raiseActivity } from "./activities/raise-service";
 import {
   drawRandomness,
   drawRetryAt,
@@ -314,6 +318,8 @@ export class ActivityDO extends DurableObject<ApiBindings> {
   private claimsWaiting = 0;
   /** A direct or 口令 claimant's latest request (claimInLine). */
   private claimants = new Map<string, Promise<Response>>();
+  /** Likewise, whoever is adding 加注 (raiseInLine). */
+  private raisers = new Map<string, Promise<Response>>();
   /** Checked direct and 口令 submissions waiting for their shares (allocate). */
   private allocations: {
     submission: SubmissionRow;
@@ -343,6 +349,8 @@ export class ActivityDO extends DurableObject<ApiBindings> {
   private judgedTimer: ReturnType<typeof setTimeout> | null = null;
   private judgedPushedAt = 0;
   private judgedSent = -1;
+  /** 加注 written since the last whole push, which takes them along. */
+  private raisesToTell: RaiseEntry[] = [];
   /** With it (protocol 4): the view's time and 动态's count last sent. */
   private viewSent: string | null = null;
   private announcedSent = -1;
@@ -1099,11 +1107,14 @@ export class ActivityDO extends DurableObject<ApiBindings> {
   private async broadcast(id: string) {
     if (this.dropSilent()) this.announceViewers();
     const sockets = this.ctx.getWebSockets(LIVE_TAG);
+    // Taken before the read, which then counts every one of them.
+    const raises = this.raisesToTell.splice(0);
     if (sockets.length === 0) return;
     let activity: PublicActivity;
     try {
       activity = await this.publicRead(id, false).read;
     } catch {
+      this.raisesToTell.unshift(...raises);
       // The next change, or the page's slower polling, catches up.
       return;
     }
@@ -1115,7 +1126,11 @@ export class ActivityDO extends DurableObject<ApiBindings> {
       if (tally) activity = { ...activity, viewers: publicViewerStats(tally) };
     }
     const seq = await this.nextLiveSeq();
-    const message = liveMessage(activity, seq);
+    const message = liveMessage(
+      activity,
+      seq,
+      activity.quantity.mode === "fuzzy" ? raises.map(withoutNumbers) : raises,
+    );
     const mini =
       this.ctx.getWebSockets(LIVE_MINI_TAG).length > 0
         ? liveMiniMessage(activity, seq)
@@ -1311,15 +1326,57 @@ export class ActivityDO extends DurableObject<ApiBindings> {
     /** Sent from the 社区小程序 (mini/routes.ts): its claim says so. */
     via?: "mini",
   ) {
-    const before = this.claimants.get(userId) ?? Promise.resolve();
-    const run = () => this.claimOne(id, userId, input, humanVerified, via);
+    return this.afterOwn(this.claimants, userId, () =>
+      this.claimOne(id, userId, input, humanVerified, via),
+    );
+  }
+
+  /** `run` once this person's previous one in `latest` is answered. */
+  private afterOwn(
+    latest: Map<string, Promise<Response>>,
+    userId: string,
+    run: () => Promise<Response>,
+  ) {
+    const before = latest.get(userId) ?? Promise.resolve();
     const request = before.then(run, run);
-    this.claimants.set(userId, request);
+    latest.set(userId, request);
     const forget = () => {
-      if (this.claimants.get(userId) === request) this.claimants.delete(userId);
+      if (latest.get(userId) === request) latest.delete(userId);
     };
     void request.then(forget, forget);
     return request;
+  }
+
+  /**
+   * 加注 (docs/raise-design.md §5): its turn among the claims. One person's
+   * go one after another, so however many are sent, claims wait for one.
+   */
+  private raiseInLine(id: string, input: Record<string, unknown>) {
+    const { userId, ...fields } = input;
+    const parsed = raiseInputSchema.safeParse(fields);
+    if (!parsed.success || typeof userId !== "string")
+      throw new ActivityError(400, "INVALID_REQUEST", "加注请求无效");
+    return this.afterOwn(this.raisers, userId, () =>
+      this.serialize(async () => {
+        const { raise, added, authorId } = await raiseActivity(
+          this.env,
+          id,
+          userId,
+          parsed.data,
+        );
+        if (added) {
+          if (this.ctx.getWebSockets(LIVE_TAG).length > 0)
+            this.raisesToTell.push(raise);
+          this.announce(id);
+          // The sender's own copy has what it came to (我发的, 📝).
+          if (authorId && authorId !== userId) this.tellMine([authorId]);
+        }
+        return Response.json(
+          { raise },
+          { headers: { "Cache-Control": "no-store" } },
+        );
+      }),
+    );
   }
 
   /**
@@ -1981,7 +2038,7 @@ export class ActivityDO extends DurableObject<ApiBindings> {
       url.pathname === "/internal/redemptions/discover" ||
       url.pathname === "/internal/redemptions/refresh";
     const route =
-      /^\/internal\/activities\/([a-f0-9-]{36})\/(manage|update|open|schedule|claim|solve|delete|end|refresh|stop)$/i.exec(
+      /^\/internal\/activities\/([a-f0-9-]{36})\/(manage|update|open|schedule|claim|solve|raise|delete|end|refresh|stop)$/i.exec(
         url.pathname,
       );
     if (
@@ -2048,6 +2105,13 @@ export class ActivityDO extends DurableObject<ApiBindings> {
         )
           .catch(mutationError)
           .finally(done);
+      }
+      if (operation === "raise") {
+        try {
+          return await this.raiseInLine(id, await request.json());
+        } catch (error) {
+          return mutationError(error);
+        }
       }
       return this.serialize(async () => {
         try {

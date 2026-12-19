@@ -1,0 +1,282 @@
+{
+  "draws": [
+    {
+      "activityId": "6f1c2a9e-3b7d-4c55-9a1e-2d4b8f0c7e31",
+      "money": {
+        "mode": "timed_draw",
+        "algorithm": "double_mean_v1",
+        "totalAmount": "10.00",
+        "count": 3,
+        "participantLimit": null,
+        "distributeFullPool": false
+      },
+      "roster": [
+        {
+          "ordinal": 1,
+          "registrationId": "00000000-0000-4000-8000-000000000001"
+        },
+        {
+          "ordinal": 2,
+          "registrationId": "00000000-0000-4000-8000-000000000002"
+        },
+        {
+          "ordinal": 3,
+          "registrationId": "00000000-0000-4000-8000-000000000003"
+        },
+        {
+          "ordinal": 4,
+          "registrationId": "00000000-0000-4000-8000-000000000004"
+        },
+        {
+          "ordinal": 5,
+          "registrationId": "00000000-0000-4000-8000-000000000005"
+        },
+        {
+          "ordinal": 6,
+          "registrationId": "00000000-0000-4000-8000-000000000006"
+        },
+        {
+          "ordinal": 7,
+          "registrationId": "00000000-0000-4000-8000-000000000007"
+        }
+      ],
+      "drand": {
+        "round": 20000000,
+        "randomness": "f39c98df5525968e6622e0c63edb3d1f9c5607cf780db78abdded36e4b3dba95",
+        "signature": "96892582a33552a7b67ba44ef09c3ccd535bbebe760c93ecf45be8958d0c0f06390c6d19d7bf492eb806af7eef6b125c"
+      },
+      "rosterHash": "3d989ec89de3d6469cb9382cc7b2ce48834a4fb24a4f945c26e63cebddf43b10",
+      "raises": [
+        {
+          "id": "00000000-0000-4000-9000-000000000901",
+          "seq": 1,
+          "kind": "amount",
+          "at": 1797724800000,
+          "amountMinor": 1300,
+          "shares": 0,
+          "claimedBefore": 0,
+          "totalBefore": 3
+        },
+        {
+          "id": "00000000-0000-4000-9000-000000000902",
+          "seq": 2,
+          "kind": "shares",
+          "at": 1797724860000,
+          "amountMinor": 2000,
+          "shares": 2,
+          "claimedBefore": 0,
+          "totalBefore": 3
+        }
+      ],
+      "raiseHash": "9e8942f691950262414ec367bd1910b66aa84a5d2ed71f474a9bbb1dec2add99",
+      "seed": "ce3656df989cdd52bba3d67c2fe53d16a50fb451cd8ff400644f6e50d6008f52",
+      "picked": [3, 4, 1, 6, 7],
+      "amounts": [1701, 171, 716, 326, 1386],
+      "assignedPositions": [0, 3, 2, 1, 4],
+      "winners": [
+        {
+          "ordinal": 1,
+          "position": 0,
+          "amountMinor": 1701
+        },
+        {
+          "ordinal": 3,
+          "position": 3,
+          "amountMinor": 326
+        },
+        {
+          "ordinal": 4,
+          "position": 2,
+          "amountMinor": 716
+        },
+        {
+          "ordinal": 6,
+          "position": 1,
+          "amountMinor": 171
+        },
+        {
+          "ordinal": 7,
+          "position": 4,
+          "amountMinor": 1386
+        }
+      ]
+    },
+    {
+      "activityId": "0b9d5e47-8a2f-4e61-b3c8-91f7d2a6e054",
+      "money": {
+        "mode": "timed_draw",
+        "algorithm": "bounded_mean_v1",
+        "totalAmount": "5.00",
+        "count": 5,
+        "participantLimit": 20,
+        "distributeFullPool": true
+      },
+      "roster": [
+        {
+          "ordinal": 1,
+          "registrationId": "00000000-0000-4000-8000-000000000001"
+        },
+        {
+          "ordinal": 2,
+          "registrationId": "00000000-0000-4000-8000-000000000002"
+        }
+      ],
+      "drand": {
+        "round": 20000000,
+        "randomness": "f39c98df5525968e6622e0c63edb3d1f9c5607cf780db78abdded36e4b3dba95",
+        "signature": "96892582a33552a7b67ba44ef09c3ccd535bbebe760c93ecf45be8958d0c0f06390c6d19d7bf492eb806af7eef6b125c"
+      },
+      "rosterHash": "d34ccfd940f9377bbd5d69fcd69e4af18819ee7b041eef344c3dc011a8d0bb5f",
+      "raises": [
+        {
+          "id": "00000000-0000-4000-9000-000000000911",
+          "seq": 1,
+          "kind": "shares",
+          "at": 1797724800000,
+          "amountMinor": 300,
+          "shares": 3,
+          "claimedBefore": 0,
+          "totalBefore": 5
+        }
+      ],
+      "raiseHash": "1a1297c2e2d6594e6420346a08ac32ceb4062572da29104a2674973bbedfd47d",
+      "seed": "7fa299f0096da4c17ffd0fdb3849a48930ec088e97200e1fb24dbb159079c468",
+      "picked": [1, 2],
+      "amounts": [312, 488],
+      "assignedPositions": [1, 0],
+      "winners": [
+        {
+          "ordinal": 1,
+          "position": 1,
+          "amountMinor": 488
+        },
+        {
+          "ordinal": 2,
+          "position": 0,
+          "amountMinor": 312
+        }
+      ]
+    },
+    {
+      "activityId": "6f1c2a9e-3b7d-4c55-9a1e-2d4b8f0c7e31",
+      "money": {
+        "mode": "timed_draw",
+        "algorithm": "double_mean_v1",
+        "totalAmount": "10.00",
+        "count": 3,
+        "participantLimit": null,
+        "distributeFullPool": false
+      },
+      "roster": [
+        {
+          "ordinal": 1,
+          "registrationId": "00000000-0000-4000-8000-000000000001"
+        },
+        {
+          "ordinal": 2,
+          "registrationId": "00000000-0000-4000-8000-000000000002"
+        },
+        {
+          "ordinal": 3,
+          "registrationId": "00000000-0000-4000-8000-000000000003"
+        },
+        {
+          "ordinal": 4,
+          "registrationId": "00000000-0000-4000-8000-000000000004"
+        },
+        {
+          "ordinal": 5,
+          "registrationId": "00000000-0000-4000-8000-000000000005"
+        },
+        {
+          "ordinal": 6,
+          "registrationId": "00000000-0000-4000-8000-000000000006"
+        },
+        {
+          "ordinal": 7,
+          "registrationId": "00000000-0000-4000-8000-000000000007"
+        }
+      ],
+      "drand": {
+        "round": 20000000,
+        "randomness": "f39c98df5525968e6622e0c63edb3d1f9c5607cf780db78abdded36e4b3dba95",
+        "signature": "96892582a33552a7b67ba44ef09c3ccd535bbebe760c93ecf45be8958d0c0f06390c6d19d7bf492eb806af7eef6b125c"
+      },
+      "rosterHash": "3d989ec89de3d6469cb9382cc7b2ce48834a4fb24a4f945c26e63cebddf43b10",
+      "raises": [
+        {
+          "id": "00000000-0000-4000-9000-000000000901",
+          "seq": 1,
+          "kind": "shares",
+          "at": 1797724800000,
+          "amountMinor": 2400,
+          "shares": 6,
+          "claimedBefore": 0,
+          "totalBefore": 3
+        },
+        {
+          "id": "00000000-0000-4000-9000-000000000902",
+          "seq": 2,
+          "kind": "amount",
+          "at": 1797724860000,
+          "amountMinor": 100,
+          "shares": 0,
+          "claimedBefore": 0,
+          "totalBefore": 9
+        },
+        {
+          "id": "00000000-0000-4000-9000-000000000903",
+          "seq": 3,
+          "kind": "amount",
+          "at": 1797724920000,
+          "amountMinor": 257,
+          "shares": 0,
+          "claimedBefore": 0,
+          "totalBefore": 9
+        }
+      ],
+      "raiseHash": "c0a04de46e4ae97158d7f22d77dc3cd2206ed425781cc566d0e8e5eb6530ea1b",
+      "seed": "f19e3226aee1292021a604753b9fa33193bd3d6f60427f66eccdacae9365b94a",
+      "picked": [1, 2, 3, 4, 5, 6, 7],
+      "amounts": [714, 338, 640, 91, 330, 316, 555, 452, 321],
+      "assignedPositions": [4, 2, 5, 6, 3, 0, 7],
+      "winners": [
+        {
+          "ordinal": 1,
+          "position": 4,
+          "amountMinor": 330
+        },
+        {
+          "ordinal": 2,
+          "position": 2,
+          "amountMinor": 640
+        },
+        {
+          "ordinal": 3,
+          "position": 5,
+          "amountMinor": 316
+        },
+        {
+          "ordinal": 4,
+          "position": 6,
+          "amountMinor": 555
+        },
+        {
+          "ordinal": 5,
+          "position": 3,
+          "amountMinor": 91
+        },
+        {
+          "ordinal": 6,
+          "position": 0,
+          "amountMinor": 714
+        },
+        {
+          "ordinal": 7,
+          "position": 7,
+          "amountMinor": 452
+        }
+      ]
+    }
+  ]
+}

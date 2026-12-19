@@ -393,6 +393,8 @@ export type BalanceFunding = {
   page?: true;
   /** The same switch (kept for forms from before it was everyone's). */
   pageEnabled?: true;
+  /** 加注's switch (docs/raise-design.md): 允许加注 may be turned on. */
+  raise?: boolean;
 };
 
 /**

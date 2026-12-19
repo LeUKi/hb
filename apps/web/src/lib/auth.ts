@@ -8,6 +8,7 @@ import {
   clearAttemptCooldown,
 } from "./attempt-cooldown";
 import { isMaintenanceAnswer, noteMaintenance } from "./maintenance";
+import { forgetRaiseReturn } from "./raise-return";
 
 export type SessionResponse = InferResponseType<
   typeof api.api.session.$get,
@@ -208,6 +209,8 @@ export function useLogout(csrfToken: string | null | undefined) {
       // last, after a form open under it has left behind the gate and kept
       // what was typed (sweep 2026-11-21).
       forgetKeptForm();
+      // So is the 红包 to go back to from 转入 (raise-return.ts).
+      forgetRaiseReturn();
     },
   });
 }

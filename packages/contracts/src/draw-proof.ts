@@ -202,6 +202,29 @@ export function drawSeed(input: {
 }
 
 /**
+ * A raised 限时开奖's seed (v3, docs/raise-design.md §6.3): drawSeed with its
+ * 加注指纹 (raiseHash) too. Its plan is v2's, with the raised money.
+ */
+export function drawSeedV3(input: {
+  activityId: string;
+  rosterHash: string;
+  raiseHash: string;
+  round: number;
+  randomness: string;
+}) {
+  return sha256Text(
+    [
+      "hb.lafi.sh/draw/v3",
+      input.activityId,
+      input.rosterHash,
+      input.raiseHash,
+      String(input.round),
+      input.randomness,
+    ].join("\n"),
+  );
+}
+
+/**
  * A 限时开奖 v2, from its seed: the winners' ordinals as they were drawn,
  * the prize pool, and each winner's prize (winners in ordinal order, as the
  * roster has them). The steps of v1, with the seed's bytes.

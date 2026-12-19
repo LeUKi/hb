@@ -13,7 +13,7 @@ import { assertUint64Decimal } from "../payments/real-protocol";
 import { pointsDrawStop, stepOf } from "../points/funding";
 import { pointsTradeNo } from "../points/issuer";
 import { pointsPaymentId, wakeActivityPoints } from "../points/payments";
-import { timedDrawMoney } from "./draw-storage";
+import { drawMoney, timedDrawMoney } from "./draw-storage";
 import { databaseNow } from "./lifecycle";
 import { drawRandomness, RANDOM_VERSION } from "./random-proof";
 import { type ActivityRow, findActivity, type InventoryRow } from "./storage";
@@ -31,8 +31,12 @@ type Winner = {
   amountMinor: number;
 };
 export type DrawPlan = {
-  /** v2 (开奖证明): drawn from the proof's seed, `picked` as it was drawn. */
-  policy: "timed_draw_v1" | "timed_draw_v2";
+  /**
+   * v2 (开奖证明): drawn from the proof's seed, `picked` as it was drawn.
+   * v3: with its 加注 (docs/raise-design.md §4.7). The database takes no
+   * other for a raised one, so code that knows no 加注 cannot draw it.
+   */
+  policy: "timed_draw_v1" | "timed_draw_v2" | "timed_draw_v3";
   inventory: InventoryRow[];
   winners: Winner[];
   picked?: number[];
@@ -52,6 +56,11 @@ function hasControlCharacter(value: string) {
     if (code < 32 || code === 127) return true;
   }
   return false;
+}
+
+function policyOf(activity: ActivityRow): DrawPlan["policy"] {
+  if (activity.randomVersion !== RANDOM_VERSION) return "timed_draw_v1";
+  return activity.raiseCount > 0 ? "timed_draw_v3" : "timed_draw_v2";
 }
 
 async function loadPlan(env: ApiBindings, activityId: string) {
@@ -93,7 +102,7 @@ export async function saveDrawPlan(env: ApiBindings, activityId: string) {
       .run();
     return null;
   }
-  const money = timedDrawMoney(activity);
+  const money = drawMoney(activity);
   if (!money) throw new Error("Drawing activity has no timed configuration");
   const count = Math.min(activity.registeredCount, money.count);
   // v2 waits for the drand round right after closing, a few seconds at
@@ -134,7 +143,7 @@ export async function saveDrawPlan(env: ApiBindings, activityId: string) {
     createdAt: now,
   }));
   const plan: DrawPlan = {
-    policy: drawn ? "timed_draw_v2" : "timed_draw_v1",
+    policy: policyOf(activity),
     ...(drawn ? { picked: drawn.picked } : {}),
     inventory,
     winners: entries.results.map((entry, index) => {
@@ -194,14 +203,11 @@ function validatePlan(
   plan: DrawPlan,
   participantCount: number,
 ) {
-  const money = timedDrawMoney(activity);
+  const money = drawMoney(activity);
   const winnerCount = money ? Math.min(participantCount, money.count) : -1;
   if (
     !money ||
-    plan.policy !==
-      (activity.randomVersion === RANDOM_VERSION
-        ? "timed_draw_v2"
-        : "timed_draw_v1") ||
+    plan.policy !== policyOf(activity) ||
     plan.winners.length !== winnerCount ||
     participantCount !== activity.registeredCount
   )

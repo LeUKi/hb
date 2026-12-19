@@ -1,4 +1,4 @@
-import type { ManagedActivity } from "@hb/contracts";
+import { fundingOf, type ManagedActivity } from "@hb/contracts";
 import { CircleStop, Eye } from "lucide-react";
 import { useRef, useState } from "react";
 import {
@@ -7,6 +7,7 @@ import {
   useActivityWrites,
   useManagedActivity,
 } from "../../lib/activities";
+import { useBalanceFunding } from "../../lib/balance";
 import { sentRecordOf } from "../../lib/records";
 import { type SessionUser, useIdentity } from "../../lib/session";
 import { statusOf } from "../hongbao/hongbao-card";
@@ -197,6 +198,12 @@ function EditPage({
   const scheduled = draft && Boolean(activity.scheduledOpenAt);
   // A 口令红包 takes more 口令 while timed or running (business-spec 开放后修改).
   const passwords = activity.participationMode === "password";
+  // 允许加注, where the form below shows it (raise-design §3.8): its read.
+  const funding = useBalanceFunding(user.id).data;
+  const raises =
+    funding?.raise === true &&
+    fundingOf(activity.config) === "balance" &&
+    !activity.config.judge;
   const status = statusOf(view, {
     draft,
     archived: activity.status === "archived",
@@ -226,7 +233,11 @@ function EditPage({
                     }；要改别的，先取消定时。`
                   : draft
                     ? "开放前什么都能改；拿到链接的人能看到，还不能领。"
-                    : `开放后还能改标题、关联帖子、加入红包广场、说明、数量展示和领取前人机验证${
+                    : `开放后还能改标题、关联帖子、加入红包广场、说明、数量展示${
+                        raises
+                          ? "、领取前人机验证和允许加注"
+                          : "和领取前人机验证"
+                      }${
                         activity.status !== "active"
                           ? ""
                           : passwords

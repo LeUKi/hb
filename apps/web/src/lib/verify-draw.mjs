@@ -1,4 +1,4 @@
-// hb.lafi.sh 开奖证明 v2 的独立验证脚本，无外部依赖（Node 18 以上）：
+// hb.lafi.sh 开奖证明 v2、v3 的独立验证脚本，无外部依赖（Node 18 以上）：
 //   node verify.mjs 数据.json
 // 数据.json 是 🎲 页面“下载全部数据”存下的文件。限时开奖会从 drand 官方节点
 // 再取一次那一轮随机数。算法见 🎲 页面，这里从头算一遍，不用本站的任何代码。
@@ -91,11 +91,32 @@ function shuffle(items, take) {
   return items;
 }
 
+// 加注（v3）：按第几笔排好。
+const raises = [...(data.raises ?? [])].sort((a, b) => a.seq - b.seq);
+// 加金额：没领的每份先加“加的钱 × 这一份 ÷ 没领的合计”取整的数，剩下的
+// 零头一分一分给余数最大的几份，余数一样时位置靠前的先得。
+function spread(shares, plus) {
+  const sum = shares.reduce((total, share) => total + BigInt(share), 0n);
+  const parts = shares.map((share) => BigInt(plus) * BigInt(share));
+  const left = BigInt(plus) - parts.reduce((total, part) => total + part / sum, 0n);
+  const order = parts
+    .map((part, index) => ({ index, rest: part % sum }))
+    .sort((a, b) => (a.rest === b.rest ? a.index - b.index : a.rest > b.rest ? -1 : 1));
+  const extra = new Set(order.slice(0, Number(left)).map((part) => part.index));
+  return shares.map((share, index) => share + Number(parts[index] / sum) + (extra.has(index) ? 1 : 0));
+}
+
+if (data.kind !== "none" && data.version !== 2 && data.version !== 3) {
+  console.log("这份数据要用新版的验证脚本。");
+  process.exit(1);
+}
 if ((data.kind === "draw" && !data.result) || (data.kind === "queue" && !data.secret)) {
   console.log("还没到能验证的时候：开奖或结束后，再从 🎲 页面下载数据。");
   process.exit(1);
 }
 const { activity } = data;
+const raised = data.version === 3;
+// 开放时的钱；限时开奖加过注的，奖池和名额都算上加注。
 const money = activity.money;
 if (data.kind === "draw") {
   const { drand, roster, result } = data;
@@ -104,15 +125,22 @@ if (data.kind === "draw") {
   check("随机数是签名的 SHA-256", sha(Buffer.from(drand.signature, "hex")) === drand.randomness);
   const lines = roster.entries.map((entry) => `${entry.ordinal}:${entry.registrationId}`);
   check(`名单哈希（${lines.length} 人）`, sha(lines.join("\n")) === roster.hash);
-  const seed = sha(["hb.lafi.sh/draw/v2", activity.id, roster.hash, drand.round, drand.randomness].join("\n"));
+  if (raised) {
+    const records = raises.map((raise) => [raise.seq, raise.kind, raise.amountMinor, raise.shares, raise.id].join(":"));
+    check(`加注指纹（${raises.length} 笔）`, sha(records.join("\n")) === data.raiseHash);
+  }
+  const parts = [activity.id, roster.hash, ...(raised ? [data.raiseHash] : []), drand.round, drand.randomness];
+  const seed = sha([`hb.lafi.sh/draw/v${data.version}`, ...parts].join("\n"));
   check("种子", seed === data.seed);
   const take = stream(seed);
-  const count = Math.min(lines.length, money.count);
+  const places = money.count + raises.reduce((sum, raise) => sum + raise.shares, 0);
+  const prize = minor(money.totalAmount) + raises.reduce((sum, raise) => sum + BigInt(raise.amountMinor), 0n);
+  const count = Math.min(lines.length, places);
   const picked = floyd(lines.length, count, take);
-  const pool = money.distributeFullPool && count < money.count ? count : money.count;
+  const pool = money.distributeFullPool && count < places ? count : places;
   // 人少时发完奖池，也只到每人上限为止，超出的不发。
   const cap = capOf(money);
-  const total = cap !== null ? small(minor(money.totalAmount), cap * step * BigInt(pool)) : minor(money.totalAmount);
+  const total = cap !== null ? small(prize, cap * step * BigInt(pool)) : prize;
   const prizes = count ? amounts(money.algorithm, total, pool, take, cap) : [];
   const positions = count
     ? shuffle(
@@ -139,13 +167,47 @@ if (data.kind === "draw") {
           money.amounts.map((amount) => Number(minor(amount))),
           take,
         );
-  check(
-    `金额和顺序（${queue.length} 份）`,
-    same(
-      queue,
-      data.queue?.map((item) => item.amountMinor),
-    ),
-  );
+  const shown = data.queue?.map((item) => item.amountMinor);
+  if (raised) {
+    const custom = money.mode === "custom";
+    const batches = raises.filter((raise) => raise.kind === "shares");
+    const sealed = (raise, name) => [name, activity.id, raise.seq, raise.secret];
+    check(
+      `每批加注的封存值（${batches.length} 批）`,
+      batches.every((raise) => {
+        const filled = custom ? [(raise.amounts ?? []).join(",")] : [];
+        return sha([...sealed(raise, "hb.lafi.sh/raise/v1"), ...filled].join("\n")) === raise.commitment;
+      }),
+    );
+    // 开放时的各份：第一笔加金额以前领走的和封存的一样，后面的只会更多。
+    const first = raises.find((raise) => raise.kind === "amount");
+    const kept = first ? first.claimedBefore : queue.length;
+    check(
+      `开放时的金额和顺序（${queue.length} 份）`,
+      queue.every((amount, i) => (i < kept ? shown?.[i] === amount : shown?.[i] >= amount)),
+    );
+    let fits = raises.every((raise, i) => raise.seq === i + 1);
+    for (const raise of raises) {
+      const { claimedBefore: before, amountMinor, shares } = raise;
+      fits &&= before >= 0 && before < queue.length && raise.totalBefore === queue.length;
+      fits &&= amountMinor >= (raise.kind === "shares" ? Math.max(shares, 1) : 1);
+      if (!fits) break;
+      // 加注的时间晚于它前面最后一份的领取时间。
+      if (before > 0) fits &&= raise.at > Date.parse(data.queue?.[before - 1]?.claim?.claimedAt);
+      if (raise.kind === "amount") {
+        queue.push(...spread(queue.splice(before), amountMinor));
+        continue;
+      }
+      const filled = raise.amounts ?? [];
+      fits &&= !custom || (filled.length === shares && filled.reduce((sum, amount) => sum + amount, 0) === amountMinor);
+      if (!fits) break;
+      const take = stream(sha(sealed(raise, "hb.lafi.sh/raise/v1/seed").join("\n")));
+      // 加注不看每人上限。
+      const batch = custom ? [...filled] : amounts(money.algorithm, BigInt(amountMinor), shares, take);
+      queue.push(...shuffle(batch, take));
+    }
+    check(`按加注重算的队列（${raises.length} 笔，${queue.length} 份）`, fits && same(queue, shown));
+  } else check(`金额和顺序（${queue.length} 份）`, same(queue, shown));
   const taken = data.queue?.filter((item) => item.claim).length ?? 0;
   check(
     `按领取先后发出（${taken} 人）`,

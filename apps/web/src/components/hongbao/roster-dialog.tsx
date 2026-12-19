@@ -1,11 +1,13 @@
-import { useNavigate } from "@tanstack/react-router";
+import { useLocation, useNavigate } from "@tanstack/react-router";
 import { useAtomValue } from "jotai";
 import { useEffect, useState } from "react";
 import { useChallengers } from "../../lib/judge";
 import { liveJudgedAtom } from "../../lib/live-state";
+import { raiseListWords } from "../../lib/raise";
 import { PanelDialog } from "../shell/panel-dialog";
 import { DrawProofDialog, DrawProofLine } from "./draw-proof";
 import { PanelWait } from "./panel-wait";
+import { RaiseList } from "./raise-list";
 import { RosterPanel } from "./roster-panel";
 import type { HongbaoData } from "./use-hongbao";
 import {
@@ -34,7 +36,7 @@ function RosterBody({
   return <RosterContent data={page.data} page={page} onClose={onClose} />;
 }
 
-/** The 红包 page's own: 代码判定's 挑战, 开奖证明, a payment opened. */
+/** The 红包 page's own: 代码判定's 挑战, 开奖证明, 加注, a payment opened. */
 function RosterContent({
   data,
   page,
@@ -81,6 +83,7 @@ function RosterContent({
   const [proofOpen, setProofOpen] = useState(false);
   // 开奖证明: a draw's round, or a 拼手气's sealed queue.
   const proof = view.drawProof;
+  const raised = (activity.raise?.count ?? 0) > 0;
   const proofDone =
     proof?.kind === "draw"
       ? view.draw?.state === "completed" || view.draw?.state === "empty"
@@ -91,6 +94,12 @@ function RosterContent({
       : view.quantity.kind === "exact"
         ? view.quantity.taken
         : null;
+  // 加注 (docs/raise-design.md §3.5), once someone has.
+  const { raise } = activity;
+  const raisesFirst = useLocation({
+    select: (location) => location.state.panelTab === "raises",
+  });
+  const user = page.identity.user;
   const openPayment = (paymentId: string) =>
     void navigate({
       to: "/payments/$paymentId",
@@ -114,9 +123,28 @@ function RosterContent({
           <DrawProofLine
             proof={proof}
             done={proofDone}
+            raised={raised}
             onOpen={() => setProofOpen(true)}
           />
         )
+      }
+      raises={
+        raise && raise.count > 0
+          ? {
+              ...raiseListWords(raise),
+              count: raise.count,
+              first: raisesFirst,
+              list: (
+                <RaiseList
+                  activityId={activity.id}
+                  author={data.author && user ? user.id : null}
+                  count={raise.count}
+                  draw={activity.mode === "timed_draw"}
+                  viewer={user?.id ?? null}
+                />
+              ),
+            }
+          : undefined
       }
       onPayment={openPayment}
     >
@@ -127,6 +155,7 @@ function RosterContent({
           activityId={activity.id}
           proof={proof}
           done={proofDone}
+          raised={raised}
           people={proofPeople}
         />
       )}
