@@ -1308,6 +1308,13 @@ export const balanceSettings = sqliteTable(
     creditVerifyEnabled: integer("credit_verify_enabled", { mode: "boolean" })
       .notNull()
       .default(false),
+    /**
+     * 转入对所有人开放 (docs/topup-open-design.md): anyone signed in may
+     * 转入, not only those with 🐟额 PLUS.
+     */
+    topupOpenEnabled: integer("topup_open_enabled", { mode: "boolean" })
+      .notNull()
+      .default(false),
     updatedAt: integer("updated_at").notNull(),
     updatedByUserId: text("updated_by_user_id"),
   },

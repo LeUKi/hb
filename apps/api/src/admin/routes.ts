@@ -1249,6 +1249,14 @@ function balanceAuditValues(json: unknown): Record<string, boolean | number> {
     ...("tipPasswordFreeEnabled" in value
       ? { tipPasswordFreeEnabled: value.tipPasswordFreeEnabled === true }
       : {}),
+    // 验证 LINUX DO Credit 账户 (0078): the same.
+    ...("creditVerifyEnabled" in value
+      ? { creditVerifyEnabled: value.creditVerifyEnabled === true }
+      : {}),
+    // 转入对所有人开放 (0079): the same.
+    ...("topupOpenEnabled" in value
+      ? { topupOpenEnabled: value.topupOpenEnabled === true }
+      : {}),
     ...("allowlistEnabled" in value
       ? {
           allowlistEnabled: value.allowlistEnabled === true,

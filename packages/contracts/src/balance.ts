@@ -154,6 +154,11 @@ export const balanceSettingsSchema = z.strictObject({
    * when absent.
    */
   creditVerifyEnabled: z.boolean().optional(),
+  /**
+   * 转入对所有人开放 (docs/topup-open-design.md); left as it is when
+   * absent.
+   */
+  topupOpenEnabled: z.boolean().optional(),
 });
 export type BalanceSettingsInput = z.infer<typeof balanceSettingsSchema>;
 

@@ -62,6 +62,7 @@ function capMinor(value: string) {
 
 type Draft = {
   topupEnabled?: boolean;
+  topupOpenEnabled?: boolean;
   topupFee?: string;
   withdrawEnabled?: boolean;
   withdrawFee?: string;
@@ -79,7 +80,8 @@ type Draft = {
  * 转入, 转出, 🐟额红包, 转账, 附带网页 (docs/attached-page-design.md) and
  * 打赏 with 免密打赏 (docs/tip-design.md), 验证 LINUX DO Credit 账户
  * (docs/ldc-verify-design.md) with its numbers,
- * the two rates and the cap on one 转出 (who may 转入 is by invitation).
+ * the two rates and the cap on one 转出. Who may 转入 is by invitation,
+ * until 转入对所有人开放 is on (docs/topup-open-design.md).
  * Saved against the version read, like the attempt intervals. 代码判定红包's
  * are in 判定器 (07 §10).
  */
@@ -105,6 +107,7 @@ export function BalanceSettingsSection({
   };
   const values = {
     topupEnabled: draft.topupEnabled ?? shown.topupEnabled,
+    topupOpenEnabled: draft.topupOpenEnabled ?? shown.topupOpenEnabled,
     topupFee: draft.topupFee ?? String(shown.topupFeePercent),
     withdrawEnabled: draft.withdrawEnabled ?? shown.withdrawEnabled,
     withdrawFee: draft.withdrawFee ?? String(shown.withdrawFeePercent),
@@ -147,6 +150,7 @@ export function BalanceSettingsSection({
       tipEnabled: values.tipEnabled,
       tipPasswordFreeEnabled: values.tipPasswordFreeEnabled,
       creditVerifyEnabled: values.creditVerifyEnabled,
+      topupOpenEnabled: values.topupOpenEnabled,
     };
     try {
       await actions.saveSettings({ expectedVersion: expected, ...next });
@@ -210,6 +214,12 @@ export function BalanceSettingsSection({
             description="关掉后不能新建转入，已建的照常查单到账。"
             checked={values.topupEnabled}
             onChange={(topupEnabled) => edit({ topupEnabled })}
+          />
+          <Switch
+            label="转入对所有人开放"
+            description="关着时只有开通🐟额 PLUS 的人能转入。打开后，登录的人都能转入。"
+            checked={values.topupOpenEnabled}
+            onChange={(topupOpenEnabled) => edit({ topupOpenEnabled })}
           />
           <Switch
             label="转出"

@@ -1250,6 +1250,81 @@ test.describe("网站管理", () => {
     await expect(page.getByRole("textbox", { name: "首页" })).toHaveValue("8");
   });
 
+  // 转入对所有人开放 (docs/topup-open-design.md §3.1).
+  test("网站设置：🐟额里有“转入对所有人开放”和它的说明，打开后保存，发出去的带 topupOpenEnabled", async ({
+    page,
+  }) => {
+    await mockSession(page, admin);
+    await mockRateLimits(page);
+    await answer(page, "audit", () => list([]));
+    let saved = {
+      version: 4,
+      topupEnabled: true,
+      topupOpenEnabled: false,
+      withdrawEnabled: true,
+      topupFeePercent: 12,
+      withdrawFeePercent: 12,
+      withdrawMaxMinor: 100_000,
+      hongbaoEnabled: true,
+      transferEnabled: true,
+      pageEnabled: true,
+      tipEnabled: true,
+      tipPasswordFreeEnabled: true,
+      creditVerifyEnabled: false,
+      updatedAt: Date.now() - hour,
+    };
+    const sent: Record<string, unknown>[] = [];
+    await page.route(
+      (url) => url.pathname === "/api/admin/balance/settings",
+      (route) => {
+        if (route.request().method() === "PATCH") {
+          const body = route.request().postDataJSON() as typeof saved & {
+            expectedVersion: number;
+          };
+          sent.push(body);
+          const { expectedVersion, ...next } = body;
+          saved = {
+            ...next,
+            version: expectedVersion + 1,
+            updatedAt: Date.now(),
+          };
+          return route.fulfill({ json: { settings: saved } });
+        }
+        return route.fulfill({
+          json: {
+            settings: saved,
+            recentChanges: [],
+            platformApp: null,
+            owner: null,
+          },
+        });
+      },
+    );
+    await openApp(page, "/admin/settings");
+    const fish = page.getByRole("region", { name: "🐟额" });
+    // Right under 转入, which keeps its own name.
+    await expect(fish.getByRole("switch").nth(1)).toHaveAccessibleName(
+      "转入对所有人开放",
+    );
+    const toggle = fish.getByRole("switch", { name: "转入对所有人开放" });
+    await expect(toggle).toHaveAttribute("aria-checked", "false");
+    await expect(toggle).toHaveAccessibleDescription(
+      "关着时只有开通🐟额 PLUS 的人能转入。打开后，登录的人都能转入。",
+    );
+    await toggle.click();
+    await fish.getByRole("button", { name: "保存🐟额设置" }).click();
+    await expect(fish.getByText("已保存，立即生效")).toBeVisible();
+    expect(sent).toEqual([
+      expect.objectContaining({
+        expectedVersion: 4,
+        topupEnabled: true,
+        topupOpenEnabled: true,
+      }),
+    ]);
+    await expect(toggle).toHaveAttribute("aria-checked", "true");
+    await expect(fish.getByText(/^第 5 版/)).toBeVisible();
+  });
+
   test("地址里的编号不完整：标签写编号无效，不参与筛选", async ({ page }) => {
     await mockSession(page, admin);
     const queries = await answer(page, "payments", () => list([payment()]));

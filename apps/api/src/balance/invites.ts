@@ -269,7 +269,10 @@ export async function readInvite(
     /** Whether 🐟额 may send 红包 now: the first line says so. */
     hongbaoEnabled: settings.hongbaoEnabled,
     /** What 🐟额 PLUS adds: the holder of an invitation reads it plainly. */
-    features: plusFeatures(plusJudgeLimits(await readJudgeSettings(env))),
+    features: plusFeatures(
+      plusJudgeLimits(await readJudgeSettings(env)),
+      settings.topupOpenEnabled,
+    ),
     viewer: viewer
       ? {
           username: viewer.username,

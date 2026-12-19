@@ -132,7 +132,14 @@ function readOutline(content: HTMLElement): Outline {
  * A help page's frame: the 44rem column and, on a roomy window, the index
  * beside it. The children are the page itself (its PageHeader, sections).
  */
-export function HelpFrame({ children }: { children: ReactNode }) {
+export function HelpFrame({
+  contents = "",
+  children,
+}: {
+  /** Names the page's sections and questions, where those can change. */
+  contents?: string;
+  children: ReactNode;
+}) {
   const root = useRef<HTMLDivElement>(null);
   const content = useRef<HTMLDivElement>(null);
   const reduced = useReducedMotionPref();
@@ -152,10 +159,11 @@ export function HelpFrame({ children }: { children: ReactNode }) {
     [],
   );
 
-  // The page is written out once; its headings are the index.
+  // The page's headings are its index.
+  // biome-ignore lint/correctness/useExhaustiveDependencies: read again as the page's questions change (🐟额和 PLUS, by who reads it).
   useLayoutEffect(() => {
     if (content.current) setOutline(readOutline(content.current));
-  }, []);
+  }, [contents]);
 
   // A jump (an index entry, an address) holds its entry lit until the
   // reader scrolls themself: the smooth scroll passing other headings, or a
@@ -256,12 +264,19 @@ export function HelpFrame({ children }: { children: ReactNode }) {
 
   // Arriving with #…: once laid out, that section or question at the top,
   // a question lit up. At once, not animated: the page is just arriving.
+  // Each address once: as the page's questions change later, a reader still
+  // there is kept there, and one who has scrolled on is left alone.
+  const arrival = useRef({ hash: "", done: false });
   useEffect(() => {
-    if (!hash || outline.length === 0) return;
+    if (arrival.current.hash !== hash) arrival.current = { hash, done: false };
+    const { done } = arrival.current;
+    if (!hash || outline.length === 0 || (done && !held.current)) return;
     const element = find(hash);
     if (!element) return;
-    hold(hash);
+    arrival.current.done = true;
     element.scrollIntoView({ block: "start" });
+    if (done) return;
+    hold(hash);
     if (element.dataset.question !== undefined) flash(element);
   }, [hash, outline, find, hold]);
 
@@ -364,7 +379,15 @@ export function HelpDoc({
   chapters: HelpChapter[];
 }) {
   return (
-    <HelpFrame>
+    <HelpFrame
+      contents={JSON.stringify(
+        chapters.map(({ id, title, questions }) => [
+          id,
+          title,
+          questions.map(({ id, q }) => [id, q]),
+        ]),
+      )}
+    >
       <PageHeader
         back={{ label: "帮助", href: "/help" }}
         title={title}

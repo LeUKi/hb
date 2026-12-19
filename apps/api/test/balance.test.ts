@@ -1641,6 +1641,478 @@ describe("邀请", () => {
   });
 });
 
+// docs/topup-open-design.md: one switch, off until an admin turns it on.
+describe("转入对所有人开放", () => {
+  type Settings = {
+    version: number;
+    topupEnabled: boolean;
+    withdrawEnabled: boolean;
+    topupFeePercent: number;
+    withdrawFeePercent: number;
+    withdrawMaxMinor: number;
+    topupOpenEnabled: boolean;
+  };
+  type Feature = { name: string; text: string };
+  type Plus = {
+    plus: boolean;
+    owner: boolean;
+    topupOpen: boolean;
+    features: Feature[] | null;
+    featureCount: number;
+  };
+  const PLUS_WITHOUT_TOPUP = [
+    "转账",
+    "开放接口",
+    "三方积分",
+    "代码判定红包",
+    "打赏卡",
+    "🐟额打赏",
+    "邀请",
+  ];
+
+  const readSettings = async (admin: Actor) =>
+    (
+      (await call("GET", "/admin/balance/settings", admin)).json as {
+        settings: Settings;
+      }
+    ).settings;
+  /** The admin saves the 🐟额 settings as they are, but for `change`. */
+  async function save(
+    admin: Actor,
+    change: Partial<Omit<Settings, "version">>,
+  ) {
+    const now = await readSettings(admin);
+    const saved = await call("PATCH", "/admin/balance/settings", admin, {
+      expectedVersion: now.version,
+      topupEnabled: now.topupEnabled,
+      withdrawEnabled: now.withdrawEnabled,
+      topupFeePercent: now.topupFeePercent,
+      withdrawFeePercent: now.withdrawFeePercent,
+      withdrawMaxMinor: now.withdrawMaxMinor,
+      ...change,
+    });
+    expect(saved.status).toBe(200);
+    return (saved.json as { settings: Settings }).settings;
+  }
+  const start = (
+    who: Actor,
+    settingsVersion: number,
+    amount = "10",
+    requestId = crypto.randomUUID(),
+  ) =>
+    call("POST", "/me/balance/topups", who, {
+      requestId,
+      settingsVersion,
+      by: "debit",
+      amount,
+    });
+  const error = (result: { json: never }) =>
+    (result.json as { error: { code: string; message: string } }).error;
+  const user = async (who: Actor) =>
+    (
+      (await call("GET", "/session", who)).json as {
+        user: {
+          balance: boolean;
+          balancePlus: boolean;
+          balanceTopupOpen: boolean;
+        };
+      }
+    ).user;
+  const plusOn = async (path: string, who: Actor) =>
+    ((await call("GET", path, who)).json as { plus: Plus }).plus;
+  const names = (features: Feature[] | null) =>
+    features?.map((feature) => feature.name);
+
+  afterEach(async () => {
+    // The settings row outlives a test: the next one starts with it off.
+    await env.DB.prepare(
+      "UPDATE balance_settings SET topup_open_enabled=0 WHERE id='global'",
+    ).run();
+  });
+
+  it("starts off, and only an admin turns it on, by version and on the record", async () => {
+    const { admin, settingsVersion } = await openForTester();
+    const outsider = await actor("outsider");
+    expect(await readSettings(admin)).toMatchObject({
+      version: settingsVersion,
+      topupOpenEnabled: false,
+    });
+    expect(await user(outsider)).toMatchObject({
+      balance: false,
+      balanceTopupOpen: false,
+    });
+    expect((await call("GET", "/me/balance", outsider)).status).toBe(404);
+    const refused = await start(outsider, settingsVersion);
+    expect(refused.status).toBe(403);
+    expect(error(refused)).toEqual({
+      code: "BALANCE_NOT_INVITED",
+      message: "开通🐟额 PLUS 才能转入。",
+    });
+
+    const next = {
+      expectedVersion: settingsVersion,
+      topupEnabled: true,
+      withdrawEnabled: false,
+      topupFeePercent: 12,
+      withdrawFeePercent: 12,
+      withdrawMaxMinor: 100_000,
+      topupOpenEnabled: true,
+    };
+    expect(
+      (await call("PATCH", "/admin/balance/settings", outsider, next)).status,
+    ).toBe(403);
+    expect(await readSettings(admin)).toMatchObject({
+      version: settingsVersion,
+      topupOpenEnabled: false,
+    });
+    const saved = await call("PATCH", "/admin/balance/settings", admin, next);
+    expect(saved.json).toMatchObject({
+      settings: { version: settingsVersion + 1, topupOpenEnabled: true },
+    });
+    const read = await call("GET", "/admin/balance/settings", admin);
+    expect(
+      (
+        read.json as {
+          recentChanges: {
+            nextVersion: number;
+            previous: Record<string, unknown>;
+            next: Record<string, unknown>;
+          }[];
+        }
+      ).recentChanges[0],
+    ).toMatchObject({
+      nextVersion: settingsVersion + 1,
+      previous: { topupOpenEnabled: false },
+      next: { topupOpenEnabled: true },
+    });
+    // 操作记录 tells the two sides of it, and of the switch 0078 added.
+    const audit = await call(
+      "GET",
+      "/admin/audit?type=balance_settings",
+      admin,
+    );
+    expect(
+      (
+        audit.json as {
+          items: {
+            before: Record<string, unknown>;
+            after: Record<string, unknown>;
+          }[];
+        }
+      ).items[0],
+    ).toMatchObject({
+      before: { topupOpenEnabled: false, creditVerifyEnabled: false },
+      after: { topupOpenEnabled: true, creditVerifyEnabled: false },
+    });
+    // Saved without it (a page from before the switch): left as it is.
+    const { topupOpenEnabled: _left, ...older } = next;
+    const kept = await call("PATCH", "/admin/balance/settings", admin, {
+      ...older,
+      expectedVersion: settingsVersion + 1,
+    });
+    expect(kept.json).toMatchObject({
+      settings: { version: settingsVersion + 2, topupOpenEnabled: true },
+    });
+  });
+
+  it("gives 🐟额 and 转入 to anyone signed in while on, without opening PLUS for them", async () => {
+    const { admin, credit } = await openForTester();
+    const { version } = await save(admin, { topupOpenEnabled: true });
+    const outsider = await actor("outsider");
+    expect(await user(outsider)).toMatchObject({
+      balance: true,
+      balancePlus: false,
+      balanceTopupOpen: true,
+    });
+    const page = await call("GET", "/me/balance", outsider);
+    expect(page.status).toBe(200);
+    expect(page.json).toMatchObject({
+      account: { availableMinor: 0, lockedMinor: 0 },
+      access: { topup: true, invite: false, owner: false, transfer: false },
+      plus: { plus: false, topupOpen: true, features: null, featureCount: 7 },
+      items: [],
+    });
+    // 我的打赏's bubble reads the same switch.
+    expect(await plusOn("/me/tips", outsider)).toMatchObject({
+      plus: false,
+      topupOpen: true,
+      features: null,
+      featureCount: 7,
+    });
+
+    const started = await start(outsider, version, "100");
+    expect(started.status).toBe(200);
+    const { topup, cashierUrl } = started.json as TopupJson;
+    expect(topup).toMatchObject({
+      status: "pending",
+      debitMinor: 10_000,
+      creditMinor: 8800,
+    });
+    expect(cashierUrl).toMatch(
+      /^https:\/\/credit\.linux\.do\/paying\?order_no=/,
+    );
+    credit.pay(topup.businessNo);
+    const checked = await call(
+      "POST",
+      `/me/balance/topups/${topup.id}/check`,
+      outsider,
+    );
+    expect((checked.json as TopupJson).topup.status).toBe("credited");
+    expect((await call("GET", "/me/balance", outsider)).json).toMatchObject({
+      account: { availableMinor: 8800, lockedMinor: 0 },
+      items: [{ type: "topup", topup: { id: topup.id, status: "credited" } }],
+    });
+    // Nothing written about PLUS: the admin sees a 转入 with no one behind it.
+    expect(
+      await env.DB.prepare(
+        "SELECT COUNT(*) AS count FROM balance_members WHERE user_id=?",
+      )
+        .bind(outsider.id)
+        .first("count"),
+    ).toBe(0);
+    const detail = await call(
+      "GET",
+      `/admin/balance/topups/${topup.id}`,
+      admin,
+    );
+    expect(detail.status).toBe(200);
+    expect((detail.json as { member: unknown }).member).toBeNull();
+    // Inviting stays PLUS's.
+    const invite = await call("POST", "/me/balance/invites", outsider, {
+      username: "someone",
+    });
+    expect(invite.status).toBe(403);
+    expect(error(invite).code).toBe("BALANCE_NOT_INVITED");
+  });
+
+  it("keeps every other limit on 转入 while on: the range, 30 an hour, the 站长, 转入 paused", async () => {
+    const { admin } = await openForTester();
+    const { version } = await save(admin, { topupOpenEnabled: true });
+    const outsider = await actor("outsider");
+    for (const amount of ["0.99", "2000.01"]) {
+      const out = await start(outsider, version, amount);
+      expect(out.status).toBe(400);
+      expect(error(out).code).toBe("BALANCE_TOPUP_RANGE");
+    }
+    // Let in like everyone, and still turned away: Credit will not let the
+    // platform app's owner pay themselves.
+    expect((await call("GET", "/me/balance", admin)).json).toMatchObject({
+      access: { topup: true, owner: true },
+    });
+    const owner = await start(admin, version);
+    expect(owner.status).toBe(403);
+    expect(error(owner).code).toBe("BALANCE_SELF");
+    await env.DB.prepare(
+      `INSERT INTO balance_topups (id,user_id,merchant_id,client_id,credential_version,business_no,debit_minor,fee_minor,credit_minor,fee_percent,settings_version,order_name,return_url,status,request_id,request_digest,created_at,updated_at)
+      SELECT lower(hex(randomblob(16))),?,id,client_id,1,'hb.lafi.sh_in_'||lower(hex(randomblob(16))),100,12,88,12,1,'x','x','unpaid',lower(hex(randomblob(16))),'d',?,?
+      FROM merchants, (WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i+1 FROM n WHERE i<30) SELECT i FROM n)
+      WHERE kind='platform' AND usage_status='current'`,
+    )
+      .bind(outsider.id, Date.now(), Date.now())
+      .run();
+    const often = await start(outsider, version);
+    expect(often.status).toBe(429);
+    expect(error(often).code).toBe("BALANCE_TOPUP_TOO_FREQUENT");
+    // The 转入 switch still stops everyone.
+    const paused = await save(admin, { topupEnabled: false });
+    const stopped = await start(await actor("late"), paused.version);
+    expect(stopped.status).toBe(409);
+    expect(error(stopped)).toEqual({
+      code: "BALANCE_TOPUP_PAUSED",
+      message: "转入暂停",
+    });
+  });
+
+  it("takes 转入 out of what PLUS adds while on, in the bubble and on the invitation's page", async () => {
+    const { admin, tester } = await openForTester();
+    const friend = await actor("friend");
+    const made = await call("POST", "/me/balance/invites", tester, {
+      username: friend.username,
+    });
+    const token = (made.json as { url: string }).url.split("/invite/")[1] ?? "";
+    const invitation = async () =>
+      names(
+        (
+          (await call("GET", `/invites/${token}`)).json as {
+            features: Feature[];
+          }
+        ).features,
+      );
+    // Off: 转入 is the first of PLUS's eight.
+    expect(await invitation()).toEqual(["转入", ...PLUS_WITHOUT_TOPUP]);
+    expect(await plusOn("/me/balance", tester)).toMatchObject({
+      topupOpen: false,
+      featureCount: 8,
+    });
+
+    await save(admin, { topupOpenEnabled: true });
+    expect(await invitation()).toEqual(PLUS_WITHOUT_TOPUP);
+    for (const path of ["/me/balance", "/me/tips"]) {
+      const member = await plusOn(path, tester);
+      expect(member).toMatchObject({
+        plus: true,
+        owner: false,
+        topupOpen: true,
+        featureCount: 7,
+      });
+      expect(names(member.features)).toEqual(PLUS_WITHOUT_TOPUP);
+    }
+    // The 站长 cannot 转入 either way: their own first line stays.
+    const owner = await plusOn("/me/balance", admin);
+    expect(owner).toMatchObject({ plus: true, owner: true, topupOpen: true });
+    expect(names(owner.features)).toEqual([
+      "补加和扣回",
+      ...PLUS_WITHOUT_TOPUP,
+    ]);
+    expect(owner.features?.[0]).toEqual({
+      name: "补加和扣回",
+      text: "给自己记🐟",
+    });
+  });
+
+  it("turned off again: no new 转入 without PLUS, and what was made goes on as it was", async () => {
+    const { admin, credit } = await openForTester();
+    const on = await save(admin, {
+      topupOpenEnabled: true,
+      withdrawEnabled: true,
+    });
+    const outsider = await actor("outsider");
+    const requestId = crypto.randomUUID();
+    const first = await start(outsider, on.version, "100", requestId);
+    expect(first.status).toBe(200);
+    const made = first.json as TopupJson;
+    expect(made.cashierUrl).not.toBeNull();
+
+    const off = await save(admin, { topupOpenEnabled: false });
+    const refused = await start(outsider, off.version, "100");
+    expect(refused.status).toBe(403);
+    expect(error(refused)).toEqual({
+      code: "BALANCE_NOT_INVITED",
+      message: "开通🐟额 PLUS 才能转入。",
+    });
+    // The same request again (its answer was lost): the 转入 already made.
+    const again = await start(outsider, on.version, "100", requestId);
+    expect(again.status).toBe(200);
+    expect(again.json as TopupJson).toMatchObject({
+      topup: { id: made.topup.id, status: "pending" },
+      cashierUrl: made.cashierUrl,
+    });
+    expect(credit.orders.size).toBe(1);
+    const changed = await start(outsider, on.version, "101", requestId);
+    expect(changed.status).toBe(409);
+    expect(error(changed).code).toBe("TOPUP_REQUEST_REUSED");
+    // Only their own: someone else with that request id gets nothing of it.
+    const other = await actor("other");
+    const borrowed = await start(other, on.version, "100", requestId);
+    expect(borrowed.status).toBe(403);
+    expect(error(borrowed).code).toBe("BALANCE_NOT_INVITED");
+    expect(JSON.stringify(borrowed.json)).not.toContain(made.topup.id);
+
+    // A 转入 made, even unpaid, keeps 🐟额 there; with nothing at all it is gone.
+    expect(await user(outsider)).toMatchObject({
+      balance: true,
+      balanceTopupOpen: false,
+    });
+    expect(await user(other)).toMatchObject({
+      balance: false,
+      balanceTopupOpen: false,
+    });
+    expect((await call("GET", "/me/balance", other)).status).toBe(404);
+
+    // 去 Credit 站确认 and the arrival never ask who may 转入.
+    const paid = await call(
+      "POST",
+      `/me/balance/topups/${made.topup.id}/pay`,
+      outsider,
+    );
+    expect(paid.status).toBe(200);
+    expect((paid.json as TopupJson).cashierUrl).toBe(made.cashierUrl);
+    credit.pay(made.topup.businessNo);
+    const checked = await call(
+      "POST",
+      `/me/balance/topups/${made.topup.id}/check`,
+      outsider,
+    );
+    expect((checked.json as TopupJson).topup.status).toBe("credited");
+    const page = await call("GET", "/me/balance", outsider);
+    expect(page.status).toBe(200);
+    expect(page.json).toMatchObject({
+      account: { availableMinor: 8800, lockedMinor: 0 },
+      access: { topup: false, invite: false, transfer: false },
+      plus: { plus: false, topupOpen: false, features: null, featureCount: 8 },
+    });
+    // 转出 as before.
+    const out = await call("POST", "/me/balance/withdrawals", outsider, {
+      requestId: crypto.randomUUID(),
+      settingsVersion: off.version,
+      by: "debit",
+      amount: "10.00",
+    });
+    expect(out.status).toBe(200);
+    expect(out.json).toMatchObject({
+      withdrawal: { status: "sending", debitMinor: 1000 },
+    });
+    expect((await call("GET", "/me/balance", outsider)).json).toMatchObject({
+      account: { availableMinor: 7800, lockedMinor: 1000 },
+    });
+  });
+
+  it("reads the switch with who may enter, in one statement and by primary key", async () => {
+    const { admin } = await openForTester();
+    await save(admin, { topupOpenEnabled: true });
+    const outsider = await actor("outsider");
+    let seen: { sql: string; params: unknown[] }[] = [];
+    const prepare = env.DB.prepare.bind(env.DB);
+    const spy = vi
+      .spyOn(env.DB, "prepare")
+      .mockImplementation((sql: string) => {
+        const entry = { sql, params: [] as unknown[] };
+        seen.push(entry);
+        const statement = prepare(sql);
+        const bind = statement.bind.bind(statement);
+        statement.bind = (...values: unknown[]) => {
+          entry.params = values;
+          return bind(...values);
+        };
+        return statement;
+      });
+    /** The statements on the settings row while this is read. */
+    const readsOf = async (path: string) => {
+      seen = [];
+      const { json } = await call("GET", path, outsider);
+      return {
+        json,
+        reads: seen.filter(({ sql }) => /\bbalance_settings\b/.test(sql)),
+      };
+    };
+    const session = await readsOf("/session");
+    const tips = await readsOf("/me/tips");
+    spy.mockRestore();
+    expect(session.json).toMatchObject({
+      user: { balance: true, balanceTopupOpen: true },
+    });
+    // /session reads the switch nowhere else.
+    expect(session.reads).toHaveLength(1);
+    // 我的打赏 reads the settings anyway: its bubble goes by the same row.
+    expect(tips.json).toMatchObject({ plus: { topupOpen: true } });
+    expect(tips.reads).toHaveLength(1);
+    const [access] = session.reads;
+    if (!access) throw new Error("No statement read the switch");
+    expect(access.sql).toMatch(/\bbalance_members\b/);
+    const plan = await env.DB.prepare(`EXPLAIN QUERY PLAN ${access.sql}`)
+      .bind(...access.params)
+      .all<{ detail: string }>();
+    const details = plan.results.map(({ detail }) => detail);
+    // No table read whole (the statement has no FROM of its own).
+    expect(
+      details.filter((detail) => /^SCAN (?!CONSTANT ROW$)/.test(detail)),
+    ).toEqual([]);
+    expect(details).toContainEqual(
+      expect.stringMatching(/^SEARCH balance_settings USING .*\(id=\?\)$/),
+    );
+  });
+});
+
 /** Another admin for reading, alongside the current ones. */
 async function adminActor() {
   const admin = await actor("reader");

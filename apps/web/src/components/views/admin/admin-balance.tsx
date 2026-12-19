@@ -517,9 +517,13 @@ function TopupDetail({ item }: { item: AdminTopupItem }) {
               },
               {
                 label: "邀请人",
-                value: data.member?.invitedBy
-                  ? `${data.member.invitedBy.displayName} @${data.member.invitedBy.username}${data.member.viaLink ? "（通用链接）" : ""}`
-                  : "—",
+                // Not a member: this 转入 came in through 转入对所有人开放
+                // (docs/topup-open-design.md §3.7).
+                value: !data.member
+                  ? "没有开通🐟额 PLUS"
+                  : data.member.invitedBy
+                    ? `${data.member.invitedBy.displayName} @${data.member.invitedBy.username}${data.member.viaLink ? "（通用链接）" : ""}`
+                    : "—",
               },
               {
                 label: "下单时间",

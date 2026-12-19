@@ -22,12 +22,13 @@ type SettingsRow = {
   tip_enabled: number;
   tip_password_free_enabled: number;
   credit_verify_enabled: number;
+  topup_open_enabled: number;
   updated_at: number;
 };
 
 const SELECT_SETTINGS = `SELECT version,topup_enabled,withdraw_enabled,topup_fee_percent,
   withdraw_fee_percent,withdraw_max_minor,hongbao_enabled,transfer_enabled,page_enabled,
-  tip_enabled,tip_password_free_enabled,credit_verify_enabled,updated_at
+  tip_enabled,tip_password_free_enabled,credit_verify_enabled,topup_open_enabled,updated_at
   FROM balance_settings WHERE id='global'`;
 
 function settingsOf(row: SettingsRow): BalanceSettings {
@@ -44,6 +45,7 @@ function settingsOf(row: SettingsRow): BalanceSettings {
     tipEnabled: row.tip_enabled === 1,
     tipPasswordFreeEnabled: row.tip_password_free_enabled === 1,
     creditVerifyEnabled: row.credit_verify_enabled === 1,
+    topupOpenEnabled: row.topup_open_enabled === 1,
     updatedAt: row.updated_at,
   };
 }
@@ -57,7 +59,9 @@ export async function readBalanceSettings(env: ApiBindings) {
 /**
  * What someone may do with 🐟额 (docs/balance-design.md §13). 转入 and
  * inviting come with an accepted invitation (admins always invite); the
- * page shows to those, and to anyone 🐟额 has records for.
+ * page shows to those, and to anyone 🐟额 has records for. While
+ * 转入对所有人开放 is on (docs/topup-open-design.md §5), 转入 and the page
+ * are everyone's.
  */
 export async function balanceAccessFor(
   env: ApiBindings,
@@ -70,16 +74,26 @@ export async function balanceAccessFor(
         OR EXISTS(SELECT 1 FROM balance_topups WHERE user_id=?1)
         OR EXISTS(SELECT 1 FROM balance_withdrawals WHERE user_id=?1)
         OR EXISTS(SELECT 1 FROM balance_adjustments WHERE user_id=?1)) AS records,
-      EXISTS(SELECT 1 FROM users WHERE id=?1 AND active=1) AS active`,
+      EXISTS(SELECT 1 FROM users WHERE id=?1 AND active=1) AS active,
+      EXISTS(SELECT 1 FROM balance_settings WHERE id='global' AND topup_open_enabled=1) AS topup_open`,
   )
     .bind(userId)
-    .first<{ member: number; records: number; active: number }>();
-  const member = row?.member === 1 && row.active === 1;
+    .first<{
+      member: number;
+      records: number;
+      active: number;
+      topup_open: number;
+    }>();
+  const active = row?.active === 1;
+  const member = row?.member === 1 && active;
+  const topupOpen = row?.topup_open === 1;
   return {
     /** The command, the user card and /me show it. */
-    entry: row?.active === 1 && (member || row.records === 1 || isAdmin),
-    topup: member,
-    invite: member || (isAdmin && row?.active === 1),
+    entry: active && (member || row?.records === 1 || isAdmin || topupOpen),
+    topup: member || (topupOpen && active),
+    /** 转入对所有人开放 is on. */
+    topupOpen,
+    invite: member || (isAdmin && active),
   };
 }
 
@@ -107,6 +121,7 @@ function snapshot(settings: Required<BalanceSettingsInput>) {
     tipEnabled: settings.tipEnabled,
     tipPasswordFreeEnabled: settings.tipPasswordFreeEnabled,
     creditVerifyEnabled: settings.creditVerifyEnabled,
+    topupOpenEnabled: settings.topupOpenEnabled,
   });
 }
 
@@ -127,6 +142,7 @@ export async function updateBalanceSettings(
       change.tipPasswordFreeEnabled ?? previous.tipPasswordFreeEnabled,
     creditVerifyEnabled:
       change.creditVerifyEnabled ?? previous.creditVerifyEnabled,
+    topupOpenEnabled: change.topupOpenEnabled ?? previous.topupOpenEnabled,
   };
   try {
     await env.DB.batch([
@@ -146,7 +162,8 @@ export async function updateBalanceSettings(
       env.DB.prepare(`UPDATE balance_settings SET version=version+1,
         topup_enabled=?,withdraw_enabled=?,topup_fee_percent=?,withdraw_fee_percent=?,
         withdraw_max_minor=?,hongbao_enabled=?,transfer_enabled=?,page_enabled=?,
-        tip_enabled=?,tip_password_free_enabled=?,credit_verify_enabled=?,updated_at=${databaseNow},updated_by_user_id=?
+        tip_enabled=?,tip_password_free_enabled=?,credit_verify_enabled=?,topup_open_enabled=?,
+        updated_at=${databaseNow},updated_by_user_id=?
         WHERE id='global' AND version=?`).bind(
         Number(next.topupEnabled),
         Number(next.withdrawEnabled),
@@ -159,6 +176,7 @@ export async function updateBalanceSettings(
         Number(next.tipEnabled),
         Number(next.tipPasswordFreeEnabled),
         Number(next.creditVerifyEnabled),
+        Number(next.topupOpenEnabled),
         actorUserId,
         expectedVersion,
       ),

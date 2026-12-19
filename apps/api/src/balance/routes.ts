@@ -148,7 +148,7 @@ export const balanceRoutes = new Hono<ApiContext>()
           .bind(session.user.id, Date.now() - TOPUP_PAYABLE_MS)
           .first<{ count: number }>(),
         readPlatformAppRow(c.env),
-        plusOf(c.env, session.user.id),
+        plusOf(c.env, session.user.id, access.topupOpen),
         creditBlock(c.env),
       ]);
     return c.json({

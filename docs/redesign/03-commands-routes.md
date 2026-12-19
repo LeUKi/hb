@@ -14,7 +14,7 @@
 | --- | --- | --- | --- | --- |
 | `/new` | 发红包 | new create add 发红包 发起 新建 创建 fahongbao fhb faqi fq xinjian xj | 普通 | 所有人 |
 | `/history` | 红包记录 | history 红包记录 记录 历史 参与 hongbaojilu hbjl jilu jl lishi ls canyu cy | 普通 | 所有人 |
-| `/balance` | 🐟额 | balance fish 站内🐟额 🐟额 鱼额 余额 转入 转出 yue ye zhuanru zr zhuanchu zc | 普通 | 受邀的人、🐟额里有过记录的人和管理员 |
+| `/balance` | 🐟额 | balance fish 站内🐟额 🐟额 鱼额 余额 转入 转出 yue ye zhuanru zr zhuanchu zc | 普通 | 受邀的人、🐟额里有过记录的人和管理员；“转入对所有人开放”开着时，所有登录的人 |
 | `/square` | 红包广场 | square public explore 红包广场 广场 公开红包 公开 hongbaoguangchang hbgc guangchang gc gongkaihongbao gkhb gongkai gk | 游客 | 所有人 |
 | `/rank` | 排行榜 | rank leaderboard top 排行榜 排行 排名 榜单 paihangbang phb paihang paiming pm bangdan | 游客 | 所有人 |
 | `/me` | 账号资料 | me account profile 我的 账号 资料 wode wd zhanghao zh | 普通 | 已登录 |

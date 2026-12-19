@@ -111,11 +111,20 @@ export type PlusInfo = {
   since: number | null;
   features: { name: string; text: string }[] | null;
   featureCount: number;
+  /** 转入对所有人开放 is on: 转入 is everyone's, not one of PLUS's. */
+  topupOpen: boolean;
 };
+
+/**
+ * 转入 while 转入对所有人开放 is on (docs/topup-open-design.md §3.3): in the
+ * words PLUS 多出 has for it. Never the 站长's, who cannot 转入.
+ */
+const topupRow = { name: "转入", text: "把 Credit 的 LDC 转进🐟额" };
 
 const everyone = [
   { name: "收", text: "领🐟额红包、收别人的转账" },
   { name: "发红包", text: "用🐟额发红包" },
+  topupRow,
   { name: "转出", text: "转回自己的 Credit 账户" },
   { name: "打赏卡", text: "最多 3 张" },
 ];
@@ -168,9 +177,13 @@ function PlusPanel({
         <dt className="col-span-2 text-xs text-ink-3">
           {plus.plus ? "人人都有" : "你现在能"}
         </dt>
-        {everyone.map((item) => (
-          <Row key={item.name} name={item.name} text={item.text} />
-        ))}
+        {everyone
+          .filter(
+            (item) => item !== topupRow || (plus.topupOpen && !plus.owner),
+          )
+          .map((item) => (
+            <Row key={item.name} name={item.name} text={item.text} />
+          ))}
         <dt className="col-span-2 mt-2 text-xs font-semibold text-gold-ink">
           {plus.plus ? "PLUS 多出" : "开通后多出"}
         </dt>

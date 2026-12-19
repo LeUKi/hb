@@ -8,6 +8,7 @@ import type {
 import {
   expectPath,
   haptics,
+  identityButton,
   mockSession,
   omniboxInput,
   openApp,
@@ -78,10 +79,17 @@ async function mockBalance(
     hongbao?: boolean;
     /** 可用, 12.34 unless said. */
     availableMinor?: number;
+    /** 转入对所有人开放 is on (docs/topup-open-design.md). */
+    topupOpen?: boolean;
   } = {},
 ) {
   const sent: unknown[] = [];
   const invited = options.invited ?? true;
+  const topupOpen = options.topupOpen ?? false;
+  // PLUS 多出 no longer has 转入 once it is everyone's.
+  const features = plusFeatures.filter(
+    (feature) => !topupOpen || feature.name !== "转入",
+  );
   await page.route("**/api/me/balance/api-keys", (route) =>
     route.fulfill({ json: { items: [], max: 10 } }),
   );
@@ -108,7 +116,7 @@ async function mockBalance(
           lockedMinor: 0,
         },
         access: {
-          topup: invited,
+          topup: invited || topupOpen,
           invite: invited,
           owner: false,
           transfer: invited,
@@ -120,8 +128,9 @@ async function mockBalance(
             ? { username: "lafish", displayName: "Lafish", avatarUrl: null }
             : null,
           since: invited ? Date.now() - 86_400_000 : null,
-          features: invited ? plusFeatures : null,
-          featureCount: 4,
+          features: invited ? features : null,
+          featureCount: features.length,
+          topupOpen,
         },
         openTopups: 1,
         items: [
@@ -214,6 +223,118 @@ test.describe("🐟额", () => {
     ).toHaveCount(0);
     await page.keyboard.press("Escape");
     await expect(bubble).toHaveCount(0);
+  });
+
+  // 转入对所有人开放 (docs/topup-open-design.md §3.2, §3.3).
+  test("转入对所有人开放开着、没开通 PLUS 的人：头像菜单里有🐟额；有转入，按钮和弹窗标题上没有 PLUS；气泡“你现在能”里有转入", async ({
+    page,
+  }) => {
+    await mockSession(page, {
+      ...viewer,
+      balance: true,
+      balanceTopupOpen: true,
+    });
+    await mockBalance(page, { invited: false, topupOpen: true });
+    await openApp(page);
+    await identityButton(page).click();
+    await expect(
+      page
+        .getByRole("dialog", { name: viewer.displayName })
+        .getByRole("link", { name: /🐟额/ }),
+    ).toHaveAttribute("href", "/balance");
+
+    await openApp(page, "/balance");
+    const header = page.locator("header");
+    const topupButton = header.getByRole("button", {
+      name: "转入",
+      exact: true,
+    });
+    await expect(topupButton).toBeVisible();
+    await expect(topupButton.getByTitle("🐟额 PLUS 才有")).toHaveCount(0);
+    // 转账 stays PLUS's.
+    await expect(
+      header.getByRole("button", { name: "转账", exact: true }),
+    ).toHaveCount(0);
+
+    await header
+      .getByRole("button", { name: "🐟额 PLUS，还没开通", exact: true })
+      .click();
+    const bubble = page.getByRole("dialog", { name: "🐟额 PLUS，还没开通" });
+    // 转入 between 发红包 and 转出, in the words PLUS 多出 had for it.
+    await expect(bubble.locator("dt")).toContainText([
+      "你现在能",
+      "收",
+      "发红包",
+      "转入",
+      "转出",
+      "打赏卡",
+      "开通后多出",
+    ]);
+    await expect(bubble.getByText("把 Credit 的 LDC 转进🐟额")).toBeVisible();
+    await page.keyboard.press("Escape");
+    await expect(bubble).toHaveCount(0);
+
+    await topupButton.click();
+    const dialog = page.getByRole("dialog", { name: "转入🐟额" });
+    await expect(dialog.getByLabel("到账")).toBeVisible();
+    await expect(dialog.getByTitle("🐟额 PLUS 才有")).toHaveCount(0);
+  });
+
+  // Turned off again under an open 转入🐟额 (docs/topup-open-design.md §2):
+  // someone with nothing in 🐟额 loses the page too, but reads why first.
+  test("转入对所有人开放又关上、没有记录的人正开着转入🐟额：按下确认，弹窗里说开通🐟额 PLUS 才能转入；关掉弹窗后是还没有🐟额", async ({
+    page,
+  }) => {
+    await mockSession(page, {
+      ...viewer,
+      balance: true,
+      balanceTopupOpen: true,
+    });
+    await mockBalance(page, { invited: false, topupOpen: true });
+    let open = true;
+    await page.route("**/api/me/balance?**", (route) =>
+      open
+        ? route.fallback()
+        : route.fulfill({
+            status: 404,
+            json: {
+              error: {
+                code: "BALANCE_NOT_OPEN",
+                message: "本功能仅对受邀用户开放。",
+              },
+            },
+          }),
+    );
+    await page.route("**/api/me/balance/topups", (route) => {
+      open = false;
+      return route.fulfill({
+        status: 403,
+        json: {
+          error: {
+            code: "BALANCE_NOT_INVITED",
+            message: "开通🐟额 PLUS 才能转入。",
+          },
+        },
+      });
+    });
+    await openApp(page, "/balance");
+    await page
+      .locator("header")
+      .getByRole("button", { name: "转入", exact: true })
+      .click();
+    const dialog = page.getByRole("dialog", { name: "转入🐟额" });
+    await dialog.getByLabel("到账").fill("100");
+    await dialog.getByRole("button", { name: "去 Credit 站确认" }).click();
+    // The page behind has read again by now, and was told it is not theirs.
+    await expect(page.getByText("读取失败", { exact: true })).toBeVisible();
+    await expect(dialog.getByText("开通🐟额 PLUS 才能转入。")).toBeVisible();
+    await dialog.getByRole("button", { name: "返回" }).click();
+    await expect(dialog).toHaveCount(0);
+    await expect(
+      page.getByText(
+        "还没有🐟额。受邀开通🐟额 PLUS，或者领到🐟额红包、收到转账后就有了。",
+      ),
+    ).toBeVisible();
   });
 
   test("邀请：输入用户名看到是谁，自己和已受邀的不给链接，生成后能复制，下面列着最近的邀请", async ({
@@ -480,11 +601,15 @@ test.describe("🐟额", () => {
     await expect(page.getByText("Credit 退款后扣回")).toBeVisible();
     await expect(page.getByText("站长扣回")).toBeVisible();
 
-    await page
+    const topupButton = page
       .locator("header")
-      .getByRole("button", { name: "转入", exact: true })
-      .click();
+      .getByRole("button", { name: "转入", exact: true });
+    // PLUS's own while 转入对所有人开放 is off: its mark on the button and
+    // on the dialog's title.
+    await expect(topupButton.getByTitle("🐟额 PLUS 才有")).toBeVisible();
+    await topupButton.click();
     const dialog = page.getByRole("dialog", { name: "转入🐟额" });
+    await expect(dialog.getByTitle("🐟额 PLUS 才有")).toBeVisible();
     await dialog.getByLabel("到账").fill("100");
     await expect(dialog.getByLabel("Credit 扣除")).toHaveValue("113.64");
     await dialog.getByLabel("Credit 扣除").fill("100");

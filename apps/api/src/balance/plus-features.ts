@@ -15,15 +15,20 @@ export const plusJudgeLimits = (settings: {
 /**
  * PLUS 多出, in the bubble and on the invitation's page alike. 代码判定红包
  * is everyone's since 2026-10-28: PLUS opens and deploys more a day (判定器设置).
+ * 转入 is everyone's too while 转入对所有人开放 is on, and is not listed then
+ * (docs/topup-open-design.md §3.3); the 站长's own first line stays.
  */
 export function plusFeatures(
   judge: { opens: number; deploys: number },
+  topupOpen: boolean,
   owner = false,
 ): PlusFeature[] {
   return [
-    owner
-      ? { name: "补加和扣回", text: "给自己记🐟" }
-      : { name: "转入", text: "把 Credit 的 LDC 转进🐟额" },
+    ...(owner
+      ? [{ name: "补加和扣回", text: "给自己记🐟" }]
+      : topupOpen
+        ? []
+        : [{ name: "转入", text: "把 Credit 的 LDC 转进🐟额" }]),
     { name: "转账", text: "转给别人的🐟额或 Credit 账户" },
     { name: "开放接口", text: "接入网站或程序" },
     // 三方积分 (docs/third-party-points-design.md §1): /points.

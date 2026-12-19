@@ -20,6 +20,7 @@ import {
   requireProtectedMutation,
 } from "../auth/session";
 import { plusOf } from "../balance/plus";
+import { readBalanceSettings } from "../balance/settings";
 import type { ApiContext } from "../env";
 import { requireAppOrigin } from "../security/http";
 import {
@@ -68,9 +69,15 @@ export const tipRoutes = new Hono<ApiContext>()
   // 我的打赏: one's cards, how many one may keep on.
   .get("/me/tips", async (c) => {
     const session = await requireAuth(c);
+    // One read of the settings for the cards and the bubble, beside the rest.
+    const settings = readBalanceSettings(c.env);
     const [mine, plus, receiving] = await Promise.all([
-      listOwnCards(c.env, session.user.id),
-      plusOf(c.env, session.user.id),
+      listOwnCards(c.env, session.user.id, settings),
+      plusOf(
+        c.env,
+        session.user.id,
+        settings.then(({ topupOpenEnabled }) => topupOpenEnabled),
+      ),
       receivingOf(c.env, session.user.id),
     ]);
     // The title's PLUS tag, as on the 🐟额 page; the palettes to choose;

@@ -180,6 +180,90 @@ test.describe("帮助中心", () => {
     );
   });
 
+  // 转入对所有人开放 (docs/topup-open-design.md §3.6).
+  test("🐟额和 PLUS：转入对所有人开放开着、没开通 PLUS 的人，“怎么转入？”在“🐟额”一章，“🐟额是什么？”写登录后就有🐟额，没有“转账”一章", async ({
+    page,
+  }) => {
+    await mockSession(page, {
+      ...viewer,
+      balance: true,
+      balanceTopupOpen: true,
+    });
+    await openApp(page, "/help/fish");
+    await expect(page.getByText("转入、转出、受邀开通。")).toBeVisible();
+    await expect(page.locator("#q-what")).toContainText(
+      "登录后就有🐟额：可以从自己的 Credit 账户转入，领到的🐟额红包、收到的转账和打赏也存在这里。",
+    );
+    // After 可用、转出中、发出未领, under its old address.
+    const fish = page.locator("section", { has: page.locator("h2#fish") });
+    await expect(fish.locator("#q-topup")).toContainText("怎么转入？");
+    const ids = await fish
+      .locator("[data-question]")
+      .evaluateAll((blocks) => blocks.map((block) => block.id));
+    expect(ids.slice(0, 3)).toEqual(["q-what", "q-columns", "q-topup"]);
+    // 转账 is still PLUS's: its chapter is not shown to one without it.
+    await expect(page.locator("h2#transfer")).toHaveCount(0);
+    await expect(page.locator("#q-transfer")).toHaveCount(0);
+    // The index beside the page is this page's.
+    const rail = page.getByRole("complementary", { name: "本页目录" });
+    await expect(
+      rail.getByRole("button", { name: "怎么转入？" }),
+    ).toBeVisible();
+    await expect(
+      rail.getByRole("button", { name: "转账", exact: true }),
+    ).toHaveCount(0);
+  });
+
+  // What this page says follows the session, read again each time the window
+  // is back; a failed check reads as a guest's. A question asked for is gone
+  // to once it is on the page, and only once.
+  test("🐟额和 PLUS：要找的问题登录检查好了才有，也滚到那一条；自己滚走以后，登录检查失败又恢复，目录跟着变，页面不跳回去", async ({
+    page,
+  }) => {
+    await mockSession(page, {
+      ...viewer,
+      balance: true,
+      balanceTopupOpen: true,
+    });
+    let failing = true;
+    await page.route("**/api/session", (route) =>
+      failing
+        ? route.fulfill({ status: 500, json: { error: {} } })
+        : route.fallback(),
+    );
+    const back = (fails: boolean) => {
+      failing = fails;
+      return page.evaluate(() =>
+        document.dispatchEvent(
+          new Event("visibilitychange", { bubbles: true }),
+        ),
+      );
+    };
+    await openApp(page, "/help/fish#q-topup");
+    const question = page.locator("#q-topup");
+    const entry = page
+      .getByRole("complementary", { name: "本页目录" })
+      .getByRole("button", { name: "怎么转入？" });
+    await expect(page.locator("#q-what")).toBeVisible();
+    await expect(question).toHaveCount(0);
+
+    await back(false);
+    await expect(question).toBeInViewport();
+    await expect(question).toHaveAttribute("data-flash", "");
+    await expect(entry).toHaveAttribute("aria-current", "location");
+
+    await page.locator("#q-what").hover();
+    await page.mouse.wheel(0, 10_000);
+    await expect(question).not.toBeInViewport();
+    await back(true);
+    await expect(entry).toHaveCount(0);
+    await back(false);
+    await expect(entry).toBeVisible();
+    await expect(question).toHaveCount(1);
+    await expect(question).not.toBeInViewport();
+    await expect(question).not.toHaveAttribute("data-flash");
+  });
+
   // 验证 LINUX DO Credit 账户 (docs/ldc-verify-design.md §6).
   test("领红包：没有 Credit 账户那一问里验证 LINUX DO Credit 账户，先问一句，等结果，没找到账户说去开通", async ({
     page,

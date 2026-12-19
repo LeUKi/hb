@@ -14,6 +14,8 @@ export type MockUser = {
   balance?: boolean;
   /** 🐟额 PLUS: 转入 and 转账 (an invite, or the 站长). */
   balancePlus?: boolean;
+  /** 转入对所有人开放 is on: 转入 needs no 🐟额 PLUS. */
+  balanceTopupOpen?: boolean;
   /** The 站长's: payments stuck past every automatic try. */
   stuckPayments?: number;
   /** The 站长's: 三方积分 to look at (review, words changed, no known result). */

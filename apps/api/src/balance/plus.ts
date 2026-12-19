@@ -10,20 +10,30 @@ import { transferAccess } from "./transfers";
 /**
  * The bubble on PLUS: whether this person has it (or is the 站长), who
  * invited them and since when, and what it adds — the words only for them.
+ * `topupOpen` is 转入对所有人开放 from what the caller reads anyway: the
+ * 🐟额 page with who may enter, 我的打赏 with its settings (still on the way).
  */
-export async function plusOf(env: ApiBindings, userId: string) {
-  const [access, member, judge] = await Promise.all([
+export async function plusOf(
+  env: ApiBindings,
+  userId: string,
+  topupOpen: boolean | Promise<boolean>,
+) {
+  const [access, member, judge, open] = await Promise.all([
     transferAccess(env, userId),
     memberOf(env, userId),
     readJudgeSettings(env),
+    topupOpen,
   ]);
   const plus = access.allowed;
+  const limits = plusJudgeLimits(judge);
   return {
     plus,
     owner: access.owner,
     invitedBy: member?.invitedBy ?? null,
     since: member?.since ?? null,
-    features: plus ? plusFeatures(plusJudgeLimits(judge), access.owner) : null,
-    featureCount: plusFeatures(plusJudgeLimits(judge)).length,
+    features: plus ? plusFeatures(limits, open, access.owner) : null,
+    featureCount: plusFeatures(limits, open).length,
+    /** 转入对所有人开放 is on: 转入 is everyone's, not one of PLUS's. */
+    topupOpen: open,
   };
 }

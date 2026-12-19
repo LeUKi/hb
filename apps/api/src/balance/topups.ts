@@ -119,12 +119,12 @@ export async function createTopup(
   input: CreateTopupInput,
   appOrigin: string,
 ): Promise<{ topup: BalanceTopup; cashierUrl: string | null }> {
-  // 转入 is for those invited (docs/balance-design.md §13).
-  if (!(await balanceAccessFor(env, userId, false)).topup)
-    balanceError(403, "BALANCE_NOT_INVITED", "开通🐟额 PLUS 才能转入。");
   const digest = await sha256Hex(
     `balance-topup:${JSON.stringify({ settingsVersion: input.settingsVersion, by: input.by, amount: input.amount })}`,
   );
+  // The person's own earlier 转入 by this request comes before who may 转入:
+  // a retry answers with the one already made, also after 转入对所有人开放
+  // is turned off again (docs/topup-open-design.md §5).
   const previous = await env.DB.prepare(
     "SELECT * FROM balance_topups WHERE user_id=? AND request_id=?",
   )
@@ -139,6 +139,10 @@ export async function createTopup(
       );
     return resubmit(env, previous);
   }
+  // A new 转入 is for those invited (docs/balance-design.md §13), and for
+  // everyone while 转入对所有人开放 is on.
+  if (!(await balanceAccessFor(env, userId, false)).topup)
+    balanceError(403, "BALANCE_NOT_INVITED", "开通🐟额 PLUS 才能转入。");
   const settings = await readBalanceSettings(env);
   if (!settings.topupEnabled)
     balanceError(409, "BALANCE_TOPUP_PAUSED", "转入暂停");

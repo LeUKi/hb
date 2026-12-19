@@ -317,8 +317,10 @@ function Balance({ user }: { user: SessionUser }) {
   const [ownerOpen, setOwnerOpen] = useState(false);
   const [ownerWay, setOwnerWay] = useState<"add" | "deduct">("add");
 
-  // Neither invited nor anything here yet (docs/balance-design.md §13).
-  if (closed)
+  // Neither invited nor anything here yet (docs/balance-design.md §13). Not
+  // under an open 转入🐟额: 转入对所有人开放 turned off meanwhile, and what
+  // the press was answered is read there first (docs/topup-open-design.md §2).
+  if (closed && !(topupOpen && summary))
     return (
       <MessageView
         title="🐟额"
@@ -385,7 +387,11 @@ function Balance({ user }: { user: SessionUser }) {
                       >
                         <span className="inline-flex items-center gap-1.5">
                           {summary.settings.topupEnabled ? "转入" : "转入暂停"}
-                          <PlusBadge onAccent wideOnly />
+                          {/* Everyone's while 转入对所有人开放 is on
+                              (docs/topup-open-design.md §3.2). */}
+                          {!summary.plus.topupOpen && (
+                            <PlusBadge onAccent wideOnly />
+                          )}
                         </span>
                       </Button>
                     )}
@@ -550,6 +556,7 @@ function Balance({ user }: { user: SessionUser }) {
             onClose={() => setTopupOpen(false)}
             user={user}
             settings={summary.settings}
+            plusOnly={!summary.plus.topupOpen}
           />
           <OwnerAdjustDialog
             open={ownerOpen}
@@ -614,11 +621,14 @@ function TopupDialog({
   onClose,
   user,
   settings,
+  plusOnly,
 }: {
   open: boolean;
   onClose: () => void;
   user: SessionUser;
   settings: BalancePage["settings"];
+  /** 转入 is PLUS's (转入对所有人开放 is off): the title carries its mark. */
+  plusOnly: boolean;
 }) {
   const ids = { debit: useId(), credit: useId() };
   const once = useKeptOnceRequest<CreateTopupInput>("topup", user.id);
@@ -692,7 +702,7 @@ function TopupDialog({
       title={
         <span className="inline-flex items-center gap-2">
           转入🐟额
-          <PlusBadge />
+          {plusOnly && <PlusBadge />}
         </span>
       }
       text="在 Credit 站收银台确认，需要登录 Credit 站并输入安全密码。流转费由 Credit 站收取，本站不另外收费。"

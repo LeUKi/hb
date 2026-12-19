@@ -1,8 +1,16 @@
 import { BALANCE_LIMITS, formatSignedAmount, TIP_LIMITS } from "@hb/contracts";
 import { useSessionUser } from "../../lib/session";
-import { type HelpChapter, HelpDoc, HelpLink, OwnerLink } from "./help-doc";
+import {
+  type HelpChapter,
+  HelpDoc,
+  HelpLink,
+  type HelpQuestion,
+  OwnerLink,
+} from "./help-doc";
 
-// 🐟额和 PLUS (docs/help-center-design.md §4.4).
+// 🐟额和 PLUS (docs/help-center-design.md §4.4). Written two ways: 转入 as
+// one of PLUS's, and as everyone's while 转入对所有人开放 is on
+// (docs/topup-open-design.md §3.6). The ids are the same either way.
 
 /** “1.00”, as 🐟额 writes its numbers. */
 const fish = formatSignedAmount;
@@ -11,21 +19,44 @@ const inviteDays = BALANCE_LIMITS.inviteLifetimeMs / 86_400_000;
 /** A 转入, and a payment at someone's 收银台: what Credit 站 takes for one. */
 const creditRange = `${fish(BALANCE_LIMITS.topupMinMinor)}–${fish(BALANCE_LIMITS.topupMaxMinor)} LDC`;
 
-export const fishChapters: HelpChapter[] = [
+// source: docs/balance-design.md §3; balance-view.tsx (TopupDialog), balance-topup-view.tsx
+/** In 转入和转账, PLUS's; in 🐟额, for everyone, once 转入 is everyone's. */
+const topupQuestion: HelpQuestion = {
+  id: "q-topup",
+  q: "怎么转入？",
+  a: (
+    <>
+      <p>
+        在<HelpLink to="/balance">🐟额</HelpLink>
+        页点“转入”，填 Credit
+        扣除或到账其中一个，另一个和流转费会自己算出来。再点“去 Credit
+        站确认”，在 Credit 站收银台输入安全密码。一笔 {creditRange}
+        ，流转费由 Credit 站收取，本站不另外收费。
+      </p>
+      <p>
+        付完 Credit 站会跳回这笔转入的页面，查到付款就记进🐟额。在 Credit
+        站确认过却显示“未完成”的，打开这笔转入点“重新查询”。
+      </p>
+    </>
+  ),
+};
+
+export const fishChaptersOf = (topupOpen: boolean): HelpChapter[] => [
   {
     id: "fish",
     title: "🐟额",
     questions: [
-      // source: docs/balance-design.md §0, §13, §14; apps/web/src/components/views/balance-view.tsx
+      // source: docs/balance-design.md §0, §13, §14; docs/topup-open-design.md §3.6; apps/web/src/components/views/balance-view.tsx
       {
         id: "q-what",
         q: "🐟额是什么？",
         a: (
           <>
             <p>
-              存在红包站、由本站托管的 LDC，单位是 🐟，1 🐟 = 1
-              LDC。受邀开通🐟额
-              PLUS，或者领到🐟额红包、收到转账或打赏后，就有了🐟额。
+              存在红包站、由本站托管的 LDC，单位是 🐟，1 🐟 = 1 LDC。
+              {topupOpen
+                ? "登录后就有🐟额：可以从自己的 Credit 账户转入，领到的🐟额红包、收到的转账和打赏也存在这里。"
+                : "受邀开通🐟额 PLUS，或者领到🐟额红包、收到转账或打赏后，就有了🐟额。"}
             </p>
             <p>
               🐟额可以用来发🐟额红包，也可以随时转出到自己的 Credit
@@ -56,6 +87,7 @@ export const fishChapters: HelpChapter[] = [
           </ul>
         ),
       },
+      ...(topupOpen ? [topupQuestion] : []),
       // source: docs/balance-design.md §5; balance-view.tsx (WithdrawDialog), balance-withdrawal-view.tsx
       {
         id: "q-withdraw",
@@ -107,21 +139,25 @@ export const fishChapters: HelpChapter[] = [
     id: "plus",
     title: "PLUS",
     questions: [
-      // source: apps/api/src/balance/plus-features.ts; apps/web/src/components/balance/plus.tsx; docs/balance-design.md §13
+      // source: apps/api/src/balance/plus-features.ts; apps/web/src/components/balance/plus.tsx; docs/balance-design.md §13; docs/topup-open-design.md §3.6
       {
         id: "q-plus",
         q: "🐟额 PLUS 能做什么？",
         a: (
           <>
             <p>
-              人人都能领🐟额红包、收转账、用🐟额发红包和转出。开通🐟额 PLUS
-              后多出这些：
+              {topupOpen
+                ? "人人都能转入、领🐟额红包、收转账、用🐟额发红包和转出。"
+                : "人人都能领🐟额红包、收转账、用🐟额发红包和转出。"}
+              开通🐟额 PLUS 后多出这些：
             </p>
             <ul className="grid gap-1.5">
-              <li>
-                <b className="font-medium text-ink">转入</b>：把 Credit 账户里的
-                LDC 转进🐟额。
-              </li>
+              {!topupOpen && (
+                <li>
+                  <b className="font-medium text-ink">转入</b>：把 Credit
+                  账户里的 LDC 转进🐟额。
+                </li>
+              )}
               <li>
                 <b className="font-medium text-ink">转账</b>：转给别人的🐟额或
                 Credit 账户，也能在 Credit 站付给对方的 LDC 商户。
@@ -221,29 +257,10 @@ export const fishChapters: HelpChapter[] = [
   },
   {
     id: "transfer",
-    title: "转入和转账",
+    title: topupOpen ? "转账" : "转入和转账",
     description: "开通🐟额 PLUS 才能用。",
     questions: [
-      // source: docs/balance-design.md §3; balance-view.tsx (TopupDialog), balance-topup-view.tsx
-      {
-        id: "q-topup",
-        q: "怎么转入？",
-        a: (
-          <>
-            <p>
-              在<HelpLink to="/balance">🐟额</HelpLink>
-              页点“转入”，填 Credit
-              扣除或到账其中一个，另一个和流转费会自己算出来。再点“去 Credit
-              站确认”，在 Credit 站收银台输入安全密码。一笔 {creditRange}
-              ，流转费由 Credit 站收取，本站不另外收费。
-            </p>
-            <p>
-              付完 Credit 站会跳回这笔转入的页面，查到付款就记进🐟额。在 Credit
-              站确认过却显示“未完成”的，打开这笔转入点“重新查询”。
-            </p>
-          </>
-        ),
-      },
+      ...(topupOpen ? [] : [topupQuestion]),
       // source: docs/balance-design.md §16; apps/web/src/components/balance/transfer.tsx
       {
         id: "q-transfer",
@@ -316,7 +333,8 @@ export const fishChapters: HelpChapter[] = [
 /**
  * What PLUS adds is not written out for someone without it: the 🐟额
  * page's PLUS bubble shows them only how many (balance-design §13, tip-design
- * §2, "不要炫富"). Its 转入和转账 chapter and 邀请 go too.
+ * §2, "不要炫富"). Its 转入和转账 chapter (转账 alone, once 转入 is
+ * everyone's) and 邀请 go too.
  */
 const plusUnseen: HelpChapter["questions"][number] = {
   id: "q-plus",
@@ -332,10 +350,14 @@ const plusUnseen: HelpChapter["questions"][number] = {
 };
 
 export function FishHelpView() {
-  const plus = useSessionUser()?.balancePlus === true;
+  const user = useSessionUser();
+  const plus = user?.balancePlus === true;
+  // As the session read the switch: a guest's reads as off.
+  const topupOpen = user?.balanceTopupOpen === true;
+  const all = fishChaptersOf(topupOpen);
   const chapters = plus
-    ? fishChapters
-    : fishChapters
+    ? all
+    : all
         .filter((chapter) => chapter.id !== "transfer")
         .map((chapter) =>
           chapter.id === "plus"
@@ -352,7 +374,15 @@ export function FishHelpView() {
   return (
     <HelpDoc
       title="🐟额和 PLUS"
-      description={plus ? "转出、邀请、转入和转账。" : "转出、受邀开通。"}
+      description={
+        topupOpen
+          ? plus
+            ? "转入、转出、邀请和转账。"
+            : "转入、转出、受邀开通。"
+          : plus
+            ? "转出、邀请、转入和转账。"
+            : "转出、受邀开通。"
+      }
       chapters={chapters}
     />
   );

@@ -93,6 +93,8 @@ export const authRoutes = new Hono<ApiContext>()
         balance: access.entry,
         /** 🐟额 PLUS: its tag and gold fish on that entry (balance-design §13). */
         balancePlus: transfer.allowed,
+        /** 转入对所有人开放 is on: the help page words 转入 as everyone's. */
+        balanceTopupOpen: access.topupOpen,
         /** The 站长's: payments stuck past every automatic try (0 for others). */
         stuckPayments: stuck,
         /**

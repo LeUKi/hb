@@ -2,6 +2,7 @@
 // read by anyone through their code (☕ page, mini app, embeds).
 import {
   amountToMinor,
+  type BalanceSettings,
   normalizeTopicLink,
   type PublicTipCard,
   TIP_LIMITS,
@@ -616,7 +617,12 @@ export async function ownerCardView(
   };
 }
 
-export async function listOwnCards(env: ApiBindings, ownerId: string) {
+/** `balanceSettings`: the 🐟额 settings when the caller reads them too. */
+export async function listOwnCards(
+  env: ApiBindings,
+  ownerId: string,
+  balanceSettings?: Promise<BalanceSettings>,
+) {
   const { results } = await env.DB.prepare(
     `${WITH_OWNER} WHERE c.owner_id=? ORDER BY c.stopped_at IS NOT NULL,c.created_at,c.id`,
   )
@@ -625,7 +631,7 @@ export async function listOwnCards(env: ApiBindings, ownerId: string) {
   const [cards, limits, settings] = await Promise.all([
     Promise.all(results.map((row) => ownerCardView(env, row))),
     cardLimitFor(env, ownerId),
-    readBalanceSettings(env),
+    balanceSettings ?? readBalanceSettings(env),
   ]);
   return {
     cards,

@@ -35,7 +35,8 @@ test("🐟额：管理员配好平台应用、邀请领取者，领取者接受�
   await ensurePlatformApp(admin);
   const fishSettings = admin.getByRole("region", { name: "🐟额" });
   for (const name of ["转入", "转出"]) {
-    const toggle = fishSettings.getByRole("switch", { name });
+    // Exact: 转入对所有人开放 has 转入 in its name too.
+    const toggle = fishSettings.getByRole("switch", { name, exact: true });
     if ((await toggle.getAttribute("aria-checked")) !== "true")
       await toggle.click();
   }
