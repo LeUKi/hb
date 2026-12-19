@@ -13,6 +13,7 @@ import { createDb } from "../src/db/client";
 import { sessions, users } from "../src/db/schema";
 import type { ApiBindings } from "../src/env";
 import { runMerchantCycle } from "../src/payments/scheduler";
+import { startOfBeijingDay } from "../src/runtime/day";
 import { sha256Hex } from "../src/security/crypto";
 
 const origin = "https://hb.example.com";
@@ -248,6 +249,7 @@ beforeEach(async () => {
 });
 
 afterEach(async () => {
+  vi.useRealTimers();
   vi.restoreAllMocks();
   admins = [];
   await env.DB.prepare(
@@ -418,6 +420,12 @@ describe("验证 LINUX DO Credit 账户", () => {
   });
 
   it("says when Credit finds no account, gives the 0.01 back, and lets one try again 10 minutes on, 3 a day", async () => {
+    // Noon in Beijing: the tries below are aged by up to 33 minutes, which
+    // just after midnight would put them on the day before.
+    vi.useFakeTimers({
+      now: startOfBeijingDay() + 12 * 3_600_000,
+      toFake: ["Date"],
+    });
     const { admin, tester, credit, platformId } = await openVerify();
     credit.next("recipient");
     const first = await start(tester);
