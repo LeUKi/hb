@@ -77,6 +77,19 @@ function vouchedByName(found: Person[]) {
 }
 
 /**
+ * The name someone found is kept under: their own now, or the one they were
+ * noted by when LINUX DO has not vouched for theirs, or when it is one the
+ * stored list refuses (sign-in takes more than it does): taken here, it would
+ * leave the 红包 unreadable to its author.
+ */
+function nameToKeep(person: Person, noted: string) {
+  return person.vouched &&
+    inviteUsernameSchema.safeParse(person.username).success
+    ? person.username
+    : noted;
+}
+
+/**
  * As saved (and again at opening): each name that has been here is noted
  * by its LINUX DO ID, so a rename later still counts; one noted before
  * keeps its ID and takes its current name. The rest stay names only, a
@@ -103,7 +116,7 @@ export async function resolveScope(
     // by: its own is the one it claimed, and taken here it could repeat a
     // name the scope keeps apart, which the stored scope refuses.
     return {
-      username: person.vouched ? person.username : user.username,
+      username: nameToKeep(person, user.username),
       linuxDoId: person.external_id,
     };
   });
@@ -146,13 +159,8 @@ export async function resolveBlocked(
         ? byId.get(user.linuxDoId)
         : byName.get(user.username.toLowerCase());
       if (!person) return user;
-      // Sign-in keeps names the list's schema refuses: one taken here would
-      // leave the 红包 unreadable to its author.
-      const current =
-        person.vouched &&
-        inviteUsernameSchema.safeParse(person.username).success;
       return {
-        username: current ? person.username : user.username,
+        username: nameToKeep(person, user.username),
         linuxDoId: person.external_id,
       };
     })

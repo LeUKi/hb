@@ -210,6 +210,30 @@ describe("领取范围", () => {
       });
   });
 
+  it("stays readable when someone named takes a name the range does not hold", async () => {
+    const renamed = await person("plain", "813", 1);
+    const saved = await createActivity(bindings, ownerId, {
+      requestId: crypto.randomUUID(),
+      activity: input({ users: [{ username: "plain", linuxDoId: null }] }),
+    });
+    await env.DB.prepare("UPDATE users SET username='张三' WHERE id=?")
+      .bind(renamed)
+      .run();
+    const activity = await openActivity(
+      bindings,
+      saved.id,
+      ownerId,
+      saved.version,
+    );
+    const managed = await getManagedActivity(bindings, activity.id, ownerId);
+    expect((managed.config as LdcActivityInput).scope).toEqual({
+      users: [{ username: "plain", linuxDoId: "813" }],
+    });
+    expect(await claim(activity.id, renamed)).toMatchObject({
+      result: "claimed",
+    });
+  });
+
   it("is fixed once opened; presentation still changes", async () => {
     const activity = await open(input({ levels: [1, 3] }));
     const managed = await getManagedActivity(bindings, activity.id, ownerId);
