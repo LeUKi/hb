@@ -188,9 +188,7 @@ export function RosterPanel({
   // The sender also sees, per row, the 口令 used and the payment (the author
   // roster endpoints return both; only for the sender's own 红包).
   const detailOf = (row: RosterRow): RowDetail | null => {
-    const payment = row.payment
-      ? { id: row.payment.id, state: row.payment.status }
-      : null;
+    const payment = row.payment ?? null;
     // 自领: the sender's own, no payment (docs/self-claim-design.md).
     const self = row.titles.includes("self");
     if (!row.password && !payment && !self && !row.judge) return null;

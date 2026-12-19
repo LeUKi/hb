@@ -1,8 +1,7 @@
-import {
-  type AccountPayment,
-  type AccountPaymentFilter,
-  type AccountPaymentGroup,
-  PAYMENT_LABELS,
+import type {
+  AccountPayment,
+  AccountPaymentFilter,
+  AccountPaymentGroup,
 } from "@hb/contracts";
 import { useNavigate } from "@tanstack/react-router";
 import { AlertTriangle, ChevronRight, KeyRound, Plus } from "lucide-react";
@@ -10,8 +9,12 @@ import { AnimatePresence } from "motion/react";
 import { useRef } from "react";
 import { useActivityFacts } from "../../lib/activity-facts";
 import { activityPath } from "../../lib/activity-route";
-import { paymentTone } from "../../lib/hongbao-text";
-import { failedPaymentNote, paymentReason } from "../../lib/payment-display";
+import {
+  convertedPayment,
+  failedPaymentNote,
+  heldPaymentReason,
+  payoutLabel,
+} from "../../lib/payment-display";
 import { useAccountPaymentPages } from "../../lib/payments";
 import { sentRecordOf } from "../../lib/records";
 import { clockSeconds } from "../../lib/roster-time";
@@ -55,6 +58,13 @@ function PaymentRow({
   const navigate = useNavigate();
   const verb = draw ? "中奖" : "领取";
   const recipient = payment.recipientProfile;
+  const state = payoutLabel(payment);
+  const note =
+    payment.status === "failed"
+      ? failedPaymentNote(payment)
+      : payment.status !== "confirmed" && payment.reason
+        ? heldPaymentReason(payment)
+        : null;
   return (
     <ListItem>
       <Squircle radius={radius.row}>
@@ -83,11 +93,14 @@ function PaymentRow({
               </span>
             </span>
             <span className="truncate text-xs text-ink-3">
-              {payment.status === "failed"
-                ? failedPaymentNote(payment)
-                : payment.status !== "confirmed" && payment.reason
-                  ? paymentReason(payment.reason)
-                  : `${clockSeconds(Date.parse(payment.createdAt))} ${verb}`}
+              {/* Its face and name are the claimant's: the money went to the
+                  站长 for their 🐟额 (docs/claim-convert-design.md §8.4). */}
+              {convertedPayment(payment)
+                ? [`转入 @${recipient.username} 的🐟额`, note]
+                    .filter(Boolean)
+                    .join(" · ")
+                : (note ??
+                  `${clockSeconds(Date.parse(payment.createdAt))} ${verb}`)}
             </span>
           </span>
           <span className="grid shrink-0 justify-items-end gap-1">
@@ -95,8 +108,8 @@ function PaymentRow({
               {payment.amount}
               <span className="ml-0.5 text-xs font-medium text-ink-3">LDC</span>
             </span>
-            <StatusChip tone={paymentTone(payment.status)} dot>
-              {PAYMENT_LABELS[payment.status]}
+            <StatusChip tone={state.tone} dot>
+              {state.text}
             </StatusChip>
           </span>
           <ChevronRight

@@ -12,10 +12,12 @@ import {
   type PaymentAdapter,
   type PaymentTaskRow,
 } from "./adapter";
+import { settleConversionQuietly } from "./convert";
 import {
   credentialRejectionStatement,
   loadMerchantSecret,
 } from "./credentials";
+import { endsPayment } from "./current";
 import {
   type EffectivePaymentTaskRow,
   effectiveClaimPaymentTask,
@@ -90,6 +92,31 @@ async function unknownRefusalRetryAt(env: ApiBindings, taskId: string) {
   if (!row?.latest || row.last === null) return null;
   const wait = UNKNOWN_REFUSAL_RETRY_MS[row.refusals - 1];
   return wait === undefined ? null : row.last + wait;
+}
+
+/**
+ * Whether a payment's last send was refused for good (endsPayment), with no
+ * order made. One sent before that may have timed out, so this is asked
+ * beside a lookup that finds no order: together they leave nothing unknown,
+ * and the payment no longer holds its merchant.
+ */
+async function refusedWithNoOrder(env: ApiBindings, task: PaymentTaskRow) {
+  if (!endsPayment(task, task.sendBlockReason) || hasOrder(task)) return false;
+  const last = await env.DB.prepare(
+    `SELECT outcome,reason,no_order_evidence AS evidence FROM payment_attempts
+      WHERE task_id=? AND operation='send' ORDER BY started_at DESC,id DESC LIMIT 1`,
+  )
+    .bind(task.id)
+    .first<{
+      outcome: string;
+      reason: string | null;
+      evidence: string | null;
+    }>();
+  return (
+    last?.outcome === "rejected" &&
+    last.reason === task.sendBlockReason &&
+    last.evidence === "protocol_rejection_v1"
+  );
 }
 
 function queryWait(task: PaymentTaskRow, count: number, now: number) {
@@ -808,6 +835,9 @@ async function finishAttempt(
       sendBlock = result.reason;
       nextSend = null;
       outcome = "rejected";
+      // Looked up soon, to settle the earlier send (refusedWithNoOrder).
+      if (unknown && noOrderEvidence && endsPayment(task, sendBlock))
+        nextQuery = now + backoff(1);
     } else if (
       result.kind === "conflict" ||
       result.kind === "confirmed" ||
@@ -870,6 +900,16 @@ async function finishAttempt(
     } else if (result.kind === "throttled") {
       queryRetryAfter = now + (result.retryAfterMs ?? 30_000);
       nextQuery = Math.max(nextQuery, queryRetryAfter);
+    } else if (
+      result.kind === "not_found" &&
+      unknown &&
+      (await refusedWithNoOrder(env, task))
+    ) {
+      // Stopped, as one refused at its first send is.
+      status = "attention";
+      reason = task.sendBlockReason ?? reason;
+      unknown = false;
+      nextSend = null;
     } else if (result.kind === "not_found" || temporaryQueryFailure(result)) {
       if (
         sendBlock === "funds" ||
@@ -1063,6 +1103,13 @@ async function finishAttempt(
       ? withdrawalSettlementStatements(env, task.id, now)
       : []),
   ]);
+  // 转入🐟额's, in a batch of its own (convert.ts).
+  if (
+    saved[0]?.meta.changes &&
+    task.conversionId &&
+    (status === "confirmed" || status === "failed")
+  )
+    await settleConversionQuietly(env, task.id);
   if (saved[0]?.meta.changes)
     console.info(
       JSON.stringify({
@@ -1466,7 +1513,10 @@ export async function runRealMerchantCycle(
     processed: true,
     nextRunAt: await realMerchantNextDue(env, merchantId),
     ...(after && (after.status !== task.status || after.reason !== task.reason)
-      ? { moved: task.id }
+      ? {
+          moved: task.id,
+          ...(task.conversionId ? { conversion: true as const } : {}),
+        }
       : {}),
   };
 }

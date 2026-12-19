@@ -55,7 +55,17 @@ import { createDb } from "../db/client";
 import { activities } from "../db/schema";
 import type { ApiBindings, ApiContext } from "../env";
 import { withPoolLeft } from "../judge/ledger";
+import {
+  type ClaimConversion,
+  conversionsOfClaims,
+  listedPaymentSql,
+  listedStateSql,
+  originalPaymentSql,
+  paymentConversion,
+  refusedLatelySql,
+} from "../payments/current";
 import { latestSendOf, merchantPaymentDetail } from "../payments/queries";
+import { paymentStandings, standingRow } from "../payments/standing";
 import {
   allowsRealClaim,
   allowsRealOpening,
@@ -496,6 +506,7 @@ async function overview(env: ApiBindings): Promise<AdminOverview> {
       staleMaintenance,
       balanceTopups: balance.topups,
       balanceWithdrawals: balance.withdrawals,
+      balanceConversions: balance.conversions,
     },
     paymentsByMode: (
       (byMode?.results ?? []) as Array<Record<string, unknown>>
@@ -621,6 +632,7 @@ async function activityDetail(
   id: string,
 ): Promise<{ activity: AdminActivityDetail }> {
   const lifecycleSql = activityListStatusCaseSql(Date.now(), "a");
+  const state = listedStateSql("p");
   const [activity, payments] = await env.DB.batch([
     env.DB.prepare(`SELECT a.id,a.title,a.author_id,u.display_name AS authorDisplayName,
       u.username AS authorUsername,u.avatar_url AS authorAvatarUrl,
@@ -639,13 +651,12 @@ async function activityDetail(
       LEFT JOIN users ps ON ps.id=a.page_stopped_by_user_id
       WHERE a.id=? AND a.reward_type='ldc' AND a.deleted_at IS NULL`).bind(id),
     env.DB.prepare(`SELECT COUNT(*) AS total,
-      SUM(CASE WHEN status!='confirmed' THEN 1 ELSE 0 END) AS pending,
-      SUM(CASE WHEN status='confirmed' THEN 1 ELSE 0 END) AS confirmed,
-      SUM(CASE WHEN status='attention' THEN 1 ELSE 0 END) AS attention,
-      SUM(CASE WHEN unknown_outcome=1 THEN 1 ELSE 0 END) AS unknown
-      FROM payment_tasks WHERE claim_id IN (SELECT id FROM claims WHERE activity_id=?)`).bind(
-      id,
-    ),
+      SUM(CASE WHEN ${state}!='confirmed' THEN 1 ELSE 0 END) AS pending,
+      SUM(CASE WHEN ${state}='confirmed' THEN 1 ELSE 0 END) AS confirmed,
+      SUM(CASE WHEN ${state}='attention' THEN 1 ELSE 0 END) AS attention,
+      SUM(CASE WHEN p.unknown_outcome=1 THEN 1 ELSE 0 END) AS unknown
+      FROM payment_tasks p WHERE p.claim_id IN (SELECT id FROM claims WHERE activity_id=?)
+        AND ${listedPaymentSql("p")}`).bind(id),
   ]);
   const row = activity?.results[0] as Record<string, unknown> | undefined;
   const summary = row
@@ -909,10 +920,18 @@ async function userDetail(
       (SELECT COUNT(*) FROM claims c JOIN activities a ON a.id=c.activity_id AND a.reward_type='ldc' AND a.deleted_at IS NULL WHERE c.user_id=?) AS claims,
       (SELECT COUNT(*) FROM activity_registrations r JOIN activities a ON a.id=r.activity_id AND a.reward_type='ldc' AND a.deleted_at IS NULL WHERE r.user_id=?) AS registrations,
       (SELECT COUNT(*) FROM merchants WHERE author_id=? AND kind='author') AS merchants,
-      (SELECT COUNT(*) FROM payment_tasks WHERE recipient_id IN (
+      -- Those made to them: not the conversions the 站长 is paid for.
+      (SELECT COUNT(*) FROM payment_tasks p WHERE p.recipient_id IN (
         SELECT external_id FROM users WHERE id=? UNION ALL
         SELECT 'simulation:' || external_id FROM users WHERE id=?
-      )) AS paymentTasks`).bind(id, id, id, id, id, id),
+      ) AND ${originalPaymentSql("p")}) AS paymentTasks`).bind(
+        id,
+        id,
+        id,
+        id,
+        id,
+        id,
+      ),
     ]),
     accountHistorySummary(env, id),
     adminTipsOf(env, id),
@@ -937,7 +956,48 @@ async function userDetail(
   };
 }
 
-function paymentFrom(row: Record<string, unknown>): AdminPaymentListItem {
+/** 转入🐟额's records of these payments' claims: read only when there are any. */
+function conversionsOf(env: ApiBindings, rows: Record<string, unknown>[]) {
+  return conversionsOfClaims(
+    env,
+    rows
+      .filter((row) => row.conversion_id !== null || row.superseded_at !== null)
+      .map((row) => String(row.claim_id)),
+  );
+}
+
+/** Those stopped for want of the claimant's Credit account, as their sender sees them. */
+function heldOf(env: ApiBindings, rows: Record<string, unknown>[]) {
+  return paymentStandings(
+    env,
+    (rows as Parameters<typeof standingRow>[0][])
+      .filter(
+        (row) =>
+          row.status === "attention" &&
+          row.send_block_reason === "recipient" &&
+          row.conversion_id === null,
+      )
+      .map(standingRow),
+  );
+}
+
+/**
+ * SQL: whose name a payment shows. A conversion's LDC goes to the 站长, but
+ * it is its claimant's (claim-convert-design §2.2).
+ */
+const paidUserJoin = `LEFT JOIN users u ON u.provider='linux_do' AND u.external_id=CASE
+  WHEN p.conversion_id IS NOT NULL THEN (
+    SELECT cu.external_id FROM claims cc JOIN users cu ON cu.id=cc.user_id WHERE cc.id=p.claim_id)
+  WHEN p.mode='simulation' AND p.recipient_id LIKE 'simulation:%'
+    THEN substr(p.recipient_id,12) ELSE p.recipient_id END`;
+
+function paymentFrom(
+  row: Record<string, unknown>,
+  conversions: Map<string, ClaimConversion>,
+  held: Awaited<ReturnType<typeof paymentStandings>>,
+): AdminPaymentListItem {
+  const conversion = conversions.get(String(row.claim_id));
+  const { resendUntil, convertsAfter } = held.get(String(row.id)) ?? {};
   return {
     id: String(row.id),
     source: row.source as AdminPaymentListItem["source"],
@@ -972,6 +1032,11 @@ function paymentFrom(row: Record<string, unknown>): AdminPaymentListItem {
         : String(row.current_recipient_avatar_url),
     createdAt: asInt(row.created_at),
     nextRunAt: asInt(row.next_run_at),
+    ...(conversion
+      ? { conversion: paymentConversion(conversion, String(row.id)) }
+      : {}),
+    ...(resendUntil ? { resendUntil } : {}),
+    ...(convertsAfter ? { convertsAfter } : {}),
   };
 }
 
@@ -1048,10 +1113,12 @@ async function listPayments(
   }
   const recipientUserId = (query.recipientUserId ?? "").trim();
   if (recipientUserId) {
-    // The account's LINUX DO ID, as a real or a simulated payment holds it.
+    // The account's LINUX DO ID, as a real or a simulated payment holds it;
+    // as userDetail counts them, without the conversions the 站长 is paid for.
     where.push(`p.recipient_id IN (
       SELECT external_id FROM users WHERE id=? AND provider='linux_do'
-      UNION ALL SELECT 'simulation:' || external_id FROM users WHERE id=? AND provider='linux_do')`);
+      UNION ALL SELECT 'simulation:' || external_id FROM users WHERE id=? AND provider='linux_do')
+      AND ${originalPaymentSql("p")}`);
     values.push(recipientUserId, recipientUserId);
   }
   if (mode !== "all") {
@@ -1075,13 +1142,21 @@ async function listPayments(
     );
   if (query.anomaly === "undelivered")
     values.push(Date.now() - ADMIN_DIAGNOSTIC_THRESHOLDS.outboxWaitMs - 1);
+  // 转入🐟额 (claim-convert-design §11): found from its records, few beside
+  // the payments. `p.conversion_id IS NOT NULL` would walk every payment.
+  if (query.anomaly === "conversion")
+    where.push(`p.id IN (
+      SELECT q.id FROM claim_conversions v JOIN payment_tasks q ON q.conversion_id=v.id
+      UNION ALL SELECT v.task_id FROM claim_conversions v WHERE v.via='direct')`);
+  if (query.anomaly === "conversion_refused")
+    where.push(
+      `p.conversion_id IN (SELECT v.id FROM claim_conversions v WHERE ${refusedLatelySql()})`,
+    );
   const joins = {
     merchant: "LEFT JOIN merchants m ON m.id=p.merchant_id",
     activity: `LEFT JOIN claims c ON c.id=p.claim_id
     LEFT JOIN activities a ON a.id=c.activity_id AND a.reward_type='ldc' AND a.deleted_at IS NULL`,
-    user: `LEFT JOIN users u ON u.provider='linux_do' AND u.external_id=CASE
-      WHEN p.mode='simulation' AND p.recipient_id LIKE 'simulation:%'
-        THEN substr(p.recipient_id,12) ELSE p.recipient_id END`,
+    user: paidUserJoin,
   };
   const count = cursor
     ? null
@@ -1095,7 +1170,9 @@ async function listPayments(
     p.amount_minor,p.business_no,p.external_order_id,p.merchant_id,m.label AS merchant_label,
     p.recipient_id,p.recipient_username,u.username AS current_recipient_username,
     u.display_name AS current_recipient_display_name,u.avatar_url AS current_recipient_avatar_url,
-    p.created_at,p.next_run_at,a.id AS activity_id,a.title AS activity_title
+    p.created_at,p.next_run_at,p.claim_id,p.conversion_id,p.superseded_at,
+    p.send_block_reason,p.confirmed_at,
+    a.id AS activity_id,a.title AS activity_title
     FROM payment_tasks p
     ${Object.values(joins).join("\n")}
     ${where.length ? `WHERE ${where.join(" AND ")}` : ""}
@@ -1104,7 +1181,11 @@ async function listPayments(
     ),
     count,
   );
-  const items = rows.map(paymentFrom);
+  const [conversions, held] = await Promise.all([
+    conversionsOf(env, rows),
+    heldOf(env, rows),
+  ]);
+  const items = rows.map((row) => paymentFrom(row, conversions, held));
   return {
     items: page(items),
     nextCursor: nextCursor(items),
@@ -1128,15 +1209,14 @@ async function paymentDetail(
       p.created_at,p.next_run_at,
       p.attempt_count,p.reconciliation_count,p.next_action,p.next_send_at,p.next_query_at,p.send_block_reason,
       p.order_observed_at,p.order_evidence,p.send_acknowledged_at,p.confirmed_at,
+      p.conversion_id,p.superseded_at,
       a.id AS activity_id,a.title AS activity_title,
       json_extract(a.config,'$.money.mode') AS money_mode
       FROM payment_tasks p
       LEFT JOIN merchants m ON m.id=p.merchant_id
       LEFT JOIN claims c ON c.id=p.claim_id
       LEFT JOIN activities a ON a.id=c.activity_id AND a.reward_type='ldc' AND a.deleted_at IS NULL
-      LEFT JOIN users u ON u.provider='linux_do' AND u.external_id=CASE
-        WHEN p.mode='simulation' AND p.recipient_id LIKE 'simulation:%'
-          THEN substr(p.recipient_id,12) ELSE p.recipient_id END
+      ${paidUserJoin}
       WHERE p.id=?`).bind(id),
     env.DB.prepare(`SELECT id,operation,outcome,reason,http_status,purpose,credential_version,started_at,finished_at
       FROM payment_attempts WHERE task_id=?
@@ -1165,7 +1245,11 @@ async function paymentDetail(
     finishedAt:
       attempt.finished_at === null ? null : asInt(attempt.finished_at),
   }));
-  const base = paymentFrom(row);
+  const base = paymentFrom(
+    row,
+    await conversionsOf(env, [row]),
+    await heldOf(env, [row]),
+  );
   // What the 红包's sender sees of it (付款详情): its state in words, its
   // steps and the latest 20 requests, read the same way. A row that view
   // cannot read (an inconsistent source, say) still shows its own fields.
@@ -1260,6 +1344,13 @@ function balanceAuditValues(json: unknown): Record<string, boolean | number> {
     // 加注 (0080): the same.
     ...("raiseEnabled" in value
       ? { raiseEnabled: value.raiseEnabled === true }
+      : {}),
+    // 发放失败转入🐟额 (0081) and its rate: the same.
+    ...("claimConvertEnabled" in value
+      ? { claimConvertEnabled: value.claimConvertEnabled === true }
+      : {}),
+    ...("claimConvertFeePercent" in value
+      ? { claimConvertFeePercent: Number(value.claimConvertFeePercent) }
       : {}),
     ...("allowlistEnabled" in value
       ? {

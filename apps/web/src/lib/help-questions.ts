@@ -58,7 +58,8 @@ export const helpQuestions: Record<string, Record<string, string>> = {
     "funds-paused": "发放暂停、余额不足是怎么回事？",
     "daily-quota": "提示每日额度用完了",
     "order-key": "什么时候要更新原来集市应用的密钥？",
-    "payment-failed": "某一笔显示“发放异常”或“发放失败”",
+    "no-credit-claimant": "领取者没有 Credit 账户怎么办？",
+    "payment-failed": "某一笔显示“待重新发送”“发放异常”或“发放失败”",
   },
   "/help/tips": {
     what: "打赏卡是什么？",

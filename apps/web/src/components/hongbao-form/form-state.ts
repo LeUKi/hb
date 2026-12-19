@@ -145,6 +145,11 @@ export type FormState = {
    */
   allowRaise: boolean;
   /**
+   * 对方没有 Credit 账户时，改发到对方的🐟额 (docs/claim-convert-design.md
+   * §8.1) as chosen; convertApplies says whether it is for this 红包.
+   */
+  convertToBalance: boolean;
+  /**
    * 「单份可以超过 800 LDC」 (docs/payout-cap-design.md §1): a 商户直发
    * 红包's 每人上限 is 2000 LDC instead of 800.
    */
@@ -287,6 +292,7 @@ export function emptyForm(now = Date.now()): FormState {
     listed: false,
     allowTokens: true,
     allowRaise: false,
+    convertToBalance: false,
     humanCheck: false,
     humanCheckMethod: "cap",
     largeShares: false,
@@ -395,6 +401,23 @@ export function withRaiseSent(
   return {
     ...form,
     allowRaise: raiseAllowed(offered ? form : { ...form, allowRaise: saved }),
+  };
+}
+
+/** 改发到对方的🐟额 is for 商户直发 LDC, whatever the 玩法 (§8.1). */
+export function convertApplies(form: FormState) {
+  return form.funding === "merchant";
+}
+
+/**
+ * The form as it is sent, its 改发到🐟额 as it shows (claim-convert §8.1):
+ * hidden (another 从哪发, or the site's switch off), an on would go along
+ * unseen and could not be turned off once opened.
+ */
+export function withConvertSent(form: FormState, offered: boolean): FormState {
+  return {
+    ...form,
+    convertToBalance: offered && convertApplies(form) && form.convertToBalance,
   };
 }
 
@@ -974,6 +997,7 @@ export function formOf(activity: ManagedActivity, now = Date.now()): FormState {
     listed: config.joinSquare,
     allowTokens: config.allowTokens !== false,
     allowRaise: config.allowRaise === true,
+    convertToBalance: config.convertToBalance === true,
     largeShares: config.largeShares === true,
     quantity: config.quantityVisibility === "fuzzy" ? "fuzzy" : "exact",
     humanCheck: config.humanCheck === true,
@@ -1146,6 +1170,8 @@ export function inputOf(
     allowTokens: form.allowTokens,
     // Left out when off, as older saved forms are (idempotency).
     ...(form.allowRaise ? { allowRaise: true } : {}),
+    // Said either way: left out, a save keeps the one there.
+    convertToBalance: form.convertToBalance,
     deadline,
     allocation:
       form.mode === "random" || draw
@@ -1330,6 +1356,8 @@ export function openedInputOf(
     joinSquare: form.listed,
     allowTokens: form.allowTokens,
     allowRaise: form.allowRaise || undefined,
+    // Only ever turned on here; left out, the one there stays.
+    convertToBalance: form.convertToBalance || undefined,
     quantityVisibility: form.quantity,
     beforeInfo: form.beforeInfo,
     afterClaimInfo: form.afterClaimInfo,
@@ -1399,6 +1427,9 @@ export function sameInput(saved: ActivityInput, sent: ActivityInput) {
   // 每人上限 as saved comes of funding and largeShares, compared above.
   return (
     comparable(savedRest) === comparable(sentRest) &&
+    // 改发到🐟额 left out kept what was there.
+    (sentRest.convertToBalance === undefined ||
+      (savedRest.convertToBalance === true) === sentRest.convertToBalance) &&
     sameBlocked(savedRest.blocked, sentRest.blocked) &&
     sameLdcMoney(withoutMaxEach(savedMoney), withoutMaxEach(sentMoney))
   );

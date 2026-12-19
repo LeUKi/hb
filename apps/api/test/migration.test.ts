@@ -45,6 +45,8 @@ async function resetLegacyDb(db: D1Database) {
     "payment_outbox",
     "simulation_orders",
     "simulation_controls",
+    // 0081: it and the payments name each other; here it is always empty.
+    "claim_conversions",
     "payment_tasks",
     "payment_acceptances",
     "merchant_credentials",
@@ -301,6 +303,8 @@ it("upgrades a populated step-3 database without changing IDs, encrypted content
       raised_minor: 0,
       raised_shares: 0,
       raise_unit_minor: 0,
+      // 0081: 发放失败转入🐟额, off.
+      convert_to_balance: 0,
       version: Number(row.version) + 1,
       config: JSON.stringify({
         ...oldConfig,
@@ -650,6 +654,8 @@ it("upgrades populated simulated LDC payment data from 0008 through acceptance m
       raised_minor: 0,
       raised_shares: 0,
       raise_unit_minor: 0,
+      // 0081: 发放失败转入🐟额, off.
+      convert_to_balance: 0,
       version: Number(row.version) + 1,
       config: JSON.stringify({
         ...JSON.parse(String(row.config)),
@@ -674,6 +680,9 @@ it("upgrades populated simulated LDC payment data from 0008 through acceptance m
       acceptance_id: null,
       // 0030: only a 🐟额 转出 has one.
       withdrawal_id: null,
+      // 0081: one payment to a claim, none of them converted.
+      conversion_id: null,
+      superseded_at: null,
       send_acknowledged_at: null,
       recovery_policy: null,
       parameter_digest: null,
@@ -1066,6 +1075,9 @@ it("selects one preferred current merchant while preserving legacy credentials a
       parameter_digest: null,
       first_send_at: null,
       withdrawal_id: null,
+      // 0081: one payment to a claim, none of them converted.
+      conversion_id: null,
+      superseded_at: null,
     })),
   );
   expect(

@@ -12,7 +12,13 @@ import {
 export type SimulationOrder = typeof simulationOrders.$inferSelect;
 export type SendResult =
   | { kind: "success"; order: SimulationOrder }
-  | { kind: "rejected"; reason: "funds" | "quota" | "credentials" };
+  | { kind: "rejected"; reason: "funds" | "quota" | "credentials" }
+  | Extract<AdapterResult, { kind: "rejected" }>;
+
+/** Refused for now, to be sent again by itself. */
+function isWait(reason: string): reason is "funds" | "quota" | "credentials" {
+  return reason === "funds" || reason === "quota" || reason === "credentials";
+}
 
 function assertSimulation(task: PaymentTaskRow) {
   if (task.mode !== "simulation" || !task.recipientId.startsWith("simulation:"))
@@ -56,6 +62,14 @@ export async function simulateSend(
   if (mode === "daily_limit") return { kind: "rejected", reason: "quota" };
   if (mode === "invalid_credentials")
     return { kind: "rejected", reason: "credentials" };
+  // The claimant has no Credit account; the 站长, paid for a 转入🐟额, has.
+  if (mode === "no_recipient" && task.conversionId === null)
+    return {
+      kind: "rejected",
+      reason: "recipient",
+      httpStatus: 400,
+      noOrderEvidence: "protocol_rejection_v1",
+    };
   const now = Date.now();
   await env.DB.prepare(`INSERT INTO simulation_orders (id,client_id,business_no,recipient_id,amount_minor,visible_at,created_at)
     VALUES (?,?,?,?,?,?,?) ON CONFLICT(client_id,business_no) DO NOTHING`)
@@ -112,7 +126,9 @@ export function createSimulationPaymentAdapter(
     async send(task): Promise<AdapterResult> {
       const result = await simulateSend(env, task as PaymentTaskRow);
       if (result.kind === "rejected")
-        return { kind: "waiting", reason: result.reason };
+        return isWait(result.reason)
+          ? { kind: "waiting", reason: result.reason }
+          : { ...result, reason: result.reason };
       const evidence = evidenceFromOrder(result.order, "send");
       return ensureEvidenceMatchesTask(task, evidence, "send")
         ? { kind: "confirmed", evidence }

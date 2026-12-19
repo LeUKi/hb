@@ -19,3 +19,16 @@ export function claimBusinessNoSql(alias: string) {
   const claim = `REPLACE(${alias}.claim_id,'-','')`;
   return `${alias}.business_no IN ('${PREFIX}_' || ${claim}, '${EARLIER_PREFIX}_' || ${claim})`;
 }
+
+/**
+ * The 业务号 of the payment 转入🐟额 makes for a claim, to the 站长
+ * (docs/claim-convert-design.md §6.2): its own, as the claim's was used.
+ */
+export function conversionBusinessNo(claimId: string) {
+  return `${PREFIX}_cv_${claimId.replaceAll("-", "")}`;
+}
+
+/** SQL: the task's 业务号 is its claim's conversion's. */
+export function conversionBusinessNoSql(alias: string) {
+  return `${alias}.business_no='${PREFIX}_cv_' || REPLACE(${alias}.claim_id,'-','')`;
+}

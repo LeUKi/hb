@@ -116,6 +116,18 @@ export function quoteWithdraw(
   return quoteTopup(percent, input);
 }
 
+/**
+ * 发放失败转入🐟额 (docs/claim-convert-design.md §3): what a share of
+ * `amountMinor` LDC brings into its claimant's 🐟额 once the 站长's Credit
+ * account is paid, less the 分发费 at `percent`.
+ */
+export function quoteConversion(
+  percent: number,
+  amountMinor: number,
+): TopupQuote {
+  return quoteTopup(percent, { debitMinor: amountMinor });
+}
+
 /** Signed cents as "12.34" or "-12.34" (formatAmount takes no negatives). */
 export function formatSignedAmount(minor: number) {
   if (!Number.isSafeInteger(minor)) throw new Error("Invalid amount");
@@ -161,6 +173,12 @@ export const balanceSettingsSchema = z.strictObject({
   topupOpenEnabled: z.boolean().optional(),
   /** 加注 (docs/raise-design.md); left as it is when absent. */
   raiseEnabled: z.boolean().optional(),
+  /**
+   * 发放失败转入🐟额 (docs/claim-convert-design.md), and the percent kept of
+   * each; left as they are when absent.
+   */
+  claimConvertEnabled: z.boolean().optional(),
+  claimConvertFeePercent: feePercentSchema.optional(),
 });
 export type BalanceSettingsInput = z.infer<typeof balanceSettingsSchema>;
 
@@ -381,6 +399,18 @@ export type CreditVerifyStats = {
   spentMinor: number;
   /** The 站长's 🐟额 可用: each try takes 0.01 of it. */
   ownerAvailableMinor: number;
+};
+
+/**
+ * 网站管理: 发放失败转入🐟额 so far (docs/claim-convert-design.md §7). Apart,
+ * because the LDC of `paid` reached the platform account and that of
+ * `direct` (the 站长's own 红包) never left.
+ */
+export type ClaimConvertStats = {
+  /** LDC paid to the platform account, and the 🐟 credited for it. */
+  paid: { count: number; amount: string; credit: string };
+  direct: { count: number; credit: string };
+  sending: number;
 };
 
 export type BalanceEntryKind =

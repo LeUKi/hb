@@ -221,6 +221,7 @@ export const hongbaoWords = {
   refund: "红包结束退回",
   untimed: "取消定时退回",
   received: "领到红包",
+  converted: "奖励转入",
 } as const;
 
 /** A 🐟额红包 in 明细 (balance-design §14): a row opens the 红包. */
@@ -327,7 +328,7 @@ function Balance({ user }: { user: SessionUser }) {
     return (
       <MessageView
         title="🐟额"
-        text="还没有🐟额。受邀开通🐟额 PLUS，或者领到🐟额红包、收到转账后就有了。"
+        text="还没有🐟额。受邀开通🐟额 PLUS，或者领到🐟额红包、收到转账、领到的奖励转入🐟额后就有了。"
       />
     );
   return (

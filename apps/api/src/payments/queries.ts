@@ -9,8 +9,10 @@ import {
 import { ActivityError } from "../activities/errors";
 import type { ApiBindings } from "../env";
 import { decryptString } from "../security/crypto";
+import { listedPaymentSql } from "./current";
 import { decodeTimeCursor, encodeTimeCursor } from "./merchants";
 import { sanitizeUpstreamMessage } from "./real-protocol";
+import { paymentStandings, standingRow } from "./standing";
 
 type PaymentSqlRow = {
   id: string;
@@ -39,6 +41,8 @@ type PaymentSqlRow = {
   next_send_at: number | null;
   next_query_at: number | null;
   send_block_reason: string | null;
+  conversion_id: string | null;
+  superseded_at: number | null;
   order_observed_at: number | null;
   order_evidence: MerchantPaymentDetail["orderEvidence"];
   recovery_policy: MerchantPaymentDetail["recoveryPolicy"];
@@ -118,6 +122,18 @@ function paymentView(row: PaymentSqlRow): MerchantPayment {
     };
   throw new Error("Inconsistent payment source");
 }
+
+/** The rows as their sender reads them, with how each stands (standing.ts). */
+async function paymentViews(env: ApiBindings, rows: PaymentSqlRow[]) {
+  const standings = await paymentStandings(env, rows.map(standingRow));
+  return rows.map(
+    (row): MerchantPayment => ({
+      ...paymentView(row),
+      ...standings.get(row.id),
+    }),
+  );
+}
+
 export async function listMerchantPayments(
   env: ApiBindings,
   merchantId: string,
@@ -125,14 +141,14 @@ export async function listMerchantPayments(
 ): Promise<MerchantPaymentList> {
   const before = decodeTimeCursor(cursor);
   const rows = await env.DB.prepare(
-    `SELECT p.*,c.activity_id FROM payment_tasks p LEFT JOIN claims c ON c.id=p.claim_id WHERE p.merchant_id=? ${before ? "AND (p.created_at<? OR (p.created_at=? AND p.id<?))" : ""} ORDER BY p.created_at DESC,p.id DESC LIMIT 21`,
+    `SELECT p.*,c.activity_id FROM payment_tasks p LEFT JOIN claims c ON c.id=p.claim_id WHERE p.merchant_id=? AND ${listedPaymentSql("p")} ${before ? "AND (p.created_at<? OR (p.created_at=? AND p.id<?))" : ""} ORDER BY p.created_at DESC,p.id DESC LIMIT 21`,
   )
     .bind(merchantId, ...(before ? [before.time, before.time, before.id] : []))
     .all<PaymentSqlRow>();
   const items = rows.results.slice(0, 20),
     last = items.at(-1);
   return {
-    items: items.map(paymentView),
+    items: await paymentViews(env, items),
     nextCursor:
       rows.results.length > 20 && last
         ? encodeTimeCursor({ id: last.id, createdAt: last.created_at })
@@ -159,7 +175,8 @@ export async function merchantPaymentDetail(
     .first<PaymentSqlRow>();
   if (!row) throw new ActivityError(404, "NOT_FOUND", "未找到付款记录");
   const before = decodeTimeCursor(cursor);
-  const [rows, grant, probe, correction] = await Promise.all([
+  const [views, rows, grant, probe, correction] = await Promise.all([
+    paymentViews(env, [row]),
     env.DB.prepare(
       `SELECT id,operation,purpose,diagnostic_ciphertext,recipient_username,outcome,reason,credential_version,started_at,finished_at,http_status,client_id,identity_correction_version,no_order_evidence FROM payment_attempts WHERE task_id=? ${before ? "AND (started_at<? OR (started_at=? AND id<?))" : ""} ORDER BY started_at DESC,id DESC LIMIT 21`,
     )
@@ -181,6 +198,8 @@ export async function merchantPaymentDetail(
       .bind(taskId)
       .first<UsernameCorrectionSqlRow>(),
   ]);
+  const [view] = views;
+  if (!view) throw new Error("No payment view");
   const page = rows.results.slice(0, 20),
     last = page.at(-1);
   const attempts: PaymentAttemptView[] = await Promise.all(
@@ -225,7 +244,7 @@ export async function merchantPaymentDetail(
       verification_reason: string | null;
     }>();
   return {
-    ...paymentView(row),
+    ...view,
     config: {
       originalClientId: row.client_id,
       effectiveClientId,
@@ -234,6 +253,7 @@ export async function merchantPaymentDetail(
       canRepairCredentials:
         row.mode === "real" &&
         row.status !== "confirmed" &&
+        row.superseded_at === null &&
         effectiveClientId !== credential?.current_client_id &&
         credential?.verification_status === "rejected" &&
         credential.verification_reason === "credentials",
@@ -277,7 +297,7 @@ export async function merchantPaymentDetail(
     orderEvidence: row.order_evidence,
     recoveryPolicy: row.recovery_policy,
     // Set failed is its last change: nothing moves a failed payment again.
-    endedAt: row.status === "failed" ? iso(row.updated_at) : null,
+    endedAt: view.status === "failed" ? iso(row.updated_at) : null,
     firstSendAt: iso(row.first_send_at),
     retryAuthorization:
       row.source === "acceptance" && grant

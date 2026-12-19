@@ -127,7 +127,7 @@ import {
   NetworkSession,
 } from "./judge/session";
 import { stopCodeActivity } from "./judge/stop";
-import { noticePayoutStuck } from "./notices/events";
+import { noticeClaimConverted, noticePayoutStuck } from "./notices/events";
 import { flushPaymentOutbox, runMerchantCycle } from "./payments/scheduler";
 import { isPointsPaymentId, wakePointsPayment } from "./points/payments";
 import {
@@ -2413,6 +2413,9 @@ export class MerchantDO extends DurableObject<ApiBindings> {
       );
       // 红包付不出钱 (docs/notification-design.md §3.1): the sender, once.
       this.ctx.waitUntil(noticePayoutStuck(this.env, moved));
+      // 奖励自动转入🐟额, once the 🐟 are in (claim-convert-design §6.7).
+      if (result.conversion)
+        this.ctx.waitUntil(noticeClaimConverted(this.env, moved));
     }
     if (result.nextRunAt !== null) {
       const due = Math.max(Date.now() + 100, result.nextRunAt);

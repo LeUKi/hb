@@ -53,6 +53,8 @@ async function mockMerchants(
     available: boolean;
     availableMinor: number;
     page?: true;
+    /** 发放失败转入🐟额 is on (docs/claim-convert-design.md §7). */
+    convert?: { feePercent: number };
   } = {
     enabled: false,
     available: false,
@@ -161,6 +163,73 @@ async function mockCreate(page: Page, fail = 0) {
           },
         })
       : route.fulfill({ status: 404, json: { error: {} } }),
+  );
+  return sent;
+}
+
+const convertName = "对方没有 Credit 账户时，改发到对方的🐟额";
+
+/** One's own running 红包, 固定均分, with `config` on it; its saves. */
+async function mockOpened(
+  page: Page,
+  config: Partial<CreateActivityInput["activity"]>,
+) {
+  const sent: CreateActivityInput["activity"][] = [];
+  const openedAt = new Date().toISOString();
+  let current: ManagedActivity = {
+    ...managed({
+      ...emptyActivityInput(),
+      title: "周末红包",
+      passwords: ["旧口令2026"],
+      merchantId,
+      money: { mode: "fixed", totalAmount: "0.30", count: 3 },
+      ...config,
+    }),
+    status: "active",
+    openedAt,
+    deadlineAt: new Date(Date.now() + 3_600_000).toISOString(),
+  };
+  // The merchant it was opened with, as 更多设置 shows it.
+  await page.route(`**/api/me/merchants/${merchantId}`, (route) =>
+    route.fulfill({ json: { merchant } }),
+  );
+  await page.route(`**/api/me/activities/${createdId}`, (route) => {
+    if (route.request().method() !== "GET") {
+      const { activity } = route.request().postDataJSON();
+      sent.push(activity);
+      current = {
+        ...current,
+        version: current.version + 1,
+        title: activity.title,
+        // Left out, the one there stays, as the server has it.
+        config: {
+          ...activity,
+          convertToBalance:
+            activity.convertToBalance ?? current.config.convertToBalance,
+        },
+      };
+    }
+    return route.fulfill({ json: { activity: current } });
+  });
+  await page.route(`**/api/activities/${createdId}`, (route) =>
+    route.fulfill({
+      json: {
+        activity: {
+          id: createdId,
+          title: current.title,
+          rewardType: "ldc",
+          participationMode: "password",
+          status: "active",
+          author: current.author,
+          forceDedicated: false,
+          topicUrl: null,
+          openedAt,
+          deadlineAt: current.deadlineAt,
+          quantity: { mode: "exact", total: 3, claimed: 0, remaining: 3 },
+          beforeInfo: "",
+        },
+      },
+    }),
   );
   return sent;
 }
@@ -553,6 +622,154 @@ test.describe("发红包", () => {
       humanCheck: true,
       humanCheckMethod: "cap",
     });
+  });
+
+  test("更多设置：改发到对方的🐟额只在商户直发 LDC 时有，存下的写明开或关", async ({
+    page,
+  }) => {
+    await mockSession(page, { ...viewer, balance: true });
+    await mockMerchants(page, [merchant], {
+      enabled: true,
+      available: true,
+      availableMinor: 10_000,
+      convert: { feePercent: 15 },
+    });
+    const sent = await mockCreate(page);
+    await openApp(page, "/new");
+    await fillRandom(page);
+    const more = page.getByRole("button", { name: /更多设置/ });
+    await more.click();
+    const sheet = page.getByRole("dialog", { name: "更多设置" });
+    const toggle = sheet.getByRole("switch", { name: convertName });
+    await expect(toggle).toHaveAttribute("aria-checked", "false");
+    await expect(toggle).toHaveAccessibleDescription(
+      "LINUX DO Credit 站找不到领取者的账户时，这一份由你的商户发给站长的 Credit 账户，系统再记入对方的🐟额。你付出的 LDC 和每日额度与发给对方本人相同。开放后仍可开启，开启后不能关闭。",
+    );
+    await toggle.click();
+    await sheet.getByRole("button", { name: "完成" }).click();
+    await expect(more).toContainText("没有 Credit 账户时改发到🐟额");
+
+    // From 🐟额 there is no such thing, whatever was chosen.
+    await page.getByRole("button", { name: /发多少/ }).click();
+    await page.getByRole("button", { name: /^🐟额/ }).click();
+    const next = page.getByRole("button", { name: "下一步" }).first();
+    await next.click();
+    await expect(page.getByLabel("口令 1")).toBeVisible();
+    await next.click();
+    await expect(page.locator("#hb-title")).toBeVisible();
+    await expect(more).not.toContainText("没有 Credit 账户时改发到🐟额");
+    await more.click();
+    await expect(
+      sheet.getByRole("switch", { name: "允许用令牌领" }),
+    ).toBeVisible();
+    await expect(toggle).toHaveCount(0);
+    await sheet.getByRole("button", { name: "完成" }).click();
+    await page.getByRole("button", { name: "存草稿" }).first().click();
+    await expectDraftSaved(page);
+    expect(sent[0]?.activity).toMatchObject({
+      funding: "balance",
+      convertToBalance: false,
+    });
+  });
+
+  for (const on of [true, false])
+    test(`改发到对方的🐟额，再发一个同样的：网站的开关${on ? "开着，带上上次的选择" : "关着，看不到，送关"}`, async ({
+      page,
+    }) => {
+      await mockSession(page, viewer);
+      await mockMerchants(page, [merchant], {
+        enabled: false,
+        available: false,
+        availableMinor: 0,
+        ...(on ? { convert: { feePercent: 15 } } : {}),
+      });
+      const sent = await mockCreate(page);
+      await mockOpened(page, { convertToBalance: true });
+      await openApp(page, `/new?from=${createdId}`);
+      const next = page.getByRole("button", { name: "下一步" }).first();
+      await next.click();
+      await expect(page.locator("#hb-fixed-unit")).toHaveValue("0.10");
+      await next.click();
+      await page.getByLabel("口令 1").fill("新口令2026");
+      await page.keyboard.press("Enter");
+      await expect(page.locator("#hb-title")).toBeVisible();
+      const more = page.getByRole("button", { name: /更多设置/ });
+      if (on) await expect(more).toContainText("没有 Credit 账户时改发到🐟额");
+      else await expect(more).not.toContainText("没有 Credit 账户时改发到🐟额");
+      await page.getByRole("button", { name: "存草稿" }).first().click();
+      await expect.poll(() => sent.length).toBe(1);
+      expect(sent[0]?.activity.convertToBalance).toBe(on);
+    });
+
+  test("改发到对方的🐟额，开放后：还能打开，打开并保存后置灰；网站的开关关着时不提交", async ({
+    page,
+  }) => {
+    await mockSession(page, viewer);
+    const fish = {
+      enabled: false,
+      available: false,
+      availableMinor: 0,
+    };
+    await mockMerchants(page, [merchant], {
+      ...fish,
+      convert: { feePercent: 15 },
+    });
+    const sent = await mockOpened(page, {});
+    const edit = `/🧧/${encodeActivityEmoji(createdId)}/📝`;
+    await openApp(page, edit);
+    // What can still change, on its state: this too while it can be turned on.
+    const tag = page.getByText("进行中", { exact: true }).first();
+    const still = shown(
+      page,
+      /^开放后还能改标题.*对方没有 Credit 账户时改发到🐟额（只能打开）/,
+    );
+    await tag.hover();
+    await expect(still).toBeVisible();
+    await page.getByRole("button", { name: /起个标题/ }).click();
+    const more = page.getByRole("button", { name: /更多设置/ }).first();
+    const sheet = page.getByRole("dialog", { name: "更多设置" });
+    const toggle = sheet.getByRole("switch", { name: convertName });
+    const save = page.getByRole("button", { name: "保存修改" }).first();
+    await more.click();
+    // Until it is saved, it can still be taken back.
+    await toggle.click();
+    await toggle.click();
+    await expect(toggle).toHaveAttribute("aria-checked", "false");
+    await toggle.click();
+    await expect(toggle).toBeEnabled();
+    await sheet.getByRole("button", { name: "完成" }).click();
+    await save.click();
+    await expect.poll(() => sent.length).toBe(1);
+    expect(sent[0]?.convertToBalance).toBe(true);
+    await more.click();
+    await expect(toggle).toBeDisabled();
+    await expect(toggle).toHaveAttribute("aria-checked", "true");
+    await expect(toggle).toHaveAccessibleDescription(
+      "已开启，开放后不能关闭。",
+    );
+    await sheet.getByRole("button", { name: "完成" }).click();
+    await expect(sheet).toHaveCount(0);
+
+    // The site's switch off: not shown, and what is saved is left alone.
+    await page.route("**/api/me/balance/hongbao", (route) =>
+      route.fulfill({ json: fish }),
+    );
+    await openApp(page, edit);
+    await tag.hover();
+    await expect(shown(page, /^开放后还能改标题/)).toBeVisible();
+    await expect(still).toHaveCount(0);
+    await page.getByRole("button", { name: /起个标题/ }).click();
+    await page.locator("#hb-title").fill("改个标题");
+    await more.click();
+    await expect(
+      sheet.getByRole("switch", { name: "允许用令牌领" }),
+    ).toBeVisible();
+    await expect(toggle).toHaveCount(0);
+    await sheet.getByRole("button", { name: "完成" }).click();
+    await save.click();
+    await expect.poll(() => sent.length).toBe(2);
+    expect(sent[1]).toMatchObject({ title: "改个标题" });
+    expect(sent[1]).not.toHaveProperty("convertToBalance");
   });
 
   test("更多设置：附带网页的地址按规矩检查、整理，能选自动打开，存草稿时带上", async ({

@@ -23,6 +23,8 @@ import {
   users,
 } from "../db/schema";
 import type { ApiBindings } from "../env";
+import { conversionOffer, readConversionTerms } from "../payments/convert";
+import { conversionsOfClaims, shownPayment } from "../payments/current";
 import { fundsHolds } from "../payments/funds-stop";
 import { heldByQuota, quotaHolds } from "../payments/quota";
 import {
@@ -204,6 +206,25 @@ export async function sourcePasswordsBatch(
 /** Owed and not out yet: what a merchant's daily limit holds up. */
 const queued = (status: string) => status === "pending" || status === "waiting";
 
+/**
+ * What 转入🐟额 asks beyond the claims themselves, for the held payments
+ * whose 红包 takes it (docs/claim-convert-design.md §6.1): the site's terms,
+ * and which claimants are active. None such: nothing is read.
+ */
+async function conversionContext(env: ApiBindings, userIds: string[]) {
+  if (!userIds.length) return { terms: null, active: new Set<string>() };
+  const [terms, people] = await Promise.all([
+    readConversionTerms(env),
+    createDb(env.DB)
+      .select({ id: users.id })
+      .from(users)
+      .where(
+        and(inArray(users.id, [...new Set(userIds)]), eq(users.active, true)),
+      ),
+  ]);
+  return { terms, active: new Set(people.map((row) => row.id)) };
+}
+
 export async function claimSummariesBatch(
   env: ApiBindings,
   rows: ClaimActivityRow[],
@@ -256,9 +277,12 @@ export async function claimSummariesBatch(
     pointsPaymentsOfClaims(env, pointsClaims),
   ]);
   const shareOf = new Map(shares.map((row) => [row.id, row.amountMinor]));
-  const byClaim = new Map(
-    payments.map((payment) => [payment.claimId, payment]),
-  );
+  // The one that counts for each claim (payments/current.ts). The 站长's own
+  // 红包 convert with no second payment: the refused one stands for it.
+  const byClaim = new Map<string | null, (typeof payments)[number]>();
+  for (const payment of payments)
+    if (payment.supersededAt === null || !byClaim.has(payment.claimId))
+      byClaim.set(payment.claimId, payment);
   // A merchant stopped by its daily limit holds every payment it owes; one
   // short of funds too, until its wait stops (payout-stop §3).
   const queuedMerchants = payments
@@ -268,11 +292,33 @@ export async function claimSummariesBatch(
     quotaHolds(env, queuedMerchants),
     fundsHolds(env, queuedMerchants),
   ]);
-  // Payments turned down for want of a Credit account may go again a while.
-  const rejections = await recipientRejections(
-    env,
+  // Payments turned down for want of a Credit account may go again a while,
+  // and after it some are converted into 🐟额.
+  const heldIds = new Set(
     payments.filter(heldForRecipient).map((payment) => payment.id),
   );
+  const [rejections, conversions, converting] = await Promise.all([
+    recipientRejections(env, [...heldIds]),
+    conversionsOfClaims(
+      env,
+      payments.flatMap((payment) =>
+        payment.claimId !== null &&
+        (payment.conversionId !== null || payment.supersededAt !== null)
+          ? [payment.claimId]
+          : [],
+      ),
+    ),
+    conversionContext(
+      env,
+      rows
+        .filter(
+          ({ claim, activity }) =>
+            activity.convertToBalance &&
+            heldIds.has(byClaim.get(claim.id)?.id ?? ""),
+        )
+        .map(({ claim }) => claim.userId),
+    ),
+  ]);
   const now = Date.now();
   return new Map(
     rows.map(({ claim, activity }) => {
@@ -307,11 +353,32 @@ export async function claimSummariesBatch(
         ];
       }
       if (!payment) throw new Error("LDC claim has no payment task");
-      const resendUntil = resendDeadline(
-        payment,
-        rejections.get(payment.id),
-        now,
-      );
+      const refused = rejections.get(payment.id);
+      const resendUntil = resendDeadline(payment, refused, now);
+      const offer =
+        refused &&
+        conversionOffer(
+          {
+            task: payment,
+            activity,
+            claimantActive: converting.active.has(claim.userId),
+          },
+          converting.terms,
+        );
+      const feePercent = converting.terms?.feePercent ?? 0;
+      // The choice is over: the payments job is to convert it.
+      const waiting = offer && resendUntil === null;
+      const conversion = waiting
+        ? {
+            status: "waiting" as const,
+            creditMinor: offer.creditMinor,
+            feePercent,
+            creditedAt: null,
+          }
+        : conversions.get(claim.id);
+      const shown = waiting
+        ? { status: "pending" as const, reason: null, confirmedAt: null }
+        : shownPayment(payment, conversions.get(claim.id));
       // On a day the limit refused one, the payments it keeps back
       // (quota.ts); a smaller one may still go today.
       const quotaHold = queued(payment.status)
@@ -343,12 +410,12 @@ export async function claimSummariesBatch(
                   id: payment.id,
                   mode: payment.mode,
                   // Held: 发放暂停, the queued ones too (payout-stop §2).
-                  status: hold ? "waiting" : payment.status,
-                  reason: hold ?? payment.reason,
+                  status: hold ? "waiting" : shown.status,
+                  reason: hold ?? shown.reason,
                   confirmedAt:
-                    payment.confirmedAt === null
+                    shown.confirmedAt === null
                       ? null
-                      : new Date(payment.confirmedAt).toISOString(),
+                      : new Date(shown.confirmedAt).toISOString(),
                   ...(resendUntil === null
                     ? {}
                     : { resendUntil: new Date(resendUntil).toISOString() }),
@@ -358,6 +425,28 @@ export async function claimSummariesBatch(
                   ...(stopAt === undefined
                     ? {}
                     : { fundsStopAt: new Date(stopAt).toISOString() }),
+                  ...(resendUntil !== null && offer
+                    ? {
+                        convert: {
+                          credit: formatAmount(offer.creditMinor),
+                          fee: formatAmount(offer.feeMinor),
+                          feePercent,
+                        },
+                      }
+                    : {}),
+                  ...(conversion
+                    ? {
+                        conversion: {
+                          status: conversion.status,
+                          credit: formatAmount(conversion.creditMinor),
+                          feePercent: conversion.feePercent,
+                          creditedAt:
+                            conversion.creditedAt === null
+                              ? null
+                              : new Date(conversion.creditedAt).toISOString(),
+                        },
+                      }
+                    : {}),
                 },
               }
             : {}),

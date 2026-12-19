@@ -1,6 +1,5 @@
 import {
   type ActivityPoints,
-  PAYMENT_LABELS,
   PAYMENT_RESEND_MINUTES,
   type PaymentState,
   type PaymentView,
@@ -12,20 +11,25 @@ import {
   type ReactNode,
   type Ref,
   useContext,
+  useEffect,
   useImperativeHandle,
   useLayoutEffect,
   useRef,
   useState,
 } from "react";
 import { ActivityRequestError } from "../../lib/activities";
-import { useResendPayment } from "../../lib/claims";
+import {
+  useConvertPayment,
+  useReadClaimAgain,
+  useResendPayment,
+} from "../../lib/claims";
 import { SiteLinkContext, useEmbedded } from "../../lib/embedded";
 import type { HongbaoActivity, Mine } from "../../lib/hongbao";
-import { paymentTone } from "../../lib/hongbao-text";
 import {
   failedPaymentNote,
   fundsWaitNote,
   paymentReason,
+  payoutLabel,
   quotaNote,
 } from "../../lib/payment-display";
 import { usePointsDetail } from "../../lib/points";
@@ -76,10 +80,11 @@ function FishStored() {
   );
 }
 
-function PaymentStatus({ state }: { state: PaymentState }) {
+function PaymentStatus({ payment }: { payment: PaymentView }) {
+  const label = payoutLabel(payment);
   return (
-    <StatusChip size="md" tone={paymentTone(state)} dot>
-      {PAYMENT_LABELS[state]}
+    <StatusChip size="md" tone={label.tone} dot>
+      {label.text}
     </StatusChip>
   );
 }
@@ -100,15 +105,60 @@ const paymentReasons: Partial<Record<PaymentState, string>> = {
  */
 const claimantReasons = new Set(["recipient", "credentials"]);
 
+/** Into 🐟额, done (docs/claim-convert-design.md §2.1), and the way there. */
+function ConvertedNote({ amount, credit }: { amount: string; credit: string }) {
+  const navigate = useNavigate();
+  // In the 社区's mini app: 🐟额 is on 红包站.
+  const embedded = useEmbedded();
+  return (
+    <p className="flex flex-wrap items-center justify-center gap-x-1 text-sm text-ink-2">
+      <span>
+        {amount} LDC，转入🐟额 {credit} 🐟
+      </span>
+      {!embedded && (
+        <MoreLink
+          href="/balance"
+          onGo={() => void navigate({ to: "/balance" })}
+        >
+          查看🐟额
+        </MoreLink>
+      )}
+    </p>
+  );
+}
+
+/**
+ * On its way into 🐟额, with nothing holding it up: that it starts soon, or
+ * what it brings. Otherwise the payment's own reason is said, as any other.
+ */
+function convertingText(payment: PaymentView, amount: string) {
+  const { conversion } = payment;
+  if (conversion?.status === "waiting")
+    return "LINUX DO Credit 站未找到你的账户，系统将在几分钟内把这份奖励转入你的🐟额。";
+  return conversion?.status === "sending" &&
+    payment.status !== "attention" &&
+    !(payment.reason && claimantReasons.has(payment.reason)) &&
+    payment.reason !== "quota" &&
+    payment.reason !== "funds"
+    ? `${amount} LDC 正在转入你的🐟额，LINUX DO Credit 站确认后到账 ${conversion.credit} 🐟。`
+    : null;
+}
+
 /** Under the status: why it waits, or when it was confirmed. */
 function PaymentNote({
   payment,
+  amount,
   resending,
 }: {
   payment: PaymentView;
+  amount: string;
   /** Sent again from this card, and not through yet. */
   resending: boolean;
 }) {
+  if (payment.conversion?.status === "done")
+    return <ConvertedNote amount={amount} credit={payment.conversion.credit} />;
+  const converting = convertingText(payment, amount);
+  if (converting) return <p className="text-sm text-ink-2">{converting}</p>;
   const text =
     payment.status === "confirmed"
       ? payment.confirmedAt
@@ -141,6 +191,38 @@ const heldForAccount = (payment: PaymentView) =>
   (payment.status === "attention" || payment.status === "failed") &&
   payment.reason === "recipient";
 
+/**
+ * The payment as it stands this moment: where 转入🐟额 could be chosen and
+ * the time is over, the system is to do it within minutes
+ * (docs/claim-convert-design.md §8.2). The card says so in place, and the
+ * claim is read once more, for what the server makes of it.
+ */
+function usePaymentNow(payment: PaymentView | null, activityId: string) {
+  const identity = useIdentity();
+  const readAgain = useReadClaimAgain(identity.user?.id ?? "", activityId);
+  const offer = payment?.resendUntil ? payment.convert : undefined;
+  const open = useBefore(
+    payment?.resendUntil && offer ? Date.parse(payment.resendUntil) : 0,
+  );
+  const over = Boolean(payment && offer && !open);
+  useEffect(() => {
+    if (over) readAgain();
+  }, [over, readAgain]);
+  if (!payment || !offer || !over) return payment;
+  const { convert: _, resendUntil: _until, ...rest } = payment;
+  return {
+    ...rest,
+    status: "pending" as const,
+    reason: null,
+    conversion: {
+      status: "waiting" as const,
+      credit: offer.credit,
+      feePercent: offer.feePercent,
+      creditedAt: null,
+    },
+  };
+}
+
 /** "4:32" until then, ticking. */
 function ResendCountdown({ to }: { to: number }) {
   const left = Math.max(0, Math.ceil((to - useNow(1000)) / 1000));
@@ -151,8 +233,8 @@ function ResendCountdown({ to }: { to: number }) {
   );
 }
 
-/** The one 重新发送, as the card that offers it sees it (useResend). */
-type Resend = {
+/** 重新发送 or 转入🐟额, as the card that offers it sees it. */
+type HeldChoice = {
   /** Signed in here, so it can be sent from this page. */
   ready: boolean;
   pending: boolean;
@@ -177,6 +259,7 @@ function useResend({
   claimId,
   account,
   amount,
+  converts,
   onResent,
   onGone,
 }: {
@@ -186,6 +269,8 @@ function useResend({
   account: string;
   /** "12.50 LDC", "300 星星". */
   amount: string;
+  /** Refused again, it goes into 🐟额 (docs/claim-convert-design.md §8.2). */
+  converts: boolean;
   onResent: () => void;
   /** Closed after its card went away: put focus somewhere useful. */
   onGone: () => void;
@@ -197,6 +282,9 @@ function useResend({
     activityId,
   );
   const [asking, setAsking] = useState(false);
+  // What a second refusal does, as it was when asked: the sentence stays
+  // while the card turns into the next line under the confirm.
+  const [asked, setAsked] = useState(converts);
   const pending = resend.isPending;
   const failure = resend.error;
   const error = failure
@@ -213,12 +301,15 @@ function useResend({
   };
   const send = () => {
     if (pending || !claimId) return;
-    resend.mutate(claimId, {
-      onSuccess: () => {
-        onResent();
-        setAsking(false);
+    resend.mutate(
+      { claimId },
+      {
+        onSuccess: () => {
+          onResent();
+          setAsking(false);
+        },
       },
-    });
+    );
   };
   const dialog = (
     <ConfirmDialog
@@ -230,7 +321,11 @@ function useResend({
       }}
       busy={pending}
       title="确定重新发送？"
-      text={`重新发送仅限一次。请先确认你${account}；若仍未找到你的账户，本次 ${amount} 奖励发放将终止。`}
+      text={`重新发送仅限一次。请先确认你${account}；若仍未找到你的账户，${
+        asked
+          ? `系统将把这份 ${amount} 奖励自动转入你的🐟额。`
+          : `本次 ${amount} 奖励发放将终止。`
+      }`}
       error={error}
       actions={
         final ? (
@@ -256,13 +351,115 @@ function useResend({
     ready: Boolean(identity.user && identity.csrfToken && claimId),
     pending,
     ask: () => {
-      if (!pending) setAsking(true);
+      if (pending) return;
+      setAsked(converts);
+      setAsking(true);
     },
     dialog,
   };
 }
 
-function ResendButton({ resend }: { resend: Resend }) {
+/**
+ * 转入🐟额, asked first as 重新发送 is (docs/claim-convert-design.md §8.2):
+ * what it brings is the number shown, and the server refuses when it is no
+ * longer that. Its confirm outlives the card too.
+ */
+function useConvert({
+  activityId,
+  claimId,
+  amount,
+  offer: current,
+  onGone,
+}: {
+  activityId: string;
+  claimId: string | null;
+  /** "18.80". */
+  amount: string;
+  /** What it brings now; undefined once it cannot be chosen. */
+  offer: PaymentView["convert"];
+  onGone: () => void;
+}) {
+  const identity = useIdentity();
+  const convert = useConvertPayment(
+    identity.user?.id ?? "",
+    identity.csrfToken ?? "",
+    activityId,
+  );
+  // Asked with these numbers: they stay as the card turns into the next
+  // line under the confirm.
+  const [asked, setAsked] = useState<PaymentView["convert"]>();
+  const [asking, setAsking] = useState(false);
+  const offer = asked ?? current;
+  const pending = convert.isPending;
+  const failure = convert.error;
+  const error = failure
+    ? failure instanceof ActivityRequestError
+      ? failure.message
+      : "转入没有完成，请稍后再试。"
+    : null;
+  // Refused as it stands (not needed, closed, other numbers now): the same
+  // press again would be refused the same.
+  const final =
+    failure instanceof ActivityRequestError && failure.status === 409;
+  const close = () => {
+    if (!pending) setAsking(false);
+  };
+  const send = () => {
+    if (pending || !claimId || !offer) return;
+    convert.mutate(
+      { claimId, credit: offer.credit },
+      { onSuccess: () => setAsking(false) },
+    );
+  };
+  const dialog = (
+    <ConfirmDialog
+      open={asking}
+      onClose={close}
+      onClosed={() => {
+        convert.reset();
+        setAsked(undefined);
+        onGone();
+      }}
+      busy={pending}
+      title="确定转入🐟额？"
+      text={
+        offer
+          ? `这份 ${amount} LDC 奖励将转入你在红包站的🐟额，扣除 ${offer.feePercent}% 的分发费（${offer.fee} LDC）后到账 ${offer.credit} 🐟。转入后不能改为发到 Credit 账户。以后想换成 LDC，可以注册 Credit 账户后从🐟额转出，Credit 站会再收一次分发费。`
+          : ""
+      }
+      error={error}
+      actions={
+        final ? (
+          <Button onClick={close}>关闭</Button>
+        ) : (
+          <>
+            <Button aria-disabled={pending || undefined} onClick={close}>
+              取消
+            </Button>
+            <Button
+              variant="primary"
+              aria-disabled={pending || undefined}
+              onClick={send}
+            >
+              {pending ? "正在转入…" : error ? "再试一次" : "转入🐟额"}
+            </Button>
+          </>
+        )
+      }
+    />
+  );
+  return {
+    pending,
+    ask: () => {
+      if (pending || !current) return;
+      setAsked(current);
+      setAsking(true);
+    },
+    dialog,
+  };
+}
+
+function ResendButton({ resend }: { resend: HeldChoice }) {
   return (
     <Button
       variant="primary"
@@ -279,20 +476,25 @@ function ResendButton({ resend }: { resend: Resend }) {
 /**
  * No Credit account yet: within PAYMENT_RESEND_MINUTES of the upstream's
  * answer the viewer may open one and send the payment again, once (api:
- * payments/resend.ts, user's rule); past that it is not paid.
+ * payments/resend.ts, user's rule); past that it is not paid. Where its
+ * sender allows it, they may have it in 🐟额 instead, and past that it goes
+ * there by itself (docs/claim-convert-design.md §8.2).
  */
 function NoCreditAccount({
   payment,
   amount,
   resend,
+  convert,
 }: {
   payment: PaymentView;
   amount: string;
-  resend: Resend;
+  resend: HeldChoice;
+  convert: Pick<HeldChoice, "pending" | "ask">;
 }) {
   const until = payment.resendUntil ? Date.parse(payment.resendUntil) : 0;
   const open = useBefore(until);
   if (!open || !resend.ready) return <NotResent />;
+  const offer = payment.convert;
   return (
     <Callout
       tone="warning"
@@ -301,8 +503,9 @@ function NoCreditAccount({
       className="w-full text-left"
     >
       <p>
-        LINUX DO Credit 站未找到你的账户，{amount} LDC 奖励暂未发放。请先注册
-        Credit 账户，确认注册完成后点击“重新发送”；重新发送仅限一次。
+        {offer
+          ? `LINUX DO Credit 站未找到你的账户，${amount} LDC 奖励暂未发放。你可以注册 Credit 账户后重新发送，也可以把这份奖励转入你在红包站的🐟额。两种方式只能选一种，选定后不能更改。`
+          : `LINUX DO Credit 站未找到你的账户，${amount} LDC 奖励暂未发放。请先注册 Credit 账户，确认注册完成后点击“重新发送”；重新发送仅限一次。`}
       </p>
       <div className="mt-2.5 flex flex-wrap items-center gap-2">
         <ButtonLink href={CREDIT_URL} variant="secondary" className="gap-1.5">
@@ -310,9 +513,33 @@ function NoCreditAccount({
           <ArrowUpRight aria-hidden="true" />
         </ButtonLink>
         <ResendButton resend={resend} />
+        {offer && (
+          <Button
+            variant="primary"
+            size="sm"
+            aria-haspopup="dialog"
+            aria-disabled={convert.pending || undefined}
+            onClick={convert.ask}
+          >
+            {convert.pending ? "正在转入…" : "转入🐟额"}
+          </Button>
+        )}
       </div>
-      <p className="mt-2 text-xs">
-        请在 <ResendCountdown to={until} /> 内重新发送；逾期本次发放将终止。
+      {offer && (
+        <p className="mt-2 text-xs">
+          转入🐟额：扣除 {offer.feePercent}% 的分发费后到账 {offer.credit} 🐟。
+        </p>
+      )}
+      <p className={offer ? "mt-1 text-xs" : "mt-2 text-xs"}>
+        {offer ? (
+          <>
+            请在 <ResendCountdown to={until} /> 内选择；逾期系统将自动转入🐟额。
+          </>
+        ) : (
+          <>
+            请在 <ResendCountdown to={until} /> 内重新发送；逾期本次发放将终止。
+          </>
+        )}
       </p>
     </Callout>
   );
@@ -362,14 +589,18 @@ function NoCreditAccountHere({
     >
       <p>
         LINUX DO Credit 站未找到你的账户，{amount} LDC 奖励暂未发放。请先在
-        credit.linux.do
-        注册账户，再到红包站打开这个红包，登录后点击“重新发送”；重新发送仅限一次。
+        credit.linux.do 注册账户，再到红包站打开这个红包，登录后点击“重新发送”；
+        {payment.convert
+          ? "也可以在红包站点击“转入🐟额”。"
+          : "重新发送仅限一次。"}
       </p>
       <div className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-2">
         <SiteLink />
         <span className="text-xs">
           剩余 <ResendCountdown to={until} />
-          ，逾期本次发放将终止
+          {payment.convert
+            ? "，逾期系统将自动转入你在红包站的🐟额"
+            : "，逾期本次发放将终止"}
         </span>
       </div>
     </Callout>
@@ -389,7 +620,7 @@ function NoPointsAccount({
   payment: PaymentView;
   amount: string;
   points: ActivityPoints;
-  resend: Resend;
+  resend: HeldChoice;
 }) {
   const detail = usePointsDetail(points.id);
   const until = payment.resendUntil ? Date.parse(payment.resendUntil) : 0;
@@ -722,13 +953,20 @@ export function MyResult({
 }) {
   const won = mine.kind === "claimed" || mine.outcome === "won";
   const amount = won ? mine.amount : undefined;
-  const payment = mine.payment;
+  const payment = usePaymentNow(mine.payment, activity.id);
   // Sent again from here: until it lands, the note says so.
   const [resent, setResent] = useState(false);
   const embedded = useEmbedded();
   const root = useRef<HTMLDivElement>(null);
   useImperativeHandle(ref, () => root.current as HTMLDivElement, []);
   const points = activity.points;
+  // The card a confirm was asked from turned into the payment's line
+  // meanwhile: focus comes back to the result, not to the page's body.
+  const refocus = () => {
+    const active = document.activeElement;
+    if (!active || active === document.body || active.closest("[inert]"))
+      root.current?.focus({ preventScroll: true });
+  };
   const resend = useResend({
     activityId: activity.id,
     claimId: mine.claimId,
@@ -740,24 +978,28 @@ export function MyResult({
       : points
         ? amountText(amount, { unit: points.unit, step: points.step })
         : `${amount} LDC`,
+    converts: payment?.convert !== undefined,
     onResent: () => setResent(true),
-    onGone: () => {
-      // Its card turned into the payment's line meanwhile: focus comes
-      // back to the result, not to the page's body.
-      const active = document.activeElement;
-      if (!active || active === document.body || active.closest("[inert]"))
-        root.current?.focus({ preventScroll: true });
-    },
+    onGone: refocus,
+  });
+  const convert = useConvert({
+    activityId: activity.id,
+    claimId: mine.claimId,
+    amount: amount ?? "",
+    offer: payment?.convert,
+    onGone: refocus,
   });
   const held = payment ? heldForAccount(payment) : false;
   // 正在开奖… turning into 本次未中奖 or an amount, 发放异常 into 结果核对中
   // after a resend: the row and the line under it cross-fade to the new
   // ones and the place eases to their height (05 §11 开奖结果: 页面开着时只淡入
   // 结果). A payment's state counts only where its chip shows (sweep
-  // 2026-11-21).
+  // 2026-11-21), by its words: 待发放 and 正在转入🐟额 are both pending.
   const phase = [
     mine.kind === "registered" ? mine.outcome : "claimed",
-    amount && payment && !activity.fish && !mine.self ? payment.status : "",
+    amount && payment && !activity.fish && !mine.self
+      ? payoutLabel(payment).text
+      : "",
     held ? "held" : "",
   ].join(":");
   const status =
@@ -768,7 +1010,7 @@ export function MyResult({
         自领
       </StatusChip>
     ) : amount && payment ? (
-      <PaymentStatus state={payment.status} />
+      <PaymentStatus payment={payment} />
     ) : mine.kind === "registered" && mine.outcome === "waiting" ? (
       <span className="text-sm text-ink-2">
         距开奖 <Countdown to={deadlineAt} />
@@ -899,12 +1141,19 @@ export function MyResult({
                 payment={payment}
                 amount={amount}
                 resend={resend}
+                convert={convert}
               />
             ) : (
               <>
+                {/* Refused again, it went into 🐟额: no longer a resend. */}
                 <PaymentNote
                   payment={payment}
-                  resending={resent && payment.status !== "confirmed"}
+                  amount={amount}
+                  resending={
+                    resent &&
+                    payment.status !== "confirmed" &&
+                    !payment.conversion
+                  }
                 />
                 {/* Ended for want of an account (docs/ldc-verify-design.md §6). */}
                 {payment.status === "failed" &&
@@ -926,6 +1175,7 @@ export function MyResult({
       </Swap>
       {/* Outside the cards it is asked from: it outlives them (useResend). */}
       {amount && payment && mine.claimId && !embedded && resend.dialog}
+      {amount && payment && mine.claimId && !embedded && convert.dialog}
 
       {mine.afterClaimInfo && embedded && held ? (
         <AfterClaimNote text={mine.afterClaimInfo} folded />

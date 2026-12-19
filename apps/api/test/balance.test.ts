@@ -366,6 +366,118 @@ describe("🐟额 settings and the platform app", () => {
     expect(entry?.after).not.toHaveProperty("allowlistCount");
   });
 
+  it("keeps 发放失败转入🐟额 off at 15% until an admin sets it, on the record, and offers it only while on", async () => {
+    type Settings = {
+      version: number;
+      claimConvertEnabled: boolean;
+      claimConvertFeePercent: number;
+    };
+    const { admin, tester, settingsVersion } = await openForTester();
+    const read = async () =>
+      (
+        (await call("GET", "/admin/balance/settings", admin)).json as {
+          settings: Settings;
+        }
+      ).settings;
+    const offered = async () =>
+      (
+        (await call("GET", "/me/balance/hongbao", tester)).json as {
+          convert?: { feePercent: number };
+        }
+      ).convert;
+    expect(await read()).toMatchObject({
+      version: settingsVersion,
+      claimConvertEnabled: false,
+      claimConvertFeePercent: 15,
+    });
+    expect(await offered()).toBeUndefined();
+
+    const rest = {
+      topupEnabled: true,
+      withdrawEnabled: false,
+      topupFeePercent: 12,
+      withdrawFeePercent: 12,
+      withdrawMaxMinor: 100_000,
+    };
+    const save = (expectedVersion: number, change: object) =>
+      call("PATCH", "/admin/balance/settings", admin, {
+        ...rest,
+        expectedVersion,
+        ...change,
+      });
+    try {
+      expect(
+        (await save(settingsVersion, { claimConvertFeePercent: 51 })).status,
+      ).toBe(400);
+      const on = await save(settingsVersion, {
+        claimConvertEnabled: true,
+        claimConvertFeePercent: 20,
+      });
+      expect(on.json).toMatchObject({
+        settings: { claimConvertEnabled: true, claimConvertFeePercent: 20 },
+      });
+      expect(await offered()).toEqual({ feePercent: 20 });
+      expect(
+        (
+          (await call("GET", "/me/balance", tester)).json as {
+            settings: Settings;
+          }
+        ).settings,
+      ).toMatchObject({
+        claimConvertEnabled: true,
+        claimConvertFeePercent: 20,
+      });
+      const [change] = (
+        (await call("GET", "/admin/balance/settings", admin)).json as {
+          recentChanges: { previous: object; next: object }[];
+        }
+      ).recentChanges;
+      expect(change).toMatchObject({
+        previous: { claimConvertEnabled: false, claimConvertFeePercent: 15 },
+        next: { claimConvertEnabled: true, claimConvertFeePercent: 20 },
+      });
+      const [entry] = (
+        (await call("GET", "/admin/audit?type=balance_settings", admin))
+          .json as { items: { before: object; after: object }[] }
+      ).items;
+      expect(entry).toMatchObject({
+        before: { claimConvertEnabled: false, claimConvertFeePercent: 15 },
+        after: { claimConvertEnabled: true, claimConvertFeePercent: 20 },
+      });
+      // Left out, as by a page from before it: as it was.
+      expect((await save(settingsVersion + 1, {})).json).toMatchObject({
+        settings: {
+          version: settingsVersion + 2,
+          claimConvertEnabled: true,
+          claimConvertFeePercent: 20,
+        },
+      });
+      // So far, for the 站长's page alone.
+      expect(
+        (await call("GET", "/admin/claim-conversions", tester)).status,
+      ).toBe(403);
+      expect(
+        (await call("GET", "/admin/claim-conversions", admin)).json,
+      ).toEqual({
+        stats: {
+          paid: { count: 0, amount: "0.00", credit: "0.00" },
+          direct: { count: 0, credit: "0.00" },
+          sending: 0,
+        },
+      });
+      // On, with no platform app to take the LDC: not offered.
+      await env.DB.prepare(
+        "UPDATE merchants SET usage_status='legacy' WHERE kind='platform'",
+      ).run();
+      expect(await offered()).toBeUndefined();
+    } finally {
+      // The settings row outlives a test.
+      await env.DB.prepare(
+        "UPDATE balance_settings SET claim_convert_enabled=0,claim_convert_fee_percent=15 WHERE id='global'",
+      ).run();
+    }
+  });
+
   it("keeps the platform app out of the admin's own merchants, and checks its key", async () => {
     const admin = await actor("admin");
     admins = [admin.externalId];

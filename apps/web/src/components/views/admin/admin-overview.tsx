@@ -47,8 +47,10 @@ const jobs = [
   { job: "activities", name: "红包与开奖维护" },
   { job: "payments", name: "付款补偿" },
   { job: "payment_withdrawals", name: "转出状态核对" },
-  { job: "payment_resends", name: "未发出的付款收尾" },
+  { job: "payment_resends", name: "未发出的付款收尾和自动转入" },
+  { job: "payment_conversions", name: "转入🐟额结算兜底" },
   { job: "payment_funds", name: "余额不足等待检查" },
+  { job: "payment_quota", name: "超额度的付款收尾" },
   { job: "points_payments", name: "三方积分发放补偿" },
   { job: "credentials", name: "凭证检查恢复" },
   { job: "identity", name: "会话清理" },
@@ -79,8 +81,10 @@ const thresholdText = (key: keyof typeof ADMIN_DIAGNOSTIC_THRESHOLDS) =>
 
 /**
  * The checks, with production's thresholds (the server counts them, the
- * labels name them from the same numbers), and 🐟额's two: 转出 held or
- * slow, 转入 with a flag or a refused key.
+ * labels name them from the same numbers), and 🐟额's three: 转出 held or
+ * slow, 转入 with a flag or a refused key, and 转入🐟额 (a reward's) that
+ * Credit refused in the last 7 days: it has ended, so nothing clears it but
+ * time (docs/claim-convert-design.md §8.6).
  */
 function checksOf(overview: Overview): Check[] {
   const { warnings } = overview;
@@ -140,6 +144,16 @@ function checksOf(overview: Overview): Check[] {
       count: warnings.balanceTopups,
       severe: false,
       link: { to: "/admin/balance", search: {} },
+    },
+    {
+      key: "conversions",
+      label: "转入🐟额被拒",
+      count: warnings.balanceConversions ?? 0,
+      severe: false,
+      link: {
+        to: "/admin/payments",
+        search: { anomaly: "conversion_refused" },
+      },
     },
   ];
 }
@@ -446,7 +460,7 @@ function NoticeStats() {
 }
 
 /**
- * /admin 概览: what needs a look now (six checks, each linking to the list
+ * /admin 概览: what needs a look now (nine checks, each linking to the list
  * filtered to it), totals, whether real money may move, unconfirmed payments
  * by state, and the maintenance jobs. Read every 30 s.
  */

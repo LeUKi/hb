@@ -20,6 +20,7 @@ import {
   type Update,
 } from "./fields";
 import {
+  convertApplies,
   type FormState,
   formShareCap,
   normalizeTopic,
@@ -154,6 +155,8 @@ export function SettingsSheet({
   merchantId,
   listedLocked,
   raiseOffered,
+  convertOffered,
+  convertLocked,
   pageOffered,
   pageCarried = null,
   pageStopped,
@@ -181,6 +184,10 @@ export function SettingsSheet({
   listedLocked: boolean;
   /** 允许加注 may be turned on: the site's switch (raise-design §3.8). */
   raiseOffered: boolean;
+  /** 改发到对方的🐟额 may be turned on: the site's (claim-convert §8.1). */
+  convertOffered: boolean;
+  /** Saved on and opened, or timed: it cannot be turned off now. */
+  convertLocked?: "opened" | "scheduled";
   /** 附带网页 may be set: anyone, while its switch is on. */
   pageOffered: boolean;
   /** The page its 判定器 carries (judge-page §11.9): said so under it. */
@@ -743,6 +750,27 @@ export function SettingsSheet({
                 }
               />
             </Setting>
+            {/* 改发到对方的🐟额 (docs/claim-convert-design.md §8.1): on at any
+                time, off only until it opens. */}
+            {convertOffered && convertApplies(form) && (
+              <Setting>
+                <Switch
+                  label="对方没有 Credit 账户时，改发到对方的🐟额"
+                  description={
+                    convertLocked === "scheduled"
+                      ? "已开启，要关闭请先取消定时。"
+                      : convertLocked === "opened"
+                        ? "已开启，开放后不能关闭。"
+                        : "LINUX DO Credit 站找不到领取者的账户时，这一份由你的商户发给站长的 Credit 账户，系统再记入对方的🐟额。你付出的 LDC 和每日额度与发给对方本人相同。开放后仍可开启，开启后不能关闭。"
+                  }
+                  checked={form.convertToBalance}
+                  disabled={convertLocked !== undefined}
+                  onChange={(convertToBalance) =>
+                    update((current) => ({ ...current, convertToBalance }))
+                  }
+                />
+              </Setting>
+            )}
             {raiseShown && (
               <Setting>
                 <Switch

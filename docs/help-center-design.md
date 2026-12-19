@@ -101,8 +101,8 @@
 
 **领到以后**
 - 领到的什么时候到账？`q-when-paid`（现 FAQ）
-- “待发放”“发放中”“发放暂停”“发放失败”……各是什么意思？`q-payout-states`（payout-stop-design、payment-display）
-- 提示没有 Credit 账户怎么办？`q-no-credit`（注册后在限定时间内自己重新发送一次）
+- “待发放”“发放中”“发放暂停”“发放失败”……各是什么意思？`q-payout-states`（payout-stop-design、payment-display；2026-12-20 加待重新发送、正在转入🐟额、已转入🐟额）
+- 提示没有 Credit 账户怎么办？`q-no-credit`（注册后在限定时间内自己重新发送一次；红包作者开启了的，也能转入🐟额，[发放失败转入🐟额](claim-convert-design.md)）
 - 🐟额红包领到的在哪？`q-fish-reward`
 - 标着“三方”的红包领到的在哪？`q-points-reward`（现 FAQ）
 - 在哪看我领过的红包？`q-history`（红包记录 → 我参与的）
@@ -160,7 +160,8 @@
 - 发放暂停、余额不足是怎么回事？`q-funds-paused`（等 3 天，之后终止）
 - 每日额度用完了 `q-daily-quota`（第二天 0 点恢复）
 - 什么时候要更新原订单密钥？`q-order-key`
-- 某一笔“待重新发送”或“发放失败” `q-payment-failed`
+- 领取者没有 Credit 账户怎么办？`q-no-credit-claimant`（2026-12-20 加，[发放失败转入🐟额](claim-convert-design.md)）
+- 某一笔“待重新发送”“发放异常”或“发放失败” `q-payment-failed`
 
 ### 4.3 收打赏 `/help/tips`
 

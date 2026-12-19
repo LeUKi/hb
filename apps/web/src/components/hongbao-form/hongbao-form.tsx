@@ -46,6 +46,7 @@ import {
 import {
   blockedFormOf,
   carriedPage,
+  convertApplies,
   emptyForm,
   type FormState,
   formOf,
@@ -208,6 +209,8 @@ export function HongbaoForm({
       : "checking";
   // 允许加注 (raise-design §3.8): shown while the site's switch is on.
   const raiseOffered = funding?.raise === true;
+  // 改发到对方的🐟额 (claim-convert §8.1), in the same way.
+  const convertOffered = funding?.convert !== undefined;
   const fishReady = funding?.available === true;
   const fishDefault = useRef(false);
   useEffect(() => {
@@ -240,6 +243,7 @@ export function HongbaoForm({
     baseline,
     dirty,
     raiseOffered,
+    convertOffered,
     scheduleAt: scheduled ? null : scheduleAt,
     onSaved,
     onSettled: (saved, answer) => {
@@ -748,6 +752,9 @@ export function HongbaoForm({
       : "不加入红包广场",
     // Said only when turned off: on is how every 红包 starts.
     ...(form.allowTokens ? [] : ["不让令牌领"]),
+    ...(convertOffered && convertApplies(form) && form.convertToBalance
+      ? ["没有 Credit 账户时改发到🐟额"]
+      : []),
     ...(raiseOffered && raiseAllowed(form) ? ["允许加注"] : []),
     ...(form.blocked.length > 0 ? [`黑名单 ${form.blocked.length} 人`] : []),
     form.quantity === "exact" ? "精确数量" : "模糊数量",
@@ -1233,6 +1240,14 @@ export function HongbaoForm({
           merchantId={activity?.config.merchantId}
           listedLocked={listedLocked}
           raiseOffered={raiseOffered}
+          convertOffered={convertOffered}
+          convertLocked={
+            fixed && activity?.config.convertToBalance
+              ? scheduled
+                ? "scheduled"
+                : "opened"
+              : undefined
+          }
           pageOffered={funding?.page === true}
           pageCarried={pageCarried}
           pageStopped={activity?.pageStopped === true}

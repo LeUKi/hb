@@ -68,15 +68,23 @@ export async function ownerHolding(env: ApiBindings) {
 
 /**
  * A 🐟额红包 in 明细: 发红包 (its total locked), 红包结束退回 (what was left),
- * 取消定时退回 (its 定时开放 taken back or failed, before it opened), or
- * 领到红包 (a share). 加注 (docs/raise-design.md §3.7) is what its maker
- * added to one; 收到加注 (raiseLocked) is what others or the author added to
- * theirs, in an admin's read only. The amount is signed as 可用 moved,
- * 收到加注's as what is locked did.
+ * 取消定时退回 (its 定时开放 taken back or failed, before it opened),
+ * 领到红包 (a share), or 奖励转入 (a 商户直发 share put into 🐟额,
+ * docs/claim-convert-design.md). 加注 (docs/raise-design.md §3.7) is what
+ * its maker added to one; 收到加注 (raiseLocked) is what others or the author
+ * added to theirs, in an admin's read only. The amount is signed as 可用
+ * moved, 收到加注's as what is locked did.
  */
 export type BalanceHongbaoView = {
   id: string;
-  kind: "sent" | "refund" | "untimed" | "received" | "raised" | "raiseLocked";
+  kind:
+    | "sent"
+    | "refund"
+    | "untimed"
+    | "received"
+    | "converted"
+    | "raised"
+    | "raiseLocked";
   amountMinor: number;
   activityId: string;
   title: string;
@@ -187,6 +195,16 @@ export async function listRecords(
       `${where} AND (e.created_at,e.id)<(?2,?3)`,
       "e.created_at DESC,e.id DESC",
     );
+  // 奖励转入 (docs/claim-convert-design.md §8.5): its entry's lock_id names
+  // the conversion, not a lock, so none of the parts above finds it. Off the
+  // conversions' own partial index, credited as its entry was made.
+  const convertedPart = pageOf(
+    `SELECT v.id,'converted' AS kind,v.credit_minor AS available_delta_minor,v.credited_at AS created_at,
+        v.activity_id,a.title,0 AS untimed
+      FROM claim_conversions v JOIN activities a ON a.id=v.activity_id`,
+    "v.user_id=?1 AND v.status='done' AND (v.credited_at,v.id)<(?2,?3)",
+    "v.credited_at DESC,v.id DESC",
+  );
   // 转账 out (either way), and in (to 🐟额; a Credit one never passes it),
   // not every 转账 of the account sorted. No 转账 is to oneself
   // (balance_transfers_valid), so no row is in both.
@@ -234,6 +252,7 @@ export async function listRecords(
           "balance_locks l CROSS JOIN balance_entries e",
           "l.user_id=?1 AND l.purpose='activity' AND e.lock_id=l.id AND e.kind='unlock' AND e.user_id=?1",
         )}
+        UNION ALL ${convertedPart}
       ) ORDER BY created_at DESC,id DESC LIMIT ?4`,
       ).bind(userId, at, atId, PAGE_SIZE + 1),
     ]);
@@ -303,7 +322,9 @@ export async function listRecords(
               ? Number(row.untimed) === 1
                 ? "untimed"
                 : "refund"
-              : "received",
+              : row.kind === "converted"
+                ? "converted"
+                : "received",
         amountMinor: Number(row.available_delta_minor),
         activityId: String(row.activity_id),
         title: String(row.title),

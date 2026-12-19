@@ -204,6 +204,11 @@ function EditPage({
     funding?.raise === true &&
     fundingOf(activity.config) === "balance" &&
     !activity.config.judge;
+  // 改发到🐟额, where the form below still offers it (claim-convert §8.1).
+  const converts =
+    funding?.convert !== undefined &&
+    fundingOf(activity.config) === "merchant" &&
+    activity.config.convertToBalance !== true;
   const status = statusOf(view, {
     draft,
     archived: activity.status === "archived",
@@ -234,9 +239,11 @@ function EditPage({
                   : draft
                     ? "开放前什么都能改；拿到链接的人能看到，还不能领。"
                     : `开放后还能改标题、关联帖子、加入红包广场、说明、数量展示${
-                        raises
-                          ? "、领取前人机验证和允许加注"
-                          : "和领取前人机验证"
+                        converts
+                          ? "、领取前人机验证和对方没有 Credit 账户时改发到🐟额（只能打开）"
+                          : raises
+                            ? "、领取前人机验证和允许加注"
+                            : "和领取前人机验证"
                       }${
                         activity.status !== "active"
                           ? ""

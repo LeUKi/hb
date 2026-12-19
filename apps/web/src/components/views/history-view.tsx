@@ -1,10 +1,11 @@
-import { type MyRaise, PAYMENT_LABELS } from "@hb/contracts";
+import type { MyRaise } from "@hb/contracts";
 import { ChevronRight, LayoutGrid, Plus } from "lucide-react";
 import { AnimatePresence } from "motion/react";
 import { useEffect } from "react";
 import { useHistorySummary } from "../../lib/activities";
 import { cn } from "../../lib/cn";
-import { paymentTone, statusOf as plainStatusOf } from "../../lib/hongbao-text";
+import { statusOf as plainStatusOf } from "../../lib/hongbao-text";
+import { payoutLabel } from "../../lib/payment-display";
 import { myRaiseText, raisedText, useMyRaises } from "../../lib/raise";
 import {
   type JoinedRecord,
@@ -139,6 +140,7 @@ function SentRow({ record }: { record: SentRecord }) {
 function JoinedRow({ item }: { item: JoinedRecord }) {
   const { leaveTo } = useOmniboxController();
   const { outcome, payment, verb } = item;
+  const state = payment && payoutLabel(payment);
   // A running 红包's 口令 stays off the list: a screenshot of it would give
   // the 口令 away (05 §9). It is public once the 红包 ended.
   const how = item.code
@@ -171,7 +173,7 @@ function JoinedRow({ item }: { item: JoinedRecord }) {
           <span className="grid shrink-0 justify-items-end gap-1">
             {outcome.amount ? (
               <span
-                className={`text-base font-semibold tabular-nums ${payment === "failed" ? "text-ink-3" : "text-success"}`}
+                className={`text-base font-semibold tabular-nums ${payment?.status === "failed" ? "text-ink-3" : "text-success"}`}
               >
                 +{shownAmount(outcome.amount, item.unit).text}
                 <span className="ml-0.5 text-xs font-medium">
@@ -190,9 +192,9 @@ function JoinedRow({ item }: { item: JoinedRecord }) {
               // 自领 (docs/self-claim-design.md): no payment to follow.
               <StatusChip dot>自领</StatusChip>
             ) : (
-              payment && (
-                <StatusChip tone={paymentTone(payment)} dot>
-                  {PAYMENT_LABELS[payment]}
+              state && (
+                <StatusChip tone={state.tone} dot>
+                  {state.text}
                 </StatusChip>
               )
             )}

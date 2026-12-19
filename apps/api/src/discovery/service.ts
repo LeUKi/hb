@@ -6,6 +6,7 @@ import {
   type DiscoveryList,
   type GlobalRedemptionInput,
   type GlobalRedemptionResult,
+  type PaymentState,
   type PublicActivity,
 } from "@hb/contracts";
 import { and, asc, desc, eq, gt, lt, or, type SQL, sql } from "drizzle-orm";
@@ -35,6 +36,7 @@ import {
 } from "../db/schema";
 import type { ApiBindings } from "../env";
 import { withPoolQuantities } from "../judge/ledger";
+import { listedPaymentSql, listedStateSql } from "../payments/current";
 import {
   AttemptCooldownError,
   assertAttemptAllowed,
@@ -137,7 +139,7 @@ async function list(
         avatarUrl: users.avatarUrl,
       },
       claimId: claims.id,
-      paymentState: paymentTasks.status,
+      paymentState: sql<PaymentState | null>`${sql.raw(listedStateSql("payment_tasks"))}`,
       registrationId: activityRegistrations.id,
     })
     .from(activities)
@@ -151,7 +153,13 @@ async function list(
         eq(claims.userId, viewerId ?? ""),
       ),
     )
-    .leftJoin(paymentTasks, eq(paymentTasks.claimId, claims.id))
+    .leftJoin(
+      paymentTasks,
+      and(
+        eq(paymentTasks.claimId, claims.id),
+        sql.raw(listedPaymentSql("payment_tasks")),
+      ),
+    )
     .leftJoin(
       activityRegistrations,
       and(

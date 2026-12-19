@@ -88,6 +88,7 @@ const list: AccountPaymentList = {
     openAmount: "1.32",
     openCount: 2,
     attentionCount: 1,
+    heldCount: 0,
     failedCount: 1,
     repairableCount: 1,
     firstRepairableId: "11111111-2222-4333-8444-555555555551",
@@ -238,6 +239,132 @@ test.describe("付款记录", () => {
       .click();
     await expect(page).toHaveURL(/\/payments\?filter=failed$/);
     await expect.poll(() => filters).toContain("failed");
+  });
+
+  test("转入🐟额：停着的写等领取者选，转入的那一行写转入 @… 的🐟额；详情说清钱发给谁，两笔互相点得开", async ({
+    page,
+  }) => {
+    await mockSession(page, viewer);
+    const original = "11111111-2222-4333-8444-666666666661";
+    const converted = "11111111-2222-4333-8444-666666666662";
+    const held = "11111111-2222-4333-8444-666666666663";
+    const refused = "11111111-2222-4333-8444-666666666664";
+    const conversion = {
+      role: "payment",
+      via: "payment",
+      status: "done",
+      credit: "0.56",
+      feePercent: 15,
+      triggeredBy: "lapse",
+      creditedAt: new Date(Date.now() - hour).toISOString(),
+      otherId: original,
+    } satisfies AccountPayment["conversion"];
+    const done = payment(converted, "confirmed", { conversion });
+    await page.route("**/api/me/payments?**", (route) =>
+      route.fulfill({
+        json: {
+          ...list,
+          items: [
+            payment(held, "attention", {
+              resendUntil: new Date(Date.now() + 8 * 60_000).toISOString(),
+              convertsAfter: true,
+            }),
+            done,
+            payment(refused, "failed", {
+              reason: "convert",
+              conversion: {
+                ...conversion,
+                status: "failed",
+                creditedAt: null,
+              },
+            }),
+          ],
+          summary: { ...list.summary, attentionCount: 0, heldCount: 1 },
+          total: 3,
+        } satisfies AccountPaymentList,
+      }),
+    );
+    const base = detail(true);
+    const one = (payment: AccountPayment): AccountPaymentDetail => ({
+      ...base,
+      payment: {
+        ...base.payment,
+        unknownOutcome: false,
+        firstSendAt: payment.createdAt,
+        attempts: [
+          {
+            ...(base.payment.attempts[0] as (typeof base.payment.attempts)[0]),
+            outcome: payment.status === "confirmed" ? "succeeded" : "rejected",
+            reason: payment.status === "confirmed" ? null : "recipient",
+          },
+        ],
+        ...payment,
+      },
+    });
+    await page.route(`**/api/me/payments/${converted}`, (route) =>
+      route.fulfill({ json: one(done) }),
+    );
+    await page.route(`**/api/me/payments/${original}`, (route) =>
+      route.fulfill({
+        json: one(
+          payment(original, "failed", {
+            reason: "converted",
+            conversion: {
+              ...conversion,
+              role: "original",
+              otherId: converted,
+            },
+          }),
+        ),
+      }),
+    );
+    await openApp(page, "/payments");
+    const rows = page.locator("main li");
+    await expect(rows.nth(0)).toContainText("待重新发送");
+    await expect(rows.nth(0)).toContainText(
+      "领取者可在 15 分钟内重新发送一次或转入🐟额，逾期系统将自动转入对方的🐟额。",
+    );
+    // Nothing for the sender to see to: the sums say so too.
+    await expect(page.getByText(/笔付款发送已暂停/)).toHaveCount(0);
+    await expect(page.getByText("2 笔，系统会继续处理")).toBeVisible();
+    await expect(rows.nth(1)).toContainText("已转入🐟额");
+    await expect(rows.nth(1)).toContainText("转入 @linjian 的🐟额");
+    await expect(rows.nth(2)).toContainText("发放失败");
+    await expect(rows.nth(2)).toContainText(
+      "转入 @linjian 的🐟额 · Credit 站拒绝了这笔付款，未能转入对方的🐟额，本次发放已终止。",
+    );
+
+    await rows.nth(1).getByRole("button").click();
+    await expect(
+      page.getByRole("heading", { name: "转入 林间 的🐟额" }),
+    ).toBeVisible();
+    await expect(page.getByText("改发到对方的🐟额")).toBeVisible();
+    await expect(
+      page.getByText(
+        "LINUX DO Credit 站未找到 @linjian 的账户。按这个红包的设置，这份奖励由你的商户发给站长的 Credit 账户，Credit 站确认后系统给对方的🐟额记 0.56 🐟。",
+      ),
+    ).toBeVisible();
+    await expect(
+      page.getByText("0.66 LDC 由你的商户发给站长的 Credit 账户"),
+    ).toBeVisible();
+    await expect(
+      page.getByText("确认到账，系统已给对方记 0.56 🐟"),
+    ).toBeVisible();
+
+    await page.getByRole("link", { name: "原来的付款" }).click();
+    await expect(page).toHaveURL(new RegExp(`/payments/${original}$`));
+    await expect(
+      page.getByRole("heading", { name: "付给 林间" }),
+    ).toBeVisible();
+    await expect(
+      page.getByText(
+        "LINUX DO Credit 站未找到 @linjian 的账户，这一笔没有发出，已改为转入对方的🐟额。",
+      ),
+    ).toBeVisible();
+    await expect(page.getByText("15 分钟内没有选择")).toBeVisible();
+    await expect(page.getByText("发放失败")).toHaveCount(0);
+    await page.getByRole("link", { name: "转入的付款" }).click();
+    await expect(page).toHaveURL(new RegExp(`/payments/${converted}$`));
   });
 
   test("切走再回到标签页：列表和详情都不闪骨架屏", async ({ page }) => {

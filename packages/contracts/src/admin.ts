@@ -2,6 +2,7 @@ import { z } from "zod";
 import type { ActivityAuthor, ActivitySummary } from "./index";
 import {
   type MerchantPaymentDetail,
+  type PaymentConversion,
   paymentModeSchema,
   paymentStateSchema,
 } from "./payments";
@@ -71,6 +72,9 @@ export const adminPaymentAnomalySchema = z.enum([
   "attention",
   "overdue",
   "undelivered",
+  /** 转入🐟额 (docs/claim-convert-design.md §7): all, and those Credit refused. */
+  "conversion",
+  "conversion_refused",
 ]);
 
 /**
@@ -178,6 +182,8 @@ export type AdminOverview = {
     /** 🐟额: 转入 with a flag or a refused key; 转出 held, unclear or slow. */
     balanceTopups: number;
     balanceWithdrawals: number;
+    /** 转入🐟额 Credit refused in the last 7 days; absent from an older API. */
+    balanceConversions?: number;
   };
   paymentsByMode: {
     mode: "simulation" | "real";
@@ -346,6 +352,11 @@ export type AdminPaymentListItem = {
   recipientAvatarUrl: string | null;
   createdAt: number;
   nextRunAt: number;
+  /** 转入🐟额: either of the claim's two payments; absent otherwise. */
+  conversion?: PaymentConversion;
+  /** As its sender's lists have them (MerchantPayment). */
+  resendUntil?: string;
+  convertsAfter?: true;
 };
 
 export type AdminPaymentAttempt = {

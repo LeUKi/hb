@@ -9,7 +9,7 @@ import type {
   DiscoveryList,
   Participation,
   ParticipationList,
-  PaymentState,
+  PaymentView,
   PublicActivity,
 } from "@hb/contracts";
 import { useInfiniteQuery } from "@tanstack/react-query";
@@ -136,7 +136,7 @@ export type JoinedRecord = {
   /** The amount taken, or how a sign-up went. */
   outcome: { label: string; tone: ChipTone; amount?: string };
   /** The payment of a claimed or won share; null for a sign-up. */
-  payment: PaymentState | null;
+  payment: PaymentView | null;
   /** A 🐟额红包's: what was taken is in 🐟额 (在🐟额), no payment. */
   fish: boolean;
   /** Its amounts' unit: LDC, or its 三方积分's. */
@@ -169,7 +169,7 @@ export function joinedRecordOf(item: Participation): JoinedRecord {
       verb: "领取",
       at: Date.parse(item.claim.claimedAt),
       outcome: { label: "已领取", tone: "success", amount: item.claim.amount },
-      payment: item.claim.payment?.status ?? null,
+      payment: item.claim.payment ?? null,
       self: item.claim.self === true,
     };
   const registration = item.registration;
@@ -192,7 +192,7 @@ export function joinedRecordOf(item: Participation): JoinedRecord {
     outcome,
     payment:
       registration.status === "won"
-        ? (registration.claim?.payment?.status ?? null)
+        ? (registration.claim?.payment ?? null)
         : null,
     self: registration.status === "won" && registration.claim?.self === true,
   };

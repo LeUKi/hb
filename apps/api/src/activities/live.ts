@@ -7,6 +7,7 @@ import type {
   RaiseEntry,
 } from "@hb/contracts";
 import type { ApiBindings } from "../env";
+import { originalPaymentSql, refusedConversionSql } from "../payments/current";
 import { activityObject } from "../runtime/objects";
 import type { ActivityRow } from "./storage";
 import { publicViewerStats, type ViewerTally } from "./viewer-stats";
@@ -232,7 +233,9 @@ export function liveFingerprint(row: ActivityRow | null | undefined) {
 /**
  * Who still waits on this 红包 once it is over: each person whose payment
  * is on its way, and the sender while any is. One stopped in attention
- * waits on nobody: only its claimant moves it again (payments/resend.ts).
+ * waits on nobody: only its claimant moves it again (payments/resend.ts),
+ * unless the payments job is to: one 转入🐟额 follows by itself, or a
+ * refused conversion it ends (docs/claim-convert-design.md §6.4).
  */
 export async function liveWaiting(
   env: ApiBindings,
@@ -242,8 +245,12 @@ export async function liveWaiting(
   const rows = await env.DB.prepare(
     `SELECT DISTINCT c.user_id AS userId FROM payment_tasks p
       JOIN claims c ON c.id = p.claim_id
+      JOIN activities a ON a.id = c.activity_id
       WHERE c.activity_id = ? AND p.source = 'claim'
-        AND p.status IN ('pending','sending','reconciling','waiting')`,
+        AND (p.status IN ('pending','sending','reconciling','waiting')
+          OR (${originalPaymentSql("p")} AND p.status = 'attention'
+            AND p.send_block_reason = 'recipient' AND a.convert_to_balance = 1)
+          OR (${refusedConversionSql("p")}))`,
   )
     .bind(activityId)
     .all<{ userId: string }>();

@@ -30,12 +30,13 @@ describe("persistent operational observations", () => {
     );
     const rows = await env.DB.prepare(
       `SELECT job,status,scheduled_at,finished_at FROM maintenance_runs WHERE job IN
-        ('identity','activities','payments','payment_withdrawals','payment_resends','payment_funds','points_payments','credentials') ORDER BY job`,
+        ('identity','activities','payments','payment_withdrawals','payment_resends','payment_conversions','payment_funds','points_payments','credentials') ORDER BY job`,
     ).all();
     expect(rows.results.map((row) => row.job)).toEqual([
       "activities",
       "credentials",
       "identity",
+      "payment_conversions",
       "payment_funds",
       "payment_resends",
       "payment_withdrawals",

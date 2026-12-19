@@ -3,9 +3,11 @@ import {
   type AccountPaymentFilter,
   type AccountPaymentList,
   type MerchantPaymentDetail,
+  PAYMENT_RESEND_MINUTES,
   PAYMENT_RESEND_WINDOW_MS,
   PAYOUT_FUNDS_WAIT_DAYS,
   type PaymentAttemptView,
+  type PaymentConversion,
 } from "@hb/contracts";
 import { useInfiniteQuery, useQuery } from "@tanstack/react-query";
 import { useMerchantIdentity } from "./merchants";
@@ -70,7 +72,8 @@ export function useAccountPaymentPages(
     // (docs/redesign/07 §8).
     refetchInterval: (query) => {
       const summary = query.state.data?.pages[0]?.summary;
-      return !summary || summary.openCount - summary.attentionCount > 0
+      return !summary ||
+        summary.openCount - summary.attentionCount - summary.heldCount > 0
         ? 15_000
         : 60_000;
     },
@@ -142,6 +145,13 @@ function sendDetail(attempt: PaymentAttemptView) {
   return reason ?? "没有收到结果";
 }
 
+/** How a 转入🐟额 began (docs/claim-convert-design.md §2.2). */
+const conversionCause: Record<PaymentConversion["triggeredBy"], string> = {
+  claimant: "领取者选择",
+  lapse: `${PAYMENT_RESEND_MINUTES} 分钟内没有选择`,
+  refused: "重新发送后仍未找到账户",
+};
+
 /**
  * 经过: what happened to the payment, for people (06 §9): created, sent to
  * LDC and how LDC answered, then where it stands now. 处理记录 keeps every
@@ -149,20 +159,33 @@ function sendDetail(attempt: PaymentAttemptView) {
  * claimant to send it again until a deadline (等领取者重新发送), shows when
  * they did (领取者重新发送), and ends 发放失败 when it ended, not at its
  * last request (2026-12-02: one sent 21:46:19 read 发放失败 21:46:19, and
- * ended 22:05:18).
+ * ended 22:05:18). Turned into 🐟 (docs/claim-convert-design.md §2.2), the
+ * refused one ends with how that began, and the one to the 站长 starts from
+ * it. `admin`: read from 网站管理, not by the 红包's sender.
  */
 export function paymentSteps(
   payment: MerchantPaymentDetail,
-  options: { draw: boolean; recipient: string },
+  options: { draw: boolean; recipient: string; admin?: boolean },
 ): PaymentStep[] {
   const created = Date.parse(payment.createdAt);
+  const { conversion } = payment;
+  const toOwner = conversion?.role === "payment";
+  // A refused one turned into 🐟 ended in no loss: not a red step.
+  const lost = payment.status === "failed" && conversion?.role !== "original";
   const steps: PaymentStep[] = [
-    {
-      at: created,
-      title: options.draw ? "中奖，创建付款" : "领取成功，创建付款",
-      detail: `${payment.amount} LDC 付给 ${options.recipient}`,
-      tone: "done",
-    },
+    toOwner
+      ? {
+          at: created,
+          title: "改为转入🐟额，创建付款",
+          detail: `${payment.amount} LDC 由${options.admin ? "红包作者" : "你"}的商户发给站长的 Credit 账户`,
+          tone: "done",
+        }
+      : {
+          at: created,
+          title: options.draw ? "中奖，创建付款" : "领取成功，创建付款",
+          detail: `${payment.amount} LDC 付给 ${options.recipient}`,
+          tone: "done",
+        },
   ];
   const sends = payment.attempts
     .filter((attempt) => attempt.operation === "send")
@@ -179,7 +202,7 @@ export function paymentSteps(
       tone:
         !first || first.outcome === "succeeded"
           ? "done"
-          : payment.status === "failed" ||
+          : lost ||
               (payment.status === "attention" && !refusedForRecipient(first))
             ? "stop"
             : "warn",
@@ -191,8 +214,9 @@ export function paymentSteps(
     time(payment.orderObservedAt) ?? 0,
   );
   // 收款人不存在: from the first such answer, the claimant has the window
-  // (the server counts it so too, resend-rules.ts).
-  const refusal = sends.find(refusedForRecipient);
+  // (the server counts it so too, resend-rules.ts). The 站长's account not
+  // found has nothing to wait for.
+  const refusal = toOwner ? undefined : sends.find(refusedForRecipient);
   const refusedAt = refusal
     ? (time(refusal.finishedAt) ?? Date.parse(refusal.startedAt))
     : null;
@@ -209,10 +233,18 @@ export function paymentSteps(
           .filter((attempt) => Date.parse(attempt.startedAt) > refusedAt)
           .sort((a, b) => Date.parse(a.startedAt) - Date.parse(b.startedAt));
   if (refusedAt !== null && resendBy !== null) {
+    const by = clockLabel(resendBy, refusedAt);
     steps.push({
       at: refusedAt,
-      title: "等领取者重新发送",
-      detail: `领取者可在 ${clockLabel(resendBy, refusedAt)} 前注册 Credit 账户后重新发送一次`,
+      ...(payment.convertsAfter || conversion
+        ? {
+            title: "等领取者选择",
+            detail: `${by} 前可以重新发送一次或转入🐟额，逾期自动转入`,
+          }
+        : {
+            title: "等领取者重新发送",
+            detail: `领取者可在 ${by} 前注册 Credit 账户后重新发送一次`,
+          }),
       tone: held ? "now" : "done",
     });
     const resent = again[0];
@@ -229,7 +261,7 @@ export function paymentSteps(
         tone:
           !send || send.outcome === "succeeded"
             ? "done"
-            : payment.status === "failed"
+            : lost
               ? "stop"
               : "warn",
       });
@@ -239,12 +271,32 @@ export function paymentSteps(
     .filter((attempt) => attempt.operation === "query")
     .map((attempt) => Date.parse(attempt.startedAt))
     .sort((a, b) => b - a)[0];
+  // Its part is over: the rest is the conversion's.
+  if (conversion?.role === "original") {
+    const direct = conversion.via === "direct";
+    steps.push({
+      at: Math.max(
+        time(direct ? conversion.creditedAt : payment.endedAt) ?? latest,
+        latest,
+      ),
+      title: direct ? "已转入🐟额" : "改为转入对方的🐟额",
+      detail: direct
+        ? `${options.admin ? "红包作者" : "你"}是站长，不经过 Credit 站，系统已直接给对方记 ${conversion.credit} 🐟`
+        : conversionCause[conversion.triggeredBy],
+      tone: "done",
+    });
+    return steps.sort((a, b) => a.at - b.at);
+  }
   switch (payment.status) {
     case "confirmed":
       steps.push({
         at: time(payment.confirmedAt) ?? latest,
-        title: "已发放",
-        detail: confirmedBy(payment),
+        ...(conversion?.status === "done"
+          ? {
+              title: "已转入🐟额",
+              detail: `${confirmedBy(payment)}，系统已给对方记 ${conversion.credit} 🐟`,
+            }
+          : { title: "已发放", detail: confirmedBy(payment) }),
         tone: "done",
       });
       break;
@@ -302,7 +354,15 @@ export function paymentSteps(
       });
       break;
     default:
-      if (firstAt === null)
+      // Its claimant's time is over, and the 5-minute job converts it.
+      if (payment.convertsAfter)
+        steps.push({
+          at: again.length ? latest : Math.max(resendBy ?? latest, latest),
+          title: "正在转入🐟额",
+          detail: "系统将在几分钟内转入对方的🐟额",
+          tone: "now",
+        });
+      else if (firstAt === null)
         steps.push({
           at: created,
           title: "等待发送",

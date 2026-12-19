@@ -747,6 +747,7 @@ describe("production presentation queries", () => {
       openAmount: "25.00",
       openCount: 25,
       attentionCount: 1,
+      heldCount: 0,
       failedCount: 0,
       repairableCount: 0,
       firstRepairableId: null,
@@ -1446,13 +1447,14 @@ describe("D1 reads that would grow with the data (06 §12)", () => {
 
   it("reads the account's payments once each, not once per payment of the 红包", async () => {
     const made = await paid();
-    // 32 payments, with the session and the page's 红包: about 380 rows.
+    // 32 payments, with the session and the page's 红包: about 560 rows, a
+    // claim's payments being found by an index that is not unique (0081).
     // Re-reading each 红包's payments per payment, or the merchant's per
     // 红包, took 1,122.
     const list = await rowsReadDuring(() =>
       data<AccountPaymentList>("/me/payments", owner),
     );
-    expect(list).toBeLessThan(500);
+    expect(list).toBeLessThan(650);
     // One 红包's 8: about 106 rows (it was 286).
     const one = await rowsReadDuring(() =>
       data<AccountPaymentList>(`/me/payments?activity=${made[0]?.id}`, owner),

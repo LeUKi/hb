@@ -27,6 +27,11 @@ export const simulationScenarioSchema = z.enum([
   "daily_limit",
   "invalid_credentials",
   "conflict",
+  /**
+   * Credit finds no account for the claimant; a conversion's payment, to the
+   * 站长, still goes (docs/claim-convert-design.md §10).
+   */
+  "no_recipient",
 ]);
 export type SimulationScenario = z.infer<typeof simulationScenarioSchema>;
 export const moneySchema = z
@@ -211,6 +216,63 @@ export const PAYMENT_RESEND_MINUTES = 15;
 export const PAYMENT_RESEND_WINDOW_MS = PAYMENT_RESEND_MINUTES * 60_000;
 export const PAYMENT_RESEND_LIMIT = 1;
 
+/**
+ * 转入🐟额 (docs/claim-convert-design.md §6.3): the 🐟 the claimant was shown
+ * it brings; refused when it is no longer that.
+ */
+export const convertClaimPaymentSchema = z.strictObject({
+  credit: moneySchema,
+});
+export type ConvertClaimPaymentInput = z.infer<
+  typeof convertClaimPaymentSchema
+>;
+
+/**
+ * What its claimant sees of a conversion. waiting: the choice is over and
+ * the 5-minute job is to start it. done: credited, at `creditedAt` (ISO).
+ */
+export type ClaimConversionView = {
+  status: "waiting" | "sending" | "done" | "failed";
+  /** The 🐟 it brings, "15.98". */
+  credit: string;
+  feePercent: number;
+  creditedAt: string | null;
+};
+
+/**
+ * Credit's refusals that end a conversion's payment for good, no order made:
+ * the 站长's Credit account has a problem, or is the sender's own. The
+ * 5-minute job ends it; until then it reads as on its way.
+ */
+export const CONVERSION_REFUSALS: readonly string[] = [
+  "recipient",
+  "self_payment",
+  "validation",
+];
+
+/** A conversion beside one of the claim's two payments, for the sender and the 站长. */
+export type PaymentConversion = {
+  /** This row: the payment Credit refused, or the one to the 站长. */
+  role: "original" | "payment";
+  /** direct: the 站长's own 红包, credited with no payment. */
+  via: "payment" | "direct";
+  status: "sending" | "done" | "failed";
+  credit: string;
+  feePercent: number;
+  /** The claimant's button, 15 minutes over, or the resend refused again. */
+  triggeredBy: "claimant" | "lapse" | "refused";
+  creditedAt: string | null;
+  /** The other payment; null when there is none (direct). */
+  otherId: string | null;
+};
+
+/**
+ * A claim has one payment that counts: once converted, the one to the 站长
+ * (or, with via direct, the refused one). Its status and reason are worded
+ * for pages that know no conversion (docs/claim-convert-design.md §9):
+ * pending until one is under way or credited, confirmed once the 🐟 is in,
+ * failed with reason "convert" when Credit refused it.
+ */
 export type PaymentView = {
   id: string;
   mode: PaymentMode;
@@ -230,8 +292,16 @@ export type PaymentView = {
    * wait for it too (docs/payout-stop-design.md §1).
    */
   fundsStopAt?: string;
+  /** 转入🐟额 can be chosen now, and what it brings; absent otherwise. */
+  convert?: { credit: string; fee: string; feePercent: number };
+  /** Converted, or about to be; absent otherwise. */
+  conversion?: ClaimConversionView;
 };
-export type MerchantPayment = PaymentView & {
+/** `resendUntil` is until when its claimant may send it again, not its sender. */
+export type MerchantPayment = Omit<PaymentView, "convert" | "conversion"> & {
+  /** Refused for want of an account: converted by itself once that is over. */
+  convertsAfter?: true;
+  conversion?: PaymentConversion;
   amount: string;
   businessNo: string;
   externalOrderId: string | null;

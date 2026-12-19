@@ -223,6 +223,13 @@ const baseActivitySchema = z.strictObject({
    * Changeable once opened too; absent is off.
    */
   allowRaise: z.boolean().optional(),
+  /**
+   * 对方没有 Credit 账户时，改发到对方的🐟额 (docs/claim-convert-design.md).
+   * Only 商户直发 LDC keeps it; once opened it can be turned on, not off.
+   * Not defaulted: absent is off in a new 红包, and keeps the one there in a
+   * save.
+   */
+  convertToBalance: z.boolean().optional(),
   deadline: deadlineSchema,
   allocation: z.enum(["sequential", "random"]),
   passwords: z
@@ -1354,8 +1361,13 @@ export type AccountPaymentSummary = {
   /** Not confirmed yet (attention included, 未发出 not: it is over). */
   openAmount: string;
   openCount: number;
-  /** Sending paused (异常待处理). */
+  /** Sending paused (异常待处理), not counting the held ones. */
   attentionCount: number;
+  /**
+   * Stopped for want of the claimant's Credit account: theirs to send again
+   * or turn into 🐟, then the system's to end or convert. In openCount too.
+   */
+  heldCount: number;
   /** 未发出: the recipient had no Credit account, and it was not sent again. */
   failedCount: number;
   /** Waiting for its sender to update the original order's key. */

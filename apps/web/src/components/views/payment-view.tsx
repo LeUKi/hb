@@ -1,14 +1,15 @@
-import {
-  type AccountPaymentDetail,
-  type MerchantPaymentDetail,
-  PAYMENT_LABELS,
+import type {
+  AccountPaymentDetail,
+  MerchantPaymentDetail,
 } from "@hb/contracts";
 import { useQueryClient } from "@tanstack/react-query";
+import { useNavigate } from "@tanstack/react-router";
 import {
   AlertTriangle,
   CheckCircle2,
   ChevronRight,
   Clock3,
+  Info,
   KeyRound,
   PauseCircle,
   UserRoundX,
@@ -24,10 +25,15 @@ import {
 } from "react";
 import { ActivityRequestError, refused } from "../../lib/activities";
 import { cn } from "../../lib/cn";
-import { paymentTone } from "../../lib/hongbao-text";
 import { useMerchantIdentity, useMerchantWrites } from "../../lib/merchants";
 import { scrollBehavior } from "../../lib/motion";
-import { failedPaymentNote, paymentReason } from "../../lib/payment-display";
+import {
+  convertedPayment,
+  failedPaymentNote,
+  heldPaymentReason,
+  paymentReason,
+  payoutLabel,
+} from "../../lib/payment-display";
 import {
   confirmedBy,
   needsMerchantKey,
@@ -183,21 +189,93 @@ function MerchantFix() {
   );
 }
 
+/** 付款详情 of the claim's other payment, from the sender's own pages. */
+function OtherPayment({ id, children }: { id: string; children: ReactNode }) {
+  const navigate = useNavigate();
+  return (
+    <MoreLink
+      className="-my-1"
+      href={`/payments/${id}`}
+      onGo={() =>
+        void navigate({ to: "/payments/$paymentId", params: { paymentId: id } })
+      }
+    >
+      {children}
+    </MoreLink>
+  );
+}
+
+/**
+ * 发放失败转入🐟额 (docs/claim-convert-design.md §8.4): why this payment is
+ * not what it was, or not to its claimant, and the way to the other one.
+ * 网站管理 has its own link there, in 转入记录.
+ */
+function ConversionNote({
+  payment,
+  admin,
+}: {
+  payment: MerchantPaymentDetail;
+  admin: boolean;
+}) {
+  const { conversion } = payment;
+  if (!conversion) return null;
+  const who =
+    payment.recipientProfile?.username ?? payment.recipientUsername ?? "";
+  const missing = `LINUX DO Credit 站未找到 @${who} 的账户`;
+  const note =
+    conversion.via === "direct"
+      ? {
+          icon: CheckCircle2,
+          tone: "success" as const,
+          title: "已转入对方的🐟额",
+          text: `${missing}。${admin ? "红包作者" : "你"}是站长，这份奖励不经过 Credit 站，系统已直接给对方的🐟额记 ${conversion.credit} 🐟。`,
+          other: "",
+        }
+      : conversion.role === "original"
+        ? {
+            icon: Info,
+            title: "已改为转入🐟额",
+            text: `${missing}，这一笔没有发出，已改为转入对方的🐟额。`,
+            other: "转入的付款",
+          }
+        : {
+            icon: Info,
+            title: "改发到对方的🐟额",
+            text: `${missing}。按这个红包的设置，这份奖励由${admin ? "红包作者" : "你"}的商户发给站长的 Credit 账户，Credit 站确认后系统给对方的🐟额记 ${conversion.credit} 🐟。`,
+            other: "原来的付款",
+          };
+  return (
+    <Callout icon={note.icon} tone={note.tone} title={note.title}>
+      <span className="flex flex-wrap items-center gap-x-2 gap-y-1">
+        <span>{note.text}</span>
+        {!admin && conversion.otherId && (
+          <OtherPayment id={conversion.otherId}>{note.other}</OtherPayment>
+        )}
+      </span>
+    </Callout>
+  );
+}
+
 /**
  * Where the payment stands, in a sentence. `admin`: read from 网站管理,
- * where the 红包's sender is the one who can act.
+ * where the 红包's sender is the one who can act. Turned into 🐟, the
+ * refused one says only that; the one to the 站长 says it over its state.
  */
 export function StateNote(props: {
   payment: MerchantPaymentDetail;
   admin?: boolean;
 }) {
-  const { payment } = props;
+  const { payment, admin = false } = props;
+  const role = payment.conversion?.role;
   // A payment moving on (发放中 → 已发放) changes its note in place.
   return (
     <Swap
-      id={`${payment.status}:${payment.reason ?? ""}:${payment.unknownOutcome ? 1 : 0}`}
+      id={`${role ?? ""}:${payment.status}:${payment.reason ?? ""}:${payment.unknownOutcome ? 1 : 0}`}
     >
-      <StateNoteBody {...props} />
+      <div className="grid gap-3">
+        <ConversionNote payment={payment} admin={admin} />
+        {role !== "original" && <StateNoteBody {...props} />}
+      </div>
     </Swap>
   );
 }
@@ -216,6 +294,26 @@ function StateNoteBody({
         {payment.confirmedAt
           ? `${clockSeconds(Date.parse(payment.confirmedAt))} ${confirmedBy(payment)}。`
           : `${confirmedBy(payment)}。`}
+      </Callout>
+    );
+  // Its claimant's time is over, and the 5-minute job converts it.
+  if (payment.status === "pending" && payment.convertsAfter)
+    return (
+      <Callout tone="warning" icon={Clock3} title="正在转入🐟额">
+        LINUX DO Credit 站未找到 @
+        {payment.recipientProfile?.username ?? payment.recipientUsername}{" "}
+        的账户，系统将在几分钟内把这份奖励转入对方的🐟额。
+      </Callout>
+    );
+  // 待重新发送: its claimant still can, nothing is wrong with it.
+  if (payment.status === "attention" && payment.resendUntil)
+    return (
+      <Callout
+        tone="warning"
+        icon={UserRoundX}
+        title={heldPaymentReason(payment)}
+      >
+        这笔付款不会自动重新发送，也不会重复付款。
       </Callout>
     );
   if (payment.status === "attention")
@@ -488,6 +586,8 @@ function PaymentPage({
     avatarUrl: null,
   };
   const orderClientId = payment.config?.effectiveClientId ?? merchant.clientId;
+  const state = payoutLabel(payment);
+  const converted = convertedPayment(payment);
   const steps = paymentSteps(payment, {
     draw: activity.draw,
     recipient: recipient.displayName,
@@ -498,8 +598,12 @@ function PaymentPage({
       <PageHeader
         refreshable
         back={{ label: "付款记录", href: "/payments" }}
-        title={`付给 ${recipient.displayName}`}
-        description={`${activity.title} · ${clockSeconds(Date.parse(payment.createdAt))} ${verb}`}
+        title={
+          converted
+            ? `转入 ${recipient.displayName} 的🐟额`
+            : `付给 ${recipient.displayName}`
+        }
+        description={`${activity.title} · ${clockSeconds(Date.parse(payment.createdAt))} ${payment.conversion?.role === "payment" ? "改为转入🐟额" : verb}`}
       />
       <Panel className="grid gap-4 p-5">
         <div className="flex flex-wrap items-center gap-x-4 gap-y-3">
@@ -523,8 +627,8 @@ function PaymentPage({
               {payment.amount}
               <span className="ml-1 text-sm font-medium text-ink-3">LDC</span>
             </p>
-            <StatusChip tone={paymentTone(payment.status)} dot>
-              {PAYMENT_LABELS[payment.status]}
+            <StatusChip tone={state.tone} dot>
+              {state.text}
             </StatusChip>
           </div>
         </div>

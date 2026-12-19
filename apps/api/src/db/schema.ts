@@ -235,6 +235,14 @@ export const activities = sqliteTable(
     raisedMinor: integer("raised_minor").notNull().default(0),
     raisedShares: integer("raised_shares").notNull().default(0),
     raiseUnitMinor: integer("raise_unit_minor").notNull().default(0),
+    /**
+     * 发放失败转入🐟额 (docs/claim-convert-design.md): a share Credit finds
+     * no account for goes into the claimant's 🐟额. Once opened it can be
+     * turned on, never off.
+     */
+    convertToBalance: integer("convert_to_balance", { mode: "boolean" })
+      .notNull()
+      .default(false),
     topicId: text("topic_id"),
     postNumber: integer("post_number").notNull().default(1),
     deletedAt: integer("deleted_at"),
@@ -922,6 +930,84 @@ export const paymentAcceptances = sqliteTable(
   ],
 );
 
+/**
+ * 发放失败转入🐟额 (docs/claim-convert-design.md §5.1): a claim whose payment
+ * Credit found no account for, paid to the 站长's Credit account instead and
+ * credited to the claimant in 🐟. At most one for a claim. `direct` when the
+ * 红包's author is the 站长: no payment, credited at once.
+ */
+export const claimConversions = sqliteTable(
+  "claim_conversions",
+  {
+    id: text("id").primaryKey(),
+    claimId: text("claim_id")
+      .notNull()
+      .references(() => claims.id),
+    activityId: text("activity_id")
+      .notNull()
+      .references(() => activities.id),
+    /** The claimant, who gets the 🐟. */
+    userId: text("user_id")
+      .notNull()
+      .references(() => users.id),
+    /** The payment Credit refused. */
+    taskId: text("task_id")
+      .notNull()
+      .references((): AnySQLiteColumn => paymentTasks.id),
+    via: text("via", { enum: ["payment", "direct"] }).notNull(),
+    /** The claimant's button, 15 minutes over, or the resend refused again. */
+    triggeredBy: text("triggered_by", {
+      enum: ["claimant", "lapse", "refused"],
+    }).notNull(),
+    merchantId: text("merchant_id")
+      .notNull()
+      .references(() => merchants.id),
+    clientId: text("client_id").notNull(),
+    businessNo: text("business_no").notNull(),
+    /** The 站长 and their Credit identity as it was made. */
+    recipientUserId: text("recipient_user_id")
+      .notNull()
+      .references(() => users.id),
+    recipientId: text("recipient_id").notNull(),
+    recipientUsername: text("recipient_username").notNull(),
+    amountMinor: integer("amount_minor").notNull(),
+    feePercent: integer("fee_percent").notNull(),
+    feeMinor: integer("fee_minor").notNull(),
+    creditMinor: integer("credit_minor").notNull(),
+    settingsVersion: integer("settings_version").notNull(),
+    status: text("status", { enum: ["sending", "done", "failed"] }).notNull(),
+    /** The send_block_reason its payment ended with. */
+    failureReason: text("failure_reason"),
+    createdAt: integer("created_at").notNull(),
+    creditedAt: integer("credited_at"),
+    failedAt: integer("failed_at"),
+    updatedAt: integer("updated_at").notNull(),
+  },
+  (table) => [
+    uniqueIndex("claim_conversions_claim_unique").on(table.claimId),
+    uniqueIndex("claim_conversions_task_unique").on(table.taskId),
+    index("claim_conversions_user_credited_idx")
+      .on(table.userId, table.creditedAt, table.id)
+      .where(sql`${table.status} = 'done'`),
+    index("claim_conversions_status_time_idx").on(
+      table.status,
+      table.updatedAt,
+    ),
+    check(
+      "claim_conversions_kind_valid",
+      sql`${table.via} IN ('payment','direct') AND ${table.triggeredBy} IN ('claimant','lapse','refused') AND ${table.status} IN ('sending','done','failed')`,
+    ),
+    check(
+      "claim_conversions_money_valid",
+      sql`${table.amountMinor} > 0 AND ${table.creditMinor} > 0 AND ${table.feeMinor} >= 0 AND ${table.amountMinor} = ${table.creditMinor} + ${table.feeMinor} AND ${table.feePercent} BETWEEN 0 AND 50`,
+    ),
+    check(
+      "claim_conversions_times_valid",
+      sql`(${table.status} = 'done') = (${table.creditedAt} IS NOT NULL) AND (${table.status} = 'failed') = (${table.failedAt} IS NOT NULL)`,
+    ),
+  ],
+);
+
 export const paymentTasks = sqliteTable(
   "payment_tasks",
   {
@@ -935,6 +1021,15 @@ export const paymentTasks = sqliteTable(
     withdrawalId: text("withdrawal_id").references(
       (): AnySQLiteColumn => balanceWithdrawals.id,
     ),
+    /**
+     * 转入付款 (docs/claim-convert-design.md §4): the claim's second payment,
+     * sent to the 站长 instead, whose 🐟 the claimant gets.
+     */
+    conversionId: text("conversion_id").references(
+      (): AnySQLiteColumn => claimConversions.id,
+    ),
+    /** When a conversion took this payment's place; it ended failed, unsent. */
+    supersededAt: integer("superseded_at"),
     merchantId: text("merchant_id")
       .notNull()
       .references(() => merchants.id),
@@ -993,7 +1088,15 @@ export const paymentTasks = sqliteTable(
     queryRetryAfterAt: integer("query_retry_after_at"),
   },
   (table) => [
-    uniqueIndex("payment_tasks_claim_unique").on(table.claimId),
+    /** A claim has one payment that counts; see payments/current.ts. */
+    uniqueIndex("payment_tasks_claim_current_unique")
+      .on(table.claimId)
+      .where(sql`${table.supersededAt} IS NULL`),
+    /** The partial one above serves only reads that ask for superseded_at IS NULL. */
+    index("payment_tasks_claim_idx").on(table.claimId),
+    uniqueIndex("payment_tasks_conversion_unique")
+      .on(table.conversionId)
+      .where(sql`${table.conversionId} IS NOT NULL`),
     uniqueIndex("payment_tasks_acceptance_unique").on(table.acceptanceId),
     uniqueIndex("payment_tasks_withdrawal_unique").on(table.withdrawalId),
     check(
@@ -1217,6 +1320,7 @@ export const simulationControls = sqliteTable("simulation_controls", {
       "daily_limit",
       "invalid_credentials",
       "conflict",
+      "no_recipient",
     ],
   })
     .notNull()
@@ -1416,6 +1520,17 @@ export const balanceSettings = sqliteTable(
     raiseEnabled: integer("raise_enabled", { mode: "boolean" })
       .notNull()
       .default(false),
+    /**
+     * 发放失败转入🐟额 (docs/claim-convert-design.md): a 商户直发 红包 may put
+     * a share Credit finds no account for into its claimant's 🐟额, less this
+     * percent. The column's CHECK (0–50) is written in 0081 by hand.
+     */
+    claimConvertEnabled: integer("claim_convert_enabled", { mode: "boolean" })
+      .notNull()
+      .default(false),
+    claimConvertFeePercent: integer("claim_convert_fee_percent")
+      .notNull()
+      .default(15),
     updatedAt: integer("updated_at").notNull(),
     updatedByUserId: text("updated_by_user_id"),
   },

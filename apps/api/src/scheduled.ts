@@ -6,6 +6,7 @@ import { sweepKeys } from "./judge/keys";
 import { refreshJudgeStats } from "./judge/square";
 import { pruneJudgeUsage } from "./judge/usage";
 import { sweepNotices } from "./notices/outbox";
+import { settleEndedConversions } from "./payments/convert";
 import { sweepFundsWaits } from "./payments/funds-stop";
 import { sweepQuotaFailures } from "./payments/quota";
 import { endLapsedResends } from "./payments/resend";
@@ -58,8 +59,11 @@ export async function runMaintenance(env: ApiBindings, scheduledAt: number) {
     { name: "payments", run: () => sweepPayments(env) },
     // A 转出 left 发放中 after its payment ended (it should never be).
     { name: "payment_withdrawals", run: () => settleEndedWithdrawals(env) },
-    // A payment refused for want of a Credit account, past its resend.
+    // A payment refused for want of a Credit account, past its resend:
+    // ended, or put into the claimant's 🐟额 (claim-convert-design §6.4).
     { name: "payment_resends", run: () => endLapsedResends(env) },
+    // 转入🐟额 whose payment ended and the cycle did not settle (§6.5).
+    { name: "payment_conversions", run: () => settleEndedConversions(env) },
     // A merchant short of funds: its wait, and three days on its stop.
     { name: "payment_funds", run: () => sweepFundsWaits(env) },
     // A share over 800 LDC the day's limit refused on two days.

@@ -25,7 +25,7 @@ import {
   liveViewersAtom,
   mergeAnnouncements,
   participationOpen,
-  paymentOpen,
+  paymentMoves,
 } from "./live-state";
 import {
   type ParticipationCache,
@@ -114,7 +114,7 @@ function readOwn(
       .getQueriesData<RosterPages>({ queryKey: keys.roster })
       .some(([, data]) =>
         data?.pages.some((page) =>
-          page.items.some((item) => paymentOpen(item.payment)),
+          page.items.some((item) => paymentMoves(item.payment)),
         ),
       )
   )

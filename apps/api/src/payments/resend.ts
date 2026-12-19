@@ -3,18 +3,33 @@ import {
   PAYMENT_RESEND_MINUTES,
   PAYMENT_RESEND_WINDOW_MS,
 } from "@hb/contracts";
-import { and, eq } from "drizzle-orm";
+import { and, eq, isNull } from "drizzle-orm";
 import { ActivityError, activityNotFound } from "../activities/errors";
 import { tellPaymentWatchers } from "../activities/live";
 import { createDb } from "../db/client";
-import { claims, paymentTasks } from "../db/schema";
+import { activities, claims, paymentTasks, users } from "../db/schema";
 import type { ApiBindings } from "../env";
+import { noticeConversionRefused } from "../notices/events";
 import { resendPointsPayment } from "../points/payments";
-import { allowsRealSending, readPlatformControls } from "../runtime/controls";
+import {
+  allowsRealSending,
+  readPlatformControls,
+  simulatesPayments,
+} from "../runtime/controls";
+import type { PaymentTaskRow } from "./adapter";
+import {
+  conversionExists,
+  conversionOffer,
+  convertHeldPayment,
+  readConversionTerms,
+  settleConversionQuietly,
+} from "./convert";
+import { refusedConversionSql } from "./current";
 import { effectiveClaimPaymentTask } from "./identity";
 import { realQueryDecision } from "./policy";
 import {
   heldForRecipient,
+  heldForRecipientSql,
   recipientRejections,
   resendDeadline,
   unsentForRecipient,
@@ -29,7 +44,8 @@ import { flushPaymentOutbox } from "./scheduler";
 // pipeline already does for an order it cannot vouch for: look the order up
 // (there is none), then send it under the same 业务号. Nothing retries it by
 // itself, and past the window it is not paid (user's rule): the payments
-// job then ends it 未发出 (endLapsedResends).
+// job then ends it 未发出, or puts it into the claimant's 🐟额 where its 红包
+// says so (endLapsedResends).
 
 /**
  * The claimant asks for their payment again. Returns once it is on its
@@ -41,14 +57,24 @@ export async function resendClaimPayment(
   claimId: string,
 ) {
   const row = await createDb(env.DB)
-    .select({ task: paymentTasks })
+    .select({
+      task: paymentTasks,
+      claimantActive: users.active,
+      activity: {
+        convertToBalance: activities.convertToBalance,
+        funding: activities.funding,
+      },
+    })
     .from(paymentTasks)
     .innerJoin(claims, eq(claims.id, paymentTasks.claimId))
+    .innerJoin(users, eq(users.id, claims.userId))
+    .innerJoin(activities, eq(activities.id, claims.activityId))
     .where(
       and(
         eq(claims.id, claimId),
         eq(claims.userId, userId),
         eq(paymentTasks.source, "claim"),
+        isNull(paymentTasks.conversionId),
       ),
     )
     .get();
@@ -63,6 +89,13 @@ export async function resendClaimPayment(
     activityNotFound();
   }
   const { task } = row;
+  // A button left on another tab would read that the time is up instead.
+  if (await conversionExists(env, claimId))
+    throw new ActivityError(
+      409,
+      "PAYMENT_RESEND_NOT_NEEDED",
+      "这份奖励已改为转入🐟额，不能重新发送。",
+    );
   const now = Date.now();
   const rejections = (await recipientRejections(env, [task.id])).get(task.id);
   if (resendDeadline(task, rejections, now) === null) {
@@ -72,13 +105,24 @@ export async function resendClaimPayment(
         "PAYMENT_RESEND_NOT_NEEDED",
         "这笔付款不需要重新发送。",
       );
+    // The payments job has yet to convert it: it is not lost.
+    const converts =
+      row.activity.convertToBalance &&
+      conversionOffer(row, await readConversionTerms(env)) !== null;
+    const then = converts
+      ? "系统将在几分钟内把这份奖励转入你的🐟额。"
+      : "本次发放已终止。";
     throw new ActivityError(
       409,
       "PAYMENT_RESEND_CLOSED",
       rejections && rejections.count > PAYMENT_RESEND_LIMIT
-        ? "已重新发送过一次，本次发放已终止。"
-        : `重新发送期限已过（被拒后 ${PAYMENT_RESEND_MINUTES} 分钟内有效），本次发放已终止。`,
+        ? `已重新发送过一次，${then}`
+        : `重新发送期限已过（被拒后 ${PAYMENT_RESEND_MINUTES} 分钟内有效），${then}`,
     );
+  }
+  if (task.mode === "simulation") {
+    await resendSimulated(env, task, now);
+    return;
   }
   // It goes out only as it first went: under the same merchant application.
   const effective = await effectiveClaimPaymentTask(env, task);
@@ -119,54 +163,204 @@ export async function resendClaimPayment(
         ON CONFLICT(task_id) DO UPDATE SET created_at=excluded.created_at,delivered_at=NULL`,
     ).bind(crypto.randomUUID(), task.id, now, task.id, now),
   ]);
+  await resent(env, task.id, changed[0]);
+}
+
+/** A simulated payment has no order to look up: simply sent again (§10). */
+async function resendSimulated(
+  env: ApiBindings,
+  task: PaymentTaskRow,
+  now: number,
+) {
+  if (!simulatesPayments(env))
+    throw new ActivityError(
+      503,
+      "PAYMENT_RESEND_UNAVAILABLE",
+      "暂时不能发送付款，请稍后再试。",
+    );
+  const changed = await env.DB.batch([
+    env.DB.prepare(
+      `UPDATE payment_tasks SET status='pending',reason='resend',send_block_reason=NULL,next_run_at=?,updated_at=?
+        WHERE id=? AND updated_at=? AND ${heldForRecipientSql("payment_tasks")}`,
+    ).bind(now, now, task.id, task.updatedAt),
+    env.DB.prepare(
+      `INSERT INTO payment_outbox (id,task_id,created_at) SELECT ?,?,?
+        WHERE EXISTS(SELECT 1 FROM payment_tasks WHERE id=? AND status='pending' AND reason='resend' AND updated_at=?)
+        ON CONFLICT(task_id) DO UPDATE SET created_at=excluded.created_at,delivered_at=NULL`,
+    ).bind(crypto.randomUUID(), task.id, now, task.id, now),
+  ]);
+  await resent(env, task.id, changed[0]);
+}
+
+async function resent(
+  env: ApiBindings,
+  taskId: string,
+  written: D1Result | undefined,
+) {
   // Pressed twice, or it moved meanwhile: the first one stands.
-  if (!changed[0]?.meta.changes)
+  if (!written?.meta.changes)
     throw new ActivityError(
       409,
       "PAYMENT_RESEND_NOT_NEEDED",
       "这笔付款不需要重新发送。",
     );
   console.info(
-    JSON.stringify({ event: "ldc_payment_resend_requested", taskId: task.id }),
+    JSON.stringify({ event: "ldc_payment_resend_requested", taskId }),
   );
   // The committed Outbox and the Cron sweep stay responsible if these fail.
-  await flushPaymentOutbox(env, task.id).catch(() => {
-    console.error("payment_resend_wake_failed", { taskId: task.id });
+  await flushPaymentOutbox(env, taskId).catch(() => {
+    console.error("payment_resend_wake_failed", { taskId });
   });
-  await tellPaymentWatchers(env, task.id).catch(() => {});
+  await tellPaymentWatchers(env, taskId).catch(() => {});
 }
 
+/** SQL: its resend was refused too, or its time to choose is over. */
+const LAPSED = `EXISTS(SELECT 1 FROM payment_attempts a WHERE a.task_id=p.id
+    AND a.operation='send' AND a.outcome='rejected' AND a.reason='recipient' AND a.finished_at IS NOT NULL
+    AND (p.mode='simulation' OR a.no_order_evidence='protocol_rejection_v1')
+    GROUP BY a.task_id HAVING COUNT(*)>? OR MIN(a.finished_at)<=?)`;
+
 /**
- * A payment held for its recipient whose time to be sent again is over
- * (resendDeadline: past the window, or sent again and refused again) ends
+ * What the 5-minute job does with a payment held for its recipient whose
+ * time to be sent again is over (resendDeadline: past the window, or sent
+ * again and refused again); nothing else would ever move it. It ends
  * 未发出, as a refused 转出 does, so it no longer reads as one to see to
- * (docs/redesign/05-hongbao.md §3). The payments job runs it; nothing else
- * would ever move such a payment. Returns how many ended.
+ * (docs/redesign/05-hongbao.md §3), or goes into its claimant's 🐟额 where
+ * its 红包 says so (docs/claim-convert-design.md §6.4). Each part stands by
+ * itself: one that fails holds no other back. Returns how many moved.
  */
 export async function endLapsedResends(env: ApiBindings, now = Date.now()) {
+  const parts = await Promise.allSettled([
+    endUnconverted(env, now),
+    endRefusedConversions(env, now),
+    convertLapsed(env, now),
+  ]);
+  const failed = parts.find((part) => part.status === "rejected");
+  if (failed) throw failed.reason;
+  return parts.reduce(
+    (sum, part) => sum + (part.status === "fulfilled" ? part.value : 0),
+    0,
+  );
+}
+
+/** Of 红包 that do not convert: ended. */
+async function endUnconverted(env: ApiBindings, now: number) {
   const ended = await env.DB.prepare(
     `UPDATE payment_tasks SET status='failed',next_action='none',updated_at=?
       WHERE id IN (SELECT p.id FROM payment_tasks p
-        WHERE p.status='attention' AND p.mode='real' AND p.source='claim'
-          AND p.recovery_policy='claim_same_order_v1' AND p.send_block_reason='recipient'
-          AND p.unknown_outcome=0 AND p.first_send_at IS NOT NULL AND p.external_order_id IS NULL
-          AND p.order_observed_at IS NULL AND p.send_acknowledged_at IS NULL
-          AND NOT EXISTS(SELECT 1 FROM payment_attempts a WHERE a.task_id=p.id AND a.finished_at IS NULL)
-          AND EXISTS(SELECT 1 FROM payment_attempts a WHERE a.task_id=p.id
-            AND a.operation='send' AND a.outcome='rejected' AND a.reason='recipient'
-            AND a.no_order_evidence='protocol_rejection_v1' AND a.finished_at IS NOT NULL
-            GROUP BY a.task_id HAVING COUNT(*)>? OR MIN(a.finished_at)<=?)
+        JOIN claims c ON c.id=p.claim_id JOIN activities a ON a.id=c.activity_id
+        WHERE ${heldForRecipientSql("p")} AND a.convert_to_balance=0 AND ${LAPSED}
         ORDER BY p.updated_at LIMIT 50)
         AND status='attention'
       RETURNING id`,
   )
     .bind(now, PAYMENT_RESEND_LIMIT, now - PAYMENT_RESEND_WINDOW_MS)
     .all<{ id: string }>();
+  for (const { id } of ended.results) await tellLapsed(env, id);
+  return ended.results.length;
+}
+
+async function tellLapsed(env: ApiBindings, taskId: string) {
+  console.info(JSON.stringify({ event: "ldc_payment_resend_lapsed", taskId }));
+  await tellPaymentWatchers(env, taskId).catch(() => {});
+}
+
+/**
+ * 转入🐟额's own payments, refused by Credit with no order made: the 站长's
+ * account has a problem, or is the sender's own. There is nobody to wait
+ * for, so they end at once.
+ */
+async function endRefusedConversions(env: ApiBindings, now: number) {
+  const ended = await env.DB.prepare(
+    `UPDATE payment_tasks SET status='failed',next_action='none',updated_at=?
+      WHERE id IN (SELECT p.id FROM payment_tasks p
+        WHERE ${refusedConversionSql("p")} AND p.source='claim'
+          AND p.unknown_outcome=0 AND p.external_order_id IS NULL
+          AND p.order_observed_at IS NULL AND p.send_acknowledged_at IS NULL
+          AND NOT EXISTS(SELECT 1 FROM payment_attempts a WHERE a.task_id=p.id AND a.finished_at IS NULL)
+          AND EXISTS(SELECT 1 FROM payment_attempts a WHERE a.task_id=p.id
+            AND a.operation='send' AND a.outcome='rejected' AND a.reason=p.send_block_reason
+            AND (p.mode='simulation' OR a.no_order_evidence='protocol_rejection_v1'))
+        ORDER BY p.updated_at LIMIT 50)
+        AND status='attention'
+      RETURNING id`,
+  )
+    .bind(now)
+    .all<{ id: string }>();
   for (const { id } of ended.results) {
-    console.info(
-      JSON.stringify({ event: "ldc_payment_resend_lapsed", taskId: id }),
-    );
-    await tellPaymentWatchers(env, id).catch(() => {});
+    await settleConversionQuietly(env, id);
+    await noticeConversionRefused(env, id);
+    await tellLapsed(env, id);
   }
   return ended.results.length;
+}
+
+/** At most this many conversions are started in a run. */
+const CONVERT_PAGE = 20;
+/** Not converted this long after it should have been: worth a look. */
+const STUCK_MS = 30 * 60_000;
+
+/** Of 红包 that convert: into the claimant's 🐟额, or ended when it cannot. */
+async function convertLapsed(env: ApiBindings, now: number) {
+  const lapsed = await env.DB.prepare(
+    `SELECT p.id FROM payment_tasks p
+      JOIN claims c ON c.id=p.claim_id JOIN activities a ON a.id=c.activity_id
+      WHERE ${heldForRecipientSql("p")} AND a.convert_to_balance=1 AND ${LAPSED}
+      ORDER BY p.updated_at LIMIT ?`,
+  )
+    .bind(PAYMENT_RESEND_LIMIT, now - PAYMENT_RESEND_WINDOW_MS, CONVERT_PAGE)
+    .all<{ id: string }>();
+  if (!lapsed.results.length) return 0;
+  const ids = lapsed.results.map((row) => row.id);
+  const [terms, rejections] = await Promise.all([
+    readConversionTerms(env),
+    recipientRejections(env, ids),
+  ]);
+  let moved = 0;
+  for (const id of ids) {
+    const refused = rejections.get(id);
+    const result = await convertHeldPayment(
+      env,
+      {
+        taskId: id,
+        triggeredBy:
+          refused && refused.count > PAYMENT_RESEND_LIMIT ? "refused" : "lapse",
+        terms,
+      },
+      now,
+    ).catch((error) => {
+      console.error("claim_conversion_failed", {
+        taskId: id,
+        error: String(error),
+      });
+      return { kind: "raced" as const };
+    });
+    if (result.kind === "converted") {
+      moved++;
+      continue;
+    }
+    if (result.kind === "closed") {
+      const ended = await env.DB.prepare(
+        `UPDATE payment_tasks SET status='failed',next_action='none',updated_at=?
+          WHERE id=? AND ${heldForRecipientSql("payment_tasks")}`,
+      )
+        .bind(now, id)
+        .run();
+      if (ended.meta.changes) {
+        moved++;
+        await tellLapsed(env, id);
+      }
+      continue;
+    }
+    // Something moved between reading and writing, or it failed: it is kept,
+    // behind the others, for the next run to look at again.
+    await env.DB.prepare(
+      "UPDATE payment_tasks SET updated_at=? WHERE id=? AND status='attention'",
+    )
+      .bind(now, id)
+      .run();
+    if (refused && now - refused.first >= PAYMENT_RESEND_WINDOW_MS + STUCK_MS)
+      console.error("claim_conversion_stuck", { taskId: id });
+  }
+  return moved;
 }

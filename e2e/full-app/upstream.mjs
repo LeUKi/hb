@@ -76,6 +76,15 @@ export const profiles = {
     avatar_url: "https://avatars.example.test/latecomer.png",
     active: true,
   },
+  // Never opens one: what they are given goes into 🐟额 instead.
+  accountless: {
+    id: "730012",
+    username: "FullAppAccountless",
+    name: "完整应用无账户者",
+    email: "accountless-private@example.test",
+    avatar_url: "https://avatars.example.test/accountless.png",
+    active: true,
+  },
   directAuthor: {
     id: "730009",
     username: "FullAppDirectAuthor",
@@ -344,16 +353,21 @@ export function createTestUpstream(Response, origin, options = {}) {
           /^(?:0|[1-9][0-9]{0,2})\.[0-9]{2}$/.test(body.amount)
             ? Math.round(Number(body.amount) * 100)
             : 0;
+        // 转入🐟额 alone goes to the 站长's own account.
+        const conversion = /^hb\.lafi\.sh_cv_[0-9a-f]{32}$/.test(
+          body.out_trade_no,
+        );
         if (
           !recipient ||
-          recipient.id === profiles.author.id ||
+          (recipient.id === profiles.author.id) !== conversion ||
           body.username !== recipient.username ||
           amountMinor < 1 ||
           amountMinor > 10_000 ||
           // A claim's (either form), or a 🐟额 转出's.
-          !/^(?:hb|hb\.lafi\.sh|hb\.lafi\.sh_out)_[0-9a-f]{32}$/.test(
-            body.out_trade_no,
-          ) ||
+          (!conversion &&
+            !/^(?:hb|hb\.lafi\.sh|hb\.lafi\.sh_out)_[0-9a-f]{32}$/.test(
+              body.out_trade_no,
+            )) ||
           // LDC: a remark of at most 100 characters.
           (body.remark !== undefined &&
             (typeof body.remark !== "string" ||
@@ -363,8 +377,8 @@ export function createTestUpstream(Response, origin, options = {}) {
         if (orders.has(body.out_trade_no))
           return json({ error_msg: "订单号已存在" }, 400);
         if (
-          recipient.id === profiles.latecomer.id &&
-          !opened.has(recipient.id)
+          recipient.id === profiles.accountless.id ||
+          (recipient.id === profiles.latecomer.id && !opened.has(recipient.id))
         ) {
           opened.add(recipient.id);
           // As the real one says it: util.Err, with data:null.

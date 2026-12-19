@@ -128,11 +128,17 @@ const noRoster: Roster = { kind: "claims", rows: [] };
 const noPasswords: PasswordView = { known: [], hidden: 0, canVerify: false };
 const noop = () => {};
 
-/** A payment still on its way: its changes come on the live channel. */
+/**
+ * A payment still on its way, or held for its claimant with 转入🐟额 to
+ * follow by itself: its changes come on the live channel.
+ */
 const paying = (payment: ClaimDetail["payment"] | null | undefined) =>
   Boolean(
     payment &&
-      ["pending", "sending", "reconciling", "waiting"].includes(payment.status),
+      (["pending", "sending", "reconciling", "waiting"].includes(
+        payment.status,
+      ) ||
+        (payment.status === "attention" && payment.convert)),
   );
 
 /** A submission's id: crypto.randomUUID, or the same from random bytes. */

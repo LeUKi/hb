@@ -757,6 +757,8 @@ describe("migration 0030", () => {
     ).all<{ name: string }>();
     expect(rows.results.map((row) => row.name)).toEqual([
       "balance_withdrawals_status_final",
+      "claim_conversions_insert_valid",
+      "claim_conversions_status_final",
       "payment_claim_policy_immutable",
       "payment_claim_policy_insert",
       "payment_duplicate_probes_insert_guard",
@@ -767,6 +769,7 @@ describe("migration 0030", () => {
       "payment_tasks_insert_consistency",
       "payment_tasks_no_replace",
       "payment_tasks_real_evidence_sticky",
+      "payment_tasks_superseded_guard",
       "payment_username_corrections_insert_guard",
       "payment_username_corrections_resume",
     ]);

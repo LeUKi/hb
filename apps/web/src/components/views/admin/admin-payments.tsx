@@ -5,6 +5,7 @@ import {
   adminThresholdText,
   normalizeActivityUuid,
   PAYMENT_LABELS,
+  type PaymentConversion,
   type PaymentState,
 } from "@hb/contracts";
 import { useNavigate } from "@tanstack/react-router";
@@ -17,10 +18,10 @@ import {
   useAdminUser,
 } from "../../../lib/admin";
 import { cn } from "../../../lib/cn";
-import { paymentTone } from "../../../lib/hongbao-text";
 import {
   paymentNextAction,
   paymentOrderEvidence,
+  payoutLabel,
 } from "../../../lib/payment-display";
 import { paymentSteps } from "../../../lib/payments";
 import { clockLabel, clockSeconds } from "../../../lib/roster-time";
@@ -66,6 +67,9 @@ const anomalies = [
     key: "undelivered",
     label: `未投递超过${adminThresholdText(ADMIN_DIAGNOSTIC_THRESHOLDS.outboxWaitMs)}`,
   },
+  // A reward paid into 🐟额 instead (docs/claim-convert-design.md §8.6).
+  { key: "conversion", label: "转入🐟额" },
+  { key: "conversion_refused", label: "转入🐟额被拒" },
 ] as const;
 
 const states = [
@@ -96,6 +100,25 @@ const sendOutcome: Record<string, string> = {
 const linuxDoId = (recipientId: string) =>
   recipientId.replace(/^simulation:/, "");
 
+/** How a 转入🐟额 began, and where it stands, in 转入记录. */
+const conversionStarts: Record<PaymentConversion["triggeredBy"], string> = {
+  claimant: "领取者选择",
+  lapse: "到期自动",
+  refused: "重新发送后仍未找到账户",
+};
+const conversionStates: Record<PaymentConversion["status"], string> = {
+  sending: "正在转入",
+  done: "已转入",
+  failed: "转入失败",
+};
+
+/**
+ * The payment to the 站长's Credit account: its name and face are the
+ * claimant's, its LINUX DO ID and order name the 站长's.
+ */
+const paysPlatform = (payment: AdminPaymentListItem) =>
+  payment.conversion?.role === "payment";
+
 function recipientName(payment: AdminPaymentListItem) {
   return (
     payment.recipientDisplayName ??
@@ -106,6 +129,7 @@ function recipientName(payment: AdminPaymentListItem) {
 }
 
 function RowBody({ payment }: { payment: AdminPaymentListItem }) {
+  const label = payoutLabel(payment);
   return (
     <>
       <Avatar
@@ -118,6 +142,10 @@ function RowBody({ payment }: { payment: AdminPaymentListItem }) {
           <span className="truncate text-base text-ink">
             {recipientName(payment)}
           </span>
+          {/* Its state says so too, except once it has failed. */}
+          {paysPlatform(payment) && (
+            <StatusChip className="self-center">转入🐟额</StatusChip>
+          )}
           <span className="truncate text-xs text-ink-3">
             {payment.source === "withdrawal"
               ? "🐟额转出"
@@ -136,11 +164,53 @@ function RowBody({ payment }: { payment: AdminPaymentListItem }) {
         <span className="text-sm font-semibold text-ink tabular-nums">
           {payment.amount} LDC
         </span>
-        <StatusChip tone={paymentTone(payment.status)} dot>
-          {PAYMENT_LABELS[payment.status]}
+        <StatusChip tone={label.tone} dot>
+          {label.text}
         </StatusChip>
       </span>
     </>
+  );
+}
+
+/**
+ * 转入记录: the 🐟 a refused reward became, beside either of the claim's two
+ * payments, and the way to the other one, opened over the list's filters.
+ */
+function Conversion({
+  amount,
+  conversion,
+  onOther,
+}: {
+  amount: string;
+  conversion: PaymentConversion;
+  onOther: (id: string) => void;
+}) {
+  const other = conversion.otherId;
+  return (
+    <div className="grid gap-2">
+      <h3 className="text-sm font-medium text-ink">转入记录</h3>
+      <DetailRows
+        rows={[
+          { label: "面额", value: `${amount} LDC` },
+          { label: "费率", value: `${conversion.feePercent}%` },
+          { label: "记入的🐟", value: `${conversion.credit} 🐟` },
+          {
+            label: "怎么开始的",
+            value: conversionStarts[conversion.triggeredBy],
+          },
+          { label: "状态", value: conversionStates[conversion.status] },
+        ]}
+      />
+      {other && (
+        <MoreLink
+          className="-ml-2 justify-self-start"
+          href={`/admin/payments?q=${other}`}
+          onGo={() => onOther(other)}
+        >
+          {conversion.role === "payment" ? "原来的付款" : "转入的付款"}
+        </MoreLink>
+      )}
+    </div>
   );
 }
 
@@ -148,9 +218,11 @@ function RowBody({ payment }: { payment: AdminPaymentListItem }) {
 function DetailBody({
   item,
   detail,
+  onOther,
 }: {
   item: AdminPaymentListItem;
   detail: AdminPaymentDetailResponse;
+  onOther: (id: string) => void;
 }) {
   const navigate = useNavigate({ from: "/admin/payments" });
   const { payment, view, draw } = detail;
@@ -162,6 +234,8 @@ function DetailBody({
     payment.merchantClientId !== null &&
     orderClientId !== payment.merchantClientId;
   const current = payment.currentRecipientUsername;
+  const conversion = payment.conversion;
+  const toPlatform = paysPlatform(payment);
   return (
     <>
       {payment.source === "withdrawal" ? (
@@ -204,18 +278,40 @@ function DetailBody({
           这笔付款的记录对不上（日志里有原因），下面只列本站记下的字段。
         </Callout>
       ) : (
-        payment.status !== "confirmed" && <StateNote payment={view} admin />
+        (payment.status !== "confirmed" || conversion) && (
+          <StateNote payment={view} admin />
+        )
+      )}
+      {conversion && (
+        <Conversion
+          amount={payment.amount}
+          conversion={conversion}
+          onOther={onOther}
+        />
       )}
       <DetailRows
         rows={[
-          {
-            label: "收款人",
-            value: `${recipientName(item)}${current ? ` @${current}` : ""} · LINUX DO ID ${linuxDoId(payment.recipientId)}`,
-          },
+          ...(toPlatform
+            ? [
+                {
+                  label: "领取者",
+                  value: `${recipientName(item)}${current ? ` @${current}` : ""}`,
+                },
+                {
+                  label: "收款人",
+                  value: `站长的 Credit 账户 · LINUX DO ID ${linuxDoId(payment.recipientId)}`,
+                },
+              ]
+            : [
+                {
+                  label: "收款人",
+                  value: `${recipientName(item)}${current ? ` @${current}` : ""} · LINUX DO ID ${linuxDoId(payment.recipientId)}`,
+                },
+              ]),
           {
             label: "订单用户名",
             value: payment.recipientUsername
-              ? `@${payment.recipientUsername}${current && current !== payment.recipientUsername ? `（现在是 @${current}）` : ""}`
+              ? `@${payment.recipientUsername}${!toPlatform && current && current !== payment.recipientUsername ? `（现在是 @${current}）` : ""}`
               : "—",
           },
           {
@@ -318,6 +414,7 @@ function DetailBody({
               steps={paymentSteps(view, {
                 draw,
                 recipient: recipientName(item),
+                admin: true,
               })}
             />
           </div>
@@ -351,8 +448,15 @@ function DetailBody({
   );
 }
 
-function Detail({ item }: { item: AdminPaymentListItem }) {
+function Detail({
+  item,
+  onOther,
+}: {
+  item: AdminPaymentListItem;
+  onOther: (id: string) => void;
+}) {
   const query = useAdminPayment(item.id);
+  const label = payoutLabel(item);
   return (
     <>
       <div className="flex items-center justify-between gap-3">
@@ -360,12 +464,14 @@ function Detail({ item }: { item: AdminPaymentListItem }) {
           {item.amount}
           <span className="ml-1 text-sm font-medium text-ink-3">LDC</span>
         </p>
-        <StatusChip tone={paymentTone(item.status)} dot>
-          {PAYMENT_LABELS[item.status]}
+        <StatusChip tone={label.tone} dot>
+          {label.text}
         </StatusChip>
       </div>
       <DetailPart query={query} lines={8}>
-        {(detail) => <DetailBody item={item} detail={detail} />}
+        {(detail) => (
+          <DetailBody item={item} detail={detail} onOther={onOther} />
+        )}
       </DetailPart>
     </>
   );
@@ -433,6 +539,20 @@ export function AdminPayments({ search }: { search: AdminSearch }) {
     listQuery.data && !busy ? payments : undefined,
     setSelected,
   );
+  // The other payment of a 转入🐟额: selected where the list has it, else
+  // searched for by its 任务 ID, with no filter left to keep it out.
+  const openOther = (id: string) => {
+    setSelected(id);
+    if (payments.some((item) => item.id === id)) return;
+    setQuery(id);
+    setSearch({
+      state: undefined,
+      mode: undefined,
+      anomaly: undefined,
+      activity: undefined,
+      recipient: undefined,
+    });
+  };
   // The filters' names: from the rows when they have them, otherwise read
   // (or cached from the page the filter came from).
   const listed = listQuery.data !== undefined && !busy;
@@ -539,7 +659,7 @@ export function AdminPayments({ search }: { search: AdminSearch }) {
           noun="付款"
           empty={<EmptyNote title="没有符合条件的付款" text="换个筛选看看。" />}
           row={(payment) => <RowBody payment={payment} />}
-          detail={(payment) => <Detail item={payment} />}
+          detail={(payment) => <Detail item={payment} onOther={openOther} />}
         />
       </AdminFrame>
     </PageLoad>

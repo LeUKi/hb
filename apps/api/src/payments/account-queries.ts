@@ -16,8 +16,15 @@ import { createDb } from "../db/client";
 import { activities } from "../db/schema";
 import type { ApiBindings } from "../env";
 import { ledgerPools } from "../judge/ledger";
+import {
+  listedPaymentSql,
+  listedStateSql,
+  refusedConversionSql,
+} from "./current";
 import { getMerchant } from "./merchants";
 import { merchantPaymentDetail } from "./queries";
+import { heldForRecipientSql } from "./resend-rules";
+import { paymentStandings, standingRow } from "./standing";
 
 // /payments and /payments/<id> (redesign 07 §8): every payment of the
 // account's 红包, across its merchants, grouped by 红包.
@@ -51,12 +58,28 @@ function scopeSql(activityId: string | undefined) {
     AND a.deleted_at IS NULL AND +p.merchant_id=a.merchant_id${activityId ? " AND a.id=?" : ""}`;
 }
 
+/** Those of them the lists and sums show: one for each claim (current.ts). */
+function listedSql(activityId: string | undefined) {
+  return `${scopeSql(activityId)} AND ${listedPaymentSql("p")}`;
+}
+
+const STATE = listedStateSql("p");
+
+/**
+ * Stopped, with nothing for the sender to look at: the lists show it as
+ * 待重新发送 or 正在转入🐟额 (standing.ts), not as 发放异常.
+ */
+const HELD = `COALESCE((${heldForRecipientSql("p")}) OR (${refusedConversionSql("p")}),0)`;
+
 type Row = {
   id: string;
   mode: "simulation" | "real";
   status: PaymentState;
   reason: string | null;
+  send_block_reason: string | null;
   confirmed_at: number | null;
+  conversion_id: string | null;
+  superseded_at: number | null;
   amount_minor: number;
   business_no: string;
   external_order_id: string | null;
@@ -107,14 +130,15 @@ async function summaryOf(
   const binds = activityId ? [authorId, activityId] : [authorId];
   const [totals, repairable] = await env.DB.batch([
     env.DB.prepare(`SELECT
-      COALESCE(SUM(CASE WHEN p.status='confirmed' THEN p.amount_minor ELSE 0 END),0) AS confirmedMinor,
-      COALESCE(SUM(CASE WHEN p.status='confirmed' THEN 1 ELSE 0 END),0) AS confirmedCount,
-      COALESCE(SUM(CASE WHEN p.status NOT IN ('confirmed','failed') THEN p.amount_minor ELSE 0 END),0) AS openMinor,
-      COALESCE(SUM(CASE WHEN p.status NOT IN ('confirmed','failed') THEN 1 ELSE 0 END),0) AS openCount,
-      COALESCE(SUM(CASE WHEN p.status='attention' THEN 1 ELSE 0 END),0) AS attentionCount,
-      COALESCE(SUM(CASE WHEN p.status='failed' THEN 1 ELSE 0 END),0) AS failedCount
+      COALESCE(SUM(CASE WHEN ${STATE}='confirmed' THEN p.amount_minor ELSE 0 END),0) AS confirmedMinor,
+      COALESCE(SUM(CASE WHEN ${STATE}='confirmed' THEN 1 ELSE 0 END),0) AS confirmedCount,
+      COALESCE(SUM(CASE WHEN ${STATE} NOT IN ('confirmed','failed') THEN p.amount_minor ELSE 0 END),0) AS openMinor,
+      COALESCE(SUM(CASE WHEN ${STATE} NOT IN ('confirmed','failed') THEN 1 ELSE 0 END),0) AS openCount,
+      COALESCE(SUM(CASE WHEN ${STATE}='attention' AND NOT ${HELD} THEN 1 ELSE 0 END),0) AS attentionCount,
+      COALESCE(SUM(CASE WHEN ${STATE}='attention' AND ${HELD} THEN 1 ELSE 0 END),0) AS heldCount,
+      COALESCE(SUM(CASE WHEN ${STATE}='failed' THEN 1 ELSE 0 END),0) AS failedCount
       FROM payment_tasks p JOIN claims c ON c.id=p.claim_id JOIN activities a ON a.id=c.activity_id
-      WHERE ${scopeSql(activityId)}`).bind(...binds),
+      WHERE ${listedSql(activityId)}`).bind(...binds),
     // The same rule as the detail's canRepairCredentials: an unconfirmed
     // real payment whose order's Client ID is no longer the merchant's,
     // and whose key for it was rejected.
@@ -123,7 +147,7 @@ async function summaryOf(
           COALESCE((SELECT i.corrected_client_id FROM payment_identity_corrections i
             WHERE i.task_id=p.id ORDER BY i.version DESC LIMIT 1), p.client_id) AS client_id
         FROM payment_tasks p JOIN claims c ON c.id=p.claim_id JOIN activities a ON a.id=c.activity_id
-        WHERE ${scopeSql(activityId)} AND +p.mode='real' AND p.status NOT IN ('confirmed','failed')
+        WHERE ${listedSql(activityId)} AND +p.mode='real' AND ${STATE} NOT IN ('confirmed','failed')
       ), latest AS (
         SELECT e.id, e.created_at, e.client_id, m.client_id AS current_client_id,
           (SELECT cr.verification_status || ':' || COALESCE(cr.verification_reason,'')
@@ -141,6 +165,7 @@ async function summaryOf(
         openMinor: number;
         openCount: number;
         attentionCount: number;
+        heldCount: number;
         failedCount: number;
       }
     | undefined;
@@ -151,6 +176,7 @@ async function summaryOf(
     openAmount: formatAmount(Number(row?.openMinor ?? 0)),
     openCount: Number(row?.openCount ?? 0),
     attentionCount: Number(row?.attentionCount ?? 0),
+    heldCount: Number(row?.heldCount ?? 0),
     failedCount: Number(row?.failedCount ?? 0),
     repairableCount: ids.length,
     firstRepairableId: ids[0]?.id ?? null,
@@ -186,12 +212,12 @@ export async function listAccountPayments(
   // A 红包's place is its latest payment, so its payments stay together:
   // one window over the listed payments, each read once.
   const rows = await env.DB.prepare(`WITH mine AS (
-      SELECT p.id, p.mode, p.status, p.reason, p.confirmed_at, p.amount_minor, p.business_no,
-        p.external_order_id, p.created_at, p.next_run_at, p.claim_id, p.merchant_id,
+      SELECT p.id, p.mode, ${STATE} AS status, p.reason, p.send_block_reason, p.confirmed_at,
+        p.conversion_id, p.superseded_at, p.amount_minor, p.business_no, p.external_order_id, p.created_at, p.next_run_at, p.claim_id, p.merchant_id,
         c.activity_id, c.user_id AS claimant_id,
         MAX(p.created_at) OVER (PARTITION BY c.activity_id) AS group_at
       FROM payment_tasks p JOIN claims c ON c.id=p.claim_id JOIN activities a ON a.id=c.activity_id
-      WHERE ${scopeSql(activityId)}
+      WHERE ${listedSql(activityId)}
     )
     SELECT m.*, u.username, u.display_name, u.avatar_url
     FROM mine m LEFT JOIN users u ON u.id=m.claimant_id
@@ -202,7 +228,10 @@ export async function listAccountPayments(
     .all<Row>();
   const items = rows.results.slice(0, 20);
   const last = items.at(-1);
-  const summary = await summaryOf(env, authorId, activityId);
+  const [summary, standings] = await Promise.all([
+    summaryOf(env, authorId, activityId),
+    paymentStandings(env, items.map(standingRow)),
+  ]);
   const ids = [...new Set(items.map((row) => row.activity_id))];
   const groups: Record<string, AccountPaymentGroup> = {};
   if (ids.length > 0) {
@@ -214,7 +243,7 @@ export async function listAccountPayments(
       env.DB.prepare(
         `SELECT c.activity_id AS id, COALESCE(SUM(p.amount_minor),0) AS minor
         FROM payment_tasks p JOIN claims c ON c.id=p.claim_id
-        WHERE p.source='claim' AND p.status='confirmed' AND c.activity_id IN (${ids.map(() => "?").join(",")})
+        WHERE p.source='claim' AND ${listedPaymentSql("p")} AND ${STATE}='confirmed' AND c.activity_id IN (${ids.map(() => "?").join(",")})
         GROUP BY c.activity_id`,
       )
         .bind(...ids)
@@ -237,7 +266,10 @@ export async function listAccountPayments(
     }
   }
   return {
-    items: items.map(paymentOf),
+    items: items.map((row) => ({
+      ...paymentOf(row),
+      ...standings.get(row.id),
+    })),
     activities: groups,
     summary,
     total:
@@ -263,7 +295,10 @@ export async function listAccountPayments(
   };
 }
 
-/** One payment of the account's 红包, wherever its merchant now stands. */
+/**
+ * One payment of the account's 红包, wherever its merchant now stands: one
+ * 转入🐟额 took the place of too, opened from the other's page.
+ */
 export async function accountPaymentDetail(
   env: ApiBindings,
   authorId: string,

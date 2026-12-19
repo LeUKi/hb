@@ -2,6 +2,7 @@
 // look, every 转入 and 调整.
 import { databaseNow } from "../activities/lifecycle";
 import type { ApiBindings } from "../env";
+import { refusedLatelySql } from "../payments/current";
 import { credentialVerificationView } from "../payments/verification";
 import { startOfBeijingDay } from "../runtime/day";
 import { listApiKeys } from "./api-keys";
@@ -109,19 +110,35 @@ SELECT
       ON i.transfer_id=o.transfer_id AND i.kind='transfer_in' AND i.user_id=t.to_user_id AND i.available_delta_minor=t.amount_minor
       WHERE o.transfer_id=t.id AND o.kind='transfer_out' AND o.user_id=t.from_user_id AND -o.available_delta_minor=t.amount_minor))
     OR (t.destination='credit' AND NOT EXISTS(SELECT 1 FROM balance_withdrawals w WHERE w.id=t.withdrawal_id
-      AND w.user_id=t.from_user_id AND w.debit_minor=t.amount_minor AND w.recipient_id=t.recipient_external_id))) AS count`;
+      AND w.user_id=t.from_user_id AND w.debit_minor=t.amount_minor AND w.recipient_id=t.recipient_external_id)))
+  -- 转入🐟额 (claim-convert-design §8.6): one that is done put its 🐟 in, once;
+  -- 🐟 naming one belong to one that is done; its payment over 10 minutes ago,
+  -- it is settled.
+  + (SELECT COUNT(*) FROM claim_conversions v WHERE v.status='done' AND NOT EXISTS(
+    SELECT 1 FROM balance_entries e WHERE e.claim_id=v.claim_id AND e.kind='hongbao' AND e.lock_id=v.id
+      AND e.user_id=v.user_id AND e.available_delta_minor=v.credit_minor))
+  + (SELECT COUNT(*) FROM claim_conversions v JOIN balance_entries e ON e.claim_id=v.claim_id AND e.kind='hongbao'
+    WHERE e.lock_id=v.id AND v.status!='done')
+  + (SELECT COUNT(*) FROM claim_conversions v JOIN payment_tasks p ON p.conversion_id=v.id
+    WHERE v.status='sending' AND p.status IN ('confirmed','failed') AND p.updated_at < ${databaseNow} - 600000) AS count`;
 
-/** For 网站管理 · 概览's 需要留意: the 转入 and 转出 to look at. */
+/**
+ * For 网站管理 · 概览's 需要留意: the 转入 and 转出 to look at, and the
+ * rewards Credit refused to pay over for 转入🐟额 lately.
+ */
 export async function balanceAttentionCounts(env: ApiBindings) {
   const row = await env.DB.prepare(`SELECT
     (SELECT COUNT(*) FROM balance_topups t WHERE ${NEEDS_LOOK}) AS topups,
-    (SELECT COUNT(*) FROM balance_withdrawals w WHERE ${withdrawalNeedsLook()}) AS withdrawals`).first<{
+    (SELECT COUNT(*) FROM balance_withdrawals w WHERE ${withdrawalNeedsLook()}) AS withdrawals,
+    (SELECT COUNT(*) FROM claim_conversions v WHERE ${refusedLatelySql()}) AS conversions`).first<{
     topups: number;
     withdrawals: number;
+    conversions: number;
   }>();
   return {
     topups: Number(row?.topups ?? 0),
     withdrawals: Number(row?.withdrawals ?? 0),
+    conversions: Number(row?.conversions ?? 0),
   };
 }
 

@@ -350,6 +350,8 @@ test.describe("网站管理的加注", () => {
       tipEnabled: true,
       tipPasswordFreeEnabled: true,
       creditVerifyEnabled: false,
+      claimConvertEnabled: false,
+      claimConvertFeePercent: 15,
       updatedAt: Date.now() - 3_600_000,
     };
     const sent: Record<string, unknown>[] = [];
@@ -369,6 +371,9 @@ test.describe("网站管理的加注", () => {
           recentChanges: [],
         },
       }),
+    );
+    await page.route("**/api/admin/claim-conversions", (route) =>
+      route.fulfill({ status: 404, json: { error: {} } }),
     );
     await page.route("**/api/admin/balance/settings", (route) => {
       if (route.request().method() === "PATCH") {

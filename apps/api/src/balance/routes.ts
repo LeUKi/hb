@@ -25,6 +25,7 @@ import {
 } from "../auth/session";
 import type { ApiContext } from "../env";
 import { codeHongbaoOffer } from "../judge/check";
+import { readConversionTerms } from "../payments/convert";
 import { flushPaymentOutbox } from "../payments/scheduler";
 import { requireAppOrigin } from "../security/http";
 import {
@@ -161,6 +162,8 @@ export const balanceRoutes = new Hono<ApiContext>()
         withdrawMaxMinor: settings.withdrawMaxMinor,
         hongbaoEnabled: settings.hongbaoEnabled,
         transferEnabled: settings.transferEnabled,
+        claimConvertEnabled: settings.claimConvertEnabled,
+        claimConvertFeePercent: settings.claimConvertFeePercent,
         /** Why a 转账 cannot go to a Credit account now, if it cannot. */
         transferToCreditBlock: toCredit?.code ?? null,
         topupMinMinor: BALANCE_LIMITS.topupMinMinor,
@@ -189,10 +192,11 @@ export const balanceRoutes = new Hono<ApiContext>()
   // while 🐟额红包 are on and there is something to send.
   .get("/me/balance/hongbao", async (c) => {
     const session = await requireAuth(c);
-    const [settings, account, code] = await Promise.all([
+    const [settings, account, code, conversion] = await Promise.all([
       readBalanceSettings(c.env),
       readAccount(c.env, session.user.id),
       codeHongbaoOffer(c.env, session.user.id),
+      readConversionTerms(c.env),
     ]);
     return c.json({
       /** 🐟额红包 are on at all. */
@@ -201,6 +205,13 @@ export const balanceRoutes = new Hono<ApiContext>()
       availableMinor: account.availableMinor,
       /** 加注's switch (docs/raise-design.md §3.8): 允许加注 may be set. */
       raise: settings.raiseEnabled,
+      /**
+       * 发放失败转入🐟额 is on, and there is a platform app to be paid
+       * (docs/claim-convert-design.md §7): a 商户直发 红包 may turn it on.
+       * Left out of the JSON otherwise; not a spread, which doubles the
+       * answer's type once more than TypeScript takes (TS2589).
+       */
+      convert: conversion ? { feePercent: conversion.feePercent } : undefined,
       /** 代码判定红包 may be sent: new versions left to deploy today. */
       ...(code ? { code } : {}),
       /**

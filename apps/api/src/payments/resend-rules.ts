@@ -16,8 +16,9 @@ export async function recipientRejections(
     `SELECT task_id AS taskId, MIN(finished_at) AS first, COUNT(*) AS count
       FROM payment_attempts
       WHERE task_id IN (${taskIds.map(() => "?").join(",")})
-        AND operation='send' AND outcome='rejected' AND reason='recipient'
-        AND no_order_evidence='protocol_rejection_v1' AND finished_at IS NOT NULL
+        AND operation='send' AND outcome='rejected' AND reason='recipient' AND finished_at IS NOT NULL
+        AND (no_order_evidence='protocol_rejection_v1'
+          OR EXISTS(SELECT 1 FROM payment_tasks t WHERE t.id=task_id AND t.mode='simulation'))
       GROUP BY task_id`,
   )
     .bind(...taskIds)
@@ -30,26 +31,45 @@ export async function recipientRejections(
   );
 }
 
-/** A task stopped by 收款人不存在 alone, with no order anywhere. */
+/**
+ * A task stopped by 收款人不存在 alone, with no order anywhere. A
+ * conversion's payment (docs/claim-convert-design.md) is none: it is the
+ * 站长's account that is missing, and the claimant has nothing to send again.
+ * A simulated payment keeps no first_send_at, policy or evidence (§10).
+ */
 export function heldForRecipient(task: PaymentTaskRow) {
   return (
-    task.mode === "real" &&
     task.source === "claim" &&
-    task.recoveryPolicy === "claim_same_order_v1" &&
+    task.conversionId === null &&
     task.status === "attention" &&
     task.sendBlockReason === "recipient" &&
     !task.unknownOutcome &&
-    task.firstSendAt !== null &&
     task.externalOrderId === null &&
     task.orderObservedAt === null &&
-    task.sendAcknowledgedAt === null
+    task.sendAcknowledgedAt === null &&
+    (task.mode === "simulation" ||
+      (task.recoveryPolicy === "claim_same_order_v1" &&
+        task.firstSendAt !== null))
   );
+}
+
+/** SQL: the same, with nothing in flight either. */
+export function heldForRecipientSql(alias: "p" | "payment_tasks") {
+  return `${alias}.source='claim' AND ${alias}.conversion_id IS NULL
+    AND ${alias}.status='attention' AND ${alias}.send_block_reason='recipient'
+    AND ${alias}.unknown_outcome=0 AND ${alias}.external_order_id IS NULL
+    AND ${alias}.order_observed_at IS NULL AND ${alias}.send_acknowledged_at IS NULL
+    AND (${alias}.mode='simulation'
+      OR (${alias}.recovery_policy='claim_same_order_v1' AND ${alias}.first_send_at IS NOT NULL))
+    AND NOT EXISTS(SELECT 1 FROM payment_attempts a WHERE a.task_id=${alias}.id AND a.finished_at IS NULL)`;
 }
 
 /** A claim's payment that ended 未发出 for want of a Credit account. */
 export function unsentForRecipient(task: PaymentTaskRow) {
   return (
     task.source === "claim" &&
+    task.conversionId === null &&
+    task.supersededAt === null &&
     task.status === "failed" &&
     task.sendBlockReason === "recipient"
   );

@@ -170,12 +170,16 @@ const databaseNow =
   "CAST((julianday('now') - 2440587.5) * 86400000 AS INTEGER)";
 
 /**
- * As the row keeps it. 允许加注 is a column alone: the version before it refuses
- * a configuration with a key it does not know, and must still read what this
- * one saved, should it have to come back.
+ * As the row keeps it. 允许加注 and 改发到对方的🐟额 are columns alone: the version
+ * before them refuses a configuration with a key it does not know, and must
+ * still read what this one saved, should it have to come back.
  */
 function configJson(config: object) {
-  return JSON.stringify({ ...config, allowRaise: undefined });
+  return JSON.stringify({
+    ...config,
+    allowRaise: undefined,
+    convertToBalance: undefined,
+  });
 }
 
 function storedConfig(input: ActivityInput): StoredConfig {
@@ -209,6 +213,15 @@ function storedConfig(input: ActivityInput): StoredConfig {
     showRecipientTime: undefined,
     showRecipientAmount: undefined,
   };
+}
+
+/**
+ * Whether a refused payment goes into its claimant's 🐟额
+ * (docs/claim-convert-design.md §7). Only 商户直发 LDC has one to refuse;
+ * a save without the choice keeps `stored`, as a page from before it sends.
+ */
+function convertsToBalance(input: LdcActivityInput, stored: boolean) {
+  return fundingOf(input) === "merchant" && (input.convertToBalance ?? stored);
 }
 
 /**
@@ -257,6 +270,7 @@ export function configuration(row: ActivityRow): StoredConfig {
     joinSquare: row.joinSquare,
     allowTokens: row.allowTokens,
     allowRaise: row.allowRaise,
+    convertToBalance: row.convertToBalance,
   } as StoredConfig;
 }
 
@@ -895,6 +909,7 @@ export async function createActivity(
   const now = Date.now();
   const config = {
     ...storedConfig(input.activity),
+    convertToBalance: convertsToBalance(input.activity, false),
     scope: await resolveScope(env, input.activity.scope),
     blocked: await resolveBlocked(env, input.activity.blocked),
     points: pointsSystem ? snapshotOf(pointsSystem) : undefined,
@@ -916,8 +931,8 @@ export async function createActivity(
   try {
     await env.DB.batch([
       env.DB.prepare(`INSERT INTO activities
-        (id, author_id, creation_request_id, creation_digest, title, reward_type, participation_mode, merchant_id, payment_mode, funding, force_dedicated, join_square, topic_id, post_number, allocation, config, total_count, draw_state, created_at, updated_at, points_system_id, allow_tokens, allow_raise)
-        VALUES (?, CASE WHEN ?=0 OR EXISTS(SELECT 1 FROM users WHERE id=? AND active=1) THEN ? ELSE NULL END, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`).bind(
+        (id, author_id, creation_request_id, creation_digest, title, reward_type, participation_mode, merchant_id, payment_mode, funding, force_dedicated, join_square, topic_id, post_number, allocation, config, total_count, draw_state, created_at, updated_at, points_system_id, allow_tokens, allow_raise, convert_to_balance)
+        VALUES (?, CASE WHEN ?=0 OR EXISTS(SELECT 1 FROM users WHERE id=? AND active=1) THEN ? ELSE NULL END, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`).bind(
         id,
         1,
         authorId,
@@ -946,6 +961,7 @@ export async function createActivity(
         pointsSystem?.id ?? null,
         Number(config.allowTokens ?? true),
         Number(config.allowRaise ?? false),
+        Number(config.convertToBalance),
       ),
       insertPasswordRows(env.DB, passwords),
       insertInventoryRows(env.DB, inventory),
@@ -1018,6 +1034,18 @@ export async function updateActivity(
     input = { ...input, activity: withShareCap(input.activity) };
   }
   const config = storedConfig(input.activity);
+  // 对方没有 Credit 账户时，改发到对方的🐟额: opened or timed, its claimants
+  // may be counting on it (docs/claim-convert-design.md §7).
+  if (
+    fixed &&
+    row.convertToBalance &&
+    input.activity.convertToBalance === false
+  )
+    invalidActivity("开启“对方没有 Credit 账户时，改发到对方的🐟额”后不能关闭");
+  config.convertToBalance = convertsToBalance(
+    input.activity,
+    row.convertToBalance,
+  );
   // 领取范围 is fixed once opened (docs/claim-scope-design.md §1).
   const storedScope = configuration(row).scope;
   if (fixed) {
@@ -1240,7 +1268,7 @@ export async function updateActivity(
       title = ?, reward_type = ?, participation_mode = ?, merchant_id = ?, payment_mode = ?, funding = ?, force_dedicated = ?, join_square = ?, topic_id = ?, post_number = ?, allocation = ?, config = ?,
       -- Opened, it is what 加名额 made it, not the config's (raise-design §4.6).
       total_count = CASE WHEN opened_at IS NULL THEN ? ELSE total_count END,
-      draw_state = ?, updated_at = ?, deadline = ?, points_system_id = ?, allow_tokens = ?, allow_raise = ?
+      draw_state = ?, updated_at = ?, deadline = ?, points_system_id = ?, allow_tokens = ?, allow_raise = ?, convert_to_balance = ?
       WHERE id = ?`).bind(
       input.version,
       authorId,
@@ -1270,6 +1298,7 @@ export async function updateActivity(
       Number(config.allowTokens ?? true),
       // 允许加注: the same.
       Number(config.allowRaise ?? false),
+      Number(config.convertToBalance),
       id,
     ),
   ];

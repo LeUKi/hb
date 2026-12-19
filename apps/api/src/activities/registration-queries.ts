@@ -16,6 +16,7 @@ import { createDb } from "../db/client";
 import { activities, activityRegistrations, claims, users } from "../db/schema";
 import type { ApiBindings } from "../env";
 import { ownStanding } from "../judge/ledger";
+import { currentPaymentSql } from "../payments/current";
 import { activityPointsOf } from "../points/funding";
 import { decryptString, encryptString } from "../security/crypto";
 import {
@@ -487,7 +488,7 @@ export async function listParticipations(
  */
 export const claimAmount = `COALESCE(p.amount_minor, i.amount_minor, 0)`;
 export const claimJoins = `FROM claims c JOIN activities a ON a.id=c.activity_id
-      LEFT JOIN payment_tasks p ON p.claim_id=c.id AND p.source='claim'
+      LEFT JOIN payment_tasks p ON p.claim_id=c.id AND p.source='claim' AND ${currentPaymentSql("p")}
       LEFT JOIN reward_inventory i ON i.activity_id=c.activity_id AND i.id=c.inventory_id AND i.kind='ldc'`;
 /**
  * 自领 (docs/self-claim-design.md) counts in neither sum, nor the 排行榜;

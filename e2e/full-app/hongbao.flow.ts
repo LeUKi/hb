@@ -7,7 +7,7 @@ import {
   encodeActivityEmoji,
   type ManagedActivity,
 } from "../../packages/contracts/src";
-import { fullAppMerchant } from "./ldc-fixture";
+import { ensurePlatformApp, fullAppMerchant } from "./ldc-fixture";
 import {
   localOnly,
   origin,
@@ -531,4 +531,98 @@ test("没有 Credit 账户：领取被拒，注册后自己重新发送一次就
   expect(again.status()).toBe(409);
   await author.context.close();
   await latecomer.context.close();
+});
+
+test("没有 Credit 账户：选转入🐟额，作者的商户发给站长，Credit 站确认后记进🐟额", async ({
+  browser,
+}) => {
+  // 网站设置: the platform app, whose 站长 the LDC goes to, and the switch.
+  const admin = await account(browser, "author");
+  await admin.page.goto("/admin/settings");
+  await waitForBoot(admin.page);
+  await ensurePlatformApp(admin.page);
+  const { settings } = (await (
+    await admin.context.request.get("/api/admin/balance/settings")
+  ).json()) as { settings: Record<string, unknown> & { version: number } };
+  const { version, updatedAt: _u, ...current } = settings;
+  const switched = await admin.context.request.patch(
+    "/api/admin/balance/settings",
+    {
+      headers: { Origin: origin, "X-CSRF-Token": admin.csrf },
+      data: {
+        ...current,
+        expectedVersion: version,
+        claimConvertEnabled: true,
+        claimConvertFeePercent: 15,
+      },
+    },
+  );
+  expect(switched.status(), await switched.text()).toBe(200);
+
+  // Someone else's 红包: the 站长's own would not go through Credit.
+  const sender = await account(browser, "directAuthor");
+  const merchant = await fullAppMerchant(
+    sender.context,
+    sender.csrf,
+    origin,
+    "hb_full_app_merchant_c1a1c0de",
+  );
+  const headers = { Origin: origin, "X-CSRF-Token": sender.csrf };
+  const title = `完整应用转入🐟额 ${randomUUID().slice(0, 8)}`;
+  const created = await sender.context.request.post("/api/activities", {
+    headers,
+    data: {
+      requestId: randomUUID(),
+      activity: {
+        ...emptyActivityInput(),
+        title,
+        participationMode: "direct",
+        merchantId: merchant.id,
+        deadline: { mode: "duration", value: 1, unit: "days" },
+        money: { mode: "fixed", totalAmount: "0.30", count: 3 },
+        convertToBalance: true,
+      },
+    },
+  });
+  expect(created.status(), await created.text()).toBe(200);
+  const activity = ((await created.json()) as { activity: ManagedActivity })
+    .activity;
+  const opened = await sender.context.request.post(
+    `/api/me/activities/${activity.id}/open`,
+    { headers, data: { version: activity.version } },
+  );
+  expect(opened.status(), await opened.text()).toBe(200);
+
+  const claimant = await account(browser, "accountless");
+  await waitOutCooldown(claimant.page);
+  await claimant.page.goto(`/🧧/${encodeActivityEmoji(activity.id)}`);
+  await waitForBoot(claimant.page);
+  await claimant.page.getByRole("button", { name: "领取红包" }).click();
+  const main = claimant.page.locator("main");
+  await expect(
+    main.getByText("转入🐟额：扣除 15% 的分发费后到账 0.08 🐟。"),
+  ).toBeVisible({ timeout: 15_000 });
+  await main.getByRole("button", { name: "转入🐟额" }).click();
+  await claimant.page
+    .getByRole("dialog", { name: "确定转入🐟额？" })
+    .getByRole("button", { name: "转入🐟额" })
+    .click();
+  await expect(main.getByText("已转入🐟额", { exact: true })).toBeVisible({
+    timeout: 40_000,
+  });
+  const credited = await participation(claimant.context, activity.id);
+  expect(credited.claim?.payment).toMatchObject({
+    status: "confirmed",
+    conversion: { status: "done", credit: "0.08" },
+  });
+
+  // In their 🐟额, which this reward opened.
+  await main.getByRole("link", { name: "查看🐟额" }).click();
+  await claimant.page.waitForURL(/\/balance$/);
+  await expect(
+    claimant.page.getByRole("button", { name: `奖励转入「${title}」` }),
+  ).toContainText("0.08");
+  await admin.context.close();
+  await sender.context.close();
+  await claimant.context.close();
 });

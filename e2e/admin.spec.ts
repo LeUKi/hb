@@ -9,7 +9,9 @@ import type {
   AdminUserDetail,
   AdminUserListItem,
   AttemptRateLimitsResponse,
+  ClaimConvertStats,
   MerchantPaymentDetail,
+  PaymentConversion,
 } from "../packages/contracts/src";
 import {
   csrfToken,
@@ -372,6 +374,8 @@ test.describe("网站管理", () => {
                 topupFeePercent: 12,
                 withdrawFeePercent: 12,
                 withdrawMaxMinor: 100_000,
+                claimConvertEnabled: false,
+                claimConvertFeePercent: 15,
                 allowlistEnabled: true,
                 allowlist: [],
                 updatedAt: Date.now() - hour,
@@ -397,9 +401,17 @@ test.describe("网站管理", () => {
         });
       },
     );
+    // 网站设置 reads them beside 发放失败转入🐟额: none made yet.
+    await answer(page, "claim-conversions", () => ({
+      stats: {
+        paid: { count: 0, amount: "0.00", credit: "0.00" },
+        direct: { count: 0, credit: "0.00" },
+        sending: 0,
+      } satisfies ClaimConvertStats,
+    }));
   });
 
-  test("概览：八项检查（含🐟额两项），不为零的能打开筛好的列表", async ({
+  test("概览：九项检查（含🐟额三项），不为零的能打开筛好的列表", async ({
     page,
   }) => {
     await mockSession(page, admin);
@@ -430,6 +442,7 @@ test.describe("网站管理", () => {
         staleMaintenance: 1,
         balanceTopups: 0,
         balanceWithdrawals: 2,
+        balanceConversions: 1,
       },
       paymentsByMode: [
         { mode: "real", status: "attention", count: 1, oldestAgeSeconds: 7200 },
@@ -444,13 +457,22 @@ test.describe("网站管理", () => {
           reason: "job_failed",
           stale: true,
         },
+        {
+          job: "payment_conversions",
+          scheduledAt: now - 60_000,
+          startedAt: now - 60_000,
+          finishedAt: now - 59_000,
+          status: "succeeded",
+          reason: null,
+          stale: false,
+        },
       ],
     };
     await answer(page, "overview", () => overview);
     const payments = await answer(page, "payments", () => list([payment()]));
     await openApp(page, "/admin");
     await expect(
-      page.getByText("4 项不为零，点开看具体是哪些。"),
+      page.getByText("5 项不为零，点开看具体是哪些。"),
     ).toBeVisible();
     await expect(
       page.getByRole("link", { name: /要看一下的转入/ }),
@@ -458,6 +480,13 @@ test.describe("网站管理", () => {
     await expect(
       page.getByRole("link", { name: /卡住的转出/ }),
     ).toHaveAttribute("href", "/admin/balance");
+    // Every job the server runs has its row.
+    for (const name of [
+      "未发出的付款收尾和自动转入",
+      "转入🐟额结算兜底",
+      "超额度的付款收尾",
+    ])
+      await expect(page.getByText(name, { exact: true })).toBeVisible();
     await expect(page.getByText("草稿 4 个")).toBeVisible();
     await expect(page.getByText("付款发送已暂停")).toBeVisible();
     await expect(page.getByText("最久等了 2 小时")).toBeVisible();
@@ -472,6 +501,19 @@ test.describe("网站管理", () => {
     await expect
       .poll(() => payments.map((query) => query.get("status")))
       .toContain("attention");
+
+    // 转入🐟额被拒: the payments page, narrowed to the ones it counts.
+    await page.goBack();
+    await page.getByRole("link", { name: /转入🐟额被拒/ }).click();
+    await expect(page).toHaveURL(
+      /\/admin\/payments\?anomaly=conversion_refused$/,
+    );
+    await expect(
+      page.getByRole("button", { name: "转入🐟额被拒", exact: true }),
+    ).toHaveAttribute("aria-pressed", "true");
+    await expect
+      .poll(() => payments.map((query) => query.get("anomaly")))
+      .toContain("conversion_refused");
   });
 
   test("红包：筛选写进地址并发给服务器，详情读口令个数和付款", async ({
@@ -706,6 +748,137 @@ test.describe("网站管理", () => {
     // 上次发送, however far back, and what the upstream said to it.
     await expect(pane.getByText(/结果未知 · HTTP 400/)).toBeVisible();
     await expect(pane.getByText("对方说：数据库忙，请稍后再试")).toBeVisible();
+  });
+
+  // 发放失败转入🐟额 (docs/claim-convert-design.md §2.2, §8.6).
+  test("付款：转入🐟额的两笔都列，写法和标记不同，转入记录里能去另一笔", async ({
+    page,
+  }) => {
+    await mockSession(page, admin);
+    const conversion: PaymentConversion = {
+      role: "payment",
+      via: "payment",
+      status: "sending",
+      credit: "15.98",
+      feePercent: 15,
+      triggeredBy: "lapse",
+      creditedAt: null,
+      otherId: "11111111-2222-4333-8444-555555555561",
+    };
+    const sent = payment({
+      id: "11111111-2222-4333-8444-555555555562",
+      status: "failed",
+      reason: "recipient",
+      amount: "18.80",
+      recipientId: "1",
+      recipientUsername: "owner",
+      conversion: { ...conversion, status: "failed" },
+    });
+    const refused = payment({
+      id: "11111111-2222-4333-8444-555555555561",
+      status: "failed",
+      reason: "converted",
+      amount: "18.80",
+      conversion: { ...conversion, role: "original", otherId: sent.id },
+    });
+    const own = payment({
+      id: "11111111-2222-4333-8444-555555555563",
+      status: "failed",
+      reason: "converted",
+      amount: "2.20",
+      recipientDisplayName: "小红",
+      conversion: {
+        ...conversion,
+        role: "original",
+        via: "direct",
+        status: "done",
+        credit: "1.87",
+        triggeredBy: "claimant",
+        creditedAt: new Date().toISOString(),
+        otherId: null,
+      },
+    });
+    const held = payment({
+      id: "11111111-2222-4333-8444-555555555564",
+      status: "attention",
+      reason: "recipient",
+      recipientDisplayName: "小蓝",
+      resendUntil: new Date(Date.now() + 8 * 60_000).toISOString(),
+      convertsAfter: true,
+    });
+    const all = [sent, refused, own, held];
+    const queries = await answer(page, "payments", (url) => {
+      const q = url.searchParams.get("q");
+      const refusedOnly =
+        url.searchParams.get("anomaly") === "conversion_refused";
+      return list(
+        all.filter(
+          (item) =>
+            (!q || item.id === q) && (!refusedOnly || item.id === sent.id),
+        ),
+      );
+    });
+    for (const item of all)
+      await answer(page, `payments/${item.id}`, () => {
+        const detail = paymentDetail();
+        return {
+          ...detail,
+          view:
+            item === sent && detail.view
+              ? {
+                  ...detail.view,
+                  id: sent.id,
+                  status: "failed" as const,
+                  reason: "convert",
+                  amount: sent.amount,
+                  conversion: sent.conversion,
+                }
+              : null,
+          payment: { ...detail.payment, ...item },
+        };
+      });
+    await openApp(page, "/admin/payments");
+    const rows = page.getByRole("listitem").filter({ hasText: "周末红包" });
+    await expect(rows).toHaveCount(4);
+    // Failed, the state alone would not say it was a 转入.
+    await expect(rows.nth(0)).toContainText("转入🐟额");
+    await expect(rows.nth(0)).toContainText("发放失败");
+    await expect(rows.nth(1)).toContainText("已改为转入🐟额");
+    await expect(rows.nth(2)).toContainText("已转入🐟额");
+    // Its claimant's move, as the sender's list has it.
+    await expect(rows.nth(3)).toContainText("待重新发送");
+
+    // Narrowed to the refused ones: the other payment is searched for.
+    await page.getByRole("button", { name: "转入🐟额被拒" }).click();
+    await expect
+      .poll(() => queries.at(-1)?.get("anomaly"))
+      .toBe("conversion_refused");
+    await expect(rows).toHaveCount(1);
+    await rows.nth(0).getByRole("button").click();
+    const pane = page.getByRole("complementary", { name: "详情" });
+    await expect(pane.getByRole("heading", { name: "转入记录" })).toBeVisible();
+    for (const text of [
+      "18.80 LDC",
+      "15%",
+      "15.98 🐟",
+      "到期自动",
+      "转入失败",
+      "小满 @xiaoman",
+      "站长的 Credit 账户 · LINUX DO ID 1",
+      "@owner",
+    ])
+      await expect(pane.getByText(text, { exact: true })).toBeVisible();
+    // 经过 is about the 红包's sender, not whoever reads it here.
+    await expect(
+      pane.getByText("18.80 LDC 由红包作者的商户发给站长的 Credit 账户"),
+    ).toBeVisible();
+    await pane.getByRole("link", { name: "原来的付款" }).click();
+    await expect(page).toHaveURL(/\/admin\/payments$/);
+    await expect(page.getByRole("searchbox", { name: "搜索付款" })).toHaveValue(
+      refused.id,
+    );
+    await expect(pane.getByText("已改为转入🐟额")).toBeVisible();
+    await expect(pane.getByRole("link", { name: "转入的付款" })).toBeVisible();
   });
 
   test("站长：付款卡住超过三小时，头像上有红点，用户卡片里网站管理写几笔要处理", async ({
@@ -1250,6 +1423,129 @@ test.describe("网站管理", () => {
     await expect(page.getByRole("textbox", { name: "首页" })).toHaveValue("8");
   });
 
+  // 发放失败转入🐟额 (docs/claim-convert-design.md §8.6).
+  test("网站设置：发放失败转入🐟额的开关、数字和费率，保存后发出去的带这两项，操作记录写得出来", async ({
+    page,
+  }) => {
+    await mockSession(page, admin);
+    await mockRateLimits(page);
+    await answer(page, "audit", () =>
+      list([
+        {
+          id: "change-5",
+          type: "balance_settings",
+          actorUserId: admin.id,
+          actorDisplayName: admin.displayName,
+          actorAvatarUrl: null,
+          previousVersion: 4,
+          nextVersion: 5,
+          before: { claimConvertEnabled: false, claimConvertFeePercent: 15 },
+          after: { claimConvertEnabled: true, claimConvertFeePercent: 12 },
+          createdAt: Date.now(),
+        },
+      ]),
+    );
+    let stats: ClaimConvertStats = {
+      paid: { count: 10, amount: "82.00", credit: "69.70" },
+      direct: { count: 2, credit: "3.74" },
+      sending: 3,
+    };
+    await answer(page, "claim-conversions", () => ({ stats }));
+    let saved: Record<string, unknown> = {
+      version: 4,
+      topupEnabled: true,
+      topupOpenEnabled: false,
+      withdrawEnabled: true,
+      topupFeePercent: 12,
+      withdrawFeePercent: 12,
+      withdrawMaxMinor: 100_000,
+      hongbaoEnabled: true,
+      raiseEnabled: false,
+      transferEnabled: true,
+      pageEnabled: true,
+      tipEnabled: true,
+      tipPasswordFreeEnabled: true,
+      creditVerifyEnabled: false,
+      claimConvertEnabled: false,
+      claimConvertFeePercent: 15,
+      updatedAt: Date.now() - hour,
+    };
+    const sent: Record<string, unknown>[] = [];
+    await page.route(
+      (url) => url.pathname === "/api/admin/balance/settings",
+      (route) => {
+        if (route.request().method() === "PATCH") {
+          const { expectedVersion, ...next } = route
+            .request()
+            .postDataJSON() as Record<string, unknown> & {
+            expectedVersion: number;
+          };
+          sent.push(next);
+          saved = {
+            ...next,
+            version: expectedVersion + 1,
+            updatedAt: Date.now(),
+          };
+          return route.fulfill({ json: { settings: saved } });
+        }
+        return route.fulfill({
+          json: {
+            settings: saved,
+            recentChanges: [],
+            platformApp: null,
+            owner: null,
+          },
+        });
+      },
+    );
+    await openApp(page, "/admin/settings");
+    const fish = page.getByRole("region", { name: "🐟额" });
+    const toggle = fish.getByRole("switch", { name: "发放失败转入🐟额" });
+    const told =
+      "开着时，商户直发的 LDC 红包可以由作者开启“对方没有 Credit 账户时，改发到对方的🐟额”：Credit 站找不到领取者的账户时，作者的商户把这一份发给平台应用所在的 Credit 账户，Credit 站确认后系统给领取者记🐟。关掉后不再新转入，已经在转入的照常完成。还没有平台应用，开着也不会转入。";
+    await expect(toggle).toHaveAttribute("aria-checked", "false");
+    await expect(toggle).toHaveAccessibleDescription(
+      `${told}作者的商户已付到平台账户 10 笔，共 82.00 LDC，记入 69.70 🐟；3 笔正在转入。你自己发的红包直接记入 2 笔，共 3.74 🐟。`,
+    );
+    const fee = fish.getByRole("textbox", { name: "奖励转入的费率" });
+    await expect(fee).toHaveValue("15");
+    await expect(
+      fish.getByText(
+        "填 Credit 站最高一档的分发费率，0–50。领取者到账的🐟 = 面额 − 面额 × 费率。",
+      ),
+    ).toBeVisible();
+    // Over Credit's highest: not saved.
+    await fee.fill("60");
+    await expect(fish.getByText("请填 0–50 的整数")).toBeVisible();
+    await expect(
+      fish.getByRole("button", { name: "保存🐟额设置" }),
+    ).toHaveAttribute("aria-disabled", "true");
+    await fee.fill("12");
+    await toggle.click();
+    await fish.getByRole("button", { name: "保存🐟额设置" }).click();
+    await expect(fish.getByText("已保存，立即生效")).toBeVisible();
+    expect(sent).toEqual([
+      expect.objectContaining({
+        claimConvertEnabled: true,
+        claimConvertFeePercent: 12,
+      }),
+    ]);
+    await expect(toggle).toHaveAttribute("aria-checked", "true");
+
+    // A half with nothing to say is left out.
+    stats = { ...stats, direct: { count: 0, credit: "0.00" }, sending: 0 };
+    await openApp(page, "/admin/settings");
+    await expect(toggle).toHaveAccessibleDescription(
+      `${told}作者的商户已付到平台账户 10 笔，共 82.00 LDC，记入 69.70 🐟。`,
+    );
+    await openApp(page, "/admin/audit");
+    await expect(
+      page.getByText("发放失败转入🐟额 关 → 开；奖励转入的费率 15% → 12%", {
+        exact: true,
+      }),
+    ).toBeVisible();
+  });
+
   // 转入对所有人开放 (docs/topup-open-design.md §3.1).
   test("网站设置：🐟额里有“转入对所有人开放”和它的说明，打开后保存，发出去的带 topupOpenEnabled", async ({
     page,
@@ -1271,6 +1567,8 @@ test.describe("网站管理", () => {
       tipEnabled: true,
       tipPasswordFreeEnabled: true,
       creditVerifyEnabled: false,
+      claimConvertEnabled: false,
+      claimConvertFeePercent: 15,
       updatedAt: Date.now() - hour,
     };
     const sent: Record<string, unknown>[] = [];

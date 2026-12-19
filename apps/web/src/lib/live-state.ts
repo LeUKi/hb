@@ -1,6 +1,7 @@
 import type {
   JudgeAnnouncement,
   JudgeView,
+  PaymentView,
   PublicActivity,
   RaiseEntry,
 } from "@hb/contracts";
@@ -114,12 +115,23 @@ export const paymentOpen = (payment?: { status: string } | null) =>
       payment.status !== "failed",
   );
 
+/**
+ * A payment that moves with nobody doing anything: one on its way, or one
+ * held for its claimant that 转入🐟额 follows by itself (api: live.ts
+ * liveWaiting). Worth the live channel; the second is no reason to poll.
+ */
+export const paymentMoves = (
+  payment?: { status: string; convert?: PaymentView["convert"] } | null,
+) =>
+  paymentOpen(payment) ||
+  Boolean(payment?.status === "attention" && payment.convert);
+
 /** This person's part of a 红包 that can still move: a payment, a draw. */
 export function participationOpen(data: ParticipationCache | undefined) {
   const registration = data?.registration;
   return (
-    paymentOpen(data?.claim?.payment) ||
-    paymentOpen(registration?.claim?.payment) ||
+    paymentMoves(data?.claim?.payment) ||
+    paymentMoves(registration?.claim?.payment) ||
     registration?.status === "registered" ||
     registration?.status === "drawing"
   );

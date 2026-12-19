@@ -392,6 +392,94 @@ describe("LDC activity allocation and durable payment responsibility", () => {
     });
   });
 
+  it("keeps 改发到对方的🐟额 for 商户直发 alone, unchanged when left out, and never off once open (claim-convert-design §7)", async () => {
+    const stored = async (id: string) =>
+      env.DB.prepare(
+        "SELECT convert_to_balance AS value FROM activities WHERE id=?",
+      )
+        .bind(id)
+        .first<number>("value");
+    const save = async (
+      saved: ManagedActivity,
+      change: Partial<LdcActivityInput>,
+    ) => {
+      const { convertToBalance: _left, ...rest } =
+        saved.config as LdcActivityInput;
+      return request(`/api/me/activities/${saved.id}`, owner, "PATCH", {
+        version: saved.version,
+        activity: { ...rest, ...change },
+      });
+    };
+    const ok = async (response: Response) => {
+      expect(response.status).toBe(200);
+      return ((await response.json()) as { activity: ManagedActivity })
+        .activity;
+    };
+    const value = (saved: ManagedActivity) =>
+      (saved.config as LdcActivityInput).convertToBalance;
+
+    // Made without it, as by a page from before it: off.
+    const older = await create(config(), false);
+    expect([value(older), await stored(older.id)]).toEqual([false, 0]);
+    // Not of a 红包 that pays in 🐟.
+    await env.DB.prepare(
+      "UPDATE balance_settings SET hongbao_enabled=1 WHERE id='global'",
+    ).run();
+    const fish = await create(
+      config({ funding: "balance", merchantId: "", convertToBalance: true }),
+      false,
+    );
+    expect([value(fish), await stored(fish.id)]).toEqual([false, 0]);
+
+    const draft = await create(config({ convertToBalance: true }), false);
+    expect([value(draft), await stored(draft.id)]).toEqual([true, 1]);
+    const kept = await ok(await save(draft, { title: "改了标题" }));
+    expect([value(kept), await stored(kept.id)]).toEqual([true, 1]);
+    const off = await ok(await save(kept, { convertToBalance: false }));
+    expect([value(off), await stored(off.id)]).toEqual([false, 0]);
+    // Moved to 🐟额: off with it.
+    const on = await ok(await save(off, { convertToBalance: true }));
+    const moved = await ok(
+      await save(on, { funding: "balance", merchantId: "" }),
+    );
+    expect([value(moved), await stored(moved.id)]).toEqual([false, 0]);
+
+    const refused = async (saved: ManagedActivity) => {
+      const response = await save(saved, { convertToBalance: false });
+      expect(response.status).toBe(400);
+      expect(
+        ((await response.json()) as { error: { code: string } }).error.code,
+      ).toBe("INVALID_ACTIVITY");
+      expect(await stored(saved.id)).toBe(1);
+    };
+    // Open: turned on, left as it is by a page that does not know it, not off.
+    const open = await create();
+    expect(value(open)).toBe(false);
+    const turnedOn = await ok(await save(open, { convertToBalance: true }));
+    expect([value(turnedOn), await stored(open.id)]).toEqual([true, 1]);
+    const retitled = await ok(await save(turnedOn, { title: "进行中改标题" }));
+    expect([value(retitled), await stored(open.id)]).toEqual([true, 1]);
+    await refused(retitled);
+
+    // 定时开放: the same.
+    const waiting = await create(config({ convertToBalance: true }), false);
+    const timed = await ok(
+      await request(
+        `/api/me/activities/${waiting.id}/schedule`,
+        owner,
+        "POST",
+        {
+          version: waiting.version,
+          at: new Date(Date.now() + 3_600_000).toISOString(),
+        },
+      ),
+    );
+    await refused(timed);
+    expect(value(await ok(await save(timed, { title: "定时改标题" })))).toBe(
+      true,
+    );
+  });
+
   it("rolls allocation back when payment task insertion fails and recovers the same submission", async () => {
     const activity = await create(
       config({ forceDedicated: true, joinSquare: true }),

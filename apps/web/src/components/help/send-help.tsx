@@ -432,7 +432,9 @@ export const sendChapters: HelpChapter[] = [
         a: (
           <>
             <p>
-              在红包页“你发的红包”里点“编辑”。开放后还能改标题、关联帖子、加入红包广场（只能打开）、说明、数量展示、领取前人机验证、允许用令牌领和允许加注。口令红包进行中还能添加口令（合计最多{" "}
+              在红包页“你发的红包”里点“编辑”。开放后还能改标题、关联帖子、加入红包广场（只能打开）、说明、数量展示、领取前人机验证、允许用令牌领、允许加注和对方没有
+              Credit
+              账户时改发到🐟额（只能打开）。口令红包进行中还能添加口令（合计最多{" "}
               {ACTIVITY_LIMITS.passwords}{" "}
               个），已有的口令不能改也不能删。红包结束前还能改黑名单。
             </p>
@@ -539,18 +541,39 @@ export const sendChapters: HelpChapter[] = [
           </>
         ),
       },
-      // source: apps/web/src/components/views/payment-view.tsx (StateNote), apps/web/src/lib/payment-display.ts (paymentReason recipient), packages/contracts/src/payments.ts (PAYMENT_LABELS)
+      // source: docs/claim-convert-design.md §8.1, §8.8; apps/web/src/components/hongbao-form/settings-sheet.tsx
+      {
+        id: "q-no-credit-claimant",
+        q: "领取者没有 Credit 账户怎么办？",
+        a: (
+          <>
+            <p>
+              从 LDC 商户发 LDC 时，“更多设置”里有“对方没有 Credit
+              账户时，改发到对方的🐟额”的，可以开启；站长没有开放时不显示这一项。开启后，LINUX
+              DO Credit 站找不到领取者的账户时，这一份由你的商户发给站长的
+              Credit 账户，系统再记入对方的🐟额。你付出的 LDC
+              和每日额度与发给对方本人相同。开放后仍可开启，开启后不能关闭。
+            </p>
+            <p>这一份照样算已发放，付款记录里写“转入 @某某 的🐟额”。</p>
+          </>
+        ),
+      },
+      // source: apps/web/src/components/views/payment-view.tsx (StateNote), apps/web/src/lib/payment-display.ts (payoutLabel, paymentReason recipient), packages/contracts/src/payments.ts (PAYMENT_LABELS)
       {
         id: "q-payment-failed",
-        q: "某一笔显示“发放异常”或“发放失败”",
+        q: "某一笔显示“待重新发送”“发放异常”或“发放失败”",
         a: (
           <>
             <ul className="grid gap-1.5">
               <li>
+                <Label>待重新发送</Label>
+                ：收款人还没有 LINUX DO Credit 账户，领取者开好账户后可以在{" "}
+                {PAYMENT_RESEND_MINUTES}{" "}
+                分钟内自己重新发送一次，不用你操作。红包开启了“改发到对方的🐟额”的，逾期会自动转入对方的🐟额。
+              </li>
+              <li>
                 <Label>发放异常</Label>
-                ：这一笔不会自动重新发送，也不会重复付款，点开能看到原因和经过。原因是收款人还没有
-                LINUX DO Credit 账户的，领取者开好账户后可以在{" "}
-                {PAYMENT_RESEND_MINUTES} 分钟内自己重新发送一次，不用你操作。
+                ：这一笔不会自动重新发送，也不会重复付款，点开能看到原因和经过。
               </li>
               <li>
                 <Label>发放失败</Label>

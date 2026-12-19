@@ -2,6 +2,7 @@ import type {
   BalanceAdjustmentInput,
   BalanceInviteLink,
   BalanceTopup,
+  ClaimConvertStats,
   CreateInviteLinkInput,
   PlatformApp,
   SavePlatformAppInput,
@@ -114,6 +115,27 @@ async function write<T>(
 
 const key = (identity: string, ...rest: unknown[]) =>
   adminKey(identity, "balance", ...rest);
+
+/**
+ * 发放失败转入🐟额 so far (docs/claim-convert-design.md §8.6), under its
+ * switch: read with the page, once.
+ */
+export function useClaimConvertStats() {
+  const identity = useAdminIdentity();
+  return useQuery({
+    queryKey: key(identity, "claim-conversions"),
+    queryFn: async ({ signal }) =>
+      (
+        await readResponse<{ stats: ClaimConvertStats }>(
+          await fetch("/api/admin/claim-conversions", {
+            signal,
+            cache: "no-store",
+          }),
+        )
+      ).stats,
+    retry: false,
+  });
+}
 
 export function useBalanceOverview() {
   const identity = useAdminIdentity();

@@ -27,8 +27,16 @@ export function transferPaymentRemark(sender: string) {
 }
 
 /**
+ * What the 站长 reads with the payment 转入🐟额 makes for a claim: whose
+ * 🐟额 it goes into (docs/claim-convert-design.md §6.2).
+ */
+export function conversionPaymentRemark(claimant: string) {
+  return `hb.lafi.sh 奖励转入🐟额 @${claimant}`;
+}
+
+/**
  * The remark for a claim's payment, read when it is sent (a title edited
- * since reads as it is now), a 转出's, or a 转账's to a Credit account.
+ * since reads as it is now), or its 转入🐟额's, a 转出's, or a 转账's to a Credit account.
  * Anything else, or a failed read, sends the plain "Linux DO reward" (a
  * 转账's falls back to the 转出's): a remark never holds a payment up.
  */
@@ -38,6 +46,7 @@ export async function paymentRemark(
     claimId: string | null;
     source?: string;
     withdrawalId?: string | null;
+    conversionId?: string | null;
   },
 ) {
   if (task.source === "withdrawal") {
@@ -64,6 +73,16 @@ export async function paymentRemark(
   }
   if (!task.claimId) return undefined;
   try {
+    if (task.conversionId) {
+      const claimant = await env.DB.prepare(
+        "SELECT u.username FROM claim_conversions v JOIN users u ON u.id=v.user_id WHERE v.id=?",
+      )
+        .bind(task.conversionId)
+        .first<{ username: string }>();
+      return claimant?.username
+        ? conversionPaymentRemark(claimant.username)
+        : undefined;
+    }
     const row = await env.DB.prepare(
       `SELECT u.username AS author,a.title FROM claims c
        JOIN activities a ON a.id=c.activity_id

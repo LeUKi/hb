@@ -1,10 +1,60 @@
 import {
+  CONVERSION_REFUSALS,
+  type MerchantPayment,
   type MerchantPaymentDetail,
+  PAYMENT_LABELS,
   PAYMENT_RESEND_MINUTES,
   PAYOUT_FUNDS_WAIT_DAYS,
   type PaymentView,
 } from "@hb/contracts";
+import { type ChipTone, paymentTone } from "./hongbao-text";
 import { openingLabel } from "./roster-time";
+
+/** A conversion as either side reads it. */
+type AnyConversion = PaymentView["conversion"] | MerchantPayment["conversion"];
+
+/** What a payment's state is read from: the claimant's view or the sender's. */
+type LabelledPayment = Pick<PaymentView, "status" | "reason"> & {
+  resendUntil?: string;
+  convertsAfter?: true;
+  conversion?: AnyConversion;
+};
+
+/** Which of the claim's two payments a sender's row is; null for a claimant. */
+const rowOf = (conversion: AnyConversion) =>
+  conversion && "role" in conversion ? conversion : null;
+
+/**
+ * A reward's state in words, one function for the claimant, the sender and
+ * the 站长 (docs/claim-convert-design.md §2): its 转入🐟额 first, then
+ * 待重新发送 while its claimant can still send it again, then PAYMENT_LABELS.
+ */
+export function payoutLabel(payment: LabelledPayment): {
+  text: string;
+  tone: ChipTone;
+} {
+  const { status, reason, resendUntil, conversion } = payment;
+  const row = rowOf(conversion);
+  // With via direct there is no other payment: the refused one stands for it.
+  if (row?.role === "original" && row.via === "payment")
+    return { text: "已改为转入🐟额", tone: "neutral" };
+  if (conversion?.status === "done")
+    return { text: "已转入🐟额", tone: "success" };
+  if (
+    conversion?.status === "waiting" ||
+    // The sender's side of waiting: its claimant's time is over, and the
+    // 5-minute job is to convert it.
+    (payment.convertsAfter && !resendUntil && status !== "failed") ||
+    // Refused by Credit: the same job ends it. The 站长's list has it as is.
+    (conversion?.status === "sending" &&
+      status !== "failed" &&
+      (status !== "attention" || CONVERSION_REFUSALS.includes(reason ?? "")))
+  )
+    return { text: "正在转入🐟额", tone: "warning" };
+  if (status === "attention" && reason === "recipient" && resendUntil)
+    return { text: "待重新发送", tone: "warning" };
+  return { text: PAYMENT_LABELS[status], tone: paymentTone(status) };
+}
 
 /**
  * 发放失败, and why: one sentence for each page that shows it (sweep
@@ -12,15 +62,26 @@ import { openingLabel } from "./roster-time";
  * ends so in three ways (migrations 0070 and 0076): its merchant short of
  * funds through the whole wait, no Credit account by the end of its
  * 重新发送, or a share over 800 LDC the day's limit refused on two days
- * (docs/payout-cap-design.md §3). The claimant reads of the 红包作者's
- * merchant and their own account; the sender and the 站长, of the 商户
- * and the 收款人.
+ * (docs/payout-cap-design.md §3). A 转入🐟额 Credit refused is a fourth
+ * (docs/claim-convert-design.md §2.1, §8.4). The claimant reads of the
+ * 红包作者's merchant and their own account; the sender and the 站长, of the
+ * 商户 and the 收款人.
  */
 export function failedPaymentNote(
-  payment: Pick<PaymentView, "reason">,
+  payment: Pick<PaymentView, "reason"> & { conversion?: AnyConversion },
   reader: "claimant" | "sender" = "sender",
 ) {
   const claimant = reader === "claimant";
+  if (
+    payment.reason === "convert" ||
+    // As the 站长's pages have it, in the payment's own reason.
+    (rowOf(payment.conversion)?.role === "payment" &&
+      payment.reason !== "funds" &&
+      payment.reason !== "quota")
+  )
+    return claimant
+      ? "系统未能把这份奖励转入🐟额，本次奖励发放已终止。"
+      : "Credit 站拒绝了这笔付款，未能转入对方的🐟额，本次发放已终止。";
   if (payment.reason === "funds")
     return claimant
       ? `红包作者的 LDC 商户余额不足，系统自动重试 ${PAYOUT_FUNDS_WAIT_DAYS} 天仍未成功，本次奖励发放已终止。`
@@ -118,6 +179,27 @@ export function paymentReason(
     credential_unavailable: "当前凭证暂时无法验证，奖励已锁定，等待恢复付款。",
   };
   return labels[reason] ?? fallback;
+}
+
+/**
+ * Why a sender's payment is held up: as paymentReason, but one that 转入🐟额
+ * follows says so (docs/claim-convert-design.md §8.4).
+ */
+export function heldPaymentReason(
+  payment: Pick<MerchantPayment, "reason" | "convertsAfter">,
+) {
+  return payment.convertsAfter && payment.reason === "recipient"
+    ? `收款人还没有 LINUX DO Credit 账户，发放已暂停；领取者可在 ${PAYMENT_RESEND_MINUTES} 分钟内重新发送一次或转入🐟额，逾期系统将自动转入对方的🐟额。`
+    : paymentReason(payment.reason);
+}
+
+/**
+ * Whether this row is the money that went into the claimant's 🐟额: the
+ * payment to the 站长, or, when the sender is the 站长, the refused one.
+ */
+export function convertedPayment(payment: Pick<MerchantPayment, "conversion">) {
+  const { conversion } = payment;
+  return conversion?.role === "payment" || conversion?.via === "direct";
 }
 
 export function paymentNextAction(action: MerchantPaymentDetail["nextAction"]) {

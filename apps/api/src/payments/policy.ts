@@ -1,7 +1,7 @@
 import type { ApiBindings } from "../env";
 import { allowsRealSending, readPlatformControls } from "../runtime/controls";
 import type { PaymentTaskRow } from "./adapter";
-import { claimBusinessNoSql } from "./business-no";
+import { claimBusinessNoSql, conversionBusinessNoSql } from "./business-no";
 import {
   claimPaymentParameterDigest,
   effectiveClaimPaymentTask,
@@ -121,12 +121,41 @@ export async function paymentParameterDigest(
   ).join("");
 }
 
-/** Rechecked in the send-intent batch; ending an activity never cancels its debts. */
+/**
+ * Rechecked in the send-intent batch; ending an activity never cancels its
+ * debts. A claim's own payment goes to its claimant, 转入🐟额's to the 站长
+ * its conversion names.
+ */
 export function claimPaymentIdentitySql(alias: "p" | "payment_tasks") {
   return `${alias}.source='claim' AND ${alias}.mode='real'
     AND ${alias}.claim_id IS NOT NULL AND ${alias}.acceptance_id IS NULL
     AND ${alias}.recovery_policy='claim_same_order_v1'
-    AND ${claimBusinessNoSql(alias)}
+    AND ((${alias}.conversion_id IS NULL AND ${originalIdentitySql(alias)})
+      OR (${alias}.conversion_id IS NOT NULL AND ${conversionIdentitySql(alias)}))`;
+}
+
+/**
+ * Against what the conversion was made with, not the platform app as it is
+ * now: changing that must not leave a payment at the head of its merchant's
+ * line that can never go (docs/claim-convert-design.md §6.2).
+ */
+function conversionIdentitySql(alias: "p" | "payment_tasks") {
+  return `${conversionBusinessNoSql(alias)}
+    AND EXISTS(SELECT 1 FROM claim_conversions v
+      JOIN activities a ON a.id=v.activity_id
+      JOIN merchants m ON m.id=a.merchant_id
+      WHERE v.id=${alias}.conversion_id AND v.claim_id=${alias}.claim_id
+        AND v.status='sending' AND v.via='payment'
+        AND v.merchant_id=${alias}.merchant_id AND v.client_id=${alias}.client_id
+        AND v.business_no=${alias}.business_no AND v.amount_minor=${alias}.amount_minor
+        AND v.recipient_id=${alias}.recipient_id AND v.recipient_username=${alias}.recipient_username
+        AND a.reward_type='ldc' AND a.payment_mode='real' AND a.opened_at IS NOT NULL
+        AND a.merchant_id=${alias}.merchant_id AND m.author_id=a.author_id AND m.mode='real'
+        AND EXISTS(SELECT 1 FROM merchant_client_ids x WHERE x.merchant_id=m.id AND x.client_id=${alias}.client_id))`;
+}
+
+function originalIdentitySql(alias: "p" | "payment_tasks") {
+  return `${claimBusinessNoSql(alias)}
     AND EXISTS(SELECT 1 FROM claims c
       JOIN activities a ON a.id=c.activity_id
       JOIN reward_inventory r ON r.id=c.inventory_id AND r.activity_id=a.id

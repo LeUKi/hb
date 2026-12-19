@@ -21,12 +21,18 @@ import {
 } from "../src/activities/service";
 import { app } from "../src/app";
 import { adminBalanceOverview } from "../src/balance/admin";
-import { adjustBalance, listRecords, readAccount } from "../src/balance/ledger";
+import {
+  adjustBalance,
+  type BalanceHongbaoView,
+  listRecords,
+  readAccount,
+} from "../src/balance/ledger";
 import { createDb } from "../src/db/client";
 import { sessions, users } from "../src/db/schema";
 import type { ApiBindings } from "../src/env";
 import { sha256Hex } from "../src/security/crypto";
 import { advanceAttemptCooldown } from "./advance-attempt-cooldown";
+import * as convert from "./claim-convert-fixtures";
 
 // 🐟额红包 (docs/balance-design.md §14): the author's 🐟额 locked at
 // opening, each claim credited on the spot, the rest given back at the end.
@@ -461,4 +467,63 @@ describe("🐟额红包 on Stage", () => {
     expect(result.result).toBe("claimed");
     expect((await readAccount(stage, claimer.id)).availableMinor).toBe(100);
   });
+});
+
+describe("奖励转入 in 明细 (docs/claim-convert-design.md §8.5)", () => {
+  it("lists each with its 红包 and what came in, every page in order, none twice and none missing", async () => {
+    await convert.setUpSiteOwner();
+    const claimant = await convert.person();
+    const times = Array.from({ length: 23 }, (_, index) => {
+      // Some at the same moment: the id tells them apart.
+      return convert.now + 10 + Math.floor(index / 2);
+    });
+    const made: { id: string; activityId: string }[] = [];
+    for (const at of times) {
+      const f = await convert.claimed({ claimant });
+      const conversion = convert.conversionOf(f);
+      await convert.insert("claim_conversions", conversion);
+      await convert.supersede(f);
+      const payment = convert.paymentOf(f, conversion);
+      await convert.insert("payment_tasks", payment);
+      await convert.confirm(payment.id);
+      await convert.finish(conversion.id, at);
+      await convert.credit(conversion, { created_at: at });
+      made.push({ id: conversion.id, activityId: f.activityId });
+    }
+    // One on its way yet, and 🐟 of another kind among them.
+    const sending = await convert.claimed({ claimant });
+    await convert.insert("claim_conversions", convert.conversionOf(sending));
+    await give({ id: claimant.id, cookie: "" }, "1.00");
+
+    for (const [filter, count] of [
+      ["hongbao", 23],
+      ["all", 24],
+    ] as const) {
+      const rows: BalanceHongbaoView[] = [];
+      let cursor: string | undefined;
+      let pages = 0;
+      let items = 0;
+      do {
+        const page = await listRecords(bindings, claimant.id, filter, cursor);
+        items += page.items.length;
+        for (const item of page.items)
+          if (item.type === "hongbao") rows.push(item.hongbao);
+        cursor = page.nextCursor ?? undefined;
+        pages++;
+      } while (cursor);
+      expect(pages).toBe(2);
+      expect(items).toBe(count);
+      expect(rows).toHaveLength(made.length);
+      expect(new Set(rows.map((row) => row.id))).toEqual(
+        new Set(made.map(({ id }) => id)),
+      );
+      for (const row of rows)
+        expect(row).toMatchObject({
+          kind: "converted",
+          title: "转入测试",
+          amountMinor: 1598,
+          activityId: made.find(({ id }) => id === row.id)?.activityId,
+        });
+    }
+  }, 30_000);
 });

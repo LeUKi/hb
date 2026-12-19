@@ -52,8 +52,14 @@ const inputs: { label: string; example: string; note: string }[] = [
   { label: schemeLabels.command, example: "/history", note: "进入站内页面" },
 ];
 
-/** What each payout state means to the one who claimed (PAYMENT_LABELS). */
-const payoutStates: [PaymentState, string][] = [
+/**
+ * What each payout state means to the one who claimed, in the words of its
+ * tag (PAYMENT_LABELS; payoutLabel in lib/payment-display.ts).
+ */
+const payoutStates: [
+  PaymentState | "待重新发送" | "正在转入🐟额" | "已转入🐟额",
+  string,
+][] = [
   ["pending", "排着队，马上就发。"],
   ["sending", "正在发给 Credit 站。"],
   [
@@ -64,13 +70,20 @@ const payoutStates: [PaymentState, string][] = [
     "waiting",
     `奖励暂未发放，比如红包作者的 LDC 商户余额不足；补足后自动接着发放，${PAYOUT_FUNDS_WAIT_DAYS} 天后仍不足就终止发放。`,
   ],
+  [
+    "待重新发送",
+    `LINUX DO Credit 站找不到你的账户，奖励暂未发放。${PAYMENT_RESEND_MINUTES} 分钟内可以在红包页上重新发送一次；有“转入🐟额”按钮的，也可以选它。`,
+  ],
+  ["正在转入🐟额", "这份奖励正在转入你在红包站的🐟额，Credit 站确认后就到账。"],
+  ["已转入🐟额", "扣除分发费后，已经记入你在红包站的🐟额。"],
   ["confirmed", "到账了。"],
   [
     "attention",
-    "发放停了下来，不会自动重新发送，也不会重复付款；红包页上写着原因和能做什么，比如没有 Credit 账户时自己重新发送。",
+    "发放停了下来，不会自动重新发送，也不会重复付款；红包页上写着原因和能做什么。",
   ],
   ["failed", "本次发放已终止，红包页上写着原因。"],
 ];
+const stateLabels: Partial<Record<string, string>> = PAYMENT_LABELS;
 
 function InputTable() {
   return (
@@ -282,7 +295,9 @@ export const claimChapters: HelpChapter[] = [
           <ul className="grid gap-1.5">
             {payoutStates.map(([state, meaning]) => (
               <li key={state}>
-                <b className="font-medium text-ink">{PAYMENT_LABELS[state]}</b>
+                <b className="font-medium text-ink">
+                  {stateLabels[state] ?? state}
+                </b>
                 ：{meaning}
               </li>
             ))}
@@ -296,6 +311,9 @@ export const claimChapters: HelpChapter[] = [
           <>
             <p>
               {`领 LDC 要有 LINUX DO Credit 账户，没有时这一笔先不发。去 Credit 站开好账户，在被拒后 ${PAYMENT_RESEND_MINUTES} 分钟内回到红包站的红包页点“重新发送”（只能一次），就会到账；过了时间，这一份就不再发放。`}
+            </p>
+            <p>
+              {`如果红包作者开启了“对方没有 Credit 账户时，改发到对方的🐟额”，结果卡上还有“转入🐟额”：奖励扣除分发费后记入你在红包站的🐟额，按下前会写明到账多少。${PAYMENT_RESEND_MINUTES} 分钟内没有选择，或者重新发送后仍未找到账户，系统会自动转入，并发一封私信。`}
             </p>
             <CreditVerify variant="help" />
           </>

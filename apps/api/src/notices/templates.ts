@@ -126,8 +126,11 @@ export function payoutFailed(
     activityId: string;
     title: string;
     amount: string;
-    /** Why: the sender's balance (default), or one share over the day's limit. */
-    reason?: "funds" | "quota";
+    /**
+     * Why: the sender's balance (default), one share over the day's limit,
+     * or Credit refused the 站长's payment of a 转入🐟额.
+     */
+    reason?: "funds" | "quota" | "convert";
   },
 ): Notice {
   const name = nameOf(input.title);
@@ -137,9 +140,39 @@ export function payoutFailed(
       [
         input.reason === "quota"
           ? `你在${name}领到的 ${input.amount}，超过了红包作者在 Credit 站每天能发出的额度，第二天重试仍未成功，发放已终止。`
-          : `你在${name}领到的 ${input.amount}，因红包作者的 Credit 余额不足，系统自动重试 ${PAYOUT_FUNDS_WAIT_DAYS} 天仍未成功，发放已终止。`,
+          : input.reason === "convert"
+            ? `LINUX DO Credit 站未找到你的账户，系统也未能把你在${name}领到的 ${input.amount} 转入🐟额，发放已终止。`
+            : `你在${name}领到的 ${input.amount}，因红包作者的 Credit 余额不足，系统自动重试 ${PAYOUT_FUNDS_WAIT_DAYS} 天仍未成功，发放已终止。`,
       ],
       { label: "查看红包", url: hongbaoUrl(env, input.activityId) },
+      off(env),
+    ),
+  };
+}
+
+/**
+ * 奖励自动转入🐟额 (docs/claim-convert-design.md §8.7): no Credit account,
+ * and the claimant did not choose in time, or sent it again in vain.
+ */
+export function claimConverted(
+  env: ApiBindings,
+  input: {
+    title: string;
+    /** "18.80 LDC" as claimed, and "15.98 🐟" as credited. */
+    amount: string;
+    credit: string;
+    feePercent: number;
+  },
+): Notice {
+  const name = nameOf(input.title);
+  return {
+    subject: subjectOf(`${name}的奖励已转入🐟额`),
+    body: bodyOf(
+      [
+        `LINUX DO Credit 站未找到你的账户，你在${name}领到的 ${input.amount} 没有发到 Credit 账户。红包作者开启了“对方没有 Credit 账户时，改发到对方的🐟额”，系统已把这份奖励转入你在红包站的🐟额：扣除 ${input.feePercent}% 的分发费后，到账 ${input.credit}。`,
+        "以后想换成 LDC，可以注册 Credit 账户后从🐟额转出，Credit 站会再收一次分发费。",
+      ],
+      { label: "查看🐟额", url: `${originOf(env)}/balance` },
       off(env),
     ),
   };

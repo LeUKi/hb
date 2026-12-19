@@ -219,15 +219,14 @@ export function useCurrentParticipation(
 }
 
 /**
- * Sends the viewer's payment again after the upstream found no LINUX DO
- * Credit account for them (api: payments/resend.ts): only while its
- * `resendUntil` lasts. The page reads where it went from the answer, and
- * hears the rest over the live channel.
+ * What the viewer does about a payment Credit found no account for: the
+ * page reads where it went from the answer, and hears the rest over the
+ * live channel.
  */
-export function useResendPayment(
+function useHeldPaymentWrite<Input extends { claimId: string }>(
   userId: string,
-  csrfToken: string,
   activityId: string,
+  request: (input: Input) => Promise<{ claim: ClaimDetail }>,
 ) {
   const queryClient = useQueryClient();
   const account = useAccountSession(userId, "session");
@@ -235,14 +234,8 @@ export function useResendPayment(
   return useMutation({
     gcTime: 0,
     onMutate: () => ({ identity: account.captureIdentity() }),
-    mutationFn: async (claimId: string) =>
-      readResponse<{ claim: ClaimDetail }>(
-        await api.api.me.claims[":id"].resend.$post(
-          { param: { id: claimId } },
-          { headers: { "X-CSRF-Token": csrfToken } },
-        ),
-      ),
-    onSuccess: async ({ claim }, _claimId, context) => {
+    mutationFn: request,
+    onSuccess: async ({ claim }, _input, context) => {
       if (!account.isCurrentIdentity(context?.identity)) return;
       await queryClient.cancelQueries({ queryKey: key, exact: true });
       queryClient.setQueryData<ParticipationCache>(key, (previous) =>
@@ -260,12 +253,78 @@ export function useResendPayment(
         predicate: (query) => query.queryKey[2] !== "participation",
       });
     },
-    onError: (_error, _claimId, context) => {
+    onError: (_error, _input, context) => {
       // Refused (too late, or it moved): show where it stands now.
       if (account.isCurrentIdentity(context?.identity))
         void queryClient.invalidateQueries({ queryKey: key, exact: true });
     },
   });
+}
+
+/**
+ * Sends the viewer's payment again after the upstream found no LINUX DO
+ * Credit account for them (api: payments/resend.ts): only while its
+ * `resendUntil` lasts.
+ */
+export function useResendPayment(
+  userId: string,
+  csrfToken: string,
+  activityId: string,
+) {
+  return useHeldPaymentWrite<{ claimId: string }>(
+    userId,
+    activityId,
+    async ({ claimId }) =>
+      readResponse<{ claim: ClaimDetail }>(
+        await api.api.me.claims[":id"].resend.$post(
+          { param: { id: claimId } },
+          { headers: { "X-CSRF-Token": csrfToken } },
+        ),
+      ),
+  );
+}
+
+/**
+ * 转入🐟额 (docs/claim-convert-design.md §6.3): the same payment into the
+ * viewer's 🐟额 instead, for the `credit` they were shown; refused when it
+ * is no longer that. Outside the typed client, so a plain request.
+ */
+export function useConvertPayment(
+  userId: string,
+  csrfToken: string,
+  activityId: string,
+) {
+  return useHeldPaymentWrite<{ claimId: string; credit: string }>(
+    userId,
+    activityId,
+    async ({ claimId, credit }) =>
+      readResponse<{ claim: ClaimDetail }>(
+        await fetch(`/api/me/claims/${encodeURIComponent(claimId)}/convert`, {
+          method: "POST",
+          credentials: "same-origin",
+          cache: "no-store",
+          headers: {
+            "Content-Type": "application/json",
+            "X-CSRF-Token": csrfToken,
+          },
+          body: JSON.stringify({ credit }),
+        }),
+      ),
+  );
+}
+
+/**
+ * Once the time to choose is over (docs/claim-convert-design.md §8.2), the
+ * viewer's claim is read again, once: the server says then how it goes on.
+ */
+export function useReadClaimAgain(userId: string, activityId: string) {
+  const queryClient = useQueryClient();
+  return useCallback(() => {
+    void queryClient.invalidateQueries({
+      queryKey: participationKey(userId, activityId),
+      exact: true,
+    });
+  }, [queryClient, userId, activityId]);
 }
 
 /**

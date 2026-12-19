@@ -1,6 +1,7 @@
 import { env } from "cloudflare:test";
 import { emptyActivityInput, type LdcActivityInput } from "@hb/contracts";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
+import { getClaimDetail } from "../src/activities/claim-queries";
 import {
   claimActivity,
   completeClaimSubmission,
@@ -16,7 +17,10 @@ import {
 import { createDb } from "../src/db/client";
 import { users } from "../src/db/schema";
 import type { ApiBindings } from "../src/env";
+import { convertClaimPayment } from "../src/payments/convert";
 import { createMerchant } from "../src/payments/merchants";
+import { endLapsedResends, resendClaimPayment } from "../src/payments/resend";
+import { runMerchantCycle } from "../src/payments/scheduler";
 
 const local = { ...env, APP_ENV: "local" } as ApiBindings;
 const externalEnvironments = ["staging", "production", undefined] as const;
@@ -202,4 +206,173 @@ describe("nonlocal historical simulation isolation", () => {
       ).toMatchObject({ version: second.version, rewardType: "ldc" });
     },
   );
+});
+
+describe("发放失败转入🐟额 with simulated payments, as on Stage (docs/claim-convert-design.md §10)", () => {
+  const stage = {
+    ...env,
+    APP_ENV: "staging",
+    STAGE_SIMULATED_PAYMENTS: "true",
+  } as ApiBindings;
+
+  /** A 红包 that converts, claimed by one the simulation has no account for. */
+  async function claimed() {
+    const siteOwner = await actor();
+    await env.DB.batch([
+      env.DB.prepare(
+        "UPDATE merchants SET usage_status='legacy' WHERE kind='platform'",
+      ),
+      env.DB.prepare(
+        `INSERT INTO merchants (id,author_id,request_id,request_digest,client_id,label,mode,kind,created_at,updated_at)
+          VALUES (?1,?2,?1,'test','platform_'||?1,'🐟额','real','platform',1,1)`,
+      ).bind(crypto.randomUUID(), siteOwner),
+      env.DB.prepare(
+        "UPDATE balance_settings SET claim_convert_enabled=1,claim_convert_fee_percent=15,version=version+1 WHERE id='global'",
+      ),
+    ]);
+    const f = await fixture(false);
+    const saved = await updateActivity(local, f.activity.id, f.owner, {
+      version: f.activity.version,
+      activity: {
+        ...f.input,
+        convertToBalance: true,
+        money: { mode: "fixed", count: 3, totalAmount: "56.40" },
+      },
+    });
+    await openActivity(local, saved.id, f.owner, saved.version);
+    await env.DB.prepare(
+      "UPDATE simulation_controls SET scenario='no_recipient' WHERE merchant_id=?",
+    )
+      .bind(f.merchant.id)
+      .run();
+    const result = await claimActivity(local, saved.id, f.recipient, submit());
+    if (!("claim" in result)) throw new Error("Not claimed");
+    return { ...f, siteOwner, claimId: result.claim.id };
+  }
+  type Claimed = Awaited<ReturnType<typeof claimed>>;
+  const payments = async (f: Claimed) =>
+    (
+      await env.DB.prepare(
+        `SELECT status,reason,send_block_reason AS block,recipient_id AS recipient,conversion_id IS NOT NULL AS converted
+          FROM payment_tasks WHERE claim_id=? ORDER BY conversion_id IS NOT NULL`,
+      )
+        .bind(f.claimId)
+        .all()
+    ).results;
+  /** The merchant's rounds, each when it is due, until nothing is to be done. */
+  async function settle(f: Claimed) {
+    for (let round = 0; round < 8; round++) {
+      await env.DB.prepare(
+        "UPDATE payment_tasks SET next_run_at=0 WHERE merchant_id=? AND status NOT IN ('attention','confirmed','failed')",
+      )
+        .bind(f.merchant.id)
+        .run();
+      if (!(await runMerchantCycle(stage, f.merchant.id)).processed) return;
+    }
+  }
+  const conversion = (f: Claimed) =>
+    env.DB.prepare(
+      "SELECT status,triggered_by AS trigger,credit_minor AS credit FROM claim_conversions WHERE claim_id=?",
+    )
+      .bind(f.claimId)
+      .first();
+  const available = (f: Claimed) =>
+    env.DB.prepare(
+      "SELECT available_minor AS minor FROM balance_accounts WHERE user_id=?",
+    )
+      .bind(f.recipient)
+      .first<number>("minor");
+  const held = {
+    status: "attention",
+    reason: "recipient",
+    block: "recipient",
+    converted: 0,
+  };
+
+  it("stops the refused payment alone, and credits the 🐟 once the 站长 is paid", async () => {
+    const f = await claimed();
+    await settle(f);
+    expect(await payments(f)).toMatchObject([held]);
+    expect(
+      await env.DB.prepare(
+        "SELECT paused_reason AS paused,active_task_id AS task FROM merchants WHERE id=?",
+      )
+        .bind(f.merchant.id)
+        .first(),
+    ).toEqual({ paused: null, task: null });
+    expect(
+      (await getClaimDetail(stage, f.claimId, f.recipient)).payment,
+    ).toMatchObject({
+      resendUntil: expect.any(String),
+      convert: { credit: "15.98", fee: "2.82", feePercent: 15 },
+    });
+    await convertClaimPayment(stage, f.recipient, f.claimId, 1598);
+    await settle(f);
+    expect(await payments(f)).toMatchObject([
+      { status: "failed", reason: "converted" },
+      {
+        status: "confirmed",
+        recipient: `simulation:${f.siteOwner}`,
+        converted: 1,
+      },
+    ]);
+    expect(await conversion(f)).toEqual({
+      status: "done",
+      trigger: "claimant",
+      credit: 1598,
+    });
+    expect(await available(f)).toBe(1598);
+  });
+
+  it("converts by itself one sent again and refused again", async () => {
+    const f = await claimed();
+    await settle(f);
+    await resendClaimPayment(stage, f.recipient, f.claimId);
+    await settle(f);
+    expect(await payments(f)).toMatchObject([held]);
+    expect(await endLapsedResends(stage)).toBe(1);
+    await settle(f);
+    expect(await conversion(f)).toMatchObject({
+      status: "done",
+      trigger: "refused",
+    });
+    expect(await available(f)).toBe(1598);
+  });
+
+  it("has the merchant's own object write the 已转入 letter", async () => {
+    const f = await claimed();
+    await settle(f);
+    await resendClaimPayment(stage, f.recipient, f.claimId);
+    await settle(f);
+    expect(await endLapsedResends(stage)).toBe(1);
+    const merchant = env.MERCHANT_DO.get(
+      env.MERCHANT_DO.idFromName(f.merchant.clientId),
+    );
+    const letters = async () =>
+      (
+        await env.DB.prepare("SELECT kind FROM notifications WHERE user_id=?")
+          .bind(f.recipient)
+          .all()
+      ).results;
+    expect(await letters()).toEqual([]);
+    await vi.waitFor(async () => {
+      await env.DB.prepare(
+        "UPDATE payment_tasks SET next_run_at=0 WHERE merchant_id=? AND status NOT IN ('attention','confirmed','failed')",
+      )
+        .bind(f.merchant.id)
+        .run();
+      const response = await merchant.fetch(
+        "https://merchant.internal/internal/payments/run",
+        {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ merchantId: f.merchant.id }),
+        },
+      );
+      expect(response.status).toBe(200);
+      await response.arrayBuffer();
+      expect(await letters()).toEqual([{ kind: "claim_converted" }]);
+    }, 10_000);
+    expect(await conversion(f)).toMatchObject({ status: "done" });
+  });
 });

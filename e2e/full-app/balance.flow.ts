@@ -1,26 +1,12 @@
 import { randomBytes } from "node:crypto";
-import { expect, type Page, test } from "@playwright/test";
-import { fullAppMerchant } from "./ldc-fixture";
+import { expect, test } from "@playwright/test";
+import { ensurePlatformApp, fullAppMerchant } from "./ldc-fixture";
 import { localOnly, origin, signIn, waitForBoot } from "./session";
 
 // 🐟额, step one, on the real stack: the harness's LDC substitute takes
 // the EPay order and plays Credit's cashier (e2e/full-app/upstream.mjs).
 
 const control = "http://127.0.0.1:4194";
-
-/** On 网站设置: the platform app, made by this admin if there is none yet. */
-async function ensurePlatformApp(admin: Page) {
-  const app = admin.getByRole("region", { name: "平台应用" });
-  if (await admin.getByRole("button", { name: "新建平台应用" }).count()) {
-    await admin
-      .getByLabel("Client ID")
-      .fill(`hb_full_app_merchant_${randomBytes(4).toString("hex")}`);
-    await admin.getByLabel("密钥").fill("full-app-merchant-secret");
-    await admin.getByRole("button", { name: "新建平台应用" }).click();
-  }
-  await expect(app.getByText("凭证通过")).toBeVisible({ timeout: 20_000 });
-  return app;
-}
 
 test("🐟额：管理员配好平台应用、邀请领取者，领取者接受后转入、确认后到账，扣回写着原因，再转出到 Credit", async ({
   browser,

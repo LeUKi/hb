@@ -23,6 +23,7 @@ import { judgeRoutes } from "./judge/routes";
 import { miniCors, miniRoutes } from "./mini/routes";
 import { noticeRoutes } from "./notices/routes";
 import { MerchantChangeConfirmationError } from "./payments/configuration";
+import { convertRoutes } from "./payments/convert-routes";
 import { merchantRoutes } from "./payments/routes";
 import { pointsRoutes } from "./points/routes";
 import { rankRoutes } from "./rank/routes";
@@ -169,6 +170,8 @@ export type AppType = typeof app;
 (app as unknown as Hono<ApiContext>).route("/api", roadmapRoutes);
 // 在看人数's card (docs/viewer-stats-design.md §3), the same way.
 (app as unknown as Hono<ApiContext>).route("/api", viewerRoutes);
+// 转入🐟额 (docs/claim-convert-design.md §7), the same way.
+(app as unknown as Hono<ApiContext>).route("/api", convertRoutes);
 // 加注 (docs/raise-design.md §7), the same way.
 (app as unknown as Hono<ApiContext>).route("/api", raiseRoutes);
 (app as unknown as Hono<ApiContext>).route("/api", siteRoutes);

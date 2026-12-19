@@ -17,6 +17,8 @@ import { createDb } from "../db/client";
 import { activities, claims, paymentTasks, users } from "../db/schema";
 import type { ApiBindings } from "../env";
 import { withPoolLeft } from "../judge/ledger";
+import { listedPaymentSql, listedStateSql } from "./current";
+import { paymentStandings } from "./standing";
 
 type Status = "all" | Exclude<ActivityStatus, "draft">;
 type TargetStatus = "all" | "pending" | "confirmed";
@@ -39,11 +41,13 @@ function cursor(value: string | undefined, scope: string): Cursor | undefined {
   }
 }
 
+const state = sql.raw(listedStateSql("payment_tasks"));
+
 const totals = {
-  pendingMinor: sql<number>`COALESCE(SUM(CASE WHEN ${paymentTasks.status} <> 'confirmed' THEN ${paymentTasks.amountMinor} ELSE 0 END), 0)`,
-  confirmedMinor: sql<number>`COALESCE(SUM(CASE WHEN ${paymentTasks.status} = 'confirmed' THEN ${paymentTasks.amountMinor} ELSE 0 END), 0)`,
-  pendingCount: sql<number>`SUM(CASE WHEN ${paymentTasks.status} <> 'confirmed' THEN 1 ELSE 0 END)`,
-  confirmedCount: sql<number>`SUM(CASE WHEN ${paymentTasks.status} = 'confirmed' THEN 1 ELSE 0 END)`,
+  pendingMinor: sql<number>`COALESCE(SUM(CASE WHEN ${state} <> 'confirmed' THEN ${paymentTasks.amountMinor} ELSE 0 END), 0)`,
+  confirmedMinor: sql<number>`COALESCE(SUM(CASE WHEN ${state} = 'confirmed' THEN ${paymentTasks.amountMinor} ELSE 0 END), 0)`,
+  pendingCount: sql<number>`SUM(CASE WHEN ${state} <> 'confirmed' THEN 1 ELSE 0 END)`,
+  confirmedCount: sql<number>`SUM(CASE WHEN ${state} = 'confirmed' THEN 1 ELSE 0 END)`,
   totalCount: sql<number>`COUNT(*)`,
 };
 
@@ -151,7 +155,10 @@ export async function listActivityPayments(
   const base = and(
     eq(claims.activityId, activityId),
     eq(paymentTasks.source, "claim"),
-    eq(paymentTasks.merchantId, activity.merchantId),
+    // The unary + keeps D1 off the merchant's index, which would read every
+    // payment of the merchant: the plan goes claim → payment.
+    sql`+${paymentTasks.merchantId} = ${activity.merchantId}`,
+    sql.raw(listedPaymentSql("payment_tasks")),
   );
   const aggregate = await db
     .select(totals)
@@ -179,8 +186,8 @@ export async function listActivityPayments(
         status === "all"
           ? undefined
           : status === "confirmed"
-            ? eq(paymentTasks.status, "confirmed")
-            : sql`${paymentTasks.status} <> 'confirmed'`,
+            ? sql`${state} = 'confirmed'`
+            : sql`${state} <> 'confirmed'`,
         before
           ? or(
               lt(paymentTasks.createdAt, before.time),
@@ -196,6 +203,10 @@ export async function listActivityPayments(
     .limit(21);
   const page = rows.slice(0, 20);
   const last = page.at(-1)?.payment;
+  const standings = await paymentStandings(
+    env,
+    page.map(({ payment }) => payment),
+  );
   return {
     activityId,
     merchantId: activity.merchantId,
@@ -218,6 +229,7 @@ export async function listActivityPayments(
       activityId,
       acceptanceId: null,
       recipientProfile,
+      ...standings.get(payment.id),
     })),
     total:
       status === "all"

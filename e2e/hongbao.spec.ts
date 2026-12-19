@@ -857,6 +857,10 @@ test.describe("红包页", () => {
     await expect(register).toHaveAttribute("target", "_blank");
     await expect(main.getByText(/请在 [34]:\d\d 内重新发送/)).toBeVisible();
     await expect(main.getByText(/重新发送仅限一次/)).toBeVisible();
+    // Nothing is wrong with it: its claimant has the next move.
+    await expect(main.getByText("待重新发送", { exact: true })).toBeVisible();
+    await expect(main.getByText("发放异常")).toHaveCount(0);
+    await expect(main.getByRole("button", { name: "转入🐟额" })).toHaveCount(0);
 
     // Once only, so it asks first; 再等等 sends nothing.
     await main.getByRole("button", { name: "重新发送" }).click();
@@ -934,6 +938,328 @@ test.describe("红包页", () => {
     await expect(
       main.getByRole("button", { name: "验证 LINUX DO Credit 账户" }),
     ).toHaveCount(1);
+  });
+
+  test("没有 Credit 账户，红包能改发到🐟额：重新发送和转入🐟额选一个，写明到账多少，转入后一路写到已转入", async ({
+    page,
+  }) => {
+    await mockSession(page, viewer);
+    const state = await mockHongbao(page);
+    const claim = state.claimMine();
+    claim.amount = "18.80";
+    claim.payment = {
+      ...paymentOf(claim),
+      mode: "real",
+      status: "attention",
+      reason: "recipient",
+      resendUntil: new Date(Date.now() + 4 * 60_000).toISOString(),
+      convert: { credit: "15.98", fee: "2.82", feePercent: 15 },
+    };
+    const converts: unknown[] = [];
+    let refuse = true;
+    await page.route("**/api/me/claims/claim-mine/convert", (route) => {
+      converts.push(route.request().postDataJSON());
+      if (refuse)
+        return route.fulfill({
+          status: 409,
+          json: {
+            error: {
+              code: "PAYMENT_CONVERT_CHANGED",
+              message: "到账的🐟数量变了，请核对新的数量后再确认。",
+            },
+          },
+        });
+      claim.payment = {
+        id: "payment-converted",
+        mode: "real",
+        status: "pending",
+        reason: null,
+        confirmedAt: null,
+        conversion: {
+          status: "sending",
+          credit: "15.79",
+          feePercent: 16,
+          creditedAt: null,
+        },
+      };
+      return route.fulfill({ json: { claim } });
+    });
+    const sockets: WebSocketRoute[] = [];
+    await page.routeWebSocket(/\/api\/activities\/[^/]+\/live$/, (ws) => {
+      sockets.push(ws);
+    });
+    await openApp(page, path);
+    const main = page.locator("main");
+    await expect(main.getByText("待重新发送", { exact: true })).toBeVisible();
+    await expect(
+      main.getByText(
+        "LINUX DO Credit 站未找到你的账户，18.80 LDC 奖励暂未发放。你可以注册 Credit 账户后重新发送，也可以把这份奖励转入你在红包站的🐟额。两种方式只能选一种，选定后不能更改。",
+      ),
+    ).toBeVisible();
+    await expect(
+      main.getByText("转入🐟额：扣除 15% 的分发费后到账 15.98 🐟。"),
+    ).toBeVisible();
+    await expect(
+      main.getByText(/请在 [34]:\d\d 内选择；逾期系统将自动转入🐟额。/),
+    ).toBeVisible();
+    await expect(
+      main.getByRole("link", { name: /注册 Credit 账户/ }),
+    ).toBeVisible();
+
+    // 重新发送 refused again goes the same way: said before it is sent.
+    await main.getByRole("button", { name: "重新发送" }).click();
+    const resend = page.getByRole("dialog", { name: "确定重新发送？" });
+    await expect(
+      resend.getByText(
+        "重新发送仅限一次。请先确认你已注册 LINUX DO Credit 账户；若仍未找到你的账户，系统将把这份 18.80 LDC 奖励自动转入你的🐟额。",
+      ),
+    ).toBeVisible();
+    await resend.getByRole("button", { name: "再等等" }).click();
+    await expect(resend).toHaveCount(0);
+
+    // Asked with the numbers shown; they changed meanwhile: read again.
+    const open = main.getByRole("button", { name: "转入🐟额" });
+    const ask = page.getByRole("dialog", { name: "确定转入🐟额？" });
+    await open.click();
+    await expect(
+      ask.getByText(
+        "这份 18.80 LDC 奖励将转入你在红包站的🐟额，扣除 15% 的分发费（2.82 LDC）后到账 15.98 🐟。转入后不能改为发到 Credit 账户。以后想换成 LDC，可以注册 Credit 账户后从🐟额转出，Credit 站会再收一次分发费。",
+      ),
+    ).toBeVisible();
+    claim.payment = {
+      ...paymentOf(claim),
+      convert: { credit: "15.79", fee: "3.01", feePercent: 16 },
+    };
+    await ask.getByRole("button", { name: "转入🐟额" }).click();
+    await expect(
+      ask.getByText("到账的🐟数量变了，请核对新的数量后再确认。"),
+    ).toBeVisible();
+    await ask.getByRole("button", { name: "关闭" }).click();
+    await expect(ask).toHaveCount(0);
+    await expect(
+      main.getByText("转入🐟额：扣除 16% 的分发费后到账 15.79 🐟。"),
+    ).toBeVisible();
+
+    refuse = false;
+    await open.click();
+    await ask.getByRole("button", { name: "转入🐟额" }).click();
+    await expect(
+      main.getByText(
+        "18.80 LDC 正在转入你的🐟额，LINUX DO Credit 站确认后到账 15.79 🐟。",
+      ),
+    ).toBeVisible();
+    await expect(ask).toHaveCount(0);
+    await expect(main.getByText("正在转入🐟额", { exact: true })).toBeVisible();
+    await expect(main.getByRole("button", { name: "重新发送" })).toHaveCount(0);
+    expect(converts).toEqual([{ credit: "15.98" }, { credit: "15.79" }]);
+
+    // Credited: the 红包's DO says the viewer's part moved.
+    claim.payment = {
+      ...paymentOf(claim),
+      status: "confirmed",
+      confirmedAt: new Date().toISOString(),
+      conversion: {
+        status: "done",
+        credit: "15.79",
+        feePercent: 16,
+        creditedAt: new Date().toISOString(),
+      },
+    };
+    await expect.poll(() => sockets.length).toBeGreaterThan(0);
+    sockets.at(-1)?.send(JSON.stringify({ type: "mine" }));
+    await expect(main.getByText("已转入🐟额", { exact: true })).toBeVisible({
+      timeout: 2_000,
+    });
+    await expect(main.getByText("18.80 LDC，转入🐟额 15.79 🐟")).toBeVisible();
+    await expect(main.getByRole("link", { name: "查看🐟额" })).toHaveAttribute(
+      "href",
+      "/balance",
+    );
+  });
+
+  test("能改发到🐟额而没有选：时间一到，卡片就地换成正在转入🐟额，只重读一次自己的领取", async ({
+    page,
+  }) => {
+    await mockSession(page, viewer);
+    const state = await mockHongbao(page);
+    const claim = state.claimMine();
+    claim.payment = {
+      ...paymentOf(claim),
+      mode: "real",
+      status: "attention",
+      reason: "recipient",
+      resendUntil: new Date(Date.now() + 5_000).toISOString(),
+      convert: { credit: "0.08", fee: "0.02", feePercent: 15 },
+    };
+    await page.routeWebSocket(/\/api\/activities\/[^/]+\/live$/, () => {});
+    await openApp(page, path);
+    const main = page.locator("main");
+    await expect(main.getByRole("button", { name: "转入🐟额" })).toBeVisible();
+    const before = state.reads.participation;
+    await expect(
+      main.getByText(
+        "LINUX DO Credit 站未找到你的账户，系统将在几分钟内把这份奖励转入你的🐟额。",
+      ),
+    ).toBeVisible({ timeout: 8_000 });
+    await expect(main.getByText("正在转入🐟额", { exact: true })).toBeVisible();
+    await expect(main.getByRole("button", { name: "重新发送" })).toHaveCount(0);
+    await expect.poll(() => state.reads.participation).toBe(before + 1);
+    // The server's clock may be a little behind: still the same card, and
+    // no second read.
+    await page.waitForTimeout(1_500);
+    expect(state.reads.participation).toBe(before + 1);
+
+    // Credit refused the payment to the 站长 as well.
+    claim.payment = {
+      ...paymentOf(claim),
+      status: "failed",
+      reason: "convert",
+      resendUntil: undefined,
+      convert: undefined,
+      conversion: {
+        status: "failed",
+        credit: "0.08",
+        feePercent: 15,
+        creditedAt: null,
+      },
+    };
+    await page.reload();
+    await expect(main.getByText("发放失败", { exact: true })).toBeVisible();
+    await expect(
+      main.getByText("系统未能把这份奖励转入🐟额，本次奖励发放已终止。"),
+    ).toBeVisible();
+  });
+
+  test("红包已经结束、没有选：时间到了还连着实况，转入后就地写已转入；开着的重新发送确认不改口", async ({
+    page,
+  }) => {
+    await mockSession(page, viewer);
+    const state = await mockHongbao(page);
+    const claim = state.claimMine();
+    state.activity = { ...state.activity, status: "ended" };
+    claim.amount = "18.80";
+    claim.payment = {
+      ...paymentOf(claim),
+      mode: "real",
+      status: "attention",
+      reason: "recipient",
+      resendUntil: new Date(Date.now() + 6_000).toISOString(),
+      convert: { credit: "15.98", fee: "2.82", feePercent: 15 },
+    };
+    const sockets: WebSocketRoute[] = [];
+    await page.routeWebSocket(/\/api\/activities\/[^/]+\/live$/, (ws) => {
+      sockets.push(ws);
+    });
+    await openApp(page, path);
+    const main = page.locator("main");
+    await main.getByRole("button", { name: "重新发送" }).click();
+    const ask = page.getByRole("dialog", { name: "确定重新发送？" });
+    const promise = ask.getByText(
+      "重新发送仅限一次。请先确认你已注册 LINUX DO Credit 账户；若仍未找到你的账户，系统将把这份 18.80 LDC 奖励自动转入你的🐟额。",
+    );
+    await expect(promise).toBeVisible();
+    // The time is over by this device's clock alone: the one read again
+    // still says 待重新发送, so only a push can move the card on.
+    await expect(main.getByText("正在转入🐟额", { exact: true })).toBeVisible({
+      timeout: 9_000,
+    });
+    await expect(promise).toBeVisible();
+    await ask.getByRole("button", { name: "再等等" }).click();
+    await expect(ask).toHaveCount(0);
+
+    const creditedAt = new Date().toISOString();
+    claim.payment = {
+      id: "payment-converted",
+      mode: "real",
+      status: "confirmed",
+      reason: null,
+      confirmedAt: creditedAt,
+      conversion: {
+        status: "done",
+        credit: "15.98",
+        feePercent: 15,
+        creditedAt,
+      },
+    };
+    await expect.poll(() => sockets.length).toBeGreaterThan(0);
+    sockets.at(-1)?.send(JSON.stringify({ type: "mine" }));
+    await expect(main.getByText("已转入🐟额", { exact: true })).toBeVisible({
+      timeout: 2_000,
+    });
+  });
+
+  test("重新发送后又被拒，改为转入🐟额：说明写转入停在哪里，不再写正在重新发送", async ({
+    page,
+  }) => {
+    await mockSession(page, viewer);
+    const state = await mockHongbao(page);
+    const claim = state.claimMine();
+    claim.payment = {
+      ...paymentOf(claim),
+      mode: "real",
+      status: "attention",
+      reason: "recipient",
+      resendUntil: new Date(Date.now() + 4 * 60_000).toISOString(),
+      convert: { credit: "0.08", fee: "0.02", feePercent: 15 },
+    };
+    await page.route("**/api/me/claims/claim-mine/resend", (route) => {
+      claim.payment = {
+        ...paymentOf(claim),
+        status: "reconciling",
+        reason: "resend",
+        resendUntil: undefined,
+        convert: undefined,
+      };
+      return route.fulfill({ json: { claim } });
+    });
+    const sockets: WebSocketRoute[] = [];
+    await page.routeWebSocket(/\/api\/activities\/[^/]+\/live$/, (ws) => {
+      sockets.push(ws);
+    });
+    await openApp(page, path);
+    const main = page.locator("main");
+    await main.getByRole("button", { name: "重新发送" }).click();
+    await page
+      .getByRole("dialog", { name: "确定重新发送？" })
+      .getByRole("button", { name: "重新发送" })
+      .click();
+    const resending = main.getByText("正在重新发送，稍等十几秒。");
+    await expect(resending).toBeVisible();
+
+    // Refused again: its payment to the 站长 waits for the sender's limit.
+    const conversion = {
+      status: "sending" as const,
+      credit: "0.08",
+      feePercent: 15,
+      creditedAt: null,
+    };
+    claim.payment = {
+      id: "payment-converted",
+      mode: "real",
+      status: "waiting",
+      reason: "quota",
+      confirmedAt: null,
+      conversion,
+    };
+    await expect.poll(() => sockets.length).toBeGreaterThan(0);
+    sockets.at(-1)?.send(JSON.stringify({ type: "mine" }));
+    await expect(
+      main.getByText(/^红包作者今日在 Credit 站的发放额度已用完/),
+    ).toBeVisible();
+    await expect(main.getByText("正在转入🐟额", { exact: true })).toBeVisible();
+    await expect(resending).toHaveCount(0);
+
+    claim.payment = {
+      ...claim.payment,
+      status: "failed",
+      reason: "convert",
+      conversion: { ...conversion, status: "failed" },
+    };
+    sockets.at(-1)?.send(JSON.stringify({ type: "mine" }));
+    await expect(
+      main.getByText("系统未能把这份奖励转入🐟额，本次奖励发放已终止。"),
+    ).toBeVisible();
+    await expect(resending).toHaveCount(0);
   });
 
   test("社区里复制的地址，表情成了 :名字:：打开和粘进指令框都到这个红包", async ({

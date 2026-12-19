@@ -30,6 +30,7 @@ import { createDb } from "../db/client";
 import { activities, users } from "../db/schema";
 import type { ApiContext } from "../env";
 import { ledgerPool } from "../judge/ledger";
+import { listedPaymentSql, listedStateSql } from "../payments/current";
 import { activityPointsOf } from "../points/funding";
 import { decryptString, encryptString } from "../security/crypto";
 import { requireAppOrigin } from "../security/http";
@@ -403,12 +404,12 @@ async function readViewerState(
 ): Promise<ActivityImageViewerState> {
   if (activity.authorId === userId) return { kind: "public" };
   const row = await env.DB.prepare(
-    `SELECT c.id AS claim_id,c.claimed_at,p.amount_minor,i.amount_minor AS inventory_amount_minor,p.status AS payment_status,
+    `SELECT c.id AS claim_id,c.claimed_at,p.amount_minor,i.amount_minor AS inventory_amount_minor,${listedStateSql("p")} AS payment_status,
       pp.status AS points_status,r.id AS registration_id
      FROM activities a
      LEFT JOIN claims c ON c.activity_id=a.id AND c.user_id=?
      LEFT JOIN reward_inventory i ON i.activity_id=c.activity_id AND i.id=c.inventory_id AND i.kind='ldc'
-     LEFT JOIN payment_tasks p ON p.claim_id=c.id AND p.source='claim'
+     LEFT JOIN payment_tasks p ON p.claim_id=c.id AND p.source='claim' AND ${listedPaymentSql("p")}
      LEFT JOIN points_payments pp ON pp.claim_id=c.id
      LEFT JOIN activity_registrations r ON r.activity_id=a.id AND r.user_id=?
      WHERE a.id=? AND a.reward_type='ldc' AND a.deleted_at IS NULL`,

@@ -27,7 +27,7 @@ import {
   liveActivityAtom,
   participationOpen,
   pastDeadline,
-  paymentOpen,
+  paymentMoves,
   publicSettled,
 } from "../../lib/live-state";
 import { useRosterList } from "../../lib/roster";
@@ -462,7 +462,7 @@ export function useHongbaoPageData(id: string) {
         ? "running"
         : (
               author
-                ? claims.rows.some((row) => paymentOpen(row.payment))
+                ? claims.rows.some((row) => paymentMoves(row.payment))
                 : participationOpen(participationQuery.data)
             )
           ? "waiting"

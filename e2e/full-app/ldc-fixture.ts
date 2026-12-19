@@ -1,12 +1,31 @@
-import { randomUUID } from "node:crypto";
-import { type BrowserContext, expect } from "@playwright/test";
+import { randomBytes, randomUUID } from "node:crypto";
+import { type BrowserContext, expect, type Page } from "@playwright/test";
 import type { Merchant, MerchantList } from "../../packages/contracts/src";
 
-/** Local Web/API tests use the isolated harness's LDC HTTP substitute. */
+/** On 网站设置: the platform app, made by this admin if there is none yet. */
+export async function ensurePlatformApp(admin: Page) {
+  const app = admin.getByRole("region", { name: "平台应用" });
+  if (await admin.getByRole("button", { name: "新建平台应用" }).count()) {
+    await admin
+      .getByLabel("Client ID")
+      .fill(`hb_full_app_merchant_${randomBytes(4).toString("hex")}`);
+    await admin.getByLabel("密钥").fill("full-app-merchant-secret");
+    await admin.getByRole("button", { name: "新建平台应用" }).click();
+  }
+  await expect(app.getByText("凭证通过")).toBeVisible({ timeout: 20_000 });
+  return app;
+}
+
+/**
+ * Local Web/API tests use the isolated harness's LDC HTTP substitute. The
+ * Client ID is the shared author's: another sender brings their own, as
+ * each belongs to one merchant.
+ */
 export async function fullAppMerchant(
   context: BrowserContext,
   csrfToken: string,
   origin = "http://127.0.0.1:4193",
+  clientId = "hb_full_app_merchant",
 ) {
   const response = await context.request.get("/api/me/merchants");
   expect(response.status()).toBe(200);
@@ -21,7 +40,7 @@ export async function fullAppMerchant(
       data: {
         requestId: randomUUID(),
         label: "本地完整应用 LDC 样本商户",
-        clientId: "hb_full_app_merchant",
+        clientId,
         secret: "full-app-merchant-secret",
         mode: "real",
       },
@@ -31,7 +50,7 @@ export async function fullAppMerchant(
   }
   // Another flow deliberately changes the shared author's merchant identity.
   // Restore only this isolated harness fixture through normal versioned APIs.
-  if (merchant.clientId !== "hb_full_app_merchant") {
+  if (merchant.clientId !== clientId) {
     const impactResponse = await context.request.get(
       `/api/me/merchants/${merchant.id}/change-impact`,
     );
@@ -50,7 +69,7 @@ export async function fullAppMerchant(
           requestId: randomUUID(),
           version: merchant.version,
           label: merchant.label,
-          clientId: "hb_full_app_merchant",
+          clientId,
           secret: "full-app-merchant-secret",
           confirmationToken: impact.confirmationToken,
         },

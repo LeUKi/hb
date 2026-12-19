@@ -15,6 +15,7 @@ import {
   type PaymentAdapterFactory,
   type PaymentTaskRow,
 } from "./adapter";
+import { settleConversionQuietly } from "./convert";
 import {
   merchantOwnsClientId,
   synchronizeMerchantPaymentIdentities,
@@ -42,6 +43,8 @@ export type CycleResult = {
   nextRunAt: number | null;
   /** A task whose status or reason this cycle changed (what its page shows). */
   moved?: string;
+  /** The task is 转入🐟额's: its 🐟 may just have been credited. */
+  conversion?: true;
 };
 export type MerchantCycleOptions = {
   adapterFactory?: PaymentAdapterFactory;
@@ -346,6 +349,7 @@ export async function runMerchantCycle(
   let unknownOutcome = task.unknownOutcome;
   let retainActive = true;
   let refusedForQuota = false;
+  let heldForAccount = false;
   let outcome: "succeeded" | "rejected" | "unknown" = "unknown";
   let nextRunAt =
     Date.now() + backoff(task.attemptCount + task.reconciliationCount + 1);
@@ -392,6 +396,16 @@ export async function runMerchantCycle(
             : Date.now() + 30_000;
         return;
       }
+      // No Credit account: stopped alone, as a real one (recovery.ts); the
+      // merchant goes on.
+      if (result.kind === "rejected" && result.reason === "recipient") {
+        status = "attention";
+        reason = result.reason;
+        outcome = "rejected";
+        retainActive = false;
+        heldForAccount = true;
+        return;
+      }
       if (result.kind === "not_found" && phase === "query") {
         status = "pending";
         reason = "checking_not_found";
@@ -426,10 +440,11 @@ export async function runMerchantCycle(
   }
   const finishedAt = Date.now();
   const saved = await env.DB.batch([
-    env.DB.prepare(`UPDATE payment_tasks SET status=?,reason=?,unknown_outcome=?,external_order_id=COALESCE(?,external_order_id),next_run_at=?,updated_at=?,confirmed_at=?
+    env.DB.prepare(`UPDATE payment_tasks SET status=?,reason=?,send_block_reason=?,unknown_outcome=?,external_order_id=COALESCE(?,external_order_id),next_run_at=?,updated_at=?,confirmed_at=?
       WHERE id=? AND EXISTS(SELECT 1 FROM merchants WHERE id=? AND lease_token=?)`).bind(
       status,
       reason,
+      heldForAccount ? reason : null,
       Number(unknownOutcome),
       externalOrderId,
       nextRunAt,
@@ -466,12 +481,18 @@ export async function runMerchantCycle(
       `UPDATE merchants SET active_task_id=?,lease_token=NULL,lease_until=NULL,paused_reason=?,updated_at=? WHERE id=? AND lease_token=?`,
     ).bind(
       retainActive ? task.id : null,
-      reason,
+      heldForAccount ? null : reason,
       finishedAt,
       merchantId,
       token,
     ),
   ]);
+  if (
+    saved[0]?.meta.changes &&
+    task.conversionId &&
+    (status as string) === "confirmed"
+  )
+    await settleConversionQuietly(env, task.id);
   const moved =
     Boolean(saved[0]?.meta.changes) &&
     (status !== task.status || reason !== task.reason);
@@ -495,6 +516,7 @@ export async function runMerchantCycle(
     processed: true,
     nextRunAt: await nextDue(env, merchantId),
     ...(moved ? { moved: task.id } : {}),
+    ...(moved && task.conversionId ? { conversion: true as const } : {}),
   };
 }
 

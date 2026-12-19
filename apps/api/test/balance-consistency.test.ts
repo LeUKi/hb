@@ -12,7 +12,9 @@ import { adjustBalance } from "../src/balance/ledger";
 import { createDb } from "../src/db/client";
 import { users } from "../src/db/schema";
 import type { ApiBindings } from "../src/env";
+import { settleConversion } from "../src/payments/convert";
 import { advanceAttemptCooldown } from "./advance-attempt-cooldown";
+import * as convert from "./claim-convert-fixtures";
 import { actor, give } from "./code-fixtures";
 import * as raises from "./raise-fixtures";
 
@@ -226,5 +228,50 @@ describe("网站管理 · 🐟额's consistency check", () => {
         `UPDATE activity_raises SET user_id='${helper.id}' WHERE id='${made.raise.id}'`,
       ),
     ).toBe(1);
+  }, 60_000);
+
+  it("counts a 转入🐟额 without its 🐟, its 🐟 before it is done, and one left unsettled (claim-convert-design §8.6)", async () => {
+    await convert.setUpSiteOwner();
+    const before = (await adminBalanceOverview(bindings)).mismatches;
+    const mismatches = async () =>
+      (await adminBalanceOverview(bindings)).mismatches - before;
+
+    // Done, and nothing came in.
+    const bare = await convert.converted();
+    expect(await mismatches()).toBe(0);
+    await convert.confirm(bare.second.id);
+    await convert.finish(bare.conversion.id);
+    expect(await mismatches()).toBe(1);
+    await convert.credit(bare.conversion);
+    expect(await mismatches()).toBe(0);
+
+    // 🐟 in before it is done: past the trigger that refuses it.
+    const early = await convert.converted();
+    const guard = await env.DB.prepare(
+      "SELECT sql FROM sqlite_master WHERE type='trigger' AND name='balance_entries_hongbao_guard'",
+    ).first<string>("sql");
+    await env.DB.prepare("DROP TRIGGER balance_entries_hongbao_guard").run();
+    try {
+      await convert.credit(early.conversion);
+    } finally {
+      await env.DB.prepare(guard ?? "").run();
+    }
+    expect(await mismatches()).toBe(1);
+    await convert.confirm(early.second.id);
+    await convert.finish(early.conversion.id);
+    expect(await mismatches()).toBe(0);
+
+    // Paid ten minutes ago, and not settled.
+    const late = await convert.converted();
+    await convert.confirm(late.second.id);
+    expect(await mismatches()).toBe(0);
+    await convert.run(
+      "UPDATE payment_tasks SET updated_at=? WHERE id=?",
+      Date.now() - 660_000,
+      late.second.id,
+    );
+    expect(await mismatches()).toBe(1);
+    await settleConversion(bindings, late.second.id);
+    expect(await mismatches()).toBe(0);
   }, 60_000);
 });

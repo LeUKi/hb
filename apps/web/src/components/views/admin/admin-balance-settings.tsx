@@ -1,4 +1,8 @@
-import type { BalanceSettings, PlatformApp } from "@hb/contracts";
+import type {
+  BalanceSettings,
+  ClaimConvertStats,
+  PlatformApp,
+} from "@hb/contracts";
 import { useQueryClient } from "@tanstack/react-query";
 import { useNavigate } from "@tanstack/react-router";
 import { Check } from "lucide-react";
@@ -8,6 +12,7 @@ import { adminKey, useAdminIdentity } from "../../../lib/admin";
 import {
   type BalanceSettingsResponse,
   useBalanceAdmin,
+  useClaimConvertStats,
 } from "../../../lib/admin-balance";
 import { useCreditVerifyStats } from "../../../lib/credit-verify";
 import { clockLabel } from "../../../lib/roster-time";
@@ -60,6 +65,20 @@ function capMinor(value: string) {
   return minor >= 100 && minor <= 200_000 ? minor : null;
 }
 
+/** 发放失败转入🐟额 so far, under its switch; a half with nothing is left out. */
+function convertedSoFar({ paid, direct, sending }: ClaimConvertStats) {
+  const moving = sending > 0 ? `${sending} 笔正在转入` : "";
+  const merchants =
+    paid.count > 0
+      ? `作者的商户已付到平台账户 ${paid.count} 笔，共 ${paid.amount} LDC，记入 ${paid.credit} 🐟${moving && `；${moving}`}。`
+      : moving && `${moving}。`;
+  const own =
+    direct.count > 0
+      ? `你自己发的红包直接记入 ${direct.count} 笔，共 ${direct.credit} 🐟。`
+      : "";
+  return merchants + own;
+}
+
 type Draft = {
   topupEnabled?: boolean;
   topupOpenEnabled?: boolean;
@@ -74,14 +93,17 @@ type Draft = {
   tipEnabled?: boolean;
   tipPasswordFreeEnabled?: boolean;
   creditVerifyEnabled?: boolean;
+  claimConvertEnabled?: boolean;
+  claimConvertFee?: string;
 };
 
 /**
  * 🐟额's settings (docs/balance-design.md §7, §14, §16): the switches for
  * 转入, 转出, 🐟额红包, 加注 (docs/raise-design.md), 转账, 附带网页
  * (docs/attached-page-design.md) and 打赏 with 免密打赏 (docs/tip-design.md), 验证 LINUX DO Credit 账户
- * (docs/ldc-verify-design.md) with its numbers,
- * the two rates and the cap on one 转出. Who may 转入 is by invitation,
+ * (docs/ldc-verify-design.md) and 发放失败转入🐟额
+ * (docs/claim-convert-design.md) with their numbers,
+ * the three rates and the cap on one 转出. Who may 转入 is by invitation,
  * until 转入对所有人开放 is on (docs/topup-open-design.md).
  * Saved against the version read, like the attempt intervals. 代码判定红包's
  * are in 判定器 (07 §10).
@@ -105,6 +127,7 @@ export function BalanceSettingsSection({
     topupFee: useId(),
     withdrawFee: useId(),
     withdrawMax: useId(),
+    claimConvertFee: useId(),
   };
   const values = {
     topupEnabled: draft.topupEnabled ?? shown.topupEnabled,
@@ -121,12 +144,17 @@ export function BalanceSettingsSection({
     tipPasswordFreeEnabled:
       draft.tipPasswordFreeEnabled ?? shown.tipPasswordFreeEnabled,
     creditVerifyEnabled: draft.creditVerifyEnabled ?? shown.creditVerifyEnabled,
+    claimConvertEnabled: draft.claimConvertEnabled ?? shown.claimConvertEnabled,
+    claimConvertFee:
+      draft.claimConvertFee ?? String(shown.claimConvertFeePercent),
   };
   const verifyStats = useCreditVerifyStats().data;
+  const convertStats = useClaimConvertStats().data;
   const cap = capMinor(values.withdrawMax);
   const ok =
     percentValid(values.topupFee) &&
     percentValid(values.withdrawFee) &&
+    percentValid(values.claimConvertFee) &&
     cap !== null;
   const changed = Object.keys(draft).length > 0;
   const edit = (patch: Draft) => {
@@ -154,6 +182,8 @@ export function BalanceSettingsSection({
       tipPasswordFreeEnabled: values.tipPasswordFreeEnabled,
       creditVerifyEnabled: values.creditVerifyEnabled,
       topupOpenEnabled: values.topupOpenEnabled,
+      claimConvertEnabled: values.claimConvertEnabled,
+      claimConvertFeePercent: Number(values.claimConvertFee),
     };
     try {
       await actions.saveSettings({ expectedVersion: expected, ...next });
@@ -290,6 +320,23 @@ export function BalanceSettingsSection({
             checked={values.creditVerifyEnabled}
             onChange={(creditVerifyEnabled) => edit({ creditVerifyEnabled })}
           />
+          <Switch
+            label="发放失败转入🐟额"
+            description={
+              <>
+                开着时，商户直发的 LDC 红包可以由作者开启“对方没有 Credit
+                账户时，改发到对方的🐟额”：Credit
+                站找不到领取者的账户时，作者的商户把这一份发给平台应用所在的
+                Credit 账户，Credit
+                站确认后系统给领取者记🐟。关掉后不再新转入，已经在转入的照常完成。
+                {data.platformApp === null &&
+                  "还没有平台应用，开着也不会转入。"}
+                {convertStats && convertedSoFar(convertStats)}
+              </>
+            }
+            checked={values.claimConvertEnabled}
+            onChange={(claimConvertEnabled) => edit({ claimConvertEnabled })}
+          />
           <div className="grid gap-4 @wide/window:grid-cols-3">
             <Field
               label="流转费率"
@@ -333,6 +380,24 @@ export function BalanceSettingsSection({
                 suffix="🐟"
                 value={values.withdrawMax}
                 onChange={(event) => edit({ withdrawMax: event.target.value })}
+              />
+            </Field>
+            <Field
+              label="奖励转入的费率"
+              htmlFor={ids.claimConvertFee}
+              hint="填 Credit 站最高一档的分发费率，0–50。领取者到账的🐟 = 面额 − 面额 × 费率。"
+              error={
+                percentValid(values.claimConvertFee) ? null : "请填 0–50 的整数"
+              }
+            >
+              <TextInput
+                id={ids.claimConvertFee}
+                inputMode="numeric"
+                suffix="%"
+                value={values.claimConvertFee}
+                onChange={(event) =>
+                  edit({ claimConvertFee: event.target.value })
+                }
               />
             </Field>
           </div>

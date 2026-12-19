@@ -7,6 +7,7 @@ import {
 import { ActivityError } from "../activities/errors";
 import type { ApiBindings } from "../env";
 import { digestPassword } from "../security/crypto";
+import { listedPaymentSql, listedStateSql } from "./current";
 
 // The same deterministic snapshot is compared again in the configuration write batch.
 export const merchantImpactSql = `SELECT json_object(
@@ -69,15 +70,17 @@ export async function readMerchantUsage(
   merchantId: string,
 ): Promise<MerchantUsage> {
   const opened = `merchant_id=?1 AND reward_type='ldc' AND deleted_at IS NULL AND opened_at IS NOT NULL`;
+  const payments = `FROM payment_tasks p WHERE p.merchant_id=?1 AND p.source='claim' AND ${listedPaymentSql("p")}`;
+  const state = listedStateSql("p");
   const row = await env.DB.prepare(`SELECT
       (SELECT COUNT(*) FROM activities WHERE ${opened}) AS activities,
       (SELECT COUNT(*) FROM activities WHERE ${opened}
         AND ((ended_at IS NULL AND deadline>CAST(unixepoch('subsec')*1000 AS INTEGER) AND claimed_count<total_count)
           OR draw_state IN ('waiting','settling'))) AS activeActivities,
-      (SELECT COUNT(*) FROM payment_tasks WHERE merchant_id=?1 AND source='claim') AS payments,
-      (SELECT COUNT(*) FROM payment_tasks WHERE merchant_id=?1 AND source='claim' AND status<>'confirmed') AS openPayments,
-      (SELECT COALESCE(SUM(amount_minor),0) FROM payment_tasks WHERE merchant_id=?1 AND source='claim' AND status<>'confirmed') AS openMinor,
-      (SELECT COALESCE(SUM(amount_minor),0) FROM payment_tasks WHERE merchant_id=?1 AND source='claim' AND status='confirmed') AS confirmedMinor`)
+      (SELECT COUNT(*) ${payments}) AS payments,
+      (SELECT COUNT(*) ${payments} AND ${state}<>'confirmed') AS openPayments,
+      (SELECT COALESCE(SUM(p.amount_minor),0) ${payments} AND ${state}<>'confirmed') AS openMinor,
+      (SELECT COALESCE(SUM(p.amount_minor),0) ${payments} AND ${state}='confirmed') AS confirmedMinor`)
     .bind(merchantId)
     .first<{
       activities: number;

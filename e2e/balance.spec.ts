@@ -1,9 +1,10 @@
 import { expect, type Page, test } from "@playwright/test";
-import type {
-  BalanceApiKey,
-  BalanceTopup,
-  BalanceTransfer,
-  BalanceWithdrawal,
+import {
+  type BalanceApiKey,
+  type BalanceTopup,
+  type BalanceTransfer,
+  type BalanceWithdrawal,
+  encodeActivityEmoji,
 } from "../packages/contracts/src";
 import {
   expectPath,
@@ -81,6 +82,8 @@ async function mockBalance(
     availableMinor?: number;
     /** 转入对所有人开放 is on (docs/topup-open-design.md). */
     topupOpen?: boolean;
+    /** 明细 in place of the two below. */
+    items?: unknown[];
   } = {},
 ) {
   const sent: unknown[] = [];
@@ -133,7 +136,7 @@ async function mockBalance(
           topupOpen,
         },
         openTopups: 1,
-        items: [
+        items: options.items ?? [
           { type: "topup", createdAt: Date.now() - 60_000, topup: topup() },
           {
             type: "adjustment",
@@ -187,7 +190,7 @@ test.describe("🐟额", () => {
     await openApp(page, "/balance");
     await expect(
       page.getByText(
-        "还没有🐟额。受邀开通🐟额 PLUS，或者领到🐟额红包、收到转账后就有了。",
+        "还没有🐟额。受邀开通🐟额 PLUS，或者领到🐟额红包、收到转账、领到的奖励转入🐟额后就有了。",
       ),
     ).toBeVisible();
   });
@@ -332,7 +335,7 @@ test.describe("🐟额", () => {
     await expect(dialog).toHaveCount(0);
     await expect(
       page.getByText(
-        "还没有🐟额。受邀开通🐟额 PLUS，或者领到🐟额红包、收到转账后就有了。",
+        "还没有🐟额。受邀开通🐟额 PLUS，或者领到🐟额红包、收到转账、领到的奖励转入🐟额后就有了。",
       ),
     ).toBeVisible();
   });
@@ -642,6 +645,38 @@ test.describe("🐟额", () => {
         amount: "100",
       }),
     ]);
+  });
+
+  test("明细：奖励转入写着是哪个红包，归在红包筛选下，点开去红包页", async ({
+    page,
+  }) => {
+    await mockSession(page, { ...viewer, balance: true });
+    const activityId = "aaaaaaaa-1111-4222-8333-444444444444";
+    const createdAt = Date.now() - 60_000;
+    await mockBalance(page, {
+      items: [
+        {
+          type: "hongbao",
+          createdAt,
+          hongbao: {
+            id: "entry-converted",
+            kind: "converted",
+            activityId,
+            title: "周末红包",
+            amountMinor: 1598,
+            createdAt,
+          },
+        },
+      ],
+    });
+    const read = page.waitForRequest(/\/api\/me\/balance\?.*filter=hongbao/);
+    await openApp(page, "/balance?filter=hongbao");
+    await read;
+    const row = page.getByRole("button", { name: /奖励转入「周末红包」/ });
+    await expect(row).toBeVisible();
+    await expect(row).toContainText("+15.98");
+    await row.click();
+    await expectPath(page, `/🧧/${encodeActivityEmoji(activityId)}`);
   });
 
   test("🐟额红包开着时，说明写上可用于发红包", async ({ page }) => {

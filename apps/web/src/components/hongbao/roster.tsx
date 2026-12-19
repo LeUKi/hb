@@ -2,14 +2,13 @@ import {
   type AmountUnit,
   type JudgeChallenger,
   LDC_UNIT,
-  PAYMENT_LABELS,
-  type PaymentState,
+  type PaymentView,
 } from "@hb/contracts";
 import { ChevronDown, KeyRound, RotateCw } from "lucide-react";
 import { AnimatePresence } from "motion/react";
 import { type ReactElement, useEffect, useState } from "react";
 import type { RosterRow } from "../../lib/hongbao";
-import { paymentTone } from "../../lib/hongbao-text";
+import { payoutLabel } from "../../lib/payment-display";
 import { agoLabel, fullTime, sinceOpen } from "../../lib/roster-time";
 import { shownAmount } from "../../lib/units";
 import { type LazyList, LazyListEnd } from "../page/lazy-list";
@@ -31,6 +30,7 @@ const paymentText = {
   success: "text-success",
   warning: "text-warning",
   danger: "text-danger",
+  gold: "text-gold-ink",
   neutral: "text-ink-3",
 } as const;
 
@@ -85,7 +85,7 @@ export function RosterHeader({
  */
 export type RowDetail = {
   password: string | null;
-  payment: { id: string; state: PaymentState } | null;
+  payment: PaymentView | null;
   /** 自领: the sender's own share, never paid (docs/self-claim-design.md). */
   self?: boolean;
   /** 代码判定: what was typed, and the code's own number when pulled in. */
@@ -186,6 +186,7 @@ function Row({
   // 代码判定: from the second time on; the first is what every claim is.
   const again =
     row.attempt !== undefined && row.attempt !== null && row.attempt > 1;
+  const state = detail?.payment ? payoutLabel(detail.payment) : null;
   return (
     <ListItem>
       <RowShape you={row.you}>
@@ -273,28 +274,28 @@ function Row({
                 )}
                 {/* A 三方积分 payout (pp_…) has no 付款详情 page here:
                     its state only (third-party-points §15 no. 8). */}
-                {detail?.payment?.id.startsWith("pp_") ? (
+                {state && detail?.payment?.id.startsWith("pp_") ? (
                   <span
-                    className={`inline-flex shrink-0 items-center gap-1 ${paymentText[paymentTone(detail.payment.state)]}`}
+                    className={`inline-flex shrink-0 items-center gap-1 ${paymentText[state.tone]}`}
                   >
                     <span
                       aria-hidden="true"
                       className="size-1.5 rounded-full bg-current"
                     />
-                    {PAYMENT_LABELS[detail.payment.state]}
+                    {state.text}
                   </span>
                 ) : (
-                  detail?.payment && (
+                  state && (
                     <button
                       type="button"
-                      onClick={() => onPayment?.(detail.payment?.id ?? "")}
-                      className={`inline-flex shrink-0 items-center gap-1 underline-offset-2 hover:underline ${paymentText[paymentTone(detail.payment.state)]}`}
+                      onClick={() => onPayment?.(detail?.payment?.id ?? "")}
+                      className={`inline-flex shrink-0 items-center gap-1 underline-offset-2 hover:underline ${paymentText[state.tone]}`}
                     >
                       <span
                         aria-hidden="true"
                         className="size-1.5 rounded-full bg-current"
                       />
-                      {PAYMENT_LABELS[detail.payment.state]}
+                      {state.text}
                     </button>
                   )
                 )}

@@ -24,12 +24,15 @@ type SettingsRow = {
   credit_verify_enabled: number;
   topup_open_enabled: number;
   raise_enabled: number;
+  claim_convert_enabled: number;
+  claim_convert_fee_percent: number;
   updated_at: number;
 };
 
 const SELECT_SETTINGS = `SELECT version,topup_enabled,withdraw_enabled,topup_fee_percent,
   withdraw_fee_percent,withdraw_max_minor,hongbao_enabled,transfer_enabled,page_enabled,
-  tip_enabled,tip_password_free_enabled,credit_verify_enabled,topup_open_enabled,raise_enabled,updated_at
+  tip_enabled,tip_password_free_enabled,credit_verify_enabled,topup_open_enabled,raise_enabled,
+  claim_convert_enabled,claim_convert_fee_percent,updated_at
   FROM balance_settings WHERE id='global'`;
 
 function settingsOf(row: SettingsRow): BalanceSettings {
@@ -48,6 +51,8 @@ function settingsOf(row: SettingsRow): BalanceSettings {
     creditVerifyEnabled: row.credit_verify_enabled === 1,
     topupOpenEnabled: row.topup_open_enabled === 1,
     raiseEnabled: row.raise_enabled === 1,
+    claimConvertEnabled: row.claim_convert_enabled === 1,
+    claimConvertFeePercent: row.claim_convert_fee_percent,
     updatedAt: row.updated_at,
   };
 }
@@ -125,6 +130,8 @@ function snapshot(settings: Required<BalanceSettingsInput>) {
     creditVerifyEnabled: settings.creditVerifyEnabled,
     topupOpenEnabled: settings.topupOpenEnabled,
     raiseEnabled: settings.raiseEnabled,
+    claimConvertEnabled: settings.claimConvertEnabled,
+    claimConvertFeePercent: settings.claimConvertFeePercent,
   });
 }
 
@@ -147,6 +154,10 @@ export async function updateBalanceSettings(
       change.creditVerifyEnabled ?? previous.creditVerifyEnabled,
     topupOpenEnabled: change.topupOpenEnabled ?? previous.topupOpenEnabled,
     raiseEnabled: change.raiseEnabled ?? previous.raiseEnabled,
+    claimConvertEnabled:
+      change.claimConvertEnabled ?? previous.claimConvertEnabled,
+    claimConvertFeePercent:
+      change.claimConvertFeePercent ?? previous.claimConvertFeePercent,
   };
   try {
     await env.DB.batch([
@@ -167,7 +178,7 @@ export async function updateBalanceSettings(
         topup_enabled=?,withdraw_enabled=?,topup_fee_percent=?,withdraw_fee_percent=?,
         withdraw_max_minor=?,hongbao_enabled=?,transfer_enabled=?,page_enabled=?,
         tip_enabled=?,tip_password_free_enabled=?,credit_verify_enabled=?,topup_open_enabled=?,
-        raise_enabled=?,updated_at=${databaseNow},updated_by_user_id=?
+        raise_enabled=?,claim_convert_enabled=?,claim_convert_fee_percent=?,updated_at=${databaseNow},updated_by_user_id=?
         WHERE id='global' AND version=?`).bind(
         Number(next.topupEnabled),
         Number(next.withdrawEnabled),
@@ -182,6 +193,8 @@ export async function updateBalanceSettings(
         Number(next.creditVerifyEnabled),
         Number(next.topupOpenEnabled),
         Number(next.raiseEnabled),
+        Number(next.claimConvertEnabled),
+        next.claimConvertFeePercent,
         actorUserId,
         expectedVersion,
       ),

@@ -34,9 +34,11 @@ const balanceLabels: Record<
     "验证 LINUX DO Credit 账户",
     (value) => (value ? "开" : "关"),
   ],
+  claimConvertEnabled: ["发放失败转入🐟额", (value) => (value ? "开" : "关")],
   topupFeePercent: ["流转费率", (value) => `${value}%`],
   // Named as in 网站设置 (sweep 2026-11-21 ADM-10).
   withdrawFeePercent: ["分发费率", (value) => `${value}%`],
+  claimConvertFeePercent: ["奖励转入的费率", (value) => `${value}%`],
   withdrawMaxMinor: [
     "单笔转出上限",
     (value) => `${(Number(value) / 100).toFixed(2)} 🐟`,

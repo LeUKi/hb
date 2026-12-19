@@ -23,6 +23,8 @@ function realTask(overrides: Partial<PaymentTaskRow> = {}): PaymentTaskRow {
     source: "claim",
     acceptanceId: null,
     withdrawalId: null,
+    conversionId: null,
+    supersededAt: null,
     merchantId: "merchant-1",
     clientId: "client_1",
     businessNo: "hb_order_1",

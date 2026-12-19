@@ -395,6 +395,11 @@ export type BalanceFunding = {
   pageEnabled?: true;
   /** 加注's switch (docs/raise-design.md): 允许加注 may be turned on. */
   raise?: boolean;
+  /**
+   * 发放失败转入🐟额's switch is on (docs/claim-convert-design.md §7): 改发到
+   * 对方的🐟额 may be turned on.
+   */
+  convert?: { feePercent: number };
 };
 
 /**

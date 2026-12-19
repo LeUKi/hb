@@ -192,7 +192,7 @@ test.describe("帮助中心", () => {
     await openApp(page, "/help/fish");
     await expect(page.getByText("转入、转出、受邀开通。")).toBeVisible();
     await expect(page.locator("#q-what")).toContainText(
-      "登录后就有🐟额：可以从自己的 Credit 账户转入，领到的🐟额红包、收到的转账和打赏也存在这里。",
+      "登录后就有🐟额：可以从自己的 Credit 账户转入，领到的🐟额红包、收到的转账和打赏、转入🐟额的奖励也存在这里。",
     );
     // After 可用、转出中、发出未领, under its old address.
     const fish = page.locator("section", { has: page.locator("h2#fish") });

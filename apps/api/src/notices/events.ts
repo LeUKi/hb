@@ -16,6 +16,7 @@ import {
 } from "@hb/contracts";
 import type { ScopeViewer } from "../activities/claim-scope";
 import type { ApiBindings } from "../env";
+import { currentPaymentSql, originalPaymentSql } from "../payments/current";
 import { notify } from "./outbox";
 import * as notice from "./templates";
 
@@ -183,7 +184,7 @@ export function noticePayoutStopped(
           SUM(t.amount_minor) AS minor, COUNT(*) AS payments
         FROM payment_tasks t JOIN claims c ON c.id=t.claim_id
         JOIN activities a ON a.id=c.activity_id
-        WHERE t.id IN (SELECT value FROM json_each(?)) AND t.status='failed'
+        WHERE t.id IN (SELECT value FROM json_each(?)) AND t.status='failed' AND ${currentPaymentSql("t")}
         GROUP BY a.id, c.user_id`,
     )
       .bind(JSON.stringify(taskIds))
@@ -237,6 +238,75 @@ export function noticePayoutStopped(
           }),
         })),
     ]);
+  });
+}
+
+/**
+ * 奖励自动转入🐟额 (docs/claim-convert-design.md §6.7): once its 🐟 are in,
+ * for one the job converted; a claimant who pressed the button knows.
+ * `taskId` is either of the claim's two payments.
+ */
+export function noticeClaimConverted(env: ApiBindings, taskId: string) {
+  return quietly("claim_converted", async () => {
+    const row = await env.DB.prepare(
+      `SELECT v.claim_id AS claimId, v.user_id AS userId, a.title, v.amount_minor AS minor,
+          v.credit_minor AS creditMinor, v.fee_percent AS feePercent
+        FROM claim_conversions v JOIN activities a ON a.id=v.activity_id
+        WHERE (v.task_id=?1 OR v.id=(SELECT conversion_id FROM payment_tasks WHERE id=?1))
+          AND v.status='done' AND v.triggered_by IN ('lapse','refused')`,
+    )
+      .bind(taskId)
+      .first<{
+        claimId: string;
+        userId: string;
+        title: string;
+        minor: number;
+        creditMinor: number;
+        feePercent: number;
+      }>();
+    if (!row) return;
+    await notify(env, {
+      userId: row.userId,
+      kind: "claim_converted",
+      key: `claim_converted:${row.claimId}`,
+      ...notice.claimConverted(env, {
+        title: row.title,
+        amount: formatAmountWithUnit(row.minor, LDC_UNIT),
+        credit: formatAmountWithUnit(row.creditMinor, FISH_UNIT),
+        feePercent: row.feePercent,
+      }),
+    });
+  });
+}
+
+/** 转入🐟额 refused by Credit, its payment ended failed: the claimant hears. */
+export function noticeConversionRefused(env: ApiBindings, taskId: string) {
+  return quietly("claim_conversion_refused", async () => {
+    const row = await env.DB.prepare(
+      `SELECT v.activity_id AS activityId, v.user_id AS userId, a.title, v.amount_minor AS minor
+        FROM payment_tasks t JOIN claim_conversions v ON v.id=t.conversion_id
+        JOIN activities a ON a.id=v.activity_id
+        WHERE t.id=? AND t.status='failed'`,
+    )
+      .bind(taskId)
+      .first<{
+        activityId: string;
+        userId: string;
+        title: string;
+        minor: number;
+      }>();
+    if (!row) return;
+    await notify(env, {
+      userId: row.userId,
+      kind: "payout_failed",
+      key: `payout_failed:${row.activityId}:${row.userId}`,
+      ...notice.payoutFailed(env, {
+        activityId: row.activityId,
+        title: row.title,
+        amount: formatAmountWithUnit(row.minor, LDC_UNIT),
+        reason: "convert",
+      }),
+    });
   });
 }
 
@@ -614,7 +684,8 @@ export function noticePayoutOverLimit(env: ApiBindings, taskId: string) {
   return quietly("payout_over_limit", async () => {
     const row = await env.DB.prepare(
       `SELECT a.id AS activityId, a.title, a.author_id AS authorId, c.user_id AS userId,
-          t.amount_minor AS minor, COALESCE(t.recipient_username, u.username) AS recipient
+          t.amount_minor AS minor,
+          CASE WHEN ${originalPaymentSql("t")} THEN COALESCE(t.recipient_username, u.username) ELSE u.username END AS recipient
         FROM payment_tasks t JOIN claims c ON c.id=t.claim_id
         JOIN activities a ON a.id=c.activity_id
         JOIN users u ON u.id=c.user_id
