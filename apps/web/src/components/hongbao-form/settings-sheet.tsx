@@ -20,17 +20,15 @@ import {
   type Update,
 } from "./fields";
 import {
-  convertApplies,
   type FormState,
   formShareCap,
   normalizeTopic,
   plan,
-  raiseAllowed,
-  raiseApplies,
   randomRange,
   wholeLdc,
 } from "./form-state";
 import { NoteEditor } from "./note-editor";
+import { BatchButton } from "./people-field";
 import { useFormUnit } from "./points-funding";
 import { ScopeFields } from "./scope-fields";
 import type { SettingsGroup } from "./steps";
@@ -74,7 +72,7 @@ export function groupsOf(
     if (form.mode !== "code" && form.participation === "password")
       groups.push("password");
   } else if (!over || form.blocked.length > 0) groups.push("blocked");
-  groups.push("notes", "public");
+  groups.push("notes", "public", "quantity");
   // 🐟额红包 and 三方积分红包 have no merchant to show (balance-design §14).
   if (form.funding === "merchant") groups.push("payment");
   return groups;
@@ -99,7 +97,7 @@ function Setting({
   title?: string;
   /** Beside the name: PLUS for 附带网页. */
   badge?: ReactNode;
-  /** At the end of the name's line: 附带网页's 接入说明. */
+  /** At the end of the name's line: 附带网页's 怎么做, 黑名单's 批量导入. */
   action?: ReactNode;
   children: ReactNode;
 }) {
@@ -154,9 +152,7 @@ export function SettingsSheet({
   scopeUsers,
   merchantId,
   listedLocked,
-  raiseOffered,
-  convertOffered,
-  convertLocked,
+  raiseOn,
   pageOffered,
   pageCarried = null,
   pageStopped,
@@ -182,12 +178,8 @@ export function SettingsSheet({
   /** An opened 红包's merchant (it keeps paying it). */
   merchantId?: string;
   listedLocked: boolean;
-  /** 允许加注 may be turned on: the site's switch (raise-design §3.8). */
-  raiseOffered: boolean;
-  /** 改发到对方的🐟额 may be turned on: the site's (claim-convert §8.1). */
-  convertOffered: boolean;
-  /** Saved on and opened, or timed: it cannot be turned off now. */
-  convertLocked?: "opened" | "scheduled";
+  /** 允许加注 is on, and shown on 发多少: no 模糊 (raise-design §3.8). */
+  raiseOn: boolean;
   /** 附带网页 may be set: anyone, while its switch is on. */
   pageOffered: boolean;
   /** The page its 判定器 carries (judge-page §11.9): said so under it. */
@@ -215,6 +207,7 @@ export function SettingsSheet({
   const noteTitleId = useId();
   const scroller = useRef<HTMLDivElement>(null);
   const [editing, setEditing] = useState<NoteKey | null>(null);
+  const [blockedBatch, setBlockedBatch] = useState(false);
   const groups = groupsOf(form, opened, pageOver);
   // 附带网页: the address last left, and whether that page may be framed.
   const [checkedPage, setCheckedPage] = useState(() =>
@@ -239,11 +232,6 @@ export function SettingsSheet({
     (square?.waiting ?? 0) - (square?.squareWatch?.watching ? 1 : 0);
   const squareRequired =
     coded || (form.participation === "password" && form.pageOnly);
-  // 允许加注, and 模糊 it cannot be with: each greys the other, while it is
-  // on screen to be turned off (raise-design §3.8).
-  const raiseShown = raiseOffered && raiseApplies(form);
-  const raiseOn = raiseShown && raiseAllowed(form);
-  const fuzzy = form.quantity === "fuzzy";
   const { total, shares } = plan(form);
   const money = useFormUnit(form);
   const range = (algorithm: FormState["random"]["algorithm"]) =>
@@ -445,7 +433,15 @@ export function SettingsSheet({
               </Setting>
             )}
             {groups.includes("blocked") && (
-              <Setting group="blocked" title="黑名单">
+              <Setting
+                group="blocked"
+                title="黑名单"
+                action={
+                  pageOver ? undefined : (
+                    <BatchButton onClick={() => setBlockedBatch(true)} />
+                  )
+                }
+              >
                 <BlockedFields
                   form={form}
                   update={update}
@@ -453,6 +449,10 @@ export function SettingsSheet({
                   opened={opened}
                   over={pageOver}
                   scopeUsers={scopeUsers}
+                  batch={{
+                    open: blockedBatch,
+                    onClose: () => setBlockedBatch(false),
+                  }}
                 />
               </Setting>
             )}
@@ -513,6 +513,22 @@ export function SettingsSheet({
                   />
                 </div>
               </Reveal>
+            </Setting>
+            {/* 允许用令牌领 (docs/personal-token-design.md §8): its
+                sender's at any time, opened or not. */}
+            <Setting>
+              <Switch
+                label="允许用令牌领"
+                description={
+                  form.allowTokens
+                    ? "用个人令牌的脚本和客户端也能领、能进附带网页，名单上会标出来。开放后也能改。"
+                    : "只能在网页上领。用个人令牌的脚本和客户端领不了，也进不了附带网页。开放后也能改。"
+                }
+                checked={form.allowTokens}
+                onChange={(allowTokens) =>
+                  update((current) => ({ ...current, allowTokens }))
+                }
+              />
             </Setting>
             {notes.map((item, index) => {
               const text = form[item.key].trim();
@@ -734,61 +750,7 @@ export function SettingsSheet({
                 }
               />
             </Setting>
-            {/* 允许用令牌领 (docs/personal-token-design.md §8): its
-                sender's at any time, opened or not. */}
-            <Setting>
-              <Switch
-                label="允许用令牌领"
-                description={
-                  form.allowTokens
-                    ? "用个人令牌的脚本和客户端也能领、能进附带网页，名单上会标出来。开放后也能改。"
-                    : "只能在网页上领。用个人令牌的脚本和客户端领不了，也进不了附带网页。开放后也能改。"
-                }
-                checked={form.allowTokens}
-                onChange={(allowTokens) =>
-                  update((current) => ({ ...current, allowTokens }))
-                }
-              />
-            </Setting>
-            {/* 改发到对方的🐟额 (docs/claim-convert-design.md §8.1): on at any
-                time, off only until it opens. */}
-            {convertOffered && convertApplies(form) && (
-              <Setting>
-                <Switch
-                  label="对方没有 Credit 账户时，改发到对方的🐟额"
-                  description={
-                    convertLocked === "scheduled"
-                      ? "已开启，要关闭请先取消定时。"
-                      : convertLocked === "opened"
-                        ? "已开启，开放后不能关闭。"
-                        : "LINUX DO Credit 站找不到领取者的账户时，这一份由你的商户发给站长的 Credit 账户，系统再记入对方的🐟额。你付出的 LDC 和每日额度与发给对方本人相同。开放后仍可开启，开启后不能关闭。"
-                  }
-                  checked={form.convertToBalance}
-                  disabled={convertLocked !== undefined}
-                  onChange={(convertToBalance) =>
-                    update((current) => ({ ...current, convertToBalance }))
-                  }
-                />
-              </Setting>
-            )}
-            {raiseShown && (
-              <Setting>
-                <Switch
-                  label="允许加注"
-                  description={
-                    fuzzy
-                      ? "数量展示选了“模糊”，不能允许加注。"
-                      : "开着时，登录的人都能用自己的🐟额给这个红包加金额或者加名额；结束时没领完的退回给你。你自己加注不看这个开关。开放后也能改。"
-                  }
-                  checked={raiseOn}
-                  disabled={fuzzy}
-                  onChange={(allowRaise) =>
-                    update((current) => ({ ...current, allowRaise }))
-                  }
-                />
-              </Setting>
-            )}
-            <Setting title="数量展示">
+            <Setting group="quantity" title="数量展示">
               <ChoiceCards
                 label="数量展示"
                 value={form.quantity}
@@ -810,19 +772,24 @@ export function SettingsSheet({
                 ]}
               />
               <Reveal show={raiseOn}>
-                <p className="text-xs text-ink-3">允许加注开着，不能选模糊。</p>
+                <p className="text-xs text-ink-3">
+                  “发多少”里的允许加注开着，不能选模糊。
+                </p>
               </Reveal>
               <p className="text-xs text-ink-3">
                 领取名单一律公开：昵称、领取时间和金额。
               </p>
             </Setting>
-            <Setting group="payment" title="付款商户">
-              {opened && merchantId ? (
-                <PaidByRow merchantId={merchantId} />
-              ) : (
-                <MerchantRow />
-              )}
-            </Setting>
+            {/* From 🐟额 and 三方积分 no merchant pays. */}
+            {groups.includes("payment") && (
+              <Setting group="payment" title="付款商户">
+                {opened && merchantId ? (
+                  <PaidByRow merchantId={merchantId} />
+                ) : (
+                  <MerchantRow />
+                )}
+              </Setting>
+            )}
           </div>
           <footer className="flex justify-end px-5 pt-2 pb-4">
             <Button variant="primary" onClick={onClose}>

@@ -32,7 +32,7 @@ export function usePerson(username: string) {
 }
 
 /**
- * 批量添加: of the names pasted, those who have been here, in one request
+ * 批量导入: of the names pasted, those who have been here, in one request
  * (GET /api/people/batch, at most CLAIM_SCOPE_LIMITS.users names).
  */
 export function usePeople(usernames: string[]) {

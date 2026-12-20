@@ -624,7 +624,7 @@ test.describe("发红包", () => {
     });
   });
 
-  test("更多设置：改发到对方的🐟额只在商户直发 LDC 时有，存下的写明开或关", async ({
+  test("发多少：改发到对方的🐟额只在商户直发 LDC 时有，存下的写明开或关", async ({
     page,
   }) => {
     await mockSession(page, { ...viewer, balance: true });
@@ -637,33 +637,38 @@ test.describe("发红包", () => {
     const sent = await mockCreate(page);
     await openApp(page, "/new");
     await fillRandom(page);
+    // Where the source is picked, not in 更多设置 (07 §5).
     const more = page.getByRole("button", { name: /更多设置/ });
+    await expect(more).toContainText("黑名单、人机验证、附言、关联帖子");
     await more.click();
     const sheet = page.getByRole("dialog", { name: "更多设置" });
-    const toggle = sheet.getByRole("switch", { name: convertName });
-    await expect(toggle).toHaveAttribute("aria-checked", "false");
-    await expect(toggle).toHaveAccessibleDescription(
-      "LINUX DO Credit 站找不到领取者的账户时，这一份由你的商户发给站长的 Credit 账户，系统再记入对方的🐟额。你付出的 LDC 和每日额度与发给对方本人相同。开放后仍可开启，开启后不能关闭。",
-    );
-    await toggle.click();
-    await sheet.getByRole("button", { name: "完成" }).click();
-    await expect(more).toContainText("没有 Credit 账户时改发到🐟额");
-
-    // From 🐟额 there is no such thing, whatever was chosen.
-    await page.getByRole("button", { name: /发多少/ }).click();
-    await page.getByRole("button", { name: /^🐟额/ }).click();
-    const next = page.getByRole("button", { name: "下一步" }).first();
-    await next.click();
-    await expect(page.getByLabel("口令 1")).toBeVisible();
-    await next.click();
-    await expect(page.locator("#hb-title")).toBeVisible();
-    await expect(more).not.toContainText("没有 Credit 账户时改发到🐟额");
-    await more.click();
-    await expect(
-      sheet.getByRole("switch", { name: "允许用令牌领" }),
-    ).toBeVisible();
+    const toggle = page.getByRole("switch", { name: convertName });
+    await expect(sheet.getByText("付款商户")).toBeVisible();
     await expect(toggle).toHaveCount(0);
     await sheet.getByRole("button", { name: "完成" }).click();
+    const amount = page.getByRole("button", { name: /发多少/ });
+    await amount.click();
+    await expect(toggle).toHaveAttribute("aria-checked", "false");
+    await expect(toggle).toHaveAccessibleDescription(
+      "不打开的话，这样的一份会发放失败。打开后由站长的 Credit 账户代收，再记入对方的🐟额，你付的 LDC 不变。开放后还能打开，不能关闭。",
+    );
+    await toggle.click();
+    const next = page.getByRole("button", { name: "下一步" }).first();
+    const toLast = async () => {
+      await next.click();
+      await expect(page.getByLabel("口令 1")).toBeVisible();
+      await next.click();
+      await expect(page.locator("#hb-title")).toBeVisible();
+    };
+    await toLast();
+    await expect(amount).toContainText("没有 Credit 账户时改发到🐟额");
+
+    // From 🐟额 there is no such thing, whatever was chosen.
+    await amount.click();
+    await page.getByRole("button", { name: /^🐟额/ }).click();
+    await expect(toggle).toHaveCount(0);
+    await toLast();
+    await expect(amount).not.toContainText("没有 Credit 账户时改发到🐟额");
     await page.getByRole("button", { name: "存草稿" }).first().click();
     await expectDraftSaved(page);
     expect(sent[0]?.activity).toMatchObject({
@@ -693,9 +698,10 @@ test.describe("发红包", () => {
       await page.getByLabel("口令 1").fill("新口令2026");
       await page.keyboard.press("Enter");
       await expect(page.locator("#hb-title")).toBeVisible();
-      const more = page.getByRole("button", { name: /更多设置/ });
-      if (on) await expect(more).toContainText("没有 Credit 账户时改发到🐟额");
-      else await expect(more).not.toContainText("没有 Credit 账户时改发到🐟额");
+      const amount = page.getByRole("button", { name: /发多少/ });
+      const line = "没有 Credit 账户时改发到🐟额";
+      if (on) await expect(amount).toContainText(line);
+      else await expect(amount).not.toContainText(line);
       await page.getByRole("button", { name: "存草稿" }).first().click();
       await expect.poll(() => sent.length).toBe(1);
       expect(sent[0]?.activity.convertToBalance).toBe(on);
@@ -725,30 +731,27 @@ test.describe("发红包", () => {
     );
     await tag.hover();
     await expect(still).toBeVisible();
-    await page.getByRole("button", { name: /起个标题/ }).click();
-    const more = page.getByRole("button", { name: /更多设置/ }).first();
-    const sheet = page.getByRole("dialog", { name: "更多设置" });
-    const toggle = sheet.getByRole("switch", { name: convertName });
+    const amount = page.getByRole("button", { name: /发多少/ });
+    const toggle = page.getByRole("switch", { name: convertName });
     const save = page.getByRole("button", { name: "保存修改" }).first();
-    await more.click();
+    await expect(amount).not.toHaveAccessibleName(/不能修改/);
+    await amount.click();
     // Until it is saved, it can still be taken back.
     await toggle.click();
     await toggle.click();
     await expect(toggle).toHaveAttribute("aria-checked", "false");
     await toggle.click();
     await expect(toggle).toBeEnabled();
-    await sheet.getByRole("button", { name: "完成" }).click();
     await save.click();
     await expect.poll(() => sent.length).toBe(1);
     expect(sent[0]?.convertToBalance).toBe(true);
-    await more.click();
     await expect(toggle).toBeDisabled();
     await expect(toggle).toHaveAttribute("aria-checked", "true");
     await expect(toggle).toHaveAccessibleDescription(
       "已开启，开放后不能关闭。",
     );
-    await sheet.getByRole("button", { name: "完成" }).click();
-    await expect(sheet).toHaveCount(0);
+    // Nothing in it changes any more: shut, as the other steps.
+    await expect(amount).toHaveAccessibleName(/不能修改/);
 
     // The site's switch off: not shown, and what is saved is left alone.
     await page.route("**/api/me/balance/hongbao", (route) =>
@@ -758,14 +761,11 @@ test.describe("发红包", () => {
     await tag.hover();
     await expect(shown(page, /^开放后还能改标题/)).toBeVisible();
     await expect(still).toHaveCount(0);
+    await amount.click();
+    await expect(page.getByText("开放后不能修改。")).toBeVisible();
+    await expect(toggle).toHaveCount(0);
     await page.getByRole("button", { name: /起个标题/ }).click();
     await page.locator("#hb-title").fill("改个标题");
-    await more.click();
-    await expect(
-      sheet.getByRole("switch", { name: "允许用令牌领" }),
-    ).toBeVisible();
-    await expect(toggle).toHaveCount(0);
-    await sheet.getByRole("button", { name: "完成" }).click();
     await save.click();
     await expect.poll(() => sent.length).toBe(2);
     expect(sent[1]).toMatchObject({ title: "改个标题" });
@@ -1125,7 +1125,7 @@ test.describe("发红包", () => {
     });
   });
 
-  test("领取范围：批量添加，粘贴一串用户名一次查、一次加", async ({ page }) => {
+  test("领取范围：批量导入，粘贴一串用户名一次查、一次加", async ({ page }) => {
     await mockSession(page, viewer);
     await mockMerchants(page, [merchant]);
     const sent = await mockCreate(page);
@@ -1156,8 +1156,8 @@ test.describe("发红包", () => {
     const sheet = page.getByRole("dialog", { name: "更多设置" });
     const scope = sheet.getByRole("region", { name: "领取范围" });
     await scope.getByRole("button", { name: /^限定/ }).click();
-    await scope.getByRole("button", { name: "批量添加" }).click();
-    const batch = page.getByRole("dialog", { name: "批量添加指定的人" });
+    await scope.getByRole("button", { name: "批量导入" }).click();
+    const batch = page.getByRole("dialog", { name: "批量导入指定的人" });
     await batch
       .getByLabel("用户名")
       .fill(
@@ -1174,7 +1174,7 @@ test.describe("发红包", () => {
     await expect(scope.getByRole("button", { name: /^去掉 @/ })).toHaveCount(3);
     await expect(scope).toContainText("只有指定的 3 位能领。");
     // Pasted again, nobody is added twice.
-    await scope.getByRole("button", { name: "批量添加" }).click();
+    await scope.getByRole("button", { name: "批量导入" }).click();
     await batch.getByLabel("用户名").fill("NEWCOMER");
     await expect(batch).toContainText("已经加过的 1 人不再加。");
     await batch.getByRole("button", { name: "返回" }).click();
@@ -1189,6 +1189,116 @@ test.describe("发红包", () => {
         { username: "third", linuxDoId: null },
       ],
     });
+  });
+
+  test("批量导入：从网址读取，名单填进输入框，加进去以后不再读；读不到说怎么办", async ({
+    page,
+  }) => {
+    await mockSession(page, viewer);
+    await mockMerchants(page, [merchant]);
+    const sent = await mockCreate(page);
+    await page.route("**/api/people/batch?**", (route) =>
+      route.fulfill({ json: { people: [] } }),
+    );
+    const file = "https://raw.githubusercontent.com/me/lists/main/block.txt";
+    let reads = 0;
+    await page.route(file, (route) => {
+      reads += 1;
+      // Nothing of the one who asks goes along.
+      expect(route.request().headers()).not.toHaveProperty("cookie");
+      expect(route.request().headers()).not.toHaveProperty("referer");
+      return route.fulfill({
+        headers: { "access-control-allow-origin": "*" },
+        contentType: "text/plain",
+        body: "# 黑名单\n@alice\nbob, carol\n张三\n",
+      });
+    });
+    // A site that does not let others read it fails as one not reached
+    // (a fulfilled route always allows it, so it is dropped here).
+    await page.route("https://no-cors.example/list.txt", (route) =>
+      route.abort(),
+    );
+    await page.route("https://page.example/**", (route) =>
+      route.fulfill({
+        headers: { "access-control-allow-origin": "*" },
+        contentType: "text/html",
+        body: "<!doctype html><p>alice</p>",
+      }),
+    );
+    await openApp(page, "/new");
+    await fillRandom(page);
+    await page.getByRole("button", { name: /更多设置/ }).click();
+    const sheet = page.getByRole("dialog", { name: "更多设置" });
+    const scope = sheet.getByRole("region", { name: "领取范围" });
+    const blocked = sheet.getByRole("region", { name: "黑名单" });
+    await scope.getByRole("button", { name: /^限定/ }).click();
+    // At the end of the line that names the list, in both.
+    const open = blocked.getByRole("button", { name: "批量导入" });
+    const twin = scope.getByRole("button", { name: "批量导入" });
+    await expect(twin).toBeVisible();
+    for (const [button, name] of [
+      [twin, scope.getByText("指定的人", { exact: true })],
+      [open, blocked.getByRole("heading", { name: "黑名单" })],
+    ] as const) {
+      // Once 限定 has opened.
+      await expect
+        .poll(async () => {
+          const at = await button.boundingBox();
+          const line = await name.boundingBox();
+          if (!at || !line) return Number.POSITIVE_INFINITY;
+          return Math.abs(at.y + at.height / 2 - line.y - line.height / 2);
+        })
+        .toBeLessThan(4);
+    }
+    expect((await open.boundingBox())?.x).toBeCloseTo(
+      (await twin.boundingBox())?.x ?? 0,
+      0,
+    );
+    await scope.getByRole("button", { name: /^所有人/ }).click();
+
+    await open.click();
+    const batch = page.getByRole("dialog", { name: "批量导入到黑名单" });
+    const box = batch.getByLabel("用户名");
+    const address = batch.getByLabel("从网址读取");
+    const read = batch.getByRole("button", { name: "读取", exact: true });
+    const cases: [string, string][] = [
+      ["http://lists.example/a.txt", "请填 https:// 开头的网址。"],
+      [
+        "https://no-cors.example/list.txt",
+        "读不到。网址打不开，或者对方网站不允许别的网站读取。请打开它，复制用户名粘贴到上面。",
+      ],
+      [
+        "https://page.example/list",
+        "这是一个网页，不是名单文件。请打开它，复制用户名粘贴到上面。",
+      ],
+    ];
+    for (const [url, words] of cases) {
+      await address.fill(url);
+      await read.click();
+      await expect(batch).toContainText(words);
+      await expect(box).toHaveValue("");
+    }
+    // After what is there; a GitHub file's own page is read as the file.
+    await box.fill("dave");
+    await address.fill("https://github.com/me/lists/blob/main/block.txt");
+    await address.press("Enter");
+    await expect(batch).toContainText(
+      "读到 3 个用户名，已经填进上面。另有 1 处不是用户名，没有填。",
+    );
+    await expect(box).toHaveValue("dave\nalice\nbob\ncarol");
+    // As pasted ones: changed before they are added.
+    await box.fill("dave\nalice\ncarol");
+    await batch.getByRole("button", { name: "添加 3 人" }).click();
+    await expect(batch).toBeHidden();
+    await sheet.getByRole("button", { name: "完成" }).click();
+    await page.getByRole("button", { name: "存草稿" }).first().click();
+    await expectDraftSaved(page);
+    expect(sent[0]?.activity.blocked).toEqual([
+      { username: "dave", linuxDoId: null },
+      { username: "alice", linuxDoId: null },
+      { username: "carol", linuxDoId: null },
+    ]);
+    expect(reads).toBe(1);
   });
 
   test("领取范围：等级任意组合，不连着的分开写；全选不行", async ({ page }) => {

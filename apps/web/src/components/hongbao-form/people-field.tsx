@@ -1,9 +1,10 @@
 import { readUsernameList, sameNamedPerson } from "@hb/contracts";
 import { Plus, X } from "lucide-react";
-import { useEffect, useId, useMemo, useState } from "react";
+import { useEffect, useId, useMemo, useRef, useState } from "react";
 import { cn } from "../../lib/cn";
 import { haptic } from "../../lib/haptics";
 import { usePeople, usePerson } from "../../lib/people";
+import { readRemoteList } from "../../lib/remote-list";
 import { ConfirmDialog } from "../shell/confirm-dialog";
 import { Avatar } from "../ui/avatar";
 import { Button } from "../ui/button";
@@ -27,7 +28,7 @@ export type PeopleWords = {
   unknown: string;
   /** The same of someone added, on their chip. */
   unknownChip: string;
-  /** 批量添加's own title and lines. */
+  /** 批量导入's own title and lines. */
   batchTitle: string;
   batchUnknown: (count: number) => string;
   batchRoom: (room: number, over: number) => string;
@@ -86,9 +87,97 @@ function PersonChip({
 const namedAtMost = 8;
 
 /**
- * 批量添加 (docs/claim-scope-design.md §5): names pasted all at once, each
- * looked up as the single 添加 does (in one request), seen with their
- * faces, then added together.
+ * 从网址读取: the browser reads a list at an address once and puts its
+ * names in the box above, to be seen and changed as pasted ones are.
+ */
+function FromAddress({ onNames }: { onNames: (names: string[]) => void }) {
+  const id = useId();
+  const [address, setAddress] = useState("");
+  const [note, setNote] = useState<{ text: string; failed: boolean } | null>(
+    null,
+  );
+  const [reading, setReading] = useState(false);
+  const running = useRef<AbortController | null>(null);
+  // The dialog closed: what is still on its way is not wanted.
+  useEffect(() => () => running.current?.abort(), []);
+  const ready = address.trim() !== "" && !reading;
+  const read = async () => {
+    if (!ready) return;
+    const controller = new AbortController();
+    running.current = controller;
+    setReading(true);
+    setNote(null);
+    const result = await readRemoteList(address, controller.signal).catch(
+      () => null,
+    );
+    if (!result || controller.signal.aborted) return;
+    setReading(false);
+    if (!result.ok) {
+      setNote({ text: result.message, failed: true });
+      return;
+    }
+    onNames(result.names);
+    setNote({
+      text: `读到 ${result.names.length} 个用户名，已经填进上面。${
+        result.skipped > 0
+          ? `另有 ${result.skipped} 处不是用户名，没有填。`
+          : ""
+      }`,
+      failed: false,
+    });
+  };
+  return (
+    <div className="flex flex-col gap-1.5">
+      <label htmlFor={id} className="text-sm font-medium text-ink">
+        从网址读取
+      </label>
+      <div className="flex gap-2">
+        <div className="w-0 min-w-0 flex-1">
+          <TextInput
+            id={id}
+            type="url"
+            inputMode="url"
+            value={address}
+            autoComplete="off"
+            autoCapitalize="none"
+            spellCheck={false}
+            placeholder="https://…"
+            onChange={(event) => setAddress(event.target.value)}
+            onKeyDown={(event) => {
+              if (!isPlainEnter(event)) return;
+              event.preventDefault();
+              void read();
+            }}
+          />
+        </div>
+        <Button
+          onClick={() => void read()}
+          aria-disabled={!ready || undefined}
+          data-disabled={!ready || undefined}
+        >
+          <MorphLabel>{reading ? "正在读取…" : "读取"}</MorphLabel>
+        </Button>
+      </div>
+      <div role="status">
+        <Reveal show={note !== null}>
+          <p
+            className={cn(
+              "text-xs",
+              note?.failed ? "text-danger" : "text-ink-3",
+            )}
+          >
+            {note?.text}
+          </p>
+        </Reveal>
+      </div>
+    </div>
+  );
+}
+
+/**
+ * 批量导入 (docs/claim-scope-design.md §5): names pasted all at once or
+ * read from an address, each looked up as the single 添加 does (in one
+ * request), seen with their faces, then added together.
  */
 function BatchPeopleDialog({
   open,
@@ -191,7 +280,7 @@ function BatchPeopleDialog({
         </>
       }
     >
-      <div className="grid gap-3">
+      <div className="flex flex-col gap-3">
         <TextArea
           id={textId}
           aria-label="用户名"
@@ -202,6 +291,14 @@ function BatchPeopleDialog({
           spellCheck={false}
           placeholder={"@alice\nbob, carol\nhttps://linux.do/u/dave"}
           onChange={(event) => setText(event.target.value)}
+        />
+        <FromAddress
+          // After what is there already: a name in both counts once.
+          onNames={(found) =>
+            setText((current) =>
+              [current.trimEnd(), ...found].filter(Boolean).join("\n"),
+            )
+          }
         />
         {/* Looked up as they arrive: the sheen until all are known. No
             fill of its own, so no corner to draw (04 §8 has no plain
@@ -223,7 +320,7 @@ function BatchPeopleDialog({
             ))}
           </div>
         </Reveal>
-        <div className="grid gap-1 text-xs">
+        <div className="flex flex-col gap-1 text-xs">
           <Reveal show={unknown > 0}>
             <p className="text-ink-3">{words.batchUnknown(unknown)}</p>
           </Reveal>
@@ -248,6 +345,20 @@ function BatchPeopleDialog({
   );
 }
 
+/** 批量导入, at the end of the line that names the list. */
+export function BatchButton({ onClick }: { onClick: () => void }) {
+  return (
+    <button
+      type="button"
+      aria-haspopup="dialog"
+      className="-my-1 shrink-0 px-1 py-1 text-xs text-accent-ink hover:underline"
+      onClick={onClick}
+    >
+      批量导入
+    </button>
+  );
+}
+
 /** A list of people: type a name, see who it is (as 转账 and 邀请 do), add them. */
 export function PeopleField({
   id,
@@ -256,7 +367,7 @@ export function PeopleField({
   limit,
   words,
   error,
-  labelHidden = false,
+  batch,
   readOnly = false,
 }: {
   /** The input's id. */
@@ -266,13 +377,16 @@ export function PeopleField({
   limit: number;
   words: PeopleWords;
   error?: string;
-  /** The heading above already names it (Field). */
-  labelHidden?: boolean;
+  /**
+   * The heading above already names it and holds its 批量导入 (BatchButton):
+   * whether that is open. Without it both are on the field's own line.
+   */
+  batch?: { open: boolean; onClose: () => void };
   /** Only who is in it: nothing to add or take off with. */
   readOnly?: boolean;
 }) {
   const [typed, setTyped] = useState("");
-  const [batch, setBatch] = useState(false);
+  const [ownBatch, setOwnBatch] = useState(false);
   const name = typed.trim().replace(/^@/, "");
   const lookup = usePerson(name);
   const valid = /^[A-Za-z0-9_.-]{1,60}$/.test(name);
@@ -322,21 +436,15 @@ export function PeopleField({
   if (readOnly) return chips;
   // The hint stays under the input; the people added follow it.
   return (
-    <div className="grid gap-2">
+    <div className="flex flex-col gap-2">
       <Field
         label={words.label}
-        labelHidden={labelHidden}
+        labelHidden={batch !== undefined}
         htmlFor={id}
         hint={words.hint}
         error={error}
         aside={
-          <button
-            type="button"
-            className="-my-1 px-1 py-1 text-accent-ink hover:underline"
-            onClick={() => setBatch(true)}
-          >
-            批量添加
-          </button>
+          batch ? undefined : <BatchButton onClick={() => setOwnBatch(true)} />
         }
       >
         <div className="flex gap-2">
@@ -386,8 +494,8 @@ export function PeopleField({
       </Field>
       <Reveal show={people.length > 0}>{chips}</Reveal>
       <BatchPeopleDialog
-        open={batch}
-        onClose={() => setBatch(false)}
+        open={batch ? batch.open : ownBatch}
+        onClose={batch ? batch.onClose : () => setOwnBatch(false)}
         people={people}
         onChange={onChange}
         limit={limit}

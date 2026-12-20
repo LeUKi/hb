@@ -235,8 +235,8 @@ test.describe("黑名单：发红包的人", () => {
     await expect(blocked).toContainText("已经加过了。");
     await field.fill("");
 
-    await blocked.getByRole("button", { name: "批量添加" }).click();
-    const batch = page.getByRole("dialog", { name: "批量添加到黑名单" });
+    await blocked.getByRole("button", { name: "批量导入" }).click();
+    const batch = page.getByRole("dialog", { name: "批量导入到黑名单" });
     await batch
       .getByLabel("用户名")
       .fill("@XiaoHong, third\nhttps://linux.do/u/xiaoman");

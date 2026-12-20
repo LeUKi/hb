@@ -21,7 +21,7 @@ import {
   viewer,
 } from "./support/app";
 
-// 加注 (docs/raise-design.md) away from the 红包 page: 更多设置's 允许加注
+// 加注 (docs/raise-design.md) away from the 红包 page: 发多少's 允许加注
 // (§3.8), its switch in 网站管理, and the 开奖证明 of a raised 红包 (§6),
 // on the shared test vectors so the checks really run.
 
@@ -162,40 +162,62 @@ async function openSettings(page: Page) {
   return sheet;
 }
 
-test.describe("允许加注 · 更多设置", () => {
-  test("从🐟额发才有；开着时“模糊”是灰的，选了“模糊”它是灰的；小结和存下的都带上", async ({
+/** 发多少, where 允许加注 is: from the last step, back; on 📝, opened. */
+const amountStep = (page: Page) => page.getByRole("button", { name: /发多少/ });
+
+/** From 发多少 on to the last step again. */
+async function toLastStep(page: Page) {
+  const next = page.getByRole("button", { name: "下一步" }).first();
+  await next.click();
+  await expect(page.getByLabel("口令 1")).toBeVisible();
+  await next.click();
+  await expect(page.locator("#hb-title")).toBeVisible();
+}
+
+test.describe("允许加注 · 发多少", () => {
+  test("从🐟额发才有，就在发多少里；开着时“模糊”是灰的，选了“模糊”它是灰的；收起的答案和存下的都带上", async ({
     page,
   }) => {
     const sent = await mockSender(page, true);
     await fillNew(page);
-    const sheet = await openSettings(page);
-    const toggle = sheet.getByRole("switch", { name: "允许加注" });
+    const toggle = page.getByRole("switch", { name: "允许加注" });
+    let sheet = await openSettings(page);
+    // Once, where the source is picked; and no merchant pays from 🐟额.
+    await expect(
+      sheet.getByRole("switch", { name: "允许用令牌领" }),
+    ).toBeVisible();
+    await expect(toggle).toHaveCount(0);
+    await expect(sheet.getByText("付款商户")).toHaveCount(0);
     const fuzzy = sheet.getByRole("button", { name: /^模糊/ });
-    const note = sheet.getByText("允许加注开着，不能选模糊。");
-    await expect(toggle).toHaveAttribute("aria-checked", "false");
-    await expect(toggle).toHaveAccessibleDescription(
-      "开着时，登录的人都能用自己的🐟额给这个红包加金额或者加名额；结束时没领完的退回给你。你自己加注不看这个开关。开放后也能改。",
-    );
+    const note = sheet.getByText("“发多少”里的允许加注开着，不能选模糊。");
     await expect(note).toBeHidden();
 
-    // 模糊 first: the switch is grey, and says why.
+    // 模糊 first: the switch is grey, says why, and leads there.
     await fuzzy.click();
+    await sheet.getByRole("button", { name: "完成" }).click();
+    await amountStep(page).click();
     await expect(toggle).toBeDisabled();
     await expect(toggle).toHaveAttribute("aria-checked", "false");
     await expect(toggle).toHaveAccessibleDescription(
       "数量展示选了“模糊”，不能允许加注。",
     );
+    await page.getByRole("button", { name: "改数量展示" }).click();
+    sheet = page.getByRole("dialog", { name: "更多设置" });
+    await sheet.getByRole("button", { name: /^精确/ }).click();
+    await sheet.getByRole("button", { name: "完成" }).click();
 
     // On: 模糊 is.
-    await sheet.getByRole("button", { name: /^精确/ }).click();
+    await expect(toggle).toHaveAccessibleDescription(
+      "登录的人都能用自己的🐟额给这个红包加金额或者加名额，结束时没领完的都退给你。你自己随时能加注，不用打开这个。开放后也能改。",
+    );
     await toggle.click();
     await expect(toggle).toHaveAttribute("aria-checked", "true");
+    await toLastStep(page);
+    await expect(amountStep(page)).toContainText("从🐟额发 · 允许加注");
+    sheet = await openSettings(page);
     await expect(fuzzy).toBeDisabled();
     await expect(note).toBeVisible();
     await sheet.getByRole("button", { name: "完成" }).click();
-    await expect(page.getByRole("button", { name: /更多设置/ })).toContainText(
-      "允许加注",
-    );
     await page.getByRole("button", { name: "存草稿" }).first().click();
     await expect.poll(() => sent.length).toBe(1);
     expect(sent[0]).toMatchObject({
@@ -210,29 +232,17 @@ test.describe("允许加注 · 更多设置", () => {
   }) => {
     const sent = await mockSender(page, true);
     await fillNew(page);
-    let sheet = await openSettings(page);
-    await sheet.getByRole("switch", { name: "允许加注" }).click();
-    await sheet.getByRole("button", { name: "完成" }).click();
-    // Back on 发多少.
-    await page.getByRole("button", { name: /发多少/ }).click();
+    await amountStep(page).click();
+    const toggle = page.getByRole("switch", { name: "允许加注" });
+    await toggle.click();
     await page.getByRole("button", { name: /^LDC 商户/ }).click();
-    const next = page.getByRole("button", { name: "下一步" }).first();
-    await next.click();
-    await expect(page.getByLabel("口令 1")).toBeVisible();
-    await next.click();
-    await expect(page.locator("#hb-title")).toBeVisible();
-    await expect(
-      page.getByRole("button", { name: /更多设置/ }),
-    ).not.toContainText("允许加注");
-    sheet = await openSettings(page);
-    await expect(
-      sheet.getByRole("switch", { name: "允许用令牌领" }),
-    ).toBeVisible();
-    await expect(sheet.getByRole("switch", { name: "允许加注" })).toHaveCount(
-      0,
-    );
+    await expect(toggle).toHaveCount(0);
+    await toLastStep(page);
+    await expect(amountStep(page)).not.toContainText("允许加注");
+    const sheet = await openSettings(page);
+    await expect(sheet.getByText("付款商户")).toBeVisible();
     await sheet.getByRole("button", { name: /^模糊/ }).click();
-    await expect(sheet.getByText("允许加注开着，不能选模糊。")).toBeHidden();
+    await expect(sheet.getByText(/允许加注开着/)).toBeHidden();
     await sheet.getByRole("button", { name: "完成" }).click();
     await page.getByRole("button", { name: "存草稿" }).first().click();
     await expect.poll(() => sent.length).toBe(1);
@@ -250,16 +260,11 @@ test.describe("允许加注 · 更多设置", () => {
     );
     await openApp(page, `/🧧/${encodeActivityEmoji(id)}/📝`);
     const title = page.locator("#hb-title");
+    await amountStep(page).click();
+    await expect(page.getByText("开放后不能修改。")).toBeVisible();
+    await expect(page.getByRole("switch", { name: "允许加注" })).toHaveCount(0);
     await page.getByRole("button", { name: /起个标题/ }).click();
     await title.fill("改个标题");
-    const sheet = await openSettings(page);
-    await expect(
-      sheet.getByRole("switch", { name: "允许用令牌领" }),
-    ).toBeVisible();
-    await expect(sheet.getByRole("switch", { name: "允许加注" })).toHaveCount(
-      0,
-    );
-    await sheet.getByRole("button", { name: "完成" }).click();
     const saveButton = page.getByRole("button", { name: "保存修改" }).first();
     await saveButton.click();
     await expect.poll(() => sent.length).toBe(1);
@@ -282,14 +287,16 @@ test.describe("允许加注 · 更多设置", () => {
     await expect(
       shown(page, /数量展示、领取前人机验证和允许加注，还能改黑名单/),
     ).toBeVisible();
-    await page.getByRole("button", { name: /起个标题/ }).click();
+    // The amounts are shut, the switch in the same step is not.
+    await expect(amountStep(page)).not.toHaveAccessibleName(/不能修改/);
+    await amountStep(page).click();
+    await expect(page.getByText("开放后金额不能修改。")).toBeVisible();
+    await expect(page.locator("#hb-fixed-unit")).toBeDisabled();
     const saveButton = page.getByRole("button", { name: "保存修改" }).first();
+    const toggle = page.getByRole("switch", { name: "允许加注" });
     for (const [index, on] of [true, false].entries()) {
-      const sheet = await openSettings(page);
-      const toggle = sheet.getByRole("switch", { name: "允许加注" });
       await toggle.click();
       await expect(toggle).toHaveAttribute("aria-checked", String(on));
-      await sheet.getByRole("button", { name: "完成" }).click();
       await saveButton.click();
       await expect.poll(() => sent.length).toBe(index + 1);
       expect(sent[index]?.allowRaise).toBe(on ? true : undefined);
@@ -313,9 +320,8 @@ test.describe("允许加注 · 更多设置", () => {
       await page.getByLabel("口令 1").fill("新口令2026");
       await page.keyboard.press("Enter");
       await expect(page.locator("#hb-title")).toBeVisible();
-      const more = page.getByRole("button", { name: /更多设置/ });
-      if (on) await expect(more).toContainText("允许加注");
-      else await expect(more).not.toContainText("允许加注");
+      if (on) await expect(amountStep(page)).toContainText("允许加注");
+      else await expect(amountStep(page)).not.toContainText("允许加注");
       await page.getByRole("button", { name: "存草稿" }).first().click();
       await expect.poll(() => sent.length).toBe(1);
       expect(sent[0]?.allowRaise).toBe(on ? true : undefined);

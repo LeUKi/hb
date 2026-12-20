@@ -95,14 +95,21 @@ export const LockedBy = createContext<"opened" | "scheduled">("opened");
  * “开放后不能修改” on a locked step; “定时以后不能修改” when timed. A running
  * 口令红包 can still take more 口令 (business-spec 开放后修改).
  */
-export function LockedNote({ addsPasswords }: { addsPasswords?: boolean }) {
+export function LockedNote({
+  addsPasswords,
+  what = "",
+}: {
+  addsPasswords?: boolean;
+  /** Only this part of the step is: the rest still changes. */
+  what?: string;
+}) {
   const by = useContext(LockedBy);
   const when = by === "scheduled" ? "定时以后" : "开放后";
   return (
     <LockNote>
       {addsPasswords
         ? `${when}只能添加口令，别的不能修改。`
-        : `${when}不能修改。`}
+        : `${when}${what}不能修改。`}
     </LockNote>
   );
 }

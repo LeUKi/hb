@@ -57,6 +57,7 @@ export type SettingsGroup =
   | "password"
   | "notes"
   | "public"
+  | "quantity"
   | "payment";
 
 /** A step's title: 代码判定's second step is 判定器, in place of 怎么领. */
@@ -147,6 +148,8 @@ export function summaryOf(
   money: AmountUnit = LDC_UNIT,
   /** 代码判定's params as chosen (标准 · 按奖池分 · 普通), once known. */
   paramsLine?: string,
+  /** 发多少's setting when it is on (允许加注). */
+  amountSetting?: string,
 ) {
   switch (step) {
     case "mode":
@@ -163,17 +166,18 @@ export function summaryOf(
             ? " · 三方积分"
             : "";
       const shown = (value: number) => amountText(value, money);
+      const rest = `${from}${amountSetting ? ` · ${amountSetting}` : ""}`;
       switch (form.mode) {
         case "fixed":
-          return `每份 ${shown(unit ?? 0)} · ${shares} 份${from}`;
+          return `每份 ${shown(unit ?? 0)} · ${shares} 份${rest}`;
         case "custom":
-          return `总额 ${shown(total)} · ${shares} 份${from}`;
+          return `总额 ${shown(total)} · ${shares} 份${rest}`;
         case "timed_draw":
-          return `奖池 ${shown(total)} · ${shares} 个名额${from}`;
+          return `奖池 ${shown(total)} · ${shares} 个名额${rest}`;
         case "code":
-          return `总奖池 ${shown(total)}${from}`;
+          return `总奖池 ${shown(total)}${rest}`;
         default:
-          return `总额 ${shown(total)} · ${shares} 份${from}`;
+          return `总额 ${shown(total)} · ${shares} 份${rest}`;
       }
     }
     case "claim": {

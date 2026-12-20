@@ -50,6 +50,45 @@ export function readUsernameList(text: string) {
   return { names, invalid };
 }
 
+/** The names in a JSON list: strings in arrays, and each `username`. */
+function namesInJson(value: unknown): string[] {
+  if (Array.isArray(value))
+    return value.flatMap((item) =>
+      typeof item === "string" ? [item] : namesInJson(item),
+    );
+  if (value === null || typeof value !== "object") return [];
+  return Object.entries(value).flatMap(([key, item]) =>
+    key === "username" && typeof item === "string"
+      ? [item]
+      : typeof item === "object"
+        ? namesInJson(item)
+        : [],
+  );
+}
+
+/**
+ * A list read from an address (批量导入): pasted text's rules, and what a
+ * file adds — JSON (strings, or objects with `username`), quotes round a
+ * name, and lines that are comments (# or //).
+ */
+export function readUsernameFile(text: string) {
+  const body = text.replace(/^\uFEFF/, "").trim();
+  if (/^[[{]/.test(body)) {
+    try {
+      return readUsernameList(namesInJson(JSON.parse(body)).join("\n"));
+    } catch {
+      // Not JSON after all: read as text.
+    }
+  }
+  return readUsernameList(
+    body
+      .split(/\r?\n/)
+      .filter((line) => !/^\s*(#|\/\/)/.test(line))
+      .join("\n")
+      .replace(/["'“”‘’]/g, " "),
+  );
+}
+
 const levelSchema = z.number().int().min(TRUST_LEVEL_MIN).max(TRUST_LEVEL_MAX);
 const levelCount = TRUST_LEVEL_MAX - TRUST_LEVEL_MIN + 1;
 

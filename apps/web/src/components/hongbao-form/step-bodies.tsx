@@ -5,8 +5,8 @@ import { flushSync } from "react-dom";
 import { cn } from "../../lib/cn";
 import { amountText, minorOf, shownAmount } from "../../lib/units";
 import { Button } from "../ui/button";
-import { ChoiceCards, Field, TextInput } from "../ui/field";
-import { Reveal } from "../ui/reveal";
+import { ChoiceCards, Field, Switch, TextInput } from "../ui/field";
+import { Reveal, Swap } from "../ui/reveal";
 import { radius, Squircle } from "../ui/squircle";
 import {
   AmountFields,
@@ -26,6 +26,7 @@ import {
   LIMITS,
   plan,
   type RewardMode,
+  raiseAllowed,
   timingLine,
 } from "./form-state";
 import { NoteEditor } from "./note-editor";
@@ -207,6 +208,82 @@ function splitLine(form: FormState) {
   }
 }
 
+/**
+ * What 发多少 offers of where the money comes from (07 §5): 改发到对方的🐟额
+ * for 商户直发 (claim-convert §8.1), 允许加注 for 🐟额 (raise-design §3.8),
+ * never both; null for neither.
+ */
+export type SourceSetting =
+  | {
+      kind: "convert";
+      /** Saved on and opened, or timed: it cannot be turned off now. */
+      locked?: "opened" | "scheduled";
+    }
+  | { kind: "raise" }
+  | null;
+
+function SourceSwitch({
+  kind,
+  locked,
+  form,
+  update,
+  openSheet,
+}: {
+  kind: "convert" | "raise";
+  locked?: "opened" | "scheduled";
+  form: FormState;
+  update: Update;
+  openSheet: OpenSheet;
+}) {
+  if (kind === "convert")
+    return (
+      <Switch
+        label="对方没有 Credit 账户时，改发到对方的🐟额"
+        description={
+          locked === "scheduled"
+            ? "已开启，要关闭请先取消定时。"
+            : locked === "opened"
+              ? "已开启，开放后不能关闭。"
+              : "不打开的话，这样的一份会发放失败。打开后由站长的 Credit 账户代收，再记入对方的🐟额，你付的 LDC 不变。开放后还能打开，不能关闭。"
+        }
+        checked={form.convertToBalance}
+        disabled={locked !== undefined}
+        onChange={(convertToBalance) =>
+          update((current) => ({ ...current, convertToBalance }))
+        }
+      />
+    );
+  // With 模糊 it cannot be: each greys the other, and says where it is.
+  const fuzzy = form.quantity === "fuzzy";
+  return (
+    <div className="flex flex-col gap-2">
+      <Switch
+        label="允许加注"
+        description={
+          fuzzy
+            ? "数量展示选了“模糊”，不能允许加注。"
+            : "登录的人都能用自己的🐟额给这个红包加金额或者加名额，结束时没领完的都退给你。你自己随时能加注，不用打开这个。开放后也能改。"
+        }
+        checked={raiseAllowed(form)}
+        disabled={fuzzy}
+        onChange={(allowRaise) =>
+          update((current) => ({ ...current, allowRaise }))
+        }
+      />
+      <Reveal show={fuzzy}>
+        <button
+          type="button"
+          aria-haspopup="dialog"
+          className="-my-1 py-1 text-xs text-accent-ink hover:underline"
+          onClick={() => openSheet("quantity")}
+        >
+          改数量展示
+        </button>
+      </Reveal>
+    </div>
+  );
+}
+
 /** ② 发多少. */
 export function AmountStep({
   form,
@@ -216,6 +293,7 @@ export function AmountStep({
   openSheet,
   judgeRefusesPoints,
   raised,
+  setting = null,
   after,
 }: {
   form: FormState;
@@ -230,6 +308,7 @@ export function AmountStep({
   judgeRefusesPoints?: boolean;
   /** 📝: 加注 on it so far (docs/raise-design.md §3.8), and its shares now. */
   raised?: { amount: string; shares: number };
+  setting?: SourceSetting;
   /** Under it all: 代码判定's 试一试 when its 判定器 has no params step. */
   after?: ReactNode;
 }) {
@@ -237,7 +316,8 @@ export function AmountStep({
   const { total } = plan(form);
   const added = raised ? minorOf(raised.amount) : null;
   return (
-    <div className="grid gap-4">
+    // A flex column: 从哪发 changes what opens and closes in it (Reveal).
+    <div className="flex flex-col gap-4">
       <FundingChoice
         form={form}
         update={update}
@@ -267,7 +347,23 @@ export function AmountStep({
             onOpen={() => openSheet("split")}
           />
         ))}
-      {locked && <LockedNote />}
+      {locked && <LockedNote what={setting ? "金额" : undefined} />}
+      {/* Where the choice is made, not in 更多设置 (user 2026-12-20); on 📝
+          it still changes while the rest is locked. */}
+      <Reveal show={setting !== null}>
+        {setting && (
+          <div className="border-line border-t px-1 pt-4">
+            <Swap id={setting.kind}>
+              <SourceSwitch
+                {...setting}
+                form={form}
+                update={update}
+                openSheet={openSheet}
+              />
+            </Swap>
+          </div>
+        )}
+      </Reveal>
       {after}
     </div>
   );

@@ -55,6 +55,7 @@ import {
   plan,
   type RewardMode,
   raiseAllowed,
+  raiseApplies,
   timingLine,
   withBlockedNoted,
   withDefaultTitle,
@@ -79,6 +80,7 @@ import {
   ClaimStep,
   type CodeOffer,
   ModeStep,
+  type SourceSetting,
   TitleStep,
 } from "./step-bodies";
 import { StepProgress } from "./step-progress";
@@ -741,23 +743,23 @@ export function HongbaoForm({
   // ── What each step holds ─────────────────────────────────────────────
 
   const locks = submit.busy || submit.uncertain !== null;
-  const moreLine = [
-    form.afterClaimInfo.trim() ? "有附言" : "附言未填",
-    form.topic.trim() ? "关联了帖子" : "不关联帖子",
-    // 首页领取 off joins it too, as saving sends (form-state inputOf).
-    form.listed ||
-    form.mode === "code" ||
-    (form.participation === "password" && form.pageOnly)
-      ? "加入红包广场"
-      : "不加入红包广场",
+  // What was changed in 更多设置; nothing yet, what there is to set
+  // (user 2026-12-20: “附言未填 · 不关联帖子” told neither).
+  const changed = [
+    ...(form.blocked.length > 0 ? [`黑名单 ${form.blocked.length} 人`] : []),
+    ...(form.afterClaimInfo.trim() ? ["有附言"] : []),
+    ...(form.afterEndInfo.trim() ? ["有结束说明"] : []),
+    ...(form.topic.trim() ? ["关联了帖子"] : []),
+    ...(form.page.trim() ? ["有附带网页"] : []),
+    // Once open it cannot be taken back. 首页领取 off joins it too, as
+    // saving sends (form-state inputOf); 代码判定 always does.
+    ...(form.mode !== "code" &&
+    (form.listed || (form.participation === "password" && form.pageOnly))
+      ? ["加入红包广场"]
+      : []),
     // Said only when turned off: on is how every 红包 starts.
     ...(form.allowTokens ? [] : ["不让令牌领"]),
-    ...(convertOffered && convertApplies(form) && form.convertToBalance
-      ? ["没有 Credit 账户时改发到🐟额"]
-      : []),
-    ...(raiseOffered && raiseAllowed(form) ? ["允许加注"] : []),
-    ...(form.blocked.length > 0 ? [`黑名单 ${form.blocked.length} 人`] : []),
-    form.quantity === "exact" ? "精确数量" : "模糊数量",
+    ...(form.quantity === "fuzzy" ? ["模糊数量"] : []),
     // 代码判定 is only ever on its page: not a setting to mention.
     ...(form.mode !== "code" &&
     form.participation === "password" &&
@@ -771,7 +773,39 @@ export function HongbaoForm({
             : "领取前人机验证（Turnstile）",
         ]
       : []),
-  ].join(" · ");
+  ];
+  const moreLine =
+    changed.length > 0
+      ? changed.join(" · ")
+      : `${over ? "" : "黑名单、"}人机验证、附言、关联帖子${
+          funding?.page === true ? "、附带网页" : ""
+        }${form.mode === "code" ? "" : "、红包广场"}、数量展示`;
+  // 发多少's own setting, by 从哪发 (07 §5): shown while its site switch is
+  // on, opened or not.
+  const setting: SourceSetting =
+    convertOffered && convertApplies(form)
+      ? {
+          kind: "convert",
+          locked:
+            fixed && activity?.config.convertToBalance
+              ? scheduled
+                ? "scheduled"
+                : "opened"
+              : undefined,
+        }
+      : raiseOffered && raiseApplies(form)
+        ? { kind: "raise" }
+        : null;
+  const raiseOn = setting?.kind === "raise" && raiseAllowed(form);
+  const settingTurns =
+    setting?.kind === "raise" ||
+    (setting?.kind === "convert" && setting.locked === undefined);
+  const settingLine =
+    setting?.kind === "convert" && form.convertToBalance
+      ? "没有 Credit 账户时改发到🐟额"
+      : raiseOn
+        ? "允许加注"
+        : undefined;
   const body = (step: StepId) => {
     const locked = lockedStep(step);
     switch (step) {
@@ -801,6 +835,7 @@ export function HongbaoForm({
                 shares: activity.totalCount,
               }
             }
+            setting={setting}
             after={
               // 试一试 after the pool, for a 判定器 with no params step.
               form.mode === "code" && !hasParams ? (
@@ -1087,16 +1122,19 @@ export function HongbaoForm({
                       declarations
                         ? paramsLineOf(declarations, form.judge.params)
                         : undefined,
+                      settingLine,
                     )}
                     open={open}
                     current={!editing && open}
                     afterOpen={editing && index - 1 === currentIndex}
                     grow={mounted.current}
                     collapsible={editing}
-                    // Taking more 口令, the step is not shut.
+                    // Taking more 口令, or with a switch that still turns,
+                    // the step is not shut.
                     locked={
                       lockedStep(step.id) &&
-                      !(step.id === "claim" && keptPasswords !== undefined)
+                      !(step.id === "claim" && keptPasswords !== undefined) &&
+                      !(step.id === "amount" && settingTurns)
                     }
                     problems={problems}
                     headingRef={open ? heading : undefined}
@@ -1239,15 +1277,7 @@ export function HongbaoForm({
           scopeUsers={activity?.config.scope?.users}
           merchantId={activity?.config.merchantId}
           listedLocked={listedLocked}
-          raiseOffered={raiseOffered}
-          convertOffered={convertOffered}
-          convertLocked={
-            fixed && activity?.config.convertToBalance
-              ? scheduled
-                ? "scheduled"
-                : "opened"
-              : undefined
-          }
+          raiseOn={raiseOn}
           pageOffered={funding?.page === true}
           pageCarried={pageCarried}
           pageStopped={activity?.pageStopped === true}

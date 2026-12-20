@@ -52,7 +52,7 @@ const namedWords: PeopleWords = {
   full: `最多指定 ${CLAIM_SCOPE_LIMITS.users} 人。`,
   unknown: "这个人还没来过本站，等对方登录时按用户名认出来。",
   unknownChip: "还没来过本站，登录时按用户名认出来",
-  batchTitle: "批量添加指定的人",
+  batchTitle: "批量导入指定的人",
   batchUnknown: (count) =>
     `灰色的 ${count} 人还没来过本站，等对方登录时按用户名认出来。`,
   batchRoom: (room, over) =>

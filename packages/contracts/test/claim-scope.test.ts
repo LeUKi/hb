@@ -8,6 +8,7 @@ import {
   emptyActivityInput,
   levelsText,
   readClaimScope,
+  readUsernameFile,
   readUsernameList,
   sameBlocked,
   sameNamedPerson,
@@ -159,6 +160,27 @@ linux.do/u/ivan  @@judy\talice ALICE
       names: [],
       invalid: ["x".repeat(61), "@"],
     });
+  });
+
+  it("从网址读到的文件：JSON、引号和注释行", () => {
+    expect(
+      readUsernameFile(
+        '\uFEFF# 名单 2026\r\n"alice","bob"\r\n// 下面是后来加的\r\n@carol https://linux.do/u/dave\r\n张三',
+      ),
+    ).toEqual({ names: ["alice", "bob", "carol", "dave"], invalid: ["张三"] });
+    // Strings, or objects that say `username`, at any depth.
+    expect(readUsernameFile('["alice", "Bob", "alice"]').names).toEqual([
+      "alice",
+      "Bob",
+    ]);
+    expect(
+      readUsernameFile(
+        '{"updated":"2026","users":[{"username":"alice","name":"Alice Li"},{"username":"bob","id":7}]}',
+      ).names,
+    ).toEqual(["alice", "bob"]);
+    // Looks like JSON and is not: read as text.
+    expect(readUsernameFile("[alice bob").names).toEqual(["bob"]);
+    expect(readUsernameFile("{}")).toEqual({ names: [], invalid: [] });
   });
 });
 

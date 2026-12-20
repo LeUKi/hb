@@ -20,7 +20,7 @@ const wordsOf = (draw: boolean): PeopleWords => ({
   unknown:
     "本站没有这个用户名的记录，先按用户名拦。对方改过用户名的话，可能拦不住。",
   unknownChip: "本站没有这个用户名的记录，按用户名拦",
-  batchTitle: "批量添加到黑名单",
+  batchTitle: "批量导入到黑名单",
   batchUnknown: (count) =>
     `灰色的 ${count} 人在本站没有记录，先按用户名拦。改过用户名的人可能拦不住。`,
   batchRoom: (room, over) =>
@@ -44,6 +44,7 @@ export function BlockedFields({
   opened,
   over,
   scopeUsers,
+  batch,
 }: {
   form: FormState;
   update: Update;
@@ -54,6 +55,8 @@ export function BlockedFields({
   over: boolean;
   /** 指定的人 as saved, IDs and all. */
   scopeUsers?: ClaimScope["users"];
+  /** 批量导入, opened from the setting's heading. */
+  batch: { open: boolean; onClose: () => void };
 }) {
   const by = useContext(LockedBy);
   const draw = form.mode === "timed_draw";
@@ -68,7 +71,7 @@ export function BlockedFields({
         limit={most}
         words={wordsOf(draw)}
         error={errorOf("hb-blocked-user")}
-        labelHidden
+        batch={batch}
         readOnly={over}
       />
       <Reveal show={named > 0}>
