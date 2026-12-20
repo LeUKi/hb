@@ -135,6 +135,7 @@
       <label id="who-label">玩家 <select id="who"></select></label>
       <label id="count-label">人数 <select id="count"><option>2</option><option>3</option><option>4</option></select></label>
       <span class="grow"></span>
+      <button type="button" class="quiet" id="raise" hidden>加注</button>
       <button type="button" class="quiet" id="end">快进到截止</button>
       <button type="button" class="quiet" id="reset">重新开始</button>
     </div>
@@ -740,6 +741,20 @@
         $("log-lines").textContent = "";
         log("重新开始");
         build();
+      });
+      // 加注 (meta.raise): by whoever plays; the first person when it is nobody.
+      if (config.raise) {
+        $("raise").hidden = false;
+        $("raise").textContent = `加注 ${config.raise.text}`;
+      }
+      $("raise").addEventListener("click", async () => {
+        const who = seats[0].who === config.guest ? config.people[0] : seats[0].who;
+        try {
+          log((await api("/api/raise", { who, amount: config.raise.amount })).line);
+        } catch (error) {
+          log(error.message);
+        }
+        await refreshAll();
       });
       $("end").addEventListener("click", async () => {
         const answer = await api("/api/end", {});

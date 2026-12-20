@@ -230,6 +230,7 @@ describe("判定器's params as it opens", () => {
       points: null,
       pool: "1.00",
       raised: "0.00",
+      raises: null,
       unclaimed: "1.00",
       units: { pool: 100, raised: 0, unclaimed: 100 },
       openedAt: shown.openedAt,

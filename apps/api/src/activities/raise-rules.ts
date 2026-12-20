@@ -35,6 +35,17 @@ export const judgeRaiseStatement = (env: ApiBindings, activityId: string) =>
       ORDER BY sequence DESC LIMIT 1),0) AS last_judged_at
     FROM activity_code c WHERE c.activity_id=?`).bind(activityId);
 
+/** Whether its 判定器 says it takes 加注, paused or not. */
+export async function judgeDeclaresRaises(
+  env: ApiBindings,
+  activityId: string,
+) {
+  const judge = await judgeRaiseStatement(env, activityId).first<{
+    declared: number;
+  }>();
+  return judge?.declared === 1;
+}
+
 /** Whether a 代码判定红包's 判定器 takes 加注 now; any other kind does. */
 export async function judgeTakesRaises(env: ApiBindings, row: ActivityRow) {
   if (row.participationMode !== "code") return true;
@@ -59,6 +70,12 @@ export function unsealedRandom(row: ActivityRow, money: LdcMoney) {
     (money.mode === "timed_draw" || hasQueue(money, row.allocation)) &&
     row.randomVersion !== RANDOM_VERSION
   );
+}
+
+/** Of a kind that takes 加注 while it runs, over or not. */
+export function raisable(row: ActivityRow) {
+  const money = raisableMoney(row);
+  return money !== null && !unsealedRandom(row, money);
 }
 
 /**

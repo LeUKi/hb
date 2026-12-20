@@ -249,7 +249,11 @@ describe("a 模糊 固定均分 one's 红包信息", () => {
     const info = () =>
       read<{ pool: string; units: { pool: number } }>(`/api/hongbao/${id}`);
     const before = await info();
-    expect(before).toMatchObject({ pool: "6.00", units: { pool: 600 } });
+    expect(before).toMatchObject({
+      pool: "6.00",
+      units: { pool: 600 },
+      raises: [],
+    });
     expect(
       (
         await raise(author, id, {
@@ -262,9 +266,17 @@ describe("a 模糊 固定均分 one's 红包信息", () => {
     const { reward } = await publicRead(id);
     expect(reward).toMatchObject({ unitAmount: "1.50" });
     expect(reward).not.toHaveProperty("totalAmount");
-    expect(await info()).toEqual(before);
+    // Who, and no number of it.
+    const entry = (n: number) => ({
+      n,
+      username: expect.any(String),
+      amount: null,
+      units: null,
+      at: expect.any(String),
+    });
+    expect(await info()).toEqual({ ...before, raises: [entry(1)] });
     await raise(author, id, { kind: "shares", count: 2, amount: "3.00" });
-    expect(await info()).toEqual(before);
+    expect(await info()).toEqual({ ...before, raises: [entry(1), entry(2)] });
   });
 });
 

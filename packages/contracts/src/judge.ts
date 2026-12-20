@@ -1042,6 +1042,21 @@ export type HongbaoInfo =
        * raise-design.md §10); null for a 模糊 one that does not say.
        */
       raised: string | null;
+      /**
+       * Its 加注 one by one, the last 20, oldest first: `n` counts from 1
+       * and is never used twice; amount and units are null when 模糊. Null
+       * for one that can never take any, so its pool stays as it opened —
+       * the same from its opening on, whatever the site's switch says.
+       */
+      raises:
+        | {
+            n: number;
+            username: string;
+            amount: string | null;
+            units: number | null;
+            at: string;
+          }[]
+        | null;
       unclaimed: string | null;
       /**
        * pool, raised and unclaimed as whole numbers of 最小单位, as a judge

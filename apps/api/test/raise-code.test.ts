@@ -140,6 +140,15 @@ describe("加注 on 代码判定", () => {
       raised: "5.00",
       unclaimed: "13.00",
       units: { pool: 1500, raised: 500, unclaimed: 1300 },
+      raises: [
+        {
+          n: 1,
+          username: expect.any(String),
+          amount: "5.00",
+          units: 500,
+          at: expect.stringMatching(/^20\d\d-.*Z$/),
+        },
+      ],
     });
   });
 

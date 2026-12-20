@@ -10,6 +10,7 @@ import {
   type HongbaoInfo,
   type LdcActivityInput,
   ldcTotalMinor,
+  RAISE_LIMITS,
 } from "@hb/contracts";
 import { Hono } from "hono";
 import type { ApiBindings, ApiContext } from "../env";
@@ -18,9 +19,21 @@ import { backendJudge } from "../judge/public";
 import { judgeUnitOf, stepText } from "../points/judge";
 import { publicScopeWithPeople } from "./claim-scope";
 import { activityNotFound } from "./errors";
-import { hidesRaises } from "./raise-rules";
+import { hidesRaises, judgeDeclaresRaises, raisable } from "./raise-rules";
 import { activityStatus, configuration } from "./service";
-import { findActivity } from "./storage";
+import { type ActivityRow, findActivity } from "./storage";
+
+/** Its last 加注, oldest first; nothing read while it has none. */
+async function lastRaises(env: ApiBindings, row: ActivityRow) {
+  if (row.raiseCount === 0) return [];
+  const { results } = await env.DB.prepare(`SELECT r.seq AS n, u.username,
+      r.amount_minor AS amount, r.created_at AS at
+    FROM activity_raises r JOIN users u ON u.id = r.user_id
+    WHERE r.activity_id = ? ORDER BY r.seq DESC LIMIT ?`)
+    .bind(row.id, RAISE_LIMITS.info)
+    .all<{ n: number; username: string; amount: number; at: number }>();
+  return results.reverse();
+}
 
 export async function hongbaoInfo(
   env: ApiBindings,
@@ -38,13 +51,16 @@ export async function hongbaoInfo(
   const hidden = hidesRaises(row) && config.money.mode === "fixed";
   const pool = ldcTotalMinor(config) + (hidden ? 0 : row.raisedMinor);
   const raised = hidesRaises(row) ? null : row.raisedMinor;
-  const [sender, code, left, scope] = await Promise.all([
+  const [sender, code, left, scope, raises] = await Promise.all([
     env.DB.prepare("SELECT external_id AS id FROM users WHERE id = ?")
       .bind(row.authorId)
       .first<{ id: string }>(),
     coded ? backendJudge(env, row) : null,
     coded ? ledgerPool(env, row.id) : null,
     publicScopeWithPeople(env, config.scope),
+    raisable(row) && (!coded || (await judgeDeclaresRaises(env, id)))
+      ? lastRaises(env, row)
+      : null,
   ]);
   return {
     id: row.id,
@@ -63,6 +79,16 @@ export async function hongbaoInfo(
     points: unit.points,
     pool: formatUnitAmount(pool, unit.step),
     raised: raised === null ? null : formatUnitAmount(raised, unit.step),
+    // One by one, so a game says who and how much (raise-design.md §10).
+    raises:
+      raises?.map((raise) => ({
+        n: raise.n,
+        username: raise.username,
+        amount:
+          raised === null ? null : formatUnitAmount(raise.amount, unit.step),
+        units: raised === null ? null : raise.amount / unit.step,
+        at: new Date(raise.at).toISOString(),
+      })) ?? null,
     unclaimed: left === null ? null : formatUnitAmount(left, unit.step),
     units: {
       pool: pool / unit.step,

@@ -1875,6 +1875,7 @@ describe("附带网页", () => {
         points: null,
         pool: "30.00",
         raised: "0.00",
+        raises: null,
         unclaimed: "30.00",
         units: { pool: 3000, raised: 0, unclaimed: 3000 },
         openedAt: "2026-10-24T03:00:00.000Z",
@@ -1922,6 +1923,73 @@ describe("附带网页", () => {
       ).toBeLessThanOrEqual(1);
       const state = await (await fetch(`${page.hostUrl}/api/state`)).json();
       expect(state.hongbao.judged).toBe(2);
+      // 加注 needs meta.raise here too.
+      const refused = await fetch(`${page.hostUrl}/api/raise`, {
+        method: "POST",
+        body: JSON.stringify({ who: "小明", amount: 500 }),
+      });
+      expect(await refused.json()).toEqual({
+        error: "判定器的 meta 里没写 raise: true，不能加注",
+      });
+    } finally {
+      await page.close();
+    }
+  }, 40_000);
+
+  // docs/raise-design.md §10: a game's own server is tried against it.
+  it("npm run page: 加注 grows the pool, and 红包信息 says who and how much", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "hb-raise-"));
+    made.push(dir);
+    cpSync(join(kitDir, "examples/number-bomb"), dir, { recursive: true });
+    const judge = join(dir, "judge.js");
+    const code = readFileSync(judge, "utf8");
+    expect(code).toContain("export const meta = {");
+    writeFileSync(
+      judge,
+      code.replace(
+        "export const meta = {",
+        "export const meta = { raise: true,",
+      ),
+    );
+    const page = await startPage({ root: dir, port: 0, print: () => {} });
+    const raise = async (body: unknown) =>
+      (
+        await fetch(`${page.hostUrl}/api/raise`, {
+          method: "POST",
+          body: JSON.stringify(body),
+        })
+      ).json();
+    const info = async () =>
+      (await fetch(`${page.hostUrl}/api/hongbao/test`)).json();
+    try {
+      const before = await info();
+      expect(before).toMatchObject({ raised: "0.00", raises: [] });
+      expect(
+        (await raise({ who: "小明", amount: 500 })).state.hongbao,
+      ).toMatchObject({
+        raised: "5.00",
+        pool: ((before.units.pool + 500) / 100).toFixed(2),
+      });
+      await raise({ who: "小红", amount: 100 });
+      expect(await info()).toMatchObject({
+        raised: "6.00",
+        raises: [
+          { n: 1, username: "小明", amount: "5.00", units: 500 },
+          { n: 2, username: "小红", amount: "1.00", units: 100 },
+        ],
+        units: {
+          pool: before.units.pool + 600,
+          raised: 600,
+          unclaimed: before.units.unclaimed + 600,
+        },
+      });
+      expect(await raise({ who: "小明", amount: 0 })).toEqual({
+        error: "amount 要是正整数",
+      });
+      await fetch(`${page.hostUrl}/api/end`, { method: "POST", body: "{}" });
+      expect(await raise({ who: "小明", amount: 500 })).toEqual({
+        error: "红包已经结束，不能加注",
+      });
     } finally {
       await page.close();
     }

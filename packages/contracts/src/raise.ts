@@ -20,6 +20,8 @@ export const RAISE_LIMITS = {
   perPerson: 10,
   /** 加注 one 红包 can have. */
   perActivity: 100,
+  /** 红包信息 carries the last so many. */
+  info: 20,
 } as const;
 
 export const raiseKindSchema = z.enum(["amount", "shares"]);

@@ -81,7 +81,8 @@ export const INFO_PATH = `/api/hongbao/${TEST_HONGBAO_ID}`;
  * 红包信息 as the kit answers it (judge-address §13.2, §13.4): the params
  * everyone sees — all of them once over, as `values` never has a 密钥 —
  * and the played 红包's pool and times (§13.7), `hongbao` as the judge is
- * given it (分, milliseconds) and `unclaimed` in 分.
+ * given it (分, milliseconds) and `unclaimed` in 分; `raises` its 加注,
+ * `{ n, who, amount (分), at }`, null for a judge without meta.raise.
  */
 export function localInfo({
   code,
@@ -90,7 +91,9 @@ export function localInfo({
   ended,
   hongbao,
   unclaimed,
+  raises = null,
 }) {
+  const raised = hongbao.raised ?? 0;
   return {
     id: TEST_HONGBAO_ID,
     status: ended ? "ended" : "active",
@@ -103,10 +106,18 @@ export function localInfo({
     // `units` the whole 最小单位 the judge counts.
     ...unitFieldsOf(hongbao.points),
     pool: yuan(hongbao.total),
-    // The simulator has no 加注.
-    raised: yuan(0),
+    raised: yuan(raised),
+    // One by one, the last 20; null for a judge that takes none.
+    raises:
+      raises?.slice(-20).map(({ n, who, amount, at }) => ({
+        n,
+        username: who,
+        amount: yuan(amount),
+        units: amount,
+        at: new Date(at).toISOString(),
+      })) ?? null,
     unclaimed: yuan(unclaimed),
-    units: { pool: hongbao.total, raised: 0, unclaimed },
+    units: { pool: hongbao.total, raised, unclaimed },
     openedAt: new Date(hongbao.openedAt).toISOString(),
     deadlineAt: new Date(hongbao.endsAt).toISOString(),
     // 模拟器不分领取范围：谁都能领

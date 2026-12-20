@@ -531,7 +531,7 @@ type MyRaise = { id: string; seq: number; kind: "amount" | "shares"; at: number;
 | --- | --- |
 | 红包读取 `PublicActivity` | `raise?: { on: boolean; everyone: boolean; count: number; people: number; amount?: string; shares?: number }`，意思见 3.1；`on` 是真或者有人加过时才有；模糊的红包没有 `amount`、`shares`。和谁在看无关，推送里的也一样。总额、份数、每份、平均都已经是加注以后的数（小程序、开放接口、个人令牌读到的同样） |
 | 自己的红包 `ActivitySummary` | `raise?: { amount: string; people: number; count: number }`，有人加过时才有；“我发的”和 📝 用 |
-| `GET /api/hongbao/:id`（红包信息） | `pool`、`units.pool` 加上 `raised_minor`；模糊的固定均分不加，还是开放时的数（奖池除以公开的每份就是份数，同第 2 节）。形状不变 |
+| `GET /api/hongbao/:id`（红包信息） | `pool`、`units.pool` 加上 `raised_minor`；模糊的固定均分不加，还是开放时的数（奖池除以公开的每份就是份数，同第 2 节）。另有 `raised`、`units.raised`（其中加注来的，模糊时 `null`）和 `raises`（最近 20 笔：第几笔、谁、多少、什么时候；不能加注的红包是 `null`），给附带网页自己的后端用 |
 | 红包的配置（新建、保存、读） | `allowRaise?: boolean`，读写同 `allowTokens`，开放后也能改 |
 | 推送 `ActivityLiveMessage` 的 `activity` 那一种 | `raises?: RaiseEntry[]`：上一次推送以后新写的，模糊时同样不带数。不加新的消息种类（小程序把不认识的种类当成红包更新）。小程序的推送（`liveMiniMessage`）里是加注以后的数和 `raise`，不带 `raises` |
 | `GET /api/activities/:id/proof` | 加过注时 `version: 3`。队列：`raises: ProofRaise[]`（`RaiseEntry` 的数字版，另有 `totalBefore`；结束后带 `secret`、`amounts`；模糊的红包进行中不带数）。限时开奖：`raiseHash`、`raises`、配置里的钱和名额 |
