@@ -227,9 +227,9 @@ describe("加注 on 代码判定", () => {
     const answer = await raise(author, id, {
       kind: "shares",
       amount: "1.00",
-      shares: 1,
+      count: 1,
     });
-    expect(answer.status).toBe(400);
+    expect(answer).toMatchObject({ status: 400, code: "INVALID_REQUEST" });
     expect(await totals(id)).toMatchObject({ raise_count: 0 });
   });
 

@@ -458,8 +458,11 @@ describe("允许加注", () => {
     expect(messages({ funding: "points" })).toEqual([
       "只有🐟额红包能允许加注。",
     ]);
+  });
+
+  it("leaves a 代码判定 one to its 判定器's version, which only the server has", () => {
     expect(messages({ money: { mode: "code", totalAmount: "10.00" } })).toEqual(
-      ["代码判定红包不能允许加注。"],
+      [],
     );
   });
 
