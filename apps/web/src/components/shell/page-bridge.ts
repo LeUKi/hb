@@ -64,6 +64,11 @@ function hongbaoOf(activity: PublicActivity, judged: number | null) {
     pool: activity.reward?.totalAmount
       ? money.amount(activity.reward.totalAmount)
       : null,
+    // What 加注 put in of it (raise-design §10); a 模糊 one's is not said.
+    raised:
+      activity.raise && activity.raise.amount === undefined
+        ? null
+        : money.amount(activity.raise?.amount ?? "0"),
     // Protocol 5: 奖池还剩 (multi-prize §4.4).
     unclaimed: quantity.mode === "pool" ? money.amount(quantity.left) : null,
     deadlineAt: activity.draw?.deadlineAt ?? activity.deadlineAt,

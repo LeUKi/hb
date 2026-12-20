@@ -66,6 +66,7 @@ import {
   declaredParams,
   judgeIssuesOf,
   judgeRefusesPoints,
+  judgeTakesRaises,
   paramsLineOf,
   triedHongbao,
 } from "./judge-issues";
@@ -211,6 +212,8 @@ export function HongbaoForm({
       : "checking";
   // 允许加注 (raise-design §3.8): shown while the site's switch is on.
   const raiseOffered = funding?.raise === true;
+  // 代码判定: whether its 判定器 takes 加注, known further down.
+  const judgeRaises = useRef(false);
   // 改发到对方的🐟额 (claim-convert §8.1), in the same way.
   const convertOffered = funding?.convert !== undefined;
   const fishReady = funding?.available === true;
@@ -245,6 +248,7 @@ export function HongbaoForm({
     baseline,
     dirty,
     raiseOffered,
+    judgeRaises,
     convertOffered,
     scheduleAt: scheduled ? null : scheduleAt,
     onSaved,
@@ -298,6 +302,10 @@ export function HongbaoForm({
           (version) => version.n === judge.version?.n,
         )?.declarations ?? null)
     : null;
+  const takesRaises = judgeTakesRaises(form, declarations);
+  useEffect(() => {
+    judgeRaises.current = takesRaises;
+  });
   // 判定器带的附带网页 (judge-page §4, §11.9), with the switch on: filled
   // in when a 判定器 (or another version) is picked — or, under an 地址参数,
   // its address typed (docs/judge-address-design.md §4) — and followed
@@ -793,10 +801,10 @@ export function HongbaoForm({
                 : "opened"
               : undefined,
         }
-      : raiseOffered && raiseApplies(form)
+      : raiseOffered && raiseApplies(form, takesRaises)
         ? { kind: "raise" }
         : null;
-  const raiseOn = setting?.kind === "raise" && raiseAllowed(form);
+  const raiseOn = setting?.kind === "raise" && raiseAllowed(form, takesRaises);
   const settingTurns =
     setting?.kind === "raise" ||
     (setting?.kind === "convert" && setting.locked === undefined);

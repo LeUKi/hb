@@ -36,8 +36,13 @@ export interface Submission {
   };
   hongbao: {
     title: string;
-    /** 总奖池 */
+    /** 总奖池，有人加注以后含加注的 */
     total: number;
+    /**
+     * 总奖池里有多少是开放以后加注来的，没有是 0（meta.raise）。只用来显示、记账：
+     * 谁加没加过注，不能影响他能不能领、领多少。以前开放的红包的记录里没有，当作 0
+     */
+    raised?: number;
     /**
      * 奖池里还没被占的：总奖池减去已经结算的，再减去大家的待结算。加钱加不过它；
      * 变成 0 时红包马上结束，所有还没结算的人一起结算
@@ -436,6 +441,13 @@ export interface Meta {
    * 和不写一样。不写的判定器只能用在 LDC 和🐟红包上。
    */
   points?: true;
+  /**
+   * 写 true：用它发的🐟额红包开放以后能加注，总奖池会在中途变大
+   * （docs/raise-design.md 第 10 节）。写之前确认代码每次都按这次拿到的
+   * hongbao.total、hongbao.unclaimed 算，没有把开放时的总奖池存下来当成一直
+   * 不变；加没加过注，不能影响一个人能不能领、领多少。不写就不能加注。
+   */
+  raise?: true;
 }
 
 /** check() 说的一个问题：哪个参数、错在哪（最多 100 个字）。 */
@@ -572,7 +584,9 @@ interface TestBase {
    * 默认：测试红包、总奖池 10000、now 前 1 小时开放、now 后 1 天截止。
    * 第五版没有份数和每份至少，写 count、minEach 这条测试不通过
    */
-  hongbao?: Partial<Pick<Submission["hongbao"], "title" | "total">> & {
+  hongbao?: Partial<
+    Pick<Submission["hongbao"], "title" | "total" | "raised">
+  > & {
     openedAt?: TestTime;
     endsAt?: TestTime;
     /**
@@ -653,6 +667,8 @@ export interface TestStep {
   level?: 0 | 1 | 2 | 3 | 4 | null;
   /** 默认上一步往后 1 分钟，第一步是 now */
   at?: TestTime;
+  /** 这一步以前有人加注了多少分：总奖池和奖池还剩都多这么多（meta.raise） */
+  raise?: number;
   /** 这一步的请求拿到的返回，最多 3 个 */
   fetch?: FetchAnswer[];
   expect: TestExpect;
@@ -766,7 +782,10 @@ export interface JudgeRecords {
   paramsSealed?: { keys: string[]; commitment: string; salt: string | null };
   hongbao: {
     id: string;
-    /** 总奖池；第五版起是代码看到的数（三方积分红包是多少个最小单位，记录里别的金额也是） */
+    /**
+     * 开放时的总奖池，后来的加注在 raises 里；第五版起是代码看到的数（三方积分
+     * 红包是多少个最小单位，记录里别的金额也是）
+     */
     total: number;
     /** 第四版以前才有：份数、每份至少 */
     count?: number;
@@ -788,6 +807,11 @@ export interface JudgeRecords {
    * 写了才有 state、view
    */
   setup?: { at: number; title: string; state?: Json; view?: View | null };
+  /**
+   * 加注（meta.raise，有人加过才有），按先后：什么时候、多少分。时间等于或晚于它的
+   * 判定，总奖池里有这一笔
+   */
+  raises?: { at: number; amount: number }[];
   /** 按判定的先后 */
   judgments: {
     /** Submission.now */

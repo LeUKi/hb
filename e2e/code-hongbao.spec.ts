@@ -4295,6 +4295,7 @@ test.describe("附带网页 SDK（judge-page §3、§11.8）", () => {
         points: null,
         shares: { total: 5, claimed: 1, remaining: 4 },
         pool: "1.00",
+        raised: "0.00",
         // A protocol 4 红包: shares, no 奖池还剩 (multi-prize §4.4).
         unclaimed: null,
         deadlineAt: state.activity.deadlineAt,

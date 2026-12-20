@@ -8,16 +8,41 @@ import {
   type LdcActivityInput,
   type LdcMoney,
 } from "@hb/contracts";
+import type { ApiBindings } from "../env";
 import { RANDOM_VERSION } from "./random-proof";
 import type { ActivityRow } from "./storage";
 
-/** The config's money when its kind takes 加注 (§0): a 🐟额红包, not 代码判定. */
-export function raisableMoney(
-  row: ActivityRow,
-): Exclude<LdcMoney, { mode: "code" }> | null {
+/**
+ * The config's money when its kind takes 加注 (§0): a 🐟额红包's. 代码判定
+ * besides needs its 判定器 to say so (judgeTakesRaises).
+ */
+export function raisableMoney(row: ActivityRow): LdcMoney | null {
   if (row.rewardType !== "ldc" || row.funding !== "balance") return null;
-  const { money } = JSON.parse(row.config) as LdcActivityInput;
-  return money.mode === "code" ? null : money;
+  return (JSON.parse(row.config) as LdcActivityInput).money;
+}
+
+/**
+ * What a 代码判定红包's code says of 加注 (§10), by its own version: whether
+ * it declares meta.raise, and whether claims run (neither paused nor
+ * stopped). `lastJudgedAt`: its last judgment's, which a 加注 comes after.
+ */
+export const judgeRaiseStatement = (env: ApiBindings, activityId: string) =>
+  env.DB.prepare(`SELECT c.protocol>=5 AND EXISTS(SELECT 1 FROM judge_versions v
+      WHERE v.judge_id=c.judge_id AND v.n=c.judge_version AND v.fingerprint=c.fingerprint
+        AND json_extract(v.declarations,'$.meta.raise')=1) AS declared,
+    c.paused_at IS NULL AND c.stopped_at IS NULL AS running,
+    COALESCE((SELECT judged_at FROM code_judgments WHERE activity_id=c.activity_id
+      ORDER BY sequence DESC LIMIT 1),0) AS last_judged_at
+    FROM activity_code c WHERE c.activity_id=?`).bind(activityId);
+
+/** Whether a 代码判定红包's 判定器 takes 加注 now; any other kind does. */
+export async function judgeTakesRaises(env: ApiBindings, row: ActivityRow) {
+  if (row.participationMode !== "code") return true;
+  const judge = await judgeRaiseStatement(env, row.id).first<{
+    declared: number;
+    running: number;
+  }>();
+  return judge?.declared === 1 && judge.running === 1;
 }
 
 /** Whether its shares came from a queue sealed as it opened. */
@@ -36,7 +61,10 @@ export function unsealedRandom(row: ActivityRow, money: LdcMoney) {
   );
 }
 
-/** Running, something left to give, and of a kind that takes 加注 (§2). */
+/**
+ * Running, something left to give, and of a kind that takes 加注 (§2). Its
+ * row alone: for 代码判定, judgeTakesRaises says the rest.
+ */
 export function takesRaises(row: ActivityRow, now = Date.now()) {
   const money = raisableMoney(row);
   return (
@@ -62,8 +90,9 @@ export function hidesRaises(row: ActivityRow) {
 
 /**
  * The 加注 on its public read: the same for whoever looks, so the live push
- * carries it. `switchedOn`: the site's two switches. Nothing while it can
- * have none and has none.
+ * carries it. `switchedOn`: the site's two switches, and for 代码判定 its
+ * 判定器's own say (judgeTakesRaises). Nothing while it can have none and
+ * has none.
  */
 export function activityRaise(
   row: ActivityRow,

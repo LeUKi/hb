@@ -13,6 +13,7 @@ import { paramValues } from "./params.mjs";
 import {
   judgeNext,
   pointsProblem,
+  raiseScenario,
   startScenario,
   unitFieldsOf,
 } from "./scenario.mjs";
@@ -144,7 +145,16 @@ function hongbaoProblem(hongbao, protocol) {
   }
   const extra = only(
     hongbao,
-    ["title", "total", "count", "minEach", "openedAt", "endsAt", "points"],
+    [
+      "title",
+      "total",
+      ...(protocol >= LEDGER_PROTOCOL ? ["raised"] : []),
+      "count",
+      "minEach",
+      "openedAt",
+      "endsAt",
+      "points",
+    ],
     "hongbao 里",
   );
   if (extra) return extra;
@@ -165,6 +175,11 @@ function hongbaoProblem(hongbao, protocol) {
       return `hongbao.${key} 要是正整数`;
   if (hongbao.count !== undefined && hongbao.count > 1000)
     return "hongbao.count 最多 1000";
+  if (
+    hongbao.raised !== undefined &&
+    (!isWhole(hongbao.raised) || hongbao.raised < 0)
+  )
+    return "hongbao.raised 要是 0 或正整数";
   return (
     timeProblem(hongbao.openedAt, "hongbao.openedAt") ??
     timeProblem(hongbao.endsAt, "hongbao.endsAt")
@@ -495,7 +510,15 @@ function stepProblem(step, protocol) {
   if (!isObject(step)) return "要是一个对象";
   const extra = only(
     step,
-    ["who", "input", "level", "at", "fetch", "expect"],
+    [
+      "who",
+      "input",
+      "level",
+      "at",
+      ...(protocol >= LEDGER_PROTOCOL ? ["raise"] : []),
+      "fetch",
+      "expect",
+    ],
     "",
   );
   if (extra) return extra;
@@ -508,6 +531,9 @@ function stepProblem(step, protocol) {
       ? "level 要是 0–4 或 null"
       : null) ??
     timeProblem(step.at, "at") ??
+    (step.raise !== undefined && (!isWhole(step.raise) || step.raise < 1)
+      ? "raise 要是正整数（分）"
+      : null) ??
     fetchProblem(step.fetch) ??
     expectProblem(step.expect, protocol)
   );
@@ -725,6 +751,8 @@ function planOf(test, protocol) {
   const fail = (problem) => ({ problem });
   if (hongbao.minEach * hongbao.count > hongbao.total)
     return fail("总奖池不够每份都拿到每份至少");
+  if ((hongbao.raised ?? 0) >= hongbao.total)
+    return fail("hongbao.raised 是总奖池里加注来的，要少于 hongbao.total");
   if (hongbao.endsAt <= hongbao.openedAt)
     return fail("hongbao.endsAt 要晚于 hongbao.openedAt");
   const within = (at) => at >= hongbao.openedAt && at < hongbao.endsAt;
@@ -862,6 +890,7 @@ function planOf(test, protocol) {
         },
         input: step.input.trim(),
         at: times[index],
+        ...(step.raise !== undefined ? { raise: step.raise } : {}),
         fetch: step.fetch ?? [],
         expect: step.expect,
       };
@@ -1321,6 +1350,7 @@ export async function runTest(
     check,
     protocol = LEDGER_PROTOCOL,
     points = false,
+    raise = false,
   } = {},
 ) {
   const plan = planOf(test, protocol);
@@ -1334,9 +1364,18 @@ export async function runTest(
         "hongbao.points（三方积分红包）只能用在 meta 里写了 points: true 的判定器上",
       ms: 0,
     };
+  const fail = (problem) => ({ passed: false, problem, ms: 0 });
+  // 加注 (hb's docs/raise-design.md §10): only on a 🐟额红包 of a judge that
+  // declares meta.raise.
+  if (plan.hongbao.raised || plan.steps.some((step) => step.raise)) {
+    if (!raise)
+      return fail(
+        "加注（hongbao.raised、步骤的 raise）只能用在 meta 里写了 raise: true 的判定器上",
+      );
+    if (plan.hongbao.points) return fail("三方积分红包不能加注");
+  }
   // 协议第三版: the params it is judged with, as the site would take them
   // from a sender, and as check() would let them through.
-  const fail = (problem) => ({ passed: false, problem, ms: 0 });
   let params;
   if (declared !== undefined) {
     const read = paramValues(declared, test.params);
@@ -1383,6 +1422,7 @@ export async function runTest(
   let ms = 0;
   let failure;
   for (const step of plan.steps) {
+    if (step.raise && !scenario.ended) raiseScenario(scenario, step.raise);
     const judged = await judgeNext(scenario, step, run);
     if ("answer" in judged && "verdict" in judged.answer)
       answered.push({

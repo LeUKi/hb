@@ -558,7 +558,7 @@ test("🐟额帮助：加注是什么、能不能撤回；发出未领会变大"
   const what = page.locator("#q-raise");
   await expect(what.getByRole("heading")).toHaveText("加注是什么？");
   await expect(what).toContainText(
-    "往一个还没结束的🐟额红包里加🐟，可以加金额，也可以加名额。红包作者打开“允许加注”以后，登录的人都能加。加注不换任何东西，你领取和中奖的机会不变。",
+    "往一个还没结束的🐟额红包里加🐟，可以加金额，也可以加名额。红包作者打开“允许加注”以后，登录的人都能加。代码判定红包只能加金额，还要它的判定器支持加注。加注不换任何东西，你领取和中奖的机会不变。",
   );
   const undo = page.locator("#q-raise-undo");
   await expect(undo.getByRole("heading")).toHaveText("加注能撤回吗？");

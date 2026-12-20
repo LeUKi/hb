@@ -65,6 +65,7 @@ async function runAll(code, tests) {
     twice: true,
     params: declarations.params,
     points: declarations.meta?.points === true,
+    raise: declarations.meta?.raise === true,
     ...(declarations.check ? { check: sandbox.check } : {}),
   };
   try {

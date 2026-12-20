@@ -19,6 +19,8 @@ import { minorOf, shownAmount } from "./units";
 export type RaiseFacts = {
   mode: HongbaoActivity["mode"];
   draw: boolean;
+  /** 代码判定: 奖池还剩, and no shares at all (§10). Null for the rest. */
+  poolMinor: number | null;
   /** Shares nobody has taken yet (a draw: its 中奖名额). */
   left: number;
   shares: number;
@@ -44,6 +46,8 @@ export function raiseFacts(
   return {
     mode: activity.mode,
     draw,
+    poolMinor:
+      view.quantity.kind === "pool" ? (minorOf(view.quantity.left) ?? 0) : null,
     left: draw ? shares : Math.max(0, shares - taken),
     shares,
     totalMinor: minorOf(own?.totalAmount || activity.totalAmount) ?? 0,
@@ -140,8 +144,9 @@ function planAmount(facts: RaiseFacts, form: RaiseForm): RaisePlan {
   const typed = form.amount.trim() === "" ? null : typedMinor(form.amount);
   const fixed = facts.mode === "fixed";
   const minor = typed === null ? null : fixed ? typed * facts.left : typed;
+  const code = facts.poolMinor !== null;
   const error =
-    !facts.draw && facts.left === 0
+    !facts.draw && !code && facts.left === 0
       ? "红包已经领完。"
       : form.amount.trim() === ""
         ? undefined
@@ -150,11 +155,13 @@ function planAmount(facts: RaiseFacts, form: RaiseForm): RaisePlan {
           : minor < RAISE_LIMITS.minMinor
             ? "每笔加注至少 1 🐟。"
             : undefined;
-  const hint = facts.draw
-    ? "加进奖池，开奖时一起分。"
-    : fixed
-      ? `现在没领的 ${facts.left} 份${minor !== null && !error ? `，共扣 ${ldc(minor)} 🐟` : ""}。提交时没领的份数变少了，就按那时的份数少扣。`
-      : `按比例加到没领的 ${facts.left} 份上，原来金额大的份加得多。`;
+  const hint = code
+    ? "加进奖池，玩法和参数都不变。"
+    : facts.draw
+      ? "加进奖池，开奖时一起分。"
+      : fixed
+        ? `现在没领的 ${facts.left} 份${minor !== null && !error ? `，共扣 ${ldc(minor)} 🐟` : ""}。提交时没领的份数变少了，就按那时的份数少扣。`
+        : `按比例加到没领的 ${facts.left} 份上，原来金额大的份加得多。`;
   const done = minor !== null && !error;
   return {
     ask:

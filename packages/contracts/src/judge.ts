@@ -1037,12 +1037,17 @@ export type HongbaoInfo =
       /** A 三方积分红包's system; null for LDC and 🐟. */
       points: { name: string; unit: string; host: string } | null;
       pool: string;
+      /**
+       * How much of the pool 加注 put in since it opened (docs/
+       * raise-design.md §10); null for a 模糊 one that does not say.
+       */
+      raised: string | null;
       unclaimed: string | null;
       /**
-       * pool and unclaimed as whole numbers of 最小单位, as a judge that
-       * declares meta.points counts them (分 for LDC and 🐟).
+       * pool, raised and unclaimed as whole numbers of 最小单位, as a judge
+       * that declares meta.points counts them (分 for LDC and 🐟).
        */
-      units: { pool: number; unclaimed: number | null };
+      units: { pool: number; raised: number | null; unclaimed: number | null };
       /**
        * When it opened and when it ends (null: no deadline), ISO 8601 to the
        * millisecond: the judge's submission.hongbao.openedAt and endsAt,

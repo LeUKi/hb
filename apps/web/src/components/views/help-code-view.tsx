@@ -61,7 +61,7 @@ ${approachLines}
   - input：提交的输入，一行，已去掉首尾空白，1–200 个字，区分大小写，符号都算；领的人粘贴多行文字时，每处换行（连同两边的空格）换成了一个空格
   - now：判定时间；代码里 Date.now()、new Date() 都是它
   - user：{ id（LINUX DO 数字 ID）, username, level（信任等级 0–4，没有时 null）, attempts（他在这个红包里之前被判定过几次，出错不算） }
-  - hongbao：{ title, total（总奖池）, unclaimed（奖池里还没被占的：总奖池减去已经结算的，再减去大家的待结算）, remaining（总奖池减去已经结算的）, count, minEach, remainingCount, openedAt, endsAt }。count、minEach、remainingCount 只为兼容旧代码：count 是总奖池按 LDC 取整（最少 1），minEach 一律 1，remainingCount 是 count 减去已经领到钱的人数（最少 1）
+  - hongbao：{ title, total（总奖池，含加注的）, raised（其中加注来的，没有是 0）, unclaimed（奖池里还没被占的：总奖池减去已经结算的，再减去大家的待结算）, remaining（总奖池减去已经结算的）, count, minEach, remainingCount, openedAt, endsAt }。count、minEach、remainingCount 只为兼容旧代码：count 是总奖池按 LDC 取整（最少 1），minEach 一律 1，remainingCount 是 count 减去已经领到钱的人数（最少 1）
   - share：兼容旧代码，{ min: 1, max: hongbao.unclaimed, last: false }
   - claims：已经结算、领到钱的人，按结算的先后，每条 { user: { id, username }, amount, input, at }；结算 0 的不在里面；input 是他最后一次提交的，at 是结算的时间
   - state：代码上次存的 JSON，整个红包共用一份，最开始是 null
@@ -85,7 +85,7 @@ ${approachLines}
 - 能用：Web 标准（完整的 crypto、Intl、TextEncoder、URL、atob、btoa 等）。Node 模块只能在文件开头静态 import，必须带 node: 前缀：${MODULES.join("、")}。
 - 不能用：别的 Node 模块、npm 包、import 别的文件、动态 import()、require、caches。console 的输出线上丢弃。
 - 联网（可选）：judge.js 导出 network，列出能请求的地址前缀，最多 3 个，比如 export const network = ["https://api.example.com/hongbao/"]；写法是 https:// 加完整域名和路径，不带端口、? 和 #，不能是 IP、linux.do 和本站；也能写 { param: "server" }，是发红包的人在地址参数 server 填的地址，开放时定下；自己的后端写成 { url: "https://…", token: true }。发给 { param } 和 token: true 的地址的请求带红包站签的 X-Hb-Token（JWT，ES256，1 分钟：iss ${origin}/judge、aud 对方的来源、hongbao、sender、judge、judgeVersion），对方验它就知道请求来自哪个红包；写成字符串的地址不带。不导出就不联网，fetch 会失败。判定里直接用 fetch()：每次判定最多 3 个请求，只许 GET 和 POST，请求体最大 16 KB，单个请求 10 秒，返回最大 64 KB，不跟随跳转；等请求的时间不算进 50 毫秒，整次判定最多 15 秒；不行时 fetch() 抛 TypeError（“联网失败：…”），可以接住。领的人可以绕过本站直接请求你的接口，要防就让接口只认 X-Hb-Token（别把令牌写在代码里：红包结束后代码公开）。红包结束后，领的人能看到自己那几次判定的返回内容。
-- 参数（可选）：会变的东西（答案、范围、次数、几个人能领、题目）写成参数，发红包的人在网站上填，判定时在 submission.params 里。export const params = [ … ]，最多 20 项，每项 { key（字母、数字、下划线）, label（最多 20 个字）, hint（最多 60 个字）, guide（https 链接，表单上显示“怎么填 ↗”）, type, default, required（默认 true）, revealAtEnd（默认 false） } 加上类型自己的限制。type：text（单行，minLength、maxLength ≤ 200）、textarea（多行，maxLength ≤ 2000）、integer（min、max、step）、money（整数分，min ≥ 1、max）、switch、choice（options：2–20 个 { value, label, hint, set }；选项联动：set 是选了这一项时把别的参数改成的值，比如 { bombs: 3, max: 50 }，hint 是选了这一项时的说明）、list（一行一个，minItems、maxItems ≤ 100、maxLength）、table（columns：1–6 列 { key, label, type: text | integer | money }，minRows、maxRows ≤ 100）、url（地址：发红包的人填一个 https 地址，比如他自己部署的服务，规则同 network 的地址，代码收到的以 / 结尾，公开，最多 3 项，不能写 default 和 revealAtEnd；network、密钥的 to 和 meta.page 写 { param: key } 指向它）。网站按声明校验；没填的选填项，开关是 false，列表和表格是 []，其他是 null。revealAtEnd 的参数（旧写法 secret）开放时只公布封存值，结束后公开，代码读得到，放答案、谜底。密钥：{ key, label, hint, type: "key", to, header, prefix }，发红包的人自己填（比如 AI 服务的），代码读不到（submission.params 里没有），永远不公开；代码请求 to 开头的地址（要在 network 里；to 写 { param: "server" } 就只发给发红包的人在地址参数 server 填的地址）时，本站把它加进请求头 header（默认 Authorization），值是 prefix（默认 "Bearer "）加密钥；最多 3 项。要发红包的人的密钥就用它，别放进普通参数。任何一项（密钥和地址除外）可以写 when: { param, is }：前面一项选项选的是 is 里的值时才显示（开关写 is: true 或 false），藏起来的不用填，代码收到 null。几项合起来的检查写 export function check(params, hongbao)，返回 [{ key, message }]，没问题返回 []；hongbao 同 setup 的。边填边看的说明写 export function explain(params, hongbao)，返回 { hints: { key: 一句话 }, warnings: { key: 黄字提醒，不拦 }, summary: [最多 3 行] }，每句最多 60 个字，金额按 hongbao.step 写。export const hongbao = { total: { min, max, default }, deadline: { value, unit }, prompt, humanCheck, pageAutoOpen, title, note } 给“发多少”设默认值和范围（金额是整数分；meta.points 的判定器用在三方积分红包上时是多少个最小单位），prompt 是领取提示（最多 ${JUDGE_LIMITS.promptCharacters} 个字），humanCheck 建议打开领取前人机验证（默认别写，见要点第 2 条），pageAutoOpen 建议打开红包页时自动打开附带网页（带网页的都写上），title、note 是红包标题（最多 100 个字）和说明（最多 2000 个字，一个回车就换行，[文字](#附带网页) 是打开附带网页的按钮，带网页的第一行就放它）的默认值；没有份数，要几个人能领就做成参数。export const meta = { name, description, page, points } 是判定器的名字（最多 20 个字）、说明（最多 60 个字）、能不能用在三方积分红包上（points: true；这时所有金额都是多少个最小单位，hongbao.unit、step、points 说是什么积分，给人看的金额用 tools.money.format()，测试和模拟在 hongbao 里写 points 按三方积分红包跑；不写的只能用在 LDC 和🐟红包上）和带的附带网页（page，https，规则同附带网页，用它发红包时替发红包的人填好；放在发红包的人自己的服务上时写 { param: "server", path: "play/" }，跟着他填的地址填好；怎么接见 ${origin}/help/page；开发包里有网页模板 page/index.html、本地的模拟器 npm run page（npm run page -- --shot 截图给 AI 看）和数字炸弹、刮刮乐两个带网页的样例）。
+- 参数（可选）：会变的东西（答案、范围、次数、几个人能领、题目）写成参数，发红包的人在网站上填，判定时在 submission.params 里。export const params = [ … ]，最多 20 项，每项 { key（字母、数字、下划线）, label（最多 20 个字）, hint（最多 60 个字）, guide（https 链接，表单上显示“怎么填 ↗”）, type, default, required（默认 true）, revealAtEnd（默认 false） } 加上类型自己的限制。type：text（单行，minLength、maxLength ≤ 200）、textarea（多行，maxLength ≤ 2000）、integer（min、max、step）、money（整数分，min ≥ 1、max）、switch、choice（options：2–20 个 { value, label, hint, set }；选项联动：set 是选了这一项时把别的参数改成的值，比如 { bombs: 3, max: 50 }，hint 是选了这一项时的说明）、list（一行一个，minItems、maxItems ≤ 100、maxLength）、table（columns：1–6 列 { key, label, type: text | integer | money }，minRows、maxRows ≤ 100）、url（地址：发红包的人填一个 https 地址，比如他自己部署的服务，规则同 network 的地址，代码收到的以 / 结尾，公开，最多 3 项，不能写 default 和 revealAtEnd；network、密钥的 to 和 meta.page 写 { param: key } 指向它）。网站按声明校验；没填的选填项，开关是 false，列表和表格是 []，其他是 null。revealAtEnd 的参数（旧写法 secret）开放时只公布封存值，结束后公开，代码读得到，放答案、谜底。密钥：{ key, label, hint, type: "key", to, header, prefix }，发红包的人自己填（比如 AI 服务的），代码读不到（submission.params 里没有），永远不公开；代码请求 to 开头的地址（要在 network 里；to 写 { param: "server" } 就只发给发红包的人在地址参数 server 填的地址）时，本站把它加进请求头 header（默认 Authorization），值是 prefix（默认 "Bearer "）加密钥；最多 3 项。要发红包的人的密钥就用它，别放进普通参数。任何一项（密钥和地址除外）可以写 when: { param, is }：前面一项选项选的是 is 里的值时才显示（开关写 is: true 或 false），藏起来的不用填，代码收到 null。几项合起来的检查写 export function check(params, hongbao)，返回 [{ key, message }]，没问题返回 []；hongbao 同 setup 的。边填边看的说明写 export function explain(params, hongbao)，返回 { hints: { key: 一句话 }, warnings: { key: 黄字提醒，不拦 }, summary: [最多 3 行] }，每句最多 60 个字，金额按 hongbao.step 写。export const hongbao = { total: { min, max, default }, deadline: { value, unit }, prompt, humanCheck, pageAutoOpen, title, note } 给“发多少”设默认值和范围（金额是整数分；meta.points 的判定器用在三方积分红包上时是多少个最小单位），prompt 是领取提示（最多 ${JUDGE_LIMITS.promptCharacters} 个字），humanCheck 建议打开领取前人机验证（默认别写，见要点第 2 条），pageAutoOpen 建议打开红包页时自动打开附带网页（带网页的都写上），title、note 是红包标题（最多 100 个字）和说明（最多 2000 个字，一个回车就换行，[文字](#附带网页) 是打开附带网页的按钮，带网页的第一行就放它）的默认值；没有份数，要几个人能领就做成参数。export const meta = { name, description, page, points, raise } 是判定器的名字（最多 20 个字）、说明（最多 60 个字）、能不能用在三方积分红包上（points: true；这时所有金额都是多少个最小单位，hongbao.unit、step、points 说是什么积分，给人看的金额用 tools.money.format()，测试和模拟在 hongbao 里写 points 按三方积分红包跑；不写的只能用在 LDC 和🐟红包上）、开放以后能不能加注（raise: true；🐟额红包里有人加注时 hongbao.total、unclaimed 中途变大，所以每次都要按这次拿到的数算；加没加过注，不能影响一个人能不能领、领多少）和带的附带网页（page，https，规则同附带网页，用它发红包时替发红包的人填好；放在发红包的人自己的服务上时写 { param: "server", path: "play/" }，跟着他填的地址填好；怎么接见 ${origin}/help/page；开发包里有网页模板 page/index.html、本地的模拟器 npm run page（npm run page -- --shot 截图给 AI 看）和数字炸弹、刮刮乐两个带网页的样例）。
 - 随机数用 tools.random（这一次提交的，Math.random() 也是它）或 tools.userRandom（这个人固定的，提交几次都一样）。都能复现：红包结束后公开种子，谁都能核对。crypto.getRandomValues 是真随机，能用但没法核对。
 - tools 全是同步的：
   - tools.random、tools.userRandom：next()（[0, 1)）、int(min, max)（含两端）、pick(items)、shuffle(items)
@@ -323,7 +323,8 @@ export function HelpCodeView() {
               name: "hongbao",
               note: (
                 <>
-                  <Code>title</Code>、<Code>total</Code>（总奖池）、
+                  <Code>title</Code>、<Code>total</Code>（总奖池，含加注的）、
+                  <Code>raised</Code>（其中加注来的，没有是 0）、
                   <Code>unclaimed</Code>
                   （奖池里还没被占的：总奖池减去已经结算的，再减去大家的待结算）、
                   <Code>remaining</Code>（总奖池减去已经结算的）、
@@ -762,7 +763,12 @@ export function judge(submission, tools) {
                   说是什么积分、最小单位多大，给人看的金额用{" "}
                   <Code>tools.money.format()</Code>；测试和模拟在{" "}
                   <Code>hongbao</Code> 里写 <Code>points</Code>{" "}
-                  按三方积分红包跑。不写的只能用在 LDC 和🐟红包上。
+                  按三方积分红包跑。不写的只能用在 LDC 和🐟红包上。raise 写{" "}
+                  <Code>true</Code>
+                  ，用它发的🐟额红包开放以后能加注：
+                  <Code>hongbao.total</Code> 和 <Code>hongbao.unclaimed</Code>{" "}
+                  会中途变大，其中加注来的是 <Code>hongbao.raised</Code>
+                  ；加没加过注，不能影响一个人能不能领、领多少。不写就不能加注。
                 </>
               ),
             },

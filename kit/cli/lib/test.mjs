@@ -92,6 +92,7 @@ export async function testCommand({ dir, args = [], print = console.log }) {
   const options = {
     params: declarations.params,
     points: declarations.meta?.points === true,
+    raise: declarations.meta?.raise === true,
     ...(declarations.check ? { check: sandbox.check } : {}),
   };
   let passed = 0;

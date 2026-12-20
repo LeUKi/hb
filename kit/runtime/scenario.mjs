@@ -97,8 +97,8 @@ export function pointsProblem(points) {
 /**
  * A 红包 before its first submission here: `hongbao` its fixed numbers
  * (title, total, count, minEach, openedAt, endsAt; from protocol 5 no
- * count or minEach; a test's 三方积分 as points, or a replay's unit, step
- * and points as units), the claims already in, the code's state and its view
+ * count or minEach, and raised, the 加注 its total has; a test's 三方积分 as
+ * points, or a replay's unit, step and points as units), the claims already in, the code's state and its view
  * (protocol 4, null for none). `hongbaoId` and `secret` make each
  * submission's seeds; a replay before the seed is out has no secret.
  * `params`, from the third protocol, is submission.params (none before
@@ -157,6 +157,15 @@ export function startScenario({
 }
 
 const ledgered = (scenario) => scenario.protocol >= LEDGER_PROTOCOL;
+
+/**
+ * Someone adds `amount` to its pool while it runs (加注, hb's docs/
+ * raise-design.md §10): a larger total from the next judgment on.
+ */
+export function raiseScenario(scenario, amount) {
+  scenario.hongbao.total += amount;
+  scenario.hongbao.raised = (scenario.hongbao.raised ?? 0) + amount;
+}
 
 /**
  * What is not taken (protocol 5): the pool less what was paid and
@@ -255,6 +264,7 @@ function nextLedgered(scenario, { input, now, user, title }) {
     hongbao: {
       title: title ?? hongbao.title,
       total: hongbao.total,
+      raised: hongbao.raised ?? 0,
       count,
       minEach: 1,
       remaining: hongbao.total - scenario.paid,

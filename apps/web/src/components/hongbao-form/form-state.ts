@@ -378,14 +378,21 @@ export function blockedAndNamed(
   );
 }
 
-/** 允许加注 is for 🐟额红包, all 玩法 but 代码判定 (raise-design §2). */
-export function raiseApplies(form: FormState) {
-  return form.funding === "balance" && form.mode !== "code";
+/**
+ * 允许加注 is for 🐟额红包, whatever the 玩法 (raise-design §2); for 代码判定,
+ * `judgeRaises`: its 判定器 takes 加注 (judge-issues.ts).
+ */
+export function raiseApplies(form: FormState, judgeRaises: boolean) {
+  return form.funding === "balance" && (form.mode !== "code" || judgeRaises);
 }
 
 /** 允许加注 as it stands: never with 模糊, which 每份加多少 would tell. */
-export function raiseAllowed(form: FormState) {
-  return form.allowRaise && raiseApplies(form) && form.quantity === "exact";
+export function raiseAllowed(form: FormState, judgeRaises: boolean) {
+  return (
+    form.allowRaise &&
+    raiseApplies(form, judgeRaises) &&
+    form.quantity === "exact"
+  );
 }
 
 /**
@@ -397,10 +404,14 @@ export function withRaiseSent(
   form: FormState,
   offered: boolean,
   saved: boolean,
+  judgeRaises: boolean,
 ): FormState {
   return {
     ...form,
-    allowRaise: raiseAllowed(offered ? form : { ...form, allowRaise: saved }),
+    allowRaise: raiseAllowed(
+      offered ? form : { ...form, allowRaise: saved },
+      judgeRaises,
+    ),
   };
 }
 

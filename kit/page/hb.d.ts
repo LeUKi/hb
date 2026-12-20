@@ -22,8 +22,13 @@ export interface HbHongbao {
   points: { name: string; unit: string; host: string } | null;
   /** 红包没公开份数时是 null；代码判定红包没有份数，也是 null */
   shares: { total: number; claimed: number; remaining: number } | null;
-  /** 奖池总额，比如 "10.00"；没有时 null */
+  /** 奖池总额，比如 "10.00"，有人加注以后含加注的；没有时 null */
   pool: string | null;
+  /**
+   * 奖池里有多少是开放以后加注来的，比如 "5.00"，没有是 "0.00"；红包没公开份数时
+   * null。有人加注时 hb.on("hongbao") 会收到新的数
+   */
+  raised: string | null;
   /**
    * 代码判定红包的奖池还剩多少，比如 "12.50"：总奖池减去已经结算的和大家的
    * 待结算；别的红包是 null

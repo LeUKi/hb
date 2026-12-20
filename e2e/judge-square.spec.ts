@@ -1373,6 +1373,62 @@ test.describe("判定器广场", () => {
   });
 });
 
+test.describe("代码判定的允许加注（raise-design §10）", () => {
+  for (const declared of [true, false])
+    test(`判定器${declared ? "声明了：从🐟额发时能打开，存下的带上" : "没声明：没有这一项，存下的不带"}`, async ({
+      page,
+    }) => {
+      const { asked } = await mockSquare(page, member);
+      const version = guessPage.version;
+      if (!version?.declarations) throw new Error("GUESS_VERSION_MISSING");
+      const declarations = {
+        ...version.declarations,
+        meta: { name: "猜数字", ...(declared ? { raise: true as const } : {}) },
+      };
+      await page.route(`**/api/judges/${GUESS}`, (route) =>
+        route.fulfill({
+          json: {
+            judge: { ...guessPage, version: { ...version, declarations } },
+          },
+        }),
+      );
+      await page.route("**/api/me/balance/hongbao", (route) =>
+        route.fulfill({
+          json: {
+            enabled: true,
+            available: true,
+            availableMinor: 1_000_000,
+            code: { deploysLeft: 7, deployLimit: 10 },
+            raise: true,
+          },
+        }),
+      );
+      await openApp(page, `/new?judge=${GUESS}`);
+      await expect(page.getByText("站长精选 · 第 2 版")).toBeVisible();
+      const next = page.getByRole("button", { name: "下一步" }).first();
+      await next.click();
+      await expect(page.locator("#hb-code-total")).toBeVisible();
+      const toggle = page.getByRole("switch", { name: "允许加注" });
+      await expect(toggle).toHaveCount(declared ? 1 : 0);
+      if (declared) {
+        await expect(toggle).toHaveAccessibleDescription(
+          "登录的人都能用自己的🐟额给奖池加金额，结束时没发完的都退给你。你自己随时能加注，不用打开这个。开放后也能改。",
+        );
+        await toggle.click();
+        await expect(toggle).toHaveAttribute("aria-checked", "true");
+      }
+      await next.click();
+      await page.locator("#hb-param-answer").fill("42");
+      await next.click();
+      await page.getByRole("button", { name: "存草稿" }).first().click();
+      await expect.poll(() => asked.saved.length).toBe(1);
+      const saved = asked.saved[0]?.activity as
+        | { allowRaise?: boolean }
+        | undefined;
+      expect(saved?.allowRaise).toBe(declared ? true : undefined);
+    });
+});
+
 test.describe("判定器带的附带网页（judge-page §4、§11.9）", () => {
   const carried = "https://game.example.com/play";
 

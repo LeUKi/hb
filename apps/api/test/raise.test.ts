@@ -680,7 +680,7 @@ describe("a 加注 that is not taken", () => {
     await refused(author, saved.id, amount(), 409, "RAISE_NOT_OPEN");
   });
 
-  it("on a random one from before 开奖证明, 代码判定, 商户直发 and 三方积分, its author's own too", async () => {
+  it("on a random one from before 开奖证明, 代码判定 with no code of its own, 商户直发 and 三方积分, its author's own too", async () => {
     const { id } = await opened(author, MONEY.random());
     // Each as such a row reads to 加注.
     for (const row of [

@@ -80,6 +80,7 @@ export function RaiseDialog({
   const facts = raiseFacts(activity, view);
   const plan = planRaise(facts, form);
   const { ask } = plan;
+  const code = facts.poolMinor !== null;
   const busy = raise.isPending;
   // It goes again as it was, whatever the numbers are by now: the 红包 may
   // be 领完, or this very one may have made them what they are.
@@ -174,27 +175,30 @@ export function RaiseDialog({
         </>
       }
     >
-      <ChoiceCards
-        label="怎么加"
-        value={form.kind}
-        onChange={(kind) => change({ kind })}
-        options={[
-          {
-            value: "amount",
-            title: "加金额",
-            description: "名额不变，钱加到还没领的份上。",
-            icon: Coins,
-          },
-          {
-            value: "shares",
-            title: "加名额",
-            description: facts.draw
-              ? "多几个中奖名额。"
-              : "多出几份，排在现在的后面。",
-            icon: UserPlus,
-          },
-        ]}
-      />
+      {/* 代码判定 has only its pool to add to (§10). */}
+      {!code && (
+        <ChoiceCards
+          label="怎么加"
+          value={form.kind}
+          onChange={(kind) => change({ kind })}
+          options={[
+            {
+              value: "amount",
+              title: "加金额",
+              description: "名额不变，钱加到还没领的份上。",
+              icon: Coins,
+            },
+            {
+              value: "shares",
+              title: "加名额",
+              description: facts.draw
+                ? "多几个中奖名额。"
+                : "多出几份，排在现在的后面。",
+              icon: UserPlus,
+            },
+          ]}
+        />
+      )}
       <Swap id={form.kind}>
         <RaiseFields
           facts={facts}
@@ -235,7 +239,7 @@ export function RaiseDialog({
         onClose={back}
         busy={busy}
         title={asked ? raiseQuestion(asked, facts.draw) : "加注"}
-        text="加注不能撤回。红包结束时没领完的，退回红包作者。"
+        text={`加注不能撤回。红包结束时没${code ? "发" : "领"}完的，退回红包作者。`}
         error={error ?? unsure}
         actions={
           <>
@@ -272,9 +276,11 @@ function About({
           `，要填对口令才能${facts.draw ? "报名" : "领"}`}
       </span>
       <span className="block tabular-nums">
-        {facts.draw
-          ? `${facts.registered === null ? "" : `已报名 ${facts.registered} 人，`}抽 ${facts.shares} 人，奖池 ${amountText(facts.totalMinor)}`
-          : `还没领的：${facts.left} 份`}
+        {facts.poolMinor !== null
+          ? `奖池还剩 ${amountText(facts.poolMinor)}`
+          : facts.draw
+            ? `${facts.registered === null ? "" : `已报名 ${facts.registered} 人，`}抽 ${facts.shares} 人，奖池 ${amountText(facts.totalMinor)}`
+            : `还没领的：${facts.left} 份`}
       </span>
     </>
   );

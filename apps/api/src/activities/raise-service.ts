@@ -37,7 +37,12 @@ import { encryptString, sha256Hex } from "../security/crypto";
 import { ActivityError, activityNotFound } from "./errors";
 import { databaseNow } from "./lifecycle";
 import { type RaiseMaker, type RaiseRow, raiseEntry } from "./raise-queries";
-import { raisableMoney, sealedQueue, unsealedRandom } from "./raise-rules";
+import {
+  judgeRaiseStatement,
+  raisableMoney,
+  sealedQueue,
+  unsealedRandom,
+} from "./raise-rules";
 import { type ActivityRow, insertInventoryRows } from "./storage";
 
 /** What a batch's secret is encrypted with; its 开奖证明 reads it back. */
@@ -81,7 +86,10 @@ type Facts = {
   /** How many this person has on it already, and their 可用. */
   mine: number;
   availableMinor: number;
-  lastClaimedAt: number;
+  /** Its last claim's; 代码判定: its last judgment's when that is later. */
+  lastTakenAt: number;
+  /** 代码判定 (§10): what its 判定器 says; null for any other kind. */
+  judge: { declared: boolean; running: boolean } | null;
   now: number;
 };
 
@@ -92,27 +100,28 @@ async function readFacts(
   userId: string,
   requestId: string,
 ): Promise<Facts> {
-  const [earlier, activity, settings, controls, person] = await env.DB.batch<
-    Record<string, unknown>
-  >([
-    env.DB.prepare(
-      "SELECT * FROM activity_raises WHERE user_id=? AND request_id=?",
-    ).bind(userId, requestId),
-    env.DB.prepare(
-      "SELECT * FROM activities WHERE id=? AND reward_type='ldc' AND deleted_at IS NULL",
-    ).bind(activityId),
-    env.DB.prepare(
-      "SELECT hongbao_enabled AND raise_enabled AS on_ FROM balance_settings WHERE id='global'",
-    ),
-    platformControlsStatement(env),
-    env.DB.prepare(`SELECT u.id,u.username,u.display_name,u.avatar_url,u.active,
+  const [earlier, activity, settings, controls, person, code] =
+    await env.DB.batch<Record<string, unknown>>([
+      env.DB.prepare(
+        "SELECT * FROM activity_raises WHERE user_id=? AND request_id=?",
+      ).bind(userId, requestId),
+      env.DB.prepare(
+        "SELECT * FROM activities WHERE id=? AND reward_type='ldc' AND deleted_at IS NULL",
+      ).bind(activityId),
+      env.DB.prepare(
+        "SELECT hongbao_enabled AND raise_enabled AS on_ FROM balance_settings WHERE id='global'",
+      ),
+      platformControlsStatement(env),
+      env.DB.prepare(`SELECT u.id,u.username,u.display_name,u.avatar_url,u.active,
         (SELECT s.active FROM activities a JOIN users s ON s.id=a.author_id WHERE a.id=?2) AS author_active,
         (SELECT COUNT(*) FROM activity_raises WHERE activity_id=?2 AND user_id=?1) AS mine,
         COALESCE((SELECT available_minor FROM balance_accounts WHERE user_id=?1),0) AS available_minor,
         COALESCE((SELECT MAX(claimed_at) FROM claims WHERE activity_id=?2),0) AS last_claimed_at,
         ${databaseNow} AS now
       FROM users u WHERE u.id=?1`).bind(userId, activityId),
-  ]);
+      judgeRaiseStatement(env, activityId),
+    ]);
+  const judge = code?.results[0];
   const user = person?.results[0];
   if (!user) throw new Error("Missing user");
   return {
@@ -130,7 +139,13 @@ async function readFacts(
     controls: controlsOf(controls?.results[0]),
     mine: Number(user.mine),
     availableMinor: Number(user.available_minor),
-    lastClaimedAt: Number(user.last_claimed_at),
+    lastTakenAt: Math.max(
+      Number(user.last_claimed_at),
+      Number(judge?.last_judged_at ?? 0),
+    ),
+    judge: judge
+      ? { declared: judge.declared === 1, running: judge.running === 1 }
+      : null,
     now: Number(user.now),
   };
 }
@@ -166,6 +181,7 @@ function claimsPaused(
 /** Of a kind that takes 加注, and not over: once opened, neither turns back. */
 function requireRunning(facts: Facts, row: ActivityRow) {
   const money = raisableMoney(row) ?? unavailable();
+  if (money.mode === "code" && !facts.judge?.declared) unavailable();
   if (row.openedAt === null)
     refuse(409, "RAISE_NOT_OPEN", "红包还没开放，不能加注。");
   if (unsealedRandom(row, money)) unavailable();
@@ -206,7 +222,10 @@ function requireRaisable(env: ApiBindings, facts: Facts, row: ActivityRow) {
   if (!facts.switchedOn) refuse(403, "RAISE_DISABLED", "加注暂时关闭。");
   if (!row.allowRaise && row.authorId !== facts.maker.id)
     refuse(403, "RAISE_NOT_ALLOWED", "红包作者没有打开“允许加注”。");
-  if (claimsPaused(env, row, facts.controls))
+  if (
+    claimsPaused(env, row, facts.controls) ||
+    (money.mode === "code" && !facts.judge?.running)
+  )
     refuse(403, "RAISE_PAUSED", "红包暂时不能领取，现在不能加注。");
   if (!facts.active || !facts.authorActive) unavailable();
   requireRoom(facts, row);
@@ -260,6 +279,8 @@ function sharesPlan(
   money: RaiseMoney,
   input: RaiseInput,
 ): Plan {
+  // 代码判定 has no 份: only its pool grows (§10).
+  if (money.mode === "code") malformed();
   const custom = money.mode === "custom";
   if (custom !== (input.amounts !== undefined)) malformed();
   const amounts = input.amounts?.map(amountToMinor) ?? null;
@@ -439,7 +460,8 @@ async function inventoryStatements(
   now: number,
 ) {
   // 限时开奖: none until it is drawn; its pool and 名额 are on the 红包's row.
-  if (money.mode === "timed_draw") return [];
+  // 代码判定: a share is made as someone is settled, from what the lock has.
+  if (money.mode === "timed_draw" || money.mode === "code") return [];
   if (plan.shareCount > 0) {
     const amounts =
       plan.eachMinor !== null
@@ -502,8 +524,19 @@ function unchangedStatement(
   );
 }
 
-/** §4.5: what the lock has left is what the unclaimed shares come to. */
+/**
+ * §4.5: what the lock has left is what the unclaimed shares come to; for
+ * 代码判定, all it held but what its shares took.
+ */
 function balancedStatement(env: ApiBindings, row: ActivityRow, plan: Plan) {
+  if (row.participationMode === "code")
+    return env.DB.prepare(
+      guard(
+        `EXISTS(SELECT 1 FROM balance_locks WHERE activity_id=?1 AND status='active'
+          AND remaining_minor=amount_minor-(SELECT COALESCE(SUM(amount_minor),0) FROM reward_inventory WHERE activity_id=?1))`,
+        "raise_balanced_guard",
+      ),
+    ).bind(row.id);
   return row.drawState !== null
     ? env.DB.prepare(
         guard(
@@ -539,8 +572,9 @@ export async function raiseActivity(
   const { row, money, plan } = planOf(env, facts, input);
   const seq = row.raiseCount + 1;
   // After every claim before it, whichever clock those were written by: its
-  // 开奖证明 checks that (§6.2).
-  const now = Math.max(facts.now, facts.lastClaimedAt + 1);
+  // 开奖证明 checks that (§6.2). After every judgment too: a replay tells by
+  // the times which of them had it in the pool (judge/records.ts).
+  const now = Math.max(facts.now, facts.lastTakenAt + 1);
   const sealed =
     plan.shareCount > 0 && sealedQueue(row, money)
       ? await sealBatch(env, activityId, seq, money, plan)
@@ -609,7 +643,8 @@ export async function raiseActivity(
         raise.amountMinor,
         raise.shareCount,
         raise.unitMinor ?? 0,
-        raise.shareCount,
+        // 代码判定's total_count is its pool in 分 (protocol 5).
+        money.mode === "code" ? raise.amountMinor : raise.shareCount,
         now,
         activityId,
       ),

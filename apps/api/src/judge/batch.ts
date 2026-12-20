@@ -128,7 +128,7 @@ export async function judgeBatch(
     activity,
     row,
     ends,
-    left,
+    held,
     sequence,
     pending,
     claims,
@@ -147,14 +147,16 @@ export async function judgeBatch(
     )
       .bind(activityId)
       .first(),
-    // What the pool holds (ledger.ts poolLeft), read without the 红包 first.
-    env.DB.prepare(`SELECT CASE WHEN a.funding = 'balance'
+    // What the pool holds (ledger.ts poolLeft), read without the 红包 first;
+    // and when its last 加注 was, which no judgment after it may be before.
+    env.DB.prepare(`SELECT (SELECT created_at FROM activity_raises WHERE activity_id = a.id ORDER BY seq DESC LIMIT 1) AS raisedAt,
+      CASE WHEN a.funding = 'balance'
         THEN (SELECT remaining_minor FROM balance_locks WHERE activity_id = a.id AND purpose = 'activity' AND status = 'active')
         ELSE CAST(ROUND(CAST(json_extract(a.config, '$.money.totalAmount') AS REAL) * 100) AS INTEGER)
           - COALESCE((SELECT SUM(amount_minor) FROM reward_inventory WHERE activity_id = a.id), 0) END AS remaining
       FROM activities a WHERE a.id = ?`)
       .bind(activityId)
-      .first<number | null>("remaining"),
+      .first<{ raisedAt: number | null; remaining: number | null }>(),
     env.DB.prepare(
       "SELECT COALESCE(MAX(sequence) + 1, 0) AS count FROM code_judgments WHERE activity_id = ?",
     )
@@ -202,6 +204,7 @@ export async function judgeBatch(
   ]);
   if (!activity) activityNotFound();
   if (!row?.seedCiphertext) throw new Error("代码判定红包 has no sealed code");
+  const left = held?.remaining ?? null;
   // Ended, ending, or not one for here: each answered on its own.
   if (
     resumed > 0 ||
@@ -380,7 +383,7 @@ export async function judgeBatch(
     const attempt = attemptsOf.get(item.userId) ?? 0;
     const submission = {
       input: item.input.input,
-      now: Date.now(),
+      now: Math.max(Date.now(), held?.raisedAt ?? 0),
       user: {
         id: linuxDoId,
         username: account.username,

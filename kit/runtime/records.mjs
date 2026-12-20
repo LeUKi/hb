@@ -8,6 +8,7 @@ import {
   advance,
   advanceLedger,
   nextSubmission,
+  raiseScenario,
   startScenario,
   unitFieldsOf,
 } from "./scenario.mjs";
@@ -71,7 +72,12 @@ export function submissionsOf(records) {
       : {}),
     protocol: records.protocol,
   });
+  // 加注 (protocol 5): each in the pool from the first judgment at its time
+  // or after, as the site's times have it (raise-service.ts, batch.ts).
+  const raises = [...(records.raises ?? [])];
   return records.judgments.map((judgment) => {
+    while (raises.length > 0 && raises[0].at <= judgment.at)
+      raiseScenario(scenario, raises.shift().amount);
     const submission = nextSubmission(scenario, {
       input: judgment.input,
       now: judgment.at,

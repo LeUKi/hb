@@ -26,7 +26,6 @@ import {
   LIMITS,
   plan,
   type RewardMode,
-  raiseAllowed,
   timingLine,
 } from "./form-state";
 import { NoteEditor } from "./note-editor";
@@ -235,6 +234,7 @@ function SourceSwitch({
   update: Update;
   openSheet: OpenSheet;
 }) {
+  const code = form.mode === "code";
   if (kind === "convert")
     return (
       <Switch
@@ -262,9 +262,12 @@ function SourceSwitch({
         description={
           fuzzy
             ? "数量展示选了“模糊”，不能允许加注。"
-            : "登录的人都能用自己的🐟额给这个红包加金额或者加名额，结束时没领完的都退给你。你自己随时能加注，不用打开这个。开放后也能改。"
+            : code
+              ? "登录的人都能用自己的🐟额给奖池加金额，结束时没发完的都退给你。你自己随时能加注，不用打开这个。开放后也能改。"
+              : "登录的人都能用自己的🐟额给这个红包加金额或者加名额，结束时没领完的都退给你。你自己随时能加注，不用打开这个。开放后也能改。"
         }
-        checked={raiseAllowed(form)}
+        // Shown only where it applies (hongbao-form.tsx).
+        checked={form.allowRaise && !fuzzy}
         disabled={fuzzy}
         onChange={(allowRaise) =>
           update((current) => ({ ...current, allowRaise }))
@@ -333,8 +336,10 @@ export function AmountStep({
       {/* The fields keep the numbers it opened with. */}
       {raised && added !== null && total !== null && (
         <p className="px-1 text-sm text-ink-2 tabular-nums">
-          含加注 {shownAmount(added).text}，现在共 {amountText(total + added)} ·{" "}
-          {raised.shares} {form.mode === "timed_draw" ? "个名额" : "份"}
+          含加注 {shownAmount(added).text}，现在共 {amountText(total + added)}
+          {/* 代码判定 has no 份: its pool is all there is. */}
+          {form.mode !== "code" &&
+            ` · ${raised.shares} ${form.mode === "timed_draw" ? "个名额" : "份"}`}
         </p>
       )}
       {split &&

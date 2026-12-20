@@ -280,6 +280,8 @@ async function openGame({ sandbox, plan, params, hostUrl, cooldown }) {
       // No shares from protocol 5: what is left unclaimed instead.
       shares: null,
       pool: yuan(total),
+      // The simulator has no 加注.
+      raised: yuan(0),
       unclaimed: yuan(unclaimedOf(scenario)),
       deadlineAt: iso(plan.hongbao.endsAt),
       judged: game.judged,

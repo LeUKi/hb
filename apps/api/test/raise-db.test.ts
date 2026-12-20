@@ -681,7 +681,7 @@ describe("加注 in the database", () => {
     await refuse(closed);
   });
 
-  it("takes none on a 代码判定红包, one paid by a merchant, or a random one opened before queues were sealed", async () => {
+  it("takes none on a 代码判定红包 whose 判定器 says nothing of it, one paid by a merchant, or a random one opened before queues were sealed", async () => {
     const raw = async (
       money: { mode: string },
       change: Record<string, unknown> = {},

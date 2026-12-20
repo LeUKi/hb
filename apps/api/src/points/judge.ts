@@ -57,6 +57,7 @@ const units = (minor: number, step: number) => {
 export function hongbaoForJudge<
   T extends {
     total: number;
+    raised?: number;
     count: number;
     minEach?: number;
     remaining?: number;
@@ -76,6 +77,9 @@ export function hongbaoForJudge<
     ...hongbao,
     ...extra,
     total,
+    ...(hongbao.raised === undefined
+      ? {}
+      : { raised: units(hongbao.raised, unit.step) }),
     count,
     ...(hongbao.minEach === undefined ? {} : { minEach: 1 }),
     ...(hongbao.remaining === undefined

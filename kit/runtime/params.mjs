@@ -1328,15 +1328,17 @@ export function pageOf(meta, values, { local = false } = {}) {
 export function readMeta(value) {
   if (value === undefined || value === null) return { meta: null };
   if (!isObject(value))
-    return { problems: ["meta 要是 { name, description, page, points }"] };
+    return {
+      problems: ["meta 要是 { name, description, page, points, raise }"],
+    };
   const extra = unknownField(
     value,
-    ["name", "description", "page", "points"],
+    ["name", "description", "page", "points", "raise"],
     "meta 里",
   );
   if (extra)
     return {
-      problems: [`${extra}：只能写 name、description、page 和 points`],
+      problems: [`${extra}：只能写 name、description、page、points 和 raise`],
     };
   const problems = [];
   const name = textProblem(value.name, META_LIMITS.name, "meta.name");
@@ -1358,10 +1360,14 @@ export function readMeta(value) {
   // 三方积分 (docs/third-party-points-design.md §10): true, or not written.
   if (value.points !== undefined && value.points !== true)
     problems.push("meta.points 要是 true，或者不写");
+  // 加注 (docs/raise-design.md §10): true, or not written.
+  if (value.raise !== undefined && value.raise !== true)
+    problems.push("meta.raise 要是 true，或者不写");
   if (problems.length > 0) return { problems };
   return {
     meta: {
       ...(value.points === true ? { points: true } : {}),
+      ...(value.raise === true ? { raise: true } : {}),
       name: value.name.trim(),
       ...(value.description !== undefined
         ? { description: value.description.trim() }

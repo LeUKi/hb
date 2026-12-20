@@ -80,6 +80,7 @@ import {
   sameJudge,
   saveJudgeStatements,
   sealSeedStatement,
+  textDigest,
 } from "../judge/storage";
 import { noticeOpened, noticeSquareOpened } from "../notices/events";
 import { fundsPausedOf } from "../payments/funds-stop";
@@ -141,7 +142,7 @@ import {
 } from "./history-query";
 import { humanCheckAvailable, humanCheckMethodOf } from "./human-check";
 import { viewersOver } from "./live";
-import { activityRaise, takesRaises } from "./raise-rules";
+import { activityRaise, judgeTakesRaises, takesRaises } from "./raise-rules";
 import {
   openingRandomVersion,
   publicDrawProof,
@@ -234,6 +235,30 @@ async function requireRaiseSwitch(env: ApiBindings) {
       409,
       "RAISE_DISABLED",
       "加注暂时关闭，现在不能打开“允许加注”。",
+    );
+}
+
+/**
+ * 允许加注 on a 代码判定 one is for a 判定器 whose version declares
+ * meta.raise (docs/raise-design.md §10): asked each time a draft is saved,
+ * as its 判定器 may have been changed.
+ */
+async function requireJudgeRaise(env: ApiBindings, input: LdcActivityInput) {
+  if (input.money.mode !== "code") return;
+  const { judge } = input;
+  const declared =
+    judge?.judgeId &&
+    (await env.DB.prepare(
+      `SELECT 1 FROM judge_versions WHERE judge_id=?1 AND ${judge.version !== undefined ? "n=?2" : "fingerprint=?2"}
+        AND json_extract(declarations,'$.meta.raise')=1`,
+    )
+      .bind(judge.judgeId, judge.version ?? (await textDigest(judge.code)))
+      .first());
+  if (!declared)
+    throw new ActivityError(
+      400,
+      "JUDGE_NOT_FOR_RAISES",
+      "这个判定器没有声明支持加注，不能打开“允许加注”。",
     );
 }
 
@@ -585,6 +610,9 @@ async function managed(
             judgeRow.judgeVersion,
           ).then((judgeSource) => (judgeSource ? { judgeSource } : {}))),
           ...(judgeRow.pausedAt !== null ? { judgePaused: true as const } : {}),
+          ...(row.funding === "balance" && (await judgeTakesRaises(env, row))
+            ? { judgeRaises: true as const }
+            : {}),
           ...(await keyNamesOf(env, row.id).then((judgeKeys) =>
             judgeKeys.length > 0 ? { judgeKeys } : {},
           )),
@@ -636,7 +664,8 @@ export async function getPublicActivity(
   if (!row) activityNotFound();
   const sender = row.authorId === viewerId;
   const status = activityStatus(row);
-  const [drawProof, scope, judge, pool, funds, viewers, settings] =
+  const takes = takesRaises(row);
+  const [drawProof, scope, judge, pool, funds, viewers, settings, judgeTakes] =
     await Promise.all([
       publicDrawProof(env, row),
       publicScopeWithPeople(env, configuration(row).scope),
@@ -649,10 +678,11 @@ export async function getPublicActivity(
         ? storedViewerStats(env, row.id)
         : null,
       // 🐟额设置, one read for 附带网页's switch and 加注's (raise-design §4.8).
-      takesRaises(row) ||
-      (configuration(row).pageUrl && row.pageStoppedAt === null)
+      takes || (configuration(row).pageUrl && row.pageStoppedAt === null)
         ? readBalanceSettings(env)
         : null,
+      // 代码判定: its 判定器 says whether it takes 加注 (raise-design §10).
+      takes ? judgeTakesRaises(env, row) : false,
     ]);
   const sentBy = await author(env, row.authorId);
   const projected = withPageSwitch(
@@ -661,7 +691,12 @@ export async function getPublicActivity(
   );
   const raise = activityRaise(
     row,
-    Boolean(settings?.hongbaoEnabled && settings.raiseEnabled && sentBy.active),
+    Boolean(
+      settings?.hongbaoEnabled &&
+        settings.raiseEnabled &&
+        sentBy.active &&
+        judgeTakes,
+    ),
   );
   return {
     ...projected,
@@ -882,7 +917,10 @@ export async function createActivity(
     await requireCodeHongbao(env, authorId);
   if (input.activity.pageUrl) await requirePageSwitch(env);
   if (balance) await requireBalanceFunding(env);
-  if (input.activity.allowRaise) await requireRaiseSwitch(env);
+  if (input.activity.allowRaise) {
+    await requireRaiseSwitch(env);
+    await requireJudgeRaise(env, input.activity);
+  }
   const pointsSystem = points
     ? await requirePointsFunding(env, input.activity, true)
     : null;
@@ -1073,8 +1111,10 @@ export async function updateActivity(
     invalidActivity("开放后不能修改从哪发");
   if (balance && row.openedAt === null && row.funding !== "balance")
     await requireBalanceFunding(env);
-  if (input.activity.allowRaise && !row.allowRaise)
-    await requireRaiseSwitch(env);
+  if (input.activity.allowRaise) {
+    if (!row.allowRaise) await requireRaiseSwitch(env);
+    if (!row.allowRaise || !fixed) await requireJudgeRaise(env, input.activity);
+  }
   // 三方积分 (docs/third-party-points-design.md §8): checked while a draft,
   // on offer only when chosen now; a key, or a system paused since, is
   // opening's to check (07 发多少; sweep 2026-11-21).

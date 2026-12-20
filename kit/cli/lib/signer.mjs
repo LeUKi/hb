@@ -103,8 +103,10 @@ export function localInfo({
     // `units` the whole 最小单位 the judge counts.
     ...unitFieldsOf(hongbao.points),
     pool: yuan(hongbao.total),
+    // The simulator has no 加注.
+    raised: yuan(0),
     unclaimed: yuan(unclaimed),
-    units: { pool: hongbao.total, unclaimed },
+    units: { pool: hongbao.total, raised: 0, unclaimed },
     openedAt: new Date(hongbao.openedAt).toISOString(),
     deadlineAt: new Date(hongbao.endsAt).toISOString(),
     // 模拟器不分领取范围：谁都能领

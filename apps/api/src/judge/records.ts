@@ -255,6 +255,18 @@ async function recordsOf(
             judgeData(activity.id, "setup"),
           ),
         ) as NonNullable<JudgeRecords["setup"]>);
+  // 加注 (docs/raise-design.md §10): a judgment at its time or after had it
+  // in the pool (raise-service.ts and batch.ts keep their times in order).
+  const raises =
+    activity.raiseCount === 0
+      ? []
+      : (
+          await env.DB.prepare(
+            "SELECT created_at AS at, amount_minor AS amount FROM activity_raises WHERE activity_id = ? AND seq <= ? ORDER BY seq",
+          )
+            .bind(activity.id, activity.raiseCount)
+            .all<{ at: number; amount: number }>()
+        ).results;
   return {
     // The protocol it opened with: what a replay runs (§4.7).
     protocol: judge.protocol,
@@ -278,6 +290,7 @@ async function recordsOf(
       : {}),
     hongbao: {
       id: activity.id,
+      // As it opened; what came in since is in raises.
       total: inSteps(ldcTotalMinor(config)),
       // Shares before protocol 5 only.
       ...(!ledgered
@@ -299,6 +312,7 @@ async function recordsOf(
       seed: open?.seed ?? null,
     },
     ...(setup ? { setup } : {}),
+    ...(raises.length > 0 ? { raises } : {}),
     judgments,
   };
 }

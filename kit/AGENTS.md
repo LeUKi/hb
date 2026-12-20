@@ -15,7 +15,7 @@
 8. 联网失败要在代码里接住，回一句话、不加钱；没接住算出错，连续出错 5 次红包会暂停领取。
 9. 后端要认人：网页发来的请求验 `hb.identity()` 的令牌，判定器发来的请求验红包站加的 `X-Hb-Token`，作者大家共用的后端还要核对令牌里的 `judge` 是自己的判定器；后端要玩法参数和红包状态，读红包信息接口；`hb.ready()` 里的昵称和参数、请求头 `X-Hb-Hongbao`、网页交来的分数都可能是伪造的。
 10. 会变的东西（答案、范围、次数、几个人能领）做成参数，别写死。参数是给发红包的人填的，要少、要好懂：用难度预设加几个关键开关，细的数值留在代码里跟着预设走；`explain` 把要他自己算的算好（每份多少、大约够几人）。
-11. 金额都按奖池和参数算、代码里没写死金额的，`meta` 写上 `points: true`，三方积分红包也能用。这时所有金额都是多少个最小单位：显示用 `tools.money.format()`，网页和服务按红包信息的 `step`、`unit` 写，不要写死“LDC”；测试里加一条三方积分红包的。
+11. 金额都按奖池和参数算、代码里没写死金额的，`meta` 写上 `points: true`，三方积分红包也能用。这时所有金额都是多少个最小单位：显示用 `tools.money.format()`，网页和服务按红包信息的 `step`、`unit` 写，不要写死“LDC”；测试里加一条三方积分红包的。每次都按这次拿到的 `hongbao.total`、`hongbao.unclaimed` 算的，再写上 `raise: true`，🐟额红包开放以后就能加注（见 AGENTS.md 的“加注”）。
 12. 几个人一起玩、比谁得得多的游戏，推荐做排行榜：这个红包里谁得了多少，“已领”和“还没领”分开写，放在开始页和结束页上。
 13. 写完跑 `npm test` 和 `npm run check`，带网页的再跑 `npm run page -- --shot` 看宽屏和手机的截图；照输出改，“提醒”也要看；不删测试凑数。
 <!-- 要点到这里 -->
@@ -93,8 +93,8 @@ export function judge(submission, tools) { … }
 - `input`：提交的输入，一行，已去掉首尾空白，1–200 个字，区分大小写，空格和符号都算。领的人粘贴多行文字时，每处换行（连同两边的空格）换成了一个空格
 - `now`：判定时间；代码里 `Date.now()`、`new Date()` 都是它
 - `user`：`{ id, username, level, attempts }`。`id` 是 LINUX DO 数字 ID；`level` 是信任等级 0–4，没有时 `null`；`attempts` 是他在这个红包里之前被判定过几次（出错、超时不算）
-- `hongbao`：`{ title, total, unclaimed, remaining, count, minEach, remainingCount, openedAt, endsAt }`：
-  - `total` 总奖池；`unclaimed` 奖池里还没被占的（总奖池减去已经结算的，再减去大家的待结算）；`remaining` 剩余奖池（总奖池减去已经结算的）；
+- `hongbao`：`{ title, total, raised, unclaimed, remaining, count, minEach, remainingCount, openedAt, endsAt }`：
+  - `total` 总奖池，有人加注以后含加注的；`raised` 其中有多少是加注来的，没有是 0（见“加注”）；`unclaimed` 奖池里还没被占的（总奖池减去已经结算的，再减去大家的待结算）；`remaining` 剩余奖池（总奖池减去已经结算的）；
   - `count`、`minEach`、`remainingCount` 只为兼容旧代码：`count` 是总奖池按 LDC 取整（最少 1，也是 `even()` 缺省的 n），`minEach` 一律 1，`remainingCount` 是 `count` 减去已经领到钱的人数（最少 1）；
   - `openedAt`、`endsAt` 开放和截止时间
 - `share`：兼容旧代码，`{ min: 1, max: hongbao.unclaimed, last: false }`
@@ -146,6 +146,18 @@ export function judge(submission, tools) { … }
 - 代码里直接写的数（比如答对一题 `add: 100`）在三方积分红包上是 100 个最小单位，可能比你想的大很多：按奖池算（`even()`、`lucky()`），或者做成金额参数让发红包的人填。
 - 自己的服务签的凭证，金额也是多少个最小单位；红包信息的 `units` 给的就是这个数。
 - 测试和模拟：`tests.json` 的测试、`simulate.json` 的 `hongbao` 里写 `"points": { "name": "星星", "unit": "星星", "step": "1" }`（可选 `host`），就按三方积分红包跑：`total` 和所有金额都是多少个最小单位，`npm run simulate`、`npm run page` 按最小单位写金额。没写 `meta.points` 的判定器这样写会报错。
+
+### 加注（`meta.raise`）
+
+🐟额红包开放以后还能往奖池里加🐟：发红包的人自己随时能加，他打开“允许加注”以后，登录的人都能加。代码判定的红包只有 `meta` 里写了 `raise: true` 的判定器才行，不写就不能加注。
+
+- 有人加注，`hongbao.total`、`unclaimed`、`remaining` 从下一次判定起都变大，`hongbao.raised` 是其中加注来的。别的都不变：参数、题目、状态、开放和截止时间。一笔加注和一次判定不会同时发生，一次判定里奖池不会变。
+- 写之前确认代码**每次都按这次拿到的数算**：没有在 `setup()` 或者第一次判定时把总奖池记进 `state`、以后一直用它；没有按 `even()` 不传 n 之类的写法，让加注改了每份多少（`hongbao.count` 会跟着总奖池变）而你没想到。
+- **加没加过注，不能影响一个人能不能领、领多少**：不要去读加注名单，也不要给加过注的人多发。加注是送，不是买。
+- 奖池一占满红包就结束，结束以后不能加注：想让大家先把奖池加大再玩的，把规则写在说明里。
+- 参数是开放时定的，加注不会改。`explain()` 里按开放时的奖池算出来的数（大约够几人）以后会偏少，不用管。
+- 有自己后端的：后端按红包信息的 `units.pool` 做预算，它含加注的，所以预算每次都按现在的数算，别只在开局时读一次。网页里 `hb.on("hongbao")` 会马上收到新的 `pool` 和 `raised`；网页看到它变大了，可以告诉后端重新读一次红包信息，加了多少只信后端自己读到的。
+- 测试：`tests.json` 的 `hongbao` 里写 `"raised": 200`（`total` 里有多少是加注来的），或者在某一步写 `"raise": 500`（这一步以前有人加注了多少分）。没写 `meta.raise` 的判定器这样写会报错。重放（`npm run replay`）按记录里的 `raises` 加。
 
 ### 每个人自己的：`player`
 
@@ -371,7 +383,7 @@ export function judge({ input, state, user, hongbao }) {
 
 网页里加 `<script src="https://hb.lafi.sh/sdk/v1.js"></script>`，就有全局的 `hb`。每个方法的返回和每种原因写在 `page/hb.d.ts`。
 
-- `await hb.ready()`：`{ hongbao, viewer, theme }`。`hongbao` 有 `id`、`title`、`status`（`draft`、`active`、`ended`）、`unclaimed`（奖池还剩多少，比如 `"12.50"`）、`unit`、`step`、`points`（同红包信息的）、`judged`、`params`（现在公开的参数，同红包页代码一节列出的；结束后公开的结束后才有，密钥永远没有；只用来显示，后端要用的从红包信息接口读）、`sender`（发红包的人，`{ name, avatar }`：昵称和头像地址，没有头像时 `avatar` 是 `null`）等；`viewer` 是 `{ signedIn: true, name, avatar }` 或 `{ signedIn: false }`，只有昵称和头像。单独打开网页时它会报错。
+- `await hb.ready()`：`{ hongbao, viewer, theme }`。`hongbao` 有 `id`、`title`、`status`（`draft`、`active`、`ended`）、`unclaimed`（奖池还剩多少，比如 `"12.50"`）、`pool`（总奖池，含加注的）、`raised`（其中加注来的）、`unit`、`step`、`points`（同红包信息的）、`judged`、`params`（现在公开的参数，同红包页代码一节列出的；结束后公开的结束后才有，密钥永远没有；只用来显示，后端要用的从红包信息接口读）、`sender`（发红包的人，`{ name, avatar }`：昵称和头像地址，没有头像时 `avatar` 是 `null`）等；`viewer` 是 `{ signedIn: true, name, avatar }` 或 `{ signedIn: false }`，只有昵称和头像。单独打开网页时它会报错。
 - `await hb.view()`：公开数据 `{ summary, data, at }`，没有时 `null`。`hb.on("view" | "hongbao" | "announce" | "me" | "myView", fn)` 订阅变化，返回取消订阅的函数；`announce` 每次一条 `{ n, at, user: { name, avatar }, text }`。
 - `await hb.submit(input)`：替看的人提交一次，同一个红包第一次会先问他（和 `hb.identity()` 一起问）。判定了是 `{ judged: true, claimed, amount, unit, reply, added, pending, settled }`，这时 `hb.me()` 和 `hb.myView()` 已经是这次判定之后的，接着读就行；没判定是 `{ judged: false, reason, seconds, message }`，给玩的人看的话由网页自己写。
 - `await hb.fill(text)`：把内容填进指令框（换掉里面原来打的字），不提交，按提交的是看的人自己；所有红包都能用，直接领的红包没有指令框，回 `no_input`。
@@ -475,8 +487,9 @@ export async function claimsOf(request, kind) {
   "step": "0.01",
   "points": null,
   "pool": "100.00",
+  "raised": "0.00",
   "unclaimed": "87.50",
-  "units": { "pool": 10000, "unclaimed": 8750 },
+  "units": { "pool": 10000, "raised": 0, "unclaimed": 8750 },
   "openedAt": "2026-11-02T02:30:00.123Z",
   "deadlineAt": "2026-11-03T02:30:00.123Z",
   "scope": { "levels": [2, 3, 4], "users": [{ "username": "someone" }] }
@@ -487,10 +500,10 @@ export async function claimsOf(request, kind) {
 - `paused`：判定器连续出错 5 次，领取暂停，这时判定器不判。
 - `judge`：判定器和第几版，没有判定器时是 `null`；`fingerprint`：代码指纹（同红包页上的），不是代码判定时是 `null`。
 - `params`：现在公开的参数，同 `hongbao.params`：结束后公开的结束以后才有，密钥永远没有。
-- `unit`（`LDC`，🐟额红包是 `🐟`，三方积分红包是积分的单位）、`step`（最小单位，LDC 和🐟是 `"0.01"`）、`points`（三方积分的名称、单位和发行方的域名，别的红包是 `null`）、`pool`（总奖池）、`unclaimed`（奖池还剩，第五版以前的红包是 `null`），金额按最小单位的小数位写（`"100.00"`，整数积分是 `"100"`）；`units` 是这两个数有多少个最小单位，判定器和凭证用的就是它。后端要按奖池做预算时读这里，不信网页交来的。
+- `unit`（`LDC`，🐟额红包是 `🐟`，三方积分红包是积分的单位）、`step`（最小单位，LDC 和🐟是 `"0.01"`）、`points`（三方积分的名称、单位和发行方的域名，别的红包是 `null`）、`pool`（总奖池，含加注的）、`raised`（其中加注来的；2026-12-20 起有，红包没公开数量时是 `null`）、`unclaimed`（奖池还剩，第五版以前的红包是 `null`），金额按最小单位的小数位写（`"100.00"`，整数积分是 `"100"`）；`units` 是这几个数有多少个最小单位，判定器和凭证用的就是它。后端要按奖池做预算时读这里，不信网页交来的。
 - `openedAt`、`deadlineAt`：开放和截止时间，ISO 8601，精确到毫秒（没有截止时间是 `null`）。`openedAt` 解析成毫秒，就是判定器拿到的 `submission.hongbao.openedAt`：后端签名、交给判定器核对的东西带上它，就绑在了这个红包上，拿到别的红包用不了。
 - `scope`：领取范围（2026-11-07 起有），没有范围（谁都能领）是 `null`：`levels` 是能领的信任等级，`users` 是指定的人（现在的用户名）；两样有一样对得上就能领。范围以外的人提交了也不判、领不到；后端要在认人时就拦下他们：令牌里的 `level` 在 `levels` 里，或者 `username`（不分大小写）在 `users` 里才行，不然积分、名额、奖池预算都被白白占掉。网页那边先看 `hb.me()`：`open` 是 `false`、`why` 是 `not_in_scope` 时直接告诉他，不让他开始玩。发红包的人还可以设黑名单，它不公开，不在红包信息里。名单里的人拿不到新的 `hb.identity()` 令牌（在这个红包里参加过的除外），提交也不判。玩到一半才被加进名单的人，手里的令牌到期以前还能用，已经连上的服务也不会知道：每开一局让网页重新要一次令牌。
-- 参数开放后就不变了，按红包编号缓存；`status`、`paused` 几十秒读一次就够。读不到时先用上次的；从没读到过就拒绝这一次，回一句“稍后再试”。
+- 参数开放后就不变了，按红包编号缓存；`status`、`paused` 和能加注的红包的 `pool` 几十秒读一次就够。读不到时先用上次的；从没读到过就拒绝这一次，回一句“稍后再试”。
 - `status` 不是 `active` 或者 `paused` 时，别再做花钱的事（比如调 AI）：判定器这时不判，做了也白做。已经存下的结果照样能查。
 
 ```js
@@ -863,7 +876,7 @@ export async function judge(submission, tools) {
 
 钱要到领取时才从红包站发出，所以玩的过程中，游戏里的奖池和红包站的奖池对不上。这是这种做法本来的样子，要照下面处理：
 
-- **预算由服务管**：从红包信息读 `units.pool`（奖池有多少个最小单位），分出去的加起来不超过它。奖励按剩下的预算封顶，扣掉的回到预算；预算分完游戏结束，让大家领取。
+- **预算由服务管**：从红包信息读 `units.pool`（奖池有多少个最小单位），分出去的加起来不超过它。判定器写了 `meta.raise` 的，它会变大，见下面的“加注”。奖励按剩下的预算封顶，扣掉的回到预算；预算分完游戏结束，让大家领取。
 - **判定器再兜一层**：按 `hongbao.unclaimed` 封顶，上面的代码已经写了。预算管对了不会走到这里。
 - **两个数分开说**：红包页的“奖池还剩”要有人领了才减少，网页里写清楚自己显示的是“游戏里还剩”。
 - **预算分完不等于红包结束**：有人没领，`unclaimed` 到不了 0，红包要等到截止。服务读到 `status` 是 `ended` 就停止游戏（红包信息按 30 秒缓存时，最多晚 30 秒）。
@@ -896,7 +909,7 @@ export async function judge(submission, tools) {
 
 ### 测试
 
-- `tests.json` 每种情况一条：凭证对得上、不是凭证、别人的、别的红包的、改过金额的、钥匙编号不认识、超过奖池余下的（用 `hongbao.total` 和 `claims` 造出来），写了 `meta.points` 的再加一条三方积分红包的。
+- `tests.json` 每种情况一条：凭证对得上、不是凭证、别人的、别的红包的、改过金额的、钥匙编号不认识、超过奖池余下的（用 `hongbao.total` 和 `claims` 造出来），写了 `meta.points` 的再加一条三方积分红包的，写了 `meta.raise` 的再加一条中途加注的。
 - 测试用的凭证拿正式私钥对测试里的开放时间（一个过去的时间）签好，写进 `tests.json`，真红包的开放时间不会是它。不要往 `PUBLIC_KEYS` 里加测试钥匙：哪把钥匙的私钥漏了，谁都能用它签出真钱。
 - 本机联调：服务在本机跑起来（`wrangler dev`、`bun run` 都行），红包站地址设成模拟器（见“后端认人和读红包”的“本地开发”），再开 `npm run page`。判定器里是正式公钥，要在模拟器里走通领取，服务本地也要用正式私钥（放在 `.dev.vars`，不进仓库）。
 
@@ -945,6 +958,14 @@ export async function judge(submission, tools) {
 ### 三方积分
 
 - 判定器写 `meta.points: true`，三方积分红包才能选它。服务按红包信息的 `units` 记账、签凭证；网页按 `step` 定小数位、按 `unit` 写单位，不写死“LDC”；参数的默认值也是最小单位（`50` 在 LDC 红包是 0.50 LDC，在整数积分的红包是 50 个积分）。服务里给金额设上下限时，别按 LDC 的大小定死。
+
+### 加注
+
+- 判定器写 `meta.raise: true`，用它发的🐟额红包才能加注。写之前，服务要先认得奖池会变大：预算每次按最新的 `units.pool` 减去已经分出去的算；读到的比上次大，就把差额记一笔（回放、排行榜要用），告诉连着的人。
+- 预算分完、游戏已经停了，红包还没结束时有人加注：接着开。已经领过的人不能再玩（判定器只给每人结算一次），要在网页上说清楚。
+- 宣布“奖池分完了”以前，先重新读一次红包信息，免得刚好有人加注。
+- 按奖池定的价格、概率在开局时定下就不变；要跟着变的，先想好对已经玩到一半的人公不公平。
+- 加了多少、谁加的，在网页上提一句就够；名字用红包页动态里的昵称，没有就写“有人”。
 
 ### 文案
 

@@ -617,6 +617,8 @@ export function runTest(
      * (hongbao.points); without it such a test does not pass.
      */
     points?: boolean;
+    /** It declares meta.raise: a test may have 加注 (hongbao.raised, raise). */
+    raise?: boolean;
   },
 ): Promise<TestRun>;
 
@@ -653,6 +655,8 @@ export type Scenario = {
   hongbao: Pick<Submission["hongbao"], "total" | "openedAt" | "endsAt"> &
     Partial<Pick<Submission["hongbao"], "count" | "minEach">> & {
       title?: string;
+      /** 加注 its total has (protocol 5), none when not there. */
+      raised?: number;
       /** A test's or simulate.json's 三方积分. */
       points?: TestPoints | null;
       /** A replay's: hongbao.unit, step and points as the site gave them. */
@@ -717,6 +721,8 @@ export function refusalOf(
   user: { id: number },
 ): Refusal | null;
 export function unclaimedOf(scenario: Scenario): number;
+/** Someone adds `amount` to its pool (加注, meta.raise). */
+export function raiseScenario(scenario: Scenario, amount: number): void;
 export function standingOf(
   scenario: Scenario,
   id: number,

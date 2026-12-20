@@ -475,12 +475,6 @@ function validateActivity(
         path: ["allowRaise"],
         message: "只有🐟额红包能允许加注。",
       });
-    if (activity.money.mode === "code")
-      context.addIssue({
-        code: "custom",
-        path: ["allowRaise"],
-        message: "代码判定红包不能允许加注。",
-      });
   }
   // 首页领取 off: it is found in 红包广场 (docs/redesign/07 §6).
   if (activity.forceDedicated && !activity.joinSquare)
@@ -1120,6 +1114,8 @@ export type ManagedActivity = ActivitySummary & {
   judgePassed?: boolean;
   /** 代码判定: its code failed five times running; it may end early. */
   judgePaused?: true;
+  /** 代码判定 on 🐟额: its 判定器 takes 加注 (docs/raise-design.md §10). */
+  judgeRaises?: true;
   /** 代码判定 with another's 判定器 (judge-square §15.4): whose, and how it stands. */
   judgeSource?: JudgeSource;
   /** 密钥 filled (docs/judge-key-design.md §3): their keys, never what. */

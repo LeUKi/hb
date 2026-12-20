@@ -504,6 +504,7 @@ async function runChecks(
         twice: true,
         params: declarations.params,
         points: declarations.meta?.points === true,
+        raise: declarations.meta?.raise === true,
         ...(declarations.check ? { check } : {}),
       });
       const { failure } = result;

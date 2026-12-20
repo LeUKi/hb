@@ -97,6 +97,7 @@ export function useSubmit({
   baseline,
   dirty,
   raiseOffered,
+  judgeRaises,
   convertOffered,
   scheduleAt = null,
   onSaved,
@@ -112,6 +113,8 @@ export function useSubmit({
   dirty: boolean;
   /** 允许加注 is shown: the site's 加注 switch is on (raise-design §3.8). */
   raiseOffered: boolean;
+  /** Its 判定器 takes 加注, as last known (judge-issues.ts). */
+  judgeRaises: { readonly current: boolean };
   /** 改发到对方的🐟额 is shown: the site's switch (claim-convert §8.1). */
   convertOffered: boolean;
   /** 定时开放 (scheduled-opening §1): the primary press times it instead. */
@@ -336,6 +339,7 @@ export function useSubmit({
         withDefaultTitle(form),
         raiseOffered,
         activity?.config.allowRaise === true,
+        judgeRaises.current,
       ),
       convertOffered,
     );

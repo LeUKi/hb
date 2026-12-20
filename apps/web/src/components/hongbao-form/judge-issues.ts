@@ -153,6 +153,21 @@ export function judgeRefusesPoints(
 }
 
 /**
+ * Whether a 代码判定 one's 判定器 takes 加注 (meta.raise, docs/
+ * raise-design.md §10): 允许加注 shows only then. While its version's
+ * declarations are not known, one already on stays on; the server asks
+ * again as it is saved.
+ */
+export function judgeTakesRaises(
+  form: FormState,
+  declarations: JudgeDeclarations | null,
+) {
+  return declarations === null
+    ? form.allowRaise
+    : declarations.meta?.raise === true;
+}
+
+/**
  * The 红包 试一试 and check() judge on (§6): its pool as filled in, else
  * the 判定器's default, else 1 LDC.
  */

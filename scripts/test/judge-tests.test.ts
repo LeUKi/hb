@@ -63,7 +63,12 @@ function readTestsOrThrow(text: string, protocol = OLD): TestCase[] {
 async function runOne(
   test: unknown,
   judge: Judge,
-  options?: { twice?: boolean; protocol?: number; points?: boolean },
+  options?: {
+    twice?: boolean;
+    protocol?: number;
+    points?: boolean;
+    raise?: boolean;
+  },
 ) {
   const protocol = options?.protocol ?? OLD;
   const [only] = readTestsOrThrow(JSON.stringify({ tests: [test] }), protocol);
@@ -1097,6 +1102,76 @@ describe("tests.json: protocol 5 (docs/multi-prize-design.md)", () => {
       user: seed,
     });
     expect(tools.money.format(50)).toBe("50");
+  });
+
+  it("takes 加注 for a judge that declares meta.raise: what came in before, and between steps", async () => {
+    const raised = {
+      name: "加注",
+      hongbao: { total: 1000, raised: 200 },
+      steps: [
+        { who: "甲", input: "刮", expect: { add: 50 } },
+        { who: "乙", input: "刮", raise: 500, expect: { add: 50 } },
+      ],
+    };
+    const refused = await run(raised, scratch);
+    expect(refused.result).toMatchObject({
+      passed: false,
+      problem:
+        "加注（hongbao.raised、步骤的 raise）只能用在 meta 里写了 raise: true 的判定器上",
+    });
+    expect(refused.seen).toEqual([]);
+    const { result, seen } = await runOne(raised, scratch, {
+      protocol: NEW,
+      raise: true,
+    });
+    expect(result.passed).toBe(true);
+    expect(
+      seen.map(({ submission: { hongbao } }) => [
+        hongbao.total,
+        hongbao.raised,
+        hongbao.unclaimed,
+      ]),
+    ).toEqual([
+      [1000, 200, 1000],
+      [1500, 700, 1450],
+    ]);
+    // Nothing raised, and it is 0, not missing.
+    const plain = await run(
+      { name: "没有", input: "刮", expect: { add: 50 } },
+      scratch,
+    );
+    expect(plain.seen[0]?.submission.hongbao.raised).toBe(0);
+    for (const [hongbao, problem] of [
+      [
+        { total: 100, raised: 100 },
+        "hongbao.raised 是总奖池里加注来的，要少于 hongbao.total",
+      ],
+      [
+        {
+          total: 100,
+          raised: 10,
+          points: { name: "星星", unit: "星星", step: "1" },
+        },
+        "三方积分红包不能加注",
+      ],
+    ] as const)
+      expect(
+        (
+          await runOne(
+            { name: "不行", input: "刮", hongbao, expect: { add: 1 } },
+            scratch,
+            { protocol: NEW, points: true, raise: true },
+          )
+        ).result,
+      ).toMatchObject({ passed: false, problem });
+    expect(
+      problemOf(
+        {
+          tests: [{ ...raised, steps: [{ ...raised.steps[0], raise: 0 }] }],
+        },
+        NEW,
+      ),
+    ).toBe("第 1 条测试（加注）：第 1 步（甲）：raise 要是正整数（分）");
   });
 
   it("takes off to 0, settles once, and reads { ok, amount } as short for it", async () => {

@@ -203,7 +203,8 @@ function EditPage({
   const raises =
     funding?.raise === true &&
     fundingOf(activity.config) === "balance" &&
-    !activity.config.judge;
+    // A 代码判定 one's, when its 判定器 takes 加注 (raise-design §10).
+    (!activity.config.judge || activity.judgeRaises === true);
   // 改发到🐟额, where the form below still offers it (claim-convert §8.1).
   const converts =
     funding?.convert !== undefined &&

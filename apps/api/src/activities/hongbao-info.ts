@@ -37,6 +37,7 @@ export async function hongbaoInfo(
   // one: over 每份, which is public, it tells how many 份 are left.
   const hidden = hidesRaises(row) && config.money.mode === "fixed";
   const pool = ldcTotalMinor(config) + (hidden ? 0 : row.raisedMinor);
+  const raised = hidesRaises(row) ? null : row.raisedMinor;
   const [sender, code, left, scope] = await Promise.all([
     env.DB.prepare("SELECT external_id AS id FROM users WHERE id = ?")
       .bind(row.authorId)
@@ -61,9 +62,11 @@ export async function hongbaoInfo(
     step: stepText(unit.step),
     points: unit.points,
     pool: formatUnitAmount(pool, unit.step),
+    raised: raised === null ? null : formatUnitAmount(raised, unit.step),
     unclaimed: left === null ? null : formatUnitAmount(left, unit.step),
     units: {
       pool: pool / unit.step,
+      raised: raised === null ? null : raised / unit.step,
       unclaimed: left === null ? null : Math.trunc(left / unit.step),
     },
     openedAt: new Date(row.openedAt ?? 0).toISOString(),

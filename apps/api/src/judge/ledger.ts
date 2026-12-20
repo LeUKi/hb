@@ -287,7 +287,8 @@ export async function pendingTotal(env: ApiBindings, activityId: string) {
 /**
  * Protocol 5's submission (§3.1, §3.5): the old numbers as n shares would
  * have them, n about 1 LDC each, with `unclaimed`; `player`, this
- * person's own. As kit/runtime/scenario.mjs gives it.
+ * person's own. Its total has what 加注 put in, said apart as `raised`
+ * (docs/raise-design.md §10). As kit/runtime/scenario.mjs gives it.
  */
 export function ledgerHongbao(
   activity: ActivityRow,
@@ -295,13 +296,16 @@ export function ledgerHongbao(
   pending: number,
   claims: number,
 ) {
-  const total = ldcTotalMinor(JSON.parse(activity.config) as LdcActivityInput);
+  const raised = activity.raisedMinor;
+  const total =
+    ldcTotalMinor(JSON.parse(activity.config) as LdcActivityInput) + raised;
   const count = defaultCount(total);
   const unclaimed = remaining - pending;
   return {
     hongbao: {
       title: activity.title,
       total,
+      raised,
       count,
       minEach: 1,
       remaining,

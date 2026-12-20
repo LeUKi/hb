@@ -601,6 +601,52 @@ test.describe("加注弹窗", () => {
   });
 });
 
+test.describe("代码判定的加注（§10）", () => {
+  const pool = (left: string, total: string): Partial<PublicActivity> => ({
+    participationMode: "code",
+    forceDedicated: true,
+    quantity: { mode: "pool", left },
+    reward: { mode: "code", totalAmount: total, count: 100, minEach: "0.01" },
+  });
+
+  test("只加金额：没有怎么加，写奖池还剩；加完奖池是新的数", async ({
+    page,
+  }) => {
+    await mockSession(page, withFish);
+    const state = await mockHongbao(
+      page,
+      publicActivity({ ...pool("72.50", "100.00"), raise: raiseOn }),
+    );
+    state.after = (current) => ({
+      ...current,
+      ...pool("85.50", "113.00"),
+      raise: { ...raiseOn, count: 1, people: 1, amount: "13.00", shares: 0 },
+    });
+    await openApp(page, path);
+    await openDialog(page);
+    const box = dialog(page);
+    await expect(note(page, "奖池还剩 72.50 LDC")).toBeVisible();
+    await expect(note(page, "加进奖池，玩法和参数都不变。")).toBeVisible();
+    await expect(box.getByRole("button", { name: /^加名额/ })).toHaveCount(0);
+    await box.getByLabel("加多少").fill("0.5");
+    await expect(note(page, "每笔加注至少 1 🐟。")).toBeVisible();
+    await box.getByLabel("加多少").fill("13");
+    await submit(page).click();
+    const confirm = page.getByRole("dialog", { name: "加金额 13.00 🐟？" });
+    await expect(
+      confirm.getByText("加注不能撤回。红包结束时没发完的，退回红包作者。"),
+    ).toBeVisible();
+    await confirm.getByRole("button", { name: "确认加注" }).click();
+    await expect(page.getByRole("dialog")).toHaveCount(0);
+    expect(state.sent).toEqual([
+      { requestId: expect.any(String), kind: "amount", amount: "13.00" },
+    ]);
+    await expect(listButton(page)).toHaveText("含加注 13.00（1 人）", {
+      timeout: 8_000,
+    });
+  });
+});
+
 test.describe("确认加注", () => {
   test("正在加注，成功后两个弹窗都关，红包页是新的数，那一行说一句再换回来", async ({
     page,
