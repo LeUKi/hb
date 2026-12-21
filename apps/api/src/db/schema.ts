@@ -1113,6 +1113,11 @@ export const paymentTasks = sqliteTable(
       .where(
         sql`${table.status} IN ('pending','waiting','reconciling','sending')`,
       ),
+    // A merchant's open payments under another Client ID than its own
+    // (payments/identity.ts): found without walking all of its open ones.
+    index("payment_tasks_merchant_open_client_idx")
+      .on(table.merchantId, table.clientId)
+      .where(sql`${table.status} NOT IN ('confirmed','failed')`),
     index("payment_tasks_merchant_time_idx").on(
       table.merchantId,
       table.createdAt,

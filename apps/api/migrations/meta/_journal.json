@@ -589,6 +589,13 @@
       "when": 1797862093905,
       "tag": "0083_liebian_link",
       "breakpoints": true
+    },
+    {
+      "idx": 84,
+      "version": "6",
+      "when": 1797866957589,
+      "tag": "0084_payment_open_client",
+      "breakpoints": true
     }
   ]
 }

@@ -21,8 +21,10 @@ import type { AdapterResult, PaymentAdapter } from "../src/payments/adapter";
 import { loadMerchantSecret } from "../src/payments/credentials";
 import {
   effectiveClaimPaymentTask,
+  IDENTITY_SYNC_GATE_SQL,
   loadPaymentIdentityCorrections,
   synchronizeClaimPaymentIdentity,
+  synchronizeMerchantPaymentIdentities,
 } from "../src/payments/identity";
 import { repairPaymentCredential } from "../src/payments/merchants";
 import {
@@ -1141,5 +1143,177 @@ describe("merchant configuration correction and pinned payment identities", () =
       (await effectiveClaimPaymentTask(f.bindings, await task(f))).clientId,
     ).toBe(changed.clientId);
     expect((await task(f)).attemptCount).toBe(0);
+  });
+});
+
+// Every wake and every payment run looked through all of a merchant's open
+// payments for ones to bring in line (2026-12-21: thousands of rows a time
+// behind a long queue). Now only when one may differ.
+describe("the identity look's gate (migration 0084)", () => {
+  const fullLook = "ORDER BY p.created_at,p.id LIMIT 20";
+  async function looked(f: Fixture) {
+    const prepare = vi.spyOn(env.DB, "prepare");
+    await synchronizeMerchantPaymentIdentities(f.bindings, await merchant(f));
+    const used = prepare.mock.calls.some(([sql]) => sql.includes(fullLook));
+    prepare.mockRestore();
+    return used;
+  }
+  const effectiveClient = async (f: Fixture) =>
+    (await effectiveClaimPaymentTask(f.bindings, await task(f))).clientId;
+
+  it("looks only while an open payment may pay from another Client ID", async () => {
+    const f = await fixture();
+    expect(await looked(f)).toBe(false);
+    // Under the old Client ID: looked at, and brought in line.
+    const changed = await replaceClient(f);
+    expect(await looked(f)).toBe(true);
+    expect(await effectiveClient(f)).toBe(changed.clientId);
+    // Back to the first: its own Client ID is the merchant's again, but its
+    // correction says otherwise, so it is still looked at.
+    await replaceClient(f, f.clientId);
+    expect(await looked(f)).toBe(true);
+    expect(await effectiveClient(f)).toBe(f.clientId);
+  });
+
+  it("reads the gate from the index, corrections first", async () => {
+    const plan = await env.DB.prepare(
+      `EXPLAIN QUERY PLAN ${IDENTITY_SYNC_GATE_SQL}`,
+    )
+      .bind("merchant", "client")
+      .all<{ detail: string }>();
+    const details = plan.results.map((row) => row.detail);
+    expect(
+      details.filter((detail) =>
+        /^SEARCH payment_tasks USING (COVERING )?INDEX payment_tasks_merchant_open_client_idx \(merchant_id=\? AND client_id[<>]\?\)$/.test(
+          detail,
+        ),
+      ),
+    ).toHaveLength(2);
+    const corrections = details.findIndex((detail) => /^SCAN c\b/.test(detail));
+    const byId = details.findIndex((detail) =>
+      /^SEARCH p USING INDEX sqlite_autoindex_payment_tasks_1 \(id=\?\)$/.test(
+        detail,
+      ),
+    );
+    expect(corrections).toBeGreaterThanOrEqual(0);
+    expect(byId).toBeGreaterThan(corrections);
+    expect(
+      details.some((detail) => /^SCAN (payment_tasks|p)\b/.test(detail)),
+    ).toBe(false);
+  });
+});
+
+// 2026-12-21: a send whose key read failed (the database busy) was written
+// down as sent with its result unknown ("credentials", no HTTP status), then
+// waited for the key to be checked again, holding its merchant's whole queue.
+describe("a key that cannot be read (SECRET_RETRY_MS)", () => {
+  const sent = async (f: Fixture) =>
+    (
+      await env.DB.prepare(
+        "SELECT COUNT(*) AS n FROM payment_attempts WHERE task_id=? AND operation='send'",
+      )
+        .bind(f.taskId)
+        .first<{ n: number }>()
+    )?.n;
+
+  it("sends nothing and writes nothing down, then tries again", async () => {
+    const f = await fixture();
+    // The key's own read fails, as D1 did under load.
+    const prepare = env.DB.prepare.bind(env.DB);
+    const busy = vi.spyOn(env.DB, "prepare").mockImplementation((sql) => {
+      if (/from "merchant_credentials"/.test(sql) && /"ciphertext"/.test(sql))
+        throw new Error("D1_ERROR: overloaded");
+      return prepare(sql);
+    });
+    const error = vi.spyOn(console, "error").mockImplementation(() => {});
+    const { adapter, transport } = protocol(f);
+    const result = await cycle(f, adapter);
+    expect(result).toMatchObject({ processed: false, nextRunAt: now + 30_000 });
+    expect(transport).not.toHaveBeenCalled();
+    expect(await sent(f)).toBe(0);
+    expect(await task(f)).toMatchObject({
+      status: "pending",
+      attemptCount: 0,
+      firstSendAt: null,
+      unknownOutcome: false,
+    });
+    expect(String(error.mock.calls[0]?.[0])).toContain(
+      "ldc_payment_secret_unavailable",
+    );
+    // Readable again: it goes out as a first send.
+    busy.mockRestore();
+    now += 30_001;
+    await cycle(f, adapter);
+    expect(adapter.send).toHaveBeenCalledTimes(1);
+    expect(await sent(f)).toBe(1);
+  });
+
+  it("lets one written down that way go out again once its lookup finds no order", async () => {
+    const f = await fixture();
+    // As it was left in production: a send with no request made, unknown.
+    await env.DB.batch([
+      env.DB.prepare(
+        "UPDATE payment_tasks SET first_send_at=?,attempt_count=1,unknown_outcome=1,status='reconciling',reason='credentials',send_block_reason='credentials',next_action='query',next_query_at=0,next_run_at=0,next_send_at=NULL WHERE id=?",
+      ).bind(now - 5, f.taskId),
+      env.DB.prepare(
+        "INSERT INTO payment_attempts(id,task_id,token,operation,purpose,outcome,reason,credential_version,started_at,finished_at,client_id) VALUES(?,?,?,'send','recovery','unknown','credentials',1,?,?,?)",
+      ).bind(
+        crypto.randomUUID(),
+        f.taskId,
+        crypto.randomUUID(),
+        now - 5,
+        now - 4,
+        f.clientId,
+      ),
+      env.DB.prepare(
+        "UPDATE merchants SET active_task_id=?,paused_reason='checking_not_found' WHERE id=?",
+      ).bind(f.taskId, f.merchantId),
+    ]);
+    const { adapter } = protocol(f, (_url, init) =>
+      init?.method === "POST"
+        ? Response.json({
+            error_msg: "",
+            data: { out_trade_no: f.businessNo, trade_no: "TRADE-FIXTURE" },
+          })
+        : notFound(),
+    );
+    await cycle(f, adapter);
+    expect(adapter.query).toHaveBeenCalledTimes(1);
+    expect(await task(f)).toMatchObject({
+      nextAction: "send",
+      sendBlockReason: null,
+    });
+    await due(f);
+    await cycle(f, adapter);
+    expect(adapter.send).toHaveBeenCalledTimes(1);
+    expect(vi.mocked(adapter.send).mock.calls[0]?.[0].businessNo).toBe(
+      f.businessNo,
+    );
+  });
+
+  it("keeps the old rule when a send of it did reach Credit", async () => {
+    const f = await fixture({ history: true });
+    // The fixture's send went out (unknown, as from a lost response); a
+    // later one stopped at its key. Not proof of no order: it waits.
+    await env.DB.batch([
+      env.DB.prepare(
+        "UPDATE payment_tasks SET send_block_reason='credentials',reason='credentials' WHERE id=?",
+      ).bind(f.taskId),
+      env.DB.prepare(
+        "INSERT INTO payment_attempts(id,task_id,token,operation,purpose,outcome,reason,credential_version,started_at,finished_at,client_id) VALUES(?,?,?,'send','recovery','unknown','credentials',1,?,?,?)",
+      ).bind(
+        crypto.randomUUID(),
+        f.taskId,
+        crypto.randomUUID(),
+        now,
+        now,
+        f.clientId,
+      ),
+    ]);
+    now += 1;
+    const { adapter } = protocol(f, () => notFound());
+    await cycle(f, adapter);
+    expect(adapter.query).toHaveBeenCalledTimes(1);
+    expect((await task(f)).sendBlockReason).toBe("credentials");
   });
 });

@@ -945,9 +945,11 @@ describe("durable same-business-number recovery", () => {
   it("an unverified credential rotation preserves both backoffs and cannot unblock a send", async () => {
     const f = await fixture();
     await grant(f);
+    // Refused by Credit, as real-protocol.ts gives it: with its status (no
+    // status would be a send that never went out, its key unread).
     const a = adapter(
       { kind: "not_found" },
-      { kind: "waiting", reason: "credentials" },
+      { kind: "waiting", reason: "credentials", httpStatus: 401 },
     );
     await cycle(f, a);
     now += 20_000;

@@ -271,6 +271,28 @@ export async function synchronizeClaimPaymentIdentity(
   }
 }
 
+/**
+ * Whether any open payment of the merchant may pay from another Client ID
+ * than its own: one made under another (its own Client ID differs), or one
+ * corrected before (its latest correction may differ). Otherwise there is
+ * nothing to bring in line, and the full look below is skipped: it walks
+ * every open payment of the merchant, and runs on every wake and every
+ * payment run (2026-12-21: thousands of rows a time behind a long queue).
+ * Read through payment_tasks_merchant_open_client_idx (migration 0084)
+ * from the few that differ; corrections are few, so they lead (CROSS JOIN).
+ */
+export const IDENTITY_SYNC_GATE_SQL = `SELECT EXISTS(SELECT 1 FROM payment_tasks WHERE merchant_id=?1 AND status NOT IN ('confirmed','failed') AND client_id<?2)
+  OR EXISTS(SELECT 1 FROM payment_tasks WHERE merchant_id=?1 AND status NOT IN ('confirmed','failed') AND client_id>?2)
+  OR EXISTS(SELECT 1 FROM payment_identity_corrections c CROSS JOIN payment_tasks p ON p.id=c.task_id
+    WHERE p.merchant_id=?1 AND p.status NOT IN ('confirmed','failed')) AS needed`;
+
+async function mayNeedIdentitySync(env: ApiBindings, merchant: MerchantRow) {
+  const row = await env.DB.prepare(IDENTITY_SYNC_GATE_SQL)
+    .bind(merchant.id, merchant.clientId)
+    .first<{ needed: number }>();
+  return row?.needed === 1;
+}
+
 /** Bounded so credential recovery can also revive a definitely rejected configuration. */
 export async function synchronizeMerchantPaymentIdentities(
   env: ApiBindings,
@@ -287,6 +309,7 @@ export async function synchronizeMerchantPaymentIdentities(
     credential.client_id !== merchant.clientId
   )
     return;
+  if (!(await mayNeedIdentitySync(env, merchant))) return;
   const candidates = await env.DB.prepare(
     `SELECT p.id FROM payment_tasks p WHERE p.merchant_id=? AND p.source='claim' AND p.mode='real'
       AND p.recovery_policy='claim_same_order_v1' AND p.status NOT IN ('confirmed','failed') AND p.unknown_outcome=0

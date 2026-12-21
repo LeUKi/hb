@@ -50,6 +50,14 @@ type ProbeRow = typeof paymentDuplicateProbes.$inferSelect;
 type Operation = "send" | "query";
 const LEASE_MS = 30_000;
 const PROBE_WINDOW_MS = 10 * 60_000;
+/**
+ * How soon a payment whose key could not be read is tried again. Nothing
+ * went out and nothing is recorded: before 2026-12-21 a send whose key read
+ * failed (the database busy) was written down as sent with its result
+ * unknown, then waited for the key to be checked again, and its merchant's
+ * whole queue waited behind it.
+ */
+const SECRET_RETRY_MS = 30_000;
 
 function backoff(count: number, operation: Operation = "query") {
   const steps =
@@ -198,6 +206,22 @@ async function attemptCredential(
       .bind(taskId, clientId, ...(operation ? [operation] : []))
       .first<{ credential_version: number }>()
   )?.credential_version;
+}
+
+/**
+ * Whether every send of a payment stopped before reaching Credit: its key
+ * could not be read, so no request was made (real-protocol.ts gives that,
+ * alone, as unknown "credentials" with no HTTP status and no message).
+ */
+async function neverReachedCredit(env: ApiBindings, taskId: string) {
+  const row = await env.DB.prepare(
+    `SELECT EXISTS(SELECT 1 FROM payment_attempts WHERE task_id=?1 AND operation='send')
+      AND NOT EXISTS(SELECT 1 FROM payment_attempts WHERE task_id=?1 AND operation='send'
+        AND NOT (outcome IS 'unknown' AND reason IS 'credentials' AND http_status IS NULL AND diagnostic_ciphertext IS NULL)) AS never`,
+  )
+    .bind(taskId)
+    .first<{ never: number }>();
+  return row?.never === 1;
 }
 
 async function context(
@@ -917,6 +941,16 @@ async function finishAttempt(
         sendBlock === "throttled"
       ) {
         if (nextSend !== null && nextSend <= now) sendBlock = null;
+      } else if (
+        sendBlock === "credentials" &&
+        result.kind === "not_found" &&
+        (await neverReachedCredit(env, task.id))
+      ) {
+        // Every send of it stopped before going out, its key unread (an
+        // attempt written down that way before SECRET_RETRY_MS). No order
+        // can be there, and none was found: the same 业务号, as at first.
+        sendBlock = null;
+        nextSend = now;
       } else if (sendBlock === "credentials") {
         const previous = await env.DB.prepare(
           "SELECT credential_version,finished_at FROM payment_attempts WHERE task_id=? AND purpose='recovery' AND operation='send' ORDER BY started_at DESC,id DESC LIMIT 1",
@@ -1173,6 +1207,17 @@ async function runProbe(
     !(await credentialPassed(env, merchant.id, ctx.credentialVersion))
   )
     throw new Error("REAL_LDC_CREDENTIALS_NOT_VERIFIED");
+  if (operation === "send" && ctx.clientSecret === undefined) {
+    console.error(
+      JSON.stringify({
+        event: "ldc_payment_secret_unavailable",
+        taskId: task.id,
+        merchantId: merchant.id,
+        operation,
+      }),
+    );
+    return { processed: false, nextRunAt: now + SECRET_RETRY_MS };
+  }
   const token = crypto.randomUUID();
   const attemptId = crypto.randomUUID();
   const grant = await usablePaymentRetryGrant(env, task, now, true);
@@ -1466,6 +1511,23 @@ export async function runRealMerchantCycle(
       ? await effectivePaymentTask(env, task, correction)
       : effective;
   const ctx = await context(env, merchant, sendTask, selected.operation);
+  // A send only: a lookup without its key is one more lookup that found
+  // nothing, and makes no order.
+  if (
+    selected.operation === "send" &&
+    isOrdinaryPayment(task) &&
+    ctx.clientSecret === undefined
+  ) {
+    console.error(
+      JSON.stringify({
+        event: "ldc_payment_secret_unavailable",
+        taskId: task.id,
+        merchantId,
+        operation: selected.operation,
+      }),
+    );
+    return { processed: false, nextRunAt: now + SECRET_RETRY_MS };
+  }
   const token = crypto.randomUUID();
   const attemptId = crypto.randomUUID();
   if (
