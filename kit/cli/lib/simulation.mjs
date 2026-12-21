@@ -10,6 +10,7 @@ import {
   defaultCount,
   fetchProblem,
   LIMITS,
+  LINK,
   pointsProblem,
   TEST_DEFAULTS,
   TEST_SEED,
@@ -88,7 +89,11 @@ function hongbaoProblem(hongbao) {
 
 function submissionProblem(item) {
   if (!isObject(item)) return "要是一个对象";
-  const extra = extraKey(item, ["who", "input", "level", "at", "fetch"], "");
+  const extra = extraKey(
+    item,
+    ["who", "input", "level", "at", "link", "fetch"],
+    "",
+  );
   if (extra) return extra;
   if (typeof item.who !== "string" || !item.who.trim())
     return "要有 who（谁提交的）";
@@ -100,6 +105,11 @@ function submissionProblem(item) {
     return `input 要是 1–${LIMITS.inputCharacters} 个字`;
   if (item.level !== undefined && ![0, 1, 2, 3, 4, null].includes(item.level))
     return "level 要是 0–4 或 null";
+  if (
+    item.link !== undefined &&
+    (typeof item.link !== "string" || !LINK.test(item.link))
+  )
+    return "link 要是 1–64 个字母、数字、- 或 _";
   return timeProblem(item.at, "at") ?? fetchProblem(item.fetch);
 }
 
@@ -185,6 +195,7 @@ export function readSimulation(text, file = "simulate.json") {
       },
       input: item.input.trim(),
       at,
+      ...(item.link !== undefined ? { link: item.link } : {}),
       fetch: item.fetch ?? [],
     });
   }

@@ -43,7 +43,18 @@ export const LEDGER_PROTOCOL = 5;
 const KNOWN = new Set(["ok", "amount", "message", "state"]);
 const KNOWN_V4 = new Set([...KNOWN, "view", "announce", "end"]);
 const KNOWN_V5 = new Set([...KNOWN_V4, "add", "settle", "player", "others"]);
-const OTHER_KEYS = ["id", "add", "settle", "state", "view", "message"];
+const OTHER_KEYS = ["id", "add", "settle", "state", "view", "link", "message"];
+
+/**
+ * 链接参数 (hb's docs/liebian-design.md §1): what a 红包 link carries after
+ * `?p=`, given to the code as `submission.link` and written by it as a
+ * person's `link`. Only these characters: nothing in it needs escaping.
+ */
+export const LINK = /^[A-Za-z0-9_-]{1,64}$/;
+
+/** A link parameter as the site takes it: the string, or null for none. */
+export const linkOf = (value) =>
+  typeof value === "string" && LINK.test(value) ? value : null;
 const encoder = new TextEncoder();
 
 /**
@@ -153,7 +164,23 @@ function readOwn(raw, where) {
   if ("error" in state) return state;
   const view = readView(raw.view, `${where}view`, LIMITS.playerViewBytes);
   if ("error" in view) return view;
-  return { state, view };
+  const link = readLink(raw.link, `${where}link`);
+  if ("error" in link) return link;
+  return { state, view, link };
+}
+
+/**
+ * A person's link parameter as answered: `{ keep: true }` when not
+ * written, `{ keep: false, value }` (null clears it), or `{ error }`.
+ */
+function readLink(raw, name) {
+  if (raw === undefined) return { keep: true };
+  if (raw === null) return { keep: false, value: null };
+  if (typeof raw !== "string" || !LINK.test(raw))
+    return {
+      error: `${name} 要是 1–64 个字母、数字、- 或 _，清掉写 null`,
+    };
+  return { keep: false, value: raw };
 }
 
 /**
@@ -165,22 +192,29 @@ export function ownProblem(raw, where) {
   return "error" in read ? read.error : null;
 }
 
-/** `player` as answered (protocol 5): `{ state, view }` or `{ error }`. */
+/** `player` as answered (protocol 5): `{ state, view, link }` or `{ error }`. */
 function readPlayer(raw) {
-  if (raw === undefined) return { state: { keep: true }, view: { keep: true } };
+  if (raw === undefined)
+    return {
+      state: { keep: true },
+      view: { keep: true },
+      link: { keep: true },
+    };
   if (raw === null || typeof raw !== "object" || Array.isArray(raw))
     return { error: "player 要是一个对象，比如 { state, view }" };
   const extra = Object.keys(raw).filter(
-    (key) => key !== "state" && key !== "view",
+    (key) => key !== "state" && key !== "view" && key !== "link",
   );
   if (extra.length > 0)
-    return { error: `player 只能有 state 和 view，多了 ${extra.join("、")}` };
+    return {
+      error: `player 只能有 state、view 和 link，多了 ${extra.join("、")}`,
+    };
   return readOwn(raw, "player.");
 }
 
 /**
  * `others` as answered (protocol 5, §3.3): each `{ id, add, settle, state,
- * view, message }`, or `{ error }`. Whether each may be named is the
+ * view, link, message }`, or `{ error }`. Whether each may be named is the
  * ledger's to say (ledger.mjs othersProblem): this reads the shape.
  */
 function readOthers(raw) {

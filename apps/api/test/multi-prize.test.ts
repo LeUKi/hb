@@ -123,6 +123,7 @@ describe("能赢好几次 (protocol 5)", () => {
       message: "加了",
       moved: { added: "0.30", pending: "0.30" },
       view: { summary: "我加了 30" },
+      link: null,
     });
     expect(await submit(opened.id, player, "take 50")).toMatchObject({
       moved: { added: "-0.30", pending: "0.00" },

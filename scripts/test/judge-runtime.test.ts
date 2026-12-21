@@ -12,6 +12,7 @@ import {
   formatAmount,
   hmacSha1,
   hmacSha256,
+  linkOf,
   luckyAmount,
   moveMoney,
   nestsDeeper,
@@ -554,6 +555,7 @@ describe("protocol 5 (docs/multi-prize-design.md §3)", () => {
       player: {
         state: { keep: false, value: { tries: 1 } },
         view: { keep: false, value: { summary: "还剩 1 次" } },
+        link: kept,
       },
       others: [
         {
@@ -562,6 +564,7 @@ describe("protocol 5 (docs/multi-prize-design.md §3)", () => {
           settle: false,
           state: kept,
           view: { keep: false, value: null },
+          link: kept,
           message: "轮到你",
         },
         {
@@ -570,6 +573,7 @@ describe("protocol 5 (docs/multi-prize-design.md §3)", () => {
           settle: true,
           state: kept,
           view: kept,
+          link: kept,
           message: undefined,
         },
       ],
@@ -586,6 +590,50 @@ describe("protocol 5 (docs/multi-prize-design.md §3)", () => {
       settle: false,
       others: [],
     });
+  });
+
+  it("reads player.link and others' link (docs/liebian-design.md §1)", () => {
+    const reading = readVerdict(
+      {
+        player: { link: "10001" },
+        others: [
+          { id: 7, link: null },
+          { id: 8, link: "car_3-a" },
+        ],
+      },
+      share,
+    );
+    expect(reading).toMatchObject({
+      player: { link: { keep: false, value: "10001" } },
+      others: [
+        { id: 7, link: { keep: false, value: null } },
+        { id: 8, link: { keep: false, value: "car_3-a" } },
+      ],
+    });
+    for (const [raw, detail] of [
+      [
+        { player: { link: "带中文" } },
+        "player.link 要是 1–64 个字母、数字、- 或 _，清掉写 null",
+      ],
+      [
+        { player: { link: "x".repeat(65) } },
+        "player.link 要是 1–64 个字母、数字、- 或 _，清掉写 null",
+      ],
+      [
+        { player: { link: "" } },
+        "player.link 要是 1–64 个字母、数字、- 或 _，清掉写 null",
+      ],
+      [
+        { others: [{ id: 7, link: 12345 }] },
+        "others 第 1 项的 link 要是 1–64 个字母、数字、- 或 _，清掉写 null",
+      ],
+    ] as const)
+      expect(readVerdict(raw, share)).toEqual({
+        error: { kind: "invalid", detail },
+      });
+    expect(linkOf("a-B_9")).toBe("a-B_9");
+    expect(linkOf("a b")).toBeNull();
+    expect(linkOf(undefined)).toBeNull();
   });
 
   it("reads { ok, amount } as short for an add settled at once", () => {
@@ -622,7 +670,10 @@ describe("protocol 5 (docs/multi-prize-design.md §3)", () => {
       [{ add: 1.5 }, "add 要是整数，单位是分，可以是负数"],
       [{ settle: 1 }, "settle 要是 true 或 false"],
       [{ player: [] }, "player 要是一个对象，比如 { state, view }"],
-      [{ player: { pending: 1 } }, "player 只能有 state 和 view，多了 pending"],
+      [
+        { player: { pending: 1 } },
+        "player 只能有 state、view 和 link，多了 pending",
+      ],
       [
         { player: { state: { big: "x".repeat(4100) } } },
         "player.state 超过 4 KB",
@@ -646,7 +697,7 @@ describe("protocol 5 (docs/multi-prize-design.md §3)", () => {
       [{ others: [{ id: 7 }, { id: 7 }] }, "others 里 7 写了两次"],
       [
         { others: [{ id: 7, pending: 1 }] },
-        "others 第 1 项只能有 id、add、settle、state、view、message，多了 pending",
+        "others 第 1 项只能有 id、add、settle、state、view、link、message，多了 pending",
       ],
       [
         { others: [{ id: 7, state: { big: "x".repeat(4100) } }] },

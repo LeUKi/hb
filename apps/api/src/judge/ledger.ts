@@ -66,11 +66,12 @@ export async function ownPart(
 ) {
   const row = await env.DB.prepare(
     `SELECT pending_minor AS pending, settled_at AS settledAt, own_state_ciphertext AS ownState,
-      own_view_ciphertext AS ownView FROM code_judge_people WHERE activity_id = ? AND user_id = ?`,
+      own_view_ciphertext AS ownView, link FROM code_judge_people WHERE activity_id = ? AND user_id = ?`,
   )
     .bind(activityId, userId)
-    .first<Omit<PartRow, "userId" | "externalId">>();
-  if (!row) return { settled: false, pending: 0, state: null, view: null };
+    .first<Omit<PartRow, "userId" | "externalId"> & { link: string | null }>();
+  if (!row)
+    return { settled: false, pending: 0, state: null, view: null, link: null };
   const read = async (cipher: string | null, part: "state" | "view") =>
     cipher === null
       ? null
@@ -82,6 +83,7 @@ export async function ownPart(
     pending: row.pending,
     state: (await read(row.ownState, "state")) as Json,
     view: (await read(row.ownView, "view")) as Submission["player"]["view"],
+    link: row.link,
   };
 }
 
@@ -96,7 +98,8 @@ export async function ownStanding(
   userId: string,
 ) {
   const row = await env.DB.prepare(
-    `SELECT p.pending_minor AS pending, p.settled_at AS settledAt, p.own_view_ciphertext AS ownView
+    `SELECT p.pending_minor AS pending, p.settled_at AS settledAt, p.own_view_ciphertext AS ownView,
+      p.link AS link
       FROM code_judge_people p JOIN activity_code c ON c.activity_id = p.activity_id AND c.protocol >= 5
       WHERE p.activity_id = ? AND p.user_id = ?`,
   )
@@ -105,12 +108,14 @@ export async function ownStanding(
       pending: number;
       settledAt: number | null;
       ownView: string | null;
+      link: string | null;
     }>();
   if (!row) return null;
   return {
     pending: formatSignedAmount(row.pending),
     settled: row.settledAt !== null,
     view: await ownViewOf(env, activityId, userId, row.ownView),
+    link: row.link,
   };
 }
 
@@ -449,7 +454,7 @@ export async function judgedResult(
 ): Promise<Extract<ClaimResult, { result: "judged" }>> {
   const row =
     await env.DB.prepare(`SELECT j.activity_id AS activityId, j.message, m.add_minor AS added, m.before_minor AS before, m.after_minor AS after,
-      m.settles, p.settled_at AS settledAt, p.claim_id AS claimId, p.settled_minor AS settled, p.own_view_ciphertext AS ownView,
+      m.settles, p.settled_at AS settledAt, p.claim_id AS claimId, p.settled_minor AS settled, p.own_view_ciphertext AS ownView, p.link,
       (SELECT MAX(sequence) FROM code_judgments WHERE activity_id = j.activity_id AND user_id = j.user_id) = j.sequence AS latest
     FROM code_judgments j JOIN code_judgment_moves m ON m.submission_row_id = j.submission_row_id AND m.position = 0
     JOIN code_judge_people p ON p.activity_id = j.activity_id AND p.user_id = j.user_id
@@ -466,6 +471,7 @@ export async function judgedResult(
         claimId: string | null;
         settled: number | null;
         ownView: string | null;
+        link: string | null;
         latest: number;
       }>();
   if (!row) throw new Error("A protocol 5 judgment has no move");
@@ -489,6 +495,7 @@ export async function judgedResult(
         }
       : {}),
     view: await ownViewOf(env, row.activityId, userId, row.ownView),
+    link: row.link,
   };
 }
 
@@ -541,6 +548,7 @@ export async function ledgerJudgmentStatements(
       settle: reading.settle,
       state: reading.player.state,
       view: reading.player.view,
+      link: reading.player.link,
       message: undefined as string | undefined,
     },
     ...reading.others.map((other, index) => {
@@ -553,6 +561,7 @@ export async function ledgerJudgmentStatements(
         settle: other.settle,
         state: other.state,
         view: other.view,
+        link: other.link,
         message: other.message,
       };
     }),
@@ -587,6 +596,7 @@ export async function ledgerJudgmentStatements(
         ? {}
         : { state: reading.player.state.value }),
       ...(reading.player.view.keep ? {} : { view: reading.player.view.value }),
+      ...(reading.player.link.keep ? {} : { link: reading.player.link.value }),
     },
     others: reading.others.map((other) => ({
       id: other.id,
@@ -594,6 +604,7 @@ export async function ledgerJudgmentStatements(
       settle: other.settle,
       ...(other.state.keep ? {} : { state: other.state.value }),
       ...(other.view.keep ? {} : { view: other.view.value }),
+      ...(other.link.keep ? {} : { link: other.link.value }),
       ...(other.message !== undefined ? { message: other.message } : {}),
     })),
   };
@@ -676,6 +687,12 @@ export async function ledgerJudgmentStatements(
       : null;
   const ownState = (index: number) => owns[index]?.state;
   const ownView = (index: number) => owns[index]?.view;
+  // 链接参数 (liebian-design §1): plain, it goes on links anyway;
+  // undefined keeps the one there.
+  const ownLink = (index: number) => {
+    const link = writes[index]?.link;
+    return link && !link.keep ? link.value : undefined;
+  };
   const self = owns[0];
   const statements = [
     ...attemptWriteStatements(env, userId, "activity", rowId),
@@ -700,8 +717,8 @@ export async function ledgerJudgmentStatements(
       rowId,
     ),
     env.DB.prepare(`INSERT INTO code_judgments
-      (submission_row_id, activity_id, user_id, sequence, attempt, title, username, level, ok, asked_minor, paid_minor, note, message, state_ciphertext, fetches_ciphertext, judged_at, view, ends, ledger_ciphertext)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, 0, NULL, NULL, NULL, ?, ?, ?, ?, ?, ?, ?)`).bind(
+      (submission_row_id, activity_id, user_id, sequence, attempt, title, username, level, ok, asked_minor, paid_minor, note, message, state_ciphertext, fetches_ciphertext, judged_at, view, ends, ledger_ciphertext, link)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, 0, NULL, NULL, NULL, ?, ?, ?, ?, ?, ?, ?, ?)`).bind(
       rowId,
       activityId,
       userId,
@@ -717,6 +734,7 @@ export async function ledgerJudgmentStatements(
       view ? JSON.stringify(view.value) : null,
       Number(reading.end),
       ledgerCiphertext,
+      submission.link ?? null,
     ),
     // Each one moved, before their pending moves (the guard reads it).
     ...writes.map((write, index) =>
@@ -737,12 +755,13 @@ export async function ledgerJudgmentStatements(
     ),
     // The one judged: counted, their pending and own state and view.
     env.DB.prepare(`INSERT INTO code_judge_people
-      (activity_id, user_id, judged, claimed, paid_minor, first_at, last_at, pending_minor, own_state_ciphertext, own_view_ciphertext)
-      VALUES (?1, ?2, 1, 0, NULL, ?3, ?3, ?4, ?6, ?8)
+      (activity_id, user_id, judged, claimed, paid_minor, first_at, last_at, pending_minor, own_state_ciphertext, own_view_ciphertext, link)
+      VALUES (?1, ?2, 1, 0, NULL, ?3, ?3, ?4, ?6, ?8, ?10)
       ON CONFLICT (activity_id, user_id) DO UPDATE SET judged = judged + 1,
         last_at = MAX(last_at, excluded.last_at), pending_minor = ?4,
         own_state_ciphertext = CASE WHEN ?5 THEN own_state_ciphertext ELSE ?6 END,
-        own_view_ciphertext = CASE WHEN ?7 THEN own_view_ciphertext ELSE ?8 END`).bind(
+        own_view_ciphertext = CASE WHEN ?7 THEN own_view_ciphertext ELSE ?8 END,
+        link = CASE WHEN ?9 THEN link ELSE ?10 END`).bind(
       activityId,
       userId,
       now,
@@ -751,19 +770,24 @@ export async function ledgerJudgmentStatements(
       self?.state ?? null,
       Number(self?.view === undefined),
       self?.view ?? null,
+      Number(ownLink(0) === undefined),
+      ownLink(0) ?? null,
     ),
     // Those its others named: their pending and own state and view.
     ...writes.slice(1).map((write, offset) => {
       const index = offset + 1;
       return env.DB.prepare(`UPDATE code_judge_people SET pending_minor = ?,
           own_state_ciphertext = CASE WHEN ? THEN own_state_ciphertext ELSE ? END,
-          own_view_ciphertext = CASE WHEN ? THEN own_view_ciphertext ELSE ? END
+          own_view_ciphertext = CASE WHEN ? THEN own_view_ciphertext ELSE ? END,
+          link = CASE WHEN ? THEN link ELSE ? END
         WHERE activity_id = ? AND user_id = ? AND settled_at IS NULL AND pending_minor = ?`).bind(
         moved.moves[index]?.after ?? 0,
         Number(ownState(index) === undefined),
         ownState(index) ?? null,
         Number(ownView(index) === undefined),
         ownView(index) ?? null,
+        Number(ownLink(index) === undefined),
+        ownLink(index) ?? null,
         activityId,
         write.userId,
         write.pending,
@@ -842,6 +866,7 @@ export async function ledgerJudgmentStatements(
       settles: write.settle,
       state: write.state,
       view: write.view,
+      link: write.link,
     })),
     /** Whoever it settled, with what, and the claim when it paid. */
     settled: writes.flatMap((write, index) =>

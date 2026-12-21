@@ -19,7 +19,7 @@ import {
   refused,
 } from "../../lib/activities";
 import { passwordKey, useSolvePassword } from "../../lib/activity-passwords";
-import { activityCode } from "../../lib/activity-route";
+import { activityCode, linkParamOn } from "../../lib/activity-route";
 import { attemptCooldownRemainingMs } from "../../lib/attempt-cooldown";
 import {
   type SessionResponse,
@@ -662,6 +662,8 @@ export function useOmniboxController() {
       const verb = verbOf(activityId);
       const previous = store.get(unconfirmedAtom).claims[activityId];
       const retrying = previous?.password === (password ?? "");
+      // 链接参数 (docs/liebian-design.md §1): the page's ?p=, for the code.
+      const link = code ? linkParamOn(router, activityId) : null;
       let input: ClaimActivityInput;
       if (options.operation) input = options.operation;
       else if (retrying && previous)
@@ -670,6 +672,7 @@ export function useOmniboxController() {
               participationMode: "code",
               submissionId: previous.submissionId,
               input: password ?? "",
+              ...(link ? { link } : {}),
             }
           : password === null
             ? {
@@ -694,6 +697,7 @@ export function useOmniboxController() {
             participationMode: "code",
             submissionId: crypto.randomUUID(),
             input: checked.data,
+            ...(link ? { link } : {}),
           };
         } else if (password === null)
           input = {
@@ -1015,10 +1019,14 @@ export function useOmniboxController() {
         return notJudged("login");
       const after = waiting();
       if (after) return after;
+      // 链接参数 (docs/liebian-design.md §1): hb.submit() takes none of its
+      // own; the 红包 page's ?p= goes along, as from the box.
+      const link = linkParamOn(router, activityId);
       const input: ClaimActivityInput = {
         participationMode: "code",
         submissionId: crypto.randomUUID(),
         input: checked.data,
+        ...(link ? { link } : {}),
       };
       const href = router.history.location.href;
       const stale = () =>

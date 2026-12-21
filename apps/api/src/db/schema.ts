@@ -2602,6 +2602,11 @@ export const codeJudgments = sqliteTable(
      * What each move came to is in code_judgment_moves.
      */
     ledgerCiphertext: text("ledger_ciphertext"),
+    /**
+     * Protocol 5 (docs/liebian-design.md §1): the 链接参数 it was sent
+     * with (submission.link), 1–64 of A–Z a–z 0–9 - _; null for none.
+     */
+    link: text("link"),
   },
   (table) => [
     uniqueIndex("code_judgments_attempt_unique").on(
@@ -2711,6 +2716,11 @@ export const codeJudgePeople = sqliteTable(
     settledAt: integer("settled_at"),
     settledMinor: integer("settled_minor"),
     claimId: text("claim_id").references(() => claims.id),
+    /**
+     * Protocol 5 (docs/liebian-design.md §1): player.link, the 链接参数
+     * their 分享 carries as ?p=; null for none.
+     */
+    link: text("link"),
   },
   (table) => [
     primaryKey({ columns: [table.activityId, table.userId] }),

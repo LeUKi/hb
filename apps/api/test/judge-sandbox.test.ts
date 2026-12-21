@@ -43,6 +43,7 @@ function submission(): Submission {
     state: null,
     params: {},
     player: { pending: 0, state: null, view: null },
+    link: null,
   };
 }
 

@@ -68,6 +68,10 @@
         },
         "input": { "$ref": "#/$defs/input" },
         "user": { "$ref": "#/$defs/user" },
+        "link": {
+          "$ref": "#/$defs/link",
+          "description": "第五版：他从带 ?p= 的链接打开红包页时写上，是 submission.link；默认没有（null）"
+        },
         "fetch": {
           "description": "这次判定的请求拿到的返回（联网，协议第 9 节），最多 3 个；有请求没写到、写了没用上，这条测试都不通过。测试从不真的联网。",
           "type": "array",
@@ -95,6 +99,7 @@
             "anyOf": [
               { "required": ["input"] },
               { "required": ["user"] },
+              { "required": ["link"] },
               { "required": ["fetch"] },
               { "required": ["expect"] }
             ]
@@ -318,6 +323,10 @@
           "type": "integer",
           "minimum": 1
         },
+        "link": {
+          "$ref": "#/$defs/link",
+          "description": "第五版：他从带 ?p= 的链接打开红包页时写上，是 submission.link；默认没有（null）"
+        },
         "fetch": {
           "description": "这一步的请求拿到的返回（联网，协议第 9 节），最多 3 个；有请求没写到、写了没用上，这一步都不通过。",
           "type": "array",
@@ -360,10 +369,17 @@
           "minimum": 0
         },
         "player": {
-          "description": "提交的人这次以后自己的状态和只给他看的数据：写了 state、view 的哪项，那项整份比",
+          "description": "提交的人这次以后自己的状态、只给他看的数据和链接参数：写了 state、view、link 的哪项，那项整份比",
           "type": "object",
           "additionalProperties": false,
-          "properties": { "state": {}, "view": { "type": ["object", "null"] } }
+          "properties": {
+            "state": {},
+            "view": { "type": ["object", "null"] },
+            "link": {
+              "description": "他分享时带的链接参数（player.link）；没有写 null",
+              "anyOf": [{ "$ref": "#/$defs/link" }, { "type": "null" }]
+            }
+          }
         },
         "playerIncludes": {
           "description": "同 player，只比写了的键",
@@ -371,7 +387,10 @@
           "additionalProperties": false,
           "properties": {
             "state": { "type": "object" },
-            "view": { "type": "object" }
+            "view": { "type": "object" },
+            "link": {
+              "anyOf": [{ "$ref": "#/$defs/link" }, { "type": "null" }]
+            }
           }
         },
         "people": {
@@ -403,6 +422,10 @@
               "viewIncludes": {
                 "description": "只给他看的数据，只比写了的键",
                 "type": "object"
+              },
+              "link": {
+                "description": "他分享时带的链接参数；没有写 null",
+                "anyOf": [{ "$ref": "#/$defs/link" }, { "type": "null" }]
               },
               "message": {
                 "description": "others 这次写给他的话，逐字比；没写给他写 \"\"",
@@ -486,8 +509,17 @@
         "view": {
           "description": "只给他看的数据：{ summary, data }，summary 最多 200 个字，data 最大 4 KB；没有写 null",
           "type": ["object", "null"]
+        },
+        "link": {
+          "description": "他分享时带的链接参数（player.link），默认 null",
+          "anyOf": [{ "$ref": "#/$defs/link" }, { "type": "null" }]
         }
       }
+    },
+    "link": {
+      "description": "链接参数（第五版）：红包链接后面 ?p= 的值，1–64 个字母、数字、- 或 _",
+      "type": "string",
+      "pattern": "^[A-Za-z0-9_-]{1,64}$"
     }
   }
 }

@@ -727,6 +727,37 @@ test.describe("代码判定红包", () => {
     await expect(record.getByText("大了", { exact: true })).toBeVisible();
   });
 
+  test("链接参数（liebian-design §1）：从带 ?p= 的链接打开，指令框提交时带上它交给判定器；不合规则的不带", async ({
+    page,
+  }) => {
+    await mockSession(page, viewer);
+    const state = await mockCodeHongbao(page);
+    await mockLive(page);
+    await openApp(page, `${path}?p=car_7`);
+    await seal(page).click();
+    const input = omniboxInput(page);
+    await input.fill("50");
+    await page.keyboard.press("Enter");
+    await expect.poll(() => state.submissions.length).toBe(1);
+    expect(state.submissions[0]).toMatchObject({
+      participationMode: "code",
+      input: "50",
+      link: "car_7",
+    });
+    // Outside the rule: read as none, nothing sent with it.
+    await openApp(page, `${path}?p=${encodeURIComponent("不 行")}`);
+    await expect(seal(page)).toBeVisible();
+    await seal(page).click();
+    await expect(omniboxInput(page)).toBeFocused();
+    await omniboxInput(page).fill("40");
+    await expect(
+      page.getByRole("button", { name: /还需等待 \d 秒/ }),
+    ).toBeHidden({ timeout: 10_000 });
+    await page.keyboard.press("Enter");
+    await expect.poll(() => state.submissions.length).toBe(2);
+    expect(state.submissions[1]).not.toHaveProperty("link");
+  });
+
   test("开：黑漆的代码判定作用域和等宽输入；没领到写判定器的回复，领到后结果里不再写输入；我的记录随之更新", async ({
     page,
   }) => {

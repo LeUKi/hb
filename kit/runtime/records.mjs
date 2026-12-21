@@ -83,6 +83,7 @@ export function submissionsOf(records) {
       now: judgment.at,
       user: judgment.user,
       title: judgment.title,
+      link: judgment.link,
     });
     if (records.protocol >= LEDGER_PROTOCOL) {
       // The site kept only answers it took: read as it read them.

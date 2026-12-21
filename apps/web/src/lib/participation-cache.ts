@@ -129,6 +129,10 @@ async function syncStanding(
           result.view === undefined
             ? (previous.standing?.view ?? null)
             : result.view,
+        link:
+          result.link === undefined
+            ? (previous.standing?.link ?? null)
+            : result.link,
       },
     });
   if (claim) client.setQueryData(claimDetailKey(userId, claim.id), { claim });

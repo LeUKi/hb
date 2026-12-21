@@ -23,6 +23,11 @@ export type Json =
 export interface Submission {
   /** 领的人输入的：已去掉首尾空白，1–200 个字 */
   input: string;
+  /**
+   * 第五版：链接参数。他提交时红包页的链接后面带的 ?p= 的值（1–64 个字母、数字、
+   * - 或 _），没有时 null。谁都能改链接，当成他自己输入的来校验
+   */
+  link: string | null;
   /** 判定时间（服务器时钟）；Date.now()、new Date() 都是它 */
   now: number;
   user: {
@@ -112,10 +117,11 @@ export interface Verdict {
   settle?: boolean;
   /**
    * 这次提交的人自己的：state 最大 4 KB，只有判定器看得到；view 只给他看
-   * （summary 最多 200 个字，data 最大 4 KB）。写了哪样就整个换掉哪样，不写不变，
-   * view 写 null 是清空
+   * （summary 最多 200 个字，data 最大 4 KB）；link 是他分享红包时链接后面带的
+   * ?p=（1–64 个字母、数字、- 或 _）。写了哪样就整个换掉哪样，不写不变，
+   * view、link 写 null 是清空
    */
-  player?: { state?: Json; view?: View | null };
+  player?: { state?: Json; view?: View | null; link?: string | null };
   /**
    * 同桌的人，最多 10 个：只能写给在这个红包里被判定过、还没结算、在领取范围以内的人
    * （中途被发红包的人加进黑名单的，照样能写），不能写给自己。写了不能写的人，这次判定算出错
@@ -155,6 +161,8 @@ export interface Other {
   state?: Json;
   /** 只给他看的数据，整个换掉；null 是清空 */
   view?: View | null;
+  /** 他分享红包时链接后面带的 ?p=，整个换掉；null 是清空 */
+  link?: string | null;
   /** 给他看的一句话，纯文字，最多 100 个字 */
   message?: string;
 }
@@ -625,6 +633,8 @@ export interface TestPlayer {
   state?: Json;
   /** 只给他看的数据，默认 null */
   view?: View | null;
+  /** 他分享时带的链接参数，默认 null */
+  link?: string | null;
 }
 
 /** 前面已经领到钱的一个人：按先后，不早于开放，不晚于这次提交，同一个人只有一条。 */
@@ -642,6 +652,8 @@ export interface SingleTest extends TestBase {
   input: string;
   /** 默认 id 10000、username tester、level 2、attempts 0 */
   user?: Partial<Submission["user"]>;
+  /** 链接参数：他从带 ?p= 的链接打开时写上，默认没有（submission.link 是 null） */
+  link?: string;
   /** 这次判定的请求拿到的返回，最多 3 个；有请求没写到、写了没用上，都不通过 */
   fetch?: FetchAnswer[];
   expect: TestExpect;
@@ -669,6 +681,8 @@ export interface TestStep {
   at?: TestTime;
   /** 这一步以前有人加注了多少分：总奖池和奖池还剩都多这么多（meta.raise） */
   raise?: number;
+  /** 链接参数：他从带 ?p= 的链接打开时写上，默认没有 */
+  link?: string;
   /** 这一步的请求拿到的返回，最多 3 个 */
   fetch?: FetchAnswer[];
   expect: TestExpect;
@@ -690,6 +704,8 @@ export interface TestPart {
   /** 只给他看的数据，整份比；没有写 null */
   view?: View | null;
   viewIncludes?: { summary?: string; data?: Json };
+  /** 他分享时带的链接参数；没有写 null */
+  link?: string | null;
 }
 
 /**
@@ -709,8 +725,8 @@ export type TestExpect = {
   pending?: number;
   /** 提交的人结算的金额，还没结算写 null */
   settled?: number | null;
-  /** 提交的人这次以后自己的状态和只给他看的数据，写了的那项整份比 */
-  player?: { state?: Json; view?: View | null };
+  /** 提交的人这次以后自己的状态、只给他看的数据和链接参数，写了的那项整份比 */
+  player?: { state?: Json; view?: View | null; link?: string | null };
   /** 同上，只比写了的键 */
   playerIncludes?: {
     state?: { [key: string]: Json };
@@ -817,6 +833,8 @@ export interface JudgeRecords {
     /** Submission.now */
     at: number;
     input: string;
+    /** 第五版：链接参数，他从带 ?p= 的链接提交时才有 */
+    link?: string;
     user: Submission["user"];
     /** 那时的红包标题 */
     title: string;
@@ -831,7 +849,7 @@ export interface JudgeRecords {
       amount?: number;
       add?: number;
       settle?: true;
-      player?: { state?: Json; view?: View | null };
+      player?: { state?: Json; view?: View | null; link?: string | null };
       others?: Other[];
       message?: string;
       state?: Json;

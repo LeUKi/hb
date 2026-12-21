@@ -250,9 +250,7 @@ export type HbShareReason =
   | "away"
   /** 红包页上已经开着一个窗口（分享窗口、名单这类），等它关了再分享 */
   | "busy"
-  /** param 不合规则（SDK 先查过，只有绕过 SDK 发的才会走到这里） */
-  | "bad_param"
-  /** text 不合规则（同上） */
+  /** text 不合规则（SDK 先查过，只有绕过 SDK 发的才会走到这里） */
   | "bad_text";
 
 /** hb.share() 的结果：弹出了红包页的分享窗口，分不分享由看的人自己定。 */
@@ -294,7 +292,8 @@ export interface Hb {
     theme: "light" | "dark";
     /**
      * 链接参数：看的人打开红包页时，链接后面带的 ?p= 的值（1–64 个字母、数字、
-     * - 或 _），没有时 null。红包站不存它，谁都能改：只能当线索，认人用 hb.identity()。
+     * - 或 _），没有时 null。只用来显示（比如“你是来帮谁砍的”）：他提交时红包站把它
+     * 交给判定器（submission.link），网页不用转交。谁都能改链接，只能当线索。
      */
     param: string | null;
   }>;
@@ -338,11 +337,11 @@ export interface Hb {
   identity(options?: { nonce?: string }): Promise<HbIdentityResult>;
   /**
    * 请红包页弹出它的分享窗口；所有带附带网页的红包都能用。要在看的人点了网页里的
-   * 按钮时调用，否则报错（error.code 是 no_gesture）。param 可选：红包链接后面带上
-   * ?p=<param>，别人点开时从 hb.ready() 的 param 读到；1–64 个字母、数字、- 或 _。
-   * text 可选：一行字，最多 60 个字，放在分享内容的第一行。写错了报 TypeError。
+   * 按钮时调用，否则报错（error.code 是 no_gesture）。链接后面的 ?p= 是判定器给
+   * 这个人写的 player.link，没写就不带；网页定不了它。text 可选：一行字，最多 60 个字，
+   * 放在分享内容的第一行；写错了报 TypeError。
    */
-  share(options?: { param?: string; text?: string }): Promise<HbShareResult>;
+  share(options?: { text?: string }): Promise<HbShareResult>;
   /** 看的人自己的记录（他的提交和别人的判定改到他的），新的在前，一次 20 条；没登录时 null。 */
   mine(next?: string | null): Promise<{
     total: number;

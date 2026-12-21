@@ -148,6 +148,7 @@ export function startScenario({
       settled: null,
       state: player.state ?? null,
       view: player.view ?? null,
+      link: player.link ?? null,
       input: player.input ?? "占位",
     });
     scenario.pending += pending;
@@ -207,9 +208,9 @@ export function refusalOf(scenario, user) {
  * caller has it (a test that says so, a record that kept it); `title` is
  * the 红包's title at the time, when it changed.
  */
-export function nextSubmission(scenario, { input, now, user, title }) {
+export function nextSubmission(scenario, { input, now, user, title, link }) {
   if (ledgered(scenario))
-    return nextLedgered(scenario, { input, now, user, title });
+    return nextLedgered(scenario, { input, now, user, title, link });
   const { hongbao } = scenario;
   const numbers = {
     title: title ?? hongbao.title,
@@ -247,13 +248,16 @@ export function nextSubmission(scenario, { input, now, user, title }) {
  * (hongbao.count), with `unclaimed`; `player`, this person's pending and
  * own state and view.
  */
-function nextLedgered(scenario, { input, now, user, title }) {
+function nextLedgered(scenario, { input, now, user, title, link }) {
   const { hongbao } = scenario;
   const count = defaultCount(hongbao.total);
   const unclaimed = unclaimedOf(scenario);
   const own = scenario.people.get(user.id);
   return {
     input,
+    // 链接参数 (hb's docs/liebian-design.md §1): the ?p= of the 红包 page
+    // they submitted from, null for none.
+    link: link ?? null,
     now,
     user: {
       id: user.id,
@@ -342,6 +346,7 @@ export function advanceLedger(scenario, submission, reading, at) {
       settled: null,
       state: null,
       view: null,
+      link: null,
       input: submission.input,
     };
     scenario.people.set(user.id, self);
@@ -377,6 +382,7 @@ export function advanceLedger(scenario, submission, reading, at) {
     scenario.pending += after - before;
     if (!write.state.keep) person.state = write.state.value;
     if (!write.view.keep) person.view = write.view.value;
+    if (!write.link.keep) person.link = write.link.value;
     return {
       id: person.user.id,
       username: person.user.username,
@@ -427,10 +433,14 @@ export function advance(scenario, submission, { state, view, end, paid, at }) {
  * Only an answer that follows the protocol moves anything on: a failure
  * counts for nothing, as on the site.
  */
-export async function judgeNext(scenario, { user, input, at, fetch }, run) {
+export async function judgeNext(
+  scenario,
+  { user, input, at, fetch, link },
+  run,
+) {
   const refused = refusalOf(scenario, user);
   if (refused) return { refused };
-  const submission = nextSubmission(scenario, { input, now: at, user });
+  const submission = nextSubmission(scenario, { input, now: at, user, link });
   const { id, attempts } = submission.user;
   const seeds = {
     submission: submissionSeed(

@@ -58,6 +58,11 @@
           "$ref": "#/$defs/time",
           "description": "这次提交的时间，要按先后写、在开放和截止之间；默认上一次往后 1 分钟，第一次是 now"
         },
+        "link": {
+          "description": "链接参数（第五版）：他从带 ?p= 的链接打开红包页时写上，是 submission.link；1–64 个字母、数字、- 或 _",
+          "type": "string",
+          "pattern": "^[A-Za-z0-9_-]{1,64}$"
+        },
         "fetch": {
           "description": "这次提交的请求拿到的返回（联网，协议第 9 节），最多 3 个；加 --live 时不用它，真的发出去",
           "type": "array",

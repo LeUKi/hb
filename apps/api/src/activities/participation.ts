@@ -34,7 +34,8 @@ export async function participationRequest(
     return {
       mode: "code",
       fingerprint: await digestPassword(
-        `code-${purpose}-request:${activityId}:${input.input}`,
+        // Its link parameter too, when there is one (liebian-design §1).
+        `code-${purpose}-request:${activityId}:${input.input}${input.link ? `\n${input.link}` : ""}`,
         env.PASSWORD_DIGEST_KEY,
       ),
       passwordDigest: null,

@@ -3,7 +3,6 @@ import {
   type JudgeView,
   type MyJudgmentList,
   PAGE_IDENTITY_NONCE,
-  PAGE_LINK_PARAM,
   PAGE_SHARE_TEXT_MAX,
   type PublicActivity,
   pageLinkParamOf,
@@ -197,7 +196,7 @@ type Ask =
   | { hb: 1; id: number; type: "login" }
   | { hb: 1; id: number; type: "mine"; next: string | null }
   | { hb: 1; id: number; type: "identity"; nonce?: string }
-  | { hb: 1; id: number; type: "share"; param?: string; text?: string };
+  | { hb: 1; id: number; type: "share"; text?: string };
 
 /** Absent, or a string no longer than `max`: worth reading. */
 const optionalText = (value: unknown, max: number) =>
@@ -233,12 +232,7 @@ function askOf(data: unknown): Ask | null {
       (typeof ask.nonce === "string" && PAGE_IDENTITY_NONCE.test(ask.nonce)))
   )
     return ask as Ask;
-  if (
-    ask.type === "share" &&
-    optionalText(ask.param, 200) &&
-    optionalText(ask.text, 1000)
-  )
-    return ask as Ask;
+  if (ask.type === "share" && optionalText(ask.text, 1000)) return ask as Ask;
   return null;
 }
 
@@ -430,8 +424,6 @@ export function usePageBridge(
         });
       if (ask.type === "share") {
         if (!state.onPage) return reply({ value: notShared("away") });
-        if (ask.param !== undefined && !PAGE_LINK_PARAM.test(ask.param))
-          return reply({ value: notShared("bad_param") });
         const line = shareLineOf(ask.text);
         if (line === null) return reply({ value: notShared("bad_text") });
         // Something is open over the window already (a dialog, 分享 itself).
@@ -439,10 +431,7 @@ export function usePageBridge(
           return reply({ value: notShared("busy") });
         openOverlay(state.router, {
           panel: "share",
-          share: {
-            ...(ask.param !== undefined ? { param: ask.param } : {}),
-            ...(line !== undefined ? { text: line } : {}),
-          },
+          share: line !== undefined ? { text: line } : {},
         });
         return reply({ value: { shared: true } });
       }

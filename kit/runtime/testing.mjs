@@ -20,9 +20,18 @@ import {
 import {
   LEDGER_PROTOCOL,
   LIMITS,
+  LINK,
   nestsDeeper,
   ownProblem,
 } from "./verdict.mjs";
+
+/** A link parameter as a test writes it: null when none (or null) is fine. */
+const linkProblem = (value, where) =>
+  value === undefined ||
+  value === null ||
+  (typeof value === "string" && LINK.test(value))
+    ? null
+    : `${where}link 要是 1–64 个字母、数字、- 或 _`;
 
 /** The 红包 ID tests run as, for their seeds. */
 export const TEST_HONGBAO_ID = "test";
@@ -231,7 +240,11 @@ function playersProblem(players) {
     if (!isName(name)) return `players 里的名字要是 1–60 个字`;
     if (!isObject(player))
       return `${where}要是一个对象，比如 { "pending": 50 }`;
-    const extra = only(player, ["pending", "state", "view"], `${where}`);
+    const extra = only(
+      player,
+      ["pending", "state", "view", "link"],
+      `${where}`,
+    );
     if (extra) return extra;
     if (
       player.pending !== undefined &&
@@ -242,10 +255,9 @@ function playersProblem(players) {
       return `${where}的 state 要能转成 JSON`;
     if (player.view !== undefined && !writable(player.view))
       return `${where}的 view 要能转成 JSON`;
-    const own = ownProblem(
-      { state: player.state, view: player.view },
-      `${where}的 `,
-    );
+    const own =
+      ownProblem({ state: player.state, view: player.view }, `${where}的 `) ??
+      linkProblem(player.link, `${where}的 `);
     if (own) return own;
   }
   return null;
@@ -327,6 +339,8 @@ function partProblem(part, where) {
     (!isWhole(part.settled) || part.settled < 0)
   )
     return `${where}settled 要是结算的金额（分），还没结算写 null`;
+  const link = linkProblem(part.link, where);
+  if (link) return link;
   for (const name of ["state", "view"]) {
     const includes = `${name}Includes`;
     if (part[name] !== undefined && part[includes] !== undefined)
@@ -392,10 +406,12 @@ function ledgerExpectProblem(expect) {
     const value = expect[name];
     if (value === undefined) continue;
     if (!isObject(value))
-      return `expect.${name} 要是一个对象，写 state、view 里要比的`;
-    const more = only(value, ["state", "view"], `expect.${name} 里`);
+      return `expect.${name} 要是一个对象，写 state、view、link 里要比的`;
+    const more = only(value, ["state", "view", "link"], `expect.${name} 里`);
     if (more) return more;
     if (!writable(value)) return `expect.${name} 要能转成 JSON`;
+    const link = linkProblem(value.link, `expect.${name}.`);
+    if (link) return link;
   }
   if (expect.people !== undefined) {
     if (!isObject(expect.people))
@@ -412,6 +428,7 @@ function ledgerExpectProblem(expect) {
           "stateIncludes",
           "view",
           "viewIncludes",
+          "link",
           "message",
         ],
         where,
@@ -515,7 +532,7 @@ function stepProblem(step, protocol) {
       "input",
       "level",
       "at",
-      ...(protocol >= LEDGER_PROTOCOL ? ["raise"] : []),
+      ...(protocol >= LEDGER_PROTOCOL ? ["raise", "link"] : []),
       "fetch",
       "expect",
     ],
@@ -534,6 +551,8 @@ function stepProblem(step, protocol) {
     (step.raise !== undefined && (!isWhole(step.raise) || step.raise < 1)
       ? "raise 要是正整数（分）"
       : null) ??
+    (step.link === null ? "link 不写就是没有，不用写 null" : null) ??
+    linkProblem(step.link, "") ??
     fetchProblem(step.fetch) ??
     expectProblem(step.expect, protocol)
   );
@@ -572,7 +591,15 @@ function shapeProblem(test, protocol) {
       "seed",
       "params",
       ...(protocol >= LEDGER_PROTOCOL ? ["players"] : []),
-      ...(multi ? ["steps"] : ["input", "user", "fetch", "expect"]),
+      ...(multi
+        ? ["steps"]
+        : [
+            "input",
+            "user",
+            ...(protocol >= LEDGER_PROTOCOL ? ["link"] : []),
+            "fetch",
+            "expect",
+          ]),
     ],
     "",
   );
@@ -596,6 +623,8 @@ function shapeProblem(test, protocol) {
     return (
       inputProblem(test.input) ??
       userProblem(test.user) ??
+      (test.link === null ? "link 不写就是没有，不用写 null" : null) ??
+      linkProblem(test.link, "") ??
       fetchProblem(test.fetch) ??
       expectProblem(test.expect, protocol)
     );
@@ -836,6 +865,7 @@ function planOf(test, protocol) {
       pending: player.pending ?? 0,
       state: player.state ?? null,
       view: player.view ?? null,
+      link: player.link ?? null,
       judged: 1,
     }));
   if (!multi) {
@@ -856,6 +886,7 @@ function planOf(test, protocol) {
           user,
           input: test.input.trim(),
           at: now,
+          ...(test.link !== undefined ? { link: test.link } : {}),
           fetch: test.fetch ?? [],
           expect: test.expect,
         },
@@ -891,6 +922,7 @@ function planOf(test, protocol) {
         input: step.input.trim(),
         at: times[index],
         ...(step.raise !== undefined ? { raise: step.raise } : {}),
+        ...(step.link !== undefined ? { link: step.link } : {}),
         fetch: step.fetch ?? [],
         expect: step.expect,
       };
@@ -986,6 +1018,8 @@ const settledText = (settled) =>
  * 5): `part` their pending, settled, state and view after, `what` how they
  * are named ("待结算", "小明的待结算").
  */
+const linkText = (link) => (link === null ? "null" : `“${link}”`);
+
 function partDifferences(expect, part, who) {
   const found = [];
   if (expect.pending !== undefined && expect.pending !== part.pending)
@@ -993,6 +1027,10 @@ function partDifferences(expect, part, who) {
   if (expect.settled !== undefined && expect.settled !== part.settled)
     found.push(
       `${who}应该${settledText(expect.settled)}，实际${settledText(part.settled)}`,
+    );
+  if (expect.link !== undefined && expect.link !== (part.link ?? null))
+    found.push(
+      `${who}link 应该是 ${linkText(expect.link)}，实际是 ${linkText(part.link ?? null)}`,
     );
   for (const name of ["state", "view"]) {
     const includes = `${name}Includes`;
@@ -1062,6 +1100,13 @@ function ledgerDifferences(expect, reading, actual) {
           ),
         );
     }
+    if (
+      Object.hasOwn(player, "link") &&
+      player.link !== (actual.player.link ?? null)
+    )
+      found.push(
+        `player.link 应该是 ${linkText(player.link)}，实际是 ${linkText(actual.player.link ?? null)}`,
+      );
   }
   for (const [name, wanted] of Object.entries(expect.people ?? {})) {
     const part = actual.people?.[name];
@@ -1202,6 +1247,7 @@ function peopleOf(scenario, ledger) {
       settled: claim.amount,
       state: null,
       view: null,
+      link: null,
     };
   for (const person of scenario.people.values())
     people[person.user.username] = {
@@ -1209,6 +1255,7 @@ function peopleOf(scenario, ledger) {
       settled: person.settled,
       state: person.state,
       view: person.view,
+      link: person.link,
     };
   for (const move of ledger.moves.slice(1))
     if (move.message !== undefined)
@@ -1239,7 +1286,11 @@ function ledgerActual(scenario, judged) {
     settle: reading.settle,
     pending: self.pending,
     settled: self.settled,
-    player: { state: self.state, view: self.view },
+    player: {
+      state: self.state,
+      view: self.view,
+      ...(self.link !== null ? { link: self.link } : {}),
+    },
     ...(others.length > 0 ? { others } : {}),
     ...(reading.message !== undefined ? { message: reading.message } : {}),
     state: scenario.state,

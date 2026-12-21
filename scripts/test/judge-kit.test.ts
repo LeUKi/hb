@@ -564,6 +564,45 @@ describe("npm run simulate", () => {
       "发出 0.90 / 总奖池 10.00，2 人领到钱，剩下的 9.10 退回",
     ]);
   }, 20_000);
+
+  it("passes each submission's link and says the links the code wrote (docs/liebian-design.md §1)", async () => {
+    const dir = kit({
+      "judge.js": `export function judge(submission) {
+  const mine = String(submission.user.id);
+  if (!submission.link) return { player: { link: mine } };
+  return {
+    message: "帮 " + submission.link + " 砍了",
+    others: [{ id: Number(submission.link), add: 5, link: null }],
+  };
+}`,
+      "simulate.json": {
+        hongbao: { total: 1000 },
+        submissions: [
+          { who: "小明", input: "开" },
+          { who: "小红", input: "砍", link: "10001" },
+        ],
+      },
+    });
+    const { lines } = await run(simulateCommand, { dir });
+    expect(lines.slice(2, 6)).toEqual([
+      '第 1 次  小明  "开"  没加钱',
+      "  小明分享时链接带上 ?p=10001",
+      '第 2 次  小红（从 ?p=10001 来）  "砍"  没加钱  代码的回复：帮 10001 砍了',
+      "  小明：+0.05 · 待结算 0.05",
+    ]);
+    expect(lines[6]).toBe("  小明的链接参数清掉了");
+    const wrong = kit({
+      "judge.js": "export function judge() { return {}; }",
+      "simulate.json": {
+        submissions: [{ who: "小明", input: "开", link: "不 行" }],
+      },
+    });
+    const refused = await run(simulateCommand, { dir: wrong });
+    expect(refused.exitCode).toBe(1);
+    expect(refused.lines.join("\n")).toContain(
+      "第 1 次提交（小明）：link 要是 1–64 个字母、数字、- 或 _",
+    );
+  }, 20_000);
 });
 
 type Simulated = Pick<
@@ -1786,6 +1825,8 @@ describe("附带网页", () => {
         pending: "0.00",
         settled: null,
         myView: null,
+        // What the judge wrote as their player.link (liebian-design §1).
+        link: null,
         // The simulator counts the cooldown down (docs/kit-simulator-design.md).
         cooldownUntil: expect.any(Number),
       });
@@ -1799,6 +1840,7 @@ describe("附带网页", () => {
         pending: null,
         settled: null,
         myView: null,
+        link: null,
         cooldownUntil: null,
       });
       expect(lines).toContain(

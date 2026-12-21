@@ -140,10 +140,22 @@ const sizeOf = (width: number): ActivityImageEmbedSize =>
   ACTIVITY_IMAGE_EMBED_SIZES.find((size) => size.width === width) ??
   ACTIVITY_IMAGE_EMBED_SIZES[0];
 
-/** The 红包 page's link, with the 附带网页's 链接参数 when it gave one. */
-function linkOf(activity: HongbaoActivity, asked: PageShare | null) {
+/**
+ * The 红包 page's link, with the 链接参数 its code wrote for this person
+ * (player.link, docs/liebian-design.md §1) when it wrote one.
+ */
+function linkOf(activity: HongbaoActivity, link: string | null) {
   const url = activityShareUrl(activity.id, window.location.origin);
-  return asked?.param ? `${url}?p=${asked.param}` : url;
+  return link ? `${url}?p=${link}` : url;
+}
+
+/** Why what is shared differs: the 附带网页's line, the code's 链接参数. */
+function shareNote(fromPage: boolean, line: boolean, link: boolean) {
+  const parts = [
+    ...(line ? ["第一行是附带网页写的"] : []),
+    ...(link ? ["链接末尾带着判定器给你的参数"] : []),
+  ].join("，");
+  return fromPage ? `附带网页请你分享这个红包：${parts}。` : `${parts}。`;
 }
 
 /** What is copied for this choice, and where its links lead. */
@@ -152,8 +164,9 @@ function shareOf(
   password: string | undefined,
   choice: Choice,
   asked: PageShare | null,
+  link: string | null,
 ) {
-  const text = shareTextOf(activity, password, choice, asked);
+  const text = shareTextOf(activity, password, choice, link);
   // The 附带网页's own line first (`hb.share()`); the 小程序 has none.
   return asked?.text ? `${asked.text}\n${text}` : text;
 }
@@ -162,10 +175,10 @@ function shareTextOf(
   activity: HongbaoActivity,
   password: string | undefined,
   { kind, width, post }: Choice,
-  asked: PageShare | null,
+  own: string | null,
 ) {
   const origin = window.location.origin;
-  const url = linkOf(activity, asked);
+  const url = linkOf(activity, own);
   const shared: ShareActivity = {
     id: activity.id,
     title: activity.title,
@@ -309,6 +322,7 @@ function ShareBody({
       activity={page.activity}
       passwords={page.passwords}
       asked={asked}
+      link={page.standing?.link ?? null}
       onClose={onClose}
     />
   );
@@ -318,11 +332,14 @@ function ShareForm({
   activity,
   passwords,
   asked,
+  link,
   onClose,
 }: {
   activity: HongbaoActivity;
   passwords: PasswordView;
   asked: PageShare | null;
+  /** The 链接参数 its code wrote for them; null for none. */
+  link: string | null;
   onClose: () => void;
 }) {
   const { compact } = useWindowInfo();
@@ -344,7 +361,7 @@ function ShareForm({
   const kind = kinds.includes(chosen.kind) ? chosen.kind : (kinds[0] ?? "link");
   const choice = { ...chosen, kind, ...(fromPage ? { post: false } : {}) };
   const password = passwords.known[passwordIndex]?.text;
-  const text = shareOf(activity, password, choice, asked);
+  const text = shareOf(activity, password, choice, asked, link);
   const size = sizeOf(choice.width);
 
   const choose = (change: Partial<Choice>) => {
@@ -371,7 +388,7 @@ function ShareForm({
     choice.where === "elsewhere" &&
     typeof navigator.share === "function";
   const systemShare = () => {
-    const url = linkOf(activity, asked);
+    const url = linkOf(activity, link);
     void navigator
       .share(
         kind === "url"
@@ -401,13 +418,9 @@ function ShareForm({
           <X />
         </Button>
       </header>
-      {fromPage && (asked.param || asked.text) && (
+      {(asked?.text || link) && (
         <p className="px-5 pb-3 text-sm text-ink-2">
-          {asked.text && asked.param
-            ? "附带网页请你分享这个红包：第一行是附带网页写的，链接末尾带着附带网页给的参数。"
-            : asked.param
-              ? "附带网页请你分享这个红包：链接末尾带着附带网页给的参数。"
-              : "附带网页请你分享这个红包：第一行是附带网页写的。"}
+          {shareNote(fromPage, Boolean(asked?.text), link !== null)}
         </p>
       )}
       {/* A draft is shared too (05 §5): what the link shows until then. */}

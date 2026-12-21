@@ -162,7 +162,6 @@
        * layout keeps its own.
        */
       let linkParam = config.param ?? null;
-      const LINK_PARAM = /^[A-Za-z0-9_-]{1,64}$/;
       /** accept=1: 打开附带网页？ answered before (npm run page --shot). */
       const acceptedBefore = query.get("accept") === "1";
       const host = new URL(config.pageOrigin).host;
@@ -450,9 +449,11 @@
        * hb.share(): the site opens its 分享 there; here, what would be shared
        * and a way to open that link as somebody else.
        */
-      async function shareAsked(seat, param, text) {
+      async function shareAsked(seat, text) {
+        // The link parameter is the judge's: their player.link, if it wrote one.
+        const param = seat.ownLink ?? null;
         const link = `https://hb.lafi.sh/🧧/…${param ? `?p=${param}` : ""}`;
-        log(`${seat.who} 的网页请红包页分享${param ? `，链接带 ?p=${param}` : ""}${text ? `，第一行是“${text}”` : ""}（网站上这时弹出分享窗口）`);
+        log(`${seat.who} 的网页请红包页分享${param ? `，链接带判定器给他的 ?p=${param}` : "，判定器没给他写 player.link，链接不带参数"}${text ? `，第一行是“${text}”` : ""}（网站上这时弹出分享窗口）`);
         const others = layout === "multi"
           ? seats.filter((one) => one !== seat)
           : config.people.filter((name) => name !== config.guest && name !== seat.who);
@@ -512,6 +513,7 @@
           settled: settled !== null,
         };
         seat.myView = own?.myView ?? null;
+        seat.ownLink = own?.link ?? null;
         seat.mine = mine;
       }
 
@@ -552,7 +554,8 @@
 
       /** Judged by the local judge.js, as a submission from the box or the page. */
       async function send(seat, input) {
-        const answer = await api("/api/submit", { who: seat.who, input });
+        // 链接参数: the ?p= this person's 红包 page was opened with goes along.
+        const answer = await api("/api/submit", { who: seat.who, input, link: seat.param ?? null });
         log(answer.line);
         for (const line of answer.logs ?? []) log(`    ${line}`);
         await refreshAll();
@@ -587,15 +590,12 @@
           return;
         }
         if (ask.type === "share") {
-          const param = ask.param;
           const text = typeof ask.text === "string" ? ask.text.trim() : undefined;
-          if (param !== undefined && (typeof param !== "string" || !LINK_PARAM.test(param)))
-            return reply({ value: { shared: false, reason: "bad_param" } });
           if (ask.text !== undefined && (typeof ask.text !== "string" || /[\r\n]/.test(text) || [...text].length > 60))
             return reply({ value: { shared: false, reason: "bad_text" } });
           if (seat.el.querySelector(".dialog")) return reply({ value: { shared: false, reason: "busy" } });
           reply({ value: { shared: true } });
-          shareAsked(seat, param ?? null, text || null);
+          shareAsked(seat, text || null);
           return;
         }
         if (ask.type === "login") {

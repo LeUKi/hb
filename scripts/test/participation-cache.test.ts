@@ -377,7 +377,12 @@ describe("shared submission cache synchronization", () => {
     const cache = client();
     cache.setQueryData(key, {
       ...empty,
-      standing: { pending: "0.10", settled: false, view: { summary: "旧的" } },
+      standing: {
+        pending: "0.10",
+        settled: false,
+        view: { summary: "旧的" },
+        link: null,
+      },
     });
     await syncParticipationResult(
       cache,
@@ -387,6 +392,7 @@ describe("shared submission cache synchronization", () => {
         result: "judged",
         moved: { added: "0.20", pending: "0.30" },
         view: { summary: "挖到绿宝石", data: { cell: 7 } },
+        link: "u7",
       },
       () => true,
     );
@@ -394,6 +400,8 @@ describe("shared submission cache synchronization", () => {
       pending: "0.30",
       settled: false,
       view: { summary: "挖到绿宝石", data: { cell: 7 } },
+      // 链接参数 (liebian-design §1): 分享 has it at once.
+      link: "u7",
     });
     // Others may have moved theirs too: read again behind it.
     expect(cache.getQueryState(key)?.isInvalidated).toBe(true);

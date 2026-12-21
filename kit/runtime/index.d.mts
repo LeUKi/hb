@@ -193,8 +193,14 @@ export type VerdictReading =
       state: StateChange;
       unknown: string[];
     } & Public);
-/** A person's own state and view as read (protocol 5). */
-export type OwnChange = { state: StateChange; view: ViewChange };
+/** A link parameter as read: null clears it (hb's liebian-design §1). */
+export type LinkChange = { keep: true } | { keep: false; value: string | null };
+/** A person's own state, view and link as read (protocol 5). */
+export type OwnChange = {
+  state: StateChange;
+  view: ViewChange;
+  link: LinkChange;
+};
 /** Protocol 5's answer, read (docs/multi-prize-design.md §3.2). */
 export type LedgerReading = {
   add: number;
@@ -226,6 +232,9 @@ export function readVerdict(
   protocol?: number,
 ): VerdictReading | LedgerReading;
 export function ownProblem(raw: unknown, where: string): string | null;
+/** 链接参数: 1–64 letters, digits, - or _ (hb's liebian-design §1). */
+export const LINK: RegExp;
+export function linkOf(value: unknown): string | null;
 export function readSetup(
   raw: unknown,
 ):
@@ -745,6 +754,8 @@ export function nextSubmission(
     now: number;
     user: Omit<Submission["user"], "attempts"> & { attempts?: number };
     title?: string;
+    /** 链接参数 (protocol 5): the ?p= they submitted from. */
+    link?: string | null;
   },
 ): Submission;
 export function advance(
@@ -765,6 +776,8 @@ export function judgeNext(
     input: string;
     at: number;
     fetch?: readonly FetchAnswer[];
+    /** 链接参数 (protocol 5): the ?p= they submitted from. */
+    link?: string | null;
   },
   run: RunSandbox,
 ): Promise<

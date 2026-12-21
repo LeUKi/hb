@@ -56,6 +56,8 @@ type JudgmentRow = {
   ends: number;
   /** Protocol 5: what it wrote besides the shared state and view. */
   ledgerCiphertext: string | null;
+  /** Protocol 5: the 链接参数 it was sent with (submission.link). */
+  link: string | null;
   announce: string | null;
   at: number;
   externalId: string;
@@ -67,7 +69,7 @@ type JudgmentRow = {
 
 const JUDGMENTS = `SELECT j.submission_row_id AS rowId, j.sequence, j.attempt, j.title, j.username, j.level,
     j.ok, j.asked_minor AS asked, j.paid_minor AS paid, j.note, j.message, j.state_ciphertext AS stateCiphertext,
-    j.fetches_ciphertext AS fetchesCiphertext, j.view, j.ends, j.ledger_ciphertext AS ledgerCiphertext, n.text AS announce,
+    j.fetches_ciphertext AS fetchesCiphertext, j.view, j.ends, j.ledger_ciphertext AS ledgerCiphertext, j.link, n.text AS announce,
     j.judged_at AS at, u.external_id AS externalId, u.display_name AS displayName, u.avatar_url AS avatarUrl,
     e.ciphertext, c.claimed_at AS claimedAt
   FROM code_judgments j JOIN users u ON u.id = j.user_id
@@ -220,6 +222,8 @@ async function recordsOf(
           attempts: row.attempt,
         },
         title: row.title,
+        // 链接参数 (docs/liebian-design.md §1): replay gives it back.
+        ...(row.link !== null ? { link: row.link } : {}),
         verdict: {
           ...written,
           ...(row.message ? { message: row.message } : {}),

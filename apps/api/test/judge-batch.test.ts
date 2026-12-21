@@ -138,6 +138,7 @@ describe("一批一起写", () => {
           result: "judged",
           moved: { added: "0.10", pending: "0.10" },
           view: null,
+          link: null,
         },
       },
       {
@@ -149,6 +150,7 @@ describe("一批一起写", () => {
           moved: { added: "0.20", pending: "0.20" },
           settled: { claim: expect.objectContaining({ amount: "0.20" }) },
           view: null,
+          link: null,
         },
       },
       {
@@ -156,6 +158,7 @@ describe("一批一起写", () => {
           result: "judged",
           moved: { added: "0.07", pending: "0.07" },
           view: { summary: "加了 7" },
+          link: null,
         },
       },
     ]);

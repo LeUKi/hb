@@ -1286,6 +1286,81 @@ describe("tests.json: protocol 5 (docs/multi-prize-design.md)", () => {
     );
   });
 
+  it("passes submission.link in and compares player.link out (docs/liebian-design.md §1)", async () => {
+    // 砍一刀: everyone gets their own link; one who came by someone's link
+    // cuts for them.
+    const cut: Judge = (submission) => {
+      const mine = String(submission.user.id);
+      if (submission.link === null || submission.link === mine)
+        return { player: { link: mine } };
+      return {
+        player: { link: mine },
+        others: [{ id: Number(submission.link), add: 10, link: null }],
+      };
+    };
+    const { result } = await run(
+      {
+        name: "帮砍",
+        steps: [
+          {
+            who: "小明",
+            input: "开",
+            expect: { player: { link: "10001" }, pending: 0 },
+          },
+          {
+            who: "小红",
+            input: "砍",
+            link: "10001",
+            expect: {
+              playerIncludes: { link: "10002" },
+              people: { 小明: { pending: 10, link: null } },
+            },
+          },
+        ],
+      },
+      cut,
+    );
+    expect(result.problem).toBeUndefined();
+    expect(result.passed).toBe(true);
+    const wrong = await run(
+      {
+        name: "不对",
+        input: "开",
+        players: { tester: { link: "old" } },
+        expect: { player: { link: "nope" } },
+      },
+      cut,
+    );
+    expect(wrong.result.problem).toBe(
+      "player.link 应该是 “nope”，实际是 “10000”",
+    );
+    expect(
+      problemOf(
+        { tests: [{ name: "写错", input: "开", link: "不行", expect: {} }] },
+        NEW,
+      ),
+    ).toBe("第 1 条测试（写错）：link 要是 1–64 个字母、数字、- 或 _");
+    expect(
+      problemOf(
+        {
+          tests: [
+            {
+              name: "多写",
+              steps: [{ who: "a", input: "x", link: null, expect: {} }],
+            },
+          ],
+        },
+        NEW,
+      ),
+    ).toBe("第 1 条测试（多写）：第 1 步（a）：link 不写就是没有，不用写 null");
+    // Before protocol 5 there is no link.
+    expect(
+      problemOf({
+        tests: [{ name: "旧", input: "x", link: "a", expect: { ok: true } }],
+      }),
+    ).toMatch(/link/);
+  });
+
   it("lists every difference in pending, settling and each person", async () => {
     const { result } = await run(
       {

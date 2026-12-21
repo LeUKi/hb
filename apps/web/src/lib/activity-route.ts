@@ -1,5 +1,5 @@
-import { fromForumEmoji } from "@hb/contracts";
-import { useMatches } from "@tanstack/react-router";
+import { fromForumEmoji, pageLinkParamOf } from "@hb/contracts";
+import { type AnyRouter, useMatches } from "@tanstack/react-router";
 import { decodeActivityEmoji, encodeActivityEmoji } from "@/lib/ecoji-v2";
 
 // Activities live at /🧧/<emoji code>. The old /activities/<uuid> and /e/<code>
@@ -108,6 +108,22 @@ export function parseRedPacketAddress(
   }
   const code = packetPath.exec(value)?.[1];
   return code ? activityIdFromCode(code) : null;
+}
+
+/**
+ * 链接参数 (docs/liebian-design.md §1): the ?p= of this 红包's page while
+ * it is the page open, for the code as submission.link; null otherwise.
+ */
+export function linkParamOn(router: AnyRouter, activityId: string) {
+  const { matches } = router.state;
+  const leaf = matches[matches.length - 1];
+  if (leaf?.routeId !== "/🧧/$code") return null;
+  if (
+    activityIdFromCode((leaf.params as { code?: string }).code ?? "") !==
+    activityId
+  )
+    return null;
+  return pageLinkParamOf((leaf.search as { p?: unknown }).p);
 }
 
 export function useCurrentActivityId(): string | null {

@@ -16,6 +16,7 @@ import {
 import {
   type AttachedPage,
   PAGE_IDENTITY_NONCE,
+  PAGE_LINK_PARAM,
   pageUrlProblem,
 } from "./page-url";
 import {
@@ -1452,6 +1453,11 @@ export const claimActivitySchema = z.union([
     submissionId: z.uuid(),
     participationMode: z.literal("code"),
     input: judgeAnswerSchema,
+    /**
+     * 链接参数 (docs/liebian-design.md §1): the ?p= of the 红包 page it was
+     * sent from, for the code as submission.link.
+     */
+    link: z.string().regex(PAGE_LINK_PARAM).optional(),
     humanToken: humanTokenSchema,
   }),
 ]);
@@ -1554,6 +1560,8 @@ export type ClaimResult = (
       moved: { added: string; pending: string };
       settled?: { claim: ClaimDetail | null };
       view: MyStanding["view"];
+      /** Their 链接参数 after it, as MyStanding's (docs/liebian-design.md §1). */
+      link?: MyStanding["link"];
     }
 ) & { attemptCooldown?: AttemptCooldown; passwordMatched?: boolean | null };
 export type ClaimList = { items: ClaimSummary[]; nextCursor: string | null };
@@ -1592,6 +1600,11 @@ export type MyStanding = {
   settled: boolean;
   /** What only they see (player.view), null when the code wrote none. */
   view: { summary?: string; data?: unknown } | null;
+  /**
+   * 链接参数 the code wrote for them (player.link, docs/liebian-design.md
+   * §1): 分享 puts it after their link as ?p=; null for none.
+   */
+  link: string | null;
 };
 export type Participation =
   | { kind: "claim"; claim: ClaimSummary }

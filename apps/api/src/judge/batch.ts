@@ -95,6 +95,8 @@ type Own = {
   settled: boolean;
   state: Json;
   view: Submission["player"]["view"];
+  /** 链接参数 the code wrote for them (player.link); null for none. */
+  link: string | null;
 };
 
 const unavailable = () =>
@@ -257,7 +259,13 @@ export async function judgeBatch(
   const ownOf = new Map<string, Own>(
     users.map((userId, index) => [
       userId,
-      owns[index] ?? { pending: 0, settled: false, state: null, view: null },
+      owns[index] ?? {
+        pending: 0,
+        settled: false,
+        state: null,
+        view: null,
+        link: null,
+      },
     ]),
   );
   const told = new Set<string>();
@@ -272,6 +280,8 @@ export async function judgeBatch(
     parts: Awaited<ReturnType<typeof ledgerJudgmentStatements>>;
     /** What only they see once it is judged, for their answer (§4.4). */
     view: Own["view"];
+    /** Their 链接参数 once it is judged, for 分享 (liebian-design §1). */
+    link: Own["link"];
   }[] = [];
   const written: typeof unwritten = [];
   /** Writes what is judged; false when the database refused it all. */
@@ -396,6 +406,8 @@ export async function judgeBatch(
       state,
       params,
       player: { pending: own.pending, state: own.state, view: own.view },
+      // 链接参数 (docs/liebian-design.md §1): the ?p= it was sent from.
+      link: item.input.link ?? null,
     } as Submission;
     // 联网 (only ever one on its own): its requests kept as the gateway
     // saw them; one the gateway failed on makes it count for nothing.
@@ -528,6 +540,7 @@ export async function judgeBatch(
       ...(read.message ? { message: read.message } : {}),
       parts,
       view: null,
+      link: null,
     };
     unwritten.push(judged);
 
@@ -554,9 +567,11 @@ export async function judgeBatch(
         if (!move.state.keep) theirs.state = move.state.value as Json;
         if (!move.view.keep)
           theirs.view = move.view.value as Submission["player"]["view"];
+        if (!move.link.keep) theirs.link = move.link.value;
       }
     }
     judged.view = ownOf.get(item.userId)?.view ?? null;
+    judged.link = ownOf.get(item.userId)?.link ?? null;
     let othersPaid = false;
     for (const settled of parts.settled) {
       pendingAll -= settled.amount;
@@ -637,6 +652,7 @@ export async function judgeBatch(
               }
             : {}),
           view: judged.view,
+          link: judged.link,
         },
       };
     }),

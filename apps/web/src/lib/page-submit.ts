@@ -187,7 +187,7 @@ export const notFilled = (
  * 红包's page, something already open over the window, or a 链接参数 or
  * line that breaks the rules (the SDK checks them first).
  */
-export type PageShareReason = "away" | "busy" | "bad_param" | "bad_text";
+export type PageShareReason = "away" | "busy" | "bad_text";
 
 export type PageShareResult =
   | { shared: true }

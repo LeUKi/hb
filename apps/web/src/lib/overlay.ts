@@ -18,7 +18,7 @@ declare module "@tanstack/history" {
     panelFor?: string;
     /**
      * 分享 asked by the 附带网页 (`hb.share()`, docs/liebian-design.md
-     * §1.2): its 链接参数 on the link, its line first.
+     * §1.2): its line first.
      */
     share?: PageShare;
     /** History index of the entry the overlay was opened from. */
@@ -38,7 +38,7 @@ export type Panel =
   | "share";
 
 /** What the 附带网页 asked 分享 to carry. */
-export type PageShare = { param?: string; text?: string };
+export type PageShare = { text?: string };
 
 type Overlay = {
   omnibox?: "expanded";
