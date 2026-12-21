@@ -107,6 +107,7 @@ function submissionOf(input: string) {
     state: null,
     params: {},
     player: { pending: 0, state: null, view: null },
+    link: null,
   };
 }
 const SEEDS = { submission: TEST_SEED, user: TEST_SEED };

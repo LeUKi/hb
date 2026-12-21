@@ -311,6 +311,7 @@ async function mockCodeHongbao(page: Page, judgments: MyJudgment[] = []) {
           pending,
           settled: false,
           view: { summary: `抽了 ${attempt} 张牌` },
+          link: null,
         };
         const moved = { added: "0.20", pending };
         state.judgments.unshift({
@@ -1084,6 +1085,7 @@ test.describe("代码判定红包", () => {
       pending: "0.30",
       settled: false,
       view: { summary: "手里 3 张牌" },
+      link: null,
     };
     const sockets = await mockLive(page);
     await openApp(page, path);

@@ -74,6 +74,7 @@ function submission(overrides: Partial<Submission> = {}): Submission {
     state: null,
     params: {},
     player: { pending: 0, state: null, view: null },
+    link: null,
     ...overrides,
   };
 }

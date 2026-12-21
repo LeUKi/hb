@@ -126,6 +126,8 @@ export function startPage(options: {
   port?: number;
   /** Seconds each person waits after a submission. */
   cooldown?: number;
+  /** 链接参数 (--param): the ?p= the 红包 page is opened with. */
+  param?: string;
   live?: boolean;
   print?: Print;
 }): Promise<{
