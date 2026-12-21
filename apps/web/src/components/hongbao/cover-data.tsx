@@ -5,6 +5,7 @@ import type { ReactNode } from "react";
 import { cn } from "../../lib/cn";
 import type { HongbaoActivity, PublicView, Roster } from "../../lib/hongbao";
 import { liveJudgedAtom } from "../../lib/live-state";
+import { useReducedMotionPref } from "../../lib/motion";
 import { Avatar } from "../ui/avatar";
 import { RollingNumber, RollingText } from "../ui/morph-label";
 import { Squircle } from "../ui/squircle";
@@ -216,11 +217,65 @@ function RosterEntry({
   );
 }
 
+/** 加注 on the cover: 加注名单's entry, and what was just added. */
+export type CoverRaise = {
+  /** Beside the 名单入口; null while there is nothing to show or do. */
+  entry: ((motions: CoverMotion) => ReactNode) | null;
+  /** Said over the entries for four seconds. */
+  news: { key: string; text: string } | null;
+};
+
+/**
+ * The 名单入口 and 加注名单's beside it. A 加注 just made is said over them
+ * for four seconds: they keep their place meanwhile, so nothing around
+ * them moves, and a longer line overflows them both ways.
+ */
+function Entries({
+  news,
+  children,
+}: {
+  news: CoverRaise["news"];
+  children: ReactNode;
+}) {
+  const reduced = useReducedMotionPref();
+  const fade = { duration: reduced ? 0 : 0.2, ease: "easeOut" } as const;
+  return (
+    <div className="relative flex justify-center">
+      <p role="status" className="sr-only">
+        {news?.text ?? ""}
+      </p>
+      <motion.div
+        className="flex items-center justify-center gap-x-4"
+        animate={{ opacity: news ? 0 : 1 }}
+        transition={fade}
+        inert={news !== null}
+      >
+        {children}
+      </motion.div>
+      <AnimatePresence initial={false}>
+        {news && (
+          <motion.p
+            key={news.key}
+            aria-hidden="true"
+            className="pointer-events-none absolute inset-y-0 left-1/2 flex w-max max-w-[min(34rem,90vw)] -translate-x-1/2 items-center text-sm text-cream"
+            initial={{ opacity: 0 }}
+            animate={{ opacity: 1 }}
+            exit={{ opacity: 0 }}
+            transition={fade}
+          >
+            <span className="truncate">{news.text}</span>
+          </motion.p>
+        )}
+      </AnimatePresence>
+    </div>
+  );
+}
+
 /**
  * 公开数据 on the red cover (no card): amount, quantity and time, then the
  * roster entry. Fuzzy quantity hides counts the way production does. On the
  * small cover the three cells share one line, and on a wide window the
- * roster entry joins them; the 红包 page's 加注 line has one of its own.
+ * roster entry joins them, and 加注名单's beside it.
  */
 export function CoverData({
   activity,
@@ -228,7 +283,7 @@ export function CoverData({
   roster,
   onOpenRoster,
   motions,
-  raiseLine,
+  raise,
 }: {
   activity: HongbaoActivity;
   view: PublicView;
@@ -236,7 +291,7 @@ export function CoverData({
   onOpenRoster: () => void;
   motions: CoverMotion;
   /** 加注 (docs/raise-design.md §3.1): the 红包 page's alone. */
-  raiseLine?: (motions: CoverMotion) => ReactNode;
+  raise?: CoverRaise;
 }) {
   const small = motions.state === "small";
   // 已判定 N 次: the read and the push each know a count; the later one is
@@ -270,14 +325,29 @@ export function CoverData({
           <DataCell key={cell.label} cell={cell} motions={motions} />
         ))}
       </dl>
-      <RosterEntry
-        roster={roster}
-        code={Boolean(activity.judge)}
-        people={view.rosterPreview}
-        onOpen={onOpenRoster}
-        motions={motions}
-      />
-      {raiseLine?.(motions)}
+      {raise ? (
+        <Entries news={raise.news}>
+          <RosterEntry
+            roster={roster}
+            code={Boolean(activity.judge)}
+            // Two entries in a line: fewer faces each, so both fit a phone.
+            people={
+              raise.entry ? view.rosterPreview.slice(0, 3) : view.rosterPreview
+            }
+            onOpen={onOpenRoster}
+            motions={motions}
+          />
+          {raise.entry?.(motions)}
+        </Entries>
+      ) : (
+        <RosterEntry
+          roster={roster}
+          code={Boolean(activity.judge)}
+          people={view.rosterPreview}
+          onOpen={onOpenRoster}
+          motions={motions}
+        />
+      )}
     </div>
   );
 }

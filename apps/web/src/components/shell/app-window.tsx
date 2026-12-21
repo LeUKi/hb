@@ -11,6 +11,7 @@ import { AnnouncementsDialog } from "../hongbao/judge-board";
 import { MyJudgmentsDialog } from "../hongbao/my-judgments";
 import { NoteDialog } from "../hongbao/note-dialog";
 import { PagePermissionDialog } from "../hongbao/page-permission-dialog";
+import { RaiseListDialog } from "../hongbao/raise-list";
 import { RosterDialog } from "../hongbao/roster-dialog";
 import { ScopeDialog } from "../hongbao/scope-dialog";
 import { SelfClaimDialog } from "../hongbao/self-claim-dialog";
@@ -198,6 +199,7 @@ export function AppWindow() {
           <AccountCard />
           <AuthErrorWatcher />
           <RosterDialog />
+          <RaiseListDialog />
           <NoteDialog />
           <MyJudgmentsDialog />
           <AnnouncementsDialog />

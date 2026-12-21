@@ -97,16 +97,6 @@ const listName: Record<RosterKind, string> = {
 
 type RosterQuery = ReturnType<typeof useRosterList>["query"];
 
-/** 加注名单 (docs/raise-design.md §3.5), drawn by the 红包 page's dialog. */
-export type RosterRaises = {
-  title: string;
-  meta: string;
-  count: number;
-  list: ReactNode;
-  /** The dialog was opened for it. */
-  first: boolean;
-};
-
 export function RosterPanel({
   data,
   lists,
@@ -114,7 +104,6 @@ export function RosterPanel({
   onClose,
   challengers,
   proof,
-  raises,
   onPayment,
   children,
 }: {
@@ -128,8 +117,6 @@ export function RosterPanel({
   challengers?: ReturnType<typeof useChallengers>;
   /** 开奖证明's line, under the numbers. */
   proof?: ReactNode;
-  /** Once someone added to it: a list of its own beside these. */
-  raises?: RosterRaises;
   /** The sender's rows: a payment, opened. */
   onPayment?: (paymentId: string) => void;
   /** After the list (开奖证明's dialog). */
@@ -140,8 +127,6 @@ export function RosterPanel({
   const code = activity.participation === "code" && challengers !== undefined;
   const [codeTab, setCodeTab] = useState<"claims" | "challengers">("claims");
   const challenging = code && codeTab === "challengers";
-  const [raisesChosen, setRaisesChosen] = useState(raises?.first ?? false);
-  const raising = raises !== undefined && raisesChosen;
   // The 口令 on the sender's rows: hidden while it runs, until asked here.
   const [passwordsRevealed, setPasswordsRevealed] = useState(false);
   const fuzzy = view.quantity.kind === "fuzzy";
@@ -205,8 +190,8 @@ export function RosterPanel({
       <header className="grid gap-1 px-5 pt-4 pb-3">
         <div className="flex items-center justify-between gap-3">
           <h2 id="roster-title" className="text-lg font-semibold text-ink">
-            {raising ? raises.title : title}
-            {raising || code || total === null ? "" : ` · ${total} 人`}
+            {title}
+            {code || total === null ? "" : ` · ${total} 人`}
           </h2>
           <Button
             variant="ghost"
@@ -225,12 +210,12 @@ export function RosterPanel({
           </span>
         </p>
         <p className="text-xs text-ink-3">
-          {raising ? raises.meta : metaLine(activity, view)}
+          {metaLine(activity, view)}
           {/* 个人令牌 (docs/personal-token-design.md §8): the keys below. */}
-          {tokens && !raising ? ` · 其中 ${tokens} 人用令牌领` : ""}
+          {tokens ? ` · 其中 ${tokens} 人用令牌领` : ""}
         </p>
         {proof}
-        {data.author && !raising && (
+        {data.author && (
           <p className="flex items-center justify-between gap-2 text-xs text-gold-ink">
             <span>{senderNote(activity.participation, activity.fish)}</span>
             {/* 代码判定's inputs show as typed (05 §3); 口令 hide until asked. */}
@@ -268,53 +253,31 @@ export function RosterPanel({
           />
         </div>
       )}
-      {(roster.kind === "draw" || (raises && !code)) && (
+      {roster.kind === "draw" && (
         <div className="mx-5 mb-3 grid">
-          <Segmented<RosterKind | "raises">
+          <Segmented<RosterKind>
             label="名单"
             size="sm"
             stretch
-            value={raising ? "raises" : kind}
+            value={kind}
             onChange={(next) => {
-              setRaisesChosen(next === "raises");
               if (next === "winners" || next === "registrations") setTab(next);
             }}
-            options={[
-              ...kinds.map((value) => ({
-                value,
-                label: listName[value],
-                count: totalOf(view, value) ?? undefined,
-              })),
-              ...(raises
-                ? [
-                    {
-                      value: "raises" as const,
-                      label: "加注",
-                      count: raises.count,
-                    },
-                  ]
-                : []),
-            ]}
+            options={kinds.map((value) => ({
+              value,
+              label: listName[value],
+              count: totalOf(view, value) ?? undefined,
+            }))}
           />
         </div>
       )}
-      {!challenging && !raising && (
-        <RosterHeader kind={kind} unit={activity.unit.unit} />
-      )}
+      {!challenging && <RosterHeader kind={kind} unit={activity.unit.unit} />}
       {/* The list's own scroller: its end row is watched in it. */}
       <div className="view-scroll relative min-h-0 flex-1 overflow-y-auto overscroll-contain">
         {/* Bars until the first batch is in (not 还没有人领取), and each
             tab's list fades in over the other's. */}
-        <Swap
-          id={
-            raising
-              ? "raises"
-              : (pending ?? `rows:${challenging ? "challengers" : kind}`)
-          }
-        >
-          {raising ? (
-            raises.list
-          ) : pending === "loading" ? (
+        <Swap id={pending ?? `rows:${challenging ? "challengers" : kind}`}>
+          {pending === "loading" ? (
             <RosterSkeleton />
           ) : pending === "error" ? (
             <RosterRetry onRetry={() => void source.refetch()} />

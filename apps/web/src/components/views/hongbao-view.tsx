@@ -1,16 +1,16 @@
 import { LDC_UNIT } from "@hb/contracts";
 import { useRouter } from "@tanstack/react-router";
-import { useSetAtom } from "jotai";
-import { type RefObject, useEffect, useRef, useState } from "react";
+import { useAtom, useSetAtom } from "jotai";
+import { type RefObject, useEffect, useRef } from "react";
 import { useCoverLook } from "../../lib/activity-facts";
 import { cn } from "../../lib/cn";
 import type { HongbaoActivity } from "../../lib/hongbao";
 import { useActivityLive } from "../../lib/live";
 import { switchOverlay } from "../../lib/overlay";
+import { raiseOpenAtom } from "../../lib/raise";
 import { forgetRaiseReturn } from "../../lib/raise-return";
 import { useSessionUser } from "../../lib/session";
 import { activeUnitAtom } from "../../lib/units";
-import { useKeptOnceRequest } from "../balance/transfer";
 import { AuthorTools } from "../hongbao/author-tools";
 import { CodeEntry } from "../hongbao/code-section";
 import { InfoNote } from "../hongbao/details";
@@ -23,11 +23,14 @@ import { PageActions } from "../hongbao/page-actions";
 import { Sparks } from "../hongbao/parts";
 import { PasswordSection } from "../hongbao/passwords";
 import { PlayAgain } from "../hongbao/play-again";
-import { RaiseDialog, raiseOnceKey } from "../hongbao/raise-dialog";
-import { RaiseLine } from "../hongbao/raise-line";
+import { RaiseDialog } from "../hongbao/raise-dialog";
+import {
+  RaiseEntry,
+  useRaiseAccess,
+  useRaiseNews,
+} from "../hongbao/raise-entry";
 import { type HongbaoData, useHongbao } from "../hongbao/use-hongbao";
 import { useHongbaoPageData } from "../hongbao/use-hongbao-data";
-import { useOmniboxController } from "../omnibox/use-omnibox-controller";
 import { RefreshContext, RefreshNotice } from "../page/page";
 import { LoadError, usePageLoad } from "../page/page-state";
 import { useWindowInfo } from "../shell/window-info";
@@ -126,15 +129,19 @@ function HongbaoPage({
   }, [activity.unit, setUnit]);
   // 加注 (docs/raise-design.md): the 红包's own answer, the same for all.
   const user = useSessionUser();
-  const { openAccount } = useOmniboxController();
   const router = useRouter();
-  const [raising, setRaising] = useState(false);
   const { raise } = activity;
-  // One whose answer never came can still be asked about, 领完 or not.
-  const unsure = useKeptOnceRequest(raiseOnceKey(activity.id), user?.id ?? "");
-  const mayRaise =
-    Boolean(raise?.on && (raise.everyone || data.author)) ||
-    unsure.kept() !== undefined;
+  const access = useRaiseAccess(activity, data.author);
+  const news = useRaiseNews(activity);
+  const raised = (raise?.count ?? 0) > 0;
+  // Opened from the cover, the 加注名单 or the 附带网页's title bar.
+  const [raiseOpen, setRaiseOpen] = useAtom(raiseOpenAtom);
+  const raising = raiseOpen === activity.id;
+  useEffect(
+    () => () =>
+      setRaiseOpen((current) => (current === activity.id ? null : current)),
+    [activity.id, setRaiseOpen],
+  );
   // Back here: nothing left to go back to from 转入.
   useEffect(() => forgetRaiseReturn(activity.id), [activity.id]);
   const info = useWindowInfo();
@@ -179,23 +186,29 @@ function HongbaoPage({
         hongbao={hongbao}
         arriveFrom={arriveFrom}
         fromRed={fromRed}
-        raiseLine={(motions) => (
-          <RaiseLine
-            activity={activity}
-            mayRaise={mayRaise}
-            onList={() =>
-              switchOverlay(router, { panel: "roster", panelTab: "raises" })
-            }
-            onRaise={() => (user ? setRaising(true) : openAccount())}
-            motions={motions}
-          />
-        )}
+        raise={{
+          entry:
+            raised || access.mayRaise
+              ? (motions) => (
+                  <RaiseEntry
+                    activity={activity}
+                    onOpen={() =>
+                      raised
+                        ? switchOverlay(router, { panel: "raises" })
+                        : access.open()
+                    }
+                    motions={motions}
+                  />
+                )
+              : null,
+          news,
+        }}
       />
       {user && (raise || raising) && (
         <RaiseDialog
           key={user.id}
           open={raising}
-          onClose={() => setRaising(false)}
+          onClose={() => setRaiseOpen(null)}
           activity={activity}
           view={view}
           author={data.author}

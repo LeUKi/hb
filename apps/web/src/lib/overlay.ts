@@ -16,8 +16,6 @@ declare module "@tanstack/history" {
      * 红包 page it is the page's own.
      */
     panelFor?: string;
-    /** 名单弹窗 opened on its 加注 (docs/raise-design.md §3.1). */
-    panelTab?: "raises";
     /** History index of the entry the overlay was opened from. */
     overlayBase?: number;
   }
@@ -26,6 +24,7 @@ declare module "@tanstack/history" {
 export type Panel =
   | "account"
   | "roster"
+  | "raises"
   | "note"
   | "settings"
   | "judgments"
@@ -37,7 +36,6 @@ type Overlay = {
   omnibox?: "expanded";
   panel?: Panel;
   panelFor?: string;
-  panelTab?: "raises";
 };
 
 /** Push an overlay as its own history entry so system back closes it. */
@@ -50,7 +48,6 @@ export function openOverlay(router: Router, overlay: Overlay) {
     omnibox,
     panel,
     panelFor,
-    panelTab,
     overlayBase,
     ...rest
   } = state;
@@ -75,7 +72,6 @@ export function closeOverlay(router: Router) {
     omnibox,
     panel,
     panelFor,
-    panelTab,
     overlayBase,
     ...rest
   } = state;
@@ -97,7 +93,6 @@ export function switchOverlay(router: Router, overlay: Overlay) {
     omnibox,
     panel,
     panelFor,
-    panelTab,
     overlayBase,
     ...rest
   } = state;

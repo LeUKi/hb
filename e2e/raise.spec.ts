@@ -238,11 +238,12 @@ async function liveChannel(page: Page) {
 
 const unsureText =
   "没有收到结果，这笔加注可能已经加上了。再按一次确认加注会告诉你结果，不会重复扣。";
-const line = (page: Page) => page.locator('[data-hb-part="raise"]');
-const raiseButton = (page: Page) =>
-  line(page).getByRole("button", { name: "加注", exact: true });
-const listButton = (page: Page) =>
-  line(page).getByRole("button", { name: /^含加注/ });
+/** 加注名单's entry, beside the 名单入口 (docs/raise-design.md §3.1). */
+const listEntry = (page: Page) => page.locator("#raise-list-entry");
+const listDialog = (page: Page) =>
+  page.getByRole("dialog", { name: /^加注名单/ });
+const listAdd = (page: Page) =>
+  listDialog(page).getByRole("button", { name: "加注", exact: true });
 const dialog = (page: Page) =>
   page.getByRole("dialog", { name: "加注", exact: true });
 const submit = (page: Page) =>
@@ -253,44 +254,84 @@ const note = (page: Page, text: string) =>
     .and(page.locator(":not(.sr-only)"))
     .filter({ visible: true });
 
+/** Nobody has added yet: the entry opens it; else, 加注名单's 加注 does. */
 async function openDialog(page: Page) {
-  await raiseButton(page).click();
+  await listEntry(page).click();
+  await expect(dialog(page).or(listDialog(page))).toBeVisible();
+  if (await listDialog(page).isVisible()) await listAdd(page).click();
   await expect(dialog(page)).toBeVisible();
 }
 
-test.describe("红包页那一行", () => {
-  test("没人加过又不能加时没有这一行；能加时只有加注", async ({ page }) => {
+/** Its box beside the 名单入口's: the same line, to its right. */
+async function besideRoster(page: Page) {
+  const roster = await page.locator("#roster-entry").boundingBox();
+  const box = await listEntry(page).boundingBox();
+  return Boolean(
+    roster &&
+      box &&
+      Math.abs(box.y + box.height / 2 - (roster.y + roster.height / 2)) < 2 &&
+      box.x > roster.x + roster.width,
+  );
+}
+
+const face = (at: number) => ({
+  id: `face-${at}`,
+  username: `face${at}`,
+  displayName: `加注人${at}`,
+  avatarUrl: null,
+});
+
+test.describe("加注名单的入口", () => {
+  test("没人加过又不能加时没有；能加时在名单入口旁边，直接打开加注", async ({
+    page,
+  }) => {
     await mockSession(page, withFish);
     const state = await mockHongbao(page, publicActivity());
     await openApp(page, path);
     await expect(page.locator("#roster-entry")).toBeVisible();
-    await expect(line(page)).toHaveCount(0);
+    await expect(listEntry(page)).toHaveCount(0);
     // 加注的人 other than its sender need 允许加注.
     state.activity = publicActivity({ raise: { ...raiseOn, everyone: false } });
     await openApp(page, path);
     await expect(page.locator("#roster-entry")).toBeVisible();
-    await expect(line(page)).toHaveCount(0);
+    await expect(listEntry(page)).toHaveCount(0);
     state.activity = publicActivity({ raise: raiseOn });
     await openApp(page, path);
-    await expect(raiseButton(page)).toBeVisible();
-    await expect(listButton(page)).toHaveCount(0);
+    await expect(listEntry(page)).toHaveText("加注名单");
+    await expect.poll(() => besideRoster(page)).toBe(true);
+    await openDialog(page);
+    await expect(listDialog(page)).toHaveCount(0);
   });
 
-  test("有人加过：含加注和加注；网站开关关着或结束以后只剩含加注", async ({
+  test("有人加过：头像和加注名单，加注在里面；网站开关关着或结束以后只能看", async ({
     page,
   }) => {
     await mockSession(page, withFish);
-    const state = await mockHongbao(page, publicActivity({ raise: raised }));
-    await openApp(page, path);
-    await expect(listButton(page)).toHaveText("含加注 30.00（3 人）");
-    const right = (await raiseButton(page).boundingBox())?.x ?? 0;
-    expect(right).toBeGreaterThan(
-      (await listButton(page).boundingBox())?.x ?? 0,
+    const state = await mockHongbao(
+      page,
+      publicActivity({ raise: { ...raised, faces: [face(2), face(1)] } }),
     );
+    await openApp(page, path);
+    await expect(listEntry(page).locator(".hb-data-avatar")).toHaveCount(2);
+    await listEntry(page).click();
+    await expect(
+      listDialog(page).getByText("加注 5 笔，共 30.00 LDC", { exact: true }),
+    ).toBeVisible();
+    // Only who took part in the 名单弹窗: no switch to it here.
+    await expect(listDialog(page).getByRole("group")).toHaveCount(0);
+    await listAdd(page).click();
+    await expect(dialog(page)).toBeVisible();
+    // Esc: the 加注 window, then the list it was opened over.
+    await page.keyboard.press("Escape");
+    await expect(dialog(page)).toHaveCount(0);
+    await expect(listDialog(page)).toBeVisible();
+    await page.keyboard.press("Escape");
+    await expect(page.getByRole("dialog")).toHaveCount(0);
     state.activity = publicActivity({ raise: { ...raised, on: false } });
     await openApp(page, path);
-    await expect(listButton(page)).toBeVisible();
-    await expect(raiseButton(page)).toHaveCount(0);
+    await listEntry(page).click();
+    await expect(listDialog(page)).toBeVisible();
+    await expect(listAdd(page)).toHaveCount(0);
   });
 
   test("模糊的红包不写数，红包作者自己看得到，也能给自己加", async ({
@@ -314,13 +355,21 @@ test.describe("红包页那一行", () => {
       }),
     });
     await openApp(page, path);
-    await expect(listButton(page)).toHaveText("含加注（1 人）");
-    await expect(raiseButton(page)).toHaveCount(0);
+    await listEntry(page).click();
+    await expect(
+      listDialog(page).getByText("加注 2 笔", { exact: true }),
+    ).toBeVisible();
+    await expect(listAdd(page)).toHaveCount(0);
+    await page.keyboard.press("Escape");
+    await expect(page.getByRole("dialog")).toHaveCount(0);
     await page.unroute("**/api/session");
     await mockSession(page, author);
     await openApp(page, path);
-    await expect(listButton(page)).toHaveText("含加注 20.00（1 人）");
-    await openDialog(page);
+    await listEntry(page).click();
+    await expect(
+      listDialog(page).getByText("加注 2 笔，共 20.00 LDC", { exact: true }),
+    ).toBeVisible();
+    await listAdd(page).click();
     await expect(note(page, "还没领的：6 份")).toBeVisible();
   });
 
@@ -328,7 +377,7 @@ test.describe("红包页那一行", () => {
     await mockSession(page, null);
     await mockHongbao(page, publicActivity({ raise: raiseOn }));
     await openApp(page, path);
-    await raiseButton(page).click();
+    await listEntry(page).click();
     await expect(dialog(page)).toHaveCount(0);
     await expect(
       page.getByRole("button", { name: /登录/ }).last(),
@@ -336,7 +385,7 @@ test.describe("红包页那一行", () => {
     await expectPath(page, path);
   });
 
-  test("小红包皮上单独占一行", async ({ page }) => {
+  test("小红包皮上也在名单入口旁边", async ({ page }) => {
     await page.setViewportSize({ width: 390, height: 760 });
     await mockSession(page, withFish);
     const state = await mockHongbao(
@@ -361,7 +410,7 @@ test.describe("红包页那一行", () => {
       }),
     );
     await openApp(page, path);
-    await expect(raiseButton(page)).toBeVisible();
+    await expect(listEntry(page)).toBeVisible();
     await page
       .locator(".view-scroll")
       .first()
@@ -369,14 +418,7 @@ test.describe("红包页那一行", () => {
         element.scrollTop = 300;
       });
     await expect(page.locator('[data-cover="small"]')).toBeVisible();
-    await expect(listButton(page)).toBeVisible();
-    await expect
-      .poll(async () => {
-        const data = await page.locator("#roster-entry").boundingBox();
-        const row = await raiseButton(page).boundingBox();
-        return data && row ? row.y >= data.y + data.height - 1 : false;
-      })
-      .toBe(true);
+    await expect.poll(() => besideRoster(page)).toBe(true);
   });
 });
 
@@ -579,7 +621,7 @@ test.describe("加注弹窗", () => {
     await openApp(page, `/balance/${topup.id}`);
     await page.getByRole("link", { name: "回到刚才的红包" }).click();
     await expectPath(page, path);
-    await expect(raiseButton(page)).toBeVisible();
+    await expect(listEntry(page)).toBeVisible();
     // Opened again: nothing to go back to any more.
     await openApp(page, `/balance/${topup.id}`);
     await expect(shown(page, "转入").first()).toBeVisible();
@@ -641,9 +683,7 @@ test.describe("代码判定的加注（§10）", () => {
     expect(state.sent).toEqual([
       { requestId: expect.any(String), kind: "amount", amount: "13.00" },
     ]);
-    await expect(listButton(page)).toHaveText("含加注 13.00（1 人）", {
-      timeout: 8_000,
-    });
+    await expect(listEntry(page)).toHaveText("加注名单", { timeout: 8_000 });
   });
 });
 
@@ -680,14 +720,15 @@ test.describe("确认加注", () => {
       { requestId: expect.any(String), kind: "amount", amount: "13.00" },
     ]);
     await expect(
-      shown(page, `${viewer.displayName} 加金额 13.00 LDC`),
+      shown(page, `${viewer.displayName} 加注 13.00 LDC`),
     ).toBeVisible();
     await expect(page.locator('[data-hb-part="stats"]')).toContainText(
       "113.00",
     );
-    await expect(listButton(page)).toHaveText("含加注 13.00（1 人）", {
-      timeout: 8_000,
-    });
+    await expect(
+      shown(page, `${viewer.displayName} 加注 13.00 LDC`),
+    ).toHaveCount(0, { timeout: 8_000 });
+    await expect(listEntry(page)).toHaveText("加注名单");
   });
 
   test("回答丢了：写没有收到结果，关掉再打开还是那一笔，再按是同一个编号", async ({
@@ -814,7 +855,9 @@ test.describe("确认加注", () => {
       await expect(submit(page)).not.toHaveAttribute("aria-disabled", "true");
       await submit(page).click();
       await confirm.getByRole("button", { name: "确认加注" }).click();
-      await expect(page.getByRole("dialog")).toHaveCount(0);
+      // Back where it was opened: the page, or the 加注名单 once it has one.
+      await expect(confirm).toHaveCount(0);
+      await expect(dialog(page)).toHaveCount(0);
       expect(state.sent).toHaveLength(2);
       expect(state.sent[1]).toEqual(state.sent[0]);
     });
@@ -925,23 +968,24 @@ test.describe("小消息和加注名单", () => {
     const third = entry(3, { amount: "6.00", unit: "1.00" });
     const now = { ...raised, count: 3, people: 3, amount: "39.00" };
     push([third], now);
-    await expect(shown(page, "加注人3 加金额 6.00 LDC")).toBeVisible();
+    await expect(shown(page, "加注人3 加注 6.00 LDC")).toBeVisible();
     // Another within the four seconds: in its place, counted anew.
     push([entry(4), entry(5)], { ...now, count: 5 });
     await expect(shown(page, "刚刚有 2 笔加注，共 26.00 LDC")).toBeVisible();
     state.raises = [...state.raises, third, entry(4), entry(5)];
-    await expect(listButton(page)).toHaveText("含加注 39.00（3 人）", {
+    await expect(shown(page, "刚刚有 2 笔加注，共 26.00 LDC")).toHaveCount(0, {
       timeout: 8_000,
     });
-    await listButton(page).click();
+    await listEntry(page).click();
     const panel = page.getByRole("dialog", { name: "加注名单 · 3 人" });
     await expect(
       panel.getByText("加注 5 笔，共 39.00 LDC", { exact: true }),
     ).toBeVisible();
     const rows = panel.locator("ol > li");
     await expect(rows).toHaveCount(5);
-    await expect(rows.nth(0)).toContainText("加金额 13.00");
-    await expect(rows.nth(1)).toContainText("加名额 2 份，共 20.00");
+    await expect(rows.nth(0)).toContainText("13.00");
+    await expect(rows.nth(0)).not.toContainText("加金额");
+    await expect(rows.nth(1)).toContainText("2 份，共 20.00");
     await expect(rows.nth(2)).toContainText("每份加 1.00，共 6.00");
     const reads = state.listReads;
     push([entry(6, { amount: "7.00" })], {
@@ -952,12 +996,8 @@ test.describe("小消息和加注名单", () => {
     });
     const updated = page.getByRole("dialog", { name: "加注名单 · 4 人" });
     await expect(updated.locator("ol > li")).toHaveCount(6);
-    await expect(updated.locator("ol > li").last()).toContainText(
-      "加金额 7.00",
-    );
+    await expect(updated.locator("ol > li").last()).toContainText("7.00");
     expect(state.listReads).toBe(reads);
-    await updated.getByRole("button", { name: /^领取名单/ }).click();
-    await expect(page.getByRole("dialog", { name: /^领取名单/ })).toBeVisible();
   });
 
   test("模糊的红包：红包作者自己加的，小消息写数；打开弹窗时再读一次没领的份数", async ({
@@ -997,7 +1037,7 @@ test.describe("小消息和加注名单", () => {
     await submit(page).click();
     await page.getByRole("button", { name: "确认加注" }).click();
     await expect(page.getByRole("dialog")).toHaveCount(0);
-    const said = shown(page, `${viewer.displayName} 加金额 13.00 LDC`);
+    const said = shown(page, `${viewer.displayName} 加注 13.00 LDC`);
     await expect(said).toBeVisible();
     // The push of the same one has no numbers: what was said stays.
     const [made] = state.raises;
@@ -1010,7 +1050,7 @@ test.describe("小消息和加注名单", () => {
     await expect(page.getByText("给这个红包加注了")).toHaveCount(0);
   });
 
-  test("没到底时新的一笔只改笔数；限时开奖开奖前是报名名单和加注", async ({
+  test("没到底时新的一笔只改笔数；限时开奖的名单弹窗里没有加注", async ({
     page,
   }) => {
     await mockSession(page, withFish);
@@ -1023,26 +1063,28 @@ test.describe("小消息和加注名单", () => {
     );
     await openApp(page, path);
     await page.locator("#roster-entry").click();
-    const panel = page.getByRole("dialog");
-    await expect(
-      panel.getByRole("button", { name: /^报名名单/ }),
-    ).toBeVisible();
+    const panel = page.getByRole("dialog", { name: /^报名名单/ });
+    await expect(panel).toBeVisible();
     await expect(panel.getByRole("button", { name: /^中奖名单/ })).toHaveCount(
       0,
     );
+    await expect(panel.getByRole("button", { name: /^加注/ })).toHaveCount(0);
     expect(state.listReads).toBe(0);
-    await panel.getByRole("button", { name: /^加注/ }).click();
-    await expect(panel.locator("ol > li").first()).toContainText(
-      "加中奖名额 1 个，共 40.00",
+    await page.keyboard.press("Escape");
+    await expect(page.getByRole("dialog")).toHaveCount(0);
+    await listEntry(page).click();
+    const list = listDialog(page);
+    await expect(list.locator("ol > li").first()).toContainText(
+      "1 个中奖名额，共 40.00",
     );
     // Near its end, the next twenty; at the end, how many in all.
-    await panel.locator(".view-scroll").evaluate(async (element) => {
+    await list.locator(".view-scroll").evaluate(async (element) => {
       for (let step = 0; step < 40; step += 1) {
         element.scrollTop = element.scrollHeight;
         await new Promise((resolve) => setTimeout(resolve, 50));
       }
     });
-    await expect(panel.locator("ol > li")).toHaveCount(45);
+    await expect(list.locator("ol > li")).toHaveCount(45);
     await expect(shown(page, "共 45 笔").first()).toBeVisible();
   });
 });

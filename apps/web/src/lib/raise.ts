@@ -12,7 +12,7 @@ import {
   useMutation,
   useQueryClient,
 } from "@tanstack/react-query";
-import { useSetAtom, useStore } from "jotai";
+import { atom, useSetAtom, useStore } from "jotai";
 import { useEffect, useRef } from "react";
 import {
   activityKeys,
@@ -33,6 +33,12 @@ import { minorOf, shownAmount } from "./units";
 
 type RaisePage = { items: RaiseEntry[]; nextCursor: string | null };
 type MyRaisePage = { items: MyRaise[]; nextCursor: string | null };
+
+/**
+ * The 红包 whose 加注 window is open: its page draws it, and it is opened
+ * from the cover, the 加注名单 and the 附带网页's title bar (§3.1).
+ */
+export const raiseOpenAtom = atom<string | null>(null);
 
 export const raiseKeys = {
   /** `author`: its sender's own read, which has a 模糊 红包's numbers. */
@@ -287,7 +293,7 @@ export function raiseNewsText(items: RaiseEntry[], draw: boolean) {
   }
   const name = only.user.name || only.user.username;
   if (only.amount === undefined) return `${name} 给这个红包加注了`;
-  if (only.kind === "amount") return `${name} 加金额 ${ldc(only.amount)} LDC`;
+  if (only.kind === "amount") return `${name} 加注 ${ldc(only.amount)} LDC`;
   return `${name} ${sharesText(only.shares ?? 0, draw)}，共 ${ldc(only.amount)} LDC`;
 }
 
@@ -296,14 +302,17 @@ function sharesText(shares: number, draw: boolean) {
   return draw ? `加中奖名额 ${shares} 个` : `加名额 ${shares} 份`;
 }
 
-/** A row of 加注名单, its right end (§3.5). */
+/**
+ * A row of 加注名单, its right end (§3.5): the list is all 加注, so an
+ * amount is just its number; 名额 say how many.
+ */
 export function raiseRowText(item: RaiseEntry, draw: boolean) {
   if (item.amount === undefined)
     return item.kind === "amount" ? "加金额" : "加名额";
   if (item.kind === "shares")
-    return `${sharesText(item.shares ?? 0, draw)}，共 ${ldc(item.amount)}`;
+    return `${item.shares ?? 0} ${draw ? "个中奖名额" : "份"}，共 ${ldc(item.amount)}`;
   return item.unit === undefined
-    ? `加金额 ${ldc(item.amount)}`
+    ? ldc(item.amount)
     : `每份加 ${ldc(item.unit)}，共 ${ldc(item.amount)}`;
 }
 
@@ -314,7 +323,7 @@ export function myRaiseText(item: MyRaise) {
     : `加名额 ${item.shares} 份，共 ${ldc(item.amount)} 🐟`;
 }
 
-/** 名单弹窗's title and line while 加注 is chosen (§3.5). */
+/** 加注名单's title and the line under it (§3.5). */
 export function raiseListWords(raise: ActivityRaise) {
   return {
     title: `加注名单 · ${raise.people} 人`,

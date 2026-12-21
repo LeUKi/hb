@@ -1,18 +1,150 @@
 import type { RaiseEntry } from "@hb/contracts";
+import { Plus, X } from "lucide-react";
 import { AnimatePresence } from "motion/react";
-import { raiseRowText, useRaiseList } from "../../lib/raise";
+import { raiseListWords, raiseRowText, useRaiseList } from "../../lib/raise";
 import { clockLabel, fullTime } from "../../lib/roster-time";
 import { LazyListEnd, useQueryLazyList } from "../page/lazy-list";
 import { readFailed } from "../page/page-state";
+import { PanelDialog } from "../shell/panel-dialog";
 import { Avatar } from "../ui/avatar";
+import { Button } from "../ui/button";
 import { PersonName } from "../ui/person";
 import { ListItem, Swap } from "../ui/reveal";
 import { Squircle } from "../ui/squircle";
+import { PanelWait } from "./panel-wait";
+import { useRaiseAccess } from "./raise-entry";
 import { RosterRetry, RosterSkeleton } from "./roster";
+import type { HongbaoData } from "./use-hongbao";
+import { useHongbaoPageData } from "./use-hongbao-data";
 
 /**
- * 名单弹窗's 加注 (docs/raise-design.md §3.5): who added what, oldest first,
- * a new one at the end. Read as it is shown.
+ * 加注名单 (docs/raise-design.md §3.5): a dialog of its own, opened from
+ * its entry beside the 名单入口; the 名单弹窗 is only who took part. Focus
+ * returns to the entry.
+ */
+export function RaiseListDialog() {
+  return (
+    <PanelDialog
+      panel="raises"
+      triggerId="raise-list-entry"
+      labelledBy="raise-list-title"
+    >
+      {(activityId, close) => (
+        <RaiseListBody activityId={activityId} onClose={close} />
+      )}
+    </PanelDialog>
+  );
+}
+
+function RaiseListBody({
+  activityId,
+  onClose,
+}: {
+  activityId: string;
+  onClose: () => void;
+}) {
+  const page = useHongbaoPageData(activityId);
+  if (!page.data)
+    return (
+      <PanelWait
+        titleId="raise-list-title"
+        title="加注名单"
+        page={page}
+        onClose={onClose}
+      />
+    );
+  return (
+    <RaiseListContent
+      data={page.data}
+      viewer={page.identity.user?.id ?? null}
+      onClose={onClose}
+    />
+  );
+}
+
+/**
+ * The 红包 named as the 名单弹窗 names it, how many 加注 and how much, and
+ * on that line's end 加注 itself: the 加注 window opens over this one.
+ */
+function RaiseListContent({
+  data,
+  viewer,
+  onClose,
+}: {
+  data: Pick<HongbaoData, "activity" | "author">;
+  viewer: string | null;
+  onClose: () => void;
+}) {
+  const { activity } = data;
+  const { raise } = activity;
+  const access = useRaiseAccess(activity, data.author);
+  const count = raise?.count ?? 0;
+  const words = raise
+    ? raiseListWords(raise)
+    : { title: "加注名单", meta: "还没有人加注" };
+  const author = activity.author.displayName;
+  return (
+    <>
+      <header className="grid gap-1 px-5 pt-4 pb-3">
+        <div className="flex items-center justify-between gap-3">
+          <h2 id="raise-list-title" className="text-lg font-semibold text-ink">
+            {words.title}
+          </h2>
+          <Button
+            variant="ghost"
+            size="icon-sm"
+            aria-label="关闭"
+            className="-mr-2 shrink-0"
+            onClick={onClose}
+          >
+            <X />
+          </Button>
+        </div>
+        <p className="flex min-w-0 items-center gap-1.5 text-sm text-ink-2">
+          <Avatar name={author} src={activity.author.avatarUrl} size={18} />
+          <span className="truncate">
+            {author}的红包 · {activity.title}
+          </span>
+        </p>
+        <div className="flex min-h-8 items-center justify-between gap-3">
+          <p className="text-xs text-ink-3">{words.meta}</p>
+          {access.mayRaise && (
+            <Button
+              id="raise-list-add"
+              size="xs"
+              className="-mr-1 shrink-0"
+              aria-haspopup="dialog"
+              onClick={access.open}
+            >
+              <Plus />
+              加注
+            </Button>
+          )}
+        </div>
+      </header>
+      {/* The list's own scroller: its end row is watched in it. */}
+      <div className="view-scroll relative min-h-0 flex-1 overflow-y-auto overscroll-contain">
+        {count > 0 ? (
+          <RaiseList
+            activityId={activity.id}
+            author={data.author ? viewer : null}
+            count={count}
+            draw={activity.mode === "timed_draw"}
+            viewer={viewer}
+          />
+        ) : (
+          <p className="px-6 pt-6 pb-8 text-center text-sm text-ink-3">
+            还没有人加注
+          </p>
+        )}
+      </div>
+    </>
+  );
+}
+
+/**
+ * 加注名单's rows (§3.5): who added what, oldest first, a new one at the
+ * end. Read as it is shown.
  */
 export function RaiseList({
   activityId,
