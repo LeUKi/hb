@@ -206,6 +206,8 @@ describe("a 红包 with 加注, as read", () => {
       everyone: false,
       count: 2,
       people: 1,
+      // Who added (its sender, here) is public, as on the 加注名单.
+      faces: [expect.objectContaining({ id: author.id })],
     });
     // The total is public, as it was; what was added, and how many, is not.
     expect(activity.quantity).toEqual({ mode: "fuzzy", level: "plenty" });

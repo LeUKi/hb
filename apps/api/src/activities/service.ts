@@ -148,7 +148,7 @@ import {
   publicDrawProof,
   sealQueue,
 } from "./random-proof";
-import { rosterPreview } from "./roster-preview";
+import { raiseFaces, rosterPreview } from "./roster-preview";
 import {
   type ActivityRow,
   activityWriteGuard,
@@ -665,25 +665,36 @@ export async function getPublicActivity(
   const sender = row.authorId === viewerId;
   const status = activityStatus(row);
   const takes = takesRaises(row);
-  const [drawProof, scope, judge, pool, funds, viewers, settings, judgeTakes] =
-    await Promise.all([
-      publicDrawProof(env, row),
-      publicScopeWithPeople(env, configuration(row).scope),
-      publicJudge(env, row),
-      row.participationMode === "code" ? ledgerPool(env, row.id) : null,
-      // 商户余额不足: claims wait (docs/payout-stop-design.md §6).
-      fundsPausedOf(env, row),
-      // 在看人数 once it is over (docs/viewer-stats-design.md §3).
-      status === "ended" || status === "archived"
-        ? storedViewerStats(env, row.id)
-        : null,
-      // 🐟额设置, one read for 附带网页's switch and 加注's (raise-design §4.8).
-      takes || (configuration(row).pageUrl && row.pageStoppedAt === null)
-        ? readBalanceSettings(env)
-        : null,
-      // 代码判定: its 判定器 says whether it takes 加注 (raise-design §10).
-      takes ? judgeTakesRaises(env, row) : false,
-    ]);
+  const [
+    drawProof,
+    scope,
+    judge,
+    pool,
+    funds,
+    viewers,
+    settings,
+    judgeTakes,
+    faces,
+  ] = await Promise.all([
+    publicDrawProof(env, row),
+    publicScopeWithPeople(env, configuration(row).scope),
+    publicJudge(env, row),
+    row.participationMode === "code" ? ledgerPool(env, row.id) : null,
+    // 商户余额不足: claims wait (docs/payout-stop-design.md §6).
+    fundsPausedOf(env, row),
+    // 在看人数 once it is over (docs/viewer-stats-design.md §3).
+    status === "ended" || status === "archived"
+      ? storedViewerStats(env, row.id)
+      : null,
+    // 🐟额设置, one read for 附带网页's switch and 加注's (raise-design §4.8).
+    takes || (configuration(row).pageUrl && row.pageStoppedAt === null)
+      ? readBalanceSettings(env)
+      : null,
+    // 代码判定: its 判定器 says whether it takes 加注 (raise-design §10).
+    takes ? judgeTakesRaises(env, row) : false,
+    // The 加注名单入口's faces, once someone has (raise-design §3.1).
+    row.openedAt !== null ? raiseFaces(env, row) : [],
+  ]);
   const sentBy = await author(env, row.authorId);
   const projected = withPageSwitch(
     projectPublicActivity(row, sentBy.shown),
@@ -697,6 +708,7 @@ export async function getPublicActivity(
         sentBy.active &&
         judgeTakes,
     ),
+    faces,
   );
   return {
     ...projected,

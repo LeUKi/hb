@@ -1,7 +1,8 @@
 import type { RosterPreviewPerson } from "@hb/contracts";
-import { and, asc, desc, eq } from "drizzle-orm";
+import { and, asc, desc, eq, max } from "drizzle-orm";
 import { createDb } from "../db/client";
 import {
+  activityRaises,
   activityRegistrations,
   claims,
   rewardInventory,
@@ -83,4 +84,43 @@ export async function rosterPreview(
     .where(eq(claims.activityId, activity.id))
     .orderBy(desc(claims.claimedAt), desc(claims.id))
     .limit(size);
+}
+
+/** How far back the 加注名单入口's faces look (docs/raise-design.md §3.1). */
+const RAISES_LOOKED_AT = 30;
+
+/**
+ * Up to three who added to it lately, newest first, for the 加注名单入口:
+ * the last 30 加注 off (activity_id, seq), one face per person.
+ */
+export async function raiseFaces(
+  env: ApiBindings,
+  activity: ActivityRow,
+): Promise<RosterPreviewPerson[]> {
+  if (activity.raiseCount === 0) return [];
+  const db = createDb(env.DB);
+  const latest = db
+    .select({ userId: activityRaises.userId, seq: activityRaises.seq })
+    .from(activityRaises)
+    .where(eq(activityRaises.activityId, activity.id))
+    .orderBy(desc(activityRaises.seq))
+    .limit(RAISES_LOOKED_AT)
+    .as("latest");
+  const people = db
+    .select({ userId: latest.userId, last: max(latest.seq).as("last") })
+    .from(latest)
+    .groupBy(latest.userId)
+    .orderBy(desc(max(latest.seq)))
+    .limit(3)
+    .as("people");
+  return db
+    .select({
+      id: users.id,
+      username: users.username,
+      displayName: users.displayName,
+      avatarUrl: users.avatarUrl,
+    })
+    .from(people)
+    .innerJoin(users, eq(users.id, people.userId))
+    .orderBy(desc(people.last));
 }

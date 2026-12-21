@@ -108,12 +108,13 @@ export function hidesRaises(row: ActivityRow) {
 /**
  * The 加注 on its public read: the same for whoever looks, so the live push
  * carries it. `switchedOn`: the site's two switches, and for 代码判定 its
- * 判定器's own say (judgeTakesRaises). Nothing while it can have none and
- * has none.
+ * 判定器's own say (judgeTakesRaises); `faces`, the 加注名单入口's
+ * (raiseFaces). Nothing while it can have none and has none.
  */
 export function activityRaise(
   row: ActivityRow,
   switchedOn: boolean,
+  faces: ActivityRaise["faces"] = [],
 ): ActivityRaise | undefined {
   const on = switchedOn && takesRaises(row);
   if (!on && row.raiseCount === 0) return undefined;
@@ -122,6 +123,7 @@ export function activityRaise(
     everyone: row.allowRaise,
     count: row.raiseCount,
     people: row.raisePeople,
+    ...(faces.length > 0 ? { faces } : {}),
     ...(hidesRaises(row)
       ? {}
       : { amount: formatAmount(row.raisedMinor), shares: row.raisedShares }),

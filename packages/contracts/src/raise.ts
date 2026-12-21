@@ -12,6 +12,7 @@ import {
   type LdcMoney,
 } from "./index";
 import { amountToMinor, formatAmount, moneySchema } from "./payments";
+import type { PublicUserProfile } from "./profile";
 
 export const RAISE_LIMITS = {
   /** What one 加注 takes is at least 1 🐟, whatever it adds. */
@@ -151,6 +152,11 @@ export type ActivityRaise = {
   /** What they added in all; absent when 模糊. */
   amount?: string;
   shares?: number;
+  /**
+   * Up to three who added lately, newest first, for the 加注名单入口
+   * (docs/raise-design.md §3.1); absent while nobody has.
+   */
+  faces?: (PublicUserProfile & { id: string })[];
 };
 
 /** One 加注 in GET /api/activities/:id/proof, as its check needs it. */

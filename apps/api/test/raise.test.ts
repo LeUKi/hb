@@ -754,12 +754,18 @@ describe("who may 加注", () => {
     expect((await raise(helper, id, amount)).status).toBe(200);
     await change(false);
     await refused(helper, id, amount, 403, "RAISE_NOT_ALLOWED");
-    expect((await raise(author, id, amount)).activity.raise).toMatchObject({
+    const last = (await raise(author, id, amount)).activity.raise;
+    expect(last).toMatchObject({
       on: true,
       everyone: false,
       count: 3,
       people: 2,
     });
+    // The 加注名单入口's faces: one each, the latest first (§3.1).
+    expect(last?.faces?.map((person) => person.id)).toEqual([
+      author.id,
+      helper.id,
+    ]);
   });
 
   it("only its author on a 模糊 one", async () => {
