@@ -129,11 +129,15 @@ export function startPage(options: {
   /** 链接参数 (--param): the ?p= the 红包 page is opened with. */
   param?: string;
   live?: boolean;
+  /** --local: the service on this computer that answers the judge's { url, token: true } addresses and its meta.page. */
+  local?: string | null;
   print?: Print;
 }): Promise<{
   hostUrl: string;
   pageUrl: string;
   network: string[] | null;
+  /** The service the page is passed through to (meta.page under an 地址参数, or --local), or null. */
+  served: string | null;
   /** --play: simulate.json's submissions, judged in order. */
   play(say?: Print): Promise<void>;
   close(): Promise<void>;

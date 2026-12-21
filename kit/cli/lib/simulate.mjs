@@ -27,6 +27,7 @@ import {
   KitError,
   keyLines,
   localAddressLines,
+  localOrigin,
   readLocalKeys,
   readProjectFile,
   readText,
@@ -54,11 +55,12 @@ import {
 
 const HEX64 = /^[0-9a-f]{64}$/;
 
-/** `--seed x` or `--seed=x`, `--live`, and the file, if one is named. */
+/** `--seed x` or `--seed=x`, `--live`, `--local http://127.0.0.1:8796`, and the file, if one is named. */
 function readArgs(args) {
   let seed;
   let file;
   let live = false;
+  let local = null;
   for (let index = 0; index < args.length; index += 1) {
     const arg = args[index];
     if (arg === "--seed") {
@@ -67,9 +69,17 @@ function readArgs(args) {
       if (seed === undefined) throw new KitError("--seed 后面要写一个种子");
     } else if (arg.startsWith("--seed=")) seed = arg.slice("--seed=".length);
     else if (arg === "--live") live = true;
-    else if (!arg.startsWith("--")) file = arg;
+    else if (arg === "--local" || arg.startsWith("--local=")) {
+      let value = arg.slice("--local=".length);
+      if (arg === "--local") {
+        index += 1;
+        value = args[index] ?? "";
+      }
+      local = localOrigin(value);
+      live = true;
+    } else if (!arg.startsWith("--")) file = arg;
   }
-  return { seed, file, live };
+  return { seed, file, live, local };
 }
 
 /** A seed as written: 64 hex digits as they are, anything else hashed into one. */
@@ -272,6 +282,7 @@ export async function simulateCommand({
     : null;
   const sandbox = await openSandbox(code, {
     live: options.live,
+    local: options.local,
     keys,
     params: read.plan.params,
     token:
@@ -357,9 +368,11 @@ export async function simulateCommand({
     );
   if (sandbox.addresses)
     print(
-      options.live
-        ? `联网：${sandbox.addresses.join("、")}（--live：从这台电脑真的发出去）`
-        : `联网：${sandbox.addresses.join("、")}（请求拿 simulate.json 里写的 fetch 当返回；加 --live 真的发出去）`,
+      options.local
+        ? `联网：${sandbox.addresses.join("、")}（--local：带 X-Hb-Token 的请求改发到 ${options.local}，路径不变）`
+        : options.live
+          ? `联网：${sandbox.addresses.join("、")}（--live：从这台电脑真的发出去）`
+          : `联网：${sandbox.addresses.join("、")}（请求拿 simulate.json 里写的 fetch 当返回；加 --live 真的发出去）`,
     );
   const judged = [];
   let failed = 0;

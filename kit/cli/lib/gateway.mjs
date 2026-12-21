@@ -111,11 +111,17 @@ export default {
     for (const key of JSON.parse(env.KEYS ?? "[]"))
       if (allowedBy([key.to], request.url)) headers.set(key.header, key.value);
     const token = JSON.parse(env.TOKEN ?? "null");
-    if (token && allowedBy(token.addresses, request.url))
-      headers.set("x-hb-token", await tokenFor(token, request.url));
+    const own = token && allowedBy(token.addresses, request.url);
+    // --local: a { url, token: true } address answered by the service on
+    // this computer, same path; the token's aud is the address asked.
+    const target =
+      own && env.LOCAL
+        ? `${env.LOCAL}${new URL(request.url).pathname}${new URL(request.url).search}`
+        : request.url;
+    if (own) headers.set("x-hb-token", await tokenFor(token, target));
     let response;
     try {
-      response = await fetch(request.url, {
+      response = await fetch(target, {
         method,
         headers,
         ...(body.length > 0 ? { body } : {}),

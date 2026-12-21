@@ -34,6 +34,7 @@ import {
   KitError,
   keyLines,
   localAddressLines,
+  localOrigin,
   readLocalKeys,
   readText,
 } from "./files.mjs";
@@ -93,7 +94,7 @@ const TYPES = {
 const iso = (ms) => new Date(ms).toISOString();
 const characters = (text) => [...text].length;
 
-/** `[folder]`, `--port 8730`, `--cooldown 3`, `--param abc`, `--live`, `--shot`, `--play`. */
+/** `[folder]`, `--port 8730`, `--cooldown 3`, `--param abc`, `--live`, `--local http://127.0.0.1:8796`, `--shot`, `--play`. */
 function readArgs(args) {
   const options = {
     folder: null,
@@ -101,6 +102,7 @@ function readArgs(args) {
     cooldown: 0,
     param: null,
     live: false,
+    local: null,
     shot: false,
     play: false,
   };
@@ -127,6 +129,9 @@ function readArgs(args) {
       options.param = value();
       if (!/^[A-Za-z0-9_-]{1,64}$/.test(options.param))
         throw new KitError("--param 要是 1–64 个字母、数字、- 或 _");
+    } else if (name === "--local") {
+      options.local = localOrigin(value());
+      options.live = true;
     } else if (arg === "--live") options.live = true;
     else if (arg === "--shot") options.shot = true;
     else if (arg === "--play") options.play = true;
@@ -610,6 +615,7 @@ export async function startPage({
   cooldown = 0,
   param = null,
   live = false,
+  local = null,
   print = console.log,
 }) {
   const code = await readText(join(root, "judge.js"), "judge.js");
@@ -834,7 +840,8 @@ export async function startPage({
     throw error;
   }
   sandbox = await openSandbox(code, {
-    live,
+    live: live || local !== null,
+    local,
     keys,
     params: plan.params,
     // What the judgment's requests carry (judge-address §12.5).
@@ -870,10 +877,13 @@ export async function startPage({
     print(line);
   // meta.page under an 地址参数: the service there, not page/.
   const pageRef = sandbox.declarations.meta?.page;
+  // --local: a meta.page written as an address, from the service here.
   served =
     typeof pageRef === "object"
       ? pageOf(sandbox.declarations.meta, params.values, { local: true })
-      : null;
+      : local && typeof pageRef === "string"
+        ? `${local}${new URL(pageRef).pathname}`
+        : null;
   if (typeof pageRef === "object" && !served)
     await fail(
       `meta.page 放在地址参数 ${pageRef.param} 下：simulate.json 的 params 里要填 ${pageRef.param}`,
@@ -929,6 +939,7 @@ export async function pageCommand({
       out: join(cwd, "shots"),
       play: options.play,
       live: options.live,
+      local: options.local,
       print,
     });
   const page = await startPage({ root, ...options, print });
@@ -940,9 +951,11 @@ export async function pageCommand({
   );
   if (page.network)
     print(
-      options.live
-        ? `联网：${page.network.join("、")}（--live：从这台电脑真的发出去）`
-        : `联网：${page.network.join("、")}（请求没有返回；加 --live 真的发出去）`,
+      options.local
+        ? `联网：${page.network.join("、")}（--local：带 X-Hb-Token 的请求改发到 ${options.local}，路径不变）`
+        : options.live
+          ? `联网：${page.network.join("、")}（--live：从这台电脑真的发出去）`
+          : `联网：${page.network.join("、")}（请求没有返回；加 --live 真的发出去）`,
     );
   if (options.cooldown > 0)
     print(`冷却：每人每次提交后等 ${options.cooldown} 秒`);
@@ -1004,8 +1017,15 @@ async function browserOf() {
  * sheet up), and what went wrong in the page: its errors, requests that failed,
  * whether it reached the SDK. Not 0 when something did.
  */
-export async function shotCommand({ root, out, play, live, print }) {
-  const page = await startPage({ root, port: 0, live, print: () => {} });
+export async function shotCommand({
+  root,
+  out,
+  play,
+  live,
+  local = null,
+  print,
+}) {
+  const page = await startPage({ root, port: 0, live, local, print: () => {} });
   let browser;
   try {
     if (play) {

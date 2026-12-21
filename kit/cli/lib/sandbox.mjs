@@ -155,6 +155,7 @@ export async function openSandbox(
     keys = {},
     params = {},
     token = null,
+    local = null,
   } = {},
 ) {
   const { Miniflare, convertV4MiniflareOptions } = await loadMiniflare();
@@ -195,6 +196,7 @@ export async function openSandbox(
             KEYS: JSON.stringify(keyed),
             HONGBAO: TEST_HONGBAO_ID,
             TOKEN: JSON.stringify(signing),
+            LOCAL: local ?? "",
           },
         },
       ],

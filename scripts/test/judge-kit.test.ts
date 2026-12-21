@@ -1735,6 +1735,92 @@ describe("附带网页", () => {
     );
   });
 
+  it("--local: the judge's { url, token: true } requests and its meta.page answered by a service on this computer", async () => {
+    const { createServer } = await import("node:http");
+    const asked: { path: string; token: string | null; body: string }[] = [];
+    const service = createServer((request, response) => {
+      const chunks: Buffer[] = [];
+      request.on("data", (chunk: Buffer) => chunks.push(chunk));
+      request.on("end", () => {
+        asked.push({
+          path: request.url ?? "",
+          token: (request.headers["x-hb-token"] as string) ?? null,
+          body: Buffer.concat(chunks).toString("utf8"),
+        });
+        if (request.url?.startsWith("/play/"))
+          return response
+            .writeHead(200, { "content-type": "text/html; charset=utf-8" })
+            .end(
+              '<script src="https://hb.lafi.sh/sdk/v1.js"></script><p>本机的网页</p>',
+            );
+        response
+          .writeHead(200, { "content-type": "application/json" })
+          .end(JSON.stringify({ add: 25 }));
+      });
+    });
+    await new Promise<void>((done) => service.listen(0, "127.0.0.1", done));
+    const address = service.address();
+    if (!address || typeof address === "string") throw new Error("NO_PORT");
+    const local = `http://127.0.0.1:${address.port}`;
+    const dir = kit({
+      "judge.js": `export const meta = { name: "本机联调", page: "https://game.example.com/play/" };
+export const network = [{ url: "https://game.example.com/api/", token: true }];
+export async function judge({ user }) {
+  try {
+    const answer = await (await fetch("https://game.example.com/api/judge?x=1", { method: "POST", body: JSON.stringify({ id: user.id }) })).json();
+    return { add: answer.add, settle: true, message: "收到" };
+  } catch {
+    return { message: "连不上" };
+  }
+}`,
+      "simulate.json": {
+        hongbao: { title: "本机联调", total: 1000 },
+        submissions: [{ who: "小明", input: "来" }],
+      },
+    });
+    try {
+      const simulated = await run(simulateCommand, {
+        dir,
+        args: ["--local", local],
+      });
+      expect(simulated.exitCode).toBe(0);
+      expect(simulated.lines.join("\n")).toContain(
+        `--local：带 X-Hb-Token 的请求改发到 ${local}，路径不变`,
+      );
+      expect(simulated.lines.join("\n")).toContain("结算 0.25");
+      const judged = asked.find((item) => item.path === "/api/judge?x=1");
+      expect(judged?.body).toBe(JSON.stringify({ id: 10001 }));
+      const claims = JSON.parse(
+        Buffer.from(
+          (judged?.token ?? "").split(".")[1] ?? "",
+          "base64url",
+        ).toString("utf8"),
+      );
+      // Signed for the address asked, as the site signs for the one online.
+      expect(claims).toMatchObject({ aud: local, judge: "test" });
+      expect(claims.iss).toMatch(/^http:\/\/127\.0\.0\.1:\d+\/judge$/);
+      const page = await startPage({
+        root: dir,
+        port: 0,
+        local,
+        print: () => {},
+      });
+      try {
+        expect(page.served).toBe(`${local}/play/`);
+        const html = await (await fetch(`${page.pageUrl}/play/`)).text();
+        expect(html).toContain("本机的网页");
+        expect(html).toContain(`<script src="${page.hostUrl}/sdk/v1.js">`);
+      } finally {
+        await page.close();
+      }
+      await expect(
+        run(simulateCommand, { dir, args: ["--local", "https://a.dev"] }),
+      ).rejects.toThrow("--local 要写本机服务的地址");
+    } finally {
+      await new Promise((done) => service.close(done));
+    }
+  });
+
   it("npm run page: the 红包 page and the page on two addresses, the SDK pointed here, submissions judged by judge.js", async () => {
     const lines: string[] = [];
     const page = await startPage({

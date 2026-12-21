@@ -97,3 +97,24 @@ export const bytesOf = (text) => new TextEncoder().encode(text).length;
 export function sizeText(bytes) {
   return bytes < 1024 ? `${bytes} 字节` : `${(bytes / 1024).toFixed(1)} KB`;
 }
+
+/**
+ * --local: the origin of the service on this computer that stands in for
+ * the judge's own site (http, localhost or 127.0.0.1).
+ */
+export function localOrigin(value) {
+  let url;
+  try {
+    url = new URL(value);
+  } catch {
+    url = null;
+  }
+  if (
+    url?.protocol !== "http:" ||
+    !["localhost", "127.0.0.1"].includes(url.hostname)
+  )
+    throw new KitError(
+      "--local 要写本机服务的地址，比如 http://127.0.0.1:8796",
+    );
+  return url.origin;
+}
