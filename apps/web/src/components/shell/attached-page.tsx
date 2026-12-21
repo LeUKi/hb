@@ -45,6 +45,7 @@ import {
   useState,
   useSyncExternalStore,
 } from "react";
+import { flushSync } from "react-dom";
 import { activityKeys, type PublicActivityDetail } from "../../lib/activities";
 import { activityPath, useCurrentActivityId } from "../../lib/activity-route";
 import { useBootGone } from "../../lib/boot";
@@ -1158,14 +1159,30 @@ function Divider({
   );
 }
 
+/** Which lower corner the pill is in: where the viewer last left it. */
+const DOCK_SIDE = "hb.attached-page-dock";
+type DockSide = "left" | "right";
+
+function rememberedSide(): DockSide {
+  try {
+    return localStorage.getItem(DOCK_SIDE) === "left" ? "left" : "right";
+  } catch {
+    return "right";
+  }
+}
+
+/** Let go faster than this sideways, it goes that way. */
+const DOCK_FLICK = 600;
+
 /**
  * 停靠 (§2.8): a page that is loaded but out of sight stays on the screen,
  * and only × there closes it, with whatever it was playing. A page that is
  * not closed is always seen. On a wide screen its window narrows to a strip
  * beside the 红包 window (SideWindow's `rail`); on a narrow one its 红包's
- * page has the sheet's bar, and every other page this pill in the lower
- * right corner: its mark goes back to the 红包's page and pulls the sheet
- * up.
+ * page has the sheet's bar, and every other page this pill in a lower
+ * corner: its mark goes back to the 红包's page and pulls the sheet up. It
+ * can be dragged out of the way (2026-12-21, the user): let go, it goes to
+ * the lower corner on that side, and stays in it.
  */
 function DockPill({
   host,
@@ -1180,12 +1197,51 @@ function DockPill({
 }) {
   const reduced = useReducedMotionPref();
   const open = `回到红包页，展开附带网页：${host}`;
+  const [side, setSide] = useState<DockSide>(rememberedSide);
+  const out = side === "right" ? "130%" : "-130%";
+  const x = useMotionValue(0);
+  const y = useMotionValue(0);
+  const pill = useRef<HTMLDivElement>(null);
+  // A drag ends in a click too: that click is not a tap.
+  const dragged = useRef(false);
+  const tap = (action: () => void) => () => {
+    if (!dragged.current) action();
+  };
+  const land = (velocity: number) => {
+    const box = pill.current?.getBoundingClientRect();
+    if (!box) return;
+    let to: DockSide =
+      box.left + box.width / 2 < window.innerWidth / 2 ? "left" : "right";
+    if (velocity > DOCK_FLICK) to = "right";
+    if (velocity < -DOCK_FLICK) to = "left";
+    if (to !== side) {
+      // Held in its corner on the other side, from where it was let go.
+      flushSync(() => setSide(to));
+      const moved = pill.current?.getBoundingClientRect();
+      if (moved) x.set(x.get() + box.left - moved.left);
+      try {
+        localStorage.setItem(DOCK_SIDE, to);
+      } catch {
+        // Not kept (a private window): next time it is on the right.
+      }
+    }
+    const home = reduced
+      ? { duration: 0 }
+      : { type: "spring" as const, stiffness: 420, damping: 34 };
+    animate(x, 0, home);
+    animate(y, 0, home);
+  };
   return (
     <motion.div
       data-page-dock=""
-      className="fixed right-3 bottom-[max(0.75rem,var(--safe-bottom))] z-40"
+      data-side={side}
+      className={`fixed bottom-[max(0.75rem,var(--safe-bottom))] z-40 ${
+        side === "right"
+          ? "right-[calc(0.75rem+var(--safe-right))]"
+          : "left-[calc(0.75rem+var(--safe-left))]"
+      }`}
       // In from the edge as the sheet goes, out to it again.
-      initial={{ x: "130%", opacity: 0 }}
+      initial={{ x: out, opacity: 0 }}
       animate={{
         x: 0,
         opacity: 1,
@@ -1196,35 +1252,50 @@ function DockPill({
         },
       }}
       exit={{
-        x: "130%",
+        x: out,
         opacity: 0,
         transition: { duration: reduced ? 0 : 0.2, ease },
       }}
       inert={inert}
     >
-      <SquirclePlate className="pop-plate" radius={radius.pop} />
-      <Squircle radius={radius.pop}>
-        <div className="glass-pop relative flex items-center gap-1 p-1.5">
-          <button
-            type="button"
-            aria-label={open}
-            title={open}
-            onClick={onOpen}
-            className="flex items-center rounded-full"
-          >
-            <PageMark />
-          </button>
-          <Button
-            variant="ghost"
-            size="icon-xs"
-            aria-label="关闭附带网页"
-            title="关闭附带网页"
-            onClick={onClose}
-          >
-            <X />
-          </Button>
-        </div>
-      </Squircle>
+      <motion.div
+        ref={pill}
+        className="relative touch-none"
+        style={{ x, y }}
+        drag
+        dragMomentum={false}
+        onPointerDown={() => {
+          dragged.current = false;
+        }}
+        onDragStart={() => {
+          dragged.current = true;
+        }}
+        onDragEnd={(_, info) => land(info.velocity.x)}
+      >
+        <SquirclePlate className="pop-plate" radius={radius.pop} />
+        <Squircle radius={radius.pop}>
+          <div className="glass-pop relative flex items-center gap-1 p-1.5">
+            <button
+              type="button"
+              aria-label={open}
+              title={open}
+              onClick={tap(onOpen)}
+              className="flex items-center rounded-full"
+            >
+              <PageMark />
+            </button>
+            <Button
+              variant="ghost"
+              size="icon-xs"
+              aria-label="关闭附带网页"
+              title="关闭附带网页"
+              onClick={tap(onClose)}
+            >
+              <X />
+            </Button>
+          </div>
+        </Squircle>
+      </motion.div>
     </motion.div>
   );
 }

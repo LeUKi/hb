@@ -646,6 +646,73 @@ test.describe("附带网页", () => {
     await expect(bar).toBeVisible();
   });
 
+  test("手机：小圆钮可以拖开，松手停到那一边的下角，下次还在那边；拖完松手不算点", async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.emulateMedia({ reducedMotion: "reduce" });
+    await mockSession(page, viewer);
+    await mock(page);
+    await openApp(page, path);
+    await page
+      .getByRole("button", { name: "上拉查看附带网页：puzzle.example.com" })
+      .click();
+    await expect(
+      page.locator("iframe[title='puzzle.example.com 的网页']"),
+    ).toHaveCount(1);
+    await page.getByRole("button", { name: "收起", exact: true }).click();
+    await page.getByRole("link", { name: "首页" }).click();
+    const dock = page.locator("[data-page-dock]");
+    const mark = dock.getByRole("button", {
+      name: "回到红包页，展开附带网页：puzzle.example.com",
+    });
+    await expect(mark).toBeVisible();
+    await expect(dock).toHaveAttribute("data-side", "right");
+    const dragTo = async (x: number, y: number) => {
+      const at = await mark.boundingBox();
+      if (!at) throw new Error("no pill");
+      await page.mouse.move(at.x + at.width / 2, at.y + at.height / 2);
+      await page.mouse.down();
+      await page.mouse.move(x + 40, y + 40, { steps: 6 });
+      await page.mouse.move(x, y, { steps: 6 });
+      await page.mouse.up();
+    };
+    // Its bottom where it rests: 12 above the screen's, within the pill.
+    const resting = async () => {
+      const at = await mark.boundingBox();
+      return at ? Math.round(at.y + at.height) : 0;
+    };
+    const restingAt = await resting();
+    // Up and over the middle: in the lower left corner, and the drag was
+    // no tap (still here).
+    await dragTo(120, 420);
+    await expect(dock).toHaveAttribute("data-side", "left");
+    await expect
+      .poll(async () => Math.round((await mark.boundingBox())?.x ?? 0))
+      .toBe(12 + 6);
+    await expect.poll(resting).toBe(restingAt);
+    expect(new URL(page.url()).pathname).toBe("/");
+    // Kept: back to the 红包 and away again, still on the left.
+    await mark.click();
+    await page.getByRole("button", { name: "收起", exact: true }).click();
+    await page.getByRole("link", { name: "首页" }).click();
+    await expect(mark).toBeVisible();
+    await expect(dock).toHaveAttribute("data-side", "left");
+    // Not past the middle: back where it was.
+    await dragTo(150, 300);
+    await expect(dock).toHaveAttribute("data-side", "left");
+    await expect.poll(resting).toBe(restingAt);
+    await dragTo(330, 500);
+    await expect(dock).toHaveAttribute("data-side", "right");
+    await expect
+      .poll(async () => {
+        const at = await dock.boundingBox();
+        return at ? Math.round(at.x + at.width) : 0;
+      })
+      .toBe(390 - 12);
+    await expect.poll(resting).toBe(restingAt);
+  });
+
   // 2026-12-02: while a dialog was open the page beside it was out of
   // reach and a click there did nothing at all. Now it is the dialog's, as
   // a click on its 压暗层 is; the page itself never gets it.
