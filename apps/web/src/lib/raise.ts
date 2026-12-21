@@ -36,7 +36,7 @@ type MyRaisePage = { items: MyRaise[]; nextCursor: string | null };
 
 /**
  * The 红包 whose 加注 window is open: its page draws it, and it is opened
- * from the cover, the 加注名单 and the 附带网页's title bar (§3.1).
+ * from the cover and from the 加注名单 (§3.1).
  */
 export const raiseOpenAtom = atom<string | null>(null);
 

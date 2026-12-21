@@ -97,7 +97,6 @@
 - 能不能加：`raise.on`（网站两个开关都开着、红包正在领）而且（`raise.everyone`（“允许加注”开着）或者这个人是红包作者）。这两个数都在红包读取里，和谁在看无关，所以推送来了也不用另外读（第 7 节）。网站开关关着时没有“加注”，不会点开才说不行。
 - 头像在红包读取的 `raise.faces` 里：最近 30 笔加注里的最后三个人（按 `(activity_id, seq)` 读，最多 30 行加 3 个用户），推送里也带着。
 - 两个入口并排时，名单入口的头像也只放三个，手机上一行放得下。小红包皮上它们照样在一起（宽窗口跟在三格后面，手机上在三格下面一行）。
-- **附带网页的标题栏**（2026-12-21）：能加时，宽屏标题栏的按钮前面多一个“＋ 加注”，手机上网页抽屉拉起来时标题右边也有；打开的是同一个加注弹窗（宽屏在红包窗口里，手机上抽屉让开），玩着游戏不用回到红包皮。抽屉放下时红包皮就在眼前，标题里没有它；网页全屏时也没有，那时红包窗口和它的弹窗都在网页下面。
 - 红包皮上的总额、份数、平均、每份跟着读取里的数走，不用另写。
 - 帖子里的卡片、分享图片只显示加注以后的数，没有这一行。
 
@@ -259,7 +258,6 @@ WindowDialog，标题“加注”。打开时读一次🐟额可用（`GET /api/
 | 位置 | 状态 |
 | --- | --- |
 | 加注名单入口 | 不出现；没有头像（点了直接加注）；有头像（点了打开加注名单）；小消息盖着（4 秒）；游客点了去登录 |
-| 附带网页标题栏的“加注” | 没有；有（宽屏标题栏；手机上抽屉拉起来时） |
 | 加注弹窗 | 正在读取🐟额；🐟额读取失败（重试）；可填；填的不合规则（按钮灰、框下有原因）；可用不够（去🐟额）；服务器回来的原因（数变了） |
 | 确认弹窗 | 待确认；正在加注…；没有收到结果（再按还是这一笔）；没成（原因 + 没有扣款） |
 | 加注名单 | 说明行右边有“加注”；没有；第一批到之前是灰色的行；有内容；模糊时没有数；正在读更多；读更多失败（重试加载）；读取失败（重试）；到底“共 N 笔” |
@@ -566,8 +564,7 @@ contracts 新增（`raise.ts`）：`RAISE_LIMITS = { minMinor: 100, perPerson: 1
 | `packages/contracts/src/raise.ts`（新），`index.ts`，`balance.ts`，`draw-proof.ts` | 第 7 节 |
 | `apps/web/src/lib/raise.ts`（新） | 读写、文字、去转入前记下的红包 |
 | `apps/web/src/components/hongbao/raise-entry.tsx`，`raise-dialog.tsx`，`raise-list.tsx`（新） | 3.1–3.5：入口和能不能加、加注弹窗、加注名单弹窗（`panel: "raises"`） |
-| `apps/web/src/components/views/hongbao-view.tsx`，`hongbao/hero.tsx`，`cover-data.tsx` | 把 3.1 的入口和小消息从 `hongbao-view` 传进红包皮（`raise?: CoverRaise`）；加注弹窗开着记在 `raiseOpenAtom`，三个地方都能打开 |
-| `apps/web/src/components/shell/attached-page.tsx` | 3.1 标题栏的“加注” |
+| `apps/web/src/components/views/hongbao-view.tsx`，`hongbao/hero.tsx`，`cover-data.tsx` | 把 3.1 的入口和小消息从 `hongbao-view` 传进红包皮（`raise?: CoverRaise`）；加注弹窗开着记在 `raiseOpenAtom`，红包皮和加注名单都能打开 |
 | `apps/web/src/components/hongbao/draw-proof.tsx`，`apps/web/src/components/views/draw-data-view.tsx` | 3.10 |
 | `apps/web/src/lib/live.ts`，`hongbao.ts`，`draw-check.ts`，`verify-draw.mjs` | 推送里的加注、读取的新字段、按版本号核对 |
 | `apps/web/src/components/views/history-view.tsx`，`balance-view.tsx`，`balance-topup-view.tsx` | 3.6、3.7、3.2 的“回到刚才的红包” |
@@ -639,7 +636,7 @@ contracts 新增（`raise.ts`）：`RAISE_LIMITS = { minMinor: 100, perPerson: 1
 3. **每笔加注两条明细**，红包作者那一条只动锁定；红包作者的明细里不为其他人的加注加一行（3.7、4.3）。
 4. **加注时当场把份改好**，不在领取时现算（4.5）。领取一句不改，代价是一笔加注最多改 1000 行。
 5. **不动红包的版本号**（第 5 节）。
-6. **入口是名单入口旁边的“加注名单”**，带加注的人的头像，“加注”在加注名单里；没人加过时点它直接加注；附带网页的标题栏也有“加注”（2026-12-21 用户定，原来是名单入口下面一行，3.1）。
+6. **入口是名单入口旁边的“加注名单”**，带加注的人的头像，“加注”在加注名单里；没人加过时点它直接加注（2026-12-21 用户定，原来是名单入口下面一行，3.1）。附带网页里不另放“加注”（同一天用户定：没必要）。
 7. **先填再确认，两个弹窗**，那句“不能撤回…”写在确认弹窗里，只写一次（3.2、3.3）。
 8. **小消息盖在两个入口的位置上**，4 秒，入口不挪地方（3.4）。
 9. **加注名单先加的在上**，照你给领取名单定的顺序，带“第几笔”（3.5）。

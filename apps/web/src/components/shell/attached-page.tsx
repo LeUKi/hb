@@ -20,7 +20,6 @@ import {
   Minimize2,
   PanelRightClose,
   PanelRightOpen,
-  Plus,
   RotateCw,
   X,
 } from "lucide-react";
@@ -55,7 +54,6 @@ import { closeOverlay } from "../../lib/overlay";
 import { acceptSite, siteAccepted } from "../../lib/page-risk";
 import { useIdentity } from "../../lib/session";
 import { windowDialogsAtom } from "../../lib/store";
-import { useRaiseAccess } from "../hongbao/raise-entry";
 import { useOmniboxMode } from "../omnibox/state";
 import { Button } from "../ui/button";
 import { radius, Squircle, SquirclePlate, SquircleTop } from "../ui/squircle";
@@ -565,19 +563,12 @@ function GlassBar({ radius }: { radius: number | MotionValue<number> }) {
 function TitleBar({
   host,
   author,
-  onRaise,
   children,
 }: {
   host: string;
   author: string | null;
-  /**
-   * 加注 to its 红包, for one who may (docs/raise-design.md §3.1); not full
-   * screen, where the 红包 window and its dialogs are under the page.
-   */
-  onRaise: (() => void) | null;
   children: ReactNode;
 }) {
-  const reduced = useReducedMotionPref();
   return (
     <div className="flex h-16 shrink-0 items-center gap-3 border-line border-b pr-3 pl-5">
       <PageMark />
@@ -589,61 +580,10 @@ function TitleBar({
       </span>
       <BarSize.Provider value="icon-sm">
         {/* Each button 12px after the last (Fold), the first after the text. */}
-        <span className="-ml-3 flex shrink-0 items-center">
-          {/* Folds as the others do, to its own width. */}
-          <AnimatePresence initial={false}>
-            {onRaise && (
-              <motion.span
-                key="raise"
-                className="flex shrink-0 overflow-hidden"
-                initial={{ width: 0, marginLeft: 0, opacity: 0 }}
-                animate={{ width: "auto", marginLeft: 12, opacity: 1 }}
-                exit={{ width: 0, marginLeft: 0, opacity: 0 }}
-                transition={{ duration: reduced ? 0 : 0.26, ease }}
-              >
-                <RaiseButton onRaise={onRaise} />
-              </motion.span>
-            )}
-          </AnimatePresence>
-          {children}
-        </span>
+        <span className="-ml-3 flex shrink-0 items-center">{children}</span>
       </BarSize.Provider>
     </div>
   );
-}
-
-/**
- * 加注 while playing (docs/raise-design.md §3.1): the 加注 window opens over
- * the page, as from the 红包's cover.
- */
-function RaiseButton({ onRaise }: { onRaise: () => void }) {
-  return (
-    <Button
-      id="page-raise"
-      size="xs"
-      className="shrink-0"
-      aria-haspopup="dialog"
-      onClick={onRaise}
-    >
-      <Plus />
-      加注
-    </Button>
-  );
-}
-
-/**
- * Whether this viewer may add to the 红包 its page is for, and the way to:
- * read from the 红包 page's own read, as useCurrentPage is.
- */
-function usePageRaise() {
-  const activityId = useCurrentActivityId();
-  const userId = useIdentity().user?.id ?? null;
-  const activity = useCachedQueryData<PublicActivityDetail>(
-    activityId ? activityKeys.public(activityId, userId) : null,
-  )?.activity;
-  const author = Boolean(activity && userId && activity.author.id === userId);
-  const access = useRaiseAccess(activity, author);
-  return access.mayRaise ? access.open : null;
 }
 
 /**
@@ -752,7 +692,6 @@ function SideWindow({
   /** × on the strip: the page is closed. */
   onClose: () => void;
 }) {
-  const onRaise = usePageRaise();
   const reduced = useReducedMotionPref();
   const { loaded } = useAtomValue(heldAtom);
   const dialogOpen = useWindowDialogOpen();
@@ -880,11 +819,7 @@ function SideWindow({
               aria-hidden={!open}
               inert={!open}
             >
-              <TitleBar
-                host={host}
-                author={author}
-                onRaise={full ? null : onRaise}
-              >
+              <TitleBar host={host} author={author}>
                 <Fold shown={loaded}>
                   <Reload />
                 </Fold>
@@ -1200,7 +1135,6 @@ function SheetHeader({
   author,
   up,
   loaded,
-  onRaise,
   onToggle,
   onClose,
   onPointerDown,
@@ -1209,8 +1143,6 @@ function SheetHeader({
   host: string;
   author: string | null;
   up: boolean;
-  /** 加注 to its 红包, up only: down, the cover is in sight with its own. */
-  onRaise: (() => void) | null;
   /** Its page is loaded (and running, down or up). */
   loaded: boolean;
   onToggle: () => void;
@@ -1264,16 +1196,6 @@ function SheetHeader({
         </span>
       </button>
       <AnimatePresence initial={false}>
-        {up && onRaise && (
-          <motion.span
-            key="raise"
-            {...grow}
-            animate={{ width: "auto", opacity: 1 }}
-            className="flex shrink-0 justify-center overflow-hidden px-1"
-          >
-            <RaiseButton onRaise={onRaise} />
-          </motion.span>
-        )}
         {up && (
           <motion.span key="reload" {...grow}>
             <Reload />
@@ -1364,7 +1286,6 @@ function Sheet({
   /** × on the bar: the page is closed, the bar as before it was loaded. */
   onClose: () => void;
 }) {
-  const onRaise = usePageRaise();
   const [, height] = useViewport();
   const reduced = useReducedMotionPref();
   const drag = useDragControls();
@@ -1515,7 +1436,6 @@ function Sheet({
                   author={author}
                   up={up}
                   loaded={loaded}
-                  onRaise={onRaise}
                   onClose={onClose}
                   onPointerDown={(event) => {
                     dragged.current = false;
