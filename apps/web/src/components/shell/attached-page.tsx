@@ -570,10 +570,14 @@ function TitleBar({
 }: {
   host: string;
   author: string | null;
-  /** 加注 to its 红包, for one who may (docs/raise-design.md §3.1). */
+  /**
+   * 加注 to its 红包, for one who may (docs/raise-design.md §3.1); not full
+   * screen, where the 红包 window and its dialogs are under the page.
+   */
   onRaise: (() => void) | null;
   children: ReactNode;
 }) {
+  const reduced = useReducedMotionPref();
   return (
     <div className="flex h-16 shrink-0 items-center gap-3 border-line border-b pr-3 pl-5">
       <PageMark />
@@ -583,10 +587,26 @@ function TitleBar({
         </span>
         <span className="truncate font-mono text-xs text-ink-3">{host}</span>
       </span>
-      {onRaise && <RaiseButton onRaise={onRaise} />}
       <BarSize.Provider value="icon-sm">
         {/* Each button 12px after the last (Fold), the first after the text. */}
-        <span className="-ml-3 flex shrink-0 items-center">{children}</span>
+        <span className="-ml-3 flex shrink-0 items-center">
+          {/* Folds as the others do, to its own width. */}
+          <AnimatePresence initial={false}>
+            {onRaise && (
+              <motion.span
+                key="raise"
+                className="flex shrink-0 overflow-hidden"
+                initial={{ width: 0, marginLeft: 0, opacity: 0 }}
+                animate={{ width: "auto", marginLeft: 12, opacity: 1 }}
+                exit={{ width: 0, marginLeft: 0, opacity: 0 }}
+                transition={{ duration: reduced ? 0 : 0.26, ease }}
+              >
+                <RaiseButton onRaise={onRaise} />
+              </motion.span>
+            )}
+          </AnimatePresence>
+          {children}
+        </span>
       </BarSize.Provider>
     </div>
   );
@@ -860,7 +880,11 @@ function SideWindow({
               aria-hidden={!open}
               inert={!open}
             >
-              <TitleBar host={host} author={author} onRaise={onRaise}>
+              <TitleBar
+                host={host}
+                author={author}
+                onRaise={full ? null : onRaise}
+              >
                 <Fold shown={loaded}>
                   <Reload />
                 </Fold>
