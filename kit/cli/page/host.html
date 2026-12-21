@@ -156,6 +156,13 @@
       const turned = query.get("turn") === "1";
       const forceOpen = query.get("open") === "1";
       const keepShut = query.get("open") === "0";
+      /**
+       * 链接参数: the ?p= the 红包 page is opened with (npm run page --param, or a
+       * link hb.share() gave and another person opened); a phone of the 多人
+       * layout keeps its own.
+       */
+      let linkParam = config.param ?? null;
+      const LINK_PARAM = /^[A-Za-z0-9_-]{1,64}$/;
       /** accept=1: 打开附带网页？ answered before (npm run page --shot). */
       const acceptedBefore = query.get("accept") === "1";
       const host = new URL(config.pageOrigin).host;
@@ -439,6 +446,35 @@
         });
       }
 
+      /**
+       * hb.share(): the site opens its 分享 there; here, what would be shared
+       * and a way to open that link as somebody else.
+       */
+      async function shareAsked(seat, param, text) {
+        const link = `https://hb.lafi.sh/🧧/…${param ? `?p=${param}` : ""}`;
+        log(`${seat.who} 的网页请红包页分享${param ? `，链接带 ?p=${param}` : ""}${text ? `，第一行是“${text}”` : ""}（网站上这时弹出分享窗口）`);
+        const others = layout === "multi"
+          ? seats.filter((one) => one !== seat)
+          : config.people.filter((name) => name !== config.guest && name !== seat.who);
+        const open = await dialog(seat, "分享红包",
+          `网站上这时弹出红包页的分享窗口，分享的是：${text ? `“${text}”，` : ""}${link}`,
+          [["关闭", false], ...(others.length > 0 ? [["换一个人用这个链接打开", true, true]] : [])]);
+        if (!open) return;
+        if (layout === "multi") {
+          // The next phone along opens the link: its page loads anew.
+          const next = seats[(seats.indexOf(seat) + 1) % seats.length];
+          next.param = param;
+          log(`${next.who} 用这个链接打开了红包页`);
+          reloadPage(next);
+          return;
+        }
+        single = others[0];
+        linkParam = param;
+        $("who").value = single;
+        log(`换成 ${single}，用这个链接打开了红包页`);
+        build();
+      }
+
       /** 让这个网页知道你是谁、替你提交？ once per person here, as the site asks once per 红包. */
       async function allow(seat) {
         if (seat.allowed) return true;
@@ -545,8 +581,21 @@
           reply({ value: {
             hongbao: state.hongbao,
             viewer: who === config.guest ? { signedIn: false } : { signedIn: true, name: who, avatar: config.avatars?.[who] ?? null },
-            theme: "light", view: state.view, me: seat.me, myView: seat.myView, clock: state.clock,
+            theme: "light", param: seat.param ?? null, view: state.view, me: seat.me, myView: seat.myView, clock: state.clock,
           } });
+          if (seat.param) log(`${who} 的红包页链接带着 ?p=${seat.param}，网页从 hb.ready() 的 param 读到它`);
+          return;
+        }
+        if (ask.type === "share") {
+          const param = ask.param;
+          const text = typeof ask.text === "string" ? ask.text.trim() : undefined;
+          if (param !== undefined && (typeof param !== "string" || !LINK_PARAM.test(param)))
+            return reply({ value: { shared: false, reason: "bad_param" } });
+          if (ask.text !== undefined && (typeof ask.text !== "string" || /[\r\n]/.test(text) || [...text].length > 60))
+            return reply({ value: { shared: false, reason: "bad_text" } });
+          if (seat.el.querySelector(".dialog")) return reply({ value: { shared: false, reason: "busy" } });
+          reply({ value: { shared: true } });
+          shareAsked(seat, param ?? null, text || null);
           return;
         }
         if (ask.type === "login") {
@@ -613,7 +662,7 @@
       // ---- building the screen ----
 
       function seatOf(who, kind) {
-        const seat = { who, kind, me: null, myView: null, mine: null, link: null, allowed: false, accepted: acceptedBefore, pageOpen: false, iframe: null, pending: false, message: null, noteOpen: false };
+        const seat = { who, kind, param: linkParam, me: null, myView: null, mine: null, link: null, allowed: false, accepted: acceptedBefore, pageOpen: false, iframe: null, pending: false, message: null, noteOpen: false };
         seat.avatar = h("div", { class: "avatar" });
         seat.coverSlot = h("div", { class: "stack" });
         seat.seal = h("button", { type: "button", class: "seal", "aria-label": "开", onclick: () => { seat.boxSlot.hidden = false; seat.input.focus(); } }, "开");

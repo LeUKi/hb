@@ -1,3 +1,4 @@
+import { env } from "cloudflare:test";
 import { type ActivityInput, emptyActivityInput } from "@hb/contracts";
 import { beforeEach, describe, expect, it } from "vitest";
 import { stopAttachedPage } from "../src/activities/attached-page";
@@ -128,6 +129,12 @@ describe("附带网页认人", () => {
   it("signs who is looking, for this 红包's page and no other, ten minutes, with the page's nonce; the published keys check it", async () => {
     const activity = await opened();
     const viewer = await actor();
+    // Their picture too, for a server that shows people to others
+    // (docs/liebian-design.md §1.3).
+    const picture = "https://linux.do/user_avatar/linux.do/someone/96/1.png";
+    await env.DB.prepare("UPDATE users SET avatar_url = ? WHERE id = ?")
+      .bind(picture, viewer.id)
+      .run();
     const answer = await ask(activity.id, viewer, { nonce: "abc12345-xyz" });
     expect(answer.status).toBe(200);
     expect(answer.body.user).toEqual({
@@ -135,6 +142,7 @@ describe("附带网页认人", () => {
       username: expect.stringMatching(/^code_/),
       name: expect.any(String),
       level: 2,
+      avatar: picture,
     });
     const claims = await verify(answer.body.token ?? "");
     expect(claims).toMatchObject({
@@ -143,6 +151,7 @@ describe("附带网页认人", () => {
       sub: viewer.externalId,
       username: expect.stringMatching(/^code_/),
       level: 2,
+      avatar: picture,
       hongbao: activity.id,
       // Its sender (docs/judge-address-design.md §6).
       sender: author.externalId,

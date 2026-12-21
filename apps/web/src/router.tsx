@@ -1,3 +1,4 @@
+import { pageLinkParamOf } from "@hb/contracts";
 import {
   createRootRoute,
   createRoute,
@@ -49,15 +50,22 @@ const activityRoute = createRoute({
   getParentRoute: () => rootRoute,
   path: "/🧧/$code",
   staticData: { chrome: "docked" },
-  beforeLoad: ({ params }) => {
+  // 链接参数 (docs/liebian-design.md §1.1): `?p=` is for the 附带网页 only;
+  // one that breaks its rule is dropped.
+  validateSearch: (search: Record<string, unknown>): { p?: string } => {
+    const p = pageLinkParamOf(search.p);
+    return p ? { p } : {};
+  },
+  beforeLoad: ({ params, search }) => {
     // Non-canonical spellings (e.g. extra variation selectors) and a bare
-    // UUID settle on one address.
+    // UUID settle on one address, its 链接参数 kept.
     const id =
       activityIdFromCode(params.code) ?? normalizeActivityUuid(params.code);
     if (id && params.code !== activityCode(id)) {
       throw redirect({
         to: "/🧧/$code",
         params: { code: activityCode(id) },
+        search,
         replace: true,
       });
     }

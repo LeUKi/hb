@@ -45,6 +45,7 @@ export async function localSigner() {
         username: user.username,
         name: user.name,
         level: user.level,
+        avatar: user.avatar ?? null,
         hongbao,
         sender,
         judge: LOCAL_JUDGE.id,

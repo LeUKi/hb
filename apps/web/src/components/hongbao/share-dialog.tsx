@@ -12,13 +12,15 @@ import {
   type ShareActivity,
   type ShareLink,
 } from "@hb/contracts";
+import { useLocation } from "@tanstack/react-router";
 import { Check, ChevronRight, Copy, Share, X } from "lucide-react";
-import { type ReactNode, useEffect, useId, useState } from "react";
+import { type ReactNode, useEffect, useId, useRef, useState } from "react";
 import { cn } from "../../lib/cn";
 import { coverTags } from "../../lib/cover-tags";
 import { activityShareUrl } from "../../lib/emoji-links";
 import { haptic } from "../../lib/haptics";
 import type { HongbaoActivity, PasswordView } from "../../lib/hongbao";
+import type { PageShare } from "../../lib/overlay";
 import { openingLabel } from "../../lib/roster-time";
 import { Panel } from "../page/page";
 import { PanelDialog } from "../shell/panel-dialog";
@@ -47,6 +49,16 @@ const whereNames: Record<Where, string> = {
 const kindsOf: Record<Where, Kind[]> = {
   forum: ["mini", "link", "password", "image"],
   elsewhere: ["url", "urlPassword"],
+};
+
+/**
+ * Asked by the 附带网页 (`hb.share()`, docs/liebian-design.md §1.2): only
+ * what leads to this 红包 page by a link, which carries its 链接参数 — not
+ * the 社区小程序 (no link), not a 口令.
+ */
+const pageKindsOf: Record<Where, Kind[]> = {
+  forum: ["link", "image"],
+  elsewhere: ["url"],
 };
 
 const cards: Record<Kind, { title: string; description: string }> = {
@@ -128,14 +140,32 @@ const sizeOf = (width: number): ActivityImageEmbedSize =>
   ACTIVITY_IMAGE_EMBED_SIZES.find((size) => size.width === width) ??
   ACTIVITY_IMAGE_EMBED_SIZES[0];
 
+/** The 红包 page's link, with the 附带网页's 链接参数 when it gave one. */
+function linkOf(activity: HongbaoActivity, asked: PageShare | null) {
+  const url = activityShareUrl(activity.id, window.location.origin);
+  return asked?.param ? `${url}?p=${asked.param}` : url;
+}
+
 /** What is copied for this choice, and where its links lead. */
 function shareOf(
   activity: HongbaoActivity,
   password: string | undefined,
+  choice: Choice,
+  asked: PageShare | null,
+) {
+  const text = shareTextOf(activity, password, choice, asked);
+  // The 附带网页's own line first (`hb.share()`); the 小程序 has none.
+  return asked?.text ? `${asked.text}\n${text}` : text;
+}
+
+function shareTextOf(
+  activity: HongbaoActivity,
+  password: string | undefined,
   { kind, width, post }: Choice,
+  asked: PageShare | null,
 ) {
   const origin = window.location.origin;
-  const url = activityShareUrl(activity.id, origin);
+  const url = linkOf(activity, asked);
   const shared: ShareActivity = {
     id: activity.id,
     title: activity.title,
@@ -226,6 +256,16 @@ function copyFace(state: CopyState, name: string) {
 
 /** 分享's panel, mounted by the window; its 红包 is the page's. */
 export function ShareDialog() {
+  // What the 附带网页 asked it to carry, kept while it animates out.
+  const open = useLocation({
+    select: (location) => location.state.panel === "share",
+  });
+  const share = useLocation({
+    select: (location) =>
+      location.state.panel === "share" ? location.state.share : undefined,
+  });
+  const asked = useRef<PageShare | null>(null);
+  if (open) asked.current = share ?? null;
   return (
     <PanelDialog
       panel="share"
@@ -234,7 +274,11 @@ export function ShareDialog() {
       width="44rem"
     >
       {(activityId, close) => (
-        <ShareBody activityId={activityId} onClose={close} />
+        <ShareBody
+          activityId={activityId}
+          asked={asked.current}
+          onClose={close}
+        />
       )}
     </PanelDialog>
   );
@@ -242,9 +286,11 @@ export function ShareDialog() {
 
 function ShareBody({
   activityId,
+  asked,
   onClose,
 }: {
   activityId: string;
+  asked: PageShare | null;
   onClose: () => void;
 }) {
   const read = useHongbaoPageData(activityId);
@@ -262,6 +308,7 @@ function ShareBody({
     <ShareForm
       activity={page.activity}
       passwords={page.passwords}
+      asked={asked}
       onClose={onClose}
     />
   );
@@ -270,10 +317,12 @@ function ShareBody({
 function ShareForm({
   activity,
   passwords,
+  asked,
   onClose,
 }: {
   activity: HongbaoActivity;
   passwords: PasswordView;
+  asked: PageShare | null;
   onClose: () => void;
 }) {
   const { compact } = useWindowInfo();
@@ -284,22 +333,26 @@ function ShareForm({
   const main = useCopy();
   const raw = useCopy();
   const [status, setStatus] = useState("");
+  // Asked by the 附带网页: links only, to this 红包 page (not the site's
+  // post), and this time's choice not kept for the next.
+  const fromPage = asked !== null;
+  const kindsHere = fromPage ? pageKindsOf : kindsOf;
   // Without a 口令 to show (a guest while it runs), the cards with one go.
-  const kinds = kindsOf[chosen.where].filter(
+  const kinds = kindsHere[chosen.where].filter(
     (kind) => !withPassword(kind) || passwords.known.length > 0,
   );
   const kind = kinds.includes(chosen.kind) ? chosen.kind : (kinds[0] ?? "link");
-  const choice = { ...chosen, kind };
+  const choice = { ...chosen, kind, ...(fromPage ? { post: false } : {}) };
   const password = passwords.known[passwordIndex]?.text;
-  const text = shareOf(activity, password, choice);
+  const text = shareOf(activity, password, choice, asked);
   const size = sizeOf(choice.width);
 
   const choose = (change: Partial<Choice>) => {
     const next = { ...choice, ...change };
     if (change.where && change.where !== choice.where)
-      next.kind = kindsOf[change.where][0] ?? "link";
+      next.kind = kindsHere[change.where][0] ?? "link";
     setChosen(next);
-    saveChoice(next);
+    if (!fromPage) saveChoice(next);
   };
 
   const copied = `已复制${whereNames[choice.where]}的${
@@ -318,8 +371,15 @@ function ShareForm({
     choice.where === "elsewhere" &&
     typeof navigator.share === "function";
   const systemShare = () => {
+    const url = linkOf(activity, asked);
     void navigator
-      .share(kind === "url" ? { url: text } : { text })
+      .share(
+        kind === "url"
+          ? asked?.text
+            ? { text: asked.text, url }
+            : { url }
+          : { text },
+      )
       .catch(() => {
         // Dismissed, or not allowed: nothing to say.
       });
@@ -341,6 +401,15 @@ function ShareForm({
           <X />
         </Button>
       </header>
+      {fromPage && (asked.param || asked.text) && (
+        <p className="px-5 pb-3 text-sm text-ink-2">
+          {asked.text && asked.param
+            ? "附带网页请你分享这个红包：第一行是附带网页写的，链接末尾带着附带网页给的参数。"
+            : asked.param
+              ? "附带网页请你分享这个红包：链接末尾带着附带网页给的参数。"
+              : "附带网页请你分享这个红包：第一行是附带网页写的。"}
+        </p>
+      )}
       {/* A draft is shared too (05 §5): what the link shows until then. */}
       {activity.draft && (
         <p className="px-5 pb-3 text-sm text-ink-2">
@@ -420,7 +489,7 @@ function ShareForm({
               />
             </Option>
           )}
-          {choice.where === "forum" && kind !== "mini" && (
+          {choice.where === "forum" && kind !== "mini" && !fromPage && (
             <Switch
               checked={choice.post}
               onChange={(post) => choose({ post })}

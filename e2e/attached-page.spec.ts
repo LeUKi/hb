@@ -277,6 +277,109 @@ test.describe("附带网页", () => {
     ).toBe("hb.identity：nonce 要是 8–128 个字母、数字或 -_.~");
   });
 
+  test("链接参数和 hb.share()（liebian-design §1）：用 UUID 加 ?p= 打开，换到正式地址还带着，hb.ready() 读到；点了按钮 hb.share() 弹出分享窗口，第一行是网页写的、链接带上网页给的参数；没点按钮、写错了都报错", async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await page.context().grantPermissions(["local-network-access"]);
+    await mockSession(page, viewer);
+    await mock(page);
+    await page.route("https://puzzle.example.com/**", (route) =>
+      route.fulfill({
+        contentType: "text/html; charset=utf-8",
+        body: `<!doctype html><title>谜题</title><h1>今日第 3 题</h1><button id="share" type="button">叫佬友来砍</button><script src="${new URL(page.url()).origin}/sdk/v1.js"></script><script>
+          hb.share().then(() => { window.early = "answered"; }, (error) => { window.early = error.code; });
+          document.getElementById("share").addEventListener("click", () => {
+            hb.share({ param: "me-2", text: "是佬友就砍我" }).then((answer) => { window.shared = answer; }, (error) => { window.shared = { error: error.code ?? error.message }; });
+          });
+        </script>`,
+      }),
+    );
+    // A bare UUID settles on the 红包's address; its 链接参数 stays.
+    await openApp(page, `/🧧/${id}?p=sharer-1`);
+    await expect(page).toHaveURL(
+      (url) =>
+        decodeURIComponent(url.pathname) === path &&
+        url.searchParams.get("p") === "sharer-1",
+    );
+    await page.locator("#page-button").click();
+    const frameView = page.frameLocator(
+      "iframe[title='puzzle.example.com 的网页']",
+    );
+    await expect(frameView.getByText("今日第 3 题")).toBeVisible();
+    const frame = page.frame({ url: pageUrl });
+    if (!frame) throw new Error("PAGE_FRAME_MISSING");
+    await frame.waitForFunction(() => "hb" in window);
+    type ShareWindow = {
+      hb: {
+        ready(): Promise<{ param: string | null }>;
+        share(options?: { param?: string; text?: string }): Promise<unknown>;
+      };
+      shared?: unknown;
+    };
+    expect(
+      await frame.evaluate(() =>
+        (window as unknown as ShareWindow).hb
+          .ready()
+          .then((ready) => ready.param),
+      ),
+    ).toBe("sharer-1");
+    // Called as the page loads, with nobody's click: refused, nothing opens.
+    await frame.waitForFunction(
+      () => (window as unknown as { early?: string }).early !== undefined,
+    );
+    expect(
+      await frame.evaluate(
+        () => (window as unknown as { early?: string }).early,
+      ),
+    ).toBe("no_gesture");
+    await expect(page.getByRole("dialog", { name: "分享红包" })).toHaveCount(0);
+    // From the page's button: the site's own 分享, the page's line first,
+    // its parameter on the link.
+    // Chrome drops a click on a cross-origin frame that has just moved
+    // (its window sliding in): click once it has stayed put a while.
+    const frameBox = page.locator(`iframe[src^="${pageUrl}"]`);
+    await expect
+      .poll(async () => {
+        const before = await frameBox.boundingBox();
+        await page.waitForTimeout(400);
+        return (
+          JSON.stringify(before) ===
+          JSON.stringify(await frameBox.boundingBox())
+        );
+      })
+      .toBe(true);
+    await page.waitForTimeout(600);
+    await frameView.getByRole("button", { name: "叫佬友来砍" }).click();
+    await frame.waitForFunction(
+      () => (window as unknown as ShareWindow).shared !== undefined,
+    );
+    expect(
+      await frame.evaluate(() => (window as unknown as ShareWindow).shared),
+    ).toEqual({ shared: true });
+    const share = page.getByRole("dialog", { name: "分享红包" });
+    await expect(share).toContainText(
+      "附带网页请你分享这个红包：第一行是附带网页写的，链接末尾带着附带网页给的参数。",
+    );
+    await share
+      .getByRole("group", { name: "发到哪" })
+      .getByRole("button", { name: "发到别处" })
+      .click();
+    const copied = share.locator("p.whitespace-pre-wrap");
+    await expect(copied).toHaveText(/^是佬友就砍我\n\S+\?p=me-2$/);
+    await page.keyboard.press("Escape");
+    await expect(share).toHaveCount(0);
+    // A parameter outside the rules never leaves the page.
+    expect(
+      await frame.evaluate(() =>
+        (window as unknown as ShareWindow).hb.share({ param: "不行" }).then(
+          () => "answered",
+          (error: Error) => error.message,
+        ),
+      ),
+    ).toBe("hb.share：param 要是 1–64 个字母、数字、- 或 _");
+  });
+
   test("hb.me()、hb.now()、hb.login()（judge-page §11.12）：登录的人读到自己的情况和服务器时间；游客 me() 是没登录，login() 要点按钮才弹登录卡片", async ({
     page,
   }) => {

@@ -153,7 +153,7 @@ export async function signPageIdentity(
   const [row, person, sender] = await Promise.all([
     findActivity(env, input.activityId),
     env.DB.prepare(
-      "SELECT external_id AS id, username, display_name AS name, trust_level AS level FROM users WHERE id = ?",
+      "SELECT external_id AS id, username, display_name AS name, trust_level AS level, avatar_url AS avatar FROM users WHERE id = ?",
     )
       .bind(input.userId)
       .first<{
@@ -161,6 +161,7 @@ export async function signPageIdentity(
         username: string;
         name: string;
         level: number | null;
+        avatar: string | null;
       }>(),
     // Its sender, for a service that serves only its owner's 红包
     // (docs/judge-address-design.md §6), and its 判定器, for a server that
@@ -207,6 +208,9 @@ export async function signPageIdentity(
     username: person.username,
     name: person.name,
     level: person.level,
+    // 2026-12-21 (docs/liebian-design.md §1.3): for a server that shows
+    // people's pictures to others, rather than one a page could swap.
+    avatar: person.avatar ?? null,
   };
   const token = await signClaims(env, {
     iss: input.issuer,
@@ -215,6 +219,7 @@ export async function signPageIdentity(
     username: user.username,
     name: user.name,
     level: user.level,
+    avatar: user.avatar,
     hongbao: row.id,
     ...(sender ? { sender: String(sender.id) } : {}),
     ...judgeClaims(sender),

@@ -92,12 +92,13 @@ const TYPES = {
 const iso = (ms) => new Date(ms).toISOString();
 const characters = (text) => [...text].length;
 
-/** `[folder]`, `--port 8730`, `--cooldown 3`, `--live`, `--shot`, `--play`. */
+/** `[folder]`, `--port 8730`, `--cooldown 3`, `--param abc`, `--live`, `--shot`, `--play`. */
 function readArgs(args) {
   const options = {
     folder: null,
     port: 8730,
     cooldown: 0,
+    param: null,
     live: false,
     shot: false,
     play: false,
@@ -120,6 +121,11 @@ function readArgs(args) {
       options.cooldown = Number(value());
       if (!Number.isFinite(options.cooldown) || options.cooldown < 0)
         throw new KitError("--cooldown 要是秒数");
+    } else if (name === "--param") {
+      // 链接参数: the ?p= the 红包 page is opened with (hb.ready().param).
+      options.param = value();
+      if (!/^[A-Za-z0-9_-]{1,64}$/.test(options.param))
+        throw new KitError("--param 要是 1–64 个字母、数字、- 或 _");
     } else if (arg === "--live") options.live = true;
     else if (arg === "--shot") options.shot = true;
     else if (arg === "--play") options.play = true;
@@ -592,6 +598,7 @@ export async function startPage({
   root,
   port = 8730,
   cooldown = 0,
+  param = null,
   live = false,
   print = console.log,
 }) {
@@ -650,6 +657,7 @@ export async function startPage({
                 people: [...plan.people, GUEST],
                 guest: GUEST,
                 cooldown,
+                param,
                 // What the toolbar's 加注 puts in; null for a judge without it.
                 raise: game.raises
                   ? { amount: RAISE, text: yuan(RAISE) }
@@ -733,6 +741,8 @@ export async function startPage({
           username: who,
           name: who,
           level: TEST_DEFAULTS.user.level,
+          // The simulator's picture of them (the site's is their LINUX DO one).
+          avatar: avatarOf(who),
         };
         const identity = await signer.identity({
           iss: hostUrl,
@@ -926,6 +936,10 @@ export async function pageCommand({
     );
   if (options.cooldown > 0)
     print(`冷却：每人每次提交后等 ${options.cooldown} 秒`);
+  if (options.param)
+    print(
+      `链接参数：红包页带着 ?p=${options.param} 打开（hb.ready() 的 param）`,
+    );
   print("改了网页刷新就行；改了 judge.js 要 Ctrl+C 再运行一次");
   await new Promise((done) => {
     process.once("SIGINT", done);

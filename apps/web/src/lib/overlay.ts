@@ -16,6 +16,11 @@ declare module "@tanstack/history" {
      * 红包 page it is the page's own.
      */
     panelFor?: string;
+    /**
+     * 分享 asked by the 附带网页 (`hb.share()`, docs/liebian-design.md
+     * §1.2): its 链接参数 on the link, its line first.
+     */
+    share?: PageShare;
     /** History index of the entry the overlay was opened from. */
     overlayBase?: number;
   }
@@ -32,10 +37,14 @@ export type Panel =
   | "code"
   | "share";
 
+/** What the 附带网页 asked 分享 to carry. */
+export type PageShare = { param?: string; text?: string };
+
 type Overlay = {
   omnibox?: "expanded";
   panel?: Panel;
   panelFor?: string;
+  share?: PageShare;
 };
 
 /** Push an overlay as its own history entry so system back closes it. */
@@ -48,6 +57,7 @@ export function openOverlay(router: Router, overlay: Overlay) {
     omnibox,
     panel,
     panelFor,
+    share,
     overlayBase,
     ...rest
   } = state;
@@ -72,6 +82,7 @@ export function closeOverlay(router: Router) {
     omnibox,
     panel,
     panelFor,
+    share,
     overlayBase,
     ...rest
   } = state;
@@ -93,6 +104,7 @@ export function switchOverlay(router: Router, overlay: Overlay) {
     omnibox,
     panel,
     panelFor,
+    share,
     overlayBase,
     ...rest
   } = state;

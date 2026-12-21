@@ -238,9 +238,27 @@ export type HbIdentityResult =
         name: string;
         /** 信任等级 0–4，没有时 null */
         level: number | null;
+        /** 头像地址，同令牌的 avatar；没有头像时 null */
+        avatar: string | null;
       };
     }
   | { identified: false; reason: HbIdentityReason; message?: string };
+
+/** hb.share() 没弹出分享窗口的原因。 */
+export type HbShareReason =
+  /** 看的人不在这个红包页上（网页还开着，但没在显示） */
+  | "away"
+  /** 红包页上已经开着一个窗口（分享窗口、名单这类），等它关了再分享 */
+  | "busy"
+  /** param 不合规则（SDK 先查过，只有绕过 SDK 发的才会走到这里） */
+  | "bad_param"
+  /** text 不合规则（同上） */
+  | "bad_text";
+
+/** hb.share() 的结果：弹出了红包页的分享窗口，分不分享由看的人自己定。 */
+export type HbShareResult =
+  | { shared: true }
+  | { shared: false; reason: HbShareReason };
 
 /** 判定器写给看的人自己的数据（判定结果的 player.view），只有他看得到。 */
 export interface HbMyView {
@@ -274,6 +292,11 @@ export interface Hb {
     hongbao: HbHongbao;
     viewer: HbViewer;
     theme: "light" | "dark";
+    /**
+     * 链接参数：看的人打开红包页时，链接后面带的 ?p= 的值（1–64 个字母、数字、
+     * - 或 _），没有时 null。红包站不存它，谁都能改：只能当线索，认人用 hb.identity()。
+     */
+    param: string | null;
   }>;
   /** 判定器的公开数据，没有时 null。 */
   view(): Promise<HbView | null>;
@@ -313,6 +336,13 @@ export interface Hb {
    * 后端先发的一次性随机串，8–128 个字母、数字或 -_.~，原样签进令牌，防重放。
    */
   identity(options?: { nonce?: string }): Promise<HbIdentityResult>;
+  /**
+   * 请红包页弹出它的分享窗口；所有带附带网页的红包都能用。要在看的人点了网页里的
+   * 按钮时调用，否则报错（error.code 是 no_gesture）。param 可选：红包链接后面带上
+   * ?p=<param>，别人点开时从 hb.ready() 的 param 读到；1–64 个字母、数字、- 或 _。
+   * text 可选：一行字，最多 60 个字，放在分享内容的第一行。写错了报 TypeError。
+   */
+  share(options?: { param?: string; text?: string }): Promise<HbShareResult>;
   /** 看的人自己的记录（他的提交和别人的判定改到他的），新的在前，一次 20 条；没登录时 null。 */
   mine(next?: string | null): Promise<{
     total: number;

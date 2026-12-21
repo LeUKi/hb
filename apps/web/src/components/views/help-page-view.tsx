@@ -42,7 +42,7 @@ const loginCode = `function openLogin() {
 const sdkMethods = [
   [
     "hb.ready()",
-    "红包的公开信息和看的人（登录了只给昵称）；单独打开网页时报错，网页可以照常显示一段说明",
+    "红包的公开信息、看的人（登录了只给昵称）和链接参数；单独打开网页时报错，网页可以照常显示一段说明",
   ],
   [
     "hb.view()、hb.on()",
@@ -60,6 +60,10 @@ const sdkMethods = [
   ["hb.now()", "按服务器校准过的时间，倒计时用"],
   ["hb.login()", "请红包页弹出登录卡片，要在看的人点了按钮时调用"],
   ["hb.identity()", "红包站签名的身份令牌，见第 2 节"],
+  [
+    "hb.share()",
+    "请红包页弹出分享窗口，链接可以带一个参数、内容前面加一行字；要在看的人点了按钮时调用",
+  ],
 ] as const;
 
 /** 认出看的人 (docs/page-identity-design.md): the page asks, its server checks. */
@@ -68,7 +72,7 @@ const identityCode = `// 在看的人点“开始”这类按钮时再要；同�
 const nonce = await (await fetch("https://你的后端/nonce")).text();
 const answer = await hb.identity({ nonce });
 if (answer.identified) {
-  // answer.user：{ id, username, name, level }，只用来先显示
+  // answer.user：{ id, username, name, level, avatar }，只用来先显示
   await fetch("https://你的后端/start", {
     method: "POST",
     headers: { Authorization: \`Bearer \${answer.token}\` },
@@ -144,13 +148,14 @@ const aiPrompt = (
 5. 想知道是哪个红包，读 document.referrer（红包页的地址）。
 6. 网页里不要收钱、交易，不要让人输账号密码。
 7. 附带网页可以接红包站的 SDK：页面里加 <script src="${origin}/sdk/v1.js"></script>，就有全局的 hb。每个方法的返回和没成功的原因，以开发包 AGENTS.md 的“SDK”（${KIT_AGENTS_URL}）和类型 page/hb.d.ts（${KIT_SDK_TYPES_URL}）为准，两个都是纯文本，能直接读；读不了就告诉我。
-   - await hb.ready() 是红包的公开信息和看的人，单独打开网页时报错。
+   - await hb.ready() 是红包的公开信息和看的人，单独打开网页时报错；它的 param 是红包页链接后面 ?p= 的值（没有时 null），谁都能改，只能当线索。
    - await hb.view() 是判定器的公开数据，hb.on("view" | "hongbao" | "announce" | "me" | "myView", fn) 订阅变化，返回取消订阅的函数。
    - await hb.fill(text) 把内容填进这个红包的指令框，不提交，所有红包都能用。
    - 代码判定红包才能用 await hb.submit(input)：替看的人提交一次，同一个红包第一次会先问他。
    - await hb.me()、hb.myView()、hb.mine(next) 是看的人自己的情况、判定器写给他的数据和他的记录；hb.now() 是校准过的时间；hb.login() 要在他点了按钮时调用。
    - hb.me() 的 why 或 hb.submit() 的 reason 是 paused 时，红包暂停领取：判定器连续出错，或者红包作者的 LDC 商户余额不足；余额不足时 hb.submit() 带的 message 是原因，照着显示。
    - await hb.identity({ nonce }) 拿一个红包站签名的身份令牌，见第 8 条。
+   - await hb.share({ param, text }) 在看的人点了按钮时请红包页弹出分享窗口：param（1–64 个字母、数字、- 或 _）加在红包链接后面成 ?p=<param>，别人点开时网页从 hb.ready() 的 param 读到；text 是一行字（最多 60 个字），放在分享内容的第一行。分不分享由看的人自己定；没弹出时 reason 是 away、busy。
    - 做不到：读红包站的 Cookie 和登录信息、看别人的输入、转账、发红包、改红包、绕过冷却和人机验证。
    - 开发包（npx degit LeUKi/hb/kit）里有网页模板 page/index.html、SDK 的类型 page/hb.d.ts、本地的模拟器（npm run page，宽屏、手机、多人三种布局；npm run page -- --shot 截宽屏和手机五张图、列出网页报错，改完网页跑一次）和数字炸弹、刮刮乐两个样例。
 8. 后端要知道是谁（存档、排行榜、防冒充）时，不用接 LINUX DO 登录，用 hb.identity()：
@@ -236,7 +241,8 @@ export function HelpPageView() {
             <Code>hb.identity()</Code>，不会再问他。里面有：<Code>sub</Code>
             （LINUX DO 数字 ID，和判定器的 <Code>submission.user.id</Code>{" "}
             是同一个数）、<Code>username</Code>、<Code>name</Code>（昵称）、
-            <Code>level</Code>（信任等级）、<Code>hongbao</Code>
+            <Code>level</Code>（信任等级）、<Code>avatar</Code>
+            （头像地址，没有时 null）、<Code>hongbao</Code>
             （红包编号，同 <Code>hongbao.id</Code>）、<Code>sender</Code>
             （发红包的人的 LINUX DO 数字 ID）、<Code>judge</Code> 和{" "}
             <Code>judgeVersion</Code>（代码判定红包的判定器编号和第几版）、

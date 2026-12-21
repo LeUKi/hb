@@ -1701,6 +1701,8 @@ describe("附带网页", () => {
       root: join(kitDir, "examples/number-bomb"),
       port: 0,
       cooldown: 60,
+      // 链接参数 (--param): the ?p= the 红包 page is opened with.
+      param: "sharer-1",
       print: (line) => lines.push(line),
     });
     try {
@@ -1709,6 +1711,7 @@ describe("附带网页", () => {
       const host = await (await fetch(page.hostUrl)).text();
       expect(host).toContain("<title>模拟器</title>");
       expect(host).toContain(`"pageOrigin":"${page.pageUrl}"`);
+      expect(host).toContain(`"param":"sharer-1"`);
       const html = await (await fetch(`${page.pageUrl}/`)).text();
       expect(html).toContain(`<script src="${page.hostUrl}/sdk/v1.js">`);
       expect(html).not.toContain("https://hb.lafi.sh/sdk/v1.js");
@@ -1824,6 +1827,8 @@ describe("附带网页", () => {
         username: "小明",
         name: "小明",
         level: 2,
+        // The simulator's picture of them, in the token too.
+        avatar: expect.stringMatching(/^data:image\/svg\+xml,/),
       });
       const [header, claims, signature] = identity.token.split(".");
       const decode = (part: string) =>
@@ -1855,6 +1860,7 @@ describe("附带网页", () => {
         judge: "test",
         judgeVersion: 0,
         nonce: "nonce-1234",
+        avatar: identity.user.avatar,
       });
       // 红包信息 (docs/judge-address-design.md §13.4), as the site's: ended
       // once fast-forwarded, its params as simulate.json has them.

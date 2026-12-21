@@ -109,6 +109,7 @@
               hongbao: value.hongbao,
               viewer: value.viewer,
               theme: value.theme,
+              param: value.param ?? null,
             });
           },
           reject,
@@ -201,6 +202,37 @@
         );
       await ready();
       return ask("identity", nonce === undefined ? {} : { nonce });
+    },
+    /**
+     * 请红包页弹出分享窗口；要在看的人点了网页里的按钮时调用。
+     * param 可选：放在红包链接后面的链接参数（?p=），1–64 个字母、数字、- 或 _；
+     * text 可选：放在分享内容第一行的一句话，最多 60 个字。
+     */
+    async share(options) {
+      if (navigator.userActivation && !navigator.userActivation.isActive)
+        throw failure(
+          "no_gesture",
+          "hb.share 要在看的人点了网页里的按钮时调用",
+        );
+      const param = options?.param;
+      const text = options?.text;
+      if (
+        param !== undefined &&
+        (typeof param !== "string" || !/^[A-Za-z0-9_-]{1,64}$/.test(param))
+      )
+        throw new TypeError("hb.share：param 要是 1–64 个字母、数字、- 或 _");
+      if (
+        text !== undefined &&
+        (typeof text !== "string" ||
+          /[\r\n]/.test(text) ||
+          Array.from(text.trim()).length > 60)
+      )
+        throw new TypeError("hb.share：text 要是一行字，最多 60 个字");
+      await ready();
+      return ask("share", {
+        ...(param !== undefined ? { param } : {}),
+        ...(text !== undefined ? { text } : {}),
+      });
     },
     /** 看的人自己的记录（他的提交和别人的判定改到他的），新的在前，一次 20 条；没登录时 null。 */
     async mine(next) {

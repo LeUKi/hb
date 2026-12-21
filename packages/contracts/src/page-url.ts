@@ -75,6 +75,24 @@ export function attachedPageOf(url: string, autoOpen = false): AttachedPage {
 export const PAGE_IDENTITY_NONCE = /^[A-Za-z0-9._~-]{8,128}$/;
 
 /**
+ * 链接参数 (docs/liebian-design.md §1.1): what a 红包 link may carry after
+ * `?p=` for its 附带网页 — 1–64 letters, digits, `-` or `_`. The site
+ * keeps none of it; the page gets it as `hb.ready().param` and may share a
+ * link with its own (`hb.share()`). Anyone can change it: a clue only.
+ */
+export const PAGE_LINK_PARAM = /^[A-Za-z0-9_-]{1,64}$/;
+
+/** `hb.share()`'s line of its own, put first in what is shared. */
+export const PAGE_SHARE_TEXT_MAX = 60;
+
+/** The 链接参数 if it is one, else null. */
+export function pageLinkParamOf(value: unknown): string | null {
+  return typeof value === "string" && PAGE_LINK_PARAM.test(value)
+    ? value
+    : null;
+}
+
+/**
  * A token the 红包 site signed for the 附带网页's own server (ES256 JWT,
  * ten minutes), and whom it names, for the page to show; the server
  * trusts only the token.
@@ -82,5 +100,12 @@ export const PAGE_IDENTITY_NONCE = /^[A-Za-z0-9._~-]{8,128}$/;
 export type PageIdentity = {
   token: string;
   expiresAt: string;
-  user: { id: string; username: string; name: string; level: number | null };
+  user: {
+    id: string;
+    username: string;
+    name: string;
+    level: number | null;
+    /** 头像地址, as the token's `avatar` (2026-12-21); null for none. */
+    avatar: string | null;
+  };
 };

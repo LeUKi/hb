@@ -3,8 +3,12 @@ import {
   type JudgeView,
   type MyJudgmentList,
   PAGE_IDENTITY_NONCE,
+  PAGE_LINK_PARAM,
+  PAGE_SHARE_TEXT_MAX,
   type PublicActivity,
+  pageLinkParamOf,
 } from "@hb/contracts";
+import { useRouter } from "@tanstack/react-router";
 import { useAtomValue } from "jotai";
 import { type RefObject, useEffect, useRef } from "react";
 import {
@@ -19,8 +23,14 @@ import {
 } from "../../lib/attempt-cooldown";
 import { useCachedQueryData } from "../../lib/cached-query";
 import { liveJudgedAtom } from "../../lib/live-state";
+import { openOverlay } from "../../lib/overlay";
 import { pageStanding } from "../../lib/page-standing";
-import { notFilled, notIdentified, notJudged } from "../../lib/page-submit";
+import {
+  notFilled,
+  notIdentified,
+  notJudged,
+  notShared,
+} from "../../lib/page-submit";
 import {
   type ParticipationCache,
   participationKey,
@@ -186,7 +196,12 @@ type Ask =
   | { hb: 1; id: number; type: "fill"; text: string }
   | { hb: 1; id: number; type: "login" }
   | { hb: 1; id: number; type: "mine"; next: string | null }
-  | { hb: 1; id: number; type: "identity"; nonce?: string };
+  | { hb: 1; id: number; type: "identity"; nonce?: string }
+  | { hb: 1; id: number; type: "share"; param?: string; text?: string };
+
+/** Absent, or a string no longer than `max`: worth reading. */
+const optionalText = (value: unknown, max: number) =>
+  value === undefined || (typeof value === "string" && value.length <= max);
 
 function askOf(data: unknown): Ask | null {
   if (typeof data !== "object" || data === null) return null;
@@ -218,7 +233,25 @@ function askOf(data: unknown): Ask | null {
       (typeof ask.nonce === "string" && PAGE_IDENTITY_NONCE.test(ask.nonce)))
   )
     return ask as Ask;
+  if (
+    ask.type === "share" &&
+    optionalText(ask.param, 200) &&
+    optionalText(ask.text, 1000)
+  )
+    return ask as Ask;
   return null;
+}
+
+/**
+ * `hb.share()`'s line as 分享 puts it first: one line of at most
+ * PAGE_SHARE_TEXT_MAX characters; blank is none; null if it breaks that.
+ */
+function shareLineOf(text: string | undefined): string | undefined | null {
+  if (text === undefined) return undefined;
+  const line = text.trim();
+  if (/[\r\n]/.test(line) || Array.from(line).length > PAGE_SHARE_TEXT_MAX)
+    return null;
+  return line || undefined;
 }
 
 /**
@@ -272,6 +305,7 @@ export function usePageBridge(
   const clock = cooldown ? cooldown.serverTime - cooldown.receivedAt : 0;
   const { submitForPage, fillForPage, identityForPage, openAccount } =
     useOmniboxController();
+  const router = useRouter();
   // What the listener reads when a message comes, as of the last render.
   // hb.mine()'s amounts as the rest write them; LDC until it is read.
   const money = sdkUnitOf(activity ?? {});
@@ -285,6 +319,7 @@ export function usePageBridge(
     fillForPage,
     identityForPage,
     openAccount,
+    router,
     me,
     myView,
     clock,
@@ -300,6 +335,7 @@ export function usePageBridge(
     fillForPage,
     identityForPage,
     openAccount,
+    router,
     me,
     myView,
     clock,
@@ -350,6 +386,11 @@ export function usePageBridge(
                 }
               : { signedIn: false },
             theme: currentTheme(),
+            // 链接参数 (docs/liebian-design.md §1.1): the `?p=` this 红包
+            // page was opened with, for the page only.
+            param: state.onPage
+              ? pageLinkParamOf(state.router.state.location.search.p)
+              : null,
             view: state.view,
             me: state.me,
             myView: state.myView,
@@ -387,6 +428,24 @@ export function usePageBridge(
             ? state.fillForPage(activityId, ask.text)
             : notFilled("away"),
         });
+      if (ask.type === "share") {
+        if (!state.onPage) return reply({ value: notShared("away") });
+        if (ask.param !== undefined && !PAGE_LINK_PARAM.test(ask.param))
+          return reply({ value: notShared("bad_param") });
+        const line = shareLineOf(ask.text);
+        if (line === null) return reply({ value: notShared("bad_text") });
+        // Something is open over the window already (a dialog, 分享 itself).
+        if (state.router.state.location.state.panel)
+          return reply({ value: notShared("busy") });
+        openOverlay(state.router, {
+          panel: "share",
+          share: {
+            ...(ask.param !== undefined ? { param: ask.param } : {}),
+            ...(line !== undefined ? { text: line } : {}),
+          },
+        });
+        return reply({ value: { shared: true } });
+      }
       if (ask.type === "identity") {
         if (!state.onPage) return reply({ value: notIdentified("away") });
         if (busy.current.identity)

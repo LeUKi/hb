@@ -182,6 +182,22 @@ export const notFilled = (
   ...(message ? { message } : {}),
 });
 
+/**
+ * Why `hb.share()` opened no 分享 (docs/liebian-design.md §1.2): off its
+ * 红包's page, something already open over the window, or a 链接参数 or
+ * line that breaks the rules (the SDK checks them first).
+ */
+export type PageShareReason = "away" | "busy" | "bad_param" | "bad_text";
+
+export type PageShareResult =
+  | { shared: true }
+  | { shared: false; reason: PageShareReason };
+
+export const notShared = (reason: PageShareReason): PageShareResult => ({
+  shared: false,
+  reason,
+});
+
 /** Why `hb.identity()` gave no token (docs/page-identity-design.md §4). */
 export type PageIdentityReason =
   | "login"

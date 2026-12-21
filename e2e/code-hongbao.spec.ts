@@ -4310,6 +4310,8 @@ test.describe("附带网页 SDK（judge-page §3、§11.8）", () => {
         name: viewer.displayName,
         avatar: viewer.avatarUrl,
       },
+      // No ?p= on this address (liebian-design §1.1).
+      param: null,
       theme: "light",
     });
     expect(

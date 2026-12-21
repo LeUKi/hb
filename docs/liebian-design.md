@@ -26,7 +26,7 @@
 
 - 网页请红包页弹出它自己的分享窗口，链接是 `hongbao.url` 加上 `?p=<param>`。不传 `param` 就是普通的红包链接。
 - `text` 是网页给的一句话，最多 60 个字，放在分享内容的第一行，下面照旧是红包站自己的分享文字和链接。不传就和现在的分享一样。
-- 要在玩的人点了按钮时调用。返回 `{ shared: true }`；没弹出时返回 `{ shared: false, reason }`，`reason` 有 `away`（不在红包页）、`busy`（分享窗口已经开着）、`bad_param`（`param` 不合规）。
+- 要在玩的人点了按钮时调用。返回 `{ shared: true }`；没弹出时返回 `{ shared: false, reason }`，`reason` 有 `away`（不在红包页）、`busy`（红包页上已经开着一个窗口，分享窗口也算）、`bad_param`（`param` 不合规）、`bad_text`（`text` 不合规）。
 - 宽屏和手机都弹红包站现有的分享窗口，不另做新的。
 
 ### 1.3 身份令牌带上头像

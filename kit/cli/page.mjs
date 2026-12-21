@@ -1,4 +1,4 @@
-// npm run page: the simulator for page/ (or a folder given, like examples/number-bomb); --cooldown, --port, --live.
+// npm run page: the simulator for page/ (or a folder given, like examples/number-bomb); --cooldown, --param, --port, --live.
 
 import { main } from "./lib/main.mjs";
 import { pageCommand } from "./lib/page.mjs";
