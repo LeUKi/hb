@@ -47,7 +47,7 @@
       .desk .hb-window { width: 460px; flex: none; }
       .desk .page-window { flex: 1; min-width: 360px; display: flex; flex-direction: column; }
       .desk .page-closed { flex: 1; min-width: 360px; display: grid; place-items: center; color: rgb(255 255 255 / 0.75); font-size: 14px; border: 1px dashed rgb(255 255 255 / 0.35); border-radius: 24px; padding: 16px; text-align: center; }
-      /* 手机：390×844，底部抽屉露一条，拉起占九成。 */
+      /* 手机：390×844，底部抽屉露一条，拉起到顶栏的一半（上面露 32）。 */
       .phones { display: flex; gap: 20px; justify-content: center; align-items: flex-start; }
       .phone { flex: none; display: grid; gap: 10px; justify-items: center; }
       .phone-name { color: #fff; font-size: 13px; }
@@ -56,7 +56,8 @@
       .phone-screen .hb-window { position: absolute; inset: 0 0 64px; border-radius: 0; box-shadow: none; }
       .scrim { position: absolute; inset: 0; background: rgb(30 0 6 / 0.28); z-index: 5; }
       .sheet { position: absolute; left: 0; right: 0; bottom: 0; height: 64px; z-index: 6; background: var(--glass); border-radius: 22px 22px 0 0; box-shadow: 0 -8px 30px rgb(40 0 10 / 0.18); display: flex; flex-direction: column; overflow: hidden; }
-      .sheet.up { height: 92%; }
+      .sheet.up { height: calc(100% - 32px); }
+      .sheet.up .handle { display: none; }
       .handle { width: 40px; height: 4px; border-radius: 4px; background: rgb(154 134 137 / 0.4); margin: 6px auto 0; flex: none; }
       /* 红包窗口 */
       .top { height: 52px; flex: none; display: flex; align-items: center; gap: 8px; padding: 0 12px; border-bottom: 1px solid var(--line); }

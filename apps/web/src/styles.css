@@ -129,6 +129,16 @@
   --container-roomy: 60rem;
 }
 
+/* The 附带网页 window's title bar, behind which its glass is clear: 4rem;
+   3rem over the sheet's head pulled up (no handle), 2rem as the bar thins
+   full screen. Registered, so the line moves with the bar rather than
+   jumping. */
+@property --glass-bar {
+  syntax: "<length>";
+  inherits: false;
+  initial-value: 4rem;
+}
+
 /* Registered colours can be transitioned, so a face drawn as a gradient of
    them (a button's, the seal's) fades between states instead of switching:
    red to grey as a button is disabled, gold to grey as the seal mutes. */
@@ -474,7 +484,10 @@
   .window-glass.window-glass-split {
     -webkit-backdrop-filter: none;
     backdrop-filter: none;
-    background: linear-gradient(transparent 0 4rem, rgb(237 214 216) 4rem);
+    background: linear-gradient(
+      transparent 0 var(--glass-bar),
+      rgb(237 214 216) var(--glass-bar)
+    );
   }
   @media (max-width: 639px), (max-height: 559px) {
     .window-glass-bar {
@@ -3030,7 +3043,10 @@ html[data-embed] .build-stamp {
     );
   }
   :root[data-site-dark] .window-glass.window-glass-split {
-    background: linear-gradient(transparent 0 4rem, #241d1f 4rem);
+    background: linear-gradient(
+      transparent 0 var(--glass-bar),
+      #241d1f var(--glass-bar)
+    );
   }
   :root[data-site-dark] .window-plate {
     box-shadow: 0 30px 60px -28px rgb(0 0 0 / 0.8);

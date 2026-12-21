@@ -49,6 +49,13 @@ import { activityKeys, type PublicActivityDetail } from "../../lib/activities";
 import { activityPath, useCurrentActivityId } from "../../lib/activity-route";
 import { useBootGone } from "../../lib/boot";
 import { useCachedQueryData } from "../../lib/cached-query";
+import {
+  canFullscreen,
+  enterFullscreen,
+  exitFullscreen,
+  useFullscreen,
+  useFullscreenLeft,
+} from "../../lib/fullscreen";
 import { ease, useReducedMotionPref } from "../../lib/motion";
 import { closeOverlay } from "../../lib/overlay";
 import { acceptSite, siteAccepted } from "../../lib/page-risk";
@@ -169,6 +176,24 @@ function useViewport() {
     .map(Number) as [number, number];
 }
 
+/**
+ * How far the page reaches under the notch (--safe-top, on narrow screens
+ * only), read again as the screen changes.
+ */
+function useSafeTop(height: number) {
+  const [top, setTop] = useState(0);
+  // biome-ignore lint/correctness/useExhaustiveDependencies: read again as the screen changes.
+  useLayoutEffect(() => {
+    const probe = document.createElement("div");
+    probe.style.cssText =
+      "position:fixed;top:0;visibility:hidden;pointer-events:none;height:var(--safe-top)";
+    document.body.append(probe);
+    setTop(probe.getBoundingClientRect().height);
+    probe.remove();
+  }, [height]);
+  return top;
+}
+
 const hostOf = (url: string) => new URL(url).hostname;
 
 /**
@@ -201,14 +226,29 @@ const opensByItself = (activityId: string, autoOpen: boolean) =>
 const fromLine = (author: string | null) =>
   author ? `来自 @${author} 的红包` : "红包作者附带的网页";
 
+/**
+ * Full screen, the title bar is one thin line (2026-12-21, the user chose
+ * 甲 over a floating pill: a page's own layout is its own, a pill would
+ * cover some of it): whose 红包 and the address.
+ */
+const thinLine = (author: string | null, host: string) =>
+  author ? `@${author} · ${host}` : host;
+
+/** The thin bar's height; and the title bar's, beside the 红包 window. */
+const BAR_THIN = 32;
+
 /** The page's mark wherever it is named: a globe on the 红包's red. */
-function PageMark() {
+function PageMark({ small = false }: { small?: boolean }) {
   return (
     <span
       aria-hidden="true"
-      className="grid size-8 shrink-0 place-items-center rounded-full bg-accent text-on-accent shadow-sm"
+      className={`grid shrink-0 place-items-center rounded-full bg-accent text-on-accent shadow-sm transition-[width,height] duration-[260ms] ${
+        small ? "size-5" : "size-8"
+      }`}
     >
-      <Globe className="size-4" />
+      <Globe
+        className={`transition-[width,height] duration-[260ms] ${small ? "size-3" : "size-4"}`}
+      />
     </span>
   );
 }
@@ -507,8 +547,11 @@ function PageFrame({ url }: { url: string }) {
   );
 }
 
-/** The title bar's buttons: as large as the 顶栏's beside the 红包 window. */
-const BarSize = createContext<"icon-xs" | "icon-sm">("icon-xs");
+/**
+ * The title bar's buttons: as large as the 顶栏's beside the 红包 window;
+ * in the thin bar (full screen), 28.
+ */
+const BarSize = createContext<"icon-xs" | "icon-sm" | "thin">("icon-xs");
 
 function BarButton({
   label,
@@ -521,10 +564,12 @@ function BarButton({
   disabled?: boolean;
   children: ReactNode;
 }) {
+  const size = useContext(BarSize);
   return (
     <Button
       variant="ghost"
-      size={useContext(BarSize)}
+      size={size === "thin" ? "icon-xs" : size}
+      className={size === "thin" ? "size-7" : undefined}
       aria-label={label}
       title={label}
       disabled={disabled}
@@ -543,7 +588,7 @@ function BarButton({
 /**
  * The 附带网页 window's glass (docs/redesign/09-idle-frames.md): its blur
  * only behind the title bar (4rem: the window's bar, the sheet's handle and
- * header), a layer of its own behind the window. A page inside a blurring
+ * header; less as the bar thins), a layer of its own behind the window. A page inside a blurring
  * layer, or over one, blurs it again with each of its frames (a game, 60 a
  * second: a whole window's blur each time, measured 2026-11-11); nothing
  * that moves is in this one or over it, nor in a clip with it (a clip the
@@ -551,34 +596,99 @@ function BarButton({
  * 4.1% without, measured on Stage). The window over it keeps the
  * glass's ring and light edge, clear over the bar (.window-glass-split).
  */
-function GlassBar({ radius }: { radius: number | MotionValue<number> }) {
+function GlassBar({
+  radius,
+  height = "4rem",
+}: {
+  radius: number | MotionValue<number>;
+  /** As tall as what is over it: the bar, thin full screen. */
+  height?: string;
+}) {
   return (
     <SquircleTop
       radius={radius}
-      className="window-glass-bar pointer-events-none absolute inset-x-0 top-0 h-16"
+      className="window-glass-bar pointer-events-none absolute inset-x-0 top-0 transition-[height] duration-[260ms]"
+      style={{ height }}
     />
+  );
+}
+
+/** The window's glass, clear behind its title bar however tall that is. */
+const glassUnder = (height: string) =>
+  ({
+    "--glass-bar": height,
+    transition: "--glass-bar 260ms",
+  }) as CSSProperties;
+
+/** The title's words: two lines, or one thin one full screen. */
+function TitleWords({
+  host,
+  author,
+  thin,
+}: {
+  host: string;
+  author: string | null;
+  thin: boolean;
+}) {
+  const reduced = useReducedMotionPref();
+  const turn = { duration: reduced ? 0 : 0.26, ease };
+  return (
+    <span className="relative grid min-w-0 flex-1 text-left">
+      <AnimatePresence initial={false} mode="popLayout">
+        {thin ? (
+          <motion.span
+            key="thin"
+            className="truncate text-xs font-medium text-ink"
+            initial={{ opacity: 0 }}
+            animate={{ opacity: 1 }}
+            exit={{ opacity: 0 }}
+            transition={turn}
+          >
+            {thinLine(author, host)}
+          </motion.span>
+        ) : (
+          <motion.span
+            key="two"
+            className="grid min-w-0 gap-0.5 leading-tight"
+            initial={{ opacity: 0 }}
+            animate={{ opacity: 1 }}
+            exit={{ opacity: 0 }}
+            transition={turn}
+          >
+            <span className="truncate text-sm font-semibold text-ink">
+              {fromLine(author)}
+            </span>
+            <span className="truncate font-mono text-xs text-ink-3">
+              {host}
+            </span>
+          </motion.span>
+        )}
+      </AnimatePresence>
+    </span>
   );
 }
 
 function TitleBar({
   host,
   author,
+  thin,
   children,
 }: {
   host: string;
   author: string | null;
+  /** Full screen: one thin line. */
+  thin: boolean;
   children: ReactNode;
 }) {
   return (
-    <div className="flex h-16 shrink-0 items-center gap-3 border-line border-b pr-3 pl-5">
-      <PageMark />
-      <span className="grid min-w-0 flex-1 gap-0.5 leading-tight">
-        <span className="truncate text-sm font-semibold text-ink">
-          {fromLine(author)}
-        </span>
-        <span className="truncate font-mono text-xs text-ink-3">{host}</span>
-      </span>
-      <BarSize.Provider value="icon-sm">
+    <div
+      className={`flex shrink-0 items-center border-line border-b transition-[height,padding,gap] duration-[260ms] ${
+        thin ? "h-8 gap-2 pr-1 pl-2" : "h-16 gap-3 pr-3 pl-5"
+      }`}
+    >
+      <PageMark small={thin} />
+      <TitleWords host={host} author={author} thin={thin} />
+      <BarSize.Provider value={thin ? "thin" : "icon-sm"}>
         {/* Each button 12px after the last (Fold), the first after the text. */}
         <span className="-ml-3 flex shrink-0 items-center">{children}</span>
       </BarSize.Provider>
@@ -587,9 +697,9 @@ function TitleBar({
 }
 
 /**
- * One of the title bar's buttons (36 wide, 12 after the last): one that
- * goes, going full screen, folds away, the rest closing up, not popping
- * out; coming back, it opens again.
+ * One of the title bar's buttons (36 wide, 12 after the last; 28 and 4 in
+ * the thin bar): one that goes, going full screen, folds away, the rest
+ * closing up, not popping out; coming back, it opens again.
  */
 function Fold({
   shown = true,
@@ -599,13 +709,18 @@ function Fold({
   children: ReactNode;
 }) {
   const reduced = useReducedMotionPref();
+  const thin = useContext(BarSize) === "thin";
   return (
     <AnimatePresence initial={false}>
       {shown && (
         <motion.span
           className="flex shrink-0 justify-end overflow-hidden"
           initial={{ width: 0, marginLeft: 0, opacity: 0 }}
-          animate={{ width: 36, marginLeft: 12, opacity: 1 }}
+          animate={{
+            width: thin ? 28 : 36,
+            marginLeft: thin ? 4 : 12,
+            opacity: 1,
+          }}
           exit={{ width: 0, marginLeft: 0, opacity: 0 }}
           transition={{ duration: reduced ? 0 : 0.26, ease }}
         >
@@ -804,9 +919,12 @@ function SideWindow({
         inert={dialogOpen}
       >
         <SquirclePlate className="window-plate" radius={corner} />
-        <GlassBar radius={corner} />
+        <GlassBar radius={corner} height={full ? `${BAR_THIN}px` : "4rem"} />
         <Squircle radius={corner}>
-          <div className="window-glass window-glass-split absolute inset-0 overflow-hidden">
+          <div
+            className="window-glass window-glass-split absolute inset-0 overflow-hidden"
+            style={glassUnder(full ? `${BAR_THIN}px` : "4rem")}
+          >
             <div
               className="absolute top-0 left-0 flex w-full flex-col"
               style={{
@@ -819,7 +937,7 @@ function SideWindow({
               aria-hidden={!open}
               inert={!open}
             >
-              <TitleBar host={host} author={author}>
+              <TitleBar host={host} author={author} thin={full}>
                 <Fold shown={loaded}>
                   <Reload />
                 </Fold>
@@ -1113,6 +1231,11 @@ function DockPill({
 
 const SHEET_PEEK = 68;
 /**
+ * Pulled up, the sheet leaves half the 顶栏 in sight above it (the 顶栏's
+ * 64, under the notch: 2026-12-21, the user, for more of the page).
+ */
+const SHEET_GAP = 32;
+/**
  * The sheet has stepped aside for the 红包 window's dialog: it is below the
  * screen, and the window reaches the screen's bottom until it is back.
  */
@@ -1134,8 +1257,11 @@ function SheetHeader({
   host,
   author,
   up,
+  thin,
   loaded,
+  canFull,
   onToggle,
+  onToggleFull,
   onClose,
   onPointerDown,
 }: {
@@ -1143,9 +1269,14 @@ function SheetHeader({
   host: string;
   author: string | null;
   up: boolean;
+  /** Full screen: the thin bar, only 刷新 and 退出全屏 on it. */
+  thin: boolean;
   /** Its page is loaded (and running, down or up). */
   loaded: boolean;
+  /** The browser has a full screen of its own (not an iPhone's). */
+  canFull: boolean;
   onToggle: () => void;
+  onToggleFull: () => void;
   onClose: () => void;
   onPointerDown: (event: ReactPointerEvent) => void;
 }) {
@@ -1156,84 +1287,160 @@ function SheetHeader({
   const grow = {
     className: "flex shrink-0 justify-center overflow-hidden",
     initial: { width: 0, opacity: 0 },
-    animate: { width: 32, opacity: 1 },
+    animate: { width: thin ? 28 : 32, opacity: 1 },
     exit: { width: 0, opacity: 0 },
     transition: turn,
   };
   return (
     <div
-      className={`flex h-12 shrink-0 touch-none items-center gap-1 pr-2 pl-4 transition-[box-shadow] duration-200 ${
+      className={`flex shrink-0 touch-none items-center gap-1 transition-[box-shadow,height,padding] duration-[260ms] ${
+        thin ? "pr-1 pl-2" : "pr-2 pl-4"
+      } ${
         up
           ? "shadow-[inset_0_-1px_0_var(--color-line)]"
           : "shadow-[inset_0_-1px_0_transparent]"
       }`}
-      onPointerDown={onPointerDown}
+      // Full screen the notch's strip is the bar's too.
+      style={
+        thin
+          ? {
+              height: `calc(${BAR_THIN}px + var(--safe-top))`,
+              paddingTop: "var(--safe-top)",
+            }
+          : { height: 48 }
+      }
+      onPointerDown={thin ? undefined : onPointerDown}
     >
       <button
         type="button"
         onClick={onToggle}
-        aria-expanded={up}
-        aria-label={up ? "收起" : `上拉查看附带网页：${host}`}
-        className="flex min-w-0 flex-1 items-center gap-3 self-stretch text-left"
+        disabled={thin}
+        aria-expanded={thin ? undefined : up}
+        aria-label={
+          thin
+            ? thinLine(author, host)
+            : up
+              ? "收起"
+              : `上拉查看附带网页：${host}`
+        }
+        className={`flex min-w-0 flex-1 items-center self-stretch text-left transition-[gap] duration-[260ms] ${
+          thin ? "gap-2" : "gap-3"
+        }`}
       >
-        <PageMark />
-        <span className="grid min-w-0 flex-1 leading-tight">
-          <span className="relative grid h-5 overflow-hidden">
-            <AnimatePresence initial={false} mode="popLayout">
+        <PageMark small={thin} />
+        <span className="relative grid min-w-0 flex-1">
+          <AnimatePresence initial={false} mode="popLayout">
+            {thin ? (
               <motion.span
-                key={up ? "from" : "pull"}
-                className="truncate text-sm font-semibold text-ink"
-                initial={{ opacity: 0, y: up ? shift : -shift }}
-                animate={{ opacity: 1, y: 0 }}
-                exit={{ opacity: 0, y: up ? -shift : shift }}
+                key="thin"
+                className="truncate text-xs font-medium text-ink"
+                initial={{ opacity: 0 }}
+                animate={{ opacity: 1 }}
+                exit={{ opacity: 0 }}
                 transition={turn}
               >
-                {up ? fromLine(author) : "上拉查看附带网页"}
+                {thinLine(author, host)}
               </motion.span>
-            </AnimatePresence>
-          </span>
-          <span className="truncate font-mono text-xs text-ink-3">{host}</span>
+            ) : (
+              <motion.span
+                key="two"
+                className="grid min-w-0 leading-tight"
+                initial={{ opacity: 0 }}
+                animate={{ opacity: 1 }}
+                exit={{ opacity: 0 }}
+                transition={turn}
+              >
+                <span className="relative grid h-5 overflow-hidden">
+                  <AnimatePresence initial={false} mode="popLayout">
+                    <motion.span
+                      key={up ? "from" : "pull"}
+                      className="truncate text-sm font-semibold text-ink"
+                      initial={{ opacity: 0, y: up ? shift : -shift }}
+                      animate={{ opacity: 1, y: 0 }}
+                      exit={{ opacity: 0, y: up ? -shift : shift }}
+                      transition={turn}
+                    >
+                      {up ? fromLine(author) : "上拉查看附带网页"}
+                    </motion.span>
+                  </AnimatePresence>
+                </span>
+                <span className="truncate font-mono text-xs text-ink-3">
+                  {host}
+                </span>
+              </motion.span>
+            )}
+          </AnimatePresence>
         </span>
       </button>
+      {/* Up: 刷新, 在新标签页打开, 全屏, then the arrow, in the wide title
+          bar's order; full screen, 刷新 and 退出全屏. */}
+      <BarSize.Provider value={thin ? "thin" : "icon-xs"}>
+        <AnimatePresence initial={false}>
+          {up && (
+            <motion.span key="reload" {...grow}>
+              <Reload />
+            </motion.span>
+          )}
+          {up && !thin && (
+            <motion.span key="open" {...grow}>
+              <OpenElsewhere url={url} />
+            </motion.span>
+          )}
+          {up && canFull && (
+            <motion.span key="full" {...grow}>
+              <BarButton
+                label={thin ? "退出全屏" : "全屏"}
+                onClick={onToggleFull}
+              >
+                <motion.span
+                  key={thin ? "leave" : "enter"}
+                  className="grid"
+                  initial={{ opacity: 0, scale: reduced ? 1 : 0.6 }}
+                  animate={{ opacity: 1, scale: 1 }}
+                  transition={turn}
+                >
+                  {thin ? <Minimize2 /> : <Maximize2 />}
+                </motion.span>
+              </BarButton>
+            </motion.span>
+          )}
+          {!up && loaded && (
+            <motion.span key="close" {...grow}>
+              <BarButton label="关闭附带网页" onClick={onClose}>
+                <X />
+              </BarButton>
+            </motion.span>
+          )}
+        </AnimatePresence>
+      </BarSize.Provider>
+      {/* The same toggle, for a thumb at the edge; the head says it. Full
+          screen there is nothing to let down: it folds away. */}
       <AnimatePresence initial={false}>
-        {up && (
-          <motion.span key="reload" {...grow}>
-            <Reload />
-          </motion.span>
-        )}
-        {up && (
-          <motion.span key="open" {...grow}>
-            <OpenElsewhere url={url} />
-          </motion.span>
-        )}
-        {!up && loaded && (
-          <motion.span key="close" {...grow}>
-            <BarButton label="关闭附带网页" onClick={onClose}>
-              <X />
-            </BarButton>
+        {!thin && (
+          <motion.span key="toggle" {...grow}>
+            <button
+              type="button"
+              tabIndex={-1}
+              aria-hidden="true"
+              onClick={onToggle}
+              className="grid size-8 shrink-0 place-items-center text-accent"
+            >
+              {/* Down, it nods up: a CSS animation, on the compositor
+                  (driven from script it ran a frame of work for as long
+                  as it showed). */}
+              <span className={`grid ${up ? "" : "hb-nudge-up"}`}>
+                <motion.span
+                  className="grid"
+                  animate={{ rotate: up ? 180 : 0 }}
+                  transition={turn}
+                >
+                  <ChevronUp className="size-5" />
+                </motion.span>
+              </span>
+            </button>
           </motion.span>
         )}
       </AnimatePresence>
-      {/* The same toggle, for a thumb at the edge; the head says it. */}
-      <button
-        type="button"
-        tabIndex={-1}
-        aria-hidden="true"
-        onClick={onToggle}
-        className="grid size-8 shrink-0 place-items-center text-accent"
-      >
-        {/* Down, it nods up: a CSS animation, on the compositor (driven
-            from script it ran a frame of work for as long as it showed). */}
-        <span className={`grid ${up ? "" : "hb-nudge-up"}`}>
-          <motion.span
-            className="grid"
-            animate={{ rotate: up ? 180 : 0 }}
-            transition={turn}
-          >
-            <ChevronUp className="size-5" />
-          </motion.span>
-        </span>
-      </button>
     </div>
   );
 }
@@ -1287,16 +1494,17 @@ function Sheet({
   onClose: () => void;
 }) {
   const [, height] = useViewport();
+  const safeTop = useSafeTop(height);
   const reduced = useReducedMotionPref();
   const drag = useDragControls();
   const host = hostOf(url);
-  const full = Math.round(height * 0.92);
   const [stop, go] = useAtom(sheetStopAtom);
   const { forId, loaded } = useAtomValue(heldAtom);
   // The viewer's own moves: pulled back is closed, for a 红包 that opens
   // by itself (§2.7); pulled up, open again.
   const settle = (next: Stop) => {
     if (forId !== null && next !== stop) rememberOpen(forId, next === "full");
+    if (next === "peek") exitFullscreen("sheet");
     go(next);
   };
   const covered = useWindowCovered() && shown;
@@ -1326,10 +1534,38 @@ function Sheet({
     setTouched(true);
   }, [covered, shown, go, setAway]);
   const hidden = !shown || covered;
-  const offsetOf = (at: Stop) =>
-    hidden ? full + 24 : at === "full" ? 0 : full - SHEET_PEEK;
   const up = !hidden && stop !== "peek";
+  // Full screen (the browser's own, §2.3): the sheet is the whole screen,
+  // its corners square, its bar the thin one. A dialog of the 红包
+  // window's comes as ever (the whole document is full screen): the sheet
+  // steps aside for it and comes back whole.
+  const canFull = canFullscreen();
+  const whole = useFullscreen("sheet") && up;
+  useEffect(() => {
+    if (!shown) exitFullscreen("sheet");
+  }, [shown]);
+  // How tall it is pulled up: to half the 顶栏, or the whole screen.
+  const reach = whole ? height : height - SHEET_GAP - safeTop;
+  const offsetOf = (at: Stop) =>
+    hidden ? reach + 24 : at === "full" ? 0 : reach - SHEET_PEEK;
   const target = offsetOf(stop);
+  const corner = useMotionValue<number>(radius.window);
+  useEffect(() => {
+    const to = whole ? 0 : radius.window;
+    if (reduced) {
+      corner.set(to);
+      return;
+    }
+    const controls = animate(corner, to, { duration: 0.26, ease });
+    return () => controls.stop();
+  }, [whole, reduced, corner]);
+  // Behind the bar: the handle and the head down, the head up, the thin
+  // bar full screen.
+  const bar = whole
+    ? `calc(${BAR_THIN}px + var(--safe-top))`
+    : up
+      ? "3rem"
+      : "4rem";
   // Only coming onto the 红包 page bounces: back from a dialog, pulled or
   // let go, a bounce would show the screen's edge under the sheet.
   const [lastShown, setLastShown] = useState(shown);
@@ -1362,12 +1598,15 @@ function Sheet({
         // reach past it, out of sight, so only the top ones round.
         className="fixed z-40"
         style={{
-          height: full + radius.window,
+          height: reach + radius.window,
           bottom: -radius.window,
-          left: inset,
-          right: inset,
+          left: whole ? 0 : inset,
+          right: whole ? 0 : inset,
+          transition: reduced
+            ? undefined
+            : "height 260ms var(--ease-snappy), left 260ms var(--ease-snappy), right 260ms var(--ease-snappy)",
         }}
-        initial={{ y: full + 24 }}
+        initial={{ y: reach + 24 }}
         animate={{ y: target }}
         transition={
           reduced
@@ -1386,7 +1625,7 @@ function Sheet({
         drag="y"
         dragListener={false}
         dragControls={drag}
-        dragConstraints={{ top: 0, bottom: full - SHEET_PEEK }}
+        dragConstraints={{ top: 0, bottom: reach - SHEET_PEEK }}
         dragElastic={0.08}
         dragMomentum={false}
         onDragStart={() => {
@@ -1397,7 +1636,7 @@ function Sheet({
         onDragEnd={(_, info) => {
           // Past halfway, or flicked, it goes the rest of the way.
           const at = offsetOf(stop) + info.offset.y;
-          let next: Stop = at < (full - SHEET_PEEK) / 2 ? "full" : "peek";
+          let next: Stop = at < (reach - SHEET_PEEK) / 2 ? "full" : "peek";
           if (info.velocity.y > 500) next = "peek";
           if (info.velocity.y < -500) next = "full";
           settle(next);
@@ -1417,15 +1656,22 @@ function Sheet({
               : { duration: 0.2 }
           }
         >
-          <SquirclePlate className="window-plate" radius={radius.window} />
-          <GlassBar radius={radius.window} />
-          <Squircle radius={radius.window}>
-            <div className="window-glass window-glass-split absolute inset-0 overflow-hidden select-none">
+          <SquirclePlate className="window-plate" radius={corner} />
+          <GlassBar radius={corner} height={bar} />
+          <Squircle radius={corner}>
+            <div
+              className="window-glass window-glass-split absolute inset-0 overflow-hidden select-none"
+              style={glassUnder(bar)}
+            >
               {/* Over the glass's light, not under it. */}
               <div className="absolute inset-0 flex flex-col">
+                {/* Down only: up, the head is its handle, and the page has
+                    the room. */}
                 <div
                   aria-hidden="true"
-                  className="grid h-4 shrink-0 cursor-grab touch-none place-items-center"
+                  className={`grid shrink-0 cursor-grab touch-none place-items-center overflow-hidden transition-[height,opacity] duration-[260ms] ${
+                    up ? "h-0 opacity-0" : "h-4"
+                  }`}
                   onPointerDown={(event) => drag.start(event)}
                 >
                   <span className="h-1 w-10 rounded-full bg-ink-3/40" />
@@ -1435,15 +1681,21 @@ function Sheet({
                   host={host}
                   author={author}
                   up={up}
+                  thin={whole}
                   loaded={loaded}
+                  canFull={canFull}
                   onClose={onClose}
+                  onToggleFull={() =>
+                    whole ? exitFullscreen("sheet") : enterFullscreen("sheet")
+                  }
                   onPointerDown={(event) => {
                     dragged.current = false;
                     drag.start(event);
                   }}
                   onToggle={() => {
                     setTouched(true);
-                    if (!dragged.current) settle(up ? "peek" : "full");
+                    if (!dragged.current && !whole)
+                      settle(up ? "peek" : "full");
                   }}
                 />
                 <div className="relative min-h-0 flex-1 bg-white/60 select-text">
@@ -1611,8 +1863,14 @@ export function AttachedPageLayout({ children }: { children: ReactNode }) {
   const away = useAtomValue(sheetAwayAtom);
   const above = sheetBelow && !away;
   // Full screen, beside the 红包 window only: closed (leaving the 红包
-  // page, the browser window narrowed to the sheet), it is over.
+  // page, the browser window narrowed to the sheet), it is over. It is the
+  // browser's own too where there is one (2026-12-21, the user: as on a
+  // phone); left there (Esc, the browser's own way out), it is over too.
   const [fullAsked, setFullAsked] = useState(false);
+  useFullscreenLeft(fullAsked, () => setFullAsked(false));
+  useEffect(() => {
+    if (!fullAsked) exitFullscreen("side");
+  }, [fullAsked]);
   // A dialog of the 红包 window's comes over it (the SDK's 让这个网页替你提交,
   // a human check, the login card): out of full screen until it closes.
   const windowCovered = useWindowCovered();
@@ -1787,7 +2045,11 @@ export function AttachedPageLayout({ children }: { children: ReactNode }) {
             closing={armed}
             full={full}
             veilTick={tick + fullTick}
-            onToggleFull={() => setFullAsked(!full)}
+            onToggleFull={() => {
+              // From the click itself: the browser asks for one.
+              if (!full) enterFullscreen("side");
+              setFullAsked(!full);
+            }}
             onToggleWidth={() =>
               change(() =>
                 setHeld((current) => ({

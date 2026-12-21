@@ -319,9 +319,11 @@ export function SquirclePlate({
 export function SquircleTop({
   radius: value,
   className,
+  style: own,
 }: {
   radius: number | MotionValue<number>;
   className?: string;
+  style?: CSSProperties;
 }) {
   const [ref, box] = useBorderBox();
   const cornerRadius = useRadius(value);
@@ -331,6 +333,7 @@ export function SquircleTop({
       ? cornerShape(box.width, box.width, cornerRadius, SMOOTHING)
       : { borderRadius: cornerRadius };
   const style: CSSProperties = {
+    ...own,
     borderRadius: `${shape.borderRadius}px ${shape.borderRadius}px 0 0`,
     ...("cornerShape" in shape && shape.cornerShape
       ? { cornerShape: shape.cornerShape }

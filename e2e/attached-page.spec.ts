@@ -420,7 +420,9 @@ test.describe("附带网页", () => {
         .frameLocator("iframe[title='puzzle.example.com 的网页']")
         .getByText("今日第 3 题"),
     ).toBeVisible();
-    const pulled = await sheetTop(page, true);
+    // Pulled up: half the 顶栏 above it.
+    const pulled = 32;
+    await expect.poll(() => sheetTop(page, true)).toBe(pulled);
     const frame = page.frame({ url: pageUrl });
     if (!frame) throw new Error("PAGE_FRAME_MISSING");
     // The heading shows before the SDK has loaded.
@@ -477,7 +479,7 @@ test.describe("附带网页", () => {
     const bar = await page.locator("header.window-bar").boundingBox();
     const title = await page
       .getByText("来自 @xiaoman 的红包")
-      .locator("xpath=../..")
+      .locator("xpath=../../..")
       .boundingBox();
     expect(title?.y).toBeCloseTo(bar?.y ?? 0, 0);
     expect(title?.height).toBeCloseTo(bar?.height ?? 0, 0);
@@ -796,7 +798,7 @@ test.describe("附带网页", () => {
     await expect.poll(both).toBeCloseTo(1680, 0);
   });
 
-  test("宽屏：全屏贴满浏览器，标题栏还在，只留刷新和退出全屏；红包窗口原地不动、点不到；退出或 Esc 缩回原处", async ({
+  test("宽屏：全屏是浏览器自己的全屏，网页窗口贴满，标题栏变成一行细条，只留刷新和退出全屏；红包窗口原地不动、点不到；退出或 Esc 缩回原处", async ({
     page,
   }) => {
     await page.setViewportSize({ width: 1440, height: 900 });
@@ -843,10 +845,25 @@ test.describe("附带网页", () => {
     expect(await moves).toEqual([
       `${before.x},${before.y},${before.width},${before.height}`,
     ]);
-    // To the page's edges, its title bar still on top.
+    // The browser's own full screen, the whole document (its dialogs come
+    // over it as ever).
+    const browserFull = () =>
+      page.evaluate(
+        () => document.fullscreenElement === document.documentElement,
+      );
+    await expect.poll(browserFull).toBe(true);
+    // To the page's edges, its title bar one thin line on top.
     await expect.poll(box).toEqual({ left: 0, right: 1440, bottom: 900 });
-    const title = await page.getByText("来自 @xiaoman 的红包").boundingBox();
+    const title = await page
+      .getByText("@xiaoman · puzzle.example.com", { exact: true })
+      .boundingBox();
     expect(title?.y ?? 99).toBeLessThan(32);
+    await expect(page.getByText("来自 @xiaoman 的红包")).toHaveCount(0);
+    await expect
+      .poll(() =>
+        frame.evaluate((element) => element.getBoundingClientRect().top),
+      )
+      .toBeCloseTo(32, 0);
     // Only what is for the page itself: 刷新 and 退出全屏.
     await expect(page.getByRole("button", { name: "刷新" })).toBeVisible();
     for (const name of [
@@ -879,6 +896,7 @@ test.describe("附带网页", () => {
     await page.keyboard.press("Escape");
     expect(await moves).toHaveLength(1);
     await expect.poll(box).toEqual(beside);
+    await expect.poll(browserFull).toBe(false);
     await expect(main).not.toHaveAttribute("inert");
     await expect(page.getByRole("separator")).toBeVisible();
     for (const name of ["在新标签页打开", "收窄", "收起（网页不会关闭）"])
@@ -887,8 +905,18 @@ test.describe("附带网页", () => {
     // And with its button; not kept: reloaded, the windows side by side.
     await page.getByRole("button", { name: "全屏", exact: true }).click();
     await expect.poll(box).toEqual({ left: 0, right: 1440, bottom: 900 });
+    await expect.poll(browserFull).toBe(true);
     await page.getByRole("button", { name: "退出全屏" }).click();
     await expect.poll(box).toEqual(beside);
+    await expect.poll(browserFull).toBe(false);
+    // Left by the browser itself: the window goes back too.
+    await page.getByRole("button", { name: "全屏", exact: true }).click();
+    await expect.poll(browserFull).toBe(true);
+    await page.evaluate(() => document.exitFullscreen());
+    await expect.poll(box).toEqual(beside);
+    await expect(
+      page.getByRole("button", { name: "全屏", exact: true }),
+    ).toBeVisible();
     await page.getByRole("button", { name: "全屏", exact: true }).click();
     await expect(page.getByRole("button", { name: "退出全屏" })).toBeVisible();
     await page.reload();
@@ -1128,6 +1156,98 @@ test.describe("附带网页", () => {
     expect(loads).toEqual([pageUrl]);
     // The button under 分享 pulls it up too.
     await page.locator("#page-button").click();
+  });
+
+  test("手机：拉起来露出一半顶栏、没有把手；按钮依次是刷新、在新标签页打开、全屏；全屏是浏览器自己的全屏，抽屉铺满屏幕，一行细条只留刷新和退出全屏", async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.emulateMedia({ reducedMotion: "reduce" });
+    await mockSession(page, viewer);
+    await mock(page);
+    await openApp(page, path);
+    await page
+      .getByRole("button", { name: "上拉查看附带网页：puzzle.example.com" })
+      .click();
+    const frame = page.locator("iframe[title='puzzle.example.com 的网页']");
+    await expect(
+      page
+        .frameLocator("iframe[title='puzzle.example.com 的网页']")
+        .getByText("今日第 3 题"),
+    ).toBeVisible();
+    // Half the 顶栏 (64) above it, its head on top: no handle.
+    await expect.poll(() => sheetTop(page, true)).toBe(32);
+    const box = () =>
+      frame.evaluate((element) => {
+        const { top, left, right, bottom } = element.getBoundingClientRect();
+        return {
+          top: Math.round(top),
+          left: Math.round(left),
+          right: Math.round(right),
+          bottom: Math.round(bottom),
+        };
+      });
+    await expect
+      .poll(box)
+      .toEqual({ top: 80, left: 0, right: 390, bottom: 844 });
+    const xOf = async (name: string) =>
+      (await page.getByRole("button", { name, exact: true }).boundingBox())
+        ?.x ?? 0;
+    const order = [
+      await xOf("刷新"),
+      await xOf("在新标签页打开"),
+      await xOf("全屏"),
+    ];
+    expect([...order].sort((a, b) => a - b)).toEqual(order);
+    const browserFull = () =>
+      page.evaluate(
+        () => document.fullscreenElement === document.documentElement,
+      );
+    await page.getByRole("button", { name: "全屏", exact: true }).click();
+    await expect.poll(browserFull).toBe(true);
+    // The whole screen, the thin bar over the page.
+    await expect
+      .poll(box)
+      .toEqual({ top: 32, left: 0, right: 390, bottom: 844 });
+    await expect(
+      page.getByText("@xiaoman · puzzle.example.com", { exact: true }),
+    ).toBeVisible();
+    await expect(page.getByRole("button", { name: "刷新" })).toBeVisible();
+    for (const name of ["在新标签页打开", "收起"])
+      await expect(page.getByRole("button", { name, exact: true })).toHaveCount(
+        0,
+      );
+    // Its button, then the browser's own way out.
+    await page.getByRole("button", { name: "退出全屏" }).click();
+    await expect.poll(browserFull).toBe(false);
+    await expect.poll(() => sheetTop(page, true)).toBe(32);
+    await page.getByRole("button", { name: "全屏", exact: true }).click();
+    await expect.poll(browserFull).toBe(true);
+    await page.evaluate(() => document.exitFullscreen());
+    await expect.poll(() => sheetTop(page, true)).toBe(32);
+    await expect(
+      page.getByRole("button", { name: "全屏", exact: true }),
+    ).toBeVisible();
+  });
+
+  test("手机：浏览器没有全屏（iPhone）就没有全屏按钮", async ({ page }) => {
+    await page.addInitScript(() => {
+      for (const name of ["fullscreenEnabled", "webkitFullscreenEnabled"])
+        Object.defineProperty(Document.prototype, name, { get: () => false });
+    });
+    await page.setViewportSize({ width: 390, height: 844 });
+    await mockSession(page, viewer);
+    await mock(page);
+    await openApp(page, path);
+    await page
+      .getByRole("button", { name: "上拉查看附带网页：puzzle.example.com" })
+      .click();
+    await expect(
+      page.getByRole("button", { name: "在新标签页打开" }),
+    ).toBeVisible();
+    await expect(
+      page.getByRole("button", { name: "全屏", exact: true }),
+    ).toHaveCount(0);
   });
 
   test("手机：弹窗打开时抽屉让到屏幕下面，红包窗口铺到底、压暗盖满；关上弹窗抽屉回来", async ({
