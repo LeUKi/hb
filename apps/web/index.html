@@ -341,9 +341,9 @@
         const appRoot = document.getElementById("root");
         if (!boot || !appRoot) return;
         // Right after a release the page and its bundle can come from two
-        // versions for a few seconds: the bundle is missing, or comes back
-        // as the page. One quiet reload a moment later gets a matching
-        // pair; failing again within a minute is a failed load.
+        // versions for a few seconds: the bundle or its styles are missing,
+        // or come back as the page. One quiet reload a moment later gets a
+        // matching pair; failing again within a minute is a failed load.
         const retryKey = "hb:boot-retry";
         let retrying = false;
         const retryOnce = () => {
@@ -359,17 +359,40 @@
           setTimeout(() => location.reload(), 1500);
           return true;
         };
-        // Only the site's own scripts count: a third-party one refused by
-        // the browser (an ad blocker stopping Cloudflare's analytics
-        // beacon, which Cloudflare adds to the page) is not a failed load.
-        const ownScript = (event) => {
-          const script = event.target;
+        // Only the site's own scripts and styles count: a third-party one
+        // refused by the browser (an ad blocker stopping Cloudflare's
+        // analytics beacon, which Cloudflare adds to the page) is not a
+        // failed load.
+        const ownFile = (element) => {
+          const url =
+            element instanceof HTMLScriptElement
+              ? element.src
+              : element instanceof HTMLLinkElement &&
+                  element.rel === "stylesheet"
+                ? element.href
+                : null;
           return (
-            script instanceof HTMLScriptElement &&
-            new URL(script.src || location.href, location.href).origin ===
+            url !== null &&
+            new URL(url || location.href, location.href).origin ===
               location.origin
           );
         };
+        // Styles that come back as the page are no error to Chrome: it
+        // keeps an empty sheet and says nothing. Asked once the bundle has
+        // run or the page has loaded: by then they are in, or never will be.
+        const stylesMissing = () =>
+          [...document.querySelectorAll('link[rel="stylesheet"]')].some(
+            (link) => {
+              if (!ownFile(link) || link.disabled) return false;
+              try {
+                return !link.sheet?.cssRules.length;
+              } catch {
+                // Not readable: a request cut off, which the error event
+                // tells.
+                return false;
+              }
+            },
+          );
         if (document.documentElement.dataset.embed) {
           boot.remove();
           appRoot.removeAttribute("inert");
@@ -406,7 +429,7 @@
             "error",
             (event) => {
               if (
-                ownScript(event) &&
+                ownFile(event.target) &&
                 !stopped &&
                 !appRoot.hasChildNodes() &&
                 !retryOnce()
@@ -415,6 +438,9 @@
             },
             true,
           );
+          addEventListener("load", () => {
+            if (stylesMissing()) retryOnce();
+          });
           setTimeout(() => {
             if (!appRoot.hasChildNodes()) fail();
           }, 20000);
@@ -763,7 +789,12 @@
         };
 
         const finish = () => {
-          if (api.done) return;
+          // About to load again: the app is not shown for that moment.
+          if (api.done || failed || retrying) return;
+          if (stylesMissing()) {
+            if (!retryOnce()) api.fail();
+            return;
+          }
           value = 100;
           render();
           api.done = true;
@@ -829,7 +860,12 @@
         addEventListener(
           "error",
           (event) => {
-            if (ownScript(event) && !api.done && !failed && !retryOnce())
+            if (
+              ownFile(event.target) &&
+              !api.done &&
+              !failed &&
+              !retryOnce()
+            )
               api.fail();
           },
           true,

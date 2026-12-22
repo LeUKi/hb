@@ -1,4 +1,4 @@
-import { expect, test } from "@playwright/test";
+import { expect, type Page, test } from "@playwright/test";
 import {
   expectPath,
   identityButton,
@@ -42,7 +42,7 @@ test.describe("外壳", () => {
         const response = await route.fetch();
         const body = (await response.text()).replace(
           "</body>",
-          '<script type="module" src="https://beacon.example.test/beacon.min.js"></script></body>',
+          '<link rel="stylesheet" href="https://beacon.example.test/beacon.css"><script type="module" src="https://beacon.example.test/beacon.min.js"></script></body>',
         );
         await route.fulfill({ response, body });
       },
@@ -89,6 +89,55 @@ test.describe("外壳", () => {
     await expect(page.getByText("加载失败")).toBeVisible({ timeout: 10_000 });
     await expect(page.getByRole("button", { name: "重新加载" })).toBeVisible();
     await expect(page.locator("#root")).toHaveAttribute("inert");
+  });
+
+  // The dev server has no stylesheet of its own: one is put in the page,
+  // as the build does.
+  const withStyles = async (page: Page, missing: () => boolean) => {
+    await mockSession(page, null);
+    await page.route(
+      (url) => url.pathname === "/",
+      async (route) => {
+        const response = await route.fetch();
+        const body = (await response.text()).replace(
+          "</head>",
+          '<link rel="stylesheet" crossorigin href="/assets/index-e2e.css"></head>',
+        );
+        await route.fulfill({ response, body });
+      },
+    );
+    await page.route("**/assets/index-e2e.css", (route) =>
+      missing()
+        ? route.fulfill({
+            contentType: "text/html",
+            body: "<!doctype html><title>lafish的红包站</title>",
+          })
+        : route.fulfill({ contentType: "text/css", body: "e2e {}" }),
+    );
+  };
+
+  test("发布那几秒：样式第一次没取到，不光着显示，自己重新加载一次就进入", async ({
+    page,
+  }) => {
+    let asked = 0;
+    await withStyles(page, () => ++asked === 1);
+    await page.goto("/");
+    await expect.poll(() => asked, { timeout: 10_000 }).toBe(2);
+    await expect(page.locator("#boot")).toHaveCount(0, { timeout: 10_000 });
+    await expect(page.locator("#root")).not.toHaveAttribute("inert");
+    await expect(omniboxInput(page)).toBeVisible();
+    expect(asked).toBe(2);
+    await expect(page.getByText("加载失败")).toHaveCount(0);
+  });
+
+  test("样式重试后还是没取到：加载失败，可以重新加载", async ({ page }) => {
+    let asked = 0;
+    await withStyles(page, () => ++asked > 0);
+    await page.goto("/");
+    await expect(page.getByText("加载失败")).toBeVisible({ timeout: 15_000 });
+    await expect(page.getByRole("button", { name: "重新加载" })).toBeVisible();
+    await expect(page.locator("#root")).toHaveAttribute("inert");
+    expect(asked).toBe(2);
   });
 
   test("空着的输入框按时钟轮流说能输入什么，开始输入就停", async ({ page }) => {
