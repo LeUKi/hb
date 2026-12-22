@@ -4384,9 +4384,13 @@ test.describe("附带网页 SDK（judge-page §3、§11.8）", () => {
       [`${viewer.id} ${id} https://game.example.com`],
     );
     const plain = async () => {
+      const running = page.frame({ url: gameUrl }) !== null;
       await page.getByRole("link", { name: "首页" }).click();
-      const close = page.getByRole("button", { name: /^关闭附带网页/ });
-      if (await close.isVisible()) await close.click();
+      if (running) {
+        // The dock with its × comes a moment after the 红包 has left.
+        await page.getByRole("button", { name: /^关闭附带网页/ }).click();
+        await expect.poll(() => page.frame({ url: gameUrl })).toBeNull();
+      }
       await omniboxInput(page).fill(path);
       await page.keyboard.press("Enter");
       await expect(page).toHaveURL(
@@ -4422,7 +4426,7 @@ test.describe("附带网页 SDK（judge-page §3、§11.8）", () => {
     await openApp(page, `${path}?p=friend-A`);
     await expect.poll(told).toBe("friend-A");
     await plain();
-    if (!page.frame({ url: gameUrl })) await openGame(page);
+    await openGame(page);
     expect(await told()).toBeNull();
     // Running with the friend's, come back to by a plain link: left as it
     // is. Closed there and opened again, it starts with the address's.
