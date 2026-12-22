@@ -69,7 +69,7 @@ export function SaveButtons({
   submit,
   opened,
   scheduled = false,
-  checking = false,
+  checking = null,
   onSave,
   onSchedule,
   onUnschedule,
@@ -80,8 +80,8 @@ export function SaveButtons({
   opened: boolean;
   /** A time chosen: the primary press times it, 保存并定时 (§1). */
   scheduled?: boolean;
-  /** The 判定器's check() asked before opening: said on 保存并开放. */
-  checking?: boolean;
+  /** What is asked before opening (its params, its 份): on 保存并开放. */
+  checking?: string | null;
   onSave: (open: boolean) => void;
   /**
    * 保存并开放 ▾ (scheduled-opening §1): the time's dialog, and dropping a
@@ -99,16 +99,16 @@ export function SaveButtons({
     waits,
     nothingToSave,
   } = submit;
-  const busy = saving || checking;
-  const openLabel = checking
-    ? "正在检查参数…"
-    : busy && opening && phase !== "idle"
+  const busy = saving || checking !== null;
+  const openLabel =
+    checking ??
+    (busy && opening && phase !== "idle"
       ? phaseLabels[phase]
       : uncertain?.open
         ? "重试原提交"
         : scheduled
           ? "保存并定时"
-          : "保存并开放";
+          : "保存并开放");
   if (opened)
     return (
       <Button
@@ -129,7 +129,7 @@ export function SaveButtons({
         data-disabled={waits(false) || undefined}
         onClick={() => onSave(false)}
       >
-        {busy && !opening
+        {saving && !opening
           ? "正在保存…"
           : uncertain && !uncertain.open
             ? "重试原提交"

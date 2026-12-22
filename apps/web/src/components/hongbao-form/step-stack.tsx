@@ -182,6 +182,7 @@ export function StepCard({
               {button ? (
                 <button
                   type="button"
+                  data-step-head={index}
                   className={headClass}
                   aria-expanded={collapsible ? open : false}
                   aria-label={`${label}：${summary}${

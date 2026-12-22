@@ -28,8 +28,9 @@ import type { ApiBindings } from "../env";
 import {
   checkTake,
   outOfShares,
-  roomText,
+  outOfSharesError,
   takeStatements,
+  tooFewShares,
 } from "../quota/shares";
 import {
   allowsRealClaim,
@@ -595,11 +596,7 @@ export async function raiseActivity(
   };
   const checked = plan.shareCount > 0 ? await checkTake(env, take) : null;
   if (checked && !checked.enough)
-    refuse(
-      409,
-      "SHARE_QUOTA_INSUFFICIENT",
-      `你${roomText(checked.room)}，不够加 ${plan.shareCount} 份。`,
-    );
+    throw tooFewShares(take, checked, "没有扣款。");
   const sealed =
     plan.shareCount > 0 && sealedQueue(row, money)
       ? await sealBatch(env, activityId, seq, money, plan)
@@ -684,11 +681,7 @@ export async function raiseActivity(
     if (written) return { raise: written, added: true, authorId: row.authorId };
     planOf(env, again, input);
     if (outOfShares(error))
-      refuse(
-        409,
-        "SHARE_QUOTA_INSUFFICIENT",
-        "你这一周能发的份数不够加这么多。",
-      );
+      throw await outOfSharesError(env, take, "没有扣款。");
     // A statement refused, so the whole batch was: nothing was taken. The
     // 红包 moved between the read and the write, or a trigger holds it.
     if (String(error).includes("malformed JSON")) changed();

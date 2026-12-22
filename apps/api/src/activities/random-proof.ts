@@ -287,6 +287,8 @@ export async function publicDrawProof(
   if (proof?.kind === "queue" && proof.commitment)
     return { kind: "queue", commitment: proof.commitment };
   if (!timedDrawMoney(row)) return undefined;
+  // Ended with no draw: there is no round to name.
+  if (row.drawState === "empty" && !proof?.seed) return undefined;
   if (proof?.round && proof.roundAt && proof.rosterHash)
     return {
       kind: "draw",
@@ -514,7 +516,9 @@ export async function activityProofData(
         row.drawState === "waiting"
           ? "registering"
           : !frozen?.seed
-            ? "waiting"
+            ? row.drawState === "empty"
+              ? "undrawn"
+              : "waiting"
             : drawn
               ? "drawn"
               : "drawing",

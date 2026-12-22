@@ -4,11 +4,15 @@ import {
   emptyForm,
   type FormState,
   issuesOf,
+  switchTimeUnit,
   withTimeUnit,
 } from "../../apps/web/src/components/hongbao-form/form-state";
 import {
+  fitHint,
+  laterTitle,
   laterWeek,
   longDeadlineHint,
+  packsFor,
   roomLine,
   type SharesAsked,
   shortLine,
@@ -94,7 +98,80 @@ describe("what a 红包 is short of", () => {
   });
 });
 
+describe("the 额度包 offered", () => {
+  const offers = {
+    smallShares: 100,
+    smallMinor: 1000,
+    largeShares: 1000,
+    largeMinor: 9000,
+    days: 14,
+  };
+  const selling = (used: number[]): LimitedShareQuota => ({
+    ...quota(used),
+    offers,
+    availableMinor: 0,
+  });
+  const full = [3000, 3000, 3000, 3000, 3000];
+
+  it("make up for it while they last until it opens, and none after", () => {
+    const at = (opensAt: number) => {
+      const short = shortOfShares(selling(full), lasting(500, DAY), opensAt);
+      return short && packsFor(short, now).map(({ shares }) => shares);
+    };
+    expect(at(now)).toEqual([500, 1000]);
+    expect(at(now + 14 * DAY - 1)).toEqual([500, 1000]);
+    expect(at(now + 14 * DAY)).toEqual([]);
+    expect(at(now + 22 * DAY)).toEqual([]);
+  });
+
+  it("are none for someone who cannot pay in 🐟额", () => {
+    const left = { ...selling(full), availableMinor: null };
+    const short = shortOfShares(left, lasting(500, DAY), now);
+    expect(short && packsFor(short, now)).toEqual([]);
+  });
+});
+
+describe("what would make it fit, with nothing to offer", () => {
+  const said = (used: number[], asked: SharesAsked, raising = false) => {
+    const short = shortOfShares(quota(used), asked, now);
+    return short && fitHint(short, raising);
+  };
+  it("is fewer 份, or a shorter time when that is what counts", () => {
+    expect(said([2600], lasting(500, DAY))).toBe("把份数改小就能发。");
+    expect(said([2600], lasting(300, 30 * DAY))).toBe(
+      "把份数改小，或者把截止时间改短，就能发。",
+    );
+    expect(said([2600], { shares: 500, unit: "个名额" }, true)).toBe(
+      "把名额改少就能加。",
+    );
+  });
+
+  it("is another week once this one is used up", () => {
+    expect(said([3000], lasting(500, 30 * DAY))).toBe(
+      "这一周的份数用完了。把份数改小，或者把截止时间改短，就能定到下一周再开放。",
+    );
+    // A 截止时间 set before then.
+    const until = { ...lasting(500, 1), openMs: (at: number) => now + 1 - at };
+    expect(said([3000], until)).toMatch(
+      /^这一周的份数用完了。把截止时间改到周.以后，就能定到下一周再开放。$/,
+    );
+    expect(said([3000], { shares: 5, unit: "份" }, true)).toMatch(
+      /^本周的份数用完了，周. \d+:\d\d 重置以后再加。$/,
+    );
+  });
+});
+
 describe("the later week offered", () => {
+  it("is 下周一 only when that is the day here, or else its date", () => {
+    const here = new Date(week + WEEK_MS).getDay() === 1;
+    expect(laterTitle(week + WEEK_MS, now)).toMatch(
+      here ? /^下周一再开放$/ : /^\d+ 月 \d+ 日再开放$/,
+    );
+    expect(laterTitle(week + 2 * WEEK_MS, now)).toMatch(
+      /^\d+ 月 \d+ 日再开放$/,
+    );
+  });
+
   it("is the first with room, by the time 定时开放 reaches", () => {
     const short = shortOfShares(quota([3000, 2900]), lasting(500, DAY), now);
     expect(short && laterWeek(short)).toBe(week + 2 * WEEK_MS);
@@ -127,6 +204,28 @@ describe("the deadline", () => {
       unit: "days",
     });
     expect(withTimeUnit(timed("", "hours"), "days").value).toBe("");
+  });
+
+  it("is what was typed again, back at the unit it was typed in", () => {
+    const through = (
+      start: FormState["timing"],
+      units: FormState["timing"]["unit"][],
+    ) =>
+      units.reduce<ReturnType<typeof switchTimeUnit>>(
+        (last, unit) => switchTimeUnit(last.timing, unit, last.kept),
+        { timing: start, kept: { typed: start, put: start } },
+      );
+    const { timing } = through(timed("36", "hours"), ["days", "hours"]);
+    expect(timing).toMatchObject({ value: "36", unit: "hours" });
+    expect(
+      through(timed("180", "seconds"), ["hours", "minutes", "seconds"]).timing,
+    ).toMatchObject({ value: "180", unit: "seconds" });
+    // Typed over since: from that.
+    const later = switchTimeUnit(timed("2", "days"), "hours", {
+      typed: { value: "36", unit: "hours" },
+      put: { value: "36", unit: "days" },
+    });
+    expect(later.timing.value).toBe("48");
   });
 
   it("is 90 days at most from when it opens, unless it is fixed", () => {

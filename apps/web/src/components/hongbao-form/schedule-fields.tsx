@@ -51,6 +51,7 @@ export function ScheduleDialog({
   fish,
   deadline,
   onClose,
+  onClosed,
   onDone,
   busy = false,
   nested = false,
@@ -64,6 +65,8 @@ export function ScheduleDialog({
   /** A deadline set at a time: opening comes before it. */
   deadline?: number;
   onClose: () => void;
+  /** What it was opened from is gone by then: focus goes to what stays. */
+  onClosed?: () => void;
   onDone: (at: number | null) => void;
   /** A timed draft's new time on its way: 好 says 正在保存…, it stays open. */
   busy?: boolean;
@@ -75,6 +78,7 @@ export function ScheduleDialog({
     <WindowDialog
       open={open}
       onClose={onClose}
+      onClosed={onClosed}
       labelledBy={titleId}
       nested={nested}
     >

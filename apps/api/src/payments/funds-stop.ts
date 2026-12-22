@@ -4,6 +4,7 @@
 // engines are not changed: the payments job runs this each minute, from
 // what the tables say. The wait ends only when nothing is left to send.
 import { PAYOUT_FUNDS_WAIT_MS } from "@hb/contracts";
+import { refreshEnded } from "../activities/ended-object";
 import { ActivityError } from "../activities/errors";
 import { tellPaymentWatchers } from "../activities/live";
 import type { ApiBindings } from "../env";
@@ -230,25 +231,4 @@ async function stopMerchant(
     taskIds.map((row) => row.id),
   );
   return taskIds.length;
-}
-
-/** An ended 红包's object: its lifecycle runs, and every page re-reads. */
-async function refreshEnded(env: ApiBindings, activityId: string) {
-  const object = activityObject(env, activityId);
-  const path = `https://activity.internal/internal/activities/${encodeURIComponent(activityId)}`;
-  try {
-    await (
-      await object.fetch(`${path}/refresh`, { method: "POST" })
-    ).arrayBuffer();
-    // The push a 三方积分 stop uses: everyone's page hears it ended.
-    await (
-      await object.fetch(`${path}/live/points`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ userIds: [], ended: true }),
-      })
-    ).arrayBuffer();
-  } catch {
-    // The lifecycle sweep and the page's own reads catch up.
-  }
 }

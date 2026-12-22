@@ -987,9 +987,10 @@ export type ActivityProofData =
       version: 2 | 3;
       /**
        * registering: the roster is open; waiting: frozen, the round not
-       * fetched yet; drawing: drawn, payments being made; drawn: published.
+       * fetched yet; drawing: drawn, payments being made; drawn: published;
+       * undrawn: ended with no draw (short of funds, its 三方积分 gone).
        */
-      stage: "registering" | "waiting" | "drawing" | "drawn";
+      stage: "registering" | "waiting" | "drawing" | "drawn" | "undrawn";
       activity: {
         id: string;
         title: string;

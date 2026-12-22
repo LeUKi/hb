@@ -105,6 +105,7 @@ import { readSystem } from "../points/systems";
 import {
   checkTake,
   outOfShares,
+  outOfSharesError,
   retakeStatements,
   staysTooLong,
 } from "../quota/shares";
@@ -1896,10 +1897,10 @@ export async function openActivity(
             : publicationMessages[blocked],
       );
     if (outOfShares(error))
-      throw new ActivityError(
-        409,
-        "SHARE_QUOTA_INSUFFICIENT",
-        publicationMessages.SHARE_QUOTA_INSUFFICIENT,
+      throw await outOfSharesError(
+        env,
+        openingTake(row, now, deadline - now),
+        "草稿已保存。",
       );
     if (publicationMerchant) {
       const latestMerchant = await ownedMerchant(

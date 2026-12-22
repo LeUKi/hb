@@ -94,11 +94,12 @@ export async function saveDrawPlan(env: ApiBindings, activityId: string) {
   const activity = await findActivity(env, activityId);
   if (activity?.drawState !== "settling") return null;
   // Ended because its merchant stayed short of funds (docs/payout-stop-
-  // design.md §1): no draw, as a 三方积分 one short of 额度.
-  if (activity.endReason === "funds") {
+  // design.md §1), or with its 三方积分 or its key: no draw, whatever has
+  // come back since. Whoever ended it has told its sender.
+  if (activity.endReason === "funds" || activity.endReason === "points") {
     await env.DB.prepare(`UPDATE activities SET draw_state='empty',draw_published_at=${databaseNow},
       version=version+1,updated_at=${databaseNow}
-      WHERE id=? AND end_reason='funds' AND draw_state='settling' AND claimed_count=0`)
+      WHERE id=? AND end_reason IN ('funds','points') AND draw_state='settling' AND claimed_count=0`)
       .bind(activityId)
       .run();
     return null;

@@ -98,7 +98,7 @@ export async function buySharePack(
   input: BuySharePackInput,
 ) {
   const digest = await sha256Hex(
-    `share-pack:${JSON.stringify([input.small, input.large, input.amountMinor])}`,
+    `share-pack:${JSON.stringify([input.small, input.large, input.shares, input.amountMinor, input.days])}`,
   );
   const written = async () => {
     const previous = await findPurchase(env, userId, input.requestId);
@@ -128,11 +128,15 @@ export async function buySharePack(
     input.small,
     input.large,
   );
-  if (choice.amountMinor !== input.amountMinor)
+  if (
+    choice.amountMinor !== input.amountMinor ||
+    choice.shares !== input.shares ||
+    settings.packDays !== input.days
+  )
     throw new ActivityError(
       409,
-      "SHARE_PACK_PRICE_CHANGED",
-      "额度包的价格刚刚变了，请看一下新的价格再付。没有扣款。",
+      "SHARE_PACK_CHANGED",
+      "额度包刚刚变了，请看一下新的份数、价格和有效期再付。没有扣款。",
     );
   const short = (availableMinor: number) =>
     new ActivityError(
@@ -201,7 +205,7 @@ export async function buySharePack(
     if (String(error).includes("malformed JSON"))
       throw new ActivityError(
         409,
-        "SHARE_PACK_PRICE_CHANGED",
+        "SHARE_PACK_CHANGED",
         "额度包刚刚变了，请重新打开再买。没有扣款。",
       );
     throw error;

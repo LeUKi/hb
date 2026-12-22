@@ -9,6 +9,7 @@ import { decryptString, encryptString } from "../security/crypto";
 import { issuerBalance } from "./issuer";
 import { maskKey } from "./protocol";
 import {
+  closeEndedDraws,
   endOpenStatements,
   type PointsSystemRow,
   pointsError,
@@ -208,8 +209,9 @@ export async function removeKey(
     env.DB.prepare(
       "UPDATE points_keys SET removed_at=?1,updated_at=?1 WHERE id=?2 AND removed_at IS NULL",
     ).bind(now, existing.id),
-    ...endOpenStatements(env, systemId, "key_removed", userId),
+    ...endOpenStatements(env, systemId, "key_removed", now, userId),
   ]);
+  await closeEndedDraws(env, systemId, now);
   return { removed: true };
 }
 

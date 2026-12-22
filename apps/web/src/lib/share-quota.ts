@@ -13,26 +13,68 @@ const path = "/api/me/share-quota";
 const quotaKey = (identity: string) =>
   ["merchant-private", identity, "share-quota"] as const;
 
+function useQuotaOptions(userId: string) {
+  const session = useMerchantIdentity(userId);
+  return {
+    enabled: session.enabled,
+    options: {
+      queryKey: quotaKey(session.identity),
+      queryFn: async ({ signal }: { signal: AbortSignal }) =>
+        session.read<{ quota: ShareQuota }>(
+          await fetch(path, {
+            signal,
+            cache: "no-store",
+            credentials: "same-origin",
+          }),
+        ),
+      retry: false,
+      // Read as a form, a dialog or 账号资料 opens, and after what changes it.
+      staleTime: 0,
+    },
+  };
+}
+
+const limitedOf = (answer: { quota: ShareQuota } | undefined) =>
+  answer?.quota.limited ? answer.quota : undefined;
+
 /** Undefined while it is read, or when nothing limits them. */
 export function useShareQuota(userId: string, enabled = true) {
-  const session = useMerchantIdentity(userId);
+  const { enabled: signedIn, options } = useQuotaOptions(userId);
   const query = useQuery({
-    queryKey: quotaKey(session.identity),
-    enabled: session.enabled && enabled,
-    queryFn: async ({ signal }) =>
-      session.read<{ quota: ShareQuota }>(
-        await fetch(path, {
-          signal,
-          cache: "no-store",
-          credentials: "same-origin",
-        }),
-      ),
-    retry: false,
-    // Read as a form, a dialog or 账号资料 opens, and after what changes it.
-    staleTime: 0,
+    ...options,
+    enabled: signedIn && enabled,
+    // Back from another tab, where a 红包 may have ended or been opened.
+    refetchOnWindowFocus: true,
   });
-  const quota = query.data?.quota;
-  return quota?.limited ? quota : undefined;
+  return limitedOf(query.data);
+}
+
+/** How long a press waits for it: past this, the server says. */
+const FRESH_WITHIN_MS = 4_000;
+
+/**
+ * As it is now, before something is refused over what was read earlier;
+ * undefined too when it cannot be read, or not soon: the server says then.
+ */
+export function useFreshShareQuota(userId: string) {
+  const { options } = useQuotaOptions(userId);
+  const queryClient = useQueryClient();
+  return async () => {
+    try {
+      return limitedOf(
+        await Promise.race([
+          // Offline it fails right away, rather than wait for the network
+          // and go on by itself then.
+          queryClient.fetchQuery({ ...options, networkMode: "always" }),
+          new Promise<undefined>((resolve) =>
+            setTimeout(resolve, FRESH_WITHIN_MS),
+          ),
+        ]),
+      );
+    } catch {
+      return undefined;
+    }
+  };
 }
 
 /** Asked again once a 红包 opened, was timed or refused, or a 加注 went. */
@@ -48,6 +90,8 @@ export function useBuySharePack(userId: string) {
   const { csrfToken } = useIdentity();
   const queryClient = useQueryClient();
   return useMutation({
+    // Whoever pays, whatever account the page is on by the time it answers.
+    onMutate: () => ({ identity: session.identity }),
     mutationFn: async (input: BuySharePackInput) =>
       readResponse<{ quota: ShareQuota }>(
         await fetch(`${path}/packs`, {
@@ -60,22 +104,23 @@ export function useBuySharePack(userId: string) {
           cache: "no-store",
         }),
       ),
-    onSuccess: async (answer) => {
-      const queryKey = quotaKey(session.identity);
+    onSuccess: async (answer, _input, { identity }) => {
+      if (!session.isCurrentIdentity(identity)) return;
+      const queryKey = quotaKey(identity);
       // A read already on its way must not put the older one back.
       await queryClient.cancelQueries({ queryKey });
       queryClient.setQueryData(queryKey, answer);
       void queryClient.invalidateQueries({
-        queryKey: balanceKeys.all(session.identity),
+        queryKey: balanceKeys.all(identity),
       });
     },
-    // The price may have moved, or it was bought after all: read again.
-    onError: () => {
+    // It may have changed, or been bought after all: read again.
+    onError: (_failure, _input, context) => {
+      if (!context || !session.isCurrentIdentity(context.identity)) return;
+      const { identity } = context;
+      void queryClient.invalidateQueries({ queryKey: quotaKey(identity) });
       void queryClient.invalidateQueries({
-        queryKey: quotaKey(session.identity),
-      });
-      void queryClient.invalidateQueries({
-        queryKey: balanceKeys.all(session.identity),
+        queryKey: balanceKeys.all(identity),
       });
     },
   });

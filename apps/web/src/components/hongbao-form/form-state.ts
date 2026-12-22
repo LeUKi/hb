@@ -253,6 +253,29 @@ export function withTimeUnit(
   return { ...timing, unit, value: whole ? String(value) : timing.value };
 }
 
+type Length = Pick<FormState["timing"], "value" | "unit">;
+const sameLength = (a: Length, b: Length) =>
+  a.value === b.value && a.unit === b.unit;
+
+/**
+ * Units tried one after another: back at the one it was typed in, it is
+ * what was typed (36 小时 → 36 天 → 36 小时, not 864). `kept` is that and
+ * what this last put there; anything else there since starts anew.
+ */
+export function switchTimeUnit(
+  timing: FormState["timing"],
+  unit: TimeUnit,
+  kept: { typed: Length; put: Length } | null,
+) {
+  const typed =
+    kept && sameLength(kept.put, timing)
+      ? kept.typed
+      : { value: timing.value, unit: timing.unit };
+  const next =
+    unit === typed.unit ? { ...timing, ...typed } : withTimeUnit(timing, unit);
+  return { timing: next, kept: { typed, put: next } };
+}
+
 function localInput(at: number) {
   const date = new Date(at - new Date(at).getTimezoneOffset() * 60_000);
   return date.toISOString().slice(0, 16);

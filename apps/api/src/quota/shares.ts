@@ -90,7 +90,7 @@ export function weekName(weekAt: number, now = Date.now()) {
 const count = (value: number) => value.toLocaleString("en-US");
 
 /** 本周还能发 400 份, to be followed by what it is not enough for. */
-export const roomText = (room: Room) =>
+const roomText = (room: Room) =>
   `${weekName(room.weekAt)}还能发 ${count(room.total)} 份`;
 
 export type ShareTake = {
@@ -117,6 +117,23 @@ export async function checkTake(env: ApiBindings, take: ShareTake) {
   const units = chargedShares(take.shares, take.openMs);
   return { room, units, enough: room.total >= units };
 }
+
+/**
+ * Too few left for it: how many there are, in the week it is of. `kept`:
+ * what became of it, 草稿已保存 or 没有扣款.
+ */
+export const tooFewShares = (
+  take: ShareTake,
+  { room, units }: { room: Room; units: number },
+  kept: string,
+) =>
+  new ActivityError(
+    409,
+    "SHARE_QUOTA_INSUFFICIENT",
+    take.raiseId
+      ? `你${roomText(room)}，不够加 ${count(units)} 份。${kept}`
+      : `${roomText(room)}，这个红包要 ${count(units)} 份，${kept}`,
+  );
 
 /** The writes of a take there is room for: the week's first, then 额度包. */
 export function takeStatements(
@@ -206,11 +223,7 @@ export async function retakeStatements(
   )
     return [];
   if (checked && !checked.enough)
-    throw new ActivityError(
-      409,
-      "SHARE_QUOTA_INSUFFICIENT",
-      `${roomText(checked.room)}，这个红包要 ${count(checked.units)} 份，草稿已保存。`,
-    );
+    throw tooFewShares(take, checked, "草稿已保存。");
   return [
     ...(held
       ? [untakeStatement(env, take.activityId, { drafted: false })]
@@ -224,6 +237,25 @@ export async function retakeStatements(
 /** The triggers of 0086 found too few as it was written: another took them. */
 export const outOfShares = (error: unknown) =>
   String(error).includes("SHARE_QUOTA_INSUFFICIENT");
+
+/**
+ * What to say then: too few, or that trying again will do, when the week's
+ * went to another at the same moment and the 额度包 still cover this one.
+ */
+export async function outOfSharesError(
+  env: ApiBindings,
+  take: ShareTake,
+  kept: string,
+) {
+  const again = await checkTake(env, take);
+  return again && !again.enough
+    ? tooFewShares(take, again, kept)
+    : new ActivityError(
+        409,
+        "SHARE_QUOTA_CHANGED",
+        `能发的份数刚刚变了，请再试一次。${kept}`,
+      );
+}
 
 /**
  * The end (§2, §7): the 份 nobody took go back at the rate they were taken,
@@ -247,7 +279,8 @@ export function returnPointsEndedStatement(
 ) {
   return env.DB.prepare(
     returned(
-      "activity_id IN (SELECT id FROM activities WHERE points_system_id=? AND ended_at=?)",
+      // opened_at: its index is of the opened ones (activities_points_opened_idx).
+      "activity_id IN (SELECT id FROM activities WHERE points_system_id=? AND opened_at IS NOT NULL AND ended_at=?)",
     ),
   ).bind(systemId, endedAt);
 }

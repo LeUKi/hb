@@ -16,7 +16,13 @@ import {
   Wallet,
   Wand,
 } from "lucide-react";
-import { createContext, type ReactNode, useContext, useState } from "react";
+import {
+  createContext,
+  type ReactNode,
+  useContext,
+  useRef,
+  useState,
+} from "react";
 import { useBalanceFunding } from "../../lib/balance";
 import { cn } from "../../lib/cn";
 import { haptic } from "../../lib/haptics";
@@ -49,10 +55,10 @@ import {
   LIMITS,
   plan,
   type RewardMode,
+  switchTimeUnit,
   type TimeUnit,
   unitLabels,
   wantsLargeShares,
-  withTimeUnit,
 } from "./form-state";
 import {
   FishLine,
@@ -1053,6 +1059,8 @@ export function TimingFields({
   hint?: string;
 }) {
   const draw = form.mode === "timed_draw";
+  // The length as it was typed, while only its unit changes.
+  const typed = useRef<Parameters<typeof switchTimeUnit>[2]>(null);
   return (
     <div className="grid gap-3">
       <ChoiceCards
@@ -1106,12 +1114,11 @@ export function TimingFields({
               <Segmented
                 label="时长单位"
                 value={form.timing.unit}
-                onChange={(unit: TimeUnit) =>
-                  update((current) => ({
-                    ...current,
-                    timing: withTimeUnit(current.timing, unit),
-                  }))
-                }
+                onChange={(unit: TimeUnit) => {
+                  const next = switchTimeUnit(form.timing, unit, typed.current);
+                  typed.current = next.kept;
+                  update((current) => ({ ...current, timing: next.timing }));
+                }}
                 // Seconds only for a timed draw's countdown.
                 options={(Object.keys(unitLabels) as TimeUnit[])
                   .filter((value) => draw || value !== "seconds")

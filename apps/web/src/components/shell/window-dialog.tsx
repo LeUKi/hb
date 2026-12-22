@@ -182,6 +182,14 @@ export function WindowDialog({
       onExitComplete={() => {
         const target = returnTo.current;
         if (target?.isConnected) target.focus({ preventScroll: true });
+        // What opened it is gone: focus is still in here, about to go too.
+        // Let go of it, so onClosed can tell.
+        const focused = document.activeElement;
+        if (
+          focused instanceof HTMLElement &&
+          panelRef.current?.contains(focused)
+        )
+          focused.blur();
         latestClosed.current?.();
       }}
     >

@@ -97,7 +97,13 @@ const buy = async (
     "/api/me/share-quota/packs",
     {
       method: "POST",
-      body: JSON.stringify({ requestId: crypto.randomUUID(), ...body }),
+      body: JSON.stringify({
+        requestId: crypto.randomUUID(),
+        // As sold: 2 份 and 10 份 ones, good for 14 days.
+        shares: Number(body.small) * 2 + Number(body.large) * 10,
+        days: 14,
+        ...body,
+      }),
     },
     on,
   );
@@ -138,6 +144,7 @@ beforeEach(async () => {
     small_minor: 100,
     large_shares: 10,
     large_minor: 400,
+    pack_days: 14,
   });
 });
 
@@ -403,9 +410,9 @@ describe("额度包", () => {
   it("take the first to expire first, and none that expires before it opens", async () => {
     await platform();
     await quotaSettings({ pack_days: 3 });
-    await buy({ small: 1, large: 0, amountMinor: 100 });
+    await buy({ small: 1, large: 0, amountMinor: 100, days: 3 });
     await quotaSettings({ pack_days: 60 });
-    await buy({ small: 2, large: 0, amountMinor: 200 });
+    await buy({ small: 2, large: 0, amountMinor: 200, days: 60 });
     const saved = await draft(author, fish(money(15)));
     const { version } = saved;
     // Two weeks on only the later one is still good: 10 + 4.
@@ -420,7 +427,7 @@ describe("额度包", () => {
     expect((await quota()).packs).toMatchObject([{ shares: 4, left: 1 }]);
   });
 
-  it("charge once for one request, and nothing when the price or 可用 is not right", async () => {
+  it("charge once for one request, and nothing when it was shown another or 可用 is short", async () => {
     await platform();
     const requestId = crypto.randomUUID();
     const twice = await Promise.all([
@@ -432,15 +439,36 @@ describe("额度包", () => {
     expect(
       await buy({ requestId, small: 2, large: 0, amountMinor: 200 }),
     ).toMatchObject({ status: 409, code: "REQUEST_REUSED" });
-    expect(await buy({ small: 1, large: 0, amountMinor: 90 })).toMatchObject({
-      status: 409,
-      code: "SHARE_PACK_PRICE_CHANGED",
-    });
+    for (const shown of [{ amountMinor: 90 }, { shares: 3 }, { days: 30 }])
+      expect(
+        await buy({ small: 1, large: 0, amountMinor: 100, ...shown }),
+      ).toMatchObject({ status: 409, code: "SHARE_PACK_CHANGED" });
     const poor = await actor();
     expect(
       await buy({ small: 1, large: 0, amountMinor: 100 }, poor),
     ).toMatchObject({ status: 409, code: "BALANCE_INSUFFICIENT" });
     expect((await account(author)).availableMinor).toBe(49_900);
+  });
+
+  it("cover one of two taken at once, asked again (never called too few)", async () => {
+    await platform();
+    await buy({ small: 0, large: 1, amountMinor: 400 });
+    const drafts = await Promise.all([
+      draft(author, fish(money(8))),
+      draft(author, fish(money(8))),
+    ]);
+    const open = (one: (typeof drafts)[number]) =>
+      openActivity(bindings, one.id, author.id, one.version);
+    const results = await Promise.allSettled(drafts.map(open));
+    // Both read the week as free; the one that lost it is told to go again.
+    for (const [index, result] of results.entries())
+      if (result.status === "rejected") {
+        expect(result.reason).toMatchObject({ code: "SHARE_QUOTA_CHANGED" });
+        const one = drafts[index];
+        if (one) await open(one);
+      }
+    expect(await used()).toBe(10);
+    expect((await quota()).packs).toMatchObject([{ left: 4 }]);
   });
 
   it("are not sold without a 站长 to pay, nor while the switch is off", async () => {

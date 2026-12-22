@@ -11,6 +11,7 @@ import {
   type PointsSystemStatus,
   type PublicPointsSystem,
 } from "@hb/contracts";
+import { refreshEnded } from "../activities/ended-object";
 import { ActivityError } from "../activities/errors";
 import { transferAccess } from "../balance/transfers";
 import type { ApiBindings } from "../env";
@@ -521,14 +522,14 @@ export async function submitSystem(
   return ownerView(await requireSystem(env, id));
 }
 
-/** End every open 红包 of a system, with why (§5 §7). */
+/** End every open 红包 of a system at `now`, with why (§5 §7). */
 export function endOpenStatements(
   env: ApiBindings,
   systemId: string,
   reason: "retired" | "key_removed",
+  now: number,
   authorId?: string,
 ) {
-  const now = Date.now();
   return [
     env.DB.prepare(
       `UPDATE activities SET ended_at=?1,end_reason='points',points_stop_reason=?2,
@@ -539,6 +540,32 @@ export function endOpenStatements(
     // Their unclaimed 份 go back (docs/send-quota-design.md §2).
     returnPointsEndedStatement(env, systemId, now),
   ];
+}
+
+/**
+ * The 限时开奖 among those closes with no draw in its own object, and its 份
+ * go back then: at once, or at the object's next look within a day where
+ * this does not get through.
+ */
+export async function closeEndedDraws(
+  env: ApiBindings,
+  systemId: string,
+  endedAt: number,
+) {
+  try {
+    const { results } = await env.DB.prepare(
+      `SELECT id FROM activities WHERE points_system_id=? AND opened_at IS NOT NULL
+        AND ended_at=? AND draw_state='waiting'`,
+    )
+      .bind(systemId, endedAt)
+      .all<{ id: string }>();
+    for (let from = 0; from < results.length; from += 5)
+      await Promise.all(
+        results.slice(from, from + 5).map(({ id }) => refreshEnded(env, id)),
+      );
+  } catch {
+    console.error("points_draws_not_closed", { systemId });
+  }
 }
 
 /** 下架 by its owner or the 站长: its open 红包 end at once. */
@@ -575,7 +602,7 @@ export async function retireSystem(
         : null,
       at: now,
     }),
-    ...endOpenStatements(env, id, "retired"),
+    ...endOpenStatements(env, id, "retired", now),
   ]);
   if ((retired?.meta.changes ?? 0) > 0) {
     if (admin) await noticePointsStatus(env, row, "retire", now);
@@ -587,6 +614,8 @@ export async function retireSystem(
         .map((activity) => activity.id),
       "retired",
     );
+    // Told first: another press of 下架 would not tell them again.
+    await closeEndedDraws(env, id, now);
   }
   return ownerView(await requireSystem(env, id));
 }

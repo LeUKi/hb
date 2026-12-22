@@ -124,13 +124,15 @@ export function sharePackChoices(offers: SharePackOffers, short: number) {
     : [all];
 }
 
-/** One purchase: how many of each, and the price it was shown. */
+/** One purchase: how many of each, and what it was shown for them. */
 export const buySharePackSchema = z
   .strictObject({
     requestId: z.uuid(),
     small: z.number().int().min(0).max(100),
     large: z.number().int().min(0).max(100),
+    shares: z.number().int().positive().max(Number.MAX_SAFE_INTEGER),
     amountMinor: z.number().int().positive().max(Number.MAX_SAFE_INTEGER),
+    days: z.number().int().positive().max(365),
   })
   .refine((input) => input.small + input.large > 0, "请选择额度包");
 export type BuySharePackInput = z.infer<typeof buySharePackSchema>;

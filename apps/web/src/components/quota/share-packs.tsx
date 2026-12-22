@@ -1,26 +1,27 @@
 import {
+  type BuySharePackInput,
   type LimitedShareQuota,
   type SharePackChoice,
   sharePackChoice,
-  sharePackChoices,
   shareRoom,
-  startOfBeijingWeek,
-  WEEK_MS,
 } from "@hb/contracts";
 import { CalendarClock, Ticket, Wallet, X } from "lucide-react";
-import { type ReactNode, useId, useState } from "react";
-import { useOnceRequest, writeFailureText } from "../../lib/balance";
-import { haptic } from "../../lib/haptics";
+import { type ReactNode, useEffect, useId, useRef, useState } from "react";
+import { writeFailureText } from "../../lib/balance";
 import { useSessionUser } from "../../lib/session";
 import { useBuySharePack } from "../../lib/share-quota";
 import {
   expiryLabel,
+  fitHint,
+  laterTitle,
   laterWeek,
+  packsFor,
   resetTime,
   type ShortOfShares,
   shareCount,
   shortLine,
 } from "../../lib/share-quota-plan";
+import { useKeptOnceRequest } from "../balance/transfer";
 import { FundingLine, LineButton } from "../hongbao-form/funding-lines";
 import { useOmniboxController } from "../omnibox/use-omnibox-controller";
 import { WindowDialog } from "../shell/window-dialog";
@@ -88,15 +89,25 @@ export function ShareBar({ part }: { part: number }) {
 
 const keyOf = (choice: SharePackChoice) => `${choice.large}+${choice.small}`;
 
+/** The one sent with no answer yet, in its own card's place or before them. */
+function withHeld(choices: SharePackChoice[], held: SharePackChoice | null) {
+  if (!held) return choices;
+  return choices.some((choice) => keyOf(choice) === keyOf(held))
+    ? choices.map((choice) => (keyOf(choice) === keyOf(held) ? held : choice))
+    : [held, ...choices];
+}
+
 function PackCards({
   choices,
   value,
   onChange,
+  busy,
   note,
 }: {
   choices: SharePackChoice[];
   value: string;
   onChange: (value: string) => void;
+  busy: boolean;
   note?: (choice: SharePackChoice) => string;
 }) {
   return (
@@ -104,7 +115,10 @@ function PackCards({
       label="买额度包"
       columns={1}
       value={value}
-      onChange={onChange}
+      // The one being paid for stays picked.
+      onChange={(next) => {
+        if (!busy) onChange(next);
+      }}
       options={choices.map((choice) => ({
         value: keyOf(choice),
         title: `${shareCount(choice.shares)} 份`,
@@ -117,48 +131,69 @@ function PackCards({
   );
 }
 
+type Purchase = ReturnType<typeof usePurchase>;
+
+/**
+ * Paying for 额度包, held by the window itself, not by what is in it: it
+ * stays open while one is on its way, and one whose answer never came is
+ * the same request when the window is opened again.
+ */
+function usePurchase(quota: LimitedShareQuota | undefined, onDone: () => void) {
+  const userId = useSessionUser()?.id ?? "";
+  const buy = useBuySharePack(userId);
+  const once = useKeptOnceRequest<BuySharePackInput>("share-pack", userId);
+  const [failed, setFailed] = useState<string | null>(null);
+  const available = Math.max(0, quota?.availableMinor ?? 0);
+  // On its way, or sent and its answer lost: still offered as it was,
+  // whatever the 份 and prices read since then add up to, and it goes again
+  // as the very request it was. A new one would buy twice.
+  const held = once.kept() ?? null;
+  return {
+    busy: buy.isPending,
+    available,
+    held,
+    enough: (choice: SharePackChoice) =>
+      available >= choice.amountMinor || choice === held,
+    error: (choice: SharePackChoice) =>
+      failed ?? (choice === held && !buy.isPending ? unsureText : null),
+    pay: async (choice: SharePackChoice) => {
+      if (buy.isPending) return;
+      setFailed(null);
+      try {
+        const { small, large, shares, amountMinor } = choice;
+        const days = quota?.offers?.days ?? 0;
+        const kept = once.kept();
+        await buy.mutateAsync(
+          kept && choice === kept
+            ? kept
+            : once.input({ small, large, shares, amountMinor, days }, {}),
+        );
+        once.settle();
+        onDone();
+      } catch (failure) {
+        once.settle(failure);
+        setFailed(writeFailureText(failure, unsureText));
+      }
+    },
+    /** Another picked, or the window opened again. */
+    forgetError: () => setFailed(null),
+    /** There is enough by now: whatever comes next is a new purchase. */
+    settle: () => once.settle(),
+  };
+}
+
 /** 可用 on the left; 付, or the way to 🐟额 when there is not enough. */
 function PayFooter({
-  quota,
+  purchase,
   choice,
-  onDone,
 }: {
-  quota: LimitedShareQuota;
+  purchase: Purchase;
   choice: SharePackChoice;
-  onDone: () => void;
 }) {
-  const user = useSessionUser();
-  const buy = useBuySharePack(user?.id ?? "");
-  const once = useOnceRequest<{
-    requestId: string;
-    small: number;
-    large: number;
-    amountMinor: number;
-  }>();
   const { leaveTo } = useOmniboxController();
-  const [error, setError] = useState<string | null>(null);
-  const available = Math.max(0, quota.availableMinor ?? 0);
-  const ask = {
-    small: choice.small,
-    large: choice.large,
-    amountMinor: choice.amountMinor,
-  };
-  // Sent, its answer lost: it goes again as it was, whatever is left now.
-  const enough = available >= choice.amountMinor || once.unsure(ask);
-  const pay = async () => {
-    if (buy.isPending) return;
-    setError(null);
-    try {
-      await buy.mutateAsync(once.input(ask, {}));
-      once.settle();
-      haptic("success");
-      onDone();
-    } catch (failure) {
-      once.settle(failure);
-      haptic("error");
-      setError(writeFailureText(failure, unsureText));
-    }
-  };
+  const { busy, available } = purchase;
+  const error = purchase.error(choice);
+  const enough = purchase.enough(choice);
   return (
     <>
       <Reveal show={error !== null}>
@@ -177,12 +212,10 @@ function PayFooter({
           <Button
             variant="primary"
             size="sm"
-            aria-disabled={buy.isPending || undefined}
-            onClick={() => void pay()}
+            aria-disabled={busy || undefined}
+            onClick={() => void purchase.pay(choice)}
           >
-            {buy.isPending
-              ? "正在付款…"
-              : `付 ${fishText(choice.amountMinor)} 🐟`}
+            {busy ? "正在付款…" : `付 ${fishText(choice.amountMinor)} 🐟`}
           </Button>
         ) : (
           <ButtonLink
@@ -211,10 +244,12 @@ function Footer({ left, children }: { left?: ReactNode; children: ReactNode }) {
 function Head({
   id,
   title,
+  busy,
   onClose,
 }: {
   id: string;
   title: string;
+  busy: boolean;
   onClose: () => void;
 }) {
   return (
@@ -227,7 +262,10 @@ function Head({
         size="icon-sm"
         aria-label="关闭"
         className="-mr-2 shrink-0"
-        onClick={onClose}
+        aria-disabled={busy || undefined}
+        onClick={() => {
+          if (!busy) onClose();
+        }}
       >
         <X />
       </Button>
@@ -238,32 +276,53 @@ function Head({
 /**
  * 还差 600 份: wait for a week with room, which costs nothing, or buy
  * 额度包. `onLater` (a 红包 not opened yet) times it to that week.
+ * `onClosed`: the line that opened it is gone once there is enough, so
+ * focus goes to something that stays.
  */
 export function ShortOfSharesDialog({
   open,
   short,
   onClose,
+  onClosed,
   onLater,
   nested,
 }: {
   open: boolean;
   short: ShortOfShares | null;
   onClose: () => void;
+  onClosed?: () => void;
   onLater?: (at: number) => void;
   nested?: boolean;
 }) {
   const titleId = useId();
+  const purchase = usePurchase(short?.quota, onClose);
+  const latest = useRef({ onClose, purchase });
+  latest.current = { onClose, purchase };
+  const enough = short === null;
+  // Enough by now, say one bought after all: closed for good, not until the
+  // next change makes it short again.
+  useEffect(() => {
+    if (!open || !enough || purchase.busy) return;
+    latest.current.purchase.settle();
+    latest.current.onClose();
+  }, [open, enough, purchase.busy]);
+  useEffect(() => {
+    if (open) latest.current.purchase.forgetError();
+  }, [open]);
   return (
     <WindowDialog
       open={open && short !== null}
       onClose={onClose}
+      onClosed={onClosed}
       labelledBy={titleId}
+      busy={purchase.busy}
       nested={nested}
     >
       {short && (
         <ShortBody
           titleId={titleId}
           short={short}
+          purchase={purchase}
           onClose={onClose}
           onLater={onLater}
         />
@@ -275,23 +334,27 @@ export function ShortOfSharesDialog({
 function ShortBody({
   titleId,
   short,
+  purchase,
   onClose,
   onLater,
 }: {
   titleId: string;
   short: ShortOfShares;
+  purchase: Purchase;
   onClose: () => void;
   onLater?: (at: number) => void;
 }) {
   const { quota, missing } = short;
-  const now = Date.now();
   const later = onLater ? laterWeek(short) : null;
-  const choices =
-    quota.offers && quota.availableMinor !== null
-      ? sharePackChoices(quota.offers, missing)
-      : [];
+  const { held } = purchase;
+  const choices = withHeld(packsFor(short), held);
   const [picked, setPicked] = useState<string | null>(null);
-  const first = choices[0];
+  const pick = (next: string) => {
+    if (purchase.busy) return;
+    purchase.forgetError();
+    setPicked(next);
+  };
+  const first = held ?? choices[0];
   const value =
     picked === "later" || choices.some((choice) => keyOf(choice) === picked)
       ? picked
@@ -300,25 +363,25 @@ function ShortBody({
         : "later";
   const choice = choices.find((item) => keyOf(item) === value);
   const reset = later === null ? null : resetTime(later - 1);
-  const soon = later === startOfBeijingWeek(now) + WEEK_MS;
   return (
     <div className="flex min-h-0 flex-col">
       <Head
         id={titleId}
         title={`还差 ${shareCount(missing)} 份`}
+        busy={purchase.busy}
         onClose={onClose}
       />
       <div className="grid gap-3 px-5">
-        {reset && (
+        {later !== null && reset && (
           <ChoiceCards
             label="等重置"
             columns={1}
             value={value ?? ""}
-            onChange={setPicked}
+            onChange={pick}
             options={[
               {
                 value: "later",
-                title: soon ? `下${reset.day}再开放` : `${reset.date}再开放`,
+                title: laterTitle(later),
                 description: `${reset.date} ${reset.time} 重置，不花🐟额`,
                 icon: CalendarClock,
               },
@@ -334,28 +397,24 @@ function ShortBody({
             <PackCards
               choices={choices}
               value={value ?? ""}
-              onChange={setPicked}
+              busy={purchase.busy}
+              onChange={pick}
               note={(item) =>
                 item.shares === missing
                   ? "刚好够"
-                  : `多出 ${shareCount(item.shares - missing)} 份`
+                  : item.shares > missing
+                    ? `多出 ${shareCount(item.shares - missing)} 份`
+                    : `还差 ${shareCount(missing - item.shares)} 份`
               }
             />
           </>
         )}
         {!reset && choices.length === 0 && (
-          <p className="text-sm text-ink-2">
-            每周能发 {shareCount(quota.weekly)} 份，把份数改小就能发。
-          </p>
+          <p className="text-sm text-ink-2">{fitHint(short, !onLater)}</p>
         )}
       </div>
       {choice ? (
-        <PayFooter
-          key={keyOf(choice)}
-          quota={quota}
-          choice={choice}
-          onDone={onClose}
-        />
+        <PayFooter purchase={purchase} choice={choice} />
       ) : later !== null && onLater ? (
         <Footer>
           <Button variant="primary" size="sm" onClick={() => onLater(later)}>
@@ -431,9 +490,28 @@ export function SharePacksDialog({
   onClose: () => void;
 }) {
   const titleId = useId();
+  // It stays once paid: the new one shows on top.
+  const purchase = usePurchase(quota, () => {});
+  const latest = useRef(purchase.forgetError);
+  latest.current = purchase.forgetError;
+  useEffect(() => {
+    if (open) latest.current();
+  }, [open]);
   return (
-    <WindowDialog open={open} onClose={onClose} labelledBy={titleId}>
-      {open && <PacksBody titleId={titleId} quota={quota} onClose={onClose} />}
+    <WindowDialog
+      open={open}
+      onClose={onClose}
+      labelledBy={titleId}
+      busy={purchase.busy}
+    >
+      {open && (
+        <PacksBody
+          titleId={titleId}
+          quota={quota}
+          purchase={purchase}
+          onClose={onClose}
+        />
+      )}
     </WindowDialog>
   );
 }
@@ -441,23 +519,38 @@ export function SharePacksDialog({
 function PacksBody({
   titleId,
   quota,
+  purchase,
   onClose,
 }: {
   titleId: string;
   quota: LimitedShareQuota;
+  purchase: Purchase;
   onClose: () => void;
 }) {
   const { offers } = quota;
+  const { held } = purchase;
   const choices =
     offers && quota.availableMinor !== null
-      ? [sharePackChoice(offers, 1, 0), sharePackChoice(offers, 0, 1)]
+      ? withHeld(
+          [sharePackChoice(offers, 1, 0), sharePackChoice(offers, 0, 1)],
+          held,
+        )
       : [];
   const [picked, setPicked] = useState<string | null>(null);
   const choice =
-    choices.find((item) => keyOf(item) === picked) ?? choices[0] ?? null;
+    choices.find(
+      (item) => keyOf(item) === (picked ?? (held ? keyOf(held) : null)),
+    ) ??
+    choices[0] ??
+    null;
   return (
     <div className="flex min-h-0 flex-col">
-      <Head id={titleId} title="额度包" onClose={onClose} />
+      <Head
+        id={titleId}
+        title="额度包"
+        busy={purchase.busy}
+        onClose={onClose}
+      />
       <div className="grid gap-3 px-5">
         <p className="text-sm text-ink-2">{about(quota)}</p>
         {quota.packs.length > 0 && (
@@ -484,18 +577,16 @@ function PacksBody({
           <PackCards
             choices={choices}
             value={keyOf(choice)}
-            onChange={setPicked}
+            busy={purchase.busy}
+            onChange={(next) => {
+              purchase.forgetError();
+              setPicked(next);
+            }}
           />
         )}
       </div>
       {choice ? (
-        <PayFooter
-          key={keyOf(choice)}
-          quota={quota}
-          choice={choice}
-          // It stays: the new one shows on top.
-          onDone={() => setPicked(null)}
-        />
+        <PayFooter purchase={purchase} choice={choice} />
       ) : (
         <Footer>
           <Button size="sm" onClick={onClose}>

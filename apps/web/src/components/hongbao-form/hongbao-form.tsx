@@ -24,7 +24,7 @@ import { scrollBehavior } from "../../lib/motion";
 import { closeOverlay, openOverlay } from "../../lib/overlay";
 import { clockLabel } from "../../lib/roster-time";
 import type { SessionUser } from "../../lib/session";
-import { useShareQuota } from "../../lib/share-quota";
+import { useFreshShareQuota, useShareQuota } from "../../lib/share-quota";
 import {
   longDeadlineHint,
   type SharesAsked,
@@ -128,6 +128,14 @@ const quietLineOf: Partial<Record<SettingsGroup, string>> = {
   blocked: "hb-quiet-more",
   notes: "hb-quiet-more",
   public: "hb-quiet-more",
+};
+
+/** Where each 玩法's 份 are typed (fields.tsx). */
+const countFields: Partial<Record<FormState["mode"], string>> = {
+  random: "hb-random-count",
+  fixed: "hb-fixed-count",
+  custom: "hb-custom-lines",
+  timed_draw: "hb-draw-winners",
 };
 
 /**
@@ -467,6 +475,7 @@ export function HongbaoForm({
         };
   const opensAt = scheduleAt ?? Date.now();
   const shortShares = shortOfShares(shareQuota, asked, opensAt);
+  const freshShareQuota = useFreshShareQuota(user.id);
   const [shortOpen, setShortOpen] = useState(false);
   // A step's problems show once it was checked (下一步, or a save).
   const [checked, setChecked] = useState<ReadonlySet<StepId>>(() => new Set());
@@ -669,11 +678,22 @@ export function HongbaoForm({
     }
   };
 
-  // check() asked (§3 校验): 下一步 or 保存并开放 says so till it answers.
+  // check() asked (§3 校验), or what is left of one's 份: 下一步 or
+  // 保存并开放 says so till it answers.
+  const [checkingShares, setCheckingShares] = useState(false);
   const checkingParams = paramsCheck.isPending;
+  const checking = checkingParams
+    ? "正在检查参数…"
+    : checkingShares
+      ? "正在核对份数…"
+      : null;
+  // The fields stay live meanwhile: changed since the press, that press is
+  // no longer about what they say.
+  const latestForm = useRef({ form, scheduleAt });
+  latestForm.current = { form, scheduleAt };
   const advance = async () => {
     const step = order[linear.current - 1]?.id;
-    if (!step || step === "title" || checkingParams) return;
+    if (!step || step === "title" || checking) return;
     check([step]);
     const problems = stepIssues(issues, step);
     const first = problems[0];
@@ -695,7 +715,10 @@ export function HongbaoForm({
   };
 
   const save = async (open: boolean) => {
-    if (submit.idle(open) || checkingParams) return;
+    if (submit.idle(open) || checking) return;
+    const changed = () =>
+      latestForm.current.form !== form ||
+      latestForm.current.scheduleAt !== scheduleAt;
     // 重试原提交 sends what was sent, checked back then.
     if (!submit.retries(open)) {
       check(order.map((step) => step.id));
@@ -724,13 +747,21 @@ export function HongbaoForm({
         return;
       }
       // And params its check() lets through (§3 校验); opening asks again.
-      if (open && !(await paramsPassCheck())) return;
-      // More 份 than the week it opens in has: a draft saves without.
+      if (open && (!(await paramsPassCheck()) || changed())) return;
+      // More 份 than the week it opens in has: a draft saves without. Asked
+      // again first: another tab may have freed some since this was read.
       if (open && shortShares) {
-        haptic("error");
-        say(`${shortLine(shortShares)}。`);
-        jumpTo("hb-shares");
-        return;
+        setCheckingShares(true);
+        const fresh = await freshShareQuota();
+        setCheckingShares(false);
+        if (changed()) return;
+        const short = shortOfShares(fresh, asked, opensAt);
+        if (short) {
+          haptic("error");
+          say(`${shortLine(short)}。`);
+          jumpTo("hb-shares");
+          return;
+        }
       }
     }
     setAnnounced(undefined);
@@ -742,6 +773,16 @@ export function HongbaoForm({
   const root = useRef<HTMLDivElement>(null);
   const stack = useRef<HTMLDivElement>(null);
   const heading = useRef<HTMLElement>(null);
+  // 还差 N 份 closed with the line that opened it gone: back to the 份 it
+  // was about, or the open step's title; on 📝 with every step shut, 发多少's.
+  const refocus = () => {
+    if (document.activeElement !== document.body) return;
+    const field = document.getElementById(countFields[form.mode] ?? "");
+    const shut = root.current?.querySelector<HTMLElement>(
+      `[data-step-head="${placeOf("amount")}"]`,
+    );
+    (field ?? heading.current ?? shut)?.focus({ preventScroll: true });
+  };
   const shown = useRef(currentIndex);
   useLayoutEffect(() => {
     if (shown.current === currentIndex) return;
@@ -1039,16 +1080,16 @@ export function HongbaoForm({
         type="submit"
         variant="primary"
         size={small ? "sm" : "md"}
-        aria-disabled={checkingParams || undefined}
+        aria-disabled={checking !== null || undefined}
       >
-        {checkingParams ? "正在检查参数…" : "下一步"}
+        {checking ?? "下一步"}
       </Button>
     ) : (
       <SaveButtons
         submit={submit}
         opened={fixed}
         scheduled={scheduleAt !== null}
-        checking={checkingParams}
+        checking={checking}
         onSave={save}
         onSchedule={() => openSchedule()}
         onUnschedule={() => setScheduleAt(null)}
@@ -1394,6 +1435,7 @@ export function HongbaoForm({
               : undefined
           }
           onClose={() => setScheduleOpen(false)}
+          onClosed={refocus}
           busy={scheduleWrites.schedule.isPending}
           onDone={(at) => {
             if (!scheduled || !activity) {
@@ -1429,6 +1471,7 @@ export function HongbaoForm({
           open={shortOpen}
           short={shortShares}
           onClose={() => setShortOpen(false)}
+          onClosed={refocus}
           onLater={(at) => {
             setShortOpen(false);
             openSchedule(at);

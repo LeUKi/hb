@@ -421,7 +421,10 @@ function DrawPage({ data }: { data: DrawData }) {
   const people = new Map(
     roster.entries.map((entry) => [entry.ordinal, entry.user.displayName]),
   );
-  const notYet = muted(open ? "开奖时公开" : "正在等待随机数");
+  const undrawn = stage === "undrawn";
+  const notYet = muted(
+    open ? "开奖时公开" : undrawn ? "没有开奖" : "正在等待随机数",
+  );
   usePageTitle(`开奖数据 · ${activity.title}`);
   return (
     <Page>
@@ -441,7 +444,9 @@ function DrawPage({ data }: { data: DrawData }) {
               ? `名单已冻结，正在等 ${roundText(drand.round)}随机数。`
               : stage === "drawing"
                 ? "已取到随机数，中奖名单已经算出，正在创建付款。"
-                : null
+                : undrawn
+                  ? "没有开奖：红包在开奖前就结束了。"
+                  : null
         }
       />
       <PageSection
@@ -530,7 +535,7 @@ function DrawPage({ data }: { data: DrawData }) {
                 value: roster.hash ? (
                   <FullHex value={roster.hash} />
                 ) : (
-                  muted("截止时算出")
+                  muted(undrawn ? "没有开奖" : "截止时算出")
                 ),
                 action: roster.hash && (
                   <CopyButton value={roster.hash} label="名单哈希" />
@@ -704,7 +709,9 @@ function DrawPage({ data }: { data: DrawData }) {
             )}
           </div>
         ) : (
-          <Panel className="p-5 text-sm text-ink-3">开奖后公开。</Panel>
+          <Panel className="p-5 text-sm text-ink-3">
+            {undrawn ? "没有开奖。" : "开奖后公开。"}
+          </Panel>
         )}
       </PageSection>
       {result && (

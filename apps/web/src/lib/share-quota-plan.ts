@@ -6,6 +6,8 @@ import {
   SCHEDULE_MAX_LEAD_MS,
   SHARE_BASE_DAYS,
   SHARE_BASE_MS,
+  type SharePackChoice,
+  sharePackChoices,
   shareRoom,
   startOfBeijingWeek,
   WEEK_MS,
@@ -13,6 +15,8 @@ import {
 
 // 发放份数额度 (docs/send-quota-design.md §5): what a form or a 加注 is short
 // of, and how the pages say what is left and when it starts over.
+
+const DAY_MS = 86_400_000;
 
 export const shareCount = (value: number) => value.toLocaleString("en-US");
 
@@ -84,6 +88,44 @@ export function laterWeek({ quota, asked, opensAt }: ShortOfShares) {
     opensAt,
     Date.now() + SCHEDULE_MAX_LEAD_MS,
   );
+}
+
+/** 下周一再开放, or its date: another weekday west of Beijing, or later. */
+export function laterTitle(weekAt: number, now = Date.now()) {
+  const { day, date } = resetTime(weekAt - 1);
+  return weekAt === startOfBeijingWeek(now) + WEEK_MS && day === "周一"
+    ? "下周一再开放"
+    : `${date}再开放`;
+}
+
+/** The 额度包 that make up for it: none, once they expire before it opens. */
+export function packsFor(
+  { quota, missing, opensAt }: ShortOfShares,
+  now = Date.now(),
+): SharePackChoice[] {
+  const { offers, availableMinor } = quota;
+  return offers &&
+    availableMinor !== null &&
+    now + offers.days * DAY_MS > opensAt
+    ? sharePackChoices(offers, missing)
+    : [];
+}
+
+/** With no later week and no 额度包 to offer: what would make it fit. */
+export function fitHint(short: ShortOfShares, raising: boolean) {
+  const { quota, asked, opensAt, needed } = short;
+  const less = asked.unit === "份" ? "把份数改小" : "把名额改少";
+  // Its 份 count for more over a long time: shorter helps as well.
+  const smaller =
+    needed > asked.shares ? `${less}，或者把截止时间改短，` : less;
+  if (shareRoom(quota, opensAt).total > 0)
+    return `${smaller}就能${raising ? "加" : "发"}。`;
+  const { day, time } = resetTime(opensAt);
+  if (raising) return `本周的份数用完了，${day} ${time} 重置以后再加。`;
+  // A set 截止时间 before then: no later week can take it, however few.
+  return Number.isNaN(countsFor(asked, startOfBeijingWeek(opensAt) + WEEK_MS))
+    ? `这一周的份数用完了。把截止时间改到${day}以后，就能定到下一周再开放。`
+    : `这一周的份数用完了。${smaller}就能定到下一周再开放。`;
 }
 
 const countedAs = ({ shares, unit }: SharesAsked, needed: number) =>

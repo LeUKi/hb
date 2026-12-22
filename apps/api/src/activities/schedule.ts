@@ -30,6 +30,7 @@ import {
 import { pointsBlockedReason } from "../points/funding";
 import {
   outOfShares,
+  outOfSharesError,
   retakeStatements,
   staysTooLong,
   untakeStatement,
@@ -163,10 +164,10 @@ export async function scheduleActivity(
         await insufficientMessage(env, authorId),
       );
     if (outOfShares(error))
-      throw new ActivityError(
-        409,
-        "SHARE_QUOTA_INSUFFICIENT",
-        publicationMessages.SHARE_QUOTA_INSUFFICIENT,
+      throw await outOfSharesError(
+        env,
+        openingTake(row, at, openMs),
+        "草稿已保存。",
       );
     throw error;
   }

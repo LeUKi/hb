@@ -210,9 +210,205 @@ test.describe("发放份数额度", () => {
         small: 6,
         large: 0,
         amountMinor: 6000,
+        shares: 600,
+        days: 14,
       },
     ]);
     await expect(page.locator("#hb-random-count")).toHaveValue("1000");
+  });
+
+  test("付款时窗口关不掉，也换不了选项；没付成就留在窗口里，再付还是同一笔", async ({
+    page,
+  }) => {
+    await mockSession(page, withFish);
+    await mockSender(page);
+    await mockQuota(page);
+    const asked: BuySharePackInput[] = [];
+    let answer = () => {};
+    await page.route("**/api/me/share-quota/packs", async (route) => {
+      asked.push(route.request().postDataJSON() as BuySharePackInput);
+      if (asked.length > 1) return route.fallback();
+      await new Promise<void>((resolve) => {
+        answer = resolve;
+      });
+      return route.fulfill({
+        status: 503,
+        json: { error: { code: "HTTP_503", message: "" } },
+      });
+    });
+    await fillShares(page, "1000");
+    await line(page).getByRole("button", { name: "补 600 份" }).click();
+    const dialog = window(page, "还差 600 份");
+    await dialog.getByRole("button", { name: "付 60.00 🐟" }).click();
+    await expect(
+      dialog.getByRole("button", { name: "正在付款…" }),
+    ).toBeVisible();
+    await expect.poll(() => asked.length).toBe(1);
+    await page.keyboard.press("Escape");
+    await dialog.getByRole("button", { name: /^1,000 份/ }).click();
+    await expect(
+      dialog.getByRole("button", { name: /^600 份/ }),
+    ).toHaveAttribute("aria-pressed", "true");
+    answer();
+    const pay = dialog.getByRole("button", { name: "付 60.00 🐟" });
+    await expect(pay).toBeEnabled();
+    // Opened again it still says so: the next press is the same purchase.
+    const unsure = dialog.getByText("没有收到结果，可能已经买好了。");
+    await expect(unsure).toBeVisible();
+    await page.keyboard.press("Escape");
+    await expect(dialog).toHaveCount(0);
+    await line(page).getByRole("button", { name: "补 600 份" }).click();
+    await expect(unsure).toBeVisible();
+    await pay.click();
+    await expect(dialog).toHaveCount(0);
+    expect(asked).toHaveLength(2);
+    expect(asked[1]).toEqual(asked[0]);
+    await expect(page.locator("#hb-random-count")).toBeFocused();
+  });
+
+  test("结果没收到，还差的份数和价钱又变了：再付还是原来那一笔", async ({
+    page,
+  }) => {
+    await mockSession(page, withFish);
+    await mockSender(page);
+    const state = await mockQuota(page);
+    const asked: BuySharePackInput[] = [];
+    await page.route("**/api/me/share-quota/packs", async (route) => {
+      asked.push(route.request().postDataJSON() as BuySharePackInput);
+      if (asked.length > 1) return route.fallback();
+      // Meanwhile 200 份 more are gone and a small one costs more.
+      state.quota = {
+        ...state.quota,
+        weeks: state.quota.weeks.map((week) => ({
+          ...week,
+          used: week.used + 200,
+        })),
+        offers: state.quota.offers && {
+          ...state.quota.offers,
+          smallMinor: 1200,
+        },
+      };
+      return route.fulfill({ status: 502, body: "bad gateway" });
+    });
+    await fillShares(page, "1000");
+    await line(page).getByRole("button", { name: "补 600 份" }).click();
+    const dialog = window(page, /^还差/);
+    const pay = dialog.getByRole("button", { name: "付 60.00 🐟" });
+    await pay.click();
+    await expect(dialog).toContainText("还差 800 份");
+    await expect(
+      dialog.getByText("没有收到结果，可能已经买好了。"),
+    ).toBeVisible();
+    await expect(
+      dialog.getByRole("button", { name: /^600 份/ }),
+    ).toHaveAttribute("aria-pressed", "true");
+    await pay.click();
+    await expect.poll(() => asked.length).toBe(2);
+    expect(asked[1]).toEqual(asked[0]);
+  });
+
+  test("额度包刚刚变了：说明留在窗口里，换一张卡片才收起", async ({ page }) => {
+    await mockSession(page, withFish);
+    await mockSender(page);
+    const state = await mockQuota(page);
+    await page.route("**/api/me/share-quota/packs", (route) => {
+      state.quota = {
+        ...state.quota,
+        offers: {
+          smallShares: 200,
+          smallMinor: 2000,
+          largeShares: 1000,
+          largeMinor: 9000,
+          days: 14,
+        },
+      };
+      return route.fulfill({
+        status: 409,
+        json: {
+          error: { code: "SHARE_PACK_CHANGED", message: "额度包刚刚变了。" },
+        },
+      });
+    });
+    await fillShares(page, "1000");
+    await line(page).getByRole("button", { name: "补 600 份" }).click();
+    const dialog = window(page, "还差 600 份");
+    await dialog.getByRole("button", { name: "付 60.00 🐟" }).click();
+    await expect(dialog.getByRole("alert")).toHaveText("额度包刚刚变了。");
+    await dialog.getByRole("button", { name: /^1,000 份/ }).click();
+    await expect(dialog.getByRole("alert")).toHaveCount(0);
+  });
+
+  test("保存并开放前再读一次额度：等的时候按钮写着，这时改了份数就不接着开放", async ({
+    page,
+  }) => {
+    await mockSession(page, withFish);
+    const created = await mockSender(page);
+    const state = await mockQuota(page);
+    await fillShares(page, "1000");
+    await toLastStep(page);
+    await expect(line(page)).toBeVisible();
+    // Another tab has freed some; the read takes its time.
+    let answer = () => {};
+    await page.route("**/api/me/share-quota", async (route) => {
+      await new Promise<void>((resolve) => {
+        answer = resolve;
+      });
+      await route.fulfill({
+        json: {
+          quota: {
+            ...state.quota,
+            weeks: state.quota.weeks.map((week) => ({ ...week, used: 0 })),
+          },
+        },
+      });
+    });
+    const open = () =>
+      page.getByRole("button", { name: "保存并开放" }).first().click();
+    const reading = page.getByRole("button", { name: "正在核对份数…" }).first();
+    await open();
+    await expect(reading).toBeVisible();
+    await expect(
+      page.getByRole("button", { name: "存草稿" }).first(),
+    ).toHaveAttribute("aria-disabled", "true");
+    await page.locator("#hb-title").fill("改了标题");
+    answer();
+    await expect(line(page)).toHaveCount(0);
+    await expect(reading).toHaveCount(0);
+    expect(created).toHaveLength(0);
+    await open();
+    await expect.poll(() => created.length).toBe(1);
+  });
+
+  test("22 天后才开放的：额度包那时已经过期，只有换一周和把份数改小", async ({
+    page,
+  }) => {
+    await mockSession(page, withFish);
+    await mockSender(page);
+    const opening = Date.now() + 22 * DAY;
+    const week = startOfBeijingWeek(Date.now());
+    await mockQuota(page, {
+      weeks: Array.from({ length: 6 }, (_, index) => ({
+        at: new Date(week + index * WEEK_MS).toISOString(),
+        used: week + index * WEEK_MS <= opening ? 2600 : 0,
+      })),
+    });
+    await fillShares(page, "1000");
+    await toLastStep(page);
+    await page.getByRole("button", { name: "更多开放方式" }).first().click();
+    await page.getByRole("menuitem", { name: /定时开放/ }).click();
+    const at = new Date(opening + 8 * 3_600_000);
+    await page.locator("#hb-schedule-at").fill(at.toISOString().slice(0, 16));
+    await window(page, "定时开放")
+      .getByRole("button", { name: "好", exact: true })
+      .click();
+    await expect(line(page)).toContainText("那周还能发 400 份");
+    await line(page).getByRole("button", { name: "补 600 份" }).click();
+    const dialog = window(page, "还差 600 份");
+    await expect(
+      dialog.getByRole("button", { name: /^\d+ 月 \d+ 日再开放/ }),
+    ).toBeVisible();
+    await expect(dialog).not.toContainText("额度包");
+    await expect(dialog.getByRole("button", { name: /^付/ })).toHaveCount(0);
   });
 
   test("最后一步：拦住保存并开放，焦点落到那一行；存草稿不拦；改到下周一就够了", async ({

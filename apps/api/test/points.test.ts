@@ -7,6 +7,7 @@ import {
 } from "@hb/contracts";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { claimActivity } from "../src/activities/claim-service";
+import { activityProofData } from "../src/activities/random-proof";
 import { scheduleActivity } from "../src/activities/schedule";
 import {
   createActivity,
@@ -264,7 +265,10 @@ function points(money: LdcMoney): ActivityInput {
 async function opened(money: LdcMoney) {
   const saved = await createActivity(bindings, sender.id, {
     requestId: crypto.randomUUID(),
-    activity: points(money),
+    activity: {
+      ...points(money),
+      ...(money.mode === "timed_draw" ? { allocation: "random" } : {}),
+    },
   });
   return openActivity(bindings, saved.id, sender.id, saved.version);
 }
@@ -750,7 +754,41 @@ describe("三方积分红包", () => {
       });
       await ended(() => removeKey(bindings, sender.id, systemId));
       await saveKey(bindings, sender.id, systemId, "sender-key");
-      await ended(() => retireSystem(bindings, owner.id, systemId, false));
+      // A 限时开奖 not drawn yet closes in its own object, right then: no
+      // round waited for, and no draw though the key is back by then.
+      for (const end of [
+        () => removeKey(bindings, sender.id, systemId),
+        () => ended(() => retireSystem(bindings, owner.id, systemId, false)),
+      ]) {
+        const drawn = await opened({
+          mode: "timed_draw",
+          algorithm: "double_mean_v1",
+          totalAmount: "30",
+          count: 3,
+          participantLimit: null,
+          countdownSeconds: 86_400,
+          distributeFullPool: true,
+        });
+        const entrant = await actor();
+        issuer.open(entrant.externalId, entrant.username, 0);
+        await claim(drawn.id, entrant);
+        await end();
+        expect(
+          await env.DB.prepare(
+            `SELECT a.draw_state AS draw,a.registered_count AS registered,u.returned_units AS returned
+              FROM share_quota_uses u JOIN activities a ON a.id=u.activity_id WHERE a.id=?`,
+          )
+            .bind(drawn.id)
+            .first(),
+        ).toEqual({ draw: "empty", registered: 1, returned: 3 });
+        // Its 🎲 page says so, rather than waiting for a round for good.
+        expect(await activityProofData(bindings, drawn.id)).toMatchObject({
+          kind: "draw",
+          stage: "undrawn",
+        });
+        if ((await listMyKeys(bindings, sender.id)).length === 0)
+          await saveKey(bindings, sender.id, systemId, "sender-key");
+      }
     } finally {
       await env.DB.prepare(
         "UPDATE share_quota_settings SET enabled=0,version=version+1",

@@ -111,6 +111,7 @@ export function RaiseDialog({
           Date.now(),
         );
   const [shortOpen, setShortOpen] = useState(false);
+  const fieldId = useId();
   const rereadShares = useRereadShareQuota(user.id);
   const ready =
     retrying ||
@@ -224,6 +225,7 @@ export function RaiseDialog({
         <RaiseFields
           facts={facts}
           form={form}
+          id={fieldId}
           change={change}
           hints={plan.hints}
           errorOf={errorOf}
@@ -260,6 +262,14 @@ export function RaiseDialog({
         open={shortOpen}
         short={shortShares}
         onClose={() => setShortOpen(false)}
+        onClosed={() => {
+          // The line that opened it is gone once there is enough.
+          if (document.activeElement !== document.body) return;
+          const field = facts.mode === "custom" ? "lines" : "count";
+          document
+            .getElementById(`${fieldId}-${field}`)
+            ?.focus({ preventScroll: true });
+        }}
       />
       <ConfirmDialog
         open={confirming}
@@ -317,17 +327,18 @@ function About({
 function RaiseFields({
   facts,
   form,
+  id,
   change,
   hints,
   errorOf,
 }: {
   facts: RaiseFacts;
   form: RaiseForm;
+  id: string;
   change: (patch: Partial<RaiseForm>) => void;
   hints: Partial<Record<RaiseField, string>>;
   errorOf: (field: RaiseField) => string | undefined;
 }) {
-  const id = useId();
   const input = (
     field: "amount" | "count" | "total",
     label: string,
