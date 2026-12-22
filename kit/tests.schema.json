@@ -236,7 +236,7 @@
       }
     },
     "user": {
-      "description": "提交的人。默认 id 10000、username tester、level 2、attempts 0",
+      "description": "提交的人。默认 id 10000、username tester、name 同 username、avatar null、level 2、attempts 0",
       "type": "object",
       "additionalProperties": false,
       "properties": {
@@ -247,6 +247,16 @@
           "default": 10000
         },
         "username": { "$ref": "#/$defs/username", "default": "tester" },
+        "name": {
+          "$ref": "#/$defs/username",
+          "description": "昵称，不写时同 username；超过 30 个字的，代码拿到的是截断的，末尾是 …"
+        },
+        "avatar": {
+          "description": "头像地址，默认 null",
+          "type": ["string", "null"],
+          "pattern": "^https://\\S{1,2000}$",
+          "default": null
+        },
         "level": { "$ref": "#/$defs/level" },
         "attempts": {
           "description": "他在这个红包里之前被判定过几次（出错、超时不算）",

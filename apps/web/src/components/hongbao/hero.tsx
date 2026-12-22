@@ -21,7 +21,7 @@ import {
   watchWords,
 } from "../../lib/notices";
 import { isApple } from "../../lib/platform";
-import { amountText } from "../../lib/units";
+import { amountText, minorOf } from "../../lib/units";
 import { useCooldownSeconds } from "../omnibox/cooldown";
 import { omniboxElements } from "../omnibox/elements";
 import { MORPH_MS } from "../shell/layout-morph";
@@ -219,7 +219,9 @@ function ActionHint({
               <RollingText
                 text={`待结算 ${amountText(standing.pending, activity.unit)}`}
               />
-              ，判定器结算或红包结束时发给你
+              {/* Nothing to send at 0 (one who only helped, 2026-12-22). */}
+              {minorOf(standing.pending) !== 0 &&
+                "，判定器结算或红包结束时发给你"}
             </p>
           </div>
         )}

@@ -67,7 +67,14 @@ function submission(overrides: Partial<Submission> = {}): Submission {
   return {
     input: "flag{x}",
     now: Date.UTC(2026, 9, 24, 0, 30),
-    user: { id: 1, username: "tester", level: 2, attempts: 0 },
+    user: {
+      id: 1,
+      username: "tester",
+      name: "tester",
+      avatar: null,
+      level: 2,
+      attempts: 0,
+    },
     hongbao,
     share: { min: 1, max: 10000, last: false },
     claims: [],

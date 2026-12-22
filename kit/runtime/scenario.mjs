@@ -242,6 +242,21 @@ export function nextSubmission(scenario, { input, now, user, title, link }) {
   };
 }
 
+/** At most this many characters of a 昵称 reach the code. */
+const NAME_CHARACTERS = 30;
+
+/**
+ * A 昵称 as the code gets it (hb's docs/judge-protocol-additions.md §1): one
+ * may be 200 characters, and message and announce hold 100, so a long one
+ * is cut and ends in … — nobody's name can make a judge fail.
+ */
+export function givenName(name) {
+  const characters = [...name];
+  return characters.length > NAME_CHARACTERS
+    ? `${characters.slice(0, NAME_CHARACTERS - 1).join("")}…`
+    : name;
+}
+
 /**
  * Protocol 5's submission (docs/multi-prize-design.md §3.1, §3.5): the old
  * numbers as n shares would have them, n about 1 LDC each
@@ -262,6 +277,9 @@ function nextLedgered(scenario, { input, now, user, title, link }) {
     user: {
       id: user.id,
       username: user.username,
+      // As the 参与名单 shows them (hb's docs/judge-protocol-additions.md §1).
+      name: givenName(user.name ?? user.username),
+      avatar: user.avatar ?? null,
       level: user.level,
       attempts: user.attempts ?? scenario.judged.get(user.id) ?? 0,
     },

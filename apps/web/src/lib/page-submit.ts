@@ -42,6 +42,23 @@ function listOf(name: string): string[] {
   }
 }
 
+/** Counts what was allowed on this page: hb.me().allowed reads it again. */
+export const pageAllowsAtom = atom(0);
+
+/**
+ * hb.me().allowed (docs/judge-protocol-additions.md §2): this account has
+ * allowed the page in this browser, so hb.identity() and hb.submit() ask
+ * nothing. Allowed before 2026-11-01, for submitting only, is not it.
+ */
+export function pageAllowed(
+  userId: string,
+  activityId: string,
+  origin: string,
+) {
+  const key = `${userId} ${activityId} ${origin}`;
+  return allowedNow.has(key) || listOf(ALLOWED).includes(key);
+}
+
 function remember(key: string) {
   allowedNow.add(key);
   try {
@@ -80,8 +97,7 @@ export async function askPagePermission(
 ) {
   const key = `${userId} ${activityId} ${origin}`;
   if (
-    allowedNow.has(key) ||
-    listOf(ALLOWED).includes(key) ||
+    pageAllowed(userId, activityId, origin) ||
     (want === "submit" && listOf(SUBMIT_ONLY).includes(key))
   )
     return true;
@@ -99,7 +115,10 @@ export async function askPagePermission(
       },
     });
   });
-  if (allow) remember(key);
+  if (allow) {
+    remember(key);
+    store.set(pageAllowsAtom, (count) => count + 1);
+  }
   return allow;
 }
 

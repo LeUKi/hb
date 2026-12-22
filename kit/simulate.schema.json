@@ -38,7 +38,7 @@
       "additionalProperties": false,
       "properties": {
         "who": {
-          "description": "谁提交的：同一个 who 是同一个人，username 就是它，id 按第一次出现的先后从 10001 编",
+          "description": "谁提交的：同一个 who 是同一个人，username 和 name 就是它，id 按第一次出现的先后从 10001 编",
           "type": "string",
           "minLength": 1,
           "maxLength": 60,

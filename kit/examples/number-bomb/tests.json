@@ -34,7 +34,7 @@
             "bombs": 5
           }
         },
-        "announce": "@tester 猜了 50，安全",
+        "announce": "猜了 50，安全",
         "settled": null
       }
     },
@@ -61,7 +61,7 @@
         "viewIncludes": {
           "summary": "第 2 颗炸弹 · 安全区间 1–100"
         },
-        "announce": "@tester 踩中了炸弹，领到一份，第 2 颗已经埋好",
+        "announce": "踩中了炸弹，领到一份，第 2 颗已经埋好",
         "end": false,
         "settle": true
       }
@@ -87,7 +87,7 @@
         "viewIncludes": {
           "summary": "第 3 颗炸弹被踩中，红包领完了"
         },
-        "announce": "@tester 踩中了最后一颗炸弹",
+        "announce": "踩中了最后一颗炸弹",
         "settled": 800,
         "end": true
       },
@@ -163,7 +163,7 @@
           "who": "小明",
           "input": "42",
           "expect": {
-            "announce": "@小明 踩中了炸弹，领到一份，第 2 颗已经埋好",
+            "announce": "踩中了炸弹，领到一份，第 2 颗已经埋好",
             "settle": true
           }
         }

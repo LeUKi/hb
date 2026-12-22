@@ -382,6 +382,8 @@ async function openGame({ sandbox, plan, params, hostUrl, cooldown }) {
     const user = {
       id: FIRST_PERSON + (index < 0 ? plan.people.length : index),
       username: who,
+      name: who,
+      avatar: avatarOf(who),
       level: TEST_DEFAULTS.user.level,
     };
     const judged = await judgeNext(

@@ -9,7 +9,7 @@ import {
 } from "@hb/contracts";
 import { useRouter } from "@tanstack/react-router";
 import { useAtomValue } from "jotai";
-import { type RefObject, useEffect, useRef } from "react";
+import { type RefObject, useEffect, useMemo, useRef } from "react";
 import {
   activityKeys,
   type PublicActivityDetail,
@@ -29,6 +29,8 @@ import {
   notIdentified,
   notJudged,
   notShared,
+  pageAllowed,
+  pageAllowsAtom,
 } from "../../lib/page-submit";
 import {
   type ParticipationCache,
@@ -114,6 +116,7 @@ function meOf(
   } | null,
   participation: ParticipationCache | undefined,
   cooldownUntil: number | null,
+  allowed: boolean,
 ) {
   if (!user) return { signedIn: false as const };
   const standing = activity
@@ -127,6 +130,9 @@ function meOf(
     signedIn: true as const,
     name: user.displayName,
     avatar: user.avatarUrl,
+    // This page may ask who they are without 红包站 asking them first
+    // (docs/judge-protocol-additions.md §2).
+    allowed,
     open: standing === null,
     ...(standing ? { why: standing } : {}),
     cooldownUntil,
@@ -287,11 +293,19 @@ export function usePageBridge(
   // (sweep 2026-11-21). The snapshot has the clock.
   const cooling = useCooldownActive(user?.id ?? null);
   const cooldown = attemptCooldownSnapshot(user?.id ?? null);
+  const allows = useAtomValue(pageAllowsAtom);
+  // biome-ignore lint/correctness/useExhaustiveDependencies: allows is when to read again
+  const allowed = useMemo(
+    () =>
+      Boolean(user && activityId && pageAllowed(user.id, activityId, origin)),
+    [user, activityId, origin, allows],
+  );
   const me = meOf(
     activity,
     user,
     participation,
     cooling && cooldown ? cooldown.nextAllowedAt : null,
+    allowed,
   );
   const myView = user ? myViewOf(participation) : null;
   // How far the server's clock is from this one (hb.now()): known once

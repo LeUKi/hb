@@ -81,7 +81,7 @@ export function checkCommand(options: CommandOptions): Promise<{
 
 export type SimulatedSubmission = {
   who: string;
-  user: Omit<Submission["user"], "attempts">;
+  user: Pick<Submission["user"], "id" | "username" | "level">;
   input: string;
   at: number;
 } & (
@@ -164,7 +164,7 @@ export type SimulationPlan = {
   seed: string;
   submissions: {
     who: string;
-    user: Omit<Submission["user"], "attempts">;
+    user: Pick<Submission["user"], "id" | "username" | "level">;
     input: string;
     at: number;
   }[];

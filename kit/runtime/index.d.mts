@@ -17,6 +17,9 @@ import type {
 } from "../judge";
 
 export type Fill = (bytes: Uint8Array) => void;
+/** Who submits next: `name` is their username when not said, `avatar` null. */
+export type NextUser = Pick<Submission["user"], "id" | "username" | "level"> &
+  Partial<Pick<Submission["user"], "name" | "avatar" | "attempts">>;
 
 // hash.mjs
 export function utf8(text: string): Uint8Array;
@@ -747,12 +750,14 @@ export function advanceLedger(
   reading: LedgerReading,
   at: number,
 ): LedgerMoves;
+/** A 昵称 as the code gets it: at most 30 characters, a longer one cut and ending in …. */
+export function givenName(name: string): string;
 export function nextSubmission(
   scenario: Scenario,
   next: {
     input: string;
     now: number;
-    user: Omit<Submission["user"], "attempts"> & { attempts?: number };
+    user: NextUser;
     title?: string;
     /** 链接参数 (protocol 5): the ?p= they submitted from. */
     link?: string | null;
@@ -772,7 +777,7 @@ export function advance(
 export function judgeNext(
   scenario: Scenario,
   next: {
-    user: Omit<Submission["user"], "attempts"> & { attempts?: number };
+    user: NextUser;
     input: string;
     at: number;
     fetch?: readonly FetchAnswer[];

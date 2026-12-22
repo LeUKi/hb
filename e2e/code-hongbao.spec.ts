@@ -1274,7 +1274,9 @@ test.describe("代码判定红包", () => {
     await expect(dialog.getByText("联网", { exact: true })).toBeVisible();
     await expect(dialog.getByText("不联网", { exact: true })).toBeVisible();
     await expect(
-      dialog.getByText("判定器碰不到网络，只拿得到你的输入、用户名和等级。"),
+      dialog.getByText(
+        "判定器碰不到网络，只拿得到你的输入、用户名、昵称、头像和等级。",
+      ),
     ).toBeVisible();
     await page.keyboard.press("Escape");
     await expect(dialog).toBeHidden();
@@ -1671,7 +1673,7 @@ test.describe("代码判定红包", () => {
     await expect(dialog.getByText("https://api.example.com/hb/")).toBeVisible();
     await expect(dialog.getByText("不联网", { exact: true })).toHaveCount(0);
     await expect(dialog).toContainText(
-      "判定时，判定器会访问这些网址，可能把你的数字 ID、用户名、等级和输入发给这些网站。判定结果取决于这些网站的回复；红包开放后它们的回复也可能变，本站没法核对。",
+      "判定时，判定器会访问这些网址，可能把你的数字 ID、用户名、昵称、头像、等级和输入发给这些网站。判定结果取决于这些网站的回复；红包开放后它们的回复也可能变，本站没法核对。",
     );
     await page.keyboard.press("Escape");
     await expect(dialog).toHaveCount(0);
@@ -1680,7 +1682,7 @@ test.describe("代码判定红包", () => {
       page
         .locator(".glass-pop")
         .getByText(
-          "提交后，你的昵称和判定次数会出现在参与名单里。这个红包会联网：你的提交（数字 ID、用户名、等级和输入）可能被发到 api.example.com。",
+          "提交后，你的昵称和判定次数会出现在参与名单里。这个红包会联网：你的提交（数字 ID、用户名、昵称、头像、等级和输入）可能被发到 api.example.com。",
         ),
     ).toBeVisible();
   });

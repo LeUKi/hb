@@ -125,12 +125,23 @@ function inputProblem(input, label = "input") {
 function userProblem(user) {
   if (user === undefined) return null;
   if (!isObject(user)) return "user 要是一个对象";
-  const extra = only(user, ["id", "username", "level", "attempts"], "user 里");
+  const extra = only(
+    user,
+    ["id", "username", "name", "avatar", "level", "attempts"],
+    "user 里",
+  );
   if (extra) return extra;
-  const { id, username, level, attempts } = user;
+  const { id, username, name, avatar, level, attempts } = user;
   if (id !== undefined && (!isWhole(id) || id < 1)) return "user.id 要是正整数";
   if (username !== undefined && !isName(username))
     return "user.username 要是 1–60 个字";
+  if (name !== undefined && !isName(name)) return "user.name 要是 1–60 个字";
+  if (
+    avatar !== undefined &&
+    avatar !== null &&
+    (typeof avatar !== "string" || !/^https:\/\/\S{1,2000}$/.test(avatar))
+  )
+    return "user.avatar 要是 https:// 开头的地址，或 null";
   if (level !== undefined && !isLevel(level))
     return "user.level 要是 0–4 或 null";
   if (attempts !== undefined && (!isWhole(attempts) || attempts < 0))

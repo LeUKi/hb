@@ -228,9 +228,24 @@ test.describe("附带网页", () => {
     if (!frame) throw new Error("PAGE_FRAME_MISSING");
     await frame.waitForFunction(() => "hb" in window);
     type IdentityWindow = {
-      hb: { identity(options?: { nonce?: string }): Promise<unknown> };
+      hb: {
+        identity(options?: { nonce?: string }): Promise<unknown>;
+        me(): Promise<{ allowed?: boolean }>;
+        on(kind: "me", listener: (me: { allowed?: boolean }) => void): void;
+      };
       answer?: unknown;
+      pushed?: (boolean | undefined)[];
     };
+    // hb.me().allowed (judge-protocol-additions §2): whether it would ask.
+    const allowed = () =>
+      frame.evaluate(() =>
+        (window as unknown as IdentityWindow).hb.me().then((me) => me.allowed),
+      );
+    await frame.evaluate(() => {
+      const win = window as unknown as IdentityWindow;
+      win.pushed = [];
+      win.hb.on("me", (me) => win.pushed?.push(me.allowed));
+    });
     const identity = (nonce?: string) =>
       frame.evaluate((value) => {
         const win = window as unknown as IdentityWindow;
@@ -256,6 +271,7 @@ test.describe("附带网页", () => {
     await ask.getByRole("button", { name: "不允许" }).click();
     expect(await answer()).toEqual({ identified: false, reason: "denied" });
     expect(asked).toEqual([]);
+    expect(await allowed()).toBe(false);
     // Asked again; 允许 gives the token, the nonce signed in.
     await identity("nonce-1234");
     await ask.getByRole("button", { name: "允许", exact: true }).click();
@@ -268,6 +284,10 @@ test.describe("附带网页", () => {
     expect(asked).toEqual([
       { body: { nonce: "nonce-1234" }, csrf: expect.any(String) },
     ]);
+    expect(await allowed()).toBe(true);
+    expect(
+      await frame.evaluate(() => (window as unknown as IdentityWindow).pushed),
+    ).toContain(true);
     // Allowed: not asked again.
     await identity();
     expect(await answer()).toMatchObject({ identified: true });
@@ -441,6 +461,8 @@ test.describe("附带网页", () => {
       signedIn: true,
       name: viewer.displayName,
       avatar: viewer.avatarUrl,
+      // Not asked in this browser yet (judge-protocol-additions §2).
+      allowed: false,
       open: true,
       cooldownUntil: null,
       claim: null,

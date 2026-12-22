@@ -86,7 +86,7 @@ export function setup(/** @type {import("../../judge").Params} */ params) {
  * @returns {import("../../judge").Verdict}
  */
 export function judge(submission, tools) {
-  const { input, user } = submission;
+  const { input } = submission;
   const field = /** @type {Field} */ (submission.state);
   const guess = /^\d+$/.test(input) ? Number(input) : 0;
   if (guess < field.low || guess > field.high)
@@ -102,7 +102,7 @@ export function judge(submission, tools) {
           summary: `第 ${field.round} 颗炸弹被踩中，红包领完了`,
           data: { ...viewOf(field).data, done: true },
         },
-        announce: `@${user.username} 踩中了最后一颗炸弹`,
+        announce: `踩中了最后一颗炸弹`,
       };
     const next = bury(field.max, field.bombs, field.round + 1);
     return {
@@ -110,7 +110,7 @@ export function judge(submission, tools) {
       settle: true,
       message: "踩中了炸弹！",
       ...next,
-      announce: `@${user.username} 踩中了炸弹，领到一份，第 ${field.round + 1} 颗已经埋好`,
+      announce: `踩中了炸弹，领到一份，第 ${field.round + 1} 颗已经埋好`,
     };
   }
   const low = guess < field.bomb ? guess + 1 : field.low;
@@ -124,6 +124,6 @@ export function judge(submission, tools) {
         : `安全！炸弹在 ${low}–${high} 之间`,
     state,
     view: viewOf(state),
-    announce: `@${user.username} 猜了 ${guess}，安全`,
+    announce: `猜了 ${guess}，安全`,
   };
 }

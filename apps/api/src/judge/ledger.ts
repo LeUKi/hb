@@ -717,8 +717,8 @@ export async function ledgerJudgmentStatements(
       rowId,
     ),
     env.DB.prepare(`INSERT INTO code_judgments
-      (submission_row_id, activity_id, user_id, sequence, attempt, title, username, level, ok, asked_minor, paid_minor, note, message, state_ciphertext, fetches_ciphertext, judged_at, view, ends, ledger_ciphertext, link)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, 0, NULL, NULL, NULL, ?, ?, ?, ?, ?, ?, ?, ?)`).bind(
+      (submission_row_id, activity_id, user_id, sequence, attempt, title, username, level, ok, asked_minor, paid_minor, note, message, state_ciphertext, fetches_ciphertext, judged_at, view, ends, ledger_ciphertext, link, display_name, avatar_url)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, 0, NULL, NULL, NULL, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`).bind(
       rowId,
       activityId,
       userId,
@@ -735,6 +735,8 @@ export async function ledgerJudgmentStatements(
       Number(reading.end),
       ledgerCiphertext,
       submission.link ?? null,
+      submission.user.name,
+      submission.user.avatar,
     ),
     // Each one moved, before their pending moves (the guard reads it).
     ...writes.map((write, index) =>

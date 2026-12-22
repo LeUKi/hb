@@ -104,7 +104,7 @@
 
       function addLine(line) {
         const item = document.createElement("li");
-        item.textContent = line.text;
+        item.textContent = `${line.user.name} ${line.text}`;
         $("lines").prepend(item);
         while ($("lines").children.length > 8) $("lines").lastChild.remove();
       }

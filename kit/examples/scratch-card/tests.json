@@ -42,7 +42,7 @@
       },
       "expect": {
         "message": "刮中了 2.00！",
-        "announce": "@tester 刮开第 1 格：2.00",
+        "announce": "刮开第 1 格：2.00",
         "viewIncludes": {
           "summary": "刮开了 1 格，还剩 2 个奖"
         },
@@ -91,7 +91,7 @@
       },
       "expect": {
         "message": "谢谢参与",
-        "announce": "@tester 刮开第 2 格：谢谢参与",
+        "announce": "刮开第 2 格：谢谢参与",
         "settled": 0
       }
     },

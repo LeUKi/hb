@@ -13,6 +13,7 @@ import {
   readKeyValue,
   shownParams,
 } from "../../../../../kit/runtime/params.mjs";
+import { amountText, minorOf } from "../../lib/units";
 import {
   cents,
   type FormState,
@@ -42,12 +43,13 @@ export function declaredParams(
 }
 
 /**
- * 参数's strip (judge-square §6): the shown choices, switches and whole
- * numbers as filled — “标准 · 按奖池分 · 预计人数 20 · 普通”.
+ * 参数's strip (judge-square §6): the shown choices, switches, whole
+ * numbers and amounts as filled — “标准 · 领满多少 2 LDC · 预计人数 20”.
  */
 export function paramsLineOf(
   declarations: JudgeDeclarations,
   params: Record<string, unknown>,
+  unit: AmountUnit = LDC_UNIT,
 ) {
   const shown = shownParams(declarations.params, params);
   return declarations.params
@@ -60,6 +62,12 @@ export function paramsLineOf(
         return `${item.label}${value ? "开" : "关"}`;
       if (item.type === "integer" && typeof value === "number")
         return `${item.label} ${value}`;
+      if (
+        item.type === "money" &&
+        (typeof value === "number" || typeof value === "string") &&
+        minorOf(value) !== null
+      )
+        return `${item.label} ${amountText(value, unit)}`;
       return undefined;
     })
     .filter((part): part is string => Boolean(part))

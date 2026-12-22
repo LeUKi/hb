@@ -15,6 +15,7 @@ import {
 } from "@hb/contracts";
 import type { Json, Submission } from "../../../../kit/judge";
 import {
+  givenName,
   LEDGER_PROTOCOL,
   othersProblem,
   readVerdict,
@@ -177,13 +178,16 @@ export async function judgeBatch(
         pending: number;
         settled: number;
       }>(),
-    env.DB.prepare(`SELECT id, external_id AS externalId, username, trust_level AS level FROM users
+    env.DB.prepare(`SELECT id, external_id AS externalId, username, COALESCE(NULLIF(display_name, ''), username) AS name,
+          avatar_url AS avatar, trust_level AS level FROM users
         WHERE id IN (SELECT value FROM json_each(?))`)
       .bind(JSON.stringify(users))
       .all<{
         id: string;
         externalId: string;
         username: string;
+        name: string;
+        avatar: string | null;
         level: number | null;
       }>(),
     // Each one's next attempt: the last plus one (the 0055 guard), one index
@@ -397,6 +401,8 @@ export async function judgeBatch(
       user: {
         id: linuxDoId,
         username: account.username,
+        name: givenName(account.name),
+        avatar: account.avatar,
         level: (account.level ?? null) as Submission["user"]["level"],
         attempts: attempt,
       },

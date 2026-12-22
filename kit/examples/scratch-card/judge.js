@@ -101,7 +101,7 @@ export function check(
  * @returns {import("../../judge").Verdict}
  */
 export function judge(submission, tools) {
-  const { input, user } = submission;
+  const { input } = submission;
   const card = /** @type {Card} */ (submission.state);
   const cell = /^\d+$/.test(input) ? Number(input) : 0;
   if (cell < 1 || cell > CELLS)
@@ -120,6 +120,6 @@ export function judge(submission, tools) {
     message: prize > 0 ? `刮中了 ${tools.money.format(prize)}！` : "谢谢参与",
     state,
     view: viewOf(state),
-    announce: `@${user.username} 刮开第 ${cell} 格：${prize > 0 ? tools.money.format(prize) : "谢谢参与"}`,
+    announce: `刮开第 ${cell} 格：${prize > 0 ? tools.money.format(prize) : "谢谢参与"}`,
   };
 }

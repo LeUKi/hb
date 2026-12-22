@@ -26,7 +26,14 @@ function submission(): Submission {
   return {
     input: "flag{x}",
     now: Date.UTC(2026, 9, 24, 0, 30),
-    user: { id: 7, username: "tester", level: 2, attempts: 0 },
+    user: {
+      id: 7,
+      username: "tester",
+      name: "tester",
+      avatar: null,
+      level: 2,
+      attempts: 0,
+    },
     hongbao: {
       title: "测试红包",
       total: 10000,

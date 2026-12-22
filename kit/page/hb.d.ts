@@ -173,6 +173,11 @@ export type HbMe =
       name: string;
       /** 头像地址；没有头像时 null */
       avatar: string | null;
+      /**
+       * 他在这个浏览器里已经允许过这个网页知道他是谁：hb.identity() 不会再弹出
+       * 许可。网页一打开就要认人时先看它，false 就等他点了按钮再要
+       */
+      allowed: boolean;
       /** 现在能不能参加（领取、报名或提交给判定器） */
       open: boolean;
       /** 不能参加的原因；paused 是暂停领取（判定器连续出错，或红包作者的 LDC 商户余额不足） */

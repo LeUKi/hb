@@ -474,7 +474,7 @@ return {
 
 做的时候定的：
 
-- `hb.me()` 登录了是 `{ signedIn: true, name, avatar, open, why, cooldownUntil, claim, registered }`（`avatar` 头像地址、没有时 null，`viewer` 里也有，2026-11-13 起）；`why` 同“填进指令框”的原因（`not_open`、`ended`、`paused`、`already_claimed`、`not_in_scope`）；`claim.payment` 是 `paid`（已到账，🐟额红包领到就算）、`paying`、`failed`、`none`（发红包的人自己领的，不付款）。判断“能不能参加”和 `hb.fill()` 用同一段代码。
+- `hb.me()` 登录了是 `{ signedIn: true, name, avatar, open, why, cooldownUntil, claim, registered }`（`avatar` 头像地址、没有时 null，`viewer` 里也有，2026-11-13 起；`allowed` 允许过这个网页没有，2026-12-22 起，[judge-protocol-additions](judge-protocol-additions.md) §2）；`why` 同“填进指令框”的原因（`not_open`、`ended`、`paused`、`already_claimed`、`not_in_scope`）；`claim.payment` 是 `paid`（已到账，🐟额红包领到就算）、`paying`、`failed`、`none`（发红包的人自己领的，不付款）。判断“能不能参加”和 `hb.fill()` 用同一段代码。
 - `hb.now()`：红包页知道和服务器差多少（登录时拿到的冷却信息里有服务器时间），打招呼时告诉网页，变了再推；没登录时是本机时间。
 - `hb.login()`：SDK 先看网页里有没有刚被点过（浏览器的 `navigator.userActivation`），没有就报 `no_gesture`；红包页三秒内最多弹一次，已经登录就直接回 `{ signedIn: true }`。
 - `/help/page` 第 5 节加“看的人自己的情况、时间和登录”一块，给 AI 的说明、开发包的类型和 `AGENTS.md` 都写了；假红包页也会给 `me`，`login` 只记一行。

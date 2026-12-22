@@ -446,7 +446,7 @@ function CodeBody({
             </ul>
             <p className="text-xs text-ink-3">
               判定时，判定器会访问这些网址，可能把你的数字
-              ID、用户名、等级和输入发给这些网站。判定结果取决于这些网站的回复；红包开放后它们的回复也可能变，本站没法核对。
+              ID、用户名、昵称、头像、等级和输入发给这些网站。判定结果取决于这些网站的回复；红包开放后它们的回复也可能变，本站没法核对。
             </p>
           </div>
         ) : (
@@ -455,7 +455,7 @@ function CodeBody({
               <span className="text-xs text-ink-3">联网</span>
               <p className="text-sm text-ink">不联网</p>
               <p className="text-xs text-ink-3">
-                判定器碰不到网络，只拿得到你的输入、用户名和等级。
+                判定器碰不到网络，只拿得到你的输入、用户名、昵称、头像和等级。
               </p>
             </div>
           )

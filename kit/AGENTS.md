@@ -92,7 +92,7 @@ export function judge(submission, tools) { … }
 
 - `input`：提交的输入，一行，已去掉首尾空白，1–200 个字，区分大小写，空格和符号都算。领的人粘贴多行文字时，每处换行（连同两边的空格）换成了一个空格
 - `now`：判定时间；代码里 `Date.now()`、`new Date()` 都是它
-- `user`：`{ id, username, level, attempts }`。`id` 是 LINUX DO 数字 ID；`level` 是信任等级 0–4，没有时 `null`；`attempts` 是他在这个红包里之前被判定过几次（出错、超时不算）
+- `user`：`{ id, username, name, avatar, level, attempts }`。`id` 是 LINUX DO 数字 ID；`name` 是昵称（没设时是用户名；最多 30 个字，更长的截断，末尾是 …），`avatar` 是头像地址（没有时 `null`），只用来显示：昵称能改、能重名，认人、存状态用 `id`；公开数据、动态里要写人时写昵称；`level` 是信任等级 0–4，没有时 `null`；`attempts` 是他在这个红包里之前被判定过几次（出错、超时不算）
 - `hongbao`：`{ title, total, raised, unclaimed, remaining, count, minEach, remainingCount, openedAt, endsAt }`：
   - `total` 总奖池，有人加注以后含加注的；`raised` 其中有多少是加注来的，没有是 0（见“加注”）；`unclaimed` 奖池里还没被占的（总奖池减去已经结算的，再减去大家的待结算）；`remaining` 剩余奖池（总奖池减去已经结算的）；
   - `count`、`minEach`、`remainingCount` 只为兼容旧代码：`count` 是总奖池按 LDC 取整（最少 1，也是 `even()` 缺省的 n），`minEach` 一律 1，`remainingCount` 是 `count` 减去已经领到钱的人数（最少 1）；
@@ -310,7 +310,7 @@ export async function judge(submission) {
 让所有人看到红包现在是什么样，比如安全区间、刮开了哪些格子、谁猜了什么。秘密照旧放在 `state` 里，只有代码看得到。
 
 - `view`：公开数据 `{ summary, data }`，所有人都看得到，游客也是。`summary` 是一句话，最多 200 个字，网站显示在红包页的“红包状态”里；`data` 是任意 JSON，最大 16 KB、最多嵌套 100 层，给附带网页用。写了就整个换掉，不写不变，`null` 是清空。放进 `view` 的就是公开的：保密参数的值出现在里面，`npm run check` 会提醒。
-- `announce`：一条动态，纯文字，最多 100 个字，每次判定最多一条。显示在红包页的“动态”里，最新的在上面；网站在前面写上判定的人的头像和昵称，代码冒充不了别人。
+- `announce`：一条动态，纯文字，最多 100 个字，每次判定最多一条。显示在红包页的“动态”里，最新的在上面；网站在前面写上判定的人的头像和昵称，代码冒充不了别人，所以不用再写他是谁；要写到别人时写昵称。
 - `end`：`true` 就在这次判定后结束红包：这次照常加减、结算，然后还没结算的人一起结算，没发出的照提前结束退回。红包页写“判定器结束了这个红包”。出错、超时的判定不算。
 - `export function setup(params, hongbao)`（可选）：开放时跑一次，返回 `{ state, view }`，是最开始的共用 state 和公开数据；不写就是 state 为 `null`、没有公开数据。`hongbao` 同 `check` 的。里面的 `Math.random()` 来自开放时封存的种子，结束后 `npm run replay` 能核对；不能联网。出错红包就开放不了。
 
@@ -329,14 +329,14 @@ export function judge({ input, state, user, hongbao }) {
   if (!Number.isInteger(guess) || guess < state.low || guess > state.high)
     return { message: `要猜 ${state.low}–${state.high} 的整数` };
   if (guess === state.bomb)
-    return { add: hongbao.unclaimed, settle: true, announce: `@${user.username} 踩中了炸弹`, end: true };
+    return { add: hongbao.unclaimed, settle: true, announce: `踩中了炸弹`, end: true };
   const low = guess < state.bomb ? guess + 1 : state.low;
   const high = guess > state.bomb ? guess - 1 : state.high;
   return {
     message: "安全",
     state: { ...state, low, high },
     view: { summary: `安全区间 ${low}–${high}`, data: { low, high } },
-    announce: `@${user.username} 猜了 ${guess}，安全`,
+    announce: `猜了 ${guess}，安全`,
   };
 }
 ```
@@ -401,7 +401,7 @@ export function judge({ input, state, user, hongbao }) {
 - `await hb.view()`：公开数据 `{ summary, data, at }`，没有时 `null`。`hb.on("view" | "hongbao" | "announce" | "me" | "myView", fn)` 订阅变化，返回取消订阅的函数；`announce` 每次一条 `{ n, at, user: { name, avatar }, text }`。
 - `await hb.submit(input)`：替看的人提交一次，同一个红包第一次会先问他（和 `hb.identity()` 一起问）。判定了是 `{ judged: true, claimed, amount, unit, reply, added, pending, settled }`，这时 `hb.me()` 和 `hb.myView()` 已经是这次判定之后的，接着读就行；没判定是 `{ judged: false, reason, seconds, message }`，给玩的人看的话由网页自己写。
 - `await hb.fill(text)`：把内容填进指令框（换掉里面原来打的字），不提交，按提交的是看的人自己；所有红包都能用，直接领的红包没有指令框，回 `no_input`。
-- `await hb.me()`：看的人自己的情况：昵称和头像（`name`、`avatar`）、能不能参加、冷却到什么时候（`cooldownUntil`）、领到多少、待结算（`pending`）、结算了没有。`await hb.myView()`：判定器写给他自己的数据。`await hb.mine(next)`：他自己的记录，一次 20 条。
+- `await hb.me()`：看的人自己的情况：昵称和头像（`name`、`avatar`）、在这个浏览器里允许过这个网页没有（`allowed`，见“网页这边”）、能不能参加、冷却到什么时候（`cooldownUntil`）、领到多少、待结算（`pending`）、结算了没有。`await hb.myView()`：判定器写给他自己的数据。`await hb.mine(next)`：他自己的记录，一次 20 条。
 - `hb.now()`：按服务器校准过的当前时间（毫秒），倒计时用它。`await hb.login()`：在看的人点了按钮时请红包页弹出登录卡片。
 - `await hb.identity({ nonce })`：红包站签名的身份令牌，交给网页自己的后端验证，见“后端认人和读红包”。
 - `await hb.share({ text })`：在看的人点了按钮时请红包页弹出它的分享窗口，所有带附带网页的红包都能用；分不分享、分享到哪由看的人自己定。`text`（可选，一行字，最多 60 个字）放在分享内容的第一行。链接后面的 `?p=` 是代码给这个人写的 `player.link`，没写就不带，网页定不了它（见“链接参数”）。弹出了是 `{ shared: true }`，没弹出是 `{ shared: false, reason }`，`reason` 是 `away`（他没在看这个红包页）或 `busy`（红包页上开着别的窗口）。写错了报 `TypeError`，不在点击里调用报错（`error.code` 是 `no_gesture`）。
@@ -546,7 +546,7 @@ export async function hongbaoOf(id) {
 
 - 令牌放在内存里，用 `Authorization: Bearer` 请求头发给后端；不放进本地存储、网址和日志。这样也不依赖第三方 Cookie，各浏览器都能用。
 - 后端的跨域只放行自己网页的来源。
-- 在玩家点“开始”这类按钮时再要，不要一打开网页就要（第一次会弹许可）。
+- 在玩家点“开始”这类按钮时再要，不要一打开网页就要（第一次会弹许可）。要他一回来就接着玩、一打开就认出他的，先看 `(await hb.me()).allowed`：`true` 直接要，不会弹许可；`false` 等他点按钮。许可记在他的浏览器里，换了手机或浏览器会重新问，所以别拿“他判定过”（`pending` 不是 `null`）当成允许过。
 - 他不允许：降级成只读或游客模式，给一个按钮让他改主意；没登录就在点击里调 `hb.login()`。
 
 ### 本地开发
@@ -991,7 +991,7 @@ export async function judge(submission, tools) {
 - 要大家拉人来玩的（帮砍、拼车、组队），判定器在他第一次提交时写 `player.link`（他的 LINUX DO 数字 ID、车号），网页在按钮里调 `hb.share({ text })`，`text` 写一句请人来的话。
 - 新来的人从这个链接打开、提交，判定器从 `submission.link` 知道是谁请来的，核对后用 `others` 改到请他的人。网页读 `hb.ready()` 的 `param` 只做显示；只做展示的（谁请来了谁、一棵分享树）交给服务，服务用新来的人的身份令牌认人。
 - 链接参数谁都能改、能转发：只当线索，不当凭证。自己请自己、请到结算过的人都要拦住。
-- 头像要给别人看的（排行榜、分享树），用身份令牌里的 `avatar`，不信网页交来的地址。
+- 头像要给别人看的（排行榜、分享树），用身份令牌里的 `avatar`，或者判定器报来的 `user.avatar`，不信网页交来的地址。
 
 ### 文案
 
@@ -1019,7 +1019,7 @@ export async function judge(submission, tools) {
 | `input` | 提交的输入，规则同线上（一行、1–200 个字、去掉首尾空白） | 必填 |
 | `expect` | 期望（见下） | 必填 |
 | `now` | 这次提交的时间，毫秒或带时区的 ISO 时间（`"2026-10-24T12:00:00+08:00"`，不带时区的不认） | 2026-10-24 12:00（北京时间） |
-| `user` | `id`、`username`、`level`（0–4 或 null）、`attempts`（之前被判定过几次） | 10000、tester、2、0 |
+| `user` | `id`、`username`、`name`（昵称）、`avatar`（`https://` 开头的地址或 null）、`level`（0–4 或 null）、`attempts`（之前被判定过几次） | 10000、tester、同 `username`、null、2、0 |
 | `hongbao` | `title`、`total`、`openedAt`、`endsAt`（时间同 `now` 的写法）、`points`（三方积分红包，见“三方积分红包”）；没有 `count` 和 `minEach` | 测试红包、10000、`now` 前 1 小时、`now` 后 1 天、LDC 红包 |
 | `claims` | 前面已经结算、领到钱的人：数字（补上这么多条占位记录，每人约 1 LDC）或完整列表（每条 `{ "user": { "id", "username" }, "amount", "input", "at" }`） | 没有 |
 | `players` | 前面已经玩过、还没结算的人：名字对应 `{ "pending", "state", "view", "link" }`，比如 `{ "小明": { "pending": 50, "state": { "tries": 2 } } }`；这次提交的人也可以在里面（单次测试按 `user.username`，默认 tester） | 没有 |

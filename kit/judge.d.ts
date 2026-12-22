@@ -34,6 +34,10 @@ export interface Submission {
     /** LINUX DO 数字 ID */
     id: number;
     username: string;
+    /** 第五版：昵称，没设时是用户名，最多 30 个字（更长的截断，末尾是 …）。能改、能重名：认人用 id */
+    name: string;
+    /** 第五版：头像地址（上次登录时取的），没有时 null。只用来显示 */
+    avatar: string | null;
     /** 信任等级（上次登录时取的），没有时 null */
     level: 0 | 1 | 2 | 3 | 4 | null;
     /** 他在这个红包里之前被判定过几次（出错、超时不算） */
@@ -650,7 +654,7 @@ export interface TestClaim {
 export interface SingleTest extends TestBase {
   /** 规则同线上：一行、1–200 个字、去掉首尾空白 */
   input: string;
-  /** 默认 id 10000、username tester、level 2、attempts 0 */
+  /** 默认 id 10000、username tester、name 同 username、avatar null、level 2、attempts 0 */
   user?: Partial<Submission["user"]>;
   /** 链接参数：他从带 ?p= 的链接打开时写上，默认没有（submission.link 是 null） */
   link?: string;
@@ -672,7 +676,7 @@ export interface StepsTest extends TestBase {
 }
 
 export interface TestStep {
-  /** 谁提交的：同一个 who 是同一个人（username 就是它，id 按第一次出现的先后从 10001 编） */
+  /** 谁提交的：同一个 who 是同一个人（username 和 name 就是它，id 按第一次出现的先后从 10001 编） */
   who: string;
   input: string;
   /** 信任等级，默认 2 */
@@ -835,7 +839,9 @@ export interface JudgeRecords {
     input: string;
     /** 第五版：链接参数，他从带 ?p= 的链接提交时才有 */
     link?: string;
-    user: Submission["user"];
+    /** name、avatar 从 2026-12-22 起有，更早的判定没有 */
+    user: Omit<Submission["user"], "name" | "avatar"> &
+      Partial<Pick<Submission["user"], "name" | "avatar">>;
     /** 那时的红包标题 */
     title: string;
     /**

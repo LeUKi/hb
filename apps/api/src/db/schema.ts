@@ -2612,6 +2612,13 @@ export const codeJudgments = sqliteTable(
      * with (submission.link), 1–64 of A–Z a–z 0–9 - _; null for none.
      */
     link: text("link"),
+    /**
+     * Protocol 5 (docs/judge-protocol-additions.md §1): their 昵称 and
+     * picture as the code was given them, for replaying it; null for a
+     * judgment before 0085 (and a picture they do not have).
+     */
+    displayName: text("display_name"),
+    avatarUrl: text("avatar_url"),
   },
   (table) => [
     uniqueIndex("code_judgments_attempt_unique").on(

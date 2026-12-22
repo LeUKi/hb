@@ -60,7 +60,7 @@ ${approachLines}
 - submission：
   - input：提交的输入，一行，已去掉首尾空白，1–200 个字，区分大小写，符号都算；领的人粘贴多行文字时，每处换行（连同两边的空格）换成了一个空格
   - now：判定时间；代码里 Date.now()、new Date() 都是它
-  - user：{ id（LINUX DO 数字 ID）, username, level（信任等级 0–4，没有时 null）, attempts（他在这个红包里之前被判定过几次，出错不算） }
+  - user：{ id（LINUX DO 数字 ID）, username, name（昵称，没设时是用户名）, avatar（头像地址，没有时 null）, level（信任等级 0–4，没有时 null）, attempts（他在这个红包里之前被判定过几次，出错不算） }
   - hongbao：{ title, total（总奖池，含加注的）, raised（其中加注来的，没有是 0）, unclaimed（奖池里还没被占的：总奖池减去已经结算的，再减去大家的待结算）, remaining（总奖池减去已经结算的）, count, minEach, remainingCount, openedAt, endsAt }。count、minEach、remainingCount 只为兼容旧代码：count 是总奖池按 LDC 取整（最少 1），minEach 一律 1，remainingCount 是 count 减去已经领到钱的人数（最少 1）
   - share：兼容旧代码，{ min: 1, max: hongbao.unclaimed, last: false }
   - claims：已经结算、领到钱的人，按结算的先后，每条 { user: { id, username }, amount, input, at }；结算 0 的不在里面；input 是他最后一次提交的，at 是结算的时间
@@ -98,7 +98,7 @@ ${approachLines}
 - 以前按第四版写的判定器（网站上标“旧判定器”），要按第五版重新跑一遍测试才能发新红包：even()、lucky() 传上 n；导出的 hongbao 和测试的 hongbao 里删掉 count、minEach；expect 的 asked 换成 add，note 删掉。
 
 tests.json 是一个对象 { "tests": [ … ] }，只是数据：
-- 一条测试就是一次提交 { name, input, expect }，字段和 submission 同名，可选 now（毫秒或带时区的 ISO 时间，比如 2026-10-24T12:00:00+08:00）、user（id、username、level、attempts）、hongbao（title、total、openedAt、endsAt；不能写 count、minEach）、claims（前面已经结算、领到钱的人：写数字补上这么多条占位记录，每人约 1 LDC，或者完整列表，每条 { user: { id, username }, amount, input, at }）、players（前面已经玩过、还没结算的人：名字对应 { pending, state, view }，比如 { "小明": { "pending": 50, "state": { "tries": 2 } } }；这次提交的人也可以在里面，单次测试按 user.username）、state、seed（64 位十六进制）。没写的用默认：2026-10-24 12:00（北京时间）提交、测试用户 tester（ID 10000、Lv2、之前没被判定过）、总奖池 10000、提交前 1 小时开放、后 1 天截止、还没人领、没有玩过的人、状态 null、固定的种子。remaining、unclaimed 和兼容旧代码的几项由 claims 和 players 推出来，不能写。
+- 一条测试就是一次提交 { name, input, expect }，字段和 submission 同名，可选 now（毫秒或带时区的 ISO 时间，比如 2026-10-24T12:00:00+08:00）、user（id、username、name、avatar、level、attempts）、hongbao（title、total、openedAt、endsAt；不能写 count、minEach）、claims（前面已经结算、领到钱的人：写数字补上这么多条占位记录，每人约 1 LDC，或者完整列表，每条 { user: { id, username }, amount, input, at }）、players（前面已经玩过、还没结算的人：名字对应 { pending, state, view }，比如 { "小明": { "pending": 50, "state": { "tries": 2 } } }；这次提交的人也可以在里面，单次测试按 user.username）、state、seed（64 位十六进制）。没写的用默认：2026-10-24 12:00（北京时间）提交、测试用户 tester（ID 10000、Lv2、之前没被判定过）、总奖池 10000、提交前 1 小时开放、后 1 天截止、还没人领、没有玩过的人、状态 null、固定的种子。remaining、unclaimed 和兼容旧代码的几项由 claims 和 players 推出来，不能写。
 - 只能写线上可能出现的情况：now 在开放和截止之间；已领的按先后、不早于开放、不晚于 now；已领的加上 players 的待结算要少于总奖池；已领的人不重复，提交的人和 players 里的人都不在已领的里面；state 不超过 64 KB、嵌套不超过 100 层，players 每人的 state、view.data 不超过 4 KB。不然这条测试不通过。
 - 联网的代码，测试里写 fetch：这次判定的请求拿到的返回，最多 3 个，每个 { url, method（默认 GET）, status（默认 200）, headers, json 或 text }，或者 { url, method, error: "timeout" | "unreachable" | "too-big" }。请求按方法和完整地址对上；有请求没写返回、写了没用上，这条测试都不通过。测试从不真的联网。
 - 要测靠状态往下传的玩法，不写 input，写 steps，几个人依次提交：每一步 { who, input, expect }，可选 level（默认 2）、at（默认上一步往后 1 分钟，第一步是 now）、fetch。同一个 who 是同一个人；共用的状态、每个人的待结算和状态、已经结算的、每人被判定过几次、奖池都像线上一样一步步往下传。已经结算的人、或者红包已经结束了还提交，这一步不通过。
@@ -314,6 +314,8 @@ export function HelpCodeView() {
               note: (
                 <>
                   <Code>id</Code>（LINUX DO 数字 ID）、<Code>username</Code>、
+                  <Code>name</Code>（昵称）、<Code>avatar</Code>
+                  （头像地址，没有时 null）、
                   <Code>level</Code>（信任等级 0–4，没有时 null）、
                   <Code>attempts</Code>（之前被判定过几次，出错不算）
                 </>

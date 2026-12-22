@@ -58,6 +58,9 @@ type JudgmentRow = {
   ledgerCiphertext: string | null;
   /** Protocol 5: the 链接参数 it was sent with (submission.link). */
   link: string | null;
+  /** Protocol 5: their 昵称 and picture as it was given them (0085). */
+  givenName: string | null;
+  givenAvatar: string | null;
   announce: string | null;
   at: number;
   externalId: string;
@@ -69,7 +72,8 @@ type JudgmentRow = {
 
 const JUDGMENTS = `SELECT j.submission_row_id AS rowId, j.sequence, j.attempt, j.title, j.username, j.level,
     j.ok, j.asked_minor AS asked, j.paid_minor AS paid, j.note, j.message, j.state_ciphertext AS stateCiphertext,
-    j.fetches_ciphertext AS fetchesCiphertext, j.view, j.ends, j.ledger_ciphertext AS ledgerCiphertext, j.link, n.text AS announce,
+    j.fetches_ciphertext AS fetchesCiphertext, j.view, j.ends, j.ledger_ciphertext AS ledgerCiphertext, j.link,
+    j.display_name AS givenName, j.avatar_url AS givenAvatar, n.text AS announce,
     j.judged_at AS at, u.external_id AS externalId, u.display_name AS displayName, u.avatar_url AS avatarUrl,
     e.ciphertext, c.claimed_at AS claimedAt
   FROM code_judgments j JOIN users u ON u.id = j.user_id
@@ -218,6 +222,9 @@ async function recordsOf(
         user: {
           id: Number(row.externalId),
           username: row.username,
+          ...(row.givenName !== null
+            ? { name: row.givenName, avatar: row.givenAvatar }
+            : {}),
           level: row.level as 0 | 1 | 2 | 3 | 4 | null,
           attempts: row.attempt,
         },

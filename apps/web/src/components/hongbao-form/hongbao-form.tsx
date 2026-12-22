@@ -1128,7 +1128,11 @@ export function HongbaoForm({
                           : undefined,
                       formUnit,
                       declarations
-                        ? paramsLineOf(declarations, form.judge.params)
+                        ? paramsLineOf(
+                            declarations,
+                            form.judge.params,
+                            formUnit,
+                          )
                         : undefined,
                       settingLine,
                     )}

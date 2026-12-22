@@ -90,7 +90,14 @@ function submissionOf(input: string) {
   return {
     input,
     now: Date.UTC(2026, 9, 24),
-    user: { id: 1, username: "tester", level: 2 as const, attempts: 0 },
+    user: {
+      id: 1,
+      username: "tester",
+      name: "tester",
+      avatar: null,
+      level: 2 as const,
+      attempts: 0,
+    },
     hongbao: {
       title: "测试红包",
       total: 10000,

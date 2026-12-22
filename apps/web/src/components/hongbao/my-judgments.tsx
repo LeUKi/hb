@@ -375,7 +375,7 @@ export function JudgmentRecord({ activityId }: { activityId: string }) {
         <p className="px-2.5 pb-1 text-xs text-ink-3">
           提交后，你的昵称和判定次数会出现在参与名单里。
           {network &&
-            `这个红包会联网：你的提交（数字 ID、用户名、等级和输入）可能被发到 ${hostsOf(network)}。`}
+            `这个红包会联网：你的提交（数字 ID、用户名、昵称、头像、等级和输入）可能被发到 ${hostsOf(network)}。`}
         </p>
       ) : (
         <section aria-label="我的记录" className="flex flex-col gap-1.5">
