@@ -473,9 +473,10 @@ async function judgmentsBatch(env: ApiBindings, rows: ClaimActivityRow[]) {
     // judgment says what they typed (code_judge_people, by its key). What
     // it said to them last may have come with somebody else's judgment
     // since (others[].message): a car given up says so, and not still 还差 1
-    // 个佬友 (docs/judge-protocol-additions.md §7).
+    // 个佬友 (docs/judge-protocol-additions.md §7). No judgment settling
+    // them at that time: the 红包's end did.
     await env.DB.prepare(`SELECT e.claim_id AS claimId, s.activity_id AS activityId, s.id AS rowId,
-      j.message, j.note, j.asked_minor AS asked, j.attempt, e.ciphertext
+      j.message, j.note, j.asked_minor AS asked, j.attempt, 0 AS atEnd, e.ciphertext
     FROM attempt_events e JOIN redemption_submissions s ON s.id = e.submission_row_id
     JOIN code_judgments j ON j.submission_row_id = s.id
     WHERE e.claim_id IN (SELECT value FROM json_each(?1)) AND s.participation_mode = 'code'
@@ -485,7 +486,9 @@ async function judgmentsBatch(env: ApiBindings, rows: ClaimActivityRow[]) {
         JOIN code_judgments later ON later.submission_row_id = m.submission_row_id
         WHERE m.activity_id = p.activity_id AND m.user_id = p.user_id AND m.position > 0
           AND m.created_at >= j.judged_at AND m.message IS NOT NULL AND later.sequence > j.sequence
-        ORDER BY m.created_at DESC, m.position DESC, m.submission_row_id DESC LIMIT 1), j.message) AS message, j.note, j.asked_minor AS asked, j.attempt, e.ciphertext
+        ORDER BY m.created_at DESC, m.position DESC, m.submission_row_id DESC LIMIT 1), j.message) AS message, j.note, j.asked_minor AS asked, j.attempt,
+      NOT EXISTS(SELECT 1 FROM code_judgment_moves m WHERE m.activity_id = p.activity_id AND m.user_id = p.user_id
+        AND m.created_at = p.settled_at AND m.settles = 1) AS atEnd, e.ciphertext
     FROM code_judge_people p
     JOIN code_judgments j ON j.activity_id = p.activity_id AND j.user_id = p.user_id AND j.attempt = p.judged - 1
     JOIN attempt_events e ON e.submission_row_id = j.submission_row_id
@@ -502,6 +505,7 @@ async function judgmentsBatch(env: ApiBindings, rows: ClaimActivityRow[]) {
         note: JudgeNote | null;
         asked: number | null;
         attempt: number;
+        atEnd: number;
         ciphertext: string;
       }>();
   for (const row of found.results)
@@ -517,6 +521,7 @@ async function judgmentsBatch(env: ApiBindings, rows: ClaimActivityRow[]) {
         ? { asked: formatSignedAmount(row.asked) }
         : {}),
       attempt: row.attempt + 1,
+      ...(row.atEnd ? { atEnd: true as const } : {}),
     });
   return judgments;
 }

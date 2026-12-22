@@ -1,5 +1,10 @@
 import { env } from "cloudflare:test";
-import type { ActivityInput, ClaimResult, MyJudgmentList } from "@hb/contracts";
+import type {
+  ActivityInput,
+  ClaimDetail,
+  ClaimResult,
+  MyJudgmentList,
+} from "@hb/contracts";
 import { beforeEach, describe, expect, it } from "vitest";
 import { listPublicRecipients } from "../src/activities/claim-queries";
 import { claimActivity } from "../src/activities/claim-service";
@@ -330,11 +335,12 @@ describe("能赢好几次 (protocol 5)", () => {
       { headers: { Cookie: first.cookie } },
       bindings,
     );
-    expect(await result.json()).toMatchObject({
-      claim: {
-        amount: "0.15",
-        judge: { input: "seat 10", message: "开桌了", attempt: 1 },
-      },
+    const { claim: won } = (await result.json()) as { claim: ClaimDetail };
+    expect(won.amount).toBe("0.15");
+    expect(won.judge).toEqual({
+      input: "seat 10",
+      message: "开桌了",
+      attempt: 1,
     });
     await rejects(submit(opened.id, stranger, "poke 123"), "JUDGE_FAILED");
     expect(
@@ -433,6 +439,15 @@ describe("能赢好几次 (protocol 5)", () => {
       pending: 0,
       settled: 30,
       claimed: 1,
+    });
+    // Settled by the end, not by a judgment.
+    const result = await app.request(
+      `${origin}/api/activities/${opened.id}/claim`,
+      { headers: { Cookie: player.cookie } },
+      bindings,
+    );
+    expect(await result.json()).toMatchObject({
+      claim: { amount: "0.30", judge: { input: "add 30", atEnd: true } },
     });
     expect((await readAccount(bindings, player.id)).availableMinor).toBe(30);
     expect(await readAccount(bindings, author.id)).toMatchObject({

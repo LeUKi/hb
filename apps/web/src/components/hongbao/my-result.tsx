@@ -1064,7 +1064,14 @@ export function MyResult({
           is not what the code asked (05 §13). */}
       {mine.kind === "claimed" && mine.judge && (
         <div className="grid gap-1">
-          {mine.judge.message && (
+          {/* The judge's last words were about going on: not at the end
+              (docs/judge-protocol-additions.md §9). */}
+          {mine.judge.atEnd && (
+            <p className="text-base text-ink">
+              红包结束时按待结算的金额发给你。
+            </p>
+          )}
+          {mine.judge.message && !mine.judge.atEnd && (
             <p className="text-base text-ink">
               <span className="text-ink-3">判定器的回复：</span>
               {mine.judge.message}

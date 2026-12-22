@@ -1532,6 +1532,8 @@ export type ClaimDetail = Omit<ClaimSummary, "rewardType"> & {
     message?: string;
     note?: JudgeNote;
     attempt: number;
+    /** Protocol 5: no judgment settled them, the 红包's end did (§9). */
+    atEnd?: true;
   };
 };
 export type ClaimResult = (

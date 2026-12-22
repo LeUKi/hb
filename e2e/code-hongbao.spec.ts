@@ -193,7 +193,7 @@ function settleAtEnd(state: CodeState) {
     claimedAt: new Date().toISOString(),
     amount: "0.50",
     afterClaimInfo: "",
-    judge: { input: "再抽", message: "抽到一张", attempt: 2 },
+    judge: { input: "再抽", message: "抽到一张", attempt: 2, atEnd: true },
   };
 }
 
@@ -1225,6 +1225,11 @@ test.describe("代码判定红包", () => {
     await expect.poll(() => state.reads.public).toBe(reads + 1);
     await page.clock.fastForward(3_100);
     await expect(page.locator("[data-hb-part=result]")).toContainText("LDC");
+    // Not the judge's last words, which were about going on.
+    await expect(
+      page.getByText("红包结束时按待结算的金额发给你。"),
+    ).toBeVisible();
+    await expect(page.getByText("判定器的回复：抽到一张")).toHaveCount(0);
   });
 
   test("我的记录：页面上最近 3 次，输入直接显示；全部 N 条的弹窗滚到底再读", async ({
