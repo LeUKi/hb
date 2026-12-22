@@ -1,4 +1,4 @@
-import { activityPath, readShareText } from "@hb/contracts";
+import { activityPath, readShareText, withLinkParam } from "@hb/contracts";
 import { useLocation } from "@tanstack/react-router";
 import { useAtom, useAtomValue, useStore } from "jotai";
 import { Info, X } from "lucide-react";
@@ -1046,7 +1046,12 @@ export function Omnibox() {
                     return false;
                   setValue(shared.password);
                 } else if (shared.activityId) {
-                  setValue(activityPath(shared.activityId));
+                  setValue(
+                    withLinkParam(
+                      activityPath(shared.activityId),
+                      shared.param,
+                    ),
+                  );
                   store.set(
                     pastedPasswordAtom,
                     shared.password

@@ -1457,7 +1457,7 @@ export const claimActivitySchema = z.union([
     input: judgeAnswerSchema,
     /**
      * 链接参数 (docs/liebian-design.md §1): the ?p= of the 红包 page it was
-     * sent from, for the code as submission.link.
+     * sent from, for the code as submission.param.
      */
     link: z.string().regex(PAGE_LINK_PARAM).optional(),
     humanToken: humanTokenSchema,
@@ -1606,7 +1606,7 @@ export type MyStanding = {
   /** What only they see (player.view), null when the code wrote none. */
   view: { summary?: string; data?: unknown } | null;
   /**
-   * 链接参数 the code wrote for them (player.link, docs/liebian-design.md
+   * 链接参数 the code wrote for them (player.param, docs/liebian-design.md
    * §1): 分享 puts it after their link as ?p=; null for none.
    */
   link: string | null;

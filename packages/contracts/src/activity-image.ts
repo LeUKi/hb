@@ -2,6 +2,7 @@ import type { PaymentState, PublicActivity } from ".";
 import { formatDisplayAmount } from "./amount";
 import { encodeActivityEmoji } from "./ecoji-v2";
 import { forumHref } from "./forum-emoji";
+import { pageLinkParamOf } from "./page-url";
 import { amountToMinor, PAYMENT_LABELS } from "./payments";
 import { squirclePath } from "./squircle-path";
 
@@ -78,6 +79,11 @@ export type ActivityImageInput = {
   title: string;
   /** The 红包's emoji code (14 emoji), printed on the bottom line. */
   code: string;
+  /**
+   * Its address carries a 链接参数 (?p=): the cover says so in small type,
+   * never what it is — the judge alone knows what it means (05 §6).
+   */
+  param?: true;
   /** Over, or not won: desaturated cover, pewter seal. */
   muted: boolean;
   /**
@@ -168,19 +174,24 @@ function siteOrigin(origin: string) {
 /**
  * The image's address to copy: /🧧/<code>/🖼️.svg with the emoji kept
  * visible, like every link the site hands out. `/🧧/<code>/🖼️` works too,
- * with or without U+FE0F (chat apps and forums often drop it).
+ * with or without U+FE0F (chat apps and forums often drop it). `param`: the
+ * 链接参数 of the link it stands for, kept when the image is opened or its
+ * code pasted.
  */
 export function activityImageUrl(
   activityId: string,
   origin: string,
-  options: { timeZone?: string } = {},
+  options: { timeZone?: string; param?: string | null } = {},
 ) {
   const path = `/🧧/${encodeActivityEmoji(activityId)}/🖼️.svg`;
-  const zone =
-    options.timeZone && isImageTimeZone(options.timeZone)
-      ? `?tz=${encodeURIComponent(options.timeZone)}`
-      : "";
-  return `${siteOrigin(origin)}${path}${zone}`;
+  const param = pageLinkParamOf(options.param);
+  const query = [
+    ...(options.timeZone && isImageTimeZone(options.timeZone)
+      ? [`tz=${encodeURIComponent(options.timeZone)}`]
+      : []),
+    ...(param ? [`p=${param}`] : []),
+  ].join("&");
+  return `${siteOrigin(origin)}${path}${query ? `?${query}` : ""}`;
 }
 
 /**
@@ -201,10 +212,16 @@ export function createActivityImageEmbed(input: {
   sender: string;
   link: string;
   size?: ActivityImageEmbedSize;
+  /** 链接参数 of the link shared, on the image too (activityImageUrl). */
+  param?: string | null;
 }) {
   const size = input.size ?? ACTIVITY_IMAGE_EMBED_SIZES[0];
   // Both addresses without emoji (forumHref, 05 §5); the alt keeps them.
-  const href = forumHref(activityImageUrl(input.activityId, input.origin));
+  const href = forumHref(
+    activityImageUrl(input.activityId, input.origin, {
+      param: input.param ?? null,
+    }),
+  );
   const alt = `${normalizeText(input.sender, "红包作者")}的红包：${encodeActivityEmoji(input.activityId)}`;
   return [
     `<a href="${escapeXml(forumHref(input.link))}">`,
@@ -301,6 +318,8 @@ export function activityImageInput(input: {
    * a read without the page's `judge` (05 §13).
    */
   paused?: boolean;
+  /** Its address carries a 链接参数. */
+  param?: boolean;
 }): ActivityImageInput {
   const { activity, viewer, renderedAt } = input;
   const isDraw = Boolean(activity.draw);
@@ -313,6 +332,7 @@ export function activityImageInput(input: {
     activity.reward?.mode === "code"
       ? { lacquer: true as const }
       : {}),
+    ...(input.param ? { param: true as const } : {}),
     renderedAt,
     timeZone: isImageTimeZone(input.timeZone)
       ? input.timeZone
@@ -696,9 +716,19 @@ function sealMarkup(
   </g>`;
 }
 
+/**
+ * 带参数, under the title (05 §6): a small link and the words, in the
+ * sender's size and colour. It takes nobody's place: between the title's
+ * second line and the edge, opened or not.
+ */
+const PARAM_MARK = `<g class="param">
+        <path transform="translate(176.4 233.1) scale(.716)" d="M9 5h-3a6 6 0 0 0 0 12h3M15 5h3a6 6 0 0 1 0 12h-3M8 11h8"/>
+        <text x="198.6" y="246">带参数</text>
+      </g>`;
+
 /** What a screen reader hears, and what a forum shows if SVG is blocked. */
 function describe(input: ActivityImageInput) {
-  const as = `数据截至 ${clock(input.renderedAt, input.timeZone)}`;
+  const as = `${input.param ? "链接带参数；" : ""}数据截至 ${clock(input.renderedAt, input.timeZone)}`;
   if (input.body.kind === "opened")
     return `${input.body.label} ${input.body.amount} ${input.body.unit}${input.body.fish ? "（在🐟额）" : ""}，${input.body.status.text}；${as}`;
   return `${input.body.text}；${as}`;
@@ -831,7 +861,13 @@ export function renderActivityImage(input: ActivityImageInput) {
   </defs>
   <style>
     text { font-family: ${SANS}; text-anchor: middle; }
-    .sender { font-size: 15px; fill: ${face.sender}; }
+    .sender { font-size: 15px; fill: ${face.sender}; }${
+      input.param
+        ? `
+    .param text { font-size: 15px; fill: ${face.sender}; text-anchor: start; }
+    .param path { fill: none; stroke: ${face.sender}; stroke-width: 2.3; stroke-linecap: round; }`
+        : ""
+    }
     .title { font-size: 28px; font-weight: 700; fill: ${face.title}; letter-spacing: .01em; }
     .glyph { font-weight: 700; fill: ${face.ink}; dominant-baseline: central; }
     .glyph.muted { fill: ${face.mutedInk}; }${faded ? `\n    .glyph.faded { fill: ${faded.ink}; }` : ""}
@@ -874,7 +910,7 @@ export function renderActivityImage(input: ActivityImageInput) {
       ${lightSweep}
       <text x="210" y="92" class="sender">${escapeXml(sender)}</text>
       <path d="M198 110H222" stroke="${face.rule}" stroke-opacity=".7" stroke-width="2" stroke-linecap="round"/>
-      ${title}
+      ${title}${input.param ? `\n      ${PARAM_MARK}` : ""}
     </g>
   </g>
   ${seal}

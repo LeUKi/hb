@@ -97,7 +97,12 @@ export { omniboxElements };
 
 export type Destination =
   | { to: "/" }
-  | { to: "activity"; id: string }
+  | {
+      to: "activity";
+      id: string;
+      /** The 链接参数 its address came with (?p=), kept in the address. */
+      param?: string | null;
+    }
   | { to: "/🔑/$resultId"; resultId: string }
   | { to: "/💬/$topicId/$postNumber"; topicId: string; postNumber: number }
   | { to: CommandPath };
@@ -220,6 +225,7 @@ export function useOmniboxController() {
           return navigate({
             to: "/🧧/$code",
             params: { code: activityCode(destination.id) },
+            search: destination.param ? { p: destination.param } : {},
             replace,
           });
         case "/🔑/$resultId":
@@ -535,7 +541,7 @@ export function useOmniboxController() {
             },
           });
         await leaveTo(
-          { to: "activity", id: scheme.activityId },
+          { to: "activity", id: scheme.activityId, param: scheme.param },
           fromExpanded || undefined,
         );
         return;
@@ -977,6 +983,7 @@ export function useOmniboxController() {
       activityId: string,
       typed: string,
       origin: string,
+      link: string | null,
     ): Promise<PageSubmitResult> => {
       const account = sessionUserOf(queryClient);
       if (!account) {
@@ -1020,8 +1027,7 @@ export function useOmniboxController() {
       const after = waiting();
       if (after) return after;
       // 链接参数 (docs/liebian-design.md §1): hb.submit() takes none of its
-      // own; the 红包 page's ?p= goes along, as from the box.
-      const link = linkParamOn(router, activityId);
+      // own; the one the page was told goes along (`link`).
       const input: ClaimActivityInput = {
         participationMode: "code",
         submissionId: crypto.randomUUID(),

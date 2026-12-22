@@ -295,6 +295,27 @@ describe("activity image APIs", () => {
     );
     expect(cookieValue(nav, "__Host-hb_image_recent")).toBeNull();
 
+    // 链接参数 (liebian-design §1): the image says there is one, never what
+    // it is, and a tab opens the link it stands for; one that breaks the
+    // rule is none.
+    const plain = await (await request(imagePath(activity.id))).text();
+    expect(plain).not.toContain("带参数");
+    const marked = await (
+      await request(`${imagePath(activity.id)}?p=kT9x-secret_7`)
+    ).text();
+    expect(marked).toContain(">带参数</text>");
+    expect(marked).not.toContain("kT9x");
+    const bad = await (
+      await request(`${imagePath(activity.id)}?p=${encodeURIComponent("不行")}`)
+    ).text();
+    expect(bad).not.toContain("带参数");
+    const own = await request(`${imagePath(activity.id)}?p=room-7`, {
+      headers: { "Sec-Fetch-Dest": "document", "Sec-Fetch-Mode": "navigate" },
+    });
+    expect(own.headers.get("location")).toBe(
+      `${nav.headers.get("location")}?p=room-7`,
+    );
+
     const invalid = await request(
       `/api/${encodeURIComponent("🧧")}/not-valid/${encodeURIComponent("🖼️")}.svg`,
     );

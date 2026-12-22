@@ -58,8 +58,14 @@
           "$ref": "#/$defs/time",
           "description": "这次提交的时间，要按先后写、在开放和截止之间；默认上一次往后 1 分钟，第一次是 now"
         },
+        "param": {
+          "description": "链接参数（第五版）：他从带 ?p= 的链接打开红包页时写上，是 submission.param；1–64 个字母、数字、- 或 _",
+          "type": "string",
+          "pattern": "^[A-Za-z0-9_-]{1,64}$"
+        },
         "link": {
-          "description": "链接参数（第五版）：他从带 ?p= 的链接打开红包页时写上，是 submission.link；1–64 个字母、数字、- 或 _",
+          "description": "旧名字，同 param",
+          "deprecated": true,
           "type": "string",
           "pattern": "^[A-Za-z0-9_-]{1,64}$"
         },
@@ -69,7 +75,8 @@
           "maxItems": 3,
           "items": { "$ref": "#/$defs/fetchAnswer" }
         }
-      }
+      },
+      "not": { "required": ["param", "link"] }
     },
     "fetchAnswer": {
       "description": "一个请求的返回（联网，协议第 9 节）：代码发出的请求按方法和完整地址对上一个还没用过的。写了 error 就是这个请求失败。",

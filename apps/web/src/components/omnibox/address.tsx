@@ -1,6 +1,7 @@
+import { pageLinkParamOf } from "@hb/contracts";
 import { useLocation, useMatches } from "@tanstack/react-router";
 import { useAtomValue } from "jotai";
-import { Layers } from "lucide-react";
+import { Layers, Link2 } from "lucide-react";
 import { AnimatePresence, motion, type Variants } from "motion/react";
 import { type ReactNode, useLayoutEffect, useRef, useState } from "react";
 import { useActivityFacts } from "../../lib/activity-facts";
@@ -10,7 +11,9 @@ import {
   RED_PACKET,
   senderPages,
   senderPageTitle,
+  shortLinkParam,
 } from "../../lib/activity-route";
+import { cn } from "../../lib/cn";
 import { commandById } from "../../lib/commands";
 import { useDrawDataName } from "../../lib/draw-check";
 import { ease } from "../../lib/motion";
@@ -101,13 +104,16 @@ export function useAddress(compact: boolean): Address {
     const pageTitle = senderPage
       ? senderPageTitle(senderPage, activity?.code !== undefined)
       : null;
+    // 链接参数 (docs/liebian-design.md §1): said after the code, as quietly
+    // as a page's name; a bar without room for both (a phone's, a narrow
+    // window's) has the link mark alone. The browser's own bar has it whole.
+    const own = pageLinkParamOf((leaf.search as { p?: unknown }).p);
+    const param = own ? shortLinkParam(own) : null;
     return {
       key: page ? `activity:${id}:${senderPage}` : `activity:${id}`,
       label: page
         ? `${pageTitle}「${activity?.title ?? "红包"}」`
-        : activity
-          ? `红包「${activity.title}」`
-          : "红包",
+        : `${activity ? `红包「${activity.title}」` : "红包"}${param ? `，带参数 ${param}` : ""}`,
       node: (
         <span
           className="flex min-w-0 flex-1 items-center text-ink"
@@ -120,9 +126,25 @@ export function useAddress(compact: boolean): Address {
           {compact ? (
             <FitCode text={activityCode(id)} />
           ) : (
-            <span className="min-w-0 truncate font-emoji tracking-[0.04em]">
+            <span
+              className={cn(
+                "min-w-0 truncate font-emoji tracking-[0.04em]",
+                param && "@min-[28rem]/address:shrink-0",
+              )}
+            >
               {activityCode(id)}
             </span>
+          )}
+          {param && (
+            <>
+              <Link2
+                aria-hidden="true"
+                className="ml-1.5 size-3.5 shrink-0 text-ink-3 @min-[28rem]/address:hidden"
+              />
+              <span className="ml-2 hidden min-w-0 shrink-[99] truncate font-sans text-sm text-ink-3 @min-[28rem]/address:inline">
+                参数 {param}
+              </span>
+            </>
           )}
           {page && (
             <>
@@ -251,7 +273,7 @@ export function AddressRoller({
       aria-hidden="true"
       // A far perspective, centred near the text start, keeps the left-aligned
       // address from skewing as it turns.
-      className="relative min-w-0 flex-1 self-stretch overflow-hidden [perspective-origin:25%_50%] [perspective:1400px]"
+      className="@container/address relative min-w-0 flex-1 self-stretch overflow-hidden [perspective-origin:25%_50%] [perspective:1400px]"
     >
       <AnimatePresence initial={false} custom={roll}>
         <motion.span

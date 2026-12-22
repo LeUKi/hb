@@ -11,6 +11,7 @@ import {
 import { motion } from "motion/react";
 import { type ReactNode, useEffect, useRef } from "react";
 import { useActivityFacts } from "../../lib/activity-facts";
+import { shortLinkParam } from "../../lib/activity-route";
 import {
   type Command,
   type CommandFeatures,
@@ -43,7 +44,13 @@ export type Suggestion =
       scoped: boolean;
       length: number;
     }
-  | { key: string; kind: "jump"; activityId: string }
+  | {
+      key: string;
+      kind: "jump";
+      activityId: string;
+      /** The address's 链接参数; null for none. */
+      param: string | null;
+    }
   | {
       key: string;
       kind: "topic";
@@ -144,7 +151,14 @@ export function buildSuggestions(
     return items;
   }
   if (scheme.kind === "topic") return [{ key: "topic", kind: "topic", scheme }];
-  return [{ key: "jump", kind: "jump", activityId: scheme.activityId }];
+  return [
+    {
+      key: "jump",
+      kind: "jump",
+      activityId: scheme.activityId,
+      param: scheme.param,
+    },
+  ];
 }
 
 const statusText = {
@@ -348,7 +362,17 @@ export function SuggestionContent({
     );
   if (item.kind === "jump") {
     return (
-      <Row active={active} icon={<ArrowRight className="size-4" />}>
+      <Row
+        active={active}
+        icon={<ArrowRight className="size-4" />}
+        meta={
+          item.param && (
+            <span className="max-w-[40%] shrink-0 truncate text-xs text-ink-3">
+              参数 {shortLinkParam(item.param)}
+            </span>
+          )
+        }
+      >
         <span className="shrink-0 text-ink-2">打开</span>
         <span className="truncate font-medium text-ink">
           {activity?.title ?? `红包 ${item.activityId.slice(0, 8)}`}

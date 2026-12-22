@@ -2609,7 +2609,7 @@ export const codeJudgments = sqliteTable(
     ledgerCiphertext: text("ledger_ciphertext"),
     /**
      * Protocol 5 (docs/liebian-design.md §1): the 链接参数 it was sent
-     * with (submission.link), 1–64 of A–Z a–z 0–9 - _; null for none.
+     * with (submission.param), 1–64 of A–Z a–z 0–9 - _; null for none.
      */
     link: text("link"),
     /**
@@ -2729,7 +2729,7 @@ export const codeJudgePeople = sqliteTable(
     settledMinor: integer("settled_minor"),
     claimId: text("claim_id").references(() => claims.id),
     /**
-     * Protocol 5 (docs/liebian-design.md §1): player.link, the 链接参数
+     * Protocol 5 (docs/liebian-design.md §1): player.param, the 链接参数
      * their 分享 carries as ?p=; null for none.
      */
     link: text("link"),

@@ -56,7 +56,7 @@ type JudgmentRow = {
   ends: number;
   /** Protocol 5: what it wrote besides the shared state and view. */
   ledgerCiphertext: string | null;
-  /** Protocol 5: the 链接参数 it was sent with (submission.link). */
+  /** Protocol 5: the 链接参数 it was sent with (submission.param). */
   link: string | null;
   /** Protocol 5: their 昵称 and picture as it was given them (0085). */
   givenName: string | null;

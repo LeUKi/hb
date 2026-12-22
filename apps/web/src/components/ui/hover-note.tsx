@@ -79,6 +79,22 @@ export function HoverNote({
     return () => document.removeEventListener("pointerdown", outside, true);
   }, [pinned]);
 
+  // Esc closes the note alone, wherever the focus is, not the dialog it
+  // hangs in (as TagHint's bubble).
+  useEffect(() => {
+    if (!open) return;
+    const key = (event: KeyboardEvent) => {
+      if (event.key !== "Escape") return;
+      event.preventDefault();
+      event.stopPropagation();
+      setFocus(false);
+      setPinned(false);
+      setHover(false);
+    };
+    document.addEventListener("keydown", key, true);
+    return () => document.removeEventListener("keydown", key, true);
+  }, [open]);
+
   return (
     <span
       ref={wrap}
@@ -100,14 +116,6 @@ export function HoverNote({
             setPinned(false);
           }}
           onClick={() => setPinned((value) => !value)}
-          onKeyDown={(event) => {
-            if (event.key === "Escape" && open) {
-              event.preventDefault();
-              setFocus(false);
-              setPinned(false);
-              setHover(false);
-            }
-          }}
         >
           {children}
         </button>

@@ -4308,6 +4308,69 @@ test.describe("附带网页 SDK（judge-page §3、§11.8）", () => {
   const allowDialog = (page: Page) =>
     page.getByRole("dialog", { name: "让这个网页知道你是谁、替你提交？" });
 
+  test("链接参数（liebian-design §1.1）：网页拿到的和提交时带上的总是同一个；从停靠条回红包页还在地址里，换一个带别的参数的链接就重新加载", async ({
+    page,
+  }) => {
+    test.setTimeout(60_000);
+    await page
+      .context()
+      .grantPermissions(["clipboard-read", "clipboard-write"]);
+    const { state } = await mockGame(page);
+    await page.addInitScript(
+      ([key]) => localStorage.setItem("hb.page-submit", JSON.stringify([key])),
+      [`${viewer.id} ${id} https://game.example.com`],
+    );
+    const at = (param: string) => (url: URL) =>
+      decodeURIComponent(url.pathname) === path &&
+      url.searchParams.get("p") === param;
+    const told = async () => {
+      const frame = page.frame({ url: gameUrl });
+      if (!frame) return null;
+      await frame.waitForFunction(() => "hb" in window);
+      return frame.evaluate(() =>
+        (
+          window as unknown as { hb: { ready(): Promise<{ param: unknown }> } }
+        ).hb
+          .ready()
+          .then((ready) => ready.param),
+      );
+    };
+    const submit = () =>
+      page
+        .frame({ url: gameUrl })
+        ?.evaluate(() => (window as unknown as GameWindow).hb.submit("50"));
+    await openApp(page, `${path}?p=friend-A`);
+    const first = await openGame(page);
+    expect(await told()).toBe("friend-A");
+    // Away and back from the dock: the same page, the address as it was.
+    await page.getByRole("link", { name: "首页" }).click();
+    await page
+      .getByRole("button", {
+        name: "回到红包页，展开附带网页：game.example.com",
+      })
+      .click();
+    await expect(page).toHaveURL(at("friend-A"));
+    expect(page.frame({ url: gameUrl })).toBe(first);
+    expect(await submit()).toMatchObject({ judged: true });
+    expect(state.submissions[0]).toMatchObject({ link: "friend-A" });
+    // Another's link pasted: the page starts again with theirs.
+    await page.getByRole("link", { name: "首页" }).click();
+    await page.evaluate(
+      (text) => navigator.clipboard.writeText(text),
+      `快来，${path}?p=friend-B！`,
+    );
+    await omniboxInput(page).click();
+    await page.keyboard.press("ControlOrMeta+V");
+    await expect(omniboxInput(page)).toHaveValue(`${path}?p=friend-B`);
+    await page.keyboard.press("Enter");
+    await expect(page).toHaveURL(at("friend-B"));
+    await expect.poll(told).toBe("friend-B");
+    await expect
+      .poll(async () => (await submit())?.judged, { timeout: 15_000 })
+      .toBe(true);
+    expect(state.submissions[1]).toMatchObject({ link: "friend-B" });
+  });
+
   // page-identity-design §3: allowed before 2026-11-01, submitting only.
   test("以前只允许过替你提交：提交照旧不问；要身份时问合并后的许可", async ({
     page,

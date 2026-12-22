@@ -16,6 +16,7 @@ import {
 import type { Json, Submission } from "../../../../kit/judge";
 import {
   givenName,
+  givenParam,
   LEDGER_PROTOCOL,
   othersProblem,
   readVerdict,
@@ -96,7 +97,7 @@ type Own = {
   settled: boolean;
   state: Json;
   view: Submission["player"]["view"];
-  /** 链接参数 the code wrote for them (player.link); null for none. */
+  /** 链接参数 the code wrote for them (player.param); null for none. */
   link: string | null;
 };
 
@@ -413,7 +414,7 @@ export async function judgeBatch(
       params,
       player: { pending: own.pending, state: own.state, view: own.view },
       // 链接参数 (docs/liebian-design.md §1): the ?p= it was sent from.
-      link: item.input.link ?? null,
+      ...givenParam(item.input.link),
     } as Submission;
     // 联网 (only ever one on its own): its requests kept as the gateway
     // saw them; one the gateway failed on makes it count for nothing.
@@ -573,7 +574,7 @@ export async function judgeBatch(
         if (!move.state.keep) theirs.state = move.state.value as Json;
         if (!move.view.keep)
           theirs.view = move.view.value as Submission["player"]["view"];
-        if (!move.link.keep) theirs.link = move.link.value;
+        if (!move.param.keep) theirs.link = move.param.value;
       }
     }
     judged.view = ownOf.get(item.userId)?.view ?? null;

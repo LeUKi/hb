@@ -1286,79 +1286,205 @@ describe("tests.json: protocol 5 (docs/multi-prize-design.md)", () => {
     );
   });
 
-  it("passes submission.link in and compares player.link out (docs/liebian-design.md §1)", async () => {
-    // 砍一刀: everyone gets their own link; one who came by someone's link
-    // cuts for them.
-    const cut: Judge = (submission) => {
+  /**
+   * 砍一刀, as written with `name`: everyone gets their own 链接参数; one
+   * who came by someone's link cuts for them.
+   */
+  const cutting =
+    (name: "param" | "link"): Judge =>
+    (submission) => {
       const mine = String(submission.user.id);
-      if (submission.link === null || submission.link === mine)
-        return { player: { link: mine } };
+      const from = submission[name];
+      if (from === null || from === mine) return { player: { [name]: mine } };
       return {
-        player: { link: mine },
-        others: [{ id: Number(submission.link), add: 10, link: null }],
+        player: { [name]: mine },
+        others: [{ id: Number(from), add: 10, [name]: null }],
       };
     };
-    const { result } = await run(
+  /** The same test, its 链接参数 written as `name` everywhere it may be. */
+  const cutTest = (name: "param" | "link") => ({
+    name: "帮砍",
+    players: { 小刚: { [name]: "car-7" } },
+    steps: [
       {
-        name: "帮砍",
-        steps: [
-          {
-            who: "小明",
-            input: "开",
-            expect: { player: { link: "10001" }, pending: 0 },
-          },
-          {
-            who: "小红",
-            input: "砍",
-            link: "10001",
-            expect: {
-              playerIncludes: { link: "10002" },
-              people: { 小明: { pending: 10, link: null } },
-            },
-          },
-        ],
+        who: "小明",
+        input: "开",
+        expect: {
+          player: { [name]: "10002" },
+          pending: 0,
+          people: { 小刚: { [name]: "car-7" } },
+        },
       },
-      cut,
-    );
+      {
+        who: "小红",
+        input: "砍",
+        [name]: "10002",
+        expect: {
+          playerIncludes: { [name]: "10003" },
+          people: { 小明: { pending: 10, [name]: null } },
+        },
+      },
+    ],
+  });
+
+  it("passes submission.param in and compares player.param out (docs/liebian-design.md §1)", async () => {
+    const { result, seen } = await run(cutTest("param"), cutting("param"));
     expect(result.problem).toBeUndefined();
     expect(result.passed).toBe(true);
+    expect(result.steps?.[1]?.actual?.player).toEqual({
+      state: null,
+      view: null,
+      param: "10003",
+    });
+    // Its old name is given beside it, the same.
+    expect(
+      seen.map(({ submission }) => [submission.param, submission.link]),
+    ).toEqual([
+      [null, null],
+      ["10002", "10002"],
+    ]);
     const wrong = await run(
       {
         name: "不对",
         input: "开",
-        players: { tester: { link: "old" } },
-        expect: { player: { link: "nope" } },
+        players: { tester: { param: "old" } },
+        expect: {
+          player: { param: "nope" },
+          people: { tester: { param: null } },
+        },
       },
-      cut,
+      cutting("param"),
     );
     expect(wrong.result.problem).toBe(
-      "player.link 应该是 “nope”，实际是 “10000”",
+      "player.param 应该是 “nope”，实际是 “10000”；“tester”的param 应该是 null，实际是 “10000”",
     );
     expect(
       problemOf(
-        { tests: [{ name: "写错", input: "开", link: "不行", expect: {} }] },
+        { tests: [{ name: "写错", input: "开", param: "不行", expect: {} }] },
         NEW,
       ),
-    ).toBe("第 1 条测试（写错）：link 要是 1–64 个字母、数字、- 或 _");
+    ).toBe("第 1 条测试（写错）：param 要是 1–64 个字母、数字、- 或 _");
     expect(
       problemOf(
         {
           tests: [
             {
               name: "多写",
-              steps: [{ who: "a", input: "x", link: null, expect: {} }],
+              steps: [{ who: "a", input: "x", param: null, expect: {} }],
             },
           ],
         },
         NEW,
       ),
-    ).toBe("第 1 条测试（多写）：第 1 步（a）：link 不写就是没有，不用写 null");
-    // Before protocol 5 there is no link.
+    ).toBe(
+      "第 1 条测试（多写）：第 1 步（a）：param 不写就是没有，不用写 null",
+    );
+  });
+
+  it("still takes link, param's old name, from the code and in tests.json", async () => {
+    for (const [test, code] of [
+      ["link", "link"],
+      ["link", "param"],
+      ["param", "link"],
+    ] as const) {
+      const { result } = await run(cutTest(test), cutting(code));
+      expect(result.problem).toBeUndefined();
+      expect(result.passed).toBe(true);
+    }
+    // Read under the one name, wherever it was written.
     expect(
-      problemOf({
-        tests: [{ name: "旧", input: "x", link: "a", expect: { ok: true } }],
-      }),
-    ).toMatch(/link/);
+      readTestsOrThrow(JSON.stringify({ tests: [cutTest("link")] }), NEW),
+    ).toEqual([cutTest("param")]);
+    const single = (name: string) => ({
+      name: "单次",
+      input: "开",
+      [name]: "a",
+      expect: {},
+    });
+    expect(
+      readTestsOrThrow(JSON.stringify({ tests: [single("link")] }), NEW),
+    ).toEqual([single("param")]);
+    // What is wrong is said in the name to write.
+    expect(
+      problemOf(
+        { tests: [{ name: "写错", input: "开", link: "不行", expect: {} }] },
+        NEW,
+      ),
+    ).toBe("第 1 条测试（写错）：param 要是 1–64 个字母、数字、- 或 _");
+    // On the test of several steps, not a step: where it goes, by both.
+    for (const name of ["param", "link"])
+      expect(
+        problemOf(
+          {
+            tests: [
+              {
+                name: "放错",
+                [name]: "a",
+                steps: [{ who: "小明", input: "来", expect: {} }],
+              },
+            ],
+          },
+          NEW,
+        ),
+      ).toBe(
+        "第 1 条测试（放错）：多步场景不写 param（旧名字 link）：写在每一步上",
+      );
+  });
+
+  it("refuses param and link in one place, and two that differ from the code", async () => {
+    const both = { param: "a", link: "a" };
+    const why = "写了 param 又写了 link：link 是 param 的旧名字，只写 param";
+    for (const [test, problem] of [
+      [
+        { name: "a", input: "x", ...both, expect: {} },
+        `第 1 条测试（a）：${why}`,
+      ],
+      [
+        { name: "a", steps: [{ who: "b", input: "x", ...both, expect: {} }] },
+        `第 1 条测试（a）：第 1 步（b）：${why}`,
+      ],
+      [
+        { name: "a", input: "x", players: { 小明: both }, expect: {} },
+        `第 1 条测试（a）：players 里的“小明”${why}`,
+      ],
+      [
+        { name: "a", input: "x", expect: { player: both } },
+        `第 1 条测试（a）：expect.player 里${why}`,
+      ],
+      [
+        { name: "a", input: "x", expect: { playerIncludes: both } },
+        `第 1 条测试（a）：expect.playerIncludes 里${why}`,
+      ],
+      [
+        { name: "a", input: "x", expect: { people: { 小明: both } } },
+        `第 1 条测试（a）：expect.people 里的“小明”${why}`,
+      ],
+    ] as const)
+      expect(problemOf({ tests: [test] }, NEW)).toBe(problem);
+    const { result } = await run(
+      { name: "两个不一样", input: "x", expect: {} },
+      () => ({ player: { param: "a", link: "b" } }),
+    );
+    expect(result.problem).toBe(
+      "返回不对：player.param 和 link 写的不一样：link 是 param 的旧名字，只写 param",
+    );
+  });
+
+  it("has no 链接参数 before protocol 5, by either name", async () => {
+    for (const name of ["param", "link"])
+      expect(
+        problemOf({
+          tests: [
+            { name: "旧", input: "x", [name]: "a", expect: { ok: true } },
+          ],
+        }),
+      ).toBe(`第 1 条测试（旧）：没有 ${name} 这一项`);
+    const { seen } = await runOne(
+      { name: "旧", input: "x", expect: { ok: true } },
+      pays,
+    );
+    expect(seen[0]?.submission).not.toHaveProperty("param");
+    expect(seen[0]?.submission).not.toHaveProperty("link");
   });
 
   it("lists every difference in pending, settling and each person", async () => {

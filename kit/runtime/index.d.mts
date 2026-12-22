@@ -198,11 +198,11 @@ export type VerdictReading =
     } & Public);
 /** A link parameter as read: null clears it (hb's liebian-design §1). */
 export type LinkChange = { keep: true } | { keep: false; value: string | null };
-/** A person's own state, view and link as read (protocol 5). */
+/** A person's own state, view and link parameter as read (protocol 5). */
 export type OwnChange = {
   state: StateChange;
   view: ViewChange;
-  link: LinkChange;
+  param: LinkChange;
 };
 /** Protocol 5's answer, read (docs/multi-prize-design.md §3.2). */
 export type LedgerReading = {
@@ -238,6 +238,10 @@ export function ownProblem(raw: unknown, where: string): string | null;
 /** 链接参数: 1–64 letters, digits, - or _ (hb's liebian-design §1). */
 export const LINK: RegExp;
 export function linkOf(value: unknown): string | null;
+/** submission.param and its old name, submission.link. */
+export function givenParam(
+  value: string | null | undefined,
+): Pick<Submission, "param" | "link">;
 export function readSetup(
   raw: unknown,
 ):
@@ -500,6 +504,10 @@ export function secretsInView(
 
 // testing.mjs
 export function fetchProblem(list: unknown): string | null;
+/** An object of a test or a submission, its old `link` said as `param`. */
+export function underParam<T>(value: T): T;
+/** That it has both `param` and `link`, or null. */
+export function bothNames(value: object, where: string): string | null;
 export const TEST_HONGBAO_ID: string;
 export const TEST_SEED: string;
 export const TEST_DEFAULTS: Readonly<{
@@ -559,7 +567,7 @@ export type TestActual = {
   settle?: boolean;
   pending?: number;
   settled?: number | null;
-  player?: { state: Json; view: View | null };
+  player?: { state: Json; view: View | null; param?: string };
   /** Protocol 5: those its others moved. */
   others?: {
     who: string;
@@ -643,6 +651,8 @@ export type Person = {
   settled: number | null;
   state: Json;
   view: View | null;
+  /** 链接参数 the code wrote for them, or null. */
+  param: string | null;
   /** Their latest input (a claim says it). */
   input: string;
 };
@@ -717,6 +727,7 @@ export function startScenario(input: {
     pending?: number;
     state?: Json;
     view?: View | null;
+    param?: string | null;
     judged?: number;
     input?: string;
   }[];
@@ -760,7 +771,7 @@ export function nextSubmission(
     user: NextUser;
     title?: string;
     /** 链接参数 (protocol 5): the ?p= they submitted from. */
-    link?: string | null;
+    param?: string | null;
   },
 ): Submission;
 export function advance(
@@ -782,7 +793,7 @@ export function judgeNext(
     at: number;
     fetch?: readonly FetchAnswer[];
     /** 链接参数 (protocol 5): the ?p= they submitted from. */
-    link?: string | null;
+    param?: string | null;
   },
   run: RunSandbox,
 ): Promise<

@@ -31,7 +31,7 @@ const linkProblem = (value, where) =>
   value === null ||
   (typeof value === "string" && LINK.test(value))
     ? null
-    : `${where}link 要是 1–64 个字母、数字、- 或 _`;
+    : `${where}param 要是 1–64 个字母、数字、- 或 _`;
 
 /** The 红包 ID tests run as, for their seeds. */
 export const TEST_HONGBAO_ID = "test";
@@ -101,7 +101,63 @@ const toMs = (value) =>
       ? value
       : Date.parse(value);
 
+/**
+ * One object of tests.json or simulate.json that may have `param`: written
+ * with its old name, `link`, the same with `param`. One with both keeps
+ * both, for bothNames to say.
+ */
+export function underParam(value) {
+  if (!isObject(value) || !Object.hasOwn(value, "link")) return value;
+  if (Object.hasOwn(value, "param")) return value;
+  const { link, ...rest } = value;
+  return { ...rest, param: link };
+}
+
+/** That one of them has both names, or null. */
+export const bothNames = (value, where) =>
+  Object.hasOwn(value, "param") && Object.hasOwn(value, "link")
+    ? `${where}写了 param 又写了 link：link 是 param 的旧名字，只写 param`
+    : null;
+
+/** Each value of an object (one by name), changed. */
+const eachOf = (value, change) =>
+  isObject(value)
+    ? Object.fromEntries(
+        Object.entries(value).map(([name, item]) => [name, change(item)]),
+      )
+    : value;
+
+/** A test's or a step's own `link`, and those in its players and expect. */
+function stepUnderParam(raw) {
+  if (!isObject(raw)) return raw;
+  const step = { ...underParam(raw) };
+  if (Object.hasOwn(step, "players"))
+    step.players = eachOf(step.players, underParam);
+  if (isObject(step.expect)) {
+    const expect = { ...step.expect };
+    for (const name of ["player", "playerIncludes"])
+      if (Object.hasOwn(expect, name)) expect[name] = underParam(expect[name]);
+    if (Object.hasOwn(expect, "people"))
+      expect.people = eachOf(expect.people, underParam);
+    step.expect = expect;
+  }
+  return step;
+}
+
+/**
+ * A test with every `link` in it under `param`, so what reads it after
+ * this knows one name. Whatever is not written right stays as it is.
+ */
+function testUnderParam(raw) {
+  const test = stepUnderParam(raw);
+  return isObject(test) && Array.isArray(test.steps)
+    ? { ...test, steps: test.steps.map(stepUnderParam) }
+    : test;
+}
+
 function only(value, keys, where) {
+  const both = keys.includes("param") ? bothNames(value, where) : null;
+  if (both) return both;
   const extra = Object.keys(value).filter((key) => !keys.includes(key));
   return extra.length > 0 ? `${where}没有 ${extra.join("、")} 这一项` : null;
 }
@@ -253,7 +309,7 @@ function playersProblem(players) {
       return `${where}要是一个对象，比如 { "pending": 50 }`;
     const extra = only(
       player,
-      ["pending", "state", "view", "link"],
+      ["pending", "state", "view", "param"],
       `${where}`,
     );
     if (extra) return extra;
@@ -268,7 +324,7 @@ function playersProblem(players) {
       return `${where}的 view 要能转成 JSON`;
     const own =
       ownProblem({ state: player.state, view: player.view }, `${where}的 `) ??
-      linkProblem(player.link, `${where}的 `);
+      linkProblem(player.param, `${where}的 `);
     if (own) return own;
   }
   return null;
@@ -350,8 +406,8 @@ function partProblem(part, where) {
     (!isWhole(part.settled) || part.settled < 0)
   )
     return `${where}settled 要是结算的金额（分），还没结算写 null`;
-  const link = linkProblem(part.link, where);
-  if (link) return link;
+  const param = linkProblem(part.param, where);
+  if (param) return param;
   for (const name of ["state", "view"]) {
     const includes = `${name}Includes`;
     if (part[name] !== undefined && part[includes] !== undefined)
@@ -417,12 +473,12 @@ function ledgerExpectProblem(expect) {
     const value = expect[name];
     if (value === undefined) continue;
     if (!isObject(value))
-      return `expect.${name} 要是一个对象，写 state、view、link 里要比的`;
-    const more = only(value, ["state", "view", "link"], `expect.${name} 里`);
+      return `expect.${name} 要是一个对象，写 state、view、param 里要比的`;
+    const more = only(value, ["state", "view", "param"], `expect.${name} 里`);
     if (more) return more;
     if (!writable(value)) return `expect.${name} 要能转成 JSON`;
-    const link = linkProblem(value.link, `expect.${name}.`);
-    if (link) return link;
+    const param = linkProblem(value.param, `expect.${name}.`);
+    if (param) return param;
   }
   if (expect.people !== undefined) {
     if (!isObject(expect.people))
@@ -439,7 +495,7 @@ function ledgerExpectProblem(expect) {
           "stateIncludes",
           "view",
           "viewIncludes",
-          "link",
+          "param",
           "message",
         ],
         where,
@@ -543,7 +599,7 @@ function stepProblem(step, protocol) {
       "input",
       "level",
       "at",
-      ...(protocol >= LEDGER_PROTOCOL ? ["raise", "link"] : []),
+      ...(protocol >= LEDGER_PROTOCOL ? ["raise", "param"] : []),
       "fetch",
       "expect",
     ],
@@ -562,8 +618,8 @@ function stepProblem(step, protocol) {
     (step.raise !== undefined && (!isWhole(step.raise) || step.raise < 1)
       ? "raise 要是正整数（分）"
       : null) ??
-    (step.link === null ? "link 不写就是没有，不用写 null" : null) ??
-    linkProblem(step.link, "") ??
+    (step.param === null ? "param 不写就是没有，不用写 null" : null) ??
+    linkProblem(step.param, "") ??
     fetchProblem(step.fetch) ??
     expectProblem(step.expect, protocol)
   );
@@ -591,6 +647,9 @@ function shapeProblem(test, protocol) {
     return "多步场景不写 expect：写在每一步上";
   if (multi && Object.hasOwn(test, "fetch"))
     return "多步场景不写 fetch：写在每一步上";
+  // Under param here, whichever name the file has (testUnderParam).
+  if (multi && protocol >= LEDGER_PROTOCOL && Object.hasOwn(test, "param"))
+    return "多步场景不写 param（旧名字 link）：写在每一步上";
   const extra = only(
     test,
     [
@@ -607,7 +666,7 @@ function shapeProblem(test, protocol) {
         : [
             "input",
             "user",
-            ...(protocol >= LEDGER_PROTOCOL ? ["link"] : []),
+            ...(protocol >= LEDGER_PROTOCOL ? ["param"] : []),
             "fetch",
             "expect",
           ]),
@@ -634,8 +693,8 @@ function shapeProblem(test, protocol) {
     return (
       inputProblem(test.input) ??
       userProblem(test.user) ??
-      (test.link === null ? "link 不写就是没有，不用写 null" : null) ??
-      linkProblem(test.link, "") ??
+      (test.param === null ? "param 不写就是没有，不用写 null" : null) ??
+      linkProblem(test.param, "") ??
       fetchProblem(test.fetch) ??
       expectProblem(test.expect, protocol)
     );
@@ -652,7 +711,8 @@ function shapeProblem(test, protocol) {
  * tests.json, read: `{ tests }`, or `{ problem }` saying what is wrong
  * with the file or which test. Whether each test could happen on the site
  * is runTest's to say: such a test fails, the others still run. Read as
- * `protocol` has it (a 红包's rules: no shares from 5).
+ * `protocol` has it (a 红包's rules: no shares from 5). The tests given back
+ * say `param` where the file has its old name, `link`.
  */
 export function readTests(text, { protocol = LEDGER_PROTOCOL } = {}) {
   if (typeof text !== "string" || !text.trim())
@@ -681,7 +741,10 @@ export function readTests(text, { protocol = LEDGER_PROTOCOL } = {}) {
   if (file.tests.length === 0) return { problem: "至少写一条测试" };
   const names = new Set();
   let judgments = 0;
-  for (const [index, test] of file.tests.entries()) {
+  // Before protocol 5 there is no link parameter, by either name.
+  const tests =
+    protocol >= LEDGER_PROTOCOL ? file.tests.map(testUnderParam) : file.tests;
+  for (const [index, test] of tests.entries()) {
     const problem = shapeProblem(test, protocol);
     if (problem)
       return {
@@ -700,8 +763,8 @@ export function readTests(text, { protocol = LEDGER_PROTOCOL } = {}) {
   return {
     tests:
       file.params === undefined
-        ? file.tests
-        : file.tests.map((test) =>
+        ? tests
+        : tests.map((test) =>
             test.params === undefined ? { ...test, params: file.params } : test,
           ),
   };
@@ -876,7 +939,7 @@ function planOf(test, protocol) {
       pending: player.pending ?? 0,
       state: player.state ?? null,
       view: player.view ?? null,
-      link: player.link ?? null,
+      param: player.param ?? null,
       judged: 1,
     }));
   if (!multi) {
@@ -897,7 +960,7 @@ function planOf(test, protocol) {
           user,
           input: test.input.trim(),
           at: now,
-          ...(test.link !== undefined ? { link: test.link } : {}),
+          ...(test.param !== undefined ? { param: test.param } : {}),
           fetch: test.fetch ?? [],
           expect: test.expect,
         },
@@ -933,7 +996,7 @@ function planOf(test, protocol) {
         input: step.input.trim(),
         at: times[index],
         ...(step.raise !== undefined ? { raise: step.raise } : {}),
-        ...(step.link !== undefined ? { link: step.link } : {}),
+        ...(step.param !== undefined ? { param: step.param } : {}),
         fetch: step.fetch ?? [],
         expect: step.expect,
       };
@@ -1029,7 +1092,7 @@ const settledText = (settled) =>
  * 5): `part` their pending, settled, state and view after, `what` how they
  * are named ("待结算", "小明的待结算").
  */
-const linkText = (link) => (link === null ? "null" : `“${link}”`);
+const paramText = (param) => (param === null ? "null" : `“${param}”`);
 
 function partDifferences(expect, part, who) {
   const found = [];
@@ -1039,9 +1102,9 @@ function partDifferences(expect, part, who) {
     found.push(
       `${who}应该${settledText(expect.settled)}，实际${settledText(part.settled)}`,
     );
-  if (expect.link !== undefined && expect.link !== (part.link ?? null))
+  if (expect.param !== undefined && expect.param !== (part.param ?? null))
     found.push(
-      `${who}link 应该是 ${linkText(expect.link)}，实际是 ${linkText(part.link ?? null)}`,
+      `${who}param 应该是 ${paramText(expect.param)}，实际是 ${paramText(part.param ?? null)}`,
     );
   for (const name of ["state", "view"]) {
     const includes = `${name}Includes`;
@@ -1112,11 +1175,11 @@ function ledgerDifferences(expect, reading, actual) {
         );
     }
     if (
-      Object.hasOwn(player, "link") &&
-      player.link !== (actual.player.link ?? null)
+      Object.hasOwn(player, "param") &&
+      player.param !== (actual.player.param ?? null)
     )
       found.push(
-        `player.link 应该是 ${linkText(player.link)}，实际是 ${linkText(actual.player.link ?? null)}`,
+        `player.param 应该是 ${paramText(player.param)}，实际是 ${paramText(actual.player.param ?? null)}`,
       );
   }
   for (const [name, wanted] of Object.entries(expect.people ?? {})) {
@@ -1258,7 +1321,7 @@ function peopleOf(scenario, ledger) {
       settled: claim.amount,
       state: null,
       view: null,
-      link: null,
+      param: null,
     };
   for (const person of scenario.people.values())
     people[person.user.username] = {
@@ -1266,7 +1329,7 @@ function peopleOf(scenario, ledger) {
       settled: person.settled,
       state: person.state,
       view: person.view,
-      link: person.link,
+      param: person.param,
     };
   for (const move of ledger.moves.slice(1))
     if (move.message !== undefined)
@@ -1300,7 +1363,7 @@ function ledgerActual(scenario, judged) {
     player: {
       state: self.state,
       view: self.view,
-      ...(self.link !== null ? { link: self.link } : {}),
+      ...(self.param !== null ? { param: self.param } : {}),
     },
     ...(others.length > 0 ? { others } : {}),
     ...(reading.message !== undefined ? { message: reading.message } : {}),

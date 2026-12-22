@@ -10,6 +10,7 @@ import {
   emptyActivityInput,
   encodeActivityEmoji,
   FORUM_EMOJI,
+  forumShareLink,
   forumShareWithPassword,
   type ManagedActivity,
   type PublicActivity,
@@ -1597,6 +1598,60 @@ test.describe("红包页", () => {
       page.getByRole("status").filter({ hasText: "已领取 0.10 LDC。" }),
     ).toHaveCount(1);
     expect(state.claims).toMatchObject([{ password: passwordOf.mine }]);
+  });
+
+  // 链接参数 (liebian-design §1): nothing on the way to the 红包 drops it.
+  test("粘贴带参数的分享文案、路径和链接：参数留在输入框里，打开后还在地址里；太长的只写头尾", async ({
+    page,
+    context,
+  }) => {
+    await context.grantPermissions(["clipboard-read", "clipboard-write"]);
+    await mockSession(page, viewer);
+    await mockHongbao(page);
+    const input = omniboxInput(page);
+    const long = `kT9x${"-a_B".repeat(14)}l7Aq`;
+    expect(long).toHaveLength(64);
+    const paste = async (text: string) => {
+      await page.evaluate((all) => navigator.clipboard.writeText(all), text);
+      await input.click();
+      await page.keyboard.press("ControlOrMeta+A");
+      await page.keyboard.press("ControlOrMeta+V");
+    };
+    const share = (param: string) =>
+      forumShareLink(
+        { id, title: "周末红包", codePrompt: "", param },
+        { page: `https://hb.lafi.sh/🧧/${code}?p=${param}` },
+      );
+    await openApp(page);
+    // The whole text, then the path alone, with the longest one.
+    await paste(share("12345"));
+    await expect(input).toHaveValue(`/🧧/${code}?p=12345`);
+    await expect(page.locator("search")).toContainText("参数 12345");
+    await paste(share(long));
+    await expect(input).toHaveValue(`/🧧/${code}?p=${long}`);
+    await expect(page.locator("search")).toContainText("参数 kT9x…l7Aq");
+    await page.keyboard.press("Enter");
+    const at = (param: string) => (url: URL) =>
+      decodeURIComponent(url.pathname) === path &&
+      url.searchParams.get("p") === param;
+    await expect(page).toHaveURL(at(long));
+    // The bar says it too, after the code.
+    const bar = page.getByRole("button", {
+      name: "红包「周末红包」，带参数 kT9x…l7Aq",
+    });
+    await expect(bar).toContainText("参数 kT9x…l7Aq");
+    // A full link of this site, typed.
+    await openApp(page);
+    await input.fill(`${new URL(page.url()).origin}${path}?p=room-7`);
+    await page.keyboard.press("Enter");
+    await expect(page).toHaveURL(at("room-7"));
+    // One that breaks the rule is dropped; the 红包 opens all the same.
+    await openApp(page);
+    await input.fill(`/🧧/${code}?p=不行`);
+    await expect(page.locator("search")).not.toContainText("参数");
+    await page.keyboard.press("Enter");
+    await expectPath(page, path);
+    expect(new URL(page.url()).search).toBe("");
   });
 
   // Only 代码判定's box joins pasted lines (02 §6): a 口令's keeps them, to

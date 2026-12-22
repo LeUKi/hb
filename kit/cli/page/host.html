@@ -450,10 +450,10 @@
        * and a way to open that link as somebody else.
        */
       async function shareAsked(seat, text) {
-        // The link parameter is the judge's: their player.link, if it wrote one.
-        const param = seat.ownLink ?? null;
+        // The link parameter is the judge's: their player.param, if it wrote one.
+        const param = seat.ownParam ?? null;
         const link = `https://hb.lafi.sh/🧧/…${param ? `?p=${param}` : ""}`;
-        log(`${seat.who} 的网页请红包页分享${param ? `，链接带判定器给他的 ?p=${param}` : "，判定器没给他写 player.link，链接不带参数"}${text ? `，第一行是“${text}”` : ""}（网站上这时弹出分享窗口）`);
+        log(`${seat.who} 的网页请红包页分享${param ? `，链接带判定器给他的 ?p=${param}` : "，判定器没给他写 player.param，链接不带参数"}${text ? `，第一行是“${text}”` : ""}（网站上这时弹出分享窗口）`);
         const others = layout === "multi"
           ? seats.filter((one) => one !== seat)
           : config.people.filter((name) => name !== config.guest && name !== seat.who);
@@ -519,7 +519,7 @@
           settled: settled !== null,
         };
         seat.myView = own?.myView ?? null;
-        seat.ownLink = own?.link ?? null;
+        seat.ownParam = own?.param ?? null;
         seat.mine = mine;
       }
 
@@ -561,7 +561,7 @@
       /** Judged by the local judge.js, as a submission from the box or the page. */
       async function send(seat, input) {
         // 链接参数: the ?p= this person's 红包 page was opened with goes along.
-        const answer = await api("/api/submit", { who: seat.who, input, link: seat.param ?? null });
+        const answer = await api("/api/submit", { who: seat.who, input, param: seat.param ?? null });
         log(answer.line);
         for (const line of answer.logs ?? []) log(`    ${line}`);
         await refreshAll();

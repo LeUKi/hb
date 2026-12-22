@@ -114,6 +114,7 @@ function submissionOf(input: string) {
     state: null,
     params: {},
     player: { pending: 0, state: null, view: null },
+    param: null,
     link: null,
   };
 }
@@ -489,6 +490,23 @@ async function simulateOld(
   return { hongbao, hongbaoId: TEST_HONGBAO_ID, seed, judged };
 }
 
+/** 砍一刀, its 链接参数 written as `name`. */
+const cutting = (name: "param" | "link") => `export function judge(submission) {
+  const mine = String(submission.user.id);
+  if (!submission.${name}) return { player: { ${name}: mine } };
+  return {
+    message: "帮 " + submission.${name} + " 砍了",
+    others: [{ id: Number(submission.${name}), add: 5, ${name}: null }],
+  };
+}`;
+const cuts = (name: "param" | "link") => ({
+  hongbao: { total: 1000 },
+  submissions: [
+    { who: "小明", input: "开" },
+    { who: "小红", input: "砍", [name]: "10001" },
+  ],
+});
+
 describe("npm run simulate", () => {
   it("runs the template", async () => {
     const { exitCode, lines } = await run(simulateCommand, { dir: kitDir });
@@ -573,44 +591,66 @@ describe("npm run simulate", () => {
     ]);
   }, 20_000);
 
-  it("passes each submission's link and says the links the code wrote (docs/liebian-design.md §1)", async () => {
-    const dir = kit({
-      "judge.js": `export function judge(submission) {
-  const mine = String(submission.user.id);
-  if (!submission.link) return { player: { link: mine } };
-  return {
-    message: "帮 " + submission.link + " 砍了",
-    others: [{ id: Number(submission.link), add: 5, link: null }],
-  };
-}`,
-      "simulate.json": {
-        hongbao: { total: 1000 },
-        submissions: [
-          { who: "小明", input: "开" },
-          { who: "小红", input: "砍", link: "10001" },
-        ],
-      },
+  it("passes each submission's param and says those the code wrote (docs/liebian-design.md §1)", async () => {
+    const code = cutting("param");
+    const dir = kit({ "judge.js": code, "simulate.json": cuts("param") });
+    const { lines, simulation: simulated } = await run(simulateCommand, {
+      dir,
     });
-    const { lines } = await run(simulateCommand, { dir });
-    expect(lines.slice(2, 6)).toEqual([
+    expect(lines.slice(2, 7)).toEqual([
       '第 1 次  小明  "开"  金额没变',
       "  小明分享时链接带上 ?p=10001",
       '第 2 次  小红（从 ?p=10001 来）  "砍"  金额没变  代码的回复：帮 10001 砍了',
       "  小明：+0.05 · 待结算 0.05",
+      "  小明的链接参数清掉了",
     ]);
-    expect(lines[6]).toBe("  小明的链接参数清掉了");
     const wrong = kit({
       "judge.js": "export function judge() { return {}; }",
       "simulate.json": {
-        submissions: [{ who: "小明", input: "开", link: "不 行" }],
+        submissions: [{ who: "小明", input: "开", param: "不 行" }],
       },
     });
     const refused = await run(simulateCommand, { dir: wrong });
     expect(refused.exitCode).toBe(1);
     expect(refused.lines.join("\n")).toContain(
-      "第 1 次提交（小明）：link 要是 1–64 个字母、数字、- 或 _",
+      "第 1 次提交（小明）：param 要是 1–64 个字母、数字、- 或 _",
     );
-  }, 20_000);
+    // The records call it link: a replay gives it back as param.
+    if (!simulated) throw new Error("No simulation");
+    const records = recordsOf(simulated, code);
+    expect(records.judgments.map((judgment) => judgment.link)).toEqual([
+      undefined,
+      "10001",
+    ]);
+    const replayed = await run(replayCommand, {
+      dir,
+      cwd: kit({ "judge-records-x.json": records }),
+      args: ["judge-records-x.json"],
+    });
+    expect(replayed.lines.at(-1)).toBe("2 次判定全部一致");
+  }, 30_000);
+
+  it("still takes link, param's old name, from the code and in simulate.json, but not both", async () => {
+    const linesOf = async (name: "param" | "link") =>
+      (
+        await run(simulateCommand, {
+          dir: kit({ "judge.js": cutting(name), "simulate.json": cuts(name) }),
+        })
+      ).lines;
+    expect(await linesOf("link")).toEqual(await linesOf("param"));
+    const both = await run(simulateCommand, {
+      dir: kit({
+        "judge.js": cutting("param"),
+        "simulate.json": {
+          submissions: [{ who: "小明", input: "开", param: "a", link: "a" }],
+        },
+      }),
+    });
+    expect(both.exitCode).toBe(1);
+    expect(both.lines.join("\n")).toContain(
+      "第 1 次提交（小明）：写了 param 又写了 link：link 是 param 的旧名字，只写 param",
+    );
+  }, 30_000);
 });
 
 type Simulated = Pick<
@@ -644,6 +684,7 @@ function recordsOf(
         input: submission.input,
         user: submission.user,
         title: submission.hongbao.title,
+        ...(submission.param !== null ? { link: submission.param } : {}),
         verdict: entry.answer
           .verdict as JudgeRecords["judgments"][number]["verdict"],
       });
@@ -875,6 +916,45 @@ export function judge(submission, tools) {
       `${fish.judgments.length} 次判定全部一致`,
     );
     expect(replayed.exitCode).toBe(0);
+  }, 30_000);
+
+  it("compares the 链接参数 each was written, called link in the records", async () => {
+    const code = cutting("param");
+    const dir = kit({ "judge.js": code, "simulate.json": cuts("param") });
+    const { simulation: simulated } = await run(simulateCommand, { dir });
+    if (!simulated) throw new Error("No simulation");
+    // As the site gives them (ledger.ts): link, whichever name was written.
+    const records = JSON.parse(
+      JSON.stringify(recordsOf(simulated, code)).replaceAll(
+        '"param":',
+        '"link":',
+      ),
+    ) as JudgeRecords;
+    const [first, second] = records.judgments;
+    if (!first || !second) throw new Error("No two judgments");
+    expect(first.verdict.player).toEqual({ link: "10001" });
+    expect(second.verdict.others).toEqual([{ id: 10001, add: 5, link: null }]);
+    expect((await replayOf(records, dir)).lines.at(-1)).toBe(
+      "2 次判定全部一致",
+    );
+    first.verdict.player = { link: "zzz" };
+    second.verdict.others = [{ id: 10001, add: 5, link: "yyy" }];
+    const other = (param: string | null) =>
+      `[{"id":10001,"add":5,"settle":false,"state":"不变","view":"不变","param":${JSON.stringify(param)},"message":null}]`;
+    const differing = await replayOf(records, dir);
+    expect(differing.lines.slice(2)).toEqual([
+      '第 1 次判定 不一致：player.param 记录是 "zzz"，重放是 "10001"',
+      `第 2 次判定 不一致：others 记录是 ${other("yyy")}，重放是 ${other(null)}`,
+      "2 次判定里 2 次不一致",
+    ]);
+    expect(differing.exitCode).toBe(1);
+    first.verdict.player = {};
+    second.verdict.player = { link: null };
+    const unwritten = await replayOf(records, dir);
+    expect(unwritten.lines[2]).toBe(
+      "第 1 次判定 不一致：记录里没写 player.param，重放写了",
+    );
+    expect(unwritten.lines[3]).toContain("记录里写了 player.param，重放没写");
   }, 30_000);
 });
 
@@ -1919,8 +1999,8 @@ export async function judge({ user }) {
         pending: "0.00",
         settled: null,
         myView: null,
-        // What the judge wrote as their player.link (liebian-design §1).
-        link: null,
+        // What the judge wrote as their player.param (liebian-design §1).
+        param: null,
         // The simulator counts the cooldown down (docs/kit-simulator-design.md).
         cooldownUntil: expect.any(Number),
       });
@@ -1934,7 +2014,7 @@ export async function judge({ user }) {
         pending: null,
         settled: null,
         myView: null,
-        link: null,
+        param: null,
         cooldownUntil: null,
       });
       expect(lines).toContain(
@@ -2073,6 +2153,34 @@ export async function judge({ user }) {
       expect(await refused.json()).toEqual({
         error: "判定器的 meta 里没写 raise: true，不能加注",
       });
+    } finally {
+      await page.close();
+    }
+  }, 40_000);
+
+  it("npm run page: a submission carries the ?p= of its 红包 page, and /api/me what the code wrote for them (docs/liebian-design.md §1)", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "hb-param-"));
+    made.push(dir);
+    cpSync(join(kitDir, "page"), join(dir, "page"), { recursive: true });
+    writeFileSync(
+      join(dir, "judge.js"),
+      `export function judge({ user, param }) {
+  return { message: "从 " + param + " 来", player: { param: "u" + user.id } };
+}`,
+    );
+    const page = await startPage({ root: dir, port: 0, print: () => {} });
+    try {
+      const submitted = await (
+        await fetch(`${page.hostUrl}/api/submit`, {
+          method: "POST",
+          body: JSON.stringify({ who: "小明", input: "开", param: "car-7" }),
+        })
+      ).json();
+      expect(submitted.result.reply).toBe("从 car-7 来");
+      const me = await (
+        await fetch(`${page.hostUrl}/api/me?who=${encodeURIComponent("小明")}`)
+      ).json();
+      expect(me.param).toBe("u10001");
     } finally {
       await page.close();
     }

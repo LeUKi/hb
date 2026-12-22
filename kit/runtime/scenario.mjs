@@ -10,7 +10,7 @@
 import { moveMoney, othersProblem } from "./ledger.mjs";
 import { defaultCount, shareRange } from "./money.mjs";
 import { submissionSeed, userSeed } from "./seeds.mjs";
-import { LEDGER_PROTOCOL, readVerdict } from "./verdict.mjs";
+import { givenParam, LEDGER_PROTOCOL, readVerdict } from "./verdict.mjs";
 
 const copyClaim = (claim) => ({ ...claim, user: { ...claim.user } });
 
@@ -105,7 +105,7 @@ export function pointsProblem(points) {
  * it: an earlier 红包's submissions stay as they were). `protocol` is how
  * its answers are read. From protocol 5 `players` are people judged here
  * before and not settled: `{ user: { id, username }, pending, state, view,
- * judged, input }`, all but user optional.
+ * param, judged, input }`, all but user optional.
  */
 export function startScenario({
   hongbao,
@@ -148,7 +148,7 @@ export function startScenario({
       settled: null,
       state: player.state ?? null,
       view: player.view ?? null,
-      link: player.link ?? null,
+      param: player.param ?? null,
       input: player.input ?? "占位",
     });
     scenario.pending += pending;
@@ -208,9 +208,9 @@ export function refusalOf(scenario, user) {
  * caller has it (a test that says so, a record that kept it); `title` is
  * the 红包's title at the time, when it changed.
  */
-export function nextSubmission(scenario, { input, now, user, title, link }) {
+export function nextSubmission(scenario, { input, now, user, title, param }) {
   if (ledgered(scenario))
-    return nextLedgered(scenario, { input, now, user, title, link });
+    return nextLedgered(scenario, { input, now, user, title, param });
   const { hongbao } = scenario;
   const numbers = {
     title: title ?? hongbao.title,
@@ -263,7 +263,7 @@ export function givenName(name) {
  * (hongbao.count), with `unclaimed`; `player`, this person's pending and
  * own state and view.
  */
-function nextLedgered(scenario, { input, now, user, title, link }) {
+function nextLedgered(scenario, { input, now, user, title, param }) {
   const { hongbao } = scenario;
   const count = defaultCount(hongbao.total);
   const unclaimed = unclaimedOf(scenario);
@@ -272,7 +272,7 @@ function nextLedgered(scenario, { input, now, user, title, link }) {
     input,
     // 链接参数 (hb's docs/liebian-design.md §1): the ?p= of the 红包 page
     // they submitted from, null for none.
-    link: link ?? null,
+    ...givenParam(param),
     now,
     user: {
       id: user.id,
@@ -346,12 +346,12 @@ export function endScenario(scenario, by, at) {
  * Protocol 5: one judgment's mark (§2, §3): the one judged counted, their
  * input kept (a claim says it); the shared state and view; each add moved
  * (ledger.mjs moveMoney), the one judged first, then `others` in order;
- * each one's own state and view; then whoever is to settle, and everyone
- * once the judgment ended it or nothing is left unclaimed. `others` were
- * checked (othersProblem). What moved, for saying: `moves` `{ id,
- * username, before, after, add, settle, message }` (the one judged first;
- * `message` is what others were told), `settled` `{ id, username, amount }`
- * and `ended`: "judge", "empty" or null.
+ * each one's own state, view and link parameter; then whoever is to
+ * settle, and everyone once the judgment ended it or nothing is left
+ * unclaimed. `others` were checked (othersProblem). What moved, for
+ * saying: `moves` `{ id, username, before, after, add, settle, message }`
+ * (the one judged first; `message` is what others were told), `settled`
+ * `{ id, username, amount }` and `ended`: "judge", "empty" or null.
  */
 export function advanceLedger(scenario, submission, reading, at) {
   const { user } = submission;
@@ -364,7 +364,7 @@ export function advanceLedger(scenario, submission, reading, at) {
       settled: null,
       state: null,
       view: null,
-      link: null,
+      param: null,
       input: submission.input,
     };
     scenario.people.set(user.id, self);
@@ -400,7 +400,7 @@ export function advanceLedger(scenario, submission, reading, at) {
     scenario.pending += after - before;
     if (!write.state.keep) person.state = write.state.value;
     if (!write.view.keep) person.view = write.view.value;
-    if (!write.link.keep) person.link = write.link.value;
+    if (!write.param.keep) person.param = write.param.value;
     return {
       id: person.user.id,
       username: person.user.username,
@@ -453,12 +453,12 @@ export function advance(scenario, submission, { state, view, end, paid, at }) {
  */
 export async function judgeNext(
   scenario,
-  { user, input, at, fetch, link },
+  { user, input, at, fetch, param },
   run,
 ) {
   const refused = refusalOf(scenario, user);
   if (refused) return { refused };
-  const submission = nextSubmission(scenario, { input, now: at, user, link });
+  const submission = nextSubmission(scenario, { input, now: at, user, param });
   const { id, attempts } = submission.user;
   const seeds = {
     submission: submissionSeed(

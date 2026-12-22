@@ -7,6 +7,7 @@
 // turn them away. The 红包 and the times follow tests.json's rules and
 // defaults (runtime/testing.mjs): a pool, no shares (protocol 5).
 import {
+  bothNames,
   defaultCount,
   fetchProblem,
   LIMITS,
@@ -14,6 +15,7 @@ import {
   pointsProblem,
   TEST_DEFAULTS,
   TEST_SEED,
+  underParam,
 } from "../../runtime/index.mjs";
 
 const MINUTE = 60_000;
@@ -89,11 +91,9 @@ function hongbaoProblem(hongbao) {
 
 function submissionProblem(item) {
   if (!isObject(item)) return "要是一个对象";
-  const extra = extraKey(
-    item,
-    ["who", "input", "level", "at", "link", "fetch"],
-    "",
-  );
+  const extra =
+    bothNames(item, "") ??
+    extraKey(item, ["who", "input", "level", "at", "param", "fetch"], "");
   if (extra) return extra;
   if (typeof item.who !== "string" || !item.who.trim())
     return "要有 who（谁提交的）";
@@ -106,10 +106,10 @@ function submissionProblem(item) {
   if (item.level !== undefined && ![0, 1, 2, 3, 4, null].includes(item.level))
     return "level 要是 0–4 或 null";
   if (
-    item.link !== undefined &&
-    (typeof item.link !== "string" || !LINK.test(item.link))
+    item.param !== undefined &&
+    (typeof item.param !== "string" || !LINK.test(item.param))
   )
-    return "link 要是 1–64 个字母、数字、- 或 _";
+    return "param 要是 1–64 个字母、数字、- 或 _";
   return timeProblem(item.at, "at") ?? fetchProblem(item.fetch);
 }
 
@@ -155,7 +155,9 @@ export function readSimulation(text, file = "simulate.json") {
   if (shape) return fail(shape);
   if (!Array.isArray(data.submissions) || data.submissions.length === 0)
     return fail("submissions 要是一个数组，至少一次提交");
-  for (const [index, item] of data.submissions.entries()) {
+  // `link`, the old name of a submission's `param`, is read as it.
+  const written = data.submissions.map(underParam);
+  for (const [index, item] of written.entries()) {
     const problem = submissionProblem(item);
     if (problem)
       return fail(`第 ${index + 1} 次提交${named(item)}：${problem}`);
@@ -175,7 +177,7 @@ export function readSimulation(text, file = "simulate.json") {
     return fail("hongbao.endsAt 要晚于 hongbao.openedAt");
   const people = new Map();
   const submissions = [];
-  for (const [index, item] of data.submissions.entries()) {
+  for (const [index, item] of written.entries()) {
     const at =
       toMs(item.at) ?? (index === 0 ? now : submissions[index - 1].at + MINUTE);
     const where = `第 ${index + 1} 次提交${named(item)}`;
@@ -195,7 +197,7 @@ export function readSimulation(text, file = "simulate.json") {
       },
       input: item.input.trim(),
       at,
-      ...(item.link !== undefined ? { link: item.link } : {}),
+      ...(item.param !== undefined ? { param: item.param } : {}),
       fetch: item.fetch ?? [],
     });
   }

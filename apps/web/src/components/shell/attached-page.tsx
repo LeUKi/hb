@@ -7,6 +7,8 @@
 // narrow one it is a sheet pulled up from the bottom. The layout changes
 // behind a passing blur, the windows' widths moving. Full screen, the
 // page's window covers the whole page, the 红包 window still under it.
+
+import { withLinkParam } from "@hb/contracts";
 import { useLocation, useRouter } from "@tanstack/react-router";
 import { atom, useAtom, useAtomValue, useSetAtom, useStore } from "jotai";
 import {
@@ -47,7 +49,11 @@ import {
 } from "react";
 import { flushSync } from "react-dom";
 import { activityKeys, type PublicActivityDetail } from "../../lib/activities";
-import { activityPath, useCurrentActivityId } from "../../lib/activity-route";
+import {
+  activityPath,
+  useCurrentActivityId,
+  useLinkParam,
+} from "../../lib/activity-route";
 import { useBootGone } from "../../lib/boot";
 import { useCachedQueryData } from "../../lib/cached-query";
 import {
@@ -425,7 +431,7 @@ const OWNER = "lafish";
  */
 function Page({ url, active }: { url: string; active: boolean }) {
   const reload = useAtomValue(reloadAtom);
-  const [{ loaded, author }, setHeld] = useAtom(heldAtom);
+  const [{ loaded, author, param }, setHeld] = useAtom(heldAtom);
   const store = useStore();
   const request = useSetAtom(requestAtom);
   const site = hostOf(url);
@@ -434,7 +440,9 @@ function Page({ url, active }: { url: string; active: boolean }) {
     if (active && !loaded && accepted)
       setHeld((current) => ({ ...current, loaded: true }));
   }, [active, loaded, accepted, setHeld]);
-  if (loaded) return <PageFrame key={`${url}-${reload}`} url={url} />;
+  // Another 链接参数 is another start: the page reads it once, as it loads.
+  if (loaded)
+    return <PageFrame key={`${url}-${reload}-${param ?? ""}`} url={url} />;
   if (accepted) return null;
   return (
     <PageRisk
@@ -523,7 +531,8 @@ function PageFrame({ url }: { url: string }) {
   const [ready, setReady] = useState(false);
   const host = hostOf(url);
   const frame = useRef<HTMLIFrameElement>(null);
-  usePageBridge(frame, url, useAtomValue(heldAtom).forId);
+  const { forId, param } = useAtomValue(heldAtom);
+  usePageBridge(frame, url, forId, param);
   return (
     <>
       {!ready && (
@@ -1791,6 +1800,7 @@ function Sheet({
  */
 export function AttachedPageLayout({ children }: { children: ReactNode }) {
   const activityId = useCurrentActivityId();
+  const param = useLinkParam(activityId);
   const page = useCurrentPage(activityId);
   const [held, setHeld] = useAtom(heldAtom);
   const reduced = useReducedMotionPref();
@@ -1811,14 +1821,22 @@ export function AttachedPageLayout({ children }: { children: ReactNode }) {
     if (activityId === null) return;
     const current = store.get(heldAtom);
     // Its own 红包's page, come back to (from the dock) before the 红包 has
-    // been read again: what is held stays, still running.
-    if (current.forId === activityId && (current.url === pageUrl || !pageKnown))
+    // been read again: what is held stays, still running. A link with
+    // another 链接参数 loads it again; one without leaves it as it is.
+    if (
+      current.forId === activityId &&
+      (current.url === pageUrl || !pageKnown)
+    ) {
+      if (param !== null && param !== current.param)
+        setHeld((now) => ({ ...now, param }));
       return;
+    }
     // 打开红包页时自动打开 (§2.7): beside it, or the sheet pulled up.
     const byItself = pageUrl !== null && opensByItself(activityId, pageAuto);
     setHeld({
       forId: activityId,
       url: pageUrl,
+      param,
       author: pageAuthor,
       title: pageTitle,
       open:
@@ -1831,6 +1849,7 @@ export function AttachedPageLayout({ children }: { children: ReactNode }) {
     if (byItself && !wide) pullSheet("full");
   }, [
     activityId,
+    param,
     pageKnown,
     pageUrl,
     pageAuthor,
@@ -2076,7 +2095,8 @@ export function AttachedPageLayout({ children }: { children: ReactNode }) {
     // Back on its 红包's page it opens: beside it, or the sheet pulled up.
     setHeld((now) => ({ ...now, open: true }));
     if (!wide) pullSheet("full");
-    if (held.forId !== null) router.history.push(activityPath(held.forId));
+    if (held.forId !== null)
+      router.history.push(withLinkParam(activityPath(held.forId), held.param));
   };
 
   const frame: Frame = {

@@ -21,28 +21,33 @@ import {
 } from "./code-fixtures";
 
 // 链接参数 (docs/liebian-design.md §1): the ?p= a claim was sent from goes
-// to the code as submission.link; the code writes each person's
-// player.link (or others[].link), which their 分享 carries.
+// to the code as submission.param; the code writes each person's
+// player.param (or others[].param), which their 分享 carries. The columns,
+// the claim and the standing call it link, as does code written before
+// 2026-12-22 (docs/judge-protocol-additions.md §10).
 
-const GAME = `export function judge(s) {
-  const said = "link:" + (s.link ?? "none");
-  if (s.input === "open") return { player: { link: "u" + s.user.id }, message: said };
+/** The game and its test, the 链接参数 written as `name`. */
+const game = (name: "param" | "link") => `export function judge(s) {
+  const said = "from:" + (s.${name} ?? "none");
+  if (s.input === "open") return { player: { ${name}: "u" + s.user.id }, message: said };
   if (s.input === "cut")
-    return { message: said, others: [{ id: Number(s.link.slice(1)), add: 5, link: "cut" }] };
-  if (s.input === "clear") return { player: { link: null } };
-  if (s.input === "bad") return { player: { link: "不 行" } };
+    return { message: said, others: [{ id: Number(s.${name}.slice(1)), add: 5, ${name}: "cut" }] };
+  if (s.input === "clear") return { player: { ${name}: null } };
+  if (s.input === "bad") return { player: { ${name}: "不 行" } };
+  if (s.input === "both") return { player: { param: "a", link: "b" } };
   return { message: said };
 }`;
-const TESTS = JSON.stringify({
-  tests: [
-    {
-      name: "开",
-      input: "open",
-      link: "from-a",
-      expect: { player: { link: "u10000" }, message: "link:from-a" },
-    },
-  ],
-});
+const testsOf = (name: "param" | "link") =>
+  JSON.stringify({
+    tests: [
+      {
+        name: "开",
+        input: "open",
+        [name]: "from-a",
+        expect: { player: { [name]: "u10000" }, message: "from:from-a" },
+      },
+    ],
+  });
 
 let author: Actor;
 
@@ -55,8 +60,11 @@ beforeEach(async () => {
   await give(admin, author, "5.00");
 });
 
-async function open(extra: Partial<ActivityInput> = {}) {
-  const input = { ...coded({}, { code: GAME, tests: TESTS }), ...extra };
+async function open(name: "param" | "link" = "param") {
+  const input: ActivityInput = coded(
+    {},
+    { code: game(name), tests: testsOf(name) },
+  );
   expect(
     (await check(author, input.judge?.code, input.judge?.tests)).body.check,
   ).toMatchObject({ passed: true, protocol: 5 });
@@ -91,14 +99,14 @@ const linkOf = (activityId: string, user: Actor) =>
     .first<string | null>("link");
 
 describe("链接参数 (docs/liebian-design.md §1)", () => {
-  it("gives the code the ?p= it came from, keeps the links it writes, and shares them", async () => {
-    const opened = await open();
+  const playedThrough = async (name: "param" | "link") => {
+    const opened = await open(name);
     const sharer = await actor();
     const helper = await actor();
     const opener = await submit(opened.id, sharer, "open", "from-a");
     expect(opener).toMatchObject({
       result: "judged",
-      message: "link:from-a",
+      message: "from:from-a",
       link: `u${sharer.externalId}`,
     });
     expect(await linkOf(opened.id, sharer)).toBe(`u${sharer.externalId}`);
@@ -114,7 +122,7 @@ describe("链接参数 (docs/liebian-design.md §1)", () => {
     const cut = await submit(opened.id, helper, "cut", `u${sharer.externalId}`);
     expect(cut).toMatchObject({
       result: "judged",
-      message: `link:u${sharer.externalId}`,
+      message: `from:u${sharer.externalId}`,
       // They had none, and it wrote none for them.
       link: null,
     });
@@ -126,7 +134,7 @@ describe("链接参数 (docs/liebian-design.md §1)", () => {
 
     // Kept when not written, cleared by null; none when sent with none.
     expect(await submit(opened.id, sharer, "again")).toMatchObject({
-      message: "link:none",
+      message: "from:none",
       link: "cut",
     });
     await submit(opened.id, sharer, "clear");
@@ -135,17 +143,25 @@ describe("链接参数 (docs/liebian-design.md §1)", () => {
       (await ownStanding(bindings, opened.id, sharer.id))?.link,
     ).toBeNull();
 
-    // A link outside the rule is the code's error: nothing written.
+    // One outside the rule is the code's error, as two names that differ
+    // are: nothing written.
     await rejects(submit(opened.id, helper, "bad"), "JUDGE_FAILED");
+    await rejects(submit(opened.id, helper, "both"), "JUDGE_FAILED");
     expect(
-      await env.DB.prepare(
-        "SELECT detail FROM code_failures WHERE activity_id = ?",
-      )
-        .bind(opened.id)
-        .first<string>("detail"),
-    ).toBe("player.link 要是 1–64 个字母、数字、- 或 _，清掉写 null");
+      (
+        await env.DB.prepare(
+          "SELECT detail FROM code_failures WHERE activity_id = ? ORDER BY detail",
+        )
+          .bind(opened.id)
+          .all<{ detail: string }>()
+      ).results.map(({ detail }) => detail),
+    ).toEqual([
+      "player.param 和 link 写的不一样：link 是 param 的旧名字，只写 param",
+      "player.param 要是 1–64 个字母、数字、- 或 _，清掉写 null",
+    ]);
 
-    // The records give it back, and a replay passes it on.
+    // The records give it back as link, by whichever name the code wrote
+    // it, and a replay passes it on as param.
     const records = await judgeRecords(bindings, opened.id, author.id);
     expect(records.judgments.map((judgment) => judgment.link)).toEqual([
       "from-a",
@@ -153,10 +169,29 @@ describe("链接参数 (docs/liebian-design.md §1)", () => {
       undefined,
       undefined,
     ]);
-    expect(submissionsOf(records).map((submission) => submission.link)).toEqual(
-      ["from-a", `u${sharer.externalId}`, null, null],
+    expect(records.judgments.map(({ verdict }) => verdict)).toMatchObject([
+      { player: { link: `u${sharer.externalId}` } },
+      { others: [{ link: "cut" }] },
+      {},
+      { player: { link: null } },
+    ]);
+    const replayed = submissionsOf(records);
+    expect(replayed.map((submission) => submission.param)).toEqual([
+      "from-a",
+      `u${sharer.externalId}`,
+      null,
+      null,
+    ]);
+    expect(replayed.map((submission) => submission.link)).toEqual(
+      replayed.map((submission) => submission.param),
     );
-  });
+  };
+
+  it("gives the code the ?p= it came from, keeps what it writes, and shares it", () =>
+    playedThrough("param"));
+
+  it("does the same for code and tests that say link, its old name", () =>
+    playedThrough("link"));
 
   it("takes only 1–64 letters, digits, - or _ on a claim", () => {
     const claim = {

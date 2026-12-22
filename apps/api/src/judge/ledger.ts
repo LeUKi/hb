@@ -554,7 +554,7 @@ export async function ledgerJudgmentStatements(
       settle: reading.settle,
       state: reading.player.state,
       view: reading.player.view,
-      link: reading.player.link,
+      param: reading.player.param,
       message: undefined as string | undefined,
     },
     ...reading.others.map((other, index) => {
@@ -567,7 +567,7 @@ export async function ledgerJudgmentStatements(
         settle: other.settle,
         state: other.state,
         view: other.view,
-        link: other.link,
+        param: other.param,
         message: other.message,
       };
     }),
@@ -592,7 +592,8 @@ export async function ledgerJudgmentStatements(
     ? null
     : JSON.stringify(reading.state.value);
   const view = reading.view.keep ? null : reading.view;
-  // What it wrote besides the shared state and view, for the records.
+  // What it wrote besides the shared state and view, for the records,
+  // which call the 链接参数 link, whichever name the code wrote.
   const ledgerText = {
     add: reading.add,
     settle: reading.settle,
@@ -602,7 +603,9 @@ export async function ledgerJudgmentStatements(
         ? {}
         : { state: reading.player.state.value }),
       ...(reading.player.view.keep ? {} : { view: reading.player.view.value }),
-      ...(reading.player.link.keep ? {} : { link: reading.player.link.value }),
+      ...(reading.player.param.keep
+        ? {}
+        : { link: reading.player.param.value }),
     },
     others: reading.others.map((other) => ({
       id: other.id,
@@ -610,7 +613,7 @@ export async function ledgerJudgmentStatements(
       settle: other.settle,
       ...(other.state.keep ? {} : { state: other.state.value }),
       ...(other.view.keep ? {} : { view: other.view.value }),
-      ...(other.link.keep ? {} : { link: other.link.value }),
+      ...(other.param.keep ? {} : { link: other.param.value }),
       ...(other.message !== undefined ? { message: other.message } : {}),
     })),
   };
@@ -696,8 +699,8 @@ export async function ledgerJudgmentStatements(
   // 链接参数 (liebian-design §1): plain, it goes on links anyway;
   // undefined keeps the one there.
   const ownLink = (index: number) => {
-    const link = writes[index]?.link;
-    return link && !link.keep ? link.value : undefined;
+    const param = writes[index]?.param;
+    return param && !param.keep ? param.value : undefined;
   };
   const self = owns[0];
   const statements = [
@@ -740,7 +743,7 @@ export async function ledgerJudgmentStatements(
       view ? JSON.stringify(view.value) : null,
       Number(reading.end),
       ledgerCiphertext,
-      submission.link ?? null,
+      submission.param ?? null,
       submission.user.name,
       submission.user.avatar,
     ),
@@ -874,7 +877,7 @@ export async function ledgerJudgmentStatements(
       settles: write.settle,
       state: write.state,
       view: write.view,
-      link: write.link,
+      param: write.param,
     })),
     /** Whoever it settled, with what, and the claim when it paid. */
     settled: writes.flatMap((write, index) =>

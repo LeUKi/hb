@@ -5,6 +5,7 @@
 import { passwordSchema } from ".";
 import { decodeActivityEmoji, encodeActivityEmoji } from "./ecoji-v2";
 import { forumHref, fromForumEmoji } from "./forum-emoji";
+import { pageLinkParamOf, withLinkParam } from "./page-url";
 
 /** What the copy needs to know of a 红包. */
 export type ShareActivity = {
@@ -56,13 +57,15 @@ export function forumShareLink(
   activity: Pick<ShareActivity, "id" | "title"> & {
     /** 代码判定红包: its sender's prompt, said under how to open it. */
     codePrompt?: string;
+    /** 链接参数, after the path as `?p=` (liebian-design §1). */
+    param?: string | null;
   },
   link: ShareLink,
 ) {
   return [
     `【${activity.title}】`,
     FENCE,
-    activityPath(activity.id),
+    withLinkParam(activityPath(activity.id), activity.param),
     FENCE,
     howTo("打开红包", link),
     ...(activity.codePrompt !== undefined
@@ -111,15 +114,45 @@ export function plainShareWithPassword(
 /** What a pasted text points at: a 红包, a 口令, or both. */
 export type SharedEntry = {
   activityId: string | null;
+  /** The 红包's 链接参数, as its address carries it; null for none. */
+  param: string | null;
   password: string | null;
 };
 
 // 🧧 then its code, wherever it stands: a path, a link, the 内嵌代码's
-// image address. The code ends where emoji do.
-const address = /🧧\/?([^\s/`'"<>()[\]，。：:]+)/gu;
+// image address (its file name between the code and the ?p=), as emoji or
+// percent-encoded. The code ends where emoji do.
+const address =
+  /(🧧|%F0%9F%A7%A7)\/?([^\s/`'"<>()[\]，。：:?#]+)(?:\/(?:🖼|%F0%9F%96%BC)(?:\uFE0F|%EF%B8%8F)?(?:\.svg)?)?\/?(?:\?([^\s`'"<>()[\]，。：:#]*))?/giu;
 // A line of its own, “口令：…” (a title that says 口令 is not one), the
 // code-span backticks of older copy dropped.
 const passwordLine = /^[ \t]*口令[ \t]*[：:][ \t]*`?([^\s`]+)`?[ \t]*$/gmu;
+
+const decoded = (text: string) => {
+  try {
+    return decodeURIComponent(text);
+  } catch {
+    // Not encoded (a lone % in it): read as it is.
+    return text;
+  }
+};
+
+/** The first 红包 address in a text, and its 链接参数 as written. */
+function addressIn(text: string) {
+  address.lastIndex = 0;
+  for (let match = address.exec(text); match; match = address.exec(text)) {
+    const activityId = decodeActivityEmoji(decoded(match[2] ?? ""));
+    if (activityId) {
+      // What follows the link in a sentence (！, 】, **) is not its value.
+      const query = (match[3] ?? "").replace(/[^\w%=&-]+$/u, "");
+      const param = pageLinkParamOf(new URLSearchParams(query).get("p"));
+      return { activityId, param };
+    }
+    // Not a 红包's: the next one may stand in what this one took.
+    address.lastIndex = match.index + (match[1] ?? "").length;
+  }
+  return null;
+}
 
 /**
  * Reads a pasted share text back (any form the menu gives out, also as the
@@ -128,17 +161,12 @@ const passwordLine = /^[ \t]*口令[ \t]*[：:][ \t]*`?([^\s`]+)`?[ \t]*$/gmu;
  * neither, so ordinary input stays as it is.
  */
 export function readShareText(text: string): SharedEntry | null {
-  let plain = fromForumEmoji(text);
-  try {
-    plain = decodeURIComponent(plain);
-  } catch {
-    // Not encoded (a lone % in it): read as it is.
-  }
-  let activityId: string | null = null;
-  for (const match of plain.matchAll(address)) {
-    activityId = decodeActivityEmoji(match[1] ?? "");
-    if (activityId) break;
-  }
+  const written = fromForumEmoji(text);
+  const plain = decoded(written);
+  // As written first: decoded, a ?p= that breaks its rule ("a%20b") would
+  // read as the part before the space. Decoded, for a link encoded whole.
+  const { activityId = null, param = null } =
+    addressIn(written) ?? addressIn(plain) ?? {};
   let password: string | null = null;
   for (const match of plain.matchAll(passwordLine)) {
     const checked = passwordSchema.safeParse(match[1] ?? "");
@@ -147,5 +175,5 @@ export function readShareText(text: string): SharedEntry | null {
       break;
     }
   }
-  return activityId || password ? { activityId, password } : null;
+  return activityId || password ? { activityId, param, password } : null;
 }

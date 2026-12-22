@@ -88,34 +88,58 @@ export function restoreForumEmojiAddress() {
 
 const packetPath = new RegExp(`^/?${RED_PACKET}/?([^/]+)/?$`, "u");
 
+/** A 红包's address as read: which one, and its 链接参数 (null for none). */
+export type RedPacketAddress = { id: string; param: string | null };
+
 /**
  * Activity addresses typed into the omnibox: `/🧧/<code>`, `🧧/<code>`,
- * `🧧<code>`, or a full link on this origin.
+ * `🧧<code>`, or a full link on this origin, each with what its `?p=`
+ * carries (docs/liebian-design.md §1).
  */
 export function parseRedPacketAddress(
   input: string,
   origin: string,
-): string | null {
+): RedPacketAddress | null {
   let value = input.trim();
+  let query = "";
   if (/^https?:\/\//iu.test(value)) {
     try {
       const url = new URL(value);
       if (url.origin !== origin || url.username || url.password) return null;
       value = decodeURIComponent(url.pathname);
+      query = url.search;
     } catch {
       return null;
     }
+  } else {
+    const [, path = "", search = ""] = /^([^?#]*)(\?[^#]*)?/u.exec(value) ?? [];
+    value = path;
+    query = search;
   }
   const code = packetPath.exec(value)?.[1];
-  return code ? activityIdFromCode(code) : null;
+  const id = code ? activityIdFromCode(code) : null;
+  if (!id) return null;
+  return { id, param: pageLinkParamOf(new URLSearchParams(query).get("p")) };
 }
 
 /**
  * 链接参数 (docs/liebian-design.md §1): the ?p= of this 红包's page while
- * it is the page open, for the code as submission.link; null otherwise.
+ * it is the page open, for the code as submission.param; null otherwise.
  */
 export function linkParamOn(router: AnyRouter, activityId: string) {
-  const { matches } = router.state;
+  return linkParamIn(router.state.matches, activityId);
+}
+
+/** The same, as it changes; null for no 红包. */
+export function useLinkParam(activityId: string | null) {
+  const matches = useMatches();
+  return activityId === null ? null : linkParamIn(matches, activityId);
+}
+
+function linkParamIn(
+  matches: readonly { routeId: string; params: unknown; search: unknown }[],
+  activityId: string,
+) {
   const leaf = matches[matches.length - 1];
   if (leaf?.routeId !== "/🧧/$code") return null;
   if (
@@ -124,6 +148,15 @@ export function linkParamOn(router: AnyRouter, activityId: string) {
   )
     return null;
   return pageLinkParamOf((leaf.search as { p?: unknown }).p);
+}
+
+/**
+ * A 链接参数 as the 指令框 and the bar write it: whole up to 12 characters,
+ * else its first and last four (up to 64 of them would push the address
+ * out). The address itself has it whole.
+ */
+export function shortLinkParam(param: string) {
+  return param.length > 12 ? `${param.slice(0, 4)}…${param.slice(-4)}` : param;
 }
 
 export function useCurrentActivityId(): string | null {

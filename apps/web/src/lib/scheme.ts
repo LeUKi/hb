@@ -18,7 +18,12 @@ export type SchemeKind =
 export type EntryScheme =
   | { kind: "empty" }
   | ({ kind: "password" } & PasswordInspection)
-  | { kind: "uuid" | "emoji" | "link"; activityId: string }
+  | {
+      kind: "uuid" | "emoji" | "link";
+      activityId: string;
+      /** The address's 链接参数 (?p=); null for none. */
+      param: string | null;
+    }
   | { kind: "topic"; topicId: string; postNumber: number; topicUrl: string }
   | { kind: "command"; query: string };
 
@@ -47,11 +52,12 @@ export function detectScheme(raw: string, origin: string): EntryScheme {
     if ("activityId" in scheme) return scheme;
   }
   const packet = parseRedPacketAddress(raw, origin);
-  if (packet) return { kind: "link", activityId: packet };
+  if (packet)
+    return { kind: "link", activityId: packet.id, param: packet.param };
   const trimmed = raw.trim();
   if (trimmed.startsWith("/")) {
     const legacy = parseActivityLink(origin + trimmed, origin);
-    if (legacy) return { kind: "link", activityId: legacy };
+    if (legacy) return { kind: "link", activityId: legacy, param: null };
   }
   const query = commandQuery(raw);
   if (query !== null) return { kind: "command", query };
@@ -62,7 +68,7 @@ export function detectScheme(raw: string, origin: string): EntryScheme {
       : decodeActivityEmoji(trimmed)
         ? "emoji"
         : "link";
-    return { kind, activityId: entry.id };
+    return { kind, activityId: entry.id, param: null };
   }
   if (entry.kind === "topic") return entry;
   return { kind: "password", ...inspectPassword(raw) };

@@ -310,7 +310,7 @@ test.describe("附带网页", () => {
     await page.setViewportSize({ width: 1440, height: 900 });
     await page.context().grantPermissions(["local-network-access"]);
     await mockSession(page, viewer);
-    // The judge wrote them player.link: their own 分享 carries it.
+    // The judge wrote them player.param: their own 分享 carries it.
     await mock(page, true, note, true, false, {
       pending: "0.00",
       settled: false,
@@ -391,8 +391,22 @@ test.describe("附带网页", () => {
     ).toEqual({ shared: true });
     const share = page.getByRole("dialog", { name: "分享红包" });
     await expect(share).toContainText(
-      "附带网页请你分享这个红包：第一行是附带网页写的，链接末尾带着判定器给你的参数。",
+      "附带网页请你分享这个红包：第一行是附带网页写的。",
     );
+    // The tag beside the title explains itself, as the site's tags do.
+    const tag = share.getByRole("button", { name: "带参数" });
+    await expect(tag).toHaveAccessibleDescription(
+      "这个红包的玩法在链接里加了一段标记，别人从这里打开时会带上它。",
+    );
+    // The bubble's own plate: the dialog's surface is a .glass-pop as well.
+    const bubble = share.locator("span.glass-pop", { hasText: "加了一段标记" });
+    await expect(bubble).toHaveCount(0);
+    await tag.hover();
+    await expect(bubble).toBeVisible();
+    // Esc closes the note alone; the dialog stays.
+    await page.keyboard.press("Escape");
+    await expect(bubble).toHaveCount(0);
+    await expect(share).toBeVisible();
     await share
       .getByRole("group", { name: "发到哪" })
       .getByRole("button", { name: "发到别处" })
@@ -403,7 +417,7 @@ test.describe("附带网页", () => {
     await expect(share).toHaveCount(0);
     // The 红包 page's own 分享 carries it too, without the page's line.
     await page.locator("#share-button").click();
-    await expect(share).toContainText("链接末尾带着判定器给你的参数。");
+    await expect(tag).toBeVisible();
     await expect(share).not.toContainText("附带网页请你分享");
     await share
       .getByRole("group", { name: "发到哪" })
@@ -411,6 +425,34 @@ test.describe("附带网页", () => {
       .click();
     await expect(copied).toContainText("?p=me-2");
     await expect(copied).not.toContainText("是佬友就砍我");
+    // To the 社区: in the code line, and on the 实况图 and its preview.
+    await share
+      .getByRole("group", { name: "发到哪" })
+      .getByRole("button", { name: "发到社区" })
+      .click();
+    await expect(
+      share.getByRole("button", { name: /^红包链接/ }),
+    ).toHaveAttribute("aria-pressed", "true");
+    await expect(share.locator("div.font-mono")).toHaveText(
+      /^\/🧧\/\S+\?p=me-2$/u,
+    );
+    // The 实况图 leads to this 红包, or a click on it would lose the
+    // parameter: no 改链到主贴 for it, though asked for the link.
+    const post = share.getByRole("switch", {
+      name: /^改链到社区里的红包站主贴/,
+    });
+    await post.click();
+    await share.getByRole("button", { name: /^红包实况图/ }).click();
+    await expect(post).toHaveCount(0);
+    await expect(share).toContainText("点图打开这个红包");
+    await expect(share.locator("img[src*='.svg']")).toHaveAttribute(
+      "src",
+      /\.svg\?p=me-2$/,
+    );
+    // The 社区小程序 has no link to carry it: not offered.
+    await expect(
+      share.getByRole("button", { name: /^社区小程序/ }),
+    ).toHaveCount(0);
     await page.keyboard.press("Escape");
     await expect(share).toHaveCount(0);
     // The page cannot set the parameter: the judge does.
@@ -421,7 +463,7 @@ test.describe("附带网页", () => {
           (error: Error) => error.message,
         ),
       ),
-    ).toBe("hb.share：链接参数由判定器写（player.link），这里只收 text");
+    ).toBe("hb.share：链接参数由判定器写（player.param），这里只收 text");
   });
 
   test("hb.me()、hb.now()、hb.login()（judge-page §11.12）：登录的人读到自己的情况和服务器时间；游客 me() 是没登录，login() 要点按钮才弹登录卡片", async ({

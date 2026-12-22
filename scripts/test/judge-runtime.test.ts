@@ -81,6 +81,7 @@ function submission(overrides: Partial<Submission> = {}): Submission {
     state: null,
     params: {},
     player: { pending: 0, state: null, view: null },
+    param: null,
     link: null,
     ...overrides,
   };
@@ -563,7 +564,7 @@ describe("protocol 5 (docs/multi-prize-design.md §3)", () => {
       player: {
         state: { keep: false, value: { tries: 1 } },
         view: { keep: false, value: { summary: "还剩 1 次" } },
-        link: kept,
+        param: kept,
       },
       others: [
         {
@@ -572,7 +573,7 @@ describe("protocol 5 (docs/multi-prize-design.md §3)", () => {
           settle: false,
           state: kept,
           view: { keep: false, value: null },
-          link: kept,
+          param: kept,
           message: "轮到你",
         },
         {
@@ -581,7 +582,7 @@ describe("protocol 5 (docs/multi-prize-design.md §3)", () => {
           settle: true,
           state: kept,
           view: kept,
-          link: kept,
+          param: kept,
           message: undefined,
         },
       ],
@@ -600,40 +601,42 @@ describe("protocol 5 (docs/multi-prize-design.md §3)", () => {
     });
   });
 
-  it("reads player.link and others' link (docs/liebian-design.md §1)", () => {
+  it("reads player.param and others' param (docs/liebian-design.md §1)", () => {
     const reading = readVerdict(
       {
-        player: { link: "10001" },
+        player: { param: "10001" },
         others: [
-          { id: 7, link: null },
-          { id: 8, link: "car_3-a" },
+          { id: 7, param: null },
+          { id: 8, param: "car_3-a" },
+          { id: 9 },
         ],
       },
       share,
     );
     expect(reading).toMatchObject({
-      player: { link: { keep: false, value: "10001" } },
+      player: { param: { keep: false, value: "10001" } },
       others: [
-        { id: 7, link: { keep: false, value: null } },
-        { id: 8, link: { keep: false, value: "car_3-a" } },
+        { id: 7, param: { keep: false, value: null } },
+        { id: 8, param: { keep: false, value: "car_3-a" } },
+        { id: 9, param: { keep: true } },
       ],
     });
     for (const [raw, detail] of [
       [
-        { player: { link: "带中文" } },
-        "player.link 要是 1–64 个字母、数字、- 或 _，清掉写 null",
+        { player: { param: "带中文" } },
+        "player.param 要是 1–64 个字母、数字、- 或 _，清掉写 null",
       ],
       [
-        { player: { link: "x".repeat(65) } },
-        "player.link 要是 1–64 个字母、数字、- 或 _，清掉写 null",
+        { player: { param: "x".repeat(65) } },
+        "player.param 要是 1–64 个字母、数字、- 或 _，清掉写 null",
       ],
       [
-        { player: { link: "" } },
-        "player.link 要是 1–64 个字母、数字、- 或 _，清掉写 null",
+        { player: { param: "" } },
+        "player.param 要是 1–64 个字母、数字、- 或 _，清掉写 null",
       ],
       [
-        { others: [{ id: 7, link: 12345 }] },
-        "others 第 1 项的 link 要是 1–64 个字母、数字、- 或 _，清掉写 null",
+        { others: [{ id: 7, param: 12345 }] },
+        "others 第 1 项的 param 要是 1–64 个字母、数字、- 或 _，清掉写 null",
       ],
     ] as const)
       expect(readVerdict(raw, share)).toEqual({
@@ -642,6 +645,52 @@ describe("protocol 5 (docs/multi-prize-design.md §3)", () => {
     expect(linkOf("a-B_9")).toBe("a-B_9");
     expect(linkOf("a b")).toBeNull();
     expect(linkOf(undefined)).toBeNull();
+  });
+
+  it("still reads link, param's old name, and refuses the two written differently", () => {
+    const written = (name: "param" | "link") =>
+      readVerdict(
+        {
+          player: { [name]: "10001" },
+          others: [
+            { id: 7, [name]: null },
+            { id: 8, [name]: "car_3-a" },
+          ],
+        },
+        share,
+      );
+    expect(written("link")).toEqual(written("param"));
+    // Both, and the same: fine, a null among them too.
+    expect(
+      readVerdict(
+        {
+          player: { param: "a", link: "a" },
+          others: [{ id: 7, param: null, link: null }],
+        },
+        share,
+      ),
+    ).toMatchObject({
+      player: { param: { keep: false, value: "a" } },
+      others: [{ param: { keep: false, value: null } }],
+    });
+    for (const [raw, detail] of [
+      [
+        { player: { param: "a", link: "b" } },
+        "player.param 和 link 写的不一样：link 是 param 的旧名字，只写 param",
+      ],
+      [
+        { others: [{ id: 7, param: "a", link: null }] },
+        "others 第 1 项的 param 和 link 写的不一样：link 是 param 的旧名字，只写 param",
+      ],
+      // What is wrong is said in the name to write.
+      [
+        { player: { link: "带中文" } },
+        "player.param 要是 1–64 个字母、数字、- 或 _，清掉写 null",
+      ],
+    ] as const)
+      expect(readVerdict(raw, share)).toEqual({
+        error: { kind: "invalid", detail },
+      });
   });
 
   it("reads { ok, amount } as short for an add settled at once", () => {
@@ -680,7 +729,7 @@ describe("protocol 5 (docs/multi-prize-design.md §3)", () => {
       [{ player: [] }, "player 要是一个对象，比如 { state, view }"],
       [
         { player: { pending: 1 } },
-        "player 只能有 state、view 和 link，多了 pending",
+        "player 只能有 state、view 和 param，多了 pending",
       ],
       [
         { player: { state: { big: "x".repeat(4100) } } },
@@ -705,7 +754,7 @@ describe("protocol 5 (docs/multi-prize-design.md §3)", () => {
       [{ others: [{ id: 7 }, { id: 7 }] }, "others 里 7 写了两次"],
       [
         { others: [{ id: 7, pending: 1 }] },
-        "others 第 1 项只能有 id、add、settle、state、view、link、message，多了 pending",
+        "others 第 1 项只能有 id、add、settle、state、view、param、message，多了 pending",
       ],
       [
         { others: [{ id: 7, state: { big: "x".repeat(4100) } }] },

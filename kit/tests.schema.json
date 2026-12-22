@@ -68,9 +68,14 @@
         },
         "input": { "$ref": "#/$defs/input" },
         "user": { "$ref": "#/$defs/user" },
+        "param": {
+          "$ref": "#/$defs/param",
+          "description": "第五版：他从带 ?p= 的链接打开红包页时写上，是 submission.param；默认没有（null）"
+        },
         "link": {
-          "$ref": "#/$defs/link",
-          "description": "第五版：他从带 ?p= 的链接打开红包页时写上，是 submission.link；默认没有（null）"
+          "$ref": "#/$defs/param",
+          "description": "旧名字，同 param",
+          "deprecated": true
         },
         "fetch": {
           "description": "这次判定的请求拿到的返回（联网，协议第 9 节），最多 3 个；有请求没写到、写了没用上，这条测试都不通过。测试从不真的联网。",
@@ -99,13 +104,15 @@
             "anyOf": [
               { "required": ["input"] },
               { "required": ["user"] },
+              { "required": ["param"] },
               { "required": ["link"] },
               { "required": ["fetch"] },
               { "required": ["expect"] }
             ]
           }
         }
-      ]
+      ],
+      "not": { "required": ["param", "link"] }
     },
     "time": {
       "description": "毫秒（整数），或带时区的 ISO 时间，比如 \"2026-10-24T12:00:00+08:00\"；不带时区的不认",
@@ -333,9 +340,14 @@
           "type": "integer",
           "minimum": 1
         },
+        "param": {
+          "$ref": "#/$defs/param",
+          "description": "第五版：他从带 ?p= 的链接打开红包页时写上，是 submission.param；默认没有（null）"
+        },
         "link": {
-          "$ref": "#/$defs/link",
-          "description": "第五版：他从带 ?p= 的链接打开红包页时写上，是 submission.link；默认没有（null）"
+          "$ref": "#/$defs/param",
+          "description": "旧名字，同 param",
+          "deprecated": true
         },
         "fetch": {
           "description": "这一步的请求拿到的返回（联网，协议第 9 节），最多 3 个；有请求没写到、写了没用上，这一步都不通过。",
@@ -344,7 +356,8 @@
           "items": { "$ref": "#/$defs/fetchAnswer" }
         },
         "expect": { "$ref": "#/$defs/expect" }
-      }
+      },
+      "not": { "required": ["param", "link"] }
     },
     "expect": {
       "description": "期望：写了才比，不一样的地方一起列出来（什么都不写，就只看能不能跑通）。代码返回协议以外的字段也算不通过。",
@@ -379,17 +392,23 @@
           "minimum": 0
         },
         "player": {
-          "description": "提交的人这次以后自己的状态、只给他看的数据和链接参数：写了 state、view、link 的哪项，那项整份比",
+          "description": "提交的人这次以后自己的状态、只给他看的数据和链接参数：写了 state、view、param 的哪项，那项整份比",
           "type": "object",
           "additionalProperties": false,
           "properties": {
             "state": {},
             "view": { "type": ["object", "null"] },
+            "param": {
+              "description": "他分享时带的链接参数（player.param）；没有写 null",
+              "anyOf": [{ "$ref": "#/$defs/param" }, { "type": "null" }]
+            },
             "link": {
-              "description": "他分享时带的链接参数（player.link）；没有写 null",
-              "anyOf": [{ "$ref": "#/$defs/link" }, { "type": "null" }]
+              "description": "旧名字，同 param",
+              "deprecated": true,
+              "anyOf": [{ "$ref": "#/$defs/param" }, { "type": "null" }]
             }
-          }
+          },
+          "not": { "required": ["param", "link"] }
         },
         "playerIncludes": {
           "description": "同 player，只比写了的键",
@@ -398,10 +417,17 @@
           "properties": {
             "state": { "type": "object" },
             "view": { "type": "object" },
+            "param": {
+              "description": "他分享时带的链接参数（player.param）；没有写 null",
+              "anyOf": [{ "$ref": "#/$defs/param" }, { "type": "null" }]
+            },
             "link": {
-              "anyOf": [{ "$ref": "#/$defs/link" }, { "type": "null" }]
+              "description": "旧名字，同 param",
+              "deprecated": true,
+              "anyOf": [{ "$ref": "#/$defs/param" }, { "type": "null" }]
             }
-          }
+          },
+          "not": { "required": ["param", "link"] }
         },
         "people": {
           "description": "按名字（who、username）：这些人这次以后的样子",
@@ -433,9 +459,14 @@
                 "description": "只给他看的数据，只比写了的键",
                 "type": "object"
               },
-              "link": {
+              "param": {
                 "description": "他分享时带的链接参数；没有写 null",
-                "anyOf": [{ "$ref": "#/$defs/link" }, { "type": "null" }]
+                "anyOf": [{ "$ref": "#/$defs/param" }, { "type": "null" }]
+              },
+              "link": {
+                "description": "旧名字，同 param",
+                "deprecated": true,
+                "anyOf": [{ "$ref": "#/$defs/param" }, { "type": "null" }]
               },
               "message": {
                 "description": "others 这次写给他的话，逐字比；没写给他写 \"\"",
@@ -444,7 +475,8 @@
             },
             "allOf": [
               { "not": { "required": ["state", "stateIncludes"] } },
-              { "not": { "required": ["view", "viewIncludes"] } }
+              { "not": { "required": ["view", "viewIncludes"] } },
+              { "not": { "required": ["param", "link"] } }
             ]
           }
         },
@@ -520,13 +552,19 @@
           "description": "只给他看的数据：{ summary, data }，summary 最多 200 个字，data 最大 4 KB；没有写 null",
           "type": ["object", "null"]
         },
+        "param": {
+          "description": "他分享时带的链接参数（player.param），默认 null",
+          "anyOf": [{ "$ref": "#/$defs/param" }, { "type": "null" }]
+        },
         "link": {
-          "description": "他分享时带的链接参数（player.link），默认 null",
-          "anyOf": [{ "$ref": "#/$defs/link" }, { "type": "null" }]
+          "description": "旧名字，同 param",
+          "deprecated": true,
+          "anyOf": [{ "$ref": "#/$defs/param" }, { "type": "null" }]
         }
-      }
+      },
+      "not": { "required": ["param", "link"] }
     },
-    "link": {
+    "param": {
       "description": "链接参数（第五版）：红包链接后面 ?p= 的值，1–64 个字母、数字、- 或 _",
       "type": "string",
       "pattern": "^[A-Za-z0-9_-]{1,64}$"

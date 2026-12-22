@@ -11,9 +11,10 @@ import {
   plainShareWithPassword,
   type ShareActivity,
   type ShareLink,
+  withLinkParam,
 } from "@hb/contracts";
 import { useLocation } from "@tanstack/react-router";
-import { Check, ChevronRight, Copy, Share, X } from "lucide-react";
+import { Check, ChevronRight, Copy, Link2, Share, X } from "lucide-react";
 import { type ReactNode, useEffect, useId, useRef, useState } from "react";
 import { cn } from "../../lib/cn";
 import { coverTags } from "../../lib/cover-tags";
@@ -28,7 +29,9 @@ import { WindowDialog } from "../shell/window-dialog";
 import { useWindowInfo } from "../shell/window-info";
 import { Button } from "../ui/button";
 import { ChoiceCards, Segmented, Switch } from "../ui/field";
+import { HoverNote } from "../ui/hover-note";
 import { radius, Squircle } from "../ui/squircle";
+import { StatusChip } from "../ui/status-chip";
 import { PanelWait } from "./panel-wait";
 import { useHongbaoPageData } from "./use-hongbao-data";
 
@@ -142,20 +145,31 @@ const sizeOf = (width: number): ActivityImageEmbedSize =>
 
 /**
  * The 红包 page's link, with the 链接参数 its code wrote for this person
- * (player.link, docs/liebian-design.md §1) when it wrote one.
+ * (player.param, docs/liebian-design.md §1) when it wrote one.
  */
-function linkOf(activity: HongbaoActivity, link: string | null) {
-  const url = activityShareUrl(activity.id, window.location.origin);
-  return link ? `${url}?p=${link}` : url;
+function linkOf(activity: HongbaoActivity, param: string | null) {
+  return withLinkParam(
+    activityShareUrl(activity.id, window.location.origin),
+    param,
+  );
 }
 
-/** Why what is shared differs: the 附带网页's line, the code's 链接参数. */
-function shareNote(fromPage: boolean, line: boolean, link: boolean) {
-  const parts = [
-    ...(line ? ["第一行是附带网页写的"] : []),
-    ...(link ? ["链接末尾带着判定器给你的参数"] : []),
-  ].join("，");
-  return fromPage ? `附带网页请你分享这个红包：${parts}。` : `${parts}。`;
+/**
+ * The link carries a 链接参数 its code wrote for them: a tag that explains
+ * itself, in the words the 实况图 has (05 §5).
+ */
+function ParamTag() {
+  return (
+    <HoverNote
+      align="start"
+      note="这个红包的玩法在链接里加了一段标记，别人从这里打开时会带上它。"
+    >
+      <StatusChip>
+        <Link2 className="size-3.5" aria-hidden="true" />
+        带参数
+      </StatusChip>
+    </HoverNote>
+  );
 }
 
 /** What is copied for this choice, and where its links lead. */
@@ -194,6 +208,7 @@ function shareTextOf(
         {
           ...shared,
           ...(activity.judge ? { codePrompt: activity.judge.prompt } : {}),
+          param: own,
         },
         link,
       );
@@ -213,6 +228,7 @@ function shareTextOf(
         sender: activity.author.displayName,
         size: sizeOf(width),
         link: post ? FORUM_POST_URL : url,
+        param: own,
       });
     case "url":
       return url;
@@ -351,25 +367,33 @@ function ShareForm({
   const raw = useCopy();
   const [status, setStatus] = useState("");
   // Asked by the 附带网页: links only, to this 红包 page (not the site's
-  // post), and this time's choice not kept for the next.
+  // post). This time's choice is not kept for the next, nor is one made for
+  // a 链接参数.
   const fromPage = asked !== null;
   const kindsHere = fromPage ? pageKindsOf : kindsOf;
-  // Without a 口令 to show (a guest while it runs), the cards with one go.
-  const kinds = kindsHere[chosen.where].filter(
-    (kind) => !withPassword(kind) || passwords.known.length > 0,
-  );
+  // Without a 口令 to show (a guest while it runs), the cards with one go;
+  // with a 链接参数, the 社区小程序, which has no link to carry it.
+  const kindsIn = (where: Where) =>
+    kindsHere[where].filter(
+      (kind) =>
+        (!withPassword(kind) || passwords.known.length > 0) &&
+        (kind !== "mini" || link === null),
+    );
+  const kinds = kindsIn(chosen.where);
   const kind = kinds.includes(chosen.kind) ? chosen.kind : (kinds[0] ?? "link");
-  const choice = { ...chosen, kind, ...(fromPage ? { post: false } : {}) };
+  // Led to the site's post, a click on the 实况图 would lose its 链接参数.
+  const toPage = fromPage || (kind === "image" && link !== null);
+  const choice = { ...chosen, kind, ...(toPage ? { post: false } : {}) };
   const password = passwords.known[passwordIndex]?.text;
   const text = shareOf(activity, password, choice, asked, link);
   const size = sizeOf(choice.width);
 
   const choose = (change: Partial<Choice>) => {
-    const next = { ...choice, ...change };
+    const next = { ...chosen, kind, ...change };
     if (change.where && change.where !== choice.where)
-      next.kind = kindsHere[change.where][0] ?? "link";
+      next.kind = kindsIn(change.where)[0] ?? "link";
     setChosen(next);
-    if (!fromPage) saveChoice(next);
+    if (!fromPage && link === null) saveChoice(next);
   };
 
   const copied = `已复制${whereNames[choice.where]}的${
@@ -405,9 +429,12 @@ function ShareForm({
   return (
     <div className="flex min-h-0 flex-col">
       <header className="flex items-center justify-between gap-3 px-5 pt-4 pb-3">
-        <h2 id="share-title" className="text-lg font-semibold text-ink">
-          分享红包
-        </h2>
+        <div className="flex min-w-0 items-center gap-2">
+          <h2 id="share-title" className="text-lg font-semibold text-ink">
+            分享红包
+          </h2>
+          {link !== null && <ParamTag />}
+        </div>
         <Button
           variant="ghost"
           size="icon-sm"
@@ -418,9 +445,9 @@ function ShareForm({
           <X />
         </Button>
       </header>
-      {(asked?.text || link) && (
+      {asked?.text && (
         <p className="px-5 pb-3 text-sm text-ink-2">
-          {shareNote(fromPage, Boolean(asked?.text), link !== null)}
+          附带网页请你分享这个红包：第一行是附带网页写的。
         </p>
       )}
       {/* A draft is shared too (05 §5): what the link shows until then. */}
@@ -502,7 +529,7 @@ function ShareForm({
               />
             </Option>
           )}
-          {choice.where === "forum" && kind !== "mini" && !fromPage && (
+          {choice.where === "forum" && kind !== "mini" && !toPage && (
             <Switch
               checked={choice.post}
               onChange={(post) => choose({ post })}
@@ -525,7 +552,7 @@ function ShareForm({
               rounded box (sweep 2026-11-21). */}
           <Panel className="grid min-w-0 gap-2 px-4 py-3.5">
             {kind === "image" ? (
-              <ImagePreview activity={activity} size={size} />
+              <ImagePreview activity={activity} size={size} param={link} />
             ) : kind === "mini" ? (
               <MiniPreview activity={activity} />
             ) : choice.where === "forum" ? (
@@ -804,15 +831,17 @@ function MiniPreview({ activity }: { activity: HongbaoActivity }) {
 function ImagePreview({
   activity,
   size,
+  param,
 }: {
   activity: HongbaoActivity;
   size: ActivityImageEmbedSize;
+  param: string | null;
 }) {
   const largest = ACTIVITY_IMAGE_EMBED_SIZES.at(-1)?.width ?? size.width;
   return (
     <div className="grid min-w-0 justify-items-start gap-2">
       <img
-        src={activityImageUrl(activity.id, window.location.origin)}
+        src={activityImageUrl(activity.id, window.location.origin, { param })}
         alt=""
         width={size.width}
         height={size.height}

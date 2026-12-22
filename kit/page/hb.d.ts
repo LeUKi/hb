@@ -301,7 +301,7 @@ export interface Hb {
     /**
      * 链接参数：看的人打开红包页时，链接后面带的 ?p= 的值（1–64 个字母、数字、
      * - 或 _），没有时 null。只用来显示（比如“你是来帮谁砍的”）：他提交时红包站把它
-     * 交给判定器（submission.link），网页不用转交。谁都能改链接，只能当线索。
+     * 交给判定器（submission.param），网页不用转交。谁都能改链接，只能当线索。
      */
     param: string | null;
   }>;
@@ -346,7 +346,7 @@ export interface Hb {
   /**
    * 请红包页弹出它的分享窗口；所有带附带网页的红包都能用。要在看的人点了网页里的
    * 按钮时调用，否则报错（error.code 是 no_gesture）。链接后面的 ?p= 是判定器给
-   * 这个人写的 player.link，没写就不带；网页定不了它。text 可选：一行字，最多 60 个字，
+   * 这个人写的 player.param，没写就不带；网页定不了它。text 可选：一行字，最多 60 个字，
    * 放在分享内容的第一行；写错了报 TypeError。
    */
   share(options?: { text?: string }): Promise<HbShareResult>;

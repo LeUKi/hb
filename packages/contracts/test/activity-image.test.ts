@@ -79,6 +79,40 @@ const sealOf = (svg: string) =>
   /class="glyph[^"]*"[^>]*>([^<]+)</.exec(svg)?.[1] ?? null;
 
 describe("activity image", () => {
+  it("says 带参数 in the sender's small type, and moves nothing else (05 §6)", () => {
+    // Everything but the mark, its two rules and the spoken words is as
+    // without one: the red, the lacquer, over, opened, a two-line title.
+    const looks: [ActivityImageViewerState, Partial<PublicActivity>][] = [
+      [{ kind: "public" }, {}],
+      [{ kind: "public" }, { participationMode: "code" }],
+      [{ kind: "ended" }, { status: "ended", participationMode: "code" }],
+      [
+        {
+          kind: "claimed",
+          amount: "10.00",
+          claimedAt: renderedAt,
+          paymentStatus: "confirmed",
+        },
+        { title: "冬至快乐，是佬友就砍我一刀再走吧，谢谢" },
+      ],
+    ];
+    for (const [viewer, extra] of looks) {
+      const input = { activity: activity(extra), viewer, renderedAt };
+      const without = renderActivityImage(activityImageInput(input));
+      expect(without).not.toContain("参数");
+      const marked = renderActivityImage(
+        activityImageInput({ ...input, param: true }),
+      );
+      expect(marked.match(/>带参数<\/text>/g)).toHaveLength(1);
+      expect(
+        marked
+          .replace(/\n {6}<g class="param">.*?<\/g>/su, "")
+          .replace(/\n {4}\.param [^\n]*/gu, "")
+          .replace("链接带参数；", ""),
+      ).toBe(without);
+    }
+  });
+
   it("draws a running 红包 for a guest and for a signed-in viewer", () => {
     const guest = image({ kind: "public" });
     expect(sealOf(guest)).toBe("查看");
@@ -453,6 +487,20 @@ describe("activity image address and embed code", () => {
         timeZone: "Etc/GMT+8",
       }),
     ).toBe(`https://hb.example.com/🧧/${code}/🖼️.svg?tz=Etc%2FGMT%2B8`);
+    // The 链接参数 of the link it stands for; one that breaks its rule is
+    // dropped.
+    expect(
+      activityImageUrl(id, "https://hb.example.com", { param: "room-7_a" }),
+    ).toBe(`https://hb.example.com/🧧/${code}/🖼️.svg?p=room-7_a`);
+    expect(
+      activityImageUrl(id, "https://hb.example.com", {
+        timeZone: "UTC",
+        param: "7",
+      }),
+    ).toBe(`https://hb.example.com/🧧/${code}/🖼️.svg?tz=UTC&p=7`);
+    expect(
+      activityImageUrl(id, "https://hb.example.com", { param: "a&b" }),
+    ).toBe(`https://hb.example.com/🧧/${code}/🖼️.svg`);
     expect(() => activityImageUrl(id, "ftp://hb.example.com")).toThrow(
       TypeError,
     );

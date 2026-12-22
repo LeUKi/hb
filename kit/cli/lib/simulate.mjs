@@ -131,15 +131,15 @@ export function printLedger(print, judged) {
   const [self, ...others] = ledger.moves;
   const settledOf = (id) =>
     ledger.settled.find((person) => person.id === id)?.amount;
-  const own = (who, { view, link }) => {
+  const own = (who, { view, param }) => {
     if (!view.keep)
       say(print, `  只给${who}看：${viewText(view.value)}`, "    ");
-    if (!link.keep)
+    if (!param.keep)
       say(
         print,
-        link.value === null
+        param.value === null
           ? `  ${who}的链接参数清掉了`
-          : `  ${who}分享时链接带上 ?p=${link.value}`,
+          : `  ${who}分享时链接带上 ?p=${param.value}`,
         "    ",
       );
   };
@@ -387,7 +387,7 @@ export async function simulateCommand({
       slow ||= late;
       say(
         print,
-        `第 ${index + 1} 次  ${submission.who}${submission.link ? `（从 ?p=${submission.link} 来）` : ""}  ${JSON.stringify(submission.input)}  ${outcome(result)}${late ? `  慢（${result.ms} 毫秒）` : ""}`,
+        `第 ${index + 1} 次  ${submission.who}${submission.param ? `（从 ?p=${submission.param} 来）` : ""}  ${JSON.stringify(submission.input)}  ${outcome(result)}${late ? `  慢（${result.ms} 毫秒）` : ""}`,
       );
       if ("answer" in result) printLogs(print, result.answer.logs);
       if ("refused" in result) continue;

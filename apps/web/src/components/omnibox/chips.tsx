@@ -8,6 +8,7 @@ import {
 } from "lucide-react";
 import { AnimatePresence, motion } from "motion/react";
 import type { Ref } from "react";
+import { shortLinkParam } from "../../lib/activity-route";
 import { ease, useReducedMotionPref } from "../../lib/motion";
 import type { EntryScheme, SchemeKind } from "../../lib/scheme";
 import { schemeLabels } from "../../lib/scheme";
@@ -39,7 +40,8 @@ const schemeTones: Record<SchemeKind, string> = {
  * Leading "protocol" label: icon only while empty (the idle hint's, else the
  * key), icon + name once typed; icons cross-fade. The width animates for
  * real (not a layout scale) so the squircle clip keeps its shape while the
- * chip grows or shrinks.
+ * chip grows or shrinks. An address with a 链接参数 says so after its name,
+ * lighter (02 §3); in a narrow box only the list's row does.
  */
 export function SchemeChip({
   ref,
@@ -55,6 +57,8 @@ export function SchemeChip({
   compact: boolean;
 }) {
   const kind = scheme.kind === "empty" ? null : scheme.kind;
+  const param =
+    "param" in scheme && scheme.param ? shortLinkParam(scheme.param) : null;
   const shown = kind ?? idle;
   const Icon = schemeIcons[shown];
   const reduced = useReducedMotionPref();
@@ -101,10 +105,24 @@ export function SchemeChip({
                 {schemeLabels[kind]}
               </motion.span>
             )}
+            {param && !compact && (
+              <motion.span
+                key="param"
+                initial={{ opacity: 0 }}
+                animate={{ opacity: 1 }}
+                exit={{ opacity: 0 }}
+                transition={{ duration: reduced ? 0 : 0.15 }}
+                className="whitespace-nowrap text-sm font-normal"
+              >
+                <span className="opacity-70">参数 {param}</span>
+              </motion.span>
+            )}
           </AnimatePresence>
         </span>
         <span className="sr-only" aria-live="polite">
-          {kind ? `识别为${schemeLabels[kind]}` : ""}
+          {kind
+            ? `识别为${schemeLabels[kind]}${param ? `，带参数 ${param}` : ""}`
+            : ""}
         </span>
       </motion.span>
     </Squircle>

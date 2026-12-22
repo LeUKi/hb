@@ -5,7 +5,6 @@ import {
   PAGE_IDENTITY_NONCE,
   PAGE_SHARE_TEXT_MAX,
   type PublicActivity,
-  pageLinkParamOf,
 } from "@hb/contracts";
 import { useRouter } from "@tanstack/react-router";
 import { useAtomValue } from "jotai";
@@ -266,6 +265,8 @@ export function usePageBridge(
   frame: RefObject<HTMLIFrameElement | null>,
   url: string,
   activityId: string | null,
+  /** 链接参数 the page was loaded with; another one loads it again. */
+  param: string | null,
 ) {
   const origin = new URL(url).origin;
   const user = useSessionUser();
@@ -395,10 +396,8 @@ export function usePageBridge(
               : { signedIn: false },
             theme: currentTheme(),
             // 链接参数 (docs/liebian-design.md §1.1): the `?p=` this 红包
-            // page was opened with, for the page only.
-            param: state.onPage
-              ? pageLinkParamOf(state.router.state.location.search.p)
-              : null,
+            // page was opened with; its hb.submit() sends the same.
+            param,
             view: state.view,
             me: state.me,
             myView: state.myView,
@@ -423,7 +422,12 @@ export function usePageBridge(
         busy.current.submit = true;
         try {
           reply({
-            value: await state.submitForPage(activityId, ask.input, origin),
+            value: await state.submitForPage(
+              activityId,
+              ask.input,
+              origin,
+              param,
+            ),
           });
         } finally {
           busy.current.submit = false;
@@ -487,7 +491,7 @@ export function usePageBridge(
     };
     window.addEventListener("message", listen);
     return () => window.removeEventListener("message", listen);
-  }, [activityId, frame, origin]);
+  }, [activityId, param, frame, origin]);
 
   // Pushes: the view, the 红包, new lines of 动态 (oldest first).
   const viewText = JSON.stringify(view);

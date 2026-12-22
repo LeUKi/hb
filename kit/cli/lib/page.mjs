@@ -352,7 +352,7 @@ async function openGame({ sandbox, plan, params, hostUrl, cooldown }) {
     );
   };
 
-  const submitNow = async (who, input, link) => {
+  const submitNow = async (who, input, param) => {
     if (who === GUEST)
       return {
         result: { judged: false, reason: "login" },
@@ -390,7 +390,7 @@ async function openGame({ sandbox, plan, params, hostUrl, cooldown }) {
     const judged = await judgeNext(
       scenario,
       // 链接参数: the ?p= of their 红包 page, as the site passes it on.
-      { user, input: input.trim(), at, fetch: [], link: linkOf(link) },
+      { user, input: input.trim(), at, fetch: [], param: linkOf(param) },
       sandbox.run,
     );
     const lines = [];
@@ -453,8 +453,8 @@ async function openGame({ sandbox, plan, params, hostUrl, cooldown }) {
   // started from the same state, and the later one's write lost the other's
   // (2026-11-02, two players digging at once).
   let line = Promise.resolve();
-  game.submit = (who, input, link = null) => {
-    const turn = line.then(() => submitNow(who, input, link));
+  game.submit = (who, input, param = null) => {
+    const turn = line.then(() => submitNow(who, input, param));
     line = turn.catch(() => {});
     return turn;
   };
@@ -479,13 +479,13 @@ async function openGame({ sandbox, plan, params, hostUrl, cooldown }) {
         pending: null,
         settled: null,
         myView: null,
-        link: null,
+        param: null,
         cooldownUntil,
       };
     return {
       cooldownUntil,
-      // What the judge wrote as their player.link: 分享 carries it.
-      link: person.link ?? null,
+      // What the judge wrote as their player.param: 分享 carries it.
+      param: person.param ?? null,
       pending: yuan(person.pending),
       settled: person.settled === null ? null : yuan(person.settled),
       myView: person.view
@@ -715,10 +715,10 @@ export async function startPage({
           game.mine(url.searchParams.get("who"), url.searchParams.get("next")),
         );
       if (request.method === "POST" && url.pathname === "/api/submit") {
-        const { who, input, link } = await bodyOf(request);
+        const { who, input, param } = await bodyOf(request);
         if (typeof who !== "string" || typeof input !== "string")
           return json(response, { error: "who 和 input 要是字符串" }, 400);
-        const answer = await game.submit(who, input, link);
+        const answer = await game.submit(who, input, param);
         print(answer.line);
         for (const line of answer.logs ?? []) print(`    ${line}`);
         return json(response, { ...answer, state: game.state() });
@@ -910,8 +910,8 @@ export async function startPage({
     served,
     /** --play: simulate.json's submissions, judged in order. */
     play: async (say = print) => {
-      for (const { who, input, link } of plan.submissions ?? []) {
-        const answer = await game.submit(who, input, link);
+      for (const { who, input, param } of plan.submissions ?? []) {
+        const answer = await game.submit(who, input, param);
         say(`  ${answer.line}`);
       }
     },

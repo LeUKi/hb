@@ -15,6 +15,12 @@ import { useCurrentActivityId } from "../../lib/activity-route";
 export type Held = {
   forId: string | null;
   url: string | null;
+  /**
+   * 链接参数 (docs/liebian-design.md §1): the `?p=` its 红包 page was opened
+   * with. What the page is told in hb.ready() goes with its hb.submit() too,
+   * and back into the address from the dock: never one here, another there.
+   */
+  param: string | null;
   /** The 红包 author's LINUX DO username: whose page this is. */
   author: string | null;
   /** The 红包's title: what its page is called while put away. */
@@ -26,6 +32,7 @@ export type Held = {
 export const heldAtom = atom<Held>({
   forId: null,
   url: null,
+  param: null,
   author: null,
   title: null,
   open: false,

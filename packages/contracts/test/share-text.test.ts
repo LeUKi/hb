@@ -11,6 +11,7 @@ import {
   plainShareWithPassword,
   readShareText,
   type ShareActivity,
+  withLinkParam,
 } from "../src";
 
 const id = "550e8400-e29b-41d4-a716-446655440000";
@@ -29,6 +30,8 @@ const password = "周末口令2026";
 /** The line links to this 红包's page by default, or to the site's post (05 §5). */
 const page = { page: url };
 const post = { post: FORUM_POST_URL };
+/** 链接参数 (liebian-design §1), at its longest. */
+const param = `kT9x-${"a_".repeat(27)}l7Aq0`;
 
 const nameOf = new Map([...FORUM_EMOJI].map(([name, emoji]) => [emoji, name]));
 /** As the forum hands copied text back: its emoji as :name:. */
@@ -73,6 +76,27 @@ describe("share text (05 §5), written to one rule", () => {
     // Two lines' links, and the image's link and picture.
     expect(addresses).toHaveLength(4);
     for (const address of addresses) expect(address).toMatch(/^[\x21-\x7e]+$/);
+  });
+
+  it("puts the 链接参数 after the path in the code block, also when the line links to the site's post", () => {
+    expect(param).toHaveLength(64);
+    expect(
+      forumShareLink({ ...activity, param }, { page: `${url}?p=${param}` }),
+    ).toBe(
+      [
+        "【周末红包】",
+        "```",
+        `/🧧/${code}?p=${param}`,
+        "```",
+        `复制上面这段，粘贴到[红包页](${href}?p=${param})的输入框即可打开红包。`,
+      ].join("\n"),
+    );
+    expect(forumShareLink({ ...activity, param }, post).split("\n")[2]).toBe(
+      `/🧧/${code}?p=${param}`,
+    );
+    expect(forumShareLink({ ...activity, param: null }, page)).toBe(
+      forumShareLink(activity, page),
+    );
   });
 
   it("puts the path and its 口令 in one code block under the title", () => {
@@ -165,11 +189,13 @@ describe("share text, read back from a paste (02 §6)", () => {
     it(`reads ${name} back`, () => {
       expect(readShareText(text)).toEqual({
         activityId: id,
+        param: null,
         password: expected,
       });
       // Copied out of the forum, its emoji come as :name:.
       expect(readShareText(asCopiedFromForum(text))).toEqual({
         activityId: id,
+        param: null,
         password: expected,
       });
     });
@@ -177,22 +203,25 @@ describe("share text, read back from a paste (02 §6)", () => {
   it("reads the code block's inside alone, and older copy", () => {
     expect(readShareText(`${activityPath(id)}\n口令：${password}`)).toEqual({
       activityId: id,
+      param: null,
       password,
     });
     expect(
       readShareText(
         `【周末红包】\n[\`/🧧/${code}\`](https://linux.do/t/3033290)\n口令：\`${password}\``,
       ),
-    ).toEqual({ activityId: id, password });
+    ).toEqual({ activityId: id, param: null, password });
   });
 
   it("reads a 口令 line alone, and a link percent-encoded", () => {
     expect(readShareText("口令：`周末口令2026`")).toEqual({
       activityId: null,
+      param: null,
       password,
     });
     expect(readShareText(encodeURI(url))).toEqual({
       activityId: id,
+      param: null,
       password: null,
     });
   });
@@ -202,7 +231,95 @@ describe("share text, read back from a paste (02 §6)", () => {
       expect(readShareText(text)).toBeNull();
     expect(readShareText(`【口令：猜猜看】\n/🧧/${code}`)).toEqual({
       activityId: id,
+      param: null,
       password: null,
     });
+  });
+
+  // The same forms with a 链接参数, and what people write around a link.
+  const withParam: [string, string][] = [
+    ["发到社区 · 链接", forumShareLink({ ...activity, param }, page)],
+    ["发到社区 · 链接（主贴）", forumShareLink({ ...activity, param }, post)],
+    [
+      "社区内嵌代码（图里也有）",
+      createActivityImageEmbed({
+        activityId: id,
+        origin,
+        sender: "小满",
+        link: FORUM_POST_URL,
+        param,
+      }),
+    ],
+    ["原始链接", withLinkParam(url, param)],
+    ["编码过的链接", `[红包页](${href}?p=${param})`],
+    ["后面还有别的参数", `${url}?utm_source=x&p=${param}#top`],
+    ["一句话里的链接", `快来，/🧧/${code}?p=${param}，就差你了`],
+  ];
+  for (const [name, text] of withParam)
+    it(`reads the 链接参数 of ${name} back`, () => {
+      const read = { activityId: id, param, password: null };
+      expect(readShareText(text)).toEqual(read);
+      expect(readShareText(asCopiedFromForum(text))).toEqual(read);
+    });
+
+  it("drops what follows a link in a sentence from its ?p=", () => {
+    for (const after of [
+      "！",
+      "!",
+      "？",
+      "?",
+      "、",
+      "；",
+      ";",
+      "...",
+      "……",
+      "~",
+      "）",
+      "】",
+      "」",
+      "》",
+      "”",
+      "|",
+      "**",
+      "帮帮我",
+      "。",
+      ", ",
+      "\n",
+    ])
+      for (const link of [`${url}?p=me-2`, `${href}?p=me-2`])
+        expect(readShareText(`【${link}${after}`), after).toEqual({
+          activityId: id,
+          param: "me-2",
+          password: null,
+        });
+  });
+
+  it("finds a link behind a question mark, or another 🧧", () => {
+    for (const [at, param] of [
+      ["", null],
+      ["?p=me-2", "me-2"],
+    ] as const)
+      for (const text of [
+        `[来玩吗?](${href}${at})`,
+        `来玩吗?${href}${at}`,
+        `来玩吗?${url}${at}`,
+        `抢🧧吗?/🧧/${code}${at}`,
+        `🧧🧧🧧 ${href}${at}`,
+        encodeURIComponent(`${url}${at}`),
+      ])
+        expect(readShareText(text), text).toEqual({
+          activityId: id,
+          param,
+          password: null,
+        });
+  });
+
+  it("reads the 红包 all the same when its ?p= breaks the rule", () => {
+    for (const bad of ["", "不行", "a".repeat(65), "a%20b", "a.b", "100%"])
+      expect(readShareText(`/🧧/${code}?p=${bad}`)).toEqual({
+        activityId: id,
+        param: null,
+        password: null,
+      });
   });
 });

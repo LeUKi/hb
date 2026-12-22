@@ -157,19 +157,21 @@ const announced = (text) => (text === undefined ? "没有动态" : `“${text}�
 
 /** others as read, comparable: what each was written, kept or not. */
 const othersOf = (others) =>
-  others.map(({ id, add, settle, state, view, message }) => ({
+  others.map(({ id, add, settle, state, view, param, message }) => ({
     id,
     add,
     settle,
     state: state.keep ? "不变" : state.value,
     view: view.keep ? "不变" : view.value,
+    param: param.keep ? "不变" : param.value,
     message: message ?? null,
   }));
 
 /**
  * Protocol 5's differences: the recorded answer, read as the site read it,
  * against the replay's — add, settle, the reply, the shared state and
- * view, the one judged's own, others, the line in 动态 and end.
+ * view, the one judged's own (their 链接参数 as read: the records call it
+ * link), others, the line in 动态 and end.
  */
 function ledgerDifferences(recorded, reading, share) {
   const was = readVerdict(recorded, share, LEDGER_PROTOCOL);
@@ -189,10 +191,16 @@ function ledgerDifferences(recorded, reading, share) {
   found.push(
     ...changeDifferences("state", player, reading.player.state, "player.state"),
     ...changeDifferences("view", player, reading.player.view, "player.view"),
+    ...changeDifferences(
+      "param",
+      was.player.param.keep ? {} : { param: was.player.param.value },
+      reading.player.param,
+      "player.param",
+    ),
   );
   if (!sameJson(othersOf(was.others), othersOf(reading.others)))
     found.push(
-      `others 记录是 ${shortJson(recorded.others ?? [], 300)}，重放是 ${shortJson(othersOf(reading.others), 300)}`,
+      `others 记录是 ${shortJson(othersOf(was.others), 300)}，重放是 ${shortJson(othersOf(reading.others), 300)}`,
     );
   if (was.announce !== reading.announce)
     found.push(

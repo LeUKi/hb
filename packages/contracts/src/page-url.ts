@@ -75,10 +75,11 @@ export function attachedPageOf(url: string, autoOpen = false): AttachedPage {
 export const PAGE_IDENTITY_NONCE = /^[A-Za-z0-9._~-]{8,128}$/;
 
 /**
- * 链接参数 (docs/liebian-design.md §1.1): what a 红包 link may carry after
- * `?p=` for its 附带网页 — 1–64 letters, digits, `-` or `_`. The site
- * keeps none of it; the page gets it as `hb.ready().param` and may share a
- * link with its own (`hb.share()`). Anyone can change it: a clue only.
+ * 链接参数 (docs/liebian-design.md §1): what a 红包 link may carry after
+ * `?p=` — 1–64 letters, digits, `-` or `_`. What it means is the
+ * judge's to say, never the site's: the page gets it as
+ * `hb.ready().param`, the judge as `submission.param`. Anyone can change
+ * it: a clue only.
  */
 export const PAGE_LINK_PARAM = /^[A-Za-z0-9_-]{1,64}$/;
 
@@ -90,6 +91,11 @@ export function pageLinkParamOf(value: unknown): string | null {
   return typeof value === "string" && PAGE_LINK_PARAM.test(value)
     ? value
     : null;
+}
+
+/** A 红包's address or link, with its 链接参数 if it has one. */
+export function withLinkParam(address: string, param?: string | null) {
+  return param ? `${address}?p=${param}` : address;
 }
 
 /**

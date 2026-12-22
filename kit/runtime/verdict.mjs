@@ -43,18 +43,26 @@ export const LEDGER_PROTOCOL = 5;
 const KNOWN = new Set(["ok", "amount", "message", "state"]);
 const KNOWN_V4 = new Set([...KNOWN, "view", "announce", "end"]);
 const KNOWN_V5 = new Set([...KNOWN_V4, "add", "settle", "player", "others"]);
-const OTHER_KEYS = ["id", "add", "settle", "state", "view", "link", "message"];
+const OTHER_KEYS = ["id", "add", "settle", "state", "view", "param", "message"];
 
 /**
  * 链接参数 (hb's docs/liebian-design.md §1): what a 红包 link carries after
- * `?p=`, given to the code as `submission.link` and written by it as a
- * person's `link`. Only these characters: nothing in it needs escaping.
+ * `?p=`, given to the code as `submission.param` and written by it as a
+ * person's `param`. Only these characters: nothing in it needs escaping.
+ * Its name was `link` until 2026-12-22: code written before still reads
+ * and writes that (givenParam, readParam).
  */
 export const LINK = /^[A-Za-z0-9_-]{1,64}$/;
 
 /** A link parameter as the site takes it: the string, or null for none. */
 export const linkOf = (value) =>
   typeof value === "string" && LINK.test(value) ? value : null;
+
+/** submission.param, and submission.link, its old name, the same. */
+export const givenParam = (value) => ({
+  param: value ?? null,
+  link: value ?? null,
+});
 const encoder = new TextEncoder();
 
 /**
@@ -155,32 +163,42 @@ function readSettle(raw, name) {
 }
 
 /**
- * A person's own state and view as answered (protocol 5): each
- * `{ keep: true }` or `{ keep: false, value }`, or `{ error }`. `where`
- * comes before their names ("player.", "others 第 1 项的 ").
+ * A person's own state, view and link parameter as answered (protocol 5):
+ * each `{ keep: true }` or `{ keep: false, value }`, or `{ error }`.
+ * `where` comes before their names ("player.", "others 第 1 项的 ").
  */
 function readOwn(raw, where) {
   const state = readState(raw.state, `${where}state`, LIMITS.playerStateBytes);
   if ("error" in state) return state;
   const view = readView(raw.view, `${where}view`, LIMITS.playerViewBytes);
   if ("error" in view) return view;
-  const link = readLink(raw.link, `${where}link`);
-  if ("error" in link) return link;
-  return { state, view, link };
+  const param = readParam(raw, where);
+  if ("error" in param) return param;
+  return { state, view, param };
 }
 
 /**
- * A person's link parameter as answered: `{ keep: true }` when not
- * written, `{ keep: false, value }` (null clears it), or `{ error }`.
+ * A person's link parameter as answered, `param` or its old name `link`:
+ * `{ keep: true }` when neither is written, `{ keep: false, value }` (null
+ * clears it), or `{ error }`, as when the two differ.
  */
-function readLink(raw, name) {
-  if (raw === undefined) return { keep: true };
-  if (raw === null) return { keep: false, value: null };
-  if (typeof raw !== "string" || !LINK.test(raw))
+function readParam(raw, where) {
+  if (
+    raw.param !== undefined &&
+    raw.link !== undefined &&
+    raw.param !== raw.link
+  )
     return {
-      error: `${name} 要是 1–64 个字母、数字、- 或 _，清掉写 null`,
+      error: `${where}param 和 link 写的不一样：link 是 param 的旧名字，只写 param`,
     };
-  return { keep: false, value: raw };
+  const value = raw.param === undefined ? raw.link : raw.param;
+  if (value === undefined) return { keep: true };
+  if (value === null) return { keep: false, value: null };
+  if (typeof value !== "string" || !LINK.test(value))
+    return {
+      error: `${where}param 要是 1–64 个字母、数字、- 或 _，清掉写 null`,
+    };
+  return { keep: false, value };
 }
 
 /**
@@ -192,29 +210,29 @@ export function ownProblem(raw, where) {
   return "error" in read ? read.error : null;
 }
 
-/** `player` as answered (protocol 5): `{ state, view, link }` or `{ error }`. */
+/** `player` as answered (protocol 5): `{ state, view, param }` or `{ error }`. */
 function readPlayer(raw) {
   if (raw === undefined)
     return {
       state: { keep: true },
       view: { keep: true },
-      link: { keep: true },
+      param: { keep: true },
     };
   if (raw === null || typeof raw !== "object" || Array.isArray(raw))
     return { error: "player 要是一个对象，比如 { state, view }" };
   const extra = Object.keys(raw).filter(
-    (key) => key !== "state" && key !== "view" && key !== "link",
+    (key) => !["state", "view", "param", "link"].includes(key),
   );
   if (extra.length > 0)
     return {
-      error: `player 只能有 state、view 和 link，多了 ${extra.join("、")}`,
+      error: `player 只能有 state、view 和 param，多了 ${extra.join("、")}`,
     };
   return readOwn(raw, "player.");
 }
 
 /**
  * `others` as answered (protocol 5, §3.3): each `{ id, add, settle, state,
- * view, link, message }`, or `{ error }`. Whether each may be named is the
+ * view, param, message }`, or `{ error }`. Whether each may be named is the
  * ledger's to say (ledger.mjs othersProblem): this reads the shape.
  */
 function readOthers(raw) {
@@ -229,7 +247,9 @@ function readOthers(raw) {
     const where = `others 第 ${index + 1} 项`;
     if (item === null || typeof item !== "object" || Array.isArray(item))
       return { error: `${where}要是一个对象，比如 { id, add }` };
-    const extra = Object.keys(item).filter((key) => !OTHER_KEYS.includes(key));
+    const extra = Object.keys(item).filter(
+      (key) => !OTHER_KEYS.includes(key) && key !== "link",
+    );
     if (extra.length > 0)
       return {
         error: `${where}只能有 ${OTHER_KEYS.join("、")}，多了 ${extra.join("、")}`,

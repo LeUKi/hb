@@ -10,8 +10,10 @@ import {
   isImageTimeZone,
   type PublicActivity,
   type PublicQuantity,
+  pageLinkParamOf,
   renderActivityImage,
   renderUnavailableActivityImage,
+  withLinkParam,
 } from "@hb/contracts";
 import { and, eq, isNull, sql } from "drizzle-orm";
 import { type Context, Hono } from "hono";
@@ -149,19 +151,25 @@ async function handleImage(
       404,
       renderUnavailableActivityImage("missing"),
     );
-  // Opened in a tab: the 红包's page.
+  // 链接参数 (liebian-design §1): the image says there is one, no more.
+  const param = pageLinkParamOf(context.req.query("p"));
+  // Opened in a tab: the 红包's page, by the link the image stands for.
   if (isDocumentNavigation(context))
     return context.redirect(
-      `/${encodeURIComponent("🧧")}/${encodeURIComponent(encodeActivityEmoji(id))}`,
+      withLinkParam(
+        `/${encodeURIComponent("🧧")}/${encodeURIComponent(encodeActivityEmoji(id))}`,
+        param,
+      ),
       302,
     );
-  return renderImage(context, method, id);
+  return renderImage(context, method, id, param !== null);
 }
 
 async function renderImage(
   context: Context<ApiContext>,
   method: "GET" | "HEAD",
   id: string,
+  param: boolean,
 ) {
   const requestStartedAt = new Date();
   try {
@@ -195,6 +203,7 @@ async function renderImage(
           activity.activity.status === "active",
         renderedAt: new Date(),
         timeZone,
+        param,
       }),
     );
     if (method === "GET")

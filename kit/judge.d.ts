@@ -27,6 +27,8 @@ export interface Submission {
    * 第五版：链接参数。他提交时红包页的链接后面带的 ?p= 的值（1–64 个字母、数字、
    * - 或 _），没有时 null。谁都能改链接，当成他自己输入的来校验
    */
+  param: string | null;
+  /** @deprecated 旧名字，同 param */
   link: string | null;
   /** 判定时间（服务器时钟）；Date.now()、new Date() 都是它 */
   now: number;
@@ -121,11 +123,17 @@ export interface Verdict {
   settle?: boolean;
   /**
    * 这次提交的人自己的：state 最大 4 KB，只有判定器看得到；view 只给他看
-   * （summary 最多 200 个字，data 最大 4 KB）；link 是他分享红包时链接后面带的
+   * （summary 最多 200 个字，data 最大 4 KB）；param 是他分享红包时链接后面带的
    * ?p=（1–64 个字母、数字、- 或 _）。写了哪样就整个换掉哪样，不写不变，
-   * view、link 写 null 是清空
+   * view、param 写 null 是清空
    */
-  player?: { state?: Json; view?: View | null; link?: string | null };
+  player?: {
+    state?: Json;
+    view?: View | null;
+    param?: string | null;
+    /** @deprecated 旧名字，同 param */
+    link?: string | null;
+  };
   /**
    * 同桌的人，最多 10 个：只能写给在这个红包里被判定过、还没结算、在领取范围以内的人
    * （中途被发红包的人加进黑名单的，照样能写），不能写给自己。写了不能写的人，这次判定算出错
@@ -166,6 +174,8 @@ export interface Other {
   /** 只给他看的数据，整个换掉；null 是清空 */
   view?: View | null;
   /** 他分享红包时链接后面带的 ?p=，整个换掉；null 是清空 */
+  param?: string | null;
+  /** @deprecated 旧名字，同 param */
   link?: string | null;
   /** 给他看的一句话，纯文字，最多 100 个字 */
   message?: string;
@@ -638,6 +648,8 @@ export interface TestPlayer {
   /** 只给他看的数据，默认 null */
   view?: View | null;
   /** 他分享时带的链接参数，默认 null */
+  param?: string | null;
+  /** @deprecated 旧名字，同 param */
   link?: string | null;
 }
 
@@ -656,7 +668,9 @@ export interface SingleTest extends TestBase {
   input: string;
   /** 默认 id 10000、username tester、name 同 username、avatar null、level 2、attempts 0 */
   user?: Partial<Submission["user"]>;
-  /** 链接参数：他从带 ?p= 的链接打开时写上，默认没有（submission.link 是 null） */
+  /** 链接参数：他从带 ?p= 的链接打开时写上，默认没有（submission.param 是 null） */
+  param?: string;
+  /** @deprecated 旧名字，同 param */
   link?: string;
   /** 这次判定的请求拿到的返回，最多 3 个；有请求没写到、写了没用上，都不通过 */
   fetch?: FetchAnswer[];
@@ -686,6 +700,8 @@ export interface TestStep {
   /** 这一步以前有人加注了多少分：总奖池和奖池还剩都多这么多（meta.raise） */
   raise?: number;
   /** 链接参数：他从带 ?p= 的链接打开时写上，默认没有 */
+  param?: string;
+  /** @deprecated 旧名字，同 param */
   link?: string;
   /** 这一步的请求拿到的返回，最多 3 个 */
   fetch?: FetchAnswer[];
@@ -709,6 +725,8 @@ export interface TestPart {
   view?: View | null;
   viewIncludes?: { summary?: string; data?: Json };
   /** 他分享时带的链接参数；没有写 null */
+  param?: string | null;
+  /** @deprecated 旧名字，同 param */
   link?: string | null;
 }
 
@@ -730,11 +748,20 @@ export type TestExpect = {
   /** 提交的人结算的金额，还没结算写 null */
   settled?: number | null;
   /** 提交的人这次以后自己的状态、只给他看的数据和链接参数，写了的那项整份比 */
-  player?: { state?: Json; view?: View | null; link?: string | null };
+  player?: {
+    state?: Json;
+    view?: View | null;
+    param?: string | null;
+    /** @deprecated 旧名字，同 param */
+    link?: string | null;
+  };
   /** 同上，只比写了的键 */
   playerIncludes?: {
     state?: { [key: string]: Json };
     view?: { summary?: string; data?: Json };
+    param?: string | null;
+    /** @deprecated 旧名字，同 param */
+    link?: string | null;
   };
   /**
    * 按名字（who、username）：这些人这次以后的样子，message 是 others 这次写给他的话
@@ -837,7 +864,7 @@ export interface JudgeRecords {
     /** Submission.now */
     at: number;
     input: string;
-    /** 第五版：链接参数，他从带 ?p= 的链接提交时才有 */
+    /** 第五版：链接参数（submission.param；记录里叫 link），他从带 ?p= 的链接提交时才有 */
     link?: string;
     /** name、avatar 从 2026-12-22 起有，更早的判定没有 */
     user: Omit<Submission["user"], "name" | "avatar"> &
@@ -847,8 +874,8 @@ export interface JudgeRecords {
     /**
      * 代码的回答（读过以后：message 合并了空白）；写了 state 才有 state。
      * 第四版：写了 view 才有 view，有动态才有 announce，结束了红包才有 end。
-     * 第五版：写了什么就有什么（add、settle、player、others，或者旧写法 ok、amount）；
-     * 每个人的待结算和结算由前面的判定推出来
+     * 第五版：写了什么就有什么（add、settle、player、others，或者旧写法 ok、amount），
+     * 其中的链接参数在记录里叫 link；每个人的待结算和结算由前面的判定推出来
      */
     verdict: {
       ok?: boolean;
@@ -856,7 +883,7 @@ export interface JudgeRecords {
       add?: number;
       settle?: true;
       player?: { state?: Json; view?: View | null; link?: string | null };
-      others?: Other[];
+      others?: (Omit<Other, "param" | "link"> & { link?: string | null })[];
       message?: string;
       state?: Json;
       view?: View | null;

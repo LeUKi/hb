@@ -205,7 +205,7 @@
     },
     /**
      * 请红包页弹出分享窗口；要在看的人点了网页里的按钮时调用。链接后面的 ?p=
-     * 是判定器给这个人写的（player.link）。text 可选：放在分享内容第一行的一句话，
+     * 是判定器给这个人写的（player.param）。text 可选：放在分享内容第一行的一句话，
      * 最多 60 个字。
      */
     async share(options) {
@@ -216,7 +216,7 @@
         );
       if (options?.param !== undefined)
         throw new TypeError(
-          "hb.share：链接参数由判定器写（player.link），这里只收 text",
+          "hb.share：链接参数由判定器写（player.param），这里只收 text",
         );
       const text = options?.text;
       if (
