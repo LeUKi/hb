@@ -285,6 +285,14 @@ describe("share text, read back from a paste (02 §6)", () => {
       "。",
       ", ",
       "\n",
+      "！还差3刀",
+      "（LINUX DO）",
+      "~来2个人",
+      "、b",
+      "!come",
+      "@lafish",
+      "👈3个人",
+      "**abc**",
     ])
       for (const link of [`${url}?p=me-2`, `${href}?p=me-2`])
         expect(readShareText(`【${link}${after}`), after).toEqual({
@@ -292,6 +300,39 @@ describe("share text, read back from a paste (02 §6)", () => {
           param: "me-2",
           password: null,
         });
+  });
+
+  it("reads ?p= behind other parameters, whole or not at all", () => {
+    for (const [query, param] of [
+      ["utm_source=微信&p=me-2", "me-2"],
+      ["a=b~c&p=me-2", "me-2"],
+      [`x=${"1".repeat(390)}&p=abcdefghijkl`, "abcdefghijkl"],
+      ["p=me-2~2个人", "me-2"],
+      ["p=a.b", null],
+      ["p=a+b", null],
+      ["p=a%20b", null],
+      ["p=100%", null],
+      [`p=${"x".repeat(65)}`, null],
+      ["xp=me-2", null],
+    ] as const)
+      expect(readShareText(`${href}?${query}`), query).toEqual({
+        activityId: id,
+        param,
+        password: null,
+      });
+  });
+
+  it("reads a long paste fast, whatever is in it", () => {
+    const from = performance.now();
+    for (const long of [
+      "🧧".repeat(20_000),
+      "🧧抢红包啦！".repeat(4_000),
+      "🧧a?".repeat(10_000),
+      `${url}?p=me-2${"啊".repeat(50_000)}a`,
+      `${url}?p=me-2${".".repeat(50_000)}a`,
+    ])
+      readShareText(long);
+    expect(performance.now() - from).toBeLessThan(1_500);
   });
 
   it("finds a link behind a question mark, or another 🧧", () => {

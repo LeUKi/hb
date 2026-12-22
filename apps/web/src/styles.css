@@ -1,6 +1,5 @@
 @import "tailwindcss" source(".");
 
-/* Reduced motion: the system setting, and the shell's data-motion switch. */
 /* Surfaces without live blur (docs/redesign/09-idle-frames.md §6): the
    browser has none; the system asks for less transparency (macOS 降低透明度,
    Windows 透明效果 off); or an Android touch screen as wide as an unfolded
@@ -24,6 +23,7 @@
   }
 }
 
+/* Reduced motion: the system setting, and the shell's data-motion switch. */
 @custom-variant reduce-motion {
   @media (prefers-reduced-motion: reduce) {
     @slot;
@@ -1057,9 +1057,22 @@
       background: rgb(40 8 14 / 0.42);
     }
   }
-  .desktop-glow {
+  /* The 附带网页's dock: one colour under its bar and below it. */
+  .window-glass.window-glass-split {
     @variant solid {
-      will-change: auto;
+      background: linear-gradient(
+        transparent 0 var(--glass-bar),
+        rgb(252 246 244) var(--glass-bar)
+      );
+    }
+  }
+  /* Its glows stand still there too (desktop-glows.tsx); elsewhere they
+     move, and need their layers. */
+  @supports not (-webkit-touch-callout: none) {
+    @media (pointer: coarse) and (min-width: 600px) {
+      .desktop-glow {
+        will-change: auto;
+      }
     }
   }
 
@@ -1250,6 +1263,15 @@
     --btn-inset: inset 0 1px 3px rgb(42 21 25 / 0.1);
     --btn-drop: none;
   }
+  /* 分享, 附带网页 and the 在看 card float over what scrolls: without the
+     blur its words would show through their faces. */
+  [data-hb-part="viewers"] .btn-secondary,
+  [data-hb-part="actions"] .btn-secondary {
+    @variant solid {
+      --btn-top: rgb(250 238 236 / 0.97);
+      --btn-bottom: rgb(250 238 236 / 0.97);
+    }
+  }
   /* 附带网页 floats over the 红包's cover, red or black lacquer: an 8% tint
      there left it a faint outline, the toggle that closes the page all but
      gone. A near-opaque face greyer than white, pressed in and without the
@@ -1405,6 +1427,9 @@
     box-shadow:
       var(--sq-ring-shadow),
       inset 0 1px 0 rgb(255 255 255 / 1);
+    @variant solid {
+      background-color: #ffffff;
+    }
   }
   .omnibox-chrome[data-chrome="docked-top"] {
     background-color: rgb(42 21 25 / 0.05);
@@ -3370,6 +3395,41 @@ html[data-embed] .build-stamp {
   :root[data-site-dark] .scrim {
     @variant solid {
       background: rgb(0 0 0 / 0.55);
+    }
+  }
+  :root[data-site-dark] .window-bar[data-bleed][data-lacquer] {
+    @variant solid {
+      background-color: rgb(30 24 26 / 0.94);
+    }
+  }
+  :root[data-site-dark] .window-glass.window-glass-split {
+    @variant solid {
+      background: linear-gradient(
+        transparent 0 var(--glass-bar),
+        #1f191b var(--glass-bar)
+      );
+    }
+  }
+  :root[data-site-dark]
+    .omnibox-chrome:is([data-chrome="start"], [data-chrome="expanded"]) {
+    @variant solid {
+      background-color: var(--color-white);
+    }
+  }
+  :root[data-site-dark]
+    :is([data-hb-part="actions"], [data-hb-part="viewers"])
+    .btn-secondary {
+    @variant solid {
+      --btn-top: rgb(46 38 40 / 0.97);
+      --btn-bottom: rgb(46 38 40 / 0.97);
+    }
+  }
+  :root[data-site-dark]
+    [data-hb-part="actions"]
+    .btn-secondary[aria-pressed="true"] {
+    @variant solid {
+      --btn-top: rgb(20 16 17 / 0.97);
+      --btn-bottom: rgb(20 16 17 / 0.97);
     }
   }
 }

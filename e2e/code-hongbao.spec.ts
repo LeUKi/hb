@@ -4364,11 +4364,80 @@ test.describe("附带网页 SDK（judge-page §3、§11.8）", () => {
     await expect(omniboxInput(page)).toHaveValue(`${path}?p=friend-B`);
     await page.keyboard.press("Enter");
     await expect(page).toHaveURL(at("friend-B"));
-    await expect.poll(told).toBe("friend-B");
+    // The frame of the page before may go while it is asked.
+    await expect
+      .poll(() => told().catch(() => "gone"), { timeout: 10_000 })
+      .toBe("friend-B");
     await expect
       .poll(async () => (await submit())?.judged, { timeout: 15_000 })
       .toBe(true);
     expect(state.submissions[1]).toMatchObject({ link: "friend-B" });
+  });
+
+  test("链接参数（liebian-design §1.1）：网页没开过，或者关掉了，再从不带参数的链接打开，它就拿不到以前的参数", async ({
+    page,
+  }) => {
+    test.setTimeout(60_000);
+    const { state } = await mockGame(page);
+    await page.addInitScript(
+      ([key]) => localStorage.setItem("hb.page-submit", JSON.stringify([key])),
+      [`${viewer.id} ${id} https://game.example.com`],
+    );
+    const plain = async () => {
+      await page.getByRole("link", { name: "首页" }).click();
+      const close = page.getByRole("button", { name: /^关闭附带网页/ });
+      if (await close.isVisible()) await close.click();
+      await omniboxInput(page).fill(path);
+      await page.keyboard.press("Enter");
+      await expect(page).toHaveURL(
+        (url) => decodeURIComponent(url.pathname) === path && !url.search,
+      );
+      await expect(page.locator("#page-button")).toBeVisible();
+    };
+    const told = async () => {
+      const frame = page.frame({ url: gameUrl });
+      if (!frame) return undefined;
+      await frame.waitForFunction(() => "hb" in window);
+      return frame.evaluate(() =>
+        (
+          window as unknown as { hb: { ready(): Promise<{ param: unknown }> } }
+        ).hb
+          .ready()
+          .then((ready) => ready.param),
+      );
+    };
+    // Never opened under the friend's link.
+    await openApp(page, `${path}?p=friend-A`);
+    await expect(page.locator("#page-button")).toBeVisible();
+    await plain();
+    await openGame(page);
+    expect(await told()).toBeNull();
+    await page
+      .frame({ url: gameUrl })
+      ?.evaluate(() => (window as unknown as GameWindow).hb.submit("50"));
+    expect(state.submissions).toHaveLength(1);
+    expect(state.submissions[0]).not.toHaveProperty("link");
+    // Opened under it (this browser left it open: it opens by itself), then
+    // closed on its dock.
+    await openApp(page, `${path}?p=friend-A`);
+    await expect.poll(told).toBe("friend-A");
+    await plain();
+    if (!page.frame({ url: gameUrl })) await openGame(page);
+    expect(await told()).toBeNull();
+    // Running with the friend's, come back to by a plain link: left as it
+    // is. Closed there and opened again, it starts with the address's.
+    await openApp(page, `${path}?p=friend-A`);
+    await expect.poll(told).toBe("friend-A");
+    await page.getByRole("link", { name: "首页" }).click();
+    await omniboxInput(page).fill(path);
+    await page.keyboard.press("Enter");
+    await expect(page.locator("#page-button")).toBeVisible();
+    expect(await told()).toBe("friend-A");
+    await page.locator("#page-button").click();
+    await page.getByRole("button", { name: /^关闭附带网页/ }).click();
+    await expect.poll(() => page.frame({ url: gameUrl })).toBeNull();
+    await openGame(page);
+    expect(await told()).toBeNull();
   });
 
   // page-identity-design §3: allowed before 2026-11-01, submitting only.

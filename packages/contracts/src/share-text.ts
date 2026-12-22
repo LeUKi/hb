@@ -121,9 +121,15 @@ export type SharedEntry = {
 
 // 🧧 then its code, wherever it stands: a path, a link, the 内嵌代码's
 // image address (its file name between the code and the ?p=), as emoji or
-// percent-encoded. The code ends where emoji do.
+// percent-encoded. The code ends where emoji do, and is bounded (encoded, it
+// is under 300 characters): a long paste full of 🧧 reads fast too.
 const address =
-  /(🧧|%F0%9F%A7%A7)\/?([^\s/`'"<>()[\]，。：:?#]+)(?:\/(?:🖼|%F0%9F%96%BC)(?:\uFE0F|%EF%B8%8F)?(?:\.svg)?)?\/?(?:\?([^\s`'"<>()[\]，。：:#]*))?/giu;
+  /(🧧|%F0%9F%A7%A7)\/?([^\s/`'"<>()[\]，。：:?#]{1,400})(?:\/(?:🖼|%F0%9F%96%BC)(?:\uFE0F|%EF%B8%8F)?(?:\.svg)?)?\/?/giu;
+/** The ?… right behind an address. */
+const queryBehind = /^\?([^\s`'"<>()[\]，。：:#]*)/u;
+// Its p, as far as it can go: what follows the link in a sentence (！还差3刀,
+// 】, **, ……) is not its value. A dot or a plus inside is, and breaks the rule.
+const paramIn = /(?:^|&)p=([\w%-]*(?:[.+]+[\w%-]+)*)/u;
 // A line of its own, “口令：…” (a title that says 口令 is not one), the
 // code-span backticks of older copy dropped.
 const passwordLine = /^[ \t]*口令[ \t]*[：:][ \t]*`?([^\s`]+)`?[ \t]*$/gmu;
@@ -143,9 +149,9 @@ function addressIn(text: string) {
   for (let match = address.exec(text); match; match = address.exec(text)) {
     const activityId = decodeActivityEmoji(decoded(match[2] ?? ""));
     if (activityId) {
-      // What follows the link in a sentence (！, 】, **) is not its value.
-      const query = (match[3] ?? "").replace(/[^\w%=&-]+$/u, "");
-      const param = pageLinkParamOf(new URLSearchParams(query).get("p"));
+      const query = queryBehind.exec(text.slice(address.lastIndex))?.[1] ?? "";
+      const p = new URLSearchParams(`p=${paramIn.exec(query)?.[1] ?? ""}`);
+      const param = pageLinkParamOf(p.get("p"));
       return { activityId, param };
     }
     // Not a 红包's: the next one may stand in what this one took.

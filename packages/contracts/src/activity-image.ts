@@ -717,12 +717,12 @@ function sealMarkup(
 }
 
 /**
- * 带参数, under the title (05 §6): a small link and the words, in the
+ * 带参数, under the title (05 §6): a small tag and the words, in the
  * sender's size and colour. It takes nobody's place: between the title's
  * second line and the edge, opened or not.
  */
 const PARAM_MARK = `<g class="param">
-        <path transform="translate(176.4 233.1) scale(.716)" d="M9 5h-3a6 6 0 0 0 0 12h3M15 5h3a6 6 0 0 1 0 12h-3M8 11h8"/>
+        <path transform="translate(176.6 232.9) scale(.66)" d="M12.6 2.6A2 2 0 0 0 11.2 2H4a2 2 0 0 0-2 2v7.2a2 2 0 0 0 .6 1.4l8.7 8.7a2.4 2.4 0 0 0 3.4 0l6.6-6.6a2.4 2.4 0 0 0 0-3.4zM7.5 7.5h.01"/>
         <text x="198.6" y="246">带参数</text>
       </g>`;
 
@@ -865,7 +865,7 @@ export function renderActivityImage(input: ActivityImageInput) {
       input.param
         ? `
     .param text { font-size: 15px; fill: ${face.sender}; text-anchor: start; }
-    .param path { fill: none; stroke: ${face.sender}; stroke-width: 2.3; stroke-linecap: round; }`
+    .param path { fill: none; stroke: ${face.sender}; stroke-width: 2.3; stroke-linecap: round; stroke-linejoin: round; }`
         : ""
     }
     .title { font-size: 28px; font-weight: 700; fill: ${face.title}; letter-spacing: .01em; }

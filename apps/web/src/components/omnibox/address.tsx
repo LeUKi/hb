@@ -1,7 +1,7 @@
 import { pageLinkParamOf } from "@hb/contracts";
 import { useLocation, useMatches } from "@tanstack/react-router";
 import { useAtomValue } from "jotai";
-import { Layers, Link2 } from "lucide-react";
+import { Layers, Tag } from "lucide-react";
 import { AnimatePresence, motion, type Variants } from "motion/react";
 import { type ReactNode, useLayoutEffect, useRef, useState } from "react";
 import { useActivityFacts } from "../../lib/activity-facts";
@@ -137,7 +137,7 @@ export function useAddress(compact: boolean): Address {
           )}
           {param && (
             <>
-              <Link2
+              <Tag
                 aria-hidden="true"
                 className="ml-1.5 size-3.5 shrink-0 text-ink-3 @min-[28rem]/address:hidden"
               />

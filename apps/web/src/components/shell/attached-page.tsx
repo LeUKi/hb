@@ -1056,7 +1056,7 @@ function SideWindow({
                 <motion.div
                   key="closing"
                   role="status"
-                  className="absolute inset-0 z-[110] grid place-items-center bg-[rgb(176_18_40/0.45)] text-[#fff] backdrop-blur-md backdrop-saturate-150"
+                  className="absolute inset-0 z-[110] grid place-items-center bg-[rgb(176_18_40/0.45)] text-[#fff] backdrop-blur-md backdrop-saturate-150 solid:bg-[rgb(150_16_34/0.94)]"
                   initial={{ opacity: 0 }}
                   animate={{ opacity: 1 }}
                   exit={{ opacity: 0 }}
@@ -1664,7 +1664,7 @@ function Sheet({
           <motion.div
             key="sheet-scrim"
             aria-hidden="true"
-            className="fixed inset-0 z-30 bg-[rgb(30_0_6/0.28)] backdrop-blur-[3px]"
+            className="fixed inset-0 z-30 bg-[rgb(30_0_6/0.28)] backdrop-blur-[3px] solid:bg-[rgb(30_0_6/0.42)]"
             initial={{ opacity: 0 }}
             animate={{ opacity: 1 }}
             exit={{ opacity: 0 }}
@@ -1822,12 +1822,13 @@ export function AttachedPageLayout({ children }: { children: ReactNode }) {
     const current = store.get(heldAtom);
     // Its own 红包's page, come back to (from the dock) before the 红包 has
     // been read again: what is held stays, still running. A link with
-    // another 链接参数 loads it again; one without leaves it as it is.
+    // another 链接参数 loads it again; one without leaves a page that runs
+    // as it is, and is what one not running starts with.
     if (
       current.forId === activityId &&
       (current.url === pageUrl || !pageKnown)
     ) {
-      if (param !== null && param !== current.param)
+      if (param !== current.param && (param !== null || !held.loaded))
         setHeld((now) => ({ ...now, param }));
       return;
     }
@@ -1850,6 +1851,7 @@ export function AttachedPageLayout({ children }: { children: ReactNode }) {
   }, [
     activityId,
     param,
+    held.loaded,
     pageKnown,
     pageUrl,
     pageAuthor,

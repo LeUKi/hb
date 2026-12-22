@@ -245,6 +245,35 @@ test.describe("安卓的宽触屏", () => {
     for (const glow of unfolded.glows) expect(glow).toMatch(/^auto /);
     await page.waitForTimeout(1_200);
     expect((await look()).glows).toEqual(unfolded.glows);
+    // What the blur kept from showing through covers it by itself: the
+    // 顶栏 over the red cover and the black one, the open 指令框, light and
+    // dark.
+    const seeThrough = () =>
+      page.evaluate(() => {
+        const bar = document.querySelector<HTMLElement>(".window-bar");
+        const box = document.querySelector<HTMLElement>(".omnibox-chrome");
+        if (!bar || !box) throw new Error("NO_BAR");
+        bar.style.transition = box.style.transition = "none";
+        const alpha = (el: HTMLElement) => {
+          const color = getComputedStyle(el).backgroundColor;
+          return Number(/rgba\(.*, ([\d.]+)\)/.exec(color)?.[1] ?? 1);
+        };
+        const root = document.documentElement;
+        const found: number[] = [];
+        for (const dark of [false, true]) {
+          root.toggleAttribute("data-site-dark", dark);
+          bar.dataset.bleed = "";
+          for (const lacquer of [false, true]) {
+            bar.toggleAttribute("data-lacquer", lacquer);
+            found.push(alpha(bar));
+          }
+          found.push(alpha(box));
+        }
+        root.removeAttribute("data-site-dark");
+        return found;
+      });
+    for (const alpha of await seeThrough())
+      expect(alpha).toBeGreaterThanOrEqual(0.9);
     await page.setViewportSize({ width: 384, height: 780 });
     expect((await look()).blurs).toBeGreaterThan(0);
   });

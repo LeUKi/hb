@@ -14,7 +14,7 @@ import {
   withLinkParam,
 } from "@hb/contracts";
 import { useLocation } from "@tanstack/react-router";
-import { Check, ChevronRight, Copy, Link2, Share, X } from "lucide-react";
+import { Check, ChevronRight, Copy, Share, Tag, X } from "lucide-react";
 import { type ReactNode, useEffect, useId, useRef, useState } from "react";
 import { cn } from "../../lib/cn";
 import { coverTags } from "../../lib/cover-tags";
@@ -165,7 +165,7 @@ function ParamTag() {
       note="这个红包的玩法在链接里加了一段标记，别人从这里打开时会带上它。"
     >
       <StatusChip>
-        <Link2 className="size-3.5" aria-hidden="true" />
+        <Tag className="size-3.5" aria-hidden="true" />
         带参数
       </StatusChip>
     </HoverNote>
