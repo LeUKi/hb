@@ -183,3 +183,32 @@ test("闲着的起始页：8 秒没人动以后背景的光停下，没有一直
   expect(await awake(page)).toBe(false);
   expect(await glows()).toEqual(before);
 });
+
+// 不闪 (09-idle-frames §5): with live blurs straight on the screen, Chrome on
+// macOS now and then showed a frame half drawn. No screenshot sees that; this
+// keeps the whole page drawn on its own first, every blur inside it.
+test("看得见背景时整页先画完再交给屏幕，实时模糊都在里面；手机上不用", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await mockSession(page, viewer);
+  await openApp(page, "/");
+  const drawn = () =>
+    page.evaluate(() => ({
+      opacity: getComputedStyle(document.body).opacity,
+      outside: [...document.querySelectorAll("*")].filter(
+        (el) =>
+          getComputedStyle(el).backdropFilter !== "none" &&
+          !document.body.contains(el),
+      ).length,
+      blurs: [...document.querySelectorAll("*")].filter(
+        (el) => getComputedStyle(el).backdropFilter !== "none",
+      ).length,
+    }));
+  const wide = await drawn();
+  expect(wide.opacity).toBe("0.999");
+  expect(wide.outside).toBe(0);
+  expect(wide.blurs).toBeGreaterThan(0);
+  await page.setViewportSize({ width: 390, height: 844 });
+  expect((await drawn()).opacity).toBe("1");
+});

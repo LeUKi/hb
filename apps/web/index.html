@@ -63,6 +63,17 @@
         overflow: clip;
         background: #3a0710;
       }
+      /* The whole page is drawn on its own first, then handed to the screen
+         in one go: straight to the screen, every live blur (backdrop-filter)
+         splits the frame in parts, and Chrome on macOS now and then showed
+         one half drawn while the pointer moved, the windows gone for an
+         instant (docs/redesign/09-idle-frames.md §5). Where the 背景 shows;
+         a phone's window is the screen, without glass. */
+      @media (min-width: 640px) and (min-height: 560px) {
+        body {
+          opacity: 0.999;
+        }
+      }
       /* Absolute, not fixed: iOS Safari colours its strips above and below
          the page from the root's background when the page loads, and a
          fixed loader over it would be what it takes (02 §11). */
