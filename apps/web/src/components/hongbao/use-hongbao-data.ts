@@ -30,6 +30,7 @@ import {
   paymentMoves,
   publicSettled,
 } from "../../lib/live-state";
+import { participationKey } from "../../lib/participation-cache";
 import { useRosterList } from "../../lib/roster";
 import { useIdentity } from "../../lib/session";
 import { useBefore } from "../../lib/use-before";
@@ -90,6 +91,12 @@ function drawing(activity: PublicActivity | undefined) {
   const at = drawDueAt(activity);
   return at !== null && Date.now() < at + 30_000;
 }
+
+/**
+ * At its end a 代码判定红包 settles everyone still in play (结算中): their
+ * pages read their own part again within this, not all at once.
+ */
+const SETTLED_READ_SPREAD_MS = 3_000;
 
 /** On the live channel, a draw not yet pushed drawn is read this past its round. */
 const DRAW_RECHECK_MS = 3_000;
@@ -255,6 +262,9 @@ function publicPoll(
   live: boolean,
   awake: boolean,
 ): number | false {
+  // Ended, still settling everyone (many people, a batch at a time): off
+  // the live channel by now, so it asks, slowly, until that is done.
+  if (activity?.judge?.settling) return awake ? TIMED_POLL_MS : IDLE_POLL_MS;
   return publicSettled(activity)
     ? false
     : // A timed draft's opening, or its going back to a draft, is pushed
@@ -352,6 +362,27 @@ export function useHongbaoPageData(id: string) {
     activity?.draw?.state,
     live,
   );
+  // The end settles whoever is still in play and names nobody: a page that
+  // still has its viewer unsettled reads their own part once more, or it
+  // stayed at 待结算 until reloaded (2026-12-22, a 拼车红包 at its deadline;
+  // docs/judge-protocol-additions.md §9).
+  const client = useQueryClient();
+  const unread =
+    settled &&
+    !activity?.judge?.settling &&
+    participationQuery.data?.standing?.settled === false;
+  useEffect(() => {
+    if (!unread || !userId) return;
+    const timer = setTimeout(
+      () =>
+        void client.invalidateQueries({
+          queryKey: participationKey(userId, id),
+          exact: true,
+        }),
+      Math.random() * SETTLED_READ_SPREAD_MS,
+    );
+    return () => clearTimeout(timer);
+  }, [unread, userId, id, client]);
   // A draft shows no 口令 to others: they are read once it opens. Only a
   // 口令红包 has any: a 代码判定 or 直接领取 one always answered none, read
   // every 15 s by each guest, after each submission and at the end

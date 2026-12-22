@@ -176,6 +176,27 @@ const publicRead = (state: CodeState): PublicActivity => ({
     })),
 });
 
+/** The end settled the viewer with 0.50, whatever they had. */
+function settleAtEnd(state: CodeState) {
+  state.activity = { ...state.activity, status: "ended" };
+  state.standing = { pending: "0.00", settled: true, view: null, link: null };
+  state.claim = {
+    id: "claim-end",
+    activity: {
+      id,
+      title,
+      status: "ended",
+      funding: "balance",
+      participationMode: "code",
+    },
+    rewardType: "ldc",
+    claimedAt: new Date().toISOString(),
+    amount: "0.50",
+    afterClaimInfo: "",
+    judge: { input: "再抽", message: "抽到一张", attempt: 2 },
+  };
+}
+
 /**
  * One 代码判定红包's server, mocked: its reads, 我的记录 twenty at a time,
  * and claims judged as the code above would (42 pays 0.30, capped).
@@ -1155,6 +1176,55 @@ test.describe("代码判定红包", () => {
     await page.keyboard.press("Escape");
     await expect(standing).toContainText("待结算 0.50 LDC");
     await expect(standing).toContainText("抽了 2 张牌");
+
+    // At its end everyone is settled, and nobody told by name: the page
+    // reads their own part once more (judge-protocol-additions §9).
+    const partBefore = state.reads.participation;
+    settleAtEnd(state);
+    sockets[0]?.send(
+      JSON.stringify({ type: "activity", activity: publicRead(state), seq: 2 }),
+    );
+    await expect(page.locator("[data-hb-part=result]")).toContainText("LDC", {
+      timeout: 6_000,
+    });
+    await expect(standing).toBeHidden();
+    expect(state.reads.participation).toBe(partBefore + 1);
+  });
+
+  // Many people settle a batch at a time (judge-protocol-additions §9).
+  test("结束时还在结算中：页面慢慢问，结算完了写出领到多少", async ({
+    page,
+  }) => {
+    await page.clock.install();
+    await mockSession(page, viewer);
+    const state = await mockCodeHongbao(page);
+    state.activity = {
+      ...state.activity,
+      status: "ended",
+      quantity: { mode: "pool", left: "0.70" },
+      reward: { mode: "code", totalAmount: "1.00" },
+    };
+    const ended = { ...state.judge, protocol: 5, unclaimed: "0.70" };
+    state.judge = { ...ended, settling: true };
+    state.standing = {
+      pending: "0.50",
+      settled: false,
+      view: null,
+      link: null,
+    };
+    await mockLive(page);
+    await openApp(page, path);
+    await expect(page.getByText("红包已结束，正在给大家结算…")).toBeVisible();
+    settleAtEnd(state);
+    state.judge = ended;
+    // Not every few seconds: hundreds may wait here.
+    const reads = state.reads.public;
+    await page.clock.fastForward(8_000);
+    expect(state.reads.public).toBe(reads);
+    await page.clock.fastForward(8_000);
+    await expect.poll(() => state.reads.public).toBe(reads + 1);
+    await page.clock.fastForward(3_100);
+    await expect(page.locator("[data-hb-part=result]")).toContainText("LDC");
   });
 
   test("我的记录：页面上最近 3 次，输入直接显示；全部 N 条的弹窗滚到底再读", async ({
