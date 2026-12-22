@@ -32,7 +32,11 @@ import { type ActivityRow, findActivity } from "../activities/storage";
 import { refundStatement } from "../balance/hongbao";
 import type { ApiBindings } from "../env";
 import { attemptWriteStatements } from "../runtime/attempt-cooldown";
-import { allowsRealClaim, readPlatformControls } from "../runtime/controls";
+import {
+  allowsRealClaim,
+  readPlatformControls,
+  stageBalanceHongbao,
+} from "../runtime/controls";
 import {
   decryptString,
   digestPassword,
@@ -425,6 +429,8 @@ export async function settleEnded(env: ApiBindings, activityId: string) {
     if (
       activity.paymentMode === "real" &&
       activity.funding !== "points" &&
+      // Stage's 🐟额红包 settle as they are claimed (runtime/controls.ts).
+      !stageBalanceHongbao(env, activity.funding) &&
       page.results.some((person) => person.pending > 0) &&
       !allowsRealClaim(env, await readPlatformControls(env))
     )

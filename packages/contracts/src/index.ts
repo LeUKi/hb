@@ -1522,7 +1522,8 @@ export type ClaimDetail = Omit<ClaimSummary, "rewardType"> & {
   amount: string;
   payment?: PaymentView;
   /**
-   * 代码判定: what the claimant typed, the code's reply, why the amount is
+   * 代码判定: what the claimant typed, the code's reply (protocol 5: what
+   * it said to them last, maybe with another's judgment), why the amount is
    * not what the code asked (按上限发, 按每份至少发, 最后一份), and on
    * which of their judged submissions it came (第 N 次领到, from 1).
    */

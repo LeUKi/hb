@@ -18,6 +18,7 @@ import {
 import { app } from "../src/app";
 import { readAccount } from "../src/balance/ledger";
 import { listSquare } from "../src/discovery/service";
+import type { ApiBindings } from "../src/env";
 import { judgeTimeline } from "../src/judge/record-views";
 import { stopCodeActivity } from "../src/judge/stop";
 import { createMerchant } from "../src/payments/merchants";
@@ -72,16 +73,20 @@ beforeEach(async () => {
   await give(admin, author, "5.00");
 });
 
-async function open(extra: Partial<ActivityInput> = {}, sender = author) {
+async function open(
+  extra: Partial<ActivityInput> = {},
+  sender = author,
+  on: ApiBindings = bindings,
+) {
   const input = { ...coded({}, { code: GAME, tests: TESTS }), ...extra };
   expect(
     (await check(sender, input.judge?.code, input.judge?.tests)).body.check,
   ).toMatchObject({ passed: true, protocol: 5 });
-  const saved = await createActivity(bindings, sender.id, {
+  const saved = await createActivity(on, sender.id, {
     requestId: crypto.randomUUID(),
     activity: input,
   });
-  return openActivity(bindings, saved.id, sender.id, saved.version);
+  return openActivity(on, saved.id, sender.id, saved.version);
 }
 
 async function submit(
@@ -89,8 +94,9 @@ async function submit(
   user: Actor,
   input: string,
   submissionId: string = crypto.randomUUID(),
+  on: ApiBindings = bindings,
 ) {
-  const result = await claimActivity(bindings, activityId, user.id, {
+  const result = await claimActivity(on, activityId, user.id, {
     submissionId,
     participationMode: "code",
     input,
@@ -317,6 +323,19 @@ describe("能赢好几次 (protocol 5)", () => {
         moved: { added: "0.10", pending: "0.10", settled: false },
       },
     ]);
+    // Their result says what it told them last, with the second's judgment,
+    // not the reply to their own (docs/judge-protocol-additions.md §7).
+    const result = await app.request(
+      `${origin}/api/activities/${opened.id}/claim`,
+      { headers: { Cookie: first.cookie } },
+      bindings,
+    );
+    expect(await result.json()).toMatchObject({
+      claim: {
+        amount: "0.15",
+        judge: { input: "seat 10", message: "开桌了", attempt: 1 },
+      },
+    });
     await rejects(submit(opened.id, stranger, "poke 123"), "JUDGE_FAILED");
     expect(
       await env.DB.prepare(
@@ -419,6 +438,35 @@ describe("能赢好几次 (protocol 5)", () => {
     expect(await readAccount(bindings, author.id)).toMatchObject({
       availableMinor: 470,
       lockedMinor: 0,
+    });
+  });
+
+  it("waits at the deadline while new claims are paused, but not for Stage's 🐟额红包", async () => {
+    // A real one, opened and played on Stage, which pauses real claims.
+    const stage = {
+      ...bindings,
+      APP_ENV: "staging",
+      LDC_NETWORK_MODE: "disabled",
+      LDC_STOP_NEW_CLAIMS: "true",
+    } as const;
+    const opened = await open({}, author, stage);
+    const player = await actor();
+    await submit(opened.id, player, "add 30", undefined, stage);
+    await env.DB.prepare("UPDATE activities SET deadline = ? WHERE id = ?")
+      .bind(Date.now() - 1000, opened.id)
+      .run();
+    expect(
+      await refreshActivityLifecycle(
+        { ...stage, APP_ENV: "production" },
+        opened.id,
+      ),
+    ).toBe(false);
+    expect(await part(opened.id, player)).toMatchObject({ pending: 30 });
+    // As they are claimed there (runtime/controls.ts stageBalanceHongbao).
+    expect(await refreshActivityLifecycle(stage, opened.id)).toBe(true);
+    expect(await part(opened.id, player)).toMatchObject({
+      pending: 0,
+      settled: 30,
     });
   });
 
