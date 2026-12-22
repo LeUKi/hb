@@ -317,17 +317,23 @@ test.describe("附带网页", () => {
       view: null,
       link: "me-2",
     });
-    await page.route("https://puzzle.example.com/**", (route) =>
-      route.fulfill({
+    // What share() said as the page loaded, told to the route before
+    // Playwright runs anything in the frame, which counts as a click there
+    // (as the hb.login() test below).
+    const early: string[] = [];
+    await page.route("https://puzzle.example.com/**", (route) => {
+      const said = new URL(route.request().url()).searchParams.get("early");
+      if (said) early.push(said);
+      return route.fulfill({
         contentType: "text/html; charset=utf-8",
         body: `<!doctype html><title>谜题</title><h1>今日第 3 题</h1><button id="share" type="button">叫佬友来砍</button><script src="${new URL(page.url()).origin}/sdk/v1.js"></script><script>
-          hb.share().then(() => { window.early = "answered"; }, (error) => { window.early = error.code; });
+          hb.share().then(() => "answered", (error) => error.code).then((said) => { new Image().src = "/said?early=" + said; });
           document.getElementById("share").addEventListener("click", () => {
             hb.share({ text: "是佬友就砍我" }).then((answer) => { window.shared = answer; }, (error) => { window.shared = { error: error.code ?? error.message }; });
           });
         </script>`,
-      }),
-    );
+      });
+    });
     // A bare UUID settles on the 红包's address; its 链接参数 stays.
     await openApp(page, `/🧧/${id}?p=990000001`);
     await expect(page).toHaveURL(
@@ -336,6 +342,9 @@ test.describe("附带网页", () => {
         url.searchParams.get("p") === "990000001",
     );
     await page.locator("#page-button").click();
+    // Called as the page loads, with nobody's click: refused, nothing opens.
+    await expect.poll(() => early[0]).toBe("no_gesture");
+    await expect(page.getByRole("dialog", { name: "分享红包" })).toHaveCount(0);
     const frameView = page.frameLocator(
       "iframe[title='puzzle.example.com 的网页']",
     );
@@ -357,16 +366,6 @@ test.describe("附带网页", () => {
           .then((ready) => ready.param),
       ),
     ).toBe("990000001");
-    // Called as the page loads, with nobody's click: refused, nothing opens.
-    await frame.waitForFunction(
-      () => (window as unknown as { early?: string }).early !== undefined,
-    );
-    expect(
-      await frame.evaluate(
-        () => (window as unknown as { early?: string }).early,
-      ),
-    ).toBe("no_gesture");
-    await expect(page.getByRole("dialog", { name: "分享红包" })).toHaveCount(0);
     // From the page's button: the site's own 分享, the page's line first,
     // the judge's parameter for them on the link.
     // Chrome drops a click on a cross-origin frame that has just moved
