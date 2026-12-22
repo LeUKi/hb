@@ -734,7 +734,7 @@ test.describe("代码判定红包", () => {
     await mockSession(page, viewer);
     const state = await mockCodeHongbao(page);
     await mockLive(page);
-    await openApp(page, `${path}?p=car_7`);
+    await openApp(page, `${path}?p=990000007`);
     await seal(page).click();
     const input = omniboxInput(page);
     await input.fill("50");
@@ -743,7 +743,7 @@ test.describe("代码判定红包", () => {
     expect(state.submissions[0]).toMatchObject({
       participationMode: "code",
       input: "50",
-      link: "car_7",
+      link: "990000007",
     });
     // Outside the rule: read as none, nothing sent with it.
     await openApp(page, `${path}?p=${encodeURIComponent("不 行")}`);

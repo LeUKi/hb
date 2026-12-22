@@ -15,6 +15,7 @@ import {
 } from "./lib/activity-route";
 import type { CommandId } from "./lib/commands";
 import { noteEntry } from "./lib/history-trail";
+import { parseSearch, stringifySearch } from "./lib/search-params";
 
 // Routes carry no components: the shell renders views itself so it can run
 // enter/exit animations and keep the single omnibox outside the views.
@@ -546,6 +547,8 @@ export const router = createRouter({
   routeTree,
   defaultPreload: false,
   scrollRestoration: false,
+  parseSearch,
+  stringifySearch,
 });
 
 // Each entry's page, for a subpage's 返回 (lib/history-trail.ts).

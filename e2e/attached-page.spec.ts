@@ -309,11 +309,11 @@ test.describe("附带网页", () => {
       }),
     );
     // A bare UUID settles on the 红包's address; its 链接参数 stays.
-    await openApp(page, `/🧧/${id}?p=sharer-1`);
+    await openApp(page, `/🧧/${id}?p=990000001`);
     await expect(page).toHaveURL(
       (url) =>
         decodeURIComponent(url.pathname) === path &&
-        url.searchParams.get("p") === "sharer-1",
+        url.searchParams.get("p") === "990000001",
     );
     await page.locator("#page-button").click();
     const frameView = page.frameLocator(
@@ -336,7 +336,7 @@ test.describe("附带网页", () => {
           .ready()
           .then((ready) => ready.param),
       ),
-    ).toBe("sharer-1");
+    ).toBe("990000001");
     // Called as the page loads, with nobody's click: refused, nothing opens.
     await frame.waitForFunction(
       () => (window as unknown as { early?: string }).early !== undefined,
