@@ -200,7 +200,10 @@ export type HbMe =
       registered: boolean;
       /** 代码判定红包：待结算，比如 "1.20"；还没被判定过、别的红包时 null */
       pending: string | null;
-      /** 代码判定红包：已经结算了（领到的钱在 claim 里，结算时是 0 则 claim 是 null） */
+      /**
+       * 代码判定红包：已经结算了（领到的钱在 claim 里，结算时是 0 则 claim 是 null）。
+       * 红包结束时还没结算的人一起结算，几秒内 hb.on("me") 告诉网页
+       */
       settled: boolean;
     };
 
