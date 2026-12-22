@@ -102,7 +102,7 @@ function moveText(move, settled) {
     parts.push(settled > 0 ? `结算 ${yuan(settled)}` : "结算，没有领到");
   else if (moved !== 0 || move.after > 0)
     parts.push(`待结算 ${yuan(move.after)}`);
-  else parts.push("没加钱");
+  else parts.push("金额没变");
   const pulled =
     moved === move.add
       ? ""

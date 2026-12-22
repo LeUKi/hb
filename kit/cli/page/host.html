@@ -234,7 +234,7 @@
       function moveText(item) {
         if (item.settled) return item.claimed ? `结算 ${item.amount} ${UNIT}` : "结算，没有领到";
         const added = Number(item.added);
-        if (added === 0) return Number(item.pending) > 0 ? `待结算 ${item.pending} ${UNIT}` : "没领到";
+        if (added === 0) return Number(item.pending) > 0 ? `待结算 ${item.pending} ${UNIT}` : "金额没变";
         return `${added > 0 ? "+" : "−"}${item.added.replace("-", "")} → ${item.pending}`;
       }
 

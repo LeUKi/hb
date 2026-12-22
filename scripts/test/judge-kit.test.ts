@@ -508,7 +508,7 @@ describe("npm run simulate", () => {
     expect(other.lines.slice(2)).not.toEqual(first.lines.slice(2));
     expect(first.lines.slice(0, 1)).toEqual(["测试红包：总奖池 10.00"]);
     expect(first.lines.slice(2)).toEqual([
-      '第 1 次  小明  "flag{guess}"  没加钱  代码的回复：不对',
+      '第 1 次  小明  "flag{guess}"  金额没变  代码的回复：不对',
       expect.stringMatching(
         /^第 2 次 {2}小明 {2}"flag\{n0t_s0_s1mpl3\}" {2}\+\d+\.\d\d · 结算 \d+\.\d\d$/,
       ),
@@ -593,9 +593,9 @@ describe("npm run simulate", () => {
     });
     const { lines } = await run(simulateCommand, { dir });
     expect(lines.slice(2, 6)).toEqual([
-      '第 1 次  小明  "开"  没加钱',
+      '第 1 次  小明  "开"  金额没变',
       "  小明分享时链接带上 ?p=10001",
-      '第 2 次  小红（从 ?p=10001 来）  "砍"  没加钱  代码的回复：帮 10001 砍了',
+      '第 2 次  小红（从 ?p=10001 来）  "砍"  金额没变  代码的回复：帮 10001 砍了',
       "  小明：+0.05 · 待结算 0.05",
     ]);
     expect(lines[6]).toBe("  小明的链接参数清掉了");
@@ -1281,7 +1281,7 @@ export function judge() { return { ok: false }; }`;
     const simulated = await run(simulateCommand, { dir });
     expect(simulated.lines).toContainEqual(
       expect.stringMatching(
-        /^第 1 次 {2}小明 {2}"7" {2}没加钱 {2}代码的回复：不对，范围 1–100/,
+        /^第 1 次 {2}小明 {2}"7" {2}金额没变 {2}代码的回复：不对，范围 1–100/,
       ),
     );
     expect(simulated.lines).toContainEqual(
@@ -1521,7 +1521,7 @@ describe("协议第四版：公开数据、动态和结束", () => {
     const { bomb } = state.value as { bomb: number };
     if (bomb > 1) {
       expect(lines.slice(4, 7)).toEqual([
-        '第 1 次  第1人  "1"  没加钱  代码的回复：安全',
+        '第 1 次  第1人  "1"  金额没变  代码的回复：安全',
         '  公开：安全区间 2–100  data {"low":2,"high":100}',
         "  动态：@第1人 猜了 1，安全",
       ]);
@@ -1938,7 +1938,7 @@ export async function judge({ user }) {
         cooldownUntil: null,
       });
       expect(lines).toContain(
-        '小明  "500"  没加钱  代码的回复：请猜 1 到 100 之间的整数',
+        '小明  "500"  金额没变  代码的回复：请猜 1 到 100 之间的整数',
       );
       // 快进到截止 (kit-simulator-design §2): everyone left settled then.
       const ended = await (
