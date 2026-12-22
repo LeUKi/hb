@@ -13,6 +13,7 @@ import { assertUint64Decimal } from "../payments/real-protocol";
 import { pointsDrawStop, stepOf } from "../points/funding";
 import { pointsTradeNo } from "../points/issuer";
 import { pointsPaymentId, wakeActivityPoints } from "../points/payments";
+import { returnStatement } from "../quota/shares";
 import { drawMoney, timedDrawMoney } from "./draw-storage";
 import { databaseNow } from "./lifecycle";
 import { drawRandomness, RANDOM_VERSION } from "./random-proof";
@@ -441,6 +442,8 @@ export async function publishDrawPlan(env: ApiBindings, activityId: string) {
       ),
       // What the prizes left of a 🐟额红包's pool goes back now.
       ...(balance ? [refundStatement(env, activityId)] : []),
+      // And the 名额 nobody won (docs/send-quota-design.md §2).
+      returnStatement(env, activityId),
     ];
     try {
       await env.DB.batch(statements);

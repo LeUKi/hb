@@ -8,6 +8,8 @@ import {
   CLAIM_SCOPE_LIMITS,
   type ClaimBlocked,
   type ClaimScope,
+  DEADLINE_MAX_DAYS,
+  DEADLINE_MAX_MS,
   DEFAULT_DRAW_COUNTDOWN_SECONDS,
   formatAmount,
   type HumanCheckMethod,
@@ -236,6 +238,20 @@ const unitMs: Record<TimeUnit, number> = {
   hours: 3_600_000,
   days: 86_400_000,
 };
+
+/**
+ * Another unit for the same length of time: 24 小时 is 1 天. One that is not
+ * whole in it keeps its number: 3 typed before 天 was picked is 3 天.
+ */
+export function withTimeUnit(
+  timing: FormState["timing"],
+  unit: TimeUnit,
+): FormState["timing"] {
+  const typed = timing.value.trim();
+  const value = (Number(typed) * unitMs[timing.unit]) / unitMs[unit];
+  const whole = /^\d+$/.test(typed) && value > 0 && Number.isSafeInteger(value);
+  return { ...timing, unit, value: whole ? String(value) : timing.value };
+}
 
 function localInput(at: number) {
   const date = new Date(at - new Date(at).getTimezoneOffset() * 60_000);
@@ -650,6 +666,8 @@ export function issuesOf(
   money: AmountUnit = LDC_UNIT,
   /** Opened or timed: its amounts are as saved, 每人上限 or not. */
   fixed = false,
+  /** When it opens: the time 定时开放 chose, or at once. */
+  opensAt = now,
 ): Issue[] {
   const issues: Issue[] = [];
   const add = (field: string, message: string) =>
@@ -786,6 +804,12 @@ export function issuesOf(
           : "截止时间要晚于现在",
       );
   }
+  // Every 红包 ends (docs/send-quota-design.md §7).
+  if (!fixed && durationMs(form, opensAt) > DEADLINE_MAX_MS)
+    add(
+      form.timing.kind === "duration" ? "hb-timing-value" : "hb-timing-at",
+      `最长 ${DEADLINE_MAX_DAYS} 天`,
+    );
 
   for (const [field, label, text] of [
     ["hb-before-info", "红包说明", form.beforeInfo],

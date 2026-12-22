@@ -65,6 +65,8 @@ export const publicationMessages = {
     "商户的 Client ID 或密钥没通过检查，换好才能开放，草稿已保存。",
   MERCHANT_CREDENTIALS_UNAVAILABLE:
     "暂时查不了商户的密钥，草稿已保存，请稍后再试。",
+  SHARE_QUOTA_INSUFFICIENT: "这一周能发的份数不够，草稿已保存。",
+  DEADLINE_TOO_LONG: "截止时间最长 90 天，改短了才能开放，草稿已保存。",
   BALANCE_HONGBAO_PAUSED: "🐟额红包暂时关闭，草稿已保存。",
   BALANCE_INSUFFICIENT: "🐟额可用不够，草稿已保存。",
   CODE_HONGBAO_PAUSED: "代码判定红包暂时关闭，草稿已保存。",

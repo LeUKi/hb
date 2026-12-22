@@ -85,6 +85,15 @@ export async function mockSession(
             : { user: null, csrfToken: null, attemptCooldown: null },
         }),
   );
+  // 发放份数 not limited, as while its switch is off; a spec that limits
+  // them answers this itself (docs/send-quota-design.md §6).
+  await page.route("**/api/me/share-quota", (route) =>
+    route.fulfill({ json: { quota: { limited: false } } }),
+  );
+  // Its settings, a section of 网站设置, stay out of the other specs' way.
+  await page.route("**/api/admin/share-quota/settings", (route) =>
+    route.fulfill({ status: 404, json: { error: {} } }),
+  );
 }
 
 /** Sign-in leaves for LINUX DO: answer it here instead of following it. */

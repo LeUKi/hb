@@ -3009,6 +3009,182 @@ export const judgeSettingChanges = sqliteTable(
 );
 
 /**
+ * 发放份数额度 (docs/send-quota-design.md §3, §4, §6): one versioned row, its
+ * switch off until the 站长 turns it on.
+ */
+export const shareQuotaSettings = sqliteTable(
+  "share_quota_settings",
+  {
+    id: text("id").primaryKey(),
+    version: integer("version").notNull(),
+    enabled: integer("enabled", { mode: "boolean" }).notNull().default(false),
+    weeklyShares: integer("weekly_shares").notNull().default(3000),
+    weeklySharesPlus: integer("weekly_shares_plus").notNull().default(3800),
+    /** 额度包: a small and a large one, their prices in 分 of 🐟. */
+    smallShares: integer("small_shares").notNull().default(100),
+    smallMinor: integer("small_minor").notNull().default(1000),
+    largeShares: integer("large_shares").notNull().default(1000),
+    largeMinor: integer("large_minor").notNull().default(9000),
+    packDays: integer("pack_days").notNull().default(14),
+    updatedAt: integer("updated_at").notNull(),
+    updatedByUserId: text("updated_by_user_id"),
+  },
+  (table) => [
+    check("share_quota_settings_singleton", sql`${table.id} = 'global'`),
+    check(
+      "share_quota_settings_valid",
+      sql`typeof(${table.version}) = 'integer' AND ${table.version} >= 1 AND ${table.enabled} IN (0, 1)
+        AND typeof(${table.weeklyShares}) = 'integer' AND ${table.weeklyShares} BETWEEN 1 AND 1000000
+        AND typeof(${table.weeklySharesPlus}) = 'integer' AND ${table.weeklySharesPlus} BETWEEN 1 AND 1000000
+        AND typeof(${table.smallShares}) = 'integer' AND ${table.smallShares} BETWEEN 1 AND 1000000
+        AND typeof(${table.largeShares}) = 'integer' AND ${table.largeShares} BETWEEN 1 AND 1000000
+        AND typeof(${table.smallMinor}) = 'integer' AND ${table.smallMinor} >= 1
+        AND typeof(${table.largeMinor}) = 'integer' AND ${table.largeMinor} >= 1
+        AND typeof(${table.packDays}) = 'integer' AND ${table.packDays} BETWEEN 1 AND 365`,
+    ),
+  ],
+);
+
+export const shareQuotaSettingChanges = sqliteTable(
+  "share_quota_setting_changes",
+  {
+    id: text("id").primaryKey(),
+    actorUserId: text("actor_user_id").notNull(),
+    previousVersion: integer("previous_version").notNull(),
+    nextVersion: integer("next_version").notNull(),
+    /** The settings before and after, as JSON. */
+    previous: text("previous").notNull(),
+    next: text("next").notNull(),
+    createdAt: integer("created_at").notNull(),
+  },
+  (table) => [
+    uniqueIndex("share_quota_setting_changes_version_unique").on(
+      table.nextVersion,
+    ),
+    index("share_quota_setting_changes_time_idx").on(table.createdAt, table.id),
+  ],
+);
+
+/**
+ * 额度包 bought (§4): one row a purchase, paid by the 转账 it names. What is
+ * left of it is its shares less what share_quota_pack_uses took.
+ */
+export const shareQuotaPacks = sqliteTable(
+  "share_quota_packs",
+  {
+    id: text("id").primaryKey(),
+    userId: text("user_id")
+      .notNull()
+      .references(() => users.id),
+    transferId: text("transfer_id")
+      .notNull()
+      .references(() => balanceTransfers.id),
+    shares: integer("shares").notNull(),
+    amountMinor: integer("amount_minor").notNull(),
+    createdAt: integer("created_at").notNull(),
+    expiresAt: integer("expires_at").notNull(),
+  },
+  (table) => [
+    uniqueIndex("share_quota_packs_transfer_unique").on(table.transferId),
+    index("share_quota_packs_user_idx").on(table.userId, table.expiresAt),
+    check(
+      "share_quota_packs_valid",
+      sql`typeof(${table.shares}) = 'integer' AND ${table.shares} >= 1
+        AND typeof(${table.amountMinor}) = 'integer' AND ${table.amountMinor} >= 1
+        AND ${table.expiresAt} > ${table.createdAt}`,
+    ),
+  ],
+);
+
+/**
+ * What a 红包 (or a 加注's 加名额) took of its opener's 份数 (§2): `units`
+ * in all, `pack_units` of them from 额度包, the rest from the free ones of
+ * the week it opens in. Given back whole when its 定时开放 is taken back,
+ * or for the 份 nobody took once it has ended: 额度包 first, so of the free
+ * ones it keeps units - MAX(pack_units, returned_units). `released_at`:
+ * settled, nothing more comes back.
+ */
+export const shareQuotaUses = sqliteTable(
+  "share_quota_uses",
+  {
+    id: text("id").primaryKey(),
+    userId: text("user_id")
+      .notNull()
+      .references(() => users.id),
+    activityId: text("activity_id")
+      .notNull()
+      .references(() => activities.id),
+    raiseId: text("raise_id").references(() => activityRaises.id),
+    /** Monday 0:00 in Beijing of the week it opens in, and when it opens. */
+    weekAt: integer("week_at").notNull(),
+    opensAt: integer("opens_at").notNull(),
+    /** Its 份, from this place in the 红包 on (a 加名额 comes after). */
+    firstPosition: integer("first_position").notNull(),
+    shares: integer("shares").notNull(),
+    /** How long it stays open, 3 days at least: shares × this ÷ 3 days. */
+    rateMs: integer("rate_ms").notNull(),
+    units: integer("units").notNull(),
+    packUnits: integer("pack_units").notNull(),
+    returnedUnits: integer("returned_units").notNull().default(0),
+    createdAt: integer("created_at").notNull(),
+    releasedAt: integer("released_at"),
+  },
+  (table) => [
+    uniqueIndex("share_quota_uses_activity_unique")
+      .on(table.activityId)
+      .where(sql`${table.raiseId} IS NULL AND ${table.releasedAt} IS NULL`),
+    uniqueIndex("share_quota_uses_raise_unique")
+      .on(table.raiseId)
+      .where(sql`${table.raiseId} IS NOT NULL`),
+    index("share_quota_uses_activity_idx").on(table.activityId),
+    index("share_quota_uses_week_idx").on(
+      table.userId,
+      table.weekAt,
+      table.units,
+      table.packUnits,
+      table.returnedUnits,
+    ),
+    check(
+      "share_quota_uses_valid",
+      sql`typeof(${table.shares}) = 'integer' AND ${table.shares} >= 1 AND ${table.firstPosition} >= 0
+        AND typeof(${table.rateMs}) = 'integer' AND ${table.rateMs} >= 259200000
+        AND typeof(${table.units}) = 'integer' AND ${table.units} >= ${table.shares}
+        AND typeof(${table.packUnits}) = 'integer' AND ${table.packUnits} BETWEEN 0 AND ${table.units}
+        AND typeof(${table.returnedUnits}) = 'integer' AND ${table.returnedUnits} BETWEEN 0 AND ${table.units}`,
+    ),
+  ],
+);
+
+/** Which 额度包 a use took from, the first to expire first (`seq`). */
+export const shareQuotaPackUses = sqliteTable(
+  "share_quota_pack_uses",
+  {
+    useId: text("use_id")
+      .notNull()
+      .references(() => shareQuotaUses.id),
+    packId: text("pack_id")
+      .notNull()
+      .references(() => shareQuotaPacks.id),
+    seq: integer("seq").notNull(),
+    units: integer("units").notNull(),
+    returned: integer("returned").notNull().default(0),
+  },
+  (table) => [
+    primaryKey({ columns: [table.useId, table.seq] }),
+    index("share_quota_pack_uses_pack_idx").on(
+      table.packId,
+      table.units,
+      table.returned,
+    ),
+    check(
+      "share_quota_pack_uses_valid",
+      sql`${table.seq} >= 0 AND typeof(${table.units}) = 'integer' AND ${table.units} >= 1
+        AND typeof(${table.returned}) = 'integer' AND ${table.returned} BETWEEN 0 AND ${table.units}`,
+    ),
+  ],
+);
+
+/**
  * 用量记录 (§7): a 判定器 (its Dynamic Worker's ID) the first time it is
  * used on a UTC day, as Cloudflare bills them, and what used it that day.
  * Whose it is and which 红包 come from the first use (a deploy before

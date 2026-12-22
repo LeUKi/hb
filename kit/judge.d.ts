@@ -409,7 +409,7 @@ export interface HongbaoRules {
   total?: { min?: number; max?: number; default?: number };
   /** 不起作用了：第五版没有每份至少 */
   minEach?: { min?: number; default?: number };
-  /** 默认的截止时长（从开放算起） */
+  /** 默认的截止时长（从开放算起），最长 90 天 */
   deadline?: { value: number; unit: "minutes" | "hours" | "days" };
   /** 领取提示的默认值，最多 40 个字 */
   prompt?: string;

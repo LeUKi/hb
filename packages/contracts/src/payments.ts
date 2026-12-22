@@ -153,6 +153,10 @@ export type Merchant = {
 } & ({ mode: "simulation"; scenario: SimulationScenario } | { mode: "real" });
 export type LdcOpeningBlockedReason =
   | "REAL_LDC_NOT_ENABLED"
+  /** 发放份数额度 (docs/send-quota-design.md §2): not enough that week. */
+  | "SHARE_QUOTA_INSUFFICIENT"
+  /** It would stay open past 90 days (docs/send-quota-design.md §7). */
+  | "DEADLINE_TOO_LONG"
   /** 三方积分红包 (docs/third-party-points-design.md §5): its switch is off. */
   | "POINTS_HONGBAO_PAUSED"
   /** 三方积分红包: its system is paused, under review or retired. */

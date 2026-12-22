@@ -17,9 +17,12 @@ import {
 } from "../../lib/raise-plan";
 import { keepRaiseReturn } from "../../lib/raise-return";
 import type { SessionUser } from "../../lib/session";
+import { useRereadShareQuota, useShareQuota } from "../../lib/share-quota";
+import { shortOfShares } from "../../lib/share-quota-plan";
 import { amountText } from "../../lib/units";
 import { useKeptOnceRequest } from "../balance/transfer";
 import { useOmniboxController } from "../omnibox/use-omnibox-controller";
+import { ShareQuotaLine, ShortOfSharesDialog } from "../quota/share-packs";
 import { ConfirmDialog } from "../shell/confirm-dialog";
 import { Button } from "../ui/button";
 import { ButtonLink } from "../ui/button-link";
@@ -38,6 +41,7 @@ const movedCodes = new Set([
   "RAISE_CHANGED",
   "RAISE_SHARES_TOO_SMALL",
   "RAISE_TOO_SMALL",
+  "SHARE_QUOTA_INSUFFICIENT",
 ]);
 
 /** Where a 加注 whose answer never came is kept (useKeptOnceRequest). */
@@ -93,8 +97,24 @@ export function RaiseDialog({
     plan.minor !== null &&
     available !== null &&
     plan.minor > available;
+  // 加名额 are one's own 份 this week (docs/send-quota-design.md §2).
+  const shareQuota = useShareQuota(user.id, open && form.kind === "shares");
+  const shortShares =
+    retrying || form.kind !== "shares" || plan.minor === null
+      ? null
+      : shortOfShares(
+          shareQuota,
+          {
+            shares: ask?.count ?? ask?.amounts?.length ?? 0,
+            unit: facts.draw ? "个名额" : "份",
+          },
+          Date.now(),
+        );
+  const [shortOpen, setShortOpen] = useState(false);
+  const rereadShares = useRereadShareQuota(user.id);
   const ready =
-    retrying || (plan.minor !== null && available !== null && !short);
+    retrying ||
+    (plan.minor !== null && available !== null && !short && !shortShares);
   const change = (patch: Partial<RaiseForm>) => {
     setForm((current) => ({ ...current, ...patch }));
     setMoved(null);
@@ -121,6 +141,7 @@ export function RaiseDialog({
       onClose();
     } catch (failure) {
       once.settle(failure);
+      rereadShares();
       if (refused(failure) && movedCodes.has(failure.code ?? "")) {
         setMoved(failure.message);
         setConfirming(false);
@@ -208,6 +229,7 @@ export function RaiseDialog({
           errorOf={errorOf}
         />
       </Swap>
+      <ShareQuotaLine short={shortShares} onOpen={() => setShortOpen(true)} />
       <Available
         state={
           available === null
@@ -233,6 +255,11 @@ export function RaiseDialog({
             />
           ) : null
         }
+      />
+      <ShortOfSharesDialog
+        open={shortOpen}
+        short={shortShares}
+        onClose={() => setShortOpen(false)}
       />
       <ConfirmDialog
         open={confirming}

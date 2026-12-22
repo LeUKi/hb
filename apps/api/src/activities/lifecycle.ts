@@ -2,6 +2,7 @@ import { ARCHIVE_DELAY_MS } from "@hb/contracts";
 import { refundStatement } from "../balance/hongbao";
 import type { ApiBindings } from "../env";
 import { settleEnded } from "../judge/ledger";
+import { returnStatement } from "../quota/shares";
 import { activityObject } from "../runtime/objects";
 import { refreshTimedDraw } from "./draw-service";
 import { activityConflict, invalidActivity } from "./errors";
@@ -40,6 +41,8 @@ export async function refreshActivityLifecycle(
           AND outcome = 'pending')`).bind(activityId),
     // A 🐟额红包 that has ended gives back what nobody took.
     refundStatement(env, activityId),
+    // Its unclaimed 份 too (docs/send-quota-design.md §2).
+    returnStatement(env, activityId),
     env.DB.prepare(`UPDATE activities SET archived_at = ended_at + ?, version = version + 1, updated_at = ${databaseNow}
       WHERE id = ? AND reward_type = 'ldc' AND deleted_at IS NULL AND ended_at IS NOT NULL AND archived_at IS NULL AND (draw_state IS NULL OR draw_state IN ('completed','empty'))
         AND ${settled("activities.id")} AND ended_at + ? <= ${databaseNow}`).bind(

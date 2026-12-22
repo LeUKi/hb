@@ -297,6 +297,7 @@ export function AmountStep({
   judgeRefusesPoints,
   raised,
   setting = null,
+  shares,
   after,
 }: {
   form: FormState;
@@ -312,6 +313,8 @@ export function AmountStep({
   /** 📝: 加注 on it so far (docs/raise-design.md §3.8), and its shares now. */
   raised?: { amount: string; shares: number };
   setting?: SourceSetting;
+  /** Its 份 against what is left this week (send-quota-design §5). */
+  shares?: ReactNode;
   /** Under it all: 代码判定's 试一试 when its 判定器 has no params step. */
   after?: ReactNode;
 }) {
@@ -333,6 +336,7 @@ export function AmountStep({
         errorOf={errorOf}
         locked={locked}
       />
+      {shares}
       {/* The fields keep the numbers it opened with. */}
       {raised && added !== null && total !== null && (
         <p className="px-1 text-sm text-ink-2 tabular-nums">

@@ -1,5 +1,10 @@
 import { describe, expect, it } from "vitest";
-import { ADMIN_DIAGNOSTIC_THRESHOLDS, adminThresholdText } from "../src";
+import {
+  ADMIN_DIAGNOSTIC_THRESHOLDS,
+  adminAuditCursorPattern,
+  adminAuditTypeSchema,
+  adminThresholdText,
+} from "../src";
 
 // The 站长's checks (redesign/07 §10): the numbers the API counts and
 // filters by, and the words the pages name them with (sweep 2026-11-21).
@@ -25,5 +30,19 @@ describe("the 站长's thresholds", () => {
     expect(adminThresholdText(minutes(120))).toBe("两小时");
     expect(adminThresholdText(minutes(24 * 60))).toBe("二十四小时");
     expect(adminThresholdText(minutes(150))).toBe("150 分钟");
+  });
+});
+
+describe("操作记录's cursor", () => {
+  it("takes a page that ends on any kind of change, and nothing else", () => {
+    const id = "33333333-1111-4222-8333-444444444444";
+    for (const type of adminAuditTypeSchema.options)
+      expect(adminAuditCursorPattern.test(`1797900000000:${type}:${id}`)).toBe(
+        type !== "all",
+      );
+    expect(adminAuditCursorPattern.test(`1797900000000:other:${id}`)).toBe(
+      false,
+    );
+    expect(adminAuditCursorPattern.test("1797900000000:roadmap:")).toBe(false);
   });
 });

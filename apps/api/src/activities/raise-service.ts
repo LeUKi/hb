@@ -26,6 +26,12 @@ import { tableRow } from "../db/rows";
 import { activities, activityRaises } from "../db/schema";
 import type { ApiBindings } from "../env";
 import {
+  checkTake,
+  outOfShares,
+  roomText,
+  takeStatements,
+} from "../quota/shares";
+import {
   allowsRealClaim,
   controlsOf,
   type PlatformControls,
@@ -575,12 +581,31 @@ export async function raiseActivity(
   // 开奖证明 checks that (§6.2). After every judgment too: a replay tells by
   // the times which of them had it in the pool (judge/records.ts).
   const now = Math.max(facts.now, facts.lastTakenAt + 1);
+  // 加名额 are its maker's 份 this week (docs/send-quota-design.md §2),
+  // each as one: how long the 红包 stays open was not theirs to set.
+  const raiseId = crypto.randomUUID();
+  const take = {
+    userId,
+    activityId,
+    raiseId,
+    shares: plan.shareCount,
+    firstPosition: row.totalCount,
+    opensAt: now,
+    openMs: 0,
+  };
+  const checked = plan.shareCount > 0 ? await checkTake(env, take) : null;
+  if (checked && !checked.enough)
+    refuse(
+      409,
+      "SHARE_QUOTA_INSUFFICIENT",
+      `你${roomText(checked.room)}，不够加 ${plan.shareCount} 份。`,
+    );
   const sealed =
     plan.shareCount > 0 && sealedQueue(row, money)
       ? await sealBatch(env, activityId, seq, money, plan)
       : null;
   const raise: RaiseRow = {
-    id: crypto.randomUUID(),
+    id: raiseId,
     activityId,
     userId,
     seq,
@@ -632,6 +657,9 @@ export async function raiseActivity(
         now,
       ),
       ...raiseStatements(env, raise, row.authorId),
+      ...(checked
+        ? takeStatements(env, take, checked.room, checked.units, now)
+        : []),
       ...inventory,
       balancedStatement(env, row, plan),
       // It takes effect here (activities_raise_guard). Not its version: the
@@ -655,6 +683,12 @@ export async function raiseActivity(
     const written = earlierOf(again, digest);
     if (written) return { raise: written, added: true, authorId: row.authorId };
     planOf(env, again, input);
+    if (outOfShares(error))
+      refuse(
+        409,
+        "SHARE_QUOTA_INSUFFICIENT",
+        "你这一周能发的份数不够加这么多。",
+      );
     // A statement refused, so the whole batch was: nothing was taken. The
     // 红包 moved between the read and the write, or a trigger holds it.
     if (String(error).includes("malformed JSON")) changed();

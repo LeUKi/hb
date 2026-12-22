@@ -3,6 +3,7 @@
 // its place, as many rows as there are, nothing of what they say.
 import type { ApiBindings } from "../env";
 import { readJudgeSettings } from "../judge/settings";
+import { plusWeeklyShares } from "../quota/settings";
 import { memberOf } from "./invites";
 import { plusFeatures, plusJudgeLimits } from "./plus-features";
 import { transferAccess } from "./transfers";
@@ -18,11 +19,12 @@ export async function plusOf(
   userId: string,
   topupOpen: boolean | Promise<boolean>,
 ) {
-  const [access, member, judge, open] = await Promise.all([
+  const [access, member, judge, open, weekly] = await Promise.all([
     transferAccess(env, userId),
     memberOf(env, userId),
     readJudgeSettings(env),
     topupOpen,
+    plusWeeklyShares(env),
   ]);
   const plus = access.allowed;
   const limits = plusJudgeLimits(judge);
@@ -31,8 +33,8 @@ export async function plusOf(
     owner: access.owner,
     invitedBy: member?.invitedBy ?? null,
     since: member?.since ?? null,
-    features: plus ? plusFeatures(limits, open, access.owner) : null,
-    featureCount: plusFeatures(limits, open).length,
+    features: plus ? plusFeatures(limits, open, weekly, access.owner) : null,
+    featureCount: plusFeatures(limits, open, weekly).length,
     /** 转入对所有人开放 is on: 转入 is everyone's, not one of PLUS's. */
     topupOpen: open,
   };

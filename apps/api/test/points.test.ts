@@ -51,6 +51,7 @@ import {
   createSystem,
   pauseSystem,
   requireSystem,
+  retireSystem,
   reviewSystem,
   setRateByAdmin,
   submitSystem,
@@ -715,6 +716,46 @@ describe("三方积分红包", () => {
       end_reason: "points",
       points_stop_reason: "key_removed",
     });
+  });
+
+  it("gives back the 份 nobody took at once, however 三方积分 ends it (send-quota-design.md §2)", async () => {
+    await online();
+    await env.DB.prepare(
+      "UPDATE share_quota_settings SET enabled=1,version=version+1",
+    ).run();
+    const ended = async (end: (id: string) => Promise<unknown>) => {
+      const hongbao = await opened({
+        mode: "fixed",
+        totalAmount: "30",
+        count: 3,
+      });
+      const taker = await actor();
+      issuer.open(taker.externalId, taker.username, 0);
+      const { claim: taken } = await claim(hongbao.id, taker);
+      const use = () =>
+        env.DB.prepare(
+          "SELECT units,returned_units AS returned FROM share_quota_uses WHERE activity_id=?",
+        )
+          .bind(hongbao.id)
+          .first();
+      expect(await use()).toEqual({ units: 3, returned: 0 });
+      await end(taken.payment?.id ?? "");
+      expect(await use()).toEqual({ units: 3, returned: 2 });
+    };
+    try {
+      await ended(async (payment) => {
+        issuer.open(sender.externalId, sender.username, 0);
+        expect(await run(payment)).toBe("failed");
+        issuer.open(sender.externalId, sender.username, 100_00);
+      });
+      await ended(() => removeKey(bindings, sender.id, systemId));
+      await saveKey(bindings, sender.id, systemId, "sender-key");
+      await ended(() => retireSystem(bindings, owner.id, systemId, false));
+    } finally {
+      await env.DB.prepare(
+        "UPDATE share_quota_settings SET enabled=0,version=version+1",
+      ).run();
+    }
   });
 
   it("lists the keys one has pasted for 我的, never the key, gone once removed (§8)", async () => {

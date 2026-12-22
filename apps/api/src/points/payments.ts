@@ -12,6 +12,7 @@ import {
 import { ActivityError } from "../activities/errors";
 import type { ApiBindings } from "../env";
 import { noticePointsEnded } from "../notices/events";
+import { returnStatement } from "../quota/shares";
 import { activityObject } from "../runtime/objects";
 import { issuerQuery, issuerTransfer, pointsTradeNo } from "./issuer";
 import { keySecret, readKey } from "./keys";
@@ -207,6 +208,8 @@ function stopStatements(
         version=version+1,updated_at=?1
        WHERE id=?3 AND funding='points' AND ended_at IS NULL`,
     ).bind(now, reason, activityId),
+    // Its unclaimed 份 go back (docs/send-quota-design.md §2).
+    returnStatement(env, activityId),
     env.DB.prepare(
       `UPDATE points_payments SET status='failed',reason='stopped',next_run_at=NULL,
         lease_token=NULL,lease_until=NULL,done_at=?1,updated_at=?1

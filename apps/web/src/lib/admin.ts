@@ -13,8 +13,11 @@ import type {
   AttemptRateLimitsResponse,
   JudgeSettingChange,
   JudgeSettings,
+  ShareQuotaSettingChange,
+  ShareQuotaSettings,
   UpdateAttemptRateLimitsInput,
   UpdateJudgeSettingsInput,
+  UpdateShareQuotaSettingsInput,
 } from "@hb/contracts";
 import {
   keepPreviousData,
@@ -292,6 +295,52 @@ export function useJudgeUsage() {
     queryFn: ({ signal }) =>
       readAdmin<AdminJudgeUsage>("judge/usage", {}, signal),
     retry: false,
+  });
+}
+
+export type ShareQuotaSettingsResponse = {
+  settings: ShareQuotaSettings;
+  recentChanges: ShareQuotaSettingChange[];
+};
+
+/** 发放份数's settings (docs/send-quota-design.md §6). */
+export function useShareQuotaSettings() {
+  const identity = useAdminIdentity();
+  return useQuery({
+    queryKey: adminKey(identity, "share-quota", "settings"),
+    queryFn: ({ signal }) =>
+      readAdmin<ShareQuotaSettingsResponse>("share-quota/settings", {}, signal),
+    retry: false,
+    staleTime: 0,
+    refetchOnWindowFocus: true,
+  });
+}
+
+export function useSaveShareQuotaSettings(csrfToken: string) {
+  const identity = useAdminIdentity();
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: async (input: UpdateShareQuotaSettingsInput) =>
+      readResponse<{ settings: ShareQuotaSettings }>(
+        await fetch("/api/admin/share-quota/settings", {
+          method: "PUT",
+          headers: {
+            "Content-Type": "application/json",
+            "X-CSRF-Token": csrfToken,
+          },
+          body: JSON.stringify(input),
+          cache: "no-store",
+        }),
+      ),
+    // Saved, or someone saved first, or no answer: what is saved now.
+    onSettled: () =>
+      Promise.all(
+        [["share-quota", "settings"], ["audit"]].map((rest) =>
+          queryClient.invalidateQueries({
+            queryKey: adminKey(identity, ...rest),
+          }),
+        ),
+      ),
   });
 }
 

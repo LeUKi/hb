@@ -21,6 +21,7 @@ import { activityCode } from "../../lib/activity-route";
 import { hapticForTone } from "../../lib/haptics";
 import { useCurrentMerchant } from "../../lib/merchants";
 import { type SessionUser, sessionUserOf } from "../../lib/session";
+import { useRereadShareQuota } from "../../lib/share-quota";
 import { savedDraftAtom } from "../../lib/store";
 import {
   type FormState,
@@ -136,6 +137,7 @@ export function useSubmit({
   const writes = useActivityWrites(user.id, csrfToken, activity?.id);
   const opener = useActivityOpening(user.id, csrfToken);
   const { merchant } = useCurrentMerchant(user.id);
+  const rereadShares = useRereadShareQuota(user.id);
   // Opened, or timed to open: it changes as an opened one (scheduled-opening §2).
   const opened = Boolean(
     activity && (activity.status !== "draft" || activity.scheduledOpenAt),
@@ -273,6 +275,7 @@ export function useSubmit({
         setSavedDraft({ id: saved.id, scheduled: true });
         goTo(result.activity, "activity");
       } catch (error) {
+        rereadShares();
         const reason = failureText(error, "网络或服务出了问题。");
         const note: Notice = {
           tone: "danger",
@@ -292,6 +295,7 @@ export function useSubmit({
       } catch (error) {
         if (error instanceof DOMException && error.name === "AbortError")
           return;
+        rereadShares();
         const reason = failureText(error, "网络或服务出了问题。");
         // The draft is saved either way: said once (07 §1, 没有完成).
         const note: Notice = {

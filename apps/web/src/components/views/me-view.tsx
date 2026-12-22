@@ -23,6 +23,7 @@ import {
   useIdentity,
   useSessionUser,
 } from "../../lib/session";
+import { useShareQuota } from "../../lib/share-quota";
 import { authErrorAtom } from "../../lib/store";
 import { useMyTips } from "../../lib/tips";
 import { PersonalTokensSection } from "../account/personal-tokens";
@@ -38,6 +39,7 @@ import {
   Panel,
 } from "../page/page";
 import { Bone, PageLoad, queriesLoad, readFailed } from "../page/page-state";
+import { WeekShares } from "../quota/share-packs";
 import { useSignOut } from "../shell/identity-check";
 import { ldc } from "../tips/tip-card";
 import { Avatar } from "../ui/avatar";
@@ -113,6 +115,7 @@ function Me({ user }: { user: SessionUser }) {
   useHashTarget();
   const profile = useAccountProfile(user);
   const summary = useHistorySummary(user.id);
+  const shareQuota = useShareQuota(user.id);
   // The first page of 我发的 carries the counts (草稿 among them). Read as
   // the page opens, never polled here: it was read every 15 s for that
   // one number (sweep 2026-11-21). It is 红包记录's own 全部 list, so
@@ -198,7 +201,7 @@ function Me({ user }: { user: SessionUser }) {
             </MoreLink>
           }
         >
-          <Panel className="p-5">
+          <Panel className="flex flex-col gap-4 p-5">
             {/* Two by two on a phone: what went out, then what came in. */}
             <Facts
               items={[
@@ -247,6 +250,10 @@ function Me({ user }: { user: SessionUser }) {
                 },
               ]}
             />
+            {/* Only while 份 are limited (docs/send-quota-design.md §5). */}
+            <Reveal show={shareQuota !== undefined}>
+              {shareQuota && <WeekShares quota={shareQuota} />}
+            </Reveal>
           </Panel>
         </PageSection>
 

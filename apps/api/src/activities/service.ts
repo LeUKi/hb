@@ -103,6 +103,12 @@ import {
 } from "../points/funding";
 import { readSystem } from "../points/systems";
 import {
+  checkTake,
+  outOfShares,
+  retakeStatements,
+  staysTooLong,
+} from "../quota/shares";
+import {
   allowsRealOpening,
   readPlatformControls,
   simulatesPayments,
@@ -316,6 +322,20 @@ function deadlineDurationMs(deadline: ActivityInput["deadline"]) {
   return Number.isSafeInteger(duration) && duration > 0 ? duration : null;
 }
 
+/**
+ * How long it would stay open from `at` (docs/send-quota-design.md §7): a
+ * 限时开奖 by its latest draw. NaN when its deadline says nothing usable.
+ */
+export function openMsFrom(config: StoredConfig, at: number) {
+  if (config.deadline.mode === "at") return Date.parse(config.deadline.at) - at;
+  if (
+    config.money.mode === "timed_draw" &&
+    config.money.countdownSeconds !== undefined
+  )
+    return config.money.countdownSeconds * 1000;
+  return deadlineDurationMs(config.deadline) ?? Number.NaN;
+}
+
 function sameDeadlineConfig(
   left: ActivityInput["deadline"],
   right: ActivityInput["deadline"],
@@ -465,6 +485,48 @@ async function openingBlockedReason(
   row: ActivityRow,
 ): Promise<LdcOpeningBlockedReason | undefined> {
   if (row.openedAt !== null || row.rewardType !== "ldc") return undefined;
+  return (
+    (await fundingBlockedReason(env, row)) ??
+    (await sharesBlockedReason(env, row, Date.now()))
+  );
+}
+
+/**
+ * Open too long, or more 份 than its week has left, opened now (docs/
+ * send-quota-design.md §2, §7). One timed to open was held to both then.
+ */
+async function sharesBlockedReason(
+  env: ApiBindings,
+  row: ActivityRow,
+  now: number,
+): Promise<LdcOpeningBlockedReason | undefined> {
+  if (row.scheduledOpenAt !== null) return undefined;
+  const openMs = openMsFrom(configuration(row), now);
+  if (staysTooLong(openMs)) return "DEADLINE_TOO_LONG";
+  // Past its deadline, or without 份 yet: opening says so itself.
+  if (row.participationMode === "code" || !(openMs > 0) || row.totalCount < 1)
+    return undefined;
+  const checked = await checkTake(env, openingTake(row, now, openMs));
+  return checked && !checked.enough ? "SHARE_QUOTA_INSUFFICIENT" : undefined;
+}
+
+export const openingTake = (
+  row: ActivityRow,
+  opensAt: number,
+  openMs: number,
+) => ({
+  userId: row.authorId,
+  activityId: row.id,
+  shares: row.totalCount,
+  firstPosition: 0,
+  opensAt,
+  openMs,
+});
+
+async function fundingBlockedReason(
+  env: ApiBindings,
+  row: ActivityRow,
+): Promise<LdcOpeningBlockedReason | undefined> {
   if (row.funding === "balance") {
     if (timedDrawMoney(row) && env.LDC_TIMED_DRAW_ENABLED !== "true")
       return "TIMED_DRAW_NOT_ENABLED";
@@ -1677,6 +1739,19 @@ export async function openActivity(
   if (!Number.isSafeInteger(deadline) || deadline > 8_640_000_000_000_000)
     invalidActivity("开奖时间超出有效范围");
   if (deadline <= now) invalidActivity("截止时间必须晚于正式开放时间");
+  // 90 days at most, and its 份 of this week's (docs/send-quota-design.md
+  // §2, §7). Opened at the time it was timed to, both were settled then.
+  const onTime = row.scheduledOpenAt !== null && row.scheduledOpenAt <= now;
+  if (!onTime && staysTooLong(deadline - now))
+    throw new ActivityError(
+      409,
+      "DEADLINE_TOO_LONG",
+      publicationMessages.DEADLINE_TOO_LONG,
+    );
+  const taken =
+    onTime || coded
+      ? []
+      : await retakeStatements(env, openingTake(row, now, deadline - now), now);
   const config = {
     ...storedConfig(checked.data),
     // 三方积分: its system as it is now, as it opens.
@@ -1737,6 +1812,7 @@ export async function openActivity(
     await env.DB.batch([
       activityWriteGuard(env.DB, id, authorId, version),
       ...(sealed?.before ?? []),
+      ...taken,
       // 代码判定's params and seed are sealed now; the opening checks the
       // seed is there.
       ...(opening?.declarations && "values" in opening.read
@@ -1818,6 +1894,12 @@ export async function openActivity(
           : blocked === "BALANCE_INSUFFICIENT"
             ? await insufficientMessage(env, authorId)
             : publicationMessages[blocked],
+      );
+    if (outOfShares(error))
+      throw new ActivityError(
+        409,
+        "SHARE_QUOTA_INSUFFICIENT",
+        publicationMessages.SHARE_QUOTA_INSUFFICIENT,
       );
     if (publicationMerchant) {
       const latestMerchant = await ownedMerchant(

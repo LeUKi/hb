@@ -15,6 +15,7 @@ import {
 } from "@hb/contracts";
 import type { ApiBindings } from "../env";
 import { readJudgeSettings } from "../judge/settings";
+import { plusWeeklyShares } from "../quota/settings";
 import { sha256Hex } from "../security/crypto";
 import { findUserByUsername } from "../users/find";
 import { balanceError } from "./errors";
@@ -272,6 +273,7 @@ export async function readInvite(
     features: plusFeatures(
       plusJudgeLimits(await readJudgeSettings(env)),
       settings.topupOpenEnabled,
+      await plusWeeklyShares(env),
     ),
     viewer: viewer
       ? {

@@ -47,6 +47,7 @@ export function ScheduleLine({
 export function ScheduleDialog({
   open,
   at,
+  suggest = null,
   fish,
   deadline,
   onClose,
@@ -56,6 +57,8 @@ export function ScheduleDialog({
 }: {
   open: boolean;
   at: number | null;
+  /** The time to start from instead: the week with room for its 份. */
+  suggest?: number | null;
   /** A 🐟额红包: its 🐟 is locked when timed (§3). */
   fish: boolean;
   /** A deadline set at a time: opening comes before it. */
@@ -79,6 +82,7 @@ export function ScheduleDialog({
         <ScheduleBody
           titleId={titleId}
           at={at}
+          suggest={suggest}
           fish={fish}
           deadline={deadline}
           onClose={onClose}
@@ -93,6 +97,7 @@ export function ScheduleDialog({
 function ScheduleBody({
   titleId,
   at,
+  suggest,
   fish,
   deadline,
   onClose,
@@ -101,6 +106,7 @@ function ScheduleBody({
 }: {
   titleId: string;
   at: number | null;
+  suggest: number | null;
   fish: boolean;
   deadline?: number;
   onClose: () => void;
@@ -108,7 +114,7 @@ function ScheduleBody({
   busy: boolean;
 }) {
   const [value, setValue] = useState(() =>
-    localInput(at ?? suggested(Date.now())),
+    localInput(suggest ?? at ?? suggested(Date.now())),
   );
   const [error, setError] = useState<string | null>(null);
   const done = () => {

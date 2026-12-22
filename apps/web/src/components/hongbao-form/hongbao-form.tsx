@@ -24,7 +24,15 @@ import { scrollBehavior } from "../../lib/motion";
 import { closeOverlay, openOverlay } from "../../lib/overlay";
 import { clockLabel } from "../../lib/roster-time";
 import type { SessionUser } from "../../lib/session";
+import { useShareQuota } from "../../lib/share-quota";
+import {
+  longDeadlineHint,
+  type SharesAsked,
+  shortLine,
+  shortOfShares,
+} from "../../lib/share-quota-plan";
 import { shownAmount } from "../../lib/units";
+import { ShareQuotaLine, ShortOfSharesDialog } from "../quota/share-packs";
 import { LeaveGuard } from "../shell/leave-guard";
 import { useWindowInfo } from "../shell/window-info";
 import { Button } from "../ui/button";
@@ -47,6 +55,7 @@ import {
   blockedFormOf,
   carriedPage,
   convertApplies,
+  durationMs,
   emptyForm,
   type FormState,
   formOf,
@@ -172,6 +181,12 @@ export function HongbaoForm({
   const over = activity?.status === "ended" || activity?.status === "archived";
   const [scheduleAt, setScheduleAt] = useState<number | null>(null);
   const [scheduleOpen, setScheduleOpen] = useState(false);
+  // Opened from 还差 N 份: the week with room for it, filled in.
+  const [suggestAt, setSuggestAt] = useState<number | null>(null);
+  const openSchedule = (suggest: number | null = null) => {
+    setSuggestAt(suggest);
+    setScheduleOpen(true);
+  };
   const [cancelSchedule, setCancelSchedule] = useState(false);
   const scheduleWrites = useActivityWrites(user.id, csrfToken, activity?.id);
   // What was typed here when the sign-in ended (kept-form.ts), taken once:
@@ -429,9 +444,30 @@ export function HongbaoForm({
     );
   });
   const issues = [
-    ...issuesOf(withDefaultTitle(form), undefined, formUnit, fixed),
+    ...issuesOf(
+      withDefaultTitle(form),
+      undefined,
+      formUnit,
+      fixed,
+      scheduleAt ?? undefined,
+    ),
     ...judgeIssues,
   ];
+  const planned = plan(form);
+  // 发放份数额度 (docs/send-quota-design.md §5): its 份 against what is left
+  // of the week it opens in. 代码判定 counts none (§1).
+  const shareQuota = useShareQuota(user.id, !fixed && !coded);
+  const asked: SharesAsked | null =
+    fixed || planned.shares === null
+      ? null
+      : {
+          shares: planned.shares,
+          unit: form.mode === "timed_draw" ? "个名额" : "份",
+          openMs: (at) => durationMs(form, at),
+        };
+  const opensAt = scheduleAt ?? Date.now();
+  const shortShares = shortOfShares(shareQuota, asked, opensAt);
+  const [shortOpen, setShortOpen] = useState(false);
   // A step's problems show once it was checked (下一步, or a save).
   const [checked, setChecked] = useState<ReadonlySet<StepId>>(() => new Set());
   const check = (ids: StepId[]) =>
@@ -689,6 +725,13 @@ export function HongbaoForm({
       }
       // And params its check() lets through (§3 校验); opening asks again.
       if (open && !(await paramsPassCheck())) return;
+      // More 份 than the week it opens in has: a draft saves without.
+      if (open && shortShares) {
+        haptic("error");
+        say(`${shortLine(shortShares)}。`);
+        jumpTo("hb-shares");
+        return;
+      }
     }
     setAnnounced(undefined);
     submit.run(open);
@@ -814,6 +857,15 @@ export function HongbaoForm({
       : raiseOn
         ? "允许加注"
         : undefined;
+  // One line, where its 份 are typed; that step shut, over the buttons.
+  const onAmount = order[currentIndex]?.id === "amount";
+  const shareLine = (inStep: boolean) => (
+    <ShareQuotaLine
+      id="hb-shares"
+      short={inStep === onAmount ? shortShares : null}
+      onOpen={() => setShortOpen(true)}
+    />
+  );
   const body = (step: StepId) => {
     const locked = lockedStep(step);
     switch (step) {
@@ -844,6 +896,7 @@ export function HongbaoForm({
               }
             }
             setting={setting}
+            shares={shareLine(true)}
             after={
               // 试一试 after the pool, for a 判定器 with no params step.
               form.mode === "code" && !hasParams ? (
@@ -936,7 +989,7 @@ export function HongbaoForm({
               opened || (scheduledAt ?? scheduleAt) === null ? undefined : (
                 <ScheduleLine
                   at={scheduledAt ?? scheduleAt}
-                  onOpen={() => setScheduleOpen(true)}
+                  onOpen={() => openSchedule()}
                 />
               )
             }
@@ -964,6 +1017,7 @@ export function HongbaoForm({
       <Reveal show={allChecked && issues.length > 0}>
         <IssueList issues={issues} onJump={(field) => showIssue(field, true)} />
       </Reveal>
+      {shareLine(false)}
     </>
   );
   const last = linear.current === order.length;
@@ -996,12 +1050,11 @@ export function HongbaoForm({
         scheduled={scheduleAt !== null}
         checking={checkingParams}
         onSave={save}
-        onSchedule={() => setScheduleOpen(true)}
+        onSchedule={() => openSchedule()}
         onUnschedule={() => setScheduleAt(null)}
         small={small}
       />
     );
-  const planned = plan(form);
   // What the bar's left side says; a different kind fades in over the last
   // (the total changes in place as it is typed).
   const barKind =
@@ -1296,13 +1349,26 @@ export function HongbaoForm({
           pageOver={over}
           humanCheckSuggested={declarations?.hongbao?.humanCheck === true}
           pageAutoOpenSuggested={declarations?.hongbao?.pageAutoOpen === true}
+          timingHint={
+            shareQuota && !coded
+              ? longDeadlineHint(
+                  // Not typed yet: by the hundred.
+                  asked ?? {
+                    shares: 100,
+                    unit: "份",
+                    openMs: (at) => durationMs(form, at),
+                  },
+                  opensAt,
+                )
+              : undefined
+          }
           covered={scheduleOpen}
           openAt={
             opened
               ? undefined
               : {
                   at: scheduledAt ?? scheduleAt,
-                  onOpen: () => setScheduleOpen(true),
+                  onOpen: () => openSchedule(),
                 }
           }
         />
@@ -1320,6 +1386,7 @@ export function HongbaoForm({
           open={scheduleOpen}
           nested={sheetOpen}
           at={scheduledAt ?? scheduleAt}
+          suggest={suggestAt}
           fish={form.funding === "balance"}
           deadline={
             form.timing.kind === "at"
@@ -1356,6 +1423,15 @@ export function HongbaoForm({
                   }),
               },
             );
+          }}
+        />
+        <ShortOfSharesDialog
+          open={shortOpen}
+          short={shortShares}
+          onClose={() => setShortOpen(false)}
+          onLater={(at) => {
+            setShortOpen(false);
+            openSchedule(at);
           }}
         />
         {activity && scheduled && (

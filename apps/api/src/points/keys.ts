@@ -208,7 +208,7 @@ export async function removeKey(
     env.DB.prepare(
       "UPDATE points_keys SET removed_at=?1,updated_at=?1 WHERE id=?2 AND removed_at IS NULL",
     ).bind(now, existing.id),
-    endOpenStatements(env, systemId, "key_removed", userId),
+    ...endOpenStatements(env, systemId, "key_removed", userId),
   ]);
   return { removed: true };
 }

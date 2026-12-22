@@ -20,6 +20,7 @@ import {
   noticePointsReviewed,
   noticePointsStatus,
 } from "../notices/events";
+import { returnPointsEndedStatement } from "../quota/shares";
 import { pointsEventIfChanged } from "./events";
 
 export type PointsSystemRow = {
@@ -527,12 +528,17 @@ export function endOpenStatements(
   reason: "retired" | "key_removed",
   authorId?: string,
 ) {
-  return env.DB.prepare(
-    `UPDATE activities SET ended_at=?1,end_reason='points',points_stop_reason=?2,
-      version=version+1,updated_at=?1
-     WHERE points_system_id=?3 AND funding='points' AND opened_at IS NOT NULL
-       AND ended_at IS NULL AND (?4 IS NULL OR author_id=?4)`,
-  ).bind(Date.now(), reason, systemId, authorId ?? null);
+  const now = Date.now();
+  return [
+    env.DB.prepare(
+      `UPDATE activities SET ended_at=?1,end_reason='points',points_stop_reason=?2,
+        version=version+1,updated_at=?1
+       WHERE points_system_id=?3 AND funding='points' AND opened_at IS NOT NULL
+         AND ended_at IS NULL AND (?4 IS NULL OR author_id=?4)`,
+    ).bind(now, reason, systemId, authorId ?? null),
+    // Their unclaimed 份 go back (docs/send-quota-design.md §2).
+    returnPointsEndedStatement(env, systemId, now),
+  ];
 }
 
 /** 下架 by its owner or the 站长: its open 红包 end at once. */
@@ -569,7 +575,7 @@ export async function retireSystem(
         : null,
       at: now,
     }),
-    endOpenStatements(env, id, "retired"),
+    ...endOpenStatements(env, id, "retired"),
   ]);
   if ((retired?.meta.changes ?? 0) > 0) {
     if (admin) await noticePointsStatus(env, row, "retire", now);

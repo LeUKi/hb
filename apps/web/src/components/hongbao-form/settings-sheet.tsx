@@ -160,6 +160,7 @@ export function SettingsSheet({
   humanCheckSuggested = false,
   pageAutoOpenSuggested = false,
   openAt,
+  timingHint,
   covered = false,
 }: {
   open: boolean;
@@ -200,6 +201,8 @@ export function SettingsSheet({
    * dialog; none once it opened.
    */
   openAt?: { at: number | null; onOpen: () => void };
+  /** Under the deadline (send-quota-design §7). */
+  timingHint?: string;
   /** A dialog opened from here is over it (定时开放's): this one waits. */
   covered?: boolean;
 }) {
@@ -411,7 +414,12 @@ export function SettingsSheet({
                     form.mode === "timed_draw" ? "最晚开奖时间" : "截止时间"
                   }
                 >
-                  <TimingFields form={form} update={update} errorOf={errorOf} />
+                  <TimingFields
+                    form={form}
+                    update={update}
+                    errorOf={errorOf}
+                    hint={timingHint}
+                  />
                 </Setting>
                 {form.mode === "timed_draw" && (
                   <Setting title="报名上限">

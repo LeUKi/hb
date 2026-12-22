@@ -29,6 +29,12 @@ import {
 } from "../payments/publication";
 import { pointsBlockedReason } from "../points/funding";
 import {
+  outOfShares,
+  retakeStatements,
+  staysTooLong,
+  untakeStatement,
+} from "../quota/shares";
+import {
   allowsRealOpening,
   readPlatformControls,
   stageBalanceHongbao,
@@ -42,6 +48,8 @@ import {
   holdsBalance,
   judgeNotForPoints,
   openActivity,
+  openingTake,
+  openMsFrom,
   prepareActivityOpening,
 } from "./service";
 import {
@@ -94,6 +102,14 @@ export async function scheduleActivity(
       "SCHEDULE_AFTER_DEADLINE",
       "截止时间要晚于开放时间。",
     );
+  // 90 days at most, counted from its time (docs/send-quota-design.md §7).
+  const openMs = openMsFrom(config, at);
+  if (staysTooLong(openMs))
+    throw new ActivityError(
+      409,
+      "DEADLINE_TOO_LONG",
+      publicationMessages.DEADLINE_TOO_LONG,
+    );
   const balance = row.funding === "balance";
   const held = balance && (await holdsBalance(env, id));
   const blocked = await scheduleBlocked(env, row, held);
@@ -113,6 +129,11 @@ export async function scheduleActivity(
       (await paramsRejected(env, row, judge, config as LdcActivityInput));
     if (rejected) throw paramsRejectedError(rejected);
   }
+  // Its 份 are taken now, of the week it opens in (§2 there).
+  const taken =
+    row.participationMode === "code"
+      ? []
+      : await retakeStatements(env, openingTake(row, at, openMs), now);
   try {
     await env.DB.batch([
       activityWriteGuard(env.DB, id, authorId, input.version),
@@ -120,6 +141,7 @@ export async function scheduleActivity(
         version = CASE WHEN version = ? AND opened_at IS NULL THEN version + 1 ELSE NULL END,
         scheduled_open_at = ?, schedule_failed_at = NULL, schedule_failure = NULL, updated_at = ${databaseNow}
         WHERE id = ?`).bind(input.version, at, id),
+      ...taken,
       // Its 🐟 is held from now (§3); timed again, it holds it still.
       ...(balance && !held
         ? lockStatements(
@@ -139,6 +161,12 @@ export async function scheduleActivity(
         409,
         "BALANCE_INSUFFICIENT",
         await insufficientMessage(env, authorId),
+      );
+    if (outOfShares(error))
+      throw new ActivityError(
+        409,
+        "SHARE_QUOTA_INSUFFICIENT",
+        publicationMessages.SHARE_QUOTA_INSUFFICIENT,
       );
     throw error;
   }
@@ -210,6 +238,7 @@ async function takeBack(env: ApiBindings, row: ActivityRow) {
           row.id,
         ),
         releaseStatement(env, row.id),
+        untakeStatement(env, row.id, { drafted: true }),
       ]);
     } catch (error) {
       const current = await ownedActivity(env, row.id, row.authorId);
@@ -294,6 +323,7 @@ async function failSchedule(
       row.id,
     ),
     releaseStatement(env, row.id),
+    untakeStatement(env, row.id, { drafted: true }),
   ]);
   // 定时开放没开成 (docs/notification-design.md §3.2): its sender, once.
   if ((ended?.meta.changes ?? 0) > 0)

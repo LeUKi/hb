@@ -26,6 +26,7 @@ import { MerchantChangeConfirmationError } from "./payments/configuration";
 import { convertRoutes } from "./payments/convert-routes";
 import { merchantRoutes } from "./payments/routes";
 import { pointsRoutes } from "./points/routes";
+import { shareQuotaRoutes } from "./quota/routes";
 import { rankRoutes } from "./rank/routes";
 import { roadmapRoutes } from "./roadmap/routes";
 import { AttemptCooldownError } from "./runtime/attempt-cooldown";
@@ -174,4 +175,6 @@ export type AppType = typeof app;
 (app as unknown as Hono<ApiContext>).route("/api", convertRoutes);
 // 加注 (docs/raise-design.md §7), the same way.
 (app as unknown as Hono<ApiContext>).route("/api", raiseRoutes);
+// 发放份数额度 (docs/send-quota-design.md), the same way.
+(app as unknown as Hono<ApiContext>).route("/api", shareQuotaRoutes);
 (app as unknown as Hono<ApiContext>).route("/api", siteRoutes);

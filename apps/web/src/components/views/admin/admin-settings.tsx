@@ -25,6 +25,7 @@ import {
 import { AdminFrame, DetailPart } from "./admin-frame";
 import { NoticePaceSection } from "./admin-notice-pace";
 import { PersonalTokensAdminSection } from "./admin-personal-tokens";
+import { ShareQuotaSection } from "./admin-share-quota";
 
 const valid = (value: string) =>
   /^\d+$/.test(value.trim()) && Number(value) >= 1 && Number(value) <= 3600;
@@ -279,6 +280,8 @@ export function AdminSettings() {
       {query.data && (
         <AdminFrame>
           <SettingsForm data={query.data} />
+          {/* 发放份数 (docs/send-quota-design.md §6) reads on its own. */}
+          <ShareQuotaSection />
           {/* 私信通知's pace reads on its own, like 🐟额. */}
           <NoticePaceSection />
           {/* 个人令牌 reads on its own too. */}

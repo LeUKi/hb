@@ -17,6 +17,7 @@ import {
   type AttemptRateLimitsResponse,
   adminActivitiesQuerySchema,
   adminActivityStatusSchema,
+  adminAuditCursorPattern,
   adminAuditQuerySchema,
   adminAuditTypeSchema,
   adminPageSize,
@@ -119,10 +120,7 @@ function encodeAuditCursor(row: AuditCursor | undefined) {
 
 function parseAuditCursor(value: string | undefined): AuditCursor | null {
   if (!value) return null;
-  const match =
-    /^(\d{1,16}):(attempt_rate_limits|balance_settings|code_stop|judge_settings|page_stop):([A-Za-z0-9_-][A-Za-z0-9_-]{0,100}|[a-f0-9-]{36})$/.exec(
-      value,
-    );
+  const match = adminAuditCursorPattern.exec(value);
   if (!match) throw new ActivityError(400, "INVALID_CURSOR", "分页游标无效。");
   const createdAt = Number(match[1]);
   if (!Number.isSafeInteger(createdAt))
@@ -1382,6 +1380,27 @@ function judgeAuditValues(json: unknown): Record<string, boolean | number> {
   };
 }
 
+/** 发放份数's settings as the audit lists them (docs/send-quota-design.md §6). */
+function shareQuotaAuditValues(
+  json: unknown,
+): Record<string, boolean | number> {
+  const value = (json ?? {}) as Record<string, unknown>;
+  return {
+    enabled: value.enabled === true,
+    ...Object.fromEntries(
+      [
+        "weeklyShares",
+        "weeklySharesPlus",
+        "smallShares",
+        "smallMinor",
+        "largeShares",
+        "largeMinor",
+        "packDays",
+      ].map((key) => [key, Number(value[key] ?? 0)]),
+    ),
+  };
+}
+
 async function audit(
   env: ApiBindings,
   query: z.infer<typeof adminAuditQuerySchema>,
@@ -1447,6 +1466,15 @@ async function audit(
       values: (row: Record<string, unknown>) => ({
         before: judgeAuditValues(JSON.parse(String(row.previous))),
         after: judgeAuditValues(JSON.parse(String(row.next))),
+      }),
+    },
+    {
+      type: "share_quota_settings" as const,
+      columns: "c.previous,c.next",
+      table: "share_quota_setting_changes",
+      values: (row: Record<string, unknown>) => ({
+        before: shareQuotaAuditValues(JSON.parse(String(row.previous))),
+        after: shareQuotaAuditValues(JSON.parse(String(row.next))),
       }),
     },
     // 停用 of a 代码判定红包 (07 §10): kept on the 红包's own code row.

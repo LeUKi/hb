@@ -2,15 +2,27 @@ import {
   ACTIVITY_LIMITS,
   CLAIM_BLOCK_LIMITS,
   CLAIM_SCOPE_LIMITS,
+  chargedShares,
+  DEADLINE_MAX_DAYS,
+  type LimitedShareQuota,
   PAYMENT_RESEND_MINUTES,
   PAYOUT_FUNDS_WAIT_DAYS,
   SCHEDULE_MAX_LEAD_MS,
   SCHEDULE_MIN_LEAD_MS,
+  SHARE_BASE_DAYS,
   TRUST_LEVEL_MAX,
   TRUST_LEVEL_MIN,
 } from "@hb/contracts";
+import { useSessionUser } from "../../lib/session";
+import { useShareQuota } from "../../lib/share-quota";
+import { shareCount } from "../../lib/share-quota-plan";
 import { Code } from "../ui/code";
-import { type HelpChapter, HelpDoc, HelpLink } from "./help-doc";
+import {
+  type HelpChapter,
+  HelpDoc,
+  HelpLink,
+  type HelpQuestion,
+} from "./help-doc";
 
 // 发红包 (docs/help-center-design.md §4.2).
 
@@ -23,7 +35,52 @@ function Label({ children }: { children: string }) {
   return <b className="font-medium text-ink">{children}</b>;
 }
 
-export const sendChapters: HelpChapter[] = [
+/**
+ * 一周能发多少份 (docs/send-quota-design.md §5), with one's own numbers:
+ * only for someone whose 份 are limited, while 限制发放份数 is on.
+ */
+const weekQuestion = (quota: LimitedShareQuota): HelpQuestion => ({
+  id: "q-week-shares",
+  q: "一周能发多少份？",
+  a: (
+    <>
+      <p>
+        每周 {shareCount(quota.weekly)} 份，每周一 0:00（北京时间）重置，在
+        <HelpLink to="/me">账号资料</HelpLink>
+        能看到还剩多少。限时开奖按中奖名额算，代码判定红包不算份数。
+      </p>
+      <ul className="grid gap-1.5">
+        <li>
+          <Label>截止时间</Label>：开放超过 {SHARE_BASE_DAYS} 天的，份数按天数 ÷{" "}
+          {SHARE_BASE_DAYS} 算得更多：100 份开放 30 天，算{" "}
+          {shareCount(chargedShares(100, 30 * DAY_MS))} 份。最长{" "}
+          {DEADLINE_MAX_DAYS} 天。
+        </li>
+        <li>
+          <Label>没领完的</Label>
+          ：红包结束后退回来，只退回开放的那一周，那一周过了就不退。
+        </li>
+        <li>
+          <Label>定时开放</Label>
+          ：定时的时候就占开放那一周的份数，取消定时退回。
+        </li>
+        <li>
+          <Label>加名额</Label>：加注加出来的份数，算加注的人自己的。
+        </li>
+        {quota.offers && (
+          <li>
+            <Label>额度包</Label>：用🐟额另外买的份数，每周的用完才会用到，买后{" "}
+            {quota.offers.days} 天有效，到期没用完的作废。
+          </li>
+        )}
+      </ul>
+    </>
+  ),
+});
+
+export const sendChaptersOf = (
+  quota: LimitedShareQuota | undefined,
+): HelpChapter[] => [
   {
     id: "before",
     title: "开始之前",
@@ -156,6 +213,7 @@ export const sendChapters: HelpChapter[] = [
           </ul>
         ),
       },
+      ...(quota ? [weekQuestion(quota)] : []),
     ],
   },
   {
@@ -593,11 +651,12 @@ export const sendChapters: HelpChapter[] = [
 ];
 
 export function SendHelpView() {
+  const quota = useShareQuota(useSessionUser()?.id ?? "");
   return (
     <HelpDoc
       title="发红包"
       description="商户、玩法、设置、发放暂停。"
-      chapters={sendChapters}
+      chapters={sendChaptersOf(quota)}
     />
   );
 }

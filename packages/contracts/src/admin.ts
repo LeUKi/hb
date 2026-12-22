@@ -127,6 +127,8 @@ export const adminAuditTypeSchema = z.enum([
   "page_stop",
   /** 判定器设置 (redesign/07 §10). */
   "judge_settings",
+  /** 发放份数's settings (docs/send-quota-design.md §6). */
+  "share_quota_settings",
   /** 判定器广场's 精选 and 撤下 (docs/judge-square-design.md §15.4). */
   "judge_square",
   /** 施工中's moves by the 站长 (docs/roadmap-design.md §4). */
@@ -526,12 +528,16 @@ const adminCursorValueSchema = z
   .regex(/^(\d{1,16}):([A-Za-z0-9_-][A-Za-z0-9_-]{0,100}|[a-f0-9-]{36})$/i)
   .refine((value) => Number.isSafeInteger(Number(value.split(":", 1)[0])));
 
+/** When, which kind of change, and its id: the last row of a page. */
+export const adminAuditCursorPattern = new RegExp(
+  `^(\\d{1,16}):(${adminAuditTypeSchema.options
+    .filter((type) => type !== "all")
+    .join("|")}):([A-Za-z0-9_-]{1,101})$`,
+);
 const adminAuditCursorValueSchema = z
   .string()
   .max(512)
-  .regex(
-    /^(\d{1,16}):(attempt_rate_limits|balance_settings|code_stop|judge_settings|judge_square|page_stop):([A-Za-z0-9_-][A-Za-z0-9_-]{0,100}|[a-f0-9-]{36})$/,
-  )
+  .regex(adminAuditCursorPattern)
   .refine((value) => Number.isSafeInteger(Number(value.split(":", 1)[0])));
 
 export const adminCursorSchema = adminCursorValueSchema.optional();

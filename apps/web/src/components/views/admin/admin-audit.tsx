@@ -8,6 +8,7 @@ import { EmptyNote, Panel } from "../../page/page";
 import { PageLoad, ResultLoad, resultOf } from "../../page/page-state";
 import { Avatar } from "../../ui/avatar";
 import { TextInput } from "../../ui/field";
+import { fishText } from "../../ui/fish";
 import { StatusChip } from "../../ui/status-chip";
 import { AdminFrame, listLoad, SearchBox, useSettled } from "./admin-frame";
 
@@ -61,12 +62,25 @@ const judgeLabels: Record<
   monthlyLimit: ["每月判定器上限", (value) => `${value} 份`],
 };
 
+/** 发放份数 (docs/send-quota-design.md §6). */
+const shareQuotaLabels: typeof judgeLabels = {
+  enabled: ["限制发放份数", (value) => (value ? "开" : "关")],
+  weeklyShares: ["每周能发", (value) => `${value} 份`],
+  weeklySharesPlus: ["开通 PLUS 的人每周能发", (value) => `${value} 份`],
+  smallShares: ["小额度包", (value) => `${value} 份`],
+  smallMinor: ["小额度包价格", (value) => `${fishText(Number(value))} 🐟`],
+  largeShares: ["大额度包", (value) => `${value} 份`],
+  largeMinor: ["大额度包价格", (value) => `${fishText(Number(value))} 🐟`],
+  packDays: ["额度包有效期", (value) => `${value} 天`],
+};
+
 const kinds = {
   attempt_rate_limits: "尝试间隔",
   balance_settings: "🐟额设置",
   code_stop: "停用红包",
   page_stop: "停用附带网页",
   judge_settings: "判定器设置",
+  share_quota_settings: "发放份数",
   judge_square: "判定器广场",
   roadmap: "施工",
   tip_stop: "停用打赏卡",
@@ -131,7 +145,9 @@ function changesOf(entry: AdminAuditEntry) {
       ? balanceLabels
       : entry.type === "judge_settings"
         ? judgeLabels
-        : null;
+        : entry.type === "share_quota_settings"
+          ? shareQuotaLabels
+          : null;
   const changes = labels
     ? Object.entries(labels)
         // Only what both sides have: the allowlist left with invitations.

@@ -21,6 +21,8 @@ export const plusJudgeLimits = (settings: {
 export function plusFeatures(
   judge: { opens: number; deploys: number },
   topupOpen: boolean,
+  /** 每周的份数 while 限制发放份数 is on (docs/send-quota-design.md §3). */
+  weeklyShares: number | null,
   owner = false,
 ): PlusFeature[] {
   return [
@@ -37,6 +39,14 @@ export function plusFeatures(
       name: "代码判定红包",
       text: `每天能开放 ${judge.opens} 个、部署 ${judge.deploys} 次`,
     },
+    ...(weeklyShares !== null && !owner
+      ? [
+          {
+            name: "发红包",
+            text: `每周能发 ${weeklyShares.toLocaleString("en-US")} 份`,
+          },
+        ]
+      : []),
     // 打赏 (docs/tip-design.md §2): more cards, and tipping from 🐟额.
     { name: "打赏卡", text: "最多 30 张" },
     { name: "🐟额打赏", text: "用🐟额打赏别人，不用输密码" },

@@ -52,6 +52,7 @@ import {
   type TimeUnit,
   unitLabels,
   wantsLargeShares,
+  withTimeUnit,
 } from "./form-state";
 import {
   FishLine,
@@ -1043,10 +1044,13 @@ export function TimingFields({
   form,
   update,
   errorOf,
+  hint,
 }: {
   form: FormState;
   update: Update;
   errorOf: ErrorOf;
+  /** Open past 3 days: what its 份 count for (send-quota-design §7). */
+  hint?: string;
 }) {
   const draw = form.mode === "timed_draw";
   return (
@@ -1080,6 +1084,7 @@ export function TimingFields({
             label={draw ? "开放后多久开奖" : "开放多久"}
             labelHidden
             htmlFor="hb-timing-value"
+            hint={hint}
             error={errorOf("hb-timing-value")}
             live
           >
@@ -1104,7 +1109,7 @@ export function TimingFields({
                 onChange={(unit: TimeUnit) =>
                   update((current) => ({
                     ...current,
-                    timing: { ...current.timing, unit },
+                    timing: withTimeUnit(current.timing, unit),
                   }))
                 }
                 // Seconds only for a timed draw's countdown.
@@ -1122,6 +1127,7 @@ export function TimingFields({
             label={draw ? "开奖时间" : "截止时间"}
             labelHidden
             htmlFor="hb-timing-at"
+            hint={hint}
             error={errorOf("hb-timing-at")}
             live
           >
