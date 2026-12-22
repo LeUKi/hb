@@ -67,9 +67,10 @@
          in one go: straight to the screen, every live blur (backdrop-filter)
          splits the frame in parts, and Chrome on macOS now and then showed
          one half drawn while the pointer moved, the windows gone for an
-         instant (docs/redesign/09-idle-frames.md §5). Where the 背景 shows;
-         a phone's window is the screen, without glass. */
-      @media (min-width: 640px) and (min-height: 560px) {
+         instant (docs/redesign/09-idle-frames.md §5). Where the 背景 shows,
+         on a computer: a phone's window is the screen, without glass, and an
+         unfolded one or a tablet has no memory to spare for it (§6). */
+      @media (min-width: 640px) and (min-height: 560px) and (pointer: fine) {
         body {
           opacity: 0.999;
         }

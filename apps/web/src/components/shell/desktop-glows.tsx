@@ -32,6 +32,15 @@ function swing(seconds: number, period: number) {
 }
 
 /**
+ * An Android touch screen as wide as an unfolded phone: the glows have no
+ * layers of their own there (the `solid` variant in styles.css), so each step
+ * would draw the whole 背景 again. They stay where they are.
+ */
+const heldStill = () =>
+  matchMedia("(pointer: coarse) and (min-width: 600px)").matches &&
+  !CSS.supports("-webkit-touch-callout", "none");
+
+/**
  * Only where the 背景 shows around the window (a full-screen phone window
  * hides it, as does the 附带网页 gone full screen); held where they are
  * while motion is reduced, while the tab is hidden, and while nobody is
@@ -63,7 +72,7 @@ export function DesktopGlows() {
     place();
     if (reduced || covered || !awake) return;
     const timer = window.setInterval(() => {
-      if (document.hidden || !shown.matches) return;
+      if (document.hidden || !shown.matches || heldStill()) return;
       clock.current += STEP_MS;
       place();
     }, STEP_MS);

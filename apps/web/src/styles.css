@@ -1,6 +1,29 @@
 @import "tailwindcss" source(".");
 
 /* Reduced motion: the system setting, and the shell's data-motion switch. */
+/* Surfaces without live blur (docs/redesign/09-idle-frames.md §6): the
+   browser has none; the system asks for less transparency (macOS 降低透明度,
+   Windows 透明效果 off); or an Android touch screen as wide as an unfolded
+   phone, whose browser gives a page the same 256 MiB to draw in whatever the
+   screen: the blurs and what they split off took most of it, and parts of
+   the page went missing for a moment. (Only iOS knows touch-callout.) */
+@custom-variant solid {
+  @supports not (
+      (backdrop-filter: blur(1px)) or
+      (-webkit-backdrop-filter: blur(1px))
+    ) {
+    @slot;
+  }
+  @media (prefers-reduced-transparency: reduce) {
+    @slot;
+  }
+  @supports not (-webkit-touch-callout: none) {
+    @media (pointer: coarse) and (min-width: 600px) {
+      @slot;
+    }
+  }
+}
+
 @custom-variant reduce-motion {
   @media (prefers-reduced-motion: reduce) {
     @slot;
@@ -996,55 +1019,47 @@
     backdrop-filter: blur(14px) saturate(1.1);
   }
 
-  @supports not (
-      (backdrop-filter: blur(1px)) or
-      (-webkit-backdrop-filter: blur(1px))
-    ) {
-    .window-glass,
-    .window-glass-bar {
-      background: rgb(255 250 248 / 0.97);
-    }
-    .window-bar:is([data-scrolled], [data-bleed]) {
-      background-color: rgb(255 250 248 / 0.94);
-    }
-    .window-bar[data-bleed][data-lacquer] {
-      background-color: rgb(28 24 22 / 0.92);
-    }
-    .glass-pop {
-      background: #ffffff;
-    }
-    .scrim {
-      background: rgb(40 8 14 / 0.42);
-    }
-  }
-
-  /* The system asks for less transparency (macOS 降低透明度, Windows
-     透明效果 off): no live blur anywhere, the fallback's solid surfaces
-     above instead (docs/redesign/09-idle-frames.md). */
-  @media (prefers-reduced-transparency: reduce) {
-    *,
-    *::before,
-    *::after {
+  /* No live blur (the `solid` variant at the top of this file): solid
+     surfaces instead, and the 背景's glows without layers of their own. */
+  *,
+  *::before,
+  *::after {
+    @variant solid {
       /* biome-ignore lint/complexity/noImportantStyles: every blur, utilities and inline styles too. */
       -webkit-backdrop-filter: none !important;
       /* biome-ignore lint/complexity/noImportantStyles: every blur, utilities and inline styles too. */
       backdrop-filter: none !important;
     }
-    .window-glass,
-    .window-glass-bar {
+  }
+  .window-glass,
+  .window-glass-bar {
+    @variant solid {
       background: rgb(255 250 248 / 0.97);
     }
-    .window-bar:is([data-scrolled], [data-bleed]) {
+  }
+  .window-bar:is([data-scrolled], [data-bleed]) {
+    @variant solid {
       background-color: rgb(255 250 248 / 0.94);
     }
-    .window-bar[data-bleed][data-lacquer] {
+  }
+  .window-bar[data-bleed][data-lacquer] {
+    @variant solid {
       background-color: rgb(28 24 22 / 0.92);
     }
-    .glass-pop {
+  }
+  .glass-pop {
+    @variant solid {
       background: #ffffff;
     }
-    .scrim {
+  }
+  .scrim {
+    @variant solid {
       background: rgb(40 8 14 / 0.42);
+    }
+  }
+  .desktop-glow {
+    @variant solid {
+      will-change: auto;
     }
   }
 
@@ -3335,36 +3350,25 @@ html[data-embed] .build-stamp {
       var(--omnibox-glow);
   }
 
-  /* No blur (not supported, or the system asks for less transparency): the
-     same solid surfaces the light theme falls back to, dark. */
-  @supports not (
-      (backdrop-filter: blur(1px)) or
-      (-webkit-backdrop-filter: blur(1px))
-    ) {
-    :root[data-site-dark] :is(.window-glass, .window-glass-bar) {
+  /* No live blur (the `solid` variant): the same solid surfaces the light
+     theme has then, dark. */
+  :root[data-site-dark] :is(.window-glass, .window-glass-bar) {
+    @variant solid {
       background: rgb(30 24 26 / 0.98);
-    }
-    :root[data-site-dark] .window-bar:is([data-scrolled], [data-bleed]) {
-      background-color: rgb(30 24 26 / 0.94);
-    }
-    :root[data-site-dark] .glass-pop {
-      background: var(--color-white);
-    }
-    :root[data-site-dark] .scrim {
-      background: rgb(0 0 0 / 0.55);
     }
   }
-  @media (prefers-reduced-transparency: reduce) {
-    :root[data-site-dark] :is(.window-glass, .window-glass-bar) {
-      background: rgb(30 24 26 / 0.98);
-    }
-    :root[data-site-dark] .window-bar:is([data-scrolled], [data-bleed]) {
+  :root[data-site-dark] .window-bar:is([data-scrolled], [data-bleed]) {
+    @variant solid {
       background-color: rgb(30 24 26 / 0.94);
     }
-    :root[data-site-dark] .glass-pop {
+  }
+  :root[data-site-dark] .glass-pop {
+    @variant solid {
       background: var(--color-white);
     }
-    :root[data-site-dark] .scrim {
+  }
+  :root[data-site-dark] .scrim {
+    @variant solid {
       background: rgb(0 0 0 / 0.55);
     }
   }

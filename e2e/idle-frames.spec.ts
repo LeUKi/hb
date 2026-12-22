@@ -212,3 +212,40 @@ test("看得见背景时整页先画完再交给屏幕，实时模糊都在里�
   await page.setViewportSize({ width: 390, height: 844 });
   expect((await drawn()).opacity).toBe("1");
 });
+
+// An unfolded Android phone (09-idle-frames §6): its browser gives a page the
+// same memory to draw in as folded, for twice the screen. No live blur, the
+// 背景's glows still and without layers of their own, the page not drawn on
+// one more. Folded, it is as every phone.
+test.describe("安卓的宽触屏", () => {
+  test.use({
+    viewport: { width: 841, height: 720 },
+    hasTouch: true,
+    isMobile: true,
+  });
+  test("展开的折叠屏没有实时模糊，背景的光不动、不单独占层；合起来照旧", async ({
+    page,
+  }) => {
+    await mockSession(page, viewer);
+    await openApp(page, "/");
+    const look = () =>
+      page.evaluate(() => ({
+        opacity: getComputedStyle(document.body).opacity,
+        blurs: [...document.querySelectorAll("*")].filter(
+          (el) => getComputedStyle(el).backdropFilter !== "none",
+        ).length,
+        glows: [...document.querySelectorAll<HTMLElement>(".desktop-glow")].map(
+          (el) => `${getComputedStyle(el).willChange} ${el.style.transform}`,
+        ),
+      }));
+    const unfolded = await look();
+    expect(unfolded.opacity).toBe("1");
+    expect(unfolded.blurs).toBe(0);
+    expect(unfolded.glows).toHaveLength(3);
+    for (const glow of unfolded.glows) expect(glow).toMatch(/^auto /);
+    await page.waitForTimeout(1_200);
+    expect((await look()).glows).toEqual(unfolded.glows);
+    await page.setViewportSize({ width: 384, height: 780 });
+    expect((await look()).blurs).toBeGreaterThan(0);
+  });
+});
