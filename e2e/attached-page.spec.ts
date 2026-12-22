@@ -432,12 +432,18 @@ test.describe("附带网页", () => {
     await page.context().grantPermissions(["local-network-access"]);
     await mockSession(page, viewer);
     await mock(page);
-    await page.route("https://puzzle.example.com/**", (route) =>
-      route.fulfill({
+    // What login() said as the page loaded, told to the route: Playwright
+    // running anything in the frame counts as a click there, and under load
+    // it came before the page's own scripts.
+    const early: string[] = [];
+    await page.route("https://puzzle.example.com/**", (route) => {
+      const said = new URL(route.request().url()).searchParams.get("early");
+      if (said) early.push(said);
+      return route.fulfill({
         contentType: "text/html; charset=utf-8",
-        body: `<!doctype html><title>谜题</title><h1>今日第 3 题</h1><button id="go" style="margin-top: 240px" onclick="hb.login().then((r) => { window.result = r; })">登录后开始</button><script src="${new URL(page.url()).origin}/sdk/v1.js"></script><script>hb.login().then(() => { window.early = "opened"; }, (error) => { window.early = error.code; });</script>`,
-      }),
-    );
+        body: `<!doctype html><title>谜题</title><h1>今日第 3 题</h1><button id="go" style="margin-top: 240px" onclick="hb.login().then((r) => { window.result = r; })">登录后开始</button><script src="${new URL(page.url()).origin}/sdk/v1.js"></script><script>hb.login().then(() => "opened", (error) => error.code).then((said) => { new Image().src = "/said?early=" + said; });</script>`,
+      });
+    });
     await openApp(page, path);
     await page.locator("#page-button").click();
     const frameLocator = page.frameLocator(
@@ -480,13 +486,17 @@ test.describe("附带网页", () => {
     ).toEqual({ signedIn: true });
     // A guest: no standing, and the login card only from a click.
     await mockSession(page, null);
+    await expect.poll(() => early.length).toBe(1);
     await page.reload();
     await page.waitForFunction(
       () =>
         (window as unknown as { hbBoot?: { done: boolean } }).hbBoot?.done ===
         true,
     );
-    // Still open: this browser remembers the window was.
+    // Still open: this browser remembers the window was. Its login(), called
+    // as it loads with nobody's click: refused, no card.
+    await expect.poll(() => early[1]).toBe("no_gesture");
+    await expect(page.getByRole("dialog")).toHaveCount(0);
     await expect(frameLocator.getByText("今日第 3 题")).toBeVisible();
     const guest = page.frame({ url: pageUrl });
     if (!guest) throw new Error("PAGE_FRAME_MISSING");
@@ -494,17 +504,6 @@ test.describe("附带网页", () => {
     expect(
       await guest.evaluate(() => (window as unknown as PageWindow).hb.me()),
     ).toEqual({ signedIn: false });
-    // Called as the page loads, with nobody's click: refused, no card
-    // (its answer may still be on the way under load).
-    await guest.waitForFunction(
-      () => (window as unknown as { early?: string }).early !== undefined,
-    );
-    expect(
-      await guest.evaluate(
-        () => (window as unknown as { early?: string }).early,
-      ),
-    ).toBe("no_gesture");
-    await expect(page.getByRole("dialog")).toHaveCount(0);
     // Chrome drops a click's activation on a cross-origin frame that has
     // just moved (its window sliding in after the reload): click once it
     // has stayed put a while.
