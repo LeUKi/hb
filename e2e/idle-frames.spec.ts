@@ -273,7 +273,7 @@ test.describe("安卓的宽触屏", () => {
         return found;
       });
     for (const alpha of await seeThrough())
-      expect(alpha).toBeGreaterThanOrEqual(0.9);
+      expect(alpha).toBeGreaterThanOrEqual(0.97);
     await page.setViewportSize({ width: 384, height: 780 });
     expect((await look()).blurs).toBeGreaterThan(0);
   });

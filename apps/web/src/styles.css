@@ -1034,17 +1034,17 @@
   .window-glass,
   .window-glass-bar {
     @variant solid {
-      background: rgb(255 250 248 / 0.97);
+      background: rgb(255 250 248 / 0.985);
     }
   }
   .window-bar:is([data-scrolled], [data-bleed]) {
     @variant solid {
-      background-color: rgb(255 250 248 / 0.94);
+      background-color: rgb(255 250 248 / 0.985);
     }
   }
   .window-bar[data-bleed][data-lacquer] {
     @variant solid {
-      background-color: rgb(28 24 22 / 0.92);
+      background-color: rgb(28 24 22 / 0.985);
     }
   }
   .glass-pop {
@@ -3379,12 +3379,12 @@ html[data-embed] .build-stamp {
      theme has then, dark. */
   :root[data-site-dark] :is(.window-glass, .window-glass-bar) {
     @variant solid {
-      background: rgb(30 24 26 / 0.98);
+      background: rgb(30 24 26 / 0.985);
     }
   }
   :root[data-site-dark] .window-bar:is([data-scrolled], [data-bleed]) {
     @variant solid {
-      background-color: rgb(30 24 26 / 0.94);
+      background-color: rgb(30 24 26 / 0.985);
     }
   }
   :root[data-site-dark] .glass-pop {
@@ -3399,7 +3399,7 @@ html[data-embed] .build-stamp {
   }
   :root[data-site-dark] .window-bar[data-bleed][data-lacquer] {
     @variant solid {
-      background-color: rgb(30 24 26 / 0.94);
+      background-color: rgb(30 24 26 / 0.985);
     }
   }
   :root[data-site-dark] .window-glass.window-glass-split {

@@ -1056,7 +1056,7 @@ function SideWindow({
                 <motion.div
                   key="closing"
                   role="status"
-                  className="absolute inset-0 z-[110] grid place-items-center bg-[rgb(176_18_40/0.45)] text-[#fff] backdrop-blur-md backdrop-saturate-150 solid:bg-[rgb(150_16_34/0.94)]"
+                  className="absolute inset-0 z-[110] grid place-items-center bg-[rgb(176_18_40/0.45)] text-[#fff] backdrop-blur-md backdrop-saturate-150 solid:bg-[rgb(150_16_34/0.97)]"
                   initial={{ opacity: 0 }}
                   animate={{ opacity: 1 }}
                   exit={{ opacity: 0 }}
