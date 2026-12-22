@@ -99,7 +99,8 @@ function readArgs(args) {
   const options = {
     folder: null,
     port: 8730,
-    cooldown: 0,
+    // As the site's: 2 seconds between one person's submissions.
+    cooldown: 2,
     param: null,
     live: false,
     local: null,

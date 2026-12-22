@@ -150,6 +150,8 @@ type CodeState = {
   judgmentReads: (string | null)[];
   /** While set, reads of 我的记录 wait for it. */
   holdJudgments?: Promise<void>;
+  /** The next submission meets a cooldown from elsewhere (429). */
+  coolingElsewhere?: boolean;
   /** While set, reads of their own part wait for it. */
   holdParticipation?: Promise<void>;
   /** 参与名单 · 挑战: everyone judged, the latest first. */
@@ -287,6 +289,20 @@ async function mockCodeHongbao(page: Page, judgments: MyJudgment[] = []) {
       });
     }
     if (rest === "/claim" && request.method() === "POST") {
+      // Submitted in another 红包 a moment ago: only the server knows.
+      if (state.coolingElsewhere) {
+        state.coolingElsewhere = false;
+        return route.fulfill({
+          status: 429,
+          headers: { "Retry-After": "2" },
+          json: {
+            error: {
+              code: "CLAIM_RATE_LIMITED",
+              message: "尝试过于频繁，请稍后再试。",
+            },
+          },
+        });
+      }
       const body = request.postDataJSON() as {
         participationMode?: string;
         input?: string;
@@ -4410,6 +4426,15 @@ test.describe("附带网页 SDK（judge-page §3、§11.8）", () => {
 
     // After it, not asked again; paid in 🐟. The page has its answer
     // without waiting for 我的记录 to be read again (§3 热点).
+    await page.waitForTimeout(2_100);
+    // One submitted in another 红包 meanwhile: the seconds too, from the
+    // server (judge-protocol-additions §3), and nothing judged.
+    state.coolingElsewhere = true;
+    expect(
+      await frame.evaluate(() =>
+        (window as unknown as GameWindow).hb.submit("42"),
+      ),
+    ).toEqual({ judged: false, reason: "cooldown", seconds: 2 });
     await page.waitForTimeout(2_100);
     let letRead = () => {};
     state.holdJudgments = new Promise<void>((resolve) => {

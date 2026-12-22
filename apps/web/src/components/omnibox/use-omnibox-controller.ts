@@ -1134,6 +1134,12 @@ export function useOmniboxController() {
           case "JUDGE_UNAVAILABLE":
           case "CODE_BUSY":
             return notJudged("try_later");
+          // Submitted in another 红包 or tab a moment ago: the server knows
+          // the seconds, this page did not (2026-12-22).
+          case "CLAIM_RATE_LIMITED":
+            return notJudged("cooldown", {
+              seconds: error.retryAfterSeconds ?? 1,
+            });
           case "NOT_IN_SCOPE":
             noteOutOfScope(store, activityId);
             return notJudged("not_in_scope");

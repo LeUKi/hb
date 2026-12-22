@@ -381,7 +381,7 @@ return {
 - 提交交给本地的 `judge.js` 跑，同 `npm run simulate`：先跑 setup，state、份数、奖池接着往下算；红包和参数取 `simulate.json` 的 `hongbao` 和 `params`（没有这个文件就用测试的默认红包）。时间从 `simulate.json` 的 `now` 起，跟着真实时间走。
 - 左边从上到下：“现在是 [小明 ▾]”（`simulate.json` 里出现的人，没有就是小明、小红、小刚，最后一项“没登录”）和“重新开始”；奖池、已领几份、已判定几次、状态；红包状态；动态；我的提交 · N 次；记录（每次判定一行，同 `npm run simulate`，`console` 的输出跟在下面）。
 - 每个人第一次提交，弹出和网站一样的“让这个网页替你提交？”。“没登录”时提交，网页拿到 `login`，记录里写“（网站上这时会弹出登录卡片）”。
-- 冷却默认没有；`npm run page -- --cooldown 3` 每人每次提交后要等 3 秒，用来测网页怎么处理 `cooldown`。联网的判定器和 simulate 一样，请求默认没有返回，`--live` 真的发出去。
+- 冷却默认 2 秒，同网站（2026-12-22 起；以前默认没有，网页没处理 `cooldown` 的，到真站点上才碰到）；`npm run page -- --cooldown 0` 关掉。联网的判定器和 simulate 一样，请求默认没有返回，`--live` 真的发出去。
 - “重新开始”：清空提交、动态和记录，重新跑 setup。
 - `npm run page -- examples/number-bomb`：打开一个样例（用它的 `judge.js`、`simulate.json` 和 `page/`）。
 
