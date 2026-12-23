@@ -25,6 +25,7 @@ import {
   merchantPaymentDetail,
   stuckPaymentCount,
 } from "../src/payments/queries";
+import { realMerchantNextDue } from "../src/payments/recovery";
 import {
   runMerchantCycle,
   sweepPayments,
@@ -552,6 +553,46 @@ describe("ordinary real claim payments", () => {
     }
     expect(a.send).toHaveBeenCalledTimes(1);
     expect((await task(f)).sendBlockReason).toBe("http");
+  });
+
+  // The look went through the merchant's finished payments first, all of them,
+  // for every one it sent: 33,000 rows a time behind 1,000 红包 (2026-12-22).
+  it("looks for the next payment among the open ones alone, by their index", async () => {
+    const f = await fixture();
+    async function looks() {
+      const prepare = vi.spyOn(env.DB, "prepare");
+      const due = await realMerchantNextDue(f.bindings, f.merchantId);
+      const texts = prepare.mock.calls
+        .map(([text]) => text)
+        .filter((text) => /ORDER BY p\.created_at,p\.id LIMIT 1$/.test(text));
+      prepare.mockRestore();
+      const plans = await Promise.all(
+        texts.map(async (text) =>
+          (
+            await env.DB.prepare(`EXPLAIN QUERY PLAN ${text}`)
+              .bind(...(text.match(/\?/g) ?? []).map(() => 1))
+              .all<{ detail: string }>()
+          ).results.map((row) => row.detail),
+        ),
+      );
+      return { due, plans };
+    }
+    const byOpenIndex = [
+      expect.stringMatching(/^SEARCH m USING (COVERING )?INDEX /),
+      "SEARCH p USING INDEX payment_tasks_merchant_active_order_idx (merchant_id=?)",
+    ];
+    const open = await looks();
+    expect(open.due).not.toBeNull();
+    expect(open.plans).toEqual([byOpenIndex]);
+    // Nothing open: the second look, too, leaves the finished ones alone.
+    await env.DB.prepare(
+      "UPDATE payment_tasks SET status='confirmed',confirmed_at=? WHERE id=?",
+    )
+      .bind(now, f.taskId)
+      .run();
+    const none = await looks();
+    expect(none.due).toBeNull();
+    expect(none.plans).toEqual([byOpenIndex, byOpenIndex]);
   });
 
   it("concurrent and repeated wakes cannot consume first send twice", async () => {

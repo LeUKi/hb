@@ -293,6 +293,17 @@ async function diagnostic(
   }
 }
 
+/**
+ * SQL: from a merchant's open payments alone, oldest first. Left to choose,
+ * SQLite goes through payment_tasks_merchant_time_idx, which holds the
+ * finished ones too: a merchant with 33,000 of them read them all for every
+ * payment it sent (2026-12-22). The index is partial, so the query must name
+ * the open statuses exactly as it does.
+ */
+const OPEN_PAYMENTS_SQL = `payment_tasks p INDEXED BY payment_tasks_merchant_active_order_idx
+     JOIN merchants m ON m.id=p.merchant_id
+     WHERE p.merchant_id=? AND p.status IN ('pending','waiting','reconciling','sending')`;
+
 async function selectTask(env: ApiBindings, merchant: MerchantRow) {
   if (merchant.activeTaskId) return loadTask(env, merchant.activeTaskId);
   const policy = runtimeRealPolicy(env);
@@ -300,39 +311,59 @@ async function selectTask(env: ApiBindings, merchant: MerchantRow) {
     env.APP_ENV === "production" &&
     (policy.networkMode === "live" || policy.networkMode === "verify");
   const sendClaims = allowsRealSending(env, await readPlatformControls(env));
-  const localAcceptances =
-    policy.appEnv === "local" &&
-    (policy.networkMode === "verify" || policy.networkMode === "acceptance");
   // On a day the limit refused one, only what may still go that day
   // (quota.ts); the refused ones wait for the day to turn.
   const open = quotaOpenSql("p", "m", Date.now());
   const row = await env.DB.prepare(
-    `SELECT p.id FROM payment_tasks p JOIN merchants m ON m.id=p.merchant_id
-     LEFT JOIN payment_acceptances a ON a.id=p.acceptance_id
-     WHERE p.merchant_id=? AND p.mode='real' AND ${open}
-       AND ((${ordinaryPaymentSql("p")} AND p.status IN ('pending','waiting','reconciling','sending') AND ((?=1 AND p.first_send_at IS NOT NULL) OR ?=1))
-         OR (?=1 AND p.source='acceptance' AND ((p.status IN ('pending','waiting','reconciling','sending') AND (a.send_consumed_at IS NOT NULL OR a.id=?))
-           OR (p.status='confirmed' AND EXISTS(SELECT 1 FROM payment_duplicate_probes d WHERE d.task_id=p.id AND d.status IN ('pending','sending','reconciling','awaiting_evidence'))))))
+    `SELECT p.id FROM ${OPEN_PAYMENTS_SQL}
+       AND p.mode='real' AND ${open} AND ${ordinaryPaymentSql("p")}
+       AND ((?=1 AND p.first_send_at IS NOT NULL) OR ?=1)
      ORDER BY p.created_at,p.id LIMIT 1`,
   )
-    .bind(
-      merchant.id,
-      Number(queryClaims),
-      Number(sendClaims),
-      Number(localAcceptances),
-      policy.networkMode === "acceptance" ? (policy.acceptanceId ?? "") : "",
-    )
+    .bind(merchant.id, Number(queryClaims), Number(sendClaims))
     .first<{ id: string }>();
   if (row) return loadTask(env, row.id);
+  const acceptance = await selectLocalAcceptance(env, merchant, open);
+  if (acceptance) return loadTask(env, acceptance);
   // Keep the existing fail-closed behavior for a directly invoked initial send.
   const fallback = await env.DB.prepare(
-    `SELECT p.id FROM payment_tasks p JOIN merchants m ON m.id=p.merchant_id
-      WHERE p.merchant_id=? AND p.status IN ('pending','waiting','reconciling','sending') AND ${open}
+    `SELECT p.id FROM ${OPEN_PAYMENTS_SQL} AND ${open}
       ORDER BY p.created_at,p.id LIMIT 1`,
   )
     .bind(merchant.id)
     .first<{ id: string }>();
   return fallback ? loadTask(env, fallback.id) : undefined;
+}
+
+/**
+ * The next 验收 payment, on a local machine only. A confirmed one counts while
+ * its duplicate probe is not over, so this look cannot keep to the open ones.
+ */
+async function selectLocalAcceptance(
+  env: ApiBindings,
+  merchant: MerchantRow,
+  open: string,
+) {
+  const policy = runtimeRealPolicy(env);
+  if (
+    policy.appEnv !== "local" ||
+    (policy.networkMode !== "verify" && policy.networkMode !== "acceptance")
+  )
+    return undefined;
+  const row = await env.DB.prepare(
+    `SELECT p.id FROM payment_tasks p JOIN merchants m ON m.id=p.merchant_id
+     LEFT JOIN payment_acceptances a ON a.id=p.acceptance_id
+     WHERE p.merchant_id=? AND p.mode='real' AND p.source='acceptance' AND ${open}
+       AND ((p.status IN ('pending','waiting','reconciling','sending') AND (a.send_consumed_at IS NOT NULL OR a.id=?))
+         OR (p.status='confirmed' AND EXISTS(SELECT 1 FROM payment_duplicate_probes d WHERE d.task_id=p.id AND d.status IN ('pending','sending','reconciling','awaiting_evidence'))))
+     ORDER BY p.created_at,p.id LIMIT 1`,
+  )
+    .bind(
+      merchant.id,
+      policy.networkMode === "acceptance" ? (policy.acceptanceId ?? "") : "",
+    )
+    .first<{ id: string }>();
+  return row?.id;
 }
 
 async function permitsRecoverySend(
