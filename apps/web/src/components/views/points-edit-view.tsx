@@ -30,6 +30,7 @@ import { ActivityRequestError, refused } from "../../lib/activities";
 import { useAwake } from "../../lib/awake";
 import {
   type PointsOwnerView,
+  pointsOf,
   type SelfTestStep,
   statusWords,
   useOwnPoints,
@@ -283,7 +284,7 @@ function Editor({
                   {config.issuerName || "网站名称"}
                 </span>
                 <p className="text-sm text-ink-2">
-                  {config.issuerName || "网站名称"}的积分，来自 {host}。
+                  {pointsOf(config.issuerName || "网站名称")}，来自 {host}。
                 </p>
               </div>
             }

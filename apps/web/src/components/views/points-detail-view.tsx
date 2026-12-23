@@ -8,6 +8,7 @@ import { useState } from "react";
 import { ActivityRequestError, refused } from "../../lib/activities";
 import { useHashTarget } from "../../lib/hash-target";
 import {
+  pointsOf,
   statusWords,
   usePointsDetail,
   usePointsKeyActions,
@@ -68,7 +69,7 @@ export function PointsDetailView({ id }: { id: string }) {
             }
             description={
               <>
-                {system.issuerName}的积分，来自{" "}
+                {pointsOf(system.issuerName)}，来自{" "}
                 <a
                   href={`https://${system.host}`}
                   target="_blank"
