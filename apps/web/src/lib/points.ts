@@ -111,6 +111,14 @@ export type PointsBalance =
       key: PointsKeyView | null;
     };
 
+/**
+ * “某站的积分”. Chinese after a Latin letter or a digit takes a space, as in
+ * the rest of the site: “Drip 的积分”, but “某站的积分”.
+ */
+export function pointsOf(issuerName: string): string {
+  return `${issuerName}${/[A-Za-z0-9]$/.test(issuerName) ? " " : ""}的积分`;
+}
+
 export const statusWords: Record<PointsSystemStatus, string> = {
   draft: "草稿",
   reviewing: "待审核",
