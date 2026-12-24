@@ -59,7 +59,9 @@ export function safeRelativeReturnTo(value: string | null | undefined) {
     value.startsWith("//") ||
     value.includes("\\") ||
     hasControlCharacters(value) ||
-    /%(?:2f|5c)/iu.test(value)
+    // Only the path: an address inside a query (`/new?page=https%3A%2F%2F…`)
+    // cannot turn the redirect into another site's.
+    /%(?:2f|5c)/iu.test(value.split(/[?#]/u, 1)[0] ?? "")
   ) {
     return "/";
   }

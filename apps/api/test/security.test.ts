@@ -268,4 +268,18 @@ describe("origin and return target validation", () => {
     );
     expect(safeRelativeReturnTo(null)).toBe("/");
   });
+
+  it("keeps an address inside the query, and still refuses one in the path", () => {
+    const next =
+      "/new?mode=random&participation=password&page=https%3A%2F%2Fcat.example.com%2Fr%2Fabc";
+    expect(safeRelativeReturnTo(next)).toBe(next);
+    for (const value of [
+      "/%2f%2fevil.example",
+      "/%5Cevil.example?page=https%3A%2F%2Fcat.example.com",
+      "//evil.example?x=1",
+      "/new?page=\\evil.example",
+    ]) {
+      expect(safeRelativeReturnTo(value)).toBe("/");
+    }
+  });
 });
