@@ -6,6 +6,7 @@ import {
   HelpLink,
   type HelpQuestion,
   OwnerLink,
+  topupOpenFor,
 } from "./help-doc";
 
 // 🐟额和 PLUS (docs/help-center-design.md §4.4). Written two ways: 转入 as
@@ -59,8 +60,8 @@ export const fishChaptersOf = (topupOpen: boolean): HelpChapter[] => [
                 : "受邀开通🐟额 PLUS，或者领到🐟额红包、收到转账或打赏、领到的奖励转入🐟额后，就有了🐟额。"}
             </p>
             <p>
-              🐟额可以用来发🐟额红包，也可以随时转出到自己的 Credit
-              账户。入口在头像菜单的“🐟额”，也可以输入 /balance。
+              🐟额可以用来发🐟额红包、给别人的🐟额红包加注，也可以随时转出到自己的
+              Credit 账户。入口在头像菜单的“🐟额”，也可以输入 /balance。
             </p>
           </>
         ),
@@ -137,7 +138,7 @@ export const fishChaptersOf = (topupOpen: boolean): HelpChapter[] => [
       {
         id: "q-raise",
         q: "加注是什么？",
-        a: "往一个还没结束的🐟额红包里加🐟，可以加金额，也可以加名额。红包作者打开“允许加注”以后，登录的人都能加。代码判定红包只能加金额，还要它的判定器支持加注。加注不换任何东西，你领取和中奖的机会不变。",
+        a: "往一个还没结束的🐟额红包里加🐟，可以加金额，也可以加名额，在红包页的“加注名单”里加。红包作者自己一直能加；他在“发多少”里打开“允许加注”以后，登录的人都能加。代码判定红包只能加金额，还要它的判定器支持加注。加注名单是公开的。加注不换任何东西，你领取和中奖的机会不变。",
       },
       // source: docs/raise-design.md §3.11
       {
@@ -364,8 +365,7 @@ const plusUnseen: HelpChapter["questions"][number] = {
 export function FishHelpView() {
   const user = useSessionUser();
   const plus = user?.balancePlus === true;
-  // As the session read the switch: a guest's reads as off.
-  const topupOpen = user?.balanceTopupOpen === true;
+  const topupOpen = topupOpenFor(user);
   const all = fishChaptersOf(topupOpen);
   const chapters = plus
     ? all

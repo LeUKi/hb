@@ -891,7 +891,8 @@ test.describe("发红包", () => {
       "4. 没登录过：在新窗口里登录",
       "5. 知道是哪个红包",
       "6. 接上红包站的 SDK",
-      "7. 能做和不能做的",
+      "7. 从你的网站去发红包",
+      "8. 能做和不能做的",
     ])
       await expect(page.getByRole("heading", { name: title })).toBeVisible();
     // 接上 SDK (judge-page §11.8): the one line, from this site.
@@ -1614,7 +1615,7 @@ test.describe("发红包", () => {
     await expect(
       shown(
         page,
-        "和开放后一样，只能改标题、说明这些文字和黑名单，口令只能添加；要改别的，先取消定时。",
+        "和开放后一样，奖励、怎么领、领取范围、附带网页和时间都不能改，口令只能添加；要改这些，先取消定时。",
       ),
     ).toBeVisible();
     // The money and the rules: as once it is open.

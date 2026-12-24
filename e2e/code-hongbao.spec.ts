@@ -898,7 +898,7 @@ test.describe("代码判定红包", () => {
     const result = page.locator("[data-hb-part=result]");
     await expect(result).toContainText("判定器的回复：猜对了！");
     await expect(result).toContainText("按上限发");
-    await expect(result).toContainText("金额和发放状态仅你可见");
+    await expect(result).toContainText("公开的名单里不写发放状态");
     // What was typed is in 我的记录, not again here (05 §3).
     await expect(result).not.toContainText("口令");
     await expect(result).not.toContainText("输入");
@@ -4595,7 +4595,7 @@ test.describe("附带网页 SDK（judge-page §3、§11.8）", () => {
     const dialog = allowDialog(page);
     await expect(dialog).toBeVisible();
     await expect(dialog).toContainText(
-      "game.example.com 会知道你的用户名和 ID，并能替你提交输入；提交的内容和结果会出现在你的“我的记录”里，冷却和人机验证照旧。只对这个红包有效。",
+      "game.example.com 会知道你的用户名、ID 和信任等级，并能替你提交输入；提交的内容和结果会出现在你的“我的记录”里，冷却和人机验证照旧。只对这个红包有效。",
     );
     expect(state.submissions).toEqual([]);
     await dialog.getByRole("button", { name: "允许", exact: true }).click();

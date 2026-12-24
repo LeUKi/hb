@@ -392,6 +392,13 @@
         ));
       }
 
+      // What the page may use, as on the site (PAGE_SANDBOX and PAGE_FEATURES
+      // in its attached-page.tsx; scripts/test/judge-kit.test.ts keeps them one).
+      const PAGE_SANDBOX =
+        "allow-scripts allow-forms allow-same-origin allow-popups allow-popups-to-escape-sandbox allow-modals allow-downloads allow-pointer-lock allow-orientation-lock allow-presentation allow-storage-access-by-user-activation";
+      const PAGE_FEATURES =
+        "fullscreen; clipboard-write; autoplay; encrypted-media; picture-in-picture; web-share; screen-wake-lock; gamepad; accelerometer; gyroscope; magnetometer; storage-access";
+
       function layoutPage(seat) {
         const open = seat.pageOpen;
         if (seat.kind === "wide") {
@@ -410,7 +417,7 @@
           return;
         }
         if (!seat.iframe) {
-          seat.iframe = h("iframe", { title: `${host} 的网页`, src: config.pageUrl });
+          seat.iframe = h("iframe", { title: `${host} 的网页`, src: config.pageUrl, sandbox: PAGE_SANDBOX, allow: PAGE_FEATURES });
           seat.pageBody.replaceChildren(seat.iframe);
         }
       }
@@ -480,7 +487,7 @@
       async function allow(seat) {
         if (seat.allowed) return true;
         seat.allowed = await dialog(seat, "让这个网页知道你是谁、替你提交？",
-          `${site} 会知道你的用户名和 ID，并能替你提交输入；提交的内容和结果会出现在你的「我的记录」里，冷却和人机验证照旧。只对这个红包有效。`,
+          `${site} 会知道你的用户名、ID 和信任等级，并能替你提交输入；提交的内容和结果会出现在你的「我的记录」里，冷却和人机验证照旧。只对这个红包有效。`,
           [["不允许", false], ["允许", true, true]]);
         // hb.me().allowed, pushed as the site does
         if (seat.allowed && seat.me?.signedIn) {

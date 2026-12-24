@@ -54,7 +54,7 @@ const pages: Record<string, PageMeta> = {
   "/help/claim": help("领红包", "口令、领不到、什么时候到账。"),
   "/help/send": help("发红包", "商户、玩法、设置、发放暂停。"),
   "/help/tips": help("收打赏", "打赏卡、嵌进帖子、到账。"),
-  "/help/fish": help("🐟额和 PLUS", "转出、受邀开通。"),
+  "/help/fish": help("🐟额和 PLUS", "转入、转出、受邀开通。"),
   "/help/start": help(
     "做一个玩法",
     "红包的玩法可以写成判定器，可以配一个网页，也可以接自己的服务。先按需求选一种做法，再看对应的说明。",

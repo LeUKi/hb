@@ -266,7 +266,7 @@ test.describe("附带网页", () => {
     await identity("nonce-1234");
     const ask = page.getByRole("dialog", { name: "让这个网页知道你是谁？" });
     await expect(ask).toContainText(
-      "puzzle.example.com 会知道你的用户名和 ID。只对这个红包有效。",
+      "puzzle.example.com 会知道你的用户名、ID 和信任等级。只对这个红包有效。",
     );
     await ask.getByRole("button", { name: "不允许" }).click();
     expect(await answer()).toEqual({ identified: false, reason: "denied" });

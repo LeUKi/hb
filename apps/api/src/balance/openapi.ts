@@ -32,7 +32,8 @@ const transferItem = {
     toUserId: userId,
     toUsername: {
       type: "string",
-      description: "收款人的 LINUX DO 用户名，要和数字 ID 对得上",
+      description:
+        "收款人的 LINUX DO 用户名，要和数字 ID 对得上；对方改了名、还没再登录过本站的，填旧名",
       example: "someone",
     },
     destination: {
@@ -40,7 +41,7 @@ const transferItem = {
       enum: ["balance", "credit"],
       default: "balance",
       description:
-        "balance：对方的🐟额，当场到账、不收费；credit：对方的 Credit 账户，和转出一样排队发放（至少 1.00，不超过单笔转出上限，Credit 站可能收分发费）",
+        "balance：对方的🐟额，当场到账、不收费；credit：对方的 Credit 账户，和转出一样排队发放（至少 1.00，不超过单笔转出上限，Credit 站可能收分发费，从 amount 里扣）",
     },
     amount,
     remark: {
@@ -97,6 +98,8 @@ const transfer = {
     notSentReason: {
       type: ["string", "null"],
       enum: ["recipient", "self_payment", "configuration", "validation", null],
+      description:
+        "recipient：Credit 站里找不到对方的账户；validation：Credit 站没有接受这个数量；configuration：本站在 Credit 站的设置出了问题；self_payment：对方的账户就是本站发 LDC 用的账户",
     },
     createdAt: { type: "string", format: "date-time" },
     dryRun: { type: "boolean", const: true },
@@ -153,6 +156,9 @@ const transferErrors = {
     "BALANCE_INSUFFICIENT、DAILY_LIMIT_EXCEEDED、OUT_TRANSFER_NO_CONFLICT",
   ),
   "429": errors("RATE_LIMITED，带 Retry-After"),
+  "503": errors(
+    "TRANSFER_CREDIT_UNAVAILABLE：现在发不了 Credit，稍后再试。批量转账不返回 503，没转成的在 results 里各自写错误码",
+  ),
 };
 
 /** The whole document, built once per request (it is small). */
@@ -181,7 +187,7 @@ export function openApiDocument() {
       "/balance/transfers": {
         post: {
           summary: "转账",
-          description: `每个密钥最近 60 秒最多转 ${BALANCE_LIMITS.apiTransfersPerMinute} 笔；响应带 X-RateLimit-Remaining 和 X-RateLimit-Reset。dryRun 为 true 时只检查、不转。`,
+          description: `每个密钥最近 60 秒最多转 ${BALANCE_LIMITS.apiTransfersPerMinute} 笔；响应带 X-RateLimit-Remaining 和 X-RateLimit-Reset。发到 Credit 的每个账号每小时最多 ${BALANCE_LIMITS.withdrawalsPerHour} 笔，所有密钥和网页上的转账、转出合计。dryRun 为 true 时只检查、不转。`,
           requestBody: {
             required: true,
             content: {
@@ -262,7 +268,7 @@ export function openApiDocument() {
       "/balance/transfers/batch": {
         post: {
           summary: "批量转账",
-          description: `一次 1–${BALANCE_LIMITS.transferBatchMax} 笔，按顺序一笔一笔转，各自成败。认证、频率、开关、整体格式不对时整批一个错误，一笔都不转。`,
+          description: `一次 1–${BALANCE_LIMITS.transferBatchMax} 笔，按顺序一笔一笔转，各自成败。认证、频率、开关、整体格式不对时整批一个错误，一笔都不转。发到 Credit 超过每小时上限的，在 results 里各自返回 RATE_LIMITED。`,
           requestBody: {
             required: true,
             content: {

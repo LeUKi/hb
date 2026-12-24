@@ -113,11 +113,12 @@
 - 代码判定红包怎么玩？`q-code-play`
 - 判定器出错了怎么办？`q-judge-error`
 - 代码判定红包一直领不到，是谁的问题？`q-code-stuck`（2026-11-20 加，[判定器广场](judge-square-design.md) 第 19 节）
-- 附带网页让我登录，安全吗？`q-page-login`（hb.identity：网站拿不到你的账号）
+- 附带网页要我“允许”，允许了会怎样？`q-page-login`（不用允许就有的、允许以后多出来的、拿不到的）
 
 **通知、排行榜和账号**
 - 私信通知是什么，为什么从站长的账号发来？`q-notices`（notification-design §0、§4）
 - 怎么关掉某一类私信通知？`q-notices-off`
+- 别人能看到我领了多少吗？`q-public`（名单是公开的）
 - 排行榜怎么算，能不能不显示我？`q-rank`（leaderboard-design）
 - 头像和昵称怎么更新？`q-profile`（每次登录同步）
 - 深色怎么打开？`q-dark`（账号卡片 → 外观）
@@ -141,6 +142,7 @@
 
 **设置**
 - 领取范围怎么设？`q-scope`
+- 黑名单怎么设？`q-blocklist`
 - 首页领取是什么？`q-home-claim`
 - 加入红包广场 `q-square`
 - 定时开放 `q-schedule`

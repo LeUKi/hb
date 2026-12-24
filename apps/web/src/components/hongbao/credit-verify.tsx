@@ -22,10 +22,9 @@ const CREDIT_URL = "https://credit.linux.do";
 const NAME = "验证 LINUX DO Credit 账户";
 
 /** Why it cannot be used, said where `help` shows it. */
-const shut: Record<"owner" | "paid" | "off", string> = {
+const shut: Record<"owner" | "paid", string> = {
   owner: "站长不能验证：Credit 不能付款给自己。",
-  paid: "你在本站收到过 LDC，你的 Credit 账户没问题，不用验证。",
-  off: "现在没有开放验证。",
+  paid: "你在本站收到过 LDC，你的 Credit 账户没问题。",
 };
 
 /** How the latest try went, in a sentence. */
@@ -70,17 +69,9 @@ export function CreditVerify({ variant }: { variant: "help" | "result" }) {
   const [startedHere, setStartedHere] = useState(false);
   const view = query.data;
 
-  if (embedded)
-    return variant === "result" ? (
-      <p className="text-sm text-ink-2">
-        开好账户后，可以到红包站验证一下你的 LINUX DO Credit 账户。
-      </p>
-    ) : null;
-  if (!signedIn)
-    return variant === "help" ? (
-      <p className="text-sm text-ink-2">登录后可以在这里验证。</p>
-    ) : null;
-  if (!view) return null;
+  // Nothing said of it while it is off, or while that cannot be known
+  // (signed out, and in the mini app): 验证 would be news with no way to it.
+  if (!view || view.block === "off") return null;
 
   const block = view.block;
   const usable =
@@ -117,7 +108,7 @@ export function CreditVerify({ variant }: { variant: "help" | "result" }) {
       ? `已验证：你的 Credit 账户能收到红包站的付款${
           view.verifiedAt ? `（${clockLabel(view.verifiedAt)}）` : ""
         }。`
-      : block === "owner" || block === "paid" || block === "off"
+      : block === "owner" || block === "paid"
         ? variant === "help"
           ? shut[block]
           : null

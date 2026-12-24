@@ -214,6 +214,14 @@ test.describe("帮助中心", () => {
     ).toHaveCount(0);
   });
 
+  // A guest's session has no switch: told as it is once signed in.
+  test("🐟额和 PLUS：没登录也看得到怎么转入", async ({ page }) => {
+    await openApp(page, "/help/fish");
+    await expect(page.getByText("转入、转出、受邀开通。")).toBeVisible();
+    await expect(page.locator("#q-topup")).toContainText("怎么转入？");
+    await expect(page.locator("#q-transfer")).toHaveCount(0);
+  });
+
   // What this page says follows the session, read again each time the window
   // is back; a failed check reads as a guest's. A question asked for is gone
   // to once it is on the page, and only once.
@@ -223,6 +231,7 @@ test.describe("帮助中心", () => {
     await mockSession(page, {
       ...viewer,
       balance: true,
+      balancePlus: true,
       balanceTopupOpen: true,
     });
     let failing = true;
@@ -239,11 +248,11 @@ test.describe("帮助中心", () => {
         ),
       );
     };
-    await openApp(page, "/help/fish#q-topup");
-    const question = page.locator("#q-topup");
+    await openApp(page, "/help/fish#q-transfer");
+    const question = page.locator("#q-transfer");
     const entry = page
       .getByRole("complementary", { name: "本页目录" })
-      .getByRole("button", { name: "怎么转入？" });
+      .getByRole("button", { name: "怎么转给别人，收不收费？" });
     await expect(page.locator("#q-what")).toBeVisible();
     await expect(question).toHaveCount(0);
 
@@ -253,7 +262,7 @@ test.describe("帮助中心", () => {
     await expect(entry).toHaveAttribute("aria-current", "location");
 
     await page.locator("#q-what").hover();
-    await page.mouse.wheel(0, 10_000);
+    await page.mouse.wheel(0, -10_000);
     await expect(question).not.toBeInViewport();
     await back(true);
     await expect(entry).toHaveCount(0);
@@ -358,7 +367,7 @@ test.describe("帮助中心", () => {
     view = { block: "paid", retryAt: null, verifiedAt: null, latest: null };
     await page.reload();
     await expect(question).toContainText(
-      "你在本站收到过 LDC，你的 Credit 账户没问题，不用验证。",
+      "你在本站收到过 LDC，你的 Credit 账户没问题。",
     );
     await expect(button).toHaveCount(0);
   });

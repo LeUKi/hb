@@ -1755,7 +1755,9 @@ test.describe("红包页", () => {
     await expect(result.getByRole("button", { name: "显示口令" })).toHaveCount(
       0,
     );
-    await expect(result).toContainText("金额、发放状态和附言仅你可见");
+    await expect(result).toContainText(
+      "公开的名单里不写发放状态，附言只有领到的人看得到",
+    );
     const used = section
       .getByRole("listitem")
       .filter({ hasText: "已用此口令领取" });

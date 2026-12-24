@@ -67,11 +67,12 @@ ${approachLines}
   - state：代码上次存的 JSON，整个红包共用一份，最开始是 null
   - player：这次提交的人自己的 { pending, state, view }：待结算（从 0 开始）、代码给他存的状态和只给他看的数据（最开始都是 null）
   - params：发红包的人填的参数，没声明参数时是 {}
+  - param：链接参数，他从哪个链接打开的红包页：链接后面 ?p= 的值，没有时 null。谁都能改链接，只当线索：核对它指的人在这个红包里玩过、还没结算
 - 返回 { add, settle, player, others, message, state, view, announce, end }，都不写（{}）就是什么都不变，他接着能玩：
   - add：给这次提交的人加多少，整数分，可以是负数；不写就是 0
   - settle：true 就现在给他结算（可以和这次的 add 一起写），之后他不能再提交
-  - player：{ state, view }，他自己的状态和只给他看的数据。state 最大 4 KB、最多嵌套 100 层，只有代码看得到，适合记他还剩几次机会；view 是只给他看的 { summary, data }：summary 最多 200 个字，红包页上他自己在“我的结果”上面看得到，data 是任意 JSON，最大 4 KB，给附带网页用。写了哪样就整个换掉哪样，不写不变，view 写 null 是清空。别人看不到；发红包的人在下载的完整记录里看得到
-  - others：同桌的人，最多 10 个，每项 { id, add, settle, state, view, message }：id 是 LINUX DO 数字 ID（要记的时候存进 state），add、settle 同上，state、view 是他的 player.state、player.view（整个换掉），message 是给他看的一句话，最多 100 个字。只能写给在这个红包里被判定过、还没结算、在领取范围以内的人，不能写给自己，同一个人不能写两次，不然这次判定算出错。代码读不到别人的 player.state 和 player.view，要互相看的东西（比如几家的手牌）放在共用的 state 里
+  - player：{ state, view, param }，他自己的状态、只给他看的数据和他分享时链接带的参数。state 最大 4 KB、最多嵌套 100 层，只有代码看得到，适合记他还剩几次机会；view 是只给他看的 { summary, data }：summary 最多 200 个字，红包页上他自己在“我的结果”上面看得到，data 是任意 JSON，最大 4 KB，给附带网页用。写了哪样就整个换掉哪样，不写不变，view 写 null 是清空。param 是他分享红包时链接后面带的 ?p=（1–64 个字母、数字、- 或 _），别人从这个链接打开再提交，那次的 submission.param 就是它，拉人来玩的玩法（帮砍、拼车）用它；写 null 是清空。state 和 view 别人看不到；param 在他分享出去的链接里，拿到链接的人都看得到，别放秘密。发红包的人在下载的完整记录里三样都看得到
+  - others：同桌的人，最多 10 个，每项 { id, add, settle, state, view, param, message }：id 是 LINUX DO 数字 ID（要记的时候存进 state），add、settle 同上，state、view、param 是他的 player.state、player.view、player.param（整个换掉），message 是给他看的一句话，最多 100 个字。只能写给在这个红包里被判定过、还没结算、在领取范围以内的人，不能写给自己，同一个人不能写两次，不然这次判定算出错。代码读不到别人的 player.state 和 player.view，要互相看的东西（比如几家的手牌）放在共用的 state 里
   - message：给提交的人的一句话；纯文字，最多 100 个字，换行和连续空白会合成一个空格
   - state：共用的状态，写了就整个换掉，不写就不变；能转成 JSON，最大 64 KB，最多嵌套 100 层；只有代码看得到
   - view：公开数据，所有人都看得到（游客也是）。{ summary, data }：summary 是一句话，最多 200 个字，本站显示在红包页的“红包状态”里；data 是任意 JSON，最大 ${LIMITS.viewBytes / 1024} KB，给附带网页用。写了就整个换掉，不写不变，null 是清空。秘密放 state，别放 view
@@ -101,7 +102,7 @@ tests.json 是一个对象 { "tests": [ … ] }，只是数据：
 - 一条测试就是一次提交 { name, input, expect }，字段和 submission 同名，可选 now（毫秒或带时区的 ISO 时间，比如 2026-10-24T12:00:00+08:00）、user（id、username、name、avatar、level、attempts）、hongbao（title、total、openedAt、endsAt；不能写 count、minEach）、claims（前面已经结算、领到钱的人：写数字补上这么多条占位记录，每人约 1 LDC，或者完整列表，每条 { user: { id, username }, amount, input, at }）、players（前面已经玩过、还没结算的人：名字对应 { pending, state, view }，比如 { "小明": { "pending": 50, "state": { "tries": 2 } } }；这次提交的人也可以在里面，单次测试按 user.username）、state、seed（64 位十六进制）。没写的用默认：2026-10-24 12:00（北京时间）提交、测试用户 tester（ID 10000、Lv2、之前没被判定过）、总奖池 10000、提交前 1 小时开放、后 1 天截止、还没人领、没有玩过的人、状态 null、固定的种子。remaining、unclaimed 和兼容旧代码的几项由 claims 和 players 推出来，不能写。
 - 只能写线上可能出现的情况：now 在开放和截止之间；已领的按先后、不早于开放、不晚于 now；已领的加上 players 的待结算要少于总奖池；已领的人不重复，提交的人和 players 里的人都不在已领的里面；state 不超过 64 KB、嵌套不超过 100 层，players 每人的 state、view.data 不超过 4 KB。不然这条测试不通过。
 - 联网的代码，测试里写 fetch：这次判定的请求拿到的返回，最多 3 个，每个 { url, method（默认 GET）, status（默认 200）, headers, json 或 text }，或者 { url, method, error: "timeout" | "unreachable" | "too-big" }。请求按方法和完整地址对上；有请求没写返回、写了没用上，这条测试都不通过。测试从不真的联网。
-- 要测靠状态往下传的玩法，不写 input，写 steps，几个人依次提交：每一步 { who, input, expect }，可选 level（默认 2）、at（默认上一步往后 1 分钟，第一步是 now）、fetch。同一个 who 是同一个人；共用的状态、每个人的待结算和状态、已经结算的、每人被判定过几次、奖池都像线上一样一步步往下传。已经结算的人、或者红包已经结束了还提交，这一步不通过。
+- 要测靠状态往下传的玩法，不写 input，写 steps，几个人依次提交：每一步 { who, input, expect }，可选 level（默认 2）、at（默认上一步往后 1 分钟，第一步是 now）、fetch、param（这次的 submission.param，单条测试也能写）、raise（这一步以前有人加注了多少分，要 meta.raise: true）。同一个 who 是同一个人；共用的状态、每个人的待结算和状态、已经结算的、每人被判定过几次、奖池都像线上一样一步步往下传。已经结算的人、或者红包已经结束了还提交，这一步不通过。
 - expect 写了才比（什么都不写就只看能不能跑通）：add（代码给提交的人的）、settle（代码有没有说给他结算）、pending（他这次以后的待结算，结算以后是 0）、settled（他结算的金额，可以是 0，还没结算写 null）、player（他这次以后的 state、view，写了哪项那项整份比）或 playerIncludes（只比写了的键）、people（按名字，这些人这次以后的 pending、settled、state 或 stateIncludes、view 或 viewIncludes，和 others 这次写给他的 message，没写给他写 ""）、message（逐字）或 messageIncludes（含这几个字）、state（共用的状态，整份，键的顺序不算）或 stateIncludes（只比写了的键，数组整个比）、view（这次以后的公开数据，整份，没有写 null）或 viewIncludes（只比写了的键）、announce（这次的动态，逐字，没有写 ""）、end（这次以后红包结束了没有：end 结束的，或者奖池占满了）。ok、amount 是简写：这次有没有给他结算并且领到钱（结算 0 不算）、领到多少。add 是代码给的数，实际加上的看 pending。代码返回协议以外的字段也算不通过。
 - 声明了参数的代码：tests.json 顶层写 params，是每条测试默认用的一份，测试自己也能写 params，没写的项用 default；每条测试的参数都要过声明的校验和 check。要覆盖几组不同的参数。地址参数写一个地址（比如 https://example.com/），fetch 按它写。
 - 所有测试加起来最多判定 ${JUDGE_LIMITS.tests} 次（多步的一步算一次）。
@@ -183,19 +184,19 @@ export function setup() {
   };
 }
 
-export function judge({ input, state, user, hongbao }) {
+export function judge({ input, state, hongbao }) {
   const guess = Number(input);
   if (!Number.isInteger(guess) || guess < state.low || guess > state.high)
     return { message: \`要猜 \${state.low}–\${state.high} 的整数\` };
   if (guess === state.bomb)
-    return { add: hongbao.unclaimed, settle: true, announce: \`@\${user.username} 踩中了炸弹\`, end: true };
+    return { add: hongbao.unclaimed, settle: true, announce: "踩中了炸弹", end: true };
   const low = guess < state.bomb ? guess + 1 : state.low;
   const high = guess > state.bomb ? guess - 1 : state.high;
   return {
     message: "安全",
     state: { ...state, low, high },
     view: { summary: \`安全区间 \${low}–\${high}\`, data: { low, high } },
-    announce: \`@\${user.username} 猜了 \${guess}，安全\`,
+    announce: \`猜了 \${guess}，安全\`,
   };
 }`;
 
@@ -275,7 +276,14 @@ export function HelpCodeView() {
               /judges/new
             </a>
             ），起个名字，贴上 judge.js 和
-            tests.json，点“部署并跑测试”：把这一版代码做成判定器，在线上跑你的测试。部署新版本才算次数，每人每天有限；只改测试再跑、换回部署过的版本都不算。
+            tests.json，点“部署并跑测试”：把这一版代码做成判定器，在线上跑你的测试。部署新版本才算次数，每人每天有限；只改测试再跑、换回部署过的版本都不算。也能用个人令牌从命令行部署，见
+            <a
+              href="/help/token#judges"
+              className="text-accent-ink underline underline-offset-2"
+            >
+              个人令牌的“写判定器”
+            </a>
+            。
           </p>
           <p>
             5.
@@ -373,6 +381,10 @@ export function HelpCodeView() {
                 </>
               ),
             },
+            {
+              name: "param",
+              note: "他从哪个链接打开的红包页：链接后面 ?p= 的值，没有时 null。谁都能改链接，只当线索",
+            },
           ]}
         />
       </PageSection>
@@ -400,7 +412,7 @@ export function HelpCodeView() {
               name: "player",
               note: (
                 <>
-                  他自己的 <Code>{"{ state, view }"}</Code>；见
+                  他自己的 <Code>{"{ state, view, param }"}</Code>；见
                   <See to="player">每个人自己的</See>
                 </>
               ),
@@ -498,7 +510,7 @@ export function HelpCodeView() {
       <PageSection
         id="player"
         title="每个人自己的"
-        description="代码给每个人单独存的两样：只有代码看得到的状态，和只给他自己看的数据。代码从 submission.player 读，在返回的 player: { state, view } 里写。"
+        description="代码给每个人单独写的：只有代码看得到的状态，只给他自己看的数据，和他分享时链接带的参数。前两样从 submission.player 读，三样都在返回的 player: { state, view, param } 里写。"
       >
         <Fields
           items={[
@@ -518,12 +530,16 @@ export function HelpCodeView() {
               ),
             },
             {
+              name: "player.param",
+              note: "他分享红包时链接后面带的 ?p=，1–64 个字母、数字、- 或 _。别人从这个链接打开再提交，那次的 submission.param 就是它。红包站不记谁带来了谁，要记就记在代码的状态里",
+            },
+            {
               name: "写法",
-              note: "写了哪样就整个换掉哪样，不写不变；view 写 null 是清空",
+              note: "写了哪样就整个换掉哪样，不写不变；view、param 写 null 是清空",
             },
             {
               name: "谁看得到",
-              note: "别人看不到；发红包的人在下载的完整记录里看得到",
+              note: "state 和 view 别人看不到；param 在他分享出去的链接里，拿到链接的人都看得到。发红包的人在下载的完整记录里三样都看得到",
             },
           ]}
         />
@@ -540,11 +556,13 @@ export function HelpCodeView() {
               name: "每一项",
               note: (
                 <>
-                  <Code>{"{ id, add, settle, state, view, message }"}</Code>
+                  <Code>
+                    {"{ id, add, settle, state, view, param, message }"}
+                  </Code>
                   ：id 是 LINUX DO 数字 ID（同
                   submission.user.id，要记的时候存进 state）；add、settle
-                  同给提交的人的；state、view 是他的
-                  player.state、player.view，整个换掉；message
+                  同给提交的人的；state、view、param 是他的
+                  player.state、player.view、player.param，整个换掉；message
                   是给他看的一句话，最多 100 个字
                 </>
               ),
@@ -636,7 +654,7 @@ export async function judge(submission) {
             },
             {
               name: "fetch()",
-              note: "判定里直接用。每次判定最多 3 个请求，只许 GET 和 POST，请求体最大 16 KB；单个请求 10 秒，返回最大 64 KB，不跟随跳转。等请求的时间不算进 50 毫秒的计算时间，整次判定最多 15 秒。",
+              note: "判定里直接用。每次判定最多 3 个请求，只许 GET 和 POST，请求体最大 16 KB；单个请求 10 秒，返回最大 64 KB，不跟随跳转。等请求的时间不算进 50 毫秒的计算时间，整次判定最多 15 秒。同一个红包同时最多 3 个提交在判或在排，再多的要稍后再试。",
             },
             {
               name: "失败",
@@ -644,7 +662,7 @@ export async function judge(submission) {
             },
             {
               name: "令牌",
-              note: '领的人可以绕过本站直接请求你的接口，那样没有尝试间隔和人机验证。要防，就把地址写成 { url: "https://api.example.com/hongbao/", token: true }：本站转发时加上请求头 X-Hb-Token，是本站签的 JWT（ES256，1 分钟），内容是 iss（https://hb.lafi.sh/judge）、aud（对方的来源）、hongbao（红包编号）、sender（发红包的人的 LINUX DO 数字 ID）、judge 和 judgeVersion（判定器编号和第几版：别人写一个判定器也能请求你的接口，核对 judge 是你的才认）；公钥同附带网页的身份令牌（/api/page-identity/keys），接口只认验得过的请求。要玩法参数和红包状态，读红包信息 /api/hongbao/<红包编号>，见附带网页接入说明的“后端”。发给 { param } 的请求也带它，写成字符串的地址（第三方服务）不带。本站还给每个请求加 X-Hb-Hongbao（红包 ID，公开的，谁都能伪造）和自己的 User-Agent。',
+              note: '领的人可以绕过本站直接请求你的接口，那样没有尝试间隔和人机验证。要防，就把地址写成 { url: "https://api.example.com/hongbao/", token: true }：本站转发时加上请求头 X-Hb-Token，是本站签的 JWT（ES256，1 分钟），内容是 iss（https://hb.lafi.sh/judge）、aud（对方的来源）、hongbao（红包编号）、sender（发红包的人的 LINUX DO 数字 ID）、judge 和 judgeVersion（判定器编号和第几版：别人写一个判定器也能请求你的接口，核对 judge 是你的才认）；公钥同附带网页的身份令牌（/api/page-identity/keys），接口只认验得过的请求。要玩法参数和红包状态，读红包信息 /api/hongbao/<红包编号>，见附带网页接入说明的“知道是哪个红包”。发给 { param } 的请求也带它，写成字符串的地址（第三方服务）不带。本站还给每个请求加 X-Hb-Hongbao（红包 ID，公开的，谁都能伪造）和自己的 User-Agent。',
             },
             {
               name: "旧版",
@@ -743,7 +761,7 @@ export function judge(submission, tools) {
             },
             {
               name: "hongbao",
-              note: `可选：用它发的红包在“发多少”的默认值和范围，只能收窄本站的规则。total 是 { min, max, default }（金额是整数分；meta.points 的判定器用在三方积分红包上时，三个数都是多少个最小单位）；deadline 是默认截止时长 { value, unit }，unit 是 minutes、hours 或 days；prompt 是领取提示的默认值，最多 ${JUDGE_LIMITS.promptCharacters} 个字；humanCheck 建议打开领取前人机验证（默认别写，红包作者要求才写）；pageAutoOpen 建议打开红包页时自动打开附带网页（有附带网页才起作用，带网页的都写上）；title、note 是红包标题（最多 100 个字）和说明（最多 2000 个字，一个回车就换行，[文字](#附带网页) 是打开附带网页的按钮）的默认值，挑了这个判定器时替发红包的人填好。没有份数：要几个人能领，做成参数，比如上面的 winners。`,
+              note: `可选：用它发的红包在“发多少”的默认值和范围，只能收窄本站的规则。total 是 { min, max, default }（金额是整数分；meta.points 的判定器用在三方积分红包上时，三个数都是多少个最小单位）；deadline 是默认截止时长 { value, unit }，最长 90 天，unit 是 minutes、hours 或 days；prompt 是领取提示的默认值，最多 ${JUDGE_LIMITS.promptCharacters} 个字；humanCheck 建议打开领取前人机验证（默认别写，红包作者要求才写）；pageAutoOpen 建议打开红包页时自动打开附带网页（有附带网页才起作用，带网页的都写上）；title、note 是红包标题（最多 100 个字）和说明（最多 2000 个字，一个回车就换行，[文字](#附带网页) 是打开附带网页的按钮）的默认值，挑了这个判定器时替发红包的人填好。没有份数：要几个人能领，做成参数，比如上面的 winners。`,
             },
             {
               name: "meta",
@@ -812,7 +830,7 @@ export function judge(submission, tools) {
             },
             {
               name: "announce",
-              note: "一条动态，纯文字，最多 100 个字，每次判定最多一条。红包页的“动态”里最新的在上面，本站在前面写上判定的人的头像和昵称，代码冒充不了别人",
+              note: "一条动态，纯文字，最多 100 个字，每次判定最多一条。红包页的“动态”里最新的在上面，本站在前面写上判定的人的头像和昵称，代码冒充不了别人，也不用再写他是谁",
             },
             {
               name: "end",
@@ -1056,8 +1074,9 @@ export function judge(submission, tools) {
             不是整数，settle 不是 true 或 false，ok 和 add 一起写，ok: true 不写
             amount，others 写了不能写的人，message 超过{" "}
             {JUDGE_LIMITS.messageCharacters} 个字，state 转不成
-            JSON、超过大小或嵌套太深，view.data 超过 {LIMITS.viewBytes / 1024}{" "}
-            KB。连续出错 5 次自动暂停领取，暂停后可以提前结束。
+            JSON、超过大小或嵌套太深，param 不合规则，view.data 超过{" "}
+            {LIMITS.viewBytes / 1024} KB。连续出错 5
+            次自动暂停领取，暂停后可以提前结束。
           </p>
           <p>
             代码最大 {JUDGE_LIMITS.codeBytes / 1024} KB；共用的状态{" "}

@@ -1836,7 +1836,12 @@ describe("附带网页", () => {
         });
         if (request.url?.startsWith("/play/"))
           return response
-            .writeHead(200, { "content-type": "text/html; charset=utf-8" })
+            .writeHead(200, {
+              "content-type": "text/html; charset=utf-8",
+              "content-security-policy":
+                "default-src 'self' https:; frame-ancestors 'self' https://hb.lafi.sh",
+              "x-frame-options": "SAMEORIGIN",
+            })
             .end(
               '<script src="https://hb.lafi.sh/sdk/v1.js"></script><p>本机的网页</p>',
             );
@@ -1894,7 +1899,13 @@ export async function judge({ user }) {
       });
       try {
         expect(page.served).toBe(`${local}/play/`);
-        const html = await (await fetch(`${page.pageUrl}/play/`)).text();
+        const answer = await fetch(`${page.pageUrl}/play/`);
+        // It lets the site embed it alone: the simulator is let too.
+        expect(answer.headers.get("x-frame-options")).toBeNull();
+        expect(answer.headers.get("content-security-policy")).toBe(
+          "default-src 'self' https:",
+        );
+        const html = await answer.text();
         expect(html).toContain("本机的网页");
         expect(html).toContain(`<script src="${page.hostUrl}/sdk/v1.js">`);
       } finally {
@@ -2121,6 +2132,26 @@ export async function judge({ user }) {
 
   // 2026-11-02: two players at once both started from the same state, and
   // the later write lost the other's (a dig gone from 矿洞夺宝's board).
+  it("npm run page: the page gets the site's permissions, no more and no fewer", () => {
+    const site = readFileSync(
+      join(root, "apps/web/src/components/shell/attached-page.tsx"),
+      "utf8",
+    );
+    const host = readFileSync(join(root, "kit/cli/page/host.html"), "utf8");
+    const listed = (name: string) =>
+      [
+        ...(site
+          .match(new RegExp(`const ${name} = \\[([\\s\\S]*?)\\]\\.join`))?.[1]
+          ?.matchAll(/^\s*"([a-z-]+)",/gm) ?? []),
+      ].map((found) => found[1]);
+    const here = (name: string) =>
+      host.match(new RegExp(`const ${name} =\\s*"([^"]+)"`))?.[1];
+    expect(listed("PAGE_SANDBOX").length).toBeGreaterThan(5);
+    expect(here("PAGE_SANDBOX")).toBe(listed("PAGE_SANDBOX").join(" "));
+    expect(listed("PAGE_FEATURES").length).toBeGreaterThan(5);
+    expect(here("PAGE_FEATURES")).toBe(listed("PAGE_FEATURES").join("; "));
+  });
+
   it("npm run page: two submissions at once are judged one after the other, as on the site", async () => {
     const page = await startPage({
       root: join(kitDir, "examples/number-bomb"),

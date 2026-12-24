@@ -11,6 +11,7 @@ import {
 } from "react";
 import { cn } from "../../lib/cn";
 import { useReducedMotionPref } from "../../lib/motion";
+import type { useSessionUser } from "../../lib/session";
 import { PageHeader, PageSection, Panel } from "../page/page";
 import { WindowDialog } from "../shell/window-dialog";
 import { Button } from "../ui/button";
@@ -35,6 +36,13 @@ export type HelpChapter = {
   description?: string;
   questions: HelpQuestion[];
 };
+
+/**
+ * Whether 转入 is told as everyone's (docs/topup-open-design.md §3.6). A
+ * guest's session has no such switch: told as on, as signing in gives it.
+ */
+export const topupOpenFor = (user: ReturnType<typeof useSessionUser>) =>
+  user === null || user.balanceTopupOpen === true;
 
 /**
  * 私信站长 ↗: the 站长's 社区 messages, through the site (/api/site/owner

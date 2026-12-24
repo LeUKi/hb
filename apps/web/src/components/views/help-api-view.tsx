@@ -148,6 +148,7 @@ const errors = [
   ["TRANSFER_DISABLED", "403", "转账暂时关闭"],
   ["TRANSFER_NOT_ALLOWED", "403", "密钥的主人不能转账（要开通🐟额 PLUS）"],
   ["WITHDRAW_DISABLED", "403", "转出暂停中，不能发到 Credit"],
+  ["TRANSFER_CREDIT_UNAVAILABLE", "503", "现在发不了 Credit，稍后再试"],
   ["RATE_LIMITED", "429", "太频繁，带 Retry-After"],
   ["TRANSFER_NOT_FOUND", "404", "没有找到这笔转账"],
 ] as const;
@@ -261,16 +262,22 @@ for transfer in page["items"]:
               name: "outTransferNo",
               note: "转账单号：你自己定的编号，1–64 个可打印 ASCII 字符，同一个密钥里每笔不同。同一个单号、同样的内容重发，返回原来那笔，不会重复转；内容不一样会被拒绝。",
             },
-            { name: "toUserId", note: "收款人的 LINUX DO 数字 ID（字符串）" },
-            { name: "toUsername", note: "收款人的用户名，要和数字 ID 对得上" },
+            {
+              name: "toUserId",
+              note: "收款人的 LINUX DO 数字 ID（字符串）。只知道用户名时，用个人令牌的 GET /people 查。",
+            },
+            {
+              name: "toUsername",
+              note: "收款人的用户名，要和数字 ID 对得上。对方在社区改了名、还没再登录过本站的，要填旧名。",
+            },
             {
               name: "destination",
               note: (
                 <>
                   选填。<Code>balance</Code>（默认）到对方的🐟额；
                   <Code>credit</Code> 到对方的 Credit 账户：最少
-                  1.00、不超过单笔转出上限，Credit
-                  可能收分发费，对方要登录过一次 Credit。
+                  1.00、不超过单笔转出上限，Credit 可能收分发费，从{" "}
+                  <Code>amount</Code> 里扣；对方要登录过一次 Credit。
                 </>
               ),
             },
@@ -296,6 +303,13 @@ for transfer in page["items"]:
           <Code>sending</Code>，之后变成 <Code>sent</Code> 或{" "}
           <Code>not_sent</Code>
           （🐟已退回，<Code>notSentReason</Code> 写原因）。
+        </p>
+        <p className="px-1 text-sm text-ink-2">
+          <Code>notSentReason</Code>：<Code>recipient</Code> 是 Credit
+          站里找不到对方的账户，<Code>validation</Code> 是 Credit
+          站没有接受这个数量，<Code>configuration</Code> 是本站在 Credit
+          站的设置出了问题，<Code>self_payment</Code> 是对方的账户就是本站发 LDC
+          用的账户。
         </p>
       </PageSection>
       <PageSection
@@ -343,7 +357,8 @@ for transfer in page["items"]:
                   <Code>until</Code>、<Code>limit</Code>（最多{" "}
                   {BALANCE_LIMITS.transferPageMax}）筛选，用{" "}
                   <Code>nextCursor</Code>{" "}
-                  翻页。收款就靠它：让用户转给你的账号、备注写订单号，定时拉转进的流水对单。
+                  翻页。收款就靠它：让用户转给你的账号、备注写订单号，定时拉转进的流水对单。付款的人也要开通🐟额
+                  PLUS 才能转账。
                 </>
               ),
             },
@@ -364,6 +379,12 @@ for transfer in page["items"]:
             查单、详情、可用、流水和试转另算，每个密钥每分钟{" "}
             {BALANCE_LIMITS.apiReadsPerMinute} 次。超了都返回 429，带{" "}
             <Code>Retry-After</Code>。
+          </p>
+          <p>
+            发到 Credit 的另有上限：你的账号每小时最多{" "}
+            {BALANCE_LIMITS.withdrawalsPerHour}{" "}
+            笔，所有密钥和网页上的转账、转出合在一起算。批量里超出的那几笔在{" "}
+            <Code>results</Code> 里各自返回 <Code>RATE_LIMITED</Code>。
           </p>
         </Panel>
       </PageSection>
@@ -395,8 +416,7 @@ for transfer in page["items"]:
             （OpenAPI 3.1），可以拿它生成代码。
           </p>
           <p>
-            测试：先用 <Code>dryRun</Code> 试转；也可以在 Stage 上真转，Stage
-            的🐟不是真的。
+            测试：先用 <Code>dryRun</Code> 试转。
           </p>
         </Panel>
       </PageSection>

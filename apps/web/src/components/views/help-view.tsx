@@ -49,7 +49,7 @@ const useRoles: Role[] = [
     to: "/help/fish",
     icon: Fish,
     title: "🐟额和 PLUS",
-    note: "转出、受邀开通",
+    note: "转入、转出、受邀开通",
   },
 ];
 

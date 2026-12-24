@@ -15,12 +15,12 @@ import { Block, Fields } from "./help-api-view";
 
 const endpoints = [
   ["GET /session", "我是谁"],
-  ["GET /me/claims", "我领到的，可以带 cursor 翻页"],
+  ["GET /me/claims", "我领到的"],
   ["GET /me/claims/{id}", "一笔领取的详情"],
   ["GET /me/participations", "我参与的（限时开奖的报名等）"],
   ["GET /me/activities", "我发的"],
   ["GET /me/history-summary", "发了多少、领了多少"],
-  ["GET /me/balance", "我的🐟额"],
+  ["GET /me/balance", "我的🐟额，数量是整数，单位是分（0.01）"],
   ["GET /discovery/activities", "红包广场"],
   ["GET /activities/{id}", "一个红包"],
   ["GET /activities/{id}/claim", "我在这个红包领到的"],
@@ -31,9 +31,18 @@ const endpoints = [
   ["POST /redemptions/discover", "口令兑换：只找，不领"],
   ["POST /redemptions", "口令兑换：找到一个就领"],
   ["GET /redemptions/{id}", "口令兑换的结果"],
-  ["POST /activities/{id}/page-identity", "附带网页确认身份"],
-  ["GET /people?username={用户名}", "按用户名找来过本站的人"],
-  ["GET /people/batch?username={用户名}", "一次找多个，重复写 username"],
+  [
+    "POST /activities/{id}/page-identity",
+    "拿附带网页的身份令牌：请求体 {}，可以带网页给的 nonce；和 hb.identity() 拿到的一样",
+  ],
+  [
+    "GET /people?username={用户名}",
+    "按用户名找来过本站的人：数字 ID（linuxDoId）、昵称、头像；没来过时 person 是 null",
+  ],
+  [
+    "GET /people/batch?username={用户名}",
+    "一次找多个，重复写 username，最多 100 个；没来过的不在 people 里",
+  ],
 ] as const;
 
 const judgeEndpoints = [
@@ -83,6 +92,15 @@ const errors = [
   ["TOKEN_CLAIMS_OFF", "403", "发红包的人关了“允许用令牌领”"],
   ["HUMAN_CHECK_REQUIRED", "403", "这个红包要人机验证，只能在网页上领"],
   ["RATE_LIMITED", "429", "太频繁，带 Retry-After"],
+  ["CLAIM_RATE_LIMITED", "429", "离上一次提交太近，带 Retry-After"],
+  [
+    "GLOBAL_REDEMPTION_RATE_LIMITED",
+    "429",
+    "口令兑换离上一次提交太近，带 Retry-After",
+  ],
+  ["JUDGE_RUN_BUSY", "429", "上一次测试还在跑，等它跑完再试"],
+  ["JUDGE_RUN_LIMIT", "429", "今天跑测试的次数用完了，明天再来"],
+  ["JUDGE_DEPLOY_LIMIT", "429", "今天的部署次数用完了，明天再来"],
 ] as const;
 
 export function HelpTokenView() {
@@ -173,6 +191,12 @@ for claim in page["items"]:
         description="只有这些和下面写判定器的认令牌，别的接口不认。"
       >
         <Endpoints items={endpoints} />
+        <p className="px-1 text-sm text-ink-2">
+          列表一次给一页，返回里有 <Code>nextCursor</Code> 就把它放进{" "}
+          <Code>cursor</Code> 读下一页。红包广场可以带 <Code>status</Code>：
+          <Code>upcoming</Code> 即将开放、<Code>active</Code> 进行中、
+          <Code>ended</Code> 最近结束。
+        </p>
       </PageSection>
       <PageSection
         id="claim"
@@ -186,12 +210,27 @@ for claim in page["items"]:
               note: "这一次领取的编号，你自己生成的 UUID。超时、断线后用同一个重发，不会领两次。",
             },
             {
+              name: "红包编号",
+              note: (
+                <>
+                  红包的 <Code>id</Code>，一个 UUID：红包广场和口令兑换返回的{" "}
+                  <Code>items</Code> 里的 <Code>id</Code>，领取记录里的{" "}
+                  <Code>activity.id</Code>
+                  。只有红包链接时，把 /🧧/ 后面那串表情（链接里是 %F0… 的先做
+                  URL 解码）按 Ecoji V2 解码，得到的 16 个字节就是它。
+                </>
+              ),
+            },
+            {
               name: "participationMode",
               note: (
                 <>
                   <Code>direct</Code> 不用口令；<Code>password</Code>{" "}
                   带口令，再填 <Code>password</Code>；<Code>code</Code>{" "}
-                  代码判定，再填 <Code>input</Code>。
+                  代码判定，再填 <Code>input</Code>，红包链接带 ?p=
+                  的，把它的值填进 <Code>link</Code>（选填）。填哪个看{" "}
+                  <Code>{"GET /activities/{id}"}</Code> 返回的{" "}
+                  <Code>participationMode</Code>。
                 </>
               ),
             },
@@ -219,6 +258,12 @@ for claim in page["items"]:
           。更早开放的代码判定红包还可能返回 <Code>claimed</Code> 或{" "}
           <Code>rejected</Code>（没通过）。
         </p>
+        <p className="px-1 text-sm text-ink-2">
+          别人的提交和红包结束也可能给你结算，之后读{" "}
+          <Code>{"GET /activities/{id}/participation"}</Code>：
+          <Code>standing.pending</Code> 是待结算，<Code>standing.settled</Code>{" "}
+          是有没有结算，领到的在 <Code>claim</Code>。
+        </p>
       </PageSection>
       <PageSection
         id="redeem"
@@ -241,9 +286,23 @@ for claim in page["items"]:
         <Endpoints items={judgeEndpoints} />
         <Block label="curl" code={deploy} />
         <p className="px-1 text-sm text-ink-2">
-          <Code>judge</Code> 填 <Code>{'{ "name" }'}</Code>{" "}
-          新建一个，以后填返回的 <Code>{'{ "id" }'}</Code>
-          部署新版本。新建的是“结束后公开”，也不进判定器广场；这两样要改，到网页上改。
+          <Code>judge</Code> 填 <Code>{'{ "name" }'}</Code> 新建一个，以后填{" "}
+          <Code>{'{ "id" }'}</Code> 部署新版本，编号在返回的{" "}
+          <Code>check.judge.id</Code>
+          。新建的是“结束后公开”，也不进判定器广场；这两样要改，到网页上改。
+        </p>
+        <p className="px-1 text-sm text-ink-2">
+          返回的 <Code>check.passed</Code> 是测试有没有全过：没过也返回
+          200、照样部署成一版，原因在 <Code>tests</Code> 和名字里带 problem
+          的几项。
+          <Code>check.judge.version</Code> 是第几版。
+        </p>
+        <p className="px-1 text-sm text-ink-2">
+          检查参数、填表试算和试一试的请求体是{" "}
+          <Code>{'{ "params": {…}, "hongbao": { "title", "total" } }'}</Code>，
+          <Code>total</Code> 是总额，单位是分；试一试再加 <Code>input</Code>
+          ，就是要试的那次提交。部署、重跑测试、检查参数和试一试合起来，每人每天最多
+          50 次。
         </p>
         <p className="px-1 text-sm text-ink-2">
           已经在广场里的判定器（站长精选的除外），新版本测试全过后会显示“在更新”，别人暂时不能选它发新红包，到你用新版本开放一个红包为止。部署错了可以撤回这一版。
@@ -261,7 +320,7 @@ for claim in page["items"]:
             要人机验证的红包：人机验证只在本站网页上过得了，这类红包只能在网页上领。
           </p>
           <p>
-            转账、转出：用🐟额 PLUS 的
+            转账：用🐟额 PLUS 的
             <Link to="/help/api" className="text-accent-ink hover:underline">
               开放接口密钥
             </Link>
@@ -270,7 +329,9 @@ for claim in page["items"]:
           <p>
             公开判定器的代码、加入判定器广场、写公告：别人会看到，只能在网页上做。
           </p>
-          <p>发红包、改设置、新建和停用令牌：只能在网页上做。</p>
+          <p>
+            发红包、加注、转出、改设置、新建和停用令牌，以及领到以后的“重新发送”和“转入🐟额”：只能在网页上做。
+          </p>
         </Panel>
       </PageSection>
       <PageSection id="rate" title="频率">
@@ -304,7 +365,7 @@ for claim in page["items"]:
           ))}
         </Panel>
         <p className="px-1 text-sm text-ink-2">
-          领取本身的错误（领完了、不在领取范围里、口令尝试太快等）和网页上一样，按{" "}
+          领取本身的错误（领完了、不在领取范围里等）和网页上一样，按{" "}
           <Code>message</Code> 给人看就行。
         </p>
       </PageSection>

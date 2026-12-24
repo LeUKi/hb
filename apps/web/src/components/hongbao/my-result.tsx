@@ -922,15 +922,15 @@ function AfterClaimNote({
  * green with a plus, the payment, own titles, 奖励附言.
  */
 /**
- * What on this card only the viewer sees, as it is shown: not the
- * 判定器's reply, which its sender reads in 判定记录 too.
+ * What on this card the 名单, public with its amounts, does not say. Not
+ * that nobody else sees it: the 红包's own page is told (page-bridge.ts).
+ * One's own 红包 claimed is not paid out: nothing to say of that.
  */
-function privateNote(mine: Mine, won: boolean) {
-  const parts = won ? ["金额", "发放状态"] : ["报名记录"];
-  if (mine.afterClaimInfo) parts.push("附言");
-  const last = parts.pop();
-  return `${parts.length > 0 ? `${parts.join("、")}和` : ""}${last}仅你可见`;
-}
+const privateNote = (mine: Mine) =>
+  [
+    ...(mine.self ? [] : ["公开的名单里不写发放状态"]),
+    ...(mine.afterClaimInfo ? ["附言只有领到的人看得到"] : []),
+  ].join("，");
 
 export function MyResult({
   activity,
@@ -1208,10 +1208,12 @@ export function MyResult({
         </Squircle>
       ) : null}
 
-      <p className="flex items-center gap-1.5 text-xs text-ink-3">
-        <Lock className="size-3.5" aria-hidden="true" />
-        {privateNote(mine, won)}
-      </p>
+      {won && privateNote(mine) && (
+        <p className="flex items-center gap-1.5 text-xs text-ink-3">
+          <Lock className="size-3.5" aria-hidden="true" />
+          {privateNote(mine)}
+        </p>
+      )}
     </div>
   );
 }

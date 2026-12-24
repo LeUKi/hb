@@ -22,6 +22,7 @@ import {
   HelpDoc,
   HelpLink,
   type HelpQuestion,
+  topupOpenFor,
 } from "./help-doc";
 
 // 发红包 (docs/help-center-design.md §4.2).
@@ -53,8 +54,7 @@ const weekQuestion = (quota: LimitedShareQuota): HelpQuestion => ({
         <li>
           <Label>截止时间</Label>：开放超过 {SHARE_BASE_DAYS} 天的，份数按天数 ÷{" "}
           {SHARE_BASE_DAYS} 算得更多：100 份开放 30 天，算{" "}
-          {shareCount(chargedShares(100, 30 * DAY_MS))} 份。最长{" "}
-          {DEADLINE_MAX_DAYS} 天。
+          {shareCount(chargedShares(100, 30 * DAY_MS))} 份。
         </li>
         <li>
           <Label>没领完的</Label>
@@ -80,6 +80,7 @@ const weekQuestion = (quota: LimitedShareQuota): HelpQuestion => ({
 
 export const sendChaptersOf = (
   quota: LimitedShareQuota | undefined,
+  topupOpen: boolean,
 ): HelpChapter[] => [
   {
     id: "before",
@@ -101,7 +102,13 @@ export const sendChaptersOf = (
               </li>
               <li>
                 <Label>🐟额</Label>
-                ：🐟额里有可用的，可以直接从🐟额发，不用配置商户。
+                ：从🐟额里的可用发，不用配置商户。
+                {topupOpen && (
+                  <>
+                    可用不够时，先在<HelpLink to="/balance">🐟额</HelpLink>
+                    页转入。
+                  </>
+                )}
               </li>
               <li>
                 <Label>三方积分</Label>
@@ -158,7 +165,11 @@ export const sendChaptersOf = (
               <li>
                 <Label>LDC 商户</Label>
                 ：每有人领取，从你的集市应用直接付给他。经过 Credit
-                站：领取者要有 Credit 账户，Credit
+                站：领取者要有 Credit 账户（没有的，见
+                <HelpLink to="/help/send#q-no-credit-claimant">
+                  领取者没有 Credit 账户怎么办
+                </HelpLink>
+                ），Credit
                 站会扣分发费，也占每日额度；每一笔在付款记录里能看到。
               </li>
               <li>
@@ -315,7 +326,7 @@ export const sendChaptersOf = (
     id: "settings",
     title: "设置",
     questions: [
-      // source: docs/claim-scope-design.md §1, §2, §5; docs/claim-blocklist-design.md §1, §2; apps/web/src/components/hongbao-form/scope-fields.tsx, blocked-fields.tsx
+      // source: docs/claim-scope-design.md §1, §2, §5; apps/web/src/components/hongbao-form/scope-fields.tsx, apps/web/src/lib/remote-list.ts
       {
         id: "q-scope",
         q: "领取范围怎么设？",
@@ -326,7 +337,9 @@ export const sendChaptersOf = (
               DO 用户名，最多 {CLAIM_SCOPE_LIMITS.users}{" "}
               人，可以批量导入，也能从网址读取），或者等级（Lv{TRUST_LEVEL_MIN}
               –Lv
-              {TRUST_LEVEL_MAX}，可以多选）。两项都选时，满足任意一项就能领。
+              {TRUST_LEVEL_MAX}
+              ，可以多选）。两项都选时，满足任意一项就能领。从网址读取的是一份名单文件，一行一个用户名，GitHub
+              上的文件也行；只在按“读取”时读一次，以后文件改了，名单不会跟着变。
             </p>
             <p>
               开放后不能改。等级按领取者最近一次登录时的算，见
@@ -335,12 +348,19 @@ export const sendChaptersOf = (
               </HelpLink>
               。你自己领也要在范围里。
             </p>
-            <p>
-              不想让某几个人领，在“更多设置”的“黑名单”里填对方的 LINUX DO
-              用户名，最多 {CLAIM_BLOCK_LIMITS.users}{" "}
-              人，可以批量导入，也能从网址读取。名单里的人就算在领取范围里，也不能领这个红包；来领的时候会知道自己在黑名单里，整份名单只有你看得到。红包结束前随时能改，保存后马上生效，已经领到的人不受影响。没来过本站的人只能按用户名拦，对方改过用户名的话，可能拦不住。
-            </p>
           </>
+        ),
+      },
+      // source: docs/claim-blocklist-design.md §1, §2; apps/web/src/components/hongbao-form/blocked-fields.tsx
+      {
+        id: "q-blocklist",
+        q: "黑名单怎么设？",
+        a: (
+          <p>
+            不想让某几个人领，在“更多设置”的“黑名单”里填对方的 LINUX DO
+            用户名，最多 {CLAIM_BLOCK_LIMITS.users}{" "}
+            人，可以批量导入，也能从网址读取。名单里的人就算在领取范围里，也不能领这个红包；来领的时候会知道自己在黑名单里，整份名单只有你看得到。红包结束前随时能改，保存后马上生效，已经领到的人不受影响。没来过本站的人只能按用户名拦，对方改过用户名的话，可能拦不住。
+          </p>
         ),
       },
       // source: docs/redesign/07-pages.md §5 (更多设置 · 首页领取), apps/web/src/components/hongbao-form/settings-sheet.tsx
@@ -381,10 +401,13 @@ export const sendChaptersOf = (
             <p>
               在最后一步按“保存并开放”右边的箭头，选“定时开放…”，挑一个时间（最早{" "}
               {SCHEDULE_MIN_MINUTES} 分钟后，最晚 {SCHEDULE_MAX_DAYS}{" "}
-              天后），再按“保存并定时”。到点自动开放；开放前拿到链接的人能看到红包，还不能领。
+              天后），再按“保存并定时”。到点自动开放；开放前拿到链接的人能看到红包，还不能领。不管是不是定时开放，红包从开放到截止最长{" "}
+              {DEADLINE_MAX_DAYS} 天。
             </p>
             <p>
-              定时以后和开放后一样，只能改标题、说明这些文字和黑名单，口令只能添加；要改别的，先在编辑页取消定时。从🐟额发的，定时的时候就锁住🐟额。到点开放不了的会退回草稿，红包页上写着原因。
+              定时以后能改的和开放后一样，见
+              <HelpLink to="/help/send#q-edit">开放后还能改什么</HelpLink>
+              ；要改别的，先在编辑页取消定时。从🐟额发的，定时的时候就锁住🐟额。到点开放不了的会退回草稿，红包页上写着原因。
             </p>
           </>
         ),
@@ -600,15 +623,15 @@ export const sendChaptersOf = (
           </>
         ),
       },
-      // source: docs/claim-convert-design.md §8.1, §8.8; apps/web/src/components/hongbao-form/settings-sheet.tsx
+      // source: docs/claim-convert-design.md §8.1, §8.8; apps/web/src/components/hongbao-form/step-bodies.tsx
       {
         id: "q-no-credit-claimant",
         q: "领取者没有 Credit 账户怎么办？",
         a: (
           <>
             <p>
-              从 LDC 商户发 LDC 时，“更多设置”里有“对方没有 Credit
-              账户时，改发到对方的🐟额”的，可以开启；站长没有开放时不显示这一项。开启后，LINUX
+              从 LDC 商户发时，可以在“发多少”里开启“对方没有 Credit
+              账户时，改发到对方的🐟额”；站长没有开放时不显示这一项。开启后，LINUX
               DO Credit 站找不到领取者的账户时，这一份由你的商户发给站长的
               Credit 账户，系统再记入对方的🐟额。你付出的 LDC
               和每日额度与发给对方本人相同。开放后仍可开启，开启后不能关闭。
@@ -637,9 +660,7 @@ export const sendChaptersOf = (
               <li>
                 <Label>发放失败</Label>
                 ：已经终止，不再重试；这笔 LDC
-                没有付出，仍在付款的商户中。原因是收款人没有 Credit
-                账户、过了重新发送的期限，或者商户余额不足满{" "}
-                {PAYOUT_FUNDS_WAIT_DAYS} 天。
+                没有付出，仍在付款的商户中。点开能看到原因。
               </li>
             </ul>
             <p>付款记录里没有“重试”按钮：重试和核对都由系统自己做。</p>
@@ -651,12 +672,13 @@ export const sendChaptersOf = (
 ];
 
 export function SendHelpView() {
-  const quota = useShareQuota(useSessionUser()?.id ?? "");
+  const user = useSessionUser();
+  const quota = useShareQuota(user?.id ?? "");
   return (
     <HelpDoc
       title="发红包"
       description="商户、玩法、设置、发放暂停。"
-      chapters={sendChaptersOf(quota)}
+      chapters={sendChaptersOf(quota, topupOpenFor(user))}
     />
   );
 }

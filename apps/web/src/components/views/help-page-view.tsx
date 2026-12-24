@@ -42,7 +42,7 @@ const loginCode = `function openLogin() {
 const sdkMethods = [
   [
     "hb.ready()",
-    "红包的公开信息、看的人（登录了只给昵称）和链接参数；单独打开网页时报错，网页可以照常显示一段说明",
+    "红包的公开信息、看的人（登录了只给昵称和头像）和链接参数；单独打开网页时报错，网页可以照常显示一段说明",
   ],
   [
     "hb.view()、hb.on()",
@@ -116,6 +116,22 @@ export async function whoIs(request, nonceOf) {
   return { id: payload.sub, username: payload.username, hongbao: payload.hongbao };
 }`;
 
+/** 从你的网站去发红包 (docs/attached-page-design.md §2.1): the form, filled in. */
+const sendCode = (origin: string) => `const query = new URLSearchParams({
+  mode: "random", // 拼手气；fixed 固定均分，custom 自定义金额，timed_draw 限时开奖
+  participation: "password", // 口令；direct 无需口令
+  page: "https://你的网站/r/abc", // 附带网页，打开红包页时自动打开
+  title: "标题",
+});
+// 口令和说明写在 # 后面：浏览器不会把这一段发给服务器
+const rest = new URLSearchParams({
+  password: "口令",
+  beforeInfo: "红包说明",
+  afterClaimInfo: "领取后附言",
+  afterEndInfo: "结束说明",
+});
+location.href = \`${origin}/new?\${query}#\${rest}\`;`;
+
 /** Why `hb.identity()` gave no token: `reason`, and what it means. */
 const identityReasons = [
   ["login", "没登录：在看的人点了网页里的按钮时调 hb.login()"],
@@ -163,10 +179,11 @@ const aiPrompt = (
    - 令牌放在内存里，用 Authorization: Bearer 请求头发给后端，不放进本地存储、网址和日志；过期（10 分钟）了再调一次 hb.identity()，不会再问他。
    - 后端用 jose 验：公钥 ${origin}/api/page-identity/keys（createRemoteJWKSet），算法 ES256，issuer ${origin}，audience 是网页自己的来源，clockTolerance 30 秒；再核对 payload.hongbao 是自己认的红包、payload.nonce 是刚发的并且只用一次。payload.sender 是发这个红包的人的 LINUX DO 数字 ID：发红包的人自己部署的服务只认它主人的红包时核对它；payload.judge、payload.judgeVersion 是代码判定红包的判定器编号和第几版：大家共用的后端只给自己的判定器用时核对它。判定器联网发来的请求不带这个令牌，带的是 X-Hb-Token（issuer ${origin}/judge，同一把公钥，见 ${origin}/help/code 的联网）。
    - 用 payload.sub（LINUX DO 数字 ID，和判定器的 submission.user.id 是同一个数）认人，不用用户名；数据按“红包编号 + 用户 ID”存。后端的跨域只放行网页自己的来源。
-   - 后端要红包的情况和玩法参数时，读红包信息 ${origin}/api/hongbao/<红包编号>：{ id, status（active、ended；草稿只有 id、status（draft）、sender、page、pageAt）, paused（判定器连续出错、领取暂停时是 true）, sender, judge（{ id, version } 或 null）, fingerprint, params（现在公开的参数）, unit（LDC、🐟 或三方积分的单位）, step（最小单位："0.01"、"1"…）, points（三方积分的名称、单位和发行方的域名，别的红包是 null）, pool（总奖池）, unclaimed（奖池还剩，第五版以前是 null；金额按最小单位的小数位写）, units（{ pool, unclaimed }：多少个最小单位）, openedAt, deadlineAt（ISO，精确到毫秒；openedAt 就是判定器拿到的 submission.hongbao.openedAt）, page（红包带的附带网页的地址，没有时是 null；核对是不是你的网页、是哪一个地址用它，打开网页的人报来的地址能改）, pageAt（填上这个地址的时间；别人能抄走地址，几个红包带着同一个时，最早的是原来那个）}，谁都能读；参数开放后不变，可以缓存，状态几十秒读一次。别信网页交来的参数，也别用本站别的接口（结构会改）。本地模拟器在它自己的 /api/hongbao/test 答。
+   - 后端要红包的情况和玩法参数时，读红包信息 ${origin}/api/hongbao/<红包编号>：{ id, status（active、ended；草稿只有 id、status（draft）、sender、page、pageAt）, paused（判定器连续出错、领取暂停时是 true）, sender, judge（{ id, version } 或 null）, fingerprint, params（现在公开的参数）, unit（LDC、🐟 或三方积分的单位）, step（最小单位："0.01"、"1"…）, points（三方积分的名称、单位和发行方的域名，别的红包是 null）, pool（总奖池，含加注的；固定均分又没公开份数的红包不含）, raised（其中加注来的，没公开数量时是 null）, raises（最近 20 笔加注：谁加了多少；这个红包不能加注时是 null）, unclaimed（奖池还剩，第五版以前是 null；金额按最小单位的小数位写）, units（{ pool, raised, unclaimed }：多少个最小单位）, openedAt, deadlineAt（ISO，精确到毫秒；openedAt 就是判定器拿到的 submission.hongbao.openedAt）, page（红包带的附带网页的地址，没有时是 null；核对是不是你的网页、是哪一个地址用它，打开网页的人报来的地址能改）, pageAt（填上这个地址的时间；别人能抄走地址，几个红包带着同一个时，最早的是原来那个）, scope（领取范围，没有范围是 null：levels 是能领的信任等级，和令牌的 level 比；users 是指定的人，每项是 { username }，只有用户名，和令牌的 username 比，不分大小写；两样有一样对得上就能领；后端认人时就把范围以外的人挡住，不然名额和奖池预算会被他们占掉）}，谁都能读；参数开放后不变，可以缓存，状态几十秒读一次。别信网页交来的参数，也别用本站别的接口（结构会改）。本地模拟器在它自己的 /api/hongbao/test 答。
    - 本地 npm run page 的模拟器签的令牌 iss 是模拟器的地址，上线后的后端只认 ${origin}。
    - 钱只经过判定器：后端算出的结果要由判定器核对才算数（联网问后端，或者验后端签的凭证）；令牌不能用来替他提交。
-9. 还没有网站：把网页放到静态托管上就行。Cloudflare Workers、GitHub Pages、Netlify、Vercel 的默认域名都能直接嵌进红包页；Vercel 只用正式部署（预览部署默认要登录才能看）。Cloudflare Drop 拖上去还没认领的页面会先弹安全验证，嵌不进来，要先认领。
+9. 我的网站有自己的设置页（比如选难度、定口令）时，可以把人送到发红包页，内容先填好：${origin}/new?mode=random&participation=password&page=<附带网页>&title=<标题>#password=<口令>&beforeInfo=<红包说明>&afterClaimInfo=<领取后附言>&afterEndInfo=<结束说明>。每一项都要编码（用 URLSearchParams）；口令和说明一定写在 # 后面，浏览器不会把这一段发给服务器；mode 一定要写（random 拼手气、fixed 固定均分、custom 自定义金额、timed_draw 限时开奖），participation 是 password 或 direct（无需口令），别的可以不写，不合规则的当没写。金额、份数、截止时间和领取范围不能带。
+10. 还没有网站：把网页放到静态托管上就行。Cloudflare Workers、GitHub Pages、Netlify、Vercel 的默认域名都能直接嵌进红包页；Vercel 只用正式部署（预览部署默认要登录才能看）。Cloudflare Drop 拖上去还没认领的页面会先弹安全验证，嵌不进来，要先认领。
 
 我的网站：（在这里写技术栈和现在的登录方式，比如用 LINUX DO Connect 登录、会话 Cookie 叫什么）`;
 
@@ -334,13 +351,19 @@ export function HelpPageView() {
             <Code>step</Code>（最小单位）、
             <Code>points</Code>（三方积分的名称、单位和发行方的域名，别的红包是
             null）、<Code>pool</Code>
-            （总奖池）、<Code>unclaimed</Code>（奖池还剩）、<Code>units</Code>
-            （这两个数是多少个最小单位）、
+            （总奖池，含加注的；固定均分又没公开份数的红包不含）、
+            <Code>raised</Code>（其中加注来的，没公开份数时是 null）、
+            <Code>raises</Code>（最近 20 笔加注）、<Code>unclaimed</Code>
+            （奖池还剩）、<Code>units</Code>
+            （pool、raised、unclaimed 各是多少个最小单位）、
             <Code>openedAt</Code>、<Code>deadlineAt</Code>
             （开放和截止时间）、<Code>page</Code>
             （红包带的附带网页的地址。如果你的网页给每个红包一个单独的地址，后端用它核对是哪一个；别人的红包也能填同一个地址，不能只凭它认人）、
             <Code>pageAt</Code>
-            （填上这个地址的时间，几个红包带着同一个地址时，最早的是原来那个）。参数开放后不变，可以缓存。别信网页交来的参数，也别用本站别的接口，它们的结构会改。
+            （填上这个地址的时间，几个红包带着同一个地址时，最早的是原来那个）、
+            <Code>scope</Code>
+            （领取范围：能领的信任等级和指定的人，两样有一样对得上就能领，没有范围是
+            null；后端认人时就把范围以外的人挡住）。参数开放后不变，可以缓存。别信网页交来的参数，也别用本站别的接口，它们的结构会改。
           </p>
         </Panel>
       </PageSection>
@@ -397,7 +420,24 @@ export function HelpPageView() {
           </p>
         </Panel>
       </PageSection>
-      <PageSection id="limits" title="7. 能做和不能做的">
+      <PageSection
+        id="send"
+        title="7. 从你的网站去发红包"
+        description="网站有自己的设置页（比如选难度、定口令）时，可以把人送到发红包页，内容先填好。"
+      >
+        <Block label="去发红包" lang="js" code={sendCode(origin)} />
+        <Panel className={text}>
+          <p>
+            <Code>mode</Code>{" "}
+            一定要写，别的可以不写。不合规则的当没写，比如口令不足 6
+            个字。填好的内容，发红包的人都能改。
+          </p>
+          <p>
+            金额、份数、截止时间和领取范围不能从链接带，由发红包的人自己填。没登录的人登录回来，填好的内容还在。
+          </p>
+        </Panel>
+      </PageSection>
+      <PageSection id="limits" title="8. 能做和不能做的">
         <Fields
           items={[
             {

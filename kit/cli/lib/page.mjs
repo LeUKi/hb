@@ -581,8 +581,19 @@ async function proxyPage(target, sdkUrl, request, response) {
     "content-encoding",
     "content-length",
     "transfer-encoding",
+    // Who may embed it names the site, not this simulator.
+    "x-frame-options",
   ])
     delete back[name];
+  const policy = back["content-security-policy"];
+  if (policy) {
+    const rest = policy
+      .split(";")
+      .filter((rule) => !/^\s*frame-ancestors\b/i.test(rule))
+      .join(";");
+    if (rest.trim()) back["content-security-policy"] = rest;
+    else delete back["content-security-policy"];
+  }
   response.writeHead(answer.status, back).end(out);
 }
 

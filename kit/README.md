@@ -31,6 +31,7 @@ npm test
 
 - `judge.js`、`tests.json`、`simulate.json`：模板，一个能跑通的示例玩法（猜暗号），改成你自己的。
 - `page/index.html`、`page/hb.d.ts`：附带网页的模板（接好了红包站的 SDK）和 SDK 的类型。不需要网页就不用管它。
+- `examples/`：九个能跑通的例子，清单见 `examples/README.md`。做游戏照着 `game-service` 改。
 - `tests.schema.json`、`simulate.schema.json`：两个 JSON 的格式，编辑器据此补全、标错。
 - `judge.d.ts`、`modules.d.ts`、`jsconfig.json`：类型。`tools` 和能用的 Node 模块，编辑器和 AI 都看得到。
 - `AGENTS.md`：完整的规则、最佳做法（带网页的玩法、认人、自有后端、热闹的玩法、中大型游戏、上线前）和常见错误，给 AI 也给人看。开头的“要点”和 `.claude/skills/`、`.cursor/rules/` 里的是同一段：AI 一定会先读到它。
@@ -39,8 +40,19 @@ npm test
 
 ## 写完以后
 
-带网页的玩法：网页改好、`npm run page` 里试过以后，放到静态托管上（Cloudflare Workers、GitHub Pages、Netlify、Vercel 的正式部署都行；Cloudflare Drop 拖上去的要先认领），把地址写进 `judge.js` 的 `meta.page`，`hongbao` 里写上 `pageAutoOpen: true`，说明（`note`）第一行放打开网页的按钮。网页有自己的后端、要知道是谁，用 SDK 的 `hb.identity()`，见 `AGENTS.md` 的“认人（鉴权）”。
+带网页的玩法：网页改好、`npm run page` 里试过以后，放到静态托管上（Cloudflare Workers、GitHub Pages、Netlify、Vercel 的正式部署都行；Cloudflare Drop 拖上去的要先认领），把地址写进 `judge.js` 的 `meta.page`，`hongbao` 里写上 `pageAutoOpen: true`，说明（`note`）第一行放打开网页的按钮。网页有自己的后端、要知道是谁，用 SDK 的 `hb.identity()`，见 `AGENTS.md` 的“后端认人和读红包”。
 
 `npm test` 和 `npm run check` 都过了，就去网站写判定器：判定器广场右上的“自己写一个”（`https://hb.lafi.sh/judges/new`），起个名字，贴上 `judge.js` 和 `tests.json`，部署。测试全过以后，在它的判定器页按“用它发红包”，或者发红包时在第 2 步从判定器广场的“我的”里挑它。用 AI 写也一样：告诉它你的玩法，让它照 `AGENTS.md` 写，两个命令都过了再贴。
+
+也可以不贴代码，用个人令牌在命令行部署：在网站“我的”新建一个，放进环境变量 `HB_TOKEN`，别写进文件。
+
+```sh
+jq -n --rawfile code judge.js --rawfile tests tests.json \
+  '{code: $code, tests: $tests, judge: {name: "我的判定器"}}' |
+curl -X POST https://hb.lafi.sh/api/judge/check \
+  -H "Authorization: Bearer $HB_TOKEN" -H "Content-Type: application/json" -d @-
+```
+
+`judge` 写 `name` 是新建一个判定器；以后部署新版本，换成 `{"id": "…"}`，编号在返回的 `check.judge.id`。加入判定器广场、发红包仍然在网页上做。
 
 开发包按协议版本发布，这一份是第五版（第四版加上每个人的待结算、自己的状态、只给自己看的数据和同桌的人，没有份数，只有总奖池；第四版是第三版加上公开数据、动态和提前结束，第三版是第二版加上参数，第二版是第一版加上联网；兼容日期 2026-09-01 + `nodejs_compat`），也能重放第一到第四版开放的红包（`runtime/frozen/`）。用第四版以前写的判定器，要先按第五版重新跑一遍测试才能发新红包，`AGENTS.md` 写了改什么。协议的来龙去脉见仓库的 `docs/programmable-hongbao-design.md` 第 4、5、9 节，参数见 `docs/judge-square-design.md` 第 3–5 节，公开数据见 `docs/judge-page-design.md` 第 2 节，待结算和结算见 `docs/multi-prize-design.md`。
