@@ -172,7 +172,9 @@ export function AppWindow() {
         <div
           ref={windowRef}
           data-window-layer
-          className="absolute inset-0 overflow-hidden [container:window/size]"
+          // Clipped, not hidden: a hidden box still scrolls when a page
+          // goes to one of its questions, taking the 顶栏 with it.
+          className="absolute inset-0 overflow-hidden supports-[overflow:clip]:overflow-clip [container:window/size]"
         >
           <motion.div
             ref={stageRef}

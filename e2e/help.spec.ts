@@ -109,6 +109,22 @@ test.describe("帮助中心", () => {
     await expect(page.locator("#q-no-credit")).toBeInViewport();
   });
 
+  test("手机：直接打开靠后的一问，只有内容滚，顶栏留在原处", async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width: 390, height: 844 });
+    await mockSession(page, null);
+    await openApp(page, "/help/claim#q-page-login");
+    await expect(page.locator("#q-page-login")).toBeInViewport();
+    const frame = page.locator("[data-window-layer]");
+    expect(await frame.evaluate((element) => element.scrollTop)).toBe(0);
+    // Not by anything that asks for it either.
+    await frame.evaluate((element) => {
+      element.scrollTop = 64;
+    });
+    expect(await frame.evaluate((element) => element.scrollTop)).toBe(0);
+  });
+
   test("开发文档也有目录：判定器开发文档跳到联网，例子里的代码有高亮", async ({
     page,
   }) => {
