@@ -248,7 +248,11 @@ async function expectDraftSaved(page: Page) {
 }
 
 /** 拼手气, 0.30 LDC in 3 shares, one 口令: the four steps of /new. */
-async function fillRandom(page: Page) {
+/** `password`: null leaves the 口令 the page opened with. */
+async function fillRandom(
+  page: Page,
+  { password = "表单口令2026" }: { password?: string | null } = {},
+) {
   await page
     .getByRole("button", { name: /拼手气/ })
     .first()
@@ -261,7 +265,9 @@ async function fillRandom(page: Page) {
   await page.locator("#hb-random-total").fill("0.30");
   await page.locator("#hb-random-count").fill("3");
   await page.keyboard.press("Enter");
-  await page.getByLabel("口令 1").fill("表单口令2026");
+  const first = page.getByLabel("口令 1");
+  if (password === null) await first.focus();
+  else await first.fill(password);
   await page.keyboard.press("Enter");
   await expect(page.locator("#hb-title")).toBeVisible();
 }
@@ -1957,6 +1963,74 @@ test.describe("发红包：带着玩法打开", () => {
     await expect(
       page.getByRole("button", { name: /更多设置/ }),
     ).not.toContainText("example.com");
+  });
+
+  test("游戏的设置页带来的：标题、三处说明和口令填好，# 后面的不留在地址里，也不跟着登录发出去", async ({
+    page,
+  }) => {
+    const query = `/new?${new URLSearchParams({
+      mode: "random",
+      participation: "password",
+      page: "https://game.example.com/r/abc",
+      title: "2048",
+    })}`;
+    const notes = {
+      beforeInfo: "跟到结束就能拿到口令。\n\nA&B=1+1，100% #1",
+      afterClaimInfo: "恭喜",
+      afterEndInfo: "[看轨迹图](#附带网页)",
+    };
+    await mockSession(page, null);
+    await mockMerchants(page, [merchant], {
+      enabled: false,
+      available: false,
+      availableMinor: 0,
+      page: true,
+    });
+    const sent = await mockCreate(page);
+    await page.route("**/api/me/attached-page/check**", (route) =>
+      route.fulfill({ json: { embeddable: "yes" } }),
+    );
+    let asked = "";
+    await page.route("**/api/auth/login**", (route) => {
+      asked = route.request().url();
+      return route.fulfill({ status: 204 });
+    });
+    await openApp(
+      page,
+      `${query}#${new URLSearchParams({ password: "跟住橘猫2026", ...notes })}`,
+    );
+    await expect(page.getByText("登录后可以使用。")).toBeVisible();
+    expect(new URL(page.url()).hash).toBe("");
+    await page
+      .getByRole("main")
+      .getByRole("button", { name: "登录" })
+      .first()
+      .click();
+    await page
+      .getByRole("button", { name: /LINUX DO/ })
+      .first()
+      .click();
+    await expect.poll(() => asked).toContain("returnTo=");
+    expect(decodeURIComponent(asked)).not.toContain("跟住橘猫");
+    expect(decodeURIComponent(asked)).not.toContain("beforeInfo");
+    // Away to sign in and back, in the same tab.
+    await page.goto("about:blank");
+    await mockSession(page, viewer);
+    await openApp(page, new URL(asked).searchParams.get("returnTo") ?? "");
+    await fillRandom(page, { password: null });
+    await expect(page.locator("#hb-title")).toHaveValue("2048");
+    await page.getByRole("button", { name: "存草稿" }).first().click();
+    await expectDraftSaved(page);
+    expect(sent[0]?.activity).toMatchObject({
+      title: "2048",
+      passwords: ["跟住橘猫2026"],
+      pageUrl: "https://game.example.com/r/abc",
+      ...notes,
+    });
+    // Another link in the same tab has none of it.
+    await openApp(page, "/new?mode=random&participation=password");
+    await fillRandom(page);
+    await expect(page.locator("#hb-title")).toHaveValue("");
   });
 
   test("再发一个同样的：/new?from= 照自己发过的红包填好，口令空着，黑名单连同 ID 带上", async ({

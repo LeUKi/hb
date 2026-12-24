@@ -1,4 +1,8 @@
-import { normalizePageUrl, pageLinkParamOf } from "@hb/contracts";
+import {
+  ACTIVITY_LIMITS,
+  normalizePageUrl,
+  pageLinkParamOf,
+} from "@hb/contracts";
 import {
   createRootRoute,
   createRoute,
@@ -15,6 +19,7 @@ import {
 } from "./lib/activity-route";
 import type { CommandId } from "./lib/commands";
 import { noteEntry } from "./lib/history-trail";
+import { fillInHref, keepLinkFill } from "./lib/link-fill";
 import { parseSearch, stringifySearch } from "./lib/search-params";
 
 // Routes carry no components: the shell renders views itself so it can run
@@ -39,8 +44,22 @@ export type NewSearch = {
   participation?: "password" | "direct";
   /** A 附带网页 to start with (docs/attached-page-design.md §2.1). */
   page?: string;
+  /** The 红包's title, with it. */
+  title?: string;
   from?: string;
 };
+
+/** One against the rules is as if not written, as with `page`. */
+function linkTitleOf(value: unknown): string | undefined {
+  // The router reads each value as JSON: a game called 2048 is a number.
+  const title =
+    typeof value === "string" || typeof value === "number"
+      ? String(value).replace(/\s+/g, " ").trim()
+      : "";
+  return title && Array.from(title).length <= ACTIVITY_LIMITS.titleCharacters
+    ? title
+    : undefined;
+}
 
 const rootRoute = createRootRoute({ component: Shell });
 
@@ -174,9 +193,18 @@ const newRoute = createRoute({
       typeof search.page === "string"
         ? (normalizePageUrl(search.page) ?? undefined)
         : undefined,
+    title: linkTitleOf(search.title),
     from:
       typeof search.from === "string" && search.from ? search.from : undefined,
   }),
+  // The 口令 and notes a link brings leave the address before anything is
+  // shown or sent (lib/link-fill.ts).
+  beforeLoad: ({ location, search }) => {
+    const fill = fillInHref(location.href);
+    if (!fill) return;
+    keepLinkFill(search, fill);
+    throw redirect({ to: "/new", search, hash: "", replace: true });
+  },
 });
 const historyRoute = createRoute({
   getParentRoute: () => rootRoute,

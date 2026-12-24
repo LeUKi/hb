@@ -3,6 +3,7 @@ import { useSearch } from "@tanstack/react-router";
 import { useState } from "react";
 import { revealsAtEnd } from "../../../../../kit/runtime/params.mjs";
 import { useManagedActivity } from "../../lib/activities";
+import { linkFillOf } from "../../lib/link-fill";
 import { type SessionUser, useIdentity } from "../../lib/session";
 import type { NewSearch } from "../../router";
 import { useHongbaoPageData } from "../hongbao/use-hongbao-data";
@@ -25,6 +26,7 @@ export function NewView() {
     select: (search) => search as NewSearch,
   });
   const [start] = useState(asked);
+  const [fill] = useState(() => linkFillOf(asked));
   if (!user || !csrfToken) return null;
   if (start.from)
     return <CopyOf user={user} csrfToken={csrfToken} id={start.from} />;
@@ -37,11 +39,11 @@ export function NewView() {
         startJudge={start.judge}
         preset={
           !start.judge && start.mode
-            ? presetFormOf(
-                start.mode,
-                start.participation ?? "password",
-                start.page,
-              )
+            ? presetFormOf(start.mode, start.participation ?? "password", {
+                page: start.page,
+                title: start.title,
+                ...fill,
+              })
             : undefined
         }
       />

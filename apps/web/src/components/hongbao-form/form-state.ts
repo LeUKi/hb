@@ -1140,19 +1140,36 @@ export function copiedJudgeOf(activity: ManagedActivity) {
 
 /**
  * 也发一个同样玩法的红包 (play-again-design §2.1): a new 红包 on that 玩法
- * and 怎么领, nothing else filled. A game's own 设置页 also brings its page
- * (docs/attached-page-design.md §2.1), opened as the 红包 page is entered.
+ * and 怎么领, nothing else filled. A game's own 设置页 also brings what is
+ * the game's to say (docs/attached-page-design.md §2.1): its page, opened as
+ * the 红包 page is entered, the title, the notes and the 口令 it gives.
+ * How much and how many shares stay the sender's to fill in.
  */
 export function presetFormOf(
   mode: Exclude<RewardMode, "code">,
   participation: "password" | "direct",
-  page?: string,
+  {
+    page,
+    title,
+    password,
+    ...notes
+  }: Partial<
+    Pick<
+      FormState,
+      "page" | "title" | "beforeInfo" | "afterClaimInfo" | "afterEndInfo"
+    >
+  > & { password?: string } = {},
   now = Date.now(),
 ): FormState {
   return {
     ...withMode(emptyForm(now), mode),
     participation,
     ...(page ? { page, pageAutoOpen: true } : {}),
+    ...(title ? { title } : {}),
+    ...notes,
+    ...(password && participation === "password"
+      ? { passwords: [password] }
+      : {}),
   };
 }
 
