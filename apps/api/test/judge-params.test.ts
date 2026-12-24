@@ -186,7 +186,7 @@ describe("判定器's params as it opens", () => {
     ).toBe(salt);
   });
 
-  it("tells a server about it (judge-address §13.2): a draft only that it is one; then whose it is, its 判定器 and the params everyone sees, the sealed ones once it is over", async () => {
+  it("tells a server about it (judge-address §13.2): a draft whose it is and its page, no params; then its 判定器 and the params everyone sees, the sealed ones once it is over", async () => {
     const read = async (id: string) => {
       const response = await app.request(
         `${origin}/api/hongbao/${id}`,
@@ -203,7 +203,14 @@ describe("判定器's params as it opens", () => {
     expect(await read(saved.id)).toEqual({
       status: 200,
       open: "*",
-      body: { id: saved.id, status: "draft" },
+      // Whose, when made and its page; no params, they may still change.
+      body: {
+        id: saved.id,
+        status: "draft",
+        sender: author.externalId,
+        createdAt: expect.stringMatching(/^\d{4}-.*Z$/),
+        page: null,
+      },
     });
     const opened = await openActivity(
       bindings,
@@ -233,6 +240,7 @@ describe("判定器's params as it opens", () => {
       raises: null,
       unclaimed: "1.00",
       units: { pool: 100, raised: 0, unclaimed: 100 },
+      createdAt: new Date(opened.createdAt).toISOString(),
       openedAt: shown.openedAt,
       deadlineAt: shown.deadlineAt,
       page: null,

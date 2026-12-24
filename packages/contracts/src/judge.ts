@@ -1008,10 +1008,17 @@ export type AdminJudgeCuration = {
 /**
  * 红包信息 (docs/judge-address-design.md §13.2): what a page's or a
  * service's own server reads at GET /api/hongbao/:id, anyone's to read.
- * Fields are only ever added; a draft says no more than that it is one.
+ * Fields are only ever added; a draft says whose it is, when it was made and
+ * its page, as whoever has its link sees them, and no params: they may change.
  */
 export type HongbaoInfo =
-  | { id: string; status: "draft" }
+  | {
+      id: string;
+      status: "draft";
+      sender: string;
+      createdAt: string;
+      page: string | null;
+    }
   | {
       id: string;
       status: "active" | "ended";
@@ -1063,6 +1070,12 @@ export type HongbaoInfo =
        * that declares meta.points counts them (分 for LDC and 🐟).
        */
       units: { pool: number; raised: number | null; unclaimed: number | null };
+      /**
+       * When its draft was first saved (2026-12-24). Of two 红包 with the
+       * same page address, made for one, a page's own server can tell the
+       * one it was made for from a later copy.
+       */
+      createdAt: string;
       /**
        * When it opened and when it ends (null: no deadline), ISO 8601 to the
        * millisecond: the judge's submission.hongbao.openedAt and endsAt,

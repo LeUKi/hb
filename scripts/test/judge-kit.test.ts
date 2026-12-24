@@ -2100,6 +2100,7 @@ export async function judge({ user }) {
         raises: null,
         unclaimed: "30.00",
         units: { pool: 3000, raised: 0, unclaimed: 3000 },
+        createdAt: "2026-10-24T02:59:00.000Z",
         openedAt: "2026-10-24T03:00:00.000Z",
         deadlineAt: "2026-10-25T04:00:00.000Z",
         page: null,

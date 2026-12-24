@@ -221,11 +221,11 @@ describe("附带网页", () => {
   it("hides while the switch is off, and for good once the 站长 stops it", async () => {
     const saved = await draft(author, withPage("https://example.com/a"));
     // 红包信息 (judge-address-design §13.2) tells a page's server the same,
-    // a draft's not yet.
+    // a draft's too: whoever has its link sees the address already.
     const told = async () =>
       ((await hongbaoInfo(bindings, saved.id)) as { page?: string | null })
         .page;
-    expect(await told()).toBeUndefined();
+    expect(await told()).toBe("https://example.com/a");
     const activity = await openActivity(
       bindings,
       saved.id,

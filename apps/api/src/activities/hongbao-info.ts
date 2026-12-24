@@ -2,8 +2,8 @@
 // service's own server reads of a 红包 — whether it runs, whose it is, its
 // 判定器, the params everyone sees, its pool and its times — in a shape
 // kept as it is, so no server reads the site's own pages' data. Anyone's to
-// read, as the 红包 page is; a draft says only that it is one (its params
-// may still change).
+// read, as the 红包 page is; a draft says whose it is, when it was made and
+// its page, but no params (they may still change).
 
 import {
   formatUnitAmount,
@@ -43,35 +43,40 @@ export async function hongbaoInfo(
   const row = await findActivity(env, id);
   if (!row) activityNotFound();
   const status = activityStatus(row);
-  if (status === "draft") return { id: row.id, status };
-  const coded = row.participationMode === "code";
   const config = configuration(row) as LdcActivityInput;
+  const pageUrl = row.pageStoppedAt === null ? config.pageUrl : undefined;
+  const [author, page] = await Promise.all([
+    env.DB.prepare("SELECT external_id AS id FROM users WHERE id = ?")
+      .bind(row.authorId)
+      .first<{ id: string }>(),
+    // As the 红包 page's own read (withPageSwitch): the settings only for
+    // one that has a page.
+    pageUrl ? attachedPagesOn(env).then((on) => (on ? pageUrl : null)) : null,
+  ]);
+  const sender = String(author?.id ?? "");
+  const createdAt = new Date(row.createdAt).toISOString();
+  if (status === "draft")
+    return { id: row.id, status, sender, createdAt, page };
+  const coded = row.participationMode === "code";
   const unit = judgeUnitOf(row);
   // With what 加注 put in (docs/raise-design.md §7), but for a 模糊 固定均分
   // one: over 每份, which is public, it tells how many 份 are left.
   const hidden = hidesRaises(row) && config.money.mode === "fixed";
   const pool = ldcTotalMinor(config) + (hidden ? 0 : row.raisedMinor);
   const raised = hidesRaises(row) ? null : row.raisedMinor;
-  const pageUrl = row.pageStoppedAt === null ? config.pageUrl : undefined;
-  const [sender, code, left, scope, raises, page] = await Promise.all([
-    env.DB.prepare("SELECT external_id AS id FROM users WHERE id = ?")
-      .bind(row.authorId)
-      .first<{ id: string }>(),
+  const [code, left, scope, raises] = await Promise.all([
     coded ? backendJudge(env, row) : null,
     coded ? ledgerPool(env, row.id) : null,
     publicScopeWithPeople(env, config.scope),
     raisable(row) && (!coded || (await judgeDeclaresRaises(env, id)))
       ? lastRaises(env, row)
       : null,
-    // As the 红包 page's own read (withPageSwitch): the settings only for
-    // one that has a page.
-    pageUrl ? attachedPagesOn(env).then((on) => (on ? pageUrl : null)) : null,
   ]);
   return {
     id: row.id,
     status: status === "active" ? "active" : "ended",
     paused: code?.paused ?? false,
-    sender: String(sender?.id ?? ""),
+    sender,
     judge: code?.judge ?? null,
     fingerprint: code?.fingerprint ?? null,
     params: code?.params ?? {},
@@ -100,6 +105,7 @@ export async function hongbaoInfo(
       raised: raised === null ? null : raised / unit.step,
       unclaimed: left === null ? null : Math.trunc(left / unit.step),
     },
+    createdAt,
     openedAt: new Date(row.openedAt ?? 0).toISOString(),
     deadlineAt:
       row.deadline === null ? null : new Date(row.deadline).toISOString(),

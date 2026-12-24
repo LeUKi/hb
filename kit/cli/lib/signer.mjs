@@ -121,6 +121,7 @@ export function localInfo({
       })) ?? null,
     unclaimed: yuan(unclaimed),
     units: { pool: hongbao.total, raised, unclaimed },
+    createdAt: new Date(hongbao.openedAt - 60_000).toISOString(),
     openedAt: new Date(hongbao.openedAt).toISOString(),
     deadlineAt: new Date(hongbao.endsAt).toISOString(),
     page,
