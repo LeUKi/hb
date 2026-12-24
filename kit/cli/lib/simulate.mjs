@@ -15,6 +15,7 @@ import {
   checkSource,
   endScenario,
   judgeNext,
+  pageOf,
   paramValues,
   setupSeed,
   sha256Text,
@@ -361,6 +362,7 @@ export async function simulateCommand({
       ended: false,
       hongbao,
       unclaimed: unclaimedOf(scenario),
+      page: pageOf(declarations.meta, params.values, { local: true }),
     });
   if (published && sandbox.tokened.length > 0)
     print(

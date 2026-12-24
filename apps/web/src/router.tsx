@@ -1,4 +1,4 @@
-import { pageLinkParamOf } from "@hb/contracts";
+import { normalizePageUrl, pageLinkParamOf } from "@hb/contracts";
 import {
   createRootRoute,
   createRoute,
@@ -37,6 +37,8 @@ export type NewSearch = {
   judge?: string;
   mode?: (typeof presetModes)[number];
   participation?: "password" | "direct";
+  /** A 附带网页 to start with (docs/attached-page-design.md §2.1). */
+  page?: string;
   from?: string;
 };
 
@@ -167,6 +169,10 @@ const newRoute = createRoute({
     participation:
       search.participation === "password" || search.participation === "direct"
         ? search.participation
+        : undefined,
+    page:
+      typeof search.page === "string"
+        ? (normalizePageUrl(search.page) ?? undefined)
         : undefined,
     from:
       typeof search.from === "string" && search.from ? search.from : undefined,

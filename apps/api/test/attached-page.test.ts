@@ -6,6 +6,7 @@ import {
 } from "@hb/contracts";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { framingOf } from "../src/activities/attached-page";
+import { hongbaoInfo } from "../src/activities/hongbao-info";
 import { endActivity } from "../src/activities/lifecycle";
 import {
   createActivity,
@@ -218,11 +219,25 @@ describe("附带网页", () => {
   });
 
   it("hides while the switch is off, and for good once the 站长 stops it", async () => {
-    const activity = await opened("https://example.com/a");
+    const saved = await draft(author, withPage("https://example.com/a"));
+    // 红包信息 (judge-address-design §13.2) tells a page's server the same,
+    // a draft's not yet.
+    const told = async () =>
+      ((await hongbaoInfo(bindings, saved.id)) as { page?: string | null })
+        .page;
+    expect(await told()).toBeUndefined();
+    const activity = await openActivity(
+      bindings,
+      saved.id,
+      author.id,
+      saved.version,
+    );
+    expect(await told()).toBe("https://example.com/a");
     await settings({ page_enabled: 0 });
     expect(
       (await getPublicActivity(bindings, activity.id)).page,
     ).toBeUndefined();
+    expect(await told()).toBeNull();
     await settings({ page_enabled: 1 });
     expect((await getPublicActivity(bindings, activity.id)).page?.host).toBe(
       "example.com",
@@ -248,6 +263,7 @@ describe("附带网页", () => {
     ).toBeUndefined();
     const managed = await getManagedActivity(bindings, activity.id, author.id);
     expect(managed).toMatchObject({ pageStopped: true });
+    expect(await told()).toBeNull();
     // Over, it stays as the 站长 left it.
     const ended = await endActivity(
       bindings,

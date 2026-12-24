@@ -1071,6 +1071,12 @@ export type HongbaoInfo =
       openedAt: string;
       deadlineAt: string | null;
       /**
+       * Its 附带网页 as its page shows it (2026-12-24), null for none, once
+       * the 站长 stopped it and while the switch is off: a page's own
+       * server tells by it whether a 红包 really carries it.
+       */
+      page: string | null;
+      /**
        * Its 领取范围 (2026-11-07), null for everyone: 信任等级 that may
        * claim and the people named, by their names now. Someone out of it is
        * refused before any judgment, so a game's own server turns them away

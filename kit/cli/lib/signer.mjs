@@ -83,7 +83,8 @@ export const INFO_PATH = `/api/hongbao/${TEST_HONGBAO_ID}`;
  * everyone sees — all of them once over, as `values` never has a 密钥 —
  * and the played 红包's pool and times (§13.7), `hongbao` as the judge is
  * given it (分, milliseconds) and `unclaimed` in 分; `raises` its 加注,
- * `{ n, who, amount (分), at }`, null for a judge without meta.raise.
+ * `{ n, who, amount (分), at }`, null for a judge without meta.raise;
+ * `page` the 附带网页 it carries.
  */
 export function localInfo({
   code,
@@ -93,6 +94,7 @@ export function localInfo({
   hongbao,
   unclaimed,
   raises = null,
+  page = null,
 }) {
   const raised = hongbao.raised ?? 0;
   return {
@@ -121,6 +123,7 @@ export function localInfo({
     units: { pool: hongbao.total, raised, unclaimed },
     openedAt: new Date(hongbao.openedAt).toISOString(),
     deadlineAt: new Date(hongbao.endsAt).toISOString(),
+    page,
     // 模拟器不分领取范围：谁都能领
     scope: null,
   };

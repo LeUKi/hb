@@ -1924,6 +1924,41 @@ test.describe("发红包：带着玩法打开", () => {
     );
   });
 
+  test("游戏的设置页带来的：/new?page= 填好附带网页并自动打开，“更多设置”那行写着域名，不合规矩的地址不认", async ({
+    page,
+  }) => {
+    await mockSession(page, viewer);
+    await mockMerchants(page, [merchant], {
+      enabled: false,
+      available: false,
+      availableMinor: 0,
+      page: true,
+    });
+    const sent = await mockCreate(page);
+    await page.route("**/api/me/attached-page/check**", (route) =>
+      route.fulfill({ json: { embeddable: "yes" } }),
+    );
+    const at = (address: string) =>
+      `/new?mode=random&participation=password&page=${encodeURIComponent(address)}`;
+    await openApp(page, at("https://Game.Example.com/r/abc"));
+    await fillRandom(page);
+    await expect(page.getByRole("button", { name: /更多设置/ })).toContainText(
+      "附带网页 game.example.com",
+    );
+    await page.getByRole("button", { name: "存草稿" }).first().click();
+    await expectDraftSaved(page);
+    expect(sent[0]?.activity).toMatchObject({
+      participationMode: "password",
+      pageUrl: "https://game.example.com/r/abc",
+      pageAutoOpen: true,
+    });
+    await openApp(page, at("http://game.example.com/"));
+    await fillRandom(page);
+    await expect(
+      page.getByRole("button", { name: /更多设置/ }),
+    ).not.toContainText("example.com");
+  });
+
   test("再发一个同样的：/new?from= 照自己发过的红包填好，口令空着，黑名单连同 ID 带上", async ({
     page,
   }) => {

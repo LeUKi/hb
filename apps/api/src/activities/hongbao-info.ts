@@ -17,6 +17,7 @@ import type { ApiBindings, ApiContext } from "../env";
 import { ledgerPool } from "../judge/ledger";
 import { backendJudge } from "../judge/public";
 import { judgeUnitOf, stepText } from "../points/judge";
+import { attachedPagesOn } from "./attached-page";
 import { publicScopeWithPeople } from "./claim-scope";
 import { activityNotFound } from "./errors";
 import { hidesRaises, judgeDeclaresRaises, raisable } from "./raise-rules";
@@ -51,7 +52,8 @@ export async function hongbaoInfo(
   const hidden = hidesRaises(row) && config.money.mode === "fixed";
   const pool = ldcTotalMinor(config) + (hidden ? 0 : row.raisedMinor);
   const raised = hidesRaises(row) ? null : row.raisedMinor;
-  const [sender, code, left, scope, raises] = await Promise.all([
+  const pageUrl = row.pageStoppedAt === null ? config.pageUrl : undefined;
+  const [sender, code, left, scope, raises, page] = await Promise.all([
     env.DB.prepare("SELECT external_id AS id FROM users WHERE id = ?")
       .bind(row.authorId)
       .first<{ id: string }>(),
@@ -61,6 +63,9 @@ export async function hongbaoInfo(
     raisable(row) && (!coded || (await judgeDeclaresRaises(env, id)))
       ? lastRaises(env, row)
       : null,
+    // As the 红包 page's own read (withPageSwitch): the settings only for
+    // one that has a page.
+    pageUrl ? attachedPagesOn(env).then((on) => (on ? pageUrl : null)) : null,
   ]);
   return {
     id: row.id,
@@ -98,6 +103,7 @@ export async function hongbaoInfo(
     openedAt: new Date(row.openedAt ?? 0).toISOString(),
     deadlineAt:
       row.deadline === null ? null : new Date(row.deadline).toISOString(),
+    page,
     // The people by name only (their faces are the 红包 page's).
     scope: scope
       ? {

@@ -2,6 +2,7 @@ import {
   formatUnitAmount,
   type JudgeParamProblem,
   type ManagedActivity,
+  normalizePageUrl,
 } from "@hb/contracts";
 import { useLocation, useRouter } from "@tanstack/react-router";
 import { AlertTriangle, CalendarX2, ChevronRight, Trash2 } from "lucide-react";
@@ -837,12 +838,17 @@ export function HongbaoForm({
   const locks = submit.busy || submit.uncertain !== null;
   // What was changed in 更多设置; nothing yet, what there is to set
   // (user 2026-12-20: “附言未填 · 不关联帖子” told neither).
+  const pageUrl = normalizePageUrl(form.page);
+  const pageHost = pageUrl && new URL(pageUrl).hostname;
   const changed = [
     ...(form.blocked.length > 0 ? [`黑名单 ${form.blocked.length} 人`] : []),
     ...(form.afterClaimInfo.trim() ? ["有附言"] : []),
     ...(form.afterEndInfo.trim() ? ["有结束说明"] : []),
     ...(form.topic.trim() ? ["关联了帖子"] : []),
-    ...(form.page.trim() ? ["有附带网页"] : []),
+    // By its host: /new?page= may have brought it (attached-page §2.1).
+    ...(form.page.trim()
+      ? [pageHost ? `附带网页 ${pageHost}` : "有附带网页"]
+      : []),
     // Once open it cannot be taken back. 首页领取 off joins it too, as
     // saving sends (form-state inputOf); 代码判定 always does.
     ...(form.mode !== "code" &&

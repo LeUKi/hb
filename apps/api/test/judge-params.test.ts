@@ -235,6 +235,7 @@ describe("判定器's params as it opens", () => {
       units: { pool: 100, raised: 0, unclaimed: 100 },
       openedAt: shown.openedAt,
       deadlineAt: shown.deadlineAt,
+      page: null,
       scope: null,
     });
     // Its 领取范围 (2026-11-07): the levels and the people by their names

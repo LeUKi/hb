@@ -2102,6 +2102,7 @@ export async function judge({ user }) {
         units: { pool: 3000, raised: 0, unclaimed: 3000 },
         openedAt: "2026-10-24T03:00:00.000Z",
         deadlineAt: "2026-10-25T04:00:00.000Z",
+        page: null,
         scope: null,
       });
       expect(

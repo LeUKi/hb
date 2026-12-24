@@ -746,6 +746,9 @@ export async function startPage({
             hongbao: game.scenario.hongbao,
             unclaimed: unclaimedOf(game.scenario),
             raises: game.raises,
+            page: pageOf(sandbox.declarations.meta, params.values, {
+              local: true,
+            }),
           }),
           200,
           { "access-control-allow-origin": "*" },

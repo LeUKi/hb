@@ -37,7 +37,11 @@ export function NewView() {
         startJudge={start.judge}
         preset={
           !start.judge && start.mode
-            ? presetFormOf(start.mode, start.participation ?? "password")
+            ? presetFormOf(
+                start.mode,
+                start.participation ?? "password",
+                start.page,
+              )
             : undefined
         }
       />
