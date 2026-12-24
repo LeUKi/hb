@@ -157,8 +157,10 @@ export function HongbaoForm({
   csrfToken,
   onSaved,
   startJudge,
+  link,
   preset,
   copied = false,
+  brought,
 }: {
   activity?: ManagedActivity;
   user: SessionUser;
@@ -167,6 +169,8 @@ export function HongbaoForm({
   onSaved?: () => void;
   /** /new?judge=<编号>: one's own 判定器 to start with (judge-square §6). */
   startJudge?: string;
+  /** The link that opened /new (newLinkOf). */
+  link?: string;
   /**
    * A new 红包's starting point, not an unsaved change: a 玩法 chosen, or
    * one's own sent 红包 (docs/play-again-design.md §2).
@@ -174,6 +178,8 @@ export function HongbaoForm({
   preset?: FormState;
   /** `preset` is a sent 红包's copy: its 从哪发 stays as it was. */
   copied?: boolean;
+  /** What a link brought into 更多设置 (attached-page §2.1): named on 起个标题. */
+  brought?: Partial<Record<"page" | "afterClaimInfo" | "afterEndInfo", string>>;
 }) {
   const router = useRouter();
   const { roomy } = useWindowInfo();
@@ -200,7 +206,7 @@ export function HongbaoForm({
   const scheduleWrites = useActivityWrites(user.id, csrfToken, activity?.id);
   // What was typed here when the sign-in ended (kept-form.ts), taken once:
   // it comes back as unsaved changes over what is saved (sweep 2026-11-21).
-  const [kept] = useState(() => takeKeptForm(user.id, activity));
+  const [kept] = useState(() => takeKeptForm(user.id, activity, link));
   // What is saved: the form is dirty when it differs; a save moves it.
   const [baseline, setBaseline] = useState<FormState>(() =>
     activity ? formOf(activity) : (preset ?? emptyForm()),
@@ -283,6 +289,7 @@ export function HongbaoForm({
       setForm(settled);
     },
     kept,
+    link,
   });
   const update: Update = (change) => {
     setForm((current) => change(current));
@@ -1025,6 +1032,21 @@ export function HongbaoForm({
             errorOf={errorOf}
             openSheet={(group) => openSheet(group)}
             moreLine={moreLine}
+            // Somebody else's, folded away there: named while it is as the
+            // link had it, the page by its whole host.
+            brought={[
+              ...(pageHost && form.page === brought?.page
+                ? [{ name: `附带网页 ${pageHost}`, group: "public" as const }]
+                : []),
+              ...(form.afterClaimInfo &&
+              form.afterClaimInfo === brought?.afterClaimInfo
+                ? [{ name: "领取后附言", group: "notes" as const }]
+                : []),
+              ...(form.afterEndInfo &&
+              form.afterEndInfo === brought?.afterEndInfo
+                ? [{ name: "结束说明", group: "notes" as const }]
+                : []),
+            ]}
             moreError={groupError(["scope", "blocked", "notes", "public"])}
             // Red for a problem: 更多设置 opens at it (sweep 2026-11-21).
             moreAt={

@@ -46,16 +46,15 @@ export type NewSearch = {
   page?: string;
   /** The 红包's title, with it. */
   title?: string;
+  /** Where this tab keeps what the link had after its # (lib/link-fill.ts). */
+  fill?: string;
   from?: string;
 };
 
 /** One against the rules is as if not written, as with `page`. */
 function linkTitleOf(value: unknown): string | undefined {
-  // The router reads each value as JSON: a game called 2048 is a number.
   const title =
-    typeof value === "string" || typeof value === "number"
-      ? String(value).replace(/\s+/g, " ").trim()
-      : "";
+    typeof value === "string" ? value.replace(/\s+/g, " ").trim() : "";
   return title && Array.from(title).length <= ACTIVITY_LIMITS.titleCharacters
     ? title
     : undefined;
@@ -194,6 +193,10 @@ const newRoute = createRoute({
         ? (normalizePageUrl(search.page) ?? undefined)
         : undefined,
     title: linkTitleOf(search.title),
+    fill:
+      typeof search.fill === "string" && /^f-[a-z0-9]{1,8}$/.test(search.fill)
+        ? search.fill
+        : undefined,
     from:
       typeof search.from === "string" && search.from ? search.from : undefined,
   }),
@@ -202,8 +205,17 @@ const newRoute = createRoute({
   beforeLoad: ({ location, search }) => {
     const fill = fillInHref(location.href);
     if (!fill) return;
-    keepLinkFill(search, fill);
-    throw redirect({ to: "/new", search, hash: "", replace: true });
+    const { from, judge, mode } = search;
+    const id =
+      mode && !from && !judge && Object.keys(fill).length > 0
+        ? keepLinkFill(fill)
+        : undefined;
+    throw redirect({
+      to: "/new",
+      search: { ...search, fill: id },
+      hash: "",
+      replace: true,
+    });
   },
 });
 const historyRoute = createRoute({

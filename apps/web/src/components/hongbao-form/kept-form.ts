@@ -18,6 +18,8 @@ type Kept = {
   userId: string;
   /** The 红包's id on 📝, "new" on /new. */
   target: string;
+  /** The link that opened /new (newLinkOf); none for the page by itself. */
+  link?: string;
   /** Its configuration as the form was typed on it (null on /new). */
   base: ManagedActivity["config"] | null;
   at: number;
@@ -45,6 +47,15 @@ export type KeptForm = {
 };
 
 const targetOf = (activity?: ManagedActivity) => activity?.id ?? "new";
+
+/**
+ * Another link to /new brings a 红包 of its own (a game's title, page and
+ * 口令, attached-page §2.1): what was typed is not laid over it, and waits
+ * for the address it was typed on (its `fill` id included: the same link
+ * pressed again is another) or for /new by itself.
+ */
+const anotherLink = (link: string | undefined, kept: { link?: string }) =>
+  link !== undefined && link !== kept.link;
 
 /** The gates reading it (useKeptFor), told when it is written or cleared. */
 const listeners = new Set<() => void>();
@@ -79,7 +90,7 @@ function read(): Kept | null {
  * Which page it waits for, read from storage once: the gate asks on every
  * render, and a form can carry a 判定器's code.
  */
-let waiting: { target: string; at: number } | null | undefined;
+let waiting: Pick<Kept, "target" | "link" | "at"> | null | undefined;
 
 function clear() {
   waiting = null;
@@ -104,7 +115,10 @@ export function keepForm(
   userId: string,
   activity: ManagedActivity | undefined,
   form: FormState,
-  lostCreate?: CreateActivityInput,
+  {
+    lostCreate,
+    link,
+  }: { lostCreate?: CreateActivityInput; link?: string } = {},
 ) {
   const keysDropped = Object.values(form.judge.keys).some(
     (value) => value.trim() !== "",
@@ -114,6 +128,7 @@ export function keepForm(
   const kept: Kept = {
     userId,
     target: targetOf(activity),
+    ...(activity ? {} : { link }),
     base: activity?.config ?? null,
     at: Date.now(),
     form: { ...form, judge: { ...form.judge, keys: {} } },
@@ -126,33 +141,34 @@ export function keepForm(
   };
   try {
     sessionStorage.setItem(KEPT, JSON.stringify(kept));
-    waiting = { target: kept.target, at: kept.at };
+    waiting = { target: kept.target, link: kept.link, at: kept.at };
   } catch {
     // Not kept (storage off or full): the form is lost as before.
   }
   told();
 }
 
-function keptFor(target: string) {
+function keptFor(target: string, link: string | undefined) {
   if (waiting === undefined) {
     const kept = read();
-    waiting = kept && { target: kept.target, at: kept.at };
+    waiting = kept && { target: kept.target, link: kept.link, at: kept.at };
   }
   return (
     waiting !== null &&
     waiting.target === target &&
+    !anotherLink(link, waiting) &&
     Date.now() - waiting.at < KEEP_MS
   );
 }
 
 /**
  * For the sign-in gate: something typed on this page (a 红包's 📝, or
- * /new without an id) waits for it. Written as the form unmounts, while the
+ * /new without an id, opened by `link`) waits for it. Written as the form unmounts, while the
  * gate is already drawn: it says so from the same frame.
  */
-export function useKeptFor(activityId?: string) {
+export function useKeptFor(activityId?: string, link?: string) {
   const target = activityId ?? "new";
-  return useSyncExternalStore(subscribe, () => keptFor(target));
+  return useSyncExternalStore(subscribe, () => keptFor(target, link));
 }
 
 /**
@@ -173,9 +189,11 @@ const compared = (config: Kept["base"]) =>
 export function takeKeptForm(
   userId: string,
   activity?: ManagedActivity,
+  link?: string,
 ): KeptForm | null {
   const kept = read();
   if (!kept || kept.target !== targetOf(activity)) return null;
+  if (anotherLink(link, kept)) return null;
   // Read as the form renders: the gates, not on screen now, are not told.
   clear();
   if (kept.userId !== userId || Date.now() - kept.at >= KEEP_MS) return null;

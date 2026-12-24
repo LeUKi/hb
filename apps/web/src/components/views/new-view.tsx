@@ -1,9 +1,9 @@
 import type { ManagedActivity } from "@hb/contracts";
 import { useSearch } from "@tanstack/react-router";
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { revealsAtEnd } from "../../../../../kit/runtime/params.mjs";
 import { useManagedActivity } from "../../lib/activities";
-import { linkFillOf } from "../../lib/link-fill";
+import { linkFillOf, newLinkOf } from "../../lib/link-fill";
 import { type SessionUser, useIdentity } from "../../lib/session";
 import type { NewSearch } from "../../router";
 import { useHongbaoPageData } from "../hongbao/use-hongbao-data";
@@ -18,6 +18,18 @@ import { PageLoad, queryLoad } from "../page/page-state";
 
 /** /new 发红包: four steps, one card open at a time. */
 export function NewView() {
+  // The same link again with another 口令 after its #, on the page already:
+  // a 红包 of its own, so the form starts anew.
+  const fill = useSearch({
+    strict: false,
+    select: (search) => (search as NewSearch).fill,
+  });
+  const arrival = useRef(fill);
+  if (fill) arrival.current = fill;
+  return <NewForm key={arrival.current} />;
+}
+
+function NewForm() {
   const { user, csrfToken } = useIdentity();
   // Read as the page opens: 用它发红包 (docs/judge-square-design.md §6),
   // 也发一个 and 再发一个同样的 (docs/play-again-design.md §2).
@@ -29,14 +41,27 @@ export function NewView() {
   const [fill] = useState(() => linkFillOf(asked));
   if (!user || !csrfToken) return null;
   if (start.from)
-    return <CopyOf user={user} csrfToken={csrfToken} id={start.from} />;
+    return (
+      <CopyOf
+        user={user}
+        csrfToken={csrfToken}
+        id={start.from}
+        link={newLinkOf(start)}
+      />
+    );
   return (
     <Page>
       <PageHeader title="发红包" />
+      {!fill && (
+        <p className="text-sm text-warning">
+          链接里的口令和说明没有跟到这个标签页，请回到原来的网页再打开一次。
+        </p>
+      )}
       <HongbaoForm
         user={user}
         csrfToken={csrfToken}
         startJudge={start.judge}
+        link={newLinkOf(start)}
         preset={
           !start.judge && start.mode
             ? presetFormOf(start.mode, start.participation ?? "password", {
@@ -44,6 +69,15 @@ export function NewView() {
                 title: start.title,
                 ...fill,
               })
+            : undefined
+        }
+        brought={
+          !start.judge && start.mode
+            ? {
+                page: start.page,
+                afterClaimInfo: fill?.afterClaimInfo,
+                afterEndInfo: fill?.afterEndInfo,
+              }
             : undefined
         }
       />
@@ -59,10 +93,12 @@ function CopyOf({
   user,
   csrfToken,
   id,
+  link,
 }: {
   user: SessionUser;
   csrfToken: string;
   id: string;
+  link?: string;
 }) {
   const managed = useManagedActivity(user.id, id, true, false);
   const activity = managed.data?.activity;
@@ -72,13 +108,19 @@ function CopyOf({
         <PageHeader title="发红包" />
         {activity &&
           (activity.config.money.mode === "code" ? (
-            <CodedCopy activity={activity} user={user} csrfToken={csrfToken} />
+            <CodedCopy
+              activity={activity}
+              user={user}
+              csrfToken={csrfToken}
+              link={link}
+            />
           ) : (
             <CopyForm
               activity={activity}
               shown={new Set()}
               user={user}
               csrfToken={csrfToken}
+              link={link}
             />
           ))}
       </Page>
@@ -94,10 +136,12 @@ function CodedCopy({
   activity,
   user,
   csrfToken,
+  link,
 }: {
   activity: ManagedActivity;
   user: SessionUser;
   csrfToken: string;
+  link?: string;
 }) {
   const page = useHongbaoPageData(activity.id);
   // Its page's read under way, or failed: the sheen, or the error with 重试
@@ -115,6 +159,7 @@ function CodedCopy({
       shown={shown}
       user={user}
       csrfToken={csrfToken}
+      link={link}
     />
   );
 }
@@ -124,11 +169,13 @@ function CopyForm({
   shown,
   user,
   csrfToken,
+  link,
 }: {
   activity: ManagedActivity;
   shown: ReadonlySet<string>;
   user: SessionUser;
   csrfToken: string;
+  link?: string;
 }) {
   // Taken once: later reads of the 红包 do not refill what was typed.
   const [start] = useState(() => ({
@@ -140,6 +187,7 @@ function CopyForm({
       user={user}
       csrfToken={csrfToken}
       startJudge={start.judge ?? undefined}
+      link={link}
       preset={start.form}
       copied
     />

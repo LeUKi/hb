@@ -1972,7 +1972,7 @@ test.describe("发红包：带着玩法打开", () => {
       mode: "random",
       participation: "password",
       page: "https://game.example.com/r/abc",
-      title: "2048",
+      title: "3.10",
     })}`;
     const notes = {
       beforeInfo: "跟到结束就能拿到口令。\n\nA&B=1+1，100% #1",
@@ -2018,19 +2018,142 @@ test.describe("发红包：带着玩法打开", () => {
     await mockSession(page, viewer);
     await openApp(page, new URL(asked).searchParams.get("returnTo") ?? "");
     await fillRandom(page, { password: null });
-    await expect(page.locator("#hb-title")).toHaveValue("2048");
+    await expect(page.locator("#hb-title")).toHaveValue("3.10");
+    // What came folded away in 更多设置 is named, the page by its whole host,
+    // until it is changed.
+    const brought = page.getByText(/^链接带来了/);
+    await expect(brought).toContainText(
+      "链接带来了附带网页 game.example.com、领取后附言、结束说明，开放前请看一遍。",
+    );
+    await brought.getByRole("button", { name: "去看" }).click();
+    const settings = page.getByRole("dialog");
+    await settings.getByRole("button", { name: /领取后附言 恭喜/ }).click();
+    await expect(settings.locator("#hb-after-claim-info")).toHaveValue("恭喜");
+    await settings.locator("#hb-after-claim-info").fill("");
+    await page
+      .getByRole("dialog", { name: "领取后附言" })
+      .getByRole("button", { name: "完成" })
+      .click();
+    await page
+      .getByRole("dialog", { name: "更多设置" })
+      .getByRole("button", { name: "完成" })
+      .click();
+    await expect(brought).toContainText(
+      "链接带来了附带网页 game.example.com、结束说明，",
+    );
     await page.getByRole("button", { name: "存草稿" }).first().click();
     await expectDraftSaved(page);
     expect(sent[0]?.activity).toMatchObject({
-      title: "2048",
+      title: "3.10",
       passwords: ["跟住橘猫2026"],
       pageUrl: "https://game.example.com/r/abc",
       ...notes,
+      afterClaimInfo: "",
     });
     // Another link in the same tab has none of it.
     await openApp(page, "/new?mode=random&participation=password");
     await fillRandom(page);
     await expect(page.locator("#hb-title")).toHaveValue("");
+    await expect(page.getByText(/^链接带来了/)).toHaveCount(0);
+  });
+
+  test("游戏的设置页带来的：# 后面的只归那一次打开的，换了口令再打开就换，别的链接拿不到，没跟过来就说明", async ({
+    page,
+    context,
+  }) => {
+    await mockSession(page, viewer);
+    await mockMerchants(page, [merchant]);
+    const bare = "/new?mode=random&participation=password";
+    const first = page.getByLabel("口令 1");
+    const lost = page.getByText(/链接里的口令和说明没有跟到这个标签页/);
+    const toPassword = async () => {
+      await page
+        .getByRole("button", { name: /拼手气/ })
+        .first()
+        .click();
+      await page.locator("#hb-random-total").fill("0.30");
+      await page.locator("#hb-random-count").fill("3");
+      await page.keyboard.press("Enter");
+      await expect(first).toBeVisible();
+    };
+    await openApp(page, `${bare}#password=口令甲甲甲甲甲&beforeInfo=说明甲`);
+    await toPassword();
+    await expect(first).toHaveValue("口令甲甲甲甲甲");
+    const one = page.url();
+    // The same address but for its #: the browser does not load it again.
+    await page.evaluate((href) => {
+      location.href = href;
+    }, `${bare}#password=口令乙乙乙乙乙`);
+    await expect(page.locator("#hb-random-total")).toHaveCount(0);
+    await toPassword();
+    await expect(first).toHaveValue("口令乙乙乙乙乙");
+    // Back to the first by its own address, in the same tab.
+    await openApp(page, one);
+    await toPassword();
+    await expect(first).toHaveValue("口令甲甲甲甲甲");
+    await expect(lost).toHaveCount(0);
+    // 也发一个 has the same address without a 口令: it gets none.
+    await openApp(page, bare);
+    await toPassword();
+    await expect(first).toHaveValue("");
+    await expect(lost).toHaveCount(0);
+    // Its address in another tab has the mark, not what it stood for.
+    const other = await context.newPage();
+    await mockSession(other, viewer);
+    await mockMerchants(other, [merchant]);
+    await openApp(other, one);
+    await expect(
+      other.getByText(/链接里的口令和说明没有跟到这个标签页/),
+    ).toBeVisible();
+    // Encoded once more on the way, = and all: still read, and off the address.
+    await openApp(
+      page,
+      `${bare}#${encodeURIComponent(`password=${encodeURIComponent("口令丙丙丙丙丙")}`)}`,
+    );
+    expect(new URL(page.url()).hash).toBe("");
+    await toPassword();
+    await expect(first).toHaveValue("口令丙丙丙丙丙");
+  });
+
+  test("登录失效前填的内容，不盖掉另一个链接带来的，直接打开发红包页还在", async ({
+    page,
+  }) => {
+    await mockSession(page, viewer);
+    await mockMerchants(page, [merchant]);
+    const at = (title: string) =>
+      `/new?${new URLSearchParams({ mode: "random", participation: "password", title })}#password=跟住橘猫2026`;
+    await openApp(page, at("跟住那只猫 · 简单"));
+    await fillRandom(page, { password: null });
+    await page.locator("#hb-title").fill("填到一半");
+    // The sign-in ends under the form: the save says so.
+    await mockSession(page, null);
+    await page.route("**/api/activities", (route) =>
+      route.request().method() === "POST"
+        ? route.fulfill({
+            status: 401,
+            json: { error: { code: "AUTH_REQUIRED", message: "" } },
+          })
+        : route.fallback(),
+    );
+    await page.getByRole("button", { name: "存草稿" }).first().click();
+    await expect(page.getByText(/登录已失效。重新登录后/)).toBeVisible();
+    // Signed in again, but by another link: that one's 红包.
+    await mockSession(page, viewer);
+    await openApp(page, at("跟住那只猫 · 困难"));
+    await fillRandom(page, { password: null });
+    await expect(page.locator("#hb-title")).toHaveValue("跟住那只猫 · 困难");
+    await expect(page.getByText(/登录失效前填的内容/)).toHaveCount(0);
+    // Its own page has it back.
+    await openApp(page, "/new");
+    await expect(page.getByText(/登录失效前填的内容已恢复/)).toBeVisible();
+    await page
+      .getByRole("button", { name: /拼手气/ })
+      .first()
+      .click();
+    await expect(page.locator("#hb-random-total")).toHaveValue("0.30");
+    await page.locator("#hb-random-total").press("Enter");
+    await page.getByLabel("口令 1").press("Enter");
+    await expect(page.locator("#hb-title")).toHaveValue("填到一半");
   });
 
   test("再发一个同样的：/new?from= 照自己发过的红包填好，口令空着，黑名单连同 ID 带上", async ({

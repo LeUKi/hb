@@ -104,6 +104,7 @@ export function useSubmit({
   onSaved,
   onSettled,
   kept,
+  link,
 }: {
   activity?: ManagedActivity;
   user: SessionUser;
@@ -131,6 +132,8 @@ export function useSubmit({
    * nothing is kept (sweep 2026-11-21).
    */
   kept?: KeptForm | null;
+  /** The link that opened /new, kept with it. */
+  link?: string;
 }) {
   const navigate = useNavigate();
   const setSavedDraft = useSetAtom(savedDraftAtom);
@@ -207,9 +210,9 @@ export function useSubmit({
           ? uncertain.pending.request
           : undefined;
       if ((dirty || lostCreate) && sessionUserOf(queryClient)?.id !== user.id)
-        keepForm(user.id, activity, form, lostCreate);
+        keepForm(user.id, activity, form, { lostCreate, link });
     };
-  }, [keeps, queryClient, user.id]);
+  }, [keeps, link, queryClient, user.id]);
 
   const phase: Phase = opener.isPending
     ? opener.phase === "checking"

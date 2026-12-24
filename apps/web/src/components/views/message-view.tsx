@@ -1,3 +1,4 @@
+import { useSearch } from "@tanstack/react-router";
 import { CircleHelp, ShieldAlert } from "lucide-react";
 import type { ComponentType, ReactNode } from "react";
 import {
@@ -6,8 +7,10 @@ import {
   gateFor,
   roleOf,
 } from "../../lib/commands";
+import { newLinkOf } from "../../lib/link-fill";
 import { useMaintenance } from "../../lib/maintenance";
 import { useIdentity } from "../../lib/session";
+import type { NewSearch } from "../../router";
 import { useKeptFor } from "../hongbao-form/kept-form";
 import { useOmniboxController } from "../omnibox/use-omnibox-controller";
 import { PageSkeleton } from "../page/page-state";
@@ -110,7 +113,11 @@ export function CommandPageView({
   const { openAccount } = useOmniboxController();
   // 发红包's form, gone as the sign-in ended, kept what was typed
   // (kept-form.ts): the gate says so (sweep 2026-11-21).
-  const keptNew = useKeptFor();
+  const link = useSearch({
+    strict: false,
+    select: (search) => newLinkOf(search as NewSearch),
+  });
+  const keptNew = useKeptFor(undefined, link);
   // Still finding out who this is (the loader stops waiting after 8 s).
   if (!identity.ready && command.requires !== "guest") return <PageSkeleton />;
   if (identity.failed && command.requires !== "guest")

@@ -3,14 +3,17 @@
 // very same, and its three notes, too long for an address servers are sent.
 // A browser never sends this part, but signing in sends the whole address
 // along as the way back: so it leaves the address at once and is kept in this
-// tab, for that link alone. Signing in or a reload fills it again. Not cleared
-// by signing out: it came with the link, whose address is still open, not
-// with the account.
+// tab, under an id written in its place (`fill`). Signing in, a reload or
+// going back finds it by that id; another link, or one of the site's own
+// buttons, has none and gets nothing of it. Not cleared by signing out: it
+// came with the link, whose address is still open, not with the account.
 import { ACTIVITY_LIMITS } from "@hb/contracts";
 import type { NewSearch } from "../router";
 import { inspectPassword } from "./password-rules";
 
 const KEPT = "hb.link-fill";
+/** Links opened in one tab, the last ones: going back finds its own. */
+const KEEP = 5;
 
 /** The notes, by the names the form and the API have for them. */
 const notes = ["beforeInfo", "afterClaimInfo", "afterEndInfo"] as const;
@@ -18,13 +21,23 @@ const notes = ["beforeInfo", "afterClaimInfo", "afterEndInfo"] as const;
 export type LinkFill = Partial<
   Record<"password" | (typeof notes)[number], string>
 >;
-type Kept = LinkFill & { link: string };
 
 /** This page's own, for a tab whose storage is off. */
-let here: Kept | null = null;
+let here: [id: string, fill: LinkFill][] = [];
 
-const linkOf = ({ mode, participation, page, title }: NewSearch) =>
-  JSON.stringify([mode, participation, page, title]);
+/** Which link /new was opened by; none for the page by itself. */
+export const newLinkOf = ({
+  from,
+  judge,
+  mode,
+  participation,
+  page,
+  title,
+  fill,
+}: NewSearch) =>
+  (from ?? judge ?? mode) === undefined
+    ? undefined
+    : JSON.stringify([from, judge, mode, participation, page, title, fill]);
 
 /** One against the rules is as if not written, as with the rest of a link. */
 function fillOf(read: (name: keyof LinkFill) => unknown): LinkFill {
@@ -42,36 +55,57 @@ function fillOf(read: (name: keyof LinkFill) => unknown): LinkFill {
   return fill;
 }
 
+function decoded(text: string) {
+  try {
+    return decodeURIComponent(text);
+  } catch {
+    return text;
+  }
+}
+
 /**
  * `#password=…&beforeInfo=…` of an address, or null when it has none. Read
  * from the address as written: the router's own `hash` is decoded once, its
- * line breaks gone.
+ * line breaks gone. An app that passed the link on may have encoded all of
+ * it once more, its = included.
  */
 export function fillInHref(href: string): LinkFill | null {
   const at = href.indexOf("#");
   if (at < 0) return null;
-  const written = new URLSearchParams(href.slice(at + 1));
-  return ["password", ...notes].some((name) => written.has(name))
-    ? fillOf((name) => written.get(name))
-    : null;
+  const part = href.slice(at + 1);
+  for (const text of [part, decoded(part)]) {
+    const written = new URLSearchParams(text);
+    if (["password", ...notes].some((name) => written.has(name)))
+      return fillOf((name) => written.get(name));
+  }
+  return null;
 }
 
-export function keepLinkFill(search: NewSearch, fill: LinkFill) {
-  here = { ...fill, link: linkOf(search) };
+function kept(): [id: string, fill: LinkFill][] {
   try {
-    sessionStorage.setItem(KEPT, JSON.stringify(here));
+    const read: unknown = JSON.parse(sessionStorage.getItem(KEPT) ?? "null");
+    return Array.isArray(read) ? read : here;
   } catch {
-    // Storage off: it is lost on signing in, and typed there.
+    return here;
   }
 }
 
-export function linkFillOf(search: NewSearch): LinkFill {
-  let kept: Partial<Kept> | null = here;
-  if (!kept)
-    try {
-      kept = JSON.parse(sessionStorage.getItem(KEPT) ?? "null");
-    } catch {
-      return {};
-    }
-  return kept?.link === linkOf(search) ? fillOf((name) => kept[name]) : {};
+/** Keeps what a link brought, and gives the id its address is to carry. */
+export function keepLinkFill(fill: LinkFill): string {
+  // Starts with a letter and has a dash: the router reads it as text.
+  const id = `f-${crypto.getRandomValues(new Uint32Array(1))[0]?.toString(36)}`;
+  here = [...kept(), [id, fill] as [string, LinkFill]].slice(-KEEP);
+  try {
+    sessionStorage.setItem(KEPT, JSON.stringify(here));
+  } catch {
+    // Storage off: it is lost on signing in, and the page says so.
+  }
+  return id;
+}
+
+/** What the link brought; null when its address came without it. */
+export function linkFillOf({ fill: id }: NewSearch): LinkFill | null {
+  if (!id) return {};
+  const found = kept().find((each) => each[0] === id)?.[1];
+  return found ? fillOf((name) => found[name]) : null;
 }

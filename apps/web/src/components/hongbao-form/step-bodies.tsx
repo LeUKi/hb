@@ -483,6 +483,7 @@ export function TitleStep({
   errorOf,
   openSheet,
   moreLine,
+  brought = [],
   moreError,
   moreAt = "notes",
   schedule,
@@ -493,6 +494,8 @@ export function TitleStep({
   openSheet: OpenSheet;
   /** What 更多设置 holds now ("附言未填 · 不加入广场 · …"). */
   moreLine: string;
+  /** What the link filled in there, by name: read it before opening. */
+  brought?: { name: string; group: SettingsGroup }[];
   moreError?: string;
   /** The group 更多设置 opens at: the first with a problem, else 附言. */
   moreAt?: SettingsGroup;
@@ -505,6 +508,19 @@ export function TitleStep({
   const noteRef = useRef<HTMLDivElement>(null);
   return (
     <div className="flex flex-col gap-4">
+      {brought.length > 0 && (
+        <p className="text-sm text-ink-2 [overflow-wrap:anywhere]">
+          链接带来了{brought.map(({ name }) => name).join("、")}
+          ，开放前请看一遍。
+          <button
+            type="button"
+            className="ml-1 font-medium text-accent-ink hover:underline"
+            onClick={() => openSheet(brought.at(-1)?.group ?? moreAt)}
+          >
+            去看
+          </button>
+        </p>
+      )}
       {/* The card's title says what this is: the label is only said. */}
       <Field
         label="标题（选填）"
