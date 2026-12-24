@@ -121,10 +121,10 @@ export function localInfo({
       })) ?? null,
     unclaimed: yuan(unclaimed),
     units: { pool: hongbao.total, raised, unclaimed },
-    createdAt: new Date(hongbao.openedAt - 60_000).toISOString(),
     openedAt: new Date(hongbao.openedAt).toISOString(),
     deadlineAt: new Date(hongbao.endsAt).toISOString(),
     page,
+    pageAt: page && new Date(hongbao.openedAt - 60_000).toISOString(),
     // 模拟器不分领取范围：谁都能领
     scope: null,
   };

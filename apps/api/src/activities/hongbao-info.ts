@@ -2,8 +2,8 @@
 // service's own server reads of a 红包 — whether it runs, whose it is, its
 // 判定器, the params everyone sees, its pool and its times — in a shape
 // kept as it is, so no server reads the site's own pages' data. Anyone's to
-// read, as the 红包 page is; a draft says whose it is, when it was made and
-// its page, but no params (they may still change).
+// read, as the 红包 page is; a draft says whose it is and its page, but no
+// params (they may still change).
 
 import {
   formatUnitAmount,
@@ -21,7 +21,7 @@ import { attachedPagesOn } from "./attached-page";
 import { publicScopeWithPeople } from "./claim-scope";
 import { activityNotFound } from "./errors";
 import { hidesRaises, judgeDeclaresRaises, raisable } from "./raise-rules";
-import { activityStatus, configuration } from "./service";
+import { activityStatus, configuration, pageAtOf } from "./service";
 import { type ActivityRow, findActivity } from "./storage";
 
 /** Its last 加注, oldest first; nothing read while it has none. */
@@ -54,9 +54,9 @@ export async function hongbaoInfo(
     pageUrl ? attachedPagesOn(env).then((on) => (on ? pageUrl : null)) : null,
   ]);
   const sender = String(author?.id ?? "");
-  const createdAt = new Date(row.createdAt).toISOString();
-  if (status === "draft")
-    return { id: row.id, status, sender, createdAt, page };
+  const since = page ? pageAtOf(row) : null;
+  const pageAt = since === null ? null : new Date(since).toISOString();
+  if (status === "draft") return { id: row.id, status, sender, page, pageAt };
   const coded = row.participationMode === "code";
   const unit = judgeUnitOf(row);
   // With what 加注 put in (docs/raise-design.md §7), but for a 模糊 固定均分
@@ -105,11 +105,11 @@ export async function hongbaoInfo(
       raised: raised === null ? null : raised / unit.step,
       unclaimed: left === null ? null : Math.trunc(left / unit.step),
     },
-    createdAt,
     openedAt: new Date(row.openedAt ?? 0).toISOString(),
     deadlineAt:
       row.deadline === null ? null : new Date(row.deadline).toISOString(),
     page,
+    pageAt,
     // The people by name only (their faces are the 红包 page's).
     scope: scope
       ? {

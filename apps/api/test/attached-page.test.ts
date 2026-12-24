@@ -90,6 +90,8 @@ async function call<T>(method: string, path: string, user: Actor) {
 }
 
 describe("附带网页", () => {
+  afterEach(() => vi.useRealTimers());
+
   it("keeps a PLUS sender's page as the URL standard writes it and shows it on the 红包 page", async () => {
     const activity = await opened();
     const url = "https://puzzle.example.com/%E9%A2%98%E7%9B%AE?day=3#top";
@@ -216,6 +218,59 @@ describe("附带网页", () => {
       activity: { ...moved.config, pageUrl: "", pageAutoOpen: false },
     });
     expect(none.config.pageUrl).toBeUndefined();
+  });
+
+  it("tells a page's server when its address was put in: kept until another is, never in what the form reads", async () => {
+    vi.useFakeTimers({ toFake: ["Date"], now: Date.now() });
+    const since = async (id: string) => {
+      const { pageAt } = (await hongbaoInfo(bindings, id)) as {
+        pageAt: string | null;
+      };
+      return pageAt === null ? null : Date.parse(pageAt);
+    };
+    const step = () => vi.setSystemTime(Date.now() + 60_000);
+    let saved = await draft(author, withPage("https://example.com/a"));
+    const first = Date.now();
+    expect(await since(saved.id)).toBe(first);
+    expect(saved.config).not.toHaveProperty("pageAt");
+    const save = async (changes: Partial<ActivityInput>) => {
+      step();
+      saved = await updateActivity(bindings, saved.id, author.id, {
+        version: saved.version,
+        activity: { ...saved.config, ...changes } as ActivityInput,
+      });
+    };
+    // Another title: the same address, so the same time.
+    await save({ title: "改了标题" });
+    expect(await since(saved.id)).toBe(first);
+    // An older draft given somebody's address says when that was.
+    await save({ pageUrl: "https://example.com/b" });
+    const second = Date.now();
+    expect(await since(saved.id)).toBe(second);
+    await save({ pageUrl: "" });
+    expect(await since(saved.id)).toBeNull();
+    await save({ pageUrl: "https://example.com/b" });
+    const third = Date.now();
+    expect(third).toBeGreaterThan(second);
+    step();
+    const activity = await openActivity(
+      bindings,
+      saved.id,
+      author.id,
+      saved.version,
+    );
+    expect(await since(activity.id)).toBe(third);
+    // One saved before this was kept: not known, and it stays so.
+    await bindings.DB.prepare(
+      "UPDATE activities SET config = json_remove(config, '$.pageAt') WHERE id = ?",
+    )
+      .bind(activity.id)
+      .run();
+    expect(await since(activity.id)).toBeNull();
+    expect(
+      (await getManagedActivity(bindings, activity.id, author.id)).config
+        .pageUrl,
+    ).toBe("https://example.com/b");
   });
 
   it("hides while the switch is off, and for good once the 站长 stops it", async () => {

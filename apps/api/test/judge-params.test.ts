@@ -203,13 +203,13 @@ describe("判定器's params as it opens", () => {
     expect(await read(saved.id)).toEqual({
       status: 200,
       open: "*",
-      // Whose, when made and its page; no params, they may still change.
+      // Whose and its page; no params, they may still change.
       body: {
         id: saved.id,
         status: "draft",
         sender: author.externalId,
-        createdAt: expect.stringMatching(/^\d{4}-.*Z$/),
         page: null,
+        pageAt: null,
       },
     });
     const opened = await openActivity(
@@ -240,10 +240,10 @@ describe("判定器's params as it opens", () => {
       raises: null,
       unclaimed: "1.00",
       units: { pool: 100, raised: 0, unclaimed: 100 },
-      createdAt: new Date(opened.createdAt).toISOString(),
       openedAt: shown.openedAt,
       deadlineAt: shown.deadlineAt,
       page: null,
+      pageAt: null,
       scope: null,
     });
     // Its 领取范围 (2026-11-07): the levels and the people by their names

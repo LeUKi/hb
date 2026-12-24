@@ -182,12 +182,23 @@ const databaseNow =
  * before them refuses a configuration with a key it does not know, and must
  * still read what this one saved, should it have to come back.
  */
-function configJson(config: object) {
+function configJson(config: object, pageAt: number | null) {
   return JSON.stringify({
     ...config,
     allowRaise: undefined,
     convertToBalance: undefined,
+    pageAt: pageAt ?? undefined,
   });
+}
+
+/**
+ * When its page's address was put in (红包信息's pageAt); null when it has
+ * none, or was saved before this was kept. In the config beside the address
+ * and nowhere in what `configuration` gives: the server's own, no input's.
+ */
+export function pageAtOf(row: ActivityRow): number | null {
+  const saved = JSON.parse(row.config) as { pageUrl?: string; pageAt?: number };
+  return saved.pageUrl ? (saved.pageAt ?? null) : null;
 }
 
 function storedConfig(input: ActivityInput): StoredConfig {
@@ -285,7 +296,9 @@ function activityTopicUrl(row: ActivityRow) {
 }
 
 export function configuration(row: ActivityRow): StoredConfig {
-  const saved = JSON.parse(row.config) as StoredConfig;
+  const { pageAt: _pageAt, ...saved } = JSON.parse(
+    row.config,
+  ) as StoredConfig & { pageAt?: number };
   return {
     ...saved,
     // A first-version 领取范围 kept its levels as a range.
@@ -1066,7 +1079,7 @@ export async function createActivity(
         normalizeTopicLink(config.topicUrl)?.topicId ?? null,
         normalizeTopicLink(config.topicUrl)?.postNumber ?? 1,
         config.allocation,
-        configJson(config),
+        configJson(config, config.pageUrl ? now : null),
         ldcRewardCount(input.activity),
         input.activity.money.mode === "timed_draw" ? "waiting" : null,
         now,
@@ -1399,7 +1412,14 @@ export async function updateActivity(
       normalizeTopicLink(config.topicUrl)?.topicId ?? null,
       normalizeTopicLink(config.topicUrl)?.postNumber ?? 1,
       config.allocation,
-      configJson(config),
+      configJson(
+        config,
+        config.pageUrl === oldConfig.pageUrl
+          ? pageAtOf(row)
+          : config.pageUrl
+            ? now
+            : null,
+      ),
       ldcRewardCount(input.activity),
       row.openedAt === null
         ? input.activity.money.mode === "timed_draw"
@@ -1865,7 +1885,7 @@ export async function openActivity(
         codeOpeningDay(),
         Number(testPermission),
         expectedCredentialVersion,
-        configJson(config),
+        configJson(config, pageAtOf(row)),
         now,
         now,
         openingDeadlineValue,

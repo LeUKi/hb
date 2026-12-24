@@ -1008,16 +1008,16 @@ export type AdminJudgeCuration = {
 /**
  * 红包信息 (docs/judge-address-design.md §13.2): what a page's or a
  * service's own server reads at GET /api/hongbao/:id, anyone's to read.
- * Fields are only ever added; a draft says whose it is, when it was made and
- * its page, as whoever has its link sees them, and no params: they may change.
+ * Fields are only ever added; a draft says whose it is and its page, as
+ * whoever has its link sees them, and no params: they may change.
  */
 export type HongbaoInfo =
   | {
       id: string;
       status: "draft";
       sender: string;
-      createdAt: string;
       page: string | null;
+      pageAt: string | null;
     }
   | {
       id: string;
@@ -1071,12 +1071,6 @@ export type HongbaoInfo =
        */
       units: { pool: number; raised: number | null; unclaimed: number | null };
       /**
-       * When its draft was first saved (2026-12-24). Of two 红包 with the
-       * same page address, made for one, a page's own server can tell the
-       * one it was made for from a later copy.
-       */
-      createdAt: string;
-      /**
        * When it opened and when it ends (null: no deadline), ISO 8601 to the
        * millisecond: the judge's submission.hongbao.openedAt and endsAt,
        * parsed back.
@@ -1089,6 +1083,13 @@ export type HongbaoInfo =
        * server tells by it whether a 红包 really carries it.
        */
       page: string | null;
+      /**
+       * When that address was put in (null: no page, or saved before this
+       * was kept). Whoever has a 红包's link sees its page's address, opened
+       * or not, and can put it in his own: of two with the same one, the
+       * earlier is the one it was made for.
+       */
+      pageAt: string | null;
       /**
        * Its 领取范围 (2026-11-07), null for everyone: 信任等级 that may
        * claim and the people named, by their names now. Someone out of it is
