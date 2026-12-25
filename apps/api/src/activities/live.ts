@@ -38,6 +38,12 @@ export const LIVE_COALESCE_MS = 300;
  * per window (docs/multi-prize-design.md §4.3; once a second before).
  */
 export const LIVE_JUDGED_MS = LIVE_COALESCE_MS;
+/**
+ * Each waiting person's place in the merchant's line goes out at most once
+ * per this (docs/payout-line-design.md): payments leave it seconds apart,
+ * and many leaving at once (a stop) are one read.
+ */
+export const LIVE_LINE_MS = 1_000;
 /** Past the deadline by this much, the DO's clock and D1's agree it is. */
 export const LIVE_DEADLINE_MARGIN_MS = 250;
 /**
@@ -136,6 +142,14 @@ export const liveQueued = (
     type: "queued",
     ahead,
     ...waiting,
+  } satisfies ActivityLiveMessage);
+
+/** How many go before this person's payment (contracts ActivityLiveMessage). */
+export const livePlace = (ahead: number, stalled: boolean) =>
+  JSON.stringify({
+    type: "place",
+    ahead,
+    ...(stalled ? { stalled } : {}),
   } satisfies ActivityLiveMessage);
 
 /** How many are watching, with the most at once and everyone so far (viewer-stats §3). */
@@ -261,17 +275,26 @@ export async function liveWaiting(
 
 /**
  * A claim's payment moved (the merchant cycle): its claimant and the
- * sender hear of it, if they have the 红包's page open.
+ * sender hear of it, if they have the 红包's page open. Once it left its
+ * merchant's line, or came to wait in it, so do those behind it: where they
+ * stand now (docs/payout-line-design.md). Being sent or looked up moves
+ * nobody.
  */
 export async function tellPaymentWatchers(env: ApiBindings, taskId: string) {
   const row = await env.DB.prepare(
-    `SELECT c.activity_id AS activityId, c.user_id AS userId, a.author_id AS authorId
+    `SELECT c.activity_id AS activityId, c.user_id AS userId, a.author_id AS authorId,
+        p.status NOT IN ('sending','reconciling') AS line
       FROM payment_tasks p JOIN claims c ON c.id = p.claim_id
       JOIN activities a ON a.id = c.activity_id
       WHERE p.id = ? AND p.source = 'claim'`,
   )
     .bind(taskId)
-    .first<{ activityId: string; userId: string; authorId: string }>();
+    .first<{
+      activityId: string;
+      userId: string;
+      authorId: string;
+      line: number;
+    }>();
   if (!row) return;
   const stub = activityObject(env, row.activityId);
   const response = await stub.fetch(
@@ -279,7 +302,10 @@ export async function tellPaymentWatchers(env: ApiBindings, taskId: string) {
     {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ userIds: [row.userId, row.authorId] }),
+      body: JSON.stringify({
+        userIds: [row.userId, row.authorId],
+        ...(row.line ? { line: true } : {}),
+      }),
     },
   );
   await response.arrayBuffer();

@@ -58,6 +58,15 @@ const PROBE_WINDOW_MS = 10 * 60_000;
  * whole queue waited behind it.
  */
 const SECRET_RETRY_MS = 30_000;
+/**
+ * How soon an order Credit acknowledged is looked up. Credit answers a 分发
+ * only once its order is written, so the order is there, and until it is
+ * confirmed the next payment in the line waits. Not sooner still, as a read
+ * there may go to a copy of its database: one not found yet is looked up
+ * again by `backoff`, and an acknowledged order is never sent again
+ * (hasOrder).
+ */
+const ACKNOWLEDGED_LOOKUP_MS = 500;
 
 function backoff(count: number, operation: Operation = "query") {
   const steps =
@@ -854,6 +863,8 @@ async function finishAttempt(
       reason = "unknown";
       outcome = "succeeded";
       nextSend = null;
+      // However long it waited in the line before (queryWait).
+      nextQuery = now + ACKNOWLEDGED_LOOKUP_MS;
     } else if (result.kind === "duplicate") {
       observedAt ??= now;
       orderEvidence ??= "duplicate";
@@ -1602,10 +1613,20 @@ export async function runRealMerchantCycle(
   )
     .bind(task.id)
     .first<{ status: string; reason: string | null }>();
+  // Credit took it, and the lookup that confirms it is half a second off:
+  // its page is told with that lookup, however it ends. 结果核对中 (“还不确定
+  // 这笔奖励有没有发出”) for one second worried people about nothing.
+  const taken = selected.operation === "send" && result.kind === "sent";
+  const lookedUp =
+    selected.operation === "query" &&
+    task.sendAcknowledgedAt !== null &&
+    task.queryBackoffCount <= 1;
+  const changed =
+    after && (after.status !== task.status || after.reason !== task.reason);
   return {
     processed: true,
     nextRunAt: await realMerchantNextDue(env, merchantId),
-    ...(after && (after.status !== task.status || after.reason !== task.reason)
+    ...((taken ? after?.status !== "reconciling" : lookedUp || changed)
       ? {
           moved: task.id,
           ...(task.conversionId ? { conversion: true as const } : {}),

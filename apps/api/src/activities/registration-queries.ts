@@ -17,6 +17,7 @@ import { activities, activityRegistrations, claims, users } from "../db/schema";
 import type { ApiBindings } from "../env";
 import { ownStanding } from "../judge/ledger";
 import { currentPaymentSql } from "../payments/current";
+import { paymentLine } from "../payments/line";
 import { activityPointsOf } from "../points/funding";
 import { decryptString, encryptString } from "../security/crypto";
 import {
@@ -214,6 +215,8 @@ export async function getCurrentParticipationForActivity(
   env: ApiBindings,
   activity: ActivityRow,
   userId: string,
+  /** `line`: where their payment stands, too (docs/payout-line-design.md). */
+  options: { line?: boolean } = {},
 ): Promise<ActivityParticipationResponse> {
   const [claim, registration, standing, waiting, viewer] = await Promise.all([
     findUserClaim(env, activity.id, userId),
@@ -245,6 +248,14 @@ export async function getCurrentParticipationForActivity(
   const claimDetail = claim
     ? (claimDetails.get(claim.id) ?? activityNotFound())
     : null;
+  const payment = claimDetail?.payment;
+  if (
+    options.line &&
+    activity.funding === "merchant" &&
+    payment?.status === "pending" &&
+    !payment.conversion
+  )
+    payment.line = await paymentLine(env, payment.id);
   if (activity.drawState === "completed")
     knownClaimsByParticipation.set(`${activity.id}:${userId}`, claimDetail);
   const registrationDetails = registration
@@ -270,12 +281,13 @@ export async function getCurrentParticipation(
   env: ApiBindings,
   activityId: string,
   userId: string,
+  options: { line?: boolean } = {},
 ): Promise<ActivityParticipationResponse> {
   const activity = await findActivity(env, activityId);
   // A draft too, as above: a scheduled 限时开奖 answered 404 to everyone
   // but its sender until it opened, and the page flashed 未找到红包.
   if (!activity) activityNotFound();
-  return getCurrentParticipationForActivity(env, activity, userId);
+  return getCurrentParticipationForActivity(env, activity, userId, options);
 }
 
 export async function listAuthorRegistrations(

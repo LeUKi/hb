@@ -38,6 +38,7 @@ import { clockLabel, clockSeconds } from "../../lib/roster-time";
 import { useIdentity } from "../../lib/session";
 import { amountText } from "../../lib/units";
 import { useBefore } from "../../lib/use-before";
+import { useLineResumed, useLineWords } from "../../lib/use-payment-line";
 import { Callout } from "../page/page";
 import { Bone } from "../page/page-state";
 import { ConfirmDialog } from "../shell/confirm-dialog";
@@ -47,7 +48,7 @@ import { Button } from "../ui/button";
 import { ButtonLink, MoreLink } from "../ui/button-link";
 import { FishMark } from "../ui/fish";
 import { NoteMarkdown } from "../ui/markdown";
-import { MorphLabel } from "../ui/morph-label";
+import { MorphLabel, RollingText } from "../ui/morph-label";
 import { PersonName } from "../ui/person";
 import { Reveal, Swap } from "../ui/reveal";
 import { Squircle } from "../ui/squircle";
@@ -144,14 +145,40 @@ function convertingText(payment: PaymentView, amount: string) {
     : null;
 }
 
+/**
+ * 待发放: where it stands in its merchant's line, and about how long that
+ * takes (docs/payout-line-design.md §4). The place comes a moment after the
+ * claim, so it opens in; its figures roll, and the sentence cross-fades
+ * only when it says something else.
+ */
+function LineNote({ activityId }: { activityId: string }) {
+  const words = useLineWords(activityId);
+  return (
+    <Reveal show={words !== null}>
+      <div className="flex flex-col items-center gap-1">
+        <p className="text-sm text-ink-2">
+          <MorphLabel fit={false}>
+            <RollingText key={words?.form} text={words?.text ?? ""} />
+          </MorphLabel>
+        </p>
+        <Reveal show={words?.leave ?? false}>
+          <p className="text-xs text-ink-3">可以离开这个页面，不影响到账。</p>
+        </Reveal>
+      </div>
+    </Reveal>
+  );
+}
+
 /** Under the status: why it waits, or when it was confirmed. */
 function PaymentNote({
   payment,
   amount,
+  activityId,
   resending,
 }: {
   payment: PaymentView;
   amount: string;
+  activityId: string;
   /** Sent again from this card, and not through yet. */
   resending: boolean;
 }) {
@@ -159,6 +186,13 @@ function PaymentNote({
     return <ConvertedNote amount={amount} credit={payment.conversion.credit} />;
   const converting = convertingText(payment, amount);
   if (converting) return <p className="text-sm text-ink-2">{converting}</p>;
+  if (
+    payment.status === "pending" &&
+    !payment.reason &&
+    !payment.conversion &&
+    !resending
+  )
+    return <LineNote activityId={activityId} />;
   const text =
     payment.status === "confirmed"
       ? payment.confirmedAt
@@ -954,6 +988,7 @@ export function MyResult({
   const won = mine.kind === "claimed" || mine.outcome === "won";
   const amount = won ? mine.amount : undefined;
   const payment = usePaymentNow(mine.payment, activity.id);
+  useLineResumed(payment, activity.id);
   // Sent again from here: until it lands, the note says so.
   const [resent, setResent] = useState(false);
   const embedded = useEmbedded();
@@ -1156,6 +1191,7 @@ export function MyResult({
                 <PaymentNote
                   payment={payment}
                   amount={amount}
+                  activityId={activity.id}
                   resending={
                     resent &&
                     payment.status !== "confirmed" &&

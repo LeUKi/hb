@@ -333,6 +333,51 @@ describe("ordinary real claim payments", () => {
     expect(a.send).toHaveBeenCalledOnce();
   });
 
+  it("looks an acknowledged order up half a second later, however long it waited, and tells its page only then", async () => {
+    const f = await fixture();
+    // In the line for over a day: a lookup of its own waits half an hour.
+    await env.DB.prepare("UPDATE payment_tasks SET created_at=? WHERE id=?")
+      .bind(now - 2 * 86_400_000, f.taskId)
+      .run();
+    const a = adapter(confirmation(f), receipt(f));
+    const sent = await cycle(f, a);
+    expect(sent.processed).toBe(true);
+    expect((await task(f)).nextQueryAt).toBe(now + 500);
+    expect(sent.nextRunAt).toBe(now + 500);
+    // Not “还不确定这笔奖励有没有发出” for half a second.
+    expect(sent.moved).toBeUndefined();
+    await due(f);
+    expect((await cycle(f, a)).moved).toBe(f.taskId);
+    expect((await task(f)).status).toBe("confirmed");
+  });
+
+  it("goes on as before when the acknowledged order is not found yet, telling its page, and never sends it again", async () => {
+    const f = await fixture(),
+      a = adapter({ kind: "not_found" }, receipt(f));
+    await cycle(f, a);
+    await due(f);
+    const looked = await cycle(f, a);
+    expect(looked.moved).toBe(f.taskId);
+    const after = await task(f);
+    expect(after.status).toBe("reconciling");
+    // The usual steps from here (2 s ± 20 %).
+    expect((after.nextQueryAt ?? 0) - now).toBeGreaterThanOrEqual(1_600);
+    expect((after.nextQueryAt ?? 0) - now).toBeLessThanOrEqual(2_400);
+    vi.mocked(a.query).mockResolvedValue(confirmation(f));
+    await due(f);
+    expect((await cycle(f, a)).moved).toBe(f.taskId);
+    expect((await task(f)).status).toBe("confirmed");
+    expect(a.send).toHaveBeenCalledOnce();
+  });
+
+  it("still waits the usual time after a send with no answer", async () => {
+    const f = await fixture(),
+      a = adapter();
+    const sent = await cycle(f, a);
+    expect(sent.moved).toBe(f.taskId);
+    expect((await task(f)).nextQueryAt).toBeGreaterThanOrEqual(now + 1_600);
+  });
+
   it.each([
     { APP_ENV: "local", LDC_NETWORK_MODE: "live" },
     { APP_ENV: "staging", LDC_NETWORK_MODE: "live" },

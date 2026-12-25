@@ -28,6 +28,7 @@ import {
   type MerchantPaymentDetail,
   moneySchema,
   PAYOUT_SAFE_SHARE_MINOR,
+  type PaymentLine,
   type PaymentMode,
   type PaymentView,
   payoutShareCap,
@@ -1276,6 +1277,13 @@ export type ActivityLiveMessage =
    * submission, to leave the line by (取消排队).
    */
   | { type: "queued"; ahead: number; seconds?: number; submissionId?: string }
+  /**
+   * To one whose reward waits its turn to be paid: how many go before it
+   * now, as a payment leaves the line (PaymentLine,
+   * docs/payout-line-design.md). The whole number each time, so one missed
+   * is put right by the next. Not to the 社区小程序.
+   */
+  | ({ type: "place" } & PaymentLine)
   | ((
       | {
           type: "activity";

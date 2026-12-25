@@ -19,6 +19,7 @@ import {
   liveActivityAtom,
   liveAnnouncementsAtom,
   liveJudgedAtom,
+  livePlaceAtom,
   liveQueuedAtom,
   liveRaisesAtom,
   liveViewAtom,
@@ -155,6 +156,7 @@ export function useActivityLive(
   const setViewers = useSetAtom(liveViewersAtom);
   const setJudged = useSetAtom(liveJudgedAtom);
   const setQueued = useSetAtom(liveQueuedAtom);
+  const setPlace = useSetAtom(livePlaceAtom);
   const setView = useSetAtom(liveViewAtom);
   const setAnnounced = useSetAtom(liveAnnouncementsAtom);
   const setRaises = useSetAtom(liveRaisesAtom);
@@ -355,6 +357,16 @@ export function useActivityLive(
           });
           return;
         }
+        if (message?.type === "place") {
+          const { ahead, stalled } = message;
+          setPlace({
+            id,
+            at: Date.now(),
+            ahead,
+            ...(stalled ? { stalled } : {}),
+          });
+          return;
+        }
         if (typeof message?.seq === "number") {
           // Missed one: its 动态 whole again, and the 红包 too unless this
           // message is its whole read (as a new connection's first is:
@@ -495,6 +507,7 @@ export function useActivityLive(
       // So are the view and 动态 pushed with it.
       setJudged((current) => (current?.id === id ? null : current));
       setQueued((current) => (current?.id === id ? null : current));
+      setPlace((current) => (current?.id === id ? null : current));
       setView((current) => (current?.id === id ? null : current));
       setAnnounced((current) => (current?.id === id ? null : current));
       setRaises((current) => (current?.id === id ? null : current));
@@ -508,6 +521,7 @@ export function useActivityLive(
     setViewers,
     setJudged,
     setQueued,
+    setPlace,
     setView,
     setAnnounced,
     setRaises,

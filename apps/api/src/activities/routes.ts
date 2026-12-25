@@ -59,8 +59,6 @@ import { limitOutboundCheck } from "./outbound-checks";
 import { activityProofData } from "./random-proof";
 import {
   accountHistorySummary,
-  getCurrentParticipation,
-  getCurrentParticipationForActivity,
   getCurrentRegistration,
   listAuthorRegistrations,
   listParticipations,
@@ -182,16 +180,6 @@ const paymentTargetQuery = validator(
     return { status, cursor: value.cursor };
   },
 );
-const participationQuery = validator("query", (value): { refresh: boolean } => {
-  if (
-    value.refresh !== undefined &&
-    value.refresh !== "0" &&
-    value.refresh !== "1"
-  )
-    throw new ActivityError(400, "INVALID_REFRESH", "刷新参数无效");
-  return { refresh: value.refresh !== "0" };
-});
-
 async function requireLdcActivity(env: ApiContext["Bindings"], id: string) {
   const activity = await findActivity(env, id);
   if (!activity) activityNotFound();
@@ -349,31 +337,6 @@ export const activityRoutes = new Hono<ApiContext>()
     return c.json({
       registration: await getCurrentRegistration(c.env, id, session.user.id),
     });
-  })
-  .get("/activities/:id/participation", participationQuery, async (c) => {
-    const session = await requireActor(c);
-    const id = c.req.param("id");
-    const activity = await findActivity(c.env, id);
-    // A draft too (05 §5): nobody has taken part in it yet.
-    if (!activity) activityNotFound();
-
-    if (activity.drawState && c.req.valid("query").refresh) {
-      const object = activityObject(c.env, id);
-      const response = await object.fetch(
-        `https://activity.internal/internal/activities/${encodeURIComponent(id)}/refresh`,
-        { method: "POST" },
-      );
-      if (!response.ok) return response;
-      return c.json(await getCurrentParticipation(c.env, id, session.user.id));
-    }
-
-    return c.json(
-      await getCurrentParticipationForActivity(
-        c.env,
-        activity,
-        session.user.id,
-      ),
-    );
   })
   .get("/me/activities/:id", async (c) => {
     const session = await requireAuth(c);

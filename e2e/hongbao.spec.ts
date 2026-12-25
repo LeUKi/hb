@@ -2833,6 +2833,141 @@ test.describe("红包页 · 排队", () => {
   });
 });
 
+// 待发放的位次 (docs/payout-line-design.md §4).
+test.describe("红包页 · 待发放的位次", () => {
+  test("说前面还有几笔、大约多久；一直没变化就不说时间，再慢慢重读自己的部分", async ({
+    page,
+  }) => {
+    await page.clock.install();
+    await mockSession(page, viewer);
+    const state = await mockHongbao(page);
+    state.claimMine();
+    const sockets: WebSocketRoute[] = [];
+    await page.routeWebSocket(/\/api\/activities\/[^/]+\/live$/, (ws) => {
+      sockets.push(ws);
+      ws.onMessage((message) => {
+        if (message === "ping") ws.send("pong");
+      });
+    });
+    let reads = 0;
+    page.on("request", (request) => {
+      if (/\/participation(\?|$)/.test(request.url())) reads += 1;
+    });
+    await openApp(page, path);
+    await expect.poll(() => sockets.length).toBe(1);
+    const result = page.locator('[data-hb-part="result"]');
+    await expect(result.getByText("待发放")).toBeVisible();
+    await expect(result.getByText("前面还有")).toHaveCount(0);
+    const place = (ahead: number) =>
+      sockets[0]?.send(JSON.stringify({ type: "place", ahead }));
+    /** The sentence as it is read out: rolling figures by their names, the
+     * one fading out (stopped by the fake clock's jump) not at all. */
+    const line = (words: string) =>
+      expect
+        .poll(() =>
+          result.locator("p").evaluateAll((all) =>
+            all.map((p) => {
+              const copy = p.cloneNode(true) as HTMLElement;
+              for (const gone of copy.querySelectorAll("[aria-hidden=true]"))
+                gone.remove();
+              for (const figure of copy.querySelectorAll("[role=img]"))
+                figure.replaceWith(figure.getAttribute("aria-label") ?? "");
+              return copy.textContent;
+            }),
+          ),
+        )
+        .toContain(words);
+    const leave = result.getByText("可以离开这个页面，不影响到账。");
+
+    place(37);
+    await line("前面还有 37 笔，大约 4 分钟");
+    await expect(leave).toBeVisible();
+    place(36);
+    await line("前面还有 36 笔，大约 3 分钟");
+    place(6);
+    await line("前面还有 6 笔，不到 1 分钟");
+    await expect(leave).toBeHidden();
+    await expect(result.getByText("待发放")).toBeVisible();
+
+    // Standing still: no time any more, then its own part read, ever less
+    // often.
+    const before = reads;
+    await page.clock.fastForward(31_000);
+    await line("前面还有 6 笔");
+    await expect(leave).toBeVisible();
+    expect(reads).toBe(before);
+    await page.clock.fastForward(60_000);
+    await expect.poll(() => reads).toBe(before + 1);
+    await page.clock.fastForward(60_000);
+    expect(reads).toBe(before + 1);
+    await page.clock.fastForward(90_000);
+    await expect.poll(() => reads).toBe(before + 2);
+
+    // It moves again.
+    place(0);
+    await line("马上就发");
+  });
+
+  test("发放暂停以后，队伍又动了：自己重读一次，换回待发放和位次", async ({
+    page,
+  }) => {
+    await page.clock.install();
+    await mockSession(page, viewer);
+    const state = await mockHongbao(page);
+    const mine = state.claimMine();
+    let held = true;
+    let reads = 0;
+    await page.route(/\/participation(\?|$)/, (route) => {
+      reads += 1;
+      return route.fulfill({
+        json: {
+          claim: {
+            ...mine,
+            payment: held
+              ? {
+                  ...mine.payment,
+                  status: "waiting",
+                  reason: "quota",
+                  quotaResumeAt: new Date(Date.now() + 600_000).toISOString(),
+                }
+              : { ...mine.payment, line: { ahead: 11 } },
+          },
+          registration: null,
+        },
+      });
+    });
+    const sockets: WebSocketRoute[] = [];
+    await page.routeWebSocket(/\/api\/activities\/[^/]+\/live$/, (ws) => {
+      sockets.push(ws);
+      ws.onMessage((message) => {
+        if (message === "ping") ws.send("pong");
+      });
+    });
+    await openApp(page, path);
+    await expect.poll(() => sockets.length).toBe(1);
+    const result = page.locator('[data-hb-part="result"]');
+    await expect(result.getByText("发放暂停")).toBeVisible();
+    const before = reads;
+    await page.clock.fastForward(120_000);
+    expect(reads).toBe(before);
+
+    held = false;
+    for (const ahead of [14, 13, 12])
+      sockets[0]?.send(JSON.stringify({ type: "place", ahead }));
+    // Within half a minute of hearing them, whenever that is.
+    await expect
+      .poll(async () => {
+        await page.clock.runFor(5_000);
+        return reads;
+      })
+      .toBe(before + 1);
+    await expect(result.getByText("待发放")).toBeVisible();
+    await expect(result.getByText("前面还有")).toBeVisible();
+    await page.clock.runFor(30_000);
+    expect(reads).toBe(before + 1);
+  });
+});
+
 // 接着玩 (docs/play-again-design.md, user 2026-11-20).
 test.describe("接着玩", () => {
   test("领完以后：一行也发一个同样玩法的红包，一行判定器广场，一行红包广场；按钮只有字那么宽", async ({

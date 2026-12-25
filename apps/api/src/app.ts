@@ -4,6 +4,7 @@ import { claimCancelRoutes } from "./activities/cancel-routes";
 import { ActivityError } from "./activities/errors";
 import { hongbaoInfoRoutes } from "./activities/hongbao-info";
 import { pageIdentityRoutes } from "./activities/page-identity";
+import { participationRoutes } from "./activities/participation-routes";
 import { passwordRoutes } from "./activities/password-routes";
 import { raiseRoutes } from "./activities/raise-routes";
 import { ActivityValidationError, activityRoutes } from "./activities/routes";
@@ -171,6 +172,9 @@ export type AppType = typeof app;
 (app as unknown as Hono<ApiContext>).route("/api", roadmapRoutes);
 // 在看人数's card (docs/viewer-stats-design.md §3), the same way.
 (app as unknown as Hono<ApiContext>).route("/api", viewerRoutes);
+// The viewer's own part of a 红包, the same way: 待发放's place in it
+// (docs/payout-line-design.md) was past the edge again.
+(app as unknown as Hono<ApiContext>).route("/api", participationRoutes);
 // 转入🐟额 (docs/claim-convert-design.md §7), the same way.
 (app as unknown as Hono<ApiContext>).route("/api", convertRoutes);
 // 加注 (docs/raise-design.md §7), the same way.

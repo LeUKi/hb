@@ -264,6 +264,13 @@ for claim in page["items"]:
           <Code>standing.pending</Code> 是待结算，<Code>standing.settled</Code>{" "}
           是有没有结算，领到的在 <Code>claim</Code>。
         </p>
+        <p className="px-1 text-sm text-ink-2">
+          领到的 LDC 还没轮到发放时（<Code>claim.payment.status</Code> 是{" "}
+          <Code>pending</Code>），同一个接口的{" "}
+          <Code>claim.payment.line.ahead</Code> 是前面还有几笔，
+          <Code>1000</Code> 表示 1000 笔以上；没有 <Code>line</Code>
+          ，或者它是 <Code>null</Code>，就是现在说不准。
+        </p>
       </PageSection>
       <PageSection
         id="redeem"

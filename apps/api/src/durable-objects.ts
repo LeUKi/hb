@@ -10,6 +10,7 @@ import {
   globalRedemptionSchema,
   type ManagedActivity,
   openActivitySchema,
+  PAYMENT_LINE_MAX,
   type PublicActivity,
   passwordSolveSchema,
   type RaiseEntry,
@@ -44,6 +45,7 @@ import {
   LIVE_COALESCE_MS,
   LIVE_DEADLINE_MARGIN_MS,
   LIVE_JUDGED_MS,
+  LIVE_LINE_MS,
   LIVE_MINI_HEADER,
   LIVE_MINI_TAG,
   LIVE_PING,
@@ -60,6 +62,7 @@ import {
   liveMessage,
   liveMine,
   liveMiniMessage,
+  livePlace,
   liveQueued,
   liveUserTag,
   liveView,
@@ -128,6 +131,7 @@ import {
 } from "./judge/session";
 import { stopCodeActivity } from "./judge/stop";
 import { noticeClaimConverted, noticePayoutStuck } from "./notices/events";
+import { linePlaces } from "./payments/line";
 import { flushPaymentOutbox, runMerchantCycle } from "./payments/scheduler";
 import { isPointsPaymentId, wakePointsPayment } from "./points/payments";
 import {
@@ -345,6 +349,12 @@ export class ActivityDO extends DurableObject<ApiBindings> {
   private viewersPushedAt = 0;
   /** The number last sent; unknown again after hibernating. */
   private viewersSent = -1;
+  /** Places in the merchant's line, on their way out (announceLine). */
+  private lineBusy = false;
+  private lineAgain = false;
+  /** Who just claimed: told also when they are past the last place counted. */
+  private lineNew = new Set<string>();
+  private linePushedAt = 0;
   /** 代码判定's 已判定 N 次, the same way, once a second. */
   private judgedTimer: ReturnType<typeof setTimeout> | null = null;
   private judgedPushedAt = 0;
@@ -928,8 +938,10 @@ export class ActivityDO extends DurableObject<ApiBindings> {
         { error: { code: "INVALID_OBJECT", message: "红包标识不匹配" } },
         { status: 400 },
       );
-    const { userIds } = (await request.json().catch(() => ({}))) as {
+    const { userIds, line } = (await request.json().catch(() => ({}))) as {
       userIds?: unknown;
+      /** Those behind it in its merchant's line moved up. */
+      line?: unknown;
     };
     if (
       !Array.isArray(userIds) ||
@@ -940,6 +952,7 @@ export class ActivityDO extends DurableObject<ApiBindings> {
         { error: { code: "INVALID_REQUEST", message: "通知无效" } },
         { status: 400 },
       );
+    if (line === true) this.announceLine(id);
     if (this.tellMine(userIds, true) > 0) {
       // Over already: that may have been the last payment anyone waited on.
       // Its row tells: the whole public read, built here for every payment
@@ -973,6 +986,64 @@ export class ActivityDO extends DurableObject<ApiBindings> {
       this.livePushedAt = Date.now();
       void this.broadcast(id);
     }, wait);
+  }
+
+  /**
+   * A payment left the merchant's line, or a claim's joined it (its answer
+   * does not say where): everyone here still waiting in it hears their
+   * place, at most once per LIVE_LINE_MS and one read at a time, so an
+   * older one never lands last. What leaves during a read is in the next.
+   */
+  private announceLine(id: string, claimant?: string) {
+    if (claimant) this.lineNew.add(claimant);
+    this.lineAgain = true;
+    if (this.lineBusy) return;
+    this.lineBusy = true;
+    void (async () => {
+      try {
+        while (this.lineAgain) {
+          const wait = this.linePushedAt + LIVE_LINE_MS - Date.now();
+          if (wait > 0)
+            await new Promise((resolve) => setTimeout(resolve, wait));
+          this.lineAgain = false;
+          this.linePushedAt = Date.now();
+          await this.tellLine(id);
+        }
+      } catch {
+        // The next payment, or the page's own read, puts it right.
+        console.error("activity_live_line_failed", { activityId: id });
+      } finally {
+        this.lineBusy = false;
+      }
+    })();
+  }
+
+  private async tellLine(id: string) {
+    // The 社区小程序 does not read these (docs/mini-app-design.md §7).
+    const waiting = () =>
+      this.ctx
+        .getWebSockets(LIVE_TAG)
+        .filter(
+          (socket) =>
+            socket.readyState === WebSocket.OPEN && !this.isMini(socket),
+        );
+    const claimants = this.lineNew;
+    this.lineNew = new Set();
+    if (waiting().length === 0) return;
+    const { places, stalled, full } = await linePlaces(this.env, id);
+    if (full)
+      for (const userId of claimants)
+        if (!places.has(userId)) places.set(userId, PAYMENT_LINE_MAX);
+    if (places.size === 0) return;
+    for (const socket of waiting()) {
+      const ahead = places.get(liveViewer(socket) ?? "");
+      if (ahead === undefined) continue;
+      try {
+        socket.send(livePlace(ahead, stalled));
+      } catch {
+        // Already closing: nothing to tell it.
+      }
+    }
   }
 
   /**
@@ -1696,6 +1767,7 @@ export class ActivityDO extends DurableObject<ApiBindings> {
         }),
       );
     } else if (payment) {
+      this.announceLine(id, userId);
       this.ctx.waitUntil(
         flushPaymentOutbox(this.env, payment.id).catch(() => {
           // The committed Outbox and Cron retain responsibility if this wake fails.

@@ -4,9 +4,14 @@ import {
   type ActivityViewersDetail,
   emptyActivityInput,
   type LdcActivityInput,
+  PAYMENT_LINE_MAX,
 } from "@hb/contracts";
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { liveEnded, viewersOver } from "../src/activities/live";
+import {
+  liveEnded,
+  tellPaymentWatchers,
+  viewersOver,
+} from "../src/activities/live";
 import {
   createActivity,
   openActivity,
@@ -157,6 +162,12 @@ const claimed = (message: ActivityLiveMessage | "pong" | undefined) =>
 const mine = (heard: (ActivityLiveMessage | "pong")[]) =>
   heard.filter((message) => message !== "pong" && message.type === "mine")
     .length;
+
+/** Their places in the line, as heard. */
+const places = (heard: (ActivityLiveMessage | "pong")[]) =>
+  heard.flatMap((message) =>
+    message !== "pong" && message.type === "place" ? [message.ahead] : [],
+  );
 
 /** The public reads heard, without the other messages in between. */
 const reads = (heard: (ActivityLiveMessage | "pong")[]) =>
@@ -380,6 +391,112 @@ describe("a running 红包's live channel", () => {
     expect(mine(watching.heard)).toBeGreaterThanOrEqual(2);
     await vi.waitFor(() => expect(again.closed).toEqual([1000]));
   });
+
+  it("tells everyone waiting their own place in the merchant's line as payments leave it, whole each time (docs/payout-line-design.md)", async () => {
+    // Its alarm would pay them all at once.
+    await env.DB.prepare(
+      "UPDATE merchants SET lease_token='held',lease_until=? WHERE id=?",
+    )
+      .bind(Date.now() + 600_000, merchantId)
+      .run();
+    const activity = await running(5);
+    const [first, second, third] = [
+      await actor(),
+      await actor(),
+      await actor(),
+    ];
+    const sender = await connect(activity.id, owner);
+    const waiting = await connect(activity.id, third);
+    const elsewhere = await connect(activity.id, third);
+    for (const each of [first, second, third]) await claim(activity.id, each);
+    // Right after the claim, whose answer does not say.
+    await vi.waitFor(() => expect(places(waiting.heard).at(-1)).toBe(2), {
+      timeout: 4000,
+    });
+    // Signed up on a second tab: that one too. Whoever does not wait: never.
+    await vi.waitFor(() => expect(places(elsewhere.heard).at(-1)).toBe(2));
+
+    // As their own read has it; the 名单 and 我领到的 say nothing of it.
+    const own = await app.request(
+      `${origin}/api/activities/${activity.id}/participation`,
+      { headers: { Cookie: third.cookie } },
+      bindings,
+    );
+    expect(own.headers.get("cache-control")).toBe("no-store");
+    const { claim: shown } = await own.json<{
+      claim: { id: string; payment: { status: string; line?: unknown } };
+    }>();
+    expect(shown.payment).toMatchObject({
+      status: "pending",
+      line: { ahead: 2 },
+    });
+    const list = await app.request(
+      `${origin}/api/me/claims`,
+      { headers: { Cookie: third.cookie } },
+      bindings,
+    );
+    expect(await list.text()).not.toContain('"line"');
+
+    // One through at a time: the whole number after each.
+    const through = async (user: Actor) => {
+      const { id } = (await env.DB.prepare(
+        "UPDATE payment_tasks SET status='confirmed' WHERE claim_id=(SELECT id FROM claims WHERE activity_id=? AND user_id=?) RETURNING id",
+      )
+        .bind(activity.id, user.id)
+        .first<{ id: string }>()) ?? { id: "" };
+      await tellPaymentWatchers(bindings, id);
+    };
+    await through(first);
+    await vi.waitFor(() => expect(places(waiting.heard).at(-1)).toBe(1), {
+      timeout: 2000,
+    });
+    await through(second);
+    await vi.waitFor(() => expect(places(waiting.heard).at(-1)).toBe(0), {
+      timeout: 2000,
+    });
+    expect(places(sender.heard)).toEqual([]);
+  }, 15_000);
+
+  it("tells whoever claims behind PAYMENT_LINE_MAX payments or more just that, once", async () => {
+    await env.DB.prepare(
+      "UPDATE merchants SET lease_token='held',lease_until=? WHERE id=?",
+    )
+      .bind(Date.now() + 600_000, merchantId)
+      .run();
+    // Another 红包 of the same merchant, that many shares of it on their way.
+    const guards = await env.DB.prepare(
+      "SELECT name,sql FROM sqlite_master WHERE type='trigger' AND tbl_name='payment_tasks'",
+    ).all<{ name: string; sql: string }>();
+    const n = `WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i+1 FROM n WHERE i<${PAYMENT_LINE_MAX})`;
+    await env.DB.batch(
+      [
+        `INSERT INTO activities(id,author_id,creation_request_id,creation_digest,title,merchant_id,payment_mode,reward_type,force_dedicated,allocation,config,total_count,claimed_count,created_at,updated_at,opened_at,deadline) VALUES('fill','${owner.id}','fill','d','t','${merchantId}','simulation','ldc',0,'sequential','{}',${PAYMENT_LINE_MAX},0,1,1,1,2)`,
+        "INSERT INTO activity_passwords(id,activity_id,digest,ciphertext,position,created_at) VALUES('fill','fill','fill','x',0,1)",
+        `INSERT INTO users(id,external_id,username,display_name,created_at,updated_at) ${n} SELECT 'fill-'||i,'fill-'||i,'fill-'||i,'x',1,1 FROM n`,
+        `INSERT INTO reward_inventory(id,activity_id,position,kind,amount_minor,created_at) ${n} SELECT 'fill-'||i,'fill',i,'ldc',10,1 FROM n`,
+        `INSERT INTO claims(id,activity_id,user_id,inventory_id,password_id,claimed_at) ${n} SELECT 'fill-'||i,'fill','fill-'||i,'fill-'||i,'fill',1 FROM n`,
+        ...guards.results.map(({ name }) => `DROP TRIGGER ${name}`),
+        `INSERT INTO payment_tasks(id,source,claim_id,merchant_id,client_id,business_no,recipient_id,recipient_username,amount_minor,mode,status,next_run_at,created_at,updated_at) ${n} SELECT 'fill-'||i,'claim','fill-'||i,'${merchantId}','c','hb_fill_'||i,'simulation:1','x',10,'simulation','pending',0,i,1 FROM n`,
+        ...guards.results.map(({ sql }) => sql),
+      ].map((sql) => env.DB.prepare(sql)),
+    );
+    const activity = await running(2);
+    const [first, second] = [await actor(), await actor()];
+    const waiting = await connect(activity.id, first);
+    await claim(activity.id, first);
+    await vi.waitFor(
+      () => expect(places(waiting.heard)).toEqual([PAYMENT_LINE_MAX]),
+      { timeout: 4000 },
+    );
+    // The next one's claim says nothing new to the first.
+    const next = await connect(activity.id, second);
+    await claim(activity.id, second);
+    await vi.waitFor(
+      () => expect(places(next.heard)).toEqual([PAYMENT_LINE_MAX]),
+      { timeout: 4000 },
+    );
+    expect(places(waiting.heard)).toEqual([PAYMENT_LINE_MAX]);
+  }, 15_000);
 
   it("tells the sender when a payment in their 名单 moves, and no one else", async () => {
     const activity = await running(3);

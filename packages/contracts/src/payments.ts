@@ -271,6 +271,21 @@ export type PaymentConversion = {
 };
 
 /**
+ * Where a payment waiting its turn stands. A merchant sends one payment at a
+ * time, oldest first (docs/payout-line-design.md).
+ */
+export type PaymentLine = {
+  /** How many of its merchant's go before it; PAYMENT_LINE_MAX means that or more. */
+  ahead: number;
+  /** The line stands still: no telling how long it takes. */
+  stalled?: true;
+};
+/** A place is counted up to here. */
+export const PAYMENT_LINE_MAX = 1000;
+/** About how long one payment takes, for the time a place comes to. */
+export const PAYMENT_LINE_SECONDS = 5;
+
+/**
  * A claim has one payment that counts: once converted, the one to the 站长
  * (or, with via direct, the refused one). Its status and reason are worded
  * for pages that know no conversion (docs/claim-convert-design.md §9):
@@ -283,6 +298,12 @@ export type PaymentView = {
   status: PaymentState;
   reason: string | null;
   confirmedAt: string | null;
+  /**
+   * Its place while pending, in its claimant's own read of the 红包 on the
+   * site only: null when there is none to say (the line is held). Absent
+   * anywhere else, a claim's answer too: not asked.
+   */
+  line?: PaymentLine | null;
   /** Its claimant may send it again until then (ISO); absent otherwise. */
   resendUntil?: string;
   /**

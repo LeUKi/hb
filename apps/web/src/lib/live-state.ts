@@ -1,6 +1,7 @@
 import type {
   JudgeAnnouncement,
   JudgeView,
+  PaymentLine,
   PaymentView,
   PublicActivity,
   RaiseEntry,
@@ -44,6 +45,14 @@ export const liveQueuedAtom = atom<{
   seconds?: number;
   submissionId?: string;
 } | null>(null);
+
+/**
+ * Where the viewer's own payment stands there, as last pushed, and when that
+ * came (docs/payout-line-design.md §3).
+ */
+export const livePlaceAtom = atom<
+  ({ id: string; at: number } & PaymentLine) | null
+>(null);
 
 /**
  * 代码判定, protocol 4 (docs/judge-page-design.md §2), pushed with it: what
