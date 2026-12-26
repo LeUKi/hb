@@ -1,10 +1,9 @@
-import {
-  type CreateMerchantInput,
-  type Merchant,
-  type MerchantList,
-  PAYOUT_FUNDS_WAIT_MS,
-  type RepairPaymentCredentialInput,
-  type UpdateMerchantInput,
+import type {
+  CreateMerchantInput,
+  Merchant,
+  MerchantList,
+  RepairPaymentCredentialInput,
+  UpdateMerchantInput,
 } from "@hb/contracts";
 import { and, desc, eq, lt, or } from "drizzle-orm";
 import { ActivityError, activityNotFound } from "../activities/errors";
@@ -23,6 +22,7 @@ import {
   merchantImpactSql,
   readMerchantImpact,
 } from "./configuration";
+import { fundsStopOf, isoStop } from "./funds-stop";
 import { publicationEligibility } from "./publication";
 import { quotaHolds } from "./quota";
 import {
@@ -105,11 +105,7 @@ export async function merchantView(
       : { quotaResumeAt: new Date(quotaResumeAt).toISOString() }),
     ...(row.fundsWaitSince === null
       ? {}
-      : {
-          fundsStopAt: new Date(
-            row.fundsWaitSince + PAYOUT_FUNDS_WAIT_MS,
-          ).toISOString(),
-        }),
+      : { fundsStopAt: isoStop(fundsStopOf(row.fundsWaitSince)) }),
     createdAt: new Date(row.createdAt).toISOString(),
     updatedAt: new Date(row.updatedAt).toISOString(),
   };

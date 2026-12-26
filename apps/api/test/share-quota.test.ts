@@ -14,6 +14,7 @@ import {
 } from "../src/activities/lifecycle";
 import { openScheduled, scheduleActivity } from "../src/activities/schedule";
 import { getManagedActivity, openActivity } from "../src/activities/service";
+import { cancelMembership } from "../src/balance/invites";
 import { listRecords } from "../src/balance/ledger";
 import type { ApiBindings } from "../src/env";
 import {
@@ -298,6 +299,27 @@ describe("定时开放", () => {
     await due(saved.id);
     expect(await openScheduled(bindings, saved.id)).toEqual({ kind: "opened" });
     expect([await used(0), await used(1)]).toEqual([0, 8]);
+  });
+
+  it("has the ordinary number from when PLUS is cancelled, and what was timed before opens all the same", async () => {
+    await plus(author);
+    await opened(author, money(12));
+    const saved = await draft(author, fish(money(14)));
+    await time(saved.id, wednesday(1));
+    await cancelMembership(bindings, admin.id, author.id, "测试");
+    // What was used under PLUS still counts: this week has none left.
+    expect((await quota()).weekly).toBe(10);
+    const now = await draft(author, fish(money(1)));
+    await expect(
+      openActivity(bindings, now.id, author.id, now.version),
+    ).rejects.toMatchObject({
+      code: "SHARE_QUOTA_INSUFFICIENT",
+      message: "本周还能发 0 份，这个红包要 1 份，草稿已保存。",
+    });
+    await rejects(time(saved.id, wednesday(2)), "SHARE_QUOTA_INSUFFICIENT");
+    await due(saved.id);
+    expect(await openScheduled(bindings, saved.id)).toEqual({ kind: "opened" });
+    expect([await used(0), await used(1)]).toEqual([12, 14]);
   });
 
   it("opened early counts this week, and frees the other", async () => {

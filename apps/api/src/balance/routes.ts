@@ -142,6 +142,7 @@ export const balanceRoutes = new Hono<ApiContext>()
       platform,
       plus,
       toCredit,
+      liveKey,
     ] = await Promise.all([
       readBalanceSettings(c.env),
       readAccount(c.env, session.user.id),
@@ -161,6 +162,11 @@ export const balanceRoutes = new Hono<ApiContext>()
       readPlatformAppRow(c.env),
       plusOf(c.env, session.user.id, access.topupOpen),
       creditBlock(c.env),
+      c.env.DB.prepare(
+        "SELECT 1 FROM balance_api_keys WHERE user_id=? AND revoked_at IS NULL LIMIT 1",
+      )
+        .bind(session.user.id)
+        .first(),
     ]);
     return c.json({
       settings: {
@@ -189,8 +195,13 @@ export const balanceRoutes = new Hono<ApiContext>()
         invite: access.invite,
         /** The 站长: 补加 and 扣回 their own instead (balance-design §15). */
         owner: platform?.author_id === session.user.id,
-        /** 转账 and 开放接口密钥: 🐟额 PLUS and the 站长 (§16). */
+        /** 转账 and new 开放接口密钥: 🐟额 PLUS and the 站长 (§16). */
         transfer: plus.plus,
+        /**
+         * The way to 开放接口密钥: also for someone whose PLUS was cancelled
+         * while a key of theirs works. It still reads, and they stop it there.
+         */
+        keys: plus.plus || liveKey !== null,
       },
       /** 🐟额 PLUS's tag and bubble (balance-design §13). */
       plus,

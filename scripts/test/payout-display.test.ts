@@ -364,11 +364,11 @@ describe("a merchant that cannot pay", () => {
   const paused = (
     pausedReason: string | null,
     status: "passed" | "checking" | "rejected" | "unavailable" = "passed",
-    fundsStopAt?: string,
+    fundsStopAt?: string | null,
   ) =>
     merchantPausedFor({
       pausedReason,
-      ...(fundsStopAt ? { fundsStopAt } : {}),
+      ...(fundsStopAt === undefined ? {} : { fundsStopAt }),
       credentialVerification: {
         status,
         credentialVersion: 1,
@@ -387,6 +387,8 @@ describe("a merchant that cannot pay", () => {
     expect(paused("funds")).toBe("funds");
     // Short of funds, whatever the engine's last word.
     expect(paused("unknown", "passed", at(60))).toBe("funds");
+    // Its time over, and it waits all the same.
+    expect(paused("unknown", "passed", null)).toBe("funds");
     expect(paused("quota")).toBe("quota");
     expect(paused(null, "rejected")).toBe("credentials");
     expect(paused("credentials", "unavailable")).toBe("credentials");
@@ -404,6 +406,10 @@ describe("a merchant that cannot pay", () => {
     // Nothing read of how many, or how long: neither is said.
     expect(merchantPause("funds").text).toBe(
       "在 Credit 站补足余额后，系统会自动继续发放。在此期间，用它发的红包暂停领取，也不能开放新红包。",
+    );
+    // Its time over, and it waits all the same: no time that has passed.
+    expect(merchantPause("funds", { queued: 32, stopAt: null }).text).toBe(
+      "还有 32 笔付款未完成，补足余额后自动继续。在此期间，用它发的红包暂停领取，也不能开放新红包。",
     );
     expect(merchantPause("funds", { brief: true }).text).toBe(
       "在 Credit 站补足余额后，系统会自动继续发放。",

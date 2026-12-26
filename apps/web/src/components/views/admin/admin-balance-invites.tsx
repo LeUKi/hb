@@ -42,11 +42,13 @@ const inviteStatusText = {
   pending: "待接受",
   accepted: "已接受",
   expired: "已过期",
+  stopped: "已停用",
 } as const;
 const inviteStatusTone = {
   pending: "warning",
   accepted: "success",
   expired: "neutral",
+  stopped: "neutral",
 } as const;
 
 /** A link just made: shown until the modal closes, and never again. */

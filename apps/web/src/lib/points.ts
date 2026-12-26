@@ -15,6 +15,7 @@ import {
   useQueryClient,
 } from "@tanstack/react-query";
 import { readResponse } from "./activities";
+import { adminKey, useAdminIdentity } from "./admin";
 import { sessionQueryKey } from "./auth";
 import { useIdentity } from "./session";
 
@@ -512,12 +513,17 @@ export function useAdminPointsDetail(id: string) {
 
 export function useAdminPointsActions() {
   const send = useSend();
+  const identity = useAdminIdentity();
   const queryClient = useQueryClient();
   // The session holds the 站长's red dot (pointsAttention): its own key,
-  // not ["session"], which matched nothing (sweep 2026-11-21, F7).
+  // not ["session"], which matched nothing (sweep 2026-11-21, F7). 操作记录
+  // lists each of these.
   const settle = () => {
     void queryClient.invalidateQueries({ queryKey: ["points"] });
     void queryClient.invalidateQueries({ queryKey: sessionQueryKey });
+    void queryClient.invalidateQueries({
+      queryKey: adminKey(identity, "audit"),
+    });
   };
   return {
     // PATCH answers the saved settings with their new version (ADM-3).

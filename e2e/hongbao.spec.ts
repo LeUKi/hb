@@ -899,7 +899,9 @@ test.describe("红包页", () => {
       .getByRole("dialog", { name: "确定重新发送？" })
       .getByRole("button", { name: "重新发送" })
       .click();
-    await expect(main.getByText("正在重新发送，稍等十几秒。")).toBeVisible();
+    await expect(
+      main.getByText("正在重新发送，发出后这里会更新。"),
+    ).toBeVisible();
     await expect(main.getByText("结果核对中")).toBeVisible();
     expect(resends).toEqual([csrfToken]);
 
@@ -1246,7 +1248,7 @@ test.describe("红包页", () => {
       .getByRole("dialog", { name: "确定重新发送？" })
       .getByRole("button", { name: "重新发送" })
       .click();
-    const resending = main.getByText("正在重新发送，稍等十几秒。");
+    const resending = main.getByText("正在重新发送，发出后这里会更新。");
     await expect(resending).toBeVisible();
 
     // Refused again: its payment to the 站长 waits for the sender's limit.

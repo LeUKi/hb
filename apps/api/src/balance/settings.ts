@@ -66,9 +66,9 @@ export async function readBalanceSettings(env: ApiBindings) {
 /**
  * What someone may do with 🐟额 (docs/balance-design.md §13). 转入 and
  * inviting come with an accepted invitation (admins always invite); the
- * page shows to those, and to anyone 🐟额 has records for. While
- * 转入对所有人开放 is on (docs/topup-open-design.md §5), 转入 and the page
- * are everyone's.
+ * page shows to those, to anyone 🐟额 has records for, and to one whose
+ * PLUS the 站长 cancelled: why is said there. While 转入对所有人开放 is on
+ * (docs/topup-open-design.md §5), 转入 and the page are everyone's.
  */
 export async function balanceAccessFor(
   env: ApiBindings,
@@ -80,7 +80,8 @@ export async function balanceAccessFor(
       (EXISTS(SELECT 1 FROM balance_accounts WHERE user_id=?1)
         OR EXISTS(SELECT 1 FROM balance_topups WHERE user_id=?1)
         OR EXISTS(SELECT 1 FROM balance_withdrawals WHERE user_id=?1)
-        OR EXISTS(SELECT 1 FROM balance_adjustments WHERE user_id=?1)) AS records,
+        OR EXISTS(SELECT 1 FROM balance_adjustments WHERE user_id=?1)
+        OR EXISTS(SELECT 1 FROM balance_member_ends WHERE user_id=?1)) AS records,
       EXISTS(SELECT 1 FROM users WHERE id=?1 AND active=1) AS active,
       EXISTS(SELECT 1 FROM balance_settings WHERE id='global' AND topup_open_enabled=1) AS topup_open`,
   )

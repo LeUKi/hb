@@ -203,7 +203,8 @@ function PaymentNote({
         ? `${clockSeconds(Date.parse(payment.confirmedAt))} 确认到账`
         : null
       : resending || payment.reason === "resend"
-        ? "正在重新发送，稍等十几秒。"
+        ? // Seconds as a rule, and hours while 暂停付款 is on: no time said.
+          "正在重新发送，发出后这里会更新。"
         : payment.status === "failed"
           ? failedPaymentNote(payment, "claimant")
           : payment.reason === "quota"

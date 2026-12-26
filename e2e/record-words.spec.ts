@@ -214,6 +214,11 @@ test("a sent row's last line says what matters most", () => {
     text: "商户余额不足，12月28日 21:23 前补足会自动恢复",
     tone: "warning",
   });
+  // That time over and it still waits (暂停付款 holds the stop): none given.
+  expect(note({ fundsPaused: { stopAt: null } })).toMatchObject({
+    text: "商户余额不足，补足后会自动恢复",
+    tone: "warning",
+  });
   expect(note({ claimsPaused: "judge" }).text).toBe(
     "判定器连续出错，已暂停领取",
   );

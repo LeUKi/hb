@@ -142,9 +142,10 @@ export type Merchant = {
   quotaResumeAt?: string;
   /**
    * Short of funds: when its unsent payments stop if still short (ISO,
-   * docs/payout-stop-design.md §4).
+   * docs/payout-stop-design.md §4). Null: still short, and that time is
+   * over (暂停付款 can hold the stop), so there is none to give.
    */
-  fundsStopAt?: string;
+  fundsStopAt?: string | null;
   createdAt: string;
   updatedAt: string;
   credentialVerification: CredentialVerification;
@@ -317,7 +318,8 @@ export type PaymentView = {
   /**
    * Its merchant's Credit balance ran short (reason "funds"): retried until
    * then (ISO), when it stops if still short. The payments queued behind
-   * wait for it too (docs/payout-stop-design.md §1).
+   * wait for it too (docs/payout-stop-design.md §1). Absent with that
+   * reason: no time to give.
    */
   fundsStopAt?: string;
   /** 转入🐟额 can be chosen now, and what it brings; absent otherwise. */

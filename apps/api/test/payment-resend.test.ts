@@ -547,3 +547,108 @@ describe("a payment past its resend", () => {
     ).rejects.toThrow(/observed real payment evidence cannot be cleared/u);
   });
 });
+
+describe("asked for while real payments are paused", () => {
+  /** The switch, as 暂停付款 and then the command that undoes it write it. */
+  const sending = (on: boolean) =>
+    env.DB.prepare(
+      "UPDATE platform_controls SET version=version+1,allow_real_send=?,updated_at=? WHERE id='global'",
+    )
+      .bind(Number(on), now)
+      .run();
+
+  it.each([
+    ["ends 未发出", 0],
+    ["goes into 🐟额", 1],
+  ])(
+    "joins the line past its fifteen minutes where one not asked for %s, and goes out once",
+    async (_, converts) => {
+      const { f, rejectedAt } = await turnedDown();
+      await env.DB.prepare("UPDATE activities SET convert_to_balance=?")
+        .bind(converts)
+        .run();
+      await sending(false);
+      now += 60_000;
+      await resendClaimPayment(f.bindings, f.recipient, f.claimId);
+      expect(await task(f)).toMatchObject({
+        status: "reconciling",
+        reason: "resend",
+        sendBlockReason: null,
+      });
+
+      // Looked up as ever, and not sent; its time to ask runs out meanwhile.
+      const paused = upstream(receipt(f), { kind: "not_found" });
+      await cycle(f, paused);
+      now = rejectedAt + PAYMENT_RESEND_WINDOW_MS;
+      for (let round = 0; round < 3; round++) {
+        expect(await endLapsedResends(f.bindings)).toBe(0);
+        await due(f);
+        await cycle(f, paused);
+      }
+      expect(paused.query).toHaveBeenCalledTimes(4);
+      expect(paused.send).not.toHaveBeenCalled();
+      expect(await task(f)).toMatchObject({
+        status: "reconciling",
+        nextAction: "query",
+        attemptCount: 1,
+      });
+
+      await sending(true);
+      expect(await endLapsedResends(f.bindings)).toBe(0);
+      const resumed = upstream(receipt(f), { kind: "not_found" });
+      await due(f);
+      await cycle(f, resumed);
+      expect((await task(f)).nextAction).toBe("send");
+      await due(f);
+      await cycle(f, resumed);
+      const paid = upstream(receipt(f), confirmation(f));
+      await due(f);
+      await cycle(f, paid);
+      expect((await task(f)).status).toBe("confirmed");
+      now += 3_600_000;
+      await cycle(f, paid);
+      expect(await endLapsedResends(f.bindings)).toBe(0);
+      expect(resumed.send).toHaveBeenCalledOnce();
+      expect(vi.mocked(resumed.send).mock.calls[0]?.[0]).toMatchObject({
+        businessNo: f.businessNo,
+        amountMinor: 10,
+      });
+      expect(paid.send).not.toHaveBeenCalled();
+    },
+  );
+
+  it("is over when Credit refuses it again after the pause", async () => {
+    const { f } = await turnedDown();
+    await sending(false);
+    await resendClaimPayment(f.bindings, f.recipient, f.claimId);
+    const again = upstream(noAccount, { kind: "not_found" });
+    await cycle(f, again);
+    await sending(true);
+    for (let round = 0; round < 2; round++) {
+      await due(f);
+      await cycle(f, again);
+    }
+    expect(again.send).toHaveBeenCalledOnce();
+    expect((await task(f)).status).toBe("attention");
+    expect(await endLapsedResends(f.bindings)).toBe(1);
+    expect((await task(f)).status).toBe("failed");
+  });
+
+  it("is still turned away where nothing goes out at all", async () => {
+    const { f } = await turnedDown();
+    for (const stopped of [
+      { LDC_STOP_SENDS: "true" },
+      { LDC_NETWORK_MODE: "verify" },
+    ])
+      expect(
+        await refusal(
+          resendClaimPayment(
+            { ...f.bindings, ...stopped } as ApiBindings,
+            f.recipient,
+            f.claimId,
+          ),
+        ),
+      ).toMatchObject({ status: 503, code: "PAYMENT_RESEND_UNAVAILABLE" });
+    expect((await task(f)).status).toBe("attention");
+  });
+});

@@ -312,7 +312,8 @@ for transfer in page["items"]:
           站里找不到对方的账户，<Code>validation</Code> 是 Credit
           站没有接受这个数量，<Code>configuration</Code> 是本站在 Credit
           站的设置出了问题，<Code>self_payment</Code> 是对方的账户就是本站发 LDC
-          用的账户。
+          用的账户。<Code>not_sent</Code> 时也可能是 <Code>null</Code>：Credit
+          站拒绝了，但没有本站认得的原因。
         </p>
       </PageSection>
       <PageSection

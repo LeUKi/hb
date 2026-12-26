@@ -8,8 +8,10 @@ import {
   type AdminOverview,
   type AdminPaymentDetailResponse,
   type AdminPaymentListItem,
+  type AdminSendControl,
   type AdminUserDetail,
   type AdminUserListItem,
+  type AdminWaiting,
   type AttemptRateLimitsResponse,
   adminWaitingCounts,
   type JudgeSettingChange,
@@ -27,9 +29,10 @@ import {
   useQuery,
   useQueryClient,
 } from "@tanstack/react-query";
+import { useEffect } from "react";
 import { readResponse } from "./activities";
 import { adminIdentity } from "./admin-identity";
-import { useSession } from "./auth";
+import { sessionQueryKey, useSession } from "./auth";
 import { useIdentity } from "./session";
 
 // 网站管理 (/admin): production's read-only admin API, and the settings
@@ -70,15 +73,104 @@ const overviewRead = (identity: string) => ({
     readAdmin<AdminOverview>("overview", {}, signal),
 });
 
-/** 概览: read every 30 s, and again when the window comes back. */
+const maintenanceStopped = (waiting: AdminWaiting | null | undefined) =>
+  waiting?.maintenance?.stoppedSince != null;
+
+/**
+ * 概览: read every 30 s, and again when the window comes back. The red dot
+ * on the 站长's avatar is the session's, which no poll reads: when the two
+ * no longer agree on 定时维护停了, the session is read again, once. One
+ * that still disagrees is left until either of them changes.
+ */
 export function useAdminOverview() {
+  const session = useSession();
   const identity = useAdminIdentity();
-  return useQuery({
+  const queryClient = useQueryClient();
+  const overview = useQuery({
     ...overviewRead(identity),
     retry: false,
     refetchInterval: 30_000,
     refetchIntervalInBackground: false,
     refetchOnWindowFocus: true,
+  });
+  const dot = maintenanceStopped(session.data?.user?.adminWaiting);
+  // Nothing read yet says nothing.
+  const read = overview.data ? maintenanceStopped(overview.data.waiting) : dot;
+  useEffect(() => {
+    if (read !== dot)
+      void queryClient.invalidateQueries(
+        { queryKey: sessionQueryKey },
+        { cancelRefetch: false },
+      );
+  }, [read, dot, queryClient]);
+  return overview;
+}
+
+/** 概览 with the switch as a pause left it, before it is read again. */
+const withControl = (
+  overview: AdminOverview | undefined,
+  control: AdminSendControl,
+) => {
+  if (!overview) return undefined;
+  const { runtime } = overview;
+  const { blockers } = runtime.realPayments;
+  return {
+    ...overview,
+    runtime: {
+      ...runtime,
+      sendControl: control,
+      ...(!control.on && {
+        realPayments: {
+          allowed: false,
+          blockers: blockers.includes("PLATFORM_CONTROL")
+            ? blockers
+            : [...blockers, "PLATFORM_CONTROL"],
+        },
+      }),
+    },
+  };
+};
+
+/**
+ * 暂停付款 (07 §10). The answer is the switch as it now is: 概览 shows it at
+ * once, as reading 概览 may fail while the site is in the very trouble it
+ * was paused for, and then say that payments are on. 概览 is read again all
+ * the same: one that got no answer may have gone through.
+ */
+export function usePausePayments(csrfToken: string) {
+  const identity = useAdminIdentity();
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: async (reason: string) =>
+      readResponse<{ control: AdminSendControl }>(
+        await fetch("/api/admin/real-payments/pause", {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            "X-CSRF-Token": csrfToken,
+          },
+          body: JSON.stringify({ reason }),
+          cache: "no-store",
+        }),
+      ),
+    onSuccess: ({ control }) => {
+      const queryKey = adminKey(identity, "overview");
+      queryClient.setQueryData<AdminOverview>(
+        queryKey,
+        (overview) => withControl(overview, control),
+        // The rest of it is as old as it was (useAdminWaiting compares).
+        { updatedAt: queryClient.getQueryState(queryKey)?.dataUpdatedAt },
+      );
+    },
+    onSettled: (_, failure) => {
+      void queryClient.invalidateQueries({
+        queryKey: adminKey(identity, "audit"),
+      });
+      const read = queryClient.invalidateQueries({
+        queryKey: adminKey(identity, "overview"),
+      });
+      return failure ? undefined : read;
+    },
   });
 }
 

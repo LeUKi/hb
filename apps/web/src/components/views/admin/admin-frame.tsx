@@ -122,7 +122,7 @@ const tabs: Tab[] = [
   {
     to: "/admin/audit",
     label: "操作记录",
-    description: "你在后台做过的改动，部分设置不记。",
+    description: "你在后台做过的改动。",
     refreshable: true,
   },
 ];

@@ -445,7 +445,7 @@ function Balance({ user }: { user: SessionUser }) {
             </Callout>
           </Reveal>
           {/* Above 明细: the list loads on as it is scrolled, never ending. */}
-          {summary.access.transfer && <ApiKeysEntry user={user} />}
+          {summary.access.keys && <ApiKeysEntry user={user} />}
           <div ref={recordsTop} className="min-w-0 scroll-mt-4">
             <Segmented
               label="明细筛选"
@@ -672,11 +672,13 @@ const inviteStatusText = {
   pending: "待接受",
   accepted: "已接受",
   expired: "已过期",
+  stopped: "已停用",
 } as const;
 const inviteStatusTone = {
   pending: "warning",
   accepted: "success",
   expired: "neutral",
+  stopped: "neutral",
 } as const;
 
 /**

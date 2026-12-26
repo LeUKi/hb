@@ -10,6 +10,7 @@ import {
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { resumePaymentsCommand } from "../../packages/contracts/src/admin-overview";
 import { queueProbePayload } from "../deployment-probe";
 import { cloudflareRequest } from "../lib/cloudflare-api";
 import {
@@ -25,7 +26,11 @@ import {
   remoteBackupPlan,
 } from "../payment-backup";
 import { diagnosticQueries, diagnosticWarnings } from "../payment-diagnostics";
-import { controlUpdate } from "../platform-controls";
+import {
+  controlFlags,
+  controlOptions,
+  controlUpdate,
+} from "../platform-controls";
 import {
   inspectBrowserBundle,
   sanitizeBuild,
@@ -377,6 +382,24 @@ describe("operations safety", () => {
         "--expected-version": "1",
       }),
     ).toThrow("TRUE_OR_FALSE");
+  });
+
+  it("takes the command 概览 shows after 暂停付款 as it is, and it turns sending on alone", () => {
+    const [bun, run, script, ...args] = resumePaymentsCommand(12).split(" ");
+    expect([bun, run]).toEqual(["bun", "run"]);
+    const { scripts } = JSON.parse(readFileSync("package.json", "utf8")) as {
+      scripts: Record<string, string>;
+    };
+    expect(scripts[script ?? ""]).toBe("bun scripts/platform-controls.ts");
+    const values = parseArguments(args, controlOptions, controlFlags);
+    expect(values["--execute"]).toBe(true);
+    const environment = environmentFrom(values["--env"] as string);
+    expect(environment).toBe("production");
+    expect(controlUpdate(environment, values, 123)).toBe(
+      `UPDATE platform_controls SET allow_real_send=1,version=version+1,updated_at=123
+    WHERE id='global' AND version=12
+    RETURNING id,version,allow_real_open,allow_real_claim,allow_real_send,updated_at`,
+    );
   });
 
   it("only exposes allowlisted aggregate diagnostics", () => {

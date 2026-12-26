@@ -624,6 +624,13 @@
       "when": 1798303047332,
       "tag": "0088_mini_send_switch",
       "breakpoints": true
+    },
+    {
+      "idx": 89,
+      "version": "6",
+      "when": 1798311259965,
+      "tag": "0089_admin_records",
+      "breakpoints": true
     }
   ]
 }

@@ -9,8 +9,10 @@ import {
   adminTransfersQuerySchema,
   adminWithdrawalsQuerySchema,
   balanceAdjustmentSchema,
+  cancelPlusSchema,
   confirmTopupSchema,
   createInviteLinkSchema,
+  releaseWithdrawalSchema,
   savePlatformAppSchema,
   settleTopupSchema,
   updateBalanceSettingsSchema,
@@ -33,7 +35,7 @@ import {
   listAdminAttention,
 } from "./admin";
 import { balanceFlow } from "./admin-flow";
-import { ledgerCheck } from "./admin-ledger";
+import { checkLedger } from "./admin-ledger";
 import {
   adminTopupDetail,
   adminWithdrawalDetail,
@@ -45,6 +47,7 @@ import {
 import { adminRevokeApiKey } from "./api-keys";
 import { balanceError } from "./errors";
 import {
+  cancelMembership,
   createInviteLink,
   listAdminInvites,
   listAdminMembers,
@@ -76,6 +79,7 @@ import {
   settleTopup,
   topupView,
 } from "./topups";
+import { releaseWithdrawal } from "./withdrawal-release";
 
 const body = bodyLimit({
   maxSize: 32 * 1024,
@@ -117,10 +121,10 @@ export const balanceAdminRoutes = new Hono<ApiContext>()
   .get("/admin/balance/waiting", async (c) =>
     c.json(await balanceWaiting(c.env)),
   )
-  // With the page and on 刷新, never on a timer.
+  // With the page and on 刷新, never by a poll.
   .get("/admin/balance/flow", async (c) => c.json(await balanceFlow(c.env)))
   .get("/admin/balance/ledger-check", async (c) =>
-    c.json(await ledgerCheck(c.env)),
+    c.json(await checkLedger(c.env)),
   )
   .get("/admin/balance/topups", async (c) => {
     const { cursor, ...query } = parseAdminQuery(
@@ -171,6 +175,14 @@ export const balanceAdminRoutes = new Hono<ApiContext>()
     const detail = await adminWithdrawalDetail(c.env, c.req.param("id"));
     if (!detail) balanceError(404, "WITHDRAWAL_NOT_FOUND", "没有找到这笔转出");
     return c.json(detail);
+  })
+  // 结束这笔转出: its result can never be found (withdrawal-release.ts).
+  .post("/admin/balance/withdrawals/:id/release", body, async (c) => {
+    const session = await requireAdminMutation(c);
+    const { reason } = await parsed(c, releaseWithdrawalSchema);
+    const id = c.req.param("id");
+    await releaseWithdrawal(c.env, session.user.id, id, reason);
+    return c.json(await adminWithdrawalDetail(c.env, id));
   })
   .get("/admin/balance/members", async (c) => {
     const { cursor, ...query } = parseAdminQuery(
@@ -236,6 +248,14 @@ export const balanceAdminRoutes = new Hono<ApiContext>()
   .get("/admin/balance/users/:id", async (c) =>
     c.json(await adminUserBalance(c.env, c.req.param("id"), cursorOf(c))),
   )
+  // 取消 PLUS: their 🐟 stay (invites.ts).
+  .post("/admin/balance/users/:id/cancel-plus", body, async (c) => {
+    const session = await requireAdminMutation(c);
+    const { reason } = await parsed(c, cancelPlusSchema);
+    return c.json(
+      await cancelMembership(c.env, session.user.id, c.req.param("id"), reason),
+    );
+  })
   // All of one person's 明细, 20 at a time, by kind.
   .get("/admin/balance/users/:id/records", async (c) => {
     const { filter = "all", cursor } = parseAdminQuery(

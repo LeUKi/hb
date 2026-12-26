@@ -1,4 +1,8 @@
-import type { AdminAuditEntry, AdminAuditKind } from "./admin-audit";
+import type {
+  ADMIN_AUDIT_GROUPS,
+  AdminAuditEntry,
+  AdminAuditKind,
+} from "./admin-audit";
 
 // 网站管理 · 操作记录's names (redesign/07 §10): the page writes them, and
 // the server's search looks for them, so 转出 finds each time it was turned
@@ -12,18 +16,25 @@ export const ADMIN_AUDIT_KIND_LABELS: Record<AdminAuditKind, string> = {
   page_stop: "停用附带网页",
   judge_settings: "判定器设置",
   share_quota_settings: "发放份数",
+  platform_app: "平台应用",
+  notice_settings: "私信通知",
+  mini_settings: "社区小程序",
+  personal_token_settings: "个人令牌",
+  points_settings: "三方积分开关",
+  balance_adjustment: "调整🐟额",
+  topup_confirm: "确认到账",
+  withdrawal_release: "结束转出",
+  plus_cancel: "取消 PLUS",
   judge_square: "判定器广场",
   roadmap: "施工",
   tip_stop: "停用打赏卡",
+  token_stop: "停用个人令牌",
+  payment_pause: "暂停付款",
   points: "三方积分",
 };
 
 /** The settings kinds: what each of their values is called. */
-export type AdminSettingKind =
-  | "attempt_rate_limits"
-  | "balance_settings"
-  | "judge_settings"
-  | "share_quota_settings";
+export type AdminSettingKind = (typeof ADMIN_AUDIT_GROUPS)["settings"][number];
 
 export const ADMIN_SETTING_LABELS: Record<
   AdminSettingKind,
@@ -73,7 +84,32 @@ export const ADMIN_SETTING_LABELS: Record<
     largeMinor: "大额度包价格",
     packDays: "额度包有效期",
   },
+  // Its key's own content is never kept, only which 版 it is.
+  platform_app: {
+    label: "名称",
+    clientId: "Client ID",
+    credentialVersion: "密钥",
+  },
+  notice_settings: {
+    anyGapSeconds: "任意两封之间",
+    samePersonGapSeconds: "同一个人的两封之间",
+    linuxDoDailyCap: "社区邮箱 24 小时内最多发",
+    cloudflareMonthlyCap: "Cloudflare 每月最多发",
+  },
+  mini_settings: {
+    noticesOn: "开放小程序通知",
+    opening: "等的红包开放了",
+    draw: "限时开奖中奖了",
+    square: "红包广场有新红包",
+    sendOn: "开放在小程序里发红包",
+    board: "公告",
+  },
+  personal_token_settings: { enabled: "允许用个人令牌" },
+  points_settings: { enabled: "三方积分红包" },
 };
+
+/** 补加 and 扣回, as the 🐟额 page says them. */
+export const ADMIN_BALANCE_MOVES = { add: "补加", deduct: "扣回" } as const;
 
 /** 判定器广场 (docs/judge-square-design.md §15.4): what the 站长 did. */
 export const ADMIN_JUDGE_MOVES: Record<

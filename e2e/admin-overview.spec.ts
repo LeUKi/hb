@@ -1,8 +1,11 @@
 import { expect, test } from "@playwright/test";
-import type {
-  AdminDays,
-  AdminJobRun,
-  AdminOverview,
+import {
+  type AdminDays,
+  type AdminJobRun,
+  type AdminLedgerCheck,
+  type AdminOverview,
+  type AdminSendControl,
+  resumePaymentsCommand,
 } from "../packages/contracts/src";
 import {
   admin,
@@ -12,7 +15,13 @@ import {
   mockAdminBasics,
   payment,
 } from "./support/admin";
-import { mockSession, omniboxInput, openApp } from "./support/app";
+import {
+  csrfToken,
+  type MockUser,
+  mockSession,
+  omniboxInput,
+  openApp,
+} from "./support/app";
 
 // 网站管理 · 概览 against a mocked admin API (support/admin.ts).
 
@@ -43,6 +52,7 @@ const quiet = (now: number): AdminOverview => {
       realClaims: on,
       timedDraw: on,
       platformKeyFailed: false,
+      sendControl: { version: 7, on: true, pause: null },
     },
     waiting: {
       activities: { draws: 0 },
@@ -62,6 +72,31 @@ const quiet = (now: number): AdminOverview => {
     jobs: [job("payments", now), job("activities", now)],
   };
 };
+
+/** Everything on but what the switch for sending says. */
+const sending = (control: AdminSendControl): AdminOverview => {
+  const well = quiet(Date.now());
+  return {
+    ...well,
+    runtime: {
+      ...well.runtime,
+      ...(control.on
+        ? {}
+        : { realPayments: { allowed: false, blockers: ["PLATFORM_CONTROL"] } }),
+      sendControl: control,
+    },
+  };
+};
+
+const pausedFor = (reason: string): AdminSendControl => ({
+  version: 8,
+  on: false,
+  pause: {
+    at: Date.now(),
+    reason,
+    by: { username: "admin", displayName: "测试管理员" },
+  },
+});
 
 const days = (): AdminDays => ({
   readAt: Date.now(),
@@ -111,6 +146,7 @@ test.describe("网站管理", () => {
         overdue: { count: 1204, since: now - 2 * hour },
         conversionsRefused: 1,
       },
+      ledger: { count: 2, since: now - hour },
       jobs: [
         job("activities", now),
         job("payments", now, {
@@ -135,6 +171,10 @@ test.describe("网站管理", () => {
     await expect(
       page.getByRole("link", { name: /三方积分有 1 项要处理/ }),
     ).toHaveAttribute("href", "/admin/points");
+    // 🐟额's ledger, two 对账 in a row: the site's own, in no tab's number.
+    const ledger = page.getByRole("link", { name: /🐟额账目有 2 处对不上/ });
+    await expect(ledger).toHaveAttribute("href", "/admin/balance");
+    await expect(ledger).toContainText(/连着两次对账都没对上，从 .+ 起。/);
     // The site's own, which no tab counts, lead further down.
     await expect(
       page.getByRole("button", { name: /真实付款停着/ }),
@@ -244,6 +284,7 @@ test.describe("网站管理", () => {
     const since = now - 2 * hour;
     await answer(page, "overview", () => ({
       ...quiet(now),
+      waiting: { ...quiet(now).waiting, maintenance: { stoppedSince: since } },
       jobs: [
         job("activities", now, { state: "late", since }),
         job("payments", now, {
@@ -272,6 +313,174 @@ test.describe("网站管理", () => {
       /日 正在读取…$/,
     );
     await expect(page.getByText(/ 0 份$/)).toHaveCount(0);
+  });
+
+  test("概览：暂停付款要写原因，停了以后写什么时候、为什么停的，和在电脑上恢复的命令", async ({
+    page,
+    context,
+  }) => {
+    await context.grantPermissions(["clipboard-read", "clipboard-write"]);
+    await mockSession(page, admin);
+    await answer(page, "days", () => days());
+    let overview = quiet(Date.now());
+    await answer(page, "overview", () => overview);
+    const asked: unknown[] = [];
+    await page.route(
+      (url) => url.pathname === "/api/admin/real-payments/pause",
+      (route) => {
+        const request = route.request();
+        asked.push({
+          method: request.method(),
+          csrf: request.headers()["x-csrf-token"],
+          body: request.postDataJSON(),
+        });
+        // The first press meets a server in trouble, and nothing was done.
+        if (asked.length === 1) return route.fulfill({ status: 500, json: {} });
+        overview = sending(pausedFor("Credit 站在维护"));
+        return route.fulfill({
+          json: { control: overview.runtime.sendControl },
+        });
+      },
+    );
+    await openApp(page, "/admin");
+    const health = page.getByRole("region", { name: "运行情况" });
+    await expect(health.getByText(/付款和限时开奖都开着/)).toBeVisible();
+    await expect(health.getByText(/platform:controls/)).toHaveCount(0);
+
+    await health.getByRole("button", { name: "暂停付款" }).click();
+    const dialog = page.getByRole("dialog", { name: "暂停真实付款？" });
+    await expect(dialog).toContainText("排着队等恢复");
+    await expect(dialog).toContainText("网页上不能恢复。");
+    const reason = dialog.getByLabel("原因");
+    const press = dialog.getByRole("button", { name: "暂停付款" });
+    await press.click();
+    await expect(dialog.getByText("写一下暂停的原因")).toBeVisible();
+    await reason.fill("长".repeat(201));
+    await expect(dialog.getByText("原因最多 200 个字")).toBeVisible();
+    await press.click();
+    expect(asked).toEqual([]);
+
+    await reason.fill(" Credit 站在维护 ");
+    await press.click();
+    await expect(dialog.getByRole("alert")).toHaveText(
+      "暂停没有完成：网络或服务出了问题，结果还没确认。可以再试一次。",
+    );
+    await press.click();
+    await expect(dialog).toHaveCount(0);
+    const request = {
+      method: "POST",
+      csrf: csrfToken,
+      body: { reason: "Credit 站在维护" },
+    };
+    expect(asked).toEqual([request, request]);
+
+    await expect(
+      page.getByRole("button", { name: /真实付款停着/ }),
+    ).toBeVisible();
+    await expect(
+      health.getByText(/^真实付款：\d\d:\d\d 暂停，原因：Credit 站在维护$/),
+    ).toBeVisible();
+    await expect(health.getByRole("button", { name: "暂停付款" })).toHaveCount(
+      0,
+    );
+    await expect(health.getByText(resumePaymentsCommand(8))).toBeVisible();
+    await health.getByRole("button", { name: "复制恢复付款的命令" }).click();
+    await expect(health.getByText("已复制")).toBeVisible();
+    expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(
+      resumePaymentsCommand(8),
+    );
+  });
+
+  test("概览：付款停了、接着概览却读不出来，也照样写已经停了和怎么恢复", async ({
+    page,
+  }) => {
+    await mockSession(page, admin);
+    await answer(page, "days", () => days());
+    // One of its two reads, and none after the pause: the site is in trouble.
+    let up = true;
+    let after = 0;
+    await page.route(
+      (url) => url.pathname === "/api/admin/overview",
+      (route) => {
+        if (up) return route.fulfill({ json: quiet(Date.now()) });
+        after += 1;
+        return route.fulfill({ status: 503, json: {} });
+      },
+    );
+    await page.route(
+      (url) => url.pathname === "/api/admin/real-payments/pause",
+      (route) => {
+        up = false;
+        return route.fulfill({ json: { control: pausedFor("先停一下") } });
+      },
+    );
+    await openApp(page, "/admin");
+    const health = page.getByRole("region", { name: "运行情况" });
+    await health.getByRole("button", { name: "暂停付款" }).click();
+    const dialog = page.getByRole("dialog", { name: "暂停真实付款？" });
+    await dialog.getByLabel("原因").fill("先停一下");
+    await dialog.getByRole("button", { name: "暂停付款" }).click();
+    await expect(dialog).toHaveCount(0);
+    await expect.poll(() => after).toBeGreaterThan(0);
+    await expect(
+      health.getByText(/^真实付款：\d\d:\d\d 暂停，原因：先停一下$/),
+    ).toBeVisible();
+    await expect(
+      page.getByRole("button", { name: /真实付款停着/ }),
+    ).toBeVisible();
+    await expect(health.getByText(resumePaymentsCommand(8))).toBeVisible();
+    await expect(health.getByText(/付款和限时开奖都开着/)).toHaveCount(0);
+    await expect(health.getByRole("button", { name: "暂停付款" })).toHaveCount(
+      0,
+    );
+  });
+
+  test("概览：暂停的请求没有回答、其实已经停了，弹窗自己关掉；用命令停的也写怎么恢复，别的环境都没有", async ({
+    page,
+  }) => {
+    await mockSession(page, admin);
+    await answer(page, "days", () => days());
+    let overview = quiet(Date.now());
+    await answer(page, "overview", () => overview);
+    await page.route(
+      (url) => url.pathname === "/api/admin/real-payments/pause",
+      (route) => {
+        overview = sending(pausedFor("先停一下"));
+        return route.abort();
+      },
+    );
+    await openApp(page, "/admin");
+    const health = page.getByRole("region", { name: "运行情况" });
+    await health.getByRole("button", { name: "暂停付款" }).click();
+    const dialog = page.getByRole("dialog", { name: "暂停真实付款？" });
+    await dialog.getByLabel("原因").fill("先停一下");
+    await dialog.getByRole("button", { name: "暂停付款" }).click();
+    await expect(dialog).toHaveCount(0);
+    await expect(health.getByText(/原因：先停一下$/)).toBeVisible();
+    await expect(health.getByText(resumePaymentsCommand(8))).toBeVisible();
+
+    // Stopped by the command since: no old reason, and still how to go on.
+    overview = sending({ version: 10, on: false, pause: null });
+    await page.getByRole("button", { name: "刷新" }).click();
+    await expect(
+      health.getByText("真实付款：数据库里的总开关没有打开"),
+    ).toBeVisible();
+    await expect(health.getByText(resumePaymentsCommand(10))).toBeVisible();
+
+    // Nothing real goes out elsewhere: neither to pause nor to let go on.
+    for (const on of [false, true]) {
+      const elsewhere = sending({ version: 10, on, pause: null });
+      elsewhere.runtime.environment = on ? "local" : "staging";
+      overview = elsewhere;
+      await page.getByRole("button", { name: "刷新" }).click();
+      await expect(
+        health.getByText(`这里是${on ? "本机" : "预发"}环境，不会发出真的 LDC`),
+      ).toBeVisible();
+      await expect(health.getByText(/platform:controls/)).toHaveCount(0);
+      await expect(
+        health.getByRole("button", { name: "暂停付款" }),
+      ).toHaveCount(0);
+    }
   });
 
   test("页签上的数字：按刷新时和列表一起重读，处理完就没有了", async ({
@@ -355,5 +564,156 @@ test.describe("网站管理", () => {
     await expect(avatar).toBeVisible();
     await avatar.click();
     await expect(page.getByText("三方积分 3 项要处理")).toBeVisible();
+  });
+
+  test("站长：定时维护停了，头像上有红点，网站管理写出来；和别的一起时合成几项", async ({
+    page,
+  }) => {
+    const account: MockUser = {
+      ...admin,
+      stuckPayments: 0,
+      pointsAttention: 0,
+      adminWaiting: {
+        ...quiet(Date.now()).waiting,
+        maintenance: { stoppedSince: Date.now() - hour },
+      },
+    };
+    await mockSession(page, account);
+    await openApp(page, "/");
+    await page
+      .getByRole("button", { name: /打开用户卡片，定时维护停了$/ })
+      .click();
+    const tag = page.getByText("定时维护停了", { exact: true });
+    await expect(tag).toBeVisible();
+    await page.keyboard.press("Escape");
+    await expect(tag).toHaveCount(0);
+
+    account.stuckPayments = 2;
+    await openApp(page, "/");
+    await page
+      .getByRole("button", {
+        name: /打开用户卡片，定时维护停了，有 2 笔付款要处理$/,
+      })
+      .click();
+    await expect(page.getByText("3 项要处理", { exact: true })).toBeVisible();
+  });
+
+  test("概览：定时维护停了、又跑起来了，头像上的红点跟着变，不用离开窗口再回来", async ({
+    page,
+  }) => {
+    await page.clock.install();
+    const waiting = (stoppedSince: number | null) => ({
+      ...quiet(Date.now()).waiting,
+      maintenance: { stoppedSince },
+    });
+    const since = Date.now() - hour;
+    let stopped: number | null = null;
+    const account: MockUser = { ...admin, adminWaiting: waiting(null) };
+    await mockSession(page, account);
+    let sessions = 0;
+    page.on("request", (request) => {
+      if (new URL(request.url()).pathname === "/api/session") sessions += 1;
+    });
+    await answer(page, "days", () => days());
+    const polls = await answer(page, "overview", () => ({
+      ...quiet(Date.now()),
+      waiting: waiting(stopped),
+    }));
+    /** The page's next 30-second read, and what it leads to. */
+    const poll = async () => {
+      const seen = polls.length;
+      await page.clock.runFor(31_000);
+      await expect.poll(() => polls.length).toBeGreaterThan(seen);
+    };
+    await openApp(page, "/admin");
+    const well = page.getByRole("button", { name: /打开用户卡片$/ });
+    const dot = page.getByRole("button", { name: /，定时维护停了$/ });
+    await expect(page.getByText("现在没有要处理的事。")).toBeVisible();
+    await expect(well).toBeVisible();
+
+    stopped = since;
+    account.adminWaiting = waiting(since);
+    await poll();
+    await expect(dot).toBeVisible();
+    stopped = null;
+    account.adminWaiting = waiting(null);
+    await poll();
+    await expect(well).toBeVisible();
+
+    // A session that goes on saying otherwise is asked once, not each time.
+    const before = sessions;
+    stopped = since;
+    await poll();
+    await expect(
+      page.getByRole("button", { name: /^定时维护停了/ }),
+    ).toBeVisible();
+    await expect.poll(() => sessions).toBe(before + 1);
+    await poll();
+    await poll();
+    expect(sessions).toBe(before + 1);
+  });
+
+  test("概览写🐟额账目对不上，点进去是新对的一次，不是上次打开时的", async ({
+    page,
+  }) => {
+    await mockSession(page, admin);
+    let check: AdminLedgerCheck = {
+      checkedAt: Date.now() - hour,
+      count: 0,
+      parts: [],
+    };
+    const attention = { topups: 0, withdrawals: 0 };
+    const none = { count: 0, minor: 0 };
+    await answer(page, "balance/overview", () => ({
+      heldMinor: 120_000,
+      availableMinor: 120_000,
+      hongbaoMinor: 0,
+      ownerMinor: 0,
+      negative: none,
+      recentTopupMinor: 0,
+      platformApp: { status: "passed" },
+      attention,
+      sending: none,
+      paying: none,
+    }));
+    await answer(page, "balance/waiting", () => ({
+      attention,
+      sending: none,
+      paying: none,
+    }));
+    await answer(page, "balance/flow", () => ({ days: [] }));
+    await answer(page, "balance/attention", () => list([]));
+    await answer(page, "balance/ledger-check", () => check);
+    await answer(page, "days", () => days());
+    await answer(page, "overview", () => ({
+      ...quiet(Date.now()),
+      ledger: { count: 2, since: Date.now() - hour },
+    }));
+    await openApp(page, "/admin/balance");
+    await expect(page.getByText(/账目都对得上/)).toBeVisible();
+    await page
+      .getByRole("navigation", { name: "管理入口" })
+      .getByRole("link", { name: "概览" })
+      .click();
+    check = {
+      checkedAt: Date.now(),
+      count: 2,
+      parts: [
+        {
+          kind: "account",
+          count: 2,
+          items: [
+            { id: "user-1", label: "@linjian" },
+            { id: "user-2", label: "@xiaoman" },
+          ],
+        },
+      ],
+    };
+    await page.getByRole("link", { name: /🐟额账目有 2 处对不上/ }).click();
+    await expect(page).toHaveURL(/\/admin\/balance$/);
+    await expect(
+      page.getByText("账目有 2 处对不上", { exact: true }),
+    ).toBeVisible();
+    await expect(page.getByRole("link", { name: "@xiaoman" })).toBeVisible();
   });
 });

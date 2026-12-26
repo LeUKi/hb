@@ -258,6 +258,32 @@ export const confirmTopupSchema = z.strictObject({
   reason: z.string().trim().min(1).max(200),
 });
 
+/**
+ * How long after its last send a 转出 with no result to be found may be
+ * ended (docs/balance-design.md §5.3). The database asks the same (0089).
+ */
+export const WITHDRAWAL_RELEASE_WAIT_MS = 3_600_000;
+
+/** 结束这笔转出: why, and that the 站长 found no such order at Credit. */
+export const releaseWithdrawalSchema = z.strictObject({
+  reason: z
+    .string()
+    .trim()
+    .min(1, "写一下结束的原因")
+    .max(200, "原因最多 200 个字"),
+  checked: z.literal(true, "先去 Credit 站查一下有没有这笔订单"),
+});
+export type ReleaseWithdrawalInput = z.infer<typeof releaseWithdrawalSchema>;
+
+/** 取消 PLUS: why, as they will read it. */
+export const cancelPlusSchema = z.strictObject({
+  reason: z
+    .string()
+    .trim()
+    .min(1, "写一下取消的原因")
+    .max(200, "原因最多 200 个字"),
+});
+
 /** 待确认 / 未完成 / 已到账. */
 export type TopupStatus = "pending" | "unpaid" | "credited";
 /** 订单信息不符 / 查单不再成功: noted beside the status, never instead of it. */
@@ -708,8 +734,15 @@ export type BalanceInviteLinkStatus =
   | "expired"
   | "stopped";
 
-/** 待接受 / 已接受 / 已过期 (a day after it was made). */
-export type BalanceInviteStatus = "pending" | "accepted" | "expired";
+/**
+ * 待接受 / 已接受 / 已过期 (a day after it was made) / 已停用 (its inviter's
+ * 🐟额 PLUS was cancelled while it was still good).
+ */
+export type BalanceInviteStatus =
+  | "pending"
+  | "accepted"
+  | "expired"
+  | "stopped";
 
 export type BalanceInviteUser = {
   username: string;

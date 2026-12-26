@@ -65,9 +65,10 @@ import {
 //                          is read the same
 //   anomaly=               waiting (要处理: the tab's number), stuck
 //                          (结果不明 over three hours), unknown, overdue
-//                          (not 发放异常, over an hour), undelivered,
-//                          conversion_refused (7 days); attention and
-//                          conversion are the state and the type
+//                          (over an hour, neither 发放异常 nor 结果不明),
+//                          undelivered, conversion_refused (7 days);
+//                          attention and conversion are the state and the
+//                          type
 //   type=                  claim, withdrawal, conversion
 //   from=, to=             days, 2026-12-01, both included
 //   merchant=, activity=, recipient=   full ids (recipient: a 本站 ID)

@@ -117,7 +117,10 @@ export function sentNote(record: SentRecord, now = Date.now()): SentNote {
   if (sentPaused(record)) {
     if (activity.fundsPaused)
       return {
-        text: `商户余额不足，${openingLabel(activity.fundsPaused.stopAt, now)} 前补足会自动恢复`,
+        text:
+          activity.fundsPaused.stopAt === null
+            ? "商户余额不足，补足后会自动恢复"
+            : `商户余额不足，${openingLabel(activity.fundsPaused.stopAt, now)} 前补足会自动恢复`,
         tone: "warning",
       };
     return {

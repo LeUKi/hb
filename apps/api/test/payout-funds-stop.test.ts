@@ -7,6 +7,7 @@ import { ActivityError } from "../src/activities/errors";
 import { payoutSummary } from "../src/activities/payout-summary";
 import { getPublicActivity } from "../src/activities/service";
 import { passwordAssociatedData } from "../src/activities/storage";
+import { merchantStates } from "../src/admin/merchant-stops";
 import { createDb } from "../src/db/client";
 import {
   activities,
@@ -24,6 +25,7 @@ import {
   assertMerchantFunded,
   sweepFundsWaits,
 } from "../src/payments/funds-stop";
+import { getMerchant } from "../src/payments/merchants";
 import { claimPaymentParameterDigest } from "../src/payments/policy";
 import { publicationEligibility } from "../src/payments/publication";
 import { runMerchantCycle } from "../src/payments/scheduler";
@@ -66,7 +68,8 @@ beforeEach(async () => {
   await env.DB.prepare(
     "UPDATE platform_controls SET version=version+1,allow_real_send=1,updated_at=? WHERE id='global'",
   )
-    .bind(now)
+    // Before anything was claimed: a wait counts from no earlier than this.
+    .bind(now - 1_000)
     .run();
 });
 afterEach(() => vi.restoreAllMocks());
@@ -293,6 +296,24 @@ function watched(f: Fixture) {
   return { asked, bindings };
 }
 
+/** The switch, as 暂停付款 and then the command that undoes it write it. */
+const sending = (on: boolean) =>
+  env.DB.prepare(
+    "UPDATE platform_controls SET version=version+1,allow_real_send=?,updated_at=? WHERE id='global'",
+  )
+    .bind(Number(on), now)
+    .run();
+
+/** How the claimant of the first payment, or the second, reads it. */
+const shown = async (f: Fixture, index = 0) =>
+  (
+    await getClaimDetail(
+      f.bindings,
+      f.claimIds[index] ?? "",
+      f.people[index] ?? "",
+    )
+  ).payment;
+
 /** The first payment sent and turned down: 余额不足. */
 async function shortOfFunds() {
   const f = await fixture();
@@ -302,6 +323,52 @@ async function shortOfFunds() {
   expect(held).toMatchObject({ status: "waiting", reason: "funds" });
   // The wait counts from its oldest payment still unsent.
   return { f, since: held.createdAt };
+}
+
+/** Credit with balance enough: it pays, and says so when asked. */
+const paying = (f: Fixture, businessNo: string): PaymentAdapter => ({
+  mode: "real",
+  send: vi.fn(
+    async (): Promise<AdapterResult> => ({
+      kind: "sent",
+      evidence: {
+        source: "send",
+        businessNo,
+        externalOrderId: `TRADE-${businessNo}`,
+      },
+    }),
+  ),
+  query: vi.fn(
+    async (): Promise<AdapterResult> => ({
+      kind: "confirmed",
+      evidence: {
+        source: "query",
+        businessNo,
+        clientId: f.clientId,
+        amountMinor: 10,
+        externalOrderId: `TRADE-${businessNo}`,
+        status: 1,
+      },
+    }),
+  ),
+});
+/** Runs the merchant until this payment is through. */
+async function through(f: Fixture, id: string) {
+  const { businessNo } = await task(id);
+  for (let round = 0; round < 8; round++) {
+    const current = await task(id);
+    if (current.status === "confirmed") return;
+    now =
+      Math.max(
+        now,
+        current.nextRunAt,
+        current.nextSendAt ?? 0,
+        current.nextQueryAt ?? 0,
+        current.queryRetryAfterAt ?? 0,
+      ) + 1;
+    await cycle(f, paying(f, businessNo));
+  }
+  expect((await task(id)).status).toBe("confirmed");
 }
 
 describe("a merchant short of funds", () => {
@@ -384,52 +451,8 @@ describe("a merchant short of funds", () => {
     expect(sweep.asked).toEqual([announced]);
     await sweepFundsWaits(sweep.bindings);
     expect(sweep.asked).toEqual([announced]);
-    const paid = (businessNo: string): PaymentAdapter => ({
-      mode: "real",
-      send: vi.fn(
-        async (): Promise<AdapterResult> => ({
-          kind: "sent",
-          evidence: {
-            source: "send",
-            businessNo,
-            externalOrderId: `TRADE-${businessNo}`,
-          },
-        }),
-      ),
-      query: vi.fn(
-        async (): Promise<AdapterResult> => ({
-          kind: "confirmed",
-          evidence: {
-            source: "query",
-            businessNo,
-            clientId: f.clientId,
-            amountMinor: 10,
-            externalOrderId: `TRADE-${businessNo}`,
-            status: 1,
-          },
-        }),
-      ),
-    });
-    /** Runs the merchant until this payment is through. */
-    async function through(id: string) {
-      const { businessNo } = await task(id);
-      for (let round = 0; round < 8; round++) {
-        const current = await task(id);
-        if (current.status === "confirmed") return;
-        now =
-          Math.max(
-            now,
-            current.nextRunAt,
-            current.nextSendAt ?? 0,
-            current.nextQueryAt ?? 0,
-            current.queryRetryAfterAt ?? 0,
-          ) + 1;
-        await cycle(f, paid(businessNo));
-      }
-      expect((await task(id)).status).toBe("confirmed");
-    }
     const [head, queued] = f.tasks;
-    await through(head ?? "");
+    await through(f, head ?? "");
     // One through: the other still waits, and so does the count.
     await sweepFundsWaits(sweep.bindings);
     expect((await merchant(f)).fundsWaitSince).toBe(since);
@@ -442,7 +465,7 @@ describe("a merchant short of funds", () => {
         }),
       ),
     ).resolves.toMatchObject({ code: "MERCHANT_FUNDS_PAUSED" });
-    await through(queued ?? "");
+    await through(f, queued ?? "");
     // Nothing left: the wait is over, claims go on, and its page hears it.
     await sweepFundsWaits(sweep.bindings);
     expect((await merchant(f)).fundsWaitSince).toBeNull();
@@ -529,6 +552,236 @@ describe("a merchant short of funds", () => {
     expect(told.find((row) => row.kind === "payout_stopped")?.dedupeKey).toBe(
       `payout_stopped:${f.merchantId}:${since}`,
     );
+  });
+
+  it("stops nothing while real payments are paused, nor for an hour after they go on", async () => {
+    const { f, since } = await shortOfFunds();
+    await sweepFundsWaits(f.bindings);
+    const held = async () => {
+      expect(await sweepFundsWaits(f.bindings)).toBe(0);
+      expect((await merchant(f)).fundsWaitSince).toBe(since);
+      for (const id of f.tasks)
+        expect((await task(id)).status).not.toBe("failed");
+    };
+    // Paused before its three days are up, and well past them.
+    now = since + PAYOUT_FUNDS_WAIT_MS - 3_600_000;
+    await sending(false);
+    now = since + PAYOUT_FUNDS_WAIT_MS + 5 * 3_600_000;
+    await held();
+    // Going again: its balance is tried first.
+    await sending(true);
+    await held();
+    now += 3_600_000 - 1;
+    await held();
+    now += 1;
+    expect(await sweepFundsWaits(f.bindings)).toBe(2);
+    for (const id of f.tasks) expect((await task(id)).status).toBe("failed");
+  });
+
+  it("goes on paying what a pause held back, past that hour, until Credit says 余额不足 again", async () => {
+    const { f, since } = await shortOfFunds();
+    await sweepFundsWaits(f.bindings);
+    now = since + PAYOUT_FUNDS_WAIT_MS - 3_600_000;
+    await sending(false);
+    // Topped up meanwhile, and its three days end before payments go on.
+    now = since + PAYOUT_FUNDS_WAIT_MS + 3_600_000;
+    await sending(true);
+    const [head, queued] = f.tasks;
+    await through(f, head ?? "");
+    // The line is longer than the hour: what is left is not given up.
+    now += 3 * 3_600_000;
+    expect(await sweepFundsWaits(f.bindings)).toBe(0);
+    expect((await merchant(f)).fundsWaitSince).toBe(since);
+    expect((await task(queued ?? "")).status).toBe("pending");
+    // It was not enough for all of them: three days are long over.
+    await cycle(f, upstream(short));
+    expect(await task(queued ?? "")).toMatchObject({
+      status: "waiting",
+      reason: "funds",
+    });
+    expect(await sweepFundsWaits(f.bindings)).toBe(1);
+    expect((await task(head ?? "")).status).toBe("confirmed");
+    expect((await task(queued ?? "")).status).toBe("failed");
+  });
+
+  it("stops nothing while a deployment stops sends (LDC_STOP_SENDS)", async () => {
+    const { f, since } = await shortOfFunds();
+    await sweepFundsWaits(f.bindings);
+    now = since + PAYOUT_FUNDS_WAIT_MS + 1;
+    expect(
+      await sweepFundsWaits({ ...f.bindings, LDC_STOP_SENDS: "true" }),
+    ).toBe(0);
+    for (const id of f.tasks)
+      expect((await task(id)).status).not.toBe("failed");
+    expect(await sweepFundsWaits(f.bindings)).toBe(2);
+  });
+
+  it("first short after a long pause: has its three days from there, and its sender is told", async () => {
+    const f = await fixture();
+    await sending(false);
+    for (let hours = 0; hours < 80; hours += 20) {
+      now += 20 * 3_600_000;
+      await cycle(f, upstream(short));
+      expect(await sweepFundsWaits(f.bindings)).toBe(0);
+    }
+    expect((await merchant(f)).fundsWaitSince).toBeNull();
+    expect(await notices()).toEqual([]);
+    await sending(true);
+    const resumedAt = now;
+    now += 5 * 60_000;
+    await cycle(f, upstream(short));
+    expect(await sweepFundsWaits(f.bindings)).toBe(0);
+    expect((await merchant(f)).fundsWaitSince).toBe(resumedAt);
+    expect(await notices()).toEqual([
+      {
+        userId: f.owner,
+        kind: "payout_stuck",
+        dedupeKey: `payout_waiting:${f.merchantId}:${resumedAt}`,
+      },
+    ]);
+    expect(await shown(f)).toMatchObject({
+      status: "waiting",
+      reason: "funds",
+      fundsStopAt: new Date(resumedAt + PAYOUT_FUNDS_WAIT_MS).toISOString(),
+    });
+    // Neither with the hour after the pause, nor before its three days.
+    for (const after of [3_600_000, PAYOUT_FUNDS_WAIT_MS - 1]) {
+      now = resumedAt + after;
+      expect(await sweepFundsWaits(f.bindings)).toBe(0);
+    }
+    now = resumedAt + PAYOUT_FUNDS_WAIT_MS;
+    expect(await sweepFundsWaits(f.bindings)).toBe(2);
+    expect((await notices()).map((row) => row.kind).sort()).toEqual([
+      "payout_failed",
+      "payout_failed",
+      "payout_stopped",
+      "payout_stuck",
+    ]);
+  });
+
+  it("counts from its oldest payment where the switch last changed long ago, and anywhere but in production", async () => {
+    const { f, since } = await shortOfFunds();
+    const begun = async (bindings: ApiBindings) => {
+      await env.DB.prepare(
+        "UPDATE merchants SET funds_wait_since=NULL WHERE id=?",
+      )
+        .bind(f.merchantId)
+        .run();
+      await sweepFundsWaits(bindings);
+      return (await merchant(f)).fundsWaitSince;
+    };
+    const changedAt = (at: number) =>
+      env.DB.prepare(
+        "UPDATE platform_controls SET version=version+1,updated_at=?",
+      )
+        .bind(at)
+        .run();
+    await changedAt(since - 90 * 86_400_000);
+    expect(await begun(f.bindings)).toBe(since);
+    now += 60_000;
+    await changedAt(now);
+    expect(await begun({ ...f.bindings, APP_ENV: "staging" })).toBe(since);
+    expect(await begun(f.bindings)).toBe(now);
+  });
+
+  it("gives no time once that is over and it still waits, and says that it waits all the same", async () => {
+    const { f, since } = await shortOfFunds();
+    await sweepFundsWaits(f.bindings);
+    const says = async () => ({
+      claimant: (await shown(f, 1))?.fundsStopAt,
+      page: (await getPublicActivity(f.bindings, f.activityId)).fundsPaused,
+      sender: (await payoutSummary(f.bindings, f.activityId, f.owner)).held,
+      merchant: (await getMerchant(f.bindings, f.merchantId, f.owner))
+        .fundsStopAt,
+      admin: (await merchantStates(f.bindings, [f.merchantId])).get(
+        f.merchantId,
+      )?.stop,
+    });
+    const stopAt = since + PAYOUT_FUNDS_WAIT_MS;
+    now = stopAt - 1;
+    await sending(false);
+    const at = new Date(stopAt).toISOString();
+    expect(await says()).toMatchObject({
+      claimant: at,
+      page: { stopAt: at },
+      sender: { count: 2, stopAt: at },
+      merchant: at,
+      admin: { by: "funds", since, until: stopAt },
+    });
+    now = stopAt;
+    expect(await sweepFundsWaits(f.bindings)).toBe(0);
+    expect(await says()).toMatchObject({
+      claimant: undefined,
+      page: { stopAt: null },
+      sender: { count: 2, stopAt: null },
+      merchant: null,
+      admin: { by: "funds", since, until: null },
+    });
+    for (const index of [0, 1])
+      expect(await shown(f, index)).toMatchObject({
+        status: "waiting",
+        reason: "funds",
+      });
+    await expect(
+      refusal(
+        assertMerchantFunded(f.bindings, {
+          funding: "merchant",
+          merchantId: f.merchantId,
+        }),
+      ),
+    ).resolves.toMatchObject({ code: "MERCHANT_FUNDS_PAUSED" });
+  });
+
+  it("says that a payment turned down is not out through a pause that only looks it up, not that its result is unclear", async () => {
+    const { f, since } = await shortOfFunds();
+    await sweepFundsWaits(f.bindings);
+    const waits = {
+      status: "waiting",
+      reason: "funds",
+      fundsStopAt: new Date(since + PAYOUT_FUNDS_WAIT_MS).toISOString(),
+    };
+    const held = async () =>
+      (await payoutSummary(f.bindings, f.activityId, f.owner)).held;
+    expect(await shown(f)).toMatchObject(waits);
+    expect(await held()).toMatchObject({ count: 2, amount: "0.20" });
+    await sending(false);
+    const [head = ""] = f.tasks;
+    for (let hours = 0; hours < 5; hours++) {
+      now += 3_600_000;
+      await cycle(f, upstream(short));
+      expect(await task(head)).toMatchObject({
+        status: "reconciling",
+        reason: "unknown",
+        unknownOutcome: false,
+      });
+      expect(await shown(f)).toMatchObject(waits);
+      expect(await held()).toMatchObject({ count: 2, amount: "0.20" });
+    }
+    // With no wait of its merchant's to name: only that it is not out yet.
+    const column = (name: string, value: number | string | null) =>
+      env.DB.prepare(`UPDATE payment_tasks SET ${name}=? WHERE id=?`)
+        .bind(value, head)
+        .run();
+    await env.DB.prepare("UPDATE merchants SET funds_wait_since=NULL").run();
+    expect(await shown(f)).toMatchObject({ status: "waiting", reason: null });
+    // One its 密钥 stops says so.
+    await column("send_block_reason", "credentials");
+    expect(await shown(f)).toMatchObject({
+      status: "waiting",
+      reason: "credentials",
+    });
+    await column("send_block_reason", null);
+    // About to be sent, or perhaps sent already: looked up, as before.
+    await column("next_action", "send");
+    expect((await shown(f))?.status).toBe("reconciling");
+    await column("next_action", "query");
+    await column("unknown_outcome", 1);
+    expect((await shown(f))?.status).toBe("reconciling");
+    await env.DB.prepare("UPDATE merchants SET funds_wait_since=?")
+      .bind(since)
+      .run();
+    expect((await shown(f))?.status).toBe("reconciling");
+    expect(await held()).toMatchObject({ count: 1, amount: "0.10" });
   });
 
   it("never stops a payment whose result is unknown", async () => {

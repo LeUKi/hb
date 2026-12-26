@@ -17,6 +17,9 @@ import { MessageView } from "./message-view";
 function blockedText(page: InvitePage) {
   const { invite, viewer } = page;
   if (viewer?.acceptedThis) return "你已经接受了这个邀请。";
+  // Asking its sender for another would not help: only the 站长's does.
+  if (viewer?.ended)
+    return "你的🐟额 PLUS 已经取消，要站长按你的用户名重新邀请才能再开通。";
   if (invite.status === "accepted") return "这个邀请已经用过了。";
   if (invite.status === "stopped") return "这条邀请链接已经停用。";
   if (invite.status === "used_up") return "这条邀请链接的名额已经用完了。";

@@ -1,20 +1,32 @@
-import { ADMIN_WITHDRAWAL_SLOW_MS, type WithdrawalWait } from "@hb/contracts";
-import { AlertTriangle, ChevronRight, Clock } from "lucide-react";
-import { type ReactNode, useState } from "react";
 import {
+  ADMIN_WITHDRAWAL_SLOW_MS,
+  releaseWithdrawalSchema,
+  type WithdrawalWait,
+} from "@hb/contracts";
+import { AlertTriangle, ChevronRight, Clock } from "lucide-react";
+import { type ReactNode, useId, useRef, useState } from "react";
+import {
+  type AdminWithdrawalDetail,
   type AdminWithdrawalItem,
   useAdminBalanceList,
   useAdminBalanceRow,
   useAdminWithdrawal,
+  useBalanceAdmin,
 } from "../../../lib/admin-balance";
+import { writeFailureText } from "../../../lib/balance";
 import { cn } from "../../../lib/cn";
 import { clockLabel, clockSeconds } from "../../../lib/roster-time";
+import { useIdentity } from "../../../lib/session";
 import type { AdminSearch } from "../../../router";
+import { useNow } from "../../hongbao/clock";
 import { Callout, EmptyNote } from "../../page/page";
+import { ConfirmDialog } from "../../shell/confirm-dialog";
 import { Avatar } from "../../ui/avatar";
 import { Button } from "../../ui/button";
 import { CopyButton } from "../../ui/copy-button";
+import { Field, TextInput } from "../../ui/field";
 import { Fish, fishText } from "../../ui/fish";
+import { Reveal } from "../../ui/reveal";
 import { StatusChip } from "../../ui/status-chip";
 import {
   withdrawalStatusText,
@@ -42,6 +54,26 @@ const waitTitle: Record<WithdrawalWait, string> = {
 /** The ones that wait for the 站长, not for time to pass. */
 const waitIsYours = (wait: WithdrawalWait) =>
   wait === "funds" || wait === "credentials" || wait === "attention";
+
+/**
+ * What holds one 发放中, in a line; null while it only waits its turn. One
+ * the site sends no more by itself (`stuck`) is the 站长's, to end here
+ * (`endable`) or to look up at Credit.
+ */
+function holdOf({ withdrawal, stuck, endable }: AdminWithdrawalItem) {
+  if (withdrawal.status !== "sending") return null;
+  if (stuck)
+    return {
+      title: endable ? "发不出去，要你来结束" : "发不出去，要你去查",
+      yours: true,
+    };
+  const { wait } = withdrawal;
+  if (wait === "queued")
+    return Date.now() - withdrawal.createdAt > ADMIN_WITHDRAWAL_SLOW_MS
+      ? { title: "排队超过半小时了", yours: false }
+      : null;
+  return wait && { title: waitTitle[wait], yours: waitIsYours(wait) };
+}
 
 /** What happens next, and what the 站长 can do about it. */
 function WaitText({
@@ -71,7 +103,7 @@ function WaitText({
     case "checking":
       return "还不知道发成功了没有，会一直查，查清楚以前不会重发，不用处理。";
     default:
-      return "一般是前面的付款多，会自己接着发。一直没有动，就去付款里看它卡在哪一步。";
+      return "可能是前面的付款多，也可能是真实付款停着（概览的运行情况里能看到），之后会自己接着发。一直没有动，就去付款里看它卡在哪一步。";
   }
 }
 
@@ -81,6 +113,8 @@ const failureText = {
   configuration: "Credit 站说支付设置不存在",
   validation: "Credit 站没有接受这个数量",
 } as const;
+/** Refused in words this site does not know: no reason is kept. */
+const unreadText = "Credit 站拒绝了，但它说的话本站看不懂";
 
 const attemptText = {
   operation: { send: "发送", query: "查单" } as Record<string, string>,
@@ -120,10 +154,7 @@ function withdrawalWhat(item: AdminWithdrawalItem) {
 
 export function WithdrawalRowBody({ item }: { item: AdminWithdrawalItem }) {
   const { withdrawal, user } = item;
-  const wait = withdrawal.status === "sending" ? withdrawal.wait : null;
-  const slow =
-    wait === "queued" &&
-    Date.now() - withdrawal.createdAt > ADMIN_WITHDRAWAL_SLOW_MS;
+  const hold = holdOf(item);
   return (
     <>
       <Avatar name={user.displayName} src={user.avatarUrl} size={36} />
@@ -132,14 +163,14 @@ export function WithdrawalRowBody({ item }: { item: AdminWithdrawalItem }) {
         <span className="truncate text-xs text-ink-3">
           {withdrawalWhat(item)} · {clockLabel(withdrawal.createdAt)}
         </span>
-        {wait && (wait !== "queued" || slow) && (
+        {hold && (
           <span
             className={cn(
               "truncate text-xs",
-              waitIsYours(wait) ? "text-warning" : "text-ink-2",
+              hold.yours ? "text-warning" : "text-ink-2",
             )}
           >
-            {slow ? "排队超过半小时了" : waitTitle[wait]}
+            {hold.title}
           </span>
         )}
       </span>
@@ -157,9 +188,182 @@ export function WithdrawalRowBody({ item }: { item: AdminWithdrawalItem }) {
   );
 }
 
+/** Why it does not go out, and the way to end it once that is possible. */
+function StuckText({
+  release,
+  onEnd,
+}: {
+  release: AdminWithdrawalDetail["release"];
+  onEnd: () => void;
+}) {
+  // Told by the clock itself, not by the last tick: anything that draws this
+  // again just after `readyAt` stops the ticks before the one that would say so.
+  const early = release !== null && Date.now() < release.readyAt;
+  useNow(early ? 1000 : null);
+  if (!release)
+    return "Credit 站的回复本站看不懂，本站不会自己再发，后面的转出也都在等它。去 Credit 站后台用本站业务号查一下。";
+  return (
+    <>
+      <p>
+        {release.refusal === "http"
+          ? unreadText
+          : `第一次发送没有收到结果，后来 Credit 站拒绝了：${failureText[release.refusal]}`}
+        。本站一直查不到这笔订单，🐟还锁着，后面的转出也都在等它。
+      </p>
+      <div className="mt-2.5 flex flex-wrap items-center gap-x-3 gap-y-1.5">
+        <Button
+          size="sm"
+          aria-haspopup="dialog"
+          disabled={early}
+          onClick={onEnd}
+        >
+          结束这笔转出
+        </Button>
+        {early && (
+          <p className="text-xs text-pretty">
+            离上次发送满一小时才能结束，{clockLabel(release.readyAt)} 以后再来。
+          </p>
+        )}
+      </div>
+    </>
+  );
+}
+
 /**
- * One 转出: only to read; the payment queue does the rest. `paymentLink`:
- * the way to its payment, left out where that payment is already open.
+ * 结束这笔转出: the site looks it up once more and gives the 🐟 back
+ * (api: balance/withdrawal-release.ts). What only the 站长 can see is
+ * whether Credit's own back office has the order, so the tick is asked for.
+ */
+function ReleaseDialog({
+  item: { withdrawal, user },
+  open,
+  onClose,
+  onClosed,
+}: {
+  item: AdminWithdrawalItem;
+  open: boolean;
+  onClose: () => void;
+  onClosed: () => void;
+}) {
+  const { csrfToken } = useIdentity();
+  const actions = useBalanceAdmin(csrfToken ?? "");
+  const reasonId = useId();
+  const [reason, setReason] = useState("");
+  const [checked, setChecked] = useState(false);
+  const [tried, setTried] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const read = releaseWithdrawalSchema.safeParse({ reason, checked });
+  const problemOf = (part: "reason" | "checked") =>
+    read.error?.issues.find(({ path }) => path[0] === part)?.message;
+  const problem = tried || reason !== "" ? problemOf("reason") : undefined;
+  const unchecked = tried ? problemOf("checked") : undefined;
+  // Set before the press is drawn: a second click in the same moment would
+  // send it twice.
+  const sent = useRef(false);
+  const end = async () => {
+    if (sent.current) return;
+    setTried(true);
+    if (!read.success) return;
+    sent.current = true;
+    setBusy(true);
+    setError(null);
+    try {
+      await actions.releaseWithdrawal(withdrawal.id, user.id, read.data);
+      onClose();
+    } catch (failure) {
+      setError(
+        writeFailureText(
+          failure,
+          "结束没有完成：网络或服务出了问题，结果还没确认。可以再试一次。",
+        ),
+      );
+    } finally {
+      sent.current = false;
+      setBusy(false);
+    }
+  };
+  return (
+    <ConfirmDialog
+      open={open}
+      onClose={onClose}
+      onClosed={() => {
+        setReason("");
+        setChecked(false);
+        setTried(false);
+        setError(null);
+        onClosed();
+      }}
+      busy={busy}
+      title="结束这笔转出？"
+      text={`${fishText(withdrawal.debitMinor)} 🐟会退回 @${user.username} 的🐟额，这笔转出不会再发，也不能撤销。`}
+      error={error}
+      actions={
+        <>
+          <Button
+            aria-disabled={busy || undefined}
+            onClick={() => {
+              if (!busy) onClose();
+            }}
+          >
+            返回
+          </Button>
+          <Button
+            variant="danger"
+            aria-disabled={busy || !read.success || undefined}
+            data-disabled={!read.success || undefined}
+            onClick={() => void end()}
+          >
+            {busy ? "正在查单…" : "结束并退回🐟"}
+          </Button>
+        </>
+      }
+    >
+      <p className="text-sm text-ink">
+        先去 Credit
+        站后台，用下面的本站业务号查一下，确认没有这笔订单。要是其实已经付了，结束以后就等于付了两次，本站也不会再查它。
+      </p>
+      <div className="grid gap-1 text-sm">
+        <p className="font-medium text-ink">本站业务号</p>
+        <span className="flex items-center gap-1">
+          <span className="min-w-0 font-mono text-xs [overflow-wrap:anywhere] text-ink">
+            {withdrawal.businessNo}
+          </span>
+          <CopyButton value={withdrawal.businessNo} label="本站业务号" />
+        </span>
+      </div>
+      <div className="flex flex-col gap-1.5">
+        <label className="flex items-center gap-2 text-sm text-ink">
+          <input
+            type="checkbox"
+            checked={checked}
+            onChange={(event) => setChecked(event.target.checked)}
+          />
+          我在 Credit 站查过，没有这笔订单
+        </label>
+        <Reveal show={Boolean(unchecked)}>
+          <p role="alert" className="text-xs text-danger">
+            {unchecked}
+          </p>
+        </Reveal>
+      </div>
+      <Field label="原因" htmlFor={reasonId} error={problem} live>
+        <TextInput
+          id={reasonId}
+          value={reason}
+          invalid={Boolean(problem)}
+          autoComplete="off"
+          onChange={(event) => setReason(event.target.value)}
+        />
+      </Field>
+    </ConfirmDialog>
+  );
+}
+
+/**
+ * One 转出: the payment queue does the sending, and the one thing to do
+ * here is to end one that can never be sent. `paymentLink`: the way to its
+ * payment, left out where that payment is already open.
  */
 export function WithdrawalDetail({
   id,
@@ -169,25 +373,48 @@ export function WithdrawalDetail({
   paymentLink?: boolean;
 }) {
   const detail = useAdminWithdrawal(id);
+  const [ending, setEnding] = useState(false);
+  const shown = useRef<HTMLDivElement>(null);
   return (
     <DetailPart query={detail} lines={6}>
       {(data) => {
         const { withdrawal } = data;
-        const wait = withdrawal.status === "sending" ? withdrawal.wait : null;
-        const slow =
-          wait === "queued" &&
-          Date.now() - withdrawal.createdAt > ADMIN_WITHDRAWAL_SLOW_MS;
+        const hold = holdOf(data);
         return (
-          <div className="grid gap-4">
-            {wait && (wait !== "queued" || slow) && (
+          <div ref={shown} tabIndex={-1} className="grid gap-4 outline-none">
+            {hold && (
               <Callout
-                tone={waitIsYours(wait) ? "warning" : "neutral"}
-                icon={waitIsYours(wait) ? AlertTriangle : Clock}
-                title={slow ? "排队超过半小时了" : waitTitle[wait]}
+                tone={hold.yours ? "warning" : "neutral"}
+                icon={hold.yours ? AlertTriangle : Clock}
+                title={hold.title}
               >
-                <WaitText wait={wait} resumeAt={withdrawal.resumeAt} />
+                {data.stuck ? (
+                  <StuckText
+                    release={data.release}
+                    onEnd={() => setEnding(true)}
+                  />
+                ) : (
+                  withdrawal.wait && (
+                    <WaitText
+                      wait={withdrawal.wait}
+                      resumeAt={withdrawal.resumeAt}
+                    />
+                  )
+                )}
               </Callout>
             )}
+            {/* Beside the note, not in it: the lookup may have found the
+                order, and then the note goes while this says so. */}
+            <ReleaseDialog
+              item={data}
+              open={ending}
+              onClose={() => setEnding(false)}
+              onClosed={() => {
+                // The button that opened it is gone with the note.
+                if (document.activeElement === document.body)
+                  shown.current?.focus({ preventScroll: true });
+              }}
+            />
             <DetailRows
               rows={[
                 {
@@ -279,7 +506,15 @@ export function WithdrawalDetail({
                   ? [
                       {
                         label: "转出失败",
-                        value: `${clockSeconds(withdrawal.failedAt)}，${withdrawal.failure ? failureText[withdrawal.failure] : "Credit 站拒绝了"}；🐟 已退回`,
+                        value: `${clockSeconds(withdrawal.failedAt)}，${withdrawal.failure ? failureText[withdrawal.failure] : unreadText}；🐟 已退回`,
+                      },
+                    ]
+                  : []),
+                ...(data.released
+                  ? [
+                      {
+                        label: "结束",
+                        value: `${clockSeconds(data.released.at)} 由 @${data.released.username} 结束，原因：${data.released.reason}`,
                       },
                     ]
                   : []),
@@ -463,7 +698,7 @@ export function Withdrawals({ search }: { search: AdminSearch }) {
           )
         }
         row={(item) => <WithdrawalRowBody item={item} />}
-        detail={(item) => <WithdrawalDetail id={item.id} />}
+        detail={(item) => <WithdrawalDetail key={item.id} id={item.id} />}
       />
     </div>
   );

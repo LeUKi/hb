@@ -247,7 +247,7 @@ export function UserDetail({
           />
         ) : part === "fish" ? (
           <div className="grid gap-3">
-            <UserBalance userId={user.id} />
+            <UserBalance userId={user.id} username={user.username} />
             <TabLine
               more={{
                 label: "这个人的转入转出",

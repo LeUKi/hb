@@ -240,13 +240,15 @@ describe("what the claimant's payment reads as (§9)", () => {
     await run("UPDATE merchants SET quota_until=NULL WHERE id=?", c.shop.id);
     for (const [status, reason] of [
       ["sending", null],
-      ["reconciling", "timeout"],
       ["waiting", "credentials"],
+      ["reconciling", "timeout"],
     ]) {
       await run(
-        "UPDATE payment_tasks SET status=?,reason=? WHERE id=?",
+        "UPDATE payment_tasks SET status=?,reason=?,unknown_outcome=? WHERE id=?",
         status,
         reason,
+        // A send that timed out may have gone through.
+        Number(reason === "timeout"),
         c.second.id,
       );
       expect(await mine(c)).toEqual({

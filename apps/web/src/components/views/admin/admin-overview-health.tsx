@@ -12,10 +12,11 @@ import { useNoticeAdmin } from "../../../lib/notices";
 import { clockLabel } from "../../../lib/roster-time";
 import { Facts, PageSection, Panel } from "../../page/page";
 import { Bone } from "../../page/page-state";
-import { Reveal } from "../../ui/reveal";
+import { Reveal, Swap } from "../../ui/reveal";
 import { ShareBar } from "../../ui/share-bar";
 import { DetailRetry } from "./admin-frame";
 import { count } from "./admin-overview-days";
+import { PaymentPause, pauseText } from "./admin-overview-pause";
 
 export const HEALTH_ID = "admin-health";
 
@@ -48,13 +49,19 @@ const permissions = [
 /** What of real money does not move though it should: in production only. */
 export function stoppedPermissions({ runtime }: AdminOverview) {
   if (runtime.environment !== "production") return [];
+  // 暂停付款's own words, in place of the switch it turned off.
+  const paused = runtime.sendControl && pauseText(runtime.sendControl);
   return permissions
     .filter(({ key }) => !runtime[key].allowed)
     .map(({ key, name }) => ({
       key,
       name,
       why: runtime[key].blockers
-        .map((reason) => blockerLabels[reason] ?? reason)
+        .map((reason) =>
+          paused && key === "realPayments" && reason === "PLATFORM_CONTROL"
+            ? paused
+            : (blockerLabels[reason] ?? reason),
+        )
         .join("、"),
     }));
 }
@@ -92,16 +99,11 @@ function jobLine(run: AdminJobRun): string {
 }
 
 /** The jobs in trouble, and whether that is all of them at once. */
-export function jobTrouble({ jobs }: AdminOverview) {
-  const troubled = jobs.filter((run) => run.state !== "ok");
-  const late = jobs.filter((run) => run.state === "late");
+export function jobTrouble({ jobs, waiting }: AdminOverview) {
   return {
-    troubled,
-    /** None has run: the timer itself, not sixteen things of their own. */
-    stoppedSince:
-      jobs.length > 1 && late.length === jobs.length
-        ? Math.max(...late.map((run) => run.since ?? 0))
-        : null,
+    troubled: jobs.filter((run) => run.state !== "ok"),
+    /** None has run: the timer itself, not each job's own trouble. */
+    stoppedSince: waiting.maintenance?.stoppedSince ?? null,
   };
 }
 
@@ -177,27 +179,37 @@ export function AdminHealth({ overview }: { overview: AdminOverview }) {
   return (
     <PageSection title="运行情况" id={HEALTH_ID}>
       <Panel className="flex flex-col gap-4 p-5">
-        {!live ? (
-          <Line
-            tone="neutral"
-            title={`这里是${environmentName(runtime.environment)}，不会发出真的 LDC`}
-          />
-        ) : stopped.length ? (
-          <Line
-            tone="danger"
-            title={`${stopped.map(({ name }) => name).join("、")}停着`}
-          >
-            <ul className="grid gap-0.5 text-sm text-ink-2">
-              {stopped.map(({ key, name, why }) => (
-                <li key={key}>
-                  {name}：{why}
-                </li>
-              ))}
-            </ul>
-          </Line>
-        ) : (
-          <Line tone="ok" title="真实红包的开放、领取、付款和限时开奖都开着" />
-        )}
+        <div className="flex flex-col gap-3">
+          <Swap id={!live ? "elsewhere" : stopped.length ? "stopped" : "on"}>
+            {!live ? (
+              <Line
+                tone="neutral"
+                title={`这里是${environmentName(runtime.environment)}，不会发出真的 LDC`}
+              />
+            ) : stopped.length ? (
+              <Line
+                tone="danger"
+                title={`${stopped.map(({ name }) => name).join("、")}停着`}
+              >
+                <ul className="grid gap-0.5 text-sm text-ink-2 [overflow-wrap:anywhere]">
+                  {stopped.map(({ key, name, why }) => (
+                    <li key={key}>
+                      {name}：{why}
+                    </li>
+                  ))}
+                </ul>
+              </Line>
+            ) : (
+              <Line
+                tone="ok"
+                title="真实红包的开放、领取、付款和限时开奖都开着"
+              />
+            )}
+          </Swap>
+          {live && runtime.sendControl && (
+            <PaymentPause control={runtime.sendControl} />
+          )}
+        </div>
         <div className="flex flex-col gap-3 border-line border-t pt-4">
           <Line
             tone={troubled.length ? "danger" : jobs.length ? "ok" : "neutral"}

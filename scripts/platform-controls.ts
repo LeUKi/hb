@@ -9,6 +9,15 @@ import {
   validateEnvironment,
 } from "./lib/environments";
 
+export const controlOptions = [
+  "--env",
+  "--expected-version",
+  "--allow-real-open",
+  "--allow-real-claim",
+  "--allow-real-send",
+];
+export const controlFlags = ["--execute", "--dry-run", "--help"];
+
 export function controlUpdate(
   environment: "local" | "staging" | "production",
   values: Record<string, string | boolean>,
@@ -45,14 +54,8 @@ export function controlUpdate(
 async function main() {
   const values = parseArguments(
     process.argv.slice(2),
-    [
-      "--env",
-      "--expected-version",
-      "--allow-real-open",
-      "--allow-real-claim",
-      "--allow-real-send",
-    ],
-    ["--execute", "--dry-run", "--help"],
+    controlOptions,
+    controlFlags,
   );
   if (values["--help"]) {
     console.log(

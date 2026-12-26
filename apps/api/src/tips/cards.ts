@@ -241,7 +241,7 @@ export async function createCard(
         tipError(
           409,
           "TIP_CARDS_FULL",
-          `最多 ${limit} 张打赏卡，先停用一张再建。`,
+          `最多 ${limit} 张打赏卡，在用的少于 ${limit} 张才能再建。`,
         );
       return ownerCardView(env, await ownedCard(env, ownerId, code));
     } catch (error) {
@@ -358,7 +358,7 @@ export async function startCard(
       tipError(
         409,
         "TIP_CARDS_FULL",
-        `最多 ${limit} 张打赏卡，先停用一张再启用。`,
+        `最多 ${limit} 张打赏卡，在用的少于 ${limit} 张才能再启用。`,
       );
   }
   return ownerCardView(env, after);

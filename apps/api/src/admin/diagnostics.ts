@@ -61,6 +61,23 @@ export function maintenanceState(
   return { state: "ok", since: null };
 }
 
+/** The last sign of any job; no row until two have run. */
+export const MAINTENANCE_SEEN_SQL =
+  "SELECT MAX(COALESCE(finished_at,started_at)) AS seen FROM maintenance_runs HAVING COUNT(*)>1";
+
+/**
+ * The newest job late (maintenanceState) is all of them late: the timer
+ * itself has stopped, since then.
+ */
+export const maintenanceStoppedSince = (
+  seen: number | null | undefined,
+  now: number,
+) =>
+  typeof seen === "number" &&
+  now - seen > ADMIN_DIAGNOSTIC_THRESHOLDS.maintenanceStaleMs
+    ? seen
+    : null;
+
 export function adminJobRun(row: MaintenanceRow, now: number): AdminJobRun {
   const { failure } = parseJobReason(row.reason);
   const { state, since } = maintenanceState(row, now);

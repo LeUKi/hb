@@ -1134,7 +1134,7 @@ export type ActivitySummary = {
   /** 代码判定, protocol 5: over, and everyone's share is still being settled. */
   settling?: true;
   /** As PublicActivity's: running, and its claims wait for its merchant. */
-  fundsPaused?: { stopAt: string };
+  fundsPaused?: { stopAt: string | null };
   /**
    * Running, and its claims wait for another reason: its code failed five
    * times running, or its 三方积分 is paused or gone.
@@ -1232,9 +1232,10 @@ export type PublicActivity = {
   endReason?: ActivityEndReason;
   /**
    * Open, and its merchant's Credit balance ran short: claims and sign-ups
-   * wait; at stopAt (ISO) it ends if still short (payout-stop §6).
+   * wait; at stopAt (ISO) it ends if still short (payout-stop §6). Null:
+   * that time is over and it waits still (Merchant's fundsStopAt).
    */
-  fundsPaused?: { stopAt: string };
+  fundsPaused?: { stopAt: string | null };
   /**
    * 附带网页: absent when none, the switch is off or the 站长 stopped it
    * (docs/attached-page-design.md §1).
@@ -1720,8 +1721,11 @@ export type ActivityPayoutSummary = {
   failed: PayoutTotal;
   /** Of the open ones, how many still move by themselves (live.ts). */
   moving: number;
-  /** Of the open ones: held as the merchant's Credit balance is short. */
-  held?: PayoutTotal & { stopAt: string };
+  /**
+   * Of the open ones: held as the merchant's Credit balance is short, until
+   * when (null as fundsPaused's).
+   */
+  held?: PayoutTotal & { stopAt: string | null };
   /** Of the failed ones: ended after three days short (payout-stop §1). */
   stopped?: PayoutTotal;
   /**

@@ -4,6 +4,7 @@ import type {
   AttemptRateLimitsResponse,
   BalanceSettings,
   JudgeSettings,
+  MiniSettings,
   ShareQuotaSettings,
 } from "@hb/contracts";
 import { beforeEach, describe, expect, it } from "vitest";
@@ -13,8 +14,9 @@ import { sessions, users } from "../src/db/schema";
 import type { ApiBindings } from "../src/env";
 import { sha256Hex } from "../src/security/crypto";
 
-// 网站设置 (redesign/07 §10): the list of groups, and that a save which
-// changes nothing leaves no version and nothing in 操作记录.
+// 网站设置 (redesign/07 §10): the list of groups, that a save which changes
+// nothing leaves no version and nothing in 操作记录, and what the settings
+// that share one table of changes write there.
 
 const origin = "https://hb.example.com";
 let headers: Record<string, string>;
@@ -46,6 +48,88 @@ const changes = async (table: string) =>
       count: number;
     }>()
   )?.count;
+
+/** What setting_changes keeps of one kind, oldest first. */
+const keptOf = async (kind: string) =>
+  (
+    await env.DB.prepare(
+      `SELECT c.previous_version,c.next_version,c.previous,c.next,u.username AS actor
+       FROM setting_changes c JOIN users u ON u.id=c.actor_user_id
+       WHERE c.kind=? ORDER BY c.created_at,c.next_version`,
+    )
+      .bind(kind)
+      .all<{
+        previous_version: number;
+        next_version: number;
+        previous: string;
+        next: string;
+        actor: string;
+      }>()
+  ).results.map((row) => ({
+    ...row,
+    previous: JSON.parse(row.previous) as unknown,
+    next: JSON.parse(row.next) as unknown,
+  }));
+
+const notice = {
+  id: "tonight",
+  places: ["home"],
+  text: "今晚十点维护",
+  label: "",
+  to: "",
+  maxVersion: null,
+  on: true,
+};
+const minis = { noticesOn: false, opening: true, draw: true, square: true };
+const pace = {
+  anyGapSeconds: 20,
+  samePersonGapSeconds: 20,
+  linuxDoDailyCap: 50,
+  cloudflareMonthlyCap: 3000,
+};
+
+/** The settings that share setting_changes: one save of each, as kept. */
+const shared = [
+  {
+    kind: "notice_settings",
+    path: "notifications/pace",
+    under: "pace",
+    code: "NOTICE_PACE_CHANGED",
+    change: { anyGapSeconds: 45 },
+    previous: pace,
+    next: { ...pace, anyGapSeconds: 45 },
+  },
+  {
+    kind: "mini_settings",
+    path: "mini",
+    code: "MINI_SETTINGS_CHANGED",
+    change: {
+      kinds: { opening: true, draw: false, square: true },
+      board: [notice],
+    },
+    previous: { ...minis, sendOn: false, board: [] },
+    next: { ...minis, draw: false, sendOn: false, board: [notice] },
+  },
+  {
+    kind: "personal_token_settings",
+    path: "personal-tokens",
+    save: "personal-tokens/settings",
+    code: "TOKEN_SETTINGS_CHANGED",
+    change: { enabled: false },
+    previous: { enabled: true },
+    next: { enabled: false },
+  },
+  {
+    kind: "points_settings",
+    path: "points",
+    save: "points/settings",
+    code: "POINTS_SETTINGS_CONFLICT",
+    seen: "version",
+    change: { enabled: true },
+    previous: { enabled: false },
+    next: { enabled: true },
+  },
+];
 
 beforeEach(async () => {
   const id = crypto.randomUUID();
@@ -231,5 +315,87 @@ describe("网站设置", () => {
         })
       ).status,
     ).toBe(409);
+  });
+
+  it.each(shared)(
+    "writes down what a save of $kind changed, once, and nothing when it changed nothing",
+    async ({
+      kind,
+      path,
+      save = path,
+      under = "settings",
+      seen = "expectedVersion",
+      code,
+      change,
+      previous,
+      next,
+    }) => {
+      const answered = async (response: Response) =>
+        ((await response.json()) as Record<string, Record<string, unknown>>)[
+          under
+        ] ?? {};
+      const { version, updatedAt, ...now } = await answered(
+        await call("GET", path),
+      );
+
+      const same = await call("PATCH", save, { ...now, [seen]: version });
+      expect(same.status).toBe(200);
+      expect(await answered(same)).toEqual({ ...now, version, updatedAt });
+      expect(await keptOf(kind)).toEqual([]);
+
+      const saved = await call("PATCH", save, {
+        ...now,
+        ...change,
+        [seen]: version,
+      });
+      expect(saved.status).toBe(200);
+      expect(await answered(saved)).toMatchObject({
+        ...now,
+        ...change,
+        version: Number(version) + 1,
+      });
+      const kept = [
+        {
+          actor: "settingsadmin",
+          previous_version: version,
+          next_version: Number(version) + 1,
+          previous,
+          next,
+        },
+      ];
+      expect(await keptOf(kind)).toEqual(kept);
+
+      // From before that save: refused, also when it asks for what is there.
+      for (const late of [now, { ...now, ...change }]) {
+        const refused = await call("PATCH", save, { ...late, [seen]: version });
+        expect(refused.status).toBe(409);
+        expect(await refused.json()).toMatchObject({ error: { code } });
+      }
+      expect(await keptOf(kind)).toEqual(kept);
+    },
+  );
+
+  it("leaves 在小程序里发红包 as it is when a page from before it saves", async () => {
+    const save = async (body: Record<string, unknown>) => {
+      const { settings } = await read<{ settings: MiniSettings }>("mini");
+      const { version, updatedAt: _, ...now } = settings;
+      const response = await call("PATCH", "mini", {
+        ...now,
+        ...body,
+        expectedVersion: version,
+      });
+      expect(response.status).toBe(200);
+      return ((await response.json()) as { settings: MiniSettings }).settings;
+    };
+    await save({ sendOn: true });
+    // Not in the body at all: JSON leaves an undefined out.
+    expect(await save({ sendOn: undefined, noticesOn: true })).toMatchObject({
+      sendOn: true,
+      noticesOn: true,
+    });
+    expect((await keptOf("mini_settings")).at(-1)).toMatchObject({
+      previous: { sendOn: true, noticesOn: false },
+      next: { sendOn: true, noticesOn: true },
+    });
   });
 });

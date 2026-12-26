@@ -3,6 +3,7 @@
 // so credentials, their checks and the Client ID registry are the ones every
 // merchant uses; it belongs to no author's merchant list.
 import type { PlatformApp, SavePlatformAppInput } from "@hb/contracts";
+import { settingChangeColumns } from "../admin/setting-changes";
 import type { ApiBindings } from "../env";
 import { credentialVerificationView } from "../payments/verification";
 import { digestPassword, encryptString } from "../security/crypto";
@@ -73,9 +74,17 @@ async function assertClientIdFree(
 }
 
 /**
+ * One side of a change as 操作记录 keeps it: of the key only which 版 it is,
+ * never its content.
+ */
+const kept = (label: string, clientId: string, credentialVersion: number) =>
+  JSON.stringify({ label, clientId, credentialVersion });
+
+/**
  * Creates the platform app, or changes its name, Client ID or key. A new
  * key is a new credential version; 转入 already made keep the version they
- * were made with, so they are checked with it.
+ * were made with, so they are checked with it. Each is written to 操作记录
+ * in the batch that saves it.
  */
 export async function savePlatformApp(
   env: ApiBindings,
@@ -120,6 +129,15 @@ export async function savePlatformApp(
           input.clientId,
           now,
         ),
+        env.DB.prepare(
+          `INSERT INTO setting_changes (${settingChangeColumns})
+          VALUES (?,'platform_app',?,0,1,'{}',?,?)`,
+        ).bind(
+          crypto.randomUUID(),
+          adminUserId,
+          kept(input.label, input.clientId, 1),
+          now,
+        ),
       ]);
     } catch (error) {
       const winner = await readPlatformAppRow(env);
@@ -155,6 +173,13 @@ export async function savePlatformApp(
   if (input.version !== current.version)
     conflict("平台应用已经变了，请刷新后再试。当前输入已保留。");
   const clientChanged = input.clientId !== current.client_id;
+  // Saved as it was: no new version, nothing written down (07 §10).
+  if (
+    !clientChanged &&
+    input.label === current.label &&
+    input.secret === undefined
+  )
+    return current;
   if (clientChanged && !input.secret)
     balanceError(
       400,
@@ -189,7 +214,22 @@ export async function savePlatformApp(
             .bind(current.id)
             .first<{ version: number }>()
         )?.version ?? 0) + 1;
-  const statements: D1PreparedStatement[] = [];
+  // Before the save, which passes the version it goes by; a save that is
+  // refused ends the batch, and this with it.
+  const statements = [
+    env.DB.prepare(
+      `INSERT INTO setting_changes (${settingChangeColumns})
+      SELECT ?,'platform_app',?,version,version+1,?,?,? FROM merchants WHERE id=? AND version=?`,
+    ).bind(
+      crypto.randomUUID(),
+      adminUserId,
+      kept(current.label, current.client_id, current.credential_version),
+      kept(input.label, input.clientId, credentialVersion),
+      now,
+      current.id,
+      input.version,
+    ),
+  ];
   if (!registered)
     statements.push(
       env.DB.prepare(

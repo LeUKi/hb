@@ -317,14 +317,23 @@ function Review({
   const navigate = useNavigate();
   const noteId = useId();
   const [note, setNote] = useState("");
+  // 退回 was pressed with nothing written: what to change is needed then.
+  const [missing, setMissing] = useState(false);
   const press = useOnePress();
   const busy = review.isPending;
   // Which answer is on its way: only that button says so, not 通过 for a
   // 退回 (sweep 2026-11-21 ADM-5).
   const sending = busy ? review.variables?.approve : undefined;
   const test = tests[0];
+  const hint = `写给添加的人 @${system.ownerUsername}。通过时可以不写，退回时要写明改什么。`;
   const answer = (approve: boolean) => {
     if (busy) return;
+    if (!approve && note.trim() === "") {
+      setMissing(true);
+      document.getElementById(noteId)?.focus();
+      return;
+    }
+    setMissing(false);
     press((done) =>
       review.mutate(
         { id: system.id, approve, note: note.trim() },
@@ -371,15 +380,36 @@ function Review({
           <Field
             label="审核意见"
             htmlFor={noteId}
-            optional
-            hint={`写给添加的人 @${system.ownerUsername}。退回时写上要改什么。`}
+            live
+            hint={hint}
+            error={
+              missing && (
+                // The hint can run to two lines: it keeps its place unseen,
+                // so the buttons under it stay where they were pressed.
+                <span className="grid">
+                  <span
+                    aria-hidden
+                    className="invisible col-start-1 row-start-1"
+                  >
+                    {hint}
+                  </span>
+                  <span className="col-start-1 row-start-1">
+                    写一下要改什么，再点“退回”。
+                  </span>
+                </span>
+              )
+            }
           >
             <TextArea
               id={noteId}
               rows={3}
               value={note}
               maxLength={200}
-              onChange={(event) => setNote(event.target.value)}
+              invalid={missing}
+              onChange={(event) => {
+                setNote(event.target.value);
+                setMissing(false);
+              }}
             />
           </Field>
           {review.error && (

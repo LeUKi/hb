@@ -346,7 +346,8 @@ function usePayingMerchants(
   const unsettled = data?.items.some(
     (merchant) =>
       ids.includes(merchant.id) &&
-      ((merchant.pausedReason === "funds" && !merchant.fundsStopAt) ||
+      ((merchant.pausedReason === "funds" &&
+        merchant.fundsStopAt === undefined) ||
         merchant.credentialVerification.status === "checking"),
   );
   const seen = useRef<string | null>(null);

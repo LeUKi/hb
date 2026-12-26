@@ -482,10 +482,27 @@ test.describe("网站管理", () => {
     const review = page.getByRole("complementary", { name: "审核" });
     await expect(review.getByText("当前接口地址已通过")).toBeVisible();
     await expect(review.getByText(/^最近一次 .+，全部通过$/)).toBeVisible();
-    await review
-      .getByRole("textbox", { name: "审核意见" })
-      .fill("写一下怎么拿到密钥");
-    await review.getByRole("button", { name: "退回" }).click();
+    // 退回 with nothing written: it asks what to change, and sends nothing.
+    // The buttons stay where they were, measured from the field: focusing it
+    // may scroll the page.
+    const note = review.getByRole("textbox", { name: "审核意见" });
+    const back = review.getByRole("button", { name: "退回" });
+    const below = async () =>
+      ((await back.boundingBox())?.y ?? 0) -
+      ((await note.boundingBox())?.y ?? 0);
+    const place = await below();
+    await back.click();
+    await expect(note).toBeFocused();
+    await expect(note).toHaveAccessibleDescription(
+      "写一下要改什么，再点“退回”。",
+    );
+    expect(await below()).toBeCloseTo(place, 0);
+    expect(answers).toEqual([]);
+    await note.fill("写一下怎么拿到密钥");
+    await expect(note).toHaveAccessibleDescription(
+      "写给添加的人 @stars_owner。通过时可以不写，退回时要写明改什么。",
+    );
+    await back.click();
     await expect(
       review.getByText("已经退回，对方改好以后可以再提交。"),
     ).toBeVisible();

@@ -1,9 +1,9 @@
 import {
   MINI_BOARD_MAX,
+  MINI_BOARD_PLACE_LABELS,
   MINI_BOARD_PLACES,
   MINI_NOTICE_KINDS,
   type MiniBoardEntry,
-  type MiniBoardPlace,
   type MiniNoticeKind,
   type MiniSettings,
   miniBoardEntrySchema,
@@ -29,10 +29,6 @@ const kindWords: Record<MiniNoticeKind, { label: string; hint: string }> = {
     label: "红包广场有新红包",
     hint: "在红包广场或小程序首页设了提醒的人，下一个红包开放时收到",
   },
-};
-const placeWords: Record<MiniBoardPlace, string> = {
-  home: "小程序首页",
-  hongbao: "每个红包下面",
 };
 
 /**
@@ -431,7 +427,7 @@ function BoardEntry({
                   })
                 }
               />
-              {placeWords[place]}
+              {MINI_BOARD_PLACE_LABELS[place]}
             </label>
           ))}
           {entry.places.includes("hongbao") && (

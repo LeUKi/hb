@@ -452,6 +452,44 @@ describe("转账 through 对方的收银台", () => {
     expect((await send(payer, friend)).status).toBe(200);
   });
 
+  it("lets one made before PLUS was cancelled be paid, and makes no new one", async () => {
+    const { admin, payer, friend, credit } = await open();
+    await merchantFor(friend, credit);
+    const order = () =>
+      call("POST", "/me/balance/checkouts", payer, {
+        requestId: crypto.randomUUID(),
+        ...to(friend),
+        amount: "10.00",
+      });
+    const { checkout } = (await order()).json as CheckoutJson;
+    expect(
+      (
+        await call(
+          "POST",
+          `/admin/balance/users/${payer.id}/cancel-plus`,
+          admin,
+          { reason: "测试" },
+        )
+      ).status,
+    ).toBe(200);
+    expect(code(await order()).code).toBe("TRANSFER_NOT_ALLOWED");
+    const paying = await call(
+      "POST",
+      `/me/balance/checkouts/${checkout.id}/pay`,
+      payer,
+    );
+    expect((paying.json as CheckoutJson).cashierUrl).toMatch(
+      /^https:\/\/credit\.linux\.do\/paying/,
+    );
+    credit.pay(checkout.businessNo);
+    const checked = await call(
+      "POST",
+      `/me/balance/checkouts/${checkout.id}/check`,
+      payer,
+    );
+    expect((checked.json as CheckoutJson).checkout.status).toBe("paid");
+  });
+
   it("is closed with 转账", async () => {
     const { payer, friend, credit } = await open({ transferEnabled: false });
     await merchantFor(friend, credit);

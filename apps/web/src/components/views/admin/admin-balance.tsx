@@ -101,7 +101,7 @@ function Attention({ search }: { search: AdminSearch }) {
         item.type === "topup" ? (
           <TopupDetail key={item.id} item={item} />
         ) : (
-          <WithdrawalDetail id={item.id} />
+          <WithdrawalDetail key={item.id} id={item.id} />
         )
       }
     />

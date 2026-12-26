@@ -1,6 +1,7 @@
 import { X } from "lucide-react";
 import { AnimatePresence } from "motion/react";
 import { useId, useState } from "react";
+import { failureText } from "../../../lib/activities";
 import {
   type AdminBalanceRecord,
   type AdminRecordFilter,
@@ -400,15 +401,151 @@ function ApiKeys({ userId, items }: { userId: string; items: ApiKey[] }) {
 }
 
 /**
- * A user's 🐟额 in their detail (用户): what they have, their last five
- * records with a way to all of them, their 开放接口密钥, and 调整 (AdjustDialog).
- * Admins cannot adjust themselves.
+ * 取消 PLUS: what stops, what stays, and why (they read the reason). Asked
+ * for again after no answer came, it is still the one cancelling.
  */
-export function UserBalance({ userId }: { userId: string }) {
+function CancelPlusDialog({
+  userId,
+  username,
+  open,
+  onClose,
+}: {
+  userId: string;
+  username: string;
+  open: boolean;
+  onClose: () => void;
+}) {
+  const { csrfToken } = useIdentity();
+  const actions = useBalanceAdmin(csrfToken ?? "");
+  const reasonId = useId();
+  const [reason, setReason] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const cancel = async () => {
+    if (!reason.trim() || busy) return;
+    setBusy(true);
+    setError(null);
+    try {
+      await actions.cancelPlus(userId, reason.trim());
+      onClose();
+    } catch (failure) {
+      setError(
+        failureText(
+          failure,
+          "取消没有完成：网络或服务出了问题，结果还没确认。可以再试一次。",
+        ),
+      );
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <ConfirmDialog
+      open={open}
+      onClose={onClose}
+      onClosed={() => {
+        setReason("");
+        setError(null);
+      }}
+      busy={busy}
+      title={`取消 @${username} 的🐟额 PLUS？`}
+      text="马上不能再转账、用🐟额打赏、邀请别人、新建密钥和添加三方积分。每天开放和部署代码判定红包、每周发红包的份数、能开着的打赏卡都按没开通的算。没有对所有人开放转入的时候，也不能再转入。🐟都还在，照样能发红包和转出。"
+      error={error}
+      actions={
+        <>
+          <Button
+            aria-disabled={busy || undefined}
+            onClick={() => {
+              if (!busy) onClose();
+            }}
+          >
+            返回
+          </Button>
+          <Button
+            variant="danger"
+            aria-disabled={!reason.trim() || busy || undefined}
+            data-disabled={!reason.trim() || undefined}
+            onClick={() => void cancel()}
+          >
+            {busy ? "正在取消…" : "取消 PLUS"}
+          </Button>
+        </>
+      }
+    >
+      <p className="text-sm text-ink-2">
+        已经开放的红包、上线的三方积分和建好的打赏卡照常，他邀请来的人不受影响。以他名义生成的通用链接还能用，要停就去“邀请”里停。要再开通，得由你按他的用户名重新邀请，通用链接不行。原因会显示给他。
+      </p>
+      <Field label="原因" htmlFor={reasonId}>
+        <TextInput
+          id={reasonId}
+          maxLength={200}
+          value={reason}
+          onChange={(event) => setReason(event.target.value)}
+        />
+      </Field>
+    </ConfirmDialog>
+  );
+}
+
+/** Who opened it for them and when, or that the 站长 cancelled it, and why. */
+function PlusValue({
+  data,
+  onCancel,
+}: {
+  data: AdminUserBalance;
+  onCancel: () => void;
+}) {
+  const { member, plusEnd } = data;
+  if (!member)
+    return plusEnd
+      ? `${clockLabel(plusEnd.at)} 取消，原因：${plusEnd.reason}`
+      : "没有开通";
+  return (
+    <>
+      {member.invitedBy && (
+        <>
+          <UserLink
+            id={member.inviterId}
+            name={`@${member.invitedBy.username}`}
+          />{" "}
+          {member.viaLink ? "的通用链接邀请" : "邀请"}，
+        </>
+      )}
+      {clockLabel(member.since)} 开通
+      {!data.plusOwner && (
+        // As tall as the line it is on: cancelled, it goes and nothing moves.
+        <Button
+          size="xs"
+          variant="ghost"
+          className="-my-1.5 ml-1"
+          aria-label="取消🐟额 PLUS"
+          aria-haspopup="dialog"
+          onClick={onCancel}
+        >
+          取消
+        </Button>
+      )}
+    </>
+  );
+}
+
+/**
+ * A user's 🐟额 in their detail (用户): what they have, their 🐟额 PLUS and
+ * 取消 it, their last five records with a way to all of them, their
+ * 开放接口密钥, and 调整 (AdjustDialog). Admins cannot adjust themselves.
+ */
+export function UserBalance({
+  userId,
+  username,
+}: {
+  userId: string;
+  username: string;
+}) {
   const query = useAdminUserBalance(userId);
   const identity = useIdentity();
   const [adjusting, setAdjusting] = useState(false);
   const [recordsOpen, setRecordsOpen] = useState(false);
+  const [cancelling, setCancelling] = useState(false);
   const self = identity.user?.id === userId;
   return (
     // Under 用户's 🐟额 tab, which already says so.
@@ -442,21 +579,11 @@ export function UserBalance({ userId }: { userId: string }) {
                     : []),
                   {
                     label: "🐟额 PLUS",
-                    value: data.member ? (
-                      data.member.invitedBy ? (
-                        <>
-                          <UserLink
-                            id={data.member.inviterId}
-                            name={`@${data.member.invitedBy.username}`}
-                          />{" "}
-                          {data.member.viaLink ? "的通用链接邀请" : "邀请"}，
-                          {clockLabel(data.member.since)}开通
-                        </>
-                      ) : (
-                        `${clockLabel(data.member.since)}开通`
-                      )
-                    ) : (
-                      "没有开通"
+                    value: (
+                      <PlusValue
+                        data={data}
+                        onCancel={() => setCancelling(true)}
+                      />
                     ),
                   },
                   // The 站长 invites without opening PLUS.
@@ -506,6 +633,12 @@ export function UserBalance({ userId }: { userId: string }) {
         userId={userId}
         open={recordsOpen}
         onClose={() => setRecordsOpen(false)}
+      />
+      <CancelPlusDialog
+        userId={userId}
+        username={username}
+        open={cancelling}
+        onClose={() => setCancelling(false)}
       />
       {!self && (
         <AdjustDialog

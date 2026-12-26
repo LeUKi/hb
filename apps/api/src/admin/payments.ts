@@ -46,6 +46,7 @@ import {
   parseFilter,
   rowsWithTotal,
 } from "./query";
+import { paymentOverdueBefore, paymentOverdueSql } from "./waiting";
 
 /** 转入🐟额's records of these payments' claims: read only when there are any. */
 function conversionsOf(env: ApiBindings, rows: Record<string, unknown>[]) {
@@ -194,12 +195,13 @@ function anomalyFilter(
       return { states: ADMIN_OPEN_PAYMENTS, sql: "p.unknown_outcome=1" };
     case "attention":
       return { states: ["attention"] };
-    // Still in line: one that is 发放异常 waits for the 站长, not for time.
+    // Still in line, and known not to be out yet: 发放异常 waits for the
+    // 站长, and 结果不明 has a filter of its own.
     case "overdue":
       return {
         states: LINE_STATES,
-        sql: "p.created_at<=?",
-        values: [now - ADMIN_DIAGNOSTIC_THRESHOLDS.paymentWaitMs - 1],
+        sql: paymentOverdueSql(),
+        values: [paymentOverdueBefore(now)],
       };
     case "undelivered":
       return {

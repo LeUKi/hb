@@ -377,7 +377,7 @@ test.describe("帮助中心", () => {
     await expect(ask).toHaveCount(0);
     expect(posts).toEqual([{ requestId: expect.any(String) }]);
     await expect(question.locator("p[role=status]")).toHaveText(
-      "正在给你的 Credit 账户打 0.01 LDC，稍等十几秒。",
+      "正在排队，轮到后给你的 Credit 账户打 0.01 LDC，有结果后这里会更新。",
     );
     await expect(
       question.getByRole("button", { name: "正在验证…" }),

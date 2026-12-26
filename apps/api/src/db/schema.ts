@@ -65,14 +65,17 @@ export const users = sqliteTable(
  * 排行榜's snapshots (docs/leaderboard-design.md §3): each board's full
  * order as of `computedAt`, read for 5 minutes, worked out again when
  * someone opens it later. `entries` is JSON: [userId, amountMinor,
- * activities, claims][], best first. One row is no board: 'site' / 'days'
- * keeps 概览's days for the 站长 (admin/days.ts).
+ * activities, claims][], best first. Two rows are no board: 'site' / 'days'
+ * keeps 概览's days for the 站长 (admin/days.ts), and 'site' / 'ledger' its
+ * last 对账 (balance/admin-ledger.ts).
  */
 export const rankSnapshots = sqliteTable(
   "rank_snapshots",
   {
     board: text("board", { enum: ["sent", "received", "site"] }).notNull(),
-    range: text("range", { enum: ["week", "all", "days"] }).notNull(),
+    range: text("range", {
+      enum: ["week", "all", "days", "ledger"],
+    }).notNull(),
     computedAt: integer("computed_at").notNull(),
     entries: text("entries").notNull(),
   },
@@ -329,6 +332,10 @@ export const activities = sqliteTable(
         sql`${table.rewardType} = 'ldc' AND ${table.deletedAt} IS NULL AND ${table.openedAt} IS NOT NULL AND ${table.endedAt} IS NOT NULL AND ${table.archivedAt} IS NULL`,
       ),
     index("activities_topic_idx").on(table.topicId),
+    // 操作记录 (admin/audit.ts): the few whose 附带网页 the 站长 stopped.
+    index("activities_page_stopped_idx")
+      .on(table.pageStoppedAt, table.id)
+      .where(sql`${table.pageStoppedAt} IS NOT NULL`),
     index("activities_admin_created_idx")
       .on(sql`${table.createdAt} DESC`, sql`${table.id} DESC`)
       .where(sql`${table.deletedAt} IS NULL`),
@@ -1109,6 +1116,10 @@ export const paymentTasks = sqliteTable(
       table.businessNo,
     ),
     index("payment_tasks_due_idx").on(table.status, table.nextRunAt),
+    // 网站管理's search by Credit 订单号. Not unique: nothing promises that.
+    index("payment_tasks_external_order_idx")
+      .on(table.externalOrderId)
+      .where(sql`${table.externalOrderId} IS NOT NULL`),
     index("payment_tasks_merchant_active_order_idx")
       .on(table.merchantId, table.createdAt, table.id)
       .where(
@@ -1378,6 +1389,35 @@ export const platformControls = sqliteTable(
   ],
 );
 
+/**
+ * Each 暂停付款 the 站长 made in 网站管理 (admin/payment-pause.ts), written
+ * in the batch that turns allow_real_send off. Turning it on again is a
+ * command (scripts/platform-controls.ts), which leaves no row here.
+ */
+export const platformControlChanges = sqliteTable(
+  "platform_control_changes",
+  {
+    id: text("id").primaryKey(),
+    actorUserId: text("actor_user_id")
+      .notNull()
+      .references(() => users.id),
+    reason: text("reason").notNull(),
+    previousVersion: integer("previous_version").notNull(),
+    nextVersion: integer("next_version").notNull(),
+    createdAt: integer("created_at").notNull(),
+  },
+  (table) => [
+    uniqueIndex("platform_control_changes_version_unique").on(
+      table.nextVersion,
+    ),
+    index("platform_control_changes_time_idx").on(table.createdAt, table.id),
+    check(
+      "platform_control_changes_valid",
+      sql`length(trim(${table.reason})) BETWEEN 1 AND 200 AND ${table.nextVersion} = ${table.previousVersion} + 1`,
+    ),
+  ],
+);
+
 export const queueProbes = sqliteTable("queue_probes", {
   id: text("id").primaryKey(),
   requestedAt: integer("requested_at").notNull(),
@@ -1606,8 +1646,9 @@ export const balanceInvites = sqliteTable(
 );
 
 /**
- * Who may 转入 (and so invite): for good once in, with who invited them
- * and through which invitation (a 通用链接 brings in several).
+ * Who may 转入 (and so invite), until the 站长 cancels it
+ * (balance_member_ends), with who invited them and through which
+ * invitation (a 通用链接 brings in several).
  */
 export const balanceMembers = sqliteTable(
   "balance_members",
@@ -1622,6 +1663,39 @@ export const balanceMembers = sqliteTable(
   (table) => [
     index("balance_members_invite_idx").on(table.inviteId),
     index("balance_members_inviter_idx").on(table.invitedByUserId),
+  ],
+);
+
+/**
+ * A 🐟额 PLUS the 站长 took back (balance/invites.ts, cancelMembership): the
+ * membership as it was, by whom and why, written as its row goes. It comes
+ * back only through a personal invitation made after this.
+ */
+export const balanceMemberEnds = sqliteTable(
+  "balance_member_ends",
+  {
+    id: text("id").primaryKey(),
+    userId: text("user_id")
+      .notNull()
+      .references(() => users.id),
+    invitedByUserId: text("invited_by_user_id").references(() => users.id),
+    inviteId: text("invite_id").references(() => balanceInvites.id),
+    /** When the membership had begun. */
+    since: integer("since").notNull(),
+    actorUserId: text("actor_user_id")
+      .notNull()
+      .references(() => users.id),
+    reason: text("reason").notNull(),
+    createdAt: integer("created_at").notNull(),
+  },
+  (table) => [
+    index("balance_member_ends_user_idx").on(table.userId, table.createdAt),
+    index("balance_member_ends_time_idx").on(table.createdAt, table.id),
+    index("balance_member_ends_invite_idx").on(table.inviteId),
+    check(
+      "balance_member_ends_valid",
+      sql`length(trim(${table.reason})) BETWEEN 1 AND 200 AND ${table.createdAt} >= ${table.since}`,
+    ),
   ],
 );
 
@@ -1711,6 +1785,17 @@ export const balanceTopups = sqliteTable(
       table.id,
     ),
     index("balance_topups_status_time_idx").on(table.status, table.createdAt),
+    // Those with a mark: the condition of topupNeedsLook
+    // (balance/admin-attention.ts), in the same words, or it is not used.
+    index("balance_topups_attention_idx")
+      .on(table.createdAt, table.id)
+      .where(
+        sql`${table.flag} IS NOT NULL OR (${table.status} != 'credited' AND ${table.lastCheckResult} = 'credentials')`,
+      ),
+    // 操作记录: those the 站长 confirmed.
+    index("balance_topups_confirmed_idx")
+      .on(table.creditedAt, table.id)
+      .where(sql`${table.creditedBy} = 'admin'`),
     check(
       "balance_topups_amounts_valid",
       sql`${table.debitMinor} BETWEEN 100 AND 200000 AND ${table.feeMinor} >= 0 AND ${table.creditMinor} > 0 AND ${table.debitMinor} = ${table.creditMinor} + ${table.feeMinor} AND ${table.feePercent} BETWEEN 0 AND 50`,
@@ -2017,6 +2102,54 @@ export const balanceWithdrawals = sqliteTable(
       sql`(${table.status} = 'sending' AND ${table.sentAt} IS NULL AND ${table.failedAt} IS NULL AND ${table.failureReason} IS NULL)
         OR (${table.status} = 'sent' AND ${table.sentAt} IS NOT NULL AND ${table.failedAt} IS NULL AND ${table.failureReason} IS NULL)
         OR (${table.status} = 'failed' AND ${table.sentAt} IS NULL AND ${table.failedAt} IS NOT NULL AND ${table.failureReason} IN ('recipient','self_payment','configuration','validation'))`,
+    ),
+  ],
+);
+
+/**
+ * A 转出 the 站长 ended by hand (balance/withdrawal-release.ts): sent once
+ * with no answer, refused since, and never found at Credit. Written before
+ * its payment may end as failed and its 🐟 go back; one so ended is never
+ * sent again (both held by triggers, 0089).
+ */
+export const balanceWithdrawalReleases = sqliteTable(
+  "balance_withdrawal_releases",
+  {
+    withdrawalId: text("withdrawal_id")
+      .primaryKey()
+      .references(() => balanceWithdrawals.id),
+    taskId: text("task_id")
+      .notNull()
+      .references(() => paymentTasks.id),
+    /** The lookup, moments before, that found no order. */
+    lookupAttemptId: text("lookup_attempt_id")
+      .notNull()
+      .references(() => paymentAttempts.id),
+    /** Why Credit refused it; "http" when in words this site does not know. */
+    refusal: text("refusal", {
+      enum: [
+        "recipient",
+        "self_payment",
+        "configuration",
+        "validation",
+        "http",
+      ],
+    }).notNull(),
+    actorUserId: text("actor_user_id")
+      .notNull()
+      .references(() => users.id),
+    reason: text("reason").notNull(),
+    createdAt: integer("created_at").notNull(),
+  },
+  (table) => [
+    uniqueIndex("balance_withdrawal_releases_task_unique").on(table.taskId),
+    index("balance_withdrawal_releases_time_idx").on(
+      table.createdAt,
+      table.withdrawalId,
+    ),
+    check(
+      "balance_withdrawal_releases_valid",
+      sql`${table.refusal} IN ('recipient','self_payment','configuration','validation','http') AND length(trim(${table.reason})) BETWEEN 1 AND 200`,
     ),
   ],
 );
@@ -2492,6 +2625,10 @@ export const activityCode = sqliteTable(
     index("activity_code_settling_idx")
       .on(table.activityId)
       .where(sql`${table.protocol} >= 5 AND ${table.settledAt} IS NULL`),
+    // 操作记录: those the 站长 stopped.
+    index("activity_code_stopped_idx")
+      .on(table.stoppedAt, table.activityId)
+      .where(sql`${table.stoppedAt} IS NOT NULL`),
     check(
       "activity_code_shape",
       sql`${table.protocol} IN (1, 2, 3, 4, 5) AND length(${table.fingerprint}) = 64 AND length(${table.testsDigest}) = 64
@@ -3010,6 +3147,40 @@ export const judgeSettingChanges = sqliteTable(
 );
 
 /**
+ * Every other setting's changes (admin/setting-changes.ts), from 0089 on:
+ * `kind` is the table the setting is in, or the platform app's. `previous`
+ * and `next` are JSON; a key's content is never in them, only which 版.
+ */
+export const settingChanges = sqliteTable(
+  "setting_changes",
+  {
+    id: text("id").primaryKey(),
+    kind: text("kind", {
+      enum: [
+        "notice_settings",
+        "mini_settings",
+        "personal_token_settings",
+        "points_settings",
+        "platform_app",
+      ],
+    }).notNull(),
+    actorUserId: text("actor_user_id").notNull(),
+    previousVersion: integer("previous_version").notNull(),
+    nextVersion: integer("next_version").notNull(),
+    previous: text("previous").notNull(),
+    next: text("next").notNull(),
+    createdAt: integer("created_at").notNull(),
+  },
+  (table) => [
+    index("setting_changes_kind_time_idx").on(
+      table.kind,
+      table.createdAt,
+      table.id,
+    ),
+  ],
+);
+
+/**
  * 发放份数额度 (docs/send-quota-design.md §3, §4, §6): one versioned row, its
  * switch off until the 站长 turns it on.
  */
@@ -3421,6 +3592,10 @@ export const tipCards = sqliteTable(
   (table) => [
     uniqueIndex("tip_cards_code_unique").on(table.code),
     index("tip_cards_owner_idx").on(table.ownerId, table.createdAt, table.id),
+    // 操作记录: those the 站长 stopped.
+    index("tip_cards_admin_stopped_idx")
+      .on(table.stoppedAt, table.id)
+      .where(sql`${table.stoppedByAdminId} IS NOT NULL`),
     check(
       "tip_cards_valid",
       sql`length(${table.code}) BETWEEN 4 AND 16 AND ${table.defaultIndex} BETWEEN 0 AND 3
@@ -3652,6 +3827,10 @@ export const pointsEvents = sqliteTable(
       sql`${table.at} DESC`,
       sql`${table.id} DESC`,
     ),
+    // 操作记录: the 站长's own moves.
+    index("points_events_admin_time_idx")
+      .on(table.at, table.id)
+      .where(sql`${table.actor} = 'admin'`),
   ],
 );
 
@@ -4078,6 +4257,10 @@ export const personalTokens = sqliteTable(
   (table) => [
     uniqueIndex("personal_tokens_token_unique").on(table.tokenHash),
     index("personal_tokens_user_idx").on(table.userId, table.createdAt),
+    // 操作记录: those the 站长 stopped.
+    index("personal_tokens_admin_stopped_idx")
+      .on(table.revokedAt, table.id)
+      .where(sql`${table.revokedByUserId} IS NOT NULL`),
     check(
       "personal_tokens_valid",
       sql`length(${table.name}) BETWEEN 1 AND 20 AND length(${table.lastFour}) = 4

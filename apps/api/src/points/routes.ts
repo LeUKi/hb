@@ -114,10 +114,16 @@ async function pauseReasonOf(request: Request) {
     return "";
   }
 }
-const reviewSchema = z.strictObject({
-  approve: z.boolean(),
-  note: z.string().trim().max(200),
-});
+const reviewSchema = z
+  .strictObject({
+    approve: z.boolean(),
+    note: z.string().trim().max(200),
+  })
+  // 退回 says what to change: its adder reads it in the notice.
+  .refine((value) => value.approve || value.note !== "", {
+    path: ["note"],
+    message: "写一下要改什么",
+  });
 const settingsSchema = z.strictObject({
   enabled: z.boolean(),
   version: z.number().int().positive(),
