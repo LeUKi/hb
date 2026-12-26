@@ -240,6 +240,7 @@ async function mockHongbao(
         ...state.recipients,
         {
           ...recipient(viewer.username, 6),
+          id: state.claim.id,
           displayName: viewer.displayName,
           claimedAt: state.claim.claimedAt,
         },
@@ -291,7 +292,15 @@ async function mockHongbao(
         json: {
           items: state.recipients,
           nextCursor: null,
-          titles: { highestClaimIds: [], lowestClaimIds: [] },
+          // As the server: a row's title is one of these.
+          titles: {
+            highestClaimIds: state.recipients
+              .filter((item) => item.title === "highest")
+              .map((item) => item.id),
+            lowestClaimIds: state.recipients
+              .filter((item) => item.title === "lowest")
+              .map((item) => item.id),
+          },
         },
       });
     if (rest === "/claim" && request.method() === "POST") {
