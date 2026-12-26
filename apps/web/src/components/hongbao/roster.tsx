@@ -8,10 +8,12 @@ import { ChevronDown, KeyRound, RotateCw } from "lucide-react";
 import { AnimatePresence } from "motion/react";
 import {
   type CSSProperties,
+  memo,
   type ReactElement,
   useEffect,
   useState,
 } from "react";
+import { cn } from "../../lib/cn";
 import type { RosterRow } from "../../lib/hongbao";
 import { payoutLabel } from "../../lib/payment-display";
 import { agoLabel, fullTime, sinceOpen } from "../../lib/roster-time";
@@ -252,7 +254,15 @@ function RowLine({
       >
         {/* The column heads are hidden from screen readers (the list
               scrolls apart from them): each cell names itself. */}
-        <span className="text-right font-mono text-xs text-ink-3 tabular-nums">
+        <span
+          className={cn(
+            "font-mono text-xs tabular-nums",
+            kind !== "registrations" && row.rank <= 3
+              ? "rank-medal justify-self-end"
+              : "text-right text-ink-3",
+          )}
+          data-rank={row.rank}
+        >
           <span className="sr-only">第</span>
           {row.rank}
           <span className="sr-only">位</span>
@@ -392,13 +402,17 @@ function RowLine({
   );
 }
 
-function Row(props: RowProps) {
+/**
+ * One of the 名单. A long one renders again with every read of its 红包: only
+ * a row that changed does.
+ */
+const Row = memo(function Row(props: RowProps) {
   return (
     <ListItem>
       <RowLine {...props} />
     </ListItem>
   );
-}
+});
 
 /**
  * The viewer's own row, under the column heads while it is pages down: which
@@ -431,6 +445,7 @@ export function RosterList({
   detailOf,
   passwordsShown = true,
   onPayment,
+  arriving,
 }: {
   rows: RosterRow[];
   list: LazyList;
@@ -445,6 +460,8 @@ export function RosterList({
   /** The 口令 on those lines: hidden while the 红包 runs, until asked. */
   passwordsShown?: boolean;
   onPayment?: (id: string) => void;
+  /** While the panel opens (useArrivingRows): its rows come up in turn. */
+  arriving?: string;
 }) {
   if (rows.length === 0 && list.state === "done")
     return (
@@ -459,7 +476,7 @@ export function RosterList({
   return (
     <>
       <ol
-        className="grid px-2 py-1"
+        className={cn("grid px-2 py-1", arriving)}
         aria-busy={list.state === "loading" || undefined}
       >
         <AnimatePresence initial={false}>
@@ -495,11 +512,14 @@ export function ChallengerList({
   items,
   list,
   viewer,
+  arriving,
 }: {
   items: JudgeChallenger[];
   list: LazyList;
   /** The viewer's username: their own row is marked "你". */
   viewer: string | null;
+  /** As RosterList's. */
+  arriving?: string;
 }) {
   const [now, setNow] = useState(Date.now);
   useEffect(() => {
@@ -513,7 +533,7 @@ export function ChallengerList({
   return (
     <>
       <ol
-        className="grid px-2 py-1"
+        className={cn("grid px-2 py-1", arriving)}
         aria-busy={list.state === "loading" || undefined}
       >
         <AnimatePresence initial={false}>

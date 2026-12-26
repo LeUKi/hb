@@ -388,14 +388,15 @@ export const noticeRoutes = new Hono<ApiContext>()
         "INVALID_MINI_SETTINGS",
         input.error.issues[0]?.message ?? "设置无效",
       );
-    const { expectedVersion, noticesOn, kinds, board } = input.data;
+    const { expectedVersion, noticesOn, kinds, sendOn, board } = input.data;
     const saved = await c.env.DB.prepare(
-      `UPDATE mini_settings SET notices_on=?,kinds_off=?,board=?,version=version+1,updated_by=?,updated_at=?
+      `UPDATE mini_settings SET notices_on=?,kinds_off=?,send_on=COALESCE(?,send_on),board=?,version=version+1,updated_by=?,updated_at=?
        WHERE id='global' AND version=?`,
     )
       .bind(
         noticesOn ? 1 : 0,
         JSON.stringify(MINI_NOTICE_KINDS.filter((kind) => !kinds[kind])),
+        sendOn === undefined ? null : Number(sendOn),
         JSON.stringify(board),
         session.user.id,
         Date.now(),

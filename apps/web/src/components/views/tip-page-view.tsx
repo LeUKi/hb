@@ -11,6 +11,7 @@ import {
   useTipPay,
   useTipReceipt,
 } from "../../lib/tips";
+import { OrderMark } from "../balance/order-mark";
 import { InfoList, Page, PageHeader, PageSection, Panel } from "../page/page";
 import { PageLoad, queryLoad } from "../page/page-state";
 import { TipCardView } from "../tips/tip-card";
@@ -23,9 +24,8 @@ import {
 import { Button } from "../ui/button";
 import { ButtonLink } from "../ui/button-link";
 import { CopyButton } from "../ui/copy-button";
-import { MorphLabel, RollingNumber } from "../ui/morph-label";
+import { MorphLabel, RollingNumber, RollingText } from "../ui/morph-label";
 import { Reveal } from "../ui/reveal";
-import { StatusChip } from "../ui/status-chip";
 import { MessageView } from "./message-view";
 
 // A 打赏卡's own page (/☕/<卡号>, docs/tip-design.md §2): the card as it is
@@ -213,17 +213,25 @@ export function TipReceiptView({ code, id }: { code: string; id: string }) {
           />
           <Panel className="flex flex-col gap-4 p-5">
             <div className="flex flex-wrap items-center justify-between gap-3">
-              <p className="text-2xl font-semibold tabular-nums">{amount}</p>
-              <StatusChip tone={standing[status].tone} dot>
+              <p className="text-2xl font-semibold tabular-nums">
+                <RollingText arrive text={amount} />
+              </p>
+              <OrderMark
+                key={receipt.id}
+                id={receipt.id}
+                tone={standing[status].tone}
+                done={status === "done"}
+                at={receipt.doneAt}
+              >
                 {standing[status].text}
-              </StatusChip>
+              </OrderMark>
             </div>
             <p role="status" className="text-sm text-ink-2">
               <MorphLabel fit={false}>
                 {outcomeText(receipt, tip, owns)}
               </MorphLabel>
             </p>
-            {(askable || retry || more) && (
+            <Reveal show={askable || retry || more}>
               <div className="flex flex-wrap items-center gap-2">
                 {payable && (
                   <Button
@@ -258,7 +266,7 @@ export function TipReceiptView({ code, id }: { code: string; id: string }) {
                 )}
                 {status === "pending" && retry && tipAgain}
               </div>
-            )}
+            </Reveal>
             <Reveal show={problem !== null}>
               <p role="alert" className="text-sm text-danger">
                 {problem}

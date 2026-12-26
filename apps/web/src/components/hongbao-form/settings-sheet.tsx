@@ -386,7 +386,7 @@ export function SettingsSheet({
                     type="button"
                     aria-haspopup="dialog"
                     onClick={openAt.onOpen}
-                    className="-mx-3 flex min-h-12 items-center gap-3 px-3 text-left transition-colors hover:bg-fill-2"
+                    className="-mx-3 flex min-h-12 items-center gap-3 px-3 text-left press hover:bg-fill-2"
                   >
                     <span className="grid min-w-0 flex-1">
                       <span className="text-sm font-medium text-ink">
@@ -400,7 +400,10 @@ export function SettingsSheet({
                     </span>
                     <span className="flex shrink-0 items-center text-sm text-accent-ink">
                       改
-                      <ChevronRight className="size-4" aria-hidden="true" />
+                      <ChevronRight
+                        className="lead-on size-4"
+                        aria-hidden="true"
+                      />
                     </span>
                   </button>
                 </Squircle>
@@ -552,7 +555,7 @@ export function SettingsSheet({
                       data-note={item.key}
                       aria-haspopup="dialog"
                       onClick={() => setEditing(item.key)}
-                      className="-mx-3 flex min-h-12 items-center gap-3 px-3 text-left transition-colors hover:bg-fill-2"
+                      className="-mx-3 flex min-h-12 items-center gap-3 px-3 text-left press hover:bg-fill-2"
                     >
                       <span className="grid min-w-0 flex-1">
                         <span className="text-sm font-medium text-ink">
@@ -568,7 +571,10 @@ export function SettingsSheet({
                       </span>
                       <span className="flex shrink-0 items-center text-sm text-accent-ink">
                         编辑
-                        <ChevronRight className="size-4" aria-hidden="true" />
+                        <ChevronRight
+                          className="lead-on size-4"
+                          aria-hidden="true"
+                        />
                       </span>
                     </button>
                   </Squircle>

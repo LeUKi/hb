@@ -526,9 +526,17 @@ export type RosterRow = {
  * best prize first.
  */
 export type Roster =
-  | { kind: "claims"; rows: RosterRow[] }
+  | { kind: "claims"; rows: RosterRow[]; luck?: LuckTitles }
   | { kind: "registrations"; rows: RosterRow[] }
-  | { kind: "draw"; winners: RosterRow[]; registrations: RosterRow[] };
+  | {
+      kind: "draw";
+      winners: RosterRow[];
+      registrations: RosterRow[];
+      luck?: LuckTitles;
+    };
+
+/** Whose shares are 手气王 and 手气亡, over the whole 名单. */
+type LuckTitles = NonNullable<PublicRecipientList["titles"]>;
 
 /**
  * The roster as the cover and the 名单弹窗 show it. Winners come from the
@@ -538,11 +546,12 @@ export function rosterOf(
   view: PublicView,
   claims: RosterRow[],
   registrations: RosterRow[],
+  luck?: LuckTitles,
 ): Roster {
-  if (!view.draw) return { kind: "claims", rows: claims };
+  if (!view.draw) return { kind: "claims", rows: claims, luck };
   if (view.draw.state !== "completed")
     return { kind: "registrations", rows: registrations };
-  return { kind: "draw", winners: claims, registrations };
+  return { kind: "draw", winners: claims, registrations, luck };
 }
 
 /** Why a 口令 is known to this viewer, in the order the labels win. */
@@ -651,16 +660,18 @@ function claimed(claim: ClaimDetail, titles: RosterTitle[]): Mine {
   };
 }
 
-/** One claim's titles without its row: 自领的屑, 手气王 or 手气亡. */
-function ownTitles(
-  claim: ClaimDetail,
-  luck: PublicRecipientList["titles"],
-): RosterTitle[] {
-  if (claim.self) return ["self"];
-  if (luck?.highestClaimIds.includes(claim.id)) return ["highest"];
-  if (luck?.lowestClaimIds.includes(claim.id)) return ["lowest"];
-  return [];
-}
+/** 手气王 or 手气亡 of one share, wherever its row is in the 名单. */
+export const luckOf = (
+  luck: LuckTitles | undefined,
+  claimId: string | undefined,
+): RosterTitle[] =>
+  claimId === undefined
+    ? []
+    : luck?.highestClaimIds.includes(claimId)
+      ? ["highest"]
+      : luck?.lowestClaimIds.includes(claimId)
+        ? ["lowest"]
+        : [];
 
 /**
  * Whether the end may still change the viewer's 手气王 / 手气亡, so their page
@@ -684,21 +695,27 @@ export function mayTakeTitle(
 }
 
 /**
- * The viewer's own claim or sign-up, with their titles: as their row in the
- * roster has them, or, while it is pages down, from who has 手气王 and 手气亡
- * in all of it (`luck`, which every page of the public list says; 手速王 is
- * always on the first page).
+ * The viewer's own claim or sign-up, with their titles: 手气王 and 手气亡 from
+ * who has them in all of the 名单 (its own row may be pages down), the others
+ * from that row (手速王 is always on the first page).
  */
 export function mineOf(
   participation: Partial<ActivityParticipationResponse> | null | undefined,
   view: PublicView,
   roster: Roster,
-  luck?: PublicRecipientList["titles"],
 ): Mine | null {
   const rows = roster.kind === "draw" ? roster.winners : roster.rows;
-  const own = participation?.registration?.claim ?? participation?.claim;
-  const titles =
-    rows.find((row) => row.you)?.titles ?? (own ? ownTitles(own, luck) : []);
+  const share = participation?.registration?.claim ?? participation?.claim;
+  const own =
+    rows.find((row) => row.you)?.titles ?? (share?.self ? ["self"] : []);
+  const luck = roster.kind === "registrations" ? undefined : roster.luck;
+  const titles: RosterTitle[] =
+    luck && !share?.self
+      ? [
+          ...luckOf(luck, share?.id),
+          ...own.filter((title) => title !== "highest" && title !== "lowest"),
+        ]
+      : own;
   if (participation?.claim && !participation.registration)
     return claimed(participation.claim, titles);
   const registration = participation?.registration;

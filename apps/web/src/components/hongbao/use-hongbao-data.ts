@@ -153,8 +153,10 @@ function useRosterFollow(
   },
 ) {
   const client = useQueryClient();
+  // A 代码判定 红包 with many people is settled for a while after its end:
+  // 手气王 is known once that is done.
   const stage = activity
-    ? `${activity.status}|${activity.draw?.state ?? ""}`
+    ? `${activity.status}|${activity.draw?.state ?? ""}|${activity.judge?.settling ? "settling" : ""}`
     : null;
   const signature =
     activity && stage !== null
@@ -356,11 +358,13 @@ export function useHongbaoPageData(id: string) {
     activity?.status === "draft" ? LIST_POLL_MS : false,
   );
   // The sender's too: they may take a share of their own (自领,
-  // docs/self-claim-design.md).
+  // docs/self-claim-design.md). Read beside the public read, not after it:
+  // a round trip later, a page already taken part in came with its big
+  // cover and folded it. Not where the public read failed (none there).
   const participationQuery = useCurrentParticipation(
     userId ?? "",
     id,
-    Boolean(activity && userId),
+    Boolean(userId && (activity || publicQuery.isPending)),
     activity?.draw?.state,
     live,
   );
@@ -477,7 +481,7 @@ export function useHongbaoPageData(id: string) {
   let data: HongbaoData | null = null;
   if (activity && ready) {
     const view = publicViewOf(activity);
-    const roster = rosterOf(view, claims.rows, registrations.rows);
+    const roster = rosterOf(view, claims.rows, registrations.rows, claims.luck);
     data = {
       activity: hongbaoOf(activity, managed),
       view,
@@ -492,12 +496,7 @@ export function useHongbaoPageData(id: string) {
             }
           : null,
       ),
-      mine: mineOf(
-        participationQuery.data,
-        view,
-        roster,
-        claims.query.data?.pages[0]?.titles,
-      ),
+      mine: mineOf(participationQuery.data, view, roster),
       standing: participationQuery.data?.standing ?? null,
       waiting: participationQuery.data?.waiting ?? null,
       blocked: participationQuery.data?.blocked === true,
@@ -534,6 +533,8 @@ export function useHongbaoPageData(id: string) {
     load: author
       ? queriesLoad(publicQuery, managedQuery)
       : queriesLoad(publicQuery),
+    /** The viewer's own part is still being read. */
+    partLoading: participationQuery.isLoading,
     rosterLists: { claims, registrations },
   };
 }

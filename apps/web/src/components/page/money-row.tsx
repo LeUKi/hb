@@ -147,7 +147,7 @@ export function MoneyRow({
           <a
             href={href}
             onClick={(event) => onLinkClick(event, onGo)}
-            className={cn(shape, "transition-colors hover:bg-fill-2")}
+            className={cn(shape, "press hover:bg-fill-2")}
           >
             {body}
           </a>
@@ -157,7 +157,7 @@ export function MoneyRow({
           <button
             type="button"
             onClick={onOpen}
-            className={cn(shape, "transition-colors hover:bg-fill-2")}
+            className={cn(shape, "press hover:bg-fill-2")}
           >
             {body}
           </button>

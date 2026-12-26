@@ -1,8 +1,9 @@
-import { MINI_HOP_PATH } from "@hb/contracts";
+import { forumHref, MINI_HOP_PATH } from "@hb/contracts";
 import { ExternalLink } from "lucide-react";
 import { useState } from "react";
 import { Button } from "@/components/ui/button";
 import { MorphLabel } from "@/components/ui/morph-label";
+import { activityShareUrl } from "@/lib/emoji-links";
 import { hop } from "./api";
 import type { MiniSdk } from "./sdk";
 
@@ -11,6 +12,16 @@ export const SITE = __HB_ORIGIN__;
 
 /** The one address the 社区 opens for this app (manifest.json `links`). */
 const GO = `${SITE}${MINI_HOP_PATH}`;
+
+/**
+ * A 红包's link on 红包站 to copy: likely pasted into a post here, so as
+ * 分享 writes links into posts, no emoji in it (forumHref; a community iOS
+ * client crashed on them). 红包站 reads either form.
+ */
+export const siteLink = (id: string) => forumHref(activityShareUrl(id, SITE));
+
+/** The same 红包's page as a path on 红包站, for 中转. */
+export const sitePath = (id: string) => new URL(siteLink(id)).pathname;
 
 export type Opened = "opened" | "cancelled" | "failed";
 

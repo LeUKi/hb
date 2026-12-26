@@ -15,6 +15,7 @@ import { createPortal } from "react-dom";
 import { ease, useReducedMotionPref } from "../../lib/motion";
 import { windowDialogsAtom } from "../../lib/store";
 import { radius, Squircle, SquirclePlate } from "../ui/squircle";
+import { dialogMotion, useGrowFrom } from "./grow-from";
 import { nudge, useOutsideClick } from "./outside-click";
 import { WindowClip } from "./window-clip";
 import { useWindowInfo } from "./window-info";
@@ -125,6 +126,7 @@ export function WindowDialog({
   const reduced = useReducedMotionPref();
   const panelRef = useRef<HTMLDivElement>(null);
   const returnTo = useRef<HTMLElement | null>(null);
+  useGrowFrom(panelRef, open && host !== null);
 
   useLayoutEffect(() => {
     setHost(document.querySelector<HTMLElement>("[data-window-layer]"));
@@ -237,23 +239,11 @@ export function WindowDialog({
                 compact ? "max-h-[85%]" : "max-h-[min(42rem,100%)]"
               }`}
               style={compact ? undefined : { maxWidth: width }}
-              initial={
-                compact
-                  ? { y: reduced ? 0 : 24 }
-                  : { scale: reduced ? 1 : 0.96 }
-              }
-              animate={compact ? { y: 0 } : { scale: 1 }}
-              exit={{
-                ...(compact
-                  ? { y: reduced ? 0 : 16 }
-                  : { scale: reduced ? 1 : 0.97 }),
-                transition: { duration: reduced ? 0 : 0.12 },
-              }}
+              {...dialogMotion(compact, reduced)}
               // The window turning narrow or wide while it is open: from the
               // middle to the bottom (or back), its width tweened, its words
               // rewrapping, never stretched (布局补间).
               data-morph="panel"
-              transition={{ duration: reduced ? 0 : 0.2, ease }}
             >
               <SquirclePlate
                 className="pop-plate"

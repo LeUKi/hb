@@ -84,6 +84,9 @@ export function useBootGone() {
   return useSyncExternalStore(subscribeGone, () => bootGone);
 }
 
+/** Whether the loader has left the screen, now. */
+export const isBootGone = () => bootGone;
+
 /** The longest the loader waits for the identity check (02 §8). */
 const identityWait = 8000;
 

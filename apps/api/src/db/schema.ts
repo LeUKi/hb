@@ -3968,6 +3968,8 @@ export const miniSettings = sqliteTable(
       .default(false),
     /** The kinds turned off, as JSON (MINI_NOTICE_KINDS). */
     kindsOff: text("kinds_off").notNull().default("[]"),
+    /** 发红包 in the app (docs/mini-app-design.md §13). */
+    sendOn: integer("send_on", { mode: "boolean" }).notNull().default(false),
     /** 公告, as JSON (MiniBoardEntry[]). */
     board: text("board").notNull().default("[]"),
     version: integer("version").notNull().default(1),

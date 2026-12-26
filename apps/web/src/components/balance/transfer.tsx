@@ -32,6 +32,7 @@ import {
   writeFailureText,
 } from "../../lib/balance";
 import { cn } from "../../lib/cn";
+import { goldWhenSeen } from "../../lib/gold";
 import { clockSeconds, fullTime } from "../../lib/roster-time";
 import type { SessionUser } from "../../lib/session";
 import { MoneyRow, RowIcon } from "../page/money-row";
@@ -49,6 +50,7 @@ import { Reveal, Swap } from "../ui/reveal";
 import { StatusChip } from "../ui/status-chip";
 import { useSettled } from "../views/admin/admin-frame";
 import { AvailableLine } from "./available-line";
+import { DoneDisc } from "./order-mark";
 import { PlusBadge } from "./plus";
 import {
   checkoutState,
@@ -345,6 +347,14 @@ export function TransferDialog({
   const [done, setDone] = useState<BalanceTransfer | null>(null);
   // The 已转给 line, focused once the confirmation has gone (below).
   const result = useRef<HTMLParagraphElement>(null);
+  // 到账 there and then: gold off its ✓, once the confirmation over it has
+  // gone. One sent on to Credit 站 is only on its way: neither.
+  const mark = useRef<HTMLSpanElement>(null);
+  const arrived = done?.destination === "balance" && done.status === "sent";
+  useEffect(() => {
+    if (!arrived) return;
+    return goldWhenSeen(() => mark.current, { delay: 300 });
+  }, [arrived]);
   // Looked up once typing pauses (0.3 s), not on every key.
   const settledName = useSettled(username);
   const preview = useRecipient(user.id, settledName);
@@ -536,15 +546,18 @@ export function TransferDialog({
         {done ? (
           // Put in with its words, a status line is often not read out:
           // focus comes here instead, which reads it (sweep 2026-11-21 I8).
-          <p
-            ref={result}
-            tabIndex={-1}
-            className="text-sm text-ink outline-none"
-          >
-            {done.destination === "credit"
-              ? `已提交，正在发到 @${done.counterpart.username} 的 Credit 账户。`
-              : `已转给 @${done.counterpart.username} ${fishText(done.amountMinor)} 🐟。`}
-          </p>
+          <div className="flex items-center gap-3">
+            {arrived && <DoneDisc ref={mark} />}
+            <p
+              ref={result}
+              tabIndex={-1}
+              className="min-w-0 text-sm text-ink outline-none"
+            >
+              {done.destination === "credit"
+                ? `已提交，正在发到 @${done.counterpart.username} 的 Credit 账户。`
+                : `已转给 @${done.counterpart.username} ${fishText(done.amountMinor)} 🐟。`}
+            </p>
+          </div>
         ) : (
           <div className="grid gap-4">
             <Field label="收款人" htmlFor={ids.name}>
@@ -642,7 +655,10 @@ export function TransferDialog({
                 placeholder="0.00"
                 onChange={(event) => setTyped(event.target.value)}
               />
-              <Swap id={checkout ? "checkout" : "balance"}>
+              <Swap
+                id={checkout ? "checkout" : "balance"}
+                place={checkout ? 1 : 0}
+              >
                 {checkout ? (
                   <div className="grid gap-1 text-xs text-ink-3">
                     <p>

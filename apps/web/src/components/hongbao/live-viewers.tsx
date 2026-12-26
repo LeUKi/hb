@@ -17,6 +17,7 @@ import { liveViewersAtom } from "../../lib/live-state";
 import { ease, useReducedMotionPref } from "../../lib/motion";
 import { clockLabel } from "../../lib/roster-time";
 import { readViewers, viewersKey } from "../../lib/viewers";
+import { popMotion } from "../shell/grow-from";
 import { buttonHeight, buttonRadius, useButtonShape } from "../ui/button";
 import { MorphLabel, RollingNumber } from "../ui/morph-label";
 import { PopLayer, tabOut } from "../ui/popover";
@@ -238,7 +239,13 @@ function ViewersCard({
   const reduced = useReducedMotionPref();
   const card = useRef<HTMLDivElement>(null);
   const [host, setHost] = useState<HTMLElement | null>(null);
-  const [place, setPlace] = useState<{ x: number; y: number; width: number }>();
+  const [place, setPlace] = useState<{
+    x: number;
+    y: number;
+    width: number;
+    /** The chip's middle, from the card's left: it grows from there. */
+    from: number;
+  }>();
 
   // Under the chip, its left edges lined up, inside the window.
   useLayoutEffect(() => {
@@ -251,7 +258,12 @@ function ViewersCard({
     const at = target.getBoundingClientRect();
     const width = Math.min(CARD_WIDTH, box.width - 16);
     const x = Math.min(Math.max(8, at.left - box.left), box.width - width - 8);
-    setPlace({ x, y: at.bottom - box.top + 8, width });
+    setPlace({
+      x,
+      y: at.bottom - box.top + 8,
+      width,
+      from: at.left - box.left + at.width / 2 - x,
+    });
   }, [open, anchor]);
 
   const latestClose = useRef(onClose);
@@ -323,16 +335,9 @@ function ViewersCard({
             left: place.x,
             top: place.y,
             width: place.width,
-            transformOrigin: "top left",
+            transformOrigin: `${place.from}px 0`,
           }}
-          initial={{ opacity: 0, scale: reduced ? 1 : 0.96 }}
-          animate={{ opacity: 1, scale: 1 }}
-          exit={{
-            opacity: 0,
-            scale: reduced ? 1 : 0.97,
-            transition: { duration: reduced ? 0 : 0.1 },
-          }}
-          transition={{ duration: reduced ? 0 : 0.16, ease }}
+          {...popMotion(reduced)}
         >
           <SquirclePlate className="pop-plate" radius={radius.pop} />
           <Squircle radius={radius.pop}>

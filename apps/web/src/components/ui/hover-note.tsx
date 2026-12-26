@@ -7,7 +7,8 @@ import {
   useRef,
   useState,
 } from "react";
-import { ease, useReducedMotionPref } from "../../lib/motion";
+import { useReducedMotionPref } from "../../lib/motion";
+import { popMotion } from "../shell/grow-from";
 import { radius, Squircle, SquirclePlate } from "./squircle";
 
 /** The note's least gap to the window's edge. */
@@ -40,6 +41,8 @@ export function HoverNote({
   const wrap = useRef<HTMLSpanElement>(null);
   const bubble = useRef<HTMLSpanElement>(null);
   const [shift, setShift] = useState(0);
+  // The tag's middle, from the note's left: it grows from there.
+  const [from, setFrom] = useState(0);
 
   // Kept 8px inside the window, as TagHint's bubble is: on a phone the
   // edit page's tag wraps to the left of its row, and a note lined up with
@@ -63,6 +66,7 @@ export function HoverNote({
       box.right - EDGE - width,
     );
     setShift(left - natural);
+    setFrom(at.left + at.width / 2 - left);
   }, [open, align]);
 
   // A tap doesn't focus a button on iPhone Safari, so no blur unpins the
@@ -131,19 +135,10 @@ export function HoverNote({
             ref={bubble}
             aria-hidden="true"
             className={`pointer-events-none absolute top-full z-30 mt-2 w-max max-w-[min(16rem,calc(100vw-1rem))] ${
-              align === "end"
-                ? "right-0 origin-top-right"
-                : "left-0 origin-top-left"
+              align === "end" ? "right-0" : "left-0"
             }`}
-            initial={{
-              opacity: 0,
-              scale: reduced ? 1 : 0.96,
-              y: reduced ? 0 : -2,
-            }}
-            animate={{ opacity: 1, scale: 1, y: 0 }}
-            exit={{ opacity: 0, transition: { duration: reduced ? 0 : 0.1 } }}
-            transition={{ duration: reduced ? 0 : 0.14, ease }}
-            style={{ x: shift }}
+            {...popMotion(reduced)}
+            style={{ x: shift, transformOrigin: `${from}px 0` }}
           >
             <SquirclePlate className="pop-plate" radius={radius.row} />
             <Squircle radius={radius.row}>

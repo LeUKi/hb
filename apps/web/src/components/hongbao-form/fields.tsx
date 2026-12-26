@@ -45,6 +45,7 @@ import {
   TextInput,
   WrapInput,
 } from "../ui/field";
+import { RollingNumber, RollingText } from "../ui/morph-label";
 import { Reveal, RevealInline, Swap } from "../ui/reveal";
 import { radius, Squircle } from "../ui/squircle";
 import {
@@ -224,7 +225,7 @@ export function QuietLine({
         aria-haspopup="dialog"
         onClick={onOpen}
         className={cn(
-          "flex min-h-11 w-full items-center gap-3 px-3 text-left text-sm transition-colors hover:bg-fill-2",
+          "flex min-h-11 w-full items-center gap-3 px-3 text-left text-sm press hover:bg-fill-2",
           error ? "text-danger" : "text-ink-2",
         )}
       >
@@ -234,7 +235,7 @@ export function QuietLine({
         </span>
         <span className="flex shrink-0 items-center text-accent-ink">
           {action}
-          <ChevronRight className="size-4" aria-hidden="true" />
+          <ChevronRight className="lead-on size-4" aria-hidden="true" />
         </span>
       </button>
     </Squircle>
@@ -433,7 +434,8 @@ export function AmountFields({
                 ? "总奖池"
                 : "总额"}{" "}
             <span className="text-base font-semibold text-ink tabular-nums">
-              {shownAmount(total, money).text}
+              {/* It rolls as the amounts are typed (11-motion). */}
+              <RollingNumber value={shownAmount(total, money).text} />
             </span>{" "}
             {money.unit}
           </span>
@@ -448,11 +450,15 @@ export function AmountFields({
         )}
         <span className="text-ink-3">
           ·{" "}
-          {form.mode === "code"
-            ? "谁领多少由判定器定"
-            : shares !== null
-              ? `${shares} ${form.mode === "timed_draw" ? "个名额" : "份"}`
-              : "份数未填"}
+          {form.mode === "code" ? (
+            "谁领多少由判定器定"
+          ) : shares !== null ? (
+            <RollingText
+              text={`${shares} ${form.mode === "timed_draw" ? "个名额" : "份"}`}
+            />
+          ) : (
+            "份数未填"
+          )}
           {unit !== null && ` · 每份 ${amountText(unit, money)}`}
         </span>
       </p>
@@ -832,6 +838,8 @@ export function PasswordList({
   // Rows that cannot change, and whether rows can be added.
   const fixedRows = locked ? (kept ?? form.passwords.length) : 0;
   const adding = !locked || kept !== undefined;
+  // Rows past these were added since the list showed: they come up.
+  const [atFirst] = useState(form.passwords.length);
   const setAt = (index: number, value: string) =>
     update((current) => ({
       ...current,
@@ -910,8 +918,14 @@ export function PasswordList({
             : password.length > 0 && optimizePassword(password) !== password;
           return (
             // Rows are only added at the end and removed by position.
-            // biome-ignore lint/suspicious/noArrayIndexKey: see above
-            <li key={index} className="flex flex-col gap-1">
+            <li
+              // biome-ignore lint/suspicious/noArrayIndexKey: see above
+              key={index}
+              className={cn(
+                "flex flex-col gap-1",
+                index >= atFirst && "row-added",
+              )}
+            >
               <div className="flex items-center gap-2">
                 {/* A long 口令 wraps: the whole of it in view while typing. */}
                 <WrapInput

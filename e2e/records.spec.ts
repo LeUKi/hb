@@ -956,3 +956,116 @@ test.describe("账号资料", () => {
     );
   });
 });
+
+// 点开 (docs/redesign/05 §12a): a card's red grows into its page's cover, and
+// Back shrinks it into the card. Either way nothing of it may stay behind.
+test.describe("点开", () => {
+  const plain = "77777777-7777-4777-8777-777777777777";
+  const code = "88888888-8888-4888-8888-888888888888";
+  const path = (id: string) => `/🧧/${encodeActivityEmoji(id)}`;
+
+  async function square(page: Page) {
+    await mockSession(page, null);
+    const cards = [
+      card(plain, "周末红包"),
+      card(code, "猜数字", {
+        participationMode: "code",
+        reward: { mode: "code", totalAmount: "20.00" },
+      }),
+    ];
+    await page.route("**/api/discovery/activities?**", (route) =>
+      route.fulfill({
+        json: {
+          items: cards,
+          nextCursor: null,
+          total: cards.length,
+        } satisfies DiscoveryList,
+      }),
+    );
+    for (const { myClaim: _, ...activity } of cards)
+      await page.route(`**/api/activities/${activity.id}`, (route) =>
+        route.fulfill({ json: { activity: { ...activity, beforeInfo: "" } } }),
+      );
+    // Counts the travelling layers from the first page on.
+    await page.addInitScript(() => {
+      const seen = { flights: 0 };
+      (window as unknown as { hbFlown: typeof seen }).hbFlown = seen;
+      new MutationObserver((records) => {
+        for (const node of records.flatMap((record) => [...record.addedNodes]))
+          if (node instanceof HTMLElement && node.matches(".hb-flight"))
+            seen.flights += 1;
+      }).observe(document, { childList: true, subtree: true });
+    });
+  }
+  const flights = (page: Page) =>
+    page.evaluate(
+      () =>
+        (window as unknown as { hbFlown: { flights: number } }).hbFlown.flights,
+    );
+  /** The layer is gone, and what it stood in for shows again. */
+  async function landed(page: Page) {
+    await expect(page.locator(".hb-flight, [data-flown]")).toHaveCount(0);
+    expect(
+      await page
+        .locator('.hb-card-cover, [data-hb-part="cover"]')
+        .evaluateAll((covers) =>
+          covers.every(
+            (cover) => getComputedStyle(cover).visibility === "visible",
+          ),
+        ),
+    ).toBe(true);
+  }
+
+  test("卡片的红长成红包皮，返回缩回卡片；落定后什么都不留下", async ({
+    page,
+  }) => {
+    await square(page);
+    await openApp(page, "/square");
+    await page.getByRole("button", { name: /周末红包/ }).click();
+    await expectPath(page, path(plain));
+    await expect(page.getByRole("heading", { name: "周末红包" })).toBeVisible();
+    await landed(page);
+    expect(await flights(page)).toBeGreaterThan(0);
+    const there = await flights(page);
+    await page.goBack();
+    await expectPath(page, "/square");
+    await expect(page.getByRole("button", { name: /周末红包/ })).toBeVisible();
+    await landed(page);
+    expect(await flights(page)).toBeGreaterThan(there);
+  });
+
+  test("半路返回也落回卡片", async ({ page }) => {
+    await square(page);
+    await openApp(page, "/square");
+    await page.getByRole("button", { name: /周末红包/ }).click();
+    await page.locator(".hb-flight").first().waitFor({ state: "attached" });
+    await page.goBack();
+    await expectPath(page, "/square");
+    await landed(page);
+    await expect(page.getByRole("button", { name: /周末红包/ })).toBeVisible();
+  });
+
+  test("代码判定的黑漆、直接打开的链接、减少动态效果：照旧淡入，不飞", async ({
+    page,
+  }) => {
+    await square(page);
+    await openApp(page, "/square");
+    await page.getByRole("button", { name: /猜数字/ }).click();
+    await expectPath(page, path(code));
+    await expect(page.getByRole("heading", { name: "猜数字" })).toBeVisible();
+    await page.goBack();
+    await expect(page.getByRole("button", { name: /猜数字/ })).toBeVisible();
+    expect(await flights(page)).toBe(0);
+    await landed(page);
+    await openApp(page, path(plain));
+    await expect(page.getByRole("heading", { name: "周末红包" })).toBeVisible();
+    expect(await flights(page)).toBe(0);
+    await page.emulateMedia({ reducedMotion: "reduce" });
+    await openApp(page, "/square");
+    await page.getByRole("button", { name: /周末红包/ }).click();
+    await expectPath(page, path(plain));
+    await expect(page.getByRole("heading", { name: "周末红包" })).toBeVisible();
+    expect(await flights(page)).toBe(0);
+    await landed(page);
+  });
+});

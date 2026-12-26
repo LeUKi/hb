@@ -1202,7 +1202,7 @@ export function Omnibox() {
             aria-hidden={!docked || undefined}
             aria-label={address.label || undefined}
             onClick={() => controller.expand(defaultScope)}
-            className="absolute inset-0 flex items-center gap-3 overflow-hidden rounded-[inherit] px-3 [corner-shape:inherit] text-left text-base transition-colors hover:bg-white/40"
+            className="press absolute inset-0 flex items-center gap-3 overflow-hidden rounded-[inherit] px-3 [corner-shape:inherit] text-left text-base hover:bg-white/40"
             initial={false}
             animate={{ opacity: docked ? 1 : 0 }}
             transition={{

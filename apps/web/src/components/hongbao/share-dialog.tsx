@@ -17,7 +17,7 @@ import { useLocation } from "@tanstack/react-router";
 import { Check, ChevronRight, Copy, Share, Tag, X } from "lucide-react";
 import { type ReactNode, useEffect, useId, useRef, useState } from "react";
 import { cn } from "../../lib/cn";
-import { coverTags } from "../../lib/cover-tags";
+import { embedShape } from "../../lib/cover-tags";
 import { activityShareUrl } from "../../lib/emoji-links";
 import { haptic } from "../../lib/haptics";
 import type {
@@ -35,6 +35,8 @@ import { useWindowInfo } from "../shell/window-info";
 import { Button } from "../ui/button";
 import { ChoiceCards, Segmented, Switch } from "../ui/field";
 import { HoverNote } from "../ui/hover-note";
+import { MorphLabel } from "../ui/morph-label";
+import { Reveal, Swap } from "../ui/reveal";
 import { radius, Squircle } from "../ui/squircle";
 import { StatusChip } from "../ui/status-chip";
 import { PanelWait } from "./panel-wait";
@@ -299,7 +301,7 @@ function useCopy() {
 function copyFace(state: CopyState, name: string) {
   return [
     state === "done" ? (
-      <Check key="done" aria-hidden="true" />
+      <Check key="done" aria-hidden="true" className="draw-tick" />
     ) : state === "failed" ? null : (
       <Copy key="copy" aria-hidden="true" />
     ),
@@ -494,7 +496,7 @@ function ShareForm({
             : "grid-cols-[minmax(0,1fr)_minmax(0,1.1fr)]"
         }`}
       >
-        <div className="grid min-w-0 content-start gap-4">
+        <div className="flex min-w-0 flex-col gap-4">
           <Segmented
             label="发到哪"
             value={choice.where}
@@ -505,29 +507,32 @@ function ShareForm({
             onChange={(where) => choose({ where })}
             stretch
           />
-          <ChoiceCards
-            label="发什么"
-            columns={1}
-            value={kind}
-            options={kinds.map((each) => ({
-              value: each,
-              ...cards[each],
-              // Linking to the site's post, it does not lead off the forum.
-              ...(each === "link" && choice.post
-                ? { description: "不直接链到站外，整段粘贴就能打开" }
-                : {}),
-              // 代码判定 and a human check are claimed on 红包站 itself.
-              ...(each === "mini" &&
-              (activity.participation === "code" || activity.humanCheck)
-                ? { description: "嵌入帖子，这个红包要到红包站领" }
-                : {}),
-              ...(over && overDescriptions[each]
-                ? { description: overDescriptions[each] }
-                : {}),
-            }))}
-            onChange={(next) => choose({ kind: next })}
-          />
-          {withPassword(kind) && passwords.known.length > 1 && (
+          {/* The way 发到哪 went (11-motion §3). */}
+          <Swap id={choice.where} place={choice.where === "forum" ? 0 : 1}>
+            <ChoiceCards
+              label="发什么"
+              columns={1}
+              value={kind}
+              options={kinds.map((each) => ({
+                value: each,
+                ...cards[each],
+                // Linking to the site's post, it does not lead off the forum.
+                ...(each === "link" && choice.post
+                  ? { description: "不直接链到站外，整段粘贴就能打开" }
+                  : {}),
+                // 代码判定 and a human check are claimed on 红包站 itself.
+                ...(each === "mini" &&
+                (activity.participation === "code" || activity.humanCheck)
+                  ? { description: "嵌入帖子，这个红包要到红包站领" }
+                  : {}),
+                ...(over && overDescriptions[each]
+                  ? { description: overDescriptions[each] }
+                  : {}),
+              }))}
+              onChange={(next) => choose({ kind: next })}
+            />
+          </Swap>
+          <Reveal show={withPassword(kind) && passwords.known.length > 1}>
             <Option label="口令">
               {passwords.known.length > PICKER_SEGMENTS ? (
                 <PasswordPicker
@@ -547,8 +552,8 @@ function ShareForm({
                 />
               )}
             </Option>
-          )}
-          {kind === "image" && (
+          </Reveal>
+          <Reveal show={kind === "image"}>
             <Option label="大小">
               <Segmented
                 label="大小"
@@ -560,44 +565,50 @@ function ShareForm({
                 onChange={(width) => choose({ width: Number(width) })}
               />
             </Option>
-          )}
-          {choice.where === "forum" && kind !== "mini" && !toPage && (
+          </Reveal>
+          <Reveal show={choice.where === "forum" && kind !== "mini" && !toPage}>
             <Switch
               checked={choice.post}
               onChange={(post) => choose({ post })}
               label="改链到社区里的红包站主贴"
               description="默认链到本站"
             />
-          )}
+          </Reveal>
         </div>
         <section
           aria-labelledby={`${rawId}-preview`}
-          className="grid min-w-0 content-start gap-2"
+          className="flex min-w-0 flex-col gap-2"
         >
           <h3
             id={`${rawId}-preview`}
             className="text-sm font-medium text-ink-3"
           >
-            {choice.where === "forum" ? "在帖子里的样子" : "复制出去的文字"}
+            <MorphLabel fit={false}>
+              {choice.where === "forum" ? "在帖子里的样子" : "复制出去的文字"}
+            </MorphLabel>
           </h3>
           {/* The panel every page has: a squircle (04 §8), not a plain
               rounded box (sweep 2026-11-21). */}
-          <Panel className="grid min-w-0 gap-2 px-4 py-3.5">
-            {kind === "image" ? (
-              <ImagePreview activity={activity} size={size} param={link} />
-            ) : kind === "mini" ? (
-              <MiniPreview activity={activity} over={over} />
-            ) : choice.where === "forum" ? (
-              <PostPreview text={text} />
-            ) : (
-              <p className="text-sm whitespace-pre-wrap break-all text-ink">
-                {text}
-              </p>
-            )}
+          <Panel className="min-w-0 px-4 py-3.5">
+            <Swap id={kind}>
+              <div className="grid min-w-0 gap-2">
+                {kind === "image" ? (
+                  <ImagePreview activity={activity} size={size} param={link} />
+                ) : kind === "mini" ? (
+                  <MiniPreview activity={activity} over={over} />
+                ) : choice.where === "forum" ? (
+                  <PostPreview text={text} />
+                ) : (
+                  <p className="text-sm whitespace-pre-wrap break-all text-ink">
+                    {text}
+                  </p>
+                )}
+              </div>
+            </Swap>
           </Panel>
-          {choice.where === "forum" && (
+          <Reveal show={choice.where === "forum"}>
             <div className="flex min-w-0 items-center justify-between gap-3">
-              <span className="min-w-0 text-xs text-ink-3">
+              <MorphLabel fit={false} className="min-w-0 text-xs text-ink-3">
                 {kind === "mini"
                   ? over
                     ? "帖子里直接显示这个红包的结果"
@@ -611,7 +622,7 @@ function ShareForm({
                     : choice.post
                       ? "“红包站”链到社区里的红包站主贴"
                       : "“红包页”链到这个红包"}
-              </span>
+              </MorphLabel>
               <Button
                 variant="ghost"
                 size="xs"
@@ -622,7 +633,7 @@ function ShareForm({
                 <ChevronRight aria-hidden="true" />
               </Button>
             </div>
-          )}
+          </Reveal>
         </section>
       </div>
       <footer className="flex gap-2 border-line border-t px-5 pt-3 pb-4">
@@ -729,7 +740,7 @@ function PasswordPicker({
                 if (index !== value) haptic("selection");
                 onChange(index);
               }}
-              className={`flex min-h-10 w-full items-center gap-3 px-3 py-2 text-left text-sm transition-colors ${
+              className={`flex min-h-10 w-full items-center gap-3 px-3 py-2 press text-left text-sm ${
                 index === value
                   ? // Segmented's raised face, dark included (sweep 2026-11-21).
                     "bg-raised font-medium text-ink raised"
@@ -819,18 +830,6 @@ function PostPreview({ text }: { text: string }) {
  * pane narrower than the largest scales all three alike, so they still
  * differ.
  */
-/** What sets this 红包's height in a post (miniAppEmbedHeight). */
-const embedShape = (activity: HongbaoActivity) => ({
-  participation: activity.participation,
-  humanCheck: activity.humanCheck,
-  scoped: Boolean(
-    activity.scope?.levels?.length || activity.scope?.users?.length,
-  ),
-  title: activity.title,
-  beforeInfo: activity.beforeInfo,
-  tags: coverTags(activity).map((tag) => tag.text),
-});
-
 /**
  * 社区小程序 in a post, roughly: the 红包's cover across the post's width,
  * its seal, at the embed's height. The app itself is drawn there.

@@ -1,11 +1,13 @@
-import { motion } from "motion/react";
-import { durations, ease, useReducedMotionPref } from "../../lib/motion";
+import { useState } from "react";
+import { RollingNumber } from "../ui/morph-label";
 import { Squircle } from "../ui/squircle";
 
 /**
  * How far the 发红包 flow is: the boot loader's bar (a 6px track, gold to
  * red). The gradient stays put along the track and is uncovered as the
- * steps go by, so the bar turns from gold to red on the way.
+ * steps go by, so the bar turns from gold to red on the way; a step done
+ * also sends one light along it (11-motion). Only transforms move: the
+ * uncovered part slides out, the gradient in it slides back by as much.
  */
 export function StepProgress({
   step,
@@ -17,7 +19,9 @@ export function StepProgress({
   /** This step's title (a 玩法 may name it its own way). */
   title: string;
 }) {
-  const reduced = useReducedMotionPref();
+  // The light runs on the way on, never back or as the page opens.
+  const [last, setLast] = useState({ step, onward: false });
+  if (last.step !== step) setLast({ step, onward: step > last.step });
   const covered = 100 - (step / count) * 100;
   return (
     <div className="flex items-center gap-3 px-1">
@@ -31,17 +35,22 @@ export function StepProgress({
           aria-valuetext={`第 ${step} 步，共 ${count} 步：${title}`}
           className="step-track relative min-w-0 flex-1"
         >
-          <motion.span
+          <span
             aria-hidden="true"
-            className="step-fill absolute inset-0"
-            initial={false}
-            animate={{ clipPath: `inset(0 ${covered}% 0 0 round 3px)` }}
-            transition={{ duration: reduced ? 0 : durations.travel, ease }}
-          />
+            className="step-done"
+            style={{ translate: `${-covered}%` }}
+          >
+            <span
+              className="step-fill absolute inset-0"
+              style={{ translate: `${covered}%` }}
+            >
+              {last.onward && <span key={step} className="step-gleam" />}
+            </span>
+          </span>
         </div>
       </Squircle>
       <span className="shrink-0 text-xs text-ink-3 tabular-nums">
-        {step} / {count}
+        <RollingNumber value={step} /> / {count}
       </span>
     </div>
   );

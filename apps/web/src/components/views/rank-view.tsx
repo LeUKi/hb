@@ -8,6 +8,7 @@ import {
 import { Crown, Lock } from "lucide-react";
 import { AnimatePresence, motion } from "motion/react";
 import {
+  type CSSProperties,
   type ReactNode,
   useCallback,
   useEffect,
@@ -19,6 +20,7 @@ import { durations, ease, useReducedMotionPref } from "../../lib/motion";
 import { useRankPages, useSetRankVisibility } from "../../lib/rank";
 import { clockLabel } from "../../lib/roster-time";
 import { type SessionUser, useIdentity } from "../../lib/session";
+import { useStillFirst } from "../../lib/still-first";
 import { LazyListEnd, useQueryLazyList } from "../page/lazy-list";
 import { EmptyNote, Page, PageHeader, Panel } from "../page/page";
 import {
@@ -107,10 +109,19 @@ function Parts({
 }
 
 /** “716 分”, the unit a step smaller. */
-function Score({ value, className }: { value: string; className?: string }) {
+function Score({
+  value,
+  className,
+  arrive,
+}: {
+  value: string;
+  className?: string;
+  /** Its digits come up as it first shows. */
+  arrive?: boolean;
+}) {
   return (
     <span className={cn("font-semibold text-ink tabular-nums", className)}>
-      <RollingText text={value} />
+      <RollingText text={value} arrive={arrive} />
       <span className="ml-0.5 text-xs font-medium text-ink-3">分</span>
     </span>
   );
@@ -175,15 +186,27 @@ function faceOf(entry: RankEntry, user: SessionUser | null): Face {
 const medals = ["text-gold-mark", "text-silver", "text-bronze"];
 const heights = ["min-h-[12rem]", "min-h-[11rem]", "min-h-[10.5rem]"];
 
+/** When each place comes up: the third, the second, then the first (ms). */
+const risesAt = [180, 110, 40];
+/** A row's turn, after the ones above it; from the sixth on, together. */
+const rowRisesAt = (index: number) => Math.min(index + 1, 6) * 30;
+
+/** For .arrive-at (styles.css): when this part comes up. */
+const arriveAt = (ms: number | undefined) =>
+  ({ "--arrive-at": `${ms ?? 0}ms` }) as CSSProperties;
+
 /** The first three, side by side: the first in the middle and tallest. */
 function Podium({
   entries,
   board,
   user,
+  arrive,
 }: {
   entries: RankEntry[];
   board: RankBoard;
   user: SessionUser | null;
+  /** The page is opening: they rise in turn, their scores rolling in. */
+  arrive: boolean;
 }) {
   // Second on the left, third on the right.
   const order = [1, 0, 2].filter((index) => entries[index]);
@@ -197,11 +220,12 @@ function Podium({
           <li
             key={entry.position}
             className={cn(
+              arrive && "arrive-at",
               index === 1 && "col-start-1",
               first && "col-start-2",
               index === 2 && "col-start-3",
             )}
-            style={{ gridRow: 1 }}
+            style={{ gridRow: 1, ...arriveAt(risesAt[index]) }}
           >
             <Squircle radius={radius.card}>
               <div
@@ -218,14 +242,23 @@ function Podium({
                     medals[index],
                   )}
                 >
-                  {first && <Crown className="size-3.5" aria-hidden="true" />}第{" "}
-                  {entry.rank} 名
+                  {first && (
+                    <Crown
+                      className="podium-crown size-3.5"
+                      aria-hidden="true"
+                    />
+                  )}
+                  第 {entry.rank} 名
                 </span>
                 {face.avatar(first ? 52 : 44)}
                 <span className="mt-0.5 max-w-full truncate text-sm">
                   {face.name}
                 </span>
-                <Score value={entry.score} className="text-base" />
+                <Score
+                  value={entry.score}
+                  className="text-base"
+                  arrive={arrive}
+                />
                 {/* A line each: a podium card is narrow on a phone. */}
                 <span className="grid text-xs leading-snug text-ink-3">
                   {countsOf(board, entry).map((text) => (
@@ -299,11 +332,14 @@ function MyRank({
   board,
   user,
   csrfToken,
+  arrive,
 }: {
   me: RankMe;
   board: RankBoard;
   user: SessionUser;
   csrfToken: string;
+  /** The page is opening: one's place rolls in. */
+  arrive: boolean;
 }) {
   const save = useSetRankVisibility(user.id, csrfToken);
   return (
@@ -320,7 +356,7 @@ function MyRank({
               {me.rank === null ? (
                 "还没上榜"
               ) : (
-                <RollingText text={`第 ${me.rank} 名`} />
+                <RollingText text={`第 ${me.rank} 名`} arrive={arrive} />
               )}
             </span>
             {me.rank === null && (
@@ -440,6 +476,9 @@ function Rank({
   const reduced = useReducedMotionPref();
   const [board, setBoard] = useSearchChoice<RankBoard>("board", "sent", boards);
   const [range, setRange] = useSearchChoice<RankRange>("range", "week", ranges);
+  // As the page opens the podium and the rows rise; another board or range
+  // only slides over (11-motion §3).
+  const opening = useStillFirst(`${board}:${range}`);
   const query = useRankPages(board, range, user?.id ?? null);
   const list = useQueryLazyList({
     hasNextPage: query.hasNextPage,
@@ -531,6 +570,8 @@ function Rank({
         <ResultLoad
           id={`${board}:${range}:${entries.length === 0 ? "empty" : "rows"}`}
           load={resultOf(query)}
+          // Which way it slides: 领到 is right of 发出, 全部 of 近 7 天.
+          place={boards.indexOf(board) * 2 + ranges.indexOf(range)}
           skeleton={<RankSkeleton />}
         >
           <div className="flex flex-col gap-3">
@@ -541,6 +582,7 @@ function Rank({
                   board={board}
                   user={user}
                   csrfToken={csrfToken}
+                  arrive={opening}
                 />
               </InView>
             )}
@@ -557,13 +599,24 @@ function Rank({
                   entries={entries.slice(0, 3)}
                   board={board}
                   user={user}
+                  arrive={opening}
                 />
                 {entries.length > 3 && (
                   <Panel as="ul" className="flex flex-col gap-0.5 p-1.5">
                     <AnimatePresence initial={false}>
-                      {entries.slice(3).map((entry) => (
+                      {entries.slice(3).map((entry, index) => (
                         <ListItem key={entry.position}>
-                          <div ref={entry.me ? keepOwnRow : undefined}>
+                          {/* Only the rows of the first batch, which
+                              ListItem leaves still; later ones open. */}
+                          <div
+                            ref={entry.me ? keepOwnRow : undefined}
+                            className={
+                              opening && index + 3 < (first?.items.length ?? 0)
+                                ? "arrive-at"
+                                : undefined
+                            }
+                            style={arriveAt(rowRisesAt(index))}
+                          >
                             <Row
                               entry={entry}
                               board={board}
@@ -595,7 +648,9 @@ function Rank({
               // Clear of the home bar where the window fills the screen
               // (02 §11), as the 发红包 action bar's max() does; 12px on a
               // floating window (sweep 2026-11-21).
-              className="sticky bottom-[max(0.75rem,var(--safe-bottom))] z-10"
+              // Motion alone brings it in and out: not a part of the page
+              // coming up (Page's .arrive), it answers the scrolling at once.
+              className="sticky bottom-[max(0.75rem,var(--safe-bottom))] z-10 animate-none"
               initial={{ opacity: 0, y: reduced ? 0 : 8 }}
               animate={{ opacity: 1, y: 0 }}
               exit={{ opacity: 0, y: reduced ? 0 : 8 }}

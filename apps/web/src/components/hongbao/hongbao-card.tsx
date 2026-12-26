@@ -48,6 +48,19 @@ export function statusOf(
   return { text: endLabels[view.endReason], tone: "neutral" as const };
 }
 
+/** What a card's seal says, and whether its red is grey. */
+export function cardSeal(activity: HongbaoActivity, view: PublicView) {
+  const ended = view.ended && view.endReason !== "settling";
+  const glyph = ended
+    ? sealGlyphs.ended
+    : view.endReason === "settling"
+      ? sealGlyphs.drawing
+      : activity.mode === "timed_draw"
+        ? sealGlyphs.draw
+        : sealGlyphs.open;
+  return { ended, glyph };
+}
+
 /**
  * A 红包 as a card (红包广场): a small red cover with the sender and the
  * title, its seal on the curved edge, then the reward, what is left, the
@@ -61,11 +74,12 @@ export function HongbaoCard({
 }: {
   activity: HongbaoActivity;
   view: PublicView;
-  onOpen: () => void;
+  /** With the card pressed: its red goes on to the page (card-flight.ts). */
+  onOpen: (card: HTMLElement) => void;
   /** The viewer's part in it: 已领取 / 已报名 / 未中奖 / 你发的. */
   mine?: { text: string; tone: ChipTone } | null;
 }) {
-  const ended = view.ended && view.endReason !== "settling";
+  const { ended, glyph } = cardSeal(activity, view);
   // 即将开放 (scheduled-opening §7): a draft timed to open.
   const upcoming = activity.draft ? activity.scheduledOpenAt : undefined;
   const status =
@@ -73,20 +87,13 @@ export function HongbaoCard({
       ? { text: "即将开放", tone: "warning" as const }
       : statusOf(view);
   const draw = activity.mode === "timed_draw";
-  const seal = sealGlyphs;
-  const glyph = ended
-    ? seal.ended
-    : view.endReason === "settling"
-      ? seal.drawing
-      : draw
-        ? seal.draw
-        : seal.open;
   return (
     <Squircle radius={radius.card + 4}>
       <button
         type="button"
-        onClick={onOpen}
-        className="panel group grid h-full w-full content-start text-left transition-colors hover:bg-white/80"
+        onClick={(event) => onOpen(event.currentTarget)}
+        data-fly-card={activity.id}
+        className="panel press lift group grid h-full w-full content-start text-left hover:bg-white/80"
       >
         <span
           className={cn(
@@ -97,16 +104,21 @@ export function HongbaoCard({
           )}
         >
           <span className="flex min-w-0 items-center gap-1.5 text-xs text-cream-2">
-            <Avatar
-              name={activity.author.displayName}
-              src={activity.author.avatarUrl}
-              size={18}
-            />
-            <span className="truncate">
+            <span className="inline-flex shrink-0" data-fly="avatar">
+              <Avatar
+                name={activity.author.displayName}
+                src={activity.author.avatarUrl}
+                size={18}
+              />
+            </span>
+            <span className="truncate" data-fly="name">
               {activity.author.displayName}的红包
             </span>
           </span>
-          <span className="hb-cover-title line-clamp-2 text-lg leading-snug font-semibold text-cream">
+          <span
+            className="hb-cover-title line-clamp-2 text-lg leading-snug font-semibold text-cream"
+            data-fly="title"
+          >
             <EmojiText text={activity.title} />
           </span>
           <span

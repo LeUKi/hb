@@ -9,6 +9,7 @@ import {
 import { cn } from "../../lib/cn";
 import { clockSeconds, fullTime } from "../../lib/roster-time";
 import { type SessionUser, useSessionUser } from "../../lib/session";
+import { OrderMark } from "../balance/order-mark";
 import { orderRows } from "../balance/order-rows";
 import {
   checkoutMismatch,
@@ -21,9 +22,8 @@ import { PageLoad, queryLoad } from "../page/page-state";
 import { Button } from "../ui/button";
 import { CopyLabelButton } from "../ui/copy-button";
 import { fishText } from "../ui/fish";
-import { MorphLabel } from "../ui/morph-label";
+import { MorphLabel, RollingText } from "../ui/morph-label";
 import { Reveal } from "../ui/reveal";
-import { StatusChip } from "../ui/status-chip";
 import { MessageView } from "./message-view";
 import { Timeline } from "./payment-view";
 
@@ -91,11 +91,21 @@ function Checkout({ user, id }: { user: SessionUser; id: string }) {
                   checkout.status === "unpaid" ? "text-ink-3" : "text-ink",
                 )}
               >
-                {fishText(checkout.amountMinor)} LDC
+                <RollingText
+                  arrive
+                  text={`${fishText(checkout.amountMinor)} LDC`}
+                />
               </p>
-              <StatusChip tone={checkoutState(checkout).tone} dot>
+              <OrderMark
+                key={checkout.id}
+                id={checkout.id}
+                tone={checkoutState(checkout).tone}
+                done={checkout.status === "paid"}
+                at={checkout.paidAt}
+                gold
+              >
                 {checkoutState(checkout).text}
-              </StatusChip>
+              </OrderMark>
             </div>
             <p role="status" className="text-sm text-ink-2">
               <MorphLabel fit={false}>

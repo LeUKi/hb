@@ -9,11 +9,13 @@ import {
 } from "@hb/contracts";
 import { useNavigate } from "@tanstack/react-router";
 import { Plus, X } from "lucide-react";
-import { useIsPresent } from "motion/react";
-import { useEffect, useId, useState } from "react";
+import { AnimatePresence, useIsPresent } from "motion/react";
+import { useEffect, useId, useRef, useState } from "react";
 import { failureText } from "../../lib/activities";
 import { cn } from "../../lib/cn";
+import { dropGold } from "../../lib/gold";
 import { type SessionUser, useSessionUser } from "../../lib/session";
+import { currentTheme } from "../../lib/theme";
 import {
   previewOf,
   tipCardLink,
@@ -29,6 +31,7 @@ import { CopyTextButton } from "../tips/own-cards";
 import { ldc, TipCardView } from "../tips/tip-card";
 import { Button } from "../ui/button";
 import { ChoiceCards, Field, Switch, TextInput } from "../ui/field";
+import { ListItem, Reveal, Swap } from "../ui/reveal";
 import { Segmented } from "../ui/segmented";
 import { radius, Squircle } from "../ui/squircle";
 import { MessageView } from "./message-view";
@@ -221,8 +224,16 @@ function EditorForm({
   // still here: one left while saving stays where it went, 07 §1).
   const [saved, setSaved] = useState(false);
   const present = useIsPresent();
+  // A new card (not an edit) comes off its button in its own colours; they
+  // fall on over 我的打赏, where the page goes at once.
+  const saveButton = useRef<HTMLButtonElement>(null);
+  const made = useRef<string[] | null>(null);
   useEffect(() => {
-    if (saved && present) void navigate({ to: "/tips" });
+    if (!saved || !present) return;
+    if (made.current)
+      dropGold(saveButton.current, { colors: made.current, outlive: true });
+    made.current = null;
+    void navigate({ to: "/tips" });
   }, [saved, present, navigate]);
   const [place, setPlace] = useState<"bio" | "post" | "phone">("bio");
   const [error, setError] = useState<string | null>(null);
@@ -237,6 +248,8 @@ function EditorForm({
     avatarUrl: user.avatarUrl ?? null,
   };
   const input = inputOf(form);
+  const { colors } =
+    palettes.find((item) => item.id === form.palette) ?? firstPalette(palettes);
   const preview = previewOf(
     {
       code: card?.code ?? "preview",
@@ -244,10 +257,7 @@ function EditorForm({
       active: true,
       style: form.style,
       palette: form.palette,
-      colors: (
-        palettes.find((item) => item.id === form.palette) ??
-        firstPalette(palettes)
-      ).colors,
+      colors,
       prompt: form.prompt.trim(),
       amounts: form.amounts.map((item) => ({
         amountMinor: minorOf(item.amount) ?? 100,
@@ -279,7 +289,11 @@ function EditorForm({
           code: card.code,
           input: { ...input, expectedVersion: card.version },
         });
-      else await actions.create.mutateAsync(input);
+      else {
+        await actions.create.mutateAsync(input);
+        const { accent, button, ink } = colors[currentTheme()];
+        made.current = [accent, button, ink];
+      }
       setSaved(true);
     } catch (failure) {
       // Under 没有保存: the server's reason, or these words when the outcome
@@ -334,7 +348,7 @@ function EditorForm({
         </Callout>
       )}
       <ReceivingNotice receiving={receiving} />
-      <Panel className="grid gap-5 p-5">
+      <Panel className="flex flex-col gap-5 p-5">
         <Field label="名称" hint="只有你看得到" htmlFor={ids.name}>
           <TextInput
             id={ids.name}
@@ -377,7 +391,7 @@ function EditorForm({
                 aria-pressed={form.palette === item.id}
                 onClick={() => edit({ palette: item.id })}
                 className={cn(
-                  "size-8 rounded-full border-2 border-white shadow-[0_0_0_1px_var(--color-line-strong)]",
+                  "press size-8 rounded-full border-2 border-white shadow-[0_0_0_1px_var(--color-line-strong)]",
                   form.palette === item.id &&
                     "shadow-[0_0_0_2px_var(--color-ink)]",
                 )}
@@ -403,67 +417,73 @@ function EditorForm({
           <span className="text-sm font-medium text-ink-2">
             数额（LDC，最多 4 个；说明选填，最多 4 个字）
           </span>
-          {form.amounts.map((item, index) => (
-            <div
-              key={item.id}
-              className="grid grid-cols-[5.5rem_minmax(0,1fr)_5rem_auto] items-center gap-2"
-            >
-              <TextInput
-                aria-label={`第 ${index + 1} 个数额`}
-                inputMode="decimal"
-                value={item.amount}
-                onChange={(event) =>
-                  edit({
-                    amounts: form.amounts.map((row, at) =>
-                      at === index
-                        ? { ...row, amount: event.target.value }
-                        : row,
-                    ),
-                  })
-                }
-              />
-              <TextInput
-                aria-label={`第 ${index + 1} 个说明`}
-                value={item.label}
-                placeholder="说明"
-                onChange={(event) =>
-                  edit({
-                    amounts: form.amounts.map((row, at) =>
-                      at === index
-                        ? { ...row, label: event.target.value }
-                        : row,
-                    ),
-                  })
-                }
-              />
-              <Button
-                size="xs"
-                variant={form.defaultIndex === index ? "primary" : "ghost"}
-                className="justify-self-center"
-                onClick={() => edit({ defaultIndex: index })}
-              >
-                {form.defaultIndex === index ? "默认" : "设为默认"}
-              </Button>
-              <Button
-                size="icon-xs"
-                variant="ghost"
-                aria-label="去掉这个数额"
-                aria-disabled={form.amounts.length <= 1 || undefined}
-                onClick={() =>
-                  form.amounts.length > 1 &&
-                  edit({
-                    amounts: form.amounts.filter((_, at) => at !== index),
-                    defaultIndex: Math.max(
-                      0,
-                      form.defaultIndex - (index < form.defaultIndex ? 1 : 0),
-                    ),
-                  })
-                }
-              >
-                <X />
-              </Button>
-            </div>
-          ))}
+          <ul className="flex flex-col gap-2">
+            <AnimatePresence initial={false}>
+              {form.amounts.map((item, index) => (
+                <ListItem key={item.id}>
+                  <div className="grid grid-cols-[5.5rem_minmax(0,1fr)_5rem_auto] items-center gap-2">
+                    <TextInput
+                      aria-label={`第 ${index + 1} 个数额`}
+                      inputMode="decimal"
+                      value={item.amount}
+                      onChange={(event) =>
+                        edit({
+                          amounts: form.amounts.map((row, at) =>
+                            at === index
+                              ? { ...row, amount: event.target.value }
+                              : row,
+                          ),
+                        })
+                      }
+                    />
+                    <TextInput
+                      aria-label={`第 ${index + 1} 个说明`}
+                      value={item.label}
+                      placeholder="说明"
+                      onChange={(event) =>
+                        edit({
+                          amounts: form.amounts.map((row, at) =>
+                            at === index
+                              ? { ...row, label: event.target.value }
+                              : row,
+                          ),
+                        })
+                      }
+                    />
+                    <Button
+                      size="xs"
+                      variant={
+                        form.defaultIndex === index ? "primary" : "ghost"
+                      }
+                      className="justify-self-center"
+                      onClick={() => edit({ defaultIndex: index })}
+                    >
+                      {form.defaultIndex === index ? "默认" : "设为默认"}
+                    </Button>
+                    <Button
+                      size="icon-xs"
+                      variant="ghost"
+                      aria-label="去掉这个数额"
+                      aria-disabled={form.amounts.length <= 1 || undefined}
+                      onClick={() =>
+                        form.amounts.length > 1 &&
+                        edit({
+                          amounts: form.amounts.filter((_, at) => at !== index),
+                          defaultIndex: Math.max(
+                            0,
+                            form.defaultIndex -
+                              (index < form.defaultIndex ? 1 : 0),
+                          ),
+                        })
+                      }
+                    >
+                      <X />
+                    </Button>
+                  </div>
+                </ListItem>
+              ))}
+            </AnimatePresence>
+          </ul>
           {form.amounts.length < TIP_LIMITS.amountsMax && (
             <Button
               size="xs"
@@ -488,7 +508,7 @@ function EditorForm({
           checked={form.allowOther}
           onChange={(allowOther) => edit({ allowOther })}
         />
-        <div className="grid gap-3">
+        <div className="flex flex-col gap-3">
           <span className="text-sm font-medium text-ink-2">
             标准样式上显示{standard ? "" : "（简洁样式没有这几项）"}
           </span>
@@ -499,7 +519,7 @@ function EditorForm({
             disabled={!standard}
             onChange={(goalOn) => edit({ goalOn })}
           />
-          {standard && form.goalOn && (
+          <Reveal show={standard && form.goalOn}>
             <Field label="目标数额" htmlFor={ids.goal}>
               <TextInput
                 id={ids.goal}
@@ -509,7 +529,7 @@ function EditorForm({
                 onChange={(event) => edit({ goal: event.target.value })}
               />
             </Field>
-          )}
+          </Reveal>
           <Switch
             label="最近打赏"
             description="开了以后留言大家看得到，不开只有你看得到"
@@ -548,7 +568,7 @@ function EditorForm({
             ]}
           />
         </div>
-        {form.link === "topic" && (
+        <Reveal show={form.link === "topic"}>
           <Field label="帖子链接" htmlFor={ids.topic}>
             <TextInput
               id={ids.topic}
@@ -557,14 +577,15 @@ function EditorForm({
               onChange={(event) => edit({ topicUrl: event.target.value })}
             />
           </Field>
-        )}
-        {error && (
+        </Reveal>
+        <Reveal show={Boolean(error)}>
           <Callout tone="danger" title="没有保存">
             {error}
           </Callout>
-        )}
+        </Reveal>
         <div className="flex gap-2">
           <Button
+            ref={saveButton}
             variant="primary"
             aria-disabled={busy || closed || undefined}
             data-disabled={closed || undefined}
@@ -606,7 +627,11 @@ function EditorForm({
             className="overflow-x-auto bg-white p-4"
             style={{ maxWidth: width + 32 }}
           >
-            <TipCardView card={preview} viewer={null} />
+            {/* A new height or style is another card in its place; its words
+                and colours change where they are. */}
+            <Swap id={`${form.style}:${height}`}>
+              <TipCardView card={preview} viewer={null} />
+            </Swap>
           </div>
         </Squircle>
       </PageSection>

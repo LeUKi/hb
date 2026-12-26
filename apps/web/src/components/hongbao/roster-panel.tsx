@@ -16,6 +16,7 @@ import { readFailed } from "../page/page-state";
 import { Avatar } from "../ui/avatar";
 import { Button } from "../ui/button";
 import { Segmented } from "../ui/field";
+import { useArrivingRows } from "../ui/first-show";
 import { Swap } from "../ui/reveal";
 import { RevealToggle } from "./password-text";
 import {
@@ -191,6 +192,8 @@ export function RosterPanel({
         : lists.claims;
   const pending =
     source.data !== undefined ? null : readFailed(source) ? "error" : "loading";
+  // As the panel opens; another tab's list only slides over (11-motion §3).
+  const arriving = useArrivingRows(pending === null);
   const list = useQueryLazyList({
     hasNextPage: source.hasNextPage,
     isFetchingNextPage: source.isFetchingNextPage,
@@ -355,7 +358,10 @@ export function RosterPanel({
         <div className="view-scroll relative min-h-0 flex-1 overflow-y-auto overscroll-contain">
           {/* Bars until the first batch is in (not 还没有人领取), and each
             tab's list fades in over the other's. */}
-          <Swap id={pending ?? `rows:${challenging ? "challengers" : kind}`}>
+          <Swap
+            id={pending ?? `rows:${challenging ? "challengers" : kind}`}
+            place={challenging || kind === "registrations" ? 1 : 0}
+          >
             {pending === "loading" ? (
               <RosterSkeleton />
             ) : pending === "error" ? (
@@ -367,6 +373,7 @@ export function RosterPanel({
                 )}
                 list={list}
                 viewer={viewer}
+                arriving={arriving}
               />
             ) : (
               <RosterList
@@ -379,6 +386,7 @@ export function RosterPanel({
                 detailOf={data.author ? detailOf : undefined}
                 passwordsShown={passwordsShown}
                 onPayment={onPayment}
+                arriving={arriving}
               />
             )}
           </Swap>

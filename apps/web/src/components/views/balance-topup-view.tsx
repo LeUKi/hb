@@ -12,6 +12,7 @@ import { cn } from "../../lib/cn";
 import { peekRaiseReturn } from "../../lib/raise-return";
 import { clockSeconds, fullTime } from "../../lib/roster-time";
 import { type SessionUser, useSessionUser } from "../../lib/session";
+import { OrderMark } from "../balance/order-mark";
 import { orderRows } from "../balance/order-rows";
 import { topupMismatch, topupState, topupSteps } from "../balance/states";
 import { TopupDialog } from "../balance/topup-dialog";
@@ -24,7 +25,6 @@ import { CopyLabelButton } from "../ui/copy-button";
 import { Fish, fishText } from "../ui/fish";
 import { MorphLabel } from "../ui/morph-label";
 import { Reveal, RevealInline } from "../ui/reveal";
-import { StatusChip } from "../ui/status-chip";
 import { MessageView } from "./message-view";
 import { Timeline } from "./payment-view";
 
@@ -103,11 +103,18 @@ function Topup({ user, id }: { user: SessionUser; id: string }) {
                   topup.status === "unpaid" ? "text-ink-3" : "text-ink",
                 )}
               >
-                <Fish minor={topup.creditMinor} signed />
+                <Fish minor={topup.creditMinor} signed arrive />
               </p>
-              <StatusChip tone={topupState(topup).tone} dot>
+              <OrderMark
+                key={topup.id}
+                id={topup.id}
+                tone={topupState(topup).tone}
+                done={topup.status === "credited"}
+                at={topup.creditedAt}
+                gold
+              >
                 {topupState(topup).text}
-              </StatusChip>
+              </OrderMark>
             </div>
             <p role="status" className="text-sm text-ink-2">
               <MorphLabel fit={false}>

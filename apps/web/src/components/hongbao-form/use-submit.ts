@@ -11,7 +11,9 @@ import { useIsPresent } from "motion/react";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { api } from "../../api";
 import {
+  activityKeys,
   failureText,
+  type PublicActivityDetail,
   readResponse,
   refused,
   useActivityWrites,
@@ -23,6 +25,7 @@ import { useCurrentMerchant } from "../../lib/merchants";
 import { type SessionUser, sessionUserOf } from "../../lib/session";
 import { useRereadShareQuota } from "../../lib/share-quota";
 import { savedDraftAtom } from "../../lib/store";
+import { formSent } from "../hongbao/send-off";
 import {
   type FormState,
   inputOf,
@@ -294,6 +297,14 @@ export function useSubmit({
     if (open && saved.status === "draft") {
       try {
         const result = await opener.open(saved);
+        // Its page comes with the cover coming down, and 分享 (send-off.ts).
+        if (here.current)
+          formSent(
+            result.id,
+            queryClient.getQueryData<PublicActivityDetail>(
+              activityKeys.public(result.id, user.id),
+            )?.activity.status === "active",
+          );
         goTo(result, "activity");
       } catch (error) {
         if (error instanceof DOMException && error.name === "AbortError")

@@ -7,6 +7,7 @@ import {
   encodeActivityEmoji,
 } from "../packages/contracts/src";
 import {
+  arrived,
   expectPath,
   haptics,
   identityButton,
@@ -480,6 +481,8 @@ test.describe("🐟额", () => {
       });
     });
     await openApp(page, "/balance");
+    // Its bubble goes at a scroll.
+    await arrived(page);
     // 邀请 lives in PLUS's bubble now (balance-design §13).
     await page
       .locator("header")

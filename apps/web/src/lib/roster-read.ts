@@ -22,7 +22,7 @@ export type RosterPage = {
   nextCursor: string | null;
   /** First page: how many took theirs with a 个人令牌. */
   tokens?: number;
-  /** The public claims': 手气王 / 手气亡 over the whole roster. */
+  /** The public claims: the whole 名单's 手气王 and 手气亡. */
   titles?: PublicRecipientList["titles"];
 };
 

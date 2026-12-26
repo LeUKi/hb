@@ -6,6 +6,7 @@ import { useBalancePages, useWithdrawal } from "../../lib/balance";
 import type { PaymentStep } from "../../lib/payments";
 import { clockSeconds, fullTime } from "../../lib/roster-time";
 import { type SessionUser, useSessionUser } from "../../lib/session";
+import { OrderMark } from "../balance/order-mark";
 import { orderRows } from "../balance/order-rows";
 import {
   CREDIT_URL,
@@ -21,7 +22,6 @@ import { ButtonLink } from "../ui/button-link";
 import { Fish, fishText } from "../ui/fish";
 import { MorphLabel } from "../ui/morph-label";
 import { Reveal, RevealInline } from "../ui/reveal";
-import { StatusChip } from "../ui/status-chip";
 import { MessageView } from "./message-view";
 import { Timeline } from "./payment-view";
 
@@ -138,11 +138,17 @@ function Withdrawal({ user, id }: { user: SessionUser; id: string }) {
                     : "text-2xl font-semibold text-ink"
                 }
               >
-                <Fish minor={-withdrawal.debitMinor} signed />
+                <Fish minor={-withdrawal.debitMinor} signed arrive />
               </p>
-              <StatusChip tone={withdrawalStatusTone[withdrawal.status]} dot>
+              <OrderMark
+                key={withdrawal.id}
+                id={withdrawal.id}
+                tone={withdrawalStatusTone[withdrawal.status]}
+                done={withdrawal.status === "sent"}
+                at={withdrawal.sentAt}
+              >
                 {withdrawalStatusText[withdrawal.status]}
-              </StatusChip>
+              </OrderMark>
             </div>
             <p role="status" className="text-sm text-ink-2">
               <MorphLabel fit={false}>

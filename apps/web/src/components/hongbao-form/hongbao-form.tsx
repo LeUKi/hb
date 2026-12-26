@@ -5,7 +5,13 @@ import {
   normalizePageUrl,
 } from "@hb/contracts";
 import { useLocation, useRouter } from "@tanstack/react-router";
-import { AlertTriangle, CalendarX2, ChevronRight, Trash2 } from "lucide-react";
+import {
+  AlertTriangle,
+  CalendarX2,
+  Check,
+  ChevronRight,
+  Trash2,
+} from "lucide-react";
 import {
   type KeyboardEvent,
   useEffect,
@@ -37,6 +43,7 @@ import { ShareQuotaLine, ShortOfSharesDialog } from "../quota/share-packs";
 import { LeaveGuard } from "../shell/leave-guard";
 import { useWindowInfo } from "../shell/window-info";
 import { Button } from "../ui/button";
+import { RollingNumber } from "../ui/morph-label";
 import { Reveal, Swap } from "../ui/reveal";
 import { ActionBar, SaveButtons } from "./action-bar";
 import { CancelScheduleDialog } from "./cancel-schedule-dialog";
@@ -1074,6 +1081,13 @@ export function HongbaoForm({
   // 判定器 without params, another 玩法) does not keep it false (sweep
   // 2026-11-21).
   const allChecked = order.every((step) => checked.has(step.id));
+  // Saved: its ✓ is drawn before the words (11-motion §4).
+  const savedTick = submit.notice?.tone === "success" && (
+    <Check
+      className="draw-tick mr-1 inline size-4 align-[-0.2em]"
+      aria-hidden="true"
+    />
+  );
   // The notice shows once: in the page on wide windows, in the 吸底条
   // otherwise. Read out by the lasting region at the form's top.
   const status = (
@@ -1083,6 +1097,7 @@ export function HongbaoForm({
         <p
           className={cn("text-sm", submit.notice && notice[submit.notice.tone])}
         >
+          {savedTick}
           {submit.notice?.text}
         </p>
       </Reveal>
@@ -1152,6 +1167,7 @@ export function HongbaoForm({
       </button>
     ) : submit.notice ? (
       <p className={cn("line-clamp-2 text-xs", notice[submit.notice.tone])}>
+        {savedTick}
         {submit.notice.text}
       </p>
     ) : planned.total === null ||
@@ -1160,7 +1176,7 @@ export function HongbaoForm({
     ) : (
       <span className="grid min-w-0">
         <span className="text-base font-semibold whitespace-nowrap text-ink tabular-nums">
-          {shownAmount(planned.total, formUnit).text}
+          <RollingNumber value={shownAmount(planned.total, formUnit).text} />
           <span className="ml-1 text-xs font-medium text-ink-3">
             {formUnit.unit}
           </span>

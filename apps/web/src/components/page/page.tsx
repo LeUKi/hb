@@ -29,15 +29,19 @@ export function Page({
   width = "narrow",
   children,
   className,
+  still = false,
 }: {
   width?: keyof typeof widths;
   children: ReactNode;
   className?: string;
+  /** Its parts are just there (a skeleton): they do not come in one by one. */
+  still?: boolean;
 }) {
   return (
     <div
       className={cn(
         "mx-auto flex w-full flex-col gap-6 px-4 pt-6 pb-12 @wide/window:gap-8 @wide/window:px-8 @wide/window:pt-10",
+        !still && "arrive",
         widths[width],
         className,
       )}
@@ -322,7 +326,7 @@ export function Facts({
       <dd className="truncate text-lg font-semibold text-ink tabular-nums">
         {/* Figures roll as they change (a poll, 刷新). */}
         {typeof item.value === "string" ? (
-          <RollingText text={item.value} />
+          <RollingText text={item.value} arrive />
         ) : (
           item.value
         )}

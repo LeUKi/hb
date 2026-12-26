@@ -1,6 +1,7 @@
 import { Bell, BellRing } from "lucide-react";
 import { motion } from "motion/react";
 import { useEffect } from "react";
+import { cn } from "../../lib/cn";
 import { durations, ease, useReducedMotionPref } from "../../lib/motion";
 import {
   useSetSquareWatch,
@@ -13,6 +14,8 @@ import {
   useSquarePages,
 } from "../../lib/records";
 import { useIdentity } from "../../lib/session";
+import { useStillFirst } from "../../lib/still-first";
+import { liftCard } from "../hongbao/card-flight";
 import { HongbaoCard } from "../hongbao/hongbao-card";
 import { useOmniboxController } from "../omnibox/use-omnibox-controller";
 import { LazyListEnd, useQueryLazyList } from "../page/lazy-list";
@@ -57,6 +60,8 @@ function Square({ userId }: { userId: string | null }) {
     "all",
     filters,
   );
+  // The cards come up in turn as the page opens; a filter slides them.
+  const opening = useStillFirst(filter);
   // Each filter's first page carries its count; only the shown list polls.
   const lists = {
     upcoming: useSquarePages("upcoming", userId, filter === "upcoming"),
@@ -121,6 +126,7 @@ function Square({ userId }: { userId: string | null }) {
         <ResultLoad
           id={`${filter}:${items.length === 0 ? "empty" : "cards"}`}
           load={resultOf(query)}
+          place={filters.indexOf(filter)}
           skeleton={<CardsSkeleton />}
         >
           {items.length === 0 ? (
@@ -142,7 +148,12 @@ function Square({ userId }: { userId: string | null }) {
             />
           ) : (
             <>
-              <ul className="grid grid-cols-[repeat(auto-fill,minmax(15rem,1fr))] gap-3">
+              <ul
+                className={cn(
+                  "grid grid-cols-[repeat(auto-fill,minmax(15rem,1fr))] gap-3",
+                  opening && "arrive-rows",
+                )}
+              >
                 {items.map((card) => {
                   const record = squareRecordOf(card, userId);
                   return (
@@ -151,9 +162,10 @@ function Square({ userId }: { userId: string | null }) {
                         activity={record.activity}
                         view={record.view}
                         mine={record.mine}
-                        onOpen={() =>
-                          void leaveTo({ to: "activity", id: card.id })
-                        }
+                        onOpen={(element) => {
+                          liftCard(element, record);
+                          void leaveTo({ to: "activity", id: card.id });
+                        }}
                       />
                     </li>
                   );

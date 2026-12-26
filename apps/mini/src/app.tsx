@@ -1,9 +1,8 @@
-import {
-  type ClaimDetail,
-  forumHref,
-  type MiniHongbaoResponse,
-  type MiniLiveMessage,
-  type RegistrationDetail,
+import type {
+  ClaimDetail,
+  MiniHongbaoResponse,
+  MiniLiveMessage,
+  RegistrationDetail,
 } from "@hb/contracts";
 import {
   QueryClient,
@@ -70,14 +69,13 @@ import {
   SiteLinkContext,
   SiteOpenContext,
 } from "../../web/src/lib/embedded";
-import { activityShareUrl } from "../../web/src/lib/emoji-links";
 import { haptic } from "../../web/src/lib/haptics";
 import {
   hongbaoOf,
+  luckOf,
   mineOf,
   type PasswordView,
   publicViewOf,
-  type Roster,
   rosterOf,
 } from "../../web/src/lib/hongbao";
 import { livePlaceAtom, liveViewersAtom } from "../../web/src/lib/live-state";
@@ -85,14 +83,20 @@ import { MAINTENANCE } from "../../web/src/lib/maintenance";
 import { inspectPassword } from "../../web/src/lib/password-rules";
 import { useRosterList } from "../../web/src/lib/roster";
 import { askSelfClaim } from "../../web/src/lib/self-claim";
-import { claimHongbao, HongbaoError, readHongbao, useLive } from "./api";
+import {
+  claimHongbao,
+  HongbaoError,
+  readHongbao,
+  submissionId,
+  useLive,
+} from "./api";
 import { forumAvatars } from "./avatars";
 import { Board, Notices, useExtras } from "./extras";
 import { HomeLists } from "./home";
 import { withPushed } from "./live-merge";
 import { PointsCopyContext } from "./off-site/points";
 import { OwnLineContext } from "./off-site/use-payment-line";
-import { OpenLink, openOnSite, SITE } from "./open-link";
+import { OpenLink, openOnSite, SITE, siteLink, sitePath } from "./open-link";
 import {
   focusPasswordBox,
   keepCooldown,
@@ -101,6 +105,8 @@ import {
 } from "./password-box";
 import { useRecentPasswords } from "./recent-passwords";
 import type { MiniSdk } from "./sdk";
+import { SendPage } from "./send-page";
+import { sendingAtom } from "./send-state";
 import { TestPage } from "./test-page";
 import { TipScreen, TipsHome } from "./tips";
 
@@ -120,22 +126,14 @@ const OPENING_RECHECK_MS = 3_000;
 
 /** An open 名单 reads its lists again at most this often (红包站's too). */
 const ROSTER_FOLLOW_MS = 10_000;
+/** At the end, those with a 称号 read it once more spread over this. */
+const ROSTER_END_SPREAD_MS = 10_000;
+/** A draw's registrants read their result within this (lib/claims.ts too). */
+const DRAW_READ_SPREAD_MS = 3_000;
+/** Not read then: again this much later, and each time after twice that. */
+const DRAW_REREAD_MS = 15_000;
+const DRAW_REREAD_MAX_MS = 300_000;
 
-/**
- * A 红包's link on 红包站 to copy: likely pasted into a post here, so as
- * 分享 writes links into posts, no emoji in it (forumHref; a community iOS
- * client crashed on them). 红包站 reads either form.
- */
-const siteLink = (id: string) => forumHref(activityShareUrl(id, SITE));
-
-/** The same 红包's page as a path on 红包站, for 中转 (open-link.tsx). */
-const sitePath = (id: string) => new URL(siteLink(id)).pathname;
-
-/**
- * The roster mineOf reads titles from: none (the 名单 is read only once its
- * dialog opens, and 我的结果 should not change when it does).
- */
-const noRoster: Roster = { kind: "claims", rows: [] };
 const noPasswords: PasswordView = { known: [], hidden: 0, canVerify: false };
 const noop = () => {};
 
@@ -151,16 +149,6 @@ const paying = (payment: ClaimDetail["payment"] | null | undefined) =>
       ) ||
         (payment.status === "attention" && payment.convert)),
   );
-
-/** A submission's id: crypto.randomUUID, or the same from random bytes. */
-function submissionId() {
-  if (typeof crypto.randomUUID === "function") return crypto.randomUUID();
-  const bytes = crypto.getRandomValues(new Uint8Array(16));
-  bytes[6] = ((bytes[6] ?? 0) & 0x0f) | 0x40;
-  bytes[8] = ((bytes[8] ?? 0) & 0x3f) | 0x80;
-  const hex = [...bytes].map((byte) => byte.toString(16).padStart(2, "0"));
-  return `${hex.slice(0, 4).join("")}-${hex.slice(4, 6).join("")}-${hex.slice(6, 8).join("")}-${hex.slice(8, 10).join("")}-${hex.slice(10).join("")}`;
-}
 
 /** A read with nothing in it, for the hooks before the first one lands. */
 const emptyRead = {
@@ -411,12 +399,28 @@ function Page({
   const reading = useRef<Promise<void> | null>(null);
   const readAt = useRef(0);
 
+  const lostNow = useRef(lost);
+  lostNow.current = lost;
   const read = useCallback(() => {
     reading.current ??= readHongbao(sdk, id)
       .then((next) => {
         setData(next);
         setOwnAt(Date.now());
         setFailure(null);
+        // A sign-up never answered, and the draw is out without it: it is
+        // not coming any more.
+        const step = next.activity.draw?.state;
+        if (
+          lostNow.current &&
+          (step === "completed" || step === "empty") &&
+          !next.participation.registration
+        ) {
+          setLost(null);
+          setMessage({
+            tone: "neutral",
+            text: "刚才的报名没有成功，这个红包已经结束了。",
+          });
+        }
       })
       .catch((error: unknown) => {
         setFailure(
@@ -478,16 +482,17 @@ function Page({
   );
   const activity = data ? hongbaoOf(data.activity) : null;
   const view = publicViewOf(data?.activity ?? emptyRead);
-  const mine = data ? mineOf(data.participation, view, noRoster) : null;
-  const drawStep = useDrawStep(view);
-  const reveal = useDrawMoments(mine, drawStep);
 
   // 名单, read once its dialog is open, as the 红包 page reads it
-  // (use-hongbao-data.ts): a draw's winners once drawn, its sign-ups.
+  // (use-hongbao-data.ts): a draw's winners once drawn, its sign-ups. By
+  // one with a share, once without it: their 称号 (手气王) are in it.
   const draw = data?.activity.reward?.mode === "timed_draw";
   const listed = rosterOpen && data?.activity.status !== "draft";
+  const share =
+    data?.participation.claim ?? data?.participation.registration?.claim;
   const claimsShown =
-    Boolean(listed) && (!draw || data?.activity.draw?.state === "completed");
+    Boolean(listed || share) &&
+    (!draw || data?.activity.draw?.state === "completed");
   const registrationsShown = Boolean(listed) && draw;
   const claimsList = useRosterList(id, "claims", {
     enabled: claimsShown,
@@ -499,11 +504,23 @@ function Page({
     viewer: forumName,
     poll: () => false,
   });
+  // Its kind names the 名单 on the cover (a draw's 报名 or 中奖名单).
+  const roster = rosterOf(
+    view,
+    claimsList.rows,
+    registrationsList.rows,
+    claimsList.luck,
+  );
+  const mine = data ? mineOf(data.participation, view, roster) : null;
+  const drawStep = useDrawStep(view);
+  const reveal = useDrawMoments(mine, drawStep);
   // The numbers above the lists moved: they are behind, read when the
   // 名单 opens; while it is open, again at most once per ROSTER_FOLLOW_MS
   // after the last read, as 红包站's (use-hongbao-data.ts). Every open 名单
   // reading on each claim was 2026-11-04's storm, and here each read also
-  // spends the 社区's calls a claim needs (2026-11-05).
+  // spends the 社区's calls a claim needs (2026-11-05). Closed, only the end
+  // is read, once, by those whose 称号 may change with it: 手气王 is lost to
+  // a larger share, and only the first few (their row is there) gain any.
   const counts = data
     ? JSON.stringify([
         data.activity.quantity,
@@ -511,47 +528,100 @@ function Page({
         data.activity.status,
       ])
     : "";
-  const seenCounts = useRef(counts);
-  const [rosterBehind, setRosterBehind] = useState(false);
-  useEffect(() => {
-    if (counts === seenCounts.current) return;
-    seenCounts.current = counts;
-    void queryClient.invalidateQueries({
-      queryKey: ["activity-roster", id],
-      refetchType: "none",
-    });
-    setRosterBehind(true);
-  }, [counts, id, queryClient]);
+  const stage = data
+    ? `${data.activity.status}|${data.activity.draw?.state ?? ""}`
+    : "";
   const rosterRead = Math.max(
     claimsList.query.dataUpdatedAt,
     registrationsList.query.dataUpdatedAt,
   );
+  // Of the lists shown, the one read longest ago: a draw's 中奖名单 coming
+  // does not make its 报名名单 current.
+  const rosterSeen = Math.min(
+    claimsShown ? claimsList.query.dataUpdatedAt : Infinity,
+    registrationsShown ? registrationsList.query.dataUpdatedAt : Infinity,
+  );
   const rosterReading =
     claimsList.query.isFetching || registrationsList.query.isFetching;
+  const seenCounts = useRef({ counts, stage });
+  const [rosterBehind, setRosterBehind] = useState<{
+    since: number;
+    /** The end came: when to read it once more, open or not. */
+    endAt: number | null;
+  } | null>(null);
+  /** As of the last render: the claims read or being read, any being read. */
+  const asked = useRef({ claims: false, reading: false });
+  useEffect(() => {
+    const before = seenCounts.current;
+    if (counts === before.counts) return;
+    seenCounts.current = { counts, stage };
+    // The page's own first read: nothing older to follow.
+    if (before.counts === "") return;
+    void queryClient.invalidateQueries({
+      queryKey: ["activity-roster", id],
+      refetchType: "none",
+    });
+    // Not read yet: what comes will be the end's anyway.
+    const ended = before.stage !== stage && asked.current.claims;
+    const now = Date.now();
+    setRosterBehind((current) => ({
+      // A read on its way may be from just before this: it does not count.
+      since: asked.current.reading ? Infinity : now,
+      endAt:
+        current?.endAt ??
+        (ended ? now + Math.random() * ROSTER_END_SPREAD_MS : null),
+    }));
+  }, [counts, stage, id, queryClient]);
+  // After the effect above, which asks about before the change it saw.
+  const claimsRead =
+    claimsList.query.dataUpdatedAt > 0 || claimsList.query.isFetching;
+  useEffect(() => {
+    asked.current = { claims: claimsRead, reading: rosterReading };
+  });
+  const titled =
+    claimsList.rows.some((row) => row.you) ||
+    luckOf(claimsList.luck, share?.id).length > 0;
   const refetchClaims = claimsList.query.refetch;
   const refetchRegistrations = registrationsList.query.refetch;
   useEffect(() => {
-    if (!rosterBehind || !listed || rosterReading) return;
+    if (!rosterBehind || rosterReading) return;
+    // Read since (the 名单 opening does): nothing to follow.
+    if (rosterBehind.endAt === null && rosterSeen > rosterBehind.since)
+      return setRosterBehind(null);
+    const at = listed
+      ? rosterRead + ROSTER_FOLLOW_MS
+      : titled
+        ? rosterBehind.endAt
+        : null;
+    if (at === null) return;
     const timer = setTimeout(
       () => {
-        setRosterBehind(false);
+        setRosterBehind(null);
         if (claimsShown) void refetchClaims({ cancelRefetch: false });
         if (registrationsShown)
           void refetchRegistrations({ cancelRefetch: false });
       },
-      Math.max(0, rosterRead + ROSTER_FOLLOW_MS - Date.now()),
+      Math.max(0, at - Date.now()),
     );
     return () => clearTimeout(timer);
   }, [
     rosterBehind,
     listed,
+    titled,
     rosterReading,
     rosterRead,
+    rosterSeen,
     claimsShown,
     registrationsShown,
     refetchClaims,
     refetchRegistrations,
   ]);
+  // Read already for their 称号: again as it opens, as anyone's first is. A
+  // 余量模糊 红包 says nothing as people claim, so its list has no other cue.
+  const openRoster = () => {
+    setRosterOpen(true);
+    if (claimsShown) void refetchClaims({ cancelRefetch: false });
+  };
 
   // Over for the live channel (api activities/live.ts liveEnded): a draw
   // once its result is out, not when it closes, or its viewers never hear
@@ -625,6 +695,26 @@ function Page({
   // 公告 and 小程序通知 for it: again once they signed up. Not as it opens:
   // everyone waiting would ask at once, just as they claim.
   const registered = Boolean(data?.participation.registration);
+  // Their result (lib/claims.ts): the push that brings a draw's closes the
+  // channel (`over`), so nothing else would say it is out. Asked until it is
+  // here, ever less often; also by one whose sign-up was never answered.
+  const signedUp = data?.participation.registration?.status;
+  const unread =
+    data?.activity.draw !== undefined &&
+    over &&
+    (signedUp === undefined
+      ? lost !== null
+      : signedUp === "registered" || signedUp === "drawing");
+  useEffect(() => {
+    if (!unread) return;
+    let wait = DRAW_REREAD_MS;
+    let timer = setTimeout(function ask() {
+      reread();
+      timer = setTimeout(ask, wait + Math.random() * DRAW_READ_SPREAD_MS);
+      wait = Math.min(wait * 2, DRAW_REREAD_MAX_MS);
+    }, Math.random() * DRAW_READ_SPREAD_MS);
+    return () => clearTimeout(timer);
+  }, [unread, reread]);
   // The home behind it lists what one took: read again on the way back.
   const taken = data ? registered || Boolean(data.participation.claim) : null;
   const wasTaken = useRef(taken);
@@ -834,14 +924,12 @@ function Page({
     void send();
   };
 
-  // Its kind names the 名单 on the cover (a draw's 报名 or 中奖名单).
-  const roster = rosterOf(view, claimsList.rows, registrationsList.rows);
   const hongbao: Hongbao = {
     view,
     roster,
     passwords: noPasswords,
     openVerify: noop,
-    openRoster: () => setRosterOpen(true),
+    openRoster,
     openNote: () => setNoteOpen(true),
     mine,
     standing: null,
@@ -1051,46 +1139,74 @@ function SignInFirst() {
   );
 }
 
+/** The same, opened straight to 发红包 (`?page=send`). */
+function SignInToSend() {
+  return (
+    <Notice title="登录社区后就能在这里发红包。">
+      没登录时，社区不让小程序连到红包站。登录以后，刷新这一页就能发。
+    </Notice>
+  );
+}
+
 type Props = {
   sdk: MiniSdk;
   /** The 红包 the forum link names (`?hb=`), if any. */
   id: string | null;
   /** The 打赏卡 it names (`?tip=`), if any. */
   tip: string | null;
-  /** 通知测试页 (`?page=test`). */
-  test: boolean;
+  /** 通知测试页 (`?page=test`) or 发红包 (`?page=send`), opened at once. */
+  page: "test" | "send" | null;
   reduced: boolean;
 };
 const PropsContext = createContext<Props | null>(null);
 
 /** What the home leads to, in the app itself. */
-type Place = { to: "home" } | { to: "test" } | { to: "hongbao"; id: string };
+type Place =
+  | { to: "home" }
+  | { to: "test" }
+  | { to: "send" }
+  /** `sent`: just sent here; its 小程序代码 is one step back. */
+  | { to: "hongbao"; id: string; sent?: boolean };
 
 function Root() {
   const props = useContext(PropsContext);
-  const [place, setPlace] = useState<Place>(
-    props?.test ? { to: "test" } : { to: "home" },
-  );
+  const [place, setPlace] = useState<Place>({ to: props?.page ?? "home" });
   const go = (next: Place) => {
     setPlace(next);
     window.scrollTo(0, 0);
   };
+  // One's 红包 went out, on 发红包 or after leaving it: the home reads its
+  // lists again.
+  const client = useQueryClient();
+  const sent = useAtomValue(sendingAtom)?.phase === "opened";
+  useEffect(() => {
+    if (sent) void client.invalidateQueries({ queryKey: ["mini-home"] });
+  }, [sent, client]);
   if (!props) return null;
   const home = () => go({ to: "home" });
   if (props.tip) return <TipScreen sdk={props.sdk} code={props.tip} />;
   if (props.id)
     return <Page sdk={props.sdk} id={props.id} reduced={props.reduced} />;
   if (place.to === "test") return <TestPage sdk={props.sdk} onBack={home} />;
+  if (place.to === "send")
+    return (
+      <SendPage
+        sdk={props.sdk}
+        guest={<SignInToSend />}
+        onBack={home}
+        onOpen={(id) => go({ to: "hongbao", id, sent: true })}
+      />
+    );
   if (place.to === "hongbao")
     return (
       <>
         <button
           type="button"
-          onClick={home}
+          onClick={place.sent ? () => go({ to: "send" }) : home}
           // Over the red the cover draws above itself (.hb-cover-frame).
           className="relative z-20 block w-full bg-[var(--mini-page)] px-4 pt-3 pb-2 text-left text-sm text-ink-2"
         >
-          ‹ 首页
+          {place.sent ? "‹ 发红包" : "‹ 首页"}
         </button>
         <Page
           key={place.id}
@@ -1109,6 +1225,7 @@ function Root() {
         <HomeLists
           sdk={props.sdk}
           onOpen={(id) => go({ to: "hongbao", id })}
+          onSend={() => go({ to: "send" })}
           onTest={() => go({ to: "test" })}
         />
       }
@@ -1161,7 +1278,7 @@ export function App({
   sdk,
   id,
   tip,
-  test,
+  page,
   mode,
   reduced,
   router,
@@ -1171,8 +1288,8 @@ export function App({
 }) {
   const info = useFrameInfo();
   const props = useMemo(
-    () => ({ sdk, id, tip, test, reduced }),
-    [sdk, id, tip, test, reduced],
+    () => ({ sdk, id, tip, page, reduced }),
+    [sdk, id, tip, page, reduced],
   );
   const [avatars] = useState(() => forumAvatars(sdk));
   // The 名单's lists (lib/roster.ts), read through the forum.

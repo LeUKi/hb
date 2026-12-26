@@ -72,6 +72,7 @@ import { Button } from "../ui/button";
 import { MoreLink } from "../ui/button-link";
 import { CopyButton } from "../ui/copy-button";
 import { Field, SecretInput, TextInput } from "../ui/field";
+import { RollingText } from "../ui/morph-label";
 import { PersonName } from "../ui/person";
 import { Swap } from "../ui/reveal";
 import { radius, Squircle } from "../ui/squircle";
@@ -89,10 +90,11 @@ const dotTones: Record<PaymentStep["tone"], string> = {
 /** What happened to the payment, oldest first, with where it stands now. */
 export function Timeline({ steps }: { steps: PaymentStep[] }) {
   return (
-    <ol className="grid">
+    <ol className="arrive-rows grid">
       {steps.map((step, index) => (
         <li
-          key={`${step.at}:${step.title}`}
+          // biome-ignore lint/suspicious/noArrayIndexKey: by place, not by its time: “等你确认”'s is each check's, and a new key would bring the step in again
+          key={`${index}:${step.title}`}
           // The last step is where it stands now (the dot's colour says the
           // same to the eye).
           aria-current={index === steps.length - 1 ? "step" : undefined}
@@ -757,7 +759,7 @@ function PaymentPage({
           </div>
           <div className="grid justify-items-end gap-1.5">
             <p className="text-2xl font-semibold text-ink tabular-nums">
-              {payment.amount}
+              <RollingText arrive text={payment.amount} />
               <span className="ml-1 text-sm font-medium text-ink-3">LDC</span>
             </p>
             <StatusChip tone={state.tone} dot>
