@@ -1715,6 +1715,9 @@ test.describe("发红包", () => {
     await expect(
       author.getByRole("button", { name: "取消定时" }),
     ).toBeVisible();
+    // 分享 opens by itself for what is open, not for what is timed (05 §12b).
+    await page.waitForTimeout(2_000);
+    await expect(page.getByRole("dialog")).toHaveCount(0);
   });
 
   test("定时开放的草稿在编辑页：待开放，钱和规则锁住，删除草稿换成取消定时", async ({
@@ -2435,4 +2438,182 @@ test.describe("发红包：带着玩法打开", () => {
     await expect.poll(() => sent.length).toBe(1);
     expect(sent[0]?.activity.blocked).toEqual(blocked);
   });
+});
+
+// 发出 (docs/redesign/05 §12b): the form becomes the letter, the cover comes
+// down over it, and 分享 opens by itself, once.
+test.describe("发出", () => {
+  /** mockCreate, and a server that opens what was saved. */
+  async function mockSend(page: Page, refuse = false) {
+    let opened: ManagedActivity | null = null;
+    const sent = await mockCreate(page);
+    await page.route(`**/api/me/merchants/${merchantId}`, (route) =>
+      route.fulfill({ json: { merchant } }),
+    );
+    await page.route(`**/api/me/activities/${createdId}/open`, (route) => {
+      const input = sent[0]?.activity;
+      if (refuse || !input)
+        return route.fulfill({
+          status: 409,
+          json: { error: { code: "INSUFFICIENT_FUNDS", message: "" } },
+        });
+      opened = {
+        ...managed(input),
+        status: "active",
+        version: 2,
+        openedAt: new Date().toISOString(),
+        deadlineAt: new Date(Date.now() + 3_600_000).toISOString(),
+      };
+      return route.fulfill({ json: { activity: opened } });
+    });
+    await page.route(`**/api/me/activities/${createdId}`, (route) =>
+      opened ? route.fulfill({ json: { activity: opened } }) : route.fallback(),
+    );
+    await page.route(`**/api/activities/${createdId}`, (route) =>
+      opened
+        ? route.fulfill({
+            json: {
+              activity: {
+                id: createdId,
+                title: opened.title,
+                rewardType: "ldc",
+                participationMode: "password",
+                status: "active",
+                author: opened.author,
+                forceDedicated: false,
+                topicUrl: null,
+                openedAt: opened.openedAt,
+                deadlineAt: opened.deadlineAt,
+                quantity: { mode: "exact", total: 3, claimed: 0, remaining: 3 },
+                beforeInfo: "",
+              },
+            },
+          })
+        : route.fallback(),
+    );
+  }
+
+  /** Counts the film's layers, and how often 分享 came, from now on. */
+  async function watch(page: Page) {
+    await page.evaluate(() => {
+      const seen = { films: 0, shares: 0 };
+      (window as unknown as { hbSent: typeof seen }).hbSent = seen;
+      new MutationObserver((records) => {
+        for (const node of records.flatMap((record) => [...record.addedNodes]))
+          if (node instanceof HTMLElement) {
+            if (node.matches(".hb-send:not(.hb-send-over)")) seen.films += 1;
+            if (
+              node.matches("[role=dialog]") ||
+              node.querySelector("[role=dialog]")
+            )
+              seen.shares += 1;
+          }
+      }).observe(document.body, { childList: true, subtree: true });
+    });
+    return () =>
+      page.evaluate(
+        () =>
+          (window as unknown as { hbSent: { films: number; shares: number } })
+            .hbSent,
+      );
+  }
+
+  async function filled(page: Page) {
+    await mockSession(page, viewer);
+    await mockMerchants(page, [merchant]);
+    await openApp(page, "/new");
+    await fillRandom(page);
+  }
+  const send = (page: Page) =>
+    page
+      .getByRole("button", { name: "保存并开放", exact: true })
+      .first()
+      .click();
+  const share = (page: Page) => page.getByRole("dialog", { name: "分享红包" });
+  const path = `/🧧/${encodeActivityEmoji(createdId)}`;
+
+  test("保存并开放成功：红包皮盖下来，自己打开分享一次；返回关掉它，留在红包页，再返回和刷新都不再打开", async ({
+    page,
+  }) => {
+    await mockSend(page);
+    await filled(page);
+    const seen = await watch(page);
+    await send(page);
+    await expect(share(page)).toBeVisible();
+    await expectPath(page, path);
+    expect(await seen()).toEqual({ films: 1, shares: 1 });
+    // Nothing of it is left on the page.
+    await expect(page.locator(".hb-send")).toHaveCount(0);
+    // The keyboard is in the dialog; closed, on 分享.
+    expect(
+      await share(page).evaluate((dialog) =>
+        dialog.contains(document.activeElement),
+      ),
+    ).toBe(true);
+    await page.goBack();
+    await expect(share(page)).toBeHidden();
+    await expectPath(page, path);
+    await expect(page.locator("#share-button")).toBeFocused();
+    await page.reload();
+    await expect(page.locator("#share-button")).toBeVisible();
+    // Longer than the film: it would have come by now.
+    await page.waitForTimeout(2_000);
+    await expect(page.getByRole("dialog")).toHaveCount(0);
+    await page.goBack();
+    await expectPath(page, "/new");
+    await expect(page.getByRole("dialog")).toHaveCount(0);
+  });
+
+  test("点一下直接到分享，那一下不点到页面上的东西", async ({ page }) => {
+    await mockSend(page);
+    await filled(page);
+    await send(page);
+    await page.locator(".hb-send").first().waitFor({ state: "attached" });
+    // Where the cover's title is: nothing there may take it.
+    await page.mouse.click(400, 200);
+    await expect(share(page)).toBeVisible();
+    await expect(page.locator(".hb-send")).toHaveCount(0);
+    await expect(page.getByRole("dialog")).toHaveCount(1);
+  });
+
+  test("减少动态效果：不演，直接打开分享", async ({ page }) => {
+    await page.emulateMedia({ reducedMotion: "reduce" });
+    await mockSend(page);
+    await filled(page);
+    const seen = await watch(page);
+    await send(page);
+    await expect(share(page)).toBeVisible();
+    expect(await seen()).toEqual({ films: 0, shares: 1 });
+  });
+
+  test("中途返回：停下，不打开分享", async ({ page }) => {
+    await mockSend(page);
+    await filled(page);
+    await send(page);
+    await page.locator(".hb-send").first().waitFor({ state: "attached" });
+    await page.goBack();
+    await expectPath(page, "/new");
+    await page.waitForTimeout(2_000);
+    await expect(page.locator(".hb-send")).toHaveCount(0);
+    await expect(page.getByRole("dialog")).toHaveCount(0);
+  });
+
+  for (const [name, refuse, button] of [
+    ["存草稿", false, "存草稿"],
+    ["开放失败", true, "保存并开放"],
+  ] as const)
+    test(`${name}：不演，也不打开分享`, async ({ page }) => {
+      await mockSend(page, refuse);
+      await filled(page);
+      const seen = await watch(page);
+      await page
+        .getByRole("button", { name: button, exact: true })
+        .first()
+        .click();
+      await expect
+        .poll(() => decodeURIComponent(new URL(page.url()).pathname))
+        .toContain(path);
+      await page.waitForTimeout(2_000);
+      expect(await seen()).toEqual({ films: 0, shares: 0 });
+    });
 });
