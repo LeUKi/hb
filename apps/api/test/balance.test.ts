@@ -698,6 +698,19 @@ describe("转入", () => {
     }
     expect(seen.some(({ sql }) => /\bbalance_topups\b/.test(sql))).toBe(true);
     expect(wide).toEqual([]);
+    // 发出未领's 定时开放 part: only this person's 🐟额红包 locks still held,
+    // then each one's 红包 by its id.
+    const scheduled = seen.find(({ sql }) =>
+      /FROM balance_locks l[\s\S]+ a\.opened_at IS NULL$/.test(sql),
+    );
+    if (!scheduled) throw new Error("定时开放's part was not read");
+    const held = await env.DB.prepare(`EXPLAIN QUERY PLAN ${scheduled.sql}`)
+      .bind(...scheduled.params)
+      .all<{ detail: string }>();
+    expect(held.results.map(({ detail }) => detail)).toEqual([
+      expect.stringMatching(/^SEARCH l .*\(user_id=\? AND status=\?\)$/),
+      expect.stringMatching(/^SEARCH a .*\(id=\?\)$/),
+    ]);
     // Ten minutes from its order, 去 Credit 站确认 is gone: no more note,
     // and it is still in 明细 as it was.
     const later = Date.now() + 10 * 60_000;
