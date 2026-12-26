@@ -1,7 +1,13 @@
 import { useLocation, useMatches } from "@tanstack/react-router";
 import { useAtomValue, useSetAtom } from "jotai";
 import { AnimatePresence, motion, useIsPresent } from "motion/react";
-import { type ReactNode, useEffect, useLayoutEffect, useRef } from "react";
+import {
+  type ReactNode,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+} from "react";
 import { useActivityFacts } from "../../lib/activity-facts";
 import { activityIdFromCode, senderPageTitle } from "../../lib/activity-route";
 import { documentTitle } from "../../lib/brand";
@@ -114,8 +120,26 @@ const adminPages: Record<string, (search: AdminSearch) => ReactNode> = {
   "/admin/points": (search) => <AdminPoints search={search} />,
 };
 
+type PageMatch = ReturnType<typeof useMatches>[number];
+
+/** What a match shows: its route and params (the id), and its search. */
+const pageOf = (match: PageMatch | undefined) =>
+  match && `${match.id} ${JSON.stringify(match.search)}`;
+
+/**
+ * The last route's match, the same object while it shows the same page: the
+ * router makes a new one at every change of address, a dialog opening over
+ * the page too, and the whole page rendered again under it.
+ */
 function useLeaf() {
-  return useMatches({ select: (matches) => matches[matches.length - 1] });
+  const kept = useRef<PageMatch | undefined>(undefined);
+  return useMatches({
+    select: (matches) => {
+      const leaf = matches[matches.length - 1];
+      if (pageOf(leaf) !== pageOf(kept.current)) kept.current = leaf;
+      return kept.current;
+    },
+  });
 }
 
 function renderView(leaf: NonNullable<Leaf>): ReactNode {
@@ -556,6 +580,8 @@ export function ViewStage() {
   useEffect(() => {
     if (shown) first.current = false;
   }, [shown]);
+  // The page renders again for its own reasons, not the stage's.
+  const view = useMemo(() => leaf && renderView(leaf), [leaf]);
   if (!leaf) return null;
   const start = leaf.routeId === "/";
   const admin = leaf.staticData.command === "admin";
@@ -582,7 +608,7 @@ export function ViewStage() {
             lacquer={leaf.routeId === "/🧧/$code" && Boolean(activity?.code)}
             persistent={admin}
           >
-            {renderView(leaf)}
+            {view}
           </ViewFrame>
         </AnimatePresence>
       </main>

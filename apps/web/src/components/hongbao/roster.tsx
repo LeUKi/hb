@@ -6,7 +6,7 @@ import {
 } from "@hb/contracts";
 import { ChevronDown, KeyRound, RotateCw } from "lucide-react";
 import { AnimatePresence } from "motion/react";
-import { type ReactElement, useEffect, useState } from "react";
+import { memo, type ReactElement, useEffect, useState } from "react";
 import type { RosterRow } from "../../lib/hongbao";
 import { payoutLabel } from "../../lib/payment-display";
 import { agoLabel, fullTime, sinceOpen } from "../../lib/roster-time";
@@ -165,8 +165,11 @@ function RowShape({ you, children }: { you: boolean; children: ReactElement }) {
   return you ? <Squircle radius={10}>{children}</Squircle> : children;
 }
 
-/** One person, one line: rank, avatar, name, titles, 用时, amount. */
-function Row({
+/**
+ * One person, one line: rank, avatar, name, titles, 用时, amount. A long 名单
+ * renders again with every read of its 红包: only a row that changed does.
+ */
+const Row = memo(function Row({
   row,
   kind,
   unit,
@@ -318,7 +321,7 @@ function Row({
       </RowShape>
     </ListItem>
   );
-}
+});
 
 /** The rows read so far: nearing the end of the list reads the next 20. */
 export function RosterList({
