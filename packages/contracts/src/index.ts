@@ -908,6 +908,10 @@ export type ActivityHistoryFilters = {
   /** finished: ended or archived (已结束 includes 已归档). */
   status?: ActivityStatus | "all" | "finished";
 };
+/** 我参与的 only: `waiting` keeps the rewards still on their way (还没到账). */
+export type ParticipationFilters = ActivityHistoryFilters & {
+  payout?: "waiting";
+};
 /** A public projection summarizes LDC amounts without exposing custom amount arrays. */
 export type ActivityRewardSummary = {
   mode: LdcMoney["mode"];

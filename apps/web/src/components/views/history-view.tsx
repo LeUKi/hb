@@ -1,14 +1,14 @@
 import type { MyRaise } from "@hb/contracts";
 import { ChevronRight, LayoutGrid, Plus } from "lucide-react";
 import { AnimatePresence } from "motion/react";
-import { useEffect } from "react";
+import { useEffect, useState } from "react";
 import { useHistorySummary } from "../../lib/activities";
 import { statusOf as plainStatusOf } from "../../lib/hongbao-text";
 import { myRaiseText, useMyRaises } from "../../lib/raise";
 import {
   type JoinedRecord,
   joinedRecordOf,
-  sentCounts,
+  listCounts,
   sentRecordOf,
   useJoinedPages,
   useSentPages,
@@ -38,8 +38,23 @@ import { StatusChip } from "../ui/status-chip";
 
 /** 我加注的 is there once this account has added to one (§3.6). */
 type Tab = "sent" | "joined" | "raised";
-/** In the address as 已结束 reads; the API calls it finished. */
-type SentFilter = "all" | "active" | "draft" | "ended";
+/**
+ * One in the address for both lists: 已结束 as it reads (the API calls it
+ * finished), 还没到账 as waiting. One that a list has not is its 全部.
+ */
+type Filter = "all" | "active" | "draft" | "ended" | "waiting";
+type SentFilter = Exclude<Filter, "waiting">;
+type JoinedFilter = Exclude<Filter, "draft">;
+
+const asked = <F extends string>(filter: F) =>
+  filter === "ended" ? ("finished" as const) : (filter as Exclude<F, "ended">);
+
+/** A list's filter; off screen, the one it was last shown with: not read anew. */
+function useListFilter<F extends Filter>(filter: F, shown: boolean) {
+  const [last, setLast] = useState(filter);
+  if (shown && last !== filter) setLast(filter);
+  return shown ? filter : last;
+}
 
 function JoinedRow({ item }: { item: JoinedRecord }) {
   const { leaveTo } = useOmniboxController();
@@ -113,11 +128,12 @@ function History({ user }: { user: SessionUser }) {
     "joined",
     "raised",
   ]);
-  const [filter, setFilter] = useSearchChoice<SentFilter>("filter", "all", [
+  const [filter, setFilter] = useSearchChoice<Filter>("filter", "all", [
     "all",
     "active",
     "draft",
     "ended",
+    "waiting",
   ]);
   const summary = useHistorySummary(user.id);
   const raisedCount = summary.data?.raisedCount ?? 0;
@@ -126,12 +142,16 @@ function History({ user }: { user: SessionUser }) {
     chosen === "raised" && summary.data && raisedCount === 0 ? "sent" : chosen;
   // Both are read, so either tab shows at once; only the one on screen
   // polls (sweep 2026-11-21).
-  const sent = useSentPages(
-    user.id,
-    filter === "ended" ? "finished" : filter,
+  const sentFilter = useListFilter<SentFilter>(
+    filter === "waiting" ? "all" : filter,
     tab === "sent",
   );
-  const joined = useJoinedPages(user.id, tab === "joined");
+  const joinedFilter = useListFilter<JoinedFilter>(
+    filter === "draft" ? "all" : filter,
+    tab === "joined",
+  );
+  const sent = useSentPages(user.id, asked(sentFilter), tab === "sent");
+  const joined = useJoinedPages(user.id, asked(joinedFilter), tab === "joined");
   const raised = useMyRaises(user.id, tab === "raised");
   const query = tab === "sent" ? sent : tab === "joined" ? joined : raised;
   const list = useQueryLazyList({
@@ -162,17 +182,20 @@ function History({ user }: { user: SessionUser }) {
   const joinedRecords =
     joined.data?.pages.flatMap((page) => page.items.map(joinedRecordOf)) ?? [];
   const raises = raised.data?.pages.flatMap((page) => page.items) ?? [];
-  const counts = sentCounts(sent.data?.pages[0]?.statusCounts);
+  const sentCounts = listCounts(sent.data?.pages[0]?.statusCounts);
+  const joinedCounts = listCounts(joined.data?.pages[0]?.statusCounts);
   const sentTotal = sent.data?.pages[0]?.total ?? sentRecords.length;
   const joinedTotal = joined.data?.pages[0]?.total ?? joinedRecords.length;
   const totals = summary.data;
+  // 还没到账 is offered while something is, and stays while it is chosen.
+  const waitingCount = totals?.pendingCount ?? 0;
 
   // What the list area shows: which list, and whether it has rows.
   const shown =
     tab === "sent"
-      ? `sent:${filter}:${sentRecords.length === 0 ? "empty" : "rows"}`
+      ? `sent:${sentFilter}:${sentRecords.length === 0 ? "empty" : "rows"}`
       : tab === "joined"
-        ? `joined:${joinedRecords.length === 0 ? "empty" : "rows"}`
+        ? `joined:${joinedFilter}:${joinedRecords.length === 0 ? "empty" : "rows"}`
         : "raised";
 
   return (
@@ -213,21 +236,65 @@ function History({ user }: { user: SessionUser }) {
                 : []),
             ]}
           />
-          {/* Only what this account sent has states: its own line, opening
-              and closing with the tab. */}
-          <Reveal show={tab === "sent" && counts.all > 0}>
-            <Segmented
-              size="sm"
-              label="状态筛选"
-              value={filter}
-              onChange={setFilter}
-              options={[
-                { value: "all", label: "全部", count: counts.all },
-                { value: "active", label: "进行中", count: counts.active },
-                { value: "draft", label: "草稿", count: counts.draft },
-                { value: "ended", label: "已结束", count: counts.finished },
-              ]}
-            />
+          {/* 我加注的 has no states: the line opens and closes with the tab. */}
+          <Reveal
+            show={
+              tab === "sent"
+                ? (totals?.initiatedCount ?? 0) > 0
+                : tab === "joined" && (totals?.participatedCount ?? 0) > 0
+            }
+          >
+            {tab === "joined" ? (
+              <Segmented<JoinedFilter>
+                size="sm"
+                label="状态筛选"
+                value={joinedFilter}
+                onChange={setFilter}
+                options={[
+                  { value: "all", label: "全部", count: joinedCounts.all },
+                  {
+                    value: "active",
+                    label: "进行中",
+                    count: joinedCounts.active,
+                  },
+                  {
+                    value: "ended",
+                    label: "已结束",
+                    count: joinedCounts.finished,
+                  },
+                  ...(waitingCount > 0 || joinedFilter === "waiting"
+                    ? [
+                        {
+                          value: "waiting" as const,
+                          label: "还没到账",
+                          count: waitingCount,
+                        },
+                      ]
+                    : []),
+                ]}
+              />
+            ) : (
+              <Segmented<SentFilter>
+                size="sm"
+                label="状态筛选"
+                value={sentFilter}
+                onChange={setFilter}
+                options={[
+                  { value: "all", label: "全部", count: sentCounts.all },
+                  {
+                    value: "active",
+                    label: "进行中",
+                    count: sentCounts.active,
+                  },
+                  { value: "draft", label: "草稿", count: sentCounts.draft },
+                  {
+                    value: "ended",
+                    label: "已结束",
+                    count: sentCounts.finished,
+                  },
+                ]}
+              />
+            )}
           </Reveal>
         </div>
         <ResultLoad id={shown} load={resultOf(query)}>
@@ -235,15 +302,15 @@ function History({ user }: { user: SessionUser }) {
             sentRecords.length === 0 ? (
               <EmptyNote
                 title={
-                  counts.all === 0 ? "还没有发过红包" : "没有符合条件的红包"
+                  sentCounts.all === 0 ? "还没有发过红包" : "没有符合条件的红包"
                 }
                 text={
-                  counts.all === 0
+                  sentCounts.all === 0
                     ? "发一个试试：填好奖励和口令，开放后把链接发到帖子里。"
                     : "换个筛选看看。"
                 }
                 action={
-                  counts.all === 0 ? (
+                  sentCounts.all === 0 ? (
                     <Button
                       variant="primary"
                       onClick={() => void leaveTo({ to: "/new" })}
@@ -277,6 +344,13 @@ function History({ user }: { user: SessionUser }) {
               </Panel>
               <LazyListEnd list={list} done={`共 ${raisedCount} 笔`} />
             </>
+          ) : joinedRecords.length === 0 && joinedCounts.all > 0 ? (
+            <EmptyNote
+              title={
+                joinedFilter === "waiting" ? "都已到账" : "没有符合条件的红包"
+              }
+              text="换个筛选看看。"
+            />
           ) : joinedRecords.length === 0 ? (
             <EmptyNote
               title="还没有参与过红包"

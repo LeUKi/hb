@@ -94,20 +94,28 @@ export function useSentPages(
   });
 }
 
+/** `waiting`: the rewards still on their way (还没到账). */
+export type JoinedFilter = "all" | "active" | "finished" | "waiting";
+
 /**
- * What this account took part in, newest first. `live`: the tab on
- * screen, which polls.
+ * What this account took part in, newest first; every page carries the
+ * counts. `live`: the tab on screen, which polls.
  */
-export function useJoinedPages(userId: string, live: boolean) {
+export function useJoinedPages(
+  userId: string,
+  filter: JoinedFilter,
+  live: boolean,
+) {
   return useInfiniteQuery({
-    queryKey: [...claimKeys.participations(userId), "pages"],
+    queryKey: [...claimKeys.participations(userId), "pages", filter],
     initialPageParam: null as string | null,
     queryFn: async ({ pageParam, signal }) =>
       readResponse<ParticipationList>(
         await fetch(
           `/api/me/participations?${new URLSearchParams({
             type: "all",
-            status: "all",
+            status: filter === "waiting" ? "all" : filter,
+            ...(filter === "waiting" ? { payout: "waiting" } : {}),
             ...(pageParam ? { cursor: pageParam } : {}),
           }).toString()}`,
           { signal, cache: "no-store" },
@@ -115,12 +123,15 @@ export function useJoinedPages(userId: string, live: boolean) {
       ),
     getNextPageParam: (last) => last.nextCursor,
     retry: false,
+    // As useSentPages: another filter's rows stay, dimmed, meanwhile.
+    placeholderData: (previous, previousQuery) =>
+      previousQuery?.queryKey[1] === userId ? previous : undefined,
     ...historyListRefreshOptions(live),
   });
 }
 
-/** 已结束 counts 已归档 too (07 §3). */
-export function sentCounts(counts: ActivityStatusCounts | undefined) {
+/** Either list's counts, as its filter shows them: 已结束 is 已归档 too (07 §3). */
+export function listCounts(counts: ActivityStatusCounts | undefined) {
   return {
     all: counts?.all ?? 0,
     active: counts?.active ?? 0,

@@ -50,6 +50,7 @@ import type { ApiBindings } from "../src/env";
 import { withForumAvatars } from "../src/mini/forum-avatars";
 import { createMerchant } from "../src/payments/merchants";
 import { sweepPointsPayments } from "../src/points/payments";
+import { startOfBeijingMonth } from "../src/runtime/day";
 import { sha256Hex } from "../src/security/crypto";
 import { findUserByUsername } from "../src/users/find";
 import { advanceAttemptCooldown } from "./advance-attempt-cooldown";
@@ -617,6 +618,10 @@ describe("production presentation queries", () => {
       sentAmount: "3.00",
       receivedAmount: "0.00",
       raisedCount: 0,
+      pendingAmount: "0.00",
+      pendingCount: 0,
+      sentThisMonth: "3.00",
+      receivedThisMonth: "0.00",
     });
     expect(await data("/me/history-summary", participant)).toEqual({
       initiatedCount: 0,
@@ -624,6 +629,11 @@ describe("production presentation queries", () => {
       sentAmount: "0.00",
       receivedAmount: "3.00",
       raisedCount: 0,
+      // None of the three is paid yet.
+      pendingAmount: "3.00",
+      pendingCount: 3,
+      sentThisMonth: "0.00",
+      receivedThisMonth: "3.00",
     });
     const history = await data<ParticipationList>(
       "/me/participations",
@@ -631,6 +641,65 @@ describe("production presentation queries", () => {
     );
     expect(history.total).toBe(3);
     expect(history.items).toHaveLength(3);
+    // 还没到账: claims and a won sign-up alike, whose payment is neither
+    // done nor failed for good.
+    const waiting = (more = "") =>
+      data<ParticipationList>(
+        `/me/participations?payout=waiting${more}`,
+        participant,
+      );
+    const all = await waiting();
+    expect(all).toMatchObject({ total: 3, statusCounts: { all: 3 } });
+    expect(all.items.map((item) => item.kind).toSorted()).toEqual([
+      "claim",
+      "claim",
+      "registration",
+    ]);
+    expect((await waiting("&status=active")).total).toBe(1);
+    const pay = (activityId: string, status: string) =>
+      env.DB.prepare(
+        "UPDATE payment_tasks SET status=? WHERE claim_id=(SELECT id FROM claims WHERE activity_id=? AND user_id=?)",
+      )
+        .bind(status, activityId, participant.id)
+        .run();
+    await pay(active.id, "confirmed");
+    await pay(archived.id, "attention");
+    expect(await waiting()).toMatchObject({ total: 2 });
+    // This calendar month in Beijing: 23:59 of the last day is the month
+    // before, 0:00 of the first is this one.
+    const month = startOfBeijingMonth();
+    const took = (activityId: string, at: number) =>
+      env.DB.prepare(
+        "UPDATE claims SET claimed_at=? WHERE activity_id=? AND user_id=?",
+      )
+        .bind(at, activityId, participant.id)
+        .run();
+    await took(active.id, month - 1);
+    await took(archived.id, month);
+    expect(await data("/me/history-summary", participant)).toMatchObject({
+      receivedAmount: "3.00",
+      receivedThisMonth: "2.00",
+      pendingAmount: "2.00",
+      pendingCount: 2,
+    });
+    expect(await data("/me/history-summary", owner)).toMatchObject({
+      sentAmount: "3.00",
+      sentThisMonth: "2.00",
+    });
+    // Failed for good: received by nobody, and nothing left to wait for.
+    await pay(archived.id, "failed");
+    expect(await data("/me/history-summary", participant)).toMatchObject({
+      receivedAmount: "2.00",
+      receivedThisMonth: "1.00",
+      pendingAmount: "1.00",
+      pendingCount: 1,
+    });
+    expect((await waiting()).items).toMatchObject([
+      { kind: "registration", registration: { status: "won" } },
+    ]);
+    expect(
+      (await get("/me/participations?payout=done", participant)).status,
+    ).toBe(400);
     const timedHistory = await data<ParticipationList>(
       "/me/participations?type=timed_draw",
       participant,

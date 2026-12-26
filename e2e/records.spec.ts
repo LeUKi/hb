@@ -57,6 +57,8 @@ const summary: AccountHistorySummary = {
   participatedCount: 2,
   sentAmount: "11.00",
   receivedAmount: "3.54",
+  pendingAmount: "3.00",
+  pendingCount: 2,
 };
 
 function sent(
@@ -156,8 +158,22 @@ async function mockHistory(page: Page) {
       } satisfies ActivityList,
     });
   });
-  await page.route("**/api/me/participations?**", (route) =>
-    route.fulfill({
+  await page.route("**/api/me/participations?**", (route) => {
+    const search = new URL(route.request().url()).searchParams;
+    statuses.push(
+      `joined:${search.get("payout") ?? search.get("status") ?? ""}`,
+    );
+    // All paid by the time 还没到账 is asked for.
+    if (search.get("payout"))
+      return route.fulfill({
+        json: {
+          items: [],
+          nextCursor: null,
+          total: 0,
+          statusCounts: { ...statusCounts, all: 4, draft: 0 },
+        } satisfies ParticipationList,
+      });
+    return route.fulfill({
       json: {
         items: [
           {
@@ -248,9 +264,10 @@ async function mockHistory(page: Page) {
         ],
         nextCursor: null,
         total: 4,
+        statusCounts: { ...statusCounts, all: 4, draft: 0 },
       } satisfies ParticipationList,
-    }),
-  );
+    });
+  });
   return statuses;
 }
 
@@ -634,6 +651,48 @@ test.describe("红包记录", () => {
           line.scrollHeight <= line.clientHeight,
       ),
     ).toBe(true);
+  });
+});
+
+test.describe("红包记录的筛选", () => {
+  test("我参与的也有状态筛选；没到账的单独一项，都到了这样写", async ({
+    page,
+  }) => {
+    await mockSession(page, viewer);
+    const statuses = await mockHistory(page);
+    // 草稿 is 我发的's alone: here it is 全部.
+    await openApp(page, "/history?tab=joined&filter=draft");
+    const filter = page.getByRole("group", { name: "状态筛选" });
+    await expect(filter.getByRole("button")).toHaveText([
+      /全部\s*4/,
+      /进行中\s*1/,
+      /已结束\s*1/,
+      /还没到账\s*2/,
+    ]);
+    await expect(filter.getByRole("button", { name: /全部/ })).toHaveAttribute(
+      "aria-pressed",
+      "true",
+    );
+    expect(statuses).toContain("joined:all");
+    await filter.getByRole("button", { name: /已结束/ }).click();
+    await expect(page).toHaveURL(/tab=joined&filter=ended$/);
+    await expect.poll(() => statuses).toContain("joined:finished");
+    await filter.getByRole("button", { name: /还没到账/ }).click();
+    await expect(page).toHaveURL(/filter=waiting$/);
+    await expect(page.getByText("都已到账")).toBeVisible();
+    await expect(page.getByText("换个筛选看看。")).toBeVisible();
+    expect(statuses).toContain("joined:waiting");
+    // 我发的 has no 还没到账: its 全部.
+    const before = statuses.length;
+    await page.getByRole("button", { name: /我发的/ }).click();
+    await expect(page.getByText("周末红包")).toBeVisible();
+    await expect(filter.getByRole("button", { name: /全部/ })).toHaveAttribute(
+      "aria-pressed",
+      "true",
+    );
+    expect(statuses.slice(before).every((status) => status === "all")).toBe(
+      true,
+    );
   });
 });
 

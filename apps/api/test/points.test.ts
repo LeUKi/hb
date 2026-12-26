@@ -8,6 +8,10 @@ import {
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { claimActivity } from "../src/activities/claim-service";
 import { activityProofData } from "../src/activities/random-proof";
+import {
+  accountHistorySummary,
+  listParticipations,
+} from "../src/activities/registration-queries";
 import { scheduleActivity } from "../src/activities/schedule";
 import {
   createActivity,
@@ -1064,6 +1068,17 @@ describe("三方积分红包", () => {
       status: "held",
       reason: "no_recipient",
     });
+
+    // Its claimant's 还没到账: one to wait for, no LDC of it.
+    expect(await accountHistorySummary(bindings, stranger.id)).toMatchObject({
+      pendingCount: 1,
+      pendingAmount: "0.00",
+      receivedAmount: "0.00",
+    });
+    const waiting = (userId: string) =>
+      listParticipations(bindings, userId, undefined, { payout: "waiting" });
+    expect((await waiting(stranger.id)).total).toBe(1);
+    expect((await waiting((people[1] as Actor).id)).total).toBe(0);
 
     // 搜一笔: by name (any case, with @), ID, or either order number.
     const person = people[1] as Actor;

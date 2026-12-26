@@ -18,7 +18,7 @@ import { useHashTarget } from "../../lib/hash-target";
 import { useCurrentMerchant } from "../../lib/merchants";
 import { merchantPause } from "../../lib/payment-display";
 import { useRankVisibility, useSetRankVisibility } from "../../lib/rank";
-import { sentCounts, useSentPages } from "../../lib/records";
+import { listCounts, useSentPages } from "../../lib/records";
 import {
   type SessionUser,
   useIdentity,
@@ -132,7 +132,7 @@ function Me({ user }: { user: SessionUser }) {
   const email = profile.data?.user?.email ?? null;
   const linuxDoId = profile.data?.user?.linuxDoId ?? null;
   const totals = summary.data;
-  const drafts = sentCounts(sent.data?.pages[0]?.statusCounts).draft;
+  const drafts = listCounts(sent.data?.pages[0]?.statusCounts).draft;
 
   return (
     <PageLoad load={queriesLoad(profile, summary)}>
