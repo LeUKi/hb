@@ -293,19 +293,36 @@ export function useJudgePageCode(judgeId: string, n: number | null) {
   });
 }
 
-/** 用它的红包: those in 红包广场, as it lists them. */
-export function useJudgeActivities(judgeId: string, viewerId: string | null) {
-  return useInfiniteQuery({
-    queryKey: [...judgeSquareKey, "activities", judgeId, viewerId] as const,
-    initialPageParam: null as string | null,
-    queryFn: async ({ pageParam, signal }) =>
-      readResponse<DiscoveryList>(
-        await fetch(
-          `/api/judges/${encodeURIComponent(judgeId)}/activities${pageParam ? `?cursor=${encodeURIComponent(pageParam)}` : ""}`,
-          { signal, cache: "no-store" },
-        ),
+const judgeActivitiesQuery = (judgeId: string, viewerId: string | null) => ({
+  queryKey: [...judgeSquareKey, "activities", judgeId, viewerId] as const,
+  initialPageParam: null as string | null,
+  queryFn: async ({
+    pageParam,
+    signal,
+  }: {
+    pageParam: string | null;
+    signal?: AbortSignal;
+  }) =>
+    readResponse<DiscoveryList>(
+      await fetch(
+        `/api/judges/${encodeURIComponent(judgeId)}/activities${pageParam ? `?cursor=${encodeURIComponent(pageParam)}` : ""}`,
+        { signal, cache: "no-store" },
       ),
+    ),
+  // 判定器页 waits for it: one failed read, and it goes on without.
+  retry: false,
+});
+
+/** 用它的红包: those in 红包广场, as it lists them. */
+export function useJudgeActivities(
+  judgeId: string,
+  viewerId: string | null,
+  enabled = true,
+) {
+  return useInfiniteQuery({
+    ...judgeActivitiesQuery(judgeId, viewerId),
     getNextPageParam: (last) => last.nextCursor,
+    enabled,
   });
 }
 
@@ -393,8 +410,9 @@ const myJudgeVersionKey = (userId: string, judgeId: string, n: number | null) =>
   [...myJudgeKey(userId, judgeId), "version", n] as const;
 
 /**
- * One's own 判定器页 read whole before going to it — its page, its detail
- * and version `n` (部署新版本's seed) — so it opens at once, not in steps.
+ * One's own 判定器页 read whole before going to it — its page, 用它的红包,
+ * its detail and version `n` (部署新版本's seed) — so it opens at once, not
+ * in steps.
  */
 export function prefetchOwnJudgePage(
   queryClient: QueryClient,
@@ -407,6 +425,7 @@ export function prefetchOwnJudgePage(
       queryKey: judgePageKey(judgeId, userId),
       queryFn: () => fetchJudgePage(judgeId),
     }),
+    queryClient.prefetchInfiniteQuery(judgeActivitiesQuery(judgeId, userId)),
     queryClient.prefetchQuery({
       queryKey: myJudgeKey(userId, judgeId),
       queryFn: () => fetchMyJudge(judgeId),

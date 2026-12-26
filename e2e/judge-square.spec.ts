@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto";
 import { expect, type Page, test } from "@playwright/test";
 import {
+  type DiscoveryCard,
   JUDGE_PROTOCOL,
   type JudgeCheck,
   type JudgePage,
@@ -101,6 +102,28 @@ const guessPage: JudgePage = {
   },
   versions: [{ n: 2, deployedAt, opened: 3 }],
 };
+
+/** A 红包 on a 判定器, as 红包广场 lists it. */
+const usedCard = {
+  id: "cccccccc-0000-4000-8000-000000000000",
+  title: "猜数字红包",
+  rewardType: "ldc",
+  participationMode: "code",
+  status: "active",
+  author: { id: "maker-id", ...maker },
+  forceDedicated: false,
+  topicUrl: null,
+  openedAt: deployedAt,
+  deadlineAt: new Date(Date.now() + 3_600_000).toISOString(),
+  quantity: { mode: "exact", total: 5, claimed: 2, remaining: 3 },
+  reward: {
+    mode: "fixed",
+    totalAmount: "0.50",
+    unitAmount: "0.10",
+    count: 5,
+  },
+  myClaim: null,
+} satisfies DiscoveryCard;
 
 /** One's own, out of the 广场 at first. */
 function mineDetail(): MyJudgeDetail {
@@ -460,7 +483,8 @@ test.describe("判定器广场", () => {
       page.getByText(`第 2 版 · 代码指纹 ${sha256(guessCode).slice(0, 8)}…`),
     ).toBeVisible();
     const version = page.getByRole("button", { name: /^第 2 版 ·/ });
-    await expect(version).toContainText("部署 · 开放过 3 个红包");
+    await expect(version).toContainText("部署");
+    await expect(version).toContainText("开放过 3 个红包");
     // 点开看代码 (§8): a version opens in its own dialog (2026-11-11).
     await version.click();
     const opened = page.getByRole("dialog", { name: "第 2 版" });
@@ -700,6 +724,121 @@ test.describe("判定器广场", () => {
         new RegExp(`${name}${standing ?? ""}${line}$`),
       );
     }
+  });
+
+  test("判定器页：用它的红包在代码前面，先放四个，全部在弹窗里往下读；版本先露三版，全部 N 版原地展开；读不到红包时整节没有", async ({
+    page,
+  }) => {
+    await mockSquare(page, null);
+    const cards = Array.from({ length: 6 }, (_, index) => ({
+      ...usedCard,
+      id: `cccccccc-0000-4000-8000-00000000000${index}`,
+      title: `第 ${index + 1} 个猜数字`,
+    }));
+    let fail = false;
+    await page.route(`**/api/judges/${GUESS}/activities**`, (route) => {
+      if (fail) return route.fulfill({ status: 503, json: { error: {} } });
+      const cursor = new URL(route.request().url()).searchParams.get("cursor");
+      return route.fulfill({
+        json: cursor
+          ? { items: cards.slice(5), nextCursor: null }
+          : { items: cards.slice(0, 5), nextCursor: "next" },
+      });
+    });
+    await page.route(`**/api/judges/${GUESS}`, (route) =>
+      route.fulfill({
+        json: {
+          judge: {
+            ...guessPage,
+            versions: [6, 5, 4, 3, 2].map((n) => ({
+              n,
+              deployedAt,
+              opened: n,
+            })),
+          },
+        },
+      }),
+    );
+    await openApp(page, `/judges/${GUESS}`);
+    await expect(page.locator("main h2")).toHaveText([
+      "参数",
+      "发红包时的默认值",
+      "用它的红包",
+      "代码",
+      "版本",
+    ]);
+    await expect(page.getByText(/^第 \d 个猜数字$/)).toHaveCount(4);
+    await page.getByRole("button", { name: "全部", exact: true }).click();
+    const all = page.getByRole("dialog", { name: "用它的红包" });
+    await expect(all.getByText(/^第 \d 个猜数字$/)).toHaveCount(6);
+    await expect(all.getByText("共 6 个").first()).toBeAttached();
+    await all.getByRole("button", { name: "关闭" }).click();
+    const rows = page.getByRole("button", { name: /^第 \d 版 ·/ });
+    await expect(rows).toHaveCount(3);
+    await page.getByRole("button", { name: "全部 5 版" }).click();
+    await expect(rows).toHaveCount(5);
+    await page.getByRole("button", { name: "收起" }).click();
+    await expect(rows).toHaveCount(3);
+    fail = true;
+    await openApp(page, `/judges/${GUESS}`);
+    await expect(page.getByRole("heading", { name: "代码" })).toBeVisible();
+    await expect(page.getByRole("heading", { name: "用它的红包" })).toHaveCount(
+      0,
+    );
+  });
+
+  test("一版的弹窗：代码指纹和长的代码行都不把窗口撑宽，手机上复制按钮也在里面", async ({
+    page,
+  }) => {
+    await mockSquare(page, null);
+    await page.route(`**/api/judges/${GUESS}/versions/2`, (route) =>
+      route.fulfill({
+        json: {
+          code: `export const long = "${"很长的一行".repeat(80)}";`,
+          fingerprint: sha256(guessCode),
+        },
+      }),
+    );
+    for (const width of [360, 1280]) {
+      await page.setViewportSize({ width, height: 800 });
+      await openApp(page, `/judges/${GUESS}`);
+      await page.getByRole("button", { name: /^第 2 版 ·/ }).click();
+      const dialog = page.getByRole("dialog", { name: "第 2 版" });
+      await expect(dialog.getByText(sha256(guessCode))).toBeVisible();
+      const over = await dialog
+        .locator(".view-scroll")
+        .first()
+        .evaluate((element) => element.scrollWidth - element.clientWidth);
+      expect(over).toBe(0);
+      const box = await dialog.boundingBox();
+      const copy = await dialog
+        .getByRole("button", { name: /代码指纹/ })
+        .boundingBox();
+      if (!box || !copy) throw new Error("NO_BOX");
+      expect(copy.x + copy.width).toBeLessThanOrEqual(box.x + box.width);
+    }
+  });
+
+  test("编辑页：版本多时先露三版，别人在用的那一版和能撤回的那一版总在", async ({
+    page,
+  }) => {
+    const { state } = await mockSquare(page, member);
+    state.mine = {
+      ...mineDetail(),
+      listed: true,
+      publicN: 2,
+      latest: { n: 7, deployedAt, passed: true },
+      usable: { n: 7, declarations: null, network: null },
+      versions: [7, 6, 5, 4, 3, 2, 1].map((n) =>
+        mineVersion(n, n === 2 ? 4 : 0),
+      ),
+    };
+    await openApp(page, `/judges/${MINE}/edit`);
+    const rows = page.getByRole("button", { name: /^第 \d 版 ·/ });
+    await expect(rows).toHaveCount(4);
+    await expect(rows.last()).toContainText("别人用的是这一版");
+    await page.getByRole("button", { name: "全部 7 版" }).click();
+    await expect(rows).toHaveCount(7);
   });
 
   test("去判定器广场挑一个 · 我的：被站长撤下的排在后面，写不能用来发红包，选不了", async ({
