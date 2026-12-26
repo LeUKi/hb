@@ -5,8 +5,7 @@
 // is and that all of one's never pass its amount, the batch the rest.
 import {
   BALANCE_LIMITS,
-  FISH_UNIT,
-  formatAmountWithUnit,
+  formatFullAmount,
   type TransferDestination,
 } from "@hb/contracts";
 import type { ApiBindings } from "../env";
@@ -102,7 +101,7 @@ async function checkReturn(
     balanceError(
       409,
       "RETURN_OVER_LEFT",
-      `最多还能退 ${formatAmountWithUnit(left, FISH_UNIT)}。`,
+      `最多还能退 ${formatFullAmount(left)} 🐟。`,
     );
   if ((await readAccount(env, userId)).availableMinor < amountMinor)
     balanceError(409, "BALANCE_INSUFFICIENT", "可用不足");
@@ -185,7 +184,20 @@ export async function returnTransfer(
   } catch (error) {
     // The same request, sent twice at once: the one that got in.
     const winner = await made();
-    if (winner) return winner;
+    if (winner) {
+      await noticeTransfer(env, {
+        id: winner.id,
+        senderId: userId,
+        recipientId: original.from_user_id,
+        amountMinor: input.amountMinor,
+        remark: input.remark ?? null,
+        returnOf: {
+          amountMinor: original.amount_minor,
+          at: original.created_at,
+        },
+      });
+      return winner;
+    }
     if (String(error).includes("BALANCE_INSUFFICIENT"))
       balanceError(409, "BALANCE_INSUFFICIENT", "可用不足");
     // Something changed between the check and the write: say what.

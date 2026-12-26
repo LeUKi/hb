@@ -1682,6 +1682,48 @@ test.describe("🐟额", () => {
     await expect(dialog.getByText("最近转过")).toHaveCount(0);
   });
 
+  test("一千以上的转账也能退回：先填好的和贴进来的数，发出去都不带分隔", async ({
+    page,
+  }) => {
+    await mockSession(page, { ...viewer, balance: true });
+    const received = transfer({
+      id: "44444444-3333-4444-8555-777777777777",
+      direction: "in",
+      amountMinor: 123_450,
+    });
+    await mockBalance(page, {
+      invited: false,
+      availableMinor: 500_000,
+      transferEnabled: true,
+      items: [transferRecord(received)],
+    });
+    await page.route("**/api/me/balance/transfers/*", (route) =>
+      route.fulfill({
+        json: { transfer: detail(received, { returnableMinor: 123_450 }) },
+      }),
+    );
+    const sent: string[] = [];
+    await page.route(
+      `**/api/me/balance/transfers/${received.id}/returns`,
+      (route) => {
+        sent.push(route.request().postDataJSON().amount);
+        return route.abort();
+      },
+    );
+    await openApp(page, `/balance?transfer=${received.id}`);
+    await page
+      .getByRole("dialog", { name: "收到转账" })
+      .getByRole("button", { name: "退回", exact: true })
+      .click();
+    const dialog = page.getByRole("dialog", { name: "退回转账" });
+    await expect(dialog.getByLabel("数量")).toHaveValue("1234.50");
+    await dialog.getByRole("button", { name: "退回 1,234.50 🐟" }).click();
+    await expect.poll(() => sent).toEqual(["1234.50"]);
+    await dialog.getByLabel("数量").fill("1,200");
+    await dialog.getByRole("button", { name: "退回 1,200.00 🐟" }).click();
+    await expect.poll(() => sent).toEqual(["1234.50", "1200"]);
+  });
+
   test("退回开着时转账被关掉：弹窗留着，写明转账暂时关闭；可用不到 0 时说没有可以退的🐟；次数用完时写明；接口退回旧版时照样能看", async ({
     page,
   }) => {

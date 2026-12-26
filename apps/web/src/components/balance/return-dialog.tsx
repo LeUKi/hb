@@ -8,6 +8,7 @@ import { useEffect, useId, useRef, useState } from "react";
 import { useReturnTransfer, writeFailureText } from "../../lib/balance";
 import { goldWhenSeen } from "../../lib/gold";
 import type { SessionUser } from "../../lib/session";
+import { inputAmount, typedAmount } from "../../lib/units";
 import { ConfirmDialog } from "../shell/confirm-dialog";
 import { Button } from "../ui/button";
 import { Field, TextInput } from "../ui/field";
@@ -64,14 +65,15 @@ export function ReturnDialog({
   // Null until something is typed. A 退回 whose outcome is unknown comes
   // back as it was: the same press is the same request (as in 转出).
   const [own, setOwn] = useState<string | null>(null);
-  const typed = own ?? once.kept()?.amount ?? (most > 0 ? fishText(most) : "");
+  const typed =
+    own ?? once.kept()?.amount ?? (most > 0 ? inputAmount(most) : "");
   const [ownRemark, setRemark] = useState<string | null>(null);
   const remark = ownRemark ?? once.kept()?.remark ?? "";
   const [error, setError] = useState<string | null>(null);
   const [done, setDone] = useState<BalanceTransfer | null>(null);
   const minor = typedMinor(typed);
   const ask = {
-    amount: typed.trim().replace(/\.$/, ""),
+    amount: typedAmount(typed),
     remark: remark.trim() || undefined,
   };
   // Asked again as it was, 可用 and what is left may be lower by it already.
