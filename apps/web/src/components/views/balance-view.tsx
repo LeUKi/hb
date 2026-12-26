@@ -1,26 +1,16 @@
-import {
-  BALANCE_LIMITS,
-  type CreateTopupInput,
-  type CreateWithdrawalInput,
-  type OwnerAdjustmentInput,
-  quoteTopup,
-} from "@hb/contracts";
-import { useNavigate } from "@tanstack/react-router";
+import { BALANCE_LIMITS, type OwnerAdjustmentInput } from "@hb/contracts";
 import { AnimatePresence } from "motion/react";
 import { useId, useRef, useState } from "react";
 import { ActivityRequestError, failureText } from "../../lib/activities";
 import {
   type BalanceFilter,
   type BalancePage,
-  goToCashier,
   useBalancePages,
   useCheckOpenTopups,
   useInviteActions,
   useInviteePreview,
   useMyInvites,
   useOwnerAdjustment,
-  useTopupActions,
-  useWithdrawalActions,
   writeFailureText,
 } from "../../lib/balance";
 import { clockSeconds } from "../../lib/roster-time";
@@ -29,11 +19,14 @@ import { ApiKeysEntry } from "../balance/api-keys";
 import { PlusBadge, PlusName, PlusTag } from "../balance/plus";
 import { BalanceRow, balanceRecordId } from "../balance/records";
 import { typedMinor } from "../balance/states";
+import { TopupDialog } from "../balance/topup-dialog";
 import {
   TransferDetailDialog,
   TransferDialog,
+  type TransferPrefill,
   useKeptOnceRequest,
 } from "../balance/transfer";
+import { WithdrawDialog } from "../balance/withdraw-dialog";
 import { LazyListEnd, useQueryLazyList } from "../page/lazy-list";
 import {
   Callout,
@@ -106,7 +99,12 @@ function Balance({ user }: { user: SessionUser }) {
   const [topupOpen, setTopupOpen] = useState(false);
   const [withdrawOpen, setWithdrawOpen] = useState(false);
   const [inviteOpen, setInviteOpen] = useState(false);
+  // 转账, blank or for someone in particular: a new form for each of these.
   const [transferOpen, setTransferOpen] = useState(false);
+  const [prefill, setPrefill] = useState<{
+    seq: number;
+    form?: TransferPrefill;
+  }>({ seq: 0 });
   // One 转账 opened, in the address: Back closes it, and a link can go
   // straight to it (07 §14).
   const openedTransfer = useSearchStep("transfer");
@@ -352,6 +350,8 @@ function Balance({ user }: { user: SessionUser }) {
             user={user}
           />
           <TransferDialog
+            key={prefill.seq}
+            prefill={prefill.form}
             open={transferOpen}
             onClose={() => setTransferOpen(false)}
             user={user}
@@ -362,303 +362,18 @@ function Balance({ user }: { user: SessionUser }) {
             user={user}
             id={openedTransfer.value}
             onClose={openedTransfer.close}
+            onTransfer={
+              summary.access.transfer && summary.settings.transferEnabled
+                ? (form) => {
+                    setPrefill((last) => ({ seq: last.seq + 1, form }));
+                    setTransferOpen(true);
+                  }
+                : undefined
+            }
           />
         </Page>
       )}
     </PageLoad>
-  );
-}
-
-/** No answer, or 500 and up: whether it went is not known. */
-const topupUnsureText =
-  "没有收到结果，这笔转入可能已经下单。再按一次去 Credit 站确认，会接着用这一笔，不会重复下单。";
-const withdrawUnsureText =
-  "没有收到结果，这笔转出可能已经申请好了。再按一次转出会告诉你结果，不会重复转出。";
-
-/**
- * 转入: two boxes side by side, what Credit takes and what arrives; either
- * one works out the other (docs/balance-design.md §3.1). 去 Credit 站确认
- * opens Credit's cashier in this tab; Credit brings it back to the 转入.
- */
-function TopupDialog({
-  open,
-  onClose,
-  user,
-  settings,
-  plusOnly,
-}: {
-  open: boolean;
-  onClose: () => void;
-  user: SessionUser;
-  settings: BalancePage["settings"];
-  /** 转入 is PLUS's (转入对所有人开放 is off): the title carries its mark. */
-  plusOnly: boolean;
-}) {
-  const ids = { debit: useId(), credit: useId() };
-  const once = useKeptOnceRequest<CreateTopupInput>("topup", user.id);
-  // A blank form, or the 转入 whose outcome is unknown as it was: the same
-  // press is the same order (sweep 2026-11-21 E1).
-  const keptTyped = () => {
-    const kept = once.kept();
-    return kept
-      ? { by: kept.by, value: kept.amount }
-      : { by: "credit" as const, value: "" };
-  };
-  const [typed, setTyped] = useState<{ by: "debit" | "credit"; value: string }>(
-    keptTyped,
-  );
-  const [error, setError] = useState<string | null>(null);
-  const { create } = useTopupActions(user.id);
-  const navigate = useNavigate();
-  const minor = typedMinor(typed.value);
-  const quote =
-    minor === null || minor <= 0
-      ? null
-      : quoteTopup(
-          settings.topupFeePercent,
-          typed.by === "debit" ? { debitMinor: minor } : { creditMinor: minor },
-        );
-  const inRange =
-    quote !== null &&
-    quote.debitMinor >= settings.topupMinMinor &&
-    quote.debitMinor <= settings.topupMaxMinor;
-  const shown = (box: "debit" | "credit") =>
-    typed.by === box
-      ? typed.value
-      : quote
-        ? fishText(box === "debit" ? quote.debitMinor : quote.creditMinor)
-        : "";
-  const busy = create.isPending;
-  const ask = { by: typed.by, amount: typed.value.trim().replace(/\.$/, "") };
-  const submit = async () => {
-    if (!quote || !inRange || busy) return;
-    setError(null);
-    try {
-      const { topup, cashierUrl } = await create.mutateAsync(
-        once.input(ask, { settingsVersion: settings.version }),
-      );
-      once.settle();
-      if (cashierUrl) goToCashier(cashierUrl);
-      else {
-        onClose();
-        void navigate({
-          to: "/balance/$topupId",
-          params: { topupId: topup.id },
-        });
-      }
-    } catch (failure) {
-      // Turned down (a rate that changed meanwhile: the page reads it
-      // again; the boxes stay): a new request next time. No answer: the
-      // same order again (sweep 2026-11-21 E1).
-      once.settle(failure);
-      setError(writeFailureText(failure, topupUnsureText));
-    }
-  };
-  return (
-    <ConfirmDialog
-      open={open}
-      onClose={onClose}
-      onClosed={() => {
-        setTyped(keptTyped());
-        setError(null);
-      }}
-      busy={busy}
-      title={
-        <span className="inline-flex items-center gap-2">
-          转入🐟额
-          {plusOnly && <PlusBadge />}
-        </span>
-      }
-      text="在 Credit 站收银台确认，需要登录 Credit 站并输入安全密码。流转费由 Credit 站收取，本站不另外收费。"
-      // Opened again on the one whose outcome is unknown: said again.
-      error={error ?? (!busy && once.unsure(ask) ? topupUnsureText : null)}
-      actions={
-        <>
-          <Button onClick={onClose} aria-disabled={busy || undefined}>
-            返回
-          </Button>
-          <Button
-            variant="primary"
-            onClick={() => void submit()}
-            aria-disabled={!inRange || busy || undefined}
-            data-disabled={!inRange || undefined}
-          >
-            {busy ? "正在下单…" : "去 Credit 站确认"}
-          </Button>
-        </>
-      }
-    >
-      <div className="grid grid-cols-2 gap-3">
-        <Field label="Credit 扣除" htmlFor={ids.debit}>
-          <TextInput
-            id={ids.debit}
-            inputMode="decimal"
-            suffix="LDC"
-            value={shown("debit")}
-            placeholder="0.00"
-            onChange={(event) =>
-              setTyped({ by: "debit", value: event.target.value })
-            }
-          />
-        </Field>
-        <Field label="到账" htmlFor={ids.credit}>
-          <TextInput
-            id={ids.credit}
-            inputMode="decimal"
-            suffix="🐟"
-            value={shown("credit")}
-            placeholder="0.00"
-            onChange={(event) =>
-              setTyped({ by: "credit", value: event.target.value })
-            }
-          />
-        </Field>
-      </div>
-      <p className="text-xs text-ink-3">
-        流转费{" "}
-        {quote
-          ? `${fishText(quote.feeMinor)} LDC（${settings.topupFeePercent}%）`
-          : `${settings.topupFeePercent}%`}
-      </p>
-      <Reveal show={inRange && quote.debitMinor > settings.topupDailyHintMinor}>
-        <p className="text-xs text-warning">
-          Credit 站每天最多能花出 800–2000 LDC（按你在 Credit
-          站的等级），超出会失败。
-        </p>
-      </Reveal>
-      {/* Only once an amount is out of bounds, and which bound. */}
-      <Reveal show={quote !== null && !inRange}>
-        <p className="text-xs text-danger">
-          {quote !== null && quote.debitMinor < settings.topupMinMinor
-            ? `一笔转入至少 ${fishText(settings.topupMinMinor)} LDC。`
-            : `一笔转入最多 ${fishText(settings.topupMaxMinor)} LDC。`}
-        </p>
-      </Reveal>
-    </ConfirmDialog>
-  );
-}
-
-/**
- * 转出: how much leaves 🐟额, in 🐟 (docs/balance-design.md §5.1). What
- * arrives is not shown: Credit may take its 分发费 on the way, and the
- * dialog says so. Asked for once, it is sent by itself; the page goes to
- * the 转出 to follow it.
- */
-function WithdrawDialog({
-  open,
-  onClose,
-  user,
-  settings,
-  availableMinor,
-}: {
-  open: boolean;
-  onClose: () => void;
-  user: SessionUser;
-  settings: BalancePage["settings"];
-  availableMinor: number;
-}) {
-  const inputId = useId();
-  const once = useKeptOnceRequest<CreateWithdrawalInput>("withdraw", user.id);
-  // A blank box, or the 转出 whose outcome is unknown as it was: the same
-  // press is the same request (sweep 2026-11-21 E1).
-  const [typed, setTyped] = useState(() => once.kept()?.amount ?? "");
-  const [error, setError] = useState<string | null>(null);
-  const { create } = useWithdrawalActions(user.id);
-  const navigate = useNavigate();
-  const minor = typedMinor(typed);
-  const ask = { by: "debit" as const, amount: typed.trim().replace(/\.$/, "") };
-  // At least 1 🐟; under 1 only all of 可用 at once (balance-design §5).
-  const allOnly =
-    availableMinor > 0 && availableMinor < settings.withdrawMinMinor;
-  // The ask whose outcome is unknown goes again as it was: the server looks
-  // its id up before it checks 可用, so 可用 read since (lower, if it went
-  // through) must not hold it back (sweep 2026-11-21 E1).
-  const bound =
-    minor === null || minor <= 0 || once.unsure(ask)
-      ? null
-      : allOnly && minor !== availableMinor
-        ? `不到 ${fishText(settings.withdrawMinMinor)} 🐟 时只能全部转出，可用 ${fishText(availableMinor)} 🐟。`
-        : minor < settings.withdrawMinMinor && minor !== availableMinor
-          ? `一笔转出至少 ${fishText(settings.withdrawMinMinor)} 🐟。`
-          : minor > settings.withdrawMaxMinor
-            ? `一笔转出最多 ${fishText(settings.withdrawMaxMinor)} 🐟。`
-            : minor > availableMinor
-              ? `可用只有 ${fishText(Math.max(0, availableMinor))} 🐟。`
-              : null;
-  const ready = minor !== null && minor > 0 && bound === null;
-  const busy = create.isPending;
-  const submit = async () => {
-    if (!ready || busy) return;
-    setError(null);
-    try {
-      const { withdrawal } = await create.mutateAsync(
-        once.input(ask, { settingsVersion: settings.version }),
-      );
-      once.settle();
-      onClose();
-      void navigate({
-        to: "/balance/out/$withdrawalId",
-        params: { withdrawalId: withdrawal.id },
-      });
-    } catch (failure) {
-      // Turned down (a rate that changed meanwhile: the page reads it
-      // again; the box stays): a new request next time. No answer, or 500
-      // and up: the same one, so it cannot go twice (sweep 2026-11-21 E1).
-      once.settle(failure);
-      setError(writeFailureText(failure, withdrawUnsureText));
-    }
-  };
-  return (
-    <ConfirmDialog
-      open={open}
-      onClose={onClose}
-      onClosed={() => {
-        setTyped(once.kept()?.amount ?? "");
-        setError(null);
-      }}
-      busy={busy}
-      title="转出🐟额"
-      text={`发到你的 Credit 账户 @${user.username}，Credit 站可能会收取分发费。`}
-      // Opened again on the one whose outcome is unknown: said again.
-      error={error ?? (!busy && once.unsure(ask) ? withdrawUnsureText : null)}
-      actions={
-        <>
-          <Button onClick={onClose} aria-disabled={busy || undefined}>
-            返回
-          </Button>
-          <Button
-            variant="primary"
-            onClick={() => void submit()}
-            aria-disabled={!ready || busy || undefined}
-            data-disabled={!ready || undefined}
-          >
-            {busy ? "正在申请…" : "转出"}
-          </Button>
-        </>
-      }
-    >
-      <Field label="转出数量" htmlFor={inputId}>
-        <TextInput
-          id={inputId}
-          inputMode="decimal"
-          suffix="🐟"
-          value={typed}
-          placeholder="0.00"
-          onChange={(event) => setTyped(event.target.value)}
-          onKeyDown={(event) => {
-            if (isPlainEnter(event)) void submit();
-          }}
-        />
-      </Field>
-      <p className="text-xs text-ink-3">
-        你需要先登录过一次 Credit 站。本站每天能发出的 LDC
-        有上限，当天发完了就顺延到第二天。
-      </p>
-      {/* Only once an amount is out of bounds, and which bound. */}
-      <Reveal show={bound !== null}>
-        <p className="text-xs text-danger">{bound}</p>
-      </Reveal>
-    </ConfirmDialog>
   );
 }
 

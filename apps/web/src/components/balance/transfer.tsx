@@ -25,6 +25,7 @@ import {
   type BalancePage,
   goToCashier,
   useCheckoutActions,
+  useRecentRecipients,
   useRecipient,
   useTransfer,
   useTransferActions,
@@ -46,6 +47,7 @@ import { PersonLine } from "../ui/person-line";
 import { Reveal, Swap } from "../ui/reveal";
 import { StatusChip } from "../ui/status-chip";
 import { useSettled } from "../views/admin/admin-frame";
+import { AvailableLine } from "./available-line";
 import { PlusBadge } from "./plus";
 import {
   checkoutState,
@@ -112,7 +114,7 @@ export function CheckoutRow({ checkout }: { checkout: BalanceCheckout }) {
   return (
     <MoneyRow
       lead={<PartyAvatar party={counterpart} />}
-      title="付到对方的收银台"
+      title="付到收银台"
       line={[`@${counterpart.username}`, "不经过🐟额", checkout.remark]
         .filter(Boolean)
         .join(" · ")}
@@ -272,6 +274,14 @@ const creditBlockText = {
   TRANSFER_CREDIT_UNAVAILABLE: "现在发不了 Credit",
 } as const;
 
+/** What 转账 opens with, where it is opened for someone in particular. */
+export type TransferPrefill = {
+  username: string;
+  destination?: TransferDestination;
+  amount?: string;
+  remark?: string;
+};
+
 /**
  * 转账: who (by username, found among those who have been here), how it is
  * paid, where to, how much and a remark. From 🐟额, a confirmation on top,
@@ -284,12 +294,15 @@ export function TransferDialog({
   user,
   settings,
   availableMinor,
+  prefill,
 }: {
   open: boolean;
   onClose: () => void;
   user: SessionUser;
   settings: BalancePage["settings"];
   availableMinor: number;
+  /** Only the first form's: 再转一笔 and the next opening are blank. */
+  prefill?: TransferPrefill;
 }) {
   const ids = { name: useId(), amount: useId(), remark: useId() };
   const transferOnce = useKeptOnceRequest<CreateTransferInput>(
@@ -302,19 +315,20 @@ export function TransferDialog({
   );
   // A blank form, or the ask whose outcome is unknown as it was (a 转账
   // first: that one moves 🐟), so the same press is the same request.
-  const keptForm = () => {
+  const keptForm = (given?: TransferPrefill) => {
     const transfer = transferOnce.kept();
     const checkout = checkoutOnce.kept();
     const kept = transfer ?? checkout;
+    const from = kept ? undefined : given;
     return {
-      username: kept?.toUsername ?? "",
+      username: kept?.toUsername ?? from?.username ?? "",
       source: transfer || !checkout ? "balance" : "checkout",
-      destination: transfer?.destination ?? "balance",
-      typed: kept?.amount ?? "",
-      remark: kept?.remark ?? "",
+      destination: transfer?.destination ?? from?.destination ?? "balance",
+      typed: kept?.amount ?? from?.amount ?? "",
+      remark: kept?.remark ?? from?.remark ?? "",
     } as const;
   };
-  const [start] = useState(keptForm);
+  const [start] = useState(() => keptForm(prefill));
   const [username, setUsername] = useState(start.username);
   const [source, setSource] = useState<"balance" | "checkout">(start.source);
   const [destination, setDestination] = useState<TransferDestination>(
@@ -390,12 +404,20 @@ export function TransferDialog({
             ? `一笔最多 ${fishText(BALANCE_LIMITS.topupMaxMinor)} LDC。`
             : null
         : minor > availableMinor
-          ? `可用只有 ${fishText(Math.max(0, availableMinor))} 🐟。`
+          ? availableMinor > 0
+            ? `可用只有 ${fishText(availableMinor)} 🐟。`
+            : "现在没有可以转的🐟。"
           : credit && minor < BALANCE_LIMITS.withdrawMinMinor
             ? `发到 Credit 至少 ${fishText(BALANCE_LIMITS.withdrawMinMinor)} 🐟。`
             : credit && minor > settings.withdrawMaxMinor
               ? `发到 Credit 单笔不超过 ${fishText(settings.withdrawMaxMinor)} 🐟。`
               : null;
+  // What 全部 (or the most one may be) puts in the box, if any of it goes.
+  const most = Math.min(
+    availableMinor,
+    credit ? settings.withdrawMaxMinor : availableMinor,
+  );
+  const fillable = most >= (credit ? BALANCE_LIMITS.withdrawMinMinor : 1);
   const remarkTooLong =
     Array.from(remark.trim()).length > BALANCE_LIMITS.transferRemarkMax;
   const ready =
@@ -535,32 +557,27 @@ export function TransferDialog({
                   setUsername(event.target.value.replace(/^\s*@+/, ""))
                 }
               />
-              <Reveal show={known !== undefined}>
-                {known?.self ? (
-                  <p className="text-xs text-danger">不能转给自己</p>
-                ) : known?.user ? (
-                  <PersonLine person={known.user}>
-                    <span className="text-xs text-ink-3 tabular-nums">
-                      数字 ID {known.user.userId}
-                    </span>
-                  </PersonLine>
-                ) : (
-                  <p className="text-xs text-ink-3">
-                    这个人还没来过本站，来过才能收🐟。
-                  </p>
-                )}
-              </Reveal>
+              <RecipientLine
+                user={user}
+                known={known}
+                onPick={(picked) => {
+                  setUsername(picked);
+                  // The one pressed goes away: on to what is asked next.
+                  document.getElementById(ids.amount)?.focus();
+                }}
+              />
             </Field>
             <Field label="从哪付">
               <ChoiceCards
                 label="从哪付"
+                beside
                 value={source}
                 onChange={setSource}
                 options={[
                   {
                     value: "balance",
                     title: "🐟额",
-                    description: `可用 ${fishText(Math.max(0, availableMinor))} 🐟`,
+                    description: "当场从可用里扣",
                     icon: Wallet,
                   },
                   {
@@ -568,7 +585,7 @@ export function TransferDialog({
                     title: "对方的收银台",
                     description: checkoutBlock
                       ? checkoutBlockText[checkoutBlock]
-                      : "在 Credit 站付款，进对方的 LDC 商户",
+                      : "在 Credit 站付 LDC",
                     icon: Store,
                     disabled: checkoutBlock !== null,
                   },
@@ -580,6 +597,7 @@ export function TransferDialog({
                 <Field label="到哪">
                   <ChoiceCards
                     label="到哪"
+                    beside
                     value={destination}
                     onChange={setDestination}
                     options={[
@@ -591,8 +609,7 @@ export function TransferDialog({
                       {
                         value: "credit",
                         title: "对方的 Credit 账户",
-                        description:
-                          "和转出一样排队发放，Credit 站可能收分发费",
+                        description: "排队发，可能收分发费",
                         disabled: creditBlock !== null,
                       },
                     ]}
@@ -636,16 +653,21 @@ export function TransferDialog({
                     </p>
                   </div>
                 ) : (
-                  <p className="text-xs text-ink-3">
-                    可用 {fishText(Math.max(0, availableMinor))} 🐟
+                  <AvailableLine
+                    availableMinor={availableMinor}
+                    most={fillable ? most : null}
+                    onFill={setTyped}
+                  >
+                    可用 {fishText(availableMinor)} 🐟
                     {credit &&
-                      `；发到 Credit 最少 ${fishText(BALANCE_LIMITS.withdrawMinMinor)} 🐟，单笔不超过 ${fishText(settings.withdrawMaxMinor)} 🐟`}
-                  </p>
+                      `，一笔最多 ${fishText(settings.withdrawMaxMinor)} 🐟`}
+                  </AvailableLine>
                 )}
               </Swap>
               <Reveal show={credit}>
                 <p className="text-xs text-ink-3">
-                  对方需要先登录过一次 Credit 站。本站每天能发出的 LDC
+                  对方要先登录过一次 Credit 站，发放时 Credit
+                  站可能收分发费。本站每天能发出的 LDC
                   有上限，当天发完了就顺延到第二天。
                 </p>
               </Reveal>
@@ -714,6 +736,64 @@ export function TransferDialog({
 }
 
 /**
+ * Under 收款人: who the name is, once found. Until then, whom one paid
+ * lately, on the same line: a press puts the name in the box, and it is
+ * looked up as if typed.
+ */
+function RecipientLine({
+  user,
+  known,
+  onPick,
+}: {
+  user: SessionUser;
+  known: ReturnType<typeof useRecipient>["data"];
+  onPick: (username: string) => void;
+}) {
+  const recent = useRecentRecipients(user.id);
+  return (
+    <Reveal show={known !== undefined || recent.length > 0}>
+      <Swap id={known ? "known" : "recent"}>
+        {known?.self ? (
+          <p className="text-xs leading-5 text-danger">不能转给自己</p>
+        ) : known?.user ? (
+          <PersonLine person={known.user}>
+            <span className="text-xs text-ink-3 tabular-nums">
+              数字 ID {known.user.userId}
+            </span>
+          </PersonLine>
+        ) : known ? (
+          <p className="text-xs leading-5 text-ink-3">
+            这个人还没来过本站，来过才能收🐟。
+          </p>
+        ) : (
+          <div className="flex h-5 items-center gap-1">
+            <span className="shrink-0 text-xs text-ink-3">最近转过</span>
+            {recent.map((person) => (
+              // As tall to press as a small button, and cut short before
+              // it widens the line.
+              <button
+                key={person.userId}
+                type="button"
+                className="-my-1.5 flex min-w-0 items-center gap-1.5 px-1 py-1.5 text-sm text-accent-ink hover:underline"
+                aria-label={`填上 @${person.username}`}
+                onClick={() => onPick(person.username)}
+              >
+                <Avatar
+                  name={person.displayName}
+                  src={person.avatarUrl}
+                  size={20}
+                />
+                <span className="truncate">@{person.username}</span>
+              </button>
+            ))}
+          </div>
+        )}
+      </Swap>
+    </Reveal>
+  );
+}
+
+/**
  * One 转账 opened from 明细: everything about it, and how it is going. A
  * 打赏 has its 留言, and the way to 我的打赏 where it is with the others.
  */
@@ -721,13 +801,20 @@ export function TransferDetailDialog({
   user,
   id,
   onClose,
+  onTransfer,
 }: {
   user: SessionUser;
   id: string | null;
   onClose: () => void;
+  /**
+   * Those who may 转账 now: opens it for the other person, once this has
+   * closed. Not given over a key's own list, dialogs deep already.
+   */
+  onTransfer?: (prefill: TransferPrefill) => void;
 }) {
   const router = useRouter();
   const kept = useRef<string | null>(null);
+  const next = useRef<TransferPrefill | null>(null);
   if (id) kept.current = id;
   const query = useTransfer(user.id, kept.current);
   const transfer = query.data?.transfer;
@@ -741,12 +828,17 @@ export function TransferDetailDialog({
     transfer?.purpose === "tip"
       ? `/tips?${transfer.direction === "out" ? "tab=out&" : ""}range=all&method=balance`
       : null;
+  const again = transfer && onTransfer ? againPrefill(transfer) : null;
+  const retry = transfer?.status === "not_sent" && again?.amount !== undefined;
   return (
     <ConfirmDialog
       open={id !== null}
       onClose={onClose}
       onClosed={() => {
         kept.current = null;
+        const prefill = next.current;
+        next.current = null;
+        if (prefill) onTransfer?.(prefill);
       }}
       title={transfer ? transferTitle(transfer) : "转账"}
       text={
@@ -774,6 +866,17 @@ export function TransferDetailDialog({
             </MoreLink>
           )}
           <Button onClick={onClose}>关闭</Button>
+          {again && (
+            <Button
+              variant={retry ? "primary" : "secondary"}
+              onClick={() => {
+                next.current = again;
+                onClose();
+              }}
+            >
+              {retry ? "再转一次" : "转给对方"}
+            </Button>
+          )}
         </>
       }
     >
@@ -801,6 +904,29 @@ export function TransferDetailDialog({
   );
 }
 
+/**
+ * What 转账 opens with from one already made. Turned down by Credit 站, all
+ * of it again, still to be confirmed; not a key's (its site sends its own
+ * again), nor to an account that never can. Else the person alone. None
+ * for an 额度包, bought from the site.
+ */
+function againPrefill(transfer: BalanceTransferDetail): TransferPrefill | null {
+  if (transfer.purpose === "share_pack") return null;
+  const { username } = transfer.counterpart;
+  if (
+    transfer.status === "not_sent" &&
+    !transfer.apiKeyName &&
+    transfer.withdrawal?.failure !== "self_payment"
+  )
+    return {
+      username,
+      destination: transfer.destination,
+      amount: fishText(transfer.amountMinor),
+      remark: transfer.remark ?? undefined,
+    };
+  return { username };
+}
+
 /** What the dialog says of one, a line each; nothing left blank. */
 function transferLines(transfer: BalanceTransferDetail) {
   const out = transfer.direction === "out";
@@ -811,15 +937,18 @@ function transferLines(transfer: BalanceTransferDetail) {
     {
       label: out ? "转给" : "来自",
       value: (
-        <span className="flex flex-wrap items-center gap-x-2">
+        <span className="flex items-start gap-2">
           <Avatar
             name={transfer.counterpart.displayName}
             src={transfer.counterpart.avatarUrl}
             size={20}
           />
-          {transfer.counterpart.displayName} @{transfer.counterpart.username}
-          <span className="text-xs text-ink-3">
-            数字 ID {transfer.counterpart.userId}
+          {/* A long name wraps beside the face, not under it. */}
+          <span className="min-w-0">
+            {transfer.counterpart.displayName} @{transfer.counterpart.username}{" "}
+            <span className="ml-1 text-xs whitespace-nowrap text-ink-3">
+              数字 ID {transfer.counterpart.userId}
+            </span>
           </span>
         </span>
       ),

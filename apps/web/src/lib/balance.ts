@@ -26,7 +26,7 @@ import {
   useQueryClient,
 } from "@tanstack/react-query";
 import type { InferResponseType } from "hono/client";
-import { useEffect, useMemo, useRef } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { api } from "../api";
 import { ActivityRequestError, readResponse, refused } from "./activities";
 import { sessionQueryKey } from "./auth";
@@ -195,6 +195,34 @@ function keptRecords(queryClient: QueryClient, identity: string) {
       queryKey: [...balanceKeys.all(identity), "list"],
     })
     .flatMap(([, data]) => data?.pages.flatMap((page) => page.items) ?? []);
+}
+
+/**
+ * Whom one paid lately, newest first: for 转账's 收款人. Only from what
+ * 明细 has read already (nothing is asked for it), and only one's own
+ * 转账, not a 打赏 or an 额度包. As it was when the form opened.
+ */
+export function useRecentRecipients(userId: string) {
+  const { identity } = useMerchantIdentity(userId);
+  const queryClient = useQueryClient();
+  const [recent] = useState(() => {
+    const paid = keptRecords(queryClient, identity)
+      .sort((a, b) => b.createdAt - a.createdAt)
+      .flatMap((record) =>
+        record.type === "transfer" &&
+        record.transfer.direction === "out" &&
+        record.transfer.purpose === "transfer"
+          ? record.transfer.counterpart
+          : record.type === "checkout"
+            ? record.checkout.counterpart
+            : [],
+      );
+    return [...new Map(paid.map((one) => [one.userId, one])).values()].slice(
+      0,
+      3,
+    );
+  });
+  return recent;
 }
 
 /**

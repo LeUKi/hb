@@ -928,19 +928,185 @@ test.describe("🐟额", () => {
       .click();
     const dialog = page.getByRole("dialog", { name: "转出🐟额" });
     const send = dialog.getByRole("button", { name: "转出", exact: true });
+    // The one amount that goes is there already.
+    await expect(dialog.getByLabel("转出数量")).toHaveValue("0.37");
+    await expect(
+      dialog.getByText("可用 0.37 🐟，不到 1.00 🐟 时只能全部转出"),
+    ).toBeVisible();
+    await expect(dialog.getByRole("button", { name: "全部" })).toHaveCount(0);
     // Part of it, or more than there is: all of it or nothing.
     for (const amount of ["0.2", "0.5", "1"]) {
       await dialog.getByLabel("转出数量").fill(amount);
       await expect(
-        dialog.getByText("不到 1.00 🐟 时只能全部转出，可用 0.37 🐟。"),
+        dialog.getByText("现在只能转出全部的 0.37 🐟。"),
       ).toBeVisible();
       await expect(send).toHaveAttribute("aria-disabled", "true");
     }
-    await dialog.getByLabel("转出数量").fill("0.37");
-    await expect(dialog.getByText(/只能全部转出|至少|可用只有/)).toHaveCount(0);
+    await dialog.getByRole("button", { name: "全部" }).click();
+    await expect(dialog.getByLabel("转出数量")).toHaveValue("0.37");
+    await expect(dialog.getByText(/现在只能|至少|可用只有/)).toHaveCount(0);
     await send.click();
     await expectPath(page, `/balance/out/${withdrawalId}`);
     expect(asked.map(({ amount }) => amount)).toEqual(["0.37"]);
+  });
+
+  test("转出和转账的数量框下面写着可用，按一下填上最多能转的；弹窗比窗口高时按钮一直在底部", async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width: 390, height: 664 });
+    await mockSession(page, { ...viewer, balance: true, balancePlus: true });
+    await mockBalance(page, { withdraw: true, availableMinor: 123_456 });
+    await openApp(page, "/balance");
+    const header = page.locator("header");
+    await header.getByRole("button", { name: "转出", exact: true }).click();
+    const out = page.getByRole("dialog", { name: "转出🐟额" });
+    await expect(
+      out.getByText("可用 1234.56 🐟，一笔最多 1000.00 🐟"),
+    ).toBeVisible();
+    await out.getByRole("button", { name: "填 1000.00" }).click();
+    await expect(out.getByLabel("转出数量")).toHaveValue("1000.00");
+    await out.getByRole("button", { name: "返回" }).click();
+    await expect(out).toHaveCount(0);
+
+    await header.getByRole("button", { name: "转账", exact: true }).click();
+    const dialog = page.getByRole("dialog", { name: "转账" });
+    // Said once, under the amount.
+    await expect(dialog.getByText(/可用 1234.56 🐟/)).toHaveCount(1);
+    await dialog.getByRole("button", { name: "全部" }).click();
+    await expect(dialog.getByLabel("数量")).toHaveValue("1234.56");
+    // The answers stay in sight as the rest scrolls, and so does the amount
+    // from the start: the two pairs of cards are side by side.
+    const send = dialog.getByRole("button", { name: "转账", exact: true });
+    await expect(send).toBeInViewport({ ratio: 1 });
+    await dialog.getByLabel("备注").scrollIntoViewIfNeeded();
+    await expect(send).toBeInViewport({ ratio: 1 });
+    const cards = await Promise.all(
+      ["对方的🐟额", "对方的 Credit 账户"].map((name) =>
+        dialog.getByRole("button", { name }).boundingBox(),
+      ),
+    );
+    expect(cards[0]?.y).toBe(cards[1]?.y);
+    await dialog.getByRole("button", { name: "对方的 Credit 账户" }).click();
+    await dialog.getByRole("button", { name: "填 1000.00" }).click();
+    await expect(dialog.getByLabel("数量")).toHaveValue("1000.00");
+  });
+
+  test("可用是负数时照实写，不能转出也不能转账", async ({ page }) => {
+    await mockSession(page, { ...viewer, balance: true, balancePlus: true });
+    await mockBalance(page, { withdraw: true, availableMinor: -2500 });
+    await openApp(page, "/balance");
+    const header = page.locator("header");
+    await header.getByRole("button", { name: "转出", exact: true }).click();
+    const out = page.getByRole("dialog", { name: "转出🐟额" });
+    await expect(out.getByText("现在没有可以转出的🐟")).toBeVisible();
+    await expect(out.getByRole("button", { name: "全部" })).toHaveCount(0);
+    await page.keyboard.press("Escape");
+    await expect(out).toHaveCount(0);
+    await header.getByRole("button", { name: "转账", exact: true }).click();
+    const dialog = page.getByRole("dialog", { name: "转账" });
+    await expect(dialog.getByText("可用 −25.00 🐟")).toBeVisible();
+    await dialog.getByLabel("数量").fill("1");
+    await expect(dialog.getByText("现在没有可以转的🐟。")).toBeVisible();
+  });
+
+  test("最近转过的人一按就填上；详情里能转给对方；Credit 没发成的能原样再转一次", async ({
+    page,
+  }) => {
+    await mockSession(page, { ...viewer, balance: true, balancePlus: true });
+    const long = {
+      userId: "300",
+      username: "lin_xia_de_feng_2026",
+      displayName: "名字很长的朋友",
+      avatarUrl: null,
+    };
+    const failed = transfer({
+      destination: "credit",
+      status: "not_sent",
+      amountMinor: 250,
+      remark: "午饭钱",
+      withdrawal: withdrawal({
+        status: "failed",
+        wait: null,
+        failure: "recipient",
+      }),
+    });
+    const received = transfer({
+      id: "44444444-3333-4444-8555-666666666666",
+      direction: "in",
+      counterpart: { ...friend, userId: "400", username: "Giver" },
+      createdAt: Date.now() - 120_000,
+    });
+    await mockBalance(page, {
+      withdraw: true,
+      items: [
+        transferRecord(failed),
+        transferRecord(received),
+        transferRecord({ id: "a", counterpart: long }),
+        // The same person again, and a 打赏: neither adds a name.
+        transferRecord({ id: "b", counterpart: long }),
+        transferRecord({
+          id: "c",
+          purpose: "tip",
+          counterpart: { ...friend, userId: "500", username: "Tipped" },
+        }),
+      ],
+    });
+    await page.route("**/api/me/balance/transfers/*", (route) =>
+      route.fulfill({
+        json: {
+          transfer: {
+            ...(route.request().url().endsWith(failed.id) ? failed : received),
+            tip: null,
+          },
+        },
+      }),
+    );
+    await page.route("**/api/me/balance/recipients?**", (route) => {
+      const name = new URL(route.request().url()).searchParams.get("username");
+      const user = [friend, long].find(({ username }) => username === name);
+      return route.fulfill({
+        json: { user: user ?? null, self: false, owner: false },
+      });
+    });
+    await openApp(page, "/balance");
+    const header = page.locator("header");
+    await header.getByRole("button", { name: "转账", exact: true }).click();
+    const dialog = page.getByRole("dialog", { name: "转账" });
+    await expect(dialog.getByText("最近转过")).toBeVisible();
+    await expect(dialog.getByRole("button", { name: /^填上 @/ })).toHaveCount(
+      2,
+    );
+    await dialog
+      .getByRole("button", { name: "填上 @lin_xia_de_feng_2026" })
+      .click();
+    await expect(dialog.getByText("数字 ID 300")).toBeVisible();
+    await expect(dialog.getByText("最近转过")).toHaveCount(0);
+    await expect(dialog.getByLabel("数量")).toBeFocused();
+    await page.keyboard.press("Escape");
+    await expect(dialog).toHaveCount(0);
+
+    // All of it again, still to be confirmed.
+    await page.getByRole("button", { name: /^转账到 Credit 账户/ }).click();
+    await page.getByRole("button", { name: "再转一次" }).click();
+    await expect(dialog.getByLabel("收款人")).toHaveValue("Friend");
+    await expect(dialog.getByLabel("数量")).toHaveValue("2.50");
+    await expect(dialog.getByLabel("备注")).toHaveValue("午饭钱");
+    await expect(
+      dialog.getByRole("button", { name: /对方的 Credit 账户/ }),
+    ).toHaveAttribute("aria-pressed", "true");
+    await dialog.getByRole("button", { name: "返回" }).click();
+    await expect(dialog).toHaveCount(0);
+
+    // The person alone.
+    await page.getByRole("button", { name: /^收到转账/ }).click();
+    await page.getByRole("button", { name: "转给对方" }).click();
+    await expect(dialog.getByLabel("收款人")).toHaveValue("Giver");
+    await expect(dialog.getByLabel("数量")).toHaveValue("");
+    await dialog.getByRole("button", { name: "返回" }).click();
+    await expect(dialog).toHaveCount(0);
+    // Opened by itself, it is blank again.
+    await header.getByRole("button", { name: "转账", exact: true }).click();
+    await expect(dialog.getByLabel("收款人")).toHaveValue("");
   });
 
   test("转出：只填🐟，说明 Credit 站可能收分发费，越界说是哪一头，申请后跟着它发出去", async ({
@@ -1523,9 +1689,7 @@ test.describe("🐟额", () => {
     const dialog = page.getByRole("dialog", { name: "转账" });
     const checkoutCard = dialog.getByRole("button", { name: /对方的收银台/ });
     await dialog.getByLabel("收款人").fill("friend");
-    await expect(checkoutCard).toContainText(
-      "在 Credit 站付款，进对方的 LDC 商户",
-    );
+    await expect(checkoutCard).toContainText("在 Credit 站付 LDC");
     await checkoutCard.click();
     await dialog.getByLabel("付多少").fill("100");
     const send = dialog.getByRole("button", { name: "去 Credit 站确认" });
@@ -1618,9 +1782,7 @@ test.describe("🐟额", () => {
     await expect(checkoutCard).toContainText("对方还没有配置 LDC 商户");
     await expect(checkoutCard).toBeDisabled();
     await dialog.getByLabel("收款人").fill("friend");
-    await expect(checkoutCard).toContainText(
-      "在 Credit 站付款，进对方的 LDC 商户",
-    );
+    await expect(checkoutCard).toContainText("在 Credit 站付 LDC");
     await checkoutCard.click();
     // No 到哪: it goes into their LDC 商户.
     await expect(

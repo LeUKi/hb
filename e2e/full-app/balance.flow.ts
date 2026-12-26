@@ -203,7 +203,7 @@ test("转账走对方的收银台：领取者在 Credit 站付给站长的 LDC �
   const dialog = page.getByRole("dialog", { name: "转账" });
   await dialog.getByLabel("收款人").fill("FullAppAuthor");
   const checkout = dialog.getByRole("button", { name: /对方的收银台/ });
-  await expect(checkout).toContainText("在 Credit 站付款，进对方的 LDC 商户");
+  await expect(checkout).toContainText("在 Credit 站付 LDC");
   await checkout.click();
   const remark = `收银台 ${randomBytes(3).toString("hex")}`;
   await dialog.getByLabel("付多少").fill("5");
