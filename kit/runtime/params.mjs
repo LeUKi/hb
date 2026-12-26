@@ -99,7 +99,10 @@ const isObject = (value) =>
   value !== null && typeof value === "object" && !Array.isArray(value);
 const isWhole = (value) => Number.isSafeInteger(value);
 const characters = (text) => [...text].length;
-const ldc = (minor) => `${formatAmount(minor)} LDC`;
+/** 123450 → "1,234.50": an amount in the words people read (hb groups them). */
+const grouped = (minor) =>
+  formatAmount(minor).replace(/\B(?=(\d{3})+\.)/g, ",");
+const ldc = (minor) => `${grouped(minor)} LDC`;
 const encoder = new TextEncoder();
 
 /** The first field not among `keys`, as a problem; null when none. */
@@ -604,7 +607,7 @@ export function readParams(value) {
 
 /** A value an option sets, as the form would show it. */
 function setText(item, value) {
-  if (item.type === "money") return `${formatAmount(value)} LDC`;
+  if (item.type === "money") return ldc(value);
   if (item.type === "switch") return value ? "开" : "关";
   if (item.type === "choice")
     return (
@@ -1188,7 +1191,7 @@ export function readHongbaoRules(value) {
 }
 
 /** LDC's: how hongbaoRuleProblems words an amount in 分 unless told. */
-const LDC_AMOUNTS = { format: formatAmount, unit: "LDC" };
+const LDC_AMOUNTS = { format: grouped, unit: "LDC" };
 
 /**
  * “1–10 份”, “至少 3 份”, “最多 10 份”, or amounts (in 分) as `amounts`
@@ -1408,7 +1411,7 @@ export function paramLine(item, { params = [], network = null } = {}) {
     if (range) parts.push(range);
     if (item.step !== undefined) parts.push(`${item.step} 的倍数`);
   } else if (item.type === "money") {
-    const range = span(item.min, item.max, formatAmount);
+    const range = span(item.min, item.max, grouped);
     if (range) parts.push(`${range} LDC`);
   } else if (item.type === "choice")
     parts.push(item.options.map((option) => option.label).join(" / "));
@@ -1428,7 +1431,7 @@ export function paramLine(item, { params = [], network = null } = {}) {
     parts.push(
       `默认 ${
         item.type === "money"
-          ? formatAmount(item.default)
+          ? grouped(item.default)
           : item.type === "switch"
             ? item.default
               ? "开"

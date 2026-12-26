@@ -46,7 +46,14 @@ const RAISE = 1000;
 
 import { outcome, paidNow, paramsOf, printLedger } from "./simulate.mjs";
 import { readSimulation } from "./simulation.mjs";
-import { amountsIn, failureText, say, unitNow, yuan } from "./words.mjs";
+import {
+  amountsIn,
+  failureText,
+  say,
+  shownYuan,
+  unitNow,
+  yuan,
+} from "./words.mjs";
 
 /** 模拟器里发红包的人。 */
 const AUTHOR = "红包作者";
@@ -340,7 +347,7 @@ async function openGame({ sandbox, plan, params, hostUrl, cooldown }) {
     if (ended()) throw new KitError("红包已经结束，不能加注");
     raiseScenario(scenario, amount);
     raises.push({ n: raises.length + 1, who, amount, at: game.clock() });
-    return `${who} 加注了 ${yuan(amount)}，奖池现在 ${yuan(scenario.hongbao.total)}`;
+    return `${who} 加注了 ${shownYuan(amount)}，奖池现在 ${shownYuan(scenario.hongbao.total)}`;
   };
 
   /** 快进到截止: the clock to the deadline, everyone left settled then. */
@@ -348,7 +355,7 @@ async function openGame({ sandbox, plan, params, hostUrl, cooldown }) {
     game.skipped += Math.max(0, plan.hongbao.endsAt - game.clock());
     if (scenario.ended) return [];
     return endScenario(scenario, "deadline", plan.hongbao.endsAt).map(
-      (person) => `${person.username} ${yuan(person.amount)}`,
+      (person) => `${person.username} ${shownYuan(person.amount)}`,
     );
   };
 
@@ -690,7 +697,7 @@ export async function startPage({
                 param,
                 // What the toolbar's 加注 puts in; null for a judge without it.
                 raise: game.raises
-                  ? { amount: RAISE, text: yuan(RAISE) }
+                  ? { amount: RAISE, text: shownYuan(RAISE) }
                   : null,
                 // The 红包 as its sender starts it from this judge.
                 // 模拟器里每个人的头像：一个带名字首字的色块（真的红包站是 LINUX DO 的头像）

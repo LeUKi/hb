@@ -230,12 +230,15 @@
         return `${two(Math.floor(s / 3600))}:${two(Math.floor((s % 3600) / 60))}:${two(s % 60)}`;
       }
 
+      /** "1234.50" → "1,234.50": an amount to read; pages get the first. */
+      const shown = (amount) => amount.replace(/\B(?=(\d{3})+(?!\d))/g, ",");
+
       /** One record's move, as the site's 我的记录 says it: “+0.50 → 1.20”. */
       function moveText(item) {
-        if (item.settled) return item.claimed ? `结算 ${item.amount} ${UNIT}` : "结算，没有领到";
+        if (item.settled) return item.claimed ? `结算 ${shown(item.amount)} ${UNIT}` : "结算，没有领到";
         const added = Number(item.added);
-        if (added === 0) return Number(item.pending) > 0 ? `待结算 ${item.pending} ${UNIT}` : "金额没变";
-        return `${added > 0 ? "+" : "−"}${item.added.replace("-", "")} → ${item.pending}`;
+        if (added === 0) return Number(item.pending) > 0 ? `待结算 ${shown(item.pending)} ${UNIT}` : "金额没变";
+        return `${added > 0 ? "+" : "−"}${shown(item.added.replace("-", ""))} → ${shown(item.pending)}`;
       }
 
       /** What the box says when it was not judged, in the site's words. */
@@ -282,7 +285,7 @@
           h("h1", {}, hongbao.title),
           noteOf(seat),
           h("div", { class: "cells" },
-            h("div", { class: "cell" }, h("small", {}, `奖池还剩 ${share()}`), h("b", {}, hongbao.unclaimed), h("span", {}, UNIT)),
+            h("div", { class: "cell" }, h("small", {}, `奖池还剩 ${share()}`), h("b", {}, shown(hongbao.unclaimed)), h("span", {}, UNIT)),
             h("div", { class: "cell" }, h("small", {}, "已判定"), h("b", {}, hongbao.judged), h("span", {}, "次")),
             h("div", { class: "cell" }, h("small", {}, "剩余"), h("b", { "data-left": "" }, remaining()), h("span", {}, `截止 ${time(hongbao.deadlineAt)}`)),
           ),
@@ -296,8 +299,8 @@
         return h("div", { class: "card" },
           seat.myView?.summary && h("div", { class: "big" }, seat.myView.summary),
           me.settled
-            ? h("div", { class: "muted" }, me.claim ? `结算了 ${me.claim.amount} ${UNIT}` : "结算了，没有领到")
-            : me.pending !== null && h("div", { class: "muted" }, `待结算 ${me.pending} ${UNIT} · 判定器结算或红包结束时发`),
+            ? h("div", { class: "muted" }, me.claim ? `结算了 ${shown(me.claim.amount)} ${UNIT}` : "结算了，没有领到")
+            : me.pending !== null && h("div", { class: "muted" }, `待结算 ${shown(me.pending)} ${UNIT} · 判定器结算或红包结束时发`),
         );
       }
 
@@ -306,9 +309,9 @@
         return h("div", { class: "ended" },
           h("b", {}, state.endedBy === "judge" ? "判定器结束了这个红包" : "红包已结束"),
           h("div", { class: "muted" }, state.settled.length > 0
-            ? `结算：${state.settled.map((one) => `${one.name} ${one.amount} ${UNIT}`).join("、")}`
+            ? `结算：${state.settled.map((one) => `${one.name} ${shown(one.amount)} ${UNIT}`).join("、")}`
             : "没有人结算"),
-          h("div", { class: "muted" }, `发出 ${state.paid} ${UNIT}`),
+          h("div", { class: "muted" }, `发出 ${shown(state.paid)} ${UNIT}`),
         );
       }
 

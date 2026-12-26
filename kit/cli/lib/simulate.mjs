@@ -50,8 +50,8 @@ import {
   SLOW_NOTE,
   say,
   shortJson,
+  shownYuan,
   unloadable,
-  yuan,
 } from "./words.mjs";
 
 const HEX64 = /^[0-9a-f]{64}$/;
@@ -90,7 +90,8 @@ const seedOf = (text) =>
 const REFUSED = { ended: "已结束", settled: "已结算" };
 
 /** An amount with its sign: "+0.50", "−0.20". */
-const signed = (amount) => `${amount < 0 ? "−" : "+"}${yuan(Math.abs(amount))}`;
+const signed = (amount) =>
+  `${amount < 0 ? "−" : "+"}${shownYuan(Math.abs(amount))}`;
 
 /**
  * One person's move in words: "+0.50 · 待结算 1.20", "结算 1.20", and
@@ -100,9 +101,9 @@ function moveText(move, settled) {
   const moved = move.after - move.before;
   const parts = moved === 0 ? [] : [signed(moved)];
   if (settled !== undefined)
-    parts.push(settled > 0 ? `结算 ${yuan(settled)}` : "结算，没有领到");
+    parts.push(settled > 0 ? `结算 ${shownYuan(settled)}` : "结算，没有领到");
   else if (moved !== 0 || move.after > 0)
-    parts.push(`待结算 ${yuan(move.after)}`);
+    parts.push(`待结算 ${shownYuan(move.after)}`);
   else parts.push("金额没变");
   const pulled =
     moved === move.add
@@ -115,7 +116,7 @@ function moveText(move, settled) {
 const settledText = (settled) =>
   settled
     .filter((person) => person.amount > 0)
-    .map((person) => `${person.username} ${yuan(person.amount)}`)
+    .map((person) => `${person.username} ${shownYuan(person.amount)}`)
     .join("、");
 
 const ENDED = {
@@ -267,7 +268,7 @@ export async function simulateCommand({
   // 三方积分: every amount is so many 最小单位 (hongbao.points.step).
   amountsIn(hongbao.points);
   print(
-    `${hongbao.title}：总奖池 ${yuan(hongbao.total)}${hongbao.points ? ` ${hongbao.points.unit}（三方积分，最小单位 ${hongbao.points.step}）` : ""}`,
+    `${hongbao.title}：总奖池 ${shownYuan(hongbao.total)}${hongbao.points ? ` ${hongbao.points.unit}（三方积分，最小单位 ${hongbao.points.step}）` : ""}`,
   );
   print(`种子 ${seed}`);
 
@@ -418,7 +419,7 @@ export async function simulateCommand({
   }
   const left = hongbao.total - scenario.paid;
   print(
-    `发出 ${yuan(scenario.paid)} / 总奖池 ${yuan(hongbao.total)}，${scenario.claims.length} 人领到钱${left > 0 ? `，剩下的 ${yuan(left)} 退回` : ""}`,
+    `发出 ${shownYuan(scenario.paid)} / 总奖池 ${shownYuan(hongbao.total)}，${scenario.claims.length} 人领到钱${left > 0 ? `，剩下的 ${shownYuan(left)} 退回` : ""}`,
   );
   return {
     exitCode: failed > 0 ? 1 : 0,

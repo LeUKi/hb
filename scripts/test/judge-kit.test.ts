@@ -567,6 +567,25 @@ describe("npm run simulate", () => {
     );
   }, 30_000);
 
+  it("writes long amounts with thousands separators, as the site does", async () => {
+    const dir = kit({
+      "judge.js": `export function judge() {
+  return { add: 123450 };
+}`,
+      "simulate.json": {
+        hongbao: { total: 500000 },
+        submissions: [{ who: "小明", input: "a" }],
+      },
+    });
+    const { lines } = await run(simulateCommand, { dir });
+    expect(lines.join("\n")).toContain(
+      '小明  "a"  +1,234.50 · 待结算 1,234.50',
+    );
+    expect(lines.at(-1)).toBe(
+      "发出 1,234.50 / 总奖池 5,000.00，1 人领到钱，剩下的 3,765.50 退回",
+    );
+  }, 20_000);
+
   it("settles at the deadline whoever the code has not", async () => {
     const dir = kit({
       "judge.js": `export function judge(submission) {
@@ -1772,6 +1791,11 @@ describe("hongbao.title 和 hongbao.note", () => {
 // and words them in the 三方积分's unit.
 describe("hongbaoRuleProblems", () => {
   it("says the pool's range in LDC, or in the unit it is given", () => {
+    expect(
+      hongbaoRuleProblems({ total: { min: 123_450 } }, { total: 100 }),
+    ).toEqual([
+      { field: "total", message: "这个判定器要求总奖池 至少 1,234.50 LDC" },
+    ]);
     const rules = { total: { min: 100, max: 5000 } };
     expect(hongbaoRuleProblems(rules, { total: 1000 })).toEqual([]);
     expect(hongbaoRuleProblems(rules, { total: 50 })).toEqual([

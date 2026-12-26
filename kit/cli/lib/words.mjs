@@ -22,8 +22,15 @@ export function amountsIn(points) {
 /** "LDC", or the 三方积分's unit. */
 export const unitNow = () => amountUnit;
 
-/** 2000 → "20.00", as the site shows amounts; in 最小单位 for 三方积分. */
+/**
+ * 2000 → "20.00", in 最小单位 for 三方积分: digits alone, as a page's SDK
+ * and the signed 红包信息 carry an amount.
+ */
 export const yuan = (amount) => formatUnits(amount, amountStep);
+
+/** 123450 → "1,234.50": the same to read, as the site shows amounts. */
+export const shownYuan = (amount) =>
+  yuan(amount).replace(/\B(?=(\d{3})+(?!\d))/g, ",");
 
 /** Why a share was pulled into its range (the site's 我的提交 says the same). */
 export const NOTE_WORDS = {
