@@ -43,8 +43,6 @@ export type CycleResult = {
   nextRunAt: number | null;
   /** A task whose status or reason this cycle changed (what its page shows). */
   moved?: string;
-  /** The task is 转入🐟额's: its 🐟 may just have been credited. */
-  conversion?: true;
 };
 export type MerchantCycleOptions = {
   adapterFactory?: PaymentAdapterFactory;
@@ -516,7 +514,6 @@ export async function runMerchantCycle(
     processed: true,
     nextRunAt: await nextDue(env, merchantId),
     ...(moved ? { moved: task.id } : {}),
-    ...(moved && task.conversionId ? { conversion: true as const } : {}),
   };
 }
 

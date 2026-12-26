@@ -1,4 +1,8 @@
-import { MINI_APP_HONGBAO_PARAM, MINI_APP_TIP_PARAM } from "@hb/contracts";
+import {
+  MINI_APP_HONGBAO_PARAM,
+  MINI_APP_PAGE_PARAM,
+  MINI_APP_TIP_PARAM,
+} from "@hb/contracts";
 import { flushSync } from "react-dom";
 import { createRoot } from "react-dom/client";
 import { App, createMiniRouter } from "./app";
@@ -81,6 +85,8 @@ async function start() {
     const id = launch?.query[MINI_APP_HONGBAO_PARAM]?.[0]?.trim() || null;
     // 打赏 (docs/tip-design.md §7): `?tip=<卡号>` names a 打赏卡.
     const tip = launch?.query[MINI_APP_TIP_PARAM]?.[0]?.trim() || null;
+    // 通知测试页 (docs/mini-app-design.md §11): `?page=test`.
+    const test = launch?.query[MINI_APP_PAGE_PARAM]?.[0] === "test";
     // The site's parts read a router: one page in memory, loaded before
     // the first render so that render has it.
     const router = createMiniRouter();
@@ -104,6 +110,7 @@ async function start() {
           sdk={sdk}
           id={id}
           tip={tip}
+          test={test}
           mode={next.mode}
           reduced={next.reducedMotion}
           router={router}

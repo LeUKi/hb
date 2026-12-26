@@ -257,7 +257,7 @@ function ResultsPage({
         description={description}
         actions={actions}
       />
-      <Panel as="ul" className="grid gap-0.5 p-1.5">
+      <Panel as="ul" className="arrive-rows grid gap-0.5 p-1.5">
         {items.map((card) => (
           <ResultRow key={card.id} card={card} onOpen={() => onOpen(card)} />
         ))}
@@ -284,7 +284,7 @@ function ResultRow({
         <button
           type="button"
           onClick={onOpen}
-          className="flex w-full items-center gap-3.5 p-3 text-left transition-colors hover:bg-fill-2"
+          className="press flex w-full items-center gap-3.5 p-3 text-left hover:bg-fill-2"
         >
           <MiniEnvelope
             ended={status.ended}

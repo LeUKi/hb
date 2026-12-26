@@ -1,4 +1,5 @@
 import { z } from "zod";
+import type { MiniPermitCount } from "./mini-notices";
 import { PAYOUT_FUNDS_WAIT_DAYS } from "./payments";
 
 // 私信通知 (docs/notification-design.md): mail to a user's 社区 隐私邮箱,
@@ -9,7 +10,6 @@ import { PAYOUT_FUNDS_WAIT_DAYS } from "./payments";
 export const NOTICE_CATEGORIES = [
   "draw_won",
   "payout_failed",
-  "claim_converted",
   "payout_stuck",
   "payout_stopped",
   "schedule_failed",
@@ -28,7 +28,12 @@ export type NoticeCategory = (typeof NOTICE_CATEGORIES)[number];
  * Every kind a notice is written as: the switches, 等的红包开放了, and
  * 红包广场's 下一个红包开放时提醒我 (each its own button, used once).
  */
-export type NoticeKind = NoticeCategory | "opening_watch" | "square_watch";
+export type NoticeKind =
+  | NoticeCategory
+  | "opening_watch"
+  | "square_watch"
+  /** 小程序's 测试页 (docs/mini-app-design.md §11): the 站长's own. */
+  | "mini_test";
 
 export type NoticeGroup = "claim" | "send" | "money" | "judge" | "points";
 
@@ -58,12 +63,6 @@ export const NOTICE_SWITCHES: {
     group: "claim",
     title: "领到的奖励发放失败",
     hint: `你领到的奖励发放已终止：红包作者的 Credit 余额不足，自动重试 ${PAYOUT_FUNDS_WAIT_DAYS} 天仍未成功；或者这一份超过了作者每天能发出的额度，第二天重试仍未成功；或者系统未能把这份奖励转入你的🐟额。`,
-  },
-  {
-    id: "claim_converted",
-    group: "claim",
-    title: "奖励自动转入🐟额",
-    hint: "你没有 LINUX DO Credit 账户，在期限内没有选择，或者重新发送后仍未找到账户时，系统把领到的奖励自动转入了🐟额。",
   },
   {
     id: "payout_stuck",
@@ -159,6 +158,8 @@ export type NoticeSettingsView = {
   groups: { judge: boolean; points: boolean };
   /** The last 30 days', newest first. */
   recent: NoticeRecent[];
+  /** 小程序通知: how many are left to come; null while it is off. */
+  mini: MiniPermitCount | null;
 };
 
 /** The 站长's view of the outbox (/admin). */
@@ -189,7 +190,11 @@ export type NoticeAdminStats = {
  * 开放时提醒我 (§3.1) on a timed 红包 not yet open: null when this viewer
  * cannot use it (signed out, its sender, or no notice can reach them).
  */
-export type OpeningWatchView = { openingWatch: { watching: boolean } | null };
+export type OpeningWatchView = {
+  openingWatch: { watching: boolean } | null;
+  /** 小程序通知 can tell it too, and has no permit for it yet. */
+  miniOffer?: boolean;
+};
 
 /**
  * 红包广场's 下一个红包开放时提醒我 (§3.1): this viewer's button (null when
@@ -198,6 +203,8 @@ export type OpeningWatchView = { openingWatch: { watching: boolean } | null };
 export type SquareWatchView = {
   squareWatch: { watching: boolean } | null;
   waiting: number;
+  /** 小程序通知 can tell it too, and has no permit for it yet. */
+  miniOffer?: boolean;
 };
 
 /**

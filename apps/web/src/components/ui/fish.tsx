@@ -16,16 +16,19 @@ export function fishText(minor: number, signed = false) {
 export function Fish({
   minor,
   signed = false,
+  arrive = false,
   className,
 }: {
   minor: number;
   /** "+" before what comes in. */
   signed?: boolean;
+  /** Its digits roll in as it shows (RollingText). */
+  arrive?: boolean;
   className?: string;
 }) {
   return (
     <span className={cn("whitespace-nowrap tabular-nums", className)}>
-      <RollingText text={fishText(minor, signed)} />
+      <RollingText text={fishText(minor, signed)} arrive={arrive} />
       <span aria-hidden="true" className="ms-1 font-emoji">
         🐟
       </span>

@@ -8,6 +8,7 @@ import type {
   TipViewer,
 } from "@hb/contracts";
 import { TIP_LIMITS, type TipCard } from "@hb/contracts";
+import { Check } from "lucide-react";
 import { AnimatePresence, motion } from "motion/react";
 import {
   type CSSProperties,
@@ -18,6 +19,7 @@ import {
 } from "react";
 import { CapProblem, capProblemText } from "../../lib/cap-problem";
 import { cn } from "../../lib/cn";
+import { goldWhenSeen } from "../../lib/gold";
 import { durations, ease, useReducedMotionPref } from "../../lib/motion";
 import { agoLabel } from "../../lib/roster-time";
 import { Avatar } from "../ui/avatar";
@@ -93,6 +95,14 @@ export function paletteStyle(colors: TipPaletteColors) {
     "--tp-dark-ink": colors.dark.ink,
     "--tp-dark-button": colors.dark.button,
   } as CSSProperties;
+}
+
+/** The colours a card's specks fall in: its own, as it shows now. */
+function specksOf(element: Element) {
+  const style = getComputedStyle(element);
+  return ["--t-accent", "--t-button", "--t-ink"].map((name) =>
+    style.getPropertyValue(name).trim(),
+  );
 }
 
 /** “5”, “2.50”: whole LDC without cents. */
@@ -291,6 +301,17 @@ export function TipCardView({
     }, TIP_LIMITS.pollEveryMs);
     return () => window.clearInterval(timer);
   }, [step, delivered, tip, actions]);
+
+  // 打赏 done (only ever the server's word, settle below): specks in the
+  // card's own colours off its ✓, once (11-motion §4, tip-design §4).
+  const doneMark = useRef<HTMLSpanElement>(null);
+  useEffect(() => {
+    if (step !== "done" || !doneMark.current) return;
+    return goldWhenSeen(() => doneMark.current, {
+      delay: 240,
+      colors: specksOf(doneMark.current),
+    });
+  }, [step]);
 
   settleLatest.current = settle;
   function settle(result: TipResult) {
@@ -515,7 +536,7 @@ export function TipCardView({
         go(to, -1);
       }}
       className={cn(
-        "grid size-7 shrink-0 place-items-center rounded-lg text-xl leading-none text-ink-2 hover:bg-[var(--t-soft-2)]",
+        "tip-tap grid size-7 shrink-0 place-items-center rounded-lg text-xl leading-none text-ink-2 hover:bg-[var(--t-soft-2)]",
         HIT_AREA,
       )}
     >
@@ -812,8 +833,8 @@ export function TipCardView({
   };
   const doneRow = (
     <div className="flex min-w-0 items-center gap-2.5">
-      <span className="grid size-9 shrink-0 place-items-center rounded-full bg-[linear-gradient(var(--t-top),var(--t-bottom))] text-lg font-bold text-[var(--t-on)]">
-        ✓
+      <span ref={doneMark} aria-hidden="true" className="tip-done size-9">
+        <Check className="draw-tick size-5" strokeWidth={3} />
       </span>
       <div className="min-w-0 flex-1">
         <div className="truncate text-[15px] font-semibold">
@@ -825,7 +846,7 @@ export function TipCardView({
         type="button"
         onClick={reset}
         className={cn(
-          "shrink-0 text-[13px] font-semibold text-[var(--t-ink)]",
+          "tip-tap shrink-0 text-[13px] font-semibold text-[var(--t-ink)]",
           HIT_AREA,
         )}
       >
@@ -975,7 +996,7 @@ export function TipCardView({
                 type="button"
                 onClick={() => go("msg", 1)}
                 className={cn(
-                  "shrink-0 text-[13px] font-semibold text-[var(--t-ink)]",
+                  "tip-tap shrink-0 text-[13px] font-semibold text-[var(--t-ink)]",
                   HIT_AREA,
                 )}
               >
@@ -1107,8 +1128,12 @@ export function TipCardView({
     if (step === "done")
       return (
         <div className="grid h-full content-center justify-items-center gap-1.5 text-center">
-          <span className="mb-1 grid size-12 place-items-center rounded-full bg-[linear-gradient(var(--t-top),var(--t-bottom))] text-2xl font-bold text-[var(--t-on)]">
-            ✓
+          <span
+            ref={doneMark}
+            aria-hidden="true"
+            className="tip-done mb-1 size-12"
+          >
+            <Check className="draw-tick size-6" strokeWidth={3} />
           </span>
           <div className="text-base font-semibold">
             已打赏 {ldc(amount)} {unit}

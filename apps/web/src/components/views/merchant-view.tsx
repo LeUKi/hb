@@ -349,7 +349,7 @@ function MerchantForm({
           <span role="status" className="text-sm text-success">
             <RevealInline show={saved}>
               <span className="inline-flex items-center gap-1">
-                <Check className="size-4" aria-hidden="true" />
+                <Check className="draw-tick size-4" aria-hidden="true" />
                 已保存
               </span>
             </RevealInline>
@@ -432,7 +432,7 @@ function LegacyRow({
               params: { merchantId: merchant.id },
             });
           }}
-          className="flex w-full items-center gap-3.5 p-3 text-left transition-colors hover:bg-fill-2"
+          className="flex w-full items-center gap-3.5 p-3 text-left press hover:bg-fill-2"
         >
           <Squircle radius={11}>
             <span className="grid size-10 shrink-0 place-items-center bg-fill-2 text-ink-3">
@@ -449,7 +449,7 @@ function LegacyRow({
             </span>
           </span>
           <ChevronRight
-            className="size-5 shrink-0 text-ink-3"
+            className="lead-on size-5 shrink-0 text-ink-3"
             aria-hidden="true"
           />
         </a>

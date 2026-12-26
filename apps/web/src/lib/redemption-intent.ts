@@ -11,7 +11,9 @@ export const redemptionIntentAtom = atom<{
   activityId: string;
   operation: RedemptionIntentOperation;
 } | null>(null);
+/** The claim last sent; `landed` once the answer is that it is theirs. */
 export const rewardAnimationAtom = atom<{
   activityId: string;
   token: string;
+  landed?: true;
 } | null>(null);

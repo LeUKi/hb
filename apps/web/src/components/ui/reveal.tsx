@@ -5,6 +5,7 @@ import {
   motion,
   PresenceContext,
   useIsPresent,
+  type Variants,
 } from "motion/react";
 import {
   type ReactNode,
@@ -12,6 +13,7 @@ import {
   useContext,
   useLayoutEffect,
   useRef,
+  useState,
 } from "react";
 import { cn } from "../../lib/cn";
 import { durations, ease, useReducedMotionPref } from "../../lib/motion";
@@ -309,18 +311,33 @@ function InlineBody({
 /**
  * One thing in place of another (`id` says which): the new one fades in
  * over the old one, and the place eases to the new one's height. Content
- * that changes under the same `id` (more rows loaded) just grows.
+ * that changes under the same `id` (more rows loaded) just grows. With a
+ * `place` (which option of the switcher above it is shown), the two also
+ * slide a little, the way the switcher went (11-motion §3).
  */
 export function Swap({
   id,
   children,
   className,
+  place,
 }: {
   id: string;
   children: ReactNode;
   className?: string;
+  place?: number;
 }) {
   const reduced = useReducedMotionPref();
+  // Which way the last change of place went: 1 to a later option, -1 back.
+  const [last, setLast] = useState({ place, way: 0 });
+  if (last.place !== place)
+    setLast({
+      place,
+      way:
+        place === undefined || last.place === undefined
+          ? 0
+          : Math.sign(place - last.place),
+    });
+  const way = reduced ? 0 : last.way;
   const surface = useRef<HTMLDivElement>(null);
   // The height on screen, kept by an observer: what a change starts from
   // (layout effects run before the observer sees the new content).
@@ -373,20 +390,47 @@ export function Swap({
 
   return (
     <div ref={surface} className={cn("relative", className)}>
-      <AnimatePresence initial={false} mode="popLayout">
-        <SwapLayer key={id}>{children}</SwapLayer>
+      <AnimatePresence initial={false} mode="popLayout" custom={way}>
+        <SwapLayer key={id} way={way}>
+          {children}
+        </SwapLayer>
       </AnimatePresence>
     </div>
   );
 }
 
+/** How far a change of place slides: inside the page's own side padding. */
+const SLIDE = 14;
+
+// A true cross-fade: the same time and curve both ways, starting together,
+// so the two always add up to one (no dimmer moment between them).
+const layer: Variants = {
+  before: (way: number) => ({ opacity: 0, x: way * SLIDE }),
+  here: {
+    opacity: 1,
+    x: 0,
+    transition: {
+      duration: durations.crossFade,
+      ease,
+      x: { duration: durations.reveal, ease },
+    },
+  },
+  after: (way: number) => ({
+    opacity: 0,
+    x: -way * SLIDE,
+    transition: { duration: durations.crossFade, ease },
+  }),
+};
+
 // popLayout pops the leaving layer out of the flow through this ref: without
 // it, the leaving and arriving layers would stack one under the other.
 function SwapLayer({
   ref,
+  way,
   children,
 }: {
   ref?: Ref<HTMLDivElement>;
+  way: number;
   children: ReactNode;
 }) {
   const present = useIsPresent();
@@ -395,18 +439,11 @@ function SwapLayer({
       ref={ref}
       // Full width: popped out at its measured width, it keeps its lines.
       className="w-full"
-      // A true cross-fade: the same time and curve both ways, starting
-      // together, so the two always add up to one (no dimmer moment
-      // between them).
-      initial={{ opacity: 0 }}
-      animate={{
-        opacity: 1,
-        transition: { duration: durations.crossFade, ease },
-      }}
-      exit={{
-        opacity: 0,
-        transition: { duration: durations.crossFade, ease },
-      }}
+      custom={way}
+      variants={layer}
+      initial="before"
+      animate="here"
+      exit="after"
       inert={!present || undefined}
       aria-hidden={!present || undefined}
     >

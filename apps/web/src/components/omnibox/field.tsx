@@ -9,7 +9,7 @@ import {
 import { flushSync } from "react-dom";
 import { useReducedMotionPref } from "../../lib/motion";
 import { allowedPasswordCharacter } from "../../lib/password-rules";
-import { omniboxElements } from "./use-omnibox-controller";
+import { omniboxElements } from "./elements";
 
 const lineBreak = /[\n\r\u2028\u2029]/u;
 const invisible = /^[\p{White_Space}\p{Cc}\p{Cf}]$/u;

@@ -16,13 +16,12 @@ import {
   createRouter,
   RouterProvider,
 } from "@tanstack/react-router";
-import { useSetAtom, useStore } from "jotai";
+import { useAtomValue, useSetAtom, useStore } from "jotai";
 import { Check, Copy, ExternalLink, RotateCcw, X } from "lucide-react";
 import { MotionConfig } from "motion/react";
 import {
   type CSSProperties,
   createContext,
-  type KeyboardEvent,
   useCallback,
   useContext,
   useEffect,
@@ -43,6 +42,7 @@ import {
 import { SelfClaimDialog } from "../../web/src/components/hongbao/self-claim-dialog";
 import { COVER_RESERVE } from "../../web/src/components/hongbao/use-cover-state";
 import type { Hongbao } from "../../web/src/components/hongbao/use-hongbao";
+import type { OmniMessage } from "../../web/src/components/omnibox/state";
 import { BrandMark } from "../../web/src/components/shell/brand-mark";
 import { WindowDialog } from "../../web/src/components/shell/window-dialog";
 import {
@@ -55,7 +55,6 @@ import {
   buttonRadius,
   useButtonShape,
 } from "../../web/src/components/ui/button";
-import { TextInput } from "../../web/src/components/ui/field";
 import { MorphLabel } from "../../web/src/components/ui/morph-label";
 import { Reveal } from "../../web/src/components/ui/reveal";
 import {
@@ -64,6 +63,7 @@ import {
   SquircleFill,
 } from "../../web/src/components/ui/squircle";
 import { activityCode, RED_PACKET } from "../../web/src/lib/activity-route";
+import { passwordMatchResult } from "../../web/src/lib/attempt-history-result";
 import { AvatarSourceContext } from "../../web/src/lib/avatar-source";
 import {
   EmbeddedContext,
@@ -80,22 +80,35 @@ import {
   type Roster,
   rosterOf,
 } from "../../web/src/lib/hongbao";
-import { liveViewersAtom } from "../../web/src/lib/live-state";
+import { livePlaceAtom, liveViewersAtom } from "../../web/src/lib/live-state";
+import { MAINTENANCE } from "../../web/src/lib/maintenance";
+import { inspectPassword } from "../../web/src/lib/password-rules";
 import { useRosterList } from "../../web/src/lib/roster";
 import { askSelfClaim } from "../../web/src/lib/self-claim";
 import { claimHongbao, HongbaoError, readHongbao, useLive } from "./api";
 import { forumAvatars } from "./avatars";
+import { Board, Notices, useExtras } from "./extras";
+import { HomeLists } from "./home";
 import { withPushed } from "./live-merge";
 import { PointsCopyContext } from "./off-site/points";
+import { OwnLineContext } from "./off-site/use-payment-line";
 import { OpenLink, openOnSite, SITE } from "./open-link";
+import {
+  focusPasswordBox,
+  keepCooldown,
+  PasswordBox,
+  useCooling,
+} from "./password-box";
+import { useRecentPasswords } from "./recent-passwords";
 import type { MiniSdk } from "./sdk";
+import { TestPage } from "./test-page";
 import { TipScreen, TipsHome } from "./tips";
 
 // 社区小程序 (docs/mini-app-design.md §7): the 红包 page of 红包站, its own
 // parts — the cover that folds small once taken part, its head, numbers and
 // 我的结果, 「N 人在看」 — drawn with the forum's data. Only the way to take
-// part is the mini app's: the 口令 under the seal (红包站 has its command
-// box), and 在红包站打开 where the forum cannot (代码判定, a human check, a
+// part is the mini app's: 红包站's 口令 box under the seal (password-box.tsx),
+// and 在红包站打开 where the forum cannot (代码判定, a human check, a
 // name 红包站 cannot take). What leads off the page is left out (lib/embedded.ts).
 
 /**
@@ -197,7 +210,23 @@ function Slash() {
  * never below 8px (the address bar's FitCode, its room the row's less the
  * open button rather than its own).
  */
-function AddressActions({ sdk, id }: { sdk: MiniSdk; id: string }) {
+function AddressActions({
+  sdk,
+  id,
+  live,
+}: {
+  sdk: MiniSdk;
+  id: string;
+  /** 「N 人在看」 is there, or about to be. */
+  live: boolean;
+}) {
+  // 「N 人在看」 across from it grows with its number.
+  const viewers = useAtomValue(liveViewersAtom);
+  const digits = live
+    ? String(viewers?.id === id ? viewers.count : 1).length
+    : 0;
+  /** Too narrow for the code at a size to read: the link's icon alone. */
+  const [short, setShort] = useState(false);
   const shape = useButtonShape(buttonRadius.sm, buttonHeight.sm);
   const code = activityCode(id);
   const rowRef = useRef<HTMLDivElement>(null);
@@ -234,7 +263,9 @@ function AddressActions({ sdk, id }: { sdk: MiniSdk; id: string }) {
         open.offsetWidth -
         6 -
         (button.offsetWidth - text.offsetWidth);
-      const next = Math.max(8, Math.min(15, (15 * room) / natural - 0.1));
+      const fits = (15 * room) / natural - 0.1;
+      setShort(fits < 8);
+      const next = Math.max(8, Math.min(15, fits));
       text.style.fontSize = `${next}px`;
       setSize(next);
     };
@@ -260,12 +291,17 @@ function AddressActions({ sdk, id }: { sdk: MiniSdk; id: string }) {
   };
   return (
     <div
-      className="pointer-events-none sticky top-3 z-20 h-0"
+      className="pointer-events-none sticky top-3 z-20 mt-3 -mb-3 h-0"
       data-hb-part="actions"
     >
       <div
         ref={rowRef}
-        className="absolute top-0 right-3 left-[8.5rem] flex justify-end gap-1.5 @wide/window:right-5 @wide/window:left-[9.25rem]"
+        className="absolute top-0 right-3 left-(--from) flex justify-end gap-1.5 @wide/window:right-5"
+        style={
+          {
+            "--from": digits ? `${7.25 + digits * 0.6}rem` : "0.75rem",
+          } as CSSProperties
+        }
       >
         {/* 分享's glass; the icon says what pressing it does. */}
         <button
@@ -285,7 +321,7 @@ function AddressActions({ sdk, id }: { sdk: MiniSdk; id: string }) {
             <span
               ref={codeRef}
               className="font-emoji whitespace-nowrap"
-              style={{ fontSize: size }}
+              style={{ fontSize: size, display: short ? "none" : undefined }}
             >
               {code}
             </span>
@@ -339,6 +375,8 @@ function Page({
   reduced: boolean;
 }) {
   const [data, setData] = useState<MiniHongbaoResponse | null>(null);
+  /** When their own part of it came (its payment's place in line). */
+  const [ownAt, setOwnAt] = useState(0);
   const [failure, setFailure] = useState<string | null>(null);
   const [claiming, setClaiming] = useState(false);
   /** A claim made here, now: the opening plays. */
@@ -346,7 +384,13 @@ function Page({
   const [typed, setTyped] = useState("");
   /** The seal was pressed on a 口令 红包: its field is out. */
   const [asking, setAsking] = useState(false);
-  const [message, setMessage] = useState<string | null>(null);
+  const [message, setMessage] = useState<OmniMessage | null>(null);
+  /** Bumped by each wrong 口令: the box flashes. */
+  const [mismatch, setMismatch] = useState(0);
+  /** A submission whose answer was lost: the same one goes again. */
+  const [lost, setLost] = useState<{ id: string; password: string } | null>(
+    null,
+  );
   /** 红包站 asked them to sign in there first: why. */
   const [signIn, setSignIn] = useState<string | null>(null);
   const [noteOpen, setNoteOpen] = useState(false);
@@ -355,10 +399,14 @@ function Page({
   const [forumName, setForumName] = useState<string | null>(null);
   /** Not signed in to the 社区: it lets the app reach nothing. */
   const [guest, setGuest] = useState(false);
-  const field = useRef<HTMLDivElement>(null);
+  /** Their 社区 id: whose 最近输入 to show. */
+  const [forumId, setForumId] = useState<number | null>(null);
+  const recent = useRecentPasswords(sdk, forumId);
+  const cooling = useCooling();
   const store = useStore();
   const queryClient = useQueryClient();
   const setViewers = useSetAtom(liveViewersAtom);
+  const setPlace = useSetAtom(livePlaceAtom);
   const seq = useRef(0);
   const reading = useRef<Promise<void> | null>(null);
   const readAt = useRef(0);
@@ -367,6 +415,7 @@ function Page({
     reading.current ??= readHongbao(sdk, id)
       .then((next) => {
         setData(next);
+        setOwnAt(Date.now());
         setFailure(null);
       })
       .catch((error: unknown) => {
@@ -394,6 +443,7 @@ function Page({
     sdk.user.getCurrent().then(
       (user) => {
         setForumName(user?.username ?? null);
+        setForumId(user?.id ?? null);
         setGuest(user === null);
       },
       () => {},
@@ -524,6 +574,11 @@ function Page({
     ),
     (live: MiniLiveMessage) => {
       if (live.type === "mine") return reread();
+      // Theirs alone, so it has no number (docs/payout-line-design.md §3).
+      if (live.type === "place") {
+        const { type: _, ...place } = live;
+        return setPlace({ id, at: Date.now(), ...place });
+      }
       // As 红包站's own (lib/live.ts): the number only tells of one missed
       // (read it all again); what each brings is current. A new connection
       // opens with the read and who is watching at the same number.
@@ -566,6 +621,35 @@ function Page({
       for (const timer of timers) clearTimeout(timer);
     };
   }, [opensAt, live, read]);
+
+  // 公告 and 小程序通知 for it: again once they signed up. Not as it opens:
+  // everyone waiting would ask at once, just as they claim.
+  const registered = Boolean(data?.participation.registration);
+  // The home behind it lists what one took: read again on the way back.
+  const taken = data ? registered || Boolean(data.participation.claim) : null;
+  const wasTaken = useRef(taken);
+  useEffect(() => {
+    if (wasTaken.current === false && taken)
+      void queryClient.invalidateQueries({ queryKey: ["mini-home"] });
+    wasTaken.current = taken;
+  }, [taken, queryClient]);
+  const extras = useExtras(
+    sdk,
+    "hongbao",
+    id,
+    [registered, over].join(),
+    data !== null && !guest,
+  );
+  const ownLine = useMemo(
+    () => ({
+      line: (
+        data?.participation.claim ?? data?.participation.registration?.claim
+      )?.payment?.line,
+      readAt: ownAt,
+      readAgain: reread,
+    }),
+    [data?.participation, ownAt, reread],
+  );
 
   if (!activity && guest) return <SignInFirst />;
   if (!activity)
@@ -618,8 +702,14 @@ function Page({
     seal.phase === "closed" && !seal.draft && !seal.paused && !blocked;
   const password = activity.participation === "password";
 
+  const verb = seal.isDraw ? "报名" : "领取";
   const claim = async () => {
-    const typedPassword = typed.trim();
+    const typedPassword = password ? typed : "";
+    const submission =
+      lost?.password === typedPassword ? lost.id : submissionId();
+    const note = (status: "matched" | "unmatched" | "unconfirmed") => {
+      if (password) recent.add({ password: typedPassword, status });
+    };
     setClaiming(true);
     setMessage(null);
     try {
@@ -629,7 +719,7 @@ function Page({
           ? await sdk.user.getCurrent().catch(() => null)
           : null;
       const result = await claimHongbao(sdk, id, {
-        submissionId: submissionId(),
+        submissionId: submission,
         ...(password ? { password: typedPassword } : {}),
         ...(forumUser
           ? {
@@ -637,10 +727,24 @@ function Page({
             }
           : {}),
       });
+      setLost(null);
+      keepCooldown(result.attemptCooldown);
+      // Already taken part, the 口令 typed now may be any: as it is said.
+      if (
+        result.result === "incorrect" ||
+        "claim" in result ||
+        "registration" in result
+      ) {
+        const matched = passwordMatchResult(result);
+        note(
+          matched === null ? "unconfirmed" : matched ? "matched" : "unmatched",
+        );
+      }
       const keep = (
         claimDetail: ClaimDetail | null,
         registration: RegistrationDetail | null,
-      ) =>
+      ) => {
+        setOwnAt(Date.now());
         setData((current: MiniHongbaoResponse | null) =>
           current
             ? {
@@ -650,6 +754,7 @@ function Page({
               }
             : current,
         );
+      };
       if (result.result === "claimed" || result.result === "already_claimed") {
         setFresh(result.result === "claimed");
         keep(result.claim, null);
@@ -659,27 +764,42 @@ function Page({
       ) {
         setFresh(result.result === "registered");
         keep(null, result.registration);
-      } else if (result.result === "incorrect")
-        setMessage("口令不对，再试一次。");
-      else if (result.result === "draft") setMessage("这个红包还没开放。");
+      } else if (result.result === "incorrect") {
+        haptic("error");
+        setMismatch((count) => count + 1);
+        setMessage({ tone: "danger", text: "口令不正确，请重新尝试。" });
+      } else if (result.result === "draft")
+        setMessage({
+          tone: "neutral",
+          text: `红包还没开放，暂时不能${verb}。`,
+        });
       else void read();
     } catch (error) {
+      if (error instanceof HongbaoError) keepCooldown(error.cooldown);
+      // No answer, or 红包站 failed: it may have gone through. The same
+      // submission is kept, so asking again never takes part twice.
+      if (
+        !(error instanceof HongbaoError) ||
+        error.lost ||
+        (error.status >= 500 && error.code !== MAINTENANCE)
+      ) {
+        setLost({ id: submission, password: typedPassword });
+        note("unconfirmed");
+        setMessage({
+          tone: "warning",
+          text: password
+            ? `还没收到这次${verb}的结果。点“重试原提交”再发一次，不会重复${verb}。`
+            : `还没收到这次${verb}的结果，请再点一次，不会重复${verb}。`,
+        });
+        return;
+      }
+      setLost(null);
       // A press that met a 余额不足 wait just begun (payout-stop-design §6):
       // read the 红包 again so its seal pauses now, not at the sweep's push
       // (sweep 2026-11-21, F1).
-      if (
-        error instanceof HongbaoError &&
-        error.code === "MERCHANT_FUNDS_PAUSED"
-      )
-        void read();
-      if (error instanceof HongbaoError && error.code === "SIGN_IN_FIRST")
-        setSignIn(error.message);
-      else
-        setMessage(
-          error instanceof HongbaoError
-            ? error.message
-            : "没能领取，请再试一次。",
-        );
+      if (error.code === "MERCHANT_FUNDS_PAUSED") void read();
+      if (error.code === "SIGN_IN_FIRST") setSignIn(error.message);
+      else setMessage({ tone: "warning", text: error.message });
     } finally {
       setClaiming(false);
     }
@@ -688,12 +808,18 @@ function Page({
   // 自领 (docs/self-claim-design.md): the sender's first share of their own
   // 红包 is asked about first, as on 红包站.
   const send = async () => {
-    if (author && !(await askSelfClaim(store, id, seal.isDraw))) return;
+    if (
+      author &&
+      lost === null &&
+      !(await askSelfClaim(store, id, seal.isDraw))
+    )
+      return;
     await claim();
   };
 
-  // The seal: a 口令 红包 asks for its 口令 first (on 红包站 the command
-  // box opens), then sends it; the others claim at once.
+  // The seal: a 口令 红包 brings out its box first, as on 红包站, then
+  // sends what is in it; the others claim at once.
+  const retry = lost !== null && lost.password === (password ? typed : "");
   const press = () => {
     if (!open || claiming) return;
     haptic("light");
@@ -701,17 +827,11 @@ function Page({
       setAsking(true);
       return;
     }
-    if (password && !typed.trim()) {
-      setMessage("先输入口令。");
-      field.current?.querySelector("input")?.focus();
-      return;
+    if (password && !retry) {
+      // The box says what is wrong with it; its button counts the seconds.
+      if (!inspectPassword(typed).valid || cooling) return focusPasswordBox();
     }
     void send();
-  };
-  // No <form>: the forum's frame submits none (docs/mini-app-design.md §5),
-  // so Enter — not while an input method is composing — and 开 claim.
-  const enter = (event: KeyboardEvent<HTMLInputElement>) => {
-    if (event.key === "Enter" && !event.nativeEvent.isComposing) press();
   };
 
   // Its kind names the 名单 on the cover (a draw's 报名 or 中奖名单).
@@ -741,7 +861,7 @@ function Page({
     hint:
       blocked ??
       (open && password && asking && !claiming
-        ? `输入口令，再点「${seal.glyph}」`
+        ? `输入口令，再点“${verb}”`
         : seal.hint),
     drawing: seal.drawing,
     drawStep,
@@ -759,42 +879,29 @@ function Page({
   const action = (
     <>
       <Reveal show={open && password && asking}>
-        <div
-          ref={field}
-          className="mx-auto mt-2 flex w-[min(22rem,100%)] items-center gap-2"
-        >
-          <div className="min-w-0 flex-1">
-            <TextInput
-              aria-label="口令"
-              placeholder="口令"
-              value={typed}
-              invalid={Boolean(message)}
-              autoFocus
-              // A 口令 is matched exactly, case and all (business-spec-v1
-              // 二.2): no capital, correction or suggestions from the
-              // phone's keyboard, as on 红包站 (sweep 2026-11-21).
-              autoCapitalize="off"
-              autoCorrect="off"
-              spellCheck={false}
-              autoComplete="off"
-              onChange={(event) => {
-                setTyped(event.target.value);
-                setMessage(null);
-              }}
-              onKeyDown={enter}
-            />
-          </div>
-          <Button
-            type="button"
-            variant="primary"
-            disabled={claiming}
-            onClick={press}
-          >
-            {seal.glyph}
-          </Button>
-        </div>
+        <PasswordBox
+          activityId={id}
+          value={typed}
+          onChange={(next) => {
+            setTyped(next);
+            setMessage(null);
+          }}
+          onSend={press}
+          verb={verb}
+          pending={claiming}
+          retry={retry}
+          message={message}
+          mismatch={mismatch}
+          recent={recent.entries}
+          onShown={recent.refresh}
+          onClearRecent={recent.clear}
+        />
       </Reveal>
-      {message && <p className="text-sm text-danger">{message}</p>}
+      {message && !password && (
+        <p role="status" className="text-sm text-ink-2">
+          {message.text}
+        </p>
+      )}
       {blocked && elsewhere && (
         <OnSite sdk={sdk} to={sitePage}>
           {elsewhere}
@@ -817,15 +924,27 @@ function Page({
             data-phase={seal.phase}
           >
             <LiveViewers activityId={id} running={!view.ended} plain />
-            <AddressActions sdk={sdk} id={id} />
+            <AddressActions sdk={sdk} id={id} live={!view.ended} />
             <p className="sr-only" role="status">
               {seal.announcement}
             </p>
-            <HongbaoHero
-              activity={activity}
-              hongbao={hongbao}
-              action={action}
-            />
+            <OwnLineContext.Provider value={ownLine}>
+              <HongbaoHero
+                activity={activity}
+                hongbao={hongbao}
+                action={action}
+              />
+            </OwnLineContext.Provider>
+            <div className="mx-auto grid w-full max-w-[36rem] gap-2 px-4 pt-3 empty:hidden">
+              <Notices
+                sdk={sdk}
+                place="hongbao"
+                id={id}
+                source={extras}
+                opened={data?.activity.status !== "draft"}
+              />
+              <Board sdk={sdk} extras={extras.extras} />
+            </div>
             <WindowDialog
               open={noteOpen}
               onClose={() => setNoteOpen(false)}
@@ -938,19 +1057,62 @@ type Props = {
   id: string | null;
   /** The 打赏卡 it names (`?tip=`), if any. */
   tip: string | null;
+  /** 通知测试页 (`?page=test`). */
+  test: boolean;
   reduced: boolean;
 };
 const PropsContext = createContext<Props | null>(null);
 
+/** What the home leads to, in the app itself. */
+type Place = { to: "home" } | { to: "test" } | { to: "hongbao"; id: string };
+
 function Root() {
   const props = useContext(PropsContext);
+  const [place, setPlace] = useState<Place>(
+    props?.test ? { to: "test" } : { to: "home" },
+  );
+  const go = (next: Place) => {
+    setPlace(next);
+    window.scrollTo(0, 0);
+  };
   if (!props) return null;
+  const home = () => go({ to: "home" });
   if (props.tip) return <TipScreen sdk={props.sdk} code={props.tip} />;
-  return props.id ? (
-    <Page sdk={props.sdk} id={props.id} reduced={props.reduced} />
-  ) : (
-    // The app's own page: one's 打赏卡, and how to open a 红包.
-    <TipsHome sdk={props.sdk} guest={<NoHongbao />}>
+  if (props.id)
+    return <Page sdk={props.sdk} id={props.id} reduced={props.reduced} />;
+  if (place.to === "test") return <TestPage sdk={props.sdk} onBack={home} />;
+  if (place.to === "hongbao")
+    return (
+      <>
+        <button
+          type="button"
+          onClick={home}
+          // Over the red the cover draws above itself (.hb-cover-frame).
+          className="relative z-20 block w-full bg-[var(--mini-page)] px-4 pt-3 pb-2 text-left text-sm text-ink-2"
+        >
+          ‹ 首页
+        </button>
+        <Page
+          key={place.id}
+          sdk={props.sdk}
+          id={place.id}
+          reduced={props.reduced}
+        />
+      </>
+    );
+  // The app's own page: one's 红包 and 打赏卡, and how to open a 红包.
+  return (
+    <TipsHome
+      sdk={props.sdk}
+      guest={<NoHongbao />}
+      lists={
+        <HomeLists
+          sdk={props.sdk}
+          onOpen={(id) => go({ to: "hongbao", id })}
+          onTest={() => go({ to: "test" })}
+        />
+      }
+    >
       <HongbaoHowTo />
     </TipsHome>
   );
@@ -999,6 +1161,7 @@ export function App({
   sdk,
   id,
   tip,
+  test,
   mode,
   reduced,
   router,
@@ -1008,8 +1171,8 @@ export function App({
 }) {
   const info = useFrameInfo();
   const props = useMemo(
-    () => ({ sdk, id, tip, reduced }),
-    [sdk, id, tip, reduced],
+    () => ({ sdk, id, tip, test, reduced }),
+    [sdk, id, tip, test, reduced],
   );
   const [avatars] = useState(() => forumAvatars(sdk));
   // The 名单's lists (lib/roster.ts), read through the forum.

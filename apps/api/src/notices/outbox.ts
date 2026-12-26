@@ -5,7 +5,9 @@
 // privaterelay address, or (on Stage) not on the list are skipped; the rest
 // go out in one SMTP session while the 社区's mailbox has allowance left,
 // then by Cloudflare's 发信 while its month's has, then fail (§2.5). The
-// 站长 never gets a row: the 社区 cannot message an account itself.
+// 站长 gets a row only while a 小程序通知 can tell them: the 社区 cannot mail
+// an account itself. Those (docs/mini-app-design.md §11) go before any mail,
+// to whoever has a permit that fits.
 
 import {
   isNoticeCategory,
@@ -24,6 +26,12 @@ import {
   sendByCloudflare,
 } from "./cloudflare";
 import {
+  type MiniText,
+  readMiniSettings,
+  sendByMini,
+  sweepPermits,
+} from "./mini";
+import {
   type FallbackOutcome,
   type Mail,
   type MailChannel,
@@ -38,6 +46,8 @@ export type NoticeInput = {
   key: string;
   subject: string;
   body: string;
+  /** Said by the mini app instead, when one of their permits fits. */
+  mini?: MiniText;
 };
 
 export type NoticeQueueMessage = { type: "notice.send"; id: string };
@@ -47,6 +57,8 @@ const NOTIFY_CHUNK = 100;
 /** A message is tried this many times before it is failed for good. */
 export const NOTICE_MAX_ATTEMPTS = 5;
 const RETRY_DELAYS_SECONDS = [60, 300, 900, 3600];
+/** Tries more for a 小程序通知 whose answer was lost, before the mail. */
+const MINI_TRIES = 2;
 /**
  * Queued and this long past due without a try: put on the queue again
  * (cron). A queued row's updated_at is when it is due, so one waiting out
@@ -94,13 +106,18 @@ function adminIds(env: ApiBindings) {
   );
 }
 
-async function enqueue(env: ApiBindings, ids: string[]) {
+export async function enqueue(
+  env: ApiBindings,
+  ids: string[],
+  delaySeconds?: number,
+) {
   if (!ids.length) return;
   const queue = env.NOTICE_QUEUE;
   if (!queue) return; // The cron puts them on later.
   await queue.sendBatch(
     ids.map((id) => ({
       body: { type: "notice.send", id } satisfies NoticeQueueMessage,
+      ...(delaySeconds ? { delaySeconds } : {}),
     })),
   );
 }
@@ -127,13 +144,16 @@ export async function notify(
         key: notice.key.slice(0, 300),
         subject: notice.subject.slice(0, 200),
         body: notice.body.slice(0, 4000),
+        mini: notice.mini ? JSON.stringify(notice.mini) : null,
       }));
       const inserted = await env.DB.prepare(
-        `INSERT INTO notifications (id,user_id,kind,dedupe_key,subject,body,status,attempts,created_at,updated_at)
+        `INSERT INTO notifications (id,user_id,kind,dedupe_key,subject,body,mini,status,attempts,created_at,updated_at)
          SELECT json_extract(j.value,'$.id'),u.id,json_extract(j.value,'$.kind'),json_extract(j.value,'$.key'),
-           json_extract(j.value,'$.subject'),json_extract(j.value,'$.body'),'queued',0,?2,?2
+           json_extract(j.value,'$.subject'),json_extract(j.value,'$.body'),json_extract(j.value,'$.mini'),'queued',0,?2,?2
          FROM json_each(?1) j JOIN users u ON u.id=json_extract(j.value,'$.userId')
          WHERE NOT (u.provider='linux_do' AND u.external_id IN (SELECT value FROM json_each(?3)))
+           OR (json_extract(j.value,'$.mini') IS NOT NULL
+             AND EXISTS(SELECT 1 FROM mini_permits p WHERE p.user_id=u.id AND p.state='ready' AND p.expires_at>?2))
          ORDER BY j.key
          ON CONFLICT(dedupe_key) DO NOTHING RETURNING id`,
       )
@@ -294,6 +314,7 @@ type Row = {
   kind: string;
   subject: string;
   body: string;
+  mini: string | null;
   attempts: number;
   provider: string;
   external_id: string;
@@ -316,12 +337,21 @@ async function addressOf(env: ApiBindings, row: Row) {
 
 type Decision = { id: string; send: Mail } | { id: string; skip: string };
 
+/** Kinds no longer sent: rows still queued from before stop here. */
+const RETIRED = new Set(["claim_converted"]);
+
 async function decide(env: ApiBindings, row: Row): Promise<Decision> {
+  if (RETIRED.has(row.kind)) return { id: row.id, skip: "retired" };
   if (isNoticeCategory(row.kind) && row.enabled === 0)
     return { id: row.id, skip: "off" };
   const allowed = allowedIds(env);
   if (allowed && !(row.provider === "linux_do" && allowed.has(row.external_id)))
     return { id: row.id, skip: "not_allowed" };
+  if (
+    row.provider === "linux_do" &&
+    (JSON.parse(adminIds(env)) as string[]).includes(row.external_id)
+  )
+    return { id: row.id, skip: "owner" };
   const to = await addressOf(env, row);
   if (!to) return { id: row.id, skip: "no_email" };
   if (!to.toLowerCase().endsWith(RELAY_DOMAIN))
@@ -336,6 +366,66 @@ async function decide(env: ApiBindings, row: Row): Promise<Decision> {
       html: NOTICE_HTML,
     },
   };
+}
+
+/** Posts to the 社区 at once: a run may hold only six connections open. */
+const MINI_AT_ONCE = 5;
+
+/**
+ * What the mini app did with each row that can go that way: told it, asks
+ * again later, or leaves it to the mail (`none`: 测试页's, never mailed). A
+ * kind turned off by them, or 小程序通知 turned off, is left as it was.
+ */
+async function byMini(env: ApiBindings, rows: Row[], fetcher: typeof fetch) {
+  const told = new Map<string, "sent" | "again" | "mail" | "none">();
+  const candidates = rows.filter((row) => row.mini !== null);
+  if (!candidates.length) return told;
+  const settings = await readMiniSettings(env).catch(() => null);
+  const allowed = allowedIds(env);
+  const tell = async (row: Row) => {
+    const mini = JSON.parse(row.mini ?? "null") as MiniText;
+    const test = mini.permitId !== undefined;
+    told.set(row.id, test ? "none" : "mail");
+    // Not known whether it is on: it waits, as one the 社区 may have already
+    // must not be mailed too.
+    if (!test && !settings) {
+      told.set(row.id, "again");
+      return;
+    }
+    if (
+      !test &&
+      ((isNoticeCategory(row.kind) && row.enabled === 0) ||
+        (allowed && !allowed.has(row.external_id)))
+    )
+      return;
+    const on =
+      test ||
+      (settings?.noticesOn && mini.kind !== null && settings.kinds[mini.kind]);
+    try {
+      // With no mail to fall back on, it is asked for as long as a mail is.
+      const mailed = !test && "send" in (await decide(env, row));
+      const outcome = await sendByMini(
+        env,
+        {
+          id: row.id,
+          userId: row.user_id,
+          mini,
+          last: row.attempts >= (mailed ? MINI_TRIES : NOTICE_MAX_ATTEMPTS - 1),
+          heldOnly: !on,
+        },
+        fetcher,
+      );
+      if ("again" in outcome) told.set(row.id, "again");
+      else if (outcome.sent) told.set(row.id, "sent");
+    } catch (error) {
+      // It may have gone: the same permit is asked again, not the mail yet.
+      if (row.attempts < NOTICE_MAX_ATTEMPTS) told.set(row.id, "again");
+      console.error("notice.mini_failed", { id: row.id, error: String(error) });
+    }
+  };
+  for (let at = 0; at < candidates.length; at += MINI_AT_ONCE)
+    await Promise.all(candidates.slice(at, at + MINI_AT_ONCE).map(tell));
+  return told;
 }
 
 function retryDelay(attempts: number) {
@@ -363,6 +453,7 @@ export async function handleNoticeBatch(
   env: ApiBindings,
   send: typeof sendMails = sendMails,
   sendOther: typeof sendByCloudflare = sendByCloudflare,
+  miniFetch: typeof fetch = fetch,
 ) {
   const stopAt = Date.now() + SENDING_MS;
   // 维护模式: nothing writes, so every message waits.
@@ -381,7 +472,7 @@ export async function handleNoticeBatch(
   try {
     rows = (
       await env.DB.prepare(
-        `SELECT n.id,n.user_id,n.kind,n.subject,n.body,n.attempts,u.provider,u.external_id,u.email_ciphertext,s.enabled
+        `SELECT n.id,n.user_id,n.kind,n.subject,n.body,n.mini,n.attempts,u.provider,u.external_id,u.email_ciphertext,s.enabled
          FROM notifications n JOIN users u ON u.id=n.user_id
          LEFT JOIN notification_settings s ON s.user_id=n.user_id AND s.category=n.kind
          WHERE n.id IN (SELECT value FROM json_each(?)) AND n.status='queued'
@@ -400,7 +491,17 @@ export async function handleNoticeBatch(
   for (const [id, message] of messages) if (!found.has(id)) message.ack();
 
   const now = Date.now();
-  const decisions = await Promise.all(rows.map((row) => decide(env, row)));
+  // 小程序通知 first; only what none of them told goes on to the mail.
+  const told = await byMini(env, rows, miniFetch);
+  const decisions = await Promise.all(
+    rows.flatMap((row): Promise<Decision>[] => {
+      const done = told.get(row.id);
+      if (!done || done === "mail") return [decide(env, row)];
+      return done === "none"
+        ? [Promise.resolve({ id: row.id, skip: "no_permit" })]
+        : [];
+    }),
+  );
   const account = smtpAccountOf(env);
   const mailer = cloudflareMailerOf(env);
   const local = env.APP_ENV === "local" || env.APP_ENV === "test";
@@ -418,7 +519,7 @@ export async function handleNoticeBatch(
     status: "sent" | "skipped" | "failed",
     reason: string | null,
     at = now,
-    via: MailChannel | null = null,
+    via: MailChannel | "mini" | null = null,
   ) =>
     env.DB.prepare(
       `UPDATE notifications SET status=?,reason=?,attempts=attempts+?,updated_at=?,sent_at=?,channel=? WHERE id=? AND status='queued'`,
@@ -437,6 +538,18 @@ export async function handleNoticeBatch(
     if ("skip" in decision) finish(decision.id, "skipped", decision.skip);
 
   const retries: { id: string; delay: number }[] = [];
+  for (const row of rows) {
+    const done = told.get(row.id);
+    if (done === "sent") finish(row.id, "sent", null, Date.now(), "mini");
+    if (done !== "again") continue;
+    const delay = retryDelay(row.attempts + 1);
+    statements.push(
+      env.DB.prepare(
+        `UPDATE notifications SET attempts=attempts+1,reason='mini_no_answer',updated_at=? WHERE id=? AND status='queued'`,
+      ).bind(Date.now() + delay * 1000, row.id),
+    );
+    retries.push({ id: row.id, delay });
+  }
   if (mails.length && !account && !mailer) {
     // Local runs show what would go out; elsewhere nothing is set up yet.
     for (const mail of mails) {
@@ -453,6 +566,8 @@ export async function handleNoticeBatch(
     // failed under it would both be wrong.
     const used = await noticeUsage(env).catch(() => null);
     if (!used) {
+      // What the mini app told already is written down all the same.
+      if (statements.length) await env.DB.batch(statements).catch(() => {});
       for (const message of messages.values())
         message.retry({ delaySeconds: 60 });
       return;
@@ -602,10 +717,11 @@ export async function sweepNotices(env: ApiBindings, now = Date.now()) {
   }
   const cutoff = now - BODY_KEPT_MS;
   await env.DB.prepare(
-    `UPDATE notifications SET body='' WHERE id IN (SELECT id FROM notifications WHERE created_at>=? AND created_at<? AND body<>'' LIMIT 500)`,
+    `UPDATE notifications SET body='', mini=NULL WHERE id IN (SELECT id FROM notifications WHERE created_at>=? AND created_at<? AND body<>'' LIMIT 500)`,
   )
     .bind(cutoff - BODY_LOOKBACK_MS, cutoff)
     .run();
+  await sweepPermits(env, now);
   return ids.length;
 }
 

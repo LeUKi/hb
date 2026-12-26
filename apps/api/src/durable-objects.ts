@@ -47,6 +47,7 @@ import {
   LIVE_JUDGED_MS,
   LIVE_LINE_MS,
   LIVE_MINI_HEADER,
+  LIVE_MINI_PLACE_TAG,
   LIVE_MINI_TAG,
   LIVE_PING,
   LIVE_PONG,
@@ -130,7 +131,7 @@ import {
   NetworkSession,
 } from "./judge/session";
 import { stopCodeActivity } from "./judge/stop";
-import { noticeClaimConverted, noticePayoutStuck } from "./notices/events";
+import { noticePayoutStuck } from "./notices/events";
 import { linePlaces } from "./payments/line";
 import { flushPaymentOutbox, runMerchantCycle } from "./payments/scheduler";
 import { isPointsPaymentId, wakePointsPayment } from "./points/payments";
@@ -467,7 +468,8 @@ export class ActivityDO extends DurableObject<ApiBindings> {
     if (request.headers.get("Upgrade")?.toLowerCase() !== "websocket")
       return new Response("Expected a WebSocket", { status: 426 });
     const userId = request.headers.get(LIVE_USER_HEADER);
-    const mini = request.headers.get(LIVE_MINI_HEADER) === "1";
+    const miniWord = request.headers.get(LIVE_MINI_HEADER);
+    const mini = miniWord !== null;
     if (!userId || !this.ctx.id.equals(this.env.ACTIVITY_DO.idFromName(id)))
       return Response.json(
         { error: { code: "INVALID_OBJECT", message: "红包标识不匹配" } },
@@ -528,7 +530,12 @@ export class ActivityDO extends DurableObject<ApiBindings> {
     this.ctx.acceptWebSocket(
       server,
       mini
-        ? [LIVE_TAG, liveUserTag(userId), LIVE_MINI_TAG]
+        ? [
+            LIVE_TAG,
+            liveUserTag(userId),
+            LIVE_MINI_TAG,
+            ...(miniWord === "place" ? [LIVE_MINI_PLACE_TAG] : []),
+          ]
         : [LIVE_TAG, liveUserTag(userId)],
     );
     server.serializeAttachment({
@@ -1019,13 +1026,15 @@ export class ActivityDO extends DurableObject<ApiBindings> {
   }
 
   private async tellLine(id: string) {
-    // The 社区小程序 does not read these (docs/mini-app-design.md §7).
+    // A 社区小程序 before 0.3.0 takes these for a 红包 (mini-app §12).
     const waiting = () =>
       this.ctx
         .getWebSockets(LIVE_TAG)
         .filter(
           (socket) =>
-            socket.readyState === WebSocket.OPEN && !this.isMini(socket),
+            socket.readyState === WebSocket.OPEN &&
+            (!this.isMini(socket) ||
+              this.ctx.getTags(socket).includes(LIVE_MINI_PLACE_TAG)),
         );
     const claimants = this.lineNew;
     this.lineNew = new Set();
@@ -2491,9 +2500,6 @@ export class MerchantDO extends DurableObject<ApiBindings> {
       );
       // 红包付不出钱 (docs/notification-design.md §3.1): the sender, once.
       this.ctx.waitUntil(noticePayoutStuck(this.env, moved));
-      // 奖励自动转入🐟额, once the 🐟 are in (claim-convert-design §6.7).
-      if (result.conversion)
-        this.ctx.waitUntil(noticeClaimConverted(this.env, moved));
     }
     if (result.nextRunAt !== null) {
       const due = Math.max(Date.now() + 100, result.nextRunAt);

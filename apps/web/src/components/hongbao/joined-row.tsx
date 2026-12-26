@@ -1,0 +1,85 @@
+import { ChevronRight } from "lucide-react";
+import { payoutLabel } from "../../lib/payment-display";
+import type { JoinedRecord } from "../../lib/record-shapes";
+import { clockLabel } from "../../lib/roster-time";
+import { shownAmount } from "../../lib/units";
+import { FishMark } from "../ui/fish";
+import { MiniEnvelope } from "../ui/mini-envelope";
+import { radius, Squircle } from "../ui/squircle";
+import { StatusChip } from "../ui/status-chip";
+
+/** One of 我参与的, whole a button: 红包记录, and the 社区小程序's home. */
+export function JoinedRowButton({
+  item,
+  onOpen,
+}: {
+  item: JoinedRecord;
+  onOpen: () => void;
+}) {
+  const { outcome, payment, verb } = item;
+  const state = payment && payoutLabel(payment);
+  // A running 红包's 口令 stays off the list: a screenshot of it would give
+  // the 口令 away (05 §9). It is public once the 红包 ended.
+  const how = item.code
+    ? `代码判定${verb}`
+    : !item.password
+      ? `直接${verb}`
+      : item.ended
+        ? `用口令 ${item.password} ${verb}`
+        : `用口令${verb}`;
+  return (
+    <Squircle radius={radius.row}>
+      <button
+        type="button"
+        onClick={onOpen}
+        className="flex w-full items-center gap-3.5 p-3 text-left transition-colors hover:bg-fill-2"
+      >
+        <MiniEnvelope ended={item.ended} code={item.code} />
+        <span className="grid min-w-0 flex-1 gap-0.5">
+          <span className="truncate text-base font-medium text-ink">
+            {item.title}
+          </span>
+          <span className="truncate text-sm text-ink-2">
+            {item.author}的红包 · {how}
+          </span>
+          <span className="truncate text-xs text-ink-3">
+            {clockLabel(item.at)} {verb}
+          </span>
+        </span>
+        <span className="grid shrink-0 justify-items-end gap-1">
+          {outcome.amount ? (
+            <span
+              className={`text-base font-semibold tabular-nums ${payment?.status === "failed" ? "text-ink-3" : "text-success"}`}
+            >
+              +{shownAmount(outcome.amount, item.unit).text}
+              <span className="ml-0.5 text-xs font-medium">
+                {item.unit.unit}
+              </span>
+              {item.fish && <FishMark />}
+            </span>
+          ) : (
+            <StatusChip tone={outcome.tone}>{outcome.label}</StatusChip>
+          )}
+          {outcome.amount && item.fish ? (
+            <StatusChip tone="success" dot>
+              在🐟额
+            </StatusChip>
+          ) : outcome.amount && item.self ? (
+            // 自领 (docs/self-claim-design.md): no payment to follow.
+            <StatusChip dot>自领</StatusChip>
+          ) : (
+            state && (
+              <StatusChip tone={state.tone} dot>
+                {state.text}
+              </StatusChip>
+            )
+          )}
+        </span>
+        <ChevronRight
+          className="size-5 shrink-0 text-ink-3"
+          aria-hidden="true"
+        />
+      </button>
+    </Squircle>
+  );
+}

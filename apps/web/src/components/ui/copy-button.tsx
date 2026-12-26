@@ -69,7 +69,7 @@ export function CopyButton({
         className="text-ink-3"
       >
         {state === "done" ? (
-          <Check className="text-success" aria-hidden="true" />
+          <Check className="draw-tick text-success" aria-hidden="true" />
         ) : (
           <Icon aria-hidden="true" />
         )}
@@ -121,7 +121,7 @@ export function CopyLabelButton({
             on their own. */}
         {[
           !Icon || state === "failed" ? null : state === "done" ? (
-            <Check key="done" aria-hidden="true" />
+            <Check key="done" className="draw-tick" aria-hidden="true" />
           ) : (
             <Icon key="copy" aria-hidden="true" />
           ),

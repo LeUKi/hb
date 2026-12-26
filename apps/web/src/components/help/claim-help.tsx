@@ -125,7 +125,7 @@ function CommandTable() {
               <CommandLink
                 command={command}
                 // 登录 is a button, which centres its words: left, as the links.
-                className="flex min-h-10 items-center gap-3 px-1.5 py-1.5 text-left transition-colors hover:bg-fill-2"
+                className="flex min-h-10 items-center gap-3 px-1.5 py-1.5 text-left press hover:bg-fill-2"
               >
                 <Icon className="size-[18px] shrink-0 text-ink-2" />
                 <span className="w-24 shrink-0 font-mono text-ink">

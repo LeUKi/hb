@@ -6,12 +6,12 @@ import { cn } from "../../lib/cn";
 import type { HongbaoActivity, PublicView, Roster } from "../../lib/hongbao";
 import { liveJudgedAtom } from "../../lib/live-state";
 import { useReducedMotionPref } from "../../lib/motion";
-import { Avatar } from "../ui/avatar";
 import { RollingNumber, RollingText } from "../ui/morph-label";
 import { Squircle } from "../ui/squircle";
 import { countdown, useNow } from "./clock";
 import { type CoverCell, coverCells } from "./cover-cells";
 import type { CoverMotion } from "./cover-motion";
+import { Faces } from "./faces";
 
 /** Ticks on its own, so the page around it does not re-render every second. */
 export function Countdown({ to }: { to: number }) {
@@ -32,7 +32,7 @@ function Meter({ share, label }: { share: number; label: string }) {
         className="hb-data-meter block h-1.5 w-full overflow-hidden"
       >
         <span
-          className="block h-full"
+          className="hb-data-fill block h-full"
           style={{ width: `${Math.min(1, share) * 100}%` }}
         />
       </span>
@@ -185,15 +185,6 @@ function RosterEntry({
       : roster.kind === "draw"
         ? "中奖名单"
         : "报名名单";
-  const faces = people.length > 0 && (
-    <span aria-hidden="true" className="flex -space-x-1.5">
-      {people.map((person) => (
-        <span key={person.id} className="hb-data-avatar flex rounded-full">
-          <Avatar name={person.name} src={person.avatarUrl} size={22} />
-        </span>
-      ))}
-    </span>
-  );
   return (
     // A squircle like every other control: the hover tint and the focus
     // ring follow it.
@@ -209,7 +200,7 @@ function RosterEntry({
         className="hb-roster-entry flex h-8 shrink-0 items-center gap-2 px-1.5"
         data-morph="move"
       >
-        {faces}
+        <Faces people={people} />
         <span className="hb-roster-label text-[15px] font-medium">{label}</span>
         <ChevronRight className="size-4 opacity-70" aria-hidden="true" />
       </motion.button>

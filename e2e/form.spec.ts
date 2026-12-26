@@ -8,6 +8,7 @@ import {
   type MerchantList,
 } from "../packages/contracts/src";
 import {
+  arrived,
   expectPath,
   haptics,
   identityButton,
@@ -401,6 +402,7 @@ test.describe("发红包", () => {
     await expect(code).toBeDisabled();
     await expect(code).toHaveAttribute("aria-busy", "true");
     await expect(code).toHaveClass(/loading-sheen/);
+    await arrived(page);
     const before = await code.boundingBox();
     release();
     await expect(code).toBeEnabled();

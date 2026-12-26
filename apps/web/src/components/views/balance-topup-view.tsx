@@ -8,6 +8,7 @@ import type { PaymentStep } from "../../lib/payments";
 import { peekRaiseReturn } from "../../lib/raise-return";
 import { clockSeconds, fullTime } from "../../lib/roster-time";
 import { type SessionUser, useSessionUser } from "../../lib/session";
+import { OrderMark } from "../balance/order-mark";
 import { useOmniboxController } from "../omnibox/use-omnibox-controller";
 import { InfoList, Page, PageHeader, PageSection, Panel } from "../page/page";
 import { PageLoad, queryLoad } from "../page/page-state";
@@ -17,7 +18,6 @@ import { CopyButton } from "../ui/copy-button";
 import { Fish, fishText } from "../ui/fish";
 import { MorphLabel } from "../ui/morph-label";
 import { Reveal } from "../ui/reveal";
-import { StatusChip } from "../ui/status-chip";
 import { topupStatusText, topupStatusTone } from "./balance-view";
 import { MessageView } from "./message-view";
 import { Timeline } from "./payment-view";
@@ -114,11 +114,18 @@ function Topup({ user, id }: { user: SessionUser; id: string }) {
           <Panel className="flex flex-col gap-4 p-5">
             <div className="flex flex-wrap items-center justify-between gap-3">
               <p className="text-2xl font-semibold text-ink">
-                <Fish minor={topup.creditMinor} signed />
+                <Fish minor={topup.creditMinor} signed arrive />
               </p>
-              <StatusChip tone={topupStatusTone[topup.status]} dot>
+              <OrderMark
+                key={topup.id}
+                id={topup.id}
+                tone={topupStatusTone[topup.status]}
+                done={topup.status === "credited"}
+                at={topup.creditedAt}
+                gold
+              >
                 {topupStatusText[topup.status]}
-              </StatusChip>
+              </OrderMark>
             </div>
             <p role="status" className="text-sm text-ink-2">
               <MorphLabel fit={false}>

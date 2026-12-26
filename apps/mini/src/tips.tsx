@@ -1,4 +1,9 @@
-import { FORUM_FRAME_MIN, type Tip, type TipCard } from "@hb/contracts";
+import {
+  FORUM_FRAME_MIN,
+  forumAvatar,
+  type Tip,
+  type TipCard,
+} from "@hb/contracts";
 import { RotateCcw } from "lucide-react";
 import {
   type ReactNode,
@@ -180,17 +185,19 @@ export function TipScreen({ sdk, code }: { sdk: MiniSdk; code: string }) {
 const styleName = { simple: "简洁", standard: "标准" } as const;
 
 /**
- * The app's home: one's own cards, each opening to its last tips; under
- * them, `children` (how to open a 红包). Not signed in to the 社区: only
+ * The app's home: `lists` (home.tsx), then one's own cards, each opening to
+ * its last tips; under them, `children` (how to open a 红包). Not signed in to the 社区: only
  * `guest`.
  */
 export function TipsHome({
   sdk,
   guest: guestView,
+  lists,
   children,
 }: {
   sdk: MiniSdk;
   guest: React.ReactNode;
+  lists: React.ReactNode;
   children?: React.ReactNode;
 }) {
   const [home, setHome] = useState<MiniTipsHome | null>(null);
@@ -217,6 +224,7 @@ export function TipsHome({
   const card = home?.cards.find((item) => item.code === open) ?? null;
   return (
     <div className="mx-auto grid max-w-[36rem] gap-3 px-4 pt-6 pb-4">
+      {!card && lists}
       {problem ? (
         <Problem text={problem} retry={() => void load()} />
       ) : !home ? (
@@ -332,7 +340,9 @@ function CardDetail({
         setOwner({
           username: user.username,
           displayName: user.name || user.username,
-          avatarUrl: user.avatarUrl ?? null,
+          // By their 社区 id, as 红包站 names people here (avatars.ts): the
+          // 社区's own address for it is no name, and drew only a letter.
+          avatarUrl: forumAvatar(String(user.id)),
         });
     });
   }, [sdk]);

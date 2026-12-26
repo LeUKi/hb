@@ -547,14 +547,17 @@ function ViewFrame({
           ? false
           : start
             ? { opacity: 0 }
-            : { opacity: 0, y: reduced ? 0 : 14 }
+            : { opacity: 0, y: reduced ? 0 : 8 }
       }
       animate={{
         opacity: 1,
         y: 0,
         transition: {
-          duration: reduced ? 0 : durations.enter,
-          delay: reduced ? 0 : start ? 0.04 : 0.1,
+          // Its parts come up and fade in by themselves (.arrive): the frame
+          // only gets out of their way, or the two fades multiply and the
+          // window stands empty for a moment.
+          duration: reduced ? 0 : start ? durations.enter : durations.exit,
+          delay: reduced ? 0 : 0.04,
           ease,
         },
       }}

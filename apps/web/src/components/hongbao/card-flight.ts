@@ -17,6 +17,7 @@ import {
   px,
   reduced,
   stage,
+  standing,
   type Words,
   wordsOf,
 } from "./flight-parts";
@@ -197,6 +198,7 @@ class Flight {
 
   /** Every part and where it is at any p: 0 on the card, 1 on the page. */
   private cast() {
+    standing(this.article);
     const { card, page } = this;
     const parts: Part<Key>[] = [];
     const nodes: Element[] = [];
@@ -740,6 +742,7 @@ export function stageMoved(
     const element = host?.querySelector<HTMLElement>(
       `[data-fly-card="${CSS.escape(back)}"]`,
     );
+    if (article) standing(element?.closest(".view-scroll"));
     const origin = host?.getBoundingClientRect();
     const card = element && origin ? lookOf(element, origin) : null;
     const page = article && origin ? lookOf(article, origin) : null;

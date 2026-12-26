@@ -90,8 +90,12 @@ export async function mockSession(
   await page.route("**/api/me/share-quota", (route) =>
     route.fulfill({ json: { quota: { limited: false } } }),
   );
-  // Its settings, a section of 网站设置, stay out of the other specs' way.
+  // Its settings and 社区小程序's, sections of 网站设置, stay out of the
+  // other specs' way.
   await page.route("**/api/admin/share-quota/settings", (route) =>
+    route.fulfill({ status: 404, json: { error: {} } }),
+  );
+  await page.route("**/api/admin/mini", (route) =>
     route.fulfill({ status: 404, json: { error: {} } }),
   );
 }
@@ -161,3 +165,21 @@ export const haptics = {
   warning: [24, 80, 24],
   error: [18, 45, 18, 45, 28],
 } as const;
+
+/**
+ * The page's parts have come up (docs/redesign/11-motion.md §2): what is
+ * measured, or closes at a scroll, waits for it. A click on a part still
+ * moving has Playwright scroll the page to it.
+ */
+export async function arrived(page: Page) {
+  await page.waitForFunction(() =>
+    document
+      .getAnimations()
+      .every(
+        (animation) =>
+          animation.playState === "finished" ||
+          !(animation instanceof CSSAnimation) ||
+          !animation.animationName.startsWith("arrive"),
+      ),
+  );
+}

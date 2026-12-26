@@ -98,3 +98,16 @@ export const reduced = () =>
   window.matchMedia("(prefers-reduced-motion: reduce)").matches;
 
 export const stage = () => document.getElementById("view");
+
+/**
+ * Its parts do not come up in turn (.arrive, .arrive-rows): where one thing
+ * travels into its place, the rest is there or rides along with it.
+ */
+export function standing(root: Element | null | undefined) {
+  for (const animation of root?.getAnimations({ subtree: true }) ?? [])
+    if (
+      animation instanceof CSSAnimation &&
+      animation.animationName === "arrive-up"
+    )
+      animation.finish();
+}
