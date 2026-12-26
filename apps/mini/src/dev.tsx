@@ -3,7 +3,7 @@
 // dev-fixtures.ts (`?hb=password`, `direct`, `fish`, `draw`, `code`,
 // `human`, `ended`, `stranger`, `taken`, `scheduled`, `self`, `preview`, `long`;
 // none: no 红包; `?guest`: not signed in; `&title=`, `&note=`, `&after=`, `&pay=`,
-// `&opens=`, `&late=`, `&nolive`, `&line=N`: its payment N back in line; `?page=test`), people's pictures, and a bar to switch what the forum would — light or dark,
+// `&opens=`, `&late=`, `&nolive`, `&line=N`: its payment N back in line; `?page=test`; `?page=send`, see dev-send.ts), people's pictures, and a bar to switch what the forum would — light or dark,
 // reduced motion. Never in app.js.
 import {
   type DiscoveryCard,
@@ -18,6 +18,7 @@ import {
   type MiniTestView,
 } from "@hb/contracts";
 import { caseNames, caseOf, rosterPage } from "./dev-fixtures";
+import { askWho, sendRequest } from "./dev-send";
 import { fullLink, SITE } from "./open-link";
 import type { LaunchParameters, MiniSdk, MiniSocket, MiniTheme } from "./sdk";
 
@@ -481,7 +482,7 @@ function home(): MiniHome {
 }
 function testView(): MiniTestView {
   return {
-    version: "0.3.0",
+    version: "0.4.0",
     channel: "sandbox",
     noticesOn: false,
     permits: [...permits].reverse(),
@@ -549,8 +550,9 @@ const sdk: MiniSdk = {
     },
   },
   user: {
-    getCurrent: async () =>
-      guest
+    getCurrent: async (options) => {
+      askWho(options);
+      return guest
         ? null
         : {
             id: 332940,
@@ -559,7 +561,8 @@ const sdk: MiniSdk = {
             initials: "L",
             trustLevel: 2,
             avatarUrl: picture(332940),
-          },
+          };
+    },
     getById: async (id) => {
       await wait(150 + Math.random() * 300);
       return {
@@ -590,6 +593,8 @@ const sdk: MiniSdk = {
       if (tipAnswer) return { status: 200, headers: {}, body: tipAnswer };
       const noticeAnswer = noticeRequest(endpoint, options);
       if (noticeAnswer) return { status: 200, headers: {}, body: noticeAnswer };
+      const sendAnswer = sendRequest(endpoint, options);
+      if (sendAnswer) return { headers: {}, ...sendAnswer };
       // One opened from the home: its own sample, kept as it was left.
       const opened = options?.query?.id;
       if (!picked && opened) {

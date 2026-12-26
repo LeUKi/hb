@@ -2,7 +2,7 @@
   "format": 1,
   "id": "01a19ba5-b9d2-766f-9fb9-b7eddc10e0c7",
   "name": "红包",
-  "version": "0.3.0",
+  "version": "0.4.0",
   "entry": "index.html",
   "script": "app.js",
   "style": "app.css",
@@ -91,6 +91,24 @@
     },
     "test": {
       "url": "https://staging.hb.lafi.sh/api/mini/test",
+      "method": "POST",
+      "query": [],
+      "auth": "platform"
+    },
+    "sendOptions": {
+      "url": "https://staging.hb.lafi.sh/api/mini/send-options",
+      "method": "GET",
+      "query": [],
+      "auth": "platform"
+    },
+    "send": {
+      "url": "https://staging.hb.lafi.sh/api/mini/send",
+      "method": "POST",
+      "query": [],
+      "auth": "platform"
+    },
+    "sendOpen": {
+      "url": "https://staging.hb.lafi.sh/api/mini/send-open",
       "method": "POST",
       "query": [],
       "auth": "platform"

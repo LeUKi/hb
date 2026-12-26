@@ -59,17 +59,23 @@ export type MiniSdk = {
   readonly launch: { getParameters(): Promise<LaunchParameters> };
   /**
    * Null for a guest. Not signed: for showing, and a first-timer's name.
-   * getById (user.lookup) is another member as the 社区 shows them.
+   * getById (user.lookup) is another member as the 社区 shows them. Either
+   * fetches the picture too: `timeoutMs` as in http.request.
    */
   readonly user: {
-    getCurrent(): Promise<MiniUser | null>;
+    getCurrent(options?: { timeoutMs?: number }): Promise<MiniUser | null>;
     getById(id: number): Promise<MiniUser | null>;
   };
   /** Only to the endpoints manifest.json declares, signed by the forum. */
   readonly http: {
     request(
       endpoint: string,
-      options?: { query?: Record<string, string>; json?: unknown },
+      options?: {
+        query?: Record<string, string>;
+        json?: unknown;
+        /** No answer by then: `TIMEOUT`. Left out, it waits for ever. */
+        timeoutMs?: number;
+      },
     ): Promise<HttpResponse>;
   };
   readonly webSocket: {

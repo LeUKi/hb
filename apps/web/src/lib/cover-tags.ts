@@ -1,5 +1,6 @@
 import {
   levelPhrase,
+  type MiniEmbedShape,
   type PublicClaimScope,
   pointsTagHint,
   scopeTag,
@@ -130,3 +131,15 @@ export function coverTags(activity: HongbaoActivity) {
       : []),
   ];
 }
+
+/** What sets this 红包's height in a post (miniAppEmbedHeight). */
+export const embedShape = (activity: HongbaoActivity): MiniEmbedShape => ({
+  participation: activity.participation,
+  humanCheck: activity.humanCheck,
+  scoped: Boolean(
+    activity.scope?.levels?.length || activity.scope?.users?.length,
+  ),
+  title: activity.title,
+  beforeInfo: activity.beforeInfo,
+  tags: coverTags(activity).map((tag) => tag.text),
+});

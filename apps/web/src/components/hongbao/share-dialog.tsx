@@ -17,7 +17,7 @@ import { useLocation } from "@tanstack/react-router";
 import { Check, ChevronRight, Copy, Share, Tag, X } from "lucide-react";
 import { type ReactNode, useEffect, useId, useRef, useState } from "react";
 import { cn } from "../../lib/cn";
-import { coverTags } from "../../lib/cover-tags";
+import { embedShape } from "../../lib/cover-tags";
 import { activityShareUrl } from "../../lib/emoji-links";
 import { haptic } from "../../lib/haptics";
 import type { HongbaoActivity, PasswordView } from "../../lib/hongbao";
@@ -785,18 +785,6 @@ function PostPreview({ text }: { text: string }) {
  * pane narrower than the largest scales all three alike, so they still
  * differ.
  */
-/** What sets this 红包's height in a post (miniAppEmbedHeight). */
-const embedShape = (activity: HongbaoActivity) => ({
-  participation: activity.participation,
-  humanCheck: activity.humanCheck,
-  scoped: Boolean(
-    activity.scope?.levels?.length || activity.scope?.users?.length,
-  ),
-  title: activity.title,
-  beforeInfo: activity.beforeInfo,
-  tags: coverTags(activity).map((tag) => tag.text),
-});
-
 /**
  * 社区小程序 in a post, roughly: the 红包's cover across the post's width,
  * its seal, at the embed's height. The app itself is drawn there.
