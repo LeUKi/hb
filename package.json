@@ -21,7 +21,7 @@
     "test": "bun run contracts:build && bun run cf:typegen && bun run test:tooling && bun run --filter @hb/contracts test && bun run --filter @hb/api test && bun run --filter @hb/cap test",
     "test:e2e": "playwright test",
     "test:e2e:full-app": "playwright test --config playwright.full-app.config.ts",
-    "check": "bun run lint && bun run typecheck && bun run test && bun run build && bun run test:e2e && bun run test:e2e:full-app",
+    "check": "bun run lint && bun run typecheck && bun run test && bun run build && bun run --filter @hb/mini build && bun run test:e2e && bun run test:e2e:full-app",
     "cf:typegen": "bun run --filter '*' cf:typegen",
     "db:generate": "bun run --filter @hb/api db:generate",
     "db:migrate:local": "bun run --filter @hb/api db:migrate:local",

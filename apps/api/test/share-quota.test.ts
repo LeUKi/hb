@@ -395,10 +395,10 @@ describe("额度包", () => {
     const records = await listRecords(bindings, author.id, "transfer");
     expect(JSON.stringify(records)).toContain("发红包的额度包 12 份");
     const big = await opened(author, money(18));
-    expect(await quota()).toMatchObject({
-      weeks: [{ used: 10 }, {}, {}, {}, {}],
-      packs: [{ left: 4 }],
-    });
+    const after = await quota();
+    // The weeks one can time a 红包 for: 5, or 6 late in a week.
+    expect(after.weeks[0]).toMatchObject({ used: 10 });
+    expect(after.packs).toMatchObject([{ left: 4 }]);
     await take(big.id, await actor());
     await passDeadline(big.id);
     await refreshActivityLifecycle(bindings, big.id);

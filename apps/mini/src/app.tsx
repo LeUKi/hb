@@ -20,6 +20,7 @@ import { useSetAtom, useStore } from "jotai";
 import { Check, Copy, ExternalLink, RotateCcw, X } from "lucide-react";
 import { MotionConfig } from "motion/react";
 import {
+  type CSSProperties,
   createContext,
   type KeyboardEvent,
   useCallback,
@@ -31,11 +32,7 @@ import {
   useState,
 } from "react";
 import { useDrawStep } from "../../web/src/components/hongbao/clock";
-import {
-  HongbaoHero,
-  hongbaoSizes,
-  sizeVars,
-} from "../../web/src/components/hongbao/hero";
+import { HongbaoHero } from "../../web/src/components/hongbao/hero";
 import { LiveViewers } from "../../web/src/components/hongbao/live-viewers";
 import { NoteContent } from "../../web/src/components/hongbao/note-content";
 import { RosterPanel } from "../../web/src/components/hongbao/roster-panel";
@@ -44,6 +41,7 @@ import {
   useDrawMoments,
 } from "../../web/src/components/hongbao/seal-state";
 import { SelfClaimDialog } from "../../web/src/components/hongbao/self-claim-dialog";
+import { COVER_RESERVE } from "../../web/src/components/hongbao/use-cover-state";
 import type { Hongbao } from "../../web/src/components/hongbao/use-hongbao";
 import { BrandMark } from "../../web/src/components/shell/brand-mark";
 import { WindowDialog } from "../../web/src/components/shell/window-dialog";
@@ -977,31 +975,24 @@ function useFrameInfo(): WindowInfo {
     window.addEventListener("resize", resize);
     return () => window.removeEventListener("resize", resize);
   }, []);
-  // The frame grows with the page (up to the forum's limit): a fixed height
-  // keeps the cover's size from following it round.
-  return useMemo(
-    () => ({
-      width,
-      height: 720,
-      compact: width < 640,
-      roomy: width >= 960,
-      radius: 0,
-    }),
-    [width],
-  );
+  const compact = width < 640;
+  const roomy = width >= 960;
+  return useMemo(() => ({ compact, roomy, radius: 0 }), [compact, roomy]);
 }
 
 /**
- * The 红包's sizes in a post: the site's for that window, with a lower big
- * cover and a smaller seal, as the type (mini.css) is a step smaller where
- * it is drawn big (docs/mini-app-design.md §4).
+ * The 红包's sizes in a post (the site's are hero.tsx's sizeVars): a lower
+ * big cover and a smaller seal, as the type (mini.css) is a step smaller
+ * where it is drawn big (docs/mini-app-design.md §4). Fixed ones: the frame
+ * grows with the page, up to the forum's limit, and they would follow it.
  */
-function postSizes(info: WindowInfo) {
+function postSizes(compact: boolean) {
   return {
-    ...hongbaoSizes(info),
-    cover: info.compact ? 368 : 392,
-    seal: info.compact ? 72 : 80,
-  };
+    "--hb-cover": compact ? "368px" : "392px",
+    "--hb-curve": "43.2px",
+    "--seal": compact ? "72px" : "80px",
+    "--hb-reserve": `${COVER_RESERVE}px`,
+  } as CSSProperties;
 }
 
 export function App({
@@ -1043,7 +1034,7 @@ export function App({
                   className="hb-mini relative"
                   data-mode={mode}
                   data-motion={reduced ? "reduce" : undefined}
-                  style={sizeVars(postSizes(info))}
+                  style={postSizes(info.compact)}
                 >
                   <RouterProvider router={router} />
                 </div>

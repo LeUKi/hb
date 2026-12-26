@@ -69,6 +69,8 @@ function offSite(): Plugin {
     "roster-read",
     "notices",
     "viewers",
+    "credit-verify",
+    "use-payment-line",
   ];
   const swaps = new Map(
     names.map((name) => [
