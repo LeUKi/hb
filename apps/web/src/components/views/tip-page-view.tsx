@@ -1,4 +1,4 @@
-import type { Tip, TipReceipt } from "@hb/contracts";
+import { TIP_LIMITS, type Tip, type TipReceipt } from "@hb/contracts";
 import { useNavigate, useRouter } from "@tanstack/react-router";
 import { useEffect, useState } from "react";
 import { ActivityRequestError, failureText } from "../../lib/activities";
@@ -104,11 +104,11 @@ function outcomeText(receipt: TipReceipt, tip: Tip | null, owns: boolean) {
       return "没有查到这笔付款。没付过可以重新打赏；已经付了就点“查一下”。";
     case "pending":
       if (owns) return "对方还没有付完，付完以后这里会自己更新。";
-      return "付完回到这里会自己更新。付款链接几分钟后过期，过期了可以重新打赏。";
+      return "付完回到这里会自己更新。付款链接几分钟就过期，过期了可以重新打赏。";
     case "sending":
       return "正在发出，发好了这里会更新。";
     case "not_sent":
-      return `没有发出，你的 LDC 没有扣。${tip?.notSentReason ? `原因：${tip.notSentReason}` : ""}`;
+      return `没有发出，LDC 没有扣。${tip?.notSentReason ? `原因：${tip.notSentReason}` : ""}`;
   }
 }
 
@@ -116,7 +116,7 @@ function outcomeText(receipt: TipReceipt, tip: Tip | null, owns: boolean) {
  * A tip's own page (/☕/<卡号>/🧾/<编号>): where Credit 站 sends its payer
  * back, and what each row of 我打赏的 opens. Reading it asks Credit 站;
  * “查一下” asks again, once every 5 s. Not paid, its own tipper goes back to
- * the cashier while the link lives, and anyone can tip again.
+ * the cashier while the link lives (payForMs), and anyone can tip again.
  */
 export function TipReceiptView({ code, id }: { code: string; id: string }) {
   const navigate = useNavigate();
@@ -152,7 +152,11 @@ export function TipReceiptView({ code, id }: { code: string; id: string }) {
     (status === "pending" || status === "unpaid");
   // Its own tipper can go on with a waiting one; anyone else's way on (a
   // guest's too), and past that, is a new tip.
-  const payable = askable && status === "pending" && mine;
+  const payable =
+    askable &&
+    status === "pending" &&
+    mine &&
+    Date.now() < receipt.createdAt + TIP_LIMITS.payForMs;
   const retry =
     !owns &&
     (status === "unpaid" ||
@@ -173,9 +177,12 @@ export function TipReceiptView({ code, id }: { code: string; id: string }) {
     try {
       const result = await pay.mutateAsync();
       if (result.payUrl) return goToCashier(result.payUrl);
-      // Expired, or paid meanwhile: its state says so.
-      if (result.tip.status !== "pending") await query.refetch();
-      else setProblem("Credit 站暂时没有回应，请稍后再试。");
+      if (result.tip.status === "pending")
+        return setProblem("Credit 站暂时没有回应，请稍后再试。");
+      // Expired, or paid meanwhile: its state says what comes next.
+      await query.refetch();
+      if (result.tip.status === "unpaid")
+        setProblem("这个付款链接已经失效，没有打开 Credit 站。");
     } catch (failure) {
       setProblem(
         failureText(
@@ -248,7 +255,9 @@ export function TipReceiptView({ code, id }: { code: string; id: string }) {
                     variant={
                       status === "pending" && retry ? "primary" : "secondary"
                     }
-                    disabled={asking || cool > 0}
+                    // Focusable while it waits: a keyboard stays on it.
+                    aria-disabled={asking || cool > 0 || undefined}
+                    data-disabled={asking || cool > 0 || undefined}
                     onClick={() => void check()}
                   >
                     {asking ? (
@@ -267,7 +276,7 @@ export function TipReceiptView({ code, id }: { code: string; id: string }) {
                 {status === "pending" && retry && tipAgain}
               </div>
             </Reveal>
-            <Reveal show={problem !== null}>
+            <Reveal show={problem !== null && status !== "done"}>
               <p role="alert" className="text-sm text-danger">
                 {problem}
               </p>

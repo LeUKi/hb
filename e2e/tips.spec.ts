@@ -851,6 +851,48 @@ test.describe("打赏", () => {
     await expect(page.getByText("悄悄话")).toHaveCount(0);
   });
 
+  test("一笔打赏的页面：付款链接失效了说明白，过了十分钟不再给，只给重新打赏", async ({
+    page,
+  }) => {
+    await mockSession(page, viewer);
+    const waiting = {
+      method: "checkout",
+      status: "pending",
+      doneAt: null,
+    } as const;
+    // Turned down by Credit 站 on the way there: not opened, and 未付款.
+    const fresh = tip({ id: uid(1), ...waiting });
+    await mockTipPage(page, fresh, () => {
+      fresh.status = "unpaid";
+      return { tip: fresh, payUrl: null };
+    });
+    await openApp(page, tipHref(uid(1)));
+    await page.getByRole("button", { name: "去 Credit 站付款" }).click();
+    await expect(page.getByRole("alert")).toHaveText(
+      "这个付款链接已经失效，没有打开 Credit 站。",
+    );
+    await expect(page.getByText("未付款", { exact: true })).toBeVisible();
+    await expect(page.getByRole("link", { name: "重新打赏" })).toBeVisible();
+
+    // No dead way to the cashier while it is still 等付款.
+    await mockTipPage(
+      page,
+      tip({ id: uid(2), ...waiting, createdAt: Date.now() - 11 * 60_000 }),
+    );
+    await openApp(page, tipHref(uid(2)));
+    await expect(page.getByText("等付款", { exact: true })).toBeVisible();
+    await expect(page.getByRole("link", { name: "重新打赏" })).toBeVisible();
+    await expect(
+      page.getByRole("button", { name: "去 Credit 站付款" }),
+    ).toHaveCount(0);
+    // Kept focusable while it counts down.
+    const ask = page.getByRole("button", { name: /查一下|正在查|秒后再查/ });
+    await ask.focus();
+    await page.keyboard.press("Enter");
+    await expect(ask).toHaveAttribute("aria-disabled", "true");
+    await expect(ask).toBeFocused();
+  });
+
   test("我的打赏：在用三张起每张一行，先列三张，停用的收成一行；/tips#records 直接到记录", async ({
     page,
   }) => {

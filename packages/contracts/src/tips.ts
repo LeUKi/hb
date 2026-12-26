@@ -26,6 +26,11 @@ export const TIP_LIMITS = {
   /** The card asks by itself every 10 s, for at most 15 minutes. */
   pollEveryMs: 10_000,
   pollForMs: 15 * 60_000,
+  /**
+   * A tip's own page offers its cashier again this long, as a 转入's does:
+   * Credit 站 has closed the order by then (after 5 minutes, by default).
+   */
+  payForMs: 10 * 60_000,
   /** 兜底检查: a link still waiting this long is asked about once more. */
   sweepAfterMs: 15 * 60_000,
   sweepBatch: 50,
