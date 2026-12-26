@@ -2675,6 +2675,8 @@ test.describe("发红包 · 代码判定", () => {
     await expect(page.locator("#hb-code-check")).not.toContainText(
       "存成判定器的新一版",
     );
+    // Just opened: nothing is wrong yet.
+    await expect(page.getByText("先挑一个判定器")).toHaveCount(0);
   });
 
   test("部署新代码：贴上是新代码、未部署，折起只露前 6 行；部署并跑测试以后到它的判定器页，是判定器 第 1 版，测试全过，展开看得到指纹", async ({

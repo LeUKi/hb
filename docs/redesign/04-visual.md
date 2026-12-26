@@ -30,7 +30,7 @@
 | 主色浅底 | `accent-soft` | `rgb(229 69 60 / .10)` |
 | 主色上的文字 | `on-accent` | `#fff6ee` |
 | 金色 | `gold`；渐变 `gold-top #f8e6bc` → `gold-bottom #edcb86` | 文字 `gold-ink #6a4510`；浅底 `gold-soft` |
-| 成功 / 警告 / 危险 | `success` / `warning` / `danger` | `#1e8a57` / `#b26a00` / `#c81e3a`，各有 soft 浅底 |
+| 成功 / 警告 / 危险 | `success` / `warning` / `danger` | `#166d43` / `#8a5200` / `#c81e3a`，各有 soft 浅底；前两个 2026-12-26 从 `#1e8a57` / `#b26a00` 压深，字在面板和自己的浅底上到 4.5:1 |
 | 奶油（红底上的文字） | `cream` / `cream-2` | `#fff3e2` / `rgb(255 236 214 / .74)`；红包封面上的标题和次要文字 |
 | 红包 SVG | `envelope` / `envelope-gold` | `#c94b37` / `#dfbd7c` |
 

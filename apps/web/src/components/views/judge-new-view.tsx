@@ -246,8 +246,11 @@ function NewJudge({
     },
   });
   const issues = issuesOf(form);
+  // No code yet is how the page starts, not a mistake: the empty card says
+  // what to do, and 部署 waits for it.
   const errorOf = (field: string) =>
-    shownFields.has(field)
+    shownFields.has(field) &&
+    !(field === "hb-code-code" && !form.judge.code.trim())
       ? issues.find((issue) => issue.field === field)?.message
       : undefined;
   // Its first deploy made it: on to 编辑判定器, the results there (its

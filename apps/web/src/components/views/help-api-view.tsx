@@ -112,10 +112,13 @@ export function Fields({
       {items.map((item) => (
         <div
           key={item.name}
-          className="grid gap-x-4 gap-y-0.5 border-line border-b py-2.5 last:border-b-0 @wide/window:grid-cols-[9rem_1fr]"
+          className="grid grid-cols-[minmax(0,1fr)] gap-x-4 gap-y-0.5 border-line border-b py-2.5 last:border-b-0 @wide/window:grid-cols-[9rem_minmax(0,1fr)]"
         >
           <dt className="font-mono text-sm text-ink">{item.name}</dt>
-          <dd className="text-sm text-ink-2">{item.note}</dd>
+          {/* Long code wraps here: cut off, a reference says nothing. */}
+          <dd className="min-w-0 text-sm text-ink-2 [&_code]:whitespace-normal [&_code]:[overflow-wrap:anywhere]">
+            {item.note}
+          </dd>
         </div>
       ))}
     </Panel>

@@ -125,6 +125,21 @@ test.describe("帮助中心", () => {
     expect(await frame.evaluate((element) => element.scrollTop)).toBe(0);
   });
 
+  for (const path of ["/help/code", "/help/page", "/help/api", "/help/points"])
+    test(`手机：${path} 没有一节比屏幕宽，长代码换行`, async ({ page }) => {
+      await page.setViewportSize({ width: 390, height: 844 });
+      await mockSession(page, null);
+      await openApp(page, path);
+      await expect(page.getByRole("heading", { level: 1 })).toBeVisible();
+      // What scrolls sideways itself (a code block) may hold more.
+      const past = await page.evaluate(() =>
+        [...document.querySelectorAll("#view section, #view dl, #view dd")]
+          .filter((part) => part.getBoundingClientRect().right > innerWidth)
+          .map((part) => part.textContent?.slice(0, 40)),
+      );
+      expect(past).toEqual([]);
+    });
+
   test("开发文档也有目录：判定器开发文档跳到联网，例子里的代码有高亮", async ({
     page,
   }) => {
@@ -241,7 +256,7 @@ test.describe("帮助中心", () => {
   // What this page says follows the session, read again each time the window
   // is back; a failed check reads as a guest's. A question asked for is gone
   // to once it is on the page, and only once.
-  test("🐟额和 PLUS：要找的问题登录检查好了才有，也滚到那一条；自己滚走以后，登录检查失败又恢复，目录跟着变，页面不跳回去", async ({
+  test("🐟额和 PLUS：要找的问题登录检查好了才有，也滚到那一条；自己滚走以后，登录检查失败时还在，退出又登录时目录跟着变，页面不跳回去", async ({
     page,
   }) => {
     await mockSession(page, {
@@ -250,14 +265,21 @@ test.describe("帮助中心", () => {
       balancePlus: true,
       balanceTopupOpen: true,
     });
-    let failing = true;
-    await page.route("**/api/session", (route) =>
-      failing
+    type Answer = "failed" | "out" | "in";
+    let answer: Answer = "failed";
+    let asked = 0;
+    await page.route("**/api/session", (route) => {
+      asked += 1;
+      return answer === "failed"
         ? route.fulfill({ status: 500, json: { error: {} } })
-        : route.fallback(),
-    );
-    const back = (fails: boolean) => {
-      failing = fails;
+        : answer === "out"
+          ? route.fulfill({
+              json: { user: null, csrfToken: null, attemptCooldown: null },
+            })
+          : route.fallback();
+    });
+    const back = (next: Answer) => {
+      answer = next;
       return page.evaluate(() =>
         document.dispatchEvent(
           new Event("visibilitychange", { bubbles: true }),
@@ -272,7 +294,7 @@ test.describe("帮助中心", () => {
     await expect(page.locator("#q-what")).toBeVisible();
     await expect(question).toHaveCount(0);
 
-    await back(false);
+    await back("in");
     await expect(question).toBeInViewport();
     await expect(question).toHaveAttribute("data-flash", "");
     await expect(entry).toHaveAttribute("aria-current", "location");
@@ -280,9 +302,14 @@ test.describe("帮助中心", () => {
     await page.locator("#q-what").hover();
     await page.mouse.wheel(0, -10_000);
     await expect(question).not.toBeInViewport();
-    await back(true);
+    // A check without an answer changes nothing (02 §9); signed out does.
+    const before = asked;
+    await back("failed");
+    await expect.poll(() => asked).toBeGreaterThan(before);
+    await expect(entry).toBeVisible();
+    await back("out");
     await expect(entry).toHaveCount(0);
-    await back(false);
+    await back("in");
     await expect(entry).toBeVisible();
     await expect(question).toHaveCount(1);
     await expect(question).not.toBeInViewport();

@@ -13,6 +13,7 @@ import { useHistorySummary } from "../../lib/activities";
 import { getLoginHref } from "../../lib/auth";
 import { authErrorOf } from "../../lib/auth-errors";
 import { useBalancePages } from "../../lib/balance";
+import { cn } from "../../lib/cn";
 import { useHashTarget } from "../../lib/hash-target";
 import { useCurrentMerchant } from "../../lib/merchants";
 import { merchantPause } from "../../lib/payment-display";
@@ -142,17 +143,24 @@ function Me({ user }: { user: SessionUser }) {
         />
         <Panel className="flex flex-wrap items-center gap-x-4 gap-y-3 p-5">
           <Avatar name={user.displayName} src={user.avatarUrl} size={60} />
-          <div className="grid min-w-0 flex-1 gap-0.5">
-            <p className="flex min-w-0 items-center gap-2">
-              <span className="truncate text-lg font-semibold text-ink">
+          {/* On phones 刷新资料 takes a line of its own, not the name's room. */}
+          <div className="grid min-w-40 flex-1 grid-cols-[minmax(0,1fr)] gap-0.5">
+            <p className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-0.5">
+              <span className="max-w-full truncate text-lg font-semibold text-ink">
                 {user.displayName}
               </span>
               {user.isAdmin && <StatusChip tone="gold">管理员</StatusChip>}
             </p>
             <p className="truncate text-sm text-ink-2">@{user.username}</p>
           </div>
-          <div className="flex items-center gap-2">
-            <span role="status" className="text-sm text-ink-3">
+          <div className="flex items-center">
+            <span
+              role="status"
+              className={cn(
+                "text-sm text-ink-3",
+                refresh.state !== "idle" && "mr-2",
+              )}
+            >
               <MorphLabel>
                 {refresh.state === "busy"
                   ? "正在读取社区资料…"

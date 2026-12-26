@@ -247,7 +247,10 @@ export function PageSection({
   id?: string;
 }) {
   return (
-    <section className="grid gap-3" aria-labelledby={id}>
+    <section
+      className="grid grid-cols-[minmax(0,1fr)] gap-3"
+      aria-labelledby={id}
+    >
       <div className="flex items-end justify-between gap-3 px-1">
         <div className="flex flex-col gap-0.5">
           {/* A link to it (#id) leaves a little air under the 顶栏. */}

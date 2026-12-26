@@ -65,6 +65,20 @@ function useHighlight(track: RefObject<HTMLElement | null>, index: number) {
       x.jump(target.offsetLeft);
       width.jump(target.offsetWidth);
     };
+    // An option partly scrolled out of a long bar comes into view (sideways
+    // only: the page itself does not move), clear of the edge's fade.
+    const reveal = (target: HTMLElement, behavior: ScrollBehavior) => {
+      const left = target.offsetLeft - EDGE_FADE;
+      const right = target.offsetLeft + target.offsetWidth + EDGE_FADE;
+      if (
+        left < element.scrollLeft ||
+        right > element.scrollLeft + element.clientWidth
+      )
+        element.scrollTo({
+          left: left < element.scrollLeft ? left : right - element.clientWidth,
+          behavior,
+        });
+    };
     const target = option();
     if (target) {
       const from = shown.current;
@@ -72,6 +86,8 @@ function useHighlight(track: RefObject<HTMLElement | null>, index: number) {
       if (from === null || from === index || reduced) {
         x.jump(target.offsetLeft);
         width.jump(target.offsetWidth);
+        // Opened on it, or moved to it without motion: at once.
+        if (from !== index) reveal(target, "instant");
       } else {
         sliding.current = true;
         const settle = () => {
@@ -87,20 +103,7 @@ function useHighlight(track: RefObject<HTMLElement | null>, index: number) {
           duration: durations.slide,
           ease,
         });
-        // An option partly scrolled out of a long bar comes into view
-        // (sideways only: the page itself does not move), clear of the
-        // edge's fade.
-        const left = target.offsetLeft - EDGE_FADE;
-        const right = target.offsetLeft + target.offsetWidth + EDGE_FADE;
-        if (
-          left < element.scrollLeft ||
-          right > element.scrollLeft + element.clientWidth
-        )
-          element.scrollTo({
-            left:
-              left < element.scrollLeft ? left : right - element.clientWidth,
-            behavior: scrollBehavior(),
-          });
+        reveal(target, scrollBehavior());
       }
       setPlaced(true);
     }

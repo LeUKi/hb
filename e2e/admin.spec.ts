@@ -516,6 +516,20 @@ test.describe("网站管理", () => {
       .toContain("conversion_refused");
   });
 
+  test("手机上直接打开靠后的页签：页签条停在它那里，看得到选中的是哪个", async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width: 390, height: 844 });
+    await mockSession(page, admin);
+    await answer(page, "audit", () => list([]));
+    await openApp(page, "/admin/audit");
+    await expect(
+      page
+        .getByRole("navigation", { name: "管理入口" })
+        .getByRole("link", { name: "操作记录" }),
+    ).toBeInViewport({ ratio: 1 });
+  });
+
   test("红包：筛选写进地址并发给服务器，详情读口令个数和付款", async ({
     page,
   }) => {

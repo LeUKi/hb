@@ -421,7 +421,7 @@ function EditorForm({
               <TextInput
                 aria-label={`第 ${index + 1} 个说明`}
                 value={item.label}
-                placeholder="说明（选填）"
+                placeholder="说明"
                 onChange={(event) =>
                   edit({
                     amounts: form.amounts.map((row, at) =>
