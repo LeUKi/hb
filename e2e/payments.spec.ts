@@ -532,7 +532,7 @@ test.describe("付款记录", () => {
     await expect(box).toHaveValue(/小满/);
     await expect(page).toHaveURL(/filter=confirmed/);
     // The address alone brings both back.
-    await page.reload();
+    await openApp(page, "/payments?q=%E5%B0%8F%E6%BB%A1&filter=confirmed");
     await expect(box).toHaveValue("小满");
     await expect(shown(page, "共 1 笔")).toBeVisible();
 
