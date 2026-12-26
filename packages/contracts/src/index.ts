@@ -1743,6 +1743,7 @@ export type PublicRecipientList = {
   nextCursor: string | null;
   /** First page: how many took theirs with a 个人令牌. */
   tokens?: number;
+  /** 手气王 / 手气亡 over the whole roster, on every page. */
   titles?: { highestClaimIds: string[]; lowestClaimIds: string[] };
 };
 export type PublicRegistration = PublicUserProfile & {

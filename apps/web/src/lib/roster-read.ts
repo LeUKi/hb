@@ -2,6 +2,7 @@ import type {
   AuthorClaim,
   AuthorRegistration,
   PublicRecipient,
+  PublicRecipientList,
   PublicRegistration,
 } from "@hb/contracts";
 import { readResponse } from "./activities";
@@ -21,6 +22,8 @@ export type RosterPage = {
   nextCursor: string | null;
   /** First page: how many took theirs with a 个人令牌. */
   tokens?: number;
+  /** The public claims': 手气王 / 手气亡 over the whole roster. */
+  titles?: PublicRecipientList["titles"];
 };
 
 const publicPath = { claims: "recipients", registrations: "registrations" };

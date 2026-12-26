@@ -17,6 +17,7 @@ import type {
   PublicActivity,
   PublicClaimScope,
   PublicJudge,
+  PublicRecipientList,
   ViewerStats,
 } from "@hb/contracts";
 import { rewardSummaryOf, type Split, splitOf } from "./hongbao-text";
@@ -642,14 +643,54 @@ function claimed(claim: ClaimDetail, titles: RosterTitle[]): Mine {
   };
 }
 
-/** The viewer's own claim or sign-up, with their titles from the roster. */
+/** One claim's titles without its row: 自领的屑, 手气王 or 手气亡. */
+function ownTitles(
+  claim: ClaimDetail,
+  luck: PublicRecipientList["titles"],
+): RosterTitle[] {
+  if (claim.self) return ["self"];
+  if (luck?.highestClaimIds.includes(claim.id)) return ["highest"];
+  if (luck?.lowestClaimIds.includes(claim.id)) return ["lowest"];
+  return [];
+}
+
+/**
+ * Whether the end may still change the viewer's 手气王 / 手气亡, so their page
+ * reads the 名单 once more then: among the rows it has read, nobody else took
+ * more, or nobody took less. Most are neither by then, and read nothing.
+ */
+export function mayTakeTitle(
+  participation: Partial<ActivityParticipationResponse> | null | undefined,
+  rows: RosterRow[],
+) {
+  const own = participation?.registration?.claim ?? participation?.claim;
+  if (!own || own.self) return false;
+  const mine = Number(own.amount);
+  const others = rows.filter(
+    (row) => !row.you && row.amount !== null && !row.titles.includes("self"),
+  );
+  return !(
+    others.some((row) => Number(row.amount) > mine) &&
+    others.some((row) => Number(row.amount) < mine)
+  );
+}
+
+/**
+ * The viewer's own claim or sign-up, with their titles: as their row in the
+ * roster has them, or, while it is pages down, from who has 手气王 and 手气亡
+ * in all of it (`luck`, which every page of the public list says; 手速王 is
+ * always on the first page).
+ */
 export function mineOf(
   participation: Partial<ActivityParticipationResponse> | null | undefined,
   view: PublicView,
   roster: Roster,
+  luck?: PublicRecipientList["titles"],
 ): Mine | null {
   const rows = roster.kind === "draw" ? roster.winners : roster.rows;
-  const titles = rows.find((row) => row.you)?.titles ?? [];
+  const own = participation?.registration?.claim ?? participation?.claim;
+  const titles =
+    rows.find((row) => row.you)?.titles ?? (own ? ownTitles(own, luck) : []);
   if (participation?.claim && !participation.registration)
     return claimed(participation.claim, titles);
   const registration = participation?.registration;

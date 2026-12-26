@@ -551,11 +551,18 @@ test.describe("红包页", () => {
     expect(state.reads.passwords).toBe(beforeMine.passwords);
   });
 
-  test("结束时：自己那行在名单里的人把名单读一次，我的结果换上最后的头衔", async ({
+  test("结束时：还可能有头衔的人把名单读一次，我的结果换上最后的头衔", async ({
     page,
   }) => {
     await mockSession(page, viewer);
     const state = await mockHongbao(page);
+    // Equal shares have no 手气王: nobody reads the 名单 again for one.
+    state.activity.reward = {
+      mode: "random",
+      totalAmount: "0.30",
+      count: 3,
+      algorithm: "double_mean_v1",
+    };
     state.claimMine();
     const sockets: WebSocketRoute[] = [];
     await page.routeWebSocket(/\/api\/activities\/[^/]+\/live$/, (ws) => {
