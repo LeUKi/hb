@@ -227,7 +227,7 @@ function ProfileCard({
                     href={`https://linux.do/u/${encodeURIComponent(username)}`}
                     target="_blank"
                     rel="noopener noreferrer"
-                    className="flex h-9 items-center justify-between gap-2 bg-fill px-3 text-sm text-ink-2 transition-colors hover:bg-fill-2 hover:text-ink"
+                    className="press flex h-9 items-center justify-between gap-2 bg-fill px-3 text-sm text-ink-2 hover:bg-fill-2 hover:text-ink"
                   >
                     <span className="flex items-center gap-2">
                       <LinuxDoMark className="size-4" />在 LINUX DO 查看

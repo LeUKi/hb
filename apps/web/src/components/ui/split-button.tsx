@@ -305,7 +305,7 @@ function SplitMenu({
                   <button
                     type="button"
                     role="menuitem"
-                    className="flex h-9 w-full items-center px-3 text-left text-sm text-ink transition-colors hover:bg-fill-2 focus-visible:bg-fill-2 focus-visible:outline-none"
+                    className="flex h-9 w-full items-center px-3 press text-left text-sm text-ink hover:bg-fill-2 focus-visible:bg-fill-2 focus-visible:outline-none"
                     onClick={() => {
                       latestClose.current();
                       arrow.current?.focus({ preventScroll: true });
