@@ -7,6 +7,7 @@ import {
 } from "@hb/contracts";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { claimActivity } from "../src/activities/claim-service";
+import { liveWaiting } from "../src/activities/live";
 import { payoutSummary } from "../src/activities/payout-summary";
 import { activityProofData } from "../src/activities/random-proof";
 import {
@@ -376,13 +377,22 @@ describe("三方积分红包", () => {
     // 发放情况 on the sender's page: one paid, one on its way, not theirs.
     const second = await actor();
     issuer.open(second.externalId, second.username, 0);
-    await claim(hongbao.id, second);
+    const last = await claim(hongbao.id, second);
     expect(await payoutSummary(bindings, hongbao.id, sender.id)).toMatchObject({
       confirmed: { count: 1, amount: "10.00" },
       open: { count: 1, amount: "10.00" },
       failed: { count: 0, amount: "0.00" },
       claimed: 3,
+      moving: 1,
     });
+    // Over by now: the live channel stays for the two who wait on it.
+    const waiting = () => liveWaiting(bindings, hongbao.id, sender.id);
+    expect(await waiting()).toEqual(new Set([second.id, sender.id]));
+    expect(await run(last.claim.payment?.id ?? "")).toBe("confirmed");
+    expect(await waiting()).toEqual(new Set());
+    expect((await payoutSummary(bindings, hongbao.id, sender.id)).moving).toBe(
+      0,
+    );
   });
 
   it("is claimed and paid where real LDC claims are off (Stage, or the 站长's pause)", async () => {
