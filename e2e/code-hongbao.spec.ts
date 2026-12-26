@@ -1498,6 +1498,67 @@ test.describe("代码判定红包", () => {
     await expect(dialog.getByText("不联网", { exact: true })).toBeVisible();
   });
 
+  test("定时草稿（作者）：推送来的是公开的那份，指纹和联网地址不丢", async ({
+    page,
+  }) => {
+    const address = "https://api.example.com/play";
+    await mockSession(page, author);
+    const state = await mockCodeHongbao(page);
+    state.activity = {
+      ...state.activity,
+      status: "draft",
+      openedAt: null,
+      deadlineAt: null,
+      scheduledOpenAt: new Date(Date.now() + 3_600_000).toISOString(),
+      draftDeadline: { mode: "duration", value: 1, unit: "days" },
+      quantity: { mode: "exact", total: 5, claimed: 0, remaining: 5 },
+    };
+    state.recipients = [];
+    state.judge = { ...state.judge, network: [address] };
+    await mockSenderReads(page, {
+      draft: { code: judgeCode, tests: '{ "tests": [] }' },
+      passed: true,
+    });
+    const sockets = await mockLive(page);
+    await openApp(page, path);
+    await page.locator("#code-entry").click();
+    const dialog = page.getByRole("dialog", { name: /判定器/ });
+    await expect(dialog.getByText(address)).toBeVisible();
+    await expect.poll(() => sockets.length).toBe(1);
+
+    // As everyone hears it: neither, and a new title to see it by. Reads
+    // of one's own wait, so what stays is what was kept.
+    let answer = () => {};
+    const held = new Promise<void>((resolve) => {
+      answer = resolve;
+    });
+    await page.route(`**/api/activities/${id}`, async (route) => {
+      await held;
+      return route.fallback();
+    });
+    const {
+      fingerprint: _fingerprint,
+      network: _network,
+      ...judge
+    } = state.judge;
+    state.activity = { ...state.activity, title: "换了名字" };
+    sockets[0]?.send(
+      JSON.stringify({
+        type: "activity",
+        activity: { ...state.activity, judge },
+        seq: 1,
+      }),
+    );
+    await expect(dialog.getByText(/换了名字/)).toBeVisible();
+    await expect(dialog.getByText(address)).toBeVisible();
+    await expect(dialog.getByText(fingerprint)).toBeVisible();
+    // And read again: the code may have been changed in another window.
+    const next = "https://api.example.com/next";
+    state.judge = { ...state.judge, network: [next] };
+    answer();
+    await expect(dialog.getByText(next)).toBeVisible();
+  });
+
   test("已暂停：印章变淡但不透明、不能点，提示判定器连续出错", async ({
     page,
   }) => {

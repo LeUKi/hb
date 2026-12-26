@@ -234,7 +234,7 @@ describe("what a 加注 takes and adds", () => {
       { kind: "shares", count: 2, amount: "2.00" },
       409,
       "RAISE_CHANGED",
-      "红包刚刚变了。请看一下新的数再确认。",
+      "红包刚刚有变化，请看过新的数字再确认。",
     );
     const made = await raise(helper, id, {
       kind: "shares",

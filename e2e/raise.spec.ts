@@ -905,7 +905,7 @@ test.describe("确认加注", () => {
       publicActivity({ ...fixed, raise: raiseOn }),
     );
     const exhausted = "红包已经领完。没有扣款。";
-    const changed = "红包刚刚变了。请看一下新的数再确认。没有扣款。";
+    const changed = "红包刚刚有变化，请看过新的数字再确认。没有扣款。";
     state.answers = [
       { status: 409, code: "RAISE_CHANGED", message: changed },
       { status: 409, code: "RAISE_EXHAUSTED", message: exhausted },

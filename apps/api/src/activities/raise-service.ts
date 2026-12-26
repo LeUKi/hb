@@ -66,7 +66,7 @@ function refuse(
 }
 
 function changed(): never {
-  refuse(409, "RAISE_CHANGED", "红包刚刚变了。请看一下新的数再确认。");
+  refuse(409, "RAISE_CHANGED", "红包刚刚有变化，请看过新的数字再确认。");
 }
 
 function unavailable(): never {

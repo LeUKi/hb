@@ -224,7 +224,7 @@ WindowDialog，标题“加注”。打开时读一次🐟额可用（`GET /api/
 | `RAISE_LIMIT_PERSON` | 你在这个红包里已经加注 10 笔，不能再加。 |
 | `RAISE_LIMIT_ACTIVITY` | 这个红包已经加注 100 笔，不能再加。 |
 | `BALANCE_INSUFFICIENT` | 🐟额可用只有 5.00 🐟，不够这笔加注。 |
-| `RAISE_CHANGED` | 红包刚刚变了。请看一下新的数再确认。 |
+| `RAISE_CHANGED` | 红包刚刚有变化，请看过新的数字再确认。 |
 | `RAISE_REQUEST_REUSED` | 这次加注的内容变了，请重新填写。 |
 | `RAISE_UNAVAILABLE` | 这个红包现在不能加注。 |
 

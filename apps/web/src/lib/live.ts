@@ -1,4 +1,8 @@
-import type { ActivityLiveMessage, ClaimResult } from "@hb/contracts";
+import type {
+  ActivityLiveMessage,
+  ClaimResult,
+  PublicActivity,
+} from "@hb/contracts";
 import {
   type InfiniteData,
   type Mutation,
@@ -138,6 +142,30 @@ function readPayment(client: QueryClient, id: string, userId: string) {
     client.invalidateQueries({ queryKey: keys.participation, exact: true }),
     client.invalidateQueries({ queryKey: keys.roster }),
   ]);
+}
+
+/**
+ * A draft as pushed, with what only its sender reads of its code kept from
+ * their own read: the push is the public one, without the fingerprint and
+ * the 联网 addresses until it opens (api: publicJudgeOf). The same object
+ * back when there is nothing to keep.
+ */
+function withSendersOwn(
+  pushed: PublicActivity,
+  read: PublicActivity | null | undefined,
+): PublicActivity {
+  const own = read?.judge;
+  if (pushed.status !== "draft" || !pushed.judge || !own) return pushed;
+  const { fingerprint, network } = own;
+  if (fingerprint === undefined && network === undefined) return pushed;
+  return {
+    ...pushed,
+    judge: {
+      ...pushed.judge,
+      ...(fingerprint !== undefined ? { fingerprint } : {}),
+      ...(network !== undefined ? { network } : {}),
+    },
+  };
 }
 
 /**
@@ -433,15 +461,27 @@ export function useActivityLive(
           setRaises((current) => raiseNews(current, id, raises));
         }
         // A poll already on its way could land after this, with older data.
-        void client.cancelQueries({ queryKey: key, exact: true }).then(() =>
-          client.setQueryData<PublicActivityDetail>(key, (previous) => ({
-            activity: message.activity,
-            readAt: Date.now(),
-            readGeneration: nextPublicActivityReadGeneration(
-              previous?.readGeneration ?? 0,
-            ),
-          })),
-        );
+        void client.cancelQueries({ queryKey: key, exact: true }).then(() => {
+          let own = false;
+          client.setQueryData<PublicActivityDetail>(key, (previous) => {
+            const activity = withSendersOwn(
+              message.activity,
+              previous?.activity,
+            );
+            own = activity !== message.activity;
+            return {
+              activity,
+              readAt: Date.now(),
+              readGeneration: nextPublicActivityReadGeneration(
+                previous?.readGeneration ?? 0,
+              ),
+            };
+          });
+          // The draft may have been changed in another window: its sender's
+          // part is read again, the one kept shown meanwhile.
+          if (own)
+            void client.invalidateQueries({ queryKey: key, exact: true });
+        });
       };
       ws.onclose = (event) => {
         if (socket === ws) socket = null;
