@@ -34,10 +34,20 @@ export const newLinkOf = ({
   page,
   title,
   fill,
+  points,
 }: NewSearch) =>
-  (from ?? judge ?? mode) === undefined
+  (from ?? judge ?? mode ?? points) === undefined
     ? undefined
-    : JSON.stringify([from, judge, mode, participation, page, title, fill]);
+    : JSON.stringify([
+        from,
+        judge,
+        mode,
+        participation,
+        page,
+        title,
+        fill,
+        ...(points ? [points] : []),
+      ]);
 
 /** One against the rules is as if not written, as with the rest of a link. */
 function fillOf(read: (name: keyof LinkFill) => unknown): LinkFill {

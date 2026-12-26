@@ -3,13 +3,14 @@ import { useSearch } from "@tanstack/react-router";
 import { useRef, useState } from "react";
 import { revealsAtEnd } from "../../../../../kit/runtime/params.mjs";
 import { useManagedActivity } from "../../lib/activities";
-import { linkFillOf, newLinkOf } from "../../lib/link-fill";
+import { type LinkFill, linkFillOf, newLinkOf } from "../../lib/link-fill";
 import { type SessionUser, useIdentity } from "../../lib/session";
 import type { NewSearch } from "../../router";
 import { useHongbaoPageData } from "../hongbao/use-hongbao-data";
 import {
   copiedJudgeOf,
   copyFormOf,
+  emptyForm,
   presetFormOf,
 } from "../hongbao-form/form-state";
 import { HongbaoForm } from "../hongbao-form/hongbao-form";
@@ -62,15 +63,7 @@ function NewForm() {
         csrfToken={csrfToken}
         startJudge={start.judge}
         link={newLinkOf(start)}
-        preset={
-          !start.judge && start.mode
-            ? presetFormOf(start.mode, start.participation ?? "password", {
-                page: start.page,
-                title: start.title,
-                ...fill,
-              })
-            : undefined
-        }
+        preset={presetOf(start, fill)}
         brought={
           !start.judge && start.mode
             ? {
@@ -83,6 +76,25 @@ function NewForm() {
       />
     </Page>
   );
+}
+
+/** The form a link starts: its 玩法, and the 三方积分 it pays with. */
+function presetOf(start: NewSearch, fill: LinkFill | null) {
+  if (start.judge) return undefined;
+  const form = start.mode
+    ? presetFormOf(start.mode, start.participation ?? "password", {
+        page: start.page,
+        title: start.title,
+        ...fill,
+      })
+    : undefined;
+  return start.points
+    ? {
+        ...(form ?? emptyForm()),
+        funding: "points" as const,
+        pointsSystemId: start.points,
+      }
+    : form;
 }
 
 /**

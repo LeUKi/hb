@@ -46,6 +46,8 @@ export type NewSearch = {
   page?: string;
   /** The 红包's title, with it. */
   title?: string;
+  /** 用它发红包 on a 三方积分's page: the one to pay with. */
+  points?: string;
   /** Where this tab keeps what the link had after its # (lib/link-fill.ts). */
   fill?: string;
   from?: string;
@@ -193,6 +195,10 @@ const newRoute = createRoute({
         ? (normalizePageUrl(search.page) ?? undefined)
         : undefined,
     title: linkTitleOf(search.title),
+    points:
+      typeof search.points === "string" && /^[0-9a-f-]{36}$/.test(search.points)
+        ? search.points
+        : undefined,
     fill:
       typeof search.fill === "string" && /^f-[a-z0-9]{1,8}$/.test(search.fill)
         ? search.fill

@@ -1,5 +1,5 @@
 import { expect, type Page, test } from "@playwright/test";
-import { mockSession, openApp, viewer } from "./support/app";
+import { expectPath, mockSession, openApp, viewer } from "./support/app";
 
 // 三方积分 (docs/third-party-points-design.md) against a mocked API: what
 // anyone may send and what one added, 我的密钥 with its balance and 用它发
@@ -51,6 +51,230 @@ function system(n: number, extra: Record<string, unknown> = {}) {
     ...extra,
   };
 }
+
+function key(extra: Record<string, unknown> = {}) {
+  return {
+    accountId: "9",
+    accountUsername: "viewer",
+    status: "ok",
+    checkedAt: Date.now() - DAY,
+    updatedAt: Date.now() - DAY,
+    ...extra,
+  };
+}
+
+async function mockList(
+  page: Page,
+  list: {
+    enabled?: boolean;
+    online?: unknown[];
+    keys?: unknown[];
+    mine?: unknown[];
+    plus?: boolean;
+    canAdd?: boolean;
+  } = {},
+) {
+  await mockSession(page, viewer);
+  await page.route("**/api/points", (route) =>
+    route.fulfill({
+      json: {
+        enabled: list.enabled ?? true,
+        items: list.online ?? [system(1)],
+      },
+    }),
+  );
+  await page.route("**/api/me/points-keys", (route) =>
+    route.fulfill({ json: { items: list.keys ?? [] } }),
+  );
+  await page.route("**/api/me/points", (route) =>
+    route.fulfill({
+      json: {
+        items: list.mine ?? [],
+        plus: list.plus ?? false,
+        canAdd: list.canAdd ?? false,
+        max: 3,
+      },
+    }),
+  );
+}
+
+const rowsIn = (page: Page, title: string) =>
+  page
+    .locator("section")
+    .filter({ has: page.getByRole("heading", { name: title }) })
+    .getByRole("listitem");
+
+test.describe("三方积分 /points", () => {
+  test("谁都看得到能用的积分和自己的密钥；填过密钥、现在不在线的排在最后", async ({
+    page,
+  }) => {
+    await mockList(page, {
+      online: [
+        system(1),
+        system(2, { name: "金币", issuerName: "金币屋" }),
+        system(3, { name: "月亮", issuerName: "月亮湾" }),
+      ],
+      keys: [
+        { system: system(4, { status: "paused", name: "鱼干" }), key: key() },
+        { system: system(1), key: key() },
+        { system: system(2), key: key({ status: "invalid" }) },
+      ],
+    });
+    await openApp(page, "/points");
+    const rows = rowsIn(page, "能用的积分");
+    await expect(rows).toHaveCount(4);
+    await expect(rows.nth(0)).toContainText("已填密钥");
+    await expect(rows.nth(1)).toContainText("密钥无效");
+    await expect(rows.nth(2)).not.toContainText("密钥");
+    await expect(rows.nth(3)).toContainText("鱼干");
+    await expect(rows.nth(3)).toContainText("已暂停");
+    // Not a way in for someone who cannot add one: how to get it instead.
+    await expect(page.getByText("开通🐟额 PLUS 才能添加")).toBeVisible();
+    await expect(page.getByRole("button", { name: "添加积分" })).toHaveCount(0);
+    await expect(page.getByText("我添加的积分")).toHaveCount(0);
+    await expect(rows.nth(0).getByRole("link")).toHaveAttribute(
+      "href",
+      `/points/${idOf(1)}`,
+    );
+  });
+
+  test("总开关关着时说暂时关闭，不列能用的；填过的密钥还能进去管", async ({
+    page,
+  }) => {
+    await mockList(page, {
+      enabled: false,
+      online: [system(1), system(2, { name: "金币" })],
+      keys: [{ system: system(1), key: key() }],
+    });
+    await openApp(page, "/points");
+    await expect(page.getByText("三方积分红包暂时关闭。")).toBeVisible();
+    await expect(rowsIn(page, "能用的积分")).toHaveCount(1);
+  });
+
+  test("我添加的积分：每行写当前最要紧的一句，已下架的排最后，满了按钮变灰", async ({
+    page,
+  }) => {
+    await mockList(page, {
+      plus: true,
+      mine: [
+        system(1, { status: "retired", name: "旧积分" }),
+        system(2, { reviewNote: "不错" }),
+        system(3, {
+          status: "paused",
+          pausedBy: "admin",
+          pauseReason: "回复里没有带单号",
+        }),
+        system(4, {
+          status: "draft",
+          onlineAt: null,
+          passed: false,
+          reviewNote: "查单接口回了 500",
+        }),
+      ],
+    });
+    await openApp(page, "/points");
+    const rows = rowsIn(page, "我添加的积分");
+    await expect(rows.nth(0)).toContainText("stars.example.com");
+    await expect(rows.nth(0)).not.toContainText("不错");
+    await expect(rows.nth(1)).toContainText("站长暂停了它：回复里没有带单号");
+    await expect(rows.nth(2)).toContainText("站长退回：查单接口回了 500");
+    await expect(rows.nth(3)).toContainText("已下架");
+    await expect(page.getByText("用了 3 个，最多 3 个")).toBeVisible();
+    const add = page.getByRole("button", { name: "添加积分" });
+    await expect(add).toHaveAttribute("data-disabled", "true");
+    await add.click({ force: true });
+    await expectPath(page, "/points");
+  });
+});
+
+async function mockDetail(
+  page: Page,
+  shown: ReturnType<typeof system>,
+  saved: ReturnType<typeof key> | null,
+  balance?: unknown,
+) {
+  const asked = { balance: 0 };
+  await mockSession(page, viewer);
+  await page.route("**/api/points", (route) =>
+    route.fulfill({ json: { enabled: true, items: [shown] } }),
+  );
+  await page.route("**/api/points/*", (route) =>
+    route.fulfill({ json: { system: shown, key: saved } }),
+  );
+  await page.route("**/api/me/points/*/balance", (route) => {
+    asked.balance += 1;
+    return route.fulfill({ json: balance });
+  });
+  return asked;
+}
+
+const headings = (page: Page) =>
+  page.getByRole("heading", { level: 2 }).allTextContents();
+
+test.describe("三方积分详情页", () => {
+  test("填过密钥：最上面是可用多少、开放中的红包还要发多少；用它发红包时已经选好", async ({
+    page,
+  }) => {
+    await mockDetail(page, system(1), key(), {
+      kind: "ok",
+      available: 1234_00,
+      committed: 300_00,
+      accountId: "9",
+      accountUsername: "viewer",
+      key: key(),
+    });
+    await openApp(page, `/points/${idOf(1)}`);
+    const mine = page
+      .locator("section")
+      .filter({ has: page.getByRole("heading", { name: "我的密钥" }) });
+    await expect(mine).toContainText("1,234");
+    await expect(mine).toContainText("你开放中的红包还要发 300 星星");
+    await expect(mine).toContainText("从 @viewer 的账户扣");
+    expect((await headings(page)).slice(0, 2)).toEqual([
+      "我的密钥",
+      "怎么领到",
+    ]);
+    await mine.getByRole("link", { name: "用它发红包" }).click();
+    await expect(page).toHaveURL(new RegExp(`/new\\?points=${idOf(1)}`));
+  });
+
+  test("没填密钥：先写怎么领到，再是填密钥，不问余额", async ({ page }) => {
+    const asked = await mockDetail(page, system(1), null);
+    await openApp(page, `/points/${idOf(1)}`);
+    await expect(page.getByRole("button", { name: "填密钥" })).toBeVisible();
+    expect((await headings(page)).slice(0, 2)).toEqual([
+      "怎么领到",
+      "我的密钥",
+    ]);
+    await expect(page.getByRole("link", { name: "用它发红包" })).toHaveCount(0);
+    expect(asked.balance).toBe(0);
+  });
+
+  test("暂停的积分不问余额，也不能用它发红包，密钥还能删", async ({ page }) => {
+    const asked = await mockDetail(
+      page,
+      system(1, { status: "paused", pausedBy: "owner" }),
+      key(),
+    );
+    await openApp(page, `/points/${idOf(1)}`);
+    await expect(page.getByRole("button", { name: "删掉" })).toBeVisible();
+    await expect(page.getByRole("link", { name: "用它发红包" })).toHaveCount(0);
+    await expect(page.getByRole("button", { name: "换密钥" })).toHaveCount(0);
+    expect(asked.balance).toBe(0);
+  });
+
+  test("密钥失效了：说换一把才能发红包，不给用它发红包", async ({ page }) => {
+    await mockDetail(page, system(1), key(), {
+      kind: "key_invalid",
+      key: key({ status: "invalid" }),
+    });
+    await openApp(page, `/points/${idOf(1)}`);
+    await expect(
+      page.getByText("stars.example.com 说你的密钥失效了，换一把才能发红包"),
+    ).toBeVisible();
+    await expect(page.getByRole("link", { name: "用它发红包" })).toHaveCount(0);
+  });
+});
 
 function payout(n: number, extra: Record<string, unknown> = {}) {
   return {

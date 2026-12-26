@@ -247,13 +247,15 @@ export function HongbaoForm({
   // 改发到对方的🐟额 (claim-convert §8.1), in the same way.
   const convertOffered = funding?.convert !== undefined;
   const fishReady = funding?.available === true;
+  // Opened from a 三方积分's page (用它发红包): that one pays.
+  const fromPoints = preset?.funding === "points";
   const fishDefault = useRef(false);
   useEffect(() => {
     // A form brought back says its own 从哪发.
     if (editing || copied || kept || fishDefault.current) return;
     if (!merchantLoaded || funding === undefined) return;
     fishDefault.current = true;
-    if (merchant || !fishReady || dirty) return;
+    if (merchant || !fishReady || dirty || fromPoints) return;
     const start = (current: FormState) => ({
       ...current,
       funding: "balance" as const,
@@ -269,6 +271,7 @@ export function HongbaoForm({
     funding,
     fishReady,
     dirty,
+    fromPoints,
   ]);
   const submit = useSubmit({
     activity,
