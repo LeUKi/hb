@@ -3,8 +3,9 @@
 // dev-fixtures.ts (`?hb=password`, `direct`, `fish`, `draw`, `code`,
 // `human`, `ended`, `stranger`, `taken`, `scheduled`, `self`, `preview`, `long`;
 // none: no 红包; `?guest`: not signed in; `&title=`, `&note=`, `&after=`, `&pay=`,
-// `&opens=`, `&late=`, `&nolive`, `&line=N`: its payment N back in line; `?page=test`), people's pictures, and a bar to switch what the forum would — light or dark,
-// reduced motion. Never in app.js.
+// `&opens=`, `&late=`, `&nolive`, `&king`: a claim here is 手气王, `&line=N`:
+// its payment N back in line; `?page=test`), people's pictures, and a bar to
+// switch what the forum would — light or dark, reduced motion. Never in app.js.
 import {
   type DiscoveryCard,
   MINI_HOP_PATH,
@@ -620,6 +621,7 @@ const sdk: MiniSdk = {
               ? "registrations"
               : "claims",
             options?.query?.cursor,
+            query.has("king"),
           ),
         };
       const input = options?.json as MiniClaimInput;

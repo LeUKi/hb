@@ -56,6 +56,12 @@ html[data-hold-scroll] {
 .hb-mini .hb-result-amount {
   font-size: clamp(2.25rem, 8cqw, 3rem);
 }
+/* 开包's canvas keeps the size it starts at (opening-fx.ts), and this page is
+   its tallest halfway: big cover and result together. What is under the
+   page's end is clipped (.hb-opening). */
+.hb-mini .hb-opening > canvas {
+  height: 56rem;
+}
 /* 「N 人在看」 in that strip, not under it as under 红包站's bar. */
 .hb-mini [data-hb-part="viewers"] {
   top: 0.75rem;

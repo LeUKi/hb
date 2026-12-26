@@ -77,7 +77,6 @@ import {
   mineOf,
   type PasswordView,
   publicViewOf,
-  type Roster,
   rosterOf,
 } from "../../web/src/lib/hongbao";
 import { livePlaceAtom, liveViewersAtom } from "../../web/src/lib/live-state";
@@ -120,6 +119,8 @@ const OPENING_RECHECK_MS = 3_000;
 
 /** An open 名单 reads its lists again at most this often (红包站's too). */
 const ROSTER_FOLLOW_MS = 10_000;
+/** At the end, those who took part read it once more spread over this. */
+const ROSTER_END_SPREAD_MS = 10_000;
 
 /**
  * A 红包's link on 红包站 to copy: likely pasted into a post here, so as
@@ -131,11 +132,6 @@ const siteLink = (id: string) => forumHref(activityShareUrl(id, SITE));
 /** The same 红包's page as a path on 红包站, for 中转 (open-link.tsx). */
 const sitePath = (id: string) => new URL(siteLink(id)).pathname;
 
-/**
- * The roster mineOf reads titles from: none (the 名单 is read only once its
- * dialog opens, and 我的结果 should not change when it does).
- */
-const noRoster: Roster = { kind: "claims", rows: [] };
 const noPasswords: PasswordView = { known: [], hidden: 0, canVerify: false };
 const noop = () => {};
 
@@ -478,16 +474,18 @@ function Page({
   );
   const activity = data ? hongbaoOf(data.activity) : null;
   const view = publicViewOf(data?.activity ?? emptyRead);
-  const mine = data ? mineOf(data.participation, view, noRoster) : null;
-  const drawStep = useDrawStep(view);
-  const reveal = useDrawMoments(mine, drawStep);
 
   // 名单, read once its dialog is open, as the 红包 page reads it
-  // (use-hongbao-data.ts): a draw's winners once drawn, its sign-ups.
+  // (use-hongbao-data.ts): a draw's winners once drawn, its sign-ups. By
+  // one with a share, once without it: their 称号 (手气王) are in it.
   const draw = data?.activity.reward?.mode === "timed_draw";
   const listed = rosterOpen && data?.activity.status !== "draft";
+  const share = Boolean(
+    data?.participation.claim ?? data?.participation.registration?.claim,
+  );
   const claimsShown =
-    Boolean(listed) && (!draw || data?.activity.draw?.state === "completed");
+    Boolean(listed || share) &&
+    (!draw || data?.activity.draw?.state === "completed");
   const registrationsShown = Boolean(listed) && draw;
   const claimsList = useRosterList(id, "claims", {
     enabled: claimsShown,
@@ -499,11 +497,18 @@ function Page({
     viewer: forumName,
     poll: () => false,
   });
+  // Its kind names the 名单 on the cover (a draw's 报名 or 中奖名单).
+  const roster = rosterOf(view, claimsList.rows, registrationsList.rows);
+  const mine = data ? mineOf(data.participation, view, roster) : null;
+  const drawStep = useDrawStep(view);
+  const reveal = useDrawMoments(mine, drawStep);
   // The numbers above the lists moved: they are behind, read when the
   // 名单 opens; while it is open, again at most once per ROSTER_FOLLOW_MS
   // after the last read, as 红包站's (use-hongbao-data.ts). Every open 名单
   // reading on each claim was 2026-11-04's storm, and here each read also
-  // spends the 社区's calls a claim needs (2026-11-05).
+  // spends the 社区's calls a claim needs (2026-11-05). Closed, only the end
+  // is read, once, by those with their own row in it: 手气王 may be
+  // another's by then.
   const counts = data
     ? JSON.stringify([
         data.activity.quantity,
@@ -511,40 +516,65 @@ function Page({
         data.activity.status,
       ])
     : "";
-  const seenCounts = useRef(counts);
-  const [rosterBehind, setRosterBehind] = useState(false);
-  useEffect(() => {
-    if (counts === seenCounts.current) return;
-    seenCounts.current = counts;
-    void queryClient.invalidateQueries({
-      queryKey: ["activity-roster", id],
-      refetchType: "none",
-    });
-    setRosterBehind(true);
-  }, [counts, id, queryClient]);
+  const stage = data
+    ? `${data.activity.status}|${data.activity.draw?.state ?? ""}`
+    : "";
   const rosterRead = Math.max(
     claimsList.query.dataUpdatedAt,
     registrationsList.query.dataUpdatedAt,
   );
   const rosterReading =
     claimsList.query.isFetching || registrationsList.query.isFetching;
+  // Read, or being read: what is not yet will be the end's anyway.
+  const rosterAsked = useRef(false);
+  rosterAsked.current = rosterRead > 0 || rosterReading;
+  const seenCounts = useRef({ counts, stage });
+  const [rosterBehind, setRosterBehind] = useState<{
+    /** The end came: when to read it once more, open or not. */
+    endAt: number | null;
+  } | null>(null);
+  useEffect(() => {
+    const before = seenCounts.current;
+    if (counts === before.counts) return;
+    seenCounts.current = { counts, stage };
+    // The page's own first read: nothing older to follow.
+    if (before.counts === "") return;
+    void queryClient.invalidateQueries({
+      queryKey: ["activity-roster", id],
+      refetchType: "none",
+    });
+    const ended = before.stage !== stage && rosterAsked.current;
+    setRosterBehind((current) => ({
+      endAt:
+        current?.endAt ??
+        (ended ? Date.now() + Math.random() * ROSTER_END_SPREAD_MS : null),
+    }));
+  }, [counts, stage, id, queryClient]);
+  const ownRow = claimsList.rows.some((row) => row.you);
   const refetchClaims = claimsList.query.refetch;
   const refetchRegistrations = registrationsList.query.refetch;
   useEffect(() => {
-    if (!rosterBehind || !listed || rosterReading) return;
+    if (!rosterBehind || rosterReading) return;
+    const at = listed
+      ? rosterRead + ROSTER_FOLLOW_MS
+      : ownRow
+        ? rosterBehind.endAt
+        : null;
+    if (at === null) return;
     const timer = setTimeout(
       () => {
-        setRosterBehind(false);
+        setRosterBehind(null);
         if (claimsShown) void refetchClaims({ cancelRefetch: false });
         if (registrationsShown)
           void refetchRegistrations({ cancelRefetch: false });
       },
-      Math.max(0, rosterRead + ROSTER_FOLLOW_MS - Date.now()),
+      Math.max(0, at - Date.now()),
     );
     return () => clearTimeout(timer);
   }, [
     rosterBehind,
     listed,
+    ownRow,
     rosterReading,
     rosterRead,
     claimsShown,
@@ -834,8 +864,6 @@ function Page({
     void send();
   };
 
-  // Its kind names the 名单 on the cover (a draw's 报名 or 中奖名单).
-  const roster = rosterOf(view, claimsList.rows, registrationsList.rows);
   const hongbao: Hongbao = {
     view,
     roster,
