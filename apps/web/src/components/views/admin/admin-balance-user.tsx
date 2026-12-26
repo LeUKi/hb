@@ -79,11 +79,12 @@ function lineOf(record: ShownRecord): Line {
     case "transfer": {
       const { transfer } = record;
       const out = transfer.direction === "out";
+      const back = Boolean(transfer.returnOf);
       return {
         id: transfer.id,
         text: out
-          ? `转给 @${transfer.counterpart.username}${transfer.destination === "credit" ? "（Credit）" : ""}${transfer.status === "sent" ? "" : ` · ${transfer.status === "sending" ? "发放中" : "没有转成"}`}`
-          : `@${transfer.counterpart.username} 转来`,
+          ? `${back ? "退回给" : "转给"} @${transfer.counterpart.username}${transfer.destination === "credit" ? "（Credit）" : ""}${transfer.status === "sent" ? "" : ` · ${transfer.status === "sending" ? "发放中" : "没有转成"}`}`
+          : `@${transfer.counterpart.username} ${back ? "退回" : "转来"}`,
         minor: out ? -transfer.amountMinor : transfer.amountMinor,
         at: transfer.createdAt,
         faint: transfer.status !== "sent",

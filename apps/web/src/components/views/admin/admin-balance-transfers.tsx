@@ -19,7 +19,7 @@ import {
 } from "./admin-balance-list";
 import { WithdrawalButton } from "./admin-balance-withdrawals";
 import { DetailRows } from "./admin-frame";
-import { UserLink } from "./admin-links";
+import { AdminLink, UserLink } from "./admin-links";
 
 const transferStatusTone = {
   sent: "success",
@@ -39,6 +39,7 @@ function TransferRowBody({ item }: { item: AdminTransferItem }) {
         <span className="truncate text-base text-ink">
           @{item.from.username} → @{item.to.username}
           {item.destination === "credit" ? "（Credit）" : ""}
+          {item.returnOf ? "（退回）" : ""}
         </span>
         {item.remark && (
           <span className="truncate text-xs text-ink-2">{item.remark}</span>
@@ -128,6 +129,22 @@ function TransferDetail({ item }: { item: AdminTransferItem }) {
                       <WithdrawalButton id={item.withdrawalId} />
                     )}
                   </span>
+                ),
+              },
+            ]
+          : []),
+        ...(item.returnOf
+          ? [
+              {
+                label: "原来的转账",
+                value: (
+                  <AdminLink
+                    to="/admin/balance"
+                    search={{ status: "transfers", id: item.returnOf }}
+                    className="font-mono text-xs [overflow-wrap:anywhere]"
+                  >
+                    {item.returnOf}
+                  </AdminLink>
                 ),
               },
             ]

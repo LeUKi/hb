@@ -3,6 +3,7 @@ import type {
   AdminCursorList,
   AdminUserDetail,
   AdminUserListItem,
+  BalanceTransfer,
 } from "../packages/contracts/src";
 import {
   csrfToken,
@@ -51,6 +52,33 @@ type Sent = {
   amount: string;
   reason: string;
 };
+
+/** A 退回 (docs/balance-design.md §16), of a 转账 to them or by them. */
+const transferBack = (direction: "in" | "out") => ({
+  type: "transfer",
+  createdAt: Date.now() - hour,
+  transfer: {
+    id: `back-${direction}`,
+    direction,
+    destination: "balance",
+    purpose: "transfer",
+    returnOf: "original",
+    shares: null,
+    amountMinor: 300,
+    remark: null,
+    counterpart: {
+      userId: "200",
+      username: "Friend",
+      displayName: "新朋友",
+      avatarUrl: null,
+    },
+    apiKeyName: null,
+    outTransferNo: null,
+    status: "sent",
+    withdrawal: null,
+    createdAt: Date.now() - hour,
+  } satisfies BalanceTransfer,
+});
 
 test("调整🐟额：没收到结果时，关掉再打开、再按一次还是同一个请求；新的一笔才换请求", async ({
   page,
@@ -132,7 +160,7 @@ test("调整🐟额：没收到结果时，关掉再打开、再按一次还是�
             member: null,
             apiKeys: [],
             invitedCount: 0,
-            items: [],
+            items: [transferBack("out"), transferBack("in")],
             nextCursor: null,
           },
         });
@@ -147,6 +175,8 @@ test("调整🐟额：没收到结果时，关掉再打开、再按一次还是�
   await openApp(page, "/admin/users?part=fish");
   await page.getByRole("button", { name: /小满/ }).click();
   const pane = page.getByRole("complementary", { name: "详情" });
+  await expect(pane.getByText("退回给 @Friend")).toBeVisible();
+  await expect(pane.getByText("@Friend 退回", { exact: true })).toBeVisible();
   await pane.getByRole("button", { name: "调整🐟额" }).click();
   const adjust = page.getByRole("dialog", { name: "调整🐟额" });
   await adjust.getByLabel("数量").fill("5");

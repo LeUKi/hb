@@ -24,6 +24,7 @@ const oldTopupId = "aaaaaaaa-1111-4222-8333-000000000009";
 const secondTopupId = "aaaaaaaa-1111-4222-8333-000000000002";
 const withdrawalId = "bbbbbbbb-1111-4222-8333-000000000001";
 const transferId = "cccccccc-1111-4222-8333-000000000001";
+const returnId = "cccccccc-1111-4222-8333-000000000002";
 
 function topup(id: string, extra: Record<string, unknown> = {}) {
   return {
@@ -94,7 +95,20 @@ const transfer = {
   outTransferNo: null,
   status: "sent",
   withdrawalId: null,
+  returnOf: null as string | null,
   createdAt: Date.now() - hour,
+};
+/** Part of it, back to the one who made it. */
+const transferBack = {
+  ...transfer,
+  id: returnId,
+  from: transfer.to,
+  to: transfer.from,
+  fromUserId: transfer.toUserId,
+  toUserId: transfer.fromUserId,
+  amountMinor: 150,
+  remark: null,
+  returnOf: transferId,
 };
 
 const move = (minor = 0, count = minor ? 1 : 0) => ({ count, minor });
@@ -264,7 +278,12 @@ async function mockBalance(
             attempts: [],
           },
         });
-      if (path === "transfers") return page([transfer]);
+      if (path === "transfers") {
+        const id = url.searchParams.get("id");
+        return page(
+          [transferBack, transfer].filter((row) => !id || row.id === id),
+        );
+      }
       if (path === "adjustments")
         return page([
           {
@@ -662,6 +681,20 @@ test("转账两边、转出的收款人和调整的人都能点过去", async ({
   await page.getByRole("button", { name: /重复到账/ }).click();
   await expect(pane.getByRole("link", { name: /小满/ })).toBeVisible();
   await expect(pane.getByText("−3.00")).toBeVisible();
+});
+
+test("转账：退回的写着是退回，点得到原来那一笔", async ({ page }) => {
+  await mockBalance(page);
+  await openApp(page, "/admin/balance?status=transfers");
+  const main = page.getByRole("main");
+  await expect(main.getByText("（退回）")).toHaveCount(1);
+  await main.getByRole("button", { name: /（退回）/ }).click();
+  const pane = page.getByRole("complementary", { name: "详情" });
+  await expect(pane.getByText("1.50")).toBeVisible();
+  await pane.getByRole("link", { name: transferId }).click();
+  await expect(pane.getByText("2.00")).toBeVisible();
+  await expect(pane.getByText("原来的转账")).toHaveCount(0);
+  expect(new URL(page.url()).searchParams.get("id")).toBe(transferId);
 });
 
 test("开通的人：能搜，也能只看一条通用链接带来的人", async ({ page }) => {
