@@ -14,14 +14,17 @@ export function PersonLine({
   children?: ReactNode;
 }) {
   return (
-    <p className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-sm text-ink-2">
+    <p className="flex items-start gap-2 text-sm text-ink-2">
       <Avatar
         name={person.displayName}
         src={person.avatarUrl ?? null}
         size={20}
       />
-      {person.displayName} @{person.username}
-      {children}
+      {/* A long name wraps beside the face, not under it. */}
+      <span className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-0.5">
+        {person.displayName} @{person.username}
+        {children}
+      </span>
     </p>
   );
 }
