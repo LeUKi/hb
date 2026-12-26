@@ -1,9 +1,8 @@
-import {
-  type ClaimDetail,
-  forumHref,
-  type MiniHongbaoResponse,
-  type MiniLiveMessage,
-  type RegistrationDetail,
+import type {
+  ClaimDetail,
+  MiniHongbaoResponse,
+  MiniLiveMessage,
+  RegistrationDetail,
 } from "@hb/contracts";
 import {
   QueryClient,
@@ -70,7 +69,6 @@ import {
   SiteLinkContext,
   SiteOpenContext,
 } from "../../web/src/lib/embedded";
-import { activityShareUrl } from "../../web/src/lib/emoji-links";
 import { haptic } from "../../web/src/lib/haptics";
 import {
   hongbaoOf,
@@ -85,14 +83,20 @@ import { MAINTENANCE } from "../../web/src/lib/maintenance";
 import { inspectPassword } from "../../web/src/lib/password-rules";
 import { useRosterList } from "../../web/src/lib/roster";
 import { askSelfClaim } from "../../web/src/lib/self-claim";
-import { claimHongbao, HongbaoError, readHongbao, useLive } from "./api";
+import {
+  claimHongbao,
+  HongbaoError,
+  readHongbao,
+  submissionId,
+  useLive,
+} from "./api";
 import { forumAvatars } from "./avatars";
 import { Board, Notices, useExtras } from "./extras";
 import { HomeLists } from "./home";
 import { withPushed } from "./live-merge";
 import { PointsCopyContext } from "./off-site/points";
 import { OwnLineContext } from "./off-site/use-payment-line";
-import { OpenLink, openOnSite, SITE } from "./open-link";
+import { OpenLink, openOnSite, SITE, siteLink, sitePath } from "./open-link";
 import {
   focusPasswordBox,
   keepCooldown,
@@ -101,6 +105,8 @@ import {
 } from "./password-box";
 import { useRecentPasswords } from "./recent-passwords";
 import type { MiniSdk } from "./sdk";
+import { SendPage } from "./send-page";
+import { sendingAtom } from "./send-state";
 import { TestPage } from "./test-page";
 import { TipScreen, TipsHome } from "./tips";
 
@@ -128,16 +134,6 @@ const DRAW_READ_SPREAD_MS = 3_000;
 const DRAW_REREAD_MS = 15_000;
 const DRAW_REREAD_MAX_MS = 300_000;
 
-/**
- * A 红包's link on 红包站 to copy: likely pasted into a post here, so as
- * 分享 writes links into posts, no emoji in it (forumHref; a community iOS
- * client crashed on them). 红包站 reads either form.
- */
-const siteLink = (id: string) => forumHref(activityShareUrl(id, SITE));
-
-/** The same 红包's page as a path on 红包站, for 中转 (open-link.tsx). */
-const sitePath = (id: string) => new URL(siteLink(id)).pathname;
-
 const noPasswords: PasswordView = { known: [], hidden: 0, canVerify: false };
 const noop = () => {};
 
@@ -153,16 +149,6 @@ const paying = (payment: ClaimDetail["payment"] | null | undefined) =>
       ) ||
         (payment.status === "attention" && payment.convert)),
   );
-
-/** A submission's id: crypto.randomUUID, or the same from random bytes. */
-function submissionId() {
-  if (typeof crypto.randomUUID === "function") return crypto.randomUUID();
-  const bytes = crypto.getRandomValues(new Uint8Array(16));
-  bytes[6] = ((bytes[6] ?? 0) & 0x0f) | 0x40;
-  bytes[8] = ((bytes[8] ?? 0) & 0x3f) | 0x80;
-  const hex = [...bytes].map((byte) => byte.toString(16).padStart(2, "0"));
-  return `${hex.slice(0, 4).join("")}-${hex.slice(4, 6).join("")}-${hex.slice(6, 8).join("")}-${hex.slice(8, 10).join("")}-${hex.slice(10).join("")}`;
-}
 
 /** A read with nothing in it, for the hooks before the first one lands. */
 const emptyRead = {
@@ -1153,46 +1139,74 @@ function SignInFirst() {
   );
 }
 
+/** The same, opened straight to 发红包 (`?page=send`). */
+function SignInToSend() {
+  return (
+    <Notice title="登录社区后就能在这里发红包。">
+      没登录时，社区不让小程序连到红包站。登录以后，刷新这一页就能发。
+    </Notice>
+  );
+}
+
 type Props = {
   sdk: MiniSdk;
   /** The 红包 the forum link names (`?hb=`), if any. */
   id: string | null;
   /** The 打赏卡 it names (`?tip=`), if any. */
   tip: string | null;
-  /** 通知测试页 (`?page=test`). */
-  test: boolean;
+  /** 通知测试页 (`?page=test`) or 发红包 (`?page=send`), opened at once. */
+  page: "test" | "send" | null;
   reduced: boolean;
 };
 const PropsContext = createContext<Props | null>(null);
 
 /** What the home leads to, in the app itself. */
-type Place = { to: "home" } | { to: "test" } | { to: "hongbao"; id: string };
+type Place =
+  | { to: "home" }
+  | { to: "test" }
+  | { to: "send" }
+  /** `sent`: just sent here; its 小程序代码 is one step back. */
+  | { to: "hongbao"; id: string; sent?: boolean };
 
 function Root() {
   const props = useContext(PropsContext);
-  const [place, setPlace] = useState<Place>(
-    props?.test ? { to: "test" } : { to: "home" },
-  );
+  const [place, setPlace] = useState<Place>({ to: props?.page ?? "home" });
   const go = (next: Place) => {
     setPlace(next);
     window.scrollTo(0, 0);
   };
+  // One's 红包 went out, on 发红包 or after leaving it: the home reads its
+  // lists again.
+  const client = useQueryClient();
+  const sent = useAtomValue(sendingAtom)?.phase === "opened";
+  useEffect(() => {
+    if (sent) void client.invalidateQueries({ queryKey: ["mini-home"] });
+  }, [sent, client]);
   if (!props) return null;
   const home = () => go({ to: "home" });
   if (props.tip) return <TipScreen sdk={props.sdk} code={props.tip} />;
   if (props.id)
     return <Page sdk={props.sdk} id={props.id} reduced={props.reduced} />;
   if (place.to === "test") return <TestPage sdk={props.sdk} onBack={home} />;
+  if (place.to === "send")
+    return (
+      <SendPage
+        sdk={props.sdk}
+        guest={<SignInToSend />}
+        onBack={home}
+        onOpen={(id) => go({ to: "hongbao", id, sent: true })}
+      />
+    );
   if (place.to === "hongbao")
     return (
       <>
         <button
           type="button"
-          onClick={home}
+          onClick={place.sent ? () => go({ to: "send" }) : home}
           // Over the red the cover draws above itself (.hb-cover-frame).
           className="relative z-20 block w-full bg-[var(--mini-page)] px-4 pt-3 pb-2 text-left text-sm text-ink-2"
         >
-          ‹ 首页
+          {place.sent ? "‹ 发红包" : "‹ 首页"}
         </button>
         <Page
           key={place.id}
@@ -1211,6 +1225,7 @@ function Root() {
         <HomeLists
           sdk={props.sdk}
           onOpen={(id) => go({ to: "hongbao", id })}
+          onSend={() => go({ to: "send" })}
           onTest={() => go({ to: "test" })}
         />
       }
@@ -1263,7 +1278,7 @@ export function App({
   sdk,
   id,
   tip,
-  test,
+  page,
   mode,
   reduced,
   router,
@@ -1273,8 +1288,8 @@ export function App({
 }) {
   const info = useFrameInfo();
   const props = useMemo(
-    () => ({ sdk, id, tip, test, reduced }),
-    [sdk, id, tip, test, reduced],
+    () => ({ sdk, id, tip, page, reduced }),
+    [sdk, id, tip, page, reduced],
   );
   const [avatars] = useState(() => forumAvatars(sdk));
   // The 名单's lists (lib/roster.ts), read through the forum.

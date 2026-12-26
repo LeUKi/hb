@@ -12,6 +12,10 @@ import type {
   MiniPermitInput,
   MiniRosterKind,
   MiniRosterPage,
+  MiniSendInput,
+  MiniSendOpenInput,
+  MiniSendOptions,
+  MiniSendResult,
   MiniTestInput,
   MiniTestView,
   Tip,
@@ -66,8 +70,8 @@ function sdkError(error: unknown): HongbaoError {
   );
 }
 
-/** How long an answer is waited for: the SDK would wait for ever. */
-const ANSWER_MS = 15_000;
+/** The SDK waits for ever by itself: past this it is no answer (TIMEOUT). */
+export const TIMEOUT_MS = 15_000;
 
 async function call<T>(
   sdk: MiniSdk,
@@ -78,7 +82,7 @@ async function call<T>(
   try {
     response = await sdk.http.request(endpoint, {
       ...options,
-      timeoutMs: ANSWER_MS,
+      timeoutMs: TIMEOUT_MS,
     });
   } catch (error) {
     throw sdkError(error);
@@ -90,12 +94,27 @@ async function call<T>(
     attemptCooldown?: AttemptCooldown;
   } | null;
   const error = body?.error;
+  // Its answer to an address it does not have, in English: a 红包站 older
+  // than this app.
+  const missing = response.status === 404 && error?.code === "NOT_FOUND";
   throw new HongbaoError(
     response.status,
     error?.code ?? `HTTP_${response.status}`,
-    error?.message ?? "红包站出了点问题，请再试一次。",
+    missing
+      ? "红包站还没有开放这个功能，请过一会儿再试。"
+      : (error?.message ?? "红包站出了点问题，请再试一次。"),
     body?.attemptCooldown ?? null,
   );
+}
+
+/** A submission's id: crypto.randomUUID, or the same from random bytes. */
+export function submissionId() {
+  if (typeof crypto.randomUUID === "function") return crypto.randomUUID();
+  const bytes = crypto.getRandomValues(new Uint8Array(16));
+  bytes[6] = ((bytes[6] ?? 0) & 0x0f) | 0x40;
+  bytes[8] = ((bytes[8] ?? 0) & 0x3f) | 0x80;
+  const hex = [...bytes].map((byte) => byte.toString(16).padStart(2, "0"));
+  return `${hex.slice(0, 4).join("")}-${hex.slice(4, 6).join("")}-${hex.slice(6, 8).join("")}-${hex.slice(8, 10).join("")}-${hex.slice(10).join("")}`;
 }
 
 export const readHongbao = (sdk: MiniSdk, id: string) =>
@@ -138,6 +157,16 @@ export const keepPermit = (
 export const askTest = (sdk: MiniSdk, input: MiniTestInput) =>
   call<MiniTestView>(sdk, "test", { json: input });
 
+/** 发红包 (§13): what one can be sent with, one sent, a saved one opened. */
+export const readSendOptions = (sdk: MiniSdk) =>
+  call<MiniSendOptions>(sdk, "sendOptions", {});
+
+export const sendHongbao = (sdk: MiniSdk, input: MiniSendInput) =>
+  call<MiniSendResult>(sdk, "send", { json: input });
+
+export const openSent = (sdk: MiniSdk, input: MiniSendOpenInput) =>
+  call<MiniSendResult>(sdk, "sendOpen", { json: input });
+
 /** Closed by the 红包's object for good: ended, push only, replaced. */
 const FINAL_CODES = new Set([1000, 1008, 4001]);
 
@@ -176,7 +205,7 @@ export function useLive(
       try {
         socket = await sdk.webSocket.connect("live", {
           query: { id },
-          timeoutMs: ANSWER_MS,
+          timeoutMs: TIMEOUT_MS,
         });
         await socket.ready;
       } catch {

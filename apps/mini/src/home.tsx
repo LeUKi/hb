@@ -4,6 +4,7 @@ import { type ReactNode, useEffect, useState } from "react";
 import { HongbaoCard } from "../../web/src/components/hongbao/hongbao-card";
 import { JoinedRowButton } from "../../web/src/components/hongbao/joined-row";
 import { Button } from "../../web/src/components/ui/button";
+import { HongbaoIcon } from "../../web/src/components/ui/hongbao-icon";
 import {
   joinedRecordOf,
   squareRecordOf,
@@ -14,7 +15,7 @@ import { OpenLink } from "./open-link";
 import type { MiniSdk } from "./sdk";
 
 // The app's own page above one's 打赏卡 (docs/mini-app-design.md §12): 公告,
-// 小程序通知, 我领到的 and 红包广场, each a short list whose whole is on
+// 发红包 (§13), 小程序通知, 我领到的 and 红包广场, each a short list whose whole is on
 // 红包站. A 红包 in it opens here.
 
 function Section({
@@ -46,10 +47,12 @@ const Empty = ({ children }: { children: string }) => (
 export function HomeLists({
   sdk,
   onOpen,
+  onSend,
   onTest,
 }: {
   sdk: MiniSdk;
   onOpen: (id: string) => void;
+  onSend: () => void;
   onTest: () => void;
 }) {
   const source = useExtras(sdk, "home", null, "", true);
@@ -71,6 +74,10 @@ export function HomeLists({
   return (
     <>
       <Board sdk={sdk} extras={source.extras} />
+      <Button variant="primary" size="lg" className="w-full" onClick={onSend}>
+        <HongbaoIcon aria-hidden="true" />
+        发红包
+      </Button>
       <Notices sdk={sdk} place="home" id={null} source={source} />
       {home.isPending ? (
         <div className="loading-sheen h-56 rounded-[22px] bg-fill" />

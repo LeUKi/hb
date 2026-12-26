@@ -16,8 +16,11 @@ import {
   type MiniMagic,
   type MiniPointsCopy,
   type MiniRosterPage,
+  type MiniSendResult,
   type MiniTestView,
   miniPermitSchema,
+  miniSendOpenSchema,
+  miniSendSchema,
   miniTestSchema,
   miniVersionAtLeast,
   type PublicActivity,
@@ -77,6 +80,13 @@ import {
   verifyPlatformRequest,
   verifyPlatformUpgrade,
 } from "./platform-token";
+import {
+  type MiniSender,
+  openHongbao,
+  requireSender,
+  sendHongbao,
+  sendOptionsOf,
+} from "./send";
 
 // 社区小程序 (docs/mini-app-design.md §7): the routes the forum's mini app
 // calls, each with the forum's token for that endpoint instead of a
@@ -746,6 +756,125 @@ miniRoutes.get("/mini/tips-home", async (c) => {
     }),
   );
 });
+
+// 发红包 (docs/mini-app-design.md §13): what one can be sent with, a 红包
+// made and opened, and a saved one opened. By someone who has signed in on
+// 红包站 (profile_seen_at): an account made here has only the name the app
+// was told, which must not stand on a 红包 as its sender's.
+
+async function senderOf(
+  env: ApiBindings,
+  identity: PlatformIdentity,
+): Promise<MiniSender | null> {
+  const user = await siteUserOf(env, identity);
+  // A stopped account: signing in on 红包站 would not help.
+  if (
+    !user &&
+    (await env.DB.prepare(
+      "SELECT 1 FROM users WHERE provider='linux_do' AND external_id=? AND active=0",
+    )
+      .bind(identity.sub)
+      .first())
+  )
+    throwStopped();
+  return user && user.profile_seen_at !== null
+    ? {
+        id: user.id,
+        isAdmin: isAdministrator(env, "linux_do", identity.sub),
+      }
+    : null;
+}
+
+/** Who sends, once the request is one that may write. */
+async function sendingOf(c: Context<ApiContext>) {
+  const trust = await trustOf(c.env);
+  const identity = await identityOf(c, trust);
+  if (lookOnly(trust, identity))
+    throw new ActivityError(
+      403,
+      "LOOK_ONLY",
+      "沙箱里只能看，正式版上线后才能发。",
+    );
+  return requireSender(await senderOf(c.env, identity));
+}
+
+/** The 红包 as it now is, beside how sending it went. */
+async function sentOf(
+  env: ApiBindings,
+  sender: MiniSender,
+  result: Omit<MiniSendResult, "activity">,
+): Promise<MiniSendResult> {
+  const activity = await getPublicActivity(env, result.id, sender.id);
+  return withForumAvatars(env, { ...result, activity: forMiniApp(activity) });
+}
+
+miniRoutes.get("/mini/send-options", async (c) => {
+  const trust = await trustOf(c.env);
+  const identity = await identityOf(c, trust);
+  c.header("Cache-Control", "no-store");
+  return c.json(
+    await sendOptionsOf(
+      c.env,
+      await senderOf(c.env, identity),
+      lookOnly(trust, identity),
+      (work) => c.executionCtx.waitUntil(work),
+    ),
+  );
+});
+
+miniRoutes.post(
+  "/mini/send",
+  bodyLimit({
+    maxSize: 262_144,
+    onError: () => {
+      throw new ActivityError(413, "PAYLOAD_TOO_LARGE", "提交内容太长。");
+    },
+  }),
+  async (c) => {
+    const sender = await sendingOf(c);
+    const parsed = miniSendSchema.safeParse(
+      await c.req.json().catch(() => null),
+    );
+    if (!parsed.success)
+      throw new ActivityError(400, "INVALID_SEND", "提交内容不对。");
+    c.header("Cache-Control", "no-store");
+    return c.json(
+      await sentOf(
+        c.env,
+        sender,
+        await sendHongbao(c.env, sender, parsed.data, (work) =>
+          c.executionCtx.waitUntil(work),
+        ),
+      ),
+    );
+  },
+);
+
+miniRoutes.post(
+  "/mini/send-open",
+  bodyLimit({
+    maxSize: 4096,
+    onError: () => {
+      throw new ActivityError(413, "PAYLOAD_TOO_LARGE", "提交内容太长。");
+    },
+  }),
+  async (c) => {
+    const sender = await sendingOf(c);
+    const parsed = miniSendOpenSchema.safeParse(
+      await c.req.json().catch(() => null),
+    );
+    if (!parsed.success)
+      throw new ActivityError(400, "INVALID_SEND", "提交内容不对。");
+    c.header("Cache-Control", "no-store");
+    return c.json(
+      await sentOf(
+        c.env,
+        sender,
+        await openHongbao(c.env, sender, parsed.data),
+      ),
+    );
+  },
+);
 
 // 小程序通知 and 公告 (docs/mini-app-design.md §11): what 红包站 adds to the
 // page the app shows, the permits people give there, and 测试页.

@@ -66,7 +66,7 @@ function Problem({ text, retry }: { text: string; retry?: () => void }) {
   );
 }
 
-async function copy(sdk: MiniSdk, text: string) {
+export async function copy(sdk: MiniSdk, text: string) {
   try {
     await sdk.clipboard.writeText(text);
     return true;
@@ -289,20 +289,23 @@ export function TipsHome({
   );
 }
 
-function CopyButton({
+export function CopyButton({
   sdk,
   text,
   label,
+  main = false,
 }: {
   sdk: MiniSdk;
   text: string;
   label: string;
+  /** The page's main button. */
+  main?: boolean;
 }) {
   const [state, setState] = useState<"idle" | "done" | "failed">("idle");
   return (
     <Button
-      variant="secondary"
-      size="sm"
+      variant={main ? "primary" : "secondary"}
+      size={main ? "md" : "sm"}
       className="justify-self-start"
       onClick={() =>
         void copy(sdk, text).then((done) => {
