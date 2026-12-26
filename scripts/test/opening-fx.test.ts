@@ -18,13 +18,23 @@ function run(frames: number, ms = 16) {
   }
   return drawn;
 }
+/** What is painted on the page's canvas since it was last cleared. */
+let painted = 0;
 /** A 2D context that takes anything. */
 const context = () =>
   new Proxy({} as Record<string, unknown>, {
-    get: (kept, key) =>
-      key in kept
-        ? kept[key as string]
-        : () => ({ addColorStop: () => {}, data: [] }),
+    get: (kept, key) => {
+      if (key in kept) return kept[key as string];
+      if (key === "clearRect")
+        return () => {
+          painted = 0;
+        };
+      if (key === "fillRect")
+        return () => {
+          painted += 1;
+        };
+      return () => ({ addColorStop: () => {}, data: [] });
+    },
     set: (kept, key, value) => {
       kept[key as string] = value;
       return true;
@@ -42,6 +52,7 @@ const canvas = (clientHeight = 511) => ({
 
 beforeEach(() => {
   clock = 0;
+  painted = 0;
   next = null;
   vi.stubGlobal("requestAnimationFrame", (frame: typeof next) => {
     next = frame;
@@ -67,10 +78,26 @@ function open(on = canvas()) {
 
 describe("开包's canvas", () => {
   it("is drawn past the page's end, for what the page grows by", () => {
-    const { on } = open();
+    const { fx, on } = open();
+    fx.gather(true);
     expect(on.height).toBe(834 * 1.5);
     expect(on.style.maxHeight).toBe("834px");
-    expect(open(canvas(900)).on.height).toBe(900 * 1.5);
+    const tall = open(canvas(900));
+    tall.fx.gather(true);
+    expect(tall.on.height).toBe((900 + 120) * 1.5);
+  });
+
+  it("keeps its width while it moves, and takes the page's after a wait", () => {
+    const { fx, on } = open();
+    fx.gather(true);
+    run(20);
+    on.clientWidth = 844;
+    run(20);
+    expect(on.style.width).toBe("390px");
+    run(500);
+    fx.burst(0.15, null);
+    expect(on.style.width).toBe("844px");
+    expect(on.width).toBe(844 * 1.5);
   });
 
   it("draws nothing after four seconds in line, and ends when told", () => {
@@ -78,6 +105,7 @@ describe("开包's canvas", () => {
     fx.gather(true);
     expect(run(400)).toBeLessThan(360);
     expect(run(100)).toBe(0);
+    expect(painted).toBe(0);
     expect(rests).toEqual([]);
     fx.gather(false);
     expect(rests).toEqual([false]);
@@ -103,6 +131,25 @@ describe("开包's canvas", () => {
     fx.gather(false);
     run(200);
     expect(rests).toEqual([false]);
+  });
+
+  it("is over at once where the answer came in another tab", () => {
+    const { fx, rests } = open();
+    fx.gather(true);
+    run(500);
+    fx.gather(false);
+    fx.burst(0.15, null);
+    run(1, 60_000);
+    expect(rests).toEqual([false, true]);
+    expect(run(20)).toBe(0);
+  });
+
+  it("forgives a slow first frame", () => {
+    const { fx, rests } = open();
+    fx.burst(0.15, null);
+    run(1, 900);
+    expect(rests).toEqual([]);
+    expect(run(5)).toBe(5);
   });
 
   it("is over, not late, after another tab while it plays", () => {

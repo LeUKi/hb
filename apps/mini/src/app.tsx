@@ -124,6 +124,9 @@ const ROSTER_FOLLOW_MS = 10_000;
 const ROSTER_END_SPREAD_MS = 10_000;
 /** A draw's registrants read their result within this (lib/claims.ts too). */
 const DRAW_READ_SPREAD_MS = 3_000;
+/** Not read then: again this much later, and each time after twice that. */
+const DRAW_REREAD_MS = 15_000;
+const DRAW_REREAD_MAX_MS = 300_000;
 
 /**
  * A 红包's link on 红包站 to copy: likely pasted into a post here, so as
@@ -410,12 +413,28 @@ function Page({
   const reading = useRef<Promise<void> | null>(null);
   const readAt = useRef(0);
 
+  const lostNow = useRef(lost);
+  lostNow.current = lost;
   const read = useCallback(() => {
     reading.current ??= readHongbao(sdk, id)
       .then((next) => {
         setData(next);
         setOwnAt(Date.now());
         setFailure(null);
+        // A sign-up never answered, and the draw is out without it: it is
+        // not coming any more.
+        const step = next.activity.draw?.state;
+        if (
+          lostNow.current &&
+          (step === "completed" || step === "empty") &&
+          !next.participation.registration
+        ) {
+          setLost(null);
+          setMessage({
+            tone: "neutral",
+            text: "刚才的报名没有成功，这个红包已经结束了。",
+          });
+        }
       })
       .catch((error: unknown) => {
         setFailure(
@@ -530,6 +549,12 @@ function Page({
     claimsList.query.dataUpdatedAt,
     registrationsList.query.dataUpdatedAt,
   );
+  // Of the lists shown, the one read longest ago: a draw's 中奖名单 coming
+  // does not make its 报名名单 current.
+  const rosterSeen = Math.min(
+    claimsShown ? claimsList.query.dataUpdatedAt : Infinity,
+    registrationsShown ? registrationsList.query.dataUpdatedAt : Infinity,
+  );
   const rosterReading =
     claimsList.query.isFetching || registrationsList.query.isFetching;
   const seenCounts = useRef({ counts, stage });
@@ -538,8 +563,8 @@ function Page({
     /** The end came: when to read it once more, open or not. */
     endAt: number | null;
   } | null>(null);
-  /** The claims were read, or being read, as of the last render. */
-  const claimsAsked = useRef(false);
+  /** As of the last render: the claims read or being read, any being read. */
+  const asked = useRef({ claims: false, reading: false });
   useEffect(() => {
     const before = seenCounts.current;
     if (counts === before.counts) return;
@@ -551,10 +576,11 @@ function Page({
       refetchType: "none",
     });
     // Not read yet: what comes will be the end's anyway.
-    const ended = before.stage !== stage && claimsAsked.current;
+    const ended = before.stage !== stage && asked.current.claims;
     const now = Date.now();
     setRosterBehind((current) => ({
-      since: now,
+      // A read on its way may be from just before this: it does not count.
+      since: asked.current.reading ? Infinity : now,
       endAt:
         current?.endAt ??
         (ended ? now + Math.random() * ROSTER_END_SPREAD_MS : null),
@@ -564,7 +590,7 @@ function Page({
   const claimsRead =
     claimsList.query.dataUpdatedAt > 0 || claimsList.query.isFetching;
   useEffect(() => {
-    claimsAsked.current = claimsRead;
+    asked.current = { claims: claimsRead, reading: rosterReading };
   });
   const titled =
     claimsList.rows.some((row) => row.you) ||
@@ -574,7 +600,7 @@ function Page({
   useEffect(() => {
     if (!rosterBehind || rosterReading) return;
     // Read since (the 名单 opening does): nothing to follow.
-    if (rosterBehind.endAt === null && rosterRead > rosterBehind.since)
+    if (rosterBehind.endAt === null && rosterSeen > rosterBehind.since)
       return setRosterBehind(null);
     const at = listed
       ? rosterRead + ROSTER_FOLLOW_MS
@@ -598,6 +624,7 @@ function Page({
     titled,
     rosterReading,
     rosterRead,
+    rosterSeen,
     claimsShown,
     registrationsShown,
     refetchClaims,
@@ -683,21 +710,25 @@ function Page({
   // everyone waiting would ask at once, just as they claim.
   const registered = Boolean(data?.participation.registration);
   // Their result (lib/claims.ts): the push that brings a draw's closes the
-  // channel (`over`), so nothing else would say it is out.
-  const drawSeen = useRef(drawState);
+  // channel (`over`), so nothing else would say it is out. Asked until it is
+  // here, ever less often; also by one whose sign-up was never answered.
+  const signedUp = data?.participation.registration?.status;
+  const unread =
+    data?.activity.draw !== undefined &&
+    over &&
+    (signedUp === undefined
+      ? lost !== null
+      : signedUp === "registered" || signedUp === "drawing");
   useEffect(() => {
-    const before = drawSeen.current;
-    drawSeen.current = drawState;
-    if (
-      !registered ||
-      before === undefined ||
-      before === drawState ||
-      (drawState !== "completed" && drawState !== "empty")
-    )
-      return;
-    const timer = setTimeout(reread, Math.random() * DRAW_READ_SPREAD_MS);
+    if (!unread) return;
+    let wait = DRAW_REREAD_MS;
+    let timer = setTimeout(function ask() {
+      reread();
+      timer = setTimeout(ask, wait + Math.random() * DRAW_READ_SPREAD_MS);
+      wait = Math.min(wait * 2, DRAW_REREAD_MAX_MS);
+    }, Math.random() * DRAW_READ_SPREAD_MS);
     return () => clearTimeout(timer);
-  }, [registered, drawState, reread]);
+  }, [unread, reread]);
   // The home behind it lists what one took: read again on the way back.
   const taken = data ? registered || Boolean(data.participation.claim) : null;
   const wasTaken = useRef(taken);

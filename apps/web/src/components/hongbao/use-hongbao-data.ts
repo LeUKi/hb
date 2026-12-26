@@ -152,8 +152,10 @@ function useRosterFollow(
   },
 ) {
   const client = useQueryClient();
+  // A 代码判定 红包 with many people is settled for a while after its end:
+  // 手气王 is known once that is done.
   const stage = activity
-    ? `${activity.status}|${activity.draw?.state ?? ""}`
+    ? `${activity.status}|${activity.draw?.state ?? ""}|${activity.judge?.settling ? "settling" : ""}`
     : null;
   const signature =
     activity && stage !== null

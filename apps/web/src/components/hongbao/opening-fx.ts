@@ -27,6 +27,9 @@ export const openingTimes = {
   stamp: 0.45,
 } as const;
 
+/** px past the page's end: a draw's win makes the page this much taller. */
+const ROOM = 120;
+
 /** Seconds gold is drawn to the seal, however long the claim takes. */
 const GATHER_FOR = 4;
 
@@ -156,17 +159,26 @@ export function createOpeningFx(
   },
 ) {
   const context = canvas.getContext("2d");
-  const width = canvas.clientWidth;
-  // The 社区小程序's window is as tall as its page, which grows and folds
-  // meanwhile: drawn as far below the seal as above it from the start, and
-  // what the page does not reach is cut off (opening.tsx's object-fit), so
-  // it is never stretched.
-  const height = max(canvas.clientHeight, Math.ceil(seal().y * 2));
-  canvas.style.maxHeight = `${height}px`;
   // Specks a pixel or two wide: more than 1.5 is not seen, only paid for.
   const scale = min(1.5, window.devicePixelRatio || 1);
-  canvas.width = Math.round(width * scale);
-  canvas.height = Math.round(height * scale);
+  let width = 0;
+  let height = 0;
+  /** The page's size, taken whenever it starts from still, and kept. */
+  const measure = () => {
+    canvas.style.width = "";
+    canvas.style.maxHeight = "";
+    width = canvas.clientWidth;
+    // The 社区小程序's window is as tall as its page, which grows and folds
+    // meanwhile: drawn as far below the seal as above it, and some way past
+    // the page's end, from the start. What the page does not reach is cut
+    // off (opening.tsx's object-fit), so it is never stretched. Nor by a
+    // window made narrower.
+    height = max(canvas.clientHeight + ROOM, Math.ceil(seal().y * 2));
+    canvas.style.width = `${width}px`;
+    canvas.style.maxHeight = `${height}px`;
+    canvas.width = Math.round(width * scale);
+    canvas.height = Math.round(height * scale);
+  };
 
   let now = 0;
   let last = 0;
@@ -340,8 +352,9 @@ export function createOpeningFx(
     let real = max(1, time - last) / 1000;
     last = time;
     // Away in another tab: it is over, nothing plays late. A claim still
-    // being confirmed goes on from here.
-    if (real > 0.5 && frames > 1) {
+    // being confirmed goes on from here. A first frame may be slow, but not
+    // this slow: it was answered in the other tab.
+    if (real > 0.5 && (frames > 1 || real > 2)) {
       if (!gathering) {
         context?.clearRect(0, 0, width, height);
         onRest(true);
@@ -385,11 +398,14 @@ export function createOpeningFx(
       (gathering && now - gatheredAt < GATHER_FOR)
     )
       frame = requestAnimationFrame(tick);
-    // A long wait: still, until gather() or burst() says how it ended.
-    else if (!gathering) onRest(false);
+    // A long wait: still, until gather() or burst() says how it ended. What
+    // was drawn last goes too.
+    else if (gathering) context?.clearRect(0, 0, width, height);
+    else onRest(false);
   };
   function start() {
     if (frame) return;
+    measure();
     last = performance.now();
     frames = 0;
     frame = requestAnimationFrame(tick);
@@ -423,7 +439,7 @@ export function createOpeningFx(
       const across = into?.offsetWidth || 1;
       light ??= lightSprite();
       const { burst, digits, digitsFor } = openingTimes;
-      const many = width < 640 ? 560 : 820;
+      const many = canvas.clientWidth < 640 ? 560 : 820;
       const every = max(1, points.length / many);
       const shows = (glyph: number) =>
         now + after + digits + digitsFor * (glyph / max(1, glyphs - 1));

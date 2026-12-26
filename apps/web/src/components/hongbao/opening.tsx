@@ -95,7 +95,8 @@ export function Opening({
         setAlive(false);
         if (!late || !playing.current) return;
         setPlayed(true);
-        setCrowned((now) => now ?? "over");
+        // Its rays too, if their time came while the page was not seen.
+        setCrowned("over");
       },
     });
     fx.current = engine;
