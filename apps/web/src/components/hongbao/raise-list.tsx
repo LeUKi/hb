@@ -1,6 +1,7 @@
 import type { RaiseEntry } from "@hb/contracts";
 import { Plus, X } from "lucide-react";
 import { AnimatePresence } from "motion/react";
+import { cn } from "../../lib/cn";
 import { raiseListWords, raiseRowText, useRaiseList } from "../../lib/raise";
 import { clockLabel, fullTime } from "../../lib/roster-time";
 import { LazyListEnd, useQueryLazyList } from "../page/lazy-list";
@@ -8,6 +9,7 @@ import { readFailed } from "../page/page-state";
 import { PanelDialog } from "../shell/panel-dialog";
 import { Avatar } from "../ui/avatar";
 import { Button } from "../ui/button";
+import { useArrivingRows } from "../ui/first-show";
 import { PersonName } from "../ui/person";
 import { ListItem, Swap } from "../ui/reveal";
 import { Squircle } from "../ui/squircle";
@@ -170,6 +172,7 @@ export function RaiseList({
     fetchNextPage: query.fetchNextPage,
     pageCount: query.data?.pages.length ?? 0,
   });
+  const arriving = useArrivingRows(query.data !== undefined);
   const state = query.data ? "rows" : readFailed(query) ? "error" : "loading";
   return (
     <Swap id={state}>
@@ -180,7 +183,7 @@ export function RaiseList({
       ) : (
         <>
           <ol
-            className="grid px-2 py-1"
+            className={cn("grid px-2 py-1", arriving)}
             aria-busy={list.state === "loading" || undefined}
           >
             <AnimatePresence initial={false}>
