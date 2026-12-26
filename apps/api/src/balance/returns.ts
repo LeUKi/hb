@@ -36,6 +36,8 @@ type OriginalRow = {
   bought: number;
   returned_minor: number;
   returned_count: number;
+  /** Whoever sends it back: disabled since the session was read. */
+  own_active: number;
   /** Whoever made it, as they are now: active, or the 退回 has nowhere to go. */
   sender_active: number;
   sender_external_id: string;
@@ -61,6 +63,7 @@ async function checkReturn(
         OR EXISTS(SELECT 1 FROM share_quota_packs WHERE transfer_id=t.id)) AS bought,
       (SELECT COALESCE(SUM(r.amount_minor),0) FROM balance_transfers r WHERE r.return_of=t.id) AS returned_minor,
       (SELECT COUNT(*) FROM balance_transfers r WHERE r.return_of=t.id) AS returned_count,
+      (SELECT active FROM users WHERE id=?2) AS own_active,
       u.active AS sender_active,u.external_id AS sender_external_id,u.username AS sender_username
     FROM balance_transfers t JOIN users u ON u.id=t.from_user_id
     WHERE t.id=?1 AND (t.from_user_id=?2 OR (t.to_user_id=?2 AND t.destination='balance'))`,
@@ -68,6 +71,8 @@ async function checkReturn(
     .bind(originalId, userId)
     .first<OriginalRow>();
   if (!original) balanceError(404, "TRANSFER_NOT_FOUND", "没有找到这笔转账");
+  if (original.own_active !== 1)
+    balanceError(403, "ACCOUNT_INACTIVE", "这个账号已经停用。");
   if (
     original.to_user_id !== userId ||
     original.destination !== "balance" ||

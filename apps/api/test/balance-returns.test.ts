@@ -273,6 +273,15 @@ describe("退回", () => {
       status: 409,
       error: { code: "TRANSFER_REQUEST_REUSED" },
     });
+    // Or the same amount of another 转账: never that one's answer for this.
+    const other = await pay(sender, friend, "10.00");
+    expect(
+      await giveBack(friend, other.id, "3.00", { requestId }),
+    ).toMatchObject({
+      status: 409,
+      error: { code: "TRANSFER_REQUEST_REUSED" },
+    });
+    expect((await read(friend, other.id)).returned).toBeNull();
     await plus(friend);
     expect(
       (
@@ -302,31 +311,68 @@ describe("退回", () => {
       entries: Number(before?.entries) + 2,
     });
     expect((await read(friend, paid.id)).returned?.totalMinor).toBe(800);
-    expect(await available(friend)).toBe(5200);
+    expect(await available(friend)).toBe(6200);
     expect((await ledgerCheck(bindings)).count).toBe(0);
   });
 
   it("rechecks in the write what changed since it was read", async () => {
-    const { friend, paid } = await received();
-    const batch = env.DB.batch.bind(env.DB);
-    // The switch goes off after the checks and before the write.
-    const spy = vi
-      .spyOn(env.DB, "batch")
-      .mockImplementationOnce(async (statements) => {
-        await settings({ transfer_enabled: 0 });
-        return batch(statements);
-      });
-    const before = await written();
-    try {
-      expect(await giveBack(friend, paid.id, "1.00")).toMatchObject({
-        status: 403,
-        error: { code: "TRANSFER_DISABLED", message: "转账暂时关闭" },
-      });
-      expect(spy).toHaveBeenCalled();
-    } finally {
-      spy.mockRestore();
+    const { sender, friend, paid } = await received();
+    const change = (sql: string, id: string) => () =>
+      env.DB.prepare(sql).bind(id).run();
+    // Each after the checks and before the write.
+    for (const [meanwhile, after, status, error] of [
+      [
+        () => settings({ transfer_enabled: 0 }),
+        () => settings({ transfer_enabled: 1 }),
+        403,
+        { code: "TRANSFER_DISABLED", message: "转账暂时关闭" },
+      ],
+      [
+        change("UPDATE users SET active=0 WHERE id=?", friend.id),
+        change("UPDATE users SET active=1 WHERE id=?", friend.id),
+        403,
+        { code: "ACCOUNT_INACTIVE", message: "这个账号已经停用。" },
+      ],
+      [
+        change("UPDATE users SET active=0 WHERE id=?", sender.id),
+        change("UPDATE users SET active=1 WHERE id=?", sender.id),
+        409,
+        { code: "RECIPIENT_INACTIVE" },
+      ],
+      [
+        change(
+          "UPDATE balance_accounts SET available_minor=99 WHERE user_id=?",
+          friend.id,
+        ),
+        change(
+          "UPDATE balance_accounts SET available_minor=1000 WHERE user_id=?",
+          friend.id,
+        ),
+        409,
+        { code: "BALANCE_INSUFFICIENT", message: "可用不足" },
+      ],
+    ] as const) {
+      const batch = env.DB.batch.bind(env.DB);
+      const spy = vi
+        .spyOn(env.DB, "batch")
+        .mockImplementationOnce(async (statements) => {
+          await meanwhile();
+          return batch(statements);
+        });
+      const before = await written();
+      try {
+        expect(await giveBack(friend, paid.id, "1.00")).toMatchObject({
+          status,
+          error,
+        });
+        expect(spy).toHaveBeenCalled();
+      } finally {
+        spy.mockRestore();
+        await after();
+      }
+      expect(await written()).toEqual(before);
     }
-    expect(await written()).toEqual(before);
+    expect((await giveBack(friend, paid.id, "1.00")).status).toBe(200);
   });
 
   it("takes no more than 可用, which can be below zero, and leaves nothing behind", async () => {
@@ -663,38 +709,58 @@ describe("what the database holds about a 退回 (migration 0097)", () => {
       ).rejects.toThrow(/fixed/);
   });
 
-  it("对账 counts one past what its 转账 was", async () => {
+  it("对账 counts one past what its 转账 was, or not back the way it came", async () => {
     const { admin, sender, friend, paid } = await received();
     const back = await giveBack(friend, paid.id, "8.00");
     await give(admin, friend, "3.00");
+    const stranger = await actor();
+    await give(admin, stranger, "1.00");
     expect((await ledgerCheck(bindings)).count).toBe(0);
     const guard = await env.DB.prepare(
       "SELECT sql FROM sqlite_master WHERE type='trigger' AND name='balance_transfers_insert_valid'",
     ).first<string>("sql");
     await env.DB.prepare("DROP TRIGGER balance_transfers_insert_valid").run();
-    let extra = "";
-    try {
-      extra = await insertReturn(friend, sender, paid.id, 300);
-      for (const [who, kind, minor] of [
-        [friend, "transfer_out", -300],
-        [sender, "transfer_in", 300],
-      ] as const) {
+    /** One with both its entries: only what it returns is wrong. */
+    const insertWhole = async (
+      from: Actor,
+      to: Actor,
+      of: string,
+      minor: number,
+    ) => {
+      const id = await insertReturn(from, to, of, minor);
+      for (const [who, kind, delta] of [
+        [from, "transfer_out", -minor],
+        [to, "transfer_in", minor],
+      ] as const)
         await env.DB.prepare(
           `INSERT INTO balance_entries (id,user_id,kind,available_delta_minor,locked_delta_minor,transfer_id,created_at)
           VALUES (?,?,?,?,0,?,?)`,
         )
-          .bind(crypto.randomUUID(), who.id, kind, minor, extra, Date.now())
+          .bind(crypto.randomUUID(), who.id, kind, delta, id, Date.now())
           .run();
-      }
+      return id;
+    };
+    let extra = "";
+    const astray: string[] = [];
+    try {
+      extra = await insertWhole(friend, sender, paid.id, 300);
+      // Of another 转账: back to someone else, by someone else, and of a 退回.
+      const other = await pay(sender, friend, "1.00");
+      const good = await giveBack(friend, other.id, "0.50");
+      astray.push(
+        await insertWhole(friend, stranger, other.id, 1),
+        await insertWhole(stranger, sender, other.id, 1),
+        await insertWhole(sender, friend, good.transfer.id, 1),
+      );
     } finally {
       await env.DB.prepare(guard ?? "").run();
     }
     const { parts } = await ledgerCheck(bindings);
     expect(parts.map(({ kind, count }) => ({ kind, count }))).toEqual([
-      { kind: "transfer", count: 2 },
+      { kind: "transfer", count: 5 },
     ]);
     expect(parts[0]?.items.map(({ id }) => id).sort()).toEqual(
-      [extra, back.transfer.id].sort(),
+      [extra, back.transfer.id, ...astray].sort(),
     );
   });
 

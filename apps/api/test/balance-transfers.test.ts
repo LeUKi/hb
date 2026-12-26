@@ -807,6 +807,67 @@ describe("转账 to a Credit account", () => {
     expect(checked.json).toMatchObject({ count: 0 });
   });
 
+  it("is not one to 退回, nor is a 退回 ever sent there (§16)", async () => {
+    const { sender, friend } = await openTransfers();
+    const { transfer: sent } = (
+      await call("POST", "/me/balance/transfers", sender, {
+        requestId: crypto.randomUUID(),
+        ...to(friend),
+        destination: "credit",
+        amount: "2.00",
+      })
+    ).json as TransferJson;
+    // Its recipient never sees it here; its sender did not receive it.
+    for (const [who, status, error] of [
+      [friend, 404, "TRANSFER_NOT_FOUND"],
+      [sender, 409, "TRANSFER_NOT_RETURNABLE"],
+    ] as const) {
+      const refused = await call(
+        "POST",
+        `/me/balance/transfers/${sent.id}/returns`,
+        who,
+        { requestId: crypto.randomUUID(), amount: "1.00" },
+      );
+      expect(refused.status).toBe(status);
+      expect(refused.json).toMatchObject({ error: { code: error } });
+    }
+    // Past the API, the insert trigger (0097) holds both.
+    const insert = (
+      from: Actor,
+      recipient: Actor,
+      returnOf: string | null,
+      withdrawalId: string | null = null,
+    ) =>
+      env.DB.prepare(
+        `INSERT INTO balance_transfers (id,from_user_id,to_user_id,destination,withdrawal_id,amount_minor,request_id,
+          request_digest,recipient_external_id,recipient_username,created_at,return_of)
+        VALUES (?1,?2,?3,?4,?5,200,?1,'test',?6,?7,1,?8)`,
+      )
+        .bind(
+          crypto.randomUUID(),
+          from.id,
+          recipient.id,
+          withdrawalId ? "credit" : "balance",
+          withdrawalId,
+          recipient.externalId,
+          recipient.username,
+          returnOf,
+        )
+        .run();
+    await expect(insert(friend, sender, sent.id)).rejects.toThrow(
+      /transfer is inconsistent/,
+    );
+    await insert(friend, sender, null);
+    const received = await env.DB.prepare(
+      "SELECT id FROM balance_transfers WHERE from_user_id=?",
+    )
+      .bind(friend.id)
+      .first<string>("id");
+    await expect(
+      insert(sender, friend, received, sent.withdrawal?.id),
+    ).rejects.toThrow(/transfer is inconsistent/);
+  });
+
   it("gives the 🐟 back when Credit refuses the recipient", async () => {
     const { sender, friend, credit, platformId } = await openTransfers();
     credit.next("recipient");
