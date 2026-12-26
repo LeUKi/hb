@@ -332,7 +332,7 @@ export function noticeConversionRefused(env: ApiBindings, taskId: string) {
  * Those refused before 2026-12-27 waited in 发放异常 for weeks and all end
  * in the first runs after it: nobody is written to of them so late.
  */
-const REFUSAL_NEWS_MS = 7 * 86_400_000;
+export const REFUSAL_NEWS_MS = 7 * 86_400_000;
 
 /**
  * Payments to their claimants that Credit refused for good, ended failed:

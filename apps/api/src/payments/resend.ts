@@ -12,6 +12,7 @@ import type { ApiBindings } from "../env";
 import {
   noticeConversionRefused,
   noticePaymentsRefused,
+  REFUSAL_NEWS_MS,
 } from "../notices/events";
 import { resendPointsPayment } from "../points/payments";
 import { reachesCredit, simulatesPayments } from "../runtime/controls";
@@ -23,7 +24,12 @@ import {
   readConversionTerms,
   settleConversionQuietly,
 } from "./convert";
-import { refusedConversionSql } from "./current";
+import {
+  CLAIM_REFUSALS_SQL,
+  currentPaymentSql,
+  originalPaymentSql,
+  refusedConversionSql,
+} from "./current";
 import { effectiveClaimPaymentTask } from "./identity";
 import { realQueryDecision } from "./policy";
 import {
@@ -277,14 +283,22 @@ async function tellLapsed(env: ApiBindings, taskId: string) {
  * made (endsRefusedSql): the merchant is the claimant's own Credit account,
  * or the order was not taken. 重新发送 and 转入🐟额 are for one with no
  * Credit account; before 2026-12-27 these stayed 发放异常, 未完成 for ever.
+ * Their claimants are told, and so are those of the last hour a failed read
+ * or a stopped process left untold (as settleEndedConversions).
  */
 async function endRefusedClaims(env: ApiBindings, now: number) {
   const ended = await env.DB.prepare(REFUSED_CLAIMS_SQL)
     .bind(now)
     .all<{ id: string }>();
   const ids = ended.results.map(({ id }) => id);
-  if (!ids.length) return 0;
-  await noticePaymentsRefused(env, ids, now);
+  const untold = await env.DB.prepare(UNTOLD_REFUSALS_SQL)
+    .bind(now - UNTOLD_CLAIMED_MS, now - UNTOLD_MS, now - REFUSAL_NEWS_MS)
+    .all<{ id: string }>();
+  await noticePaymentsRefused(
+    env,
+    [...new Set([...ids, ...untold.results.map(({ id }) => id)])],
+    now,
+  );
   for (const id of ids) {
     console.info(
       JSON.stringify({ event: "ldc_payment_refused_ended", taskId: id }),
@@ -303,6 +317,20 @@ export const REFUSED_CLAIMS_SQL = `UPDATE payment_tasks SET status='failed',reas
   WHERE id IN (SELECT p.id FROM payment_tasks p WHERE ${endsRefusedSql("p")} ORDER BY p.updated_at LIMIT 50)
     AND status='attention'
   RETURNING id`;
+
+/** How far back one ended is still looked for whose claimant was not told. */
+const UNTOLD_MS = 3_600_000;
+/** And how long ago it was claimed: what the index is read by. */
+const UNTOLD_CLAIMED_MS = 30 * 86_400_000;
+/** Bound: claimed since, ended since, refused since. */
+export const UNTOLD_REFUSALS_SQL = `SELECT p.id FROM payment_tasks p JOIN claims c ON c.id=p.claim_id
+  WHERE p.status='failed' AND p.created_at>=? AND p.updated_at>=?
+    AND p.source='claim' AND ${originalPaymentSql("p")} AND ${currentPaymentSql("p")}
+    AND p.send_block_reason IN (${CLAIM_REFUSALS_SQL})
+    AND (SELECT MAX(a.finished_at) FROM payment_attempts a WHERE a.task_id=p.id AND a.operation='send')>=?
+    AND NOT EXISTS(SELECT 1 FROM notifications n
+      WHERE n.dedupe_key='payout_failed:'||c.activity_id||':'||c.user_id)
+  LIMIT 50`;
 
 /**
  * 转入🐟额's own payments, refused by Credit with no order made: the 站长's

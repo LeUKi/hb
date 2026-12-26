@@ -28,7 +28,11 @@ import {
   readMerchantImpact,
   readMerchantUsage,
 } from "../src/payments/configuration";
-import { endLapsedResends, REFUSED_CLAIMS_SQL } from "../src/payments/resend";
+import {
+  endLapsedResends,
+  REFUSED_CLAIMS_SQL,
+  UNTOLD_REFUSALS_SQL,
+} from "../src/payments/resend";
 import { rankPage } from "../src/rank/service";
 import { sha256Hex } from "../src/security/crypto";
 import {
@@ -286,6 +290,43 @@ describe("who hears of it", () => {
       expect(mail?.body).not.toContain("余额不足");
     },
   );
+
+  it("the claimant still, once, when the read for it failed as the payment ended", async () => {
+    const f = await stopped("self_payment");
+    let failed = 0;
+    const DB = new Proxy(env.DB, {
+      get(db, key) {
+        if (key !== "prepare") {
+          const value = Reflect.get(db, key);
+          return typeof value === "function" ? value.bind(db) : value;
+        }
+        return (sql: string) => {
+          if (sql.includes("t.amount_minor AS minor")) {
+            failed += 1;
+            throw new Error("D1_ERROR: overloaded");
+          }
+          return db.prepare(sql);
+        };
+      },
+    });
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    expect(await endLapsedResends({ ...bindings, DB }, now + 2)).toBe(1);
+    expect(failed).toBe(1);
+    expect(await stateOf(f.payment.id)).toMatchObject({ status: "failed" });
+    expect(await mails(f)).toEqual([]);
+    for (const at of [now + 300_000, now + 600_000])
+      expect(await endLapsedResends(bindings, at)).toBe(0);
+    expect(await mails(f)).toHaveLength(1);
+    const plan = (
+      await env.DB.prepare(`EXPLAIN QUERY PLAN ${UNTOLD_REFUSALS_SQL}`)
+        .bind(now, now, now)
+        .all<{ detail: string }>()
+    ).results.map((row) => row.detail);
+    expect(plan.filter((step) => /^SCAN/.test(step))).toEqual([]);
+    expect(plan.find((step) => /^SEARCH p /.test(step))).toMatch(
+      /\(status=\? AND created_at>\?\)/,
+    );
+  });
 
   it("nobody, when Credit refused it more than 7 days ago", async () => {
     const [lately, longAgo] = [
