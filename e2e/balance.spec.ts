@@ -1961,6 +1961,110 @@ test.describe("🐟额", () => {
     await expect(page.getByRole("button", { name: "新建" })).toHaveCount(0);
   });
 
+  test("Credit 站的回复对不上：转入写核对中、先不要再付，收银台请对方看看，都能复制业务号", async ({
+    page,
+  }) => {
+    await mockSession(page, { ...viewer, balance: true, balancePlus: true });
+    const checkoutId = "99999999-8888-4777-8666-555555555555";
+    // Still payable by the clock: it must not be paid again all the same.
+    await page.route(`**/api/me/balance/topups/${topupId}/check`, (route) =>
+      route.fulfill({
+        json: {
+          topup: topup({ flag: "mismatch", lastCheckedAt: Date.now() }),
+        },
+      }),
+    );
+    await page.route(
+      `**/api/me/balance/checkouts/${checkoutId}/check`,
+      (route) =>
+        route.fulfill({
+          json: {
+            checkout: {
+              id: checkoutId,
+              direction: "out",
+              counterpart: friend,
+              amountMinor: 10_000,
+              remark: null,
+              status: "unpaid",
+              mismatch: true,
+              businessNo: "hb.lafi.sh_tr_0123456789abcdef0123456789abcdef",
+              externalOrderId: null,
+              createdAt: Date.now() - 60_000,
+              payableUntil: Date.now() + 540_000,
+              paidAt: null,
+              lastCheckedAt: Date.now() - 30_000,
+            },
+          },
+        }),
+    );
+    await openApp(page, `/balance/${topupId}`);
+    await expect(
+      page.getByText(
+        "Credit 站的回复和这笔转入对不上，站长会核对。先不要再付一次。",
+      ),
+    ).toBeVisible();
+    await expect(page.getByText("核对中")).toBeVisible();
+    await expect(page.getByText("等站长核对")).toBeVisible();
+    await expect(
+      page.getByRole("button", { name: "复制本站业务号" }),
+    ).toBeVisible();
+    for (const name of ["去 Credit 站确认", "重新查询", "重新转入"])
+      await expect(page.getByRole("button", { name })).toHaveCount(0);
+    // Credit 站 gave no number: no empty row for it.
+    await expect(page.getByText("Credit 订单号")).toHaveCount(0);
+
+    await openApp(page, `/balance/pay/${checkoutId}`);
+    await expect(
+      page.getByText(
+        "Credit 站的回复和这笔付款对不上。先不要再付一次，请 @Friend 看看 Credit 站有没有收到。",
+      ),
+    ).toBeVisible();
+    await expect(
+      page.getByRole("button", { name: "复制本站业务号" }),
+    ).toBeVisible();
+    await expect(page.getByRole("button", { name: "重新查询" })).toBeVisible();
+    await expect(page.getByText("备注")).toHaveCount(0);
+  });
+
+  test("没转入成的能重新转入，没转出成的能再转出一次，数量都填好；找不到账户的先去登录 Credit 站", async ({
+    page,
+  }) => {
+    await mockSession(page, { ...viewer, balance: true, balancePlus: true });
+    await mockBalance(page, { withdraw: true });
+    await page.route(`**/api/me/balance/topups/${topupId}/check`, (route) =>
+      route.fulfill({
+        json: { topup: topup({ status: "unpaid", lastCheckedAt: Date.now() }) },
+      }),
+    );
+    const failed = withdrawal({
+      status: "failed",
+      wait: null,
+      failedAt: Date.now(),
+      failure: "recipient",
+    });
+    await page.route(`**/api/me/balance/withdrawals/${withdrawalId}`, (route) =>
+      route.fulfill({ json: { withdrawal: failed } }),
+    );
+    await openApp(page, `/balance/${topupId}`);
+    await expect(
+      page.getByText(
+        "没有查到这笔转入。在 Credit 站付过的，点重新查询；没付过的，重新转入一笔就行。",
+      ),
+    ).toBeVisible();
+    await page.getByRole("button", { name: "重新转入" }).click();
+    const into = page.getByRole("dialog", { name: "转入🐟额" });
+    await expect(into.getByLabel("到账")).toHaveValue("100.00");
+    await expect(into.getByLabel("Credit 扣除")).toHaveValue("113.64");
+
+    await openApp(page, `/balance/out/${withdrawalId}`);
+    await expect(
+      page.getByRole("link", { name: "去登录 Credit 站" }),
+    ).toHaveAttribute("href", "https://credit.linux.do");
+    await page.getByRole("button", { name: "再转出一次" }).click();
+    const out = page.getByRole("dialog", { name: "转出🐟额" });
+    await expect(out.getByLabel("转出数量")).toHaveValue("10.00");
+  });
+
   test("开放接口密钥：名称和上限，生成后只显示一次，说清拿到它能做什么", async ({
     page,
   }) => {

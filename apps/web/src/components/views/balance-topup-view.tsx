@@ -2,20 +2,28 @@ import { ChevronRight, ExternalLink, RotateCw } from "lucide-react";
 import { useState } from "react";
 import { ActivityRequestError, failureText } from "../../lib/activities";
 import { activityPath } from "../../lib/activity-route";
-import { goToCashier, useTopup, useTopupActions } from "../../lib/balance";
+import {
+  goToCashier,
+  useBalancePages,
+  useTopup,
+  useTopupActions,
+} from "../../lib/balance";
+import { cn } from "../../lib/cn";
 import { peekRaiseReturn } from "../../lib/raise-return";
 import { clockSeconds, fullTime } from "../../lib/roster-time";
 import { type SessionUser, useSessionUser } from "../../lib/session";
-import { topupState, topupSteps } from "../balance/states";
+import { orderRows } from "../balance/order-rows";
+import { topupMismatch, topupState, topupSteps } from "../balance/states";
+import { TopupDialog } from "../balance/topup-dialog";
 import { useOmniboxController } from "../omnibox/use-omnibox-controller";
 import { InfoList, Page, PageHeader, PageSection, Panel } from "../page/page";
 import { PageLoad, queryLoad } from "../page/page-state";
 import { Button } from "../ui/button";
 import { ButtonLink } from "../ui/button-link";
-import { CopyButton } from "../ui/copy-button";
+import { CopyLabelButton } from "../ui/copy-button";
 import { Fish, fishText } from "../ui/fish";
 import { MorphLabel } from "../ui/morph-label";
-import { Reveal } from "../ui/reveal";
+import { Reveal, RevealInline } from "../ui/reveal";
 import { StatusChip } from "../ui/status-chip";
 import { MessageView } from "./message-view";
 import { Timeline } from "./payment-view";
@@ -33,6 +41,14 @@ export function BalanceTopupView({ id }: { id: string }) {
 
 function Topup({ user, id }: { user: SessionUser; id: string }) {
   const query = useTopup(user.id, id);
+  const topup = query.data?.topup;
+  const unpaid = topup?.status === "unpaid" && !topupMismatch(topup);
+  // 重新转入: only where nothing was found paid, and by someone who may 转入
+  // now; whether they may is read only then.
+  const balance = useBalancePages(user.id, "all", unpaid).data?.pages[0];
+  const canAgain =
+    unpaid && balance?.access.topup === true && balance.settings.topupEnabled;
+  const [againOpen, setAgainOpen] = useState(false);
   const { pay } = useTopupActions(user.id);
   const [error, setError] = useState<string | null>(null);
   // Came here from a 加注 short of 🐟 (docs/raise-design.md §3.2).
@@ -45,9 +61,9 @@ function Topup({ user, id }: { user: SessionUser; id: string }) {
         text="编号不对，或者不是你的转入。"
       />
     );
-  const topup = query.data?.topup;
+  const mismatch = topup !== undefined && topupMismatch(topup);
   const payable =
-    topup?.status === "pending" && Date.now() < topup.payableUntil;
+    !mismatch && topup?.status === "pending" && Date.now() < topup.payableUntil;
   const again = async () => {
     setError(null);
     try {
@@ -72,11 +88,21 @@ function Topup({ user, id }: { user: SessionUser; id: string }) {
           <PageHeader
             back={{ label: "🐟额", href: "/balance" }}
             title="转入"
-            description={clockSeconds(topup.createdAt)}
+            description={
+              <span title={fullTime(topup.createdAt)}>
+                {clockSeconds(topup.createdAt)}
+              </span>
+            }
           />
           <Panel className="flex flex-col gap-4 p-5">
             <div className="flex flex-wrap items-center justify-between gap-3">
-              <p className="text-2xl font-semibold text-ink">
+              {/* 未完成: nothing came in, so it reads as nothing, as in 明细. */}
+              <p
+                className={cn(
+                  "text-2xl font-semibold",
+                  topup.status === "unpaid" ? "text-ink-3" : "text-ink",
+                )}
+              >
                 <Fish minor={topup.creditMinor} signed />
               </p>
               <StatusChip tone={topupState(topup).tone} dot>
@@ -87,11 +113,13 @@ function Topup({ user, id }: { user: SessionUser; id: string }) {
               <MorphLabel fit={false}>
                 {topup.status === "credited"
                   ? `已记进你的🐟额，${clockSeconds(topup.creditedAt ?? topup.createdAt)} 到账。`
-                  : topup.status === "unpaid"
-                    ? "没有查到这笔转入。如果已经在 Credit 站确认过，请点重新查询。"
-                    : query.isFetching
-                      ? "正在向 Credit 站确认…"
-                      : "等你在 Credit 站确认。"}
+                  : mismatch
+                    ? "Credit 站的回复和这笔转入对不上，站长会核对。先不要再付一次。"
+                    : topup.status === "unpaid"
+                      ? `没有查到这笔转入。在 Credit 站付过的，点重新查询${canAgain ? "；没付过的，重新转入一笔就行" : ""}。`
+                      : query.isFetching
+                        ? "正在向 Credit 站确认…"
+                        : "等你在 Credit 站确认。"}
               </MorphLabel>
             </p>
             <Reveal show={topup.status === "credited" && from !== null}>
@@ -107,7 +135,7 @@ function Topup({ user, id }: { user: SessionUser; id: string }) {
                 </ButtonLink>
               )}
             </Reveal>
-            <Reveal show={payable || topup.status === "unpaid"}>
+            <Reveal show={payable || topup.status === "unpaid" || mismatch}>
               <div className="flex flex-wrap items-center gap-2">
                 {payable && (
                   <Button
@@ -119,8 +147,14 @@ function Topup({ user, id }: { user: SessionUser; id: string }) {
                     {pay.isPending ? "正在打开…" : "去 Credit 站确认"}
                   </Button>
                 )}
-                {topup.status === "unpaid" && (
+                {mismatch && (
+                  <CopyLabelButton value={topup.businessNo}>
+                    复制本站业务号
+                  </CopyLabelButton>
+                )}
+                {unpaid && (
                   <Button
+                    variant="primary"
                     onClick={() => void query.refetch()}
                     aria-disabled={query.isFetching || undefined}
                   >
@@ -132,6 +166,9 @@ function Topup({ user, id }: { user: SessionUser; id: string }) {
                     重新查询
                   </Button>
                 )}
+                <RevealInline show={canAgain}>
+                  <Button onClick={() => setAgainOpen(true)}>重新转入</Button>
+                </RevealInline>
               </div>
             </Reveal>
             <Reveal show={Boolean(error)}>
@@ -149,57 +186,30 @@ function Topup({ user, id }: { user: SessionUser; id: string }) {
 
           <PageSection
             title="订单"
-            description="询问这笔转入时，提供本站业务号即可。"
+            description="向站长询问这笔转入时，提供本站业务号。"
           >
             <InfoList
               items={[
-                {
-                  label: "本站业务号",
-                  value: (
-                    <span className="font-mono text-sm">
-                      {topup.businessNo}
-                    </span>
-                  ),
-                  action: (
-                    <CopyButton value={topup.businessNo} label="本站业务号" />
-                  ),
-                },
-                {
-                  label: "Credit 订单号",
-                  value: topup.externalOrderId ? (
-                    <span className="font-mono text-sm">
-                      {topup.externalOrderId}
-                    </span>
-                  ) : (
-                    <span className="text-ink-3">尚未收到</span>
-                  ),
-                  action: topup.externalOrderId ? (
-                    <CopyButton
-                      value={topup.externalOrderId}
-                      label="Credit 订单号"
-                    />
-                  ) : undefined,
-                },
+                ...orderRows(topup),
                 {
                   label: "Credit 扣除",
-                  value: `${fishText(topup.debitMinor)} LDC`,
-                },
-                {
-                  label: "流转费",
-                  value: `${fishText(topup.feeMinor)} LDC（${topup.feePercent}%）`,
-                },
-                { label: "到账", value: <Fish minor={topup.creditMinor} /> },
-                {
-                  label: "下单时间",
-                  value: (
-                    <span title={fullTime(topup.createdAt)}>
-                      {clockSeconds(topup.createdAt)}
-                    </span>
-                  ),
+                  value: `${fishText(topup.debitMinor)} LDC，含流转费 ${fishText(topup.feeMinor)} LDC（${topup.feePercent}%）`,
                 },
               ]}
             />
           </PageSection>
+          {balance && (
+            <TopupDialog
+              // Another 转入 opened from this one's page starts anew.
+              key={topup.id}
+              open={againOpen}
+              onClose={() => setAgainOpen(false)}
+              user={user}
+              settings={balance.settings}
+              plusOnly={!balance.plus.topupOpen}
+              prefill={fishText(topup.creditMinor)}
+            />
+          )}
         </Page>
       )}
     </PageLoad>

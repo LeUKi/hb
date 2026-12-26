@@ -297,7 +297,10 @@ export const fishChaptersOf = (topupOpen: boolean): HelpChapter[] => [
                 Credit 站。
               </li>
             </ul>
-            <p>转出去不能撤回，要退只能请对方转回来。备注对方看得到。</p>
+            <p>
+              转出去不能撤回。要退只能请对方转回来，对方也开通了🐟额 PLUS
+              才转得了。备注对方看得到。
+            </p>
           </>
         ),
       },

@@ -77,11 +77,16 @@ export const balanceKeys = {
     [...balanceKeys.all(identity), "api-keys", id] as const,
 };
 
-export function useBalancePages(userId: string, filter: BalanceFilter) {
+/** `enabled` false: not asked for yet (one's own page may need it later). */
+export function useBalancePages(
+  userId: string,
+  filter: BalanceFilter,
+  enabled = true,
+) {
   const session = useMerchantIdentity(userId);
   return useInfiniteQuery({
     queryKey: balanceKeys.list(session.identity, filter),
-    enabled: session.enabled,
+    enabled: session.enabled && enabled,
     initialPageParam: null as string | null,
     queryFn: async ({ pageParam, signal }) =>
       session.read<BalancePage>(

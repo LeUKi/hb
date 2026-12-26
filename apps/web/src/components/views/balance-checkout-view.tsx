@@ -6,14 +6,20 @@ import {
   useCheckout,
   useCheckoutActions,
 } from "../../lib/balance";
+import { cn } from "../../lib/cn";
 import { clockSeconds, fullTime } from "../../lib/roster-time";
 import { type SessionUser, useSessionUser } from "../../lib/session";
-import { checkoutState, checkoutSteps } from "../balance/states";
+import { orderRows } from "../balance/order-rows";
+import {
+  checkoutMismatch,
+  checkoutState,
+  checkoutSteps,
+} from "../balance/states";
 import { CheckoutReceipts } from "../balance/transfer";
 import { InfoList, Page, PageHeader, PageSection, Panel } from "../page/page";
 import { PageLoad, queryLoad } from "../page/page-state";
 import { Button } from "../ui/button";
-import { CopyButton } from "../ui/copy-button";
+import { CopyLabelButton } from "../ui/copy-button";
 import { fishText } from "../ui/fish";
 import { MorphLabel } from "../ui/morph-label";
 import { Reveal } from "../ui/reveal";
@@ -42,8 +48,11 @@ function Checkout({ user, id }: { user: SessionUser; id: string }) {
       <MessageView title="没有找到这笔付款" text="编号不对，或者不是你付的。" />
     );
   const checkout = query.data?.checkout;
+  const mismatch = checkout !== undefined && checkoutMismatch(checkout);
   const payable =
-    checkout?.status === "pending" && Date.now() < checkout.payableUntil;
+    !mismatch &&
+    checkout?.status === "pending" &&
+    Date.now() < checkout.payableUntil;
   const again = async () => {
     setError(null);
     try {
@@ -68,11 +77,20 @@ function Checkout({ user, id }: { user: SessionUser; id: string }) {
           <PageHeader
             back={{ label: "🐟额", href: "/balance" }}
             title={`付给 @${checkout.counterpart.username} 的收银台`}
-            description={clockSeconds(checkout.createdAt)}
+            description={
+              <span title={fullTime(checkout.createdAt)}>
+                {clockSeconds(checkout.createdAt)}
+              </span>
+            }
           />
-          <Panel className="grid gap-4 p-5">
+          <Panel className="flex flex-col gap-4 p-5">
             <div className="flex flex-wrap items-center justify-between gap-3">
-              <p className="text-2xl font-semibold text-ink tabular-nums">
+              <p
+                className={cn(
+                  "text-2xl font-semibold tabular-nums",
+                  checkout.status === "unpaid" ? "text-ink-3" : "text-ink",
+                )}
+              >
                 {fishText(checkout.amountMinor)} LDC
               </p>
               <StatusChip tone={checkoutState(checkout).tone} dot>
@@ -83,14 +101,16 @@ function Checkout({ user, id }: { user: SessionUser; id: string }) {
               <MorphLabel fit={false}>
                 {checkout.status === "paid"
                   ? `已付到 @${checkout.counterpart.username} 的 LDC 商户。`
-                  : checkout.status === "unpaid"
-                    ? "没有查到这笔付款。如果已经在 Credit 站确认过，请点重新查询。"
-                    : query.isFetching
-                      ? "正在向 Credit 站确认…"
-                      : "等你在 Credit 站确认。"}
+                  : mismatch
+                    ? `Credit 站的回复和这笔付款对不上。先不要再付一次，请 @${checkout.counterpart.username} 看看 Credit 站有没有收到。`
+                    : checkout.status === "unpaid"
+                      ? "没有查到这笔付款。在 Credit 站付过的，点重新查询。"
+                      : query.isFetching
+                        ? "正在向 Credit 站确认…"
+                        : "等你在 Credit 站确认。"}
               </MorphLabel>
             </p>
-            <Reveal show={payable || checkout.status === "unpaid"}>
+            <Reveal show={payable || checkout.status === "unpaid" || mismatch}>
               <div className="flex flex-wrap items-center gap-2">
                 {payable && (
                   <Button
@@ -102,7 +122,12 @@ function Checkout({ user, id }: { user: SessionUser; id: string }) {
                     {pay.isPending ? "正在打开…" : "去 Credit 站确认"}
                   </Button>
                 )}
-                {checkout.status === "unpaid" && (
+                {mismatch && (
+                  <CopyLabelButton value={checkout.businessNo}>
+                    复制本站业务号
+                  </CopyLabelButton>
+                )}
+                {(checkout.status === "unpaid" || mismatch) && (
                   <Button
                     onClick={() => void query.refetch()}
                     aria-disabled={query.isFetching || undefined}
@@ -136,40 +161,7 @@ function Checkout({ user, id }: { user: SessionUser; id: string }) {
           >
             <InfoList
               items={[
-                {
-                  label: "本站业务号",
-                  value: (
-                    <span className="font-mono text-sm">
-                      {checkout.businessNo}
-                    </span>
-                  ),
-                  action: (
-                    <CopyButton
-                      value={checkout.businessNo}
-                      label="本站业务号"
-                    />
-                  ),
-                },
-                {
-                  label: "Credit 订单号",
-                  value: checkout.externalOrderId ? (
-                    <span className="font-mono text-sm">
-                      {checkout.externalOrderId}
-                    </span>
-                  ) : (
-                    <span className="text-ink-3">尚未收到</span>
-                  ),
-                  action: checkout.externalOrderId ? (
-                    <CopyButton
-                      value={checkout.externalOrderId}
-                      label="Credit 订单号"
-                    />
-                  ) : undefined,
-                },
-                {
-                  label: "付多少",
-                  value: `${fishText(checkout.amountMinor)} LDC`,
-                },
+                ...orderRows(checkout),
                 {
                   label: "对方实收",
                   value: (
@@ -178,15 +170,9 @@ function Checkout({ user, id }: { user: SessionUser; id: string }) {
                     </span>
                   ),
                 },
-                { label: "备注", value: checkout.remark ?? "未填写" },
-                {
-                  label: "下单时间",
-                  value: (
-                    <span title={fullTime(checkout.createdAt)}>
-                      {clockSeconds(checkout.createdAt)}
-                    </span>
-                  ),
-                },
+                ...(checkout.remark
+                  ? [{ label: "备注", value: checkout.remark }]
+                  : []),
               ]}
             />
           </PageSection>

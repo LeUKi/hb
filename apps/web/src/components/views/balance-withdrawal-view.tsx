@@ -1,19 +1,26 @@
 import type { BalanceWithdrawal } from "@hb/contracts";
+import { ExternalLink } from "lucide-react";
+import { useState } from "react";
 import { ActivityRequestError } from "../../lib/activities";
-import { useWithdrawal } from "../../lib/balance";
+import { useBalancePages, useWithdrawal } from "../../lib/balance";
 import type { PaymentStep } from "../../lib/payments";
 import { clockSeconds, fullTime } from "../../lib/roster-time";
 import { type SessionUser, useSessionUser } from "../../lib/session";
+import { orderRows } from "../balance/order-rows";
 import {
+  CREDIT_URL,
   withdrawalStatusText,
   withdrawalStatusTone,
   withdrawalWaitText,
 } from "../balance/states";
+import { WithdrawDialog } from "../balance/withdraw-dialog";
 import { InfoList, Page, PageHeader, PageSection, Panel } from "../page/page";
 import { PageLoad, queryLoad } from "../page/page-state";
-import { CopyButton } from "../ui/copy-button";
+import { Button } from "../ui/button";
+import { ButtonLink } from "../ui/button-link";
 import { Fish, fishText } from "../ui/fish";
 import { MorphLabel } from "../ui/morph-label";
+import { Reveal, RevealInline } from "../ui/reveal";
 import { StatusChip } from "../ui/status-chip";
 import { MessageView } from "./message-view";
 import { Timeline } from "./payment-view";
@@ -70,7 +77,8 @@ function withdrawalSteps(withdrawal: BalanceWithdrawal): PaymentStep[] {
     steps.push({
       at: withdrawal.createdAt,
       title: "发放中",
-      detail: withdrawalWaitText(withdrawal),
+      // What it waits for is said above, once.
+      detail: `发到${accountOf(withdrawal)}`,
       tone: "now",
     });
   return steps;
@@ -88,6 +96,17 @@ export function BalanceWithdrawalView({ id }: { id: string }) {
 
 function Withdrawal({ user, id }: { user: SessionUser; id: string }) {
   const query = useWithdrawal(user.id, id);
+  const [againOpen, setAgainOpen] = useState(false);
+  // 再转出一次: one's own that Credit 站 turned down, where trying again
+  // can help. What it takes (可用, the most one may be) is read only then.
+  const failed = query.data?.withdrawal;
+  const again =
+    failed?.status === "failed" &&
+    !failed.verification &&
+    failed.failure !== "self_payment";
+  const balance = useBalancePages(user.id, "all", again).data?.pages[0];
+  const canAgain = again && balance?.settings.withdrawEnabled === true;
+  const toRegister = again && failed.failure === "recipient";
   if (query.error instanceof ActivityRequestError && query.error.status === 404)
     return (
       <MessageView
@@ -103,9 +122,13 @@ function Withdrawal({ user, id }: { user: SessionUser; id: string }) {
           <PageHeader
             back={{ label: "🐟额", href: "/balance" }}
             title={titleOf(withdrawal)}
-            description={clockSeconds(withdrawal.createdAt)}
+            description={
+              <span title={fullTime(withdrawal.createdAt)}>
+                {clockSeconds(withdrawal.createdAt)}
+              </span>
+            }
           />
-          <Panel className="grid gap-4 p-5">
+          <Panel className="flex flex-col gap-4 p-5">
             <div className="flex flex-wrap items-center justify-between gap-3">
               {/* 转出失败: nothing left 🐟额, so it reads as nothing taken. */}
               <p
@@ -137,6 +160,26 @@ function Withdrawal({ user, id }: { user: SessionUser; id: string }) {
                     : withdrawalWaitText(withdrawal)}
               </MorphLabel>
             </p>
+            <Reveal show={toRegister || canAgain}>
+              <div className="flex flex-wrap items-center gap-2">
+                {/* First things first: signing in there once is what the
+                    next try needs. */}
+                {toRegister && (
+                  <ButtonLink href={CREDIT_URL} variant="primary" size="md">
+                    去登录 Credit 站
+                    <ExternalLink aria-hidden="true" />
+                  </ButtonLink>
+                )}
+                <RevealInline show={canAgain}>
+                  <Button
+                    variant={toRegister ? "secondary" : "primary"}
+                    onClick={() => setAgainOpen(true)}
+                  >
+                    再转出一次
+                  </Button>
+                </RevealInline>
+              </div>
+            </Reveal>
           </Panel>
 
           <PageSection title="经过">
@@ -147,60 +190,22 @@ function Withdrawal({ user, id }: { user: SessionUser; id: string }) {
 
           <PageSection
             title="订单"
-            description="询问这笔转出时，提供本站业务号即可。"
+            description="向站长询问这笔转出时，提供本站业务号。"
           >
-            <InfoList
-              items={[
-                {
-                  label: "本站业务号",
-                  value: (
-                    <span className="font-mono text-sm">
-                      {withdrawal.businessNo}
-                    </span>
-                  ),
-                  action: (
-                    <CopyButton
-                      value={withdrawal.businessNo}
-                      label="本站业务号"
-                    />
-                  ),
-                },
-                {
-                  label: "Credit 订单号",
-                  value: withdrawal.externalOrderId ? (
-                    <span className="font-mono text-sm">
-                      {withdrawal.externalOrderId}
-                    </span>
-                  ) : (
-                    <span className="text-ink-3">尚未收到</span>
-                  ),
-                  action: withdrawal.externalOrderId ? (
-                    <CopyButton
-                      value={withdrawal.externalOrderId}
-                      label="Credit 订单号"
-                    />
-                  ) : undefined,
-                },
-                // What arrives is Credit's to say (it may take 分发费).
-                {
-                  label: "转出数量",
-                  value: <Fish minor={withdrawal.debitMinor} />,
-                },
-                {
-                  label: "收款账户",
-                  value: `@${withdrawal.recipientUsername}`,
-                },
-                {
-                  label: "申请时间",
-                  value: (
-                    <span title={fullTime(withdrawal.createdAt)}>
-                      {clockSeconds(withdrawal.createdAt)}
-                    </span>
-                  ),
-                },
-              ]}
-            />
+            <InfoList items={orderRows(withdrawal)} />
           </PageSection>
+          {balance && (
+            <WithdrawDialog
+              // Another 转出 opened from this one's page starts anew.
+              key={withdrawal.id}
+              open={againOpen}
+              onClose={() => setAgainOpen(false)}
+              user={user}
+              settings={balance.settings}
+              availableMinor={balance.account.availableMinor}
+              prefill={fishText(withdrawal.debitMinor)}
+            />
+          )}
         </Page>
       )}
     </PageLoad>
