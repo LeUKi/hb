@@ -571,6 +571,9 @@ test.describe("打赏", () => {
     await expect(
       page.getByRole("link", { name: "去配置商户" }),
     ).toHaveAttribute("href", "/merchant");
+    // Each set of choices says what it chooses.
+    await expect(page.getByText("样式", { exact: true })).toBeVisible();
+    await expect(page.getByText("这张卡贴在哪")).toBeVisible();
     const accent = () =>
       tipCard(page).evaluate((card) =>
         (card as HTMLElement).style.getPropertyValue("--tp-accent"),

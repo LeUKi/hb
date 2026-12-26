@@ -344,24 +344,27 @@ function EditorForm({
             placeholder="比如：个人页、某个帖子"
           />
         </Field>
-        <ChoiceCards
-          label="样式"
-          value={form.style}
-          columns={2}
-          onChange={(style) => edit({ style })}
-          options={[
-            {
-              value: "simple",
-              title: "简洁",
-              description: "只占一行，适合个人页这样的窄地方",
-            },
-            {
-              value: "standard",
-              title: "标准",
-              description: "列出几个数额，还能显示目标、最近打赏和总榜",
-            },
-          ]}
-        />
+        <div className="grid gap-2">
+          <span className="text-sm font-medium text-ink-2">样式</span>
+          <ChoiceCards
+            label="样式"
+            value={form.style}
+            columns={2}
+            onChange={(style) => edit({ style })}
+            options={[
+              {
+                value: "simple",
+                title: "简洁",
+                description: "只占一行，适合个人页这样的窄地方",
+              },
+              {
+                value: "standard",
+                title: "标准",
+                description: "列出几个数额，还能显示目标、最近打赏和总榜",
+              },
+            ]}
+          />
+        </div>
         <div className="grid gap-2">
           <span className="text-sm font-medium text-ink-2">配色</span>
           <div className="flex gap-2">
@@ -403,7 +406,7 @@ function EditorForm({
           {form.amounts.map((item, index) => (
             <div
               key={item.id}
-              className="grid grid-cols-[6rem_minmax(0,1fr)_auto_auto] items-center gap-2"
+              className="grid grid-cols-[5.5rem_minmax(0,1fr)_5rem_auto] items-center gap-2"
             >
               <TextInput
                 aria-label={`第 ${index + 1} 个数额`}
@@ -436,6 +439,7 @@ function EditorForm({
               <Button
                 size="xs"
                 variant={form.defaultIndex === index ? "primary" : "ghost"}
+                className="justify-self-center"
                 onClick={() => edit({ defaultIndex: index })}
               >
                 {form.defaultIndex === index ? "默认" : "设为默认"}
@@ -521,21 +525,29 @@ function EditorForm({
             onChange={(showTop) => edit({ showTop })}
           />
         </div>
-        <ChoiceCards
-          label="关联（选填，方便你看打赏从哪来）"
-          value={form.link}
-          columns={2}
-          onChange={(link) => edit({ link })}
-          options={[
-            { value: "none", title: "不关联", description: "只看合计" },
-            {
-              value: "profile",
-              title: "我的个人页",
-              description: "贴在“关于我”里",
-            },
-            { value: "topic", title: "社区帖子", description: "贴帖子链接" },
-          ]}
-        />
+        <div className="grid gap-2">
+          <span className="flex flex-wrap items-baseline gap-x-2 text-sm font-medium text-ink-2">
+            这张卡贴在哪
+            <span className="text-xs font-normal text-ink-3">
+              只有你看得到，方便你看打赏从哪来
+            </span>
+          </span>
+          <ChoiceCards
+            label="这张卡贴在哪"
+            value={form.link}
+            columns={3}
+            onChange={(link) => edit({ link })}
+            options={[
+              { value: "none", title: "不关联", description: "不记贴在哪里" },
+              {
+                value: "profile",
+                title: "我的个人页",
+                description: "贴在“关于我”里",
+              },
+              { value: "topic", title: "社区帖子", description: "贴帖子链接" },
+            ]}
+          />
+        </div>
         {form.link === "topic" && (
           <Field label="帖子链接" htmlFor={ids.topic}>
             <TextInput
