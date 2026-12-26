@@ -586,10 +586,9 @@ test.describe("红包记录", () => {
       const roster = await x("名单「口令直发」");
       const stats = await x("尝试统计「口令直发」");
       const payments = await x("付款记录「口令直发」");
-      expect([edit, stats, roster, payments]).toEqual(
-        [edit, stats, roster, payments].toSorted(
-          (a, b) => Number(a) - Number(b),
-        ),
+      const inOrder = [edit, stats, roster, payments];
+      expect(inOrder).toEqual(
+        [...inOrder].sort((a, b) => Number(a) - Number(b)),
       );
       expect(await x("名单「口令鱼额」")).toBe(roster);
       expect(await x("尝试统计「口令鱼额」")).toBe(stats);
@@ -693,6 +692,72 @@ test.describe("红包记录的筛选", () => {
     expect(statuses.slice(before).every((status) => status === "all")).toBe(
       true,
     );
+  });
+});
+
+test.describe("红包记录的搜索", () => {
+  test("超过 20 个才有搜索框：按标题找，词写进地址，没找到时这样写", async ({
+    page,
+  }) => {
+    await mockSession(page, viewer);
+    await mockHistory(page);
+    await page.route("**/api/me/history-summary", (route) =>
+      route.fulfill({
+        json: { ...summary, initiatedCount: 25, participatedCount: 20 },
+      }),
+    );
+    const asked: string[] = [];
+    const rows = ["周末红包", "周末聚会", "猜数字"].map((title, index) =>
+      sent(`${index + 1}1111111-1111-4111-8111-111111111111`, title),
+    );
+    await page.route("**/api/me/activities?**", (route) => {
+      const q = new URL(route.request().url()).searchParams.get("q") ?? "";
+      asked.push(q);
+      const items = rows.filter((row) => row.title.includes(q));
+      return route.fulfill({
+        json: {
+          items,
+          nextCursor: null,
+          total: items.length,
+          statusCounts: { ...statusCounts, draft: 0, all: items.length },
+        } satisfies ActivityList,
+      });
+    });
+    await openApp(page, "/history?tab=joined");
+    const box = page.getByRole("searchbox", { name: "搜索红包记录" });
+    // 20 are one batch: looked through at a glance.
+    await expect(page.getByText("读书会红包")).toBeVisible();
+    await expect(box).toHaveCount(0);
+    await page.getByRole("button", { name: /我发的/ }).click();
+    await expect(box).toBeVisible();
+    await expect(page.getByText("共 3 个")).toBeVisible();
+    await box.fill("周末");
+    await expect(page.getByText("找到 2 个")).toBeVisible();
+    await expect(page.getByText("猜数字")).toHaveCount(0);
+    await expect(page).toHaveURL(new RegExp(`q=${encodeURIComponent("周末")}`));
+    // Letters on their way to 汉字 are not searched for.
+    await box.dispatchEvent("compositionstart");
+    await box.fill("周末ju");
+    await page.waitForTimeout(500);
+    expect(asked).not.toContain("周末ju");
+    await box.fill("周末聚");
+    await box.dispatchEvent("compositionend");
+    await expect(page.getByText("找到 1 个")).toBeVisible();
+    // Kept with the filter, over a reload too.
+    await box.fill("没有");
+    await expect(page.getByText("没有找到相关的红包")).toBeVisible();
+    await expect(page.getByText("换个词再搜。")).toBeVisible();
+    await page
+      .getByRole("group", { name: "状态筛选" })
+      .getByRole("button", { name: /进行中/ })
+      .click();
+    await expect(page.getByText("换个词，或者换个筛选看看。")).toBeVisible();
+    await page.reload();
+    await expect(box).toHaveValue("没有");
+    await expect(page.getByText("没有找到相关的红包")).toBeVisible();
+    await box.fill("");
+    await expect(page.getByText("共 3 个")).toBeVisible();
+    await expect(page).not.toHaveURL(/q=/);
   });
 });
 

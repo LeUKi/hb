@@ -1,7 +1,7 @@
 import type { MyRaise } from "@hb/contracts";
 import { ChevronRight, LayoutGrid, Plus } from "lucide-react";
 import { AnimatePresence } from "motion/react";
-import { useEffect, useState } from "react";
+import { type CompositionEvent, useEffect, useRef, useState } from "react";
 import { useHistorySummary } from "../../lib/activities";
 import { statusOf as plainStatusOf } from "../../lib/hongbao-text";
 import { myRaiseText, useMyRaises } from "../../lib/raise";
@@ -27,7 +27,7 @@ import {
   ResultLoad,
   resultOf,
 } from "../page/page-state";
-import { useSearchChoice } from "../shell/use-search-choice";
+import { useSearchChoice, useSearchText } from "../shell/use-search-choice";
 import { Button } from "../ui/button";
 import { Segmented } from "../ui/field";
 import { MiniEnvelope } from "../ui/mini-envelope";
@@ -35,6 +35,7 @@ import { RollingText } from "../ui/morph-label";
 import { ListItem, Reveal } from "../ui/reveal";
 import { radius, Squircle } from "../ui/squircle";
 import { StatusChip } from "../ui/status-chip";
+import { SearchBox, useSettled } from "./admin/admin-frame";
 
 /** 我加注的 is there once this account has added to one (§3.6). */
 type Tab = "sent" | "joined" | "raised";
@@ -49,11 +50,50 @@ type JoinedFilter = Exclude<Filter, "draft">;
 const asked = <F extends string>(filter: F) =>
   filter === "ended" ? ("finished" as const) : (filter as Exclude<F, "ended">);
 
-/** A list's filter; off screen, the one it was last shown with: not read anew. */
-function useListFilter<F extends Filter>(filter: F, shown: boolean) {
-  const [last, setLast] = useState(filter);
-  if (shown && last !== filter) setLast(filter);
-  return shown ? filter : last;
+/** What a list is read by; off screen, what it last was: not read anew. */
+function useWhileShown<T extends string>(value: T, shown: boolean) {
+  const [last, setLast] = useState(value);
+  if (shown && last !== value) setLast(value);
+  return shown ? value : last;
+}
+
+/** Past one batch, looking through a list takes a search. */
+const SEARCH_ABOVE = 20;
+/** As long as the server takes: a link's emoji are twelve letters each. */
+const SEARCH_MAX = 500;
+
+/**
+ * What the box holds, and what is searched for: that once typing pauses,
+ * kept in the address. Letters still being composed (拼音) are no words yet.
+ */
+function useListSearch() {
+  const [q, setQ] = useSearchText("q");
+  const [typed, setTyped] = useState(q);
+  const [words, setWords] = useState(q);
+  const composing = useRef(false);
+  const settled = useSettled(words.trim());
+  // biome-ignore lint/correctness/useExhaustiveDependencies: once per search
+  useEffect(() => {
+    if (settled !== q) setQ(settled);
+  }, [settled]);
+  return {
+    q: settled,
+    typed,
+    type: (next: string) => {
+      setTyped(next);
+      if (!composing.current) setWords(next);
+    },
+    /** On what is around the box: they rise from it. */
+    compose: {
+      onCompositionStart: () => {
+        composing.current = true;
+      },
+      onCompositionEnd: (event: CompositionEvent) => {
+        composing.current = false;
+        setWords((event.target as HTMLInputElement).value);
+      },
+    },
+  };
 }
 
 function JoinedRow({ item }: { item: JoinedRecord }) {
@@ -108,6 +148,15 @@ function RaisedRow({ item }: { item: MyRaise }) {
   );
 }
 
+function NothingFound({ filtered }: { filtered: boolean }) {
+  return (
+    <EmptyNote
+      title="没有找到相关的红包"
+      text={filtered ? "换个词，或者换个筛选看看。" : "换个词再搜。"}
+    />
+  );
+}
+
 /**
  * /history 红包记录: what this account sent (drafts included; the sender's
  * pages from each row) and what it took part in (claims and sign-ups, with
@@ -142,16 +191,31 @@ function History({ user }: { user: SessionUser }) {
     chosen === "raised" && summary.data && raisedCount === 0 ? "sent" : chosen;
   // Both are read, so either tab shows at once; only the one on screen
   // polls (sweep 2026-11-21).
-  const sentFilter = useListFilter<SentFilter>(
+  const search = useListSearch();
+  // One that came in the address keeps its box, emptied too.
+  const [searching] = useState(search.q !== "");
+  const sentSearch = useWhileShown(search.q, tab === "sent");
+  const joinedSearch = useWhileShown(search.q, tab === "joined");
+  const sentFilter = useWhileShown<SentFilter>(
     filter === "waiting" ? "all" : filter,
     tab === "sent",
   );
-  const joinedFilter = useListFilter<JoinedFilter>(
+  const joinedFilter = useWhileShown<JoinedFilter>(
     filter === "draft" ? "all" : filter,
     tab === "joined",
   );
-  const sent = useSentPages(user.id, asked(sentFilter), tab === "sent");
-  const joined = useJoinedPages(user.id, asked(joinedFilter), tab === "joined");
+  const sent = useSentPages(
+    user.id,
+    asked(sentFilter),
+    tab === "sent",
+    sentSearch,
+  );
+  const joined = useJoinedPages(
+    user.id,
+    asked(joinedFilter),
+    tab === "joined",
+    joinedSearch,
+  );
   const raised = useMyRaises(user.id, tab === "raised");
   const query = tab === "sent" ? sent : tab === "joined" ? joined : raised;
   const list = useQueryLazyList({
@@ -193,9 +257,9 @@ function History({ user }: { user: SessionUser }) {
   // What the list area shows: which list, and whether it has rows.
   const shown =
     tab === "sent"
-      ? `sent:${sentFilter}:${sentRecords.length === 0 ? "empty" : "rows"}`
+      ? `sent:${sentFilter}:${sentSearch}:${sentRecords.length === 0 ? "empty" : "rows"}`
       : tab === "joined"
-        ? `joined:${joinedFilter}:${joinedRecords.length === 0 ? "empty" : "rows"}`
+        ? `joined:${joinedFilter}:${joinedSearch}:${joinedRecords.length === 0 ? "empty" : "rows"}`
         : "raised";
 
   return (
@@ -267,7 +331,8 @@ function History({ user }: { user: SessionUser }) {
                         {
                           value: "waiting" as const,
                           label: "还没到账",
-                          count: waitingCount,
+                          // Of them all, not of what a search found.
+                          count: joinedSearch ? undefined : waitingCount,
                         },
                       ]
                     : []),
@@ -296,10 +361,36 @@ function History({ user }: { user: SessionUser }) {
               />
             )}
           </Reveal>
+          <Reveal
+            show={
+              tab !== "raised" &&
+              (searching ||
+                search.q !== "" ||
+                ((tab === "sent"
+                  ? totals?.initiatedCount
+                  : totals?.participatedCount) ?? 0) > SEARCH_ABOVE)
+            }
+          >
+            <div className="flex" {...search.compose}>
+              <SearchBox
+                label="搜索红包记录"
+                placeholder={
+                  tab === "joined"
+                    ? "搜索标题、红包作者或红包链接"
+                    : "搜索标题或红包链接"
+                }
+                maxLength={SEARCH_MAX}
+                value={search.typed}
+                onChange={search.type}
+              />
+            </div>
+          </Reveal>
         </div>
         <ResultLoad id={shown} load={resultOf(query)}>
           {tab === "sent" ? (
-            sentRecords.length === 0 ? (
+            sentRecords.length === 0 && sentSearch ? (
+              <NothingFound filtered={sentFilter !== "all"} />
+            ) : sentRecords.length === 0 ? (
               <EmptyNote
                 title={
                   sentCounts.all === 0 ? "还没有发过红包" : "没有符合条件的红包"
@@ -330,7 +421,10 @@ function History({ user }: { user: SessionUser }) {
                     ))}
                   </AnimatePresence>
                 </Panel>
-                <LazyListEnd list={list} done={`共 ${sentTotal} 个`} />
+                <LazyListEnd
+                  list={list}
+                  done={`${sentSearch ? "找到" : "共"} ${sentTotal} 个`}
+                />
               </>
             )
           ) : tab === "raised" ? (
@@ -344,6 +438,8 @@ function History({ user }: { user: SessionUser }) {
               </Panel>
               <LazyListEnd list={list} done={`共 ${raisedCount} 笔`} />
             </>
+          ) : joinedRecords.length === 0 && joinedSearch ? (
+            <NothingFound filtered={joinedFilter !== "all"} />
           ) : joinedRecords.length === 0 && joinedCounts.all > 0 ? (
             <EmptyNote
               title={
@@ -374,7 +470,10 @@ function History({ user }: { user: SessionUser }) {
                   ))}
                 </AnimatePresence>
               </Panel>
-              <LazyListEnd list={list} done={`共 ${joinedTotal} 个`} />
+              <LazyListEnd
+                list={list}
+                done={`${joinedSearch ? "找到" : "共"} ${joinedTotal} 个`}
+              />
             </>
           )}
         </ResultLoad>

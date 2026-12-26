@@ -650,7 +650,7 @@ describe("production presentation queries", () => {
       );
     const all = await waiting();
     expect(all).toMatchObject({ total: 3, statusCounts: { all: 3 } });
-    expect(all.items.map((item) => item.kind).toSorted()).toEqual([
+    expect(all.items.map((item) => item.kind).sort()).toEqual([
       "claim",
       "claim",
       "registration",

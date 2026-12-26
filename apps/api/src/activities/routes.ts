@@ -149,7 +149,9 @@ function historyFilters(
     throw new ActivityError(400, "INVALID_STATUS", "红包状态无效");
   if (value.cursor !== undefined && typeof value.cursor !== "string")
     throw new ActivityError(400, "INVALID_CURSOR", "分页标识无效");
-  return { type: type.data, status, cursor: value.cursor };
+  if (value.q !== undefined && typeof value.q !== "string")
+    throw new ActivityError(400, "INVALID_SEARCH", "搜索内容无效");
+  return { type: type.data, status, cursor: value.cursor, q: value.q };
 }
 const historyQuery = validator(
   "query",

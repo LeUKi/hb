@@ -67,14 +67,17 @@ export function useSentPages(
   userId: string,
   status: SentFilter,
   live: boolean,
+  /** Part of a name, or a link (the page's search). */
+  q = "",
 ) {
   return useInfiniteQuery({
-    queryKey: [...activityKeys.mine(userId), "pages", status],
+    queryKey: [...activityKeys.mine(userId), "pages", status, q],
     initialPageParam: null as string | null,
     queryFn: async ({ pageParam, signal }) => {
       const query: ActivityHistoryFilters & { cursor?: string } = {
         type: "all",
         status,
+        ...(q ? { q } : {}),
         ...(pageParam ? { cursor: pageParam } : {}),
       };
       return readResponse<ActivityList>(
@@ -105,9 +108,11 @@ export function useJoinedPages(
   userId: string,
   filter: JoinedFilter,
   live: boolean,
+  /** Part of a name, a 红包作者's too, or a link (the page's search). */
+  q = "",
 ) {
   return useInfiniteQuery({
-    queryKey: [...claimKeys.participations(userId), "pages", filter],
+    queryKey: [...claimKeys.participations(userId), "pages", filter, q],
     initialPageParam: null as string | null,
     queryFn: async ({ pageParam, signal }) =>
       readResponse<ParticipationList>(
@@ -116,6 +121,7 @@ export function useJoinedPages(
             type: "all",
             status: filter === "waiting" ? "all" : filter,
             ...(filter === "waiting" ? { payout: "waiting" } : {}),
+            ...(q ? { q } : {}),
             ...(pageParam ? { cursor: pageParam } : {}),
           }).toString()}`,
           { signal, cache: "no-store" },

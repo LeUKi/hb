@@ -47,6 +47,11 @@ import {
   historyStatusTotal,
   rewardFilterSql,
 } from "./history-query";
+import {
+  recordSearch,
+  recordSearchScope,
+  recordSearchSql,
+} from "./record-search";
 import { activityStatus, rewardSummary } from "./service";
 import { type ActivityRow, findActivity, ownedActivity } from "./storage";
 
@@ -375,7 +380,8 @@ export async function listParticipations(
   const type = filters.type ?? "all";
   const status = filters.status ?? "all";
   const waiting = filters.payout === "waiting";
-  const scope = `participations:${userId}:${type}:${status}${waiting ? ":waiting" : ""}`;
+  const search = recordSearch(filters.q, env.APP_ORIGIN);
+  const scope = `participations:${userId}:${type}:${status}${waiting ? ":waiting" : ""}${recordSearchScope(search)}`;
   const before = cursor(cursorValue, scope);
   const history = sql`(
     SELECT 'registration' AS kind,r.id,r.activity_id,r.registered_at AS time FROM activity_registrations r WHERE r.user_id=${userId}
@@ -383,7 +389,11 @@ export async function listParticipations(
     SELECT 'claim' AS kind,c.id,c.activity_id,c.claimed_at AS time FROM claims c WHERE c.user_id=${userId}
       AND NOT EXISTS(SELECT 1 FROM activity_registrations r WHERE r.activity_id=c.activity_id AND r.user_id=c.user_id)
     ) h JOIN ${activities} ON ${activities.id}=h.activity_id`;
-  const base = and(isNull(activities.deletedAt), rewardFilterSql(type));
+  const base = and(
+    isNull(activities.deletedAt),
+    rewardFilterSql(type),
+    recordSearchSql(search, { author: true }),
+  );
   const counts = await db.all<{ status: ActivityStatus; count: number }>(
     sql`SELECT ${state} AS status,COUNT(*) AS count FROM ${history} WHERE ${base} GROUP BY ${state}`,
   );

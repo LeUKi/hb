@@ -156,6 +156,11 @@ import {
   publicDrawProof,
   sealQueue,
 } from "./random-proof";
+import {
+  recordSearch,
+  recordSearchScope,
+  recordSearchSql,
+} from "./record-search";
 import { raiseFaces, rosterPreview } from "./roster-preview";
 import { withSentStates } from "./sent-states";
 import {
@@ -900,7 +905,8 @@ export async function listActivities(
 ): Promise<ActivityList> {
   const type = filters.type ?? "all";
   const status = filters.status ?? "all";
-  const scope = `author:${authorId}:${type}:${status}`;
+  const search = recordSearch(filters.q, env.APP_ORIGIN);
+  const scope = `author:${authorId}:${type}:${status}${recordSearchScope(search)}`;
   let before: { createdAt: number; id: string; scope?: string } | undefined;
   if (cursor) {
     try {
@@ -935,6 +941,7 @@ export async function listActivities(
         eq(activities.authorId, authorId),
         isNull(activities.deletedAt),
         rewardFilterSql(type),
+        recordSearchSql(search),
       ),
     );
   const statusCounts = historyStatusCounts(

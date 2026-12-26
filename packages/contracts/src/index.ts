@@ -907,6 +907,11 @@ export type ActivityHistoryFilters = {
   type?: ActivityRewardFilter;
   /** finished: ended or archived (已结束 includes 已归档). */
   status?: ActivityStatus | "all" | "finished";
+  /**
+   * Part of a 红包's name (我参与的: or of its 红包作者's), or a pasted link of
+   * a 红包 or of the post it is in.
+   */
+  q?: string;
 };
 /** 我参与的 only: `waiting` keeps the rewards still on their way (还没到账). */
 export type ParticipationFilters = ActivityHistoryFilters & {

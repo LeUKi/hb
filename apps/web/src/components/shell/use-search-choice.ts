@@ -31,6 +31,30 @@ export function useSearchChoice<T extends string>(
 }
 
 /**
+ * Words kept in the address the same way (a list's search). Read as text:
+ * the router's own reading would make "100" a number.
+ */
+export function useSearchText(key: string) {
+  const router = useRouter();
+  const [value, setValue] = useState(
+    () =>
+      new URLSearchParams(router.state.location.searchStr).get(key)?.trim() ??
+      "",
+  );
+  const set = (next: string) => {
+    setValue(next);
+    const url = new URL(window.location.href);
+    if (next) url.searchParams.set(key, next);
+    else url.searchParams.delete(key);
+    router.history.replace(
+      `${url.pathname}${url.search}`,
+      router.history.location.state,
+    );
+  };
+  return [value, set] as const;
+}
+
+/**
  * A place inside a page kept in the address as a step of its own (a 红包
  * opened from a list, 三方积分's chosen row): read live, so Back and
  * Forward move it; `open` pushes a history entry and `close` goes back
