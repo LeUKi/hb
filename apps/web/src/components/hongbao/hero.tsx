@@ -311,21 +311,31 @@ export function HongbaoHero({
 }) {
   const { phase, mine, fresh, reveal, reduced } = hongbao;
   const opened = phase === "open";
-  // Opened without the motion: turned on later, it is not played then.
-  const [still, setStill] = useState(false);
-  if (opened && fresh && reduced && !still) setStill(true);
-  const play = opened && fresh && !reduced && !still;
-  // A draw's result arriving on the open page: the gold without the seal.
-  const drawn = opened && reveal && !fresh && !reduced;
+  // What there is to open: their own press, or a draw's result arriving on
+  // the open page, the gold without the seal. One who signed up here and
+  // stayed for the draw gets both, one after the other.
+  const moment = !opened ? null : reveal ? "draw" : fresh ? "claim" : null;
+  // Came without the motion: turned on later, it is not played then.
+  const [still, setStill] = useState<"claim" | "draw" | null>(null);
+  if (moment && reduced && still !== moment) setStill(moment);
+  const moves = !reduced && still !== moment;
+  const play = moment === "claim" && moves;
+  const drawn = moment === "draw" && moves;
   const won = mine?.kind === "claimed" || mine?.outcome === "won";
   const gold = play || (drawn && won);
   // When it began, by this device's clock (claimedAt is the server's).
   // D is kept as it was then: the command box closing turns it back.
-  const [began, setBegan] = useState<{ at: number; delay: number } | null>(
-    null,
-  );
-  if (gold && began === null)
-    setBegan({ at: performance.now(), delay: play ? hongbao.openDelay : 0.1 });
+  const [began, setBegan] = useState<{
+    of: typeof moment;
+    at: number;
+    delay: number;
+  } | null>(null);
+  if (gold && began?.of !== moment)
+    setBegan({
+      of: moment,
+      at: performance.now(),
+      delay: play ? hongbao.openDelay : 0.1,
+    });
   const delay = began?.delay ?? hongbao.openDelay;
   const resultRef = useRef<HTMLDivElement>(null);
   const frameRef = useRef<HTMLDivElement>(null);
@@ -401,6 +411,8 @@ export function HongbaoHero({
   return (
     <>
       <Opening
+        // A draw's result after a sign-up here: an opening of its own.
+        key={moment === "draw" ? "draw" : "claim"}
         frameRef={frameRef}
         resultRef={resultRef}
         // From the command box the page is behind it: nothing to see yet.

@@ -1017,16 +1017,17 @@ export function MyResult({
     ? `+${formatDisplayAmount(Math.round(Number(amount) * 100), activity.unit.step).text}`
     : "";
   // Over once it is all there: what shows here later is just there.
-  const [gathered, setGathered] = useState(false);
+  // Kept as the opening it is of: a draw's win after a sign-up is a second.
+  const [gathered, setGathered] = useState<number | null>(null);
   useEffect(() => {
     if (!play) return;
     const timer = window.setTimeout(
-      () => setGathered(true),
+      () => setGathered(since),
       (delay + 1.5) * 1000,
     );
     return () => window.clearTimeout(timer);
-  }, [play, delay]);
-  const gathering = play && !gathered;
+  }, [play, since, delay]);
+  const gathering = play && gathered !== since;
   // When their 称号 show (performance.now()): in the opening's time, or as
   // they come with the 名单 after it.
   const [titlesAt, setTitlesAt] = useState<number | null>(null);
