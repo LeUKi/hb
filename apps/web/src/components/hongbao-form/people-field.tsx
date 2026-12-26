@@ -45,10 +45,13 @@ const keyOf = (person: ScopePerson) =>
 function PersonChip({
   person,
   unknownNote,
+  added = false,
   onRemove,
 }: {
   person: ScopePerson;
   unknownNote: string;
+  /** Added since the list showed: it pops out in its place. */
+  added?: boolean;
   onRemove?: () => void;
 }) {
   const unknown = person.known === false;
@@ -57,6 +60,7 @@ function PersonChip({
       className={cn(
         "inline-flex h-8 items-center gap-1.5 rounded-full bg-fill pl-1.5 text-sm",
         onRemove ? "pr-1" : "pr-3",
+        added && "chip-added",
       )}
       title={unknown ? unknownNote : undefined}
     >
@@ -387,6 +391,7 @@ export function PeopleField({
 }) {
   const [typed, setTyped] = useState("");
   const [ownBatch, setOwnBatch] = useState(false);
+  const [atFirst] = useState(() => new Set(people.map(keyOf)));
   const name = typed.trim().replace(/^@/, "");
   const lookup = usePerson(name);
   const valid = /^[A-Za-z0-9_.-]{1,60}$/.test(name);
@@ -421,6 +426,7 @@ export function PeopleField({
           key={keyOf(person)}
           person={person}
           unknownNote={words.unknownChip}
+          added={!atFirst.has(keyOf(person))}
           onRemove={
             readOnly
               ? undefined

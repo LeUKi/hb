@@ -116,12 +116,12 @@ function Go({
 
 function RoleCards({ roles }: { roles: Role[] }) {
   return (
-    <div className="grid gap-2 @wide/window:grid-cols-2">
+    <div className="arrive-rows grid gap-2 @wide/window:grid-cols-2">
       {roles.map(({ to, icon: Icon, title, note }) => (
         <Squircle key={to} radius={radius.choice}>
           <Go
             to={to}
-            className="choice flex min-w-0 items-center gap-3 px-3.5 py-3"
+            className="choice lift flex min-w-0 items-center gap-3 px-3.5 py-3"
           >
             <IconTile icon={Icon} large />
             <span className="grid min-w-0 flex-1 gap-0.5">
@@ -131,7 +131,7 @@ function RoleCards({ roles }: { roles: Role[] }) {
               <span className="truncate text-sm text-ink-3">{note}</span>
             </span>
             <ChevronRight
-              className="size-4 shrink-0 text-ink-3"
+              className="lead-on size-4 shrink-0 text-ink-3"
               aria-hidden="true"
             />
           </Go>
@@ -166,17 +166,17 @@ export function HelpView() {
         <RoleCards roles={makeRoles} />
       </PageSection>
       <PageSection title="大家常问">
-        <Panel as="ul" className="grid gap-0.5 p-1.5">
+        <Panel as="ul" className="arrive-rows grid gap-0.5 p-1.5">
           {asked.map((item) => (
             <li key={item.to}>
               <Squircle radius={radius.row}>
                 <Go
                   to={item.to}
-                  className="flex min-h-12 items-center gap-3 px-3 py-2 transition-colors hover:bg-fill-2"
+                  className="flex min-h-12 items-center gap-3 px-3 py-2 press hover:bg-fill-2"
                 >
                   <span className="min-w-0 flex-1 text-ink">{item.q}</span>
                   <ChevronRight
-                    className="size-4 shrink-0 text-ink-3"
+                    className="lead-on size-4 shrink-0 text-ink-3"
                     aria-hidden="true"
                   />
                 </Go>

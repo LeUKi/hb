@@ -1,8 +1,10 @@
 import { useLocation, useRouter } from "@tanstack/react-router";
 import { Link2, ListTree } from "lucide-react";
 import {
+  createContext,
   type ReactNode,
   useCallback,
+  useContext,
   useEffect,
   useId,
   useLayoutEffect,
@@ -137,6 +139,13 @@ function readOutline(content: HTMLElement): Outline {
 }
 
 /**
+ * Whether the page comes up part by part (11-motion §2). Not one opened at
+ * a section or question: it is scrolled to at once, and has to be where it
+ * will stay.
+ */
+const Arriving = createContext(false);
+
+/**
  * A help page's frame: the 44rem column and, on a roomy window, the index
  * beside it. The children are the page itself (its PageHeader, sections).
  */
@@ -159,6 +168,7 @@ export function HelpFrame({
   // server sees #); one with only ?q= goes to its question too.
   const asked = new URLSearchParams(location.searchStr).get("q");
   const hash = location.hash.replace(/^#/, "") || (asked ? `q-${asked}` : "");
+  const [arriving] = useState(hash === "");
   // In this page only: the page before may still be fading out, with the
   // same ids (#ai, #faq, q-what).
   const find = useCallback(
@@ -311,9 +321,12 @@ export function HelpFrame({
     >
       <div
         ref={content}
-        className="flex min-w-0 flex-col gap-6 @wide/window:gap-8"
+        className={cn(
+          "flex min-w-0 flex-col gap-6 @wide/window:gap-8",
+          arriving && "arrive arrive-near",
+        )}
       >
-        {children}
+        <Arriving value={arriving}>{children}</Arriving>
         {/* A phone, or a window too narrow for the index beside: a small
             目录 at the bottom corner, where the thumb is. */}
         {outline.length > 1 && (
@@ -354,23 +367,32 @@ export function HelpFrame({
 
 /** Questions in chapters: a titled section each, its questions in a panel. */
 export function HelpChapters({ chapters }: { chapters: HelpChapter[] }) {
-  return chapters.map((chapter) => (
+  const arriving = useContext(Arriving);
+  return chapters.map((chapter, place) => (
     <PageSection
       key={chapter.id}
       id={chapter.id}
       title={chapter.title}
       description={chapter.description}
     >
-      <Panel className="grid p-1.5">
-        {chapter.questions.map((question, index) => (
-          <div key={question.id} className="grid">
-            {/* A hairline between two, inset as the text is. */}
-            {index > 0 && (
-              <div className="mx-3 border-line border-t" aria-hidden />
-            )}
-            <Question question={question} />
-          </div>
-        ))}
+      <Panel className="p-1.5">
+        {/* The first chapter's questions come up one after another. */}
+        <div
+          className={cn(
+            "grid",
+            arriving && place === 0 && "arrive-rows arrive-near",
+          )}
+        >
+          {chapter.questions.map((question, index) => (
+            <div key={question.id} className="grid">
+              {/* A hairline between two, inset as the text is. */}
+              {index > 0 && (
+                <div className="mx-3 border-line border-t" aria-hidden />
+              )}
+              <Question question={question} />
+            </div>
+          ))}
+        </div>
       </Panel>
     </PageSection>
   ));

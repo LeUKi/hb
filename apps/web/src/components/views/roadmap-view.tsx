@@ -8,6 +8,7 @@ import { useRouter } from "@tanstack/react-router";
 import { ChevronRight, ThumbsUp, X } from "lucide-react";
 import { type ReactNode, useEffect, useId, useState } from "react";
 import { refused } from "../../lib/activities";
+import { useAwake } from "../../lib/awake";
 import { cn } from "../../lib/cn";
 import {
   type RoadmapSort,
@@ -24,11 +25,7 @@ import { useIdentity } from "../../lib/session";
 import { counter } from "../hongbao-form/fields";
 import { dayLabel } from "../judges/judge-bits";
 import { useOmniboxController } from "../omnibox/use-omnibox-controller";
-import {
-  type LazyList,
-  LazyListEnd,
-  useQueryLazyList,
-} from "../page/lazy-list";
+import { LazyListEnd, useQueryLazyList } from "../page/lazy-list";
 import { EmptyNote, Page, PageHeader, PageSection, Panel } from "../page/page";
 import { PageLoad, queryLoad, ResultLoad, resultOf } from "../page/page-state";
 import { ConfirmDialog } from "../shell/confirm-dialog";
@@ -36,6 +33,7 @@ import { useSearchChoice } from "../shell/use-search-choice";
 import { WindowDialog } from "../shell/window-dialog";
 import { Button } from "../ui/button";
 import { Field, Segmented, TextArea, TextInput } from "../ui/field";
+import { RollingNumber } from "../ui/morph-label";
 import { Reveal, Swap } from "../ui/reveal";
 import { radius, Squircle } from "../ui/squircle";
 import { DetailPart, useSettled } from "./admin/admin-frame";
@@ -92,8 +90,9 @@ function VoteCount({
 }
 
 /**
- * 点赞 (§2.4): its count beside the thumb; given, in the accent. Those done
- * or declined only show the count.
+ * 点赞 (§2.4): its count beside the thumb; given, in the accent, the thumb
+ * going up and the count rolling on. Those done or declined only show the
+ * count.
  */
 function VoteButton({
   item,
@@ -105,6 +104,8 @@ function VoteButton({
   const { user } = useIdentity();
   const vote = useRoadmapVote();
   const [failed, setFailed] = useState(false);
+  // Given here just now, not as it was read: the thumb goes up.
+  const [given, setGiven] = useState(false);
   if (item.status !== "request" && item.status !== "building")
     return <VoteCount votes={item.votes} />;
   return (
@@ -118,24 +119,25 @@ function VoteButton({
             event.stopPropagation();
             if (!user) return onGuest();
             setFailed(false);
+            setGiven(!item.voted);
             vote.mutate(
               { id: item.id, voted: !item.voted },
               { onError: () => setFailed(true) },
             );
           }}
           className={cn(
-            "inline-flex h-[30px] items-center gap-1.5 px-2.5 text-sm font-semibold tabular-nums transition-colors",
+            "vote inline-flex h-[30px] items-center gap-1.5 px-2.5 text-sm font-semibold tabular-nums",
             item.voted
               ? "bg-accent-soft text-accent-ink"
               : "bg-fill-2 text-ink hover:bg-line-strong",
           )}
         >
           <ThumbsUp
-            className="size-[15px]"
+            className={cn("size-[15px]", given && item.voted && "vote-given")}
             fill={item.voted ? "currentColor" : "none"}
             aria-hidden="true"
           />
-          {item.votes}
+          <RollingNumber value={item.votes} />
         </button>
       </Squircle>
       <Reveal show={failed}>
@@ -147,7 +149,10 @@ function VoteButton({
   );
 }
 
-/** 正在施工 (§2.1): the site's gold, its sheen sweeping slow. */
+/**
+ * 正在施工 (§2.1): the site's gold, its sheen sweeping slow while someone is
+ * here.
+ */
 function BuildingCard({
   item,
   onOpen,
@@ -157,13 +162,15 @@ function BuildingCard({
   onOpen: () => void;
   onGuest: () => void;
 }) {
+  const awake = useAwake();
   return (
     <Squircle radius={radius.card}>
       {/* The whole card opens it; its title is the button to reach it. */}
       {/* biome-ignore lint/a11y/useKeyWithClickEvents: the title is the keyboard's way */}
       <article
         onClick={onOpen}
-        className="loading-sheen loading-sheen-gold grid h-full cursor-pointer content-start gap-2.5 bg-gold-soft p-4 [&::after]:[animation-duration:3s]"
+        data-rest={awake ? undefined : ""}
+        className="loading-sheen loading-sheen-gold building-sheen press grid h-full cursor-pointer content-start gap-2.5 bg-gold-soft p-4 [&::after]:[animation-duration:3s]"
       >
         <span className="w-fit">
           <Squircle radius={7}>
@@ -219,7 +226,7 @@ function RequestCard({
   onGuest: () => void;
 }) {
   return (
-    <Panel className="h-full">
+    <Panel className="press h-full">
       {/* biome-ignore lint/a11y/useKeyWithClickEvents: the title is the keyboard's way */}
       <article
         onClick={onOpen}
@@ -253,10 +260,22 @@ function RequestCard({
 }
 
 /** Two a line on a wide window, one on a phone. */
-function Cards({ children }: { children: ReactNode }) {
+function Cards({
+  children,
+  still = false,
+}: {
+  children: ReactNode;
+  /** Just there: they do not come up one after another. */
+  still?: boolean;
+}) {
   return (
     <div className="@container/cards">
-      <div className="grid gap-3 @min-[34rem]/cards:grid-cols-2">
+      <div
+        className={cn(
+          "grid gap-3 @min-[34rem]/cards:grid-cols-2",
+          !still && "arrive-rows",
+        )}
+      >
         {children}
       </div>
     </div>
@@ -301,7 +320,7 @@ function FoldedButton({
       onClick={onOpen}
     >
       {label}
-      <ChevronRight aria-hidden="true" />
+      <ChevronRight className="lead-on" aria-hidden="true" />
     </Button>
   );
 }
@@ -365,7 +384,7 @@ function FoldedRow({
           aria-haspopup="dialog"
           onClick={onOpen}
           className={cn(
-            "grid w-full items-start gap-3 px-3 py-3 text-left transition-colors hover:bg-fill-2",
+            "grid w-full items-start gap-3 px-3 py-3 text-left press hover:bg-fill-2",
             className,
           )}
         >
@@ -390,7 +409,7 @@ function DoneList({
   return (
     <ResultLoad id="done" load={resultOf(query)}>
       <ul
-        className="flex flex-col gap-0.5"
+        className="arrive-rows flex flex-col gap-0.5"
         aria-busy={list.state === "loading" || undefined}
       >
         {items.map((item) => (
@@ -435,7 +454,7 @@ function DeclinedList({
   return (
     <ResultLoad id="declined" load={resultOf(query)}>
       <ul
-        className="flex flex-col gap-0.5"
+        className="arrive-rows flex flex-col gap-0.5"
         aria-busy={list.state === "loading" || undefined}
       >
         {items.map((item) => (
@@ -468,30 +487,51 @@ function DeclinedList({
   );
 }
 
+/**
+ * The end of one order's list. It watches for its own row: with one watcher
+ * for both, the order sliding away would take the new one's with it.
+ */
+function RequestEnd({
+  lazy,
+  total,
+}: {
+  lazy: Parameters<typeof useQueryLazyList>[0];
+  total: number | undefined;
+}) {
+  return <LazyListEnd list={useQueryLazyList(lazy)} done={endOf(total)} />;
+}
+
 function RequestGrid({
+  sort,
   query,
-  list,
+  lazy,
   items,
   total,
   onOpen,
   onGuest,
   empty,
 }: {
+  sort: RoadmapSort;
   query: Parameters<typeof resultOf>[0];
-  list: LazyList;
+  lazy: Parameters<typeof useQueryLazyList>[0];
   items: RoadmapItem[];
   total: number | undefined;
   onOpen: (id: string) => void;
   onGuest: () => void;
   empty: ReactNode;
 }) {
+  // The first list comes up card by card; turned to the other order, the two
+  // slide the way the switcher went, and that is enough (11-motion §3).
+  const [first] = useState(sort);
+  const [turned, setTurned] = useState(false);
+  if (sort !== first && !turned) setTurned(true);
   return (
-    <ResultLoad id="requests" load={resultOf(query)}>
+    <ResultLoad id={sort} place={sort === "hot" ? 0 : 1} load={resultOf(query)}>
       {items.length === 0 ? (
         empty
       ) : (
         <div className="grid gap-3">
-          <Cards>
+          <Cards still={turned}>
             {items.map((item) => (
               <RequestCard
                 key={item.id}
@@ -501,7 +541,7 @@ function RequestGrid({
               />
             ))}
           </Cards>
-          <LazyListEnd list={list} done={endOf(total)} />
+          <RequestEnd lazy={lazy} total={total} />
         </div>
       )}
     </ResultLoad>
@@ -862,7 +902,6 @@ export function RoadmapView() {
   ]);
   const requests = useRoadmapList("request", sort);
   const { items: requestItems, lazy } = listOf(requests);
-  const requestList = useQueryLazyList(lazy);
   // 已完成 or 不做的, open in a dialog.
   const [folded, setFolded] = useState<"done" | "declined" | null>(null);
   const [openId, setOpenId] = useOpenItem();
@@ -936,8 +975,9 @@ export function RoadmapView() {
             }
           >
             <RequestGrid
+              sort={sort}
               query={requests}
-              list={requestList}
+              lazy={lazy}
               items={requestItems}
               total={counts?.request}
               onOpen={setOpenId}
