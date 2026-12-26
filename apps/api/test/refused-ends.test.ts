@@ -159,6 +159,10 @@ describe("which payments end", () => {
     ["an order is on it", (f) => set(f, "external_order_id='TRADE-1'")],
     ["Credit took a send", (f) => set(f, "send_acknowledged_at=1")],
     [
+      "what an order was known by is on it",
+      (f) => set(f, "order_evidence='query'"),
+    ],
+    [
       "it is being sent",
       (f) =>
         attempt(f.payment.id, {
@@ -202,6 +206,14 @@ describe("which payments end", () => {
       (f) =>
         pastGuards(
           "UPDATE payment_tasks SET first_send_at=NULL WHERE id=?",
+          f.payment.id,
+        ),
+    ],
+    [
+      "another payment took its place",
+      (f) =>
+        pastGuards(
+          "UPDATE payment_tasks SET superseded_at=1 WHERE id=?",
           f.payment.id,
         ),
     ],
