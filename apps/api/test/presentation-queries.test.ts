@@ -1367,6 +1367,72 @@ describe("production presentation queries", () => {
     expect(recipients.items[0]).not.toHaveProperty("speedTitle");
   });
 
+  it("pages a drawn 限时开奖's winners best prize first, and the same for its sender", async () => {
+    // Read by time and sorted 20 at a time in the browser, the first page's
+    // best was 第 1 名 until a bigger prize came with the next page.
+    const timed = await create(
+      ldc({
+        ...draw,
+        totalAmount: "25.00",
+        count: 25,
+        participantLimit: 25,
+      }),
+    );
+    const entrants = await Promise.all(Array.from({ length: 25 }, actor));
+    for (const user of entrants) await register(timed.id, user);
+    await refreshTimedDraw(bindings, timed.id);
+    const pages = async <T extends { nextCursor: string | null }>(
+      path: string,
+      user?: Actor,
+    ) => {
+      const first = await data<T>(path, user);
+      expect(first.nextCursor).not.toBeNull();
+      const second = await data<T>(
+        `${path}?cursor=${encodeURIComponent(first.nextCursor ?? "")}`,
+        user,
+      );
+      expect(second.nextCursor).toBeNull();
+      return [first, second] as const;
+    };
+    const shown = await pages<PublicRecipientList>(
+      `/activities/${timed.id}/recipients`,
+    );
+    const winners = shown.flatMap((page) => page.items);
+    expect(shown.map((page) => page.items.length)).toEqual([20, 5]);
+    expect(new Set(winners.map((row) => row.id)).size).toBe(25);
+    const order = (rows: { id: string; amount?: string }[]) =>
+      rows.map((row) => [row.id, row.amount]);
+    expect(order(winners)).toEqual(
+      order(
+        [...winners].sort(
+          (a, b) =>
+            Number(b.amount) - Number(a.amount) ||
+            Date.parse(a.claimedAt) - Date.parse(b.claimedAt) ||
+            (a.id < b.id ? -1 : 1),
+        ),
+      ),
+    );
+    const managed = await pages<AuthorClaimList>(
+      `/me/activities/${timed.id}/claims`,
+      owner,
+    );
+    expect(order(managed.flatMap((page) => page.items))).toEqual(
+      order(winners),
+    );
+    // A cursor of the other order is refused, not read as this one's.
+    const byTime = btoa(
+      JSON.stringify({ time: Date.now(), id: crypto.randomUUID() }),
+    );
+    expect(
+      (
+        await get(
+          `/me/activities/${timed.id}/claims?cursor=${encodeURIComponent(byTime)}`,
+          owner,
+        )
+      ).status,
+    ).toBe(400);
+  }, 60_000);
+
   it("offers a separate public registration roster with 20-row protected cursors", async () => {
     const timed = await create(ldc(draw));
     const entrants = await Promise.all(Array.from({ length: 21 }, actor));

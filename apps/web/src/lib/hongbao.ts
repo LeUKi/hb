@@ -521,13 +521,10 @@ export type Roster =
   | { kind: "registrations"; rows: RosterRow[] }
   | { kind: "draw"; winners: RosterRow[]; registrations: RosterRow[] };
 
-const centsOf = (amount: string | null) => {
-  if (!amount) return 0;
-  const [whole = "0", fraction = ""] = amount.split(".");
-  return Number(whole) * 100 + Number(fraction.padEnd(2, "0").slice(0, 2));
-};
-
-/** The roster as the cover and the 名单弹窗 show it. */
+/**
+ * The roster as the cover and the 名单弹窗 show it. Winners come from the
+ * API best prize first, page after page: a rank is their place in it.
+ */
 export function rosterOf(
   view: PublicView,
   claims: RosterRow[],
@@ -536,10 +533,7 @@ export function rosterOf(
   if (!view.draw) return { kind: "claims", rows: claims };
   if (view.draw.state !== "completed")
     return { kind: "registrations", rows: registrations };
-  const winners = [...claims]
-    .sort((a, b) => centsOf(b.amount) - centsOf(a.amount) || a.at - b.at)
-    .map((row, index) => ({ ...row, rank: index + 1 }));
-  return { kind: "draw", winners, registrations };
+  return { kind: "draw", winners: claims, registrations };
 }
 
 /** Why a 口令 is known to this viewer, in the order the labels win. */

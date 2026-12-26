@@ -1734,7 +1734,10 @@ export type PublicRecipient = PublicUserProfile & {
   /** Taken with a 个人令牌 (docs/personal-token-design.md §8). */
   token?: true;
 };
-/** Always public (redesign 06 §2), oldest first (06 §3). */
+/**
+ * Always public (redesign 06 §2), oldest first (06 §3); a drawn 限时开奖's
+ * winners best prize first (05 §7).
+ */
 export type PublicRecipientList = {
   items: PublicRecipient[];
   nextCursor: string | null;
