@@ -111,6 +111,12 @@ async function mockPanels(page: Page, options: Options) {
         ?.send(JSON.stringify({ type: "activity", activity: state.activity }));
     },
   };
+  // Those that came back: the dev build mounts twice (StrictMode) and drops
+  // the first.
+  page.on("requestfinished", (request) => {
+    if (new URL(request.url()).pathname.endsWith("/place"))
+      state.reads.place += 1;
+  });
   await mockSession(page, options.who);
   await page.routeWebSocket(/\/api\/activities\/[^/]+\/live/, (ws) => {
     state.sockets.push(ws);
@@ -204,10 +210,7 @@ async function mockPanels(page: Page, options: Options) {
           url,
         ),
       });
-    if (rest === "/place") {
-      state.reads.place += 1;
-      return route.fulfill({ json: options.place ?? {} });
-    }
+    if (rest === "/place") return route.fulfill({ json: options.place ?? {} });
     return route.fulfill({ status: 404, json: { error: {} } });
   });
   const managed: ManagedActivity = {
@@ -406,10 +409,39 @@ test.describe("名单", () => {
       await list.evaluate((element) =>
         element.scrollTo(0, element.scrollHeight),
       );
-      await expect(row).toBeAttached({ timeout: 300 });
+      await expect(row).toBeInViewport({ timeout: 300 });
     }).toPass();
     await expect(own).toHaveCount(0);
     expect(places).toBe(1);
+  });
+
+  test("自己在第 31 个：那一行提前读到了、还没滑到，照样先固定显示；滑到了就收起，滑回去也不再出来", async ({
+    page,
+  }) => {
+    await page.setViewportSize(phone);
+    await mockPanels(page, {
+      who: viewer,
+      count: 45,
+      own: 30,
+      place: { claims: 31 },
+      activity: { status: "ended" },
+    });
+    await openApp(page, path);
+    const roster = await openRoster(page, /领取名单/);
+    const own = roster.getByRole("region", { name: "你在名单里的位置" });
+    const row = roster
+      .getByRole("listitem")
+      .filter({ hasText: viewer.displayName });
+    await expect(row).toBeAttached();
+    await expect(row).not.toBeInViewport();
+    await expect(own).toContainText("第31位");
+    await row.scrollIntoViewIfNeeded();
+    await expect(own).toHaveCount(0);
+    await roster
+      .locator(".view-scroll")
+      .evaluate((element) => element.scrollTo(0, 0));
+    await expect(row).not.toBeInViewport();
+    await expect(own).toHaveCount(0);
   });
 
   test("中奖名单：第 21 个以后接着前面的名次，不按读到的重新排", async ({
@@ -524,11 +556,12 @@ test.describe("名单", () => {
         .nth(1)
         .getByRole("button", { name: "展开完整的口令" }),
     ).toHaveCount(0);
-    const text = row.getByText(long, { exact: true });
+    // The line itself: while it scrambles in, a copy for screen readers has
+    // the text too.
+    const line = row.locator(".font-mono").filter({ hasText: long });
     const cut = () =>
-      text.evaluate((element) => element.scrollWidth > element.clientWidth);
-    await expect(text).toBeVisible();
-    expect(await cut()).toBe(true);
+      line.evaluate((element) => element.scrollWidth > element.clientWidth);
+    await expect.poll(cut).toBe(true);
     await open.click();
     await expect(row.getByRole("button", { name: "收起口令" })).toBeVisible();
     await expect.poll(cut).toBe(false);

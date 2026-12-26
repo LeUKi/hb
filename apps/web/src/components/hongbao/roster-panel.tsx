@@ -1,5 +1,5 @@
 import { X } from "lucide-react";
-import { type ReactNode, useState } from "react";
+import { type ReactNode, useCallback, useState } from "react";
 import {
   fuzzyLabels,
   type HongbaoActivity,
@@ -109,6 +109,9 @@ function ownNote({ own }: HongbaoActivity) {
   return `已领 ${own.claimed} / ${own.total} 份，只有你能看到人数。`;
 }
 
+/** What a 名单 opens with: one's own row in it is a short scroll away. */
+const FIRST_BATCH = 20;
+
 /**
  * The largest one share can be, known as the list opens: the column keeps
  * its width as more rows are read. Equal shares are all the same, until a
@@ -157,7 +160,7 @@ export function RosterPanel({
   challengers?: ReturnType<typeof useChallengers>;
   /** 开奖证明's line, under the numbers. */
   proof?: ReactNode;
-  /** The viewer's own rows, shown over the list until it has read them. */
+  /** The viewer's own rows, for a list that has not read them yet. */
   own?: Partial<Record<RosterKind, RosterRow>>;
   /** The sender's rows: a payment, opened. */
   onPayment?: (paymentId: string) => void;
@@ -244,7 +247,23 @@ export function RosterPanel({
         .filter(Boolean)
         .join("")
     : "";
-  const ownRow = own?.[kind];
+  // Theirs, over the list until they have scrolled to it. A list reads ahead
+  // of the scroll, so one past the first batch is read long before.
+  const [reached, setReached] = useState<RosterKind[]>([]);
+  const onOwnReached = useCallback(
+    () =>
+      setReached((kinds) => (kinds.includes(kind) ? kinds : [...kinds, kind])),
+    [kind],
+  );
+  const listed = rows.findIndex((row) => row.you);
+  const ownRow =
+    pending !== null || reached.includes(kind)
+      ? null
+      : listed < 0
+        ? (own?.[kind] ?? null)
+        : listed >= FIRST_BATCH
+          ? (rows[listed] ?? null)
+          : null;
   const passwordsShown = view.ended || code || passwordsRevealed;
 
   return (
@@ -341,11 +360,7 @@ export function RosterPanel({
         {!challenging && (
           <OwnRow
             key={kind}
-            row={
-              pending === null && ownRow && !rows.some((row) => row.you)
-                ? ownRow
-                : null
-            }
+            row={ownRow}
             kind={kind}
             unit={activity.unit}
             openedAt={view.openedAt}
@@ -385,6 +400,7 @@ export function RosterPanel({
                 done={total === null || fuzzy ? "已全部加载" : `共 ${total} 人`}
                 detailOf={data.author ? detailOf : undefined}
                 passwordsShown={passwordsShown}
+                onOwnReached={ownRow ? onOwnReached : undefined}
                 onPayment={onPayment}
                 arriving={arriving}
               />

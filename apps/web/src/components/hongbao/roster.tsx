@@ -11,6 +11,7 @@ import {
   memo,
   type ReactElement,
   useEffect,
+  useRef,
   useState,
 } from "react";
 import { cn } from "../../lib/cn";
@@ -27,7 +28,7 @@ import { PersonName } from "../ui/person";
 import { ListItem, Reveal } from "../ui/reveal";
 import { Squircle } from "../ui/squircle";
 import { TagHint } from "../ui/tag-hint";
-import { PasswordText } from "./password-text";
+import { PasswordText, watchView } from "./password-text";
 import { TitleBadges } from "./title-badge";
 
 /** What the key on a 名单 row means (docs/personal-token-design.md §8). */
@@ -406,18 +407,35 @@ function RowLine({
  * One of the 名单. A long one renders again with every read of its 红包: only
  * a row that changed does.
  */
-const Row = memo(function Row(props: RowProps) {
+const Row = memo(function Row({
+  onReached,
+  ...props
+}: RowProps & { onReached?: (() => void) | undefined }) {
   return (
     <ListItem>
       <RowLine {...props} />
+      {onReached && <Reached onReached={onReached} />}
     </ListItem>
   );
 });
 
+/** Says once the end of its row has been scrolled to. */
+function Reached({ onReached }: { onReached: () => void }) {
+  const mark = useRef<HTMLSpanElement>(null);
+  useEffect(() => {
+    const element = mark.current;
+    if (!element) return;
+    return watchView(element, (inView) => {
+      if (inView) onReached();
+    });
+  }, [onReached]);
+  return <span ref={mark} aria-hidden="true" className="-mt-px block h-px" />;
+}
+
 /**
  * The viewer's own row, under the column heads while it is pages down: which
- * place they have, without scrolling to it. It closes once the list has read
- * that far.
+ * place they have, without scrolling to it. It closes once they have
+ * scrolled that far.
  */
 export function OwnRow({
   row,
@@ -446,6 +464,7 @@ export function RosterList({
   passwordsShown = true,
   onPayment,
   arriving,
+  onOwnReached,
 }: {
   rows: RosterRow[];
   list: LazyList;
@@ -462,6 +481,8 @@ export function RosterList({
   onPayment?: (id: string) => void;
   /** While the panel opens (useArrivingRows): its rows come up in turn. */
   arriving?: string;
+  /** Asked for while the viewer's own row stands over the list (OwnRow). */
+  onOwnReached?: (() => void) | undefined;
 }) {
   if (rows.length === 0 && list.state === "done")
     return (
@@ -490,6 +511,7 @@ export function RosterList({
               detail={detailOf?.(row)}
               passwordsShown={passwordsShown}
               onPayment={onPayment}
+              onReached={row.you ? onOwnReached : undefined}
             />
           ))}
         </AnimatePresence>
