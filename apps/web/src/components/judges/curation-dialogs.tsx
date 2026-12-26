@@ -58,6 +58,14 @@ export function TakeDownDialog({
     <ConfirmDialog
       open={open}
       onClose={onClose}
+      // The next time it opens says nothing of this one; taken down again
+      // later, it is for a reason of its own.
+      onClosed={() => {
+        if (write.isSuccess) setReason("");
+        setTried(false);
+        setError(null);
+        write.reset();
+      }}
       busy={write.isPending}
       title="从判定器广场撤下？"
       text="新的红包选不到它，已经选进草稿的也不能开放；已经开放的照常。作者会看到原因。"
@@ -119,6 +127,7 @@ export function RestoreDialog({
     <ConfirmDialog
       open={open}
       onClose={onClose}
+      onClosed={() => setError(null)}
       busy={write.isPending}
       title="恢复到判定器广场？"
       text="新的红包又能选它，已经选进草稿的也能开放。"

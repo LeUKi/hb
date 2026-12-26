@@ -143,10 +143,10 @@ function UserInfo({
           },
           {
             label: "状态",
-            value: `${user.active ? "可用" : "停用（LINUX DO 账号已停用）"}${user.silenced ? "，社区禁言中" : ""}`,
+            value: `${user.active ? "正常" : "停用（LINUX DO 账号已停用）"}${user.silenced ? "，社区禁言中" : ""}`,
           },
           {
-            label: "注册",
+            label: "第一次登录",
             value: (
               <span title={fullTime(user.createdAt)}>
                 {dateLabel(user.createdAt)}
@@ -158,7 +158,7 @@ function UserInfo({
             value: later((detail) => (
               <span title={fullTime(detail.lastSeenAt ?? user.createdAt)}>
                 {detail.lastSeenAt === null
-                  ? "注册后没再来过"
+                  ? "之后没再来过"
                   : clockLabel(detail.lastSeenAt)}
               </span>
             )),
@@ -206,8 +206,8 @@ export function UserDetail({
         // tabs under the finger as each one's rows come in.
         !roomy &&
           (compact
-            ? "min-h-[calc(85cqh-6.4rem)]"
-            : "min-h-[calc(min(42rem,100cqh-3rem)-5.5rem)]"),
+            ? "min-h-[calc(85cqh-6.1rem)]"
+            : "min-h-[calc(min(42rem,85cqh)-5.25rem)]"),
       )}
     >
       <div className="flex items-center gap-3">

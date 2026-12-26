@@ -105,7 +105,7 @@ export async function updateJudgeSettings(
       throw new ActivityError(
         409,
         "JUDGE_SETTINGS_CONFLICT",
-        "判定器设置已经变了，请刷新后再试。当前输入已保留。",
+        "保存没有完成：这里刚在别处改过。你的输入还在，确认后再保存一次。",
       );
     throw error;
   }

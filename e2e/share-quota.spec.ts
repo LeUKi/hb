@@ -686,7 +686,7 @@ test.describe("发放份数额度", () => {
       .fill("1000");
     await section.getByRole("textbox", { name: "小额度包价格" }).fill("12.5");
     await save.click();
-    await expect(section.getByText("已保存，立即生效")).toBeVisible();
+    await expect(section.getByText("已保存，马上生效")).toBeVisible();
     expect(sent).toEqual([
       {
         expectedVersion: 1,

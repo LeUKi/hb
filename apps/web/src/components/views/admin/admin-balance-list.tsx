@@ -1,13 +1,12 @@
 import { useNavigate } from "@tanstack/react-router";
-import type { ReactNode } from "react";
-import { cn } from "../../../lib/cn";
+import { type ReactNode, useRef } from "react";
 import type { AdminSearch } from "../../../router";
 import { useQueryLazyList } from "../../page/lazy-list";
 import { resultOf } from "../../page/page-state";
 import { useSearchStep } from "../../shell/use-search-choice";
 import { Segmented } from "../../ui/field";
 import { FilterGroup, type FilterTag, ListFilters } from "./admin-filters";
-import { countLine, ListDetail, SearchBox, useSearchText } from "./admin-frame";
+import { ListCount, ListDetail, SearchBox, useSearchText } from "./admin-frame";
 
 // What 🐟额's lists share (redesign/07 §10): a search box and 筛选 over the
 // rows, both kept in the address, 20 rows at a time, and the chosen row's
@@ -38,6 +37,7 @@ export function chosenOf(search: AdminSearch, filter: BalanceFilter) {
 
 /** The search and 筛选 of a list, over its rows. */
 export function BalanceTools({
+  status,
   search,
   placeholder,
   noun,
@@ -45,6 +45,8 @@ export function BalanceTools({
   total,
   busy,
 }: {
+  /** The list's `status` in the address. */
+  status: "all" | "withdrawals" | "transfers" | "adjustments";
   search: AdminSearch;
   /** What it can be found by. */
   placeholder: string;
@@ -55,7 +57,10 @@ export function BalanceTools({
   /** The list is still the last filter's. */
   busy: boolean;
 }) {
-  const write = useBalanceAddress();
+  const address = useBalanceAddress();
+  // With the list named: a link with only a `q` opened 转入 (viewOf), and
+  // emptying that search must not leave for 要处理.
+  const write = (patch: AdminSearch) => address({ status, ...patch });
   const text = useSearchText(search.q, (q) => write({ q }));
   const tags: FilterTag[] = filters.map((filter) => {
     const value = chosenOf(search, filter);
@@ -101,14 +106,7 @@ export function BalanceTools({
           </FilterGroup>
         ))}
       </ListFilters>
-      <span
-        className={cn(
-          "ml-auto text-sm text-ink-3 transition-opacity",
-          busy && "opacity-60",
-        )}
-      >
-        {countLine(total, "笔")}
-      </span>
+      <ListCount total={total} unit="笔" busy={busy} />
     </div>
   );
 }
@@ -119,6 +117,8 @@ export function BalanceRows<T extends { id: string }>({
   items,
   total,
   chosen,
+  chosenRead,
+  listKey,
   row,
   detail,
   empty,
@@ -130,12 +130,24 @@ export function BalanceRows<T extends { id: string }>({
   total: number | undefined;
   /** The chosen row read on its own, when it is not among `items`. */
   chosen: T | null | undefined;
+  /** That read, for the row that is not there to read (ListDetail). */
+  chosenRead?: Parameters<typeof ListDetail>[0]["chosenRead"];
+  /** Its search and filters (ListDetail). */
+  listKey?: string;
   row: (item: T) => ReactNode;
   detail: (item: T) => ReactNode;
   empty: ReactNode;
-  noun: string;
+  /** 转入, 转出, 转账, 调整; 要处理 holds two of them. */
+  noun: string | ((item: T) => string);
 }) {
   const selected = useSearchStep("id");
+  // The chosen row as it was last listed: one just handled leaves 要处理
+  // before it is read on its own, and its detail (a dialog in a narrow
+  // window) stays open meanwhile.
+  const listed = useRef<T | null>(null);
+  listed.current =
+    items.find((item) => item.id === selected.value) ??
+    (listed.current?.id === selected.value ? listed.current : null);
   const list = useQueryLazyList({
     hasNextPage: query.hasNextPage,
     isFetchingNextPage: query.isFetchingNextPage,
@@ -152,7 +164,9 @@ export function BalanceRows<T extends { id: string }>({
       load={resultOf(query)}
       selectedId={selected.value}
       onSelect={selected.choose}
-      chosen={chosen}
+      chosen={chosen?.id === selected.value ? chosen : listed.current}
+      chosenRead={chosenRead}
+      listKey={listKey}
       placeholder="点一笔看详情。"
       unit="笔"
       noun={noun}

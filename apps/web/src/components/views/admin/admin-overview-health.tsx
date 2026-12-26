@@ -15,6 +15,7 @@ import { Bone } from "../../page/page-state";
 import { Reveal } from "../../ui/reveal";
 import { ShareBar } from "../../ui/share-bar";
 import { DetailRetry } from "./admin-frame";
+import { count } from "./admin-overview-days";
 
 export const HEALTH_ID = "admin-health";
 
@@ -77,7 +78,12 @@ function jobLine(run: AdminJobRun): string {
     case "unfinished":
       return since ? `从 ${since} 起没有一次跑完` : "一直没有跑完";
     case "late":
-      return since ? `${since} 之后没有再跑` : "没有再跑";
+      // The run it stopped after may have failed: `since` is its end.
+      return `${since ? `${since} 之后` : ""}没有再跑${
+        run.failure && run.failure.at === run.since
+          ? `，那一次运行失败${why}`
+          : ""
+      }`;
     default:
       return run.failure
         ? `${run.failure.at === null ? "早先" : clockLabel(run.failure.at)} 失败过${why}，后来好了`
@@ -160,8 +166,9 @@ export function AdminHealth({ overview }: { overview: AdminOverview }) {
     order.includes(job) ? order.indexOf(job) : order.length;
   const listed = [...jobs].sort((a, b) => rank(a.job) - rank(b.job));
   const title =
+    // 要处理的 over it says 定时维护停了; here is since when, and what of it.
     stoppedSince !== null
-      ? "定时维护停了"
+      ? `维护在 ${clockLabel(stoppedSince)} 之后没有再跑`
       : troubled.length
         ? `${jobs.length} 项维护里有 ${troubled.length} 项出了问题`
         : jobs.length
@@ -198,8 +205,7 @@ export function AdminHealth({ overview }: { overview: AdminOverview }) {
           >
             {stoppedSince !== null ? (
               <p className="text-sm text-ink-2">
-                {clockLabel(stoppedSince)}{" "}
-                之后没有再跑：到点结束、开奖和付款的重试都会停下来。
+                到点结束、开奖和付款的重试都会停下来。
               </p>
             ) : troubled.length ? (
               <ul className="grid gap-0.5 text-sm text-ink-2 tabular-nums">
@@ -280,7 +286,9 @@ function Allowance({
       <div className="flex items-baseline justify-between gap-3 text-sm">
         <span className="text-ink-3">{name}</span>
         <span className="text-ink tabular-nums">
-          {way.configured ? `${way.used} / ${way.cap}` : "没有配置"}
+          {way.configured
+            ? `${count(way.used)} / ${count(way.cap)}`
+            : "还没有设置"}
         </span>
       </div>
       <ShareBar part={way.configured && way.cap ? way.used / way.cap : 0} />
@@ -313,11 +321,11 @@ export function AdminNotices() {
     (item) => Date.parse(item.createdAt) > Date.now() - WEEK_MS,
   );
   const value = (read: (today: NoticeAdminStats["today"]) => number) =>
-    stats ? read(stats.today) : <Bone className="my-1.5 h-4 w-10" />;
+    stats ? count(read(stats.today)) : <Bone className="my-1.5 h-4 w-10" />;
   return (
     <PageSection
       title="私信通知"
-      description="今天发给社区隐私邮箱的。跳过的是关了这一类，或者没有隐私邮箱的。"
+      description="今天发出的，社区隐私邮箱和小程序通知都算。对方关了这类通知，或者没有隐私邮箱，就算跳过。"
     >
       <Panel className="flex flex-col gap-4 p-5">
         {query.isError && !stats ? (
@@ -327,9 +335,10 @@ export function AdminNotices() {
             {stats &&
               !stats.configured &&
               !stats.usage.cloudflare.configured && (
-                <Line tone="danger" title="还没有配置发信，私信都发不出去">
+                <Line tone="danger" title="还没有设置发信，私信都发不出去">
                   <p className="text-sm text-ink-2">
-                    需要部署机密 NOTICE_SMTP_USER 和 NOTICE_SMTP_TOKEN。
+                    部署时要设置 NOTICE_SMTP_USER 和 NOTICE_SMTP_TOKEN
+                    这两个密钥。
                   </p>
                 </Line>
               )}
@@ -354,7 +363,7 @@ export function AdminNotices() {
                   <Allowance key={name} name={name} way={way} />
                 ) : (
                   <div key={name} className="grid gap-1.5">
-                    <div className="flex h-5 items-center">
+                    <div className="flex h-5.5 items-center">
                       <Bone className="h-3 w-40" />
                     </div>
                     <ShareBar part={0} />
@@ -364,7 +373,7 @@ export function AdminNotices() {
             </div>
             <div className="flex flex-col gap-2 border-line border-t pt-4 text-sm">
               {!stats ? (
-                <div className="flex h-5 items-center">
+                <div className="flex h-5.5 items-center">
                   <Bone className="h-3 w-44" />
                 </div>
               ) : week.length === 0 ? (

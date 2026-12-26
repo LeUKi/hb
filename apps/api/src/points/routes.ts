@@ -124,7 +124,7 @@ const settingsSchema = z.strictObject({
 });
 
 const filterOf = (value: string | undefined): PointsPayoutFilter =>
-  value && value in POINTS_PAYOUT_FILTERS
+  value && Object.hasOwn(POINTS_PAYOUT_FILTERS, value)
     ? (value as PointsPayoutFilter)
     : "all";
 

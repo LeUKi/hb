@@ -121,11 +121,6 @@ export const adminStopTipCardSchema = z.strictObject({
     .max(100, "原因最多 100 个字"),
 });
 
-export type AdminUserSummary = AdminUserListItem & {
-  provider?: string;
-  updatedAt?: number;
-};
-
 /** The sort it was made for, its one or two keys, then the id. */
 const adminUserCursorSchema = z
   .string()

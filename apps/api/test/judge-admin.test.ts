@@ -178,7 +178,8 @@ describe("网站管理 · 判定器: 设置", () => {
     expect(stale.status).toBe(409);
     expect(stale.body.error).toEqual({
       code: "JUDGE_SETTINGS_CONFLICT",
-      message: "判定器设置已经变了，请刷新后再试。当前输入已保留。",
+      message:
+        "保存没有完成：这里刚在别处改过。你的输入还在，确认后再保存一次。",
     });
     const again = await call<{
       settings: JudgeSettings;
@@ -443,7 +444,7 @@ describe("网站管理 · 判定器: 用量", () => {
         },
         pausedAt: now - 1000,
         claimed: 0,
-        total: second.reward.count,
+        total: second.reward?.count,
       },
       expect.objectContaining({ pausedAt: now - 5000 }),
     ]);

@@ -4,6 +4,8 @@ import type {
   BalanceSettings,
   BalanceSettingsInput,
   ClaimConvertStats,
+  PersonalTokenAdminView,
+  PlatformApp,
 } from "../packages/contracts/src";
 import {
   admin,
@@ -40,7 +42,11 @@ const balance: BalanceSettings = {
 type Sent = BalanceSettingsInput & { expectedVersion: number };
 
 /** 🐟额's settings, saved for real: a save lists itself in recentChanges. */
-async function mockBalance(page: Page, start: Partial<BalanceSettings> = {}) {
+async function mockBalance(
+  page: Page,
+  start: Partial<BalanceSettings> = {},
+  platformApp: PlatformApp | null = null,
+) {
   let saved: BalanceSettings = { ...balance, ...start };
   const recentChanges: unknown[] = [];
   const sent: Sent[] = [];
@@ -84,7 +90,7 @@ async function mockBalance(page: Page, start: Partial<BalanceSettings> = {}) {
         json: {
           settings: saved,
           recentChanges,
-          platformApp: null,
+          platformApp,
           owner: null,
         },
       });
@@ -157,6 +163,7 @@ test.describe("网站管理", () => {
     );
     await expect(group(page, "发放份数")).toContainText("每周 3000 份");
     await expect(group(page, "私信通知")).toContainText("两封之间隔 20 秒");
+    await expect(group(page, "社区小程序")).toContainText("通知关着");
     await expect(group(page, "个人令牌")).toContainText("关着");
     await group(page, "口令尝试间隔").click();
     await expect(page).toHaveURL(/\/admin\/settings\?part=claim$/);
@@ -255,7 +262,7 @@ test.describe("网站管理", () => {
       page.getByRole("heading", { name: "红包和打赏" }),
     ).toBeVisible();
     await page.getByRole("switch", { name: "附带网页" }).click();
-    await expect(shown(page, "改了 1 项")).toBeVisible();
+    await expect(shown(page, "附带网页 开 → 关")).toBeVisible();
     await page.getByRole("button", { name: "所有设置" }).click();
     await expect(page).toHaveURL(/\/admin\/settings$/);
     await expect(group(page, "红包和打赏")).toContainText("没保存");
@@ -295,7 +302,7 @@ test.describe("网站管理", () => {
       "3",
     );
     await page.getByRole("button", { name: "保存设置" }).click();
-    await expect(shown(page, "已保存，立即生效")).toBeVisible();
+    await expect(shown(page, "已保存，马上生效")).toBeVisible();
     expect(settings.sent[1]).toEqual({
       expectedVersion: 3,
       homeIntervalSeconds: 8,
@@ -332,6 +339,176 @@ test.describe("网站管理", () => {
     await expect(page.getByRole("textbox", { name: "首页" })).toHaveValue("8");
   });
 
+  test("网站设置：正在保存时又改的那一项还在，接着能存", async ({ page }) => {
+    await mockSession(page, admin);
+    const settings = await mockRateLimits(page);
+    let answerSave = () => {};
+    const held = new Promise<void>((resolve) => {
+      answerSave = resolve;
+    });
+    await page.route(
+      (url) => url.pathname === "/api/admin/rate-limits",
+      async (route) => {
+        if (route.request().method() === "PATCH") await held;
+        await route.fallback();
+      },
+    );
+    await openApp(page, "/admin/settings?part=claim");
+    const home = page.getByRole("textbox", { name: "首页" });
+    const hongbao = page.getByRole("textbox", { name: "红包页" });
+    await home.fill("8");
+    await page.getByRole("button", { name: "保存设置" }).click();
+    await expect(page.getByRole("button", { name: "正在保存…" })).toBeVisible();
+    await hongbao.fill("3");
+    answerSave();
+    await expect(shown(page, "改了 1 项：红包页 2 秒 → 3 秒")).toBeVisible();
+    await expect(home).toHaveValue("8");
+    await expect(group(page, "口令尝试间隔")).toContainText("没保存");
+    await page.getByRole("button", { name: "保存设置" }).click();
+    await expect(shown(page, "已保存，马上生效")).toBeVisible();
+    expect(settings.sent).toEqual([
+      {
+        expectedVersion: 2,
+        homeIntervalSeconds: 8,
+        activityIntervalSeconds: 2,
+      },
+      {
+        expectedVersion: 3,
+        homeIntervalSeconds: 8,
+        activityIntervalSeconds: 3,
+      },
+    ]);
+  });
+
+  test("网站设置：改回原样以后跟着别处存的走；别处已经改成一样的，不用再存一次", async ({
+    page,
+  }) => {
+    await mockSession(page, admin);
+    const settings = await mockRateLimits(page);
+    await openApp(page, "/admin/settings?part=claim");
+    const home = page.getByRole("textbox", { name: "首页" });
+    await home.fill("8");
+    await home.fill("5");
+    await expect(shown(page, "没有改动")).toBeVisible();
+    settings.saveElsewhere(10, 2);
+    await page.evaluate(() =>
+      document.dispatchEvent(new Event("visibilitychange", { bubbles: true })),
+    );
+    // What is saved now, not what it was when typing began.
+    await expect(home).toHaveValue("10");
+    await expect(shown(page, "没有改动")).toBeVisible();
+    // The same change made elsewhere first, with another beside it.
+    await home.fill("8");
+    settings.saveElsewhere(8, 3);
+    await page.getByRole("button", { name: "保存设置" }).click();
+    await expect(shown(page, "已保存，马上生效")).toBeVisible();
+    await expect(page.getByRole("textbox", { name: "红包页" })).toHaveValue(
+      "3",
+    );
+    expect(settings.sent).toHaveLength(1);
+  });
+
+  test("网站设置：平台应用填错的写在框下，存不下的写明真正的原因", async ({
+    page,
+  }) => {
+    await mockSession(page, admin);
+    await mockRateLimits(page);
+    await mockBalance(
+      page,
+      {},
+      {
+        id: "app-1",
+        label: "🐟额",
+        clientId: "app_client_1",
+        version: 2,
+        credentialVersion: 1,
+        credentialVerification: {
+          status: "passed",
+          credentialVersion: 1,
+          checkedAt: new Date().toISOString(),
+          nextCheckAt: null,
+          reason: null,
+        },
+        updatedAt: new Date().toISOString(),
+      },
+    );
+    const busy = "还有转出没发完，发完再换 Client ID。当前输入已保留。";
+    await page.route(
+      (url) => url.pathname === "/api/admin/balance/platform-app",
+      (route) =>
+        route.fulfill({
+          status: 409,
+          json: { error: { code: "PLATFORM_APP_BUSY", message: busy } },
+        }),
+    );
+    await openApp(page, "/admin/settings?part=app");
+    const part = page.getByRole("region", { name: "平台应用" });
+    const save = part.getByRole("button", { name: "保存平台应用" });
+    const client = part.getByRole("textbox", { name: "Client ID" });
+    await client.fill("别的 应用");
+    await expect(
+      shown(page, "Client ID 只能有字母、数字、下划线和短横线"),
+    ).toBeVisible();
+    await client.fill("app_client_2");
+    // A new Client ID takes its own key.
+    await expect(
+      shown(page, "改了 Client ID，请同时填写这个应用的密钥"),
+    ).toBeVisible();
+    await expect(save).toHaveAttribute("aria-disabled", "true");
+    await part.getByLabel("密钥", { exact: true }).fill("fixture-key");
+    await save.click();
+    // Nobody changed it meanwhile: the server's own reason, not a conflict.
+    await expect(shown(page, busy)).toBeVisible();
+    await expect(client).toHaveValue("app_client_2");
+  });
+
+  test("网站设置：个人令牌用同一条保存，左边的状态跟着变", async ({ page }) => {
+    await mockSession(page, admin);
+    await mockRateLimits(page);
+    let saved = {
+      enabled: false,
+      version: 3,
+      updatedAt: new Date().toISOString(),
+    };
+    const sent: unknown[] = [];
+    await answer(page, "settings", () => ({
+      ...summary,
+      personalTokens: { enabled: saved.enabled },
+    }));
+    await answer(
+      page,
+      "personal-tokens",
+      () =>
+        ({
+          settings: saved,
+          limits: { read: 60, square: 20, claim: 20, identity: 20, judge: 20 },
+          usage: { available: false, hours: [], days: [] },
+          topUsers: [],
+        }) satisfies PersonalTokenAdminView,
+    );
+    await page.route(
+      (url) => url.pathname === "/api/admin/personal-tokens/settings",
+      (route) => {
+        const body = route.request().postDataJSON() as { enabled: boolean };
+        sent.push(body);
+        saved = { ...saved, enabled: body.enabled, version: 4 };
+        return route.fulfill({ json: { settings: saved } });
+      },
+    );
+    await openApp(page, "/admin/settings?part=tokens");
+    await expect(group(page, "个人令牌")).toContainText("关着");
+    await page.getByRole("switch", { name: "允许用个人令牌" }).click();
+    await expect(
+      shown(page, "改了 1 项：允许用个人令牌 关 → 开"),
+    ).toBeVisible();
+    await expect(group(page, "个人令牌")).toContainText("没保存");
+    await page.getByRole("button", { name: "保存设置" }).click();
+    await expect(shown(page, "已保存，马上生效")).toBeVisible();
+    await expect(group(page, "个人令牌")).toContainText("开着");
+    await expect(group(page, "个人令牌")).not.toContainText("没保存");
+    expect(sent).toEqual([{ expectedVersion: 3, enabled: true }]);
+  });
+
   // 🐟额's row is three groups: another group's save is no conflict here.
   test("网站设置：别的组刚保存过，这一组照样存得下，也不盖掉它", async ({
     page,
@@ -343,7 +520,7 @@ test.describe("网站管理", () => {
     await page.getByRole("switch", { name: "加注" }).click();
     settings.saveElsewhere({ withdrawEnabled: false });
     await page.getByRole("button", { name: "保存设置" }).click();
-    await expect(shown(page, "已保存，立即生效")).toBeVisible();
+    await expect(shown(page, "已保存，马上生效")).toBeVisible();
     expect(settings.sent).toEqual([
       expect.objectContaining({ expectedVersion: 4, raiseEnabled: true }),
       expect.objectContaining({
@@ -440,7 +617,7 @@ test.describe("网站管理", () => {
     await fee.fill("12");
     await toggle.click();
     await save.click();
-    await expect(shown(page, "已保存，立即生效")).toBeVisible();
+    await expect(shown(page, "已保存，马上生效")).toBeVisible();
     expect(settings.sent).toEqual([
       expect.objectContaining({
         claimConvertEnabled: true,
@@ -475,7 +652,7 @@ test.describe("网站管理", () => {
     );
     await toggle.click();
     await fish.getByRole("button", { name: "保存🐟额设置" }).click();
-    await expect(shown(page, "已保存，立即生效")).toBeVisible();
+    await expect(shown(page, "已保存，马上生效")).toBeVisible();
     expect(settings.sent).toEqual([
       expect.objectContaining({
         expectedVersion: 4,
@@ -508,7 +685,7 @@ test.describe("网站管理", () => {
     }));
     await openApp(page, "/admin/settings?part=notice");
     await expect(shown(page, "过去 24 小时已发 32 封")).toBeVisible();
-    await expect(shown(page, "还没有配置，不会用它发。")).toBeVisible();
+    await expect(shown(page, "还没有设置好，不会用它发。")).toBeVisible();
     // Under what is already sent: said before it is saved.
     await page
       .getByRole("textbox", { name: "社区邮箱 24 小时内最多发" })

@@ -26,8 +26,8 @@ import {
   activityAuthor,
   asInt,
   type BindValue,
+  contains,
   encodeCursor,
-  like,
   page,
   parseActivitySearch,
   parseCursor,
@@ -148,8 +148,8 @@ function matching(env: ApiBindings, query: AdminActivitiesQuery) {
       else among = { sql: AMONG.sender, values: [name] };
     } else
       keep(
-        "(a.title LIKE ? ESCAPE '\\' OR a.author_id IN (SELECT id FROM users WHERE lower(username)=lower(?)))",
-        like(search.title),
+        `(${contains("a.title")} OR a.author_id IN (SELECT id FROM users WHERE lower(username)=lower(?)))`,
+        search.title,
         name,
       );
   }

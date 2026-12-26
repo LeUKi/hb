@@ -328,6 +328,9 @@ describe("网站管理 · 红包's list", () => {
     await one("?q=Sender_One", ["平均"]);
     await one("?q=@sender_one&status=active", []);
     await one(`?q=${encodeURIComponent("奖")}`, ["开奖"]);
+    // A whole title pasted in: past the 50 bytes D1 takes in a LIKE.
+    const long = "周末一起来抢的大红包，一共二十份，先到先得，祝大家新年快乐";
+    await one(`?q=${encodeURIComponent(long)}`, []);
     await one(`?authorId=${member.id}&play=random`, []);
     for (const wrong of [
       "?play=lucky",

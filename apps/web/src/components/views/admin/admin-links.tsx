@@ -54,7 +54,7 @@ export function UserLink({
   name: string;
   username?: string | null;
 }) {
-  const text = username ? `${name}（@${username}）` : name;
+  const text = username ? `${name} @${username}` : name;
   return id ? (
     <AdminLink to="/admin/users" search={{ id }}>
       {text}

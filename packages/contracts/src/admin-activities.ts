@@ -162,8 +162,6 @@ export type AdminActivityDetail = AdminActivityListItem & {
   };
 };
 
-export type AdminActivitySummary = AdminActivityListItem;
-
 export const adminActivitiesQuerySchema = z.strictObject({
   q: z.string().trim().max(2048).optional(),
   cursor: adminCursorSchema,

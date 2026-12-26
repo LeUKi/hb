@@ -1,4 +1,4 @@
-import { expect, type Page, test } from "@playwright/test";
+import { expect, type Locator, type Page, test } from "@playwright/test";
 import type { AdminActivityListItem } from "../packages/contracts/src";
 import {
   activity,
@@ -27,6 +27,13 @@ test.describe("网站管理", () => {
     base: AdminActivityListItem,
     extra: Partial<AdminActivityListItem["summary"]>,
   ) => ({ ...base.summary, ...extra });
+
+  /** Both presses of a double click, before the page has drawn anything. */
+  const pressTwice = (button: Locator) =>
+    button.evaluate((element: HTMLElement) => {
+      element.click();
+      element.click();
+    });
 
   test("红包：每行写明总额、作者、玩法、领了多少和状态，定时的写什么时候开放", async ({
     page,
@@ -75,11 +82,16 @@ test.describe("网站管理", () => {
     await expect(row("周末红包")).toContainText("林间 · 固定均分");
     await expect(row("周末红包")).toContainText("1 / 3 份");
     await expect(row("周末红包")).toContainText("进行中");
-    await expect(row("开奖红包")).toContainText("在🐟额");
+    // What it pays from in words: the small 🐟 is for money received.
+    await expect(row("开奖红包")).toContainText("20.00 LDC");
+    await expect(row("开奖红包")).toContainText(
+      /林间 · 限时开奖 · [^·]*\d\d:\d\d · 🐟额/,
+    );
+    await expect(row("开奖红包")).not.toContainText("在🐟额");
     await expect(row("开奖红包")).toContainText("报名 7 / 10 人");
     await expect(row("定时红包")).toContainText(/待开放 · .*\d\d:\d\d/);
     // Counted to a thousand only.
-    await expect(page.getByText("1000 多个", { exact: true })).toBeVisible();
+    await expect(page.getByText("1000 个以上", { exact: true })).toBeVisible();
   });
 
   test("红包：筛选写进地址并发给服务器，每一项都能单独去掉", async ({
@@ -159,6 +171,127 @@ test.describe("网站管理", () => {
     await dialog.getByRole("button", { name: "完成" }).click();
     await expect(page.getByText("金额最大，近 30 天")).toBeVisible();
     await expect(page).not.toHaveURL(/from=/);
+    // Only the last day chosen: the 30 days up to it, both ends said.
+    await openApp(page, "/admin/activities?sort=amount&to=2026-01-31");
+    await expect.poll(() => queries.at(-1)?.get("to")).toBe("2026-01-31");
+    expect(queries.at(-1)?.get("from")).toBe("2026-01-02");
+    await expect(page.getByText("金额最大", { exact: true })).toBeVisible();
+    await expect(
+      page.getByText(/^(\d+年)?1月2日到(\d+年)?1月31日创建$/),
+    ).toBeVisible();
+  });
+
+  test("红包：开奖卡住的写它该开奖的时间，提前满员的不写原定时间", async ({
+    page,
+  }) => {
+    await mockSession(page, admin);
+    const plain = activity(activityId, "满员的红包");
+    const draw = (
+      extra: Partial<AdminActivityListItem["summary"]["draw"] & object>,
+    ) =>
+      ({
+        state: "settling",
+        registeredCount: 10,
+        winnerCount: null,
+        participantLimit: 10,
+        deadlineAt: plain.summary.deadlineAt,
+        closedAt: null,
+        reason: null,
+        ...extra,
+      }) as AdminActivityListItem["summary"]["draw"];
+    const closed = Date.now() - 3 * hour;
+    const full = {
+      ...plain,
+      registeredCount: 10,
+      drawState: "settling" as const,
+      endedAt: closed,
+      lifecycle: "ended" as const,
+      summary: summary(plain, {
+        status: "ended",
+        reward: { mode: "timed_draw", totalAmount: "2.00", count: 2 },
+        draw: draw({ closedAt: new Date(closed).toISOString() }),
+      }),
+    };
+    const stoppedId = "aaaaaaaa-1111-4222-8333-777777777777";
+    const stopped = {
+      ...full,
+      id: stoppedId,
+      title: "没开成的红包",
+      drawState: "empty" as const,
+      summary: {
+        ...full.summary,
+        id: stoppedId,
+        title: "没开成的红包",
+        fundsStopped: true as const,
+        draw: draw({
+          state: "empty",
+          closedAt: new Date(closed).toISOString(),
+        }),
+      },
+    };
+    await answer(page, "activities", () => list([full, stopped]));
+    await answer(page, `activities/${activityId}`, () => ({
+      activity: {
+        ...activityDetail(full),
+        endReason: "exhausted",
+        drawClosedAt: closed,
+      },
+    }));
+    await answer(page, `activities/${stoppedId}`, () => ({
+      activity: {
+        ...activityDetail(stopped),
+        endReason: "funds",
+        drawClosedAt: closed,
+        drawPublishedAt: closed,
+      },
+    }));
+    await openApp(page, "/admin/activities?anomaly=draw");
+    // As the page itself writes that moment, whatever the clock's zone.
+    const clock = await page.evaluate((at) => {
+      const date = new Date(at);
+      const pad = (value: number) => String(value).padStart(2, "0");
+      return `${pad(date.getHours())}:${pad(date.getMinutes())}`;
+    }, closed);
+    const row = page.getByRole("button", { name: /满员的红包/ });
+    await expect(row).toContainText(new RegExp(`该在 (昨天 )?${clock} 开奖`));
+    await row.click();
+    await expect(
+      pane(page).getByText(new RegExp(`该在 (昨天 )?${clock} 开奖（`)),
+    ).toBeVisible();
+    // Stopped before its draw, with people signed up: not "nobody did".
+    await page.getByRole("button", { name: /没开成的红包/ }).click();
+    await expect(pane(page).getByText("没有开奖")).toBeVisible();
+    await expect(pane(page).getByText("没有人报名")).toHaveCount(0);
+  });
+
+  test("红包：地址里的那一个已经没有了，写出来，宽窄窗口都看得到", async ({
+    page,
+  }) => {
+    await mockSession(page, admin);
+    await answer(page, "activities", () =>
+      list([activity(activityId, "周末红包")]),
+    );
+    await answer(
+      page,
+      `activities/${draftId}`,
+      () => ({
+        error: { code: "ADMIN_ACTIVITY_NOT_FOUND", message: "未找到红包。" },
+      }),
+      404,
+    );
+    await openApp(page, `/admin/activities?id=${draftId}`);
+    await expect(pane(page).getByText("未找到红包。")).toBeVisible();
+    await page.setViewportSize({ width: 390, height: 844 });
+    await expect(pane(page)).toHaveCount(0);
+    // In the detail's own place, not over the list, which it pushed down.
+    const dialog = page.getByRole("dialog", { name: "红包详情" });
+    await expect(dialog.getByText("未找到红包。")).toBeVisible();
+    await dialog.getByRole("button", { name: "关闭" }).click();
+    await expect(dialog).toHaveCount(0);
+    await expect(page).toHaveURL(/\/admin\/activities$/);
+    // Another chosen, it is gone.
+    await page.getByRole("button", { name: /周末红包/ }).click();
+    await expect(page.getByText("未找到红包。")).toHaveCount(0);
   });
 
   test("红包详情：为什么结束、付款到了哪一步，点哪一项就去筛好的付款", async ({
@@ -207,7 +340,7 @@ test.describe("网站管理", () => {
     const detail = pane(page);
     await expect(detail.getByText("领完了")).toBeVisible();
     await expect(detail.getByText("5.00 LDC（2 人，3 笔）")).toBeVisible();
-    await expect(detail.getByText("口令 2 个，关了首页领取")).toBeVisible();
+    await expect(detail.getByText("口令 2 个，已关闭首页领取")).toBeVisible();
     await expect(
       detail.getByRole("link", { name: /linux\.do\/t\/topic\/123\/4/ }),
     ).toHaveAttribute("href", "https://linux.do/t/topic/123/4");
@@ -215,13 +348,13 @@ test.describe("网站管理", () => {
       detail.getByRole("button", { name: "停用附带网页" }),
     ).toBeVisible();
     await expect(
-      detail.getByRole("link", { name: "林间（@linjian）" }),
+      detail.getByRole("link", { name: "林间 @linjian" }),
     ).toHaveAttribute("href", /\/admin\/users\?id=author-1$/);
     const paid = detail.getByRole("region", { name: "发放" });
     await expect(paid.getByRole("listitem")).toHaveText([
       "已发放3 笔",
-      "正在发1 笔",
-      "发放异常1 笔",
+      "没发完2 笔",
+      "其中发放异常1 笔",
       "发放失败1 笔",
     ]);
     await paid.getByRole("link", { name: /发放异常/ }).click();
@@ -278,6 +411,7 @@ test.describe("网站管理", () => {
           winnerCount: 2,
           participantLimit: null,
           deadlineAt: new Date(Date.now() - hour).toISOString(),
+          closedAt: new Date(Date.now() - hour).toISOString(),
         } as AdminActivityListItem["summary"]["draw"],
       }),
     });
@@ -361,8 +495,12 @@ test.describe("网站管理", () => {
       name: "停用「周末红包」的附带网页？",
     });
     expect(tokens).toEqual([]);
-    await dialog.getByRole("button", { name: "停用" }).click();
-    await expect(dialog.getByText("服务器正忙，请稍后再试。")).toBeVisible();
+    // A double click is one request.
+    await pressTwice(dialog.getByRole("button", { name: "停用" }));
+    await expect(
+      dialog.getByText("停用没有完成。可以再试一次。"),
+    ).toBeVisible();
+    expect(tokens).toEqual([csrfToken]);
     await dialog.getByRole("button", { name: "再试一次" }).click();
     await expect(dialog).toHaveCount(0);
     expect(tokens).toEqual([csrfToken, csrfToken]);

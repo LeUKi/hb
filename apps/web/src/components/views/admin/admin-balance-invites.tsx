@@ -30,6 +30,7 @@ import {
 import { Fish } from "../../ui/fish";
 import { PersonLine } from "../../ui/person-line";
 import { Reveal, RevealInline, Swap } from "../../ui/reveal";
+import { radius, Squircle } from "../../ui/squircle";
 import { StatusChip } from "../../ui/status-chip";
 import { FilterChip, SearchBox, useSettled } from "./admin-frame";
 import { UserLink } from "./admin-links";
@@ -150,7 +151,7 @@ export function InvitesDialog({
                 {items.length === 0 ? (
                   <EmptyNote
                     title="还没有邀请"
-                    text="有资格的人在🐟额页发出的邀请，都记在这里。"
+                    text="开通🐟额 PLUS 的人和你在🐟额页发出的邀请，都记在这里。"
                   />
                 ) : (
                   <div className="grid gap-2">
@@ -330,14 +331,14 @@ function InviteLinks({
       setStopError(
         failure instanceof Error
           ? failure.message
-          : "链接没有停用。可以再试一次。",
+          : "停用没有完成。可以再试一次。",
       );
     } finally {
       setStopBusy(false);
     }
   };
   return (
-    <div className="grid gap-4">
+    <div className="flex flex-col gap-4">
       <Swap id={made ? "made" : "form"}>
         {made ? (
           <div className="grid gap-2">
@@ -368,7 +369,7 @@ function InviteLinks({
             </div>
           </div>
         ) : (
-          <div className="grid gap-3">
+          <div className="flex flex-col gap-3">
             <p className="text-sm text-ink-2">
               不写用户名，谁拿到都能接受，适合发到群里。
             </p>
@@ -533,7 +534,7 @@ function InviteLinks({
                           })
                         }
                       >
-                        看是谁
+                        看谁接受了
                       </Button>
                     )}
                     {link.status === "active" && (
@@ -641,41 +642,43 @@ function Members({
             {items.map((member) => (
               <li
                 key={member.id}
-                className="border-line border-b last:border-b-0"
+                className="-mx-2 border-line border-b last:border-b-0"
               >
-                <button
-                  type="button"
-                  className="flex w-full items-center gap-3 py-2.5 text-left transition-colors hover:bg-fill-2"
-                  onClick={() => {
-                    onPick();
-                    void navigate({
-                      to: "/admin/users",
-                      search: { id: member.id },
-                    });
-                  }}
-                >
-                  <Avatar
-                    name={member.user?.displayName ?? "?"}
-                    src={member.user?.avatarUrl ?? null}
-                    size={28}
-                  />
-                  <span className="grid min-w-0 flex-1 gap-0.5">
-                    <span className="truncate text-sm text-ink">
-                      {member.user?.displayName} @{member.user?.username}
+                <Squircle radius={radius.row}>
+                  <button
+                    type="button"
+                    className="flex w-full items-center gap-3 px-2 py-2.5 text-left transition-colors hover:bg-fill-2"
+                    onClick={() => {
+                      onPick();
+                      void navigate({
+                        to: "/admin/users",
+                        search: { id: member.id },
+                      });
+                    }}
+                  >
+                    <Avatar
+                      name={member.user?.displayName ?? "?"}
+                      src={member.user?.avatarUrl ?? null}
+                      size={28}
+                    />
+                    <span className="grid min-w-0 flex-1 gap-0.5">
+                      <span className="truncate text-sm text-ink">
+                        {member.user?.displayName} @{member.user?.username}
+                      </span>
+                      <span className="truncate text-xs text-ink-3">
+                        {member.invitedBy
+                          ? `@${member.invitedBy.username} ${member.viaLink ? "的通用链接邀请" : "邀请"}`
+                          : "站长加入"}{" "}
+                        · {clockLabel(member.since)} 接受
+                        {member.invitedCount > 0 &&
+                          ` · 邀请了 ${member.invitedCount} 人`}
+                      </span>
                     </span>
-                    <span className="truncate text-xs text-ink-3">
-                      {member.invitedBy
-                        ? `@${member.invitedBy.username} ${member.viaLink ? "的通用链接邀请" : "邀请"}`
-                        : "站长加入"}{" "}
-                      · {clockLabel(member.since)} 接受
-                      {member.invitedCount > 0 &&
-                        ` · 邀请了 ${member.invitedCount} 人`}
+                    <span className="shrink-0 text-xs text-ink-2">
+                      可用 <Fish minor={member.availableMinor} />
                     </span>
-                  </span>
-                  <span className="shrink-0 text-xs text-ink-2">
-                    可用 <Fish minor={member.availableMinor} />
-                  </span>
-                </button>
+                  </button>
+                </Squircle>
               </li>
             ))}
           </ul>
@@ -690,7 +693,7 @@ function Members({
       <div className="flex flex-wrap items-center gap-2 px-1 pt-1">
         <SearchBox
           label="搜索开通的人"
-          placeholder="用户名、昵称或者 LINUX DO ID"
+          placeholder="用户名、昵称或 LINUX DO ID"
           maxLength={200}
           value={text}
           onChange={setText}

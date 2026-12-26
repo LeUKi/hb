@@ -110,7 +110,7 @@ function paymentFrom(
       id: String(row.id),
       status: String(row.status),
       reason: row.reason === null ? null : String(row.reason),
-      mode: String(row.mode),
+      unknownOutcome: row.unknown_outcome === 1,
       amountMinor: asInt(row.amount_minor),
     },
     states.get(String(row.merchant_id)),
@@ -449,17 +449,6 @@ async function itemsFrom(
     statesOf(env, rows, now),
   ]);
   return rows.map((row) => paymentFrom(row, conversions, held, states));
-}
-
-/** These payments as the list has them, in no order of their own. */
-export async function paymentItems(env: ApiBindings, ids: string[]) {
-  if (!ids.length) return [];
-  const { results } = await env.DB.prepare(
-    itemSql("(SELECT value AS id FROM json_each(?))"),
-  )
-    .bind(JSON.stringify(ids))
-    .all<Record<string, unknown>>();
-  return itemsFrom(env, results, Date.now());
 }
 
 export async function paymentDetail(

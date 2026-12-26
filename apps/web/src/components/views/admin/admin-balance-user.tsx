@@ -313,7 +313,9 @@ function ApiKeys({ userId, items }: { userId: string; items: ApiKey[] }) {
       setAsking(false);
     } catch (failure) {
       setError(
-        failure instanceof Error ? failure.message : "停用失败，可以再试一次。",
+        failure instanceof Error
+          ? failure.message
+          : "停用没有完成。可以再试一次。",
       );
     } finally {
       setBusy(false);

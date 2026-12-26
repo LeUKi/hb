@@ -3,22 +3,17 @@ import { Link, useRouterState } from "@tanstack/react-router";
 import { ChevronLeft, ChevronRight } from "lucide-react";
 import {
   type ReactNode,
-  useEffect,
   useLayoutEffect,
   useMemo,
   useRef,
   useState,
 } from "react";
-import {
-  useAdminSettingsSummary,
-  useSettingsSaved,
-} from "../../../lib/admin-settings";
+import { useAdminSettingsSummary } from "../../../lib/admin-settings";
 import { cn } from "../../../lib/cn";
 import { useMiniSettings } from "../../../lib/notices";
-import { usePersonalTokenAdmin } from "../../../lib/personal-tokens";
 import type { AdminSearch } from "../../../router";
-import { NamedBesideContext, Panel } from "../../page/page";
-import { Bone, ResultLoad, resultOf } from "../../page/page-state";
+import { NamedBesideContext } from "../../page/page";
+import { Bone } from "../../page/page-state";
 import { LeaveGuard } from "../../shell/leave-guard";
 import { useSearchStep } from "../../shell/use-search-choice";
 import { useWindowInfo } from "../../shell/window-info";
@@ -34,12 +29,12 @@ import {
   PlatformAppSection,
   verificationText,
 } from "./admin-balance-settings";
-import { AdminFrame } from "./admin-frame";
+import { AdminFrame, rowFace } from "./admin-frame";
 import type { AdminListPath } from "./admin-links";
 import { MiniSettingsSection } from "./admin-mini";
 import { NoticePaceSection } from "./admin-notice-pace";
 import { PersonalTokensAdminSection } from "./admin-personal-tokens";
-import { SettingsPartContext } from "./admin-settings-form";
+import { SettingsLoad, SettingsPartContext } from "./admin-settings-form";
 import { ShareQuotaSection } from "./admin-share-quota";
 
 /** How a group stands now, in a few words; `bad`: something to see to. */
@@ -101,7 +96,7 @@ const parts: SettingsPart[] = [
     state: ({ balance }) =>
       switches({
         验证账户: balance.creditVerifyEnabled,
-        "转入🐟额": balance.claimConvertEnabled,
+        "奖励改发到🐟额": balance.claimConvertEnabled,
       }),
     content: <PayoutSettingsSection />,
   },
@@ -149,7 +144,7 @@ const parts: SettingsPart[] = [
     id: "tokens",
     label: "个人令牌",
     state: ({ personalTokens }) => onOff(personalTokens.enabled),
-    content: <TokensPart />,
+    content: <PersonalTokensAdminSection />,
   },
 ];
 
@@ -174,38 +169,15 @@ const elsewhere: {
   },
 ];
 
-/** A group with a form of its own was saved: the list beside it says so too. */
-function useListFollows(version: number | undefined) {
-  const settled = useSettingsSaved();
-  const seen = useRef(version);
-  useEffect(() => {
-    if (seen.current !== undefined && seen.current !== version) settled();
-    seen.current = version;
-  });
-}
-
-/** 社区小程序 shows nothing until it is read, like 个人令牌 below. */
-function MiniPart() {
-  const query = useMiniSettings();
-  useListFollows(query.data?.settings.version);
-  return (
-    <ResultLoad id="mini" load={resultOf(query)}>
-      <MiniSettingsSection />
-    </ResultLoad>
-  );
-}
-
 /**
- * 个人令牌 keeps its own form (admin-personal-tokens.tsx) and shows nothing
- * until it is read: the bars and 重试 meanwhile are here.
+ * 社区小程序 keeps its own form (admin-mini.tsx) and shows nothing until it
+ * is read: the bars and 重试 meanwhile are here.
  */
-function TokensPart() {
-  const query = usePersonalTokenAdmin();
-  useListFollows(query.data?.settings.version);
+function MiniPart() {
   return (
-    <ResultLoad id="tokens" load={resultOf(query)}>
-      <PersonalTokensAdminSection />
-    </ResultLoad>
+    <SettingsLoad query={useMiniSettings()} switches={4}>
+      {() => <MiniSettingsSection />}
+    </SettingsLoad>
   );
 }
 
@@ -357,55 +329,56 @@ export function AdminSettings() {
         )}
       >
         {(roomy || current === null) && (
-          <nav
-            aria-label="设置分组"
-            className={cn(
-              roomy &&
-                "sticky top-4 max-h-[calc(100cqh-var(--bar-h)-2rem)] overflow-y-auto overscroll-contain",
-            )}
-          >
-            <Panel className="grid gap-0.5 p-1.5">
-              {parts.map((part) => (
-                <Squircle key={part.id} radius={radius.row}>
-                  <button
-                    type="button"
-                    aria-current={part.id === current ? "true" : undefined}
-                    onClick={() => choose(part.id)}
-                    className={cn(
-                      rowClass,
-                      part.id === current
-                        ? "bg-[color-mix(in_srgb,var(--color-raised),#fff_10%)]/80"
-                        : "hover:bg-fill-2",
-                    )}
-                  >
-                    <RowText
-                      label={part.label}
-                      state={now && part.state ? part.state(now) : null}
-                      loading={loading}
-                      unsaved={unsaved.includes(part.id)}
-                      chevron={!roomy}
-                    />
-                  </button>
-                </Squircle>
-              ))}
-              <p className="px-3 pt-3 pb-1 text-xs text-ink-3">在别的页里改</p>
-              {elsewhere.map((item) => (
-                <Squircle key={item.to} radius={radius.row}>
-                  <Link
-                    to={item.to}
-                    search={item.search ?? {}}
-                    className={cn(rowClass, "hover:bg-fill-2")}
-                  >
-                    <RowText
-                      label={item.label}
-                      state={now ? item.state(now) : null}
-                      loading={loading}
-                      chevron
-                    />
-                  </Link>
-                </Squircle>
-              ))}
-            </Panel>
+          <nav aria-label="设置分组" className={cn(roomy && "sticky top-4")}>
+            {/* Panel, scrolling itself when the window is short: its corners
+                stay round, and at its end the page goes on from there. */}
+            <Squircle radius={radius.card}>
+              <div
+                className={cn(
+                  "panel grid gap-0.5 p-1.5",
+                  roomy &&
+                    "max-h-[calc(100cqh-var(--bar-h)-2rem)] overflow-y-auto",
+                )}
+              >
+                {parts.map((part) => (
+                  <Squircle key={part.id} radius={radius.row}>
+                    <button
+                      type="button"
+                      aria-current={part.id === current ? "true" : undefined}
+                      onClick={() => choose(part.id)}
+                      className={cn(rowClass, rowFace(part.id === current))}
+                    >
+                      <RowText
+                        label={part.label}
+                        state={now && part.state ? part.state(now) : null}
+                        loading={loading}
+                        unsaved={unsaved.includes(part.id)}
+                        chevron={!roomy}
+                      />
+                    </button>
+                  </Squircle>
+                ))}
+                <p className="px-3 pt-3 pb-1 text-xs text-ink-3">
+                  在别的页里改
+                </p>
+                {elsewhere.map((item) => (
+                  <Squircle key={item.to} radius={radius.row}>
+                    <Link
+                      to={item.to}
+                      search={item.search ?? {}}
+                      className={cn(rowClass, "hover:bg-fill-2")}
+                    >
+                      <RowText
+                        label={item.label}
+                        state={now ? item.state(now) : null}
+                        loading={loading}
+                        chevron
+                      />
+                    </Link>
+                  </Squircle>
+                ))}
+              </div>
+            </Squircle>
           </nav>
         )}
         <div className={cn("grid gap-3", current === null && "hidden")}>

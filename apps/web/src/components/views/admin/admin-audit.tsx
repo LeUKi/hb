@@ -128,6 +128,12 @@ function placeOf(entry: AdminAuditEntry): {
   }
 }
 
+/**
+ * One entry, by its kind too: 停用红包 and 停用附带网页 are kept on the 红包
+ * itself, so one with both stopped is two entries of one id.
+ */
+const keyOf = ({ type, id }: AdminAuditEntry) => `${type}:${id}`;
+
 /** One line: a link to what it changed, wherever that is. */
 function EntryLink({
   entry,
@@ -139,20 +145,25 @@ function EntryLink({
   const className =
     "flex w-full items-start gap-3 p-3 transition-colors hover:bg-fill-2";
   const place = placeOf(entry);
+  // The link itself is the squircle: its hover fill and focus ring follow it.
   if (entry.judge)
     return (
-      <Link
-        to="/judges/$judgeId"
-        params={{ judgeId: entry.judge.id }}
-        className={className}
-      >
-        {children}
-      </Link>
+      <Squircle radius={radius.row}>
+        <Link
+          to="/judges/$judgeId"
+          params={{ judgeId: entry.judge.id }}
+          className={className}
+        >
+          {children}
+        </Link>
+      </Squircle>
     );
   return place ? (
-    <Link to={place.to} search={place.search} className={className}>
-      {children}
-    </Link>
+    <Squircle radius={radius.row}>
+      <Link to={place.to} search={place.search} className={className}>
+        {children}
+      </Link>
+    </Squircle>
   ) : (
     <div className="flex w-full items-start gap-3 p-3">{children}</div>
   );
@@ -166,49 +177,47 @@ function Entry({ entry, viewer }: { entry: AdminAuditEntry; viewer: string }) {
     .toISOString()
     .slice(11, 16);
   return (
-    <Squircle radius={radius.row}>
-      <EntryLink entry={entry}>
-        <span className="flex min-w-0 flex-1 flex-col gap-1.5 @wide/window:flex-row @wide/window:gap-3">
-          <span className="flex shrink-0 items-center gap-3 @wide/window:w-44">
-            <time
-              dateTime={new Date(entry.createdAt).toISOString()}
-              title={
-                entry.nextVersion > 0
-                  ? `${fullTime(entry.createdAt)}，保存成第 ${entry.nextVersion} 版`
-                  : fullTime(entry.createdAt)
-              }
-              className="w-10 text-sm text-ink-3 tabular-nums"
-            >
-              {clock}
-            </time>
-            <StatusChip>{ADMIN_AUDIT_KIND_LABELS[entry.type]}</StatusChip>
-          </span>
-          <span className="grid min-w-0 flex-1 gap-1 text-sm leading-6 text-ink [overflow-wrap:anywhere]">
-            {changes.map((change) => (
-              <span key={change.label}>
-                {change.label}{" "}
-                <span className="text-ink-3">{change.before} →</span>{" "}
-                <span className="font-medium">{change.after}</span>
-              </span>
-            ))}
-            {text && <span>{text}</span>}
-            {note && <span className="text-ink-2">{note}</span>}
-            {/* One 站长: said only when it was another account. */}
-            {entry.actorUserId !== viewer && (
-              <span className="text-xs text-ink-3">
-                由 {entry.actorDisplayName} 操作
-              </span>
-            )}
-          </span>
+    <EntryLink entry={entry}>
+      <span className="flex min-w-0 flex-1 flex-col gap-1.5 @wide/window:flex-row @wide/window:gap-3">
+        <span className="flex shrink-0 items-center gap-3 @wide/window:w-44">
+          <time
+            dateTime={new Date(entry.createdAt).toISOString()}
+            title={
+              entry.nextVersion > 0
+                ? `${fullTime(entry.createdAt)}，保存成第 ${entry.nextVersion} 版`
+                : fullTime(entry.createdAt)
+            }
+            className="w-10 text-sm text-ink-3 tabular-nums"
+          >
+            {clock}
+          </time>
+          <StatusChip>{ADMIN_AUDIT_KIND_LABELS[entry.type]}</StatusChip>
         </span>
-        {(entry.judge || placeOf(entry)) && (
-          <ChevronRight
-            className="mt-1 size-4 shrink-0 text-ink-3"
-            aria-hidden="true"
-          />
-        )}
-      </EntryLink>
-    </Squircle>
+        <span className="grid min-w-0 flex-1 gap-1 text-sm leading-6 text-ink [overflow-wrap:anywhere]">
+          {changes.map((change) => (
+            <span key={change.label}>
+              {change.label}{" "}
+              <span className="text-ink-3">{change.before} →</span>{" "}
+              <span className="font-medium">{change.after}</span>
+            </span>
+          ))}
+          {text && <span>{text}</span>}
+          {note && <span className="text-ink-2">{note}</span>}
+          {/* One 站长: said only when it was another account. */}
+          {entry.actorUserId !== viewer && (
+            <span className="text-xs text-ink-3">
+              由 {entry.actorDisplayName} 操作
+            </span>
+          )}
+        </span>
+      </span>
+      {(entry.judge || placeOf(entry)) && (
+        <ChevronRight
+          className="mt-1 size-4 shrink-0 text-ink-3"
+          aria-hidden="true"
+        />
+      )}
+    </EntryLink>
   );
 }
 
@@ -249,8 +258,8 @@ export function AdminAudit({ search }: { search: AdminSearch }) {
   const seen = new Set<string>();
   const days: { day: string; entries: AdminAuditEntry[] }[] = [];
   for (const entry of pages.flatMap((page) => page.items)) {
-    if (seen.has(entry.id)) continue;
-    seen.add(entry.id);
+    if (seen.has(keyOf(entry))) continue;
+    seen.add(keyOf(entry));
     const day = adminDayOf(entry.createdAt);
     const last = days.at(-1);
     if (last?.day === day) last.entries.push(entry);
@@ -274,29 +283,34 @@ export function AdminAudit({ search }: { search: AdminSearch }) {
     // The search and the switch stay once shown; the list loads in place.
     <PageLoad load={listLoad(listQuery)} area frame>
       <AdminFrame>
-        <div className="flex flex-col gap-3">
-          <Segmented
-            size="sm"
-            label="看哪些操作"
-            // A pick across groups lights none of them: its tag says it.
-            value={
-              whole
-                ? "all"
-                : (groups.find(
-                    ({ value }) =>
-                      value !== "all" &&
-                      kinds.every((kind) =>
-                        (
-                          ADMIN_AUDIT_GROUPS[value] as readonly AdminAuditKind[]
-                        ).includes(kind),
-                      ),
-                  )?.value ?? ("" as "all"))
-            }
-            options={groups}
-            onChange={(value) =>
-              write({ type: value === "all" ? undefined : value })
-            }
-          />
+        <div className="flex min-w-0 flex-col gap-3">
+          {/* In a row of its own it scrolls in itself on a 360px phone. */}
+          <div className="flex">
+            <Segmented
+              size="sm"
+              label="看哪些操作"
+              // A pick across groups lights none of them: its tag says it.
+              value={
+                whole
+                  ? "all"
+                  : (groups.find(
+                      ({ value }) =>
+                        value !== "all" &&
+                        kinds.every((kind) =>
+                          (
+                            ADMIN_AUDIT_GROUPS[
+                              value
+                            ] as readonly AdminAuditKind[]
+                          ).includes(kind),
+                        ),
+                    )?.value ?? ("" as "all"))
+              }
+              options={groups}
+              onChange={(value) =>
+                write({ type: value === "all" ? undefined : value })
+              }
+            />
+          </div>
           <div className="flex flex-wrap items-center gap-2">
             <SearchBox
               label="搜索操作记录"
@@ -390,7 +404,7 @@ export function AdminAudit({ search }: { search: AdminSearch }) {
             whole && !dated && !text.q ? (
               <EmptyNote
                 title="还没有操作记录"
-                text="改了设置、停用了红包，都会记在这里。"
+                text="停用红包、改大部分网站设置，会记在这里。"
               />
             ) : (
               <EmptyNote
@@ -413,7 +427,7 @@ export function AdminAudit({ search }: { search: AdminSearch }) {
                 >
                   <Panel as="ul" className="flex flex-col gap-0.5 p-1.5">
                     {entries.map((entry) => (
-                      <li key={entry.id}>
+                      <li key={keyOf(entry)}>
                         <Entry entry={entry} viewer={user?.id ?? ""} />
                       </li>
                     ))}

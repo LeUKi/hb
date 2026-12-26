@@ -336,8 +336,13 @@ describe("施工中", () => {
       (await act(other.id, { action: "note_delete", note: typo?.id })).status,
     ).toBe(404);
     const twin = await ask(a, "领取记录按天归类");
+    const early = await ask(a, "按天看领取记录");
+    await act(early.id, { action: "merge", into: twin.id });
+    expect((await open(early.id)).item.id).toBe(twin.id);
     await act(twin.id, { action: "merge", into: item.id });
     expect((await open(twin.id)).item.id).toBe(item.id);
+    // The one it went into was merged too: on to the one that is left.
+    expect((await open(early.id)).item.id).toBe(item.id);
     // 完成 keeps its lines on the page, and they can still be put right.
     await act(item.id, { action: "done" });
     expect(
@@ -400,6 +405,14 @@ describe("施工中", () => {
     expect(
       (await search(`status=building&q=${word}`)).body.items[0],
     ).toMatchObject({ id: begun.id, authorId: b.id });
+    // More words than the 50 bytes D1 takes in a LIKE.
+    const long = await ask(a, "希望网站管理里的每个列表都能按时间筛选和排序");
+    const pasted = await search(
+      `status=request&q=${encodeURIComponent(long.title)}`,
+    );
+    expect(pasted.status).toBe(200);
+    expect(pasted.body.items.map((item) => item.id)).toEqual([long.id]);
+    expect(pasted.body.counts.request).toBe(1);
     // A word alone finds the long title it is in; the page's three never
     // have the one being merged.
     const like = await call<RoadmapList>(

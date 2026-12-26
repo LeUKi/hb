@@ -73,9 +73,9 @@ function Days({ usage }: { usage: AdminJudgeUsage }) {
   const line = pace <= peak * LINE_REACH;
   return (
     <div className="grid gap-2">
-      <h3 className="text-sm text-ink-2">最近 30 天，每天几份</h3>
+      <h3 className="text-sm text-ink-2">最近 30 天，每天的用量</h3>
       <DayColumns
-        label="最近 30 天，每天几份"
+        label="最近 30 天，每天的用量"
         days={days.map((day) => ({
           key: day.day,
           label: dayLabel(day.day),
@@ -106,7 +106,7 @@ function others({ thisMonth }: AdminJudgeUsage) {
     [thisMonth.fetches, "联网请求", "次"],
     [thisMonth.tries, "检查参数和试一试", "次"],
     [thisMonth.fills, "填表试算", "次"],
-    [thisMonth.switches, "超时后换实例", "次"],
+    [thisMonth.switches, "超时后换一处重新判定", "次"],
   ]
     .filter(([count]) => Number(count) > 0)
     .map(([count, what, unit]) => `${what} ${count} ${unit}`)
@@ -121,7 +121,9 @@ function Usage({ usage }: { usage: AdminJudgeUsage }) {
   const share = Math.min(100, (thisMonth.rows / monthlyLimit) * 100);
   const more = others(usage);
   return (
-    <PageSection title="用量">
+    // Named on the control over it already: one title is shown once.
+    <section>
+      <h2 className="sr-only">用量</h2>
       <Panel className="grid gap-6 p-5">
         <div className="grid gap-2.5">
           <div className="flex items-baseline justify-between gap-3">
@@ -135,6 +137,9 @@ function Usage({ usage }: { usage: AdminJudgeUsage }) {
               上限 {monthlyLimit} 份
             </p>
           </div>
+          <p className="text-xs text-ink-3">
+            一个判定器一天里用到一次就算一份，北京时间早上 8 点换天。
+          </p>
           <span aria-hidden="true" className="relative block">
             <Squircle radius={3}>
               <span className="block h-1.5 overflow-hidden bg-fill-2">
@@ -169,7 +174,11 @@ function Usage({ usage }: { usage: AdminJudgeUsage }) {
             <p className="text-xs text-ink-3">
               {freeRows < monthlyLimit ? "竖线是" : "每月"}免费的 {freeRows}{" "}
               份，
-              {past > 0 ? `已经多用了 ${past} 份。` : "还没有用完。"}
+              {past > 0
+                ? `已经多用了 ${past} 份。`
+                : past === 0
+                  ? "刚好用完。"
+                  : "还没有用完。"}
             </p>
           )}
         </div>
@@ -198,18 +207,15 @@ function Usage({ usage }: { usage: AdminJudgeUsage }) {
         <Days usage={usage} />
         <div className="grid gap-1 text-xs text-ink-3">
           {more && <p>本月还有：{more}。</p>}
-          <p>
-            一个判定器一天里用到一次就算一份，北京时间早上 8
-            点换天。这里是按本站的记录估算的，账单以 Cloudflare 为准。
-          </p>
+          <p>这里是按本站的记录估算的，账单以 Cloudflare 为准。</p>
         </div>
       </Panel>
-    </PageSection>
+    </section>
   );
 }
 
 /**
- * 停在出错的红包: nobody can claim them, and they do not start again on
+ * 出错暂停的红包: nobody can claim them, and they do not start again on
  * their own, so they come before every figure; nothing here when there are
  * none.
  */
@@ -217,7 +223,7 @@ function Paused({ paused }: { paused: AdminJudgeUsage["paused"] }) {
   if (paused.length === 0) return null;
   return (
     <PageSection
-      title="停在出错的红包"
+      title="出错暂停的红包"
       description="判定器连续出错，已经暂停领取，不会自己恢复。作者可以提前结束，你也可以在详情里停用。"
     >
       <Panel as="ul" className="grid gap-0.5 p-1.5">
@@ -320,7 +326,7 @@ function Who({ usage }: { usage: AdminJudgeUsage }) {
                   </span>
                 </span>
                 <span className="truncate text-xs text-ink-3">
-                  部署了 {deploys} 个新版本 · 占了 {rows} 份
+                  部署了 {deploys} 个新版本 · 用量 {rows} 份
                 </span>
               </span>
             </BoardRow>
@@ -356,8 +362,8 @@ function Who({ usage }: { usage: AdminJudgeUsage }) {
                     </StatusChip>
                   </span>
                   <span className="truncate text-xs text-ink-3">
-                    {activity.author.displayName} · {rows} 份 · 判定 {judgments}{" "}
-                    次
+                    {activity.author.displayName} · 用量 {rows} 份 · 判定{" "}
+                    {judgments} 次
                   </span>
                 </span>
               </BoardRow>

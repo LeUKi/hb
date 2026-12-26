@@ -47,7 +47,6 @@ export const adminRoutes = new Hono<ApiContext>()
   .get("/admin/activities/:id", async (c) =>
     c.json(await activityDetail(c.env, c.req.param("id"))),
   )
-  // 停用附带网页 (docs/attached-page-design.md §1): for good.
   // 站长 stops a 打赏卡 (docs/tip-design.md §12): its owner sees why and
   // cannot start it again.
   .post(
@@ -73,6 +72,7 @@ export const adminRoutes = new Hono<ApiContext>()
       return c.json({ stopped: true as const });
     },
   )
+  // 停用附带网页 (docs/attached-page-design.md §1): for good.
   .post("/admin/activities/:id/stop-page", async (c) => {
     const session = await requireAdminMutation(c);
     return c.json(

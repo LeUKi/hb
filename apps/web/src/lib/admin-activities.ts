@@ -146,9 +146,14 @@ function dayText(day: string) {
   return `${String(year) === now ? "" : `${year}年`}${month}月${date}日`;
 }
 
-/** The days in force, in words; "" for any. */
-export function daysText({ from, to }: AdminActivityFilters) {
-  if (from === null && to === null) return "";
+/**
+ * The days chosen, in words; "" for any. With only the last one chosen, an
+ * order over many still has its own first day (sinceOf), and says it.
+ */
+export function daysText(filters: AdminActivityFilters) {
+  const { to } = filters;
+  if (filters.from === null && to === null) return "";
+  const from = sinceOf(filters);
   const preset = presetOf(from, to);
   if (preset) return `${preset.label}创建`;
   if (from === null) return `${dayText(to ?? "")}以前创建`;
@@ -233,6 +238,15 @@ export function takenOf(row: AdminActivityRow): {
 }
 
 /**
+ * When a draw is due: its 开奖时间, or sooner, as it closed (报名满了, or
+ * its sender drew early).
+ */
+export function drawDue({ summary, createdAt }: AdminActivityListItem) {
+  const due = summary.draw?.closedAt ?? summary.deadlineAt;
+  return due ? Date.parse(due) : createdAt;
+}
+
+/**
  * Since when a draw has been due and still has no result, by the rule 概览
  * and the tab's number count it (ten minutes past it); null otherwise.
  */
@@ -242,7 +256,7 @@ export function drawStuckSince(detail: AdminActivityDetail, now = Date.now()) {
     (detail.drawState !== "waiting" && detail.drawState !== "settling")
   )
     return null;
-  const due = detail.drawClosedAt ?? detail.deadline ?? detail.createdAt;
+  const due = drawDue(detail);
   return now - due > ADMIN_DIAGNOSTIC_THRESHOLDS.drawWaitMs ? due : null;
 }
 

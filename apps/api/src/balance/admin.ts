@@ -17,7 +17,7 @@ import { TOPUP_PAYABLE_MS } from "./topups";
 const SETTLING_MS = 14 * 86_400_000;
 
 /**
- * For 网站管理 · 概览's 需要留意: the 转入 and 转出 to look at, and the
+ * For 网站管理 · 概览's 要处理的: the 转入 and 转出 to look at, and the
  * rewards Credit refused to pay over for 转入🐟额 lately.
  */
 export async function balanceAttentionCounts(env: ApiBindings) {
@@ -131,7 +131,7 @@ export async function balanceWaiting(
 }
 
 /**
- * 待处理: the 转入 and 转出 that need a look, newest first, 20 at a time
+ * 要处理: the 转入 and 转出 that need a look, newest first, 20 at a time
  * (one cursor over both).
  */
 export async function listAdminAttention(env: ApiBindings, cursor?: string) {

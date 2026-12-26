@@ -76,9 +76,10 @@ export function Adjustments({ search }: { search: AdminSearch }) {
   return (
     <div className="grid gap-3">
       <BalanceTools
+        status="adjustments"
         search={search}
         noun="调整"
-        placeholder="用户名或者原因"
+        placeholder="用户名或原因"
         filters={filters}
         total={total}
         busy={query.isPlaceholderData}
@@ -87,7 +88,9 @@ export function Adjustments({ search }: { search: AdminSearch }) {
         query={query}
         items={items}
         total={total}
+        listKey={JSON.stringify([search.q, state])}
         chosen={chosen.data}
+        chosenRead={chosen}
         noun="调整"
         empty={
           search.q || state ? (

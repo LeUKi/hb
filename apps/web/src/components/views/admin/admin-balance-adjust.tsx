@@ -25,7 +25,8 @@ const BLANK: AdjustStart = { direction: "add", amount: "", reason: "" };
 /**
  * 调整: 补加 or 扣回 first, then how much and why (the person sees the
  * reason), with what they have before and after. `start` fills it in (扣回
- * of a refunded 转入); `onDone` once it is written.
+ * of a refunded 转入); `onDone` once it is written, with what it was: the
+ * direction can be changed here.
  */
 export function AdjustDialog({
   userId,
@@ -38,7 +39,7 @@ export function AdjustDialog({
   open: boolean;
   onClose: () => void;
   start?: AdjustStart;
-  onDone?: () => void;
+  onDone?: (made: Pick<BalanceAdjustmentInput, "direction">) => void;
 }) {
   const query = useAdminUserBalance(userId, open);
   const identity = useIdentity();
@@ -71,7 +72,7 @@ export function AdjustDialog({
     minor > BALANCE_LIMITS.ownerAdjustMaxMinor
       ? "比平时大很多，看一下有没有多打一个 0。"
       : after !== null && after < 0 && direction === "deduct"
-        ? "扣完可用是负数，等有🐟进来才会补上。"
+        ? "扣完以后可用会变成负数，这个人再收到🐟时会先补上。"
         : null;
   const submit = async () => {
     if (!ok || busy) return;
@@ -82,14 +83,14 @@ export function AdjustDialog({
       await actions.adjust(userId, once.input(ask, {}));
       once.settle();
       onClose();
-      onDone?.();
+      onDone?.(ask);
     } catch (failure) {
       once.settle(failure);
       setAsked(null);
       setError(
         writeFailureText(
           failure,
-          "没有收到结果，这笔调整可能已经记上了。看一下这个人的🐟额和明细，或者再按一次，不会重复记。",
+          "没有收到结果，这笔调整可能已经记上了。看一下这个人的🐟额和明细，或者再点一次，不会重复记。",
         ),
       );
     } finally {

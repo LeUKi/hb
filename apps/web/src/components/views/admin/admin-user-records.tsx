@@ -7,6 +7,7 @@ import {
 import { useNavigate, useRouter } from "@tanstack/react-router";
 import type { ReactNode } from "react";
 import { useAdminList } from "../../../lib/admin";
+import { stopLabels } from "../../../lib/admin-payments";
 import {
   useAdminUserJoined,
   useAdminUserSending,
@@ -28,6 +29,7 @@ import { LazyListEnd, useQueryLazyList } from "../../page/lazy-list";
 import { MoreLink } from "../../ui/button-link";
 import { ShareBar } from "../../ui/share-bar";
 import { StatusChip } from "../../ui/status-chip";
+import { credentialChips } from "../merchant-credential";
 import { DetailPart } from "./admin-frame";
 import { ActivityLink, AdminLink, type AdminListPath } from "./admin-links";
 import { NoneYet } from "./admin-user-stops";
@@ -115,7 +117,8 @@ function JoinedRow({ item }: { item: AdminUserJoined }) {
           {activity.authorName}
         </AdminLink>{" "}
         · <span title={fullTime(item.at)}>{clockLabel(item.at)}</span>
-        {item.byToken && " · 用令牌领的"}
+        {item.byToken &&
+          (item.kind === "claim" ? " · 用令牌领的" : " · 用令牌报名的")}
       </span>
       <span className={cn("text-right text-xs", toneText[state.tone])}>
         {page ? (
@@ -234,26 +237,12 @@ function WeekQuota({ quota }: { quota: LimitedShareQuota }) {
   );
 }
 
-/** What holds a merchant's payments, in a chip's few words. */
-const stopChips: Record<
-  NonNullable<AdminUserMerchant["stop"]>["by"],
-  { text: string; tone: ChipTone }
-> = {
-  unknown: { text: "付款结果不明", tone: "warning" },
-  credentials: { text: "密钥未通过", tone: "danger" },
-  funds: { text: "余额不足", tone: "danger" },
-  quota: { text: "今日额度用完", tone: "warning" },
-  idle: { text: "付款没有动静", tone: "warning" },
-};
-
+/** How it stands: what holds its payments, as on 付款's 商户, or its key. */
 function merchantChip(merchant: AdminUserMerchant) {
-  if (merchant.stop) return stopChips[merchant.stop.by];
+  if (merchant.stop) return stopLabels[merchant.stop.by];
   // An old one only finishes what it owes: how its key stands says nothing.
   if (!merchant.current) return null;
-  if (merchant.credential === "rejected") return stopChips.credentials;
-  if (merchant.credential === "passed")
-    return { text: "凭证检查通过", tone: "success" as const };
-  return { text: "凭证未检查", tone: "neutral" as const };
+  return credentialChips[merchant.credential];
 }
 
 function MerchantRow({ merchant }: { merchant: AdminUserMerchant }) {
@@ -313,8 +302,8 @@ function LatestSent({
                       <ActivityLink id={item.id} title={activity.title} />
                     </span>
                     <span className="truncate text-xs text-ink-3 tabular-nums">
-                      {clockLabel(item.createdAt)} 创建 · {item.claimedCount}{" "}
-                      人领到
+                      {clockLabel(item.createdAt)} 创建
+                      {!activity.draft && ` · ${item.claimedCount} 人领到`}
                     </span>
                   </span>
                   <StatusChip tone={status.tone}>{status.text}</StatusChip>

@@ -183,6 +183,69 @@ describe("网站管理 · 🐟额's consistency check", () => {
     });
   }, 60_000);
 
+  it("names the person whose 🐟额 is off, and a 转账 with nothing behind it", async () => {
+    const before = (await ledgerCheck(bindings)).count;
+    const to = await env.DB.prepare(
+      "SELECT id,external_id,username FROM users WHERE id=?",
+    )
+      .bind(await person())
+      .first<{ id: string; external_id: string; username: string }>();
+    const name = await env.DB.prepare("SELECT username FROM users WHERE id=?")
+      .bind(made.author)
+      .first<string>("username");
+    // Off by one either way, or a 🐟 moved between 可用 and 锁定.
+    for (const change of [
+      "available_minor=available_minor+1",
+      "locked_minor=locked_minor+1",
+      "available_minor=available_minor-1,locked_minor=locked_minor+1",
+    ]) {
+      await env.DB.prepare(
+        `UPDATE balance_accounts SET ${change} WHERE user_id=?`,
+      )
+        .bind(made.author)
+        .run();
+      const { count, parts } = await ledgerCheck(bindings);
+      expect(count).toBe(before + 1);
+      expect(parts).toContainEqual({
+        kind: "account",
+        count: 1,
+        items: [{ id: made.author, label: `@${name}` }],
+      });
+      const back = change.replace(/([+-])1/g, (_, sign) =>
+        sign === "+" ? "-1" : "+1",
+      );
+      await env.DB.prepare(
+        `UPDATE balance_accounts SET ${back} WHERE user_id=?`,
+      )
+        .bind(made.author)
+        .run();
+    }
+    expect((await ledgerCheck(bindings)).count).toBe(before);
+
+    const id = crypto.randomUUID();
+    await env.DB.prepare(
+      `INSERT INTO balance_transfers (id,from_user_id,to_user_id,destination,amount_minor,request_id,request_digest,recipient_external_id,recipient_username,created_at)
+      VALUES (?,?,?,'balance',100,?,'digest',?,?,?)`,
+    )
+      .bind(
+        id,
+        made.author,
+        to?.id,
+        crypto.randomUUID(),
+        to?.external_id,
+        to?.username,
+        Date.now(),
+      )
+      .run();
+    const { count, parts } = await ledgerCheck(bindings);
+    expect(count).toBe(before + 1);
+    expect(parts).toContainEqual({
+      kind: "transfer",
+      count: 1,
+      items: [{ id, label: `@${to?.username}` }],
+    });
+  }, 60_000);
+
   it("counts a 加注 short of an entry, a lock or a total off by one, and none when they add up (raise-design §4.4)", async () => {
     const before = (await ledgerCheck(bindings)).count;
     await raises.switches();

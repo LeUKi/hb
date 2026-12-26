@@ -14,7 +14,7 @@ import {
   type BalanceInviteUser,
   type CreateInviteLinkInput,
 } from "@hb/contracts";
-import { like } from "../admin/query";
+import { contains } from "../admin/query";
 import type { ApiBindings } from "../env";
 import { readJudgeSettings } from "../judge/settings";
 import { plusWeeklyShares } from "../quota/settings";
@@ -526,8 +526,8 @@ export async function listAdminMembers(
   if (q) {
     const name = q.replace(/^@/, "");
     where.push(`m.user_id IN (SELECT id FROM users WHERE id=? OR external_id=?
-      OR username LIKE ? ESCAPE '\\' OR display_name LIKE ? ESCAPE '\\')`);
-    values.push(name, name, like(name), like(name));
+      OR ${contains("username")} OR ${contains("display_name")})`);
+    values.push(name, name, name, name);
   }
   const narrowed = where.map((part) => `${part} AND `).join("");
   const [rows, total] = await env.DB.batch<Record<string, unknown>>([

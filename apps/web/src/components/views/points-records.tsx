@@ -21,10 +21,11 @@ import {
   useRef,
   useState,
 } from "react";
-import { ActivityRequestError } from "../../lib/activities";
+import { ActivityRequestError, failureText } from "../../lib/activities";
 import { activityPath } from "../../lib/activity-route";
 import {
   type SettledPayout,
+  useOnePress,
   useReloadRecords,
   useSettledPayouts,
   useUnsentPayouts,
@@ -101,16 +102,16 @@ const callResults: Record<string, string> = {
   ok: "成功",
   insufficient: "余额不够",
   no_recipient: "找不到收款人",
-  not_allowed: "不允许",
+  not_allowed: "对方不让发",
   key_invalid: "密钥无效",
   bad_request: "参数不对",
   conflict: "单号冲突",
   not_found: "没有这一笔",
   "missed:timeout": "10 秒没回复",
   "missed:network": "连不上",
-  "missed:redirect": "回了跳转（不跟）",
+  "missed:redirect": "接口跳转到了别的地址",
   "missed:too_large": "回复超过 64 KB",
-  "missed:invalid": "回复看不懂",
+  "missed:invalid": "回复的格式不对",
 };
 
 type Tab = "attention" | "unsent" | "hongbao" | "senders" | "calls";
@@ -241,7 +242,7 @@ export function PointsRecordsView({
   if (query.error instanceof ActivityRequestError && query.error.status === 404)
     return (
       <MessageView
-        title="没有找到这种积分"
+        title="没有找到这个积分"
         text={
           scope === "admin"
             ? "地址不对，或者它已经不在了。"
@@ -364,9 +365,14 @@ function Totals({
 }) {
   if (!totals)
     return (
-      <Panel className="grid gap-2.5 p-4" aria-hidden="true">
-        <Bone className="h-3.5 w-3/4" />
-        <Bone className="h-3.5 w-2/3" />
+      // As tall as its two lines, so what is under them stays put.
+      <Panel className="grid gap-1 p-4" aria-hidden="true">
+        <span className="flex h-5 items-center">
+          <Bone className="h-3.5 w-3/4" />
+        </span>
+        <span className="flex h-5 items-center">
+          <Bone className="h-3.5 w-2/3" />
+        </span>
       </Panel>
     );
   // Each part kept whole when the line wraps (a phone).
@@ -374,11 +380,11 @@ function Totals({
     <>
       <span className="whitespace-nowrap">
         到账 {span.confirmed.count} 笔，共{" "}
-        {amountText(span.confirmed.amountMinor, unit)}
-      </span>{" "}
-      ·{" "}
-      <span className="whitespace-nowrap">处理中 {span.waiting.count} 笔</span>{" "}
-      ·{" "}
+        {amountText(span.confirmed.amountMinor, unit)}；
+      </span>
+      <span className="whitespace-nowrap">
+        处理中 {span.waiting.count} 笔；
+      </span>
       <span
         className={cn(
           "whitespace-nowrap",
@@ -391,17 +397,19 @@ function Totals({
       </span>
       {/* §17: why they failed — the recipient's side, or anything else. */}
       {span.failed.count > 0 && (
-        <span className="whitespace-nowrap text-ink-3">
+        <span className="text-ink-3">
           （
           {[
             span.failed.noRecipient
-              ? `找不到收款人 ${span.failed.noRecipient}`
+              ? `找不到收款人 ${span.failed.noRecipient} 笔`
               : "",
-            span.failed.notAllowed ? `不允许 ${span.failed.notAllowed}` : "",
-            span.failed.other ? `其他 ${span.failed.other}` : "",
+            span.failed.notAllowed
+              ? `对方不让发 ${span.failed.notAllowed} 笔`
+              : "",
+            span.failed.other ? `其他失败 ${span.failed.other} 笔` : "",
           ]
             .filter(Boolean)
-            .join(" · ")}
+            .join("，")}
           ）
         </span>
       )}
@@ -773,8 +781,13 @@ function HongbaoPayouts({
     pageCount: query.data?.pages.length ?? 0,
   });
   const pages = query.data?.pages ?? [];
-  const hongbao = pages[0]?.hongbao ?? null;
+  // What it is stays over the list while another state of it is read.
+  const last = useRef<HongbaoRecord | null>(null);
+  last.current = pages[0]?.hongbao ?? last.current;
+  const hongbao = last.current;
   const items = pages.flatMap((page) => page.items);
+  const missing =
+    query.error instanceof ActivityRequestError && query.error.status === 404;
   return (
     <div className="grid gap-3">
       <div>
@@ -810,41 +823,60 @@ function HongbaoPayouts({
             }
           />
         </Panel>
-      ) : (
-        <Panel className="grid gap-2.5 p-4" aria-hidden="true">
-          <Bone className="h-4 w-1/2" />
-          <Bone className="h-3.5 w-2/3" />
+      ) : query.isError ? null : (
+        // The same three lines, so 按状态看 is where it will be.
+        <Panel className="grid gap-0.5 p-4" aria-hidden="true">
+          <span className="flex h-6 items-center">
+            <Bone className="h-4 w-1/2" />
+          </span>
+          <span className="flex h-5 items-center">
+            <Bone className="h-3.5 w-2/3" />
+          </span>
+          <span className="flex h-5 items-center">
+            <Bone className="h-3.5 w-1/3" />
+          </span>
         </Panel>
       )}
-      <Segmented
-        label="按状态看"
-        size="sm"
-        value={filter}
-        onChange={(value) => at.go({ filter: value === "all" ? null : value })}
-        options={[
-          { value: "all", label: "全部" },
-          { value: "confirmed", label: "已到账" },
-          { value: "waiting", label: "处理中" },
-          { value: "failed", label: "发放失败" },
-        ]}
-      />
-      <ListArea
-        pending={query.isPending}
-        failed={query.isError}
-        onRetry={() => void query.refetch()}
-        empty={<EmptyNote title="没有这样的发放" text="换个状态看看。" />}
-        list={list}
-        done={`共 ${items.length} 笔`}
-      >
-        {items.map((payout) => (
-          <PayoutRow
-            key={payout.id}
-            payout={payout}
-            unit={unit}
-            admin={scope === "admin"}
+      {missing ? (
+        <EmptyNote
+          title="没有找到这个红包的发放记录"
+          text="地址不对，或者它不是用这种积分发的。"
+        />
+      ) : (
+        <>
+          <Segmented
+            label="按状态看"
+            size="sm"
+            value={filter}
+            onChange={(value) =>
+              at.go({ filter: value === "all" ? null : value })
+            }
+            options={[
+              { value: "all", label: "全部" },
+              { value: "confirmed", label: "已到账" },
+              { value: "waiting", label: "处理中" },
+              { value: "failed", label: "发放失败" },
+            ]}
           />
-        ))}
-      </ListArea>
+          <ListArea
+            pending={query.isPending}
+            failed={query.isError}
+            onRetry={() => void query.refetch()}
+            empty={<EmptyNote title="没有这样的发放" text="换个状态看看。" />}
+            list={list}
+            done={`共 ${items.length} 笔`}
+          >
+            {items.map((payout) => (
+              <PayoutRow
+                key={payout.id}
+                payout={payout}
+                unit={unit}
+                admin={scope === "admin"}
+              />
+            ))}
+          </ListArea>
+        </>
+      )}
     </div>
   );
 }
@@ -1010,14 +1042,16 @@ function SettleButtons({
   const actions = useAdminPointsActions();
   const settled = useContext(SettledContext);
   const [failing, setFailing] = useState(false);
+  const press = useOnePress();
   const busy = actions.payout.isPending;
   // Which of the two is on its way: only that one says so.
   const running = busy ? actions.payout.variables?.action : undefined;
   const error = actions.payout.error;
   const errorText = error
-    ? error instanceof ActivityRequestError
-      ? error.message
-      : "没有完成，请稍后再试。"
+    ? failureText(
+        error,
+        `${actions.payout.variables?.action === "fail" ? "标记" : "查单"}没有完成：网络或服务出了问题。可以再试一次。`,
+      )
     : null;
   return (
     <span className="flex flex-wrap items-center gap-2 pt-1">
@@ -1025,11 +1059,16 @@ function SettleButtons({
         size="xs"
         aria-disabled={busy || undefined}
         onClick={() => {
-          if (!busy)
+          if (busy) return;
+          press((done) =>
             actions.payout.mutate(
               { id: payout.id, action: "requery" },
-              { onSuccess: () => settled?.asked(payout, index) },
-            );
+              {
+                onSuccess: () => settled?.asked(payout, index),
+                onSettled: done,
+              },
+            ),
+          );
         }}
       >
         {running === "requery" ? "正在查单…" : "再查一次"}
@@ -1074,14 +1113,17 @@ function SettleButtons({
               aria-disabled={busy || undefined}
               onClick={() => {
                 if (busy) return;
-                actions.payout.mutate(
-                  { id: payout.id, action: "fail" },
-                  {
-                    onSuccess: () => {
-                      setFailing(false);
-                      settled?.marked(payout, index);
+                press((done) =>
+                  actions.payout.mutate(
+                    { id: payout.id, action: "fail" },
+                    {
+                      onSuccess: () => {
+                        setFailing(false);
+                        settled?.marked(payout, index);
+                      },
+                      onSettled: done,
                     },
-                  },
+                  ),
                 );
               }}
             >
@@ -1165,7 +1207,7 @@ function Calls({
             </StatusChip>
             <span className="text-ink-2">
               {call.httpStatus ? `HTTP ${call.httpStatus} · ` : ""}
-              {call.ms} ms
+              {call.ms} 毫秒
             </span>
             <span className="ml-auto text-xs text-ink-3 tabular-nums">
               {clockLabel(call.at)}

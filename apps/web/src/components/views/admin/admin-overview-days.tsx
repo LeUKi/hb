@@ -9,7 +9,14 @@ import { DetailRetry } from "./admin-frame";
 import { AdminLink } from "./admin-links";
 
 const figure = new Intl.NumberFormat("zh-CN");
-const count = (value: number) => figure.format(value);
+/** A number as 概览 writes them all: "1,520". */
+export const count = (value: number) => figure.format(value);
+const cents = new Intl.NumberFormat("zh-CN", {
+  minimumFractionDigits: 2,
+  maximumFractionDigits: 2,
+});
+/** LDC, with both decimals as everywhere: "1,234.50". */
+const ldc = (day: AdminDay) => cents.format(Number(day.amount));
 
 type Kind = "claims" | "people" | "amount" | "opened" | "users";
 
@@ -48,7 +55,7 @@ const kinds: Record<
     about: "每天发出多少",
     series: [{ key: "amount", label: "金额", color: "var(--chart-1)" }],
     values: (day) => [Number(day.amount)],
-    text: (day) => `${count(Number(day.amount))} LDC`,
+    text: (day) => `${ldc(day)} LDC`,
   },
   opened: {
     label: "红包",
@@ -71,11 +78,13 @@ const options = (Object.keys(kinds) as Kind[]).map((value) => ({
   label: kinds[value].label,
 }));
 
+const reading = "正在读取…";
+
 /** "2026-12-26" as "12月26日". */
 const dayLabel = (day: string) =>
   `${Number(day.slice(5, 7))}月${Number(day.slice(8, 10))}日`;
 
-/** The same days with nothing in them, while they are read: same height. */
+/** The same days while they are read, for the height: no number of theirs. */
 const blank = (now: number): AdminDay[] =>
   Array.from({ length: ADMIN_DAYS }, (_, index) => ({
     day: adminDayOf(now, ADMIN_DAYS - 1 - index),
@@ -106,7 +115,7 @@ export function AdminDaysSection({ openPayments }: { openPayments: number }) {
     query.data && before ? (
       `昨天 ${text(before)}`
     ) : (
-      <Bone className="my-0.5 h-3 w-16" />
+      <Bone className="my-1 h-3 w-16" />
     );
   const fact = (label: string, text: (day: AdminDay) => string) => ({
     label,
@@ -127,8 +136,7 @@ export function AdminDaysSection({ openPayments }: { openPayments: number }) {
                 fact("开放红包", (day) => count(day.opened)),
                 fact("领取份数", (day) => count(day.claims)),
                 fact("领到的人", (day) => count(day.people)),
-                // Cents fall away once there are thousands of LDC.
-                fact("发出 LDC", (day) => count(Number(day.amount))),
+                fact("发出 LDC", ldc),
                 fact("新用户", (day) => count(day.users)),
                 fact("发放失败", (day) => count(day.failed)),
               ]}
@@ -153,9 +161,9 @@ export function AdminDaysSection({ openPayments }: { openPayments: number }) {
                     key: day.day,
                     label: dayLabel(day.day),
                     values: shown.values(day),
-                    text: shown.text(day),
+                    text: query.data ? shown.text(day) : reading,
                   }))}
-                  empty={query.data ? undefined : "正在读取…"}
+                  empty={query.data ? undefined : reading}
                 />
               </div>
             </div>
@@ -172,7 +180,11 @@ export function AdminDaysSection({ openPayments }: { openPayments: number }) {
               <span>{count(totals.payments)} 笔付款</span>
             </>
           ) : (
-            !query.isError && <Bone className="my-1 h-3 w-56" />
+            // As three, that go on to a second line where the words do.
+            !query.isError &&
+            ["w-32", "w-48", "w-24"].map((width) => (
+              <Bone key={width} className={`my-[5px] h-3 ${width}`} />
+            ))
           )}
           <AdminLink
             to="/admin/payments"

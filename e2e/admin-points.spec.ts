@@ -118,6 +118,12 @@ test.describe("网站管理", () => {
       pausedBy: "owner",
       pausedAt,
       pauseReason: "在升级接口，今晚恢复",
+      today: {
+        calls: { transfer: 20 },
+        total: 20,
+        answeredRate: 0.95,
+        averageMs: 420,
+      },
     });
     const acted: unknown[] = [];
     await mockList(page, [system]);
@@ -160,12 +166,16 @@ test.describe("网站管理", () => {
       await expect(
         page.getByRole("button", { name: new RegExp(`^${label}\\s*1$`) }),
       ).toBeVisible();
-    await expect(page.getByRole("button", { name: /^熔断中/ })).toHaveCount(0);
     await expect(
-      page.getByText(/近 7 天到账 30 笔 · 失败 25% · 今天有回复/),
+      page.getByRole("button", { name: /^接口没回复，已暂停/ }),
+    ).toHaveCount(0);
+    await expect(
+      page.getByText(/近 7 天到账 30 笔 · 失败 25% · 今天接口回复率 95%/),
     ).toBeVisible();
     await expect(
-      page.getByText("到账 30 笔 · 找不到收款人 8 · 不允许 2 · 处理中 1"),
+      page.getByText(
+        "到账 30 笔，找不到收款人 8 笔，对方不让发 2 笔，处理中 1 笔",
+      ),
     ).toBeVisible();
     await expect(page.getByText("失败 25%", { exact: true })).toBeVisible();
     // 第二批: 用量 and 14 days, the day's numbers on hover.
@@ -303,7 +313,7 @@ test.describe("网站管理", () => {
     await expect(page.getByText("暂停：对方接口在升级")).toBeVisible();
     await expect(page.getByText("站长 @admin")).toBeVisible();
     await expect(
-      page.getByText("熔断：连续 5 次没有回复，发放暂停 10 分钟"),
+      page.getByText("接口连续 5 次没有回复，发放暂停 10 分钟"),
     ).toBeVisible();
     await expect(page.getByText("系统", { exact: true })).toBeVisible();
     await expect(page.getByText("改了每秒最多调用 10 → 5")).toBeVisible();
@@ -377,7 +387,7 @@ test.describe("网站管理", () => {
     await openApp(page, `/admin/points/${system.id}/records?tab=senders`);
     await expect(page.getByText("发放失败 16 笔，占 76%")).toBeVisible();
     await expect(
-      page.getByText("（找不到收款人 14 · 不允许 2）"),
+      page.getByText("（找不到收款人 14 笔，对方不让发 2 笔）"),
     ).toBeVisible();
     const rows = page.getByRole("listitem");
     await expect(rows.first()).toContainText("@big_sender");
@@ -465,7 +475,7 @@ test.describe("网站管理", () => {
     await expect(page).not.toHaveURL(/anomaly=/);
 
     await rows.filter({ hasText: "鱼干铺" }).getByRole("button").click();
-    await page.getByRole("link", { name: "看配置并审核" }).click();
+    await page.getByRole("link", { name: "看设置并审核" }).click();
     await expect(page).toHaveURL(new RegExp(`${waiting.id}/config`));
     // What was filled in, the self-test and the answer, on one page.
     await expect(page.getByText("买鱼干用的积分")).toBeVisible();
@@ -640,7 +650,7 @@ test.describe("网站管理", () => {
     await expect(page.getByText("星星乐园")).toBeVisible();
   });
 
-  test("发行方自己的发放记录：要处理的照旧连没发出的一起列，没有站长才有的页签、按钮和链接", async ({
+  test("添加的人自己的发放记录：要处理的照旧连没发出的一起列，没有站长才有的页签、按钮和链接", async ({
     page,
   }) => {
     await mockSession(page, viewer);
@@ -687,5 +697,169 @@ test.describe("网站管理", () => {
     ).toHaveCount(0);
     await page.getByRole("button", { name: "按红包" }).click();
     await expect(page).toHaveURL(/tab=hongbao/);
+  });
+
+  test("三方积分：点两下只发一次；没做成的写出来，下一次打开不留着", async ({
+    page,
+  }) => {
+    await mockSession(page, admin);
+    const system = pointsSystem({
+      status: "paused",
+      pausedBy: "owner",
+      pausedAt: Date.now() - 60_000,
+      attention: 1,
+      unseenChanges: 1,
+    });
+    await mockList(page, [system]);
+    await page.route("**/api/admin/points/*/usage", (route) =>
+      route.fulfill({ status: 500, json: { error: {} } }),
+    );
+    await page.route(`**/api/admin/points/${system.id}`, (route) =>
+      route.fulfill({
+        json: {
+          system,
+          tests: [],
+          changes: [
+            {
+              id: "c1",
+              field: "intro",
+              before: "",
+              after: "新的介绍",
+              createdAt: Date.now() - 60_000,
+              seenAt: null,
+              username: "stars_owner",
+            },
+          ],
+        },
+      }),
+    );
+    await page.route(`**/api/admin/points/${system.id}/records*`, (route) =>
+      route.fulfill({
+        json: {
+          totals: { today: noTotals(), week: noTotals() },
+          attention: [payoutRow(), payoutRow({ id: "payout-2" })],
+        },
+      }),
+    );
+    const sent: string[] = [];
+    await page.route(
+      /\/api\/admin\/points\/.+\/(resume|seen|requery|fail)$/u,
+      (route) => {
+        const path = new URL(route.request().url()).pathname;
+        sent.push(path.split("/").slice(-2).join("/"));
+        return /requery|fail/u.test(path)
+          ? route.fulfill({ json: { ok: true } })
+          : route.fulfill({ status: 500, json: { error: {} } });
+      },
+    );
+    await openApp(page, `/admin/points?id=${system.id}`);
+    const resume = page.getByRole("dialog", { name: "恢复「星星」" });
+    await page.getByRole("button", { name: "恢复", exact: true }).click();
+    await resume.getByRole("button", { name: "恢复" }).dblclick();
+    await expect(resume.getByRole("alert")).toBeVisible();
+    expect(sent).toHaveLength(1);
+    await resume.getByRole("button", { name: "返回" }).click();
+    await expect(resume).toHaveCount(0);
+    await page.getByRole("button", { name: "恢复", exact: true }).click();
+    await expect(resume).toBeVisible();
+    await expect(resume.getByRole("alert")).toHaveCount(0);
+
+    await openApp(page, `/admin/points/${system.id}/changes`);
+    await page.getByRole("button", { name: "都看过了" }).click();
+    await expect(page.getByRole("alert")).toHaveText(
+      "标记没有完成：网络或服务出了问题。可以再试一次。",
+    );
+
+    sent.length = 0;
+    await openApp(page, `/admin/points/${system.id}/records`);
+    const rows = page.getByRole("listitem").filter({ hasText: "本站单号" });
+    await rows.first().getByRole("button", { name: "再查一次" }).dblclick();
+    await expect(rows.first()).toContainText("正在向对方查单");
+    expect(sent).toEqual(["payout-1/requery"]);
+    await rows.last().getByRole("button", { name: "标为发放失败" }).click();
+    await page
+      .getByRole("dialog", { name: "标为发放失败？" })
+      .getByRole("button", { name: "标为发放失败" })
+      .dblclick();
+    await expect(rows.last()).toContainText("站长标为发放失败");
+    expect(sent).toEqual(["payout-1/requery", "payout-2/fail"]);
+  });
+
+  test("三方积分 · 发放记录：一个红包里换状态看，上面的数和分段都不动；没有这个红包时不留灰条", async ({
+    page,
+  }) => {
+    await mockSession(page, admin);
+    const system = pointsSystem();
+    const hongbao = "aaaaaaaa-1111-4222-8333-444444444444";
+    await page.route(`**/api/admin/points/${system.id}`, (route) =>
+      route.fulfill({ json: { system, tests: [], changes: [] } }),
+    );
+    let show: () => void = () => {};
+    const held = new Promise<void>((resolve) => {
+      show = resolve;
+    });
+    await page.route(
+      `**/api/admin/points/${system.id}/records*`,
+      async (route) => {
+        const params = new URL(route.request().url()).searchParams;
+        if (params.get("kind") !== "payouts")
+          return route.fulfill({
+            json: {
+              totals: { today: noTotals(), week: noTotals() },
+              attention: [],
+            },
+          });
+        if (params.get("hongbao") !== hongbao)
+          return route.fulfill({
+            status: 404,
+            json: {
+              error: {
+                code: "POINTS_HONGBAO_NOT_FOUND",
+                message: "没有这个红包",
+              },
+            },
+          });
+        if (params.get("filter") === "failed") await held;
+        return route.fulfill({
+          json: {
+            hongbao: {
+              id: hongbao,
+              title: "周末星星",
+              authorId: "author-1",
+              authorUsername: "linjian",
+              openedAt: Date.now() - 3_600_000,
+              endedAt: null,
+              deleted: false,
+              claimedCount: 1,
+              confirmed: sum(1, 10_00),
+              waiting: sum(0, 0),
+              failed: sum(0, 0),
+            },
+            items: [payoutRow({ status: "confirmed", reason: null })],
+            next: null,
+          },
+        });
+      },
+    );
+    const records = `/admin/points/${system.id}/records?tab=hongbao&hongbao=`;
+    await openApp(page, `${records}${hongbao}`);
+    const title = page.getByRole("link", { name: "周末星星" });
+    await expect(title).toBeVisible();
+    const press = page.getByRole("button", { name: "发放失败" });
+    await page.waitForTimeout(400);
+    const at = (await press.boundingBox())?.y;
+    await press.click();
+    await expect(page).toHaveURL(/filter=failed/);
+    await page.waitForTimeout(200);
+    await expect(title).toBeVisible();
+    expect((await press.boundingBox())?.y).toBe(at);
+    show();
+
+    await openApp(page, `${records}bbbbbbbb-1111-4222-8333-444444444444`);
+    await expect(page.getByText("没有找到这个红包的发放记录")).toBeVisible({
+      timeout: 20_000,
+    });
+    await page.getByRole("button", { name: "所有红包" }).click();
+    await expect(page).not.toHaveURL(/hongbao=b/);
   });
 });

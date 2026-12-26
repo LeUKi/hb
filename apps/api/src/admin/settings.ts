@@ -12,7 +12,7 @@ import { readShareQuotaSettings } from "../quota/settings";
 /**
  * How each of 网站设置's groups stands now (redesign/07 §10): the list of
  * them says it beside each name, so a switch left off is seen without
- * opening its group. Ten reads by primary key or unique index, one row
+ * opening its group. Nine reads by primary key or unique index, one row
  * each: on opening the page, when its window comes back, and after a save.
  */
 export async function settingsSummary(

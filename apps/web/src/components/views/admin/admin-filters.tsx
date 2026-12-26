@@ -2,6 +2,7 @@ import { SlidersHorizontal, X } from "lucide-react";
 import { type ReactNode, useId, useState } from "react";
 import { cn } from "../../../lib/cn";
 import { WindowDialog } from "../../shell/window-dialog";
+import { useWindowInfo } from "../../shell/window-info";
 import { Button } from "../../ui/button";
 import { MorphLabel } from "../../ui/morph-label";
 import { RevealInline } from "../../ui/reveal";
@@ -46,7 +47,8 @@ export type FilterTag = { key: string; label: string; onClear: () => void };
 /**
  * The 筛选 button, its dialog and the tags, for a list's row of tools. A
  * choice applies at once and the list behind follows; 完成, Esc or the
- * 压暗层 close it.
+ * 压暗层 close it. On a phone the button beside a search is its icon and how
+ * many are in force, so the two share a line.
  */
 export function ListFilters({
   title,
@@ -54,10 +56,12 @@ export function ListFilters({
   onClear,
   total,
   unit,
+  over = false,
   busy,
   tags,
   children,
   width = "30rem",
+  alone = false,
 }: {
   /** "筛选用户". */
   title: string;
@@ -67,14 +71,20 @@ export function ListFilters({
   onClear: () => void;
   total: number | undefined;
   unit: string;
+  /** More match than `total` (countLine). */
+  over?: boolean;
   /** The list is still the last filter's. */
   busy: boolean;
   tags: FilterTag[];
   /** FilterGroups. */
   children: ReactNode;
   width?: string;
+  /** No search beside it: it says 筛选 on a phone too. */
+  alone?: boolean;
 }) {
   const titleId = useId();
+  const { compact } = useWindowInfo();
+  const icon = compact && !alone;
   const [open, setOpen] = useState(false);
   const close = () => setOpen(false);
   return (
@@ -82,10 +92,18 @@ export function ListFilters({
       <Button
         aria-haspopup="dialog"
         aria-expanded={open}
+        aria-label={icon ? (changed ? `筛选 · ${changed}` : "筛选") : undefined}
+        className={cn("shrink-0", icon && "min-w-11 px-3")}
         onClick={() => setOpen(true)}
       >
         <SlidersHorizontal aria-hidden="true" />
-        <MorphLabel>{changed ? `筛选 · ${changed}` : "筛选"}</MorphLabel>
+        {icon ? (
+          <RevealInline show={changed > 0}>
+            <MorphLabel>{String(changed || "")}</MorphLabel>
+          </RevealInline>
+        ) : (
+          <MorphLabel>{changed ? `筛选 · ${changed}` : "筛选"}</MorphLabel>
+        )}
       </Button>
       {tags.map((tag) => (
         <RevealInline key={tag.key} show={tag.label !== ""}>
@@ -122,7 +140,7 @@ export function ListFilters({
                 busy && "opacity-60",
               )}
             >
-              {countLine(total, unit)}
+              {countLine(total, unit, over)}
             </span>
             <RevealInline show={changed > 0}>
               <Button variant="quiet" onClick={onClear}>

@@ -5,7 +5,8 @@ import { ActivityError } from "../activities/errors";
 // (docs/admin-operations.md), so that a run that goes on from a bad one does
 // not hide it. Either
 //
-//   job_failed:<ms>:<cause>  its last failure, kept for a day after it
+//   job_failed:<ms>:<cause>  it failed then, and no run has ended well since
+//   recovered:<ms>:<cause>   it failed then, and one has: kept for a day
 //   unfinished:<ms>          every run since <ms> was still going when the
 //                            next one began
 //
@@ -17,6 +18,7 @@ import { ActivityError } from "../activities/errors";
 export const JOB_FAILURE_KEPT_MS = 24 * 3_600_000;
 
 const FAILED = "job_failed";
+const RECOVERED = "recovered";
 const UNFINISHED = "unfinished";
 
 /**
@@ -30,9 +32,9 @@ export const reasonAtStartSql = `CASE
 
 /** SQL, for a run that ended well (the one bound value: when). */
 export const reasonAfterSuccessSql = `CASE
-  WHEN reason LIKE '${FAILED}:%'
-    AND CAST(substr(reason,${FAILED.length + 2}) AS INTEGER)>?-${JOB_FAILURE_KEPT_MS}
-  THEN reason END`;
+  WHEN (reason LIKE '${FAILED}:%' OR reason LIKE '${RECOVERED}:%')
+    AND CAST(substr(reason,instr(reason,':')+1) AS INTEGER)>?-${JOB_FAILURE_KEPT_MS}
+  THEN '${RECOVERED}'||substr(reason,instr(reason,':')) END`;
 
 /** For a run that threw. */
 export function failureReason(at: number, error: unknown) {
@@ -58,13 +60,19 @@ export function causeOf(error: unknown): string {
 /** Read back; a plain `job_failed` was written before causes were kept. */
 export function parseJobReason(reason: string | null | undefined): {
   failure: { at: number | null; cause: string } | null;
+  /** None has ended well since that failure. */
+  failing: boolean;
   unfinishedSince: number | null;
 } {
   const [kind, at, cause] = (reason ?? "").split(":");
   const time = Number(at);
   const known = Number.isFinite(time) && time > 0 ? time : null;
   return {
-    failure: kind === FAILED ? { at: known, cause: cause || "other" } : null,
+    failure:
+      kind === FAILED || kind === RECOVERED
+        ? { at: known, cause: cause || "other" }
+        : null,
+    failing: kind === FAILED,
     unfinishedSince: kind === UNFINISHED ? known : null,
   };
 }

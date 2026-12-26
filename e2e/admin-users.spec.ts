@@ -7,10 +7,12 @@ import type {
   AdminUserToken,
 } from "../packages/contracts/src";
 import {
+  activity,
   activityId,
   admin,
   answer,
   author,
+  draftId,
   hour,
   list,
   mockAdminBasics,
@@ -148,6 +150,7 @@ test.describe("网站管理", () => {
               }),
               joined("registration-1", "限时开奖", {
                 kind: "registration",
+                byToken: true,
                 amount: null,
                 payment: null,
                 result: "not_won",
@@ -171,6 +174,7 @@ test.describe("网站管理", () => {
     await expect(rows.nth(1)).toContainText("已到🐟额");
     await expect(rows.nth(1)).toContainText("用令牌领的");
     await expect(rows.nth(2)).toContainText("未中奖");
+    await expect(rows.nth(2)).toContainText("用令牌报名的");
     // Its sender opens here, from 资料, though not among the rows.
     await rows.nth(0).getByRole("link", { name: author.displayName }).click();
     await expect(page).toHaveURL(new RegExp(`/admin/users\\?id=${author.id}$`));
@@ -188,7 +192,12 @@ test.describe("网站管理", () => {
         paymentTasks: 0,
       },
     });
-    const latest = await answer(page, "activities", () => list([]));
+    const latest = await answer(page, "activities", () =>
+      list([
+        activity(activityId, "周末红包"),
+        activity(draftId, "还没发的", { lifecycle: "draft", claimedCount: 0 }),
+      ]),
+    );
     const week = new Date();
     week.setUTCHours(-8, 0, 0, 0);
     while (new Date(week.getTime() + 8 * hour).getUTCDay() !== 1)
@@ -229,6 +238,15 @@ test.describe("网站管理", () => {
               },
             },
             {
+              id: "merchant-3",
+              label: "刚换密钥的商户",
+              current: true,
+              mode: "real",
+              createdAt: Date.now() - 72 * hour,
+              credential: "checking",
+              stop: null,
+            },
+            {
               id: "merchant-2",
               label: "以前的商户",
               current: false,
@@ -246,14 +264,27 @@ test.describe("网站管理", () => {
     await expect(pane.getByText("额度包还剩 20 / 50 份")).toBeVisible();
     await expect(pane.getByText("余额不足")).toBeVisible();
     await expect(pane.getByText(/旧商户/)).toBeVisible();
+    // In the words its sender reads of it.
+    await expect(pane.getByText("正在检查凭证")).toBeVisible();
     await expect(pane.getByRole("link", { name: "常用商户" })).toHaveAttribute(
       "href",
       "/admin/payments?merchant=merchant-1",
     );
     expect(latest.at(-1)?.get("authorId")).toBe(recipientId);
     await expect(
+      pane.getByRole("listitem").filter({ hasText: "周末红包" }),
+    ).toContainText("创建 · 1 人领到");
+    // A draft has nobody to count yet.
+    await expect(
+      pane.getByRole("listitem").filter({ hasText: "还没发的" }),
+    ).not.toContainText("人领到");
+    await expect(
       pane.getByRole("link", { name: "全部 12 个" }),
     ).toHaveAttribute("href", `/admin/activities?author=${recipientId}`);
+    // 刷新 reads the latest 红包 again too, not only the rest of the tab.
+    const before = latest.length;
+    await page.getByRole("button", { name: "刷新" }).click();
+    await expect.poll(() => latest.length).toBe(before + 1);
   });
 
   test("用户：打赏卡停用要写原因，已经停用的说清楚", async ({ page }) => {
@@ -371,7 +402,13 @@ test.describe("网站管理", () => {
       dialog.getByRole("button", { name: "停用", exact: true }),
     ).toBeDisabled();
     await dialog.getByRole("textbox").fill("领得太频繁");
-    await dialog.getByRole("button", { name: "停用", exact: true }).click();
+    // Both presses of a double click: one request, and no refusal after it.
+    await dialog
+      .getByRole("button", { name: "停用", exact: true })
+      .evaluate((button: HTMLElement) => {
+        button.click();
+        button.click();
+      });
     await expect(dialog).toHaveCount(0);
     expect(stops).toEqual([{ reason: "领得太频繁" }]);
     await expect(pane.getByText("站长停用：领得太频繁")).toHaveCount(1);

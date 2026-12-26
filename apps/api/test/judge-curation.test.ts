@@ -8,7 +8,7 @@ import type {
 import { beforeEach, describe, expect, it } from "vitest";
 import { createActivity, openActivity } from "../src/activities/service";
 import { app } from "../src/app";
-import { getMyJudge } from "../src/judge/judges";
+import { getMyJudge, withdrawMyJudgeVersion } from "../src/judge/judges";
 import { setMyJudgeListing } from "../src/judge/square";
 import {
   type Actor,
@@ -260,6 +260,14 @@ describe("站长精选 and 撤下", () => {
     );
     expect(featured.status).toBe(200);
     expect(names(featured.body)).toContainEqual(["站长自己的", 1]);
+    // One they took back since (撤回, §17) opens nothing: refused, said so.
+    await check(admin, unique(), TESTS, { id });
+    await withdrawMyJudgeVersion(bindings, admin.id, id, 2);
+    const taken = await call("PUT", `/admin/judge/features/${id}`, admin, {
+      n: 2,
+    });
+    expect(taken.status).toBe(409);
+    expect(taken.body.error?.message).toBe("这一版不能选入精选");
   });
 
   it("takes one down with a reason its author reads, and restores it; both in 操作记录", async () => {

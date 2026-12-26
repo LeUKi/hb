@@ -15,7 +15,7 @@ import type {
 } from "@hb/contracts";
 import { ActivityError } from "../activities/errors";
 import { isAdministrator } from "../admin/authorization";
-import { like } from "../admin/query";
+import { contains } from "../admin/query";
 import type { ApiBindings } from "../env";
 
 export const ROADMAP_PAGE = 20;
@@ -136,7 +136,7 @@ function orderOf(status: RoadmapStatus, sort: "hot" | "new"): Order[] {
 
 /** SQL: the title or the words under it have `?` in them (网站管理's 搜索). */
 const matching = (at: string) =>
-  `(i.title LIKE ${at} ESCAPE '\\' OR i.detail LIKE ${at} ESCAPE '\\')`;
+  `(${contains("i.title", at)} OR ${contains("i.detail", at)})`;
 
 /**
  * A list a page at a time (§2.2, §2.3): 功能请求 最热 or 最新, 已完成 by
@@ -193,7 +193,7 @@ export async function roadmapList(
       viewerId ?? "",
       status,
       ...(cursor ? [...cursor.keys, cursor.id] : []),
-      ...(q ? [like(q)] : []),
+      ...(q ? [q] : []),
     )
     .all<ItemRow>();
   const rows = found.results.slice(0, ROADMAP_PAGE);
@@ -239,7 +239,8 @@ export async function roadmapDetail(
 
 /**
  * One opened in 网站管理 (§4): hidden ones too, its lines each with their
- * id. One merged since is the one it went into: what 操作记录 still names.
+ * id. One merged since is the one it went into, and on when that one was
+ * merged too: what 操作记录 still names.
  */
 export async function adminRoadmapDetail(
   env: ApiBindings,
@@ -248,7 +249,12 @@ export async function adminRoadmapDetail(
 ): Promise<AdminRoadmapDetail> {
   const openId =
     (await env.DB.prepare(
-      "SELECT COALESCE(merged_into, id) AS id FROM roadmap_items WHERE id = ?",
+      `WITH RECURSIVE went(id, into_id, step) AS (
+          SELECT id, merged_into, 0 FROM roadmap_items WHERE id = ?
+          UNION ALL
+          SELECT i.id, i.merged_into, w.step + 1 FROM went w
+            JOIN roadmap_items i ON i.id = w.into_id WHERE w.step < 20)
+        SELECT id FROM went ORDER BY step DESC LIMIT 1`,
     )
       .bind(id)
       .first<string>("id")) ?? id;
@@ -634,7 +640,7 @@ export async function adminAct(
         throw new ActivityError(
           409,
           "ROADMAP_MERGE",
-          "只能合并到另一件功能请求或施工中的。",
+          "只能合并到功能请求或施工中的另一个需求。",
         );
       // Its votes go over, a person counted once; the count read again.
       await env.DB.batch([
@@ -685,7 +691,7 @@ export async function adminCounts(env: ApiBindings, q = "") {
     `SELECT i.status, COUNT(*) AS count FROM roadmap_items i
       WHERE i.status != 'merged'${q ? ` AND ${matching("?1")}` : ""} GROUP BY i.status`,
   )
-    .bind(...(q ? [like(q)] : []))
+    .bind(...(q ? [q] : []))
     .all<{ status: RoadmapStatus; count: number }>();
   const count = (status: RoadmapStatus) =>
     counts.results.find((row) => row.status === status)?.count ?? 0;

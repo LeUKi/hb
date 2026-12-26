@@ -1,5 +1,5 @@
 // One 三方积分's own pages in 网站管理 (docs/third-party-points-design.md
-// §7): 配置 (every setting, each word as it renders; under review, the
+// §7): 设置 (every setting, each word as it renders; under review, the
 // answer beside them), 文案改动 (before and after, unseen marked,
 // 都看过了), 接口测试记录 (each run, its steps when opened) and 操作记录
 // (§17: who did what, newest first).
@@ -9,7 +9,8 @@
 import { useNavigate } from "@tanstack/react-router";
 import { Check, ChevronRight, X } from "lucide-react";
 import { type ReactNode, useId, useState } from "react";
-import { ActivityRequestError } from "../../../lib/activities";
+import { ActivityRequestError, failureText } from "../../../lib/activities";
+import { useOnePress } from "../../../lib/admin-points";
 import { cn } from "../../../lib/cn";
 import {
   type AdminPointsDetail,
@@ -114,7 +115,7 @@ function SystemPage({
   if (query.error instanceof ActivityRequestError && query.error.status === 404)
     return (
       <MessageView
-        title="没有找到这种积分"
+        title="没有找到这个积分"
         text="地址不对，或者它已经不在了。"
       />
     );
@@ -168,7 +169,7 @@ function testResult(test: SelfTestRun): { text: string; tone: ChipTone } {
 }
 
 /**
- * 配置, and while it is under review the page to review it on: what the
+ * 设置, and while it is under review the page to review it on: what the
  * adder filled in, and beside it (under it on a phone, where one arrives
  * having read it) the last self-test and the answer. Answered, the column
  * stays and says how it went.
@@ -183,7 +184,7 @@ export function AdminPointsConfig({ id }: { id: string }) {
   return (
     <SystemPage
       id={id}
-      title="配置"
+      title="设置"
       wide={reviews}
       // On a phone the answer is past what there is to read.
       description={(detail) =>
@@ -285,7 +286,7 @@ function Config({
       />
       <PageSection
         title="说明文字"
-        description="发行方写的，按它们在页面上的样子显示。"
+        description="添加的人写的，按它们在页面上的样子显示。"
       >
         <InfoList
           items={copyFields.map(([key, label]) => ({
@@ -316,6 +317,7 @@ function Review({
   const navigate = useNavigate();
   const noteId = useId();
   const [note, setNote] = useState("");
+  const press = useOnePress();
   const busy = review.isPending;
   // Which answer is on its way: only that button says so, not 通过 for a
   // 退回 (sweep 2026-11-21 ADM-5).
@@ -323,9 +325,14 @@ function Review({
   const test = tests[0];
   const answer = (approve: boolean) => {
     if (busy) return;
-    review.mutate(
-      { id: system.id, approve, note: note.trim() },
-      { onSuccess: () => onAnswer(approve ? "approved" : "returned") },
+    press((done) =>
+      review.mutate(
+        { id: system.id, approve, note: note.trim() },
+        {
+          onSuccess: () => onAnswer(approve ? "approved" : "returned"),
+          onSettled: done,
+        },
+      ),
     );
   };
   return (
@@ -352,7 +359,7 @@ function Review({
                 <span className="text-xs text-ink-3">
                   {test
                     ? `最近一次 ${clockLabel(test.startedAt)}，${testResult(test).text}`
-                    : "还没跑过"}
+                    : "还没有做过"}
                 </span>
               </span>
             ),
@@ -377,9 +384,10 @@ function Review({
           </Field>
           {review.error && (
             <p role="alert" className="text-sm text-danger">
-              {review.error instanceof ActivityRequestError
-                ? review.error.message
-                : "审核没有完成。可以再试一次。"}
+              {failureText(
+                review.error,
+                "审核没有完成：网络或服务出了问题。可以再试一次。",
+              )}
             </p>
           )}
           <div className="flex flex-wrap gap-2">
@@ -417,11 +425,12 @@ function Review({
 
 export function AdminPointsChanges({ id }: { id: string }) {
   const actions = useAdminPointsActions();
+  const failure = actions.seen.error;
   return (
     <SystemPage
       id={id}
       title="文案改动"
-      description="提交审核以后，发行方每改一处就记一条。没看过的标红点。"
+      description="提交审核以后，添加的人每改一处就记一条。没看过的标红点。"
       actions={(detail) =>
         detail.changes.some((change) => change.seenAt === null) ? (
           <Button
@@ -435,40 +444,50 @@ export function AdminPointsChanges({ id }: { id: string }) {
         ) : undefined
       }
     >
-      {({ changes }) =>
-        changes.length === 0 ? (
-          <EmptyNote title="还没有改动" text="提交审核以后还没改过。" />
-        ) : (
-          <Panel className="grid px-4">
-            {changes.map((change) => (
-              <div
-                key={change.id}
-                className="grid gap-1 border-line border-b py-3 text-sm last:border-b-0"
-              >
-                <span className="flex flex-wrap items-center gap-2 text-ink">
-                  <b className="font-medium">
-                    {fieldWords[change.field] ?? change.field}
-                  </b>
-                  {change.seenAt === null && (
-                    <StatusChip tone="danger" dot>
-                      没看过
-                    </StatusChip>
-                  )}
-                  <span className="ml-auto text-xs text-ink-3">
-                    @{change.username} · {clockLabel(change.createdAt)}
+      {({ changes }) => (
+        <>
+          <Reveal show={failure !== null}>
+            <p role="alert" className="text-sm text-danger">
+              {failureText(
+                failure,
+                "标记没有完成：网络或服务出了问题。可以再试一次。",
+              )}
+            </p>
+          </Reveal>
+          {changes.length === 0 ? (
+            <EmptyNote title="还没有改动" text="提交审核以后还没改过。" />
+          ) : (
+            <Panel className="grid px-4">
+              {changes.map((change) => (
+                <div
+                  key={change.id}
+                  className="grid gap-1 border-line border-b py-3 text-sm last:border-b-0"
+                >
+                  <span className="flex flex-wrap items-center gap-2 text-ink">
+                    <b className="font-medium">
+                      {fieldWords[change.field] ?? change.field}
+                    </b>
+                    {change.seenAt === null && (
+                      <StatusChip tone="danger" dot>
+                        没看过
+                      </StatusChip>
+                    )}
+                    <span className="ml-auto text-xs text-ink-3">
+                      @{change.username} · {clockLabel(change.createdAt)}
+                    </span>
                   </span>
-                </span>
-                <span className="break-all text-ink-3 line-through">
-                  {change.before || "（空）"}
-                </span>
-                <span className="break-all text-ink-2">
-                  {change.after || "（空）"}
-                </span>
-              </div>
-            ))}
-          </Panel>
-        )
-      }
+                  <span className="break-all text-ink-3 line-through">
+                    {change.before || "（空）"}
+                  </span>
+                  <span className="break-all text-ink-2">
+                    {change.after || "（空）"}
+                  </span>
+                </div>
+              ))}
+            </Panel>
+          )}
+        </>
+      )}
     </SystemPage>
   );
 }
@@ -478,13 +497,13 @@ export function AdminPointsTests({ id }: { id: string }) {
     <SystemPage
       id={id}
       title="接口测试记录"
-      description="发行方跑的接口测试，最近的在前，点一次看每一步。"
+      description="添加的人做的接口测试，最近的在前，点一次测试看每一步。"
     >
       {({ tests }) =>
         tests.length === 0 ? (
           <EmptyNote
-            title="还没跑过接口测试"
-            text="发行方跑过以后会列在这里。"
+            title="还没有做过接口测试"
+            text="添加的人做过以后会列在这里。"
           />
         ) : (
           <Panel className="grid gap-0.5 p-1.5">

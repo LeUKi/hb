@@ -351,7 +351,7 @@ function creditStatements(
   return [
     env.DB.prepare(
       // What held it back is settled by its arriving: a flag left on it
-      // would keep it in 待处理 with nothing to do (balance-design §3.3).
+      // would keep it in 要处理 with nothing to do (balance-design §3.3).
       `UPDATE balance_topups SET status='credited',credited_at=?,credited_by=?,credited_by_user_id=?,
         credit_reason=?,external_order_id=COALESCE(external_order_id,?),flag=NULL,updated_at=?
       WHERE id=? AND status IN ('pending','unpaid')`,
@@ -574,13 +574,21 @@ export async function confirmTopup(
   return after ?? row;
 }
 
-/** What holds a 转入 in 待处理 now (admin-attention.ts), if anything does. */
+/** What holds a 转入 in 要处理 now (admin-attention.ts), if anything does. */
 export function topupTrouble(row: TopupRow): TopupTrouble | null {
   if (row.flag) return row.flag;
   return row.status !== "credited" && row.last_check_result === "credentials"
     ? "credentials"
     : null;
 }
+
+/** SQL: still held by that trouble, as topupTrouble has it. */
+const STILL_HELD: Record<TopupTrouble, string> = {
+  mismatch: "flag='mismatch'",
+  reversed: "flag='reversed'",
+  credentials:
+    "flag IS NULL AND status!='credited' AND last_check_result='credentials'",
+};
 
 /**
  * 处理好了: the 站长 has looked at Credit and there is nothing left to do.
@@ -597,10 +605,7 @@ export async function settleTopup(
   if (!row) balanceError(404, "TOPUP_NOT_FOUND", "没有找到这笔转入");
   const now = Date.now();
   if (topupTrouble(row) === null) return row;
-  const held =
-    trouble === "credentials"
-      ? "flag IS NULL AND status!='credited' AND last_check_result='credentials'"
-      : `flag='${trouble}'`;
+  const held = STILL_HELD[trouble];
   const [, cleared] = await env.DB.batch([
     env.DB.prepare(
       `INSERT INTO balance_topup_checks (id,topup_id,trigger,result,http_status,created_at)

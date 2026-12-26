@@ -22,24 +22,23 @@ import {
 import {
   useAdminMerchant,
   useAdminPayments,
+  useChosenRow,
   useOpenPayment,
   waitLine,
 } from "../../../lib/admin-payments";
-import { cn } from "../../../lib/cn";
 import { payoutLabel } from "../../../lib/payment-display";
 import { clockLabel } from "../../../lib/roster-time";
 import type { AdminSearch } from "../../../router";
 import { useQueryLazyList } from "../../page/lazy-list";
 import { EmptyNote } from "../../page/page";
 import { PageLoad, resultOf } from "../../page/page-state";
-import { useSearchStep } from "../../shell/use-search-choice";
 import { Avatar } from "../../ui/avatar";
 import { Segmented, TextInput } from "../../ui/field";
 import { StatusChip } from "../../ui/status-chip";
 import { FilterGroup, type FilterTag, ListFilters } from "./admin-filters";
 import {
   AdminFrame,
-  countLine,
+  ListCount,
   ListDetail,
   listLoad,
   SearchBox,
@@ -48,6 +47,7 @@ import {
 } from "./admin-frame";
 import { AdminMerchants } from "./admin-merchants";
 import {
+  activityName,
   PaymentDetail,
   paysPlatform,
   recipientName,
@@ -58,7 +58,7 @@ import {
 //   part=merchants         商户: who has payments waiting, and for what
 //                          (with it: id= a merchant, filter=all)
 //   id=                    a payment's full id: its detail, listed or not
-//   q=                     业务单号, any full id, a Client ID, a whole
+//   q=                     本站业务号, any full id, a Client ID, a whole
 //                          username or LINUX DO ID, a 红包 link, 订单号
 //   state=                 open (没发完), or pending, sending, reconciling,
 //                          waiting, attention, confirmed, failed; `status=`
@@ -143,7 +143,10 @@ function filtersOf(search: AdminSearch) {
   };
 }
 
-/** Out of the 筛选 dialog: everything it sets, back to the default. */
+/**
+ * Out of the 筛选 dialog: everything it sets, back to the default. The strip
+ * over the list (没发完, 要处理) is no part of it and stays.
+ */
 const defaults: Partial<AdminSearch> = {
   state: undefined,
   status: undefined,
@@ -174,9 +177,7 @@ function daysTag(from: string | undefined, to: string | undefined) {
 
 /** What it is for: the 红包, or the other things payments are made for. */
 const purpose = (payment: AdminPaymentListItem) =>
-  payment.source === "withdrawal"
-    ? "🐟额转出"
-    : (payment.activityTitle ?? "恢复付款");
+  payment.source === "withdrawal" ? "🐟额转出" : activityName(payment);
 
 /** Whom it goes to and how much; for what, and when; and what it waits for. */
 function RowBody({ payment }: { payment: AdminPaymentListItem }) {
@@ -201,7 +202,12 @@ function RowBody({ payment }: { payment: AdminPaymentListItem }) {
           {purpose(payment)} · {clockLabel(payment.createdAt)}
           {payment.mode === "simulation" ? " · 模拟" : ""}
         </span>
-        {waits && <span className="truncate text-xs text-ink-2">{waits}</span>}
+        {/* Whole, on a narrow window over two lines: why is what it is for. */}
+        {waits && (
+          <span className="text-xs text-ink-2 [overflow-wrap:anywhere]">
+            {waits}
+          </span>
+        )}
       </span>
       <span className="grid shrink-0 justify-items-end gap-1 self-start">
         <span className="text-sm font-semibold text-ink tabular-nums">
@@ -294,7 +300,7 @@ function Payments({
   const { state, anomaly, type, from, to, oldest, mode } = filters;
   // The chosen row, in the address: a reload, a link from another page or
   // the way back finds it open, listed here or not.
-  const selected = useSearchStep("id");
+  const selected = useChosenRow();
   // Filters from another page; one the server would refuse (a cut-off
   // link) is shown as such and not sent.
   const uuidOf = (value: string | undefined) =>
@@ -319,7 +325,7 @@ function Payments({
     recipientUserId: recipientId ?? undefined,
   });
   const detail = useAdminPayment(selected.value);
-  const open = useOpenPayment(selected.choose);
+  const open = useOpenPayment(selected.value, selected.choose);
   const busy = listQuery.isPlaceholderData;
   const list = useQueryLazyList({
     hasNextPage: listQuery.hasNextPage && !busy,
@@ -330,6 +336,7 @@ function Payments({
   });
   const pages = listQuery.data?.pages ?? [];
   const total = pages[0]?.total;
+  // Counted to two thousand: "2000 笔以上" past it.
   const over = pages[0]?.totalOver;
   const seen = new Set<string>();
   const payments = pages
@@ -423,14 +430,21 @@ function Payments({
               value={text.value}
               onChange={text.onChange}
               maxLength={2048}
-              placeholder="用户名、业务单号、Client ID 或红包链接"
+              placeholder="用户名、本站业务号、Client ID 或红包链接"
             />
             <ListFilters
               title="筛选付款"
               changed={changed}
-              onClear={() => write(defaults)}
-              total={total}
+              onClear={() =>
+                write({
+                  ...defaults,
+                  ...(state === "open" ? { state } : {}),
+                  ...(anomaly === "waiting" ? { anomaly } : {}),
+                })
+              }
+              total={over ?? total}
               unit="笔"
+              over={over !== undefined}
               busy={busy}
               tags={tags}
               width="34rem"
@@ -549,24 +563,30 @@ function Payments({
                 </FilterGroup>
               )}
             </ListFilters>
-            <span
-              className={cn(
-                "ml-auto text-sm text-ink-3 transition-opacity",
-                busy && "opacity-60",
-              )}
-            >
-              {over ? `${over} 笔以上` : countLine(total, "笔")}
-            </span>
+            <ListCount
+              total={over ?? total}
+              unit="笔"
+              over={over !== undefined}
+              busy={busy}
+            />
           </div>
         </div>
         <ListDetail
           items={payments}
           list={list}
+          listKey={JSON.stringify([
+            text.q,
+            filters,
+            activityId,
+            merchantId,
+            recipientId,
+          ])}
           total={total}
           load={resultOf(listQuery)}
           selectedId={selected.value}
           onSelect={selected.choose}
           chosen={detail.data?.payment}
+          chosenRead={detail}
           placeholder="点一笔付款看详情。"
           unit="笔"
           noun="付款"

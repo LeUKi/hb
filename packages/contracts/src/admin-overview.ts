@@ -65,9 +65,10 @@ export const ADMIN_JOBS = {
 export type AdminJob = keyof typeof ADMIN_JOBS;
 
 /**
- * How a job goes. `failed`: its last run threw; `unfinished`: for over
- * ADMIN_DIAGNOSTIC_THRESHOLDS.maintenanceStaleMs no run has ended before the
- * next one began; `late`: none has run for that long.
+ * How a job goes. `failed`: its last run threw, or did and it runs again
+ * now; `unfinished`: for over ADMIN_DIAGNOSTIC_THRESHOLDS.maintenanceStaleMs
+ * no run has ended before the next one began; `late`: none has run for that
+ * long, whatever the last one came to.
  */
 export type AdminJobState = "ok" | "failed" | "unfinished" | "late";
 

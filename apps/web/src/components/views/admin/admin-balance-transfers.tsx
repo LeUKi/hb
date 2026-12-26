@@ -206,9 +206,10 @@ export function Transfers({ search }: { search: AdminSearch }) {
   return (
     <div className="grid gap-3">
       <BalanceTools
+        status="transfers"
         search={search}
         noun="转账"
-        placeholder="转出方或者收款人的用户名、转账单号"
+        placeholder="转出方或收款人的用户名、转账单号"
         filters={filters}
         total={total}
         busy={query.isPlaceholderData}
@@ -217,7 +218,9 @@ export function Transfers({ search }: { search: AdminSearch }) {
         query={query}
         items={items}
         total={total}
+        listKey={JSON.stringify([search.q, state, type])}
         chosen={chosen.data}
+        chosenRead={chosen}
         noun="转账"
         empty={
           search.q || state || type ? (

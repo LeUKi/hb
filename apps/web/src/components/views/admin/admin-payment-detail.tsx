@@ -31,7 +31,7 @@ import { ActivityLink, AdminLink, UserLink } from "./admin-links";
 const sendOutcome: Record<string, string> = {
   succeeded: "成功",
   rejected: "被拒绝",
-  unknown: "结果未知",
+  unknown: "结果不明",
 };
 
 /** The LINUX DO ID a payment goes to (a simulated one carries a prefix). */
@@ -65,6 +65,14 @@ export function recipientName(payment: AdminPaymentListItem) {
     `LINUX DO ID ${linuxDoId(payment.recipientId)}`
   );
 }
+
+/**
+ * The name of the 红包 a payment is for. The payments of the launch's own
+ * acceptance test (source "acceptance") were for none.
+ */
+export const activityName = (payment: AdminPaymentListItem) =>
+  payment.activityTitle ??
+  (payment.source === "acceptance" ? "上线验收时发的" : "没有标题的红包");
 
 /**
  * 转入记录: the 🐟 a refused reward became, beside either of the claim's two
@@ -118,7 +126,11 @@ function HeldNote({
 }) {
   const { hold } = payment;
   if (!hold) return null;
-  const { title, text } = holdNote(hold, payment.source);
+  const { title, text } = holdNote(
+    hold,
+    payment.source,
+    payment.status === "reconciling",
+  );
   const place = lineWords(payment.ahead ?? 0, false);
   const front = hold.paymentId;
   return (
@@ -153,6 +165,30 @@ function Part({ title, children }: { title: ReactNode; children: ReactNode }) {
       {children}
     </div>
   );
+}
+
+/**
+ * 下一步: what the sender does with it next (payments/recovery.ts
+ * operationForTask), and when. One never sent has nothing to look up,
+ * whatever its row starts out with; a time gone by, while it waits its turn,
+ * is not said.
+ */
+function nextStep(payment: AdminPaymentDetailResponse["payment"]) {
+  const { nextAction } = payment;
+  const first =
+    nextAction !== "none" &&
+    payment.attemptCount === 0 &&
+    !payment.unknownOutcome &&
+    payment.orderEvidence === null;
+  const action = first ? "send" : nextAction;
+  const at = first
+    ? payment.nextRunAt
+    : ((action === "send" ? payment.nextSendAt : payment.nextQueryAt) ??
+      payment.nextRunAt);
+  const words = paymentNextAction(action);
+  return action === "none" || at <= Date.now()
+    ? words
+    : `${words}，${clockSeconds(at)}`;
 }
 
 const numeric = (value: string) => (
@@ -265,11 +301,11 @@ function DetailBody({
             ? []
             : [
                 {
-                  label: "红包",
+                  label: payment.source === "acceptance" ? "用途" : "红包",
                   value: (
                     <ActivityLink
                       id={payment.activityId}
-                      title={payment.activityTitle ?? "恢复付款"}
+                      title={activityName(payment)}
                     />
                   ),
                 },
@@ -332,14 +368,7 @@ function DetailBody({
               : [
                   {
                     label: "下一步",
-                    value:
-                      payment.nextAction === "none"
-                        ? paymentNextAction(payment.nextAction)
-                        : `${paymentNextAction(payment.nextAction)}，${clockSeconds(
-                            payment.nextSendAt ??
-                              payment.nextQueryAt ??
-                              payment.nextRunAt,
-                          )}`,
+                    value: nextStep(payment),
                   },
                 ]),
             {
@@ -357,7 +386,9 @@ function DetailBody({
                     {last.httpStatus !== null && ` · HTTP ${last.httpStatus}`}
                   </span>
                   {last.message && (
-                    <span className="text-ink-2">对方说：{last.message}</span>
+                    <span className="text-ink-2">
+                      Credit 站说：{last.message}
+                    </span>
                   )}
                 </span>
               ) : (
@@ -372,11 +403,11 @@ function DetailBody({
         <DetailRows
           rows={[
             {
-              label: "业务单号",
+              label: "本站业务号",
               value: (
                 <span className="flex items-center gap-1">
                   <span className="min-w-0">{numeric(payment.businessNo)}</span>
-                  <CopyButton value={payment.businessNo} label="业务单号" />
+                  <CopyButton value={payment.businessNo} label="本站业务号" />
                 </span>
               ),
             },

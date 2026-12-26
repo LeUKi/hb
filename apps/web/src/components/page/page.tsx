@@ -271,7 +271,7 @@ export function PageSection({
             {title}
           </h2>
           <Reveal show={Boolean(description)}>
-            <p className="text-sm text-ink-3">
+            <p className="text-sm text-ink-2">
               <MorphLabel fit={false}>{description}</MorphLabel>
             </p>
           </Reveal>

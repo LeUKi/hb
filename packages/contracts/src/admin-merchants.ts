@@ -1,6 +1,6 @@
 // 网站管理 · 付款 · 商户: the merchants with payments still to go out, and
 // what each of them waits for (redesign/07 §10). Read only.
-import type { AdminMerchantStop, AdminPaymentListItem } from "./admin-payments";
+import type { AdminMerchantStop } from "./admin-payments";
 
 export type AdminMerchantListItem = {
   id: string;
@@ -43,8 +43,6 @@ export type AdminMerchantDetail = AdminMerchantListItem & {
   activities: { id: string; title: string; count: number }[];
   /** `activities` was read from only this many at the front of the line. */
   activitiesFrom: number | null;
-  /** The payment at the front, which the others wait for. */
-  front: AdminPaymentListItem | null;
 };
 
 export type AdminMerchantDetailResponse = {

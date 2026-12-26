@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useRef, useState } from "react";
 import {
   useAdminBalanceList,
   useAdminBalanceRow,
@@ -29,7 +29,7 @@ export { UserBalance } from "./admin-balance-user";
 export { WithdrawalButton } from "./admin-balance-withdrawals";
 
 // /admin/balance's address, for links from other pages:
-//   status=     the list: none is 待处理, `all` 转入, `withdrawals`,
+//   status=     the list: none is 要处理, `all` 转入, `withdrawals`,
 //               `transfers`, `adjustments`
 //   q=          a search in that list (a username, an id, a 业务号…); with
 //               no `status` it is searched in 转入
@@ -50,7 +50,7 @@ const viewOf = ({ status, q }: AdminSearch): View =>
       ? "all"
       : "attention";
 
-/** 待处理: the 转入 and 转出 that need a look, one list. */
+/** 要处理: the 转入 and 转出 that need a look, one list. */
 function Attention({ search }: { search: AdminSearch }) {
   const query = useAdminBalanceList("attention", {});
   const items = (query.data?.pages ?? []).flatMap((page) => page.items);
@@ -81,7 +81,9 @@ function Attention({ search }: { search: AdminSearch }) {
       items={items}
       total={query.data?.pages[0]?.total}
       chosen={chosen}
-      noun="待处理"
+      // Neither list has it: said once both have answered.
+      chosenRead={topup.isError ? withdrawal : topup}
+      noun={(item) => (item.type === "topup" ? "转入" : "转出")}
       empty={
         <EmptyNote
           title="没有要处理的"
@@ -97,7 +99,7 @@ function Attention({ search }: { search: AdminSearch }) {
       }
       detail={(item) =>
         item.type === "topup" ? (
-          <TopupDetail item={item} />
+          <TopupDetail key={item.id} item={item} />
         ) : (
           <WithdrawalDetail id={item.id} />
         )
@@ -115,6 +117,16 @@ export function AdminBalance({ search }: { search: AdminSearch }) {
   const write = useBalanceAddress();
   const view = viewOf(search);
   const { overview, attention, paying } = useBalanceOverview();
+  // What there is to handle, and a row or a search a link leads to, are in
+  // the first screen: the 总览 over them starts as one line then. As it was
+  // when it was first read; from there on only the 站长 opens and closes it.
+  const brief = useRef<boolean | null>(null);
+  if (brief.current === null && overview.data) {
+    const { topups, withdrawals } = overview.data.attention;
+    brief.current =
+      topups + withdrawals > 0 ||
+      Boolean(search.status || search.q || search.id || search.anomaly);
+  }
   const rereadShown = useRereadShownBalance();
   const [invitesOpen, setInvitesOpen] = useState(false);
   // 刷新 reads the overview and the list and detail on screen, not the
@@ -127,17 +139,34 @@ export function AdminBalance({ search }: { search: AdminSearch }) {
       return ok;
     },
   };
+  // Another list may be shorter than what the page is scrolled by: its place
+  // keeps a screen's height, so the tabs stay under the pointer.
+  const lists = useRef<HTMLDivElement>(null);
+  const keepPlace = () => {
+    const area = lists.current;
+    const scroller = area?.closest(".view-scroll");
+    if (!area || !scroller) return;
+    area.style.minHeight =
+      scroller.scrollTop > 0
+        ? `${Math.max(0, scroller.getBoundingClientRect().bottom - area.getBoundingClientRect().top)}px`
+        : "";
+  };
   return (
     <PageLoad load={load} area frame>
       <AdminFrame>
-        <BalanceSummary data={overview.data} paying={paying} />
+        <BalanceSummary
+          data={overview.data}
+          paying={paying}
+          brief={brief.current === true}
+        />
         <div className="grid gap-3">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <Segmented
               size="sm"
               label="🐟额列表"
               value={view}
-              onChange={(value) =>
+              onChange={(value) => {
+                keepPlace();
                 write({
                   status: value === "attention" ? undefined : value,
                   // A person looked for in one list is looked for in the
@@ -147,12 +176,12 @@ export function AdminBalance({ search }: { search: AdminSearch }) {
                   anomaly: undefined,
                   state: undefined,
                   type: undefined,
-                })
-              }
+                });
+              }}
               options={[
                 {
                   value: "attention",
-                  label: "待处理",
+                  label: "要处理",
                   count: attention && attention.topups + attention.withdrawals,
                 },
                 { value: "all", label: "转入" },
@@ -165,19 +194,21 @@ export function AdminBalance({ search }: { search: AdminSearch }) {
               邀请
             </Button>
           </div>
-          <Swap id={view}>
-            {view === "adjustments" ? (
-              <Adjustments search={search} />
-            ) : view === "transfers" ? (
-              <Transfers search={search} />
-            ) : view === "withdrawals" ? (
-              <Withdrawals search={search} />
-            ) : view === "attention" ? (
-              <Attention search={search} />
-            ) : (
-              <Topups search={search} />
-            )}
-          </Swap>
+          <div ref={lists}>
+            <Swap id={view}>
+              {view === "adjustments" ? (
+                <Adjustments search={search} />
+              ) : view === "transfers" ? (
+                <Transfers search={search} />
+              ) : view === "withdrawals" ? (
+                <Withdrawals search={search} />
+              ) : view === "attention" ? (
+                <Attention search={search} />
+              ) : (
+                <Topups search={search} />
+              )}
+            </Swap>
+          </div>
         </div>
         <InvitesDialog
           open={invitesOpen}

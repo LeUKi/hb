@@ -32,7 +32,7 @@ import { ListItem, Reveal, Swap } from "../../ui/reveal";
 import { radius, Squircle } from "../../ui/squircle";
 import { AdminFrame, listLoad } from "./admin-frame";
 import type { AdminListPath } from "./admin-links";
-import { AdminDaysSection } from "./admin-overview-days";
+import { AdminDaysSection, count } from "./admin-overview-days";
 import {
   AdminHealth,
   AdminNotices,
@@ -60,10 +60,10 @@ const thresholdText = (key: keyof typeof ADMIN_DIAGNOSTIC_THRESHOLDS) =>
   adminThresholdText(ADMIN_DIAGNOSTIC_THRESHOLDS[key]);
 
 /** "2 笔转入，1 笔转出": the parts that are not zero. */
-const parts = (...items: [count: number | undefined, text: string][]) =>
+const parts = (...items: [amount: number | undefined, text: string][]) =>
   items
-    .filter(([count]) => count)
-    .map(([count, text]) => `${count} ${text}`)
+    .filter(([amount]) => amount)
+    .map(([amount, text]) => `${count(amount ?? 0)} ${text}`)
     .join("，");
 
 const sentence = (...clauses: (string | false | null | undefined)[]) =>
@@ -87,12 +87,12 @@ function mattersOf(overview: Overview): Matter[] {
   return [
     waiting > 0 && {
       key: "payments",
-      title: `${waiting} 笔付款要处理`,
+      title: `${count(waiting)} 笔付款要处理`,
       note: sentence(
         parts(
           [
             payments.stuck,
-            `笔超过${adminThresholdText(ADMIN_STUCK_PAYMENT_MS)}还不知道结果`,
+            `笔结果不明超过${adminThresholdText(ADMIN_STUCK_PAYMENT_MS)}`,
           ],
           [payments.attention, "笔发放异常"],
         ),
@@ -113,7 +113,7 @@ function mattersOf(overview: Overview): Matter[] {
     },
     moves > 0 && {
       key: "balance",
-      title: `${moves} 笔🐟额进出要看`,
+      title: `${moves} 笔🐟额进出要处理`,
       note: sentence(
         parts([balance.topups, "笔转入"], [balance.withdrawals, "笔转出"]),
         oldest(balance.since),
@@ -123,12 +123,12 @@ function mattersOf(overview: Overview): Matter[] {
     },
     points.count > 0 && {
       key: "points",
-      title: `三方积分有 ${points.count} 项要看`,
+      title: `三方积分有 ${points.count} 项要处理`,
       note: sentence(
         parts(
           [points.reviewing, "种等审核"],
           [points.changes, "处文案改动没看过"],
-          [points.payouts, "笔发放不知道结果"],
+          [points.payouts, "笔发放结果不明"],
         ),
         oldest(points.since),
       ),
@@ -166,7 +166,7 @@ function remindersOf({ reminders }: Overview): Matter[] {
   return [
     overdue.count > 0 && {
       key: "overdue",
-      title: `${overdue.count} 笔付款等了超过${thresholdText("paymentWaitMs")}`,
+      title: `${count(overdue.count)} 笔付款等了超过${thresholdText("paymentWaitMs")}`,
       note: sentence("多数会自己发出去", oldest(overdue.since)),
       slow: true,
       to: "/admin/payments" as const,
@@ -174,10 +174,10 @@ function remindersOf({ reminders }: Overview): Matter[] {
     },
     funds.merchants > 0 && {
       key: "funds",
-      title: `${funds.merchants} 个商户的余额不够`,
+      title: `${funds.merchants} 个商户余额不足`,
       note: sentence(
-        "在等作者补上",
-        `后面排着 ${funds.payments} 笔付款`,
+        "在等红包作者补足余额",
+        `后面排着 ${count(funds.payments)} 笔付款`,
         oldest(funds.since),
       ),
       slow: true,
@@ -187,17 +187,20 @@ function remindersOf({ reminders }: Overview): Matter[] {
     quota.merchants > 0 && {
       key: "quota",
       title: `${quota.merchants} 个商户用完了当天的额度`,
-      note: sentence("第二天接着发", `后面排着 ${quota.payments} 笔付款`),
+      note: sentence(
+        "第二天接着发",
+        `后面排着 ${count(quota.payments)} 笔付款`,
+      ),
       slow: true,
       to: "/admin/payments" as const,
       search: { part: "merchants" },
     },
     undelivered.count > 0 && {
       key: "undelivered",
-      title: `${undelivered.count} 笔付款还没有开始处理`,
+      title: `${count(undelivered.count)} 笔付款还没有开始处理`,
       note: sentence(
         `超过${thresholdText("outboxWaitMs")}了`,
-        "维护会补上",
+        "定时维护会接着处理",
         oldest(undelivered.since),
       ),
       slow: true,
@@ -214,7 +217,7 @@ function remindersOf({ reminders }: Overview): Matter[] {
     },
     reminders.requests > 0 && {
       key: "requests",
-      title: `${reminders.requests} 条新需求`,
+      title: `${reminders.requests} 个新需求`,
       note: "最近 7 天里大家在施工页提的。",
       icon: MessageSquarePlus,
       to: "/admin/roadmap" as const,

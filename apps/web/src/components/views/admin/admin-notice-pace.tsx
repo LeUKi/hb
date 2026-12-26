@@ -148,7 +148,7 @@ function PaceForm({
       </SettingsFormBody>
       {changedAt > 0 && (
         <p className="px-1 text-xs text-ink-3">
-          上次改是 {clockLabel(changedAt)}。
+          上次修改：{clockLabel(changedAt)}
         </p>
       )}
     </>
@@ -188,7 +188,7 @@ function Used({
       </div>
     );
   if (!way.configured)
-    return <p className="text-xs text-ink-3">还没有配置，不会用它发。</p>;
+    return <p className="text-xs text-ink-3">还没有设置好，不会用它发。</p>;
   const over = way.used >= cap;
   return (
     <div className="grid gap-1.5">

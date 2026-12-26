@@ -35,10 +35,9 @@ const failed = (failure: unknown) =>
     ? failure.message
     : "保存没有完成：网络或服务出了问题。可以再试一次。";
 
-/** 猜数字 · @作者 · 第 3 版 (· 基于 @作者 for the 站长's copy). */
+/** @作者 · 第 3 版 (· 基于 @作者 for the 站长's copy), under its name. */
 function featureLine(feature: AdminJudgeFeature) {
   return [
-    feature.name,
     `@${feature.author.username}`,
     `第\u00a0${feature.n}\u00a0版`,
     feature.bySiteOwner && feature.basedOn ? `基于 @${feature.basedOn}` : null,
@@ -91,13 +90,15 @@ function AddFeature() {
         setError("这个判定器不在判定器广场里");
         return;
       }
-      // The 站长's own: any version that passed; another's: those that
-      // opened a 红包.
+      // The 站长's own: any version that passed and was not taken back
+      // (撤回); another's: those that opened a 红包.
       const versions = page.own
         ? (await fetchMyJudge(id)).versions
             .filter(
               (version) =>
-                version.passed && version.protocol >= JUDGE_OLDEST_PROTOCOL,
+                version.passed &&
+                version.protocol >= JUDGE_OLDEST_PROTOCOL &&
+                version.withdrawnAt === null,
             )
             .map((version) => version.n)
         : page.versions.map((version) => version.n);
@@ -145,44 +146,48 @@ function AddFeature() {
               <span className="min-w-0 flex-1 text-sm text-ink">
                 {found.page.name} · @{found.page.author.username}
               </span>
-              {found.versions.length > 0 && n !== null && (
-                <Segmented
-                  label="版本"
-                  size="sm"
-                  value={String(n)}
-                  onChange={(value) => setN(Number(value))}
-                  options={found.versions.map((version) => ({
-                    value: String(version),
-                    label: `第 ${version} 版`,
-                  }))}
-                />
+              {n === null ? (
+                <span className="text-sm text-ink-3">没有能选入的版本</span>
+              ) : (
+                <>
+                  <Segmented
+                    label="版本"
+                    size="sm"
+                    value={String(n)}
+                    onChange={(value) => setN(Number(value))}
+                    options={found.versions.map((version) => ({
+                      value: String(version),
+                      label: `第 ${version} 版`,
+                    }))}
+                  />
+                  <Button
+                    variant="primary"
+                    size="sm"
+                    aria-disabled={write.isPending || undefined}
+                    data-disabled={(write.isPending && !adding) || undefined}
+                    onClick={() => {
+                      if (sent.current || write.isPending) return;
+                      sent.current = true;
+                      setError(null);
+                      write.mutate(
+                        { kind: "feature", judgeId: found.page.id, n },
+                        {
+                          onSuccess: () => {
+                            setFound(null);
+                            setAddress("");
+                          },
+                          onError: (failure) => setError(failed(failure)),
+                          onSettled: () => {
+                            sent.current = false;
+                          },
+                        },
+                      );
+                    }}
+                  >
+                    {adding ? "正在保存…" : "选入"}
+                  </Button>
+                </>
               )}
-              <Button
-                variant="primary"
-                size="sm"
-                aria-disabled={write.isPending || n === null || undefined}
-                data-disabled={(write.isPending && !adding) || undefined}
-                onClick={() => {
-                  if (sent.current || write.isPending || n === null) return;
-                  sent.current = true;
-                  setError(null);
-                  write.mutate(
-                    { kind: "feature", judgeId: found.page.id, n },
-                    {
-                      onSuccess: () => {
-                        setFound(null);
-                        setAddress("");
-                      },
-                      onError: (failure) => setError(failed(failure)),
-                      onSettled: () => {
-                        sent.current = false;
-                      },
-                    },
-                  );
-                }}
-              >
-                {adding ? "正在保存…" : "选入"}
-              </Button>
             </div>
           </Swap>
         )}
@@ -220,14 +225,17 @@ function Features({
       },
     });
   };
-  /** A row's button: 正在保存… once pressed, the others waiting. */
+  /**
+   * A row's button: 正在保存… once pressed, the others waiting. `off`: gray,
+   * with nowhere to move it (the first up, the last down).
+   */
   const press = (action: JudgeCurationAction, label: string, off = false) => {
     const mine = sameAction(pending, action);
     return (
       <Button
         size="xs"
         aria-disabled={off || write.isPending || undefined}
-        data-disabled={(write.isPending && !mine) || undefined}
+        data-disabled={off || (write.isPending && !mine) || undefined}
         onClick={() => {
           if (!off) run(action);
         }}
@@ -248,17 +256,22 @@ function Features({
           >
             <div className="grid gap-2 py-3">
               <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
-                <span className="min-w-0 flex-1 text-sm text-ink">
+                <span className="grid min-w-0 flex-1 basis-48 gap-0.5">
                   <Link
                     to="/judges/$judgeId"
                     params={{ judgeId: feature.judgeId }}
-                    className="hover:underline"
+                    className="group grid gap-0.5 [overflow-wrap:anywhere]"
                   >
-                    {featureLine(feature)}
+                    <span className="text-sm text-ink group-hover:underline">
+                      {feature.name}
+                    </span>
+                    <span className="text-xs text-ink-3">
+                      {featureLine(feature)}
+                    </span>
                   </Link>
                   {!feature.listed && (
-                    <span className="text-ink-3">
-                      （不在广场里，暂时不显示）
+                    <span className="text-xs text-ink-3">
+                      不在广场里，暂时不显示
                     </span>
                   )}
                 </span>
@@ -375,7 +388,8 @@ export function JudgeCuration() {
                         {judge.name} · @{judge.author.username}
                       </Link>
                       <span className="text-xs text-ink-3">
-                        原因：{judge.reason} · {fullTime(Date.parse(judge.at))}
+                        {fullTime(Date.parse(judge.at))} 撤下，原因：
+                        {judge.reason}
                       </span>
                     </span>
                     <Button

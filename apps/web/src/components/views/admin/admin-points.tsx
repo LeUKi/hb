@@ -32,6 +32,7 @@ import {
   queryLoad,
   resultOf,
 } from "../../page/page-state";
+import { useWindowInfo } from "../../shell/window-info";
 import { ButtonLink } from "../../ui/button-link";
 import { Segmented, Switch } from "../../ui/field";
 import { MorphLabel, RollingNumber } from "../../ui/morph-label";
@@ -39,6 +40,7 @@ import { PointsCapsule } from "../../ui/points-mark";
 import { radius, Squircle } from "../../ui/squircle";
 import { StatusChip } from "../../ui/status-chip";
 import { statusTones } from "../points-view";
+import { FilterGroup, type FilterTag, ListFilters } from "./admin-filters";
 import {
   AdminFrame,
   FilterChip,
@@ -57,8 +59,8 @@ const ownerPaused = (row: AdminPointsRow) =>
 /** What a row can be narrowed to besides its state. */
 const anomalies = {
   payouts: { label: "结果不明的发放", match: (row) => row.attention > 0 },
-  changes: { label: "没看的文案改动", match: (row) => row.unseenChanges > 0 },
-  breaker: { label: "熔断中", match: resting },
+  changes: { label: "没看过的文案改动", match: (row) => row.unseenChanges > 0 },
+  breaker: { label: "接口没回复，已暂停", match: resting },
   owner_paused: { label: "添加的人暂停的", match: ownerPaused },
   failing: { label: "失败率高", match: (row) => row.failing },
 } as const satisfies Record<
@@ -71,6 +73,12 @@ type Anomaly = keyof typeof anomalies;
 const worthALook = ["breaker", "failing", "owner_paused"] as const;
 
 const sorts = ["volume", "failed", "online"] as const;
+const sortLabels = {
+  waiting: "要处理的在前",
+  volume: "发放最多",
+  failed: "失败率最高",
+  online: "最近上线",
+} as const satisfies Record<SortOrder, string>;
 type SortOrder = "waiting" | (typeof sorts)[number];
 
 const waits = (row: AdminPointsRow) =>
@@ -156,6 +164,7 @@ function ToHongbaoRecords({ activityId }: { activityId: string }) {
 
 function PointsList({ search }: { search: AdminSearch }) {
   const navigate = useNavigate({ from: "/admin/points" });
+  const { compact } = useWindowInfo();
   const query = useAdminPoints();
   const selectedId = search.id ?? null;
   // The open detail's 用量 reads again on 刷新 too (sweep 2026-11-21 ADM-8).
@@ -193,6 +202,73 @@ function PointsList({ search }: { search: AdminSearch }) {
     sort: search.sort,
     ...filter,
   });
+  const byStatus = (
+    <Segmented
+      size="sm"
+      label="状态"
+      value={status}
+      onChange={(next) =>
+        setSearch({
+          status: next === "all" ? undefined : next,
+          id: undefined,
+        })
+      }
+      options={(["all", ...statuses] as const).map((one) => ({
+        value: one,
+        label: one === "all" ? "全部" : statusWords[one],
+        count: inState(one),
+      }))}
+    />
+  );
+  const bySort = (
+    <Segmented
+      size="sm"
+      label="排序"
+      value={sort}
+      onChange={(next) =>
+        setSearch({ sort: next === "waiting" ? undefined : next })
+      }
+      options={(["waiting", ...sorts] as const).map((one) => ({
+        value: one,
+        label: sortLabels[one],
+      }))}
+    />
+  );
+  // Mostly none: then there is nothing to narrow to.
+  const looks = worthALook.flatMap((one) => {
+    const count = systems.filter(anomalies[one].match).length;
+    if (count === 0 && anomaly !== one) return [];
+    return [
+      <ToggleChip
+        key={one}
+        pressed={anomaly === one}
+        onChange={(pressed) =>
+          setSearch({ anomaly: pressed ? one : undefined, id: undefined })
+        }
+      >
+        {anomalies[one].label}
+        <span className="ml-1 text-warning tabular-nums">{count}</span>
+      </ToggleChip>,
+    ];
+  });
+  /** What the phone's 筛选 has in force. */
+  const tags: FilterTag[] = [
+    {
+      key: "status",
+      label: status === "all" ? "" : statusWords[status],
+      onClear: () => setSearch({ status: undefined, id: undefined }),
+    },
+    {
+      key: "anomaly",
+      label: anomaly ? anomalies[anomaly].label : "",
+      onClear: () => setSearch({ anomaly: undefined, id: undefined }),
+    },
+    {
+      key: "sort",
+      label: sort === "waiting" ? "" : sortLabels[sort],
+      onClear: () => setSearch({ sort: undefined }),
+    },
+  ];
   return (
     <PageLoad load={listLoad(query, selectedId ? usage : null)} area frame>
       <AdminFrame>
@@ -211,7 +287,7 @@ function PointsList({ search }: { search: AdminSearch }) {
             to={only(anomaly === "payouts" ? {} : { anomaly: "payouts" })}
           />
           <WaitingCard
-            label="改动没看"
+            label="没看过的改动"
             count={
               data && systems.reduce((sum, row) => sum + row.unseenChanges, 0)
             }
@@ -221,68 +297,46 @@ function PointsList({ search }: { search: AdminSearch }) {
         </ul>
         <div className="grid grid-cols-[minmax(0,1fr)] gap-3">
           <div className="flex flex-wrap items-center gap-2">
-            <Segmented
-              size="sm"
-              label="状态"
-              value={status}
-              onChange={(next) =>
-                setSearch({
-                  status: next === "all" ? undefined : next,
-                  id: undefined,
-                })
-              }
-              options={(["all", ...statuses] as const).map((one) => ({
-                value: one,
-                label: one === "all" ? "全部" : statusWords[one],
-                count: inState(one),
-              }))}
-            />
-            <Segmented
-              size="sm"
-              label="排序"
-              value={sort}
-              onChange={(next) =>
-                setSearch({ sort: next === "waiting" ? undefined : next })
-              }
-              options={[
-                { value: "waiting", label: "要处理的在前" },
-                { value: "volume", label: "发放最多" },
-                { value: "failed", label: "失败率最高" },
-                { value: "online", label: "最近上线" },
-              ]}
-            />
-            {worthALook.map((one) => {
-              const count = systems.filter(anomalies[one].match).length;
-              // Mostly none: then there is nothing to narrow to.
-              if (count === 0 && anomaly !== one) return null;
-              return (
-                <ToggleChip
-                  key={one}
-                  pressed={anomaly === one}
-                  onChange={(pressed) =>
-                    setSearch({
-                      anomaly: pressed ? one : undefined,
-                      id: undefined,
-                    })
-                  }
-                >
-                  {anomalies[one].label}
-                  <span className="ml-1 text-warning tabular-nums">
-                    {count}
-                  </span>
-                </ToggleChip>
-              );
-            })}
-            {(anomaly === "payouts" || anomaly === "changes") && (
-              <FilterChip
-                label={anomalies[anomaly].label}
-                onClear={() => setSearch({ anomaly: undefined, id: undefined })}
-              />
+            {compact ? (
+              // On a phone they took two lines and more of the first screen.
+              <ListFilters
+                alone
+                title="筛选积分"
+                changed={tags.filter((tag) => tag.label !== "").length}
+                onClear={() => setSearch({ id: search.id })}
+                total={data && rows.length}
+                unit="种"
+                busy={false}
+                tags={tags}
+              >
+                <FilterGroup title="状态">{byStatus}</FilterGroup>
+                {looks.length > 0 && (
+                  <FilterGroup title="要留意的">
+                    <div className="flex flex-wrap gap-2">{looks}</div>
+                  </FilterGroup>
+                )}
+                <FilterGroup title="排序">{bySort}</FilterGroup>
+              </ListFilters>
+            ) : (
+              <>
+                {byStatus}
+                {bySort}
+                {looks}
+                {(anomaly === "payouts" || anomaly === "changes") && (
+                  <FilterChip
+                    label={anomalies[anomaly].label}
+                    onClear={() =>
+                      setSearch({ anomaly: undefined, id: undefined })
+                    }
+                  />
+                )}
+              </>
             )}
           </div>
           <ListDetail
             items={rows}
             list={whole}
+            listKey={`${status} ${anomaly ?? ""} ${sort}`}
             total={rows.length}
             load={resultOf(query)}
             selectedId={selectedId}
@@ -344,7 +398,7 @@ function SiteSwitch({ settings }: { settings: SiteSettings }) {
           {problem === "conflict"
             ? "刚在别处改过，已经按最新的显示，请再看一下。"
             : problem === "failed"
-              ? "没有保存，请稍后再试。"
+              ? "保存没有完成。可以再试一次。"
               : "关着时不能新建、开放三方积分红包；已经开放的照常领取和发放。"}
         </MorphLabel>
       }
@@ -475,19 +529,23 @@ function RowBody({ row }: { row: AdminPointsRow }) {
         )}
         {row.unseenChanges > 0 && (
           <StatusChip tone="warning" dot>
-            {row.unseenChanges} 处改动没看
+            {row.unseenChanges} 处改动没看过
           </StatusChip>
         )}
-        {resting(row) && <StatusChip tone="danger">熔断中</StatusChip>}
+        {resting(row) && (
+          <StatusChip tone="danger">接口没回复，已暂停</StatusChip>
+        )}
         {row.failing && <StatusChip tone="warning">失败率高</StatusChip>}
       </span>
       <span className="truncate text-ink-3">
-        {row.host} · @{row.ownerUsername} · 开放中 {row.openHongbao} 个
+        {row.host} · @{row.ownerUsername}
+        {row.openHongbao > 0 && ` · ${row.openHongbao} 个红包开放中`}
       </span>
       <span className="text-ink-3">
         近 7 天到账 {row.week.confirmed} 笔 · 失败{" "}
-        {percent(failedShare(row.week))} · 今天有回复{" "}
-        {percent(row.today.answeredRate)}
+        {percent(failedShare(row.week))}
+        {row.today.answeredRate !== null &&
+          ` · 今天接口回复率 ${percent(row.today.answeredRate)}`}
       </span>
     </span>
   );

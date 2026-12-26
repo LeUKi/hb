@@ -40,7 +40,7 @@ import { haptic } from "./haptics";
 type AdminBalance = (typeof api)["api"]["admin"]["balance"];
 type Read<T extends { $get: unknown }> = InferResponseType<T["$get"], 200>;
 
-/** The four lists and 待处理, by their path. */
+/** The four lists and 要处理, by their path. */
 type Lists = {
   topups: Read<AdminBalance["topups"]>;
   withdrawals: Read<AdminBalance["withdrawals"]>;
@@ -151,10 +151,12 @@ type BalanceWaiting = Pick<
 >;
 
 /**
- * What a new read of what waits means for the rest: 待处理's count moved,
+ * What a new read of what waits means for the rest: 要处理's count moved,
  * so the lists it counts read again too (the one on screen now, the rest
  * when shown), and the count and the rows under it agree, with no second
- * poll (sweep 2026-11-21 ADM-2). Whether what is held moved with it.
+ * poll (sweep 2026-11-21 ADM-2); and so does the session, whose number the
+ * tab shows (lib/admin.ts useAdminWaiting). Whether what is held moved
+ * with it.
  */
 function takeWaiting(
   queryClient: QueryClient,
@@ -168,12 +170,14 @@ function takeWaiting(
   const counted =
     before.attention.topups !== now.attention.topups ||
     before.attention.withdrawals !== now.attention.withdrawals;
-  if (counted)
+  if (counted) {
+    void queryClient.invalidateQueries({ queryKey: sessionQueryKey });
     for (const part of ["attention", "topups", "withdrawals"])
       void queryClient.invalidateQueries(
         { queryKey: key(identity, part) },
         { cancelRefetch: false },
       );
+  }
   return counted || before.sending.minor !== now.sending.minor;
 }
 
@@ -461,10 +465,9 @@ export function useBalanceAdmin(csrfToken: string) {
   const queryClient = useQueryClient();
   const refresh = (...rest: unknown[]) =>
     queryClient.invalidateQueries({ queryKey: key(identity, ...rest) });
-  // A 转入 looked at: it, the lists it is in, what is held, and the tabs'
-  // numbers (from the session, lib/admin.ts useAdminWaiting).
+  // A 转入 looked at: it, the lists it is in, what is held, and with that
+  // the tab's number (takeWaiting).
   const afterTopup = async (id: string) => {
-    void queryClient.invalidateQueries({ queryKey: sessionQueryKey });
     await Promise.all([
       refresh("topup", id),
       refresh("topups"),
@@ -512,6 +515,9 @@ export function useBalanceAdmin(csrfToken: string) {
       const reread = () =>
         Promise.all([
           refresh("user", userId),
+          // An open 转入 says whether it was taken back: read again also
+          // when no answer came, or it would offer its 扣回 a second time.
+          refresh("topup"),
           refresh("adjustments"),
           refresh("members"),
           refresh("overview"),

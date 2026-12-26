@@ -199,7 +199,7 @@ function Face({
         <span
           className={cn(
             "ms-1.5",
-            alert ? "font-medium text-danger" : "text-ink-3",
+            alert ? "font-medium text-danger" : "text-ink-2",
           )}
         >
           <RollingNumber value={count} />

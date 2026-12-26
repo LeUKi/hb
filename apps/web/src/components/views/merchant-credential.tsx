@@ -9,7 +9,8 @@ import { clockLabel } from "../../lib/roster-time";
 import { Swap } from "../ui/reveal";
 import { type ChipTone, StatusChip } from "../ui/status-chip";
 
-const credentialChips: Record<
+/** Its credential check in a chip, for its sender and on 网站管理 alike. */
+export const credentialChips: Record<
   Merchant["credentialVerification"]["status"],
   { text: string; tone: ChipTone }
 > = {

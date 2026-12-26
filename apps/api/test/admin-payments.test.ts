@@ -7,8 +7,10 @@ import {
   adminDayOf,
   adminWaitingCounts,
   PAYOUT_FUNDS_WAIT_MS,
+  QUOTA_MORE_TRIES,
 } from "@hb/contracts";
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { merchantStates, paymentHold } from "../src/admin/merchant-stops";
 import { listPayments } from "../src/admin/payments";
 import { adminWaiting } from "../src/admin/waiting";
 import { app } from "../src/app";
@@ -412,10 +414,35 @@ describe("付款 for the 站长", () => {
       [waits.id]: { by: "funds", paymentId: null, until },
       [next.id]: { by: "funds", paymentId: waits.id, until },
     });
+    // One that may have gone out, and one going out now, wait for no
+    // balance: the first is looked up, and never ended for want of it.
+    const sent = await pay(short, to, {
+      status: "reconciling",
+      reason: "timeout",
+      unknown: true,
+      sentAt: now - 60_000,
+    });
+    const going = await pay(short, to, { status: "sending" });
+    // Sent again by its claimant: looked up first, but still to be sent.
+    const again = await pay(short, to, {
+      status: "reconciling",
+      reason: "resend",
+    });
+    const waiting = await holds(short);
+    expect(waiting[sent.id]).toBeUndefined();
+    expect(waiting[going.id]).toBeUndefined();
+    expect(waiting[again.id]).toEqual({
+      by: "funds",
+      paymentId: waits.id,
+      until,
+    });
 
     // The day's limit keeps back only what it is too small for.
     const spent = await world();
-    const large = await pay(spent, to, { minor: 50_000 });
+    const large = await pay(spent, to, {
+      minor: 50_000,
+      createdAt: now - hour,
+    });
     const small = await pay(spent, to, { minor: 100 });
     const midnight = now + 5 * hour;
     await run(
@@ -430,7 +457,29 @@ describe("付款 for the 站长", () => {
       paymentId: null,
       until: midnight,
     });
-    expect(held[small.id]?.by).not.toBe("quota");
+    // Real payments are off here. On, it goes out of turn: it is not said to
+    // be behind the large one.
+    expect(held[small.id]?.by).toBe("off");
+    const state = (await merchantStates(env, [spent.id])).get(spent.id);
+    expect(state?.frontId).toBe(large.id);
+    expect(
+      paymentHold(
+        {
+          id: small.id,
+          status: "pending",
+          reason: null,
+          unknownOutcome: false,
+          amountMinor: 100,
+        },
+        state && { ...state, sending: true },
+      ),
+    ).toBeUndefined();
+    await run(
+      "UPDATE merchants SET quota_refusals=? WHERE id=?",
+      QUOTA_MORE_TRIES + 1,
+      spent.id,
+    );
+    expect((await holds(spent))[small.id]?.by).toBe("quota");
   });
 
   it("lists the merchants with payments waiting, the stopped ones first, counted as 付款 counts them", async () => {
@@ -504,13 +553,13 @@ describe("付款 for the 站长", () => {
         { title: "周末红包", count: 1 },
       ],
       activitiesFrom: null,
-      front: { id: front.id },
+      stop: { by: "funds", paymentId: front.id },
     });
     // One with nothing left to send opens too: a payment's 商户 leads here.
     expect(
       (await ask<AdminMerchantDetailResponse>(`merchants/${done.id}`, admin))
         .merchant,
-    ).toMatchObject({ open: 0, stop: null, front: null, activities: [] });
+    ).toMatchObject({ open: 0, stop: null, activities: [] });
   });
 
   it("never reads the payments through for a filter or a page", async () => {

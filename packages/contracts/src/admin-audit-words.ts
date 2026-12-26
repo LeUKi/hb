@@ -6,7 +6,7 @@ import type { AdminAuditEntry, AdminAuditKind } from "./admin-audit";
 
 /** A kind of change, on its tag and in the 筛选. */
 export const ADMIN_AUDIT_KIND_LABELS: Record<AdminAuditKind, string> = {
-  attempt_rate_limits: "尝试间隔",
+  attempt_rate_limits: "口令尝试间隔",
   balance_settings: "🐟额设置",
   code_stop: "停用红包",
   page_stop: "停用附带网页",

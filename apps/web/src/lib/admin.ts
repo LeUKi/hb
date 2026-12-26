@@ -480,8 +480,12 @@ export function useJudgeCurationWrites() {
       void queryClient.invalidateQueries({
         queryKey: adminKey(identity, "audit"),
       });
-      // 精选's answers are the list as it now is: not read a second time.
-      if ("features" in answer) queryClient.setQueryData(queryKey, answer);
+      // 精选's answers are the list as it now is: not read a second time, nor
+      // put back by a read of before it that is still on its way (刷新).
+      if ("features" in answer) {
+        await queryClient.cancelQueries({ queryKey });
+        queryClient.setQueryData(queryKey, answer);
+      }
       await Promise.all([
         ...("features" in answer
           ? []

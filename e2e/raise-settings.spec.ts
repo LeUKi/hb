@@ -406,7 +406,7 @@ test.describe("网站管理的加注", () => {
     await expect(
       fish.getByRole("switch", { name: "🐟额红包" }),
     ).toHaveAccessibleDescription(
-      "开着时，🐟额里有可用的人能用🐟额发红包。关掉后不能新建、开放，也不能加注，已经开放的照常能领、照常退回。",
+      "开着时，有可用🐟的人能用🐟额发红包。关掉后不能新建、开放，也不能加注，已经开放的照常能领、照常退回。",
     );
     await expect(
       fish.getByRole("switch", { name: /^(🐟额红包|加注)$/ }).nth(1),
@@ -418,7 +418,7 @@ test.describe("网站管理的加注", () => {
     );
     await toggle.click();
     await fish.getByRole("button", { name: "保存设置" }).click();
-    await expect(fish.getByText("已保存，立即生效")).toBeVisible();
+    await expect(fish.getByText("已保存，马上生效")).toBeVisible();
     expect(sent).toEqual([expect.objectContaining({ raiseEnabled: true })]);
     await expect(toggle).toHaveAttribute("aria-checked", "true");
   });

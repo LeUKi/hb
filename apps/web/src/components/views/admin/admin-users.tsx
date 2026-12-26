@@ -11,7 +11,6 @@ import {
 import { useNavigate } from "@tanstack/react-router";
 import { useAdminList, useAdminUser } from "../../../lib/admin";
 import { useRefreshAdminUser } from "../../../lib/admin-users";
-import { cn } from "../../../lib/cn";
 import { clockLabel } from "../../../lib/roster-time";
 import type { AdminSearch } from "../../../router";
 import { useQueryLazyList } from "../../page/lazy-list";
@@ -24,7 +23,7 @@ import { Fish } from "../../ui/fish";
 import { FilterGroup, type FilterTag, ListFilters } from "./admin-filters";
 import {
   AdminFrame,
-  countLine,
+  ListCount,
   ListDetail,
   listLoad,
   SearchBox,
@@ -44,7 +43,7 @@ type Filters = {
 };
 
 const sortLabels: Record<AdminUserSort, string> = {
-  created: "最新注册",
+  created: "最新加入",
   login: "最近登录",
   idle: "最久没登录",
   fish: "🐟额最多",
@@ -72,7 +71,7 @@ const loginTags: Record<AdminUserLogin, string> = {
 };
 const stateLabels: Record<State, string> = {
   all: "全部",
-  active: "可用",
+  active: "正常",
   inactive: "停用",
   silenced: "禁言",
 };
@@ -91,7 +90,8 @@ const choiceOf = <T extends string>(
   labels: Record<T, string>,
   value: string | undefined,
   fallback: T,
-): T => (value !== undefined && value in labels ? (value as T) : fallback);
+): T =>
+  value !== undefined && Object.hasOwn(labels, value) ? (value as T) : fallback;
 
 /**
  * A 等级 as the address writes it: lv2, unknown (a bare 2 would come back
@@ -188,10 +188,10 @@ function RowBody({
           {" · "}
           <span className={sorted(sort !== "level" && sort !== "fish")}>
             {sort === "created"
-              ? `${clockLabel(user.createdAt)} 注册`
+              ? `${clockLabel(user.createdAt)} 加入`
               : user.lastLoginAt
                 ? `${clockLabel(user.lastLoginAt)} 登录`
-                : "注册后没再登录"}
+                : "之后没再登录"}
           </span>
         </span>
       </span>
@@ -213,7 +213,7 @@ const optionsOf = <T extends string>(labels: Record<T, string>) =>
 
 /**
  * /admin/users 用户: everyone who has signed in, newest first unless sorted
- * otherwise, narrowed by 等级, 🐟额, login and state. 可用 / 停用 and 等级
+ * otherwise, narrowed by 等级, 🐟额, login and state. 正常 / 停用 and 等级
  * follow the LINUX DO account at each sign-in, and admins come from the
  * deployment's settings, so there is nothing to switch about a person here;
  * what they made (打赏卡, 个人令牌, 开放接口密钥) can be stopped from their
@@ -357,23 +357,18 @@ export function AdminUsers({ search }: { search: AdminSearch }) {
               />
             </FilterGroup>
           </ListFilters>
-          <span
-            className={cn(
-              "ml-auto text-sm text-ink-3 transition-opacity",
-              busy && "opacity-60",
-            )}
-          >
-            {countLine(total, "人")}
-          </span>
+          <ListCount total={total} unit="人" busy={busy} />
         </div>
         <ListDetail
           items={users}
           list={list}
+          listKey={JSON.stringify([text.q, filters])}
           total={total}
           load={resultOf(listQuery)}
           selectedId={selected.value}
           onSelect={selected.choose}
           chosen={detail.data?.user}
+          chosenRead={detail}
           placeholder="点一个人看详情。"
           unit="人"
           noun="用户"

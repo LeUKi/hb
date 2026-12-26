@@ -345,7 +345,11 @@ export async function updateSystem(
   if (row.status === "retired")
     pointsError(409, "POINTS_RETIRED", "这个积分已经下架了");
   if (row.version !== version)
-    pointsError(409, "POINTS_VERSION_CONFLICT", "已经有新的修改，请刷新后重试");
+    pointsError(
+      409,
+      "POINTS_VERSION_CONFLICT",
+      "这里刚在别处改过，请刷新后再试。",
+    );
   const endpoint = checkedEndpoint(env, config.baseUrl);
   const endpointChanged =
     endpoint.url !== row.base_url || config.step !== row.step;
@@ -454,7 +458,11 @@ export async function updateSystem(
   ];
   const results = await env.DB.batch(statements);
   if (!results[0]?.meta.changes)
-    pointsError(409, "POINTS_VERSION_CONFLICT", "已经有新的修改，请刷新后重试");
+    pointsError(
+      409,
+      "POINTS_VERSION_CONFLICT",
+      "这里刚在别处改过，请刷新后再试。",
+    );
   return ownerView(await requireSystem(env, id));
 }
 
@@ -780,7 +788,11 @@ export async function setRateByAdmin(
     }),
   ]);
   if (!changed?.meta.changes)
-    pointsError(409, "POINTS_VERSION_CONFLICT", "已经有新的修改，请刷新后重试");
+    pointsError(
+      409,
+      "POINTS_VERSION_CONFLICT",
+      "这里刚在别处改过，请刷新后再试。",
+    );
   await noticePointsRate(env, row, row.rate, rate, now);
   return ownerView(await requireSystem(env, id));
 }

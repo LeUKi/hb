@@ -1179,6 +1179,10 @@ describe("网站管理 · 🐟额", () => {
       second.id,
     ]);
     expect(ids(await list(`q=${second.businessNo}`))).toEqual([second.id]);
+    // A full id, in capitals as some tools copy it.
+    expect(ids(await list(`q=${second.id.toUpperCase()}`))).toEqual([
+      second.id,
+    ]);
     // The order number Credit's own page shows.
     const order = await env.DB.prepare(
       "SELECT external_order_id FROM balance_topups WHERE id=?",
@@ -1248,6 +1252,13 @@ describe("网站管理 · 🐟额", () => {
     expect(
       await adjustments(`q=${tester.username}&state=deduct`),
     ).toMatchObject({ items: [], total: 0 });
+    // Longer than the 50 bytes D1 takes in a LIKE: none, not a 500.
+    const long = encodeURIComponent("很长的一段原因或者昵称".repeat(4));
+    for (const list of ["topups", "withdrawals", "transfers", "adjustments"])
+      expect(
+        (await call("GET", `/admin/balance/${list}?q=${long}`, admin)).json,
+        list,
+      ).toMatchObject({ items: [], total: 0 });
     for (const path of [
       `transfers?q=${tester.username}&state=balance&type=key`,
       `withdrawals?q=${tester.username}&state=sending&type=verify`,
@@ -1635,6 +1646,9 @@ describe("邀请", () => {
       items: [],
       total: 0,
     });
+    expect(
+      await found(`q=${encodeURIComponent("很长的一个昵称".repeat(5))}`),
+    ).toMatchObject({ items: [], total: 0 });
     const list = await call("GET", "/admin/balance/invites", admin);
     expect((list.json as { items: unknown[] }).items).toContainEqual(
       expect.objectContaining({

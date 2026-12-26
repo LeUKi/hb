@@ -65,9 +65,9 @@ const byPerson = (externalIds: string[]): PaymentLead => {
   );
 };
 
-/** A 业务单号 of any kind: hb.lafi.sh_…, hb.lafi.sh_out_…, the earlier hb_…. */
+/** A 本站业务号 of any kind: hb.lafi.sh_…, hb.lafi.sh_out_…, the earlier hb_…. */
 const BUSINESS_NUMBER = /^hb[a-z]*(?:\.[a-z.]+)?_/i;
-/** Credit's 订单号: a run of digits in it; never a name half typed. */
+/** Credit's 订单号: four digits in a row, which few names have. */
 const ORDER_NUMBER = /^(?=.*\d{4})[A-Za-z0-9_-]{4,64}$/;
 
 /** What an id of ours is the id of; the first that has it. */
@@ -101,7 +101,7 @@ async function whatIs(env: ApiBindings, id: string) {
 
 /**
  * The payments a search means; null when nothing has that name or number.
- * It takes a 业务单号, any id in full (付款, 红包, 商户, 用户), a Client ID,
+ * It takes a 本站业务号, any id in full (付款, 红包, 商户, 用户), a Client ID,
  * a 红包 link or 表情码, a whole username or LINUX DO ID, and Credit's 订单号.
  */
 export async function searchPayments(

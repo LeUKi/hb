@@ -167,7 +167,8 @@ async function featurableVersion(
   const ok =
     judge.author_id === adminId
       ? await env.DB.prepare(
-          "SELECT 1 FROM judge_versions WHERE judge_id = ? AND n = ? AND passed = 1 AND protocol >= ?",
+          `SELECT 1 FROM judge_versions
+            WHERE judge_id = ? AND n = ? AND passed = 1 AND protocol >= ? AND withdrawn_at IS NULL`,
         )
           .bind(judge.id, n, JUDGE_OLDEST_PROTOCOL)
           .first()

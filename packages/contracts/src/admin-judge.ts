@@ -44,7 +44,7 @@ export type AdminJudgeUsage = {
   /** The last 30 UTC days, oldest first, today last; none used counts 0. */
   days: { day: string; rows: number }[];
   /**
-   * 停在出错的红包: running 代码判定红包 whose 判定器 failed enough times
+   * 出错暂停的红包: running 代码判定红包 whose 判定器 failed enough times
    * in a row that nobody can claim (docs/programmable-hongbao-design.md
    * §3). They never start again by themselves: their author can end them,
    * the 站长 can 停用. The newest pause first, up to 20.

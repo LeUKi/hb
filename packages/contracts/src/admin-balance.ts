@@ -145,5 +145,5 @@ export const adminMembersQuerySchema = z.strictObject({
 });
 export type AdminMembersQuery = z.infer<typeof adminMembersQuerySchema>;
 
-/** A 转出 still queued after this long is one to look at (待处理). */
+/** A 转出 still queued after this long is one to look at (要处理). */
 export const ADMIN_WITHDRAWAL_SLOW_MS = 30 * 60_000;

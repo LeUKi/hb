@@ -4,10 +4,11 @@ import { AlertTriangle, Clock3 } from "lucide-react";
 import type { ReactNode } from "react";
 import {
   holdNote,
+  merchantLabel,
   quotaAgain,
-  stopLabel,
   useAdminMerchant,
   useAdminMerchants,
+  useChosenRow,
 } from "../../../lib/admin-payments";
 import {
   agoLabel,
@@ -19,7 +20,6 @@ import type { AdminSearch } from "../../../router";
 import type { LazyList } from "../../page/lazy-list";
 import { Callout, EmptyNote } from "../../page/page";
 import { PageLoad, resultOf } from "../../page/page-state";
-import { useSearchStep } from "../../shell/use-search-choice";
 import { Avatar } from "../../ui/avatar";
 import { MoreLink } from "../../ui/button-link";
 import { CopyButton } from "../../ui/copy-button";
@@ -51,21 +51,29 @@ function goesOn(stop: AdminMerchantStop, platform: boolean) {
       return `${quotaAgain(stop.until)}继续`;
     case "funds":
       return stop.until === null
-        ? "等余额补上"
+        ? platform
+          ? "余额要补足"
+          : "等红包作者补足余额"
         : `重试到 ${openingLabel(stop.until)}`;
     case "credentials":
       return platform ? "等换上能用的密钥" : "等红包作者换密钥";
     case "unknown":
       return stop.since === null
-        ? "最前面一笔没有结果"
-        : `${agoLabel(stop.since, undefined, { days: true })}发出的一笔没有结果`;
+        ? "最前面一笔结果不明"
+        : `${agoLabel(stop.since, undefined, { days: true })}发出的一笔结果不明`;
     case "idle":
-      return "该发了，还没有动静";
+      return "轮到发放了，还没有进展";
   }
 }
 
-function RowBody({ merchant }: { merchant: AdminMerchantListItem }) {
-  const label = stopLabel(merchant.stop);
+function RowBody({
+  merchant,
+  sending,
+}: {
+  merchant: AdminMerchantListItem;
+  sending: boolean;
+}) {
+  const label = merchantLabel(merchant, sending);
   return (
     <>
       <Avatar
@@ -84,7 +92,7 @@ function RowBody({ merchant }: { merchant: AdminMerchantListItem }) {
           {merchant.mode === "simulation" ? " · 模拟" : ""}
         </span>
         {merchant.stop && (
-          <span className="truncate text-xs text-ink-2">
+          <span className="text-xs text-ink-2 [overflow-wrap:anywhere]">
             {goesOn(merchant.stop, merchant.kind === "platform")}
           </span>
         )}
@@ -153,11 +161,17 @@ function StopNote({
   );
 }
 
-function Detail({ item }: { item: AdminMerchantListItem }) {
+function Detail({
+  item,
+  sending,
+}: {
+  item: AdminMerchantListItem;
+  sending: boolean;
+}) {
   const query = useAdminMerchant(item.id);
   const navigate = useNavigate({ from: "/admin/payments" });
   const merchant = query.data?.merchant ?? item;
-  const label = stopLabel(merchant.stop);
+  const label = merchantLabel(merchant, query.data?.sending ?? sending);
   const payments = (search: AdminSearch) =>
     void navigate({ to: "/admin/payments", search });
   return (
@@ -289,12 +303,13 @@ export function AdminMerchants({
 }) {
   const navigate = useNavigate({ from: "/admin/payments" });
   const query = useAdminMerchants();
-  const selected = useSearchStep("id");
+  const selected = useChosenRow("merchants");
   const detail = useAdminMerchant(selected.value);
   const all = query.data?.items ?? [];
   const stopped = all.filter((merchant) => merchant.stop);
   const everyone = search.filter === "all";
   const merchants = everyone ? all : stopped;
+  const sending = query.data?.sending ?? true;
   return (
     <PageLoad load={listLoad(query, selected.value ? detail : null)} area frame>
       <AdminFrame>
@@ -334,7 +349,7 @@ export function AdminMerchants({
             )}
           </div>
         </div>
-        {query.data && !query.data.sending && (
+        {!sending && (
           <Callout title="网站的真实付款现在关着">
             开关打开以后，系统会接着发。
           </Callout>
@@ -342,11 +357,13 @@ export function AdminMerchants({
         <ListDetail
           items={merchants}
           list={wholeList}
+          listKey={everyone ? "all" : "stopped"}
           total={merchants.length}
           load={resultOf(query)}
           selectedId={selected.value}
           onSelect={selected.choose}
           chosen={detail.data?.merchant}
+          chosenRead={detail}
           placeholder="点一个商户，看它在等什么。"
           unit="个"
           noun="商户"
@@ -357,8 +374,8 @@ export function AdminMerchants({
               <EmptyNote title="没有停住的商户" text="付款都在一笔一笔发。" />
             )
           }
-          row={(merchant) => <RowBody merchant={merchant} />}
-          detail={(merchant) => <Detail item={merchant} />}
+          row={(merchant) => <RowBody merchant={merchant} sending={sending} />}
+          detail={(merchant) => <Detail item={merchant} sending={sending} />}
         />
       </AdminFrame>
     </PageLoad>

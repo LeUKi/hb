@@ -109,18 +109,18 @@ export function auditWords(entry: AdminAuditEntry): AuditWords {
     const { name = "", action = "feature", reason, n } = entry.judge ?? {};
     const what = ADMIN_JUDGE_MOVES[action];
     if (action === "feature")
-      return sentence(`${what}：判定器「${name}」第 ${n ?? ""} 版`);
+      return sentence(`判定器「${name}」${what}，第 ${n ?? ""} 版`);
     if (action === "version")
-      return sentence(`精选换成第 ${n ?? ""} 版：判定器「${name}」`);
+      return sentence(`判定器「${name}」的精选换成第 ${n ?? ""} 版`);
     // Where to is kept from 2026-12-26 on; older ones only say it moved.
     if (action === "move")
       return sentence(
         n
-          ? `精选排序：判定器「${name}」移到第 ${n} 位`
-          : `精选排序：判定器「${name}」`,
+          ? `判定器「${name}」在精选里移到第 ${n} 位`
+          : `判定器「${name}」在精选里换了位置`,
       );
     return action === "unfeature"
-      ? sentence(`${what}：判定器「${name}」`)
+      ? sentence(`判定器「${name}」${what}`)
       : sentence(`${what}判定器「${name}」`, reason);
   }
   if (entry.type === "roadmap") {

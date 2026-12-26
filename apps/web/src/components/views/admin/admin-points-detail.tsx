@@ -8,7 +8,8 @@ import { type AmountUnit, POINTS_LIMITS } from "@hb/contracts";
 import { useNavigate } from "@tanstack/react-router";
 import { ChevronRight } from "lucide-react";
 import { type ReactNode, useState } from "react";
-import { ActivityRequestError } from "../../../lib/activities";
+import { failureText } from "../../../lib/activities";
+import { useOnePress } from "../../../lib/admin-points";
 import { cn } from "../../../lib/cn";
 import {
   type AdminPointsRow,
@@ -50,11 +51,11 @@ const pausedByWords = (row: AdminPointsRow) =>
 /** 发放质量 (§17) in a line: through, and each failure by why. */
 function qualityLine(quality: PayoutQuality) {
   const parts = [`到账 ${quality.confirmed} 笔`];
-  if (quality.noRecipient) parts.push(`找不到收款人 ${quality.noRecipient}`);
-  if (quality.notAllowed) parts.push(`不允许 ${quality.notAllowed}`);
-  if (quality.otherFailed) parts.push(`其他失败 ${quality.otherFailed}`);
-  if (quality.waiting) parts.push(`处理中 ${quality.waiting}`);
-  return parts.join(" · ");
+  if (quality.noRecipient) parts.push(`找不到收款人 ${quality.noRecipient} 笔`);
+  if (quality.notAllowed) parts.push(`对方不让发 ${quality.notAllowed} 笔`);
+  if (quality.otherFailed) parts.push(`其他失败 ${quality.otherFailed} 笔`);
+  if (quality.waiting) parts.push(`处理中 ${quality.waiting} 笔`);
+  return parts.join("，");
 }
 
 export function PointsDetail({ row }: { row: AdminPointsRow }) {
@@ -84,7 +85,7 @@ export function PointsDetail({ row }: { row: AdminPointsRow }) {
             {row.failing && <StatusChip tone="warning">失败率高</StatusChip>}
             {resting(row) && (
               <StatusChip tone="danger">
-                熔断到 {clockLabel(row.breakerUntil ?? 0)}
+                接口没回复，发放暂停到 {clockLabel(row.breakerUntil ?? 0)}
               </StatusChip>
             )}
           </span>
@@ -99,7 +100,7 @@ export function PointsDetail({ row }: { row: AdminPointsRow }) {
             variant="primary"
             className="justify-self-start"
           >
-            看配置并审核
+            看设置并审核
           </ButtonLink>
         )}
         {(row.status === "online" || row.status === "paused") && (
@@ -118,11 +119,11 @@ export function PointsDetail({ row }: { row: AdminPointsRow }) {
           href={`${base}/changes`}
           label="文案改动"
           note={
-            row.unseenChanges > 0 ? `${row.unseenChanges} 处没看` : undefined
+            row.unseenChanges > 0 ? `${row.unseenChanges} 处没看过` : undefined
           }
           hot={row.unseenChanges > 0}
         />
-        <PageLink href={`${base}/config`} label="配置" />
+        <PageLink href={`${base}/config`} label="设置" />
         <PageLink href={`${base}/tests`} label="接口测试记录" />
         <PageLink href={`${base}/records?tab=calls`} label="调用记录" />
         <PageLink href={`${base}/events`} label="操作记录" />
@@ -191,7 +192,7 @@ export function PointsDetail({ row }: { row: AdminPointsRow }) {
             value: `查余额 ${row.today.calls.balance ?? 0} · 发放 ${row.today.calls.transfer ?? 0} · 查单 ${row.today.calls.query ?? 0}`,
           },
           {
-            label: "有回复",
+            label: "接口回复率",
             value:
               row.today.answeredRate === null
                 ? "今天还没调用"
@@ -320,6 +321,10 @@ function PageLink({
   );
 }
 
+/** Why it was not done: the server's words, or that nothing is known. */
+const failed = (what: string, failure: unknown) =>
+  failureText(failure, `${what}没有完成：网络或服务出了问题。可以再试一次。`);
+
 /**
  * 暂停 asks for a reason (optional; §17: it goes into the 操作记录, the
  * adder's 私信 and where it shows as paused); 恢复 at once when the 站长
@@ -332,6 +337,7 @@ function PauseOrResume({ row }: { row: AdminPointsRow }) {
   const [resuming, setResuming] = useState(false);
   const [pausing, setPausing] = useState(false);
   const [reason, setReason] = useState("");
+  const press = useOnePress();
   const theirs = row.status === "paused" && row.pausedBy !== "admin";
   const error = actions.act.error;
   const busy = actions.act.isPending;
@@ -339,9 +345,10 @@ function PauseOrResume({ row }: { row: AdminPointsRow }) {
     <div className="grid gap-2">
       {error && !resuming && !pausing && (
         <p role="alert" className="text-sm text-danger">
-          {error instanceof ActivityRequestError
-            ? error.message
-            : "没有完成，请稍后再试。"}
+          {failed(
+            actions.act.variables?.action === "pause" ? "暂停" : "恢复",
+            error,
+          )}
         </p>
       )}
       <div className="flex flex-wrap gap-2">
@@ -350,6 +357,7 @@ function PauseOrResume({ row }: { row: AdminPointsRow }) {
             size="sm"
             aria-disabled={busy || undefined}
             onClick={() => {
+              if (busy) return;
               actions.act.reset();
               setReason("");
               setPausing(true);
@@ -364,9 +372,17 @@ function PauseOrResume({ row }: { row: AdminPointsRow }) {
             variant="primary"
             aria-disabled={busy || undefined}
             onClick={() => {
-              if (theirs) setResuming(true);
-              else if (!busy)
-                actions.act.mutate({ id: row.id, action: "resume" });
+              if (busy) return;
+              if (theirs) {
+                actions.act.reset();
+                setResuming(true);
+              } else
+                press((done) =>
+                  actions.act.mutate(
+                    { id: row.id, action: "resume" },
+                    { onSettled: done },
+                  ),
+                );
             }}
           >
             {busy && !resuming ? "正在恢复…" : "恢复"}
@@ -379,13 +395,7 @@ function PauseOrResume({ row }: { row: AdminPointsRow }) {
         busy={busy}
         title={`暂停「${row.name}」`}
         text={`暂停后不能用它发新红包，开放中的 ${row.openHongbao} 个红包暂停领取和发放，恢复后接着来。添加的人 @${row.ownerUsername} 会收到私信。`}
-        error={
-          pausing && error
-            ? error instanceof ActivityRequestError
-              ? error.message
-              : "暂停没有完成，请稍后再试。"
-            : null
-        }
+        error={pausing && error ? failed("暂停", error) : null}
         actions={
           <>
             <Button
@@ -401,9 +411,11 @@ function PauseOrResume({ row }: { row: AdminPointsRow }) {
               aria-disabled={busy || undefined}
               onClick={() => {
                 if (busy) return;
-                actions.act.mutate(
-                  { id: row.id, action: "pause", reason: reason.trim() },
-                  { onSuccess: () => setPausing(false) },
+                press((done) =>
+                  actions.act.mutate(
+                    { id: row.id, action: "pause", reason: reason.trim() },
+                    { onSuccess: () => setPausing(false), onSettled: done },
+                  ),
                 );
               }}
             >
@@ -432,13 +444,7 @@ function PauseOrResume({ row }: { row: AdminPointsRow }) {
         busy={busy}
         title={`恢复「${row.name}」`}
         text={`这是添加它的 @${row.ownerUsername}${row.pausedAt ? ` 在 ${clockLabel(row.pausedAt)} ` : " "}自己暂停的，可能正在处理那边的网站。恢复后马上又能用它发红包和领取，对方会收到私信。`}
-        error={
-          resuming && error
-            ? error instanceof ActivityRequestError
-              ? error.message
-              : "恢复没有完成，请稍后再试。"
-            : null
-        }
+        error={resuming && error ? failed("恢复", error) : null}
         actions={
           <>
             <Button
@@ -454,9 +460,11 @@ function PauseOrResume({ row }: { row: AdminPointsRow }) {
               aria-disabled={busy || undefined}
               onClick={() => {
                 if (busy) return;
-                actions.act.mutate(
-                  { id: row.id, action: "resume" },
-                  { onSuccess: () => setResuming(false) },
+                press((done) =>
+                  actions.act.mutate(
+                    { id: row.id, action: "resume" },
+                    { onSuccess: () => setResuming(false), onSettled: done },
+                  ),
                 );
               }}
             >
@@ -473,6 +481,7 @@ function PauseOrResume({ row }: { row: AdminPointsRow }) {
 function Retire({ row }: { row: AdminPointsRow }) {
   const actions = useAdminPointsActions();
   const [retiring, setRetiring] = useState(false);
+  const press = useOnePress();
   const error = actions.act.error;
   const busy = actions.act.isPending;
   return (
@@ -494,13 +503,7 @@ function Retire({ row }: { row: AdminPointsRow }) {
         busy={busy}
         title={`下架「${row.name}」`}
         text={`下架后不能再用它发红包，开放中的 ${row.openHongbao} 个红包将立即结束，尚未发放的奖励将终止发放。下架不能撤回。`}
-        error={
-          error
-            ? error instanceof ActivityRequestError
-              ? error.message
-              : "下架没有完成，请稍后再试。"
-            : null
-        }
+        error={error ? failed("下架", error) : null}
         actions={
           <>
             <Button
@@ -516,9 +519,11 @@ function Retire({ row }: { row: AdminPointsRow }) {
               aria-disabled={busy || undefined}
               onClick={() => {
                 if (busy) return;
-                actions.act.mutate(
-                  { id: row.id, action: "retire" },
-                  { onSuccess: () => setRetiring(false) },
+                press((done) =>
+                  actions.act.mutate(
+                    { id: row.id, action: "retire" },
+                    { onSuccess: () => setRetiring(false), onSettled: done },
+                  ),
                 );
               }}
             >
@@ -628,6 +633,7 @@ function RateValue({ row }: { row: AdminPointsRow }) {
   const actions = useAdminPointsActions();
   const [open, setOpen] = useState(false);
   const [value, setValue] = useState(String(row.rate));
+  const press = useOnePress();
   const rate = Number(value);
   const valid =
     Number.isSafeInteger(rate) && rate >= 1 && rate <= POINTS_LIMITS.rateMax;
@@ -654,13 +660,7 @@ function RateValue({ row }: { row: AdminPointsRow }) {
         busy={busy}
         title={`调整「${row.name}」的每秒最多调用`}
         text={`红包站调用 ${row.host} 的接口时，每秒不超过这个次数。对方扛不住时可以先调低；添加的人 @${row.ownerUsername} 会收到私信，操作记录里也会记下。`}
-        error={
-          error
-            ? error instanceof ActivityRequestError
-              ? error.message
-              : "调整没有完成，请稍后再试。"
-            : null
-        }
+        error={error ? failed("调整", error) : null}
         actions={
           <>
             <Button
@@ -674,11 +674,16 @@ function RateValue({ row }: { row: AdminPointsRow }) {
             <Button
               variant="primary"
               aria-disabled={busy || !valid || rate === row.rate || undefined}
+              data-disabled={
+                !valid || (!busy && rate === row.rate) || undefined
+              }
               onClick={() => {
                 if (busy || !valid || rate === row.rate) return;
-                actions.rate.mutate(
-                  { id: row.id, rate },
-                  { onSuccess: () => setOpen(false) },
+                press((done) =>
+                  actions.rate.mutate(
+                    { id: row.id, rate },
+                    { onSuccess: () => setOpen(false), onSettled: done },
+                  ),
                 );
               }}
             >

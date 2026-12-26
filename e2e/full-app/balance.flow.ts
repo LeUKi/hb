@@ -33,7 +33,7 @@ test("🐟额：管理员配好平台应用、邀请领取者，领取者接受�
   if (await fishSettings.getByRole("button", { name: "撤销修改" }).count()) {
     await fishSettings.getByRole("button", { name: "保存🐟额设置" }).click();
     await expect(
-      fishSettings.getByRole("status").filter({ hasText: "已保存，立即生效" }),
+      fishSettings.getByRole("status").filter({ hasText: "已保存，马上生效" }),
     ).toBeVisible();
   }
 
@@ -183,7 +183,7 @@ test("转账走对方的收银台：领取者在 Credit 站付给站长的 LDC �
     await toggle.click();
     await fishSettings.getByRole("button", { name: "保存🐟额设置" }).click();
     await expect(
-      fishSettings.getByRole("status").filter({ hasText: "已保存，立即生效" }),
+      fishSettings.getByRole("status").filter({ hasText: "已保存，马上生效" }),
     ).toBeVisible();
   }
 
@@ -415,6 +415,6 @@ test("站长：🐟额页补加和扣回自己的🐟，扣回不超过可用；
   await clientId.click();
   await clientId.press("End");
   await clientId.pressSequentially("_other");
-  await expect(app.getByText(/^站长账上还有 .+ 🐟。/)).toBeVisible();
+  await expect(app.getByText(/^你的账上还有 .+ 🐟。/)).toBeVisible();
   await context.close();
 });

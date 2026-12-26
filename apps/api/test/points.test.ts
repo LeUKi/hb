@@ -1354,6 +1354,15 @@ describe("站长端：操作记录和发放质量 (§17)", () => {
     await expect(
       pointsSystemOfHongbao(bindings, "no-such-hongbao"),
     ).rejects.toMatchObject({ status: 404 });
+    // A filter there is not, whatever its name, is all of them.
+    const boss = await codeActor();
+    const strange = await app.request(
+      `${origin}/api/admin/points/${systemId}/records?kind=payouts&hongbao=${hongbao.id}&filter=toString`,
+      { headers: { Cookie: boss.cookie } },
+      { ...bindings, ADMIN_LINUX_DO_IDS: boss.externalId },
+    );
+    expect(strange.status).toBe(200);
+    expect(await strange.json()).toMatchObject({ items: { length: 4 } });
     // 进行中 only.
     const open = await listHongbaoRecords(
       bindings,

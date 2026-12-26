@@ -23,6 +23,7 @@ import {
   changedCount,
   dayPresets,
   daysText,
+  drawDue,
   drawStuckSince,
   endWords,
   filtersOf,
@@ -54,13 +55,11 @@ import { useOmniboxController } from "../../omnibox/use-omnibox-controller";
 import { useQueryLazyList } from "../../page/lazy-list";
 import { Callout, EmptyNote } from "../../page/page";
 import { Bone, PageLoad, resultOf } from "../../page/page-state";
-import { ConfirmDialog } from "../../shell/confirm-dialog";
 import { useSearchStep } from "../../shell/use-search-choice";
 import { useWindowInfo } from "../../shell/window-info";
 import { Button } from "../../ui/button";
 import { CopyButton } from "../../ui/copy-button";
 import { Segmented, TextInput } from "../../ui/field";
-import { FishMark } from "../../ui/fish";
 import { MiniEnvelope } from "../../ui/mini-envelope";
 import { Reveal, Swap } from "../../ui/reveal";
 import { radius, Squircle } from "../../ui/squircle";
@@ -68,9 +67,9 @@ import { StatusChip } from "../../ui/status-chip";
 import { FilterGroup, type FilterTag, ListFilters } from "./admin-filters";
 import {
   AdminFrame,
-  countLine,
   DetailRetry,
   DetailRows,
+  ListCount,
   ListDetail,
   listLoad,
   SearchBox,
@@ -78,6 +77,7 @@ import {
   useSearchText,
 } from "./admin-frame";
 import { UserLink } from "./admin-links";
+import { StopButton } from "./admin-stop";
 
 type Row = AdminActivityRow;
 
@@ -102,7 +102,7 @@ function statusLine({ record }: Row) {
   };
 }
 
-/** What it is worth in all, 加注 with it; a 🐟额红包's has its small 🐟. */
+/** What it is worth in all, 加注 with it. */
 function Worth({ row, className }: { row: Row; className?: string }) {
   const { activity } = row.record;
   if (!activity.totalAmount) return null;
@@ -118,7 +118,6 @@ function Worth({ row, className }: { row: Row; className?: string }) {
       <span className="text-[0.8em] font-normal text-ink-3">
         {activity.unit.unit}
       </span>
-      {activity.fish && <FishMark />}
     </span>
   );
 }
@@ -221,6 +220,8 @@ function RowBody({
             <span className={sorted(filters.sort === "new")}>
               {clockLabel(row.createdAt)}
             </span>
+            {/* Last: a phone's row cuts this off before the time. */}
+            {activity.fish && ` · ${fundingLabels.balance}`}
           </span>
           <StatusChip tone={status.tone} dot>
             {status.text}
@@ -234,7 +235,7 @@ function RowBody({
           </span>
         ) : filters.anomaly === "draw" ? (
           <span className="text-xs text-danger">
-            该在 {clockLabel(row.record.view.deadlineAt)} 开奖
+            该在 {clockLabel(drawDue(row))} 开奖
           </span>
         ) : (
           <Taken
@@ -251,113 +252,51 @@ function RowBody({
 }
 
 /**
- * A 站长's stop, asked first and said in full: 停用 (07 §10), the one
- * exception to a read-only 红包 tab, for a running 代码判定红包 — it stops
- * claims and gives the rest back to its sender (a 🐟额红包's; a 商户直发's
- * shares nobody took are not sent); and 停用附带网页 (docs/
- * attached-page-design.md §1): the page goes, for good.
+ * 停用 (07 §10), the one exception to a read-only 红包 tab, for a running
+ * 代码判定红包: it stops claims and gives the rest back to its sender (a
+ * 🐟额红包's; a 商户直发's shares nobody took are not sent).
  */
-function StopButton({
-  label,
-  title,
-  text,
-  stop,
-  id,
-}: {
-  label: string;
-  title: string;
-  text: string;
-  stop: ReturnType<typeof useStopCode>;
-  id: string;
-}) {
-  const [confirming, setConfirming] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-  const busy = stop.isPending;
-  const close = () => {
-    if (busy) return;
-    setConfirming(false);
-    setError(null);
-  };
-  return (
-    <>
-      <Button size="sm" variant="danger" onClick={() => setConfirming(true)}>
-        {label}
-      </Button>
-      <ConfirmDialog
-        open={confirming}
-        onClose={close}
-        busy={busy}
-        title={title}
-        text={text}
-        error={error}
-        actions={
-          <>
-            <Button aria-disabled={busy || undefined} onClick={close}>
-              取消
-            </Button>
-            <Button
-              variant="danger"
-              aria-disabled={busy || undefined}
-              onClick={() => {
-                if (busy) return;
-                setError(null);
-                stop.mutate(id, {
-                  onSuccess: () => setConfirming(false),
-                  onError: (failure) =>
-                    setError(
-                      failure instanceof Error
-                        ? failure.message
-                        : "停用没有完成，请再试一次。",
-                    ),
-                });
-              }}
-            >
-              {busy ? "正在停用…" : error ? "再试一次" : "停用"}
-            </Button>
-          </>
-        }
-      />
-    </>
-  );
-}
-
 function StopCode({ row }: { row: Row }) {
   const { csrfToken } = useIdentity();
+  const stop = useStopCode(csrfToken ?? "");
   return (
     <StopButton
-      id={row.id}
-      label="停用"
       title={`停用「${row.record.activity.title}」？`}
       text={
         row.summary.funding === "balance"
           ? "停用后不能再领，剩下的退回红包作者的🐟额。"
           : "停用后不能再领，未领取的部分不再发放。"
       }
-      stop={useStopCode(csrfToken ?? "")}
+      run={() => stop.mutateAsync(row.id)}
     />
   );
 }
 
+/** 停用附带网页 (docs/attached-page-design.md §1): the page goes, for good. */
 function StopPage({ row }: { row: Row }) {
   const { csrfToken } = useIdentity();
+  const stop = useStopPage(csrfToken ?? "");
   return (
     <StopButton
-      id={row.id}
-      label="停用附带网页"
       title={`停用「${row.record.activity.title}」的附带网页？`}
       text="停用后，这个红包页不再显示附带的网页，不能恢复。"
-      stop={useStopPage(csrfToken ?? "")}
-    />
+      run={() => stop.mutateAsync(row.id)}
+    >
+      停用附带网页
+    </StopButton>
   );
 }
 
-/** What became of the shares that are sent, each on 付款's own filter. */
+/**
+ * What became of the shares that are sent, each on 付款's own filter, and as
+ * many as the list it opens. 发放异常 are among 没发完's.
+ */
 const payParts = [
   { key: "confirmed", label: "已发放", state: "confirmed", dot: "bg-success" },
-  { key: "waiting", label: "正在发", state: "open", dot: "bg-ink-3/45" },
+  { key: "pending", label: "没发完", state: "open", dot: "bg-ink-3/45" },
   {
     key: "attention",
-    label: "发放异常",
+    label: "其中发放异常",
     state: "attention",
     dot: "bg-warning",
   },
@@ -367,7 +306,7 @@ const payParts = [
 /** The same on a 三方积分's 发放记录, where its payouts are. */
 const payoutFilters = {
   confirmed: "confirmed",
-  waiting: "waiting",
+  pending: "waiting",
   attention: "waiting",
   failed: "failed",
 } as const;
@@ -380,13 +319,7 @@ const payoutFilters = {
 function Payments({ row, detail }: { row: Row; detail: AdminActivityDetail }) {
   const { payments } = detail;
   const { funding, points } = row.summary;
-  const counts = {
-    confirmed: payments.confirmed,
-    waiting: payments.pending - payments.attention,
-    attention: payments.attention,
-    failed: payments.failed,
-  };
-  const shown = payParts.filter(({ key }) => counts[key] > 0);
+  const shown = payParts.filter(({ key }) => payments[key] > 0);
   const className =
     "flex w-full items-center gap-2.5 px-2 py-1.5 text-sm text-ink transition-colors hover:bg-fill-2";
   return (
@@ -400,7 +333,9 @@ function Payments({ row, detail }: { row: Row; detail: AdminActivityDetail }) {
       <Bar
         parts={shown.map(({ key, dot }) => ({
           key,
-          of: counts[key] / payments.total,
+          of:
+            (payments[key] - (key === "pending" ? payments.attention : 0)) /
+            payments.total,
           className: dot,
         }))}
       />
@@ -410,11 +345,15 @@ function Payments({ row, detail }: { row: Row; detail: AdminActivityDetail }) {
             <>
               <span
                 aria-hidden="true"
-                className={cn("size-2 shrink-0 rounded-full", dot)}
+                className={cn(
+                  "size-2 shrink-0 rounded-full",
+                  dot,
+                  key === "attention" && "ms-4.5",
+                )}
               />
               <span className="flex-1">{label}</span>
               <span className="tabular-nums">
-                {counts[key]}
+                {payments[key]}
                 <span className="sr-only"> 笔</span>
               </span>
               <ChevronRight
@@ -545,9 +484,9 @@ function Detail({ row, onRoster }: { row: Row; onRoster: () => void }) {
         </Callout>
       </Reveal>
       <Reveal show={running && Boolean(more?.code?.pausedAt)}>
-        <Callout tone="warning" title="暂停领取了">
+        <Callout tone="warning" title="已暂停领取">
           {more?.code?.pausedAt &&
-            `代码连续出错 ${more.code.failuresInRow} 次，${clockLabel(more.code.pausedAt)} 起不能领。`}
+            `判定器连续出错 ${more.code.failuresInRow} 次，${clockLabel(more.code.pausedAt)} 起不能领取。`}
         </Callout>
       </Reveal>
       <div className="grid gap-2">
@@ -610,7 +549,12 @@ function Detail({ row, onRoster }: { row: Row; onRoster: () => void }) {
                   value: later((detail) =>
                     detail.drawPublishedAt ? (
                       detail.drawState === "empty" ? (
-                        "没有人报名"
+                        // Also one stopped before its draw, whoever signed up.
+                        detail.registeredCount > 0 ? (
+                          "没有开奖"
+                        ) : (
+                          "没有人报名"
+                        )
                       ) : (
                         <>
                           {row.claimedCount} 人，
@@ -645,7 +589,7 @@ function Detail({ row, onRoster }: { row: Row; onRoster: () => void }) {
               : row.participationMode === "password"
                 ? later(
                     (detail) =>
-                      `口令 ${detail.passwordCount} 个${activity.pageOnly ? "，关了首页领取" : ""}`,
+                      `口令 ${detail.passwordCount} 个${activity.pageOnly ? "，已关闭首页领取" : ""}`,
                   )
                 : "无需口令",
           },
@@ -686,7 +630,7 @@ function Detail({ row, onRoster }: { row: Row; onRoster: () => void }) {
           ...(code
             ? [
                 {
-                  label: "代码",
+                  label: "判定器",
                   value: later((detail) =>
                     !detail.code ? (
                       "—"
@@ -886,8 +830,8 @@ export function AdminActivities({ search }: { search: AdminSearch }) {
   });
   const pages = listQuery.data?.pages ?? [];
   const total = pages[0]?.total;
-  // Counted to a thousand: "1000 多个" past it.
-  const unit = pages[0]?.totalOver ? "多个" : "个";
+  // Counted to a thousand: "1000 个以上" past it.
+  const over = pages[0]?.totalOver === true;
   const seen = new Set<string>();
   const rows: Row[] = pages
     .flatMap((page) => page.items)
@@ -966,7 +910,8 @@ export function AdminActivities({ search }: { search: AdminSearch }) {
             changed={changedCount(filters)}
             onClear={() => setFilters(noFilters)}
             total={total}
-            unit={unit}
+            unit="个"
+            over={over}
             busy={busy}
             tags={tags}
             width="32rem"
@@ -1033,23 +978,18 @@ export function AdminActivities({ search }: { search: AdminSearch }) {
               <DayFilter filters={filters} onChange={setFilters} />
             </FilterGroup>
           </ListFilters>
-          <span
-            className={cn(
-              "ml-auto text-sm text-ink-3 transition-opacity",
-              busy && "opacity-60",
-            )}
-          >
-            {countLine(total, unit)}
-          </span>
+          <ListCount total={total} unit="个" over={over} busy={busy} />
         </div>
         <ListDetail
           items={rows}
           list={list}
-          total={pages[0]?.totalOver ? undefined : total}
+          listKey={JSON.stringify([text.q, filters, authorId])}
+          total={over ? undefined : total}
           load={resultOf(listQuery)}
           selectedId={aside ? null : selected.value}
           onSelect={selected.choose}
           chosen={chosen ? adminActivityRow(chosen) : null}
+          chosenRead={detail}
           placeholder="点一个红包看详情。"
           unit="个"
           noun="红包"

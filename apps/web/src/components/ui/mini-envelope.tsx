@@ -3,7 +3,8 @@ import { Squircle } from "./squircle";
 
 /**
  * A small 红包 for lists: red with the gold dot; dusty once it is over. A
- * 代码判定红包 is black lacquer, cool grey once over (05 §14).
+ * 代码判定红包 is black lacquer, cool grey once over (05 §14); on a dark
+ * page the black one has a hairline, or its edge is lost.
  */
 export function MiniEnvelope({
   ended = false,
@@ -25,6 +26,10 @@ export function MiniEnvelope({
         className={cn(
           "relative shrink-0 overflow-hidden",
           code && "mini-lacquer",
+          code &&
+            !ended &&
+            !draft &&
+            "squircle-ring dark:[--sq-ring:rgb(255_255_255/0.16)]",
           size === "sm" ? "h-10 w-8" : "h-14 w-11",
           draft
             ? "bg-white/70 squircle-ring [--sq-ring-w:1.5px] [--sq-ring:color-mix(in_srgb,var(--color-envelope)_45%,transparent)]"

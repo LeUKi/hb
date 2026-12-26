@@ -3,6 +3,7 @@ import type {
   AdminSettingsSummary,
   AttemptRateLimitsResponse,
   BalanceSettings,
+  JudgeSettings,
   ShareQuotaSettings,
 } from "@hb/contracts";
 import { beforeEach, describe, expect, it } from "vitest";
@@ -148,6 +149,21 @@ describe("网站设置", () => {
     expect(await sameShares.json()).toMatchObject({
       settings: { version: quotaVersion },
     });
+    const { settings: judge } = await read<{ settings: JudgeSettings }>(
+      "judge/settings",
+    );
+    const { version: judgeVersion, updatedAt: ___, ...limitsOfJudge } = judge;
+    // The migrations write their own.
+    const judgeChanges = await changes("judge_setting_changes");
+    const sameJudge = await call("PUT", "judge/settings", {
+      expectedVersion: judgeVersion,
+      ...limitsOfJudge,
+    });
+    expect(sameJudge.status).toBe(200);
+    expect(await sameJudge.json()).toMatchObject({
+      settings: { version: judgeVersion },
+    });
+    expect(await changes("judge_setting_changes")).toBe(judgeChanges);
     for (const table of [
       "attempt_rate_limit_changes",
       "balance_setting_changes",
@@ -157,6 +173,42 @@ describe("网站设置", () => {
   });
 
   it("still refuses the same values against a version passed since", async () => {
+    // 转出 turned off and on again meanwhile: as it was, two versions on.
+    const { settings: before } = await read<{ settings: BalanceSettings }>(
+      "balance/settings",
+    );
+    const { version: seen, updatedAt: _at, ...fish } = before;
+    for (const [expectedVersion, withdrawEnabled] of [
+      [seen, !fish.withdrawEnabled],
+      [seen + 1, fish.withdrawEnabled],
+    ] as const)
+      expect(
+        (
+          await call("PATCH", "balance/settings", {
+            ...fish,
+            withdrawEnabled,
+            expectedVersion,
+          })
+        ).status,
+      ).toBe(200);
+    const late = await call("PATCH", "balance/settings", {
+      ...fish,
+      expectedVersion: seen,
+    });
+    expect(late.status).toBe(409);
+    expect(await changes("balance_setting_changes")).toBe(2);
+    const { settings: judge } = await read<{ settings: JudgeSettings }>(
+      "judge/settings",
+    );
+    const { version: judgeSeen, updatedAt: _judgeAt, ...limits } = judge;
+    expect(
+      (
+        await call("PUT", "judge/settings", {
+          ...limits,
+          expectedVersion: judgeSeen + 1,
+        })
+      ).status,
+    ).toBe(409);
     const { config } = await read<AttemptRateLimitsResponse>("rate-limits");
     const { settings } = await read<{ settings: ShareQuotaSettings }>(
       "share-quota/settings",

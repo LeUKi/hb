@@ -760,6 +760,7 @@ describe("administrator observation APIs", () => {
       activeUser.id,
       activeUser.externalId,
       "admin_percent_user",
+      "@admin_percent_user",
       "100%_Literal",
     ]) {
       const response = await request(
@@ -773,6 +774,13 @@ describe("administrator observation APIs", () => {
       const body = (await response.json()) as AdminCursorList<{ id: string }>;
       expect(body.items.map((item) => item.id)).toEqual([activeUser.id]);
     }
+    // Longer than the 50 bytes D1 takes in a LIKE: nobody, not a 500.
+    const long = await request(
+      `/api/admin/users?q=${encodeURIComponent("很长的一个昵称".repeat(5))}`,
+      admin,
+    );
+    expect(long.status).toBe(200);
+    expect(await long.json()).toMatchObject({ items: [], total: 0 });
     const disabled = await request(
       `/api/admin/users?q=${disabledUser.id}&state=disabled`,
       admin,

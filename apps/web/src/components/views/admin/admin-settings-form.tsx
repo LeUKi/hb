@@ -123,7 +123,7 @@ export type SettingsForm<K extends string> = ReturnType<
  * A group's form: `fields` are its own of `saved`, which may hold others'
  * too (🐟额's one row is three groups). What is typed is kept field by
  * field, and compared by value: put back as it was, there is nothing to
- * save.
+ * save, and the form follows what is saved again.
  *
  * A save is checked against the version typing started from. Someone who
  * saved first in this group is not overwritten: the 站长 is told what it is
@@ -151,8 +151,11 @@ export function useSettingsForm<
 }) {
   const identity = useIdentity();
   const settled = useSettingsSaved();
-  const [base, setBase] = useState<S | null>(null);
-  const [draft, setDraft] = useState<Partial<Record<K, Typed>>>({});
+  /** What was typed, over what the form showed as it was. */
+  const [edits, setEdits] = useState<{
+    base: S;
+    draft: Partial<Record<K, Typed>>;
+  } | null>(null);
   const [busy, setBusy] = useState(false);
   const [done, setDone] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -164,7 +167,21 @@ export function useSettingsForm<
 
   const moved = (from: S, to: S) =>
     fields.filter((field) => savedAt(from, field) !== savedAt(to, field));
-  const shown = base && moved(base, saved).length ? base : saved;
+  const draft: Partial<Record<K, Typed>> = edits?.draft ?? {};
+  // Saved elsewhere since: what was typed is against what it began from,
+  // until it is saved. With nothing changed there is nothing to hold.
+  const shown =
+    edits &&
+    moved(edits.base, saved).length > 0 &&
+    fields.some((field) => {
+      const text = draft[field.key];
+      return (
+        text !== undefined &&
+        readTyped(field, text) !== savedAt(edits.base, field)
+      );
+    })
+      ? edits.base
+      : saved;
 
   const typed = (field: SettingField<K>): Typed =>
     draft[field.key] ?? typedOf(field, savedAt(shown, field));
@@ -192,8 +209,7 @@ export function useSettingsForm<
   useUnsaved(changed && !busy);
 
   const reset = () => {
-    setBase(null);
-    setDraft({});
+    setEdits(null);
     setError(null);
   };
   // 震动反馈: felt as it answers.
@@ -203,7 +219,18 @@ export function useSettingsForm<
   };
   const finish = () => {
     haptic("success");
-    reset();
+    setError(null);
+    // Typed since 保存 was pressed: those are kept, over what is saved now.
+    setEdits((current) => {
+      const later = Object.fromEntries(
+        Object.entries(current?.draft ?? {}).filter(
+          ([key, value]) => value !== draft[key as K],
+        ),
+      ) as Partial<Record<K, Typed>>;
+      return Object.keys(later).length > 0
+        ? { base: { ...shown, ...next }, draft: later }
+        : null;
+    });
     setDone(true);
     settled();
   };
@@ -248,9 +275,12 @@ export function useSettingsForm<
             return;
           }
           if (
-            fields.every((field) => savedAt(fresh, field) === next[field.key])
+            changes.every(
+              ({ field }) => savedAt(fresh, field) === next[field.key],
+            )
           ) {
-            // Saved after all (the answer was lost on the way back).
+            // Saved after all (the answer was lost on the way back), or as
+            // asked by someone else.
             finish();
             return;
           }
@@ -266,7 +296,10 @@ export function useSettingsForm<
             );
             return;
           }
-          setBase(fresh);
+          setEdits((current) => ({
+            base: fresh,
+            draft: current?.draft ?? draft,
+          }));
           fail(
             `保存没有完成：这里刚在别处改过，现在是${elsewhere
               .map(
@@ -293,8 +326,20 @@ export function useSettingsForm<
     /** A setting as typed (as saved while it is not a value). */
     now: (key: K) => next[key],
     set: (key: K, value: Typed) => {
-      setBase((current) => current ?? saved);
-      setDraft((current) => ({ ...current, [key]: value }));
+      const now: Partial<Record<K, Typed>> = { ...draft, [key]: value };
+      // All of it just as it was: nothing typed is left. Not while it is
+      // being saved: back to how it was is a change by then.
+      if (
+        !busy &&
+        shown === saved &&
+        fields.every(
+          (field) =>
+            now[field.key] === undefined ||
+            now[field.key] === typedOf(field, savedAt(saved, field)),
+        )
+      )
+        reset();
+      else setEdits({ base: shown, draft: now });
       setDone(false);
     },
     problem: (key: K) => {
@@ -304,10 +349,10 @@ export function useSettingsForm<
         ? rangeWords(field.field)
         : (crossed[key] ?? null);
     },
-    changes: changes.map(
-      ({ field, value }) =>
-        `${field.label} ${inWords(field, savedAt(shown, field))} → ${value === null ? "…" : inWords(field, value)}`,
-    ),
+    changes: changes.map(({ field, value }) => ({
+      name: field.label,
+      text: `${field.label} ${inWords(field, savedAt(shown, field))} → ${value === null ? "…" : inWords(field, value)}`,
+    })),
     changed,
     ok,
     busy,
@@ -325,20 +370,22 @@ type Saving = {
   busy: boolean;
   done: boolean;
   error: string | null;
-  /** Each change in words (转出 开 → 关). */
-  changes: string[];
+  /** Each change: what it is of, and in words (转出 开 → 关). */
+  changes: { name: string; text: string }[];
   reset: () => void;
   submit: (event: FormEvent) => void;
 };
 
 /**
- * A group's fields on their panel, and 保存 in the bar at the window's foot:
- * in reach wherever the page is scrolled to, and saying what would change.
+ * A group's fields on their panel, and 保存 in a bar under them. With
+ * something changed it is at the window's foot, in reach wherever the page
+ * is scrolled to, and says what would change; with nothing to save or say it
+ * stays under the fields, over none of them.
  */
 export function SettingsFormBody({
   form,
   save = "保存设置",
-  done = "已保存，立即生效",
+  done = "已保存，马上生效",
   children,
 }: {
   form: Saving;
@@ -352,6 +399,11 @@ export function SettingsFormBody({
   const saveRef = useRef<HTMLButtonElement>(null);
   const saved = form.done && !changed;
   const count = `改了 ${changes.length} 项`;
+  // A phone has room for one change, or the first one's name.
+  const brief =
+    changes.length > 1
+      ? `${changes[0]?.name}等 ${changes.length} 项`
+      : (changes[0]?.text ?? count);
   const line =
     error ??
     (saved
@@ -361,13 +413,14 @@ export function SettingsFormBody({
         : !ok
           ? `${count}，填对后才能保存`
           : roomy
-            ? `${count}：${changes.join("、")}`
-            : count);
+            ? `${count}：${changes.map(({ text }) => text).join("、")}`
+            : brief);
   return (
     <form className="flex flex-col gap-3" onSubmit={form.submit} noValidate>
       <Panel className="flex flex-col gap-4 p-5">{children}</Panel>
       {shown && (
         <ActionBar
+          floats={changed || busy || saved || error !== null}
           left={
             <p
               role={error ? "alert" : "status"}

@@ -108,7 +108,7 @@ test.describe("网站管理", () => {
       },
       reminders: {
         ...quiet(now).reminders,
-        overdue: { count: 4, since: now - 2 * hour },
+        overdue: { count: 1204, since: now - 2 * hour },
         conversionsRefused: 1,
       },
       jobs: [
@@ -124,16 +124,16 @@ test.describe("网站管理", () => {
     await openApp(page, "/admin");
 
     const waiting = page.getByRole("link", { name: /3 笔付款要处理/ });
-    await expect(waiting).toContainText("1 笔超过三小时还不知道结果");
+    await expect(waiting).toContainText("1 笔结果不明超过三小时");
     await expect(waiting).toContainText("2 笔发放异常");
     const tabs = page.getByRole("navigation", { name: "管理入口" });
     await expect(tabs.getByRole("link", { name: /付款/ })).toContainText("3");
     await expect(tabs.getByRole("link", { name: /🐟额/ })).toContainText("2");
     await expect(
-      page.getByRole("link", { name: /2 笔🐟额进出要看/ }),
+      page.getByRole("link", { name: /2 笔🐟额进出要处理/ }),
     ).toHaveAttribute("href", "/admin/balance?anomaly=attention");
     await expect(
-      page.getByRole("link", { name: /三方积分有 1 项要看/ }),
+      page.getByRole("link", { name: /三方积分有 1 项要处理/ }),
     ).toHaveAttribute("href", "/admin/points");
     // The site's own, which no tab counts, lead further down.
     await expect(
@@ -158,7 +158,9 @@ test.describe("网站管理", () => {
       .poll(() => payments.map((query) => query.get("anomaly")))
       .toContain("waiting");
     await page.goBack();
-    await page.getByRole("link", { name: /4 笔付款等了超过一小时/ }).click();
+    await page
+      .getByRole("link", { name: /1,204 笔付款等了超过一小时/ })
+      .click();
     await expect(page).toHaveURL(/\/admin\/payments\?anomaly=overdue$/);
     await page.goBack();
     await page.getByRole("link", { name: /1 笔奖励没能转入🐟额/ }).click();
@@ -208,6 +210,8 @@ test.describe("网站管理", () => {
     await expect(page.getByText("红包到点结束和开奖")).toBeVisible();
 
     await expect(page.getByText("昨天 1,190")).toBeVisible();
+    // Money keeps both decimals.
+    await expect(page.getByText("329.50", { exact: true })).toBeVisible();
     const chart = page.getByRole("slider");
     await expect(chart).toHaveAttribute(
       "aria-valuetext",
@@ -223,7 +227,7 @@ test.describe("网站管理", () => {
     await expect(page.getByText("私信通知的统计读取失败。")).toBeVisible();
     broken = false;
     await page.getByRole("button", { name: "重试" }).click();
-    await expect(page.getByText("600 / 3000")).toBeVisible();
+    await expect(page.getByText("600 / 3,000")).toBeVisible();
     await expect(page.getByText("新的", { exact: true })).toBeVisible();
     await expect(page.getByText("上个月的", { exact: true })).toHaveCount(0);
     // Not read with 私信通知's 重试; 刷新 reads it again.
@@ -232,14 +236,81 @@ test.describe("网站管理", () => {
     await expect.poll(() => read.length).toBe(reads + 1);
   });
 
+  test("概览：定时维护停了只说这一件，最后那一次失败的也写原因；每天的数字没读到时不写成 0", async ({
+    page,
+  }) => {
+    await mockSession(page, admin);
+    const now = Date.now();
+    const since = now - 2 * hour;
+    await answer(page, "overview", () => ({
+      ...quiet(now),
+      jobs: [
+        job("activities", now, { state: "late", since }),
+        job("payments", now, {
+          state: "late",
+          since,
+          failure: { at: since, cause: "database" },
+        }),
+      ],
+    }));
+    // On its way for as long as the test looks.
+    await page.route(
+      (url) => url.pathname === "/api/admin/days",
+      () => undefined,
+    );
+    await openApp(page, "/admin");
+    await expect(
+      page.getByRole("button", { name: /定时维护停了/ }),
+    ).toBeVisible();
+    await expect(page.getByText(/项维护出了问题/)).toHaveCount(0);
+    await page.getByRole("button", { name: "每一项" }).click();
+    await expect(
+      page.getByText(/之后没有再跑，那一次运行失败：读写数据库出错$/),
+    ).toBeVisible();
+    await expect(page.getByRole("slider")).toHaveAttribute(
+      "aria-valuetext",
+      /日 正在读取…$/,
+    );
+    await expect(page.getByText(/ 0 份$/)).toHaveCount(0);
+  });
+
+  test("页签上的数字：按刷新时和列表一起重读，处理完就没有了", async ({
+    page,
+  }) => {
+    const waiting = (stuck: number) => ({
+      activities: { draws: 0 },
+      payments: { stuck, attention: 0 },
+      balance: { topups: 0, withdrawals: 1 },
+      points: { count: 0 },
+    });
+    await mockSession(page, { ...admin, adminWaiting: waiting(2) });
+    await answer(page, "payments", () => list([payment()]));
+    await openApp(page, "/admin/payments");
+    const tab = page
+      .getByRole("navigation", { name: "管理入口" })
+      .getByRole("link", { name: /付款/ });
+    await expect(tab).toContainText("2");
+    await mockSession(page, { ...admin, adminWaiting: waiting(0) });
+    await page.getByRole("button", { name: "刷新" }).click();
+    await expect(tab).not.toContainText("件要处理");
+  });
+
   test("指令框：站长输入名字能直接到网站管理的那一页，自己的同名页面排在前面", async ({
     page,
   }) => {
     await mockSession(page, admin);
     await answer(page, "payments", () => list([payment()]));
     await openApp(page, "/");
-    await omniboxInput(page).fill("/付款");
     const options = page.getByRole("option");
+    // 概览 is the first tab, which is 网站管理 itself.
+    await omniboxInput(page).fill("/概览");
+    await expect(options.filter({ hasText: "网站管理" })).toHaveCount(1);
+    // 红包 is that page's whole name, and only the start of one's own.
+    await omniboxInput(page).fill("/红包");
+    await expect(options.filter({ hasText: "网站管理 · 红包" })).toHaveCount(1);
+    await expect(options.nth(0)).not.toContainText("网站管理");
+    await expect(options.nth(1)).not.toContainText("网站管理");
+    await omniboxInput(page).fill("/付款");
     await expect(options.nth(0)).toContainText("付款记录");
     await expect(options.nth(1)).toContainText("网站管理 · 付款");
     await options.nth(1).click();
@@ -273,16 +344,16 @@ test.describe("网站管理", () => {
     await expect(page.getByText("2 笔付款要处理")).toBeVisible();
   });
 
-  test("站长：三方积分有要看的（待审核、改过的文案、结果不明），头像上有红点，网站管理写几项", async ({
+  test("站长：三方积分有要处理的（待审核、改过的文案、结果不明），头像上有红点，网站管理写几项", async ({
     page,
   }) => {
     await mockSession(page, { ...admin, pointsAttention: 3 });
     await openApp(page, "/");
     const avatar = page.getByRole("button", {
-      name: /打开用户卡片，三方积分有 3 项要看/,
+      name: /打开用户卡片，三方积分有 3 项要处理/,
     });
     await expect(avatar).toBeVisible();
     await avatar.click();
-    await expect(page.getByText("三方积分 3 项要看")).toBeVisible();
+    await expect(page.getByText("三方积分 3 项要处理")).toBeVisible();
   });
 });

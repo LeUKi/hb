@@ -5,7 +5,7 @@ import type {
   LedgerPart,
 } from "@hb/contracts";
 import { AlertTriangle, Clock } from "lucide-react";
-import type { ReactNode } from "react";
+import { type ReactNode, useId, useState } from "react";
 import {
   useBalanceFlow,
   type useBalanceOverview,
@@ -14,6 +14,7 @@ import {
 import { clockLabel } from "../../../lib/roster-time";
 import { Callout, Panel } from "../../page/page";
 import { Bone } from "../../page/page-state";
+import { useWindowInfo } from "../../shell/window-info";
 import { Button } from "../../ui/button";
 import {
   type DayColumn,
@@ -306,8 +307,7 @@ function FlowChart({
 }
 
 /** 最近 30 天: into 🐟额 from Credit, and out to it, on one scale. */
-function Flow() {
-  const query = useBalanceFlow();
+function Flow({ query }: { query: ReturnType<typeof useBalanceFlow> }) {
   const days = query.data?.days ?? [];
   const label = (day: AdminBalanceDay) => dayFormat.format(day.day);
   const [topups, conversions, withdrawals, transfers, added, deducted] = (
@@ -415,17 +415,28 @@ function Flow() {
 /**
  * 🐟额's 总览: what is kept for everyone and where it is, what came in and
  * went out in 30 days, and whether the ledger adds up. A 对账 that failed
- * or found something never keeps the page from showing.
+ * or found something never keeps the page from showing. `brief`: it starts
+ * as its first line, the lists under it being what one came for; 展开 has
+ * the rest. What is wrong is over the card either way.
  */
 export function BalanceSummary({
   data,
   paying,
+  brief,
 }: {
   data: ReturnType<typeof useBalanceOverview>["overview"]["data"];
   /** As of the last poll. */
   paying: AdminBalanceOverview["paying"] | undefined;
+  brief: boolean;
 }) {
   const ledger = useLedgerCheck();
+  // Read with the page: there already when 展开 is pressed.
+  const flow = useBalanceFlow();
+  const { roomy } = useWindowInfo();
+  /** Null until 展开 or 收起 is pressed. */
+  const [pressed, setPressed] = useState<boolean | null>(null);
+  const open = pressed ?? !brief;
+  const restId = useId();
   if (!data) return null;
   const notes: { key: string; node: ReactNode }[] = [];
   if (data.recentTopupMinor > 0)
@@ -458,8 +469,8 @@ export function BalanceSummary({
       <Reveal show={(ledger.data?.count ?? 0) > 0}>
         {ledger.data && <LedgerNote check={ledger.data} />}
       </Reveal>
-      <Panel className="grid gap-3 p-5">
-        <div className="grid items-center gap-x-10 gap-y-3 @wide/window:grid-cols-[auto_minmax(0,1fr)]">
+      <Panel className="flex flex-col gap-3 p-5">
+        <div className="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-10 @wide/window:grid-cols-[auto_minmax(0,1fr)_auto]">
           <div className="grid gap-0.5">
             <h2 className="text-sm text-ink-3">替大家存着</h2>
             <Fish
@@ -472,15 +483,30 @@ export function BalanceSummary({
               </p>
             )}
           </div>
-          <HeldBar data={data} />
+          {roomy && <HeldBar data={data} />}
+          <Button
+            size="xs"
+            variant="ghost"
+            className="-mr-2 self-start"
+            aria-expanded={open}
+            aria-controls={restId}
+            onClick={() => setPressed(!open)}
+          >
+            {open ? "收起" : "展开"}
+          </Button>
         </div>
-        <p className="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-ink-3 tabular-nums">
-          {notes.map((note) => (
-            <span key={note.key}>{note.node}</span>
-          ))}
-          <LedgerLine query={ledger} />
-        </p>
-        <Flow />
+        <Reveal show={open}>
+          <div id={restId} className="grid gap-3">
+            {!roomy && <HeldBar data={data} />}
+            <p className="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-ink-3 tabular-nums">
+              {notes.map((note) => (
+                <span key={note.key}>{note.node}</span>
+              ))}
+              <LedgerLine query={ledger} />
+            </p>
+            <Flow query={flow} />
+          </div>
+        </Reveal>
       </Panel>
     </div>
   );

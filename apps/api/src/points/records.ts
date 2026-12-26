@@ -232,8 +232,8 @@ function readHongbaoCursor(value: string | undefined) {
 
 /**
  * The system's 红包 (`open`: only those still running), the latest opened
- * first, 20 at a time (activities_points_opened_idx), each with its payouts summed by state
- * (points_payments_activity_idx): 已到账, 处理中, 没发出.
+ * first, 20 at a time (activities_points_opened_idx), each with its payouts
+ * summed by state (points_payments_activity_idx): 已到账, 处理中, 没发出.
  */
 export async function listHongbaoRecords(
   env: ApiBindings,

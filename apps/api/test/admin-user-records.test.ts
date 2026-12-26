@@ -7,7 +7,7 @@ import {
   emptyActivityInput,
   type LdcMoney,
 } from "@hb/contracts";
-import { beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { app } from "../src/app";
 import type { ApiBindings } from "../src/env";
 import { type Actor, actor, bindings, origin } from "./code-fixtures";
@@ -200,6 +200,8 @@ beforeEach(async () => {
   merchantId = await merchant(sender, "发红包的商户");
 });
 
+afterEach(() => vi.restoreAllMocks());
+
 describe("用户 · 领到", () => {
   it("lists shares and 报名 with where the money is, and never a 口令", async () => {
     const now = Date.now();
@@ -220,7 +222,7 @@ describe("用户 · 领到", () => {
     await register(over, now - 1000);
     await claim(own, now - 500);
     await env.DB.prepare(
-      "UPDATE activities SET draw_state='empty',draw_reason='no_participants',draw_closed_at=?,ended_at=?,end_reason='draw_completed' WHERE id=?",
+      "UPDATE activities SET draw_state='empty',draw_reason='no_participants',draw_closed_at=?,ended_at=?,end_reason='expired' WHERE id=?",
     )
       .bind(now, now, over)
       .run();
@@ -282,15 +284,41 @@ describe("用户 · 领到", () => {
     expect([...seen].sort()).toEqual([...expected].sort());
   });
 
-  it("walks the person's own indexes, never the whole table", async () => {
-    const plan = await env.DB.prepare(`EXPLAIN QUERY PLAN
-      SELECT c.id FROM claims c JOIN activities a ON a.id=c.activity_id AND a.reward_type='ldc' AND a.deleted_at IS NULL
-      WHERE c.user_id='x' AND (c.claimed_at<9 OR (c.claimed_at=9 AND c.id<'x')) ORDER BY c.claimed_at DESC,c.id DESC LIMIT 21`).all<{
-      detail: string;
-    }>();
-    const text = plan.results.map((row) => row.detail).join("\n");
-    expect(text).toContain("claims_user_time_idx");
-    expect(text).not.toContain("TEMP B-TREE");
+  it("reads a later page from its cursor on, by the person's own indexes", async () => {
+    const plans: string[] = [];
+    const prepare = env.DB.prepare.bind(env.DB);
+    vi.spyOn(env.DB, "prepare").mockImplementation((sql: string) => {
+      const statement = prepare(sql);
+      const bind = statement.bind.bind(statement);
+      statement.bind = (...values: unknown[]) => {
+        const bound = bind(...values);
+        // The two walks, as the route itself writes them.
+        if (sql.includes("UNION ALL"))
+          pending.push(
+            prepare(`EXPLAIN QUERY PLAN ${sql}`)
+              .bind(...values)
+              .all<{ detail: string }>()
+              .then(({ results }) => {
+                plans.push(...results.map((row) => row.detail));
+              }),
+          );
+        return bound;
+      };
+      return statement;
+    });
+    const pending: Promise<void>[] = [];
+    await read(
+      `${person.id}/joined?cursor=${encodeURIComponent(`${Date.now()}:${crypto.randomUUID()}`)}`,
+    );
+    await Promise.all(pending);
+    const text = plans.join("\n");
+    // Sought to by the time and the id: not every row before it again.
+    for (const seek of [
+      /claims_user_time_idx \(user_id=\? AND \(claimed_at,id\)<\(\?,\?\)\)/,
+      /activity_registrations_user_time_idx \(user_id=\? AND \(registered_at,id\)<\(\?,\?\)\)/,
+    ])
+      expect(text).toMatch(seek);
+    expect(text).not.toMatch(/SCAN (c|r|a)\b/);
   });
 
   it("refuses a bad cursor, and anyone but the 站长", async () => {

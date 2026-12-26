@@ -73,9 +73,14 @@ export function parseOptionalSafeInt(
   return number;
 }
 
-export function like(value: string) {
-  return `%${value.replaceAll("\\", "\\\\").replaceAll("%", "\\%").replaceAll("_", "\\_")}%`;
-}
+/**
+ * Whether a column holds the words typed, letters of either case. Not LIKE:
+ * D1 takes a pattern of 50 bytes at most, and 17 汉字 are more, so a whole
+ * title pasted in was a 500. It reads the same rows: a pattern with a % in
+ * front never used an index either.
+ */
+export const contains = (column: string, at = "?") =>
+  `instr(lower(${column}),lower(${at}))>0`;
 
 export function parseActivitySearch(
   value: string,

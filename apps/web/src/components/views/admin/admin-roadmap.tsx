@@ -58,8 +58,8 @@ import { UserLink } from "./admin-links";
 // 网站管理 · 施工 (docs/roadmap-design.md §4): the 站长 runs 施工中 here —
 // 开工, 写一句进展, 完成, 不做, 合并, 退回, 改, 隐藏 — each kept in 操作记录.
 // A list with the chosen one's detail beside it (07 §10), its moves there.
-// One moved to another status stays in the list it was chosen from, with
-// its new status, until that list is changed or read again by 刷新.
+// Those moved to another status stay in the list they were chosen from, each
+// with its new status, until that list is changed or read again by 刷新.
 
 const statuses = ["request", "building", "done", "declined"] as const;
 
@@ -80,11 +80,11 @@ const statusTone: Record<RoadmapStatus, ChipTone> = {
 const emptyText: Record<RoadmapStatus, { title: string; text: string }> = {
   request: {
     title: "还没有功能请求",
-    text: "大家在施工页提的需求会出现在这里，也可以自己新建一件。",
+    text: "大家在施工页提的需求会出现在这里，也可以自己新建一个。",
   },
   building: {
     title: "现在没有在施工的",
-    text: "在功能请求里选一件开工，或者直接新建一件。",
+    text: "在功能请求里选一个开工，或者直接新建一个。",
   },
   done: {
     title: "还没有已完成的",
@@ -275,7 +275,10 @@ function Notes({
   );
 }
 
-/** The chosen one: what it is, then its moves; a move's failure under them. */
+/**
+ * The chosen one: what it is, then its moves, a move's failure under them,
+ * and its 进展 last: read on its own, it comes later and moves nothing.
+ */
 function Detail({
   item,
   error,
@@ -347,13 +350,13 @@ function Detail({
           ...(item.reason ? [{ label: "不做的原因", value: item.reason }] : []),
         ]}
       />
-      {notes}
+      <div className="flex flex-wrap gap-2">{children}</div>
       <Reveal show={Boolean(error)}>
         <p role="alert" className="text-sm text-danger">
           {error}
         </p>
       </Reveal>
-      <div className="flex flex-wrap gap-2">{children}</div>
+      {notes}
     </div>
   );
 }
@@ -509,6 +512,17 @@ function MergePicker({
   );
 }
 
+/** One moved to another status, and its place in the list it was moved in. */
+type Kept = { at: number; item: RoadmapItem };
+
+/** The list with those moved out of it since, each back in its place. */
+function withKept(loaded: RoadmapItem[], kept: Kept[]) {
+  const rows = [...loaded];
+  for (const { at, item } of [...kept].sort((a, b) => a.at - b.at))
+    if (!loaded.some((row) => row.id === item.id)) rows.splice(at, 0, item);
+  return rows;
+}
+
 const statusOf = (value: string | undefined): RoadmapStatus =>
   statuses.find((status) => status === value) ?? "request";
 
@@ -540,18 +554,17 @@ export function AdminRoadmap({ search }: { search: AdminSearch }) {
   });
   const counts = query.data?.pages[0]?.counts;
   const loaded = query.data?.pages.flatMap((page) => page.items) ?? [];
-  // The one just moved to another status, where it stood in this list: it
-  // would slip away from under the 站长 as the list is read again.
+  // Those moved to another status, each where it stood in this list: they
+  // would slip away from under the 站长 as the list is read again. Another
+  // list starts with none, this one too when it is come back to.
   const listKey = `${status} ${sort} ${box.q}`;
-  const [kept, setKept] = useState<{
-    list: string;
-    at: number;
-    item: RoadmapItem;
-  } | null>(null);
-  const items =
-    kept?.list === listKey && !loaded.some((item) => item.id === kept.item.id)
-      ? [...loaded.slice(0, kept.at), kept.item, ...loaded.slice(kept.at)]
-      : loaded;
+  const [kept, setKept] = useState<Kept[]>([]);
+  const [keptOf, setKeptOf] = useState(listKey);
+  if (keptOf !== listKey) {
+    setKeptOf(listKey);
+    setKept([]);
+  }
+  const items = withKept(loaded, kept);
   const [asking, setAsking] = useState<Asking>(null);
   // Kept while its dialog closes, so its words stay.
   const lastAsked = useRef<Asking>(null);
@@ -632,17 +645,20 @@ export function AdminRoadmap({ search }: { search: AdminSearch }) {
     if (sent.current || busy) return;
     sent.current = true;
     const at = items.findIndex((row) => row.id === item.id);
-    if (at >= 0 && action.action !== "merge")
-      setKept({ list: listKey, at, item });
+    const others = (current: Kept[]) =>
+      current.filter((one) => one.item.id !== item.id);
+    if (at >= 0) setKept((current) => [...others(current), { at, item }]);
     act.mutate(
       { id: item.id, action },
       {
         onSuccess: (answer) => {
-          // Where it is now, on the row kept for it.
+          // Where it is now, on the row kept for it; merged, it is nowhere.
           setKept((current) =>
-            current?.item.id === item.id
-              ? { ...current, item: answer.item }
-              : current,
+            action.action === "merge"
+              ? others(current)
+              : current.map((one) =>
+                  one.item.id === item.id ? { ...one, item: answer.item } : one,
+                ),
           );
           then.done?.();
         },
@@ -731,7 +747,7 @@ export function AdminRoadmap({ search }: { search: AdminSearch }) {
         ...load,
         // Read again by 刷新: the list as it is, one moved away gone.
         refetch: () => {
-          setKept(null);
+          setKept([]);
           return load.refetch();
         },
       }}
@@ -761,6 +777,8 @@ export function AdminRoadmap({ search }: { search: AdminSearch }) {
               onChange={box.onChange}
               maxLength={100}
               placeholder="搜索标题或说明"
+              // One line with 排序 and 新建, on a 360px phone too.
+              className="basis-36"
             />
             <RevealInline show={status === "request"}>
               <Segmented
@@ -790,13 +808,15 @@ export function AdminRoadmap({ search }: { search: AdminSearch }) {
         <ListDetail
           items={items}
           list={list}
+          listKey={listKey}
           total={counts?.[status]}
           load={resultOf(query)}
           selectedId={selectedId}
           onSelect={open}
           chosen={opened.data?.item.id === selectedId ? opened.data.item : null}
-          placeholder="点一件看详情。"
-          unit="件"
+          chosenRead={opened}
+          placeholder="点一个看详情。"
+          unit="个"
           noun="需求"
           // Narrow windows: a question stacked over the detail dialog
           // leaves it waiting, its × included (sweep 2026-11-21).
@@ -926,13 +946,18 @@ export function AdminRoadmap({ search }: { search: AdminSearch }) {
           <AskDialog
             open={asking?.kind === "merge"}
             title={`「${asked?.title ?? ""}」和哪个需求重复？`}
-            text="找到它重复的那一件，点“就是这个”，确认以后合并。"
+            text="找到它重复的那一个，点“就是这个”，确认以后合并。"
             busy={busy}
             error={null}
             onClose={close}
           >
             {asked && (
-              <MergePicker item={asked} busy={busy} onPick={setMergeInto} />
+              <MergePicker
+                key={asked.id}
+                item={asked}
+                busy={busy}
+                onPick={setMergeInto}
+              />
             )}
             {/* Over the picker: merging cannot be undone. */}
             <ConfirmDialog
@@ -985,7 +1010,7 @@ export function AdminRoadmap({ search }: { search: AdminSearch }) {
             }
             text={
               shown?.kind === "create"
-                ? "新建一件站长自己提的需求。"
+                ? "新建一个站长自己提的需求。"
                 : "改的是施工页上显示的标题和说明。"
             }
             busy={busy}

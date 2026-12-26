@@ -56,7 +56,15 @@ const entries = () => [
     before: judgeSettings,
     after: { ...judgeSettings, networkEnabled: true, monthlyLimit: 2000 },
   }),
-  entry("code_stop", 0, { activity: { id: activityId, title: "猜灯谜" } }),
+  entry("code_stop", 0, {
+    id: activityId,
+    activity: { id: activityId, title: "猜灯谜" },
+  }),
+  // The same 红包, its 附带网页 stopped too: both are kept on it, by its id.
+  entry("page_stop", 0, {
+    id: activityId,
+    activity: { id: activityId, title: "猜灯谜" },
+  }),
   entry("tip_stop", 1, {
     tipCard: {
       code: "ABC",
@@ -114,9 +122,10 @@ test.describe("网站管理 · 操作记录", () => {
     );
     for (const [text, href] of [
       ["停用代码判定红包「猜灯谜」", `/admin/activities?id=${activityId}`],
+      ["停用红包「猜灯谜」的附带网页", `/admin/activities?id=${activityId}`],
       ["冒充别人收款", "/admin/users?id=owner-1"],
       ["撤下判定器「猜数字」", `/judges/${judgeId}`],
-      ["精选排序：判定器「猜数字」移到第 2 位", `/judges/${judgeId}`],
+      ["判定器「猜数字」在精选里移到第 2 位", `/judges/${judgeId}`],
       // Merged since: the one it went into.
       ["「深色模式」标为「夜间模式」的重复", `/admin/roadmap?id=${targetId}`],
       ["首页 8 秒 → 5 秒", "/admin/settings?part=claim"],

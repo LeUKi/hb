@@ -170,13 +170,16 @@ type HeldPayment = {
   id: string;
   status: string;
   reason: string | null;
-  mode: string;
+  unknownOutcome: boolean;
   amountMinor: number;
 };
 
 /**
  * What an unfinished payment waits for; undefined when it is simply on its
- * way, or over, or for the 站长 to look at (its own reason says why).
+ * way, or over, or for the 站长 to look at (its own reason says why). The
+ * balance and the day's limit keep back what is still to be sent: neither
+ * one going out now, nor one that may have gone out already, which is
+ * looked up all the same and never ended for want of funds (funds-stop.ts).
  */
 export function paymentHold(
   payment: HeldPayment,
@@ -191,8 +194,15 @@ export function paymentHold(
     return undefined;
   const { stop, frontId } = state;
   const front = frontId === payment.id ? null : frontId;
-  // Only the ones the limit keeps back: a smaller one may still go today.
-  if (stop && (stop.by !== "quota" || heldByQuota(payment, state.quota)))
+  const toSend = payment.status !== "sending" && !payment.unknownOutcome;
+  const held =
+    stop?.by === "quota"
+      ? // Only the ones the limit keeps back: a smaller one may still go today.
+        toSend && heldByQuota(payment, state.quota)
+      : stop?.by === "funds"
+        ? toSend
+        : stop !== null;
+  if (stop && held)
     return {
       by: stop.by,
       paymentId: stop.paymentId === payment.id ? null : stop.paymentId,
@@ -201,5 +211,7 @@ export function paymentHold(
   // One already begun says for itself what it waits for.
   if (payment.status !== "pending") return undefined;
   if (!state.sending) return { by: "off", paymentId: null, until: null };
+  // The smaller one goes out of turn: its place says nothing (line.ts).
+  if (stop?.by === "quota") return undefined;
   return front ? { by: "line", paymentId: front, until: null } : undefined;
 }

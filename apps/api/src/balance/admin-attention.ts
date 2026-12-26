@@ -1,5 +1,5 @@
 // What of 🐟额 waits for the 站长 (docs/balance-design.md §7): the one rule
-// 待处理's list, its count, 概览 and the tab's number all go by.
+// 要处理's list, its count, 概览 and the tab's number all go by.
 import { ADMIN_WITHDRAWAL_SLOW_MS } from "@hb/contracts";
 
 /** A 转入 needs a look: a flag, or Credit turned down the platform app's key. */

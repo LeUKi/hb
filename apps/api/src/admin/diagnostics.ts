@@ -39,36 +39,40 @@ export type MaintenanceRow = {
 };
 
 /**
- * How a job goes (AdminJobState): the state 概览 shows, and since when. One
- * that never ends is told by what each new run writes down (job-reason.ts):
- * its times are the new run's, minutes old at most.
+ * How a job goes (AdminJobState): the state 概览 shows, and since when. No
+ * run for too long comes first, whatever the last one came to: with the
+ * timer stopped, one that happened to fail last is no trouble of its own.
+ * One that failed is still failing while it runs again, and one that never
+ * ends is told by what each new run writes down (job-reason.ts): its times
+ * are the new run's, minutes old at most.
  */
 export function maintenanceState(
   row: Omit<MaintenanceRow, "job">,
   now: number,
 ): { state: AdminJobState; since: number | null } {
-  if (row.status === "failed")
-    return { state: "failed", since: row.finished_at ?? row.started_at };
-  if (isUnfinished(row.reason, now))
-    return {
-      state: "unfinished",
-      since: parseJobReason(row.reason).unfinishedSince,
-    };
+  const { failure, failing, unfinishedSince } = parseJobReason(row.reason);
   const seen = row.finished_at ?? row.started_at;
-  return now - seen > ADMIN_DIAGNOSTIC_THRESHOLDS.maintenanceStaleMs
-    ? { state: "late", since: seen }
-    : { state: "ok", since: null };
+  if (now - seen > ADMIN_DIAGNOSTIC_THRESHOLDS.maintenanceStaleMs)
+    return { state: "late", since: seen };
+  if (row.status === "failed" || (row.status === "running" && failing))
+    return { state: "failed", since: failure?.at ?? seen };
+  if (isUnfinished(row.reason, now))
+    return { state: "unfinished", since: unfinishedSince };
+  return { state: "ok", since: null };
 }
 
 export function adminJobRun(row: MaintenanceRow, now: number): AdminJobRun {
   const { failure } = parseJobReason(row.reason);
+  const { state, since } = maintenanceState(row, now);
   const told =
     failure &&
-    (row.status === "failed" ||
+    (state === "failed" ||
+      row.status === "failed" ||
       (failure.at !== null && now - failure.at < JOB_FAILURE_KEPT_MS));
   return {
     job: row.job,
-    ...maintenanceState(row, now),
+    state,
+    since,
     startedAt: row.started_at,
     finishedAt: row.finished_at,
     failure: told ? failure : null,

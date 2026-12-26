@@ -27,6 +27,7 @@ import { Field, SecretInput, TextInput } from "../../ui/field";
 import { fishText } from "../../ui/fish";
 import { Reveal } from "../../ui/reveal";
 import { StatusChip } from "../../ui/status-chip";
+import { clientIdError } from "../merchant-change";
 import { DetailPart } from "./admin-frame";
 import {
   RecentChanges,
@@ -78,7 +79,7 @@ const moneyFields = [
     suffix: "🐟",
     min: 100,
     max: 200_000,
-    hint: "要低于平台账户每天能付出的 LDC",
+    hint: "要低于平台应用每天能付出的 LDC",
   },
 ] satisfies SettingField<Key>[];
 
@@ -180,7 +181,7 @@ export function BalanceSettingsSection() {
     <BalancePart
       id="balance-settings"
       title="🐟额"
-      description="费率要和平台账户在 Credit 站的等级一致：填低了，差价由本站垫上。"
+      description="费率要和平台应用在 Credit 站的等级一致：填低了，差价由本站垫上。"
       switches={4}
       inputs={3}
     >
@@ -209,7 +210,7 @@ function MoneyForm({ data, reread }: Part) {
         <SettingSwitch
           form={form}
           name="withdrawEnabled"
-          description="关掉后不能新申请转出，已申请的照常发放。"
+          description="关掉后不能再申请转出，已申请的照常发放。"
         />
         <SettingSwitch
           form={form}
@@ -262,7 +263,7 @@ function HongbaoForm({ data, reread }: Part) {
         <SettingSwitch
           form={form}
           name="hongbaoEnabled"
-          description="开着时，🐟额里有可用的人能用🐟额发红包。关掉后不能新建、开放，也不能加注，已经开放的照常能领、照常退回。"
+          description="开着时，有可用🐟的人能用🐟额发红包。关掉后不能新建、开放，也不能加注，已经开放的照常能领、照常退回。"
         />
         <SettingSwitch
           form={form}
@@ -327,7 +328,7 @@ function PayoutForm({ data, reread }: Part) {
         <SettingSwitch
           form={form}
           name="creditVerifyEnabled"
-          description="开着时，没在本站收到过 LDC 的人能让红包站往自己的 Credit 账户打 0.01 LDC，看账户能不能收款，从站长的🐟额里出。"
+          description="开着时，没在本站收到过 LDC 的人能让红包站往自己的 Credit 账户打 0.01 LDC，看账户能不能收款，从你的🐟额里出。"
           waiting={
             data.settings.withdrawEnabled
               ? null
@@ -359,7 +360,7 @@ function PayoutFacts() {
   return (
     <Panel className="flex flex-col gap-5 p-5">
       <section className="grid gap-3">
-        <h3 className="text-sm font-medium text-ink-2">验证到现在</h3>
+        <h3 className="text-sm font-medium text-ink-2">到现在的验证</h3>
         <DetailPart query={verify} lines={2} what="验证的数字">
           {(stats) => (
             <Facts
@@ -370,9 +371,12 @@ function PayoutFacts() {
                   note: `今天 ${stats.passedToday} 人`,
                 },
                 { label: "没找到账户", value: `${stats.noAccount} 次` },
-                { label: "共花", value: `${fishText(stats.spentMinor)} 🐟` },
                 {
-                  label: "站长的🐟额可用",
+                  label: "一共花了",
+                  value: `${fishText(stats.spentMinor)} 🐟`,
+                },
+                {
+                  label: "你的🐟额可用",
                   value: `${fishText(stats.ownerAvailableMinor)} 🐟`,
                 },
               ]}
@@ -381,13 +385,13 @@ function PayoutFacts() {
         </DetailPart>
       </section>
       <section className="grid gap-3">
-        <h3 className="text-sm font-medium text-ink-2">转入🐟额到现在</h3>
+        <h3 className="text-sm font-medium text-ink-2">到现在转入🐟额的</h3>
         <DetailPart query={convert} lines={2} what="转入的数字">
           {({ paid, direct, sending }) => (
             <Facts
               items={[
                 {
-                  label: "作者的商户付来",
+                  label: "作者的商户付的",
                   value: `${paid.count} 笔`,
                   note: `${paid.amount} LDC，记入 ${paid.credit} 🐟`,
                 },
@@ -487,11 +491,16 @@ function PlatformAppForm({
     ...(next.clientId === saved.clientId ? [] : ["Client ID"]),
     // A key is never read back, so one typed is always a change.
     ...(secret ? ["密钥"] : []),
-  ];
+  ].map((name) => ({ name, text: name }));
   const changed = changes.length > 0;
+  // Said under the field as it is typed (redesign/07 §1); one not filled
+  // yet only holds 保存.
+  const idError = clientIdError(next.clientId);
+  const missingSecret = clientChanged && next.clientId !== "" && !secret;
   const ok =
     next.label.length > 0 &&
-    /^[A-Za-z0-9_-]+$/.test(next.clientId) &&
+    next.clientId.length > 0 &&
+    !idError &&
     (!needsSecret || secret.length > 0);
   const status = app?.credentialVerification.status ?? "unverified";
   useUnsaved(changed && busy === null);
@@ -502,7 +511,11 @@ function PlatformAppForm({
     setError(null);
   };
   const finish = () => {
-    reset();
+    // Typed since 保存 was pressed: those are kept.
+    setLabel((current) => (current === label ? null : current));
+    setClientId((current) => (current === clientId ? null : current));
+    setSecret((current) => (current === secret ? "" : current));
+    setError(null);
     requestId.current = crypto.randomUUID();
     setDone(true);
     settled();
@@ -544,6 +557,12 @@ function PlatformAppForm({
         finish();
         return;
       }
+      // Refused for a reason of its own (a 转出 still being sent, a Client
+      // ID that is a merchant's): nobody changed it meanwhile.
+      if (answered && fresh && now?.version === app?.version) {
+        setError(failure.message);
+        return;
+      }
       setError(
         answered
           ? fresh
@@ -566,7 +585,9 @@ function PlatformAppForm({
       settled();
     } catch (failure) {
       setError(
-        failure instanceof Error ? failure.message : "没有完成，请稍后再试。",
+        failure instanceof Error
+          ? failure.message
+          : "检查没有完成。可以再试一次。",
       );
     } finally {
       setBusy(null);
@@ -617,11 +638,12 @@ function PlatformAppForm({
             }}
           />
         </Field>
-        <Field label="Client ID" htmlFor={ids.clientId}>
+        <Field label="Client ID" htmlFor={ids.clientId} error={idError} live>
           <TextInput
             id={ids.clientId}
             mono
             value={clientId ?? saved.clientId}
+            invalid={idError !== null}
             autoComplete="off"
             spellCheck={false}
             onChange={(event) => {
@@ -633,7 +655,7 @@ function PlatformAppForm({
       </SettingInputs>
       <Reveal show={clientChanged && held > 0}>
         <p className="text-sm text-warning">
-          站长账上还有 {fishText(held)} 🐟。换成别的 Credit
+          你的账上还有 {fishText(held)} 🐟。换成别的 Credit
           应用后，这些🐟以后从新应用转出；不想这样，先在🐟额页扣回。
         </p>
       </Reveal>
@@ -645,12 +667,17 @@ function PlatformAppForm({
             ? "保存后自动检查；密钥不会显示出来。"
             : "留空就保留现在的密钥。"
         }
+        error={
+          missingSecret ? "改了 Client ID，请同时填写这个应用的密钥" : null
+        }
+        live
       >
         {/* A Credit 应用's key, pasted in: masked, never offered a generated
             password (sweep 2026-11-21, T4). */}
         <SecretInput
           id={ids.secret}
           value={secret}
+          invalid={missingSecret}
           onChange={(event) => {
             setSecret(event.target.value);
             setDone(false);

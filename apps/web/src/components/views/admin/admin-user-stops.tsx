@@ -3,8 +3,7 @@ import type {
   AdminUserDetail,
   AdminUserToken,
 } from "@hb/contracts";
-import { type ReactNode, useState } from "react";
-import { failureText } from "../../../lib/activities";
+import type { ReactNode } from "react";
 import { useStopTipCard } from "../../../lib/admin";
 import {
   useAdminUserTokens,
@@ -13,12 +12,10 @@ import {
 } from "../../../lib/admin-users";
 import { clockLabel } from "../../../lib/roster-time";
 import { useIdentity } from "../../../lib/session";
-import { ConfirmDialog } from "../../shell/confirm-dialog";
 import { ldc } from "../../tips/tip-card";
-import { Button } from "../../ui/button";
-import { Field, TextInput } from "../../ui/field";
 import { StatusChip } from "../../ui/status-chip";
 import { DetailPart, DetailRows } from "./admin-frame";
+import { StopButton } from "./admin-stop";
 
 // 用户's detail, 打赏 and 令牌 (redesign/07 §10): what the 站长 can stop of
 // someone's, each with a reason its owner reads.
@@ -26,99 +23,6 @@ import { DetailPart, DetailRows } from "./admin-frame";
 /** Nothing of the kind: one quiet line where the rows would be. */
 export function NoneYet({ children }: { children: ReactNode }) {
   return <p className="py-2 text-sm text-ink-3">{children}</p>;
-}
-
-/**
- * 停用 with why, or `stopped` in its place. The dialog stays through the
- * row's change: a refusal (stopped meanwhile) is read there, and then there
- * is nothing left to try.
- */
-function StopButton({
-  stopped,
-  label,
-  title,
-  text,
-  hint,
-  maxLength,
-  busy,
-  run,
-}: {
-  /** No longer in use: what the row says instead of the button. */
-  stopped: ReactNode;
-  /** Which one, for a screen reader: every row has the same button. */
-  label: string;
-  title: string;
-  text: string;
-  hint: string;
-  maxLength: number;
-  busy: boolean;
-  run: (reason: string) => Promise<unknown>;
-}) {
-  const [open, setOpen] = useState(false);
-  const [reason, setReason] = useState("");
-  const [error, setError] = useState<string | null>(null);
-  const over = Boolean(stopped) && error !== null;
-  const close = () => {
-    if (busy) return;
-    setOpen(false);
-    setError(null);
-  };
-  const submit = async () => {
-    if (busy || !reason.trim()) return;
-    setError(null);
-    try {
-      await run(reason.trim());
-      setOpen(false);
-    } catch (failure) {
-      setError(failureText(failure, "停用没有完成。可以再试一次。"));
-    }
-  };
-  return (
-    <>
-      {stopped ?? (
-        <Button
-          size="xs"
-          variant="danger"
-          aria-label={label}
-          onClick={() => setOpen(true)}
-        >
-          停用
-        </Button>
-      )}
-      <ConfirmDialog
-        open={open}
-        onClose={close}
-        busy={busy}
-        title={title}
-        text={text}
-        error={error}
-        actions={
-          <>
-            <Button aria-disabled={busy || undefined} onClick={close}>
-              {over ? "关闭" : "取消"}
-            </Button>
-            {!over && (
-              <Button
-                variant="danger"
-                aria-disabled={busy || !reason.trim() || undefined}
-                onClick={() => void submit()}
-              >
-                {busy ? "正在停用…" : error ? "再试一次" : "停用"}
-              </Button>
-            )}
-          </>
-        }
-      >
-        <Field label="原因" hint={hint}>
-          <TextInput
-            value={reason}
-            maxLength={maxLength}
-            onChange={(event) => setReason(event.target.value)}
-          />
-        </Field>
-      </ConfirmDialog>
-    </>
-  );
 }
 
 const styleName = { simple: "简洁", standard: "标准" } as const;
@@ -189,13 +93,12 @@ function TipCardRow({ userId, card }: { userId: string; card: AdminTipCard }) {
         )}
       </span>
       <StopButton
+        size="xs"
         stopped={card.active ? null : <StatusChip>已停用</StatusChip>}
         label={`停用打赏卡「${card.name}」`}
         title={`停用打赏卡「${card.name}」？`}
         text="停用后这张卡不能再打赏，卡的主人看得到原因，也不能自己再启用。"
-        hint="卡的主人看得到，最多 100 个字"
-        maxLength={100}
-        busy={stop.isPending}
+        reason={{ hint: "卡的主人看得到，最多 100 个字", maxLength: 100 }}
         run={run}
       />
     </li>
@@ -211,7 +114,7 @@ function tokenLine(token: AdminUserToken) {
   if (token.status === "active")
     return `${clockLabel(token.expiresAt)} 到期 · ${used}`;
   if (token.status === "expired")
-    return `${clockLabel(token.expiresAt)} 已到期 · ${used}`;
+    return `${clockLabel(token.expiresAt)} 过期 · ${used}`;
   return `${token.revokedAt === null ? "" : `${clockLabel(token.revokedAt)} 停用 · `}${used}`;
 }
 
@@ -262,6 +165,7 @@ function TokenRow({
         )}
       </span>
       <StopButton
+        size="xs"
         stopped={
           token.status === "active" ? null : (
             <StatusChip>
@@ -272,9 +176,7 @@ function TokenRow({
         label={`停用令牌「${token.name}」`}
         title={`停用令牌「${token.name}」？`}
         text="停用后用这个令牌的脚本和客户端马上不能再用，也不能恢复。令牌的主人看得到原因，可以再建新的。"
-        hint="令牌的主人看得到，最多 200 个字"
-        maxLength={200}
-        busy={stop.isPending}
+        reason={{ hint: "令牌的主人看得到，最多 200 个字", maxLength: 200 }}
         run={(reason) => stop.mutateAsync({ id: token.id, reason })}
       />
     </li>

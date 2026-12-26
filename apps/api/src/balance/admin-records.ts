@@ -8,7 +8,7 @@ import type {
   AdminWithdrawalsQuery,
 } from "@hb/contracts";
 import { CREDIT_VERIFY, topupTail } from "@hb/contracts";
-import { type BindValue, like, rowsWithTotal } from "../admin/query";
+import { type BindValue, contains, rowsWithTotal } from "../admin/query";
 import type { ApiBindings } from "../env";
 import { heldByQuota, type QuotaHold, quotaHolds } from "../payments/quota";
 import { topupNeedsLook, withdrawalNeedsLook } from "./admin-attention";
@@ -58,14 +58,17 @@ class Where {
 }
 
 /** SQL: the people a search names, as 用户 finds them (admin/users.ts). */
-const PEOPLE = `(SELECT id FROM users WHERE external_id=? OR username LIKE ? ESCAPE '\\' OR display_name LIKE ? ESCAPE '\\')`;
+const PEOPLE = `(SELECT id FROM users WHERE external_id=? OR ${contains("username")} OR ${contains("display_name")})`;
 /** PEOPLE's three values; a name may be pasted with its @. */
 const named = (q: string): [string, string, string] => {
   const name = q.replace(/^@/, "");
-  return [name, like(name), like(name)];
+  return [name, name, name];
 };
-const isId = (q: string) =>
-  /^[a-f0-9]{8}(-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i.test(q);
+/** The full id a search is, as it is kept, or null. */
+const idIn = (q: string | undefined) =>
+  q && /^[a-f0-9]{8}(-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i.test(q)
+    ? q.toLowerCase()
+    : null;
 
 type Before = ReturnType<typeof decodeRecordCursor>;
 /** The cursor as a row value, which an index on the time seeks to. */
@@ -101,7 +104,8 @@ export async function listAdminTopups(
   else {
     if (query.anomaly) where.and(topupNeedsLook);
     if (state) where.and("t.status=?", state);
-    if (q && isId(q)) where.and("(t.id=? OR t.user_id=?)", q, q);
+    const full = idIn(q);
+    if (full) where.and("(t.id=? OR t.user_id=?)", full, full);
     else if (q?.startsWith("hb.lafi.sh_in_")) where.and("t.business_no=?", q);
     // A Credit 订单号 has no index: one pass over 转入 for each search.
     else if (q)
@@ -298,19 +302,20 @@ export async function listAdminWithdrawals(
     if (type === "verify") where.and(VERIFIES);
     if (type === "transfer") where.and(TRANSFERS);
     if (type === "own") where.and(`NOT ${VERIFIES} AND NOT ${TRANSFERS}`);
-    if (q && isId(q))
+    const full = idIn(q);
+    if (full)
       where.and(
         "(w.id=? OR w.user_id=? OR w.id=(SELECT withdrawal_id FROM payment_tasks WHERE id=?))",
-        q,
-        q,
-        q,
+        full,
+        full,
+        full,
       );
     else if (q?.startsWith("hb.lafi.sh_out_")) where.and("w.business_no=?", q);
     // The Credit 订单号 is on the payment: asked of each 转出's own, not of
     // every payment there is.
     else if (q)
       where.and(
-        `(w.user_id IN ${PEOPLE} OR w.recipient_username LIKE ? ESCAPE '\\'
+        `(w.user_id IN ${PEOPLE} OR ${contains("w.recipient_username")}
           OR EXISTS(SELECT 1 FROM payment_tasks p WHERE p.withdrawal_id=w.id AND p.external_order_id=?))`,
         ...named(q),
         named(q)[1],
@@ -387,13 +392,14 @@ export async function listAdminTransfers(
       where.and(
         type === "key" ? "t.api_key_id IS NOT NULL" : "t.api_key_id IS NULL",
       );
-    if (q && isId(q))
+    const full = idIn(q);
+    if (full)
       where.and(
         "(t.id=? OR t.from_user_id=? OR t.to_user_id=? OR t.api_key_id=?)",
-        q,
-        q,
-        q,
-        q,
+        full,
+        full,
+        full,
+        full,
       );
     // Its 转账单号 is unique to a key only: one pass for each search.
     else if (q)
@@ -438,12 +444,13 @@ export async function listAdminAdjustments(
   if (id) where.and("a.id=?", id);
   else {
     if (state) where.and("a.direction=?", state);
-    if (q && isId(q)) where.and("(a.id=? OR a.user_id=?)", q, q);
+    const full = idIn(q);
+    if (full) where.and("(a.id=? OR a.user_id=?)", full, full);
     else if (q)
       where.and(
-        `(a.user_id IN ${PEOPLE} OR a.reason LIKE ? ESCAPE '\\')`,
+        `(a.user_id IN ${PEOPLE} OR ${contains("a.reason")})`,
         ...named(q),
-        like(q),
+        q,
       );
   }
   const count = before

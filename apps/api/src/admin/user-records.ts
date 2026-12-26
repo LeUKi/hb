@@ -42,11 +42,13 @@ type JoinedKey = {
 /**
  * What they took and signed up for, newest first. Two walks down their own
  * (user_id, time, id) indexes, each no longer than a page: never a count, so
- * someone with thousands costs what someone with twenty does.
+ * someone with thousands costs what someone with twenty does. A page starts
+ * at its cursor (the row value, which the index seeks to), not past all
+ * those before it.
  */
 function joinedKeysSql(cursor: boolean) {
   const before = (time: string, id: string) =>
-    cursor ? `AND (${time}<? OR (${time}=? AND ${id}<?))` : "";
+    cursor ? `AND (${time},${id})<(?,?)` : "";
   return `SELECT * FROM (
       SELECT 'claim' AS kind,c.id,c.activity_id AS activityId,c.claimed_at AS at,c.via
         FROM claims c JOIN activities a ON a.id=c.activity_id AND ${LISTED}
@@ -82,7 +84,7 @@ export async function listUserJoined(
   const cursor = parseCursor(cursorText);
   const own: BindValue[] = [
     userId,
-    ...(cursor ? [cursor.createdAt, cursor.createdAt, cursor.id] : []),
+    ...(cursor ? [cursor.createdAt, cursor.id] : []),
   ];
   const { results: keys } = await env.DB.prepare(joinedKeysSql(Boolean(cursor)))
     .bind(...own, ...own)

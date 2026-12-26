@@ -32,7 +32,7 @@ import {
 import { DetailPart, DetailRows } from "./admin-frame";
 import { AdminLink, UserLink } from "./admin-links";
 
-/** What holds a 转入 in 待处理, in a word (balance/admin-attention.ts). */
+/** What holds a 转入 in 要处理, in a word (balance/admin-attention.ts). */
 const troubleText: Record<TopupTrouble, string> = {
   mismatch: "订单信息对不上",
   reversed: "Credit 站不再说已付款",
@@ -138,6 +138,8 @@ export function TopupDetail({ item }: { item: AdminTopupItem }) {
   const [reason, setReason] = useState("");
   // What 处理好了 is about: what was on screen when it was asked.
   const [settling, setSettling] = useState<TopupTrouble>("reversed");
+  // Taken back just now: not offered again, whatever the reads after it say.
+  const [taken, setTaken] = useState(false);
   const reasonId = useId();
   const run = async (kind: "check" | "confirm" | "settle") => {
     if (busy !== null) return;
@@ -167,7 +169,10 @@ export function TopupDetail({ item }: { item: AdminTopupItem }) {
         const { topup } = data;
         const trouble = troubleOf(topup, data.lastCheckResult);
         const deductible =
-          trouble === "reversed" && !data.deducted && data.user.id !== me?.id;
+          trouble === "reversed" &&
+          !data.deducted &&
+          !taken &&
+          data.user.id !== me?.id;
         const settle = () => {
           if (busy !== null || !trouble) return;
           setSettling(trouble);
@@ -253,7 +258,7 @@ export function TopupDetail({ item }: { item: AdminTopupItem }) {
                 },
                 {
                   label: "Credit 订单号",
-                  value: topup.externalOrderId ?? "尚未收到",
+                  value: topup.externalOrderId ?? "还没收到",
                 },
                 {
                   label: "平台应用",
@@ -284,6 +289,15 @@ export function TopupDetail({ item }: { item: AdminTopupItem }) {
                       {
                         label: "到账时间",
                         value: `${clockSeconds(topup.creditedAt)}${data.creditedByAdmin ? `，${data.creditedByAdmin.displayName}确认：${data.creditedByAdmin.reason}` : ""}`,
+                      },
+                    ]
+                  : []),
+                // Said here too: the note over it goes with 处理好了.
+                ...(data.deducted
+                  ? [
+                      {
+                        label: "扣回",
+                        value: `${fishText(data.deducted.amountMinor)} 🐟，${clockSeconds(data.deducted.createdAt)}`,
                       },
                     ]
                   : []),
@@ -373,7 +387,7 @@ export function TopupDetail({ item }: { item: AdminTopupItem }) {
               onClosed={() => setError(null)}
               busy={busy === "settle"}
               title="这笔处理好了？"
-              text="它不再列在“待处理”里，状态和这个人的🐟额都不变。以后查单再查到问题，会重新列出来。"
+              text="它不再列在“要处理”里，状态和这个人的🐟额都不变。以后查单再查到问题，会重新列出来。"
               error={error}
               actions={
                 <>
@@ -405,9 +419,12 @@ export function TopupDetail({ item }: { item: AdminTopupItem }) {
                 amount: (topup.creditMinor / 100).toFixed(2),
                 reason: refundedReason(topup.businessNo),
               }}
-              onDone={() => {
+              onDone={(made) => {
+                // A 补加 made here instead took nothing back.
+                if (made.direction !== "deduct") return;
+                setTaken(true);
                 void actions.settle(topup.id, "reversed").catch(() => {
-                  // It stays in 待处理, saying it was taken back: 处理好了
+                  // It stays in 要处理, saying it was taken back: 处理好了
                   // there does the rest.
                 });
               }}
@@ -463,9 +480,10 @@ export function Topups({ search }: { search: AdminSearch }) {
   return (
     <div className="grid gap-3">
       <BalanceTools
+        status="all"
         search={search}
         noun="转入"
-        placeholder="用户名、业务号或者 Credit 订单号"
+        placeholder="用户名、本站业务号或 Credit 订单号"
         filters={filters}
         total={total}
         busy={query.isPlaceholderData}
@@ -474,7 +492,9 @@ export function Topups({ search }: { search: AdminSearch }) {
         query={query}
         items={items}
         total={total}
+        listKey={JSON.stringify([search.q, search.anomaly, state])}
         chosen={chosen.data && { ...chosen.data, id: chosen.data.topup.id }}
+        chosenRead={chosen}
         noun="转入"
         empty={
           narrowed ? (
@@ -484,7 +504,7 @@ export function Topups({ search }: { search: AdminSearch }) {
           )
         }
         row={(item) => <TopupRowBody item={item} />}
-        detail={(item) => <TopupDetail item={item} />}
+        detail={(item) => <TopupDetail key={item.id} item={item} />}
       />
     </div>
   );

@@ -13,7 +13,7 @@ import type { ApiBindings } from "../env";
 import { originalPaymentSql } from "../payments/current";
 import { adminTipsOf } from "../tips/cards";
 import { isAdministrator } from "./authorization";
-import { asInt, type BindValue, like, page, rowsWithTotal } from "./query";
+import { asInt, type BindValue, contains, page, rowsWithTotal } from "./query";
 
 /** 最近登录, or the sign-up for someone never seen since. */
 const lastSeen = "COALESCE(u.last_login_at,u.created_at)";
@@ -83,9 +83,10 @@ export async function listUsers(
   const q = (query.q ?? "").trim();
   if (q) {
     where.push(
-      "(u.id=? OR u.external_id=? OR u.username LIKE ? ESCAPE '\\' OR u.display_name LIKE ? ESCAPE '\\')",
+      `(u.id=? OR u.external_id=? OR ${contains("u.username")} OR ${contains("u.display_name")})`,
     );
-    values.push(q, q, like(q), like(q));
+    // A username as every page writes it: "@name".
+    values.push(q, q, q.replace(/^@(?=.)/u, ""), q);
   }
   if (query.state === "active") where.push("u.active=1");
   if (query.state === "disabled") where.push("u.active=0");

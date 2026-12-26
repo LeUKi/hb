@@ -19,7 +19,7 @@ import {
   asInt,
   type BindValue,
   type Cursor,
-  like,
+  contains,
   page,
   parseOptionalSafeInt,
 } from "./query";
@@ -175,13 +175,13 @@ function wordSearch(
   const named = keysNamed(moves, q);
   return {
     sql: `AND (${[
-      ...columns.map((column) => `${column} LIKE ? ESCAPE '\\'`),
+      ...columns.map((column) => contains(column)),
       `${id}=?`,
       ...(named.length > 0
         ? [`c.action IN (${named.map(() => "?").join(",")})`]
         : []),
     ].join(" OR ")})`,
-    values: [...columns.map(() => like(q)), q, ...named],
+    values: [...columns.map(() => q), q, ...named],
   };
 }
 
@@ -422,8 +422,8 @@ export async function audit(
       : [
           {
             sql: `AND (c.actor_user_id=? OR EXISTS(SELECT 1 FROM users a
-              WHERE a.id=c.actor_user_id AND a.display_name LIKE ? ESCAPE '\\'))`,
-            values: [actor, like(actor)],
+              WHERE a.id=c.actor_user_id AND ${contains("a.display_name")}))`,
+            values: [actor, actor],
           },
         ]),
     ...(cursor === null

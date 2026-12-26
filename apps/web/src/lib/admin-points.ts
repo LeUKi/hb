@@ -167,6 +167,22 @@ export function useSettledPayouts(systemId: string) {
   };
 }
 
+/**
+ * One press at a time: a second click in the same moment comes before the
+ * button is drawn busy, and would send it twice (the second answered 已经变了
+ * over a first that went through). `done` lets go of it.
+ */
+export function useOnePress() {
+  const pressed = useRef(false);
+  return (send: (done: () => void) => void) => {
+    if (pressed.current) return;
+    pressed.current = true;
+    send(() => {
+      pressed.current = false;
+    });
+  };
+}
+
 /** 要处理的 with the payouts settled from it kept where they were. */
 export function withSettled(items: PayoutRecord[], settled: SettledPayout[]) {
   const kept = settled.flatMap(({ payout, index }) =>

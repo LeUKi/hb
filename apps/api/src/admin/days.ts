@@ -20,7 +20,7 @@ import { BEIJING_OFFSET_MS } from "../runtime/day";
 // read again, from the 红包 that could have been taken since. What failed is
 // taken off later: a share waits up to three days for its sender's balance
 // before it ends 发放失败 (payout-stop-design §1), so failures are counted
-// again for the last FAILURE_DAYS.
+// again from FAILURE_DAYS before the last reading, however long ago it was.
 //
 // Kept in rank_snapshots, in a row of its own (board 'site', range 'days'):
 // a cache, as the 排行榜's rows are, that is worked out again should it go.
@@ -130,7 +130,12 @@ async function readDays(
   // Everything from the first day that is missing: after a while away, a few.
   let from = first;
   while (over.has(from)) from += 1;
-  const failedFrom = Math.max(first, Math.min(from, today - FAILURE_DAYS + 1));
+  const failedFrom = kept
+    ? Math.max(
+        first,
+        Math.min(from, dayNumber(kept.computedAt) - FAILURE_DAYS + 1),
+      )
+    : first;
   const queries = daysQueries(dayStart(from), dayStart(failedFrom), now);
   type Counted = { day: number } & Record<string, number | null>;
   const [opened, claims, users, failed] = (

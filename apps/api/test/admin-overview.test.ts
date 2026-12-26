@@ -236,6 +236,36 @@ describe("概览 · the last 30 days", () => {
     expect(rebuilt.days).toEqual(next.days);
   });
 
+  it("takes off what failed while nobody looked: the days before the last reading are counted again too", async () => {
+    await forget();
+    const author = await person(NOON - 20 * DAY);
+    const of = await hongbao(author, NOON - 2 * DAY);
+    const failing = await take(
+      of,
+      await person(NOON - 9 * DAY),
+      NOON - DAY,
+      900,
+      "waiting",
+    );
+    const read = async (now: number) =>
+      (await adminDays(env, now)).days.find(
+        (item) => item.day === "2027-01-14",
+      );
+    const was = await read(NOON);
+    // It ends two days on; 概览 is not opened again for ten.
+    await env.DB.prepare("UPDATE payment_tasks SET status='failed' WHERE id=?")
+      .bind(failing)
+      .run();
+    const is = await read(NOON + 10 * DAY);
+    expect(is?.failed).toBe((was?.failed ?? 0) + 1);
+    expect(Math.round((Number(was?.amount) - Number(is?.amount)) * 100)).toBe(
+      900,
+    );
+    // As when it is all worked out anew.
+    await forget();
+    expect(await read(NOON + 10 * DAY)).toEqual(is);
+  });
+
   it("comes to the same from the few 红包 since yesterday as from all of them", async () => {
     await forget();
     const author = await person(NOON - 20 * DAY);
@@ -419,6 +449,62 @@ describe("概览 · 维护任务", () => {
     const last = now;
     now += 16 * 60_000;
     expect(await jobsOf(job)).toMatchObject({ state: "late", since: last });
+  });
+
+  it("does not call a failed job well while it runs again, only once it has", async () => {
+    const job = `again-${crypto.randomUUID()}`;
+    vi.spyOn(console, "log").mockImplementation(() => undefined);
+    let now = NOON;
+    vi.spyOn(Date, "now").mockImplementation(() => now);
+    const run = (work: () => Promise<unknown>) =>
+      runScheduledJobs(env.DB, now, [{ name: job, run: work }]);
+    const failedAt = now;
+    await run(async () => {
+      throw new Error("no");
+    });
+    now += 5 * 60_000;
+    // While the next one runs, and when it has ended well.
+    let during: Awaited<ReturnType<typeof jobsOf>>;
+    await run(async () => {
+      during = await jobsOf(job);
+    });
+    expect(during).toMatchObject({
+      state: "failed",
+      since: failedAt,
+      finishedAt: null,
+      failure: { at: failedAt, cause: "other" },
+    });
+    expect(await jobsOf(job)).toMatchObject({
+      state: "ok",
+      failure: { at: failedAt, cause: "other" },
+    });
+    // Well again, and running once more: still well.
+    now += 5 * 60_000;
+    await run(async () => {
+      during = await jobsOf(job);
+    });
+    expect(during).toMatchObject({ state: "ok", failure: { at: failedAt } });
+  });
+
+  it("says a job that no longer comes has stopped, whatever its last run came to", async () => {
+    const job = `stopped-${crypto.randomUUID()}`;
+    vi.spyOn(console, "log").mockImplementation(() => undefined);
+    let now = NOON;
+    vi.spyOn(Date, "now").mockImplementation(() => now);
+    await runScheduledJobs(env.DB, now, [
+      {
+        name: job,
+        run: async () => {
+          throw new Error("no");
+        },
+      },
+    ]);
+    now += 16 * 60_000;
+    expect(await jobsOf(job)).toMatchObject({
+      state: "late",
+      since: NOON,
+      failure: { at: NOON, cause: "other" },
+    });
   });
 
   it("reads a failure written before its cause was kept", async () => {

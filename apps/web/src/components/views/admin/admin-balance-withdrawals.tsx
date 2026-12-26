@@ -1,6 +1,6 @@
 import { ADMIN_WITHDRAWAL_SLOW_MS, type WithdrawalWait } from "@hb/contracts";
-import { AlertTriangle, ChevronRight, Clock, X } from "lucide-react";
-import { type ReactNode, useId, useState } from "react";
+import { AlertTriangle, ChevronRight, Clock } from "lucide-react";
+import { type ReactNode, useState } from "react";
 import {
   type AdminWithdrawalItem,
   useAdminBalanceList,
@@ -11,7 +11,6 @@ import { cn } from "../../../lib/cn";
 import { clockLabel, clockSeconds } from "../../../lib/roster-time";
 import type { AdminSearch } from "../../../router";
 import { Callout, EmptyNote } from "../../page/page";
-import { WindowDialog } from "../../shell/window-dialog";
 import { Avatar } from "../../ui/avatar";
 import { Button } from "../../ui/button";
 import { CopyButton } from "../../ui/copy-button";
@@ -27,14 +26,14 @@ import {
   BalanceTools,
   chosenOf,
 } from "./admin-balance-list";
-import { DetailPart, DetailRows } from "./admin-frame";
+import { DetailDialog, DetailPart, DetailRows } from "./admin-frame";
 import { AdminLink, UserLink } from "./admin-links";
 
 /** A 转出 发放中, by what holds it, and whether it goes on by itself. */
 const waitTitle: Record<WithdrawalWait, string> = {
   queued: "在排队",
   quota: "等明天的额度，会自己继续",
-  funds: "平台账户的 LDC 不够，要补",
+  funds: "平台应用余额不足，要补",
   credentials: "密钥被拒，要换",
   checking: "结果还不清楚，正在查",
   attention: "和 Credit 站对不上，要核对",
@@ -54,9 +53,9 @@ function WaitText({
 }): ReactNode {
   switch (wait) {
     case "quota":
-      return `平台账户今天能发的额度用完了，${resumeAt ? clockLabel(resumeAt) : "明天 0 点"}以后会接着发，不用处理。`;
+      return `平台应用今天能发的额度用完了，${resumeAt ? clockLabel(resumeAt) : "明天 0 点"}以后会接着发，不用处理。`;
     case "funds":
-      return "平台账户里能用的 LDC 不够，转入的 LDC 要等 Credit 站结算以后才能用。在 Credit 站补足以后，会自己接着发。";
+      return "平台应用里能用的 LDC 不够，转入的 LDC 要等 Credit 站结算以后才能用。在 Credit 站补足以后，会自己接着发。";
     case "credentials":
       return (
         <>
@@ -78,8 +77,8 @@ function WaitText({
 
 const failureText = {
   recipient: "Credit 站里找不到这个账户（没登录过 Credit 站，或者改过用户名）",
-  self_payment: "不能分发给平台应用自己的账户",
-  configuration: "Credit 站说支付配置不存在",
+  self_payment: "不能发给平台应用自己的账户",
+  configuration: "Credit 站说支付设置不存在",
   validation: "Credit 站没有接受这个数量",
 } as const;
 
@@ -87,27 +86,27 @@ const attemptText = {
   operation: { send: "发送", query: "查单" } as Record<string, string>,
   outcome: {
     succeeded: "成功",
-    rejected: "被拒",
-    unknown: "不明",
+    rejected: "被拒绝",
+    unknown: "结果不明",
     started: "进行中",
   } as Record<string, string>,
   reason: {
     quota: "额度用完",
     funds: "余额不足",
-    credentials: "凭证",
-    recipient: "收款人不存在",
-    self_payment: "不能发给自己",
-    configuration: "支付配置",
-    validation: "参数被拒",
+    credentials: "密钥没有通过",
+    recipient: "找不到收款人的账户",
+    self_payment: "收款人就是付款的账号",
+    configuration: "支付设置有问题",
+    validation: "订单内容没被接受",
     checking_not_found: "查不到订单",
-    upstream_pending: "未完成",
-    network: "网络",
-    timeout: "超时",
-    http: "HTTP 错误",
-    conflict: "对不上",
-    throttled: "限流",
-    interrupted: "中断",
-    unknown: "不明",
+    upstream_pending: "Credit 站还没处理完",
+    network: "连不上 Credit 站",
+    timeout: "Credit 站没有回应",
+    http: "Credit 站出错",
+    conflict: "订单内容对不上",
+    throttled: "请求太频繁",
+    interrupted: "中途断开",
+    unknown: "结果不明",
   } as Record<string, string>,
 };
 
@@ -261,7 +260,7 @@ export function WithdrawalDetail({
                 },
                 {
                   label: "Credit 订单号",
-                  value: withdrawal.externalOrderId ?? "尚未收到",
+                  value: withdrawal.externalOrderId ?? "还没收到",
                 },
                 { label: "平台应用", value: data.clientId },
                 {
@@ -358,7 +357,6 @@ export function WithdrawalButton({
   className?: string;
 }) {
   const [open, setOpen] = useState(false);
-  const titleId = useId();
   return (
     <>
       <Button
@@ -371,29 +369,9 @@ export function WithdrawalButton({
         看这笔转出
         <ChevronRight aria-hidden="true" />
       </Button>
-      <WindowDialog
-        open={open}
-        onClose={() => setOpen(false)}
-        labelledBy={titleId}
-      >
-        <div className="grid gap-4 p-5">
-          <div className="flex items-center justify-between gap-3">
-            <h2 id={titleId} className="text-lg font-semibold text-ink">
-              转出详情
-            </h2>
-            <Button
-              variant="ghost"
-              size="icon-sm"
-              aria-label="关闭"
-              className="-mr-2 shrink-0"
-              onClick={() => setOpen(false)}
-            >
-              <X />
-            </Button>
-          </div>
-          <WithdrawalDetail id={id} paymentLink={!fromPayment} />
-        </div>
-      </WindowDialog>
+      <DetailDialog open={open} onClose={() => setOpen(false)} title="转出详情">
+        <WithdrawalDetail id={id} paymentLink={!fromPayment} />
+      </DetailDialog>
     </>
   );
 }
@@ -459,9 +437,10 @@ export function Withdrawals({ search }: { search: AdminSearch }) {
   return (
     <div className="grid gap-3">
       <BalanceTools
+        status="withdrawals"
         search={search}
         noun="转出"
-        placeholder="用户名、收款人、业务号或者 Credit 订单号"
+        placeholder="用户名、收款人、本站业务号或 Credit 订单号"
         filters={filters}
         total={total}
         busy={query.isPlaceholderData}
@@ -470,9 +449,11 @@ export function Withdrawals({ search }: { search: AdminSearch }) {
         query={query}
         items={items}
         total={total}
+        listKey={JSON.stringify([search.q, search.anomaly, state, type])}
         chosen={
           chosen.data && { ...chosen.data, id: chosen.data.withdrawal.id }
         }
+        chosenRead={chosen}
         noun="转出"
         empty={
           narrowed ? (

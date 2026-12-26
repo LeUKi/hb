@@ -369,7 +369,18 @@ export const commands: Command[] = [
     icon: Settings2,
     requires: "admin",
     visibleTo: (role) => role === "admin",
-    keys: ["admin", "管理", "网站管理", "后台", "guanli", "gl", "houtai", "ht"],
+    keys: [
+      "admin",
+      "管理",
+      "网站管理",
+      "后台",
+      "概览",
+      "guanli",
+      "gl",
+      "houtai",
+      "ht",
+      "gailan",
+    ],
   },
   {
     id: "help",
@@ -549,6 +560,13 @@ function score(command: Command, query: string) {
   return 0;
 }
 
+/**
+ * The most a page of 网站管理 can score: under every command found by a word
+ * of its own. 红包 is all of that page's name but only the start of
+ * 红包记录's, which is what the 站长 means as anyone does.
+ */
+const ADMIN_PAGE_SCORE = 59;
+
 /** Visible commands ranked for a query (empty query: registry order). */
 export function matchCommands(
   query: string,
@@ -561,7 +579,13 @@ export function matchCommands(
   );
   if (!query) return visible.slice(0, limit);
   return visible
-    .map((command, index) => ({ command, index, score: score(command, query) }))
+    .map((command, index) => ({
+      command,
+      index,
+      score: adminPages.includes(command)
+        ? Math.min(score(command, query), ADMIN_PAGE_SCORE)
+        : score(command, query),
+    }))
     .filter((entry) => entry.score > 0)
     .sort((a, b) => b.score - a.score || a.index - b.index)
     .slice(0, limit)

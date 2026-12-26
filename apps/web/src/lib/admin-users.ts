@@ -98,18 +98,25 @@ export function useStopUserToken(userId: string) {
   });
 }
 
-/** 刷新 on 用户 with someone open: their detail and the tab on screen. */
+/**
+ * 刷新 on 用户 with someone open: their detail and the tab on screen, 发出's
+ * latest 红包 with it (the 红包 list of theirs, kept under its own key).
+ */
 export function useRefreshAdminUser(userId: string | null) {
   const identity = useAdminIdentity();
   const queryClient = useQueryClient();
   if (userId === null) return null;
-  const again = (...rest: string[]) =>
+  const again = (...rest: unknown[]) =>
     queryClient.refetchQueries({
-      queryKey: adminKey(identity, ...rest, userId),
+      queryKey: adminKey(identity, ...rest),
       type: "active",
     });
   return {
     refetch: () =>
-      Promise.all([again("users", "detail"), again("balance", "user")]),
+      Promise.all([
+        again("users", "detail", userId),
+        again("balance", "user", userId),
+        again("activities", { authorId: userId }),
+      ]),
   };
 }

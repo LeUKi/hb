@@ -49,8 +49,10 @@ test.describe("网站管理", () => {
       ),
     ).toBeVisible();
     // 上次发送, however far back, and what the upstream said to it.
-    await expect(pane.getByText(/结果未知 · HTTP 400/)).toBeVisible();
-    await expect(pane.getByText("对方说：数据库忙，请稍后再试")).toBeVisible();
+    await expect(pane.getByText(/结果不明 · HTTP 400/)).toBeVisible();
+    await expect(
+      pane.getByText("Credit 站说：数据库忙，请稍后再试"),
+    ).toBeVisible();
   });
 
   // 发放失败转入🐟额 (docs/claim-convert-design.md §2.2, §8.6).
@@ -169,7 +171,7 @@ test.describe("网站管理", () => {
       "15.98 🐟",
       "到期自动",
       "转入失败",
-      "小满（@xiaoman）",
+      "小满 @xiaoman",
       "站长的 Credit 账户",
       "@owner",
     ])
@@ -268,7 +270,7 @@ test.describe("网站管理", () => {
     // Not among the rows, and open all the same; its people and 红包 lead on.
     const pane = page.getByRole("complementary", { name: "详情" });
     await expect(
-      pane.getByRole("link", { name: "小蓝（@xiaoman）" }),
+      pane.getByRole("link", { name: "小蓝 @xiaoman" }),
     ).toHaveAttribute("href", "/admin/users?id=user-9");
     await expect(pane.getByRole("link", { name: "周末红包" })).toHaveAttribute(
       "href",
@@ -336,7 +338,156 @@ test.describe("网站管理", () => {
     await expect(pane.getByText("前面一笔结果不明")).toBeVisible();
     await expect(pane.getByText("前面还有 12 笔。")).toBeVisible();
     await pane.getByRole("link", { name: "最前面那笔" }).click();
-    await expect(pane.getByText("小绿（@xiaoman）")).toBeVisible();
+    await expect(pane.getByText("小绿 @xiaoman")).toBeVisible();
+  });
+
+  test("结果核对中的行说在核对什么：上次没发出的原因、结果不明，不写成在等余额；没发过的下一步是发送", async ({
+    page,
+  }) => {
+    await mockSession(page, admin);
+    const row = (
+      last: number,
+      recipientDisplayName: string,
+      extra: Parameters<typeof payment>[0],
+    ) =>
+      payment({
+        id: `11111111-2222-4333-8444-5555555555${last}`,
+        status: "reconciling",
+        recipientDisplayName,
+        ...extra,
+      });
+    const until = Date.now() + 48 * hour;
+    const never = row(90, "小青", {
+      status: "pending",
+      reason: null,
+      nextRunAt: Date.now() - 2 * hour,
+    });
+    const said: [ReturnType<typeof payment>, string | null][] = [
+      [
+        row(91, "小红", { reason: "funds", unknownOutcome: true }),
+        "结果不明，上次重发时余额不足",
+      ],
+      [
+        row(92, "小橙", { reason: "quota" }),
+        "上次因为额度用完没发出，正在核对",
+      ],
+      [
+        row(93, "小黄", {
+          reason: "checking_not_found",
+          unknownOutcome: true,
+          hold: { by: "unknown", paymentId: null, until: null },
+        }),
+        "还没查到订单，继续核对",
+      ],
+      [
+        row(94, "小绿", {
+          reason: "resend",
+          hold: { by: "funds", paymentId: never.id, until },
+        }),
+        "等商户补足余额，先核对再发",
+      ],
+      [
+        row(95, "小蓝", {
+          reason: "credentials",
+          hold: { by: "credentials", paymentId: null, until: null },
+        }),
+        "商户密钥没有通过检查，核对不了",
+      ],
+      [row(96, "小紫", { status: "waiting", reason: "funds" }), "商户余额不足"],
+      // A 转出 is sent by the 站长's own app, not by a 红包作者's merchant.
+      [
+        row(98, "小白", {
+          source: "withdrawal",
+          status: "waiting",
+          reason: "funds",
+          hold: { by: "funds", paymentId: never.id, until: null },
+        }),
+        "平台应用余额不足，要补",
+      ],
+      // On its way: what it last met is over.
+      [row(97, "小灰", { status: "sending", reason: "funds" }), null],
+    ];
+    await answer(page, "payments", () =>
+      list([never, ...said.map(([item]) => item)]),
+    );
+    await answer(page, `payments/${never.id}`, () => {
+      const detail = paymentDetail();
+      return {
+        ...detail,
+        payment: {
+          ...detail.payment,
+          ...never,
+          attemptCount: 0,
+          // As the row starts out: there is nothing to look up yet.
+          nextAction: "query",
+          lastSend: null,
+        },
+      };
+    });
+    await openApp(page, "/admin/payments?state=open");
+    for (const [item, words] of said) {
+      const shown = page.getByRole("button", {
+        name: new RegExp(`${item.recipientDisplayName}.*(周末红包|转出)`),
+      });
+      if (words) await expect(shown).toContainText(words);
+      else await expect(shown).not.toContainText("余额不足");
+    }
+    await page.getByRole("button", { name: /小青/ }).click();
+    const pane = page.getByRole("complementary", { name: "详情" });
+    await expect(
+      pane.getByText("等待按计划发送", { exact: true }),
+    ).toBeVisible();
+    await expect(pane.getByText(/核对原订单/)).toHaveCount(0);
+
+    // 筛选's 清除 leaves the strip over the list where it is.
+    await page.getByRole("button", { name: "筛选", exact: true }).click();
+    const filters = page.getByRole("dialog", { name: "筛选付款" });
+    await filters
+      .getByRole("group", { name: "排序" })
+      .getByText("最早的在前")
+      .click();
+    await expect(page).toHaveURL(/state=open.*sort=oldest/);
+    await filters.getByRole("button", { name: "清除" }).click();
+    await expect(page).not.toHaveURL(/sort=/);
+    await expect(page).toHaveURL(/state=open/);
+  });
+
+  test("最前面那笔还在读的时候去了别的页：读完不再动地址", async ({ page }) => {
+    await mockSession(page, admin);
+    const front = payment({ id: "11111111-2222-4333-8444-555555555580" });
+    const behind = payment({
+      status: "pending",
+      reason: null,
+      hold: { by: "line", paymentId: front.id, until: null },
+    });
+    await answer(page, "payments", () => list([behind]));
+    await answer(page, "users", () => list([]));
+    const detailOf = (item: typeof front) => {
+      const detail = paymentDetail();
+      return { ...detail, payment: { ...detail.payment, ...item } };
+    };
+    await answer(page, `payments/${behind.id}`, () => detailOf(behind));
+    let release = () => {};
+    const held = new Promise<void>((done) => {
+      release = done;
+    });
+    await page.route(`**/api/admin/payments/${front.id}`, async (route) => {
+      await held;
+      await route.fulfill({ json: detailOf(front) });
+    });
+    await openApp(page, `/admin/payments?id=${behind.id}`);
+    const pane = page.getByRole("complementary", { name: "详情" });
+    const read = page.waitForResponse(`**/api/admin/payments/${front.id}`);
+    await pane.getByRole("link", { name: "最前面那笔" }).click();
+    await page
+      .getByRole("navigation", { name: "管理入口" })
+      .getByRole("link", { name: "用户" })
+      .click();
+    await expect(page).toHaveURL(/\/admin\/users$/);
+    release();
+    await read;
+    await page.waitForTimeout(300);
+    await expect(page).toHaveURL(/\/admin\/users$/);
   });
 
   test("商户：停住的在前，写在等什么、从什么时候起，点进去是它没发完的付款", async ({
@@ -371,13 +522,20 @@ test.describe("网站管理", () => {
       label: "小满的集市应用",
       open: 1,
     });
+    const wrong = merchant({
+      id: "bbbbbbbb-1111-4222-8333-666666666666",
+      label: "小蓝的集市应用",
+      open: 2,
+      attention: 2,
+    });
+    let sending = true;
     await answer(
       page,
       "merchants",
       (): AdminMerchantList => ({
-        items: [short, moving],
+        items: [short, moving, wrong],
         more: false,
-        sending: true,
+        sending,
         readAt: Date.now(),
       }),
     );
@@ -391,7 +549,6 @@ test.describe("网站管理", () => {
           people: 4,
           activities: [{ id: activityId, title: "周末红包", count: 5 }],
           activitiesFrom: null,
-          front: payment(),
         },
         sending: true,
       }),
@@ -414,7 +571,12 @@ test.describe("网站管理", () => {
       .getByRole("group", { name: "看哪些商户" })
       .getByText("全部没发完的")
       .click();
-    await expect(page.getByText("小满的集市应用")).toBeVisible();
+    const going = page.getByRole("button", { name: /小满的集市应用/ });
+    await expect(going).toContainText("正常发放");
+    // Nothing left in its line: only what went wrong.
+    await expect(
+      page.getByRole("button", { name: /小蓝的集市应用/ }),
+    ).toContainText("发放异常");
 
     await row.click();
     const pane = page.getByRole("complementary", { name: "详情" });
@@ -425,6 +587,26 @@ test.describe("网站管理", () => {
       .poll(() => queries.at(-1)?.toString())
       .toBe(`status=open&sort=oldest&merchantId=${short.id}`);
     await expect(page.getByText("商户：默认商户")).toBeVisible();
+
+    // To its merchant again: the id in the address is not asked for as a
+    // payment's in between.
+    const asked: string[] = [];
+    page.on("request", (request) => {
+      asked.push(new URL(request.url()).pathname);
+    });
+    await answer(page, `payments/${payment().id}`, paymentDetail);
+    await page.getByRole("button", { name: /小满.*周末红包/ }).click();
+    await pane.getByRole("link", { name: "默认商户" }).click();
+    await expect(pane.getByText("12.50 LDC，发给 4 个人")).toBeVisible();
+    expect(asked).toContain(`/api/admin/payments/${payment().id}`);
+    expect(asked).not.toContain(`/api/admin/payments/${short.id}`);
+
+    // Real payments switched off: none is said to go out.
+    sending = false;
+    await openApp(page, "/admin/payments?part=merchants&filter=all");
+    await expect(page.getByText("网站的真实付款现在关着")).toBeVisible();
+    await expect(going).toContainText("付款关着");
+    await expect(page.getByText("正常发放")).toHaveCount(0);
   });
 });
 

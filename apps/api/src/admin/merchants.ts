@@ -14,7 +14,6 @@ import {
   type MerchantState,
   merchantStates,
 } from "./merchant-stops";
-import { paymentItems } from "./payments";
 import { asInt } from "./query";
 
 /** More merchants than this with open payments at once is an incident. */
@@ -148,13 +147,8 @@ export async function merchantDetail(
   ]);
   if (!row)
     throw new ActivityError(404, "ADMIN_MERCHANT_NOT_FOUND", "未找到商户。");
-  const state = states.get(id);
   const attention = asInt(sums?.attention ?? 0);
   const total = asInt(sums?.open ?? 0);
-  const [front] = await paymentItems(
-    env,
-    state?.frontId ? [state.frontId] : [],
-  );
   return {
     merchant: {
       ...itemFrom(
@@ -164,13 +158,12 @@ export async function merchantDetail(
           attention,
           oldestAt: sums?.oldestAt ?? null,
         },
-        state,
+        states.get(id),
       ),
       openAmount: formatAmount(asInt(sums?.amount ?? 0)),
       people: asInt(sums?.people ?? 0),
       activities: activities.results,
       activitiesFrom: total > FRONT_MAX ? FRONT_MAX : null,
-      front: front ?? null,
     },
     sending: allowsRealSending(env, controls),
   };

@@ -179,6 +179,11 @@ describe("操作记录", () => {
       expect((await found(q)).items.map((entry) => entry.type)).toEqual([
         "roadmap",
       ]);
+    // A whole title: longer than any pattern D1 takes for LIKE (50 bytes).
+    const title = "站长改过的需求标题写得很长很长，超过十七个汉字 Dark mode";
+    await moved("edit", title, null, at + 3);
+    for (const q of [title, title.toUpperCase()])
+      expect((await found(q)).total).toBe(1);
     // As typed, not as a pattern.
     expect((await found("%")).total).toBe(0);
     expect((await found("没有这样的事")).items).toEqual([]);

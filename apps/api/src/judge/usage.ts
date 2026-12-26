@@ -220,7 +220,7 @@ export async function judgeUsageReport(
       monthStartMs(now),
       month,
     ),
-    // 停在出错的: of the 红包 still running only (activities_running_idx),
+    // 出错暂停的: of the 红包 still running only (activities_running_idx),
     // so the read stays as small as they are, however many have ended.
     env.DB.prepare(`SELECT a.id, a.title, a.author_id AS userId, u.username, u.display_name AS displayName,
         u.avatar_url AS avatarUrl, a.claimed_count AS claimed, a.total_count AS total, c.paused_at AS pausedAt
