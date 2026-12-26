@@ -7,14 +7,27 @@
  * A small canvas over the element, gone with the last speck: nothing is
  * drawn at rest. No React, so a click handler or an effect calls it.
  */
-const colors = ["#f3c65f", "#e4ab3c", "#cf8f2f", "#ffe3a0"];
+const goldColors = ["#f3c65f", "#e4ab3c", "#cf8f2f", "#ffe3a0"];
+const goldRing = "#e9bd62";
 /** Room around the element for the specks to fall in. */
 const ROOM = 96;
 const LIFE = 0.9;
 
+type GoldOptions = {
+  pieces?: number;
+  /**
+   * Other colours than gold, the ring in the first of them: a 打赏卡 is
+   * never the 红包's gold, so its specks are its own palette's
+   * (docs/tip-design.md §4).
+   */
+  colors?: string[];
+  /** It falls to the end even when the element goes (a page left at once). */
+  outlive?: boolean;
+};
+
 export function dropGold(
   element: Element | null | undefined,
-  { pieces = 26 }: { pieces?: number } = {},
+  { pieces = 26, colors, outlive = false }: GoldOptions = {},
 ) {
   if (
     !element?.isConnected ||
@@ -46,6 +59,9 @@ export function dropGold(
   if (!context) return;
   document.body.append(canvas);
 
+  const own = colors?.filter(Boolean);
+  const specks = own?.length ? own : goldColors;
+  const ringColor = own?.[0] ?? goldRing;
   const x = width / 2;
   const y = height / 2;
   // Off the element's edge, so a wide button sheds along its whole width.
@@ -59,7 +75,7 @@ export function dropGold(
       vy: Math.sin(angle) * speed - 110,
       size: 2.5 + Math.random() * 3,
       turn: 8 + Math.random() * 10,
-      color: colors[index % colors.length] ?? "#f3c65f",
+      color: specks[index % specks.length] ?? goldRing,
     };
   });
   const ring = Math.min(box.height / 2 + 2, box.width / 2 + 2, 28);
@@ -70,7 +86,7 @@ export function dropGold(
     // Late frames (or another tab) shorten it rather than play it late.
     const step = Math.min(0.05, Math.max(0, time - last) / 1000);
     last = time;
-    if (age > LIFE || !element.isConnected) {
+    if (age > LIFE || (!outlive && !element.isConnected)) {
       canvas.remove();
       return;
     }
@@ -80,7 +96,7 @@ export function dropGold(
     if (spread < 1) {
       const grow = (1 - (1 - spread) ** 3) * 22;
       context.globalAlpha = 0.85 * (1 - spread) ** 1.4;
-      context.strokeStyle = "#e9bd62";
+      context.strokeStyle = ringColor;
       context.lineWidth = Math.max(0.4, 3 * (1 - spread));
       context.beginPath();
       context.roundRect(
@@ -112,4 +128,34 @@ export function dropGold(
     requestAnimationFrame(draw);
   };
   requestAnimationFrame(draw);
+}
+
+/**
+ * dropGold for something the server has just confirmed: after `delay`, and
+ * only once the page is looked at (the payer was in Credit 站's tab when it
+ * went through). Returns what calls it off, for an effect to clean up with.
+ */
+export function goldWhenSeen(
+  element: () => Element | null | undefined,
+  {
+    delay = 0,
+    onDrop,
+    ...options
+  }: GoldOptions & { delay?: number; onDrop?: () => void } = {},
+) {
+  let timer: number | undefined;
+  const wait = () => {
+    if (document.hidden) return;
+    document.removeEventListener("visibilitychange", wait);
+    timer = window.setTimeout(() => {
+      onDrop?.();
+      dropGold(element(), options);
+    }, delay);
+  };
+  document.addEventListener("visibilitychange", wait);
+  wait();
+  return () => {
+    document.removeEventListener("visibilitychange", wait);
+    window.clearTimeout(timer);
+  };
 }

@@ -52,3 +52,25 @@ export function dialogMotion(compact: boolean, reduced: boolean) {
     transition: { duration: reduced ? 0 : 0.28, ease },
   };
 }
+
+/**
+ * How everything small that hangs from what opened it comes and goes (资料卡,
+ * a menu, 在看人数, a tag's note, 用户卡片; 11-motion §3): out of its opener
+ * and back into it, all in the same time. Its transform-origin is the
+ * opener's middle, on the edge that faces it. Without `fade`, only the size:
+ * for one whose plate and panel fade themselves.
+ */
+export function popMotion(reduced: boolean, { fade = true } = {}) {
+  const hidden = fade ? { opacity: 0 } : {};
+  const shown = fade ? { opacity: 1 } : {};
+  return {
+    initial: { ...hidden, scale: reduced ? 1 : 0.92 },
+    animate: { ...shown, scale: 1 },
+    exit: {
+      ...hidden,
+      scale: reduced ? 1 : 0.96,
+      transition: { duration: reduced ? 0 : 0.12, ease },
+    },
+    transition: { duration: reduced ? 0 : 0.18, ease },
+  };
+}

@@ -12,7 +12,8 @@ import {
 } from "react";
 import { createPortal } from "react-dom";
 import { cn } from "../../lib/cn";
-import { ease, useReducedMotionPref } from "../../lib/motion";
+import { useReducedMotionPref } from "../../lib/motion";
+import { popMotion } from "../shell/grow-from";
 import { radius, Squircle, SquirclePlate } from "./squircle";
 
 const MAX_WIDTH = 240;
@@ -238,16 +239,10 @@ function HintBubble({
             maxWidth: Math.min(width, place.room - 16),
             translateY: place.above ? "-100%" : 0,
             visibility: left === undefined ? "hidden" : "visible",
-            transformOrigin: place.above ? "bottom center" : "top center",
+            // The tag's middle, also when the window's edge moved the bubble.
+            transformOrigin: `${place.x - (left ?? place.x)}px ${place.above ? "100%" : "0"}`,
           }}
-          initial={{ opacity: 0, scale: reduced ? 1 : 0.96 }}
-          animate={{ opacity: 1, scale: 1 }}
-          exit={{
-            opacity: 0,
-            scale: reduced ? 1 : 0.97,
-            transition: { duration: reduced ? 0 : 0.1 },
-          }}
-          transition={{ duration: reduced ? 0 : 0.14, ease }}
+          {...popMotion(reduced)}
         >
           <SquirclePlate className="pop-plate" radius={radius.row} />
           <Squircle radius={radius.row}>

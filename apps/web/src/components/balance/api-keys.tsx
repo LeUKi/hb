@@ -9,6 +9,7 @@ import { AnimatePresence } from "motion/react";
 import { type ReactNode, useId, useRef, useState } from "react";
 import { ActivityRequestError, failureText } from "../../lib/activities";
 import { useApiKey, useApiKeyActions, useApiKeys } from "../../lib/balance";
+import { cn } from "../../lib/cn";
 import { clockSeconds } from "../../lib/roster-time";
 import type { SessionUser } from "../../lib/session";
 import { LazyListEnd, useQueryLazyList } from "../page/lazy-list";
@@ -24,6 +25,7 @@ import { WindowDialog } from "../shell/window-dialog";
 import { Button } from "../ui/button";
 import { CopyButton } from "../ui/copy-button";
 import { Field, isPlainEnter, TextInput } from "../ui/field";
+import { useArrivingRows } from "../ui/first-show";
 import { fishText } from "../ui/fish";
 import { MorphLabel } from "../ui/morph-label";
 import { ListItem, Reveal, Swap } from "../ui/reveal";
@@ -68,7 +70,7 @@ function KeyRow({
           type="button"
           aria-haspopup="dialog"
           onClick={() => onOpen(apiKey.id)}
-          className="flex w-full items-center gap-3 px-3 py-2.5 text-left transition-colors hover:bg-fill-2"
+          className="flex w-full items-center gap-3 px-3 py-2.5 press text-left hover:bg-fill-2"
         >
           <KeyRound
             className="size-[18px] shrink-0 text-ink-3"
@@ -214,6 +216,16 @@ export function ApiKeysSection({ user }: { user: SessionUser }) {
   );
 }
 
+/** A dialog's rows: up in turn as it opens; more of them open in place. */
+function DialogRows({ children }: { children: ReactNode }) {
+  const arriving = useArrivingRows();
+  return (
+    <ul className={cn("flex flex-col gap-0.5", arriving)}>
+      <AnimatePresence initial={false}>{children}</AnimatePresence>
+    </ul>
+  );
+}
+
 /** 已停用的密钥: the stopped keys, each opening its detail over this. */
 function StoppedKeysDialog({
   user,
@@ -251,11 +263,11 @@ function StoppedKeysDialog({
         </Button>
       </header>
       <div className="view-scroll min-h-0 flex-1 overflow-y-auto overscroll-contain px-3.5 pb-4">
-        <ul className="flex flex-col gap-0.5">
+        <DialogRows>
           {keys.map((key) => (
             <KeyRow key={key.id} apiKey={key} onOpen={setOpened} />
           ))}
-        </ul>
+        </DialogRows>
       </div>
       <KeyDialog user={user} id={opened} onClose={() => setOpened(null)} />
     </WindowDialog>
@@ -779,7 +791,7 @@ function KeyTransfersDialog({
         )}
       </header>
       <div className="view-scroll min-h-0 flex-1 overflow-y-auto overscroll-contain px-3.5 pb-4">
-        <ul className="flex flex-col gap-0.5">
+        <DialogRows>
           {transfers.map((transfer) => (
             <TransferRow
               key={transfer.id}
@@ -787,7 +799,7 @@ function KeyTransfersDialog({
               onOpen={setTransferId}
             />
           ))}
-        </ul>
+        </DialogRows>
         <LazyListEnd list={list} done={`共 ${count} 笔`} />
       </div>
       <TransferDetailDialog

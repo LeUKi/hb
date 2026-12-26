@@ -1,8 +1,9 @@
 import { type RaiseInput, scopeTag } from "@hb/contracts";
 import { Coins, RotateCw, UserPlus, Wallet } from "lucide-react";
-import { type ReactNode, useId, useState } from "react";
+import { type ReactNode, useId, useRef, useState } from "react";
 import { refused } from "../../lib/activities";
 import { useBalanceFunding, writeFailureText } from "../../lib/balance";
+import { dropGold } from "../../lib/gold";
 import type { HongbaoActivity, PublicView } from "../../lib/hongbao";
 import { useOwnNumbers, useRaise } from "../../lib/raise";
 import {
@@ -78,6 +79,9 @@ export function RaiseDialog({
   const [confirming, setConfirming] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [moved, setMoved] = useState<string | null>(null);
+  // The server took it: gold off the button it was opened from, once this
+  // has gone back into it (11-motion §4).
+  const added = useRef(false);
   const funding = useBalanceFunding(user.id, open);
   const raise = useRaise(activity.id, author);
   useOwnNumbers(activity.id, user.id, open && activity.own !== undefined);
@@ -138,6 +142,7 @@ export function RaiseDialog({
     try {
       await raise.mutateAsync(once.input(ask, plan.rest));
       once.settle();
+      added.current = true;
       setConfirming(false);
       onClose();
     } catch (failure) {
@@ -174,6 +179,9 @@ export function RaiseDialog({
           document
             .getElementById("roster-entry")
             ?.focus({ preventScroll: true });
+        if (added.current && document.activeElement !== document.body)
+          dropGold(document.activeElement);
+        added.current = false;
       }}
       busy={busy}
       title="加注"
@@ -221,7 +229,7 @@ export function RaiseDialog({
           ]}
         />
       )}
-      <Swap id={form.kind}>
+      <Swap id={form.kind} place={form.kind === "amount" ? 0 : 1}>
         <RaiseFields
           facts={facts}
           form={form}

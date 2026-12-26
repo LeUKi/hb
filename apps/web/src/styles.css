@@ -1191,6 +1191,14 @@
   .arrive-rows > :nth-child(n + 8) {
     animation-delay: 180ms;
   }
+  /* 名单 and the other lists that can be long (useArrivingRows): from the
+     ninth on they come with the eighth, and what is out of sight stays. */
+  .arrive-few > :nth-child(n + 9) {
+    animation-delay: 180ms;
+  }
+  .arrive-few > :nth-child(n + 15) {
+    animation: none;
+  }
   @keyframes arrive-up {
     from {
       opacity: 0;
@@ -3005,6 +3013,53 @@
     box-shadow: inset 0 1px 0 rgb(255 255 255 / 0.7);
   }
 
+  /* 名单's first three (05 §7): their number on a small gold, silver or
+     bronze disc, stamped on as the list comes up. The number itself never
+     waits for its disc. */
+  .rank-medal {
+    --medal: var(--color-gold-mark);
+    position: relative;
+    isolation: isolate;
+    display: grid;
+    place-items: center;
+    width: 1.25rem;
+    height: 1.25rem;
+    font-weight: 600;
+    color: color-mix(in srgb, var(--medal) 62%, var(--color-ink));
+  }
+  .rank-medal[data-rank="2"] {
+    --medal: var(--color-silver);
+  }
+  .rank-medal[data-rank="3"] {
+    --medal: var(--color-bronze);
+  }
+  .rank-medal::before {
+    content: "";
+    position: absolute;
+    inset: 0;
+    z-index: -1;
+    border-radius: 9999px;
+    background: color-mix(in srgb, var(--medal) 24%, transparent);
+  }
+  .arrive-rows .rank-medal::before {
+    animation: medal-stamp 280ms var(--ease-snappy) 220ms backwards;
+    @variant reduce-motion {
+      animation: none;
+    }
+  }
+  .arrive-rows .rank-medal[data-rank="2"]::before {
+    animation-delay: 270ms;
+  }
+  .arrive-rows .rank-medal[data-rank="3"]::before {
+    animation-delay: 320ms;
+  }
+  @keyframes medal-stamp {
+    from {
+      opacity: 0;
+      scale: 1.9;
+    }
+  }
+
   /* 称号: one shape (text-only squircle tags), colour per title. */
   .title-badge {
     display: inline-flex;
@@ -3456,6 +3511,51 @@ html[data-embed] .build-stamp {
 }
 @media (prefers-reduced-motion: reduce) {
   :is(.tip-dot, .tip-mine) {
+    animation: none;
+  }
+}
+
+/* 打赏卡 under the finger, and done (11-motion §1 and §4). In rules of its
+   own after the card's: they are unlayered, as those are. */
+.tip-option {
+  transition:
+    scale 300ms var(--ease-give),
+    background 0.18s var(--ease-snappy),
+    box-shadow 0.18s var(--ease-snappy);
+}
+.tip-tap {
+  transition: scale 300ms var(--ease-give);
+}
+.tip-option:active:not(:disabled) {
+  scale: 0.975;
+  transition-duration: 80ms;
+}
+.tip-tap:active {
+  scale: 0.95;
+  transition-duration: 80ms;
+}
+/* 打赏 went through: its ✓ is drawn on a disc that is stamped on. */
+.tip-done {
+  display: grid;
+  flex-shrink: 0;
+  place-items: center;
+  border-radius: 9999px;
+  color: var(--t-on);
+  background: linear-gradient(180deg, var(--t-top), var(--t-bottom));
+  animation: tip-done 300ms var(--ease-snappy) backwards;
+}
+@keyframes tip-done {
+  from {
+    scale: 1.45;
+  }
+}
+[data-motion="reduce"] :is(.tip-option, .tip-tap, .tip-done) {
+  scale: none;
+  animation: none;
+}
+@media (prefers-reduced-motion: reduce) {
+  :is(.tip-option, .tip-tap, .tip-done) {
+    scale: none;
     animation: none;
   }
 }
