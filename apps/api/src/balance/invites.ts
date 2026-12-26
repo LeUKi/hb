@@ -5,6 +5,7 @@
 // or 7 days or for good, until stopped, in their own name or another's,
 // with a 附言. Accepting gives 转入 and inviting, for good.
 import {
+  type AdminMembersQuery,
   BALANCE_LIMITS,
   type BalanceInvite,
   type BalanceInviteLink,
@@ -13,6 +14,7 @@ import {
   type BalanceInviteUser,
   type CreateInviteLinkInput,
 } from "@hb/contracts";
+import { like } from "../admin/query";
 import type { ApiBindings } from "../env";
 import { readJudgeSettings } from "../judge/settings";
 import { plusWeeklyShares } from "../quota/settings";
@@ -454,6 +456,19 @@ export async function memberOf(env: ApiBindings, userId: string) {
   };
 }
 
+/** The same for an admin, with the inviter's id: a way to them in 用户. */
+export async function adminMemberOf(env: ApiBindings, userId: string) {
+  const [member, inviter] = await Promise.all([
+    memberOf(env, userId),
+    env.DB.prepare(
+      "SELECT invited_by_user_id AS id FROM balance_members WHERE user_id=?",
+    )
+      .bind(userId)
+      .first<{ id: string | null }>(),
+  ]);
+  return member && { ...member, inviterId: inviter?.id ?? null };
+}
+
 /** 邀请记录 for admins: every invitation, newest first, 20 at a time. */
 export async function listAdminInvites(
   env: ApiBindings,
@@ -476,6 +491,9 @@ export async function listAdminInvites(
     items: items.map((row) => ({
       ...inviteView(row),
       inviter: userOf(row, "inviter"),
+      /** Their ids here: a name in the list opens that person. */
+      inviterId: row.inviter_user_id,
+      acceptedUserId: row.accepted_user_id,
     })),
     nextCursor:
       rows.results.length > 20 && last
@@ -485,13 +503,33 @@ export async function listAdminInvites(
 }
 
 /**
- * 受邀的人 for admins: everyone who may 转入, newest first, 20 at a time,
- * with who invited them, what they have and how many they invited.
+ * 开通的人 for admins: everyone who may 转入, newest first, 20 at a time,
+ * with who invited them, what they have and how many they invited; by name,
+ * by the 通用链接 they came through, or by who invited them. `total` counts
+ * those found.
  */
 export async function listAdminMembers(
   env: ApiBindings,
   before: { time: number; id: string } | null,
+  { q, invite, inviter }: Omit<AdminMembersQuery, "cursor"> = {},
 ) {
+  const where: string[] = [];
+  const values: string[] = [];
+  if (invite) {
+    where.push("m.invite_id=?");
+    values.push(invite);
+  }
+  if (inviter) {
+    where.push("m.invited_by_user_id=?");
+    values.push(inviter);
+  }
+  if (q) {
+    const name = q.replace(/^@/, "");
+    where.push(`m.user_id IN (SELECT id FROM users WHERE id=? OR external_id=?
+      OR username LIKE ? ESCAPE '\\' OR display_name LIKE ? ESCAPE '\\')`);
+    values.push(name, name, like(name), like(name));
+  }
+  const narrowed = where.map((part) => `${part} AND `).join("");
   const [rows, total] = await env.DB.batch<Record<string, unknown>>([
     env.DB.prepare(
       `SELECT m.user_id,m.created_at,
@@ -504,15 +542,19 @@ export async function listAdminMembers(
       LEFT JOIN users i ON i.id=m.invited_by_user_id
       LEFT JOIN balance_invites v ON v.id=m.invite_id
       LEFT JOIN balance_accounts a ON a.user_id=m.user_id
-      WHERE (?=0 OR m.created_at<? OR (m.created_at=? AND m.user_id<?))
+      WHERE ${narrowed}(?=0 OR m.created_at<? OR (m.created_at=? AND m.user_id<?))
       ORDER BY m.created_at DESC,m.user_id DESC LIMIT 21`,
     ).bind(
+      ...values,
       before ? 1 : 0,
       before?.time ?? 0,
       before?.time ?? 0,
       before?.id ?? "",
     ),
-    env.DB.prepare("SELECT COUNT(*) AS count FROM balance_members"),
+    env.DB.prepare(
+      `SELECT COUNT(*) AS count FROM balance_members m
+      ${where.length ? `WHERE ${where.join(" AND ")}` : ""}`,
+    ).bind(...values),
   ]);
   const found = rows?.results ?? [];
   const items = found.slice(0, 20);

@@ -63,6 +63,13 @@ export async function updateJudgeSettings(
 ) {
   const { expectedVersion, ...next } = input;
   const previous = await readJudgeSettings(env);
+  // As it was: no new version, nothing in 操作记录. A version since passed
+  // still comes back as a conflict below.
+  if (
+    previous.version === expectedVersion &&
+    snapshot(previous) === snapshot(next)
+  )
+    return previous;
   try {
     await env.DB.batch([
       env.DB.prepare(`SELECT json(CASE WHEN EXISTS(

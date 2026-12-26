@@ -5,7 +5,9 @@
 // one 红包's payouts on their own, and a search by recipient or order
 // number. The calls to the issuer show failures unless all are asked for.
 // Both see the same rows: the issuer already gets each recipient's LINUX
-// DO ID and name with the payout, and a 红包's sender is on its page.
+// DO ID and name with the payout, and a 红包's sender is on its page. Only
+// the 站长's carry this site's own ids of the people (`admin`), for the
+// links to 网站管理's other pages.
 import { ActivityError } from "../activities/errors";
 import type { ApiBindings } from "../env";
 import { BEIJING_OFFSET_MS, startOfBeijingDay } from "../runtime/day";
@@ -17,6 +19,8 @@ export const POINTS_PAYOUT_FILTERS = {
   confirmed: ["confirmed"],
   waiting: ["pending", "sending", "held", "unknown"],
   failed: ["failed"],
+  /** 没发出的: refused, or waiting for the recipient's account. */
+  unsent: ["held", "failed"],
 } as const;
 export type PointsPayoutFilter = keyof typeof POINTS_PAYOUT_FILTERS;
 
@@ -44,7 +48,10 @@ type PayoutRecordRow = {
   id: string;
   activity_id: string;
   title: string;
+  activity_deleted_at: number | null;
+  author_id: string;
   author_username: string;
+  recipient_user_id: string;
   recipient_username: string;
   recipient_external_id: string;
   amount_minor: number;
@@ -61,7 +68,8 @@ type PayoutRecordRow = {
 };
 
 const PAYOUT_SELECT = `SELECT p.rowid AS rid,p.id,p.activity_id,a.title,
-    au.username AS author_username,p.recipient_username,p.recipient_external_id,
+    a.deleted_at AS activity_deleted_at,p.author_id,au.username AS author_username,
+    p.recipient_user_id,p.recipient_username,p.recipient_external_id,
     p.amount_minor,p.out_trade_no,p.trade_no,p.status,p.reason,p.attempts,
     p.misses,p.resend_count,p.created_at,p.updated_at,p.done_at
   FROM points_payments p
@@ -90,6 +98,16 @@ function payoutOf(row: PayoutRecordRow) {
   };
 }
 
+/** The 站长's row: the people by this site's id, and a 红包 since deleted. */
+const payoutForAdmin = (row: PayoutRecordRow) => ({
+  ...payoutOf(row),
+  recipientUserId: row.recipient_user_id,
+  authorId: row.author_id,
+  activityDeleted: row.activity_deleted_at !== null,
+});
+const payoutsOf = (rows: PayoutRecordRow[], admin: boolean) =>
+  admin ? rows.map(payoutForAdmin) : rows.map(payoutOf);
+
 const newestFirst = (a: PayoutRecordRow, b: PayoutRecordRow) =>
   b.updated_at - a.updated_at || b.rid - a.rid;
 
@@ -114,6 +132,7 @@ export async function listPayoutRecords(
   filter: PointsPayoutFilter,
   before: string | undefined,
   limit = PAGE,
+  { admin = false, since = 0 }: { admin?: boolean; since?: number } = {},
 ) {
   const statuses = POINTS_PAYOUT_FILTERS[filter];
   const cursor = readCursor(before);
@@ -127,26 +146,53 @@ export async function listPayoutRecords(
     statuses.map((status) =>
       env.DB.prepare(
         `${PAYOUT_SELECT}
-          WHERE ${column}=?1 AND p.status=?2 AND p.updated_at<=?3
+          WHERE ${column}=?1 AND p.status=?2 AND p.updated_at BETWEEN ?6 AND ?3
             AND NOT (p.updated_at=?3 AND p.rowid>=?4)
           ORDER BY p.updated_at DESC, p.rowid DESC LIMIT ?5`,
-      ).bind(value, status, at, rowid, limit + 1),
+      ).bind(value, status, at, rowid, limit + 1, since),
     ),
   );
   const rows = merged(batches);
   const page = rows.slice(0, limit);
   const last = page.at(-1);
   return {
-    items: page.map(payoutOf),
+    items: payoutsOf(page, admin),
     next:
       rows.length > limit && last ? cursorOf(last.updated_at, last.rid) : null,
   };
 }
 
 /**
- * 要处理的: payouts with no known result, those waiting for the recipient
- * to open an account, and the last 7 days' that did not go — the few worth
- * a look among hundreds that simply arrived.
+ * The 站长's 要处理的: the payouts with no known result, which only they can
+ * ask about again or settle (pointsAttention counts the same ones).
+ */
+export async function unknownPayouts(env: ApiBindings, systemId: string) {
+  const rows = await env.DB.prepare(
+    `${PAYOUT_SELECT} WHERE p.system_id=?1 AND p.status='unknown'
+      ORDER BY p.updated_at DESC, p.rowid DESC LIMIT ?2`,
+  )
+    .bind(systemId, ATTENTION_MAX)
+    .all<PayoutRecordRow>();
+  return rows.results.map(payoutForAdmin);
+}
+
+/** The 站长's 近 7 天没发出: how each ended, with nothing left to do. */
+export function unsentPayouts(
+  env: ApiBindings,
+  systemId: string,
+  before: string | undefined,
+  limit = PAGE,
+) {
+  return listPayoutRecords(env, { systemId }, "unsent", before, limit, {
+    admin: true,
+    since: Date.now() - 7 * DAY_MS,
+  });
+}
+
+/**
+ * The issuer's 要处理的: payouts with no known result, those waiting for the
+ * recipient to open an account, and the last 7 days' that did not go — the
+ * few worth a look among hundreds that simply arrived.
  */
 export async function attentionPayouts(env: ApiBindings, systemId: string) {
   const since = Date.now() - 7 * DAY_MS;
@@ -170,6 +216,7 @@ export async function attentionPayouts(env: ApiBindings, systemId: string) {
 type HongbaoRow = {
   id: string;
   title: string;
+  author_id: string;
   author_username: string;
   opened_at: number;
   ended_at: number | null;
@@ -184,8 +231,8 @@ function readHongbaoCursor(value: string | undefined) {
 }
 
 /**
- * The system's 红包, the latest opened first, 20 at a time
- * (activities_points_opened_idx), each with its payouts summed by state
+ * The system's 红包 (`open`: only those still running), the latest opened
+ * first, 20 at a time (activities_points_opened_idx), each with its payouts summed by state
  * (points_payments_activity_idx): 已到账, 处理中, 没发出.
  */
 export async function listHongbaoRecords(
@@ -193,13 +240,15 @@ export async function listHongbaoRecords(
   systemId: string,
   before: string | undefined,
   limit = HONGBAO_PAGE,
+  { admin = false, open = false }: { admin?: boolean; open?: boolean } = {},
 ) {
   const cursor = readHongbaoCursor(before);
   const rows = await env.DB.prepare(
-    `SELECT a.id,a.title,u.username AS author_username,a.opened_at,a.ended_at,
-        a.deleted_at,a.claimed_count
+    `SELECT a.id,a.title,a.author_id,u.username AS author_username,a.opened_at,
+        a.ended_at,a.deleted_at,a.claimed_count
       FROM activities a JOIN users u ON u.id=a.author_id
       WHERE a.points_system_id=?1 AND a.opened_at IS NOT NULL
+        ${open ? "AND a.ended_at IS NULL AND a.deleted_at IS NULL" : ""}
         AND (a.opened_at<?2 OR (a.opened_at=?2 AND a.id<?3))
       ORDER BY a.opened_at DESC, a.id DESC LIMIT ?4`,
   )
@@ -213,7 +262,7 @@ export async function listHongbaoRecords(
   const page = rows.results.slice(0, limit);
   const last = page.at(-1);
   return {
-    items: await withSums(env, page),
+    items: await withSums(env, page, admin),
     next:
       rows.results.length > limit && last
         ? `${last.opened_at}~${last.id}`
@@ -222,7 +271,7 @@ export async function listHongbaoRecords(
 }
 
 /** 红包 rows with their payouts summed by state (points_payments_activity_idx). */
-async function withSums(env: ApiBindings, page: HongbaoRow[]) {
+async function withSums(env: ApiBindings, page: HongbaoRow[], admin: boolean) {
   const sums = page.length
     ? await env.DB.prepare(
         `SELECT activity_id,status,COUNT(*) AS count,SUM(amount_minor) AS amount
@@ -250,6 +299,7 @@ async function withSums(env: ApiBindings, page: HongbaoRow[]) {
     id: row.id,
     title: row.title,
     authorUsername: row.author_username,
+    ...(admin ? { authorId: row.author_id } : {}),
     openedAt: row.opened_at,
     endedAt: row.ended_at,
     deleted: row.deleted_at !== null,
@@ -268,10 +318,11 @@ export async function listHongbaoPayouts(
   filter: PointsPayoutFilter,
   before: string | undefined,
   limit = PAGE,
+  admin = false,
 ) {
   const owned = await env.DB.prepare(
-    `SELECT a.id,a.title,u.username AS author_username,a.opened_at,a.ended_at,
-        a.deleted_at,a.claimed_count
+    `SELECT a.id,a.title,a.author_id,u.username AS author_username,a.opened_at,
+        a.ended_at,a.deleted_at,a.claimed_count
       FROM activities a JOIN users u ON u.id=a.author_id
       WHERE a.id=? AND a.points_system_id=? AND a.opened_at IS NOT NULL`,
   )
@@ -280,9 +331,11 @@ export async function listHongbaoPayouts(
   if (!owned)
     throw new ActivityError(404, "POINTS_HONGBAO_NOT_FOUND", "没有这个红包");
   const [page, hongbao] = await Promise.all([
-    listPayoutRecords(env, { activityId }, filter, before, limit),
+    listPayoutRecords(env, { activityId }, filter, before, limit, { admin }),
     // The first page names the 红包 (a link may open it straight away).
-    before ? null : withSums(env, [owned]).then((rows) => rows[0] ?? null),
+    before
+      ? null
+      : withSums(env, [owned], admin).then((rows) => rows[0] ?? null),
   ]);
   return { ...page, hongbao };
 }
@@ -296,6 +349,7 @@ export async function searchPayouts(
   env: ApiBindings,
   systemId: string,
   query: string,
+  admin = false,
 ) {
   const q = query.trim().replace(/^@/, "").slice(0, 128);
   if (!q) return [];
@@ -323,7 +377,7 @@ export async function searchPayouts(
       ).bind(systemId, q, SEARCH_MAX),
     );
   const batches = await env.DB.batch<PayoutRecordRow>(reads);
-  return merged(batches).slice(0, SEARCH_MAX).map(payoutOf);
+  return payoutsOf(merged(batches).slice(0, SEARCH_MAX), admin);
 }
 
 /** Today's and the last 7 days' payouts by state: how many, how much. */
@@ -542,7 +596,11 @@ export async function pointsTrend(env: ApiBindings, systemId: string) {
  * out in all and in the last 7 days, and whether their key works now;
  * the most in the last 7 days first, at most 100.
  */
-export async function listSenders(env: ApiBindings, systemId: string) {
+export async function listSenders(
+  env: ApiBindings,
+  systemId: string,
+  admin = false,
+) {
   const week = Date.now() - 7 * DAY_MS;
   const [senders, paid, keys] = await env.DB.batch([
     env.DB.prepare(
@@ -590,6 +648,7 @@ export async function listSenders(env: ApiBindings, systemId: string) {
     .map((row) => {
       const sums = paidOf.get(row.author_id);
       return {
+        ...(admin ? { userId: row.author_id } : {}),
         username: row.username,
         hongbao: row.hongbao,
         open: row.open,

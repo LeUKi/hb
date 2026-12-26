@@ -185,6 +185,65 @@ describe("站长精选 and 撤下", () => {
     expect(square.body.items.map((item) => item.name)).toEqual(["第一个"]);
   });
 
+  it("writes down what happened once: a second press at the same time, a move with nowhere to go and one out already are not in 操作记录; a move says where to", async () => {
+    const ids = [
+      await shared(author, "甲"),
+      await shared(author, "乙"),
+      await shared(author, "丙"),
+    ];
+    const [first = "", second = "", third = ""] = ids;
+    for (const judgeId of ids)
+      await call("POST", "/admin/judge/features", admin, { judgeId, n: 1 });
+    const placeOf = (list: AdminJudgeCuration, id: string) =>
+      list.features.findIndex((feature) => feature.judgeId === id) + 1;
+    const log = async (id: string) =>
+      (
+        await env.DB.prepare(
+          "SELECT action, n FROM judge_square_changes WHERE judge_id = ? ORDER BY created_at, rowid",
+        )
+          .bind(id)
+          .all<{ action: string; n: number | null }>()
+      ).results.map((row) => [row.action, row.n]);
+    const move = (id: string, to: "up" | "down") =>
+      call<AdminJudgeCuration>("PUT", `/admin/judge/features/${id}`, admin, {
+        move: to,
+      });
+    const up = await move(third, "up");
+    expect(placeOf(up.body, third)).toBe(placeOf(up.body, second) - 1);
+    // The last has nowhere to go: nothing changes, nothing written.
+    await move(second, "down");
+    expect(await log(second)).toEqual([["feature", 1]]);
+    expect(await log(third)).toEqual([
+      ["feature", 1],
+      ["move", placeOf(up.body, third)],
+    ]);
+    // The same version again is no change either.
+    await call("PUT", `/admin/judge/features/${first}`, admin, { n: 1 });
+    expect(await log(first)).toEqual([["feature", 1]]);
+    const out = await Promise.all([
+      call("DELETE", `/admin/judge/features/${first}`, admin),
+      call("DELETE", `/admin/judge/features/${first}`, admin),
+    ]);
+    expect(out.map((answer) => answer.status)).toEqual([200, 200]);
+    expect(await log(first)).toEqual([
+      ["feature", 1],
+      ["unfeature", null],
+    ]);
+    for (const id of [second, third])
+      await call("DELETE", `/admin/judge/features/${id}`, admin);
+    // 撤下 pressed twice: one line, one notice to its author.
+    const down = await Promise.all(
+      ["第一次", "第二次"].map((reason) =>
+        call("POST", `/admin/judges/${first}/take-down`, admin, { reason }),
+      ),
+    );
+    expect(down.map((answer) => answer.status).sort()).toEqual([200, 409]);
+    expect(
+      (await log(first)).filter(([action]) => action === "take_down"),
+    ).toHaveLength(1);
+    await call("POST", `/admin/judges/${first}/restore`, admin);
+  });
+
   it("puts in the 站长's own version that passed on the current protocol, opened or not (2026-10-31: refused, it wanted protocol 3)", async () => {
     const code = unique();
     const deployed = await check(admin, code, TESTS, { name: "站长自己的" });

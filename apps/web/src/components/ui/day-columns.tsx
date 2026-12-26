@@ -37,6 +37,7 @@ export function DayColumns({
   label,
   className = "h-28",
   line,
+  max,
   empty = "这段时间没有记录。",
 }: {
   days: DayColumn[];
@@ -47,6 +48,8 @@ export function DayColumns({
   className?: string;
   /** A dashed line across, in the columns' unit (a daily limit). */
   line?: number;
+  /** The scale goes at least this far: two charts side by side share one. */
+  max?: number;
   empty?: string;
 }) {
   const [pointed, setPointed] = useState<number | null>(null);
@@ -55,7 +58,7 @@ export function DayColumns({
   );
   const peak = Math.max(0, ...totals);
   // A little room over the tallest column, or over the line.
-  const top = Math.max(peak, line ?? 0, 1) * 1.12;
+  const top = Math.max(peak, line ?? 0, max ?? 0, 1) * 1.12;
   const height = (value: number) => (value / top) * 100;
   const shown = pointed === null ? undefined : days[pointed];
   const move = (step: number) =>

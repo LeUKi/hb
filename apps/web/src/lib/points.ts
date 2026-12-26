@@ -338,6 +338,8 @@ export function usePointsKeyActions(userId: string, systemId: string) {
 }
 
 export type AdminPointsRow = PointsOwnerView & {
+  /** The adder, by this site's id: 用户's detail opens with it. */
+  ownerId: string;
   ownerUsername: string;
   missedInRow: number;
   today: {
@@ -348,6 +350,7 @@ export type AdminPointsRow = PointsOwnerView & {
   };
   openHongbao: number;
   unseenChanges: number;
+  /** Payouts with no known result: the ones the 站长 has to settle. */
   attention: number;
   /** 发放质量 (§17): the last 7 days and the last 24 hours. */
   week: PayoutQuality;
@@ -415,6 +418,8 @@ export function useAdminPointsUsage(id: string) {
 
 /** 发红包的人 (§17 第二批): one row a sender, the most in 7 days first. */
 export type PointsSender = {
+  /** Only in the 站长's list. */
+  userId?: string;
   username: string;
   hongbao: number;
   open: number;
@@ -439,23 +444,8 @@ export function useAdminPointsEvents(id: string) {
   });
 }
 
-export type AdminPayout = {
-  id: string;
-  activityId: string;
-  title: string;
-  recipientUsername: string;
-  amountMinor: number;
-  outTradeNo: string;
-  status: string;
-  reason: string | null;
-  attempts: number;
-  misses: number;
-  createdAt: number;
-  updatedAt: number;
-};
-
 export type AdminPointsDetail = {
-  system: PointsOwnerView & { ownerUsername: string };
+  system: PointsOwnerView & { ownerId: string; ownerUsername: string };
   tests: SelfTestRun[];
   changes: {
     id: string;
@@ -466,9 +456,6 @@ export type AdminPointsDetail = {
     seenAt: number | null;
     username: string;
   }[];
-  attention: AdminPayout[];
-  failures: { reason: string; count: number }[];
-  recentFailures: AdminPayout[];
 };
 
 export function useAdminPoints() {
@@ -599,6 +586,11 @@ export type PayoutRecord = {
   createdAt: number;
   updatedAt: number;
   doneAt: number | null;
+  /** Only in the 站长's records: the people by this site's id, and whether
+   * the 红包 has been deleted since (网站管理 has no page for it then). */
+  recipientUserId?: string;
+  authorId?: string;
+  activityDeleted?: boolean;
 };
 
 type Sum = { count: number; amountMinor: number };
@@ -613,6 +605,8 @@ export type HongbaoRecord = {
   id: string;
   title: string;
   authorUsername: string;
+  /** Only in the 站长's records. */
+  authorId?: string;
   openedAt: number;
   endedAt: number | null;
   deleted: boolean;
@@ -662,14 +656,25 @@ export function useSenderRecords(scope: RecordsScope, id: string) {
   });
 }
 
-/** The system's 红包, the latest opened first, 20 at a time. */
-export function useHongbaoRecords(scope: RecordsScope, id: string) {
+/**
+ * The system's 红包 (`open`: only those still running), the latest opened
+ * first, 20 at a time.
+ */
+export function useHongbaoRecords(
+  scope: RecordsScope,
+  id: string,
+  open = false,
+) {
   return useInfiniteQuery({
-    queryKey: [...pointsKeys.records(scope, id), "hongbao"],
+    queryKey: [...pointsKeys.records(scope, id), "hongbao", open],
     initialPageParam: null as string | null,
     queryFn: ({ pageParam, signal }) =>
       get<{ items: HongbaoRecord[]; next: string | null }>(
-        recordsPath(scope, id, `kind=hongbao${after(pageParam)}`),
+        recordsPath(
+          scope,
+          id,
+          `kind=hongbao${open ? "&open=1" : ""}${after(pageParam)}`,
+        ),
         signal,
       ),
     getNextPageParam: (last) => last.next,

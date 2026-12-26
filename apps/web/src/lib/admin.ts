@@ -30,7 +30,6 @@ import {
 import { readResponse } from "./activities";
 import { adminIdentity } from "./admin-identity";
 import { useSession } from "./auth";
-import { haptic } from "./haptics";
 import { useIdentity } from "./session";
 
 // 网站管理 (/admin): production's read-only admin API, and the settings
@@ -174,51 +173,28 @@ export function useRateLimits() {
 }
 
 /**
- * Saving the intervals, against the version read (a 409 when someone saved
- * first). `check` reads what is saved now, outside the page's data (a lost
- * answer, a conflict); `adopt` makes an answer the page's data and has
- * 操作记录 read again.
+ * Saves the intervals against the version read (a 409 when someone saved
+ * first), and makes the answer the page's data.
  */
 export function useSaveRateLimits(csrfToken: string) {
   const identity = useAdminIdentity();
   const queryClient = useQueryClient();
-  const adopt = async (saved: AttemptRateLimitsResponse) => {
+  return async (input: UpdateAttemptRateLimitsInput) => {
+    const saved = await readResponse<AttemptRateLimitsResponse>(
+      await fetch("/api/admin/rate-limits", {
+        method: "PATCH",
+        headers: {
+          "Content-Type": "application/json",
+          "X-CSRF-Token": csrfToken,
+        },
+        body: JSON.stringify(input),
+        cache: "no-store",
+      }),
+    );
     const queryKey = adminKey(identity, "rate-limits");
     // A read already on its way must not put the older version back.
     await queryClient.cancelQueries({ queryKey });
     queryClient.setQueryData(queryKey, saved);
-    void queryClient.invalidateQueries({
-      queryKey: adminKey(identity, "audit"),
-    });
-  };
-  return {
-    run: async (input: UpdateAttemptRateLimitsInput) => {
-      // 震动反馈: felt as it answers.
-      const saved = await readResponse<AttemptRateLimitsResponse>(
-        await fetch("/api/admin/rate-limits", {
-          method: "PATCH",
-          headers: {
-            "Content-Type": "application/json",
-            "X-CSRF-Token": csrfToken,
-          },
-          body: JSON.stringify(input),
-          cache: "no-store",
-        }),
-      ).catch((error: unknown) => {
-        haptic("error");
-        throw error;
-      });
-      haptic("success");
-      await adopt(saved);
-      return saved;
-    },
-    check: () =>
-      readAdmin<AttemptRateLimitsResponse>(
-        "rate-limits",
-        {},
-        new AbortController().signal,
-      ).catch(() => null),
-    adopt,
   };
 }
 
@@ -501,12 +477,15 @@ export function useJudgeCurationWrites() {
     // Done once what shows it is read again: a dialog closes on the page
     // as it now is, a row moves when the list has.
     onSuccess: async (answer) => {
-      if ("features" in answer) queryClient.setQueryData(queryKey, answer);
       void queryClient.invalidateQueries({
         queryKey: adminKey(identity, "audit"),
       });
+      // 精选's answers are the list as it now is: not read a second time.
+      if ("features" in answer) queryClient.setQueryData(queryKey, answer);
       await Promise.all([
-        queryClient.invalidateQueries({ queryKey }),
+        ...("features" in answer
+          ? []
+          : [queryClient.invalidateQueries({ queryKey })]),
         queryClient.invalidateQueries({ queryKey: ["judge-square"] }),
       ]);
     },

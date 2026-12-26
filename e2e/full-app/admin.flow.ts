@@ -79,17 +79,19 @@ test("网站管理：全站的红包和用户，改尝试间隔记进操作记�
   const next = before.homeIntervalSeconds + 1;
   try {
     await tab("网站设置");
-    await page.getByRole("textbox", { name: "首页" }).fill(String(next));
-    // 私信通知的间隔 below has its own 保存设置.
     await page
-      .locator("form")
-      .filter({ has: page.getByRole("textbox", { name: "首页" }) })
-      .getByRole("button", { name: "保存设置" })
+      .getByRole("navigation", { name: "设置分组" })
+      .getByRole("button", { name: /口令尝试间隔/ })
       .click();
-    await expect(page.getByText("已保存，立即生效")).toBeVisible();
+    const intervals = page.getByRole("region", { name: "口令尝试间隔" });
+    await intervals.getByRole("textbox", { name: "首页" }).fill(String(next));
+    await intervals.getByRole("button", { name: "保存设置" }).click();
     await expect(
-      page.getByText(/^第 \d+ 版 · .* 由 完整应用作者 修改/),
+      intervals.getByRole("status").filter({ hasText: "已保存，立即生效" }),
     ).toBeVisible();
+    await expect(intervals.getByRole("listitem").first()).toContainText(
+      `首页 ${before.homeIntervalSeconds} 秒 → ${next} 秒`,
+    );
     await tab("操作记录");
     await expect(
       page

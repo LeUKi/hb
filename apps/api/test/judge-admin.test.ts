@@ -162,6 +162,14 @@ describe("网站管理 · 判定器: 设置", () => {
       version: before.version + 1,
       monthlyLimit: 2000,
     });
+    // The same again: the same version, nothing written down.
+    const same = await call<{ settings: JudgeSettings }>(
+      "PUT",
+      "/admin/judge/settings",
+      admin,
+      { ...next, expectedVersion: before.version + 1 },
+    );
+    expect(same.body.settings.version).toBe(before.version + 1);
     // Saved by someone else first: told so, nothing changed.
     const stale = await call("PUT", "/admin/judge/settings", admin, {
       ...next,
@@ -395,5 +403,57 @@ describe("网站管理 · 判定器: 用量", () => {
         )
         .run(),
     ).rejects.toThrow(/CHECK constraint failed/);
+  });
+
+  it("has the 红包 stopped on errors, the newest first, until it is ended or 停用", async () => {
+    // The rows other tests left here count towards the month too.
+    await judgeSettings({ monthly_limit: 100_000 });
+    const running = async (title: string) => {
+      const code = unique();
+      const checked = await check(author, code);
+      expect(checked.body).toMatchObject({ check: { passed: true } });
+      const saved = await createActivity(bindings, author.id, {
+        requestId: crypto.randomUUID(),
+        activity: { ...coded({}, { code }), title },
+      });
+      return openActivity(bindings, saved.id, author.id, saved.version);
+    };
+    const pause = (id: string, at: number) =>
+      env.DB.prepare(
+        "UPDATE activity_code SET failures_in_row = 5, paused_at = ? WHERE activity_id = ?",
+      )
+        .bind(at, id)
+        .run();
+    const paused = async () =>
+      (await call<AdminJudgeUsage>("GET", "/admin/judge/usage", admin)).body
+        .paused;
+    const now = Date.now();
+    const first = await running("先停的");
+    const second = await running("后停的");
+    await running("好好的");
+    expect(await paused()).toEqual([]);
+    await pause(first.id, now - 5000);
+    await pause(second.id, now - 1000);
+    expect(await paused()).toEqual([
+      {
+        activity: {
+          id: second.id,
+          title: "后停的",
+          author: expect.objectContaining({ id: author.id }),
+        },
+        pausedAt: now - 1000,
+        claimed: 0,
+        total: second.reward.count,
+      },
+      expect.objectContaining({ pausedAt: now - 5000 }),
+    ]);
+    // 停用: handled, no longer there.
+    expect(
+      (await call("POST", `/admin/activities/${second.id}/stop-code`, admin))
+        .status,
+    ).toBe(200);
+    expect((await paused()).map(({ activity }) => activity.id)).toEqual([
+      first.id,
+    ]);
   });
 });

@@ -107,10 +107,10 @@ const adminPages: Record<string, (search: AdminSearch) => ReactNode> = {
   "/admin/users": (search) => <AdminUsers search={search} />,
   "/admin/payments": (search) => <AdminPayments search={search} />,
   "/admin/balance": (search) => <AdminBalance search={search} />,
-  "/admin/judge": () => <AdminJudge />,
-  "/admin/roadmap": () => <AdminRoadmap />,
+  "/admin/judge": (search) => <AdminJudge search={search} />,
+  "/admin/roadmap": (search) => <AdminRoadmap search={search} />,
   "/admin/settings": () => <AdminSettings />,
-  "/admin/audit": () => <AdminAudit />,
+  "/admin/audit": (search) => <AdminAudit search={search} />,
   "/admin/points": (search) => <AdminPoints search={search} />,
 };
 

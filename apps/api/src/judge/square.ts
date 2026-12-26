@@ -567,9 +567,19 @@ export async function setMyJudgeNotice(
 }
 
 /**
- * Whether others may use this version (§15.3): one that passed on a
- * protocol 红包 still open on (JUDGE_OLDEST_PROTOCOL on), and is the 精选
- * one or opened a 红包 that counts.
+ * SQL: judge_versions row `v` passed on a protocol 红包 still open on
+ * (JUDGE_OLDEST_PROTOCOL on), and opened a 红包 that counts: others may
+ * use it. The 精选's “作者有第 N 版” goes by the same rule, so a version it
+ * offers is one it takes.
+ */
+export const openedVersionSql = (v: string) => `${v}.passed = 1
+  AND ${v}.protocol >= ${JUDGE_OLDEST_PROTOCOL}
+  AND EXISTS(SELECT 1 FROM activity_code c JOIN activities a ON a.id = c.activity_id
+    WHERE c.judge_id = ${v}.judge_id AND c.judge_version = ${v}.n AND ${COUNTED})`;
+
+/**
+ * Whether others may use this version (§15.3): openedVersionSql, or the
+ * 精选 one (opened or not, on a protocol 红包 still open on).
  */
 export async function usableByOthers(
   env: ApiBindings,
@@ -578,11 +588,10 @@ export async function usableByOthers(
 ) {
   return Boolean(
     await env.DB.prepare(
-      `SELECT 1 FROM judge_versions v WHERE v.judge_id = ?1 AND v.n = ?2 AND v.passed = 1
-        AND v.protocol >= ${JUDGE_OLDEST_PROTOCOL}
-        AND (EXISTS(SELECT 1 FROM judge_features f WHERE f.judge_id = v.judge_id AND f.n = v.n)
-          OR EXISTS(SELECT 1 FROM activity_code c JOIN activities a ON a.id = c.activity_id
-            WHERE c.judge_id = v.judge_id AND c.judge_version = v.n AND ${COUNTED}))`,
+      `SELECT 1 FROM judge_versions v WHERE v.judge_id = ?1 AND v.n = ?2
+        AND ((v.passed = 1 AND v.protocol >= ${JUDGE_OLDEST_PROTOCOL}
+            AND EXISTS(SELECT 1 FROM judge_features f WHERE f.judge_id = v.judge_id AND f.n = v.n))
+          OR (${openedVersionSql("v")}))`,
     )
       .bind(judgeId, n)
       .first(),

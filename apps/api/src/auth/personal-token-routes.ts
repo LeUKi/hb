@@ -33,7 +33,7 @@ import {
 } from "./session";
 
 /** The 站长's switch for every request with a token (§8). */
-async function tokenSettingsOf(env: ApiBindings) {
+export async function tokenSettingsOf(env: ApiBindings) {
   const row = await env.DB.prepare(
     "SELECT enabled, version, updated_at FROM personal_token_settings WHERE id='global'",
   ).first<{ enabled: number; version: number; updated_at: number }>();

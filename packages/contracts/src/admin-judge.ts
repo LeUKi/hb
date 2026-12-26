@@ -43,6 +43,20 @@ export type AdminJudgeUsage = {
   monthlyLimit: number;
   /** The last 30 UTC days, oldest first, today last; none used counts 0. */
   days: { day: string; rows: number }[];
+  /**
+   * 停在出错的红包: running 代码判定红包 whose 判定器 failed enough times
+   * in a row that nobody can claim (docs/programmable-hongbao-design.md
+   * §3). They never start again by themselves: their author can end them,
+   * the 站长 can 停用. The newest pause first, up to 20.
+   */
+  paused: {
+    activity: { id: string; title: string; author: ActivityAuthor };
+    /** When claims paused. */
+    pausedAt: number;
+    /** 份 claimed so far, and in all. */
+    claimed: number;
+    total: number;
+  }[];
   /** 部署最多的人: new versions deployed this month, and 份 on them. */
   people: { user: ActivityAuthor; deploys: number; rows: number }[];
   /** 占用最多的红包: 份 this month, and claims judged this month. */

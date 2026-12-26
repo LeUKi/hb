@@ -1,6 +1,13 @@
 import type { PersonalTokenAdminView } from "@hb/contracts";
+import { Link } from "@tanstack/react-router";
 import { Check } from "lucide-react";
-import { type FormEvent, useEffect, useRef, useState } from "react";
+import {
+  type FormEvent,
+  type ReactNode,
+  useEffect,
+  useRef,
+  useState,
+} from "react";
 import { refused } from "../../../lib/activities";
 import {
   usePersonalTokenAdmin,
@@ -13,7 +20,8 @@ import { Avatar } from "../../ui/avatar";
 import { Button } from "../../ui/button";
 import { Switch } from "../../ui/field";
 import { Reveal, RevealInline } from "../../ui/reveal";
-import { Board, BoardRow } from "./admin-judge";
+import { radius, Squircle } from "../../ui/squircle";
+import { Board } from "./admin-judge";
 
 /**
  * 个人令牌 (docs/personal-token-design.md §8): the master switch, every
@@ -41,7 +49,7 @@ export function PersonalTokensAdminSection() {
             empty="最近 24 小时没有人用令牌。"
           >
             {view.topUsers.map((user) => (
-              <BoardRow key={user.userId} to="/admin/users" id={user.userId}>
+              <AccountRow key={user.userId} id={user.userId}>
                 <Avatar
                   name={user.displayName ?? user.username ?? "?"}
                   src={user.avatarUrl}
@@ -66,12 +74,29 @@ export function PersonalTokensAdminSection() {
                     ) : null}
                   </span>
                 </span>
-              </BoardRow>
+              </AccountRow>
             ))}
           </Board>
         </PageSection>
       )}
     </Reveal>
+  );
+}
+
+/** A busy account's row: to its tokens on 用户, where each can be stopped. */
+function AccountRow({ id, children }: { id: string; children: ReactNode }) {
+  return (
+    <li>
+      <Squircle radius={radius.row}>
+        <Link
+          to="/admin/users"
+          search={{ id, part: "tokens" }}
+          className="flex w-full items-center gap-3 p-3 text-left transition-colors hover:bg-fill-2"
+        >
+          {children}
+        </Link>
+      </Squircle>
+    </li>
   );
 }
 

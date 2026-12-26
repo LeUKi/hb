@@ -225,9 +225,14 @@ async function conversionContext(env: ApiBindings, userIds: string[]) {
   return { terms, active: new Set(people.map((row) => row.id)) };
 }
 
+/**
+ * `passwords: false` leaves the 口令 they came by out, not even decrypted:
+ * 网站管理 reads someone's claims without them (redesign/07 §10).
+ */
 export async function claimSummariesBatch(
   env: ApiBindings,
   rows: ClaimActivityRow[],
+  { passwords = true }: { passwords?: boolean } = {},
 ): Promise<Map<string, ClaimSummary>> {
   if (!rows.length) return new Map();
   const ids = rows.map((row) => row.claim.id);
@@ -246,10 +251,7 @@ export async function claimSummariesBatch(
     )
     .map(({ claim }) => claim.id);
   const [sources, payments, shares, pointsPayouts] = await Promise.all([
-    sourcePasswordsBatch(
-      env,
-      rows.map(({ claim }) => claim),
-    ),
+    sourcePasswordsBatch(env, passwords ? rows.map(({ claim }) => claim) : []),
     ids.length
       ? createDb(env.DB)
           .select()

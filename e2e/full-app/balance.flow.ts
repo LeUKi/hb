@@ -16,9 +16,13 @@ test("🐟额：管理员配好平台应用、邀请领取者，领取者接受�
   await localOnly(adminContext);
   const admin = await adminContext.newPage();
   await signIn(admin, "author");
-  await admin.goto("/admin/settings");
+  await admin.goto("/admin/settings?part=app");
   await waitForBoot(admin);
   await ensurePlatformApp(admin);
+  await admin
+    .getByRole("navigation", { name: "设置分组" })
+    .getByRole("button", { name: /^🐟额/ })
+    .click();
   const fishSettings = admin.getByRole("region", { name: "🐟额" });
   for (const name of ["转入", "转出"]) {
     // Exact: 转入对所有人开放 has 转入 in its name too.
@@ -28,7 +32,9 @@ test("🐟额：管理员配好平台应用、邀请领取者，领取者接受�
   }
   if (await fishSettings.getByRole("button", { name: "撤销修改" }).count()) {
     await fishSettings.getByRole("button", { name: "保存🐟额设置" }).click();
-    await expect(fishSettings.getByText("已保存，立即生效")).toBeVisible();
+    await expect(
+      fishSettings.getByRole("status").filter({ hasText: "已保存，立即生效" }),
+    ).toBeVisible();
   }
 
   // 邀请: the admin invites the recipient (once: a later run finds them in).
@@ -117,7 +123,7 @@ test("🐟额：管理员配好平台应用、邀请领取者，领取者接受�
   await admin.goto("/admin/balance?status=all");
   await waitForBoot(admin);
   await expect(admin.getByText("完整应用领取者").first()).toBeVisible();
-  await admin.goto("/admin/users?q=FullAppRecipient");
+  await admin.goto("/admin/users?q=FullAppRecipient&part=fish");
   await waitForBoot(admin);
   await admin
     .getByRole("button", { name: /完整应用领取者/ })
@@ -164,15 +170,21 @@ test("转账走对方的收银台：领取者在 Credit 站付给站长的 LDC �
   const admin = await adminContext.newPage();
   const csrf = await signIn(admin, "author");
   await fullAppMerchant(adminContext, csrf, origin);
-  await admin.goto("/admin/settings");
+  await admin.goto("/admin/settings?part=app");
   await waitForBoot(admin);
   await ensurePlatformApp(admin);
+  await admin
+    .getByRole("navigation", { name: "设置分组" })
+    .getByRole("button", { name: /^🐟额/ })
+    .click();
   const fishSettings = admin.getByRole("region", { name: "🐟额" });
   const toggle = fishSettings.getByRole("switch", { name: "转账" });
   if ((await toggle.getAttribute("aria-checked")) !== "true") {
     await toggle.click();
     await fishSettings.getByRole("button", { name: "保存🐟额设置" }).click();
-    await expect(fishSettings.getByText("已保存，立即生效")).toBeVisible();
+    await expect(
+      fishSettings.getByRole("status").filter({ hasText: "已保存，立即生效" }),
+    ).toBeVisible();
   }
 
   // The recipient (PLUS since the first flow) pays at Credit 站's cashier.
@@ -358,7 +370,7 @@ test("站长：🐟额页补加和扣回自己的🐟，扣回不超过可用；
   await localOnly(context);
   const page = await context.newPage();
   await signIn(page, "author");
-  await page.goto("/admin/settings");
+  await page.goto("/admin/settings?part=app");
   await waitForBoot(page);
   await ensurePlatformApp(page);
 
@@ -396,7 +408,7 @@ test("站长：🐟额页补加和扣回自己的🐟，扣回不超过可用；
   await expect(page.getByRole("listitem").first()).toContainText("给自己扣回");
 
   // 网站设置: another Client ID would stand behind what the 站长 holds.
-  await page.goto("/admin/settings");
+  await page.goto("/admin/settings?part=app");
   await waitForBoot(page);
   const app = await ensurePlatformApp(page);
   const clientId = app.getByLabel("Client ID");

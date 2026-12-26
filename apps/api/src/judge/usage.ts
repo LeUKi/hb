@@ -179,7 +179,7 @@ export async function judgeUsageReport(
   const day = usageDay(now);
   const month = monthStart(now);
   const firstDay = usageDay(now - 29 * DAY_MS);
-  const [today, thisMonth, days, people, hongbao] = await env.DB.batch<
+  const [today, thisMonth, days, people, hongbao, paused] = await env.DB.batch<
     Record<string, unknown>
   >([
     env.DB.prepare(`SELECT ${COUNTS} FROM judge_usage WHERE day = ?2`).bind(
@@ -220,6 +220,16 @@ export async function judgeUsageReport(
       monthStartMs(now),
       month,
     ),
+    // 停在出错的: of the 红包 still running only (activities_running_idx),
+    // so the read stays as small as they are, however many have ended.
+    env.DB.prepare(`SELECT a.id, a.title, a.author_id AS userId, u.username, u.display_name AS displayName,
+        u.avatar_url AS avatarUrl, a.claimed_count AS claimed, a.total_count AS total, c.paused_at AS pausedAt
+      FROM activities a INDEXED BY activities_running_idx
+      JOIN activity_code c ON c.activity_id = a.id JOIN users u ON u.id = a.author_id
+      WHERE a.reward_type = 'ldc' AND a.deleted_at IS NULL AND a.opened_at IS NOT NULL AND a.ended_at IS NULL
+        AND a.participation_mode = 'code' AND c.paused_at IS NOT NULL AND c.stopped_at IS NULL
+        AND ${activityListStatusCaseSql(now, "a")} = 'active'
+      ORDER BY c.paused_at DESC, a.id LIMIT 20`),
   ]);
   const rowsOn = new Map(
     (days?.results ?? []).map((row) => [String(row.day), Number(row.shares)]),
@@ -242,6 +252,16 @@ export async function judgeUsageReport(
       const date = usageDay(now - (29 - index) * DAY_MS);
       return { day: date, rows: rowsOn.get(date) ?? 0 };
     }),
+    paused: (paused?.results ?? []).map((row) => ({
+      activity: {
+        id: String(row.id),
+        title: String(row.title),
+        author: authorOf(row),
+      },
+      pausedAt: Number(row.pausedAt),
+      claimed: Number(row.claimed),
+      total: Number(row.total),
+    })),
     people: (people?.results ?? []).map((row) => ({
       user: authorOf(row),
       deploys: Number(row.deploys),

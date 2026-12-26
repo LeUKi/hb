@@ -4,6 +4,7 @@ import {
   adminPaymentDetailQuerySchema,
   adminPaymentsQuerySchema,
   adminStopTipCardSchema,
+  adminUserJoinedQuerySchema,
   adminUsersQuerySchema,
   updateAttemptRateLimitsSchema,
 } from "@hb/contracts";
@@ -11,26 +12,30 @@ import { Hono } from "hono";
 import { validator } from "hono/validator";
 import { stopAttachedPage } from "../activities/attached-page";
 import { ActivityError } from "../activities/errors";
-import { databaseNow } from "../activities/lifecycle";
 import { ActivityValidationError } from "../activities/routes";
-import { assertCsrf, requireAdmin } from "../auth/session";
+import { requireAdminMutation } from "../auth/session";
 import type { ApiContext } from "../env";
 import { adminStopCard } from "../tips/cards";
 import { activityDetail, listActivities } from "./activities";
 import { audit } from "./audit";
+import { adminDays } from "./days";
+import { listMerchants, merchantDetail } from "./merchants";
 import { overview } from "./overview";
 import { listPayments, paymentDetail } from "./payments";
 import { parseAdminQuery } from "./query";
-import { readConfig } from "./rate-limits";
+import { readConfig, updateRateLimits } from "./rate-limits";
+import { settingsSummary } from "./settings";
+import { listUserJoined, userSending, userTokens } from "./user-records";
 import { listUsers, userDetail } from "./users";
 
 export const adminRoutes = new Hono<ApiContext>()
+  // Who may come here is asked before all of them (guard.ts, in app.ts).
   .use("/admin/*", async (c, next) => {
     c.header("Cache-Control", "no-store");
-    await requireAdmin(c);
     await next();
   })
   .get("/admin/overview", async (c) => c.json(await overview(c.env)))
+  .get("/admin/days", async (c) => c.json(await adminDays(c.env)))
   .get("/admin/activities", async (c) =>
     c.json(
       await listActivities(
@@ -58,8 +63,7 @@ export const adminRoutes = new Hono<ApiContext>()
       return parsed.data;
     }),
     async (c) => {
-      const session = await requireAdmin(c);
-      assertCsrf(c, session);
+      const session = await requireAdminMutation(c);
       await adminStopCard(
         c.env,
         session.user.id,
@@ -70,8 +74,7 @@ export const adminRoutes = new Hono<ApiContext>()
     },
   )
   .post("/admin/activities/:id/stop-page", async (c) => {
-    const session = await requireAdmin(c);
-    assertCsrf(c, session);
+    const session = await requireAdminMutation(c);
     return c.json(
       await stopAttachedPage(c.env, c.req.param("id"), session.user.id),
     );
@@ -86,6 +89,22 @@ export const adminRoutes = new Hono<ApiContext>()
   )
   .get("/admin/users/:id", async (c) =>
     c.json(await userDetail(c.env, c.req.param("id"))),
+  )
+  // What their detail's tabs read as each opens (user-records.ts).
+  .get("/admin/users/:id/joined", async (c) =>
+    c.json(
+      await listUserJoined(
+        c.env,
+        c.req.param("id"),
+        parseAdminQuery(adminUserJoinedQuerySchema, c.req.query()).cursor,
+      ),
+    ),
+  )
+  .get("/admin/users/:id/sending", async (c) =>
+    c.json(await userSending(c.env, c.req.param("id"))),
+  )
+  .get("/admin/users/:id/tokens", async (c) =>
+    c.json(await userTokens(c.env, c.req.param("id"))),
   )
   .get("/admin/payments", async (c) =>
     c.json(
@@ -109,15 +128,20 @@ export const adminRoutes = new Hono<ApiContext>()
         ),
       ),
   )
+  .get("/admin/merchants", async (c) => c.json(await listMerchants(c.env)))
+  .get("/admin/merchants/:id", async (c) =>
+    c.json(await merchantDetail(c.env, c.req.param("id"))),
+  )
   .get("/admin/audit", async (c) =>
     c.json(
       await audit(c.env, parseAdminQuery(adminAuditQuerySchema, c.req.query())),
     ),
   )
+  // 网站设置's list of groups: how each stands now (settings.ts).
+  .get("/admin/settings", async (c) => c.json(await settingsSummary(c.env)))
   .get("/admin/rate-limits", async (c) => c.json(await readConfig(c.env)))
   .patch("/admin/rate-limits", async (c) => {
-    const session = await requireAdmin(c);
-    assertCsrf(c, session);
+    const session = await requireAdminMutation(c);
     const input = updateAttemptRateLimitsSchema.safeParse(
       await c.req.json().catch(() => null),
     );
@@ -128,41 +152,5 @@ export const adminRoutes = new Hono<ApiContext>()
           message: issue.message,
         })),
       );
-    const { expectedVersion, homeIntervalSeconds, activityIntervalSeconds } =
-      input.data;
-    try {
-      await c.env.DB.batch([
-        c.env.DB.prepare(`SELECT json(CASE WHEN EXISTS(
-          SELECT 1 FROM attempt_rate_limits WHERE id='global' AND version=?
-        ) THEN '{}' ELSE '' END)`).bind(expectedVersion),
-        c.env.DB.prepare(`INSERT INTO attempt_rate_limit_changes
-          (id,actor_user_id,previous_version,next_version,previous_home_interval_seconds,
-          home_interval_seconds,previous_activity_interval_seconds,activity_interval_seconds,created_at)
-          SELECT ?,?,version,version+1,home_interval_seconds,?,activity_interval_seconds,?,${databaseNow}
-          FROM attempt_rate_limits WHERE id='global'`).bind(
-          crypto.randomUUID(),
-          session.user.id,
-          homeIntervalSeconds,
-          activityIntervalSeconds,
-        ),
-        c.env.DB.prepare(`UPDATE attempt_rate_limits SET version=version+1,
-          home_interval_seconds=?,activity_interval_seconds=?,updated_at=${databaseNow},updated_by_user_id=?
-          WHERE id='global' AND version=?`).bind(
-          homeIntervalSeconds,
-          activityIntervalSeconds,
-          session.user.id,
-          expectedVersion,
-        ),
-      ]);
-    } catch (error) {
-      const current = await readConfig(c.env);
-      if (current.config.version !== expectedVersion)
-        throw new ActivityError(
-          409,
-          "RATE_LIMIT_CONFIG_CONFLICT",
-          "网站设置已发生变化，请刷新后再试。当前输入已保留。",
-        );
-      throw error;
-    }
-    return c.json(await readConfig(c.env));
+    return c.json(await updateRateLimits(c.env, session.user.id, input.data));
   });

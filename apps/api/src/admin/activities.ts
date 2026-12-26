@@ -1,12 +1,13 @@
 import {
   type ActivitySummary,
-  ADMIN_DIAGNOSTIC_THRESHOLDS,
+  ADMIN_ACTIVITY_COUNT_LIMIT,
+  type AdminActivitiesQuery,
   type AdminActivityDetail,
+  type AdminActivityList,
   type AdminActivityListItem,
-  type AdminCursorList,
-  adminActivityStatusSchema,
+  adminActivityFrom,
+  adminDayRange,
   adminPageSize,
-  adminRewardTypeSchema,
 } from "@hb/contracts";
 import { inArray } from "drizzle-orm";
 import { ActivityError } from "../activities/errors";
@@ -23,17 +24,16 @@ import { withPoolLeft } from "../judge/ledger";
 import { listedPaymentSql, listedStateSql } from "../payments/current";
 import {
   activityAuthor,
-  appendCursor,
   asInt,
   type BindValue,
+  encodeCursor,
   like,
-  nextCursor,
   page,
   parseActivitySearch,
   parseCursor,
-  parseFilter,
   rowsWithTotal,
 } from "./query";
+import { drawOverdueBefore, drawOverdueSql } from "./waiting";
 
 /** A 红包 as the sender's own lists read it (status, reward, draw). */
 function adminSummary(row: ActivityRow): ActivitySummary {
@@ -79,71 +79,154 @@ async function activitySummaries(env: ApiBindings, ids: string[]) {
   return new Map(summaries.map((summary) => [summary.id, summary] as const));
 }
 
+/** SQL: a 红包's whole amount in 分, its 加注 in it, as its list row says. */
+const AMOUNT_SQL = `(CASE json_extract(a.config,'$.money.mode')
+    WHEN 'custom' THEN (SELECT COALESCE(SUM(CAST(ROUND(m.value*100) AS INTEGER)),0)
+      FROM json_each(a.config,'$.money.amounts') m)
+    ELSE COALESCE(CAST(ROUND(json_extract(a.config,'$.money.totalAmount')*100) AS INTEGER),0)
+  END + a.raised_minor)`;
+
+/** SQL: 红包 opened and not ended yet. */
+const RUNNING_SQL = `SELECT id FROM activities INDEXED BY activities_running_idx WHERE reward_type='ldc'
+  AND deleted_at IS NULL AND opened_at IS NOT NULL AND ended_at IS NULL`;
+
+/**
+ * SQL: the few 红包 a filter can only match among, each set found by an
+ * index over open rows, so that a filter with a handful of matches does not
+ * read every 红包 ever sent looking for them. None: newest first over all.
+ * The indexes are named: with no statistics SQLite reads the table instead.
+ */
+const AMONG = {
+  // Draws are 进行中 until their result is out, ended or not.
+  active: `${RUNNING_SQL} UNION SELECT id FROM activities INDEXED BY activities_unfinished_draw_idx
+    WHERE deleted_at IS NULL AND opened_at IS NOT NULL AND draw_state IN ('waiting','settling')`,
+  // Past its deadline but not swept yet counts as ended too.
+  ended: `${RUNNING_SQL} UNION SELECT id FROM activities INDEXED BY activities_unarchived_idx WHERE reward_type='ldc'
+    AND deleted_at IS NULL AND opened_at IS NOT NULL AND ended_at IS NOT NULL AND archived_at IS NULL`,
+  draw: `SELECT a.id FROM activities a WHERE ${drawOverdueSql}`,
+  // 付款's own 发放异常 filter, and 三方积分's 结果不明.
+  failed: `SELECT id,COUNT(*) AS failing FROM (
+      SELECT c.activity_id AS id FROM payment_tasks p CROSS JOIN claims c ON c.id=p.claim_id
+        WHERE p.status='attention'
+      UNION ALL SELECT activity_id FROM points_payments WHERE status='unknown'
+    ) GROUP BY id`,
+  sender: `SELECT id FROM activities WHERE author_id IN (
+    SELECT id FROM users WHERE lower(username)=lower(?))`,
+};
+
+/** Which 红包 match, as SQL: where they are looked for, and what keeps one. */
+function matching(env: ApiBindings, query: AdminActivitiesQuery) {
+  const where = ["a.reward_type='ldc'", "a.deleted_at IS NULL"];
+  const values: BindValue[] = [];
+  const keep = (condition: string, ...bound: BindValue[]) => {
+    where.push(condition);
+    values.push(...bound);
+  };
+  // Bound before the conditions': it is written first.
+  let among: { sql: string; values: BindValue[] } | null = null;
+  const status = query.status ?? "all";
+  if (query.anomaly === "failed") among = { sql: AMONG.failed, values: [] };
+  else if (query.anomaly === "draw")
+    among = { sql: AMONG.draw, values: [drawOverdueBefore()] };
+  else if (status === "active" || status === "ended")
+    among = { sql: AMONG[status], values: [] };
+
+  const search = parseActivitySearch(query.q ?? "", env.APP_ORIGIN);
+  if (search.kind === "activity") keep("a.id=?", search.id);
+  else if (search.kind === "topic")
+    keep("a.topic_id=? AND a.post_number=?", search.topicId, search.postNumber);
+  else if (search.kind === "title") {
+    // "@name" is its sender, by index; plain words may be either's, and a
+    // title holding them is only found by reading the titles.
+    const name = search.title.replace(/^@/u, "");
+    if (search.title.startsWith("@") && name) {
+      if (among)
+        keep(
+          "a.author_id IN (SELECT id FROM users WHERE lower(username)=lower(?))",
+          name,
+        );
+      else among = { sql: AMONG.sender, values: [name] };
+    } else
+      keep(
+        "(a.title LIKE ? ESCAPE '\\' OR a.author_id IN (SELECT id FROM users WHERE lower(username)=lower(?)))",
+        like(search.title),
+        name,
+      );
+  }
+  if (query.authorId) keep("a.author_id=?", query.authorId);
+  if (status !== "all")
+    keep(`(${activityListStatusCaseSql(Date.now(), "a")})=?`, status);
+  if (query.funding) keep("a.funding=?", query.funding);
+  if (query.play === "code") keep("a.participation_mode='code'");
+  else if (query.play)
+    keep("json_extract(a.config,'$.money.mode')=?", query.play);
+  const sort = query.sort ?? "new";
+  const days = adminDayRange(
+    adminActivityFrom(sort, query.from, query.to),
+    query.to,
+  );
+  if (days.from !== null) keep("a.created_at>=?", days.from);
+  if (days.before !== null) keep("a.created_at<?", days.before);
+  // Every 三方积分 counts in its own unit: none compares with LDC.
+  if (sort === "amount" && !query.funding) keep("a.funding!='points'");
+  return {
+    from: among
+      ? `(${among.sql}) k CROSS JOIN activities a ON a.id=k.id`
+      : "activities a",
+    where: where.join(" AND "),
+    values: [...(among?.values ?? []), ...values],
+    failing: query.anomaly === "failed" ? "k.failing" : "NULL",
+  };
+}
+
 export async function listActivities(
   env: ApiBindings,
-  query: Record<string, string | undefined>,
-): Promise<AdminCursorList<AdminActivityListItem>> {
-  const status = parseFilter(
-    adminActivityStatusSchema,
-    query.status ?? "all",
-    "status",
-  );
-  parseFilter(adminRewardTypeSchema, query.rewardType ?? "all", "rewardType");
-  const drawException = query.drawException === "1";
+  query: AdminActivitiesQuery,
+): Promise<AdminActivityList> {
   const cursor = parseCursor(query.cursor);
-  const values: BindValue[] = [];
-  const where = ["a.reward_type='ldc'", "a.deleted_at IS NULL"];
-  const lifecycleSql = activityListStatusCaseSql(Date.now(), "a");
-  const search = parseActivitySearch(query.q ?? "", env.APP_ORIGIN);
-  if (search.kind === "activity") {
-    where.push("a.id=?");
-    values.push(search.id);
-  } else if (search.kind === "topic") {
-    where.push("a.topic_id=? AND a.post_number=?");
-    values.push(search.topicId, search.postNumber);
-  } else if (search.kind === "title") {
-    where.push("a.title LIKE ? ESCAPE '\\'");
-    values.push(like(search.title));
-  }
-  const authorId = (query.authorId ?? "").trim();
-  if (authorId) {
-    where.push("a.author_id=?");
-    values.push(authorId);
-  }
-  if (status !== "all") {
-    where.push(`(${lifecycleSql})=?`);
-    values.push(status);
-  }
-  if (drawException)
-    where.push(
-      "a.draw_state IN ('waiting','settling') AND COALESCE(a.draw_closed_at,a.deadline,a.created_at)<=?",
-    );
-  if (drawException)
-    values.push(Date.now() - ADMIN_DIAGNOSTIC_THRESHOLDS.drawWaitMs - 1);
-  const count = cursor
-    ? null
-    : env.DB.prepare(`SELECT COUNT(*) AS count FROM activities a
-      WHERE ${where.join(" AND ")}`).bind(...values);
-  appendCursor(where, values, cursor, "a");
+  const { from, where, values, failing } = matching(env, query);
+  // What the page is in the order of, then the id: the cursor's two parts.
+  const order =
+    query.sort === "amount"
+      ? AMOUNT_SQL
+      : query.sort === "claimed"
+        ? "a.claimed_count"
+        : "a.created_at";
+  const newest = order === "a.created_at";
+  const matches = `SELECT a.id AS id,${order} AS value,${failing} AS failing FROM ${from} WHERE ${where}`;
+  // By time the index is read from the cursor on; the other two orders
+  // work their value out for each match (adminActivityFrom keeps them few).
+  const picked = newest
+    ? `${matches}${cursor ? " AND (a.created_at,a.id)<(?,?)" : ""}
+      ORDER BY a.created_at DESC,a.id DESC LIMIT ${adminPageSize + 1}`
+    : `SELECT id,value,failing FROM (${matches})${cursor ? " WHERE (value,id)<(?,?)" : ""}
+      ORDER BY value DESC,id DESC LIMIT ${adminPageSize + 1}`;
   const { rows, total } = await rowsWithTotal(
     env,
-    env.DB.prepare(`SELECT a.id,a.title,a.author_id,u.display_name AS authorDisplayName,
+    env.DB.prepare(`SELECT picked.value AS sortValue,picked.failing,
+    a.id,a.title,a.author_id,u.display_name AS authorDisplayName,
     u.username AS authorUsername,u.avatar_url AS authorAvatarUrl,
     a.participation_mode,a.reward_type,a.payment_mode,a.total_count,a.claimed_count,a.registered_count,
     a.draw_state,a.topic_id,a.post_number,a.created_at,a.opened_at,a.ended_at,a.archived_at,
-    ${lifecycleSql} AS lifecycle
-    FROM activities a JOIN users u ON u.id=a.author_id
-    WHERE ${where.join(" AND ")}
-    ORDER BY a.created_at DESC,a.id DESC LIMIT ${adminPageSize + 1}`).bind(
+    ${activityListStatusCaseSql(Date.now(), "a")} AS lifecycle
+    FROM (${picked}) picked CROSS JOIN activities a ON a.id=picked.id JOIN users u ON u.id=a.author_id
+    ORDER BY picked.value DESC,picked.id DESC`).bind(
       ...values,
+      ...(cursor ? [cursor.createdAt, cursor.id] : []),
     ),
-    count,
+    // Counted only so far: how many exactly past that helps nobody, and
+    // the count would grow with every 红包 ever sent.
+    cursor
+      ? null
+      : env.DB.prepare(`SELECT COUNT(*) AS count FROM (SELECT 1 FROM ${from}
+      WHERE ${where} LIMIT ${ADMIN_ACTIVITY_COUNT_LIMIT + 1})`).bind(...values),
   );
+  const shown = page(rows);
   const summaries = await activitySummaries(
     env,
-    page(rows).map((row) => String(row.id)),
+    shown.map((row) => String(row.id)),
   );
-  const items = rows.map((row) => ({
+  const items = shown.map((row) => ({
     id: String(row.id),
     title: String(row.title),
     authorId: String(row.author_id),
@@ -164,16 +247,28 @@ export async function listActivities(
     endedAt: row.ended_at === null ? null : asInt(row.ended_at),
     archivedAt: row.archived_at === null ? null : asInt(row.archived_at),
     author: activityAuthor(row),
+    ...(row.failing === null ? {} : { failing: asInt(row.failing) }),
   }));
+  const last = shown.at(-1);
   return {
-    items: page(items).flatMap((item) => {
+    items: items.flatMap((item) => {
       // Deleted between the two reads: left out.
       const summary = summaries.get(item.id);
       return summary ? [{ ...item, summary }] : [];
     }),
-    nextCursor: nextCursor(items),
+    nextCursor:
+      rows.length > adminPageSize && last
+        ? encodeCursor({
+            createdAt: asInt(last.sortValue),
+            id: String(last.id),
+          })
+        : null,
     readAt: Date.now(),
-    ...(total === undefined ? {} : { total }),
+    ...(total === undefined
+      ? {}
+      : total > ADMIN_ACTIVITY_COUNT_LIMIT
+        ? { total: ADMIN_ACTIVITY_COUNT_LIMIT, totalOver: true as const }
+        : { total }),
   };
 }
 
@@ -183,7 +278,7 @@ export async function activityDetail(
 ): Promise<{ activity: AdminActivityDetail }> {
   const lifecycleSql = activityListStatusCaseSql(Date.now(), "a");
   const state = listedStateSql("p");
-  const [activity, payments] = await env.DB.batch([
+  const [activity, payments, payouts] = await env.DB.batch([
     env.DB.prepare(`SELECT a.id,a.title,a.author_id,u.display_name AS authorDisplayName,
       u.username AS authorUsername,u.avatar_url AS authorAvatarUrl,
       a.participation_mode,a.reward_type,a.payment_mode,a.total_count,a.claimed_count,a.registered_count,
@@ -200,13 +295,13 @@ export async function activityDetail(
       LEFT JOIN users s ON s.id=c.stopped_by_user_id
       LEFT JOIN users ps ON ps.id=a.page_stopped_by_user_id
       WHERE a.id=? AND a.reward_type='ldc' AND a.deleted_at IS NULL`).bind(id),
-    env.DB.prepare(`SELECT COUNT(*) AS total,
-      SUM(CASE WHEN ${state}!='confirmed' THEN 1 ELSE 0 END) AS pending,
-      SUM(CASE WHEN ${state}='confirmed' THEN 1 ELSE 0 END) AS confirmed,
-      SUM(CASE WHEN ${state}='attention' THEN 1 ELSE 0 END) AS attention,
-      SUM(CASE WHEN p.unknown_outcome=1 THEN 1 ELSE 0 END) AS unknown
+    env.DB.prepare(`SELECT ${state} AS status,p.unknown_outcome AS unknown,COUNT(*) AS count
       FROM payment_tasks p WHERE p.claim_id IN (SELECT id FROM claims WHERE activity_id=?)
-        AND ${listedPaymentSql("p")}`).bind(id),
+        AND ${listedPaymentSql("p")} GROUP BY 1,2`).bind(id),
+    // A 三方积分红包's payouts are a table of their own, by the 红包.
+    env.DB.prepare(`SELECT CASE status WHEN 'unknown' THEN 'attention' ELSE status END AS status,
+      status='unknown' AS unknown,COUNT(*) AS count
+      FROM points_payments WHERE activity_id=? GROUP BY status`).bind(id),
   ]);
   const row = activity?.results[0] as Record<string, unknown> | undefined;
   const summary = row
@@ -214,7 +309,14 @@ export async function activityDetail(
     : undefined;
   if (!row || !summary)
     throw new ActivityError(404, "ADMIN_ACTIVITY_NOT_FOUND", "未找到红包。");
-  const pay = payments?.results[0] as Record<string, unknown> | undefined;
+  const sent = [
+    ...(payments?.results ?? []),
+    ...(payouts?.results ?? []),
+  ] as Record<string, unknown>[];
+  const sum = (keep: (row: Record<string, unknown>) => boolean) =>
+    sent.filter(keep).reduce((total, each) => total + asInt(each.count), 0);
+  const over = (row: Record<string, unknown>) =>
+    row.status === "confirmed" || row.status === "failed";
   return {
     activity: {
       id: String(row.id),
@@ -237,7 +339,7 @@ export async function activityDetail(
       openedAt: row.opened_at === null ? null : asInt(row.opened_at),
       deadline: row.deadline === null ? null : asInt(row.deadline),
       endedAt: row.ended_at === null ? null : asInt(row.ended_at),
-      endReason: row.end_reason === null ? null : String(row.end_reason),
+      endReason: row.end_reason as AdminActivityDetail["endReason"],
       archivedAt: row.archived_at === null ? null : asInt(row.archived_at),
       drawClosedAt:
         row.draw_closed_at === null ? null : asInt(row.draw_closed_at),
@@ -280,11 +382,12 @@ export async function activityDetail(
           }
         : {}),
       payments: {
-        total: asInt(pay?.total),
-        pending: asInt(pay?.pending),
-        confirmed: asInt(pay?.confirmed),
-        attention: asInt(pay?.attention),
-        unknown: asInt(pay?.unknown),
+        total: sum(() => true),
+        confirmed: sum((each) => each.status === "confirmed"),
+        pending: sum((each) => !over(each)),
+        attention: sum((each) => each.status === "attention"),
+        failed: sum((each) => each.status === "failed"),
+        unknown: sum((each) => !over(each) && each.unknown === 1),
       },
     },
   };

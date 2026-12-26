@@ -20,7 +20,7 @@ import {
   updateActivity,
 } from "../src/activities/service";
 import { app } from "../src/app";
-import { adminBalanceOverview } from "../src/balance/admin";
+import { ledgerCheck } from "../src/balance/admin-ledger";
 import {
   adjustBalance,
   type BalanceHongbaoView,
@@ -216,7 +216,7 @@ describe("🐟额红包", () => {
       ["refund", 100],
       ["sent", -300],
     ]);
-    expect((await adminBalanceOverview(bindings)).mismatches).toBe(0);
+    expect((await ledgerCheck(bindings)).count).toBe(0);
   });
 
   it("gives its sender's own share back to their 可用 on the spot (自领)", async () => {
@@ -237,7 +237,7 @@ describe("🐟额红包", () => {
       availableMinor: 200,
       lockedMinor: 100,
     });
-    expect((await adminBalanceOverview(bindings)).mismatches).toBe(0);
+    expect((await ledgerCheck(bindings)).count).toBe(0);
   });
 
   it("spends the lock when all is taken, with nothing to give back", async () => {
@@ -263,7 +263,7 @@ describe("🐟额红包", () => {
       availableMinor: 0,
       lockedMinor: 0,
     });
-    expect((await adminBalanceOverview(bindings)).mismatches).toBe(0);
+    expect((await ledgerCheck(bindings)).count).toBe(0);
   });
 
   it("credits a draw's winners and gives back the rest of the pool", async () => {
@@ -295,7 +295,7 @@ describe("🐟额红包", () => {
       availableMinor: 100 + (400 - won),
       lockedMinor: 0,
     });
-    expect((await adminBalanceOverview(bindings)).mismatches).toBe(0);
+    expect((await ledgerCheck(bindings)).count).toBe(0);
   });
 
   it("opens only with enough 🐟额 and the switch on; a draft may wait", async () => {
@@ -424,7 +424,7 @@ describe("🐟额红包", () => {
         .bind(opened.id)
         .run(),
     ).rejects.toThrow(/funding/);
-    expect((await adminBalanceOverview(bindings)).mismatches).toBe(0);
+    expect((await ledgerCheck(bindings)).count).toBe(0);
   });
 });
 

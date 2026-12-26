@@ -1,16 +1,22 @@
 // One 三方积分's own pages in 网站管理 (docs/third-party-points-design.md
-// §7): 配置 (every setting, each word as it renders), 文案改动 (before and
-// after, unseen marked, 都看过了), 接口测试记录 (each run and its steps)
-// and 操作记录 (§17: who did what, newest first).
+// §7): 配置 (every setting, each word as it renders; under review, the
+// answer beside them), 文案改动 (before and after, unseen marked,
+// 都看过了), 接口测试记录 (each run, its steps when opened) and 操作记录
+// (§17: who did what, newest first).
 // One level down from the list, each with its way back to the row it came
 // from (/admin/points?id=). 发放记录 is points-records.tsx, shared with the
 // issuer.
-import type { ReactNode } from "react";
+import { useNavigate } from "@tanstack/react-router";
+import { Check, ChevronRight, X } from "lucide-react";
+import { type ReactNode, useId, useState } from "react";
 import { ActivityRequestError } from "../../../lib/activities";
+import { cn } from "../../../lib/cn";
 import {
   type AdminPointsDetail,
   type PointsCopy,
   type PointsEvent,
+  type SelfTestRun,
+  statusWords,
   useAdminPointsActions,
   useAdminPointsDetail,
   useAdminPointsEvents,
@@ -34,11 +40,18 @@ import {
   ResultLoad,
   resultOf,
 } from "../../page/page-state";
+import { useWindowInfo } from "../../shell/window-info";
 import { Button } from "../../ui/button";
+import { Field, TextArea } from "../../ui/field";
 import { NoteMarkdown } from "../../ui/markdown";
 import { PointsCapsule } from "../../ui/points-mark";
-import { StatusChip } from "../../ui/status-chip";
+import { Reveal } from "../../ui/reveal";
+import { radius, Squircle } from "../../ui/squircle";
+import { type ChipTone, StatusChip } from "../../ui/status-chip";
 import { MessageView } from "../message-view";
+import { statusTones } from "../points-view";
+import { DetailRows } from "./admin-frame";
+import { AdminLink } from "./admin-links";
 
 /** The words an issuer writes (§6), in the 设置页's order. */
 const copyFields = [
@@ -68,11 +81,12 @@ function SystemPage({
   description,
   actions,
   also = [],
+  wide = false,
   children,
 }: {
   id: string;
   title: string;
-  description?: ReactNode;
+  description?: ReactNode | ((detail: AdminPointsDetail) => ReactNode);
   actions?: (detail: AdminPointsDetail) => ReactNode;
   /**
    * The page's own reads besides the system (操作记录's list): 刷新 reads
@@ -80,6 +94,8 @@ function SystemPage({
    * (sweep 2026-11-21 ADM-8).
    */
   also?: { refetch: () => Promise<unknown> }[];
+  /** Room for a column beside the content (the review). */
+  wide?: boolean | ((detail: AdminPointsDetail) => boolean);
   children: (detail: AdminPointsDetail) => ReactNode;
 }) {
   const query = useAdminPointsDetail(id);
@@ -105,7 +121,13 @@ function SystemPage({
   return (
     <PageLoad load={load}>
       {detail && (
-        <Page>
+        <Page
+          width={
+            (typeof wide === "function" ? wide(detail) : wide)
+              ? "wide"
+              : "narrow"
+          }
+        >
           <PageHeader
             back={{
               label: "三方积分",
@@ -117,7 +139,11 @@ function SystemPage({
                 {title}
               </span>
             }
-            description={description ?? detail.system.issuerName}
+            description={
+              (typeof description === "function"
+                ? description(detail)
+                : description) ?? detail.system.issuerName
+            }
             actions={actions?.(detail)}
             refreshable
           />
@@ -128,22 +154,114 @@ function SystemPage({
   );
 }
 
+/** How a run of the self-test went. */
+function testResult(test: SelfTestRun): { text: string; tone: ChipTone } {
+  if (test.status === "passed") return { text: "全部通过", tone: "success" };
+  if (test.status === "failed") {
+    const last = test.steps.at(-1);
+    return {
+      text: last ? `停在第 ${last.n} 步：${last.title}` : "没有通过",
+      tone: "danger",
+    };
+  }
+  return { text: "进行中", tone: "neutral" };
+}
+
+/**
+ * 配置, and while it is under review the page to review it on: what the
+ * adder filled in, and beside it (under it on a phone, where one arrives
+ * having read it) the last self-test and the answer. Answered, the column
+ * stays and says how it went.
+ */
 export function AdminPointsConfig({ id }: { id: string }) {
+  const { roomy } = useWindowInfo();
+  const [answered, setAnswered] = useState<"approved" | "returned" | null>(
+    null,
+  );
+  const reviews = (detail: AdminPointsDetail) =>
+    detail.system.status === "reviewing" || answered !== null;
   return (
-    <SystemPage id={id} title="配置">
-      {({ system }) => {
-        const unit = { unit: system.unit, step: system.step };
-        return (
-          <>
-            <InfoList
-              items={[
-                { label: "名称", value: system.name },
-                { label: "单位", value: system.unit },
-                { label: "最小单位", value: amountText(system.step, unit) },
-                { label: "网站名称", value: system.issuerName },
-                { label: "接口地址", value: system.baseUrl },
-                { label: "每秒最多调用", value: `${system.rate} 次` },
-                { label: "添加的人", value: `@${system.ownerUsername}` },
+    <SystemPage
+      id={id}
+      title="配置"
+      wide={reviews}
+      // On a phone the answer is past what there is to read.
+      description={(detail) =>
+        !roomy && answered === null && detail.system.status === "reviewing"
+          ? "等你审核：看完内容，在最下面通过或退回。"
+          : undefined
+      }
+    >
+      {(detail) =>
+        reviews(detail) ? (
+          <div
+            className={
+              roomy
+                ? "grid grid-cols-[minmax(0,1fr)_22rem] items-start gap-6"
+                : "flex flex-col gap-6"
+            }
+          >
+            <div className="flex min-w-0 flex-col gap-6">
+              <Config detail={detail} reviewed />
+            </div>
+            <aside aria-label="审核" className="sticky top-4">
+              <Review
+                detail={detail}
+                answered={answered}
+                onAnswer={setAnswered}
+              />
+            </aside>
+          </div>
+        ) : (
+          <Config detail={detail} />
+        )
+      }
+    </SystemPage>
+  );
+}
+
+function Config({
+  detail: { system },
+  reviewed = false,
+}: {
+  detail: AdminPointsDetail;
+  /** The review beside it says when it was handed in and how it tests. */
+  reviewed?: boolean;
+}) {
+  const unit = { unit: system.unit, step: system.step };
+  return (
+    <>
+      <InfoList
+        items={[
+          { label: "名称", value: system.name },
+          { label: "单位", value: system.unit },
+          { label: "最小单位", value: amountText(system.step, unit) },
+          {
+            label: "网站名称",
+            value: (
+              <a
+                href={`https://${system.host}`}
+                target="_blank"
+                rel="noreferrer noopener"
+                className="underline decoration-ink-3/50 underline-offset-3 hover:decoration-ink"
+              >
+                {system.issuerName}
+              </a>
+            ),
+          },
+          { label: "接口地址", value: system.baseUrl },
+          { label: "每秒最多调用", value: `${system.rate} 次` },
+          {
+            label: "添加的人",
+            value: (
+              <AdminLink to="/admin/users" search={{ id: system.ownerId }}>
+                @{system.ownerUsername}
+              </AdminLink>
+            ),
+          },
+          ...(reviewed
+            ? []
+            : [
                 {
                   label: "接口测试",
                   value: system.passed
@@ -154,38 +272,146 @@ export function AdminPointsConfig({ id }: { id: string }) {
                   label: "提交审核",
                   value: system.submittedAt
                     ? clockLabel(system.submittedAt)
-                    : "—",
+                    : "还没提交",
                 },
-                {
-                  label: "上线",
-                  value: system.onlineAt ? clockLabel(system.onlineAt) : "—",
-                },
-                { label: "审核意见", value: system.reviewNote || "—" },
-              ]}
+              ]),
+          ...(system.onlineAt
+            ? [{ label: "上线", value: clockLabel(system.onlineAt) }]
+            : []),
+          ...(system.reviewNote
+            ? [{ label: "上次审核意见", value: system.reviewNote }]
+            : []),
+        ]}
+      />
+      <PageSection
+        title="说明文字"
+        description="发行方写的，按它们在页面上的样子显示。"
+      >
+        <InfoList
+          items={copyFields.map(([key, label]) => ({
+            label,
+            value: system[key] ? (
+              <NoteMarkdown className="text-sm">{system[key]}</NoteMarkdown>
+            ) : (
+              <span className="text-sm text-ink-3">没写，用本站的默认说法</span>
+            ),
+          }))}
+        />
+      </PageSection>
+    </>
+  );
+}
+
+/** The answer to a system under review: 通过 or 退回, with words for its adder. */
+function Review({
+  detail: { system, tests },
+  answered,
+  onAnswer,
+}: {
+  detail: AdminPointsDetail;
+  answered: "approved" | "returned" | null;
+  onAnswer: (answer: "approved" | "returned") => void;
+}) {
+  const { review } = useAdminPointsActions();
+  const navigate = useNavigate();
+  const noteId = useId();
+  const [note, setNote] = useState("");
+  const busy = review.isPending;
+  // Which answer is on its way: only that button says so, not 通过 for a
+  // 退回 (sweep 2026-11-21 ADM-5).
+  const sending = busy ? review.variables?.approve : undefined;
+  const test = tests[0];
+  const answer = (approve: boolean) => {
+    if (busy) return;
+    review.mutate(
+      { id: system.id, approve, note: note.trim() },
+      { onSuccess: () => onAnswer(approve ? "approved" : "returned") },
+    );
+  };
+  return (
+    <Panel className="flex flex-col gap-4 p-4">
+      <span className="flex flex-wrap items-center gap-2">
+        <b className="text-base font-semibold text-ink">审核</b>
+        <StatusChip tone={statusTones[system.status]}>
+          {statusWords[system.status]}
+        </StatusChip>
+      </span>
+      <DetailRows
+        rows={[
+          {
+            label: "提交审核",
+            value: system.submittedAt ? clockLabel(system.submittedAt) : "—",
+          },
+          {
+            label: "接口测试",
+            value: (
+              <span className="grid gap-0.5">
+                <span className={system.passed ? undefined : "text-danger"}>
+                  {system.passed ? "当前接口地址已通过" : "当前接口地址没通过"}
+                </span>
+                <span className="text-xs text-ink-3">
+                  {test
+                    ? `最近一次 ${clockLabel(test.startedAt)}，${testResult(test).text}`
+                    : "还没跑过"}
+                </span>
+              </span>
+            ),
+          },
+        ]}
+      />
+      <Reveal show={answered === null}>
+        <div className="grid gap-3">
+          <Field
+            label="审核意见"
+            htmlFor={noteId}
+            optional
+            hint={`写给添加的人 @${system.ownerUsername}。退回时写上要改什么。`}
+          >
+            <TextArea
+              id={noteId}
+              rows={3}
+              value={note}
+              maxLength={200}
+              onChange={(event) => setNote(event.target.value)}
             />
-            <PageSection
-              title="说明文字"
-              description="发行方写的，按它们在页面上的样子显示。"
+          </Field>
+          {review.error && (
+            <p role="alert" className="text-sm text-danger">
+              {review.error instanceof ActivityRequestError
+                ? review.error.message
+                : "审核没有完成。可以再试一次。"}
+            </p>
+          )}
+          <div className="flex flex-wrap gap-2">
+            <Button
+              variant="primary"
+              aria-disabled={busy || undefined}
+              onClick={() => answer(true)}
             >
-              <InfoList
-                items={copyFields.map(([key, label]) => ({
-                  label,
-                  value: system[key] ? (
-                    <NoteMarkdown className="text-sm">
-                      {system[key]}
-                    </NoteMarkdown>
-                  ) : (
-                    <span className="text-sm text-ink-3">
-                      没写，用本站的默认说法
-                    </span>
-                  ),
-                }))}
-              />
-            </PageSection>
-          </>
-        );
-      }}
-    </SystemPage>
+              {sending === true ? "正在提交…" : "通过，上线"}
+            </Button>
+            <Button
+              aria-disabled={busy || undefined}
+              onClick={() => answer(false)}
+            >
+              {sending === false ? "正在退回…" : "退回"}
+            </Button>
+          </div>
+        </div>
+      </Reveal>
+      <Reveal show={answered !== null}>
+        <div className="grid justify-items-start gap-3">
+          <p role="status" className="text-sm text-ink">
+            {answered === "returned"
+              ? "已经退回，对方改好以后可以再提交。"
+              : "已经通过，现在可以用它发红包了。"}
+          </p>
+          <Button onClick={() => void navigate({ href: "/admin/points" })}>
+            回到三方积分
+          </Button>
+        </div>
+      </Reveal>
+    </Panel>
   );
 }
 
@@ -252,7 +478,7 @@ export function AdminPointsTests({ id }: { id: string }) {
     <SystemPage
       id={id}
       title="接口测试记录"
-      description="发行方在设置页跑的接口测试，最近的在前。"
+      description="发行方跑的接口测试，最近的在前，点一次看每一步。"
     >
       {({ tests }) =>
         tests.length === 0 ? (
@@ -261,62 +487,85 @@ export function AdminPointsTests({ id }: { id: string }) {
             text="发行方跑过以后会列在这里。"
           />
         ) : (
-          <div className="grid gap-3">
-            {tests.map((test) => (
-              <Panel key={test.id} className="grid gap-2 p-4 text-sm">
-                <span className="flex flex-wrap items-center gap-2">
-                  <b className="font-medium text-ink">
-                    {clockLabel(test.startedAt)}
-                  </b>
-                  <StatusChip
-                    tone={
-                      test.status === "passed"
-                        ? "success"
-                        : test.status === "failed"
-                          ? "danger"
-                          : "neutral"
-                    }
-                  >
-                    {test.status === "passed"
-                      ? "全部通过"
-                      : test.status === "failed"
-                        ? `停在第 ${test.steps.at(-1)?.n ?? "?"} 步`
-                        : "进行中"}
-                  </StatusChip>
-                  <span className="min-w-0 truncate text-xs text-ink-3">
-                    {test.baseUrl}
-                  </span>
-                </span>
-                <ol className="grid gap-1">
-                  {test.steps.map((step) => (
-                    <li key={step.n} className="grid gap-0.5">
-                      <span className="flex items-center gap-2">
-                        <span
-                          className={step.ok ? "text-success" : "text-danger"}
-                        >
-                          {step.ok ? "✓" : "✗"}
-                        </span>
-                        <span className="text-ink">
-                          {step.n}. {step.title}
-                        </span>
-                        <span className="ml-auto text-xs text-ink-3">
-                          {step.ms} ms
-                        </span>
-                      </span>
-                      {!step.ok && (
-                        <span className="pl-5 font-mono text-xs break-all text-ink-3">
-                          {step.note ?? step.got}
-                        </span>
-                      )}
-                    </li>
-                  ))}
-                </ol>
-              </Panel>
-            ))}
-          </div>
+          <Panel className="grid gap-0.5 p-1.5">
+            <ul className="flex flex-col gap-0.5">
+              {tests.map((test, index) => (
+                <TestRun key={test.id} test={test} first={index === 0} />
+              ))}
+            </ul>
+          </Panel>
         )
       }
     </SystemPage>
+  );
+}
+
+/** One run: when, how it ended and against which address; its steps opened. */
+function TestRun({ test, first }: { test: SelfTestRun; first: boolean }) {
+  const [open, setOpen] = useState(first);
+  const stepsId = useId();
+  const result = testResult(test);
+  return (
+    <li className="flex flex-col text-sm">
+      <Squircle radius={radius.row}>
+        <button
+          type="button"
+          aria-expanded={open}
+          aria-controls={stepsId}
+          onClick={() => setOpen(!open)}
+          className="flex w-full items-center gap-3 p-3 text-left transition-colors hover:bg-fill-2"
+        >
+          <span className="grid min-w-0 flex-1 gap-1">
+            <span className="flex flex-wrap items-center gap-2">
+              <b className="font-medium text-ink">
+                {clockLabel(test.startedAt)}
+              </b>
+              <StatusChip tone={result.tone}>{result.text}</StatusChip>
+            </span>
+            <span className="truncate text-xs text-ink-3">{test.baseUrl}</span>
+          </span>
+          <ChevronRight
+            className={cn(
+              "size-4 shrink-0 text-ink-3 transition-transform duration-200 motion-reduce:transition-none",
+              open && "rotate-90",
+            )}
+            aria-hidden="true"
+          />
+        </button>
+      </Squircle>
+      <Reveal show={open}>
+        <ol id={stepsId} className="grid gap-1.5 px-3 pt-1 pb-3">
+          {test.steps.map((step) => (
+            <li key={step.n} className="grid gap-0.5">
+              <span className="flex items-center gap-2">
+                {step.ok ? (
+                  <Check
+                    className="size-4 shrink-0 text-success"
+                    aria-label="通过"
+                  />
+                ) : (
+                  <X
+                    className="size-4 shrink-0 text-danger"
+                    aria-label="没通过"
+                  />
+                )}
+                <span className="min-w-0 text-ink">
+                  {step.n}. {step.title}
+                </span>
+                <span className="ml-auto shrink-0 text-xs text-ink-3 tabular-nums">
+                  {step.ms} 毫秒
+                </span>
+              </span>
+              {!step.ok && (
+                <span className="pl-6 font-mono text-xs break-all text-ink-2">
+                  {step.note ?? step.got}
+                </span>
+              )}
+            </li>
+          ))}
+        </ol>
+      </Reveal>
+    </li>
   );
 }
 
@@ -348,7 +597,7 @@ export function AdminPointsEvents({ id }: { id: string }) {
     <SystemPage
       id={id}
       title="操作记录"
-      description="谁在什么时候做了什么：审核、暂停和恢复（带原因）、下架、改设置、熔断、接口测试，以及站长对发放的处理。2026-11-16 以前只记得第一次上线、当时的暂停和下架。"
+      description="谁在什么时候做了什么，最近的在前。"
       also={[query]}
     >
       {() => (
@@ -357,11 +606,6 @@ export function AdminPointsEvents({ id }: { id: string }) {
         <ResultLoad
           id={events.length ? "rows" : "empty"}
           load={resultOf(query)}
-          skeleton={
-            <Panel className="loading-sheen p-4 text-sm text-ink-3">
-              正在读操作记录
-            </Panel>
-          }
         >
           {events.length === 0 ? (
             <EmptyNote title="还没有记录" text="以后的每一步都会记在这里。" />
@@ -385,7 +629,11 @@ export function AdminPointsEvents({ id }: { id: string }) {
                   </div>
                 ))}
               </Panel>
-              <LazyListEnd list={list} done={`共 ${events.length} 条`} />
+              <LazyListEnd
+                list={list}
+                // Said only at the end, where someone looks for older ones.
+                done={`共 ${events.length} 条，2026年11月16日以前的只记了上线、暂停和下架`}
+              />
             </div>
           )}
         </ResultLoad>

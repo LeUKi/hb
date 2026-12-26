@@ -121,7 +121,14 @@ export function activityDetail(
     drawClosedAt: null,
     drawPublishedAt: null,
     passwordCount: 2,
-    payments: { total: 1, pending: 0, confirmed: 1, attention: 0, unknown: 0 },
+    payments: {
+      total: 1,
+      pending: 0,
+      confirmed: 1,
+      attention: 0,
+      failed: 0,
+      unknown: 0,
+    },
   };
 }
 
@@ -393,6 +400,21 @@ export async function mockAdminBasics(page: Page) {
       });
     },
   );
+  // 网站设置's other reads: how each group stands, and the groups a test
+  // does not set up.
+  for (const path of [
+    "settings",
+    "credit-verification",
+    "notifications",
+    "notifications/pace",
+    "personal-tokens",
+  ])
+    await answer(
+      page,
+      path,
+      () => ({ error: { code: "NOT_FOUND", message: "未找到" } }),
+      404,
+    );
   // 网站设置 reads them beside 发放失败转入🐟额: none made yet.
   await answer(page, "claim-conversions", () => ({
     stats: {

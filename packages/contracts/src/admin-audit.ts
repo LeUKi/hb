@@ -25,9 +25,53 @@ export const adminAuditTypeSchema = z.enum([
 
 export type AdminAuditType = z.infer<typeof adminAuditTypeSchema>;
 
+/** A kind of change, not 全部. */
+export type AdminAuditKind = Exclude<AdminAuditType, "all">;
+
+const auditKinds = adminAuditTypeSchema.options.filter(
+  (type): type is AdminAuditKind => type !== "all",
+);
+
+/**
+ * 操作记录's kinds by what the 站长 looks for (redesign/07 §10): 设置 is
+ * four of them, 停用 three. A group and a kind of its own name are the same.
+ */
+export const ADMIN_AUDIT_GROUPS = {
+  settings: [
+    "attempt_rate_limits",
+    "share_quota_settings",
+    "balance_settings",
+    "judge_settings",
+  ],
+  stops: ["code_stop", "page_stop", "tip_stop"],
+  judge_square: ["judge_square"],
+  points: ["points"],
+  roadmap: ["roadmap"],
+} as const satisfies Record<string, readonly AdminAuditKind[]>;
+
+export type AdminAuditGroup = keyof typeof ADMIN_AUDIT_GROUPS;
+
+/**
+ * The kinds a `type` names: groups and kinds, commas between ("settings",
+ * "code_stop,points"), in the order they are kept. "all", or none, is
+ * every kind; null when one of the words is neither.
+ */
+export function adminAuditKindsOf(type: string | undefined) {
+  if (!type || type === "all") return auditKinds;
+  const wanted = new Set<AdminAuditKind>();
+  for (const word of type.split(",")) {
+    const group = Object.hasOwn(ADMIN_AUDIT_GROUPS, word)
+      ? ADMIN_AUDIT_GROUPS[word as AdminAuditGroup]
+      : auditKinds.filter((kind) => kind === word);
+    if (group.length === 0) return null;
+    for (const kind of group) wanted.add(kind);
+  }
+  return auditKinds.filter((kind) => wanted.has(kind));
+}
+
 export type AdminAuditEntry = {
   id: string;
-  type: Exclude<z.infer<typeof adminAuditTypeSchema>, "all">;
+  type: AdminAuditKind;
   actorUserId: string;
   actorDisplayName: string;
   actorAvatarUrl: string | null;
@@ -38,8 +82,13 @@ export type AdminAuditEntry = {
   after: Record<string, boolean | number>;
   /** code_stop, page_stop: the 红包 stopped. */
   activity?: { id: string; title: string };
-  /** tip_stop: the 打赏卡 stopped (its name), and why. */
-  tipCard?: { code: string; name: string; reason: string | null };
+  /** tip_stop: the 打赏卡 stopped (its name), whose it is, and why. */
+  tipCard?: {
+    code: string;
+    name: string;
+    ownerId: string;
+    reason: string | null;
+  };
   /** points: what the 站长 did to which 三方积分 (its name now), and why. */
   points?: { id: string; name: string; action: string; note: string | null };
   /** judge_square: what was done to which 判定器 (its name then). */
@@ -54,16 +103,21 @@ export type AdminAuditEntry = {
       | "move"
       | "version";
     reason: string | null;
+    /** feature, version: which 版; move: which place it moved to. */
     n: number | null;
   };
   /** roadmap: what was done to which 施工中 item (its title then). */
   roadmap?: {
     id: string;
+    /** The item to open: the one it went into, when it was merged since. */
+    openId: string;
     title: string;
     action:
       | "create"
       | "start"
       | "note"
+      | "note_edit"
+      | "note_delete"
       | "done"
       | "decline"
       | "back"
@@ -71,7 +125,7 @@ export type AdminAuditEntry = {
       | "hide"
       | "unhide"
       | "edit";
-    /** 不做's reason, the line written, or the title it went into. */
+    /** 不做's reason, the line written or taken away, or the title it went into. */
     reason: string | null;
   };
 };
@@ -93,7 +147,14 @@ export const adminAuditCursorSchema = adminAuditCursorValueSchema.optional();
 
 export const adminAuditQuerySchema = z.strictObject({
   cursor: adminAuditCursorSchema,
-  type: adminAuditTypeSchema.optional(),
+  /** Kinds and groups, commas between (adminAuditKindsOf). */
+  type: z
+    .string()
+    .max(200)
+    .refine((value) => adminAuditKindsOf(value) !== null, "类型筛选无效")
+    .optional(),
+  /** What it was done to: a title, a name, a reason, a setting or an id. */
+  q: z.string().trim().min(1).max(100).optional(),
   actor: z.string().trim().min(1).max(128).optional(),
   actorUserId: z.string().trim().min(1).max(128).optional(),
   from: z.coerce.number().int().safe().optional(),

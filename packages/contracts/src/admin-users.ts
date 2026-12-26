@@ -1,5 +1,12 @@
 // 网站管理 · 用户.
 import { z } from "zod";
+import { adminCursorSchema } from "./admin-core";
+import type { AdminMerchantStop } from "./admin-payments";
+import type { ActivityFunding, RegistrationStatus } from "./index";
+import type { CredentialVerificationStatus, PaymentView } from "./payments";
+import type { PersonalToken } from "./personal-tokens";
+import type { ActivityPoints } from "./points";
+import type { ShareQuota } from "./share-quota";
 
 export const adminUserStateSchema = z.enum([
   "all",
@@ -21,8 +28,17 @@ export const adminUserSortSchema = z.enum([
 
 export type AdminUserSort = z.infer<typeof adminUserSortSchema>;
 
-/** 有🐟额: something available (or owed) or held; 没有🐟额: the rest. */
-export const adminUserFishSchema = z.enum(["all", "has", "plus", "none"]);
+/**
+ * 有🐟额: something available (or owed) or held; 没有🐟额: the rest; 为负: owed
+ * (a transfer in or a share taken back after it was spent).
+ */
+export const adminUserFishSchema = z.enum([
+  "all",
+  "has",
+  "negative",
+  "plus",
+  "none",
+]);
 
 export type AdminUserFish = z.infer<typeof adminUserFishSchema>;
 
@@ -71,6 +87,8 @@ export type AdminUserDetail = AdminUserListItem & {
     merchants: number;
     paymentTasks: number;
   };
+  /** Their latest visit on a session still kept, or their last sign-in. */
+  lastSeenAt: number | null;
   /** As /me adds them: 大家领到的 of this person's 红包, and what they got. */
   amounts: { sent: string; received: string };
   /** 打赏 (docs/tip-design.md): their cards, tips received and given (done). */
@@ -135,3 +153,61 @@ export const adminUsersQuerySchema = z.strictObject({
   fish: adminUserFishSchema.optional(),
   login: adminUserLoginSchema.optional(),
 });
+
+/**
+ * One 红包 someone took a share of, or a 限时开奖 they signed up for and did
+ * not win (a winner's is the claim). Never its 口令: the 站长 has no use for
+ * it, so it is not even decrypted.
+ */
+export type AdminUserJoined = {
+  id: string;
+  kind: "claim" | "registration";
+  at: number;
+  activity: {
+    id: string;
+    title: string;
+    authorId: string;
+    authorName: string;
+    /** Absent: 商户直发. */
+    funding?: ActivityFunding;
+    points?: ActivityPoints;
+  };
+  /** Taken with a 个人令牌 (docs/personal-token-design.md §8). */
+  byToken: boolean;
+  /** A claim's share. */
+  amount: string | null;
+  /** Where a claim's money is; none for a 🐟额红包 or 自领. */
+  payment: PaymentView | null;
+  /** 自领: the sender's own share, never paid. */
+  self: boolean;
+  /** A registration's: signed up, being drawn, or not won. */
+  result: Exclude<RegistrationStatus, "won"> | null;
+};
+
+export const adminUserJoinedQuerySchema = z.strictObject({
+  cursor: adminCursorSchema,
+});
+
+/**
+ * One of someone's Credit merchants, never its key, and what holds the
+ * payments it owes, by 付款's own rule (AdminMerchantStop).
+ */
+export type AdminUserMerchant = {
+  id: string;
+  label: string;
+  /** The one new 红包 pay from; an old one only finishes what it owes. */
+  current: boolean;
+  mode: "simulation" | "real";
+  createdAt: number;
+  credential: CredentialVerificationStatus;
+  stop: AdminMerchantStop | null;
+};
+
+/** What someone may still send, and what pays for it: 发出 in their detail. */
+export type AdminUserSending = {
+  quota: ShareQuota;
+  merchants: AdminUserMerchant[];
+};
+
+/** A 个人令牌 for the 站长: without the address it was last used from. */
+export type AdminUserToken = Omit<PersonalToken, "lastUsedIp">;

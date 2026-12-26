@@ -3,6 +3,7 @@
 // person asks and votes; the 站长 runs it from 网站管理, each move kept for
 // 操作记录 (roadmap_changes).
 import type {
+  AdminRoadmapDetail,
   RoadmapAdminAction,
   RoadmapCreateInput,
   RoadmapDetail,
@@ -14,6 +15,7 @@ import type {
 } from "@hb/contracts";
 import { ActivityError } from "../activities/errors";
 import { isAdministrator } from "../admin/authorization";
+import { like } from "../admin/query";
 import type { ApiBindings } from "../env";
 
 export const ROADMAP_PAGE = 20;
@@ -82,7 +84,7 @@ function itemOf(
       row.noteText !== null && row.noteAt !== null
         ? { text: row.noteText, at: new Date(row.noteAt).toISOString() }
         : null,
-    ...(admin ? { hidden: row.hidden === 1 } : {}),
+    ...(admin ? { hidden: row.hidden === 1, authorId: row.authorId } : {}),
   };
 }
 
@@ -132,9 +134,13 @@ function orderOf(status: RoadmapStatus, sort: "hot" | "new"): Order[] {
   return [{ column: "i.created_at", key: (row) => row.createdAt }];
 }
 
+/** SQL: the title or the words under it have `?` in them (网站管理's 搜索). */
+const matching = (at: string) =>
+  `(i.title LIKE ${at} ESCAPE '\\' OR i.detail LIKE ${at} ESCAPE '\\')`;
+
 /**
  * A list a page at a time (§2.2, §2.3): 功能请求 最热 or 最新, 已完成 by
- * when, 不做 by when asked; hidden and merged ones only for the 站长.
+ * when, 不做 by when asked; hidden ones, and a search, only for the 站长.
  */
 export async function roadmapList(
   env: ApiBindings,
@@ -143,6 +149,7 @@ export async function roadmapList(
   sort: "hot" | "new",
   cursorText: string | null,
   admin = false,
+  q = "",
 ): Promise<RoadmapList | null> {
   const order = orderOf(status, sort);
   // Past the last one: its keys, then its id, all descending.
@@ -174,8 +181,11 @@ export async function roadmapList(
         .map((clause) => `(${clause})`)
         .join(" OR ")})`
     : "";
+  const search = q
+    ? ` AND ${matching(`?${3 + (cursor ? columns.length : 0)}`)}`
+    : "";
   const found = await env.DB.prepare(
-    `${ITEM} WHERE i.status = ?2${admin ? "" : " AND i.hidden = 0"}${after}
+    `${ITEM} WHERE i.status = ?2${admin ? "" : " AND i.hidden = 0"}${after}${search}
       ORDER BY ${columns.map((column) => `${column} DESC`).join(", ")}
       LIMIT ${ROADMAP_PAGE + 1}`,
   )
@@ -183,6 +193,7 @@ export async function roadmapList(
       viewerId ?? "",
       status,
       ...(cursor ? [...cursor.keys, cursor.id] : []),
+      ...(q ? [like(q)] : []),
     )
     .all<ItemRow>();
   const rows = found.results.slice(0, ROADMAP_PAGE);
@@ -226,9 +237,43 @@ export async function roadmapDetail(
   };
 }
 
+/**
+ * One opened in 网站管理 (§4): hidden ones too, its lines each with their
+ * id. One merged since is the one it went into: what 操作记录 still names.
+ */
+export async function adminRoadmapDetail(
+  env: ApiBindings,
+  adminId: string,
+  id: string,
+): Promise<AdminRoadmapDetail> {
+  const openId =
+    (await env.DB.prepare(
+      "SELECT COALESCE(merged_into, id) AS id FROM roadmap_items WHERE id = ?",
+    )
+      .bind(id)
+      .first<string>("id")) ?? id;
+  const [row, notes] = await Promise.all([
+    itemRow(env, openId, adminId),
+    env.DB.prepare(
+      `SELECT id, text, created_at AS at FROM roadmap_notes
+        WHERE item_id = ? ORDER BY created_at DESC, id DESC LIMIT 50`,
+    )
+      .bind(openId)
+      .all<{ id: string; text: string; at: number }>(),
+  ]);
+  if (!row || row.status === "merged") throw notFound();
+  return {
+    item: itemOf(env, row, adminId, true),
+    notes: notes.results.map((note) => ({
+      ...note,
+      at: new Date(note.at).toISOString(),
+    })),
+  };
+}
+
 /** Bigrams of a title, its own letters run together, to find the like. */
 function bigrams(text: string) {
-  const letters = Array.from(text.toLowerCase().replace(/[\s\p{P}]/gu, ""));
+  const letters = Array.from(plain(text));
   const pairs = new Set<string>();
   for (let at = 0; at < letters.length - 1; at += 1)
     pairs.add(`${letters[at]}${letters[at + 1]}`);
@@ -236,32 +281,51 @@ function bigrams(text: string) {
   return pairs;
 }
 
+/** A title or a search as it is compared: no spaces, no marks, one case. */
+const plain = (text: string) => text.toLowerCase().replace(/[\s\p{P}]/gu, "");
+
+/**
+ * How like a title is to what was typed: the share of letter pairs they
+ * have in common, or, when the whole of it is in the title (深色 in
+ * 希望支持深色模式), over half at once, the shorter title first: a word
+ * alone shares too few pairs with a long title to be found by them.
+ */
+export function roadmapLikeness(q: string, title: string) {
+  const wanted = bigrams(q);
+  const have = bigrams(title);
+  if (wanted.size === 0 || have.size === 0) return 0;
+  let common = 0;
+  for (const pair of wanted) if (have.has(pair)) common += 1;
+  const share = common / Math.max(wanted.size, have.size);
+  return Array.from(plain(q)).length >= 2 && plain(title).includes(plain(q))
+    ? 0.5 + share / 2
+    : share;
+}
+
 /**
  * 可能已经有人提了 (§3): the three most like `q` of those asked for or
- * being built, by the share of letter pairs they have in common.
+ * being built (roadmapLikeness). The 站长 marking one 重复 has eight to
+ * pick from, `except` that one itself.
  */
 export async function roadmapSimilar(
   env: ApiBindings,
   viewerId: string | null,
   q: string,
+  { limit = 3, except = "" }: { limit?: number; except?: string } = {},
 ): Promise<RoadmapList> {
-  const wanted = bigrams(q.slice(0, 40));
-  if (wanted.size === 0) return { items: [], nextCursor: null };
+  const typed = Array.from(q).slice(0, 40).join("");
+  if (bigrams(typed).size === 0) return { items: [], nextCursor: null };
   const found = await env.DB.prepare(
     `SELECT id, title FROM roadmap_items
       WHERE status IN ('request', 'building') AND hidden = 0
       ORDER BY created_at DESC LIMIT 500`,
   ).all<{ id: string; title: string }>();
   const scored = found.results
-    .map((row) => {
-      const have = bigrams(row.title);
-      let common = 0;
-      for (const pair of wanted) if (have.has(pair)) common += 1;
-      return { id: row.id, score: common / Math.max(wanted.size, have.size) };
-    })
+    .filter((row) => row.id !== except)
+    .map((row) => ({ id: row.id, score: roadmapLikeness(typed, row.title) }))
     .filter((row) => row.score >= 0.25)
     .sort((a, b) => b.score - a.score)
-    .slice(0, 3);
+    .slice(0, limit);
   const rows = await Promise.all(
     scored.map((row) => itemRow(env, row.id, viewerId)),
   );
@@ -444,8 +508,19 @@ export async function createItem(
 /** Which moves each status allows (§4). */
 const allowed: Record<string, RoadmapAdminAction["action"][]> = {
   request: ["start", "decline", "merge", "hide", "unhide", "edit"],
-  building: ["note", "done", "decline", "back", "hide", "unhide", "edit"],
-  done: ["back", "hide", "unhide", "edit"],
+  building: [
+    "note",
+    "note_edit",
+    "note_delete",
+    "done",
+    "decline",
+    "back",
+    "hide",
+    "unhide",
+    "edit",
+  ],
+  // Its lines still show on the page once done: a wrong one can be put right.
+  done: ["note_edit", "note_delete", "back", "hide", "unhide", "edit"],
   declined: ["back", "hide", "unhide", "edit"],
   merged: [],
 };
@@ -461,10 +536,10 @@ export async function adminAct(
   input: RoadmapAdminAction,
 ): Promise<RoadmapItem> {
   const row = await env.DB.prepare(
-    "SELECT status, title FROM roadmap_items WHERE id = ?",
+    "SELECT status, title, detail FROM roadmap_items WHERE id = ?",
   )
     .bind(id)
-    .first<{ status: string; title: string }>();
+    .first<{ status: string; title: string; detail: string }>();
   if (!row) throw notFound();
   if (!allowed[row.status]?.includes(input.action))
     throw new ActivityError(
@@ -495,6 +570,39 @@ export async function adminAct(
         log(input.text),
       ]);
       break;
+    case "note_edit":
+    case "note_delete": {
+      const note = await env.DB.prepare(
+        "SELECT text FROM roadmap_notes WHERE id = ? AND item_id = ?",
+      )
+        .bind(input.note, id)
+        .first<{ text: string }>();
+      if (!note)
+        throw new ActivityError(
+          404,
+          "ROADMAP_NOTE_NOT_FOUND",
+          "没有找到这句进展，可能已经删掉了。",
+        );
+      // 操作记录 keeps what it said before, which the page no longer has.
+      if (input.action === "note_delete")
+        await env.DB.batch([
+          env.DB.prepare("DELETE FROM roadmap_notes WHERE id = ?").bind(
+            input.note,
+          ),
+          update("title = title"),
+          log(note.text),
+        ]);
+      else if (input.text !== note.text)
+        await env.DB.batch([
+          env.DB.prepare("UPDATE roadmap_notes SET text = ? WHERE id = ?").bind(
+            input.text,
+            input.note,
+          ),
+          update("title = title"),
+          log(`${note.text} → ${input.text}`),
+        ]);
+      break;
+    }
     case "done":
       await env.DB.batch([update("status = 'done', done_at = ?", now), log()]);
       break;
@@ -549,23 +657,36 @@ export async function adminAct(
     case "unhide":
       await env.DB.batch([update("hidden = 0"), log()]);
       break;
-    case "edit":
-      await env.DB.batch([
-        update("title = ?, detail = ?", input.title, input.detail),
-        log(null, input.title),
-      ]);
+    case "edit": {
+      const renamed = input.title !== row.title;
+      const reworded = input.detail !== row.detail;
+      // Saved as it was: nothing to write down.
+      if (renamed || reworded)
+        await env.DB.batch([
+          update("title = ?, detail = ?", input.title, input.detail),
+          log(
+            renamed
+              ? `原来的标题是「${row.title}」${reworded ? "，说明也改了" : ""}`
+              : "改了说明",
+            input.title,
+          ),
+        ]);
       break;
+    }
   }
   const after = await itemRow(env, id, adminId);
   if (!after) throw notFound();
   return itemOf(env, after, adminId, true);
 }
 
-/** 网站管理 · 施工's counts a status (hidden ones too). */
-export async function adminCounts(env: ApiBindings) {
+/** 网站管理 · 施工's counts a status (hidden ones too), of what matches. */
+export async function adminCounts(env: ApiBindings, q = "") {
   const counts = await env.DB.prepare(
-    "SELECT status, COUNT(*) AS count FROM roadmap_items WHERE status != 'merged' GROUP BY status",
-  ).all<{ status: RoadmapStatus; count: number }>();
+    `SELECT i.status, COUNT(*) AS count FROM roadmap_items i
+      WHERE i.status != 'merged'${q ? ` AND ${matching("?1")}` : ""} GROUP BY i.status`,
+  )
+    .bind(...(q ? [like(q)] : []))
+    .all<{ status: RoadmapStatus; count: number }>();
   const count = (status: RoadmapStatus) =>
     counts.results.find((row) => row.status === status)?.count ?? 0;
   return {

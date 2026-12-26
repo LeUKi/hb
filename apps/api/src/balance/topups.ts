@@ -8,6 +8,7 @@ import {
   type BalanceTopup,
   type CreateTopupInput,
   quoteTopup,
+  type TopupTrouble,
 } from "@hb/contracts";
 import type { ApiBindings } from "../env";
 import { loadMerchantSecret } from "../payments/credentials";
@@ -349,8 +350,10 @@ function creditStatements(
   const now = Date.now();
   return [
     env.DB.prepare(
+      // What held it back is settled by its arriving: a flag left on it
+      // would keep it in 待处理 with nothing to do (balance-design §3.3).
       `UPDATE balance_topups SET status='credited',credited_at=?,credited_by=?,credited_by_user_id=?,
-        credit_reason=?,external_order_id=COALESCE(external_order_id,?),updated_at=?
+        credit_reason=?,external_order_id=COALESCE(external_order_id,?),flag=NULL,updated_at=?
       WHERE id=? AND status IN ('pending','unpaid')`,
     ).bind(
       now,
@@ -410,24 +413,38 @@ export async function checkTopup(
     .first<TopupRow>();
   if (!claimed) return (await readTopup(env, row.id)) ?? row;
 
-  let result: TopupQueryResult;
-  try {
-    const secret = await loadMerchantSecret(
-      env,
-      claimed.merchant_id,
-      claimed.credential_version,
-      claimed.client_id,
-    );
-    result = await queryTopupOrder(
-      {
-        clientId: claimed.client_id,
-        clientSecret: secret,
-        businessNo: claimed.business_no,
-      },
-      protocol(),
-    );
-  } catch {
-    result = { kind: "unavailable", reason: "network" };
+  const ask = async (credentialVersion: number): Promise<TopupQueryResult> => {
+    try {
+      const secret = await loadMerchantSecret(
+        env,
+        claimed.merchant_id,
+        credentialVersion,
+        claimed.client_id,
+      );
+      return await queryTopupOrder(
+        {
+          clientId: claimed.client_id,
+          clientSecret: secret,
+          businessNo: claimed.business_no,
+        },
+        protocol(),
+      );
+    } catch {
+      return { kind: "unavailable", reason: "network" };
+    }
+  };
+  let result = await ask(claimed.credential_version);
+  // The key it was ordered with is no longer Credit's: the same app's key
+  // now answers for the same order (balance-design §2), or an unpaid 转入
+  // would say 凭证被拒 for good.
+  if (result.kind === "credentials") {
+    const platform = await readPlatformAppRow(env);
+    if (
+      platform?.id === claimed.merchant_id &&
+      platform.client_id === claimed.client_id &&
+      platform.credential_version !== claimed.credential_version
+    )
+      result = await ask(platform.credential_version);
   }
   const kind =
     result.kind === "paid" || result.kind === "unpaid"
@@ -447,10 +464,11 @@ export async function checkTopup(
   ];
   if (kind === "paid" && result.kind === "paid") {
     if (claimed.status === "credited")
-      // Paid again after a dispute was withdrawn: nothing to look into.
+      // Paid, and as it was ordered (again, after a dispute was withdrawn):
+      // nothing to look into.
       statements.push(
         env.DB.prepare(
-          "UPDATE balance_topups SET flag=NULL WHERE id=? AND flag='reversed'",
+          "UPDATE balance_topups SET flag=NULL WHERE id=? AND flag IS NOT NULL",
         ).bind(claimed.id),
       );
     else
@@ -554,4 +572,51 @@ export async function confirmTopup(
       }),
     );
   return after ?? row;
+}
+
+/** What holds a 转入 in 待处理 now (admin-attention.ts), if anything does. */
+export function topupTrouble(row: TopupRow): TopupTrouble | null {
+  if (row.flag) return row.flag;
+  return row.status !== "credited" && row.last_check_result === "credentials"
+    ? "credentials"
+    : null;
+}
+
+/**
+ * 处理好了: the 站长 has looked at Credit and there is nothing left to do.
+ * Its mark goes, and the checks say so; its status and 🐟 stay as they are,
+ * and a later check that finds the same marks it again. Only for the trouble
+ * the 站长 saw: another one since is theirs to see first.
+ */
+export async function settleTopup(
+  env: ApiBindings,
+  id: string,
+  trouble: TopupTrouble,
+) {
+  const row = await readTopup(env, id);
+  if (!row) balanceError(404, "TOPUP_NOT_FOUND", "没有找到这笔转入");
+  const now = Date.now();
+  if (topupTrouble(row) === null) return row;
+  const held =
+    trouble === "credentials"
+      ? "flag IS NULL AND status!='credited' AND last_check_result='credentials'"
+      : `flag='${trouble}'`;
+  const [, cleared] = await env.DB.batch([
+    env.DB.prepare(
+      `INSERT INTO balance_topup_checks (id,topup_id,trigger,result,http_status,created_at)
+      SELECT ?,id,'admin','settled',NULL,? FROM balance_topups WHERE id=? AND ${held}`,
+    ).bind(crypto.randomUUID(), now, id),
+    env.DB.prepare(
+      `UPDATE balance_topups SET flag=NULL,last_check_result='settled',updated_at=? WHERE id=? AND ${held}`,
+    ).bind(now, id),
+  ]);
+  const after = (await readTopup(env, id)) ?? row;
+  if (!cleared?.meta.changes && topupTrouble(after) !== null)
+    balanceError(
+      409,
+      "TOPUP_CHANGED",
+      "这笔转入的情况刚刚变了，看一下最新的再处理。",
+    );
+  console.info(JSON.stringify({ event: "balance_topup_settled", topupId: id }));
+  return after;
 }

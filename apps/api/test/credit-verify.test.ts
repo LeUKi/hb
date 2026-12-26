@@ -274,8 +274,7 @@ type View = {
 async function openVerify(
   options: { enabled?: boolean; ownerAmount?: string } = {},
 ) {
-  const { admin, tester, credit, platformId, settingsVersion } =
-    await openWithdrawals();
+  const { admin, tester, credit, platformId } = await openWithdrawals();
   const read = await call("GET", "/admin/balance/settings", admin);
   const settings = (read.json as { settings: Record<string, unknown> })
     .settings;
@@ -297,6 +296,10 @@ async function openVerify(
     });
     expect(own.status).toBe(200);
   }
+  // As saved: left on by the test before, saving it again moves no version.
+  const { version: settingsVersion } = (
+    patched.json as { settings: { version: number } }
+  ).settings;
   return { admin, tester, credit, platformId, settingsVersion };
 }
 
@@ -472,7 +475,7 @@ describe("验证 LINUX DO Credit 账户", () => {
     const { tester, platformId, settingsVersion } = await openVerify();
     const out = await call("POST", "/me/balance/withdrawals", tester, {
       requestId: crypto.randomUUID(),
-      settingsVersion: settingsVersion + 1,
+      settingsVersion,
       by: "debit",
       amount: "10.00",
     });

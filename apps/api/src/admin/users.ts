@@ -36,9 +36,11 @@ const userOrders: Record<
 const USER_COLUMNS = `u.id,u.provider,u.external_id,u.username,u.display_name,u.avatar_url,
   u.active,u.created_at,u.last_login_at,u.trust_level,u.silenced,u.profile_seen_at,
   b.available_minor,b.locked_minor,m.user_id IS NOT NULL AS plus`;
+const ACCOUNT_JOIN = "LEFT JOIN balance_accounts b ON b.user_id=u.id";
+const PLUS_JOIN = "LEFT JOIN balance_members m ON m.user_id=u.id";
 const USER_JOINS = `FROM users u
-  LEFT JOIN balance_accounts b ON b.user_id=u.id
-  LEFT JOIN balance_members m ON m.user_id=u.id`;
+  ${ACCOUNT_JOIN}
+  ${PLUS_JOIN}`;
 const DAY_MS = 24 * 60 * 60 * 1000;
 
 type UserCursor = { sort: AdminUserSort; keys: number[]; id: string };
@@ -105,14 +107,23 @@ export async function listUsers(
   if (query.fish === "has") where.push(holds);
   if (query.fish === "none") where.push(`NOT ${holds}`);
   if (query.fish === "plus") where.push("m.user_id IS NOT NULL");
+  // From the accounts, not the people: few owe, and each is found by its id.
+  if (query.fish === "negative")
+    where.push(
+      "u.id IN (SELECT user_id FROM balance_accounts WHERE available_minor<0)",
+    );
   if (query.login && query.login !== "all") {
     const days = query.login === "week" ? 7 : 30;
     where.push(`${lastSeen}${query.login === "away" ? "<" : ">="}?`);
     values.push(Date.now() - days * DAY_MS);
   }
+  // How many: only the tables a filter asks about, since each joined one is
+  // read once more for everyone.
   const count = cursor
     ? null
-    : env.DB.prepare(`SELECT COUNT(*) AS count ${USER_JOINS}
+    : env.DB.prepare(`SELECT COUNT(*) AS count FROM users u
+      ${query.fish === "has" || query.fish === "none" ? ACCOUNT_JOIN : ""}
+      ${query.fish === "plus" ? PLUS_JOIN : ""}
       ${where.length ? `WHERE ${where.join(" AND ")}` : ""}`).bind(...values);
   if (cursor) {
     const columns = [...order.keys, "u.id"];
@@ -195,11 +206,13 @@ export async function userDetail(
       (SELECT COUNT(*) FROM claims c JOIN activities a ON a.id=c.activity_id AND a.reward_type='ldc' AND a.deleted_at IS NULL WHERE c.user_id=?) AS claims,
       (SELECT COUNT(*) FROM activity_registrations r JOIN activities a ON a.id=r.activity_id AND a.reward_type='ldc' AND a.deleted_at IS NULL WHERE r.user_id=?) AS registrations,
       (SELECT COUNT(*) FROM merchants WHERE author_id=? AND kind='author') AS merchants,
+      (SELECT MAX(last_seen_at) FROM sessions WHERE user_id=?) AS lastSeenAt,
       -- Those made to them: not the conversions the 站长 is paid for.
       (SELECT COUNT(*) FROM payment_tasks p WHERE p.recipient_id IN (
         SELECT external_id FROM users WHERE id=? UNION ALL
         SELECT 'simulation:' || external_id FROM users WHERE id=?
       ) AND ${originalPaymentSql("p")}) AS paymentTasks`).bind(
+        id,
         id,
         id,
         id,
@@ -215,9 +228,12 @@ export async function userDetail(
   if (!row)
     throw new ActivityError(404, "ADMIN_USER_NOT_FOUND", "未找到用户。");
   const count = counts?.results[0] as Record<string, unknown> | undefined;
+  const item = userListItem(env, row);
   return {
     user: {
-      ...userListItem(env, row),
+      ...item,
+      lastSeenAt:
+        Math.max(asInt(count?.lastSeenAt), item.lastLoginAt ?? 0) || null,
       counts: {
         authoredActivities: asInt(count?.authoredActivities),
         claims: asInt(count?.claims),

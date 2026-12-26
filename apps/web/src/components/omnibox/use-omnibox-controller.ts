@@ -31,7 +31,6 @@ import { noteBlocked, noteOutOfScope } from "../../lib/claim-scope";
 import { useClaimReward } from "../../lib/claims";
 import {
   type Command,
-  type CommandPath,
   featuresOf,
   gateFor,
   matchCommands,
@@ -105,7 +104,7 @@ export type Destination =
     }
   | { to: "/🔑/$resultId"; resultId: string }
   | { to: "/💬/$topicId/$postNumber"; topicId: string; postNumber: number }
-  | { to: CommandPath };
+  | { to: NonNullable<Command["path"]> };
 
 /**
  * A 代码判定 answer as its row in 我的提交 will read (judge/mine.ts): the

@@ -3,6 +3,7 @@ import type {
   AdminActivityDetail,
   AdminActivityListItem,
   AdminCursorList,
+  AdminDays,
   AdminOverview,
   AdminPaymentDetail,
   AdminPaymentDetailResponse,
@@ -147,7 +148,7 @@ async function seedAdminObservation(now = Date.now()) {
        unknown_outcome,next_run_at,created_at,updated_at,next_action,next_send_at,next_query_at,
        send_block_reason,order_evidence)
       VALUES (?,?,'claim',?,?,?,?,?,
-        123,'simulation','attention','needs_attention','external-order',1,2,1,?,?,?,'send',?,?,'quota','query')`).bind(
+        123,'simulation','attention','needs_attention','order-20261001',1,2,1,?,?,?,'send',?,?,'quota','query')`).bind(
       paymentId,
       claimId,
       merchantId,
@@ -512,7 +513,7 @@ describe("administrator observation APIs", () => {
       paymentId,
       merchantId,
       activeId,
-      "external-order",
+      "order-20261001",
     ]) {
       const exact = await request(`/api/admin/payments?q=${identifier}`, admin);
       expect(exact.status).toBe(200);
@@ -572,20 +573,23 @@ describe("administrator observation APIs", () => {
     }
   });
 
-  it("reports overview thresholds with separate undelivered totals and no queue backlog claim", async () => {
+  it("tells 概览 what waits for the 站长, and what is only slow", async () => {
     const { admin } = await seedAdminObservation();
     const response = await request("/api/admin/overview", admin);
     expect(response.status).toBe(200);
     const overview = (await response.json()) as AdminOverview;
-    expect(overview.paymentQueue.backlog).toBe("未接入");
-    expect(overview.warnings).toMatchObject({
-      stalePayments: 1,
-      unknownPayments: 1,
-      attentionPayments: 1,
-      drawBacklog: 1,
-      undeliveredPaymentTasks: 1,
-      undeliveredPaymentTasksOverdue: 1,
+    // 发放异常 is the 站长's to see to, and is not counted as slow too.
+    expect(overview.waiting).toMatchObject({
+      payments: { stuck: 0, attention: 1 },
+      activities: { draws: 1 },
     });
+    expect(overview.waiting.payments.since).toBeTypeOf("number");
+    expect(overview.waiting.activities.since).toBeTypeOf("number");
+    expect(overview.reminders).toMatchObject({
+      overdue: { count: 0, since: null },
+      undelivered: { count: 1 },
+    });
+    expect(overview.openPayments).toBe(1);
     expect(overview.runtime.realPayments.blockers).not.toContain(
       "platform_controls.allow_real_send",
     );
@@ -596,42 +600,40 @@ describe("administrator observation APIs", () => {
     const clock = vi.spyOn(Date, "now").mockReturnValue(now);
     try {
       const { admin, activeId, paymentId } = await seedAdminObservation(now);
-      await env.DB.batch([
-        env.DB.prepare("UPDATE payment_tasks SET created_at=? WHERE id=?").bind(
-          now - 60 * 60 * 1000,
-          paymentId,
-        ),
-        env.DB.prepare(
-          "UPDATE payment_outbox SET created_at=? WHERE task_id=?",
-        ).bind(now - 10 * 60 * 1000, paymentId),
-        env.DB.prepare(
-          "UPDATE activities SET deadline=?,draw_closed_at=? WHERE id=?",
-        ).bind(now - 10 * 60 * 1000, now - 10 * 60 * 1000, activeId),
-      ]);
-      const boundary = (await (
-        await request("/api/admin/overview", admin)
-      ).json()) as AdminOverview;
-      expect(boundary.warnings.stalePayments).toBe(0);
-      expect(boundary.warnings.drawBacklog).toBe(0);
-      expect(boundary.warnings.undeliveredPaymentTasksOverdue).toBe(0);
-      await env.DB.batch([
-        env.DB.prepare("UPDATE payment_tasks SET created_at=? WHERE id=?").bind(
-          now - 60 * 60 * 1000 - 1,
-          paymentId,
-        ),
-        env.DB.prepare(
-          "UPDATE payment_outbox SET created_at=? WHERE task_id=?",
-        ).bind(now - 10 * 60 * 1000 - 1, paymentId),
-        env.DB.prepare(
-          "UPDATE activities SET deadline=?,draw_closed_at=? WHERE id=?",
-        ).bind(now - 10 * 60 * 1000 - 1, now - 10 * 60 * 1000 - 1, activeId),
-      ]);
-      const overdue = (await (
-        await request("/api/admin/overview", admin)
-      ).json()) as AdminOverview;
-      expect(overdue.warnings.stalePayments).toBe(1);
-      expect(overdue.warnings.drawBacklog).toBe(1);
-      expect(overdue.warnings.undeliveredPaymentTasksOverdue).toBe(1);
+      const waitingFor = async (extra: number) => {
+        await env.DB.batch([
+          env.DB.prepare(
+            "UPDATE payment_tasks SET status='waiting',created_at=? WHERE id=?",
+          ).bind(now - 60 * 60 * 1000 - extra, paymentId),
+          env.DB.prepare(
+            "UPDATE payment_outbox SET created_at=? WHERE task_id=?",
+          ).bind(now - 10 * 60 * 1000 - extra, paymentId),
+          env.DB.prepare(
+            "UPDATE activities SET deadline=?,draw_closed_at=? WHERE id=?",
+          ).bind(
+            now - 10 * 60 * 1000 - extra,
+            now - 10 * 60 * 1000 - extra,
+            activeId,
+          ),
+        ]);
+        const { waiting, reminders } = (await (
+          await request("/api/admin/overview", admin)
+        ).json()) as AdminOverview;
+        const list = async (anomaly: string) =>
+          collectAdminListIds(`/api/admin/payments?anomaly=${anomaly}`, admin);
+        // Pressed, each opens as many as it says.
+        expect(await list("overdue")).toHaveLength(reminders.overdue.count);
+        expect(await list("undelivered")).toHaveLength(
+          reminders.undelivered.count,
+        );
+        return [
+          reminders.overdue.count,
+          reminders.undelivered.count,
+          waiting.activities.draws,
+        ];
+      };
+      expect(await waitingFor(0)).toEqual([0, 0, 0]);
+      expect(await waitingFor(1)).toEqual([1, 1, 1]);
     } finally {
       clock.mockRestore();
     }
@@ -789,8 +791,8 @@ describe("administrator observation APIs", () => {
     const now = Date.now();
     const day = 86_400_000;
     // 45 people: levels 0–4 and unknown, logins in nine ties half a day off
-    // each boundary, every fourth with an account (0, 100 or 200 available,
-    // some held), every tenth PLUS, every seventh 禁言.
+    // each boundary, every fourth with an account (owing 100, or 0 or 100
+    // available, some held), every tenth PLUS, every seventh 禁言.
     const people = Array.from({ length: 45 }, (_, index) => ({
       id: crypto.randomUUID(),
       externalId: linuxDoId(),
@@ -800,7 +802,10 @@ describe("administrator observation APIs", () => {
       silenced: index % 7 === 0 ? 1 : 0,
       account:
         index % 4 === 0
-          ? { available: (index % 3) * 100, locked: index % 8 === 0 ? 50 : 0 }
+          ? {
+              available: ((index + 1) % 3) * 100 - 100,
+              locked: index % 8 === 0 ? 50 : 0,
+            }
           : null,
       plus: index % 10 === 0,
     }));
@@ -897,6 +902,7 @@ describe("administrator observation APIs", () => {
       ["level=0,4", (person) => person.level === 0 || person.level === 4],
       ["fish=has", holds],
       ["fish=none", (person) => !holds(person)],
+      ["fish=negative", (person) => fish(person) < 0],
       ["fish=plus", (person) => person.plus],
       ["login=week", (person) => now - person.login < 7 * day],
       ["login=month", (person) => now - person.login < 30 * day],
@@ -1306,9 +1312,10 @@ describe("administrator observation APIs", () => {
       },
     });
 
-    const overview = (await (
-      await request("/api/admin/overview", admin)
-    ).json()) as AdminOverview;
-    expect(overview.counts).toMatchObject({ activities: 2, drafts: 1 });
+    // 概览's totals are counted apart from its 30 s read (admin/days.ts).
+    const { totals } = (await (
+      await request("/api/admin/days", admin)
+    ).json()) as AdminDays;
+    expect(totals).toMatchObject({ opened: 1, drafts: 1 });
   });
 });

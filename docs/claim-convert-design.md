@@ -352,7 +352,7 @@ ALTER TABLE balance_settings ADD claim_convert_fee_percent integer DEFAULT 15 NO
 | `GET /api/me/balance`、`GET` 和 `PATCH /api/admin/balance/settings` | 设置多 `claimConvertEnabled`、`claimConvertFeePercent`（提交时都可省略，省略保持原值；记入 `balance_setting_changes`） |
 | 建红包、改红包 | 多 `convertToBalance?: boolean`。建的时候省略算 `false`；**改的时候省略保持库里的值**（`allowTokens` 省略算默认值，这里不能照抄：还开着旧网页的人改个标题，会把它悄悄关掉或者被拒）。不是商户直发 LDC 的一律存 `false`；开放或定时以后，库里是开、提交明确的 `false` 才拒绝（400 `INVALID_ACTIVITY`） |
 | `GET /api/admin/claim-conversions` | 新，仿 `GET /api/admin/credit-verification`。`{ stats: ClaimConvertStats }`，开关下面的一行数字用 |
-| `GET /api/admin/overview` | `warnings` 多 `balanceConversions`（`balanceAttentionCounts` 里数）：近 7 天被 Credit 站拒绝而终止的转入付款 |
+| `GET /api/admin/overview` | `reminders.conversionsRefused`（`balanceAttentionCounts` 里数）：近 7 天被 Credit 站拒绝而终止的转入付款 |
 | `GET /api/admin/payments` | `anomaly` 多两种：`conversion`（全部转入，作者是站长的那种列原付款）、`conversion_refused`（和上面那个数是同一批） |
 
 错误（`ActivityError`）：
@@ -462,18 +462,18 @@ ALTER TABLE balance_settings ADD claim_convert_fee_percent integer DEFAULT 15 NO
 
 | 位置 | 文案 |
 | --- | --- |
-| “🐟额”组的开关 | 发放失败转入🐟额 |
-| 说明 | 开着时，商户直发的 LDC 红包可以由作者开启“对方没有 Credit 账户时，改发到对方的🐟额”：Credit 站找不到领取者的账户时，作者的商户把这一份发给平台应用所在的 Credit 账户，Credit 站确认后系统给领取者记🐟。关掉后不再新转入，已经在转入的照常完成。 |
-| 说明下的数字 | 作者的商户已付到平台账户 10 笔，共 82.00 LDC，记入 69.70 🐟；3 笔正在转入。你自己发的红包直接记入 2 笔，共 3.74 🐟。（没有的那半句不写） |
-| 没有平台应用时多一句 | 还没有平台应用，开着也不会转入。 |
+| “收款账户”组的开关（2026-12-26 前在“🐟额”组） | 发放失败转入🐟额 |
+| 说明 | 开着时，作者用自己的商户发 LDC 红包，可以打开“对方没有 Credit 账户时，改发到对方的🐟额”：这一份改付给平台应用，确认后给领取者记🐟。关掉后不再新转入，已经在转入的照常完成。 |
+| 组下面的数字“转入🐟额到现在” | 作者的商户付来 10 笔（82.00 LDC，记入 69.70 🐟）；你自己发的红包 2 笔（记入 3.74 🐟）；正在转入 3 笔 |
+| 开着而没有平台应用时 | 还没有平台应用，现在不起作用。 |
 | 费率一栏 | 奖励转入的费率（“转入”在这一组里指从 Credit 站转入，所以不叫“转入🐟额的费率”） |
 | 费率的提示 | 填 Credit 站最高一档的分发费率，0–50。领取者到账的🐟 = 面额 − 面额 × 费率。 |
 | 操作记录里的两项 | 发放失败转入🐟额、奖励转入的费率 |
 | 付款列表，转入付款那一行 | 名字后面多一个标记“转入🐟额”（标签是“发放失败”时也看得出是哪一种） |
 | 付款页的筛选多两个 | 转入🐟额、转入🐟额被拒 |
 | 付款详情多一组“转入记录” | 面额、费率、记入的🐟、怎么开始的（领取者选择 / 到期自动 / 重新发送后仍未找到账户）、状态（正在转入 / 已转入 / 转入失败），和另一行付款的链接 |
-| 概览“需要留意”多一张卡片（琥珀） | 转入🐟额被拒。点开是“转入🐟额被拒”的筛选 |
-| “维护任务”多两行 | 转入🐟额结算兜底（`payment_conversions`）、超额度的付款收尾（`payment_quota`，原来漏列）；“未发出的付款收尾”改名“未发出的付款收尾和自动转入” |
+| 概览“不用马上处理”多一行 | 最近 7 天没能转入🐟额的奖励。点开是“转入🐟额被拒”的筛选 |
+| 概览的维护多两项 | 奖励转入🐟额（`payment_conversions`）、超过每天额度的付款（`payment_quota`，原来漏列）；名字都在 `ADMIN_JOBS` |
 
 - 后台的付款列表按付款看，两行都列；状态筛选按付款自己的状态（被替换的原付款在“发放失败”里，标签写“已改为转入🐟额”）。
 - 站长是所有转入付款的收款人，所以用户详情的“收到的付款”和它点开的 `?recipient=` 列表都只数原付款（`originalPaymentSql`）；领取者的页面上看到的是“已改为转入🐟额”那一行，从它的详情点到转入付款。

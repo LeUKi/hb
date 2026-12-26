@@ -1,11 +1,18 @@
 // 网站管理 · 🐟额 (docs/balance-design.md §7, §9.2). Writes check the exact
 // Origin, the session, CSRF and the admin, in that order.
 import {
+  adminAdjustmentsQuerySchema,
+  adminBalanceRecordsQuerySchema,
+  adminMembersQuerySchema,
   adminRevokeApiKeySchema,
+  adminTopupsQuerySchema,
+  adminTransfersQuerySchema,
+  adminWithdrawalsQuerySchema,
   balanceAdjustmentSchema,
   confirmTopupSchema,
   createInviteLinkSchema,
   savePlatformAppSchema,
+  settleTopupSchema,
   updateBalanceSettingsSchema,
 } from "@hb/contracts";
 import type { Context } from "hono";
@@ -14,21 +21,27 @@ import { bodyLimit } from "hono/body-limit";
 import type { z } from "zod";
 import { ActivityError } from "../activities/errors";
 import { ActivityValidationError } from "../activities/routes";
+import { parseAdminQuery } from "../admin/query";
 import { requireAdmin, requireAdminMutation } from "../auth/session";
 import type { ApiContext } from "../env";
 import { beginCredentialVerification } from "../payments/verification";
 import { requireAppOrigin } from "../security/http";
 import {
   adminBalanceOverview,
-  adminTopupDetail,
   adminUserBalance,
+  balanceWaiting,
+  listAdminAttention,
+} from "./admin";
+import { balanceFlow } from "./admin-flow";
+import { ledgerCheck } from "./admin-ledger";
+import {
+  adminTopupDetail,
   adminWithdrawalDetail,
   listAdminAdjustments,
-  listAdminAttention,
   listAdminTopups,
   listAdminTransfers,
   listAdminWithdrawals,
-} from "./admin";
+} from "./admin-records";
 import { adminRevokeApiKey } from "./api-keys";
 import { balanceError } from "./errors";
 import {
@@ -38,7 +51,13 @@ import {
   listInviteLinks,
   stopInviteLink,
 } from "./invites";
-import { adjustBalance, decodeRecordCursor, ownerHolding } from "./ledger";
+import {
+  adjustBalance,
+  decodeRecordCursor,
+  listRecords,
+  ownerHolding,
+  readAccount,
+} from "./ledger";
 import {
   platformAppView,
   readPlatformApp,
@@ -50,7 +69,13 @@ import {
   recentBalanceSettingChanges,
   updateBalanceSettings,
 } from "./settings";
-import { checkTopup, confirmTopup, readTopup, topupView } from "./topups";
+import {
+  checkTopup,
+  confirmTopup,
+  readTopup,
+  settleTopup,
+  topupView,
+} from "./topups";
 
 const body = bodyLimit({
   maxSize: 32 * 1024,
@@ -88,11 +113,21 @@ export const balanceAdminRoutes = new Hono<ApiContext>()
   .get("/admin/balance/overview", async (c) =>
     c.json(await adminBalanceOverview(c.env)),
   )
+  // What moves while the page is open: every 30 s (admin.ts).
+  .get("/admin/balance/waiting", async (c) =>
+    c.json(await balanceWaiting(c.env)),
+  )
+  // With the page and on 刷新, never on a timer.
+  .get("/admin/balance/flow", async (c) => c.json(await balanceFlow(c.env)))
+  .get("/admin/balance/ledger-check", async (c) =>
+    c.json(await ledgerCheck(c.env)),
+  )
   .get("/admin/balance/topups", async (c) => {
-    const view = c.req.query("view") ?? "attention";
-    if (view !== "attention" && view !== "all")
-      throw new ActivityError(400, "INVALID_VIEW", "筛选无效");
-    return c.json(await listAdminTopups(c.env, view, cursorOf(c)));
+    const { cursor, ...query } = parseAdminQuery(
+      adminTopupsQuerySchema,
+      c.req.query(),
+    );
+    return c.json(await listAdminTopups(c.env, query, cursor));
   })
   .get("/admin/balance/topups/:id", async (c) => {
     const detail = await adminTopupDetail(c.env, c.req.param("id"));
@@ -114,23 +149,38 @@ export const balanceAdminRoutes = new Hono<ApiContext>()
       ),
     });
   })
+  // 处理好了: its mark goes, its status and 🐟 stay (topups.ts).
+  .post("/admin/balance/topups/:id/settle", body, async (c) => {
+    await requireAdminMutation(c);
+    const { trouble } = await parsed(c, settleTopupSchema);
+    return c.json({
+      topup: topupView(await settleTopup(c.env, c.req.param("id"), trouble)),
+    });
+  })
   .get("/admin/balance/attention", async (c) =>
     c.json(await listAdminAttention(c.env, cursorOf(c))),
   )
   .get("/admin/balance/withdrawals", async (c) => {
-    const view = c.req.query("view") ?? "all";
-    if (view !== "attention" && view !== "all")
-      throw new ActivityError(400, "INVALID_VIEW", "筛选无效");
-    return c.json(await listAdminWithdrawals(c.env, view, cursorOf(c)));
+    const { cursor, ...query } = parseAdminQuery(
+      adminWithdrawalsQuerySchema,
+      c.req.query(),
+    );
+    return c.json(await listAdminWithdrawals(c.env, query, cursor));
   })
   .get("/admin/balance/withdrawals/:id", async (c) => {
     const detail = await adminWithdrawalDetail(c.env, c.req.param("id"));
     if (!detail) balanceError(404, "WITHDRAWAL_NOT_FOUND", "没有找到这笔转出");
     return c.json(detail);
   })
-  .get("/admin/balance/members", async (c) =>
-    c.json(await listAdminMembers(c.env, decodeRecordCursor(cursorOf(c)))),
-  )
+  .get("/admin/balance/members", async (c) => {
+    const { cursor, ...query } = parseAdminQuery(
+      adminMembersQuerySchema,
+      c.req.query(),
+    );
+    return c.json(
+      await listAdminMembers(c.env, decodeRecordCursor(cursor), query),
+    );
+  })
   .get("/admin/balance/invites", async (c) =>
     c.json(await listAdminInvites(c.env, decodeRecordCursor(cursorOf(c)))),
   )
@@ -156,13 +206,21 @@ export const balanceAdminRoutes = new Hono<ApiContext>()
       await stopInviteLink(c.env, session.user.id, c.req.param("id")),
     );
   })
-  .get("/admin/balance/adjustments", async (c) =>
-    c.json(await listAdminAdjustments(c.env, cursorOf(c))),
-  )
+  .get("/admin/balance/adjustments", async (c) => {
+    const { cursor, ...query } = parseAdminQuery(
+      adminAdjustmentsQuerySchema,
+      c.req.query(),
+    );
+    return c.json(await listAdminAdjustments(c.env, query, cursor));
+  })
   // 转账 (balance-design §16): the list, and stopping someone's key.
-  .get("/admin/balance/transfers", async (c) =>
-    c.json(await listAdminTransfers(c.env, cursorOf(c))),
-  )
+  .get("/admin/balance/transfers", async (c) => {
+    const { cursor, ...query } = parseAdminQuery(
+      adminTransfersQuerySchema,
+      c.req.query(),
+    );
+    return c.json(await listAdminTransfers(c.env, query, cursor));
+  })
   .post("/admin/balance/api-keys/:id/revoke", body, async (c) => {
     const session = await requireAdminMutation(c);
     const input = await parsed(c, adminRevokeApiKeySchema);
@@ -178,16 +236,31 @@ export const balanceAdminRoutes = new Hono<ApiContext>()
   .get("/admin/balance/users/:id", async (c) =>
     c.json(await adminUserBalance(c.env, c.req.param("id"), cursorOf(c))),
   )
+  // All of one person's 明细, 20 at a time, by kind.
+  .get("/admin/balance/users/:id/records", async (c) => {
+    const { filter = "all", cursor } = parseAdminQuery(
+      adminBalanceRecordsQuerySchema,
+      c.req.query(),
+    );
+    return c.json(
+      await listRecords(c.env, c.req.param("id"), filter, cursor, {
+        locked: true,
+      }),
+    );
+  })
   .post("/admin/balance/users/:id/adjustments", body, async (c) => {
     const session = await requireAdminMutation(c);
     const input = await parsed(c, balanceAdjustmentSchema);
+    const adjustment = await adjustBalance(
+      c.env,
+      session.user.id,
+      c.req.param("id"),
+      input,
+    );
+    // And what the person has now, for the rows that say it (用户's list).
     return c.json({
-      adjustment: await adjustBalance(
-        c.env,
-        session.user.id,
-        c.req.param("id"),
-        input,
-      ),
+      adjustment,
+      account: await readAccount(c.env, c.req.param("id")),
     });
   })
   .get("/admin/balance/settings", async (c) => {

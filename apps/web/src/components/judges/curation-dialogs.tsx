@@ -1,5 +1,5 @@
 import { judgeTakeDownSchema } from "@hb/contracts";
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { refused } from "../../lib/activities";
 import { useJudgeCurationWrites } from "../../lib/admin";
 import { counter } from "../hongbao-form/fields";
@@ -34,16 +34,23 @@ export function TakeDownDialog({
     !read.success && (tried || reason.trim() !== "")
       ? read.error.issues[0]?.message
       : undefined;
+  // Set before the press is drawn: a second click in the same moment would
+  // send it twice.
+  const sent = useRef(false);
   const submit = () => {
-    if (write.isPending) return;
+    if (sent.current || write.isPending) return;
     setTried(true);
     if (!read.success) return;
+    sent.current = true;
     setError(null);
     write.mutate(
       { kind: "takeDown", judgeId, reason: read.data.reason },
       {
         onSuccess: onClose,
         onError: (failure) => setError(failed(failure)),
+        onSettled: () => {
+          sent.current = false;
+        },
       },
     );
   };
@@ -106,6 +113,7 @@ export function RestoreDialog({
   onClose: () => void;
 }) {
   const write = useJudgeCurationWrites();
+  const sent = useRef(false);
   const [error, setError] = useState<string | null>(null);
   return (
     <ConfirmDialog
@@ -127,13 +135,17 @@ export function RestoreDialog({
             variant="primary"
             aria-disabled={write.isPending || undefined}
             onClick={() => {
-              if (write.isPending) return;
+              if (sent.current || write.isPending) return;
+              sent.current = true;
               setError(null);
               write.mutate(
                 { kind: "restore", judgeId },
                 {
                   onSuccess: onClose,
                   onError: (failure) => setError(failed(failure)),
+                  onSettled: () => {
+                    sent.current = false;
+                  },
                 },
               );
             }}

@@ -1,7 +1,7 @@
 // The 站长's 三方积分 panel (docs/third-party-points-design.md §7): each
-// system's state and today's calls, what waits for review, payouts with no
-// known result or a broken answer, failures by reason, words changed (a red
-// dot until seen), self-tests. Read on demand; nothing refreshes by itself.
+// system's state and today's calls, what waits for the 站长 (review, words
+// changed and not seen, payouts with no known result), self-tests. Read on
+// demand; nothing refreshes by itself.
 import { ActivityError } from "../activities/errors";
 import type { ApiBindings } from "../env";
 import { startOfBeijingDay } from "../runtime/day";
@@ -37,18 +37,22 @@ export async function adminOverview(env: ApiBindings) {
           ORDER BY CASE s.status WHEN 'reviewing' THEN 0 WHEN 'online' THEN 1
             WHEN 'paused' THEN 2 WHEN 'draft' THEN 3 ELSE 4 END, s.updated_at DESC`,
       ).all<PointsSystemRow & { owner_username: string }>(),
+      // The + keeps it to today's rows (points_calls_time_idx): grouped by
+      // the bare column, it walked every call kept, system by system.
       env.DB.prepare(
         `SELECT system_id,kind,COUNT(*) AS calls,
           SUM(CASE WHEN result LIKE 'missed:%' THEN 0 ELSE 1 END) AS answered,
           CAST(AVG(ms) AS INTEGER) AS ms
-         FROM points_calls WHERE at>=? GROUP BY system_id,kind`,
+         FROM points_calls WHERE at>=? GROUP BY +system_id,kind`,
       )
         .bind(since)
         .all<CallStats>(),
+      // Asked as activities_points_opened_idx is written, so only 三方积分
+      // 红包 are read, not every 红包.
       env.DB.prepare(
         `SELECT points_system_id AS id,COUNT(*) AS count FROM activities
-          WHERE funding='points' AND opened_at IS NOT NULL AND ended_at IS NULL
-            AND deleted_at IS NULL GROUP BY points_system_id`,
+          WHERE points_system_id IS NOT NULL AND opened_at IS NOT NULL
+            AND ended_at IS NULL AND deleted_at IS NULL GROUP BY points_system_id`,
       ).all<{ id: string; count: number }>(),
       env.DB.prepare(
         `SELECT system_id AS id,COUNT(*) AS count FROM points_copy_changes
@@ -56,11 +60,8 @@ export async function adminOverview(env: ApiBindings) {
       ).all<{ id: string; count: number }>(),
       env.DB.prepare(
         `SELECT system_id AS id,COUNT(*) AS count FROM points_payments
-          WHERE status='unknown' OR (status='failed' AND reason IN ('bad_request','conflict')
-            AND done_at>=?) GROUP BY system_id`,
-      )
-        .bind(Date.now() - 7 * DAY_MS)
-        .all<{ id: string; count: number }>(),
+          WHERE status='unknown' GROUP BY system_id`,
+      ).all<{ id: string; count: number }>(),
     ],
   );
   const quality = await payoutQuality(
@@ -80,6 +81,7 @@ export async function adminOverview(env: ApiBindings) {
       const answered = stats.reduce((sum, call) => sum + call.answered, 0);
       return {
         ...ownerView(row),
+        ownerId: row.owner_id,
         ownerUsername: row.owner_username,
         missedInRow: row.missed_in_row,
         today: {
@@ -185,98 +187,67 @@ async function payoutQuality(env: ApiBindings, systemIds: string[]) {
   return map;
 }
 
-/** For the 站长's red dot: what waits for them (session, admin only). */
-export async function pointsAttentionCount(env: ApiBindings) {
-  const row = await env.DB.prepare(
-    `SELECT (SELECT COUNT(*) FROM points_systems WHERE status='reviewing')
-      + (SELECT COUNT(*) FROM points_copy_changes WHERE seen_at IS NULL)
-      + (SELECT COUNT(*) FROM points_payments WHERE status='unknown') AS count`,
-  ).first<{ count: number }>();
-  return row?.count ?? 0;
-}
-
-type PayoutRow = {
-  id: string;
-  activity_id: string;
-  title: string;
-  recipient_username: string;
-  amount_minor: number;
-  out_trade_no: string;
-  status: string;
-  reason: string | null;
-  attempts: number;
-  misses: number;
-  created_at: number;
-  updated_at: number;
-};
-
-function payoutOf(row: PayoutRow) {
+/**
+ * What waits for the 站长 here (session and 概览, admin only): kinds under
+ * review, words changed and not seen, payouts with no known result, and
+ * since when the oldest has. Each is a search of its own index. The page's
+ * own cards add up to the same number (adminOverview): a payout the issuer
+ * refused is final, so it is in 近 7 天没发出 (records.ts) and not counted.
+ */
+export async function pointsAttention(env: ApiBindings) {
+  const row = await env.DB.prepare(`SELECT * FROM
+    (SELECT COUNT(*) AS reviewing,MIN(updated_at) AS reviewingSince FROM points_systems WHERE status='reviewing'),
+    (SELECT COUNT(*) AS changes,MIN(created_at) AS changesSince FROM points_copy_changes WHERE seen_at IS NULL),
+    (SELECT COUNT(*) AS payouts,MIN(created_at) AS payoutsSince FROM points_payments WHERE status='unknown')`).first<{
+    reviewing: number;
+    reviewingSince: number | null;
+    changes: number;
+    changesSince: number | null;
+    payouts: number;
+    payoutsSince: number | null;
+  }>();
+  const since = [row?.reviewingSince, row?.changesSince, row?.payoutsSince];
   return {
-    id: row.id,
-    activityId: row.activity_id,
-    title: row.title,
-    recipientUsername: row.recipient_username,
-    amountMinor: row.amount_minor,
-    outTradeNo: row.out_trade_no,
-    status: row.status,
-    reason: row.reason,
-    attempts: row.attempts,
-    misses: row.misses,
-    createdAt: row.created_at,
-    updatedAt: row.updated_at,
+    reviewing: row?.reviewing ?? 0,
+    changes: row?.changes ?? 0,
+    payouts: row?.payouts ?? 0,
+    since: since.reduce<number | null>(
+      (oldest, at) => (at && (!oldest || at < oldest) ? at : oldest),
+      null,
+    ),
   };
 }
 
+/** One system for its own pages: 配置, 文案改动 and 接口测试记录. */
 export async function adminSystemDetail(env: ApiBindings, id: string) {
   const row = await requireSystem(env, id);
-  const since = Date.now() - 7 * DAY_MS;
-  const select = `SELECT p.id,p.activity_id,a.title,p.recipient_username,p.amount_minor,
-    p.out_trade_no,p.status,p.reason,p.attempts,p.misses,p.created_at,p.updated_at
-    FROM points_payments p JOIN activities a ON a.id=p.activity_id`;
-  const [owner, tests, changes, attention, failures, recent] =
-    await Promise.all([
-      env.DB.prepare("SELECT username FROM users WHERE id=?")
-        .bind(row.owner_id)
-        .first<{ username: string }>(),
-      listSelfTests(env, id),
-      env.DB.prepare(
-        `SELECT c.id,c.field,c.before,c.after,c.created_at,c.seen_at,u.username
-          FROM points_copy_changes c JOIN users u ON u.id=c.actor_id
-          WHERE c.system_id=? ORDER BY c.created_at DESC LIMIT 100`,
-      )
-        .bind(id)
-        .all<{
-          id: string;
-          field: string;
-          before: string;
-          after: string;
-          created_at: number;
-          seen_at: number | null;
-          username: string;
-        }>(),
-      env.DB.prepare(
-        `${select} WHERE p.system_id=? AND (p.status='unknown'
-          OR (p.status='failed' AND p.reason IN ('bad_request','conflict') AND p.done_at>=?))
-          ORDER BY p.updated_at DESC LIMIT 100`,
-      )
-        .bind(id, since)
-        .all<PayoutRow>(),
-      env.DB.prepare(
-        `SELECT reason,COUNT(*) AS count FROM points_payments
-          WHERE system_id=? AND status='failed' AND done_at>=? GROUP BY reason
-          ORDER BY count DESC`,
-      )
-        .bind(id, since)
-        .all<{ reason: string | null; count: number }>(),
-      env.DB.prepare(
-        `${select} WHERE p.system_id=? AND p.status='failed' AND p.done_at>=?
-          ORDER BY p.done_at DESC LIMIT 30`,
-      )
-        .bind(id, since)
-        .all<PayoutRow>(),
-    ]);
+  const [owner, tests, changes] = await Promise.all([
+    env.DB.prepare("SELECT username FROM users WHERE id=?")
+      .bind(row.owner_id)
+      .first<{ username: string }>(),
+    listSelfTests(env, id),
+    env.DB.prepare(
+      `SELECT c.id,c.field,c.before,c.after,c.created_at,c.seen_at,u.username
+        FROM points_copy_changes c JOIN users u ON u.id=c.actor_id
+        WHERE c.system_id=? ORDER BY c.created_at DESC LIMIT 100`,
+    )
+      .bind(id)
+      .all<{
+        id: string;
+        field: string;
+        before: string;
+        after: string;
+        created_at: number;
+        seen_at: number | null;
+        username: string;
+      }>(),
+  ]);
   return {
-    system: { ...ownerView(row), ownerUsername: owner?.username ?? "" },
+    system: {
+      ...ownerView(row),
+      ownerId: row.owner_id,
+      ownerUsername: owner?.username ?? "",
+    },
     tests,
     changes: changes.results.map((change) => ({
       id: change.id,
@@ -287,13 +258,30 @@ export async function adminSystemDetail(env: ApiBindings, id: string) {
       seenAt: change.seen_at,
       username: change.username,
     })),
-    attention: attention.results.map(payoutOf),
-    failures: failures.results.map((item) => ({
-      reason: item.reason ?? "",
-      count: item.count,
-    })),
-    recentFailures: recent.results.map(payoutOf),
   };
+}
+
+/**
+ * Which system a 红包 pays with, for a link that knows only the 红包
+ * (/admin/points?hongbao=): its records are on that system's 发放记录.
+ */
+export async function pointsSystemOfHongbao(
+  env: ApiBindings,
+  activityId: string,
+) {
+  const row = await env.DB.prepare(
+    `SELECT points_system_id AS id FROM activities
+      WHERE id=? AND points_system_id IS NOT NULL AND opened_at IS NOT NULL`,
+  )
+    .bind(activityId)
+    .first<{ id: string }>();
+  if (!row)
+    throw new ActivityError(
+      404,
+      "POINTS_HONGBAO_NOT_FOUND",
+      "这个红包没有三方积分的发放记录",
+    );
+  return { systemId: row.id };
 }
 
 export async function markChangesSeen(env: ApiBindings, systemId: string) {

@@ -4,25 +4,36 @@ import {
   type RoadmapItem,
   type RoadmapStatus,
 } from "@hb/contracts";
-import { Fragment, type ReactNode, useId, useRef, useState } from "react";
+import { useNavigate } from "@tanstack/react-router";
+import {
+  Fragment,
+  type ReactNode,
+  useEffect,
+  useId,
+  useRef,
+  useState,
+} from "react";
 import { refused } from "../../../lib/activities";
 import { cn } from "../../../lib/cn";
 import {
+  type RoadmapSort,
   useAdminRoadmap,
   useAdminRoadmapAct,
   useAdminRoadmapCreate,
-  useRoadmapSimilar,
+  useAdminRoadmapItem,
+  useAdminRoadmapSimilar,
 } from "../../../lib/roadmap";
-import { agoLabel, clockLabel } from "../../../lib/roster-time";
+import { agoLabel, clockLabel, fullTime } from "../../../lib/roster-time";
+import type { AdminSearch } from "../../../router";
 import { counter } from "../../hongbao-form/fields";
 import { useQueryLazyList } from "../../page/lazy-list";
 import { EmptyNote, Panel } from "../../page/page";
 import { Bone, PageLoad, resultOf } from "../../page/page-state";
 import { ConfirmDialog } from "../../shell/confirm-dialog";
-import { useSearchChoice, useSearchStep } from "../../shell/use-search-choice";
 import { StacksDialogs } from "../../shell/window-dialog";
 import { useWindowInfo } from "../../shell/window-info";
 import { Button } from "../../ui/button";
+import { MoreLink } from "../../ui/button-link";
 import {
   ChoiceCards,
   Field,
@@ -30,20 +41,25 @@ import {
   TextArea,
   TextInput,
 } from "../../ui/field";
-import { Reveal } from "../../ui/reveal";
-import { StatusChip } from "../../ui/status-chip";
+import { Reveal, RevealInline } from "../../ui/reveal";
+import { type ChipTone, StatusChip } from "../../ui/status-chip";
 import {
   AdminFrame,
   DetailRetry,
   DetailRows,
   ListDetail,
   listLoad,
+  SearchBox,
+  useSearchText,
   useSettled,
 } from "./admin-frame";
+import { UserLink } from "./admin-links";
 
 // 网站管理 · 施工 (docs/roadmap-design.md §4): the 站长 runs 施工中 here —
 // 开工, 写一句进展, 完成, 不做, 合并, 退回, 改, 隐藏 — each kept in 操作记录.
 // A list with the chosen one's detail beside it (07 §10), its moves there.
+// One moved to another status stays in the list it was chosen from, with
+// its new status, until that list is changed or read again by 刷新.
 
 const statuses = ["request", "building", "done", "declined"] as const;
 
@@ -54,16 +70,41 @@ const statusText: Record<RoadmapStatus, string> = {
   declined: "不做",
 };
 
-const emptyText: Record<RoadmapStatus, string> = {
-  request: "还没有功能请求",
-  building: "现在没有在施工的",
-  done: "还没有已完成的",
-  declined: "还没有不做的",
+const statusTone: Record<RoadmapStatus, ChipTone> = {
+  request: "neutral",
+  building: "gold",
+  done: "success",
+  declined: "neutral",
 };
+
+const emptyText: Record<RoadmapStatus, { title: string; text: string }> = {
+  request: {
+    title: "还没有功能请求",
+    text: "大家在施工页提的需求会出现在这里，也可以自己新建一件。",
+  },
+  building: {
+    title: "现在没有在施工的",
+    text: "在功能请求里选一件开工，或者直接新建一件。",
+  },
+  done: {
+    title: "还没有已完成的",
+    text: "施工中的做完以后，在详情里点“完成”。",
+  },
+  declined: {
+    title: "还没有不做的",
+    text: "不打算做的写上原因，提的人会在施工页看到。",
+  },
+};
+
+type Note = { id: string; text: string };
 
 type Ask = "note" | "decline" | "merge" | "edit";
 
-type Asking = { kind: Ask; item: RoadmapItem } | { kind: "create" } | null;
+type Asking =
+  | { kind: Ask; item: RoadmapItem }
+  | { kind: "noteEdit" | "noteDelete"; item: RoadmapItem; note: Note }
+  | { kind: "create" }
+  | null;
 
 /** A button in the detail: done at once, or asking first. */
 type Move = { label: string; primary?: boolean } & (
@@ -135,8 +176,22 @@ const failed = (what: string, failure: unknown) =>
 const whoOf = (item: RoadmapItem) =>
   item.byOwner ? "站长" : `@${item.author.username}`;
 
-/** A row: the title, who asked, its votes and when (§4). */
-function RowBody({ item }: { item: RoadmapItem }) {
+/** When it came to where it is: 3 天前, 3 天前开工, 3 天前完成. */
+function whenOf(item: RoadmapItem) {
+  const [at, what] =
+    item.status === "done" && item.doneAt
+      ? [item.doneAt, "完成"]
+      : item.status === "building" && item.startedAt
+        ? [item.startedAt, "开工"]
+        : [item.createdAt, ""];
+  return `${agoLabel(Date.parse(at), Date.now(), { days: true })}${what}`;
+}
+
+/**
+ * A row: the title, who asked, its votes and when (§4). `moved`: it is no
+ * longer of this list, and says where it is now.
+ */
+function RowBody({ item, moved }: { item: RoadmapItem; moved: boolean }) {
   return (
     <span
       className={cn("grid min-w-0 flex-1 gap-0.5", item.hidden && "opacity-60")}
@@ -145,12 +200,78 @@ function RowBody({ item }: { item: RoadmapItem }) {
         <span className="truncate text-base font-medium text-ink">
           {item.title}
         </span>
+        <RevealInline show={moved}>
+          <StatusChip tone={statusTone[item.status]}>
+            {statusText[item.status]}
+          </StatusChip>
+        </RevealInline>
         {item.hidden && <StatusChip>隐藏</StatusChip>}
       </span>
       <span className="truncate text-xs text-ink-3">
-        {whoOf(item)} · {item.votes} 赞 · {agoLabel(Date.parse(item.createdAt))}
+        {whoOf(item)} · {item.votes} 赞 · {whenOf(item)}
       </span>
     </span>
+  );
+}
+
+/** Its 进展, the newest first, each to be put right or taken away. */
+function Notes({
+  notes,
+  busy,
+  onEdit,
+  onDelete,
+}: {
+  notes: { id: string; text: string; at: string }[];
+  busy: boolean;
+  onEdit: (note: Note) => void;
+  onDelete: (note: Note) => void;
+}) {
+  return (
+    <div className="grid gap-1.5">
+      <h3 className="text-sm text-ink-3">进展</h3>
+      <ol className="grid gap-3">
+        {notes.map((note) => (
+          <li key={note.id} className="grid gap-0.5">
+            <p className="text-sm text-ink [overflow-wrap:anywhere]">
+              {note.text}
+            </p>
+            <div className="flex items-center gap-1 text-xs text-ink-3">
+              <time
+                className="me-auto"
+                dateTime={note.at}
+                title={fullTime(Date.parse(note.at))}
+              >
+                {agoLabel(Date.parse(note.at), Date.now(), { days: true })}
+              </time>
+              <Button
+                size="xs"
+                variant="quiet"
+                aria-haspopup="dialog"
+                aria-label={`改这句进展：${note.text}`}
+                aria-disabled={busy || undefined}
+                onClick={() => {
+                  if (!busy) onEdit(note);
+                }}
+              >
+                改
+              </Button>
+              <Button
+                size="xs"
+                variant="quiet"
+                aria-haspopup="dialog"
+                aria-label={`删掉这句进展：${note.text}`}
+                aria-disabled={busy || undefined}
+                onClick={() => {
+                  if (!busy) onDelete(note);
+                }}
+              >
+                删掉
+              </Button>
+            </div>
+          </li>
+        ))}
+      </ol>
+    </div>
   );
 }
 
@@ -158,21 +279,46 @@ function RowBody({ item }: { item: RoadmapItem }) {
 function Detail({
   item,
   error,
+  elsewhere,
+  notes,
   children,
 }: {
   item: RoadmapItem;
   error: string | null;
+  /** It is of another list than the one shown: the way there. */
+  elsewhere: (() => void) | null;
+  notes: ReactNode;
   children: ReactNode;
 }) {
+  const navigate = useNavigate();
   return (
     <div className="flex flex-col gap-4">
-      <div className="grid gap-1">
+      <div className="grid gap-1.5">
         <p className="text-base font-semibold text-ink [overflow-wrap:anywhere]">
           {item.title}
         </p>
-        <p className="text-xs text-ink-3">
-          {statusText[item.status]}
-          {item.hidden ? " · 隐藏中，施工页上看不到" : ""}
+        <p className="flex flex-wrap items-center gap-2 text-xs text-ink-3">
+          <StatusChip tone={statusTone[item.status]}>
+            {statusText[item.status]}
+          </StatusChip>
+          {item.hidden ? (
+            "隐藏中，施工页上看不到"
+          ) : (
+            <MoreLink
+              className="-my-1"
+              href={`/roadmap?item=${item.id}`}
+              onGo={() =>
+                void navigate({ to: "/roadmap", search: { item: item.id } })
+              }
+            >
+              在施工页看
+            </MoreLink>
+          )}
+          {elsewhere && (
+            <Button size="xs" variant="quiet" onClick={elsewhere}>
+              去“{statusText[item.status]}”里看
+            </Button>
+          )}
         </p>
       </div>
       {item.detail && (
@@ -182,7 +328,14 @@ function Detail({
       )}
       <DetailRows
         rows={[
-          { label: "提的人", value: whoOf(item) },
+          {
+            label: "提的人",
+            value: item.byOwner ? (
+              "站长"
+            ) : (
+              <UserLink id={item.authorId} name={whoOf(item)} />
+            ),
+          },
           { label: "赞", value: `${item.votes} 个` },
           { label: "提出", value: clockLabel(Date.parse(item.createdAt)) },
           ...(item.startedAt
@@ -192,16 +345,9 @@ function Detail({
             ? [{ label: "完成", value: clockLabel(Date.parse(item.doneAt)) }]
             : []),
           ...(item.reason ? [{ label: "不做的原因", value: item.reason }] : []),
-          ...(item.note
-            ? [
-                {
-                  label: "最近的进展",
-                  value: `“${item.note.text}” · ${agoLabel(Date.parse(item.note.at))}`,
-                },
-              ]
-            : []),
         ]}
       />
+      {notes}
       <Reveal show={Boolean(error)}>
         <p role="alert" className="text-sm text-danger">
           {error}
@@ -301,12 +447,10 @@ function MergePicker({
 }) {
   const [q, setQ] = useState(item.title);
   const searched = useSettled(q.trim());
-  const found = useRoadmapSimilar(searched);
+  const found = useAdminRoadmapSimilar(searched, item.id);
   // Too short to search: nothing, not the last search's.
   const choices =
-    Array.from(searched).length >= 2
-      ? (found.data?.items ?? []).filter((other) => other.id !== item.id)
-      : [];
+    Array.from(searched).length >= 2 ? (found.data?.items ?? []) : [];
   const reading = found.data === undefined && found.isFetching;
   return (
     <div className="flex flex-col gap-3">
@@ -365,14 +509,25 @@ function MergePicker({
   );
 }
 
+const statusOf = (value: string | undefined): RoadmapStatus =>
+  statuses.find((status) => status === value) ?? "request";
+
 /** /admin/roadmap 施工: the four lists, 新建, and every move. */
-export function AdminRoadmap() {
-  const [status, setStatus] = useSearchChoice<RoadmapStatus>(
-    "status",
-    "request",
-    statuses,
-  );
-  const query = useAdminRoadmap(status);
+export function AdminRoadmap({ search }: { search: AdminSearch }) {
+  const navigate = useNavigate({ from: "/admin/roadmap" });
+  const write = (next: AdminSearch) =>
+    void navigate({
+      search: (current) => ({ ...current, ...next }),
+      replace: true,
+    });
+  const status = statusOf(search.status);
+  // 最热 is by votes, which only 功能请求 still takes.
+  const sort: RoadmapSort =
+    status === "request" && search.sort === "hot" ? "hot" : "new";
+  const box = useSearchText(search.q, (q) => write({ q }));
+  const selectedId = search.id ?? null;
+  const query = useAdminRoadmap(status, sort, box.q);
+  const opened = useAdminRoadmapItem(selectedId);
   const act = useAdminRoadmapAct();
   const create = useAdminRoadmapCreate();
   const list = useQueryLazyList({
@@ -383,9 +538,20 @@ export function AdminRoadmap() {
     pageCount: query.data?.pages.length ?? 0,
     isPlaceholderData: query.isPlaceholderData,
   });
-  const items = query.data?.pages.flatMap((page) => page.items) ?? [];
   const counts = query.data?.pages[0]?.counts;
-  const selected = useSearchStep("id");
+  const loaded = query.data?.pages.flatMap((page) => page.items) ?? [];
+  // The one just moved to another status, where it stood in this list: it
+  // would slip away from under the 站长 as the list is read again.
+  const listKey = `${status} ${sort} ${box.q}`;
+  const [kept, setKept] = useState<{
+    list: string;
+    at: number;
+    item: RoadmapItem;
+  } | null>(null);
+  const items =
+    kept?.list === listKey && !loaded.some((item) => item.id === kept.item.id)
+      ? [...loaded.slice(0, kept.at), kept.item, ...loaded.slice(kept.at)]
+      : loaded;
   const [asking, setAsking] = useState<Asking>(null);
   // Kept while its dialog closes, so its words stay.
   const lastAsked = useRef<Asking>(null);
@@ -401,21 +567,49 @@ export function AdminRoadmap() {
   const [detail, setDetail] = useState("");
   const [place, setPlace] = useState<"request" | "building">("building");
   const [mergeInto, setMergeInto] = useState<RoadmapItem | null>(null);
+  // 新建: what is like it already, once typing pauses.
+  const typed = useSettled(asking?.kind === "create" ? title.trim() : "");
+  const similar = useAdminRoadmapSimilar(typed);
+  const like = Array.from(typed).length >= 2 ? (similar.data?.items ?? []) : [];
   const busy = act.isPending || create.isPending;
+  // Set before the press is drawn: a second click in the same moment
+  // would send it twice.
+  const sent = useRef(false);
   // Narrower windows show the detail in a dialog: what it opens stacks
   // over it.
   const { roomy } = useWindowInfo();
   const Layer = roomy ? Fragment : StacksDialogs;
 
-  const choose = (next: RoadmapStatus) => {
-    selected.choose(null);
+  /** Which one was opened here, not by the address (a link from elsewhere). */
+  const own = useRef<string | null>(null);
+  const open = (id: string | null, of: RoadmapStatus = status) => {
+    own.current = id;
     setMoveError(null);
-    setStatus(next);
+    write({
+      id: id ?? undefined,
+      ...(of === status ? {} : { status: of === "request" ? undefined : of }),
+    });
   };
+  // One a link opened: its own list is shown behind it, and one merged
+  // since is the one it went into (the server answers with that).
+  const arrived = opened.data?.item;
+  const writer = useRef(write);
+  writer.current = write;
+  useEffect(() => {
+    if (!arrived || selectedId === null || own.current === selectedId) return;
+    if (opened.isPlaceholderData) return;
+    own.current = arrived.id;
+    if (arrived.id !== selectedId || arrived.status !== status)
+      writer.current({
+        id: arrived.id,
+        status: arrived.status === "request" ? undefined : arrived.status,
+      });
+  }, [arrived, selectedId, status, opened.isPlaceholderData]);
+
   /** Opening a question starts it from what it changes. */
   const ask = (next: NonNullable<Asking>) => {
     setError(null);
-    setText("");
+    setText(next.kind === "noteEdit" ? next.note.text : "");
     setMergeInto(null);
     if (next.kind === "edit") {
       setTitle(next.item.title);
@@ -430,20 +624,51 @@ export function AdminRoadmap() {
   const close = () => {
     if (!busy) setAsking(null);
   };
-  /** A move asked in a dialog: its failure stays in the dialog. */
-  const answer = (id: string, action: RoadmapAdminAction, what: string) => {
-    if (busy) return;
-    setError(null);
+  const send = (
+    item: RoadmapItem,
+    action: RoadmapAdminAction,
+    then: { done?: () => void; failed: (failure: unknown) => void },
+  ) => {
+    if (sent.current || busy) return;
+    sent.current = true;
+    const at = items.findIndex((row) => row.id === item.id);
+    if (at >= 0 && action.action !== "merge")
+      setKept({ list: listKey, at, item });
     act.mutate(
-      { id, action },
+      { id: item.id, action },
       {
-        onSuccess: () => {
-          setMergeInto(null);
-          setAsking(null);
+        onSuccess: (answer) => {
+          // Where it is now, on the row kept for it.
+          setKept((current) =>
+            current?.item.id === item.id
+              ? { ...current, item: answer.item }
+              : current,
+          );
+          then.done?.();
         },
-        onError: (failure) => setError(failed(what, failure)),
+        onError: then.failed,
+        onSettled: () => {
+          sent.current = false;
+        },
       },
     );
+  };
+  /** A move asked in a dialog: its failure stays in the dialog. */
+  const answer = (
+    item: RoadmapItem,
+    action: RoadmapAdminAction,
+    what: string,
+    done?: () => void,
+  ) => {
+    if (!busy) setError(null);
+    send(item, action, {
+      done: () => {
+        setMergeInto(null);
+        setAsking(null);
+        done?.();
+      },
+      failed: (failure) => setError(failed(what, failure)),
+    });
   };
   const asked = shown && shown.kind !== "create" ? shown.item : null;
 
@@ -465,16 +690,13 @@ export function AdminRoadmap() {
             if (busy) return;
             setMoveError(null);
             if ("ask" in move) return ask({ kind: move.ask, item });
-            act.mutate(
-              { id: item.id, action: move.action },
-              {
-                onError: (failure) =>
-                  setMoveError({
-                    id: item.id,
-                    text: failed(move.what, failure),
-                  }),
-              },
-            );
+            send(item, move.action, {
+              failed: (failure) =>
+                setMoveError({
+                  id: item.id,
+                  text: failed(move.what, failure),
+                }),
+            });
           }}
         >
           {pending ? "正在保存…" : move.label}
@@ -482,53 +704,122 @@ export function AdminRoadmap() {
       );
     });
 
+  /** The 进展 of the one opened; none to show for one never begun. */
+  const notesOf = (item: RoadmapItem) => {
+    const notes = opened.data?.item.id === item.id ? opened.data.notes : [];
+    if (item.status !== "building" && item.status !== "done") return null;
+    if (opened.data === undefined && opened.isError)
+      return <DetailRetry query={opened} what="进展" />;
+    return notes.length === 0 ? null : (
+      <Notes
+        notes={notes}
+        busy={busy}
+        onEdit={(note) => ask({ kind: "noteEdit", item, note })}
+        onDelete={(note) => ask({ kind: "noteDelete", item, note })}
+      />
+    );
+  };
+  const load = listLoad(query, opened);
+  const note =
+    shown && (shown.kind === "noteEdit" || shown.kind === "noteDelete")
+      ? shown.note
+      : null;
+
   return (
-    <PageLoad load={listLoad(query)} area frame>
+    <PageLoad
+      load={{
+        ...load,
+        // Read again by 刷新: the list as it is, one moved away gone.
+        refetch: () => {
+          setKept(null);
+          return load.refetch();
+        },
+      }}
+      area
+      frame
+    >
       <AdminFrame>
-        <div className="flex flex-wrap items-center justify-between gap-2">
-          <Segmented
-            size="sm"
-            label="施工分类"
-            value={status}
-            onChange={choose}
-            options={[
-              { value: "request", label: "功能请求", count: counts?.request },
-              { value: "building", label: "施工中", count: counts?.building },
-              { value: "done", label: "已完成", count: counts?.done },
-              { value: "declined", label: "不做的", count: counts?.declined },
-            ]}
-          />
-          <Button
-            variant="primary"
-            size="sm"
-            aria-haspopup="dialog"
-            onClick={() => ask({ kind: "create" })}
-          >
-            新建
-          </Button>
+        <div className="flex flex-col gap-3">
+          <div className="flex">
+            <Segmented
+              size="sm"
+              label="施工分类"
+              value={status}
+              onChange={(next) => open(null, next)}
+              options={[
+                { value: "request", label: "功能请求", count: counts?.request },
+                { value: "building", label: "施工中", count: counts?.building },
+                { value: "done", label: "已完成", count: counts?.done },
+                { value: "declined", label: "不做的", count: counts?.declined },
+              ]}
+            />
+          </div>
+          <div className="flex flex-wrap items-center gap-2">
+            <SearchBox
+              label="搜索需求"
+              value={box.value}
+              onChange={box.onChange}
+              maxLength={100}
+              placeholder="搜索标题或说明"
+            />
+            <RevealInline show={status === "request"}>
+              <Segmented
+                size="sm"
+                label="排序"
+                value={sort}
+                onChange={(next) =>
+                  write({ sort: next === "hot" ? next : undefined })
+                }
+                options={[
+                  { value: "new", label: "最新" },
+                  { value: "hot", label: "最热" },
+                ]}
+              />
+            </RevealInline>
+            <Button
+              className="ml-auto"
+              variant="primary"
+              size="sm"
+              aria-haspopup="dialog"
+              onClick={() => ask({ kind: "create" })}
+            >
+              新建
+            </Button>
+          </div>
         </div>
         <ListDetail
           items={items}
           list={list}
           total={counts?.[status]}
           load={resultOf(query)}
-          selectedId={selected.value}
-          onSelect={(id) => {
-            setMoveError(null);
-            selected.choose(id);
-          }}
+          selectedId={selectedId}
+          onSelect={open}
+          chosen={opened.data?.item.id === selectedId ? opened.data.item : null}
           placeholder="点一件看详情。"
           unit="件"
           noun="需求"
           // Narrow windows: a question stacked over the detail dialog
           // leaves it waiting, its × included (sweep 2026-11-21).
           covered={asking !== null}
-          empty={<EmptyNote title={emptyText[status]} />}
-          row={(item) => <RowBody item={item} />}
+          empty={
+            box.q ? (
+              <EmptyNote
+                title={`“${statusText[status]}”里没有找到`}
+                text="换个词搜搜看，或者看看别的分类。"
+              />
+            ) : (
+              <EmptyNote {...emptyText[status]} />
+            )
+          }
+          row={(item) => <RowBody item={item} moved={item.status !== status} />}
           detail={(item) => (
             <Detail
               item={item}
               error={moveError?.id === item.id ? moveError.text : null}
+              elsewhere={
+                item.status === status ? null : () => open(item.id, item.status)
+              }
+              notes={notesOf(item)}
             >
               {moveButtons(item)}
             </Detail>
@@ -536,9 +827,13 @@ export function AdminRoadmap() {
         />
         <Layer>
           <AskDialog
-            open={asking?.kind === "note"}
-            title="写一句进展"
-            text={`会显示在施工页上「${asked?.title ?? ""}」的卡片里，点开能看到写过的每一句。`}
+            open={asking?.kind === "note" || asking?.kind === "noteEdit"}
+            title={note ? "改这句进展" : "写一句进展"}
+            text={
+              note
+                ? "施工页上马上换成新的，时间还是写的时候。"
+                : `会显示在施工页上「${asked?.title ?? ""}」的卡片里，点开能看到写过的每一句。`
+            }
             busy={busy}
             error={error}
             confirm="保存"
@@ -546,8 +841,10 @@ export function AdminRoadmap() {
             onConfirm={() => {
               if (asked)
                 answer(
-                  asked.id,
-                  { action: "note", text: text.trim() },
+                  asked,
+                  note
+                    ? { action: "note_edit", note: note.id, text: text.trim() }
+                    : { action: "note", text: text.trim() },
                   "保存进展",
                 );
             }}
@@ -566,6 +863,35 @@ export function AdminRoadmap() {
               />
             </Field>
           </AskDialog>
+          <ConfirmDialog
+            open={asking?.kind === "noteDelete"}
+            onClose={close}
+            busy={busy}
+            title="删掉这句进展？"
+            text={`“${note?.text ?? ""}”会从施工页上消失。原来的话留在操作记录里。`}
+            error={asking?.kind === "noteDelete" ? error : null}
+            actions={
+              <>
+                <Button aria-disabled={busy || undefined} onClick={close}>
+                  返回
+                </Button>
+                <Button
+                  variant="danger"
+                  aria-disabled={busy || undefined}
+                  onClick={() => {
+                    if (asked && note)
+                      answer(
+                        asked,
+                        { action: "note_delete", note: note.id },
+                        "删掉进展",
+                      );
+                  }}
+                >
+                  {busy ? "正在保存…" : error ? "再试一次" : "删掉"}
+                </Button>
+              </>
+            }
+          />
           <AskDialog
             open={asking?.kind === "decline"}
             title={`不做「${asked?.title ?? ""}」？`}
@@ -577,7 +903,7 @@ export function AdminRoadmap() {
             onConfirm={() => {
               if (asked)
                 answer(
-                  asked.id,
+                  asked,
                   { action: "decline", reason: text.trim() },
                   "不做",
                 );
@@ -638,9 +964,11 @@ export function AdminRoadmap() {
                     onClick={() => {
                       if (asked && mergeInto)
                         answer(
-                          asked.id,
+                          asked,
                           { action: "merge", into: mergeInto.id },
                           "标为重复",
+                          // On to the one it went into.
+                          () => open(mergeInto.id, mergeInto.status),
                         );
                     }}
                   >
@@ -667,20 +995,25 @@ export function AdminRoadmap() {
             onConfirm={() => {
               if (busy) return;
               if (asking?.kind === "create") {
+                if (sent.current) return;
+                sent.current = true;
                 setError(null);
                 create.mutate(
                   { title: title.trim(), detail: detail.trim(), status: place },
                   {
-                    onSuccess: () => {
+                    onSuccess: ({ item }) => {
                       setAsking(null);
-                      choose(place);
+                      open(item.id, item.status);
                     },
                     onError: (failure) => setError(failed("新建", failure)),
+                    onSettled: () => {
+                      sent.current = false;
+                    },
                   },
                 );
               } else if (asked)
                 answer(
-                  asked.id,
+                  asked,
                   {
                     action: "edit",
                     title: title.trim(),
@@ -702,6 +1035,38 @@ export function AdminRoadmap() {
                 onChange={(event) => setTitle(event.target.value)}
               />
             </Field>
+            <Reveal show={asking?.kind === "create" && like.length > 0}>
+              <div className="grid gap-2">
+                <p className="px-1 text-xs text-ink-3">可能已经有了</p>
+                <Panel className="grid gap-0.5 p-1.5">
+                  {like.slice(0, 3).map((item) => (
+                    <div
+                      key={item.id}
+                      className="flex items-center justify-between gap-3 px-2.5 py-2"
+                    >
+                      <span className="min-w-0 truncate text-sm text-ink">
+                        {item.status === "building" ? "施工中 · " : ""}
+                        {item.title}
+                        <span className="ml-1 text-ink-3">
+                          · {item.votes} 赞
+                        </span>
+                      </span>
+                      <Button
+                        size="xs"
+                        aria-disabled={busy || undefined}
+                        onClick={() => {
+                          if (busy) return;
+                          setAsking(null);
+                          open(item.id, item.status);
+                        }}
+                      >
+                        打开
+                      </Button>
+                    </div>
+                  ))}
+                </Panel>
+              </div>
+            </Reveal>
             <Field
               label="说明"
               optional

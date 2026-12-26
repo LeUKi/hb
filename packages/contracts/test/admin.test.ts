@@ -1,7 +1,10 @@
 import { describe, expect, it } from "vitest";
 import {
+  ADMIN_AUDIT_GROUPS,
+  ADMIN_AUDIT_KIND_LABELS,
   ADMIN_DIAGNOSTIC_THRESHOLDS,
   adminAuditCursorPattern,
+  adminAuditKindsOf,
   adminAuditTypeSchema,
   adminThresholdText,
 } from "../src";
@@ -44,5 +47,30 @@ describe("操作记录's cursor", () => {
       false,
     );
     expect(adminAuditCursorPattern.test("1797900000000:roadmap:")).toBe(false);
+  });
+});
+
+describe("操作记录's 类型", () => {
+  it("has every kind in one group, with a name", () => {
+    const kinds = adminAuditTypeSchema.options.filter((type) => type !== "all");
+    expect(Object.values(ADMIN_AUDIT_GROUPS).flat().sort()).toEqual(
+      [...kinds].sort(),
+    );
+    expect(Object.keys(ADMIN_AUDIT_KIND_LABELS).sort()).toEqual(
+      [...kinds].sort(),
+    );
+  });
+
+  it("reads groups and kinds, commas between; all for none; null for a word it does not know", () => {
+    expect(adminAuditKindsOf(undefined)).toHaveLength(10);
+    expect(adminAuditKindsOf("all")).toHaveLength(10);
+    expect(adminAuditKindsOf("stops,code_stop,points")).toEqual([
+      "code_stop",
+      "page_stop",
+      "tip_stop",
+      "points",
+    ]);
+    expect(adminAuditKindsOf("settings,other")).toBeNull();
+    expect(adminAuditKindsOf("toString")).toBeNull();
   });
 });

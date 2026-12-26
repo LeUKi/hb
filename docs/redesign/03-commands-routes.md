@@ -20,7 +20,7 @@
 | `/me` | 账号资料 | me account profile 我的 账号 资料 wode wd zhanghao zh | 普通 | 已登录 |
 | `/merchant` | LDC 商户配置 | merchant shop ldc LDC商户 LDC商户配置 商户 商户配置 ldcshanghu shanghu sh peizhi pz | 普通 | 已登录 |
 | `/payments` | 付款记录 | payments pay 付款 发放 fukuan fk fafang ff | 普通 | 已登录 |
-| `/admin` | 网站管理 | admin 管理 后台 guanli gl houtai ht | 管理员 | 仅管理员 |
+| `/admin` | 网站管理 | admin 管理 后台 guanli gl houtai ht；输入页签的名字（付款、用户、网站设置…）也列出“网站管理 · 付款”这样的一项，直接到那一页，排在同名的自己的页面后面，帮助和起始页不列（2026-12-26） | 管理员 | 仅管理员 |
 | `/help` | 帮助（帮助中心首页：先选要做的事，再看问题，[帮助中心](../help-center-design.md)） | help 帮助 说明 bangzhu bz | 游客 | 所有人 |
 | `/login`（不跳转） | 登录 | login signin 登录 denglu dl | 游客 | 仅游客 |
 

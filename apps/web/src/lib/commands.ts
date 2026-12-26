@@ -72,10 +72,22 @@ export type CommandId =
   | "help"
   | "login";
 
+/** 网站管理's pages (adminPages): found by name, no commands of their own. */
+export type AdminPagePath = `/admin/${
+  | "activities"
+  | "users"
+  | "payments"
+  | "balance"
+  | "judge"
+  | "points"
+  | "roadmap"
+  | "settings"
+  | "audit"}`;
+
 export type Command = {
-  id: CommandId;
+  id: CommandId | AdminPagePath;
   /** Null for commands that act in place (login opens the account card). */
-  path: CommandPath | null;
+  path: CommandPath | AdminPagePath | null;
   /** Canonical name typed after "/". */
   name: string;
   title: string;
@@ -428,6 +440,38 @@ export const commands: Command[] = [
   },
 ];
 
+const adminPage = (
+  page: string,
+  path: AdminPagePath,
+  ...keys: string[]
+): Command => ({
+  id: path,
+  path,
+  name: path.slice(1),
+  title: `网站管理 · ${page}`,
+  icon: Settings2,
+  requires: "admin",
+  visibleTo: (role) => role === "admin",
+  keys: [page, ...keys],
+});
+
+/**
+ * 网站管理's pages, straight from the 指令框 (redesign/07 §10): the 站长's
+ * own pages of the same name come first, these after them, and only once
+ * something is typed; 帮助 and the start page do not list them.
+ */
+const adminPages: Command[] = [
+  adminPage("红包", "/admin/activities", "全部红包", "hongbao", "hb"),
+  adminPage("用户", "/admin/users", "yonghu", "yh"),
+  adminPage("付款", "/admin/payments", "全部付款", "fukuan", "fk"),
+  adminPage("🐟额", "/admin/balance", "鱼额", "对账", "yue", "duizhang"),
+  adminPage("判定器", "/admin/judge", "用量", "pandingqi", "pdq"),
+  adminPage("三方积分", "/admin/points", "审核", "sanfangjifen", "sfjf"),
+  adminPage("施工", "/admin/roadmap", "需求", "shigong", "xuqiu"),
+  adminPage("网站设置", "/admin/settings", "设置", "wangzhanshezhi", "shezhi"),
+  adminPage("操作记录", "/admin/audit", "记录", "caozuojilu", "czjl"),
+];
+
 const byId = new Map(commands.map((command) => [command.id, command]));
 
 export function commandById(id: CommandId) {
@@ -475,7 +519,7 @@ function isSubsequence(needle: string, haystack: string) {
   return false;
 }
 
-const keyCache = new Map<CommandId, string[]>();
+const keyCache = new Map<Command["id"], string[]>();
 function keysOf(command: Command) {
   let keys = keyCache.get(command.id);
   if (!keys) {
@@ -512,8 +556,8 @@ export function matchCommands(
   features: CommandFeatures = {},
   limit = 8,
 ) {
-  const visible = commands.filter((command) =>
-    isVisible(command, role, features),
+  const visible = [...commands, ...(query ? adminPages : [])].filter(
+    (command) => isVisible(command, role, features),
   );
   if (!query) return visible.slice(0, limit);
   return visible

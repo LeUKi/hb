@@ -773,9 +773,9 @@ describe("one payment for each claim, wherever they are listed or summed (§11)"
 
     it("finds conversions, and those Credit refused lately as 概览 counts them", async () => {
       const count = async () =>
-        (await admin<AdminOverview>("/api/admin/overview")).warnings
-          .balanceConversions;
-      const before = (await count()) ?? Number.NaN;
+        (await admin<AdminOverview>("/api/admin/overview")).reminders
+          .conversionsRefused;
+      const before = await count();
       const [c, own, plain] = [
         await converted(),
         await credited(),

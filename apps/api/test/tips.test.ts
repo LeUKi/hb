@@ -666,6 +666,14 @@ describe("打赏卡", () => {
       { reason: "冒充别人收款" },
     );
     expect(stopped.status).toBe(200);
+    // Pressed again on an old page: refused, the first reason kept.
+    const twice = await call(
+      "POST",
+      `/admin/tip-cards/${card.code}/stop`,
+      admin,
+      { reason: "另一个原因" },
+    );
+    expect(twice.status).toBe(409);
     const mine = (await call("GET", "/me/tips", owner)).json as {
       cards: { active: boolean; stoppedByAdmin: boolean; stopReason: string }[];
     };

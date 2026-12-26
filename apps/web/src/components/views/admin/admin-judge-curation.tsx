@@ -1,11 +1,12 @@
-import type {
-  AdminJudgeCuration,
-  AdminJudgeFeature,
-  JudgePage,
+import {
+  type AdminJudgeCuration,
+  type AdminJudgeFeature,
+  JUDGE_OLDEST_PROTOCOL,
+  type JudgePage,
 } from "@hb/contracts";
 import { Link } from "@tanstack/react-router";
 import { AnimatePresence } from "motion/react";
-import { useId, useState } from "react";
+import { useId, useRef, useState } from "react";
 import { ActivityRequestError, refused } from "../../../lib/activities";
 import {
   type JudgeCurationAction,
@@ -39,7 +40,7 @@ function featureLine(feature: AdminJudgeFeature) {
   return [
     feature.name,
     `@${feature.author.username}`,
-    `第 ${feature.n} 版`,
+    `第\u00a0${feature.n}\u00a0版`,
     feature.bySiteOwner && feature.basedOn ? `基于 @${feature.basedOn}` : null,
   ]
     .filter(Boolean)
@@ -70,6 +71,9 @@ function AddFeature() {
   const [looking, setLooking] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const adding = write.isPending && write.variables?.kind === "feature";
+  // Set before the press is drawn: a second click in the same moment
+  // would send it twice.
+  const sent = useRef(false);
   const look = async () => {
     if (looking) return;
     setError(null);
@@ -91,7 +95,10 @@ function AddFeature() {
       // opened a 红包.
       const versions = page.own
         ? (await fetchMyJudge(id)).versions
-            .filter((version) => version.passed && version.protocol >= 3)
+            .filter(
+              (version) =>
+                version.passed && version.protocol >= JUDGE_OLDEST_PROTOCOL,
+            )
             .map((version) => version.n)
         : page.versions.map((version) => version.n);
       setFound({ page, versions });
@@ -156,7 +163,8 @@ function AddFeature() {
                 aria-disabled={write.isPending || n === null || undefined}
                 data-disabled={(write.isPending && !adding) || undefined}
                 onClick={() => {
-                  if (write.isPending || n === null) return;
+                  if (sent.current || write.isPending || n === null) return;
+                  sent.current = true;
                   setError(null);
                   write.mutate(
                     { kind: "feature", judgeId: found.page.id, n },
@@ -166,6 +174,9 @@ function AddFeature() {
                         setAddress("");
                       },
                       onError: (failure) => setError(failed(failure)),
+                      onSettled: () => {
+                        sent.current = false;
+                      },
                     },
                   );
                 }}
@@ -196,10 +207,18 @@ function Features({
 }) {
   const write = useJudgeCurationWrites();
   const pending = write.isPending ? write.variables : undefined;
+  // As in AddFeature: 移出 clicked twice is one change.
+  const sent = useRef(false);
   const run = (action: JudgeCurationAction) => {
-    if (write.isPending) return;
+    if (sent.current || write.isPending) return;
+    sent.current = true;
     setError(null);
-    write.mutate(action, { onError: (failure) => setError(failed(failure)) });
+    write.mutate(action, {
+      onError: (failure) => setError(failed(failure)),
+      onSettled: () => {
+        sent.current = false;
+      },
+    });
   };
   /** A row's button: 正在保存… once pressed, the others waiting. */
   const press = (action: JudgeCurationAction, label: string, off = false) => {

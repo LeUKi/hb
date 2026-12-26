@@ -671,7 +671,7 @@ test.describe("发放份数额度", () => {
       }
       return route.fulfill({ json: { settings, recentChanges: [] } });
     });
-    await openApp(page, "/admin/settings");
+    await openApp(page, "/admin/settings?part=share");
     const section = page.getByRole("region", { name: "发放份数" });
     const save = section.getByRole("button", { name: "保存设置" });
     await expect(save).toHaveAttribute("aria-disabled", "true");
@@ -700,7 +700,11 @@ test.describe("发放份数额度", () => {
         packDays: 14,
       },
     ]);
-    await expect(section).toContainText("第 2 版");
+    // As it is saved now: nothing to save again.
+    await expect(save).toHaveAttribute("aria-disabled", "true");
+    await expect(
+      section.getByRole("textbox", { name: "小额度包价格" }),
+    ).toHaveValue("12.50");
   });
 });
 

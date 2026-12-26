@@ -13,7 +13,7 @@ import { ActivityError } from "../activities/errors";
 import { isAdministrator } from "../admin/authorization";
 import type { ApiBindings } from "../env";
 import { noticeJudgeWithdrawn } from "../notices/events";
-import { usableByOthers } from "./square";
+import { openedVersionSql, usableByOthers } from "./square";
 
 type Action =
   | "take_down"
@@ -50,8 +50,13 @@ function notInSquare(): never {
   );
 }
 
-/** One line of 操作记录, the 判定器's name as it is now. */
-function changeStatement(
+/**
+ * One line of 操作记录, the 判定器's name as it is now, for the statement
+ * just before it in the batch: only when that one changed a row, so a
+ * second press (another window, an old page) is not written down again.
+ * `place` keeps where in the 精选 it stands after the batch so far.
+ */
+function changeIfDone(
   env: ApiBindings,
   change: {
     actorId: string;
@@ -59,11 +64,18 @@ function changeStatement(
     action: Action;
     reason?: string;
     n?: number;
+    place?: boolean;
     at: number;
   },
 ) {
   return env.DB.prepare(
-    "INSERT INTO judge_square_changes (id, actor_user_id, judge_id, action, name, reason, n, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+    `INSERT INTO judge_square_changes (id, actor_user_id, judge_id, action, name, reason, n, created_at)
+      SELECT ?1, ?2, ?3, ?4, ?5, ?6, ${
+        change.place
+          ? `(SELECT COUNT(*) FROM judge_features
+              WHERE position <= (SELECT position FROM judge_features WHERE judge_id = ?3))`
+          : "?8"
+      }, ?7 WHERE changes() = 1`,
   ).bind(
     crypto.randomUUID(),
     change.actorId,
@@ -71,10 +83,13 @@ function changeStatement(
     change.action,
     change.judge.name,
     change.reason ?? null,
-    change.n ?? null,
     change.at,
+    ...(change.place ? [] : [change.n ?? null]),
   );
 }
+
+/** Whether the batch's first statement changed its row. */
+const done = (results: D1Result[]) => results[0]?.meta.changes === 1;
 
 /**
  * 撤下 (§8): out of the 广场, its drafts kept but not opening, its opened
@@ -89,12 +104,12 @@ export async function takeDownJudge(
   const judge = await judgeState(env, judgeId);
   if (judge.listed_at === null || judge.taken_down_at !== null) notInSquare();
   const now = Date.now();
-  await env.DB.batch([
+  const taken = await env.DB.batch([
     env.DB.prepare(
       `UPDATE judges SET listed_at = NULL, taken_down_at = ?1, taken_down_reason = ?2, taken_down_by = ?3,
         updated_at = MAX(updated_at, ?1) WHERE id = ?4 AND taken_down_at IS NULL`,
     ).bind(now, input.reason, adminId, judgeId),
-    changeStatement(env, {
+    changeIfDone(env, {
       actorId: adminId,
       judge,
       action: "take_down",
@@ -102,6 +117,8 @@ export async function takeDownJudge(
       at: now,
     }),
   ]);
+  // Taken down just before, from another window: its author has the mail.
+  if (!done(taken)) notInSquare();
   // 判定器被撤下 (docs/notification-design.md §3.1): its author.
   await noticeJudgeWithdrawn(
     env,
@@ -128,9 +145,10 @@ export async function restoreJudge(
   await env.DB.batch([
     env.DB.prepare(
       `UPDATE judges SET taken_down_at = NULL, taken_down_reason = NULL, taken_down_by = NULL,
-        listed_at = ?1, updated_at = MAX(updated_at, ?1) WHERE id = ?2`,
+        listed_at = ?1, updated_at = MAX(updated_at, ?1)
+        WHERE id = ?2 AND taken_down_at IS NOT NULL`,
     ).bind(now, judgeId),
-    changeStatement(env, {
+    changeIfDone(env, {
       actorId: adminId,
       judge,
       action: "restore",
@@ -162,6 +180,10 @@ async function featurableVersion(
     );
 }
 
+function alreadyFeatured(): never {
+  throw new ActivityError(409, "JUDGE_FEATURED", "已经在精选里了");
+}
+
 /** 选入精选 (§9): last in the order. */
 export async function featureJudge(
   env: ApiBindings,
@@ -181,15 +203,16 @@ export async function featureJudge(
       .bind(judge.id)
       .first()
   )
-    throw new ActivityError(409, "JUDGE_FEATURED", "已经在精选里了");
+    alreadyFeatured();
   await featurableVersion(env, judge, adminId, input.n);
   const now = Date.now();
-  await env.DB.batch([
+  const put = await env.DB.batch([
     env.DB.prepare(
       `INSERT INTO judge_features (judge_id, n, position, created_by, created_at, updated_at)
-        VALUES (?1, ?2, (SELECT COALESCE(MAX(position) + 1, 0) FROM judge_features), ?3, ?4, ?4)`,
+        SELECT ?1, ?2, (SELECT COALESCE(MAX(position) + 1, 0) FROM judge_features), ?3, ?4, ?4
+        WHERE NOT EXISTS(SELECT 1 FROM judge_features WHERE judge_id = ?1)`,
     ).bind(judge.id, input.n, adminId, now),
-    changeStatement(env, {
+    changeIfDone(env, {
       actorId: adminId,
       judge,
       action: "feature",
@@ -197,9 +220,10 @@ export async function featureJudge(
       at: now,
     }),
   ]);
+  if (!done(put)) alreadyFeatured();
 }
 
-/** 移出精选. */
+/** 移出精选. Out already (an old page, a second press): as asked, unlogged. */
 export async function unfeatureJudge(
   env: ApiBindings,
   adminId: string,
@@ -211,7 +235,7 @@ export async function unfeatureJudge(
     env.DB.prepare("DELETE FROM judge_features WHERE judge_id = ?").bind(
       judgeId,
     ),
-    changeStatement(env, {
+    changeIfDone(env, {
       actorId: adminId,
       judge,
       action: "unfeature",
@@ -239,9 +263,9 @@ export async function changeFeature(
     await featurableVersion(env, judge, adminId, change.n);
     await env.DB.batch([
       env.DB.prepare(
-        "UPDATE judge_features SET n = ?, updated_at = ? WHERE judge_id = ?",
+        "UPDATE judge_features SET n = ?1, updated_at = ?2 WHERE judge_id = ?3 AND n <> ?1",
       ).bind(change.n, now, judgeId),
-      changeStatement(env, {
+      changeIfDone(env, {
         actorId: adminId,
         judge,
         action: "version",
@@ -259,14 +283,21 @@ export async function changeFeature(
     .bind(row.position)
     .first<{ judge_id: string; position: number }>();
   if (!neighbour) return;
+  // Both by the places read, so a second press at once moves it no further.
   await env.DB.batch([
     env.DB.prepare(
-      "UPDATE judge_features SET position = ?, updated_at = ? WHERE judge_id = ?",
-    ).bind(neighbour.position, now, judgeId),
+      "UPDATE judge_features SET position = ?1, updated_at = ?2 WHERE judge_id = ?3 AND position = ?4",
+    ).bind(row.position, now, neighbour.judge_id, neighbour.position),
     env.DB.prepare(
-      "UPDATE judge_features SET position = ?, updated_at = ? WHERE judge_id = ?",
-    ).bind(row.position, now, neighbour.judge_id),
-    changeStatement(env, { actorId: adminId, judge, action: "move", at: now }),
+      "UPDATE judge_features SET position = ?1, updated_at = ?2 WHERE judge_id = ?3 AND position = ?4",
+    ).bind(neighbour.position, now, judgeId, row.position),
+    changeIfDone(env, {
+      actorId: adminId,
+      judge,
+      action: "move",
+      place: true,
+      at: now,
+    }),
   ]);
 }
 
@@ -286,7 +317,9 @@ export async function judgeCuration(
     env.DB.prepare(`SELECT f.judge_id AS judgeId, f.n, j.name,
         (j.listed_at IS NOT NULL AND j.taken_down_at IS NULL) AS listed,
         u.username, u.display_name AS displayName, u.avatar_url AS avatarUrl,
-        u.provider, u.external_id AS externalId, bu.username AS basedOn
+        u.provider, u.external_id AS externalId, bu.username AS basedOn,
+        (SELECT MAX(v.n) FROM judge_versions v
+          WHERE v.judge_id = f.judge_id AND v.n > f.n AND ${openedVersionSql("v")}) AS newer
       FROM judge_features f JOIN judges j ON j.id = f.judge_id JOIN users u ON u.id = j.author_id
         LEFT JOIN judges b ON b.id = j.based_on_judge_id LEFT JOIN users bu ON bu.id = b.author_id
       ORDER BY f.position, f.created_at`).all<
@@ -296,6 +329,8 @@ export async function judgeCuration(
         name: string;
         listed: number;
         basedOn: string | null;
+        /** The newest others may use (精选 aside): 作者有第 N 版. */
+        newer: number | null;
       }
     >(),
     env.DB.prepare(`SELECT j.id AS judgeId, j.name, j.taken_down_reason AS reason,
@@ -317,28 +352,16 @@ export async function judgeCuration(
     avatarUrl: row.avatarUrl,
   });
   return {
-    features: await Promise.all(
-      features.results.map(async (row) => {
-        // The newest others may use (精选 aside): 作者有第 N 版.
-        const current = await env.DB.prepare(
-          `SELECT MAX(v.n) AS n FROM judge_versions v WHERE v.judge_id = ? AND v.n > ? AND v.passed = 1
-            AND v.protocol >= 3 AND EXISTS(SELECT 1 FROM activity_code c JOIN activities a ON a.id = c.activity_id
-              WHERE c.judge_id = v.judge_id AND c.judge_version = v.n AND a.opened_at IS NOT NULL AND c.stopped_at IS NULL)`,
-        )
-          .bind(row.judgeId, row.n)
-          .first<{ n: number | null }>();
-        return {
-          judgeId: row.judgeId,
-          name: row.name,
-          author: person(row),
-          bySiteOwner: isAdministrator(env, row.provider, row.externalId),
-          basedOn: row.basedOn,
-          n: row.n,
-          newer: current?.n ?? null,
-          listed: row.listed === 1,
-        };
-      }),
-    ),
+    features: features.results.map((row) => ({
+      judgeId: row.judgeId,
+      name: row.name,
+      author: person(row),
+      bySiteOwner: isAdministrator(env, row.provider, row.externalId),
+      basedOn: row.basedOn,
+      n: row.n,
+      newer: row.newer,
+      listed: row.listed === 1,
+    })),
     takenDown: takenDown.results.map((row) => ({
       judgeId: row.judgeId,
       name: row.name,
