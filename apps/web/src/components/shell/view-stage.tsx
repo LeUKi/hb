@@ -370,12 +370,15 @@ const scrollKeys = new Set([
 ]);
 
 function ViewFrame({
+  first,
   start,
   bleed,
   lacquer,
   persistent,
   children,
 }: {
+  /** The first page of the visit: it does not come in, it is there. */
+  first: boolean;
   start: boolean;
   bleed: boolean;
   /** What bleeds is a 代码判定红包's black lacquer. */
@@ -507,7 +510,13 @@ function ViewFrame({
         bleed ? "" : "pt-(--bar-h)"
       }`}
       style={{ pointerEvents: present ? "auto" : "none" }}
-      initial={start ? { opacity: 0 } : { opacity: 0, y: reduced ? 0 : 14 }}
+      initial={
+        first
+          ? false
+          : start
+            ? { opacity: 0 }
+            : { opacity: 0, y: reduced ? 0 : 14 }
+      }
       animate={{
         opacity: 1,
         y: 0,
@@ -541,6 +550,12 @@ export function ViewStage() {
         ? documentTitle(pageTitle.title)
         : titleFor(leaf, activityTitle, code);
   }, [leaf, pageTitle, activityTitle, code]);
+  // The page the site opened on is there when the loader leaves.
+  const first = useRef(true);
+  const shown = leaf !== undefined && leaf !== null;
+  useEffect(() => {
+    if (shown) first.current = false;
+  }, [shown]);
   if (!leaf) return null;
   const start = leaf.routeId === "/";
   const admin = leaf.staticData.command === "admin";
@@ -551,12 +566,17 @@ export function ViewStage() {
         tabIndex={-1}
         className="absolute inset-0 isolate grid grid-cols-[minmax(0,1fr)] grid-rows-[minmax(0,1fr)] outline-none [grid-template-areas:'stack']"
       >
-        <AnimatePresence initial={false}>
+        {/* No initial={false} here: Motion hands it down to all of the first
+            page's parts, for good, so what came later on it (a claim's 礼花
+            and ring) was mounted already over. The first frame holds still
+            by itself instead (first). */}
+        <AnimatePresence>
           {/* The 红包 page draws from the window's top edge, under the 顶栏,
               once it has its 红包 to draw. */}
           {/* 网站管理 keeps one frame for its tabs (AdminArea). */}
           <ViewFrame
             key={admin ? "admin" : leaf.id}
+            first={first.current}
             start={start}
             bleed={leaf.routeId === "/🧧/$code" && activity !== null}
             lacquer={leaf.routeId === "/🧧/$code" && Boolean(activity?.code)}
