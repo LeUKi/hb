@@ -297,6 +297,7 @@ class Flight {
         borderRadius: corners(card.corner, card.width / page.width),
       });
       const red = box("hb-flight-body", { height: px(body) });
+      red.style.setProperty("--y", px(over));
       const edge = box("hb-flight-edge");
       window.append(red);
       face.append(drop, window, edge);
@@ -380,6 +381,9 @@ class Flight {
     const head = (v: Values<Key>) =>
       (card.title.top - page.title.top) * (1 - v.p) + v.head;
 
+    // A row knows its 红包 by name only: the rest is there once it is read.
+    const known = (v: Values<Key>) => (card.avatar ? 1 : v.fresh);
+
     // Who sent it. Not on the card: it comes up over the title.
     const { avatar } = page;
     if (avatar) {
@@ -392,7 +396,7 @@ class Flight {
             : avatar.top + head(v),
           lerp((start?.size ?? avatar.size) / avatar.size, 1, v.p),
         ),
-        ...(start ? {} : { opacity: ramp(v.p, 0.6, 0.95) }),
+        ...(start ? {} : { opacity: ramp(v.p, 0.6, 0.95) * known(v) }),
       }));
     }
 
@@ -405,7 +409,7 @@ class Flight {
       if (!from) {
         add(partOf(wordsAsDrawn(to.element), page.ended, code), (v) => ({
           transform: move(to.left, to.top + head(v), 1),
-          opacity: ramp(v.p, 0.6, 0.95),
+          opacity: ramp(v.p, 0.6, 0.95) * known(v),
         }));
         return;
       }
@@ -592,9 +596,9 @@ class Flight {
     };
     const part = (name: string) => this.article.querySelector(name);
     ride(part('[data-fly="topic"]'), head, 0.7, 1, false);
-    ride(part('[data-fly="chips"]'), head, 0.5, 0.85, false);
+    ride(part('[data-fly="chips"]'), head, 0.5, 0.85, !card.avatar);
     ride(part('[data-hb-part="note"]'), head, 0.55, 0.9, true);
-    ride(part('[data-hb-part="stats"]'), foot, 0.7, 1, false);
+    ride(part('[data-hb-part="stats"]'), foot, 0.7, 1, !card.avatar);
     // Still to be read: what holds its place on the cover.
     for (const bone of this.article.querySelectorAll('[data-fly="bone"]'))
       ride(bone, head, 0.6, 1, false);
@@ -677,6 +681,11 @@ class Flight {
     ).then((landed) => {
       if (landed) this.landed();
     });
+  }
+
+  /** On its way back into the card. */
+  get closing() {
+    return this.to === "card";
   }
 
   private landed() {
@@ -813,6 +822,8 @@ class Flight {
 }
 
 let flight: Flight | null = null;
+/** The 红包 whose page is shown: another's is on its way out. */
+let shown: string | null = null;
 /** The card last opened, while its page is the one shown. */
 let lifted: {
   id: string;
@@ -851,6 +862,11 @@ export function liftedCard(id: string) {
   return lifted?.id === id ? lifted.record : null;
 }
 
+/** Out of sight on its way up (the 社区小程序): the page comes by itself. */
+export function leaveCard(id: string) {
+  if (lifted?.id === id) lifted.look = null;
+}
+
 /** This page is being grown into, or about to be: no entrance of its own. */
 export function isFlownTo(id: string) {
   return lifted?.id === id || flight?.id === id;
@@ -870,6 +886,8 @@ export function pageArrived(id: string, article: HTMLElement) {
     const host = stage();
     if (!article.isConnected) return;
     if (host && flight?.id === id) {
+      // Read only once Back was pressed: it goes on into its card.
+      if (flight.closing && shown !== id) return;
       flight.arrive(article, real);
       if (lifted) lifted.look = null;
       return;
@@ -898,7 +916,7 @@ export function pageArrived(id: string, article: HTMLElement) {
 
 /** Nothing to land on after all (未找到红包, 读取失败). */
 export function dropFlight(id: string) {
-  if (flight?.id === id) flight.drop();
+  if (flight?.id === id && !(flight.closing && shown !== id)) flight.drop();
   if (lifted?.id === id) lifted = null;
 }
 
@@ -910,6 +928,7 @@ export function stageMoved(
   from: string | null,
   to: { activity: string | null; square: boolean },
 ) {
+  shown = to.activity;
   if (to.activity) {
     if (lifted && lifted.id !== to.activity) lifted = null;
     if (flight && flight.id !== to.activity) flight.fade();

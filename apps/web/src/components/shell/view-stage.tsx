@@ -20,7 +20,7 @@ import { ClaimHelpView } from "../help/claim-help";
 import { FishHelpView } from "../help/fish-help";
 import { SendHelpView } from "../help/send-help";
 import { TipsHelpView } from "../help/tips-help";
-import { isFlownTo, stageMoved } from "../hongbao/card-flight";
+import { isFlownTo, liftedCard, stageMoved } from "../hongbao/card-flight";
 import { isSentTo, sentMoved } from "../hongbao/send-off";
 import { AdminActivities } from "../views/admin/admin-activities";
 import { AdminAudit } from "../views/admin/admin-audit";
@@ -635,7 +635,12 @@ export function ViewStage() {
             flown={flown}
             start={start}
             bleed={activityId !== null && (activity !== null || flown)}
-            lacquer={leaf.routeId === "/🧧/$code" && Boolean(activity?.code)}
+            // Not read yet: as the card it was opened from says.
+            lacquer={
+              activityId !== null &&
+              (activity?.code != null ||
+                liftedCard(activityId)?.activity.mode === "code")
+            }
             persistent={admin}
           >
             {view}

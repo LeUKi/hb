@@ -118,6 +118,13 @@ html[data-hold-scroll] {
   position: relative;
   display: grid;
   grid-template-columns: minmax(0, 1fr);
+  outline: none;
+}
+.hb-mini-top {
+  position: absolute;
+  top: 0;
+  width: 1px;
+  height: 1px;
 }
 .hb-mini-stage[data-moving] {
   overflow: clip;
@@ -125,7 +132,6 @@ html[data-hold-scroll] {
 .hb-mini-layer {
   grid-area: 1 / 1;
   min-width: 0;
-  outline: none;
 }
 /* Kept as it is, but for its height. Not display: none, which would play
    what comes up as it first shows (.arrive) at every return. */

@@ -100,7 +100,7 @@ export function CardCover({
               <Seal
                 glyph={glyph}
                 label=""
-                state={ended ? "muted" : "idle"}
+                state={ended ? "muted" : activity.draft ? "disabled" : "idle"}
                 onPress={nothing}
               />
             </div>

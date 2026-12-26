@@ -738,12 +738,16 @@ function Page({
     }, Math.random() * DRAW_READ_SPREAD_MS);
     return () => clearTimeout(timer);
   }, [unread, reread]);
-  // The home behind it lists what one took: read again on the way back.
+  // The home behind it lists what one took: read again on the way back (Root),
+  // not now, with everyone else's claims.
   const taken = data ? registered || Boolean(data.participation.claim) : null;
   const wasTaken = useRef(taken);
   useEffect(() => {
     if (wasTaken.current === false && taken)
-      void queryClient.invalidateQueries({ queryKey: ["mini-home"] });
+      void queryClient.invalidateQueries({
+        queryKey: ["mini-home"],
+        refetchType: "none",
+      });
     wasTaken.current = taken;
   }, [taken, queryClient]);
   const extras = useExtras(

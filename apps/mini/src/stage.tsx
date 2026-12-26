@@ -1,12 +1,15 @@
 import {
+  type MouseEvent,
   type ReactNode,
   useCallback,
+  useEffect,
   useLayoutEffect,
   useRef,
   useState,
 } from "react";
 import {
   isFlownTo,
+  leaveCard,
   stageMoved,
 } from "../../web/src/components/hongbao/card-flight";
 import { reduced } from "../../web/src/components/hongbao/flight-parts";
@@ -29,7 +32,12 @@ import { lerp, type Part, ramp, SpringMotion } from "../../web/src/lib/spring";
 // pages are out the stage is as tall as the taller one: it grows before
 // anything moves and shrinks once all is still.
 
-type Kept<P> = { place: P; key: number };
+type Kept<P> = {
+  place: P;
+  key: number;
+  /** What had the focus on it when the next was opened. */
+  pressed?: Element | null;
+};
 export type Pages<P> = {
   /** The last one is shown. */
   stack: Kept<P>[];
@@ -49,8 +57,13 @@ export function useStage<P>(first: P, home: P) {
   });
   const open = (place: P) => {
     const key = next.current++;
+    const pressed = document.activeElement;
     setPages(({ stack }) => ({
-      stack: [...stack, { place, key }],
+      stack: [
+        ...stack.slice(0, -1),
+        { ...(stack.at(-1) as Kept<P>), pressed },
+        { place, key },
+      ],
       leaving: null,
       way: "in",
     }));
@@ -140,6 +153,21 @@ function seenOf(element: HTMLElement) {
 /** Room for the 社区's own bar, which stays over the frame as it scrolls. */
 const BAR = 72;
 
+/**
+ * Safari, and every browser on an iPhone: the 社区's page stays where it is,
+ * whatever a frame of another site asks (seen on iOS 27).
+ */
+const OUTER_STAYS = "GestureEvent" in window;
+
+/** A second tap where the first one changed the page is not for the new one. */
+const SECOND_TAP_MS = 300;
+
+/**
+ * The window's lower edge goes through the frame: its top, though on the
+ * screen, may be under the bar. (Seen whole, in a post, it stays.)
+ */
+const cutAt = (end: number) => end < window.innerHeight - 1;
+
 /** Until `y` of `element` is at that edge of what scrolls it. */
 function scrollTo(
   element: HTMLElement,
@@ -162,7 +190,8 @@ function scrollTo(
 export function toTopOf(page: HTMLElement) {
   page.style.minHeight = `${window.innerHeight}px`;
   void seenOf(page).then(({ from, to }) => {
-    if (from > 0) scrollTo(page, to - from - BAR, "end", "instant");
+    if (from > 0 || cutAt(to))
+      scrollTo(page, to - from - BAR, "end", "instant");
     requestAnimationFrame(() => page.style.removeProperty("min-height"));
   });
 }
@@ -199,10 +228,20 @@ export function Stage<P>({
   const { compact } = useWindowInfo();
   const host = useRef<HTMLDivElement>(null);
   const layers = useRef(new Map<number, HTMLDivElement>());
-  /** How far down each was seen from, and what was pressed on it. */
-  const left = useRef(
-    new Map<number, { seen: number; pressed: Element | null }>(),
-  );
+  /** How far down each was seen from. */
+  const left = useRef(new Map<number, number>());
+  const top = useRef<HTMLSpanElement>(null);
+  /** Its top is on the screen (only asked where OUTER_STAYS). */
+  const topSeen = useRef(true);
+  useEffect(() => {
+    if (!OUTER_STAYS || !top.current) return;
+    const observer = new IntersectionObserver((entries) => {
+      topSeen.current = entries.at(-1)?.isIntersecting ?? true;
+    });
+    observer.observe(top.current);
+    return () => observer.disconnect();
+  }, []);
+  const changedAt = useRef(Number.NEGATIVE_INFINITY);
   const moving = useRef<{
     upper: number;
     kind: Kind;
@@ -224,23 +263,40 @@ export function Stage<P>({
     const behavior = still ? "instant" : "smooth";
     const id = from ? hongbao(from.place) : null;
     const to = hongbao(shown.place);
+    const layer = layers.current.get(shown.key);
+    const hold = () => {
+      if (!layer?.contains(document.activeElement))
+        element.focus({ preventScroll: true });
+    };
+    // Where nothing can scroll up to it, it would be drawn out of sight: it
+    // is there at once, and the frame, soon as low as it is, brings it.
+    const below = way === "in" && OUTER_STAYS && !topSeen.current;
+    changedAt.current = performance.now();
+    if (below && to) leaveCard(to);
     stageMoved(id, { activity: to, square: isHome(shown.place) });
 
     if (way === "in" && under) {
-      const at = { seen: 0, pressed: document.activeElement };
-      left.current.set(under.key, at);
+      const { key } = under;
+      left.current.delete(key);
+      // Measured a frame from now: as tall as it was until then.
+      if (still && !below)
+        element.style.minHeight = `${element.offsetHeight}px`;
       void seenOf(element).then(({ from: seen, to: end }) => {
-        at.seen = seen;
+        left.current.set(key, seen);
         // Scrolled down: up to where the new page begins, below the bar. The
         // 社区's page can only be asked to show something in this one, so
         // that is what will be at the window's lower edge then.
-        if (seen > 0) scrollTo(element, end - seen - BAR, "end", behavior);
+        if (!below && (seen > 0 || cutAt(end)))
+          scrollTo(element, end - seen - BAR, "end", behavior);
+        element.style.removeProperty("min-height");
       });
-      layers.current.get(shown.key)?.focus({ preventScroll: true });
+      hold();
     } else {
-      const { seen = 0, pressed = null } = left.current.get(shown.key) ?? {};
+      const { pressed } = shown;
       if (pressed instanceof HTMLElement)
         pressed.focus({ preventScroll: true });
+      hold();
+      const seen = left.current.get(shown.key) ?? 0;
       if (seen)
         frameFits(() => {
           if (last.current === shown.key)
@@ -248,7 +304,14 @@ export function Stage<P>({
         });
     }
 
-    if (still || !upper) {
+    if (still || below || !upper) {
+      if (below && !still)
+        layer?.animate([{ opacity: 0 }, { opacity: 1 }], {
+          duration: 260,
+          delay: 100,
+          easing: "ease-out",
+          fill: "backwards",
+        });
       settle();
       return;
     }
@@ -316,8 +379,29 @@ export function Stage<P>({
     if (host.current) delete host.current.dataset.moving;
   }, [way]);
 
+  const guard = (event: MouseEvent) => {
+    // detail 0: the keyboard's, or a screen reader's.
+    if (
+      event.detail === 0 ||
+      performance.now() - changedAt.current > SECOND_TAP_MS
+    )
+      return;
+    event.preventDefault();
+    event.stopPropagation();
+  };
+
   return (
-    <div ref={host} id="view" data-framed="" className="hb-mini-stage">
+    <div
+      ref={host}
+      id="view"
+      tabIndex={-1}
+      data-framed=""
+      className="hb-mini-stage"
+      onClickCapture={guard}
+    >
+      {OUTER_STAYS && (
+        <span ref={top} aria-hidden="true" className="hb-mini-top" />
+      )}
       {[...stack, ...(leaving ? [leaving] : [])].map((page) => (
         <div
           key={page.key}
@@ -327,7 +411,6 @@ export function Stage<P>({
               layers.current.delete(page.key);
             };
           }}
-          tabIndex={-1}
           inert={page !== shown || undefined}
           data-upper={page === upper || undefined}
           data-out={

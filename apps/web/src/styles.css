@@ -627,7 +627,6 @@
   }
   .hb-flight-body {
     width: 100%;
-    --y: 40px;
   }
   .hb-flight-edge,
   .hb-flight-drop {

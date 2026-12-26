@@ -298,8 +298,8 @@ export const formOf = (input: MiniSendInput): SendForm => ({
  * `to` with what is filled in here, where it is 发红包 on 红包站 (/new, with
  * a 玩法 or not): its form starts from that. As any link brings it
  * (docs/attached-page-design.md §2.1): never the amounts or the 份; the 口令
- * and the texts after the #. What 红包站 would not take is left out; too
- * long for 中转, the 附言 stays behind first, then the 说明.
+ * and the texts after the #. What 红包站 would not take is left out, and a
+ * text 中转 has no room for: the 说明 goes before the 附言.
  */
 export function withFilled(to: string, form: SendForm) {
   const [path, search] = to.split("?");
@@ -330,17 +330,13 @@ export function withFilled(to: string, form: SendForm) {
   const password =
     participation === "password" &&
     passwords.find((text) => inspectPassword(text).valid);
-  const after = [
-    ...(password ? [["password", password]] : []),
-    ...[
-      ["beforeInfo", beforeInfo],
-      ["afterClaimInfo", afterClaimInfo],
-    ].filter(([, text = ""]) => fits(text, ACTIVITY_LIMITS.infoCharacters)),
-  ];
-  const address = () =>
-    `/new?${query}${after.length > 0 ? `#${new URLSearchParams(after)}` : ""}`;
-  while (after.length > 0 && address().length > MINI_HOP_MAX_CHARACTERS)
-    after.pop();
+  const after = new URLSearchParams(password ? { password } : {});
+  const address = () => `/new?${query}${after.size > 0 ? `#${after}` : ""}`;
+  for (const [name, text] of Object.entries({ beforeInfo, afterClaimInfo })) {
+    if (!fits(text, ACTIVITY_LIMITS.infoCharacters)) continue;
+    after.set(name, text);
+    if (address().length > MINI_HOP_MAX_CHARACTERS) after.delete(name);
+  }
   return address();
 }
 

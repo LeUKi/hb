@@ -58,14 +58,14 @@ function whatOf(hop: Hop) {
   }
 }
 
-/** What goes to 发红包 with them, by name; the amounts never do. */
+/** What goes to 发红包 with them, by name; the rest is filled in there. */
 function broughtBy(hop: Hop) {
   const names = hop.kind === "send" ? namesInHref(hop.to) : [];
   if (names.length === 0) return undefined;
   const last = names.at(-1);
   const list =
     names.length > 1 ? `${names.slice(0, -1).join("、")}和${last}` : last;
-  return `你在小程序里填的${list}会带过去，金额和份数要在那边填。`;
+  return `你在小程序里填的${list}会带过去，别的要在那边填。`;
 }
 
 /** The page's title; “即将” while it counts down. */

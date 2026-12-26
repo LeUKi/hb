@@ -608,7 +608,7 @@ describe("what goes along to 红包站", () => {
     expect(direct).not.toContain("#");
   });
 
-  it("leaves the 附言 behind first, then the 说明, when it is too long", () => {
+  it("leaves behind only the text there is no room for, the 附言 first", () => {
     const long = "长".repeat(3000);
     const both: SendForm = {
       ...filled,
@@ -620,7 +620,7 @@ describe("what goes along to 红包站", () => {
     expect(namesInHref(to)).toEqual(["口令", "说明"]);
     expect(
       namesInHref(withFilled("/new", { ...both, beforeInfo: long.repeat(3) })),
-    ).toEqual(["口令"]);
+    ).toEqual(["口令", "领取后附言"]);
   });
 
   it("is named only as far as /new takes it", () => {

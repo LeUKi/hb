@@ -55,9 +55,12 @@ export function useExtras(
     settled: !isPending,
     took: (next) => {
       client.setQueryData(queryKey, next);
-      // The home says how many messages are left.
+      // The home says how many messages are left: read again once back on it.
       if (place !== "home")
-        void client.invalidateQueries({ queryKey: ["mini-extras", "home"] });
+        void client.invalidateQueries({
+          queryKey: ["mini-extras", "home"],
+          refetchType: "none",
+        });
     },
   };
 }
