@@ -444,13 +444,17 @@ export function OwnRow({
   ...props
 }: Omit<RowProps, "row"> & { row: RosterRow | null }) {
   return (
-    <Reveal show={row !== null}>
-      {row && (
-        <section aria-label="你在名单里的位置" className="px-2 pt-1">
-          <RowLine row={row} {...props} />
-        </section>
-      )}
-    </Reveal>
+    // As it opens it is clipped, and the long list under it would squeeze it
+    // to a strip.
+    <div className="shrink-0">
+      <Reveal show={row !== null}>
+        {row && (
+          <section aria-label="你在名单里的位置" className="px-2 pt-1">
+            <RowLine row={row} {...props} />
+          </section>
+        )}
+      </Reveal>
+    </div>
   );
 }
 
