@@ -4,7 +4,7 @@
 // (what waits there marked), then what it is, its calls, 用量 with 走势, and
 // 下架 last. What is read on its own (用量) comes after everything that can
 // be pressed, and keeps its height while it is read.
-import { type AmountUnit, POINTS_LIMITS } from "@hb/contracts";
+import { type AmountUnit, formatCount, POINTS_LIMITS } from "@hb/contracts";
 import { useNavigate } from "@tanstack/react-router";
 import { ChevronRight } from "lucide-react";
 import { type ReactNode, useState } from "react";
@@ -50,11 +50,14 @@ const pausedByWords = (row: AdminPointsRow) =>
 
 /** 发放质量 (§17) in a line: through, and each failure by why. */
 function qualityLine(quality: PayoutQuality) {
-  const parts = [`到账 ${quality.confirmed} 笔`];
-  if (quality.noRecipient) parts.push(`找不到收款人 ${quality.noRecipient} 笔`);
-  if (quality.notAllowed) parts.push(`对方不让发 ${quality.notAllowed} 笔`);
-  if (quality.otherFailed) parts.push(`其他失败 ${quality.otherFailed} 笔`);
-  if (quality.waiting) parts.push(`处理中 ${quality.waiting} 笔`);
+  const parts = [`到账 ${formatCount(quality.confirmed)} 笔`];
+  if (quality.noRecipient)
+    parts.push(`找不到收款人 ${formatCount(quality.noRecipient)} 笔`);
+  if (quality.notAllowed)
+    parts.push(`对方不让发 ${formatCount(quality.notAllowed)} 笔`);
+  if (quality.otherFailed)
+    parts.push(`其他失败 ${formatCount(quality.otherFailed)} 笔`);
+  if (quality.waiting) parts.push(`处理中 ${formatCount(quality.waiting)} 笔`);
   return parts.join("，");
 }
 
@@ -112,14 +115,20 @@ export function PointsDetail({ row }: { row: AdminPointsRow }) {
         <PageLink
           href={`${base}/records`}
           label="发放记录"
-          note={row.attention > 0 ? `${row.attention} 笔结果不明` : undefined}
+          note={
+            row.attention > 0
+              ? `${formatCount(row.attention)} 笔结果不明`
+              : undefined
+          }
           hot={row.attention > 0}
         />
         <PageLink
           href={`${base}/changes`}
           label="文案改动"
           note={
-            row.unseenChanges > 0 ? `${row.unseenChanges} 处没看过` : undefined
+            row.unseenChanges > 0
+              ? `${formatCount(row.unseenChanges)} 处没看过`
+              : undefined
           }
           hot={row.unseenChanges > 0}
         />
@@ -135,7 +144,7 @@ export function PointsDetail({ row }: { row: AdminPointsRow }) {
             value: row.openHongbao ? (
               <AdminTextLink
                 href={`${base}/records?tab=hongbao&filter=open`}
-              >{`${row.openHongbao} 个`}</AdminTextLink>
+              >{`${formatCount(row.openHongbao)} 个`}</AdminTextLink>
             ) : (
               "0 个"
             ),
@@ -189,7 +198,7 @@ export function PointsDetail({ row }: { row: AdminPointsRow }) {
           },
           {
             label: "今天调用",
-            value: `查余额 ${row.today.calls.balance ?? 0} · 发放 ${row.today.calls.transfer ?? 0} · 查单 ${row.today.calls.query ?? 0}`,
+            value: `查余额 ${formatCount(row.today.calls.balance ?? 0)} · 发放 ${formatCount(row.today.calls.transfer ?? 0)} · 查单 ${formatCount(row.today.calls.query ?? 0)}`,
           },
           {
             label: "接口回复率",
@@ -394,7 +403,7 @@ function PauseOrResume({ row }: { row: AdminPointsRow }) {
         onClose={() => setPausing(false)}
         busy={busy}
         title={`暂停「${row.name}」`}
-        text={`暂停后不能用它发新红包，开放中的 ${row.openHongbao} 个红包暂停领取和发放，恢复后接着来。添加的人 @${row.ownerUsername} 会收到私信。`}
+        text={`暂停后不能用它发新红包，开放中的 ${formatCount(row.openHongbao)} 个红包暂停领取和发放，恢复后接着来。添加的人 @${row.ownerUsername} 会收到私信。`}
         error={pausing && error ? failed("暂停", error) : null}
         actions={
           <>
@@ -502,7 +511,7 @@ function Retire({ row }: { row: AdminPointsRow }) {
         onClose={() => setRetiring(false)}
         busy={busy}
         title={`下架「${row.name}」`}
-        text={`下架后不能再用它发红包，开放中的 ${row.openHongbao} 个红包将立即结束，尚未发放的奖励将终止发放。下架不能撤回。`}
+        text={`下架后不能再用它发红包，开放中的 ${formatCount(row.openHongbao)} 个红包将立即结束，尚未发放的奖励将终止发放。下架不能撤回。`}
         error={error ? failed("下架", error) : null}
         actions={
           <>
@@ -545,7 +554,7 @@ const trendDay = (day: PointsTrendDay): DayColumn => ({
   key: String(day.day),
   label: dayWords(day.day),
   values: [day.confirmed, day.failed],
-  text: `到账 ${day.confirmed} 笔，失败 ${day.failed} 笔${
+  text: `到账 ${formatCount(day.confirmed)} 笔，失败 ${formatCount(day.failed)} 笔${
     day.averageMs === null ? "" : `，接口平均 ${day.averageMs} 毫秒`
   }`,
 });
@@ -581,29 +590,32 @@ function Usage({ id, unit }: { id: string; unit: AmountUnit }) {
             label: "填了密钥",
             value: value(
               usage &&
-                `${usage.keys} 人${usage.invalidKeys ? `（${usage.invalidKeys} 人的已失效）` : ""}`,
+                `${formatCount(usage.keys)} 人${usage.invalidKeys ? `（${formatCount(usage.invalidKeys)} 人的已失效）` : ""}`,
             ),
           },
           {
             label: "用它发的红包",
-            value: value(usage && `${usage.hongbao} 个，${usage.senders} 人发`),
+            value: value(
+              usage &&
+                `${formatCount(usage.hongbao)} 个，${formatCount(usage.senders)} 人发`,
+            ),
           },
           {
             label: "领到的人",
-            value: value(usage && `${usage.claimants} 人`),
+            value: value(usage && `${formatCount(usage.claimants)} 人`),
           },
           {
             label: "近 7 天发出",
             value: value(
               usage &&
-                `${amountText(usage.week.amountMinor, unit)}（${usage.week.count} 笔）`,
+                `${amountText(usage.week.amountMinor, unit)}（${formatCount(usage.week.count)} 笔）`,
             ),
           },
           {
             label: "一共发出",
             value: value(
               usage &&
-                `${amountText(usage.all.amountMinor, unit)}（${usage.all.count} 笔）`,
+                `${amountText(usage.all.amountMinor, unit)}（${formatCount(usage.all.count)} 笔）`,
             ),
           },
         ]}

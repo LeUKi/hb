@@ -33,9 +33,9 @@ function topup(id: string, extra: Record<string, unknown> = {}) {
     businessNo: `hb.lafi.sh_in_${id.replaceAll("-", "")}`,
     status: "credited",
     flag: null as string | null,
-    debitMinor: 10_000,
-    feeMinor: 1_200,
-    creditMinor: 8_800,
+    debitMinor: 198_000,
+    feeMinor: 23_760,
+    creditMinor: 174_240,
     feePercent: 12,
     externalOrderId: "credit_1",
     createdAt: Date.now() - 2 * hour,
@@ -230,8 +230,12 @@ async function mockBalance(
           };
           return route.fulfill({ json: state.withdrawals[0] });
         }
+        if (path === "invite-links")
+          return route.fulfill({
+            json: { url: "https://hb.lafi.sh/balance/invite/link-2" },
+          });
         if (path.endsWith("/adjustments")) {
-          state.deducted = { amountMinor: 8_800, createdAt: Date.now() };
+          state.deducted = { amountMinor: 174_240, createdAt: Date.now() };
           if (state.adjustLost) return route.abort();
           return route.fulfill({
             json: {
@@ -510,11 +514,11 @@ test("账目对不上：说是哪几处，能点过去；平台应用没通过�
     app: { status: "rejected" },
     ledger: {
       checkedAt: Date.now(),
-      count: 3,
+      count: 1_203,
       parts: [
         {
           kind: "hongbao",
-          count: 2,
+          count: 1_202,
           items: [{ id: "activity-1", label: "周末红包" }],
         },
         {
@@ -527,8 +531,9 @@ test("账目对不上：说是哪几处，能点过去；平台应用没通过�
   });
   await openApp(page, "/admin/balance");
   await expect(
-    page.getByText("账目有 3 处对不上", { exact: true }),
+    page.getByText("账目有 1,203 处对不上", { exact: true }),
   ).toBeVisible();
+  await expect(page.getByText("🐟额红包 1,202 处：")).toBeVisible();
   await expect(page.getByRole("link", { name: "周末红包" })).toHaveAttribute(
     "href",
     "/admin/activities?id=activity-1",
@@ -557,13 +562,13 @@ test("要处理：退了款的转入可以扣回，扣回以后就不再列着",
     "href",
     `/admin/users?id=${author.id}`,
   );
-  await pane.getByRole("button", { name: "扣回 88.00 🐟" }).click();
+  await pane.getByRole("button", { name: "扣回 1,742.40 🐟" }).click();
   const adjust = page.getByRole("dialog", { name: "调整🐟额" });
-  await expect(adjust.getByLabel("数量")).toHaveValue("88.00");
+  await expect(adjust.getByLabel("数量")).toHaveValue("1742.40");
   await expect(adjust.getByLabel("原因")).toHaveValue(
     "转入 …000001 在 Credit 站退款了，扣回",
   );
-  await expect(adjust.getByText(/可用 30\.00 →/)).toContainText("−58.00");
+  await expect(adjust.getByText(/可用 30\.00 →/)).toContainText("−1,712.40");
   await expect(adjust.getByText(/扣完以后可用会变成负数/)).toBeVisible();
   await adjust.getByRole("button", { name: "扣回" }).last().click();
   await expect(adjust).toHaveCount(0);
@@ -573,7 +578,7 @@ test("要处理：退了款的转入可以扣回，扣回以后就不再列着",
     .toEqual([`users/${author.id}/adjustments`, `topups/${topupId}/settle`]);
   expect(writes[0]?.body).toMatchObject({
     direction: "deduct",
-    amount: "88.00",
+    amount: "1742.40",
   });
   expect(writes[1]).toMatchObject({
     body: { trouble: "reversed" },
@@ -608,12 +613,12 @@ test("要处理：扣回记下以后按钮马上没有，标为处理好了没�
   await openApp(page, "/admin/balance");
   await page.getByRole("button", { name: /林间/ }).click();
   const pane = page.getByRole("complementary", { name: "详情" });
-  await pane.getByRole("button", { name: "扣回 88.00 🐟" }).click();
+  await pane.getByRole("button", { name: "扣回 1,742.40 🐟" }).click();
   const adjust = page.getByRole("dialog", { name: "调整🐟额" });
   await adjust.getByRole("button", { name: "扣回" }).last().click();
   await expect(adjust).toHaveCount(0);
   await expect(pane.getByRole("button", { name: /^扣回/ })).toHaveCount(0);
-  await expect(pane.getByText(/已经在 .* 扣回 88\.00 🐟/)).toBeVisible();
+  await expect(pane.getByText(/已经在 .* 扣回 1,742\.40 🐟/)).toBeVisible();
   expect(
     writes.filter((write) => write.path.endsWith("/adjustments")),
   ).toHaveLength(1);
@@ -628,21 +633,21 @@ test("要处理：扣回没收到结果、其实记上了，详情读到以后�
   state.adjustLost = true;
   await openApp(page, `/admin/balance?id=${topupId}`);
   const pane = page.getByRole("complementary", { name: "详情" });
-  await pane.getByRole("button", { name: "扣回 88.00 🐟" }).click();
+  await pane.getByRole("button", { name: "扣回 1,742.40 🐟" }).click();
   const adjust = page.getByRole("dialog", { name: "调整🐟额" });
   await adjust.getByRole("button", { name: "扣回" }).last().click();
   await expect(adjust.getByText(/没有收到结果/)).toBeVisible();
   await adjust.getByRole("button", { name: "返回" }).click();
   await expect(adjust).toHaveCount(0);
   await expect(pane.getByRole("button", { name: /^扣回/ })).toHaveCount(0);
-  await expect(pane.getByText(/已经在 .* 扣回 88\.00 🐟/)).toBeVisible();
+  await expect(pane.getByText(/已经在 .* 扣回 1,742\.40 🐟/)).toBeVisible();
 });
 
 test("要处理：在扣回的弹窗里改成补加，这笔不算处理好了", async ({ page }) => {
   const { writes } = await mockBalance(page);
   await openApp(page, `/admin/balance?id=${topupId}`);
   const pane = page.getByRole("complementary", { name: "详情" });
-  await pane.getByRole("button", { name: "扣回 88.00 🐟" }).click();
+  await pane.getByRole("button", { name: "扣回 1,742.40 🐟" }).click();
   const adjust = page.getByRole("dialog", { name: "调整🐟额" });
   await adjust.getByRole("button", { name: /^补加/ }).first().click();
   await adjust.getByLabel("原因").fill("弄错了，补回去");
@@ -1028,6 +1033,27 @@ test("开通的人：能搜，也能只看一条通用链接带来的人", async
   await expect(chip).toBeVisible();
   await chip.click();
   await expect(chip).toHaveCount(0);
+});
+
+test("通用链接：最多几个人用，带千位分隔的照常认，发出去的不带", async ({
+  page,
+}) => {
+  const { writes } = await mockBalance(page);
+  await openApp(page, "/admin/balance");
+  await page.getByRole("button", { name: "邀请", exact: true }).click();
+  const dialog = page.getByRole("dialog", { name: "邀请" });
+  await dialog.getByRole("button", { name: "通用链接", exact: true }).click();
+  await expect(dialog.getByText("1–1,000 人，不填不限")).toBeVisible();
+  const most = dialog.getByLabel("最多几个人用");
+  await most.fill("1,001");
+  await expect(dialog.getByText("填 1–1,000 之间的整数")).toBeVisible();
+  await most.fill("1,000");
+  await dialog.getByRole("button", { name: "生成链接" }).click();
+  await expect(dialog.getByText(/通用链接（最多 1,000 人，/)).toBeVisible();
+  expect(writes[0]).toMatchObject({
+    path: "invite-links",
+    body: { maxUses: 1000 },
+  });
 });
 
 test("手机上：一屏不横向溢出，详情是弹窗", async ({ page }) => {

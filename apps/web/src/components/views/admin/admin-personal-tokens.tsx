@@ -1,4 +1,5 @@
 import type { PersonalTokenAdminView } from "@hb/contracts";
+import { formatCount } from "@hb/contracts";
 import { Link } from "@tanstack/react-router";
 import type { ReactNode } from "react";
 import {
@@ -66,11 +67,11 @@ export function PersonalTokensAdminSection() {
                       )}
                     </span>
                     <span className="truncate text-xs text-ink-3 tabular-nums">
-                      {user.calls} 次
+                      {formatCount(user.calls)} 次
                       {user.limited ? (
                         <span className="text-danger">
                           {" "}
-                          · 被限流 {user.limited} 次
+                          · 被限流 {formatCount(user.limited)} 次
                         </span>
                       ) : null}
                     </span>

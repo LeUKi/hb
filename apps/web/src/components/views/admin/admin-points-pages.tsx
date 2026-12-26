@@ -6,6 +6,7 @@
 // One level down from the list, each with its way back to the row it came
 // from (/admin/points?id=). 发放记录 is points-records.tsx, shared with the
 // issuer.
+import { formatCount } from "@hb/contracts";
 import { useNavigate } from "@tanstack/react-router";
 import { Check, ChevronRight, X } from "lucide-react";
 import { type ReactNode, useId, useState } from "react";
@@ -681,7 +682,7 @@ export function AdminPointsEvents({ id }: { id: string }) {
               <LazyListEnd
                 list={list}
                 // Said only at the end, where someone looks for older ones.
-                done={`共 ${events.length} 条，2026年11月16日以前的只记了上线、暂停和下架`}
+                done={`共 ${formatCount(events.length)} 条，2026年11月16日以前的只记了上线、暂停和下架`}
               />
             </div>
           )}

@@ -1,3 +1,4 @@
+import { formatCount } from "@hb/contracts";
 import { X } from "lucide-react";
 import { AnimatePresence } from "motion/react";
 import { useId, useState } from "react";
@@ -283,7 +284,7 @@ function ApiKeyRow({ item, onStop }: { item: ApiKey; onStop: () => void }) {
       <p className="text-xs text-ink-3 tabular-nums [overflow-wrap:anywhere]">
         {item.transferCount === 0
           ? "还没有转过"
-          : `一共转了 ${item.transferCount} 笔，${fishText(item.transferTotalMinor)} 🐟${
+          : `一共转了 ${formatCount(item.transferCount)} 笔，${fishText(item.transferTotalMinor)} 🐟${
               item.lastTransferAt === null
                 ? ""
                 : `，上次是${clockLabel(item.lastTransferAt)}${item.lastTransferIp ? `，从 ${item.lastTransferIp}` : ""}`
@@ -589,7 +590,12 @@ export function UserBalance({
                   },
                   // The 站长 invites without opening PLUS.
                   ...(data.member || data.invitedCount > 0
-                    ? [{ label: "邀请开通", value: `${data.invitedCount} 人` }]
+                    ? [
+                        {
+                          label: "邀请开通",
+                          value: `${formatCount(data.invitedCount)} 人`,
+                        },
+                      ]
                     : []),
                 ]}
               />

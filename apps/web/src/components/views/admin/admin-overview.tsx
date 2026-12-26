@@ -2,6 +2,7 @@ import {
   ADMIN_DIAGNOSTIC_THRESHOLDS,
   ADMIN_STUCK_PAYMENT_MS,
   adminThresholdText,
+  formatCount,
   type AdminOverview as Overview,
 } from "@hb/contracts";
 import { useQueryClient } from "@tanstack/react-query";
@@ -32,7 +33,7 @@ import { ListItem, Reveal, Swap } from "../../ui/reveal";
 import { radius, Squircle } from "../../ui/squircle";
 import { AdminFrame, listLoad } from "./admin-frame";
 import type { AdminListPath } from "./admin-links";
-import { AdminDaysSection, count } from "./admin-overview-days";
+import { AdminDaysSection } from "./admin-overview-days";
 import {
   AdminHealth,
   AdminNotices,
@@ -63,7 +64,7 @@ const thresholdText = (key: keyof typeof ADMIN_DIAGNOSTIC_THRESHOLDS) =>
 const parts = (...items: [amount: number | undefined, text: string][]) =>
   items
     .filter(([amount]) => amount)
-    .map(([amount, text]) => `${count(amount ?? 0)} ${text}`)
+    .map(([amount, text]) => `${formatCount(amount ?? 0)} ${text}`)
     .join("，");
 
 const sentence = (...clauses: (string | false | null | undefined)[]) =>
@@ -88,7 +89,7 @@ function mattersOf(overview: Overview): Matter[] {
   return [
     waiting > 0 && {
       key: "payments",
-      title: `${count(waiting)} 笔付款要处理`,
+      title: `${formatCount(waiting)} 笔付款要处理`,
       note: sentence(
         parts(
           [
@@ -104,7 +105,7 @@ function mattersOf(overview: Overview): Matter[] {
     },
     activities.draws > 0 && {
       key: "draws",
-      title: `${activities.draws} 个红包到点没有开奖`,
+      title: `${formatCount(activities.draws)} 个红包到点没有开奖`,
       note: sentence(
         `超过${thresholdText("drawWaitMs")}了`,
         oldest(activities.since),
@@ -114,7 +115,7 @@ function mattersOf(overview: Overview): Matter[] {
     },
     moves > 0 && {
       key: "balance",
-      title: `${moves} 笔🐟额进出要处理`,
+      title: `${formatCount(moves)} 笔🐟额进出要处理`,
       note: sentence(
         parts([balance.topups, "笔转入"], [balance.withdrawals, "笔转出"]),
         oldest(balance.since),
@@ -124,7 +125,7 @@ function mattersOf(overview: Overview): Matter[] {
     },
     points.count > 0 && {
       key: "points",
-      title: `三方积分有 ${points.count} 项要处理`,
+      title: `三方积分有 ${formatCount(points.count)} 项要处理`,
       note: sentence(
         parts(
           [points.reviewing, "种等审核"],
@@ -137,7 +138,7 @@ function mattersOf(overview: Overview): Matter[] {
     },
     !!overview.ledger && {
       key: "ledger",
-      title: `🐟额账目有 ${count(overview.ledger.count)} 处对不上`,
+      title: `🐟额账目有 ${formatCount(overview.ledger.count)} 处对不上`,
       note: sentence("连着两次对账都没对上", oldest(overview.ledger.since)),
       to: "/admin/balance" as const,
     },
@@ -173,7 +174,7 @@ function remindersOf({ reminders }: Overview): Matter[] {
   return [
     overdue.count > 0 && {
       key: "overdue",
-      title: `${count(overdue.count)} 笔付款等了超过${thresholdText("paymentWaitMs")}`,
+      title: `${formatCount(overdue.count)} 笔付款等了超过${thresholdText("paymentWaitMs")}`,
       note: sentence("多数会自己发出去", oldest(overdue.since)),
       slow: true,
       to: "/admin/payments" as const,
@@ -181,10 +182,10 @@ function remindersOf({ reminders }: Overview): Matter[] {
     },
     funds.merchants > 0 && {
       key: "funds",
-      title: `${funds.merchants} 个商户余额不足`,
+      title: `${formatCount(funds.merchants)} 个商户余额不足`,
       note: sentence(
         "在等红包作者补足余额",
-        `后面排着 ${count(funds.payments)} 笔付款`,
+        `后面排着 ${formatCount(funds.payments)} 笔付款`,
         oldest(funds.since),
       ),
       slow: true,
@@ -193,10 +194,10 @@ function remindersOf({ reminders }: Overview): Matter[] {
     },
     quota.merchants > 0 && {
       key: "quota",
-      title: `${quota.merchants} 个商户用完了当天的额度`,
+      title: `${formatCount(quota.merchants)} 个商户用完了当天的额度`,
       note: sentence(
         "第二天接着发",
-        `后面排着 ${count(quota.payments)} 笔付款`,
+        `后面排着 ${formatCount(quota.payments)} 笔付款`,
       ),
       slow: true,
       to: "/admin/payments" as const,
@@ -204,7 +205,7 @@ function remindersOf({ reminders }: Overview): Matter[] {
     },
     undelivered.count > 0 && {
       key: "undelivered",
-      title: `${count(undelivered.count)} 笔付款还没有开始处理`,
+      title: `${formatCount(undelivered.count)} 笔付款还没有开始处理`,
       note: sentence(
         `超过${thresholdText("outboxWaitMs")}了`,
         "定时维护会接着处理",
@@ -216,7 +217,7 @@ function remindersOf({ reminders }: Overview): Matter[] {
     },
     reminders.conversionsRefused > 0 && {
       key: "conversions",
-      title: `${reminders.conversionsRefused} 笔奖励没能转入🐟额`,
+      title: `${formatCount(reminders.conversionsRefused)} 笔奖励没能转入🐟额`,
       note: "最近 7 天里被 Credit 拒绝的，已经按发放失败结束。",
       icon: Undo2,
       to: "/admin/payments" as const,
@@ -224,7 +225,7 @@ function remindersOf({ reminders }: Overview): Matter[] {
     },
     reminders.requests > 0 && {
       key: "requests",
-      title: `${reminders.requests} 个新需求`,
+      title: `${formatCount(reminders.requests)} 个新需求`,
       note: "最近 7 天里大家在施工页提的。",
       icon: MessageSquarePlus,
       to: "/admin/roadmap" as const,

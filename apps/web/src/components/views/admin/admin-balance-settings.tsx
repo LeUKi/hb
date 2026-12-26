@@ -1,6 +1,7 @@
 import {
   ADMIN_SETTING_LABELS,
   type BalanceSettings,
+  formatCount,
   type PlatformApp,
 } from "@hb/contracts";
 import {
@@ -21,6 +22,7 @@ import {
 import { useSettingsSaved } from "../../../lib/admin-settings";
 import { useCreditVerifyStats } from "../../../lib/credit-verify";
 import { useIdentity } from "../../../lib/session";
+import { fullAmount } from "../../../lib/units";
 import { Facts, PageSection, Panel } from "../../page/page";
 import { Button } from "../../ui/button";
 import { Field, SecretInput, TextInput } from "../../ui/field";
@@ -367,10 +369,13 @@ function PayoutFacts() {
               items={[
                 {
                   label: "验证通过",
-                  value: `${stats.passed} 人`,
-                  note: `今天 ${stats.passedToday} 人`,
+                  value: `${formatCount(stats.passed)} 人`,
+                  note: `今天 ${formatCount(stats.passedToday)} 人`,
                 },
-                { label: "没找到账户", value: `${stats.noAccount} 次` },
+                {
+                  label: "没找到账户",
+                  value: `${formatCount(stats.noAccount)} 次`,
+                },
                 {
                   label: "一共花了",
                   value: `${fishText(stats.spentMinor)} 🐟`,
@@ -392,15 +397,15 @@ function PayoutFacts() {
               items={[
                 {
                   label: "作者的商户付的",
-                  value: `${paid.count} 笔`,
-                  note: `${paid.amount} LDC，记入 ${paid.credit} 🐟`,
+                  value: `${formatCount(paid.count)} 笔`,
+                  note: `${fullAmount(paid.amount)} LDC，记入 ${fullAmount(paid.credit)} 🐟`,
                 },
                 {
                   label: "你自己发的红包",
-                  value: `${direct.count} 笔`,
-                  note: `记入 ${direct.credit} 🐟`,
+                  value: `${formatCount(direct.count)} 笔`,
+                  note: `记入 ${fullAmount(direct.credit)} 🐟`,
                 },
-                { label: "正在转入", value: `${sending} 笔` },
+                { label: "正在转入", value: `${formatCount(sending)} 笔` },
               ]}
             />
           )}

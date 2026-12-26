@@ -1,5 +1,5 @@
 import type { AdminActivityDetail } from "@hb/contracts";
-import { adminDayOf } from "@hb/contracts";
+import { adminDayOf, formatCount } from "@hb/contracts";
 import {
   Link,
   useLocation,
@@ -228,7 +228,9 @@ function RowBody({
           </StatusChip>
         </span>
         {row.failing ? (
-          <span className="text-xs text-danger">{row.failing} 笔发放异常</span>
+          <span className="text-xs text-danger">
+            {formatCount(row.failing)} 笔发放异常
+          </span>
         ) : activity.draft && scheduleFailure ? (
           <span className="truncate text-xs text-danger">
             定时开放没有成功：{scheduleFailure.reason}
@@ -327,7 +329,7 @@ function Payments({ row, detail }: { row: Row; detail: AdminActivityDetail }) {
       <h3 className="flex items-baseline justify-between text-sm font-medium text-ink">
         发放
         <span className="font-normal text-ink-3 tabular-nums">
-          {payments.total} 笔
+          {formatCount(payments.total)} 笔
         </span>
       </h3>
       <Bar
@@ -353,7 +355,7 @@ function Payments({ row, detail }: { row: Row; detail: AdminActivityDetail }) {
               />
               <span className="flex-1">{label}</span>
               <span className="tabular-nums">
-                {payments[key]}
+                {formatCount(payments[key])}
                 <span className="sr-only"> 笔</span>
               </span>
               <ChevronRight
@@ -557,12 +559,12 @@ function Detail({ row, onRoster }: { row: Row; onRoster: () => void }) {
                         )
                       ) : (
                         <>
-                          {row.claimedCount} 人，
+                          {formatCount(row.claimedCount)} 人，
                           <Moment at={detail.drawPublishedAt} /> 开的奖
                         </>
                       )
                     ) : (
-                      `抽 ${activity.shares} 人`
+                      `抽 ${formatCount(activity.shares)} 人`
                     ),
                   ),
                 },
@@ -578,7 +580,7 @@ function Detail({ row, onRoster }: { row: Row; onRoster: () => void }) {
             ? [
                 {
                   label: "加注",
-                  value: `${amountText(raise.amount, activity.unit)}（${raise.people} 人，${raise.count} 笔）`,
+                  value: `${amountText(raise.amount, activity.unit)}（${formatCount(raise.people)} 人，${formatCount(raise.count)} 笔）`,
                 },
               ]
             : []),

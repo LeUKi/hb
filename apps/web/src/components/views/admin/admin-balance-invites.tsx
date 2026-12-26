@@ -1,4 +1,4 @@
-import { BALANCE_LIMITS } from "@hb/contracts";
+import { BALANCE_LIMITS, formatCount, ungroupDigits } from "@hb/contracts";
 import { useNavigate } from "@tanstack/react-router";
 import { X } from "lucide-react";
 import { useId, useState } from "react";
@@ -193,7 +193,10 @@ export function InvitesDialog({
                         </li>
                       ))}
                     </ul>
-                    <LazyListEnd list={list} done={`共 ${items.length} 条`} />
+                    <LazyListEnd
+                      list={list}
+                      done={`共 ${formatCount(items.length)} 条`}
+                    />
                   </div>
                 )}
               </ResultLoad>
@@ -218,12 +221,18 @@ const linkStatusTone = {
   stopped: "neutral",
 } as const;
 
+/** What 最多几个人用 may be. */
+const maxUsesRange = `1–${formatCount(BALANCE_LIMITS.inviteLinkMaxUses)}`;
+
 /** 最多几个人用: nothing is any number (null); else 1–1000, or invalid. */
 function maxUsesOf(text: string): number | null | "invalid" {
-  if (!text.trim()) return null;
-  if (!/^\d{1,4}$/.test(text.trim())) return "invalid";
-  const value = Number(text.trim());
-  return value >= 1 && value <= 1000 ? value : "invalid";
+  const typed = ungroupDigits(text.trim());
+  if (!typed) return null;
+  if (!/^\d{1,4}$/.test(typed)) return "invalid";
+  const value = Number(typed);
+  return value >= 1 && value <= BALANCE_LIMITS.inviteLinkMaxUses
+    ? value
+    : "invalid";
 }
 
 /** 永久 or a number of days, as the segmented control has it. */
@@ -346,8 +355,10 @@ function InviteLinks({
           <div className="grid gap-2">
             <p className="text-sm text-ink-2">
               通用链接（
-              {made.maxUses === null ? "不限人数" : `最多 ${made.maxUses} 人`}，
-              {made.days === null ? "永久有效" : `${made.days} 天内有效`}
+              {made.maxUses === null
+                ? "不限人数"
+                : `最多 ${formatCount(made.maxUses)} 人`}
+              ，{made.days === null ? "永久有效" : `${made.days} 天内有效`}
               {made.inviter && `，以 @${made.inviter} 的名义`}）：
             </p>
             <div className="flex items-center gap-2">
@@ -378,8 +389,12 @@ function InviteLinks({
             <Field
               label="最多几个人用"
               htmlFor={inputId}
-              hint="1–1000 人，不填不限"
-              error={maxUses === "invalid" ? "填 1–1000 之间的整数" : undefined}
+              hint={`${maxUsesRange} 人，不填不限`}
+              error={
+                maxUses === "invalid"
+                  ? `填 ${maxUsesRange} 之间的整数`
+                  : undefined
+              }
             >
               <TextInput
                 id={inputId}
@@ -504,8 +519,8 @@ function InviteLinks({
                     <span className="grid min-w-0 flex-1 gap-0.5">
                       <span className="text-sm text-ink tabular-nums">
                         {link.maxUses === null
-                          ? `已用 ${link.useCount} 人`
-                          : `已用 ${link.useCount} / ${link.maxUses} 人`}
+                          ? `已用 ${formatCount(link.useCount)} 人`
+                          : `已用 ${formatCount(link.useCount)} / ${formatCount(link.maxUses)} 人`}
                       </span>
                       <span className="text-xs text-ink-3 tabular-nums">
                         邀请人 @{link.inviter?.username} · 生成于{" "}
@@ -554,7 +569,10 @@ function InviteLinks({
                   </li>
                 ))}
               </ul>
-              <LazyListEnd list={list} done={`共 ${items.length} 条`} />
+              <LazyListEnd
+                list={list}
+                done={`共 ${formatCount(items.length)} 条`}
+              />
             </div>
           )}
         </ResultLoad>
@@ -566,7 +584,7 @@ function InviteLinks({
         title="停用这条链接？"
         text={
           stopping
-            ? `停用后没人能再用它接受邀请；已经接受的 ${stopping.useCount} 个人不受影响。`
+            ? `停用后没人能再用它接受邀请；已经接受的 ${formatCount(stopping.useCount)} 个人不受影响。`
             : ""
         }
         error={stopError}
@@ -673,7 +691,7 @@ function Members({
                           : "站长加入"}{" "}
                         · {clockLabel(member.since)} 接受
                         {member.invitedCount > 0 &&
-                          ` · 邀请了 ${member.invitedCount} 人`}
+                          ` · 邀请了 ${formatCount(member.invitedCount)} 人`}
                       </span>
                     </span>
                     <span className="shrink-0 text-xs text-ink-2">
@@ -684,7 +702,10 @@ function Members({
               </li>
             ))}
           </ul>
-          <LazyListEnd list={list} done={`共 ${total ?? items.length} 人`} />
+          <LazyListEnd
+            list={list}
+            done={`共 ${formatCount(total ?? items.length)} 人`}
+          />
         </div>
       )}
     </ResultLoad>

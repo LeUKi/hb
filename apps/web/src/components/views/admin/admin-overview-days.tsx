@@ -1,22 +1,18 @@
-import { ADMIN_DAYS, type AdminDay, adminDayOf } from "@hb/contracts";
+import {
+  ADMIN_DAYS,
+  type AdminDay,
+  adminDayOf,
+  formatCount,
+} from "@hb/contracts";
 import { type ReactNode, useState } from "react";
 import { useAdminDays } from "../../../lib/admin-days";
+import { fullAmount, fullAmountText } from "../../../lib/units";
 import { Facts, PageSection, Panel } from "../../page/page";
 import { Bone } from "../../page/page-state";
 import { DayColumns, type DaySeries } from "../../ui/day-columns";
 import { Segmented } from "../../ui/segmented";
 import { DetailRetry } from "./admin-frame";
 import { AdminLink } from "./admin-links";
-
-const figure = new Intl.NumberFormat("zh-CN");
-/** A number as 概览 writes them all: "1,520". */
-export const count = (value: number) => figure.format(value);
-const cents = new Intl.NumberFormat("zh-CN", {
-  minimumFractionDigits: 2,
-  maximumFractionDigits: 2,
-});
-/** LDC, with both decimals as everywhere: "1,234.50". */
-const ldc = (day: AdminDay) => cents.format(Number(day.amount));
 
 type Kind = "claims" | "people" | "amount" | "opened" | "users";
 
@@ -41,35 +37,35 @@ const kinds: Record<
     ],
     values: (day) => [day.claims - day.failed, day.failed],
     text: (day) =>
-      `${count(day.claims)} 份${day.failed ? `，${count(day.failed)} 份发放失败` : ""}`,
+      `${formatCount(day.claims)} 份${day.failed ? `，${formatCount(day.failed)} 份发放失败` : ""}`,
   },
   people: {
     label: "人数",
     about: "每天多少人领到",
     series: [{ key: "people", label: "人数", color: "var(--chart-1)" }],
     values: (day) => [day.people],
-    text: (day) => `${count(day.people)} 人`,
+    text: (day) => `${formatCount(day.people)} 人`,
   },
   amount: {
     label: "金额",
     about: "每天发出多少",
     series: [{ key: "amount", label: "金额", color: "var(--chart-1)" }],
     values: (day) => [Number(day.amount)],
-    text: (day) => `${ldc(day)} LDC`,
+    text: (day) => fullAmountText(day.amount),
   },
   opened: {
     label: "红包",
     about: "每天开放几个红包",
     series: [{ key: "opened", label: "红包", color: "var(--chart-1)" }],
     values: (day) => [day.opened],
-    text: (day) => `${count(day.opened)} 个`,
+    text: (day) => `${formatCount(day.opened)} 个`,
   },
   users: {
     label: "新用户",
     about: "每天多少人第一次登录",
     series: [{ key: "users", label: "新用户", color: "var(--chart-1)" }],
     values: (day) => [day.users],
-    text: (day) => `${count(day.users)} 人`,
+    text: (day) => `${formatCount(day.users)} 人`,
   },
 };
 
@@ -133,12 +129,12 @@ export function AdminDaysSection({ openPayments }: { openPayments: number }) {
             <Facts
               className="@wide/window:grid-cols-6"
               items={[
-                fact("开放红包", (day) => count(day.opened)),
-                fact("领取份数", (day) => count(day.claims)),
-                fact("领到的人", (day) => count(day.people)),
-                fact("发出 LDC", ldc),
-                fact("新用户", (day) => count(day.users)),
-                fact("发放失败", (day) => count(day.failed)),
+                fact("开放红包", (day) => formatCount(day.opened)),
+                fact("领取份数", (day) => formatCount(day.claims)),
+                fact("领到的人", (day) => formatCount(day.people)),
+                fact("发出 LDC", (day) => fullAmount(day.amount)),
+                fact("新用户", (day) => formatCount(day.users)),
+                fact("发放失败", (day) => formatCount(day.failed)),
               ]}
             />
             <div className="grid gap-3 border-line border-t pt-4">
@@ -172,12 +168,12 @@ export function AdminDaysSection({ openPayments }: { openPayments: number }) {
         <p className="flex min-h-5 flex-wrap gap-x-4 gap-y-1 border-line border-t pt-4 text-sm text-ink-3 tabular-nums">
           {totals ? (
             <>
-              <span>一共 {count(totals.users)} 人登录过</span>
+              <span>一共 {formatCount(totals.users)} 人登录过</span>
               <span>
-                {count(totals.opened)} 个红包，另有 {count(totals.drafts)}{" "}
-                个草稿
+                {formatCount(totals.opened)} 个红包，另有{" "}
+                {formatCount(totals.drafts)} 个草稿
               </span>
-              <span>{count(totals.payments)} 笔付款</span>
+              <span>{formatCount(totals.payments)} 笔付款</span>
             </>
           ) : (
             // As three, that go on to a second line where the words do.
@@ -192,7 +188,7 @@ export function AdminDaysSection({ openPayments }: { openPayments: number }) {
             className="text-ink-2"
           >
             {openPayments
-              ? `${count(openPayments)} 笔还没发完`
+              ? `${formatCount(openPayments)} 笔还没发完`
               : "付款都发完了"}
           </AdminLink>
         </p>

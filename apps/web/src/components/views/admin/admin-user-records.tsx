@@ -1,6 +1,7 @@
 import {
   type AdminUserJoined,
   type AdminUserMerchant,
+  formatCount,
   type LimitedShareQuota,
   shareRoom,
 } from "@hb/contracts";
@@ -17,11 +18,7 @@ import type { ChipTone } from "../../../lib/hongbao-text";
 import { payoutLabel } from "../../../lib/payment-display";
 import { sentRecordOf } from "../../../lib/records";
 import { clockLabel, fullTime } from "../../../lib/roster-time";
-import {
-  expiryLabel,
-  resetTime,
-  shareCount,
-} from "../../../lib/share-quota-plan";
+import { expiryLabel, resetTime } from "../../../lib/share-quota-plan";
 import { amountText, unitOf } from "../../../lib/units";
 import type { AdminSearch } from "../../../router";
 import { statusOf } from "../../hongbao/hongbao-card";
@@ -165,7 +162,7 @@ export function UserJoined({
         more={
           counts?.paymentTasks
             ? {
-                label: `收到的付款 ${counts.paymentTasks} 笔`,
+                label: `收到的付款 ${formatCount(counts.paymentTasks)} 笔`,
                 to: "/admin/payments",
                 search: { recipient: userId },
               }
@@ -173,7 +170,7 @@ export function UserJoined({
         }
       >
         {counts
-          ? `领取 ${counts.claims} 次${counts.registrations ? ` · 报名 ${counts.registrations} 次` : ""}`
+          ? `领取 ${formatCount(counts.claims)} 次${counts.registrations ? ` · 报名 ${formatCount(counts.registrations)} 次` : ""}`
           : ""}
       </TabLine>
       <DetailPart query={query} lines={6} what="领取记录">
@@ -209,14 +206,14 @@ function WeekQuota({ quota }: { quota: LimitedShareQuota }) {
       <p className="text-sm text-ink-3">
         本周还能发{" "}
         <span className="font-semibold text-ink tabular-nums">
-          {shareCount(total)} 份
+          {formatCount(total)} 份
         </span>
       </p>
       <ShareBar part={quota.weekly ? 1 - weekly / quota.weekly : 1} />
       <p className="flex items-center justify-between gap-3 text-xs text-ink-3 tabular-nums">
         <span>
-          每周 {shareCount(quota.weekly)} 份，已用{" "}
-          {shareCount(quota.weekly - weekly)} 份
+          每周 {formatCount(quota.weekly)} 份，已用{" "}
+          {formatCount(quota.weekly - weekly)} 份
         </span>
         <span>
           {day} {time} 重置
@@ -228,7 +225,7 @@ function WeekQuota({ quota }: { quota: LimitedShareQuota }) {
           className="flex items-center justify-between gap-3 text-xs text-ink-3 tabular-nums"
         >
           <span>
-            额度包还剩 {shareCount(pack.left)} / {shareCount(pack.shares)} 份
+            额度包还剩 {formatCount(pack.left)} / {formatCount(pack.shares)} 份
           </span>
           <span>{expiryLabel(pack.expiresAt)} 到期</span>
         </p>
@@ -303,7 +300,8 @@ function LatestSent({
                     </span>
                     <span className="truncate text-xs text-ink-3 tabular-nums">
                       {clockLabel(item.createdAt)} 创建
-                      {!activity.draft && ` · ${item.claimedCount} 人领到`}
+                      {!activity.draft &&
+                        ` · ${formatCount(item.claimedCount)} 人领到`}
                     </span>
                   </span>
                   <StatusChip tone={status.tone}>{status.text}</StatusChip>
@@ -348,7 +346,7 @@ export function UserSending({
           more={
             authored
               ? {
-                  label: `全部 ${authored} 个`,
+                  label: `全部 ${formatCount(authored)} 个`,
                   to: "/admin/activities",
                   search: { author: userId },
                 }

@@ -1,6 +1,7 @@
 import {
   type AdminUserDetail,
   type AdminUserListItem,
+  formatCount,
   TRUST_LEVEL_NAMES,
 } from "@hb/contracts";
 import type { ReactNode } from "react";
@@ -100,7 +101,7 @@ function UserInfo({
             value: later((detail) => amountText(detail.amounts.received)),
             note: note(
               ({ counts }) =>
-                `领取 ${counts.claims} 次${counts.registrations ? ` · 报名 ${counts.registrations} 次` : ""}`,
+                `领取 ${formatCount(counts.claims)} 次${counts.registrations ? ` · 报名 ${formatCount(counts.registrations)} 次` : ""}`,
             ),
           },
           {
@@ -108,7 +109,7 @@ function UserInfo({
             value: later((detail) => amountText(detail.amounts.sent)),
             note: note(({ counts }) =>
               counts.authoredActivities
-                ? `${counts.authoredActivities} 个红包，只算领走的`
+                ? `${formatCount(counts.authoredActivities)} 个红包，只算领走的`
                 : "没有发过红包",
             ),
           },

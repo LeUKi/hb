@@ -11,6 +11,7 @@ import {
   adminActivityFrom,
   adminDayOf,
   adminDayStart,
+  formatCount,
 } from "@hb/contracts";
 import { keepPreviousData, useInfiniteQuery } from "@tanstack/react-query";
 import type { AdminSearch } from "../router";
@@ -211,13 +212,14 @@ export function takenOf(row: AdminActivityRow): {
   const { quantity } = view;
   if (activity.mode === "timed_draw") {
     const limit = view.draw?.limit ?? null;
-    if (activity.draft) return { part: null, text: `抽 ${activity.shares} 人` };
+    if (activity.draft)
+      return { part: null, text: `抽 ${formatCount(activity.shares)} 人` };
     return limit
       ? {
           part: row.registeredCount / limit,
-          text: `报名 ${row.registeredCount} / ${limit} 人`,
+          text: `报名 ${formatCount(row.registeredCount)} / ${formatCount(limit)} 人`,
         }
-      : { part: null, text: `报名 ${row.registeredCount} 人` };
+      : { part: null, text: `报名 ${formatCount(row.registeredCount)} 人` };
   }
   if (quantity.kind === "pool") {
     if (activity.draft) return { part: null, text: "" };
@@ -225,15 +227,15 @@ export function takenOf(row: AdminActivityRow): {
     const left = minorOf(quantity.left) ?? 0;
     return {
       part: whole > 0 ? (whole - left) / whole : null,
-      text: `${row.claimedCount} 人领到`,
+      text: `${formatCount(row.claimedCount)} 人领到`,
       left: amountText(quantity.left, activity.unit),
     };
   }
   return activity.draft
-    ? { part: null, text: `${row.totalCount} 份` }
+    ? { part: null, text: `${formatCount(row.totalCount)} 份` }
     : {
         part: row.totalCount > 0 ? row.claimedCount / row.totalCount : null,
-        text: `${row.claimedCount} / ${row.totalCount} 份`,
+        text: `${formatCount(row.claimedCount)} / ${formatCount(row.totalCount)} 份`,
       };
 }
 

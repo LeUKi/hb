@@ -242,7 +242,7 @@ test.describe("网站管理 · 操作记录", () => {
     const settings = page.getByRole("link", { name: /判定器设置/ });
     await expect(settings.getByText("代码判定联网 关 → 开")).toBeVisible();
     await expect(
-      settings.getByText("每月判定器上限 1000 份 → 2000 份"),
+      settings.getByText("每月判定器上限 1,000 份 → 2,000 份"),
     ).toBeVisible();
     await expect(settings).toHaveAttribute(
       "href",
@@ -293,7 +293,7 @@ test.describe("网站管理 · 操作记录", () => {
     // Beside them, what is only words: a 公告 whole, which 版 of the key.
     for (const text of [
       "公告 没有 → 「今晚十点维护」（小程序首页）",
-      "Cloudflare 每月最多发 3000 封 → 2000 封",
+      "Cloudflare 每月最多发 3,000 封 → 2,000 封",
       "密钥 第 1 版 → 第 2 版",
       "Client ID 是 hb_platform",
     ])

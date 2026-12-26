@@ -91,7 +91,7 @@ test.describe("网站管理", () => {
     await expect(row("开奖红包")).toContainText("报名 7 / 10 人");
     await expect(row("定时红包")).toContainText(/待开放 · .*\d\d:\d\d/);
     // Counted to a thousand only.
-    await expect(page.getByText("1000 个以上", { exact: true })).toBeVisible();
+    await expect(page.getByText("1,000 个以上", { exact: true })).toBeVisible();
   });
 
   test("红包：筛选写进地址并发给服务器，每一项都能单独去掉", async ({

@@ -7,6 +7,7 @@ import {
 import { useOnceRequest, writeFailureText } from "../../../lib/balance";
 import { cn } from "../../../lib/cn";
 import { useIdentity } from "../../../lib/session";
+import { typedAmount } from "../../../lib/units";
 import { ConfirmDialog } from "../../shell/confirm-dialog";
 import { Button } from "../../ui/button";
 import { ChoiceCards, Field, TextInput } from "../../ui/field";
@@ -54,11 +55,12 @@ export function AdjustDialog({
   // 补加 or 扣回 (lib/balance.ts; sweep 2026-11-21 ADM-4).
   const once = useOnceRequest<BalanceAdjustmentInput>();
   const ids = { amount: useId(), reason: useId() };
-  const amountOk =
-    /^\d{1,7}(\.\d{1,2})?$/.test(amount.trim()) && Number(amount) > 0;
+  // "1,234.50" copied from what is shown above it is 1234.50.
+  const typed = typedAmount(amount);
+  const amountOk = /^\d{1,7}(\.\d{1,2})?$/.test(typed) && Number(typed) > 0;
   const ok = amountOk && reason.trim().length > 0;
-  const ask = { direction, amount: amount.trim(), reason: reason.trim() };
-  const minor = amountOk ? Math.round(Number(amount) * 100) : 0;
+  const ask = { direction, amount: typed, reason: reason.trim() };
+  const minor = amountOk ? Math.round(Number(typed) * 100) : 0;
   // While it is written and read again, before and after stay as asked.
   const [asked, setAsked] = useState<number | null>(null);
   const available = asked ?? query.data?.account.availableMinor;

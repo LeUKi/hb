@@ -6,8 +6,10 @@ import {
   type AdminAuditEntry,
   type AdminAuditValue,
   type AdminSettingKind,
+  formatCount,
 } from "@hb/contracts";
 import { pointsEventLine } from "./points-words";
+import { fullAmount } from "./units";
 
 // 操作记录 in words (redesign/07 §10): what a change moved from and to, and
 // what was done to what. 网站设置's and 判定器's “最近改过什么” say theirs
@@ -16,8 +18,9 @@ import { pointsEventLine } from "./points-words";
 type Value = AdminAuditValue;
 
 /** 🐟 from its hundredths, two decimals as the settings write them. */
-const fish = (value: Value) => `${(Number(value) / 100).toFixed(2)} 🐟`;
-const unit = (word: string) => (value: Value) => `${value} ${word}`;
+const fish = (value: Value) => `${fullAmount(Number(value))} 🐟`;
+const unit = (word: string) => (value: Value) =>
+  `${formatCount(Number(value))} ${word}`;
 const percent = (value: Value) => `${value}%`;
 
 /** How a value reads, by its key; on and off need none. */
@@ -58,7 +61,7 @@ const say = (key: string, value: Value) =>
       ? value
       : (values[key]?.(value) ?? String(value));
 
-/** One setting that moved: “每月判定器上限”, “1000 份”, “2000 份”. */
+/** One setting that moved: “每月判定器上限”, “1,000 份”, “2,000 份”. */
 export type SettingChangeLine = {
   label: string;
   before: string;

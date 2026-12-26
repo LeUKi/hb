@@ -88,6 +88,20 @@ async function xiaoman(page: Page, extra: Partial<AdminUserDetail> = {}) {
 test.describe("网站管理", () => {
   test.beforeEach(({ page }) => mockAdminBasics(page));
 
+  test("用户：一共多少人，列表上面和最后写的一样，都带千位分隔", async ({
+    page,
+  }) => {
+    await mockSession(page, admin);
+    await answer(page, "users", (url) =>
+      url.searchParams.has("cursor")
+        ? list([user("user-3", "林间")], 1234)
+        : { ...list([user(recipientId, "小满")], 1234), nextCursor: "1:next" },
+    );
+    await openApp(page, "/admin/users");
+    await expect(shown(page, "共 1,234 人")).toBeVisible();
+    await expect(shown(page, "1,234 人")).toBeVisible();
+  });
+
   test("用户：站长和停用标签，资料里的数字，去收到的付款", async ({ page }) => {
     await mockSession(page, admin);
     const item = user(recipientId, "小满", {

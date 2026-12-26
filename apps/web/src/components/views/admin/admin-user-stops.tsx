@@ -3,6 +3,7 @@ import type {
   AdminUserDetail,
   AdminUserToken,
 } from "@hb/contracts";
+import { formatCount, formatWholeAmount } from "@hb/contracts";
 import type { ReactNode } from "react";
 import { useStopTipCard } from "../../../lib/admin";
 import {
@@ -12,7 +13,6 @@ import {
 } from "../../../lib/admin-users";
 import { clockLabel } from "../../../lib/roster-time";
 import { useIdentity } from "../../../lib/session";
-import { ldc } from "../../tips/tip-card";
 import { StatusChip } from "../../ui/status-chip";
 import { DetailPart, DetailRows } from "./admin-frame";
 import { StopButton } from "./admin-stop";
@@ -43,10 +43,10 @@ export function UserTips({
           {
             label: "收到",
             value: received.count
-              ? `${received.count} 次，共 ${ldc(received.amountMinor)} LDC`
+              ? `${formatCount(received.count)} 次，共 ${formatWholeAmount(received.amountMinor)} LDC`
               : "还没有收到过",
           },
-          { label: "打赏别人", value: `${given} 次` },
+          { label: "打赏别人", value: `${formatCount(given)} 次` },
         ]}
       />
       <section className="grid gap-2">
@@ -83,7 +83,7 @@ function TipCardRow({ userId, card }: { userId: string; card: AdminTipCard }) {
       <span className="grid min-w-0 flex-1 gap-0.5">
         <span className="truncate font-medium text-ink">{card.name}</span>
         <span className="text-xs text-ink-3 tabular-nums">
-          {styleName[card.style]} · {card.tips} 次打赏 ·{" "}
+          {styleName[card.style]} · {formatCount(card.tips)} 次打赏 ·{" "}
           <span className="font-mono">/☕/{card.code}</span>
         </span>
         {card.stoppedByAdmin && (
@@ -110,7 +110,7 @@ function tokenLine(token: AdminUserToken) {
   const used =
     token.lastUsedAt === null
       ? "还没用过"
-      : `用过 ${token.useCount.toLocaleString("en-US")} 次，最近 ${clockLabel(token.lastUsedAt)}`;
+      : `用过 ${formatCount(token.useCount)} 次，最近 ${clockLabel(token.lastUsedAt)}`;
   if (token.status === "active")
     return `${clockLabel(token.expiresAt)} 到期 · ${used}`;
   if (token.status === "expired")

@@ -7,6 +7,7 @@ import {
   adminAuditKindsOf,
   adminDayOf,
   adminDayRange,
+  formatCount,
 } from "@hb/contracts";
 import { Link, useNavigate } from "@tanstack/react-router";
 import { ChevronRight } from "lucide-react";
@@ -479,7 +480,11 @@ export function AdminAudit({ search }: { search: AdminSearch }) {
               ))}
               <LazyListEnd
                 list={list}
-                done={total === undefined ? "已全部加载" : `共 ${total} 条`}
+                done={
+                  total === undefined
+                    ? "已全部加载"
+                    : `共 ${formatCount(total)} 条`
+                }
               />
             </div>
           )}

@@ -213,12 +213,14 @@ test("调整🐟额：没收到结果时，关掉再打开、再按一次还是�
   await adjust.getByLabel("数量").fill("20000");
   await expect(adjust.getByText(/可用 0\.00 →/)).toContainText("20,000.00");
   await expect(adjust.getByText(/有没有多打一个 0/)).toBeVisible();
-  await adjust.getByLabel("数量").fill("5");
+  // Copied off the page, with its separator: it goes without.
+  await adjust.getByLabel("数量").fill("1,234.50");
   await expect(adjust.getByText(/有没有多打一个 0/)).toHaveCount(0);
-  await expect(adjust.getByText(/可用 0\.00 →/)).toContainText("5.00");
+  await expect(adjust.getByText(/可用 0\.00 →/)).toContainText("1,234.50");
   await adjust.getByLabel("原因").fill("活动补发");
   await adjust.getByRole("button", { name: "补加" }).last().click();
   await expect(adjust).toHaveCount(0);
   expect(sent).toHaveLength(3);
   expect(sent[2]?.requestId).not.toBe(sent[0]?.requestId);
+  expect(sent[2]?.amount).toBe("1234.50");
 });

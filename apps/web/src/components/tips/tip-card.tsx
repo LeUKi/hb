@@ -112,9 +112,6 @@ function specksOf(element: Element) {
   );
 }
 
-/** Its name in 网站管理, which is still to call formatWholeAmount itself. */
-export const ldc = formatWholeAmount;
-
 /** What one tip may be, under 其他数额. */
 const amountRange = `${formatWholeAmount(TIP_LIMITS.amountMinMinor)}–${formatWholeAmount(TIP_LIMITS.amountMaxMinor)} LDC`;
 

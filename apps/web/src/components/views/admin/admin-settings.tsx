@@ -1,4 +1,5 @@
 import type { AdminSettingsSummary } from "@hb/contracts";
+import { formatCount } from "@hb/contracts";
 import { Link, useRouterState } from "@tanstack/react-router";
 import { ChevronLeft, ChevronRight } from "lucide-react";
 import {
@@ -122,7 +123,9 @@ const parts: SettingsPart[] = [
     id: "share",
     label: "发放份数",
     state: ({ shareQuota }) =>
-      shareQuota.enabled ? `每周 ${shareQuota.weeklyShares} 份` : "不限制",
+      shareQuota.enabled
+        ? `每周 ${formatCount(shareQuota.weeklyShares)} 份`
+        : "不限制",
     content: <ShareQuotaSection />,
   },
   {

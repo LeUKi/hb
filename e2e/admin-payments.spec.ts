@@ -74,7 +74,7 @@ test.describe("网站管理", () => {
       id: "11111111-2222-4333-8444-555555555562",
       status: "failed",
       reason: "recipient",
-      amount: "18.80",
+      amount: "1218.80",
       recipientId: "1",
       recipientUsername: "owner",
       conversion: { ...conversion, status: "failed" },
@@ -83,7 +83,7 @@ test.describe("网站管理", () => {
       id: "11111111-2222-4333-8444-555555555561",
       status: "failed",
       reason: "converted",
-      amount: "18.80",
+      amount: "1218.80",
       conversion: { ...conversion, role: "original", otherId: sent.id },
     });
     const own = payment({
@@ -166,7 +166,7 @@ test.describe("网站管理", () => {
     const pane = page.getByRole("complementary", { name: "详情" });
     await expect(pane.getByRole("heading", { name: "转入记录" })).toBeVisible();
     for (const text of [
-      "18.80 LDC",
+      "1,218.80 LDC",
       "15%",
       "15.98 🐟",
       "到期自动",
@@ -178,7 +178,7 @@ test.describe("网站管理", () => {
       await expect(pane.getByText(text, { exact: true })).toBeVisible();
     // 经过 is about the 红包's sender, not whoever reads it here.
     await expect(
-      pane.getByText("18.80 LDC 由红包作者的商户发给站长的 Credit 账户"),
+      pane.getByText("1,218.80 LDC 由红包作者的商户发给站长的 Credit 账户"),
     ).toBeVisible();
     await pane.getByRole("link", { name: "原来的付款" }).click();
     await expect(page).toHaveURL(new RegExp(`[?&]id=${refused.id}(&|$)`));
@@ -545,7 +545,7 @@ test.describe("网站管理", () => {
       (): AdminMerchantDetailResponse => ({
         merchant: {
           ...short,
-          openAmount: "12.50",
+          openAmount: "1234.50",
           people: 4,
           activities: [{ id: activityId, title: "周末红包", count: 5 }],
           activitiesFrom: null,
@@ -580,7 +580,7 @@ test.describe("网站管理", () => {
 
     await row.click();
     const pane = page.getByRole("complementary", { name: "详情" });
-    await expect(pane.getByText("12.50 LDC，发给 4 个人")).toBeVisible();
+    await expect(pane.getByText("1,234.50 LDC，发给 4 个人")).toBeVisible();
     await expect(pane.getByText(/^还能等 (1天23|2天0)小时$/)).toBeVisible();
     await pane.getByRole("link", { name: "没发完的付款" }).click();
     await expect
@@ -597,7 +597,7 @@ test.describe("网站管理", () => {
     await answer(page, `payments/${payment().id}`, paymentDetail);
     await page.getByRole("button", { name: /小满.*周末红包/ }).click();
     await pane.getByRole("link", { name: "默认商户" }).click();
-    await expect(pane.getByText("12.50 LDC，发给 4 个人")).toBeVisible();
+    await expect(pane.getByText("1,234.50 LDC，发给 4 个人")).toBeVisible();
     expect(asked).toContain(`/api/admin/payments/${payment().id}`);
     expect(asked).not.toContain(`/api/admin/payments/${short.id}`);
 

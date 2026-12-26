@@ -1,6 +1,6 @@
 import { expect, type Page, test } from "@playwright/test";
 import { admin, mockAdminBasics } from "./support/admin";
-import { mockSession, openApp, viewer } from "./support/app";
+import { mockSession, openApp, shown, viewer } from "./support/app";
 
 // 网站管理 · 三方积分 against a mocked admin API (support/admin.ts).
 
@@ -403,7 +403,7 @@ test.describe("网站管理", () => {
     page,
   }) => {
     await mockSession(page, admin);
-    const online = pointsSystem({ attention: 1 });
+    const online = pointsSystem({ attention: 1_234 });
     const waiting = pointsSystem({
       id: "eeeeeeee-1111-4222-8333-555555555555",
       name: "鱼干",
@@ -465,11 +465,12 @@ test.describe("网站管理", () => {
     await expect(page).toHaveURL(/status=reviewing/);
     await expect(rows).toHaveCount(1);
     await expect(rows.first()).toContainText("鱼干铺");
+    await expect(shown(page, "1,234")).toBeVisible();
     await page.getByRole("link", { name: "结果不明" }).click();
     await expect(page).toHaveURL(/anomaly=payouts/);
     await expect(page).not.toHaveURL(/status=/);
     await expect(rows).toHaveCount(1);
-    await expect(rows.first()).toContainText("1 笔结果不明");
+    await expect(rows.first()).toContainText("1,234 笔结果不明");
     await page.getByRole("link", { name: "结果不明" }).click();
     await expect(rows).toHaveCount(3);
     await expect(page).not.toHaveURL(/anomaly=/);

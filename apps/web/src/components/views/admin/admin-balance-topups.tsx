@@ -12,6 +12,7 @@ import {
 import { writeFailureText } from "../../../lib/balance";
 import { clockLabel, clockSeconds } from "../../../lib/roster-time";
 import { useIdentity } from "../../../lib/session";
+import { inputAmount } from "../../../lib/units";
 import type { AdminSearch } from "../../../router";
 import { Callout, EmptyNote } from "../../page/page";
 import { ConfirmDialog } from "../../shell/confirm-dialog";
@@ -417,7 +418,7 @@ export function TopupDetail({ item }: { item: AdminTopupItem }) {
               onClose={() => setAsking(null)}
               start={{
                 direction: "deduct",
-                amount: (topup.creditMinor / 100).toFixed(2),
+                amount: inputAmount(topup.creditMinor),
                 reason: refundedReason(topup.businessNo),
               }}
               onDone={(made) => {

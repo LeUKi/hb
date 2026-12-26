@@ -4,6 +4,7 @@ import type {
   AdminLedgerCheck,
   LedgerPart,
 } from "@hb/contracts";
+import { formatCount } from "@hb/contracts";
 import { AlertTriangle, Clock } from "lucide-react";
 import { type ReactNode, useId, useState } from "react";
 import {
@@ -121,7 +122,7 @@ function LedgerNote({ check }: { check: AdminLedgerCheck }) {
     <Callout
       tone="danger"
       icon={AlertTriangle}
-      title={`账目有 ${check.count} 处对不上`}
+      title={`账目有 ${formatCount(check.count)} 处对不上`}
     >
       <div className="grid gap-1.5">
         <p>
@@ -134,7 +135,7 @@ function LedgerNote({ check }: { check: AdminLedgerCheck }) {
         <ul className="grid gap-1">
           {check.parts.map((part) => (
             <li key={part.kind} className="[overflow-wrap:anywhere]">
-              {ledgerText[part.kind]} {part.count} 处：
+              {ledgerText[part.kind]} {formatCount(part.count)} 处：
               {part.items.map((item, index) => (
                 <span key={item.id}>
                   {index > 0 && "、"}
@@ -171,7 +172,7 @@ function LedgerLine({ query }: { query: ReturnType<typeof useLedgerCheck> }) {
         query.data.count === 0 ? (
           `账目都对得上，${clockLabel(query.data.checkedAt)} 对过`
         ) : (
-          `账目有 ${query.data.count} 处对不上，${clockLabel(query.data.checkedAt)} 对过`
+          `账目有 ${formatCount(query.data.count)} 处对不上，${clockLabel(query.data.checkedAt)} 对过`
         )
       ) : null}
     </span>
@@ -196,7 +197,9 @@ function HeldBar({ data }: { data: AdminBalanceOverview }) {
     {
       key: "sending",
       label:
-        data.sending.count > 0 ? `转出中 ${data.sending.count} 笔` : "转出中",
+        data.sending.count > 0
+          ? `转出中 ${formatCount(data.sending.count)} 笔`
+          : "转出中",
       minor: data.sending.minor,
       color: "var(--color-ink-3)",
     },
@@ -335,7 +338,7 @@ function Flow({ query }: { query: ReturnType<typeof useBalanceFlow> }) {
     ]),
   );
   const moves = ({ count, minor }: { count: number; minor: number }) =>
-    `${count} 笔，${fishText(minor)} 🐟`;
+    `${formatCount(count)} 笔，${fishText(minor)} 🐟`;
   const empty = query.data
     ? "这 30 天没有。"
     : query.isError
@@ -453,7 +456,7 @@ export function BalanceSummary({
           search={{ fish: "negative" }}
           className="text-ink-2"
         >
-          {data.negative.count} 人的可用是负数，合计{" "}
+          {formatCount(data.negative.count)} 人的可用是负数，合计{" "}
           {fishText(data.negative.minor)} 🐟
         </AdminLink>
       ),
@@ -461,7 +464,7 @@ export function BalanceSummary({
   if (paying && paying.count > 0)
     notes.push({
       key: "paying",
-      node: `${paying.count} 笔转入正等付款`,
+      node: `${formatCount(paying.count)} 笔转入正等付款`,
     });
   return (
     <div className="flex flex-col gap-3">

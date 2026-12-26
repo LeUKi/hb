@@ -3,6 +3,7 @@ import type {
   AdminPaymentListItem,
   PaymentConversion,
 } from "@hb/contracts";
+import { formatCount } from "@hb/contracts";
 import { useNavigate } from "@tanstack/react-router";
 import { AlertTriangle, Clock3 } from "lucide-react";
 import type { ReactNode } from "react";
@@ -16,6 +17,7 @@ import {
 import { lineWords } from "../../../lib/payment-line";
 import { paymentSteps } from "../../../lib/payments";
 import { clockSeconds } from "../../../lib/roster-time";
+import { fullAmount, fullAmountText } from "../../../lib/units";
 import { Callout } from "../../page/page";
 import { MoreLink } from "../../ui/button-link";
 import { CopyButton } from "../../ui/copy-button";
@@ -93,9 +95,9 @@ function Conversion({
       <h3 className="text-sm font-medium text-ink">转入记录</h3>
       <DetailRows
         rows={[
-          { label: "面额", value: `${amount} LDC` },
+          { label: "面额", value: fullAmountText(amount) },
           { label: "费率", value: `${conversion.feePercent}%` },
-          { label: "记入的🐟", value: `${conversion.credit} 🐟` },
+          { label: "记入的🐟", value: `${fullAmount(conversion.credit)} 🐟` },
           {
             label: "怎么开始的",
             value: conversionStarts[conversion.triggeredBy],
@@ -373,7 +375,7 @@ function DetailBody({
                 ]),
             {
               label: "发送和查单",
-              value: `发送 ${payment.attemptCount} 次，查单 ${payment.reconciliationCount} 次`,
+              value: `发送 ${formatCount(payment.attemptCount)} 次，查单 ${formatCount(payment.reconciliationCount)} 次`,
             },
             {
               // However far back: the records under it are only the latest 20.
@@ -473,7 +475,7 @@ export function PaymentDetail({
     <>
       <div className="flex items-center justify-between gap-3">
         <p className="text-xl font-semibold text-ink tabular-nums">
-          {payment.amount}
+          {fullAmount(payment.amount)}
           <span className="ml-1 text-sm font-medium text-ink-3">LDC</span>
         </p>
         <StatusChip tone={label.tone} dot>

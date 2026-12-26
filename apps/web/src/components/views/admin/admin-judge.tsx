@@ -1,4 +1,5 @@
 import type { AdminJudgeUsage, AdminLifecycle } from "@hb/contracts";
+import { formatCount } from "@hb/contracts";
 import { useIsFetching, useQueryClient } from "@tanstack/react-query";
 import { Link, useNavigate } from "@tanstack/react-router";
 import { AlertTriangle } from "lucide-react";
@@ -80,7 +81,7 @@ function Days({ usage }: { usage: AdminJudgeUsage }) {
           key: day.day,
           label: dayLabel(day.day),
           values: [day.rows],
-          text: `${day.rows} 份`,
+          text: `${formatCount(day.rows)} 份`,
         }))}
         series={[{ key: "rows", label: "份", color: "var(--chart-1)" }]}
         line={line ? pace : undefined}
@@ -92,7 +93,7 @@ function Days({ usage }: { usage: AdminJudgeUsage }) {
             className="w-4 shrink-0 border-warning border-t border-dashed"
           />
           本月上限平均到每天，
-          {pace < 1 ? "不到 1 份" : `约 ${Math.round(pace)} 份`}
+          {pace < 1 ? "不到 1 份" : `约 ${formatCount(Math.round(pace))} 份`}
         </p>
       )}
     </div>
@@ -109,7 +110,9 @@ function others({ thisMonth }: AdminJudgeUsage) {
     [thisMonth.switches, "超时后换一处重新判定", "次"],
   ]
     .filter(([count]) => Number(count) > 0)
-    .map(([count, what, unit]) => `${what} ${count} ${unit}`)
+    .map(
+      ([count, what, unit]) => `${what} ${formatCount(Number(count))} ${unit}`,
+    )
     .join("、");
 }
 
@@ -130,11 +133,14 @@ function Usage({ usage }: { usage: AdminJudgeUsage }) {
             <p className="flex items-baseline gap-2 text-sm text-ink-3">
               本月
               <span className="text-2xl font-semibold text-ink tabular-nums">
-                <RollingText arrive text={`${thisMonth.rows} 份`} />
+                <RollingText
+                  arrive
+                  text={`${formatCount(thisMonth.rows)} 份`}
+                />
               </span>
             </p>
             <p className="text-sm text-ink-3 tabular-nums">
-              上限 {monthlyLimit} 份
+              上限 {formatCount(monthlyLimit)} 份
             </p>
           </div>
           <p className="text-xs text-ink-3">
@@ -172,10 +178,10 @@ function Usage({ usage }: { usage: AdminJudgeUsage }) {
             </p>
           ) : (
             <p className="text-xs text-ink-3">
-              {freeRows < monthlyLimit ? "竖线是" : "每月"}免费的 {freeRows}{" "}
-              份，
+              {freeRows < monthlyLimit ? "竖线是" : "每月"}免费的{" "}
+              {formatCount(freeRows)} 份，
               {past > 0
-                ? `已经多用了 ${past} 份。`
+                ? `已经多用了 ${formatCount(past)} 份。`
                 : past === 0
                   ? "刚好用完。"
                   : "还没有用完。"}
@@ -184,24 +190,27 @@ function Usage({ usage }: { usage: AdminJudgeUsage }) {
         </div>
         <Facts
           items={[
-            { label: "今天", value: `${today.rows} 份` },
+            { label: "今天", value: `${formatCount(today.rows)} 份` },
             {
               label: "本月估算费用",
               value: `约 $${usage.estimatedCost.toFixed(2)}`,
               note:
                 past > 0
-                  ? `多用的 ${past} 份 × $${usage.pricePerRow}`
+                  ? `多用的 ${formatCount(past)} 份 × $${usage.pricePerRow}`
                   : "只算超出免费的",
             },
             {
               label: "领取时判定",
-              value: `${thisMonth.claims} 次`,
+              value: `${formatCount(thisMonth.claims)} 次`,
               note:
                 thisMonth.timeouts > 0
-                  ? `其中超时 ${thisMonth.timeouts} 次`
+                  ? `其中超时 ${formatCount(thisMonth.timeouts)} 次`
                   : undefined,
             },
-            { label: "部署新版本", value: `${thisMonth.deploys} 次` },
+            {
+              label: "部署新版本",
+              value: `${formatCount(thisMonth.deploys)} 次`,
+            },
           ]}
         />
         <Days usage={usage} />
@@ -235,7 +244,8 @@ function Paused({ paused }: { paused: AdminJudgeUsage["paused"] }) {
                 {activity.title}
               </span>
               <span className="truncate text-xs text-ink-3">
-                {activity.author.displayName} · 领了 {claimed}/{total} 份
+                {activity.author.displayName} · 领了 {formatCount(claimed)}/
+                {formatCount(total)} 份
               </span>
             </span>
             <span
@@ -326,7 +336,8 @@ function Who({ usage }: { usage: AdminJudgeUsage }) {
                   </span>
                 </span>
                 <span className="truncate text-xs text-ink-3">
-                  部署了 {deploys} 个新版本 · 用量 {rows} 份
+                  部署了 {formatCount(deploys)} 个新版本 · 用量{" "}
+                  {formatCount(rows)} 份
                 </span>
               </span>
             </BoardRow>
@@ -362,8 +373,8 @@ function Who({ usage }: { usage: AdminJudgeUsage }) {
                     </StatusChip>
                   </span>
                   <span className="truncate text-xs text-ink-3">
-                    {activity.author.displayName} · 用量 {rows} 份 · 判定{" "}
-                    {judgments} 次
+                    {activity.author.displayName} · 用量 {formatCount(rows)} 份
+                    · 判定 {formatCount(judgments)} 次
                   </span>
                 </span>
               </BoardRow>

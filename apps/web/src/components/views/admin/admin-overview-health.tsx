@@ -3,6 +3,7 @@ import {
   type AdminJob,
   type AdminJobRun,
   type AdminOverview,
+  formatCount,
   type NoticeAdminStats,
 } from "@hb/contracts";
 import { AlertTriangle, Check, ChevronDown, Info } from "lucide-react";
@@ -15,7 +16,6 @@ import { Bone } from "../../page/page-state";
 import { Reveal, Swap } from "../../ui/reveal";
 import { ShareBar } from "../../ui/share-bar";
 import { DetailRetry } from "./admin-frame";
-import { count } from "./admin-overview-days";
 import { PaymentPause, pauseText } from "./admin-overview-pause";
 
 export const HEALTH_ID = "admin-health";
@@ -299,7 +299,7 @@ function Allowance({
         <span className="text-ink-3">{name}</span>
         <span className="text-ink tabular-nums">
           {way.configured
-            ? `${count(way.used)} / ${count(way.cap)}`
+            ? `${formatCount(way.used)} / ${formatCount(way.cap)}`
             : "还没有设置"}
         </span>
       </div>
@@ -333,7 +333,11 @@ export function AdminNotices() {
     (item) => Date.parse(item.createdAt) > Date.now() - WEEK_MS,
   );
   const value = (read: (today: NoticeAdminStats["today"]) => number) =>
-    stats ? count(read(stats.today)) : <Bone className="my-1.5 h-4 w-10" />;
+    stats ? (
+      formatCount(read(stats.today))
+    ) : (
+      <Bone className="my-1.5 h-4 w-10" />
+    );
   return (
     <PageSection
       title="私信通知"

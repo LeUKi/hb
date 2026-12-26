@@ -19,9 +19,6 @@ import {
 
 const DAY_MS = 86_400_000;
 
-/** Its name in 网站管理, which is still to call formatCount itself. */
-export const shareCount = formatCount;
-
 const pad = (value: number) => String(value).padStart(2, "0");
 const clock = (at: Date) => `${pad(at.getHours())}:${pad(at.getMinutes())}`;
 const dayOf = (at: Date) => `${at.getMonth() + 1} 月 ${at.getDate()} 日`;

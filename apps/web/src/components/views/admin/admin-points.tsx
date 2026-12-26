@@ -7,6 +7,7 @@
 // chosen row and the filters are read live from the address (?id=,
 // ?status=, ?anomaly=, ?sort=), so a link from 概览 or a card here really
 // changes the list. ?hongbao= goes on to that 红包's 发放记录.
+import { formatCount } from "@hb/contracts";
 import { useQueryClient } from "@tanstack/react-query";
 import { Link, useNavigate } from "@tanstack/react-router";
 import { AlertTriangle, ChevronRight, Clock } from "lucide-react";
@@ -485,7 +486,9 @@ function WaitingCard({
         )}
       >
         {hot && <Icon className="size-5" aria-hidden="true" />}
-        {count !== undefined && <RollingNumber value={count} arrive />}
+        {count !== undefined && (
+          <RollingNumber value={formatCount(count)} arrive />
+        )}
       </span>
     </>
   );
@@ -531,12 +534,12 @@ function RowBody({ row }: { row: AdminPointsRow }) {
         )}
         {row.attention > 0 && (
           <StatusChip tone="danger" dot>
-            {row.attention} 笔结果不明
+            {formatCount(row.attention)} 笔结果不明
           </StatusChip>
         )}
         {row.unseenChanges > 0 && (
           <StatusChip tone="warning" dot>
-            {row.unseenChanges} 处改动没看过
+            {formatCount(row.unseenChanges)} 处改动没看过
           </StatusChip>
         )}
         {resting(row) && (
@@ -546,10 +549,11 @@ function RowBody({ row }: { row: AdminPointsRow }) {
       </span>
       <span className="truncate text-ink-3">
         {row.host} · @{row.ownerUsername}
-        {row.openHongbao > 0 && ` · ${row.openHongbao} 个红包开放中`}
+        {row.openHongbao > 0 &&
+          ` · ${formatCount(row.openHongbao)} 个红包开放中`}
       </span>
       <span className="text-ink-3">
-        近 7 天到账 {row.week.confirmed} 笔 · 失败{" "}
+        近 7 天到账 {formatCount(row.week.confirmed)} 笔 · 失败{" "}
         {percent(failedShare(row.week))}
         {row.today.answeredRate !== null &&
           ` · 今天接口回复率 ${percent(row.today.answeredRate)}`}

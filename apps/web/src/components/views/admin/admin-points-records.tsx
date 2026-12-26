@@ -12,6 +12,7 @@
 // 近 7 天没发出, and the names go to 网站管理's own pages of the person or
 // 红包.
 import type { AmountUnit } from "@hb/contracts";
+import { formatCount } from "@hb/contracts";
 import { useNavigate, useRouter, useRouterState } from "@tanstack/react-router";
 import { ChevronLeft, ChevronRight } from "lucide-react";
 import {
@@ -344,11 +345,11 @@ function Totals({
   const line = (span: PayoutTotals["today"]) => (
     <>
       <span className="whitespace-nowrap">
-        到账 {span.confirmed.count} 笔，共{" "}
+        到账 {formatCount(span.confirmed.count)} 笔，共{" "}
         {amountText(span.confirmed.amountMinor, unit)}；
       </span>
       <span className="whitespace-nowrap">
-        处理中 {span.waiting.count} 笔；
+        处理中 {formatCount(span.waiting.count)} 笔；
       </span>
       <span
         className={cn(
@@ -356,7 +357,7 @@ function Totals({
           span.failed.count > 0 && "text-danger",
         )}
       >
-        发放失败 {span.failed.count} 笔
+        发放失败 {formatCount(span.failed.count)} 笔
         {span.failed.count > 0 &&
           `，占 ${Math.round((span.failed.count / (span.failed.count + span.confirmed.count)) * 100)}%`}
       </span>
@@ -366,12 +367,14 @@ function Totals({
           （
           {[
             span.failed.noRecipient
-              ? `找不到收款人 ${span.failed.noRecipient} 笔`
+              ? `找不到收款人 ${formatCount(span.failed.noRecipient)} 笔`
               : "",
             span.failed.notAllowed
-              ? `对方不让发 ${span.failed.notAllowed} 笔`
+              ? `对方不让发 ${formatCount(span.failed.notAllowed)} 笔`
               : "",
-            span.failed.other ? `其他失败 ${span.failed.other} 笔` : "",
+            span.failed.other
+              ? `其他失败 ${formatCount(span.failed.other)} 笔`
+              : "",
           ]
             .filter(Boolean)
             .join("，")}
@@ -506,7 +509,7 @@ function Unsent({ systemId, unit }: Props) {
         />
       }
       list={list}
-      done={`共 ${items.length} 笔`}
+      done={`共 ${formatCount(items.length)} 笔`}
     >
       {items.map((payout) => (
         <PayoutRow key={payout.id} payout={payout} unit={unit} withHongbao />
@@ -557,7 +560,7 @@ function HongbaoList({ systemId, unit, at }: Props & { at: PlaceState }) {
         )
       }
       list={list}
-      done={`共 ${items.length} 个`}
+      done={`共 ${formatCount(items.length)} 个`}
     >
       {items.map((hongbao) => (
         <li key={hongbao.id}>
@@ -649,13 +652,14 @@ function Senders({ systemId, unit }: Props) {
             ) : null}
           </span>
           <span className="text-ink-3">
-            {sender.hongbao} 个红包
-            {sender.open > 0 && `（${sender.open} 个进行中）`} · 最近一次{" "}
-            {clockLabel(sender.lastOpenedAt)} 开放
+            {formatCount(sender.hongbao)} 个红包
+            {sender.open > 0 && `（${formatCount(sender.open)} 个进行中）`} ·
+            最近一次 {clockLabel(sender.lastOpenedAt)} 开放
           </span>
           <span className="text-ink-2">
             近 7 天发出 {amountText(sender.weekAmountMinor, unit)} · 一共{" "}
-            {amountText(sender.all.amountMinor, unit)}（{sender.all.count} 笔）
+            {amountText(sender.all.amountMinor, unit)}（
+            {formatCount(sender.all.count)} 笔）
           </span>
         </li>
       ))}
@@ -695,16 +699,18 @@ function HongbaoSummary({
       </span>
       <span className="text-ink-3">
         {author ?? `@${hongbao.authorUsername}`} 发的 ·{" "}
-        {clockLabel(hongbao.openedAt)} 开放 · 领了 {hongbao.claimedCount} 份
+        {clockLabel(hongbao.openedAt)} 开放 · 领了{" "}
+        {formatCount(hongbao.claimedCount)} 份
       </span>
       <span className="text-ink-2">
-        已到账 {hongbao.confirmed.count} 笔，共{" "}
+        已到账 {formatCount(hongbao.confirmed.count)} 笔，共{" "}
         {amountText(hongbao.confirmed.amountMinor, unit)}
-        {hongbao.waiting.count > 0 && ` · 处理中 ${hongbao.waiting.count} 笔`}
+        {hongbao.waiting.count > 0 &&
+          ` · 处理中 ${formatCount(hongbao.waiting.count)} 笔`}
         {hongbao.failed.count > 0 && (
           <span className="text-danger">
             {" "}
-            · 发放失败 {hongbao.failed.count} 笔
+            · 发放失败 {formatCount(hongbao.failed.count)} 笔
           </span>
         )}
       </span>
@@ -814,7 +820,7 @@ function HongbaoPayouts({
             onRetry={() => void query.refetch()}
             empty={<EmptyNote title="没有这样的发放" text="换个状态看看。" />}
             list={list}
-            done={`共 ${items.length} 笔`}
+            done={`共 ${formatCount(items.length)} 笔`}
           >
             {items.map((payout) => (
               <PayoutRow key={payout.id} payout={payout} unit={unit} />
@@ -1100,7 +1106,7 @@ function Calls({ systemId, at }: { systemId: string; at: PlaceState }) {
           />
         }
         list={list}
-        done={`共 ${items.length} 次`}
+        done={`共 ${formatCount(items.length)} 次`}
       >
         {items.map((call) => (
           <li

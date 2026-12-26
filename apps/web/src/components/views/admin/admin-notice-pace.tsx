@@ -1,4 +1,5 @@
 import {
+  formatCount,
   NOTICE_CLOUDFLARE_CAP_MAX,
   NOTICE_LINUX_DO_CAP_MAX,
   type NoticeAdminStats,
@@ -62,7 +63,7 @@ const fields: SettingField<Key>[] = [
     suffix: "封",
     min: 0,
     max: NOTICE_CLOUDFLARE_CAP_MAX,
-    hint: "默认 3000 封，按北京时间的自然月算，3000 封以内不另收费",
+    hint: "默认 3,000 封，按北京时间的自然月算，3,000 封以内不另收费",
   },
 ];
 
@@ -210,7 +211,7 @@ function Used({
       </Squircle>
       <p className="text-xs text-ink-3 tabular-nums">
         <MorphLabel fit={false}>
-          {`${since}已发 ${way.used} 封${
+          {`${since}已发 ${formatCount(way.used)} 封${
             over ? `，${way.used >= saved ? full : after}` : ""
           }`}
         </MorphLabel>

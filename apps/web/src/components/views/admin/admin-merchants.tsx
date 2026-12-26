@@ -1,4 +1,5 @@
 import type { AdminMerchantListItem, AdminMerchantStop } from "@hb/contracts";
+import { formatCount } from "@hb/contracts";
 import { useNavigate } from "@tanstack/react-router";
 import { AlertTriangle, Clock3 } from "lucide-react";
 import type { ReactNode } from "react";
@@ -16,6 +17,7 @@ import {
   openingLabel,
   sinceOpen,
 } from "../../../lib/roster-time";
+import { fullAmount } from "../../../lib/units";
 import type { AdminSearch } from "../../../router";
 import type { LazyList } from "../../page/lazy-list";
 import { Callout, EmptyNote } from "../../page/page";
@@ -99,7 +101,7 @@ function RowBody({
       </span>
       <span className="grid shrink-0 justify-items-end gap-1 self-start">
         <span className="text-sm font-semibold text-ink tabular-nums">
-          {merchant.open} 笔
+          {formatCount(merchant.open)} 笔
         </span>
         <StatusChip tone={label.tone} dot>
           {label.text}
@@ -178,7 +180,7 @@ function Detail({
     <>
       <div className="flex items-center justify-between gap-3">
         <p className="text-xl font-semibold text-ink tabular-nums">
-          {merchant.open}
+          {formatCount(merchant.open)}
           <span className="ml-1 text-sm font-medium text-ink-3">笔没发完</span>
         </p>
         {(merchant.stop || merchant.open > 0) && (
@@ -208,7 +210,7 @@ function Detail({
                   ? [
                       {
                         label: "一共",
-                        value: `${detail.openAmount} LDC，发给 ${detail.people} 个人`,
+                        value: `${fullAmount(detail.openAmount)} LDC，发给 ${formatCount(detail.people)} 个人`,
                       },
                     ]
                   : []),
@@ -218,7 +220,12 @@ function Detail({
                       { label: "最早一笔", value: clockLabel(detail.oldestAt) },
                     ]),
                 ...(detail.attention > 0
-                  ? [{ label: "发放异常", value: `${detail.attention} 笔` }]
+                  ? [
+                      {
+                        label: "发放异常",
+                        value: `${formatCount(detail.attention)} 笔`,
+                      },
+                    ]
                   : []),
                 {
                   label: "Client ID",
@@ -239,7 +246,7 @@ function Detail({
                   来自这些红包
                   {detail.activitiesFrom !== null && (
                     <span className="ml-2 font-normal text-ink-3">
-                      按最早的 {detail.activitiesFrom} 笔算
+                      按最早的 {formatCount(detail.activitiesFrom)} 笔算
                     </span>
                   )}
                 </h3>
@@ -253,7 +260,7 @@ function Detail({
                         <ActivityLink id={activity.id} title={activity.title} />
                       </span>
                       <span className="shrink-0 text-ink-3 tabular-nums">
-                        {activity.count} 笔
+                        {formatCount(activity.count)} 笔
                       </span>
                     </li>
                   ))}

@@ -1,4 +1,5 @@
 import type { adminWaitingCounts } from "@hb/contracts";
+import { formatCount } from "@hb/contracts";
 import { type UseQueryResult, useQueryClient } from "@tanstack/react-query";
 import { useMatches } from "@tanstack/react-router";
 import { RotateCw, Search, X } from "lucide-react";
@@ -460,7 +461,7 @@ export function ToggleChip({
 
 /**
  * "63 笔" once the count is known (its figure rolls); until then, nothing.
- * `over`: more than the server counts, "2000 笔以上".
+ * `over`: more than the server counts, "2,000 笔以上".
  */
 export function countLine(
   total: number | undefined,
@@ -468,7 +469,7 @@ export function countLine(
   over = false,
 ) {
   return total === undefined ? null : (
-    <RollingText text={`${total} ${unit}${over ? "以上" : ""}`} />
+    <RollingText text={`${formatCount(total)} ${unit}${over ? "以上" : ""}`} />
   );
 }
 
@@ -656,7 +657,11 @@ export function ListDetail<T extends { id: string }>({
       </ul>
       <LazyListEnd
         list={list}
-        done={total === undefined ? "已全部加载" : `共 ${total} ${unit}`}
+        done={
+          total === undefined
+            ? "已全部加载"
+            : `共 ${formatCount(total)} ${unit}`
+        }
       />
     </Panel>
   );

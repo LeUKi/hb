@@ -74,7 +74,7 @@ function usage(patch: Partial<AdminJudgeUsage> = {}): AdminJudgeUsage {
     thisMonth: {
       rows: 1024,
       deploys: 12,
-      reruns: 5,
+      reruns: 1_205,
       claims: 340,
       timeouts: 2,
       switches: 1,
@@ -338,10 +338,10 @@ test.describe("网站管理 · 判定器", () => {
     const section = page.locator("section").filter({
       has: page.getByRole("heading", { name: "用量", exact: true }),
     });
-    await expect(section.getByText("本月1024 份")).toBeVisible();
-    await expect(section.getByText("上限 2000 份")).toBeVisible();
+    await expect(section.getByText("本月1,024 份")).toBeVisible();
+    await expect(section.getByText("上限 2,000 份")).toBeVisible();
     await expect(
-      section.getByText("竖线是免费的 1000 份，已经多用了 24 份。"),
+      section.getByText("竖线是免费的 1,000 份，已经多用了 24 份。"),
     ).toBeVisible();
     const figures = section.locator("dl");
     await expect(figures).toContainText("今天3 份");
@@ -351,7 +351,7 @@ test.describe("网站管理 · 判定器", () => {
     await expect(figures).toContainText("部署新版本12 次");
     await expect(
       section.getByText(
-        "本月还有：重新跑测试 5 次、超时后换一处重新判定 1 次。",
+        "本月还有：重新跑测试 1,205 次、超时后换一处重新判定 1 次。",
       ),
     ).toBeVisible();
     // None stopped on errors: nothing says so.
@@ -408,7 +408,7 @@ test.describe("网站管理 · 判定器", () => {
     });
     await openApp(page, "/admin/judge");
     await expect(
-      page.getByText("竖线是免费的 1000 份，刚好用完。"),
+      page.getByText("竖线是免费的 1,000 份，刚好用完。"),
     ).toBeVisible();
   });
 
@@ -623,7 +623,7 @@ test.describe("网站管理 · 判定器", () => {
     await openApp(page, "/admin/judge?part=settings");
     // 最近改过, and the way to every one of them.
     await expect(
-      page.getByText("每月判定器上限 500 份 → 1000 份"),
+      page.getByText("每月判定器上限 500 份 → 1,000 份"),
     ).toBeVisible();
     await expect(
       page.getByRole("link", { name: "操作记录" }).last(),
@@ -655,8 +655,9 @@ test.describe("网站管理 · 判定器", () => {
 
     const monthly = page.getByRole("textbox", { name: "每月判定器上限" });
     await monthly.fill("0");
-    await expect(shown(page, "请填 1–1000000 的整数")).toBeVisible();
-    await monthly.fill("2000");
+    await expect(shown(page, "请填 1–1,000,000 的整数")).toBeVisible();
+    // With a separator, as the lines around it write theirs.
+    await monthly.fill("2,000");
     // Saved in another window just before: 每人每天部署 becomes 20.
     settings.saveElsewhere({ dailyDeployLimit: 20 });
     await save.click();
@@ -665,7 +666,7 @@ test.describe("网站管理 · 判定器", () => {
         "保存没有完成：这里刚在别处改过，现在是每人每天部署 20 次。你的输入还在，确认后再保存一次。",
       ),
     ).toBeVisible();
-    await expect(monthly).toHaveValue("2000");
+    await expect(monthly).toHaveValue("2,000");
     await expect(
       page.getByRole("textbox", { name: "每人每天部署" }),
     ).toHaveValue("20");
@@ -682,7 +683,7 @@ test.describe("网站管理 · 判定器", () => {
       monthlyLimit: 2000,
     });
     await expect(
-      page.getByText("每月判定器上限 1000 份 → 2000 份", { exact: true }),
+      page.getByText("每月判定器上限 1,000 份 → 2,000 份", { exact: true }),
     ).toBeVisible();
   });
 

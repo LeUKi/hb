@@ -161,7 +161,7 @@ test.describe("网站管理", () => {
     await expect(group(page, "口令尝试间隔")).toContainText(
       "首页 5 秒，红包页 2 秒",
     );
-    await expect(group(page, "发放份数")).toContainText("每周 3000 份");
+    await expect(group(page, "发放份数")).toContainText("每周 3,000 份");
     await expect(group(page, "私信通知")).toContainText("两封之间隔 20 秒");
     await expect(group(page, "社区小程序")).toContainText("通知关着");
     await expect(group(page, "个人令牌")).toContainText("关着");
@@ -189,6 +189,10 @@ test.describe("网站管理", () => {
     await answer(page, "audit", () => list([]));
     await openApp(page, "/admin/settings");
     const fish = page.getByRole("region", { name: "🐟额" });
+    // In a field, without a separator.
+    await expect(
+      fish.getByRole("textbox", { name: "单笔转出上限" }),
+    ).toHaveValue("1000.00");
     await fish.getByRole("switch", { name: "转出" }).click();
     await expect(shown(page, "改了 1 项：转出 开 → 关")).toBeVisible();
     await expect(group(page, "🐟额")).toContainText("没保存");
@@ -686,6 +690,11 @@ test.describe("网站管理", () => {
     await openApp(page, "/admin/settings?part=notice");
     await expect(shown(page, "过去 24 小时已发 32 封")).toBeVisible();
     await expect(shown(page, "还没有设置好，不会用它发。")).toBeVisible();
+    await expect(
+      page.getByText(
+        "默认 3,000 封，按北京时间的自然月算，3,000 封以内不另收费",
+      ),
+    ).toBeVisible();
     // Under what is already sent: said before it is saved.
     await page
       .getByRole("textbox", { name: "社区邮箱 24 小时内最多发" })

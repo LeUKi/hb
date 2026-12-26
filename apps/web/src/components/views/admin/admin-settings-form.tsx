@@ -1,4 +1,5 @@
 import type { AdminSettingKind } from "@hb/contracts";
+import { formatCount, ungroupDigits } from "@hb/contracts";
 import type { UseQueryResult } from "@tanstack/react-query";
 import { useNavigate } from "@tanstack/react-router";
 import { Check } from "lucide-react";
@@ -18,7 +19,7 @@ import { cn } from "../../../lib/cn";
 import { haptic } from "../../../lib/haptics";
 import { clockLabel } from "../../../lib/roster-time";
 import { useIdentity } from "../../../lib/session";
-import { minorOf } from "../../../lib/units";
+import { inputAmount, minorOf } from "../../../lib/units";
 import { ActionBar } from "../../hongbao-form/action-bar";
 import { Panel } from "../../page/page";
 import { Bone, ResultLoad, resultOf } from "../../page/page-state";
@@ -83,13 +84,13 @@ const savedAt = <K extends string>(
 
 function typedOf(field: SettingField<string>, value: Value): Typed {
   if (field.kind === "switch") return value === true;
-  return field.kind === "fish" ? fishText(Number(value)) : String(value);
+  return field.kind === "fish" ? inputAmount(Number(value)) : String(value);
 }
 
 /** What was typed as a value, or null while it is not one. */
 function readTyped(field: SettingField<string>, typed: Typed): Value | null {
   if (field.kind === "switch") return typed === true;
-  const text = String(typed).trim();
+  const text = ungroupDigits(String(typed).trim());
   const value =
     field.kind === "fish"
       ? minorOf(text)
@@ -105,14 +106,14 @@ function readTyped(field: SettingField<string>, typed: Typed): Value | null {
 function inWords(field: SettingField<string>, value: Value) {
   if (field.kind === "switch") return value ? "开" : "关";
   if (field.suffix === "%") return `${value}%`;
-  return `${field.kind === "fish" ? fishText(Number(value)) : value} ${field.suffix}`;
+  return `${field.kind === "fish" ? fishText(Number(value)) : formatCount(Number(value))} ${field.suffix}`;
 }
 
 function rangeWords(field: SettingField<string>) {
   if (field.kind === "switch") return "";
   return field.kind === "fish"
     ? `请填 ${fishText(field.min)}–${fishText(field.max)}，最多两位小数`
-    : `请填 ${field.min}–${field.max} 的整数`;
+    : `请填 ${formatCount(field.min)}–${formatCount(field.max)} 的整数`;
 }
 
 export type SettingsForm<K extends string> = ReturnType<

@@ -28,6 +28,7 @@ import {
 } from "../../../lib/admin-payments";
 import { payoutLabel } from "../../../lib/payment-display";
 import { clockLabel } from "../../../lib/roster-time";
+import { fullAmountText } from "../../../lib/units";
 import type { AdminSearch } from "../../../router";
 import { useQueryLazyList } from "../../page/lazy-list";
 import { EmptyNote } from "../../page/page";
@@ -212,7 +213,7 @@ function RowBody({ payment }: { payment: AdminPaymentListItem }) {
       </span>
       <span className="grid shrink-0 justify-items-end gap-1 self-start">
         <span className="text-sm font-semibold text-ink tabular-nums">
-          {payment.amount} LDC
+          {fullAmountText(payment.amount)}
         </span>
         <StatusChip tone={label.tone} dot>
           {label.text}
