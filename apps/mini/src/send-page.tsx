@@ -89,7 +89,7 @@ export function SendPage({
     document.getElementById("send-title")?.focus({ preventScroll: true });
   }, [view]);
   return (
-    <div className="mx-auto grid max-w-[36rem] gap-5 px-4 pt-3 pb-8">
+    <div className="hb-mini-page mx-auto grid max-w-[36rem] gap-5 px-4 pt-3 pb-8">
       <button
         type="button"
         onClick={onBack}

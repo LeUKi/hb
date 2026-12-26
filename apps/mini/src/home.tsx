@@ -1,56 +1,301 @@
+import type { DiscoveryCard, MiniHome } from "@hb/contracts";
 import { useQuery } from "@tanstack/react-query";
-import { RotateCcw } from "lucide-react";
+import { useAtomValue } from "jotai";
+import { ExternalLink, RotateCcw } from "lucide-react";
 import { type ReactNode, useEffect, useState } from "react";
-import { HongbaoCard } from "../../web/src/components/hongbao/hongbao-card";
+import {
+  cardSeal,
+  quantityLine,
+} from "../../web/src/components/hongbao/hongbao-card";
 import { JoinedRowButton } from "../../web/src/components/hongbao/joined-row";
+import { Avatar } from "../../web/src/components/ui/avatar";
 import { Button } from "../../web/src/components/ui/button";
+import { EmojiText } from "../../web/src/components/ui/emoji-text";
 import { HongbaoIcon } from "../../web/src/components/ui/hongbao-icon";
+import { Reveal } from "../../web/src/components/ui/reveal";
+import { radius, Squircle } from "../../web/src/components/ui/squircle";
+import { cn } from "../../web/src/lib/cn";
 import {
   joinedRecordOf,
   squareRecordOf,
 } from "../../web/src/lib/record-shapes";
+import { clockLabel, openingLabel } from "../../web/src/lib/roster-time";
+import { amountText } from "../../web/src/lib/units";
 import { readHome } from "./api";
-import { Board, Notices, useExtras } from "./extras";
-import { OpenLink } from "./open-link";
+import {
+  Block,
+  Nothing,
+  RowSheen,
+  rowsClass,
+  Sheen,
+  SiteMark,
+  Surface,
+} from "./block";
+import { Board, HomeNotices, useExtras } from "./extras";
+import { useHomeShape } from "./home-shape";
+import { fullLink, OpenLink, useSiteLink } from "./open-link";
 import type { MiniSdk } from "./sdk";
+import { sendingAtom } from "./send-state";
+import { CardDetail, MyTips, useTipsHome } from "./tips";
 
-// The app's own page above one's 打赏卡 (docs/mini-app-design.md §12): 公告,
-// 发红包 (§13), 小程序通知, 我领到的 and 红包广场, each a short list whose whole is on
-// 红包站. A 红包 in it opens here.
+// The app's own page (docs/mini-app-design.md §12): on a wide frame a main
+// column, what can be claimed now and what one claimed, and beside it a
+// narrow one, 发红包, 我的打赏 and 小程序通知; else one column, 发红包 first.
+// Each list is a short one, its whole on 红包站; a 红包 in it opens here.
+//
+// Only what is above can move what is below as it comes in: 发红包 is first
+// and there from the first frame, 小程序通知 (there or not) is last, and 公告
+// comes with the lists under it.
 
-function Section({
-  title,
-  link,
-  children,
+/** The lists wait this long for a 公告 to come with them, no longer. */
+const BOARD_WAIT_MS = 1_500;
+
+/** One component for either, so the button's words stay where they are. */
+const SendIcon = ({ here }: { here: boolean }) =>
+  here ? (
+    <HongbaoIcon aria-hidden="true" />
+  ) : (
+    <ExternalLink aria-hidden="true" />
+  );
+
+/** 发红包, here or, while that is not open to them, on 红包站's own page. */
+function Send({
+  sdk,
+  here,
+  onSend,
 }: {
-  title: string;
-  link: ReactNode;
-  children: ReactNode;
+  sdk: MiniSdk;
+  here: boolean;
+  onSend: () => void;
 }) {
+  const site = useSiteLink(sdk, "/new");
   return (
-    <section className="grid gap-2">
-      <div className="flex min-h-9 items-center justify-between gap-3">
-        <h2 className="text-base font-bold text-ink">{title}</h2>
-        {link}
+    <Surface className="grid items-center gap-2.5 @wide/window:grid-cols-[1fr_16rem] @wide/window:gap-4 @roomy/window:grid-cols-1 @roomy/window:gap-2.5">
+      <Button
+        variant="primary"
+        size="lg"
+        className="w-full @wide/window:order-last @roomy/window:order-none"
+        aria-disabled={site.opening || undefined}
+        onClick={here ? onSend : site.open}
+      >
+        <SendIcon here={here} />
+        发红包
+      </Button>
+      <div className="text-center text-xs text-ink-2 @wide/window:text-left @wide/window:text-sm @roomy/window:text-center @roomy/window:text-xs">
+        <p>
+          {site.failed
+            ? "没能打开，请手动复制链接。"
+            : here
+              ? "发出后会给你一段代码，贴进帖子大家就能领。"
+              : "会打开红包站，在那里发。"}
+        </p>
+        {site.failed && (
+          <p className="break-all select-all">{fullLink("/new")}</p>
+        )}
       </div>
-      {children}
-    </section>
+    </Surface>
   );
 }
 
-const Empty = ({ children }: { children: string }) => (
-  <p className="rounded-[16px] bg-fill px-3.5 py-3 text-sm text-ink-2">
-    {children}
-  </p>
-);
+/**
+ * One of 红包广场, all of it red: who sent it, its title, the reward and
+ * what is left, and its seal to press. As 红包站's card says it
+ * (hongbao-card.tsx), in half the height.
+ */
+function SquareStrip({
+  card,
+  own,
+  onOpen,
+}: {
+  card: DiscoveryCard;
+  own: boolean;
+  onOpen: () => void;
+}) {
+  const { activity, view, mine } = squareRecordOf(card, null);
+  const { glyph } = cardSeal(activity, view);
+  // 即将开放 (scheduled-opening §7): a draft timed to open.
+  const opening = activity.draft ? activity.scheduledOpenAt : undefined;
+  const tags = [
+    activity.participation === "password" && activity.mode !== "code"
+      ? "口令红包"
+      : null,
+    own ? "你发的" : mine?.text,
+  ].filter((tag) => tag != null);
+  const left =
+    view.quantity.kind === "pool"
+      ? `还剩 ${amountText(view.quantity.left, activity.unit)}`
+      : quantityLine(activity, view);
+  return (
+    <Squircle radius={radius.card}>
+      <button
+        type="button"
+        onClick={onOpen}
+        className={cn(
+          "hb-card-cover hb-strip press lift flex h-29 w-full items-center gap-3 px-4 text-left",
+          activity.mode === "code" && "hb-code",
+        )}
+      >
+        <span className="grid min-w-0 flex-1 text-xs text-cream-2">
+          <span className="flex h-5 min-w-0 items-center gap-1.5">
+            <Avatar
+              name={activity.author.displayName}
+              src={activity.author.avatarUrl}
+              size={18}
+            />
+            <span className="truncate">{activity.author.displayName}</span>
+            {tags.map((tag) => (
+              <Squircle key={tag} radius={6}>
+                <span className="hb-chip-red shrink-0 px-1.5 leading-5">
+                  {tag}
+                </span>
+              </Squircle>
+            ))}
+          </span>
+          <span className="hb-cover-title mt-0.5 mb-1 truncate text-lg leading-7 font-semibold text-cream">
+            <EmojiText text={activity.title} />
+          </span>
+          <span className="truncate">{activity.rewardSummary}</span>
+          <span className="truncate">
+            {opening !== undefined
+              ? `${openingLabel(opening)} 开放`
+              : `${left} · ${activity.mode === "timed_draw" ? "开奖" : "截止"} ${clockLabel(view.deadlineAt)}`}
+          </span>
+        </span>
+        <span
+          aria-hidden="true"
+          className={cn(
+            "hb-card-seal relative grid size-11 shrink-0 place-items-center rounded-full font-bold",
+            Array.from(glyph).length > 1 ? "text-[11px]" : "text-base",
+            // Not yet to be pressed.
+            opening !== undefined && "hb-seal-muted",
+          )}
+        >
+          {glyph}
+        </span>
+      </button>
+    </Squircle>
+  );
+}
 
-export function HomeLists({
+/** 0, 1, … for `count` rows of sheen. */
+const rows = (count: number) => Array.from({ length: count }, (_, row) => row);
+
+/** What can be claimed now, or soon: a few, 进行中 first. */
+function Square({
   sdk,
+  cards,
+  expected,
+  name,
+  onOpen,
+}: {
+  sdk: MiniSdk;
+  /** Undefined while they are read, `expected` of them most likely. */
+  cards: MiniHome["square"] | undefined;
+  expected: number;
+  /** The viewer's 社区 name. */
+  name: string | undefined;
+  onOpen: (id: string) => void;
+}) {
+  const grid = "grid gap-2.5 @wide/window:grid-cols-2";
+  const none = <Nothing>现在没有正在进行的红包。</Nothing>;
+  return (
+    <Block
+      title="红包广场"
+      aside={<OpenLink sdk={sdk} to="/square" label="查看全部" aside />}
+    >
+      {cards?.length ? (
+        <div className={grid}>
+          {cards.map((card) => (
+            <SquareStrip
+              key={card.id}
+              card={card}
+              own={card.author.username === name}
+              onOpen={() => onOpen(card.id)}
+            />
+          ))}
+        </div>
+      ) : cards ? (
+        none
+      ) : expected ? (
+        <div className={grid}>
+          {rows(expected).map((row) => (
+            <div
+              key={row}
+              className="loading-sheen h-29 rounded-[20px] bg-fill"
+            />
+          ))}
+        </div>
+      ) : (
+        <Sheen>{none}</Sheen>
+      )}
+    </Block>
+  );
+}
+
+/** The last few 红包 one claimed or signed up for. */
+function Joined({
+  sdk,
+  joined,
+  expected,
+  onOpen,
+}: {
+  sdk: MiniSdk;
+  /** Undefined while they are read, `expected` of them most likely. */
+  joined: MiniHome["joined"] | undefined;
+  expected: number;
+  onOpen: (id: string) => void;
+}) {
+  const none = <Nothing>还没有领过红包。</Nothing>;
+  return (
+    <Block
+      title="我领到的"
+      aside={
+        joined && joined.total > joined.items.length ? (
+          <OpenLink
+            sdk={sdk}
+            to="/history?tab=joined"
+            label={`查看全部 ${joined.total} 个`}
+            aside
+          />
+        ) : null
+      }
+    >
+      {joined?.items.length ? (
+        <div className={rowsClass}>
+          {joined.items.map(joinedRecordOf).map((item) => (
+            <JoinedRowButton
+              key={item.key}
+              item={item}
+              dense
+              onOpen={() => onOpen(item.activityId)}
+            />
+          ))}
+        </div>
+      ) : joined ? (
+        none
+      ) : expected ? (
+        <div className={rowsClass}>
+          {rows(expected).map((row) => (
+            <RowSheen key={row} envelope />
+          ))}
+        </div>
+      ) : (
+        <Sheen>{none}</Sheen>
+      )}
+    </Block>
+  );
+}
+
+export function Home({
+  sdk,
+  guest,
   onOpen,
   onSend,
   onTest,
 }: {
   sdk: MiniSdk;
+  /** In place of it all for someone not signed in to the 社区. */
+  guest: ReactNode;
   onOpen: (id: string) => void;
   onSend: () => void;
   onTest: () => void;
@@ -62,103 +307,117 @@ export function HomeLists({
     // Back from a 红包 a moment later: as it was.
     staleTime: 15_000,
   });
-  const [name, setName] = useState<string | null>(null);
+  const tips = useTipsHome(sdk);
+  const shape = useHomeShape(
+    sdk,
+    home.data && tips.data && source.settled
+      ? {
+          square: home.data.square.length,
+          joined: home.data.joined.items.length,
+          tips: tips.data.cards.length,
+          board: source.extras?.board ?? [],
+        }
+      : null,
+  );
+  /** Their 社区 name; null: not signed in to it. */
+  const [name, setName] = useState<string | null | undefined>();
   useEffect(() => {
     sdk.user.getCurrent().then(
       (user) => setName(user?.username ?? null),
-      () => {},
+      () => setName(null),
     );
   }, [sdk]);
-  const joined = home.data?.joined;
-  const square = home.data?.square;
+  /** The 打赏卡 opened, by its code. */
+  const [tipCode, setTipCode] = useState<string | null>(null);
+  // One sent from here and not known yet to be out: asked about there only.
+  const sending = useAtomValue(sendingAtom);
+  const [waited, setWaited] = useState(false);
+  useEffect(() => {
+    const timer = window.setTimeout(() => setWaited(true), BOARD_WAIT_MS);
+    return () => window.clearTimeout(timer);
+  }, []);
+
+  if (name === null) return <>{guest}</>;
+  const showTip = (code: string | null) => {
+    setTipCode(code);
+    window.scrollTo(0, 0);
+  };
+  const card = tips.data?.cards.find(({ code }) => code === tipCode);
+  if (card)
+    return (
+      <CardDetail
+        sdk={sdk}
+        card={card}
+        recent={tips.data?.recent[card.code] ?? []}
+        onBack={() => showTip(null)}
+      />
+    );
+  const { extras } = source;
+  const lists = source.settled || waited ? home.data : undefined;
+  // As it was last time until the lists are in, and then as it is now.
+  const board = (lists && extras ? extras : shape).board;
   return (
-    <>
-      <Board sdk={sdk} extras={source.extras} />
-      <Button variant="primary" size="lg" className="w-full" onClick={onSend}>
-        <HongbaoIcon aria-hidden="true" />
-        发红包
-      </Button>
-      <Notices sdk={sdk} place="home" id={null} source={source} />
-      {home.isPending ? (
-        <div className="loading-sheen h-56 rounded-[22px] bg-fill" />
-      ) : !home.data ? (
-        <div className="grid justify-items-center gap-3 rounded-[16px] bg-fill px-3.5 py-4 text-sm text-ink-2">
-          <p role="alert">{home.error?.message}</p>
+    <div className="mx-auto grid max-w-[42rem] gap-3 px-3 pt-3 pb-6 @wide/window:gap-4 @wide/window:px-4 @wide/window:pt-5 @roomy/window:max-w-[67rem] @roomy/window:grid-cols-[minmax(0,1fr)_20.5rem] @roomy/window:grid-rows-[auto_1fr] @roomy/window:px-6 @roomy/window:pt-6">
+      <div className="@roomy/window:col-start-2">
+        <Send
+          sdk={sdk}
+          here={extras?.send !== false || sending !== null}
+          onSend={onSend}
+        />
+      </div>
+      <div className="flex min-w-0 flex-col gap-3 @wide/window:gap-4 @roomy/window:col-start-1 @roomy/window:row-span-2 @roomy/window:row-start-1">
+        <Reveal show={board.length > 0}>
+          <div className="grid gap-3">
+            <Board sdk={sdk} items={board} />
+          </div>
+        </Reveal>
+        {home.isError && !home.data ? (
+          <Surface className="grid min-h-27 content-center justify-items-center gap-3 text-sm text-ink-2">
+            <p role="alert">{home.error.message}</p>
+            <Button
+              variant="secondary"
+              size="sm"
+              onClick={() => void home.refetch()}
+            >
+              <RotateCcw aria-hidden="true" />
+              再试一次
+            </Button>
+          </Surface>
+        ) : (
+          <>
+            <Square
+              sdk={sdk}
+              cards={lists?.square}
+              expected={shape.square}
+              name={name}
+              onOpen={onOpen}
+            />
+            <Joined
+              sdk={sdk}
+              joined={lists?.joined}
+              expected={shape.joined}
+              onOpen={onOpen}
+            />
+          </>
+        )}
+      </div>
+      <div className="grid content-start gap-3 @wide/window:gap-4 @roomy/window:col-start-2">
+        <MyTips sdk={sdk} tips={tips} expected={shape.tips} onOpen={showTip} />
+        <HomeNotices sdk={sdk} source={source} />
+      </div>
+      <footer className="grid justify-items-center gap-1 pt-4 @roomy/window:col-span-2">
+        <SiteMark />
+        {extras?.tester && (
           <Button
-            variant="secondary"
-            size="sm"
-            onClick={() => void home.refetch()}
+            variant="ghost"
+            size="xs"
+            className="text-xs font-normal text-ink-3"
+            onClick={onTest}
           >
-            <RotateCcw aria-hidden="true" />
-            {home.isFetching ? "正在读取…" : "再试一次"}
+            通知测试页（只有站长能看到）
           </Button>
-        </div>
-      ) : (
-        <>
-          <Section
-            title="我领到的"
-            link={
-              joined && joined.total > joined.items.length ? (
-                <OpenLink
-                  sdk={sdk}
-                  to="/history?tab=joined"
-                  label={`查看全部 ${joined.total} 个`}
-                />
-              ) : null
-            }
-          >
-            {joined?.items.length ? (
-              <div className="grid">
-                {joined.items.map(joinedRecordOf).map((item) => (
-                  <JoinedRowButton
-                    key={item.key}
-                    item={item}
-                    onOpen={() => onOpen(item.activityId)}
-                  />
-                ))}
-              </div>
-            ) : (
-              <Empty>还没有领过红包。</Empty>
-            )}
-          </Section>
-          <Section
-            title="红包广场"
-            link={<OpenLink sdk={sdk} to="/square" label="去红包站看全部" />}
-          >
-            {square?.length ? (
-              <div className="grid grid-cols-[repeat(auto-fill,minmax(min(100%,15rem),1fr))] gap-3">
-                {square.map((card) => {
-                  const { activity, view, mine } = squareRecordOf(card, null);
-                  return (
-                    <HongbaoCard
-                      key={card.id}
-                      activity={activity}
-                      view={view}
-                      mine={
-                        name !== null && card.author.username === name
-                          ? { text: "你发的", tone: "gold" }
-                          : mine
-                      }
-                      onOpen={() => onOpen(card.id)}
-                    />
-                  );
-                })}
-              </div>
-            ) : (
-              <Empty>现在没有正在进行的红包。</Empty>
-            )}
-          </Section>
-        </>
-      )}
-      {source.extras?.tester && (
-        <button
-          type="button"
-          onClick={onTest}
-          className="justify-self-start text-xs text-ink-3 underline underline-offset-2 hover:text-ink"
-        >
-          通知测试页（只有站长能看到）
-        </button>
-      )}
-    </>
+        )}
+      </footer>
+    </div>
   );
 }

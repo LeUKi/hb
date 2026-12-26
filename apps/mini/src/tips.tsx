@@ -4,7 +4,8 @@ import {
   type Tip,
   type TipCard,
 } from "@hb/contracts";
-import { RotateCcw } from "lucide-react";
+import { useQuery } from "@tanstack/react-query";
+import { ChevronRight, RotateCcw } from "lucide-react";
 import {
   type ReactNode,
   useCallback,
@@ -20,20 +21,21 @@ import {
   TipCardView,
 } from "@/components/tips/tip-card";
 import { Button } from "@/components/ui/button";
+import { radius, Squircle } from "@/components/ui/squircle";
 import {
   checkTip,
   createTip,
   HongbaoError,
-  type MiniTipsHome,
   type MiniTipView,
   readTip,
   readTipsHome,
 } from "./api";
+import { Block, RowSheen, rowsClass, Sheen } from "./block";
 import { OpenLink, openOnSite } from "./open-link";
 import type { MiniSdk } from "./sdk";
 
 // 打赏 in the 社区 (docs/tip-design.md §5, §7): a card (`?tip=<卡号>`), and
-// the app's home, one's own cards. Everyone here is known by the 社区:
+// on the app's home (home.tsx) one's own cards. Everyone here is known by the 社区:
 // someone not signed in sees no card, only that they need to sign in.
 
 /** Not signed in to the 社区: nothing of the card, only what to do. */
@@ -184,108 +186,113 @@ export function TipScreen({ sdk, code }: { sdk: MiniSdk; code: string }) {
 
 const styleName = { simple: "简洁", standard: "标准" } as const;
 
+export function useTipsHome(sdk: MiniSdk) {
+  return useQuery({
+    queryKey: ["mini-tips"],
+    queryFn: () => readTipsHome(sdk),
+    // Back from another page a moment later: as it was.
+    staleTime: 15_000,
+  });
+}
+
+/** What came in within the last 7 days: "近 7 天 6 次 · 58 LDC". */
+const weekLine = (week: TipCard["week"], all = "") =>
+  `近 7 天${all} ${week.count} 次 · ${ldc(week.amountMinor)} LDC`;
+
 /**
- * The app's home: `lists` (home.tsx), then one's own cards, each opening to
- * its last tips; under them, `children` (how to open a 红包). Not signed in to the 社区: only
- * `guest`.
+ * 我的打赏, a block of the home: one's own cards, each opening to its last
+ * tips. Making and changing them is on 红包站.
  */
-export function TipsHome({
+export function MyTips({
   sdk,
-  guest: guestView,
-  lists,
-  children,
+  tips: { data, error, refetch },
+  expected,
+  onOpen,
 }: {
   sdk: MiniSdk;
-  guest: React.ReactNode;
-  lists: React.ReactNode;
-  children?: React.ReactNode;
+  tips: ReturnType<typeof useTipsHome>;
+  /** How many cards there most likely are, while they are read. */
+  expected: number;
+  onOpen: (code: string) => void;
 }) {
-  const [home, setHome] = useState<MiniTipsHome | null>(null);
-  const [problem, setProblem] = useState<string | null>(null);
-  const [open, setOpen] = useState<string | null>(null);
-  const [guest, setGuest] = useState(false);
-  const load = useCallback(() => {
-    setProblem(null);
-    return readTipsHome(sdk).then(setHome, (error: unknown) =>
-      setProblem(error instanceof Error ? error.message : "没有读出来。"),
-    );
-  }, [sdk]);
-  useEffect(() => {
-    void sdk.user.getCurrent().then(
-      (user) => {
-        // Not signed in to the 社区: no cards to show, only the 红包 note.
-        if (!user) return setGuest(true);
-        void load();
-      },
-      () => setGuest(true),
-    );
-  }, [sdk, load]);
-  if (guest) return <>{guestView}</>;
-  const card = home?.cards.find((item) => item.code === open) ?? null;
+  const cards = data?.cards ?? [];
+  // All of them together, unless the only one's own line says as much.
+  const only = cards.length === 1 ? cards[0] : undefined;
+  const week =
+    cards.length && data?.week?.count !== only?.week.count
+      ? data?.week
+      : undefined;
+  const none = (
+    <div className="grid justify-items-start gap-2.5">
+      <p className="text-sm text-ink-2">
+        做一张打赏卡，贴在帖子末尾或个人页，别人点一下就能打赏你。
+      </p>
+      <OpenLink sdk={sdk} to="/tips" label="去红包站做一张" />
+    </div>
+  );
   return (
-    <div className="mx-auto grid max-w-[36rem] gap-3 px-4 pt-6 pb-4">
-      {!card && lists}
-      {problem ? (
-        <Problem text={problem} retry={() => void load()} />
-      ) : !home ? (
-        <div className="loading-sheen h-40 rounded-[22px] bg-fill" />
-      ) : card ? (
-        <CardDetail
-          sdk={sdk}
-          card={card}
-          recent={home.recent[card.code] ?? []}
-          onBack={() => setOpen(null)}
-        />
+    <Block
+      title="我的打赏"
+      aside={
+        cards.length ? (
+          <OpenLink sdk={sdk} to="/tips" label="管理" aside />
+        ) : null
+      }
+    >
+      {error && !data ? (
+        <div className="grid justify-items-start gap-2.5 text-sm text-ink-2">
+          <p role="alert">{error.message}</p>
+          <Button variant="secondary" size="sm" onClick={() => void refetch()}>
+            <RotateCcw aria-hidden="true" />
+            再试一次
+          </Button>
+        </div>
+      ) : !data && expected ? (
+        <div className={rowsClass}>
+          {Array.from({ length: expected }, (_, row) => (
+            // biome-ignore lint/suspicious/noArrayIndexKey: they are all alike
+            <RowSheen key={row} />
+          ))}
+        </div>
+      ) : !data ? (
+        <Sheen>{none}</Sheen>
+      ) : !cards.length ? (
+        none
       ) : (
         <>
-          <div className="flex items-baseline justify-between gap-3">
-            <b className="text-base text-ink">我的打赏</b>
-            {home.week && (
-              <span className="text-xs text-ink-3">
-                近 7 天 {home.week.count} 次 · {ldc(home.week.amountMinor)} LDC
-              </span>
-            )}
-          </div>
-          {home.cards.length === 0 ? (
-            <div className="grid gap-2 rounded-[18px] border border-line p-4 text-sm text-ink-2">
-              <p>
-                还没有打赏卡。到红包站的“我的打赏”里新建一张，复制嵌入代码贴进帖子末尾或个人页的“关于我”，别人点一下就能打赏你。
-              </p>
-              <OpenLink sdk={sdk} to="/tips" label="打开红包站的我的打赏" />
-            </div>
-          ) : (
-            <ul className="grid gap-2">
-              {home.cards.map((item) => (
-                <li key={item.code}>
+          {week && (
+            <p className="text-sm text-ink-2">{weekLine(week, "一共")}</p>
+          )}
+          <ul className={rowsClass}>
+            {cards.map((item) => (
+              <li key={item.code}>
+                <Squircle radius={radius.row}>
                   <button
                     type="button"
-                    onClick={() => setOpen(item.code)}
-                    className="flex w-full items-center gap-3 rounded-[16px] border border-line px-3.5 py-2.5 text-left"
+                    onClick={() => onOpen(item.code)}
+                    className="flex h-16 w-full items-center gap-3 px-2 text-left transition-colors hover:bg-fill-2"
                   >
-                    <span className="min-w-0 flex-1">
-                      <b className="block truncate font-semibold text-ink">
+                    <span className="grid min-w-0 flex-1 gap-0.5">
+                      <span className="truncate text-base font-medium text-ink">
                         {item.name}
-                      </b>
-                      <span className="block truncate text-xs text-ink-3">
-                        {styleName[item.style]}
-                        {item.goal ? " · 目标" : ""}
-                        {item.active ? "" : " · 已停用"} · 近 7 天{" "}
-                        {item.week.count} 次
+                      </span>
+                      <span className="truncate text-xs text-ink-3">
+                        {item.active ? "" : "已停用 · "}
+                        {weekLine(item.week)}
                       </span>
                     </span>
-                    <span className="text-ink-3">›</span>
+                    <ChevronRight
+                      aria-hidden="true"
+                      className="size-4 shrink-0 text-ink-3"
+                    />
                   </button>
-                </li>
-              ))}
-            </ul>
-          )}
-          <p className="text-xs text-ink-3">
-            新建、编辑到红包站的“我的打赏”里。
-          </p>
-          {children}
+                </Squircle>
+              </li>
+            ))}
+          </ul>
         </>
       )}
-    </div>
+    </Block>
   );
 }
 
@@ -319,8 +326,8 @@ export function CopyButton({
   );
 }
 
-/** One card, from the home: back to 我的打赏 at the top left. */
-function CardDetail({
+/** One card, from the home: back to it at the top left. */
+export function CardDetail({
   sdk,
   card,
   recent,
@@ -351,13 +358,13 @@ function CardDetail({
   }, [sdk]);
   const preview = previewOf(card, owner);
   return (
-    <div className="grid gap-3">
+    <div className="hb-mini-page mx-auto grid max-w-[36rem] gap-3 px-4 pt-3 pb-8">
       <button
         type="button"
         onClick={onBack}
-        className="justify-self-start text-sm text-ink-2"
+        className="justify-self-start py-1 text-sm text-ink-2"
       >
-        ‹ 我的打赏
+        ‹ 首页
       </button>
       <div className="flex items-baseline justify-between gap-3">
         <b className="truncate text-base text-ink">{card.name}</b>

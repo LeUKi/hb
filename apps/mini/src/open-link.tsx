@@ -1,8 +1,9 @@
 import { forumHref, MINI_HOP_PATH } from "@hb/contracts";
 import { ExternalLink } from "lucide-react";
 import { useState } from "react";
-import { Button } from "@/components/ui/button";
+import { Button, type ButtonProps } from "@/components/ui/button";
 import { MorphLabel } from "@/components/ui/morph-label";
+import { cn } from "@/lib/cn";
 import { activityShareUrl } from "@/lib/emoji-links";
 import { hop } from "./api";
 import type { MiniSdk } from "./sdk";
@@ -52,6 +53,21 @@ export async function openOnSite(sdk: MiniSdk, to: string): Promise<Opened> {
   );
 }
 
+/** Opening `to` from one button: under way, or not opened. */
+export function useSiteLink(sdk: MiniSdk, to: string) {
+  const [failed, setFailed] = useState(false);
+  const [opening, setOpening] = useState(false);
+  const open = () => {
+    if (opening) return;
+    setOpening(true);
+    void openOnSite(sdk, to).then((opened) => {
+      setOpening(false);
+      setFailed(opened === "failed");
+    });
+  };
+  return { failed, opening, open };
+}
+
 /**
  * A page of 红包站 (`to`, a path), opened through 中转. Not opened (the
  * browser or the 社区 would not; a cancel is the person's own choice): the
@@ -61,38 +77,49 @@ export function OpenLink({
   sdk,
   to,
   label = "在红包站打开",
+  aside = false,
+  variant = aside ? "ghost" : "secondary",
+  size = aside ? "xs" : "sm",
 }: {
   sdk: MiniSdk;
   to: string;
   label?: string;
+  /**
+   * Across from a block's title (block.tsx): lighter than what it belongs
+   * to, its icon last, the link to select on a line under both.
+   */
+  aside?: boolean;
+  /** Primary where going there is all one can do. */
+  variant?: ButtonProps["variant"];
+  size?: ButtonProps["size"];
 }) {
-  const [failed, setFailed] = useState(false);
-  const [opening, setOpening] = useState(false);
+  const { failed, opening, open } = useSiteLink(sdk, to);
+  const icon = <ExternalLink aria-hidden="true" />;
   return (
     <>
       {failed && (
-        <p className="text-sm break-all text-ink-2 select-all">
+        <p
+          className={cn(
+            "text-sm break-all text-ink-2 select-all",
+            aside && "order-last basis-full",
+          )}
+        >
           {fullLink(to)}
         </p>
       )}
       <Button
-        variant="secondary"
-        size="sm"
-        className="justify-self-start"
+        variant={variant}
+        size={size}
+        className={aside ? "-mr-2.5" : "justify-self-start"}
+        title={aside ? "在红包站打开" : undefined}
         aria-disabled={opening || undefined}
-        onClick={() => {
-          if (opening) return;
-          setOpening(true);
-          void openOnSite(sdk, to).then((opened) => {
-            setOpening(false);
-            setFailed(opened === "failed");
-          });
-        }}
+        onClick={open}
       >
-        <ExternalLink aria-hidden="true" />
+        {!aside && icon}
         <MorphLabel fit={false}>
           {failed ? "没能打开，请手动复制链接" : label}
         </MorphLabel>
+        {aside && icon}
       </Button>
     </>
   );
