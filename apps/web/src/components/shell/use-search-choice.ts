@@ -1,5 +1,6 @@
 import { useRouter, useRouterState } from "@tanstack/react-router";
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
+import { detailCoversNow } from "./window-info";
 
 /**
  * A list's choice (页签, 筛选) kept in the address, so going back to the
@@ -32,6 +33,26 @@ export function useSearchChoice<T extends string>(
   return [value, set] as const;
 }
 
+/** What is not in the address yet: a search box's words, till typing pauses. */
+const unwritten = new Set<() => void>();
+
+/**
+ * `write` puts it there at once, when a step is about to leave the entry (a
+ * row pressed right after typing): written later it would be on the step's
+ * entry alone, and Back would find the list without its search.
+ */
+export function useWriteBeforeStep(write: () => void) {
+  const latest = useRef(write);
+  latest.current = write;
+  useEffect(() => {
+    const now = () => latest.current();
+    unwritten.add(now);
+    return () => {
+      unwritten.delete(now);
+    };
+  }, []);
+}
+
 /**
  * A place inside a page kept in the address as a step of its own (a 红包
  * opened from a list, 三方积分's chosen row): read live, so Back and
@@ -57,29 +78,50 @@ export function useSearchStep(key: string) {
   if (now !== undefined) last.current = now;
   const value = last.current;
   const left = () => router.history.location.pathname !== path;
-  const write = (next: string | null, push: boolean) => {
+  /** Whether the entry shown was pushed here, so closing goes back. */
+  const stepped = () =>
+    (
+      router.history.location.state as unknown as
+        | Record<string, unknown>
+        | undefined
+    )?.[`step:${key}`] === true;
+  const write = (next: string | null, push: boolean, step = push) => {
     if (left()) return;
+    if (push) {
+      for (const now of unwritten) now();
+      router.history.flush();
+    }
     const url = new URL(window.location.href);
     if (next === null) url.searchParams.delete(key);
     else url.searchParams.set(key, next);
-    const state = { ...router.history.location.state, [`step:${key}`]: push };
+    const state = { ...router.history.location.state, [`step:${key}`]: step };
     if (push) router.history.push(`${url.pathname}${url.search}`, state);
     else router.history.replace(`${url.pathname}${url.search}`, state);
+  };
+  const close = () => {
+    if (left()) return;
+    if (stepped()) router.history.back();
+    else write(null, false);
   };
   return {
     value,
     open: (next: string) => write(next, true),
-    /** Chosen without a step (a list's selection): Back leaves the page. */
+    /** Chosen without a step (a pane beside the list): Back leaves the page. */
     choose: (next: string | null) => write(next, false),
-    close: () => {
-      if (left()) return;
-      const pushed = (
-        router.history.location.state as unknown as
-          | Record<string, unknown>
-          | undefined
-      )?.[`step:${key}`];
-      if (pushed === true) router.history.back();
-      else write(null, false);
+    /**
+     * A list's row. Where its detail covers the list on a phone, opening one
+     * is a step, and Back closes it. Elsewhere it adds none.
+     */
+    select: (next: string | null) => {
+      if (next === null) return close();
+      // As the address has it now: a second press comes before the page has
+      // drawn the first.
+      const { search } = router.history.location;
+      if (!new URLSearchParams(search).get(key) && detailCoversNow())
+        write(next, true);
+      // Another row takes this one's place, and its step.
+      else write(next, false, stepped());
     },
+    close,
   };
 }

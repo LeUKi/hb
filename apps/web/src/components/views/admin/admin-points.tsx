@@ -32,6 +32,7 @@ import {
   queryLoad,
   resultOf,
 } from "../../page/page-state";
+import { useSearchStep } from "../../shell/use-search-choice";
 import { useWindowInfo } from "../../shell/window-info";
 import { ButtonLink } from "../../ui/button-link";
 import { Segmented, Switch } from "../../ui/field";
@@ -167,6 +168,7 @@ function PointsList({ search }: { search: AdminSearch }) {
   const { compact } = useWindowInfo();
   const query = useAdminPoints();
   const selectedId = search.id ?? null;
+  const selected = useSearchStep("id");
   // The open detail's 用量 reads again on 刷新 too (sweep 2026-11-21 ADM-8).
   const usage = useAdminPointsUsage(selectedId ?? "");
   const status: StatusFilter =
@@ -177,7 +179,12 @@ function PointsList({ search }: { search: AdminSearch }) {
       ? (search.anomaly as Anomaly)
       : null;
   const setSearch = (patch: AdminSearch) =>
-    void navigate({ search: (prev) => ({ ...prev, ...patch }), replace: true });
+    void navigate({
+      search: (prev) => ({ ...prev, ...patch }),
+      replace: true,
+      // Kept: whether the chosen row was a step (useSearchStep).
+      state: true,
+    });
   const data = query.data;
   const systems = data?.systems ?? [];
   const rows = sortRows(
@@ -340,7 +347,7 @@ function PointsList({ search }: { search: AdminSearch }) {
             total={rows.length}
             load={resultOf(query)}
             selectedId={selectedId}
-            onSelect={(id) => setSearch({ id: id ?? undefined })}
+            onSelect={selected.select}
             // Approved, it leaves 待审核 but not the pane it was opened in.
             chosen={systems.find((row) => row.id === selectedId) ?? null}
             placeholder="点一种积分看详情。"

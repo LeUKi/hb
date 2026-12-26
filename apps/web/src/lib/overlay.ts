@@ -1,4 +1,5 @@
 import type { useRouter } from "@tanstack/react-router";
+import { pageIndex } from "./back-layers";
 
 type Router = ReturnType<typeof useRouter>;
 
@@ -64,7 +65,7 @@ export function openOverlay(router: Router, overlay: Overlay) {
   router.history.push(href, {
     ...rest,
     ...overlay,
-    overlayBase: __TSR_index,
+    overlayBase: pageIndex(state),
   });
 }
 
@@ -87,7 +88,7 @@ export function closeOverlay(router: Router) {
     ...rest
   } = state;
   if (!omnibox && !panel) return;
-  if (overlayBase !== undefined && __TSR_index === overlayBase + 1) {
+  if (overlayBase !== undefined && pageIndex(state) === overlayBase + 1) {
     router.history.back();
   } else {
     router.history.replace(href, rest);

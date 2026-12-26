@@ -789,6 +789,8 @@ export function AdminActivities({ search }: { search: AdminSearch }) {
     void navigate({
       search: (prev) => ({ ...prev, ...patch }),
       replace: true,
+      // Kept: whether the chosen row was a step (useSearchStep).
+      state: true,
     });
   const text = useSearchText(search.q, (q) => write({ q }));
   // In the address, so a reload, the way back or a link from another page
@@ -987,7 +989,7 @@ export function AdminActivities({ search }: { search: AdminSearch }) {
           total={over ? undefined : total}
           load={resultOf(listQuery)}
           selectedId={aside ? null : selected.value}
-          onSelect={selected.choose}
+          onSelect={selected.select}
           chosen={chosen ? adminActivityRow(chosen) : null}
           chosenRead={detail}
           placeholder="点一个红包看详情。"

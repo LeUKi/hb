@@ -864,11 +864,14 @@ export function TransferDetailDialog({
   user,
   id,
   onClose,
+  back,
   onTransfer,
 }: {
   user: SessionUser;
   id: string | null;
   onClose: () => void;
+  /** `none` where the address opens it (see WindowDialog). */
+  back?: "layer" | "none";
   /**
    * Those who may 转账 now: opens it for the other person, once this has
    * closed. Not given over a key's own list, dialogs deep already.
@@ -897,6 +900,7 @@ export function TransferDetailDialog({
     <ConfirmDialog
       open={id !== null}
       onClose={onClose}
+      back={back}
       onClosed={() => {
         kept.current = null;
         const prefill = next.current;

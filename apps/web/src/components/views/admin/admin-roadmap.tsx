@@ -4,7 +4,7 @@ import {
   type RoadmapItem,
   type RoadmapStatus,
 } from "@hb/contracts";
-import { useNavigate } from "@tanstack/react-router";
+import { useNavigate, useRouter } from "@tanstack/react-router";
 import {
   Fragment,
   type ReactNode,
@@ -30,8 +30,9 @@ import { useQueryLazyList } from "../../page/lazy-list";
 import { EmptyNote, Panel } from "../../page/page";
 import { Bone, PageLoad, resultOf } from "../../page/page-state";
 import { ConfirmDialog } from "../../shell/confirm-dialog";
+import { useSearchStep } from "../../shell/use-search-choice";
 import { StacksDialogs } from "../../shell/window-dialog";
-import { useWindowInfo } from "../../shell/window-info";
+import { detailCoversNow, useWindowInfo } from "../../shell/window-info";
 import { Button } from "../../ui/button";
 import { MoreLink } from "../../ui/button-link";
 import {
@@ -529,10 +530,13 @@ const statusOf = (value: string | undefined): RoadmapStatus =>
 /** /admin/roadmap 施工: the four lists, 新建, and every move. */
 export function AdminRoadmap({ search }: { search: AdminSearch }) {
   const navigate = useNavigate({ from: "/admin/roadmap" });
+  const router = useRouter();
   const write = (next: AdminSearch) =>
     void navigate({
       search: (current) => ({ ...current, ...next }),
       replace: true,
+      // Kept: whether the one opened was a step (useSearchStep).
+      state: true,
     });
   const status = statusOf(search.status);
   // 最热 is by votes, which only 功能请求 still takes.
@@ -540,6 +544,7 @@ export function AdminRoadmap({ search }: { search: AdminSearch }) {
     status === "request" && search.sort === "hot" ? "hot" : "new";
   const box = useSearchText(search.q, (q) => write({ q }));
   const selectedId = search.id ?? null;
+  const selected = useSearchStep("id");
   const query = useAdminRoadmap(status, sort, box.q);
   const opened = useAdminRoadmapItem(selectedId);
   const act = useAdminRoadmapAct();
@@ -598,10 +603,25 @@ export function AdminRoadmap({ search }: { search: AdminSearch }) {
   const open = (id: string | null, of: RoadmapStatus = status) => {
     own.current = id;
     setMoveError(null);
-    write({
-      id: id ?? undefined,
-      ...(of === status ? {} : { status: of === "request" ? undefined : of }),
-    });
+    if (of === status) return selected.select(id);
+    const place = { status: of === "request" ? undefined : of };
+    const go = (next: AdminSearch, step: boolean) =>
+      void navigate({
+        search: (current) => ({ ...current, ...next }),
+        replace: !step,
+        state: (last) => ({ ...last, "step:id": step }),
+      });
+    // On a phone opening one is a step back undoes, onto the list it is in:
+    // the list turns to that section first, then it opens.
+    if (id !== null && selectedId === null && detailCoversNow()) {
+      go({ ...place, id: undefined }, false);
+      router.history.flush();
+      go({ ...place, id }, true);
+      return;
+    }
+    // One already open, its section turned to under it: closed, it leaves
+    // the address in place, and the list stays in that section.
+    go({ ...place, id: id ?? undefined }, false);
   };
   // One a link opened: its own list is shown behind it, and one merged
   // since is the one it went into (the server answers with that).

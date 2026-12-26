@@ -163,6 +163,7 @@ export function HelpFrame({
   const [outline, setOutline] = useState<Outline>([]);
   const [spot, setSpot] = useState<Spot>({ chapter: "", question: null });
   const [sheet, setSheet] = useState(false);
+  const router = useRouter();
   const location = useLocation();
   // A question's own link: #q-… on the page, ?q=… for link previews (no
   // server sees #); one with only ?q= goes to its question too.
@@ -307,11 +308,13 @@ export function HelpFrame({
         block: "start",
         behavior: reduced ? "auto" : "smooth",
       });
-      // The address follows, without a history entry of its own.
-      window.history.replaceState(window.history.state, "", `#${id}`);
+      // The address follows, without a history entry of its own: the
+      // router's, so on a phone it waits for the 目录's entry to go first.
+      const { pathname, search, state } = router.history.location;
+      router.history.replace(`${pathname}${search}#${id}`, state);
       if (element.dataset.question !== undefined) flash(element);
     },
-    [reduced, find, hold],
+    [reduced, find, hold, router],
   );
 
   return (

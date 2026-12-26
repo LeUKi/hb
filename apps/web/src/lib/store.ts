@@ -14,7 +14,9 @@ export const viewEdgeAtom = atom({
 /**
  * How many page dialogs (WindowDialog: confirmations, leave guard, compact
  * detail) are open. While any is, the rest of the window is inert and the
- * 指令框 shortcuts do nothing, as with the history-backed panels.
+ * 指令框 shortcuts do nothing, as with the history-backed panels. Counted
+ * on every screen: on a phone each has a history entry as well
+ * (back-layers.ts).
  */
 export const windowDialogsAtom = atom(0);
 

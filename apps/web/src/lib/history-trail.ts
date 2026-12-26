@@ -6,7 +6,8 @@
  */
 const paths = new Map<number, string>();
 
-const plain = (path: string) => {
+/** A path as the two ways of writing it (emoji encoded or not) agree on. */
+export const plain = (path: string) => {
   try {
     return decodeURI(path).replace(/\/$/, "") || "/";
   } catch {

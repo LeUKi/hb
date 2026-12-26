@@ -19,6 +19,8 @@ export function useBalanceAddress() {
     void navigate({
       search: (prev) => ({ ...prev, ...patch }),
       replace: true,
+      // Kept: whether the chosen row was a step (useSearchStep).
+      state: true,
     });
 }
 
@@ -163,7 +165,7 @@ export function BalanceRows<T extends { id: string }>({
       total={total}
       load={resultOf(query)}
       selectedId={selected.value}
-      onSelect={selected.choose}
+      onSelect={selected.select}
       chosen={chosen?.id === selected.value ? chosen : listed.current}
       chosenRead={chosenRead}
       listKey={listKey}

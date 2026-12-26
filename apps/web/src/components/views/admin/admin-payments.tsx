@@ -295,6 +295,8 @@ function Payments({
     void navigate({
       search: (prev) => ({ ...prev, ...patch }),
       replace: true,
+      // Kept: whether the chosen row was a step (useSearchStep).
+      state: true,
     });
   const text = useSearchText(search.q, (q) => write({ q }));
   const filters = filtersOf(search);
@@ -326,7 +328,7 @@ function Payments({
     recipientUserId: recipientId ?? undefined,
   });
   const detail = useAdminPayment(selected.value);
-  const open = useOpenPayment(selected.value, selected.choose);
+  const open = useOpenPayment(selected.value, selected.select);
   const busy = listQuery.isPlaceholderData;
   const list = useQueryLazyList({
     hasNextPage: listQuery.hasNextPage && !busy,
@@ -585,7 +587,7 @@ function Payments({
           total={total}
           load={resultOf(listQuery)}
           selectedId={selected.value}
-          onSelect={selected.choose}
+          onSelect={selected.select}
           chosen={detail.data?.payment}
           chosenRead={detail}
           placeholder="点一笔付款看详情。"
