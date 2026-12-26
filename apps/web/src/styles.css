@@ -669,7 +669,8 @@
   [data-flown] .hb-cover-frame::before {
     visibility: hidden;
   }
-  [data-flown] .hb-cover {
+  /* Over the dark theme's own rim too (:root[data-site-dark] .hb-cover). */
+  :root [data-flown] .hb-cover-frame .hb-cover {
     background: none;
     box-shadow: none;
   }
