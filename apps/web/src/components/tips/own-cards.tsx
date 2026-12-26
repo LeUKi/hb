@@ -3,7 +3,7 @@ import { formatCount, formatWholeAmount } from "@hb/contracts";
 import { useNavigate } from "@tanstack/react-router";
 import { ArrowUpRight, ChevronDown } from "lucide-react";
 import { AnimatePresence } from "motion/react";
-import { type ReactNode, useId, useRef, useState } from "react";
+import { type ReactNode, useEffect, useId, useRef, useState } from "react";
 import { ActivityRequestError } from "../../lib/activities";
 import { cn } from "../../lib/cn";
 import type { SessionUser } from "../../lib/session";
@@ -101,15 +101,24 @@ export function OwnCards({ user, data }: { user: SessionUser; data: MyTips }) {
   const actions = useTipCardActions(user.id);
   const list = useRef<HTMLDivElement>(null);
   // 停用 and 启用 move a card away with the button just pressed: the focus
-  // that would fall to the top of the page stays with the cards.
-  const keepFocus = {
-    onSuccess: () =>
-      requestAnimationFrame(() => {
-        const at = document.activeElement;
-        if (!at || at === document.body || at.closest("[inert]"))
-          list.current?.focus({ preventScroll: true });
-      }),
-  };
+  // that would fall to the top of the page stays with the cards. Looked at
+  // once the card is drawn on its other side, however late that is.
+  const [moved, setMoved] = useState<{ code: string; active: boolean }>();
+  const arrived =
+    moved !== undefined &&
+    data.cards.some(
+      (card) => card.code === moved.code && card.active === moved.active,
+    );
+  useEffect(() => {
+    if (!arrived) return;
+    setMoved(undefined);
+    const at = document.activeElement;
+    if (!at || at === document.body || at.closest("[inert]"))
+      list.current?.focus({ preventScroll: true });
+  }, [arrived]);
+  const move = (code: string, active: boolean) => ({
+    onSuccess: () => setMoved({ code, active }),
+  });
   const { stop, start } = actions;
   const failureOf = (code: string) =>
     stop.isError && stop.variables === code
@@ -127,8 +136,8 @@ export function OwnCards({ user, data }: { user: SessionUser; data: MyTips }) {
         (stop.isPending && stop.variables === card.code) ||
         (start.isPending && start.variables === card.code)
       }
-      onStop={() => stop.mutate(card.code, keepFocus)}
-      onStart={() => start.mutate(card.code, keepFocus)}
+      onStop={() => stop.mutate(card.code, move(card.code, false))}
+      onStart={() => start.mutate(card.code, move(card.code, true))}
     />
   );
   const failure = (card: TipCard) => (
