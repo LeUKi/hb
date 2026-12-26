@@ -69,13 +69,18 @@ export type MiniSdk = {
   readonly http: {
     request(
       endpoint: string,
-      options?: { query?: Record<string, string>; json?: unknown },
+      options?: {
+        query?: Record<string, string>;
+        json?: unknown;
+        /** Then a TIMEOUT. The SDK sets none of its own. */
+        timeoutMs?: number;
+      },
     ): Promise<HttpResponse>;
   };
   readonly webSocket: {
     connect(
       endpoint: string,
-      options?: { query?: Record<string, string> },
+      options?: { query?: Record<string, string>; timeoutMs?: number },
     ): Promise<MiniSocket>;
   };
   /** The forum asks the player first. */
