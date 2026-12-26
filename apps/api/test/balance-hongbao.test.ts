@@ -12,6 +12,7 @@ import { getClaimDetail } from "../src/activities/claim-queries";
 import { claimActivity } from "../src/activities/claim-service";
 import { refreshTimedDraw } from "../src/activities/draw-service";
 import { refreshActivityLifecycle } from "../src/activities/lifecycle";
+import { payoutSummary } from "../src/activities/payout-summary";
 import { registerForDraw } from "../src/activities/registration-service";
 import {
   createActivity,
@@ -238,6 +239,35 @@ describe("🐟额红包", () => {
       lockedMinor: 100,
     });
     expect((await adminBalanceOverview(bindings)).mismatches).toBe(0);
+  });
+
+  it("tells its sender what was given and what is left, their own share with what comes back", async () => {
+    await give(author, "3.00");
+    const opened = await create(
+      fish({ mode: "custom", amounts: ["0.50", "0.70", "0.80"] }),
+    );
+    const summary = () => payoutSummary(bindings, opened.id, author.id);
+    await redeem(opened.id, await actor());
+    await redeem(opened.id, author);
+    expect(await summary()).toEqual({
+      confirmed: { count: 1, amount: "0.50" },
+      open: { count: 0, amount: "0.00" },
+      failed: { count: 0, amount: "0.00" },
+      moving: 0,
+      left: { amount: "0.80", returned: false },
+      claimed: 2,
+      registered: null,
+    });
+    await env.DB.prepare("UPDATE activities SET deadline=? WHERE id=?")
+      .bind(Date.now() - 1, opened.id)
+      .run();
+    await refreshActivityLifecycle(bindings, opened.id);
+    // 0.80 back at the end, 0.70 as they took it.
+    expect(await account(author)).toMatchObject({
+      availableMinor: 250,
+      lockedMinor: 0,
+    });
+    expect((await summary()).left).toEqual({ amount: "1.50", returned: true });
   });
 
   it("spends the lock when all is taken, with nothing to give back", async () => {

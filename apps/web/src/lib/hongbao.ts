@@ -79,6 +79,8 @@ export type HongbaoActivity = {
   unit: AmountUnit;
   /** 限时开奖: who signed up so far; null when that is not public. */
   registered?: number | null;
+  /** 商户直发: whose Credit account pays it (the sender's read only). */
+  merchantId?: string;
   /** 自定义金额's order, known to the sender only. */
   custom?: { allocation: "sequential" | "random" };
   /**
@@ -315,6 +317,7 @@ export function hongbaoOf(
     ...(activity.draw
       ? { registered: activity.draw.registeredCount ?? null }
       : {}),
+    ...(config?.merchantId ? { merchantId: config.merchantId } : {}),
     custom:
       config && config.money.mode === "custom"
         ? { allocation: config.allocation }

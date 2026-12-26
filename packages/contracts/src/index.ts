@@ -1705,6 +1705,33 @@ export type AuthorRegistrationList = {
   items: AuthorRegistration[];
   nextCursor: string | null;
 };
+/** So many payouts, and what they come to. */
+export type PayoutTotal = { count: number; amount: string };
+/**
+ * 发放情况: what a 红包 has paid out so far, on its sender's own page
+ * (docs/redesign/05-hongbao.md §3). 自领 is in none of it: nothing is sent.
+ */
+export type ActivityPayoutSummary = {
+  /** Reached the claimant; a 🐟额红包's shares do as they are taken. */
+  confirmed: PayoutTotal;
+  /** 未完成, as 付款记录 counts them: on their way, held or stopped. */
+  open: PayoutTotal;
+  failed: PayoutTotal;
+  /** Of the open ones, how many still move by themselves (live.ts). */
+  moving: number;
+  /** Of the open ones: held as the merchant's Credit balance is short. */
+  held?: PayoutTotal & { stopAt: string };
+  /** Of the failed ones: ended after three days short (payout-stop §1). */
+  stopped?: PayoutTotal;
+  /**
+   * A 🐟额红包: what was not given to anyone else. Once over it is all back
+   * in the sender's 🐟额 (returned), the share they took themselves too.
+   */
+  left?: { amount: string; returned: boolean };
+  /** People so far, for a 模糊 红包's sender: nobody else reads them. */
+  claimed: number;
+  registered: number | null;
+};
 export type AuthorClaim = Omit<ClaimDetail, "afterClaimInfo" | "judge"> & {
   /** 代码判定: as the claimant's, with what the code asked when it was pulled in. */
   judge?: NonNullable<ClaimDetail["judge"]> & { asked?: string };

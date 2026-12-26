@@ -32,6 +32,7 @@ import {
   publicSettled,
 } from "../../lib/live-state";
 import { participationKey } from "../../lib/participation-cache";
+import { usePayoutSummary } from "../../lib/payouts";
 import { useRosterList } from "../../lib/roster";
 import { useIdentity } from "../../lib/session";
 import { useBefore } from "../../lib/use-before";
@@ -447,6 +448,18 @@ export function useHongbaoPageData(id: string) {
         (activity.raise?.count ?? 0) > 0) &&
       mayTakeTitle(participationQuery.data, claims.rows),
   });
+  // 发放情况 for its sender, once somebody took part (05 §3).
+  const payouts = usePayoutSummary(userId ?? "", id, {
+    enabled:
+      author &&
+      activity?.status !== "draft" &&
+      (activity?.rosterPreview?.length ?? 0) > 0,
+    changed: `${activity?.status}|${activity?.draw?.state ?? ""}|${(
+      activity?.rosterPreview ?? []
+    )
+      .map((person) => person.id)
+      .join(",")}`,
+  });
   // At the end every 口令 shows: read them once more.
   const seenSettled = useRef(settled);
   const refetchPasswords = passwordsQuery.refetch;
@@ -489,11 +502,14 @@ export function useHongbaoPageData(id: string) {
       waiting: participationQuery.data?.waiting ?? null,
       blocked: participationQuery.data?.blocked === true,
       author,
+      payouts,
     };
   }
   // What the live channel is for: the 红包 running, or timed to open (its
   // waiters counted, its opening heard: scheduled-opening §6), or after it
-  // a payment this person sees (theirs; for the sender, any in the 名单).
+  // a payment this person sees (theirs; for the sender, any of the 红包's,
+  // on whichever page of the 名单: only the first 20 were looked at, and
+  // their page stopped while the rest still waited).
   const timed =
     activity?.status === "draft" && activity.scheduledOpenAt !== undefined;
   const liveWant: LiveWant =
@@ -503,7 +519,8 @@ export function useHongbaoPageData(id: string) {
         ? "running"
         : (
               author
-                ? claims.rows.some((row) => paymentMoves(row.payment))
+                ? (payouts?.moving ?? 0) > 0 ||
+                  claims.rows.some((row) => paymentMoves(row.payment))
                 : participationOpen(participationQuery.data)
             )
           ? "waiting"

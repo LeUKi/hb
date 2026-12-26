@@ -59,11 +59,11 @@ function scopeSql(activityId: string | undefined) {
 }
 
 /** Those of them the lists and sums show: one for each claim (current.ts). */
-function listedSql(activityId: string | undefined) {
+export function listedSql(activityId: string | undefined) {
   return `${scopeSql(activityId)} AND ${listedPaymentSql("p")}`;
 }
 
-const STATE = listedStateSql("p");
+export const STATE = listedStateSql("p");
 
 /**
  * Stopped, with nothing for the sender to look at: the lists show it as

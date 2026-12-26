@@ -4,6 +4,7 @@ import { eq } from "drizzle-orm";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { getClaimDetail } from "../src/activities/claim-queries";
 import { ActivityError } from "../src/activities/errors";
+import { payoutSummary } from "../src/activities/payout-summary";
 import { getPublicActivity } from "../src/activities/service";
 import { passwordAssociatedData } from "../src/activities/storage";
 import { createDb } from "../src/db/client";
@@ -346,6 +347,27 @@ describe("a merchant short of funds", () => {
     ).toEqual({
       stopAt: new Date(since + PAYOUT_FUNDS_WAIT_MS).toISOString(),
     });
+    // Its sender's page: how many wait on it and how much, the queued one
+    // too; the same once the 红包 is over, when fundsPaused says nothing.
+    const held = {
+      count: 2,
+      amount: "0.20",
+      stopAt: new Date(since + PAYOUT_FUNDS_WAIT_MS).toISOString(),
+    };
+    expect(
+      await payoutSummary(f.bindings, f.activityId, f.owner),
+    ).toMatchObject({ open: { count: 2, amount: "0.20" }, moving: 2, held });
+    await env.DB.prepare(
+      "UPDATE activities SET ended_at=?,end_reason='exhausted' WHERE id=?",
+    )
+      .bind(now, f.activityId)
+      .run();
+    expect(
+      (await getPublicActivity(f.bindings, f.activityId)).fundsPaused,
+    ).toBeUndefined();
+    expect(
+      (await payoutSummary(f.bindings, f.activityId, f.owner)).held,
+    ).toEqual(held);
     // No new 红包 on it.
     expect(
       (await publicationEligibility(f.bindings, await merchant(f))).reason,
@@ -468,6 +490,15 @@ describe("a merchant short of funds", () => {
       (await getClaimDetail(f.bindings, f.claimIds[1] ?? "", f.people[1] ?? ""))
         .payment,
     ).toMatchObject({ status: "failed", reason: "funds" });
+    expect(await payoutSummary(f.bindings, f.activityId, f.owner)).toEqual({
+      confirmed: { count: 0, amount: "0.00" },
+      open: { count: 0, amount: "0.00" },
+      failed: { count: 2, amount: "0.20" },
+      moving: 0,
+      stopped: { count: 2, amount: "0.20" },
+      claimed: 2,
+      registered: null,
+    });
     const told = await notices();
     expect(told.map((row) => [row.userId, row.kind])).toEqual(
       expect.arrayContaining([

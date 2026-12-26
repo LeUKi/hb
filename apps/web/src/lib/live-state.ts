@@ -13,6 +13,13 @@ import type { ParticipationCache } from "./participation-cache";
 export const liveActivityAtom = atom<string | null>(null);
 
 /**
+ * When the channel last said the viewer's own part of that 红包 moved, or
+ * may have while it was away: what follows it slower than the page's own
+ * reads do (the sender's 发放情况, lib/payouts.ts).
+ */
+export const liveMovedAtom = atom<{ id: string; at: number } | null>(null);
+
+/**
  * How many people have that 红包's page open on its live channel, each
  * counted once (signed-in viewers only: nobody else is on it), with the
  * most at once and how many different people looked so far

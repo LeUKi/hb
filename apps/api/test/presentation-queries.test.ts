@@ -6,6 +6,7 @@ import {
   type ActivityList,
   type ActivityPaymentList,
   type ActivityPaymentTargetList,
+  type ActivityPayoutSummary,
   ARCHIVE_DELAY_MS,
   type AuthorClaimList,
   type DiscoveryList,
@@ -1446,6 +1447,56 @@ describe("production presentation queries", () => {
     ).toBe(400);
   }, 60_000);
 
+  it("tells the sender what a 红包 has paid out, the numbers its 付款记录 has", async () => {
+    const activity = await create(
+      ldc({ mode: "custom", amounts: ["1.00", "2.00", "4.00", "8.00"] }),
+    );
+    const path = `/me/activities/${activity.id}/payout-summary`;
+    expect(await data<ActivityPayoutSummary>(path, owner)).toEqual({
+      confirmed: { count: 0, amount: "0.00" },
+      open: { count: 0, amount: "0.00" },
+      failed: { count: 0, amount: "0.00" },
+      moving: 0,
+      claimed: 0,
+      registered: null,
+    });
+    const people = [participant, outsider, await actor()];
+    for (const user of people) await redeem(activity.id, user);
+    // Their own share is sent to nobody.
+    await redeem(activity.id, owner);
+    const set = (amount: number, fields: string) =>
+      env.DB.prepare(
+        `UPDATE payment_tasks SET ${fields} WHERE amount_minor=? AND claim_id IN (SELECT id FROM claims WHERE activity_id=?)`,
+      )
+        .bind(amount, activity.id)
+        .run();
+    await set(100, "status='confirmed',confirmed_at=created_at+1");
+    await set(200, "status='attention',reason='validation'");
+    const summary = await data<ActivityPayoutSummary>(path, owner);
+    expect(summary).toEqual({
+      confirmed: { count: 1, amount: "1.00" },
+      open: { count: 2, amount: "6.00" },
+      failed: { count: 0, amount: "0.00" },
+      // The one stopped for its sender to look at waits on nobody.
+      moving: 1,
+      claimed: 4,
+      registered: null,
+    });
+    const { summary: records } = await data<AccountPaymentList>(
+      `/me/payments?activity=${activity.id}`,
+      owner,
+    );
+    expect(records).toMatchObject({
+      confirmedCount: summary.confirmed.count,
+      confirmedAmount: summary.confirmed.amount,
+      openCount: summary.open.count,
+      openAmount: summary.open.amount,
+      failedCount: summary.failed.count,
+    });
+    expect((await get(path, participant)).status).toBe(404);
+    expect((await get(path)).status).toBe(401);
+  });
+
   it("offers a separate public registration roster with 20-row protected cursors", async () => {
     const timed = await create(ldc(draw));
     const entrants = await Promise.all(Array.from({ length: 21 }, actor));
@@ -1738,6 +1789,7 @@ describe("D1 reads that would grow with the data (06 §12)", () => {
       await data<DiscoveryList>("/discovery/activities?status=all");
       await data<DiscoveryList>("/discovery/activities?status=all", owner);
       await data(`/me/activities/${shown.id}/statistics`, owner);
+      await data(`/me/activities/${shown.id}/payout-summary`, owner);
       await data(`/activities/${shown.id}/place`, entrants[2]);
       await data<ParticipationList>("/me/participations", entrants[0]);
     });
@@ -1768,6 +1820,12 @@ describe("D1 reads that would grow with the data (06 §12)", () => {
       }
     }
     expect(scans).toEqual([]);
+    // 发放情况 of a 红包 of three: its three claims, each with its payment
+    // and the 红包, whatever else the merchant or the account has.
+    const rows = await rowsReadDuring(() =>
+      data(`/me/activities/${shown.id}/payout-summary`, owner),
+    );
+    expect(rows).toBeLessThan(25);
   }, 60_000);
 
   it("finds people by name through the name's own index, not every user", async () => {

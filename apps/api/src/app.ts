@@ -176,7 +176,7 @@ export type AppType = typeof app;
 // The viewer's own part of a 红包, the same way: 待发放's place in it
 // (docs/payout-line-design.md) was past the edge again.
 (app as unknown as Hono<ApiContext>).route("/api", participationRoutes);
-// One's own place in the 名单, the same way.
+// 发放情况 and one's own place in the 名单, the same way.
 (app as unknown as Hono<ApiContext>).route("/api", pageRoutes);
 // 转入🐟额 (docs/claim-convert-design.md §7), the same way.
 (app as unknown as Hono<ApiContext>).route("/api", convertRoutes);

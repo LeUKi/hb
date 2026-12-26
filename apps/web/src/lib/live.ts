@@ -23,6 +23,7 @@ import {
   liveActivityAtom,
   liveAnnouncementsAtom,
   liveJudgedAtom,
+  liveMovedAtom,
   livePlaceAtom,
   liveQueuedAtom,
   liveRaisesAtom,
@@ -188,6 +189,7 @@ export function useActivityLive(
   const setView = useSetAtom(liveViewAtom);
   const setAnnounced = useSetAtom(liveAnnouncementsAtom);
   const setRaises = useSetAtom(liveRaisesAtom);
+  const setMoved = useSetAtom(liveMovedAtom);
   const wantNow = useRef(want);
   wantNow.current = want;
   const on = want !== null;
@@ -341,10 +343,10 @@ export function useActivityLive(
         // page at once: theirs are spread over RECONNECT_READ_SPREAD_MS.
         if (opens === 0) readOwn(client, id, userId, true);
         else
-          ownRead = window.setTimeout(
-            () => readOwn(client, id, userId, false),
-            Math.random() * RECONNECT_READ_SPREAD_MS,
-          );
+          ownRead = window.setTimeout(() => {
+            setMoved({ id, at: Date.now() });
+            readOwn(client, id, userId, false);
+          }, Math.random() * RECONNECT_READ_SPREAD_MS);
         opens += 1;
         heartbeat = window.setInterval(
           () => expectPong(ws, PONG_WAIT_MS),
@@ -365,6 +367,7 @@ export function useActivityLive(
         if (message?.type === "mine") {
           // Their claim has its answer (or left the line): no longer waiting.
           setQueued((current) => (current?.id === id ? null : current));
+          setMoved({ id, at: Date.now() });
           const payment = message.payment === true;
           if (claiming()) hold(payment);
           else if (payment) onPayment();
@@ -495,6 +498,7 @@ export function useActivityLive(
         // reads its own part once instead.
         if (!since && wantNow.current === "waiting") {
           finished = true;
+          setMoved({ id, at: Date.now() });
           readOwn(client, id, userId, false);
           return;
         }
@@ -565,5 +569,6 @@ export function useActivityLive(
     setView,
     setAnnounced,
     setRaises,
+    setMoved,
   ]);
 }

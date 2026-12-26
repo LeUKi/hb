@@ -560,6 +560,259 @@ test.describe("名单", () => {
       direct.getByText("这是你发的红包", { exact: false }),
     ).toHaveCount(0);
   });
+
+  test("三方积分没发出去的：红包作者点状态字看原因，再点收起", async ({
+    page,
+  }) => {
+    const points = {
+      id: "points-stars",
+      name: "星星积分",
+      unit: "星星",
+      step: 100,
+      host: "stars.example.com",
+    };
+    await mockPanels(page, {
+      who: author,
+      amountOf: () => "20.00",
+      activity: { funding: "points", points },
+      payments: (index) =>
+        index === 0
+          ? {
+              id: "pp_0",
+              mode: "real",
+              status: "failed",
+              reason: "insufficient",
+              confirmedAt: null,
+            }
+          : { ...paid(index), id: `pp_${index}` },
+      payouts: summary({
+        confirmed: { count: 22, amount: "440.00" },
+        failed: { count: 1, amount: "20.00" },
+      }),
+    });
+    await openApp(page, path);
+    // No 付款记录 for them: the way is the 名单.
+    await page.getByRole("button", { name: "1 笔发放失败" }).click();
+    const roster = page.getByRole("dialog", { name: /领取名单/ });
+    const row = roster.getByRole("listitem").first();
+    const why = row.getByText(
+      "你在 stars.example.com 的余额不足，这份奖励没有发出。",
+    );
+    const state = row.getByRole("button", { name: "发放失败" });
+    await expect(why).toHaveCount(0);
+    await state.click();
+    await expect(why).toBeVisible();
+    await state.click();
+    await expect(why).toHaveCount(0);
+    await expect(
+      roster
+        .getByRole("listitem")
+        .nth(1)
+        .getByRole("button", { name: "已发放" }),
+    ).toHaveCount(0);
+  });
+});
+
+test.describe("发放情况", () => {
+  test("都发完了是一句话；有没发完的写发到几笔，点过去是付款记录里那几笔", async ({
+    page,
+  }) => {
+    const state = await mockPanels(page, { who: author, payouts: summary() });
+    await openApp(page, path);
+    const tools = page.locator("[data-hb-part=author]");
+    await expect(tools.getByText("已发放 23 笔，共 261.44 LDC")).toBeVisible();
+    expect(state.reads.payouts).toBe(1);
+    state.payouts = summary({
+      confirmed: { count: 16, amount: "201.44" },
+      open: { count: 5, amount: "48.00" },
+      failed: { count: 2, amount: "12.00" },
+      moving: 5,
+    });
+    await page.reload();
+    await expect(tools.getByText("已发放 16 / 23 笔")).toBeVisible();
+    await expect(
+      tools.getByRole("link", { name: "5 笔未完成" }),
+    ).toHaveAttribute("href", `/🧧/${code}/🧾?filter=open`);
+    await expect(
+      tools.getByRole("link", { name: "2 笔发放失败" }),
+    ).toHaveAttribute("href", `/🧧/${code}/🧾?filter=failed`);
+  });
+
+  test("不按时间重读：连着实况说付款变了，才在上一次读完 15 秒后再读一次", async ({
+    page,
+  }) => {
+    const state = await mockPanels(page, {
+      who: author,
+      payouts: summary({
+        confirmed: { count: 16, amount: "201.44" },
+        open: { count: 7, amount: "60.00" },
+        moving: 7,
+      }),
+    });
+    await openApp(page, path);
+    const tools = page.locator("[data-hb-part=author]");
+    await expect(tools.getByText("已发放 16 / 23 笔")).toBeVisible();
+    await expect.poll(() => state.sockets.length).toBe(1);
+    // Nothing is said to have moved: nothing is read, however long.
+    await page.waitForTimeout(17_000);
+    const before = state.reads.payouts;
+    expect(before).toBeLessThanOrEqual(2);
+    state.payouts = summary();
+    state.sockets[0]?.send(JSON.stringify({ type: "mine", payment: true }));
+    await expect(tools.getByText("已发放 23 笔，共 261.44 LDC")).toBeVisible({
+      timeout: 17_000,
+    });
+    expect(state.reads.payouts).toBe(before + 1);
+  });
+
+  test("结束后：名单前 20 行都发完了、后面还有在发的，实况照样连着；都发完了就不连", async ({
+    page,
+  }) => {
+    const state = await mockPanels(page, {
+      who: author,
+      count: 40,
+      activity: { status: "ended" },
+      payouts: summary({
+        confirmed: { count: 37, amount: "201.44" },
+        open: { count: 3, amount: "60.00" },
+        moving: 3,
+        claimed: 40,
+      }),
+    });
+    await openApp(page, path);
+    const tools = page.locator("[data-hb-part=author]");
+    await expect(tools.getByText("已发放 37 / 40 笔")).toBeVisible();
+    await expect.poll(() => state.sockets.length).toBe(1);
+    state.payouts = summary({ claimed: 40 });
+    await page.reload();
+    await expect(tools.getByText("已发放 23 笔，共 261.44 LDC")).toBeVisible();
+    await page.waitForTimeout(1_500);
+    expect(state.sockets.length).toBe(1);
+  });
+
+  test("🐟额红包写发出多少、还剩多少，结束后写退回多少", async ({ page }) => {
+    const state = await mockPanels(page, {
+      who: author,
+      activity: { funding: "balance" },
+      payouts: summary({ left: { amount: "238.56", returned: false } }),
+    });
+    await openApp(page, path);
+    const tools = page.locator("[data-hb-part=author]");
+    await expect(
+      tools.getByText("已发出 261.44 LDC，还剩 238.56 LDC"),
+    ).toBeVisible();
+    state.activity = { ...state.activity, status: "ended" };
+    state.payouts = summary({ left: { amount: "238.56", returned: true } });
+    await page.reload();
+    await expect(
+      tools.getByText("已发出 261.44 LDC，退回🐟额 238.56 LDC"),
+    ).toBeVisible();
+  });
+
+  test("领完以后余额才不够：红包页照样写有几份没发、到什么时候终止", async ({
+    page,
+  }) => {
+    const stopAt = new Date(Date.now() + 2 * 86_400_000).toISOString();
+    const state = await mockPanels(page, {
+      who: author,
+      activity: { status: "ended" },
+      payouts: summary({
+        confirmed: { count: 18, amount: "200.24" },
+        open: { count: 5, amount: "61.20" },
+        held: { count: 5, amount: "61.20", stopAt },
+      }),
+    });
+    await openApp(page, path);
+    const tools = page.locator("[data-hb-part=author]");
+    await expect(tools.getByText("商户余额不足，奖励发放已暂停")).toBeVisible();
+    await expect(
+      tools.getByText(
+        /有 5 份奖励（共 61\.20 LDC）因你的 Credit 余额不足暂未发放。补足余额后系统会自动继续发放；到 .+ 仍未成功，就终止发放。/,
+      ),
+    ).toBeVisible();
+    // Over the whole wait: how many ended, and the way to just those.
+    state.activity = { ...state.activity, fundsStopped: true };
+    state.payouts = summary({
+      confirmed: { count: 18, amount: "200.24" },
+      failed: { count: 5, amount: "61.20" },
+      stopped: { count: 5, amount: "61.20" },
+    });
+    await page.reload();
+    await expect(
+      tools.getByText(/5 份奖励（共 61\.20 LDC）已终止发放，不再重试。/),
+    ).toBeVisible();
+    await expect(
+      tools.getByRole("link", { name: "看发放失败的付款" }),
+    ).toHaveAttribute("href", `/🧧/${code}/🧾?filter=failed`);
+  });
+
+  test("模糊数量：真实份数只写在作者的工具条和名单的金色小字里", async ({
+    page,
+  }) => {
+    await mockPanels(page, {
+      who: author,
+      activity: { quantity: { mode: "fuzzy", level: "low" } },
+      payouts: summary(),
+    });
+    await openApp(page, path);
+    const tools = page.locator("[data-hb-part=author]");
+    await expect(tools.getByText("已领 23 / 50 份")).toBeVisible();
+    await expect(tools.getByText("别人看不到这些数")).toBeVisible();
+    await expect(page.locator("[data-hb-part=hero]")).not.toContainText("23");
+    const roster = await openRoster(page, /领取名单/);
+    await expect(
+      roster.getByRole("heading", { name: "领取名单", exact: true }),
+    ).toBeVisible();
+    await expect(
+      roster.getByText(
+        "已领 23 / 50 份，只有你能看到人数。这是你发的红包，每个人下面会多显示付款状态，只有你能看到。",
+      ),
+    ).toBeVisible();
+  });
+
+  test("付款的商户密钥没通过检查：红包页提示去更新，别的商户不算", async ({
+    page,
+  }) => {
+    const merchants = (rejected: string, usageStatus: string) => ({
+      items: [
+        {
+          id: rejected,
+          label: "旧店",
+          usageStatus,
+          clientId: "client",
+          version: 1,
+          credentialVersion: 1,
+          pausedReason: null,
+          publicationEligibility: {
+            allowed: false,
+            reason: "MERCHANT_CREDENTIALS_REJECTED",
+            credentialVersion: 1,
+          },
+          credentialVerification: { status: "rejected", reason: "invalid" },
+        },
+      ],
+      nextCursor: null,
+      currentMerchantId: null,
+      canCreate: true,
+      canSimulate: false,
+    });
+    let answer = merchants(merchantId, "legacy");
+    await page.route("**/api/me/merchants**", (route) =>
+      route.fulfill({ json: answer }),
+    );
+    await mockPanels(page, { who: author, payouts: summary() });
+    await openApp(page, path);
+    const tools = page.locator("[data-hb-part=author]");
+    await expect(tools.getByText("商户密钥未通过检查")).toBeVisible();
+    await expect(tools.getByRole("link", { name: "去更新" })).toHaveAttribute(
+      "href",
+      `/merchant/${merchantId}`,
+    );
+    answer = merchants("66666666-6666-4777-8888-999999999999", "current");
+    await page.reload();
+    await expect(tools.getByText("已发放 23 笔，共 261.44 LDC")).toBeVisible();
+    await expect(tools.getByText("商户密钥未通过检查")).toHaveCount(0);
+  });
 });
 
 test.describe("我的结果", () => {

@@ -247,6 +247,17 @@ export function liveFingerprint(row: ActivityRow | null | undefined) {
 }
 
 /**
+ * SQL: payment `p` of 红包 `a` is still on its way, or the payments job is
+ * to move it: one a claimant alone moves again is not.
+ */
+export function movingPaymentSql(p: string, a: string) {
+  return `(${p}.status IN ('pending','sending','reconciling','waiting')
+    OR (${originalPaymentSql(p)} AND ${p}.status = 'attention'
+      AND ${p}.send_block_reason = 'recipient' AND ${a}.convert_to_balance = 1)
+    OR (${refusedConversionSql(p)}))`;
+}
+
+/**
  * Who still waits on this 红包 once it is over: each person whose payment
  * is on its way, and the sender while any is. One stopped in attention
  * waits on nobody: only its claimant moves it again (payments/resend.ts),
@@ -263,10 +274,7 @@ export async function liveWaiting(
       JOIN claims c ON c.id = p.claim_id
       JOIN activities a ON a.id = c.activity_id
       WHERE c.activity_id = ? AND p.source = 'claim'
-        AND (p.status IN ('pending','sending','reconciling','waiting')
-          OR (${originalPaymentSql("p")} AND p.status = 'attention'
-            AND p.send_block_reason = 'recipient' AND a.convert_to_balance = 1)
-          OR (${refusedConversionSql("p")}))`,
+        AND ${movingPaymentSql("p", "a")}`,
   )
     .bind(activityId)
     .all<{ userId: string }>();
