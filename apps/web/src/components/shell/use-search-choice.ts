@@ -57,12 +57,19 @@ export function useSearchStep(key: string) {
   if (now !== undefined) last.current = now;
   const value = last.current;
   const left = () => router.history.location.pathname !== path;
-  const write = (next: string | null, push: boolean) => {
+  /** Whether the entry it stands on was pushed by `open`. */
+  const pushed = () =>
+    (
+      router.history.location.state as unknown as
+        | Record<string, unknown>
+        | undefined
+    )?.[`step:${key}`] === true;
+  const write = (next: string | null, push: boolean, step = push) => {
     if (left()) return;
     const url = new URL(window.location.href);
     if (next === null) url.searchParams.delete(key);
     else url.searchParams.set(key, next);
-    const state = { ...router.history.location.state, [`step:${key}`]: push };
+    const state = { ...router.history.location.state, [`step:${key}`]: step };
     if (push) router.history.push(`${url.pathname}${url.search}`, state);
     else router.history.replace(`${url.pathname}${url.search}`, state);
   };
@@ -71,14 +78,11 @@ export function useSearchStep(key: string) {
     open: (next: string) => write(next, true),
     /** Chosen without a step (a list's selection): Back leaves the page. */
     choose: (next: string | null) => write(next, false),
+    /** Another in place of the one open: `close` still closes them both. */
+    move: (next: string) => write(next, false, pushed()),
     close: () => {
       if (left()) return;
-      const pushed = (
-        router.history.location.state as unknown as
-          | Record<string, unknown>
-          | undefined
-      )?.[`step:${key}`];
-      if (pushed === true) router.history.back();
+      if (pushed()) router.history.back();
       else write(null, false);
     },
   };

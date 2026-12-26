@@ -4,6 +4,7 @@ import {
   type BalanceTransfer,
   type BalanceTransferDetail,
   type BalanceTransferParty,
+  type BalanceTransferRef,
   type CheckoutBlock,
   type CreateCheckoutInput,
   type CreateTransferInput,
@@ -11,7 +12,7 @@ import {
   type TransferDestination,
 } from "@hb/contracts";
 import { useNavigate, useRouter } from "@tanstack/react-router";
-import { Coffee, Package, Store, Wallet } from "lucide-react";
+import { ChevronRight, Coffee, Package, Store, Wallet } from "lucide-react";
 import {
   type ReactNode,
   useEffect,
@@ -33,6 +34,7 @@ import {
 } from "../../lib/balance";
 import { cn } from "../../lib/cn";
 import { goldWhenSeen } from "../../lib/gold";
+import { onLinkClick } from "../../lib/link-click";
 import { clockLabel, clockSeconds, fullTime } from "../../lib/roster-time";
 import type { SessionUser } from "../../lib/session";
 import { MoneyRow, RowIcon } from "../page/money-row";
@@ -53,6 +55,7 @@ import { AvailableLine } from "./available-line";
 import { DoneDisc } from "./order-mark";
 import { Handle, Parts } from "./parts";
 import { PlusBadge } from "./plus";
+import { ReturnDialog } from "./return-dialog";
 import {
   checkoutState,
   typedMinor,
@@ -160,10 +163,12 @@ function PartyLine({
 /**
  * What a 转账 was, before who it was with: the list and the detail's title
  * say it the same way. A 打赏 or an 额度包 is known by its own record
- * (`purpose`), not by a 备注 anyone can write.
+ * (`purpose`), not by a 备注 anyone can write. A 退回 says 转账 with it:
+ * 退回 alone is a 红包's money coming back (records.tsx).
  */
 function transferTitle(transfer: BalanceTransfer) {
   const out = transfer.direction === "out";
+  if (transfer.returnOf) return out ? "退回转账" : "收到退回的转账";
   if (transfer.purpose === "tip") return out ? "打赏" : "收到打赏";
   if (transfer.purpose === "share_pack") return out ? "买额度包" : "卖出额度包";
   if (!out) return "收到转账";
@@ -859,16 +864,26 @@ function RecipientLine({
 /**
  * One 转账 opened from 明细: everything about it, and how it is going. A
  * 打赏 has its 留言, and the way to 我的打赏 where it is with the others.
+ * One received can be sent back from here (退回), by anyone.
  */
 export function TransferDetailDialog({
   user,
   id,
   onClose,
+  onOpen,
+  returnFrom,
   onTransfer,
 }: {
   user: SessionUser;
   id: string | null;
   onClose: () => void;
+  /** To the 转账 this one returns, or a 退回 of it: here, in its place. */
+  onOpen: (id: string) => void;
+  /**
+   * One's 可用, while 转账 is on: what a 退回 comes out of. Not given over
+   * a key's own list, which has none received.
+   */
+  returnFrom?: { availableMinor: number };
   /**
    * Those who may 转账 now: opens it for the other person, once this has
    * closed. Not given over a key's own list, dialogs deep already.
@@ -880,7 +895,27 @@ export function TransferDetailDialog({
   const next = useRef<TransferPrefill | null>(null);
   if (id) kept.current = id;
   const query = useTransfer(user.id, kept.current);
-  const transfer = query.data?.transfer;
+  // From one to the other of a 退回 and its 转账: the one left stays until
+  // the other is read, rather than an empty dialog in between.
+  const last = useRef<BalanceTransferDetail | undefined>(undefined);
+  const transfer =
+    query.data?.transfer ?? (query.isError ? undefined : last.current);
+  last.current = transfer;
+  /** The one 退回 is open for: never another that Back or Forward shows. */
+  const [returning, setReturning] = useState<string | null>(null);
+  const closing = useRef<HTMLButtonElement>(null);
+  // The link pressed goes with what it was in: focus on to the dialog,
+  // which reads out what it is now.
+  const shownId = transfer?.id;
+  const focusedId = useRef<string | undefined>(undefined);
+  useEffect(() => {
+    const before = focusedId.current;
+    focusedId.current = shownId;
+    if (before && shownId && before !== shownId)
+      closing.current
+        ?.closest<HTMLElement>('[role="dialog"]')
+        ?.focus({ preventScroll: true });
+  }, [shownId]);
   // Only a 404 says it is not there. Any other failure is a read that
   // failed: with nothing shown, 重试; a failed poll (every 3 s while
   // 发放中) keeps what is shown (sweep 2026-11-21 E8).
@@ -899,6 +934,8 @@ export function TransferDetailDialog({
       onClose={onClose}
       onClosed={() => {
         kept.current = null;
+        last.current = undefined;
+        setReturning(null);
         const prefill = next.current;
         next.current = null;
         if (prefill) onTransfer?.(prefill);
@@ -934,7 +971,9 @@ export function TransferDetailDialog({
               我的打赏
             </MoreLink>
           )}
-          <Button onClick={onClose}>关闭</Button>
+          <Button ref={closing} onClick={onClose}>
+            关闭
+          </Button>
           {again && (
             <Button
               variant={retry ? "primary" : "secondary"}
@@ -946,14 +985,17 @@ export function TransferDetailDialog({
               {retry ? "再转一次" : "转给对方"}
             </Button>
           )}
+          {returnFrom && transfer && transfer.returnableMinor > 0 && (
+            <Button onClick={() => setReturning(transfer.id)}>退回</Button>
+          )}
         </>
       }
     >
       {!missing && (
-        <Swap id={transfer ? "transfer" : failed ? "failed" : "wait"}>
+        <Swap id={transfer ? transfer.id : failed ? "failed" : "wait"}>
           {transfer ? (
             <dl className="grid grid-cols-[max-content_minmax(0,1fr)] gap-x-4 gap-y-2 text-sm">
-              {transferLines(transfer).map((line) => (
+              {transferLines(transfer, onOpen).map((line) => (
                 <div key={line.label} className="contents">
                   <dt className="text-ink-3">{line.label}</dt>
                   <dd className="min-w-0 text-ink [overflow-wrap:anywhere]">
@@ -969,7 +1011,83 @@ export function TransferDetailDialog({
           )}
         </Swap>
       )}
+      {returnFrom && transfer?.direction === "in" && (
+        <ReturnDialog
+          key={transfer.id}
+          open={returning === transfer.id}
+          onClose={() => setReturning(null)}
+          // Nothing is left to 退回, and the button that opened it is gone.
+          onClosed={() => {
+            if (document.activeElement === document.body)
+              closing.current?.focus();
+          }}
+          user={user}
+          transfer={transfer}
+          availableMinor={returnFrom.availableMinor}
+        />
+      )}
     </ConfirmDialog>
+  );
+}
+
+/** The other one of a 退回 and its 转账, in words of its own. */
+function TransferLink({
+  id,
+  onOpen,
+  children,
+  end,
+}: {
+  id: string;
+  onOpen: (id: string) => void;
+  children: ReactNode;
+  /** Its last words: the arrow never goes on to a line without them. */
+  end: string;
+}) {
+  return (
+    <a
+      href={`/balance?transfer=${encodeURIComponent(id)}`}
+      onClick={(event) => onLinkClick(event, () => onOpen(id))}
+      className="-my-1 py-1 text-accent-ink tabular-nums hover:underline"
+    >
+      {children}{" "}
+      <span className="whitespace-nowrap">
+        {end}
+        <ChevronRight
+          aria-hidden="true"
+          className="ml-0.5 inline size-3.5 align-[-0.125em]"
+        />
+      </span>
+    </a>
+  );
+}
+
+/** What came back of one: each 退回, and how much in all when several. */
+function ReturnedLines({
+  returned,
+  onOpen,
+}: {
+  returned: { totalMinor: number; items: BalanceTransferRef[] };
+  onOpen: (id: string) => void;
+}) {
+  const { items, totalMinor } = returned;
+  return (
+    <span className="grid justify-items-start gap-1">
+      {items.length > 1 && (
+        <span className="tabular-nums">
+          一共 {fishText(totalMinor)} 🐟，分 {items.length} 次
+        </span>
+      )}
+      {items.map((item) => (
+        <TransferLink
+          key={item.id}
+          id={item.id}
+          onOpen={onOpen}
+          end={clockLabel(item.createdAt)}
+        >
+          {fishText(item.amountMinor)} 🐟 ·
+        </TransferLink>
+      ))}
+    </span>
   );
 }
 
@@ -997,14 +1115,18 @@ function againPrefill(transfer: BalanceTransferDetail): TransferPrefill | null {
 }
 
 /** What the dialog says of one, a line each; nothing left blank. */
-function transferLines(transfer: BalanceTransferDetail) {
+function transferLines(
+  transfer: BalanceTransferDetail,
+  onOpen: (id: string) => void,
+) {
+  const { original, returned } = transfer;
   const out = transfer.direction === "out";
   // One of its own, not what a 打赏 or an 额度包 was paid with: their 备注
   // and way of sending were the site's to write.
   const plain = transfer.purpose === "transfer";
   const lines: { label: string; value: ReactNode }[] = [
     {
-      label: out ? "转给" : "来自",
+      label: out ? (transfer.returnOf ? "退给" : "转给") : "来自",
       value: (
         <span className="flex items-start gap-2">
           <Avatar
@@ -1083,7 +1205,27 @@ function transferLines(transfer: BalanceTransferDetail) {
         <span className="text-ink-3">没有留言</span>
       ),
     });
-  if (plain && out)
+  if (original)
+    lines.push({
+      label: "退的是",
+      value: (
+        <TransferLink
+          id={original.id}
+          onOpen={onOpen}
+          end={`${fishText(original.amountMinor)} 🐟`}
+        >
+          {out
+            ? `对方 ${clockLabel(original.createdAt)} 转来的`
+            : `你 ${clockLabel(original.createdAt)} 转给对方的`}
+        </TransferLink>
+      ),
+    });
+  if (returned)
+    lines.push({
+      label: "已退回",
+      value: <ReturnedLines returned={returned} onOpen={onOpen} />,
+    });
+  if (plain && out && !transfer.returnOf)
     lines.push({
       label: "从哪转",
       value: transfer.apiKeyName ? `密钥「${transfer.apiKeyName}」` : "网页",

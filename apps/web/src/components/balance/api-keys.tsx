@@ -871,6 +871,7 @@ function KeyTransfersDialog({
         user={user}
         id={transferId}
         onClose={() => setTransferId(null)}
+        onOpen={setTransferId}
       />
     </WindowDialog>
   );

@@ -3,6 +3,7 @@ import {
   type BalanceApiKey,
   type BalanceTopup,
   type BalanceTransfer,
+  type BalanceTransferDetail,
   type BalanceWithdrawal,
   encodeActivityEmoji,
 } from "../packages/contracts/src";
@@ -94,6 +95,19 @@ function transfer(extra: Partial<BalanceTransfer> = {}): BalanceTransfer {
   };
 }
 
+/** One 转账 as its own page reads it. */
+const detail = (
+  item: BalanceTransfer,
+  extra: Partial<BalanceTransferDetail> = {},
+): BalanceTransferDetail => ({
+  ...item,
+  tip: null,
+  original: null,
+  returned: null,
+  returnableMinor: 0,
+  ...extra,
+});
+
 /** One's keys, for the page that lists them. */
 const apiKeys = (page: Page) => ({
   key: (extra: Partial<BalanceApiKey> = {}): BalanceApiKey => ({
@@ -143,6 +157,8 @@ async function mockBalance(
     openTopups?: number;
     /** 转入对所有人开放 is on (docs/topup-open-design.md). */
     topupOpen?: boolean;
+    /** 转账 is on, unless said. */
+    transferEnabled?: boolean;
     /** 明细 in place of the two below. */
     items?: unknown[];
   } = {},
@@ -172,7 +188,7 @@ async function mockBalance(
           topupDailyHintMinor: 80_000,
           withdrawMinMinor: 100,
           hongbaoEnabled: options.hongbao ?? false,
-          transferEnabled: true,
+          transferEnabled: options.transferEnabled ?? true,
           transferToCreditBlock: options.withdraw ? null : "WITHDRAW_DISABLED",
         },
         account: {
@@ -860,14 +876,13 @@ test.describe("🐟额", () => {
       if (id === tip.id)
         return route.fulfill({
           json: {
-            transfer: {
-              ...tip,
+            transfer: detail(tip, {
               tip: { message: "谢谢你的判定器", messageHidden: false },
-            },
+            }),
           },
         });
       if (id === plain.id)
-        return route.fulfill({ json: { transfer: { ...plain, tip: null } } });
+        return route.fulfill({ json: { transfer: detail(plain) } });
       return route.fulfill({
         status: 404,
         json: { error: { code: "NOT_FOUND", message: "x" } },
@@ -922,7 +937,7 @@ test.describe("🐟额", () => {
     await mockBalance(page, { withdraw: true, items });
     items.push(transferRecord(credit()));
     await page.route("**/api/me/balance/transfers/*", (route) =>
-      route.fulfill({ json: { transfer: { ...credit(), tip: null } } }),
+      route.fulfill({ json: { transfer: detail(credit()) } }),
     );
     await openApp(page, "/balance");
     const row = page.getByRole("button", { name: /^转账到 Credit 账户/ });
@@ -1177,10 +1192,9 @@ test.describe("🐟额", () => {
     await page.route("**/api/me/balance/transfers/*", (route) =>
       route.fulfill({
         json: {
-          transfer: {
-            ...(route.request().url().endsWith(failed.id) ? failed : received),
-            tip: null,
-          },
+          transfer: detail(
+            route.request().url().endsWith(failed.id) ? failed : received,
+          ),
         },
       }),
     );
@@ -1230,6 +1244,231 @@ test.describe("🐟额", () => {
     // Opened by itself, it is blank again.
     await header.getByRole("button", { name: "转账", exact: true }).click();
     await expect(dialog.getByLabel("收款人")).toHaveValue("");
+  });
+
+  test("收到的转账能退回，不用开通 PLUS：先填好能退的，越界说清楚；没收到结果再按一次还是同一笔；退完两笔互相点得到", async ({
+    page,
+  }) => {
+    await mockSession(page, { ...viewer, balance: true });
+    const received = transfer({
+      id: "44444444-3333-4444-8555-666666666666",
+      direction: "in",
+      amountMinor: 5000,
+      remark: "饭钱",
+    });
+    const returns: BalanceTransfer[] = [];
+    const options = {
+      invited: false,
+      availableMinor: 1234,
+      items: [transferRecord(received)],
+    };
+    await mockBalance(page, options);
+    const ref = ({ id, amountMinor, createdAt }: BalanceTransfer) => ({
+      id,
+      amountMinor,
+      createdAt,
+    });
+    const total = () =>
+      returns.reduce((sum, { amountMinor }) => sum + amountMinor, 0);
+    await page.route("**/api/me/balance/transfers/*", (route) => {
+      const id = new URL(route.request().url()).pathname.split("/").at(-1);
+      const made = returns.find((one) => one.id === id);
+      return route.fulfill({
+        json: {
+          transfer: made
+            ? detail(made, { original: ref(received) })
+            : detail(received, {
+                returned: returns.length
+                  ? { totalMinor: total(), items: returns.map(ref) }
+                  : null,
+                returnableMinor: received.amountMinor - total(),
+              }),
+        },
+      });
+    });
+    const sent: { requestId: string; amount: string; remark?: string }[] = [];
+    await page.route(
+      `**/api/me/balance/transfers/${received.id}/returns`,
+      (route) => {
+        sent.push(route.request().postDataJSON());
+        if (sent.length === 1)
+          return route.fulfill({ status: 502, body: "Bad Gateway" });
+        const made = transfer({
+          id: "55555555-3333-4444-8555-666666666666",
+          amountMinor: 1000,
+          remark: "多转了",
+          returnOf: received.id,
+          createdAt: Date.now(),
+        });
+        returns.push(made);
+        options.availableMinor -= made.amountMinor;
+        options.items.unshift(transferRecord(made));
+        return route.fulfill({ json: { transfer: made } });
+      },
+    );
+    await openApp(page, "/balance");
+    // Nothing else of 转账 is theirs.
+    await expect(
+      page.locator("header").getByRole("button", { name: "转账", exact: true }),
+    ).toHaveCount(0);
+    await page.getByRole("button", { name: /^收到转账 @Friend/ }).click();
+    const original = page.getByRole("dialog", {
+      name: "收到转账",
+      exact: true,
+    });
+    await expect(
+      original.getByRole("button", { name: "转给对方" }),
+    ).toHaveCount(0);
+    await original.getByRole("button", { name: "退回", exact: true }).click();
+    const dialog = page.getByRole("dialog", { name: "退回转账" });
+    await expect(dialog.getByText("新朋友 @Friend")).toBeVisible();
+    // 可用 is less than what is left of it.
+    const amount = dialog.getByLabel("数量");
+    await expect(amount).toHaveValue("12.34");
+    await expect(
+      dialog.getByText("还能退 50.00 🐟，可用 12.34 🐟"),
+    ).toBeVisible();
+    const confirm = dialog.getByRole("button", { name: /^退回/ });
+    await expect(confirm).toHaveText("退回 12.34 🐟");
+    await amount.fill("50.01");
+    await expect(dialog.getByText("最多还能退 50.00 🐟。")).toBeVisible();
+    await expect(confirm).toHaveAttribute("aria-disabled", "true");
+    await amount.fill("12.35");
+    await expect(dialog.getByText("可用只有 12.34 🐟。")).toBeVisible();
+    await dialog.getByRole("button", { name: "全部" }).click();
+    await expect(amount).toHaveValue("12.34");
+    await amount.fill("10");
+    await dialog.getByLabel("备注").fill("多转了");
+    await confirm.click();
+    const unsure =
+      "没有收到结果，这笔可能已经退回给对方了。再按一次退回会告诉你结果，不会重复退。";
+    await expect(dialog.getByText(unsure)).toBeVisible();
+    // Closed and opened again, it is still the one to ask about.
+    await dialog.getByRole("button", { name: "返回" }).click();
+    await expect(dialog).toHaveCount(0);
+    await original.getByRole("button", { name: "退回", exact: true }).click();
+    await expect(amount).toHaveValue("10");
+    await expect(dialog.getByLabel("备注")).toHaveValue("多转了");
+    await expect(dialog.getByText(unsure)).toBeVisible();
+    await confirm.click();
+    await expect(dialog.getByText("已退回给 @Friend 10.00 🐟。")).toBeVisible();
+    expect(sent).toHaveLength(2);
+    expect(sent[1]).toEqual(sent[0]);
+    expect(sent[0]).toMatchObject({ amount: "10", remark: "多转了" });
+    await dialog.getByRole("button", { name: "关闭" }).click();
+    await expect(dialog).toHaveCount(0);
+
+    // The 转账 says what went back, and the way to it: in the same place.
+    await original.getByRole("link", { name: /^10\.00 🐟/ }).click();
+    const back = page.getByRole("dialog", { name: "退回转账" });
+    await expect(back.getByText("退给")).toBeVisible();
+    await expect(back.getByText("从哪转")).toHaveCount(0);
+    await expect(
+      back.getByRole("button", { name: "退回", exact: true }),
+    ).toHaveCount(0);
+    await expect(back).toBeFocused();
+    expect(new URL(page.url()).searchParams.get("transfer")).toBe(
+      returns[0]?.id,
+    );
+    await back.getByRole("link", { name: /50\.00 🐟/ }).click();
+    await expect(original).toBeVisible();
+    // What is left is what the next one starts at.
+    await original.getByRole("button", { name: "退回", exact: true }).click();
+    await expect(amount).toHaveValue("2.34");
+    await expect(
+      dialog.getByText("还能退 40.00 🐟，可用 2.34 🐟"),
+    ).toBeVisible();
+    await dialog.getByRole("button", { name: "返回" }).click();
+    await expect(dialog).toHaveCount(0);
+    // One step of the browser's history, however many were looked at.
+    await page.goBack();
+    await expect(original).toHaveCount(0);
+    await expectPath(page, "/balance");
+    await expect(
+      page.getByRole("button", { name: /^退回转账 @Friend/ }),
+    ).toBeVisible();
+  });
+
+  test("全部退回了、或者转账关着：不给退回；对方退回来的写着退的是哪一笔，退给过的人不算最近转过", async ({
+    page,
+  }) => {
+    await mockSession(page, { ...viewer, balance: true, balancePlus: true });
+    const received = transfer({
+      id: "44444444-3333-4444-8555-666666666666",
+      direction: "in",
+    });
+    const mine = transfer({ id: "66666666-3333-4444-8555-666666666666" });
+    const sentBack = transfer({
+      id: "55555555-3333-4444-8555-666666666666",
+      returnOf: received.id,
+    });
+    const cameBack = transfer({
+      id: "77777777-3333-4444-8555-666666666666",
+      direction: "in",
+      returnOf: mine.id,
+    });
+    const options = {
+      transferEnabled: true,
+      items: [transferRecord(sentBack), transferRecord(cameBack)],
+    };
+    await mockBalance(page, options);
+    const left = { minor: 0 };
+    await page.route("**/api/me/balance/transfers/*", (route) => {
+      const id = new URL(route.request().url()).pathname.split("/").at(-1);
+      return route.fulfill({
+        json: {
+          transfer:
+            id === cameBack.id
+              ? detail(cameBack, { original: mine })
+              : detail(received, {
+                  returned: {
+                    totalMinor: 1000,
+                    items: [
+                      sentBack,
+                      { ...sentBack, id: "second", amountMinor: 300 },
+                    ],
+                  },
+                  returnableMinor: left.minor,
+                }),
+        },
+      });
+    });
+    await openApp(page, `/balance?transfer=${received.id}`);
+    const original = page.getByRole("dialog", { name: "收到转账" });
+    await expect(original.getByText("一共 10.00 🐟，分 2 次")).toBeVisible();
+    const giveBack = original.getByRole("button", {
+      name: "退回",
+      exact: true,
+    });
+    await expect(giveBack).toHaveCount(0);
+    // Something is left: there it is, unless 转账 is off.
+    left.minor = 700;
+    await openApp(page, `/balance?transfer=${received.id}`);
+    await expect(giveBack).toBeVisible();
+    options.transferEnabled = false;
+    await openApp(page, `/balance?transfer=${received.id}`);
+    await expect(original.getByText("分 2 次")).toBeVisible();
+    await expect(page.getByText("转账暂停")).toHaveCount(1);
+    await expect(giveBack).toHaveCount(0);
+    options.transferEnabled = true;
+
+    await openApp(page, "/balance?filter=transfer");
+    await page.getByRole("button", { name: /^收到退回的转账 @Friend/ }).click();
+    const back = page.getByRole("dialog", { name: "收到退回的转账" });
+    await expect(back.getByText("退的是")).toBeVisible();
+    await expect(back.getByRole("link")).toHaveAttribute(
+      "href",
+      `/balance?transfer=${mine.id}`,
+    );
+    await back.getByRole("button", { name: "关闭" }).click();
+    await expect(back).toHaveCount(0);
+    await page
+      .locator("header")
+      .getByRole("button", { name: "转账", exact: true })
+      .click();
+    const dialog = page.getByRole("dialog", { name: "转账" });
+    await expect(dialog.getByLabel("收款人")).toBeVisible();
+    await expect(dialog.getByText("最近转过")).toHaveCount(0);
   });
 
   test("转出：只填🐟，说明 Credit 站可能收分发费，越界说是哪一头，申请后跟着它发出去", async ({

@@ -15,6 +15,7 @@ import type {
   CreateTransferInput,
   CreateWithdrawalInput,
   OwnerAdjustmentInput,
+  ReturnTransferInput,
   UpdateApiKeyInput,
 } from "@hb/contracts";
 import {
@@ -211,7 +212,7 @@ function keptRecords(
 /**
  * Whom one paid lately, newest first: for 转账's 收款人. Only from what
  * 明细 has read already (nothing is asked for it), and only one's own
- * 转账, not a 打赏 or an 额度包. As it was when the form opened.
+ * 转账, not a 打赏, an 额度包 or a 退回. As it was when the form opened.
  */
 export function useRecentRecipients(userId: string) {
   const { identity } = useMerchantIdentity(userId);
@@ -222,7 +223,8 @@ export function useRecentRecipients(userId: string) {
       .flatMap((record) =>
         record.type === "transfer" &&
         record.transfer.direction === "out" &&
-        record.transfer.purpose === "transfer"
+        record.transfer.purpose === "transfer" &&
+        !record.transfer.returnOf
           ? record.transfer.counterpart
           : record.type === "checkout"
             ? record.checkout.counterpart
@@ -679,6 +681,46 @@ export function useTransferActions(userId: string) {
     onError: reread,
   });
   return { create };
+}
+
+/**
+ * 退回 of one received (§16): once. The 转账 it returns reads again too,
+ * after a failure as well: it may have been done, or more was left before.
+ */
+export function useReturnTransfer(userId: string, originalId: string) {
+  const session = useMerchantIdentity(userId);
+  const queryClient = useQueryClient();
+  const options = useCsrf();
+  const reread = useRereadAfterFailure(session);
+  const rereadOriginal = (identity: string) =>
+    queryClient.invalidateQueries({
+      queryKey: balanceKeys.transfer(identity, originalId),
+    });
+  return useMutation({
+    mutationFn: async (input: ReturnTransferInput) => {
+      const identity = session.captureIdentity() ?? "";
+      const result = await readResponse<{ transfer: BalanceTransfer }>(
+        await api.api.me.balance.transfers[":id"].returns.$post(
+          { param: { id: originalId }, json: input },
+          options,
+        ),
+      );
+      if (session.isCurrentIdentity(identity))
+        await Promise.all([
+          rereadOriginal(identity),
+          queryClient.invalidateQueries({
+            queryKey: [...balanceKeys.all(identity), "list"],
+          }),
+        ]);
+      return result;
+    },
+    onError: () => {
+      reread();
+      const identity = session.captureIdentity();
+      if (identity && session.isCurrentIdentity(identity))
+        void rereadOriginal(identity);
+    },
+  });
 }
 
 /** One 转账, read again every 3 s while one to a Credit account is 发放中. */
