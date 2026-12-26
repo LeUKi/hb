@@ -169,7 +169,7 @@ function Checkout({ user, id }: { user: SessionUser; id: string }) {
 
           <PageSection
             title="订单"
-            description="询问这笔付款时，提供本站业务号即可。"
+            description="向站长询问这笔付款时，提供本站业务号。"
           >
             <InfoList
               items={[

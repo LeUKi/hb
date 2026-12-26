@@ -302,8 +302,9 @@ export type PaymentView = {
   confirmedAt: string | null;
   /**
    * Its place while pending, in its claimant's own read of the 红包 on the
-   * site only: null when there is none to say (the line is held). Absent
-   * anywhere else, a claim's answer too: not asked.
+   * site and in its sender's 付款详情 only: null when there is none to say
+   * (the line is held). Absent anywhere else, a claim's answer too: not
+   * asked.
    */
   line?: PaymentLine | null;
   /** Its claimant may send it again until then (ISO); absent otherwise. */

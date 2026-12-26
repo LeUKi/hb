@@ -393,6 +393,128 @@ test.describe("付款记录", () => {
     await expect(page).toHaveURL(new RegExp(`/payments/${converted}$`));
   });
 
+  test("付款详情：重试很多次时，经过写第一次发送的时间和一共几次，处理记录把同样的几次合成一行", async ({
+    page,
+  }) => {
+    await mockSession(page, viewer);
+    const at = (minutes: number) =>
+      new Date(Date.now() - minutes * 60_000).toISOString();
+    const base = detail(true);
+    const id = "11111111-2222-4333-8444-777777777771";
+    const stop = new Date(Date.now() + 20 * hour).toISOString();
+    const attempt = base.payment
+      .attempts[0] as (typeof base.payment.attempts)[0];
+    const waiting: AccountPaymentDetail = {
+      ...base,
+      merchant: merchant({ pausedReason: "funds", fundsStopAt: stop }),
+      payment: {
+        ...base.payment,
+        id,
+        status: "waiting",
+        reason: "funds",
+        unknownOutcome: false,
+        nextQueryAt: null,
+        nextSendAt: at(-10),
+        firstSendAt: at(50 * 60),
+        createdAt: at(50 * 60),
+        attemptCount: 131,
+        nextAttemptsCursor: "more",
+        // A check of the order before each send, and one after the last.
+        attempts: Array.from({ length: 20 }, (_, index) => ({
+          ...attempt,
+          id: `attempt-${index}`,
+          startedAt: at(1 + index),
+          finishedAt: at(1 + index),
+          httpStatus: index % 2 ? 400 : 404,
+          operation: index % 2 ? ("send" as const) : ("query" as const),
+          outcome: index % 2 ? "rejected" : "unknown",
+          reason: "funds",
+        })),
+      },
+    };
+    await page.route(`**/api/me/payments/${id}`, (route) =>
+      route.fulfill({ json: waiting }),
+    );
+    await openApp(page, `/payments/${id}`);
+    await expect(
+      page.getByText("商户余额不足，发放已暂停", { exact: true }),
+    ).toBeVisible();
+    await expect(
+      page.getByText(
+        /^在 Credit 站补足余额后自动继续，下次尝试约在 .+。.+ 前仍不足，这笔会终止发放。$/,
+      ),
+    ).toBeVisible();
+    await expect(page.getByText("前后共发送 131 次")).toBeVisible();
+    await expect(
+      page.getByText(/^最近一次尝试仍未成功。商户余额不足，补足后自动继续/),
+    ).toBeVisible();
+    await expect(page.getByText("分发请求 10 次")).toBeVisible();
+    await expect(
+      page.getByText("商户余额不足。每次发送前都先查过原订单，没有重复付款。"),
+    ).toBeVisible();
+    await expect(page.getByText("没有查到订单")).toHaveCount(1);
+    // What was to come next then is not said of what is past.
+    await expect(page.getByText(/系统将自动重试/)).toHaveCount(0);
+  });
+
+  test("付款详情：集市应用不可用时写明换一个就能继续；排队的写前面还有几笔", async ({
+    page,
+  }) => {
+    await mockSession(page, viewer);
+    const base = detail(true);
+    const id = "11111111-2222-4333-8444-777777777772";
+    let answer: AccountPaymentDetail = {
+      ...base,
+      merchant: merchant({ id: "old", usageStatus: "legacy" }),
+      payment: {
+        ...base.payment,
+        id,
+        status: "attention",
+        reason: "configuration",
+        unknownOutcome: false,
+      },
+    };
+    await page.route(`**/api/me/payments/${id}`, (route) =>
+      route.fulfill({ json: answer }),
+    );
+    await openApp(page, `/payments/${id}`);
+    await expect(
+      page.getByText("Credit 站找不到这个集市应用的支付配置，发放已暂停。"),
+    ).toBeVisible();
+    await expect(page.getByText("换成新的集市应用后自动继续")).toBeVisible();
+    await expect(page.getByRole("link", { name: "去更换" })).toHaveAttribute(
+      "href",
+      "/merchant/old",
+    );
+
+    const pending = {
+      ...base.payment,
+      id,
+      status: "pending" as const,
+      reason: null,
+      unknownOutcome: false,
+      firstSendAt: null,
+      attempts: [],
+    };
+    answer = { ...base, payment: { ...pending, line: { ahead: 37 } } };
+    await openApp(page, `/payments/${id}`);
+    await expect(page.getByText("等待发放", { exact: true })).toBeVisible();
+    await expect(
+      page.getByText(
+        "前面还有 37 笔，按先后一笔一笔发放。系统会自动发出，不会重复付款。",
+      ),
+    ).toBeVisible();
+    answer = {
+      ...base,
+      merchant: merchant({ credentialVerification: rejected }),
+      payment: { ...pending, line: null },
+    };
+    await openApp(page, `/payments/${id}`);
+    await expect(
+      page.getByText("商户的密钥未通过检查，更新后系统会接着发放这一笔。"),
+    ).toBeVisible();
+  });
+
   test("切走再回到标签页：列表和详情都不闪骨架屏", async ({ page }) => {
     await mockSession(page, viewer);
     await mockPayments(page);
@@ -475,15 +597,14 @@ test.describe("付款记录", () => {
       page.getByRole("heading", { name: "付给 林间" }),
     ).toBeVisible();
     await expect(
-      page.getByText("这笔付款用的是更换前的集市应用，它的密钥失效了。", {
-        exact: false,
-      }),
+      page.getByText("原来集市应用的密钥未通过检查，发放已暂停。"),
     ).toBeVisible();
     await expect(
       page.getByText(
-        "Credit 站拒绝：商户的 Client ID 或密钥未通过检查，发放已暂停，等待红包作者更新",
+        "这笔付款用的是更换前的集市应用。在下面填写它现在的密钥后继续。",
       ),
     ).toBeVisible();
+    await expect(page.getByText("Credit 站拒绝：密钥未通过检查")).toBeVisible();
     await expect(
       page.getByText(
         "订单用的是更换前的 Client ID；商户现在是 new_client_2026。",

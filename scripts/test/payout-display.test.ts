@@ -17,7 +17,7 @@ import {
   payoutLabel,
   shortPaymentReason,
 } from "../../apps/web/src/lib/payment-display";
-import { paymentSteps } from "../../apps/web/src/lib/payments";
+import { paymentAttempts, paymentSteps } from "../../apps/web/src/lib/payments";
 import {
   type ActivityInput,
   type ClaimConversionView,
@@ -586,6 +586,119 @@ describe("paymentSteps with 转入🐟额", () => {
     expect(titles(detail, { admin: true }).at(-1)?.detail).toMatch(
       /^红包作者是站长，/,
     );
+  });
+});
+
+describe("a payment tried again and again", () => {
+  /** Newest first, as read: each send after a check that found no order. */
+  const tries = (count: number, from = 0): PaymentAttemptView[] =>
+    Array.from({ length: count }, (_, index) => [
+      attempt(`s${index}`, from + index * 10 + 1, {
+        reason: "funds",
+        httpStatus: index === 0 ? 402 : 400,
+      }),
+      attempt(`q${index}`, from + index * 10, {
+        operation: "query",
+        outcome: "unknown",
+        reason: "funds",
+        httpStatus: 404,
+      }),
+    ])
+      .flat()
+      .reverse();
+
+  it("starts from the first send there was, not the first of the latest 20", () => {
+    const steps = titles(
+      payment({
+        status: "waiting",
+        reason: "funds",
+        attempts: tries(10, 4000),
+        attemptCount: 131,
+        nextAttemptsCursor: "more",
+      }),
+    );
+    expect(steps[1]).toMatchObject({
+      at: Date.parse(at(1)),
+      title: "发给 Credit 站",
+      detail: "前后共发送 131 次",
+    });
+    expect(steps.at(-1)).toMatchObject({
+      at: Date.parse(at(4091)),
+      detail:
+        "最近一次尝试仍未成功。商户余额不足，补足后自动继续；3 天内仍不足则终止",
+    });
+  });
+
+  it("is one line of 处理记录, with the checks between", () => {
+    const rows = paymentAttempts(payment({ attempts: tries(10) }));
+    expect(rows).toHaveLength(2);
+    expect(rows[0]).toMatchObject({
+      action: "订单查询",
+      until: null,
+      note: "没有查到订单",
+    });
+    expect(rows[1]).toMatchObject({
+      at: Date.parse(at(1)),
+      until: Date.parse(at(91)),
+      action: "分发请求 10 次",
+      result: "请求未通过",
+      note: "商户余额不足。每次发送前都先查过原订单，没有重复付款。",
+    });
+    // 网站管理 keeps another HTTP status apart, and the full words.
+    const admin = paymentAttempts(payment({ attempts: tries(10) }), {
+      admin: true,
+    });
+    expect(admin.map((row) => row.action)).toEqual([
+      "订单查询",
+      "分发请求",
+      "订单查询",
+      "分发请求 9 次",
+    ]);
+    expect(admin[3]?.note).toBe(
+      "LDC 商户余额不足，奖励暂未发放，系统将自动重试。每次发送前都先查过原订单，没有重复付款。 · HTTP 400",
+    );
+  });
+
+  it("keeps what broke the run: another answer, a check with none", () => {
+    const rows = paymentAttempts(
+      payment({
+        attempts: [
+          attempt("a", 1, { reason: "funds" }),
+          attempt("b", 2, {
+            operation: "query",
+            outcome: "unknown",
+            reason: "timeout",
+          }),
+          attempt("c", 3, { reason: "funds" }),
+          attempt("d", 4, { reason: "throttled" }),
+          attempt("e", 5, { outcome: "succeeded", reason: null }),
+        ],
+        externalOrderId: "42",
+      }),
+    );
+    expect(rows.map((row) => [row.action, row.note])).toEqual([
+      ["分发请求", "商户余额不足"],
+      ["订单查询", "Credit 站太久没有回应"],
+      ["分发请求", "商户余额不足"],
+      ["分发请求", "请求太频繁"],
+      ["分发请求", "已在 Credit 站下单，Credit 订单号 42"],
+    ]);
+  });
+
+  it("stopped for its 集市应用: what makes it go on", () => {
+    expect(
+      titles(
+        payment({
+          status: "attention",
+          reason: "configuration",
+          attempts: [attempt("s1", 1, { reason: "configuration" })],
+        }),
+      ).at(-1),
+    ).toMatchObject({
+      title: "发放已暂停",
+      detail: "换成新的集市应用后自动继续",
+      tone: "stop",
+    });
   });
 });
 

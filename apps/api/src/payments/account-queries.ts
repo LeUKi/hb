@@ -21,6 +21,7 @@ import {
   listedStateSql,
   refusedConversionSql,
 } from "./current";
+import { paymentLine } from "./line";
 import { getMerchant } from "./merchants";
 import { merchantPaymentDetail } from "./queries";
 import { heldForRecipientSql } from "./resend-rules";
@@ -323,7 +324,12 @@ export async function accountPaymentDetail(
     getMerchant(env, row.merchant_id, authorId),
   ]);
   return {
-    payment,
+    // Waiting its turn: how many go before it, and whether they move, as its
+    // claimant reads (docs/payout-line-design.md §3).
+    payment:
+      payment.status === "pending" && !payment.convertsAfter
+        ? { ...payment, line: await paymentLine(env, taskId) }
+        : payment,
     merchant,
     activity: {
       id: row.activity_id,
