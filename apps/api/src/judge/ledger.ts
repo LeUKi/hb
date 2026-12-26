@@ -31,6 +31,7 @@ import { databaseNow } from "../activities/lifecycle";
 import { type ActivityRow, findActivity } from "../activities/storage";
 import { refundStatement } from "../balance/hongbao";
 import type { ApiBindings } from "../env";
+import { flushPaymentOutbox } from "../payments/scheduler";
 import { attemptWriteStatements } from "../runtime/attempt-cooldown";
 import {
   allowsRealClaim,
@@ -331,7 +332,8 @@ export function ledgerHongbao(
  * Settles one person (§2), in a batch: their pending is what they get, a
  * claim when it is not 0 — its share next in line, the way it reaches them
  * (🐟额 or a payment, shareStatements) — and their part marked settled at
- * `at`. `claimId` is the claim made, or null for 0.
+ * `at`. `claimId` is the claim made, or null for 0; `paymentId`, the
+ * 商户's payment made with it, if one was.
  */
 export async function settlementStatements(
   env: ApiBindings,
@@ -349,18 +351,28 @@ export async function settlementStatements(
       person.amount,
     );
   if (person.amount === 0)
-    return { claimId: null, statements: [settle(null)], merchantVersion: null };
+    return {
+      claimId: null,
+      paymentId: null,
+      statements: [settle(null)],
+      merchantVersion: null,
+    };
   const claimId = crypto.randomUUID();
   const inventoryId = crypto.randomUUID();
+  const taskId = crypto.randomUUID();
   const way = await shareStatements(env, activity, {
     claimId,
-    taskId: crypto.randomUUID(),
+    taskId,
     userId: person.userId,
     inventoryId,
     amountMinor: person.amount,
   });
   return {
     claimId,
+    paymentId:
+      activity.funding === "merchant" && activity.authorId !== person.userId
+        ? taskId
+        : null,
     merchantVersion: way.merchantVersion,
     statements: [
       env.DB.prepare(`INSERT INTO reward_inventory (id, activity_id, position, kind, ciphertext, amount_minor, created_at)
@@ -388,6 +400,20 @@ export async function isSettling(env: ApiBindings, activityId: string) {
       WHERE c.activity_id = ? AND c.protocol >= 5 AND c.settled_at IS NULL AND a.ended_at IS NOT NULL`)
       .bind(activityId)
       .first(),
+  );
+}
+
+/**
+ * While new claims are paused, a real-money 红包 settles nobody who has
+ * some pending (Stage's 🐟额红包 do, as they are claimed there:
+ * runtime/controls.ts).
+ */
+export async function settlingPaused(env: ApiBindings, activity: ActivityRow) {
+  return (
+    activity.paymentMode === "real" &&
+    activity.funding !== "points" &&
+    !stageBalanceHongbao(env, activity.funding) &&
+    !allowsRealClaim(env, await readPlatformControls(env))
   );
 }
 
@@ -427,27 +453,30 @@ export async function settleEnded(env: ApiBindings, activityId: string) {
       return true;
     }
     if (
-      activity.paymentMode === "real" &&
-      activity.funding !== "points" &&
-      // Stage's 🐟额红包 settle as they are claimed (runtime/controls.ts).
-      !stageBalanceHongbao(env, activity.funding) &&
       page.results.some((person) => person.pending > 0) &&
-      !allowsRealClaim(env, await readPlatformControls(env))
+      (await settlingPaused(env, activity))
     )
       return false;
     const at = Date.now();
     const statements = [];
-    for (const person of page.results)
-      statements.push(
-        ...(
-          await settlementStatements(env, activity, {
-            userId: person.userId,
-            amount: person.pending,
-            at,
-          })
-        ).statements,
-      );
+    let paymentId: string | null = null;
+    for (const person of page.results) {
+      const settlement = await settlementStatements(env, activity, {
+        userId: person.userId,
+        amount: person.pending,
+        at,
+      });
+      statements.push(...settlement.statements);
+      paymentId ??= settlement.paymentId;
+    }
     await env.DB.batch(statements);
+    // One of the page's wakes its 商户, which goes on to the rest itself,
+    // one at a time. 三方积分's go out with the 5-minute sweep, which also
+    // sends what a lost wake leaves.
+    if (paymentId)
+      await flushPaymentOutbox(env, paymentId).catch(() => {
+        console.error("activity_settle_wake_failed", { activityId });
+      });
   }
   return !(await isSettling(env, activityId));
 }

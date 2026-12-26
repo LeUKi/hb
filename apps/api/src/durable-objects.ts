@@ -124,7 +124,7 @@ import {
   type QueuedJudgment,
 } from "./judge/batch";
 import { admitCodeClaim } from "./judge/claims";
-import { isSettling } from "./judge/ledger";
+import { isSettling, pendingTotal, settlingPaused } from "./judge/ledger";
 import {
   type FetchRecord,
   type JudgeHooks,
@@ -626,8 +626,23 @@ export class ActivityDO extends DurableObject<ApiBindings> {
           activityId: id,
         });
       }
+      await this.settleOn(id);
       this.announce(id);
     });
+  }
+
+  /**
+   * After what may have ended a 红包 here other than a draw (its deadline, a
+   * judgment, 停用): one call settles so many people (judge/ledger.ts
+   * settleEnded), so scheduleDraw goes on with the rest, if any are left.
+   */
+  private async settleOn(id: string) {
+    try {
+      await this.scheduleDraw(id);
+    } catch {
+      // The 5-minute sweep goes on with them.
+      console.error("activity_settle_on_failed", { activityId: id });
+    }
   }
 
   /**
@@ -1273,12 +1288,15 @@ export class ActivityDO extends DurableObject<ApiBindings> {
     )
       await this.serialize(() => this.runSchedule(id));
     const alone = () =>
-      this.serialize(() =>
-        claimActivity(this.env, id, userId, input, undefined, humanVerified, {
-          ...this.claimHooks(id),
-          arrivedAt,
-        }),
-      );
+      this.serialize(
+        () =>
+          claimActivity(this.env, id, userId, input, undefined, humanVerified, {
+            ...this.claimHooks(id),
+            arrivedAt,
+          }),
+        // Past its deadline this may be what ended it, before the alarm,
+        // whatever its own answer.
+      ).finally(() => this.ctx.waitUntil(this.settleOn(id)));
     const admitted = await admitCodeClaim(
       this.env,
       id,
@@ -1375,7 +1393,10 @@ export class ActivityDO extends DurableObject<ApiBindings> {
   private claimHooks(id: string): JudgeHooks {
     return {
       paused: () => this.announce(id),
-      ended: () => this.announce(id),
+      ended: () => {
+        this.announce(id);
+        this.ctx.waitUntil(this.settleOn(id));
+      },
       moved: (userIds) => this.tellMine(userIds),
       network: {
         start: () => {
@@ -1818,12 +1839,19 @@ export class ActivityDO extends DurableObject<ApiBindings> {
   private async scheduleDraw(activityId: string) {
     const row = await findActivity(this.env, activityId);
     // 结算中 (docs/multi-prize-design.md §2): a protocol 5 红包 that has
-    // ended settles a few pages a wake, until everyone is.
+    // ended settles a few pages a wake, until everyone is. While claims are
+    // paused nobody with some pending is: left to the 5-minute sweep, not
+    // woken every moment.
     if (
       row?.participationMode === "code" &&
       row.endedAt !== null &&
       (await isSettling(this.env, activityId))
     ) {
+      if (
+        (await pendingTotal(this.env, activityId)) > 0 &&
+        (await settlingPaused(this.env, row))
+      )
+        return;
       await this.ctx.storage.put("drawActivityId", activityId);
       const due = Date.now() + 100;
       await this.syncAlarm(due);
@@ -2387,7 +2415,11 @@ export class ActivityDO extends DurableObject<ApiBindings> {
           if (operation === "stop") {
             if (typeof input.adminId !== "string")
               throw new ActivityError(400, "INVALID_ACTIVITY", "停用请求无效");
-            await stopCodeActivity(this.env, id, input.adminId);
+            try {
+              await stopCodeActivity(this.env, id, input.adminId);
+            } finally {
+              await this.settleOn(id);
+            }
             await resumePendingActivityClaims(
               this.env,
               id,
