@@ -6,6 +6,7 @@ import { useBalancePages, useWithdrawal } from "../../lib/balance";
 import type { PaymentStep } from "../../lib/payments";
 import { clockSeconds, fullTime } from "../../lib/roster-time";
 import { type SessionUser, useSessionUser } from "../../lib/session";
+import { inputAmount } from "../../lib/units";
 import { OrderMark } from "../balance/order-mark";
 import { orderRows } from "../balance/order-rows";
 import {
@@ -213,7 +214,7 @@ function Withdrawal({ user, id }: { user: SessionUser; id: string }) {
               user={user}
               settings={balance.settings}
               availableMinor={balance.account.availableMinor}
-              prefill={fishText(withdrawal.debitMinor)}
+              prefill={inputAmount(withdrawal.debitMinor)}
             />
           )}
         </Page>

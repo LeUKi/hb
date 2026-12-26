@@ -1,3 +1,4 @@
+import { formatCount } from "@hb/contracts";
 import { Bell, BellRing } from "lucide-react";
 import { motion } from "motion/react";
 import { useEffect } from "react";
@@ -171,7 +172,7 @@ function Square({ userId }: { userId: string | null }) {
                   );
                 })}
               </ul>
-              <LazyListEnd list={list} done={`共 ${total} 个`} />
+              <LazyListEnd list={list} done={`共 ${formatCount(total)} 个`} />
             </>
           )}
         </ResultLoad>
@@ -250,7 +251,8 @@ function SquareWatch() {
               transition={{ duration: durations.slide, ease }}
               className="text-sm whitespace-nowrap text-ink-3 tabular-nums"
             >
-              <RollingNumber value={waiting} /> {watchWords.waiting}
+              <RollingNumber value={formatCount(waiting)} />{" "}
+              {watchWords.waiting}
             </motion.span>
           </RevealInline>
         </div>

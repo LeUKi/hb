@@ -455,7 +455,7 @@ test.describe("加注弹窗", () => {
     ).toBeVisible();
     await box.getByLabel("加几份").fill("991");
     await expect(
-      note(page, "一个红包最多 1000 份，现在最多还能加 990 份。"),
+      note(page, "一个红包最多 1,000 份，现在最多还能加 990 份。"),
     ).toBeVisible();
     await box.getByLabel("加几份").fill("2");
     await box.getByLabel("一共多少").fill("20");

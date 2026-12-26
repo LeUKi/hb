@@ -12,6 +12,8 @@ import {
   DEADLINE_MAX_MS,
   DEFAULT_DRAW_COUNTDOWN_SECONDS,
   formatAmount,
+  formatCount,
+  formatWholeAmount,
   type HumanCheckMethod,
   JUDGE_LIMITS,
   JUDGE_NAME_LIMITS,
@@ -33,12 +35,13 @@ import {
   sameNamedPerson,
   TRUST_LEVEL_MAX,
   TRUST_LEVEL_MIN,
+  ungroupDigits,
 } from "@hb/contracts";
 import { readAddress } from "../../../../../kit/runtime/network.mjs";
 import { pageOf } from "../../../../../kit/runtime/params.mjs";
 import { durationOfSeconds } from "../../lib/hongbao";
 import { inspectPassword } from "../../lib/password-rules";
-import { amountText } from "../../lib/units";
+import { amountText, inputAmount } from "../../lib/units";
 import { noVersions } from "./judge-versions";
 
 // The 发红包 flow (/new) and the sender's 📝 编辑: one state shape, its
@@ -510,16 +513,17 @@ export function withMode(form: FormState, mode: RewardMode): FormState {
 
 const amountPattern = /^(0|[1-9]\d{0,13})(\.\d{1,2})?$/;
 
-/** An LDC amount in cents, or null when it is not a valid positive amount. */
+/**
+ * An LDC amount in cents, or null when it is not a valid positive amount;
+ * one copied off a page has its thousands separators.
+ */
 export function cents(value: string): number | null {
-  const text = value.trim();
+  const text = ungroupDigits(value.trim());
   if (!amountPattern.test(text)) return null;
   const [whole = "0", fraction = ""] = text.split(".");
   const result = Number(whole) * 100 + Number(fraction.padEnd(2, "0"));
   return result > 0 && Number.isSafeInteger(result) ? result : null;
 }
-
-export const ldc = (value: number) => (value / 100).toFixed(2);
 
 /** 报名上限: any positive whole number (contracts set no other cap). */
 function positiveInteger(value: string) {
@@ -532,7 +536,7 @@ function positiveInteger(value: string) {
 }
 
 export function count(value: string) {
-  const text = value.trim();
+  const text = ungroupDigits(value.trim());
   if (!/^\d+$/.test(text)) return null;
   const result = Number(text);
   return result >= 1 && result <= LIMITS.shares ? result : null;
@@ -717,7 +721,7 @@ export function issuesOf(
       if (count(form.fixed.count) === null)
         add(
           "hb-fixed-count",
-          `份数要在 1 到 ${LIMITS.shares.toLocaleString("en")} 之间`,
+          `份数要在 1 到 ${formatCount(LIMITS.shares)} 之间`,
         );
       break;
     case "random":
@@ -726,7 +730,7 @@ export function issuesOf(
       if (count(form.random.count) === null)
         add(
           "hb-random-count",
-          `份数要在 1 到 ${LIMITS.shares.toLocaleString("en")} 之间`,
+          `份数要在 1 到 ${formatCount(LIMITS.shares)} 之间`,
         );
       else if (offStep(total))
         add("hb-random-total", `总额要是 ${least} 的整数倍`);
@@ -737,7 +741,7 @@ export function issuesOf(
       const lines = customLines(form);
       if (lines.length === 0) add("hb-custom-lines", "至少填写一份金额");
       else if (lines.length > LIMITS.shares)
-        add("hb-custom-lines", `最多 ${LIMITS.shares.toLocaleString("en")} 份`);
+        add("hb-custom-lines", `最多 ${formatCount(LIMITS.shares)} 份`);
       else {
         const bad = lines.findIndex((line) => cents(line) === null);
         const odd = lines.findIndex((line) => offStep(cents(line)));
@@ -757,7 +761,7 @@ export function issuesOf(
       if (count(form.draw.winners) === null)
         add(
           "hb-draw-winners",
-          `获奖名额要在 1 到 ${LIMITS.shares.toLocaleString("en")} 之间`,
+          `获奖名额要在 1 到 ${formatCount(LIMITS.shares)} 之间`,
         );
       else if (offStep(total))
         add("hb-draw-pool", `奖池要是 ${least} 的整数倍`);
@@ -840,7 +844,7 @@ export function issuesOf(
     ["hb-after-end-info", "结束说明", form.afterEndInfo],
   ] as const)
     if (Array.from(text).length > LIMITS.info)
-      add(field, `${label}最多 ${LIMITS.info.toLocaleString("en")} 个字`);
+      add(field, `${label}最多 ${formatCount(LIMITS.info)} 个字`);
 
   if (!normalizeTopic(form.topic).ok)
     add("hb-topic", "请填写 LINUX DO 帖子或回复的链接");
@@ -985,7 +989,7 @@ export function formOf(activity: ManagedActivity, now = Date.now()): FormState {
             : base.timing;
   const unit =
     money.mode === "fixed"
-      ? ldc(amountToMinor(money.totalAmount) / money.count)
+      ? inputAmount(amountToMinor(money.totalAmount) / money.count)
       : "";
   const built: FormState = {
     ...base,
@@ -1184,7 +1188,7 @@ export function inputOf(
 ): ActivityInput {
   const blocked = blockedInputOf(form, saved);
   const { total, shares, unit } = plan(form);
-  const pool = ldc(total ?? 0);
+  const pool = formatAmount(total ?? 0);
   const count = shares ?? 1;
   const algorithm = (value: Algorithm) =>
     value === "bounded_mean" ? "bounded_mean_v1" : "double_mean_v1";
@@ -1196,7 +1200,7 @@ export function inputOf(
       : undefined;
   const money: LdcMoney =
     form.mode === "fixed"
-      ? { mode: "fixed", totalAmount: ldc((unit ?? 0) * count), count }
+      ? { mode: "fixed", totalAmount: formatAmount((unit ?? 0) * count), count }
       : form.mode === "random"
         ? {
             mode: "random",
@@ -1207,7 +1211,9 @@ export function inputOf(
         : form.mode === "custom"
           ? {
               mode: "custom",
-              amounts: customLines(form).map((line) => ldc(cents(line) ?? 0)),
+              amounts: customLines(form).map((line) =>
+                formatAmount(cents(line) ?? 0),
+              ),
             }
           : form.mode === "code"
             ? { mode: "code", totalAmount: pool }
@@ -1562,14 +1568,9 @@ export function wantsLargeShares(form: FormState) {
   }
 }
 
-/** An amount in 分 as whole LDC where it is whole: 800, 2000. */
-export function wholeLdc(minor: number) {
-  return formatAmount(minor).replace(/\.00$/u, "");
-}
-
 /** 每人上限 in words, for amounts over it (the form's own, with the switch). */
 function shareCapWords(cap: number, maxTotal: number | null) {
-  const whole = wholeLdc;
+  const whole = formatWholeAmount;
   const total =
     maxTotal === null ? "" : `，这样分总额最多 ${whole(maxTotal)} LDC`;
   return cap > PAYOUT_SAFE_SHARE_MINOR
@@ -1591,7 +1592,7 @@ export function withJudgeDefaults(
   const blank = (value: string) => value.trim() === "";
   const judge = { ...form.judge };
   if (rules.total?.default !== undefined && blank(judge.total))
-    judge.total = ldc(rules.total.default);
+    judge.total = inputAmount(rules.total.default);
   if (rules.prompt !== undefined && blank(judge.prompt))
     judge.prompt = rules.prompt;
   const untouched =

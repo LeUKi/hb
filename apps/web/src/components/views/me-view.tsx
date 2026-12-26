@@ -1,3 +1,4 @@
+import { formatCount, formatWholeAmount } from "@hb/contracts";
 import { useLocation, useNavigate, useRouter } from "@tanstack/react-router";
 import { useAtom } from "jotai";
 import {
@@ -37,6 +38,7 @@ import {
 import { limitedOf, useShareQuotaRead } from "../../lib/share-quota";
 import { authErrorAtom } from "../../lib/store";
 import { useMyTips } from "../../lib/tips";
+import { fullAmountText } from "../../lib/units";
 import { PersonalTokensSection } from "../account/personal-tokens";
 import { PointsKeysSection } from "../account/points-keys";
 import {
@@ -64,7 +66,6 @@ import { Bone, PageLoad, readFailed } from "../page/page-state";
 import { WeekShares } from "../quota/share-packs";
 import { useSignOut } from "../shell/identity-check";
 import { useWindowInfo } from "../shell/window-info";
-import { ldc } from "../tips/tip-card";
 import { Avatar } from "../ui/avatar";
 import { Button } from "../ui/button";
 import { ButtonLink, MoreLink } from "../ui/button-link";
@@ -400,7 +401,10 @@ function NoteLink({ href, children }: { href: string; children: ReactNode }) {
 const monthPart = (amount: string | undefined) =>
   Number(amount) > 0 && (
     <>
-      ，<span className="whitespace-nowrap">本月 {amount} LDC</span>
+      ，
+      <span className="whitespace-nowrap">
+        本月 {fullAmountText(amount ?? "")}
+      </span>
     </>
   );
 
@@ -423,9 +427,11 @@ function Totals({
     <Swap id={sent.data ? "count" : sent.isError ? "none" : "loading"}>
       {sent.data ? (
         drafts > 0 ? (
-          <NoteLink href="/history?filter=draft">草稿 {drafts} 个</NoteLink>
+          <NoteLink href="/history?filter=draft">
+            草稿 {formatCount(drafts)} 个
+          </NoteLink>
         ) : (
-          `草稿 ${drafts} 个`
+          `草稿 ${formatCount(drafts)} 个`
         )
       ) : sent.isError ? null : (
         <NoteBone />
@@ -442,7 +448,7 @@ function Totals({
             {
               label: "发出的红包",
               value: totals ? (
-                `${totals.initiatedCount} 个`
+                `${formatCount(totals.initiatedCount)} 个`
               ) : (
                 <FigureBone said />
               ),
@@ -450,7 +456,11 @@ function Totals({
             },
             {
               label: "发出的金额",
-              value: totals ? `${totals.sentAmount} LDC` : <FigureBone />,
+              value: totals ? (
+                fullAmountText(totals.sentAmount)
+              ) : (
+                <FigureBone />
+              ),
               note: totals ? (
                 <>大家领到的合计{monthPart(totals.sentThisMonth)}</>
               ) : (
@@ -459,18 +469,26 @@ function Totals({
             },
             {
               label: "参与的红包",
-              value: totals ? `${joinedCountOf(totals)} 个` : <FigureBone />,
+              value: totals ? (
+                `${formatCount(joinedCountOf(totals))} 个`
+              ) : (
+                <FigureBone />
+              ),
             },
             {
               label: "领到",
-              value: totals ? `${totals.receivedAmount} LDC` : <FigureBone />,
+              value: totals ? (
+                fullAmountText(totals.receivedAmount)
+              ) : (
+                <FigureBone />
+              ),
               // What is still on its way comes first: without it the sum
               // does not add up to what the Credit account got.
               note: !totals ? (
                 <NoteBone />
               ) : Number(totals.pendingAmount) > 0 ? (
                 <NoteLink href="/history?tab=joined&filter=waiting">
-                  其中 {totals.pendingAmount} LDC <wbr />
+                  其中 {fullAmountText(totals.pendingAmount ?? "0")} <wbr />
                   还没到账
                 </NoteLink>
               ) : (
@@ -694,8 +712,8 @@ function MeTips({
                       { label: "打赏卡", value: `${active.length} 张在用` },
                       {
                         label: "近 7 天收到",
-                        value: `${ldc(week.amountMinor)} LDC`,
-                        note: `${week.count} 次`,
+                        value: `${formatWholeAmount(week.amountMinor)} LDC`,
+                        note: `${formatCount(week.count)} 次`,
                       },
                     ]}
                   />

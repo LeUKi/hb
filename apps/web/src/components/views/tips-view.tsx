@@ -5,6 +5,7 @@ import type {
   TipMethods,
   TipRange,
 } from "@hb/contracts";
+import { formatCount } from "@hb/contracts";
 import { useNavigate, useRouter } from "@tanstack/react-router";
 import { Check, ChevronDown, X } from "lucide-react";
 import { AnimatePresence } from "motion/react";
@@ -315,7 +316,10 @@ function MyTips({ user }: { user: SessionUser }) {
                         ))}
                       </AnimatePresence>
                     </Panel>
-                    <LazyListEnd list={lazy} done={`共 ${tips.length} 条`} />
+                    <LazyListEnd
+                      list={lazy}
+                      done={`共 ${formatCount(tips.length)} 条`}
+                    />
                   </div>
                 </div>
               )}
@@ -343,13 +347,15 @@ function Received({ stats }: { stats: NonNullable<TipList["stats"]> }) {
         // a long one keeps its unit.
         className="@wide/window:grid-cols-3 [&>:last-child]:col-span-2 @wide/window:[&>:last-child]:col-span-1"
         items={[
-          { label: "次数", value: `${stats.count} 次` },
+          { label: "次数", value: `${formatCount(stats.count)} 次` },
           {
             label: "打赏的人",
-            value: `${stats.people} 人`,
+            value: `${formatCount(stats.people)} 人`,
             // Nobody knows who a guest is: 3 次 by guests alone is 0 人.
             note:
-              stats.guests > 0 ? `另有游客打赏 ${stats.guests} 次` : undefined,
+              stats.guests > 0
+                ? `另有游客打赏 ${formatCount(stats.guests)} 次`
+                : undefined,
           },
           {
             label: "合计",
@@ -438,7 +444,10 @@ function CardFilter({
                       ? "站长停用"
                       : "已停用"
                 }
-                note={[linkText(item), `近 7 天 ${item.week.count} 次`]
+                note={[
+                  linkText(item),
+                  `近 7 天 ${formatCount(item.week.count)} 次`,
+                ]
                   .filter(Boolean)
                   .join(" · ")}
                 chosen={item.code === chosen?.code}

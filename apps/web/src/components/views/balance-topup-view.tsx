@@ -12,6 +12,7 @@ import { cn } from "../../lib/cn";
 import { peekRaiseReturn } from "../../lib/raise-return";
 import { clockSeconds, fullTime } from "../../lib/roster-time";
 import { type SessionUser, useSessionUser } from "../../lib/session";
+import { inputAmount } from "../../lib/units";
 import { OrderMark } from "../balance/order-mark";
 import { orderRows } from "../balance/order-rows";
 import { topupMismatch, topupState, topupSteps } from "../balance/states";
@@ -226,7 +227,7 @@ function Topup({ user, id }: { user: SessionUser; id: string }) {
               user={user}
               settings={balance.settings}
               plusOnly={!balance.plus.topupOpen}
-              prefill={fishText(topup.creditMinor)}
+              prefill={inputAmount(topup.creditMinor)}
             />
           )}
         </Page>

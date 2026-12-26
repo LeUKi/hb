@@ -3,6 +3,7 @@ import type {
   AttemptStatisticsFilter,
   AttemptStatisticsRow,
 } from "@hb/contracts";
+import { formatCount } from "@hb/contracts";
 import { ChevronDown } from "lucide-react";
 import { useContext, useId, useRef, useState } from "react";
 import { useManagedActivity } from "../../lib/activities";
@@ -132,9 +133,9 @@ function AttemptList({
               ? 100
               : 0;
           const came = row.addedAttempts
-            ? `加了金额 ${row.addedAttempts} 次`
+            ? `加了金额 ${formatCount(row.addedAttempts)} 次`
             : hit
-              ? `${verb} ${draw ? row.matchedUsers : row.successfulClaims} 人`
+              ? `${verb} ${formatCount(draw ? row.matchedUsers : row.successfulClaims)} 人`
               : five
                 ? "没有加过金额"
                 : "";
@@ -180,7 +181,8 @@ function AttemptList({
                   </span>
                 </Squircle>
                 <span className="min-w-28 shrink-0 text-right text-xs text-ink-3 tabular-nums">
-                  {row.attempts} 次 · {row.uniqueUsers} 人
+                  {formatCount(row.attempts)} 次 ·{" "}
+                  {formatCount(row.uniqueUsers)} 人
                 </span>
               </div>
               {/* A 口令 added once it ran, tried before; or a code that
@@ -189,8 +191,8 @@ function AttemptList({
               {hit && !five && row.unmatchedAttempts > 0 && (
                 <p className="text-xs text-ink-3 tabular-nums">
                   {code
-                    ? `其中 ${row.unmatchedAttempts} 次没有发`
-                    : `其中 ${row.unmatchedAttempts} 次是在它成为口令之前`}
+                    ? `其中 ${formatCount(row.unmatchedAttempts)} 次没有发`
+                    : `其中 ${formatCount(row.unmatchedAttempts)} 次是在它成为口令之前`}
                 </p>
               )}
             </li>
@@ -252,7 +254,7 @@ function ValidPasswords({
         {item.password}
       </span>
       <span className="shrink-0 text-sm text-ink-2 tabular-nums">
-        {countOf(item)} {draw ? "人" : "份"}
+        {formatCount(countOf(item))} {draw ? "人" : "份"}
       </span>
     </li>
   );
@@ -261,7 +263,7 @@ function ValidPasswords({
       title={`每个口令${draw ? "报名" : "领取"}了多少`}
       description={
         folds
-          ? `${items.length} 个口令里有 ${used} 个${draw ? "用来报过名" : "领过"}。`
+          ? `${formatCount(items.length)} 个口令里有 ${formatCount(used)} 个${draw ? "用来报过名" : "领过"}。`
           : undefined
       }
     >
@@ -284,7 +286,7 @@ function ValidPasswords({
           aria-controls={moreId}
           onClick={() => setExpanded((current) => !current)}
         >
-          {expanded ? "收起" : `展开全部 ${items.length} 个`}
+          {expanded ? "收起" : `展开全部 ${formatCount(items.length)} 个`}
         </Button>
       )}
     </PageSection>
@@ -389,11 +391,17 @@ export function StatsView({ id, userId }: { id: string; userId: string }) {
           <Panel className="p-5">
             <Facts
               items={[
-                { label: "提交次数", value: `${first.totalAttempts} 次` },
-                { label: "提交的人", value: `${first.uniqueUsers} 人` },
+                {
+                  label: "提交次数",
+                  value: `${formatCount(first.totalAttempts)} 次`,
+                },
+                {
+                  label: "提交的人",
+                  value: `${formatCount(first.uniqueUsers)} 人`,
+                },
                 {
                   label: `成功${verb}`,
-                  value: `${draw ? (first.registeredParticipants ?? 0) : first.successfulClaims} 人`,
+                  value: `${formatCount(draw ? (first.registeredParticipants ?? 0) : first.successfulClaims)} 人`,
                 },
                 {
                   label: "猜中的比例",
@@ -448,7 +456,11 @@ export function StatsView({ id, userId }: { id: string; userId: string }) {
                     code={false}
                     arriving={arriving}
                     list={list}
-                    total={list.state === "done" ? `共 ${rows.length} 条` : ""}
+                    total={
+                      list.state === "done"
+                        ? `共 ${formatCount(rows.length)} 条`
+                        : ""
+                    }
                   />
                 )}
               </ResultLoad>

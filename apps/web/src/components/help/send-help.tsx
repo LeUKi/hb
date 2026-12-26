@@ -4,6 +4,7 @@ import {
   CLAIM_SCOPE_LIMITS,
   chargedShares,
   DEADLINE_MAX_DAYS,
+  formatCount,
   type LimitedShareQuota,
   PAYMENT_RESEND_MINUTES,
   PAYOUT_FUNDS_WAIT_DAYS,
@@ -15,7 +16,6 @@ import {
 } from "@hb/contracts";
 import { useSessionUser } from "../../lib/session";
 import { useShareQuota } from "../../lib/share-quota";
-import { shareCount } from "../../lib/share-quota-plan";
 import { Code } from "../ui/code";
 import {
   type HelpChapter,
@@ -46,7 +46,7 @@ const weekQuestion = (quota: LimitedShareQuota): HelpQuestion => ({
   a: (
     <>
       <p>
-        每周 {shareCount(quota.weekly)} 份，每周一 0:00（北京时间）重置，在
+        每周 {formatCount(quota.weekly)} 份，每周一 0:00（北京时间）重置，在
         <HelpLink to="/me">账号资料</HelpLink>
         能看到还剩多少。限时开奖按中奖名额算，代码判定红包不算份数。
       </p>
@@ -54,7 +54,7 @@ const weekQuestion = (quota: LimitedShareQuota): HelpQuestion => ({
         <li>
           <Label>截止时间</Label>：开放超过 {SHARE_BASE_DAYS} 天的，份数按天数 ÷{" "}
           {SHARE_BASE_DAYS} 算得更多：100 份开放 30 天，算{" "}
-          {shareCount(chargedShares(100, 30 * DAY_MS))} 份。
+          {formatCount(chargedShares(100, 30 * DAY_MS))} 份。
         </li>
         <li>
           <Label>没领完的</Label>
@@ -202,12 +202,12 @@ export const sendChaptersOf = (
         a: (
           <ul className="grid gap-1.5">
             <li>
-              <Label>LDC 商户</Label>：Credit 站每天最多能发 800–2000
+              <Label>LDC 商户</Label>：Credit 站每天最多能发 800–2,000
               LDC（按你在 Credit 站的等级）。总额超过 800 LDC
               时表单会提醒，超出的部分可能顺延到第二天发放，见
               <HelpLink to="/help/send#q-daily-quota">每日额度用完了</HelpLink>
               。每人最多拿 800 LDC；你的等级能发更多时，打开“单份可以超过 800
-              LDC”，每人最多 2000 LDC。超过 800
+              LDC”，每人最多 2,000 LDC。超过 800
               的一份当天额度不够时，第二天再试一次，还发不出就发放失败。
             </li>
             <li>
@@ -601,7 +601,7 @@ export const sendChaptersOf = (
       {
         id: "q-daily-quota",
         q: "提示每日额度用完了",
-        a: "Credit 站每天最多能发 800–2000 LDC（按你在 Credit 站的等级）。当天额度不够发某一笔时，这一笔等到北京时间第二天 0 点后自动再发，不用操作；比它小的几笔当天还会接着试。超过 800 LDC 的一笔第二天还发不出，就发放失败。领取不受影响；🐟额红包不经过 Credit 站，没有这个额度。",
+        a: "Credit 站每天最多能发 800–2,000 LDC（按你在 Credit 站的等级）。当天额度不够发某一笔时，这一笔等到北京时间第二天 0 点后自动再发，不用操作；比它小的几笔当天还会接着试。超过 800 LDC 的一笔第二天还发不出，就发放失败。领取不受影响；🐟额红包不经过 Credit 站，没有这个额度。",
       },
       // source: docs/redesign/07-pages.md §8 (更新原订单密钥), apps/web/src/components/views/payment-view.tsx, apps/web/src/components/views/payments-view.tsx
       {

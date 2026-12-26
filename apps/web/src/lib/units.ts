@@ -2,6 +2,14 @@
 // (🐟额红包 too, as before) or its 三方积分's, with that 最小单位's decimals;
 // long ones shortened to 万/亿/万亿, the full amount kept for the hint and
 // screen readers.
+//
+// Which one to call:
+// - what people read has thousands separators: amountText and shownAmount
+//   (long ones shortened), fullAmountText and fullAmount (exact), fishText
+//   (ui/fish.tsx) for signed 分, formatCount for the 份, 人 and 笔 beside;
+// - what stands in an input field has none: inputAmount;
+// - what goes to the API has none: formatAmount (@hb/contracts), and typed
+//   text through typedAmount.
 
 import {
   type ActivityFunding,
@@ -12,6 +20,7 @@ import {
   formatFullAmount,
   formatUnitAmount,
   LDC_UNIT,
+  ungroupDigits,
 } from "@hb/contracts";
 import { atom } from "jotai";
 
@@ -25,11 +34,14 @@ export function unitOf(activity: {
     : LDC_UNIT;
 }
 
-/** An API amount ("12.34") or 分 as a number, read to 分; null if neither. */
+/**
+ * An API amount ("12.34"), one typed or copied off a page ("1,234.50"), or
+ * 分 as a number, read to 分; null if none of them.
+ */
 export function minorOf(value: string | number) {
   if (typeof value === "number")
     return Number.isSafeInteger(value) ? value : null;
-  const text = value.trim();
+  const text = ungroupDigits(value.trim());
   const negative = text.startsWith("-");
   try {
     const minor = amountToMinor(negative ? text.slice(1) : text);
@@ -69,13 +81,34 @@ export function amountText(
   return `${shownAmount(value, unit).text} ${unit.unit}`;
 }
 
+/** "123,456,789": exact, without its unit (said beside it, or in a button). */
+export function fullAmount(
+  value: string | number,
+  unit: AmountUnit = LDC_UNIT,
+) {
+  const minor = minorOf(value);
+  return minor === null ? String(value) : formatFullAmount(minor, unit.step);
+}
+
 /** "123,456,789 星星": in full, for hints and screen readers. */
 export function fullAmountText(
   value: string | number,
   unit: AmountUnit = LDC_UNIT,
 ) {
-  const minor = minorOf(value);
-  return `${minor === null ? String(value) : formatFullAmount(minor, unit.step)} ${unit.unit}`;
+  return `${fullAmount(value, unit)} ${unit.unit}`;
+}
+
+/** 分 as they stand in an input field: plain digits, never a separator. */
+export function inputAmount(minor: number, step?: number) {
+  return formatUnitAmount(minor, step);
+}
+
+/**
+ * Typed text as the API takes it: what people copied off a page
+ * ("1,234.50") without its separators, a dot not typed on yet dropped.
+ */
+export function typedAmount(text: string) {
+  return ungroupDigits(text.trim()).replace(/\.$/, "");
 }
 
 /**

@@ -1,4 +1,5 @@
 import type { DiscoveryCard } from "@hb/contracts";
+import { formatCount } from "@hb/contracts";
 import { Navigate, useNavigate } from "@tanstack/react-router";
 import { useAtom, useSetAtom } from "jotai";
 import { ArrowUpRight, ChevronRight, SearchX } from "lucide-react";
@@ -113,10 +114,10 @@ function RedeemResults({
                 <>
                   口令{" "}
                   <span className="font-mono text-ink">{own.password}</span>{" "}
-                  匹配到 {total} 个红包
+                  匹配到 {formatCount(total)} 个红包
                 </>
               ) : (
-                `匹配到 ${total} 个红包`
+                `匹配到 ${formatCount(total)} 个红包`
               )}
               {!own && (
                 // After a reload or a change of account the 口令 is gone
@@ -129,7 +130,7 @@ function RedeemResults({
           }
           items={items}
           list={query}
-          done={`共 ${total} 个`}
+          done={`共 ${formatCount(total)} 个`}
           onOpen={(card) => {
             const status = statusOf(card);
             if (own?.claimSubmissionId && !status.ended && !mineOf(card)) {
@@ -197,7 +198,7 @@ function TopicResults({
           title="帖子里的红包"
           description={
             <>
-              {`帖子 ${topicId} · ${postNumber} 楼，共 ${total} 个红包`}
+              {`帖子 ${topicId} · ${postNumber} 楼，共 ${formatCount(total)} 个红包`}
               {/* Anyone can link a post to their 红包 (production's notice). */}
               <span className="mt-1 block text-xs text-ink-3">
                 每个红包都写明了红包作者；和帖子关联不代表楼主认可。
@@ -212,7 +213,7 @@ function TopicResults({
           }
           items={items}
           list={query}
-          done={`共 ${total} 个`}
+          done={`共 ${formatCount(total)} 个`}
           onOpen={(card) =>
             void navigate({
               to: "/🧧/$code",

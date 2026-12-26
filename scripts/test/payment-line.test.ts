@@ -50,7 +50,7 @@ describe("a place in words", () => {
   it("stops counting where the server does", () => {
     for (const timed of [true, false])
       expect(lineWords(PAYMENT_LINE_MAX, timed)?.text).toBe(
-        "前面还有 1000 笔以上",
+        "前面还有 1,000 笔以上",
       );
   });
 });

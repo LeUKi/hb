@@ -1,4 +1,5 @@
 import type { ViewerStats } from "@hb/contracts";
+import { formatCount } from "@hb/contracts";
 import { useQuery } from "@tanstack/react-query";
 import { useAtomValue } from "jotai";
 import { Eye } from "lucide-react";
@@ -122,7 +123,7 @@ function PlainCount({ count }: { count: number }) {
       <span className="hb-live-dot" aria-hidden="true" />
       <MorphLabel>
         <span>
-          <RollingNumber value={count} /> 人在看
+          <RollingNumber value={formatCount(count)} /> 人在看
         </span>
       </MorphLabel>
     </span>
@@ -161,7 +162,7 @@ function ViewersChip({
       type="button"
       className="btn btn-secondary h-9 min-w-12 flex-col gap-0 px-1.5 @wide/window:min-w-14 @wide/window:px-3"
       style={shape}
-      aria-label={`${count} ${label}`}
+      aria-label={`${formatCount(count)} ${label}`}
       aria-expanded={open}
       aria-controls={controls}
       aria-haspopup="dialog"
@@ -169,7 +170,7 @@ function ViewersChip({
     >
       <SquircleFill radius={buttonRadius.sm} />
       <span className="text-sm leading-[1.0625rem] font-semibold tracking-[-0.02em] text-ink tabular-nums">
-        <RollingNumber value={count} />
+        <RollingNumber value={formatCount(count)} />
       </span>
       <span
         className="flex items-center gap-[3px] text-[0.6875rem] leading-[0.8125rem] font-normal text-ink-2"
@@ -202,7 +203,7 @@ function Figure({
     <div className="grid min-w-0 gap-0.5">
       <p className="flex items-baseline gap-1.5 text-lg leading-6 font-semibold text-ink tabular-nums">
         {dot && <span className="hb-live-dot self-center" aria-hidden="true" />}
-        <RollingNumber value={value} />
+        <RollingNumber value={formatCount(value)} />
         {at && (
           <span className="truncate text-xs font-normal text-ink-3">{at}</span>
         )}

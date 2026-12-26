@@ -211,7 +211,7 @@ test("调整🐟额：没收到结果时，关掉再打开、再按一次还是�
   await pane.getByRole("button", { name: "调整🐟额" }).click();
   await expect(adjust.getByLabel("数量")).toHaveValue("");
   await adjust.getByLabel("数量").fill("20000");
-  await expect(adjust.getByText(/可用 0\.00 →/)).toContainText("20000.00");
+  await expect(adjust.getByText(/可用 0\.00 →/)).toContainText("20,000.00");
   await expect(adjust.getByText(/有没有多打一个 0/)).toBeVisible();
   await adjust.getByLabel("数量").fill("5");
   await expect(adjust.getByText(/有没有多打一个 0/)).toHaveCount(0);

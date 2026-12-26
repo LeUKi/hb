@@ -53,7 +53,7 @@ const guess: SquareJudge = {
   featured: true,
   bySiteOwner: false,
   network: false,
-  stats: { hongbao: 3, judged: 120, claimed: 15 },
+  stats: { hongbao: 3, judged: 1200, claimed: 15 },
 };
 const networked: SquareJudge = {
   ...guess,
@@ -423,7 +423,7 @@ test.describe("判定器广场", () => {
     await expect(card).toContainText("@maker");
     await expect(card).toContainText("猜 1–100 之间的数，猜中的领");
     await expect(card).toContainText(
-      "发过 3 个红包 · 判定 120 次 · 领到 15 人次",
+      "发过 3 个红包 · 判定 1,200 次 · 领到 15 人次",
     );
     await expect(
       card.getByRole("button", { name: "精选" }),

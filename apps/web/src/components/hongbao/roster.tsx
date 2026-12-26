@@ -1,5 +1,6 @@
 import {
   type AmountUnit,
+  formatCount,
   type JudgeChallenger,
   LDC_UNIT,
   type PaymentView,
@@ -648,7 +649,7 @@ export function ChallengerList({
                         )}
                       </span>
                       <span className="text-xs text-ink-3 tabular-nums">
-                        判定 {item.judged} 次
+                        判定 {formatCount(item.judged)} 次
                       </span>
                     </span>
                     <span className="text-right text-xs text-ink-3 tabular-nums">

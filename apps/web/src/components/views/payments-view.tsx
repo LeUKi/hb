@@ -4,6 +4,7 @@ import {
   type AccountPaymentFilter,
   type AccountPaymentGroup,
   type AccountPaymentSummary,
+  formatCount,
   type Merchant,
 } from "@hb/contracts";
 import { useNavigate } from "@tanstack/react-router";
@@ -27,6 +28,7 @@ import { useAccountPaymentPages } from "../../lib/payments";
 import { sentRecordOf } from "../../lib/records";
 import { clockLabel } from "../../lib/roster-time";
 import { type SessionUser, useSessionUser } from "../../lib/session";
+import { fullAmountText } from "../../lib/units";
 import { useOmniboxController } from "../omnibox/use-omnibox-controller";
 import {
   type LazyList,
@@ -123,7 +125,7 @@ function PaymentRow({
           </span>
         </>
       }
-      amount={`${payment.amount} LDC`}
+      amount={fullAmountText(payment.amount)}
       amountTone={payment.status === "failed" ? "quiet" : "ink"}
       status={payoutLabel(payment)}
       href={`/payments/${payment.id}`}
@@ -142,18 +144,22 @@ function GroupProgress({ group }: { group: AccountPaymentGroup }) {
   const { confirmedCount, openCount, failedCount } = group;
   const all = confirmedCount + openCount + failedCount;
   if (confirmedCount === all)
-    return <p className="text-xs text-ink-3">{all} 笔，全部已发放</p>;
+    return (
+      <p className="text-xs text-ink-3">{formatCount(all)} 笔，全部已发放</p>
+    );
   return (
     <>
       {/* Each part whole: on a phone the last ones go to a second line. */}
       <p className="flex flex-wrap gap-x-2.5 text-xs text-ink-3 tabular-nums">
         <span>
-          已发放 {confirmedCount} / {all} 笔
+          已发放 {formatCount(confirmedCount)} / {formatCount(all)} 笔
         </span>
         {openCount > 0 && (
-          <span className="text-warning">{openCount} 笔未完成</span>
+          <span className="text-warning">
+            {formatCount(openCount)} 笔未完成
+          </span>
         )}
-        {failedCount > 0 && <span>{failedCount} 笔发放失败</span>}
+        {failedCount > 0 && <span>{formatCount(failedCount)} 笔发放失败</span>}
       </p>
       {openCount > 0 && (
         <div className="pt-1">
@@ -293,16 +299,16 @@ function openNote(summary: AccountPaymentSummary, paying: Merchant[] | null) {
   const { openCount, attentionCount, heldCount } = summary;
   if (openCount === 0) return "没有未完成的付款";
   const rest = openCount - attentionCount;
-  if (rest <= 0) return `${openCount} 笔，都是发放异常`;
+  if (rest <= 0) return `${formatCount(openCount)} 笔，都是发放异常`;
   const sendable = rest > heldCount;
-  if (sendable && !paying) return `${openCount} 笔`;
+  if (sendable && !paying) return `${formatCount(openCount)} 笔`;
   const [first] = (sendable && paying) || [];
   const pausedFor = first ? merchantPausedFor(first) : null;
   if (
     sendable &&
     paying?.some((merchant) => merchantPausedFor(merchant) !== pausedFor)
   )
-    return `${openCount} 笔`;
+    return `${formatCount(openCount)} 笔`;
   const next =
     pausedFor === "funds"
       ? "等商户补足余额"
@@ -312,8 +318,8 @@ function openNote(summary: AccountPaymentSummary, paying: Merchant[] | null) {
           ? `今日额度已用完，${quotaResumeWords(first?.quotaResumeAt)}继续`
           : "系统会继续处理";
   return attentionCount > 0
-    ? `${openCount} 笔，其中 ${rest} 笔${next}`
-    : `${openCount} 笔，${next}`;
+    ? `${formatCount(openCount)} 笔，其中 ${formatCount(rest)} 笔${next}`
+    : `${formatCount(openCount)} 笔，${next}`;
 }
 
 /**
@@ -524,12 +530,12 @@ function Payments({
                   items={[
                     {
                       label: "已发放",
-                      value: `${summary.confirmedAmount} LDC`,
-                      note: `${summary.confirmedCount} 笔`,
+                      value: fullAmountText(summary.confirmedAmount),
+                      note: `${formatCount(summary.confirmedCount)} 笔`,
                     },
                     {
                       label: "未完成",
-                      value: `${summary.openAmount} LDC`,
+                      value: fullAmountText(summary.openAmount),
                       // Its words follow the merchants, read after it.
                       note: (
                         <MorphLabel fit={false}>
@@ -561,7 +567,7 @@ function Payments({
                 <Callout
                   tone="warning"
                   icon={KeyRound}
-                  title={`有 ${summary.repairableCount} 笔付款等你更新原来集市应用的密钥`}
+                  title={`有 ${formatCount(summary.repairableCount)} 笔付款等你更新原来集市应用的密钥`}
                 >
                   <span className="flex flex-wrap items-center gap-x-3 gap-y-1">
                     <span>商户换过 Client ID，原应用的密钥失效了。</span>
@@ -586,7 +592,7 @@ function Payments({
                 <Callout
                   tone="danger"
                   icon={AlertTriangle}
-                  title={`有 ${summary.attentionCount} 笔付款发放异常`}
+                  title={`有 ${formatCount(summary.attentionCount)} 笔付款发放异常`}
                 >
                   <span className="flex flex-wrap items-center gap-x-3 gap-y-1">
                     <span>已经停住，点开可以看到原因。</span>
@@ -683,7 +689,7 @@ function Payments({
                     user={user}
                     // A search always says how many it found.
                     list={q ? { ...list, paged: true } : list}
-                    done={`共 ${first?.total ?? payments.length} 笔`}
+                    done={`共 ${formatCount(first?.total ?? payments.length)} 笔`}
                   />
                 )}
               </ResultLoad>

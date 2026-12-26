@@ -1,4 +1,5 @@
 import type { TipCard, TipPaletteOption } from "@hb/contracts";
+import { formatCount, formatWholeAmount } from "@hb/contracts";
 import { useNavigate } from "@tanstack/react-router";
 import { ArrowUpRight, ChevronDown } from "lucide-react";
 import { AnimatePresence } from "motion/react";
@@ -21,7 +22,7 @@ import { ListItem, Reveal, Swap } from "../ui/reveal";
 import { radius, Squircle } from "../ui/squircle";
 import { StatusChip } from "../ui/status-chip";
 import { tipCardHeight } from "./embed";
-import { ldc, TipCardView } from "./tip-card";
+import { TipCardView } from "./tip-card";
 
 // 我的打赏's own 打赏卡 (docs/tip-design.md §7). Whoever comes back here is
 // mostly after who tipped, further down: so only one or two cards in use
@@ -71,7 +72,8 @@ function cardSummary(card: TipCard, palettes: TipPaletteOption[]) {
       .filter(Boolean)
       .join(" · "),
   ];
-  if (card.goal) parts.push(`目标 ${ldc(card.goal.amountMinor)} LDC`);
+  if (card.goal)
+    parts.push(`目标 ${formatWholeAmount(card.goal.amountMinor)} LDC`);
   if (card.showRecent && card.showTop) parts.push("最近和总榜");
   else if (card.showRecent) parts.push("最近");
   else if (card.showTop) parts.push("总榜");
@@ -86,7 +88,7 @@ export function linkText(card: TipCard) {
 }
 
 const weekText = ({ week }: TipCard) =>
-  `近 7 天 ${week.count} 次 · ${ldc(week.amountMinor)} LDC`;
+  `近 7 天 ${formatCount(week.count)} 次 · ${formatWholeAmount(week.amountMinor)} LDC`;
 
 export function OwnCards({ user, data }: { user: SessionUser; data: MyTips }) {
   const active = data.cards.filter((card) => card.active);

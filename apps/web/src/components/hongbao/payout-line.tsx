@@ -1,4 +1,5 @@
 import type { ActivityPayoutSummary } from "@hb/contracts";
+import { formatCount } from "@hb/contracts";
 import { useNavigate, useRouter } from "@tanstack/react-router";
 import { ChevronRight } from "lucide-react";
 import { senderPagePath } from "../../lib/activity-route";
@@ -36,14 +37,16 @@ export function ownNumbers(
   if (!own) return null;
   const { claimed, registered } = ownCounts(own, payouts);
   if (!view.draw)
-    return claimed > 0 ? `已领 ${claimed} / ${own.total} 份` : null;
+    return claimed > 0
+      ? `已领 ${formatCount(claimed)} / ${formatCount(own.total)} 份`
+      : null;
   if (!registered) return null;
   return view.draw.state === "completed"
-    ? `${registered} 人报名，${claimed} 人中奖`
+    ? `${formatCount(registered)} 人报名，${formatCount(claimed)} 人中奖`
     : [
-        `已报名 ${registered} 人`,
-        ...(own.limit === null ? [] : [`上限 ${own.limit} 人`]),
-        `抽 ${own.total} 人`,
+        `已报名 ${formatCount(registered)} 人`,
+        ...(own.limit === null ? [] : [`上限 ${formatCount(own.limit)} 人`]),
+        `抽 ${formatCount(own.total)} 人`,
       ].join("，");
 }
 
@@ -105,7 +108,8 @@ function Payouts({
   if (confirmed.count === all)
     return (
       <span className="py-0.5">
-        已发放 {all} 笔，共 {amountText(confirmed.amount, activity.unit)}
+        已发放 {formatCount(all)} 笔，共{" "}
+        {amountText(confirmed.amount, activity.unit)}
       </span>
     );
   return (
@@ -115,18 +119,18 @@ function Payouts({
           <ShareBar part={confirmed.count / all} />
         </span>
         <span className="shrink-0">
-          已发放 {confirmed.count} / {all} 笔
+          已发放 {formatCount(confirmed.count)} / {formatCount(all)} 笔
         </span>
       </span>
       <span className="-mr-1.5 -ml-2.5 flex shrink-0 flex-wrap">
         {open.count > 0 && (
           <PayoutLink activity={activity} filter="open">
-            {`${open.count} 笔未完成`}
+            {`${formatCount(open.count)} 笔未完成`}
           </PayoutLink>
         )}
         {failed.count > 0 && (
           <PayoutLink activity={activity} filter="failed">
-            {`${failed.count} 笔发放失败`}
+            {`${formatCount(failed.count)} 笔发放失败`}
           </PayoutLink>
         )}
       </span>

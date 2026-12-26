@@ -1,4 +1,5 @@
 import {
+  formatWholeAmount,
   TIP_LIMITS,
   type TipCard,
   type TipCardInput,
@@ -23,12 +24,13 @@ import {
   useMyTips,
   useTipCardActions,
 } from "../../lib/tips";
+import { inputAmount, typedAmount } from "../../lib/units";
 import { Callout, Page, PageHeader, PageSection, Panel } from "../page/page";
 import { PageLoad, queryLoad } from "../page/page-state";
 import { LeaveGuard } from "../shell/leave-guard";
 import { tipCardHeight } from "../tips/embed";
 import { CopyTextButton } from "../tips/own-cards";
-import { ldc, TipCardView } from "../tips/tip-card";
+import { TipCardView } from "../tips/tip-card";
 import { Button } from "../ui/button";
 import { ChoiceCards, Field, Switch, TextInput } from "../ui/field";
 import { ListItem, Reveal, Swap } from "../ui/reveal";
@@ -89,13 +91,13 @@ function formOf(card: TipCard, palettes: TipPaletteOption[]): Form {
     prompt: card.prompt,
     amounts: card.amounts.map((item, index) => ({
       id: `a${index}`,
-      amount: ldc(item.amountMinor),
+      amount: inputAmount(item.amountMinor, 100),
       label: item.label,
     })),
     defaultIndex: card.defaultIndex,
     allowOther: card.allowOther,
     goalOn: card.goal !== null,
-    goal: card.goal ? ldc(card.goal.amountMinor) : "300",
+    goal: card.goal ? inputAmount(card.goal.amountMinor, 100) : "300",
     showRecent: card.showRecent,
     showTop: card.showTop,
     link: card.link.kind,
@@ -103,13 +105,18 @@ function formOf(card: TipCard, palettes: TipPaletteOption[]): Form {
   };
 }
 
+/** What one of the 数额 may be. */
+const amountRange = `${formatWholeAmount(TIP_LIMITS.amountMinMinor)} 到 ${formatWholeAmount(TIP_LIMITS.amountMaxMinor)} LDC`;
+
 const firstPalette = (palettes: TipPaletteOption[]) =>
   palettes[0] as TipPaletteOption;
 
-const minorOf = (value: string) =>
-  /^\d{1,7}(\.\d{1,2})?$/.test(value.trim())
-    ? Math.round(Number(value.trim()) * 100)
+const minorOf = (value: string) => {
+  const typed = typedAmount(value);
+  return /^\d{1,7}(\.\d{1,2})?$/.test(typed)
+    ? Math.round(Number(typed) * 100)
     : null;
+};
 
 function inputOf(form: Form): TipCardInput {
   const standard = form.style === "standard";
@@ -119,12 +126,12 @@ function inputOf(form: Form): TipCardInput {
     palette: form.palette,
     prompt: form.prompt.trim(),
     amounts: form.amounts.map((item) => ({
-      amount: item.amount.trim(),
+      amount: typedAmount(item.amount),
       label: item.label.trim(),
     })),
     defaultIndex: Math.min(form.defaultIndex, form.amounts.length - 1),
     allowOther: form.allowOther,
-    goal: standard && form.goalOn ? form.goal.trim() : null,
+    goal: standard && form.goalOn ? typedAmount(form.goal) : null,
     showRecent: standard && form.showRecent,
     showTop: standard && form.showTop,
     link:
@@ -146,7 +153,7 @@ function problemOf(form: Form) {
         minor > TIP_LIMITS.amountMaxMinor,
     )
   )
-    return "每个数额要在 1 到 2000 LDC 之间。";
+    return `每个数额要在 ${amountRange} 之间。`;
   if (new Set(amounts).size !== amounts.length) return "数额不能重复。";
   if (
     form.amounts.some(
@@ -158,8 +165,12 @@ function problemOf(form: Form) {
     return `一句话最多 ${TIP_LIMITS.promptMax} 个字。`;
   if (form.style === "standard" && form.goalOn) {
     const goal = minorOf(form.goal);
-    if (goal === null || goal < 100 || goal > TIP_LIMITS.goalMaxMinor)
-      return "目标要在 1 到 100000 LDC 之间。";
+    if (
+      goal === null ||
+      goal < TIP_LIMITS.amountMinMinor ||
+      goal > TIP_LIMITS.goalMaxMinor
+    )
+      return `目标要在 ${formatWholeAmount(TIP_LIMITS.amountMinMinor)} 到 ${formatWholeAmount(TIP_LIMITS.goalMaxMinor)} LDC 之间。`;
   }
   if (
     form.link === "topic" &&
@@ -504,7 +515,7 @@ function EditorForm({
         </div>
         <Switch
           label="允许打赏的人自己填数额"
-          description="1 到 2000 LDC"
+          description={amountRange}
           checked={form.allowOther}
           onChange={(allowOther) => edit({ allowOther })}
         />

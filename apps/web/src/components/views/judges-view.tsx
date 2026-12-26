@@ -1,4 +1,5 @@
 import type { MyJudge } from "@hb/contracts";
+import { formatCount } from "@hb/contracts";
 import { Link, useNavigate } from "@tanstack/react-router";
 import { ChevronRight } from "lucide-react";
 import { cn } from "../../lib/cn";
@@ -70,7 +71,8 @@ function lineOf({ latest, usable, takenDown, opened }: MyJudge) {
       : `第 ${latest.n} 版`;
   return {
     version,
-    used: opened > 0 ? `开放过 ${opened} 个红包` : "还没开放过红包",
+    used:
+      opened > 0 ? `开放过 ${formatCount(opened)} 个红包` : "还没开放过红包",
   };
 }
 

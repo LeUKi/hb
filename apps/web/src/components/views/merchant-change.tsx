@@ -1,9 +1,10 @@
 // What /merchant's forms and the 发红包 form's 配置商户 window share
 // (docs/redesign/07-pages.md 发多少): the Client ID's rules, a save's
 // error in words, and 谨慎更换商户配置.
-import type {
-  MerchantChangeImpact,
-  MerchantChangePreview,
+import {
+  formatCount,
+  type MerchantChangeImpact,
+  type MerchantChangePreview,
 } from "@hb/contracts";
 import { ActivityRequestError, refused } from "../../lib/activities";
 import { Callout } from "../page/page";
@@ -101,7 +102,7 @@ export function ChangeDialog({
                 <dd
                   className={`text-base font-semibold tabular-nums ${count > 0 ? "text-ink" : "text-ink-3"}`}
                 >
-                  {count}
+                  {formatCount(count)}
                 </dd>
               </div>
             );

@@ -4,6 +4,7 @@ import type {
   JudgeNote,
   MyJudgment,
 } from "@hb/contracts";
+import { formatCount } from "@hb/contracts";
 import { useRouter } from "@tanstack/react-router";
 import { useAtomValue } from "jotai";
 import { ChevronDown, ChevronRight, X } from "lucide-react";
@@ -264,7 +265,7 @@ function StillJudging({
       <p className="px-2.5 text-xs text-ink-3">
         <MorphLabel align="start" fit={false}>
           {ahead > 0
-            ? `前面还有 ${ahead} 个人`
+            ? `前面还有 ${formatCount(ahead)} 个人`
             : network
               ? `判定器在联网，最多等 ${NETWORK_LIMITS.judgmentMs / 1000} 秒`
               : "还在判定…"}
@@ -395,7 +396,7 @@ export function JudgmentRecord({ activityId }: { activityId: string }) {
                   : ""}
           </p>
           <h3 className="px-2.5 text-xs font-medium text-ink-3">
-            <RollingText text={`我的记录 · ${total} 条`} />
+            <RollingText text={`我的记录 · ${formatCount(total)} 条`} />
           </h3>
           <ul className="flex flex-col gap-1.5">
             <AnimatePresence initial={false}>
@@ -421,7 +422,7 @@ export function JudgmentRecord({ activityId }: { activityId: string }) {
           </ul>
           <LazyListEnd
             list={list}
-            done={`共 ${total} 条`}
+            done={`共 ${formatCount(total)} 条`}
             className="px-2 pt-0.5 text-xs"
           />
         </section>
@@ -468,7 +469,7 @@ export function MyJudgments({ activityId }: { activityId: string }) {
         <section className="grid gap-2" data-hb-part="my-judgments">
           <div className="flex min-h-9 items-center justify-between gap-3">
             <h2 className="text-sm font-medium text-ink-3">
-              <RollingText text={`我的记录 · ${first.total} 条`} />
+              <RollingText text={`我的记录 · ${formatCount(first.total)} 条`} />
             </h2>
             <span className="flex items-center">
               <Privacy />
@@ -494,7 +495,7 @@ export function MyJudgments({ activityId }: { activityId: string }) {
               className="gap-0.5 justify-self-center pr-1.5"
               onClick={() => switchOverlay(router, { panel: "judgments" })}
             >
-              全部 {first.total} 条
+              全部 {formatCount(first.total)} 条
               <ChevronRight aria-hidden="true" />
             </Button>
           )}
@@ -529,7 +530,7 @@ function JudgmentsBody({
       <header className="grid gap-1 px-5 pt-4 pb-3">
         <div className="flex items-center justify-between gap-3">
           <h2 id="judgments-title" className="text-lg font-semibold text-ink">
-            我的记录 · {total} 条
+            我的记录 · {formatCount(total)} 条
           </h2>
           <Button
             variant="ghost"
@@ -567,7 +568,7 @@ function JudgmentsBody({
             ))}
           </AnimatePresence>
         </ul>
-        <LazyListEnd list={list} done={`共 ${total} 条`} />
+        <LazyListEnd list={list} done={`共 ${formatCount(total)} 条`} />
       </div>
     </>
   );

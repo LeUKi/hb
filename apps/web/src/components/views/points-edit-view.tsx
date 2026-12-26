@@ -4,7 +4,6 @@
 // call; 接入自检 against the real endpoints; then 提交审核.
 import {
   formatDisplayAmount,
-  formatStep,
   isValidStep,
   nextStep,
   normalizePointsBaseUrl,
@@ -39,7 +38,7 @@ import {
 } from "../../lib/points";
 import { clockLabel } from "../../lib/roster-time";
 import { useSessionUser } from "../../lib/session";
-import { amountText } from "../../lib/units";
+import { amountText, inputAmount } from "../../lib/units";
 import { OwnerLink } from "../help/help-doc";
 import { ActionBar } from "../hongbao-form/action-bar";
 import { Callout, Page, PageHeader, PageSection, Panel } from "../page/page";
@@ -648,8 +647,8 @@ function StepField({
   onChange: (step: number) => void;
   unit: string;
 }) {
-  const [text, setText] = useState(formatStep(value));
-  useEffect(() => setText(formatStep(value)), [value]);
+  const [text, setText] = useState(inputAmount(value, value));
+  useEffect(() => setText(inputAmount(value, value)), [value]);
   const parsed = parseUnitAmount(text, 1);
   const valid = parsed !== null && isValidStep(parsed);
   const down = nextStep(value, -1);

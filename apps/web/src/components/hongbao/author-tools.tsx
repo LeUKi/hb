@@ -1,6 +1,7 @@
 import {
   type ActivityPayoutSummary,
   type ActivityPoints,
+  formatCount,
   PAYOUT_FUNDS_WAIT_DAYS,
 } from "@hb/contracts";
 import { useNavigate } from "@tanstack/react-router";
@@ -195,7 +196,7 @@ function FundsNotices({
   const held = payouts?.held;
   const stopped = payouts?.stopped;
   const some = (total: { count: number; amount: string }) =>
-    `${total.count} 份奖励（共 ${amountText(total.amount, activity.unit)}）`;
+    `${formatCount(total.count)} 份奖励（共 ${amountText(total.amount, activity.unit)}）`;
   const failed = `${senderPagePath(activity.id, "payments")}?filter=failed`;
   return (
     <>

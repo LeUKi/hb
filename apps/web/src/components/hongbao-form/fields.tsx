@@ -1,4 +1,9 @@
-import { ACTIVITY_LIMITS, type AmountUnit, LDC_UNIT } from "@hb/contracts";
+import {
+  ACTIVITY_LIMITS,
+  type AmountUnit,
+  formatCount,
+  LDC_UNIT,
+} from "@hb/contracts";
 import { useNavigate } from "@tanstack/react-router";
 import {
   AlertTriangle,
@@ -126,7 +131,7 @@ export function counter(text: string, max: number) {
   const length = Array.from(text).length;
   return (
     <span className={length > max ? "text-danger" : undefined}>
-      {length.toLocaleString("en")} / {max.toLocaleString("en")}
+      {formatCount(length)} / {formatCount(max)}
     </span>
   );
 }
@@ -405,7 +410,7 @@ export function AmountFields({
           htmlFor="hb-custom-lines"
           hint="一行一份；最多 1,000 行。"
           error={errorOf("hb-custom-lines")}
-          aside={`${customLines(form).length} 份`}
+          aside={`${formatCount(customLines(form).length)} 份`}
         >
           <TextArea
             id="hb-custom-lines"
@@ -454,7 +459,7 @@ export function AmountFields({
             "谁领多少由判定器定"
           ) : shares !== null ? (
             <RollingText
-              text={`${shares} ${form.mode === "timed_draw" ? "个名额" : "份"}`}
+              text={`${formatCount(shares)} ${form.mode === "timed_draw" ? "个名额" : "份"}`}
             />
           ) : (
             "份数未填"
@@ -487,7 +492,7 @@ export function AmountFields({
           }
         >
           <p className="text-xs text-warning">
-            Credit 站每天最多能发 800–2000 LDC（按你在 Credit
+            Credit 站每天最多能发 800–2,000 LDC（按你在 Credit
             站的等级），超出的部分可能顺延到第二天发放。
           </p>
         </Reveal>
@@ -503,7 +508,7 @@ export function AmountFields({
           <div className="pt-2">
             <Switch
               label="单份可以超过 800 LDC"
-              description="Credit 站每天能发 800–2000 LDC，看你在 Credit 站的等级。打开后每人最多 2000 LDC。额度不够时，这一份第二天再试一次，还发不出就发放失败。"
+              description="Credit 站每天能发 800–2,000 LDC，看你在 Credit 站的等级。打开后每人最多 2,000 LDC。额度不够时，这一份第二天再试一次，还发不出就发放失败。"
               checked={form.largeShares}
               onChange={(largeShares) =>
                 update((current) => ({ ...current, largeShares }))

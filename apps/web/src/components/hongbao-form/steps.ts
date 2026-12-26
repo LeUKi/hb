@@ -1,4 +1,4 @@
-import { type AmountUnit, LDC_UNIT } from "@hb/contracts";
+import { type AmountUnit, formatCount, LDC_UNIT } from "@hb/contracts";
 import { amountText } from "../../lib/units";
 import {
   defaultTitle,
@@ -169,15 +169,15 @@ export function summaryOf(
       const rest = `${from}${amountSetting ? ` · ${amountSetting}` : ""}`;
       switch (form.mode) {
         case "fixed":
-          return `每份 ${shown(unit ?? 0)} · ${shares} 份${rest}`;
+          return `每份 ${shown(unit ?? 0)} · ${formatCount(shares ?? 0)} 份${rest}`;
         case "custom":
-          return `总额 ${shown(total)} · ${shares} 份${rest}`;
+          return `总额 ${shown(total)} · ${formatCount(shares ?? 0)} 份${rest}`;
         case "timed_draw":
-          return `奖池 ${shown(total)} · ${shares} 个名额${rest}`;
+          return `奖池 ${shown(total)} · ${formatCount(shares ?? 0)} 个名额${rest}`;
         case "code":
           return `总奖池 ${shown(total)}${rest}`;
         default:
-          return `总额 ${shown(total)} · ${shares} 份${rest}`;
+          return `总额 ${shown(total)} · ${formatCount(shares ?? 0)} 份${rest}`;
       }
     }
     case "claim": {

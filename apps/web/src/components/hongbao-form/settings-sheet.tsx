@@ -1,4 +1,8 @@
-import { type ClaimScope, normalizePageUrl } from "@hb/contracts";
+import {
+  type ClaimScope,
+  formatWholeAmount,
+  normalizePageUrl,
+} from "@hb/contracts";
 import { BookOpen, ChevronRight, X } from "lucide-react";
 import { type ReactNode, useId, useRef, useState } from "react";
 import { useAttachedPageCheck } from "../../lib/activities";
@@ -25,7 +29,6 @@ import {
   normalizeTopic,
   plan,
   randomRange,
-  wholeLdc,
 } from "./form-state";
 import { NoteEditor } from "./note-editor";
 import { BatchButton } from "./people-field";
@@ -365,7 +368,7 @@ export function SettingsSheet({
                       form.draw.fillPool
                         ? formShareCap(form) === null
                           ? "报名的人比名额少时，奖池照样全部分给报名的人。"
-                          : `报名的人比名额少时，奖池照样全部分给报名的人，每人最多 ${wholeLdc(formShareCap(form) ?? 0)} LDC，超出的不发。`
+                          : `报名的人比名额少时，奖池照样全部分给报名的人，每人最多 ${formatWholeAmount(formShareCap(form) ?? 0)} LDC，超出的不发。`
                         : "报名的人比名额少时，按原名额分好金额，只发出中奖人数那几份，其余不发。"
                     }
                     checked={form.draw.fillPool}

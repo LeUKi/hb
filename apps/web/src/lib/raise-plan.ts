@@ -1,15 +1,17 @@
 import {
   ACTIVITY_LIMITS,
   formatAmount,
+  formatCount,
   parseUnitAmount,
   RAISE_LIMITS,
   type RaiseInput,
   type RaiseKind,
   raiseMinimum,
   raiseMinimumShares,
+  ungroupDigits,
 } from "@hb/contracts";
 import type { HongbaoActivity, PublicView } from "./hongbao";
-import { minorOf, shownAmount } from "./units";
+import { minorOf, shownAmount, typedAmount } from "./units";
 
 // 加注弹窗's sums (docs/raise-design.md §1.1, §3.2): from the numbers on the
 // page and what is typed, what it would take, and what is said under each
@@ -124,8 +126,7 @@ export type RaisePlan = {
 
 const ldc = (minor: number) => shownAmount(minor).text;
 const badAmount = "金额要大于 0，最多两位小数。";
-const typedMinor = (text: string) =>
-  parseUnitAmount(text.trim().replace(/\.$/, ""));
+const typedMinor = (text: string) => parseUnitAmount(typedAmount(text));
 
 /** How many lines of 每份金额 are filled in. */
 export const raiseLines = (text: string) =>
@@ -160,8 +161,8 @@ function planAmount(facts: RaiseFacts, form: RaiseForm): RaisePlan {
     : facts.draw
       ? "加进奖池，开奖时一起分。"
       : fixed
-        ? `现在没领的 ${facts.left} 份${minor !== null && !error ? `，共扣 ${ldc(minor)} 🐟` : ""}。提交时没领的份数变少了，就按那时的份数少扣。`
-        : `按比例加到没领的 ${facts.left} 份上，原来金额大的份加得多。`;
+        ? `现在没领的 ${formatCount(facts.left)} 份${minor !== null && !error ? `，共扣 ${ldc(minor)} 🐟` : ""}。提交时没领的份数变少了，就按那时的份数少扣。`
+        : `按比例加到没领的 ${formatCount(facts.left)} 份上，原来金额大的份加得多。`;
   const done = minor !== null && !error;
   return {
     ask:
@@ -187,13 +188,13 @@ function countOf(
   text: string,
 ): { value: number | null; fits: number | null; error?: string } {
   const room = Math.max(0, ACTIVITY_LIMITS.rewards - facts.shares);
-  const clean = text.trim();
+  const clean = ungroupDigits(text.trim());
   const value = /^[1-9]\d*$/.test(clean) ? Number(clean) : null;
   if (room === 0)
     return {
       value,
       fits: null,
-      error: `这个红包已经有 ${ACTIVITY_LIMITS.rewards} 份，不能再加名额。`,
+      error: `这个红包已经有 ${formatCount(ACTIVITY_LIMITS.rewards)} 份，不能再加名额。`,
     };
   if (clean === "") return { value, fits: null };
   if (value === null)
@@ -206,7 +207,7 @@ function countOf(
     ? {
         value,
         fits: null,
-        error: `一个红包最多 ${ACTIVITY_LIMITS.rewards} 份，现在最多还能加 ${room} 份。`,
+        error: `一个红包最多 ${formatCount(ACTIVITY_LIMITS.rewards)} 份，现在最多还能加 ${formatCount(room)} 份。`,
       }
     : { value, fits: value };
 }
@@ -252,7 +253,7 @@ function planFixedShares(facts: RaiseFacts, form: RaiseForm): RaisePlan {
   const error =
     countError ??
     (count !== null && count < fewest
-      ? `每笔加注至少 1 🐟，这个红包至少加 ${fewest} 份。`
+      ? `每笔加注至少 1 🐟，这个红包至少加 ${formatCount(fewest)} 份。`
       : undefined);
   const minor = count !== null && unit > 0 && !error ? count * unit : null;
   return {
@@ -300,7 +301,7 @@ function planLines(facts: RaiseFacts, form: RaiseForm): RaisePlan {
     minor: lines.length > 0 && !error ? sum : null,
     errors: error ? { lines: error } : {},
     hints: {
-      lines: `${lines.length === 0 ? "一行一份" : `${lines.length} 份，共 ${ldc(sum)} 🐟`}。${averageText(facts)}，新加的平均不能比它低。`,
+      lines: `${lines.length === 0 ? "一行一份" : `${formatCount(lines.length)} 份，共 ${ldc(sum)} 🐟`}。${averageText(facts)}，新加的平均不能比它低。`,
     },
     field: "lines",
   };
@@ -321,7 +322,7 @@ function averageText(facts: RaiseFacts) {
 }
 
 const leastText = (facts: RaiseFacts, shares: number, least: number) =>
-  `加 ${shares} ${facts.draw ? "个" : "份"}至少要 ${ldc(least)} 🐟`;
+  `加 ${formatCount(shares)} ${facts.draw ? "个" : "份"}至少要 ${ldc(least)} 🐟`;
 
 /** More 名额 than may sign up: where the money of the rest goes. */
 function overLimitText(facts: RaiseFacts, count: number | null) {
@@ -329,8 +330,8 @@ function overLimitText(facts: RaiseFacts, count: number | null) {
   if (limit === null || count === null || facts.shares + count <= limit)
     return "";
   return facts.fillPool
-    ? `报名上限 ${limit} 人，名额比它多时，奖池由中奖的人分完。`
-    : `报名上限 ${limit} 人，多出来的名额没有人能中，那部分退回红包作者。`;
+    ? `报名上限 ${formatCount(limit)} 人，名额比它多时，奖池由中奖的人分完。`
+    : `报名上限 ${formatCount(limit)} 人，多出来的名额没有人能中，那部分退回红包作者。`;
 }
 
 /** The confirmation's question, from the request as it goes (§3.3). */
@@ -348,6 +349,6 @@ export function raiseQuestion(
     ? ldc(input.amounts.reduce((sum, each) => sum + (minorOf(each) ?? 0), 0))
     : shown(input.amount);
   return draw
-    ? `加中奖名额 ${shares} 个，共扣 ${total} 🐟？`
-    : `加名额 ${shares} 份，共扣 ${total} 🐟？`;
+    ? `加中奖名额 ${formatCount(shares)} 个，共扣 ${total} 🐟？`
+    : `加名额 ${formatCount(shares)} 份，共扣 ${total} 🐟？`;
 }

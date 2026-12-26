@@ -703,11 +703,13 @@ test.describe("🐟额", () => {
     await dialog.getByLabel("Credit 扣除").fill("100");
     await expect(dialog.getByLabel("到账")).toHaveValue("88.00");
     await dialog.getByLabel("Credit 扣除").fill("900");
-    await expect(dialog.getByText(/每天最多能花出 800–2000 LDC/)).toBeVisible();
+    await expect(
+      dialog.getByText(/每天最多能花出 800–2,000 LDC/),
+    ).toBeVisible();
     // The bounds show only once an amount is past one, and say which.
     await expect(dialog.getByText(/一笔转入/)).toHaveCount(0);
     await dialog.getByLabel("Credit 扣除").fill("2000.01");
-    await expect(dialog.getByText("一笔转入最多 2000.00 LDC。")).toBeVisible();
+    await expect(dialog.getByText("一笔转入最多 2,000.00 LDC。")).toBeVisible();
     await expect(dialog.getByText(/每天最多能花出/)).toHaveCount(0);
     await expect(
       dialog.getByRole("button", { name: "去 Credit 站确认" }),
@@ -1100,9 +1102,9 @@ test.describe("🐟额", () => {
     await header.getByRole("button", { name: "转出", exact: true }).click();
     const out = page.getByRole("dialog", { name: "转出🐟额" });
     await expect(
-      out.getByText("可用 1234.56 🐟，一笔最多 1000.00 🐟"),
+      out.getByText("可用 1,234.56 🐟，一笔最多 1,000.00 🐟"),
     ).toBeVisible();
-    await out.getByRole("button", { name: "填 1000.00" }).click();
+    await out.getByRole("button", { name: "填 1,000.00" }).click();
     await expect(out.getByLabel("转出数量")).toHaveValue("1000.00");
     await out.getByRole("button", { name: "返回" }).click();
     await expect(out).toHaveCount(0);
@@ -1110,7 +1112,7 @@ test.describe("🐟额", () => {
     await header.getByRole("button", { name: "转账", exact: true }).click();
     const dialog = page.getByRole("dialog", { name: "转账" });
     // Said once, under the amount.
-    await expect(dialog.getByText(/可用 1234.56 🐟/)).toHaveCount(1);
+    await expect(dialog.getByText(/可用 1,234\.56 🐟/)).toHaveCount(1);
     await dialog.getByRole("button", { name: "全部" }).click();
     await expect(dialog.getByLabel("数量")).toHaveValue("1234.56");
     // The answers stay in sight as the rest scrolls, and so does the amount
@@ -1126,8 +1128,50 @@ test.describe("🐟额", () => {
     );
     expect(cards[0]?.y).toBe(cards[1]?.y);
     await dialog.getByRole("button", { name: "对方的 Credit 账户" }).click();
-    await dialog.getByRole("button", { name: "填 1000.00" }).click();
+    await dialog.getByRole("button", { name: "填 1,000.00" }).click();
     await expect(dialog.getByLabel("数量")).toHaveValue("1000.00");
+  });
+
+  test("从页面上复制来的数量带千位分隔，贴进去照常认，发出去的不带", async ({
+    page,
+  }) => {
+    await mockSession(page, { ...viewer, balance: true });
+    const topups = await mockBalance(page, {
+      withdraw: true,
+      availableMinor: 123_456,
+    });
+    const asked: { amount: string }[] = [];
+    await page.route("**/api/me/balance/withdrawals", (route) => {
+      asked.push(route.request().postDataJSON());
+      return route.fulfill({ json: { withdrawal: withdrawal() } });
+    });
+    await page.route(`**/api/me/balance/withdrawals/${withdrawalId}`, (route) =>
+      route.fulfill({ json: { withdrawal: withdrawal() } }),
+    );
+    await openApp(page, "/balance");
+    const header = page.locator("header");
+    await header.getByRole("button", { name: "转入", exact: true }).click();
+    const add = page.getByRole("dialog", { name: "转入🐟额" });
+    await add.getByLabel("Credit 扣除").fill("1,234.50");
+    // The other box is worked out in plain digits.
+    await expect(add.getByLabel("到账")).toHaveValue("1086.36");
+    await add.getByRole("button", { name: "去 Credit 站确认" }).click();
+    await expectPath(page, `/balance/${topupId}`);
+    expect(topups).toEqual([
+      expect.objectContaining({ by: "debit", amount: "1234.50" }),
+    ]);
+
+    await openApp(page, "/balance");
+    await header.getByRole("button", { name: "转出", exact: true }).click();
+    const out = page.getByRole("dialog", { name: "转出🐟额" });
+    const send = out.getByRole("button", { name: "转出", exact: true });
+    // A comma that groups nothing may be a slip for a point: never 15.
+    await out.getByLabel("转出数量").fill("1,5");
+    await expect(send).toHaveAttribute("aria-disabled", "true");
+    await out.getByLabel("转出数量").fill("1,000.00");
+    await send.click();
+    await expectPath(page, `/balance/out/${withdrawalId}`);
+    expect(asked.map(({ amount }) => amount)).toEqual(["1000.00"]);
   });
 
   test("可用是负数时照实写，不能转出也不能转账", async ({ page }) => {

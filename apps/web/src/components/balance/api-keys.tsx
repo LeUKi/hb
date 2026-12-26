@@ -1,4 +1,4 @@
-import { BALANCE_LIMITS, type BalanceApiKey } from "@hb/contracts";
+import { BALANCE_LIMITS, type BalanceApiKey, formatCount } from "@hb/contracts";
 import { Link, useNavigate } from "@tanstack/react-router";
 import { ChevronRight, KeyRound, X } from "lucide-react";
 import { AnimatePresence } from "motion/react";
@@ -8,6 +8,7 @@ import { useApiKey, useApiKeyActions, useApiKeys } from "../../lib/balance";
 import { cn } from "../../lib/cn";
 import { clockLabel, clockSeconds } from "../../lib/roster-time";
 import type { SessionUser } from "../../lib/session";
+import { inputAmount, typedAmount } from "../../lib/units";
 import { LazyListEnd, useQueryLazyList } from "../page/lazy-list";
 import { MoneyRow, RowIcon } from "../page/money-row";
 import { EmptyNote, Page, PageHeader, Panel } from "../page/page";
@@ -355,7 +356,7 @@ function typedLimit(value: string) {
   return {
     minor,
     bad: !empty && (minor === null || minor <= 0),
-    amount: minor === null ? null : value.trim().replace(/\.$/, ""),
+    amount: minor === null ? null : typedAmount(value),
   };
 }
 
@@ -540,7 +541,7 @@ function KeyLimitDialog({
   const [error, setError] = useState<string | null>(null);
   const current = apiKey?.dailyLimitMinor ?? null;
   const used = apiKey?.usedTodayMinor ?? 0;
-  const value = typed ?? (current === null ? "" : fishText(current));
+  const value = typed ?? (current === null ? "" : inputAmount(current));
   const limit = typedLimit(value);
   const changed = limit.minor !== current;
   const ready = Boolean(apiKey) && changed && !limit.bad && !setLimit.isPending;
@@ -646,7 +647,7 @@ function KeyDialog({
     }
   };
   const sum = (part: { count: number; totalMinor: number }) =>
-    `${part.count} 笔 · ${fishText(part.totalMinor)} 🐟`;
+    `${formatCount(part.count)} 笔 · ${fishText(part.totalMinor)} 🐟`;
   return (
     <ConfirmDialog
       open={id !== null}
@@ -743,7 +744,7 @@ function KeyDialog({
                   className="-ml-2 gap-0.5 justify-self-start pr-1.5"
                   onClick={() => setListing(true)}
                 >
-                  用它转的 {totals.all.count} 笔
+                  用它转的 {formatCount(totals.all.count)} 笔
                   <ChevronRight aria-hidden="true" />
                 </Button>
               )}
@@ -832,7 +833,7 @@ function KeyTransfersDialog({
       <header className="grid gap-1 px-5 pt-4 pb-2">
         <div className="flex items-center justify-between gap-3">
           <h2 id={titleId} className="text-lg font-semibold text-ink">
-            用它转的 · {count} 笔
+            用它转的 · {formatCount(count)} 笔
           </h2>
           <Button
             variant="ghost"
@@ -865,7 +866,7 @@ function KeyTransfersDialog({
             />
           ))}
         </DialogRows>
-        <LazyListEnd list={list} done={`共 ${count} 笔`} />
+        <LazyListEnd list={list} done={`共 ${formatCount(count)} 笔`} />
       </div>
       <TransferDetailDialog
         user={user}

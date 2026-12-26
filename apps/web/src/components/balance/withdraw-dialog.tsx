@@ -7,6 +7,7 @@ import {
   writeFailureText,
 } from "../../lib/balance";
 import type { SessionUser } from "../../lib/session";
+import { inputAmount, typedAmount } from "../../lib/units";
 import { ConfirmDialog } from "../shell/confirm-dialog";
 import { Button } from "../ui/button";
 import { Field, isPlainEnter, TextInput } from "../ui/field";
@@ -55,12 +56,12 @@ export function WithdrawDialog({
     own ??
     once.kept()?.amount ??
     prefill ??
-    (allOnly ? fishText(availableMinor) : "");
+    (allOnly ? inputAmount(availableMinor) : "");
   const [error, setError] = useState<string | null>(null);
   const { create } = useWithdrawalActions(user.id);
   const navigate = useNavigate();
   const minor = typedMinor(typed);
-  const ask = { by: "debit" as const, amount: typed.trim().replace(/\.$/, "") };
+  const ask = { by: "debit" as const, amount: typedAmount(typed) };
   // The ask whose outcome is unknown goes again as it was: the server looks
   // its id up before it checks 可用, so 可用 read since (lower, if it went
   // through) must not hold it back (sweep 2026-11-21 E1).

@@ -1,10 +1,13 @@
 import { describe, expect, it } from "vitest";
 import {
   formatAmount,
+  formatCount,
   formatDisplayAmount,
   formatFullAmount,
+  formatSignedAmount,
   formatStep,
   formatUnitAmount,
+  formatWholeAmount,
   generateRandomAmounts,
   isValidStep,
   MAX_STEP,
@@ -12,6 +15,7 @@ import {
   parseUnitAmount,
   STEP_SERIES,
   stepDecimals,
+  ungroupDigits,
 } from "../src";
 
 describe("amounts by unit (third-party-points-design §2)", () => {
@@ -38,6 +42,40 @@ describe("amounts by unit (third-party-points-design §2)", () => {
   it("groups thousands", () => {
     expect(formatFullAmount(123456789)).toBe("1,234,567.89");
     expect(formatFullAmount(99999900, 100)).toBe("999,999");
+    expect(formatFullAmount(99999)).toBe("999.99");
+    expect(formatFullAmount(-123450)).toBe("-1,234.50");
+    expect(formatWholeAmount(200_000)).toBe("2,000");
+    expect(formatWholeAmount(123_450)).toBe("1,234.50");
+    expect(formatWholeAmount(250)).toBe("2.50");
+    expect(formatStep(MAX_STEP)).toBe("100,000,000");
+    expect([0, 999, 1000, 1234567].map(formatCount)).toEqual([
+      "0",
+      "999",
+      "1,000",
+      "1,234,567",
+    ]);
+  });
+  it("never groups what the API and an input field carry (2026-12-27)", () => {
+    expect(formatAmount(123_456_789)).toBe("1234567.89");
+    expect(formatSignedAmount(-123_456_789)).toBe("-1234567.89");
+    expect(formatUnitAmount(123_456_789)).toBe("1234567.89");
+    expect(formatUnitAmount(200_000, 100)).toBe("2000");
+  });
+  it("reads an amount copied off a page, and no comma anywhere else", () => {
+    expect(ungroupDigits("1,234.50")).toBe("1234.50");
+    expect(ungroupDigits(" 1，234，567.89 ")).toBe(" 1234567.89 ");
+    expect(ungroupDigits("12,345.")).toBe("12345.");
+    expect(ungroupDigits("-1,234")).toBe("-1234");
+    // 1,5 may be a slip for 1.5: never 15.
+    for (const text of [
+      "1,5",
+      "12,34",
+      "1,2345",
+      "1234,567",
+      ",123",
+      "1.2,345",
+    ])
+      expect(ungroupDigits(text)).toBe(text);
   });
   it("shortens from 100 万 to 万, 亿, 万亿, cutting one decimal", () => {
     expect(formatDisplayAmount(99999999).text).toBe("999,999.99");
@@ -58,6 +96,7 @@ describe("amounts by unit (third-party-points-design §2)", () => {
   it("parses typed amounts for a unit", () => {
     expect(parseUnitAmount("12.5")).toBe(1250);
     expect(parseUnitAmount("1,234.56")).toBe(123456);
+    expect(parseUnitAmount("1,5")).toBeNull();
     expect(parseUnitAmount("0")).toBeNull();
     expect(parseUnitAmount("1.234")).toBeNull();
     expect(parseUnitAmount("300", 10000)).toBe(30000);

@@ -1,4 +1,5 @@
 import type { RaiseEntry } from "@hb/contracts";
+import { formatCount } from "@hb/contracts";
 import { Plus, X } from "lucide-react";
 import { AnimatePresence } from "motion/react";
 import { cn } from "../../lib/cn";
@@ -201,7 +202,7 @@ export function RaiseList({
           </ol>
           <LazyListEnd
             list={list}
-            done={`共 ${count} 笔`}
+            done={`共 ${formatCount(count)} 笔`}
             className="min-h-0 px-6 pt-1 pb-4 text-xs"
           />
         </>

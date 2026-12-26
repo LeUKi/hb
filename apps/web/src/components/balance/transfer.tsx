@@ -9,6 +9,7 @@ import {
   type CreateCheckoutInput,
   type CreateTransferInput,
   checkoutReceipts,
+  formatCount,
   type TransferDestination,
 } from "@hb/contracts";
 import { useNavigate, useRouter } from "@tanstack/react-router";
@@ -37,6 +38,7 @@ import { goldWhenSeen } from "../../lib/gold";
 import { onLinkClick } from "../../lib/link-click";
 import { clockLabel, clockSeconds, fullTime } from "../../lib/roster-time";
 import type { SessionUser } from "../../lib/session";
+import { inputAmount, typedAmount } from "../../lib/units";
 import { MoneyRow, RowIcon } from "../page/money-row";
 import { ListSkeleton, ResultError } from "../page/page-state";
 import { ConfirmDialog } from "../shell/confirm-dialog";
@@ -177,7 +179,7 @@ function transferTitle(transfer: BalanceTransfer) {
 
 /** How much an 额度包 was: beside its name, or under it in a narrow row. */
 const packShares = (transfer: BalanceTransfer) =>
-  `${(transfer.shares ?? 0).toLocaleString("en-US")} 份`;
+  `${formatCount(transfer.shares ?? 0)} 份`;
 
 /** A 转账 in 明细: a row opens it. */
 export function TransferRow({
@@ -428,7 +430,7 @@ export function TransferDialog({
   const credit = !checkout && destination === "credit";
   const minor = typedMinor(typed);
   // What is asked for, as it is sent (each way has its own request).
-  const amount = typed.trim().replace(/\.$/, "");
+  const amount = typedAmount(typed);
   const note = remark.trim() || undefined;
   const transferAsk = recipient && {
     toUserId: recipient.userId,
@@ -1119,7 +1121,7 @@ function againPrefill(transfer: BalanceTransferDetail): TransferPrefill | null {
     return {
       username,
       destination: transfer.destination,
-      amount: fishText(transfer.amountMinor),
+      amount: inputAmount(transfer.amountMinor),
       remark: transfer.remark ?? undefined,
     };
   return { username };

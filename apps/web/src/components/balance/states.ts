@@ -6,6 +6,7 @@ import {
 } from "@hb/contracts";
 import type { PaymentStep } from "../../lib/payments";
 import { clockLabel } from "../../lib/roster-time";
+import { typedAmount } from "../../lib/units";
 import type { ChipTone } from "../ui/status-chip";
 
 // Where a 转入, a 转出 and a 转账 through 对方的收银台 stand, in the words
@@ -201,11 +202,15 @@ export function waitNote(withdrawal: BalanceWithdrawal | null) {
   }
 }
 
-/** Cents from what was typed, or null while it is not an amount yet. */
+/**
+ * Cents from what was typed, or null while it is not an amount yet. The
+ * same text goes to the API as typedAmount, never as it was typed.
+ */
 export function typedMinor(value: string) {
-  if (!/^\d{1,7}(\.\d{0,2})?$/.test(value.trim())) return null;
+  const amount = typedAmount(value);
+  if (!/^\d{1,7}(\.\d{1,2})?$/.test(amount)) return null;
   try {
-    return amountToMinor(value.trim().replace(/\.$/, ""));
+    return amountToMinor(amount);
   } catch {
     return null;
   }

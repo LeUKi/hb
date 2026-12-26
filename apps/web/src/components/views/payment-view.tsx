@@ -1,5 +1,6 @@
 import {
   type AccountPaymentDetail,
+  formatCount,
   type Merchant,
   type MerchantPaymentDetail,
   PAYMENT_LINE_MAX,
@@ -55,6 +56,7 @@ import {
   openingLabel,
 } from "../../lib/roster-time";
 import { type SessionUser, useIdentity } from "../../lib/session";
+import { fullAmount } from "../../lib/units";
 import { useOmniboxController } from "../omnibox/use-omnibox-controller";
 import {
   Callout,
@@ -265,7 +267,7 @@ function ConversionNote({
           icon: CheckCircle2,
           tone: "success" as const,
           title: "已转入对方的🐟额",
-          text: `${missing}。${admin ? "红包作者" : "你"}是站长，这份奖励不经过 Credit 站，系统已直接给对方的🐟额记 ${conversion.credit} 🐟。`,
+          text: `${missing}。${admin ? "红包作者" : "你"}是站长，这份奖励不经过 Credit 站，系统已直接给对方的🐟额记 ${fullAmount(conversion.credit)} 🐟。`,
           other: "",
         }
       : conversion.role === "original"
@@ -278,7 +280,7 @@ function ConversionNote({
         : {
             icon: Info,
             title: "改发到对方的🐟额",
-            text: `${missing}。按这个红包的设置，这份奖励由${admin ? "红包作者" : "你"}的商户发给站长的 Credit 账户，Credit 站确认后系统给对方的🐟额记 ${conversion.credit} 🐟。`,
+            text: `${missing}。按这个红包的设置，这份奖励由${admin ? "红包作者" : "你"}的商户发给站长的 Credit 账户，Credit 站确认后系统给对方的🐟额记 ${fullAmount(conversion.credit)} 🐟。`,
             other: "原来的付款",
           };
   return (
@@ -366,7 +368,9 @@ function PendingNote({
   const line = payment.line;
   const ahead = line?.ahead ?? 0;
   const before =
-    ahead >= PAYMENT_LINE_MAX ? `${PAYMENT_LINE_MAX} 笔以上` : `${ahead} 笔`;
+    ahead >= PAYMENT_LINE_MAX
+      ? `${formatCount(PAYMENT_LINE_MAX)} 笔以上`
+      : `${formatCount(ahead)} 笔`;
   return (
     // Its turn, and nothing moves: the payment before it is the 站长's to look
     // at (in no line any more), or sends are stopped. Not known here which.
@@ -789,7 +793,7 @@ function PaymentPage({
                 />
               </p>
               <p className="shrink-0 text-2xl font-semibold text-ink tabular-nums">
-                <RollingText arrive text={payment.amount} />
+                <RollingText arrive text={fullAmount(payment.amount)} />
                 <span className="ml-1 text-sm font-medium text-ink-3">LDC</span>
               </p>
             </div>

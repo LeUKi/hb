@@ -1,5 +1,6 @@
-import { BALANCE_LIMITS, formatSignedAmount, TIP_LIMITS } from "@hb/contracts";
+import { BALANCE_LIMITS, TIP_LIMITS } from "@hb/contracts";
 import { useSessionUser } from "../../lib/session";
+import { fishText } from "../ui/fish";
 import {
   type HelpChapter,
   HelpDoc,
@@ -14,7 +15,7 @@ import {
 // (docs/topup-open-design.md §3.6). The ids are the same either way.
 
 /** “1.00”, as 🐟额 writes its numbers. */
-const fish = formatSignedAmount;
+const fish = fishText;
 /** An invitation's link lasts this many days. */
 const inviteDays = BALANCE_LIMITS.inviteLifetimeMs / 86_400_000;
 /** A 转入, and a payment at someone's 收银台: what Credit 站 takes for one. */

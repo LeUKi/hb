@@ -130,7 +130,10 @@ export function quoteConversion(
   return quoteTopup(percent, { debitMinor: amountMinor });
 }
 
-/** Signed cents as "12.34" or "-12.34" (formatAmount takes no negatives). */
+/**
+ * Signed cents as an API carries them, "1234.50" or "-12.34" (formatAmount
+ * takes no negatives); what people read is formatFullAmount's (amount.ts).
+ */
 export function formatSignedAmount(minor: number) {
   if (!Number.isSafeInteger(minor)) throw new Error("Invalid amount");
   const sign = minor < 0 ? "-" : "";

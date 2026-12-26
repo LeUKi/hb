@@ -1,4 +1,5 @@
 import type { MyStanding } from "@hb/contracts";
+import { formatCount } from "@hb/contracts";
 import { useEffect, useRef, useState } from "react";
 import { haptic } from "../../lib/haptics";
 import {
@@ -120,7 +121,7 @@ export function sealOf({
               ? code
                 ? "正在判定…"
                 : queue && queue.ahead > 0
-                  ? `排队中，前面还有 ${queue.ahead} 人${
+                  ? `排队中，前面还有 ${formatCount(queue.ahead)} 人${
                       queue.seconds ? `，大约 ${queue.seconds} 秒` : ""
                     }`
                   : waiting

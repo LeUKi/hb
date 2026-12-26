@@ -1,6 +1,7 @@
 // 从哪发 (docs/redesign/07-pages.md 发多少): the line under the cards, one
 // look for every source — where the chosen one stands, and one button on
 // its right that fixes or manages it.
+
 import type { Merchant } from "@hb/contracts";
 import { KeyRound, Store, Wallet } from "lucide-react";
 import { type ReactNode, useState } from "react";
@@ -10,8 +11,8 @@ import { useSessionUser } from "../../lib/session";
 import { useOmniboxController } from "../omnibox/use-omnibox-controller";
 import { Button } from "../ui/button";
 import { ButtonLink } from "../ui/button-link";
+import { fishText } from "../ui/fish";
 import { Swap } from "../ui/reveal";
-import { ldc } from "./form-state";
 import { MerchantDialog } from "./merchant-dialog";
 
 export type LineTone = "ok" | "warn" | "loading";
@@ -204,8 +205,8 @@ export function FishLine({ total }: { total: number | null }) {
     error: "读不到你的🐟额，请稍后再试",
     off: "🐟额红包暂时关闭，换个来源才能发",
     none: "🐟额里没有可用的🐟",
-    short: `可用只有 ${ldc(available)} 🐟，不够发这个红包`,
-    ok: `可用 ${ldc(available)} 🐟`,
+    short: `可用只有 ${fishText(available)} 🐟，不够发这个红包`,
+    ok: `可用 ${fishText(available)} 🐟`,
   }[state];
   return (
     <FundingLine

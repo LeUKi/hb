@@ -1,4 +1,5 @@
 import type { MyRaise } from "@hb/contracts";
+import { formatCount } from "@hb/contracts";
 import { LayoutGrid, Plus } from "lucide-react";
 import { AnimatePresence } from "motion/react";
 import { useEffect, useRef, useState } from "react";
@@ -450,7 +451,7 @@ function History({ user }: { user: SessionUser }) {
                 <LazyListEnd
                   // A search always says how many it found.
                   list={sentSearch ? { ...list, paged: true } : list}
-                  done={`${sentSearch ? "找到" : "共"} ${sentTotal} 个`}
+                  done={`${sentSearch ? "找到" : "共"} ${formatCount(sentTotal)} 个`}
                 />
               </>
             )
@@ -466,7 +467,10 @@ function History({ user }: { user: SessionUser }) {
                   ))}
                 </AnimatePresence>
               </Panel>
-              <LazyListEnd list={list} done={`共 ${raisedCount} 笔`} />
+              <LazyListEnd
+                list={list}
+                done={`共 ${formatCount(raisedCount)} 笔`}
+              />
             </>
           ) : joinedRecords.length === 0 && joinedSearch ? (
             <NothingFound filtered={joinedFilter !== "all"} />
@@ -505,7 +509,7 @@ function History({ user }: { user: SessionUser }) {
               </Panel>
               <LazyListEnd
                 list={joinedSearch ? { ...list, paged: true } : list}
-                done={`${joinedSearch ? "找到" : "共"} ${joinedTotal} 个`}
+                done={`${joinedSearch ? "找到" : "共"} ${formatCount(joinedTotal)} 个`}
               />
             </>
           )}

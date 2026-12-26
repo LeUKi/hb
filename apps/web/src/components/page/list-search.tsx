@@ -1,3 +1,4 @@
+import { formatCount } from "@hb/contracts";
 import type { useSearchText } from "../shell/use-search-text";
 import { SearchBox } from "../views/admin/admin-frame";
 
@@ -27,7 +28,7 @@ export function ListSearch({
         {!search.q || typeof found !== "number"
           ? ""
           : found > 0
-            ? `找到 ${found} 个`
+            ? `找到 ${formatCount(found)} 个`
             : "没有找到"}
       </span>
     </div>

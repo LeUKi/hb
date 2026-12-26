@@ -4,6 +4,7 @@ import type {
   JudgeStats,
   SquareJudge,
 } from "@hb/contracts";
+import { formatCount } from "@hb/contracts";
 import {
   BookOpen,
   Bot,
@@ -49,7 +50,7 @@ export function JudgeMark() {
  */
 export function statsLine(stats: JudgeStats) {
   return stats.hongbao > 0
-    ? `发过\u00a0${stats.hongbao}\u00a0个红包\u00a0· 判定\u00a0${stats.judged}\u00a0次\u00a0· 领到\u00a0${stats.claimed}\u00a0人次`
+    ? `发过\u00a0${formatCount(stats.hongbao)}\u00a0个红包\u00a0· 判定\u00a0${formatCount(stats.judged)}\u00a0次\u00a0· 领到\u00a0${formatCount(stats.claimed)}\u00a0人次`
     : "还没发过红包";
 }
 

@@ -1,3 +1,4 @@
+import { formatCount } from "@hb/contracts";
 import { useAtomValue } from "jotai";
 import { ChevronRight } from "lucide-react";
 import { AnimatePresence, motion } from "motion/react";
@@ -137,7 +138,7 @@ function DataCell({
           >
             {cell.judged !== undefined ? (
               <span>
-                已判定 <RollingNumber value={cell.judged} /> 次
+                已判定 <RollingNumber value={formatCount(cell.judged)} /> 次
               </span>
             ) : cell.bar ? (
               <Meter share={cell.bar.share} label={cell.bar.label} />

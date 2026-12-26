@@ -1,6 +1,7 @@
 // 私信通知 (docs/notification-design.md §4): someone's switches and what
 // was sent to them, 开放时提醒我 on a timed 红包, and 红包广场's 下一个红包
 // 开放时提醒我. Each flips at once and goes back if it was not saved.
+
 import type {
   MiniSettings,
   NoticeAdminStats,
@@ -12,6 +13,7 @@ import type {
   UpdateMiniSettingsInput,
   UpdateNoticePaceInput,
 } from "@hb/contracts";
+import { formatCount } from "@hb/contracts";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { readResponse } from "./activities";
 import { offerMini } from "./mini-offer";
@@ -30,7 +32,7 @@ export const watchWords = {
   /** After the number: “12 人设了提醒”. */
   waiting: "人设了提醒",
   squareJoin: (count: number) =>
-    `现在有 ${count} 人设了下一个红包的提醒，开放后能领的人会收到私信。`,
+    `现在有 ${formatCount(count)} 人设了下一个红包的提醒，开放后能领的人会收到私信。`,
   failed: "没有保存，请稍后再试。",
 };
 

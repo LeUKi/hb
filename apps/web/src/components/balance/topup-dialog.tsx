@@ -8,6 +8,7 @@ import {
   writeFailureText,
 } from "../../lib/balance";
 import type { SessionUser } from "../../lib/session";
+import { inputAmount, typedAmount } from "../../lib/units";
 import { ConfirmDialog } from "../shell/confirm-dialog";
 import { Button } from "../ui/button";
 import { Field, TextInput } from "../ui/field";
@@ -75,10 +76,10 @@ export function TopupDialog({
     typed.by === box
       ? typed.value
       : quote
-        ? fishText(box === "debit" ? quote.debitMinor : quote.creditMinor)
+        ? inputAmount(box === "debit" ? quote.debitMinor : quote.creditMinor)
         : "";
   const busy = create.isPending;
-  const ask = { by: typed.by, amount: typed.value.trim().replace(/\.$/, "") };
+  const ask = { by: typed.by, amount: typedAmount(typed.value) };
   const submit = async () => {
     if (!quote || !inRange || busy) return;
     setError(null);
@@ -171,7 +172,7 @@ export function TopupDialog({
       </p>
       <Reveal show={inRange && quote.debitMinor > settings.topupDailyHintMinor}>
         <p className="text-xs text-warning">
-          Credit 站每天最多能花出 800–2000 LDC（按你在 Credit
+          Credit 站每天最多能花出 800–2,000 LDC（按你在 Credit
           站的等级），超出会失败。
         </p>
       </Reveal>

@@ -21,6 +21,7 @@ import {
   paymentReason,
 } from "./payment-display";
 import { clockLabel } from "./roster-time";
+import { fullAmount, fullAmountText } from "./units";
 
 // 付款记录 (/payments, 🧾) and 付款详情 (/payments/<编号>): the account's
 // payments across its merchants, and how one of them got where it is.
@@ -193,13 +194,13 @@ export function paymentSteps(
       ? {
           at: created,
           title: "改为转入🐟额，创建付款",
-          detail: `${payment.amount} LDC 由${options.admin ? "红包作者" : "你"}的商户发给站长的 Credit 账户`,
+          detail: `${fullAmountText(payment.amount)} 由${options.admin ? "红包作者" : "你"}的商户发给站长的 Credit 账户`,
           tone: "done",
         }
       : {
           at: created,
           title: options.draw ? "中奖，创建付款" : "领取成功，创建付款",
-          detail: `${payment.amount} LDC 付给 ${options.recipient}`,
+          detail: `${fullAmountText(payment.amount)} 付给 ${options.recipient}`,
           tone: "done",
         },
   ];
@@ -305,7 +306,7 @@ export function paymentSteps(
       ),
       title: direct ? "已转入🐟额" : "改为转入对方的🐟额",
       detail: direct
-        ? `${options.admin ? "红包作者" : "你"}是站长，不经过 Credit 站，系统已直接给对方记 ${conversion.credit} 🐟`
+        ? `${options.admin ? "红包作者" : "你"}是站长，不经过 Credit 站，系统已直接给对方记 ${fullAmount(conversion.credit)} 🐟`
         : conversionCause[conversion.triggeredBy],
       tone: "done",
     });
@@ -318,7 +319,7 @@ export function paymentSteps(
         ...(conversion?.status === "done"
           ? {
               title: "已转入🐟额",
-              detail: `${confirmedBy(payment)}，系统已给对方记 ${conversion.credit} 🐟`,
+              detail: `${confirmedBy(payment)}，系统已给对方记 ${fullAmount(conversion.credit)} 🐟`,
             }
           : { title: "已发放", detail: confirmedBy(payment) }),
         tone: "done",

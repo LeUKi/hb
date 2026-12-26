@@ -1,3 +1,4 @@
+import { formatCount } from "@hb/contracts";
 import { X } from "lucide-react";
 import { type ReactNode, useCallback, useState } from "react";
 import {
@@ -46,10 +47,10 @@ function metaLine(activity: HongbaoActivity, view: PublicView) {
     if (draw.registered === null) parts.push("名额不公开");
     else
       parts.push(
-        `报名 ${draw.registered} 人`,
+        `报名 ${formatCount(draw.registered)} 人`,
         draw.winners === null
-          ? `抽 ${activity.shares} 人`
-          : `${draw.winners} 人中奖`,
+          ? `抽 ${formatCount(activity.shares)} 人`
+          : `${formatCount(draw.winners)} 人中奖`,
       );
   } else if (quantity.kind === "pool") {
     parts.push(
@@ -62,7 +63,9 @@ function metaLine(activity: HongbaoActivity, view: PublicView) {
         : `余量${fuzzyLabels[quantity.level]}`,
     );
   } else {
-    parts.push(`已领 ${quantity.taken} / ${quantity.total} 份`);
+    parts.push(
+      `已领 ${formatCount(quantity.taken)} / ${formatCount(quantity.total)} 份`,
+    );
   }
   if (!(activity.mode === "fixed" && quantity.kind === "fuzzy"))
     parts.push(`共 ${amountText(activity.totalAmount, activity.unit)}`);
@@ -106,8 +109,9 @@ function senderNote(
 function ownNote({ own }: HongbaoActivity, payouts: HongbaoData["payouts"]) {
   if (!own) return null;
   const { claimed, registered } = ownCounts(own, payouts);
-  if (registered !== null) return `已报名 ${registered} 人，只有你能看到人数。`;
-  return `已领 ${claimed} / ${own.total} 份，只有你能看到这个数。`;
+  if (registered !== null)
+    return `已报名 ${formatCount(registered)} 人，只有你能看到人数。`;
+  return `已领 ${formatCount(claimed)} / ${formatCount(own.total)} 份，只有你能看到这个数。`;
 }
 
 /** What a 名单 opens with: one's own row in it is a short scroll away. */
@@ -276,7 +280,7 @@ export function RosterPanel({
         <div className="flex items-center justify-between gap-3">
           <h2 id="roster-title" className="text-lg font-semibold text-ink">
             {title}
-            {code || total === null ? "" : ` · ${total} 人`}
+            {code || total === null ? "" : ` · ${formatCount(total)} 人`}
           </h2>
           <Button
             variant="ghost"
@@ -297,7 +301,7 @@ export function RosterPanel({
         <p className="text-xs text-ink-3">
           {metaLine(activity, view)}
           {/* 个人令牌 (docs/personal-token-design.md §8): the keys below. */}
-          {tokens ? ` · 其中 ${tokens} 人用令牌领` : ""}
+          {tokens ? ` · 其中 ${formatCount(tokens)} 人用令牌领` : ""}
         </p>
         {proof}
         {note && (
@@ -401,7 +405,11 @@ export function RosterPanel({
                 kind={kind}
                 unit={activity.unit}
                 openedAt={view.openedAt}
-                done={total === null || fuzzy ? "已全部加载" : `共 ${total} 人`}
+                done={
+                  total === null || fuzzy
+                    ? "已全部加载"
+                    : `共 ${formatCount(total)} 人`
+                }
                 detailOf={data.author ? detailOf : undefined}
                 passwordsShown={passwordsShown}
                 onOwnReached={ownRow ? onOwnReached : undefined}

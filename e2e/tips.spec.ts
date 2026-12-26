@@ -426,6 +426,41 @@ test.describe("打赏", () => {
     expect(bodies[1]?.requestId).toBe(bodies[0]?.requestId);
   });
 
+  test("其他数额：带千位分隔的照常认，卡上写的带分隔，发出去的不带", async ({
+    page,
+  }) => {
+    await mockSession(page, viewer);
+    await mockCard(page, {
+      card: card(),
+      viewer: signedInViewer({
+        methods: {
+          checkout: { available: true, reason: null },
+          merchant: null,
+          balance: { availableMinor: 200_000 },
+        },
+      }),
+    });
+    const bodies: { amount: string }[] = [];
+    await page.route("**/api/tip/k7Q2mX", (route) => {
+      if (route.request().method() !== "POST") return route.fallback();
+      bodies.push(route.request().postDataJSON());
+      return route.fulfill({
+        json: { tip: tip({ amountMinor: 123_400 }), payUrl: null },
+      });
+    });
+    await openApp(page, "/☕/k7Q2mX");
+    const shown = tipCard(page);
+    await shown.getByRole("button", { name: /^其他/ }).click();
+    await expect(shown.getByText("1–2,000 LDC")).toBeVisible();
+    await shown.getByLabel("其他数额").fill("1,234");
+    await shown.getByRole("button", { name: "下一步" }).click();
+    await expect(shown).toContainText("1,234 LDC 打赏给 @lafish");
+    await shown.getByRole("button", { name: /🐟额/ }).click();
+    await shown.getByRole("button", { name: "确认打赏" }).click();
+    await expect(shown).toContainText("已打赏 1,234 🐟");
+    expect(bodies[0]?.amount).toBe("1234.00");
+  });
+
   test("没登录的人只能去 Credit 站付", async ({ page }) => {
     await mockSession(page, null);
     await mockCard(page, {
@@ -735,7 +770,7 @@ test.describe("打赏", () => {
     await expect(guest.getByRole("button", { name: "显示留言" })).toBeVisible();
     const records = recordsOf(page);
     await expect(records).toContainText("另有游客打赏 2 次");
-    await expect(records).toContainText("1042.66 LDC");
+    await expect(records).toContainText("1,042.66 LDC");
     await expect(records).toContainText("其中 36.66 🐟");
     await page.getByRole("button", { name: "🐟额", exact: true }).click();
     await expect(records).toContainText("36.66 🐟");

@@ -1,4 +1,5 @@
 import {
+  formatCount,
   JUDGE_NAME_LIMITS,
   JUDGE_OLDEST_PROTOCOL,
   type JudgeDeclarations,
@@ -571,7 +572,7 @@ function VersionRow({
     version.passed &&
       version.protocol < JUDGE_OLDEST_PROTOCOL &&
       "旧判定器，要按新规则重新跑测试",
-    version.opened > 0 && `开放过 ${version.opened} 个红包`,
+    version.opened > 0 && `开放过 ${formatCount(version.opened)} 个红包`,
     standing,
   ].filter((part) => typeof part === "string");
   return (

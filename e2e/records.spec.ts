@@ -607,7 +607,7 @@ test.describe("红包记录", () => {
       .getByText("口令直发", { exact: true })
       .boundingBox();
     const claimed = await of("口令直发")
-      .getByText("已领 999 / 1000 份")
+      .getByText("已领 999 / 1,000 份")
       .boundingBox();
     if (!title || !claimed) throw new Error("No row");
     expect(claimed.y).toBeGreaterThanOrEqual(title.y + title.height - 1);
@@ -616,7 +616,7 @@ test.describe("红包记录", () => {
     // Read one after another: not while the window is still settling.
     await expect(across).toPass({ timeout: 5000 });
     for (const [title, text, icon] of [
-      ["口令直发", "已领 999 / 1000 份", "编辑红包「口令直发」"],
+      ["口令直发", "已领 999 / 1,000 份", "编辑红包「口令直发」"],
       ["奖池很大", "还剩 1,888.88 LDC", "编辑红包「奖池很大」"],
     ] as const) {
       const number = await of(title).getByText(text).boundingBox();

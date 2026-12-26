@@ -4,6 +4,7 @@ import type {
   JudgePage,
   JudgePageVersion,
 } from "@hb/contracts";
+import { formatCount, formatWholeAmount } from "@hb/contracts";
 import { useNavigate } from "@tanstack/react-router";
 import { AlertTriangle, ChevronRight, X } from "lucide-react";
 import { AnimatePresence } from "motion/react";
@@ -47,10 +48,6 @@ import { TagHint } from "../ui/tag-hint";
 // ranges it sets — the 红包 in 红包广场 it judged, its code, and its
 // versions that opened a 红包. 用它发红包 and 复制一份来改 at the top.
 
-/** 500 → "5", 10 → "0.10" (LDC from 分). */
-const ldc = (minor: number) =>
-  minor % 100 === 0 ? String(minor / 100) : (minor / 100).toFixed(2);
-
 const units = { minutes: "分钟", hours: "小时", days: "天" } as const;
 
 /**
@@ -84,9 +81,10 @@ export function ruleLines(rules: JudgeHongbaoRules | null | undefined) {
   return [
     line(
       "总奖池",
-      span(total, (value) => ldc(value)) &&
-        `${span(total, (value) => ldc(value))} LDC`,
-      total?.default === undefined ? null : `${ldc(total.default)} LDC`,
+      span(total, formatWholeAmount) && `${span(total, formatWholeAmount)} LDC`,
+      total?.default === undefined
+        ? null
+        : `${formatWholeAmount(total.default)} LDC`,
     ),
     rules.deadline &&
       `默认开放 ${rules.deadline.value} ${units[rules.deadline.unit]}后截止`,
@@ -364,7 +362,7 @@ function Versions({
                 </span>
               </span>
               <span className="text-sm text-ink-3">
-                开放过 {version.opened} 个红包
+                开放过 {formatCount(version.opened)} 个红包
               </span>
             </span>
           </VersionRowButton>
@@ -495,7 +493,10 @@ function UsedBy({
           </header>
           <div className="view-scroll min-h-0 flex-1 overflow-y-auto px-5 pb-5">
             <UsedCards items={items} viewerId={viewerId} onOpen={go} />
-            <LazyListEnd list={list} done={`共 ${items.length} 个`} />
+            <LazyListEnd
+              list={list}
+              done={`共 ${formatCount(items.length)} 个`}
+            />
           </div>
         </div>
       </WindowDialog>

@@ -1,4 +1,5 @@
 import type { Merchant, MerchantChangePreview } from "@hb/contracts";
+import { formatCount } from "@hb/contracts";
 import { useNavigate } from "@tanstack/react-router";
 import {
   AlertTriangle,
@@ -26,6 +27,7 @@ import {
 import { clockLabel } from "../../lib/roster-time";
 import { type SessionUser, useIdentity } from "../../lib/session";
 import { useMyTips } from "../../lib/tips";
+import { fullAmountText } from "../../lib/units";
 import { useOmniboxController } from "../omnibox/use-omnibox-controller";
 import { LazyListEnd, useQueryLazyList } from "../page/lazy-list";
 import {
@@ -170,31 +172,31 @@ function MerchantSummary({
           items={[
             {
               label: "用它付款的红包",
-              value: usage ? `${usage.activities} 个` : "—",
+              value: usage ? `${formatCount(usage.activities)} 个` : "—",
               note: !usage
                 ? undefined
                 : usage.activities === 0
                   ? "还没有红包用它"
                   : usage.activeActivities > 0
-                    ? `进行中 ${usage.activeActivities} 个`
+                    ? `进行中 ${formatCount(usage.activeActivities)} 个`
                     : "都已结束",
             },
             {
               label: "未完成的付款",
-              value: usage ? `${usage.openPayments} 笔` : "—",
+              value: usage ? `${formatCount(usage.openPayments)} 笔` : "—",
               note: !usage
                 ? undefined
                 : usage.openPayments > 0
-                  ? `${usage.openAmount} LDC`
+                  ? fullAmountText(usage.openAmount)
                   : usage.payments === 0
                     ? "还没有付款"
                     : usage.failedPayments > 0
-                      ? `另有 ${usage.failedPayments} 笔发放失败`
+                      ? `另有 ${formatCount(usage.failedPayments)} 笔发放失败`
                       : "全部已发放",
             },
             {
               label: "已发放",
-              value: usage ? `${usage.confirmedAmount} LDC` : "—",
+              value: usage ? fullAmountText(usage.confirmedAmount) : "—",
             },
           ]}
         />
@@ -490,7 +492,9 @@ function LegacyRow({
               ) : (
                 <span className="flex min-w-0 flex-wrap items-baseline gap-x-2.5 text-sm text-ink-3 @wide/window:flex-nowrap">
                   <span className="shrink-0">
-                    {usage ? `${usage.activities} 个红包` : "用量没有读到"}
+                    {usage
+                      ? `${formatCount(usage.activities)} 个红包`
+                      : "用量没有读到"}
                     {/* A phone has no room for it beside the chip; the
                         section says it over the list. */}
                     {usage && (
@@ -501,7 +505,7 @@ function LegacyRow({
                   </span>
                   {usage && usage.openPayments > 0 && (
                     <span className="shrink-0">
-                      {usage.openPayments} 笔未完成
+                      {formatCount(usage.openPayments)} 笔未完成
                     </span>
                   )}
                   <span className="hidden min-w-0 truncate font-mono @wide/window:inline">
@@ -603,7 +607,10 @@ function ReceivedPayments({ user }: { user: SessionUser }) {
               </li>
             ))}
           </Panel>
-          <LazyListEnd list={list} done={`共 ${items.length} 笔`} />
+          <LazyListEnd
+            list={list}
+            done={`共 ${formatCount(items.length)} 笔`}
+          />
         </div>
       </PageSection>
     </Reveal>

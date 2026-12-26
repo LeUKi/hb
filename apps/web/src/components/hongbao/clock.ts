@@ -1,3 +1,4 @@
+import { formatCount } from "@hb/contracts";
 import { useEffect, useState } from "react";
 import type { PublicView } from "../../lib/hongbao";
 
@@ -5,8 +6,7 @@ import type { PublicView } from "../../lib/hongbao";
 // so the forum's mini app draws the same countdowns (docs/mini-app-
 // design.md §7).
 
-export const roundText = (round: number) =>
-  `drand 第 ${round.toLocaleString("en-US")} 轮`;
+export const roundText = (round: number) => `drand 第 ${formatCount(round)} 轮`;
 
 /** The time, every `interval` ms; null: not ticking. */
 export function useNow(interval: number | null) {
@@ -46,7 +46,7 @@ export function useDrawStep(view: PublicView) {
   const roster =
     view.draw?.registered == null
       ? "名单已冻结"
-      : `名单已冻结（${view.draw.registered} 人）`;
+      : `名单已冻结（${formatCount(view.draw.registered)} 人）`;
   const round = roundText(frozen.round);
   const left = Math.ceil((Date.parse(frozen.roundAt) - now) / 1000);
   return left > 0

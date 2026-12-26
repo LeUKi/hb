@@ -1,6 +1,7 @@
 import {
   BALANCE_LIMITS,
   type BalanceTopup,
+  formatCount,
   type OwnerAdjustmentInput,
 } from "@hb/contracts";
 import { useNavigate } from "@tanstack/react-router";
@@ -24,6 +25,7 @@ import { onLinkClick } from "../../lib/link-click";
 import { scrollBehavior } from "../../lib/motion";
 import { clockLabel, clockSeconds } from "../../lib/roster-time";
 import { type SessionUser, useSessionUser } from "../../lib/session";
+import { typedAmount } from "../../lib/units";
 import { ApiKeysEntry } from "../balance/api-keys";
 import { PlusBadge, PlusName, PlusTag } from "../balance/plus";
 import { BalanceRow, balanceRecordId } from "../balance/records";
@@ -440,7 +442,7 @@ function Balance({ user }: { user: SessionUser }) {
                   </span>
                 </>
               ) : (
-                `有 ${summary.openTopups} 笔转入还没到账。`
+                `有 ${formatCount(summary.openTopups)} 笔转入还没到账。`
               )}
             </Callout>
           </Reveal>
@@ -491,7 +493,10 @@ function Balance({ user }: { user: SessionUser }) {
                     ))}
                   </AnimatePresence>
                 </Panel>
-                <LazyListEnd list={list} done={`共 ${records.length} 条`} />
+                <LazyListEnd
+                  list={list}
+                  done={`共 ${formatCount(records.length)} 条`}
+                />
               </div>
             )}
           </ResultLoad>
@@ -593,7 +598,7 @@ function OwnerAdjustDialog({
   const verb = add ? "补加" : "扣回";
   const unsureText = `没有收到结果，这次${verb}可能已经完成了。再按一次${verb}会告诉你结果，不会重复${verb}。`;
   const minor = typedMinor(typed);
-  const ask = { direction, amount: typed.trim().replace(/\.$/, "") };
+  const ask = { direction, amount: typedAmount(typed) };
   // A 扣回 is held by 可用 before the cap: that is the bound it meets. Not
   // the one whose outcome is unknown, which goes again as it was (as in
   // WithdrawDialog; sweep 2026-11-21 E1).

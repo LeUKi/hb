@@ -418,7 +418,7 @@ test.describe("三方积分的发放记录", () => {
     const asked = await mockRecords(page, attention);
     await page.setViewportSize({ width: 390, height: 700 });
     await openApp(page, `${records}?tab=calls&why=not_allowed`);
-    await expect(page.getByText("已发放 1893 笔")).toBeVisible();
+    await expect(page.getByText("已发放 1,893 笔")).toBeVisible();
     await expect(page.getByText("近 14 天发放")).toBeVisible();
     // 近 7 天's failures lead to the list they are in, all of them.
     await page.getByRole("button", { name: "发放失败 5 笔" }).click();
@@ -500,7 +500,7 @@ test.describe("三方积分的发放记录", () => {
     });
     asked.failing = false;
     await page.getByRole("button", { name: "重试" }).click();
-    await expect(page.getByText("已发放 1893 笔")).toBeVisible();
+    await expect(page.getByText("已发放 1,893 笔")).toBeVisible();
     await expect(page.getByText("合计读取失败")).toHaveCount(0);
   });
 });

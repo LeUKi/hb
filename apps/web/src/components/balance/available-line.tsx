@@ -1,4 +1,5 @@
 import type { ReactNode } from "react";
+import { inputAmount } from "../../lib/units";
 import { fishText } from "../ui/fish";
 
 /**
@@ -25,7 +26,7 @@ export function AvailableLine({
         <button
           type="button"
           className="-my-1.5 py-1.5 font-medium text-accent-ink hover:underline"
-          onClick={() => onFill(fishText(most))}
+          onClick={() => onFill(inputAmount(most))}
         >
           {most < availableMinor ? `填 ${fishText(most)}` : "全部"}
         </button>

@@ -6,7 +6,9 @@
 // stopped (?why=) and a 红包 opened from 按红包 (?hongbao=, a step of its
 // own: Back returns to the list), with its state filter (?filter=). Lists
 // load 20 at a time as their end comes near.
+
 import type { AmountUnit } from "@hb/contracts";
+import { formatCount } from "@hb/contracts";
 import { useQueryClient } from "@tanstack/react-query";
 import { useNavigate } from "@tanstack/react-router";
 import { ChevronLeft, ChevronRight } from "lucide-react";
@@ -409,7 +411,7 @@ function HongbaoList({
           text="有人用这种积分开放红包以后，会按开放时间列在这里。"
         />
       ) : (
-        <RowsPanel list={list} done={`共 ${items.length} 个`}>
+        <RowsPanel list={list} done={`共 ${formatCount(items.length)} 个`}>
           {items.map((hongbao) => (
             <li key={hongbao.id}>
               <Squircle radius={radius.row}>
@@ -473,12 +475,12 @@ function Senders({ systemId, unit }: Props) {
                 ) : null}
               </span>
               <Parts className="text-ink-3">
-                {`${sender.hongbao} 个红包${sender.open > 0 ? `（${sender.open} 个进行中）` : ""}`}
+                {`${formatCount(sender.hongbao)} 个红包${sender.open > 0 ? `（${formatCount(sender.open)} 个进行中）` : ""}`}
                 {`最近一次 ${clockLabel(sender.lastOpenedAt)} 开放`}
               </Parts>
               <Parts className="text-ink-2">
                 {`近 7 天发出 ${amountText(sender.weekAmountMinor, unit)}`}
-                {`一共 ${amountText(sender.all.amountMinor, unit)}（${sender.all.count} 笔）`}
+                {`一共 ${amountText(sender.all.amountMinor, unit)}（${formatCount(sender.all.count)} 笔）`}
               </Parts>
             </li>
           ))}
@@ -547,14 +549,15 @@ function HongbaoSummary({
       <Parts className="text-ink-3">
         {`@${hongbao.authorUsername} 发的`}
         {`${clockLabel(hongbao.openedAt)} 开放`}
-        {`领了 ${hongbao.claimedCount} 份`}
+        {`领了 ${formatCount(hongbao.claimedCount)} 份`}
       </Parts>
       <Parts className="text-ink-2">
-        {`已发放 ${hongbao.confirmed.count} 笔，共 ${amountText(hongbao.confirmed.amountMinor, unit)}`}
-        {hongbao.waiting.count > 0 && `处理中 ${hongbao.waiting.count} 笔`}
+        {`已发放 ${formatCount(hongbao.confirmed.count)} 笔，共 ${amountText(hongbao.confirmed.amountMinor, unit)}`}
+        {hongbao.waiting.count > 0 &&
+          `处理中 ${formatCount(hongbao.waiting.count)} 笔`}
         {hongbao.failed.count > 0 && (
           <span className="text-danger">
-            发放失败 {hongbao.failed.count} 笔
+            发放失败 {formatCount(hongbao.failed.count)} 笔
           </span>
         )}
       </Parts>
@@ -654,7 +657,12 @@ function HongbaoPayouts({
             payouts={items}
             unit={unit}
             paused={paused}
-            end={<LazyListEnd list={list} done={`共 ${items.length} 笔`} />}
+            end={
+              <LazyListEnd
+                list={list}
+                done={`共 ${formatCount(items.length)} 笔`}
+              />
+            }
           />
         )}
       </ResultLoad>
@@ -703,7 +711,7 @@ function Calls({ systemId }: { systemId: string }) {
             }
           />
         ) : (
-          <RowsPanel list={list} done={`共 ${items.length} 次`}>
+          <RowsPanel list={list} done={`共 ${formatCount(items.length)} 次`}>
             {items.map((call) => (
               <li
                 key={call.id}

@@ -242,6 +242,44 @@ describe("activity image", () => {
     expect(won).toMatch(/class="glyph"[^>]*>报</);
   });
 
+  it("writes long amounts and counts with thousands separators", () => {
+    const claimed = image({
+      kind: "claimed",
+      amount: "1234567.80",
+      claimedAt: renderedAt,
+      paymentStatus: "confirmed",
+    });
+    // Exact: LDC is never shortened to 万 here.
+    expect(claimed).toContain("<tspan>+1,234,567.80</tspan>");
+    expect(claimed).toContain("你已领取 1,234,567.80 LDC");
+    const pool = (left: string) =>
+      image(
+        { kind: "eligible", action: "claim" },
+        { funding: "balance", quantity: { mode: "pool", left } },
+      );
+    expect(pool("23841.52")).toContain("奖池还剩 23,841.52 🐟");
+    expect(pool("0.00")).toContain("奖池还剩 0.00 🐟");
+    expect(
+      image(
+        { kind: "public" },
+        {
+          quantity: {
+            mode: "exact",
+            total: 2000,
+            claimed: 766,
+            remaining: 1234,
+          },
+        },
+      ),
+    ).toContain("剩余 1,234 份");
+    expect(
+      image(
+        { kind: "public" },
+        { draw: { ...draw("waiting"), registeredCount: 1234 } },
+      ),
+    ).toContain("已报名 1,234 人");
+  });
+
   it("writes a 三方积分红包's amounts in its own unit and 最小单位", () => {
     const stars = {
       funding: "points" as const,

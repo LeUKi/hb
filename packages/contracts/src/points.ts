@@ -3,7 +3,13 @@
 // the wire are whole 分 as decimal strings; a system's 最小单位 (step) is in
 // 分 too (amount.ts).
 import { z } from "zod";
-import { type AmountUnit, formatStep, isValidStep, MAX_STEP } from "./amount";
+import {
+  type AmountUnit,
+  formatCount,
+  formatStep,
+  isValidStep,
+  MAX_STEP,
+} from "./amount";
 import type { LdcMoney } from "./index";
 import { amountToMinor } from "./payments";
 
@@ -317,7 +323,7 @@ export function moneyStepIssue(money: LdcMoney, unit: AmountUnit) {
   if (total === null) return null;
   if (money.mode === "fixed") {
     if (total % (money.count * step) !== 0)
-      return `总数要能平分成 ${money.count} 份，每份是 ${least} 的整数倍`;
+      return `总数要能平分成 ${formatCount(money.count)} 份，每份是 ${least} 的整数倍`;
     return null;
   }
   if (total % step !== 0) return `总数要是 ${least} 的整数倍`;

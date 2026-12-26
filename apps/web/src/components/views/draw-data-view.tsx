@@ -3,6 +3,7 @@ import {
   amountToMinor,
   DRAND_QUICKNET,
   formatAmount,
+  formatCount,
   LDC_UNIT,
 } from "@hb/contracts";
 import { useQuery } from "@tanstack/react-query";
@@ -37,7 +38,7 @@ import { haptic } from "../../lib/haptics";
 import { splitOf } from "../../lib/hongbao-text";
 import { clockSeconds } from "../../lib/roster-time";
 import { useSessionUser } from "../../lib/session";
-import { amountText, shownAmount } from "../../lib/units";
+import { amountText, fullAmount, shownAmount } from "../../lib/units";
 import verifyScript from "../../lib/verify-draw.mjs?raw";
 import { roundText } from "../hongbao/clock";
 import {
@@ -77,8 +78,8 @@ const ruleOf = (algorithm: string) => {
   return split ? ruleNames[split] : algorithm;
 };
 /** 每人上限, when the split has one (docs/payout-cap-design.md §1). */
-const capWords = (money: { maxEach?: string }) =>
-  money.maxEach ? `，每份不超过 ${money.maxEach}` : "";
+const capWords = (money: { maxEach?: string }, unit: AmountUnit) =>
+  money.maxEach ? `，每份不超过 ${fullAmount(money.maxEach, unit)}` : "";
 
 /** A file the viewer saves, made here. */
 function download(name: string, text: string, type: string) {
@@ -292,12 +293,14 @@ function RaiseSection({
                     ? added
                     : raise.kind === "amount"
                       ? `${added} ${amount}`
-                      : `${added} ${raise.shares} ${draw ? "个" : "份"}，共 ${amount}`}
+                      : `${added} ${formatCount(raise.shares ?? 0)} ${draw ? "个" : "份"}，共 ${amount}`}
                 </span>
                 <span className="col-span-2 col-start-2 flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-ink-3 tabular-nums">
                   <span>{clockSeconds(raise.at)}</span>
                   {!draw && raise.claimedBefore !== undefined && (
-                    <span>这时已经领走 {raise.claimedBefore} 份</span>
+                    <span>
+                      这时已经领走 {formatCount(raise.claimedBefore ?? 0)} 份
+                    </span>
                   )}
                   {raise.commitment && (
                     <span className="flex min-w-0 items-center gap-1.5">
@@ -453,8 +456,8 @@ function DrawPage({ data }: { data: DrawData }) {
         title="开奖数据"
         description={
           open
-            ? `${activity.author.displayName}的红包 · ${clockSeconds(Date.parse(activity.deadlineAt))} 截止 · 已报名 ${registered} 人 · ${asOpened}抽 ${money.count} 人 · ${asOpened}奖池 ${amountText(money.totalAmount, unit)}`
-            : `${activity.author.displayName}的红包 · ${clockSeconds(Date.parse(activity.closedAt ?? activity.deadlineAt))} 截止 · 报名 ${registered} 人 · ${asOpened}抽 ${winners} 人 · ${asOpened}奖池 ${amountText(money.totalAmount, unit)}`
+            ? `${activity.author.displayName}的红包 · ${clockSeconds(Date.parse(activity.deadlineAt))} 截止 · 已报名 ${formatCount(registered)} 人 · ${asOpened}抽 ${formatCount(money.count)} 人 · ${asOpened}奖池 ${amountText(money.totalAmount, unit)}`
+            : `${activity.author.displayName}的红包 · ${clockSeconds(Date.parse(activity.closedAt ?? activity.deadlineAt))} 截止 · 报名 ${formatCount(registered)} 人 · ${asOpened}抽 ${formatCount(winners)} 人 · ${asOpened}奖池 ${amountText(money.totalAmount, unit)}`
         }
         next={
           stage === "registering"
@@ -608,7 +611,9 @@ function DrawPage({ data }: { data: DrawData }) {
             <div className="flex flex-wrap gap-2">
               {registered > 10 && (
                 <Button size="sm" onClick={() => setAll((value) => !value)}>
-                  {all ? "只看前 10 个" : `展开全部 ${registered} 人`}
+                  {all
+                    ? "只看前 10 个"
+                    : `展开全部 ${formatCount(registered)} 人`}
                 </Button>
               )}
               <Button
@@ -672,8 +677,8 @@ function DrawPage({ data }: { data: DrawData }) {
               ? [
                   {
                     title: drawn
-                      ? `奖池和名额：开放时的奖池 ${activity.money.totalAmount}、${activity.money.count} 个名额，加上每笔加注，共 ${money.totalAmount}、${money.count} 个名额`
-                      : `奖池和名额：开放时的奖池 ${activity.money.totalAmount}、${activity.money.count} 个名额，加上每笔加注`,
+                      ? `奖池和名额：开放时的奖池 ${fullAmount(activity.money.totalAmount, unit)}、${formatCount(activity.money.count)} 个名额，加上每笔加注，共 ${fullAmount(money.totalAmount, unit)}、${formatCount(money.count)} 个名额`
+                      : `奖池和名额：开放时的奖池 ${fullAmount(activity.money.totalAmount, unit)}、${formatCount(activity.money.count)} 个名额，加上每笔加注`,
                   },
                 ]
               : []),
@@ -684,19 +689,19 @@ function DrawPage({ data }: { data: DrawData }) {
                 }
               : {
                   title: open
-                    ? `抽中奖者：Floyd 抽样，从 1…报名人数里抽 ${money.count} 个序号，报名不到 ${money.count} 人就全部中奖`
-                    : `抽中奖者：Floyd 抽样，从 1…${registered} 里抽 ${winners} 个序号`,
+                    ? `抽中奖者：Floyd 抽样，从 1…报名人数里抽 ${formatCount(money.count)} 个序号，报名不到 ${formatCount(money.count)} 人就全部中奖`
+                    : `抽中奖者：Floyd 抽样，从 1…${formatCount(registered)} 里抽 ${formatCount(winners)} 个序号`,
                 },
             {
               title: `生成金额：${ruleOf(money.algorithm)}，${
                 !drawn
                   ? `份数等于${money.distributeFullPool ? "中奖人数" : "名额"}`
                   : !money.distributeFullPool
-                    ? `${money.count} 份`
+                    ? `${formatCount(money.count)} 份`
                     : open
                       ? "份数等于中奖人数"
-                      : `${winners} 份`
-              }，合计 ${drawn ? money.totalAmount : "整个奖池"}${capWords(money)}`,
+                      : `${formatCount(winners)} 份`
+              }，合计 ${drawn ? fullAmount(money.totalAmount, unit) : "整个奖池"}${capWords(money, unit)}`,
             },
             { title: "分配：从金额里抽位置再洗牌，按序号从小到大对到中奖者" },
           ]}
@@ -762,7 +767,7 @@ function DrawPage({ data }: { data: DrawData }) {
         <VerifySection
           steps={[
             `从两个 drand 节点取 ${roundText(drand.round)}，两个节点给的一样`,
-            `重算名单哈希（${registered} 人）`,
+            `重算名单哈希（${formatCount(registered)} 人）`,
             ...(raised ? ["核对加注指纹"] : []),
             "重算种子",
             "重算抽到的序号、金额和分配",
@@ -809,7 +814,7 @@ function QueuePage({ data }: { data: QueueData }) {
       <DataHeader
         activity={activity}
         title="发放数据"
-        description={`${activity.author.displayName}的红包 · ${clockSeconds(Date.parse(activity.openedAt))} 开放 · ${split} · ${asOpened}${shares} 份 · ${asOpened.trim()}总额 ${amountText(whole, unit)}`}
+        description={`${activity.author.displayName}的红包 · ${clockSeconds(Date.parse(activity.openedAt))} 开放 · ${split} · ${asOpened}${formatCount(shares)} 份 · ${asOpened.trim()}总额 ${amountText(whole, unit)}`}
         next={
           data.stage === "running"
             ? "还在发放。结束后公开种子和没领的份额，就能核对整个队列。"
@@ -868,9 +873,11 @@ function QueuePage({ data }: { data: QueueData }) {
             },
             random
               ? {
-                  title: `生成金额：${ruleOf(money.algorithm)}，${count} 份，合计 ${total}${capWords(money)}`,
+                  title: `生成金额：${ruleOf(money.algorithm)}，${formatCount(count)} 份，合计 ${fullAmount(total, unit)}${capWords(money, unit)}`,
                 }
-              : { title: `金额：红包作者填的 ${count} 份，合计 ${total}` },
+              : {
+                  title: `金额：红包作者填的 ${formatCount(count)} 份，合计 ${fullAmount(total, unit)}`,
+                },
             {
               title: random ? "洗牌，排成队列" : "按填写的顺序洗牌，排成队列",
             },
@@ -938,7 +945,7 @@ function QueuePage({ data }: { data: QueueData }) {
             (!added || data.queue.length < shares) && (
               <p className="px-1 text-sm text-ink-3">
                 {added
-                  ? `还有 ${shares - data.queue.length} 份，结束后公开。`
+                  ? `还有 ${formatCount(shares - data.queue.length)} 份，结束后公开。`
                   : "没领的份额结束后公开。"}
               </p>
             )}
@@ -951,7 +958,7 @@ function QueuePage({ data }: { data: QueueData }) {
             ...(raised ? ["核对每批加注的封存值"] : []),
             "重算金额和顺序",
             ...(raised ? ["按加注重算队列"] : []),
-            `对照每份领到的人（${claimedCount(data)} 人）`,
+            `对照每份领到的人（${formatCount(claimedCount(data))} 人）`,
           ]}
           checks={[
             () => commitmentMatches(data),

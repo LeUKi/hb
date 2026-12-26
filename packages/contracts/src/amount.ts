@@ -2,6 +2,14 @@
 // whole 分 (0.01); a unit adds its 最小单位 (step, in 分) and its name.
 // LDC and 🐟 are the step-1 case, so everything here reads exactly as the
 // old two-decimal formatting for them.
+//
+// An amount is written in one of two ways (§2, 2026-12-27):
+// - for people, always with thousands separators: formatFullAmount (exact),
+//   formatWholeAmount, formatDisplayAmount (long ones shortened), and
+//   formatCount for the 份, 人 and 笔 beside them;
+// - for machines and input fields, plain digits, never a separator:
+//   formatUnitAmount, and payments.ts formatAmount for LDC and 🐟.
+// People copy the first kind back into a field: ungroupDigits reads it.
 
 /** 最小单位 in 分: 1 (0.01) up to 1 亿 (10,000,000,000 分). */
 export const MIN_STEP = 1;
@@ -39,6 +47,22 @@ export function groupDigits(whole: string) {
   return whole.replace(/\B(?=(\d{3})+(?!\d))/g, ",");
 }
 
+/**
+ * Typed text without its thousands separators: "1,234.50", copied off a
+ * page, → "1234.50". A comma anywhere else stays, and no field takes it:
+ * "1,5" may be a slip for 1.5, and must not become 15.
+ */
+export function ungroupDigits(text: string) {
+  return /^\s*-?\d{1,3}([,，]\d{3})+(\.\d*)?\s*$/u.test(text)
+    ? text.replace(/[,，]/gu, "")
+    : text;
+}
+
+/** How many 份, 人, 笔 or 次, for people: "12", "1,000". */
+export function formatCount(count: number) {
+  return groupDigits(String(count));
+}
+
 function split(minor: number, step: number) {
   assertMinor(minor);
   const sign = minor < 0 ? "-" : "";
@@ -58,18 +82,24 @@ function split(minor: number, step: number) {
 /**
  * The exact amount as plain digits, with the unit's decimals: LDC 2000 →
  * "20.00", a step-100 unit 2000 → "20", a step-10 unit 2050 → "20.5". This
- * is what APIs and the page SDK carry; never shortened.
+ * is what APIs, the page SDK and input fields carry; never shortened, and
+ * never what people read (formatFullAmount).
  */
 export function formatUnitAmount(minor: number, step = LDC_STEP) {
   const { sign, whole, fraction } = split(minor, step);
   return fraction ? `${sign}${whole}.${fraction}` : `${sign}${whole}`;
 }
 
-/** The same with thousands separators: "1,234,567.50". */
+/** The same for people, with thousands separators: "1,234,567.50". */
 export function formatFullAmount(minor: number, step = LDC_STEP) {
   const { sign, whole, fraction } = split(minor, step);
   const grouped = groupDigits(whole);
   return fraction ? `${sign}${grouped}.${fraction}` : `${sign}${grouped}`;
+}
+
+/** LDC for people, without its cents where it has none: "2,000", "2.50". */
+export function formatWholeAmount(minor: number) {
+  return formatFullAmount(minor, 100);
 }
 
 const SHORT_TIERS = [
@@ -109,18 +139,19 @@ export function formatAmountWithUnit(minor: number, unit: AmountUnit) {
   return `${formatDisplayAmount(minor, unit.step).text} ${unit.unit}`;
 }
 
-/** 最小单位 as written: 1 → "0.01", 50 → "0.5", 10000 → "100". */
+/** 最小单位 for people: 1 → "0.01", 50 → "0.5", 100000 → "1,000". */
 export function formatStep(step: number) {
-  return formatUnitAmount(step, step);
+  return formatFullAmount(step, step);
 }
 
 /**
  * Typed text → 分 for a unit: digits with at most the unit's decimals, a
- * whole multiple of its step, above zero, within the safe range. Separators
- * and spaces are ignored. Returns null when it is not such an amount.
+ * whole multiple of its step, above zero, within the safe range. Spaces and
+ * thousands separators are ignored (ungroupDigits). Returns null when it is
+ * not such an amount.
  */
 export function parseUnitAmount(text: string, step = LDC_STEP) {
-  const clean = text.replace(/[\s,，]/g, "");
+  const clean = ungroupDigits(text.replace(/\s/g, ""));
   const decimals = stepDecimals(step);
   const pattern =
     decimals === 0

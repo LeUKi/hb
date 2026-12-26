@@ -1,4 +1,5 @@
 import type { Tip, TipMethod, TipStatus } from "@hb/contracts";
+import { formatWholeAmount } from "@hb/contracts";
 import { useNavigate } from "@tanstack/react-router";
 import { useId } from "react";
 import { cn } from "../../lib/cn";
@@ -8,7 +9,6 @@ import { Button } from "../ui/button";
 import { PersonName } from "../ui/person";
 import { Reveal } from "../ui/reveal";
 import { type ChipTone, StatusChip } from "../ui/status-chip";
-import { ldc } from "./tip-card";
 
 // One tip in 我的打赏 (docs/tip-design.md §7), as the site's other records
 // of money (07 §1): who, how it was paid and through which 打赏卡, when, how
@@ -22,7 +22,7 @@ export const tipMethodName: Record<TipMethod, string> = {
 
 /** “10 LDC”; what is paid from 🐟额 is in 🐟. */
 export function tipAmount(minor: number, method: TipMethod | null) {
-  return `${ldc(minor)} ${method === "balance" ? "🐟" : "LDC"}`;
+  return `${formatWholeAmount(minor)} ${method === "balance" ? "🐟" : "LDC"}`;
 }
 
 /** Where a tip stands, on its row and its own page; done needs no word. */

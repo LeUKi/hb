@@ -1,11 +1,15 @@
-import { formatSignedAmount } from "@hb/contracts";
+import { formatFullAmount } from "@hb/contracts";
 import { cn } from "../../lib/cn";
 import { RollingText } from "./morph-label";
 import { TagHint } from "./tag-hint";
 
-/** Signed cents as the page writes them: a true minus, a plus when asked. */
+/**
+ * Signed cents as the page writes them, in 🐟 or LDC: "1,234.50", a true
+ * minus, a plus when asked. For reading: a field has inputAmount
+ * (lib/units.ts).
+ */
 export function fishText(minor: number, signed = false) {
-  const text = formatSignedAmount(minor).replace("-", "−");
+  const text = formatFullAmount(minor).replace("-", "−");
   return signed && minor > 0 ? `+${text}` : text;
 }
 

@@ -48,6 +48,10 @@ export function amountToMinor(value: string): number {
   const [whole, decimal = ""] = parsed.split(".");
   return Number(BigInt(whole ?? "0") * 100n + BigInt(decimal.padEnd(2, "0")));
 }
+/**
+ * Plain digits, "1234.50": what an API, a request body or an input field
+ * carries. What people read is formatFullAmount's, "1,234.50" (amount.ts).
+ */
 export function formatAmount(minor: number): string {
   if (!Number.isSafeInteger(minor) || minor < 0)
     throw new Error("Invalid amount");

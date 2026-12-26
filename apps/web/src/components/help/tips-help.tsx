@@ -1,11 +1,11 @@
-import { TIP_LIMITS } from "@hb/contracts";
+import { formatWholeAmount, TIP_LIMITS } from "@hb/contracts";
 import { useSessionUser } from "../../lib/session";
 import { type HelpChapter, HelpDoc, HelpLink } from "./help-doc";
 
 // 收打赏 (docs/help-center-design.md §4.3).
 
-/** Whole LDC, as the card writes them (“1–2000 LDC”). */
-const whole = (minor: number) => minor / 100;
+/** Whole LDC, as the card writes them (“1–2,000 LDC”). */
+const whole = formatWholeAmount;
 const amountRange = `${whole(TIP_LIMITS.amountMinMinor)}–${whole(TIP_LIMITS.amountMaxMinor)} LDC`;
 
 /** This viewer's own limit, never another tier's (tip-design §2). */

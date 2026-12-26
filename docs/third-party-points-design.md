@@ -44,6 +44,9 @@
   - 缩写保留一位小数，直接截掉、不四舍五入（显示的数不会比实际多，99,999,999 写“9,999.9 万”），末尾 .0 省掉。
   - 完整的数放在气泡提示里，也给读屏。输入框照写完整的数，旁边小字写读法（“= 1.2 亿 星星”）。
   - 三种出资用同一个金额组件。
+  - **给人看的金额一律带千位分隔**（用户定 2026-12-27，全站一样，不只红包页）：页面、报错和提示、私信、发到社区的图片都写 23,841.52。原来写完整数字的地方照样写完整，不因此改成万、亿。份数、人数、笔数、次数到四位数的也带（1,000 份）。
+  - **不带分隔的**：输入框里的值、接口收发的数、附带网页 SDK 和判定器拿到的数、网址、下载的文件、写给 Credit 站的备注、存进数据库的红包默认标题。
+  - 填金额的框也认带分隔的写法：从页面上复制 1,234.50 贴进去，就是 1234.50。逗号不在千位上的（“1,5”）照旧提示格式不对，不猜。
 
 ## 3 发行方的接口（协议第一版）
 
@@ -254,7 +257,7 @@
 
 ## 13 实现
 
-- **共用的数量规则**（`packages/contracts/src/amount.ts`、`points.ts`）：`formatUnitAmount`（精确、按最小单位定小数位，接口和 SDK 用）、`formatDisplayAmount`（千位分隔、万亿缩写，界面用）、`parseUnitAmount`、`moneyStepIssue`（按最小单位查红包的金额，服务端和表单共用）、1-2-5 增减序列。`generateRandomAmounts`、`drawAmounts`、`drawPlanV2`、`queueAmountsV2` 加 `step` 参数，缺省 1：LDC 和🐟抽出来的一个字节都不变。
+- **共用的数量规则**（`packages/contracts/src/amount.ts`、`points.ts`）：`formatAmount`、`formatUnitAmount`（精确、不带千位分隔，接口和 SDK 用）、`formatFullAmount`（精确、带千位分隔，给人看）、`formatWholeAmount`（同上，整数不写小数：打赏卡的数额、上限）、`formatDisplayAmount`（带千位分隔、从 100 万起缩写，红包页用）、`formatCount`（份数、人数）、`parseUnitAmount`、`ungroupDigits`（去掉粘贴进来的千位分隔）、`moneyStepIssue`（按最小单位查红包的金额，服务端和表单共用）、1-2-5 增减序列。`generateRandomAmounts`、`drawAmounts`、`drawPlanV2`、`queueAmountsV2` 加 `step` 参数，缺省 1：LDC 和🐟抽出来的一个字节都不变。
 - **数据库**（迁移 0062）：
   - `points_systems`（配置、状态、自检、审核、熔断）、`points_copy_changes`（文案改动，站长看过记 `seen_at`）、`points_self_tests`（每一步的记录，密钥打码）、`points_keys`（发红包的人的密钥，加密，每人每种一把）、`points_payments`（每一笔发放）、`points_calls`（每一次调用，后台统计用，保留 30 天）、`points_settings`（总开关，带版本）。
   - `activities` 加 `points_system_id`；`funding` 加 `points`。`funding` 由触发器检查，换掉 `activities_funding_insert_valid` 和 `_update_valid` 两个触发器即可，不重建大表。三方积分红包 `payment_mode` 记 `real`，`merchant_id` 为空。
@@ -312,7 +315,7 @@ Stage 上查出的两处：
 10. 接口地址上线中不能改，要先暂停；暂停中改了接口地址或最小单位，退回草稿重新自检、审核。
 11. 发行方每秒的调用上限（`rate`）按第 12 节执行，大致准；自检和填密钥的调用也算在里面。
 12. 示例发行方的演示页任何人都能开户、发密钥，只用于测试，积分是假的。
-13. 长数字缩写从 100 万开始，LDC 也一样；不到 100 万照写，但现在都带千位分隔（以前是 12345.67，现在是 12,345.67）。
+13. 长数字缩写从 100 万开始，LDC 也一样；不到 100 万照写，但现在都带千位分隔（以前是 12345.67，现在是 12,345.67）。2026-12-27 起全站的金额都带，见第 2 节“显示”。
 
 
 ## 16 发布清单（要用户点头）

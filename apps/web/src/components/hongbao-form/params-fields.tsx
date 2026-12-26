@@ -1,12 +1,12 @@
 import {
   type AmountUnit,
   amountToMinor,
-  formatUnitAmount,
   type JudgeExplanation,
   type JudgeNetworkEntry,
   type JudgeParam,
   LDC_UNIT,
   parseUnitAmount,
+  ungroupDigits,
 } from "@hb/contracts";
 import { Plus, TriangleAlert, X } from "lucide-react";
 import {
@@ -28,6 +28,7 @@ import { readAddress } from "../../../../../kit/runtime/network.mjs";
 import { shownParams } from "../../../../../kit/runtime/params.mjs";
 import { cn } from "../../lib/cn";
 import { durations, ease, useReducedMotionPref } from "../../lib/motion";
+import { inputAmount } from "../../lib/units";
 import { addressLabel, ParamTags } from "../judges/judge-bits";
 import { Button } from "../ui/button";
 import {
@@ -49,10 +50,6 @@ import { radius, Squircle } from "../ui/squircle";
 type Values = Record<string, unknown>;
 type Column = Extract<JudgeParam, { type: "table" }>["columns"][number];
 
-/** 2000 → "20.00". */
-const ldc = (minor: number) =>
-  `${Math.floor(minor / 100)}.${String(minor % 100).padStart(2, "0")}`;
-
 /** What an integer box holds, as the code would get it. */
 function integerOf(text: string): number | string {
   return /^-?\d+$/.test(text.trim()) && Number.isSafeInteger(Number(text))
@@ -66,9 +63,10 @@ function integerOf(text: string): number | string {
  * it is caught here and the field says what is wrong under its box.
  */
 function moneyOf(text: string): number | string {
-  if (!/^\d+(\.\d{1,2})?$/.test(text.trim())) return text;
+  const typed = ungroupDigits(text.trim());
+  if (!/^\d+(\.\d{1,2})?$/.test(typed)) return text;
   try {
-    return amountToMinor(text.trim());
+    return amountToMinor(typed);
   } catch {
     return text;
   }
@@ -94,10 +92,8 @@ function shown(
   unit: AmountUnit = LDC_UNIT,
 ) {
   if (value === undefined || value === null) return "";
-  if (type === "money" && typeof value === "number")
-    return unit.step === 1
-      ? ldc(value)
-      : formatUnitAmount(value * unit.step, unit.step);
+  if (type === "money" && Number.isSafeInteger(value))
+    return inputAmount(Number(value) * unit.step, unit.step);
   return String(value);
 }
 

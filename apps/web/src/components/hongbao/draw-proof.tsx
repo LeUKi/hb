@@ -1,4 +1,5 @@
 import type { DrawProof } from "@hb/contracts";
+import { formatCount } from "@hb/contracts";
 import { useQueryClient } from "@tanstack/react-query";
 import { useNavigate } from "@tanstack/react-router";
 import { Check, ChevronRight, LoaderCircle, X } from "lucide-react";
@@ -271,7 +272,9 @@ export function DrawProofDialog({
   const steps = draw
     ? [
         `取 ${roundText(proof.round)}随机数`,
-        people === null ? "读报名名单" : `读报名名单（${people} 人）`,
+        people === null
+          ? "读报名名单"
+          : `读报名名单（${formatCount(people)} 人）`,
         ...(raised ? ["核对加注指纹"] : []),
         "重算中奖者和金额",
       ]
@@ -280,7 +283,9 @@ export function DrawProofDialog({
         ...(raised ? ["核对每批加注的封存值"] : []),
         "重算金额和顺序",
         ...(raised ? ["按加注重算队列"] : []),
-        people === null ? "对照领取名单" : `对照领取名单（${people} 人）`,
+        people === null
+          ? "对照领取名单"
+          : `对照领取名单（${formatCount(people)} 人）`,
       ];
   const check = useProofCheck(steps.length);
   const verify = () =>
@@ -344,7 +349,9 @@ export function DrawProofDialog({
               {
                 label: "报名名单",
                 value:
-                  people === null ? "截止时冻结" : `${people} 人，截止时冻结`,
+                  people === null
+                    ? "截止时冻结"
+                    : `${formatCount(people)} 人，截止时冻结`,
               },
             ]
           : []),

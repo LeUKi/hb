@@ -1,5 +1,6 @@
 import {
   type BuySharePackInput,
+  formatCount,
   type LimitedShareQuota,
   type SharePackChoice,
   sharePackChoice,
@@ -19,7 +20,6 @@ import {
   packsFor,
   resetTime,
   type ShortOfShares,
-  shareCount,
   shortLine,
 } from "../../lib/share-quota-plan";
 import { useKeptOnceRequest } from "../balance/transfer";
@@ -61,7 +61,7 @@ export function ShareQuotaLine({
             text={shortLine(short)}
             action={
               <LineButton icon={<Ticket aria-hidden="true" />} onClick={onOpen}>
-                补 {shareCount(short.missing)} 份
+                补 {formatCount(short.missing)} 份
               </LineButton>
             }
           />
@@ -72,7 +72,7 @@ export function ShareQuotaLine({
 }
 
 const about = (quota: LimitedShareQuota) =>
-  `另外买的份数，每周的 ${shareCount(quota.weekly)} 份用完才会用到。买后 ${quota.offers?.days ?? 14} 天有效。`;
+  `另外买的份数，每周的 ${formatCount(quota.weekly)} 份用完才会用到。买后 ${quota.offers?.days ?? 14} 天有效。`;
 
 const keyOf = (choice: SharePackChoice) => `${choice.large}+${choice.small}`;
 
@@ -108,7 +108,7 @@ function PackCards({
       }}
       options={choices.map((choice) => ({
         value: keyOf(choice),
-        title: `${shareCount(choice.shares)} 份`,
+        title: `${formatCount(choice.shares)} 份`,
         description: [`${fishText(choice.amountMinor)} 🐟`, note?.(choice)]
           .filter(Boolean)
           .join(" · "),
@@ -354,7 +354,7 @@ function ShortBody({
     <div className="flex min-h-0 flex-col">
       <Head
         id={titleId}
-        title={`还差 ${shareCount(missing)} 份`}
+        title={`还差 ${formatCount(missing)} 份`}
         busy={purchase.busy}
         onClose={onClose}
       />
@@ -390,8 +390,8 @@ function ShortBody({
                 item.shares === missing
                   ? "刚好够"
                   : item.shares > missing
-                    ? `多出 ${shareCount(item.shares - missing)} 份`
-                    : `还差 ${shareCount(missing - item.shares)} 份`
+                    ? `多出 ${formatCount(item.shares - missing)} 份`
+                    : `还差 ${formatCount(missing - item.shares)} 份`
               }
             />
           </>
@@ -431,13 +431,13 @@ export function WeekShares({ quota }: { quota: LimitedShareQuota }) {
   const apart = compact && ending !== null;
   const kept = (
     <>
-      额度包还剩 {shareCount(packs)} 份
+      额度包还剩 {formatCount(packs)} 份
       {/* What is not used by then is lost, and the week's go first. */}
       {ending && (
         <>
           ，
           <span className="text-warning">
-            {!ending.whole && `其中 ${shareCount(ending.shares)} 份 `}
+            {!ending.whole && `其中 ${formatCount(ending.shares)} 份 `}
             <span className="whitespace-nowrap">{ending.when}到期</span>
           </span>
         </>
@@ -450,7 +450,7 @@ export function WeekShares({ quota }: { quota: LimitedShareQuota }) {
         <span className="text-ink-3">
           本周还能发{" "}
           <span className="font-semibold text-ink tabular-nums">
-            {shareCount(total)} 份
+            {formatCount(total)} 份
           </span>
         </span>
         {(quota.packs.length > 0 ||
@@ -470,7 +470,7 @@ export function WeekShares({ quota }: { quota: LimitedShareQuota }) {
       <div className="grid text-xs text-ink-3 tabular-nums">
         <div className="flex items-start justify-between gap-3">
           <span className="text-pretty">
-            每周 {shareCount(quota.weekly)} 份
+            每周 {formatCount(quota.weekly)} 份
             {packs > 0 && !apart && <>，{kept}</>}
           </span>
           <span className="shrink-0">
@@ -570,7 +570,7 @@ function PacksBody({
                   <span className="text-ink-3">
                     还剩{" "}
                     <span className="font-semibold text-ink tabular-nums">
-                      {shareCount(pack.left)} 份
+                      {formatCount(pack.left)} 份
                     </span>
                   </span>
                   <span className="text-xs text-ink-3 tabular-nums">

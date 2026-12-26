@@ -1,6 +1,7 @@
 import {
   chargedShares,
   DEADLINE_MAX_MS,
+  formatCount,
   type LimitedShareQuota,
   nextWeekWithRoom,
   SCHEDULE_MAX_LEAD_MS,
@@ -18,7 +19,8 @@ import {
 
 const DAY_MS = 86_400_000;
 
-export const shareCount = (value: number) => value.toLocaleString("en-US");
+/** Its name in 网站管理, which is still to call formatCount itself. */
+export const shareCount = formatCount;
 
 const pad = (value: number) => String(value).padStart(2, "0");
 const clock = (at: Date) => `${pad(at.getHours())}:${pad(at.getMinutes())}`;
@@ -157,7 +159,7 @@ export function fitHint(short: ShortOfShares, raising: boolean) {
 }
 
 const countedAs = ({ shares, unit }: SharesAsked, needed: number) =>
-  `${shareCount(shares)} ${unit}按 ${shareCount(needed)} 份算`;
+  `${formatCount(shares)} ${unit}按 ${formatCount(needed)} 份算`;
 
 /** Under the deadline: 超过 3 天，100 份按 1,000 份算。 */
 export function longDeadlineHint(asked: SharesAsked, opensAt: number) {
@@ -175,8 +177,8 @@ export function roomLine(
 ) {
   const { weekAt, total } = shareRoom(quota, opensAt);
   return weekAt === startOfBeijingWeek(now)
-    ? `本周还能发 ${shareCount(total)} 份，${resetTime(now).day}重置`
-    : `${dayOf(new Date(weekAt))}那周还能发 ${shareCount(total)} 份`;
+    ? `本周还能发 ${formatCount(total)} 份，${resetTime(now).day}重置`
+    : `${dayOf(new Date(weekAt))}那周还能发 ${formatCount(total)} 份`;
 }
 
 export function shortLine(short: ShortOfShares, now = Date.now()) {

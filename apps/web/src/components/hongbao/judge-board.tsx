@@ -1,4 +1,5 @@
 import type { JudgeAnnouncement, PublicJudge } from "@hb/contracts";
+import { formatCount } from "@hb/contracts";
 import { useRouter } from "@tanstack/react-router";
 import { useAtomValue } from "jotai";
 import { ChevronRight, X } from "lucide-react";
@@ -152,7 +153,7 @@ export function JudgeBoard({
                     switchOverlay(router, { panel: "announcements" })
                   }
                 >
-                  全部 {total} 条
+                  全部 {formatCount(total)} 条
                   <ChevronRight aria-hidden="true" />
                 </Button>
               </RevealInline>
@@ -212,7 +213,7 @@ function AnnouncementsBody({
           id="announcements-dialog-title"
           className="text-lg font-semibold text-ink"
         >
-          动态 · {total} 条
+          动态 · {formatCount(total)} 条
         </h2>
         <Button
           variant="ghost"

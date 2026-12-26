@@ -4,6 +4,7 @@
 // the API, the browser and the verification script's tests, as in
 // draw-proof.ts. Amounts are in 分 unless they are strings.
 import { z } from "zod";
+import { formatCount } from "./amount";
 import { queueAmountsV2, queueSeed, sha256Text } from "./draw-proof";
 import {
   ACTIVITY_LIMITS,
@@ -75,7 +76,7 @@ export const raiseInputSchema = z
     else if (shares > ACTIVITY_LIMITS.rewards)
       refuse(
         amounts === undefined ? "count" : "amounts",
-        `一个红包最多 ${ACTIVITY_LIMITS.rewards} 份`,
+        `一个红包最多 ${formatCount(ACTIVITY_LIMITS.rewards)} 份`,
       );
     if (amounts === undefined) {
       if (amount === undefined) refuse("amount", "请填写一共多少");

@@ -1,4 +1,5 @@
 import type { ActivityPoints } from "@hb/contracts";
+import { formatCount } from "@hb/contracts";
 import type { SentRecord } from "./record-shapes";
 import { clockLabel, fullTime, openingLabel } from "./roster-time";
 import { amountText, shownAmount } from "./units";
@@ -29,12 +30,12 @@ export function sentLine(record: SentRecord) {
     activity.rewardSummary,
     // Its sender's own list always has the amount (raise-design §3.6).
     raise &&
-      `含加注${raise.amount === undefined ? "" : ` ${shownAmount(raise.amount).text}`}（${raise.people} 人）`,
+      `含加注${raise.amount === undefined ? "" : ` ${shownAmount(raise.amount).text}`}（${formatCount(raise.people)} 人）`,
     !activity.draft &&
       view.quantity.kind === "pool" &&
       claimants !== undefined &&
       !sentOver(record) &&
-      `已领 ${claimants} 人`,
+      `已领 ${formatCount(claimants)} 人`,
   ]
     .filter(Boolean)
     .join(" · ");
@@ -54,24 +55,24 @@ export function sentQuantity(
   const along = (text: string, part: number) =>
     sentOver(record) || !Number.isFinite(part) ? { text } : { text, part };
   if (draw?.state === "completed")
-    return { text: `${draw.winners ?? 0} 人中奖` };
+    return { text: `${formatCount(draw.winners ?? 0)} 人中奖` };
   if (draw)
     return draw.limit
       ? along(
-          `${draw.registered ?? 0} / ${draw.limit} 人报名`,
+          `${formatCount(draw.registered ?? 0)} / ${formatCount(draw.limit)} 人报名`,
           (draw.registered ?? 0) / draw.limit,
         )
-      : { text: `${draw.registered ?? 0} 人报名` };
+      : { text: `${formatCount(draw.registered ?? 0)} 人报名` };
   if (quantity.kind === "pool")
     return sentOver(record)
-      ? { text: `已领 ${claimants ?? 0} 人` }
+      ? { text: `已领 ${formatCount(claimants ?? 0)} 人` }
       : along(
           `还剩 ${amountText(quantity.left, activity.unit)}`,
           Number(quantity.left) / Number(activity.totalAmount),
         );
   if (quantity.kind === "exact")
     return along(
-      `已领 ${quantity.taken} / ${quantity.total} 份`,
+      `已领 ${formatCount(quantity.taken)} / ${formatCount(quantity.total)} 份`,
       quantity.taken / quantity.total,
     );
   return null;
@@ -135,7 +136,9 @@ export function sentNote(record: SentRecord, now = Date.now()): SentNote {
       ? `${pointsStopWords(activity.points)}，红包已提前结束`
       : null;
   return {
-    ...(openPayments ? { lead: `${openPayments} 笔付款卡住了` } : {}),
+    ...(openPayments
+      ? { lead: `${formatCount(openPayments)} 笔付款卡住了` }
+      : {}),
     text: view.endReason
       ? [systemEnd, opened].filter(Boolean).join(" · ")
       : `${opened} · ${activity.mode === "timed_draw" ? "开奖" : "截止"} ${clockLabel(view.deadlineAt, now)}`,

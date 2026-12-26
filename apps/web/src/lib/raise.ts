@@ -5,6 +5,7 @@ import type {
   RaiseEntry,
   RaiseInput,
 } from "@hb/contracts";
+import { formatCount } from "@hb/contracts";
 import {
   type InfiniteData,
   type QueryClient,
@@ -284,7 +285,7 @@ export function raiseNewsText(items: RaiseEntry[], draw: boolean) {
     const total = minors.every((minor) => minor !== null)
       ? minors.reduce<number>((sum, minor) => sum + (minor ?? 0), 0)
       : null;
-    return `刚刚有 ${items.length} 笔加注${total === null ? "" : `，共 ${ldc(total)} LDC`}`;
+    return `刚刚有 ${formatCount(items.length)} 笔加注${total === null ? "" : `，共 ${ldc(total)} LDC`}`;
   }
   const name = only.user.name || only.user.username;
   if (only.amount === undefined) return `${name} 给这个红包加注了`;
@@ -294,7 +295,9 @@ export function raiseNewsText(items: RaiseEntry[], draw: boolean) {
 
 /** "加名额 2 份"; a draw's, "加中奖名额 2 个". */
 function sharesText(shares: number, draw: boolean) {
-  return draw ? `加中奖名额 ${shares} 个` : `加名额 ${shares} 份`;
+  return draw
+    ? `加中奖名额 ${formatCount(shares)} 个`
+    : `加名额 ${formatCount(shares)} 份`;
 }
 
 /**
@@ -305,7 +308,7 @@ export function raiseRowText(item: RaiseEntry, draw: boolean) {
   if (item.amount === undefined)
     return item.kind === "amount" ? "加金额" : "加名额";
   if (item.kind === "shares")
-    return `${item.shares ?? 0} ${draw ? "个中奖名额" : "份"}，共 ${ldc(item.amount)}`;
+    return `${formatCount(item.shares ?? 0)} ${draw ? "个中奖名额" : "份"}，共 ${ldc(item.amount)}`;
   return item.unit === undefined
     ? ldc(item.amount)
     : `每份加 ${ldc(item.unit)}，共 ${ldc(item.amount)}`;
@@ -314,13 +317,13 @@ export function raiseRowText(item: RaiseEntry, draw: boolean) {
 /** A row of 我加注的: whose 红包, and what was added; its 🐟 at the right (§3.6). */
 export function myRaiseText({ kind, shares, activity }: MyRaise) {
   const { displayName, username } = activity.author;
-  return `${displayName || username || "红包作者"}的红包 · ${kind === "amount" ? "加金额" : `加名额 ${shares} 份`}`;
+  return `${displayName || username || "红包作者"}的红包 · ${kind === "amount" ? "加金额" : `加名额 ${formatCount(shares)} 份`}`;
 }
 
 /** 加注名单's title and the line under it (§3.5). */
 export function raiseListWords(raise: ActivityRaise) {
   return {
-    title: `加注名单 · ${raise.people} 人`,
-    meta: `加注 ${raise.count} 笔${raise.amount === undefined ? "" : `，共 ${ldc(raise.amount)} LDC`}`,
+    title: `加注名单 · ${formatCount(raise.people)} 人`,
+    meta: `加注 ${formatCount(raise.count)} 笔${raise.amount === undefined ? "" : `，共 ${ldc(raise.amount)} LDC`}`,
   };
 }

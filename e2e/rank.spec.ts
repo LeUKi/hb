@@ -85,7 +85,7 @@ test.describe("排行榜", () => {
     await expect(page.getByRole("button", { name: "阿青" })).toBeVisible();
     await expect(shown(page, "第 1 名")).toBeVisible();
     // The score, and what it is made of: a line each on the podium.
-    await expect(shown(page, "1846")).toBeVisible();
+    await expect(shown(page, "1,846")).toBeVisible();
     await expect(
       page.locator("main ol").getByText("发给 8 人", { exact: true }),
     ).toHaveCount(3);
@@ -282,14 +282,14 @@ test.describe("排行榜", () => {
       ),
     );
     await openApp(page, "/rank");
-    const parts = shown(page, "10743.04 LDC · 发给 268 人");
+    const parts = shown(page, "10,743.04 LDC · 发给 268 人");
     await expect(parts).toHaveCount(3);
     // One line of the small text (20px), not two.
     expect((await parts.last().boundingBox())?.height).toBeLessThan(24);
     // Where they do take two, no line begins or ends with the “·”.
     await page.setViewportSize({ width: 320, height: 780 });
     const people = page.getByText("发给 268 人", { exact: true }).last();
-    const amount = page.getByText("10743.04 LDC", { exact: true }).last();
+    const amount = page.getByText("10,743.04 LDC", { exact: true }).last();
     await expect(async () => {
       const [second, first] = await Promise.all([
         people.boundingBox(),

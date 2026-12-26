@@ -1,4 +1,6 @@
 import {
+  formatCount,
+  groupDigits,
   RANK_LIST_LIMIT,
   type RankBoard,
   type RankEntry,
@@ -21,6 +23,7 @@ import { useRankPages, useSetRankVisibility } from "../../lib/rank";
 import { clockLabel } from "../../lib/roster-time";
 import { type SessionUser, useIdentity } from "../../lib/session";
 import { useStillFirst } from "../../lib/still-first";
+import { fullAmountText } from "../../lib/units";
 import { LazyListEnd, useQueryLazyList } from "../page/lazy-list";
 import { EmptyNote, Page, PageHeader, Panel } from "../page/page";
 import {
@@ -76,9 +79,11 @@ function countsOf(
   entry: { amount: string; people: number; activities: number },
 ) {
   return [
-    `${entry.amount} LDC`,
-    board === "sent" ? `发给 ${entry.people} 人` : `来自 ${entry.people} 人`,
-    `${entry.activities} 个红包`,
+    fullAmountText(entry.amount),
+    board === "sent"
+      ? `发给 ${formatCount(entry.people)} 人`
+      : `来自 ${formatCount(entry.people)} 人`,
+    `${formatCount(entry.activities)} 个红包`,
   ];
 }
 
@@ -116,7 +121,7 @@ function Score({
 }) {
   return (
     <span className={cn("font-semibold text-ink tabular-nums", className)}>
-      <RollingText text={value} arrive={arrive} />
+      <RollingText text={groupDigits(value)} arrive={arrive} />
       <span className="ml-0.5 text-xs font-medium text-ink-3">分</span>
     </span>
   );
@@ -290,7 +295,7 @@ function Row({
       className={cn(
         "flex items-center py-2.5",
         // The amount and the people stay on one line at 360 as well.
-        compact ? "gap-2 px-1.5" : "gap-3 px-3",
+        compact ? "gap-1.5 px-1.5" : "gap-3 px-3",
         entry.me && "bg-accent-soft",
       )}
     >

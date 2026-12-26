@@ -1,3 +1,4 @@
+import { formatCount } from "@hb/contracts";
 import { Link } from "@tanstack/react-router";
 import {
   type AnimationPlaybackControls,
@@ -223,7 +224,7 @@ function Face({
             alert ? "font-medium text-danger" : "text-ink-2",
           )}
         >
-          <RollingNumber value={count} />
+          <RollingNumber value={formatCount(count)} />
           {alert && <span className="sr-only">件要处理</span>}
         </span>
       )}

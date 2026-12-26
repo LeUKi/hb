@@ -388,7 +388,7 @@ test("站长：🐟额页补加和扣回自己的🐟，扣回不超过可用；
   const add = page.getByRole("dialog", { name: "补加🐟额" });
   await expect(add).toContainText("不付款，只在账上给你记🐟");
   await add.getByLabel("补加数量").fill("2000.01");
-  await expect(add.getByText("一次最多 2000.00 🐟。")).toBeVisible();
+  await expect(add.getByText("一次最多 2,000.00 🐟。")).toBeVisible();
   await add.getByLabel("补加数量").fill("5");
   await add.getByRole("button", { name: "补加", exact: true }).click();
   await expect(add).toBeHidden();

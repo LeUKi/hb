@@ -1,5 +1,6 @@
 import {
   CONVERSION_REFUSALS,
+  formatCount,
   type Merchant,
   type MerchantPayment,
   type MerchantPaymentDetail,
@@ -470,7 +471,7 @@ export function merchantPause(
     credentials: "商户的 Client ID 或密钥未通过检查",
     credential_rejected: "商户的 Client ID 或密钥未通过检查",
   };
-  const queued = quota.queued ? `，${quota.queued} 笔在排队` : "";
+  const queued = quota.queued ? `，${formatCount(quota.queued)} 笔在排队` : "";
   const when = quotaResumeWords(quota.resumeAt);
   const stops = quota.stopAt
     ? `${openingLabel(Date.parse(quota.stopAt))} 前仍不足，没发出的奖励会终止发放，进行中的红包也会结束。`
@@ -481,7 +482,7 @@ export function merchantPause(
       reason === "funds"
         ? [
             quota.queued && !quota.brief
-              ? `还有 ${quota.queued} 笔付款未完成，补足余额后自动继续。`
+              ? `还有 ${formatCount(quota.queued)} 笔付款未完成，补足余额后自动继续。`
               : "在 Credit 站补足余额后，系统会自动继续发放。",
             stops,
             quota.brief

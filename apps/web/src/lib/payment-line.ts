@@ -1,4 +1,5 @@
 import {
+  formatCount,
   PAYMENT_LINE_MAX,
   PAYMENT_LINE_SECONDS,
   type PaymentLine,
@@ -25,12 +26,12 @@ export function lineWords(ahead: number, timed: boolean): LineWords | null {
   if (ahead >= PAYMENT_LINE_MAX)
     return {
       form: "many",
-      text: `前面还有 ${PAYMENT_LINE_MAX} 笔以上`,
+      text: `前面还有 ${formatCount(PAYMENT_LINE_MAX)} 笔以上`,
       leave: true,
     };
   if (ahead <= 0)
     return timed ? { form: "next", text: "马上就发", leave: false } : null;
-  const place = `前面还有 ${ahead} 笔`;
+  const place = `前面还有 ${formatCount(ahead)} 笔`;
   if (!timed) return { form: "plain", text: place, leave: true };
   const seconds = ahead * PAYMENT_LINE_SECONDS;
   if (seconds < 60)

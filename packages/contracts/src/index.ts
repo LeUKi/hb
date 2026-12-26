@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { formatWholeAmount } from "./amount";
 import {
   claimBlockedSchema,
   claimScopeSchema,
@@ -690,11 +691,11 @@ export function shareCapMessage(problem: {
   cap: number;
   maxTotal: number | null;
 }) {
-  const cap = formatAmount(problem.cap).replace(/\.00$/u, "");
+  const cap = formatWholeAmount(problem.cap);
   const total =
     problem.maxTotal === null
       ? ""
-      : `，这样分总额最多 ${formatAmount(problem.maxTotal).replace(/\.00$/u, "")} LDC`;
+      : `，这样分总额最多 ${formatWholeAmount(problem.maxTotal)} LDC`;
   return problem.cap > PAYOUT_SAFE_SHARE_MINOR
     ? `每份最多 ${cap} LDC${total}。Credit 站每天最多只能发出这么多。`
     : `每份最多 ${cap} LDC${total}。要发更多，打开“单份可以超过 800 LDC”。`;

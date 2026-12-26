@@ -75,6 +75,19 @@ describe("每人上限", () => {
     expect(
       checked.error?.issues.find((issue) => issue.path[0] === "money")?.message,
     ).toBe("每份最多 800 LDC。要发更多，打开“单份可以超过 800 LDC”。");
+    const split = newActivityInputSchema.safeParse(
+      base({
+        mode: "random",
+        algorithm: "double_mean_v1",
+        totalAmount: "2400.01",
+        count: 3,
+      }),
+    );
+    expect(
+      split.error?.issues.find((issue) => issue.path[0] === "money")?.message,
+    ).toBe(
+      "每份最多 800 LDC，这样分总额最多 2,400 LDC。要发更多，打开“单份可以超过 800 LDC”。",
+    );
   });
 
   it("writes the cap into the money it splits by, and compares it", () => {

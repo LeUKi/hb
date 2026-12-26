@@ -13,7 +13,7 @@ import { cn } from "../../lib/cn";
 import { textDigest } from "../../lib/judge";
 import { switchOverlay } from "../../lib/overlay";
 import { useIdentity } from "../../lib/session";
-import { activeUnitAtom, amountText } from "../../lib/units";
+import { activeUnitAtom, amountText, fullAmountText } from "../../lib/units";
 import { useOmniboxController } from "../omnibox/use-omnibox-controller";
 import { PanelDialog } from "../shell/panel-dialog";
 import { Avatar } from "../ui/avatar";
@@ -24,10 +24,6 @@ import { CopyButton, CopyLabelButton } from "../ui/copy-button";
 import { radius, Squircle } from "../ui/squircle";
 import { PanelWait } from "./panel-wait";
 import { useHongbaoPageData } from "./use-hongbao-data";
-
-/** 2000 → "20.00". */
-const ldc = (minor: number) =>
-  `${Math.floor(minor / 100)}.${String(minor % 100).padStart(2, "0")}`;
 
 /** One public value with its line: the fingerprint, the seed's 封存值. */
 function Fact({
@@ -95,7 +91,7 @@ function valueText(
 function moneyText(value: number, unit: AmountUnit) {
   // A 三方积分 with 最小单位 0.01 counts like LDC, in its own unit.
   return unit.unit === LDC_UNIT.unit && unit.step === LDC_UNIT.step
-    ? `${ldc(value)} LDC`
+    ? fullAmountText(value)
     : amountText(value * unit.step, unit);
 }
 

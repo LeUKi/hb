@@ -365,7 +365,7 @@ test("总览：替大家存着的🐟在哪，30 天进出，对账只在打开�
   await openApp(page, "/admin/balance");
   const main = page.getByRole("main");
   await expect(main.getByRole("heading", { name: "替大家存着" })).toBeVisible();
-  await expect(main.getByText("1200.00").first()).toBeVisible();
+  await expect(main.getByText("1,200.00").first()).toBeVisible();
   await expect(main.getByText("其中你自己的 300.00 🐟")).toBeVisible();
   // Two to handle: the list is what one came for, the rest a press away.
   await expect(main.getByText(/账目都对得上/)).toHaveCount(0);
@@ -441,7 +441,7 @@ test("没有要处理的：总览打开就是全的，能收起；列表空着�
   );
   await main.getByRole("button", { name: "收起" }).click();
   await expect(main.getByText(/账目都对得上/)).toHaveCount(0);
-  await expect(main.getByText("1200.00").first()).toBeVisible();
+  await expect(main.getByText("1,200.00").first()).toBeVisible();
 });
 
 test("账目对不上：说是哪几处，能点过去；平台应用没通过检查时说清楚", async ({

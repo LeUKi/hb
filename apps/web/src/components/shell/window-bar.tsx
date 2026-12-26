@@ -1,3 +1,4 @@
+import { formatCount } from "@hb/contracts";
 import { Link, useMatches } from "@tanstack/react-router";
 import { useAtomValue } from "jotai";
 import {
@@ -107,7 +108,7 @@ function IdentityButton({ compact }: { compact: boolean }) {
   const stuck = user.isAdmin ? user.stuckPayments : 0;
   const points = user.isAdmin ? user.pointsAttention : 0;
   const waiting = [
-    stuck > 0 ? `有 ${stuck} 笔付款要处理` : "",
+    stuck > 0 ? `有 ${formatCount(stuck)} 笔付款要处理` : "",
     points > 0 ? `三方积分有 ${points} 项要处理` : "",
   ]
     .filter(Boolean)

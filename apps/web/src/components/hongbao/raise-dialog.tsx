@@ -1,4 +1,4 @@
-import { type RaiseInput, scopeTag } from "@hb/contracts";
+import { formatCount, type RaiseInput, scopeTag } from "@hb/contracts";
 import { Coins, RotateCw, UserPlus, Wallet } from "lucide-react";
 import { type ReactNode, useId, useRef, useState } from "react";
 import { refused } from "../../lib/activities";
@@ -324,8 +324,8 @@ function About({
         {facts.poolMinor !== null
           ? `奖池还剩 ${amountText(facts.poolMinor)}`
           : facts.draw
-            ? `${facts.registered === null ? "" : `已报名 ${facts.registered} 人，`}抽 ${facts.shares} 人，奖池 ${amountText(facts.totalMinor)}`
-            : `还没领的：${facts.left} 份`}
+            ? `${facts.registered === null ? "" : `已报名 ${formatCount(facts.registered)} 人，`}抽 ${formatCount(facts.shares)} 人，奖池 ${amountText(facts.totalMinor)}`
+            : `还没领的：${formatCount(facts.left)} 份`}
       </span>
     </>
   );
@@ -384,7 +384,7 @@ function RaiseFields({
         htmlFor={`${id}-lines`}
         hint={hints.lines}
         error={errorOf("lines")}
-        aside={`${raiseLines(form.lines).length} 份`}
+        aside={`${formatCount(raiseLines(form.lines).length)} 份`}
         live
       >
         <TextArea

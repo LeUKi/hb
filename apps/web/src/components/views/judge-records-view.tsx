@@ -1,6 +1,7 @@
 import {
   type AmountUnit,
   type AttemptStatisticsRow,
+  formatCount,
   type JudgeNote,
   type JudgeRecordFacts,
   type JudgeRecordFilter,
@@ -228,8 +229,8 @@ function RecordBody({ row }: { row: JudgeRecordRow }) {
           {others.length > 0 && (
             <p className="text-xs break-words text-ink-3 tabular-nums">
               {allSettled
-                ? `还结算了 ${others.length} 个人：`
-                : `还改了 ${others.length} 个人的金额：`}
+                ? `还结算了 ${formatCount(others.length)} 个人：`
+                : `还改了 ${formatCount(others.length)} 个人的金额：`}
               {/* Breaks between people; a long name is cut, not its amount. */}
               {others.slice(0, 3).map((other, index, shown) => (
                 <span
@@ -340,7 +341,7 @@ function RecordList({
           />
         ))}
       </ul>
-      <LazyListEnd list={list} done={`共 ${rows.length} 条`} />
+      <LazyListEnd list={list} done={`共 ${formatCount(rows.length)} 条`} />
     </Panel>
   );
 }
@@ -423,7 +424,7 @@ function PersonDialog({
             </h2>
             <p className="flex min-h-5 items-center text-sm text-ink-3 tabular-nums">
               {row ? (
-                `提交 ${row.judged} 次 · ${standingLabel(row, five, unit)}${level === null ? "" : ` · 等级 ${level}`}`
+                `提交 ${formatCount(row.judged)} 次 · ${standingLabel(row, five, unit)}${level === null ? "" : ` · 等级 ${level}`}`
               ) : record.isPending ? (
                 <Bone className="h-3.5 w-44" />
               ) : null}
@@ -491,7 +492,7 @@ function PeopleList({
                   </span>
                 </span>
                 <span className="flex items-center gap-2 text-ink-2 tabular-nums">
-                  提交 {row.judged} 次
+                  提交 {formatCount(row.judged)} 次
                   {row.amount ? (
                     <StatusChip tone="success">
                       {standingLabel(row, five, unit)}
@@ -507,7 +508,7 @@ function PeopleList({
           </li>
         ))}
       </ul>
-      <LazyListEnd list={list} done={`共 ${rows.length} 人`} />
+      <LazyListEnd list={list} done={`共 ${formatCount(rows.length)} 人`} />
     </Panel>
   );
 }
@@ -588,7 +589,7 @@ function FreshNotice({
 }
 
 const submissions = ({ judged }: { judged: number }) =>
-  judged > 0 ? `有 ${judged} 次新的提交` : null;
+  judged > 0 ? `有 ${formatCount(judged)} 次新的提交` : null;
 const anyNew = ({ judged }: { judged: number }) =>
   judged > 0 ? "有新的提交" : null;
 
@@ -645,7 +646,10 @@ function ContentList({
               rows,
               max,
               list,
-              total: list.state === "done" ? `共 ${rows.length} 条` : "",
+              total:
+                list.state === "done"
+                  ? `共 ${formatCount(rows.length)} 条`
+                  : "",
             })
           )}
         </ResultLoad>
@@ -755,11 +759,17 @@ export function JudgeRecordsView({
             <Panel className="p-5">
               <Facts
                 items={[
-                  { label: "提交", value: `${facts.data.judged} 次` },
-                  { label: "提交的人", value: `${facts.data.people} 人` },
+                  {
+                    label: "提交",
+                    value: `${formatCount(facts.data.judged)} 次`,
+                  },
+                  {
+                    label: "提交的人",
+                    value: `${formatCount(facts.data.people)} 人`,
+                  },
                   {
                     label: "领到的人",
-                    value: `${facts.data.claimedPeople} 人`,
+                    value: `${formatCount(facts.data.claimedPeople)} 人`,
                     note: `发出 ${amountText(facts.data.paid, unit)}${facts.data.selfClaimed ? "，不含你自领的" : ""}`,
                   },
                   // Protocol 5: everyone's pending together (§4.2).
@@ -771,7 +781,10 @@ export function JudgeRecordsView({
                         },
                       ]
                     : []),
-                  { label: "出错", value: `${facts.data.failed} 次` },
+                  {
+                    label: "出错",
+                    value: `${formatCount(facts.data.failed)} 次`,
+                  },
                 ]}
               />
             </Panel>
@@ -833,7 +846,7 @@ export function JudgeRecordsView({
                   labelOf={({ judged, failed }) =>
                     filter === "failed"
                       ? failed > 0
-                        ? `有 ${failed} 条新的出错记录`
+                        ? `有 ${formatCount(failed)} 条新的出错记录`
                         : null
                       : filter === "all"
                         ? submissions({ judged: judged + failed })

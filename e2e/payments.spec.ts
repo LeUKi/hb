@@ -727,7 +727,7 @@ test.describe("付款记录", () => {
     };
     waiting.payment.amount = "1200.00";
     await openApp(page, `/payments/${id}`);
-    for (const text of [/^1200\.00\s*LDC$/, /^@a_very_long_username_2026$/]) {
+    for (const text of [/^1,200\.00\s*LDC$/, /^@a_very_long_username_2026$/]) {
       const box = await page.getByText(text).first().boundingBox();
       expect((box?.x ?? 999) + (box?.width ?? 999)).toBeLessThan(370);
     }

@@ -1,4 +1,5 @@
 import type { AmountUnit } from "@hb/contracts";
+import { formatCount } from "@hb/contracts";
 import { ChevronRight, RotateCw } from "lucide-react";
 import type { ReactNode } from "react";
 import {
@@ -95,7 +96,7 @@ function SpanCell({
   // The share goes under the count where half a phone has no room for both.
   const failed = span.failed.count > 0 && (
     <Part state="failed">
-      <span>发放失败 {span.failed.count} 笔</span>
+      <span>发放失败 {formatCount(span.failed.count)} 笔</span>
       <span>{failedPart(span)}</span>
     </Part>
   );
@@ -116,9 +117,13 @@ function SpanCell({
       </p>
       <StateBar span={span} />
       <div className="grid justify-items-start gap-0.5 text-xs text-ink-2 tabular-nums">
-        <Part state="confirmed">已发放 {span.confirmed.count} 笔</Part>
+        <Part state="confirmed">
+          已发放 {formatCount(span.confirmed.count)} 笔
+        </Part>
         {span.waiting.count > 0 && (
-          <Part state="waiting">处理中 {span.waiting.count} 笔</Part>
+          <Part state="waiting">
+            处理中 {formatCount(span.waiting.count)} 笔
+          </Part>
         )}
         {failed &&
           (onFailed ? (
@@ -221,7 +226,7 @@ const trendColumn = (day: PointsTrendDay): DayColumn => ({
   text:
     day.confirmed + day.failed === 0
       ? "没有发放"
-      : `已发放 ${day.confirmed} 笔，发放失败 ${day.failed} 笔${
+      : `已发放 ${formatCount(day.confirmed)} 笔，发放失败 ${formatCount(day.failed)} 笔${
           day.averageMs === null ? "" : `，接口平均 ${day.averageMs} 毫秒`
         }`,
 });

@@ -1,5 +1,5 @@
 import {
-  formatUnitAmount,
+  formatCount,
   type JudgeParamProblem,
   type ManagedActivity,
   normalizePageUrl,
@@ -38,7 +38,7 @@ import {
   shortLine,
   shortOfShares,
 } from "../../lib/share-quota-plan";
-import { shownAmount } from "../../lib/units";
+import { inputAmount, shownAmount } from "../../lib/units";
 import { ShareQuotaLine, ShortOfSharesDialog } from "../quota/share-packs";
 import { LeaveGuard } from "../shell/leave-guard";
 import { useWindowInfo } from "../shell/window-info";
@@ -463,7 +463,7 @@ export function HongbaoForm({
     coded &&
     declarations?.hongbao?.total?.default !== undefined &&
     formUnit.unit !== "…"
-      ? formatUnitAmount(
+      ? inputAmount(
           declarations.hongbao.total.default * formUnit.step,
           formUnit.step,
         )
@@ -1206,7 +1206,7 @@ export function HongbaoForm({
           {modeLabels[form.mode]}
           {/* Protocol 5: no shares, only the pool (multi-prize §4.2). */}
           {planned.shares !== null &&
-            ` · ${planned.shares} ${form.mode === "timed_draw" ? "个名额" : "份"}`}
+            ` · ${formatCount(planned.shares)} ${form.mode === "timed_draw" ? "个名额" : "份"}`}
         </span>
       </span>
     );

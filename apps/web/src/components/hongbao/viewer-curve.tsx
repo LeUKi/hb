@@ -1,4 +1,5 @@
 import type { ViewerCurve as Curve } from "@hb/contracts";
+import { formatCount } from "@hb/contracts";
 import { type KeyboardEvent, type PointerEvent, useState } from "react";
 import { cn } from "../../lib/cn";
 import { clockLabel } from "../../lib/roster-time";
@@ -81,10 +82,10 @@ export function ViewerCurve({
 
   const readout = (point: Point) =>
     point.now
-      ? `现在 ${point.count} 人在看`
+      ? `现在 ${formatCount(point.count)} 人在看`
       : step <= 60
-        ? `${clockLabel(point.at)} · ${point.count} 人`
-        : `${clockLabel(point.at)} 起 ${step / 60} 分钟 · 最多 ${point.count} 人`;
+        ? `${clockLabel(point.at)} · ${formatCount(point.count)} 人`
+        : `${clockLabel(point.at)} 起 ${step / 60} 分钟 · 最多 ${formatCount(point.count)} 人`;
 
   const pick = (event: PointerEvent<HTMLDivElement>) => {
     const box = event.currentTarget.getBoundingClientRect();
@@ -127,7 +128,7 @@ export function ViewerCurve({
         className="relative h-[5.5rem] touch-none border-line border-b outline-offset-4"
         // A slider over its points: the arrow keys step along the curve.
         role="slider"
-        aria-label={`在看人数曲线，从 ${clockLabel(first)} 到 ${live !== null ? "现在" : clockLabel(last)}，最多 ${top} 人`}
+        aria-label={`在看人数曲线，从 ${clockLabel(first)} 到 ${live !== null ? "现在" : clockLabel(last)}，最多 ${formatCount(top)} 人`}
         aria-valuemin={0}
         aria-valuemax={Math.max(0, points.length - 1)}
         aria-valuenow={shown ?? Math.max(0, points.length - 1)}

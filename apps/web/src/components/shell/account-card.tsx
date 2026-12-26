@@ -1,3 +1,4 @@
+import { formatCount } from "@hb/contracts";
 import { useQueryClient } from "@tanstack/react-query";
 import { useLocation, useRouter } from "@tanstack/react-router";
 import { useAtom, useSetAtom } from "jotai";
@@ -244,7 +245,7 @@ function AccountContent({ onDone }: { onDone: () => void }) {
                         stuck > 0 && points > 0
                           ? `${stuck + points} 项要处理`
                           : stuck > 0
-                            ? `${stuck} 笔付款要处理`
+                            ? `${formatCount(stuck)} 笔付款要处理`
                             : `三方积分 ${points} 项要处理`,
                       tone: "bg-danger-soft text-danger",
                     }

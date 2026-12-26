@@ -220,7 +220,7 @@ WindowDialog，标题“加注”。打开时读一次🐟额可用（`GET /api/
 | `RAISE_PAUSED` | 红包暂时不能领取，现在不能加注。 |
 | `RAISE_TOO_SMALL` | 每笔加注至少 1 🐟。（固定均分加名额：每笔加注至少 1 🐟，这个红包至少加 N 份。到达时份数少了：没领的份数变少了，这笔加注不到 1 🐟。） |
 | `RAISE_SHARES_TOO_SMALL` | 现在平均每份 10.00 LDC，加 2 份至少要 20.00 🐟。 |
-| `RAISE_TOO_MANY_SHARES` | 一个红包最多 1000 份，现在最多还能加 N 份。（已经满了：这个红包已经有 1000 份，不能再加名额。） |
+| `RAISE_TOO_MANY_SHARES` | 一个红包最多 1,000 份，现在最多还能加 N 份。（已经满了：这个红包已经有 1,000 份，不能再加名额。） |
 | `RAISE_LIMIT_PERSON` | 你在这个红包里已经加注 10 笔，不能再加。 |
 | `RAISE_LIMIT_ACTIVITY` | 这个红包已经加注 100 笔，不能再加。 |
 | `BALANCE_INSUFFICIENT` | 🐟额可用只有 5.00 🐟，不够这笔加注。 |

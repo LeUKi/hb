@@ -1,5 +1,5 @@
 import type { ActivityEndReason, PaymentState, PublicActivity } from ".";
-import { formatDisplayAmount } from "./amount";
+import { formatCount, formatDisplayAmount, formatFullAmount } from "./amount";
 import { encodeActivityEmoji } from "./ecoji-v2";
 import { forumHref } from "./forum-emoji";
 import { pageLinkParamOf } from "./page-url";
@@ -244,21 +244,24 @@ function soldOut(activity: PublicActivity) {
 const fuzzyWords = { plenty: "充足", limited: "有限", low: "少量" } as const;
 
 /**
- * A 三方积分红包's amount in its own unit and 最小单位 ("300 星星",
- * "1.2万"); LDC and 🐟 as the API wrote them ("12.50").
+ * An amount the API wrote ("1234.50") as the image does: a 三方积分红包's
+ * in its own unit and 最小单位 ("300 星星", "1.2万"), LDC and 🐟 exact
+ * ("1,234.50").
  */
 function amountIn(activity: PublicActivity, amount: string) {
-  if (activity.funding !== "points" || !activity.points)
-    return { amount, unit: "LDC" };
+  const points = activity.funding === "points" ? activity.points : null;
+  const unit = points?.unit ?? "LDC";
   let minor: number;
   try {
     minor = amountToMinor(amount.trim());
   } catch {
-    return { amount, unit: activity.points.unit };
+    return { amount, unit };
   }
   return {
-    amount: formatDisplayAmount(minor, activity.points.step).text,
-    unit: activity.points.unit,
+    amount: points
+      ? formatDisplayAmount(minor, points.step).text
+      : formatFullAmount(minor),
+    unit,
   };
 }
 
@@ -267,13 +270,13 @@ function remainingLine(activity: PublicActivity) {
   const { draw, quantity } = activity;
   if (draw)
     return typeof draw.registeredCount === "number"
-      ? `已报名 ${draw.registeredCount} 人`
+      ? `已报名 ${formatCount(draw.registeredCount)} 人`
       : "限时开奖";
-  if (quantity.mode === "exact") return `剩余 ${quantity.remaining} 份`;
+  if (quantity.mode === "exact")
+    return `剩余 ${formatCount(quantity.remaining)} 份`;
   if (quantity.mode === "pool") {
-    if (activity.funding === "balance") return `奖池还剩 ${quantity.left} 🐟`;
     const left = amountIn(activity, quantity.left);
-    return `奖池还剩 ${left.amount} ${left.unit}`;
+    return `奖池还剩 ${left.amount} ${activity.funding === "balance" ? "🐟" : left.unit}`;
   }
   if (quantity.mode === "fuzzy")
     return quantity.level === "empty"

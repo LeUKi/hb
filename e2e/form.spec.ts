@@ -704,6 +704,36 @@ test.describe("发红包", () => {
     await expect(note).toBeHidden();
   });
 
+  test("发多少：总额和份数带千位分隔的照常认，合计写的带分隔，发出去的不带", async ({
+    page,
+  }) => {
+    await mockSession(page, viewer);
+    await mockMerchants(page, [merchant]);
+    const sent = await mockCreate(page);
+    await openApp(page, "/new");
+    await page
+      .getByRole("button", { name: /拼手气/ })
+      .first()
+      .click();
+    // As they stand on a page that was copied from.
+    await page.locator("#hb-random-total").fill("12,345.60");
+    await page.locator("#hb-random-count").fill("1,000");
+    await expect(
+      page.locator("p").filter({ hasText: /^总额 12,345\.60 LDC/ }),
+    ).toHaveText(/·\s1,000 份$/);
+    await page.keyboard.press("Enter");
+    await page.getByLabel("口令 1").fill("表单口令2026");
+    await page.keyboard.press("Enter");
+    await expect(page.locator("#hb-title")).toBeVisible();
+    await page.getByRole("button", { name: "存草稿" }).first().click();
+    await expectDraftSaved(page);
+    expect(sent[0]?.activity.money).toMatchObject({
+      mode: "random",
+      totalAmount: "12345.60",
+      count: 1000,
+    });
+  });
+
   test("发多少：手续费按红包作者的 Credit 等级；超过 800 提示可能顺延", async ({
     page,
   }) => {
@@ -721,7 +751,7 @@ test.describe("发红包", () => {
       ),
     ).toBeVisible();
     const overflow = page.getByText(
-      "Credit 站每天最多能发 800–2000 LDC（按你在 Credit 站的等级），超出的部分可能顺延到第二天发放。",
+      "Credit 站每天最多能发 800–2,000 LDC（按你在 Credit 站的等级），超出的部分可能顺延到第二天发放。",
     );
     await page.locator("#hb-random-total").fill("800");
     await page.locator("#hb-random-count").fill("3");
@@ -738,7 +768,7 @@ test.describe("发红包", () => {
     await page.locator("#hb-random-count").press("Enter");
     await expect(
       page.getByText(
-        "每份最多 800 LDC，这样分总额最多 2400 LDC。要发更多，打开下面的“单份可以超过 800 LDC”。",
+        "每份最多 800 LDC，这样分总额最多 2,400 LDC。要发更多，打开下面的“单份可以超过 800 LDC”。",
         { exact: true },
       ),
     ).toBeVisible();

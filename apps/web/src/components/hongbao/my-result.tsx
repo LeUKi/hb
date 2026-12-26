@@ -1,5 +1,6 @@
 import {
   type ActivityPoints,
+  formatCount,
   formatDisplayAmount,
   PAYMENT_RESEND_MINUTES,
   type PaymentState,
@@ -39,7 +40,7 @@ import { pointsFailureWords } from "../../lib/points-words";
 import { clockLabel, clockSeconds } from "../../lib/roster-time";
 import { useIdentity } from "../../lib/session";
 import type { RosterTitle } from "../../lib/titles";
-import { amountText } from "../../lib/units";
+import { amountText, fullAmount, fullAmountText } from "../../lib/units";
 import { useBefore } from "../../lib/use-before";
 import { useLineResumed, useLineWords } from "../../lib/use-payment-line";
 import { Callout } from "../page/page";
@@ -118,7 +119,7 @@ function ConvertedNote({ amount, credit }: { amount: string; credit: string }) {
   return (
     <p className="flex flex-wrap items-center justify-center gap-x-1 text-sm text-ink-2">
       <span>
-        {amount} LDC，转入🐟额 {credit} 🐟
+        {fullAmountText(amount)}，转入🐟额 {fullAmount(credit)} 🐟
       </span>
       {!embedded && (
         <MoreLink
@@ -145,7 +146,7 @@ function convertingText(payment: PaymentView, amount: string) {
     !(payment.reason && claimantReasons.has(payment.reason)) &&
     payment.reason !== "quota" &&
     payment.reason !== "funds"
-    ? `${amount} LDC 正在转入你的🐟额，LINUX DO Credit 站确认后到账 ${conversion.credit} 🐟。`
+    ? `${fullAmountText(amount)} 正在转入你的🐟额，LINUX DO Credit 站确认后到账 ${fullAmount(conversion.credit)} 🐟。`
     : null;
 }
 
@@ -464,7 +465,7 @@ function useConvert({
       title="确定转入🐟额？"
       text={
         offer
-          ? `这份 ${amount} LDC 奖励将转入你在红包站的🐟额，扣除 ${offer.feePercent}% 的分发费（${offer.fee} LDC）后到账 ${offer.credit} 🐟。转入后不能改为发到 Credit 账户。以后想换成 LDC，可以注册 Credit 账户后从🐟额转出，Credit 站会再收一次分发费。`
+          ? `这份 ${fullAmountText(amount)} 奖励将转入你在红包站的🐟额，扣除 ${offer.feePercent}% 的分发费（${fullAmountText(offer.fee)}）后到账 ${fullAmount(offer.credit)} 🐟。转入后不能改为发到 Credit 账户。以后想换成 LDC，可以注册 Credit 账户后从🐟额转出，Credit 站会再收一次分发费。`
           : ""
       }
       error={error}
@@ -544,8 +545,8 @@ function NoCreditAccount({
     >
       <p>
         {offer
-          ? `LINUX DO Credit 站未找到你的账户，${amount} LDC 奖励暂未发放。你可以注册 Credit 账户后重新发送，也可以把这份奖励转入你在红包站的🐟额。两种方式只能选一种，选定后不能更改。`
-          : `LINUX DO Credit 站未找到你的账户，${amount} LDC 奖励暂未发放。请先注册 Credit 账户，确认注册完成后点“重新发送”；重新发送仅限一次。`}
+          ? `LINUX DO Credit 站未找到你的账户，${fullAmountText(amount)} 奖励暂未发放。你可以注册 Credit 账户后重新发送，也可以把这份奖励转入你在红包站的🐟额。两种方式只能选一种，选定后不能更改。`
+          : `LINUX DO Credit 站未找到你的账户，${fullAmountText(amount)} 奖励暂未发放。请先注册 Credit 账户，确认注册完成后点“重新发送”；重新发送仅限一次。`}
       </p>
       <div className="mt-2.5 flex flex-wrap items-center gap-2">
         <ButtonLink href={CREDIT_URL} variant="secondary" className="gap-1.5">
@@ -567,7 +568,8 @@ function NoCreditAccount({
       </div>
       {offer && (
         <p className="mt-2 text-xs">
-          转入🐟额：扣除 {offer.feePercent}% 的分发费后到账 {offer.credit} 🐟。
+          转入🐟额：扣除 {offer.feePercent}% 的分发费后到账{" "}
+          {fullAmount(offer.credit)} 🐟。
         </p>
       )}
       <p className={offer ? "mt-1 text-xs" : "mt-2 text-xs"}>
@@ -628,8 +630,9 @@ function NoCreditAccountHere({
       className="w-full text-left"
     >
       <p>
-        LINUX DO Credit 站未找到你的账户，{amount} LDC 奖励暂未发放。请先在
-        credit.linux.do 注册账户，再到红包站打开这个红包，登录后点“重新发送”；
+        LINUX DO Credit 站未找到你的账户，{fullAmountText(amount)}{" "}
+        奖励暂未发放。请先在 credit.linux.do
+        注册账户，再到红包站打开这个红包，登录后点“重新发送”；
         {payment.convert
           ? "也可以在红包站点“转入🐟额”。"
           : "重新发送仅限一次。"}
@@ -853,7 +856,7 @@ function TicketNote({
   const line = (text: string) =>
     registered ? (
       <p className="text-sm text-ink tabular-nums">
-        {registered} 人报名，{text}
+        {formatCount(registered)} 人报名，{text}
       </p>
     ) : null;
   if (mine.outcome === "waiting")
@@ -861,8 +864,8 @@ function TicketNote({
       <div className="grid gap-1">
         {line(
           (registered ?? 0) <= shares
-            ? `抽 ${shares} 人，现在人人都能中奖`
-            : `抽 ${shares} 人`,
+            ? `抽 ${formatCount(shares)} 人，现在人人都能中奖`
+            : `抽 ${formatCount(shares)} 人`,
         )}
         <p className="text-sm text-ink-2">
           {clockLabel(mine.at)} 报名，最晚 {clockLabel(deadlineAt)}{" "}
@@ -881,7 +884,7 @@ function TicketNote({
   if (mine.outcome === "lost")
     return (
       <div className="grid gap-1">
-        {line(`${Math.min(registered ?? 0, shares)} 人中奖`)}
+        {line(`${formatCount(Math.min(registered ?? 0, shares))} 人中奖`)}
         <p className="text-sm text-ink-2">
           报名记录留在红包记录的“我参与的”里。
         </p>
@@ -1098,7 +1101,7 @@ export function MyResult({
       ? ""
       : points
         ? amountText(amount, { unit: points.unit, step: points.step })
-        : `${amount} LDC`,
+        : fullAmountText(amount),
     converts: payment?.convert !== undefined,
     onResent: () => setResent(true),
     onGone: refocus,

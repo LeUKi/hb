@@ -1,4 +1,4 @@
-import { normalizePageUrl } from "@hb/contracts";
+import { formatCount, groupDigits, normalizePageUrl } from "@hb/contracts";
 import { DoorOpen, KeyRound, Plus } from "lucide-react";
 import { type ReactNode, useId, useRef, useState } from "react";
 import { flushSync } from "react-dom";
@@ -356,7 +356,7 @@ export function AmountStep({
           含加注 {shownAmount(added).text}，现在共 {amountText(total + added)}
           {/* 代码判定 has no 份: its pool is all there is. */}
           {form.mode !== "code" &&
-            ` · ${raised.shares} ${form.mode === "timed_draw" ? "个名额" : "份"}`}
+            ` · ${formatCount(raised.shares)} ${form.mode === "timed_draw" ? "个名额" : "份"}`}
         </p>
       )}
       {split &&
@@ -422,7 +422,7 @@ export function ClaimStep({
     deadline ??
     `${timingLine(form)}${
       draw
-        ? ` · ${form.draw.limit.trim() ? `报名上限 ${form.draw.limit.trim()} 人` : "报名不限"}`
+        ? ` · ${form.draw.limit.trim() ? `报名上限 ${groupDigits(form.draw.limit.trim())} 人` : "报名不限"}`
         : ""
     }`;
   return (

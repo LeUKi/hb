@@ -7,7 +7,13 @@ import type {
   TipResult,
   TipViewer,
 } from "@hb/contracts";
-import { TIP_LIMITS, type TipCard } from "@hb/contracts";
+import {
+  formatAmount,
+  formatCount,
+  formatWholeAmount,
+  TIP_LIMITS,
+  type TipCard,
+} from "@hb/contracts";
 import { Check } from "lucide-react";
 import { AnimatePresence, motion } from "motion/react";
 import {
@@ -22,6 +28,7 @@ import { cn } from "../../lib/cn";
 import { goldWhenSeen } from "../../lib/gold";
 import { durations, ease, useReducedMotionPref } from "../../lib/motion";
 import { agoLabel } from "../../lib/roster-time";
+import { fullAmount, typedAmount } from "../../lib/units";
 import { Avatar } from "../ui/avatar";
 import { Button } from "../ui/button";
 import { isPlainEnter } from "../ui/field";
@@ -105,11 +112,11 @@ function specksOf(element: Element) {
   );
 }
 
-/** “5”, “2.50”: whole LDC without cents. */
-export function ldc(minor: number) {
-  return minor % 100 === 0 ? String(minor / 100) : (minor / 100).toFixed(2);
-}
-const fixed = (minor: number) => (minor / 100).toFixed(2);
+/** Its name in 网站管理, which is still to call formatWholeAmount itself. */
+export const ldc = formatWholeAmount;
+
+/** What one tip may be, under 其他数额. */
+const amountRange = `${formatWholeAmount(TIP_LIMITS.amountMinMinor)}–${formatWholeAmount(TIP_LIMITS.amountMaxMinor)} LDC`;
 
 /** How to try again on the card: its ‹, back a step (TIP-RAW-ERRORS). */
 const AGAIN = "点“‹”再试";
@@ -417,7 +424,7 @@ export function TipCardView({
       return actions.create({
         requestId: sent,
         cardVersion: card.version,
-        amount: fixed(amount),
+        amount: formatAmount(amount),
         method: chosen,
         ...(text ? { message: text } : {}),
         ...(capToken ? { capToken } : {}),
@@ -565,7 +572,7 @@ export function TipCardView({
               (own
                 ? "你自己的打赏卡：点开看别人看到的样子"
                 : card.tipperCount
-                  ? `${card.tipperCount} 人打赏过`
+                  ? `${formatCount(card.tipperCount)} 人打赏过`
                   : "还没有人打赏")}
           </div>
         )}
@@ -588,7 +595,7 @@ export function TipCardView({
           disabled={live && blocked !== null}
           onClick={() => startPay(picked)}
         >
-          打赏 <RollingNumber value={ldc(picked)} /> LDC
+          打赏 <RollingNumber value={formatWholeAmount(picked)} /> LDC
         </Button>
       )}
     </div>
@@ -614,12 +621,12 @@ export function TipCardView({
             label ? "tip-label" : "text-[15px]",
           )}
         >
-          {label || ldc(minor)}
+          {label || formatWholeAmount(minor)}
         </b>
         <small className="text-[11px] whitespace-nowrap text-ink-3">
           {label ? (
             <>
-              {ldc(minor)}
+              {formatWholeAmount(minor)}
               <span className={cn(crowded && "tip-unit-crowded")}> LDC</span>
             </>
           ) : (
@@ -646,7 +653,7 @@ export function TipCardView({
   // 说明 or four figures, a narrow card gives each what it needs instead,
   // and with many of them smaller type (styles.css, .tip-options).
   const long = (item: { amountMinor: number }) =>
-    ldc(item.amountMinor).length > 3;
+    formatWholeAmount(item.amountMinor).length > 3;
   const fit =
     card.amounts.reduce((sum, item) => sum + item.label.length, 0) > 6
       ? "small"
@@ -744,7 +751,7 @@ export function TipCardView({
           >
             <b className="text-sm font-semibold">🐟额</b>
             <small className="text-[11px] text-ink-3 tabular-nums">
-              可用 {fixed(viewer.methods.balance.availableMinor)}
+              可用 {fullAmount(viewer.methods.balance.availableMinor)}
             </small>
           </button>
         </Squircle>,
@@ -760,7 +767,7 @@ export function TipCardView({
   );
   const what = (
     <span className="min-w-0 flex-1 truncate text-sm">
-      <b>{ldc(amount)} LDC</b> 打赏给 @{owner.username}
+      <b>{formatWholeAmount(amount)} LDC</b> 打赏给 @{owner.username}
     </span>
   );
   const waitLine = (short: boolean) =>
@@ -831,7 +838,7 @@ export function TipCardView({
     </Button>
   );
   const confirmText = () => {
-    const amountText = `${fixed(amount)} ${unit}`;
+    const amountText = `${fullAmount(amount)} ${unit}`;
     const merchant = viewer?.methods.merchant?.name ?? "";
     return {
       long:
@@ -844,7 +851,7 @@ export function TipCardView({
           : "从你的商户发出，不能撤回",
       short: method === "balance" ? "转出去不能撤回" : "发出去不能撤回",
       title: `${amountText} 打赏给 @${owner.username}`,
-      titleShort: `${ldc(amount)} ${unit} 给 @${owner.username}`,
+      titleShort: `${formatWholeAmount(amount)} ${unit} 给 @${owner.username}`,
     };
   };
   const doneRow = (
@@ -854,7 +861,7 @@ export function TipCardView({
       </span>
       <div className="min-w-0 flex-1">
         <div className="truncate text-[15px] font-semibold">
-          已打赏 {ldc(amount)} {unit}
+          已打赏 {formatWholeAmount(amount)} {unit}
         </div>
         <div className="truncate text-xs text-ink-3">{thanks}</div>
       </div>
@@ -908,7 +915,7 @@ export function TipCardView({
             {back("pick")}
             <span className="tip-v-wide grid shrink-0 justify-items-center leading-tight">
               <b className="text-[15px] font-semibold tabular-nums">
-                {ldc(amount)}
+                {formatWholeAmount(amount)}
               </b>
               <small className="text-[11px] text-ink-3">LDC</small>
             </span>
@@ -1000,7 +1007,7 @@ export function TipCardView({
             <div className="flex min-w-0 items-center gap-2">
               {back("idle")}
               <span className="flex-1 text-[15px] font-semibold">其他数额</span>
-              <span className="text-xs text-ink-3">1–2000 LDC</span>
+              <span className="text-xs text-ink-3">{amountRange}</span>
             </div>
             <OtherAmount value={other} onChange={setOther} onDone={startPay} />
           </>
@@ -1155,7 +1162,7 @@ export function TipCardView({
             <Check className="draw-tick size-6" strokeWidth={3} />
           </span>
           <div className="text-base font-semibold">
-            已打赏 {ldc(amount)} {unit}
+            已打赏 {formatWholeAmount(amount)} {unit}
           </div>
           <div className="text-xs text-ink-3">{thanks}</div>
           <Button
@@ -1171,7 +1178,7 @@ export function TipCardView({
     const amountBlock = (
       <div>
         <div className="text-[30px] font-bold leading-tight tabular-nums">
-          {ldc(amount)}{" "}
+          {formatWholeAmount(amount)}{" "}
           <small className="text-sm font-semibold text-ink-3">
             {unit === "🐟" && step === "confirm" ? "🐟" : "LDC"}
           </small>
@@ -1187,7 +1194,7 @@ export function TipCardView({
         <>
           <div className="text-[15px] font-semibold">其他数额</div>
           <OtherAmount value={other} onChange={setOther} onDone={startPay} />
-          <div className="text-xs text-ink-3">1–2000 LDC</div>
+          <div className="text-xs text-ink-3">{amountRange}</div>
         </>
       );
     } else if (step === "pay") {
@@ -1381,8 +1388,9 @@ function OtherAmount({
   onChange: (value: string) => void;
   onDone: (minor: number) => void;
 }) {
-  const parsed = /^\d{1,4}(\.\d{1,2})?$/.test(value.trim())
-    ? Math.round(Number(value.trim()) * 100)
+  const typed = typedAmount(value);
+  const parsed = /^\d{1,4}(\.\d{1,2})?$/.test(typed)
+    ? Math.round(Number(typed) * 100)
     : null;
   const ok =
     parsed !== null &&
@@ -1395,7 +1403,8 @@ function OtherAmount({
         onChange={onChange}
         label="其他数额"
         placeholder="多少 LDC"
-        maxLength={7}
+        // “1,234.50”, copied with its separator, too.
+        maxLength={8}
         onEnter={() => ok && onDone(parsed)}
         takesFocus
         inputMode="decimal"
@@ -1437,7 +1446,8 @@ function GoalLine({ goal }: { goal: NonNullable<PublicTipCard["goal"]> }) {
       </span>
       <span className="tip-goal-full">
         {bar}
-        {ldc(goal.reachedMinor)} / {ldc(goal.amountMinor)}
+        {formatWholeAmount(goal.reachedMinor)} /{" "}
+        {formatWholeAmount(goal.amountMinor)}
       </span>
     </div>
   );
@@ -1522,7 +1532,7 @@ function TipLists({
         )}
         <span className="flex-1" />
         <span className="truncate text-xs text-ink-3">
-          这张卡 · {card.tipperCount} 人
+          这张卡 · {formatCount(card.tipperCount)} 人
         </span>
       </div>
       {/* The two lists overlap, the old one lifted out (popLayout), so the
@@ -1573,7 +1583,7 @@ function TipLists({
                     amountTier(row.amountMinor),
                   )}
                 >
-                  {ldc(row.amountMinor)}
+                  {formatWholeAmount(row.amountMinor)}
                   {row.method === "balance" ? " 🐟" : ""}
                 </span>
               </div>
@@ -1596,7 +1606,7 @@ function TipLists({
                     amountTier(row.amountMinor),
                   )}
                 >
-                  {ldc(row.amountMinor)}
+                  {formatWholeAmount(row.amountMinor)}
                 </span>
               </div>
             ))

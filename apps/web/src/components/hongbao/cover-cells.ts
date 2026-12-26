@@ -1,4 +1,4 @@
-import { amountToMinor } from "@hb/contracts";
+import { amountToMinor, formatCount } from "@hb/contracts";
 import type { HongbaoActivity } from "../../lib/hongbao";
 import { endLabels, fuzzyLabels, type PublicView } from "../../lib/hongbao";
 import { clockLabel } from "../../lib/roster-time";
@@ -85,7 +85,7 @@ function poolCell(activity: HongbaoActivity, view: PublicView): CoverCell {
       : activity.mode === "timed_draw"
         ? fuzzy
           ? undefined
-          : `抽 ${activity.shares} 人`
+          : `抽 ${formatCount(activity.shares)} 人`
         : fuzzy
           ? undefined
           : averageNote(activity);
@@ -106,16 +106,20 @@ function quantityCell(
     if (draw.state === "completed" && draw.winners !== null)
       return {
         label: "中奖",
-        value: `${draw.winners} 人`,
-        note: `${draw.registered} 人报名`,
+        value: `${formatCount(draw.winners)} 人`,
+        note: `${formatCount(draw.registered)} 人报名`,
       };
     return draw.limit
       ? {
           label: "报名",
-          value: `${draw.registered} / ${draw.limit} 人`,
+          value: `${formatCount(draw.registered)} / ${formatCount(draw.limit)} 人`,
           bar: { share: draw.registered / draw.limit, label: "报名进度" },
         }
-      : { label: "报名", value: `${draw.registered} 人`, note: "不限人数" };
+      : {
+          label: "报名",
+          value: `${formatCount(draw.registered)} 人`,
+          note: "不限人数",
+        };
   }
   // 代码判定, protocol 5: the pool less what was paid and everyone's
   // pending (multi-prize §4.1), and how often its code judged.
@@ -136,7 +140,7 @@ function quantityCell(
     };
   return {
     label: "已领",
-    value: `${quantity.taken} / ${quantity.total} 份`,
+    value: `${formatCount(quantity.taken)} / ${formatCount(quantity.total)} 份`,
     ...(judged !== undefined
       ? { judged }
       : { bar: { share: quantity.taken / quantity.total, label: "已领份数" } }),
