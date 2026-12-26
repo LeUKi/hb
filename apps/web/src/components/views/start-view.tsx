@@ -1,12 +1,10 @@
 import { atom, useAtomValue, useSetAtom } from "jotai";
 import type { LucideIcon } from "lucide-react";
-import { motion } from "motion/react";
 import { type ReactNode, useState } from "react";
 import { useBootDone } from "../../lib/boot";
 import { brand } from "../../lib/brand";
 import { cn } from "../../lib/cn";
 import { commandById, commands, isVisible, roleOf } from "../../lib/commands";
-import { ease, useReducedMotionPref } from "../../lib/motion";
 import { useRecentInputs } from "../../lib/recent-inputs";
 import { useSessionUser } from "../../lib/session";
 import { ClearRecentDialog } from "../omnibox/clear-recent";
@@ -24,6 +22,7 @@ import { useSlot } from "../shell/slots";
 import { useWindowInfo } from "../shell/window-info";
 import { Button } from "../ui/button";
 import { IconTile } from "../ui/icon-tile";
+import { Reveal } from "../ui/reveal";
 import { radius, Squircle } from "../ui/squircle";
 
 const statusDot = {
@@ -37,42 +36,16 @@ const statusText = {
   unconfirmed: "未确认",
 } as const;
 
-/** Secondary start-page rows ease in; the omnibox slot itself never moves. */
-function Reveal({
-  index,
-  className,
+function Row({
+  label,
+  arrive,
   children,
 }: {
-  index: number;
-  className?: string;
+  label: string;
+  /** What is in it comes up one by one. */
+  arrive: boolean;
   children: ReactNode;
 }) {
-  const bootDone = useBootDone();
-  const reduced = useReducedMotionPref();
-  return (
-    <motion.div
-      className={className}
-      initial={{ opacity: 0, y: reduced ? 0 : 8 }}
-      animate={
-        bootDone
-          ? {
-              opacity: 1,
-              y: 0,
-              transition: {
-                duration: reduced ? 0 : 0.3,
-                delay: reduced ? 0 : 0.12 + index * 0.05,
-                ease,
-              },
-            }
-          : { opacity: 0, y: reduced ? 0 : 8 }
-      }
-    >
-      {children}
-    </motion.div>
-  );
-}
-
-function Row({ label, children }: { label: string; children: ReactNode }) {
   return (
     <div className="flex items-start gap-3">
       {/* Level with the first line of chips (34px). */}
@@ -80,7 +53,14 @@ function Row({ label, children }: { label: string; children: ReactNode }) {
         {label}
       </span>
       {/* More than fit wrap onto further lines; nothing scrolls sideways. */}
-      <div className="flex min-w-0 flex-1 flex-wrap gap-2">{children}</div>
+      <div
+        className={cn(
+          "flex min-w-0 flex-1 flex-wrap gap-2",
+          arrive && "arrive-rows",
+        )}
+      >
+        {children}
+      </div>
     </div>
   );
 }
@@ -143,7 +123,7 @@ function CommandCard({
 // Under 22rem (a 320px phone) the spacing tightens by 6px, so a five-glyph
 // title such as 判定器广场 still fits beside its icon (sweep 2026-11-21).
 const cardClass =
-  "choice flex min-w-0 items-center gap-2.5 px-3 py-2.5 text-left @max-[22rem]/window:gap-2 @max-[22rem]/window:px-2.5";
+  "choice lift flex min-w-0 items-center gap-2.5 px-3 py-2.5 text-left @max-[22rem]/window:gap-2 @max-[22rem]/window:px-2.5";
 
 /**
  * A lookup waiting on 再次确认 holds the box while its 口令 is typed there:
@@ -156,6 +136,9 @@ const heldAtom = atom((get) => {
 
 export function StartView() {
   const { compact } = useWindowInfo();
+  // The chips and the cards come up as the loader hands over, not unseen
+  // under it; the omnibox's slot itself never moves.
+  const bootDone = useBootDone();
   const metrics = omniboxMetrics(compact);
   const startSlot = useSlot("start");
   const setHint = useSetAtom(startHintElementAtom);
@@ -194,45 +177,43 @@ export function StartView() {
           }}
           className="min-h-9 px-1.5 pt-2.5"
         />
-        {/* minmax(0,1fr): long chips wrap instead of widening the page. */}
-        <div className="grid grid-cols-[minmax(0,1fr)] gap-3 pt-1">
-          {user && recent.length > 0 && (
-            <Reveal index={0}>
-              <Row label="最近输入">
-                {recent.slice(0, 10).map((entry) => (
-                  <Squircle key={entry.password} radius={radius.chip}>
-                    <button
-                      type="button"
-                      disabled={held}
-                      aria-label={`填入 ${entry.password}，${statusText[entry.status]}`}
-                      title={statusText[entry.status]}
-                      onClick={() => {
-                        setDraft(entry.password);
-                        setMessage(null);
-                        focusOmniboxInput();
-                      }}
-                      className="chip font-mono"
-                    >
-                      <span
-                        className={`size-1.5 rounded-full ${statusDot[entry.status]}`}
-                      />
-                      {entry.password}
-                    </button>
-                  </Squircle>
-                ))}
-                {/* After the last one, level with the chips (07 §1). */}
-                {/* Plain words, not a chip: never taken for one of them. */}
-                <Button
-                  variant="ghost"
-                  size="xs"
-                  className="h-[34px] text-ink-3"
-                  onClick={() => setConfirmClear(true)}
-                >
-                  清空
-                </Button>
-              </Row>
-            </Reveal>
-          )}
+        {/* A flex column, so the gap goes with the chips as they close. */}
+        <div className="flex flex-col gap-3 pt-1">
+          <Reveal show={user !== null && recent.length > 0}>
+            <Row label="最近输入" arrive={bootDone}>
+              {recent.slice(0, 10).map((entry) => (
+                <Squircle key={entry.password} radius={radius.chip}>
+                  <button
+                    type="button"
+                    disabled={held}
+                    aria-label={`填入 ${entry.password}，${statusText[entry.status]}`}
+                    title={statusText[entry.status]}
+                    onClick={() => {
+                      setDraft(entry.password);
+                      setMessage(null);
+                      focusOmniboxInput();
+                    }}
+                    className="chip font-mono"
+                  >
+                    <span
+                      className={`size-1.5 rounded-full ${statusDot[entry.status]}`}
+                    />
+                    {entry.password}
+                  </button>
+                </Squircle>
+              ))}
+              {/* After the last one, level with the chips (07 §1). */}
+              {/* Plain words, not a chip: never taken for one of them. */}
+              <Button
+                variant="ghost"
+                size="xs"
+                className="h-[34px] text-ink-3"
+                onClick={() => setConfirmClear(true)}
+              >
+                清空
+              </Button>
+            </Row>
+          </Reveal>
           <ClearRecentDialog
             open={confirmClear}
             count={recent.length}
@@ -242,47 +223,49 @@ export function StartView() {
               setConfirmClear(false);
             }}
           />
-          <Reveal index={1}>
-            {/* The cards say what they are: no label, the whole line
+          {/* The cards say what they are: no label, the whole line
                 theirs (a screen reader still hears its name). */}
-            <nav
-              aria-label="常用命令"
-              className={cn("grid grid-cols-2 gap-2", layout.grid)}
-            >
-              {quick.map((command) => (
-                <Squircle key={command.id} radius={radius.choice}>
-                  <CommandLink
-                    command={command}
-                    className={cardClass}
-                    title={`${command.title} · /${command.name}`}
-                  >
-                    <CommandCard
-                      icon={command.icon}
-                      title={command.title}
-                      typed={`/${command.name}`}
-                    />
-                  </CommandLink>
-                </Squircle>
-              ))}
-              {/* 帮助中心 (docs/help-center-design.md §2.1), last and
-                  widened, in gold: where to go when unsure. All commands
-                  are still a / away in the 输入框. */}
-              <Squircle radius={radius.choice}>
+          <nav
+            aria-label="常用命令"
+            className={cn(
+              "grid grid-cols-2 gap-2",
+              layout.grid,
+              bootDone && "arrive-rows",
+            )}
+          >
+            {quick.map((command) => (
+              <Squircle key={command.id} radius={radius.choice}>
                 <CommandLink
-                  command={help}
-                  className={cn(cardClass, "choice-gold", layout.last)}
-                  title="帮助中心 · /help"
+                  command={command}
+                  className={cardClass}
+                  title={`${command.title} · /${command.name}`}
                 >
                   <CommandCard
-                    icon={help.icon}
-                    title="帮助中心"
-                    typed="/help"
-                    solid
+                    icon={command.icon}
+                    title={command.title}
+                    typed={`/${command.name}`}
                   />
                 </CommandLink>
               </Squircle>
-            </nav>
-          </Reveal>
+            ))}
+            {/* 帮助中心 (docs/help-center-design.md §2.1), last and
+                  widened, in gold: where to go when unsure. All commands
+                  are still a / away in the 输入框. */}
+            <Squircle radius={radius.choice}>
+              <CommandLink
+                command={help}
+                className={cn(cardClass, "choice-gold", layout.last)}
+                title="帮助中心 · /help"
+              >
+                <CommandCard
+                  icon={help.icon}
+                  title="帮助中心"
+                  typed="/help"
+                  solid
+                />
+              </CommandLink>
+            </Squircle>
+          </nav>
         </div>
       </div>
     </div>
