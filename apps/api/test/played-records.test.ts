@@ -514,7 +514,7 @@ describe("我参与的: a 代码判定红包 one has played", () => {
         expect(page.total, query).toBe(first.total);
         cursor = page.nextCursor;
       } while (cursor);
-      expect(items, query).toHaveLength(first.total);
+      expect(items.length, query).toBe(first.total);
       expect(new Set(items.map(idOf)).size, query).toBe(items.length);
       return { items, counts: first.statusCounts };
     };

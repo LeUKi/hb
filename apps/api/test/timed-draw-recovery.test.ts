@@ -176,6 +176,14 @@ async function seedRegistration(
   return id;
 }
 
+const idOf = (item: ParticipationList["items"][number]) =>
+  (item.kind === "claim"
+    ? item.claim
+    : item.kind === "played"
+      ? item.played
+      : item.registration
+  ).id;
+
 async function history(reader: Actor, cursor?: string) {
   const response = await app.request(
     `${origin}/api/me/participations${cursor ? `?cursor=${encodeURIComponent(cursor)}` : ""}`,
@@ -510,7 +518,7 @@ describe("persisted timed-draw recovery and participation pagination", () => {
       throw new Error("Missing first page cursor");
     expect(JSON.parse(atob(first.nextCursor))).toEqual({
       time,
-      id: last.kind === "claim" ? last.claim.id : last.registration.id,
+      id: idOf(last),
       scope: `participations:${f.reader.id}:all:all`,
     });
     const second = await history(f.reader, first.nextCursor);
@@ -519,7 +527,7 @@ describe("persisted timed-draw recovery and participation pagination", () => {
     const items = [...first.items, ...second.items];
     const actual = items.map((item) => ({
       kind: item.kind,
-      id: item.kind === "claim" ? item.claim.id : item.registration.id,
+      id: idOf(item),
     }));
     expect(actual).toEqual(expected.sort((a, b) => (a.id > b.id ? -1 : 1)));
     expect(new Set(actual.map((item) => item.id)).size).toBe(26);

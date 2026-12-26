@@ -82,10 +82,14 @@ const joined = async (q: string, more = {}) => {
     ...more,
   });
   return page.items
-    .map((item) =>
-      item.kind === "claim"
-        ? item.claim.activity.title
-        : item.registration.activity.title,
+    .map(
+      (item) =>
+        (item.kind === "claim"
+          ? item.claim
+          : item.kind === "played"
+            ? item.played
+            : item.registration
+        ).activity.title,
     )
     .sort();
 };
