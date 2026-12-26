@@ -587,7 +587,7 @@ export function FundingChoice({
           {
             value: "merchant",
             title: "LDC 商户",
-            description: "每有人领取，从你的集市应用直接付给他",
+            description: "每有人领取，从你的集市应用直接付给对方",
             icon: Store,
           },
           {
@@ -847,6 +847,14 @@ export function PasswordList({
     shown: boolean;
   } | null>(null);
   const leftOutLines = leftOut?.lines ?? 0;
+  // A row an input method is composing in, as it was before: letters on
+  // their way to a word have gaps between them, not characters to take out
+  // (优化 came and went beside every 拼音 word, and the field with it).
+  const [composing, setComposing] = useState<{
+    index: number;
+    fixable: boolean;
+    error: ReturnType<ErrorOf>;
+  } | null>(null);
   /**
    * Several lines pasted: one 口令 each, from this row down — into it if it
    * is empty, else in new rows under it — up to the limit.
@@ -895,9 +903,11 @@ export function PasswordList({
         {form.passwords.map((password, index) => {
           const field = `hb-password-${index}`;
           const inspection = inspectPassword(password);
-          const error = errorOf(field);
-          const fixable =
-            password.length > 0 && optimizePassword(password) !== password;
+          const held = composing?.index === index ? composing : null;
+          const error = held ? held.error : errorOf(field);
+          const fixable = held
+            ? held.fixable
+            : password.length > 0 && optimizePassword(password) !== password;
           return (
             // Rows are only added at the end and removed by position.
             // biome-ignore lint/suspicious/noArrayIndexKey: see above
@@ -921,6 +931,11 @@ export function PasswordList({
                   spellCheck={false}
                   suffix={`${inspection.length} / ${ACTIVITY_LIMITS.passwordMaxCharacters}`}
                   aria-describedby={error ? `${field}-error` : undefined}
+                  onCompositionStart={() =>
+                    setComposing({ index, fixable, error })
+                  }
+                  onCompositionEnd={() => setComposing(null)}
+                  onBlur={() => setComposing(null)}
                   onChange={(event) => {
                     setLeftOut(
                       (current) => current && { ...current, shown: false },
@@ -1212,8 +1227,14 @@ export function jumpTo(field: string) {
   if (!element) return;
   // The bar's reveal on focus must not cut this centring short.
   jumpedAt = Date.now();
-  element.scrollIntoView({ block: "center", behavior: scrollBehavior() });
-  element.focus({ preventScroll: true });
+  // iOS Safari moves the page out of its keyboard's way only for a focus
+  // that may scroll, and that focus would cut a smooth scroll short.
+  const touch = matchMedia("(pointer: coarse)").matches;
+  element.scrollIntoView({
+    block: "center",
+    behavior: touch ? "auto" : scrollBehavior(),
+  });
+  element.focus({ preventScroll: !touch });
 }
 
 /** Mark focus moved by the flow itself (a new step): no reveal on it. */

@@ -790,7 +790,7 @@ function Actions({ row }: { row: AdminPointsRow }) {
           label="原因"
           htmlFor={`pause-${row.id}`}
           optional
-          hint="写进操作记录和给添加的人的私信；他的积分页和详情页上也看得到。"
+          hint="写进操作记录和给添加的人的私信；对方的积分页和详情页上也看得到。"
         >
           <TextInput
             id={`pause-${row.id}`}
@@ -805,7 +805,7 @@ function Actions({ row }: { row: AdminPointsRow }) {
         onClose={() => setResuming(false)}
         busy={busy}
         title={`恢复「${row.name}」`}
-        text={`这是添加它的 @${row.ownerUsername}${row.pausedAt ? ` 在 ${clockLabel(row.pausedAt)} ` : " "}自己暂停的，他可能正在处理那边的网站。恢复后马上又能用它发红包和领取，他会收到私信。`}
+        text={`这是添加它的 @${row.ownerUsername}${row.pausedAt ? ` 在 ${clockLabel(row.pausedAt)} ` : " "}自己暂停的，可能正在处理那边的网站。恢复后马上又能用它发红包和领取，对方会收到私信。`}
         error={
           resuming && error
             ? error instanceof ActivityRequestError

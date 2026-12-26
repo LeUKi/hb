@@ -367,7 +367,7 @@ export function TipCardView({
               ? "去 Credit 站付款"
               : chosen === "balance"
                 ? "从🐟额转给你"
-                : "从他的商户付给你"
+                : "从对方的商户付给你"
           }。`,
         ),
       );

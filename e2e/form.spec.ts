@@ -491,6 +491,157 @@ test.describe("发红包", () => {
     ).toBeVisible();
   });
 
+  for (const width of [320, 375])
+    test(`手机宽 ${width}：开放时检查商户密钥，操作条不把表单撑出右边`, async ({
+      page,
+    }) => {
+      await page.setViewportSize({ width, height: 812 });
+      await mockSession(page, viewer);
+      await mockMerchants(page, [merchant]);
+      await page.route("**/api/activities", (route) => {
+        const { activity } = route.request().postDataJSON();
+        return route.fulfill({
+          json: { activity: { ...managed(activity), paymentMode: "real" } },
+        });
+      });
+      await page.route(`**/api/me/merchants/${merchantId}`, (route) =>
+        route.fulfill({ json: { merchant } }),
+      );
+      // Its key is still being checked: the bar as it is meanwhile.
+      await page.route(`**/api/me/activities/${createdId}/open`, (route) =>
+        route.fulfill({
+          status: 409,
+          json: {
+            error: { code: "MERCHANT_CREDENTIALS_CHECKING", message: "" },
+          },
+        }),
+      );
+      await page.route(`**/api/me/activities/${createdId}`, () => {});
+      await openApp(page, "/new");
+      await fillRandom(page);
+      const bar = page.locator("[data-submit-bar]");
+      await bar
+        .getByRole("button", { name: "保存并开放", exact: true })
+        .click();
+      await expect(
+        bar.getByRole("button", { name: "正在检查…", exact: true }),
+      ).toBeVisible();
+      await expect
+        .poll(async () => {
+          const box = await bar.boundingBox();
+          return box ? box.x + box.width : width;
+        })
+        .toBeLessThan(width);
+      // Neither is anything in it cut: the last button ends inside it.
+      const [outer, arrow] = await Promise.all([
+        bar.boundingBox(),
+        bar.getByRole("button", { name: "更多开放方式" }).boundingBox(),
+      ]);
+      expect((arrow?.x ?? 0) + (arrow?.width ?? 0)).toBeLessThanOrEqual(
+        (outer?.x ?? 0) + (outer?.width ?? 0),
+      );
+    });
+
+  test("口令：拼音还没选字时，旁边不冒出“优化”", async ({ page }) => {
+    await mockSession(page, viewer);
+    await mockMerchants(page, [merchant]);
+    await openApp(page, "/new");
+    await fillRandom(page);
+    await page.getByRole("button", { name: /怎么领/ }).click();
+    const field = page.getByLabel("口令 1", { exact: true });
+    await field.fill("");
+    const fix = page.getByRole("button", { name: "优化口令 1" });
+    await field.focus();
+    const input = await page.context().newCDPSession(page);
+    await input.send("Input.imeSetComposition", {
+      text: "zhou mo",
+      selectionStart: 7,
+      selectionEnd: 7,
+    });
+    await expect(field).toHaveValue("zhou mo");
+    await page.waitForTimeout(100);
+    await expect(fix).toHaveCount(0);
+    // The word chosen as it was typed: the space is there to stay now.
+    await input.send("Input.insertText", { text: "zhou mo" });
+    await expect(fix).toBeVisible();
+  });
+
+  test.describe("手机键盘（触屏）", () => {
+    test.use({ hasTouch: true, viewport: { width: 375, height: 664 } });
+
+    test("漏填时让 Safari 自己给键盘让位；操作条不停在键盘上方点不到的那一条里", async ({
+      page,
+    }) => {
+      await page.addInitScript(() => {
+        // The keyboard, as visualViewport tells it.
+        const view = Object.assign(new EventTarget(), {
+          height: 664,
+          width: 375,
+          offsetTop: 0,
+          offsetLeft: 0,
+          pageTop: 0,
+          scale: 1,
+        });
+        Object.defineProperty(window, "visualViewport", { value: view });
+        const held: string[] = [];
+        const focus = HTMLElement.prototype.focus;
+        HTMLElement.prototype.focus = function (options) {
+          if (this instanceof HTMLInputElement && options?.preventScroll)
+            held.push(this.id);
+          focus.call(this, options);
+        };
+        Object.assign(window, { heldFocus: held });
+      });
+      await mockSession(page, viewer);
+      await mockMerchants(page, [merchant]);
+      await openApp(page, "/new");
+      const next = page
+        .locator("[data-submit-bar]")
+        .getByRole("button", { name: "下一步" });
+      await page.getByRole("button", { name: /固定均分/ }).click();
+      await next.click();
+      await next.click();
+      await expect(page.getByLabel("每份金额")).toBeFocused();
+      expect(
+        await page.evaluate(
+          () => (window as unknown as { heldFocus: string[] }).heldFocus,
+        ),
+      ).toEqual([]);
+
+      // 份数 is too low to show above the keyboard, so Safari's pan stays.
+      const count = page.getByLabel("份数", { exact: true });
+      await count.evaluate((element) => {
+        element.scrollIntoView({ block: "end" });
+        element.focus();
+      });
+      const bar = page.locator("[data-submit-bar]");
+      const rest = (await bar.boundingBox())?.y ?? 0;
+      const keyboard = (height: number, offsetTop: number) =>
+        page.evaluate(
+          ([height, offsetTop]) => {
+            const view = window.visualViewport as VisualViewport;
+            Object.assign(view, { height, offsetTop, pageTop: offsetTop });
+            view.dispatchEvent(new Event("resize"));
+          },
+          [height, offsetTop],
+        );
+      // 351px show, from 270 down: the bar's own place is in the strip.
+      await keyboard(351, 270);
+      await expect
+        .poll(async () => rest - ((await bar.boundingBox())?.y ?? 0))
+        .toBe(43);
+      // Further down it is all behind the keyboard: left where it is.
+      await keyboard(351, 100);
+      await expect
+        .poll(async () => rest - ((await bar.boundingBox())?.y ?? 0))
+        .toBe(0);
+      await keyboard(664, 0);
+      await expect
+        .poll(async () => rest - ((await bar.boundingBox())?.y ?? 0))
+        .toBe(0);
+    });
+  });
+
   test("口令：粘贴多行拆成多个口令，最多 32 个，多出来的写明", async ({
     page,
     context,

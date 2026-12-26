@@ -46,7 +46,7 @@ const copyFields = [
   ["keyGuide", "怎么拿到密钥"],
   ["noRecipient", "领取者还没开户时"],
   ["arrival", "到账后"],
-  ["notAllowed", "不能发给他时"],
+  ["notAllowed", "不让发给领取者时"],
   ["insufficient", "余额不够时"],
   ["keyInvalid", "密钥失效时"],
 ] as const satisfies readonly (readonly [keyof PointsCopy, string])[];

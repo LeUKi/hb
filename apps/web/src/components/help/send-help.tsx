@@ -164,7 +164,7 @@ export const sendChaptersOf = (
             <ul className="grid gap-1.5">
               <li>
                 <Label>LDC 商户</Label>
-                ：每有人领取，从你的集市应用直接付给他。经过 Credit
+                ：每有人领取，从你的集市应用直接付给对方。经过 Credit
                 站：领取者要有 Credit 账户（没有的，见
                 <HelpLink to="/help/send#q-no-credit-claimant">
                   领取者没有 Credit 账户怎么办

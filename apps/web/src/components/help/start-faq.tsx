@@ -209,7 +209,7 @@ export const startFaq: HelpChapter[] = [
               <Code>hb.identity()</Code>{" "}
               向红包站要一个签名的身份令牌，交给后端验证，里面有领取者的 LINUX
               DO 数字 ID
-              和红包编号。同一个红包里第一次要令牌时，红包页会先问他一次。
+              和红包编号。同一个红包里第一次要令牌时，红包页会先问领取者一次。
             </p>
             <p>
               详见<HelpLink to="/help/page#identity">认出看的人</HelpLink>

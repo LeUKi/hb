@@ -64,13 +64,12 @@ function useKeyboard(setInset: (inset: number) => void) {
         shift = next;
         desktop.style.translate = shift ? `0 ${shift}px` : "";
       }
+      // Where the view ends, from pageTop: panning by scrolling the window,
+      // Safari says the pan in offsetTop too, though the layer's rect has
+      // moved by it already (280 in both on an iPhone 13 mini).
       const bottom = layer.getBoundingClientRect().bottom;
-      setInset(
-        Math.max(
-          0,
-          Math.round(bottom - (viewport.offsetTop + viewport.height)),
-        ),
-      );
+      const end = viewport.pageTop - window.scrollY + viewport.height;
+      setInset(Math.max(0, Math.round(bottom - end)));
     };
     // Each change is followed frame by frame for a while: the keyboard and
     // Safari's pan animate, and the 指令框 rises after its focus.

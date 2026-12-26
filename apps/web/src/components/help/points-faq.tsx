@@ -120,7 +120,7 @@ export const pointsFaq: HelpChapter[] = [
               </li>
               <li>
                 <b className={label}>no_recipient</b>
-                ：领取者在你那边没有账户。他看到你写的开户说明，开户后{" "}
+                ：领取者在你那边没有账户。对方会看到你写的开户说明，开户后{" "}
                 {PAYMENT_RESEND_MINUTES} 分钟内可以重新发送一次。
               </li>
               <li>

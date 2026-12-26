@@ -404,7 +404,7 @@ function Editor({
             />
           </Row>
           <Row
-            where="领取者还没在你网站开户时，他的结果"
+            where="领取者还没在你网站开户时，红包页上的结果"
             preview={
               <NoRecipientPreview config={config} host={host} amount={amount} />
             }
@@ -432,7 +432,7 @@ function Editor({
             />
           </Row>
           <Row
-            where="你的接口不让发给他时（回 not_allowed），领取者的结果"
+            where="你的接口不让发给领取者时（回 not_allowed），红包页上的结果"
             preview={
               <div className="grid justify-items-center gap-1 text-center">
                 <StatusChip tone="danger" dot>
@@ -446,14 +446,14 @@ function Editor({
           >
             <CopyField
               id="pt-denied"
-              label="不能发给他时"
+              label="不让发给领取者时"
               max={POINTS_LIMITS.notAllowedMax}
               value={config.notAllowed}
               onChange={(value) => set("notAllowed", value)}
             />
           </Row>
           <Row
-            where="红包作者的余额不够、红包提前结束时，他的红包页"
+            where="红包作者的余额不够、红包提前结束时，作者看到的红包页"
             preview={
               <Callout
                 tone="danger"
@@ -474,7 +474,7 @@ function Editor({
             />
           </Row>
           <Row
-            where="红包作者的密钥失效、红包提前结束时，他的红包页"
+            where="红包作者的密钥失效、红包提前结束时，作者看到的红包页"
             preview={
               <Callout
                 tone="danger"

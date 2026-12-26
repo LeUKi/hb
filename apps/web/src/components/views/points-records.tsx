@@ -319,7 +319,7 @@ function SearchResults({ scope, systemId, unit, q }: Props & { q: string }) {
       empty={
         <EmptyNote
           title="没找到"
-          text="用户名、ID 和单号都要写全；用户名按他现在的名字找。"
+          text="用户名、ID 和单号都要写全；用户名按现在的写，改名前的找不到。"
         />
       }
     >

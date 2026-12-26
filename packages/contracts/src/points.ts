@@ -210,7 +210,10 @@ export const pointsSystemConfigSchema = z.strictObject({
     "领取的人还没开户时的说明",
   ),
   arrival: optionalLine(POINTS_LIMITS.arrivalMax, "到账后的说明"),
-  notAllowed: optionalLine(POINTS_LIMITS.notAllowedMax, "不能发给他时的说明"),
+  notAllowed: optionalLine(
+    POINTS_LIMITS.notAllowedMax,
+    "不让发给领取者时的说明",
+  ),
   insufficient: optionalLine(POINTS_LIMITS.senderNoticeMax, "余额不够时的说明"),
   keyInvalid: optionalLine(POINTS_LIMITS.senderNoticeMax, "密钥失效时的说明"),
   rate: z

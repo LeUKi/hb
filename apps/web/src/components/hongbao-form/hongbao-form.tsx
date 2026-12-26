@@ -1156,13 +1156,14 @@ export function HongbaoForm({
       <span className="text-sm text-ink-2">{modeLabels[form.mode]}</span>
     ) : (
       <span className="grid min-w-0">
-        <span className="text-base font-semibold text-ink tabular-nums">
+        <span className="text-base font-semibold whitespace-nowrap text-ink tabular-nums">
           {shownAmount(planned.total, formUnit).text}
           <span className="ml-1 text-xs font-medium text-ink-3">
             {formUnit.unit}
           </span>
         </span>
-        <span className="truncate text-xs text-ink-3">
+        {/* As wide as there is room, never what makes the bar two rows. */}
+        <span className="w-0 min-w-full truncate text-xs text-ink-3">
           {modeLabels[form.mode]}
           {/* Protocol 5: no shares, only the pool (multi-prize §4.2). */}
           {planned.shares !== null &&
@@ -1207,7 +1208,7 @@ export function HongbaoForm({
         </p>
         <form
           noValidate
-          className="flex flex-col gap-5"
+          className="flex min-w-0 flex-col gap-5"
           onSubmit={(event) => {
             event.preventDefault();
             if (!editing) void advance();
