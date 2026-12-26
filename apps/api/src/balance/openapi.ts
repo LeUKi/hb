@@ -99,7 +99,7 @@ const transfer = {
       type: ["string", "null"],
       enum: ["recipient", "self_payment", "configuration", "validation", null],
       description:
-        "recipient：Credit 站里找不到对方的账户；validation：Credit 站没有接受这个数量；configuration：本站在 Credit 站的设置出了问题；self_payment：对方的账户就是本站发 LDC 用的账户",
+        "recipient：Credit 站里找不到对方的账户；validation：Credit 站没有接受这个数量；configuration：本站在 Credit 站的设置出了问题；self_payment：对方的账户就是本站发 LDC 用的账户。not_sent 时也可能是 null：Credit 站拒绝了，但没有本站认得的原因",
     },
     createdAt: { type: "string", format: "date-time" },
     dryRun: { type: "boolean", const: true },
@@ -268,7 +268,7 @@ export function openApiDocument() {
       "/balance/transfers/batch": {
         post: {
           summary: "批量转账",
-          description: `一次 1–${BALANCE_LIMITS.transferBatchMax} 笔，按顺序一笔一笔转，各自成败。认证、频率、开关、整体格式不对时整批一个错误，一笔都不转。发到 Credit 超过每小时上限的，在 results 里各自返回 RATE_LIMITED。`,
+          description: `一次 1–${BALANCE_LIMITS.transferBatchMax} 笔，按顺序一笔一笔转，各自成败。认证、频率、开关、整体格式不对时整批一个错误，一笔都不转。中途断了原样重发整批，转过的会原样返回；这时已经不能转账的，没转过的各自返回原因。发到 Credit 超过每小时上限的，在 results 里各自返回 RATE_LIMITED。`,
           requestBody: {
             required: true,
             content: {

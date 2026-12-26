@@ -35,6 +35,9 @@ export function LeaveGuard({
     <ConfirmDialog
       open={blocked}
       onClose={() => blocker.reset?.()}
+      // While it asks, the browser already stands on the entry it would go
+      // to: one of its own put there would cut off 继续编辑.
+      back="none"
       title="还有没保存的修改"
       text={message}
       actions={

@@ -46,7 +46,8 @@ function latestText(view: CreditVerifyView) {
   if (latest.wait === "checking") return "正在核对结果，核对清楚之前不会再付。";
   if (latest.wait === "attention")
     return "这一笔要站长看一下，有结果后这里会更新。";
-  return "正在给你的 Credit 账户打 0.01 LDC，稍等十几秒。";
+  // Queued: gone in seconds as a rule, hours later while 暂停付款 is on.
+  return "正在排队，轮到后给你的 Credit 账户打 0.01 LDC，有结果后这里会更新。";
 }
 
 /** When the next try may start, in a sentence. */

@@ -463,6 +463,58 @@ describe("打赏卡", () => {
     expect(simpleGoal.status).toBe(400);
   });
 
+  it("all stay on once PLUS is cancelled, and no other is switched on while over 3", async () => {
+    const { admin, owner, fan } = await open();
+    await fund(admin, owner, "1.00");
+    await fund(admin, fan, "20.00");
+    const cards = [];
+    for (const name of ["一", "二", "三", "四"])
+      cards.push(await newCard(owner, { name }));
+    const [first, second] = cards;
+    if (!first || !second) throw new Error("No cards");
+    const viewed = async () =>
+      (await call("GET", `/tip/${second.code}`, fan)).json as {
+        viewer: { methods: { balance: unknown } };
+      };
+    expect((await viewed()).viewer.methods.balance).not.toBeNull();
+    for (const who of [owner, fan])
+      expect(
+        (
+          await call(
+            "POST",
+            `/admin/balance/users/${who.id}/cancel-plus`,
+            admin,
+            { reason: "测试" },
+          )
+        ).status,
+      ).toBe(200);
+    expect((await call("GET", "/me/tips", owner)).json).toMatchObject({
+      used: 4,
+      limit: 3,
+      plus: { plus: false, ended: { reason: "测试" } },
+    });
+    // Stopping one would not be enough: the refusals do not say it is.
+    const fifth = await call("POST", "/me/tips/cards", owner, cardInput());
+    expect(code(fifth)).toMatchObject({
+      code: "TIP_CARDS_FULL",
+      message: "最多 3 张打赏卡，在用的少于 3 张才能再建。",
+    });
+    // One taken down leaves three on: it does not go back up.
+    await call("POST", `/me/tips/cards/${first.code}/stop`, owner);
+    expect(
+      code(await call("POST", `/me/tips/cards/${first.code}/start`, owner)),
+    ).toMatchObject({
+      code: "TIP_CARDS_FULL",
+      message: "最多 3 张打赏卡，在用的少于 3 张才能再启用。",
+    });
+    // The rest still take tips, but none from 🐟额 of one without PLUS.
+    expect((await viewed()).viewer.methods.balance).toBeNull();
+    expect(code(await tip(second, fan, { method: "balance" })).code).toBe(
+      "TIP_BALANCE_NOT_ALLOWED",
+    );
+    expect(await available(fan.id)).toBe(2000);
+  });
+
   it("show anyone the card and what this viewer may pay with", async () => {
     const { admin, owner, fan, credit } = await open();
     const card = await newCard(owner);

@@ -105,9 +105,10 @@ export type HongbaoActivity = {
   page?: AttachedPage;
   /**
    * Its merchant's Credit balance ran short: claims wait until its
-   * payments go through, or it ends at this time (docs/payout-stop-design.md §6).
+   * payments go through, or it ends at this time (docs/payout-stop-design.md §6);
+   * null once that is over and it still waits.
    */
-  fundsPaused?: { stopAt: number };
+  fundsPaused?: { stopAt: number | null };
   /** Ended for that: three days short (payout-stop §1). */
   fundsStopped?: true;
   /** When it opened (a draft has not). */
@@ -283,7 +284,14 @@ export function hongbaoOf(
       ? { openingBlocked: managed.openingBlockedReason }
       : {}),
     ...(activity.fundsPaused
-      ? { fundsPaused: { stopAt: Date.parse(activity.fundsPaused.stopAt) } }
+      ? {
+          fundsPaused: {
+            stopAt:
+              activity.fundsPaused.stopAt === null
+                ? null
+                : Date.parse(activity.fundsPaused.stopAt),
+          },
+        }
       : {}),
     ...(activity.fundsStopped ? { fundsStopped: true as const } : {}),
     ...(activity.openedAt ? { openedAt: Date.parse(activity.openedAt) } : {}),

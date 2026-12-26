@@ -3,7 +3,8 @@
 // day and one use, which only that account can accept. Admins also make
 // 通用链接: for whoever has them, up to a number of people (or any), for 1
 // or 7 days or for good, until stopped, in their own name or another's,
-// with a 附言. Accepting gives 转入 and inviting, for good.
+// with a 附言. Accepting gives 转入 and inviting, until the 站长 cancels it
+// (取消 PLUS): from then on only a new invitation of the 站长's gives it back.
 import {
   type AdminMembersQuery,
   BALANCE_LIMITS,
@@ -14,6 +15,7 @@ import {
   type BalanceInviteUser,
   type CreateInviteLinkInput,
 } from "@hb/contracts";
+import { isAdministrator } from "../admin/authorization";
 import { contains } from "../admin/query";
 import type { ApiBindings } from "../env";
 import { readJudgeSettings } from "../judge/settings";
@@ -23,6 +25,7 @@ import { findUserByUsername } from "../users/find";
 import { balanceError } from "./errors";
 import { plusFeatures, plusJudgeLimits } from "./plus-features";
 import { balanceAccessFor, readBalanceSettings } from "./settings";
+import { transferAccess } from "./transfers";
 
 type Inviter = { id: string; username: string; isAdmin: boolean };
 
@@ -44,12 +47,22 @@ type InviteRow = {
   note: string | null;
 };
 
+/** With who it is from (INVITE_WITH_USERS), and all else that reads. */
+type InviteWithUsers = InviteRow & {
+  inviter_provider: string;
+  inviter_external_id: string;
+  /** Its inviter's PLUS was cancelled while it was still good. */
+  inviter_ended: number;
+} & Record<string, unknown>;
+
 /** Past its time: never, for a 通用链接 good for good. */
 const expired = (row: InviteRow, now = Date.now()) =>
   row.expires_at !== null && row.expires_at <= now;
 
-function statusOf(row: InviteRow, now = Date.now()): BalanceInviteStatus {
+/** Of one for a username; a 通用链接 has its own (linkStatusOf). */
+function statusOf(row: InviteWithUsers, now = Date.now()): BalanceInviteStatus {
   if (row.accepted_at !== null) return "accepted";
+  if (row.inviter_ended === 1) return "stopped";
   return expired(row, now) ? "expired" : "pending";
 }
 
@@ -63,9 +76,7 @@ function linkStatusOf(
 }
 
 /** Where the accept page stands: a 通用链接 that is open reads as 待接受. */
-function pageStatusOf(
-  row: InviteRow,
-): BalanceInviteStatus | "used_up" | "stopped" {
+function pageStatusOf(row: InviteWithUsers): BalanceInviteStatus | "used_up" {
   if (row.invitee_username !== null) return statusOf(row);
   const status = linkStatusOf(row);
   return status === "active" ? "pending" : status;
@@ -87,13 +98,13 @@ function userOf(
 }
 
 /** Who it is for, in the account's own spelling once it has been here. */
-function spelling(row: InviteRow & Record<string, unknown>) {
+function spelling(row: InviteWithUsers) {
   return row.invitee_spelling == null
     ? row.invitee_username
     : String(row.invitee_spelling);
 }
 
-function inviteView(row: InviteRow & Record<string, unknown>): BalanceInvite {
+function inviteView(row: InviteWithUsers): BalanceInvite {
   return {
     id: row.id,
     username: spelling(row) ?? "",
@@ -106,7 +117,7 @@ function inviteView(row: InviteRow & Record<string, unknown>): BalanceInvite {
   };
 }
 
-function linkView(row: InviteRow & Record<string, unknown>): BalanceInviteLink {
+function linkView(row: InviteWithUsers): BalanceInviteLink {
   return {
     id: row.id,
     status: linkStatusOf(row),
@@ -123,9 +134,14 @@ function linkView(row: InviteRow & Record<string, unknown>): BalanceInviteLink {
 
 // `+i.invitee_username`: without the +, the column's text affinity keeps
 // SQLite off the lower(username) index and it reads every user per row.
+// inviter_ended is for one for a username, which cannot be stopped itself;
+// one that had expired by then stays 已过期.
 const INVITE_WITH_USERS = `SELECT i.*,
     a.username AS accepted_username,a.display_name AS accepted_display_name,a.avatar_url AS accepted_avatar_url,
     s.username AS inviter_username,s.display_name AS inviter_display_name,s.avatar_url AS inviter_avatar_url,
+    s.provider AS inviter_provider,s.external_id AS inviter_external_id,
+    EXISTS(SELECT 1 FROM balance_member_ends e WHERE e.user_id=i.inviter_user_id
+      AND e.created_at>=i.created_at AND e.created_at<i.expires_at) AS inviter_ended,
     b.username AS stopped_username,b.display_name AS stopped_display_name,b.avatar_url AS stopped_avatar_url,
     (SELECT t.username FROM users t WHERE t.provider='linux_do' AND lower(t.username)=+i.invitee_username
       ORDER BY t.last_login_at DESC LIMIT 1) AS invitee_spelling
@@ -221,7 +237,7 @@ export async function createInvite(
   );
   const row = await env.DB.prepare(`${INVITE_WITH_USERS} WHERE i.id=?`)
     .bind(id)
-    .first<InviteRow & Record<string, unknown>>();
+    .first<InviteWithUsers>();
   if (!row) throw new Error("Invite missing after creation");
   return { invite: inviteView(row), url: `${appOrigin}/invite/${token}` };
 }
@@ -232,7 +248,7 @@ export async function listMyInvites(env: ApiBindings, userId: string) {
     `${INVITE_WITH_USERS} WHERE i.inviter_user_id=? AND i.invitee_username IS NOT NULL ORDER BY i.created_at DESC,i.id DESC LIMIT 5`,
   )
     .bind(userId)
-    .all<InviteRow & Record<string, unknown>>();
+    .all<InviteWithUsers>();
   return rows.results.map(inviteView);
 }
 
@@ -241,7 +257,7 @@ async function byToken(env: ApiBindings, token: string) {
     balanceError(404, "INVITE_NOT_FOUND", "没有找到这个邀请");
   const row = await env.DB.prepare(`${INVITE_WITH_USERS} WHERE i.token_hash=?`)
     .bind(await tokenDigest(token))
-    .first<InviteRow & Record<string, unknown>>();
+    .first<InviteWithUsers>();
   if (!row) balanceError(404, "INVITE_NOT_FOUND", "没有找到这个邀请");
   return row;
 }
@@ -256,8 +272,15 @@ export async function readInvite(
 ) {
   const row = await byToken(env, token);
   const settings = await readBalanceSettings(env);
-  const member = viewer ? await membershipOf(env, viewer.id) : null;
+  const [member, end] = viewer
+    ? await Promise.all([
+        membershipOf(env, viewer.id),
+        plusEndOf(env, viewer.id),
+      ])
+    : [null, null];
   const link = row.invitee_username === null;
+  const matches =
+    link || viewer?.username.toLowerCase() === row.invitee_username;
   return {
     invite: {
       inviter: userOf(row, "inviter"),
@@ -280,13 +303,13 @@ export async function readInvite(
     viewer: viewer
       ? {
           username: viewer.username,
-          matches:
-            link || viewer.username.toLowerCase() === row.invitee_username,
+          matches,
           isInviter: viewer.id === row.inviter_user_id,
           member: member !== null,
-          acceptedThis: link
-            ? member?.invite_id === row.id
-            : row.accepted_user_id === viewer.id,
+          acceptedThis: member?.invite_id === row.id,
+          /** Their PLUS was cancelled, and this one cannot give it back. */
+          ended:
+            matches && !member && end !== null && !givesBack(env, row, end.at),
         }
       : null,
   };
@@ -299,6 +322,24 @@ async function membershipOf(env: ApiBindings, userId: string) {
     .first<{ invite_id: string | null }>();
 }
 
+/**
+ * Whether an invitation gives 🐟额 PLUS back to someone it was cancelled
+ * for: only one for their username, from the 站长, made since. Any friend
+ * with PLUS could undo the cancelling otherwise. The trigger on
+ * balance_members holds the username and the time.
+ */
+const givesBack = (env: ApiBindings, row: InviteWithUsers, endedAt: number) =>
+  row.invitee_username !== null &&
+  row.created_at > endedAt &&
+  isAdministrator(env, row.inviter_provider, row.inviter_external_id);
+
+const refuseEnded = () =>
+  balanceError(
+    403,
+    "PLUS_ENDED",
+    "你的🐟额 PLUS 已经取消，要站长按你的用户名重新邀请才能再开通。",
+  );
+
 /** 接受邀请: only by the account it names, once, within the day. */
 export async function acceptInvite(
   env: ApiBindings,
@@ -307,10 +348,14 @@ export async function acceptInvite(
 ) {
   const row = await byToken(env, token);
   if (row.invitee_username === null) return acceptLink(env, row, viewer);
-  if (row.accepted_user_id === viewer.id) return { accepted: true };
-  if (row.accepted_at !== null)
+  const before = await membershipOf(env, viewer.id);
+  if (before?.invite_id === row.id) return { accepted: true };
+  const status = statusOf(row);
+  if (status === "accepted")
     balanceError(409, "INVITE_USED", "这个邀请已经用过了。");
-  if (expired(row))
+  if (status === "stopped")
+    balanceError(409, "INVITE_STOPPED", "这条邀请链接已经停用。");
+  if (status === "expired")
     balanceError(410, "INVITE_EXPIRED", "邀请已过期，请对方再发一次。");
   if (row.inviter_user_id === viewer.id)
     balanceError(
@@ -324,16 +369,14 @@ export async function acceptInvite(
       "INVITE_WRONG_ACCOUNT",
       `这个邀请是给 @${spelling(row)} 的，你现在登录的是 @${viewer.username}。用那个账号登录后再打开这个链接。`,
     );
-  if (
-    await env.DB.prepare("SELECT 1 FROM balance_members WHERE user_id=?")
-      .bind(viewer.id)
-      .first()
-  )
+  if (before)
     balanceError(
       409,
       "INVITE_ALREADY_MEMBER",
       "你已经开通🐟额 PLUS 了，不用再接受邀请。",
     );
+  const end = await plusEndOf(env, viewer.id);
+  if (end && !givesBack(env, row, end.at)) refuseEnded();
   const now = Date.now();
   await env.DB.batch([
     env.DB.prepare(
@@ -393,7 +436,8 @@ function refuseLink(row: InviteRow, viewerId: string, member: boolean) {
 
 /**
  * 接受 a 通用链接: one use more and the 资格 in one batch, both only while
- * it is open and has room (the triggers hold the same line).
+ * it is open and has room (the triggers hold the same line). A place whose
+ * PLUS was cancelled since stays taken.
  */
 async function acceptLink(
   env: ApiBindings,
@@ -402,6 +446,7 @@ async function acceptLink(
 ) {
   const before = await membershipOf(env, viewer.id);
   if (before?.invite_id === row.id) return { accepted: true };
+  if (!before && (await plusEndOf(env, viewer.id))) refuseEnded();
   refuseLink(row, viewer.id, before !== null);
   const now = Date.now();
   await env.DB.batch([
@@ -415,9 +460,10 @@ async function acceptLink(
       `INSERT INTO balance_members (user_id,invited_by_user_id,invite_id,created_at)
       SELECT ?,inviter_user_id,id,? FROM balance_invites
       WHERE id=? AND stopped_at IS NULL AND (expires_at IS NULL OR expires_at>?)
-        AND (SELECT COUNT(*) FROM balance_members WHERE invite_id=?)<use_count
+        AND (SELECT COUNT(*) FROM balance_members WHERE invite_id=?)
+          +(SELECT COUNT(*) FROM balance_member_ends WHERE invite_id=?)<use_count
         AND NOT EXISTS(SELECT 1 FROM balance_members WHERE user_id=?)`,
-    ).bind(viewer.id, now, row.id, now, row.id, viewer.id),
+    ).bind(viewer.id, now, row.id, now, row.id, row.id, viewer.id),
   ]);
   const after = await membershipOf(env, viewer.id);
   if (after?.invite_id !== row.id) {
@@ -469,6 +515,60 @@ export async function adminMemberOf(env: ApiBindings, userId: string) {
   return member && { ...member, inviterId: inviter?.id ?? null };
 }
 
+/**
+ * When the 站长 last cancelled someone's 🐟额 PLUS, and why; null when never.
+ * It may have been opened again since.
+ */
+export async function plusEndOf(env: ApiBindings, userId: string) {
+  const row = await env.DB.prepare(
+    `SELECT e.created_at,e.reason,
+      u.username AS by_username,u.display_name AS by_display_name,u.avatar_url AS by_avatar_url
+    FROM balance_member_ends e JOIN users u ON u.id=e.actor_user_id
+    WHERE e.user_id=? ORDER BY e.created_at DESC LIMIT 1`,
+  )
+    .bind(userId)
+    .first<Record<string, unknown>>();
+  return (
+    row && {
+      at: Number(row.created_at),
+      reason: String(row.reason),
+      by: userOf(row, "by"),
+    }
+  );
+}
+
+/**
+ * 取消 PLUS: the 站长 takes someone's 🐟额 PLUS back, with a reason they
+ * will read. The row goes in one batch with its record (the trigger lets it
+ * go no other way), and everything that asks for the row sees it at once.
+ * Their 🐟, open 红包, 打赏卡 and 三方积分 are left as they are. Asked for
+ * again, it answers with the end there is.
+ */
+export async function cancelMembership(
+  env: ApiBindings,
+  adminId: string,
+  userId: string,
+  reason: string,
+) {
+  if ((await transferAccess(env, userId)).owner)
+    balanceError(409, "PLUS_OWNER", "站长一直有🐟额 PLUS，不能取消。");
+  const id = crypto.randomUUID();
+  const [ended] = await env.DB.batch([
+    env.DB.prepare(
+      `INSERT INTO balance_member_ends (id,user_id,invited_by_user_id,invite_id,since,actor_user_id,reason,created_at)
+      SELECT ?,user_id,invited_by_user_id,invite_id,created_at,?,?,? FROM balance_members WHERE user_id=?`,
+    ).bind(id, adminId, reason, Date.now(), userId),
+    env.DB.prepare("DELETE FROM balance_members WHERE user_id=?").bind(userId),
+  ]);
+  const end = await plusEndOf(env, userId);
+  if (!end) balanceError(404, "PLUS_NOT_MEMBER", "这个人没有开通🐟额 PLUS。");
+  if (ended?.meta.changes)
+    console.info(
+      JSON.stringify({ event: "balance_plus_cancelled", endId: id }),
+    );
+  return { member: null, ended: end };
+}
+
 /** 邀请记录 for admins: every invitation, newest first, 20 at a time. */
 export async function listAdminInvites(
   env: ApiBindings,
@@ -484,7 +584,7 @@ export async function listAdminInvites(
       before?.time ?? 0,
       before?.id ?? "",
     )
-    .all<InviteRow & Record<string, unknown>>();
+    .all<InviteWithUsers>();
   const items = rows.results.slice(0, 20);
   const last = items.at(-1);
   return {
@@ -597,7 +697,7 @@ export async function listInviteLinks(
       before?.time ?? 0,
       before?.id ?? "",
     )
-    .all<InviteRow & Record<string, unknown>>();
+    .all<InviteWithUsers>();
   const items = rows.results.slice(0, 20);
   const last = items.at(-1);
   return {
@@ -614,7 +714,7 @@ async function readLink(env: ApiBindings, id: string) {
     `${INVITE_WITH_USERS} WHERE i.id=? AND i.invitee_username IS NULL`,
   )
     .bind(id)
-    .first<InviteRow & Record<string, unknown>>();
+    .first<InviteWithUsers>();
   if (!row) balanceError(404, "INVITE_LINK_NOT_FOUND", "没有找到这条链接");
   return row;
 }

@@ -259,7 +259,11 @@ export const fishChaptersOf = (topupOpen: boolean): HelpChapter[] => [
             </li>
             <li>
               <b className="font-medium text-ink">名额已经用完或已经停用</b>
-              ：这条链接不能再用了，请发链接的人另发一条给你。
+              ：这条链接不能再用了，请发链接的人或者站长另发一条给你。
+            </li>
+            <li>
+              <b className="font-medium text-ink">你的🐟额 PLUS 已经取消</b>
+              ：朋友的邀请和通用链接都不行，要站长按你的用户名重新邀请。
             </li>
             <li>
               <b className="font-medium text-ink">没有找到这个邀请</b>

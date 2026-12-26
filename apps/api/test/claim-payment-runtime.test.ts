@@ -648,6 +648,35 @@ describe("ordinary real claim payments", () => {
     expect(a.send).toHaveBeenCalledOnce();
   });
 
+  it("sends nothing when payments are paused between deciding to send and writing it down", async () => {
+    const f = await fixture(),
+      a = adapter(confirmation(f), receipt(f));
+    // 暂停付款 comes first by a hair: the cycle's first batch is the intent.
+    let batches = 0;
+    const DB = new Proxy(f.bindings.DB, {
+      get(target, key) {
+        if (key === "batch")
+          return async (statements: D1PreparedStatement[]) => {
+            if (batches++ === 0) await setSending(false);
+            return target.batch(statements);
+          };
+        const value = Reflect.get(target, key);
+        return typeof value === "function" ? value.bind(target) : value;
+      },
+    });
+    await cycle(f, a, { ...f.bindings, DB });
+    expect(batches).toBe(1);
+    expect(a.send).not.toHaveBeenCalled();
+    expect(await task(f)).toMatchObject({
+      status: "pending",
+      firstSendAt: null,
+      attemptCount: 0,
+    });
+    await setSending(true);
+    await cycle(f, a);
+    expect(a.send).toHaveBeenCalledOnce();
+  });
+
   it("recovers an interrupted intent by querying before any retry and ignores its late outcome", async () => {
     const f = await fixture(),
       a = adapter(confirmation(f));

@@ -7,7 +7,14 @@ import {
 import { describe, expect, it, vi } from "vitest";
 import { claimActivity } from "../src/activities/claim-service";
 import { createActivity, openActivity } from "../src/activities/service";
-import { ledgerCheck } from "../src/balance/admin-ledger";
+import { overview } from "../src/admin/overview";
+import {
+  checkLedger,
+  checkLedgerWhenDue,
+  LEDGER_KEPT_SQL,
+  ledgerCheck,
+  ledgerTrouble,
+} from "../src/balance/admin-ledger";
 import { adjustBalance } from "../src/balance/ledger";
 import { createDb } from "../src/db/client";
 import { users } from "../src/db/schema";
@@ -18,9 +25,10 @@ import * as convert from "./claim-convert-fixtures";
 import { actor, give } from "./code-fixtures";
 import * as raises from "./raise-fixtures";
 
-// 网站管理 · 🐟额's 对账 (balance/admin-ledger.ts): what it reads, and that it
-// still finds a 🐟额红包 lock that does not add up. A file
-// of its own: the second test breaks the ledger on purpose.
+// 网站管理 · 🐟额's 对账 (balance/admin-ledger.ts): what it reads, what 概览
+// is told of it, and that it still finds a 🐟额红包 lock that does not add
+// up. A file of its own: some of these break the ledger on purpose, and one
+// leaves it so.
 
 const bindings: ApiBindings = { ...env, APP_ORIGIN: "https://hb.example.com" };
 
@@ -89,7 +97,7 @@ async function ledger() {
       await advanceAttemptCooldown(env.DB, taker);
     }
   }
-  return { author, opened };
+  return { author, takers, opened };
 }
 
 /** Rows read by 对账: all its statements together. */
@@ -148,6 +156,122 @@ describe("网站管理 · 🐟额's consistency check", () => {
     expect(most - more).toBeLessThan((more - few) * 1.2);
     expect((more - few) / 20).toBeLessThan(25);
     expect((await ledgerCheck(bindings)).count).toBe(0);
+  }, 60_000);
+
+  it("tells 概览 of a place only once a second check has found it, and no more once it is right", async () => {
+    let now = Date.now();
+    vi.spyOn(Date, "now").mockImplementation(() => now);
+    const minute = 60_000;
+    const [first = "", second = ""] = made.takers;
+    const move = (userId: string, by: 1 | -1) =>
+      env.DB.prepare(
+        "UPDATE balance_accounts SET available_minor=available_minor+? WHERE user_id=?",
+      )
+        .bind(by, userId)
+        .run();
+    const told = async () => (await overview(bindings)).ledger;
+    try {
+      // Never checked, and nothing wrong.
+      expect(await told()).toBeNull();
+      expect((await checkLedger(bindings)).count).toBe(0);
+      expect(await told()).toBeNull();
+
+      now += minute;
+      const found = now;
+      await move(first, 1);
+      expect((await checkLedger(bindings)).count).toBe(1);
+      expect(await told()).toBeNull();
+      // 刷新 pressed again at once is not a second look.
+      now += minute;
+      await checkLedger(bindings);
+      expect(await told()).toBeNull();
+      // Which and since when: no name, no amount.
+      const kept =
+        await env.DB.prepare(LEDGER_KEPT_SQL).first<string>("entries");
+      expect(JSON.parse(kept ?? "")).toEqual([
+        { kind: "account", count: 1, places: [[first, found]] },
+      ]);
+      // The timer's next run looks again, its hour not up.
+      now = found + 5 * minute;
+      await checkLedgerWhenDue(bindings);
+      expect(await told()).toEqual({ count: 1, since: found });
+
+      // Put right: the page's own check clears it.
+      await move(first, -1);
+      now += minute;
+      await checkLedger(bindings);
+      expect(await told()).toBeNull();
+
+      // Another place each time is not the same one twice.
+      now += minute;
+      await move(first, 1);
+      await checkLedger(bindings);
+      now += 5 * minute;
+      const next = now;
+      await move(first, -1);
+      await move(second, 1);
+      await checkLedgerWhenDue(bindings);
+      expect(await told()).toBeNull();
+      now += 5 * minute;
+      await checkLedgerWhenDue(bindings);
+      expect(await told()).toEqual({ count: 1, since: next });
+      await move(second, -1);
+      now += minute;
+      expect((await checkLedger(bindings)).count).toBe(0);
+    } finally {
+      vi.restoreAllMocks();
+    }
+  }, 60_000);
+
+  it("counts all of a kind when the ten named were found twice, and only the sure ones before that", () => {
+    const at = Date.now();
+    const kept = (sinceOf: (index: number) => number) => ({
+      checkedAt: at,
+      entries: JSON.stringify([
+        {
+          kind: "account",
+          count: 12,
+          places: Array.from({ length: 10 }, (_, index) => [
+            `account-${index}`,
+            sinceOf(index),
+          ]),
+        },
+      ]),
+    });
+    const before = at - 5 * 60_000;
+    expect(ledgerTrouble(kept(() => before))).toEqual({
+      count: 12,
+      since: before,
+    });
+    expect(ledgerTrouble(kept((index) => (index ? before : at)))).toEqual({
+      count: 9,
+      since: before,
+    });
+    expect(ledgerTrouble(kept(() => at))).toBeNull();
+    expect(ledgerTrouble(undefined)).toBeNull();
+  });
+
+  it("is run by the timer once an hour while all is well", async () => {
+    let now = Date.now() + 3_600_000;
+    vi.spyOn(Date, "now").mockImplementation(() => now);
+    try {
+      await checkLedger(bindings);
+      const batch = vi.spyOn(env.DB, "batch");
+      const checked = now;
+      for (const [minutes, checks] of [
+        [5, 0],
+        [55, 0],
+        [60, 1],
+        [65, 1],
+        [120, 2],
+      ] as const) {
+        now = checked + minutes * 60_000;
+        await checkLedgerWhenDue(bindings);
+        expect(batch, `${minutes}`).toHaveBeenCalledTimes(checks);
+      }
+    } finally {
+      vi.restoreAllMocks();
+    }
   }, 60_000);
 
   it("still counts a 🐟额红包 whose lock gave out a share no claim took", async () => {
@@ -366,5 +490,33 @@ describe("网站管理 · 🐟额's consistency check", () => {
     expect(await mismatches()).toBe(1);
     await settleConversion(bindings, late.second.id);
     expect(await mismatches()).toBe(0);
+  }, 60_000);
+
+  it("does not count a draw still to come out, whose lock is held on purpose, only one that is out and left it", async () => {
+    const before = (await ledgerCheck(bindings)).count;
+    const [admin, author] = await Promise.all([actor(), actor()]);
+    await raises.switches();
+    await give(admin, author, "50.00");
+    const { id } = await raises.opened(author, raises.MONEY.draw());
+    const mismatches = async () => (await ledgerCheck(bindings)).count - before;
+    expect(await mismatches()).toBe(0);
+    // Ended by its sender 40 minutes ago, and nothing has drawn it since.
+    await env.DB.prepare(
+      `UPDATE activities SET draw_state='settling',ended_at=?1,draw_closed_at=?1,
+        draw_reason='manual',end_reason='manual' WHERE id=?2`,
+    )
+      .bind(Date.now() - 40 * 60_000, id)
+      .run();
+    expect(await mismatches()).toBe(0);
+    await env.DB.prepare("UPDATE activities SET draw_state='empty' WHERE id=?")
+      .bind(id)
+      .run();
+    expect((await ledgerCheck(bindings)).parts).toContainEqual(
+      expect.objectContaining({
+        kind: "hongbao",
+        items: expect.arrayContaining([expect.objectContaining({ id })]),
+      }),
+    );
+    expect(await mismatches()).toBe(1);
   }, 60_000);
 });

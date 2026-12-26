@@ -2,7 +2,11 @@
 // 要处理's list, its count, 概览 and the tab's number all go by.
 import { ADMIN_WITHDRAWAL_SLOW_MS } from "@hb/contracts";
 
-/** A 转入 needs a look: a flag, or Credit turned down the platform app's key. */
+/**
+ * A 转入 needs a look: a flag, or Credit turned down the platform app's key.
+ * balance_topups_attention_idx (db/schema.ts) has this same condition, word
+ * for word: changed here alone, each count reads every 转入 again.
+ */
 export const topupNeedsLook = `(t.flag IS NOT NULL OR (t.status!='credited' AND t.last_check_result='credentials'))`;
 
 /**

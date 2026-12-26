@@ -75,8 +75,9 @@ const oldest = (since: number | null | undefined) =>
 
 /**
  * What only the 站长 can see to. One line for each page whose tab has a
- * number, with that very number (AdminWaiting), then the site's own: real
- * money switched off, the platform app's key, the maintenance jobs.
+ * number, with that very number (AdminWaiting), then the site's own: 🐟额's
+ * ledger, real money switched off, the platform app's key, the maintenance
+ * jobs.
  */
 function mattersOf(overview: Overview): Matter[] {
   const { activities, payments, balance, points } = overview.waiting;
@@ -133,6 +134,12 @@ function mattersOf(overview: Overview): Matter[] {
         oldest(points.since),
       ),
       to: "/admin/points" as const,
+    },
+    !!overview.ledger && {
+      key: "ledger",
+      title: `🐟额账目有 ${count(overview.ledger.count)} 处对不上`,
+      note: sentence("连着两次对账都没对上", oldest(overview.ledger.since)),
+      to: "/admin/balance" as const,
     },
     stopped.length > 0 && {
       key: "stopped",

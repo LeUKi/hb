@@ -8,6 +8,7 @@ import {
 import type { ApiBindings } from "../env";
 import { paymentWaitsForAdminSql, STUCK_PAYMENT_MS } from "../payments/queries";
 import { pointsAttention } from "../points/admin";
+import { MAINTENANCE_SEEN_SQL, maintenanceStoppedSince } from "./diagnostics";
 
 /** SQL: a draw past its time and still not done (红包's 开奖卡住). */
 export const drawOverdueSql = `a.reward_type='ldc' AND a.deleted_at IS NULL
@@ -17,6 +18,18 @@ export const drawOverdueSql = `a.reward_type='ldc' AND a.deleted_at IS NULL
 /** drawOverdueSql's bound time. */
 export const drawOverdueBefore = (now = Date.now()) =>
   now - ADMIN_DIAGNOSTIC_THRESHOLDS.drawWaitMs - 1;
+
+/**
+ * SQL: a payment in line (LINE_STATES) made too long ago. One whose result
+ * is not known is left out: 结果不明 has its own filter, and past three
+ * hours it is in 要处理的, so no payment is counted twice.
+ */
+export const paymentOverdueSql = (before = "?") =>
+  `p.created_at<=${before} AND p.unknown_outcome=0`;
+
+/** paymentOverdueSql's bound time. */
+export const paymentOverdueBefore = (now = Date.now()) =>
+  now - ADMIN_DIAGNOSTIC_THRESHOLDS.paymentWaitMs - 1;
 
 /** The earliest of these times; null when there is none. */
 export const oldestOf = (...times: (number | null | undefined)[]) =>
@@ -52,7 +65,7 @@ export async function adminWaitingRead(
   env: ApiBindings,
   now = Date.now(),
 ): Promise<{ waiting: AdminWaiting; conversionsRefused: number }> {
-  const [payments, draws, balance, points] = await Promise.all([
+  const [payments, draws, balance, points, jobs] = await Promise.all([
     env.DB.prepare(
       `SELECT COUNT(*) AS count,
         COALESCE(SUM(p.unknown_outcome=1 AND p.first_send_at<?),0) AS stuck,
@@ -70,6 +83,8 @@ export async function adminWaitingRead(
       .first<{ count: number; since: number | null }>(),
     balanceAttentionCounts(env),
     pointsAttention(env),
+    // One row a job, and no more ever.
+    env.DB.prepare(MAINTENANCE_SEEN_SQL).first<{ seen: number | null }>(),
   ]);
   return {
     waiting: {
@@ -90,6 +105,7 @@ export async function adminWaitingRead(
         count: points.reviewing + points.changes + points.payouts,
         ...points,
       },
+      maintenance: { stoppedSince: maintenanceStoppedSince(jobs?.seen, now) },
     },
     conversionsRefused: balance.conversions,
   };

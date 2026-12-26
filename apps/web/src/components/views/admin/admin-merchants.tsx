@@ -327,6 +327,8 @@ export function AdminMerchants({
                     filter: value === "all" ? value : undefined,
                   }),
                   replace: true,
+                  // Kept: whether the chosen row was a step.
+                  state: true,
                 })
               }
               options={[
@@ -361,7 +363,7 @@ export function AdminMerchants({
           total={merchants.length}
           load={resultOf(query)}
           selectedId={selected.value}
-          onSelect={selected.choose}
+          onSelect={selected.select}
           chosen={detail.data?.merchant}
           chosenRead={detail}
           placeholder="点一个商户，看它在等什么。"

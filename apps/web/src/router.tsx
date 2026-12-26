@@ -17,6 +17,7 @@ import {
   restoreForumEmojiAddress,
   type SenderPage,
 } from "./lib/activity-route";
+import { watchBackLayers } from "./lib/back-layers";
 import type { CommandId } from "./lib/commands";
 import { noteEntry } from "./lib/history-trail";
 import {
@@ -632,6 +633,9 @@ export const router = createRouter({
   parseSearch,
   stringifySearch,
 });
+
+// On a phone, back closes the dialog on top before it leaves the page.
+watchBackLayers(router.history);
 
 // Each entry's page, for a subpage's 返回 (lib/history-trail.ts).
 router.subscribe("onResolved", ({ toLocation }) =>

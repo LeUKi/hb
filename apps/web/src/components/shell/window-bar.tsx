@@ -103,11 +103,14 @@ function IdentityButton({ compact }: { compact: boolean }) {
         {compact ? <CircleUserRound className="size-5" /> : "登录"}
       </button>
     );
-  // The 站长's: payments stuck past every automatic try, and 三方积分 to look
-  // at (网站管理 says which).
+  // The 站长's: 定时维护 stopped, payments stuck past every automatic try, and
+  // 三方积分 to look at (网站管理 says which).
+  const stopped =
+    user.isAdmin && user.adminWaiting?.maintenance?.stoppedSince != null;
   const stuck = user.isAdmin ? user.stuckPayments : 0;
   const points = user.isAdmin ? user.pointsAttention : 0;
   const waiting = [
+    stopped ? "定时维护停了" : "",
     stuck > 0 ? `有 ${formatCount(stuck)} 笔付款要处理` : "",
     points > 0 ? `三方积分有 ${formatCount(points)} 项要处理` : "",
   ]

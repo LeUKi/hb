@@ -1,4 +1,5 @@
 import { ADMIN_DIAGNOSTIC_THRESHOLDS, type AdminOverview } from "@hb/contracts";
+import { LEDGER_KEPT_SQL, ledgerTrouble } from "../balance/admin-ledger";
 import type { ApiBindings } from "../env";
 import {
   allowsRealClaim,
@@ -13,8 +14,13 @@ import {
   type MaintenanceRow,
 } from "./diagnostics";
 import { LINE_STATES_SQL } from "./merchant-stops";
+import { PAUSE_SQL, sendControlOf } from "./payment-pause";
 import { asInt } from "./query";
-import { adminWaitingRead } from "./waiting";
+import {
+  adminWaitingRead,
+  paymentOverdueBefore,
+  paymentOverdueSql,
+} from "./waiting";
 
 /** How long a new 需求 is told of here. */
 const NEW_REQUEST_MS = 7 * 86_400_000;
@@ -31,13 +37,15 @@ export const OVERVIEW_QUERIES = {
    * holds their merchants. Bound: now, overdue before.
    */
   line: `SELECT COALESCE(SUM(q.payments),0) AS payments,
-      COALESCE(SUM(q.overdue),0) AS overdue,MIN(CASE WHEN q.overdue>0 THEN q.since END) AS overdueSince,
+      COALESCE(SUM(q.overdue),0) AS overdue,MIN(q.overdueSince) AS overdueSince,
       COUNT(CASE WHEN m.funds_wait_since IS NOT NULL THEN 1 END) AS fundsMerchants,
       COALESCE(SUM(CASE WHEN m.funds_wait_since IS NOT NULL THEN q.payments END),0) AS fundsPayments,
       MIN(m.funds_wait_since) AS fundsSince,
       COUNT(CASE WHEN m.funds_wait_since IS NULL AND m.quota_until>?1 THEN 1 END) AS quotaMerchants,
       COALESCE(SUM(CASE WHEN m.funds_wait_since IS NULL AND m.quota_until>?1 THEN q.payments END),0) AS quotaPayments
-    FROM (SELECT p.merchant_id,COUNT(*) AS payments,SUM(p.created_at<=?2) AS overdue,MIN(p.created_at) AS since
+    FROM (SELECT p.merchant_id,COUNT(*) AS payments,
+        COUNT(CASE WHEN ${paymentOverdueSql("?2")} THEN 1 END) AS overdue,
+        MIN(CASE WHEN ${paymentOverdueSql("?2")} THEN p.created_at END) AS overdueSince
       FROM payment_tasks p INDEXED BY payment_tasks_merchant_active_order_idx
       WHERE p.status IN ${LINE_STATES_SQL} GROUP BY p.merchant_id) q
     JOIN merchants m ON m.id=q.merchant_id`,
@@ -52,13 +60,16 @@ export const OVERVIEW_QUERIES = {
   platformKey: `SELECT c.verification_status AS status FROM merchants m
     JOIN merchant_credentials c ON c.merchant_id=m.id AND c.version=m.credential_version
     WHERE m.kind='platform' AND m.usage_status='current'`,
+  /** 暂停付款 (payment-pause.ts), while nothing changed the switch since. */
+  pause: PAUSE_SQL,
+  ledger: LEDGER_KEPT_SQL,
   jobs: "SELECT job,started_at,finished_at,status,reason FROM maintenance_runs ORDER BY job",
 };
 
 function runtimeOf(
   env: ApiBindings,
   controls: ReturnType<typeof controlsOf>,
-): Omit<AdminOverview["runtime"], "platformKeyFailed"> {
+): Omit<AdminOverview["runtime"], "platformKeyFailed" | "sendControl"> {
   const live = [
     ...(env.APP_ENV === "production" ? [] : [ADMIN_RUNTIME_BLOCKERS.appEnv]),
     ...(env.LDC_NETWORK_MODE === "live"
@@ -112,11 +123,7 @@ export async function overview(env: ApiBindings): Promise<AdminOverview> {
     adminWaitingRead(env, now),
     env.DB.batch<Record<string, unknown>>([
       platformControlsStatement(env),
-      read(
-        OVERVIEW_QUERIES.line,
-        now,
-        now - ADMIN_DIAGNOSTIC_THRESHOLDS.paymentWaitMs - 1,
-      ),
+      read(OVERVIEW_QUERIES.line, now, paymentOverdueBefore(now)),
       read(OVERVIEW_QUERIES.attention),
       read(
         OVERVIEW_QUERIES.undelivered,
@@ -124,18 +131,21 @@ export async function overview(env: ApiBindings): Promise<AdminOverview> {
       ),
       read(OVERVIEW_QUERIES.requests, now - NEW_REQUEST_MS),
       read(OVERVIEW_QUERIES.platformKey),
+      read(OVERVIEW_QUERIES.pause),
+      read(OVERVIEW_QUERIES.ledger),
+      // Last: the one read whole and not by its first row.
       read(OVERVIEW_QUERIES.jobs),
     ]),
   ]);
-  const [controls, line, attention, undelivered, requests, key] = batch.map(
-    (result) => result.results[0],
-  );
+  const [controls, line, attention, undelivered, requests, key, pause, ledger] =
+    batch.map((result) => result.results[0]);
   const time = (value: unknown) => (typeof value === "number" ? value : null);
   return {
     readAt: now,
     runtime: {
       ...runtimeOf(env, controlsOf(controls)),
       platformKeyFailed: key?.status === "rejected",
+      sendControl: sendControlOf(controlsOf(controls), pause),
     },
     waiting,
     reminders: {
@@ -157,7 +167,8 @@ export async function overview(env: ApiBindings): Promise<AdminOverview> {
       requests: asInt(requests?.count),
     },
     openPayments: asInt(line?.payments) + asInt(attention?.count),
-    jobs: ((batch[6]?.results ?? []) as MaintenanceRow[]).map((row) =>
+    ledger: ledgerTrouble(ledger),
+    jobs: ((batch.at(-1)?.results ?? []) as MaintenanceRow[]).map((row) =>
       adminJobRun(row, now),
     ),
   };

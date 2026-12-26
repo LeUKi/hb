@@ -237,6 +237,18 @@ describe("个人令牌的管理", () => {
     });
     // Where it was used from is its owner's to see.
     expect(stopped.body.personalToken).not.toHaveProperty("lastUsedIp");
+    // And it is in 操作记录, by who stopped it and why.
+    const audit = await call("GET", "/api/admin/audit?type=token_stop", {
+      user: owner,
+      env: asAdmin,
+    });
+    expect(audit.body.items).toMatchObject([
+      {
+        id: personalToken.id,
+        actorUserId: owner.id,
+        token: { ownerId: alice.id, reason: "滥用" },
+      },
+    ]);
     expect((await call("GET", "/api/session", { token })).status).toBe(401);
   });
 

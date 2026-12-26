@@ -343,6 +343,104 @@ test.describe("网站管理", () => {
     await expect(pane.getByText("站长停用：刷单")).toBeVisible();
   });
 
+  test("用户：取消🐟额 PLUS 要写原因，没收到结果能再按一次；取消后写着哪天、为什么，🐟不变", async ({
+    page,
+  }) => {
+    let ended = false;
+    let owner = false;
+    await mockSession(page, admin);
+    const person = () =>
+      user(recipientId, "小满", { username: "xiaoman", plus: !ended });
+    await answer(page, "users", () => list([person()]));
+    await answer(page, `users/${recipientId}`, () => ({
+      user: detailOf(person()),
+    }));
+    await answer(page, `balance/users/${recipientId}`, () => ({
+      account: {
+        availableMinor: 1200,
+        lockedMinor: 0,
+        withdrawingMinor: 0,
+        unclaimedMinor: 0,
+      },
+      member: ended
+        ? null
+        : {
+            invitedBy: author,
+            inviterId: "admin-1",
+            viaLink: false,
+            since: Date.now() - 48 * hour,
+          },
+      plusEnd: ended
+        ? { at: Date.now(), reason: "转账太多", by: author }
+        : null,
+      plusOwner: owner,
+      apiKeys: [],
+      invitedCount: 2,
+      items: [],
+      nextCursor: null,
+    }));
+    const asked: unknown[] = [];
+    await page.route(
+      `**/api/admin/balance/users/${recipientId}/cancel-plus`,
+      (route) => {
+        asked.push(route.request().postDataJSON());
+        expect(route.request().headers()["x-csrf-token"]).toBe(csrfToken);
+        if (asked.length === 1) return route.abort("failed");
+        ended = true;
+        return route.fulfill({
+          json: {
+            member: null,
+            ended: { at: Date.now(), reason: "转账太多", by: author },
+          },
+        });
+      },
+    );
+    await openApp(page, `/admin/users?id=${recipientId}&part=fish`);
+    const pane = page.getByRole("complementary", { name: "详情" });
+    await expect(pane.getByText(/@linjian 邀请，.+开通/)).toBeVisible();
+    // In the list and beside the name in the detail.
+    await expect(page.getByTitle("🐟额 PLUS：受邀开通")).toHaveCount(2);
+    await pane.getByRole("button", { name: "取消🐟额 PLUS" }).click();
+    const dialog = page.getByRole("dialog", {
+      name: "取消 @xiaoman 的🐟额 PLUS？",
+    });
+    await expect(
+      dialog.getByText(/没有对所有人开放转入的时候，也不能再转入。🐟都还在/),
+    ).toBeVisible();
+    await expect(
+      dialog.getByText(
+        /以他名义生成的通用链接还能用，要停就去“邀请”里停。要再开通，得由你按他的用户名重新邀请，通用链接不行。原因会显示给他。/,
+      ),
+    ).toBeVisible();
+    const press = dialog.getByRole("button", { name: "取消 PLUS" });
+    await expect(press).toBeDisabled();
+    await dialog.getByLabel("原因").fill("转账太多");
+    await press.click();
+    await expect(dialog.getByRole("alert")).toHaveText(
+      "取消没有完成：网络或服务出了问题，结果还没确认。可以再试一次。",
+    );
+    await press.click();
+    await expect(dialog).toHaveCount(0);
+    expect(asked).toEqual([{ reason: "转账太多" }, { reason: "转账太多" }]);
+    await expect(pane.getByText(/取消，原因：转账太多$/)).toBeVisible();
+    await expect(
+      pane.getByRole("button", { name: "取消🐟额 PLUS" }),
+    ).toHaveCount(0);
+    await expect(page.getByTitle("🐟额 PLUS：受邀开通")).toHaveCount(0);
+    // Whom they invited stay, and so does what they have.
+    await expect(pane.getByText("2 人")).toBeVisible();
+    await expect(pane.getByRole("img", { name: "12.00" })).toBeVisible();
+
+    // The 站长 has it anyway: nothing to press.
+    ended = false;
+    owner = true;
+    await page.reload();
+    await expect(pane.getByText(/@linjian 邀请，.+开通/)).toBeVisible();
+    await expect(
+      pane.getByRole("button", { name: "取消🐟额 PLUS" }),
+    ).toHaveCount(0);
+  });
+
   test("用户：个人令牌可以停用，没有 IP，别处先停了也说清楚", async ({
     page,
   }) => {

@@ -12,6 +12,7 @@ import {
   useState,
 } from "react";
 import { createPortal } from "react-dom";
+import { useBackLayer } from "../../lib/back-layers";
 import { ease, useReducedMotionPref } from "../../lib/motion";
 import { windowDialogsAtom } from "../../lib/store";
 import { radius, Squircle, SquirclePlate } from "../ui/squircle";
@@ -53,10 +54,11 @@ export function StacksDialogs({ children }: { children: ReactNode }) {
 
 /**
  * A page's own dialog (a confirmation, a short form): the same frame as the
- * 红包's panels, laid over the whole window, but without a history entry —
- * it belongs to what the page is doing, so back still leaves the page.
- * Esc or the 压暗层 cancel (unless busy); the rest of the window is inert
- * meanwhile, and focus returns to where it was.
+ * 红包's panels, laid over the whole window. On a phone back closes the top
+ * one and only then leaves the page (lib/back-layers.ts); elsewhere it has
+ * no history entry — it belongs to what the page is doing, so back still
+ * leaves the page. Esc or the 压暗层 cancel (unless busy); the rest of the
+ * window is inert meanwhile, and focus returns to where it was.
  */
 export function WindowDialog({
   open,
@@ -68,6 +70,7 @@ export function WindowDialog({
   initialFocus,
   nested = false,
   inert = false,
+  back = "layer",
   children,
 }: {
   open: boolean;
@@ -93,6 +96,12 @@ export function WindowDialog({
    * itself.
    */
   inert?: boolean;
+  /**
+   * `none`: back does nothing of its own to it on a phone either. For one
+   * open by the address or by its own history entry (that is already the
+   * step back undoes), and for one nobody pressed to open.
+   */
+  back?: "layer" | "none";
   children: ReactNode;
 }) {
   // Opened from inside another dialog (a detail pane shown as one): drawn
@@ -125,6 +134,8 @@ export function WindowDialog({
   const { compact } = useWindowInfo();
   const reduced = useReducedMotionPref();
   const panelRef = useRef<HTMLDivElement>(null);
+  const scrimRef = useRef<HTMLDivElement>(null);
+  const frameRef = useRef<HTMLDivElement>(null);
   const returnTo = useRef<HTMLElement | null>(null);
   useGrowFrom(panelRef, open && host !== null);
 
@@ -132,10 +143,18 @@ export function WindowDialog({
     setHost(document.querySelector<HTMLElement>("[data-window-layer]"));
   }, []);
 
+  /** Without its way out: a phone's swipe has already slid it away. */
+  const setHidden = useCallback((hidden: boolean) => {
+    for (const part of [scrimRef.current, frameRef.current])
+      if (part) part.style.visibility = hidden ? "hidden" : "";
+  }, []);
+
   const setOpenCount = useSetAtom(windowDialogsAtom);
   const release = useRef<(() => void) | null>(null);
   useEffect(() => {
     if (!open) return;
+    // Opened again before it was gone, it is the same one.
+    setHidden(false);
     returnTo.current = document.activeElement as HTMLElement | null;
     // AppWindow makes the stage inert while any page dialog is open.
     setOpenCount((count) => count + 1);
@@ -154,7 +173,7 @@ export function WindowDialog({
     };
     release.current = give;
     return give;
-  }, [open, setOpenCount]);
+  }, [open, setHidden, setOpenCount]);
   // What it kept out of reach comes back in the commit that closes it, not
   // a frame later: for less motion the exit ends at once, and focus can
   // only return into what is within reach again (sweep 2026-11-21: it fell
@@ -171,6 +190,14 @@ export function WindowDialog({
     else onClose();
   };
   useOutsideClick(open, cancel);
+  useBackLayer(open && back === "layer", {
+    busy,
+    refuse: () => nudge(panelRef.current),
+    onBack: (swiped) => {
+      if (swiped) setHidden(true);
+      onClose();
+    },
+  });
   const fade = {
     initial: { opacity: 0 },
     animate: { opacity: 1 },
@@ -199,6 +226,7 @@ export function WindowDialog({
         <>
           <WindowClip key="scrim">
             <motion.div
+              ref={scrimRef}
               aria-hidden="true"
               className={`scrim absolute inset-0 ${layer.scrim}`}
               initial={{ opacity: 0 }}
@@ -209,6 +237,7 @@ export function WindowDialog({
             />
           </WindowClip>
           <div
+            ref={frameRef}
             key="frame"
             className={`pointer-events-none absolute inset-0 flex ${layer.frame} ${
               compact

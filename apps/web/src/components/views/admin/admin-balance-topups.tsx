@@ -266,8 +266,9 @@ export function TopupDetail({ item }: { item: AdminTopupItem }) {
                 },
                 {
                   label: "邀请人",
-                  // Not a member: this 转入 came in through 转入对所有人开放
-                  // (docs/topup-open-design.md §3.7).
+                  // Not a member now: this 转入 came in through
+                  // 转入对所有人开放 (docs/topup-open-design.md §3.7), or
+                  // their PLUS was cancelled since.
                   value: !data.member ? (
                     "没有开通🐟额 PLUS"
                   ) : data.member.invitedBy ? (

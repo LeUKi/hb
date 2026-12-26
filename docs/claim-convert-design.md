@@ -227,7 +227,7 @@ OR (NEW.source='claim' AND NEW.conversion_id IS NOT NULL AND OLD.status='attenti
 
 新触发器 `payment_tasks_superseded_guard`（`BEFORE UPDATE OF superseded_at`，别的更新不触发它）：`OLD.superseded_at` 已有值、`NEW.superseded_at` 为空、`NEW.conversion_id` 有值、`NEW.source!='claim'`、`NEW.status!='failed'`、或者没有 `claim_conversions.task_id = NEW.id` 的行，任一成立就 `RAISE(ABORT, 'payment task supersession is invalid')`。
 
-**原付款也能这样结束**（用户 2026-12-27，迁移 0096 `0096_refused_ends.sql`）：给领取者本人的付款被回“不能转账给自己”“金额不对”，原来一直停在“发放异常”，谁也处理不了，一直算在红包作者的“未完成”里。0096 重建 `payment_tasks_real_evidence_sticky`，只去掉上面两处 `NEW.conversion_id IS NOT NULL` 的限制（结束为 `failed` 的那一支、`unknown_outcome` 回到 0 的那一种），其余一字不改；不改任何一行已有的付款。`refused-ends-migration.test.ts` 把新旧两个条件放在同一批造出来的状态上逐一比对，多放行的只有这两种。“支付配置不存在”和“订单冲突”仍然不能结束。
+**原付款也能这样结束**（用户 2026-12-27，迁移 0096 `0096_refused_ends.sql`）：给领取者本人的付款被回“不能转账给自己”“金额不对”，原来一直停在“发放异常”，谁也处理不了，一直算在红包作者的“未完成”里。0096 重建 `payment_tasks_real_evidence_sticky`，只去掉上面两处 `NEW.conversion_id IS NOT NULL` 的限制（结束为 `failed` 的那一支、`unknown_outcome` 回到 0 的那一种），其余一字不改，以 0089 的为底（0089 给站长结束的转出也放宽了两处，都带着）；不改任何一行已有的付款。`refused-ends-migration.test.ts` 把新旧两个条件放在同一批造出来的状态上逐一比对，多放行的只有这两种。“支付配置不存在”和“订单冲突”仍然不能结束。
 
 ### 5.3 其他
 

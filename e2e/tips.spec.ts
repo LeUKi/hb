@@ -995,6 +995,20 @@ test.describe("打赏", () => {
     await expect(page.getByText("已经用满，停用一张才能新建。")).toBeVisible();
   });
 
+  test("我的打赏：在用的比能开的多（PLUS 被取消了），写要停几张才能新建", async ({
+    page,
+  }) => {
+    await mockMine(page, {
+      cards: Array.from({ length: 5 }, (_, i) =>
+        ownCard(`abc22${i}`, `第 ${i + 1} 张`),
+      ),
+      limit: 3,
+    });
+    await openApp(page, "/tips");
+    await expect(page.getByText("用了 5 张，最多 3 张")).toBeVisible();
+    await expect(page.getByText("已经用满，停用 3 张才能新建。")).toBeVisible();
+  });
+
   test("我的打赏：停用的都是站长停用的，不说可以启用", async ({ page }) => {
     const byAdmin = ownCard("def222", "旧的", {
       active: false,

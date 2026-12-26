@@ -14,6 +14,7 @@ export function ConfirmDialog({
   onClose,
   onClosed,
   busy,
+  back,
   title,
   text,
   children,
@@ -25,6 +26,8 @@ export function ConfirmDialog({
   onClosed?: () => void;
   /** Working: Esc and the scrim do not close it. */
   busy?: boolean;
+  /** See WindowDialog. */
+  back?: "layer" | "none";
   title: ReactNode;
   /** What will happen, in a sentence or two. */
   text: ReactNode;
@@ -43,6 +46,7 @@ export function ConfirmDialog({
       onClosed={onClosed}
       labelledBy={titleId}
       busy={busy}
+      back={back}
     >
       {/* The gap to the answers is half here, half in the foot: a box at
           the end keeps its focus ring. */}

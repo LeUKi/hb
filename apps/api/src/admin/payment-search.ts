@@ -148,8 +148,8 @@ export async function searchPayments(
   const found = [...(people?.results ?? []), ...(paid?.results ?? [])];
   if (found.length) return byPerson(found.map((row) => row.id));
   if (!ORDER_NUMBER.test(q) || BUSINESS_NUMBER.test(q)) return null;
-  // No index has Credit's 订单号: this one reads the payments through, once,
-  // only for what looks like one and is nobody's name or number.
+  // Credit's 订单号, by its own index: only for what looks like one and is
+  // nobody's name or number.
   const order = await env.DB.prepare(
     "SELECT id FROM payment_tasks WHERE external_order_id=? LIMIT 1",
   )

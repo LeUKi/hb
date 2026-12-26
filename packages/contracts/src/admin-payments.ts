@@ -46,6 +46,7 @@ export const adminPaymentAnomalySchema = z.enum([
   "stuck",
   "unknown",
   "attention",
+  /** In line for over an hour, neither 发放异常 nor 结果不明. */
   "overdue",
   "undelivered",
   /** 转入🐟额 (docs/claim-convert-design.md §7): all, and those Credit refused. */

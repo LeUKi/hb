@@ -281,6 +281,8 @@ export function SettingsSheet({
         width="32rem"
         initialFocus={showTarget}
         inert={note !== null || covered}
+        // A history entry of its own on every screen (lib/overlay.ts).
+        back="none"
       >
         <div className="flex h-[min(40rem,80cqh)] min-h-0 flex-col">
           <header className="flex items-center justify-between gap-3 px-5 pt-4 pb-2">

@@ -26,7 +26,7 @@ import {
 import type { ApiBindings } from "../env";
 import { conversionOffer, readConversionTerms } from "../payments/convert";
 import { conversionsOfClaims, shownPayment } from "../payments/current";
-import { fundsHolds } from "../payments/funds-stop";
+import { fundsHolds, stillToSend } from "../payments/funds-stop";
 import { heldByQuota, quotaHolds } from "../payments/quota";
 import {
   heldForRecipient,
@@ -250,9 +250,6 @@ export async function sourcePasswordsBatch(
   return new Map(values);
 }
 
-/** Owed and not out yet: what a merchant's daily limit holds up. */
-const queued = (status: string) => status === "pending" || status === "waiting";
-
 /**
  * What 转入🐟额 asks beyond the claims themselves, for the held payments
  * whose 红包 takes it (docs/claim-convert-design.md §6.1): the site's terms,
@@ -335,7 +332,7 @@ export async function claimSummariesBatch(
   // A merchant stopped by its daily limit holds every payment it owes; one
   // short of funds too, until its wait stops (payout-stop §3).
   const queuedMerchants = payments
-    .filter((payment) => queued(payment.status))
+    .filter(stillToSend)
     .map((payment) => payment.merchantId);
   const [held, short] = await Promise.all([
     quotaHolds(env, queuedMerchants),
@@ -425,20 +422,32 @@ export async function claimSummariesBatch(
             creditedAt: null,
           }
         : conversions.get(claim.id);
+      const toSend = stillToSend(payment);
       const shown = waiting
         ? { status: "pending" as const, reason: null, confirmedAt: null }
-        : shownPayment(payment, conversions.get(claim.id));
+        : // Turned down with no order made, and looked up since: it did not
+          // go out, so 结果核对中 would be untrue, and 暂停付款 keeps it there
+          // for hours. Not one just asked for again, which says so itself,
+          // nor one whose next step is to be sent, moments away.
+          toSend &&
+            payment.status === "reconciling" &&
+            payment.nextAction === "query" &&
+            payment.reason !== "resend"
+          ? {
+              status: "waiting" as const,
+              reason: payment.sendBlockReason,
+              confirmedAt: null,
+            }
+          : shownPayment(payment, conversions.get(claim.id));
       // On a day the limit refused one, the payments it keeps back
       // (quota.ts); a smaller one may still go today.
-      const quotaHold = queued(payment.status)
-        ? held.get(payment.merchantId)
-        : undefined;
+      const quotaHold = toSend ? held.get(payment.merchantId) : undefined;
       const resumeAt =
         quotaHold && heldByQuota(payment, quotaHold)
           ? quotaHold.resumeAt
           : undefined;
       const stopAt =
-        resumeAt === undefined && queued(payment.status)
+        resumeAt === undefined && toSend
           ? short.get(payment.merchantId)
           : undefined;
       const hold =
@@ -471,7 +480,8 @@ export async function claimSummariesBatch(
                   ...(resumeAt === undefined
                     ? {}
                     : { quotaResumeAt: new Date(resumeAt).toISOString() }),
-                  ...(stopAt === undefined
+                  // Past its time it waits all the same (fundsStopOf).
+                  ...(stopAt == null
                     ? {}
                     : { fundsStopAt: new Date(stopAt).toISOString() }),
                   ...(resendUntil !== null && offer

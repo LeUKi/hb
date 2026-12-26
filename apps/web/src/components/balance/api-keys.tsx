@@ -99,9 +99,9 @@ function KeyRow({
 }
 
 /**
- * What 🐟额's page says of the keys, for those who may 转账: a row above
- * 明细 that opens their own page. All of them there pushed 明细 off the
- * first screen (07 §14, 2026-12-26).
+ * What 🐟额's page says of the keys, for those who may 转账 or still have
+ * one that works: a row above 明细 that opens their own page. All of them
+ * there pushed 明细 off the first screen (07 §14, 2026-12-26).
  */
 export function ApiKeysEntry({ user }: { user: SessionUser }) {
   const query = useApiKeys(user.id, true);

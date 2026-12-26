@@ -33,12 +33,12 @@ export function DeleteDraftDialog({
   const navigate = useNavigate();
   const queryClient = useQueryClient();
   const mounted = useRef(true);
-  useEffect(
-    () => () => {
+  useEffect(() => {
+    mounted.current = true;
+    return () => {
       mounted.current = false;
-    },
-    [],
-  );
+    };
+  }, []);
   const [error, setError] = useState<string | null>(null);
   const remove = useMutation({
     mutationFn: async () =>

@@ -3,8 +3,9 @@
 // 商户: a merchant sends one payment at a time (payments/line.ts), so what
 // holds its front one holds all the rest.
 import type { AdminMerchantStop, AdminPaymentHold } from "@hb/contracts";
-import { PAYOUT_FUNDS_WAIT_MS, QUOTA_MORE_TRIES } from "@hb/contracts";
+import { QUOTA_MORE_TRIES } from "@hb/contracts";
 import type { ApiBindings } from "../env";
+import { fundsStopOf } from "../payments/funds-stop";
 import { heldByQuota, type QuotaHold } from "../payments/quota";
 import {
   allowsRealSending,
@@ -89,7 +90,7 @@ function stopOf(row: StateRow, sending: boolean, now: number) {
       until:
         row.fundsWaitSince === null
           ? null
-          : row.fundsWaitSince + PAYOUT_FUNDS_WAIT_MS,
+          : fundsStopOf(row.fundsWaitSince, now),
     });
   if (row.quotaUntil !== null && row.quotaUntil > now)
     return stop("quota", { paymentId: null, until: row.quotaUntil });

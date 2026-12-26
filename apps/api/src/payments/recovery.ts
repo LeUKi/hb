@@ -91,7 +91,11 @@ function backoff(count: number, operation: Operation = "query") {
  * 站长, who is told (2026-11-05: two such refusals each held their merchant
  * for nine hours, 141 claims behind one).
  */
-const UNKNOWN_REFUSAL_RETRY_MS = [5 * 60_000, 30 * 60_000, 2 * 3_600_000];
+export const UNKNOWN_REFUSAL_RETRY_MS = [
+  5 * 60_000,
+  30 * 60_000,
+  2 * 3_600_000,
+];
 
 /**
  * When a payment whose last send was such a refusal may be sent again; null

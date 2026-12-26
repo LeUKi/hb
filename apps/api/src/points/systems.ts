@@ -13,6 +13,7 @@ import {
 } from "@hb/contracts";
 import { refreshEnded } from "../activities/ended-object";
 import { ActivityError } from "../activities/errors";
+import { saveKeptSettings } from "../admin/setting-changes";
 import { transferAccess } from "../balance/transfers";
 import type { ApiBindings } from "../env";
 import {
@@ -147,13 +148,18 @@ export async function updatePointsSettings(
   adminId: string,
   input: { enabled: boolean; version: number },
 ) {
-  const result = await env.DB.prepare(
-    `UPDATE points_settings SET enabled=?1,version=version+1,updated_by=?2,updated_at=?3
-      WHERE id='global' AND version=?4`,
-  )
-    .bind(input.enabled ? 1 : 0, adminId, Date.now(), input.version)
-    .run();
-  if (!result.meta.changes)
+  const { enabled, version } = await readPointsSettings(env);
+  const saved = await saveKeptSettings(env, {
+    table: "points_settings",
+    actorUserId: adminId,
+    version,
+    expectedVersion: input.version,
+    previous: { enabled },
+    next: { enabled: input.enabled },
+    set: "enabled=?",
+    values: [Number(input.enabled)],
+  });
+  if (!saved)
     pointsError(409, "POINTS_SETTINGS_CONFLICT", "设置已更新，请刷新后重试");
   return readPointsSettings(env);
 }

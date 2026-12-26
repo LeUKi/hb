@@ -7,7 +7,7 @@ import {
 } from "@hb/contracts";
 import type { ApiBindings } from "../env";
 import { listedSql, STATE } from "../payments/account-queries";
-import { fundsStopAt } from "../payments/funds-stop";
+import { fundsWaitOf, isoStop, stillToSendSql } from "../payments/funds-stop";
 import { movingPaymentSql } from "./live";
 import { type ActivityRow, ownedActivity } from "./storage";
 
@@ -60,11 +60,11 @@ async function fromMerchant(
     moving: `p.superseded_at IS NULL AND ${movingPaymentSql("p", "a")}`,
     // As the 名单 says 余额不足 (claim-queries.ts): what is not sent yet,
     // but for one that waits on Credit's daily limit.
-    held: `p.superseded_at IS NULL AND p.status IN ('pending','waiting')
+    held: `p.superseded_at IS NULL AND ${stillToSendSql("p")}
       AND NOT (p.status='waiting' AND p.reason='quota' AND p.next_run_at>${now})`,
     stopped: `${STATE}='failed' AND p.reason='funds'`,
   };
-  const [row, stopAt] = await Promise.all([
+  const [row, wait] = await Promise.all([
     env.DB.prepare(
       `SELECT ${Object.entries(sums)
         .map(
@@ -80,7 +80,7 @@ async function fromMerchant(
     )
       .bind(activity.authorId, activity.id)
       .first<Record<string, number>>(),
-    activity.merchantId ? fundsStopAt(env, activity.merchantId) : null,
+    activity.merchantId ? fundsWaitOf(env, activity.merchantId) : null,
   ]);
   const of = (name: keyof typeof sums) =>
     totalOf({ count: row?.[name] ?? 0, minor: row?.[`${name}Minor`] ?? 0 });
@@ -91,8 +91,8 @@ async function fromMerchant(
     open: of("open"),
     failed: of("failed"),
     moving: of("moving").count,
-    ...(stopAt !== null && held.count > 0
-      ? { held: { ...held, stopAt: new Date(stopAt).toISOString() } }
+    ...(wait && held.count > 0
+      ? { held: { ...held, stopAt: isoStop(wait.stopAt) } }
       : {}),
     ...(stopped.count > 0 ? { stopped } : {}),
   };

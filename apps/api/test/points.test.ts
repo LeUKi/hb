@@ -23,6 +23,7 @@ import {
   updateActivity,
 } from "../src/activities/service";
 import { app } from "../src/app";
+import { cancelMembership } from "../src/balance/invites";
 import { createDb } from "../src/db/client";
 import { sessions, users } from "../src/db/schema";
 import type { ApiBindings } from "../src/env";
@@ -61,6 +62,7 @@ import {
 import { runSelfTest } from "../src/points/self-test";
 import {
   createSystem,
+  listOwnSystems,
   pauseSystem,
   requireSystem,
   retireSystem,
@@ -397,6 +399,47 @@ describe("三方积分红包", () => {
     expect((await payoutSummary(bindings, hongbao.id, sender.id)).moving).toBe(
       0,
     );
+  });
+
+  it("stays online and pays after its adder's PLUS is cancelled; no new one is added", async () => {
+    await online();
+    const hongbao = await opened({
+      mode: "fixed",
+      totalAmount: "20",
+      count: 2,
+    });
+    await cancelMembership(bindings, admin.id, owner.id, "测试");
+    const claimer = await actor();
+    issuer.open(claimer.externalId, claimer.username, 0);
+    const claimed = await claim(hongbao.id, claimer);
+    expect(await run(claimed.claim.payment?.id ?? "")).toBe("confirmed");
+    expect(issuer.accounts.get(claimer.externalId)?.available).toBe(1000);
+    // A sender may still open one with it, and its adder still sees it.
+    expect(
+      (await opened({ mode: "fixed", totalAmount: "10", count: 1 })).status,
+    ).toBe("active");
+    expect(await listOwnSystems(bindings, owner.id)).toMatchObject({
+      items: [{ id: systemId, status: "online" }],
+      plus: false,
+      canAdd: false,
+    });
+    await expect(
+      createSystem(bindings, owner.id, {
+        name: "月亮",
+        unit: "月亮",
+        step: 100,
+        issuerName: "月亮小站",
+        baseUrl: "https://moon.test/hb/",
+        intro: "",
+        keyGuide: "",
+        noRecipient: "",
+        arrival: "",
+        notAllowed: "",
+        insufficient: "",
+        keyInvalid: "",
+        rate: 100,
+      }),
+    ).rejects.toThrow("开通🐟额 PLUS 才能添加积分");
   });
 
   it("is claimed and paid where real LDC claims are off (Stage, or the 站长's pause)", async () => {
@@ -1166,8 +1209,8 @@ describe("三方积分红包", () => {
 });
 
 describe("站长端：操作记录和发放质量 (§17)", () => {
-  it("records each step with who did it and why; the 站长's show in the site-wide 操作记录", async () => {
-    await online();
+  /** The 站长 signed in, and their requests as the pages send them. */
+  async function signedInBoss() {
     const boss = await codeActor();
     const asBoss = { ...bindings, ADMIN_LINUX_DO_IDS: boss.externalId };
     const call = async <T>(method: string, path: string, json?: unknown) => {
@@ -1189,6 +1232,72 @@ describe("站长端：操作记录和发放质量 (§17)", () => {
       );
       return { status: response.status, body: (await response.json()) as T };
     };
+    return { boss, call };
+  }
+
+  it("退回要写原因: refused without one, changing nothing; with one its adder is told it", async () => {
+    await runSelfTest(bindings, owner.id, systemId, {
+      testKey: "owner-test-key",
+      testRecipientId: Number(owner.externalId),
+    });
+    await submitSystem(bindings, owner.id, systemId);
+    const { boss, call } = await signedInBoss();
+    const review = (note: string) =>
+      call<{ error?: { code: string; message: string } }>(
+        "POST",
+        `/admin/points/${systemId}/review`,
+        { approve: false, note },
+      );
+    const system = () =>
+      env.DB.prepare("SELECT status,review_note FROM points_systems WHERE id=?")
+        .bind(systemId)
+        .first();
+    const returns = async () =>
+      (
+        await env.DB.prepare(
+          "SELECT actor,actor_id,note FROM points_events WHERE system_id=? AND action='return'",
+        )
+          .bind(systemId)
+          .all()
+      ).results;
+    const notices = async () =>
+      (
+        await env.DB.prepare(
+          "SELECT body FROM notifications WHERE user_id=? AND kind='points_review'",
+        )
+          .bind(owner.id)
+          .all<{ body: string }>()
+      ).results;
+
+    // Spaces alone are no reason either.
+    for (const note of ["", "   "]) {
+      const refused = await review(note);
+      expect(refused.status).toBe(400);
+      expect(refused.body.error).toMatchObject({
+        code: "INVALID_POINTS_REVIEW",
+        message: "写一下要改什么",
+      });
+    }
+    expect(await system()).toEqual({ status: "reviewing", review_note: null });
+    expect(await returns()).toEqual([]);
+    expect(await notices()).toEqual([]);
+
+    expect((await review("说明没写清楚")).status).toBe(200);
+    expect(await system()).toEqual({
+      status: "draft",
+      review_note: "说明没写清楚",
+    });
+    expect(await returns()).toEqual([
+      { actor: "admin", actor_id: boss.id, note: "说明没写清楚" },
+    ]);
+    const told = await notices();
+    expect(told).toHaveLength(1);
+    expect(told[0]?.body).toContain("说明没写清楚");
+  });
+
+  it("records each step with who did it and why; the 站长's show in the site-wide 操作记录", async () => {
+    await online();
+    const { boss, call } = await signedInBoss();
     expect(
       (
         await call("POST", `/admin/points/${systemId}/pause`, {

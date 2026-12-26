@@ -2,7 +2,7 @@
   "version": "6",
   "dialect": "sqlite",
   "id": "c0abdfc5-850e-4075-bcef-cf796fe4e599",
-  "prevId": "565a2bca-5d59-4877-b0fc-c50ce73ace0a",
+  "prevId": "bae4d8f1-c42c-4904-924b-c3400d03558e",
   "tables": {
     "account_attempt_cooldowns": {
       "name": "account_attempt_cooldowns",
@@ -454,6 +454,12 @@
           "name": "activities_topic_idx",
           "columns": ["topic_id"],
           "isUnique": false
+        },
+        "activities_page_stopped_idx": {
+          "name": "activities_page_stopped_idx",
+          "columns": ["page_stopped_at", "id"],
+          "isUnique": false,
+          "where": "\"activities\".\"page_stopped_at\" IS NOT NULL"
         },
         "activities_admin_created_idx": {
           "name": "activities_admin_created_idx",
@@ -928,6 +934,12 @@
           "columns": ["activity_id"],
           "isUnique": false,
           "where": "\"activity_code\".\"protocol\" >= 5 AND \"activity_code\".\"settled_at\" IS NULL"
+        },
+        "activity_code_stopped_idx": {
+          "name": "activity_code_stopped_idx",
+          "columns": ["stopped_at", "activity_id"],
+          "isUnique": false,
+          "where": "\"activity_code\".\"stopped_at\" IS NOT NULL"
         }
       },
       "foreignKeys": {
@@ -2991,6 +3003,130 @@
         }
       }
     },
+    "balance_member_ends": {
+      "name": "balance_member_ends",
+      "columns": {
+        "id": {
+          "name": "id",
+          "type": "text",
+          "primaryKey": true,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "user_id": {
+          "name": "user_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "invited_by_user_id": {
+          "name": "invited_by_user_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false,
+          "autoincrement": false
+        },
+        "invite_id": {
+          "name": "invite_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false,
+          "autoincrement": false
+        },
+        "since": {
+          "name": "since",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "actor_user_id": {
+          "name": "actor_user_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "reason": {
+          "name": "reason",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "created_at": {
+          "name": "created_at",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        }
+      },
+      "indexes": {
+        "balance_member_ends_user_idx": {
+          "name": "balance_member_ends_user_idx",
+          "columns": ["user_id", "created_at"],
+          "isUnique": false
+        },
+        "balance_member_ends_time_idx": {
+          "name": "balance_member_ends_time_idx",
+          "columns": ["created_at", "id"],
+          "isUnique": false
+        },
+        "balance_member_ends_invite_idx": {
+          "name": "balance_member_ends_invite_idx",
+          "columns": ["invite_id"],
+          "isUnique": false
+        }
+      },
+      "foreignKeys": {
+        "balance_member_ends_user_id_users_id_fk": {
+          "name": "balance_member_ends_user_id_users_id_fk",
+          "tableFrom": "balance_member_ends",
+          "tableTo": "users",
+          "columnsFrom": ["user_id"],
+          "columnsTo": ["id"],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        },
+        "balance_member_ends_invited_by_user_id_users_id_fk": {
+          "name": "balance_member_ends_invited_by_user_id_users_id_fk",
+          "tableFrom": "balance_member_ends",
+          "tableTo": "users",
+          "columnsFrom": ["invited_by_user_id"],
+          "columnsTo": ["id"],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        },
+        "balance_member_ends_invite_id_balance_invites_id_fk": {
+          "name": "balance_member_ends_invite_id_balance_invites_id_fk",
+          "tableFrom": "balance_member_ends",
+          "tableTo": "balance_invites",
+          "columnsFrom": ["invite_id"],
+          "columnsTo": ["id"],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        },
+        "balance_member_ends_actor_user_id_users_id_fk": {
+          "name": "balance_member_ends_actor_user_id_users_id_fk",
+          "tableFrom": "balance_member_ends",
+          "tableTo": "users",
+          "columnsFrom": ["actor_user_id"],
+          "columnsTo": ["id"],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {},
+      "checkConstraints": {
+        "balance_member_ends_valid": {
+          "name": "balance_member_ends_valid",
+          "value": "length(trim(\"balance_member_ends\".\"reason\")) BETWEEN 1 AND 200 AND \"balance_member_ends\".\"created_at\" >= \"balance_member_ends\".\"since\""
+        }
+      }
+    },
     "balance_members": {
       "name": "balance_members",
       "columns": {
@@ -3599,6 +3735,18 @@
           "name": "balance_topups_status_time_idx",
           "columns": ["status", "created_at"],
           "isUnique": false
+        },
+        "balance_topups_attention_idx": {
+          "name": "balance_topups_attention_idx",
+          "columns": ["created_at", "id"],
+          "isUnique": false,
+          "where": "\"balance_topups\".\"flag\" IS NOT NULL OR (\"balance_topups\".\"status\" != 'credited' AND \"balance_topups\".\"last_check_result\" = 'credentials')"
+        },
+        "balance_topups_confirmed_idx": {
+          "name": "balance_topups_confirmed_idx",
+          "columns": ["credited_at", "id"],
+          "isUnique": false,
+          "where": "\"balance_topups\".\"credited_by\" = 'admin'"
         }
       },
       "foreignKeys": {
@@ -3824,6 +3972,118 @@
         "balance_transfers_valid": {
           "name": "balance_transfers_valid",
           "value": "\"balance_transfers\".\"amount_minor\" > 0 AND \"balance_transfers\".\"from_user_id\" != \"balance_transfers\".\"to_user_id\"\n        AND ((\"balance_transfers\".\"destination\" = 'balance' AND \"balance_transfers\".\"withdrawal_id\" IS NULL)\n          OR (\"balance_transfers\".\"destination\" = 'credit' AND \"balance_transfers\".\"withdrawal_id\" IS NOT NULL AND \"balance_transfers\".\"amount_minor\" >= 100))\n        AND ((\"balance_transfers\".\"api_key_id\" IS NULL AND \"balance_transfers\".\"out_transfer_no\" IS NULL AND \"balance_transfers\".\"request_id\" IS NOT NULL)\n          OR (\"balance_transfers\".\"api_key_id\" IS NOT NULL AND length(\"balance_transfers\".\"out_transfer_no\") BETWEEN 1 AND 64 AND \"balance_transfers\".\"request_id\" IS NULL))\n        AND (\"balance_transfers\".\"remark\" IS NULL OR length(\"balance_transfers\".\"remark\") BETWEEN 1 AND 64)"
+        }
+      }
+    },
+    "balance_withdrawal_releases": {
+      "name": "balance_withdrawal_releases",
+      "columns": {
+        "withdrawal_id": {
+          "name": "withdrawal_id",
+          "type": "text",
+          "primaryKey": true,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "task_id": {
+          "name": "task_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "lookup_attempt_id": {
+          "name": "lookup_attempt_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "refusal": {
+          "name": "refusal",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "actor_user_id": {
+          "name": "actor_user_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "reason": {
+          "name": "reason",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "created_at": {
+          "name": "created_at",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        }
+      },
+      "indexes": {
+        "balance_withdrawal_releases_task_unique": {
+          "name": "balance_withdrawal_releases_task_unique",
+          "columns": ["task_id"],
+          "isUnique": true
+        },
+        "balance_withdrawal_releases_time_idx": {
+          "name": "balance_withdrawal_releases_time_idx",
+          "columns": ["created_at", "withdrawal_id"],
+          "isUnique": false
+        }
+      },
+      "foreignKeys": {
+        "balance_withdrawal_releases_withdrawal_id_balance_withdrawals_id_fk": {
+          "name": "balance_withdrawal_releases_withdrawal_id_balance_withdrawals_id_fk",
+          "tableFrom": "balance_withdrawal_releases",
+          "tableTo": "balance_withdrawals",
+          "columnsFrom": ["withdrawal_id"],
+          "columnsTo": ["id"],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        },
+        "balance_withdrawal_releases_task_id_payment_tasks_id_fk": {
+          "name": "balance_withdrawal_releases_task_id_payment_tasks_id_fk",
+          "tableFrom": "balance_withdrawal_releases",
+          "tableTo": "payment_tasks",
+          "columnsFrom": ["task_id"],
+          "columnsTo": ["id"],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        },
+        "balance_withdrawal_releases_lookup_attempt_id_payment_attempts_id_fk": {
+          "name": "balance_withdrawal_releases_lookup_attempt_id_payment_attempts_id_fk",
+          "tableFrom": "balance_withdrawal_releases",
+          "tableTo": "payment_attempts",
+          "columnsFrom": ["lookup_attempt_id"],
+          "columnsTo": ["id"],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        },
+        "balance_withdrawal_releases_actor_user_id_users_id_fk": {
+          "name": "balance_withdrawal_releases_actor_user_id_users_id_fk",
+          "tableFrom": "balance_withdrawal_releases",
+          "tableTo": "users",
+          "columnsFrom": ["actor_user_id"],
+          "columnsTo": ["id"],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {},
+      "checkConstraints": {
+        "balance_withdrawal_releases_valid": {
+          "name": "balance_withdrawal_releases_valid",
+          "value": "\"balance_withdrawal_releases\".\"refusal\" IN ('recipient','self_payment','configuration','validation','http') AND length(trim(\"balance_withdrawal_releases\".\"reason\")) BETWEEN 1 AND 200"
         }
       }
     },
@@ -8504,6 +8764,12 @@
           "columns": ["status", "next_run_at"],
           "isUnique": false
         },
+        "payment_tasks_external_order_idx": {
+          "name": "payment_tasks_external_order_idx",
+          "columns": ["external_order_id"],
+          "isUnique": false,
+          "where": "\"payment_tasks\".\"external_order_id\" IS NOT NULL"
+        },
         "payment_tasks_merchant_active_order_idx": {
           "name": "payment_tasks_merchant_active_order_idx",
           "columns": ["merchant_id", "created_at", "id"],
@@ -8849,6 +9115,12 @@
           "name": "personal_tokens_user_idx",
           "columns": ["user_id", "created_at"],
           "isUnique": false
+        },
+        "personal_tokens_admin_stopped_idx": {
+          "name": "personal_tokens_admin_stopped_idx",
+          "columns": ["revoked_at", "id"],
+          "isUnique": false,
+          "where": "\"personal_tokens\".\"revoked_by_user_id\" IS NOT NULL"
         }
       },
       "foreignKeys": {
@@ -8877,6 +9149,84 @@
         "personal_tokens_valid": {
           "name": "personal_tokens_valid",
           "value": "length(\"personal_tokens\".\"name\") BETWEEN 1 AND 20 AND length(\"personal_tokens\".\"last_four\") = 4\n        AND \"personal_tokens\".\"expires_at\" > \"personal_tokens\".\"created_at\" AND \"personal_tokens\".\"use_count\" >= 0\n        AND (\"personal_tokens\".\"revoked_at\" IS NOT NULL OR (\"personal_tokens\".\"revoked_by_user_id\" IS NULL AND \"personal_tokens\".\"revoke_reason\" IS NULL))\n        AND (\"personal_tokens\".\"revoked_by_user_id\" IS NULL OR length(\"personal_tokens\".\"revoke_reason\") BETWEEN 1 AND 200)"
+        }
+      }
+    },
+    "platform_control_changes": {
+      "name": "platform_control_changes",
+      "columns": {
+        "id": {
+          "name": "id",
+          "type": "text",
+          "primaryKey": true,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "actor_user_id": {
+          "name": "actor_user_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "reason": {
+          "name": "reason",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "previous_version": {
+          "name": "previous_version",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "next_version": {
+          "name": "next_version",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "created_at": {
+          "name": "created_at",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        }
+      },
+      "indexes": {
+        "platform_control_changes_version_unique": {
+          "name": "platform_control_changes_version_unique",
+          "columns": ["next_version"],
+          "isUnique": true
+        },
+        "platform_control_changes_time_idx": {
+          "name": "platform_control_changes_time_idx",
+          "columns": ["created_at", "id"],
+          "isUnique": false
+        }
+      },
+      "foreignKeys": {
+        "platform_control_changes_actor_user_id_users_id_fk": {
+          "name": "platform_control_changes_actor_user_id_users_id_fk",
+          "tableFrom": "platform_control_changes",
+          "tableTo": "users",
+          "columnsFrom": ["actor_user_id"],
+          "columnsTo": ["id"],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {},
+      "checkConstraints": {
+        "platform_control_changes_valid": {
+          "name": "platform_control_changes_valid",
+          "value": "length(trim(\"platform_control_changes\".\"reason\")) BETWEEN 1 AND 200 AND \"platform_control_changes\".\"next_version\" = \"platform_control_changes\".\"previous_version\" + 1"
         }
       }
     },
@@ -9187,6 +9537,12 @@
           "name": "points_events_system_time_idx",
           "columns": ["system_id", "\"at\" DESC", "\"id\" DESC"],
           "isUnique": false
+        },
+        "points_events_admin_time_idx": {
+          "name": "points_events_admin_time_idx",
+          "columns": ["at", "id"],
+          "isUnique": false,
+          "where": "\"points_events\".\"actor\" = 'admin'"
         }
       },
       "foreignKeys": {
@@ -10897,6 +11253,78 @@
       "uniqueConstraints": {},
       "checkConstraints": {}
     },
+    "setting_changes": {
+      "name": "setting_changes",
+      "columns": {
+        "id": {
+          "name": "id",
+          "type": "text",
+          "primaryKey": true,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "kind": {
+          "name": "kind",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "actor_user_id": {
+          "name": "actor_user_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "previous_version": {
+          "name": "previous_version",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "next_version": {
+          "name": "next_version",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "previous": {
+          "name": "previous",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "next": {
+          "name": "next",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "created_at": {
+          "name": "created_at",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        }
+      },
+      "indexes": {
+        "setting_changes_kind_time_idx": {
+          "name": "setting_changes_kind_time_idx",
+          "columns": ["kind", "created_at", "id"],
+          "isUnique": false
+        }
+      },
+      "foreignKeys": {},
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {},
+      "checkConstraints": {}
+    },
     "share_quota_pack_uses": {
       "name": "share_quota_pack_uses",
       "columns": {
@@ -11754,6 +12182,12 @@
           "name": "tip_cards_owner_idx",
           "columns": ["owner_id", "created_at", "id"],
           "isUnique": false
+        },
+        "tip_cards_admin_stopped_idx": {
+          "name": "tip_cards_admin_stopped_idx",
+          "columns": ["stopped_at", "id"],
+          "isUnique": false,
+          "where": "\"tip_cards\".\"stopped_by_admin_id\" IS NOT NULL"
         }
       },
       "foreignKeys": {

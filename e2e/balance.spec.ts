@@ -150,6 +150,10 @@ async function mockBalance(
   options: {
     withdraw?: boolean;
     invited?: boolean;
+    /** Not invited (any more): the 站长 cancelled their PLUS. */
+    ended?: { at: number; reason: string };
+    /** Not invited, whether a key of theirs works: read on each request. */
+    liveKey?: () => boolean;
     hongbao?: boolean;
     /** 可用, 12.34 unless said. */
     availableMinor?: number;
@@ -205,6 +209,7 @@ async function mockBalance(
           invite: invited,
           owner: false,
           transfer: invited,
+          keys: invited || (options.liveKey?.() ?? false),
         },
         plus: {
           plus: invited,
@@ -213,6 +218,7 @@ async function mockBalance(
             ? { username: "lafish", displayName: "Lafish", avatarUrl: null }
             : null,
           since: invited ? Date.now() - 86_400_000 : null,
+          ended: options.ended ?? null,
           features: invited ? features : null,
           featureCount: features.length,
           topupOpen,
@@ -308,6 +314,138 @@ test.describe("🐟额", () => {
     ).toHaveCount(0);
     await page.keyboard.press("Escape");
     await expect(bubble).toHaveCount(0);
+  });
+
+  test("PLUS 被站长取消的人：气泡写哪天取消、为什么、怎么再开通，标签的名字也这么念", async ({
+    page,
+  }) => {
+    await mockSession(page, { ...viewer, balance: true });
+    const at = Date.parse("2026-12-20T09:00:00+08:00");
+    await mockBalance(page, {
+      withdraw: true,
+      invited: false,
+      ended: { at, reason: "转账太多？" },
+    });
+    await openApp(page, "/balance");
+    const name = "🐟额 PLUS，12 月 20 日由站长取消";
+    await page
+      .locator("header")
+      .getByRole("button", { name, exact: true })
+      .click();
+    const bubble = page.getByRole("dialog", { name });
+    await expect(
+      bubble.getByText("12 月 20 日由站长取消", { exact: true }),
+    ).toBeVisible();
+    // The reason ends as it was written, with no mark added.
+    await expect(
+      bubble.getByText("原因：转账太多？", { exact: true }),
+    ).toBeVisible();
+    await expect(
+      bubble.getByText("要站长按你的用户名重新邀请才能再开通。", {
+        exact: true,
+      }),
+    ).toBeVisible();
+    await expect(bubble.getByText(/还没开通|要已开通的人邀请/)).toHaveCount(0);
+  });
+
+  test("PLUS 被站长取消的人：原因写满 200 个字，手机上气泡不出屏幕，在里面滚到最后，方向键也行", async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width: 390, height: 664 });
+    await mockSession(page, { ...viewer, balance: true });
+    await mockBalance(page, {
+      invited: false,
+      ended: { at: Date.now(), reason: "转账太多。".repeat(40) },
+    });
+    await openApp(page, "/balance");
+    const tag = page
+      .locator("header")
+      .getByRole("button", { name: /^🐟额 PLUS，.+由站长取消$/ });
+    const bubble = page.getByRole("dialog", { name: /由站长取消$/ });
+    const last = bubble.getByText("要站长按你的用户名重新邀请才能再开通。");
+    // The page's own first scroll, as it settles, closes a bubble too.
+    await expect(async () => {
+      if ((await bubble.count()) === 0) await tag.click();
+      await page.waitForTimeout(300);
+      await expect(bubble).toHaveCount(1, { timeout: 100 });
+    }).toPass();
+    const box = await bubble.boundingBox();
+    if (!box) throw new Error("No bubble");
+    expect(box.y + box.height).toBeLessThanOrEqual(664 - 8 + 0.5);
+    await expect(last).not.toBeInViewport();
+    await page.mouse.move(box.x + 60, box.y + 60);
+    await page.mouse.wheel(0, 2000);
+    await expect(last).toBeInViewport({ ratio: 1 });
+    // Scrolled past its end, it stays open and the page stays put.
+    await page.mouse.wheel(0, 2000);
+    await expect(last).toBeInViewport({ ratio: 1 });
+
+    await page.keyboard.press("Escape");
+    await expect(bubble).toHaveCount(0);
+    await expect(tag).toBeFocused();
+    await page.keyboard.press("Enter");
+    await expect(bubble).toBeVisible();
+    await expect(last).not.toBeInViewport();
+    await page.keyboard.press("End");
+    await expect(last).toBeInViewport({ ratio: 1 });
+  });
+
+  test("PLUS 被站长取消、还有密钥能用的人：🐟额页有开放接口密钥一行，停了最后一个，回来就没有了", async ({
+    page,
+  }) => {
+    const { key } = apiKeys(page);
+    let live = true;
+    await mockSession(page, { ...viewer, balance: true, balancePlus: false });
+    await mockBalance(page, {
+      invited: false,
+      ended: { at: Date.now(), reason: "转账太多" },
+      liveKey: () => live,
+    });
+    const mine = () =>
+      key(live ? {} : { status: "revoked", revokedAt: Date.now() });
+    await page.route("**/api/me/balance/api-keys", (route) =>
+      route.fulfill({ json: { items: [mine()], max: 10 } }),
+    );
+    const none = { count: 0, totalMinor: 0 };
+    await page.route("**/api/me/balance/api-keys/key-1", (route) =>
+      route.fulfill({
+        json: {
+          key: mine(),
+          totals: { today: none, week: none, all: none },
+          transfers: [],
+          nextCursor: null,
+        },
+      }),
+    );
+    await page.route("**/api/me/balance/api-keys/key-1/revoke", (route) => {
+      live = false;
+      return route.fulfill({ json: { key: mine() } });
+    });
+    await openApp(page, "/balance");
+    const header = page.locator("header");
+    await expect(
+      header.getByRole("button", { name: "转账", exact: true }),
+    ).toHaveCount(0);
+    const entry = page.getByRole("link", { name: /^开放接口密钥/ });
+    await expect(entry).toContainText("1 个有效");
+    await entry.click();
+    await expectPath(page, "/balance/keys");
+    await page.getByRole("button", { name: /我的小站/ }).click();
+    const detail = page.getByRole("dialog", { name: "密钥「我的小站」" });
+    await detail.getByRole("button", { name: "停用" }).click();
+    const reread = page.waitForResponse("**/api/me/balance?**");
+    await page
+      .getByRole("dialog", { name: /停用密钥/ })
+      .getByRole("button", { name: "停用", exact: true })
+      .click();
+    // Read before they go back: the row is not there to be seen going.
+    await reread;
+    await expect(detail.getByText("已停用").first()).toBeVisible();
+    await detail.getByRole("button", { name: "关闭" }).click();
+    await page.getByRole("link", { name: "‹ 🐟额", exact: true }).click();
+    await expectPath(page, "/balance");
+    await expect(page.getByText("Credit 退款后扣回")).toBeVisible();
+    await expect(entry).toHaveCount(0);
   });
 
   // 转入对所有人开放 (docs/topup-open-design.md §3.2, §3.3).
@@ -611,11 +749,12 @@ test.describe("🐟额", () => {
     expect(accepted).toHaveLength(1);
   });
 
-  test("通用链接的接受页：不核对用户名，谁登录都能接受；用完了写清楚", async ({
+  test("通用链接的接受页：不核对用户名，谁登录都能接受；用完了、PLUS 被取消过写清楚", async ({
     page,
   }) => {
     const token = "LinkLinkLinkLinkLinkLinkLinkLinkLinkLink123";
     let status = "pending";
+    let ended = false;
     await mockSession(page, { ...viewer, balance: false });
     await mockBalance(page);
     await page.route(`**/api/invites/${token}`, (route) =>
@@ -640,6 +779,7 @@ test.describe("🐟额", () => {
             isInviter: false,
             member: false,
             acceptedThis: false,
+            ended,
           },
         },
       }),
@@ -665,6 +805,16 @@ test.describe("🐟额", () => {
     await page.reload();
     await expect(
       page.getByText("这条邀请链接的名额已经用完了。"),
+    ).toBeVisible();
+    await expect(page.getByRole("button", { name: "接受邀请" })).toHaveCount(0);
+
+    // PLUS cancelled for this one: another of these would not help either.
+    ended = true;
+    await page.reload();
+    await expect(
+      page.getByText(
+        "你的🐟额 PLUS 已经取消，要站长按你的用户名重新邀请才能再开通。",
+      ),
     ).toBeVisible();
     await expect(page.getByRole("button", { name: "接受邀请" })).toHaveCount(0);
   });

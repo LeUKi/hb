@@ -5,7 +5,7 @@ import {
   env,
   waitOnExecutionContext,
 } from "cloudflare:test";
-import { refundedReason } from "@hb/contracts";
+import { type AdminAuditEntry, refundedReason } from "@hb/contracts";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { app } from "../src/app";
 import { createDb } from "../src/db/client";
@@ -490,13 +490,50 @@ describe("🐟额 settings and the platform app", () => {
     const admin = await actor("admin");
     admins = [admin.externalId];
     fakeCredit();
-    const created = await call("PUT", "/admin/balance/platform-app", admin, {
+    // 操作记录's, this admin's alone: the table is kept from test to test.
+    const kept = async () =>
+      (
+        await env.DB.prepare(
+          `SELECT previous_version AS was,next_version AS version,previous,next FROM setting_changes
+          WHERE kind='platform_app' AND actor_user_id=? ORDER BY next_version`,
+        )
+          .bind(admin.id)
+          .all<{
+            was: number;
+            version: number;
+            previous: string;
+            next: string;
+          }>()
+      ).results.map((row) => ({
+        ...row,
+        previous: JSON.parse(row.previous) as unknown,
+        next: JSON.parse(row.next) as unknown,
+      }));
+    const first = {
       requestId: crypto.randomUUID(),
       label: "🐟额",
       clientId: CLIENT_ID,
       secret: SECRET,
-    });
+    };
+    const created = await call(
+      "PUT",
+      "/admin/balance/platform-app",
+      admin,
+      first,
+    );
     expect(created.status).toBe(200);
+    const made = {
+      was: 0,
+      version: 1,
+      previous: {},
+      next: { label: "🐟额", clientId: CLIENT_ID, credentialVersion: 1 },
+    };
+    expect(await kept()).toEqual([made]);
+    // The same request again is the same one, written down once.
+    expect(
+      (await call("PUT", "/admin/balance/platform-app", admin, first)).status,
+    ).toBe(200);
+    expect(await kept()).toEqual([made]);
     const read = await call("GET", "/admin/balance/settings", admin);
     expect(
       (
@@ -513,19 +550,47 @@ describe("🐟额 settings and the platform app", () => {
     // A new key is a new credential version; a new Client ID needs its key.
     const app1 = (created.json as { platformApp: { version: number } })
       .platformApp;
-    const rekeyed = await call("PUT", "/admin/balance/platform-app", admin, {
+    const second = {
       requestId: crypto.randomUUID(),
       version: app1.version,
       label: "🐟额 平台",
       clientId: CLIENT_ID,
       secret: `${SECRET}-2`,
-    });
-    expect(rekeyed.json).toMatchObject({
-      platformApp: {
-        label: "🐟额 平台",
-        credentialVersion: 2,
+    };
+    for (let sent = 0; sent < 2; sent += 1)
+      expect(
+        (await call("PUT", "/admin/balance/platform-app", admin, second)).json,
+      ).toMatchObject({
+        platformApp: {
+          label: "🐟额 平台",
+          credentialVersion: 2,
+          version: app1.version + 1,
+        },
+      });
+    const changes = [
+      made,
+      {
+        was: app1.version,
         version: app1.version + 1,
+        previous: made.next,
+        next: {
+          label: "🐟额 平台",
+          clientId: CLIENT_ID,
+          credentialVersion: 2,
+        },
       },
+    ];
+    expect(await kept()).toEqual(changes);
+    // Saved as it is: no new version, nothing written down.
+    const same = await call("PUT", "/admin/balance/platform-app", admin, {
+      requestId: crypto.randomUUID(),
+      version: app1.version + 1,
+      label: "🐟额 平台",
+      clientId: CLIENT_ID,
+    });
+    expect(same.status).toBe(200);
+    expect(same.json).toMatchObject({
+      platformApp: { version: app1.version + 1 },
     });
     expect(
       (
@@ -548,13 +613,20 @@ describe("🐟额 settings and the platform app", () => {
       ).status,
     ).toBe(409);
     // A second one cannot be made beside it.
-    const second = await call("PUT", "/admin/balance/platform-app", admin, {
+    const beside = await call("PUT", "/admin/balance/platform-app", admin, {
       requestId: crypto.randomUUID(),
       label: "again",
       clientId: "another_platform",
       secret: SECRET,
     });
-    expect(second.status).toBe(409);
+    expect(beside.status).toBe(409);
+    // None of those refused is in 操作记录, and the key's content is nowhere.
+    expect(await kept()).toEqual(changes);
+    const { results } = await env.DB.prepare(
+      "SELECT * FROM setting_changes",
+    ).all();
+    expect(results.length).toBeGreaterThan(1);
+    expect(JSON.stringify(results)).not.toContain(SECRET);
   });
 });
 
@@ -1001,6 +1073,21 @@ describe("网站管理 · 🐟额", () => {
         })
       ).status,
     ).toBe(409);
+    // In 操作记录 once: what arrived of 10 LDC, after the 12%.
+    const { items } = (
+      await call("GET", "/admin/audit?type=topup_confirm", admin)
+    ).json as { items: AdminAuditEntry[] };
+    expect(items.filter((entry) => entry.id === stuck.id)).toMatchObject([
+      {
+        actorUserId: admin.id,
+        balance: {
+          userId: tester.id,
+          action: "confirm",
+          amountMinor: 880,
+          reason: "Credit 后台核对过",
+        },
+      },
+    ]);
     const detail = await call(
       "GET",
       `/admin/balance/topups/${stuck.id}`,
@@ -2102,6 +2189,244 @@ describe("邀请", () => {
         .bind(linkId)
         .run(),
     ).rejects.toThrow(/stopped once/);
+  });
+
+  type EndedRead = {
+    invite: { status: string };
+    viewer: { acceptedThis: boolean; ended: boolean; member: boolean };
+  };
+  type EndJson = { member: null; ended: { at: number; reason: string } };
+  const ENDED =
+    "你的🐟额 PLUS 已经取消，要站长按你的用户名重新邀请才能再开通。";
+  const cancel = (who: Actor, userId: string, reason: unknown) =>
+    call("POST", `/admin/balance/users/${userId}/cancel-plus`, who, { reason });
+  const accept = (token: string, who: Actor) =>
+    call("POST", `/invites/${token}/accept`, who);
+  const readAs = async (token: string, who: Actor) =>
+    (await call("GET", `/invites/${token}`, who)).json as EndedRead;
+
+  it("cancels someone's PLUS for a reason they read, and only a new invitation of the 站长's gives it back", async () => {
+    const { admin, tester, settingsVersion } = await openForTester();
+    const friend = await actor("friend");
+    const guest = await actor("guest");
+    const old = tokenOf(await make(admin, friend.username));
+    const unused = tokenOf(await make(admin, friend.username));
+    expect((await accept(old, friend)).status).toBe(200);
+    const theirs = tokenOf(await make(friend, guest.username));
+
+    expect((await cancel(tester, friend.id, "转账太多")).status).toBe(403);
+    for (const reason of ["  ", "字".repeat(201), undefined])
+      expect((await cancel(admin, friend.id, reason)).status).toBe(400);
+    expect((await call("GET", "/me/balance", friend)).json).toMatchObject({
+      plus: { plus: true, ended: null },
+    });
+    const made = await cancel(admin, friend.id, " 转账太多 ");
+    expect(made.status).toBe(200);
+    expect(made.json).toEqual({
+      member: null,
+      ended: {
+        at: expect.any(Number),
+        reason: "转账太多",
+        by: expect.objectContaining({ username: admin.username }),
+      },
+    });
+    const { ended } = made.json as EndJson;
+    // Pressed twice, or in another tab: the end there is, as it was written.
+    expect((await cancel(admin, friend.id, "别的原因")).json).toEqual(
+      made.json,
+    );
+
+    // Theirs to read, though 🐟额 never had a record of them; no one else's.
+    expect((await call("GET", "/session", friend)).json).toMatchObject({
+      user: { balance: true, balancePlus: false },
+    });
+    expect((await call("GET", "/me/balance", friend)).json).toMatchObject({
+      access: { topup: false, invite: false, transfer: false },
+      plus: {
+        plus: false,
+        since: null,
+        features: null,
+        ended: { at: ended.at, reason: "转账太多" },
+      },
+    });
+    expect(
+      (
+        await call(
+          "GET",
+          `/me/balance/invites/preview?username=${friend.username}`,
+          tester,
+        )
+      ).json,
+    ).toEqual({
+      user: expect.objectContaining({ username: friend.username }),
+      self: false,
+      member: false,
+    });
+    expect(
+      (await call("GET", `/admin/balance/users/${friend.id}`, admin)).json,
+    ).toMatchObject({
+      member: null,
+      plusEnd: { at: ended.at, reason: "转账太多" },
+      plusOwner: false,
+    });
+    expect(
+      (
+        (await call("GET", "/admin/balance/members", admin)).json as {
+          items: { id: string }[];
+        }
+      ).items.map((item) => item.id),
+    ).not.toContain(friend.id);
+
+    // No 转入 while it is not open to all, and no inviting; what they had
+    // sent is stopped, in both lists.
+    expect(
+      code(
+        await call("POST", "/me/balance/topups", friend, {
+          requestId: crypto.randomUUID(),
+          settingsVersion,
+          by: "debit",
+          amount: "10.00",
+        }),
+      ).code,
+    ).toBe("BALANCE_NOT_INVITED");
+    expect(code(await make(friend, guest.username)).code).toBe(
+      "BALANCE_NOT_INVITED",
+    );
+    expect((await readAs(theirs, guest)).invite.status).toBe("stopped");
+    expect(code(await accept(theirs, guest))).toMatchObject({
+      code: "INVITE_STOPPED",
+      message: "这条邀请链接已经停用。",
+    });
+    const listed = async (path: string, who: Actor) =>
+      (
+        (await call("GET", path, who)).json as {
+          items: { username: string; status: string }[];
+        }
+      ).items.find((item) => item.username === guest.username)?.status;
+    expect(await listed("/admin/balance/invites", admin)).toBe("stopped");
+    expect(await listed("/me/balance/invites", friend)).toBe("stopped");
+
+    // The one they came by, another old one, a friend's and a 通用链接.
+    expect((await readAs(old, friend)).viewer).toMatchObject({
+      acceptedThis: false,
+      ended: true,
+      member: false,
+    });
+    expect(code(await accept(old, friend)).code).toBe("INVITE_USED");
+    const fromTester = tokenOf(await make(tester, friend.username));
+    const open = await makeLink(admin, 5, 1);
+    for (const token of [unused, fromTester, tokenOf(open)]) {
+      expect((await readAs(token, friend)).viewer.ended).toBe(true);
+      const refused = await accept(token, friend);
+      expect(refused.status).toBe(403);
+      expect(code(refused)).toMatchObject({
+        code: "PLUS_ENDED",
+        message: ENDED,
+      });
+    }
+    // Nothing was taken by it, and the 通用链接 still takes others.
+    const uses = () =>
+      env.DB.prepare("SELECT use_count FROM balance_invites WHERE id=?")
+        .bind((open.json as LinkJson).link.id)
+        .first("use_count");
+    expect(await uses()).toBe(0);
+    expect((await readAs(tokenOf(open), guest)).viewer.ended).toBe(false);
+    expect((await accept(tokenOf(open), guest)).status).toBe(200);
+    expect(await uses()).toBe(1);
+    // One for someone else is not theirs to be told about.
+    const other = tokenOf(await make(tester, (await actor("other")).username));
+    expect((await readAs(other, friend)).viewer.ended).toBe(false);
+    expect(code(await accept(other, friend)).code).toBe("INVITE_WRONG_ACCOUNT");
+
+    // The 站长 invites them again: all of it is back, but the old links.
+    const again = tokenOf(await make(admin, friend.username));
+    expect((await readAs(again, friend)).viewer.ended).toBe(false);
+    expect((await accept(again, friend)).status).toBe(200);
+    expect((await accept(again, friend)).status).toBe(200);
+    expect((await readAs(again, friend)).viewer).toMatchObject({
+      acceptedThis: true,
+      ended: false,
+    });
+    expect((await call("GET", "/me/balance", friend)).json).toMatchObject({
+      access: { topup: true, invite: true },
+      plus: { plus: true, ended: null },
+    });
+    expect(code(await accept(theirs, guest)).code).toBe("INVITE_STOPPED");
+    const fresh = tokenOf(
+      await make(friend, (await actor("newcomer")).username),
+    );
+    expect((await call("GET", `/invites/${fresh}`)).json).toMatchObject({
+      invite: { status: "pending" },
+    });
+    // And cancelled once more, it is a new end.
+    expect((await cancel(admin, friend.id, "又来")).json).toMatchObject({
+      ended: { reason: "又来" },
+    });
+  });
+
+  it("keeps 已过期 for a link that was over before its sender's PLUS was cancelled", async () => {
+    const { admin, tester } = await openForTester();
+    const friend = await actor("friend");
+    const token = tokenOf(await make(tester, friend.username));
+    vi.spyOn(Date, "now").mockReturnValue(Date.now() + 86_400_001);
+    expect((await cancel(admin, tester.id, "测试")).status).toBe(200);
+    expect((await readAs(token, friend)).invite.status).toBe("expired");
+    expect(code(await accept(token, friend)).code).toBe("INVITE_EXPIRED");
+  });
+
+  it("leaves a cancelled person's place in a 通用链接 taken", async () => {
+    const { admin } = await openForTester();
+    const made = await makeLink(admin, 2, 7);
+    const token = tokenOf(made);
+    const [first, second, third] = [
+      await actor("first"),
+      await actor("second"),
+      await actor("third"),
+    ];
+    expect((await accept(token, first)).status).toBe(200);
+    expect((await cancel(admin, first.id, "测试")).status).toBe(200);
+    expect(code(await accept(token, first)).code).toBe("PLUS_ENDED");
+    // One place is left, and two press for it at once.
+    const pressed = await Promise.all([
+      accept(token, second),
+      accept(token, third),
+    ]);
+    expect(pressed.map((result) => result.status).sort()).toEqual([200, 409]);
+    const late = pressed.find((result) => result.status === 409);
+    expect(late && code(late).code).toBe("INVITE_USED_UP");
+    expect(
+      (
+        (await call("GET", "/admin/balance/invite-links", admin)).json as {
+          items: { status: string; useCount: number }[];
+        }
+      ).items[0],
+    ).toMatchObject({ status: "used_up", useCount: 2 });
+  });
+
+  it("does not cancel what the 站长 has anyway, nor what was never opened", async () => {
+    const { admin } = await openForTester();
+    expect(code(await cancel(admin, admin.id, "测试"))).toMatchObject({
+      code: "PLUS_OWNER",
+      message: "站长一直有🐟额 PLUS，不能取消。",
+    });
+    expect(
+      (await call("GET", `/admin/balance/users/${admin.id}`, admin)).json,
+    ).toMatchObject({ plusOwner: true, plusEnd: null });
+    const stranger = await actor("stranger");
+    const never = await cancel(admin, stranger.id, "测试");
+    expect(never.status).toBe(404);
+    expect(code(never)).toMatchObject({
+      code: "PLUS_NOT_MEMBER",
+      message: "这个人没有开通🐟额 PLUS。",
+    });
+    // The database says so too: an end is of a membership there is, kept.
+    await expect(
+      env.DB.prepare(
+        "INSERT INTO balance_member_ends (id,user_id,since,actor_user_id,reason,created_at) VALUES (?,?,1,?,'测试',2)",
+      )
+        .bind(crypto.randomUUID(), stranger.id, admin.id)
+        .run(),
+    ).rejects.toThrow(/only a membership/);
   });
 });
 

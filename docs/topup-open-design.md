@@ -138,7 +138,7 @@
 
    用它的地方都不用改写法：`requireBalanceEntry`（`GET /api/me/balance`、`POST /api/me/balance/topups/check-open`、新建转出）、`createTopup`、会话。
 3. **会话**（`GET /api/session`）：`user.balance` 跟着 `entry` 变；`user` 里多一项 `balanceTopupOpen`（布尔，开关开着）。帮助页按它换文案。开着的页面在窗口重新得到焦点时会重读会话（原来就有），不加轮询。
-4. **新建转入**（`POST /api/me/balance/topups`，`createTopup`）：资格那一句不改（没资格还是 403 `BALANCE_NOT_INVITED`“开通🐟额 PLUS 才能转入。”）。只调一下先后：先按请求编号找有没有建过，找到就照原来的回答；没找到再查资格。这样第 2 节“同一次转入重发”才成立。开通的人不受影响（资格不会收回）。
+4. **新建转入**（`POST /api/me/balance/topups`，`createTopup`）：资格那一句不改（没资格还是 403 `BALANCE_NOT_INVITED`“开通🐟额 PLUS 才能转入。”）。只调一下先后：先按请求编号找有没有建过，找到就照原来的回答；没找到再查资格。这样第 2 节“同一次转入重发”才成立。开通的人不受影响；PLUS 被站长取消以后（2026-12-27 起可以），取消前下的那一次重发也照原来的回答。
 5. **🐟额页**（`GET /api/me/balance`）：`access.topup` 跟着变；`plus` 里多一项 `topupOpen`，`plus.features` 和 `plus.featureCount` 开着时不算转入。“我的打赏”（`GET /api/me/tips`）的 `plus` 同样。
 6. **邀请接受页**（`GET /api/invites/:token`）：`features` 开着时不含转入。
 7. **操作记录**（`GET /api/admin/audit`）：🐟额设置的前后两边多一项 `topupOpenEnabled`。顺手补上 `creditVerifyEnabled`：0078 加开关时漏了这里，现在开关“验证 LINUX DO Credit 账户”在操作记录里显示成“没有改动”。

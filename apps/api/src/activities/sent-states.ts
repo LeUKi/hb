@@ -2,7 +2,7 @@ import { type ActivitySummary, formatSignedAmount } from "@hb/contracts";
 import type { ApiBindings } from "../env";
 import { codeIds, ledgerStates } from "../judge/ledger";
 import { currentPaymentSql } from "../payments/current";
-import { fundsHolds } from "../payments/funds-stop";
+import { fundsHolds, isoStop } from "../payments/funds-stop";
 import { quotaOpenSql } from "../payments/quota";
 import { deliverable, type PointsSystemRow } from "../points/systems";
 import type { ActivityRow } from "./storage";
@@ -119,7 +119,7 @@ export async function withSentStates(
         : {}),
       ...(ledger?.settling ? { settling: true as const } : {}),
       ...(stopAt !== undefined
-        ? { fundsPaused: { stopAt: new Date(stopAt).toISOString() } }
+        ? { fundsPaused: { stopAt: isoStop(stopAt) } }
         : {}),
       ...(paused ? { claimsPaused: paused } : {}),
       ...(waiting ? { openPayments: waiting } : {}),

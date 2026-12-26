@@ -1,6 +1,7 @@
 import {
   adminActivitiesQuerySchema,
   adminAuditQuerySchema,
+  adminPausePaymentsSchema,
   adminPaymentDetailQuerySchema,
   adminPaymentsQuerySchema,
   adminStopTipCardSchema,
@@ -21,6 +22,7 @@ import { audit } from "./audit";
 import { adminDays } from "./days";
 import { listMerchants, merchantDetail } from "./merchants";
 import { overview } from "./overview";
+import { pauseRealPayments } from "./payment-pause";
 import { listPayments, paymentDetail } from "./payments";
 import { parseAdminQuery } from "./query";
 import { readConfig, updateRateLimits } from "./rate-limits";
@@ -70,6 +72,30 @@ export const adminRoutes = new Hono<ApiContext>()
         c.req.valid("json").reason,
       );
       return c.json({ stopped: true as const });
+    },
+  )
+  // 暂停付款 (payment-pause.ts): only off. There is no way back here.
+  .post(
+    "/admin/real-payments/pause",
+    validator("json", (value) => {
+      const parsed = adminPausePaymentsSchema.safeParse(value);
+      if (!parsed.success)
+        throw new ActivityError(
+          400,
+          "INVALID_PAUSE_REASON",
+          parsed.error.issues[0]?.message ?? "写一下暂停的原因",
+        );
+      return parsed.data;
+    }),
+    async (c) => {
+      const session = await requireAdminMutation(c);
+      return c.json({
+        control: await pauseRealPayments(
+          c.env,
+          session.user.id,
+          c.req.valid("json").reason,
+        ),
+      });
     },
   )
   // 停用附带网页 (docs/attached-page-design.md §1): for good.

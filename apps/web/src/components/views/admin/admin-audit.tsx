@@ -37,13 +37,15 @@ import type { AdminListPath } from "./admin-links";
 
 // 网站管理 · 操作记录 (redesign/07 §10): what the 站长 changed, by day, each
 // line saying what went from what to what and opening it where it is. Kept
-// for good; the 🐟 a 站长 moves is in 🐟额's own records, not here.
+// for good; the 🐟 a 站长 moves is read from 🐟额's own records, so what was
+// done before it was listed here shows too.
 
-/** The switch over the list; 设置 and 停用 hold several kinds (筛选). */
+/** The switch over the list; 设置, 停用 and 🐟额 hold several kinds (筛选). */
 const groups: { value: AdminAuditGroup | "all"; label: string }[] = [
   { value: "all", label: "全部" },
   { value: "settings", label: "设置" },
   { value: "stops", label: "停用" },
+  { value: "balance", label: "🐟额" },
   { value: "judge_square", label: "判定器广场" },
   { value: "points", label: "三方积分" },
   { value: "roadmap", label: "施工" },
@@ -92,12 +94,17 @@ function balancePart({ before, after }: AdminAuditEntry) {
 
 /** Where a change is now: the setting's group, the 红包, the person … */
 function placeOf(entry: AdminAuditEntry): {
-  to: AdminListPath;
+  to: AdminListPath | "/admin";
   search: AdminSearch;
 } | null {
   const settings = (part: string) => ({
     to: "/admin/settings" as const,
     search: { part },
+  });
+  // One row in one of 🐟额's lists: the ledger's row is the entry's own id.
+  const balance = (status: string) => ({
+    to: "/admin/balance" as const,
+    search: { status, id: entry.id },
   });
   switch (entry.type) {
     case "attempt_rate_limits":
@@ -108,6 +115,29 @@ function placeOf(entry: AdminAuditEntry): {
       return settings("share");
     case "judge_settings":
       return { to: "/admin/judge", search: { part: "settings" } };
+    case "platform_app":
+      return settings("app");
+    case "notice_settings":
+      return settings("notice");
+    case "mini_settings":
+      return settings("mini");
+    case "personal_token_settings":
+      return settings("tokens");
+    case "points_settings":
+      return { to: "/admin/points", search: {} };
+    case "balance_adjustment":
+      return balance("adjustments");
+    case "topup_confirm":
+      return balance("all");
+    case "withdrawal_release":
+      return balance("withdrawals");
+    case "plus_cancel":
+      return entry.balance
+        ? {
+            to: "/admin/users",
+            search: { id: entry.balance.userId, part: "fish" },
+          }
+        : null;
     case "code_stop":
     case "page_stop":
       return entry.activity
@@ -117,6 +147,16 @@ function placeOf(entry: AdminAuditEntry): {
       return entry.tipCard
         ? { to: "/admin/users", search: { id: entry.tipCard.ownerId } }
         : null;
+    case "token_stop":
+      return entry.token
+        ? {
+            to: "/admin/users",
+            search: { id: entry.token.ownerId, part: "tokens" },
+          }
+        : null;
+    // 概览 says whether it is still paused.
+    case "payment_pause":
+      return { to: "/admin", search: {} };
     case "points":
       return entry.points
         ? { to: "/admin/points", search: { id: entry.points.id } }
@@ -407,7 +447,7 @@ export function AdminAudit({ search }: { search: AdminSearch }) {
             whole && !dated && !text.q ? (
               <EmptyNote
                 title="还没有操作记录"
-                text="停用红包、改大部分网站设置，会记在这里。"
+                text="停用红包、改网站设置、给人补加或扣回🐟，都会记在这里。"
               />
             ) : (
               <EmptyNote

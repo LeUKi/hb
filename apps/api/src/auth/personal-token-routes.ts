@@ -13,6 +13,7 @@ import { Hono } from "hono";
 import { bodyLimit } from "hono/body-limit";
 import { validator } from "hono/validator";
 import { ActivityError } from "../activities/errors";
+import { saveKeptSettings } from "../admin/setting-changes";
 import type { ApiBindings, ApiContext } from "../env";
 import {
   adminRevokePersonalToken,
@@ -143,29 +144,28 @@ export const personalTokenRoutes = new Hono<ApiContext>()
     );
     if (!input.success)
       throw new ActivityError(400, "INVALID_TOKEN_SETTINGS", "设置无效");
-    const saved = await c.env.DB.prepare(
-      `UPDATE personal_token_settings SET enabled=?,version=version+1,updated_by=?,updated_at=?
-       WHERE id='global' AND version=?`,
-    )
-      .bind(
-        input.data.enabled ? 1 : 0,
-        session.user.id,
-        Date.now(),
-        input.data.expectedVersion,
-      )
-      .run();
-    if (saved.meta.changes === 0)
+    const { enabled, expectedVersion } = input.data;
+    const current = await tokenSettingsOf(c.env);
+    const saved = await saveKeptSettings(c.env, {
+      table: "personal_token_settings",
+      actorUserId: session.user.id,
+      version: current.version,
+      expectedVersion,
+      previous: { enabled: current.enabled },
+      next: { enabled },
+      set: "enabled=?",
+      values: [Number(enabled)],
+    });
+    if (!saved)
       throw new ActivityError(
         409,
         "TOKEN_SETTINGS_CHANGED",
         "设置刚被改过，刷新后再改。",
       );
-    console.info(
-      JSON.stringify({
-        event: "personal_tokens_switched",
-        enabled: input.data.enabled,
-      }),
-    );
+    if (enabled !== current.enabled)
+      console.info(
+        JSON.stringify({ event: "personal_tokens_switched", enabled }),
+      );
     return c.json({ settings: await tokenSettingsOf(c.env) });
   })
   .post(

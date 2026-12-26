@@ -69,7 +69,8 @@ export function useAdminUserTokens(userId: string) {
 
 /**
  * 停用 someone's 个人令牌, with the reason they read. The list is read again
- * either way: a refusal is most often that it was stopped meanwhile.
+ * either way, 操作记录 with it: a refusal is most often that it was stopped
+ * meanwhile.
  */
 export function useStopUserToken(userId: string) {
   const identity = useAdminIdentity();
@@ -92,9 +93,11 @@ export function useStopUserToken(userId: string) {
         ),
       ),
     onSettled: () =>
-      queryClient.invalidateQueries({
-        queryKey: partKey(identity, userId, "tokens"),
-      }),
+      Promise.all(
+        [partKey(identity, userId, "tokens"), adminKey(identity, "audit")].map(
+          (queryKey) => queryClient.invalidateQueries({ queryKey }),
+        ),
+      ),
   });
 }
 

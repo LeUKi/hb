@@ -5,11 +5,13 @@ import {
   formatCount,
   isNoticeCategory,
   MINI_NOTICE_KINDS,
+  type MiniSettings,
   NOTICE_CATEGORIES,
   NOTICE_CLOUDFLARE_CAP_MAX,
   NOTICE_LINUX_DO_CAP_MAX,
   type NoticeAvailability,
   type NoticeCategory,
+  type NoticePace,
   type NoticeRecent,
   type NoticeSettingsView,
   type OpeningWatchView,
@@ -21,6 +23,7 @@ import { Hono } from "hono";
 import { ActivityError } from "../activities/errors";
 import { findActivity } from "../activities/storage";
 import { isAdministrator } from "../admin/authorization";
+import { saveKeptSettings } from "../admin/setting-changes";
 import {
   getOptionalSession,
   requireAdmin,
@@ -195,6 +198,24 @@ async function squareOffer(
     : {};
 }
 
+/** 私信通知's settings as 操作记录 keeps them, both sides of a save alike. */
+const keptPace = (pace: Omit<NoticePace, "version" | "updatedAt">) => ({
+  anyGapSeconds: pace.anyGapSeconds,
+  samePersonGapSeconds: pace.samePersonGapSeconds,
+  linuxDoDailyCap: pace.linuxDoDailyCap,
+  cloudflareMonthlyCap: pace.cloudflareMonthlyCap,
+});
+
+/** 社区小程序's: each switch by its own name, and every 公告 whole. */
+const keptMini = (settings: Omit<MiniSettings, "version" | "updatedAt">) => ({
+  noticesOn: settings.noticesOn,
+  ...Object.fromEntries(
+    MINI_NOTICE_KINDS.map((kind) => [kind, settings.kinds[kind]]),
+  ),
+  sendOn: settings.sendOn,
+  board: settings.board,
+});
+
 export const noticeRoutes = new Hono<ApiContext>()
   .get("/me/notifications", async (c) => {
     const session = await requireAuth(c);
@@ -344,28 +365,24 @@ export const noticeRoutes = new Hono<ApiContext>()
         "INVALID_NOTICE_PACE",
         `间隔要填 0 到 600 秒、0 到 3,600 秒的整数，额度要填 0 到 ${formatCount(NOTICE_LINUX_DO_CAP_MAX)} 封、0 到 ${formatCount(NOTICE_CLOUDFLARE_CAP_MAX)} 封的整数`,
       );
-    const {
-      expectedVersion,
-      anyGapSeconds,
-      samePersonGapSeconds,
-      linuxDoDailyCap,
-      cloudflareMonthlyCap,
-    } = input.data;
-    const saved = await c.env.DB.prepare(
-      `UPDATE notice_settings SET any_gap_seconds=?,same_person_gap_seconds=?,linux_do_daily_cap=?,
-        cloudflare_monthly_cap=?,version=version+1,updated_by=?,updated_at=? WHERE id='global' AND version=?`,
-    )
-      .bind(
-        anyGapSeconds,
-        samePersonGapSeconds,
-        linuxDoDailyCap,
-        cloudflareMonthlyCap,
-        session.user.id,
-        Date.now(),
-        expectedVersion,
-      )
-      .run();
-    if (saved.meta.changes === 0)
+    const current = await readNoticePace(c.env);
+    const next = keptPace(input.data);
+    const saved = await saveKeptSettings(c.env, {
+      table: "notice_settings",
+      actorUserId: session.user.id,
+      version: current.version,
+      expectedVersion: input.data.expectedVersion,
+      previous: keptPace(current),
+      next,
+      set: "any_gap_seconds=?,same_person_gap_seconds=?,linux_do_daily_cap=?,cloudflare_monthly_cap=?",
+      values: [
+        next.anyGapSeconds,
+        next.samePersonGapSeconds,
+        next.linuxDoDailyCap,
+        next.cloudflareMonthlyCap,
+      ],
+    });
+    if (!saved)
       throw new ActivityError(
         409,
         "NOTICE_PACE_CHANGED",
@@ -389,22 +406,25 @@ export const noticeRoutes = new Hono<ApiContext>()
         "INVALID_MINI_SETTINGS",
         input.error.issues[0]?.message ?? "设置无效",
       );
-    const { expectedVersion, noticesOn, kinds, sendOn, board } = input.data;
-    const saved = await c.env.DB.prepare(
-      `UPDATE mini_settings SET notices_on=?,kinds_off=?,send_on=COALESCE(?,send_on),board=?,version=version+1,updated_by=?,updated_at=?
-       WHERE id='global' AND version=?`,
-    )
-      .bind(
-        noticesOn ? 1 : 0,
+    const current = await readMiniSettings(c.env);
+    const { expectedVersion, noticesOn, kinds, board } = input.data;
+    const sendOn = input.data.sendOn ?? current.sendOn;
+    const saved = await saveKeptSettings(c.env, {
+      table: "mini_settings",
+      actorUserId: session.user.id,
+      version: current.version,
+      expectedVersion,
+      previous: keptMini(current),
+      next: keptMini({ noticesOn, kinds, sendOn, board }),
+      set: "notices_on=?,kinds_off=?,send_on=?,board=?",
+      values: [
+        Number(noticesOn),
         JSON.stringify(MINI_NOTICE_KINDS.filter((kind) => !kinds[kind])),
-        sendOn === undefined ? null : Number(sendOn),
+        Number(sendOn),
         JSON.stringify(board),
-        session.user.id,
-        Date.now(),
-        expectedVersion,
-      )
-      .run();
-    if (saved.meta.changes === 0)
+      ],
+    });
+    if (!saved)
       throw new ActivityError(
         409,
         "MINI_SETTINGS_CHANGED",

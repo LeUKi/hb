@@ -23,6 +23,7 @@ const topupId = "aaaaaaaa-1111-4222-8333-000000000001";
 const oldTopupId = "aaaaaaaa-1111-4222-8333-000000000009";
 const secondTopupId = "aaaaaaaa-1111-4222-8333-000000000002";
 const withdrawalId = "bbbbbbbb-1111-4222-8333-000000000001";
+const secondWithdrawalId = "bbbbbbbb-1111-4222-8333-000000000002";
 const transferId = "cccccccc-1111-4222-8333-000000000001";
 const returnId = "cccccccc-1111-4222-8333-000000000002";
 
@@ -69,12 +70,22 @@ function withdrawal(extra: Record<string, unknown> = {}) {
       ...extra,
     },
     user: other,
-    transferId: null,
+    transferId: null as string | null,
     verified: null,
     recipientUserId: other.id,
     payment: { id: "payment-1", status: "waiting", reason: "funds" },
+    // Whether the site sends it no more by itself, and may be ended.
+    stuck: false,
+    endable: false,
   };
 }
+
+/** One Credit refused after a send with no answer: 结束这笔转出. */
+const refusedWithdrawal = (extra: Record<string, unknown> = {}) => ({
+  ...withdrawal({ wait: "checking", ...extra }),
+  stuck: true,
+  endable: true,
+});
 
 const party = (person: typeof other, userId: string) => ({
   userId,
@@ -123,6 +134,9 @@ const days: AdminBalanceDay[] = Array.from({ length: 30 }, (_, index) => ({
 }));
 
 type Row = ReturnType<typeof topupItem>;
+type Out = ReturnType<typeof withdrawal>;
+type Release = { refusal: string; readyAt: number };
+type Released = { at: number; reason: string; username: string };
 
 /** 🐟额's reads: `state` can be changed while the page is open. */
 async function mockBalance(
@@ -148,6 +162,15 @@ async function mockBalance(
     rowHeld: null as Promise<void> | null,
     deducted: null as { amountMinor: number; createdAt: number } | null,
     checks: [] as unknown[],
+    withdrawals: [withdrawal()] as Out[],
+    release: null as Release | null,
+    /** A 转出 read on its own waits for this. */
+    detailHeld: null as Promise<void> | null,
+    released: null as Released | null,
+    /** What 结束这笔转出 is answered: done, or the refusal; null: nothing. */
+    ending: "done" as "done" | { code: string; message: string } | null,
+    /** Its answer waits for this. */
+    endingHeld: null as Promise<void> | null,
   };
   const reads: Record<string, URLSearchParams[]> = {};
   const writes: { path: string; body: unknown; csrf?: string }[] = [];
@@ -176,6 +199,36 @@ async function mockBalance(
             topup: { ...item.topup, flag: null },
           }));
           return route.fulfill({ json: { topup: state.topups[0]?.topup } });
+        }
+        if (path.endsWith("/release")) {
+          await state.endingHeld;
+          if (state.ending === null) return route.abort();
+          if (state.ending !== "done")
+            return route.fulfill({
+              status: 409,
+              json: { error: state.ending },
+            });
+          const at = Date.now();
+          state.stuck = false;
+          state.waiting = { ...state.waiting, withdrawals: 0 };
+          state.withdrawals = [
+            withdrawal({
+              status: "failed",
+              wait: null,
+              failure:
+                state.release?.refusal === "http"
+                  ? null
+                  : state.release?.refusal,
+              failedAt: at,
+            }),
+          ];
+          state.release = null;
+          state.released = {
+            at,
+            reason: request.postDataJSON().reason,
+            username: admin.username,
+          };
+          return route.fulfill({ json: state.withdrawals[0] });
         }
         if (path.endsWith("/adjustments")) {
           state.deducted = { amountMinor: 8_800, createdAt: Date.now() };
@@ -228,16 +281,12 @@ async function mockBalance(
               createdAt: item.topup.createdAt,
               ...item,
             })),
-          ...(state.stuck
-            ? [
-                {
-                  type: "withdrawal",
-                  id: withdrawalId,
-                  createdAt: Date.now() - hour,
-                  ...withdrawal(),
-                },
-              ]
-            : []),
+          ...(state.stuck ? state.withdrawals : []).map((item) => ({
+            type: "withdrawal",
+            id: item.withdrawal.id,
+            createdAt: Date.now() - hour,
+            ...item,
+          })),
         ]);
       if (path === "topups") {
         const id = url.searchParams.get("id");
@@ -267,17 +316,27 @@ async function mockBalance(
       }
       if (path === "withdrawals") {
         const id = url.searchParams.get("id");
-        return page(id && id !== withdrawalId ? [] : [withdrawal()]);
+        return page(
+          id
+            ? state.withdrawals.filter((row) => row.withdrawal.id === id)
+            : state.withdrawals,
+        );
       }
-      if (path.startsWith("withdrawals/"))
+      if (path.startsWith("withdrawals/")) {
+        await state.detailHeld;
         return route.fulfill({
           json: {
-            ...withdrawal(),
+            ...(state.withdrawals.find((row) =>
+              path.endsWith(row.withdrawal.id),
+            ) ?? state.withdrawals[0]),
             recipientId: "1002",
             clientId: "platform-app",
             attempts: [],
+            release: state.release,
+            released: state.released,
           },
         });
+      }
       if (path === "transfers") {
         const id = url.searchParams.get("id");
         return page(
@@ -593,6 +652,250 @@ test("要处理：在扣回的弹窗里改成补加，这笔不算处理好了",
   expect(writes.map((write) => write.path)).toEqual([
     `users/${author.id}/adjustments`,
   ]);
+});
+
+test("要处理：查不到结果的转出，写了原因也勾了才能结束，🐟退回去", async ({
+  page,
+}) => {
+  const { state, count, writes } = await mockBalance(page);
+  state.topups = [];
+  state.withdrawals = [refusedWithdrawal()];
+  state.release = { refusal: "recipient", readyAt: Date.now() - 60_000 };
+  await openApp(page, "/admin/balance");
+  const row = page.getByRole("button", { name: /小满/ });
+  await expect(row).toContainText("发不出去，要你来结束");
+  await expect(row).not.toContainText("正在查");
+  await row.click();
+  const detail = page.getByRole("complementary", { name: "详情" });
+  await expect(
+    detail.getByText(
+      "第一次发送没有收到结果，后来 Credit 站拒绝了：Credit 站里找不到这个账户（没登录过 Credit 站，或者改过用户名）。本站一直查不到这笔订单，🐟还锁着，后面的转出也都在等它。",
+    ),
+  ).toBeVisible();
+  await expect(detail.getByText(/不用处理/)).toHaveCount(0);
+  await detail.getByRole("button", { name: "结束这笔转出" }).click();
+
+  const dialog = page.getByRole("dialog", { name: "结束这笔转出？" });
+  await expect(
+    dialog.getByText(
+      "50.00 🐟会退回 @xiaoman 的🐟额，这笔转出不会再发，也不能撤销。",
+    ),
+  ).toBeVisible();
+  await expect(dialog.getByText(/结束以后就等于付了两次/)).toBeVisible();
+  await expect(dialog.getByText("hb.lafi.sh_out_1")).toBeVisible();
+  const end = dialog.getByRole("button", { name: "结束并退回🐟" });
+  const tick = dialog.getByRole("checkbox", {
+    name: "我在 Credit 站查过，没有这笔订单",
+  });
+  const reason = dialog.getByLabel("原因");
+  const sent = () => writes.filter(({ path }) => path.endsWith("/release"));
+
+  // Neither, then one of the two, then the other: nothing leaves.
+  await expect(end).toHaveAttribute("aria-disabled", "true");
+  await end.click({ force: true });
+  await expect(dialog.getByText("写一下结束的原因").first()).toBeVisible();
+  await expect(
+    dialog.getByText("先去 Credit 站查一下有没有这笔订单"),
+  ).toBeVisible();
+  await tick.check();
+  await expect(end).toHaveAttribute("aria-disabled", "true");
+  await end.click({ force: true });
+  await tick.uncheck();
+  await reason.fill("后台没有这笔订单");
+  await expect(end).toHaveAttribute("aria-disabled", "true");
+  await end.click({ force: true });
+  await tick.check();
+  await reason.fill("长".repeat(201));
+  await expect(dialog.getByText("原因最多 200 个字").first()).toBeVisible();
+  await end.click({ force: true });
+  expect(sent()).toEqual([]);
+
+  await reason.fill(" 后台没有这笔订单 ");
+  await expect(end).not.toHaveAttribute("aria-disabled", "true");
+  let answer = () => {};
+  state.endingHeld = new Promise((done) => {
+    answer = done;
+  });
+  await end.dblclick();
+  await expect(
+    dialog.getByRole("button", { name: "正在查单…" }),
+  ).toHaveAttribute("aria-disabled", "true");
+  const listed = count("attention");
+  answer();
+  await expect(dialog).toHaveCount(0);
+  expect(sent()).toEqual([
+    {
+      path: `withdrawals/${withdrawalId}/release`,
+      body: { reason: "后台没有这笔订单", checked: true },
+      csrf: csrfToken,
+    },
+  ]);
+  await expect.poll(() => count("attention")).toBeGreaterThan(listed);
+  await expect(row).toHaveCount(0);
+  await expect(detail.getByText(/🐟 已退回/)).toBeVisible();
+  await expect(
+    detail.getByText(/\d\d:\d\d:\d\d 由 @admin 结束，原因：后台没有这笔订单$/),
+  ).toBeVisible();
+  await expect(
+    detail.getByRole("button", { name: "结束这笔转出" }),
+  ).toHaveCount(0);
+});
+
+test("结束转出：没成就说为什么，写的还在；查到了订单，提示不会跟着没有", async ({
+  page,
+}) => {
+  const { state } = await mockBalance(page);
+  state.withdrawals = [refusedWithdrawal()];
+  state.release = { refusal: "http", readyAt: Date.now() - 60_000 };
+  await openApp(page, `/admin/balance?status=withdrawals&id=${withdrawalId}`);
+  const detail = page.getByRole("complementary", { name: "详情" });
+  // Refused in words the site cannot read.
+  await expect(
+    detail.getByText(
+      "Credit 站拒绝了，但它说的话本站看不懂。本站一直查不到这笔订单，🐟还锁着，后面的转出也都在等它。",
+    ),
+  ).toBeVisible();
+  await detail.getByRole("button", { name: "结束这笔转出" }).click();
+  const dialog = page.getByRole("dialog", { name: "结束这笔转出？" });
+  await dialog.getByRole("checkbox").check();
+  await dialog.getByLabel("原因").fill("后台没有这笔订单");
+  const end = dialog.getByRole("button", { name: "结束并退回🐟" });
+
+  state.ending = null;
+  await end.click();
+  await expect(dialog.getByRole("alert")).toHaveText(
+    "结束没有完成：网络或服务出了问题，结果还没确认。可以再试一次。",
+  );
+  await expect(dialog.getByLabel("原因")).toHaveValue("后台没有这笔订单");
+
+  state.ending = {
+    code: "WITHDRAWAL_ORDER_FOUND",
+    message: "刚查到了这笔订单，不能结束。",
+  };
+  state.withdrawals = [
+    withdrawal({ status: "sent", wait: null, sentAt: Date.now() }),
+  ];
+  state.release = null;
+  await end.click();
+  await expect(dialog.getByRole("alert")).toHaveText(
+    "刚查到了这笔订单，不能结束。",
+  );
+  // The page under it has the new state; what was said stays until read.
+  await expect(detail.getByText("发放时间")).toBeVisible();
+  await expect(dialog.getByRole("alert")).toBeVisible();
+  await dialog.getByRole("button", { name: "返回" }).click();
+  await expect(dialog).toHaveCount(0);
+  await expect(
+    detail.getByRole("button", { name: "结束这笔转出" }),
+  ).toHaveCount(0);
+});
+
+test("结束转出：离上次发送不满一小时先按不了，到点自己能按；看不懂的回复没有按钮", async ({
+  page,
+}) => {
+  await page.clock.install();
+  const { state } = await mockBalance(page);
+  state.withdrawals = [
+    refusedWithdrawal(),
+    { ...refusedWithdrawal({ id: secondWithdrawalId }), endable: false },
+  ];
+  state.release = { refusal: "recipient", readyAt: Date.now() + 5_000 };
+  await openApp(page, `/admin/balance?status=withdrawals&id=${withdrawalId}`);
+  const detail = page.getByRole("complementary", { name: "详情" });
+  const button = detail.getByRole("button", { name: "结束这笔转出" });
+  await expect(button).toBeDisabled();
+  const early = detail.getByText(
+    /^离上次发送满一小时才能结束，(明天 )?\d\d:\d\d 以后再来。$/,
+  );
+  await expect(early).toBeVisible();
+  await page.clock.runFor(7_000);
+  await expect(button).toBeEnabled();
+  await expect(early).toHaveCount(0);
+
+  // One whose answer the site cannot read: said, with nothing to press.
+  state.release = null;
+  await page.getByRole("button", { name: /发不出去，要你去查/ }).click();
+  await expect(
+    detail.getByText(
+      "Credit 站的回复本站看不懂，本站不会自己再发，后面的转出也都在等它。去 Credit 站后台用本站业务号查一下。",
+    ),
+  ).toBeVisible();
+  await expect(button).toHaveCount(0);
+});
+
+test("结束转出：满一小时以后先重读了详情、秒还没走到，按钮也能按", async ({
+  page,
+}) => {
+  await page.clock.install();
+  const { state, count } = await mockBalance(page);
+  state.withdrawals = [refusedWithdrawal()];
+  state.release = { refusal: "recipient", readyAt: Date.now() + hour };
+  await openApp(page, `/admin/balance?status=withdrawals&id=${withdrawalId}`);
+  const detail = page.getByRole("complementary", { name: "详情" });
+  const button = detail.getByRole("button", { name: "结束这笔转出" });
+  const early = detail.getByText(/^离上次发送满一小时才能结束/);
+  await expect(button).toBeDisabled();
+  await expect(early).toBeVisible();
+
+  // From here time goes only as told, the button's second beginning now.
+  await page.clock.pauseAt((await page.evaluate(() => Date.now())) + 2_000);
+  const path = `withdrawals/${withdrawalId}`;
+  const reads = count(path);
+  let answer = () => {};
+  state.detailHeld = new Promise((done) => {
+    answer = done;
+  });
+  // The detail's own read goes out, and is answered half a second after the
+  // last tick, the hour over in between.
+  await page.clock.runFor(9_500);
+  await expect.poll(() => count(path)).toBeGreaterThan(reads);
+  state.withdrawals = [refusedWithdrawal({ businessNo: "hb.lafi.sh_out_2" })];
+  await page.clock.setSystemTime(state.release.readyAt + 50);
+  answer();
+  await expect(async () => {
+    await page.clock.runFor(10);
+    await expect(detail.getByText("hb.lafi.sh_out_2")).toBeVisible({
+      timeout: 200,
+    });
+  }).toPass();
+  await expect(button).toBeEnabled();
+  await expect(early).toHaveCount(0);
+});
+
+test("手机上：结束转出填了一半换看另一笔，不会带过去", async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  const { state } = await mockBalance(page);
+  state.withdrawals = [
+    refusedWithdrawal(),
+    refusedWithdrawal({
+      id: secondWithdrawalId,
+      businessNo: "hb.lafi.sh_out_2",
+      createdAt: Date.now() - 2 * hour,
+    }),
+  ];
+  state.release = { refusal: "recipient", readyAt: Date.now() - 60_000 };
+  await openApp(page, "/admin/balance?status=withdrawals");
+  const rows = page
+    .getByRole("main")
+    .getByRole("button", { name: /小满/, includeHidden: true });
+  await rows.first().click();
+  const detail = page.getByRole("dialog", { name: "转出详情" });
+  await detail.getByRole("button", { name: "结束这笔转出" }).click();
+  const dialog = page.getByRole("dialog", { name: "结束这笔转出？" });
+  await dialog.getByRole("checkbox").check();
+  await dialog.getByLabel("原因").fill("第一笔查过了");
+  expect(
+    await page.evaluate(
+      () => document.documentElement.scrollWidth <= window.innerWidth,
+    ),
+  ).toBe(true);
+  await rows.last().dispatchEvent("click");
+  await expect(detail.getByText("hb.lafi.sh_out_2")).toBeVisible();
+  await expect(dialog).toHaveCount(0);
+  await detail.getByRole("button", { name: "结束这笔转出" }).click();
+  await expect(dialog.getByText("hb.lafi.sh_out_2")).toBeVisible();
+  await expect(dialog.getByRole("checkbox")).not.toBeChecked();
+  await expect(dialog.getByLabel("原因")).toHaveValue("");
 });
 
 test("从用户那边点过来：清空搜索还在转入里，不跳回要处理", async ({ page }) => {

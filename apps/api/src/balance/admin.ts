@@ -8,10 +8,11 @@ import { credentialVerificationView } from "../payments/verification";
 import { topupNeedsLook, withdrawalNeedsLook } from "./admin-attention";
 import { listAdminTopups, listAdminWithdrawals } from "./admin-records";
 import { listApiKeys } from "./api-keys";
-import { adminMemberOf } from "./invites";
+import { adminMemberOf, plusEndOf } from "./invites";
 import { listRecords, ownerHolding, readAccount } from "./ledger";
 import { readPlatformAppRow } from "./platform-app";
 import { TOPUP_PAYABLE_MS } from "./topups";
+import { transferAccess } from "./transfers";
 
 /** Credit keeps a payment this long before its LDC can be sent (§2). */
 const SETTLING_MS = 14 * 86_400_000;
@@ -95,7 +96,8 @@ export async function adminBalanceOverview(
 
 /**
  * What moves by itself while the page is open, read every 30 s: only rows
- * still open (and one pass over 转入 for their marks, balanceAttentionCounts).
+ * still open, and the 转入 with a mark by an index that holds no others
+ * (balanceAttentionCounts).
  */
 export async function balanceWaiting(
   env: ApiBindings,
@@ -182,21 +184,28 @@ export async function adminUserBalance(
   userId: string,
   cursor?: string,
 ) {
-  const [account, records, member, apiKeys, invited] = await Promise.all([
-    readAccount(env, userId),
-    listRecords(env, userId, "all", cursor, { locked: true }),
-    adminMemberOf(env, userId),
-    listApiKeys(env, userId),
-    // 邀请开通: the people this one invited who accepted.
-    env.DB.prepare(
-      "SELECT COUNT(*) AS count FROM balance_members WHERE invited_by_user_id=?",
-    )
-      .bind(userId)
-      .first<{ count: number }>(),
-  ]);
+  const [account, records, member, plusEnd, access, apiKeys, invited] =
+    await Promise.all([
+      readAccount(env, userId),
+      listRecords(env, userId, "all", cursor, { locked: true }),
+      adminMemberOf(env, userId),
+      plusEndOf(env, userId),
+      transferAccess(env, userId),
+      listApiKeys(env, userId),
+      // 邀请开通: the people this one invited who accepted.
+      env.DB.prepare(
+        "SELECT COUNT(*) AS count FROM balance_members WHERE invited_by_user_id=?",
+      )
+        .bind(userId)
+        .first<{ count: number }>(),
+    ]);
   return {
     account,
     member,
+    /** When and why 🐟额 PLUS was last cancelled: read when not a member. */
+    plusEnd,
+    /** The platform app's author has it anyway: nothing to cancel. */
+    plusOwner: access.owner,
     apiKeys,
     invitedCount: invited?.count ?? 0,
     ...records,

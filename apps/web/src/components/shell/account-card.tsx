@@ -228,25 +228,30 @@ function AccountContent({ onDone }: { onDone: () => void }) {
             const Icon = command.icon;
             // 🐟额 PLUS: a gold fish and its tag (balance-design §13).
             const plus = command.id === "balance" && user.balancePlus;
-            // 网站管理: payments stuck past every automatic try, and
-            // 三方积分 to look at (under review, words changed, payouts
-            // with no known result).
+            // 网站管理: 定时维护 stopped, payments stuck past every
+            // automatic try, and 三方积分 to look at (under review, words
+            // changed, payouts with no known result).
             const admin = command.id === "admin" && user.isAdmin;
+            const stopped =
+              admin && user.adminWaiting?.maintenance?.stoppedSince != null;
             const stuck = admin ? user.stuckPayments : 0;
             const points = admin ? user.pointsAttention : 0;
-            // Both at once: one count, so the title keeps its room
+            const kinds = [stopped, stuck > 0, points > 0].filter(Boolean);
+            // More than one at once: one count, so the title keeps its room
             // (网站管理 says which).
             const tag =
               command.id === "merchant"
                 ? merchantTag
-                : stuck > 0 || points > 0
+                : kinds.length > 0
                   ? {
                       text:
-                        stuck > 0 && points > 0
-                          ? `${formatCount(stuck + points)} 项要处理`
-                          : stuck > 0
-                            ? `${formatCount(stuck)} 笔付款要处理`
-                            : `三方积分 ${formatCount(points)} 项要处理`,
+                        kinds.length > 1
+                          ? `${formatCount(stuck + points + (stopped ? 1 : 0))} 项要处理`
+                          : stopped
+                            ? "定时维护停了"
+                            : stuck > 0
+                              ? `${formatCount(stuck)} 笔付款要处理`
+                              : `三方积分 ${formatCount(points)} 项要处理`,
                       tone: "bg-danger-soft text-danger",
                     }
                   : null;

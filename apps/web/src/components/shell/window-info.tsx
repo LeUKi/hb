@@ -91,6 +91,19 @@ export function phoneLikeNow() {
   return latest !== null && isPhoneLike(latest);
 }
 
+/** The window fills the screen: a phone, upright or sideways. */
+export function onPhoneNow() {
+  return latest !== null && latest.radius === 0;
+}
+
+/**
+ * On a phone, and a list's detail opens over it, in a dialog. A short window
+ * on a computer fills the screen as well, but has the detail beside the list.
+ */
+export function detailCoversNow() {
+  return onPhoneNow() && latest?.roomy === false;
+}
+
 /**
  * Measures the window's border box in fractional px, so every layer's
  * squircle clip matches the glass exactly; resizes commit before the next

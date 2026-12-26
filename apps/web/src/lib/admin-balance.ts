@@ -14,6 +14,7 @@ import type {
   ClaimConvertStats,
   CreateInviteLinkInput,
   PlatformApp,
+  ReleaseWithdrawalInput,
   SavePlatformAppInput,
   TopupTrouble,
   UpdateBalanceSettingsInput,
@@ -34,8 +35,8 @@ import { sessionQueryKey } from "./auth";
 import { haptic } from "./haptics";
 
 // 网站管理 · 🐟额 (docs/balance-design.md §7): its own reads, and the few
-// writes an admin makes (查单, 确认到账, 处理好了, 调整, settings, the
-// platform app).
+// writes an admin makes (查单, 确认到账, 处理好了, 结束转出, 调整, settings,
+// the platform app).
 
 type AdminBalance = (typeof api)["api"]["admin"]["balance"];
 type Read<T extends { $get: unknown }> = InferResponseType<T["$get"], 200>;
@@ -245,8 +246,9 @@ export function useBalanceFlow() {
 }
 
 /**
- * 对账: it goes through every entry, so once with the page and on 刷新,
- * never on a timer (balance/admin-ledger.ts).
+ * 对账: it goes through every entry, so each time the page opens and on
+ * 刷新, never by the 30 s poll (balance/admin-ledger.ts). Opened again it
+ * is read again: 概览's line about it may be newer than the last one here.
  */
 export function useLedgerCheck() {
   const identity = useAdminIdentity();
@@ -254,6 +256,7 @@ export function useLedgerCheck() {
     queryKey: key(identity, "ledger-check"),
     queryFn: ({ signal }) => read<AdminLedgerCheck>("ledger-check", signal),
     retry: false,
+    refetchOnMount: "always",
     staleTime: Number.POSITIVE_INFINITY,
     refetchOnWindowFocus: false,
   });
@@ -465,6 +468,9 @@ export function useBalanceAdmin(csrfToken: string) {
   const queryClient = useQueryClient();
   const refresh = (...rest: unknown[]) =>
     queryClient.invalidateQueries({ queryKey: key(identity, ...rest) });
+  // 操作记录, for the writes it lists.
+  const refreshAudit = () =>
+    queryClient.invalidateQueries({ queryKey: adminKey(identity, "audit") });
   // A 转入 looked at: it, the lists it is in, what is held, and with that
   // the tab's number (takeWaiting).
   const afterTopup = async (id: string) => {
@@ -492,7 +498,7 @@ export function useBalanceAdmin(csrfToken: string) {
         csrfToken,
         { reason },
       );
-      await afterTopup(id);
+      await Promise.all([afterTopup(id), refreshAudit()]);
       return result;
     },
     /** 处理好了: only the trouble that was on screen (409 if another came). */
@@ -511,6 +517,41 @@ export function useBalanceAdmin(csrfToken: string) {
       }
       await afterTopup(id);
     },
+    /** 结束这笔转出: `userId`, whose 🐟 it gives back. */
+    releaseWithdrawal: async (
+      id: string,
+      userId: string,
+      input: ReleaseWithdrawalInput,
+    ) => {
+      // Its detail opens over its payment's too (付款). Also after a failure:
+      // the lookup may have found the order, or the answer was lost.
+      const reread = () =>
+        Promise.all([
+          refresh("withdrawal", id),
+          refresh("withdrawals"),
+          refresh("attention"),
+          refresh("transfers"),
+          refresh("overview"),
+          refresh("user", userId),
+          queryClient.invalidateQueries({
+            queryKey: adminKey(identity, "payments"),
+          }),
+          queryClient.invalidateQueries({ queryKey: sessionQueryKey }),
+          refreshAudit(),
+        ]);
+      try {
+        await write<AdminWithdrawalDetail>(
+          "POST",
+          `withdrawals/${id}/release`,
+          csrfToken,
+          input,
+        );
+      } catch (error) {
+        void reread();
+        throw error;
+      }
+      await reread();
+    },
     adjust: async (userId: string, input: BalanceAdjustmentInput) => {
       const reread = () =>
         Promise.all([
@@ -521,6 +562,7 @@ export function useBalanceAdmin(csrfToken: string) {
           refresh("adjustments"),
           refresh("members"),
           refresh("overview"),
+          refreshAudit(),
         ]);
       let result: {
         adjustment: unknown;
@@ -615,6 +657,32 @@ export function useBalanceAdmin(csrfToken: string) {
       );
       await refresh("user", userId);
       return result;
+    },
+    /** 取消 PLUS, with a reason they will read. Their 🐟 stay. */
+    cancelPlus: async (userId: string, reason: string) => {
+      // Their PLUS tag in 用户, 开通的人, and their links in 邀请记录. Also
+      // after a failure: one with no answer may have been done all the same.
+      const reread = () =>
+        Promise.all([
+          refresh("user", userId),
+          refresh("members"),
+          refresh("overview"),
+          refresh("invites"),
+          ...["users", "audit"].map((part) =>
+            queryClient.invalidateQueries({
+              queryKey: adminKey(identity, part),
+            }),
+          ),
+        ]);
+      try {
+        await write("POST", `users/${userId}/cancel-plus`, csrfToken, {
+          reason,
+        });
+      } catch (error) {
+        void reread();
+        throw error;
+      }
+      await reread();
     },
     checkPlatformApp: async () => {
       const result = await write<{ platformApp: PlatformApp }>(

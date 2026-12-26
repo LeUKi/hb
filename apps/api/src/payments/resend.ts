@@ -14,11 +14,7 @@ import {
   noticePaymentsRefused,
 } from "../notices/events";
 import { resendPointsPayment } from "../points/payments";
-import {
-  allowsRealSending,
-  readPlatformControls,
-  simulatesPayments,
-} from "../runtime/controls";
+import { reachesCredit, simulatesPayments } from "../runtime/controls";
 import type { PaymentTaskRow } from "./adapter";
 import {
   conversionExists,
@@ -141,8 +137,12 @@ export async function resendClaimPayment(
       "PAYMENT_RESEND_CLOSED",
       "红包作者换了 LDC 商户，这笔不能重新发送。",
     );
+  // 暂停付款 (admin/payment-pause.ts) turns nobody away: their time to ask
+  // runs on through it, and one who asked is no longer held (LAPSED). It
+  // waits in the line, as every send asks for the switch itself.
   if (
-    !allowsRealSending(env, await readPlatformControls(env)) ||
+    !reachesCredit(env) ||
+    env.LDC_STOP_SENDS === "true" ||
     !(await realQueryDecision(env, task)).allowed
   )
     throw new ActivityError(

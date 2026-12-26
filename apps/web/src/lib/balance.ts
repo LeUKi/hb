@@ -31,6 +31,7 @@ import type { InferResponseType } from "hono/client";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { api } from "../api";
 import { ActivityRequestError, readResponse, refused } from "./activities";
+import { adminKey, useAdminIdentity } from "./admin";
 import { sessionQueryKey } from "./auth";
 import { useMerchantIdentity } from "./merchants";
 import { useIdentity } from "./session";
@@ -445,10 +446,12 @@ export function useWithdrawalActions(userId: string) {
 
 /**
  * The 站长's own 补加 and 扣回 (docs/balance-design.md §15); the page, its
- * 明细 and the form's “从哪发” read again after.
+ * 明细 and the form's “从哪发” read again after, and 操作记录, which lists
+ * it, written or with no answer to say so.
  */
 export function useOwnerAdjustment(userId: string) {
   const session = useMerchantIdentity(userId);
+  const admin = useAdminIdentity();
   const queryClient = useQueryClient();
   const options = useCsrf();
   const reread = useRereadAfterFailure(session);
@@ -468,6 +471,8 @@ export function useOwnerAdjustment(userId: string) {
       return result;
     },
     onError: reread,
+    onSettled: () =>
+      queryClient.invalidateQueries({ queryKey: adminKey(admin, "audit") }),
   });
 }
 
@@ -974,6 +979,13 @@ export function useApiKeyActions(userId: string) {
         ),
       );
       await refresh(identity);
+      // Without PLUS, the row on 🐟额's page goes with the last working one:
+      // read now, or going back shows it first and 明细 moves up after.
+      if (session.isCurrentIdentity(identity))
+        void queryClient.invalidateQueries({
+          queryKey: [...balanceKeys.all(identity), "list"],
+          refetchType: "all",
+        });
       return result;
     },
   });

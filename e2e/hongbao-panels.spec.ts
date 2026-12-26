@@ -850,6 +850,18 @@ test.describe("发放情况", () => {
         /有 5 份奖励（共 61\.20 LDC）因你的 Credit 余额不足暂未发放。补足余额后系统会自动继续发放；到 .+ 仍未成功，就终止发放。/,
       ),
     ).toBeVisible();
+    // Its time over and it waits still (暂停付款 holds the stop): no time.
+    state.payouts = summary({
+      confirmed: { count: 18, amount: "200.24" },
+      open: { count: 5, amount: "61.20" },
+      held: { count: 5, amount: "61.20", stopAt: null },
+    });
+    await page.reload();
+    await expect(
+      tools.getByText(
+        "有 5 份奖励（共 61.20 LDC）因你的 Credit 余额不足暂未发放。补足余额后系统会自动继续发放；已经等了 3 天，请尽快补足，否则就终止发放。",
+      ),
+    ).toBeVisible();
     // Over the whole wait: how many ended, and the way to just those.
     state.activity = { ...state.activity, fundsStopped: true };
     state.payouts = summary({
@@ -864,6 +876,38 @@ test.describe("发放情况", () => {
     await expect(
       tools.getByRole("link", { name: "看发放失败的付款" }),
     ).toHaveAttribute("href", `/🧧/${code}/🧾?filter=failed`);
+  });
+
+  test("进行中的红包余额不足：写到什么时候终止，那个时间过了还停着就不写时间", async ({
+    page,
+  }) => {
+    const waits = (stopAt: string | null) => ({
+      activity: { fundsPaused: { stopAt } },
+      payouts: summary({
+        confirmed: { count: 18, amount: "200.24" },
+        open: { count: 5, amount: "61.20" },
+        held: { count: 5, amount: "61.20", stopAt },
+      }),
+    });
+    const until = waits(new Date(Date.now() + 2 * 86_400_000).toISOString());
+    const state = await mockPanels(page, { who: author, ...until });
+    await openApp(page, path);
+    const tools = page.locator("[data-hb-part=author]");
+    await expect(
+      tools.getByText(
+        /未发放的奖励全部发出后，领取自动恢复。系统将自动重试至 \d+月\d+日 \d\d:\d\d；届时仍未成功，未发放的奖励将终止发放，红包也将结束。$/,
+      ),
+    ).toBeVisible();
+    const over = waits(null);
+    state.activity = { ...state.activity, ...over.activity };
+    state.payouts = over.payouts;
+    await page.reload();
+    await expect(
+      tools.getByText(
+        /未发放的奖励全部发出后，领取自动恢复。已经等了 3 天，请尽快补足，否则未发放的奖励将终止发放，红包也将结束。$/,
+      ),
+    ).toBeVisible();
+    await expect(tools.getByText(/自动重试至/)).toHaveCount(0);
   });
 
   test("模糊数量：真实份数只写在作者的工具条和名单的金色小字里", async ({

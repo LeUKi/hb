@@ -11,6 +11,7 @@ import {
 } from "@hb/contracts";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { merchantStates, paymentHold } from "../src/admin/merchant-stops";
+import { overview } from "../src/admin/overview";
 import { listPayments } from "../src/admin/payments";
 import { adminWaiting } from "../src/admin/waiting";
 import { app } from "../src/app";
@@ -250,7 +251,7 @@ describe("付款 for the 站长", () => {
       expect(await found(q), q).toMatchObject({ total: 0, items: [] });
   });
 
-  it("has 要处理 as the tab counts it, 没发完, and 等了超过一小时 without 发放异常", async () => {
+  it("has 要处理 as the tab counts it, 没发完, and 等了超过一小时 without 发放异常 or 结果不明", async () => {
     const now = Date.now();
     const admin = await person("owner");
     const from = await shop(await person("author"), now);
@@ -291,7 +292,7 @@ describe("付款 for the 站长", () => {
     ]);
     expect(await ids("anomaly=stuck")).toEqual([stuck.id]);
     expect(await ids("anomaly=unknown")).toEqual([stuck.id]);
-    expect(await ids("anomaly=overdue")).toEqual([queued.id, stuck.id]);
+    expect(await ids("anomaly=overdue")).toEqual([queued.id]);
     expect(await ids("status=open")).toEqual([
       fresh.id,
       queued.id,
@@ -317,6 +318,52 @@ describe("付款 for the 站长", () => {
       adminWaitingCounts(waiting).payments;
     expect(total).toBe(await counts(await adminWaiting(bindings)));
     expect(total).toBe((await counts(before)) + 3);
+    // And so are 概览's slow ones, and theirs.
+    const slow = await ask<AdminPaymentList>("payments?anomaly=overdue", admin);
+    const { reminders } = await overview(bindings);
+    expect(slow.total).toBe(reminders.overdue.count);
+  });
+
+  it("does not call a payment slow while nobody knows whether it went out", async () => {
+    const now = Date.now();
+    const admin = await person("owner");
+    const from = await shop(await person("author"), now);
+    const to = await person("claimant");
+    const overdue = async () => (await overview(bindings)).reminders.overdue;
+    const listed = async (anomaly: string) =>
+      (
+        await ask<AdminPaymentList>(
+          `payments?merchantId=${from.id}&anomaly=${anomaly}`,
+          admin,
+        )
+      ).items.map((item) => item.id);
+    const before = await overdue();
+    // Not three hours yet: in 结果不明 only.
+    const unknown = await pay(from, to, {
+      status: "reconciling",
+      unknown: true,
+      sentAt: now - 2 * hour,
+      createdAt: now - 2 * hour,
+    });
+    expect(await overdue()).toEqual(before);
+    expect(await listed("overdue")).toEqual([]);
+    expect(await listed("unknown")).toEqual([unknown.id]);
+
+    // 从什么时候起 is the oldest of those it counts: both of these are older
+    // than any other here.
+    const older = await pay(from, to, {
+      status: "reconciling",
+      unknown: true,
+      sentAt: now - 2 * hour,
+      createdAt: now - 500 * hour,
+    });
+    const queued = await pay(from, to, { createdAt: now - 400 * hour });
+    expect(await overdue()).toEqual({
+      count: before.count + 1,
+      since: now - 400 * hour,
+    });
+    expect(await listed("overdue")).toEqual([queued.id]);
+    expect(await listed("unknown")).toEqual([unknown.id, older.id]);
   });
 
   it("pages from the oldest without a gap, and keeps to the days and the kind", async () => {
@@ -625,6 +672,8 @@ describe("付款 for the 站长", () => {
       { q: "@SOMEBODY" },
       { q: `hb.lafi.sh_${"1".repeat(32)}` },
       { q: id },
+      // Shaped like a Credit 订单号 and nobody's: the last thing looked for.
+      { q: "ORDER20261227" },
     ] as Record<string, string>[]) {
       seen.length = 0;
       await listPayments({ ...bindings, DB: watch }, query);
@@ -646,5 +695,6 @@ describe("付款 for the 站长", () => {
         ).toEqual([]);
       }
     }
+    expect(seen.some(({ sql }) => /external_order_id=\?/.test(sql))).toBe(true);
   });
 });

@@ -1,8 +1,13 @@
 // 网站管理 · 🐟额's 对账 (docs/balance-design.md §7, §12): where the ledger
 // disagrees with itself, and with which person, 转出, 红包 or 转账. It reads
-// the ledger through, so it is read once with the page and on 刷新, never on
-// a timer (redesign/07 §10).
-import type { AdminLedgerCheck, LedgerPart } from "@hb/contracts";
+// the ledger through, so it is read with the page, on 刷新 and by the timer
+// once an hour, never by a poll (redesign/07 §10). What the last one found
+// is kept for 概览.
+import type {
+  AdminLedgerCheck,
+  AdminOverview,
+  LedgerPart,
+} from "@hb/contracts";
 import { databaseNow } from "../activities/lifecycle";
 import type { ApiBindings } from "../env";
 
@@ -50,9 +55,12 @@ const PARTS: { kind: LedgerPart; sql: string }[] = [
       FROM balance_entries WHERE kind IN ('lock','raise_lock','deduct','unlock','hongbao') GROUP BY lock_id)
     SELECT COUNT(*) OVER () AS total,a.id,a.title AS label
     FROM activities a WHERE a.funding='balance' AND a.opened_at IS NOT NULL AND (
-      -- Open and not all taken: one active lock; ended a while ago: none left.
+      -- Open and not all taken: one active lock; ended a while ago: none
+      -- left. A draw still to come out holds its own on purpose
+      -- (refundStatement) and has its own line on 概览.
       (a.ended_at IS NULL) != EXISTS(SELECT 1 FROM balance_locks l WHERE l.activity_id=a.id AND l.status='active')
-        AND (a.ended_at IS NULL OR a.ended_at < ${databaseNow} - 1800000)
+        AND (a.ended_at IS NULL OR (a.ended_at < ${databaseNow} - 1800000
+          AND (a.draw_state IS NULL OR a.draw_state IN ('completed','empty'))))
       -- What left the lock is what claims took (this 红包's lock only: a
       -- 转出's lock has its 扣走 and no 领到, and is not one of these). The
       -- locks are gone through once, for all of them: asked of each 红包 it
@@ -150,4 +158,89 @@ export async function ledgerCheck(env: ApiBindings): Promise<AdminLedgerCheck> {
     count: parts.reduce((sum, part) => sum + part.count, 0),
     parts,
   };
+}
+
+/** 概览's copy of the last check: a row beside the 排行榜's, as admin/days.ts has. */
+export const LEDGER_KEPT_SQL =
+  "SELECT computed_at AS checkedAt,entries FROM rank_snapshots WHERE board='site' AND range='ledger'";
+/** An hour, less the timer's own lateness. */
+const CHECK_EVERY_MS = 58 * 60_000;
+/** Found again this long after: not work that was still going in. */
+const AGAIN_AFTER_MS = 4 * 60_000;
+
+/** `places`: which, and the first check that found it. No name, no amount. */
+type KeptPart = {
+  kind: LedgerPart;
+  count: number;
+  places: [id: string, since: number][];
+};
+type KeptRow = Record<string, unknown> | null | undefined;
+
+const keptOf = (row: KeptRow) =>
+  typeof row?.checkedAt === "number" && typeof row.entries === "string"
+    ? {
+        checkedAt: row.checkedAt,
+        parts: JSON.parse(row.entries) as KeptPart[],
+      }
+    : null;
+
+const readKept = async (env: ApiBindings) =>
+  keptOf(await env.DB.prepare(LEDGER_KEPT_SQL).first());
+
+/** 对账, and what it found kept for 概览. */
+export async function checkLedger(env: ApiBindings): Promise<AdminLedgerCheck> {
+  const before = new Map(
+    ((await readKept(env))?.parts ?? []).flatMap(({ kind, places }) =>
+      places.map(([id, since]) => [`${kind}:${id}`, since] as const),
+    ),
+  );
+  const check = await ledgerCheck(env);
+  const parts: KeptPart[] = check.parts.map(({ kind, count, items }) => ({
+    kind,
+    count,
+    places: items.map(({ id }) => [
+      id,
+      before.get(`${kind}:${id}`) ?? check.checkedAt,
+    ]),
+  }));
+  await env.DB.prepare(
+    `INSERT INTO rank_snapshots (board,range,computed_at,entries) VALUES ('site','ledger',?,?)
+    ON CONFLICT(board,range) DO UPDATE SET computed_at=excluded.computed_at,entries=excluded.entries
+    WHERE excluded.computed_at>rank_snapshots.computed_at`,
+  )
+    .bind(check.checkedAt, JSON.stringify(parts))
+    .run();
+  return check;
+}
+
+const sureOf = (checkedAt: number, { places }: KeptPart) =>
+  places.filter(([, since]) => checkedAt - since >= AGAIN_AFTER_MS);
+
+/**
+ * What 概览 warns of: only places two checks have found. The seven parts
+ * are one moment of the ledger, so half a batch is never seen; work done in
+ * two steps (a payment ended, its 转出 settled a moment later) may be.
+ */
+export function ledgerTrouble(row: KeptRow): AdminOverview["ledger"] {
+  const kept = keptOf(row);
+  if (!kept) return null;
+  let count = 0;
+  const times: number[] = [];
+  for (const part of kept.parts) {
+    const sure = sureOf(kept.checkedAt, part);
+    // Only some of a kind are named: all of those sure, so is the count.
+    count += sure.length === part.places.length ? part.count : sure.length;
+    times.push(...sure.map(([, since]) => since));
+  }
+  return count > 0 ? { count, since: Math.min(...times) } : null;
+}
+
+/** The timer's: once an hour, and on its next run when something new was found. */
+export async function checkLedgerWhenDue(env: ApiBindings, now = Date.now()) {
+  const kept = await readKept(env);
+  const unsure = kept?.parts.some(
+    (part) => sureOf(kept.checkedAt, part).length < part.places.length,
+  );
+  if (kept && !unsure && now - kept.checkedAt < CHECK_EVERY_MS) return;
+  await checkLedger(env);
 }

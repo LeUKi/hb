@@ -225,6 +225,8 @@ export function AdminUsers({ search }: { search: AdminSearch }) {
     void navigate({
       search: (prev) => ({ ...prev, ...patch }),
       replace: true,
+      // Kept: whether the chosen row was a step (useSearchStep).
+      state: true,
     });
   const text = useSearchText(search.q, (q) => write({ q }));
   // In the address, so a reload or the way back keeps them.
@@ -366,7 +368,7 @@ export function AdminUsers({ search }: { search: AdminSearch }) {
           total={total}
           load={resultOf(listQuery)}
           selectedId={selected.value}
-          onSelect={selected.choose}
+          onSelect={selected.select}
           chosen={detail.data?.user}
           chosenRead={detail}
           placeholder="点一个人看详情。"

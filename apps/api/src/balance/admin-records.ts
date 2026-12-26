@@ -6,8 +6,13 @@ import type {
   AdminTopupsQuery,
   AdminTransfersQuery,
   AdminWithdrawalsQuery,
+  WithdrawalFailure,
 } from "@hb/contracts";
-import { CREDIT_VERIFY, topupTail } from "@hb/contracts";
+import {
+  CREDIT_VERIFY,
+  topupTail,
+  WITHDRAWAL_RELEASE_WAIT_MS,
+} from "@hb/contracts";
 import { type BindValue, contains, rowsWithTotal } from "../admin/query";
 import type { ApiBindings } from "../env";
 import { heldByQuota, type QuotaHold, quotaHolds } from "../payments/quota";
@@ -16,6 +21,7 @@ import { adminMemberOf } from "./invites";
 import { decodeRecordCursor } from "./ledger";
 import { type TopupRow, topupView } from "./topups";
 import { adminTransferViews, type TransferRow } from "./transfers";
+import { LAST_SENT, STANDSTILL } from "./withdrawal-release";
 import {
   type WithdrawalPayment,
   type WithdrawalRow,
@@ -220,7 +226,7 @@ export async function adminTopupDetail(env: ApiBindings, id: string) {
 const WITHDRAWAL_WITH_USER = `SELECT w.*,${USER},
     p.id AS task_id,p.status AS task_status,p.reason AS task_reason,p.unknown_outcome AS task_unknown,
     p.external_order_id AS task_order,p.next_send_at AS task_next_send,p.next_run_at AS task_next_run,
-    p.merchant_id AS task_merchant,p.amount_minor AS task_amount,
+    p.merchant_id AS task_merchant,p.amount_minor AS task_amount,${STANDSTILL} AS task_standstill,
     b.id AS transfer_id,COALESCE(v.user_id,b.to_user_id,w.user_id) AS recipient_user_id,
     r.id AS verified_id,r.username AS verified_username,r.display_name AS verified_display_name,r.avatar_url AS verified_avatar_url
   FROM balance_withdrawals w JOIN users u ON u.id=w.user_id
@@ -281,6 +287,10 @@ function adminWithdrawalItem(
     payment: payment
       ? { id: payment.id, status: payment.status, reason: payment.reason }
       : null,
+    /** The site will not send it again by itself (withdrawal-release.ts). */
+    stuck: row.task_standstill != null,
+    /** And 结束这笔转出 can end it. */
+    endable: row.task_standstill === "end",
   };
 }
 
@@ -345,31 +355,56 @@ export async function listAdminWithdrawals(
   };
 }
 
-/** One 转出, with its payment's tries: only to read, nothing to do. */
+/** One 转出, with its payment's tries, and how it was or may be ended. */
 export async function adminWithdrawalDetail(env: ApiBindings, id: string) {
   const row = await env.DB.prepare(`${WITHDRAWAL_WITH_USER} WHERE w.id=?`)
     .bind(id)
     .first<WithdrawalWithUser>();
   if (!row) return null;
-  const attempts = row.task_id
-    ? await env.DB.prepare(
-        `SELECT operation,outcome,reason,http_status AS httpStatus,started_at AS startedAt
-        FROM payment_attempts WHERE task_id=? ORDER BY started_at DESC,id DESC LIMIT 20`,
-      )
-        .bind(row.task_id)
-        .all<{
-          operation: string;
-          outcome: string;
-          reason: string | null;
-          httpStatus: number | null;
-          startedAt: number;
-        }>()
-    : null;
+  const taskId = row.task_id ?? "";
+  const [attempts, sent, ended] = await env.DB.batch<Record<string, unknown>>([
+    env.DB.prepare(
+      `SELECT operation,outcome,reason,http_status AS httpStatus,started_at AS startedAt
+      FROM payment_attempts WHERE task_id=? ORDER BY started_at DESC,id DESC LIMIT 20`,
+    ).bind(taskId),
+    env.DB.prepare(
+      `SELECT p.send_block_reason AS refusal,${LAST_SENT} AS at FROM payment_tasks p WHERE p.id=?`,
+    ).bind(taskId),
+    env.DB.prepare(
+      `SELECT r.created_at AS at,r.reason,u.username FROM balance_withdrawal_releases r
+      JOIN users u ON u.id=r.actor_user_id WHERE r.withdrawal_id=?`,
+    ).bind(id),
+  ]);
+  const item = adminWithdrawalItem(row, await holdsOf(env, [row]));
+  const last = sent?.results[0];
+  const release = ended?.results[0];
   return {
-    ...adminWithdrawalItem(row, await holdsOf(env, [row])),
+    ...item,
     recipientId: row.recipient_id,
     clientId: row.client_id,
-    attempts: attempts?.results ?? [],
+    /** 结束这笔转出: what Credit refused it for, and from when it can. */
+    release:
+      item.endable && last
+        ? {
+            refusal: String(last.refusal) as WithdrawalFailure | "http",
+            readyAt: Number(last.at) + WITHDRAWAL_RELEASE_WAIT_MS,
+          }
+        : null,
+    /** Ended by the 站长 (withdrawal-release.ts). */
+    released: release
+      ? {
+          at: Number(release.at),
+          reason: String(release.reason),
+          username: String(release.username),
+        }
+      : null,
+    attempts: (attempts?.results ?? []) as {
+      operation: string;
+      outcome: string;
+      reason: string | null;
+      httpStatus: number | null;
+      startedAt: number;
+    }[],
   };
 }
 

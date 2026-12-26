@@ -3,6 +3,8 @@
 // once Credit refused it for good. These ride in the batch that saves the
 // payment's result, and the sweep runs them again for anything left behind;
 // each only acts on what is still to do, so running them twice does nothing.
+// One the 站长 ended whose refusal was in words this site does not know
+// (withdrawal-release.ts) keeps no reason.
 import type { ApiBindings } from "../env";
 
 export function withdrawalSettlementStatements(
@@ -26,7 +28,8 @@ export function withdrawalSettlementStatements(
     ).bind(crypto.randomUUID(), now, taskId),
     env.DB.prepare(
       `UPDATE balance_withdrawals SET status='failed',failed_at=?,updated_at=?,
-        failure_reason=(SELECT send_block_reason FROM payment_tasks WHERE id=?)
+        failure_reason=(SELECT send_block_reason FROM payment_tasks WHERE id=?
+          AND send_block_reason IN ('recipient','self_payment','configuration','validation'))
       WHERE status='sending' AND id=${ended("failed")}`,
     ).bind(now, now, taskId, taskId),
     env.DB.prepare(

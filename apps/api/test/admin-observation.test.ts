@@ -9,6 +9,7 @@ import type {
   AdminPaymentDetailResponse,
   AdminPaymentListItem,
   AdminUserListItem,
+  AdminWaiting,
 } from "@hb/contracts";
 import {
   ARCHIVE_DELAY_MS,
@@ -17,6 +18,7 @@ import {
 } from "@hb/contracts";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { app } from "../src/app";
+import { cancelMembership } from "../src/balance/invites";
 import { createDb } from "../src/db/client";
 import { sessions, users } from "../src/db/schema";
 import type { ApiBindings } from "../src/env";
@@ -573,6 +575,29 @@ describe("administrator observation APIs", () => {
     }
   });
 
+  it("tells the 站长's session that 定时维护 stopped, and nobody else's", async () => {
+    const { admin, member } = await seedAdminObservation();
+    const seen = Date.now() - 16 * 60_000;
+    const add = env.DB.prepare(
+      "INSERT INTO maintenance_runs(job,scheduled_at,started_at,finished_at,status) VALUES(?1,?2,?2,?2,'succeeded')",
+    );
+    await env.DB.batch([
+      add.bind("activities", seen),
+      add.bind("payments", seen - 60_000),
+    ]);
+    const waitingOf = async (account: Actor) => {
+      const response = await request("/api/session", account, admin.externalId);
+      const { user } = (await response.json()) as {
+        user: { adminWaiting: AdminWaiting | null };
+      };
+      return user.adminWaiting;
+    };
+    expect((await waitingOf(admin))?.maintenance).toEqual({
+      stoppedSince: seen,
+    });
+    expect(await waitingOf(member)).toBeNull();
+  });
+
   it("tells 概览 what waits for the 站长, and what is only slow", async () => {
     const { admin } = await seedAdminObservation();
     const response = await request("/api/admin/overview", admin);
@@ -602,8 +627,9 @@ describe("administrator observation APIs", () => {
       const { admin, activeId, paymentId } = await seedAdminObservation(now);
       const waitingFor = async (extra: number) => {
         await env.DB.batch([
+          // Its result known: 结果不明 is not counted as slow.
           env.DB.prepare(
-            "UPDATE payment_tasks SET status='waiting',created_at=? WHERE id=?",
+            "UPDATE payment_tasks SET status='waiting',unknown_outcome=0,created_at=? WHERE id=?",
           ).bind(now - 60 * 60 * 1000 - extra, paymentId),
           env.DB.prepare(
             "UPDATE payment_outbox SET created_at=? WHERE task_id=?",
@@ -936,6 +962,17 @@ describe("administrator observation APIs", () => {
       plus: true,
     });
 
+    // PLUS cancelled: out of the filter, off the row and the detail.
+    await cancelMembership(
+      env as ApiBindings,
+      admin.id,
+      people[0]?.id ?? "",
+      "测试",
+    );
+    expect(await listed("fish=plus")).toEqual(
+      idsOf(people.filter((person) => person.plus && person !== people[0])),
+    );
+
     // A cursor belongs to its order.
     const loginPage = (await (
       await request("/api/admin/users?q=sort-person&sort=login", admin)
@@ -964,10 +1001,11 @@ describe("administrator observation APIs", () => {
         bad,
       ).toBe(400);
 
-    // The detail: amounts as /me adds them; 邀请开通 in the 🐟额 part.
+    // The detail: amounts as /me adds them; 邀请开通 in the 🐟额 part, which
+    // counts who they invited after their own PLUS is cancelled too.
     const detail = await request(`/api/admin/users/${people[0]?.id}`, admin);
     expect(await detail.json()).toMatchObject({
-      user: { amounts: { sent: "0.00", received: "0.00" } },
+      user: { amounts: { sent: "0.00", received: "0.00" }, plus: false },
     });
     const balance = await request(
       `/api/admin/balance/users/${people[0]?.id}`,
@@ -1325,5 +1363,164 @@ describe("administrator observation APIs", () => {
       await request("/api/admin/days", admin)
     ).json()) as AdminDays;
     expect(totals).toMatchObject({ opened: 1, drafts: 1 });
+  });
+});
+
+describe("暂停付款 (admin/payment-pause.ts)", () => {
+  /** The switch, as scripts/platform-controls.ts writes it. */
+  const sending = (on: boolean) =>
+    env.DB.prepare(
+      "UPDATE platform_controls SET version=version+1,allow_real_send=?,updated_at=? WHERE id='global'",
+    )
+      .bind(Number(on), Date.now())
+      .run();
+  const row = () =>
+    env.DB.prepare(
+      "SELECT version,allow_real_open AS open,allow_real_claim AS claim,allow_real_send AS send FROM platform_controls WHERE id='global'",
+    ).first<{ version: number; open: number; claim: number; send: number }>();
+  const records = async () =>
+    (
+      await env.DB.prepare(
+        "SELECT actor_user_id AS actor,reason,previous_version AS previous,next_version AS next FROM platform_control_changes ORDER BY next_version",
+      ).all<{ actor: string; reason: string; previous: number; next: number }>()
+    ).results;
+  const pause = (account: Actor, body: unknown) =>
+    app.request(
+      `${origin}/api/admin/real-payments/pause`,
+      {
+        method: "POST",
+        headers: {
+          Cookie: account.cookie,
+          "X-CSRF-Token": account.csrf,
+          "Content-Type": "application/json",
+          Origin: origin,
+        },
+        body: JSON.stringify(body),
+      },
+      {
+        ...env,
+        APP_ORIGIN: origin,
+        APP_ENV: "production",
+        LDC_NETWORK_MODE: "live",
+        ADMIN_LINUX_DO_IDS: account.externalId,
+      } satisfies ApiBindings,
+    );
+  const runtime = async (account: Actor) =>
+    (
+      (await (
+        await request("/api/admin/overview", account)
+      ).json()) as AdminOverview
+    ).runtime;
+
+  beforeEach(async () => {
+    vi.spyOn(console, "warn").mockImplementation(() => {});
+    await sending(true);
+  });
+
+  it("stops sending alone, and writes down who and why with it; pressed again it changes nothing", async () => {
+    const admin = await actor("pause-admin");
+    const before = await row();
+    const kept = (await records()).length;
+    expect((await runtime(admin)).sendControl).toEqual({
+      version: before?.version,
+      on: true,
+      pause: null,
+    });
+
+    const response = await pause(admin, { reason: "  Credit 站在维护  " });
+    expect(response.status).toBe(200);
+    const version = (before?.version ?? 0) + 1;
+    const control = {
+      version,
+      on: false,
+      pause: {
+        at: expect.any(Number),
+        reason: "Credit 站在维护",
+        by: { username: "pause-admin", displayName: "pause-admin" },
+      },
+    };
+    expect(await response.json()).toEqual({ control });
+    expect(await row()).toEqual({ ...before, version, send: 0 });
+    const written = (await records()).slice(kept);
+    expect(written).toEqual([
+      {
+        actor: admin.id,
+        reason: "Credit 站在维护",
+        previous: before?.version,
+        next: version,
+      },
+    ]);
+
+    // The first one stands, with its own reason.
+    const again = await pause(admin, { reason: "再按一次" });
+    expect(again.status).toBe(200);
+    expect(await again.json()).toEqual({ control });
+    expect(await row()).toEqual({ ...before, version, send: 0 });
+    expect(await records()).toHaveLength(kept + 1);
+
+    const read = await runtime(admin);
+    expect(read.sendControl).toEqual(control);
+    expect(read.realPayments).toEqual({
+      allowed: false,
+      blockers: ["PLATFORM_CONTROL"],
+    });
+  });
+
+  it("asks for a reason, and has no way to let payments out again", async () => {
+    const admin = await actor("pause-admin");
+    const before = await row();
+    const kept = (await records()).length;
+    for (const [body, message] of [
+      [{ reason: "  " }, "写一下暂停的原因"],
+      [{ reason: "长".repeat(201) }, "原因最多 200 个字"],
+    ] as const) {
+      const response = await pause(admin, body);
+      expect(response.status).toBe(400);
+      expect(await response.json()).toMatchObject({
+        error: { code: "INVALID_PAUSE_REASON", message },
+      });
+    }
+    // Nor does it take anything beside the reason.
+    for (const body of [
+      {},
+      { reason: "恢复", on: true },
+      { reason: "恢复", allowRealSend: true },
+    ])
+      expect((await pause(admin, body)).status).toBe(400);
+    expect(await row()).toEqual(before);
+    expect(await records()).toHaveLength(kept);
+
+    await sending(false);
+    const off = await row();
+    expect((await pause(admin, { reason: "恢复" })).status).toBe(200);
+    expect(await row()).toEqual(off);
+    expect(await records()).toHaveLength(kept);
+    // What a page can ask about real payments is this one thing.
+    const routes = app.routes
+      .filter(({ path }) => path.includes("real-payments"))
+      .map(({ method, path }) => `${method} ${path}`);
+    expect([...new Set(routes)]).toEqual([
+      "POST /api/admin/real-payments/pause",
+    ]);
+  });
+
+  it("tells of a pause only while nothing has changed the switch since", async () => {
+    const admin = await actor("pause-admin");
+    await pause(admin, { reason: "先停一下" });
+    expect((await runtime(admin)).sendControl?.pause?.reason).toBe("先停一下");
+    await sending(true);
+    const on = await row();
+    expect((await runtime(admin)).sendControl).toEqual({
+      version: on?.version,
+      on: true,
+      pause: null,
+    });
+    // Stopped by the command: stopped, with no old reason beside it.
+    await sending(false);
+    expect((await runtime(admin)).sendControl).toEqual({
+      version: (on?.version ?? 0) + 1,
+      on: false,
+      pause: null,
+    });
   });
 });

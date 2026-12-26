@@ -5,6 +5,7 @@ import {
   ADMIN_DIAGNOSTIC_THRESHOLDS,
   adminAuditCursorPattern,
   adminAuditKindsOf,
+  adminAuditQuerySchema,
   adminAuditTypeSchema,
   adminThresholdText,
 } from "../src";
@@ -62,15 +63,32 @@ describe("操作记录's 类型", () => {
   });
 
   it("reads groups and kinds, commas between; all for none; null for a word it does not know", () => {
-    expect(adminAuditKindsOf(undefined)).toHaveLength(10);
-    expect(adminAuditKindsOf("all")).toHaveLength(10);
+    expect(adminAuditKindsOf(undefined)).toHaveLength(21);
+    expect(adminAuditKindsOf("all")).toHaveLength(21);
     expect(adminAuditKindsOf("stops,code_stop,points")).toEqual([
       "code_stop",
       "page_stop",
       "tip_stop",
+      "token_stop",
+      "payment_pause",
       "points",
+    ]);
+    expect(adminAuditKindsOf("balance")).toEqual([
+      "balance_adjustment",
+      "topup_confirm",
+      "withdrawal_release",
+      "plus_cancel",
     ]);
     expect(adminAuditKindsOf("settings,other")).toBeNull();
     expect(adminAuditKindsOf("toString")).toBeNull();
+    // As 筛选 sends them with any one of them off.
+    const kinds = adminAuditKindsOf(undefined) ?? [];
+    for (const off of kinds)
+      expect(
+        adminAuditQuerySchema.safeParse({
+          type: kinds.filter((kind) => kind !== off).join(","),
+        }).success,
+        off,
+      ).toBe(true);
   });
 });

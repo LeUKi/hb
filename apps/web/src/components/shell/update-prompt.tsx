@@ -111,6 +111,8 @@ export function UpdatePrompt() {
     <ConfirmDialog
       open={open}
       onClose={() => setOpen(false)}
+      // It opened by itself: back is still about the page under it.
+      back="none"
       title="网站更新了"
       text="刷新一下就能用上新版本。"
       actions={

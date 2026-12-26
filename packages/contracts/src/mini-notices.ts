@@ -72,6 +72,11 @@ export type MiniNotices = MiniPermitCount & { asks: MiniNoticeAsk[] };
 /** Where a 公告 shows in the mini app. */
 export const MINI_BOARD_PLACES = ["home", "hongbao"] as const;
 export type MiniBoardPlace = (typeof MINI_BOARD_PLACES)[number];
+/** As 网站管理 names them, in 设置 and in 操作记录. */
+export const MINI_BOARD_PLACE_LABELS: Record<MiniBoardPlace, string> = {
+  home: "小程序首页",
+  hongbao: "每个红包下面",
+};
 
 /** A 公告 as the app shows it: a line, and maybe a button to 红包站. */
 export type MiniBoardItem = {

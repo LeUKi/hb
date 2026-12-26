@@ -110,6 +110,8 @@ export type PlusInfo = {
   owner: boolean;
   invitedBy: { username: string } | null;
   since: number | null;
+  /** The 站长 cancelled it, and why; null while they have it. */
+  ended: { at: number; reason: string } | null;
   features: { name: string; text: string }[] | null;
   featureCount: number;
   /** 转入对所有人开放 is on: 转入 is everyone's, not one of PLUS's. */
@@ -144,6 +146,7 @@ function dayOf(time: number) {
 
 function sinceLine(plus: PlusInfo) {
   if (plus.owner) return "站长";
+  if (plus.ended) return `${dayOf(plus.ended.at)}由站长取消`;
   if (!plus.plus) return "还没开通";
   const when = plus.since === null ? null : `${dayOf(plus.since)}开通`;
   if (plus.invitedBy)
@@ -223,7 +226,17 @@ function PlusPanel({
             <ChevronRight className="size-4" aria-hidden="true" />
           </button>
         ) : (
-          <p className="text-[13px] text-ink-2">要已开通的人邀请才能开通。</p>
+          <div className="grid gap-0.5 text-[13px] text-ink-2 [overflow-wrap:anywhere]">
+            {plus.ended ? (
+              <>
+                {/* A line of its own: it ends as the 站长 ended it. */}
+                <p>原因：{plus.ended.reason}</p>
+                <p>要站长按你的用户名重新邀请才能再开通。</p>
+              </>
+            ) : (
+              <p>要已开通的人邀请才能开通。</p>
+            )}
+          </div>
         )}
       </div>
     </div>
@@ -254,7 +267,7 @@ export function PlusTag({
 }) {
   return (
     <TagPanel
-      label={plus.plus ? "🐟额 PLUS" : "🐟额 PLUS，还没开通"}
+      label={plus.plus ? "🐟额 PLUS" : `🐟额 PLUS，${sinceLine(plus)}`}
       // It opens: an arrow, unlike every other PLUS on the page.
       trigger={(open) => (
         <PlusChip
@@ -397,8 +410,14 @@ function Bubble({
   children: ReactNode;
 }) {
   const reduced = useReducedMotionPref();
+  const content = useRef<HTMLDivElement>(null);
   const [host, setHost] = useState<HTMLElement | null>(null);
-  const [place, setPlace] = useState<{ x: number; y: number; room: number }>();
+  const [place, setPlace] = useState<{
+    x: number;
+    y: number;
+    room: number;
+    tall: number;
+  }>();
   const [left, setLeft] = useState<number>();
 
   // Under the tag (it sits in a page's title), inside the window.
@@ -410,11 +429,13 @@ function Bubble({
     setHost(layer);
     const box = layer.getBoundingClientRect();
     const at = target.getBoundingClientRect();
+    const y = at.bottom - box.top + 8;
     setLeft(undefined);
     setPlace({
       x: at.left - box.left + at.width / 2,
-      y: at.bottom - box.top + 8,
+      y,
       room: box.width,
+      tall: box.height - y - 8,
     });
   }, [open, anchor]);
 
@@ -427,8 +448,9 @@ function Bubble({
   useEffect(() => {
     if (!open || left === undefined || !focus.current) return;
     focus.current = false;
-    panel.current?.focus();
-  }, [open, left, focus, panel]);
+    // What scrolls, for the arrow keys.
+    content.current?.focus();
+  }, [open, left, focus]);
 
   const latestClose = useRef(onClose);
   latestClose.current = onClose;
@@ -500,7 +522,16 @@ function Bubble({
         >
           <SquirclePlate className="pop-plate" radius={radius.card} />
           <Squircle radius={radius.card}>
-            <div className="glass-pop relative">{children}</div>
+            {/* Taller than what is left under the tag (a phone, a long
+                reason), it scrolls: a scroll of the page closes it. */}
+            <div
+              ref={content}
+              tabIndex={-1}
+              className="glass-pop relative overflow-y-auto overscroll-contain outline-none"
+              style={{ maxHeight: place.tall }}
+            >
+              {children}
+            </div>
           </Squircle>
         </PopLayer>
       )}

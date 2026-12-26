@@ -177,10 +177,11 @@ function PointsStopNotice({ points }: { points: ActivityPoints }) {
 
 /**
  * 商户余额不足 (docs/payout-stop-design.md §4): how many of its payouts wait
- * on it and how much they come to, until when, and once over that they
- * ended. A 红包 领完 or 过期 before its payouts went through says so too:
- * only claims stop with it, not its payments. The 红包 says that it waits or
- * stopped, its payouts how many: until those are read the words go without.
+ * on it and how much they come to, until when (nobody can say once that time
+ * is over: then to top it up soon), and once over that they ended. A 红包
+ * 领完 or 过期 before its payouts went through says so too: only claims stop
+ * with it, not its payments. The 红包 says that it waits or stopped, its
+ * payouts how many: until those are read the words go without.
  */
 function FundsNotices({
   activity,
@@ -212,16 +213,19 @@ function FundsNotices({
                 {held
                   ? `有 ${some(held)}因你的 Credit 余额不足暂未发放`
                   : "已有奖励因你的 Credit 余额不足暂未发放"}
-                ，新领取也已暂停。补足余额后，系统将自动继续发放；未发放的奖励全部发出后，领取自动恢复。系统将自动重试至{" "}
-                {openingLabel(paused.stopAt)}
-                ；届时仍未成功，未发放的奖励将终止发放，红包也将结束。
+                ，新领取也已暂停。补足余额后，系统将自动继续发放；未发放的奖励全部发出后，领取自动恢复。
+                {paused.stopAt === null
+                  ? `已经等了 ${PAYOUT_FUNDS_WAIT_DAYS} 天，请尽快补足，否则未发放的奖励将终止发放，红包也将结束。`
+                  : `系统将自动重试至 ${openingLabel(paused.stopAt)}；届时仍未成功，未发放的奖励将终止发放，红包也将结束。`}
               </Swap>
             ) : (
               held && (
                 <span>
                   有 {some(held)}因你的 Credit
-                  余额不足暂未发放。补足余额后系统会自动继续发放；到{" "}
-                  {openingLabel(Date.parse(held.stopAt))} 仍未成功，就终止发放。
+                  余额不足暂未发放。补足余额后系统会自动继续发放；
+                  {held.stopAt === null
+                    ? `已经等了 ${PAYOUT_FUNDS_WAIT_DAYS} 天，请尽快补足，否则就终止发放。`
+                    : `到 ${openingLabel(Date.parse(held.stopAt))} 仍未成功，就终止发放。`}
                 </span>
               )
             )}

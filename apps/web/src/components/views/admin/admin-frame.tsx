@@ -30,6 +30,7 @@ import {
   readFailed,
   type resultOf,
 } from "../../page/page-state";
+import { useWriteBeforeStep } from "../../shell/use-search-choice";
 import { WindowDialog } from "../../shell/window-dialog";
 import { useWindowInfo } from "../../shell/window-info";
 import { Button } from "../../ui/button";
@@ -122,7 +123,7 @@ const tabs: Tab[] = [
   {
     to: "/admin/audit",
     label: "操作记录",
-    description: "你在后台做过的改动，部分设置不记。",
+    description: "你在后台做过的改动。",
     refreshable: true,
   },
 ];
@@ -327,6 +328,12 @@ export function useSearchText(
     agreed.current = next;
     setValue(next);
   }, [address, present]);
+  useWriteBeforeStep(() => {
+    const now = value.trim();
+    if (!present || now === agreed.current) return;
+    agreed.current = now;
+    write(now || undefined);
+  });
   return { value, onChange: setValue, q };
 }
 
@@ -684,6 +691,8 @@ export function ListDetail<T extends { id: string }>({
           onClose={() => onSelect(null)}
           title={name ? `${name}详情` : "详情"}
           inert={covered}
+          // The row is in the address, on a phone as a step of its own.
+          back="none"
         >
           {lastUnread.current !== null ? (
             <p className="text-sm text-ink-2">{lastUnread.current}</p>
@@ -758,12 +767,15 @@ export function DetailDialog({
   onClose,
   title,
   inert,
+  back,
   children,
 }: {
   open: boolean;
   onClose: () => void;
   title: string;
   inert?: boolean;
+  /** See WindowDialog. */
+  back?: "layer" | "none";
   children: ReactNode;
 }) {
   const titleId = useId();
@@ -773,6 +785,7 @@ export function DetailDialog({
       onClose={onClose}
       labelledBy={titleId}
       inert={inert}
+      back={back}
     >
       <div className="flex max-h-[min(42rem,85cqh)] min-h-0 flex-col">
         <header className="flex items-center justify-between gap-3 px-5 pt-4 pb-2">

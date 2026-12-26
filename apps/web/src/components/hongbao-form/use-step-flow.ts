@@ -1,6 +1,7 @@
 import { useLocation, useRouter } from "@tanstack/react-router";
 import { useIsPresent } from "motion/react";
 import { useCallback, useEffect, useRef, useState } from "react";
+import { pageIndex } from "../../lib/back-layers";
 import { steps } from "./steps";
 
 declare module "@tanstack/history" {
@@ -78,9 +79,9 @@ export function useLinearSteps(
       const at = state.formStep ?? 1;
       if (to === at || pending.current) return;
       const base = state.formStepBase;
-      if (base !== undefined && state.__TSR_index - base === at - 1) {
+      if (base !== undefined && pageIndex(state) - base === at - 1) {
         pending.current = true;
-        router.history.go(to - at);
+        router.history.go(to - at - (state.layer ?? 0));
       } else {
         const { href } = router.history.location;
         router.history.replace(
@@ -128,7 +129,7 @@ export function useLinearSteps(
     router.history.push(href, {
       ...rest,
       formStep: at + 1,
-      formStepBase: state.formStepBase ?? state.__TSR_index,
+      formStepBase: state.formStepBase ?? pageIndex(state),
     });
   }, [router, strip, count]);
 

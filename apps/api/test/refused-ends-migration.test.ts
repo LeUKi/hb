@@ -15,7 +15,7 @@ import {
 
 // 0096: a claimant's own payment refused as 不能转账给自己 or 金额不对 may end
 // failed (docs/claim-convert-design.md §5.2). Real money: what else the
-// evidence trigger turns down is held against 0081's, state by state.
+// evidence trigger turns down is held against 0089's, state by state.
 
 const { TEST_LEGACY_DB: legacy, TEST_MIGRATIONS: all } = env as typeof env & {
   TEST_LEGACY_DB: D1Database;
@@ -39,13 +39,13 @@ const conditionOf = (sql: string) =>
 beforeAll(setUpSiteOwner);
 
 describe("the evidence trigger", () => {
-  it("is 0081's, with its two limits to a conversion's payment gone", async () => {
+  it("is 0089's, with its two limits to a conversion's payment gone", async () => {
     const inUse = await env.DB.prepare(
       "SELECT sql FROM sqlite_master WHERE type='trigger' AND name=?",
     )
       .bind(TRIGGER)
       .first<string>("sql");
-    const before = writtenIn("0081");
+    const before = writtenIn("0089");
     const edits = [
       [
         "OR (NEW.conversion_id IS NOT NULL AND COALESCE(NEW.send_block_reason,'') IN ('self_payment','validation')))",
@@ -67,7 +67,7 @@ describe("the evidence trigger", () => {
 
   // Every combination of what it reads, before and after: SQL answers for
   // both conditions over the same made-up rows.
-  it("lets through nothing else 0081's turned down, and turns nothing more down", async () => {
+  it("lets through nothing else 0089's turned down, and turns nothing more down", async () => {
     const list = (...values: unknown[]) =>
       `json_each('${JSON.stringify(values)}')`;
     const states = list(
@@ -76,7 +76,7 @@ describe("the evidence trigger", () => {
     );
     const reasons = [
       ...["recipient", "self_payment", "validation", "configuration"],
-      ...["funds", "quota"],
+      ...["funds", "quota", "http"],
     ];
     const proof = "protocol_rejection_v1";
     const refusal = ["send", "rejected", null, proof, 2];
@@ -88,6 +88,9 @@ describe("the evidence trigger", () => {
       since: [refusal, ["send", "unknown", "timeout", null, 3]],
       flying: [refusal, ["send", "started", "", null, null]],
       lookup: [["query", "rejected", null, proof, 2]],
+      // Its 转出 ended by the 站长 (0089), for the reason it was refused. A
+      // claim never has that: here it is as one refused.
+      released: [refusal],
     };
     const attempts = Object.entries(records).flatMap(([record, rows]) =>
       reasons.flatMap((reason) =>
@@ -101,14 +104,16 @@ describe("the evidence trigger", () => {
       ...["task_id", "id", "operation", "outcome"],
       ...["reason", "no_order_evidence", "started_at", "finished_at"],
     ].map((name, index) => `value->>'$[${index}]' AS ${name}`);
+    const releases = reasons.map((reason) => [`released:${reason}`, reason]);
     const { results } = await env.DB.prepare(
-      `WITH payment_attempts AS (SELECT ${attemptColumns.join(",")} FROM json_each(?))
+      `WITH payment_attempts AS (SELECT ${attemptColumns.join(",")} FROM json_each(?)),
+      balance_withdrawal_releases AS (SELECT value->>'$[0]' AS task_id,value->>'$[1]' AS refusal FROM json_each(?))
       SELECT DISTINCT * FROM (
         SELECT OLD.status AS was,OLD.unknown_outcome AS wasUnknown,NEW.status AS becomes,
           NEW.unknown_outcome AS unknown,NEW.order_observed_at AS seen,NEW.external_order_id AS external,
           NEW.send_acknowledged_at AS acknowledged,NEW.send_block_reason AS reason,NEW.source AS source,
           NEW.conversion_id AS conversion,NEW.recovery_policy AS policy,NEW.record AS record,
-          COALESCE((${conditionOf(writtenIn("0081"))}),0) AS before,
+          COALESCE((${conditionOf(writtenIn("0089"))}),0) AS before,
           COALESCE((${conditionOf(writtenIn("0096"))}),0) AS after
         FROM (SELECT 'real' AS mode,o.value AS status,u.value AS unknown_outcome,NULL AS confirmed_at,
             NULL AS order_observed_at,NULL AS order_evidence,NULL AS external_order_id,
@@ -127,7 +132,7 @@ describe("the evidence trigger", () => {
             ${list("claim_same_order_v1", null)} p,${list(...Object.keys(records))} record) AS NEW)
       WHERE before!=after`,
     )
-      .bind(JSON.stringify(attempts))
+      .bind(JSON.stringify(attempts), JSON.stringify(releases))
       .all<Record<string, string | number | null>>();
     expect(results.length).toBeGreaterThan(0);
     for (const row of results)
@@ -154,8 +159,10 @@ describe("the evidence trigger", () => {
     );
     expect([...moves].sort()).toEqual([
       "clear attention -> failed, refused",
+      "clear attention -> failed, released",
       "clear attention -> failed, since",
       "unclear any -> attention, refused",
+      "unclear any -> attention, released",
     ]);
   }, 30_000);
 

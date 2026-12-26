@@ -1,6 +1,6 @@
 import { env } from "cloudflare:test";
 import type { AdminOverview } from "@hb/contracts";
-import { ADMIN_DAYS } from "@hb/contracts";
+import { ADMIN_DAYS, ADMIN_DIAGNOSTIC_THRESHOLDS } from "@hb/contracts";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { ActivityError } from "../src/activities/errors";
 import { adminDays, daysQueries } from "../src/admin/days";
@@ -356,8 +356,9 @@ describe("概览 · reads (06 §12)", () => {
     const scans = plans.filter(
       ({ detail }) =>
         /^SCAN /.test(detail) &&
-        // Indexes of open rows alone, and rows a query has just made.
-        !/USING (COVERING )?INDEX (payment_tasks_merchant_active_order_idx|points_copy_changes_unseen_idx|activities_unfinished_draw_idx)/.test(
+        // Indexes of open rows alone (and of the 转入 with a mark, whose
+        // condition is topupNeedsLook's), and rows a query has just made.
+        !/USING (COVERING )?INDEX (payment_tasks_merchant_active_order_idx|points_copy_changes_unseen_idx|activities_unfinished_draw_idx|balance_topups_attention_idx)/.test(
           detail,
         ) &&
         !/^SCAN (q|\(subquery-\d+\)|CONSTANT ROW|maintenance_runs)\b/.test(
@@ -365,8 +366,7 @@ describe("概览 · reads (06 §12)", () => {
         ) &&
         !/^SCAN \(/.test(detail),
     );
-    // 转入 has no index for its marks (balance/admin.ts); they are few.
-    expect(scans.filter(({ detail }) => !/^SCAN t\b/.test(detail))).toEqual([]);
+    expect(scans).toEqual([]);
     for (const { sql, detail } of plans)
       expect(detail, sql).not.toMatch(
         /^SCAN (payment_tasks|activities|users|claims)$/,
@@ -553,5 +553,48 @@ describe("概览 · 维护任务", () => {
       since: now,
       failure: { at: null, cause: "other" },
     });
+  });
+
+  it("says the timer has stopped once the newest sign of any job is too old", async () => {
+    const late = ADMIN_DIAGNOSTIC_THRESHOLDS.maintenanceStaleMs;
+    vi.spyOn(Date, "now").mockReturnValue(NOON);
+    await env.DB.prepare("DELETE FROM maintenance_runs").run();
+    const seen = (job: string, startedAt: number, finishedAt: number | null) =>
+      env.DB.prepare(
+        "INSERT OR REPLACE INTO maintenance_runs(job,scheduled_at,started_at,finished_at,status) VALUES(?1,?2,?2,?3,?4)",
+      )
+        .bind(
+          job,
+          startedAt,
+          finishedAt,
+          finishedAt === null ? "running" : "succeeded",
+        )
+        .run();
+    const read = async () => {
+      const { waiting, jobs } = await overview(env);
+      return {
+        since: waiting.maintenance?.stoppedSince,
+        states: jobs.map((run) => run.state),
+      };
+    };
+    // None yet, and one alone: nothing to tell a stopped timer by.
+    expect(await read()).toEqual({ since: null, states: [] });
+    await seen("activities", NOON - 3 * late, NOON - 3 * late);
+    expect(await read()).toEqual({ since: null, states: ["late"] });
+
+    await seen("payments", NOON - 2 * late, NOON - 2 * late);
+    expect(await read()).toEqual({
+      since: NOON - 2 * late,
+      states: ["late", "late"],
+    });
+    // One that never said it ended was last seen when it began.
+    await seen("payments", NOON - late - 1, null);
+    expect(await read()).toEqual({
+      since: NOON - late - 1,
+      states: ["late", "late"],
+    });
+    // Just as long is not too long, and one that comes is enough.
+    await seen("payments", NOON - late - 60_000, NOON - late);
+    expect(await read()).toEqual({ since: null, states: ["late", "ok"] });
   });
 });

@@ -1,5 +1,6 @@
 import type { AdminJob } from "@hb/contracts";
 import { sweepActivityLifecycle } from "./activities/lifecycle";
+import { checkLedgerWhenDue } from "./balance/admin-ledger";
 import { settleEndedWithdrawals } from "./balance/withdrawal-settlement";
 import type { ApiBindings } from "./env";
 import { migrateJudgesOf } from "./judge/judges";
@@ -68,6 +69,8 @@ export async function runMaintenance(env: ApiBindings, scheduledAt: number) {
     { name: "payments", run: () => sweepPayments(env) },
     // A 转出 left 发放中 after its payment ended (it should never be).
     { name: "payment_withdrawals", run: () => settleEndedWithdrawals(env) },
+    // 🐟额's 对账, once an hour (balance/admin-ledger.ts).
+    { name: "balance_ledger", run: () => checkLedgerWhenDue(env) },
     // A payment refused for want of a Credit account, past its resend:
     // ended, or put into the claimant's 🐟额 (claim-convert-design §6.4).
     { name: "payment_resends", run: () => endLapsedResends(env) },

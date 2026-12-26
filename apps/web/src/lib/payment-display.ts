@@ -415,9 +415,12 @@ type MerchantStanding = Pick<
   "pausedReason" | "fundsStopAt" | "credentialVerification"
 >;
 
-/** No money at Credit 站, whatever the engine's last word (payout-stop §4). */
+/**
+ * No money at Credit 站, whatever the engine's last word (payout-stop §4),
+ * and with no time to give either (`fundsStopAt` null).
+ */
 export const merchantShort = (merchant: MerchantStanding) =>
-  Boolean(merchant.fundsStopAt) || merchant.pausedReason === "funds";
+  merchant.fundsStopAt !== undefined || merchant.pausedReason === "funds";
 
 /**
  * Its 密钥 is refused: the one in use by its check, or by the last payment
@@ -458,7 +461,7 @@ export function merchantPause(
   quota: {
     resumeAt?: string;
     queued?: number;
-    stopAt?: string;
+    stopAt?: string | null;
     /** On 付款记录: not what it means for its 红包, the merchant page has it. */
     brief?: boolean;
     /** A 历史商户: it opens no new 红包 anyway. */

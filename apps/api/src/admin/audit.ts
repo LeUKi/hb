@@ -1,16 +1,20 @@
 import {
   ADMIN_AUDIT_KIND_LABELS,
+  ADMIN_BALANCE_MOVES,
   ADMIN_JUDGE_MOVES,
   ADMIN_ROADMAP_MOVES,
   ADMIN_SETTING_LABELS,
   type AdminAuditEntry,
   type AdminAuditKind,
+  type AdminAuditValue,
   type AdminCursorList,
   type AdminSettingKind,
   adminAuditCursorPattern,
   adminAuditKindsOf,
   type adminAuditQuerySchema,
   adminPageSize,
+  MINI_BOARD_PLACE_LABELS,
+  type MiniBoardEntry,
 } from "@hb/contracts";
 import type { z } from "zod";
 import { ActivityError } from "../activities/errors";
@@ -185,15 +189,21 @@ function wordSearch(
   };
 }
 
+/** SQL: whether a change moved one of its settings. */
+type Moved = (key: string) => string;
+
+/** A key one side lacks is a setting there was not yet: not a move. */
+const movedInJson: Moved = (key) =>
+  `json_extract(c.previous,'$.${key}')<>json_extract(c.next,'$.${key}')`;
+
 /**
  * A setting found by its name: the changes that moved one of the settings
- * named so. `moved` says it in SQL for one key.
+ * named so.
  */
 function settingSearch(
   q: string,
   kind: AdminSettingKind,
-  moved: (key: string) => string = (key) =>
-    `json_extract(c.previous,'$.${key}')<>json_extract(c.next,'$.${key}')`,
+  moved: Moved = movedInJson,
 ): Search | typeof NONE {
   const keys = keysNamed(ADMIN_SETTING_LABELS[kind], q);
   return keys.length === 0
@@ -222,36 +232,150 @@ type Source = {
     row: Row,
   ) => Pick<
     AdminAuditEntry,
-    "before" | "after" | "activity" | "tipCard" | "points" | "judge" | "roadmap"
+    | "before"
+    | "after"
+    | "activity"
+    | "tipCard"
+    | "balance"
+    | "token"
+    | "pause"
+    | "points"
+    | "judge"
+    | "roadmap"
   >;
 };
 
 const text = (value: unknown) => (value == null ? null : String(value));
 
+/** One side of a change from its JSON, the other beside it. */
+type ReadValues = (
+  json: unknown,
+  other: unknown,
+) => Record<string, AdminAuditValue>;
+
 /** A settings table that keeps both sides whole, as JSON. */
 const settingsSource = (
   type: Exclude<AdminSettingKind, "attempt_rate_limits">,
   table: string,
-  read: (json: unknown) => Record<string, boolean | number>,
+  read: ReadValues,
+  moved?: Moved,
 ): Source => ({
   type,
   columns: "c.previous,c.next",
   table,
-  search: (q) => settingSearch(q, type),
-  values: (row) => ({
-    before: read(JSON.parse(String(row.previous))),
-    after: read(JSON.parse(String(row.next))),
-  }),
+  search: (q) => settingSearch(q, type, moved),
+  values: (row) => {
+    const previous: unknown = JSON.parse(String(row.previous));
+    const next: unknown = JSON.parse(String(row.next));
+    return { before: read(previous, next), after: read(next, previous) };
+  },
 });
+
+/** Kept as it reads: switches, numbers and words. */
+const plainValues: ReadValues = (json) =>
+  Object.fromEntries(
+    Object.entries((json ?? {}) as Record<string, unknown>).filter(
+      (entry): entry is [string, AdminAuditValue] =>
+        ["boolean", "number", "string"].includes(typeof entry[1]),
+    ),
+  );
+
+/** A 公告 whole, so a change to any part of it shows. */
+function boardEntryWords(entry: MiniBoardEntry) {
+  const parts = [
+    entry.places.map((place) => MINI_BOARD_PLACE_LABELS[place]).join("、"),
+    ...(entry.label ? [`按钮“${entry.label}”打开 ${entry.to}`] : []),
+    ...(entry.maxVersion ? [`只给 ${entry.maxVersion} 和更早的小程序看`] : []),
+    ...(entry.on ? [] : ["先不显示"]),
+  ];
+  return `「${entry.text}」（${parts.join("，")}）`;
+}
+
+/**
+ * 社区小程序's: its switches, and of its 公告 only those this side has and
+ * the other does not. The same ones in a new order are all said.
+ */
+const miniValues: ReadValues = (json, other) => {
+  const boardOf = (side: unknown) => {
+    const board = (side as { board?: unknown } | null)?.board;
+    return Array.isArray(board) ? (board as MiniBoardEntry[]) : [];
+  };
+  const [mine, theirs] = [boardOf(json), boardOf(other)];
+  const apart = (from: MiniBoardEntry[], to: MiniBoardEntry[]) => {
+    const kept = new Set(to.map((entry) => JSON.stringify(entry)));
+    return from.filter((entry) => !kept.has(JSON.stringify(entry)));
+  };
+  const own = apart(mine, theirs);
+  const more = apart(theirs, mine).length;
+  const said = own.length === 0 && more === 0 ? mine : own;
+  return {
+    ...plainValues(json, other),
+    board:
+      said.length > 0
+        ? said.map(boardEntryWords).join("；")
+        : mine.length === 0
+          ? "没有"
+          : more > 1
+            ? "没有这几条"
+            : "没有这条",
+  };
+};
+
+/** The settings whose changes share one table (admin/setting-changes.ts). */
+const keptSource = (
+  type: Exclude<AdminSettingKind, "attempt_rate_limits">,
+  read: ReadValues = plainValues,
+  moved?: Moved,
+) =>
+  settingsSource(
+    type,
+    `(SELECT id,actor_user_id,previous_version,next_version,previous,next,created_at
+      FROM setting_changes WHERE kind='${type}')`,
+    read,
+    moved,
+  );
 
 const NO_VERSIONS = "0 AS previous_version,0 AS next_version";
 const nothing = { before: {}, after: {} };
 
 /**
- * Each kind of change from its own table, merged newest first. The four
- * settings tables, 判定器广场 and 施工 go by their time indexes. The three
- * 停用 and 三方积分 have none on when the 站长 did it, so they are read
- * through once a page: a 类型 leaves the others out.
+ * What the 站长 did to someone's 🐟额, from the ledger it was written in.
+ * `row` is that ledger's part of the SELECT: whose, what, how much, why.
+ */
+const balanceSource = (
+  type:
+    | "balance_adjustment"
+    | "topup_confirm"
+    | "withdrawal_release"
+    | "plus_cancel",
+  row: string,
+  from: string,
+  moves: Record<string, string> = {},
+): Source => ({
+  type,
+  columns: "c.user_id,c.action,c.amount_minor,c.reason,c.username,c.name",
+  table: `(SELECT ${row},w.username,w.display_name AS name FROM ${from})`,
+  search: (q) =>
+    wordSearch(q, ["c.name", "c.username", "c.reason"], "c.user_id", moves),
+  values: (row) => ({
+    ...nothing,
+    balance: {
+      userId: String(row.user_id),
+      name: String(row.name),
+      action: String(row.action) as NonNullable<
+        AdminAuditEntry["balance"]
+      >["action"],
+      amountMinor: row.amount_minor == null ? null : asInt(row.amount_minor),
+      reason: text(row.reason),
+    },
+  }),
+});
+
+/**
+ * Each kind of change from its own table, merged newest first, each by an
+ * index on when the 站长 did it: a partial one where the table holds what
+ * others did too. Those are used only while the WHERE here says the
+ * index's own condition (0089), word for word and not bound.
  */
 const SOURCES: Source[] = [
   {
@@ -285,6 +409,47 @@ const SOURCES: Source[] = [
     "share_quota_settings",
     "share_quota_setting_changes",
     shareQuotaAuditValues,
+  ),
+  // Its first save has nothing before it (platform-app.ts), and says all of
+  // its values.
+  keptSource(
+    "platform_app",
+    plainValues,
+    (key) =>
+      `json_extract(c.previous,'$.${key}') IS NOT json_extract(c.next,'$.${key}')`,
+  ),
+  keptSource("notice_settings"),
+  keptSource("mini_settings", miniValues),
+  keptSource("personal_token_settings"),
+  keptSource("points_settings"),
+  // 🐟额 (docs/balance-design.md §7), each from its own ledger.
+  balanceSource(
+    "balance_adjustment",
+    `a.id,a.actor_user_id,a.created_at,${NO_VERSIONS},a.user_id,
+      a.direction AS action,a.amount_minor,a.reason`,
+    "balance_adjustments a JOIN users w ON w.id=a.user_id",
+    ADMIN_BALANCE_MOVES,
+  ),
+  // What arrived, after the fee.
+  balanceSource(
+    "topup_confirm",
+    `t.id,t.credited_by_user_id AS actor_user_id,t.credited_at AS created_at,${NO_VERSIONS},
+      t.user_id,'confirm' AS action,t.credit_minor AS amount_minor,t.credit_reason AS reason`,
+    "balance_topups t JOIN users w ON w.id=t.user_id WHERE t.credited_by='admin'",
+  ),
+  // What went back to them, the fee with it.
+  balanceSource(
+    "withdrawal_release",
+    `r.withdrawal_id AS id,r.actor_user_id,r.created_at,${NO_VERSIONS},
+      l.user_id,'release' AS action,l.amount_minor,r.reason`,
+    `balance_withdrawal_releases r JOIN balance_locks l ON l.withdrawal_id=r.withdrawal_id
+      JOIN users w ON w.id=l.user_id`,
+  ),
+  balanceSource(
+    "plus_cancel",
+    `e.id,e.actor_user_id,e.created_at,${NO_VERSIONS},
+      e.user_id,'cancel_plus' AS action,NULL AS amount_minor,e.reason`,
+    "balance_member_ends e JOIN users w ON w.id=e.user_id",
   ),
   // 停用 of a 代码判定红包 (07 §10): kept on the 红包's own code row.
   {
@@ -381,6 +546,38 @@ const SOURCES: Source[] = [
         reason: text(row.stop_reason),
       },
     }),
+  },
+  // 站长停用别人的个人令牌: kept on the token's row; one's own stop is not here.
+  {
+    type: "token_stop",
+    columns: "c.user_id,c.name,c.reason,c.username,c.owner",
+    table: `(SELECT k.id,k.revoked_by_user_id AS actor_user_id,k.revoked_at AS created_at,
+      ${NO_VERSIONS},k.user_id,k.name,k.revoke_reason AS reason,w.username,w.display_name AS owner
+      FROM personal_tokens k JOIN users w ON w.id=k.user_id
+      WHERE k.revoked_by_user_id IS NOT NULL)`,
+    search: (q) =>
+      wordSearch(
+        q,
+        ["c.owner", "c.username", "c.name", "c.reason"],
+        "c.user_id",
+      ),
+    values: (row) => ({
+      ...nothing,
+      token: {
+        ownerId: String(row.user_id),
+        ownerName: String(row.owner),
+        name: String(row.name),
+        reason: text(row.reason),
+      },
+    }),
+  },
+  // 暂停付款 (admin/payment-pause.ts); going on again is a command.
+  {
+    type: "payment_pause",
+    columns: "c.reason",
+    table: "platform_control_changes",
+    search: (q) => wordSearch(q, ["c.reason"], "c.id"),
+    values: (row) => ({ ...nothing, pause: { reason: String(row.reason) } }),
   },
   // 停用附带网页 (docs/attached-page-design.md): kept on the 红包's row.
   {

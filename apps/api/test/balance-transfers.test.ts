@@ -14,6 +14,7 @@ import { type BalanceRecordFilter, listRecords } from "../src/balance/ledger";
 import { createDb } from "../src/db/client";
 import { sessions, users } from "../src/db/schema";
 import type { ApiBindings } from "../src/env";
+import { codeHongbaoAccess } from "../src/judge/check";
 import { runMerchantCycle } from "../src/payments/scheduler";
 import { sha256Hex } from "../src/security/crypto";
 
@@ -1313,4 +1314,195 @@ describe("🐟额 PLUS", () => {
     const me = await call("GET", "/me", friend);
     expect(me.json).toMatchObject({ user: { linuxDoId: friend.externalId } });
   });
+
+  it("cancelled, stops 转账 by page and by key at once, and leaves the 🐟, 转出 and what was sent", async () => {
+    const { admin, sender, friend, credit, platformId, settingsVersion } =
+      await openTransfers();
+    const { key, token } = await newKey(sender);
+    const send = (body: Record<string, unknown> = {}) =>
+      call("POST", "/me/balance/transfers", sender, {
+        requestId: crypto.randomUUID(),
+        ...to(friend),
+        destination: "balance",
+        amount: "1.00",
+        ...body,
+      });
+    const queued = await send({ destination: "credit", amount: "5.00" });
+    expect(queued.status).toBe(200);
+    const kept = await account(sender.id);
+    expect(await codeHongbaoAccess(bindings(), sender.id)).toMatchObject({
+      openLimit: 30,
+      deployLimit: 10,
+    });
+
+    const cancelled = await call(
+      "POST",
+      `/admin/balance/users/${sender.id}/cancel-plus`,
+      admin,
+      { reason: "测试" },
+    );
+    expect(cancelled.status).toBe(200);
+    expect(await account(sender.id)).toEqual(kept);
+    // The way to the key stays on 🐟额's page while it works.
+    expect((await call("GET", "/me/balance", sender)).json).toMatchObject({
+      access: { transfer: false, keys: true },
+    });
+    const page = await send();
+    expect(page.status).toBe(403);
+    expect(page.json).toMatchObject({
+      error: { code: "TRANSFER_NOT_ALLOWED" },
+    });
+    const byKey = { outTransferNo: "order-1", ...to(friend), amount: "1.00" };
+    expect(
+      (await open("POST", "/balance/transfers", token, byKey)).json,
+    ).toMatchObject({ error: { code: "TRANSFER_NOT_ALLOWED" } });
+    expect(
+      (
+        await open("POST", "/balance/transfers/batch", token, {
+          transfers: [byKey],
+        })
+      ).json,
+    ).toMatchObject({ error: { code: "TRANSFER_NOT_ALLOWED" } });
+    expect(
+      (
+        await call("POST", "/me/balance/api-keys", sender, {
+          name: "又一个",
+          dailyLimit: null,
+        })
+      ).status,
+    ).toBe(403);
+    expect(await codeHongbaoAccess(bindings(), sender.id)).toMatchObject({
+      openLimit: 3,
+      deployLimit: 2,
+    });
+
+    // The key still reads, and says why it cannot send.
+    expect((await open("GET", "/balance", token)).json).toMatchObject({
+      available: "45.00",
+      canTransfer: false,
+      reason: "TRANSFER_NOT_ALLOWED",
+    });
+    expect(
+      (await call("GET", `/me/balance/api-keys/${key.id}`, sender)).json,
+    ).toMatchObject({ key: { status: "active" } });
+    // What waited in line is sent all the same, and 转出 is anyone's.
+    await cycle(platformId);
+    await cycle(platformId);
+    expect(credit.sent).toHaveLength(1);
+    expect(
+      (
+        await call("POST", "/me/balance/withdrawals", sender, {
+          requestId: crypto.randomUUID(),
+          settingsVersion,
+          by: "debit",
+          amount: "2.00",
+        })
+      ).status,
+    ).toBe(200);
+
+    // Opened again, the same key sends again.
+    const invited = await call("POST", "/me/balance/invites", admin, {
+      username: sender.username,
+    });
+    const link = (invited.json as { url: string }).url.split("/invite/")[1];
+    expect((await call("POST", `/invites/${link}/accept`, sender)).status).toBe(
+      200,
+    );
+    expect(
+      (await open("POST", "/balance/transfers", token, byKey)).status,
+    ).toBe(200);
+
+    // With PLUS the way is always there; without it, not for a stopped key.
+    await call("POST", `/me/balance/api-keys/${key.id}/revoke`, sender);
+    expect((await call("GET", "/me/balance", sender)).json).toMatchObject({
+      access: { transfer: true, keys: true },
+    });
+    await call("POST", `/admin/balance/users/${sender.id}/cancel-plus`, admin, {
+      reason: "又一次",
+    });
+    expect((await call("GET", "/me/balance", sender)).json).toMatchObject({
+      access: { transfer: false, keys: false },
+    });
+  });
+
+  // The site sends a batch again whole when the connection was cut. A 403
+  // for all of it would read as nothing sent, and those people be paid twice.
+  it.each([
+    {
+      how: "the owner's PLUS is cancelled",
+      code: "TRANSFER_NOT_ALLOWED",
+      stop: ({ admin, sender }: { admin: Actor; sender: Actor }) =>
+        call("POST", `/admin/balance/users/${sender.id}/cancel-plus`, admin, {
+          reason: "测试",
+        }),
+    },
+    {
+      how: "转账 is switched off",
+      code: "TRANSFER_DISABLED",
+      stop: async ({ admin }: { admin: Actor }) => {
+        const { settings } = (
+          await call("GET", "/admin/balance/settings", admin)
+        ).json as { settings: { version: number } & Record<string, unknown> };
+        return call("PATCH", "/admin/balance/settings", admin, {
+          expectedVersion: settings.version,
+          topupEnabled: settings.topupEnabled,
+          withdrawEnabled: settings.withdrawEnabled,
+          topupFeePercent: settings.topupFeePercent,
+          withdrawFeePercent: settings.withdrawFeePercent,
+          withdrawMaxMinor: settings.withdrawMaxMinor,
+          transferEnabled: false,
+        });
+      },
+    },
+  ])(
+    "a batch sent again once $how: the made ones come back, the rest are refused one by one",
+    async ({ code, stop }) => {
+      const opened = await openTransfers();
+      const { sender, friend } = opened;
+      const { token } = await newKey(sender);
+      const { token: otherKey } = await newKey(sender);
+      const batch = (key: string, numbers: string[], dryRun?: boolean) =>
+        open("POST", "/balance/transfers/batch", key, {
+          transfers: numbers.map((outTransferNo) => ({
+            outTransferNo,
+            ...to(friend),
+            amount: "3.00",
+          })),
+          dryRun,
+        });
+      type Results = {
+        results: { transfer?: { id: string }; error?: { code: string } }[];
+      };
+      // As many as one batch takes, and only the first two got through.
+      const all = Array.from({ length: 100 }, (_, index) => `b-${index + 1}`);
+      const first = await batch(token, all.slice(0, 2));
+      expect(first.status).toBe(200);
+      const made = (first.json as Results).results;
+      expect((await stop(opened)).status).toBe(200);
+      const sent = await account(sender.id);
+      expect(sent).toMatchObject({ available: 4400 });
+
+      for (const dryRun of [false, true]) {
+        const again = await batch(token, all, dryRun);
+        expect(again.status).toBe(200);
+        const { results } = again.json as Results;
+        expect(results).toHaveLength(100);
+        expect(results.slice(0, 2)).toEqual(made);
+        for (const result of results.slice(2))
+          expect(result).toMatchObject({ error: { code } });
+      }
+      expect(await account(sender.id)).toEqual(sent);
+      expect(await account(friend.id)).toMatchObject({ available: 600 });
+
+      // None of them made with this key: refused whole, as it was.
+      for (const refused of [
+        await batch(token, all.slice(2)),
+        await batch(otherKey, all),
+      ]) {
+        expect(refused.status).toBe(403);
+        expect(refused.json).toMatchObject({ error: { code } });
+        expect(refused.json).not.toHaveProperty("results");
+      }
+    },
+  );
 });

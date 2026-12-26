@@ -874,6 +874,7 @@ export function TransferDetailDialog({
   onClose,
   onOpen,
   returnFrom,
+  back,
   onTransfer,
 }: {
   user: SessionUser;
@@ -886,6 +887,8 @@ export function TransferDetailDialog({
    * over a key's own list, which has none received.
    */
   returnFrom?: { availableMinor: number; enabled: boolean };
+  /** `none` where the address opens it (see WindowDialog). */
+  back?: "layer" | "none";
   /**
    * Those who may 转账 now: opens it for the other person, once this has
    * closed. Not given over a key's own list, dialogs deep already.
@@ -934,6 +937,7 @@ export function TransferDetailDialog({
     <ConfirmDialog
       open={id !== null}
       onClose={onClose}
+      back={back}
       onClosed={() => {
         kept.current = null;
         last.current = undefined;

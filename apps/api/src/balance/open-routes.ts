@@ -94,12 +94,31 @@ function wake(c: OpenContext, taskIds: string[]) {
     );
 }
 
-/** A whole batch is refused before any of it: who sends, and the switch. */
-async function requireTransferring(env: ApiBindings, ownerId: string) {
-  if (!(await transferAccess(env, ownerId)).allowed)
+/**
+ * A whole batch is refused before any of it: who sends, and the switch.
+ * Not when some of its numbers were 转账 already: it is one sent again
+ * after the connection was cut, and a 403 for all of it reads as nothing
+ * sent, so the site would pay those people twice. It is then answered one
+ * by one: the made ones as they were, each of the rest with the refusal.
+ */
+async function requireTransferring(
+  env: ApiBindings,
+  key: { id: string; user_id: string },
+  outTransferNos: string[],
+) {
+  const allowed = (await transferAccess(env, key.user_id)).allowed;
+  if (allowed && (await readBalanceSettings(env)).transferEnabled) return;
+  // One list, not a value for each number: D1 binds 100 at most.
+  const made = await env.DB.prepare(
+    `SELECT 1 FROM balance_transfers WHERE api_key_id=?
+      AND out_transfer_no IN (SELECT value FROM json_each(?)) LIMIT 1`,
+  )
+    .bind(key.id, JSON.stringify(outTransferNos))
+    .first();
+  if (made) return;
+  if (!allowed)
     balanceError(403, "TRANSFER_NOT_ALLOWED", "开通🐟额 PLUS 才能转账。");
-  if (!(await readBalanceSettings(env)).transferEnabled)
-    balanceError(403, "TRANSFER_DISABLED", "转账暂时关闭");
+  balanceError(403, "TRANSFER_DISABLED", "转账暂时关闭");
 }
 
 const transferBody = bodyLimit({
@@ -175,7 +194,11 @@ export const openRoutes = new Hono<ApiContext>()
     const parsed = openTransferBatchSchema.safeParse(await jsonBody(c));
     if (!parsed.success) throw new RequestIssuesError(issuesOf(parsed.error));
     const { transfers, dryRun } = parsed.data;
-    await requireTransferring(c.env, key.user_id);
+    await requireTransferring(
+      c.env,
+      key,
+      transfers.map((item) => item.outTransferNo),
+    );
     if (!dryRun) {
       const use = await keyMinuteUse(c.env, key.id);
       if (use.remaining < transfers.length)

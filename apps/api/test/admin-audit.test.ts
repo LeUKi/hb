@@ -2,17 +2,22 @@ import { env } from "cloudflare:test";
 import {
   ADMIN_SETTING_LABELS,
   type AdminAuditEntry,
+  type AdminAuditKind,
   type AdminCursorList,
   type AdminSettingKind,
+  adminAuditKindsOf,
+  type MiniBoardEntry,
 } from "@hb/contracts";
-import { beforeAll, describe, expect, it } from "vitest";
+import { beforeAll, describe, expect, it, vi } from "vitest";
 import { app } from "../src/app";
+import { savePlatformApp } from "../src/balance/platform-app";
 import type { ApiBindings } from "../src/env";
 import { type Actor, actor, bindings, origin } from "./code-fixtures";
 
 // 网站管理 · 操作记录 (redesign/07 §10): its 类型 by kind and by group, its
-// search over what was changed, the days, and that every setting kept in a
-// change reaches the page with a name.
+// search over what was changed, the days, what it reads from other ledgers,
+// that every setting kept in a change reaches the page with a name, and that
+// each kind is read by an index.
 
 let admin: Actor;
 let adminEnv: ApiBindings;
@@ -55,6 +60,34 @@ const changed = (
       at,
     )
     .run();
+
+/** One row, its columns the keys. */
+const insert = (table: string, row: Record<string, string | number | null>) => {
+  const columns = Object.keys(row);
+  return env.DB.prepare(
+    `INSERT INTO ${table} (${columns.join(",")}) VALUES (${columns.map(() => "?").join(",")})`,
+  )
+    .bind(...Object.values(row))
+    .run();
+};
+
+/** The same of a kind that shares setting_changes. */
+const kept = (
+  kind: AdminSettingKind,
+  previous: Record<string, unknown>,
+  next: Record<string, unknown>,
+  at: number,
+) =>
+  insert("setting_changes", {
+    id: crypto.randomUUID(),
+    kind,
+    actor_user_id: admin.id,
+    previous_version: 1,
+    next_version: 2,
+    previous: JSON.stringify(previous),
+    next: JSON.stringify(next),
+    created_at: at,
+  });
 
 /** A 施工 item and one move on it, as their tables keep them. */
 async function moved(
@@ -230,11 +263,13 @@ describe("操作记录", () => {
         },
         adminEnv,
       );
+      type Settings = Record<string, unknown> & { version: number };
       const read = (await response.json()) as {
-        settings: Record<string, unknown> & { version: number };
+        settings: Settings;
+        pace?: Settings;
       };
       expect(response.status, JSON.stringify(read)).toBe(200);
-      return read.settings;
+      return read.pace ?? read.settings;
     };
     const {
       version,
@@ -263,13 +298,11 @@ describe("操作记录", () => {
       raiseEnabled: !money.raiseEnabled,
       expectedVersion: money.version,
     });
-    const tables: [Exclude<AdminSettingKind, "attempt_rate_limits">, string][] =
-      [
-        ["judge_settings", "judge_setting_changes"],
-        ["share_quota_settings", "share_quota_setting_changes"],
-        ["balance_settings", "balance_setting_changes"],
-      ];
-    for (const [type, table] of tables) {
+    for (const [type, table] of [
+      ["judge_settings", "judge_setting_changes"],
+      ["share_quota_settings", "share_quota_setting_changes"],
+      ["balance_settings", "balance_setting_changes"],
+    ] as const) {
       const kept = JSON.parse(
         (await env.DB.prepare(
           `SELECT next FROM ${table} ORDER BY created_at DESC, id DESC LIMIT 1`,
@@ -286,6 +319,614 @@ describe("操作记录", () => {
       expect(
         shown.filter((key) => !(key in ADMIN_SETTING_LABELS[type])),
       ).toEqual([]);
+    }
+
+    // Those that share one table: each save keeps all of its settings, and
+    // all of them have a name.
+    const pace = await call("GET", "notifications/pace");
+    await call("PATCH", "notifications/pace", {
+      anyGapSeconds: Number(pace.anyGapSeconds) + 1,
+      samePersonGapSeconds: pace.samePersonGapSeconds,
+      linuxDoDailyCap: pace.linuxDoDailyCap,
+      cloudflareMonthlyCap: pace.cloudflareMonthlyCap,
+      expectedVersion: pace.version,
+    });
+    const mini = await call("GET", "mini");
+    await call("PATCH", "mini", {
+      noticesOn: !mini.noticesOn,
+      kinds: mini.kinds,
+      sendOn: mini.sendOn,
+      board: mini.board,
+      expectedVersion: mini.version,
+    });
+    const tokens = await call("GET", "personal-tokens");
+    await call("PATCH", "personal-tokens/settings", {
+      enabled: !tokens.enabled,
+      expectedVersion: tokens.version,
+    });
+    const points = await call("GET", "points");
+    await call("PATCH", "points/settings", {
+      enabled: !points.enabled,
+      version: points.version,
+    });
+    const secret = "platform-secret-key";
+    const made = await savePlatformApp(adminEnv, admin.id, {
+      requestId: crypto.randomUUID(),
+      label: "🐟额",
+      clientId: "hb_audit_platform",
+      secret,
+    });
+    for (const type of [
+      "platform_app",
+      "notice_settings",
+      "mini_settings",
+      "personal_token_settings",
+      "points_settings",
+    ] as const) {
+      const { items } = (await audit({ type })).body;
+      const names = Object.keys(ADMIN_SETTING_LABELS[type]).sort();
+      expect(Object.keys(items[0]?.after ?? {}).sort(), type).toEqual(names);
+      if (type !== "platform_app")
+        expect(Object.keys(items[0]?.before ?? {}).sort(), type).toEqual(names);
+    }
+    // The platform app's first save has nothing before it.
+    expect((await audit({ type: "platform_app" })).body.items).toMatchObject([
+      {
+        actorUserId: admin.id,
+        previousVersion: 0,
+        before: {},
+        after: {
+          label: "🐟额",
+          clientId: "hb_audit_platform",
+          credentialVersion: 1,
+        },
+      },
+    ]);
+    await savePlatformApp(adminEnv, admin.id, {
+      requestId: crypto.randomUUID(),
+      version: made.version,
+      label: "🐟额 平台",
+      clientId: "hb_audit_platform",
+    });
+    const apps = await audit({ type: "platform_app" });
+    expect(apps.body.items).toHaveLength(2);
+    expect(
+      apps.body.items.find((entry) => entry.previousVersion > 0),
+    ).toMatchObject({
+      before: { label: "🐟额", credentialVersion: 1 },
+      after: { label: "🐟额 平台", credentialVersion: 1 },
+    });
+    expect(JSON.stringify(apps.body)).not.toContain(secret);
+    // Its first save is found by each value it says; the rename by its own.
+    for (const [q, versions] of [
+      ["Client ID", [0]],
+      ["密钥", [0]],
+      ["名称", [0, 1]],
+    ] as const) {
+      const { items } = (await audit({ type: "platform_app", q })).body;
+      expect(items.map((entry) => entry.previousVersion).sort(), q).toEqual(
+        versions,
+      );
+    }
+  });
+
+  it("says of 公告 only what one side has and the other does not", async () => {
+    const at = day + 10 * DAY;
+    const board = (id: string, more: Partial<MiniBoardEntry> = {}) => ({
+      id,
+      places: ["home"],
+      text: `公告 ${id}`,
+      label: "",
+      to: "",
+      maxVersion: null,
+      on: true,
+      ...more,
+    });
+    const [a, b, c] = [board("甲"), board("乙"), board("丙")];
+    const plain = (id: string) => `「公告 ${id}」（小程序首页）`;
+    const button = { label: "去看看", to: "/magic" };
+    const cases: [unknown[], unknown[], string, string][] = [
+      [[], [a], "没有", plain("甲")],
+      // Another one stays: that there was none would be untrue.
+      [[a], [a, b], "没有这条", plain("乙")],
+      [[a, b], [a], plain("乙"), "没有这条"],
+      [[a], [a, b, c], "没有这几条", `${plain("乙")}；${plain("丙")}`],
+      [[a], [], plain("甲"), "没有"],
+      // Where its button goes, alone.
+      [
+        [a, board("乙", button)],
+        [a, board("乙", { ...button, to: "/square" })],
+        "「公告 乙」（小程序首页，按钮“去看看”打开 /magic）",
+        "「公告 乙」（小程序首页，按钮“去看看”打开 /square）",
+      ],
+      [
+        [],
+        [
+          board("丁", {
+            ...button,
+            places: ["home", "hongbao"],
+            maxVersion: "0.3.0",
+            on: false,
+          }),
+        ],
+        "没有",
+        "「公告 丁」（小程序首页、每个红包下面，按钮“去看看”打开 /magic，只给 0.3.0 和更早的小程序看，先不显示）",
+      ],
+      // The same ones in a new order.
+      [
+        [a, b],
+        [b, a],
+        `${plain("甲")}；${plain("乙")}`,
+        `${plain("乙")}；${plain("甲")}`,
+      ],
+    ];
+    for (const [n, [previous, next]] of cases.entries())
+      await kept(
+        "mini_settings",
+        { noticesOn: true, board: previous },
+        { noticesOn: true, board: next },
+        at + n,
+      );
+    // 开放小程序通知 alone: its 公告 stand as they were, on both sides.
+    await kept(
+      "mini_settings",
+      { noticesOn: true, board: [a, b] },
+      { noticesOn: false, board: [a, b] },
+      at + cases.length,
+    );
+    const { body } = await audit({
+      type: "mini_settings",
+      from: String(at),
+      to: String(at + DAY - 1),
+    });
+    const [switched, ...said] = body.items;
+    expect(switched?.before.board).toBe(switched?.after.board);
+    expect(
+      said.reverse().map(({ before, after }) => [before.board, after.board]),
+    ).toEqual(cases.map(([, , before, after]) => [before, after]));
+    // 公告 finds those that moved one, and not the switch.
+    expect(
+      (await audit({ q: "公告", from: String(at), to: String(at + DAY - 1) }))
+        .body.total,
+    ).toBe(cases.length);
+  });
+
+  it("finds a setting that shares its table by its name, and takes nearly every kind at once", async () => {
+    const at = day + 12 * DAY;
+    const pace = { anyGapSeconds: 20, cloudflareMonthlyCap: 3000 };
+    await kept("notice_settings", pace, { ...pace, anyGapSeconds: 30 }, at);
+    await kept(
+      "notice_settings",
+      { ...pace, anyGapSeconds: 30 },
+      { cloudflareMonthlyCap: 100, anyGapSeconds: 30 },
+      at + 1,
+    );
+    await kept(
+      "points_settings",
+      { enabled: false },
+      { enabled: true },
+      at + 2,
+    );
+    const range = { from: String(at), to: String(at + DAY - 1) };
+    const found = async (q: string) =>
+      (await audit({ ...range, q })).body.items.map((entry) => entry.after);
+    expect(await found("任意两封")).toEqual([
+      { anyGapSeconds: 30, cloudflareMonthlyCap: 3000 },
+    ]);
+    expect(await found("三方积分红包")).toEqual([{ enabled: true }]);
+    expect(await found("私信通知")).toHaveLength(2);
+    // All but one of them picked in 筛选, by name.
+    const kinds = (adminAuditKindsOf("all") ?? []).filter(
+      (kind) => kind !== "points_settings",
+    );
+    const most = await audit({ ...range, type: kinds.join(",") });
+    expect(most.status).toBe(200);
+    expect(most.body.total).toBe(2);
+  });
+
+  it("reads what was done to someone's 🐟额, tokens and payments from their own ledgers", async () => {
+    const at = day + 20 * DAY;
+    const person = await actor();
+    const username = `mark_${person.id.slice(0, 8)}`;
+    await env.DB.prepare(
+      "UPDATE users SET display_name='小满',username=? WHERE id=?",
+    )
+      .bind(username, person.id)
+      .run();
+    const adjust = (
+      userId: string,
+      direction: string,
+      amount: number,
+      reason: string,
+      created: number,
+    ) =>
+      insert("balance_adjustments", {
+        id: crypto.randomUUID(),
+        user_id: userId,
+        direction,
+        amount_minor: amount,
+        reason,
+        actor_user_id: admin.id,
+        request_id: crypto.randomUUID(),
+        request_digest: "digest",
+        created_at: created,
+      });
+    await adjust(person.id, "add", 1200, "活动补偿", at);
+    await adjust(person.id, "deduct", 500, "多发了", at + 1);
+    await adjust(admin.id, "add", 10_000, "给自己补加", at + 2);
+
+    // One 转入 confirmed by hand, 12% kept back, and one that arrived.
+    const merchantId = crypto.randomUUID();
+    await insert("merchants", {
+      id: merchantId,
+      author_id: admin.id,
+      request_id: merchantId,
+      request_digest: "digest",
+      client_id: "hb_audit_ledgers",
+      label: "🐟额",
+      mode: "real",
+      kind: "platform",
+      usage_status: "legacy",
+      created_at: at,
+      updated_at: at,
+    });
+    const amounts = {
+      debit_minor: 1000,
+      fee_minor: 120,
+      credit_minor: 880,
+      fee_percent: 12,
+      settings_version: 1,
+      request_digest: "digest",
+    };
+    const topup = async (by: "admin" | "auto", credited: number) => {
+      const id = crypto.randomUUID();
+      await insert("balance_topups", {
+        ...amounts,
+        id,
+        user_id: person.id,
+        merchant_id: merchantId,
+        client_id: "hb_audit_ledgers",
+        credential_version: 1,
+        business_no: `in_${id}`,
+        order_name: "转入",
+        return_url: origin,
+        status: "credited",
+        request_id: id,
+        created_at: at,
+        credited_at: credited,
+        credited_by: by,
+        credited_by_user_id: by === "admin" ? admin.id : null,
+        credit_reason: by === "admin" ? "Credit 后台核对过" : null,
+        updated_at: credited,
+      });
+      return id;
+    };
+    const topupId = await topup("admin", at + 3);
+    await topup("auto", at + 4);
+
+    // A 转出 Credit refused two hours ago and knows no order of.
+    const withdrawalId = crypto.randomUUID();
+    const taskId = crypto.randomUUID();
+    const asked = at + 5 - 3 * 3_600_000;
+    await insert("balance_withdrawals", {
+      ...amounts,
+      id: withdrawalId,
+      user_id: person.id,
+      merchant_id: merchantId,
+      client_id: "hb_audit_ledgers",
+      business_no: `out_${withdrawalId}`,
+      recipient_id: person.externalId,
+      recipient_username: username,
+      request_id: withdrawalId,
+      created_at: asked,
+      updated_at: asked,
+    });
+    await insert("balance_locks", {
+      id: crypto.randomUUID(),
+      user_id: person.id,
+      purpose: "withdrawal",
+      withdrawal_id: withdrawalId,
+      amount_minor: 1000,
+      remaining_minor: 1000,
+      created_at: asked,
+      updated_at: asked,
+    });
+    await insert("payment_tasks", {
+      id: taskId,
+      source: "withdrawal",
+      withdrawal_id: withdrawalId,
+      merchant_id: merchantId,
+      client_id: "hb_audit_ledgers",
+      business_no: `out_${withdrawalId}`,
+      recipient_id: person.externalId,
+      recipient_username: username,
+      amount_minor: 1000,
+      mode: "real",
+      recovery_policy: "withdrawal_same_order_v1",
+      parameter_digest: "0".repeat(64),
+      next_run_at: asked,
+      created_at: asked,
+      updated_at: asked,
+    });
+    const attempt = async (
+      operation: "send" | "query",
+      finished: number,
+      more: Record<string, string | number>,
+    ) => {
+      const id = crypto.randomUUID();
+      await insert("payment_attempts", {
+        id,
+        task_id: taskId,
+        token: id,
+        operation,
+        credential_version: 1,
+        started_at: finished - 1,
+        finished_at: finished,
+        ...more,
+      } as Record<string, string | number>);
+      return id;
+    };
+    await attempt("send", at + 5 - 2 * 3_600_000, {
+      outcome: "rejected",
+      reason: "recipient",
+      http_status: 400,
+      no_order_evidence: "protocol_rejection_v1",
+    });
+    const lookupId = await attempt("query", at + 4, {
+      outcome: "unknown",
+      reason: "checking_not_found",
+      http_status: 404,
+    });
+    await env.DB.prepare(
+      `UPDATE payment_tasks SET status='reconciling',unknown_outcome=1,send_block_reason='recipient',
+        attempt_count=1,queried_send_count=1,queried_recovery_version=recovery_version WHERE id=?`,
+    )
+      .bind(taskId)
+      .run();
+    await insert("balance_withdrawal_releases", {
+      withdrawal_id: withdrawalId,
+      task_id: taskId,
+      lookup_attempt_id: lookupId,
+      refusal: "recipient",
+      actor_user_id: admin.id,
+      reason: "Credit 站查过没有订单",
+      created_at: at + 5,
+    });
+
+    await insert("balance_members", { user_id: person.id, created_at: at });
+    await insert("balance_member_ends", {
+      id: crypto.randomUUID(),
+      user_id: person.id,
+      since: at,
+      actor_user_id: admin.id,
+      reason: "转卖名额",
+      created_at: at + 6,
+    });
+
+    // A token the 站长 stopped, and one its owner did.
+    const token = (name: string, revoked: number, byAdmin: boolean) =>
+      insert("personal_tokens", {
+        id: crypto.randomUUID(),
+        user_id: person.id,
+        name,
+        token_hash: crypto.randomUUID(),
+        last_four: "ab12",
+        created_at: at,
+        expires_at: at + 90 * DAY,
+        revoked_at: revoked,
+        revoked_by_user_id: byAdmin ? admin.id : null,
+        revoke_reason: byAdmin ? "请求太多" : null,
+      });
+    await token("备份脚本", at + 7, true);
+    await token("自己停的", at + 8, false);
+
+    // It is written as the switch goes off (0089): on to begin with.
+    await env.DB.prepare(
+      "UPDATE platform_controls SET allow_real_send=1,version=version+1 WHERE id='global'",
+    ).run();
+    await env.DB.prepare(
+      `INSERT INTO platform_control_changes (id,actor_user_id,reason,previous_version,next_version,created_at)
+       SELECT ?,?,'核对账目',version,version+1,? FROM platform_controls WHERE id='global'`,
+    )
+      .bind(crypto.randomUUID(), admin.id, at + 9)
+      .run();
+
+    const read = async (query: Record<string, string> = {}) =>
+      (await audit({ from: String(at), to: String(at + DAY - 1), ...query }))
+        .body;
+    const whose = { userId: person.id, name: "小满" };
+    const all = await read();
+    expect(all.total).toBe(8);
+    expect(
+      all.items.map(({ type, balance, token, pause }) => ({
+        type,
+        ...balance,
+        ...token,
+        ...pause,
+      })),
+    ).toEqual([
+      { type: "payment_pause", reason: "核对账目" },
+      {
+        type: "token_stop",
+        ownerId: person.id,
+        ownerName: "小满",
+        name: "备份脚本",
+        reason: "请求太多",
+      },
+      {
+        type: "plus_cancel",
+        ...whose,
+        action: "cancel_plus",
+        amountMinor: null,
+        reason: "转卖名额",
+      },
+      // All that was locked for it, the fee with it.
+      {
+        type: "withdrawal_release",
+        ...whose,
+        action: "release",
+        amountMinor: 1000,
+        reason: "Credit 站查过没有订单",
+      },
+      // What arrived, after the fee.
+      {
+        type: "topup_confirm",
+        ...whose,
+        action: "confirm",
+        amountMinor: 880,
+        reason: "Credit 后台核对过",
+      },
+      {
+        type: "balance_adjustment",
+        userId: admin.id,
+        name: expect.any(String),
+        action: "add",
+        amountMinor: 10_000,
+        reason: "给自己补加",
+      },
+      {
+        type: "balance_adjustment",
+        ...whose,
+        action: "deduct",
+        amountMinor: 500,
+        reason: "多发了",
+      },
+      {
+        type: "balance_adjustment",
+        ...whose,
+        action: "add",
+        amountMinor: 1200,
+        reason: "活动补偿",
+      },
+    ]);
+    expect(all.items.every((entry) => entry.actorUserId === admin.id)).toBe(
+      true,
+    );
+    // The page opens the row itself by the entry's id.
+    expect(all.items[3]?.id).toBe(withdrawalId);
+    expect(all.items[4]?.id).toBe(topupId);
+
+    const kinds = async (query: Record<string, string>) =>
+      (await read(query)).items.map((entry) => entry.type);
+    const fish = [
+      "plus_cancel",
+      "withdrawal_release",
+      "topup_confirm",
+      "balance_adjustment",
+      "balance_adjustment",
+      "balance_adjustment",
+    ];
+    expect(await kinds({ type: "balance" })).toEqual(fish);
+    expect(await kinds({ type: "stops" })).toEqual([
+      "payment_pause",
+      "token_stop",
+    ]);
+    // One move by its name, not the other with it.
+    expect((await read({ q: "扣回" })).items).toMatchObject([
+      { balance: { action: "deduct" } },
+    ]);
+    expect(await kinds({ q: "补加" })).toHaveLength(2);
+    // All that was done to one person: by name, username or id.
+    for (const q of ["小满", username, person.id])
+      expect(await kinds({ q }), q).toEqual([
+        "token_stop",
+        ...fish.slice(0, 5),
+      ]);
+    for (const [q, kind] of [
+      ["备份脚本", "token_stop"],
+      ["核对账目", "payment_pause"],
+      ["后台核对", "topup_confirm"],
+      ["站查过没有订单", "withdrawal_release"],
+      ["转卖", "plus_cancel"],
+      ["确认到账", "topup_confirm"],
+    ] as const)
+      expect(await kinds({ q }), q).toEqual([kind]);
+  });
+
+  it("reads every kind by an index on when it was done, on the first page and from a cursor on", async () => {
+    const indexes: Record<AdminAuditKind, string> = {
+      attempt_rate_limits: "attempt_rate_limit_changes_time_idx",
+      balance_settings: "balance_setting_changes_time_idx",
+      judge_settings: "judge_setting_changes_time_idx",
+      share_quota_settings: "share_quota_setting_changes_time_idx",
+      platform_app: "setting_changes_kind_time_idx",
+      notice_settings: "setting_changes_kind_time_idx",
+      mini_settings: "setting_changes_kind_time_idx",
+      personal_token_settings: "setting_changes_kind_time_idx",
+      points_settings: "setting_changes_kind_time_idx",
+      balance_adjustment: "balance_adjustments_time_idx",
+      topup_confirm: "balance_topups_confirmed_idx",
+      withdrawal_release: "balance_withdrawal_releases_time_idx",
+      plus_cancel: "balance_member_ends_time_idx",
+      code_stop: "activity_code_stopped_idx",
+      page_stop: "activities_page_stopped_idx",
+      judge_square: "judge_square_changes_time_idx",
+      roadmap: "roadmap_changes_time_idx",
+      points: "points_events_admin_time_idx",
+      tip_stop: "tip_cards_admin_stopped_idx",
+      token_stop: "personal_tokens_admin_stopped_idx",
+      payment_pause: "platform_control_changes_time_idx",
+    };
+    // Their tables hold the 站长's own changes and nothing else: the first
+    // page, which counts them all, may read such a table through.
+    const own: AdminAuditKind[] = [
+      "attempt_rate_limits",
+      "balance_settings",
+      "judge_settings",
+      "share_quota_settings",
+      "balance_adjustment",
+      "withdrawal_release",
+      "plus_cancel",
+      "judge_square",
+      "roadmap",
+      "payment_pause",
+    ];
+    const statements: { sql: string; params: unknown[] }[] = [];
+    const prepare = env.DB.prepare.bind(env.DB);
+    const spy = vi
+      .spyOn(env.DB, "prepare")
+      .mockImplementation((sql: string) => {
+        const entry = { sql, params: [] as unknown[] };
+        statements.push(entry);
+        const statement = prepare(sql);
+        const bind = statement.bind.bind(statement);
+        statement.bind = (...values: unknown[]) => {
+          entry.params = values;
+          return bind(...values);
+        };
+        return statement;
+      });
+    const plan = async (query: Record<string, string>) => {
+      statements.length = 0;
+      expect((await audit(query)).status).toBe(200);
+      const read = statements.filter(({ sql }) =>
+        /AS actorDisplayName/.test(sql),
+      );
+      expect(read).toHaveLength(1);
+      const [{ sql, params } = { sql: "", params: [] }] = read;
+      return (
+        await prepare(`EXPLAIN QUERY PLAN ${sql}`)
+          .bind(...params)
+          .all<{ detail: string }>()
+      ).results.map((row) => row.detail);
+    };
+    try {
+      for (const type of adminAuditKindsOf("all") ?? [])
+        for (const cursor of [undefined, `${day}:${type}:x`]) {
+          if (!cursor && own.includes(type)) continue;
+          const steps = await plan({ type, ...(cursor ? { cursor } : {}) });
+          const said = `${type}${cursor ? ", next page" : ""}: ${steps.join(" | ")}`;
+          expect(steps.join("\n"), said).toContain(
+            `USING INDEX ${indexes[type]}`,
+          );
+          // `c` is the page's own rows, already chosen.
+          expect(
+            steps.filter((step) => /^SCAN (?!c$)\w+$/.test(step)),
+            said,
+          ).toEqual([]);
+        }
+    } finally {
+      spy.mockRestore();
     }
   });
 });
