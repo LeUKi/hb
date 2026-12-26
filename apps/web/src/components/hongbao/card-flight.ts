@@ -7,6 +7,19 @@ import {
   SpringMotion,
   type Values,
 } from "../../lib/spring";
+import {
+  box,
+  copyOf,
+  type Letter,
+  lettersOf,
+  move,
+  type Origin,
+  px,
+  reduced,
+  stage,
+  type Words,
+  wordsOf,
+} from "./flight-parts";
 
 /**
  * 点开 (docs/redesign/05 §12a): a card in 红包广场 grows into the cover of
@@ -32,24 +45,6 @@ const OVER = 40;
 /** The card's corner (HongbaoCard's Squircle). */
 const CARD_CORNER = 20;
 
-type Origin = { left: number; top: number };
-
-/** One character: its line, and where on it. */
-type Letter = { text: string; left: number; line: number };
-
-/** Words on one place: each character's line and where it begins. */
-type Words = {
-  element: HTMLElement;
-  text: string;
-  letters: Letter[];
-  left: number;
-  top: number;
-  size: number;
-  line: number;
-  /** Not all of it shows (…). */
-  cut: boolean;
-};
-
 type Spot = { left: number; top: number; size: number };
 
 /** One end of the way: the card, or the page. */
@@ -74,42 +69,6 @@ type Look = {
  */
 type Key = "p" | "seal" | "head" | "foot" | "fresh";
 type Along = (values: Values<Key>) => number;
-
-const smallestText = new Intl.Segmenter(undefined, { granularity: "grapheme" });
-
-function wordsOf(element: HTMLElement, origin: Origin): Words {
-  const style = getComputedStyle(element);
-  const box = element.getBoundingClientRect();
-  const line = Number.parseFloat(style.lineHeight);
-  const letters: Words["letters"] = [];
-  const range = document.createRange();
-  const texts = document.createTreeWalker(element, NodeFilter.SHOW_TEXT);
-  for (let node = texts.nextNode(); node; node = texts.nextNode())
-    for (const { segment, index } of smallestText.segment(
-      node.textContent ?? "",
-    )) {
-      range.setStart(node, index);
-      range.setEnd(node, index + segment.length);
-      const at = range.getBoundingClientRect();
-      letters.push({
-        text: segment,
-        left: at.left - origin.left,
-        line: Math.floor((at.top + at.height / 2 - box.top) / line),
-      });
-    }
-  return {
-    element,
-    text: element.textContent ?? "",
-    letters,
-    left: box.left - origin.left,
-    top: box.top - origin.top,
-    size: Number.parseFloat(style.fontSize),
-    line,
-    cut:
-      element.scrollHeight > element.clientHeight + line / 2 ||
-      element.scrollWidth > element.clientWidth + 1,
-  };
-}
 
 /** The card's look, or the page's; null when something is not there. */
 function lookOf(root: HTMLElement, origin: Origin): Look | null {
@@ -152,29 +111,6 @@ function lookOf(root: HTMLElement, origin: Origin): Look | null {
   };
 }
 
-const px = (value: number) => `${value.toFixed(2)}px`;
-const move = (x: number, y: number, scale = 1, scaleY = scale) =>
-  `translate(${px(x)},${px(y)}) scale(${scale.toFixed(5)},${scaleY.toFixed(5)})`;
-
-function box(className: string, style?: Partial<CSSStyleDeclaration>) {
-  const node = document.createElement("span");
-  node.className = className;
-  if (style) Object.assign(node.style, style);
-  return node;
-}
-
-/** A picture copied is there at once, not decoded again a frame later. */
-function copyOf(element: HTMLElement) {
-  const copy = element.cloneNode(true) as HTMLElement;
-  for (const node of [copy, ...copy.querySelectorAll("[id]")])
-    node.removeAttribute("id");
-  for (const picture of copy.querySelectorAll("img")) {
-    picture.loading = "eager";
-    picture.decoding = "sync";
-  }
-  return copy;
-}
-
 /**
  * The red of one that is over: what .hb-ended's filter makes of each colour
  * (saturate 0.18, brightness 0.92), worked out beforehand. As a filter it
@@ -199,19 +135,6 @@ function greyed(face: HTMLElement) {
   probe.remove();
 }
 
-/** Words of its own, drawn as `like` draws them, wherever it is put. */
-function lettersOf(text: string, like: Words) {
-  const style = getComputedStyle(like.element);
-  const node = box("hb-flight-words", {
-    font: style.font,
-    lineHeight: px(like.line),
-    letterSpacing: style.letterSpacing,
-    color: style.color,
-  });
-  node.textContent = text;
-  return node;
-}
-
 /**
  * One thing that travels, `inside` it as it is. Grey, that is `inside`'s
  * own: painted once with it, not worked out in every frame.
@@ -231,6 +154,8 @@ class Flight {
   private card: Look;
   private page: Look;
   private article: HTMLElement;
+  /** What it scrolls in, over the red while it travels. */
+  private scroller: HTMLElement | null;
   /** The card itself, its red hidden while this one is out. */
   private cardElement: HTMLElement | null = null;
   private to: "page" | "card";
@@ -252,6 +177,7 @@ class Flight {
     this.card = ends.card;
     this.page = ends.page;
     this.article = article;
+    this.scroller = article.parentElement;
     this.real = real;
     this.to = from === "card" ? "page" : "card";
     const p = from === "card" ? 0 : 1;
@@ -267,10 +193,6 @@ class Flight {
     host.append(this.root);
     this.cast();
     this.take(element);
-  }
-
-  private get scroller() {
-    return this.article.parentElement;
   }
 
   /** Every part and where it is at any p: 0 on the card, 1 on the page. */
@@ -593,6 +515,7 @@ class Flight {
     this.root.style.transform = "";
     if (article !== this.article) this.release();
     this.article = article;
+    this.scroller = article.parentElement;
     const fresh = real && !this.real;
     this.real = real;
     this.page = page;
@@ -683,6 +606,12 @@ class Flight {
     this.root.remove();
   }
 
+  /** Its page is not there: what is said instead stays. */
+  drop() {
+    this.release();
+    this.fade();
+  }
+
   /** Gone elsewhere: out with the page it was on. */
   fade() {
     if (flight === this) flight = null;
@@ -707,12 +636,6 @@ let lifted: {
   element: HTMLElement;
   look: Look | null;
 } | null = null;
-
-const reduced = () =>
-  document.querySelector("[data-motion=reduce]") !== null ||
-  window.matchMedia("(prefers-reduced-motion: reduce)").matches;
-
-const stage = () => document.getElementById("view");
 
 /** Enough of its red on the screen, below the 顶栏, to go from or to. */
 function onScreen(look: Look, host: HTMLElement) {
@@ -783,7 +706,7 @@ export function pageArrived(id: string, article: HTMLElement) {
 
 /** Nothing to land on after all (未找到红包, 读取失败). */
 export function dropFlight(id: string) {
-  if (flight?.id === id) flight.fade();
+  if (flight?.id === id) flight.drop();
   if (lifted?.record.activity.id === id) lifted = null;
 }
 
