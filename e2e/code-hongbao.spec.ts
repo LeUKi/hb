@@ -2148,7 +2148,17 @@ test.describe("代码判定红包", () => {
     const tag = page.locator("[data-scope-tag=code]");
     const box = page.locator("search");
     // Settled: the box below the 主标签, 6px apart, their left edges as one.
-    await page.waitForTimeout(800);
+    // It moves for about 0.8 s, longer on a busy machine.
+    const place = async () => {
+      const [tagAt, boxAt] = [await tag.boundingBox(), await box.boundingBox()];
+      return tagAt && boxAt
+        ? [boxAt.x - tagAt.x, boxAt.y - tagAt.y - 26].map((n) =>
+            Math.abs(Math.round(n)),
+          )
+        : null;
+    };
+    await expect.poll(place).toEqual([0, 6]);
+    await page.waitForTimeout(200);
     const tagBox = await tag.boundingBox();
     const boxBox = await box.boundingBox();
     if (!tagBox || !boxBox) throw new Error("No tag or box");
