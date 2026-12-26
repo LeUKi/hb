@@ -69,7 +69,7 @@ function Quantity({
   return (
     <span
       className={cn(
-        "grid w-34 shrink-0 gap-1.5 text-sm text-ink-2 tabular-nums",
+        "grid w-34 shrink-0 content-start gap-1.5 text-sm text-ink-2 tabular-nums",
         className,
       )}
     >
@@ -126,32 +126,40 @@ export function SentRow({ record }: { record: SentRecord }) {
                   {status.text}
                 </StatusChip>
               </span>
-              <span
-                className={cn(
-                  "line-clamp-2 text-sm text-ink-2 [overflow-wrap:anywhere]",
-                  besideIcon,
-                )}
-              >
-                <Parts text={sentLine(record)} />
-              </span>
-              <span
-                className={cn(
-                  // Broken between its phrases, a date never in two.
-                  "line-clamp-2 text-xs break-keep tabular-nums [overflow-wrap:anywhere]",
-                  besideIcon,
-                  noteTones[note.tone],
-                )}
-                title={note.title}
-              >
-                {note.lead && (
-                  <span className="text-warning">
-                    <Parts text={note.lead} /> ·{" "}
+              {/* The number beside these two lines only: the title has the
+                  whole width up to the icons. */}
+              <span className="flex min-w-0 gap-3.5">
+                <span className="grid min-w-0 flex-1 gap-0.5">
+                  <span
+                    className={cn(
+                      "line-clamp-2 text-sm text-ink-2 [overflow-wrap:anywhere]",
+                      besideIcon,
+                    )}
+                  >
+                    <Parts text={sentLine(record)} />
                   </span>
+                  <span
+                    className={cn(
+                      // Broken between its phrases, a date never in two.
+                      "line-clamp-3 text-xs break-keep tabular-nums [overflow-wrap:anywhere]",
+                      besideIcon,
+                      noteTones[note.tone],
+                    )}
+                    title={note.title}
+                  >
+                    {note.lead && (
+                      <span className="text-warning">
+                        <Parts text={note.lead} /> ·{" "}
+                      </span>
+                    )}
+                    <Parts text={note.text} />
+                  </span>
+                </span>
+                {!compact && (
+                  <Quantity record={record} className="text-right" />
                 )}
-                <Parts text={note.text} />
               </span>
             </span>
-            {!compact && <Quantity record={record} className="text-right" />}
           </span>
           {underneath && (
             <span className="flex h-9 items-center">

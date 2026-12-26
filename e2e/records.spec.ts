@@ -602,9 +602,19 @@ test.describe("红包记录", () => {
       expect(await x("判定记录「奖池很大」")).toBe(stats);
     };
     await across();
+    // In a wide one the number is under the title's line, not beside it.
+    const title = await of("口令直发")
+      .getByText("口令直发", { exact: true })
+      .boundingBox();
+    const claimed = await of("口令直发")
+      .getByText("已领 999 / 1000 份")
+      .boundingBox();
+    if (!title || !claimed) throw new Error("No row");
+    expect(claimed.y).toBeGreaterThanOrEqual(title.y + title.height - 1);
     // In a narrow window the longest numbers stand left of four icons.
     await page.setViewportSize({ width: 360, height: 760 });
-    await across();
+    // Read one after another: not while the window is still settling.
+    await expect(across).toPass({ timeout: 5000 });
     for (const [title, text, icon] of [
       ["口令直发", "已领 999 / 1000 份", "编辑红包「口令直发」"],
       ["奖池很大", "还剩 1,888.88 LDC", "编辑红包「奖池很大」"],
