@@ -357,7 +357,9 @@ function Versions({
             <span className="grid min-w-0 flex-1 gap-0.5">
               <span className="text-base font-medium text-ink">
                 第 {version.n} 版 ·{" "}
-                {deployedLabel(Date.parse(version.deployedAt))} 部署
+                <span className="inline-block">
+                  {deployedLabel(Date.parse(version.deployedAt))} 部署
+                </span>
               </span>
               <span className="text-sm text-ink-3">
                 开放过 {version.opened} 个红包

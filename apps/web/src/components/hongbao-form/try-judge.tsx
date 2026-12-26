@@ -111,7 +111,7 @@ export function TryJudge({
             className={`size-4 text-ink-3 transition-transform ${open ? "rotate-90" : ""}`}
             aria-hidden="true"
           />
-          <span className="font-medium text-ink">试一试</span>
+          <span className="shrink-0 font-medium text-ink">试一试</span>
           <span className="text-ink-3">
             · 按现在的参数判定一次，不发奖励，也不记录
           </span>

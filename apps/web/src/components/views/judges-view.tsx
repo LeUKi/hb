@@ -61,7 +61,10 @@ function lineOf({ latest, usable, takenDown, opened }: MyJudge) {
     usable && usable.n < latest.n && !takenDown
       ? `第 ${latest.n} 版${latest.passed ? "已撤回" : "测试没过"}，发红包时用第 ${usable.n} 版`
       : `第 ${latest.n} 版`;
-  return `${version} · ${opened > 0 ? `开放过 ${opened} 个红包` : "还没开放过红包"}`;
+  return {
+    version,
+    used: opened > 0 ? `开放过 ${opened} 个红包` : "还没开放过红包",
+  };
 }
 
 function MyJudgeRow({ judge }: { judge: MyJudge }) {
@@ -90,7 +93,14 @@ function MyJudgeRow({ judge }: { judge: MyJudge }) {
                 {judge.description}
               </span>
             )}
-            {line && <span className="text-xs text-ink-3">{line}</span>}
+            {line && (
+              // Breaks between its two halves, not inside the second.
+              <span className="text-xs text-ink-3">
+                {line.version}
+                {"\u00a0· "}
+                <span className="inline-block">{line.used}</span>
+              </span>
+            )}
           </span>
           <ChevronRight
             className="size-5 shrink-0 text-ink-3"

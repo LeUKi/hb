@@ -444,7 +444,9 @@ test.describe("判定记录", () => {
       page.getByRole("button", { name: "有 2 条新的出错记录" }),
     ).toBeVisible();
     await page.getByRole("button", { name: "领到的", exact: true }).click();
-    await expect(page.locator("main li")).toHaveCount(1);
+    // Not counted: with the clock moved on by hand, the list before it
+    // stays as it fades.
+    await expect(page.getByText("领到 0.50 LDC")).toBeVisible();
     setFacts({ ...oldFacts, judged: 11, failed: 3 });
     await page.clock.runFor(16_000);
     await expect(

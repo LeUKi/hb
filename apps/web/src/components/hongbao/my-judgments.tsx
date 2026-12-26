@@ -554,7 +554,7 @@ function JudgmentsBody({
               </span>
             </p>
           )}
-          <span className="-my-1 flex items-center">
+          <span className="-my-1 flex shrink-0 items-center">
             <Privacy />
           </span>
         </div>

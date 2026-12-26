@@ -10,7 +10,7 @@ import {
 } from "@hb/contracts";
 import { useNavigate } from "@tanstack/react-router";
 import { AlertTriangle } from "lucide-react";
-import { useEffect, useState } from "react";
+import { Fragment, useEffect, useState } from "react";
 import { keyParams, paramValues } from "../../../../../kit/runtime/params.mjs";
 import { ActivityRequestError, refused } from "../../lib/activities";
 import {
@@ -566,6 +566,14 @@ function VersionRow({
   onOpen: () => void;
   onWithdraw?: () => void;
 }) {
+  const parts = [
+    // A 旧判定器 (multi-prize §3.6): passed on the old rules.
+    version.passed &&
+      version.protocol < JUDGE_OLDEST_PROTOCOL &&
+      "旧判定器，要按新规则重新跑测试",
+    version.opened > 0 && `开放过 ${version.opened} 个红包`,
+    standing,
+  ].filter((part) => typeof part === "string");
   return (
     <VersionRowButton
       onOpen={onOpen}
@@ -584,27 +592,22 @@ function VersionRow({
     >
       <span className="grid min-w-0 flex-1 gap-0.5">
         <span className="text-base font-medium text-ink">
-          第 {version.n} 版 · {deployedLabel(Date.parse(version.deployedAt))}{" "}
-          部署
+          第 {version.n} 版 ·{" "}
+          <span className="inline-block">
+            {deployedLabel(Date.parse(version.deployedAt))} 部署
+          </span>
         </span>
-        <span className="text-sm">
+        <span className="text-sm text-ink-3">
           <span className={version.passed ? "text-success" : "text-danger"}>
             {version.passed ? "测试全过" : "测试没过"}
           </span>
-          {/* A 旧判定器 (multi-prize §3.6): passed on the old rules. */}
-          {version.passed && version.protocol < JUDGE_OLDEST_PROTOCOL && (
-            <span className="text-ink-3">
-              {" "}
-              · 旧判定器，要按新规则重新跑测试
-            </span>
-          )}
-          {version.opened > 0 && (
-            <span className="text-ink-3">
-              {" "}
-              · 开放过 {version.opened} 个红包
-            </span>
-          )}
-          {standing && <span className="text-ink-3"> · {standing}</span>}
+          {/* On a phone it breaks between its parts, not inside one. */}
+          {parts.map((part) => (
+            <Fragment key={part}>
+              {"\u00a0· "}
+              <span className="inline-block">{part}</span>
+            </Fragment>
+          ))}
         </span>
       </span>
     </VersionRowButton>

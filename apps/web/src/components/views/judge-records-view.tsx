@@ -214,11 +214,20 @@ function RecordBody({ row }: { row: JudgeRecordRow }) {
           {others.length > 0 && (
             <p className="text-xs break-words text-ink-3 tabular-nums">
               还改了 {others.length} 个人的金额：
-              {others
-                .slice(0, 3)
-                .map((other) => otherLabel(other, unit))
-                .join("、")}
-              {others.length > 3 && "\u00a0等"}
+              {/* Breaks between people, not inside a name. */}
+              {others.slice(0, 3).map((other, index, shown) => (
+                <span
+                  // Two may have one name; the order is the judgment's.
+                  // biome-ignore lint/suspicious/noArrayIndexKey: see above
+                  key={index}
+                  className="inline-block max-w-full"
+                >
+                  {otherLabel(other, unit)}
+                  {index < shown.length - 1
+                    ? "、"
+                    : others.length > 3 && "\u00a0等"}
+                </span>
+              ))}
             </p>
           )}
           {row.ends && (

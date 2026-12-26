@@ -721,7 +721,7 @@ test.describe("判定器广场", () => {
     for (const [name, , standing, line] of cases) {
       const row = page.getByRole("link", { name: new RegExp(name) });
       await expect(row).toHaveText(
-        new RegExp(`${name}${standing ?? ""}${line}$`),
+        new RegExp(`${name}${standing ?? ""}${line}$`.replaceAll(" ", "\\s")),
       );
     }
   });
