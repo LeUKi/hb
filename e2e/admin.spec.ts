@@ -483,7 +483,7 @@ test.describe("网站管理", () => {
     // Every job the server runs has its row.
     for (const name of [
       "未发出的付款收尾和自动转入",
-      "转入🐟额结算兜底",
+      "转入🐟额补查",
       "超额度的付款收尾",
     ])
       await expect(page.getByText(name, { exact: true })).toBeVisible();
@@ -585,7 +585,7 @@ test.describe("网站管理", () => {
     await expect(pane.getByText("口令 2 个 · 关闭首页领取")).toBeVisible();
   });
 
-  test("用户：管理员和停用标签，详情计数，去收到的付款", async ({ page }) => {
+  test("用户：站长和停用标签，详情计数，去收到的付款", async ({ page }) => {
     await mockSession(page, admin);
     const xiaoman = user(recipientId, "小满", { active: false });
     const queries = await answer(page, "users", () =>
@@ -642,7 +642,8 @@ test.describe("网站管理", () => {
     await expect
       .poll(() => queries.map((query) => query.get("state")))
       .toContain("disabled");
-    await expect(shown(page, "管理员")).toBeVisible();
+    // Named 站长 and marked so.
+    await expect(shown(page, "站长")).toHaveCount(2);
     await page.getByRole("button", { name: /小满/ }).click();
     const pane = page.getByRole("complementary", { name: "详情" });
     await expect(pane.getByText("停用（LINUX DO 账号已停用）")).toBeVisible();
@@ -760,7 +761,7 @@ test.describe("网站管理", () => {
     await expect(
       pane.getByText("@xiaoman_old（现在是 @xiaoman）"),
     ).toBeVisible();
-    await expect(pane.getByText("尚未观察到订单")).toBeVisible();
+    await expect(pane.getByText("还没查到订单")).toBeVisible();
     await expect(
       pane.getByText(
         "商户的 Client ID 或密钥未通过检查，发放已暂停，等待红包作者更新。 · HTTP 400",

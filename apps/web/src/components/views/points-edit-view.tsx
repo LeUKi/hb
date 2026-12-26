@@ -737,7 +737,7 @@ function NoRecipientPreview({
     >
       <p>
         {amount}{" "}
-        奖励暂未发放。请先在该网站开设账户，再点击“重新发送”；重新发送仅限一次。
+        奖励暂未发放。请先在该网站开设账户，再点“重新发送”；重新发送仅限一次。
       </p>
       {config.noRecipient && (
         <NoteMarkdown className="mt-2 text-sm">

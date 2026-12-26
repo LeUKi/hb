@@ -455,7 +455,7 @@ test.describe("付款记录", () => {
     ).toBeVisible();
     await expect(
       page.getByText(
-        "LDC 拒绝：商户的 Client ID 或密钥未通过检查，发放已暂停，等待红包作者更新",
+        "Credit 站拒绝：商户的 Client ID 或密钥未通过检查，发放已暂停，等待红包作者更新",
       ),
     ).toBeVisible();
     await expect(

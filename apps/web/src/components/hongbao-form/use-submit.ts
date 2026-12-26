@@ -61,7 +61,7 @@ type Pending =
       base: ActivityInput;
     };
 
-const lost = "尚未确认保存结果，请重试原提交，避免重复提交。";
+const lost = "还没确认有没有保存成功，点“重试原提交”再确认一次，不会重复保存。";
 
 /** What a form brought back across a lost sign-in opens with (kept-form). */
 function keptNotice(kept: KeptForm): Notice {

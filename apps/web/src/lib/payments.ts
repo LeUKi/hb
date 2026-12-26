@@ -134,14 +134,14 @@ const refusedForRecipient = (attempt: PaymentAttemptView) =>
 
 /** What LDC made of a send, in a phrase. */
 function sendDetail(attempt: PaymentAttemptView) {
-  if (attempt.outcome === "succeeded") return "LDC 已建单";
-  if (attempt.outcome === "started") return "正在等 LDC 回应";
+  if (attempt.outcome === "succeeded") return "Credit 站已建单";
+  if (attempt.outcome === "started") return "正在等 Credit 站回应";
   // What it means for the claimant is the next step's (等领取者重新发送).
   if (refusedForRecipient(attempt))
-    return "LDC 拒绝：收款人还没有 LINUX DO Credit 账户";
+    return "Credit 站拒绝：收款人还没有 LINUX DO Credit 账户";
   const reason = paymentReason(attempt.reason)?.replace(/。$/u, "");
   if (attempt.outcome === "rejected")
-    return reason ? `LDC 拒绝：${reason}` : "LDC 拒绝了这次请求";
+    return reason ? `Credit 站拒绝：${reason}` : "Credit 站拒绝了这次请求";
   return reason ?? "没有收到结果";
 }
 
@@ -197,7 +197,7 @@ export function paymentSteps(
   if (firstAt !== null)
     steps.push({
       at: firstAt,
-      title: "发给 LDC",
+      title: "发给 Credit 站",
       detail: first ? sendDetail(first) : "已发出",
       tone:
         !first || first.outcome === "succeeded"
@@ -254,9 +254,9 @@ export function paymentSteps(
         at: Date.parse(resent.startedAt),
         title: "领取者重新发送",
         detail: !send
-          ? "先核对原订单，再发给 LDC"
+          ? "先核对原订单，再发给 Credit 站"
           : refusedForRecipient(send)
-            ? "LDC 仍然拒绝：收款人还没有 LINUX DO Credit 账户"
+            ? "Credit 站仍然拒绝：收款人还没有 LINUX DO Credit 账户"
             : sendDetail(send),
         tone:
           !send || send.outcome === "succeeded"
@@ -366,7 +366,7 @@ export function paymentSteps(
         steps.push({
           at: created,
           title: "等待发送",
-          detail: "系统会按计划发给 LDC",
+          detail: "系统会按计划发给 Credit 站",
           tone: "now",
         });
   }

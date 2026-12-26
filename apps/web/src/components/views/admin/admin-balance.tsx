@@ -106,7 +106,7 @@ const checkResultText: Record<string, string> = {
 const checkTriggerText: Record<string, string> = {
   user: "本人查询",
   page: "打开🐟额页",
-  admin: "管理员查单",
+  admin: "站长查单",
   submit: "下单被拒后",
 };
 

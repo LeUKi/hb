@@ -207,7 +207,7 @@ export function RaiseDialog({
             {
               value: "amount",
               title: "加金额",
-              description: "名额不变，钱加到还没领的份上。",
+              description: "名额不变，加到还没领的份上。",
               icon: Coins,
             },
             {

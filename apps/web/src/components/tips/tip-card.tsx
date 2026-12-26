@@ -102,7 +102,7 @@ export function ldc(minor: number) {
 const fixed = (minor: number) => (minor / 100).toFixed(2);
 
 /** How to try again on the card: its ‹, back a step (TIP-RAW-ERRORS). */
-const AGAIN = "按“‹”再试";
+const AGAIN = "点“‹”再试";
 
 /**
  * A small control's press area, 8px past it on every side (‹ is 28px, the
@@ -1180,7 +1180,7 @@ export function TipCardView({
             {checkButton(false)}
           </div>
           <div className="text-xs text-ink-3">
-            付完这里会自己变；没变就按“查一下”。
+            付完这里会自己变；没变就点“查一下”。
           </div>
         </>
       ) : (

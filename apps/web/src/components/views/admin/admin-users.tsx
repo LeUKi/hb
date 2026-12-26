@@ -198,7 +198,7 @@ function RowBody({
             {user.displayName}
           </span>
           <span className="truncate text-xs text-ink-3">@{user.username}</span>
-          {user.admin && <StatusChip tone="gold">管理员</StatusChip>}
+          {user.admin && <StatusChip tone="gold">站长</StatusChip>}
           {!user.active && <StatusChip>停用</StatusChip>}
           {user.silenced && <StatusChip>禁言</StatusChip>}
           {user.plus && <PlusMark />}
@@ -280,7 +280,7 @@ function Detail({ user }: { user: AdminUserListItem }) {
             label: "状态",
             value: `${user.active ? "可用" : "停用（LINUX DO 账号已停用）"}${user.silenced ? "，社区禁言中" : ""}`,
           },
-          { label: "身份", value: user.admin ? "管理员" : "普通" },
+          { label: "身份", value: user.admin ? "站长" : "普通" },
           {
             label: "注册",
             value: (

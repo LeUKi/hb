@@ -114,7 +114,7 @@
 | `/my/activities/$id` | 编辑活动 | `/🧧/<表情码>/📝`（见 [07](07-pages.md) 第 5 节） |
 | `/my/merchants`、`/my/payments` | 商户与付款 | `/merchant`、`/payments`（见 [07](07-pages.md) 第 8、9 节） |
 | `/admin/*`（6 个） | 管理后台 | `/admin` 和英文子页（见 [07](07-pages.md) 第 10 节） |
-| `/status` | 本地服务连接诊断，无入口 | 保留，无入口，换新外壳（见 [06](06-production.md) 第 5 节） |
+| `/status` | 服务连接检查，无入口 | 保留，无入口，换新外壳（见 [06](06-production.md) 第 5 节） |
 | `/square` 及其余旧重定向 | 旧地址重定向 | `/square` 成为命令页；其余显示未找到（见 [03](03-commands-routes.md) 第 6 节） |
 | （新）`/🔑/<结果编号>` | 口令多匹配结果页 | 2d 定稿（原型曾用 `/redeem/…`） |
 | （新）`/help` | 口令与命令说明 | 命令页 |

@@ -328,7 +328,7 @@ describe("paymentSteps with 转入🐟额", () => {
     );
     expect(steps.map((step) => step.title)).toEqual([
       "领取成功，创建付款",
-      "发给 LDC",
+      "发给 Credit 站",
       "等领取者选择",
     ]);
     expect(steps.at(-1)).toMatchObject({
@@ -413,7 +413,7 @@ describe("paymentSteps with 转入🐟额", () => {
     );
     expect(onItsWay.map((step) => step.title)).toEqual([
       "改为转入🐟额，创建付款",
-      "发给 LDC",
+      "发给 Credit 站",
       "结果核对中",
     ]);
     expect(onItsWay[0]?.detail).toBe(
@@ -448,7 +448,7 @@ describe("paymentSteps with 转入🐟额", () => {
     );
     expect(steps.map((step) => step.title)).toEqual([
       "改为转入🐟额，创建付款",
-      "发给 LDC",
+      "发给 Credit 站",
       "发放失败",
     ]);
     expect(steps.at(-1)?.detail).toBe(

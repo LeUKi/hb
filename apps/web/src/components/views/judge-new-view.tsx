@@ -115,7 +115,7 @@ function NewSettings({
           </Reveal>
         </div>
         <p className="text-xs text-ink-3">
-          第一次部署时一起保存，以后在判定器页按“编辑”改。
+          第一次部署时一起保存，以后在判定器页点“编辑”改。
         </p>
       </Panel>
       <ConfirmDialog

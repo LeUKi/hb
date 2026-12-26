@@ -433,7 +433,7 @@ export function useOmniboxController() {
           });
           store.set(messageAtom, {
             tone: "warning",
-            text: "还没收到查找结果，请按“再次确认”再查一次。",
+            text: "还没收到查找结果，请点“再次确认”再查一次。",
           });
           return;
         }
@@ -933,7 +933,7 @@ export function useOmniboxController() {
           );
           say({
             tone: "warning",
-            text: `还没收到这次${verb}的结果。按“重试原提交”再发一次，不会重复${verb}。`,
+            text: `还没收到这次${verb}的结果。点“重试原提交”再发一次，不会重复${verb}。`,
           });
           return;
         }

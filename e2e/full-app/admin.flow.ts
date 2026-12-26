@@ -66,7 +66,7 @@ test("网站管理：全站的红包和用户，改尝试间隔记进操作记�
   await tab("用户");
   await page.getByRole("searchbox", { name: "搜索用户" }).fill("FullAppAuthor");
   await expect(
-    page.getByRole("button", { name: /完整应用作者.*管理员/ }),
+    page.getByRole("button", { name: /完整应用作者.*站长/ }),
   ).toBeVisible();
 
   // 网站设置: a save is in 操作记录 at once. Put back afterwards: the other

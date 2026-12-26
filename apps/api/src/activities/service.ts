@@ -1295,7 +1295,7 @@ export async function updateActivity(
       inputDigests.some((digest) => !existingDigests.has(digest))
     )
       invalidActivity(
-        `历史红包超过 ${ACTIVITY_LIMITS.passwords} 条口令，须保留原口令且不能新增`,
+        `这个红包的口令已经超过 ${ACTIVITY_LIMITS.passwords} 个，原来的都要保留，也不能再加`,
       );
   } else if (input.activity.passwords.length > ACTIVITY_LIMITS.passwords)
     invalidActivity(`最多 ${ACTIVITY_LIMITS.passwords} 条有效口令`);

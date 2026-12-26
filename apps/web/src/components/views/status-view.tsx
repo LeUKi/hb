@@ -33,20 +33,20 @@ export function StatusView() {
     health === "ok" ? "连接正常" : health === "failed" ? "连接失败" : "检查中";
   const detail =
     health === "ok"
-      ? "前端已通过同域网关连接到 Hono 后端。"
+      ? "你的浏览器能连上红包站的服务。"
       : health === "failed"
-        ? (query.error?.message ?? "健康检查失败")
-        : "正在确认本地 Worker 与 Service Binding。";
+        ? (query.error?.message ?? "没有连上红包站的服务，请稍后再试。")
+        : "正在连接红包站的服务。";
 
   return (
     <Page>
       <PageHeader
         eyebrow="运行状态"
-        title="本地服务连接"
-        description="用这个页面验证前端深链接、Service Binding 转发和 API 错误反馈。"
+        title="服务连接"
+        description="看你的浏览器能不能连上红包站，每 15 秒自动检查一次。"
       />
       <Panel className="grid gap-3 p-5">
-        <p className="text-sm text-ink-3">API 健康检查</p>
+        <p className="text-sm text-ink-3">现在</p>
         <div className="grid gap-1">
           <h2
             className={`text-lg font-semibold ${

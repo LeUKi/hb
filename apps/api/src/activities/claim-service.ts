@@ -1383,7 +1383,7 @@ export async function allocateClaimSubmission(
       throw new ActivityError(
         503,
         "INVENTORY_INCONSISTENT",
-        "奖励库存暂时不可用，请使用原提交重试",
+        "奖励暂时领不出来，请稍后再试",
       );
     selectedInventoryId = reward.id;
     const testPermission =

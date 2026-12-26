@@ -33,7 +33,7 @@ export function authErrorOf(code: string): AuthError {
     };
   if (code === "invalid_state")
     return {
-      text: "登录会话已失效，请重新登录。",
+      text: "登录已失效，请重新登录。",
       refresh: "这次刷新已失效，再点一次“刷新资料”。",
       tone: "warning",
       unavailable: false,

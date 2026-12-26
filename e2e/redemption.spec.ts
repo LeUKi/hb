@@ -278,7 +278,7 @@ test.describe("兑奖", () => {
     await openApp(page);
     await lookUp(page, "测试口令2100");
     await expect(
-      shown(page, "还没收到查找结果，请按“再次确认”再查一次。"),
+      shown(page, "还没收到查找结果，请点“再次确认”再查一次。"),
     ).toBeVisible();
     await page.getByRole("button", { name: "再次确认" }).click();
     await expectNoMatch(page);

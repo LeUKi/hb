@@ -123,10 +123,10 @@ export function TipReceiptView({ code, id }: { code: string; id: string }) {
                 {receipt.status === "done"
                   ? "Credit 站确认付款成功，打赏已经到了。"
                   : receipt.status === "unpaid"
-                    ? "没有查到这笔付款。如果已经付过，按“查一下”。"
+                    ? "没有查到这笔付款。如果已经付过，点“查一下”。"
                     : query.isFetching
                       ? "正在向 Credit 站确认…"
-                      : "付完回到这里会自己变；没变就按“查一下”。"}
+                      : "付完回到这里会自己变；没变就点“查一下”。"}
               </MorphLabel>
             </p>
             {receipt.status !== "done" && (

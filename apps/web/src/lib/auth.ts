@@ -154,7 +154,7 @@ export function getAuthErrorMessage(authError: string | null) {
   }
 
   if (authError === "invalid_state") {
-    return "登录会话已失效，请重新登录。";
+    return "登录已失效，请重新登录。";
   }
 
   if (authError === "auth_failed") {

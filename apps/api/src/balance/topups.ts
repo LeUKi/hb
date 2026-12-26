@@ -533,7 +533,7 @@ export async function confirmTopup(
   const row = await readTopup(env, id);
   if (!row) balanceError(404, "TOPUP_NOT_FOUND", "没有找到这笔转入");
   if (row.user_id === adminUserId)
-    balanceError(403, "BALANCE_SELF_ADMIN", "管理员不能处理自己的单");
+    balanceError(403, "BALANCE_SELF_ADMIN", "站长不能处理自己的单");
   if (row.status === "credited")
     balanceError(409, "TOPUP_ALREADY_CREDITED", "这笔转入已经到账了");
   await env.DB.batch(

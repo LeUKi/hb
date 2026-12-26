@@ -512,7 +512,7 @@ test.describe("判定器广场", () => {
       shownPublic.getByRole("button", { name: /^结束后公开/ }),
     ).toBeDisabled();
     await expect(
-      page.getByText("第一次部署时一起保存，以后在判定器页按“编辑”改。"),
+      page.getByText("第一次部署时一起保存，以后在判定器页点“编辑”改。"),
     ).toBeVisible();
     await expect(
       page.getByText(

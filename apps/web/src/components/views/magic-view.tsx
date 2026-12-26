@@ -271,7 +271,7 @@ function TooLate({ hop }: { hop: Hop }) {
         // Once opened, the card's button reads 再打开 and opens the same
         // expired link; a new one comes from ‹, then Credit 站 (sweep
         // 2026-11-21).
-        note="回到社区小程序里的打赏卡，按“‹”回去再点 Credit 站，会生成新的付款链接。"
+        note="回到社区小程序里的打赏卡，点“‹”回去再点 Credit 站，会生成新的付款链接。"
         actions={<HomeButton />}
       />
     );

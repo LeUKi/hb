@@ -1443,7 +1443,10 @@ test.describe("发红包", () => {
     await fillRandom(page);
     await page.getByRole("button", { name: "存草稿" }).first().click();
     await expect(
-      shown(page, "尚未确认保存结果，请重试原提交，避免重复提交。").first(),
+      shown(
+        page,
+        "还没确认有没有保存成功，点“重试原提交”再确认一次，不会重复保存。",
+      ).first(),
     ).toBeVisible();
     await page.getByRole("button", { name: "重试原提交" }).first().click();
     await expectPath(page, `/🧧/${encodeActivityEmoji(createdId)}`);

@@ -149,7 +149,7 @@ function Me({ user }: { user: SessionUser }) {
               <span className="max-w-full truncate text-lg font-semibold text-ink">
                 {user.displayName}
               </span>
-              {user.isAdmin && <StatusChip tone="gold">管理员</StatusChip>}
+              {user.isAdmin && <StatusChip tone="gold">站长</StatusChip>}
             </p>
             <p className="truncate text-sm text-ink-2">@{user.username}</p>
           </div>

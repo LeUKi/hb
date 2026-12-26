@@ -539,7 +539,7 @@ function NoCreditAccount({
       <p>
         {offer
           ? `LINUX DO Credit 站未找到你的账户，${amount} LDC 奖励暂未发放。你可以注册 Credit 账户后重新发送，也可以把这份奖励转入你在红包站的🐟额。两种方式只能选一种，选定后不能更改。`
-          : `LINUX DO Credit 站未找到你的账户，${amount} LDC 奖励暂未发放。请先注册 Credit 账户，确认注册完成后点击“重新发送”；重新发送仅限一次。`}
+          : `LINUX DO Credit 站未找到你的账户，${amount} LDC 奖励暂未发放。请先注册 Credit 账户，确认注册完成后点“重新发送”；重新发送仅限一次。`}
       </p>
       <div className="mt-2.5 flex flex-wrap items-center gap-2">
         <ButtonLink href={CREDIT_URL} variant="secondary" className="gap-1.5">
@@ -623,9 +623,9 @@ function NoCreditAccountHere({
     >
       <p>
         LINUX DO Credit 站未找到你的账户，{amount} LDC 奖励暂未发放。请先在
-        credit.linux.do 注册账户，再到红包站打开这个红包，登录后点击“重新发送”；
+        credit.linux.do 注册账户，再到红包站打开这个红包，登录后点“重新发送”；
         {payment.convert
-          ? "也可以在红包站点击“转入🐟额”。"
+          ? "也可以在红包站点“转入🐟额”。"
           : "重新发送仅限一次。"}
       </p>
       <div className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-2">
@@ -678,7 +678,7 @@ function NoPointsAccount({
     >
       <p>
         {amountText(amount, unit)}{" "}
-        奖励暂未发放。请先在该网站开设账户，再点击“重新发送”；重新发送仅限一次。
+        奖励暂未发放。请先在该网站开设账户，再点“重新发送”；重新发送仅限一次。
       </p>
       {/* The issuer's words are read on their own: a bar while they are,
           then they open in (none written: nothing). */}
@@ -733,7 +733,7 @@ function NoPointsAccountHere({
     >
       <p>
         {amountText(amount, { unit: points.unit, step: points.step })}{" "}
-        奖励暂未发放。请先在该网站开设账户，再到红包站打开这个红包，登录后点击“重新发送”；重新发送仅限一次。
+        奖励暂未发放。请先在该网站开设账户，再到红包站打开这个红包，登录后点“重新发送”；重新发送仅限一次。
       </p>
       {words ? (
         <NoteMarkdown className="mt-2 text-sm">{words}</NoteMarkdown>

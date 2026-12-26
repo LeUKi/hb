@@ -625,7 +625,7 @@ export function PlatformAppSection({
           <Reveal show={clientChanged && held > 0}>
             <p className="text-sm text-warning">
               站长账上还有 {fishText(held)} 🐟。换成别的 Credit
-              应用后，这些🐟由新应用兜底；不用了先在🐟额页扣回。
+              应用后，这些🐟以后从新应用转出；不想这样，先在🐟额页扣回。
             </p>
           </Reveal>
           <Field

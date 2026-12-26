@@ -414,7 +414,7 @@ export async function adjustBalance(
   input: BalanceAdjustmentInput,
 ) {
   if (userId === adminUserId)
-    balanceError(403, "BALANCE_SELF_ADMIN", "管理员不能调整自己的🐟额");
+    balanceError(403, "BALANCE_SELF_ADMIN", "站长不能调整自己的🐟额");
   return writeAdjustment(env, adminUserId, userId, input, false);
 }
 

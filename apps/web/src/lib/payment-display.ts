@@ -136,31 +136,34 @@ export function paymentReason(
     credentials:
       "商户的 Client ID 或密钥未通过检查，发放已暂停，等待红包作者更新。",
     conflict: "订单信息冲突，需要检查原订单。",
-    query_unavailable: "查单暂不可用，系统会继续核对。",
+    query_unavailable: "暂时查不到订单状态，系统会继续核对。",
     query_delayed: "订单查询有延迟，系统会继续核对。",
-    checking_not_found: "暂未查到原订单，系统会继续安全核对。",
-    interrupted: "处理过程已中断，系统会继续核对原订单。",
-    network: "网络连接失败，尚未取得可确认的结果，将继续核对原订单。",
-    timeout: "请求超时，尚未取得可确认的结果，将继续核对原订单。",
-    http: "上游返回非成功 HTTP 状态，付款结果仍需核对原订单。",
-    redirect: "上游返回重定向，系统未继续请求，将保留原订单核对。",
-    invalid_response: "上游响应格式无法识别，付款结果仍需核对原订单。",
+    checking_not_found: "暂时没查到这笔订单，系统会继续核对。",
+    interrupted: "处理中途断开了，系统会继续核对原订单。",
+    network: "没连上 Credit 站，还不确定有没有发出，系统会继续核对原订单。",
+    timeout:
+      "Credit 站太久没有回应，还不确定有没有发出，系统会继续核对原订单。",
+    http: "Credit 站出错了，还不确定有没有发出，系统会继续核对原订单。",
+    redirect:
+      "Credit 站把请求转到了别的地址，系统没有跟过去，会继续核对原订单。",
+    invalid_response:
+      "Credit 站的回复无法识别，还不确定有没有发出，系统会继续核对原订单。",
     recipient: `收款人还没有 LINUX DO Credit 账户，发放已暂停；领取者可在 ${PAYMENT_RESEND_MINUTES} 分钟内注册后重新发送一次，逾期本次发放将终止。`,
     resend: "领取者已重新发送，系统先核对原订单再发放。",
-    self_payment: "上游拒绝向同一付款账号发放，发送已暂停。",
-    configuration: "上游付款配置不可用，发送已暂停。",
-    validation: "上游拒绝订单参数，发送已暂停。",
-    throttled: "上游暂时限流，将按允许的时间继续处理。",
-    upstream_pending: "已查到订单，但上游尚未确认完成；继续查单。",
-    duplicate_order: "上游已观察到相同业务号的订单；继续核对原订单。",
-    retry_not_authorized: "当前任务没有可用的原单恢复授权。",
-    retry_expired: "原单恢复授权已到期，只保留安全核对。",
-    retry_revoked: "原单恢复授权已撤销，只保留安全核对。",
-    retry_exhausted: "原单恢复授权次数已用尽，只保留安全核对。",
-    order_observed: "已观察到原订单，停止恢复发送并继续核对。",
-    query_required: "需要先核对原业务号，再决定后续处理。",
-    send_blocked: "订单存在发送限制，系统仅继续安全核对。",
-    not_due: "尚未到既定发送时间。",
+    self_payment: "收款人就是付款的账号，不能付给自己，发放已暂停。",
+    configuration: "商户的付款设置有问题，发放已暂停。",
+    validation: "订单内容没有被接受，发放已暂停。",
+    throttled: "请求太频繁，系统会等到允许的时间再继续。",
+    upstream_pending: "已查到订单，Credit 站还没确认完成，系统会继续查。",
+    duplicate_order: "Credit 站已经有同一业务号的订单，系统会继续核对原订单。",
+    retry_not_authorized: "这笔付款没有重发原订单的许可。",
+    retry_expired: "重发原订单的许可已到期，系统只核对，不再发送。",
+    retry_revoked: "重发原订单的许可已撤销，系统只核对，不再发送。",
+    retry_exhausted: "重发原订单的次数已用完，系统只核对，不再发送。",
+    order_observed: "已查到原订单，不再发送，系统会继续核对。",
+    query_required: "要先核对原来的业务号，再决定怎么处理。",
+    send_blocked: "这笔订单不能再发送，系统只继续核对。",
+    not_due: "还没到发送的时间。",
     unsupported: "此任务不支持当前恢复操作。",
     probe_query_required: "重复请求已返回原订单，继续核对后台交易记录。",
     probe_protocol_unverified: "原订单查单已确认，重复请求的协议响应仍需核实。",
@@ -211,11 +214,11 @@ export function paymentNextAction(action: MerchantPaymentDetail["nextAction"]) {
 export function paymentOrderEvidence(
   evidence: MerchantPaymentDetail["orderEvidence"],
 ) {
-  if (!evidence) return "尚未观察到订单";
+  if (!evidence) return "还没查到订单";
   return {
-    receipt: "分发响应已返回订单",
-    query: "查单已返回订单",
-    duplicate: "上游已返回相同业务号订单",
+    receipt: "发放时 Credit 站返回了订单",
+    query: "查单时查到了订单",
+    duplicate: "Credit 站已有同一业务号的订单",
   }[evidence];
 }
 
@@ -236,11 +239,11 @@ export function credentialReason(reason: string | null) {
     credentials: "凭证认证未通过，请核对 Client ID 和密钥。",
     configuration: "商户配置无法用于验证，请核对 Client ID 和密钥。",
     interrupted: "凭证验证已中断，暂时无法确认结果。",
-    network: "网络连接失败，暂时无法验证凭证。",
-    timeout: "验证请求超时，暂时无法确认凭证。",
-    http: "上游暂时无法完成凭证验证。",
-    redirect: "凭证验证返回了重定向，暂时无法确认结果。",
-    invalid_response: "上游响应格式无法识别，暂时无法验证凭证。",
+    network: "没连上 Credit 站，暂时无法验证凭证。",
+    timeout: "Credit 站太久没有回应，暂时无法确认凭证。",
+    http: "Credit 站出错了，暂时无法验证凭证。",
+    redirect: "Credit 站把请求转到了别的地址，暂时无法确认凭证。",
+    invalid_response: "Credit 站的回复无法识别，暂时无法验证凭证。",
   };
   return (reason && labels[reason]) || "凭证暂时无法确认，请稍后再查看。";
 }

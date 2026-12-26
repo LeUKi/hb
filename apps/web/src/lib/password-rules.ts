@@ -27,7 +27,7 @@ export function inspectPassword(raw: string): PasswordInspection {
   const messages: string[] = [];
 
   if (invalidCount > 0) {
-    messages.push(`有 ${invalidCount} 个不可用字符，请修正红色标记。`);
+    messages.push(`有 ${invalidCount} 个不能用的字符，已用红色标出。`);
   }
   if (length < min) {
     messages.push(`还差 ${min - length} 个字，口令至少 ${min} 个字。`);
