@@ -146,11 +146,7 @@ export function OwnCards({ user, data }: { user: SessionUser; data: MyTips }) {
     <PageSection
       title="打赏卡"
       // Why 新建打赏卡 and 启用 are grey.
-      description={
-        full
-          ? `已经用满，停用一张才能新建${startable ? "或启用别的" : ""}。`
-          : undefined
-      }
+      description={full ? "已经用满，停用一张才能新建。" : undefined}
       action={
         <span className="shrink-0 text-sm text-ink-3">
           用了 {data.used} 张，最多 {data.limit} 张

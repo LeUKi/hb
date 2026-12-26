@@ -327,7 +327,9 @@ function Received({ stats }: { stats: NonNullable<TipList["stats"]> }) {
   return (
     <Panel className="px-5 py-4">
       <Facts
-        className="@wide/window:grid-cols-3"
+        // Two columns on a phone: the sum has the second line to itself, so
+        // a long one keeps its unit.
+        className="@wide/window:grid-cols-3 [&>:last-child]:col-span-2 @wide/window:[&>:last-child]:col-span-1"
         items={[
           { label: "次数", value: `${stats.count} 次` },
           {
