@@ -619,8 +619,12 @@ export async function judgeBatch(
   // It ended the 红包: everyone not settled now is, as 结算中 (§2).
   const ender = written.find((judged) => judged.parts.ended);
   if (ender) {
-    await refreshActivityLifecycle(env, activityId);
-    hooks.ended?.();
+    try {
+      await refreshActivityLifecycle(env, activityId);
+    } finally {
+      // The end is written: told, and settled on, though a page failed.
+      hooks.ended?.();
+    }
   }
   if (told.size > 0) hooks.moved?.([...told]);
   await Promise.all(
