@@ -16,6 +16,7 @@ import {
 } from "@hb/contracts";
 import type { ScopeViewer } from "../activities/claim-scope";
 import type { ApiBindings } from "../env";
+import { heldByKeySql } from "../payments/credentials";
 import { currentPaymentSql, originalPaymentSql } from "../payments/current";
 import { releaseDraw } from "./mini";
 import { notify } from "./outbox";
@@ -164,6 +165,54 @@ export function noticePayoutWaiting(
         payments: row.payments,
         amount: formatAmountWithUnit(row.minor, LDC_UNIT),
         stopAt: since + PAYOUT_FUNDS_WAIT_MS,
+      }),
+    });
+  });
+}
+
+/**
+ * 商户密钥失效: this merchant's key was refused and claims wait on it. Its
+ * owner hears, once while `key` stands (payments/refused-keys.ts).
+ */
+export function noticePayoutKey(
+  env: ApiBindings,
+  merchantId: string,
+  key: string,
+) {
+  return quietly("payout_key", async () => {
+    const rows = await env.DB.prepare(
+      `SELECT m.author_id AS authorId, m.label, a.title, COUNT(*) AS payments, SUM(t.amount_minor) AS minor
+        FROM merchants m
+        JOIN payment_tasks t INDEXED BY payment_tasks_merchant_active_order_idx ON t.merchant_id=m.id
+        JOIN claims c ON c.id=t.claim_id JOIN activities a ON a.id=c.activity_id
+        WHERE m.id=? AND m.kind='author'
+          AND t.status IN ('pending','waiting','reconciling','sending') AND ${heldByKeySql("t")}
+        GROUP BY a.id ORDER BY payments DESC, MIN(t.created_at), a.id`,
+    )
+      .bind(merchantId)
+      .all<{
+        authorId: string;
+        label: string;
+        title: string;
+        payments: number;
+        minor: number;
+      }>();
+    const list = rows.results;
+    const first = list[0];
+    if (!first) return;
+    await notify(env, {
+      userId: first.authorId,
+      kind: "payout_key",
+      key,
+      ...notice.payoutKey(env, {
+        merchantId,
+        label: first.label,
+        titles: list.map((row) => row.title),
+        payments: list.reduce((sum, row) => sum + row.payments, 0),
+        amount: formatAmountWithUnit(
+          list.reduce((sum, row) => sum + row.minor, 0),
+          LDC_UNIT,
+        ),
       }),
     });
   });

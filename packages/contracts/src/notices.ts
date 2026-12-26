@@ -11,6 +11,7 @@ export const NOTICE_CATEGORIES = [
   "draw_won",
   "payout_failed",
   "payout_stuck",
+  "payout_key",
   "payout_stopped",
   "schedule_failed",
   "hongbao_stopped",
@@ -69,6 +70,12 @@ export const NOTICE_SWITCHES: {
     group: "send",
     title: "奖励发放暂停",
     hint: "有人领取后，因你的 Credit 余额不足或今日额度已用完，奖励暂未发放。余额不足时，私信里会写明自动重试到什么时候。每次暂停只提醒一次。",
+  },
+  {
+    id: "payout_key",
+    group: "send",
+    title: "商户密钥失效",
+    hint: "有人领取后，因你的 LDC 商户密钥没有通过检查，奖励暂未发放。私信里会写明是哪个商户、影响哪些红包、去哪里更新密钥。每次失效只提醒一次。",
   },
   {
     id: "payout_stopped",
