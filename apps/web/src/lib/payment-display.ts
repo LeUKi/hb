@@ -10,6 +10,9 @@ import {
 import { type ChipTone, paymentTone } from "./hongbao-text";
 import { openingLabel } from "./roster-time";
 
+/** Where a sender tops up the 集市应用 that pays (LINUX DO Credit). */
+export const CREDIT_MERCHANT_URL = "https://credit.linux.do/merchant";
+
 /** A conversion as either side reads it. */
 type AnyConversion = PaymentView["conversion"] | MerchantPayment["conversion"];
 

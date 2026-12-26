@@ -30,7 +30,7 @@ import { ButtonLink } from "../ui/button-link";
 import { ChoiceCards } from "../ui/field";
 import { fishText } from "../ui/fish";
 import { Reveal } from "../ui/reveal";
-import { Squircle } from "../ui/squircle";
+import { ShareBar } from "../ui/share-bar";
 
 // 发放份数额度 on the pages (docs/send-quota-design.md §5): the amber line
 // where a 红包 is short of 份, the window it opens, and 额度包 from 账号资料.
@@ -71,21 +71,6 @@ export function ShareQuotaLine({
 
 const about = (quota: LimitedShareQuota) =>
   `另外买的份数，每周的 ${shareCount(quota.weekly)} 份用完才会用到。买后 ${quota.offers?.days ?? 14} 天有效。`;
-
-/** A thin bar, as the form's own progress is. */
-export function ShareBar({ part }: { part: number }) {
-  const share = Math.min(100, Math.max(0, part * 100));
-  return (
-    <Squircle radius={3}>
-      <div aria-hidden="true" className="step-track relative">
-        <span
-          className="step-fill absolute inset-0"
-          style={{ clipPath: `inset(0 ${100 - share}% 0 0 round 3px)` }}
-        />
-      </div>
-    </Squircle>
-  );
-}
 
 const keyOf = (choice: SharePackChoice) => `${choice.large}+${choice.small}`;
 

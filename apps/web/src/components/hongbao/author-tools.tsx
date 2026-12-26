@@ -14,6 +14,7 @@ import { useEffect, useState } from "react";
 import { activityCode, senderPagePath } from "../../lib/activity-route";
 import type { HongbaoActivity } from "../../lib/hongbao";
 import { judgeRecordsUrl, useCodeFailures } from "../../lib/judge";
+import { CREDIT_MERCHANT_URL } from "../../lib/payment-display";
 import { usePointsDetail } from "../../lib/points";
 import { clockLabel, openingLabel } from "../../lib/roster-time";
 import { useIdentity, useSessionUser } from "../../lib/session";
@@ -24,9 +25,6 @@ import { Callout, Panel } from "../page/page";
 import { Button, buttonVariants } from "../ui/button";
 import { ButtonLink, MoreLink } from "../ui/button-link";
 import { SenderLinks } from "./sender-links";
-
-/** Where a sender tops up the 集市应用 that pays (LINUX DO Credit). */
-const CREDIT_MERCHANT_URL = "https://credit.linux.do/merchant";
 
 const failureKinds = {
   threw: "抛错",
