@@ -1190,6 +1190,14 @@
   .arrive-rows > :nth-child(8) {
     animation-delay: 180ms;
   }
+  /* 名单 and the other lists that can be long (useArrivingRows): from the
+     ninth on they come with the eighth, and what is out of sight stays. */
+  .arrive-few > :nth-child(n + 9) {
+    animation-delay: 180ms;
+  }
+  .arrive-few > :nth-child(n + 15) {
+    animation: none;
+  }
   @keyframes arrive-up {
     from {
       opacity: 0;

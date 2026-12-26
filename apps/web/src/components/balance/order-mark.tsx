@@ -1,9 +1,22 @@
 import { Check } from "lucide-react";
-import { type ReactNode, useEffect, useRef, useState } from "react";
+import { type ReactNode, type Ref, useEffect, useRef, useState } from "react";
 import { cn } from "../../lib/cn";
 import { goldWhenSeen } from "../../lib/gold";
 import { MorphLabel } from "../ui/morph-label";
 import { type ChipTone, StatusChip } from "../ui/status-chip";
+
+/** 办成了: a ✓ that draws itself, beside the words that say so. */
+export function DoneDisc({ ref }: { ref?: Ref<HTMLSpanElement> }) {
+  return (
+    <span
+      ref={ref}
+      aria-hidden="true"
+      className="grid size-9 shrink-0 place-items-center rounded-full bg-success-soft text-success"
+    >
+      <Check className="draw-tick size-5" strokeWidth={2.5} />
+    </span>
+  );
+}
 
 /** How long after it went through one still “comes back to it”. */
 const JUST_NOW = 10 * 60_000;
