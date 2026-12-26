@@ -420,6 +420,8 @@ const names = ["阿离", "BigFish", "小周", "momo", "老王", "Kiki", "七七"
 export function rosterPage(
   kind: MiniRosterKind,
   cursor: string | undefined,
+  /** lafish has 手气王, for the opening's 满堂彩. */
+  king = false,
 ): MiniRosterPage {
   const start = cursor ? Number(cursor) : 0;
   const total = kind === "claims" ? 26 : 12;
@@ -449,10 +451,10 @@ export function rosterPage(
       username: "lafish",
       displayName: "lafish",
       avatarUrl: lafish,
-      self: true,
+      ...(king ? { title: "highest" as const } : { self: true as const }),
     },
     1: { speedTitle: "fastest" },
-    3: { title: "highest" },
+    3: king ? {} : { title: "highest" as const },
     5: { title: "lowest" },
   } as const;
   return {

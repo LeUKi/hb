@@ -66,6 +66,9 @@ function sdkError(error: unknown): HongbaoError {
   );
 }
 
+/** How long an answer is waited for: the SDK would wait for ever. */
+const ANSWER_MS = 15_000;
+
 async function call<T>(
   sdk: MiniSdk,
   endpoint: string,
@@ -73,7 +76,10 @@ async function call<T>(
 ): Promise<T> {
   let response: Awaited<ReturnType<MiniSdk["http"]["request"]>>;
   try {
-    response = await sdk.http.request(endpoint, options);
+    response = await sdk.http.request(endpoint, {
+      ...options,
+      timeoutMs: ANSWER_MS,
+    });
   } catch (error) {
     throw sdkError(error);
   }
@@ -168,7 +174,10 @@ export function useLive(
       if (stopped || away()) return;
       let socket: MiniSocket;
       try {
-        socket = await sdk.webSocket.connect("live", { query: { id } });
+        socket = await sdk.webSocket.connect("live", {
+          query: { id },
+          timeoutMs: ANSWER_MS,
+        });
         await socket.ready;
       } catch {
         failures += 1;

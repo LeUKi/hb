@@ -148,6 +148,10 @@ export function createOpeningFx(
   const context = canvas.getContext("2d");
   const width = canvas.clientWidth;
   const height = canvas.clientHeight;
+  // Kept at that size: the 社区小程序's window is as tall as its page, which
+  // grows and folds meanwhile. A stretched canvas draws beside the seal.
+  canvas.style.width = `${width}px`;
+  canvas.style.height = `${height}px`;
   // Specks a pixel or two wide: more than 1.5 is not seen, only paid for.
   const scale = min(1.5, window.devicePixelRatio || 1);
   canvas.width = Math.round(width * scale);
@@ -459,7 +463,9 @@ export function createOpeningFx(
       plan(after + 0.07, () => {
         // Fewer where frames already came late.
         const count = thinned ? 28 : width < 640 ? 60 : 96;
-        const reach = min(1.2, max(0.62, height / 760));
+        // What shows of it by now: a folded page is shorter than it was.
+        const floor = min(height, canvas.parentElement?.clientHeight || height);
+        const reach = min(1.2, max(0.62, floor / 760));
         for (let index = 0; index < count; index += 1) {
           const left = index % 2 === 0;
           const angle = left
@@ -468,7 +474,7 @@ export function createOpeningFx(
           const speed = between(900, 2100) * reach;
           loose.push({
             x: left ? -8 : width + 8,
-            y: height * 0.96,
+            y: floor * 0.96,
             vx: cos(angle) * speed,
             vy: sin(angle) * speed,
             gravity: 1150,
