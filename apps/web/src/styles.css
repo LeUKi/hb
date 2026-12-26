@@ -1259,6 +1259,38 @@
     }
   }
   /* ---- 起始页、广场、排行榜 (motion-a) ---- */
+  /* One part coming up at its own time, --arrive-at, where the order is not
+     the document's (排行榜's podium: the third, the second, the first) or the
+     rows are ListItems. A figure in it rolls in with it. */
+  .arrive-at {
+    animation: arrive-up 420ms var(--ease-snappy) var(--arrive-at, 0ms)
+      backwards;
+    @variant reduce-motion {
+      animation: none;
+    }
+  }
+  .arrive-at .digits-arrive > * {
+    animation-delay: calc(
+      var(--arrive-at, 0ms) +
+      60ms +
+      34ms *
+      var(--digit, 0)
+    );
+  }
+  /* The first's crown is put on last. */
+  .arrive-at .podium-crown {
+    animation: crown-on 320ms var(--ease-give)
+      calc(var(--arrive-at, 0ms) + 100ms) backwards;
+    @variant reduce-motion {
+      animation: none;
+    }
+  }
+  @keyframes crown-on {
+    from {
+      opacity: 0;
+      scale: 0.4;
+    }
+  }
   /* 广场卡片: it rises under a mouse and gives when pressed, both eased
      (.press alone, later in this file, would leave the rise uneased); as it
      rises, one light crosses its gold seal. */
