@@ -235,7 +235,7 @@ export function UserDetail({
           onChange={(next) => onPart(next === "info" ? undefined : next)}
         />
       </div>
-      <Swap id={part}>
+      <Swap id={part} place={parts.findIndex((item) => item.value === part)}>
         {part === "info" ? (
           <UserInfo user={user} query={query} />
         ) : part === "joined" ? (

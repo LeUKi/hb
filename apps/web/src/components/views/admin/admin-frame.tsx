@@ -34,6 +34,7 @@ import { WindowDialog } from "../../shell/window-dialog";
 import { useWindowInfo } from "../../shell/window-info";
 import { Button } from "../../ui/button";
 import { TextInput } from "../../ui/field";
+import { useArrivingRows } from "../../ui/first-show";
 import { RollingText } from "../../ui/morph-label";
 import { ListItem, RevealInline, Swap } from "../../ui/reveal";
 import { SegmentedNav } from "../../ui/segmented";
@@ -223,7 +224,10 @@ export function AdminArea({
           </RefreshContext.Provider>
           <AdminTabs />
         </div>
-        <Swap id={routeId}>
+        <Swap
+          id={routeId}
+          place={tabs.findIndex((item) => item.to === routeId)}
+        >
           <AdminRouteContext.Provider value={routeId}>
             {children}
           </AdminRouteContext.Provider>
@@ -571,6 +575,8 @@ export function ListDetail<T extends { id: string }>({
   chosenRead?: Pick<UseQueryResult, "isError" | "error">;
 }) {
   const { roomy } = useWindowInfo();
+  // The first rows come up in turn (11-motion §2).
+  const arriving = useArrivingRows(load.hasData);
   const selected =
     items.find((item) => item.id === selectedId) ??
     (chosen && chosen.id === selectedId ? chosen : null);
@@ -615,6 +621,7 @@ export function ListDetail<T extends { id: string }>({
         className={cn(
           "flex flex-col gap-0.5 transition-opacity",
           busy && "opacity-60",
+          arriving,
         )}
         aria-busy={busy || list.state === "loading" || undefined}
       >
@@ -629,7 +636,7 @@ export function ListDetail<T extends { id: string }>({
                     onSelect(item.id === selectedId ? null : item.id)
                   }
                   className={cn(
-                    "flex w-full items-center gap-3 p-3 text-left transition-colors",
+                    "press flex w-full items-center gap-3 p-3 text-left",
                     rowFace(item.id === selectedId),
                   )}
                 >

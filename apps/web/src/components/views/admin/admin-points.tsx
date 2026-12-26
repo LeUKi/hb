@@ -272,7 +272,7 @@ function PointsList({ search }: { search: AdminSearch }) {
   return (
     <PageLoad load={listLoad(query, selectedId ? usage : null)} area frame>
       <AdminFrame>
-        <ul className="grid grid-cols-3 gap-2 @wide/window:gap-3">
+        <ul className="arrive-rows grid grid-cols-3 gap-2 @wide/window:gap-3">
           <WaitingCard
             label="待审核"
             count={inState("reviewing")}
@@ -478,7 +478,7 @@ function WaitingCard({
         )}
       >
         {hot && <Icon className="size-5" aria-hidden="true" />}
-        {count !== undefined && <RollingNumber value={count} />}
+        {count !== undefined && <RollingNumber value={count} arrive />}
       </span>
     </>
   );
@@ -493,7 +493,7 @@ function WaitingCard({
             replace
             aria-current={chosen ? "true" : undefined}
             className={cn(
-              "panel transition-colors",
+              "panel press",
               face,
               chosen ? "bg-accent-soft" : "hover:bg-white/80",
             )}

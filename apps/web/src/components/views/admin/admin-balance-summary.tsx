@@ -475,6 +475,7 @@ export function BalanceSummary({
             <h2 className="text-sm text-ink-3">替大家存着</h2>
             <Fish
               minor={data.heldMinor}
+              arrive
               className="text-2xl font-semibold text-ink"
             />
             {data.ownerMinor !== null && data.ownerMinor > 0 && (

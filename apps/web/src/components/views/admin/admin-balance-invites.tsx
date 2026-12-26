@@ -125,7 +125,7 @@ export function InvitesDialog({
           />
         </div>
         <div className="view-scroll min-h-0 flex-1 overflow-y-auto overscroll-contain px-5 pb-4">
-          <Swap id={view}>
+          <Swap id={view} place={["members", "invites", "links"].indexOf(view)}>
             {view === "members" ? (
               <Members
                 open={open}
@@ -647,7 +647,7 @@ function Members({
                 <Squircle radius={radius.row}>
                   <button
                     type="button"
-                    className="flex w-full items-center gap-3 px-2 py-2.5 text-left transition-colors hover:bg-fill-2"
+                    className="press flex w-full items-center gap-3 px-2 py-2.5 text-left hover:bg-fill-2"
                     onClick={() => {
                       onPick();
                       void navigate({

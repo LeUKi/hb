@@ -321,7 +321,7 @@ function Payments({ row, detail }: { row: Row; detail: AdminActivityDetail }) {
   const { funding, points } = row.summary;
   const shown = payParts.filter(({ key }) => payments[key] > 0);
   const className =
-    "flex w-full items-center gap-2.5 px-2 py-1.5 text-sm text-ink transition-colors hover:bg-fill-2";
+    "press flex w-full items-center gap-2.5 px-2 py-1.5 text-sm text-ink hover:bg-fill-2";
   return (
     <section aria-label="发放" className="grid gap-2">
       <h3 className="flex items-baseline justify-between text-sm font-medium text-ink">

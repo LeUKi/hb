@@ -306,7 +306,7 @@ function PageLink({
             event.preventDefault();
             void navigate({ href });
           }}
-          className="flex items-center gap-2 px-2 py-2.5 text-sm text-ink transition-colors hover:bg-fill-2"
+          className="press flex items-center gap-2 px-2 py-2.5 text-sm text-ink hover:bg-fill-2"
         >
           <span className="flex-1">{label}</span>
           {note && (

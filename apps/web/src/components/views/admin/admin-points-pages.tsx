@@ -507,7 +507,7 @@ export function AdminPointsTests({ id }: { id: string }) {
           />
         ) : (
           <Panel className="grid gap-0.5 p-1.5">
-            <ul className="flex flex-col gap-0.5">
+            <ul className="arrive-rows arrive-few flex flex-col gap-0.5">
               {tests.map((test, index) => (
                 <TestRun key={test.id} test={test} first={index === 0} />
               ))}
@@ -532,7 +532,7 @@ function TestRun({ test, first }: { test: SelfTestRun; first: boolean }) {
           aria-expanded={open}
           aria-controls={stepsId}
           onClick={() => setOpen(!open)}
-          className="flex w-full items-center gap-3 p-3 text-left transition-colors hover:bg-fill-2"
+          className="press flex w-full items-center gap-3 p-3 text-left hover:bg-fill-2"
         >
           <span className="grid min-w-0 flex-1 gap-1">
             <span className="flex flex-wrap items-center gap-2">
@@ -630,7 +630,7 @@ export function AdminPointsEvents({ id }: { id: string }) {
             <EmptyNote title="还没有记录" text="以后的每一步都会记在这里。" />
           ) : (
             <div className="grid gap-2">
-              <Panel className="grid px-4">
+              <Panel className="arrive-rows arrive-few grid px-4">
                 {events.map((event) => (
                   <div
                     key={event.id}
