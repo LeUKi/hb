@@ -27,6 +27,9 @@ export const openingTimes = {
   stamp: 0.45,
 } as const;
 
+/** px past the page's end: a draw's win makes the page this much taller. */
+const ROOM = 120;
+
 /** Seconds gold is drawn to the seal, however long the claim takes. */
 const GATHER_FOR = 4;
 
@@ -166,10 +169,11 @@ export function createOpeningFx(
     canvas.style.maxHeight = "";
     width = canvas.clientWidth;
     // The 社区小程序's window is as tall as its page, which grows and folds
-    // meanwhile: drawn as far below the seal as above it from the start, and
-    // what the page does not reach is cut off (opening.tsx's object-fit), so
-    // it is never stretched. Nor by a window made narrower.
-    height = max(canvas.clientHeight, Math.ceil(seal().y * 2));
+    // meanwhile: drawn as far below the seal as above it, and some way past
+    // the page's end, from the start. What the page does not reach is cut
+    // off (opening.tsx's object-fit), so it is never stretched. Nor by a
+    // window made narrower.
+    height = max(canvas.clientHeight + ROOM, Math.ceil(seal().y * 2));
     canvas.style.width = `${width}px`;
     canvas.style.maxHeight = `${height}px`;
     canvas.width = Math.round(width * scale);

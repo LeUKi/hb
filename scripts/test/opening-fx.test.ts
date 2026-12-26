@@ -84,7 +84,7 @@ describe("开包's canvas", () => {
     expect(on.style.maxHeight).toBe("834px");
     const tall = open(canvas(900));
     tall.fx.gather(true);
-    expect(tall.on.height).toBe(900 * 1.5);
+    expect(tall.on.height).toBe((900 + 120) * 1.5);
   });
 
   it("keeps its width while it moves, and takes the page's after a wait", () => {

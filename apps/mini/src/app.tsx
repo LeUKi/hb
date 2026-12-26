@@ -413,12 +413,28 @@ function Page({
   const reading = useRef<Promise<void> | null>(null);
   const readAt = useRef(0);
 
+  const lostNow = useRef(lost);
+  lostNow.current = lost;
   const read = useCallback(() => {
     reading.current ??= readHongbao(sdk, id)
       .then((next) => {
         setData(next);
         setOwnAt(Date.now());
         setFailure(null);
+        // A sign-up never answered, and the draw is out without it: it is
+        // not coming any more.
+        const step = next.activity.draw?.state;
+        if (
+          lostNow.current &&
+          (step === "completed" || step === "empty") &&
+          !next.participation.registration
+        ) {
+          setLost(null);
+          setMessage({
+            tone: "neutral",
+            text: "刚才的报名没有成功，这个红包已经结束了。",
+          });
+        }
       })
       .catch((error: unknown) => {
         setFailure(

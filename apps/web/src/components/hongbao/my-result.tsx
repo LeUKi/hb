@@ -1029,17 +1029,22 @@ export function MyResult({
   }, [play, since, delay]);
   const gathering = play && gathered !== since;
   // When their 称号 show (performance.now()): in the opening's time, or as
-  // they come with the 名单 after it.
-  const [titlesAt, setTitlesAt] = useState<number | null>(null);
-  if (play && titlesAt === null && mine.titles.length > 0)
-    setTitlesAt(
-      performance.now() +
+  // they come with the 名单 after it. Of that opening too: a draw's win is
+  // known a render before its own begins.
+  const [titlesAt, setTitlesAt] = useState<{ of: number; at: number } | null>(
+    null,
+  );
+  if (play && titlesAt?.of !== since && mine.titles.length > 0)
+    setTitlesAt({
+      of: since,
+      at:
+        performance.now() +
         1000 *
           (mine.titles.includes("highest")
             ? secondsLeft(since, delay + openingTimes.crown) +
               openingTimes.stamp
             : secondsLeft(since, delay + openingTimes.titles)),
-    );
+    });
   const payment = usePaymentNow(mine.payment, activity.id);
   useLineResumed(payment, activity.id);
   // Sent again from here: until it lands, the note says so.
@@ -1190,10 +1195,10 @@ export function MyResult({
                   <TitleBadge key={title} title={title} size="md" />
                 ) : (
                   <TitleIn
-                    key={title}
+                    key={`${title}-${titlesAt.of}`}
                     title={title}
                     at={
-                      titlesAt +
+                      titlesAt.at +
                       // After 手气王's stamp, not under it.
                       (title !== "highest" && mine.titles.includes("highest")
                         ? 200
