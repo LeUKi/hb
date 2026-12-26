@@ -25,7 +25,7 @@ import {
 } from "../../lib/balance";
 import { clockSeconds } from "../../lib/roster-time";
 import { type SessionUser, useSessionUser } from "../../lib/session";
-import { ApiKeysSection } from "../balance/api-keys";
+import { ApiKeysEntry } from "../balance/api-keys";
 import { PlusBadge, PlusName, PlusTag } from "../balance/plus";
 import { BalanceRow, balanceRecordId } from "../balance/records";
 import { typedMinor } from "../balance/states";
@@ -275,7 +275,7 @@ function Balance({ user }: { user: SessionUser }) {
             </Callout>
           </Reveal>
           {/* Above 明细: the list loads on as it is scrolled, never ending. */}
-          {summary.access.transfer && <ApiKeysSection user={user} />}
+          {summary.access.transfer && <ApiKeysEntry user={user} />}
           <Segmented
             label="明细筛选"
             value={filter}

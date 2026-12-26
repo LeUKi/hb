@@ -92,6 +92,30 @@ function transfer(extra: Partial<BalanceTransfer> = {}): BalanceTransfer {
   };
 }
 
+/** One's keys, for the page that lists them. */
+const apiKeys = (page: Page) => ({
+  key: (extra: Partial<BalanceApiKey> = {}): BalanceApiKey => ({
+    id: "key-1",
+    name: "我的小站",
+    lastFour: "aZ9_",
+    status: "active",
+    dailyLimitMinor: null,
+    usedTodayMinor: 0,
+    createdAt: Date.now() - 86_400_000,
+    lastTransferAt: null,
+    lastTransferIp: null,
+    transferCount: 0,
+    transferTotalMinor: 0,
+    revokedAt: null,
+    revokeReason: null,
+    ...extra,
+  }),
+  mockKeys: (items: BalanceApiKey[]) =>
+    page.route("**/api/me/balance/api-keys", (route) =>
+      route.fulfill({ json: { items, max: 10 } }),
+    ),
+});
+
 const transferRecord = (extra: Partial<BalanceTransfer> = {}) => {
   const item = transfer(extra);
   return { type: "transfer", createdAt: item.createdAt, transfer: item };
@@ -242,9 +266,9 @@ test.describe("🐟额", () => {
       await expect(
         header.getByRole("button", { name, exact: true }),
       ).toHaveCount(0);
-    await expect(
-      page.getByRole("heading", { name: "开放接口密钥" }),
-    ).toHaveCount(0);
+    await expect(page.getByRole("link", { name: /开放接口密钥/ })).toHaveCount(
+      0,
+    );
     await header
       .getByRole("button", { name: "🐟额 PLUS，还没开通", exact: true })
       .click();
@@ -1669,6 +1693,49 @@ test.describe("🐟额", () => {
     await expect(page.getByText("Level 3（5%）95.00 LDC")).toBeVisible();
   });
 
+  test("🐟额页上开放接口密钥只占一行，点了去 /balance/keys，返回行回来；没开通的人不能新建", async ({
+    page,
+  }) => {
+    const { mockKeys, key } = apiKeys(page);
+    await mockSession(page, { ...viewer, balance: true, balancePlus: true });
+    await mockBalance(page);
+    await mockKeys([
+      key({ usedTodayMinor: 12_340 }),
+      key({ id: "key-2", name: "旧网站", status: "revoked" }),
+      key({ id: "key-3", name: "被停的", status: "admin_revoked" }),
+    ]);
+    // Matched before /balance/<编号>: no 转入 of that id is asked for.
+    const topups: string[] = [];
+    page.on("request", (request) => {
+      if (request.url().includes("/topups/keys")) topups.push(request.url());
+    });
+    await openApp(page, "/balance");
+    const entry = page.getByRole("link", { name: /^开放接口密钥/ });
+    await expect(entry).toContainText(
+      "1 个有效 · 今天已转 123.40 🐟 · 1 个由站长停用",
+    );
+    await expect(page.getByRole("button", { name: "新建" })).toHaveCount(0);
+    await entry.click();
+    await expectPath(page, "/balance/keys");
+    await expect(
+      page.getByRole("heading", { name: "开放接口密钥" }),
+    ).toBeVisible();
+    await expect(page.getByRole("button", { name: /我的小站/ })).toBeVisible();
+    await expect(page.getByRole("button", { name: "新建" })).toBeVisible();
+    await page.getByRole("link", { name: "‹ 🐟额", exact: true }).click();
+    await expectPath(page, "/balance");
+    expect(topups).toEqual([]);
+
+    await mockSession(page, { ...viewer, balance: true, balancePlus: false });
+    await mockKeys([]);
+    await openApp(page, "/balance/keys");
+    await expect(
+      page.getByText("开通🐟额 PLUS 后才能新建密钥。"),
+    ).toBeVisible();
+    await expect(page.getByText("还没有密钥")).toBeVisible();
+    await expect(page.getByRole("button", { name: "新建" })).toHaveCount(0);
+  });
+
   test("开放接口密钥：名称和上限，生成后只显示一次，说清拿到它能做什么", async ({
     page,
   }) => {
@@ -1701,7 +1768,7 @@ test.describe("🐟额", () => {
       }
       return route.fulfill({ json: { items: [], max: 10 } });
     });
-    await openApp(page, "/balance");
+    await openApp(page, "/balance/keys");
     await expect(
       page.getByRole("heading", { name: "开放接口密钥" }),
     ).toBeVisible();
@@ -1767,7 +1834,7 @@ test.describe("🐟额", () => {
         },
       });
     });
-    await openApp(page, "/balance");
+    await openApp(page, "/balance/keys");
     await page.getByRole("button", { name: /我的小站/ }).click();
     const detail = page.getByRole("dialog", { name: "密钥「我的小站」" });
     await expect(detail.getByText("每日上限", { exact: true })).toBeVisible();
@@ -1839,7 +1906,7 @@ test.describe("🐟额", () => {
         },
       });
     });
-    await openApp(page, "/balance");
+    await openApp(page, "/balance/keys");
     await page.getByRole("button", { name: /我的小站/ }).click();
     const waiting = page.getByRole("dialog", { name: "密钥", exact: true });
     await expect(waiting.getByText("读取失败")).toBeVisible();
@@ -1926,18 +1993,13 @@ test.describe("🐟额", () => {
         },
       });
     });
-    await openApp(page, "/balance");
-    const section = page.locator("section", {
-      has: page.getByRole("heading", { name: "开放接口密钥" }),
-    });
+    await openApp(page, "/balance/keys");
     // The working key alone, with no word for it.
-    await expect(
-      section.getByRole("button", { name: /我的小站/ }),
-    ).toBeVisible();
-    await expect(section.getByText("有效", { exact: true })).toHaveCount(0);
-    await expect(section.getByText("旧网站")).toHaveCount(0);
+    await expect(page.getByRole("button", { name: /我的小站/ })).toBeVisible();
+    await expect(page.getByText("有效", { exact: true })).toHaveCount(0);
+    await expect(page.getByText("旧网站")).toHaveCount(0);
 
-    await section
+    await page
       .getByRole("button", { name: "已停用的密钥 2 个（1 个由站长停用）" })
       .click();
     const stopped = page.getByRole("dialog", { name: "已停用的密钥 · 2 个" });
@@ -1959,7 +2021,7 @@ test.describe("🐟额", () => {
     await expect(stopped).toHaveCount(0);
 
     // Its detail: 停用 in reach, what it sent one step further.
-    await section.getByRole("button", { name: /我的小站/ }).click();
+    await page.getByRole("button", { name: /我的小站/ }).click();
     const detail = page.getByRole("dialog", { name: "密钥「我的小站」" });
     await expect(detail.getByRole("button", { name: "停用" })).toBeInViewport();
     await expect(detail.getByText("第 3 笔")).toHaveCount(0);

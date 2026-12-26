@@ -312,6 +312,8 @@ const merchantDetailRoute = subRoute(
   "商户详情",
 );
 const balanceTopupRoute = subRoute("/balance/$topupId", "balance", "转入详情");
+// A word where a 转入's id goes: the fixed path is matched first.
+const balanceKeysRoute = subRoute("/balance/keys", "balance", "开放接口密钥");
 const balanceWithdrawalRoute = subRoute(
   "/balance/out/$withdrawalId",
   "balance",
@@ -541,6 +543,7 @@ const routeTree = rootRoute.addChildren([
   roadmapRoute,
   balanceRoute,
   balanceTopupRoute,
+  balanceKeysRoute,
   balanceWithdrawalRoute,
   balanceCheckoutRoute,
   tipsRoute,

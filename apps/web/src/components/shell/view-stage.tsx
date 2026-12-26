@@ -32,6 +32,7 @@ import { AdminRoadmap } from "../views/admin/admin-roadmap";
 import { AdminSettings } from "../views/admin/admin-settings";
 import { AdminUsers } from "../views/admin/admin-users";
 import { BalanceCheckoutView } from "../views/balance-checkout-view";
+import { BalanceKeysView } from "../views/balance-keys-view";
 import { BalanceTopupView } from "../views/balance-topup-view";
 import { BalanceView } from "../views/balance-view";
 import { BalanceWithdrawalView } from "../views/balance-withdrawal-view";
@@ -246,6 +247,8 @@ function renderView(leaf: NonNullable<Leaf>): ReactNode {
           page={<BalanceTopupView id={params.topupId ?? ""} />}
         />
       );
+    case "/balance/keys":
+      return <CommandPageView id="balance" page={<BalanceKeysView />} />;
     case "/balance/out/$withdrawalId":
       return (
         <CommandPageView

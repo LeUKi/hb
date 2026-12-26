@@ -328,8 +328,8 @@ export const fishChaptersOf = (topupOpen: boolean): HelpChapter[] => [
         a: (
           <>
             <p>
-              能。在<HelpLink to="/balance">🐟额</HelpLink>
-              页的“开放接口密钥”里新建一个，交给你的网站或程序，它就能用你的🐟额转账、查单和拉流水。每人最多{" "}
+              能。在🐟额的<HelpLink to="/balance/keys">开放接口密钥</HelpLink>
+              页新建一个，交给你的网站或程序，它就能用你的🐟额转账、查单和拉流水。每人最多{" "}
               {BALANCE_LIMITS.apiKeysMax} 个有效密钥，每个可以设每日上限。
             </p>
             <p>

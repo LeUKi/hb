@@ -1,20 +1,20 @@
-import {
-  amountToMinor,
-  BALANCE_LIMITS,
-  type BalanceApiKey,
-} from "@hb/contracts";
-import { Link } from "@tanstack/react-router";
+import { BALANCE_LIMITS, type BalanceApiKey } from "@hb/contracts";
+import { Link, useNavigate } from "@tanstack/react-router";
 import { ChevronRight, KeyRound, X } from "lucide-react";
 import { AnimatePresence } from "motion/react";
 import { type ReactNode, useId, useRef, useState } from "react";
 import { ActivityRequestError, failureText } from "../../lib/activities";
 import { useApiKey, useApiKeyActions, useApiKeys } from "../../lib/balance";
-import { clockSeconds } from "../../lib/roster-time";
+import { clockLabel, clockSeconds } from "../../lib/roster-time";
 import type { SessionUser } from "../../lib/session";
 import { LazyListEnd, useQueryLazyList } from "../page/lazy-list";
-import { EmptyNote, PageSection, Panel } from "../page/page";
+import { MoneyRow, RowIcon } from "../page/money-row";
+import { EmptyNote, Page, PageHeader, Panel } from "../page/page";
 import {
+  Bone,
   ListSkeleton,
+  PageLoad,
+  queryLoad,
   ResultError,
   ResultLoad,
   resultOf,
@@ -26,14 +26,13 @@ import { CopyButton } from "../ui/copy-button";
 import { Field, isPlainEnter, TextInput } from "../ui/field";
 import { fishText } from "../ui/fish";
 import { MorphLabel } from "../ui/morph-label";
-import { ListItem, Reveal, Swap } from "../ui/reveal";
-import { radius, Squircle } from "../ui/squircle";
-import { StatusChip } from "../ui/status-chip";
+import { Reveal, Swap } from "../ui/reveal";
 import { PlusBadge } from "./plus";
+import { typedMinor } from "./states";
 import { TransferDetailDialog, TransferRow } from "./transfer";
 
 // 开放接口密钥 (docs/balance-design.md §16): made, listed, opened, limited
-// and stopped here only. A key is shown once, as it is made.
+// and stopped on /balance/keys only. A key is shown once, as it is made.
 
 const statusText = {
   active: "有效",
@@ -62,64 +61,102 @@ function KeyRow({
 }) {
   const active = apiKey.status === "active";
   return (
-    <ListItem>
-      <Squircle radius={radius.row}>
-        <button
-          type="button"
-          aria-haspopup="dialog"
-          onClick={() => onOpen(apiKey.id)}
-          className="flex w-full items-center gap-3 px-3 py-2.5 text-left transition-colors hover:bg-fill-2"
-        >
-          <KeyRound
-            className="size-[18px] shrink-0 text-ink-3"
-            aria-hidden="true"
-          />
-          <span className="grid min-w-0 flex-1 gap-0.5">
-            <span className="flex min-w-0 items-center gap-2">
-              <span className="truncate text-sm font-medium text-ink">
-                {apiKey.name}
-              </span>
-              <span className="shrink-0 font-mono text-xs text-ink-3">
-                …{apiKey.lastFour}
-              </span>
-            </span>
-            <span className="truncate text-xs text-ink-3 tabular-nums">
-              {active
-                ? `${limitLine(apiKey)} · ${
-                    apiKey.lastTransferAt
-                      ? `最近一次转账 ${clockSeconds(apiKey.lastTransferAt)}`
-                      : "还没用它转过"
-                  }`
-                : apiKey.revokedAt
-                  ? `${clockSeconds(apiKey.revokedAt)} 停用`
-                  : ""}
-            </span>
-          </span>
-          {/* The section lists the working ones alone: no word for them. */}
-          {!active && (
-            <StatusChip tone={statusTone[apiKey.status]}>
-              {statusText[apiKey.status]}
-            </StatusChip>
-          )}
-          <ChevronRight
-            className="size-4 shrink-0 text-ink-3"
-            aria-hidden="true"
-          />
-        </button>
-      </Squircle>
-    </ListItem>
+    <MoneyRow
+      lead={<RowIcon icon={KeyRound} />}
+      title={apiKey.name}
+      mark={
+        <span className="shrink-0 font-mono text-xs text-ink-3">
+          …{apiKey.lastFour}
+        </span>
+      }
+      when={
+        active
+          ? `${limitLine(apiKey)} · ${
+              apiKey.lastTransferAt
+                ? `上次转账 ${clockLabel(apiKey.lastTransferAt)}`
+                : "还没用它转过"
+            }`
+          : apiKey.revokedAt
+            ? `${clockLabel(apiKey.revokedAt)} 停用`
+            : undefined
+      }
+      // The page lists the working ones alone: no word for them.
+      status={
+        active
+          ? null
+          : { text: statusText[apiKey.status], tone: statusTone[apiKey.status] }
+      }
+      onOpen={() => onOpen(apiKey.id)}
+    />
   );
 }
 
-/** The section at the bottom of 🐟额, for those who may 转账. */
-export function ApiKeysSection({ user }: { user: SessionUser }) {
+/**
+ * What 🐟额's page says of the keys, for those who may 转账: a row above
+ * 明细 that opens their own page. All of them there pushed 明细 off the
+ * first screen (07 §14, 2026-12-26).
+ */
+export function ApiKeysEntry({ user }: { user: SessionUser }) {
+  const query = useApiKeys(user.id, true);
+  const navigate = useNavigate();
+  return (
+    <Panel as="ul" className="p-1.5">
+      {/* There from the start: the row itself does not open in. */}
+      <AnimatePresence initial={false}>
+        <MoneyRow
+          key="keys"
+          lead={<RowIcon icon={KeyRound} />}
+          title="开放接口密钥"
+          mark={<PlusBadge />}
+          when={
+            <Swap
+              id={query.data ? "read" : query.isError ? "failed" : "reading"}
+            >
+              {query.data ? (
+                keysSummary(query.data.items)
+              ) : query.isError ? (
+                "读取失败，点开重试"
+              ) : (
+                <span className="flex h-4 items-center">
+                  <Bone className="h-3 w-40" />
+                </span>
+              )}
+            </Swap>
+          }
+          href="/balance/keys"
+          onGo={() => void navigate({ to: "/balance/keys" })}
+        />
+      </AnimatePresence>
+    </Panel>
+  );
+}
+
+function keysSummary(keys: BalanceApiKey[]) {
+  const active = keys.filter((key) => key.status === "active");
+  const byAdmin = keys.filter((key) => key.status === "admin_revoked").length;
+  const today = active.reduce((sum, key) => sum + key.usedTodayMinor, 0);
+  if (keys.length === 0) return "接入网站或程序时用，还没有密钥";
+  return [
+    active.length > 0
+      ? `${active.length} 个有效 · 今天已转 ${fishText(today)} 🐟`
+      : `没有有效的密钥，已停用 ${keys.length} 个`,
+    // The 站长 stopped one: not to be missed behind a row.
+    byAdmin > 0 && `${byAdmin} 个由站长停用`,
+  ]
+    .filter(Boolean)
+    .join(active.length > 0 ? " · " : "，");
+}
+
+/**
+ * 开放接口密钥, a page of its own (/balance/keys): the working keys, and
+ * the stopped ones behind a line (balance-design §16, 2026-10-26).
+ */
+export function ApiKeysPage({ user }: { user: SessionUser }) {
   const query = useApiKeys(user.id, true);
   const [making, setMaking] = useState(false);
   const [opened, setOpened] = useState<string | null>(null);
   const [showStopped, setShowStopped] = useState(false);
   const keys = query.data?.items ?? [];
-  // The working keys here; the stopped ones behind a line of their own
-  // (balance-design §16, 2026-10-26).
   const active = keys.filter((key) => key.status === "active");
   const stopped = keys.filter((key) => key.status !== "active");
   const byAdmin = stopped.filter(
@@ -127,90 +164,106 @@ export function ApiKeysSection({ user }: { user: SessionUser }) {
   ).length;
   const max = query.data?.max ?? BALANCE_LIMITS.apiKeysMax;
   const full = active.length >= max;
+  // 转账 is PLUS's: without it a key can be read here and stopped, and
+  // none made (the server says so too).
+  const plus = user.balancePlus === true;
   return (
-    <PageSection
-      id="api-keys"
-      title={
-        <span className="inline-flex items-center gap-2">
-          开放接口密钥
-          <PlusBadge />
-        </span>
-      }
-      // At the limit the reason is said where the eye is, not in a hover
-      // title a phone never shows (sweep 2026-11-21, R3-TASTE-8).
-      description={
-        full ? (
-          `最多 ${max} 个有效密钥，停用一个才能再新建。`
-        ) : (
-          <>
-            接入网站或程序时用，用法见
-            <Link to="/help/api" className="text-accent-ink hover:underline">
-              接口说明
-            </Link>
-            。
-          </>
-        )
-      }
-      action={
-        <Button
-          onClick={() => {
-            if (!full) setMaking(true);
-          }}
-          aria-disabled={full || undefined}
-          data-disabled={full || undefined}
+    <PageLoad load={queryLoad(query)} frame>
+      <Page>
+        <PageHeader
+          refreshable
+          back={{ label: "🐟额", href: "/balance" }}
+          title={
+            <span className="inline-flex items-center gap-2">
+              开放接口密钥
+              <PlusBadge />
+            </span>
+          }
+          // At the limit the reason is said where the eye is, not in a hover
+          // title a phone never shows (sweep 2026-11-21, R3-TASTE-8).
+          description={
+            !plus ? (
+              "开通🐟额 PLUS 后才能新建密钥。"
+            ) : full ? (
+              `最多 ${max} 个有效密钥，停用一个才能再新建。`
+            ) : (
+              <>
+                接入网站或程序时用，用法见
+                <Link
+                  to="/help/api"
+                  className="text-accent-ink hover:underline"
+                >
+                  接口说明
+                </Link>
+                。
+              </>
+            )
+          }
+          actions={
+            plus && (
+              <Button
+                variant="primary"
+                onClick={() => {
+                  if (!full) setMaking(true);
+                }}
+                aria-disabled={full || undefined}
+                data-disabled={full || undefined}
+              >
+                新建
+              </Button>
+            )
+          }
+        />
+        {/* Rows already there when the list appears stay put; one made or
+          stopped later opens or closes. */}
+        <ResultLoad
+          id={active.length > 0 ? "rows" : "empty"}
+          load={resultOf(query)}
+          skeleton={<ListSkeleton rows={2} />}
+          className="gap-2 @wide/window:gap-2"
         >
-          新建
-        </Button>
-      }
-    >
-      {/* Bars with the sheen while the first read is out, 读取失败 with
-          重试 if it fails, and a fade as the list arrives: the section was
-          blank, then jumped, and stayed blank after a failed read (sweep
-          2026-11-21, R3-TASTE-8). Rows already there when the list
-          appears stay put; one made or stopped later opens or closes. */}
-      <ResultLoad
-        id={active.length > 0 ? "rows" : "empty"}
-        load={resultOf(query)}
-        skeleton={<ListSkeleton rows={2} />}
-      >
-        {active.length === 0 ? (
-          <EmptyNote title="还没有密钥" text="新建一个，交给你的网站或程序。" />
-        ) : (
-          <Panel as="ul" className="flex flex-col gap-0.5 p-1.5">
-            <AnimatePresence initial={false}>
-              {active.map((key) => (
-                <KeyRow key={key.id} apiKey={key} onOpen={setOpened} />
-              ))}
-            </AnimatePresence>
-          </Panel>
-        )}
-      </ResultLoad>
-      {stopped.length > 0 && (
-        <Button
-          variant="quiet"
-          size="xs"
-          aria-haspopup="dialog"
-          className="-mt-1 gap-0.5 justify-self-center pr-1.5"
-          onClick={() => setShowStopped(true)}
-        >
-          已停用的密钥 {stopped.length} 个
-          {byAdmin > 0 && `（${byAdmin} 个由站长停用）`}
-          <ChevronRight aria-hidden="true" />
-        </Button>
-      )}
-      <NewKeyDialog
-        open={making}
-        onClose={() => setMaking(false)}
-        user={user}
-      />
-      <KeyDialog user={user} id={opened} onClose={() => setOpened(null)} />
-      <StoppedKeysDialog
-        user={user}
-        open={showStopped}
-        keys={stopped}
-        onClose={() => setShowStopped(false)}
-      />
-    </PageSection>
+          {active.length === 0 ? (
+            <EmptyNote
+              title={stopped.length > 0 ? "没有有效的密钥" : "还没有密钥"}
+              text={plus ? "新建一个，交给你的网站或程序。" : undefined}
+            />
+          ) : (
+            <Panel as="ul" className="flex flex-col gap-0.5 p-1.5">
+              <AnimatePresence initial={false}>
+                {active.map((key) => (
+                  <KeyRow key={key.id} apiKey={key} onOpen={setOpened} />
+                ))}
+              </AnimatePresence>
+            </Panel>
+          )}
+          {stopped.length > 0 && (
+            <Button
+              variant="quiet"
+              size="xs"
+              aria-haspopup="dialog"
+              className="gap-0.5 justify-self-center pr-1.5"
+              onClick={() => setShowStopped(true)}
+            >
+              已停用的密钥 {stopped.length} 个
+              {byAdmin > 0 && `（${byAdmin} 个由站长停用）`}
+              <ChevronRight aria-hidden="true" />
+            </Button>
+          )}
+        </ResultLoad>
+        <NewKeyDialog
+          open={making}
+          onClose={() => setMaking(false)}
+          user={user}
+        />
+        <KeyDialog user={user} id={opened} onClose={() => setOpened(null)} />
+        <StoppedKeysDialog
+          user={user}
+          open={showStopped}
+          keys={stopped}
+          onClose={() => setShowStopped(false)}
+        />
+      </Page>
+    </PageLoad>
   );
 }
 
@@ -260,16 +313,6 @@ function StoppedKeysDialog({
       <KeyDialog user={user} id={opened} onClose={() => setOpened(null)} />
     </WindowDialog>
   );
-}
-
-/** Cents from what was typed, or null while it is not an amount yet. */
-function typedMinor(value: string) {
-  if (!/^\d{1,7}(\.\d{0,2})?$/.test(value.trim())) return null;
-  try {
-    return amountToMinor(value.trim().replace(/\.$/, ""));
-  } catch {
-    return null;
-  }
 }
 
 /** The 每日上限 box: empty is no limit; `amount` is what the server takes. */
@@ -783,7 +826,8 @@ function KeyTransfersDialog({
           {transfers.map((transfer) => (
             <TransferRow
               key={transfer.id}
-              transfer={transfer}
+              // Every one of them is this key's: its name is above.
+              transfer={{ ...transfer, apiKeyName: null }}
               onOpen={setTransferId}
             />
           ))}
