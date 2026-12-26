@@ -178,7 +178,10 @@ export function withdrawalWaitText(withdrawal: BalanceWithdrawal) {
     case "attention":
       return "Credit 站的回复和这笔转出对不上，站长会核对。🐟 仍在转出中。";
     default:
-      return "排队发放，通常几秒内就发出。";
+      // Behind one that is held, or behind many: no longer a matter of seconds.
+      return Date.now() - withdrawal.createdAt > 60_000
+        ? "排队的时间比平时长，轮到后会自动发出。"
+        : "排队发放，通常几秒内就发出。";
   }
 }
 

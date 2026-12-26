@@ -986,6 +986,20 @@ test("转账两边、转出的收款人和调整的人都能点过去", async ({
   await expect(pane.getByText("−3.00")).toBeVisible();
 });
 
+test("转出：真实付款停着的时候写着停着，点得到概览", async ({ page }) => {
+  const { state } = await mockBalance(page);
+  state.withdrawals = [withdrawal({ wait: "paused" })];
+  await openApp(page, "/admin/balance?status=withdrawals");
+  const row = page.getByRole("button", { name: /小满/ });
+  await expect(row).toContainText("真实付款停着，恢复后会自己继续");
+  await row.click();
+  const pane = page.getByRole("complementary", { name: "详情" });
+  await expect(pane.getByText("里写着怎么恢复。")).toBeVisible();
+  await expect(
+    pane.getByRole("link", { name: "概览", exact: true }),
+  ).toHaveAttribute("href", "/admin");
+});
+
 test("转账：退回的写着是退回，点得到原来那一笔", async ({ page }) => {
   await mockBalance(page);
   await openApp(page, "/admin/balance?status=transfers");

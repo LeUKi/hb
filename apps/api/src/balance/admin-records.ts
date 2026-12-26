@@ -16,6 +16,7 @@ import {
 import { type BindValue, contains, rowsWithTotal } from "../admin/query";
 import type { ApiBindings } from "../env";
 import { heldByQuota, type QuotaHold, quotaHolds } from "../payments/quota";
+import { platformControlsStatement } from "../runtime/controls";
 import { topupNeedsLook, withdrawalNeedsLook } from "./admin-attention";
 import { adminMemberOf } from "./invites";
 import { decodeRecordCursor } from "./ledger";
@@ -23,6 +24,7 @@ import { type TopupRow, topupView } from "./topups";
 import { adminTransferViews, type TransferRow } from "./transfers";
 import { LAST_SENT, STANDSTILL } from "./withdrawal-release";
 import {
+  sendsPaused,
   type WithdrawalPayment,
   type WithdrawalRow,
   withdrawalView,
@@ -250,33 +252,44 @@ function paymentOf(row: WithdrawalWithUser): WithdrawalPayment | null {
   };
 }
 
-/** The day's limit on the merchants these rows' open payments wait at. */
-function holdsOf(env: ApiBindings, rows: WithdrawalWithUser[]) {
-  return quotaHolds(
-    env,
-    rows.flatMap((row) =>
-      row.status === "sending" && row.task_merchant != null
-        ? [String(row.task_merchant)]
-        : [],
-    ),
+type Holds = { quotas: Map<string, QuotaHold>; paused: boolean };
+
+/**
+ * What may hold these rows' open payments: the day's limit on the merchants
+ * they wait at, and 暂停付款.
+ */
+async function holdsOf(
+  env: ApiBindings,
+  rows: WithdrawalWithUser[],
+): Promise<Holds> {
+  const merchants = rows.flatMap((row) =>
+    row.status === "sending" && row.task_merchant != null
+      ? [String(row.task_merchant)]
+      : [],
   );
+  if (!merchants.length) return { quotas: new Map(), paused: false };
+  const [quotas, control] = await Promise.all([
+    quotaHolds(env, merchants),
+    platformControlsStatement(env).first(),
+  ]);
+  return { quotas, paused: sendsPaused(env, control) };
 }
 
 function adminWithdrawalItem(
   row: WithdrawalWithUser,
-  holds: Map<string, QuotaHold>,
+  { quotas, paused }: Holds,
 ) {
   const payment = paymentOf(row);
   // Behind one the day's limit refused, it waits for the limit too: what
-  // its owner's page says (withdrawals.ts withdrawalDetail).
-  const quota = holds.get(String(row.task_merchant));
+  // its owner's page says (withdrawals.ts withdrawalViews).
+  const quota = quotas.get(String(row.task_merchant));
   const hold =
     payment &&
     heldByQuota({ ...payment, amountMinor: Number(row.task_amount) }, quota)
       ? quota?.resumeAt
       : undefined;
   return {
-    withdrawal: withdrawalView(row, payment, hold),
+    withdrawal: withdrawalView(row, payment, hold, paused),
     user: userRef(row),
     /** A 转账 to someone's Credit account: “转账给 @xxx”. */
     transferId: row.transfer_id == null ? null : String(row.transfer_id),

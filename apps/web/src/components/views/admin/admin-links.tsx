@@ -8,6 +8,7 @@ import type { AdminSearch } from "../../../router";
 // which each list reads on its own when the row is not among those loaded).
 
 export type AdminListPath =
+  | "/admin"
   | "/admin/activities"
   | "/admin/users"
   | "/admin/payments"

@@ -1821,8 +1821,8 @@ test.describe("🐟额", () => {
       asked.push(route.request().postDataJSON());
       return route.fulfill({ json: { withdrawal: withdrawal() } });
     });
-    // Payments paused, then the queue moves it: held by the daily limit,
-    // then 已发放.
+    // Behind others for a while, payments paused, then the queue moves it:
+    // held by the daily limit, then 已发放.
     let reads = 0;
     await page.route(
       `**/api/me/balance/withdrawals/${withdrawalId}`,
@@ -1831,19 +1831,20 @@ test.describe("🐟额", () => {
         return route.fulfill({
           json: {
             withdrawal:
-              reads === 1
-                ? withdrawal({ wait: "paused" })
-                : reads === 2
-                  ? withdrawal({
-                      wait: "quota",
-                      resumeAt: Date.now() + 3_600_000,
-                    })
-                  : withdrawal({
-                      status: "sent",
-                      wait: null,
-                      sentAt: Date.now(),
-                      externalOrderId: "credit_9",
-                    }),
+              [
+                withdrawal({ createdAt: Date.now() - 120_000 }),
+                withdrawal({ wait: "paused" }),
+                withdrawal({
+                  wait: "quota",
+                  resumeAt: Date.now() + 3_600_000,
+                }),
+              ][reads - 1] ??
+              withdrawal({
+                status: "sent",
+                wait: null,
+                sentAt: Date.now(),
+                externalOrderId: "credit_9",
+              }),
           },
         });
       },
@@ -1874,6 +1875,9 @@ test.describe("🐟额", () => {
     await dialog.getByRole("button", { name: "转出", exact: true }).click();
 
     await expectPath(page, `/balance/out/${withdrawalId}`);
+    await expect(
+      page.getByText("排队的时间比平时长，轮到后会自动发出。").first(),
+    ).toBeVisible();
     await expect(
       page.getByText("本站暂停了付款，恢复后会自动继续发。").first(),
     ).toBeVisible({ timeout: 10_000 });

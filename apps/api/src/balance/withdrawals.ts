@@ -81,6 +81,16 @@ function waitOf({ payment, hold, paused }: PaymentWait): {
 } {
   if (payment.status === "attention")
     return { wait: "attention", resumeAt: null };
+  // Refused before (funds, the day's limit) and due again: looked up once
+  // more, no order there, and only the pause keeps it from being sent.
+  if (
+    paused &&
+    payment.status === "reconciling" &&
+    !payment.unknownOutcome &&
+    payment.externalOrderId === null &&
+    payment.nextSendAt !== null
+  )
+    return { wait: "paused", resumeAt: null };
   if (
     payment.unknownOutcome ||
     payment.status === "reconciling" ||
@@ -142,19 +152,30 @@ export function readWithdrawal(env: ApiBindings, id: string) {
     .first<WithdrawalRow>();
 }
 
+/** 暂停付款, as platformControlsStatement read it: what is due stays here. */
+export function sendsPaused(
+  env: ApiBindings,
+  control: Record<string, unknown> | null | undefined,
+) {
+  return reachesCredit(env) && !allowsRealSending(env, controlsOf(control));
+}
+
 /**
  * 转出 as their pages show them, by id: each one still 发放中 with what its
- * payment is waiting on, read for those alone.
+ * payment is waiting on. Only the payments of `asked` are read.
  */
-export async function withdrawalViews(env: ApiBindings, rows: WithdrawalRow[]) {
+export async function withdrawalViews(
+  env: ApiBindings,
+  rows: WithdrawalRow[],
+  asked = rows.filter((row) => row.status === "sending"),
+) {
   const waits = new Map<string, PaymentWait>();
-  const sending = rows.filter((row) => row.status === "sending");
-  if (sending.length) {
+  if (asked.length) {
     const [tasks, control] = await env.DB.batch<Record<string, unknown>>([
       env.DB.prepare(
         `SELECT withdrawal_id,id,status,reason,unknown_outcome,external_order_id,next_send_at,next_run_at,merchant_id,amount_minor
         FROM payment_tasks WHERE withdrawal_id IN (SELECT value FROM json_each(?))`,
-      ).bind(JSON.stringify(sending.map((row) => row.id))),
+      ).bind(JSON.stringify(asked.map((row) => row.id))),
       platformControlsStatement(env),
     ]);
     const payments = (tasks?.results ?? []) as unknown as {
@@ -169,9 +190,7 @@ export async function withdrawalViews(env: ApiBindings, rows: WithdrawalRow[]) {
       merchant_id: string;
       amount_minor: number;
     }[];
-    const paused =
-      reachesCredit(env) &&
-      !allowsRealSending(env, controlsOf(control?.results[0]));
+    const paused = sendsPaused(env, control?.results[0]);
     const quotas = await quotaHolds(
       env,
       payments.map((row) => row.merchant_id),
@@ -208,9 +227,9 @@ export async function withdrawalViews(env: ApiBindings, rows: WithdrawalRow[]) {
   );
 }
 
-/** One 转出, so. */
+/** One 转出, so, and with its Credit 订单号 once it is sent. */
 export async function withdrawalDetail(env: ApiBindings, row: WithdrawalRow) {
-  const view = (await withdrawalViews(env, [row])).get(row.id);
+  const view = (await withdrawalViews(env, [row], [row])).get(row.id);
   if (!view) throw new Error("Withdrawal view missing");
   return view;
 }

@@ -101,10 +101,17 @@ function WaitText({
       );
     case "attention":
       return "Credit 站的回复和这笔转出的数量、应用或者订单号对不上。去 Credit 站后台核对。这期间🐟一直锁着，不会重发。";
+    case "paused":
+      return (
+        <>
+          <AdminLink to="/admin">概览</AdminLink>
+          里写着怎么恢复。
+        </>
+      );
     case "checking":
       return "还不知道发成功了没有，会一直查，查清楚以前不会重发，不用处理。";
     default:
-      return "可能是前面的付款多，也可能是真实付款停着（概览的运行情况里能看到），之后会自己接着发。一直没有动，就去付款里看它卡在哪一步。";
+      return "可能是前面的付款多，之后会自己接着发。一直没有动，就去付款里看它卡在哪一步。";
   }
 }
 

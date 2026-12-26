@@ -929,20 +929,79 @@ describe("转出 while real payments are paused", () => {
         tester,
       );
       const list = await call("GET", "/me/balance?filter=withdrawal", tester);
+      // And the 站长's own list and page of it.
+      const seen = await call(
+        "GET",
+        `/admin/balance/withdrawals?id=${withdrawal.id}`,
+        admin,
+      );
+      const opened = await call(
+        "GET",
+        `/admin/balance/withdrawals/${withdrawal.id}`,
+        admin,
+      );
       return [
-        (own.json as WithdrawalJson).withdrawal.wait,
-        ...(list.json as { items: Partial<WithdrawalJson>[] }).items.map(
-          (item) => item.withdrawal?.wait,
-        ),
-      ];
+        own.json as WithdrawalJson,
+        ...(list.json as { items: Partial<WithdrawalJson>[] }).items,
+        ...(seen.json as { items: Partial<WithdrawalJson>[] }).items,
+        opened.json as WithdrawalJson,
+      ].map((item) => item.withdrawal?.wait);
     };
-    expect(await waits()).toEqual(["queued", "queued"]);
+    const all = (wait: string | null) => [wait, wait, wait, wait];
+    expect(await waits()).toEqual(all("queued"));
     await pause(admin);
-    expect(await waits()).toEqual(["paused", "paused"]);
+    expect(await waits()).toEqual(all("paused"));
     await resume();
-    expect(await waits()).toEqual(["queued", "queued"]);
+    expect(await waits()).toEqual(all("queued"));
     for (let round = 0; round < 3; round++) await cycle(platformId);
-    expect(await waits()).toEqual([null, null]);
+    expect(await waits()).toEqual(all(null));
+  });
+
+  it("goes on saying so once one Credit refused for the day is due again", async () => {
+    const opened = await openWithdrawals();
+    const { admin, tester, credit, platformId } = opened;
+    credit.next("quota");
+    const withdrawal = await ask(opened);
+    const wait = async () => {
+      const own = await call(
+        "GET",
+        `/me/balance/withdrawals/${withdrawal.id}`,
+        tester,
+      );
+      return (own.json as WithdrawalJson).withdrawal.wait;
+    };
+    await cycle(platformId);
+    expect(await wait()).toBe("quota");
+    await pause(admin);
+    expect(await wait()).toBe("paused");
+    // Looked up again, no order there, and not sent: nothing is unknown.
+    credit.next("ok");
+    await env.DB.prepare("UPDATE merchants SET quota_until=? WHERE id=?")
+      .bind(Date.now() - 1000, platformId)
+      .run();
+    for (let round = 0; round < 3; round++) {
+      await cycle(platformId);
+      expect(await wait()).toBe("paused");
+    }
+    expect(await task(withdrawal.id)).toMatchObject({
+      status: "reconciling",
+      unknown_outcome: 0,
+    });
+    expect(credit.sent).toHaveLength(1);
+  });
+
+  it("keeps its Credit 订单号 on its page once it is sent", async () => {
+    const opened = await openWithdrawals();
+    const withdrawal = await ask(opened);
+    for (let round = 0; round < 3; round++) await cycle(opened.platformId);
+    const own = await call(
+      "GET",
+      `/me/balance/withdrawals/${withdrawal.id}`,
+      opened.tester,
+    );
+    expect(own.json).toMatchObject({
+      withdrawal: { status: "sent", externalOrderId: "credit_1" },
+    });
   });
 
   it("goes on looking up one whose result is not known, and sends nothing for it", async () => {
