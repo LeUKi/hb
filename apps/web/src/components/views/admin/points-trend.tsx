@@ -12,8 +12,8 @@ const dayLabel = (at: number) => {
   return `${date.getMonth() + 1}月${date.getDate()}日`;
 };
 
-const readout = (day: PointsTrendDay) =>
-  `${dayLabel(day.day)}：到账 ${day.confirmed} 笔，发放失败 ${day.failed} 笔${
+const readout = (day: PointsTrendDay, arrived: string) =>
+  `${dayLabel(day.day)}：${arrived} ${day.confirmed} 笔，发放失败 ${day.failed} 笔${
     day.averageMs === null ? "" : `，接口平均 ${day.averageMs} ms`
   }`;
 
@@ -30,7 +30,14 @@ function Swatch({ color, label }: { color: string; label: string }) {
   );
 }
 
-export function PointsTrend({ days }: { days: PointsTrendDay[] }) {
+export function PointsTrend({
+  days,
+  arrived = "到账",
+}: {
+  days: PointsTrendDay[];
+  /** The word for a payout that went through, as the page around it says. */
+  arrived?: string;
+}) {
   const [shown, setShown] = useState<number | null>(null);
   const top = Math.max(1, ...days.map((day) => day.confirmed + day.failed));
   const total = days.reduce((sum, day) => sum + day.confirmed + day.failed, 0);
@@ -40,7 +47,7 @@ export function PointsTrend({ days }: { days: PointsTrendDay[] }) {
       <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1 text-xs text-ink-3">
         <span className="text-sm text-ink-2">近 14 天发放</span>
         <span className="flex items-center gap-3">
-          <Swatch color="var(--chart-1)" label="到账" />
+          <Swatch color="var(--chart-1)" label={arrived} />
           <Swatch color="var(--chart-2)" label="发放失败" />
         </span>
       </div>
@@ -61,7 +68,7 @@ export function PointsTrend({ days }: { days: PointsTrendDay[] }) {
                   <button
                     type="button"
                     className="flex h-full w-full flex-col justify-end rounded-[3px] outline-offset-1 hover:bg-fill focus-visible:bg-fill"
-                    aria-label={readout(day)}
+                    aria-label={readout(day, arrived)}
                     onMouseEnter={() => setShown(index)}
                     onFocus={() => setShown(index)}
                     onBlur={() => setShown(null)}
@@ -109,7 +116,7 @@ export function PointsTrend({ days }: { days: PointsTrendDay[] }) {
             className="min-h-5 text-xs text-ink-2 tabular-nums"
             aria-live="polite"
           >
-            {current ? readout(current) : null}
+            {current ? readout(current, arrived) : null}
           </p>
         </>
       )}

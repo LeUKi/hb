@@ -538,7 +538,7 @@ export async function pointsTrend(env: ApiBindings, systemId: string) {
 }
 
 /**
- * 发红包的人 (§17 第二批): who sends 红包 with it — how many, how much went
+ * 红包作者 (§17 第二批): who sends 红包 with it — how many, how much went
  * out in all and in the last 7 days, and whether their key works now;
  * the most in the last 7 days first, at most 100.
  */

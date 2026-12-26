@@ -129,6 +129,8 @@ export const pointsKeys = {
     ["points", "detail", id, userId ?? "guest"] as const,
   mine: (userId: string) => ["points", userId, "mine"] as const,
   own: (userId: string, id: string) => ["points", userId, "own", id] as const,
+  trend: (userId: string, id: string) =>
+    ["points", userId, "trend", id] as const,
   balance: (userId: string, id: string) =>
     ["points", userId, "balance", id] as const,
   admin: ["points", "admin"] as const,
@@ -413,7 +415,28 @@ export function useAdminPointsUsage(id: string) {
   });
 }
 
-/** 发红包的人 (§17 第二批): one row a sender, the most in 7 days first. */
+/**
+ * The issuer's own 近 14 天走势. It counts 14 days of payouts and calls, so
+ * it is read as the page opens and by nothing else: not on coming back to
+ * the window, nor with 刷新.
+ */
+export function useOwnPointsTrend(userId: string, id: string) {
+  return useQuery({
+    queryKey: pointsKeys.trend(userId, id),
+    queryFn: ({ signal }) =>
+      get<{ trend: PointsTrendDay[] }>(
+        `me/points/${encodeURIComponent(id)}/trend`,
+        signal,
+      ),
+    enabled: userId !== "" && id !== "",
+    staleTime: 5 * 60_000,
+    refetchOnWindowFocus: false,
+    refetchOnReconnect: false,
+    retry: false,
+  });
+}
+
+/** 红包作者 (§17 第二批): one row a sender, the most in 7 days first. */
 export type PointsSender = {
   username: string;
   hongbao: number;
@@ -601,6 +624,32 @@ export type PayoutRecord = {
   doneAt: number | null;
 };
 
+/** Whose side stopped a payout: 没到账的's filter (§7). */
+export type PayoutCause = "no_recipient" | "not_allowed" | "issuer" | "other";
+
+/** The issuer answered against the protocol, or did not answer. */
+const issuerReasons = new Set([
+  "bad_request",
+  "conflict",
+  "network",
+  "mismatch",
+  "final_query",
+  "interrupted",
+]);
+
+export function payoutCauseOf({
+  status,
+  reason,
+}: Pick<PayoutRecord, "status" | "reason">): PayoutCause {
+  if (reason === "no_recipient" || reason === "not_allowed") return reason;
+  return status === "unknown" || issuerReasons.has(reason ?? "")
+    ? "issuer"
+    : "other";
+}
+
+/** 要处理的 holds at most this many (points/records.ts, ATTENTION_MAX). */
+export const ATTENTION_MAX = 100;
+
 type Sum = { count: number; amountMinor: number };
 type Totals = Record<"confirmed" | "waiting", Sum> & {
   /** 发放失败, and why (§17): the recipient's side, or anything else. */
@@ -649,7 +698,7 @@ export function useRecordsOverview(scope: RecordsScope, id: string) {
   });
 }
 
-/** 发红包的人 (§17 第二批): who sends with it, at most 100. */
+/** 红包作者 (§17 第二批): who sends with it, at most 100. */
 export function useSenderRecords(scope: RecordsScope, id: string) {
   return useQuery({
     queryKey: [...pointsKeys.records(scope, id), "senders"],
@@ -677,7 +726,7 @@ export function useHongbaoRecords(scope: RecordsScope, id: string) {
   });
 }
 
-/** One 红包's payouts, 20 at a time. */
+/** One 红包's payouts, 20 at a time; another filter keeps the old rows. */
 export function useHongbaoPayouts(
   scope: RecordsScope,
   id: string,
@@ -703,6 +752,7 @@ export function useHongbaoPayouts(
       ),
     getNextPageParam: (last) => last.next,
     enabled: id !== "" && hongbaoId !== "",
+    placeholderData: keepPreviousData,
   });
 }
 
@@ -740,5 +790,6 @@ export function useCallRecords(
       ),
     getNextPageParam: (last) => last.next,
     enabled: id !== "",
+    placeholderData: keepPreviousData,
   });
 }

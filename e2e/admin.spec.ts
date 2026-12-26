@@ -1250,7 +1250,7 @@ test.describe("网站管理", () => {
     await expect(page.getByText("添加的人 @stars_owner")).toBeVisible();
   });
 
-  test("三方积分 · 发放记录：发红包的人一页，近 7 天发得多的在前，写密钥是否有效（§17）", async ({
+  test("三方积分 · 发放记录：红包作者一页，近 7 天发得多的在前，写密钥是否有效（§17）", async ({
     page,
   }) => {
     await mockSession(page, admin);
@@ -1372,15 +1372,31 @@ test.describe("网站管理", () => {
                     },
                   },
                 },
-                attention: [],
+                attention: [
+                  {
+                    id: "aaaaaaaa-bbbb-4ccc-8ddd-000000000001",
+                    outTradeNo: "hbp_1",
+                    tradeNo: null,
+                    recipientId: "10001",
+                    recipientUsername: "lucky",
+                    amountMinor: 10_00,
+                    status: "unknown",
+                    reason: "network",
+                    misses: 4,
+                    attempts: 4,
+                    resent: false,
+                    updatedAt: Date.now(),
+                    activityId: "aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee",
+                    title: "圣诞快乐",
+                    authorUsername: "big_sender",
+                  },
+                ],
               },
       });
     });
     await openApp(page, `/admin/points/${system.id}/records?tab=senders`);
-    await expect(page.getByText("发放失败 16 笔，占 76%")).toBeVisible();
-    await expect(
-      page.getByText("（找不到收款人 14 · 不允许 2）"),
-    ).toBeVisible();
+    await expect(page.getByText("发放失败 16 笔")).toBeVisible();
+    await expect(page.getByText("占 76%")).toBeVisible();
     const rows = page.getByRole("listitem");
     await expect(rows.first()).toContainText("@big_sender");
     await expect(rows.first()).toContainText("5 个红包（1 个进行中）");
@@ -1389,6 +1405,13 @@ test.describe("网站管理", () => {
     );
     await expect(rows.nth(1)).toContainText("@old_sender");
     await expect(rows.nth(1)).toContainText("密钥失效");
+    // The issuer's 没到账的 is the 站长's to settle, and keeps its name.
+    await page.getByRole("button", { name: "要处理的" }).click();
+    await expect(page.getByText("@lucky")).toBeVisible();
+    await expect(page.getByRole("button", { name: "再查一次" })).toBeVisible();
+    await expect(
+      page.getByRole("button", { name: "标为发放失败" }),
+    ).toBeVisible();
   });
 
   test("网站设置：别人先存了，改过的那一项保留，其余跟着新版本", async ({

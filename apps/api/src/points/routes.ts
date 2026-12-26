@@ -242,6 +242,16 @@ export const pointsRoutes = new Hono<ApiContext>()
     );
     return c.json(await records(c.env, row.id, c.req.query()));
   })
+  // The issuer's own 近 14 天走势, over its 发放记录: read as the page opens.
+  .get("/me/points/:id/trend", async (c) => {
+    const session = await requireAuth(c);
+    const row = await requireOwnSystem(
+      c.env,
+      session.user.id,
+      c.req.param("id"),
+    );
+    return c.json({ trend: await pointsTrend(c.env, row.id) });
+  })
   .get("/me/points/:id", async (c) => {
     const session = await requireAuth(c);
     const row = await requireOwnSystem(

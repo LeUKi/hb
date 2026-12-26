@@ -1335,6 +1335,59 @@ describe("站长端：操作记录和发放质量 (§17)", () => {
     ]);
   });
 
+  it("gives the 14 days of payouts to who added it alone, read from its own indexes", async () => {
+    await online();
+    const cookies: string[] = [];
+    for (const user of [owner, sender]) {
+      const token = crypto.randomUUID();
+      await createDb(env.DB)
+        .insert(sessions)
+        .values({
+          tokenHash: await sha256Hex(`hb.session-token.v1:${token}`),
+          userId: user.id,
+          csrfToken: crypto.randomUUID(),
+          createdAt: new Date(),
+          lastSeenAt: new Date(),
+          expiresAt: new Date(Date.now() + 3600000),
+        });
+      cookies.push(`hb_session=${token}`);
+    }
+    const trend = (cookie?: string) =>
+      app.request(
+        `${origin}/api/me/points/${systemId}/trend`,
+        cookie ? { headers: { Cookie: cookie } } : {},
+        bindings,
+      );
+    const own = await trend(cookies[0]);
+    expect(own.status).toBe(200);
+    expect(await own.json()).toEqual({
+      trend: await pointsTrend(bindings, systemId),
+    });
+    expect((await trend(cookies[1])).status).toBe(404);
+    expect((await trend()).status).toBe(401);
+    // Its own 14 days, never the whole of either table.
+    const plan = async (sql: string) =>
+      (
+        await env.DB.prepare(`EXPLAIN QUERY PLAN ${sql}`).all<{
+          detail: string;
+        }>()
+      ).results
+        .map((row) => row.detail)
+        .join("\n");
+    expect(
+      await plan(
+        "SELECT CAST(updated_at/86400000 AS INTEGER) AS day, status, COUNT(*) FROM points_payments WHERE system_id='s' AND status IN ('confirmed','failed') AND updated_at>=1 GROUP BY day, status",
+      ),
+    ).toContain(
+      "points_payments_system_idx (system_id=? AND status=? AND updated_at>?)",
+    );
+    expect(
+      await plan(
+        "SELECT CAST(at/86400000 AS INTEGER) AS day, AVG(ms) FROM points_calls WHERE system_id='s' AND at>=1 AND kind='transfer' GROUP BY day",
+      ),
+    ).toContain("points_calls_system_time_idx (system_id=? AND at>?)");
+  });
+
   it("lets the 站长 set its calls a second, logged and told to its adder (第三批)", async () => {
     await online();
     const before = (await requireSystem(bindings, systemId)).rate;
