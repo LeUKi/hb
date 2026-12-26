@@ -328,6 +328,33 @@ describe("who hears of it", () => {
     );
   });
 
+  it("the open pages at once, though the read for who was not told fails", async () => {
+    const f = await stopped("self_payment");
+    const DB = new Proxy(env.DB, {
+      get(db, key) {
+        if (key !== "prepare") {
+          const value = Reflect.get(db, key);
+          return typeof value === "function" ? value.bind(db) : value;
+        }
+        return (sql: string) => {
+          if (sql === UNTOLD_REFUSALS_SQL)
+            throw new Error("D1_ERROR: overloaded");
+          return db.prepare(sql);
+        };
+      },
+    });
+    const told = vi.spyOn(console, "info").mockImplementation(() => {});
+    await expect(
+      endLapsedResends({ ...bindings, DB }, now + 2),
+    ).rejects.toThrow("overloaded");
+    // Logged as its pages are told, in the same step.
+    expect(told.mock.calls.flat().join()).toContain(f.payment.id);
+    expect(await stateOf(f.payment.id)).toMatchObject({ status: "failed" });
+    expect(await mails(f)).toEqual([]);
+    expect(await endLapsedResends(bindings, now + 300_000)).toBe(0);
+    expect(await mails(f)).toHaveLength(1);
+  });
+
   it("nobody, when Credit refused it more than 7 days ago", async () => {
     const [lately, longAgo] = [
       await stopped("validation"),

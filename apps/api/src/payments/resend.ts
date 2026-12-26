@@ -291,6 +291,13 @@ async function endRefusedClaims(env: ApiBindings, now: number) {
     .bind(now)
     .all<{ id: string }>();
   const ids = ended.results.map(({ id }) => id);
+  // The open pages first: only a 私信 is made up for by the next run.
+  for (const id of ids) {
+    console.info(
+      JSON.stringify({ event: "ldc_payment_refused_ended", taskId: id }),
+    );
+    await tellPaymentWatchers(env, id).catch(() => {});
+  }
   const untold = await env.DB.prepare(UNTOLD_REFUSALS_SQL)
     .bind(now - UNTOLD_CLAIMED_MS, now - UNTOLD_MS, now - REFUSAL_NEWS_MS)
     .all<{ id: string }>();
@@ -299,12 +306,6 @@ async function endRefusedClaims(env: ApiBindings, now: number) {
     [...new Set([...ids, ...untold.results.map(({ id }) => id)])],
     now,
   );
-  for (const id of ids) {
-    console.info(
-      JSON.stringify({ event: "ldc_payment_refused_ended", taskId: id }),
-    );
-    await tellPaymentWatchers(env, id).catch(() => {});
-  }
   return ids.length;
 }
 
