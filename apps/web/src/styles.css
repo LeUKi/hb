@@ -1824,6 +1824,11 @@
       animation: none;
     }
   }
+  /* 帮助's long pages: only what the window first shows comes up in turn;
+     the sections far below are just there. */
+  .arrive-near > :nth-child(n + 6) {
+    animation: none;
+  }
   /* A run's results: their ticks are drawn one after another. */
   .ticks-in-turn > :nth-child(2) .draw-tick path {
     animation-delay: 110ms;
