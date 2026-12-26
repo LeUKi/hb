@@ -2292,11 +2292,6 @@
   .hb-cover-sweep[data-play]::after {
     animation: hb-sweep 600ms var(--ease-snappy) var(--sweep-delay, 0s) both;
   }
-  .hb-ring-flash {
-    border: 3px solid var(--color-gold);
-    border-radius: 50%;
-  }
-
   /* 印章: a coin, so it stays a true circle. A sheen crosses it now and
      then; while confirming, the sheen runs on and a gold arc circles it. */
   .hb-seal {
@@ -2412,17 +2407,132 @@
     stroke-linecap: round;
     stroke-dasharray: 30 100;
   }
-  /* 礼花: many colours, each piece lit from the top so it reads on red and
-     on glass alike. */
-  .hb-spark {
-    border-radius: 1.5px;
-    background: var(--spark, #f7c948);
-    box-shadow:
-      inset 0 1px 0 rgb(255 255 255 / 0.45),
-      0 1px 2px rgb(60 0 10 / 0.18);
+  /* 开包 (05 §11, opening.tsx): what it draws over and under the page, as
+     tall as the window at most. */
+  .hb-opening {
+    position: absolute;
+    inset: 0 0 auto;
+    width: 100%;
+    height: 100cqh;
+    max-height: 100%;
+    overflow: clip;
+    pointer-events: none;
   }
-  .hb-spark-dot {
-    border-radius: 999px;
+  /* 聚金: a character of the amount shows as the gold lands in it. */
+  .hb-glyph {
+    display: inline-block;
+    animation:
+      hb-glyph-in 320ms var(--ease-snappy) backwards,
+      hb-glyph-gold 640ms linear backwards;
+  }
+  @keyframes hb-glyph-in {
+    from {
+      opacity: 0;
+      transform: scale(1.18);
+    }
+    40% {
+      opacity: 1;
+    }
+  }
+  @keyframes hb-glyph-gold {
+    from,
+    30% {
+      color: #c98a2b;
+    }
+  }
+  /* What is around the amount (all of it, with no amount). */
+  [data-arriving="words"],
+  [data-arriving="amount"] > :not(:first-child),
+  [data-arriving="amount"] .hb-result-unit {
+    animation: hb-result-in 300ms var(--ease-snappy) var(--hb-arrive-at)
+      backwards;
+  }
+  @keyframes hb-result-in {
+    from {
+      opacity: 0;
+      transform: translateY(10px);
+    }
+  }
+  /* 称号; 手气王 comes down as a stamp and gives a little as it lands. */
+  .hb-title-in,
+  .hb-title-stamp {
+    display: inline-flex;
+    animation: hb-title-in 200ms var(--ease-snappy) backwards;
+  }
+  .hb-title-stamp {
+    animation: hb-title-stamp 420ms linear backwards;
+  }
+  @keyframes hb-title-in {
+    from {
+      opacity: 0;
+      transform: scale(0.92);
+    }
+  }
+  @keyframes hb-title-stamp {
+    from {
+      opacity: 0;
+      transform: scale(2.6) rotate(-14deg);
+      animation-timing-function: ease-in;
+    }
+    12% {
+      opacity: 1;
+    }
+    31% {
+      opacity: 1;
+      transform: scale(0.9) rotate(0deg);
+      animation-timing-function: ease-out;
+    }
+    55% {
+      transform: scale(1.05);
+      animation-timing-function: ease-in-out;
+    }
+  }
+  /* 满堂彩: rays turning behind the amount, once. */
+  .hb-rays {
+    position: absolute;
+    left: 50%;
+    width: 40rem;
+    height: 40rem;
+    margin: -20rem;
+    opacity: 0;
+    will-change: transform, opacity;
+    background: repeating-conic-gradient(
+      rgb(226 170 74 / 0.34) 0 9deg,
+      transparent 9deg 24deg
+    );
+    -webkit-mask: radial-gradient(
+      closest-side,
+      transparent 8%,
+      #000 26%,
+      transparent 96%
+    );
+    mask: radial-gradient(
+      closest-side,
+      transparent 8%,
+      #000 26%,
+      transparent 96%
+    );
+  }
+  .hb-rays[data-play] {
+    animation: hb-rays 2.4s linear;
+  }
+  @keyframes hb-rays {
+    from {
+      opacity: 0;
+      transform: scale(0.5);
+      animation-timing-function: cubic-bezier(0.2, 0, 0, 1);
+    }
+    22% {
+      opacity: 1;
+      transform: rotate(9deg) scale(1);
+    }
+    66% {
+      opacity: 1;
+    }
+    to {
+      opacity: 0;
+      transform: rotate(34deg) scale(1);
+    }
   }
 
   /* 公开数据 on the red cover: cream text, a gold bar on a cream track.
