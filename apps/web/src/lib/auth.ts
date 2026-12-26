@@ -125,7 +125,6 @@ export function useAccountSession(
   const renderedIdentity = captureIdentity();
   const isCurrentIdentity = (identity: string | null | undefined) =>
     Boolean(identity) &&
-    queryClient.getQueryState(sessionQueryKey)?.status === "success" &&
     queryClient.getQueryData<SessionResponse>(sessionQueryKey)?.user?.id ===
       userId &&
     captureIdentity() === identity;

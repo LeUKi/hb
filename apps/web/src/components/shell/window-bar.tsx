@@ -45,9 +45,10 @@ function IdentityButton({ compact }: { compact: boolean }) {
   const identity = useIdentityRetry();
   if (!ready)
     return <span className="size-10 rounded-full bg-fill" aria-hidden="true" />;
-  // The session request failed: the site works on as a guest; this retries
-  // (production's "身份检查失败，重试"). In 维护模式 it says so instead.
-  if (identity.failed) {
+  // The first session request failed: the site works on as a guest; this
+  // retries (production's "身份检查失败，重试"). In 维护模式 it says so
+  // instead, to an account too.
+  if (identity.failed || identity.maintenance) {
     const failure = identity.maintenance ? "系统维护中" : "身份检查失败，重试";
     return (
       <button

@@ -10,6 +10,7 @@ import {
 import {
   expectPath,
   haptics,
+  identityButton,
   mockSession,
   openApp,
   recordHaptics,
@@ -2155,6 +2156,48 @@ test.describe("发红包：带着玩法打开", () => {
     await page.locator("#hb-random-total").press("Enter");
     await page.getByLabel("口令 1").press("Enter");
     await expect(page.locator("#hb-title")).toHaveValue("填到一半");
+  });
+
+  test("回到标签页时身份没查成：账号和填到一半的表单都在，之后自己再查；真的退出了才要登录", async ({
+    page,
+  }) => {
+    await page.clock.install();
+    await mockSession(page, viewer);
+    await mockMerchants(page, [merchant]);
+    await openApp(page, "/new?mode=random&participation=password");
+    await page
+      .getByRole("button", { name: /拼手气/ })
+      .first()
+      .click();
+    const total = page.locator("#hb-random-total");
+    await total.fill("0.30");
+    // Back at the tab, the network not there yet.
+    let asked = 0;
+    let answer: "none" | "out" = "none";
+    await page.route("**/api/session", (route) => {
+      asked += 1;
+      return answer === "none"
+        ? route.abort()
+        : route.fulfill({
+            json: { user: null, csrfToken: null, attemptCooldown: null },
+          });
+    });
+    const avatar = `${viewer.displayName}，打开用户卡片`;
+    await page.evaluate(() => window.dispatchEvent(new Event("focus")));
+    await expect.poll(() => asked).toBeGreaterThan(0);
+    await page.clock.runFor(1_000);
+    await expect(identityButton(page)).toHaveAccessibleName(avatar);
+    await expect(total).toHaveValue("0.30");
+    // Asked again by itself; still no answer, still as it was.
+    const before = asked;
+    await page.clock.runFor(20_000);
+    await expect.poll(() => asked).toBeGreaterThan(before);
+    await expect(total).toHaveValue("0.30");
+    // An answer: signed out elsewhere meanwhile.
+    answer = "out";
+    await page.clock.runFor(20_000);
+    await expect(page.getByText(/登录已失效。重新登录后/)).toBeVisible();
+    await expect(identityButton(page)).toHaveAccessibleName("登录");
   });
 
   test("再发一个同样的：/new?from= 照自己发过的红包填好，口令空着，黑名单连同 ID 带上", async ({

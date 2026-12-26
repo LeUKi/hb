@@ -21,11 +21,7 @@ export function useAccountProfile(user: SessionResponse["user"]) {
       );
       const current =
         queryClient.getQueryData<SessionResponse>(sessionQueryKey);
-      if (
-        signal.aborted ||
-        queryClient.getQueryState(sessionQueryKey)?.status !== "success" ||
-        sessionIdentity(current?.user ?? null) !== identity
-      )
+      if (signal.aborted || sessionIdentity(current?.user ?? null) !== identity)
         throw new DOMException("身份已改变", "AbortError");
       if (sessionIdentity(result.user) !== identity) {
         void queryClient.invalidateQueries({ queryKey: sessionQueryKey });

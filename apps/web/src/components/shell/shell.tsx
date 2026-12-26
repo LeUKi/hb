@@ -12,7 +12,7 @@ import {
   redemptionIntentAtom,
   rewardAnimationAtom,
 } from "../../lib/redemption-intent";
-import { useIdentity } from "../../lib/session";
+import { useIdentity, useIdentityRecheck } from "../../lib/session";
 import { useTheme } from "../../lib/theme";
 import {
   editDraftAtom,
@@ -145,6 +145,7 @@ export function Shell() {
   useIdentityReset();
   useSessionRefresh();
   useMaintenanceRecovery();
+  useIdentityRecheck();
   return (
     <MotionConfig reducedMotion="user">
       <SlotProvider>

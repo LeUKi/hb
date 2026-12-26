@@ -335,19 +335,15 @@ export function createAppQueryClient() {
     )
       return;
     const session = event.query.state.data as SessionResponse | undefined;
-    const identity =
-      event.query.state.status === "success" && session?.user?.isAdmin
-        ? adminIdentity(session)
-        : null;
+    // The last answer: a check without one leaves the account as it was
+    // (lib/session.ts), and what was read for it.
+    const identity = session?.user?.isAdmin ? adminIdentity(session) : null;
     for (const query of queryCache.findAll({ queryKey: ["admin-private"] })) {
       if (query.queryKey[1] === identity) continue;
       void query.cancel({ revert: false, silent: true });
       queryCache.remove(query);
     }
-    const merchantIdentity =
-      event.query.state.status === "success"
-        ? merchantSessionIdentity(session)
-        : null;
+    const merchantIdentity = merchantSessionIdentity(session);
     for (const query of queryCache.findAll({
       queryKey: ["merchant-private"],
     })) {

@@ -97,12 +97,11 @@ export function useMerchantIdentity(userId: string) {
       queryClient.getQueryData<SessionResponse>(sessionQueryKey),
     );
   const identity =
-    session.isSuccess && session.data.user?.id === userId
+    session.data?.user?.id === userId
       ? merchantSessionIdentity(session.data)
       : null;
   const isCurrentIdentity = (candidate: string | null | undefined) =>
     Boolean(candidate) &&
-    queryClient.getQueryState(sessionQueryKey)?.status === "success" &&
     queryClient.getQueryData<SessionResponse>(sessionQueryKey)?.user?.id ===
       userId &&
     captureIdentity() === candidate;

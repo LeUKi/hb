@@ -192,7 +192,7 @@ export function useSubmit({
     };
   }, []);
   const inFlight = useRef(false);
-  // The sign-in ended under the form (a 401, a failed check, another
+  // The sign-in ended under the form (a 401, signed out elsewhere, another
   // account): it unmounts behind the gate, so what was typed is written
   // down once for when this account comes back (kept-form.ts), before the
   // gate is painted. Leaving the page signed in keeps nothing. A create
