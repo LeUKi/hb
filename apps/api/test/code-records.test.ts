@@ -162,6 +162,7 @@ describe("代码判定红包: records", () => {
     expect(failures.body).toMatchObject({
       items: [{ kind: "threw", detail: expect.stringContaining("炸了") }],
       failuresInRow: 0,
+      failuresToPause: 5,
       pausedAt: null,
     });
 

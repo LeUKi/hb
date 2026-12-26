@@ -829,6 +829,8 @@ export type CodeFailureList = {
   /** The latest fifty, newest first. */
   items: CodeFailure[];
   failuresInRow: number;
+  /** So many in a row pause claims. */
+  failuresToPause: number;
   pausedAt: string | null;
 };
 

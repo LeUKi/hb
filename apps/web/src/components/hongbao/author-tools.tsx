@@ -31,6 +31,7 @@ import { JudgeNoticeCallout } from "../judges/judge-notice";
 import { Callout, Panel } from "../page/page";
 import { Button, buttonVariants } from "../ui/button";
 import { ButtonLink, MoreLink } from "../ui/button-link";
+import { PersonName } from "../ui/person";
 import { Reveal } from "../ui/reveal";
 import { PayoutLine } from "./payout-line";
 import { SenderLinks } from "./sender-links";
@@ -42,12 +43,10 @@ const failureKinds = {
   memory: "内存超了",
 } as const;
 
-/** How many failures the 红包 page lists; the rest are in 判定记录. */
-const FAILURES_SHOWN = 3;
-
 /**
- * 出错记录 (07 §6): the latest failures and whose, the way to all of them,
- * and while the 红包 runs, how many in a row now.
+ * 出错记录 (07 §6): the latest three failures and whose submission each was,
+ * how near the pause is while it runs, and the way to all of them in 判定记录
+ * (which has what was submitted before and after, so it stays with three).
  */
 function CodeFailures({
   activity,
@@ -60,42 +59,49 @@ function CodeFailures({
   const user = useSessionUser();
   const failures = useCodeFailures(user?.id ?? "", activity.id, true).data;
   if (!failures || failures.items.length === 0) return null;
+  const { failuresInRow, failuresToPause } = failures;
   const all = `${senderPagePath(activity.id, "stats")}?filter=failed`;
   return (
     <Panel className="grid gap-2 p-4">
       <div className="flex flex-wrap items-baseline justify-between gap-x-3">
         <h3 className="text-sm font-medium text-ink">出错记录</h3>
-        {!ended && failures.failuresInRow > 0 && (
-          <span className="text-xs text-ink-3">
-            现在连续出错 {failures.failuresInRow} 次
+        {!ended && failuresInRow > 0 && (
+          <span className="text-xs text-ink-3 tabular-nums">
+            {activity.judge?.paused
+              ? `已连续出错 ${failuresInRow} 次`
+              : `已连续出错 ${failuresInRow} 次，满 ${failuresToPause} 次会自动暂停`}
           </span>
         )}
       </div>
       <ul className="grid gap-2">
-        {failures.items.slice(0, FAILURES_SHOWN).map((item) => (
+        {failures.items.slice(0, 3).map((item) => (
           <li
             key={`${item.at}:${item.user.username}:${item.detail}`}
-            className="grid gap-0.5"
+            className="grid min-w-0 gap-0.5"
           >
-            <span className="text-sm break-words text-ink-2">
-              {clockLabel(Date.parse(item.at))} · {item.user.displayName} ·{" "}
-              {failureKinds[item.kind]}
+            <span className="flex min-w-0 items-baseline gap-1 text-sm text-ink-2">
+              <span className="shrink-0 tabular-nums">
+                {clockLabel(Date.parse(item.at))} ·
+              </span>
+              <PersonName
+                name={item.user.displayName || item.user.username}
+                username={item.user.username}
+                avatarUrl={item.user.avatarUrl}
+                className="min-w-0"
+              />
+              <span className="shrink-0">· {failureKinds[item.kind]}</span>
             </span>
-            <span className="font-mono text-xs break-all text-ink-3">
+            <span className="line-clamp-2 font-mono text-xs break-all text-ink-3">
               {item.detail}
             </span>
           </li>
         ))}
       </ul>
-      {failures.items.length > FAILURES_SHOWN && (
-        <MoreLink
-          href={all}
-          onGo={() => void navigate({ href: all })}
-          className="-ml-2 justify-self-start"
-        >
-          全部出错记录
+      <span className="-mr-1.5 -mb-1 justify-self-end">
+        <MoreLink href={all} onGo={() => void navigate({ href: all })}>
+          看全部出错
         </MoreLink>
-      )}
+      </span>
     </Panel>
   );
 }

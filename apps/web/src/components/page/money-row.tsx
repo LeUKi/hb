@@ -86,9 +86,7 @@ export function MoneyRow({
   const opens = Boolean(going.href || going.onOpen);
   const body = (
     <>
-      {lead && (
-        <span className="flex shrink-0 self-start pt-0.5">{lead}</span>
-      )}
+      {lead && <span className="flex shrink-0 self-start pt-0.5">{lead}</span>}
       <span className="grid min-w-0 flex-1 gap-0.5">
         <span className="flex min-w-0 items-center gap-1.5">
           <span className="truncate text-base text-ink">{title}</span>

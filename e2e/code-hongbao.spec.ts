@@ -453,7 +453,12 @@ async function mockSenderReads(
     draft,
     passed = !draft,
     judgeKeys,
-    failures = { items: [], failuresInRow: 0, pausedAt: null },
+    failures = {
+      items: [],
+      failuresInRow: 0,
+      failuresToPause: 5,
+      pausedAt: null,
+    },
   }: {
     versions?: JudgeVersions;
     draft?: { code: string; tests: string };
@@ -1387,75 +1392,6 @@ test.describe("代码判定红包", () => {
   // 第 N 次领到, the 输入 and 判定器给 …，按上限发 …: in the 480px dialog it
   // wraps rather than squeezing the input or running over the time and the
   // amount (07 §6 “写他的输入和发了多少”).
-  test("出错记录（红包作者）：最近三条，写时间、是谁和哪种错；全部去判定记录的出错；进行中才写连续出错几次", async ({
-    page,
-  }) => {
-    await mockSession(page, author);
-    const state = await mockCodeHongbao(page);
-    await mockLive(page);
-    const at = (minute: number) =>
-      new Date(2026, 11, 26, 21, 23 - minute).toISOString();
-    const by = (username: string, displayName: string) => ({
-      username,
-      displayName,
-      avatarUrl: null,
-    });
-    const failures: CodeFailureList = {
-      items: [
-        {
-          at: at(0),
-          kind: "threw",
-          detail: "TypeError: x is not a function",
-          user: by("xiaoming", "小明"),
-        },
-        {
-          at: at(1),
-          kind: "timeout",
-          detail: "2000 毫秒内没有返回",
-          user: by("afei", "阿飞"),
-        },
-        {
-          at: at(2),
-          kind: "invalid",
-          detail: "message 超过 100 个字",
-          user: by("xiaoming", "小明"),
-        },
-        {
-          at: at(3),
-          kind: "memory",
-          detail: "超过 32 MB",
-          user: by("neo", "Neo"),
-        },
-      ],
-      failuresInRow: 4,
-      pausedAt: null,
-    };
-    await mockSenderReads(page, { failures });
-    await openApp(page, path);
-    const heading = page.getByRole("heading", { name: "出错记录" });
-    await expect(heading).toBeVisible();
-    await expect(page.getByText("现在连续出错 4 次")).toBeVisible();
-    await expect(page.getByText("21:23 · 小明 · 抛错")).toBeVisible();
-    await expect(
-      page.getByText("TypeError: x is not a function"),
-    ).toBeVisible();
-    await expect(page.getByText("21:22 · 阿飞 · 超时")).toBeVisible();
-    await expect(page.getByText("21:21 · 小明 · 返回不对")).toBeVisible();
-    await expect(page.getByText(/Neo · 内存超了/)).toHaveCount(0);
-    const all = page.getByRole("link", { name: "全部出错记录" });
-    await expect(all).toHaveAttribute("href", /\?filter=failed$/);
-    await all.click();
-    await expect(page).toHaveURL(/\?filter=failed$/);
-
-    // Over: nothing fails in a row any more.
-    failures.items.pop();
-    state.activity = { ...state.activity, status: "ended" };
-    await openApp(page, path);
-    await expect(heading).toBeVisible();
-    await expect(page.getByText(/^现在连续出错/)).toHaveCount(0);
-    await expect(all).toHaveCount(0);
-  });
-
   test("名单（红包作者）：输入看得见，那行小字不压到右边的时间和金额", async ({
     page,
   }) => {
@@ -1541,6 +1477,57 @@ test.describe("代码判定红包", () => {
     expect((await text.boundingBox())?.height ?? 0).toBeGreaterThan(closed * 2);
     await open.click();
     await expect(open).toHaveAttribute("aria-expanded", "false");
+  });
+
+  test("出错记录：最近 3 条写是谁碰到的，几次会自动暂停；看全部去判定记录的出错；结束后不写连续几次", async ({
+    page,
+  }) => {
+    await mockSession(page, author);
+    const state = await mockCodeHongbao(page);
+    await mockLive(page);
+    await mockSenderReads(page);
+    const person = (name: string) => ({
+      id: name,
+      username: name,
+      displayName: name,
+      avatarUrl: null,
+    });
+    await page.route(`**/api/me/activities/${id}/code-failures`, (route) =>
+      route.fulfill({
+        json: {
+          items: ["阿青", "小鹿", "林间", "晴"].map((name, index) => ({
+            at: new Date(Date.now() - index * 60_000).toISOString(),
+            kind: "threw" as const,
+            detail: `TypeError: ${"很长的报错 ".repeat(30)}`,
+            user: person(name),
+          })),
+          failuresInRow: 3,
+          failuresToPause: 5,
+          pausedAt: null,
+        } satisfies CodeFailureList,
+      }),
+    );
+    await openApp(page, path);
+    const tools = page.locator("[data-hb-part=author]");
+    await expect(
+      tools.getByText("已连续出错 3 次，满 5 次会自动暂停"),
+    ).toBeVisible();
+    await expect(tools.getByText("林间")).toBeVisible();
+    await expect(tools.getByText("晴")).toHaveCount(0);
+    const detail = await tools
+      .getByText(/^TypeError/)
+      .first()
+      .boundingBox();
+    expect(detail?.height ?? 99).toBeLessThan(40);
+    await expect(
+      tools.getByRole("link", { name: "看全部出错" }),
+    ).toHaveAttribute("href", `${path}/📊?filter=failed`);
+
+    // Over: nothing fails in a row any more.
+    state.activity = { ...state.activity, status: "ended" };
+    await openApp(page, path);
+    await expect(tools.getByText("林间")).toBeVisible();
+    await expect(tools.getByText(/^已连续出错/)).toHaveCount(0);
   });
 
   test("代码弹窗（领的人，进行中）：代码结束后才公开，只有指纹、封存值和不联网", async ({
