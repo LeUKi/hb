@@ -42,7 +42,6 @@ import { SelfClaimDialog } from "../../web/src/components/hongbao/self-claim-dia
 import { COVER_RESERVE } from "../../web/src/components/hongbao/use-cover-state";
 import type { Hongbao } from "../../web/src/components/hongbao/use-hongbao";
 import type { OmniMessage } from "../../web/src/components/omnibox/state";
-import { BrandMark } from "../../web/src/components/shell/brand-mark";
 import { WindowDialog } from "../../web/src/components/shell/window-dialog";
 import {
   type WindowInfo,
@@ -91,12 +90,13 @@ import {
   useLive,
 } from "./api";
 import { forumAvatars } from "./avatars";
+import { SiteMark } from "./block";
 import { Board, Notices, useExtras } from "./extras";
-import { HomeLists } from "./home";
+import { Home } from "./home";
 import { withPushed } from "./live-merge";
 import { PointsCopyContext } from "./off-site/points";
 import { OwnLineContext } from "./off-site/use-payment-line";
-import { OpenLink, openOnSite, SITE, siteLink, sitePath } from "./open-link";
+import { OpenLink, openOnSite, siteLink, sitePath } from "./open-link";
 import {
   focusPasswordBox,
   keepCooldown,
@@ -108,7 +108,7 @@ import type { MiniSdk } from "./sdk";
 import { SendPage } from "./send-page";
 import { sendingAtom } from "./send-state";
 import { TestPage } from "./test-page";
-import { TipScreen, TipsHome } from "./tips";
+import { TipScreen } from "./tips";
 
 // 社区小程序 (docs/mini-app-design.md §7): the 红包 page of 红包站, its own
 // parts — the cover that folds small once taken part, its head, numbers and
@@ -1031,7 +1031,7 @@ function Page({
                 source={extras}
                 opened={data?.activity.status !== "draft"}
               />
-              <Board sdk={sdk} extras={extras.extras} />
+              <Board sdk={sdk} items={extras.extras?.board} />
             </div>
             <WindowDialog
               open={noteOpen}
@@ -1089,41 +1089,10 @@ function Notice({ title, children }: { title: string; children: string }) {
           {children}
         </p>
       </div>
-      <p className="mt-8 flex items-center justify-center gap-2 text-sm font-medium text-ink-2 select-text">
-        <BrandMark size={22} />
-        {new URL(SITE).host}
-      </p>
-    </div>
-  );
-}
-
-/** Opened without a 红包 (the app's own page in the 社区): how to open one. */
-function NoHongbao() {
-  return (
-    <Notice title="请从红包站分享的小程序链接打开红包。">
-      在红包站的红包页点「分享」，选「社区小程序」，复制小程序代码贴进帖子，大家在帖子里就能领。
-    </Notice>
-  );
-}
-
-/**
- * The home under one's 打赏卡: how to open a 红包 here, small, as one part
- * of the page, then 红包站's mark and address at its foot.
- */
-function HongbaoHowTo() {
-  return (
-    <>
-      <div className="mt-3 grid gap-1 rounded-[18px] bg-fill px-4 py-3 text-sm">
-        <b className="font-semibold text-ink">红包</b>
-        <p className="text-ink-2">
-          从红包站分享的小程序链接打开：在红包页点「分享」，选「社区小程序」，复制小程序代码贴进帖子，大家在帖子里就能领。
-        </p>
+      <div className="mt-8">
+        <SiteMark />
       </div>
-      <p className="mt-6 flex items-center justify-center gap-2 text-sm font-medium text-ink-2 select-text">
-        <BrandMark size={22} />
-        {new URL(SITE).host}
-      </p>
-    </>
+    </div>
   );
 }
 
@@ -1135,6 +1104,15 @@ function SignInFirst() {
   return (
     <Notice title="登录社区后就能看到这个红包。">
       没登录时，社区不让小程序连到红包站。登录以后，红包就显示在这里，在帖子里就能领。
+    </Notice>
+  );
+}
+
+/** The same, opened to the app's own page. */
+function SignInAtHome() {
+  return (
+    <Notice title="登录社区后就能领红包、发红包。">
+      没登录时，社区不让小程序连到红包站。登录以后，刷新这一页就能用。
     </Notice>
   );
 }
@@ -1216,22 +1194,14 @@ function Root() {
         />
       </>
     );
-  // The app's own page: one's 红包 and 打赏卡, and how to open a 红包.
   return (
-    <TipsHome
+    <Home
       sdk={props.sdk}
-      guest={<NoHongbao />}
-      lists={
-        <HomeLists
-          sdk={props.sdk}
-          onOpen={(id) => go({ to: "hongbao", id })}
-          onSend={() => go({ to: "send" })}
-          onTest={() => go({ to: "test" })}
-        />
-      }
-    >
-      <HongbaoHowTo />
-    </TipsHome>
+      guest={<SignInAtHome />}
+      onOpen={(id) => go({ to: "hongbao", id })}
+      onSend={() => go({ to: "send" })}
+      onTest={() => go({ to: "test" })}
+    />
   );
 }
 

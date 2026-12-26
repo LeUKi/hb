@@ -14,8 +14,10 @@ import { useState } from "react";
 import { Button } from "../../web/src/components/ui/button";
 import { MorphLabel } from "../../web/src/components/ui/morph-label";
 import { radius, Squircle } from "../../web/src/components/ui/squircle";
+import { cn } from "../../web/src/lib/cn";
 import { haptic } from "../../web/src/lib/haptics";
 import { keepPermit, readExtras } from "./api";
+import { Block } from "./block";
 import { OpenLink } from "./open-link";
 import type { MiniSdk, NoticePermit } from "./sdk";
 
@@ -25,6 +27,8 @@ import type { MiniSdk, NoticePermit } from "./sdk";
 
 export type ExtrasSource = {
   extras: MiniExtras | undefined;
+  /** Read, or not to be had. */
+  settled: boolean;
   /** After a permit was kept: what 红包站 says now. */
   took: (next: MiniExtras) => void;
 };
@@ -39,7 +43,7 @@ export function useExtras(
 ): ExtrasSource {
   const client = useQueryClient();
   const queryKey = ["mini-extras", place, id, stage];
-  const { data } = useQuery({
+  const { data, isPending } = useQuery({
     queryKey,
     queryFn: () => readExtras(sdk, place, id),
     enabled,
@@ -48,6 +52,7 @@ export function useExtras(
   });
   return {
     extras: data,
+    settled: !isPending,
     took: (next) => {
       client.setQueryData(queryKey, next);
       // The home says how many messages are left.
@@ -119,12 +124,15 @@ function Ask({
   id,
   ask,
   took,
+  plain = false,
 }: {
   sdk: MiniSdk;
   place: MiniBoardPlace;
   id: string | null;
   ask: MiniNoticeAsk;
   took: (next: MiniExtras) => void;
+  /** In a block titled 小程序通知: no bell before each, a smaller button. */
+  plain?: boolean;
 }) {
   const [busy, setBusy] = useState(false);
   const [problem, setProblem] = useState<string | null>(null);
@@ -162,7 +170,9 @@ function Ask({
             className="size-4 shrink-0 text-gold-ink"
           />
         ) : (
-          <Bell aria-hidden="true" className="size-4 shrink-0 text-ink-3" />
+          !plain && (
+            <Bell aria-hidden="true" className="size-4 shrink-0 text-ink-3" />
+          )
         )}
         <span className="min-w-0 flex-1 text-sm text-ink">
           {ask.on ? ask.done : ask.title}
@@ -170,7 +180,7 @@ function Ask({
         {!ask.on && (
           <Button
             variant="secondary"
-            size="sm"
+            size={plain ? "xs" : "sm"}
             aria-disabled={busy || undefined}
             onClick={press}
           >
@@ -188,8 +198,8 @@ function Ask({
 }
 
 /**
- * What can be told to them here; on the home also how many messages are
- * left. Nothing while 小程序通知 is off or the 社区 has none.
+ * What can be told to them about this 红包. Nothing while 小程序通知 is off
+ * or the 社区 has none.
  */
 export function Notices({
   sdk,
@@ -205,22 +215,13 @@ export function Notices({
   /** The 红包 has opened since this was read: nothing to remind of. */
   opened?: boolean;
 }) {
-  const notices = extras?.notices;
-  const asks = notices?.asks.filter(
+  const asks = extras?.notices?.asks.filter(
     (ask) => !(opened && ask.for.kind === "opening"),
   );
-  if (!notices || !asks?.length || !canAsk(sdk)) return null;
+  if (!asks?.length || !canAsk(sdk)) return null;
   return (
     <Squircle radius={radius.card}>
       <div className="grid gap-1.5 bg-fill px-4 py-3 text-left">
-        {place === "home" && (
-          <div className="flex items-baseline justify-between gap-3">
-            <b className="text-sm font-semibold text-ink">小程序通知</b>
-            <span className="text-xs text-ink-3">
-              还能收 {notices.ready} 条
-            </span>
-          </div>
-        )}
         {asks.map((ask) => (
           <Ask
             key={JSON.stringify(ask.for)}
@@ -231,20 +232,66 @@ export function Notices({
             took={took}
           />
         ))}
-        {place === "home" && (
-          <p className="text-xs text-ink-3">
-            每同意一次，30 天内能收到一条社区私信。
-          </p>
-        )}
       </div>
     </Squircle>
   );
 }
 
-function BoardLine({ sdk, item }: { sdk: MiniSdk; item: MiniBoardItem }) {
+/** The home's: what can be asked for, and how many messages are left. */
+export function HomeNotices({
+  sdk,
+  source: { extras, took },
+}: {
+  sdk: MiniSdk;
+  source: ExtrasSource;
+}) {
+  const notices = extras?.notices;
+  if (!notices?.asks.length || !canAsk(sdk)) return null;
+  return (
+    <Block
+      title="小程序通知"
+      aside={
+        <span className="text-xs text-ink-3">还能收 {notices.ready} 条</span>
+      }
+    >
+      <div className="grid gap-1">
+        {notices.asks.map((ask) => (
+          <Ask
+            key={JSON.stringify(ask.for)}
+            sdk={sdk}
+            place="home"
+            id={null}
+            ask={ask}
+            took={took}
+            plain
+          />
+        ))}
+      </div>
+      <p className="text-xs text-ink-3">
+        每同意一次，30 天内能收到一条社区私信。
+      </p>
+    </Block>
+  );
+}
+
+function BoardLine({
+  sdk,
+  item,
+  wide,
+}: {
+  sdk: MiniSdk;
+  item: MiniBoardItem;
+  wide: boolean;
+}) {
   return (
     <Squircle radius={radius.card}>
-      <div className="hb-note-card grid gap-2 px-4 py-3 text-left">
+      <div
+        className={cn(
+          "hb-note-card grid gap-2 px-4 py-3 text-left",
+          wide &&
+            "@wide/window:grid-cols-[1fr_auto] @wide/window:items-center @wide/window:gap-4",
+        )}
+      >
         <p className="flex items-start gap-2 text-sm text-ink">
           <Megaphone
             aria-hidden="true"
@@ -263,12 +310,15 @@ function BoardLine({ sdk, item }: { sdk: MiniSdk; item: MiniBoardItem }) {
 /** 公告, as the 站长 wrote them (网站管理 → 设置 → 社区小程序). */
 export function Board({
   sdk,
-  extras,
+  items,
+  wide = false,
 }: {
   sdk: MiniSdk;
-  extras: MiniExtras | undefined;
+  items: MiniBoardItem[] | undefined;
+  /** Its button beside the words where there is room (the home). */
+  wide?: boolean;
 }) {
-  return extras?.board.map((item) => (
-    <BoardLine key={item.id} sdk={sdk} item={item} />
+  return items?.map((item) => (
+    <BoardLine key={item.id} sdk={sdk} item={item} wide={wide} />
   ));
 }

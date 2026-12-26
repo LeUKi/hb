@@ -4,11 +4,14 @@
 // `human`, `ended`, `stranger`, `taken`, `scheduled`, `self`, `preview`, `long`;
 // none: no 红包; `?guest`: not signed in; `&title=`, `&note=`, `&after=`, `&pay=`,
 // `&opens=`, `&late=`, `&nolive`, `&drawn=`, `&king`: a claim here is 手气王, `&line=N`:
-// its payment N back in line; `?page=test`; `?page=send`, see dev-send.ts; `&nosend`: 发红包 is off), people's
-// pictures, and a bar to switch what the forum would — light or dark, reduced motion.
+// its payment N back in line; `?page=test`; `?page=send`, see dev-send.ts;
+// `&nosend`: 发红包 is off; the home: `?empty`, `?board`, `?cards`, `?real`: as the
+// 站长's own was found), people's pictures, and a bar to switch what the
+// forum would — light or dark, reduced motion.
 // Never in app.js.
 import {
   type DiscoveryCard,
+  forumAvatar,
   MINI_HOP_PATH,
   type MiniClaimInput,
   type MiniExtras,
@@ -364,6 +367,16 @@ function tipRequest(endpoint: string, options?: { json?: unknown }) {
       payUrl: null,
     };
   }
+  if (endpoint === "tipsHome" && query.has("real"))
+    return {
+      known: true,
+      cards: [],
+      used: 0,
+      limit: 3,
+      enabled: true,
+      recent: {},
+      week: { count: 0, people: 0, amountMinor: 0 },
+    };
   if (endpoint === "tipsHome") {
     const card = tipCard();
     const { owner: _owner, recent: _recent, top: _top, ...rest } = card;
@@ -383,6 +396,26 @@ function tipRequest(endpoint: string, options?: { json?: unknown }) {
           stopReason: null,
           week: { count: 6, amountMinor: 5800 },
         },
+        // `?cards`: a second one, stopped since.
+        ...(query.has("cards")
+          ? [
+              {
+                ...rest,
+                code: "demo24",
+                active: false,
+                name: "去年的教程合集",
+                showRecent: false,
+                showTop: false,
+                link: { kind: "profile" },
+                createdAt: Date.now(),
+                updatedAt: Date.now(),
+                stoppedAt: Date.now(),
+                stoppedByAdmin: false,
+                stopReason: null,
+                week: { count: 2, amountMinor: 1500 },
+              },
+            ]
+          : []),
       ],
       used: 1,
       limit: 3,
@@ -420,7 +453,9 @@ function tipRequest(endpoint: string, options?: { json?: unknown }) {
           },
         ],
       },
-      week: { count: 6, people: 4, amountMinor: 5800 },
+      week: query.has("cards")
+        ? { count: 8, people: 5, amountMinor: 7300 }
+        : { count: 6, people: 4, amountMinor: 5800 },
     };
   }
   return null;
@@ -450,40 +485,47 @@ function extras(place: string): MiniExtras {
   const activity = sample?.read.activity;
   const id = activity?.id ?? "";
   return {
-    notices: {
-      ready: ready.length,
-      soonest: ready[0]?.expiresAt ?? null,
-      asks:
-        place === "home"
-          ? [
-              ask(
-                { kind: "square" },
-                "红包广场有新红包时提醒你",
-                "提醒我一次",
-                "已设提醒，下一个红包开放时私信你",
-              ),
-              ask({ kind: "any" }, "多存一条，留给之后的提醒", "存一条", ""),
-            ]
-          : activity?.status === "draft"
-            ? [
-                ask(
-                  { kind: "opening", id },
-                  "红包开放时提醒你",
-                  "开放时提醒我",
-                  "已设提醒，开放时私信你",
-                ),
-              ]
-            : activity?.draw
+    notices: query.has("real")
+      ? null
+      : {
+          ready: ready.length,
+          soonest: ready[0]?.expiresAt ?? null,
+          asks:
+            place === "home"
               ? [
                   ask(
-                    { kind: "draw", id },
-                    "中奖了就私信你",
-                    "中奖了告诉我",
-                    "已设提醒，中奖了会私信你",
+                    { kind: "square" },
+                    "红包广场有新红包时提醒你",
+                    "提醒我一次",
+                    "已设提醒，下一个红包开放时私信你",
+                  ),
+                  ask(
+                    { kind: "any" },
+                    "多存一条，留给之后的提醒",
+                    "存一条",
+                    "",
                   ),
                 ]
-              : [],
-    },
+              : activity?.status === "draft"
+                ? [
+                    ask(
+                      { kind: "opening", id },
+                      "红包开放时提醒你",
+                      "开放时提醒我",
+                      "已设提醒，开放时私信你",
+                    ),
+                  ]
+                : activity?.draw
+                  ? [
+                      ask(
+                        { kind: "draw", id },
+                        "中奖了就私信你",
+                        "中奖了告诉我",
+                        "已设提醒，中奖了会私信你",
+                      ),
+                    ]
+                  : [],
+        },
     board: query.has("board")
       ? [
           {
@@ -497,13 +539,55 @@ function extras(place: string): MiniExtras {
     tester: true,
   };
 }
+/** `?real`: five 红包 claimed before today, four of them 代码判定, all over. */
+function lafishHome() {
+  const code = caseOf("code")?.read.activity;
+  const direct = caseOf("direct")?.read.activity;
+  if (!code || !direct) return [];
+  const claimed = [
+    { from: code, title: "矿洞夺宝 · 第 6 局", amount: "3.20", hours: 26 },
+    { from: code, title: "矿洞夺宝 · 第 5 局", amount: "0.85", hours: 27 },
+    { from: code, title: "猜灯谜，答对就领", amount: "1.00", hours: 75 },
+    { from: direct, title: "谢谢大家这一年的支持", amount: "2.00", hours: 122 },
+    { from: code, title: "矿洞夺宝 · 多人试玩", amount: "12.40", hours: 171 },
+  ];
+  return claimed.map(({ from, title, amount, hours }) => {
+    const activity = { ...from, title, status: "ended" as const };
+    const claim = claimOf(activity, amount);
+    return {
+      kind: "claim" as const,
+      claim: {
+        ...claim,
+        activity,
+        claimedAt: new Date(Date.now() - hours * 3_600_000).toISOString(),
+        payment: claim.payment && { ...claim.payment, status: "confirmed" },
+      },
+    };
+  }) as unknown as MiniHome["joined"]["items"];
+}
 const homeSamples = new Map<string, NonNullable<typeof sample>>();
 const sampleOf = (id: string) =>
   caseNames.map(caseOf).find((one) => one?.read.activity.id === id) ?? null;
 function home(): MiniHome {
+  // Someone else's but for the last, one of them with a long name.
+  const people = ["阿离", "七七不想上班只想睡觉", "BigFish"];
   const cards = (["password", "draw", "code", "scheduled"] as const)
     .map((name) => caseOf(name)?.read.activity)
-    .filter((activity) => activity !== undefined);
+    .filter((activity) => activity !== undefined)
+    .map((activity, index) => {
+      const displayName = people[index];
+      return displayName
+        ? {
+            ...activity,
+            author: {
+              id: `author-${index}`,
+              username: `user${index}`,
+              displayName,
+              avatarUrl: forumAvatar(String(1000 + index)),
+            },
+          }
+        : activity;
+    });
   const joined = (["direct", "fish"] as const).flatMap((name) => {
     const one = caseOf(name);
     const result = one?.claim?.(undefined);
@@ -517,16 +601,21 @@ function home(): MiniHome {
       : [];
   });
   return {
-    joined: {
-      items: joined as unknown as MiniHome["joined"]["items"],
-      total: query.has("empty") ? 0 : 12,
-    },
-    square: query.has("empty")
-      ? []
-      : cards.map(
-          (activity) =>
-            ({ ...activity, myClaim: null }) as unknown as DiscoveryCard,
-        ),
+    joined: query.has("empty")
+      ? { items: [], total: 0 }
+      : query.has("real")
+        ? { items: lafishHome(), total: 5 }
+        : {
+            items: joined as unknown as MiniHome["joined"]["items"],
+            total: 12,
+          },
+    square:
+      query.has("empty") || query.has("real")
+        ? []
+        : cards.map(
+            (activity) =>
+              ({ ...activity, myClaim: null }) as unknown as DiscoveryCard,
+          ),
   };
 }
 function testView(): MiniTestView {

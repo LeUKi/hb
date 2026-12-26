@@ -194,3 +194,19 @@ html[data-hold-scroll] {
   --sq-ring: color-mix(in srgb, var(--color-accent) 55%, transparent);
   --sq-ring-2: rgb(236 74 78 / 0.12);
 }
+/* The home's 红包 (home.tsx): 红包站's card cover without its paper, so no
+   curve and no rim to it, only a lit top edge. */
+.hb-mini .hb-strip {
+  /* The site's red ring is lost on red. */
+  --focus-ring-color: var(--color-cream);
+  --focus-band-color: transparent;
+  border-radius: 0;
+  box-shadow: inset 0 1px 0 rgb(255 255 255 / 0.16);
+}
+/* Not open yet: its seal is grey, as an ended one's is on 红包站. */
+.hb-mini .hb-strip .hb-seal-muted {
+  --color-seal-0: var(--seal-0);
+  --color-seal-1: var(--seal-1);
+  --color-seal-2: var(--seal-2);
+  --color-seal-3: var(--seal-3);
+}
