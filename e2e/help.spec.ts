@@ -251,6 +251,10 @@ test.describe("帮助中心", () => {
     await expect(page.getByText("转入、转出、受邀开通。")).toBeVisible();
     await expect(page.locator("#q-topup")).toContainText("怎么转入？");
     await expect(page.locator("#q-transfer")).toHaveCount(0);
+    // 退回 takes no PLUS: everyone reads how.
+    await expect(page.locator("#q-return")).toContainText(
+      "点开这笔“收到转账”，再点“退回”",
+    );
   });
 
   // What this page says follows the session, read again each time the window

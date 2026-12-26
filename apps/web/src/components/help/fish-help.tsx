@@ -134,6 +134,25 @@ export const fishChaptersOf = (topupOpen: boolean): HelpChapter[] => [
           </>
         ),
       },
+      // source: docs/balance-design.md §16 (退回, 2026-12-27); apps/web/src/components/balance/return-dialog.tsx
+      {
+        id: "q-return",
+        q: "收到的转账怎么退回？",
+        a: (
+          <>
+            <p>
+              在<HelpLink to="/balance">🐟额</HelpLink>
+              页的明细里点开这笔“收到转账”，再点“退回”。🐟
+              从你的可用里扣，当场存进对方的🐟额，不收费，也不用开通 PLUS。
+            </p>
+            <p>
+              可以全部退回，也可以分几次退，最多分{" "}
+              {BALANCE_LIMITS.returnsPerTransfer}{" "}
+              次，加起来不超过这笔转账的数量，没有时间限制。只能退给转给你的那个人，退回后不能撤回。打赏和对方退回给你的转账不能退回。
+            </p>
+          </>
+        ),
+      },
       // source: docs/raise-design.md §3.11
       {
         id: "q-raise",
@@ -298,8 +317,8 @@ export const fishChaptersOf = (topupOpen: boolean): HelpChapter[] => [
               </li>
             </ul>
             <p>
-              转出去不能撤回。要退只能请对方转回来，对方也要开通🐟额 PLUS
-              才能转账。备注对方看得到。
+              转出去不能撤回。转到对方🐟额的，可以请对方在这笔转账里点“退回”，对方不用开通
+              PLUS；发到对方 Credit 账户的不能退回。备注对方看得到。
             </p>
           </>
         ),

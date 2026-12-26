@@ -186,6 +186,7 @@
 - 怎么转出到 Credit，要多久，收多少费？`q-withdraw`（最少 1 🐟、单笔上限、排队、流转费和分发费）
 - 不到 1 🐟怎么转出？`q-withdraw-small`（转出全部）
 - 转出失败了 `q-withdraw-failed`
+- 收到的转账怎么退回？`q-return`（2026-12-27；不用开通 PLUS，所以放在这一章，人人看得到；[🐟额设计](balance-design.md)第 16 节“退回”）
 - 加注是什么？`q-raise`（谁能加；领取和中奖的机会不变，[加注](raise-design.md)）
 - 加注能撤回吗？`q-raise-undo`（不能；没领完的全部退回红包作者）
 
