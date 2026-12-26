@@ -5,6 +5,7 @@ import {
   MINI_BOARD_PLACES,
   MINI_HOME_JOINED,
   MINI_HOME_SQUARE,
+  MINI_HOP_MAX_CHARACTERS,
   MINI_HOP_TTL_MS,
   MINI_PLACE_VERSION,
   MINI_POINTS_VERSION,
@@ -511,7 +512,9 @@ miniRoutes.get("/mini/live", async (c) => {
 // says first where it leads. That page needs 红包站's own sign-in to know
 // whose it is: someone signed out is asked to sign in with LINUX DO first.
 
-const hopSchema = z.strictObject({ to: z.string().min(1).max(2048) });
+const hopSchema = z.strictObject({
+  to: z.string().min(1).max(MINI_HOP_MAX_CHARACTERS),
+});
 
 /** Where a 中转 may lead: a path on 红包站, or Credit 站 (an 打赏's cashier). */
 function hopTarget(to: string) {
@@ -529,7 +532,7 @@ function hopTarget(to: string) {
 miniRoutes.post(
   "/mini/hop",
   bodyLimit({
-    maxSize: 4096,
+    maxSize: 2 * MINI_HOP_MAX_CHARACTERS,
     onError: () => {
       throw new ActivityError(413, "PAYLOAD_TOO_LARGE", "提交内容太长。");
     },
@@ -598,6 +601,7 @@ async function describeHop(
     return { kind: "points", title: system?.name ?? null };
   }
   if (target === "/tips") return { kind: "tips", title: null };
+  if (/^\/new(?:[?#]|$)/u.test(target)) return { kind: "send", title: null };
   return { kind: "page", title: null };
 }
 

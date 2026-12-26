@@ -330,6 +330,13 @@ describe("what a 红包 can be sent with", () => {
     for (const field of fields)
       if (field.type !== "note") expect(field.default).toBeDefined();
     expect(more.link.to).toBe("/new");
+    expect(more.rest.link.to).toBe("/new");
+    // Each opens /new on a 玩法 that is not here (its `mode`).
+    expect(more.modes.map(({ to }) => to)).toEqual([
+      "/new?mode=timed_draw",
+      "/new?mode=custom",
+      "/new?mode=code",
+    ]);
   });
 });
 

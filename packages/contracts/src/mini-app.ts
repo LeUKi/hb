@@ -33,9 +33,17 @@ export const MINI_HOP_PATH = "/magic";
  * page asks first.
  */
 export const MINI_HOP_TTL_MS = 10 * 60_000;
+/** The longest address a 中转 takes: a filled-in 发红包 has its 说明 in it. */
+export const MINI_HOP_MAX_CHARACTERS = 32_768;
 
-/** What the page at MINI_HOP_PATH may open, by what it is. */
-export type MiniHopKind = "hongbao" | "points" | "tips" | "credit" | "page";
+/** What the page at MINI_HOP_PATH may open, by what it is; `send`: 发红包. */
+export type MiniHopKind =
+  | "hongbao"
+  | "points"
+  | "tips"
+  | "credit"
+  | "send"
+  | "page";
 
 /** GET /api/mini/magic (signed in): the last 中转 its 社区 self asked for. */
 export type MiniMagic = {

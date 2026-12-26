@@ -55,6 +55,8 @@ async function mockMerchants(
     available: boolean;
     availableMinor: number;
     page?: true;
+    /** 代码判定红包 can be sent (its switch). */
+    code?: { deploysLeft: number; deployLimit: number };
     /** 发放失败转入🐟额 is on (docs/claim-convert-design.md §7). */
     convert?: { feePercent: number };
   } = {
@@ -2083,12 +2085,49 @@ test.describe("发红包：带着玩法打开", () => {
     await expect(
       page.getByRole("button", { name: /^限时开奖/ }),
     ).toHaveAttribute("aria-pressed", "true");
-    // A 玩法 /new can't open on is left alone.
-    await openApp(page, "/new?mode=code");
+    // A 玩法 there is not is left alone.
+    await openApp(page, "/new?mode=lottery");
     await expect(page.getByRole("button", { name: /^拼手气/ })).toHaveAttribute(
       "aria-pressed",
       "true",
     );
+  });
+
+  test("/new?mode=code 打开就是代码判定；暂时关闭时停在第 1 步说明，换一个玩法就能往下", async ({
+    page,
+  }) => {
+    await mockSession(page, viewer);
+    await mockMerchants(page, [merchant], {
+      enabled: false,
+      available: false,
+      availableMinor: 0,
+      code: { deploysLeft: 2, deployLimit: 2 },
+    });
+    const code = page.getByRole("button", { name: /^代码判定/ });
+    const next = page.getByRole("button", { name: "下一步" }).first();
+    await openApp(page, "/new?mode=code");
+    await expect(code).toHaveAttribute("aria-pressed", "true");
+    await next.click();
+    await expect(
+      page.getByRole("heading", { name: /^第 2 步，共 4 步/ }),
+    ).toBeVisible();
+    // Its switch is off.
+    await mockMerchants(page, [merchant]);
+    await openApp(page, "/new?mode=code");
+    await expect(code).toHaveAttribute("aria-pressed", "true");
+    await expect(code).toContainText("暂时关闭");
+    const why = page.getByText("代码判定红包暂时关闭，请换一个玩法。");
+    await expect(why).toHaveCount(1);
+    await next.click();
+    await expect(page.getByRole("alert")).toHaveText(
+      "代码判定红包暂时关闭，请换一个玩法。",
+    );
+    await expect(
+      page.getByRole("heading", { name: /^第 1 步，共 4 步/ }),
+    ).toBeVisible();
+    await page.getByRole("button", { name: /^拼手气/ }).click();
+    await expect(page.locator("#hb-random-total")).toBeVisible();
+    await expect(why).toHaveCount(0);
   });
 
   test("游戏的设置页带来的：/new?page= 填好附带网页并自动打开，“更多设置”那行写着域名，不合规矩的地址不认", async ({

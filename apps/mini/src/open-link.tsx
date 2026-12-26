@@ -26,6 +26,12 @@ export const sitePath = (id: string) => new URL(siteLink(id)).pathname;
 
 export type Opened = "opened" | "cancelled" | "failed";
 
+/**
+ * An address with what is filled in here (send-state.ts withFilled), made as
+ * it is opened. Never shown: it has their 口令 in it.
+ */
+export type Filled = (to: string) => string;
+
 /** `to` as one can copy it: a path is on 红包站. */
 export const fullLink = (to: string) =>
   to.startsWith("/") ? `${SITE}${to}` : to;
@@ -54,13 +60,13 @@ export async function openOnSite(sdk: MiniSdk, to: string): Promise<Opened> {
 }
 
 /** Opening `to` from one button: under way, or not opened. */
-export function useSiteLink(sdk: MiniSdk, to: string) {
+export function useSiteLink(sdk: MiniSdk, to: string, filled?: Filled) {
   const [failed, setFailed] = useState(false);
   const [opening, setOpening] = useState(false);
   const open = () => {
     if (opening) return;
     setOpening(true);
-    void openOnSite(sdk, to).then((opened) => {
+    void openOnSite(sdk, filled?.(to) ?? to).then((opened) => {
       setOpening(false);
       setFailed(opened === "failed");
     });
@@ -76,6 +82,7 @@ export function useSiteLink(sdk: MiniSdk, to: string) {
 export function OpenLink({
   sdk,
   to,
+  filled,
   label = "在红包站打开",
   aside = false,
   variant = aside ? "ghost" : "secondary",
@@ -83,6 +90,7 @@ export function OpenLink({
 }: {
   sdk: MiniSdk;
   to: string;
+  filled?: Filled;
   label?: string;
   /**
    * Across from a block's title (block.tsx): lighter than what it belongs
@@ -93,7 +101,7 @@ export function OpenLink({
   variant?: ButtonProps["variant"];
   size?: ButtonProps["size"];
 }) {
-  const { failed, opening, open } = useSiteLink(sdk, to);
+  const { failed, opening, open } = useSiteLink(sdk, to, filled);
   const icon = <ExternalLink aria-hidden="true" />;
   return (
     <>
@@ -110,7 +118,13 @@ export function OpenLink({
       <Button
         variant={variant}
         size={size}
-        className={aside ? "-mr-2.5" : "justify-self-start"}
+        className={
+          aside
+            ? size === "sm"
+              ? "-mr-3.5 ml-auto"
+              : "-mr-2.5"
+            : "justify-self-start"
+        }
         title={aside ? "在红包站打开" : undefined}
         aria-disabled={opening || undefined}
         onClick={open}

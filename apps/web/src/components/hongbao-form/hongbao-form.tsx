@@ -138,6 +138,13 @@ const quietLineOf: Partial<Record<SettingsGroup, string>> = {
   public: "hb-quiet-more",
 };
 
+/** Why 代码判定, picked, cannot go on now. */
+const codeHolds: Partial<Record<CodeOffer, string>> = {
+  checking: "正在确认代码判定红包能不能发，请稍等。",
+  closed: "代码判定红包暂时关闭，请换一个玩法。",
+  unknown: "没有确认到代码判定红包能不能发。刷新页面再试，或者换一个玩法。",
+};
+
 /** Where each 玩法's 份 are typed (fields.tsx). */
 const countFields: Partial<Record<FormState["mode"], string>> = {
   random: "hb-random-count",
@@ -247,6 +254,10 @@ export function HongbaoForm({
     : fundingRead.isError
       ? "unknown"
       : "checking";
+  // A link may have it picked before that is known (/new?mode=code): 玩法
+  // goes no further with it until it can be sent.
+  const codeHeld =
+    !editing && form.mode === "code" ? codeHolds[codeOffer] : undefined;
   // 允许加注 (raise-design §3.8): shown while the site's switch is on.
   const raiseOffered = funding?.raise === true;
   // 代码判定: whether its 判定器 takes 加注, known further down.
@@ -587,6 +598,8 @@ export function HongbaoForm({
 
   const pickMode = (mode: RewardMode) => {
     const changed = mode !== form.mode;
+    if (!changed && codeHeld) return say(codeHeld);
+    setAnnounced(undefined);
     update((current) => withMode(current, mode));
     // Another 玩法 has fields of its own: its steps are checked again by
     // 下一步 or a save (07 §5), so its empty fields do not open in red. The
@@ -709,6 +722,12 @@ export function HongbaoForm({
   const advance = async () => {
     const step = order[linear.current - 1]?.id;
     if (!step || step === "title" || checking) return;
+    if (step === "mode" && codeHeld) {
+      haptic("error");
+      say(codeHeld);
+      jumpTo("hb-code-held");
+      return;
+    }
     check([step]);
     const problems = stepIssues(issues, step);
     const first = problems[0];
@@ -937,6 +956,7 @@ export function HongbaoForm({
             onPick={pickMode}
             locked={locked}
             codeOffer={codeOffer}
+            held={codeOffer === "checking" ? undefined : codeHeld}
           />
         );
       case "amount":

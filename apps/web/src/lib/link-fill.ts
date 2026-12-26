@@ -81,6 +81,26 @@ export function fillInHref(href: string): LinkFill | null {
   return null;
 }
 
+/**
+ * What /new will have filled in from `href`, by its names there: what the
+ * page on the way (/magic) says of it, never the address itself. Nothing
+ * without a 玩法, as /new then takes none; and 代码判定红包 have no 口令.
+ */
+export function namesInHref(href: string) {
+  const search = new URLSearchParams(href.split("#", 1)[0]?.split("?")[1]);
+  const mode = search.get("mode");
+  if (!mode || search.has("judge") || search.has("from")) return [];
+  const fill = fillInHref(href) ?? {};
+  const named = {
+    标题: search.get("title")?.trim(),
+    口令: mode !== "code" && fill.password,
+    说明: fill.beforeInfo,
+    领取后附言: fill.afterClaimInfo,
+    结束说明: fill.afterEndInfo,
+  };
+  return Object.entries(named).flatMap(([name, text]) => (text ? [name] : []));
+}
+
 function kept(): [id: string, fill: LinkFill][] {
   try {
     const read: unknown = JSON.parse(sessionStorage.getItem(KEPT) ?? "null");

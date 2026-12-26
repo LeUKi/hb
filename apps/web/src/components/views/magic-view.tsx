@@ -11,6 +11,7 @@ import {
 } from "react";
 import { getLoginHref, useLogout } from "../../lib/auth";
 import { cn } from "../../lib/cn";
+import { namesInHref } from "../../lib/link-fill";
 import { useMagic } from "../../lib/magic";
 import { agoLabel } from "../../lib/roster-time";
 import { useIdentity } from "../../lib/session";
@@ -49,9 +50,22 @@ function whatOf(hop: Hop) {
       return "你的打赏卡和收到的打赏";
     case "credit":
       return "打赏的付款页（在 credit.linux.do，几分钟内有效）";
+    case "send":
+      return "红包站的发红包页";
     case "page":
-      return `红包站的 ${decodeURI(hop.to)}`;
+      // The path alone: what follows it may be somebody's words.
+      return `红包站的 ${decodeURI(hop.to.split(/[?#]/u, 1)[0] ?? "")}`;
   }
+}
+
+/** What goes to 发红包 with them, by name; the amounts never do. */
+function broughtBy(hop: Hop) {
+  const names = hop.kind === "send" ? namesInHref(hop.to) : [];
+  if (names.length === 0) return undefined;
+  const last = names.at(-1);
+  const list =
+    names.length > 1 ? `${names.slice(0, -1).join("、")}和${last}` : last;
+  return `你在小程序里填的${list}会带过去，金额和份数要在那边填。`;
 }
 
 /** The page's title; “即将” while it counts down. */
@@ -60,6 +74,7 @@ const titleOf: Record<Hop["kind"], string> = {
   points: "打开积分详情",
   tips: "打开我的打赏",
   credit: "前往 Credit 站付款",
+  send: "打开发红包页",
   page: "打开红包站的页面",
 };
 
@@ -234,6 +249,7 @@ function Countdown({ hop }: { hop: Hop }) {
           `已停止倒计时。要${verb}${whatOf(hop)}，点“${verb}”。`
         )
       }
+      note={broughtBy(hop)}
       actions={
         <>
           <Button ref={openButton} variant="primary" onClick={() => open(hop)}>
@@ -288,7 +304,7 @@ function TooLate({ hop }: { hop: Hop }) {
       route="still"
       title="这次打开已经过时"
       text={`${whatOf(hop)}，是 ${ago}在社区小程序里点的。`}
-      note="超过 10 分钟就不再自动打开。还要的话点“仍然打开”，或者回社区再点一次。"
+      note={`${broughtBy(hop) ?? ""}超过 10 分钟就不再自动打开。还要的话点“仍然打开”，或者回社区再点一次。`}
       actions={
         <>
           <Button variant="primary" onClick={() => open(hop)}>

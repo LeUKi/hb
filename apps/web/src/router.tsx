@@ -36,8 +36,14 @@ declare module "@tanstack/react-router" {
   }
 }
 
-/** The 玩法 /new may open on (not 代码判定: that one picks a 判定器). */
-export const presetModes = ["fixed", "random", "custom", "timed_draw"] as const;
+/** The 玩法 /new may open on; 代码判定 with no 判定器 picked yet (`judge`). */
+export const presetModes = [
+  "fixed",
+  "random",
+  "custom",
+  "timed_draw",
+  "code",
+] as const;
 export type NewSearch = {
   judge?: string;
   mode?: (typeof presetModes)[number];

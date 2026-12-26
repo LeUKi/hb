@@ -12,7 +12,7 @@ import {
   TextInput,
 } from "../../web/src/components/ui/field";
 import { Reveal } from "../../web/src/components/ui/reveal";
-import { OpenLink } from "./open-link";
+import { type Filled, OpenLink } from "./open-link";
 import type { MiniSdk } from "./sdk";
 import { drawn, type FieldValues } from "./send-state";
 
@@ -112,6 +112,7 @@ function FieldOf({
 export function MoreFields({
   sdk,
   options: { fields, more },
+  filled,
   typed,
   values,
   errors,
@@ -119,6 +120,7 @@ export function MoreFields({
 }: {
   sdk: MiniSdk;
   options: Pick<MiniSendOptions, "fields" | "more">;
+  filled: Filled;
   /** As they were filled in, by key; one left alone is not there. */
   typed: FieldValues;
   values: FieldValues;
@@ -154,8 +156,19 @@ export function MoreFields({
             ）这个版本的小程序显示不了，会按默认的来。要改请到红包站发。
           </p>
         )}
-        <p className="text-xs text-ink-3">{more.text}</p>
-        <OpenLink sdk={sdk} to={more.link.to} label={more.link.label} />
+        <div className="flex flex-wrap items-center justify-between gap-x-3">
+          <p className="min-w-0 flex-1 basis-48 text-xs text-ink-3">
+            {more.rest.text}
+          </p>
+          <OpenLink
+            sdk={sdk}
+            to={more.rest.link.to}
+            filled={filled}
+            label={more.rest.link.label}
+            aside
+            size="sm"
+          />
+        </div>
       </div>
     </div>
   );

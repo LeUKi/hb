@@ -30,6 +30,7 @@ import {
   optimizePassword,
 } from "../../web/src/lib/password-rules";
 import { readSendOptions } from "./api";
+import { MoreWays } from "./more-ways";
 import { OpenLink, siteLink, sitePath } from "./open-link";
 import type { MiniSdk } from "./sdk";
 import { MoreFields } from "./send-fields";
@@ -55,6 +56,7 @@ import {
   sendingAtom,
   sourceOf,
   type Unsure,
+  withFilled,
 } from "./send-state";
 import { CopyButton } from "./tips";
 
@@ -226,6 +228,7 @@ function Fields({
   const { count, total } = figuresOf(form);
   const unit = source?.unit ?? "LDC";
   const values = formValues(form, options, source);
+  const filled = (to: string) => withFilled(to, form);
 
   const press = () => {
     if (busy || options.lookOnly) return;
@@ -257,18 +260,21 @@ function Fields({
           onChange={(funding) => update({ funding })}
         />
 
-        <Field label="玩法">
-          <Segmented
-            label="玩法"
-            stretch
-            value={form.mode}
-            onChange={(mode) => update({ mode })}
-            options={[
-              { value: "fixed", label: "固定均分" },
-              { value: "random", label: "拼手气" },
-            ]}
-          />
-        </Field>
+        <div className="grid gap-3">
+          <Field label="玩法">
+            <Segmented
+              label="玩法"
+              stretch
+              value={form.mode}
+              onChange={(mode) => update({ mode })}
+              options={[
+                { value: "fixed", label: "固定均分" },
+                { value: "random", label: "拼手气" },
+              ]}
+            />
+          </Field>
+          <MoreWays sdk={sdk} more={options.more} filled={filled} />
+        </div>
 
         {/* Side by side, each keeping its control under its label. */}
         <div className="grid grid-cols-2 items-start gap-3">
@@ -411,6 +417,7 @@ function Fields({
             <MoreFields
               sdk={sdk}
               options={options}
+              filled={filled}
               typed={form.more}
               values={values}
               errors={errors}
