@@ -315,9 +315,12 @@ async function mockRecords(page: Page, attention: unknown[]) {
   await page.route("**/api/me/points/*", (route) =>
     route.fulfill({ json: { system: system(1), tests: [] } }),
   );
-  await page.route("**/api/me/points/*/trend", (route) => {
-    asked.trend += 1;
-    return route.fulfill({
+  // Reads that came through: StrictMode's first mount drops its own.
+  page.on("requestfinished", (request) => {
+    if (request.url().endsWith("/trend")) asked.trend += 1;
+  });
+  await page.route("**/api/me/points/*/trend", (route) =>
+    route.fulfill({
       json: {
         trend: Array.from({ length: 14 }, (_, index) => ({
           day: Date.now() - (13 - index) * DAY,
@@ -326,8 +329,8 @@ async function mockRecords(page: Page, attention: unknown[]) {
           averageMs: 100,
         })),
       },
-    });
-  });
+    }),
+  );
   await page.route("**/api/me/points/*/records*", (route) => {
     const kind = new URL(route.request().url()).searchParams.get("kind");
     if (kind === "calls")
