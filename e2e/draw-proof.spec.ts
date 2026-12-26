@@ -501,8 +501,37 @@ test.describe("开奖证明", () => {
     await page.getByRole("button", { name: "在浏览器里验证" }).click();
     await expect(page.getByText("完全一致")).toBeVisible({ timeout: 8000 });
 
-    await page.getByRole("button", { name: "回到红包" }).click();
+    // Up to the 红包 by its name, as on every subpage.
+    await expect(
+      page.getByRole("heading", { name: "开奖数据", level: 1 }),
+    ).toBeVisible();
+    await page.getByRole("link", { name: "‹ 周五抽奖" }).click();
     await expectPath(page, path);
+  });
+
+  test("🎲：手机上报名编号在名字下面，自己那一行有“你”", async ({ page }) => {
+    await page.setViewportSize({ width: 390, height: 844 });
+    const { path } = await mock(page, drawData);
+    const mine = person(3);
+    await mockSession(page, {
+      ...viewer,
+      username: mine.username,
+      displayName: mine.displayName,
+    });
+    await openApp(page, `${path}/🎲`);
+    await expect(page.getByText("报名的人和编号")).toBeVisible();
+    const name = page.getByText(mine.displayName, { exact: true }).first();
+    await expect(name).toBeVisible();
+    await expect(
+      name.locator("..").getByText("你", { exact: true }),
+    ).toBeVisible();
+    await expect(
+      page
+        .getByText(person(1).displayName, { exact: true })
+        .first()
+        .locator("..")
+        .getByText("你", { exact: true }),
+    ).toHaveCount(0);
   });
 
   test("🎲：拼手气发放中就公开领走的份额", async ({ page }) => {
