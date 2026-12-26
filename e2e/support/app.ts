@@ -98,6 +98,12 @@ export async function mockSession(
   await page.route("**/api/admin/mini", (route) =>
     route.fulfill({ status: 404, json: { error: {} } }),
   );
+  // Read beside the page itself, by the 用户卡片 and a sender's own 红包. Not
+  // answered here, the site's own 401 would sign the account out.
+  await mockNoMerchant(page);
+  await page.route("**/api/me/activities/*/payout-summary", (route) =>
+    route.fulfill({ status: 404, json: { error: {} } }),
+  );
 }
 
 /** Sign-in leaves for LINUX DO: answer it here instead of following it. */
@@ -114,7 +120,7 @@ export async function stubLogin(page: Page) {
   return visits;
 }
 
-/** No LDC 商户 yet: the 用户卡片 asks for the current one as it opens. */
+/** No LDC 商户 yet. */
 export async function mockNoMerchant(page: Page) {
   await page.route("**/api/me/merchants", (route) =>
     route.fulfill({
