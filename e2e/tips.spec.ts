@@ -87,6 +87,86 @@ async function mockCard(
 
 const tipCard = (page: Page) => page.locator(".tip-card");
 
+/** One of one's own cards, as 我的打赏 lists it. */
+function ownCard(code: string, name: string, extra: Partial<TipCard> = {}) {
+  const { owner: _o, recent: _r, top: _t, ...rest } = card();
+  return {
+    ...rest,
+    code,
+    name,
+    showRecent: false,
+    showTop: false,
+    link: { kind: "none" },
+    createdAt: Date.now(),
+    updatedAt: Date.now(),
+    stoppedAt: null,
+    stoppedByAdmin: false,
+    stopReason: null,
+    week: { count: 6, amountMinor: 5800 },
+    ...extra,
+  } satisfies TipCard;
+}
+
+type Stats = {
+  count: number;
+  people: number;
+  guests: number;
+  amountMinor: number;
+  balanceMinor: number;
+};
+
+/** 我的打赏: its cards, and what 收到的 and 我打赏的 list. */
+async function mockMine(
+  page: Page,
+  mine: {
+    cards: TipCard[];
+    limit?: number;
+    incoming?: Tip[];
+    outgoing?: Tip[];
+    stats?: (method: string | null) => Stats;
+  },
+) {
+  await mockSession(page, viewer);
+  await page.route("**/api/me/tips", (route) =>
+    route.fulfill({
+      json: {
+        cards: mine.cards,
+        used: mine.cards.filter((one) => one.active).length,
+        limit: mine.limit ?? 3,
+        enabled: true,
+        plus: {
+          plus: false,
+          owner: false,
+          invitedBy: null,
+          since: null,
+          features: null,
+          featureCount: 7,
+        },
+        palettes: [{ id: "coffee", name: "咖啡", colors: coffee }],
+        receiving: { available: true, reason: null },
+      },
+    }),
+  );
+  await page.route("**/api/me/tips/list/**", (route) => {
+    const url = new URL(route.request().url());
+    const incoming = url.pathname.endsWith("/in");
+    const method = url.searchParams.get("method");
+    return route.fulfill({
+      json: {
+        tips: (incoming ? mine.incoming : mine.outgoing) ?? [],
+        stats: incoming ? (mine.stats?.(method) ?? null) : null,
+        cursor: null,
+      },
+    });
+  });
+}
+
+const uid = (n: number) =>
+  `aaaaaaaa-bbbb-4ccc-8ddd-${String(n).padStart(12, "0")}`;
+/** 打赏记录, title and all. */
+const recordsOf = (page: Page) =>
+  page.locator("section").filter({ has: page.locator("#records") });
+
 test.describe("打赏", () => {
   test("☕ 页面：选数额，选🐟额，确认后打赏完成；请求带着卡的版本和数额", async ({
     page,
@@ -387,7 +467,13 @@ test.describe("打赏", () => {
       route.fulfill({
         json: {
           tips: [],
-          stats: { count: 0, people: 0, amountMinor: 0 },
+          stats: {
+            count: 0,
+            people: 0,
+            guests: 0,
+            amountMinor: 0,
+            balanceMinor: 0,
+          },
           cursor: null,
         },
       }),
@@ -520,6 +606,204 @@ test.describe("打赏", () => {
     await expect(
       tipCard(page).getByRole("button", { name: /打赏 10 LDC/ }),
     ).toBeDisabled();
+  });
+
+  test("收到的：留言整条看得到，合计写明其中多少 🐟，游客另说；只看🐟额时合计就是 🐟", async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width: 390, height: 844 });
+    const long =
+      "这期图寻太难了，猜了三个小时才发现是冰岛的一个小渔村，请喝咖啡继续加油更新下去别停啊";
+    const from = { username: "xiaoman", displayName: "小满", avatarUrl: null };
+    const incoming = { direction: "in", counterpart: from } as const;
+    const named = { code: "k7Q2mX", name: "个人页" };
+    await mockMine(page, {
+      cards: [ownCard("k7Q2mX", "个人页")],
+      incoming: [
+        tip({
+          id: uid(1),
+          ...incoming,
+          card: named,
+          method: "checkout",
+          message: long,
+          createdAt: Date.UTC(2025, 9, 27, 13, 24),
+        }),
+        tip({
+          id: uid(2),
+          ...incoming,
+          card: named,
+          method: "checkout",
+          status: "pending",
+          doneAt: null,
+        }),
+        tip({
+          id: uid(3),
+          ...incoming,
+          counterpart: null,
+          card: named,
+          method: "checkout",
+          message: "从博客来的",
+          messageHidden: true,
+        }),
+      ],
+      stats: (method) =>
+        method === "balance"
+          ? {
+              count: 2,
+              people: 1,
+              guests: 0,
+              amountMinor: 3666,
+              balanceMinor: 3666,
+            }
+          : {
+              count: 6,
+              people: 3,
+              guests: 2,
+              amountMinor: 104266,
+              balanceMinor: 3666,
+            },
+    });
+    await openApp(page, "/tips?range=all");
+    const message = page.getByText(long);
+    await expect(message).toBeVisible();
+    expect(
+      await message.evaluate(
+        (line) =>
+          line.scrollWidth <= line.clientWidth &&
+          line.scrollHeight <= line.clientHeight,
+      ),
+    ).toBe(true);
+    const row = page.getByRole("listitem").filter({ hasText: long });
+    await expect(row).toContainText("+10 LDC");
+    await expect(row).toContainText("Credit 站 · 个人页");
+    await expect(row).toContainText("2025年10月27日 21:24");
+    const waiting = page.getByRole("listitem").filter({ hasText: "等付款" });
+    await expect(waiting).toHaveCount(1);
+    await expect(waiting.getByRole("button", { name: /留言/ })).toHaveCount(0);
+    const guest = page.getByRole("listitem").filter({ hasText: "游客" });
+    await expect(guest).toContainText("没登录");
+    await expect(guest).toContainText("已隐藏，只有你看得到。");
+    await expect(guest.getByRole("button", { name: "显示留言" })).toBeVisible();
+    const records = recordsOf(page);
+    await expect(records).toContainText("另有游客打赏 2 次");
+    await expect(records).toContainText("1042.66 LDC");
+    await expect(records).toContainText("其中 36.66 🐟");
+    await page.getByRole("button", { name: "🐟额", exact: true }).click();
+    await expect(records).toContainText("36.66 🐟");
+    await expect(records).not.toContainText("其中");
+  });
+
+  test("隐藏留言没有成功：原因写在这一行下面", async ({ page }) => {
+    await mockMine(page, {
+      cards: [ownCard("k7Q2mX", "个人页")],
+      incoming: [
+        tip({
+          id: uid(1),
+          direction: "in",
+          counterpart: null,
+          card: { code: "k7Q2mX", name: "个人页" },
+          message: "加油",
+        }),
+      ],
+    });
+    await page.route("**/api/me/tips/*/message", (route) => route.abort());
+    await openApp(page, "/tips?range=all");
+    const row = page.getByRole("listitem").filter({ hasText: "加油" });
+    await row.getByRole("button", { name: "隐藏留言" }).click();
+    await expect(row.getByRole("alert")).toHaveText(
+      "隐藏留言没有完成：网络或服务出了问题。可以再试一次。",
+    );
+    await expect(row.getByRole("button", { name: "隐藏留言" })).toBeVisible();
+  });
+
+  test("我的打赏：在用三张起每张一行，先列三张，停用的收成一行；/tips#records 直接到记录", async ({
+    page,
+  }) => {
+    await mockMine(page, {
+      limit: 5,
+      cards: [
+        ...[1, 2, 3, 4, 5].map((n) =>
+          ownCard(`abc22${n + 1}`, `第 ${n} 张`, {
+            link: {
+              kind: "topic",
+              topicId: "1234567",
+              title: null,
+              url: "https://linux.do/t/topic/1234567",
+            },
+          }),
+        ),
+        ownCard("def222", "旧的", {
+          active: false,
+          stoppedAt: Date.now(),
+          stoppedByAdmin: true,
+          stopReason: "一句话里有广告",
+        }),
+      ],
+      incoming: Array.from({ length: 12 }, (_, i) =>
+        tip({
+          id: uid(i + 1),
+          direction: "in",
+          counterpart: null,
+          card: { code: "abc222", name: "第 1 张" },
+        }),
+      ),
+    });
+    await openApp(page, "/tips?range=all#records");
+    await expect(
+      page.getByRole("heading", { name: "打赏记录" }),
+    ).toBeInViewport();
+    await expect(tipCard(page)).toHaveCount(0);
+    await expect(page.getByText("第 3 张", { exact: true })).toBeVisible();
+    await expect(page.getByText("第 4 张", { exact: true })).toHaveCount(0);
+    const more = page.getByRole("button", { name: "还有 2 张" });
+    await expect(more).toHaveAttribute("aria-expanded", "false");
+    await more.click();
+    await expect(page.getByText("第 5 张", { exact: true })).toBeVisible();
+    await expect(page.getByText("站长说：一句话里有广告")).toHaveCount(0);
+    await page.getByRole("button", { name: "已停用 1 张" }).click();
+    await expect(page.getByText("站长说：一句话里有广告")).toBeVisible();
+    // As many as one may have: grey, and why.
+    await expect(
+      page.getByRole("button", { name: "新建打赏卡" }),
+    ).toHaveAttribute("data-disabled", "true");
+    await expect(page.getByText("已经用满，停用一张才能新建。")).toBeVisible();
+  });
+
+  test("停用一张卡：它收进“已停用”，焦点留在打赏卡这一节", async ({ page }) => {
+    const first = ownCard("abc222", "个人页", {
+      link: {
+        kind: "topic",
+        topicId: "1234567",
+        title: null,
+        url: "https://linux.do/t/topic/1234567",
+      },
+    });
+    const other = ownCard("abc223", "博客");
+    await mockMine(page, { cards: [first, other] });
+    await openApp(page, "/tips");
+    await expect(tipCard(page)).toHaveCount(2);
+    // Where it is put opens the topic.
+    await expect(
+      page.getByRole("link", { name: "关联：帖子 1234567" }),
+    ).toHaveAttribute("href", "https://linux.do/t/topic/1234567");
+    await expect(page.getByText("没有关联")).toHaveCount(0);
+    const stopped = { ...first, active: false, stoppedAt: Date.now() };
+    await page.route("**/api/me/tips/cards/abc222/stop", async (route) => {
+      await mockMine(page, { cards: [stopped, other] });
+      return route.fulfill({ json: { card: stopped } });
+    });
+    await page
+      .getByRole("button", { name: "停用", exact: true })
+      .first()
+      .click();
+    const folded = page.getByRole("button", { name: "已停用 1 张" });
+    await expect(folded).toBeVisible();
+    await expect(tipCard(page)).toHaveCount(1);
+    await expect
+      .poll(() => page.evaluate(() => document.activeElement === document.body))
+      .toBe(false);
+    await folded.click();
+    await expect(page.getByRole("button", { name: "启用" })).toBeVisible();
   });
 
   test("窄的打赏卡：那句话排两行，目标数字放不下时写百分比，都不盖到按钮", async ({

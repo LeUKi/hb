@@ -760,16 +760,26 @@ export async function listTips(
   let stats: TipList["stats"] = null;
   if (side === "in" && !cursor) {
     const row = await env.DB.prepare(
-      `SELECT COUNT(*) AS count,COUNT(DISTINCT t.tipper_id) AS people,COALESCE(SUM(t.amount_minor),0) AS amount
+      `SELECT COUNT(*) AS count,COUNT(DISTINCT t.tipper_id) AS people,
+        COUNT(*)-COUNT(t.tipper_id) AS guests,COALESCE(SUM(t.amount_minor),0) AS amount,
+        COALESCE(SUM(CASE WHEN t.method='balance' THEN t.amount_minor END),0) AS balance
       FROM tips t JOIN tip_cards c ON c.id=t.card_id
       WHERE t.owner_id=?1 AND t.status='done' AND t.flag IS NULL ${filters}`,
     )
       .bind(userId, filter.card ?? null, filter.method ?? null, since)
-      .first<{ count: number; people: number; amount: number }>();
+      .first<{
+        count: number;
+        people: number;
+        guests: number;
+        amount: number;
+        balance: number;
+      }>();
     stats = {
       count: row?.count ?? 0,
       people: row?.people ?? 0,
+      guests: row?.guests ?? 0,
       amountMinor: row?.amount ?? 0,
+      balanceMinor: row?.balance ?? 0,
     };
   }
   return {

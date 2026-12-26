@@ -7,13 +7,13 @@ import { useEffect } from "react";
  * this waits for it (a few seconds at most, watching the page, not polling)
  * and places it in view once per arrival. At once, not animated: the page
  * is still arriving, and a hidden tab draws no frames to animate with.
+ * `start`: a long section, from its title down (/tips#records).
  */
-export function useHashTarget() {
+export function useHashTarget(block: "center" | "start" = "center") {
   const id = useLocation().hash.replace(/^#/, "");
   useEffect(() => {
     if (!id) return;
-    const show = (element: HTMLElement) =>
-      element.scrollIntoView({ block: "center" });
+    const show = (element: HTMLElement) => element.scrollIntoView({ block });
     const there = document.getElementById(id);
     if (there) {
       show(there);
@@ -31,5 +31,5 @@ export function useHashTarget() {
       observer.disconnect();
       window.clearTimeout(timer);
     };
-  }, [id]);
+  }, [id, block]);
 }

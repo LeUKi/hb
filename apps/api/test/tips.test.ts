@@ -866,7 +866,13 @@ describe("打赏 at Credit 站", () => {
       tips: { direction: string; counterpart: { username: string } }[];
       stats: { count: number; people: number; amountMinor: number };
     };
-    expect(received.stats).toEqual({ count: 1, people: 1, amountMinor: 500 });
+    expect(received.stats).toEqual({
+      count: 1,
+      people: 1,
+      guests: 0,
+      amountMinor: 500,
+      balanceMinor: 0,
+    });
     expect(received.tips[0]?.counterpart.username).toBe(fan.username);
     const given = (await call("GET", "/me/tips/list/out?range=all", fan))
       .json as {
@@ -1192,6 +1198,48 @@ describe("打赏 from 🐟额", () => {
     expect(
       code(await tip(card, fan, { method: "balance", amount: "20" })).code,
     ).toBe("BALANCE_INSUFFICIENT");
+  });
+
+  it("counts what came as 🐟 apart, and a guest's as a tip but not a person", async () => {
+    const { admin, owner, fan, credit } = await open();
+    await merchantFor(owner, credit);
+    const card = await newCard(owner);
+    await fund(admin, fan, "20.00");
+    capAnswer = () => ({ success: true, scope: `tip:${card.code}` });
+    const paid = async (made: Called) => {
+      const { id } = (made.json as TipJson).tip;
+      credit.pay((await businessNoOf(id)) ?? "");
+      await env.DB.prepare("UPDATE tips SET check_claimed_at=0 WHERE id=?")
+        .bind(id)
+        .run();
+      await call("POST", `/tip/${card.code}/tips/${id}/check`);
+    };
+    await tip(card, fan, { method: "balance", amount: "10" });
+    await paid(await tip(card, fan, { amount: "5" }));
+    await paid(await tip(card, undefined, { amount: "1", capToken: "good" }));
+    const stats = async (query: string) =>
+      (
+        (await call("GET", `/me/tips/list/in?range=all${query}`, owner))
+          .json as { stats: unknown }
+      ).stats;
+    expect(await stats("")).toEqual({
+      count: 3,
+      people: 1,
+      guests: 1,
+      amountMinor: 1600,
+      balanceMinor: 1000,
+    });
+    expect(await stats("&method=balance")).toMatchObject({
+      count: 1,
+      guests: 0,
+      amountMinor: 1000,
+      balanceMinor: 1000,
+    });
+    expect(await stats("&method=checkout")).toMatchObject({
+      count: 2,
+      amountMinor: 600,
+      balanceMinor: 0,
+    });
   });
 
   it("is closed with 免密打赏", async () => {

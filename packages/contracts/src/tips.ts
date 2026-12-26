@@ -285,7 +285,17 @@ export type TipReceipt = {
 /** 我的打赏's table: one page, and the numbers for the filter. */
 export type TipList = {
   tips: Tip[];
-  stats: { count: number; people: number; amountMinor: number } | null;
+  stats: {
+    count: number;
+    /** Signed-in people; a guest is nobody known. */
+    people: number;
+    /** Of `count`: tips by guests. */
+    guests: number;
+    /** All of it, 1 🐟 as 1 LDC. */
+    amountMinor: number;
+    /** Of `amountMinor`: what came as 🐟, into 🐟额 and not to Credit 站. */
+    balanceMinor: number;
+  } | null;
   cursor: string | null;
 };
 

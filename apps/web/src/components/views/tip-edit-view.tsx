@@ -25,13 +25,14 @@ import { Callout, Page, PageHeader, PageSection, Panel } from "../page/page";
 import { PageLoad, queryLoad } from "../page/page-state";
 import { LeaveGuard } from "../shell/leave-guard";
 import { tipCardHeight } from "../tips/embed";
+import { CopyTextButton } from "../tips/own-cards";
 import { ldc, TipCardView } from "../tips/tip-card";
 import { Button } from "../ui/button";
 import { ChoiceCards, Field, Switch, TextInput } from "../ui/field";
 import { Segmented } from "../ui/segmented";
 import { radius, Squircle } from "../ui/squircle";
 import { MessageView } from "./message-view";
-import { CopyTextButton, ReceivingNotice } from "./tips-view";
+import { ReceivingNotice } from "./tips-view";
 
 // 新建打赏卡 / 编辑打赏卡 (/tips/new, /tips/<卡号>; docs/tip-design.md §2):
 // the form, then the card as it will look where it goes, and its embed

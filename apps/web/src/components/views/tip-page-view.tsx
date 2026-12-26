@@ -6,12 +6,12 @@ import { useTipActions, useTipCard, useTipReceipt } from "../../lib/tips";
 import { InfoList, Page, PageHeader, PageSection, Panel } from "../page/page";
 import { PageLoad, queryLoad } from "../page/page-state";
 import { ldc, TipCardView } from "../tips/tip-card";
+import { tipMethodName } from "../tips/tip-row";
 import { Button } from "../ui/button";
 import { CopyButton } from "../ui/copy-button";
 import { MorphLabel, RollingNumber } from "../ui/morph-label";
 import { StatusChip } from "../ui/status-chip";
 import { MessageView } from "./message-view";
-import { tipMethodName } from "./tips-view";
 
 // A 打赏卡's own page (/☕/<卡号>, docs/tip-design.md §2): the card as it is
 // embedded, for anyone. Signed in, it tips as in the 社区; a guest pays at
