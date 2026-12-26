@@ -127,16 +127,16 @@ export function JoinedRowButton({
               {how}
             </span>
           </span>
-          <span className="flex min-w-0 items-center justify-between gap-2">
-            <span className="text-xs text-ink-3 tabular-nums">
-              <span className="inline-block">
-                {drawing && item.drawAt !== undefined
-                  ? openingLabel(item.drawAt)
-                  : clockLabel(item.at)}
-              </span>{" "}
-              <span className="inline-block">{drawing ? "开奖" : verb}</span>
+          {/* The date whole on its line; a state with no room beside one of
+              another year goes under it. */}
+          <span className="flex min-w-0 flex-wrap items-center justify-between gap-x-2 gap-y-1">
+            <span className="text-xs whitespace-nowrap text-ink-3 tabular-nums">
+              {drawing && item.drawAt !== undefined
+                ? openingLabel(item.drawAt)
+                : clockLabel(item.at)}{" "}
+              {drawing ? "开奖" : verb}
             </span>
-            {compact && state}
+            {compact && state && <span className="ml-auto">{state}</span>}
           </span>
         </span>
         {!compact && (
