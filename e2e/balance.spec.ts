@@ -909,6 +909,35 @@ test.describe("🐟额", () => {
     await expect(page.locator("li", { hasText: "已发放" })).toHaveCount(1);
   });
 
+  test("转入打开后才查出对不上：返回明细，那一笔也写核对中", async ({
+    page,
+  }) => {
+    await mockSession(page, { ...viewer, balance: true });
+    const items: unknown[] = [];
+    await mockBalance(page, { items });
+    const pending = topup();
+    const line = (item: BalanceTopup) => ({
+      type: "topup",
+      createdAt: item.createdAt,
+      topup: item,
+    });
+    items.push(line(pending));
+    const mismatch = { ...pending, flag: "mismatch" as const };
+    await page.route(`**/api/me/balance/topups/${topupId}/check`, (route) => {
+      items[0] = line(mismatch);
+      return route.fulfill({ json: { topup: mismatch } });
+    });
+    await openApp(page, "/balance");
+    const row = page.getByRole("link", { name: /^转入/ });
+    await expect(row).toContainText("待确认");
+    await row.click();
+    // Only its own page says this: the row may read 核对中 as it leaves.
+    await expect(page.getByText("等站长核对")).toBeVisible();
+    await page.goBack();
+    // Not the list kept from before, whose status is the same.
+    await expect(row).toContainText("核对中");
+  });
+
   test("🐟额红包开着时，说明写上可用于发红包", async ({ page }) => {
     await mockSession(page, { ...viewer, balance: true });
     await mockBalance(page, { hongbao: true });

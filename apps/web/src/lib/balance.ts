@@ -19,6 +19,7 @@ import type {
 } from "@hb/contracts";
 import {
   type InfiniteData,
+  type Query,
   type QueryClient,
   useInfiniteQuery,
   useMutation,
@@ -194,10 +195,15 @@ function useRereadAfterFailure(
 }
 
 /** 明细 as it is kept, whichever filters have been read. */
-function keptRecords(queryClient: QueryClient, identity: string) {
+function keptRecords(
+  queryClient: QueryClient,
+  identity: string,
+  predicate?: (query: Query) => boolean,
+) {
   return queryClient
     .getQueriesData<InfiniteData<BalancePage>>({
       queryKey: [...balanceKeys.all(identity), "list"],
+      predicate,
     })
     .flatMap(([, data]) => data?.pages.flatMap((page) => page.items) ?? []);
 }
@@ -233,14 +239,16 @@ export function useRecentRecipients(userId: string) {
 /**
  * One read by itself has moved on since 明细 had it (a 发放中 one sent while
  * it was open): 明细 and the page's figures read again, or they would go on
- * saying 发放中 and 转出中 beside it.
+ * saying 发放中 and 转出中 beside it. A list told so already (a filter not
+ * on screen) reads when it is next shown, and is not asked about again.
  */
 function rereadIfMoved(
   queryClient: QueryClient,
   identity: string,
   moved: (record: BalanceRecord) => boolean,
 ) {
-  if (keptRecords(queryClient, identity).some(moved))
+  const current = (query: Query) => !query.state.isInvalidated;
+  if (keptRecords(queryClient, identity, current).some(moved))
     void queryClient.invalidateQueries({
       queryKey: [...balanceKeys.all(identity), "list"],
     });
@@ -306,7 +314,8 @@ export function useTopup(userId: string, id: string) {
         (record) =>
           record.type === "topup" &&
           record.topup.id === id &&
-          record.topup.status !== read.topup.status,
+          (record.topup.status !== read.topup.status ||
+            record.topup.flag !== read.topup.flag),
       );
       return read;
     },
@@ -741,7 +750,8 @@ export function useCheckout(userId: string, id: string) {
         (record) =>
           record.type === "checkout" &&
           record.checkout.id === id &&
-          record.checkout.status !== read.checkout.status,
+          (record.checkout.status !== read.checkout.status ||
+            record.checkout.mismatch !== read.checkout.mismatch),
       );
       return read;
     },
