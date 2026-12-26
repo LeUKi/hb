@@ -303,3 +303,67 @@ test.describe("外壳", () => {
     await expect(page.locator("#build-stamp")).toBeVisible();
   });
 });
+
+test.describe("输入框的命令", () => {
+  const everyone = [
+    "/new",
+    "/history",
+    "/square",
+    "/rank",
+    "/help",
+    "/judges",
+    "/roadmap",
+  ];
+  const signedIn = [
+    "/tips",
+    "/notifications",
+    "/points",
+    "/me",
+    "/merchant",
+    "/payments",
+  ];
+  for (const [who, user, more] of [
+    ["游客", null, ["/login"]],
+    ["普通账号", viewer, signedIn],
+    [
+      "站长",
+      { ...viewer, balance: true, isAdmin: true },
+      [...signedIn, "/balance", "/admin"],
+    ],
+  ] as const)
+    test(`只输入 / 列出全部能看到的：${who}`, async ({ page }) => {
+      await mockSession(page, user);
+      await openApp(page, "/");
+      await omniboxInput(page).fill("/");
+      const options = page.getByRole("option");
+      await expect(options.filter({ hasText: "/help" })).toHaveCount(1);
+      await expect(options).toHaveCount(everyone.length + more.length);
+      for (const path of [...everyone, ...more])
+        await expect(
+          page.getByRole("option", { name: new RegExp(`^${path} `) }),
+        ).toHaveCount(1);
+    });
+
+  test("手机上往下按到最后一条，它在看得见的地方；“令牌”找得到账号资料", async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width: 390, height: 460 });
+    await mockSession(page, viewer);
+    await openApp(page, "/");
+    await omniboxInput(page).fill("/");
+    const options = page.getByRole("option");
+    await expect(options.first()).toBeVisible();
+    const count = await options.count();
+    expect(count).toBeGreaterThan(8);
+    await expect(page.locator("[data-more]")).toHaveCount(1);
+    for (let step = 1; step < count; step += 1)
+      await page.keyboard.press("ArrowDown");
+    const last = options.last();
+    await expect(last).toHaveAttribute("aria-selected", "true");
+    await expect(last).toBeInViewport({ ratio: 0.9 });
+    await omniboxInput(page).fill("/令牌");
+    await expect(options.first()).toContainText("账号资料");
+    await page.keyboard.press("Enter");
+    await expectPath(page, "/me");
+  });
+});

@@ -17,7 +17,7 @@
 | `/balance` | 🐟额 | balance fish 站内🐟额 🐟额 鱼额 余额 转入 转出 yue ye zhuanru zr zhuanchu zc | 普通 | 受邀的人、🐟额里有过记录的人和管理员；“转入对所有人开放”开着时，所有登录的人 |
 | `/square` | 红包广场 | square public explore 红包广场 广场 公开红包 公开 hongbaoguangchang hbgc guangchang gc gongkaihongbao gkhb gongkai gk | 游客 | 所有人 |
 | `/rank` | 排行榜 | rank leaderboard top 排行榜 排行 排名 榜单 paihangbang phb paihang paiming pm bangdan | 游客 | 所有人 |
-| `/me` | 账号资料 | me account profile 我的 账号 资料 wode wd zhanghao zh | 普通 | 已登录 |
+| `/me` | 账号资料 | me account profile 我的 账号 资料 wode wd zhanghao zh；里面的几节也找得到（2026-12-26）：令牌 个人令牌 token lingpai 额度包 edubao 数字ID 隐私邮箱 | 普通 | 已登录 |
 | `/merchant` | LDC 商户配置 | merchant shop ldc LDC商户 LDC商户配置 商户 商户配置 ldcshanghu shanghu sh peizhi pz | 普通 | 已登录 |
 | `/payments` | 付款记录 | payments pay 付款 发放 fukuan fk fafang ff | 普通 | 已登录 |
 | `/admin` | 网站管理 | admin 管理 后台 guanli gl houtai ht | 管理员 | 仅管理员 |
@@ -59,7 +59,7 @@
 
 **空查询与无结果**
 
-- 只输入 `/` 时，列出全部可见命令。
+- 只输入 `/` 时，列出全部可见命令，不受 8 行的限制（2026-12-26 修：原来也只列前 8 个）。列表比窗口长时在自己里面滚，下面还有时底边渐隐 28px。
 - 没有匹配时显示“没有匹配的命令 · 输入 / 查看全部”，回车不执行。
 
 **已验证的匹配结果**

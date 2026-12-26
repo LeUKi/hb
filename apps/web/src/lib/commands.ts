@@ -303,6 +303,15 @@ export const commands: Command[] = [
       "zh",
       "ziliao",
       "zl",
+      // What is found there, by its own name.
+      "令牌",
+      "个人令牌",
+      "token",
+      "lingpai",
+      "额度包",
+      "edubao",
+      "数字ID",
+      "隐私邮箱",
     ],
   },
   {
@@ -505,7 +514,7 @@ function score(command: Command, query: string) {
   return 0;
 }
 
-/** Visible commands ranked for a query (empty query: registry order). */
+/** Visible commands ranked for a query, the best few (empty query: all). */
 export function matchCommands(
   query: string,
   role: Role,
@@ -515,7 +524,7 @@ export function matchCommands(
   const visible = commands.filter((command) =>
     isVisible(command, role, features),
   );
-  if (!query) return visible.slice(0, limit);
+  if (!query) return visible;
   return visible
     .map((command, index) => ({ command, index, score: score(command, query) }))
     .filter((entry) => entry.score > 0)

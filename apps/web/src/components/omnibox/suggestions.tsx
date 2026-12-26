@@ -416,6 +416,36 @@ export function SuggestionContent({
   );
 }
 
+/**
+ * Marks a list with more under its lower edge, which then fades there
+ * (28px, as a long Segmented's end does): on a phone the edge can fall
+ * between two rows, and "/" would seem to list only what is in sight.
+ */
+function useMoreBelow(items: Suggestion[]) {
+  const ref = useRef<HTMLDivElement>(null);
+  // biome-ignore lint/correctness/useExhaustiveDependencies: other rows, other children to watch
+  useEffect(() => {
+    const element = ref.current;
+    if (!element) return;
+    const mark = () =>
+      element.toggleAttribute(
+        "data-more",
+        element.scrollTop + element.clientHeight < element.scrollHeight - 1,
+      );
+    mark();
+    // On scroll and resize only: still, it repaints nothing.
+    const observer = new ResizeObserver(mark);
+    observer.observe(element);
+    for (const child of element.children) observer.observe(child);
+    element.addEventListener("scroll", mark, { passive: true });
+    return () => {
+      observer.disconnect();
+      element.removeEventListener("scroll", mark);
+    };
+  }, [items]);
+  return ref;
+}
+
 /** The glass list under the omnibox, shared by the start page and the expanded box. */
 export function SuggestionPanel({
   id,
@@ -443,6 +473,7 @@ export function SuggestionPanel({
 }) {
   const reduced = useReducedMotionPref();
   const listRef = useRef<HTMLDivElement>(null);
+  const scroller = useMoreBelow(items);
   useEffect(() => {
     listRef.current
       ?.querySelector(`[data-index="${active}"]`)
@@ -466,7 +497,11 @@ export function SuggestionPanel({
       <SquirclePlate className="pop-plate" radius={radius.pop} {...fade} />
       <Squircle radius={radius.pop}>
         <motion.div className="glass-pop relative overflow-hidden" {...fade}>
-          <div className="relative overflow-y-auto p-2" style={{ maxHeight }}>
+          <div
+            ref={scroller}
+            className="relative scroll-pb-7 overflow-y-auto p-2 data-more:[mask-image:linear-gradient(to_bottom,#000_calc(100%-1.75rem),transparent)]"
+            style={{ maxHeight }}
+          >
             {message && <div className="px-2.5 pt-2 pb-2.5">{message}</div>}
             {items.length > 0 ? (
               <div
