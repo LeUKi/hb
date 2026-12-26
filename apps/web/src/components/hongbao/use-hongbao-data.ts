@@ -509,6 +509,8 @@ export function useHongbaoPageData(id: string) {
     load: author
       ? queriesLoad(publicQuery, managedQuery)
       : queriesLoad(publicQuery),
+    /** The viewer's own part is still being read. */
+    partLoading: participationQuery.isLoading,
     rosterLists: { claims, registrations },
   };
 }

@@ -1,7 +1,13 @@
 import { LDC_UNIT } from "@hb/contracts";
 import { useRouter } from "@tanstack/react-router";
 import { useAtom, useSetAtom } from "jotai";
-import { type RefObject, useEffect, useRef } from "react";
+import {
+  type RefObject,
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+} from "react";
 import { useCoverLook } from "../../lib/activity-facts";
 import { cn } from "../../lib/cn";
 import type { HongbaoActivity } from "../../lib/hongbao";
@@ -12,6 +18,8 @@ import { forgetRaiseReturn } from "../../lib/raise-return";
 import { useSessionUser } from "../../lib/session";
 import { activeUnitAtom } from "../../lib/units";
 import { AuthorTools } from "../hongbao/author-tools";
+import { CardCover } from "../hongbao/card-cover";
+import { dropFlight, liftedCard, pageArrived } from "../hongbao/card-flight";
 import { CodeEntry } from "../hongbao/code-section";
 import { InfoNote } from "../hongbao/details";
 import { HongbaoHero, sizeVars } from "../hongbao/hero";
@@ -46,9 +54,16 @@ export function HongbaoView({ id }: { id: string }) {
   // What the skeleton drew: a 代码判定红包 drawn red fades into its lacquer.
   const look = useCoverLook(id);
   const skeletonCode = useRef(false);
+  // Opened from its card in 红包广场: the first frame is the card's own
+  // data, not a skeleton (card-flight.ts).
+  const [card] = useState(() => liftedCard(id));
   const load = usePageLoad(page.load, () =>
     article.current?.querySelector<HTMLElement>("h1[tabindex]"),
   );
+  const failed = page.missing || load.state === "error";
+  useLayoutEffect(() => {
+    if (failed) dropFlight(id);
+  }, [failed, id]);
   // Anyone with its link reads a 草稿 too: missing is missing.
   if (page.missing)
     return (
@@ -59,6 +74,13 @@ export function HongbaoView({ id }: { id: string }) {
       />
     );
   if (load.state === "error") return <LoadError onRetry={load.retryLoad} />;
+  // One the card says was taken part in waits for their part as well: the
+  // page would come with its big cover, and fold it.
+  if (
+    card &&
+    (!page.data || (card.joined && !page.data.mine && page.partLoading))
+  )
+    return <CardCover record={card} />;
   if (!page.data)
     return (
       <HongbaoSkeleton
@@ -120,6 +142,10 @@ function HongbaoPage({
 }) {
   const activity: HongbaoActivity = data.activity;
   const hongbao = useHongbao(data);
+  // The card it was opened from has been growing into it (card-flight.ts).
+  useLayoutEffect(() => {
+    if (articleRef.current) pageArrived(activity.id, articleRef.current);
+  }, [activity.id, articleRef]);
   // What is drawn outside this tree (my judgments' dialog) reads its unit.
   const setUnit = useSetAtom(activeUnitAtom);
   useEffect(() => {
@@ -160,6 +186,7 @@ function HongbaoPage({
       )}
       style={sizeVars(compact)}
       data-phase={phase}
+      data-fly-page={activity.id}
       data-cover-pinned={opened || undefined}
     >
       <PageActions />

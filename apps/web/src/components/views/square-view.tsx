@@ -13,6 +13,7 @@ import {
   useSquarePages,
 } from "../../lib/records";
 import { useIdentity } from "../../lib/session";
+import { liftCard } from "../hongbao/card-flight";
 import { HongbaoCard } from "../hongbao/hongbao-card";
 import { useOmniboxController } from "../omnibox/use-omnibox-controller";
 import { LazyListEnd, useQueryLazyList } from "../page/lazy-list";
@@ -151,9 +152,10 @@ function Square({ userId }: { userId: string | null }) {
                         activity={record.activity}
                         view={record.view}
                         mine={record.mine}
-                        onOpen={() =>
-                          void leaveTo({ to: "activity", id: card.id })
-                        }
+                        onOpen={(element) => {
+                          liftCard(element, record);
+                          void leaveTo({ to: "activity", id: card.id });
+                        }}
                       />
                     </li>
                   );

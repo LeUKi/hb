@@ -20,6 +20,7 @@ import { ClaimHelpView } from "../help/claim-help";
 import { FishHelpView } from "../help/fish-help";
 import { SendHelpView } from "../help/send-help";
 import { TipsHelpView } from "../help/tips-help";
+import { isFlownTo, stageMoved } from "../hongbao/card-flight";
 import { AdminActivities } from "../views/admin/admin-activities";
 import { AdminAudit } from "../views/admin/admin-audit";
 import { AdminBalance } from "../views/admin/admin-balance";
@@ -395,6 +396,7 @@ const scrollKeys = new Set([
 
 function ViewFrame({
   first,
+  flown,
   start,
   bleed,
   lacquer,
@@ -403,6 +405,8 @@ function ViewFrame({
 }: {
   /** The first page of the visit: it does not come in, it is there. */
   first: boolean;
+  /** Its card is growing into it (card-flight.ts): it is there at once. */
+  flown: boolean;
   start: boolean;
   bleed: boolean;
   /** What bleeds is a 代码判定红包's black lacquer. */
@@ -535,7 +539,7 @@ function ViewFrame({
       }`}
       style={{ pointerEvents: present ? "auto" : "none" }}
       initial={
-        first
+        first || flown
           ? false
           : start
             ? { opacity: 0 }
@@ -580,6 +584,18 @@ export function ViewStage() {
   useEffect(() => {
     if (shown) first.current = false;
   }, [shown]);
+  // 点开 and back (card-flight.ts): the new page is there and scrolled to
+  // its place (a child's layout effects run first), the old one still is.
+  const activityId =
+    leaf?.routeId === "/🧧/$code" ? leafActivityId(leaf) : null;
+  const square = leaf?.routeId === "/square";
+  const stood = useRef(activityId);
+  useLayoutEffect(() => {
+    const from = stood.current;
+    stood.current = activityId;
+    stageMoved(from, { activity: activityId, square });
+  }, [activityId, square]);
+  const flown = activityId !== null && isFlownTo(activityId);
   // The page renders again for its own reasons, not the stage's.
   const view = useMemo(() => leaf && renderView(leaf), [leaf]);
   if (!leaf) return null;
@@ -603,8 +619,9 @@ export function ViewStage() {
           <ViewFrame
             key={admin ? "admin" : leaf.id}
             first={first.current}
+            flown={flown}
             start={start}
-            bleed={leaf.routeId === "/🧧/$code" && activity !== null}
+            bleed={activityId !== null && (activity !== null || flown)}
             lacquer={leaf.routeId === "/🧧/$code" && Boolean(activity?.code)}
             persistent={admin}
           >
