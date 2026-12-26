@@ -37,6 +37,7 @@ import { Button } from "../ui/button";
 import { ButtonLink } from "../ui/button-link";
 import { CodeEditor, CodePeek } from "../ui/code-editor";
 import { CopyButton, CopyLabelButton } from "../ui/copy-button";
+import { useArrivingRows } from "../ui/first-show";
 import { ListItem, Reveal, Swap } from "../ui/reveal";
 import { radius, Squircle } from "../ui/squircle";
 import { TagHint } from "../ui/tag-hint";
@@ -273,7 +274,7 @@ export function VersionRowButton({
             type="button"
             aria-haspopup="dialog"
             onClick={onOpen}
-            className="flex min-w-0 flex-1 items-center gap-3 px-3 py-2.5 text-left transition-colors hover:bg-fill-2"
+            className="press flex min-w-0 flex-1 items-center gap-3 px-3 py-2.5 text-left hover:bg-fill-2"
           >
             {children}
             <ChevronRight
@@ -309,12 +310,13 @@ export function VersionsPanel<Version extends { n: number }>({
 }) {
   const [open, setOpen] = useState(false);
   const listId = useId();
+  const arriving = useArrivingRows();
   const shown = versions.filter(
     (version, index) => index < VERSIONS_SHOWN || keep?.(version),
   );
   return (
     <Panel className="flex flex-col p-1.5">
-      <ul id={listId} className="flex flex-col gap-0.5">
+      <ul id={listId} className={cn("flex flex-col gap-0.5", arriving)}>
         <AnimatePresence initial={false}>
           {(open ? versions : shown).map(row)}
         </AnimatePresence>

@@ -201,7 +201,7 @@ function AccountContent({ onDone }: { onDone: () => void }) {
       <Squircle radius={radius.row}>
         <CommandLink
           command={me}
-          className="flex items-center gap-3 px-2.5 py-2 transition-colors hover:bg-fill-2"
+          className="press flex items-center gap-3 px-2.5 py-2 hover:bg-fill-2"
         >
           <Avatar name={user.displayName} src={user.avatarUrl} size={44} />
           <span className="grid min-w-0 flex-1">
@@ -254,7 +254,7 @@ function AccountContent({ onDone }: { onDone: () => void }) {
                 <Squircle radius={radius.row}>
                   <CommandLink
                     command={command}
-                    className="flex h-11 items-center gap-3 px-2.5 text-base text-ink transition-colors hover:bg-fill-2"
+                    className="press flex h-11 items-center gap-3 px-2.5 text-base text-ink hover:bg-fill-2"
                   >
                     <Icon
                       className={cn(

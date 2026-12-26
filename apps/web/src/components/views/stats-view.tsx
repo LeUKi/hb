@@ -35,6 +35,7 @@ import {
 import { useSearchChoice } from "../shell/use-search-choice";
 import { Button } from "../ui/button";
 import { Segmented } from "../ui/field";
+import { useArrivingRows } from "../ui/first-show";
 import { Reveal } from "../ui/reveal";
 import { Squircle } from "../ui/squircle";
 import { StatusChip } from "../ui/status-chip";
@@ -90,6 +91,7 @@ function AttemptList({
   code,
   list,
   total,
+  arriving,
 }: {
   rows: AttemptStatisticsRow[];
   max: number;
@@ -98,11 +100,15 @@ function AttemptList({
   code: boolean;
   list: LazyList;
   total: string;
+  arriving?: string;
 }) {
   const verb = draw ? "报名" : "领取";
   return (
     <Panel className="grid gap-0.5 p-1.5">
-      <ul className="grid" aria-busy={list.state === "loading" || undefined}>
+      <ul
+        className={cn("grid", arriving)}
+        aria-busy={list.state === "loading" || undefined}
+      >
         {rows.map((row) => {
           // 代码判定 on protocol 5: most of what pays only adds to 待结算,
           // so those are its hits; a text that only ever settled (收手)
@@ -315,6 +321,8 @@ export function StatsView({ id, userId }: { id: string; userId: string }) {
   const kept = useRef(fresh);
   if (fresh) kept.current = fresh;
   const first = fresh ?? kept.current;
+  // The first rows come up in turn; another filter's slide in (11-motion §2, §3).
+  const arriving = useArrivingRows(stats.data !== undefined);
   if (activity && !available)
     return (
       <MessageView
@@ -405,6 +413,7 @@ export function StatsView({ id, userId }: { id: string; userId: string }) {
             )}
             <ResultLoad
               id={`${filter}:${rows.length === 0 ? "empty" : "rows"}`}
+              place={filters.indexOf(filter)}
               load={resultOf(stats)}
             >
               {rows.length === 0 ? (
@@ -422,6 +431,7 @@ export function StatsView({ id, userId }: { id: string; userId: string }) {
                   max={max}
                   draw={draw}
                   code={false}
+                  arriving={arriving}
                   list={list}
                   total={list.state === "done" ? `共 ${rows.length} 条` : ""}
                 />

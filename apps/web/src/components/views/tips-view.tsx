@@ -9,6 +9,7 @@ import { useNavigate, useRouter } from "@tanstack/react-router";
 import { Check, ChevronDown, X } from "lucide-react";
 import { AnimatePresence } from "motion/react";
 import { useId, useState } from "react";
+import { cn } from "../../lib/cn";
 import { haptic } from "../../lib/haptics";
 import { useHashTarget } from "../../lib/hash-target";
 import { type SessionUser, useSessionUser } from "../../lib/session";
@@ -37,6 +38,7 @@ import { failedText, linkText, OwnCards } from "../tips/own-cards";
 import { TipRow, tipAmount } from "../tips/tip-row";
 import { Button } from "../ui/button";
 import { ButtonLink } from "../ui/button-link";
+import { useArrivingRows } from "../ui/first-show";
 import { RevealInline } from "../ui/reveal";
 import { Segmented } from "../ui/segmented";
 import { radius, Squircle } from "../ui/squircle";
@@ -140,6 +142,8 @@ function MyTips({ user }: { user: SessionUser }) {
     ...(card ? { card } : {}),
     ...(method !== "all" ? { method } : {}),
   });
+  // The first rows come up in turn; another tab's slide in (11-motion §2, §3).
+  const arriving = useArrivingRows(list.data !== undefined);
   const lazy = useQueryLazyList({
     hasNextPage: list.hasNextPage,
     isFetchingNextPage: list.isFetchingNextPage,
@@ -260,6 +264,11 @@ function MyTips({ user }: { user: SessionUser }) {
             </div>
             <ResultLoad
               id={`${side}:${range}:${method}:${card}:${tips.length > 0 ? "rows" : "empty"}`}
+              place={
+                100 * ["in", "out"].indexOf(side) +
+                10 * ["today", "week", "all"].indexOf(range) +
+                ["all", "checkout", "balance"].indexOf(method)
+              }
               load={resultOf(list)}
             >
               {tips.length === 0 ? (
@@ -268,7 +277,10 @@ function MyTips({ user }: { user: SessionUser }) {
                 <div className="grid gap-3">
                   {side === "in" && stats && <Received stats={stats} />}
                   <div className="grid gap-2">
-                    <Panel as="ul" className="flex flex-col gap-0.5 p-1.5">
+                    <Panel
+                      as="ul"
+                      className={cn("flex flex-col gap-0.5 p-1.5", arriving)}
+                    >
                       <AnimatePresence initial={false}>
                         {tips.map((tip) => (
                           <TipRow

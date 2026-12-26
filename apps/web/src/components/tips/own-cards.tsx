@@ -16,6 +16,7 @@ import { EmptyNote, PageSection, Panel } from "../page/page";
 import { Button } from "../ui/button";
 import { ButtonLink } from "../ui/button-link";
 import { CopyLabelButton } from "../ui/copy-button";
+import { useArrivingRows } from "../ui/first-show";
 import { ListItem, Reveal, Swap } from "../ui/reveal";
 import { radius, Squircle } from "../ui/squircle";
 import { StatusChip } from "../ui/status-chip";
@@ -142,6 +143,8 @@ export function OwnCards({ user, data }: { user: SessionUser; data: MyTips }) {
     />
   );
   const previews = active.length <= WITH_PREVIEWS;
+  // The first cards come up in turn (11-motion §2).
+  const arriving = useArrivingRows();
   return (
     <PageSection
       title="打赏卡"
@@ -179,7 +182,12 @@ export function OwnCards({ user, data }: { user: SessionUser; data: MyTips }) {
             ) : previews ? (
               // Two columns only where each has room for a card at its
               // narrowest (288 + the panel's 32): no sideways scroll.
-              <div className="grid grid-cols-[repeat(auto-fill,minmax(min(100%,20rem),1fr))] gap-3">
+              <div
+                className={cn(
+                  "grid grid-cols-[repeat(auto-fill,minmax(min(100%,20rem),1fr))] gap-3",
+                  arriving,
+                )}
+              >
                 {active.map((card) => (
                   <PreviewedCard
                     key={card.code}
@@ -192,7 +200,7 @@ export function OwnCards({ user, data }: { user: SessionUser; data: MyTips }) {
                 ))}
               </div>
             ) : (
-              <CardLines cards={active} line={line} />
+              <CardLines cards={active} line={line} arriving={arriving} />
             )}
           </Swap>
           <Reveal show={stopped.length > 0}>
@@ -223,16 +231,18 @@ export function OwnCards({ user, data }: { user: SessionUser; data: MyTips }) {
 function CardLines({
   cards,
   line,
+  arriving,
 }: {
   cards: TipCard[];
   line: (card: TipCard) => ReactNode;
+  arriving?: string;
 }) {
   const [all, setAll] = useState(false);
   const rest = useId();
   const more = cards.length - FIRST;
   return (
     <Panel className="flex flex-col gap-0.5 p-1.5">
-      <ul className="flex flex-col gap-0.5">
+      <ul className={cn("flex flex-col gap-0.5", arriving)}>
         <AnimatePresence initial={false}>
           {cards.slice(0, FIRST).map(line)}
         </AnimatePresence>
@@ -300,7 +310,7 @@ function FoldButton({
         aria-expanded={open}
         aria-controls={open ? controls : undefined}
         onClick={onClick}
-        className="flex w-full items-center justify-between gap-3 px-3 py-2.5 text-left text-sm text-ink-2 transition-colors hover:bg-fill-2"
+        className="press flex w-full items-center justify-between gap-3 px-3 py-2.5 text-left text-sm text-ink-2 hover:bg-fill-2"
       >
         {children}
         <ChevronDown

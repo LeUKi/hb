@@ -19,6 +19,7 @@ import {
   useOwnerAdjustment,
   writeFailureText,
 } from "../../lib/balance";
+import { cn } from "../../lib/cn";
 import { onLinkClick } from "../../lib/link-click";
 import { scrollBehavior } from "../../lib/motion";
 import { clockLabel, clockSeconds } from "../../lib/roster-time";
@@ -51,6 +52,7 @@ import { Button } from "../ui/button";
 import { MoreLink } from "../ui/button-link";
 import { CopyButton } from "../ui/copy-button";
 import { Field, isPlainEnter, Segmented, TextInput } from "../ui/field";
+import { useArrivingRows } from "../ui/first-show";
 import { Fish, fishText } from "../ui/fish";
 import { PersonLine } from "../ui/person-line";
 import { Reveal, Swap } from "../ui/reveal";
@@ -67,6 +69,16 @@ type Summary = Pick<
   BalancePage,
   "settings" | "account" | "openTopups" | "access" | "plus"
 >;
+
+/** As the switcher has them, left to right. */
+const recordFilters: BalanceFilter[] = [
+  "all",
+  "topup",
+  "withdrawal",
+  "transfer",
+  "adjustment",
+  "hongbao",
+];
 
 const emptyTitle: Record<BalanceFilter, string> = {
   all: "还没有明细",
@@ -132,15 +144,14 @@ export function BalanceView() {
 }
 
 function Balance({ user }: { user: SessionUser }) {
-  const [filter, setFilter] = useSearchChoice<BalanceFilter>("filter", "all", [
+  const [filter, setFilter] = useSearchChoice<BalanceFilter>(
+    "filter",
     "all",
-    "topup",
-    "withdrawal",
-    "adjustment",
-    "hongbao",
-    "transfer",
-  ]);
+    recordFilters,
+  );
   const query = useBalancePages(user.id, filter);
+  // The first rows come up in turn; another filter's slide in (11-motion §2, §3).
+  const arriving = useArrivingRows(query.data !== undefined);
   const list = useQueryLazyList({
     hasNextPage: query.hasNextPage,
     isFetchingNextPage: query.isFetchingNextPage,
@@ -452,6 +463,7 @@ function Balance({ user }: { user: SessionUser }) {
           </div>
           <ResultLoad
             id={`${filter}:${records.length > 0 ? "rows" : "empty"}`}
+            place={recordFilters.indexOf(filter)}
             load={resultOf(query)}
           >
             {records.length === 0 ? (
@@ -465,7 +477,10 @@ function Balance({ user }: { user: SessionUser }) {
               />
             ) : (
               <div className="grid gap-2">
-                <Panel as="ul" className="flex flex-col gap-0.5 p-1.5">
+                <Panel
+                  as="ul"
+                  className={cn("flex flex-col gap-0.5 p-1.5", arriving)}
+                >
                   <AnimatePresence initial={false}>
                     {records.map((record) => (
                       <BalanceRow

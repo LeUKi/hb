@@ -185,6 +185,8 @@ export function ApiKeysPage({ user }: { user: SessionUser }) {
   // 转账 is PLUS's: without it a key can be read here and stopped, and
   // none made (the server says so too).
   const plus = user.balancePlus === true;
+  // The first rows come up in turn (11-motion §2).
+  const arriving = useArrivingRows(query.data !== undefined);
   return (
     <PageLoad load={queryLoad(query)} frame>
       <Page>
@@ -246,7 +248,10 @@ export function ApiKeysPage({ user }: { user: SessionUser }) {
               text={plus ? "新建一个，交给你的网站或程序。" : undefined}
             />
           ) : (
-            <Panel as="ul" className="flex flex-col gap-0.5 p-1.5">
+            <Panel
+              as="ul"
+              className={cn("flex flex-col gap-0.5 p-1.5", arriving)}
+            >
               <AnimatePresence initial={false}>
                 {active.map((key) => (
                   <KeyRow key={key.id} apiKey={key} onOpen={setOpened} />

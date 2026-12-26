@@ -107,7 +107,7 @@ export function SentRow({ record }: { record: SentRecord }) {
             )
           }
           className={cn(
-            "grid gap-1 p-3 text-left transition-colors hover:bg-fill-2",
+            "press grid gap-1 p-3 text-left hover:bg-fill-2",
             !compact && "pr-40",
           )}
         >

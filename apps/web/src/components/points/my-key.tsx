@@ -161,7 +161,10 @@ function KeyBalance({
           <p className="flex flex-wrap items-baseline gap-x-1.5 text-ink">
             <span>可用</span>
             <span className="text-2xl font-semibold tabular-nums">
-              <RollingText text={shownAmount(data.available, unit).text} />
+              <RollingText
+                arrive
+                text={shownAmount(data.available, unit).text}
+              />
             </span>
             <span>{unit.unit}</span>
           </p>

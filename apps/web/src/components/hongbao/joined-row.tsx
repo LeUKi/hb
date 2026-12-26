@@ -77,7 +77,7 @@ export function JoinedRowButton({
         <button
           type="button"
           onClick={onOpen}
-          className="flex h-16 w-full items-center gap-3 px-2 text-left transition-colors hover:bg-fill-2"
+          className="press flex h-16 w-full items-center gap-3 px-2 text-left hover:bg-fill-2"
         >
           <MiniEnvelope ended={item.ended} code={item.code} size="sm" />
           <span className="grid min-w-0 flex-1 gap-0.5">
@@ -108,8 +108,7 @@ export function JoinedRowButton({
         </button>
       </Squircle>
     );
-  const className =
-    "grid w-full gap-1 p-3 text-left transition-colors hover:bg-fill-2";
+  const className = "press grid w-full gap-1 p-3 text-left hover:bg-fill-2";
   const inside = (
     <>
       <span className="flex min-w-0 items-center gap-3.5">

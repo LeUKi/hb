@@ -4,6 +4,7 @@ import { X } from "lucide-react";
 import { AnimatePresence } from "motion/react";
 import { type ReactNode, useId, useRef, useState } from "react";
 import { activityPath } from "../../lib/activity-route";
+import { cn } from "../../lib/cn";
 import { onLinkClick } from "../../lib/link-click";
 import { type PayoutRecord, payoutReasonWords } from "../../lib/points";
 import { clockSeconds } from "../../lib/roster-time";
@@ -121,6 +122,7 @@ export function PayoutRows({
   withHongbao = false,
   q = "",
   end,
+  arriving,
 }: {
   payouts: PayoutRecord[];
   unit: AmountUnit;
@@ -132,13 +134,15 @@ export function PayoutRows({
   q?: string;
   /** Under the last row: LazyListEnd, or how many are listed. */
   end?: ReactNode;
+  /** While the page first shows (useArrivingRows): they come up in turn. */
+  arriving?: string;
 }) {
   const [openId, setOpenId] = useState<string | null>(null);
   const open = payouts.find((payout) => payout.id === openId) ?? null;
   return (
     <>
       <Panel className="p-1.5">
-        <ul className="flex flex-col gap-0.5">
+        <ul className={cn("flex flex-col gap-0.5", arriving)}>
           <AnimatePresence initial={false}>
             {payouts.map((payout) => {
               // One line each, cut rather than wrapped, so the same thing is
