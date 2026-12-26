@@ -602,9 +602,16 @@ function ShareForm({
           variant="primary"
           size="lg"
           className="flex-1"
+          // Beside 系统分享 a phone has no room for what is copied: the one
+          // chosen above says it (it went 70px past the panel's edge).
+          aria-label={
+            canShare && main.state === "idle"
+              ? `复制${copyNames[kind]}`
+              : undefined
+          }
           onClick={() => copyWith(main)}
         >
-          {copyFace(main.state, `复制${copyNames[kind]}`)}
+          {copyFace(main.state, canShare ? "复制" : `复制${copyNames[kind]}`)}
         </Button>
       </footer>
       <p role="status" className="sr-only">

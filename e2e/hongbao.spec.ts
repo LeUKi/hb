@@ -1,4 +1,10 @@
-import { expect, type Page, test, type WebSocketRoute } from "@playwright/test";
+import {
+  expect,
+  type Locator,
+  type Page,
+  test,
+  type WebSocketRoute,
+} from "@playwright/test";
 import {
   type ActivityError,
   type ActivityPasswords,
@@ -2748,6 +2754,58 @@ test.describe("红包页 · 手机", () => {
     await expect(bubble).toBeVisible();
     await page.getByRole("heading", { name: "周末红包", level: 1 }).tap();
     await expect(bubble).toBeHidden();
+  });
+
+  test("有系统分享时，两个按钮都在面板里；头像里的字在正中", async ({
+    page,
+  }) => {
+    await page.addInitScript(() =>
+      Object.assign(navigator, { share: () => Promise.resolve() }),
+    );
+    await mockSession(page, null);
+    await mockHongbao(page);
+    await openApp(page, path);
+    // The letter's own box against its circle's, in lines taller than the
+    // circle (the small ones on a claimed 红包's cover).
+    const off = await page.evaluate(() =>
+      [...document.querySelectorAll(".avatar-ring")]
+        .filter((avatar) => !avatar.querySelector("img"))
+        .map((avatar) => {
+          if (avatar.parentElement)
+            avatar.parentElement.style.lineHeight = "60px";
+          const range = document.createRange();
+          range.selectNodeContents(avatar);
+          const letter = range.getBoundingClientRect();
+          const circle = avatar.getBoundingClientRect();
+          return Math.abs(
+            letter.top + letter.height / 2 - circle.top - circle.height / 2,
+          );
+        }),
+    );
+    expect(off.length).toBeGreaterThan(0);
+    expect(Math.max(...off)).toBeLessThan(1);
+
+    await page.getByRole("button", { name: "分享", exact: true }).tap();
+    const share = page.getByRole("dialog", { name: "分享红包" });
+    await share.getByRole("button", { name: "发到别处" }).tap();
+    const copy = share.getByRole("button", { name: "复制网页链接" });
+    await expect(copy).toHaveText("复制");
+    await expect(
+      share.getByRole("button", { name: "系统分享…" }),
+    ).toBeVisible();
+    // Its right edge is the cards' own.
+    const edge = async (part: Locator) => {
+      const box = await part.boundingBox();
+      return Math.round((box?.x ?? 0) + (box?.width ?? 0));
+    };
+    await expect
+      .poll(async () => {
+        const card = await edge(
+          share.getByRole("button", { name: /^网页链接/ }).first(),
+        );
+        return (await edge(copy)) - card;
+      })
+      .toBeLessThanOrEqual(1);
   });
 });
 

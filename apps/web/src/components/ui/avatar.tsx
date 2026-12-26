@@ -45,7 +45,7 @@ export function Avatar({
     <span
       aria-hidden="true"
       className={cn(
-        "avatar-ring inline-grid shrink-0 select-none place-items-center overflow-hidden rounded-full font-medium",
+        "avatar-ring inline-grid shrink-0 select-none place-items-center overflow-hidden rounded-full font-medium leading-none",
         className,
       )}
       style={{ width: size, height: size, fontSize: Math.round(size * 0.42) }}
