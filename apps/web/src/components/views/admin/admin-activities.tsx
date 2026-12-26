@@ -21,7 +21,7 @@ import { useQueryLazyList } from "../../page/lazy-list";
 import { EmptyNote } from "../../page/page";
 import { Bone, PageLoad, resultOf } from "../../page/page-state";
 import { ConfirmDialog } from "../../shell/confirm-dialog";
-import { useSearchChoice } from "../../shell/use-search-choice";
+import { useSearchChoice, useSearchStep } from "../../shell/use-search-choice";
 import { Button } from "../../ui/button";
 import { CopyButton } from "../../ui/copy-button";
 import { Segmented } from "../../ui/field";
@@ -450,7 +450,10 @@ export function AdminActivities({ search }: { search: AdminSearch }) {
     "all",
     ["all", "draft", "active", "ended", "archived"],
   );
-  const [selected, setSelected] = useState<string | null>(null);
+  // The chosen row, in the address: a reload, or the way back from its
+  // pages, finds it open. Without one, the row the address searches for.
+  const selected = useSearchStep("id");
+  const openAt = selected.value === null ? search.q : undefined;
   const drawOnly = search.anomaly === "draw";
   // From a user's detail; one the server would refuse is shown, not sent.
   const authorId =
@@ -461,7 +464,7 @@ export function AdminActivities({ search }: { search: AdminSearch }) {
     drawException: drawOnly ? "1" : undefined,
     authorId: authorId ?? undefined,
   });
-  const detail = useAdminActivity(selected);
+  const detail = useAdminActivity(selected.value);
   const busy = listQuery.isPlaceholderData;
   const list = useQueryLazyList({
     hasNextPage: listQuery.hasNextPage && !busy,
@@ -481,10 +484,10 @@ export function AdminActivities({ search }: { search: AdminSearch }) {
       record: sentRecordOf(item.summary, item.author),
     }));
   useOpenSearched(
-    search.q,
+    openAt,
     q,
     listQuery.data && !busy ? rows : undefined,
-    setSelected,
+    selected.choose,
   );
   // The filter's name: from the rows, otherwise read (or cached from the
   // user's detail it came from).
@@ -502,7 +505,11 @@ export function AdminActivities({ search }: { search: AdminSearch }) {
 
   return (
     // The search and filters stay once shown; the list loads in place.
-    <PageLoad load={listLoad(listQuery, selected ? detail : null)} area frame>
+    <PageLoad
+      load={listLoad(listQuery, selected.value ? detail : null)}
+      area
+      frame
+    >
       <AdminFrame>
         <div className="grid gap-3">
           <div className="flex flex-wrap items-center gap-2">
@@ -568,8 +575,8 @@ export function AdminActivities({ search }: { search: AdminSearch }) {
           list={list}
           total={total}
           load={resultOf(listQuery)}
-          selectedId={selected}
-          onSelect={setSelected}
+          selectedId={selected.value}
+          onSelect={selected.choose}
           placeholder="点一个红包看详情。"
           unit="个"
           noun="红包"

@@ -952,7 +952,8 @@ export function PasswordList({
                       document.getElementById(field)?.focus();
                     }}
                   >
-                    <Wand />
+                    {/* The smallest phones: the width goes to the 口令. */}
+                    <Wand className="@max-[22rem]/window:hidden" />
                     优化
                   </Button>
                 </RevealInline>

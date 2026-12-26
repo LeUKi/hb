@@ -2200,6 +2200,39 @@ test.describe("发红包：带着玩法打开", () => {
     await expect(identityButton(page)).toHaveAccessibleName("登录");
   });
 
+  test("手机上几个口令都要优化：输入框让出位置，卡片不会被撑宽、右边不会切掉", async ({
+    page,
+  }) => {
+    await mockSession(page, viewer);
+    await mockMerchants(page, [merchant]);
+    await page.setViewportSize({ width: 320, height: 740 });
+    await openApp(page, "/new?mode=random&participation=password");
+    await page
+      .getByRole("button", { name: /拼手气/ })
+      .first()
+      .click();
+    await page.locator("#hb-random-total").fill("0.30");
+    await page.locator("#hb-random-count").fill("3");
+    await page.getByRole("button", { name: "下一步" }).click();
+    await page.getByLabel("口令 1", { exact: true }).fill("周末，口令2026");
+    await page.getByRole("button", { name: "再加一个" }).click();
+    await page.getByLabel("口令 2", { exact: true }).fill("周末，红包2026");
+    for (const width of [320, 390]) {
+      await page.setViewportSize({ width, height: 740 });
+      for (const name of ["优化口令 1", "删除口令 1", "优化口令 2"]) {
+        const button = page.getByRole("button", { name });
+        await expect(button).toBeVisible();
+        // The card keeps 1rem to the window's edge.
+        await expect
+          .poll(async () => {
+            const box = await button.boundingBox();
+            return box ? box.x + box.width : Number.POSITIVE_INFINITY;
+          })
+          .toBeLessThanOrEqual(width - 16);
+      }
+    }
+  });
+
   test("再发一个同样的：/new?from= 照自己发过的红包填好，口令空着，黑名单连同 ID 带上", async ({
     page,
   }) => {

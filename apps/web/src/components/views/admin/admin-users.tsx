@@ -23,6 +23,7 @@ import { useQueryLazyList } from "../../page/lazy-list";
 import { EmptyNote } from "../../page/page";
 import { Bone, PageLoad, resultOf } from "../../page/page-state";
 import { ConfirmDialog } from "../../shell/confirm-dialog";
+import { useSearchStep } from "../../shell/use-search-choice";
 import { WindowDialog } from "../../shell/window-dialog";
 import { ldc } from "../../tips/tip-card";
 import { Avatar } from "../../ui/avatar";
@@ -655,7 +656,10 @@ export function AdminUsers({ search }: { search: AdminSearch }) {
       replace: true,
     });
   const [filtering, setFiltering] = useState(false);
-  const [selected, setSelected] = useState<string | null>(null);
+  // The chosen row, in the address: a reload, or the way back from its
+  // pages, finds it open. Without one, the row the address searches for.
+  const selected = useSearchStep("id");
+  const openAt = selected.value === null ? search.q : undefined;
   const listQuery = useAdminList("users", {
     q: q || undefined,
     state:
@@ -669,7 +673,7 @@ export function AdminUsers({ search }: { search: AdminSearch }) {
     fish: filters.fish === "all" ? undefined : filters.fish,
     login: filters.login === "all" ? undefined : filters.login,
   });
-  const detail = useAdminUser(selected);
+  const detail = useAdminUser(selected.value);
   const busy = listQuery.isPlaceholderData;
   const list = useQueryLazyList({
     hasNextPage: listQuery.hasNextPage && !busy,
@@ -685,10 +689,10 @@ export function AdminUsers({ search }: { search: AdminSearch }) {
     .flatMap((page) => page.items)
     .filter((item) => !seen.has(item.id) && Boolean(seen.add(item.id)));
   useOpenSearched(
-    search.q,
+    openAt,
     q,
     listQuery.data && !busy ? users : undefined,
-    setSelected,
+    selected.choose,
   );
   const changed = changedCount(filters);
   // Each condition in force, removable on its own.
@@ -715,7 +719,11 @@ export function AdminUsers({ search }: { search: AdminSearch }) {
 
   return (
     // The search and filters stay once shown; the list loads in place.
-    <PageLoad load={listLoad(listQuery, selected ? detail : null)} area frame>
+    <PageLoad
+      load={listLoad(listQuery, selected.value ? detail : null)}
+      area
+      frame
+    >
       <AdminFrame>
         <div className="flex flex-wrap items-center gap-2">
           <SearchBox
@@ -755,8 +763,8 @@ export function AdminUsers({ search }: { search: AdminSearch }) {
           list={list}
           total={total}
           load={resultOf(listQuery)}
-          selectedId={selected}
-          onSelect={setSelected}
+          selectedId={selected.value}
+          onSelect={selected.choose}
           placeholder="点一个人看详情。"
           unit="人"
           noun="用户"

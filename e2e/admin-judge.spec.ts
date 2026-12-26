@@ -492,7 +492,9 @@ test.describe("网站管理 · 判定器", () => {
     await expect(person).toContainText("部署了 4 个新版本 · 占了 6 份");
     await expect(person).toHaveAttribute("href", `/admin/users?q=${author.id}`);
     await person.click();
-    await expect(page).toHaveURL(new RegExp(`/admin/users\\?q=${author.id}$`));
+    await expect(page).toHaveURL(
+      new RegExp(`/admin/users\\?q=${author.id}&id=${author.id}$`),
+    );
     await expect
       .poll(() => users.map((query) => query.get("q")))
       .toContain(author.id);
@@ -509,7 +511,7 @@ test.describe("网站管理 · 判定器", () => {
     await expect(hongbao).toContainText("小明 · 9 份 · 判定 120 次");
     await hongbao.click();
     await expect(page).toHaveURL(
-      new RegExp(`/admin/activities\\?q=${activityId}$`),
+      new RegExp(`/admin/activities\\?q=${activityId}&id=${activityId}$`),
     );
     await expect
       .poll(() => activities.map((query) => query.get("q")))

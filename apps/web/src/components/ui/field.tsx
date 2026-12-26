@@ -255,7 +255,9 @@ export function WrapInput({
           autoCapitalize="off"
           autoCorrect="off"
           spellCheck={false}
-          className="block min-w-0 flex-1 resize-none bg-transparent text-base text-ink outline-none [overflow-wrap:anywhere] placeholder:text-ink-3"
+          // w-0: a textarea is about 14rem wide by itself, which in a row
+          // with buttons pushed the whole card past a phone's edge.
+          className="block w-0 min-w-0 flex-1 resize-none bg-transparent text-base text-ink outline-none [overflow-wrap:anywhere] placeholder:text-ink-3"
           aria-invalid={invalid || undefined}
           aria-describedby={note}
           {...props}

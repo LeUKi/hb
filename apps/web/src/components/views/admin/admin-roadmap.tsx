@@ -19,7 +19,7 @@ import { useQueryLazyList } from "../../page/lazy-list";
 import { EmptyNote, Panel } from "../../page/page";
 import { Bone, PageLoad, resultOf } from "../../page/page-state";
 import { ConfirmDialog } from "../../shell/confirm-dialog";
-import { useSearchChoice } from "../../shell/use-search-choice";
+import { useSearchChoice, useSearchStep } from "../../shell/use-search-choice";
 import { StacksDialogs } from "../../shell/window-dialog";
 import { useWindowInfo } from "../../shell/window-info";
 import { Button } from "../../ui/button";
@@ -385,7 +385,7 @@ export function AdminRoadmap() {
   });
   const items = query.data?.pages.flatMap((page) => page.items) ?? [];
   const counts = query.data?.pages[0]?.counts;
-  const [selected, setSelected] = useState<string | null>(null);
+  const selected = useSearchStep("id");
   const [asking, setAsking] = useState<Asking>(null);
   // Kept while its dialog closes, so its words stay.
   const lastAsked = useRef<Asking>(null);
@@ -408,7 +408,7 @@ export function AdminRoadmap() {
   const Layer = roomy ? Fragment : StacksDialogs;
 
   const choose = (next: RoadmapStatus) => {
-    setSelected(null);
+    selected.choose(null);
     setMoveError(null);
     setStatus(next);
   };
@@ -512,10 +512,10 @@ export function AdminRoadmap() {
           list={list}
           total={counts?.[status]}
           load={resultOf(query)}
-          selectedId={selected}
+          selectedId={selected.value}
           onSelect={(id) => {
             setMoveError(null);
-            setSelected(id);
+            selected.choose(id);
           }}
           placeholder="点一件看详情。"
           unit="件"

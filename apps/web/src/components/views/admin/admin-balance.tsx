@@ -45,6 +45,7 @@ import {
   resultOf,
 } from "../../page/page-state";
 import { ConfirmDialog } from "../../shell/confirm-dialog";
+import { useSearchStep } from "../../shell/use-search-choice";
 import { WindowDialog } from "../../shell/window-dialog";
 import { Avatar } from "../../ui/avatar";
 import { Button } from "../../ui/button";
@@ -749,7 +750,7 @@ function SettingsLink() {
 /** 待处理: the 转入 and 转出 that need a look, one list. */
 function Attention() {
   const listQuery = useAdminAttention();
-  const [selected, setSelected] = useState<string | null>(null);
+  const selected = useSearchStep("id");
   const list = useQueryLazyList({
     hasNextPage: listQuery.hasNextPage,
     isFetchingNextPage: listQuery.isFetchingNextPage,
@@ -765,8 +766,8 @@ function Attention() {
       // Counted once all are in (the list says 共 N 笔 then).
       total={listQuery.hasNextPage ? undefined : items.length}
       load={resultOf(listQuery)}
-      selectedId={selected}
-      onSelect={setSelected}
+      selectedId={selected.value}
+      onSelect={selected.choose}
       placeholder="点一笔看详情。"
       unit="笔"
       noun="待处理"
@@ -796,7 +797,7 @@ function Attention() {
 
 function Withdrawals() {
   const listQuery = useAdminWithdrawals();
-  const [selected, setSelected] = useState<string | null>(null);
+  const selected = useSearchStep("id");
   const list = useQueryLazyList({
     hasNextPage: listQuery.hasNextPage,
     isFetchingNextPage: listQuery.isFetchingNextPage,
@@ -814,8 +815,8 @@ function Withdrawals() {
       // Counted once all are in (the list says 共 N 笔 then).
       total={listQuery.hasNextPage ? undefined : items.length}
       load={resultOf(listQuery)}
-      selectedId={selected}
-      onSelect={setSelected}
+      selectedId={selected.value}
+      onSelect={selected.choose}
       placeholder="点一笔转出看详情。"
       unit="笔"
       noun="转出"
@@ -828,7 +829,7 @@ function Withdrawals() {
 
 function Topups({ view }: { view: "attention" | "all" }) {
   const listQuery = useAdminTopups(view);
-  const [selected, setSelected] = useState<string | null>(null);
+  const selected = useSearchStep("id");
   const list = useQueryLazyList({
     hasNextPage: listQuery.hasNextPage,
     isFetchingNextPage: listQuery.isFetchingNextPage,
@@ -846,8 +847,8 @@ function Topups({ view }: { view: "attention" | "all" }) {
       // Counted once all are in (the list says 共 N 笔 then).
       total={listQuery.hasNextPage ? undefined : items.length}
       load={resultOf(listQuery)}
-      selectedId={selected}
-      onSelect={setSelected}
+      selectedId={selected.value}
+      onSelect={selected.choose}
       placeholder="点一笔转入看详情。"
       unit="笔"
       noun="转入"
@@ -1054,7 +1055,7 @@ function TransferDetail({ item }: { item: AdminTransferItem }) {
 /** 转账 (balance-design §16): who to whom, where to, and how it went. */
 function Transfers() {
   const query = useAdminTransfers();
-  const [selected, setSelected] = useState<string | null>(null);
+  const selected = useSearchStep("id");
   const list = useQueryLazyList({
     hasNextPage: query.hasNextPage,
     isFetchingNextPage: query.isFetchingNextPage,
@@ -1070,8 +1071,8 @@ function Transfers() {
       // Every one read: the end says how many.
       total={query.hasNextPage ? undefined : items.length}
       load={resultOf(query)}
-      selectedId={selected}
-      onSelect={setSelected}
+      selectedId={selected.value}
+      onSelect={selected.choose}
       placeholder="点一笔转账看详情。"
       unit="笔"
       noun="转账"
@@ -1121,6 +1122,8 @@ export function AdminBalance({ search }: { search: AdminSearch }) {
                 search: (prev) => ({
                   ...prev,
                   status: value === "attention" ? undefined : value,
+                  // Another list's row.
+                  id: undefined,
                 }),
                 replace: true,
               })

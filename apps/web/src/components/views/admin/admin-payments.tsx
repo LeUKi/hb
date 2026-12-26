@@ -29,6 +29,7 @@ import type { AdminSearch } from "../../../router";
 import { useQueryLazyList } from "../../page/lazy-list";
 import { Callout, EmptyNote } from "../../page/page";
 import { PageLoad, resultOf } from "../../page/page-state";
+import { useSearchStep } from "../../shell/use-search-choice";
 import { Avatar } from "../../ui/avatar";
 import { Button } from "../../ui/button";
 import { MoreLink } from "../../ui/button-link";
@@ -492,7 +493,10 @@ export function AdminPayments({ search }: { search: AdminSearch }) {
   const state = stateOf(search.state);
   const mode = modeOf(search.mode);
   const anomaly = anomalyOf(search.anomaly);
-  const [selected, setSelected] = useState<string | null>(null);
+  // The chosen row, in the address: a reload, or the way back from its
+  // pages, finds it open. Without one, the row the address searches for.
+  const selected = useSearchStep("id");
+  const openAt = selected.value === null ? search.q : undefined;
   const setSearch = (patch: Partial<AdminSearch>) =>
     void navigate({
       search: (prev) => ({ ...prev, ...patch }),
@@ -515,7 +519,7 @@ export function AdminPayments({ search }: { search: AdminSearch }) {
     activityId: activityId ?? undefined,
     recipientUserId: recipientId ?? undefined,
   });
-  const detail = useAdminPayment(selected);
+  const detail = useAdminPayment(selected.value);
   const busy = listQuery.isPlaceholderData;
   const list = useQueryLazyList({
     hasNextPage: listQuery.hasNextPage && !busy,
@@ -534,18 +538,18 @@ export function AdminPayments({ search }: { search: AdminSearch }) {
   // detail once the list has it, as 红包 and 用户 do (sweep 2026-11-21
   // ADM-6).
   useOpenSearched(
-    search.q,
+    openAt,
     q,
     listQuery.data && !busy ? payments : undefined,
-    setSelected,
+    selected.choose,
   );
   // The other payment of a 转入🐟额: selected where the list has it, else
   // searched for by its 任务 ID, with no filter left to keep it out.
   const openOther = (id: string) => {
-    setSelected(id);
-    if (payments.some((item) => item.id === id)) return;
+    if (payments.some((item) => item.id === id)) return selected.choose(id);
     setQuery(id);
     setSearch({
+      id,
       state: undefined,
       mode: undefined,
       anomaly: undefined,
@@ -573,7 +577,11 @@ export function AdminPayments({ search }: { search: AdminSearch }) {
 
   return (
     // The search and filters stay once shown; the list loads in place.
-    <PageLoad load={listLoad(listQuery, selected ? detail : null)} area frame>
+    <PageLoad
+      load={listLoad(listQuery, selected.value ? detail : null)}
+      area
+      frame
+    >
       <AdminFrame>
         <div className="grid gap-3">
           <div className="flex flex-wrap items-center gap-2">
@@ -652,8 +660,8 @@ export function AdminPayments({ search }: { search: AdminSearch }) {
           list={list}
           total={total}
           load={resultOf(listQuery)}
-          selectedId={selected}
-          onSelect={setSelected}
+          selectedId={selected.value}
+          onSelect={selected.choose}
           placeholder="点一笔付款看详情。"
           unit="笔"
           noun="付款"

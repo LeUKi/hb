@@ -557,11 +557,18 @@ test.describe("网站管理", () => {
     const pane = page.getByRole("complementary", { name: "详情" });
     await expect(pane.getByText("口令 2 个 · 关闭首页领取")).toBeVisible();
     await expect(pane.getByText("1 笔 · 未确认 0 · 发放异常 0")).toBeVisible();
+    // The chosen row is in the address: a reload keeps it open.
+    await expect(page).toHaveURL(new RegExp(`id=${activityId}`));
+    await page.reload();
+    await expect(pane.getByText("口令 2 个 · 关闭首页领取")).toBeVisible();
     await pane.getByRole("button", { name: "看它的付款" }).click();
     await expect(page).toHaveURL(
       new RegExp(`/admin/payments\\?activity=${activityId}$`),
     );
     await expect(page.getByText("红包：周末红包")).toBeVisible();
+    // So does the way back from its payments.
+    await page.goBack();
+    await expect(pane.getByText("口令 2 个 · 关闭首页领取")).toBeVisible();
   });
 
   test("用户：管理员和停用标签，详情计数，去收到的付款", async ({ page }) => {
@@ -873,7 +880,9 @@ test.describe("网站管理", () => {
       pane.getByText("18.80 LDC 由红包作者的商户发给站长的 Credit 账户"),
     ).toBeVisible();
     await pane.getByRole("link", { name: "原来的付款" }).click();
-    await expect(page).toHaveURL(/\/admin\/payments$/);
+    await expect(page).toHaveURL(
+      new RegExp(`/admin/payments\\?id=${refused.id}$`),
+    );
     await expect(page.getByRole("searchbox", { name: "搜索付款" })).toHaveValue(
       refused.id,
     );
