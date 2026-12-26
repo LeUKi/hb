@@ -420,7 +420,10 @@ function Balance({ user }: { user: SessionUser }) {
             >
               {pendingTopup ? (
                 <>
-                  有 1 笔转入还没到账：{fishText(pendingTopup.creditMinor)} 🐟，
+                  有 1 笔转入还没到账：
+                  <span className="inline-block">
+                    {fishText(pendingTopup.creditMinor)} 🐟，
+                  </span>
                   <span className="inline-block">
                     {clockLabel(pendingTopup.createdAt)} 下单。
                   </span>
