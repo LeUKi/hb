@@ -29,6 +29,13 @@ import {
   useRef,
   useState,
 } from "react";
+import { CardCover } from "../../web/src/components/hongbao/card-cover";
+import {
+  dropFlight,
+  isFlownTo,
+  liftedCard,
+  pageArrived,
+} from "../../web/src/components/hongbao/card-flight";
 import { useDrawStep } from "../../web/src/components/hongbao/clock";
 import { HongbaoHero } from "../../web/src/components/hongbao/hero";
 import { LiveViewers } from "../../web/src/components/hongbao/live-viewers";
@@ -103,8 +110,9 @@ import type { MiniSdk } from "./sdk";
 import { SendPage } from "./send-page";
 import { sendingAtom } from "./send-state";
 import { CoverSkeleton, glimpseOf, ReadFailed, Sheet } from "./sheet";
+import { Stage, useStage } from "./stage";
 import { TestPage } from "./test-page";
-import { TipScreen } from "./tips";
+import { CardPage, TipScreen } from "./tips";
 
 // 社区小程序 (docs/mini-app-design.md §7): the 红包 page of 红包站, its own
 // parts — the cover that folds small once taken part, its head, numbers and
@@ -132,6 +140,8 @@ const DRAW_REREAD_MAX_MS = 300_000;
 
 const noPasswords: PasswordView = { known: [], hidden: 0, canVerify: false };
 const noop = () => {};
+/** The cover's sizes are the app's own (postSizes), on what holds it all. */
+const noSizes = {};
 
 /**
  * A payment still on its way, or held for its claimant with 转入🐟额 to
@@ -399,6 +409,11 @@ function Page({
   const [glimpse] = useState(() =>
     glimpseOf(queryClient.getQueryData(["mini-home"]), id),
   );
+  // Opened on the home: its red has been growing into this page since the
+  // press (card-flight.ts), a card's own data drawn as its first frame.
+  const [flown] = useState(() => isFlownTo(id));
+  const [card] = useState(() => liftedCard(id));
+  const article = useRef<HTMLDivElement>(null);
   /** That page's cover height: the cover goes on from it. */
   const skeleton = useRef<number | null>(null);
   const setViewers = useSetAtom(liveViewersAtom);
@@ -749,12 +764,22 @@ function Page({
     [data?.participation, ownAt, reread],
   );
 
+  const there = activity !== null;
+  const away = !there && (guest || failure !== null);
+  useLayoutEffect(() => {
+    if (away) dropFlight(id);
+    else if (there && article.current) pageArrived(id, article.current);
+  }, [there, away, id]);
+
   if (!activity && guest) return <SignInFirst />;
   if (!activity)
     return failure ? (
       <ReadFailed why={failure} onRetry={read} />
+    ) : card ? (
+      <CardCover record={card} sizes={noSizes} />
     ) : (
       <CoverSkeleton
+        id={id}
         glimpse={glimpse}
         onMeasure={(height) => {
           skeleton.current = height;
@@ -1013,8 +1038,13 @@ function Page({
       <SiteOpenContext.Provider value={siteOpen}>
         <PointsCopyContext.Provider value={data?.pointsCopy ?? null}>
           <div
-            className="hb-arrive relative flex flex-col pb-4 [overflow-anchor:none] @roomy/window:pb-7"
+            ref={article}
+            className={cn(
+              "relative flex flex-col pb-4 [overflow-anchor:none] @roomy/window:pb-7",
+              !flown && "hb-arrive",
+            )}
             data-phase={seal.phase}
+            data-fly-page={id}
           >
             <LiveViewers activityId={id} running={!view.ended} plain />
             <AddressActions sdk={sdk} id={id} live={!view.ended} />
@@ -1026,8 +1056,8 @@ function Page({
                 activity={activity}
                 hongbao={hongbao}
                 action={action}
-                arriveFrom={skeleton.current}
-                fromRed={!glimpse.code}
+                arriveFrom={flown ? null : skeleton.current}
+                fromRed={!flown && !glimpse.code}
               />
             </OwnLineContext.Provider>
             {/* As wide as 我的结果's cards above it. */}
@@ -1151,16 +1181,18 @@ type Place =
   | { to: "home" }
   | { to: "test" }
   | { to: "send" }
+  | { to: "tip"; code: string }
   /** `sent`: just sent here; its 小程序代码 is one step back. */
   | { to: "hongbao"; id: string; sent?: boolean };
 
+const home: Place = { to: "home" };
+const hongbaoAt = (place: Place) => (place.to === "hongbao" ? place.id : null);
+const isHome = (place: Place) => place.to === "home";
+
 function Root() {
   const props = useContext(PropsContext);
-  const [place, setPlace] = useState<Place>({ to: props?.page ?? "home" });
-  const go = (next: Place) => {
-    setPlace(next);
-    window.scrollTo(0, 0);
-  };
+  const stage = useStage<Place>({ to: props?.page ?? "home" }, home);
+  const { open, back } = stage;
   // One's 红包 went out, on 发红包 or after leaving it: the home reads its
   // lists again.
   const client = useQueryClient();
@@ -1168,50 +1200,66 @@ function Root() {
   useEffect(() => {
     if (sent) void client.invalidateQueries({ queryKey: ["mini-home"] });
   }, [sent, client]);
+  // The home stays under what is opened on it: back on it, and still, what
+  // is no longer fresh is read again, as if it were opened anew.
+  const { way, stack } = stage.pages;
+  const onHome = way === null && stack.at(-1)?.place.to === "home";
+  useEffect(() => {
+    if (!onHome) return;
+    for (const queryKey of [
+      ["mini-home"],
+      ["mini-tips"],
+      ["mini-extras", "home"],
+    ])
+      void client.refetchQueries({ queryKey, type: "active", stale: true });
+  }, [onHome, client]);
   if (!props) return null;
-  const home = () => go({ to: "home" });
-  if (props.tip) return <TipScreen sdk={props.sdk} code={props.tip} />;
+  const { sdk, reduced } = props;
+  if (props.tip) return <TipScreen sdk={sdk} code={props.tip} />;
   if (props.id)
     return (
       <Sheet>
-        <Page sdk={props.sdk} id={props.id} reduced={props.reduced} />
+        <Page sdk={sdk} id={props.id} reduced={reduced} />
       </Sheet>
     );
-  if (place.to === "test") return <TestPage sdk={props.sdk} onBack={home} />;
-  if (place.to === "send")
-    return (
-      <SendPage
-        sdk={props.sdk}
-        guest={<SignInToSend />}
-        onBack={home}
-        onOpen={(id) => go({ to: "hongbao", id, sent: true })}
-      />
-    );
-  if (place.to === "hongbao")
-    return (
-      <Sheet
-        back={
-          place.sent
-            ? { label: "发红包", onBack: () => go({ to: "send" }) }
-            : { label: "首页", onBack: home }
-        }
-      >
-        <Page
-          key={place.id}
-          sdk={props.sdk}
-          id={place.id}
-          reduced={props.reduced}
-        />
-      </Sheet>
-    );
+  const show = (place: Place) => {
+    switch (place.to) {
+      case "home":
+        return (
+          <Home
+            sdk={sdk}
+            guest={<SignInAtHome />}
+            onOpen={(id) => open({ to: "hongbao", id })}
+            onTip={(code) => open({ to: "tip", code })}
+            onSend={() => open({ to: "send" })}
+            onTest={() => open({ to: "test" })}
+          />
+        );
+      case "test":
+        return <TestPage sdk={sdk} onBack={back} />;
+      case "tip":
+        return <CardPage sdk={sdk} code={place.code} onBack={back} />;
+      case "send":
+        return (
+          <SendPage
+            sdk={sdk}
+            guest={<SignInToSend />}
+            onBack={back}
+            onOpen={(id) => open({ to: "hongbao", id, sent: true })}
+          />
+        );
+      case "hongbao":
+        return (
+          <Sheet back={{ label: place.sent ? "发红包" : "首页", onBack: back }}>
+            <Page sdk={sdk} id={place.id} reduced={reduced} />
+          </Sheet>
+        );
+    }
+  };
   return (
-    <Home
-      sdk={props.sdk}
-      guest={<SignInAtHome />}
-      onOpen={(id) => go({ to: "hongbao", id })}
-      onSend={() => go({ to: "send" })}
-      onTest={() => go({ to: "test" })}
-    />
+    <Stage {...stage} hongbao={hongbaoAt} isHome={isHome}>
+      {show}
+    </Stage>
   );
 }
 

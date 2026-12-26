@@ -7,10 +7,9 @@ import {
   gateFor,
   roleOf,
 } from "../../lib/commands";
-import { newLinkOf } from "../../lib/link-fill";
+import { type NewSearch, newLinkOf } from "../../lib/link-fill";
 import { useMaintenance } from "../../lib/maintenance";
 import { useIdentity } from "../../lib/session";
-import type { NewSearch } from "../../router";
 import { useKeptFor } from "../hongbao-form/kept-form";
 import { useOmniboxController } from "../omnibox/use-omnibox-controller";
 import { PageSkeleton } from "../page/page-state";

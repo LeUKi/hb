@@ -70,7 +70,8 @@ function lasts({ at, speed, to, way }: Track) {
 }
 
 export type Values<K extends string> = Record<K, number>;
-type Frame = { transform?: string; opacity?: number };
+/** Transform and opacity; a corner only where nothing else would do. */
+type Frame = { transform?: string; opacity?: number; borderRadius?: string };
 export type Part<K extends string> = readonly [
   node: Element,
   frame: (values: Values<K>) => Frame,

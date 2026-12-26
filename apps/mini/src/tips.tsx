@@ -22,6 +22,7 @@ import {
 } from "@/components/tips/tip-card";
 import { Button } from "@/components/ui/button";
 import { radius, Squircle } from "@/components/ui/squircle";
+import { cn } from "@/lib/cn";
 import {
   checkTip,
   createTip,
@@ -263,14 +264,14 @@ export function MyTips({
           {week && (
             <p className="text-sm text-ink-2">{weekLine(week, "一共")}</p>
           )}
-          <ul className={rowsClass}>
+          <ul className={cn(rowsClass, "arrive-rows")}>
             {cards.map((item) => (
               <li key={item.code}>
                 <Squircle radius={radius.row}>
                   <button
                     type="button"
                     onClick={() => onOpen(item.code)}
-                    className="flex h-16 w-full items-center gap-3 px-2 text-left transition-colors hover:bg-fill-2"
+                    className="press flex h-16 w-full items-center gap-3 px-2 text-left hover:bg-fill-2"
                   >
                     <span className="grid min-w-0 flex-1 gap-0.5">
                       <span className="truncate text-base font-medium text-ink">
@@ -326,8 +327,36 @@ export function CopyButton({
   );
 }
 
-/** One card, from the home: back to it at the top left. */
-export function CardDetail({
+/** One of their cards, opened on the home: what the home read of it. */
+export function CardPage({
+  sdk,
+  code,
+  onBack,
+}: {
+  sdk: MiniSdk;
+  code: string;
+  onBack: () => void;
+}) {
+  const { data } = useTipsHome(sdk);
+  const found = data?.cards.find((card) => card.code === code);
+  // Gone from the list meanwhile: as it was, until they go back.
+  const [kept, setKept] = useState(found);
+  if (found && found !== kept) setKept(found);
+  const card = found ?? kept;
+  return (
+    card && (
+      <CardDetail
+        sdk={sdk}
+        card={card}
+        recent={data?.recent[code] ?? []}
+        onBack={onBack}
+      />
+    )
+  );
+}
+
+/** One card: back to the home at the top left. */
+function CardDetail({
   sdk,
   card,
   recent,

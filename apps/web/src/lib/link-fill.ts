@@ -8,7 +8,6 @@
 // buttons, has none and gets nothing of it. Not cleared by signing out: it
 // came with the link, whose address is still open, not with the account.
 import { ACTIVITY_LIMITS } from "@hb/contracts";
-import type { NewSearch } from "../router";
 import { inspectPassword } from "./password-rules";
 
 const KEPT = "hb.link-fill";
@@ -24,6 +23,31 @@ export type LinkFill = Partial<
 
 /** This page's own, for a tab whose storage is off. */
 let here: [id: string, fill: LinkFill][] = [];
+
+/** The 玩法 /new may open on; 代码判定 with no 判定器 picked yet (`judge`). */
+export const presetModes = [
+  "fixed",
+  "random",
+  "custom",
+  "timed_draw",
+  "code",
+] as const;
+
+/** What /new takes after its ?, as the router reads it. */
+export type NewSearch = {
+  judge?: string;
+  mode?: (typeof presetModes)[number];
+  participation?: "password" | "direct";
+  /** A 附带网页 to start with (docs/attached-page-design.md §2.1). */
+  page?: string;
+  /** The 红包's title, with it. */
+  title?: string;
+  /** 用它发红包 on a 三方积分's page: the one to pay with. */
+  points?: string;
+  /** Where this tab keeps what the link had after its # (below). */
+  fill?: string;
+  from?: string;
+};
 
 /** Which link /new was opened by; none for the page by itself. */
 export const newLinkOf = ({
@@ -89,6 +113,26 @@ export function fillInHref(href: string): LinkFill | null {
       return fillOf((name) => written.get(name));
   }
   return null;
+}
+
+/**
+ * What /new will have filled in from `href`, by its names there: what the
+ * page on the way (/magic) says of it, never the address itself. Nothing
+ * without a 玩法, as /new then takes none; and 代码判定红包 have no 口令.
+ */
+export function namesInHref(href: string) {
+  const search = new URLSearchParams(href.split("#", 1)[0]?.split("?")[1]);
+  const mode = search.get("mode");
+  if (!mode || search.has("judge") || search.has("from")) return [];
+  const fill = fillInHref(href) ?? {};
+  const named = {
+    标题: search.get("title")?.trim(),
+    口令: mode !== "code" && fill.password,
+    说明: fill.beforeInfo,
+    领取后附言: fill.afterClaimInfo,
+    结束说明: fill.afterEndInfo,
+  };
+  return Object.entries(named).flatMap(([name, text]) => (text ? [name] : []));
 }
 
 function kept(): [id: string, fill: LinkFill][] {

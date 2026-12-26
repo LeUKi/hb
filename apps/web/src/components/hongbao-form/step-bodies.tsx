@@ -115,12 +115,15 @@ export function ModeStep({
   onPick,
   locked,
   codeOffer,
+  held,
 }: {
   form: FormState;
   onPick: (mode: RewardMode) => void;
   locked: boolean;
   /** Whether 代码判定红包 can be sent now (its switch). */
   codeOffer: CodeOffer;
+  /** 代码判定, picked by a link, cannot be sent: what to do. */
+  held?: string;
 }) {
   const classicId = useId();
   const advancedId = useId();
@@ -186,6 +189,16 @@ export function ModeStep({
           </fieldset>
         </div>
       </fieldset>
+      <Reveal show={held !== undefined}>
+        {/* 下一步 leads here: under the 吸底条 on a short phone. */}
+        <p
+          id="hb-code-held"
+          tabIndex={-1}
+          className="px-1 text-sm text-warning outline-none"
+        >
+          {held}
+        </p>
+      </Reveal>
       {locked && <LockedNote />}
     </div>
   );
