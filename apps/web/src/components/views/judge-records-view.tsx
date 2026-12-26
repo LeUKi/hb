@@ -38,6 +38,7 @@ import {
   LazyListEnd,
   useQueryLazyList,
 } from "../page/lazy-list";
+import { ListSearch } from "../page/list-search";
 import {
   EmptyNote,
   Facts,
@@ -63,7 +64,6 @@ import { Segmented } from "../ui/field";
 import { Reveal } from "../ui/reveal";
 import { radius, Squircle } from "../ui/squircle";
 import { StatusChip } from "../ui/status-chip";
-import { SearchBox } from "./admin/admin-frame";
 
 // 判定记录 (docs/judge-records-design.md): a 代码判定红包's 尝试统计 is its
 // judgments — along a timeline with the failures among them, person by
@@ -674,7 +674,7 @@ export function JudgeRecordsView({
     "recent",
     sorts,
   );
-  const search = useSearchText("q");
+  const search = useSearchText("q", 64);
   const facts = useJudgeRecordFacts(userId, id);
   // Protocol 5 is known by its 待结算. Which 筛选 there are waits for it;
   // 全部 and 出错 are the same on both rules and read at once.
@@ -687,18 +687,10 @@ export function JudgeRecordsView({
     tab === "timeline" &&
       (facts.data !== undefined || chosen === "all" || chosen === "failed"),
   );
-  const people = useJudgePeople(
-    userId,
-    id,
-    sort,
-    search.settled,
-    tab === "people",
-  );
+  const people = useJudgePeople(userId, id, sort, search.q, tab === "people");
   const stats = useStatisticsPages(userId, id, tab === "content", {
     polls: false,
   });
-  // Come with a name to find, the box stays when that is cleared.
-  const [cameSearching] = useState(search.typed !== "");
   const [person, setPerson] = useState<Opened | null>(null);
   const timelineList = useQueryLazyList({
     hasNextPage: timeline.hasNextPage,
@@ -789,14 +781,8 @@ export function JudgeRecordsView({
               </Reveal>
               <Reveal show={tab === "people"}>
                 <div className="flex flex-wrap items-center gap-2">
-                  {(facts.data.people > SEARCHED || cameSearching) && (
-                    <SearchBox
-                      label="搜昵称或用户名"
-                      placeholder="搜昵称或用户名"
-                      maxLength={64}
-                      value={search.typed}
-                      onChange={search.setTyped}
-                    />
+                  {(facts.data.people > SEARCHED || search.came) && (
+                    <ListSearch search={search} label="搜昵称或用户名" />
                   )}
                   <Segmented
                     size="sm"
@@ -874,16 +860,16 @@ export function JudgeRecordsView({
             ) : tab === "people" ? (
               <div className="flex flex-col gap-3">
                 <FreshNotice
-                  id={`people-${sort}-${search.settled}`}
+                  id={`people-${sort}-${search.q}`}
                   query={people}
                   facts={facts}
                   labelOf={(more) =>
                     // Whether any is of those found is not known.
-                    search.settled ? anyNew(more) : submissions(more)
+                    search.q ? anyNew(more) : submissions(more)
                   }
                 />
                 <ResultLoad
-                  id={`people-${sort}-${search.settled}`}
+                  id={`people-${sort}-${search.q}`}
                   load={resultOf(people)}
                 >
                   {peopleRows.length > 0 ? (
@@ -893,9 +879,9 @@ export function JudgeRecordsView({
                       five={five}
                       onOpen={(row) => setPerson({ user: row.user, row })}
                     />
-                  ) : search.settled ? (
+                  ) : search.q ? (
                     <EmptyNote
-                      title={`没有找到“${search.settled}”`}
+                      title={`没有找到“${search.q}”`}
                       text="换昵称或用户名里的其他字再搜一次。"
                     />
                   ) : (

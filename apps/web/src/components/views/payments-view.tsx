@@ -6,7 +6,7 @@ import {
   type AccountPaymentSummary,
   type Merchant,
 } from "@hb/contracts";
-import { useNavigate, useRouter } from "@tanstack/react-router";
+import { useNavigate } from "@tanstack/react-router";
 import { AlertTriangle, KeyRound, Plus } from "lucide-react";
 import { AnimatePresence } from "motion/react";
 import { useEffect, useRef, useState } from "react";
@@ -32,6 +32,7 @@ import {
   LazyListEnd,
   useQueryLazyList,
 } from "../page/lazy-list";
+import { ListSearch } from "../page/list-search";
 import { MoneyRow } from "../page/money-row";
 import {
   Callout,
@@ -43,6 +44,7 @@ import {
 } from "../page/page";
 import { PageLoad, queryLoad, ResultLoad, resultOf } from "../page/page-state";
 import { useSearchChoice } from "../shell/use-search-choice";
+import { useSearchText } from "../shell/use-search-text";
 import { Avatar } from "../ui/avatar";
 import { Button } from "../ui/button";
 import { MoreLink } from "../ui/button-link";
@@ -51,7 +53,6 @@ import { MiniEnvelope } from "../ui/mini-envelope";
 import { MorphLabel } from "../ui/morph-label";
 import { Reveal, RevealInline } from "../ui/reveal";
 import { ShareBar } from "../ui/share-bar";
-import { SearchBox, useSettled } from "./admin/admin-frame";
 import { MerchantPauseNote } from "./merchant-pause";
 
 /** From here a person or a number is looked for, not scrolled to: one batch. */
@@ -379,37 +380,6 @@ function usePayingMerchants(
 }
 
 /**
- * The search, kept in the address as the filters are (useSearchChoice): a
- * replace on the same entry, so Back finds it and adds no step. Read from
- * the address's own text: the router makes a number of a 业务号's digits.
- */
-function useAddressSearch() {
-  const router = useRouter();
-  const [typed, setTyped] = useState(() =>
-    (new URLSearchParams(router.state.location.searchStr).get("q") ?? "").slice(
-      0,
-      ACCOUNT_PAYMENT_SEARCH_MAX,
-    ),
-  );
-  const came = useRef(typed !== "");
-  const page = useRef(router.state.location.pathname);
-  const q = useSettled(typed.trim());
-  useEffect(() => {
-    // Not on the address of the page that comes after this one.
-    if (router.state.location.pathname !== page.current) return;
-    const url = new URL(window.location.href);
-    if ((url.searchParams.get("q") ?? "") === q) return;
-    if (q) url.searchParams.set("q", q);
-    else url.searchParams.delete("q");
-    router.history.replace(
-      `${url.pathname}${url.search}`,
-      router.history.location.state,
-    );
-  }, [q, router]);
-  return { typed, setTyped, q, came: came.current };
-}
-
-/**
  * 付款记录: what the account's 红包 paid out, through its merchants. One
  * place for what production split between the merchant's payment dialog and
  * the /my/payments workbench. `activityId` narrows it to one 红包 (🧾).
@@ -435,7 +405,7 @@ function Payments({
     "all",
     ["all", "open", "attention", "confirmed", "failed"],
   );
-  const search = useAddressSearch();
+  const search = useSearchText("q", ACCOUNT_PAYMENT_SEARCH_MAX);
   const { q } = search;
   const query = useAccountPaymentPages(user.id, filter, activityId, q);
   const list = useQueryLazyList({
@@ -608,7 +578,7 @@ function Payments({
                         href="?filter=attention"
                         onGo={() => {
                           // All of them, not those of a search.
-                          search.setTyped("");
+                          search.type("");
                           setFilter("attention");
                           setJumped(true);
                         }}
@@ -621,11 +591,9 @@ function Payments({
               </Reveal>
               <div className="flex flex-col gap-3">
                 <Reveal show={all >= SEARCH_FROM || search.came}>
-                  <SearchBox
+                  <ListSearch
+                    search={search}
                     label="找一笔付款"
-                    value={search.typed}
-                    onChange={search.setTyped}
-                    maxLength={ACCOUNT_PAYMENT_SEARCH_MAX}
                     placeholder="找一笔：用户名、昵称或业务号"
                   />
                 </Reveal>

@@ -11,7 +11,7 @@ import type { AmountUnit } from "@hb/contracts";
 import { useQueryClient } from "@tanstack/react-query";
 import { useNavigate } from "@tanstack/react-router";
 import { ChevronLeft, ChevronRight } from "lucide-react";
-import { Children, type ReactNode, useRef, useState } from "react";
+import { Children, type ReactNode, useRef } from "react";
 import { ActivityRequestError } from "../../lib/activities";
 import { activityPath } from "../../lib/activity-route";
 import { cn } from "../../lib/cn";
@@ -43,6 +43,7 @@ import {
   LazyListEnd,
   useQueryLazyList,
 } from "../page/lazy-list";
+import { ListSearch } from "../page/list-search";
 import { EmptyNote, Page, PageHeader, Panel } from "../page/page";
 import {
   Bone,
@@ -56,6 +57,7 @@ import {
 import { ListCap, PayoutRows, type PayoutSide } from "../points/payout-rows";
 import { OwnTrend, PayoutTotalsPanel } from "../points/payout-totals";
 import { useSearchChoice, useSearchStep } from "../shell/use-search-choice";
+import { useSearchText } from "../shell/use-search-text";
 import { Button } from "../ui/button";
 import { PersonName } from "../ui/person";
 import { PointsCapsule } from "../ui/points-mark";
@@ -63,7 +65,6 @@ import { Swap } from "../ui/reveal";
 import { Segmented } from "../ui/segmented";
 import { radius, Squircle } from "../ui/squircle";
 import { StatusChip } from "../ui/status-chip";
-import { SearchBox, useSettled } from "./admin/admin-frame";
 import { MessageView } from "./message-view";
 
 const callKinds: Record<CallRecord["kind"], string> = {
@@ -219,8 +220,8 @@ function Records({
     "all",
     ...causes.map((cause) => cause.value),
   ]);
-  const [typed, setTyped] = useState("");
-  const q = useSettled(typed.trim());
+  const search = useSearchText("q", 128);
+  const { q } = search;
   const lists = useRef<HTMLDivElement>(null);
   return (
     <div className="flex flex-col gap-4">
@@ -229,7 +230,7 @@ function Records({
         unit={props.unit}
         listShown={!q && tab === "attention"}
         onFailed={() => {
-          setTyped("");
+          search.type("");
           setWhy("all");
           setTab("attention");
           // Under the sums and the 走势: on a phone it is out of sight.
@@ -239,11 +240,9 @@ function Records({
         trend={trend}
       />
       <div ref={lists} tabIndex={-1} className="flex scroll-mt-4 outline-none">
-        <SearchBox
+        <ListSearch
+          search={search}
           label="找一笔发放"
-          value={typed}
-          onChange={setTyped}
-          maxLength={128}
           placeholder="找一笔：用户名、LINUX DO ID 或单号"
         />
       </div>

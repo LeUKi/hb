@@ -380,7 +380,12 @@ async function mockRecords(page: Page, attention: unknown[]) {
     }),
   );
   await page.route("**/api/me/points/*/records*", (route) => {
-    const kind = new URL(route.request().url()).searchParams.get("kind");
+    const query = new URL(route.request().url()).searchParams;
+    const kind = query.get("kind");
+    if (kind === "search")
+      return route.fulfill({
+        json: { items: query.get("q") === "user_3" ? [payout(3)] : [] },
+      });
     if (kind === "calls")
       return route.fulfill({ json: { items: [], next: null } });
     asked.overview += 1;
@@ -431,6 +436,25 @@ test.describe("三方积分的发放记录", () => {
     await page.getByRole("button", { name: "刷新" }).click();
     await expect.poll(() => asked.overview).toBeGreaterThan(1);
     expect(asked.trend).toBe(1);
+  });
+
+  test("找一笔：搜什么记在地址里，刷新后还在，清空就回到原来的页签", async ({
+    page,
+  }) => {
+    await mockRecords(page, attention);
+    await openApp(page, `${records}?why=issuer`);
+    const box = page.getByRole("searchbox", { name: "找一笔发放" });
+    await box.fill("user_3");
+    await expect(page.getByRole("button", { name: /@user_/ })).toHaveCount(1);
+    await expect(page).toHaveURL(/[?&]q=user_3/);
+    await openApp(page, page.url());
+    await expect(box).toHaveValue("user_3");
+    await expect(page.getByRole("button", { name: /@user_/ })).toHaveCount(1);
+    await box.fill("没有这个人");
+    await expect(page.getByText("没找到")).toBeVisible();
+    await box.fill("");
+    await expect(page.getByRole("button", { name: /@user_/ })).toHaveCount(2);
+    await expect(page).toHaveURL(/records\?why=issuer$/);
   });
 
   test("一笔点开：发生了什么、接下来怎么办，单号能复制，红包是链接", async ({

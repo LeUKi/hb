@@ -1,7 +1,7 @@
 import type { MyRaise } from "@hb/contracts";
 import { LayoutGrid, Plus } from "lucide-react";
 import { AnimatePresence } from "motion/react";
-import { type CompositionEvent, useEffect, useRef, useState } from "react";
+import { useEffect, useState } from "react";
 import { useHistorySummary } from "../../lib/activities";
 import { activityPath } from "../../lib/activity-route";
 import { statusOf as plainStatusOf } from "../../lib/hongbao-text";
@@ -20,6 +20,7 @@ import { JoinedRowButton } from "../hongbao/joined-row";
 import { SentRow } from "../hongbao/sent-row";
 import { useOmniboxController } from "../omnibox/use-omnibox-controller";
 import { LazyListEnd, useQueryLazyList } from "../page/lazy-list";
+import { ListSearch } from "../page/list-search";
 import { MoneyRow } from "../page/money-row";
 import { EmptyNote, Page, PageHeader, Panel } from "../page/page";
 import {
@@ -29,7 +30,8 @@ import {
   ResultLoad,
   resultOf,
 } from "../page/page-state";
-import { useSearchChoice, useSearchText } from "../shell/use-search-choice";
+import { useSearchChoice } from "../shell/use-search-choice";
+import { useSearchText } from "../shell/use-search-text";
 import { Button } from "../ui/button";
 import { Segmented } from "../ui/field";
 import { Fish } from "../ui/fish";
@@ -37,7 +39,6 @@ import { MiniEnvelope } from "../ui/mini-envelope";
 import { RollingText } from "../ui/morph-label";
 import { ListItem, Reveal } from "../ui/reveal";
 import { Term } from "../ui/term";
-import { SearchBox, useSettled } from "./admin/admin-frame";
 
 /** 我加注的 is there once this account has added to one (§3.6). */
 type Tab = "sent" | "joined" | "raised";
@@ -63,40 +64,6 @@ function useWhileShown<T extends string>(value: T, shown: boolean) {
 const SEARCH_ABOVE = 20;
 /** As long as the server takes: a link's emoji are twelve letters each. */
 const SEARCH_MAX = 500;
-
-/**
- * What the box holds, and what is searched for: that once typing pauses,
- * kept in the address. Letters still being composed (拼音) are no words yet.
- */
-function useListSearch() {
-  const [q, setQ] = useSearchText("q");
-  const [typed, setTyped] = useState(q);
-  const [words, setWords] = useState(q);
-  const composing = useRef(false);
-  const settled = useSettled(words.trim());
-  // biome-ignore lint/correctness/useExhaustiveDependencies: once per search
-  useEffect(() => {
-    if (settled !== q) setQ(settled);
-  }, [settled]);
-  return {
-    q: settled,
-    typed,
-    type: (next: string) => {
-      setTyped(next);
-      if (!composing.current) setWords(next);
-    },
-    /** On what is around the box: they rise from it. */
-    compose: {
-      onCompositionStart: () => {
-        composing.current = true;
-      },
-      onCompositionEnd: (event: CompositionEvent) => {
-        composing.current = false;
-        setWords((event.target as HTMLInputElement).value);
-      },
-    },
-  };
-}
 
 function JoinedRow({ item }: { item: JoinedRecord }) {
   const { leaveTo } = useOmniboxController();
@@ -195,9 +162,7 @@ function History({ user }: { user: SessionUser }) {
   // The filter and the search as they close over 我加注的: still the last
   // list's.
   const lined = useWhileShown(tab, tab !== "raised");
-  const search = useListSearch();
-  // One that came in the address keeps its box, emptied too.
-  const [searching] = useState(search.q !== "");
+  const search = useSearchText("q", SEARCH_MAX);
   const sentSearch = useWhileShown(search.q, tab === "sent");
   const joinedSearch = useWhileShown(search.q, tab === "joined");
   const sentFilter = useWhileShown<SentFilter>(
@@ -388,26 +353,22 @@ function History({ user }: { user: SessionUser }) {
           <Reveal
             show={
               tab !== "raised" &&
-              (searching ||
+              (search.came ||
                 search.q !== "" ||
                 ((tab === "sent"
                   ? totals?.initiatedCount
                   : totals?.participatedCount) ?? 0) > SEARCH_ABOVE)
             }
           >
-            <div className="flex" {...search.compose}>
-              <SearchBox
-                label="搜索红包记录"
-                placeholder={
-                  lined === "joined"
-                    ? "搜索标题、红包作者或红包链接"
-                    : "搜索标题或红包链接"
-                }
-                maxLength={SEARCH_MAX}
-                value={search.typed}
-                onChange={search.type}
-              />
-            </div>
+            <ListSearch
+              search={search}
+              label="搜索红包记录"
+              placeholder={
+                lined === "joined"
+                  ? "搜索标题、红包作者或红包链接"
+                  : "搜索标题或红包链接"
+              }
+            />
           </Reveal>
         </div>
         <ResultLoad id={shown} load={resultOf(query)}>
