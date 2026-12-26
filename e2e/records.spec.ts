@@ -449,17 +449,19 @@ test.describe("红包记录", () => {
       page.getByText("已发 3 个，发出 11.00 LDC · 参与过 2 个，领到 3.54 LDC"),
     ).toBeVisible();
     await expect(page.getByText("还没开放，拿到链接的人能看到")).toBeVisible();
-    // 代码判定 with a pool: how many people got something, then what is
+    // 代码判定 with a pool: how many people got something, and what is
     // left (the 奖池 named just before).
-    await expect(
-      page.getByRole("listitem").filter({ hasText: "猜数字" }),
-    ).toContainText("代码判定 · 20.00 LDC 奖池 · 已领 8 人 · 还剩 12.00 LDC");
+    const code = page.getByRole("listitem").filter({ hasText: "猜数字" });
+    await expect(code).toContainText("代码判定 · 20.00 LDC 奖池 · 已领 8 人");
+    await expect(code).toContainText("还剩 12.00 LDC");
     // 定时开放: 待开放 and when; one that did not open says why.
     const timed = page.getByRole("listitem").filter({ hasText: "明晚的红包" });
     await expect(timed).toContainText("待开放");
     await expect(timed).toContainText("明天 20:00 开放");
+    const failed = page.getByRole("listitem").filter({ hasText: "没开成的" });
+    await expect(failed).toContainText("定时没有成功");
     await expect(
-      page.getByText("定时开放没有成功：🐟额可用不够"),
+      failed.getByText("🐟额可用不够", { exact: true }),
     ).toBeVisible();
     // Each opened 红包 has its 名单 (opened in place); a draft has nobody yet.
     await expect(
@@ -478,6 +480,105 @@ test.describe("红包记录", () => {
     await expect(page.getByText("已过期")).toBeVisible();
     expect(statuses).toContain("finished");
     await expect(page).toHaveURL(/filter=ended/);
+  });
+
+  test("我发的：暂停和没到账的付款写在行里，图标上下对齐，手机上最后一行放得下", async ({
+    page,
+  }) => {
+    await mockSession(page, viewer);
+    await mockHistory(page);
+    const row = (n: number, title: string, extra: Partial<ActivitySummary>) =>
+      sent(`${n}0000000-1111-4111-8111-111111111111`, title, {
+        totalCount: 1000,
+        claimedCount: 999,
+        ...extra,
+      });
+    const items = [
+      row(1, "口令直发", { openPayments: 3 }),
+      row(2, "口令鱼额", { funding: "balance" }),
+      row(3, "直接直发", {
+        participationMode: "direct",
+        fundsPaused: { stopAt: tomorrowAt20().toISOString() },
+      }),
+      row(4, "直接鱼额", {
+        participationMode: "direct",
+        funding: "balance",
+        claimsPaused: "judge",
+      }),
+      row(5, "奖池很大", {
+        participationMode: "code",
+        totalCount: 200_000,
+        claimedCount: 8,
+        poolLeft: "1888.88",
+        reward: { mode: "code", totalAmount: "2000.00" },
+      }),
+    ];
+    await page.route("**/api/me/activities?**", (route) =>
+      route.fulfill({
+        json: {
+          items,
+          nextCursor: null,
+          total: items.length,
+          statusCounts,
+        } satisfies ActivityList,
+      }),
+    );
+    await openApp(page, "/history");
+    const of = (title: string) =>
+      page.getByRole("listitem").filter({ hasText: title });
+    await expect(of("口令直发")).toContainText("3 笔付款未完成 · ");
+    await expect(of("口令鱼额")).toContainText("🐟额 · 固定均分");
+    await expect(of("口令鱼额")).not.toContainText("付款未完成");
+    await expect(of("直接直发")).toContainText("领取已暂停");
+    await expect(of("直接直发")).toContainText(
+      "商户余额不足，明天 20:00 前补足会自动恢复",
+    );
+    await expect(of("直接鱼额")).toContainText("判定器连续出错，已暂停领取");
+    // Held up payments: their list opens on 未完成.
+    await expect(
+      page.getByRole("link", { name: "付款记录「口令直发」" }),
+    ).toHaveAttribute("href", /\/🧾\?filter=open$/);
+    const x = async (name: string) =>
+      (await page.getByLabel(name).boundingBox())?.x;
+    const across = async () => {
+      // 编辑, 尝试统计, 名单, 付款记录: each in one column, whichever a 红包 has.
+      const edit = await x("编辑红包「口令直发」");
+      const roster = await x("名单「口令直发」");
+      const stats = await x("尝试统计「口令直发」");
+      const payments = await x("付款记录「口令直发」");
+      expect([edit, stats, roster, payments]).toEqual(
+        [edit, stats, roster, payments].toSorted(
+          (a, b) => Number(a) - Number(b),
+        ),
+      );
+      expect(await x("名单「口令鱼额」")).toBe(roster);
+      expect(await x("尝试统计「口令鱼额」")).toBe(stats);
+      expect(await x("名单「直接直发」")).toBe(roster);
+      expect(await x("付款记录「直接直发」")).toBe(payments);
+      expect(await x("编辑红包「直接鱼额」")).toBe(edit);
+      expect(await x("名单「直接鱼额」")).toBe(roster);
+      expect(await x("判定记录「奖池很大」")).toBe(stats);
+    };
+    await across();
+    // In a narrow window the longest numbers stand left of four icons.
+    await page.setViewportSize({ width: 360, height: 760 });
+    await across();
+    for (const [title, text, icon] of [
+      ["口令直发", "已领 999 / 1000 份", "编辑红包「口令直发」"],
+      ["奖池很大", "还剩 1,888.88 LDC", "编辑红包「奖池很大」"],
+    ] as const) {
+      const number = await of(title).getByText(text).boundingBox();
+      const first = await page.getByLabel(icon).boundingBox();
+      if (!number || !first) throw new Error("No last line");
+      expect(number.x + number.width).toBeLessThanOrEqual(first.x);
+      expect(number.y).toBeGreaterThanOrEqual(first.y);
+      expect(number.y + number.height).toBeLessThanOrEqual(
+        first.y + first.height,
+      );
+    }
+    // The row is a link to the 红包.
+    await page.getByRole("link", { name: /^口令直发/ }).click();
+    await expectPath(page, `/🧧/${encodeActivityEmoji(items[0]?.id ?? "")}`);
   });
 
   test("我参与的：金额、发放状态和报名结果", async ({ page }) => {

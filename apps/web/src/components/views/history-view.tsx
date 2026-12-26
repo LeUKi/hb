@@ -3,24 +3,20 @@ import { ChevronRight, LayoutGrid, Plus } from "lucide-react";
 import { AnimatePresence } from "motion/react";
 import { useEffect } from "react";
 import { useHistorySummary } from "../../lib/activities";
-import { cn } from "../../lib/cn";
 import { statusOf as plainStatusOf } from "../../lib/hongbao-text";
-import { myRaiseText, raisedText, useMyRaises } from "../../lib/raise";
+import { myRaiseText, useMyRaises } from "../../lib/raise";
 import {
   type JoinedRecord,
   joinedRecordOf,
-  type SentRecord,
   sentCounts,
   sentRecordOf,
   useJoinedPages,
   useSentPages,
 } from "../../lib/records";
-import { clockLabel, openingLabel } from "../../lib/roster-time";
+import { clockLabel } from "../../lib/roster-time";
 import { type SessionUser, useSessionUser } from "../../lib/session";
-import { amountText } from "../../lib/units";
-import { quantityLine, statusOf } from "../hongbao/hongbao-card";
 import { JoinedRowButton } from "../hongbao/joined-row";
-import { SenderLinks } from "../hongbao/sender-links";
+import { SentRow } from "../hongbao/sent-row";
 import { useOmniboxController } from "../omnibox/use-omnibox-controller";
 import { LazyListEnd, useQueryLazyList } from "../page/lazy-list";
 import { EmptyNote, Page, PageHeader, Panel } from "../page/page";
@@ -32,7 +28,6 @@ import {
   resultOf,
 } from "../page/page-state";
 import { useSearchChoice } from "../shell/use-search-choice";
-import { useWindowInfo } from "../shell/window-info";
 import { Button } from "../ui/button";
 import { Segmented } from "../ui/field";
 import { MiniEnvelope } from "../ui/mini-envelope";
@@ -45,109 +40,6 @@ import { StatusChip } from "../ui/status-chip";
 type Tab = "sent" | "joined" | "raised";
 /** In the address as 已结束 reads; the API calls it finished. */
 type SentFilter = "all" | "active" | "draft" | "ended";
-
-/**
- * 草稿 / 进行中 / 开奖中 / 已领完 … for a 红包 this account sent. 已归档 is
- * not said here: how it ended still is, however long ago (07 §3).
- */
-function sentStatus({ activity, view }: SentRecord) {
-  const tag = statusOf(view, {
-    draft: activity.draft,
-    scheduled: activity.scheduledOpenAt !== undefined,
-  });
-  // 开奖中 is still running (its result is to come), as on the square.
-  const ended =
-    !activity.draft && Boolean(view.endReason) && view.endReason !== "settling";
-  return { ...tag, ended };
-}
-
-/**
- * What is taken: "已领 1 / 3 份"; 代码判定's pool says who got something
- * and what is left, its whole named just before it (no share needed). Over,
- * what is left went back to its sender (a 🐟额 one's reads 0 by then).
- */
-function sentQuantity({ activity, view, claimants }: SentRecord) {
-  if (view.quantity.kind !== "pool" || claimants === undefined)
-    return quantityLine(activity, view);
-  if (view.ended) return `已领 ${claimants} 人`;
-  return `已领 ${claimants} 人 · 还剩 ${amountText(view.quantity.left, activity.unit)}`;
-}
-
-/** Ended by the system, not by its sender or its clock: why, first. */
-function systemEnd({ activity }: SentRecord) {
-  if (activity.fundsStopped) return "商户余额不足，系统已结束";
-  if (activity.points?.stop) return "三方积分停止发放，系统已结束";
-  return null;
-}
-
-function SentRow({ record }: { record: SentRecord }) {
-  const { leaveTo } = useOmniboxController();
-  const { compact } = useWindowInfo();
-  const { activity, view, scheduleFailure } = record;
-  const status = sentStatus(record);
-  const draw = activity.mode === "timed_draw";
-  // A draft too: its 红包 page comes first, 继续编辑 is on it (07 §3).
-  const open = () => void leaveTo({ to: "activity", id: activity.id });
-  return (
-    <ListItem
-      className={cn(
-        "flex items-center gap-2",
-        compact ? "flex-wrap gap-y-0" : "pr-2",
-      )}
-    >
-      <Squircle radius={radius.row}>
-        <button
-          type="button"
-          onClick={open}
-          className="flex min-w-0 flex-1 items-center gap-3.5 p-3 text-left transition-colors hover:bg-fill-2"
-        >
-          <MiniEnvelope
-            ended={status.ended}
-            draft={activity.draft}
-            code={activity.participation === "code"}
-          />
-          <span className="grid min-w-0 flex-1 gap-0.5">
-            <span className="flex min-w-0 items-center gap-2">
-              <span className="truncate text-base font-medium text-ink">
-                {activity.title}
-              </span>
-              <StatusChip tone={status.tone} dot>
-                {status.text}
-              </StatusChip>
-            </span>
-            <span className="truncate text-sm text-ink-2">
-              {activity.rewardSummary}
-              {record.raise && ` · ${raisedText(record.raise)}`}
-              {!activity.draft && ` · ${sentQuantity(record)}`}
-            </span>
-            <span className="truncate text-xs text-ink-3">
-              {activity.draft
-                ? activity.scheduledOpenAt !== undefined
-                  ? `${openingLabel(activity.scheduledOpenAt)} 开放`
-                  : scheduleFailure
-                    ? `定时开放没有成功：${scheduleFailure.reason}`
-                    : "还没开放，拿到链接的人能看到"
-                : view.endReason
-                  ? [systemEnd(record), `${clockLabel(view.openedAt)} 开放`]
-                      .filter(Boolean)
-                      .join(" · ")
-                  : `${clockLabel(view.openedAt)} 开放 · ${draw ? "开奖" : "截止"} ${clockLabel(view.deadlineAt)}`}
-            </span>
-          </span>
-        </button>
-      </Squircle>
-      {/* Narrow windows: labelled, in a line (or two) under the 红包. */}
-      <span
-        className={cn(
-          "flex shrink-0 items-center gap-0.5",
-          compact && "basis-full flex-wrap gap-1 pb-2 pl-[4.25rem]",
-        )}
-      >
-        <SenderLinks activity={activity} iconsOnly={!compact} inList />
-      </span>
-    </ListItem>
-  );
-}
 
 function JoinedRow({ item }: { item: JoinedRecord }) {
   const { leaveTo } = useOmniboxController();

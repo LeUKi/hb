@@ -40,7 +40,7 @@ import {
   type UpdateActivityInput,
   withShareCap,
 } from "@hb/contracts";
-import { and, desc, eq, isNull, lt, or, sql } from "drizzle-orm";
+import { and, eq, inArray, isNull, sql } from "drizzle-orm";
 import { seedCommitment } from "../../../../kit/runtime/index.mjs";
 import {
   balanceOpeningBlocked,
@@ -144,7 +144,7 @@ import {
   activityListFields,
   activityListStatusSql,
   historyStatusCounts,
-  historyStatusFilterSql,
+  historyStatusKeeps,
   historyStatusTotal,
   rewardFilterSql,
 } from "./history-query";
@@ -919,55 +919,74 @@ export async function listActivities(
     }
   }
   const db = createDb(env.DB);
-  const state = activityListStatusSql();
-  const base = and(
-    eq(activities.authorId, authorId),
-    isNull(activities.deletedAt),
-    rewardFilterSql(type),
-  );
-  const counts = await db
-    .select({ status: state, count: sql<number>`COUNT(*)` })
-    .from(activities)
-    .where(base)
-    .groupBy(state);
-  const statusCounts = historyStatusCounts(counts);
-  const rows = await db
-    .select()
+  // Newest opened first (a draft: newest made): one open for days after it
+  // was written stood under those opened since. That order has no index, so
+  // every one of the author's is read once here, for its place and for the
+  // counts, which read them all before too; then the page's 20 in full.
+  const mine = await db
+    .select({
+      id: activities.id,
+      at: sql<number>`COALESCE(${activities.openedAt}, ${activities.createdAt})`,
+      status: activityListStatusSql(),
+    })
     .from(activities)
     .where(
       and(
-        base,
-        historyStatusFilterSql(state, status),
-        before
-          ? or(
-              lt(activities.createdAt, before.createdAt),
-              and(
-                eq(activities.createdAt, before.createdAt),
-                lt(activities.id, before.id),
-              ),
-            )
-          : undefined,
+        eq(activities.authorId, authorId),
+        isNull(activities.deletedAt),
+        rewardFilterSql(type),
       ),
+    );
+  const statusCounts = historyStatusCounts(
+    mine.map((row) => ({ status: row.status, count: 1 })),
+  );
+  const newestFirst = (
+    a: { at: number; id: string },
+    b: { at: number; id: string },
+  ) => b.at - a.at || (a.id < b.id ? 1 : a.id > b.id ? -1 : 0);
+  const after = before && { at: before.createdAt, id: before.id };
+  const listed = mine
+    .filter(
+      (row) =>
+        historyStatusKeeps(row.status, status) &&
+        (!after || newestFirst(after, row) < 0),
     )
-    .orderBy(desc(activities.createdAt), desc(activities.id))
-    .limit(21);
-  const page = rows.slice(0, 20);
+    .sort(newestFirst);
+  const page = listed.slice(0, 20);
   const last = page.at(-1);
+  const rows = page.length
+    ? await db
+        .select()
+        .from(activities)
+        .where(
+          inArray(
+            activities.id,
+            page.map((row) => row.id),
+          ),
+        )
+    : [];
+  const byId = new Map(rows.map((row) => [row.id, row]));
   return {
     items: await withSentStates(
       env,
-      page.map((row) => {
+      authorId,
+      page.flatMap(({ id }) => {
+        const row = byId.get(id);
+        if (!row) return [];
         const summary = projectActivitySummary(row);
-        return { ...summary, ...activityListFields(row, summary.status) };
+        return [
+          {
+            row,
+            item: { ...summary, ...activityListFields(row, summary.status) },
+          },
+        ];
       }),
     ),
     total: historyStatusTotal(statusCounts, status),
     statusCounts,
     nextCursor:
-      rows.length > 20 && last
-        ? btoa(
-            JSON.stringify({ createdAt: last.createdAt, id: last.id, scope }),
-          )
+      listed.length > 20 && last
+        ? btoa(JSON.stringify({ createdAt: last.at, id: last.id, scope }))
         : null,
   };
 }

@@ -12,6 +12,7 @@ import { scheduleActivity } from "../src/activities/schedule";
 import {
   createActivity,
   getManagedActivity,
+  listActivities,
   openActivity,
   updateActivity,
 } from "../src/activities/service";
@@ -1340,6 +1341,32 @@ describe("站长端：操作记录和发放质量 (§17)", () => {
     await expect(
       setRateByAdmin(bindings, admin.id, systemId, 0),
     ).rejects.toThrow("每秒最多调用要在");
+  });
+
+  it("tells its sender's list while claims are paused, a draw's sign-ups not being (redesign 07 §3)", async () => {
+    await online();
+    const fixed = await opened({
+      mode: "fixed",
+      totalAmount: "30",
+      count: 3,
+    });
+    const draw = await opened({
+      mode: "timed_draw",
+      algorithm: "double_mean_v1",
+      totalAmount: "30",
+      count: 3,
+      participantLimit: null,
+      countdownSeconds: 86_400,
+      distributeFullPool: true,
+    });
+    const paused = async (id: string) =>
+      (await listActivities(bindings, sender.id)).items.find(
+        (item) => item.id === id,
+      )?.claimsPaused;
+    expect(await paused(fixed.id)).toBeUndefined();
+    await pauseSystem(bindings, owner.id, systemId, false, "在升级");
+    expect(await paused(fixed.id)).toBe("points");
+    expect(await paused(draw.id)).toBeUndefined();
   });
 
   it("settles a payout with no known result once: 标为发放失败 is final, never queried or sent again (sweep 2026-11-21 ADM-1)", async () => {

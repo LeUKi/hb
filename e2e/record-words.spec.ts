@@ -2,6 +2,12 @@ import { expect, test } from "@playwright/test";
 import { endLabels } from "../apps/web/src/lib/hongbao";
 import { statusOf } from "../apps/web/src/lib/hongbao-text";
 import { sentRecordOf } from "../apps/web/src/lib/record-shapes";
+import {
+  sentLine,
+  sentNote,
+  sentPaused,
+  sentQuantity,
+} from "../apps/web/src/lib/sent-words";
 import type {
   ActivityEndReason,
   ActivitySummary,
@@ -114,4 +120,116 @@ test("reads a 代码判定 whose rest went back by its end, and 结算中 before
   expect(words(ended("judge", hour, { ...code, settling: true }))[0]).toBe(
     "结算中",
   );
+});
+
+const open = (extra: Partial<ActivitySummary> = {}) =>
+  sentRecordOf(
+    { ...ended(undefined, 5 * hour), status: "active", ...extra },
+    author,
+  );
+const stars = {
+  id: "s",
+  name: "星尘公益站",
+  unit: "星星",
+  step: 1,
+} as ActivitySummary["points"];
+
+test("a sent row's number says how far along it is, with a bar only while it runs", () => {
+  expect(sentQuantity(open())).toEqual({ text: "已领 12 / 50 份", part: 0.24 });
+  expect(sentQuantity(open({ status: "draft", openedAt: null }))).toBeNull();
+  const waiting = (participantLimit: number | null) =>
+    open({
+      reward: { mode: "timed_draw", totalAmount: "66.00", count: 5 },
+      draw: { ...draw("waiting"), registeredCount: 128, participantLimit },
+    });
+  expect(sentQuantity(waiting(null))).toEqual({ text: "128 人报名" });
+  expect(sentQuantity(waiting(200))).toEqual({
+    text: "128 / 200 人报名",
+    part: 0.64,
+  });
+  const code = {
+    participationMode: "code" as const,
+    claimedCount: 8,
+    poolLeft: "50.00",
+    reward: { mode: "code" as const, totalAmount: "200.00" },
+  };
+  expect(sentQuantity(open(code))).toEqual({
+    text: "还剩 50.00 LDC",
+    part: 0.25,
+  });
+  expect(sentLine(open(code))).toMatch(/ · 已领 8 人$/);
+  // Over: numbers alone, and only the people of a pool that went back.
+  const over = (extra: Partial<ActivitySummary>) =>
+    sentRecordOf(ended("manual", hour, extra), author);
+  expect(sentQuantity(over({}))).toEqual({ text: "已领 12 / 50 份" });
+  expect(sentQuantity(over(code))).toEqual({ text: "已领 8 人" });
+  expect(sentLine(over(code))).not.toContain("已领");
+  expect(
+    sentQuantity(over({ draw: { ...draw("completed"), winnerCount: 5 } })),
+  ).toEqual({ text: "5 人中奖" });
+});
+
+test("a sent row says first where it is paid from, LDC 商户 being the usual", () => {
+  expect(sentLine(open())).toMatch(/^拼手气 · 100\.00 LDC 奖池/);
+  expect(
+    sentLine(
+      open({
+        funding: "balance",
+        reward: {
+          mode: "fixed",
+          totalAmount: "250.00",
+          unitAmount: "5.00",
+          count: 50,
+        },
+        raise: { amount: "30.00", people: 3, count: 4 },
+      }),
+    ),
+  ).toBe("🐟额 · 固定均分 · 5.00 LDC / 份 · 含加注 30.00（3 人）");
+  expect(sentLine(open({ funding: "points", points: stars }))).toMatch(
+    /^星尘公益站 · 拼手气 · /,
+  );
+});
+
+test("a sent row's last line says what matters most", () => {
+  const now = new Date(2026, 11, 26, 20, 0).getTime();
+  const at = iso(new Date(2026, 11, 28, 21, 23).getTime());
+  const opened = iso(new Date(2026, 11, 26, 9, 5).getTime());
+  const note = (extra: Partial<ActivitySummary>, over?: ActivityEndReason) =>
+    sentNote(
+      over
+        ? sentRecordOf(
+            ended(over, 5 * hour, { openedAt: opened, ...extra }),
+            author,
+          )
+        : open({ openedAt: opened, deadlineAt: at, ...extra }),
+      now,
+    );
+  expect(note({}).text).toBe("09:05 开放 · 截止 12月28日 21:23");
+  expect(note({ openPayments: 3 })).toMatchObject({
+    lead: "3 笔付款未完成",
+    text: "09:05 开放 · 截止 12月28日 21:23",
+  });
+  expect(note({ fundsPaused: { stopAt: at } })).toMatchObject({
+    text: "商户余额不足，12月28日 21:23 前补足会自动恢复",
+    tone: "warning",
+  });
+  expect(note({ claimsPaused: "judge" }).text).toBe(
+    "判定器连续出错，已暂停领取",
+  );
+  expect(note({ claimsPaused: "points", points: stars }).text).toBe(
+    "星尘公益站暂时无法发放，恢复后可以继续领取",
+  );
+  expect(sentPaused(open({ claimsPaused: "points", points: stars }))).toBe(
+    true,
+  );
+  expect(note({ fundsStopped: true }, "funds").text).toBe(
+    "商户余额不足，系统已结束 · 09:05 开放",
+  );
+  const draft = { status: "draft" as const, openedAt: null };
+  expect(note({ ...draft, scheduledOpenAt: at }).text).toBe(
+    "12月28日 21:23 开放",
+  );
+  expect(
+    note({ ...draft, scheduleFailure: { at: opened, reason: "🐟额可用不够" } }),
+  ).toMatchObject({ text: "🐟额可用不够", tone: "danger" });
 });

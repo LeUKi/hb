@@ -273,11 +273,6 @@ export function useRaise(activityId: string, author: boolean) {
 
 const ldc = (value: string | number) => shownAmount(value).text;
 
-/** "含加注 30.00（3 人）"; a 模糊 红包's has no number. */
-export function raisedText(raise: { amount?: string; people: number }) {
-  return `含加注${raise.amount === undefined ? "" : ` ${ldc(raise.amount)}`}（${raise.people} 人）`;
-}
-
 /** On the cover's line for four seconds, the numbers in LDC (§3.4). */
 export function raiseNewsText(items: RaiseEntry[], draw: boolean) {
   const [only] = items;
