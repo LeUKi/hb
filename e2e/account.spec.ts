@@ -2,6 +2,7 @@ import { expect, type Page, test } from "@playwright/test";
 import type { Merchant } from "../packages/contracts/src";
 import {
   csrfToken,
+  identityButton,
   type MockUser,
   mockSession,
   openApp,
@@ -9,7 +10,7 @@ import {
   viewer,
 } from "./support/app";
 
-// 账号资料 /me, against a mocked API: what is to be done, what
+// 账号资料 /me and the 用户卡片, against a mocked API: what is to be done, what
 // one part failing leaves standing, and that a part arriving late moves nothing.
 
 const DAY = 86_400_000;
@@ -442,5 +443,42 @@ test.describe("账号资料：各节", () => {
     expect((host?.x ?? 0) + (host?.width ?? 0)).toBeLessThanOrEqual(
       chip?.x ?? 0,
     );
+  });
+});
+
+test.describe("用户卡片", () => {
+  test("商户余额不足、凭证未通过写在 LDC 商户配置那一行，一分钟内不重读", async ({
+    page,
+  }) => {
+    await mockSession(page, viewer);
+    let state: Partial<Merchant> = { fundsStopAt: iso(DAY) };
+    const asked = await mockMe(page, viewer, {
+      merchants: () => oneMerchant(state),
+    });
+    await openApp(page, "/help");
+    const row = page.getByRole("link", { name: /LDC 商户配置/ });
+    await identityButton(page).click();
+    await expect(row).toContainText("余额不足");
+    const asks = asked.merchants;
+    await page.keyboard.press("Escape");
+    await expect(row).toHaveCount(0);
+    await identityButton(page).click();
+    await expect(row).toContainText("余额不足");
+    expect(asked.merchants).toBe(asks);
+    // Both at once: the one that stops new 红包 too.
+    state = { ...state, credentialVerification: rejected };
+    await page.keyboard.press("Escape");
+    await expect(row).toHaveCount(0);
+    await openApp(page, "/help");
+    await identityButton(page).click();
+    await expect(row).toContainText("凭证未通过");
+    // The day's limit passes by itself: nothing to say here.
+    state = { pausedReason: "quota" };
+    await page.keyboard.press("Escape");
+    await expect(row).toHaveCount(0);
+    await openApp(page, "/help");
+    await identityButton(page).click();
+    await page.waitForTimeout(400);
+    await expect(row).toContainText("/merchant");
   });
 });

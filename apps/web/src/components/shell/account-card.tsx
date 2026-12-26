@@ -15,6 +15,7 @@ import {
   roleOf,
 } from "../../lib/commands";
 import { useMaintenance } from "../../lib/maintenance";
+import { merchantTrouble, useCurrentMerchant } from "../../lib/merchants";
 import { ease, useReducedMotionPref } from "../../lib/motion";
 import { closeOverlay, openOverlay } from "../../lib/overlay";
 import { sessionUserOf, useIdentity } from "../../lib/session";
@@ -24,6 +25,7 @@ import { Callout } from "../page/page";
 import { Avatar } from "../ui/avatar";
 import { Button } from "../ui/button";
 import { LinuxDoMark } from "../ui/linux-do-mark";
+import { Swap } from "../ui/reveal";
 import { radius, Squircle, SquirclePlate } from "../ui/squircle";
 import { CommandLink } from "./command-link";
 import { useIdentityRetry, useSignOut } from "./identity-check";
@@ -168,9 +170,23 @@ export function AuthErrorWatcher() {
   return null;
 }
 
+/**
+ * LDC 商户配置, when payments wait for its owner: which of the two, in the
+ * path's place. Read as the card opens, and the card does not wait for it.
+ */
+function useMerchantTag(userId: string) {
+  const trouble = merchantTrouble(useCurrentMerchant(userId, false).merchant);
+  return trouble.credential
+    ? { text: "凭证未通过", tone: "bg-danger-soft text-danger" }
+    : trouble.funds
+      ? { text: "余额不足", tone: "bg-warning-soft text-warning" }
+      : null;
+}
+
 function AccountContent({ onDone }: { onDone: () => void }) {
   const { user } = useIdentity();
   const signOut = useSignOut(onDone);
+  const merchantTag = useMerchantTag(user?.id ?? "");
   if (!user) return <LoginContent />;
   const role = roleOf(user);
   const me = commandById("me");
@@ -211,6 +227,22 @@ function AccountContent({ onDone }: { onDone: () => void }) {
             const admin = command.id === "admin" && user.isAdmin;
             const stuck = admin ? user.stuckPayments : 0;
             const points = admin ? user.pointsAttention : 0;
+            // Both at once: one count, so the title keeps its room
+            // (网站管理 says which).
+            const tag =
+              command.id === "merchant"
+                ? merchantTag
+                : stuck > 0 || points > 0
+                  ? {
+                      text:
+                        stuck > 0 && points > 0
+                          ? `${stuck + points} 项要处理`
+                          : stuck > 0
+                            ? `${stuck} 笔付款要处理`
+                            : `三方积分 ${points} 项要看`,
+                      tone: "bg-danger-soft text-danger",
+                    }
+                  : null;
             return (
               <li key={command.id}>
                 <Squircle radius={radius.row}>
@@ -228,21 +260,22 @@ function AccountContent({ onDone }: { onDone: () => void }) {
                       <span className="truncate">{command.title}</span>
                       {plus && <PlusMark />}
                     </span>
-                    {stuck > 0 || points > 0 ? (
-                      // Both at once: one count, so the title keeps its room
-                      // (网站管理 says which).
-                      <span className="shrink-0 rounded-full bg-danger-soft px-2 py-0.5 text-xs font-medium text-danger">
-                        {stuck > 0 && points > 0
-                          ? `${stuck + points} 项要处理`
-                          : stuck > 0
-                            ? `${stuck} 笔付款要处理`
-                            : `三方积分 ${points} 项要看`}
-                      </span>
-                    ) : (
-                      <span className="font-mono text-xs text-ink-3">
-                        {command.path}
-                      </span>
-                    )}
+                    <Swap id={tag?.text ?? ""} className="shrink-0">
+                      {tag ? (
+                        <span
+                          className={cn(
+                            "block rounded-full px-2 py-0.5 text-xs font-medium",
+                            tag.tone,
+                          )}
+                        >
+                          {tag.text}
+                        </span>
+                      ) : (
+                        <span className="block font-mono text-xs text-ink-3">
+                          {command.path}
+                        </span>
+                      )}
+                    </Swap>
                   </CommandLink>
                 </Squircle>
               </li>

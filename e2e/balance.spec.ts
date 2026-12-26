@@ -10,6 +10,7 @@ import {
   expectPath,
   haptics,
   identityButton,
+  mockNoMerchant,
   mockSession,
   omniboxInput,
   openApp,
@@ -238,6 +239,7 @@ test.describe("🐟额", () => {
       balanceTopupOpen: true,
     });
     await mockBalance(page, { invited: false, topupOpen: true });
+    await mockNoMerchant(page);
     await openApp(page);
     await identityButton(page).click();
     await expect(

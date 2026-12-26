@@ -2,6 +2,7 @@ import { expect, type Page, test } from "@playwright/test";
 import {
   expectPath,
   identityButton,
+  mockNoMerchant,
   mockSession,
   omniboxInput,
   openApp,
@@ -250,6 +251,7 @@ test.describe("外壳", () => {
 
   test("已登录时头像打开用户卡片，名字一行通往账号资料", async ({ page }) => {
     await mockSession(page, viewer);
+    await mockNoMerchant(page);
     await openApp(page);
     await identityButton(page).click();
     const card = page.getByRole("dialog", { name: viewer.displayName });

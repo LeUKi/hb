@@ -114,6 +114,21 @@ export async function stubLogin(page: Page) {
   return visits;
 }
 
+/** No LDC 商户 yet: the 用户卡片 asks for the current one as it opens. */
+export async function mockNoMerchant(page: Page) {
+  await page.route("**/api/me/merchants", (route) =>
+    route.fulfill({
+      json: {
+        items: [],
+        nextCursor: null,
+        currentMerchantId: null,
+        canCreate: true,
+        canSimulate: false,
+      },
+    }),
+  );
+}
+
 /** The 指令框 on the start page (or the expanded one). */
 export function omniboxInput(page: Page) {
   return page.getByRole("textbox", { name: "口令、红包链接或命令" });
