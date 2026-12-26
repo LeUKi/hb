@@ -11,18 +11,20 @@ import type { AmountUnit } from "@hb/contracts";
 import { useQueryClient } from "@tanstack/react-query";
 import { useNavigate } from "@tanstack/react-router";
 import { ChevronLeft, ChevronRight } from "lucide-react";
-import { type ReactNode, useState } from "react";
+import { Children, type ReactNode, useRef, useState } from "react";
 import { ActivityRequestError } from "../../lib/activities";
 import { activityPath } from "../../lib/activity-route";
+import { cn } from "../../lib/cn";
 import { onLinkClick } from "../../lib/link-click";
+import { scrollBehavior } from "../../lib/motion";
 import {
-  ATTENTION_MAX,
   type CallRecord,
   type HongbaoRecord,
   type PayoutCause,
   type PayoutFilter,
   payoutCauseOf,
   pointsKeys,
+  RECORDS_MAX,
   type RecordsScope,
   useAdminPointsDetail,
   useCallRecords,
@@ -51,7 +53,7 @@ import {
   readFailed,
   resultOf,
 } from "../page/page-state";
-import { PayoutRows, type PayoutSide } from "../points/payout-rows";
+import { ListCap, PayoutRows, type PayoutSide } from "../points/payout-rows";
 import { OwnTrend, PayoutTotalsPanel } from "../points/payout-totals";
 import { useSearchChoice, useSearchStep } from "../shell/use-search-choice";
 import { Button } from "../ui/button";
@@ -87,6 +89,7 @@ const callResults: Record<string, string> = {
 };
 
 type Tab = "attention" | "hongbao" | "senders" | "calls";
+type Why = PayoutCause | "all";
 type Props = {
   scope: RecordsScope;
   systemId: string;
@@ -121,7 +124,7 @@ export function PointsRecordsView({
       />
     );
   // 刷新 reads the system again, and the records shown (not the 走势, which
-  // is read once as the page opens).
+  // is read once as the page opens, unless that failed).
   const load: Loadable = {
     hasData: query.data !== undefined,
     isError:
@@ -135,6 +138,11 @@ export function PointsRecordsView({
       const [read] = await Promise.all([
         query.refetch(),
         queryClient.refetchQueries(shown),
+        queryClient.refetchQueries({
+          queryKey: pointsKeys.trend(user?.id ?? "", id),
+          type: "active",
+          predicate: (trend) => trend.state.status === "error",
+        }),
       ]);
       return (
         !read.isError &&
@@ -175,7 +183,11 @@ export function PointsRecordsView({
             scope={scope}
             systemId={system.id}
             unit={{ unit: system.unit, step: system.step }}
-            side={{ scope, host: system.host }}
+            side={{
+              scope,
+              host: system.host,
+              paused: system.status === "paused",
+            }}
             overview={overview}
             trend={
               scope === "own" && user ? (
@@ -203,8 +215,13 @@ function Records({
     "senders",
     "calls",
   ]);
+  const [why, setWhy] = useSearchChoice<Why>("why", "all", [
+    "all",
+    ...causes.map((cause) => cause.value),
+  ]);
   const [typed, setTyped] = useState("");
   const q = useSettled(typed.trim());
+  const lists = useRef<HTMLDivElement>(null);
   return (
     <div className="flex flex-col gap-4">
       <PayoutTotalsPanel
@@ -213,11 +230,15 @@ function Records({
         listShown={!q && tab === "attention"}
         onFailed={() => {
           setTyped("");
+          setWhy("all");
           setTab("attention");
+          // Under the sums and the 走势: on a phone it is out of sight.
+          lists.current?.scrollIntoView({ behavior: scrollBehavior() });
+          lists.current?.focus({ preventScroll: true });
         }}
         trend={trend}
       />
-      <div className="flex">
+      <div ref={lists} tabIndex={-1} className="flex scroll-mt-4 outline-none">
         <SearchBox
           label="找一笔发放"
           value={typed}
@@ -249,7 +270,12 @@ function Records({
             />
             <Swap id={tab}>
               {tab === "attention" ? (
-                <Attention {...props} overview={overview} />
+                <Attention
+                  {...props}
+                  overview={overview}
+                  why={why}
+                  onWhy={setWhy}
+                />
               ) : tab === "hongbao" ? (
                 <ByHongbao {...props} />
               ) : tab === "senders" ? (
@@ -270,15 +296,19 @@ function RowsPanel({
   children,
   list,
   done,
+  end,
 }: {
   children: ReactNode;
   list?: LazyList;
   done?: string;
+  /** For one that is read at once. */
+  end?: ReactNode;
 }) {
   return (
     <Panel className="grid px-1.5 py-1.5">
       <ul className="grid">{children}</ul>
       {list && <LazyListEnd list={list} done={done ?? "已全部加载"} />}
+      {end}
     </Panel>
   );
 }
@@ -302,7 +332,18 @@ function SearchResults({
           text="用户名、ID 和单号都要写全；用户名按现在的写，改名前的找不到。"
         />
       ) : (
-        <PayoutRows payouts={items} unit={unit} side={side} withHongbao q={q} />
+        <PayoutRows
+          payouts={items}
+          unit={unit}
+          side={side}
+          withHongbao
+          q={q}
+          end={
+            items.length >= RECORDS_MAX.search && (
+              <ListCap>只列最近 {RECORDS_MAX.search} 笔</ListCap>
+            )
+          }
+        />
       )}
     </ResultLoad>
   );
@@ -321,11 +362,13 @@ function Attention({
   unit,
   side,
   overview,
-}: Props & { overview: ReturnType<typeof useRecordsOverview> }) {
-  const [why, setWhy] = useSearchChoice<PayoutCause | "all">("why", "all", [
-    "all",
-    ...causes.map((cause) => cause.value),
-  ]);
+  why,
+  onWhy,
+}: Props & {
+  overview: ReturnType<typeof useRecordsOverview>;
+  why: Why;
+  onWhy: (why: Why) => void;
+}) {
   const items = overview.data?.attention ?? [];
   const of = (cause: PayoutCause) =>
     items.filter((payout) => payoutCauseOf(payout) === cause);
@@ -348,7 +391,7 @@ function Attention({
             label="按原因看"
             size="sm"
             value={why}
-            onChange={setWhy}
+            onChange={onWhy}
             options={[
               { value: "all", label: "全部", count: items.length },
               ...causes.map((cause) => ({
@@ -367,11 +410,13 @@ function Attention({
                 side={side}
                 withHongbao
                 end={
-                  items.length >= ATTENTION_MAX ? (
-                    <p className="px-3 py-3 text-center text-sm text-ink-3">
-                      只列最近 {ATTENTION_MAX} 笔
-                    </p>
-                  ) : undefined
+                  items.length >= RECORDS_MAX.attention && (
+                    <ListCap>
+                      {why === "all"
+                        ? `只列最近 ${RECORDS_MAX.attention} 笔`
+                        : `从最近 ${RECORDS_MAX.attention} 笔里筛选`}
+                    </ListCap>
+                  )
                 }
               />
             )}
@@ -458,7 +503,13 @@ function Senders({ scope, systemId, unit }: Props) {
           text="有人用这种积分开放红包以后，会按近 7 天发出的数量列在这里。"
         />
       ) : (
-        <RowsPanel>
+        <RowsPanel
+          end={
+            items.length >= RECORDS_MAX.senders && (
+              <ListCap>只列近 7 天发得最多的 {RECORDS_MAX.senders} 人</ListCap>
+            )
+          }
+        >
           {items.map((sender) => (
             <li
               key={sender.username}
@@ -476,21 +527,47 @@ function Senders({ scope, systemId, unit }: Props) {
                   <StatusChip tone="neutral">没有密钥</StatusChip>
                 ) : null}
               </span>
-              <span className="text-ink-3">
-                {sender.hongbao} 个红包
-                {sender.open > 0 && `（${sender.open} 个进行中）`} · 最近一次{" "}
-                {clockLabel(sender.lastOpenedAt)} 开放
-              </span>
-              <span className="text-ink-2">
-                近 7 天发出 {amountText(sender.weekAmountMinor, unit)} · 一共{" "}
-                {amountText(sender.all.amountMinor, unit)}（{sender.all.count}{" "}
-                笔）
-              </span>
+              <Parts className="text-ink-3">
+                {`${sender.hongbao} 个红包${sender.open > 0 ? `（${sender.open} 个进行中）` : ""}`}
+                {`最近一次 ${clockLabel(sender.lastOpenedAt)} 开放`}
+              </Parts>
+              <Parts className="text-ink-2">
+                {`近 7 天发出 ${amountText(sender.weekAmountMinor, unit)}`}
+                {`一共 ${amountText(sender.all.amountMinor, unit)}（${sender.all.count} 笔）`}
+              </Parts>
             </li>
           ))}
         </RowsPanel>
       )}
     </ResultLoad>
+  );
+}
+
+/**
+ * Facts on a line, each kept whole where it wraps. Each has its · before
+ * it, and the first of a line has its own out of sight.
+ */
+function Parts({
+  children,
+  className,
+}: {
+  children: ReactNode;
+  className: string;
+}) {
+  return (
+    <span className={cn("overflow-x-clip", className)}>
+      <span className="-ml-3 flex flex-wrap">
+        {Children.map(
+          children,
+          (part) =>
+            part && (
+              <span className="max-w-full pl-3 before:-ml-3 before:inline-block before:w-3 before:text-center before:content-['·']">
+                {part}
+              </span>
+            ),
+        )}
+      </span>
+    </span>
   );
 }
 
@@ -522,30 +599,20 @@ function HongbaoSummary({
         )}
         <HongbaoState hongbao={hongbao} />
       </span>
-      <span className="text-ink-3">
-        @{hongbao.authorUsername} 发的 · {clockLabel(hongbao.openedAt)} 开放 ·
-        领了 {hongbao.claimedCount} 份
-      </span>
-      <span className="text-ink-2">
-        已发放 {hongbao.confirmed.count} 笔，共{" "}
-        {amountText(hongbao.confirmed.amountMinor, unit)}
-        {hongbao.waiting.count > 0 && (
-          <>
-            {" · "}
-            <span className="whitespace-nowrap">
-              处理中 {hongbao.waiting.count} 笔
-            </span>
-          </>
-        )}
+      <Parts className="text-ink-3">
+        {`@${hongbao.authorUsername} 发的`}
+        {`${clockLabel(hongbao.openedAt)} 开放`}
+        {`领了 ${hongbao.claimedCount} 份`}
+      </Parts>
+      <Parts className="text-ink-2">
+        {`已发放 ${hongbao.confirmed.count} 笔，共 ${amountText(hongbao.confirmed.amountMinor, unit)}`}
+        {hongbao.waiting.count > 0 && `处理中 ${hongbao.waiting.count} 笔`}
         {hongbao.failed.count > 0 && (
-          <>
-            {" · "}
-            <span className="whitespace-nowrap text-danger">
-              发放失败 {hongbao.failed.count} 笔
-            </span>
-          </>
+          <span className="text-danger">
+            发放失败 {hongbao.failed.count} 笔
+          </span>
         )}
-      </span>
+      </Parts>
     </span>
   );
 }
@@ -702,7 +769,9 @@ function Calls({ scope, systemId }: { scope: RecordsScope; systemId: string }) {
                 >
                   {callResults[call.result] ?? call.result}
                 </StatusChip>
-                <span className="text-ink-2">
+                {/* On a phone a line of its own: the time stays at the end
+                    of the first in every row. */}
+                <span className="order-1 w-full text-ink-2 @wide/window:order-none @wide/window:w-auto">
                   {call.httpStatus ? `HTTP ${call.httpStatus} · ` : ""}
                   {call.ms} ms
                 </span>
@@ -710,7 +779,7 @@ function Calls({ scope, systemId }: { scope: RecordsScope; systemId: string }) {
                   {clockLabel(call.at)}
                 </span>
                 {call.outTradeNo && (
-                  <span className="w-full font-mono text-xs break-all text-ink-3">
+                  <span className="order-1 w-full font-mono text-xs break-all text-ink-3">
                     本站单号 {call.outTradeNo}
                   </span>
                 )}

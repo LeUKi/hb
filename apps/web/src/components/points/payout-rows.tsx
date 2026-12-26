@@ -47,13 +47,21 @@ const reasonOf = ({ status, reason }: PayoutRecord) =>
     ? (payoutReasonWords[reason ?? ""] ?? reason)
     : null;
 
-/** Whose records: the issuer reads 你的网站, the 站长 its host. */
-export type PayoutSide = { scope: RecordsScope; host: string };
+/**
+ * Whose records: the issuer reads 你的网站, the 站长 its host. While the
+ * points are paused, what is not sent yet waits for that.
+ */
+export type PayoutSide = {
+  scope: RecordsScope;
+  host: string;
+  paused: boolean;
+};
 
 /** What happened to it and what comes next; none once it went through. */
-function payoutNext(payout: PayoutRecord, { scope, host }: PayoutSide) {
+function payoutNext(payout: PayoutRecord, { scope, host, paused }: PayoutSide) {
   const own = scope === "own";
   const site = own ? "你的网站" : ` ${host} `;
+  const siteOf = own ? "你网站" : ` ${host} `;
   const api = own ? "你的接口" : ` ${host} 的接口`;
   const over = "这笔不会再发。";
   switch (payout.status) {
@@ -61,23 +69,28 @@ function payoutNext(payout: PayoutRecord, { scope, host }: PayoutSide) {
       return null;
     case "pending":
     case "sending":
-      return payout.misses > 0
-        ? `上一次没有收到${api}的回复，会自动再试。`
-        : null;
+      if (paused) return "这种积分暂停了，恢复以后会自动接着处理这一笔。";
+      // Its last run only asks: nothing is sent again (points/payments.ts).
+      if (payout.reason === "final_query")
+        return "还要最后查一次单：查到了就是已发放，没有这一笔就是发放失败，还是没有回复就是结果不明。";
+      if (payout.misses > 0) return `上一次没有收到${api}的回复，会自动再试。`;
+      return payout.status === "pending" ? "还没有发出，会自动发放。" : null;
     case "held":
       return `领取者还没在${site}开户。${PAYMENT_RESEND_MINUTES} 分钟内开好户，领取者可以重新发送一次；过了时间就不再发。`;
-    case "unknown":
+    case "unknown": {
+      const known =
+        payout.reason === "mismatch"
+          ? `${api}说这一笔成功了，但数量或收款人和发放的对不上。`.trimStart()
+          : `还不知道${site}有没有收到这一笔。`;
       if (!own)
-        return `还不知道 ${host} 有没有收到这一笔。可以再查一次；核对后确认没有发出的，再标为发放失败。`;
+        return `${known}可以再查一次；核对后确认没有发出的，再标为发放失败。`;
       return (
         <>
-          {payout.reason === "mismatch"
-            ? "你的接口说这一笔成功了，但数量或收款人和发放的对不上。"
-            : "还不知道你的网站有没有收到这一笔。"}
-          请用下面的本站单号在你的网站查一查，再
+          {known}请用下面的本站单号在你的网站查一查，再
           <OwnerLink />。
         </>
       );
+    }
   }
   switch (payout.reason) {
     case "no_recipient":
@@ -88,9 +101,9 @@ function payoutNext(payout: PayoutRecord, { scope, host }: PayoutSide) {
     case "conflict":
       return `${api}回了 ${payout.reason}，请核对接口。${over}`.trimStart();
     case "insufficient":
-      return `红包作者在${site}的余额不够，红包已经结束，${over}`;
+      return `红包作者在${siteOf}的余额不够，红包已经结束，${over}`;
     case "key_invalid":
-      return `红包作者在${site}的密钥失效了，红包已经结束，${over}`;
+      return `红包作者在${siteOf}的密钥失效了，红包已经结束，${over}`;
     case "key_removed":
       return `红包作者删掉了密钥，红包已经结束，${over}`;
     case "stopped":
@@ -121,6 +134,11 @@ function matchOf(payout: PayoutRecord, q: string, side: PayoutSide) {
 const tradeNoLabel = ({ scope }: PayoutSide) =>
   scope === "own" ? "你网站的单号" : "对方单号";
 
+/** Under a list that holds only so many: which ones it has. */
+export function ListCap({ children }: { children: ReactNode }) {
+  return <p className="px-3 py-3 text-center text-sm text-ink-3">{children}</p>;
+}
+
 export function PayoutRows({
   payouts,
   unit,
@@ -147,18 +165,27 @@ export function PayoutRows({
         <ul className="flex flex-col gap-0.5">
           <AnimatePresence initial={false}>
             {payouts.map((payout) => {
-              const line = [
+              // One line each, cut rather than wrapped, so the same thing is
+              // at the same place in every row; the dialog has it whole.
+              const lines = [
                 matchOf(payout, q, side),
                 reasonOf(payout),
-                ...(withHongbao
-                  ? [payout.title, `@${payout.authorUsername} 发的`]
-                  : []),
-              ].filter(Boolean);
+                withHongbao &&
+                  `${payout.title} · @${payout.authorUsername} 发的`,
+              ].filter((text) => typeof text === "string");
               return (
                 <MoneyRow
                   key={payout.id}
                   title={`@${payout.recipientUsername}`}
-                  line={line.length > 0 ? line.join(" · ") : undefined}
+                  line={
+                    lines.length > 0
+                      ? lines.map((text) => (
+                          <span key={text} className="block truncate">
+                            {text}
+                          </span>
+                        ))
+                      : undefined
+                  }
                   at={payout.updatedAt}
                   amount={amountText(payout.amountMinor, unit)}
                   amountTone={payout.status === "failed" ? "quiet" : "ink"}
@@ -260,28 +287,6 @@ function PayoutDialog({
                   </span>
                 ),
               },
-              { label: "时间", value: clockSeconds(payout.updatedAt) },
-              {
-                label: "红包",
-                value: (
-                  <a
-                    href={activityPath(payout.activityId)}
-                    onClick={(event) =>
-                      onLinkClick(
-                        event,
-                        () =>
-                          void navigate({
-                            href: activityPath(payout.activityId),
-                          }),
-                      )
-                    }
-                    className="underline decoration-line-strong underline-offset-4 hover:decoration-current"
-                  >
-                    {payout.title}
-                  </a>
-                ),
-                note: `@${payout.authorUsername} 发的`,
-              },
               {
                 label: "本站单号",
                 value: (
@@ -309,6 +314,28 @@ function PayoutDialog({
                     },
                   ]
                 : []),
+              { label: "时间", value: clockSeconds(payout.updatedAt) },
+              {
+                label: "红包",
+                value: (
+                  <a
+                    href={activityPath(payout.activityId)}
+                    onClick={(event) =>
+                      onLinkClick(
+                        event,
+                        () =>
+                          void navigate({
+                            href: activityPath(payout.activityId),
+                          }),
+                      )
+                    }
+                    className="underline decoration-line-strong underline-offset-4 hover:decoration-current"
+                  >
+                    {payout.title}
+                  </a>
+                ),
+                note: `@${payout.authorUsername} 发的`,
+              },
               {
                 label: "调用次数",
                 value: `${payout.attempts} 次`,

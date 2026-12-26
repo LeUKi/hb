@@ -633,22 +633,18 @@ const issuerReasons = new Set([
   "conflict",
   "network",
   "mismatch",
-  "final_query",
-  "interrupted",
 ]);
 
+/** 发放中断 is this site's own (its runs died), so it is 其他. */
 export function payoutCauseOf({
-  status,
   reason,
-}: Pick<PayoutRecord, "status" | "reason">): PayoutCause {
+}: Pick<PayoutRecord, "reason">): PayoutCause {
   if (reason === "no_recipient" || reason === "not_allowed") return reason;
-  return status === "unknown" || issuerReasons.has(reason ?? "")
-    ? "issuer"
-    : "other";
+  return issuerReasons.has(reason ?? "") ? "issuer" : "other";
 }
 
-/** 要处理的 holds at most this many (points/records.ts, ATTENTION_MAX). */
-export const ATTENTION_MAX = 100;
+/** The most each list holds (points/records.ts). */
+export const RECORDS_MAX = { attention: 100, search: 50, senders: 100 };
 
 type Sum = { count: number; amountMinor: number };
 type Totals = Record<"confirmed" | "waiting", Sum> & {

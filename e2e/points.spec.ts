@@ -411,12 +411,16 @@ test.describe("三方积分的发放记录", () => {
     page,
   }) => {
     const asked = await mockRecords(page, attention);
-    await openApp(page, `${records}?tab=calls`);
+    await page.setViewportSize({ width: 390, height: 700 });
+    await openApp(page, `${records}?tab=calls&why=not_allowed`);
     await expect(page.getByText("已发放 1893 笔")).toBeVisible();
     await expect(page.getByText("近 14 天发放")).toBeVisible();
-    // 近 7 天's failures lead to the list they are in.
+    // 近 7 天's failures lead to the list they are in, all of them.
     await page.getByRole("button", { name: "发放失败 5 笔" }).click();
     await expect(page).toHaveURL(new RegExp(`${idOf(1)}/records$`));
+    await expect(
+      page.getByRole("button", { name: /@user_1/ }),
+    ).toBeInViewport();
     await expect(page.getByText("不到 1%")).toBeVisible();
     await expect(page.getByRole("button", { name: /@user_/ })).toHaveCount(5);
     await page.getByRole("button", { name: /^接口出错/ }).click();
@@ -432,7 +436,10 @@ test.describe("三方积分的发放记录", () => {
   test("一笔点开：发生了什么、接下来怎么办，单号能复制，红包是链接", async ({
     page,
   }) => {
-    await mockRecords(page, attention);
+    await mockRecords(page, [
+      ...attention,
+      payout(6, { status: "unknown", reason: "interrupted" }),
+    ]);
     await openApp(page, records);
     await page.getByRole("button", { name: /@user_5/ }).click();
     const dialog = page.getByRole("dialog");
@@ -449,6 +456,11 @@ test.describe("三方积分的发放记录", () => {
     await expect(page.getByRole("dialog")).toContainText(
       "还不知道你的网站有没有收到这一笔。",
     );
+    // 发放中断 is this site's own, not the issuer's 接口出错.
+    await page.getByRole("button", { name: "关闭" }).click();
+    await page.getByRole("button", { name: /^其他/ }).click();
+    await page.getByRole("button", { name: /@user_6/ }).click();
+    await expect(page.getByRole("dialog")).toContainText("发放中断");
     // Only the 站长 settles one.
     await expect(page.getByRole("button", { name: "再查一次" })).toHaveCount(0);
   });

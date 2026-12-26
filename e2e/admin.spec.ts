@@ -1400,9 +1400,8 @@ test.describe("网站管理", () => {
     const rows = page.getByRole("listitem");
     await expect(rows.first()).toContainText("@big_sender");
     await expect(rows.first()).toContainText("5 个红包（1 个进行中）");
-    await expect(rows.first()).toContainText(
-      "近 7 天发出 300 星星 · 一共 800 星星（80 笔）",
-    );
+    await expect(rows.first()).toContainText("近 7 天发出 300 星星");
+    await expect(rows.first()).toContainText("一共 800 星星（80 笔）");
     await expect(rows.nth(1)).toContainText("@old_sender");
     await expect(rows.nth(1)).toContainText("密钥失效");
     // The issuer's 没到账的 is the 站长's to settle, and keeps its name.

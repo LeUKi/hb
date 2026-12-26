@@ -68,7 +68,7 @@ function Part({
         className="mt-1 size-2 shrink-0 rounded-[2px]"
         style={{ background: colors[state] }}
       />
-      <span className="flex flex-wrap gap-x-1.5">{children}</span>
+      <span className="flex flex-wrap gap-x-1">{children}</span>
     </span>
   );
 }
@@ -128,7 +128,7 @@ function SpanCell({
             >
               {failed}
               <ChevronRight
-                className="mt-px size-3.5 shrink-0 text-ink-3"
+                className="mt-px -mr-1 size-3.5 shrink-0 text-ink-3"
                 aria-hidden="true"
               />
             </button>
@@ -140,7 +140,7 @@ function SpanCell({
   );
 }
 
-const cells = "grid grid-cols-2 gap-x-5 @wide/window:gap-x-8";
+const cells = "grid grid-cols-2 gap-x-4 @wide/window:gap-x-8";
 
 /**
  * The sums, read with 要处理的. Their first read failed: nothing here while
