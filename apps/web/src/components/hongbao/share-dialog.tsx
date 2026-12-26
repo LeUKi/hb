@@ -20,9 +20,14 @@ import { cn } from "../../lib/cn";
 import { coverTags } from "../../lib/cover-tags";
 import { activityShareUrl } from "../../lib/emoji-links";
 import { haptic } from "../../lib/haptics";
-import type { HongbaoActivity, PasswordView } from "../../lib/hongbao";
+import type {
+  HongbaoActivity,
+  PasswordView,
+  PublicView,
+} from "../../lib/hongbao";
 import type { PageShare } from "../../lib/overlay";
 import { openingLabel } from "../../lib/roster-time";
+import { sealGlyphs } from "../../lib/seal";
 import { Panel } from "../page/page";
 import { PanelDialog } from "../shell/panel-dialog";
 import { WindowDialog } from "../shell/window-dialog";
@@ -72,6 +77,25 @@ const cards: Record<Kind, { title: string; description: string }> = {
   url: { title: "网页链接", description: "完整网址，可直接打开" },
   urlPassword: { title: "网页链接与口令", description: "链接下面写着口令" },
 };
+
+/** What a card brings once the 红包 is over: nothing more to claim. */
+const overDescriptions: Partial<Record<Kind, string>> = {
+  password: "带上已经公开的口令",
+  mini: "嵌入帖子，显示结果和名单",
+};
+
+/** Over for whoever opens the link; being drawn is not yet. */
+const isOver = (view: PublicView) =>
+  view.ended && view.endReason !== "settling";
+
+/** Where a draft says when it opens: what the link shows once it is over. */
+function overNote({ draw }: PublicView) {
+  if (draw?.state === "completed")
+    return "已开奖，拿到链接的人能看到中奖名单。";
+  return draw
+    ? "红包已结束，拿到链接的人能看到结果，不能再报名了。"
+    : "红包已结束，拿到链接的人能看到结果和名单，不能再领了。";
+}
 
 /** The copy button says what it copies. */
 const copyNames: Record<Kind, string> = {
@@ -336,6 +360,7 @@ function ShareBody({
   return (
     <ShareForm
       activity={page.activity}
+      view={page.view}
       passwords={page.passwords}
       asked={asked}
       link={page.standing?.link ?? null}
@@ -346,12 +371,14 @@ function ShareBody({
 
 function ShareForm({
   activity,
+  view,
   passwords,
   asked,
   link,
   onClose,
 }: {
   activity: HongbaoActivity;
+  view: PublicView;
   passwords: PasswordView;
   asked: PageShare | null;
   /** The 链接参数 its code wrote for them; null for none. */
@@ -370,6 +397,7 @@ function ShareForm({
   // post). This time's choice is not kept for the next, nor is one made for
   // a 链接参数.
   const fromPage = asked !== null;
+  const over = isOver(view);
   const kindsHere = fromPage ? pageKindsOf : kindsOf;
   // Without a 口令 to show (a guest while it runs), the cards with one go;
   // with a 链接参数, the 社区小程序, which has no link to carry it.
@@ -458,6 +486,7 @@ function ShareForm({
             : `还没开放：拿到链接的人现在就能看到，开放后才能${activity.mode === "timed_draw" ? "报名" : "领取"}。`}
         </p>
       )}
+      {over && <p className="px-5 pb-3 text-sm text-ink-2">{overNote(view)}</p>}
       <div
         className={`view-scroll grid min-h-0 flex-1 content-start gap-5 overflow-y-auto overscroll-contain px-5 pb-4 ${
           compact
@@ -491,6 +520,9 @@ function ShareForm({
               ...(each === "mini" &&
               (activity.participation === "code" || activity.humanCheck)
                 ? { description: "嵌入帖子，这个红包要到红包站领" }
+                : {}),
+              ...(over && overDescriptions[each]
+                ? { description: overDescriptions[each] }
                 : {}),
             }))}
             onChange={(next) => choose({ kind: next })}
@@ -554,7 +586,7 @@ function ShareForm({
             {kind === "image" ? (
               <ImagePreview activity={activity} size={size} param={link} />
             ) : kind === "mini" ? (
-              <MiniPreview activity={activity} />
+              <MiniPreview activity={activity} over={over} />
             ) : choice.where === "forum" ? (
               <PostPreview text={text} />
             ) : (
@@ -567,9 +599,11 @@ function ShareForm({
             <div className="flex min-w-0 items-center justify-between gap-3">
               <span className="min-w-0 text-xs text-ink-3">
                 {kind === "mini"
-                  ? activity.participation === "code" || activity.humanCheck
-                    ? "帖子里显示这个红包，要到红包站领"
-                    : "帖子里直接显示这个红包，在帖子里就能领"
+                  ? over
+                    ? "帖子里直接显示这个红包的结果"
+                    : activity.participation === "code" || activity.humanCheck
+                      ? "帖子里显示这个红包，要到红包站领"
+                      : "帖子里直接显示这个红包，在帖子里就能领"
                   : kind === "image"
                     ? choice.post
                       ? "点图打开社区里的红包站主贴"
@@ -801,7 +835,13 @@ const embedShape = (activity: HongbaoActivity) => ({
  * 社区小程序 in a post, roughly: the 红包's cover across the post's width,
  * its seal, at the embed's height. The app itself is drawn there.
  */
-function MiniPreview({ activity }: { activity: HongbaoActivity }) {
+function MiniPreview({
+  activity,
+  over,
+}: {
+  activity: HongbaoActivity;
+  over: boolean;
+}) {
   return (
     <div className="grid min-w-0 gap-2">
       {/* The callout's squircle (04 §8; sweep 2026-11-21). */}
@@ -810,6 +850,7 @@ function MiniPreview({ activity }: { activity: HongbaoActivity }) {
           className={cn(
             "grid justify-items-center overflow-hidden",
             activity.mode === "code" && "hb-code",
+            over && "brightness-[0.92] saturate-[0.18]",
           )}
         >
           <div className="grid w-full justify-items-center gap-1 bg-[linear-gradient(180deg,var(--color-cover-top),var(--color-cover-bottom))] px-4 pt-4 pb-7 text-center">
@@ -824,7 +865,11 @@ function MiniPreview({ activity }: { activity: HongbaoActivity }) {
             aria-hidden="true"
             className="chip-gold -mt-5 grid size-10 place-items-center rounded-full text-lg font-semibold"
           >
-            {activity.mode === "timed_draw" ? "报" : "开"}
+            {over
+              ? sealGlyphs.ended
+              : activity.mode === "timed_draw"
+                ? sealGlyphs.draw
+                : sealGlyphs.open}
           </span>
         </div>
       </Squircle>

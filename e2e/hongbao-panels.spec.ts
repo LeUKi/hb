@@ -878,3 +878,30 @@ test.describe("我的结果", () => {
     ).toBeVisible();
   });
 });
+
+test.describe("分享", () => {
+  test("已经结束：说拿到链接能看到什么，小程序和口令的说明不再写能领", async ({
+    page,
+  }) => {
+    await mockPanels(page, {
+      who: author,
+      passwords: ["周末口令2026"],
+      activity: { status: "ended" },
+      payouts: summary(),
+    });
+    await openApp(page, path);
+    await page.locator("#share-button").click();
+    const share = page.getByRole("dialog", { name: "分享红包" });
+    await expect(
+      share.getByText("红包已结束，拿到链接的人能看到结果和名单，不能再领了。"),
+    ).toBeVisible();
+    await expect(share.getByRole("button", { name: /^社区小程序/ })).toHaveText(
+      "社区小程序嵌入帖子，显示结果和名单",
+    );
+    await expect(
+      share.getByRole("button", { name: /^红包链接与口令/ }),
+    ).toHaveText("红包链接与口令带上已经公开的口令");
+    await expect(share.getByText("帖子里直接显示这个红包的结果")).toBeVisible();
+    await expect(share.getByText("完", { exact: true })).toBeVisible();
+  });
+});
