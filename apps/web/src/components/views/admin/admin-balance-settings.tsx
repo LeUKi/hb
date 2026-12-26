@@ -215,7 +215,7 @@ function MoneyForm({ data, reread }: Part) {
         <SettingSwitch
           form={form}
           name="transferEnabled"
-          description="开着时，开通🐟额 PLUS 的人能在网页和开放接口转账。关掉后都不能转，查单和流水照常，已经在发放中的照常发完。"
+          description="开着时，开通🐟额 PLUS 的人能在网页和开放接口转账，收到转账的人能退回。关掉后不能转账也不能退回，查单和流水照常，已经在发放中的照常发完。"
         />
         <SettingInputs>
           <SettingInput form={form} name="topupFeePercent" />
