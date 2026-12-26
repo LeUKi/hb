@@ -3309,6 +3309,51 @@ html[data-embed] .build-stamp {
   }
 }
 
+/* 打赏卡 under the finger, and done (11-motion §1 and §4). In rules of its
+   own after the card's: they are unlayered, as those are. */
+.tip-option {
+  transition:
+    scale 300ms var(--ease-give),
+    background 0.18s var(--ease-snappy),
+    box-shadow 0.18s var(--ease-snappy);
+}
+.tip-tap {
+  transition: scale 300ms var(--ease-give);
+}
+.tip-option:active:not(:disabled) {
+  scale: 0.975;
+  transition-duration: 80ms;
+}
+.tip-tap:active {
+  scale: 0.95;
+  transition-duration: 80ms;
+}
+/* 打赏 went through: its ✓ is drawn on a disc that is stamped on. */
+.tip-done {
+  display: grid;
+  flex-shrink: 0;
+  place-items: center;
+  border-radius: 9999px;
+  color: var(--t-on);
+  background: linear-gradient(180deg, var(--t-top), var(--t-bottom));
+  animation: tip-done 300ms var(--ease-snappy) backwards;
+}
+@keyframes tip-done {
+  from {
+    scale: 1.45;
+  }
+}
+[data-motion="reduce"] :is(.tip-option, .tip-tap, .tip-done) {
+  scale: none;
+  animation: none;
+}
+@media (prefers-reduced-motion: reduce) {
+  :is(.tip-option, .tip-tap, .tip-done) {
+    scale: none;
+    animation: none;
+  }
+}
+
 /* 深色 (docs/mini-app-design.md §4): the 社区 asks for it, and so may a page
    outside it that embeds a 打赏卡 (?theme=dark). The site itself has none. */
 :root[data-mode="dark"] {
