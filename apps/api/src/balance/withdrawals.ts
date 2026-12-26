@@ -81,6 +81,10 @@ function waitOf({ payment, hold, paused }: PaymentWait): {
 } {
   if (payment.status === "attention")
     return { wait: "attention", resumeAt: null };
+  // Refused for the platform app's key, by its lookups too: it goes on once
+  // the 站长 has changed the key, and not before.
+  if (payment.reason === "credentials")
+    return { wait: "credentials", resumeAt: null };
   // Refused before (funds, the day's limit) and due again: looked up once
   // more, no order there, and only the pause keeps it from being sent.
   if (
@@ -97,11 +101,8 @@ function waitOf({ payment, hold, paused }: PaymentWait): {
     payment.status === "sending"
   )
     return { wait: "checking", resumeAt: null };
-  if (
-    payment.status === "waiting" &&
-    (payment.reason === "funds" || payment.reason === "credentials")
-  )
-    return { wait: payment.reason, resumeAt: null };
+  if (payment.status === "waiting" && payment.reason === "funds")
+    return { wait: "funds", resumeAt: null };
   // Whatever would go on by itself does not while payments are paused.
   if (paused) return { wait: "paused", resumeAt: null };
   if (payment.status === "waiting" && payment.reason === "quota")

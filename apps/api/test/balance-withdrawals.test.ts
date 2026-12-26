@@ -113,8 +113,8 @@ const refusals = {
   words: "没有见过的说法",
 } as const;
 type Refusal = keyof typeof refusals;
-/** `forbidden`: a 403. */
-type Distribute = "ok" | "timeout" | "forbidden" | Refusal;
+/** `forbidden`: a 403. `credentials`: the app's key, as `lookup` has it. */
+type Distribute = "ok" | "timeout" | "forbidden" | "credentials" | Refusal;
 type Lookup = "ok" | "timeout" | "throttled" | "credentials";
 
 /** Credit's distribute and order query, the platform app's key checked. */
@@ -149,6 +149,8 @@ function fakeCredit() {
       const body = JSON.parse(String(init?.body)) as Record<string, unknown>;
       sent.push(body);
       if (next === "timeout") throw new Error("timeout");
+      if (next === "credentials")
+        return json({ error_msg: "认证失败", data: null }, 401);
       if (next === "forbidden")
         return json({ error_msg: refusals.words, data: null }, 403);
       if (next !== "ok")
@@ -987,6 +989,40 @@ describe("转出 while real payments are paused", () => {
       status: "reconciling",
       unknown_outcome: 0,
     });
+    expect(credit.sent).toHaveLength(1);
+  });
+
+  it("says the key is refused for as long as it is, and not that it is being looked up", async () => {
+    const opened = await openWithdrawals();
+    const { admin, tester, credit, platformId } = opened;
+    credit.next("credentials");
+    credit.lookup("credentials");
+    const withdrawal = await ask(opened);
+    const waits = async () => {
+      const own = await call(
+        "GET",
+        `/me/balance/withdrawals/${withdrawal.id}`,
+        tester,
+      );
+      const seen = await call(
+        "GET",
+        `/admin/balance/withdrawals/${withdrawal.id}`,
+        admin,
+      );
+      return [own, seen].map(
+        (answer) => (answer.json as WithdrawalJson).withdrawal.wait,
+      );
+    };
+    for (let round = 0; round < 3; round++) {
+      await cycle(platformId);
+      expect(await waits()).toEqual(["credentials", "credentials"]);
+    }
+    expect(await task(withdrawal.id)).toMatchObject({
+      status: "reconciling",
+      unknown_outcome: 0,
+    });
+    await pause(admin);
+    expect(await waits()).toEqual(["credentials", "credentials"]);
     expect(credit.sent).toHaveLength(1);
   });
 
