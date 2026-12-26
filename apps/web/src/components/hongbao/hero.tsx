@@ -479,6 +479,8 @@ export function HongbaoHero({
             const active = document.activeElement;
             if (
               active === document.body ||
+              // Pressed by key or finger, the seal still has it as it goes.
+              active?.closest('[data-hb-part="seal"]') ||
               active === omniboxElements.address ||
               active?.id === "view"
             )
