@@ -201,11 +201,11 @@ test.describe("施工中", () => {
     await expect(building).toHaveClass(/loading-sheen-gold/);
     // 已完成: not on the page; its list opens in a dialog, and one opened
     // from there stacks over it.
-    const done = page.getByRole("button", { name: "已完成 1 件" });
+    const done = page.getByRole("button", { name: "已完成 1 个" });
     await expect(done).toHaveAttribute("aria-haspopup", "dialog");
     await expect(page.getByText("定时开放")).toHaveCount(0);
     await done.click();
-    const doneDialog = page.getByRole("dialog", { name: "已完成 · 1 件" });
+    const doneDialog = page.getByRole("dialog", { name: "已完成 · 1 个" });
     await doneDialog.getByRole("button", { name: /定时开放/ }).click();
     const opened = page.getByRole("dialog", { name: "定时开放" });
     await expect(opened).toContainText("草稿定好时间，到点自己开放。");
@@ -220,8 +220,8 @@ test.describe("施工中", () => {
     await page.getByRole("button", { name: "最新" }).click();
     await expect(page).toHaveURL(/[?&]sort=new/);
     await expect(cards.first()).toContainText("红包记录能按金额排序");
-    await page.getByRole("button", { name: "不做的 1 件" }).click();
-    const declined = page.getByRole("dialog", { name: "不做的 · 1 件" });
+    await page.getByRole("button", { name: "不做的 1 个" }).click();
+    const declined = page.getByRole("dialog", { name: "不做的 · 1 个" });
     await expect(declined.getByText("不做：先不做图片上传")).toBeVisible();
     await declined.getByRole("button", { name: "关闭" }).click();
     await expect(declined).toBeHidden();
@@ -303,47 +303,132 @@ test.describe("施工中", () => {
     await expect(notes.first()).toContainText("在写按人的列表");
   });
 
-  test("网站管理 · 施工：开工直接改，不做要写原因，新建放进施工中", async ({
-    page,
-  }) => {
+  /**
+   * 网站管理's API over its own few items: a move changes the one it is
+   * for, a list has what its status and `q` match.
+   */
+  async function mockAdmin(page: Page) {
+    const rows = [
+      item({
+        id: MINE,
+        title: "红包记录能按金额排序",
+        votes: 1,
+        authorId: "asker-1",
+        createdAt: daysAgo(1),
+      }),
+      item({ id: HOT, title: "深色模式", votes: 19, authorId: "asker-2" }),
+      item({
+        id: BUILDING,
+        status: "building",
+        title: "判定记录",
+        startedAt: daysAgo(3),
+        authorId: "asker-1",
+      }),
+    ];
+    let notes = [
+      { id: "note-2", text: "在写按人的列表", at: daysAgo(0.1) },
+      { id: "note-1", text: "表加好了", at: daysAgo(1) },
+    ];
+    const acts: { path: string; body: Record<string, string> }[] = [];
+    const lists: URLSearchParams[] = [];
     await mockSession(page, owner);
-    const acts: unknown[] = [];
-    let counts = { request: 1, building: 0, done: 0, declined: 0 };
     await page.route("**/api/admin/roadmap**", (route) => {
       const request = route.request();
+      const url = new URL(request.url());
+      const id = url.pathname.split("/").at(-1);
+      const found = rows.find((row) => row.id === id);
       if (request.method() === "POST") {
-        acts.push({
-          path: new URL(request.url()).pathname,
-          body: request.postDataJSON(),
-        });
-        counts = { ...counts, request: 0, building: 1 };
-        return route.fulfill({
-          json: { item: item({ id: HOT, title: "深色模式" }) },
-        });
+        const body = request.postDataJSON() as Record<string, string>;
+        acts.push({ path: url.pathname, body });
+        if (!found) {
+          const made = item({
+            id: "66666666-6666-4666-8666-666666666666",
+            title: body.title ?? "",
+            status: "building",
+            byOwner: true,
+          });
+          rows.unshift(made);
+          return route.fulfill({ status: 201, json: { item: made } });
+        }
+        if (body.action === "decline") {
+          found.status = "declined";
+          found.reason = body.reason ?? null;
+        }
+        if (body.action === "hide") found.hidden = true;
+        // Gone from every list, as its votes went over.
+        if (body.action === "merge") rows.splice(rows.indexOf(found), 1);
+        if (body.action === "start") {
+          found.status = "building";
+          found.startedAt = new Date().toISOString();
+        }
+        if (body.action === "note_delete")
+          notes = notes.filter((note) => note.id !== body.note);
+        if (body.action === "note_edit")
+          notes = notes.map((note) =>
+            note.id === body.note ? { ...note, text: body.text ?? "" } : note,
+          );
+        return route.fulfill({ json: { item: found } });
       }
-      const status = new URL(request.url()).searchParams.get("status");
+      if (url.pathname.endsWith("/similar"))
+        return route.fulfill({
+          json: {
+            items: (url.searchParams.get("q") ?? "").includes("深色")
+              ? rows.filter((row) => row.id === HOT)
+              : [],
+            nextCursor: null,
+          },
+        });
+      if (url.pathname !== "/api/admin/roadmap")
+        return found
+          ? route.fulfill({
+              json: { item: found, notes: found.id === BUILDING ? notes : [] },
+            })
+          : route.fulfill({
+              status: 404,
+              json: {
+                error: {
+                  code: "ROADMAP_NOT_FOUND",
+                  message: "没有找到这个需求。",
+                },
+              },
+            });
+      lists.push(url.searchParams);
+      const q = url.searchParams.get("q") ?? "";
+      const matching = rows.filter((row) => row.title.includes(q));
+      const of = (status: string) =>
+        matching.filter((row) => row.status === status);
       return route.fulfill({
         json: {
-          items:
-            status === "request" && counts.request > 0
-              ? [item({ id: HOT, title: "深色模式", votes: 19, hidden: false })]
-              : [],
+          items: of(url.searchParams.get("status") ?? ""),
           nextCursor: null,
-          counts,
+          counts: {
+            request: of("request").length,
+            building: of("building").length,
+            done: of("done").length,
+            declined: of("declined").length,
+          },
         },
       });
     });
-    await page.route("**/api/roadmap**", (route) =>
-      route.fulfill({ json: { items: [], nextCursor: null } }),
-    );
+    return { acts, lists };
+  }
+
+  test("网站管理 · 施工：不做要写原因，做完那一件还在眼前，写着现在在哪里；新建时提醒像的，建好就打开", async ({
+    page,
+  }) => {
+    const { acts } = await mockAdmin(page);
     await openApp(page, "/admin/roadmap");
+    const pane = page.getByRole("complementary", { name: "详情" });
+    const row = page.getByRole("button", { name: /深色模式/ });
+    await row.click();
+    await expect(pane.getByRole("link", { name: "@xiaoming" })).toHaveAttribute(
+      "href",
+      "/admin/users?id=asker-2",
+    );
     await expect(
-      page.getByText(
-        "管理施工页上的需求：开工、写进展、完成、不做、标为重复。改了马上生效。",
-      ),
-    ).toBeVisible();
-    await page.getByRole("button", { name: /深色模式/ }).click();
-    await page.getByRole("button", { name: "不做", exact: true }).click();
+      pane.getByRole("link", { name: "在施工页看" }),
+    ).toHaveAttribute("href", `/roadmap?item=${HOT}`);
+    await pane.getByRole("button", { name: "不做", exact: true }).click();
     const decline = page.getByRole("dialog", { name: "不做「深色模式」？" });
     await decline.getByLabel("原因").fill("先把亮色做好");
     await decline.getByRole("button", { name: "不做" }).click();
@@ -352,15 +437,176 @@ test.describe("施工中", () => {
       path: `/api/admin/roadmap/items/${HOT}`,
       body: { action: "decline", reason: "先把亮色做好" },
     });
+    // Still where it was, with its new status, its detail open.
+    await expect(row).toContainText("不做");
+    await expect(pane).toContainText("先把亮色做好");
+    await expect(
+      pane.getByRole("button", { name: "恢复成功能请求" }),
+    ).toBeVisible();
+    await pane.getByRole("button", { name: "去“不做”里看" }).click();
+    await expect(page).toHaveURL(
+      new RegExp(`status=declined&id=${HOT}|id=${HOT}&status=declined`),
+    );
+    await expect(row).toHaveAttribute("aria-current", "true");
+
     await page.getByRole("button", { name: "新建" }).click();
     const create = page.getByRole("dialog", { name: "新建" });
+    await create.getByLabel("标题").fill("深色模式的开关");
+    await expect(create.getByText("可能已经有了")).toBeVisible();
     await create.getByLabel("标题").fill("施工页");
+    await expect(create.getByText("可能已经有了")).toBeHidden();
     await create.getByRole("button", { name: "新建" }).click();
     await expect(create).toBeHidden();
     expect(acts.at(-1)).toEqual({
       path: "/api/admin/roadmap/items",
       body: { title: "施工页", detail: "", status: "building" },
     });
+    await expect(page).toHaveURL(/status=building/);
+    await expect(pane).toContainText("施工页");
+  });
+
+  test("网站管理 · 施工：最热和搜索在地址里，每段的件数跟着搜索；链接带着编号来的，自己找到它在哪一段", async ({
+    page,
+  }) => {
+    const { lists } = await mockAdmin(page);
+    await openApp(page, `/admin/roadmap?id=${BUILDING}`);
+    await expect(page).toHaveURL(/status=building/);
+    const pane = page.getByRole("complementary", { name: "详情" });
+    await expect(pane).toContainText("判定记录");
+    const statuses = page.getByRole("group", { name: "施工分类" });
+    // Only 功能请求 has an order to choose.
+    const order = page.getByRole("group", { name: "排序" });
+    await expect(order).toBeHidden();
+    await statuses.getByRole("button", { name: /功能请求/ }).click();
+    await order.getByRole("button", { name: "最热" }).click();
+    await expect(page).toHaveURL(/sort=hot/);
+    await expect.poll(() => lists.at(-1)?.get("sort")).toBe("hot");
+    await page.getByRole("searchbox", { name: "搜索需求" }).fill("判定");
+    await expect(page).toHaveURL(/q=/);
+    await expect(page.getByText("“功能请求”里没有找到")).toBeVisible();
+    await expect(
+      statuses.getByRole("button", { name: /施工中/ }),
+    ).toContainText("1");
+    await expect(
+      statuses.getByRole("button", { name: /功能请求/ }),
+    ).toContainText("0");
+  });
+
+  test("网站管理 · 施工：写过的进展能改、能删掉，删之前先问", async ({
+    page,
+  }) => {
+    const { acts } = await mockAdmin(page);
+    await openApp(page, `/admin/roadmap?status=building&id=${BUILDING}`);
+    const pane = page.getByRole("complementary", { name: "详情" });
+    await pane
+      .getByRole("button", { name: "改这句进展：在写按人的列表" })
+      .click();
+    const edit = page.getByRole("dialog", { name: "改这句进展" });
+    await expect(edit.getByLabel("进展")).toHaveValue("在写按人的列表");
+    await edit.getByLabel("进展").fill("按人的列表写好了");
+    await edit.getByRole("button", { name: "保存" }).click();
+    await expect(edit).toBeHidden();
+    await expect(pane).toContainText("按人的列表写好了");
+    await pane.getByRole("button", { name: "删掉这句进展：表加好了" }).click();
+    const remove = page.getByRole("dialog", { name: "删掉这句进展？" });
+    await expect(remove).toContainText("原来的话留在操作记录里。");
+    await remove.getByRole("button", { name: "删掉" }).click();
+    await expect(remove).toBeHidden();
+    await expect(pane.getByText("表加好了")).toHaveCount(0);
+    expect(acts.map(({ body }) => body)).toEqual([
+      { action: "note_edit", note: "note-2", text: "按人的列表写好了" },
+      { action: "note_delete", note: "note-1" },
+    ]);
+  });
+
+  test("网站管理 · 施工：接连开工几件，都留在原来的位置；换一段再回来就不在了", async ({
+    page,
+  }) => {
+    await mockAdmin(page);
+    await openApp(page, "/admin/roadmap");
+    const pane = page.getByRole("complementary", { name: "详情" });
+    const rows = page
+      .getByRole("listitem")
+      .getByRole("button")
+      .filter({ hasText: "赞" });
+    await expect(rows).toHaveCount(2);
+    // The second first, then the one over it.
+    await rows.nth(1).click();
+    await pane.getByRole("button", { name: "开工" }).click();
+    await expect(rows.nth(1)).toContainText("施工中");
+    await rows.nth(0).click();
+    await pane.getByRole("button", { name: "开工" }).click();
+    await expect(rows.nth(0)).toContainText("施工中");
+    // Once the list is read again and any row leaving it has gone.
+    await page.waitForTimeout(700);
+    await expect(rows).toHaveText([/红包记录能按金额排序/, /深色模式/]);
+    const statuses = page.getByRole("group", { name: "施工分类" });
+    await statuses.getByRole("button", { name: /不做的/ }).click();
+    await expect(page.getByText("红包记录能按金额排序")).toHaveCount(0);
+    await statuses.getByRole("button", { name: /功能请求/ }).click();
+    await expect(rows).toHaveCount(0);
+  });
+
+  test("网站管理 · 施工：隐藏过再标为重复的，不留在列表里", async ({
+    page,
+  }) => {
+    await mockAdmin(page);
+    await openApp(page, "/admin/roadmap");
+    const pane = page.getByRole("complementary", { name: "详情" });
+    const row = page
+      .getByRole("listitem")
+      .getByRole("button", { name: /红包记录能按金额排序/ });
+    await row.click();
+    await pane.getByRole("button", { name: "隐藏", exact: true }).click();
+    await expect(pane).toContainText("隐藏中");
+    await pane.getByRole("button", { name: "标为重复…" }).click();
+    const pick = page.getByRole("dialog", { name: /和哪个需求重复/ });
+    await pick.getByLabel("搜索需求").fill("深色");
+    await pick.getByRole("button", { name: "就是这个" }).click();
+    await page
+      .getByRole("dialog", { name: /标为「深色模式」的重复/ })
+      .getByRole("button", { name: "标为重复" })
+      .click();
+    await expect(page).toHaveURL(new RegExp(`id=${HOT}`));
+    await expect(row).toHaveCount(0);
+  });
+
+  test("网站管理 · 施工：地址里的那一件没有了，写出来", async ({ page }) => {
+    await mockAdmin(page);
+    await openApp(
+      page,
+      "/admin/roadmap?id=77777777-7777-4777-8777-777777777777",
+    );
+    await expect(
+      page
+        .getByRole("complementary", { name: "详情" })
+        .getByText("没有找到这个需求。"),
+    ).toBeVisible();
+  });
+
+  test("网站管理 · 施工：进展晚到，不推动按钮", async ({ page }) => {
+    await mockAdmin(page);
+    let show: () => void = () => {};
+    const held = new Promise<void>((resolve) => {
+      show = resolve;
+    });
+    await page.route(
+      `**/api/admin/roadmap/items/${BUILDING}`,
+      async (route) => {
+        await held;
+        return route.fallback();
+      },
+    );
+    await openApp(page, "/admin/roadmap?status=building");
+    await page.getByRole("button", { name: /判定记录/ }).click();
+    const pane = page.getByRole("complementary", { name: "详情" });
+    const press = pane.getByRole("button", { name: "写一句进展" });
+    await expect(press).toBeVisible();
+    await page.waitForTimeout(400);
+    const at = (await press.boundingBox())?.y;
+    show();
+    await expect(pane).toContainText("在写按人的列表");
+    expect((await press.boundingBox())?.y).toBe(at);
   });
 
   test("首页的常用命令有施工中", async ({ page }) => {

@@ -107,6 +107,16 @@ export function historyStatusFilterSql(
   return sql`${state} = ${status}`;
 }
 
+/** The same, of a row already read. */
+export function historyStatusKeeps(
+  state: ActivityStatus,
+  status: ActivityStatus | "all" | "finished",
+) {
+  return status === "finished"
+    ? state === "ended" || state === "archived"
+    : status === "all" || state === status;
+}
+
 /** How many rows a history list's status filter keeps. */
 export function historyStatusTotal(
   counts: ActivityStatusCounts,

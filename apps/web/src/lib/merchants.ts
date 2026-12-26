@@ -13,6 +13,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { api } from "../api";
 import { ActivityRequestError, activityKeys, readResponse } from "./activities";
 import { type SessionResponse, sessionQueryKey, useSession } from "./auth";
+import { merchantKeyRefused, merchantShort } from "./payment-display";
 
 export class MerchantChangeConfirmationError extends ActivityRequestError {
   constructor(
@@ -120,11 +121,22 @@ export function useMerchantIdentity(userId: string) {
   };
 }
 
-export function useMerchants(userId: string, cursor: string | null = null) {
+type MerchantsRead = { enabled?: boolean; poll?: boolean; staleTime?: number };
+
+/**
+ * One's merchants, and how each stands: read again and again where the page
+ * is about them. `poll: false` reads them once, and again only when the page
+ * says so; `staleTime` leaves a recent answer as it is.
+ */
+export function useMerchants(
+  userId: string,
+  cursor: string | null = null,
+  { enabled = true, poll = true, staleTime }: MerchantsRead = {},
+) {
   const session = useMerchantIdentity(userId);
   return useQuery({
     queryKey: [...merchantKeys.mine(session.identity), "list", cursor],
-    enabled: session.enabled,
+    enabled: session.enabled && enabled,
     queryFn: async ({ signal }) =>
       session.read<MerchantList>(
         await api.api.me.merchants.$get(
@@ -133,23 +145,38 @@ export function useMerchants(userId: string, cursor: string | null = null) {
         ),
       ),
     retry: false,
+    ...(staleTime === undefined ? {} : { staleTime }),
     refetchInterval: (query) =>
-      query.state.data?.items.some(
-        (merchant) => merchant.credentialVerification.status === "checking",
-      )
-        ? 2_000
-        : 15_000,
+      !poll
+        ? false
+        : query.state.data?.items.some(
+              (merchant) =>
+                merchant.credentialVerification.status === "checking",
+            )
+          ? 2_000
+          : 15_000,
   });
 }
 
+/** The one that pays what opens now. */
+export const currentMerchantOf = (list: MerchantList | undefined) =>
+  list?.items.find((item) => item.id === list.currentMerchantId) ?? null;
+
 /** The account's current merchant (it pays what opens now), once known. */
-export function useCurrentMerchant(userId: string) {
-  const query = useMerchants(userId);
-  const data = query.data;
+export function useCurrentMerchant(userId: string, read?: MerchantsRead) {
+  const { data } = useMerchants(userId, null, read);
+  return { merchant: currentMerchantOf(data), loaded: data !== undefined };
+}
+
+/**
+ * What only its owner can put right, said on /me and in the 用户卡片: no
+ * money at Credit 站, or a refused 密钥. The day's limit is not among them:
+ * it passes by itself.
+ */
+export function merchantTrouble(merchant: Merchant | null) {
   return {
-    merchant:
-      data?.items.find((item) => item.id === data.currentMerchantId) ?? null,
-    loaded: data !== undefined,
+    funds: merchant !== null && merchantShort(merchant),
+    credential: merchant !== null && merchantKeyRefused(merchant),
   };
 }
 

@@ -34,19 +34,24 @@ function useQuotaOptions(userId: string) {
   };
 }
 
-const limitedOf = (answer: { quota: ShareQuota } | undefined) =>
+/** Its numbers; undefined when nothing limits them. */
+export const limitedOf = (answer: { quota: ShareQuota } | undefined) =>
   answer?.quota.limited ? answer.quota : undefined;
 
-/** Undefined while it is read, or when nothing limits them. */
-export function useShareQuota(userId: string, enabled = true) {
+/** The read itself, for 账号资料, which waits a moment for it. */
+export function useShareQuotaRead(userId: string, enabled = true) {
   const { enabled: signedIn, options } = useQuotaOptions(userId);
-  const query = useQuery({
+  return useQuery({
     ...options,
     enabled: signedIn && enabled,
     // Back from another tab, where a 红包 may have ended or been opened.
     refetchOnWindowFocus: true,
   });
-  return limitedOf(query.data);
+}
+
+/** Undefined while it is read, or when nothing limits them. */
+export function useShareQuota(userId: string, enabled = true) {
+  return limitedOf(useShareQuotaRead(userId, enabled).data);
 }
 
 /** How long a press waits for it: past this, the server says. */

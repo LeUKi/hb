@@ -15,6 +15,7 @@ import type {
   JudgeRecordFacts,
   JudgeRecordFilter,
   JudgeRecordList,
+  JudgeRecordOther,
   JudgeRecordPeople,
   JudgeRecordPeopleSort,
   JudgeTry,
@@ -292,19 +293,36 @@ export function useJudgePageCode(judgeId: string, n: number | null) {
   });
 }
 
-/** 用它的红包: those in 红包广场, as it lists them. */
-export function useJudgeActivities(judgeId: string, viewerId: string | null) {
-  return useInfiniteQuery({
-    queryKey: [...judgeSquareKey, "activities", judgeId, viewerId] as const,
-    initialPageParam: null as string | null,
-    queryFn: async ({ pageParam, signal }) =>
-      readResponse<DiscoveryList>(
-        await fetch(
-          `/api/judges/${encodeURIComponent(judgeId)}/activities${pageParam ? `?cursor=${encodeURIComponent(pageParam)}` : ""}`,
-          { signal, cache: "no-store" },
-        ),
+const judgeActivitiesQuery = (judgeId: string, viewerId: string | null) => ({
+  queryKey: [...judgeSquareKey, "activities", judgeId, viewerId] as const,
+  initialPageParam: null as string | null,
+  queryFn: async ({
+    pageParam,
+    signal,
+  }: {
+    pageParam: string | null;
+    signal?: AbortSignal;
+  }) =>
+    readResponse<DiscoveryList>(
+      await fetch(
+        `/api/judges/${encodeURIComponent(judgeId)}/activities${pageParam ? `?cursor=${encodeURIComponent(pageParam)}` : ""}`,
+        { signal, cache: "no-store" },
       ),
+    ),
+  // 判定器页 waits for it: one failed read, and it goes on without.
+  retry: false,
+});
+
+/** 用它的红包: those in 红包广场, as it lists them. */
+export function useJudgeActivities(
+  judgeId: string,
+  viewerId: string | null,
+  enabled = true,
+) {
+  return useInfiniteQuery({
+    ...judgeActivitiesQuery(judgeId, viewerId),
     getNextPageParam: (last) => last.nextCursor,
+    enabled,
   });
 }
 
@@ -392,8 +410,9 @@ const myJudgeVersionKey = (userId: string, judgeId: string, n: number | null) =>
   [...myJudgeKey(userId, judgeId), "version", n] as const;
 
 /**
- * One's own 判定器页 read whole before going to it — its page, its detail
- * and version `n` (部署新版本's seed) — so it opens at once, not in steps.
+ * One's own 判定器页 read whole before going to it — its page, 用它的红包,
+ * its detail and version `n` (部署新版本's seed) — so it opens at once, not
+ * in steps.
  */
 export function prefetchOwnJudgePage(
   queryClient: QueryClient,
@@ -406,6 +425,7 @@ export function prefetchOwnJudgePage(
       queryKey: judgePageKey(judgeId, userId),
       queryFn: () => fetchJudgePage(judgeId),
     }),
+    queryClient.prefetchInfiniteQuery(judgeActivitiesQuery(judgeId, userId)),
     queryClient.prefetchQuery({
       queryKey: myJudgeKey(userId, judgeId),
       queryFn: () => fetchMyJudge(judgeId),
@@ -542,7 +562,9 @@ export function useJudgeTry() {
  * What a protocol 5 judgment moved for one person (docs/multi-prize-design.md
  * §4.1, §4.2): “+0.50 → 1.20”, in full “+0.50 · 待结算 1.20 LDC”; what it
  * settled them with; 金额没变 for one that added nothing and left them in
- * play: they may have only helped somebody else, and have lost nothing.
+ * play: they may have only helped somebody else, and have lost nothing. In
+ * a list it says so beside what they still have, so the ones that moved it
+ * are told apart at a glance.
  */
 export function moveLabel(
   moved: { added: string; pending: string; settled: boolean },
@@ -557,13 +579,31 @@ export function moveLabel(
   const added = Number(moved.added);
   const pending = shownAmount(moved.pending, unit).text;
   if (added === 0)
-    return Number(moved.pending) > 0
-      ? `待结算 ${pending} ${unit.unit}`
-      : "金额没变";
+    return Number(moved.pending) === 0
+      ? "金额没变"
+      : full
+        ? `待结算 ${pending} ${unit.unit}`
+        : `金额没变，还是 ${pending}`;
   const change = `${added > 0 ? "+" : "−"}${shownAmount(moved.added.replace("-", ""), unit).text}`;
   return full
     ? `${change} · 待结算 ${pending} ${unit.unit}`
     : `${change} → ${pending}`;
+}
+
+/**
+ * What one did to somebody else, after their name (判定记录 §1.1): “−0.10”,
+ * “结算 12.80 LDC”; only the amount where all of them were settled
+ * (`settledAll`), said before.
+ */
+export function otherLabel(
+  other: JudgeRecordOther,
+  unit: AmountUnit,
+  settledAll = false,
+) {
+  if (other.moved.settled)
+    return `${settledAll ? "" : "结算 "}${amountText(other.amount ?? "0.00", unit)}`;
+  const added = Number(other.moved.added);
+  return `${added > 0 ? "+" : "−"}${shownAmount(other.moved.added.replace("-", ""), unit).text}`;
 }
 
 /** 我的记录: the viewer's own; a private read, gone at sign-out. */
@@ -698,17 +738,19 @@ export function useJudgePeople(
   userId: string,
   activityId: string,
   sort: JudgeRecordPeopleSort,
+  /** A part of a 昵称 or 用户名; empty: everyone. */
+  q: string,
   enabled: boolean,
 ) {
   return useInfiniteQuery({
-    queryKey: [...judgeRecordsKey(userId, activityId), "people", sort],
+    queryKey: [...judgeRecordsKey(userId, activityId), "people", sort, q],
     enabled,
     initialPageParam: null as string | null,
     queryFn: ({ pageParam, signal }) =>
       readJson<JudgeRecordPeople>(
         recordsPath(
           activityId,
-          `judge-people?sort=${sort}${pageParam ? `&cursor=${encodeURIComponent(pageParam)}` : ""}`,
+          `judge-people?sort=${sort}${q ? `&q=${encodeURIComponent(q)}` : ""}${pageParam ? `&cursor=${encodeURIComponent(pageParam)}` : ""}`,
         ),
         signal,
       ),
@@ -722,10 +764,12 @@ export function useJudgePersonRecord(
   userId: string,
   activityId: string,
   personId: string | null,
+  /** False as the dialog closes: what it shows stays, and is read again. */
+  open: boolean,
 ) {
   return useInfiniteQuery({
     queryKey: [...judgeRecordsKey(userId, activityId), "person", personId],
-    enabled: personId !== null,
+    enabled: open && personId !== null,
     initialPageParam: null as string | null,
     queryFn: ({ pageParam, signal }) =>
       readJson<JudgeRecordList>(

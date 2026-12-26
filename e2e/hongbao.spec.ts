@@ -560,11 +560,18 @@ test.describe("红包页", () => {
     expect(state.reads.passwords).toBe(beforeMine.passwords);
   });
 
-  test("结束时：自己那行在名单里的人把名单读一次，我的结果换上最后的头衔", async ({
+  test("结束时：还可能有头衔的人把名单读一次，我的结果换上最后的头衔", async ({
     page,
   }) => {
     await mockSession(page, viewer);
     const state = await mockHongbao(page);
+    // Equal shares have no 手气王: nobody reads the 名单 again for one.
+    state.activity.reward = {
+      mode: "random",
+      totalAmount: "0.30",
+      count: 3,
+      algorithm: "double_mean_v1",
+    };
     state.claimMine();
     const sockets: WebSocketRoute[] = [];
     await page.routeWebSocket(/\/api\/activities\/[^/]+\/live$/, (ws) => {
@@ -2032,7 +2039,8 @@ test.describe("红包页", () => {
     // its redeem answering as Cap would, both across origins (CORS).
     const cap: string[] = [];
     const cors = {
-      "Access-Control-Allow-Origin": "http://127.0.0.1:5173",
+      // Whatever port the site is on here.
+      "Access-Control-Allow-Origin": "*",
       "Access-Control-Allow-Methods": "POST",
       "Access-Control-Allow-Headers": "Content-Type",
     };
@@ -2142,6 +2150,25 @@ test.describe("红包页", () => {
       ),
     ).toBeVisible();
     await expect(result.getByText("quota")).toHaveCount(0);
+
+    // Credit turned it down for good: nobody is said to be seeing to it.
+    state.claim = {
+      ...state.claim,
+      payment: {
+        id: "payment-mine",
+        mode: "real",
+        status: "attention",
+        reason: "self_payment",
+        confirmedAt: null,
+      },
+    };
+    await openApp(page, path);
+    await expect(result.getByText("发放异常")).toBeVisible();
+    await expect(
+      result.getByText(
+        "Credit 站拒绝了这笔付款，发放已暂停，系统不会自动重新发送。",
+      ),
+    ).toBeVisible();
   });
 
   test("商户余额不足：发放暂停写明重试到何时，领取暂停；到期写发放失败（docs/payout-stop-design.md）", async ({

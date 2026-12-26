@@ -6,21 +6,29 @@ import {
 } from "@hb/contracts";
 import { ChevronDown, KeyRound, RotateCw } from "lucide-react";
 import { AnimatePresence } from "motion/react";
-import { memo, type ReactElement, useEffect, useState } from "react";
+import {
+  type CSSProperties,
+  memo,
+  type ReactElement,
+  useEffect,
+  useRef,
+  useState,
+} from "react";
 import { cn } from "../../lib/cn";
 import type { RosterRow } from "../../lib/hongbao";
 import { payoutLabel } from "../../lib/payment-display";
 import { agoLabel, fullTime, sinceOpen } from "../../lib/roster-time";
+import { textWidth } from "../../lib/text-width";
 import { shownAmount } from "../../lib/units";
 import { type LazyList, LazyListEnd } from "../page/lazy-list";
 import { Bone } from "../page/page-state";
 import { Avatar } from "../ui/avatar";
 import { Button } from "../ui/button";
 import { PersonName } from "../ui/person";
-import { ListItem } from "../ui/reveal";
+import { ListItem, Reveal } from "../ui/reveal";
 import { Squircle } from "../ui/squircle";
 import { TagHint } from "../ui/tag-hint";
-import { PasswordText } from "./password-text";
+import { PasswordText, watchView } from "./password-text";
 import { TitleBadges } from "./title-badge";
 
 /** What the key on a 名单 row means (docs/personal-token-design.md §8). */
@@ -40,15 +48,44 @@ export type RosterKind = "claims" | "registrations" | "winners";
 
 // Narrow windows trade column width for the name, so a long title badge
 // ("我焯有桂！") still leaves room for a few characters of it. The window
-// turning narrow or wide tweens one set into the other (布局补间).
+// turning narrow or wide tweens one set into the other (布局补间). The
+// amount's column is as wide as the 红包's longest one (amountWidth).
 const columns: Record<RosterKind, string> = {
   claims:
-    "grid-cols-[1.25rem_1.375rem_minmax(3em,1fr)_4.25rem_3rem] @wide/window:grid-cols-[1.75rem_1.375rem_minmax(3em,1fr)_5.25rem_3.5rem]",
+    "grid-cols-[1.25rem_1.375rem_minmax(3em,1fr)_4.25rem_max(3rem,var(--roster-amount,0rem))] @wide/window:grid-cols-[1.75rem_1.375rem_minmax(3em,1fr)_5.25rem_max(3.5rem,var(--roster-amount,0rem))]",
   registrations:
     "grid-cols-[1.25rem_1.375rem_minmax(3em,1fr)_4.25rem] @wide/window:grid-cols-[1.75rem_1.375rem_minmax(3em,1fr)_5.25rem]",
   winners:
-    "grid-cols-[1.25rem_1.375rem_minmax(3em,1fr)_3rem] @wide/window:grid-cols-[1.75rem_1.375rem_minmax(3em,1fr)_3.5rem]",
+    "grid-cols-[1.25rem_1.375rem_minmax(3em,1fr)_max(3rem,var(--roster-amount,0rem))] @wide/window:grid-cols-[1.75rem_1.375rem_minmax(3em,1fr)_max(3.5rem,var(--roster-amount,0rem))]",
 };
+
+/** One digit of the amounts (mono at 14px), in rem. */
+const DIGIT_REM = 0.53;
+/** The longest amount not shortened to 万: "999,999.99". */
+const FULL_AMOUNT = 99_999_999;
+
+/**
+ * Room for amounts up to this one, in rem. The header and the rows are grids
+ * of their own, so it is worked out from the text: 1,000 and over used to
+ * run out of the column, and on a phone out of the window. One shown short
+ * ("1.2亿") may have shares written in full, which are longer.
+ */
+export function amountWidth(largest: string | number | null, unit: AmountUnit) {
+  if (largest === null) return "0rem";
+  const shown = shownAmount(largest, unit);
+  const width = shown.short
+    ? textWidth(shownAmount(FULL_AMOUNT - (FULL_AMOUNT % unit.step), unit).text)
+    : textWidth(shown.text);
+  return `${(width * DIGIT_REM).toFixed(2)}rem`;
+}
+
+/** The amounts' column for a list and its header, set once around both. */
+export function amountColumn(
+  largest: string | null,
+  unit: AmountUnit,
+): CSSProperties {
+  return { "--roster-amount": amountWidth(largest, unit) } as CSSProperties;
+}
 
 const who: Record<RosterKind, string> = {
   claims: "领取者",
@@ -91,6 +128,8 @@ export type RowDetail = {
   self?: boolean;
   /** 代码判定: what was typed, and the code's own number when pulled in. */
   judge?: RosterRow["judge"];
+  /** A 三方积分 payout that is not out: why, said on a tap of its state. */
+  why?: string | null;
 };
 
 /** 代码判定: "判定器给 30.00，按上限发 20.00" (07 §6). */
@@ -100,13 +139,18 @@ const pulledIn = {
   last: "最后一份发",
 } as const;
 
+/** What a phone's line of a row holds of it, in half-width characters. */
+const TYPED_FITS = 14;
+
 /**
  * What was typed (口令 or 代码判定's 输入), on one line cut short: a long
  * one (a game's ticket ran to six lines, 2026-12-02) opens to the whole of
  * it on a tap, and closes on another, a small gold ⌄ after it saying so (it
  * turns up when open), as 展开全部 N 行 has. Long is what a phone's line
- * cannot hold; no row measures itself (a long 名单 scrolls), so on a wide
- * window one just fitting still has its ⌄. Short ones are plain text.
+ * cannot hold, 汉字 counted as two; no row measures itself (a long 名单
+ * scrolls), so on a wide window one just fitting still has its ⌄. Short
+ * ones are plain text. A hidden 口令 never has the ⌄, which would tell its
+ * length (the stand-in is always 8 letters), and hiding closes an open one.
  */
 function Typed({
   label,
@@ -120,39 +164,48 @@ function Typed({
   seed: string;
 }) {
   const [open, setOpen] = useState(false);
-  const caption = <span className="shrink-0">{label}</span>;
-  const typed = (
-    <PasswordText
-      text={text}
-      shown={shown}
-      seed={seed}
-      wrap={open}
-      className="min-w-0"
-    />
-  );
-  const shape = "flex min-w-[8em] flex-1 items-baseline gap-1";
-  return text.length > 20 ? (
-    <button
-      type="button"
-      aria-expanded={open}
-      title={open ? "收起" : "展开完整内容"}
-      onClick={() => setOpen((value) => !value)}
-      className={`${shape} cursor-pointer text-left`}
-    >
-      {caption}
-      {typed}
-      <ChevronDown
-        aria-hidden="true"
-        className={`mb-px size-3.5 shrink-0 self-end text-gold-ink transition-transform ${
-          open ? "rotate-180" : ""
-        }`}
+  if (open && !shown) setOpen(false);
+  const what = open ? `收起${label}` : `展开完整的${label}`;
+  return (
+    <span className="relative flex min-w-[8em] flex-1 items-baseline gap-1">
+      <span className="shrink-0">{label}</span>
+      <PasswordText
+        text={text}
+        shown={shown}
+        seed={seed}
+        wrap={open}
+        className="min-w-0"
       />
-    </button>
-  ) : (
-    <span className={shape}>
-      {caption}
-      {typed}
+      {shown && textWidth(text) > TYPED_FITS && (
+        <>
+          <ChevronDown
+            aria-hidden="true"
+            className={`mb-px size-3.5 shrink-0 self-end text-gold-ink transition-transform ${
+              open ? "rotate-180" : ""
+            }`}
+          />
+          {/* Over the line, not around it: the text scrambles as the eye
+              shows it, and moving it into a button would start it anew. */}
+          <button
+            type="button"
+            aria-expanded={open}
+            aria-label={what}
+            title={what}
+            onClick={() => setOpen((value) => !value)}
+            className="absolute inset-0 cursor-pointer"
+          />
+        </>
+      )}
     </span>
+  );
+}
+
+/** The gold “你” after the viewer's own name, here and on 🎲. */
+export function YouMark() {
+  return (
+    <Squircle radius={7}>
+      <span className="chip chip-gold h-5 shrink-0 px-1.5 text-xs">你</span>
+    </Squircle>
   );
 }
 
@@ -166,19 +219,7 @@ function RowShape({ you, children }: { you: boolean; children: ReactElement }) {
   return you ? <Squircle radius={10}>{children}</Squircle> : children;
 }
 
-/**
- * One person, one line: rank, avatar, name, titles, 用时, amount. A long 名单
- * renders again with every read of its 红包: only a row that changed does.
- */
-const Row = memo(function Row({
-  row,
-  kind,
-  unit,
-  openedAt,
-  detail,
-  passwordsShown,
-  onPayment,
-}: {
+type RowProps = {
   row: RosterRow;
   kind: RosterKind;
   unit: AmountUnit;
@@ -186,151 +227,236 @@ const Row = memo(function Row({
   detail?: RowDetail | null;
   passwordsShown: boolean;
   onPayment?: (id: string) => void;
-}) {
+};
+
+/** One person, one line: rank, avatar, name, titles, 用时, amount. */
+function RowLine({
+  row,
+  kind,
+  unit,
+  openedAt,
+  detail,
+  passwordsShown,
+  onPayment,
+}: RowProps) {
+  // 三方积分: why this one is not out, open under the line.
+  const [asked, setAsked] = useState(false);
   // 代码判定: from the second time on; the first is what every claim is.
   const again =
     row.attempt !== undefined && row.attempt !== null && row.attempt > 1;
   const state = detail?.payment ? payoutLabel(detail.payment) : null;
   return (
-    <ListItem>
-      <RowShape you={row.you}>
-        <div
-          title={fullTime(row.at)}
-          className={`grid items-center gap-x-2 px-4 transition-[grid-template-columns,column-gap] duration-[420ms] ease-[cubic-bezier(0.2,0,0,1)] @wide/window:gap-x-2.5 ${columns[kind]} ${
-            detail || again ? "py-1.5" : "h-10"
-          } ${row.you ? "bg-gold-soft" : ""}`}
-        >
-          {/* The column heads are hidden from screen readers (the list
+    <RowShape you={row.you}>
+      <div
+        title={fullTime(row.at)}
+        className={`grid items-center gap-x-2 px-4 transition-[grid-template-columns,column-gap] duration-[420ms] ease-[cubic-bezier(0.2,0,0,1)] @wide/window:gap-x-2.5 ${columns[kind]} ${
+          detail || again ? "py-1.5" : "h-10"
+        } ${row.you ? "bg-gold-soft" : ""}`}
+      >
+        {/* The column heads are hidden from screen readers (the list
               scrolls apart from them): each cell names itself. */}
-          <span
-            className={cn(
-              "font-mono text-xs tabular-nums",
-              kind !== "registrations" && row.rank <= 3
-                ? "rank-medal justify-self-end"
-                : "text-right text-ink-3",
-            )}
-            data-rank={row.rank}
-          >
-            <span className="sr-only">第</span>
-            {row.rank}
-            <span className="sr-only">位</span>
-          </span>
-          <Avatar name={row.name} src={row.avatarUrl} size={22} />
-          <span className="grid min-w-0 gap-0.5">
-            <span className="flex min-w-0 items-center gap-1.5">
-              <PersonName
-                name={row.name}
-                username={row.username}
-                avatarUrl={row.avatarUrl}
-                className="min-w-[2.5em] text-sm text-ink"
-              />
-              {/* Taken with a 个人令牌 (docs/personal-token-design.md
+        <span
+          className={cn(
+            "font-mono text-xs tabular-nums",
+            kind !== "registrations" && row.rank <= 3
+              ? "rank-medal justify-self-end"
+              : "text-right text-ink-3",
+          )}
+          data-rank={row.rank}
+        >
+          <span className="sr-only">第</span>
+          {row.rank}
+          <span className="sr-only">位</span>
+        </span>
+        <Avatar name={row.name} src={row.avatarUrl} size={22} />
+        <span className="flex min-w-0 flex-col gap-0.5">
+          <span className="flex min-w-0 items-center gap-1.5">
+            <PersonName
+              name={row.name}
+              username={row.username}
+              avatarUrl={row.avatarUrl}
+              className="min-w-[2.5em] text-sm text-ink"
+            />
+            {/* Taken with a 个人令牌 (docs/personal-token-design.md
                   §8): a quiet key, its meaning on a tap. */}
-              {row.token && (
-                <TagHint
-                  hint={TOKEN_HINT}
-                  aria-label="用令牌领的"
-                  className="inline-flex shrink-0 items-center text-ink-3"
-                >
-                  <KeyRound aria-hidden="true" className="size-3.5" />
-                </TagHint>
+            {row.token && (
+              <TagHint
+                hint={TOKEN_HINT}
+                aria-label="用令牌领的"
+                className="inline-flex shrink-0 items-center text-ink-3"
+              >
+                <KeyRound aria-hidden="true" className="size-3.5" />
+              </TagHint>
+            )}
+            {row.you && <YouMark />}
+            <TitleBadges titles={row.titles} className="shrink-0" />
+          </span>
+          {(detail || again) && (
+            // One line: what was typed, cut short, then the state at its
+            // end; the rest wraps only when the window is too narrow.
+            <span className="flex min-w-0 flex-wrap items-baseline gap-x-2 gap-y-0.5 text-xs text-ink-3">
+              {/* 代码判定: on which of their judged submissions (05 §7). */}
+              {again && (
+                <span className="shrink-0">第 {row.attempt} 次领到</span>
               )}
-              {row.you && (
-                <Squircle radius={7}>
-                  <span className="chip chip-gold h-5 shrink-0 px-1.5 text-xs">
-                    你
-                  </span>
-                </Squircle>
+              {detail?.password && (
+                <Typed
+                  label="口令"
+                  text={detail.password}
+                  shown={passwordsShown}
+                  seed={row.id}
+                />
               )}
-              <TitleBadges titles={row.titles} className="shrink-0" />
-            </span>
-            {(detail || again) && (
-              // One line: what was typed, cut short, then the state at its
-              // end; the rest wraps only when the window is too narrow.
-              <span className="flex min-w-0 flex-wrap items-baseline gap-x-2 gap-y-0.5 text-xs text-ink-3">
-                {/* 代码判定: on which of their judged submissions (05 §7). */}
-                {again && (
-                  <span className="shrink-0">第 {row.attempt} 次领到</span>
-                )}
-                {detail?.password && (
-                  <Typed
-                    label="口令"
-                    text={detail.password}
-                    shown={passwordsShown}
-                    seed={row.id}
-                  />
-                )}
-                {detail?.judge && (
-                  <Typed
-                    label="输入"
-                    text={detail.judge.input}
-                    shown={passwordsShown}
-                    seed={row.id}
-                  />
-                )}
-                {detail?.judge?.asked && detail.judge.note && (
-                  <span className="shrink-0">
-                    判定器给 {shownAmount(detail.judge.asked, unit).text}，
-                    {pulledIn[detail.judge.note]}{" "}
-                    {row.amount ? shownAmount(row.amount, unit).text : ""}
-                  </span>
-                )}
-                {detail?.self && (
-                  <span className="inline-flex shrink-0 items-center gap-1 text-ink-3">
-                    <span
-                      aria-hidden="true"
-                      className="size-1.5 rounded-full bg-current"
-                    />
-                    自领
-                  </span>
-                )}
-                {/* A 三方积分 payout (pp_…) has no 付款详情 page here:
-                    its state only (third-party-points §15 no. 8). */}
-                {state && detail?.payment?.id.startsWith("pp_") ? (
+              {detail?.judge && (
+                <Typed
+                  label="输入"
+                  text={detail.judge.input}
+                  shown={passwordsShown}
+                  seed={row.id}
+                />
+              )}
+              {detail?.judge?.asked && detail.judge.note && (
+                <span className="shrink-0">
+                  判定器给 {shownAmount(detail.judge.asked, unit).text}，
+                  {pulledIn[detail.judge.note]}{" "}
+                  {row.amount ? shownAmount(row.amount, unit).text : ""}
+                </span>
+              )}
+              {detail?.self && (
+                <span className="inline-flex shrink-0 items-center gap-1 text-ink-3">
                   <span
-                    className={`inline-flex shrink-0 items-center gap-1 ${paymentText[state.tone]}`}
+                    aria-hidden="true"
+                    className="size-1.5 rounded-full bg-current"
+                  />
+                  自领
+                </span>
+              )}
+              {/* A 三方积分 payout (pp_…) has no 付款详情 page here:
+                    its state, and why it is not out (third-party-points
+                    §15 no. 8). */}
+              {state && detail?.why ? (
+                <button
+                  type="button"
+                  aria-expanded={asked}
+                  onClick={() => setAsked((value) => !value)}
+                  className={`inline-flex shrink-0 items-center gap-1 underline-offset-2 hover:underline ${paymentText[state.tone]}`}
+                >
+                  <span
+                    aria-hidden="true"
+                    className="size-1.5 rounded-full bg-current"
+                  />
+                  {state.text}
+                  <ChevronDown
+                    aria-hidden="true"
+                    className={`-ml-0.5 size-3.5 transition-transform ${
+                      asked ? "rotate-180" : ""
+                    }`}
+                  />
+                </button>
+              ) : state && detail?.payment?.id.startsWith("pp_") ? (
+                <span
+                  className={`inline-flex shrink-0 items-center gap-1 ${paymentText[state.tone]}`}
+                >
+                  <span
+                    aria-hidden="true"
+                    className="size-1.5 rounded-full bg-current"
+                  />
+                  {state.text}
+                </span>
+              ) : (
+                state && (
+                  <button
+                    type="button"
+                    onClick={() => onPayment?.(detail?.payment?.id ?? "")}
+                    className={`inline-flex shrink-0 items-center gap-1 underline-offset-2 hover:underline ${paymentText[state.tone]}`}
                   >
                     <span
                       aria-hidden="true"
                       className="size-1.5 rounded-full bg-current"
                     />
                     {state.text}
-                  </span>
-                ) : (
-                  state && (
-                    <button
-                      type="button"
-                      onClick={() => onPayment?.(detail?.payment?.id ?? "")}
-                      className={`inline-flex shrink-0 items-center gap-1 underline-offset-2 hover:underline ${paymentText[state.tone]}`}
-                    >
-                      <span
-                        aria-hidden="true"
-                        className="size-1.5 rounded-full bg-current"
-                      />
-                      {state.text}
-                    </button>
-                  )
-                )}
-              </span>
-            )}
+                  </button>
+                )
+              )}
+            </span>
+          )}
+          {detail?.why && (
+            <Reveal show={asked}>
+              <p className="text-xs text-ink-2 [overflow-wrap:anywhere]">
+                {detail.why}
+              </p>
+            </Reveal>
+          )}
+        </span>
+        {kind !== "winners" && (
+          <span className="text-right font-mono text-xs text-ink-2 tabular-nums transition-[font-size] duration-[420ms] ease-[cubic-bezier(0.2,0,0,1)] @wide/window:text-sm">
+            <span className="sr-only">用时</span>
+            {sinceOpen(row.at - openedAt)}
           </span>
-          {kind !== "winners" && (
-            <span className="text-right font-mono text-xs text-ink-2 tabular-nums transition-[font-size] duration-[420ms] ease-[cubic-bezier(0.2,0,0,1)] @wide/window:text-sm">
-              <span className="sr-only">用时</span>
-              {sinceOpen(row.at - openedAt)}
-            </span>
-          )}
-          {kind !== "registrations" && (
-            <span className="text-right font-mono text-sm font-medium text-ink tabular-nums">
-              {row.amount ? shownAmount(row.amount, unit).text : row.amount}
-              <span className="sr-only"> {unit.unit}</span>
-            </span>
-          )}
-        </div>
-      </RowShape>
+        )}
+        {kind !== "registrations" && (
+          <span className="text-right font-mono text-sm font-medium text-ink tabular-nums">
+            {row.amount ? shownAmount(row.amount, unit).text : row.amount}
+            <span className="sr-only"> {unit.unit}</span>
+          </span>
+        )}
+      </div>
+    </RowShape>
+  );
+}
+
+/**
+ * One of the 名单. A long one renders again with every read of its 红包: only
+ * a row that changed does.
+ */
+const Row = memo(function Row({
+  onReached,
+  ...props
+}: RowProps & { onReached?: (() => void) | undefined }) {
+  return (
+    <ListItem>
+      <RowLine {...props} />
+      {onReached && <Reached onReached={onReached} />}
     </ListItem>
   );
 });
+
+/** Says once the end of its row has been scrolled to. */
+function Reached({ onReached }: { onReached: () => void }) {
+  const mark = useRef<HTMLSpanElement>(null);
+  useEffect(() => {
+    const element = mark.current;
+    if (!element) return;
+    return watchView(element, (inView) => {
+      if (inView) onReached();
+    });
+  }, [onReached]);
+  return <span ref={mark} aria-hidden="true" className="-mt-px block h-px" />;
+}
+
+/**
+ * The viewer's own row, under the column heads while it is pages down: which
+ * place they have, without scrolling to it. It closes once they have
+ * scrolled that far.
+ */
+export function OwnRow({
+  row,
+  ...props
+}: Omit<RowProps, "row"> & { row: RosterRow | null }) {
+  return (
+    // As it opens it is clipped, and the long list under it would squeeze it
+    // to a strip.
+    <div className="shrink-0">
+      <Reveal show={row !== null}>
+        {row && (
+          <section aria-label="你在名单里的位置" className="px-2 pt-1">
+            <RowLine row={row} {...props} />
+          </section>
+        )}
+      </Reveal>
+    </div>
+  );
+}
 
 /** The rows read so far: nearing the end of the list reads the next 20. */
 export function RosterList({
@@ -344,6 +470,7 @@ export function RosterList({
   passwordsShown = true,
   onPayment,
   arriving,
+  onOwnReached,
 }: {
   rows: RosterRow[];
   list: LazyList;
@@ -360,6 +487,8 @@ export function RosterList({
   onPayment?: (id: string) => void;
   /** While the panel opens (useArrivingRows): its rows come up in turn. */
   arriving?: string;
+  /** Asked for while the viewer's own row stands over the list (OwnRow). */
+  onOwnReached?: (() => void) | undefined;
 }) {
   if (rows.length === 0 && list.state === "done")
     return (
@@ -388,6 +517,7 @@ export function RosterList({
               detail={detailOf?.(row)}
               passwordsShown={passwordsShown}
               onPayment={onPayment}
+              onReached={row.you ? onOwnReached : undefined}
             />
           ))}
         </AnimatePresence>
@@ -457,13 +587,7 @@ export function ChallengerList({
                           avatarUrl={item.avatarUrl}
                           className="min-w-[2.5em] text-sm text-ink"
                         />
-                        {you && (
-                          <Squircle radius={7}>
-                            <span className="chip chip-gold h-5 shrink-0 px-1.5 text-xs">
-                              你
-                            </span>
-                          </Squircle>
-                        )}
+                        {you && <YouMark />}
                         {item.claimed && (
                           <span className="shrink-0 text-xs text-success">
                             领到了

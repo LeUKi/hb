@@ -98,8 +98,10 @@ export type MerchantUsage = {
   /** Still running, or a draw still to settle. */
   activeActivities: number;
   payments: number;
+  /** Not confirmed yet (发放失败 not: it is over), as /payments counts them. */
   openPayments: number;
   openAmount: string;
+  failedPayments: number;
   confirmedAmount: string;
 };
 export type CreateMerchantInput = z.input<typeof createMerchantSchema>;
@@ -300,8 +302,9 @@ export type PaymentView = {
   confirmedAt: string | null;
   /**
    * Its place while pending, in its claimant's own read of the 红包 on the
-   * site only: null when there is none to say (the line is held). Absent
-   * anywhere else, a claim's answer too: not asked.
+   * site and in its sender's 付款详情 only: null when there is none to say
+   * (the line is held). Absent anywhere else, a claim's answer too: not
+   * asked.
    */
   line?: PaymentLine | null;
   /** Its claimant may send it again until then (ISO); absent otherwise. */

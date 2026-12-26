@@ -1250,11 +1250,14 @@ test.describe("红包记录和编辑页", () => {
     failing = false;
     await page.getByRole("button", { name: "重试" }).click();
     const rows = page.locator("main li");
-    await expect(rows.nth(0)).toContainText("加名额 2 份，共 20.00 🐟");
+    // Whose 红包 and what was added; its 🐟 and the 红包's state at the right.
+    await expect(rows.nth(0)).toContainText("的红包 · 加名额 2 份");
+    await expect(rows.nth(0)).toContainText("20.00🐟");
     await expect(rows.nth(0)).toContainText("进行中");
-    await expect(rows.nth(1)).toContainText("加金额 13.00 🐟");
+    await expect(rows.nth(1)).toContainText("的红包 · 加金额");
+    await expect(rows.nth(1)).toContainText("13.00🐟");
     expect(new URL(page.url()).searchParams.get("tab")).toBe("raised");
-    await rows.nth(1).getByRole("button").click();
+    await rows.nth(1).getByRole("link").click();
     await expectPath(page, path);
   });
 

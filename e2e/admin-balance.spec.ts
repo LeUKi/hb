@@ -1,0 +1,751 @@
+import { expect, type Page, test } from "@playwright/test";
+import type {
+  AdminBalanceDay,
+  AdminBalanceOverview,
+  AdminLedgerCheck,
+} from "../packages/contracts/src";
+import { admin, author, hour, mockAdminBasics } from "./support/admin";
+import { csrfToken, mockSession, openApp } from "./support/app";
+
+// 网站管理 · 🐟额 (redesign/07 §10) against a mocked admin API: what is kept
+// and where it is, 对账 read once, what waits for the 站长 and how it ends,
+// and the four lists' search, 筛选 and links.
+
+const other = {
+  id: "user-2",
+  username: "xiaoman",
+  displayName: "小满",
+  avatarUrl: null,
+};
+const DAY = 86_400_000;
+
+const topupId = "aaaaaaaa-1111-4222-8333-000000000001";
+const oldTopupId = "aaaaaaaa-1111-4222-8333-000000000009";
+const secondTopupId = "aaaaaaaa-1111-4222-8333-000000000002";
+const withdrawalId = "bbbbbbbb-1111-4222-8333-000000000001";
+const transferId = "cccccccc-1111-4222-8333-000000000001";
+
+function topup(id: string, extra: Record<string, unknown> = {}) {
+  return {
+    id,
+    businessNo: `hb.lafi.sh_in_${id.replaceAll("-", "")}`,
+    status: "credited",
+    flag: null as string | null,
+    debitMinor: 10_000,
+    feeMinor: 1_200,
+    creditMinor: 8_800,
+    feePercent: 12,
+    externalOrderId: "credit_1",
+    createdAt: Date.now() - 2 * hour,
+    creditedAt: Date.now() - 2 * hour,
+    ...extra,
+  };
+}
+const topupItem = (row: ReturnType<typeof topup>, user = author) => ({
+  topup: row,
+  user,
+  lastCheckResult: "paid" as string | null,
+});
+
+function withdrawal(extra: Record<string, unknown> = {}) {
+  return {
+    withdrawal: {
+      id: withdrawalId,
+      businessNo: "hb.lafi.sh_out_1",
+      status: "sending",
+      wait: "funds",
+      resumeAt: null,
+      failure: null,
+      debitMinor: 5_000,
+      feeMinor: 600,
+      creditMinor: 4_400,
+      feePercent: 12,
+      recipientUsername: other.username,
+      externalOrderId: null,
+      createdAt: Date.now() - hour,
+      sentAt: null,
+      failedAt: null,
+      ...extra,
+    },
+    user: other,
+    transferId: null,
+    verified: null,
+    recipientUserId: other.id,
+    payment: { id: "payment-1", status: "waiting", reason: "funds" },
+  };
+}
+
+const party = (person: typeof other, userId: string) => ({
+  userId,
+  username: person.username,
+  displayName: person.displayName,
+  avatarUrl: null,
+});
+const transfer = {
+  id: transferId,
+  from: party(author, "1001"),
+  to: party(other, "1002"),
+  fromUserId: author.id,
+  toUserId: other.id,
+  destination: "balance",
+  amountMinor: 200,
+  remark: "谢谢",
+  apiKeyName: null,
+  outTransferNo: null,
+  status: "sent",
+  withdrawalId: null,
+  createdAt: Date.now() - hour,
+};
+
+const move = (minor = 0, count = minor ? 1 : 0) => ({ count, minor });
+const days: AdminBalanceDay[] = Array.from({ length: 30 }, (_, index) => ({
+  day: Date.UTC(2026, 10, 1) - 8 * hour + index * DAY,
+  topups: move(index === 29 ? 8_800 : 100),
+  conversions: move(index === 29 ? 500 : 0),
+  withdrawals: move(index === 28 ? 3_000 : 0),
+  transfers: move(index === 29 ? 200 : 0),
+  added: move(),
+  deducted: move(),
+}));
+
+type Row = ReturnType<typeof topupItem>;
+
+/** 🐟额's reads: `state` can be changed while the page is open. */
+async function mockBalance(
+  page: Page,
+  options: {
+    ledger?: AdminLedgerCheck;
+    app?: AdminBalanceOverview["platformApp"];
+  } = {},
+) {
+  await mockAdminBasics(page);
+  await mockSession(page, admin);
+  const flagged = topup(topupId, { flag: "reversed" });
+  const state = {
+    topups: [topupItem(flagged)] as Row[],
+    /** The 转出 that needs a look. */
+    stuck: true,
+    waiting: { topups: 1, withdrawals: 1 },
+    /** 处理好了 gets no answer. */
+    settleFails: false,
+    /** An adjustment is written, and its answer lost. */
+    adjustLost: false,
+    /** A 转入 read on its own waits for this. */
+    rowHeld: null as Promise<void> | null,
+    deducted: null as { amountMinor: number; createdAt: number } | null,
+    checks: [] as unknown[],
+  };
+  const reads: Record<string, URLSearchParams[]> = {};
+  const writes: { path: string; body: unknown; csrf?: string }[] = [];
+  const waiting = () => ({
+    attention: state.waiting,
+    sending: { count: 1, minor: 5_000 },
+    paying: { count: 2, minor: 1_000 },
+  });
+  await page.route(
+    (url) => url.pathname.startsWith("/api/admin/balance/"),
+    async (route) => {
+      const request = route.request();
+      const url = new URL(request.url());
+      const path = url.pathname.slice("/api/admin/balance/".length);
+      if (request.method() === "POST") {
+        writes.push({
+          path,
+          body: request.postDataJSON(),
+          csrf: request.headers()["x-csrf-token"],
+        });
+        if (path.endsWith("/settle")) {
+          if (state.settleFails) return route.abort();
+          state.waiting = { ...state.waiting, topups: 0 };
+          state.topups = state.topups.map((item) => ({
+            ...item,
+            topup: { ...item.topup, flag: null },
+          }));
+          return route.fulfill({ json: { topup: state.topups[0]?.topup } });
+        }
+        if (path.endsWith("/adjustments")) {
+          state.deducted = { amountMinor: 8_800, createdAt: Date.now() };
+          if (state.adjustLost) return route.abort();
+          return route.fulfill({
+            json: {
+              adjustment: { id: "adjustment-1" },
+              account: { availableMinor: -5_800, lockedMinor: 0 },
+            },
+          });
+        }
+        return route.fulfill({ json: { topup: state.topups[0]?.topup } });
+      }
+      reads[path] = [...(reads[path] ?? []), url.searchParams];
+      const page = <T>(items: T[], total = items.length) =>
+        route.fulfill({ json: { items, nextCursor: null, total } });
+      if (path === "overview")
+        return route.fulfill({
+          json: {
+            heldMinor: 120_000,
+            availableMinor: 95_000,
+            hongbaoMinor: 20_000,
+            ownerMinor: 30_000,
+            negative: { count: 3, minor: -4_200 },
+            recentTopupMinor: 11_700,
+            platformApp:
+              options.app === undefined ? { status: "passed" } : options.app,
+            ...waiting(),
+          } satisfies AdminBalanceOverview,
+        });
+      if (path === "waiting") return route.fulfill({ json: waiting() });
+      if (path === "flow") return route.fulfill({ json: { days } });
+      if (path === "ledger-check")
+        return route.fulfill({
+          json:
+            options.ledger ??
+            ({
+              checkedAt: Date.now(),
+              count: 0,
+              parts: [],
+            } satisfies AdminLedgerCheck),
+        });
+      if (path === "attention")
+        return page([
+          ...state.topups
+            .filter((item) => item.topup.flag)
+            .map((item) => ({
+              type: "topup",
+              id: item.topup.id,
+              createdAt: item.topup.createdAt,
+              ...item,
+            })),
+          ...(state.stuck
+            ? [
+                {
+                  type: "withdrawal",
+                  id: withdrawalId,
+                  createdAt: Date.now() - hour,
+                  ...withdrawal(),
+                },
+              ]
+            : []),
+        ]);
+      if (path === "topups") {
+        const id = url.searchParams.get("id");
+        if (id) await state.rowHeld;
+        if (id === oldTopupId)
+          return page([topupItem(topup(oldTopupId), other)]);
+        if (id) return page(state.topups.filter((row) => row.topup.id === id));
+        if (url.searchParams.get("q") === "没有这个人") return page([]);
+        return page(state.topups, 41);
+      }
+      if (path.startsWith("topups/")) {
+        const old = path.endsWith(oldTopupId);
+        return route.fulfill({
+          json: {
+            ...(old
+              ? topupItem(topup(oldTopupId), other)
+              : (state.topups.find((row) => path.endsWith(row.topup.id)) ??
+                state.topups[0])),
+            member: null,
+            clientId: "platform-app",
+            credentialVersion: 1,
+            deducted: old ? null : state.deducted,
+            creditedByAdmin: null,
+            checks: state.checks,
+          },
+        });
+      }
+      if (path === "withdrawals") {
+        const id = url.searchParams.get("id");
+        return page(id && id !== withdrawalId ? [] : [withdrawal()]);
+      }
+      if (path.startsWith("withdrawals/"))
+        return route.fulfill({
+          json: {
+            ...withdrawal(),
+            recipientId: "1002",
+            clientId: "platform-app",
+            attempts: [],
+          },
+        });
+      if (path === "transfers") return page([transfer]);
+      if (path === "adjustments")
+        return page([
+          {
+            id: "adjustment-0",
+            direction: "deduct",
+            amountMinor: 300,
+            reason: "重复到账",
+            createdAt: Date.now() - DAY,
+            user: other,
+            actorDisplayName: "测试管理员",
+          },
+        ]);
+      if (path === "members")
+        return route.fulfill({
+          json: {
+            items: [
+              {
+                id: other.id,
+                user: other,
+                invitedBy: author,
+                viaLink: true,
+                since: Date.now() - DAY,
+                availableMinor: 3_000,
+                invitedCount: 2,
+              },
+            ],
+            total: 1,
+            nextCursor: null,
+          },
+        });
+      if (path === "invite-links")
+        return page([
+          {
+            id: "link-1",
+            inviter: author,
+            maxUses: 10,
+            useCount: 1,
+            status: "active",
+            note: null,
+            createdAt: Date.now() - 2 * DAY,
+            expiresAt: null,
+            stoppedAt: null,
+            stoppedBy: null,
+          },
+        ]);
+      if (path.startsWith("users/"))
+        return route.fulfill({
+          json: {
+            account: {
+              availableMinor: 3_000,
+              lockedMinor: 0,
+              withdrawingMinor: 0,
+              unclaimedMinor: 0,
+            },
+            member: null,
+            apiKeys: [],
+            invitedCount: 0,
+            items: [],
+            nextCursor: null,
+          },
+        });
+      return route.fallback();
+    },
+  );
+  return {
+    state,
+    reads,
+    writes,
+    /** Reads of a path so far. The dev server's
+     * StrictMode asks each twice as the page opens. */
+    count: (path: string) => reads[path]?.length ?? 0,
+  };
+}
+
+test("总览：替大家存着的🐟在哪，30 天进出，对账只在打开和刷新时读", async ({
+  page,
+}) => {
+  const { count } = await mockBalance(page);
+  await openApp(page, "/admin/balance");
+  const main = page.getByRole("main");
+  await expect(main.getByRole("heading", { name: "替大家存着" })).toBeVisible();
+  await expect(main.getByText("1200.00").first()).toBeVisible();
+  await expect(main.getByText("其中你自己的 300.00 🐟")).toBeVisible();
+  // Two to handle: the list is what one came for, the rest a press away.
+  await expect(main.getByText(/账目都对得上/)).toHaveCount(0);
+  await main.getByRole("button", { name: "展开" }).click();
+  // The three parts are the whole.
+  for (const [label, amount] of [
+    ["可用", "950.00"],
+    ["在红包里", "200.00"],
+    ["转出中 1 笔", "50.00"],
+  ] as const)
+    await expect(
+      main.locator("dl > div").filter({ hasText: label }).first(),
+    ).toContainText(amount);
+  await expect(main.getByText("2 笔转入正等付款")).toBeVisible();
+  await expect(main.getByText(/账目都对得上/)).toBeVisible();
+  await expect(
+    main.getByRole("link", { name: /3 人的可用是负数/ }),
+  ).toHaveAttribute("href", "/admin/users?fish=negative");
+  // 88 + 29 × 1 + 5 in, 30 out.
+  await expect(main.getByText("122.00")).toBeVisible();
+  await expect(main.getByText("30.00", { exact: false }).first()).toBeVisible();
+  const chart = main.getByRole("slider", { name: /每天转入多少/ });
+  await chart.focus();
+  await page.keyboard.press("ArrowLeft");
+  await expect(chart).toHaveAttribute(
+    "aria-valuetext",
+    /转入 1 笔，88\.00 🐟；奖励转入 1 笔，5\.00 🐟/,
+  );
+  await expect(main.getByText(/站内转账 1 笔，2\.00 🐟/)).toBeVisible();
+
+  const [ledger, flow] = [count("ledger-check"), count("flow")];
+  await page.getByRole("button", { name: "刷新" }).click();
+  await expect.poll(() => count("ledger-check")).toBe(ledger + 1);
+  await expect.poll(() => count("flow")).toBe(flow + 1);
+});
+
+test("每 30 秒只读要处理的有几笔，变了才把列表和总数读一遍", async ({
+  page,
+}) => {
+  await page.clock.install();
+  const { state, count } = await mockBalance(page);
+  await openApp(page, "/admin/balance");
+  const tab = page.getByRole("button", { name: /^要处理/ });
+  await expect(tab).toContainText("2");
+  await expect(page.getByRole("button", { name: /林间/ })).toBeVisible();
+  const paths = ["overview", "attention", "ledger-check", "flow"];
+  const opened = paths.map(count);
+  await page.clock.runFor(31_000);
+  await expect.poll(() => count("waiting")).toBeGreaterThan(0);
+  expect(paths.map(count)).toEqual(opened);
+  state.waiting = { topups: 0, withdrawals: 1 };
+  await page.clock.runFor(31_000);
+  await expect(tab).toContainText("1");
+  // 对账 goes through the whole ledger: never on the timer.
+  await expect
+    .poll(() => paths.map(count).map((now, at) => now - (opened[at] ?? 0)))
+    .toEqual([1, 1, 0, 0]);
+});
+
+test("没有要处理的：总览打开就是全的，能收起；列表空着时右边不留空框", async ({
+  page,
+}) => {
+  const { state } = await mockBalance(page);
+  state.topups = [];
+  state.stuck = false;
+  state.waiting = { topups: 0, withdrawals: 0 };
+  await openApp(page, "/admin/balance");
+  const main = page.getByRole("main");
+  await expect(main.getByText(/账目都对得上/)).toBeVisible();
+  await expect(main.getByText("没有要处理的", { exact: true })).toBeVisible();
+  await expect(page.getByRole("complementary", { name: "详情" })).toHaveCount(
+    0,
+  );
+  await main.getByRole("button", { name: "收起" }).click();
+  await expect(main.getByText(/账目都对得上/)).toHaveCount(0);
+  await expect(main.getByText("1200.00").first()).toBeVisible();
+});
+
+test("账目对不上：说是哪几处，能点过去；平台应用没通过检查时说清楚", async ({
+  page,
+}) => {
+  await mockBalance(page, {
+    app: { status: "rejected" },
+    ledger: {
+      checkedAt: Date.now(),
+      count: 3,
+      parts: [
+        {
+          kind: "hongbao",
+          count: 2,
+          items: [{ id: "activity-1", label: "周末红包" }],
+        },
+        {
+          kind: "account",
+          count: 1,
+          items: [{ id: author.id, label: "@linjian" }],
+        },
+      ],
+    },
+  });
+  await openApp(page, "/admin/balance");
+  await expect(
+    page.getByText("账目有 3 处对不上", { exact: true }),
+  ).toBeVisible();
+  await expect(page.getByRole("link", { name: "周末红包" })).toHaveAttribute(
+    "href",
+    "/admin/activities?id=activity-1",
+  );
+  await expect(page.getByRole("link", { name: "@linjian" })).toHaveAttribute(
+    "href",
+    `/admin/users?id=${author.id}`,
+  );
+  await expect(page.getByText("Credit 站拒绝了平台应用的密钥")).toBeVisible();
+  await expect(
+    page.getByRole("link", { name: "去设置" }).first(),
+  ).toHaveAttribute("href", "/admin/settings?part=app");
+});
+
+test("要处理：退了款的转入可以扣回，扣回以后就不再列着", async ({ page }) => {
+  const { writes } = await mockBalance(page);
+  await openApp(page, "/admin/balance");
+  const row = page.getByRole("button", { name: /林间/ });
+  await expect(row).toContainText("Credit 站不再说已付款");
+  await expect(page.getByRole("button", { name: /小满/ })).toContainText(
+    "平台应用余额不足，要补",
+  );
+  await row.click();
+  const pane = page.getByRole("complementary", { name: "详情" });
+  await expect(pane.getByRole("link", { name: /林间/ })).toHaveAttribute(
+    "href",
+    `/admin/users?id=${author.id}`,
+  );
+  await pane.getByRole("button", { name: "扣回 88.00 🐟" }).click();
+  const adjust = page.getByRole("dialog", { name: "调整🐟额" });
+  await expect(adjust.getByLabel("数量")).toHaveValue("88.00");
+  await expect(adjust.getByLabel("原因")).toHaveValue(
+    "转入 …000001 在 Credit 站退款了，扣回",
+  );
+  await expect(adjust.getByText(/可用 30\.00 →/)).toContainText("−58.00");
+  await expect(adjust.getByText(/扣完以后可用会变成负数/)).toBeVisible();
+  await adjust.getByRole("button", { name: "扣回" }).last().click();
+  await expect(adjust).toHaveCount(0);
+  await expect(row).toHaveCount(0);
+  await expect
+    .poll(() => writes.map((write) => write.path))
+    .toEqual([`users/${author.id}/adjustments`, `topups/${topupId}/settle`]);
+  expect(writes[0]?.body).toMatchObject({
+    direction: "deduct",
+    amount: "88.00",
+  });
+  expect(writes[1]).toMatchObject({
+    body: { trouble: "reversed" },
+    csrf: csrfToken,
+  });
+  await expect(page.getByRole("button", { name: /^要处理/ })).toContainText(
+    "1",
+  );
+});
+
+test("要处理：核对过没有问题，点“处理好了”就清掉", async ({ page }) => {
+  const { writes } = await mockBalance(page);
+  await openApp(page, `/admin/balance?id=${topupId}`);
+  const pane = page.getByRole("complementary", { name: "详情" });
+  await pane.getByRole("button", { name: "处理好了" }).click();
+  const confirm = page.getByRole("dialog", { name: "这笔处理好了？" });
+  await confirm.getByRole("button", { name: "返回" }).click();
+  await expect(confirm).toHaveCount(0);
+  expect(writes).toHaveLength(0);
+  await pane.getByRole("button", { name: "处理好了" }).click();
+  await confirm.getByRole("button", { name: "处理好了" }).click();
+  await expect(confirm).toHaveCount(0);
+  expect(writes).toHaveLength(1);
+  await expect(page.getByRole("button", { name: /林间/ })).toHaveCount(0);
+});
+
+test("要处理：扣回记下以后按钮马上没有，标为处理好了没成也不再给", async ({
+  page,
+}) => {
+  const { state, writes } = await mockBalance(page);
+  state.settleFails = true;
+  await openApp(page, "/admin/balance");
+  await page.getByRole("button", { name: /林间/ }).click();
+  const pane = page.getByRole("complementary", { name: "详情" });
+  await pane.getByRole("button", { name: "扣回 88.00 🐟" }).click();
+  const adjust = page.getByRole("dialog", { name: "调整🐟额" });
+  await adjust.getByRole("button", { name: "扣回" }).last().click();
+  await expect(adjust).toHaveCount(0);
+  await expect(pane.getByRole("button", { name: /^扣回/ })).toHaveCount(0);
+  await expect(pane.getByText(/已经在 .* 扣回 88\.00 🐟/)).toBeVisible();
+  expect(
+    writes.filter((write) => write.path.endsWith("/adjustments")),
+  ).toHaveLength(1);
+  // 处理好了 is still there for it.
+  await expect(pane.getByRole("button", { name: "处理好了" })).toBeVisible();
+});
+
+test("要处理：扣回没收到结果、其实记上了，详情读到以后不再给扣回", async ({
+  page,
+}) => {
+  const { state } = await mockBalance(page);
+  state.adjustLost = true;
+  await openApp(page, `/admin/balance?id=${topupId}`);
+  const pane = page.getByRole("complementary", { name: "详情" });
+  await pane.getByRole("button", { name: "扣回 88.00 🐟" }).click();
+  const adjust = page.getByRole("dialog", { name: "调整🐟额" });
+  await adjust.getByRole("button", { name: "扣回" }).last().click();
+  await expect(adjust.getByText(/没有收到结果/)).toBeVisible();
+  await adjust.getByRole("button", { name: "返回" }).click();
+  await expect(adjust).toHaveCount(0);
+  await expect(pane.getByRole("button", { name: /^扣回/ })).toHaveCount(0);
+  await expect(pane.getByText(/已经在 .* 扣回 88\.00 🐟/)).toBeVisible();
+});
+
+test("要处理：在扣回的弹窗里改成补加，这笔不算处理好了", async ({ page }) => {
+  const { writes } = await mockBalance(page);
+  await openApp(page, `/admin/balance?id=${topupId}`);
+  const pane = page.getByRole("complementary", { name: "详情" });
+  await pane.getByRole("button", { name: "扣回 88.00 🐟" }).click();
+  const adjust = page.getByRole("dialog", { name: "调整🐟额" });
+  await adjust.getByRole("button", { name: /^补加/ }).first().click();
+  await adjust.getByLabel("原因").fill("弄错了，补回去");
+  await adjust.getByRole("button", { name: "补加", exact: true }).click();
+  await expect(adjust).toHaveCount(0);
+  await expect(page.getByRole("button", { name: /林间/ })).toBeVisible();
+  expect(writes.map((write) => write.path)).toEqual([
+    `users/${author.id}/adjustments`,
+  ]);
+});
+
+test("从用户那边点过来：清空搜索还在转入里，不跳回要处理", async ({ page }) => {
+  await mockBalance(page);
+  await openApp(page, `/admin/balance?q=${author.username}`);
+  const box = page.getByRole("searchbox", { name: "搜索转入" });
+  await expect(box).toHaveValue(author.username);
+  await box.fill("");
+  await expect(page).not.toHaveURL(/q=/);
+  await expect(page).toHaveURL(/status=all/);
+  await expect(box).toBeVisible();
+});
+
+test("转入：搜索和筛选写进地址，由服务端做，总数一样；不在列表里的一笔也能打开", async ({
+  page,
+}) => {
+  const { reads } = await mockBalance(page);
+  // 用户's link: a name alone is looked for in 转入.
+  await openApp(page, `/admin/balance?q=${author.username}`);
+  const box = page.getByRole("searchbox", { name: "搜索转入" });
+  await expect(box).toHaveValue(author.username);
+  expect(reads.topups?.at(-1)?.get("q")).toBe(author.username);
+  await expect(page.getByText("41 笔", { exact: true }).first()).toBeVisible();
+
+  await page.getByRole("button", { name: "筛选", exact: true }).click();
+  const dialog = page.getByRole("dialog", { name: "筛选转入" });
+  await dialog.getByRole("button", { name: "已到账" }).click();
+  await dialog.getByRole("button", { name: "只看要处理的" }).click();
+  await dialog.getByRole("button", { name: "完成", exact: true }).click();
+  await expect(page).toHaveURL(/state=credited/);
+  await expect(page).toHaveURL(/anomaly=attention/);
+  expect(Object.fromEntries(reads.topups?.at(-1) ?? [])).toEqual({
+    q: author.username,
+    state: "credited",
+    anomaly: "attention",
+  });
+  await box.fill("没有这个人");
+  await expect(page.getByText("没有符合条件的转入")).toBeVisible();
+  // Nothing listed, nothing beside it; × empties the box and stays in it.
+  const pane = page.getByRole("complementary", { name: "详情" });
+  await expect(pane).toHaveCount(0);
+  await page.getByRole("button", { name: "清除搜索" }).click();
+  await expect(box).toHaveValue("");
+  await expect(box).toBeFocused();
+  await expect(pane).toBeVisible();
+  await box.fill("没有这个人");
+  await expect(page).toHaveURL(/q=/);
+
+  // Another list keeps who is looked for, not this one's filters.
+  await page.getByRole("button", { name: "转出", exact: true }).click();
+  await expect(page.getByRole("searchbox", { name: "搜索转出" })).toHaveValue(
+    "没有这个人",
+  );
+  await expect(page).not.toHaveURL(/state=/);
+
+  await openApp(page, `/admin/balance?status=all&id=${oldTopupId}`);
+  await expect(
+    page
+      .getByRole("complementary", { name: "详情" })
+      .getByRole("link", { name: /小满/ }),
+  ).toBeVisible();
+});
+
+test("转账两边、转出的收款人和调整的人都能点过去", async ({ page }) => {
+  await mockBalance(page);
+  await openApp(page, `/admin/balance?status=transfers&id=${transferId}`);
+  const pane = page.getByRole("complementary", { name: "详情" });
+  await expect(pane.getByRole("link", { name: /林间/ })).toHaveAttribute(
+    "href",
+    `/admin/users?id=${author.id}`,
+  );
+  await expect(pane.getByRole("link", { name: /小满/ })).toHaveAttribute(
+    "href",
+    `/admin/users?id=${other.id}`,
+  );
+  await page.getByRole("button", { name: "转出", exact: true }).click();
+  await page.getByRole("button", { name: /小满/ }).click();
+  await expect(
+    pane.getByRole("link", { name: "@xiaoman", exact: true }),
+  ).toHaveAttribute("href", `/admin/users?id=${other.id}`);
+  await expect(pane.getByRole("link", { name: "在付款里看" })).toHaveAttribute(
+    "href",
+    "/admin/payments?id=payment-1",
+  );
+  await page.getByRole("button", { name: "调整", exact: true }).click();
+  await page.getByRole("button", { name: /重复到账/ }).click();
+  await expect(pane.getByRole("link", { name: /小满/ })).toBeVisible();
+  await expect(pane.getByText("−3.00")).toBeVisible();
+});
+
+test("开通的人：能搜，也能只看一条通用链接带来的人", async ({ page }) => {
+  const { reads } = await mockBalance(page);
+  await openApp(page, "/admin/balance");
+  await page.getByRole("button", { name: "邀请", exact: true }).click();
+  const dialog = page.getByRole("dialog", { name: "邀请" });
+  await dialog.getByRole("searchbox").fill("小满");
+  await expect.poll(() => reads.members?.at(-1)?.get("q")).toBe("小满");
+  await dialog.getByRole("button", { name: "通用链接", exact: true }).click();
+  await dialog.getByRole("button", { name: "看谁接受了" }).click();
+  await expect.poll(() => reads.members?.at(-1)?.get("invite")).toBe("link-1");
+  const chip = dialog.getByRole("button", { name: "清除这个筛选" });
+  await expect(chip).toBeVisible();
+  await chip.click();
+  await expect(chip).toHaveCount(0);
+});
+
+test("手机上：一屏不横向溢出，详情是弹窗", async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await mockBalance(page);
+  await openApp(page, "/admin/balance");
+  await page.getByRole("button", { name: /林间/ }).click();
+  const dialog = page.getByRole("dialog", { name: "转入详情" });
+  await expect(dialog.getByRole("button", { name: "处理好了" })).toBeVisible();
+  expect(
+    await page.evaluate(
+      () => document.documentElement.scrollWidth <= window.innerWidth,
+    ),
+  ).toBe(true);
+});
+
+test("手机上：点了处理好了，详情一直开着，不会关一下再打开", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  const { state, count } = await mockBalance(page);
+  await openApp(page, "/admin/balance");
+  await page.getByRole("button", { name: /林间/ }).click();
+  const dialog = page.getByRole("dialog", { name: "转入详情" });
+  let release = () => {};
+  state.rowHeld = new Promise((done) => {
+    release = done;
+  });
+  const alone = count("topups");
+  await dialog.getByRole("button", { name: "处理好了" }).click();
+  await page
+    .getByRole("dialog", { name: "这笔处理好了？" })
+    .getByRole("button", { name: "处理好了" })
+    .click();
+  // Off the list, and not read on its own yet: past the time a closing
+  // dialog takes, this one is still there.
+  await expect.poll(() => count("topups")).toBeGreaterThan(alone);
+  await page.waitForTimeout(500);
+  await expect(dialog.getByText("本站业务号")).toBeVisible();
+  release();
+  await expect(dialog.getByRole("button", { name: "处理好了" })).toHaveCount(0);
+  await expect(dialog.getByText("本站业务号")).toBeVisible();
+});
+
+test("手机上：马上换看另一笔转入，上一笔填的原因不会带过去", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  const { state } = await mockBalance(page);
+  const pending = { status: "pending", creditedAt: null };
+  state.topups = [
+    topupItem(topup(topupId, pending)),
+    topupItem(topup(secondTopupId, pending), other),
+  ];
+  await openApp(page, "/admin/balance?status=all");
+  await page.getByRole("button", { name: /林间/ }).click();
+  const dialog = page.getByRole("dialog", { name: "转入详情" });
+  await dialog.getByRole("button", { name: "确认到账" }).click();
+  const confirm = page.getByRole("dialog", { name: "确认到账" });
+  await confirm.getByLabel("原因").fill("林间的这笔核对过了");
+  // Straight from one to the other, the dialog not gone in between (as when
+  // a row is tapped while it still closes).
+  await page
+    .getByRole("main")
+    .getByRole("button", { name: /小满/, includeHidden: true })
+    .dispatchEvent("click");
+  await expect(dialog.getByRole("link", { name: /小满/ })).toBeVisible();
+  await expect(confirm).toHaveCount(0);
+  await dialog.getByRole("button", { name: "确认到账" }).click();
+  await expect(confirm.getByLabel("原因")).toHaveValue("");
+});

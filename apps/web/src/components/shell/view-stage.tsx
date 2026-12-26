@@ -36,10 +36,12 @@ import {
   AdminPointsEvents,
   AdminPointsTests,
 } from "../views/admin/admin-points-pages";
+import { AdminPointsRecordsView } from "../views/admin/admin-points-records";
 import { AdminRoadmap } from "../views/admin/admin-roadmap";
 import { AdminSettings } from "../views/admin/admin-settings";
 import { AdminUsers } from "../views/admin/admin-users";
 import { BalanceCheckoutView } from "../views/balance-checkout-view";
+import { BalanceKeysView } from "../views/balance-keys-view";
 import { BalanceTopupView } from "../views/balance-topup-view";
 import { BalanceView } from "../views/balance-view";
 import { BalanceWithdrawalView } from "../views/balance-withdrawal-view";
@@ -115,10 +117,10 @@ const adminPages: Record<string, (search: AdminSearch) => ReactNode> = {
   "/admin/users": (search) => <AdminUsers search={search} />,
   "/admin/payments": (search) => <AdminPayments search={search} />,
   "/admin/balance": (search) => <AdminBalance search={search} />,
-  "/admin/judge": () => <AdminJudge />,
-  "/admin/roadmap": () => <AdminRoadmap />,
+  "/admin/judge": (search) => <AdminJudge search={search} />,
+  "/admin/roadmap": (search) => <AdminRoadmap search={search} />,
   "/admin/settings": () => <AdminSettings />,
-  "/admin/audit": () => <AdminAudit />,
+  "/admin/audit": (search) => <AdminAudit search={search} />,
   "/admin/points": (search) => <AdminPoints search={search} />,
 };
 
@@ -202,7 +204,7 @@ function renderView(leaf: NonNullable<Leaf>): ReactNode {
       return (
         <CommandPageView
           id="admin"
-          page={<PointsRecordsView scope="admin" id={params.id ?? ""} />}
+          page={<AdminPointsRecordsView id={params.id ?? ""} />}
         />
       );
     case "/admin/points/$id/changes":
@@ -230,7 +232,7 @@ function renderView(leaf: NonNullable<Leaf>): ReactNode {
       return (
         <CommandPageView
           id="points"
-          page={<PointsRecordsView scope="own" id={params.id ?? ""} />}
+          page={<PointsRecordsView id={params.id ?? ""} />}
         />
       );
     case "/points/$id":
@@ -272,6 +274,8 @@ function renderView(leaf: NonNullable<Leaf>): ReactNode {
           page={<BalanceTopupView id={params.topupId ?? ""} />}
         />
       );
+    case "/balance/keys":
+      return <CommandPageView id="balance" page={<BalanceKeysView />} />;
     case "/balance/out/$withdrawalId":
       return (
         <CommandPageView

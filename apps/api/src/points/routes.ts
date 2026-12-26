@@ -25,6 +25,7 @@ import {
   adminSystemDetail,
   failPayout,
   markChangesSeen,
+  pointsSystemOfHongbao,
   requeryPayout,
 } from "./admin";
 import { listPointsEvents } from "./events";
@@ -49,6 +50,8 @@ import {
   pointsTrend,
   pointsUsage,
   searchPayouts,
+  unknownPayouts,
+  unsentPayouts,
 } from "./records";
 import { listSelfTests, runSelfTest } from "./self-test";
 import {
@@ -121,14 +124,16 @@ const settingsSchema = z.strictObject({
 });
 
 const filterOf = (value: string | undefined): PointsPayoutFilter =>
-  value && value in POINTS_PAYOUT_FILTERS
+  value && Object.hasOwn(POINTS_PAYOUT_FILTERS, value)
     ? (value as PointsPayoutFilter)
     : "all";
 
 /**
  * 发放记录 and 调用记录 (§7), the same for the 站长 and the issuer: the
  * overview (totals, 要处理的), the 红包 a page at a time, one 红包's
- * payouts, a search, or the calls.
+ * payouts, a search, or the calls. The 站长's (`admin`) name the people by
+ * this site's id, keep 要处理的 to what only they can settle, and have the
+ * others that did not go in a list of their own (近 7 天没发出).
  */
 async function records(
   env: ApiContext["Bindings"],
@@ -140,7 +145,9 @@ async function records(
     hongbao?: string;
     q?: string;
     problems?: string;
+    open?: string;
   },
+  admin = false,
 ) {
   switch (query.kind) {
     case "calls":
@@ -151,9 +158,12 @@ async function records(
         query.problems === "1",
       );
     case "hongbao":
-      return listHongbaoRecords(env, systemId, query.before);
+      return listHongbaoRecords(env, systemId, query.before, undefined, {
+        admin,
+        open: query.open === "1",
+      });
     case "senders":
-      return { items: await listSenders(env, systemId) };
+      return { items: await listSenders(env, systemId, admin) };
     case "payouts":
       return listHongbaoPayouts(
         env,
@@ -161,13 +171,19 @@ async function records(
         query.hongbao ?? "",
         filterOf(query.filter),
         query.before,
+        undefined,
+        admin,
       );
     case "search":
-      return { items: await searchPayouts(env, systemId, query.q ?? "") };
+      return {
+        items: await searchPayouts(env, systemId, query.q ?? "", admin),
+      };
     default: {
+      if (admin && query.kind === "unsent")
+        return unsentPayouts(env, systemId, query.before);
       const [totals, attention] = await Promise.all([
         payoutTotals(env, systemId),
-        attentionPayouts(env, systemId),
+        admin ? unknownPayouts(env, systemId) : attentionPayouts(env, systemId),
       ]);
       return { totals, attention };
     }
@@ -241,6 +257,16 @@ export const pointsRoutes = new Hono<ApiContext>()
       c.req.param("id"),
     );
     return c.json(await records(c.env, row.id, c.req.query()));
+  })
+  // The issuer's own 近 14 天走势, over its 发放记录: read as the page opens.
+  .get("/me/points/:id/trend", async (c) => {
+    const session = await requireAuth(c);
+    const row = await requireOwnSystem(
+      c.env,
+      session.user.id,
+      c.req.param("id"),
+    );
+    return c.json({ trend: await pointsTrend(c.env, row.id) });
   })
   .get("/me/points/:id", async (c) => {
     const session = await requireAuth(c);
@@ -397,7 +423,12 @@ export const pointsRoutes = new Hono<ApiContext>()
   .get("/admin/points/:id/records", async (c) => {
     await requireAdmin(c);
     const row = await requireSystem(c.env, c.req.param("id"));
-    return c.json(await records(c.env, row.id, c.req.query()));
+    return c.json(await records(c.env, row.id, c.req.query(), true));
+  })
+  // A 红包's 发放记录, from a link that does not know its system.
+  .get("/admin/points/hongbao/:id", async (c) => {
+    await requireAdmin(c);
+    return c.json(await pointsSystemOfHongbao(c.env, c.req.param("id")));
   })
   .get("/admin/points/:id", async (c) => {
     await requireAdmin(c);

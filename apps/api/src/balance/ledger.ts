@@ -53,6 +53,22 @@ export async function readAccount(
 }
 
 /**
+ * Of 发出未领, what is held for 红包 not open yet (定时开放). A read of its
+ * own, for 🐟额's page only: readAccount is on every 转账's and 打赏's way.
+ * It goes over the account's 🐟额红包 locks still held, and their 红包.
+ */
+export async function readScheduledMinor(env: ApiBindings, userId: string) {
+  const row = await env.DB.prepare(
+    `SELECT COALESCE(SUM(l.remaining_minor),0) AS total
+    FROM balance_locks l CROSS JOIN activities a ON a.id=l.activity_id
+    WHERE l.user_id=? AND l.status='active' AND l.purpose='activity' AND a.opened_at IS NULL`,
+  )
+    .bind(userId)
+    .first<{ total: number }>();
+  return row?.total ?? 0;
+}
+
+/**
  * What the 站长 holds in 🐟额 (balance-design §15): the platform app's
  * settings warn of it when its Client ID changes. Null with no platform app.
  */
@@ -157,11 +173,12 @@ export async function listRecords(
   const before = decodeRecordCursor(cursor);
   const wants = (kind: Exclude<BalanceRecordFilter, "all">) =>
     filter === "all" || filter === kind;
-  // A 转账 to a Credit account is its sender's 转出 too: it reads as the 转账.
+  // A 转账 to a Credit account is its sender's 转出 too: it reads as the
+  // 转账, once under 全部; 转出 keeps it, since it is locked and paid as one.
   const page = (table: "topups" | "withdrawals" | "adjustments") =>
     env.DB.prepare(
       `SELECT * FROM balance_${table} WHERE user_id=?
-        ${table === "withdrawals" ? "AND NOT EXISTS(SELECT 1 FROM balance_transfers t WHERE t.withdrawal_id=balance_withdrawals.id)" : ""}
+        ${table === "withdrawals" && filter === "all" ? "AND NOT EXISTS(SELECT 1 FROM balance_transfers t WHERE t.withdrawal_id=balance_withdrawals.id)" : ""}
         AND (?=0 OR created_at<? OR (created_at=? AND id<?))
       ORDER BY created_at DESC,id DESC LIMIT ?`,
     ).bind(
@@ -297,12 +314,27 @@ export async function listRecords(
       createdAt: row.created_at,
       topup: topupView(row),
     });
-  for (const row of rowsOf("withdrawals") as unknown as WithdrawalRow[])
+  const withdrawals = rowsOf("withdrawals") as unknown as WithdrawalRow[];
+  const sentToOthers =
+    filter === "withdrawal"
+      ? await transfersOfWithdrawals(env, userId, withdrawals)
+      : new Map<string, BalanceTransfer>();
+  for (const row of withdrawals) {
+    const transfer = sentToOthers.get(row.id);
+    if (transfer) {
+      records.push({
+        type: "transfer",
+        createdAt: transfer.createdAt,
+        transfer,
+      });
+      continue;
+    }
     records.push({
       type: "withdrawal",
       createdAt: row.created_at,
       withdrawal: withdrawalView(row),
     });
+  }
   for (const row of rowsOf("adjustments"))
     records.push({
       type: "adjustment",
@@ -376,20 +408,50 @@ export async function listRecords(
             : record.type === "checkout"
               ? record.checkout.id
               : record.adjustment.id;
-  records.sort((left, right) =>
-    right.createdAt !== left.createdAt
-      ? right.createdAt - left.createdAt
-      : id(right).localeCompare(id(left)),
-  );
+  // Where a line sits: its own time and id, but under 转出 a 转账 sits
+  // where its 转出 was read (the page's cursor seeks there).
+  const place = (record: BalanceRecord): Cursor => {
+    const withdrawal =
+      filter === "withdrawal" && record.type === "transfer"
+        ? record.transfer.withdrawal
+        : null;
+    return withdrawal
+      ? { time: withdrawal.createdAt, id: withdrawal.id }
+      : { time: record.createdAt, id: id(record) };
+  };
+  records.sort((left, right) => {
+    const [a, b] = [place(left), place(right)];
+    return b.time !== a.time ? b.time - a.time : b.id.localeCompare(a.id);
+  });
   const items = records.slice(0, PAGE_SIZE);
   const last = items.at(-1);
   return {
     items,
     nextCursor:
       records.length > PAGE_SIZE && last
-        ? encodeRecordCursor({ time: last.createdAt, id: id(last) })
+        ? encodeRecordCursor(place(last))
         : null,
   };
+}
+
+/** Which of these 转出 are 转账 to someone's Credit account, by the 转出. */
+async function transfersOfWithdrawals(
+  env: ApiBindings,
+  userId: string,
+  withdrawals: WithdrawalRow[],
+) {
+  if (withdrawals.length === 0) return new Map<string, BalanceTransfer>();
+  const rows = await env.DB.prepare(
+    `SELECT * FROM balance_transfers WHERE withdrawal_id IN (${withdrawals.map(() => "?").join(",")})`,
+  )
+    .bind(...withdrawals.map((row) => row.id))
+    .all<TransferRow>();
+  const views = await transferViews(env, rows.results, userId);
+  return new Map(
+    views.flatMap((view) =>
+      view.withdrawal ? [[view.withdrawal.id, view] as const] : [],
+    ),
+  );
 }
 
 function adjustmentView(row: Record<string, unknown>): BalanceAdjustmentView {

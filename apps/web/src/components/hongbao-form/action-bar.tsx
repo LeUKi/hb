@@ -1,5 +1,6 @@
 import { useAtomValue } from "jotai";
 import { type ReactNode, useLayoutEffect, useRef } from "react";
+import { cn } from "../../lib/cn";
 import { keyboardInsetAtom } from "../shell/keyboard";
 import { Button } from "../ui/button";
 import { SplitButton } from "../ui/split-button";
@@ -39,14 +40,17 @@ function useLift() {
  * Narrow windows: the flow's actions in a glass bar stuck to the bottom of
  * the window, so they are never a long scroll away. What is on the left
  * takes a row of its own where it does not fit beside them (a 320px phone,
- * a sentence saying what went wrong).
+ * a sentence saying what went wrong). While it does not `float` it stays
+ * where the form ends, over nothing.
  */
 export function ActionBar({
   left,
   children,
+  floats = true,
 }: {
   left: ReactNode;
   children: ReactNode;
+  floats?: boolean;
 }) {
   const ref = useRef<HTMLDivElement>(null);
   const lift = useLift();
@@ -56,7 +60,7 @@ export function ActionBar({
   useLayoutEffect(() => {
     const bar = ref.current;
     const scroller = bar?.closest<HTMLElement>(".view-scroll");
-    if (!bar || !scroller) return;
+    if (!bar || !scroller || !floats) return;
     const before = scroller.style.scrollPaddingBottom;
     const clear = () => {
       scroller.style.scrollPaddingBottom = place.clear(bar.offsetHeight);
@@ -68,15 +72,35 @@ export function ActionBar({
       observer.disconnect();
       scroller.style.scrollPaddingBottom = before;
     };
-  }, []);
+  }, [floats]);
+  // Coming up from under the window's edge, or going back there, it fades
+  // in where it is now; already in view there, it has not moved.
+  const floated = useRef(floats);
+  useLayoutEffect(() => {
+    const bar = ref.current;
+    if (!bar || floated.current === floats) return;
+    floated.current = floats;
+    const now = bar.getBoundingClientRect().top;
+    bar.style.position = floats ? "static" : "sticky";
+    const before = bar.getBoundingClientRect().top;
+    bar.style.position = "";
+    if (Math.abs(now - before) > 1)
+      bar.animate([{ opacity: 0 }, { opacity: 1 }], {
+        duration: 200,
+        easing: "ease-out",
+      });
+  }, [floats]);
   return (
     <div
       ref={ref}
       data-submit-bar
-      className="sticky z-20 transition-[translate] duration-150 ease-out reduce-motion:transition-none"
+      className={cn(
+        "z-20 transition-[translate] duration-150 ease-out reduce-motion:transition-none",
+        floats && "sticky",
+      )}
       style={{
         bottom: place.bottom,
-        translate: lift ? `0 ${-lift}px` : undefined,
+        translate: floats && lift ? `0 ${-lift}px` : undefined,
       }}
     >
       <div className="relative">

@@ -32,6 +32,7 @@ import {
   paymentReason,
   payoutLabel,
   quotaNote,
+  refusedNote,
 } from "../../lib/payment-display";
 import { usePointsDetail } from "../../lib/points";
 import { pointsFailureWords } from "../../lib/points-words";
@@ -211,9 +212,11 @@ function PaymentNote({
               ? payment.fundsStopAt
                 ? fundsWaitNote(payment.fundsStopAt)
                 : paymentReason("funds", null)
-              : ((payment.reason && claimantReasons.has(payment.reason)
+              : (refusedNote(payment) ??
+                (payment.reason && claimantReasons.has(payment.reason)
                   ? paymentReason(payment.reason, null)
-                  : null) ?? paymentReasons[payment.status]);
+                  : null) ??
+                paymentReasons[payment.status]);
   return text ? <p className="text-sm text-ink-2">{text}</p> : null;
 }
 
@@ -829,23 +832,43 @@ function IssuerWords({
   );
 }
 
-/** 报名 that is waiting or being drawn: the ticket's times and one rule. */
+/**
+ * 报名 that is waiting, being drawn or lost: how many signed up for how many
+ * prizes (not on a 模糊 红包, whose numbers are its sender's), then the
+ * ticket's times and one rule.
+ */
 function TicketNote({
+  activity,
   mine,
   deadlineAt,
   drawNote,
 }: {
+  activity: HongbaoActivity;
   mine: Extract<Mine, { kind: "registered" }>;
   deadlineAt: number;
   /** A v2 draw's step while it is drawn (useDrawStep). */
   drawNote?: string;
 }) {
+  const { registered, shares } = activity;
+  const line = (text: string) =>
+    registered ? (
+      <p className="text-sm text-ink tabular-nums">
+        {registered} 人报名，{text}
+      </p>
+    ) : null;
   if (mine.outcome === "waiting")
     return (
-      <p className="text-sm text-ink-2">
-        {clockLabel(mine.at)} 报名，最晚 {clockLabel(deadlineAt)}{" "}
-        开奖。再次报名不会增加中奖机会。
-      </p>
+      <div className="grid gap-1">
+        {line(
+          (registered ?? 0) <= shares
+            ? `抽 ${shares} 人，现在人人都能中奖`
+            : `抽 ${shares} 人`,
+        )}
+        <p className="text-sm text-ink-2">
+          {clockLabel(mine.at)} 报名，最晚 {clockLabel(deadlineAt)}{" "}
+          开奖。再次报名不会增加中奖机会。
+        </p>
+      </div>
     );
   if (mine.outcome === "settling")
     return (
@@ -857,7 +880,12 @@ function TicketNote({
     );
   if (mine.outcome === "lost")
     return (
-      <p className="text-sm text-ink-2">报名记录留在红包记录的“我参与的”里。</p>
+      <div className="grid gap-1">
+        {line(`${Math.min(registered ?? 0, shares)} 人中奖`)}
+        <p className="text-sm text-ink-2">
+          报名记录留在红包记录的“我参与的”里。
+        </p>
+      </div>
     );
   return null;
 }
@@ -1279,6 +1307,7 @@ export function MyResult({
           ) : (
             mine.kind === "registered" && (
               <TicketNote
+                activity={activity}
                 mine={mine}
                 deadlineAt={deadlineAt}
                 drawNote={drawNote}

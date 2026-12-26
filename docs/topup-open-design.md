@@ -207,7 +207,7 @@
 
 - `e2e/balance.spec.ts`：开着、没开通的人——头像菜单里有🐟额；🐟额页有“转入”，按钮和弹窗标题上没有 PLUS；气泡“你现在能”里有转入。关着的那条旧测试补一句：开通的人的“转入”按钮上有 PLUS。
 - `e2e/help.spec.ts`：开着、没开通的人打开 `/help/fish`——“怎么转入？”在“🐟额”一章里，“🐟额是什么？”写“登录后就有🐟额”，没有“转账”一章。
-- `e2e/admin.spec.ts`：网站设置里有“转入对所有人开放”和它的说明，打开后保存，发出去的内容带 `topupOpenEnabled: true`。
+- `e2e/admin-settings.spec.ts`：网站设置里有“转入对所有人开放”和它的说明，打开后保存，发出去的内容带 `topupOpenEnabled: true`。
 - `e2e/full-app/balance.flow.ts` 第 38 行按名字“转入”找开关，新开关的名字里也有“转入”，会找到两个：改成精确匹配（`exact: true`）。
 - `e2e/support/app.ts` 的 `MockUser` 加 `balanceTopupOpen`。
 

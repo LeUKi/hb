@@ -1,4 +1,6 @@
 import type {
+  ActivityAuthor,
+  ActivitySummary,
   AmountUnit,
   DiscoveryCard,
   Participation,
@@ -14,8 +16,8 @@ import {
 import { type ChipTone, mineOf } from "./hongbao-text";
 import { unitOf } from "./units";
 
-// Rows of 红包广场 and 我参与的 as the lists draw them: no reads here, so the
-// 社区小程序's home draws them too (docs/mini-app-design.md §12).
+// Rows of 红包广场, 我发的 and 我参与的 as the lists draw them: no reads here, so
+// the 社区小程序's home draws them too (docs/mini-app-design.md §12).
 
 /** A card on the 红包广场, with the viewer's own part in it. */
 export type SquareRecord = {
@@ -42,6 +44,87 @@ export function squareRecordOf(
   };
 }
 
+/** A 红包 this account sent (drafts included), as its own lists show it. */
+export type SentRecord = {
+  activity: HongbaoActivity;
+  view: PublicView;
+  archived: boolean;
+  scheduleFailure?: { at: string; reason: string };
+  /**
+   * 代码判定, protocol 5: how many people got something (one settlement,
+   * one claim each). Its pool has no shares to count them by.
+   */
+  claimants?: number;
+  /** 加注 on it so far (docs/raise-design.md §3.6). */
+  raise?: ActivitySummary["raise"];
+  /** Running, but nobody can claim: its code failed, or its 三方积分 is off. */
+  claimsPaused?: ActivitySummary["claimsPaused"];
+  /** Payments of its claims that are held up. */
+  openPayments?: number;
+};
+
+export function sentRecordOf(
+  summary: ActivitySummary,
+  author: ActivityAuthor,
+): SentRecord {
+  // The sender always sees exact counts.
+  const activity: PublicActivity = {
+    participationMode: summary.participationMode,
+    id: summary.id,
+    title: summary.title,
+    rewardType: "ldc",
+    // Its money's unit (LDC, 🐟额, a 三方积分) on every line it shows.
+    ...(summary.funding ? { funding: summary.funding } : {}),
+    ...(summary.points ? { points: summary.points } : {}),
+    status: summary.status,
+    author,
+    forceDedicated: summary.forceDedicated,
+    topicUrl: summary.topicUrl,
+    openedAt: summary.openedAt,
+    deadlineAt: summary.deadlineAt,
+    // Protocol 5 has no shares: totalCount is the pool in 分 there.
+    quantity:
+      summary.poolLeft !== undefined
+        ? { mode: "pool", left: summary.poolLeft }
+        : {
+            mode: "exact",
+            total: summary.totalCount,
+            claimed: summary.claimedCount,
+            remaining: Math.max(0, summary.totalCount - summary.claimedCount),
+          },
+    reward: summary.reward,
+    beforeInfo: "",
+    ...(summary.paymentMode ? { paymentMode: summary.paymentMode } : {}),
+    ...(summary.draw ? { draw: summary.draw } : {}),
+    ...(summary.stopped ? { stopped: true as const } : {}),
+    ...(summary.fundsStopped ? { fundsStopped: true as const } : {}),
+    ...(summary.fundsPaused ? { fundsPaused: summary.fundsPaused } : {}),
+    ...(summary.endReason ? { endReason: summary.endReason } : {}),
+    ...(summary.scheduledOpenAt
+      ? { scheduledOpenAt: summary.scheduledOpenAt }
+      : {}),
+  };
+  const view = publicViewOf(activity);
+  return {
+    activity: hongbaoOf(activity),
+    // 代码判定 over and still paying everyone (multi-prize §2), as its page.
+    view: summary.settling
+      ? { ...view, ended: true, endReason: "settle" }
+      : view,
+    archived: summary.status === "archived",
+    ...(summary.poolLeft !== undefined
+      ? { claimants: summary.claimedCount }
+      : {}),
+    ...(summary.raise ? { raise: summary.raise } : {}),
+    ...(summary.claimsPaused ? { claimsPaused: summary.claimsPaused } : {}),
+    ...(summary.openPayments ? { openPayments: summary.openPayments } : {}),
+    // 定时开放 that did not open (scheduled-opening §5): said on its row.
+    ...(summary.scheduleFailure
+      ? { scheduleFailure: summary.scheduleFailure }
+      : {}),
+  };
+}
+
 /** A claim or sign-up of this account, as 我参与的 lists it. */
 export type JoinedRecord = {
   key: string;
@@ -59,6 +142,10 @@ export type JoinedRecord = {
   fish: boolean;
   /** Its amounts' unit: LDC, or its 三方积分's. */
   unit: AmountUnit;
+  /** A 三方积分红包's: the points' name, whose account the reward goes to. */
+  points?: string;
+  /** Signed up, its draw to come: when it draws. */
+  drawAt?: number;
   /** 自领: the sender's own share, unpaid (docs/self-claim-design.md). */
   self: boolean;
   /** 代码判定红包: its code judged the claim (代码判定领取). */
@@ -78,6 +165,7 @@ export function joinedRecordOf(item: Participation): JoinedRecord {
     password: record.sourcePassword ?? null,
     fish: activity.funding === "balance",
     unit: unitOf(activity),
+    ...(activity.points ? { points: activity.points.name } : {}),
     code: activity.participationMode === "code",
     ended: activity.status !== "active",
   };
@@ -107,6 +195,12 @@ export function joinedRecordOf(item: Participation): JoinedRecord {
     ...base,
     verb: "报名",
     at: Date.parse(registration.registeredAt),
+    // Not of one that ended first (its payouts stopped): it never draws.
+    ...(registration.status === "registered" &&
+    activity.status === "active" &&
+    registration.drawAt
+      ? { drawAt: Date.parse(registration.drawAt) }
+      : {}),
     outcome,
     payment:
       registration.status === "won"

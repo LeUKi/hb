@@ -1,12 +1,9 @@
 import type {
-  ActivityAuthor,
   ActivityHistoryFilters,
   ActivityList,
   ActivityStatusCounts,
-  ActivitySummary,
   DiscoveryList,
   ParticipationList,
-  PublicActivity,
 } from "@hb/contracts";
 import { useInfiniteQuery } from "@tanstack/react-query";
 import { api } from "../api";
@@ -17,86 +14,12 @@ import {
   readResponse,
 } from "./activities";
 import { claimKeys } from "./claims";
-import {
-  type HongbaoActivity,
-  hongbaoOf,
-  type PublicView,
-  publicViewOf,
-} from "./hongbao";
 
 export * from "./record-shapes";
 
 // The lists of 红包 outside a 红包 page — the 红包广场 and the account's own
 // 红包记录 — as the pages draw them: production's list rows mapped onto the
 // 红包 page's shapes (lib/hongbao.ts), read 20 at a time.
-
-/** A 红包 this account sent (drafts included), as its own lists show it. */
-export type SentRecord = {
-  activity: HongbaoActivity;
-  view: PublicView;
-  archived: boolean;
-  scheduleFailure?: { at: string; reason: string };
-  /**
-   * 代码判定, protocol 5: how many people got something (one settlement,
-   * one claim each). Its pool has no shares to count them by.
-   */
-  claimants?: number;
-  /** 加注 on it so far (docs/raise-design.md §3.6). */
-  raise?: ActivitySummary["raise"];
-};
-
-export function sentRecordOf(
-  summary: ActivitySummary,
-  author: ActivityAuthor,
-): SentRecord {
-  // The sender always sees exact counts.
-  const activity: PublicActivity = {
-    participationMode: summary.participationMode,
-    id: summary.id,
-    title: summary.title,
-    rewardType: "ldc",
-    // Its money's unit (LDC, 🐟额, a 三方积分) on every line it shows.
-    ...(summary.funding ? { funding: summary.funding } : {}),
-    ...(summary.points ? { points: summary.points } : {}),
-    status: summary.status,
-    author,
-    forceDedicated: summary.forceDedicated,
-    topicUrl: summary.topicUrl,
-    openedAt: summary.openedAt,
-    deadlineAt: summary.deadlineAt,
-    // Protocol 5 has no shares: totalCount is the pool in 分 there.
-    quantity:
-      summary.poolLeft !== undefined
-        ? { mode: "pool", left: summary.poolLeft }
-        : {
-            mode: "exact",
-            total: summary.totalCount,
-            claimed: summary.claimedCount,
-            remaining: Math.max(0, summary.totalCount - summary.claimedCount),
-          },
-    reward: summary.reward,
-    beforeInfo: "",
-    ...(summary.paymentMode ? { paymentMode: summary.paymentMode } : {}),
-    ...(summary.draw ? { draw: summary.draw } : {}),
-    ...(summary.stopped ? { stopped: true as const } : {}),
-    ...(summary.scheduledOpenAt
-      ? { scheduledOpenAt: summary.scheduledOpenAt }
-      : {}),
-  };
-  return {
-    activity: hongbaoOf(activity),
-    view: publicViewOf(activity),
-    archived: summary.status === "archived",
-    ...(summary.poolLeft !== undefined
-      ? { claimants: summary.claimedCount }
-      : {}),
-    ...(summary.raise ? { raise: summary.raise } : {}),
-    // 定时开放 that did not open (scheduled-opening §5): said on its row.
-    ...(summary.scheduleFailure
-      ? { scheduleFailure: summary.scheduleFailure }
-      : {}),
-  };
-}
 
 /** 即将开放: timed drafts, nearest first (scheduled-opening §7). */
 export type SquareFilter = "upcoming" | "active" | "ended" | "all";
@@ -144,14 +67,17 @@ export function useSentPages(
   userId: string,
   status: SentFilter,
   live: boolean,
+  /** Part of a name, or a link (the page's search). */
+  q = "",
 ) {
   return useInfiniteQuery({
-    queryKey: [...activityKeys.mine(userId), "pages", status],
+    queryKey: [...activityKeys.mine(userId), "pages", status, q],
     initialPageParam: null as string | null,
     queryFn: async ({ pageParam, signal }) => {
       const query: ActivityHistoryFilters & { cursor?: string } = {
         type: "all",
         status,
+        ...(q ? { q } : {}),
         ...(pageParam ? { cursor: pageParam } : {}),
       };
       return readResponse<ActivityList>(
@@ -171,20 +97,31 @@ export function useSentPages(
   });
 }
 
+/** `waiting`: the rewards still on their way (还没到账). */
+export type JoinedFilter = "all" | "active" | "finished" | "waiting";
+
 /**
- * What this account took part in, newest first. `live`: the tab on
- * screen, which polls.
+ * What this account took part in, newest first; every page carries the
+ * counts. `live`: the tab on screen, which polls.
  */
-export function useJoinedPages(userId: string, live: boolean) {
+export function useJoinedPages(
+  userId: string,
+  filter: JoinedFilter,
+  live: boolean,
+  /** Part of a name, a 红包作者's too, or a link (the page's search). */
+  q = "",
+) {
   return useInfiniteQuery({
-    queryKey: [...claimKeys.participations(userId), "pages"],
+    queryKey: [...claimKeys.participations(userId), "pages", filter, q],
     initialPageParam: null as string | null,
     queryFn: async ({ pageParam, signal }) =>
       readResponse<ParticipationList>(
         await fetch(
           `/api/me/participations?${new URLSearchParams({
             type: "all",
-            status: "all",
+            status: filter === "waiting" ? "all" : filter,
+            ...(filter === "waiting" ? { payout: "waiting" } : {}),
+            ...(q ? { q } : {}),
             ...(pageParam ? { cursor: pageParam } : {}),
           }).toString()}`,
           { signal, cache: "no-store" },
@@ -192,12 +129,15 @@ export function useJoinedPages(userId: string, live: boolean) {
       ),
     getNextPageParam: (last) => last.nextCursor,
     retry: false,
+    // As useSentPages: another filter's rows stay, dimmed, meanwhile.
+    placeholderData: (previous, previousQuery) =>
+      previousQuery?.queryKey[1] === userId ? previous : undefined,
     ...historyListRefreshOptions(live),
   });
 }
 
-/** 已结束 counts 已归档 too (07 §3). */
-export function sentCounts(counts: ActivityStatusCounts | undefined) {
+/** Either list's counts, as its filter shows them: 已结束 is 已归档 too (07 §3). */
+export function listCounts(counts: ActivityStatusCounts | undefined) {
   return {
     all: counts?.all ?? 0,
     active: counts?.active ?? 0,

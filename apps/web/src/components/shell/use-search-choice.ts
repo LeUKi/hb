@@ -1,5 +1,5 @@
 import { useRouter, useRouterState } from "@tanstack/react-router";
-import { useState } from "react";
+import { useRef, useState } from "react";
 
 /**
  * A list's choice (页签, 筛选) kept in the address, so going back to the
@@ -19,7 +19,9 @@ export function useSearchChoice<T extends string>(
   });
   const set = (next: T) => {
     setValue(next);
-    const url = new URL(window.location.href);
+    // The router's, not the window's: that one follows a moment later, and
+    // two choices made at once would lose the first.
+    const url = new URL(router.history.location.href, window.location.origin);
     if (next === fallback) url.searchParams.delete(key);
     else url.searchParams.set(key, next);
     router.history.replace(
@@ -34,17 +36,29 @@ export function useSearchChoice<T extends string>(
  * A place inside a page kept in the address as a step of its own (a 红包
  * opened from a list, 三方积分's chosen row): read live, so Back and
  * Forward move it; `open` pushes a history entry and `close` goes back
- * when that entry was pushed here (else replaces it away).
+ * when that entry was pushed here (else replaces it away). A page on its way
+ * out keeps the one it had: the address moves first, and the next page's
+ * (another list's row) would be read here and not found. Nor does it write
+ * there any more: something it was still reading would name its row in the
+ * next page's address.
  */
 export function useSearchStep(key: string) {
   const router = useRouter();
-  const value = useRouterState({
-    select: (state) => {
-      const raw = (state.location.search as Record<string, unknown>)[key];
+  const [path] = useState(() => router.state.location.pathname);
+  /** Undefined once another page's address is shown. */
+  const now = useRouterState({
+    select: ({ location }) => {
+      if (location.pathname !== path) return undefined;
+      const raw = (location.search as Record<string, unknown>)[key];
       return typeof raw === "string" && raw ? raw : null;
     },
   });
+  const last = useRef(now ?? null);
+  if (now !== undefined) last.current = now;
+  const value = last.current;
+  const left = () => router.history.location.pathname !== path;
   const write = (next: string | null, push: boolean) => {
+    if (left()) return;
     const url = new URL(window.location.href);
     if (next === null) url.searchParams.delete(key);
     else url.searchParams.set(key, next);
@@ -58,6 +72,7 @@ export function useSearchStep(key: string) {
     /** Chosen without a step (a list's selection): Back leaves the page. */
     choose: (next: string | null) => write(next, false),
     close: () => {
+      if (left()) return;
       const pushed = (
         router.history.location.state as unknown as
           | Record<string, unknown>

@@ -330,6 +330,7 @@ describe("the 加注名单 and one's own", () => {
         id: last.id,
         title: "加注的红包",
         status: "active",
+        participationMode: "password",
         author: { id: author.id },
       },
     });

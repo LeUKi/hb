@@ -5,6 +5,7 @@ import {
   env,
   waitOnExecutionContext,
 } from "cloudflare:test";
+import { refundedReason } from "@hb/contracts";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { app } from "../src/app";
 import { createDb } from "../src/db/client";
@@ -116,6 +117,8 @@ function fakeCredit() {
   const orders = new Map<string, Order>();
   const calls = { submits: 0, queries: 0 };
   let submitOverride: (() => Response) | null = null;
+  /** The key Credit takes now. */
+  let key = SECRET;
   const json = (body: unknown, status = 200) =>
     new Response(JSON.stringify(body), {
       status,
@@ -140,7 +143,7 @@ function fakeCredit() {
       const { sign, sign_type: _signType, ...params } = form;
       if (
         !params.pid?.startsWith("hb_balance_platform_") ||
-        sign !== (await epaySignature(params, SECRET))
+        sign !== (await epaySignature(params, key))
       )
         return json({ error_msg: "签名验证失败", data: null }, 401);
       const existing = orders.get(params.out_trade_no ?? "");
@@ -172,7 +175,7 @@ function fakeCredit() {
       calls.queries += 1;
       if (
         !url.searchParams.get("pid")?.startsWith("hb_balance_platform_") ||
-        url.searchParams.get("key") !== SECRET
+        url.searchParams.get("key") !== key
       )
         return json({ code: -1, msg: "商户信息不存在" }, 400);
       const order = orders.get(url.searchParams.get("out_trade_no") ?? "");
@@ -203,6 +206,10 @@ function fakeCredit() {
     },
     refuseSubmit(response: () => Response) {
       submitOverride = response;
+    },
+    /** A new key made at Credit: the one before stops working. */
+    rekey(next: string) {
+      key = next;
     },
   };
 }
@@ -444,10 +451,11 @@ describe("🐟额 settings and the platform app", () => {
         before: { claimConvertEnabled: false, claimConvertFeePercent: 15 },
         after: { claimConvertEnabled: true, claimConvertFeePercent: 20 },
       });
-      // Left out, as by a page from before it: as it was.
+      // Left out, as by a page from before it: as it was, and so is the
+      // version.
       expect((await save(settingsVersion + 1, {})).json).toMatchObject({
         settings: {
-          version: settingsVersion + 2,
+          version: settingsVersion + 1,
           claimConvertEnabled: true,
           claimConvertFeePercent: 20,
         },
@@ -698,6 +706,19 @@ describe("转入", () => {
     }
     expect(seen.some(({ sql }) => /\bbalance_topups\b/.test(sql))).toBe(true);
     expect(wide).toEqual([]);
+    // 发出未领's 定时开放 part: only this person's 🐟额红包 locks still held,
+    // then each one's 红包 by its id.
+    const scheduled = seen.find(({ sql }) =>
+      /FROM balance_locks l[\s\S]+ a\.opened_at IS NULL$/.test(sql),
+    );
+    if (!scheduled) throw new Error("定时开放's part was not read");
+    const held = await env.DB.prepare(`EXPLAIN QUERY PLAN ${scheduled.sql}`)
+      .bind(...scheduled.params)
+      .all<{ detail: string }>();
+    expect(held.results.map(({ detail }) => detail)).toEqual([
+      expect.stringMatching(/^SEARCH l .*\(user_id=\? AND status=\?\)$/),
+      expect.stringMatching(/^SEARCH a .*\(id=\?\)$/),
+    ]);
     // Ten minutes from its order, 去 Credit 站确认 is gone: no more note,
     // and it is still in 明细 as it was.
     const later = Date.now() + 10 * 60_000;
@@ -779,7 +800,7 @@ describe("转入", () => {
     );
     await env.DB.prepare(
       `INSERT INTO balance_topups (id,user_id,merchant_id,client_id,credential_version,business_no,debit_minor,fee_minor,credit_minor,fee_percent,settings_version,order_name,return_url,status,request_id,request_digest,created_at,updated_at)
-      SELECT lower(hex(randomblob(16))),?,id,client_id,1,'hb.lafi.sh_in_'||lower(hex(randomblob(16))),100,12,88,12,1,'x','x','unpaid',lower(hex(randomblob(16))),'d',?,?
+      SELECT lower(hex(randomblob(4))||'-'||hex(randomblob(2))||'-'||hex(randomblob(2))||'-'||hex(randomblob(2))||'-'||hex(randomblob(6))),?,id,client_id,1,'hb.lafi.sh_in_'||lower(hex(randomblob(16))),100,12,88,12,1,'x','x','unpaid',lower(hex(randomblob(16))),'d',?,?
       FROM merchants, (WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i+1 FROM n WHERE i<30) SELECT i FROM n)
       WHERE kind='platform' AND usage_status='current'`,
     )
@@ -921,7 +942,7 @@ describe("网站管理 · 🐟额", () => {
     });
     const attention = await call(
       "GET",
-      "/admin/balance/topups?view=attention",
+      "/admin/balance/topups?anomaly=attention",
       admin,
     );
     expect(
@@ -992,6 +1013,314 @@ describe("网站管理 · 🐟额", () => {
       (await call("GET", `/admin/balance/users/${tester.id}`, admin)).json,
     ).toMatchObject({
       account: { availableMinor: 2640 + 880 },
+    });
+  });
+
+  /** Makes one 转入 of `amount` LDC. */
+  async function topup(who: Actor, settingsVersion: number, amount: string) {
+    const made = await call("POST", "/me/balance/topups", who, {
+      requestId: crypto.randomUUID(),
+      settingsVersion,
+      by: "debit",
+      amount,
+    });
+    expect(made.status).toBe(200);
+    return (made.json as TopupJson).topup;
+  }
+  /** The 站长's 重新查询, not held back by the check before it. */
+  async function recheck(admin: Actor, id: string) {
+    await env.DB.prepare(
+      "UPDATE balance_topups SET check_claimed_at=0 WHERE id=?",
+    )
+      .bind(id)
+      .run();
+    const checked = await call(
+      "POST",
+      `/admin/balance/topups/${id}/check`,
+      admin,
+    );
+    return (checked.json as TopupJson).topup;
+  }
+  const attentionIds = async (admin: Actor) => {
+    const list = (
+      await call("GET", "/admin/balance/topups?anomaly=attention", admin)
+    ).json as { items: { topup: { id: string } }[]; total: number };
+    const { attention } = (await call("GET", "/admin/balance/waiting", admin))
+      .json as { attention: { topups: number } };
+    // The tab's number is what the list has.
+    expect(list.total).toBe(attention.topups);
+    return list.items.map((item) => item.topup.id);
+  };
+
+  it("takes a flagged one out of 待处理 with 处理好了, only for what the 站长 saw, and marks it again if Credit says so again", async () => {
+    const { admin, tester, credit, settingsVersion } = await openForTester();
+    const made = await topup(tester, settingsVersion, "30");
+    credit.pay(made.businessNo);
+    await recheck(admin, made.id);
+    credit.dispute(made.businessNo);
+    expect((await recheck(admin, made.id)).flag).toBe("reversed");
+    expect(await attentionIds(admin)).toContain(made.id);
+
+    const settle = (who: Actor, trouble: string) =>
+      call("POST", `/admin/balance/topups/${made.id}/settle`, who, { trouble });
+    expect((await settle(tester, "reversed")).status).toBe(403);
+    expect((await settle({ ...admin, csrf: "wrong" }, "reversed")).status).toBe(
+      403,
+    );
+    expect((await settle(admin, "whatever")).status).toBe(400);
+    // Another trouble than the one it has: look again first.
+    expect((await settle(admin, "mismatch")).status).toBe(409);
+    expect(await attentionIds(admin)).toContain(made.id);
+
+    const settled = await settle(admin, "reversed");
+    expect(settled.status).toBe(200);
+    // The mark alone: it stays 已到账 with the 🐟 it gave.
+    expect((settled.json as TopupJson).topup).toMatchObject({
+      status: "credited",
+      flag: null,
+      creditMinor: 2640,
+    });
+    expect((await settle(admin, "reversed")).status).toBe(200);
+    expect(await attentionIds(admin)).not.toContain(made.id);
+    const { checks } = (
+      await call("GET", `/admin/balance/topups/${made.id}`, admin)
+    ).json as { checks: { trigger: string; result: string }[] };
+    expect(checks.filter((check) => check.result === "settled")).toMatchObject([
+      { trigger: "admin" },
+    ]);
+    expect((await recheck(admin, made.id)).flag).toBe("reversed");
+  });
+
+  it("tells a 转入 taken back by its 扣回, so it is not taken back twice", async () => {
+    const { admin, tester, credit, settingsVersion } = await openForTester();
+    const made = await topup(tester, settingsVersion, "10");
+    credit.pay(made.businessNo);
+    await recheck(admin, made.id);
+    const read = async () =>
+      (
+        (await call("GET", `/admin/balance/topups/${made.id}`, admin)).json as {
+          deducted: { amountMinor: number } | null;
+        }
+      ).deducted;
+    expect(await read()).toBeNull();
+    await call("POST", `/admin/balance/users/${tester.id}/adjustments`, admin, {
+      requestId: crypto.randomUUID(),
+      direction: "deduct",
+      amount: "8.80",
+      reason: refundedReason(made.businessNo),
+    });
+    expect(await read()).toMatchObject({ amountMinor: 880 });
+  });
+
+  it("asks Credit with the platform app's key of now when the order's own is refused, and credits what was paid", async () => {
+    const { admin, tester, credit, settingsVersion } = await openForTester();
+    const made = await topup(tester, settingsVersion, "20");
+    credit.pay(made.businessNo);
+    credit.rekey("platform-secret-key-2");
+    // Neither key works yet: it waits for the 站长, not for good.
+    await recheck(admin, made.id);
+    expect(await attentionIds(admin)).toContain(made.id);
+    const { platformApp } = (
+      await call("GET", "/admin/balance/settings", admin)
+    ).json as { platformApp: { version: number } };
+    const saved = await call("PUT", "/admin/balance/platform-app", admin, {
+      requestId: crypto.randomUUID(),
+      version: platformApp.version,
+      label: "🐟额",
+      clientId: CLIENT_ID,
+      secret: "platform-secret-key-2",
+    });
+    expect(saved.status).toBe(200);
+    expect((await recheck(admin, made.id)).status).toBe("credited");
+    expect(await attentionIds(admin)).not.toContain(made.id);
+  });
+
+  it("clears the mark of one that arrives, by itself or by hand", async () => {
+    const { admin, tester, credit, settingsVersion } = await openForTester();
+    const marked = async (amount: string) => {
+      const made = await topup(tester, settingsVersion, amount);
+      await env.DB.prepare(
+        "UPDATE balance_topups SET flag='mismatch' WHERE id=?",
+      )
+        .bind(made.id)
+        .run();
+      return made;
+    };
+    const paid = await marked("10");
+    credit.pay(paid.businessNo);
+    expect(await recheck(admin, paid.id)).toMatchObject({
+      status: "credited",
+      flag: null,
+    });
+    const byHand = await marked("12");
+    const confirmed = await call(
+      "POST",
+      `/admin/balance/topups/${byHand.id}/confirm`,
+      admin,
+      { reason: "Credit 后台核对过" },
+    );
+    expect((confirmed.json as TopupJson).topup).toMatchObject({
+      status: "credited",
+      flag: null,
+    });
+    const ids = await attentionIds(admin);
+    expect(ids).not.toContain(paid.id);
+    expect(ids).not.toContain(byHand.id);
+  });
+
+  it("searches, narrows and opens 转入, 转出, 转账 and 调整, and counts what it finds", async () => {
+    const { admin, tester, credit, settingsVersion } = await openForTester();
+    const first = await topup(tester, settingsVersion, "10");
+    const second = await topup(tester, settingsVersion, "11");
+    credit.pay(first.businessNo);
+    await recheck(admin, first.id);
+    type Rows = {
+      items: { topup: { id: string; createdAt: number } }[];
+      nextCursor: string | null;
+      total?: number;
+    };
+    const list = async (query: string) =>
+      (await call("GET", `/admin/balance/topups?${query}`, admin)).json as Rows;
+    const ids = (rows: Rows) => rows.items.map((item) => item.topup.id);
+    const byName = await list(`q=${tester.username.toUpperCase()}`);
+    expect(ids(byName).sort()).toEqual([first.id, second.id].sort());
+    expect(byName.total).toBe(2);
+    expect(ids(await list(`q=@${tester.username}&state=credited`))).toEqual([
+      first.id,
+    ]);
+    expect(ids(await list(`q=${tester.externalId}&state=pending`))).toEqual([
+      second.id,
+    ]);
+    expect(ids(await list(`q=${second.businessNo}`))).toEqual([second.id]);
+    // A full id, in capitals as some tools copy it.
+    expect(ids(await list(`q=${second.id.toUpperCase()}`))).toEqual([
+      second.id,
+    ]);
+    // The order number Credit's own page shows.
+    const order = await env.DB.prepare(
+      "SELECT external_order_id FROM balance_topups WHERE id=?",
+    )
+      .bind(first.id)
+      .first<string>("external_order_id");
+    expect(ids(await list(`q=${order}&state=credited`))).toContain(first.id);
+    expect(ids(await list(`id=${first.id}&state=pending`))).toEqual([first.id]);
+    expect(
+      (await call("GET", "/admin/balance/topups?state=lost", admin)).status,
+    ).toBe(400);
+
+    // All of them, newest first across the three statuses, each once.
+    const all: Rows["items"] = [];
+    let cursor: string | null = null;
+    let total: number | undefined;
+    do {
+      const page: Rows = await list(
+        cursor ? `cursor=${encodeURIComponent(cursor)}` : "",
+      );
+      total ??= page.total;
+      all.push(...page.items);
+      cursor = page.nextCursor;
+    } while (cursor);
+    expect(total).toBe(all.length);
+    expect(new Set(all.map((item) => item.topup.id)).size).toBe(all.length);
+    const times = all.map((item) => item.topup.createdAt);
+    expect(times).toEqual([...times].sort((a, b) => b - a));
+
+    const reason = `补上 ${crypto.randomUUID().slice(0, 8)}`;
+    const adjusted = await call(
+      "POST",
+      `/admin/balance/users/${tester.id}/adjustments`,
+      admin,
+      {
+        requestId: crypto.randomUUID(),
+        direction: "add",
+        amount: "1.00",
+        reason,
+      },
+    );
+    // What they have now, for the rows that say it.
+    expect(adjusted.json).toMatchObject({
+      account: { availableMinor: 880 + 100, lockedMinor: 0 },
+    });
+    // 全部明细, by kind.
+    const records = async (filter: string) =>
+      (
+        (
+          await call(
+            "GET",
+            `/admin/balance/users/${tester.id}/records?filter=${filter}`,
+            admin,
+          )
+        ).json as { items: { type: string }[] }
+      ).items.map((item) => item.type);
+    expect(await records("topup")).toEqual(["topup", "topup"]);
+    expect(await records("adjustment")).toEqual(["adjustment"]);
+    expect(await records("all")).toHaveLength(3);
+    const adjustments = async (query: string) =>
+      (await call("GET", `/admin/balance/adjustments?${query}`, admin))
+        .json as { items: { reason: string }[]; total: number };
+    expect(await adjustments(`q=${encodeURIComponent(reason)}`)).toMatchObject({
+      items: [{ reason }],
+      total: 1,
+    });
+    expect(
+      await adjustments(`q=${tester.username}&state=deduct`),
+    ).toMatchObject({ items: [], total: 0 });
+    // Longer than the 50 bytes D1 takes in a LIKE: none, not a 500.
+    const long = encodeURIComponent("很长的一段原因或者昵称".repeat(4));
+    for (const list of ["topups", "withdrawals", "transfers", "adjustments"])
+      expect(
+        (await call("GET", `/admin/balance/${list}?q=${long}`, admin)).json,
+        list,
+      ).toMatchObject({ items: [], total: 0 });
+    for (const path of [
+      `transfers?q=${tester.username}&state=balance&type=key`,
+      `withdrawals?q=${tester.username}&state=sending&type=verify`,
+      `withdrawals?anomaly=attention&type=own`,
+    ])
+      expect(
+        (await call("GET", `/admin/balance/${path}`, admin)).json,
+      ).toMatchObject({ items: [], nextCursor: null, total: 0 });
+  });
+
+  it("splits what is held into 可用, 在红包里 and 转出中, and counts a day of it coming in", async () => {
+    const { admin, tester, credit, settingsVersion } = await openForTester();
+    type Overview = {
+      heldMinor: number;
+      availableMinor: number;
+      hongbaoMinor: number;
+      sending: { minor: number };
+      paying: { count: number };
+      recentTopupMinor: number;
+    };
+    const read = async () =>
+      (await call("GET", "/admin/balance/overview", admin)).json as Overview;
+    const today = async () =>
+      (
+        (await call("GET", "/admin/balance/flow", admin)).json as {
+          days: { topups: { count: number; minor: number }; day: number }[];
+        }
+      ).days;
+    const [before, daysBefore] = [await read(), await today()];
+    expect(daysBefore).toHaveLength(30);
+    const made = await topup(tester, settingsVersion, "10");
+    expect((await read()).paying.count).toBe(before.paying.count + 1);
+    credit.pay(made.businessNo);
+    await recheck(admin, made.id);
+    const after = await read();
+    expect(after).toMatchObject({
+      heldMinor: before.heldMinor + 880,
+      availableMinor: before.availableMinor + 880,
+      hongbaoMinor: before.hongbaoMinor,
+      recentTopupMinor: before.recentTopupMinor + 880,
+      paying: { count: before.paying.count },
+    });
+    expect(
+      after.availableMinor + after.hongbaoMinor + after.sending.minor,
+    ).toBe(after.heldMinor);
+    const was = daysBefore.at(-1)?.topups;
+    expect((await today()).at(-1)?.topups).toEqual({
+      count: (was?.count ?? 0) + 1,
+      minor: (was?.minor ?? 0) + 880,
     });
   });
 
@@ -1312,11 +1641,34 @@ describe("邀请", () => {
     expect((await call("GET", "/admin/balance/members", tester)).status).toBe(
       403,
     );
+    // Found by name, or by who brought them in.
+    const found = async (query: string) =>
+      (await call("GET", `/admin/balance/members?${query}`, admin)).json as {
+        items: { id: string }[];
+        total: number;
+      };
+    expect(await found(`q=@${friend.username}`)).toMatchObject({
+      items: [{ id: friend.id }],
+      total: 1,
+    });
+    expect(await found(`inviter=${tester.id}`)).toMatchObject({
+      items: [{ id: friend.id }],
+      total: 1,
+    });
+    expect(await found("q=nobody-of-that-name")).toMatchObject({
+      items: [],
+      total: 0,
+    });
+    expect(
+      await found(`q=${encodeURIComponent("很长的一个昵称".repeat(5))}`),
+    ).toMatchObject({ items: [], total: 0 });
     const list = await call("GET", "/admin/balance/invites", admin);
     expect((list.json as { items: unknown[] }).items).toContainEqual(
       expect.objectContaining({
         status: "accepted",
         inviter: expect.objectContaining({ username: tester.username }),
+        inviterId: tester.id,
+        acceptedUserId: friend.id,
       }),
     );
   });
@@ -1916,14 +2268,15 @@ describe("转入对所有人开放", () => {
       before: { topupOpenEnabled: false, creditVerifyEnabled: false },
       after: { topupOpenEnabled: true, creditVerifyEnabled: false },
     });
-    // Saved without it (a page from before the switch): left as it is.
+    // Saved without it (a page from before the switch): left as it is, and
+    // nothing changed is no new version.
     const { topupOpenEnabled: _left, ...older } = next;
     const kept = await call("PATCH", "/admin/balance/settings", admin, {
       ...older,
       expectedVersion: settingsVersion + 1,
     });
     expect(kept.json).toMatchObject({
-      settings: { version: settingsVersion + 2, topupOpenEnabled: true },
+      settings: { version: settingsVersion + 1, topupOpenEnabled: true },
     });
   });
 
@@ -2016,7 +2369,7 @@ describe("转入对所有人开放", () => {
     expect(error(owner).code).toBe("BALANCE_SELF");
     await env.DB.prepare(
       `INSERT INTO balance_topups (id,user_id,merchant_id,client_id,credential_version,business_no,debit_minor,fee_minor,credit_minor,fee_percent,settings_version,order_name,return_url,status,request_id,request_digest,created_at,updated_at)
-      SELECT lower(hex(randomblob(16))),?,id,client_id,1,'hb.lafi.sh_in_'||lower(hex(randomblob(16))),100,12,88,12,1,'x','x','unpaid',lower(hex(randomblob(16))),'d',?,?
+      SELECT lower(hex(randomblob(4))||'-'||hex(randomblob(2))||'-'||hex(randomblob(2))||'-'||hex(randomblob(2))||'-'||hex(randomblob(6))),?,id,client_id,1,'hb.lafi.sh_in_'||lower(hex(randomblob(16))),100,12,88,12,1,'x','x','unpaid',lower(hex(randomblob(16))),'d',?,?
       FROM merchants, (WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i+1 FROM n WHERE i<30) SELECT i FROM n)
       WHERE kind='platform' AND usage_status='current'`,
     )

@@ -17,7 +17,7 @@ import { isAwake, onAwakeChange } from "../../lib/awake";
 import { useCurrentParticipation } from "../../lib/claims";
 import {
   hongbaoOf,
-  luckOf,
+  mayTakeTitle,
   mineOf,
   passwordViewOf,
   publicViewOf,
@@ -32,6 +32,7 @@ import {
   publicSettled,
 } from "../../lib/live-state";
 import { participationKey } from "../../lib/participation-cache";
+import { usePayoutSummary } from "../../lib/payouts";
 import { useRosterList } from "../../lib/roster";
 import { useIdentity } from "../../lib/session";
 import { useBefore } from "../../lib/use-before";
@@ -129,8 +130,8 @@ type FollowedList = {
  * The 名单 after a change pushed or polled (someone new among the 名单入口's
  * faces, a draw that moved on, the end): stale, read when its 弹窗 opens.
  * Read again at once only for the sender; in an open 弹窗 at most once per
- * ROSTER_FOLLOW_MS; at the end or a draw's result, by a page whose own row
- * it shows (its 手气王 / 手气亡 on 我的结果), within ROSTER_END_SPREAD_MS.
+ * ROSTER_FOLLOW_MS; at the end or a draw's result, by a page whose own title
+ * (手气王 / 手气亡 on 我的结果) it may change, within ROSTER_END_SPREAD_MS.
  * Every open page reading it on every claim overloaded D1, and the claims
  * waited behind it (2026-11-04).
  */
@@ -142,13 +143,13 @@ function useRosterFollow(
     registrations,
     author,
     open,
-    shown,
+    titled,
   }: {
     claims: FollowedList | null;
     registrations: FollowedList | null;
     author: boolean;
     open: boolean;
-    shown: boolean;
+    titled: boolean;
   },
 ) {
   const client = useQueryClient();
@@ -208,7 +209,7 @@ function useRosterFollow(
       ? 0
       : open
         ? lastRead + ROSTER_FOLLOW_MS
-        : behind.endAt !== null && shown
+        : behind.endAt !== null && titled
           ? behind.endAt
           : null;
     if (at === null) return;
@@ -228,7 +229,7 @@ function useRosterFollow(
     lastRead,
     author,
     open,
-    shown,
+    titled,
     refetchClaims,
     refetchRegistrations,
   ]);
@@ -444,17 +445,24 @@ export function useHongbaoPageData(id: string) {
     registrations: registrationsEnabled ? registrations.query : null,
     author,
     open: rosterOpen,
-    // Their titles may change at the end: 手气王 is lost to a larger share,
-    // and only the first few (their row is in what was read) gain any.
-    shown:
-      claims.rows.some((row) => row.you) ||
-      luckOf(
-        claims.luck,
-        (
-          participationQuery.data?.claim ??
-          participationQuery.data?.registration?.claim
-        )?.id,
-      ).length > 0,
+    // Theirs may turn 手气王 or 手气亡 at the end, on whichever page of the
+    // 名单 it is. Equal shares (固定均分) have neither.
+    titled:
+      (activity?.reward?.mode !== "fixed" ||
+        (activity.raise?.count ?? 0) > 0) &&
+      mayTakeTitle(participationQuery.data, claims.rows),
+  });
+  // 发放情况 for its sender, once somebody took part (05 §3).
+  const payouts = usePayoutSummary(userId ?? "", id, {
+    enabled:
+      author &&
+      activity?.status !== "draft" &&
+      (activity?.rosterPreview?.length ?? 0) > 0,
+    changed: `${activity?.status}|${activity?.draw?.state ?? ""}|${(
+      activity?.rosterPreview ?? []
+    )
+      .map((person) => person.id)
+      .join(",")}`,
   });
   // At the end every 口令 shows: read them once more.
   const seenSettled = useRef(settled);
@@ -493,11 +501,14 @@ export function useHongbaoPageData(id: string) {
       waiting: participationQuery.data?.waiting ?? null,
       blocked: participationQuery.data?.blocked === true,
       author,
+      payouts,
     };
   }
   // What the live channel is for: the 红包 running, or timed to open (its
   // waiters counted, its opening heard: scheduled-opening §6), or after it
-  // a payment this person sees (theirs; for the sender, any in the 名单).
+  // a payment this person sees (theirs; for the sender, any of the 红包's,
+  // on whichever page of the 名单: only the first 20 were looked at, and
+  // their page stopped while the rest still waited).
   const timed =
     activity?.status === "draft" && activity.scheduledOpenAt !== undefined;
   const liveWant: LiveWant =
@@ -507,7 +518,8 @@ export function useHongbaoPageData(id: string) {
         ? "running"
         : (
               author
-                ? claims.rows.some((row) => paymentMoves(row.payment))
+                ? (payouts?.moving ?? 0) > 0 ||
+                  claims.rows.some((row) => paymentMoves(row.payment))
                 : participationOpen(participationQuery.data)
             )
           ? "waiting"

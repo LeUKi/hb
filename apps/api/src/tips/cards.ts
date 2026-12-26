@@ -375,12 +375,20 @@ export async function adminStopCard(
   if (!card) tipError(404, "TIP_CARD_NOT_FOUND", "没有找到这张打赏卡");
   const now = Date.now();
   // Its own time even when its owner had stopped it: the 管理记录 says when.
-  await env.DB.prepare(
+  // Once only: a second press on an old page would write over the first
+  // time and reason, which 操作记录 reads from this row.
+  const stopped = await env.DB.prepare(
     `UPDATE tip_cards SET stopped_at=?,stopped_by_admin_id=?,stop_reason=?,
-      version=version+1,updated_at=? WHERE id=?`,
+      version=version+1,updated_at=? WHERE id=? AND stopped_by_admin_id IS NULL`,
   )
     .bind(now, adminId, reason, now, card.id)
     .run();
+  if (stopped.meta.changes === 0)
+    tipError(
+      409,
+      "TIP_CARD_STOPPED_BY_ADMIN",
+      "这张卡已经停用过了，原来的原因没有变。",
+    );
 }
 
 /** 网站管理 · 用户: a person's 打赏卡 and their tips, given and received. */

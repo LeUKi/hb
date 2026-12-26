@@ -141,6 +141,10 @@ describe("persistent operational observations", () => {
           : vi.fn().mockResolvedValue(undefined),
       );
       const names = kinds.map((kind) => `isolation-${kind}`);
+      // A failure is told of for a day after, the last case's too.
+      await env.DB.prepare(
+        "DELETE FROM maintenance_runs WHERE job LIKE 'isolation-%'",
+      ).run();
       const log = vi.spyOn(console, "log").mockImplementation(() => undefined);
       const results = await runScheduledJobs(
         env.DB,
@@ -164,7 +168,11 @@ describe("persistent operational observations", () => {
         );
         expect(row).toMatchObject({
           status: kind === failedJob ? "failed" : "succeeded",
-          reason: kind === failedJob ? "job_failed" : null,
+          // Which kind of failure, never what it said (job-reason.ts).
+          reason:
+            kind === failedJob
+              ? expect.stringMatching(/^job_failed:\d+:other$/)
+              : null,
         });
         expect(row?.finished_at).toBeTypeOf("number");
       }
@@ -216,7 +224,11 @@ describe("persistent operational observations", () => {
     expect(saved.results).toEqual([
       { job: "payment_funds", status: "succeeded", reason: null },
       { job: "payment_resends", status: "succeeded", reason: null },
-      { job: "payment_withdrawals", status: "failed", reason: "job_failed" },
+      {
+        job: "payment_withdrawals",
+        status: "failed",
+        reason: expect.stringMatching(/^job_failed:\d+:other$/),
+      },
       { job: "payments", status: "succeeded", reason: null },
       { job: "points_payments", status: "succeeded", reason: null },
     ]);

@@ -4,12 +4,14 @@ import { claimCancelRoutes } from "./activities/cancel-routes";
 import { ActivityError } from "./activities/errors";
 import { hongbaoInfoRoutes } from "./activities/hongbao-info";
 import { pageIdentityRoutes } from "./activities/page-identity";
+import { pageRoutes } from "./activities/page-routes";
 import { participationRoutes } from "./activities/participation-routes";
 import { passwordRoutes } from "./activities/password-routes";
 import { raiseRoutes } from "./activities/raise-routes";
 import { ActivityValidationError, activityRoutes } from "./activities/routes";
 import { viewerRoutes } from "./activities/viewer-routes";
 import { activityImageRoutes } from "./activity-images/routes";
+import { adminGuard } from "./admin/guard";
 import { adminRoutes } from "./admin/routes";
 import { authRoutes } from "./auth/oauth";
 import { personalTokenRoutes } from "./auth/personal-token-routes";
@@ -61,6 +63,8 @@ export const app = new Hono<ApiContext>()
       "Retry-After": "60",
     });
   })
+  // 网站管理: the 站长 alone, for every route below (admin/guard.ts).
+  .use("/api/admin/*", adminGuard)
   .get("/api/health", (c) => c.json({ status: "ok" as const }))
   .route("/api", authRoutes)
   .route("/api", balanceAdminRoutes)
@@ -175,6 +179,8 @@ export type AppType = typeof app;
 // The viewer's own part of a 红包, the same way: 待发放's place in it
 // (docs/payout-line-design.md) was past the edge again.
 (app as unknown as Hono<ApiContext>).route("/api", participationRoutes);
+// 发放情况 and one's own place in the 名单, the same way.
+(app as unknown as Hono<ApiContext>).route("/api", pageRoutes);
 // 转入🐟额 (docs/claim-convert-design.md §7), the same way.
 (app as unknown as Hono<ApiContext>).route("/api", convertRoutes);
 // 加注 (docs/raise-design.md §7), the same way.

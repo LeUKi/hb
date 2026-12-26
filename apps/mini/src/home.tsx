@@ -286,7 +286,7 @@ function Joined({
                 item={item}
                 dense
                 onOpen={(row) => {
-                  liftCard(row, item.activityId);
+                  liftCard(row ?? null, item.activityId);
                   onOpen(item.activityId);
                 }}
               />

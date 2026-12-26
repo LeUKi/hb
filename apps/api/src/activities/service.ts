@@ -1,5 +1,6 @@
 import {
   ACTIVITY_LIMITS,
+  type ActivityEndReason,
   type ActivityHistoryFilters,
   type ActivityInput,
   type ActivityList,
@@ -39,7 +40,7 @@ import {
   type UpdateActivityInput,
   withShareCap,
 } from "@hb/contracts";
-import { and, desc, eq, isNull, lt, or, sql } from "drizzle-orm";
+import { and, eq, inArray, isNull, sql } from "drizzle-orm";
 import { seedCommitment } from "../../../../kit/runtime/index.mjs";
 import {
   balanceOpeningBlocked,
@@ -55,7 +56,7 @@ import type { ApiBindings } from "../env";
 import { passedCheck, requireCodeHongbao } from "../judge/check";
 import { migrateJudgesOf } from "../judge/judges";
 import { keyNamesOf, saveKeysStatement } from "../judge/keys";
-import { ledgerPool, withPoolLeft } from "../judge/ledger";
+import { ledgerPool } from "../judge/ledger";
 import {
   CODE_OPENING_ALLOWED,
   codeOpeningBlocked,
@@ -143,7 +144,7 @@ import {
   activityListFields,
   activityListStatusSql,
   historyStatusCounts,
-  historyStatusFilterSql,
+  historyStatusKeeps,
   historyStatusTotal,
   rewardFilterSql,
 } from "./history-query";
@@ -155,7 +156,13 @@ import {
   publicDrawProof,
   sealQueue,
 } from "./random-proof";
+import {
+  recordSearch,
+  recordSearchScope,
+  recordSearchSql,
+} from "./record-search";
 import { raiseFaces, rosterPreview } from "./roster-preview";
+import { withSentStates } from "./sent-states";
 import {
   type ActivityRow,
   activityWriteGuard,
@@ -431,8 +438,7 @@ export function projectActivitySummary(row: ActivityRow): ActivitySummary {
     ...activityPointsOf(row),
     ...(row.paymentMode ? { paymentMode: row.paymentMode } : {}),
     ...(drawSummary(row) ? { draw: drawSummary(row) } : {}),
-    ...(row.endReason === "stopped" ? { stopped: true as const } : {}),
-    ...(row.endReason === "funds" ? { fundsStopped: true as const } : {}),
+    ...endingOf(row),
     ...scheduleOf(row),
     // 加注, for its sender, 模糊 or not (docs/raise-design.md §3.6).
     ...(row.raiseCount > 0
@@ -444,6 +450,19 @@ export function projectActivitySummary(row: ActivityRow): ActivitySummary {
           },
         }
       : {}),
+  };
+}
+
+/**
+ * Why it ended, as stored when it did: pages guessed it from the deadline,
+ * and named a 红包 ended early 已过期 once that had passed (redesign 07 §1).
+ * `stopped` and `fundsStopped` stay for the pages that read them.
+ */
+export function endingOf(row: { endReason: ActivityEndReason | null }) {
+  return {
+    ...(row.endReason ? { endReason: row.endReason } : {}),
+    ...(row.endReason === "stopped" ? { stopped: true as const } : {}),
+    ...(row.endReason === "funds" ? { fundsStopped: true as const } : {}),
   };
 }
 
@@ -855,8 +874,7 @@ export function projectPublicActivity(
         }
       : {}),
     ...(config.scope ? { scope: publicScope(config.scope) } : {}),
-    ...(row.endReason === "stopped" ? { stopped: true as const } : {}),
-    ...(row.endReason === "funds" ? { fundsStopped: true as const } : {}),
+    ...endingOf(row),
     // 附带网页: not once the 站长 stopped it; the switch is the reader's
     // (withPageSwitch).
     ...(config.pageUrl && row.pageStoppedAt === null
@@ -887,7 +905,8 @@ export async function listActivities(
 ): Promise<ActivityList> {
   const type = filters.type ?? "all";
   const status = filters.status ?? "all";
-  const scope = `author:${authorId}:${type}:${status}`;
+  const search = recordSearch(filters.q, env.APP_ORIGIN);
+  const scope = `author:${authorId}:${type}:${status}${recordSearchScope(search)}`;
   let before: { createdAt: number; id: string; scope?: string } | undefined;
   if (cursor) {
     try {
@@ -906,55 +925,75 @@ export async function listActivities(
     }
   }
   const db = createDb(env.DB);
-  const state = activityListStatusSql();
-  const base = and(
-    eq(activities.authorId, authorId),
-    isNull(activities.deletedAt),
-    rewardFilterSql(type),
-  );
-  const counts = await db
-    .select({ status: state, count: sql<number>`COUNT(*)` })
-    .from(activities)
-    .where(base)
-    .groupBy(state);
-  const statusCounts = historyStatusCounts(counts);
-  const rows = await db
-    .select()
+  // Newest opened first (a draft: newest made): one open for days after it
+  // was written stood under those opened since. That order has no index, so
+  // every one of the author's is read once here, for its place and for the
+  // counts, which read them all before too; then the page's 20 in full.
+  const mine = await db
+    .select({
+      id: activities.id,
+      at: sql<number>`COALESCE(${activities.openedAt}, ${activities.createdAt})`,
+      status: activityListStatusSql(),
+    })
     .from(activities)
     .where(
       and(
-        base,
-        historyStatusFilterSql(state, status),
-        before
-          ? or(
-              lt(activities.createdAt, before.createdAt),
-              and(
-                eq(activities.createdAt, before.createdAt),
-                lt(activities.id, before.id),
-              ),
-            )
-          : undefined,
+        eq(activities.authorId, authorId),
+        isNull(activities.deletedAt),
+        rewardFilterSql(type),
+        recordSearchSql(search),
       ),
+    );
+  const statusCounts = historyStatusCounts(
+    mine.map((row) => ({ status: row.status, count: 1 })),
+  );
+  const newestFirst = (
+    a: { at: number; id: string },
+    b: { at: number; id: string },
+  ) => b.at - a.at || (a.id < b.id ? 1 : a.id > b.id ? -1 : 0);
+  const after = before && { at: before.createdAt, id: before.id };
+  const listed = mine
+    .filter(
+      (row) =>
+        historyStatusKeeps(row.status, status) &&
+        (!after || newestFirst(after, row) < 0),
     )
-    .orderBy(desc(activities.createdAt), desc(activities.id))
-    .limit(21);
-  const page = rows.slice(0, 20);
+    .sort(newestFirst);
+  const page = listed.slice(0, 20);
   const last = page.at(-1);
+  const rows = page.length
+    ? await db
+        .select()
+        .from(activities)
+        .where(
+          inArray(
+            activities.id,
+            page.map((row) => row.id),
+          ),
+        )
+    : [];
+  const byId = new Map(rows.map((row) => [row.id, row]));
   return {
-    items: await withPoolLeft(
+    items: await withSentStates(
       env,
-      page.map((row) => {
+      authorId,
+      page.flatMap(({ id }) => {
+        const row = byId.get(id);
+        if (!row) return [];
         const summary = projectActivitySummary(row);
-        return { ...summary, ...activityListFields(row, summary.status) };
+        return [
+          {
+            row,
+            item: { ...summary, ...activityListFields(row, summary.status) },
+          },
+        ];
       }),
     ),
     total: historyStatusTotal(statusCounts, status),
     statusCounts,
     nextCursor:
-      rows.length > 20 && last
-        ? btoa(
-            JSON.stringify({ createdAt: last.createdAt, id: last.id, scope }),
-          )
+      listed.length > 20 && last
+        ? btoa(JSON.stringify({ createdAt: last.at, id: last.id, scope }))
         : null,
   };
 }

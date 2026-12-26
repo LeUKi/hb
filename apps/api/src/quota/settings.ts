@@ -79,6 +79,13 @@ export async function updateShareQuotaSettings(
 ) {
   const { expectedVersion, ...next } = input;
   const previous = await readShareQuotaSettings(env);
+  // As it was: no new version, nothing in 操作记录. A version since passed
+  // still comes back as a conflict below.
+  if (
+    previous.version === expectedVersion &&
+    snapshot(previous) === snapshot(next)
+  )
+    return previous;
   try {
     await env.DB.batch([
       env.DB.prepare(`SELECT json(CASE WHEN EXISTS(
@@ -115,7 +122,7 @@ export async function updateShareQuotaSettings(
       throw new ActivityError(
         409,
         "SHARE_QUOTA_SETTINGS_CONFLICT",
-        "发放份数的设置已经变了，请刷新后再试。当前输入已保留。",
+        "保存没有完成：这里刚在别处改过。你的输入还在，确认后再保存一次。",
       );
     throw error;
   }

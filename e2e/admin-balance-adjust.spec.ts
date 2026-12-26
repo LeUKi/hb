@@ -82,6 +82,7 @@ test("调整🐟额：没收到结果时，关掉再打开、再按一次还是�
               merchants: 0,
               paymentTasks: 0,
             },
+            lastSeenAt: Date.now(),
             amounts: { sent: "0.00", received: "0.00" },
             tips: {
               cards: [],
@@ -114,6 +115,12 @@ test("调整🐟额：没收到结果时，关掉再打开、再按一次还是�
               reason: "活动补发",
               createdAt: Date.now(),
             },
+            account: {
+              availableMinor: 500 * (sent.length - 1),
+              lockedMinor: 0,
+              withdrawingMinor: 0,
+              unclaimedMinor: 0,
+            },
           },
         });
       }
@@ -137,7 +144,7 @@ test("调整🐟额：没收到结果时，关掉再打开、再按一次还是�
     },
   );
 
-  await openApp(page, "/admin/users");
+  await openApp(page, "/admin/users?part=fish");
   await page.getByRole("button", { name: /小满/ }).click();
   const pane = page.getByRole("complementary", { name: "详情" });
   await pane.getByRole("button", { name: "调整🐟额" }).click();
@@ -164,11 +171,21 @@ test("调整🐟额：没收到结果时，关掉再打开、再按一次还是�
   await expect(adjust).toHaveCount(0);
   expect(sent).toHaveLength(2);
   expect(sent[1]).toEqual(sent[0]);
+  // The row beside it says what they have now, with no reload.
+  await expect(page.getByRole("button", { name: /小满 @/ })).toContainText(
+    "5.00",
+  );
 
-  // A new 补加 afterwards is a new request.
+  // A new 补加 afterwards is a new request. What they will have is said
+  // before it is pressed, and a much larger number than usual stands out.
   await pane.getByRole("button", { name: "调整🐟额" }).click();
   await expect(adjust.getByLabel("数量")).toHaveValue("");
+  await adjust.getByLabel("数量").fill("20000");
+  await expect(adjust.getByText(/可用 0\.00 →/)).toContainText("20000.00");
+  await expect(adjust.getByText(/有没有多打一个 0/)).toBeVisible();
   await adjust.getByLabel("数量").fill("5");
+  await expect(adjust.getByText(/有没有多打一个 0/)).toHaveCount(0);
+  await expect(adjust.getByText(/可用 0\.00 →/)).toContainText("5.00");
   await adjust.getByLabel("原因").fill("活动补发");
   await adjust.getByRole("button", { name: "补加" }).last().click();
   await expect(adjust).toHaveCount(0);

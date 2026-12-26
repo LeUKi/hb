@@ -41,6 +41,34 @@ export function expiryLabel(at: string) {
   return `${dayOf(time)} ${clock(time)}`;
 }
 
+/** How near its end an 额度包 is said outside its window, in days. */
+const PACK_ENDING_DAYS = 3;
+
+/**
+ * The 份 in 额度包 about to be lost: what ends on the first day any does,
+ * within 3 days, and that day (今天 21:24, or 12 月 28 日). `whole`: they
+ * are all that is left. Null while none ends so soon.
+ */
+export function packsEnding(quota: LimitedShareQuota, now = Date.now()) {
+  const kept = quota.packs
+    .map((pack) => ({ left: pack.left, at: new Date(pack.expiresAt) }))
+    .filter((pack) => pack.at.getTime() > now && pack.left > 0)
+    .sort((a, b) => a.at.getTime() - b.at.getTime());
+  const first = kept[0]?.at;
+  if (!first || first.getTime() - now > PACK_ENDING_DAYS * DAY_MS) return null;
+  const sameDay = kept.filter(
+    (pack) => pack.at.toDateString() === first.toDateString(),
+  );
+  return {
+    shares: sameDay.reduce((sum, pack) => sum + pack.left, 0),
+    whole: sameDay.length === kept.length,
+    when:
+      first.toDateString() === new Date(now).toDateString()
+        ? `今天 ${clock(first)} `
+        : dayOf(first),
+  };
+}
+
 /** What is about to take 份: a form's, or a 加注's. */
 export type SharesAsked = {
   shares: number;

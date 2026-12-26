@@ -352,6 +352,8 @@ describe("转账 to 🐟额", () => {
     const { transfer } = made.json as TransferJson;
     expect(transfer).toMatchObject({
       direction: "out",
+      purpose: "transfer",
+      shares: null,
       destination: "balance",
       amountMinor: 1234,
       status: "sent",
@@ -502,11 +504,13 @@ describe("转账 to 🐟额", () => {
 
   it("refuses entries that do not match their 转账, and keeps 转账 as they are", async () => {
     const { admin, sender, friend } = await openTransfers();
-    const before = (
-      (await call("GET", "/admin/balance/overview", admin)).json as {
-        today: { transfers: number; transferredMinor: number };
-      }
-    ).today;
+    const today = async () =>
+      (
+        (await call("GET", "/admin/balance/flow", admin)).json as {
+          days: { transfers: { count: number; minor: number } }[];
+        }
+      ).days.at(-1)?.transfers;
+    const before = await today();
     const made = await call("POST", "/me/balance/transfers", sender, {
       requestId: crypto.randomUUID(),
       ...to(friend),
@@ -532,13 +536,11 @@ describe("转账 to 🐟额", () => {
         .bind(transfer.id)
         .run(),
     ).rejects.toThrow(/permanent/);
-    const overview = await call("GET", "/admin/balance/overview", admin);
-    expect(overview.json).toMatchObject({
-      mismatches: 0,
-      today: {
-        transfers: before.transfers + 1,
-        transferredMinor: before.transferredMinor + 200,
-      },
+    const checked = await call("GET", "/admin/balance/ledger-check", admin);
+    expect(checked.json).toMatchObject({ count: 0 });
+    expect(await today()).toEqual({
+      count: (before?.count ?? 0) + 1,
+      minor: (before?.minor ?? 0) + 200,
     });
   });
 
@@ -671,10 +673,90 @@ describe("转账 to a Credit account", () => {
       status: "sent",
     });
     expect(await account(sender.id)).toEqual({ available: 4000, locked: 0 });
-    // Not a 转出 in 明细, and nothing in the recipient's 🐟额.
-    const records = await call("GET", "/me/balance?filter=withdrawal", sender);
-    expect((records.json as { items: unknown[] }).items).toEqual([]);
+    // One line in 明细, the 转账; 转出 has it too, still as the 转账.
+    for (const filter of ["all", "withdrawal", "transfer"]) {
+      const records = await call("GET", `/me/balance?filter=${filter}`, sender);
+      const items = (
+        records.json as { items: { type: string; transfer?: { id: string } }[] }
+      ).items.filter((item) => item.type !== "adjustment");
+      expect(items).toEqual([
+        expect.objectContaining({
+          type: "transfer",
+          transfer: expect.objectContaining({ id: transfer.id }),
+        }),
+      ]);
+    }
+    // Nothing in the recipient's 🐟额.
     expect(await account(friend.id)).toBeNull();
+  });
+
+  it("pages 转出 with the 转账 to others' Credit accounts in it, each once", async () => {
+    const { sender, friend, settingsVersion } = await openTransfers();
+    const { token } = await newKey(sender);
+    const own = async () => {
+      const made = await call("POST", "/me/balance/withdrawals", sender, {
+        requestId: crypto.randomUUID(),
+        settingsVersion,
+        by: "debit",
+        amount: "1.00",
+      });
+      expect(made.status).toBe(200);
+    };
+    const others = async (prefix: string, count: number) => {
+      const sent = await open("POST", "/balance/transfers/batch", token, {
+        transfers: Array.from({ length: count }, (_, index) => ({
+          outTransferNo: `${prefix}-${index}`,
+          ...to(friend),
+          destination: "credit",
+          amount: "1.00",
+        })),
+      });
+      expect(sent.status).toBe(200);
+    };
+    await own();
+    await others("a", 12);
+    await own();
+    await others("b", 9);
+    const expected = (
+      await env.DB.prepare(
+        `SELECT COALESCE(t.id,w.id) AS id FROM balance_withdrawals w
+          LEFT JOIN balance_transfers t ON t.withdrawal_id=w.id
+        WHERE w.user_id=? ORDER BY w.created_at DESC,w.id DESC`,
+      )
+        .bind(sender.id)
+        .all<{ id: string }>()
+    ).results.map((row) => row.id);
+    expect(expected).toHaveLength(23);
+    const seen: string[] = [];
+    const wide: string[] = [];
+    let cursor: string | null = null;
+    do {
+      const query = new URLSearchParams({ filter: "withdrawal" });
+      if (cursor) query.set("cursor", cursor);
+      const page = (await call("GET", `/me/balance?${query}`, sender)).json as {
+        items: {
+          type: string;
+          transfer?: { id: string };
+          withdrawal?: { id: string };
+        }[];
+        nextCursor: string | null;
+      };
+      for (const item of page.items)
+        seen.push(item.transfer?.id ?? item.withdrawal?.id ?? item.type);
+      cursor = page.nextCursor;
+    } while (cursor);
+    expect(seen).toEqual(expected);
+    // Looked up by the 转出 of one page, not among every 转账.
+    const plan = await env.DB.prepare(
+      "EXPLAIN QUERY PLAN SELECT * FROM balance_transfers WHERE withdrawal_id IN (?,?)",
+    )
+      .bind("a", "b")
+      .all<{ detail: string }>();
+    for (const { detail } of plan.results)
+      if (/^(SCAN|SEARCH) balance_transfers\b/.test(detail)) wide.push(detail);
+    expect(wide).toEqual([
+      expect.stringMatching(/balance_transfers_withdrawal_unique/),
+    ]);
   });
 
   it("leaves a 🐟额红包's lock check alone once a 转出 has been taken", async () => {
@@ -721,8 +803,8 @@ describe("转账 to a Credit account", () => {
           )
         ).json,
     ).toMatchObject({ transfer: { status: "sent" } });
-    const overview = await call("GET", "/admin/balance/overview", admin);
-    expect(overview.json).toMatchObject({ mismatches: 0 });
+    const checked = await call("GET", "/admin/balance/ledger-check", admin);
+    expect(checked.json).toMatchObject({ count: 0 });
   });
 
   it("gives the 🐟 back when Credit refuses the recipient", async () => {

@@ -129,6 +129,8 @@ export const pointsKeys = {
     ["points", "detail", id, userId ?? "guest"] as const,
   mine: (userId: string) => ["points", userId, "mine"] as const,
   own: (userId: string, id: string) => ["points", userId, "own", id] as const,
+  trend: (userId: string, id: string) =>
+    ["points", userId, "trend", id] as const,
   balance: (userId: string, id: string) =>
     ["points", userId, "balance", id] as const,
   admin: ["points", "admin"] as const,
@@ -324,7 +326,16 @@ export function usePointsKeyActions(userId: string, systemId: string) {
           `me/points/${encodeURIComponent(systemId)}/key`,
           { key },
         ),
-      onSuccess: settle,
+      onSuccess: () => {
+        // 没填密钥 was read before this one was pasted: not what to show
+        // while its own balance is read.
+        const queryKey = pointsKeys.balance(userId, systemId);
+        if (
+          queryClient.getQueryData<PointsBalance>(queryKey)?.kind === "no_key"
+        )
+          queryClient.getQueryCache().find({ queryKey })?.reset();
+        settle();
+      },
     }),
     remove: useMutation({
       mutationFn: () =>
@@ -338,6 +349,8 @@ export function usePointsKeyActions(userId: string, systemId: string) {
 }
 
 export type AdminPointsRow = PointsOwnerView & {
+  /** The adder, by this site's id: 用户's detail opens with it. */
+  ownerId: string;
   ownerUsername: string;
   missedInRow: number;
   today: {
@@ -348,6 +361,7 @@ export type AdminPointsRow = PointsOwnerView & {
   };
   openHongbao: number;
   unseenChanges: number;
+  /** Payouts with no known result: the ones the 站长 has to settle. */
   attention: number;
   /** 发放质量 (§17): the last 7 days and the last 24 hours. */
   week: PayoutQuality;
@@ -413,8 +427,31 @@ export function useAdminPointsUsage(id: string) {
   });
 }
 
-/** 发红包的人 (§17 第二批): one row a sender, the most in 7 days first. */
+/**
+ * The issuer's own 近 14 天走势. It counts 14 days of payouts and calls, so
+ * it is read as the page opens and by nothing else: not on coming back to
+ * the window, nor with 刷新.
+ */
+export function useOwnPointsTrend(userId: string, id: string) {
+  return useQuery({
+    queryKey: pointsKeys.trend(userId, id),
+    queryFn: ({ signal }) =>
+      get<{ trend: PointsTrendDay[] }>(
+        `me/points/${encodeURIComponent(id)}/trend`,
+        signal,
+      ),
+    enabled: userId !== "" && id !== "",
+    staleTime: 5 * 60_000,
+    refetchOnWindowFocus: false,
+    refetchOnReconnect: false,
+    retry: false,
+  });
+}
+
+/** 红包作者 (§17 第二批): one row a sender, the most in 7 days first. */
 export type PointsSender = {
+  /** Only in the 站长's list. */
+  userId?: string;
   username: string;
   hongbao: number;
   open: number;
@@ -439,23 +476,8 @@ export function useAdminPointsEvents(id: string) {
   });
 }
 
-export type AdminPayout = {
-  id: string;
-  activityId: string;
-  title: string;
-  recipientUsername: string;
-  amountMinor: number;
-  outTradeNo: string;
-  status: string;
-  reason: string | null;
-  attempts: number;
-  misses: number;
-  createdAt: number;
-  updatedAt: number;
-};
-
 export type AdminPointsDetail = {
-  system: PointsOwnerView & { ownerUsername: string };
+  system: PointsOwnerView & { ownerId: string; ownerUsername: string };
   tests: SelfTestRun[];
   changes: {
     id: string;
@@ -466,9 +488,6 @@ export type AdminPointsDetail = {
     seenAt: number | null;
     username: string;
   }[];
-  attention: AdminPayout[];
-  failures: { reason: string; count: number }[];
-  recentFailures: AdminPayout[];
 };
 
 export function useAdminPoints() {
@@ -599,7 +618,34 @@ export type PayoutRecord = {
   createdAt: number;
   updatedAt: number;
   doneAt: number | null;
+  /** Only in the 站长's records: the people by this site's id, and whether
+   * the 红包 has been deleted since (网站管理 has no page for it then). */
+  recipientUserId?: string;
+  authorId?: string;
+  activityDeleted?: boolean;
 };
+
+/** Whose side stopped a payout: 要留意的's filter (§7). */
+export type PayoutCause = "no_recipient" | "not_allowed" | "issuer" | "other";
+
+/** The issuer answered against the protocol, or did not answer. */
+const issuerReasons = new Set([
+  "bad_request",
+  "conflict",
+  "network",
+  "mismatch",
+]);
+
+/** 发放中断 is this site's own (its runs died), so it is 其他. */
+export function payoutCauseOf({
+  reason,
+}: Pick<PayoutRecord, "reason">): PayoutCause {
+  if (reason === "no_recipient" || reason === "not_allowed") return reason;
+  return issuerReasons.has(reason ?? "") ? "issuer" : "other";
+}
+
+/** The most each list holds (points/records.ts). */
+export const RECORDS_MAX = { attention: 100, search: 50, senders: 100 };
 
 type Sum = { count: number; amountMinor: number };
 type Totals = Record<"confirmed" | "waiting", Sum> & {
@@ -613,6 +659,8 @@ export type HongbaoRecord = {
   id: string;
   title: string;
   authorUsername: string;
+  /** Only in the 站长's records. */
+  authorId?: string;
   openedAt: number;
   endedAt: number | null;
   deleted: boolean;
@@ -629,6 +677,29 @@ export type CallRecord = {
   ms: number;
   at: number;
   outTradeNo: string | null;
+};
+
+export const callKinds: Record<CallRecord["kind"], string> = {
+  balance: "查余额",
+  transfer: "发放",
+  query: "查单",
+};
+
+/** What the issuer answered, or why there was no answer to read. */
+export const callResults: Record<string, string> = {
+  ok: "成功",
+  insufficient: "余额不够",
+  no_recipient: "找不到收款人",
+  not_allowed: "不允许",
+  key_invalid: "密钥无效",
+  bad_request: "参数不对",
+  conflict: "单号冲突",
+  not_found: "没有这一笔",
+  "missed:timeout": "10 秒没回复",
+  "missed:network": "连不上",
+  "missed:redirect": "接口跳转到了别的地址",
+  "missed:too_large": "回复超过 64 KB",
+  "missed:invalid": "回复的格式不对",
 };
 
 const recordsPath = (scope: RecordsScope, id: string, query: string) =>
@@ -649,7 +720,7 @@ export function useRecordsOverview(scope: RecordsScope, id: string) {
   });
 }
 
-/** 发红包的人 (§17 第二批): who sends with it, at most 100. */
+/** 红包作者 (§17 第二批): who sends with it, at most 100. */
 export function useSenderRecords(scope: RecordsScope, id: string) {
   return useQuery({
     queryKey: [...pointsKeys.records(scope, id), "senders"],
@@ -662,14 +733,25 @@ export function useSenderRecords(scope: RecordsScope, id: string) {
   });
 }
 
-/** The system's 红包, the latest opened first, 20 at a time. */
-export function useHongbaoRecords(scope: RecordsScope, id: string) {
+/**
+ * The system's 红包 (`open`: only those still running), the latest opened
+ * first, 20 at a time.
+ */
+export function useHongbaoRecords(
+  scope: RecordsScope,
+  id: string,
+  open = false,
+) {
   return useInfiniteQuery({
-    queryKey: [...pointsKeys.records(scope, id), "hongbao"],
+    queryKey: [...pointsKeys.records(scope, id), "hongbao", open],
     initialPageParam: null as string | null,
     queryFn: ({ pageParam, signal }) =>
       get<{ items: HongbaoRecord[]; next: string | null }>(
-        recordsPath(scope, id, `kind=hongbao${after(pageParam)}`),
+        recordsPath(
+          scope,
+          id,
+          `kind=hongbao${open ? "&open=1" : ""}${after(pageParam)}`,
+        ),
         signal,
       ),
     getNextPageParam: (last) => last.next,
@@ -677,7 +759,7 @@ export function useHongbaoRecords(scope: RecordsScope, id: string) {
   });
 }
 
-/** One 红包's payouts, 20 at a time. */
+/** One 红包's payouts, 20 at a time; another filter keeps the old rows. */
 export function useHongbaoPayouts(
   scope: RecordsScope,
   id: string,
@@ -703,6 +785,7 @@ export function useHongbaoPayouts(
       ),
     getNextPageParam: (last) => last.next,
     enabled: id !== "" && hongbaoId !== "",
+    placeholderData: keepPreviousData,
   });
 }
 
@@ -740,5 +823,6 @@ export function useCallRecords(
       ),
     getNextPageParam: (last) => last.next,
     enabled: id !== "",
+    placeholderData: keepPreviousData,
   });
 }

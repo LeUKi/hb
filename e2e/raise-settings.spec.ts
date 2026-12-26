@@ -337,7 +337,7 @@ const admin: MockUser = {
 };
 
 test.describe("网站管理的加注", () => {
-  test("🐟额设置里“加注”在“🐟额红包”下面，打开后保存，发出去的带 raiseEnabled", async ({
+  test("网站设置里“加注”在“🐟额红包”下面，打开后保存，发出去的带 raiseEnabled", async ({
     page,
   }) => {
     await mockSession(page, admin);
@@ -401,12 +401,12 @@ test.describe("网站管理的加注", () => {
         },
       });
     });
-    await openApp(page, "/admin/settings");
-    const fish = page.getByRole("region", { name: "🐟额" });
+    await openApp(page, "/admin/settings?part=hongbao");
+    const fish = page.getByRole("region", { name: "红包和打赏" });
     await expect(
       fish.getByRole("switch", { name: "🐟额红包" }),
     ).toHaveAccessibleDescription(
-      "开着时，🐟额里有可用的人能用🐟额发红包。关掉后不能新建、开放，也不能加注，已经开放的照常能领、照常退回。",
+      "开着时，有可用🐟的人能用🐟额发红包。关掉后不能新建、开放，也不能加注，已经开放的照常能领、照常退回。",
     );
     await expect(
       fish.getByRole("switch", { name: /^(🐟额红包|加注)$/ }).nth(1),
@@ -417,8 +417,8 @@ test.describe("网站管理的加注", () => {
       "开着时，红包作者能在🐟额红包上打开“允许加注”，也能给自己的🐟额红包加注。关掉后不能再加注，已经加的不变，红包照常领、照常退回。",
     );
     await toggle.click();
-    await fish.getByRole("button", { name: "保存🐟额设置" }).click();
-    await expect(fish.getByText("已保存，立即生效")).toBeVisible();
+    await fish.getByRole("button", { name: "保存设置" }).click();
+    await expect(fish.getByText("已保存，马上生效")).toBeVisible();
     expect(sent).toEqual([expect.objectContaining({ raiseEnabled: true })]);
     await expect(toggle).toHaveAttribute("aria-checked", "true");
   });
@@ -501,6 +501,7 @@ test("用户的🐟额明细：自己加的写“加注”，红包收到的写�
               merchants: 0,
               paymentTasks: 0,
             },
+            lastSeenAt: Date.now(),
             amounts: { sent: "0.00", received: "0.00" },
             tips: {
               cards: [],
@@ -540,7 +541,7 @@ test("用户的🐟额明细：自己加的写“加注”，红包收到的写�
         },
       }),
   );
-  await openApp(page, "/admin/users");
+  await openApp(page, "/admin/users?part=fish");
   await page.getByRole("button", { name: /小满/ }).click();
   const pane = page.getByRole("complementary", { name: "详情" });
   const rows = pane.getByRole("listitem");

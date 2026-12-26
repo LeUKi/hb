@@ -21,7 +21,7 @@ import { getOptionalSession, requireAuth } from "../auth/session";
 import type { ApiContext } from "../env";
 import { globalRedemptionObject } from "../runtime/objects";
 import { listSquare, listTopic } from "./service";
-import { getStatistics } from "./statistics";
+import { attemptFilter, getStatistics } from "./statistics";
 
 const cursorQuery = validator("query", (value): { cursor?: string } => {
   if (value.cursor !== undefined && typeof value.cursor !== "string")
@@ -228,6 +228,9 @@ export const discoveryRoutes = new Hono<ApiContext>()
         c.req.param("id"),
         session.user.id,
         c.req.valid("query").cursor,
+        // Read here and not in the validator: one more field in its type is
+        // past what TypeScript instantiates (app.ts, TS2589).
+        attemptFilter(c.req.query("filter")),
       ),
     );
   });

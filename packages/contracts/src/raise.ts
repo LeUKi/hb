@@ -10,6 +10,7 @@ import {
   type ActivityAuthor,
   type ActivityStatus,
   type LdcMoney,
+  type ParticipationMode,
 } from "./index";
 import { amountToMinor, formatAmount, moneySchema } from "./payments";
 import type { PublicUserProfile } from "./profile";
@@ -136,6 +137,8 @@ export type MyRaise = {
     id: string;
     title: string;
     status: ActivityStatus;
+    /** Absent from an older answer. A 代码判定红包 is drawn as one. */
+    participationMode?: ParticipationMode;
     author: ActivityAuthor;
   };
 };

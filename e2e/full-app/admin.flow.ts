@@ -49,7 +49,7 @@ test("网站管理：全站的红包和用户，改尝试间隔记进操作记�
 
   await page.goto("/admin");
   await waitForBoot(page);
-  await expect(page.getByText(/每 30 秒自动刷新$/)).toBeVisible();
+  await expect(page.getByText(/每 30 秒自动刷新。$/)).toBeVisible();
   await expect(page.getByText("真实红包开放")).toBeVisible();
 
   // The draft, found by its title; its detail counts the 口令 it has.
@@ -59,8 +59,9 @@ test("网站管理：全站的红包和用户，改尝试间隔记进操作记�
   await expect(row).toContainText("草稿");
   await row.click();
   const pane = page.getByRole("complementary", { name: "详情" });
-  await expect(pane.getByText("口令 2 个 · 关闭首页领取")).toBeVisible();
-  await expect(pane.getByText("0 笔 · 未确认 0 · 发放异常 0")).toBeVisible();
+  await expect(pane.getByText("口令 2 个，已关闭首页领取")).toBeVisible();
+  // Nobody can have claimed it: nothing is sent.
+  await expect(pane.getByRole("region", { name: "发放" })).toHaveCount(0);
 
   // The author is on the admin list, shown and not switchable.
   await tab("用户");
@@ -79,17 +80,19 @@ test("网站管理：全站的红包和用户，改尝试间隔记进操作记�
   const next = before.homeIntervalSeconds + 1;
   try {
     await tab("网站设置");
-    await page.getByRole("textbox", { name: "首页" }).fill(String(next));
-    // 私信通知的间隔 below has its own 保存设置.
     await page
-      .locator("form")
-      .filter({ has: page.getByRole("textbox", { name: "首页" }) })
-      .getByRole("button", { name: "保存设置" })
+      .getByRole("navigation", { name: "设置分组" })
+      .getByRole("button", { name: /口令尝试间隔/ })
       .click();
-    await expect(page.getByText("已保存，立即生效")).toBeVisible();
+    const intervals = page.getByRole("region", { name: "口令尝试间隔" });
+    await intervals.getByRole("textbox", { name: "首页" }).fill(String(next));
+    await intervals.getByRole("button", { name: "保存设置" }).click();
     await expect(
-      page.getByText(/^第 \d+ 版 · .* 由 完整应用作者 修改/),
+      intervals.getByRole("status").filter({ hasText: "已保存，马上生效" }),
     ).toBeVisible();
+    await expect(intervals.getByRole("listitem").first()).toContainText(
+      `首页 ${before.homeIntervalSeconds} 秒 → ${next} 秒`,
+    );
     await tab("操作记录");
     await expect(
       page

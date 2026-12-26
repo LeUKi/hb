@@ -14,6 +14,8 @@ import { useMerchantIdentity } from "./merchants";
 import {
   duplicateProbeActive,
   failedPaymentNote,
+  keyRefused,
+  pastPaymentReason,
   paymentAttemptOutcome,
   paymentReason,
 } from "./payment-display";
@@ -32,11 +34,15 @@ export const paymentKeys = {
     ["merchant-private", identity, "account-payment", id] as const,
 };
 
-/** The account's payments grouped by 红包 (or one 红包's), 20 at a time. */
+/**
+ * The account's payments grouped by 红包 (or one 红包's), 20 at a time:
+ * `search` finds a recipient's name or a 本站业务号 among them.
+ */
 export function useAccountPaymentPages(
   userId: string,
   filter: AccountPaymentFilter,
   activityId?: string,
+  search = "",
 ) {
   const session = useMerchantIdentity(userId);
   return useInfiniteQuery({
@@ -44,12 +50,14 @@ export function useAccountPaymentPages(
       ...paymentKeys.list(session.identity),
       activityId ?? "*",
       filter,
+      search,
     ],
     enabled: session.enabled,
     initialPageParam: null as string | null,
     queryFn: async ({ pageParam, signal }) => {
       const query = new URLSearchParams({ status: filter });
       if (activityId) query.set("activity", activityId);
+      if (search) query.set("q", search);
       if (pageParam) query.set("cursor", pageParam);
       return session.read<AccountPaymentList>(
         await fetch(`/api/me/payments?${query.toString()}`, {
@@ -60,8 +68,8 @@ export function useAccountPaymentPages(
     },
     getNextPageParam: (last) => last.nextCursor,
     retry: false,
-    // Another filter's payments stay, dimmed, until this one's are in —
-    // the same merchant identity's and the same 红包's only.
+    // Another filter's (or search's) payments stay, dimmed, until this
+    // one's are in — the same merchant identity's and the same 红包's only.
     placeholderData: (previous, previousQuery) =>
       previousQuery?.queryKey[1] === session.identity &&
       previousQuery.queryKey[3] === (activityId ?? "*")
@@ -97,7 +105,10 @@ export function useAccountPayment(userId: string, id: string) {
     retry: false,
     refetchInterval: (query) => {
       const payment = query.state.data?.payment;
-      return payment?.status === "confirmed" &&
+      // 发放失败 is over too; one turned into 🐟 waits for the other's end.
+      return (payment?.status === "confirmed" ||
+        (payment?.status === "failed" &&
+          payment.conversion?.status !== "sending")) &&
         !duplicateProbeActive(payment.duplicateProbe)
         ? false
         : 15_000;
@@ -121,8 +132,7 @@ export function needsMerchantKey(payment: MerchantPaymentDetail) {
   return (
     payment.status === "waiting" &&
     !payment.config?.canRepairCredentials &&
-    (payment.reason === "credentials" ||
-      payment.reason === "credential_rejected")
+    keyRefused(payment.reason)
   );
 }
 
@@ -132,17 +142,22 @@ const refusedForRecipient = (attempt: PaymentAttemptView) =>
   attempt.outcome === "rejected" &&
   attempt.reason === "recipient";
 
-/** What LDC made of a send, in a phrase. */
-function sendDetail(attempt: PaymentAttemptView) {
+/**
+ * What LDC made of a send, in a phrase: what happened then, for its sender;
+ * the 站长's pages keep each code's full words.
+ */
+function sendDetail(attempt: PaymentAttemptView, admin = false) {
   if (attempt.outcome === "succeeded") return "Credit 站已建单";
   if (attempt.outcome === "started") return "正在等 Credit 站回应";
   // What it means for the claimant is the next step's (等领取者重新发送).
   if (refusedForRecipient(attempt))
     return "Credit 站拒绝：收款人还没有 LINUX DO Credit 账户";
-  const reason = paymentReason(attempt.reason)?.replace(/。$/u, "");
+  const reason = admin
+    ? paymentReason(attempt.reason)?.replace(/。$/u, "")
+    : attempt.reason && pastPaymentReason(attempt.reason);
   if (attempt.outcome === "rejected")
     return reason ? `Credit 站拒绝：${reason}` : "Credit 站拒绝了这次请求";
-  return reason ?? "没有收到结果";
+  return reason || "没有收到结果";
 }
 
 /** How a 转入🐟额 began (docs/claim-convert-design.md §2.2). */
@@ -191,14 +206,22 @@ export function paymentSteps(
     .filter((attempt) => attempt.operation === "send")
     .sort((a, b) => Date.parse(a.startedAt) - Date.parse(b.startedAt));
   const first = sends[0];
-  const firstAt = first
-    ? Date.parse(first.startedAt)
-    : time(payment.firstSendAt);
+  // Only its latest 20 requests come with it: with more before them, the
+  // first of these is not the first there was.
+  const earlier = Boolean(payment.nextAttemptsCursor && payment.firstSendAt);
+  const firstAt =
+    first && !earlier ? Date.parse(first.startedAt) : time(payment.firstSendAt);
   if (firstAt !== null)
     steps.push({
       at: firstAt,
       title: "发给 Credit 站",
-      detail: first ? sendDetail(first) : "已发出",
+      detail: earlier
+        ? payment.attemptCount > 1
+          ? `前后共发送 ${payment.attemptCount} 次`
+          : "已发出"
+        : first
+          ? sendDetail(first, options.admin)
+          : "已发出",
       tone:
         !first || first.outcome === "succeeded"
           ? "done"
@@ -257,7 +280,7 @@ export function paymentSteps(
           ? "先核对原订单，再发给 Credit 站"
           : refusedForRecipient(send)
             ? "Credit 站仍然拒绝：收款人还没有 LINUX DO Credit 账户"
-            : sendDetail(send),
+            : sendDetail(send, options.admin),
         tone:
           !send || send.outcome === "succeeded"
             ? "done"
@@ -306,7 +329,10 @@ export function paymentSteps(
         steps.push({
           at: latest,
           title: "发放已暂停",
-          detail: "这笔付款不会自动重新发送",
+          detail:
+            payment.reason === "configuration"
+              ? "换成新的集市应用后自动继续"
+              : "这笔付款不会自动重新发送",
           tone: "stop",
         });
       break;
@@ -339,8 +365,12 @@ export function paymentSteps(
               detail: needsMerchantKey(payment)
                 ? "商户密钥更新、检查通过后自动继续"
                 : payment.reason === "funds"
-                  ? `商户余额不足，补足后自动继续；${PAYOUT_FUNDS_WAIT_DAYS} 天内仍不足则终止`
-                  : "条件满足后自动继续",
+                  ? // The step is where it was last tried, which can be days
+                    // after the first.
+                    `${sends.length > 1 && !options.admin ? "最近一次尝试仍未成功。" : ""}商户余额不足，补足后自动继续；${PAYOUT_FUNDS_WAIT_DAYS} 天内仍不足则终止`
+                  : payment.reason === "quota" && !options.admin
+                    ? "每日额度恢复后自动继续"
+                    : "条件满足后自动继续",
               tone: "now",
             },
       );
@@ -366,7 +396,11 @@ export function paymentSteps(
         steps.push({
           at: created,
           title: "等待发送",
-          detail: "系统会按计划发给 Credit 站",
+          // True too while its merchant is stopped: the note says what it
+          // waits for.
+          detail: options.admin
+            ? "系统会按计划发给 Credit 站"
+            : "还没有发给 Credit 站",
           tone: "now",
         });
   }
@@ -384,35 +418,100 @@ export function confirmedBy(payment: MerchantPaymentDetail) {
     : "确认到账";
 }
 
+/** An order check that found no order: LDC has nothing under this 业务号. */
+const foundNothing = (attempt: PaymentAttemptView) =>
+  attempt.operation === "query" &&
+  attempt.outcome === "unknown" &&
+  // Asleep for the balance or the day's limit, the check keeps that reason.
+  ["checking_not_found", "funds", "quota"].includes(attempt.reason ?? "");
+
 /**
- * 处理记录: each request to LDC and each order check, oldest first. `admin`
- * (网站管理) adds the HTTP status each request got, as production showed it.
+ * 处理记录: each request to LDC and each order check, oldest first. The same
+ * answer to one send after another is one line, with the checks between them
+ * that found no order (131 tries over three days read as one). `admin`
+ * (网站管理) adds the HTTP status each request got, as production showed it,
+ * and keeps different ones apart.
  */
 export function paymentAttempts(
   payment: MerchantPaymentDetail,
   { admin = false }: { admin?: boolean } = {},
 ) {
-  return [...payment.attempts]
-    .sort((a, b) => Date.parse(a.startedAt) - Date.parse(b.startedAt))
-    .map((attempt) => {
-      const note =
-        attempt.outcome === "succeeded"
-          ? attempt.operation === "send"
-            ? payment.externalOrderId
-              ? `已在 Credit 站下单，Credit 订单号 ${payment.externalOrderId}`
-              : "已在 Credit 站下单"
-            : "订单已返回"
-          : (paymentReason(attempt.reason) ?? attempt.diagnosticSummary ?? "");
-      const status =
-        admin && attempt.httpStatus !== null
-          ? `HTTP ${attempt.httpStatus}`
-          : "";
-      return {
-        id: attempt.id,
-        at: Date.parse(attempt.startedAt),
-        action: attempt.operation === "send" ? "分发请求" : "订单查询",
-        result: paymentAttemptOutcome(attempt.outcome),
-        note: [note, status].filter(Boolean).join(" · "),
-      };
-    });
+  type Run = {
+    first: PaymentAttemptView;
+    last: PaymentAttemptView;
+    sends: number;
+    /** Of the pauses between them, those with a check of the order. */
+    checked: number;
+  };
+  const runs: Run[] = [];
+  // The sends so far with one answer, and the checks since the last of them.
+  let open: Run | null = null;
+  let checks: Run[] = [];
+  const alike = (a: PaymentAttemptView, b: PaymentAttemptView) =>
+    b.operation === "send" &&
+    a.outcome === b.outcome &&
+    a.reason === b.reason &&
+    (!admin || a.httpStatus === b.httpStatus);
+  for (const attempt of [...payment.attempts].sort(
+    (a, b) => Date.parse(a.startedAt) - Date.parse(b.startedAt),
+  )) {
+    if (open && alike(open.last, attempt)) {
+      open.last = attempt;
+      open.sends += 1;
+      open.checked += checks.length > 0 ? 1 : 0;
+      checks = [];
+      continue;
+    }
+    const run: Run = {
+      first: attempt,
+      last: attempt,
+      sends: 1,
+      checked: 0,
+    };
+    if (open && foundNothing(attempt)) {
+      checks.push(run);
+      continue;
+    }
+    runs.push(...checks, run);
+    checks = [];
+    open =
+      attempt.operation === "send" && attempt.outcome !== "started"
+        ? run
+        : null;
+  }
+  runs.push(...checks);
+  return runs.map(({ first, last, sends, checked }) => {
+    const many = sends > 1;
+    const why = !first.reason
+      ? (first.diagnosticSummary ?? "")
+      : admin
+        ? (paymentReason(first.reason) ?? "")
+        : foundNothing(first)
+          ? "没有查到订单"
+          : pastPaymentReason(first.reason);
+    const note =
+      first.outcome === "succeeded"
+        ? first.operation === "send"
+          ? payment.externalOrderId
+            ? `已在 Credit 站下单，Credit 订单号 ${payment.externalOrderId}`
+            : "已在 Credit 站下单"
+          : "订单已返回"
+        : many && checked === sends - 1
+          ? `${why && !why.endsWith("。") ? `${why}。` : why}每次发送前都先查过原订单，没有重复付款。`
+          : why;
+    const status =
+      admin && first.httpStatus !== null ? `HTTP ${first.httpStatus}` : "";
+    return {
+      id: first.id,
+      at: Date.parse(first.startedAt),
+      /** The last of several alike; null for one alone. */
+      until: many ? Date.parse(last.startedAt) : null,
+      action:
+        first.operation === "send"
+          ? `分发请求${many ? ` ${sends} 次` : ""}`
+          : "订单查询",
+      result: paymentAttemptOutcome(first.outcome),
+      note: [note, status].filter(Boolean).join(" · "),
+    };
+  });
 }

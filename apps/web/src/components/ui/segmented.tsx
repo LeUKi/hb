@@ -194,10 +194,13 @@ function Face({
   label,
   count,
   chosen,
+  alert = false,
 }: {
   label: ReactNode;
   count?: number;
   chosen: boolean;
+  /** The count is of things to handle: red, and said as such. */
+  alert?: boolean;
 }) {
   return (
     <MorphLabel>
@@ -214,8 +217,14 @@ function Face({
       </span>
       {/* In the label's run (MorphLabel): spaced by its own margin. */}
       {count !== undefined && (
-        <span className="ms-1.5 text-ink-3">
+        <span
+          className={cn(
+            "ms-1.5",
+            alert ? "font-medium text-danger" : "text-ink-2",
+          )}
+        >
           <RollingNumber value={count} />
+          {alert && <span className="sr-only">件要处理</span>}
         </span>
       )}
     </MorphLabel>
@@ -313,7 +322,8 @@ export function SegmentedNav({
   size = "md",
 }: {
   label: string;
-  items: { to: string; label: ReactNode }[];
+  /** `waiting`: how many things there wait to be handled, once known. */
+  items: { to: string; label: ReactNode; waiting?: number }[];
   /** The `to` of the page shown. */
   current: string;
   size?: Size;
@@ -338,7 +348,12 @@ export function SegmentedNav({
             }}
             className={itemClass(size, item.to === current, false)}
           >
-            <Face label={item.label} chosen={item.to === current} />
+            <Face
+              label={item.label}
+              count={item.waiting || undefined}
+              alert
+              chosen={item.to === current}
+            />
           </Link>
         ))}
       </nav>

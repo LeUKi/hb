@@ -235,6 +235,8 @@ describe("个人令牌的管理", () => {
       status: "admin_revoked",
       revokeReason: "滥用",
     });
+    // Where it was used from is its owner's to see.
+    expect(stopped.body.personalToken).not.toHaveProperty("lastUsedIp");
     expect((await call("GET", "/api/session", { token })).status).toBe(401);
   });
 

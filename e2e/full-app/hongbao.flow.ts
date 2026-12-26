@@ -538,7 +538,7 @@ test("没有 Credit 账户：选转入🐟额，作者的商户发给站长，Cr
 }) => {
   // 网站设置: the platform app, whose 站长 the LDC goes to, and the switch.
   const admin = await account(browser, "author");
-  await admin.page.goto("/admin/settings");
+  await admin.page.goto("/admin/settings?part=app");
   await waitForBoot(admin.page);
   await ensurePlatformApp(admin.page);
   const { settings } = (await (

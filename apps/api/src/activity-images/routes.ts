@@ -20,7 +20,7 @@ import { type Context, Hono } from "hono";
 import { deleteCookie, getCookie, setCookie } from "hono/cookie";
 import { HTTPException } from "hono/http-exception";
 import { z } from "zod";
-import { activityStatus } from "../activities/service";
+import { activityStatus, endingOf } from "../activities/service";
 import type { ActivityRow } from "../activities/storage";
 import {
   getReadOnlyImageSession,
@@ -343,7 +343,7 @@ function imagePublicActivity(
     }),
     ...(row.paymentMode ? { paymentMode: row.paymentMode } : {}),
     ...(imageDrawSummary(row) ? { draw: imageDrawSummary(row) } : {}),
-    ...(row.endReason === "stopped" ? { stopped: true as const } : {}),
+    ...endingOf(row),
   };
 }
 

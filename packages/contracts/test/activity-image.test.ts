@@ -311,6 +311,23 @@ describe("activity image", () => {
     expect(image({ kind: "ended" }, { status: "ended" })).toContain(
       "红包已提前结束",
     );
+    // Its stored end, once there is one: ended early, it passes its deadline.
+    const past = {
+      status: "ended" as const,
+      deadlineAt: "2026-10-13T07:00:00.000Z",
+    };
+    for (const [endReason, line] of [
+      ["manual", "红包已提前结束"],
+      ["judge", "判定器结束了这个红包"],
+      ["points", "红包已提前结束"],
+    ] as const)
+      expect(image({ kind: "public" }, { ...past, endReason })).toContain(line);
+    expect(
+      image(
+        { kind: "public" },
+        { ...past, endReason: "points", draw: draw("empty") },
+      ),
+    ).toContain("红包已提前结束");
     expect(
       image({ kind: "public" }, { status: "ended", draw: draw("empty") }),
     ).toContain("无人报名");

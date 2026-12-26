@@ -85,7 +85,10 @@ const watched = new WeakMap<Element, (inView: boolean) => void>();
 let views: IntersectionObserver | undefined;
 
 /** Calls `onChange` as the element comes into view and as it leaves. */
-function watchView(element: Element, onChange: (inView: boolean) => void) {
+export function watchView(
+  element: Element,
+  onChange: (inView: boolean) => void,
+) {
   if (typeof IntersectionObserver === "undefined") {
     onChange(true);
     return () => {};

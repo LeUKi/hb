@@ -28,6 +28,8 @@ import {
 import { type ReactNode, useEffect, useId, useState } from "react";
 import { ActivityRequestError, refused } from "../../lib/activities";
 import { useAwake } from "../../lib/awake";
+import { cn } from "../../lib/cn";
+import { scrollBehavior } from "../../lib/motion";
 import {
   type PointsOwnerView,
   type SelfTestStep,
@@ -38,10 +40,13 @@ import {
 import { clockLabel } from "../../lib/roster-time";
 import { useSessionUser } from "../../lib/session";
 import { amountText } from "../../lib/units";
+import { OwnerLink } from "../help/help-doc";
+import { ActionBar } from "../hongbao-form/action-bar";
 import { Callout, Page, PageHeader, PageSection, Panel } from "../page/page";
 import { PageLoad, queryLoad } from "../page/page-state";
 import { ConfirmDialog } from "../shell/confirm-dialog";
 import { LeaveGuard } from "../shell/leave-guard";
+import { useWindowInfo } from "../shell/window-info";
 import { Button } from "../ui/button";
 import { ButtonLink } from "../ui/button-link";
 import { Field, SecretInput, TextArea, TextInput } from "../ui/field";
@@ -87,6 +92,11 @@ function configOf(system: PointsOwnerView): PointsSystemConfig {
     rate: system.rate,
   };
 }
+
+/** 接口测试's heading, for 去测试接口. */
+const TEST_ID = "pt-test";
+/** How long the bar on a phone stays to say 已保存. */
+const SAVED_MS = 2_000;
 
 const same = (a: PointsSystemConfig, b: PointsSystemConfig) =>
   JSON.stringify(a) === JSON.stringify(b);
@@ -159,6 +169,22 @@ function Editor({
       : "保存没有完成，请稍后再试。"
     : null;
   const justSaved = save.isSuccess && !dirty && system !== undefined;
+  // Over for good: the server takes no more changes to it.
+  const retired = system?.status === "retired";
+  // A phone has the page's whole length between a field and 保存 at its end:
+  // there it comes to the bottom of the window while something is unsaved,
+  // and stays a moment to say 已保存.
+  const { roomy } = useWindowInfo();
+  const [told, setTold] = useState(false);
+  useEffect(() => {
+    if (!justSaved) return;
+    const timer = window.setTimeout(() => setTold(true), SAVED_MS);
+    return () => {
+      window.clearTimeout(timer);
+      setTold(false);
+    };
+  }, [justSaved]);
+  const inBar = !roomy && system !== undefined;
   const endpointMoved =
     latest !== undefined &&
     (config.baseUrl.replace(/\/+$/, "") !== latest.baseUrl ||
@@ -181,16 +207,37 @@ function Editor({
       });
   };
   const amount = amountText(config.step * 3, unit);
+  const mustPause = endpointMoved && system?.status === "online";
+  const pauseFirst =
+    "已上线时不能改接口地址或最小单位，要先在页面顶部点“暂停”。";
+  const idle = !dirty && system !== undefined;
+  const saveButton = (
+    <Button
+      variant="primary"
+      size={inBar ? "sm" : "md"}
+      aria-disabled={save.isPending || idle || undefined}
+      data-disabled={idle || undefined}
+      onClick={() => {
+        if (!idle) submit();
+      }}
+    >
+      {save.isPending ? "正在保存…" : system ? "保存" : "保存，接着测试接口"}
+    </Button>
+  );
   return (
     <Page>
       <LeaveGuard
-        when={dirty && created === null}
+        when={dirty && created === null && !retired}
         message="积分设置改过的内容还没保存，离开后会丢失。"
       />
       <PageHeader
         back={{ label: "三方积分", href: "/points" }}
         title={system ? `设置「${system.name}」` : "添加积分"}
-        description="每一项旁边是它在红包站上的样子，只是预览，不会调用你的接口。说明文字改了马上生效；改接口地址或最小单位要先暂停，再重新测试、审核。"
+        description={
+          retired
+            ? undefined
+            : "每一项旁边是它在红包站上的样子，只是预览，不会调用你的接口。说明文字改了马上生效；改接口地址或最小单位要先暂停，再重新测试、审核。"
+        }
         actions={
           <>
             {latest?.onlineAt != null && (
@@ -211,328 +258,352 @@ function Editor({
                 详情页
               </ButtonLink>
             )}
-            <ButtonLink
-              href="/help/points"
-              onGo={() => void navigate({ href: "/help/points" })}
-            >
-              接口说明
-            </ButtonLink>
+            {!retired && (
+              <ButtonLink
+                href="/help/points"
+                onGo={() => void navigate({ href: "/help/points" })}
+              >
+                接口说明
+              </ButtonLink>
+            )}
           </>
         }
       />
       {system && <StatusPart system={system} />}
-      <PageSection title="基本信息">
-        <Panel className="grid gap-5 p-4">
-          <Row
-            where="红包皮上的标签"
-            preview={<TagPreview name={config.name || "名称"} host={host} />}
-          >
-            <Field
-              label="名称"
-              htmlFor="pt-name"
-              hint={`最多 ${POINTS_LIMITS.nameMax} 个字`}
-            >
-              <TextInput
-                id="pt-name"
-                value={config.name}
-                maxLength={POINTS_LIMITS.nameMax * 2}
-                onChange={(event) => set("name", event.target.value)}
-              />
-            </Field>
-          </Row>
-          <Row
-            where="红包上的金额"
-            preview={
-              <p className="text-sm leading-6 text-ink-2">
-                每份至少 {amountText(config.step, unit)}
-                <br />
-                一份 {amount}
-                <br />
-                大的数会缩写：
-                {amountText(
-                  12_345_678_900 - (12_345_678_900 % config.step),
-                  unit,
-                )}
-              </p>
-            }
-          >
-            <Field
-              label="单位"
-              htmlFor="pt-unit"
-              hint={`写在数量后面，最多 ${POINTS_LIMITS.unitWidthMax / 2} 个汉字或 ${POINTS_LIMITS.unitWidthMax} 个字母`}
-            >
-              <TextInput
-                id="pt-unit"
-                value={config.unit}
-                maxLength={POINTS_LIMITS.unitWidthMax * 2}
-                onChange={(event) => set("unit", event.target.value)}
-              />
-            </Field>
-            <StepField
-              value={config.step}
-              onChange={(step) => set("step", step)}
-              unit={config.unit || "积分"}
-            />
-          </Row>
-          <Row
-            where="积分的详情页"
-            preview={
-              <div className="grid gap-1.5">
-                <span className="flex flex-wrap items-center gap-2 font-semibold text-ink">
-                  <PointsCapsule name={config.name || "名称"} />
-                  {config.issuerName || "网站名称"}
-                </span>
-                <p className="text-sm text-ink-2">
-                  {config.issuerName || "网站名称"}的积分，来自 {host}。
-                </p>
-              </div>
-            }
-          >
-            <Field
-              label="网站名称"
-              htmlFor="pt-issuer"
-              hint={`你网站的名字，最多 ${POINTS_LIMITS.issuerNameMax} 个字`}
-            >
-              <TextInput
-                id="pt-issuer"
-                value={config.issuerName}
-                onChange={(event) => set("issuerName", event.target.value)}
-              />
-            </Field>
-          </Row>
-          <Row
-            where="领取按钮下面"
-            preview={
-              <Squircle radius={radius.row}>
-                <div
-                  className="grid gap-1 px-3 py-2.5 text-center"
-                  style={{
-                    background:
-                      "linear-gradient(var(--color-cover-top), var(--color-cover-bottom))",
-                  }}
+      {!retired && (
+        <>
+          <PageSection title="基本信息">
+            <Panel className="grid gap-5 p-4">
+              <Row
+                where="红包皮上的标签"
+                preview={
+                  <TagPreview name={config.name || "名称"} host={host} />
+                }
+              >
+                <Field
+                  label="名称"
+                  htmlFor="pt-name"
+                  hint={`最多 ${POINTS_LIMITS.nameMax} 个字`}
                 >
-                  <span className="text-sm font-semibold text-[var(--color-cream)]">
-                    领取
-                  </span>
-                  <span className="text-xs text-[var(--color-cream-2)]">
-                    {pointsPrivacyLine(host)}
-                  </span>
-                </div>
-              </Squircle>
-            }
+                  <TextInput
+                    id="pt-name"
+                    value={config.name}
+                    maxLength={POINTS_LIMITS.nameMax * 2}
+                    onChange={(event) => set("name", event.target.value)}
+                  />
+                </Field>
+              </Row>
+              <Row
+                where="红包上的金额"
+                preview={
+                  <p className="text-sm leading-6 text-ink-2">
+                    每份至少 {amountText(config.step, unit)}
+                    <br />
+                    一份 {amount}
+                    <br />
+                    大的数会缩写：
+                    {amountText(
+                      12_345_678_900 - (12_345_678_900 % config.step),
+                      unit,
+                    )}
+                  </p>
+                }
+              >
+                <Field
+                  label="单位"
+                  htmlFor="pt-unit"
+                  hint={`写在数量后面，最多 ${POINTS_LIMITS.unitWidthMax / 2} 个汉字或 ${POINTS_LIMITS.unitWidthMax} 个字母`}
+                >
+                  <TextInput
+                    id="pt-unit"
+                    value={config.unit}
+                    maxLength={POINTS_LIMITS.unitWidthMax * 2}
+                    onChange={(event) => set("unit", event.target.value)}
+                  />
+                </Field>
+                <StepField
+                  value={config.step}
+                  onChange={(step) => set("step", step)}
+                  unit={config.unit || "积分"}
+                />
+              </Row>
+              <Row
+                where="积分的详情页"
+                preview={
+                  <div className="grid gap-1.5">
+                    <span className="flex flex-wrap items-center gap-2 font-semibold text-ink">
+                      <PointsCapsule name={config.name || "名称"} />
+                      {config.issuerName || "网站名称"}
+                    </span>
+                    <p className="text-sm text-ink-2">
+                      {config.issuerName || "网站名称"}的积分，来自 {host}。
+                    </p>
+                  </div>
+                }
+              >
+                <Field
+                  label="网站名称"
+                  htmlFor="pt-issuer"
+                  hint={`你网站的名字，最多 ${POINTS_LIMITS.issuerNameMax} 个字`}
+                >
+                  <TextInput
+                    id="pt-issuer"
+                    value={config.issuerName}
+                    onChange={(event) => set("issuerName", event.target.value)}
+                  />
+                </Field>
+              </Row>
+              <Row
+                where="领取按钮下面"
+                preview={
+                  <Squircle radius={radius.row}>
+                    <div
+                      className="grid gap-1 px-3 py-2.5 text-center"
+                      style={{
+                        background:
+                          "linear-gradient(var(--color-cover-top), var(--color-cover-bottom))",
+                      }}
+                    >
+                      <span className="text-sm font-semibold text-[var(--color-cream)]">
+                        领取
+                      </span>
+                      <span className="text-xs text-[var(--color-cream-2)]">
+                        {pointsPrivacyLine(host)}
+                      </span>
+                    </div>
+                  </Squircle>
+                }
+              >
+                <Field
+                  label="接口地址"
+                  htmlFor="pt-base"
+                  hint="三个接口都在它下面：/balance、/transfer、/query。只能用 https"
+                  error={
+                    config.baseUrl.length > 8 && !endpoint.ok
+                      ? endpoint.message
+                      : undefined
+                  }
+                >
+                  <TextInput
+                    id="pt-base"
+                    mono
+                    value={config.baseUrl}
+                    spellCheck={false}
+                    onChange={(event) => set("baseUrl", event.target.value)}
+                  />
+                </Field>
+                <Field
+                  label="每秒最多调用"
+                  htmlFor="pt-rate"
+                  hint={`红包站每秒最多调你的接口这么多次（1 到 ${POINTS_LIMITS.rateMax}），多出来的发放等一两秒再发。随时可以改`}
+                  error={
+                    config.rate < 1 || config.rate > POINTS_LIMITS.rateMax
+                      ? `填 1 到 ${POINTS_LIMITS.rateMax}`
+                      : undefined
+                  }
+                >
+                  <TextInput
+                    id="pt-rate"
+                    inputMode="numeric"
+                    value={config.rate > 0 ? String(config.rate) : ""}
+                    onChange={(event) => {
+                      const digits = event.target.value
+                        .replace(/\D/g, "")
+                        .slice(0, 3);
+                      set("rate", digits ? Number(digits) : 0);
+                    }}
+                  />
+                </Field>
+              </Row>
+            </Panel>
+          </PageSection>
+          <PageSection
+            title="说明文字"
+            description="都由你写，随时能改，马上生效；站长看得到每一次改动。不写的用红包站的默认说法。"
           >
-            <Field
-              label="接口地址"
-              htmlFor="pt-base"
-              hint="三个接口都在它下面：/balance、/transfer、/query。只能用 https"
-              error={
-                config.baseUrl.length > 8 && !endpoint.ok
-                  ? endpoint.message
-                  : undefined
-              }
-            >
-              <TextInput
-                id="pt-base"
-                mono
-                value={config.baseUrl}
-                spellCheck={false}
-                onChange={(event) => set("baseUrl", event.target.value)}
-              />
-            </Field>
-            <Field
-              label="每秒最多调用"
-              htmlFor="pt-rate"
-              hint={`红包站每秒最多调你的接口这么多次（1 到 ${POINTS_LIMITS.rateMax}），多出来的发放等一两秒再发。随时可以改`}
-              error={
-                config.rate < 1 || config.rate > POINTS_LIMITS.rateMax
-                  ? `填 1 到 ${POINTS_LIMITS.rateMax}`
-                  : undefined
-              }
-            >
-              <TextInput
-                id="pt-rate"
-                inputMode="numeric"
-                value={config.rate > 0 ? String(config.rate) : ""}
-                onChange={(event) => {
-                  const digits = event.target.value
-                    .replace(/\D/g, "")
-                    .slice(0, 3);
-                  set("rate", digits ? Number(digits) : 0);
-                }}
-              />
-            </Field>
-          </Row>
-        </Panel>
-      </PageSection>
-      <PageSection
-        title="说明文字"
-        description="都由你写，随时能改，马上生效；站长看得到每一次改动。不写的用红包站的默认说法。"
-      >
-        <Panel className="grid gap-5 p-4">
-          <Row
-            where="积分的详情页，任何人都能打开"
-            preview={
-              config.intro ? (
-                <NoteMarkdown className="text-sm">{config.intro}</NoteMarkdown>
-              ) : (
-                <p className="text-sm text-ink-3">
-                  不写，详情页就没有“介绍”这一节。
+            <Panel className="grid gap-5 p-4">
+              <Row
+                where="积分的详情页，任何人都能打开"
+                preview={
+                  config.intro ? (
+                    <NoteMarkdown className="text-sm">
+                      {config.intro}
+                    </NoteMarkdown>
+                  ) : (
+                    <p className="text-sm text-ink-3">
+                      不写，详情页就没有“介绍”这一节。
+                    </p>
+                  )
+                }
+              >
+                <CopyField
+                  id="pt-intro"
+                  label="介绍"
+                  max={POINTS_LIMITS.introMax}
+                  value={config.intro}
+                  markdown
+                  onChange={(value) => set("intro", value)}
+                />
+              </Row>
+              <Row
+                where="红包作者选了它、要填密钥时"
+                preview={<KeyGuidePreview config={config} host={host} />}
+              >
+                <CopyField
+                  id="pt-key"
+                  label="怎么拿到密钥"
+                  max={POINTS_LIMITS.keyGuideMax}
+                  value={config.keyGuide}
+                  markdown
+                  onChange={(value) => set("keyGuide", value)}
+                />
+              </Row>
+              <Row
+                where="领取者还没在你网站开户时，红包页上的结果"
+                preview={
+                  <NoRecipientPreview
+                    config={config}
+                    host={host}
+                    amount={amount}
+                  />
+                }
+              >
+                <CopyField
+                  id="pt-none"
+                  label="领取者还没开户时"
+                  max={POINTS_LIMITS.noRecipientMax}
+                  value={config.noRecipient}
+                  markdown
+                  note="也写在详情页的“怎么领到”里。"
+                  onChange={(value) => set("noRecipient", value)}
+                />
+              </Row>
+              <Row
+                where="领到以后，领取者的结果"
+                preview={<ArrivedPreview config={config} host={host} />}
+              >
+                <CopyField
+                  id="pt-arrival"
+                  label="到账后"
+                  max={POINTS_LIMITS.arrivalMax}
+                  value={config.arrival}
+                  onChange={(value) => set("arrival", value)}
+                />
+              </Row>
+              <Row
+                where="你的接口不让发给领取者时（回 not_allowed），红包页上的结果"
+                preview={
+                  <div className="grid justify-items-center gap-1 text-center">
+                    <StatusChip tone="danger" dot>
+                      发放失败
+                    </StatusChip>
+                    <p className="text-sm text-ink-2">
+                      {config.notAllowed || `${host} 拒绝向你发放本次奖励。`}
+                    </p>
+                  </div>
+                }
+              >
+                <CopyField
+                  id="pt-denied"
+                  label="不让发给领取者时"
+                  max={POINTS_LIMITS.notAllowedMax}
+                  value={config.notAllowed}
+                  onChange={(value) => set("notAllowed", value)}
+                />
+              </Row>
+              <Row
+                where="红包作者的余额不够、红包提前结束时，作者看到的红包页"
+                preview={
+                  <Callout
+                    tone="danger"
+                    icon={WalletCards}
+                    title="红包已经提前结束"
+                  >
+                    {config.insufficient ||
+                      `你在 ${host} 的余额不足，尚未发放的奖励已终止发放。`}
+                  </Callout>
+                }
+              >
+                <CopyField
+                  id="pt-short"
+                  label="余额不够时"
+                  max={POINTS_LIMITS.senderNoticeMax}
+                  value={config.insufficient}
+                  onChange={(value) => set("insufficient", value)}
+                />
+              </Row>
+              <Row
+                where="红包作者的密钥失效、红包提前结束时，作者看到的红包页"
+                preview={
+                  <Callout
+                    tone="danger"
+                    icon={WalletCards}
+                    title="红包已经提前结束"
+                  >
+                    {config.keyInvalid ||
+                      `${host} 认为你的密钥已失效，尚未发放的奖励已终止发放。`}
+                  </Callout>
+                }
+              >
+                <CopyField
+                  id="pt-invalid"
+                  label="密钥失效时"
+                  max={POINTS_LIMITS.senderNoticeMax}
+                  value={config.keyInvalid}
+                  onChange={(value) => set("keyInvalid", value)}
+                />
+              </Row>
+            </Panel>
+          </PageSection>
+          {!inBar && (
+            <div className="flex flex-col gap-2 px-1">
+              <Reveal show={Boolean(saveError)}>
+                <p role="alert" className="text-sm text-danger">
+                  {saveError}
                 </p>
-              )
-            }
-          >
-            <CopyField
-              id="pt-intro"
-              label="介绍"
-              max={POINTS_LIMITS.introMax}
-              value={config.intro}
-              markdown
-              onChange={(value) => set("intro", value)}
-            />
-          </Row>
-          <Row
-            where="红包作者选了它、要填密钥时"
-            preview={<KeyGuidePreview config={config} host={host} />}
-          >
-            <CopyField
-              id="pt-key"
-              label="怎么拿到密钥"
-              max={POINTS_LIMITS.keyGuideMax}
-              value={config.keyGuide}
-              markdown
-              onChange={(value) => set("keyGuide", value)}
-            />
-          </Row>
-          <Row
-            where="领取者还没在你网站开户时，红包页上的结果"
-            preview={
-              <NoRecipientPreview config={config} host={host} amount={amount} />
-            }
-          >
-            <CopyField
-              id="pt-none"
-              label="领取者还没开户时"
-              max={POINTS_LIMITS.noRecipientMax}
-              value={config.noRecipient}
-              markdown
-              note="也写在详情页的“怎么领到”里。"
-              onChange={(value) => set("noRecipient", value)}
-            />
-          </Row>
-          <Row
-            where="领到以后，领取者的结果"
-            preview={<ArrivedPreview config={config} host={host} />}
-          >
-            <CopyField
-              id="pt-arrival"
-              label="到账后"
-              max={POINTS_LIMITS.arrivalMax}
-              value={config.arrival}
-              onChange={(value) => set("arrival", value)}
-            />
-          </Row>
-          <Row
-            where="你的接口不让发给领取者时（回 not_allowed），红包页上的结果"
-            preview={
-              <div className="grid justify-items-center gap-1 text-center">
-                <StatusChip tone="danger" dot>
-                  发放失败
-                </StatusChip>
-                <p className="text-sm text-ink-2">
-                  {config.notAllowed || `${host} 拒绝向你发放本次奖励。`}
-                </p>
+              </Reveal>
+              <Reveal show={mustPause}>
+                <p className="text-sm text-warning">{pauseFirst}</p>
+              </Reveal>
+              <div className="flex items-center justify-end gap-3">
+                {/* There all along, only its words change: a status put in with
+                its words is often not read out (sweep 2026-11-21 I8). They
+                grow in and fold away, as CopyButton's 已复制. */}
+                <span role="status" className="text-sm text-ink-3">
+                  <MorphLabel align="start">
+                    {justSaved ? "已保存" : ""}
+                  </MorphLabel>
+                </span>
+                {saveButton}
               </div>
-            }
-          >
-            <CopyField
-              id="pt-denied"
-              label="不让发给领取者时"
-              max={POINTS_LIMITS.notAllowedMax}
-              value={config.notAllowed}
-              onChange={(value) => set("notAllowed", value)}
-            />
-          </Row>
-          <Row
-            where="红包作者的余额不够、红包提前结束时，作者看到的红包页"
-            preview={
-              <Callout
-                tone="danger"
-                icon={WalletCards}
-                title="红包已经提前结束"
-              >
-                {config.insufficient ||
-                  `你在 ${host} 的余额不足，尚未发放的奖励已终止发放。`}
-              </Callout>
-            }
-          >
-            <CopyField
-              id="pt-short"
-              label="余额不够时"
-              max={POINTS_LIMITS.senderNoticeMax}
-              value={config.insufficient}
-              onChange={(value) => set("insufficient", value)}
-            />
-          </Row>
-          <Row
-            where="红包作者的密钥失效、红包提前结束时，作者看到的红包页"
-            preview={
-              <Callout
-                tone="danger"
-                icon={WalletCards}
-                title="红包已经提前结束"
-              >
-                {config.keyInvalid ||
-                  `${host} 认为你的密钥已失效，尚未发放的奖励已终止发放。`}
-              </Callout>
-            }
-          >
-            <CopyField
-              id="pt-invalid"
-              label="密钥失效时"
-              max={POINTS_LIMITS.senderNoticeMax}
-              value={config.keyInvalid}
-              onChange={(value) => set("keyInvalid", value)}
-            />
-          </Row>
-        </Panel>
-      </PageSection>
-      <div className="grid gap-2 px-1">
-        <Reveal show={Boolean(saveError)}>
-          <p role="alert" className="text-sm text-danger">
-            {saveError}
-          </p>
-        </Reveal>
-        <Reveal show={endpointMoved && system?.status === "online"}>
-          <p className="text-sm text-warning">
-            已上线时不能改接口地址或最小单位：先在上面暂停。
-          </p>
-        </Reveal>
-        <div className="flex items-center justify-end gap-3">
-          {/* There all along, only its words change: a status put in with
-              its words is often not read out (sweep 2026-11-21 I8). They
-              grow in and fold away, as CopyButton's 已复制. */}
-          <span role="status" className="text-sm text-ink-3">
-            <MorphLabel align="start">{justSaved ? "已保存" : ""}</MorphLabel>
-          </span>
-          <Button
-            variant="primary"
-            aria-disabled={
-              save.isPending || (!dirty && system !== undefined) || undefined
-            }
-            onClick={() => {
-              if (!dirty && system) return;
-              submit();
-            }}
-          >
-            {save.isPending
-              ? "正在保存…"
-              : system
-                ? "保存"
-                : "保存，接着测试接口"}
-          </Button>
-        </div>
-      </div>
-      {system && <SelfTest system={system} tests={tests} blocked={dirty} />}
+            </div>
+          )}
+          {system && <SelfTest system={system} tests={tests} blocked={dirty} />}
+          {inBar && (dirty || (justSaved && !told)) && (
+            <ActionBar
+              left={
+                <p
+                  role={saveError ? "alert" : "status"}
+                  className={cn(
+                    "text-sm text-ink-2",
+                    saveError && "text-danger",
+                    !saveError && mustPause && "text-warning",
+                  )}
+                >
+                  {saveError ??
+                    (mustPause
+                      ? pauseFirst
+                      : dirty
+                        ? "修改还没保存"
+                        : "已保存")}
+                </p>
+              }
+            >
+              {saveButton}
+            </ActionBar>
+          )}
+        </>
+      )}
     </Page>
   );
 }
@@ -849,7 +920,7 @@ function StatusPart({ system }: { system: PointsOwnerView }) {
         <StatusChip tone={statusTones[system.status]}>
           {statusWords[system.status]}
         </StatusChip>
-        <span>
+        <span className="text-pretty">
           {system.status === "draft"
             ? system.passed
               ? "接口测试已通过，可以提交审核。"
@@ -862,7 +933,7 @@ function StatusPart({ system }: { system: PointsOwnerView }) {
                   ? system.pausedBy === "admin"
                     ? "站长暂停了它：现在不能用它发红包，领取也要等它恢复。"
                     : "你暂停了它：现在不能用它发红包，领取也要等它恢复。"
-                  : "已经下架。"}
+                  : "已经下架，不能再改。要重新接入，请添加一个新的。"}
         </span>
       </div>
       {system.status === "paused" && system.pauseReason && (
@@ -871,7 +942,14 @@ function StatusPart({ system }: { system: PointsOwnerView }) {
           {system.pauseReason}
         </p>
       )}
-      {system.reviewNote && (
+      {system.status === "paused" && system.pausedBy === "admin" && (
+        <p className="text-sm text-ink-2">
+          改好以后，请
+          <OwnerLink>私信站长</OwnerLink>{" "}
+          恢复。如果改了接口地址或最小单位，会退回草稿，要重新测试、提交审核。
+        </p>
+      )}
+      {system.reviewNote && system.status !== "retired" && (
         <p className="text-sm text-ink-2">站长说：{system.reviewNote}</p>
       )}
       {system.status === "online" &&
@@ -889,16 +967,32 @@ function StatusPart({ system }: { system: PointsOwnerView }) {
       )}
       {system.status !== "retired" && (
         <div className="flex flex-wrap gap-2">
-          {system.status === "draft" && (
-            <Button
-              size="sm"
-              variant="primary"
-              aria-disabled={!system.passed || busy || undefined}
-              onClick={() => system.passed && run("submit")}
-            >
-              {label("submit", "提交审核")}
-            </Button>
-          )}
+          {system.status === "draft" &&
+            (system.passed ? (
+              <Button
+                size="sm"
+                variant="primary"
+                aria-disabled={busy || undefined}
+                onClick={() => run("submit")}
+              >
+                {label("submit", "提交审核")}
+              </Button>
+            ) : (
+              <Button
+                size="sm"
+                variant="primary"
+                onClick={() => {
+                  const heading = document.getElementById(TEST_ID);
+                  heading?.scrollIntoView({ behavior: scrollBehavior() });
+                  // Reading goes on from there too (a field would open a
+                  // phone's keyboard over what it says).
+                  heading?.setAttribute("tabindex", "-1");
+                  heading?.focus({ preventScroll: true });
+                }}
+              >
+                去测试接口
+              </Button>
+            ))}
           {system.status === "online" && (
             <Button
               size="sm"
@@ -1043,10 +1137,11 @@ function SelfTest({
     (system.hasTestKey || testKey.trim() !== "");
   return (
     <PageSection
+      id={TEST_ID}
       title="接口测试"
       description={`按顺序调用你的三个接口，一共会真的花掉 ${amountText(system.step, { unit: system.unit, step: system.step })}。测试期间测试账户不要有别的进出；两次测试至少隔 30 秒。`}
     >
-      <Panel className="grid gap-4 p-4">
+      <Panel className="flex flex-col gap-4 p-4">
         <div className="grid gap-4 @wide/window:grid-cols-2">
           <Field
             label="测试密钥"
@@ -1086,11 +1181,14 @@ function SelfTest({
               ? "先保存上面的修改，再测试。"
               : system.passed
                 ? "这个接口地址和最小单位已经通过测试。"
-                : "还没通过。"}
+                : ready
+                  ? "还没通过。"
+                  : "填好测试密钥和收款人，就能开始测试。"}
           </span>
           <Button
             variant="primary"
             aria-disabled={!ready || run.isPending || undefined}
+            data-disabled={!ready || undefined}
             onClick={() => {
               if (!ready || run.isPending) return;
               run.mutate({
@@ -1158,7 +1256,7 @@ function StepRow({ step }: { step: SelfTestStep }) {
               {step.n}. {step.title}
             </span>
             <span className="shrink-0 text-xs text-ink-3 tabular-nums">
-              {step.ms} ms
+              {step.ms} 毫秒
             </span>
           </button>
           {open && more && (

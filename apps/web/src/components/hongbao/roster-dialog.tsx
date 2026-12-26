@@ -1,11 +1,16 @@
+import type { RosterPlace } from "@hb/contracts";
 import { useNavigate } from "@tanstack/react-router";
 import { useAtomValue } from "jotai";
 import { useCallback, useEffect, useState } from "react";
+import type { Mine, RosterRow } from "../../lib/hongbao";
 import { useChallengers } from "../../lib/judge";
 import { liveJudgedAtom } from "../../lib/live-state";
+import { useRosterPlace } from "../../lib/payouts";
+import { useOwnNumbers } from "../../lib/raise";
 import { PanelDialog } from "../shell/panel-dialog";
 import { DrawProofDialog, DrawProofLine } from "./draw-proof";
 import { PanelWait } from "./panel-wait";
+import type { RosterKind } from "./roster";
 import { RosterPanel } from "./roster-panel";
 import type { HongbaoData } from "./use-hongbao";
 import {
@@ -32,6 +37,47 @@ function RosterBody({
       />
     );
   return <RosterContent data={page.data} page={page} onClose={onClose} />;
+}
+
+/** The viewer's own rows, from their claim or sign-up and their place. */
+function ownRows(
+  mine: Mine | null,
+  user: { username: string; displayName: string; avatarUrl: string | null },
+  place: RosterPlace,
+): Partial<Record<RosterKind, RosterRow>> {
+  if (!mine) return {};
+  const row = {
+    id: "own",
+    name: user.displayName || user.username,
+    username: user.username,
+    avatarUrl: user.avatarUrl,
+    you: true,
+    at: mine.at,
+    password: mine.password,
+  };
+  const claim = (rank: number) => ({
+    ...row,
+    rank,
+    amount: mine.amount ?? null,
+    titles: mine.titles,
+  });
+  if (mine.kind === "claimed")
+    return place.claims ? { claims: claim(place.claims) } : {};
+  return {
+    ...(place.registrations
+      ? {
+          registrations: {
+            ...row,
+            rank: place.registrations,
+            amount: null,
+            titles: [],
+          },
+        }
+      : {}),
+    ...(place.claims && mine.outcome === "won"
+      ? { winners: claim(place.claims) }
+      : {}),
+  };
 }
 
 /** The 红包 page's own: 代码判定's 挑战, 开奖证明, a payment opened. */
@@ -78,6 +124,27 @@ function RosterContent({
     );
     return () => window.clearTimeout(timer);
   }, [behind, reading, lastRead, refetchChallengers]);
+  const user = page.identity.user;
+  // A 模糊 红包's numbers for its sender, as they are now.
+  useOwnNumbers(
+    activity.id,
+    user?.id ?? "",
+    data.author && activity.own !== undefined,
+  );
+  // Theirs is further down than what was read of a list: where, asked once.
+  const { mine } = data;
+  const { claims, registrations } = page.rosterLists;
+  const further = ({ query, rows }: typeof claims) =>
+    query.hasNextPage === true && !rows.some((row) => row.you);
+  const place = useRosterPlace(user?.id ?? "", activity.id, {
+    enabled:
+      user !== null &&
+      ((mine?.kind === "claimed" && further(claims)) ||
+        (mine?.kind === "registered" &&
+          (further(registrations) ||
+            (mine.outcome === "won" && further(claims))))),
+    stage: view.draw?.state ?? "",
+  });
   const [proofOpen, setProofOpen] = useState(false);
   // 开奖证明: a draw's round, or a 拼手气's sealed queue.
   const proof = view.drawProof;
@@ -110,7 +177,8 @@ function RosterContent({
         claims: page.rosterLists.claims.query,
         registrations: page.rosterLists.registrations.query,
       }}
-      viewer={page.identity.user?.username ?? null}
+      viewer={user?.username ?? null}
+      own={user && place ? ownRows(mine, user, place) : undefined}
       onClose={onClose}
       challengers={code ? challengers : undefined}
       proof={

@@ -455,6 +455,8 @@ export type MyJudge = {
   /** 过时 and 公告 (§20), as its author set them. */
   outdated: boolean;
   notice: JudgeNotice | null;
+  /** 在更新 (§17): the newer version others wait for; absent when none is. */
+  updating?: number | null;
   /** Its numbers, as the 广场 shows them (§8). */
   stats: JudgeStats;
 };
@@ -560,7 +562,7 @@ export type JudgePage = SquareJudge & {
    * newest that passed its tests, what 用它发红包 takes for them.
    */
   onlyMine?: true;
-  /** For the 站长 only: taken down, when and why. */
+  /** For the 站长 and its author only: taken down, when and why. */
   takenDown?: { at: string; reason: string };
 };
 
@@ -827,6 +829,8 @@ export type CodeFailureList = {
   /** The latest fifty, newest first. */
   items: CodeFailure[];
   failuresInRow: number;
+  /** So many in a row pause claims. */
+  failuresToPause: number;
   pausedAt: string | null;
 };
 
@@ -838,7 +842,21 @@ export type JudgeRecordPerson = PublicUserProfile & {
   level: number | null;
 };
 
-/** One row of 判定记录 · 时间线 (§1.1), the newest first. */
+/**
+ * One person besides the one judged whose amount a judgment moved, or
+ * whom it settled (others[], docs/multi-prize-design.md §4.2).
+ */
+export type JudgeRecordOther = {
+  name: string;
+  /** As on the row itself; `amount` when settled with money. */
+  moved: { added: string; pending: string; settled: boolean };
+  amount?: string;
+};
+
+/**
+ * One row of 判定记录 (§1.1): a judgment, a failure, and in one person's
+ * whole record (§1.2) someone else's judgment that moved their amount.
+ */
 export type JudgeRecordRow =
   | {
       kind: "judged";
@@ -858,11 +876,24 @@ export type JudgeRecordRow =
        * whether it settled them.
        */
       moved?: { added: string; pending: string; settled: boolean };
+      /** Protocol 5: whom else it moved or settled, in the code's order. */
+      others?: JudgeRecordOther[];
       message?: string;
       /** Its line in 动态. */
       announce?: string;
       /** It ended the 红包. */
       ends?: true;
+    }
+  | {
+      kind: "moved";
+      at: string;
+      /** Whose judgment it was, and which of theirs (第 N 次). */
+      user: JudgeRecordPerson;
+      attempt: number;
+      moved: { added: string; pending: string; settled: boolean };
+      amount?: string;
+      /** What it told the one whose record this is. */
+      message?: string;
     }
   | {
       kind: "failed";
@@ -872,16 +903,31 @@ export type JudgeRecordRow =
       detail: string;
     };
 
-export type JudgeRecordFilter = "all" | "claimed" | "unclaimed" | "failed";
+/**
+ * 时间线's 筛选: on the old rules shares and the rest (领到的, 没领到); from
+ * protocol 5 what a judgment did to the one judged (加了金额, 扣了金额) and
+ * those that settled anyone (结算).
+ */
+export type JudgeRecordFilter =
+  | "all"
+  | "claimed"
+  | "unclaimed"
+  | "added"
+  | "deducted"
+  | "settled"
+  | "failed";
 
 export type JudgeRecordList = {
   items: JudgeRecordRow[];
   nextCursor: string | null;
+  /** One person's record: them, as 按人 has them; on its first page. */
+  person?: JudgeRecordPeopleRow;
 };
 
 /** 判定记录 · 按人 (§1.2): one person, kept as they are judged. */
 export type JudgeRecordPeopleRow = {
-  user: Omit<JudgeRecordPerson, "level">;
+  /** `level`: their 信任等级 now. */
+  user: JudgeRecordPerson;
   judged: number;
   /** Paid, as "0.50", if one judgment was a share. */
   amount?: string;

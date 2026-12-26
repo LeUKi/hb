@@ -8,6 +8,7 @@ import {
 import { useQuery } from "@tanstack/react-query";
 import { ArrowLeft, Copy, Download } from "lucide-react";
 import { type ReactNode, useEffect, useState } from "react";
+import { activityPath } from "../../lib/activity-route";
 import {
   batchesMatch,
   claimedCount,
@@ -35,6 +36,7 @@ import {
 import { haptic } from "../../lib/haptics";
 import { splitOf } from "../../lib/hongbao-text";
 import { clockSeconds } from "../../lib/roster-time";
+import { useSessionUser } from "../../lib/session";
 import { amountText, shownAmount } from "../../lib/units";
 import verifyScript from "../../lib/verify-draw.mjs?raw";
 import { roundText } from "../hongbao/clock";
@@ -45,6 +47,7 @@ import {
   StepList,
   useProofCheck,
 } from "../hongbao/draw-proof";
+import { amountWidth, YouMark } from "../hongbao/roster";
 import { useOmniboxController } from "../omnibox/use-omnibox-controller";
 import {
   Callout,
@@ -56,6 +59,7 @@ import {
 } from "../page/page";
 import { PageLoad, queryLoad } from "../page/page-state";
 import { usePageTitle } from "../shell/use-page-title";
+import { useWindowInfo } from "../shell/window-info";
 import { Button } from "../ui/button";
 import { CopyButton } from "../ui/copy-button";
 import { MorphLabel } from "../ui/morph-label";
@@ -86,38 +90,29 @@ function download(name: string, text: string, type: string) {
   window.setTimeout(() => URL.revokeObjectURL(url), 1_000);
 }
 
-/** 回到红包, and 刷新 while a step is still to come; then where it stands. */
+/**
+ * The way back to the 红包 by its name, and 刷新 while a step is still to
+ * come; then where it stands.
+ */
 function DataHeader({
-  id,
-  eyebrow,
+  activity,
   title,
   description,
   next,
 }: {
-  id: string;
-  eyebrow: string;
+  activity: { id: string; title: string };
+  /** 开奖数据 or 发放数据. */
   title: string;
   description: string;
   /** Not over yet: what it is at, and what comes. */
   next: string | null;
 }) {
-  const { leaveTo } = useOmniboxController();
   return (
     <>
       <PageHeader
-        eyebrow={eyebrow}
+        back={{ label: activity.title, href: activityPath(activity.id) }}
         title={title}
         description={description}
-        actions={
-          <Button
-            variant="quiet"
-            size="sm"
-            onClick={() => void leaveTo({ to: "activity", id })}
-          >
-            <ArrowLeft />
-            回到红包
-          </Button>
-        }
         refreshable={next !== null}
       />
       <Reveal show={next !== null}>
@@ -166,6 +161,30 @@ function Steps({ items }: { items: { title: string; formula?: string }[] }) {
     </Panel>
   );
 }
+
+/** Someone in a table, the viewer marked as in the 名单; under it, `more`. */
+function Person({
+  user,
+  more,
+}: {
+  user: { username: string; displayName: string };
+  more?: ReactNode;
+}) {
+  const you = useSessionUser()?.username === user.username;
+  return (
+    <span className="grid min-w-0 gap-0.5">
+      <span className="flex min-w-0 items-center gap-1.5">
+        <span className="truncate">{user.displayName}</span>
+        {you && <YouMark />}
+      </span>
+      {more}
+    </span>
+  );
+}
+
+/** The amounts' column: the longest there is, 4.5rem at least. */
+const amountsColumn = (minors: number[], unit: AmountUnit) =>
+  `max(4.5rem, ${amountWidth(minors.length > 0 ? Math.max(...minors) : null, unit)})`;
 
 /** Rows in a quiet table: a header line, then one line each. */
 function Table({
@@ -407,6 +426,7 @@ function VerifySection({
 
 function DrawPage({ data }: { data: DrawData }) {
   const [all, setAll] = useState(false);
+  const { compact } = useWindowInfo();
   const { activity, drand, roster, result, stage } = data;
   const unit = proofUnit(activity);
   const raised = isRaised(data);
@@ -419,7 +439,7 @@ function DrawPage({ data }: { data: DrawData }) {
   const winners = Math.min(registered, money.count);
   const entries = all ? roster.entries : roster.entries.slice(0, 10);
   const people = new Map(
-    roster.entries.map((entry) => [entry.ordinal, entry.user.displayName]),
+    roster.entries.map((entry) => [entry.ordinal, entry.user]),
   );
   const undrawn = stage === "undrawn";
   const notYet = muted(
@@ -429,9 +449,8 @@ function DrawPage({ data }: { data: DrawData }) {
   return (
     <Page>
       <DataHeader
-        id={activity.id}
-        eyebrow="🎲 开奖数据"
-        title={activity.title}
+        activity={activity}
+        title="开奖数据"
         description={
           open
             ? `${activity.author.displayName}的红包 · ${clockSeconds(Date.parse(activity.deadlineAt))} 截止 · 已报名 ${registered} 人 · ${asOpened}抽 ${money.count} 人 · ${asOpened}奖池 ${amountText(money.totalAmount, unit)}`
@@ -545,20 +564,42 @@ function DrawPage({ data }: { data: DrawData }) {
           />
           {registered > 0 ? (
             <Table
-              head={["#", "报名的人", "报名编号", "报名时间"]}
-              widths="2.25rem minmax(0,1fr) 6.5rem 5.5rem"
-              rows={entries.map((entry) => [
-                entry.ordinal,
-                entry.user.displayName,
-                <span
-                  key="id"
-                  className="font-mono text-xs"
-                  title={entry.registrationId}
-                >
-                  {entry.registrationId.slice(0, 8)}…
-                </span>,
-                clockSeconds(Date.parse(entry.registeredAt)),
-              ])}
+              // On a phone the 编号 goes under the name, which it left
+              // three letters of.
+              head={
+                compact
+                  ? ["#", "报名的人和编号", "报名时间"]
+                  : ["#", "报名的人", "报名编号", "报名时间"]
+              }
+              widths={
+                compact
+                  ? "2.25rem minmax(0,1fr) 5.5rem"
+                  : "2.25rem minmax(0,1fr) 6.5rem 5.5rem"
+              }
+              rows={entries.map((entry) => {
+                const number = (
+                  <span
+                    key="id"
+                    className={`font-mono text-xs ${compact ? "text-ink-3" : ""}`}
+                    title={entry.registrationId}
+                  >
+                    {entry.registrationId.slice(0, 8)}…
+                  </span>
+                );
+                const at = clockSeconds(Date.parse(entry.registeredAt));
+                return compact
+                  ? [
+                      entry.ordinal,
+                      <Person key="who" user={entry.user} more={number} />,
+                      at,
+                    ]
+                  : [
+                      entry.ordinal,
+                      <Person key="who" user={entry.user} />,
+                      number,
+                      at,
+                    ];
+              })}
             />
           ) : (
             <Panel className="p-5 text-sm text-ink-3">还没有人报名。</Panel>
@@ -699,12 +740,15 @@ function DrawPage({ data }: { data: DrawData }) {
             {result && result.winners.length > 0 && (
               <Table
                 head={["#", "中奖的人", unit.unit]}
-                widths="2.25rem minmax(0,1fr) 4.5rem"
-                rows={result.winners.map((winner) => [
-                  winner.ordinal,
-                  people.get(winner.ordinal) ?? "",
-                  shownAmount(winner.amountMinor, unit).text,
-                ])}
+                widths={`2.25rem minmax(0,1fr) ${amountsColumn(result.amounts, unit)}`}
+                rows={result.winners.map((winner) => {
+                  const user = people.get(winner.ordinal);
+                  return [
+                    winner.ordinal,
+                    user ? <Person key="who" user={user} /> : "",
+                    shownAmount(winner.amountMinor, unit).text,
+                  ];
+                })}
               />
             )}
           </div>
@@ -763,9 +807,8 @@ function QueuePage({ data }: { data: QueueData }) {
   return (
     <Page>
       <DataHeader
-        id={activity.id}
-        eyebrow="🎲 发放数据"
-        title={activity.title}
+        activity={activity}
+        title="发放数据"
         description={`${activity.author.displayName}的红包 · ${clockSeconds(Date.parse(activity.openedAt))} 开放 · ${split} · ${asOpened}${shares} 份 · ${asOpened.trim()}总额 ${amountText(whole, unit)}`}
         next={
           data.stage === "running"
@@ -869,11 +912,16 @@ function QueuePage({ data }: { data: QueueData }) {
           {data.queue.length > 0 ? (
             <Table
               head={["位置", unit.unit, "领到的人", "领取时间"]}
-              widths="2.75rem 4.5rem minmax(0,1fr) 5.5rem"
+              widths={`2.75rem ${amountsColumn(
+                data.queue.map((item) => item.amountMinor),
+                unit,
+              )} minmax(0,1fr) 5.5rem`}
               rows={data.queue.map((item) => [
                 item.position + 1,
                 shownAmount(item.amountMinor, unit).text,
-                item.claim?.user.displayName ?? (
+                item.claim ? (
+                  <Person key="who" user={item.claim.user} />
+                ) : (
                   <span key="none" className="text-ink-3">
                     没人领
                   </span>

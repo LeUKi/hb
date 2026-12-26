@@ -10,10 +10,8 @@ import { getClaimDetail } from "../src/activities/claim-queries";
 import { ActivityError } from "../src/activities/errors";
 import { passwordAssociatedData } from "../src/activities/storage";
 import { app } from "../src/app";
-import {
-  adminBalanceOverview,
-  balanceAttentionCounts,
-} from "../src/balance/admin";
+import { balanceAttentionCounts } from "../src/balance/admin";
+import { ledgerCheck } from "../src/balance/admin-ledger";
 import { createDb } from "../src/db/client";
 import {
   activities,
@@ -559,7 +557,7 @@ describe("the claimant puts a refused reward into their 🐟额", () => {
         creditedAt: new Date(now).toISOString(),
       },
     });
-    expect((await adminBalanceOverview(bindings)).mismatches).toBe(0);
+    expect((await ledgerCheck(bindings)).count).toBe(0);
     expect(await claimConvertStats(bindings)).toEqual({
       paid: { count: 1, amount: "18.80", credit: "15.98" },
       direct: { count: 0, credit: "0.00" },
@@ -1133,14 +1131,14 @@ describe("the payment to the 站长", () => {
         status: "pending",
         conversion: { status: "sending" },
       });
-      expect((await adminBalanceOverview(bindings)).mismatches).toBe(0);
+      expect((await ledgerCheck(bindings)).count).toBe(0);
       // Ten minutes on (by the database's own clock) it is a 对账 mismatch,
       // and the job fails loudly.
       await run(
         "UPDATE payment_tasks SET updated_at=updated_at-660000 WHERE id=?",
         f.second,
       );
-      expect((await adminBalanceOverview(bindings)).mismatches).toBe(1);
+      expect((await ledgerCheck(bindings)).count).toBe(1);
       await expect(settleEndedConversions(bindings)).rejects.toThrow(
         "CLAIM_CONVERSION_SETTLE_FAILED",
       );
@@ -1152,7 +1150,7 @@ describe("the payment to the 站长", () => {
     expect(await conversion(f.claimId)).toMatchObject({ status: "done" });
     expect(await fish(f.claimant.id)).toHaveLength(1);
     expect(await available(f.claimant.id)).toBe(1598);
-    expect((await adminBalanceOverview(bindings)).mismatches).toBe(0);
+    expect((await ledgerCheck(bindings)).count).toBe(0);
   });
 });
 
@@ -1214,7 +1212,7 @@ describe("of the 站长's own 红包", () => {
       status: "confirmed",
       conversion: { status: "done", credit: "15.98" },
     });
-    expect((await adminBalanceOverview(bindings)).mismatches).toBe(0);
+    expect((await ledgerCheck(bindings)).count).toBe(0);
     expect(await claimConvertStats(bindings)).toEqual({
       paid: { count: 0, amount: "0.00", credit: "0.00" },
       direct: { count: 1, credit: "15.98" },

@@ -27,9 +27,8 @@ export function saveError(error: unknown, what: string) {
     if (error.status === 429) return "尝试过于频繁，请稍后再试。";
     // Only a conflict reads as changed elsewhere; another 409 (one merchant
     // per account) says its own words, or every retry fails the same way
-    // under the wrong reason. A Client ID already taken still comes as
-    // MERCHANT_CONFLICT until the API gives it a code of its own
-    // (sweep 2026-11-21).
+    // under the wrong reason (sweep 2026-11-21). A Client ID already taken
+    // has its own code too, MERCHANT_CLIENT_ID_TAKEN.
     if (error.status === 409 && error.code === "MERCHANT_CONFLICT")
       return "保存失败：商户配置刚在别处改过。你的输入还在，确认后再保存一次。";
     if (refused(error) && error.message) return error.message;
@@ -40,7 +39,9 @@ export function saveError(error: unknown, what: string) {
 const impactLabels: [keyof MerchantChangeImpact, string][] = [
   ["activeActivities", "进行中的红包"],
   ["unfinishedDraws", "未完成的开奖"],
-  ["pendingPayments", "待发放"],
+  // Those held up or stopped too: a new 密钥 or 集市应用 is what some of
+  // them wait for.
+  ["pendingPayments", "还没发出"],
   ["sendingPayments", "发放中"],
   ["reconcilingPayments", "核对中"],
 ];

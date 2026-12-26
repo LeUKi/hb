@@ -27,10 +27,12 @@ export function SquareJudgeCard({
   const waiting = waitingWords(judge);
   return (
     <Squircle radius={radius.card}>
-      <article className="panel grid h-full content-start gap-2.5 p-4">
+      {/* As tall as its row: the buttons stand at the foot, in one line
+          across the cards. */}
+      <article className="panel flex h-full min-w-0 flex-col gap-2.5 p-4">
         <div className="flex min-w-0 items-center gap-3">
           <JudgeMark />
-          <div className="grid min-w-0 flex-1 gap-0.5">
+          <div className="grid min-w-0 flex-1 grid-cols-[minmax(0,1fr)] gap-0.5">
             <h3 className="truncate text-base font-semibold text-ink">
               {judge.name}
             </h3>
@@ -40,11 +42,15 @@ export function SquareJudgeCard({
           </div>
         </div>
         {judge.description && (
-          <p className="line-clamp-2 text-sm text-ink-2">{judge.description}</p>
+          <p className="line-clamp-2 text-sm break-words text-ink-2">
+            {judge.description}
+          </p>
         )}
-        <p className="text-xs text-ink-3">{statsLine(judge.stats)}</p>
+        <p className="text-xs break-keep text-ink-3">
+          {statsLine(judge.stats)}
+        </p>
         <JudgeTags judge={judge} />
-        <div className="mt-1 flex flex-wrap items-center gap-2 self-end">
+        <div className="mt-auto flex flex-wrap items-center justify-end gap-2 pt-1">
           {waiting ? (
             <span className="text-sm text-ink-3">{waiting}</span>
           ) : onPick ? (

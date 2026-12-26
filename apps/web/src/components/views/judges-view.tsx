@@ -3,7 +3,7 @@ import { Link, useNavigate } from "@tanstack/react-router";
 import { ChevronRight } from "lucide-react";
 import { useMyJudges, useSquareJudges } from "../../lib/judge";
 import { useIdentity } from "../../lib/session";
-import { dayLabel, JudgeMark } from "../judges/judge-bits";
+import { JudgeMark } from "../judges/judge-bits";
 import { SquareJudgeCard } from "../judges/square-card";
 import { useOmniboxController } from "../omnibox/use-omnibox-controller";
 import { LazyListEnd, useQueryLazyList } from "../page/lazy-list";
@@ -21,6 +21,7 @@ import { Button } from "../ui/button";
 import { ButtonLink } from "../ui/button-link";
 import { Segmented } from "../ui/field";
 import { radius, Squircle } from "../ui/squircle";
+import { type ChipTone, StatusChip } from "../ui/status-chip";
 
 // 判定器广场 /judges (docs/judge-square-design.md §8, §15.4): 站长精选,
 // 大家做的 (最近, 用得最多) and, signed in, 我的 — one's own, the latest
@@ -30,18 +31,50 @@ import { radius, Squircle } from "../ui/squircle";
 type Tab = "featured" | "all" | "mine";
 type Sort = "recent" | "used";
 
-/** 第 3 版 · 10月28日部署 · 开放过 2 个红包 */
-function lineOf(judge: MyJudge) {
-  return [
-    judge.latest &&
-      `第 ${judge.latest.n} 版 · ${dayLabel(Date.parse(judge.latest.deployedAt))}部署`,
-    judge.opened > 0 && `开放过 ${judge.opened} 个红包`,
-  ]
-    .filter(Boolean)
-    .join(" · ");
+/**
+ * The one thing to know about one's own, beside its name: what keeps it
+ * from being used first, then what is good to know; null when it is in the
+ * 广场 and all is well. A person's word for its state, not every state.
+ */
+function standingOf(judge: MyJudge): { text: string; tone: ChipTone } | null {
+  if (judge.takenDown) return { text: "被站长撤下", tone: "danger" };
+  if (!judge.latest) return { text: "还没部署", tone: "neutral" };
+  if (!judge.usable)
+    return judge.latest.passed
+      ? { text: "已撤回", tone: "neutral" }
+      : { text: "测试没过", tone: "danger" };
+  if (judge.usable.old) return { text: "旧判定器", tone: "neutral" };
+  // A new version waits for its first 红包 (§17), or the first one does.
+  if (
+    judge.updating ||
+    (judge.listed && judge.featured === null && judge.opened === 0)
+  )
+    return { text: "别人暂时用不了", tone: "warning" };
+  if (judge.outdated) return { text: "过时", tone: "neutral" };
+  if (judge.featured !== null) return { text: "精选", tone: "gold" };
+  if (!judge.listed) return { text: "没加入广场", tone: "neutral" };
+  return null;
+}
+
+/**
+ * 第 3 版 · 开放过 2 个红包; when 发红包 takes an older one, why:
+ * 第 3 版测试没过，发红包时用第 2 版 · 开放过 2 个红包
+ */
+function lineOf({ latest, usable, takenDown, opened }: MyJudge) {
+  if (!latest) return null;
+  const version =
+    usable && usable.n < latest.n && !takenDown
+      ? `第 ${latest.n} 版${latest.passed ? "已撤回" : "测试没过"}，发红包时用第\u00a0${usable.n}\u00a0版`
+      : `第 ${latest.n} 版`;
+  return {
+    version,
+    used: opened > 0 ? `开放过 ${opened} 个红包` : "还没开放过红包",
+  };
 }
 
 function MyJudgeRow({ judge }: { judge: MyJudge }) {
+  const standing = standingOf(judge);
+  const line = lineOf(judge);
   return (
     <li>
       <Squircle radius={radius.row}>
@@ -52,15 +85,27 @@ function MyJudgeRow({ judge }: { judge: MyJudge }) {
         >
           <JudgeMark />
           <span className="grid min-w-0 flex-1 gap-0.5">
-            <span className="truncate text-base font-medium text-ink">
-              {judge.name}
+            <span className="flex min-w-0 items-center gap-2">
+              <span className="truncate text-base font-medium text-ink">
+                {judge.name}
+              </span>
+              {standing && (
+                <StatusChip tone={standing.tone}>{standing.text}</StatusChip>
+              )}
             </span>
             {judge.description && (
               <span className="truncate text-sm text-ink-2">
                 {judge.description}
               </span>
             )}
-            <span className="truncate text-xs text-ink-3">{lineOf(judge)}</span>
+            {line && (
+              // Breaks between its two halves, not inside the second.
+              <span className="text-xs text-ink-3">
+                {line.version}
+                {"\u00a0· "}
+                <span className="inline-block">{line.used}</span>
+              </span>
+            )}
           </span>
           <ChevronRight
             className="size-5 shrink-0 text-ink-3"

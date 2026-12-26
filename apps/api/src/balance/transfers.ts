@@ -7,10 +7,12 @@
 import {
   BALANCE_LIMITS,
   type BalanceTransfer,
+  type BalanceTransferDetail,
   type BalanceTransferParty,
   formatAmount,
   quoteWithdraw,
   type TransferDestination,
+  type TransferPurpose,
   type TransferStatus,
   type WithdrawalFailure,
 } from "@hb/contracts";
@@ -533,6 +535,45 @@ export async function makeTransfer(
   return { row, taskId };
 }
 
+/** What a 转账 was made for, by its id; an ordinary one is not in it. */
+type Purposes = Map<
+  string,
+  { purpose: Exclude<TransferPurpose, "transfer">; shares: number | null }
+>;
+
+/**
+ * Which of these are 打赏 or 额度包: from the row that names the 转账, never
+ * from its 备注, which anyone can write. Both are made on the site into
+ * 🐟额, so only those are asked about: two unique-index seeks each.
+ */
+async function purposesOf(
+  env: ApiBindings,
+  rows: TransferRow[],
+): Promise<Purposes> {
+  const ids = rows.flatMap((row) =>
+    row.destination === "balance" && row.api_key_id === null ? [row.id] : [],
+  );
+  if (ids.length === 0) return new Map();
+  const marks = ids.map((_, index) => `?${index + 1}`).join(",");
+  const found = await env.DB.prepare(
+    `SELECT transfer_id,'tip' AS purpose,NULL AS shares FROM tips WHERE transfer_id IN (${marks})
+    UNION ALL
+    SELECT transfer_id,'share_pack',shares FROM share_quota_packs WHERE transfer_id IN (${marks})`,
+  )
+    .bind(...ids)
+    .all<{
+      transfer_id: string;
+      purpose: "tip" | "share_pack";
+      shares: number | null;
+    }>();
+  return new Map(
+    found.results.map((row) => [
+      row.transfer_id,
+      { purpose: row.purpose, shares: row.shares },
+    ]),
+  );
+}
+
 type PartyRow = {
   id: string;
   external_id: string;
@@ -614,6 +655,7 @@ function pageView(
   row: TransferRow,
   viewerId: string,
   related: Related,
+  purposes: Purposes,
 ): BalanceTransfer {
   const out = row.from_user_id === viewerId;
   const withdrawal = row.withdrawal_id
@@ -623,6 +665,8 @@ function pageView(
   return {
     id: row.id,
     direction: out ? "out" : "in",
+    purpose: purposes.get(row.id)?.purpose ?? "transfer",
+    shares: purposes.get(row.id)?.shares ?? null,
     destination: row.destination,
     amountMinor: row.amount_minor,
     remark: row.remark,
@@ -647,8 +691,11 @@ export async function transferViews(
   rows: TransferRow[],
   viewerId: string,
 ) {
-  const related = await relatedOf(env, rows);
-  return rows.map((row) => pageView(row, viewerId, related));
+  const [related, purposes] = await Promise.all([
+    relatedOf(env, rows),
+    purposesOf(env, rows),
+  ]);
+  return rows.map((row) => pageView(row, viewerId, related, purposes));
 }
 
 /** One 转账 its sender or recipient opens; anyone else finds nothing. */
@@ -656,7 +703,7 @@ export async function transferDetail(
   env: ApiBindings,
   viewerId: string,
   id: string,
-) {
+): Promise<BalanceTransferDetail> {
   const row = await env.DB.prepare(
     `SELECT * FROM balance_transfers WHERE id=?1
       AND (from_user_id=?2 OR (to_user_id=?2 AND destination='balance'))`,
@@ -666,7 +713,23 @@ export async function transferDetail(
   if (!row) balanceError(404, "TRANSFER_NOT_FOUND", "没有找到这笔转账");
   const [view] = await transferViews(env, [row], viewerId);
   if (!view) throw new Error("Transfer view missing");
-  return view;
+  // Its two sides are the tipper and the card's owner: both read a hidden
+  // 留言 (docs/tip-design.md §6).
+  const tip =
+    view.purpose === "tip"
+      ? await env.DB.prepare(
+          "SELECT message,message_hidden FROM tips WHERE transfer_id=?",
+        )
+          .bind(id)
+          .first<{ message: string | null; message_hidden: number }>()
+      : null;
+  return {
+    ...view,
+    tip: tip && {
+      message: tip.message,
+      messageHidden: tip.message_hidden === 1,
+    },
+  };
 }
 
 /** A 转账 as the open API answers it (docs/balance-design.md §16). */

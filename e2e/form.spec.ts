@@ -2037,6 +2037,86 @@ test.describe("发红包", () => {
     });
   });
 
+  test("三方积分详情页的“用它发红包”：/new?points= 打开就选好这种积分，有🐟额也不换成🐟额", async ({
+    page,
+  }) => {
+    const id = "eeeeeeee-1111-4222-8333-000000000001";
+    await mockSession(page, { ...viewer, balance: true });
+    await mockMerchants(page, [], {
+      enabled: true,
+      available: true,
+      availableMinor: 1234,
+    });
+    await page.route("**/api/points", (route) =>
+      route.fulfill({
+        json: {
+          enabled: true,
+          items: [
+            {
+              id,
+              name: "星星",
+              unit: "星星",
+              step: 100,
+              issuerName: "星星乐园",
+              host: "stars.example.com",
+              status: "online",
+              intro: "",
+              keyGuide: "",
+              noRecipient: "",
+              arrival: "",
+              notAllowed: "",
+              insufficient: "",
+              keyInvalid: "",
+            },
+          ],
+        },
+      }),
+    );
+    const key = {
+      accountId: "9",
+      accountUsername: "viewer",
+      status: "ok",
+      checkedAt: Date.now(),
+      updatedAt: Date.now(),
+    };
+    await page.route(`**/api/me/points/${id}/balance`, (route) =>
+      route.fulfill({
+        json: {
+          kind: "ok",
+          available: 1234_00,
+          committed: 0,
+          accountId: "9",
+          accountUsername: "viewer",
+          key,
+        },
+      }),
+    );
+    const sent = await mockCreate(page);
+    await openApp(page, `/new?points=${id}`);
+    await page
+      .getByRole("button", { name: /拼手气/ })
+      .first()
+      .click();
+    const points = page.getByRole("button", { name: /更换/ });
+    await expect(points).toHaveAttribute("aria-pressed", "true");
+    await expect(points).toContainText("星星");
+    await expect(
+      shown(page, "可用 1,234 星星，将从 @viewer 的账户扣"),
+    ).toBeVisible();
+    await page.locator("#hb-random-total").fill("30");
+    await page.locator("#hb-random-count").fill("3");
+    await page.keyboard.press("Enter");
+    await page.getByLabel("口令 1").fill("表单口令2026");
+    await page.keyboard.press("Enter");
+    await expect(page.locator("#hb-title")).toBeVisible();
+    await page.getByRole("button", { name: "存草稿" }).first().click();
+    await expect.poll(() => sent.length).toBe(1);
+    expect(sent[0]?.activity).toMatchObject({
+      funding: "points",
+      pointsSystemId: id,
+    });
+  });
+
   test("还没有商户：发多少里一行提示，配置商户在叠层窗口里；草稿照样存", async ({
     page,
   }) => {

@@ -21,13 +21,19 @@ import { ConfirmDialog } from "../shell/confirm-dialog";
 import { WindowDialog } from "../shell/window-dialog";
 import { Button } from "../ui/button";
 import { CopyButton } from "../ui/copy-button";
+import { DotLine } from "../ui/dot-line";
 import { Field, isPlainEnter, TextInput } from "../ui/field";
 import { MorphLabel } from "../ui/morph-label";
 import { ListItem, Reveal, Swap } from "../ui/reveal";
 import { Segmented } from "../ui/segmented";
 import { radius, Squircle } from "../ui/squircle";
 import { StatusChip } from "../ui/status-chip";
-import { limitsLine, TokenUsageChart } from "./token-usage";
+import {
+  limitsLine,
+  monthOf,
+  TokenUsageBones,
+  TokenUsageChart,
+} from "./token-usage";
 
 // 个人令牌 (docs/personal-token-design.md): made, listed, opened and stopped
 // here only, laid out as 🐟额's 开放接口密钥 are (api-keys.tsx): the ones in
@@ -53,16 +59,23 @@ const lifetimes = PERSONAL_TOKEN_LIMITS.lifetimeDays.map((days) => ({
   label: `${days} 天`,
 }));
 
+/** What the usage chart goes back to (docs/personal-token-design.md §8). */
+const USAGE_MS = 30 * 86_400_000;
+
 /** A token's last 30 days, from 用量统计. */
 type Calls = { calls: number; limited: number };
 
 function rowLine(token: PersonalToken) {
   if (token.status === "active")
-    return `${clockLabel(token.expiresAt)} 到期 · ${
-      token.lastUsedAt ? `最近使用 ${clockLabel(token.lastUsedAt)}` : "还没用过"
-    }`;
-  if (token.status === "expired") return `${clockLabel(token.expiresAt)} 过期`;
-  return token.revokedAt ? `${clockLabel(token.revokedAt)} 停用` : "";
+    return [
+      `${clockLabel(token.expiresAt)} 到期`,
+      token.lastUsedAt
+        ? `最近使用 ${clockLabel(token.lastUsedAt)}`
+        : "还没用过",
+    ];
+  if (token.status === "expired")
+    return [`${clockLabel(token.expiresAt)} 过期`];
+  return token.revokedAt ? [`${clockLabel(token.revokedAt)} 停用`] : [];
 }
 
 /** A token in a list: what it is, and how it was used or ended. */
@@ -96,9 +109,10 @@ function TokenRow({
                 …{token.lastFour}
               </span>
             </span>
-            <span className="truncate text-xs text-ink-3 tabular-nums">
-              {rowLine(token)}
-            </span>
+            <DotLine
+              className="text-xs text-ink-3 tabular-nums"
+              parts={rowLine(token)}
+            />
           </span>
           {/* The section lists the working ones alone: no word for them. */}
           {!active && (
@@ -117,7 +131,14 @@ function TokenRow({
 }
 
 /** 我的 → 个人令牌: for one's own scripts and clients. */
-export function PersonalTokensSection({ user }: { user: SessionUser }) {
+export function PersonalTokensSection({
+  user,
+  onRetry,
+}: {
+  user: SessionUser;
+  /** 重试 here reads all that failed on the page again. */
+  onRetry: () => void;
+}) {
   const query = usePersonalTokens(user.id);
   const [making, setMaking] = useState(false);
   const [opened, setOpened] = useState<string | null>(null);
@@ -130,7 +151,14 @@ export function PersonalTokensSection({ user }: { user: SessionUser }) {
   ).length;
   const max = query.data?.max ?? PERSONAL_TOKEN_LIMITS.activeMax;
   const full = active.length >= max;
-  const usage = usePersonalTokenUsage(user.id, tokens.length > 0).data?.usage;
+  const usageRead = usePersonalTokenUsage(user.id, tokens.length > 0);
+  const usage = usageRead.data?.usage;
+  const month = usage?.available ? monthOf(usage) : null;
+  // A token used in the 30 days it counts: there will be a chart, so its
+  // place is kept, and what is under it does not move down as it comes.
+  const awaited =
+    usageRead.isPending &&
+    active.some((token) => (token.lastUsedAt ?? 0) > Date.now() - USAGE_MS);
   const calls = new Map(
     usage?.tokens.map((entry) => [entry.id, entry] as const),
   );
@@ -165,53 +193,68 @@ export function PersonalTokensSection({ user }: { user: SessionUser }) {
         </Button>
       }
     >
-      {/* Bars with the sheen while the first read is out, 读取失败 with
+      {/* A flex column: the chart's gap opens and closes with it. */}
+      <div className="flex flex-col gap-3">
+        {/* Bars with the sheen while the first read is out, 读取失败 with
           重试 if it fails, and a fade as the list arrives, as 开放接口密钥
           (sweep 2026-11-21, R3-TASTE-8). Rows already there when the list
           appears stay put; one made or stopped later opens or closes. */}
-      <ResultLoad
-        id={active.length > 0 ? "rows" : "empty"}
-        load={resultOf(query)}
-        skeleton={<ListSkeleton rows={2} />}
-      >
-        {active.length === 0 ? (
-          <EmptyNote
-            title="还没有令牌"
-            text="新建一个，交给你的脚本或客户端。"
-          />
-        ) : (
-          <Panel as="ul" className="flex flex-col gap-0.5 p-1.5">
-            <AnimatePresence initial={false}>
-              {active.map((token) => (
-                <TokenRow key={token.id} token={token} onOpen={setOpened} />
-              ))}
-            </AnimatePresence>
-          </Panel>
-        )}
-      </ResultLoad>
-      {ended.length > 0 && (
-        <Button
-          variant="quiet"
-          size="xs"
-          aria-haspopup="dialog"
-          className="-mt-1 gap-0.5 justify-self-center pr-1.5"
-          onClick={() => setShowEnded(true)}
+        <ResultLoad
+          id={active.length > 0 ? "rows" : "empty"}
+          load={{ ...resultOf(query), retry: () => void onRetry() }}
+          skeleton={<ListSkeleton rows={2} />}
         >
-          已失效的令牌 {ended.length} 个
-          {byAdmin > 0 && `（${byAdmin} 个由站长停用）`}
-          <ChevronRight aria-hidden="true" />
-        </Button>
-      )}
-      <Reveal show={Boolean(usage) && active.length > 0}>
-        {usage && (
-          <Panel className="grid gap-3 p-4">
-            <TokenUsageChart usage={usage} />
-            <p className="text-xs text-ink-3">
-              {limitsLine}超过的请求会被拒绝，下一分钟恢复。
-            </p>
-          </Panel>
+          {active.length === 0 ? (
+            <EmptyNote
+              title="还没有令牌"
+              text="新建一个，交给你的脚本或客户端。"
+            />
+          ) : (
+            <Panel as="ul" className="flex flex-col gap-0.5 p-1.5">
+              <AnimatePresence initial={false}>
+                {active.map((token) => (
+                  <TokenRow key={token.id} token={token} onOpen={setOpened} />
+                ))}
+              </AnimatePresence>
+            </Panel>
+          )}
+        </ResultLoad>
+        {ended.length > 0 && (
+          <Button
+            variant="quiet"
+            size="xs"
+            aria-haspopup="dialog"
+            className="-mt-1 gap-0.5 self-center pr-1.5"
+            onClick={() => setShowEnded(true)}
+          >
+            已失效的令牌 {ended.length} 个
+            {byAdmin > 0 && `（${byAdmin} 个由站长停用）`}
+            <ChevronRight aria-hidden="true" />
+          </Button>
         )}
-      </Reveal>
+        {/* Not a row of empty bars before the first call, and the limits only
+          to those who met them: 接口说明 has them for everyone. */}
+        <Reveal
+          show={active.length > 0 && (usage ? month?.calls !== 0 : awaited)}
+        >
+          <Panel className="p-4">
+            <Swap id={usage ? "usage" : "loading"}>
+              {usage ? (
+                <div className="grid gap-3">
+                  <TokenUsageChart usage={usage} />
+                  {month !== null && month.limited > 0 && (
+                    <p className="text-xs text-ink-3">
+                      {limitsLine}超过的请求会被拒绝，下一分钟恢复。
+                    </p>
+                  )}
+                </div>
+              ) : (
+                <TokenUsageBones />
+              )}
+            </Swap>
+          </Panel>
+        </Reveal>
+      </div>
       <NewTokenDialog
         open={making}
         onClose={() => setMaking(false)}

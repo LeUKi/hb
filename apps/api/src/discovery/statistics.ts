@@ -1,4 +1,7 @@
-import type { ActivityStatistics } from "@hb/contracts";
+import type {
+  ActivityStatistics,
+  AttemptStatisticsFilter,
+} from "@hb/contracts";
 import { attemptAssociatedData } from "../activities/claim-service";
 import { ActivityError } from "../activities/errors";
 import { ownedActivity, passwordAssociatedData } from "../activities/storage";
@@ -15,18 +18,33 @@ type Aggregate = {
   matchedUsers: number;
   unmatchedAttempts: number;
   successfulClaims: number;
+  addedAttempts?: number;
 };
 
-function parseCursor(cursor: string | undefined, activityId: string) {
+/** ?filter=hit|miss; anything else is 全部. */
+export function attemptFilter(
+  value: string | undefined,
+): AttemptStatisticsFilter {
+  return value === "hit" || value === "miss" ? value : "all";
+}
+
+function parseCursor(
+  cursor: string | undefined,
+  activityId: string,
+  filter: AttemptStatisticsFilter,
+) {
   if (!cursor) return undefined;
   try {
     const parsed = JSON.parse(atob(cursor)) as {
       activityId: string;
+      /** Absent for 全部. */
+      filter?: AttemptStatisticsFilter;
       digest: string;
       attempts: number;
     };
     if (
       parsed.activityId !== activityId ||
+      (parsed.filter ?? "all") !== filter ||
       typeof parsed.digest !== "string" ||
       !Number.isSafeInteger(parsed.attempts) ||
       parsed.attempts < 1 ||
@@ -44,6 +62,7 @@ export async function getStatistics(
   activityId: string,
   authorId: string,
   cursor?: string,
+  filter: AttemptStatisticsFilter = "all",
 ): Promise<ActivityStatistics> {
   const activity = await ownedActivity(env, activityId, authorId);
   // Every opened 口令红包 has them (07 §7), and every 代码判定红包.
@@ -55,7 +74,24 @@ export async function getStatistics(
         ? "无需口令的红包没有口令尝试"
         : "红包开放之后才有人提交口令",
     );
-  const after = parseCursor(cursor, activityId);
+  const after = parseCursor(cursor, activityId, filter);
+  // Over the texts already grouped: a filter reads the same attempts.
+  const kept = {
+    all: "",
+    hit: "matchedAttempts > 0 AND",
+    miss: "matchedAttempts = 0 AND",
+  }[filter];
+  // 代码判定 on protocol 5: most submissions only add to 待结算, and are
+  // none of the matched. How many did, for the page's texts only: each
+  // text's own submissions by the digest index, a move by its key each.
+  // The page reads this once and on 刷新, not every 15 s (07 §7).
+  const moves =
+    activity.participationMode === "code" &&
+    (await env.DB.prepare(
+      "SELECT 1 FROM activity_code WHERE activity_id = ? AND protocol >= 5",
+    )
+      .bind(activityId)
+      .first()) !== null;
   const [totals, groups, passwords] = await env.DB.batch([
     env.DB.prepare(`SELECT COUNT(*) AS totalAttempts, COUNT(DISTINCT user_id) AS uniqueUsers,
       COALESCE(SUM(CASE WHEN matched = 1 THEN 1 ELSE 0 END), 0) AS matchedAttempts,
@@ -70,10 +106,18 @@ export async function getStatistics(
           COUNT(claim_id) AS successfulClaims
         FROM attempt_events WHERE activity_id = ? GROUP BY digest
       ) SELECT s.digest, e.ciphertext, e.submission_row_id AS submissionRowId,
-      s.attempts, s.uniqueUsers, s.matchedAttempts, s.matchedUsers, s.unmatchedAttempts, s.successfulClaims
+      s.attempts, s.uniqueUsers, s.matchedAttempts, s.matchedUsers, s.unmatchedAttempts, s.successfulClaims${
+        moves
+          ? `,
+      (SELECT COUNT(*) FROM attempt_events x
+        JOIN code_judgment_moves m ON m.submission_row_id = x.submission_row_id AND m.position = 0
+        WHERE x.activity_id = e.activity_id AND x.digest = s.digest
+          AND m.after_minor > m.before_minor) AS addedAttempts`
+          : ""
+      }
       FROM (
         SELECT * FROM grouped
-        WHERE ? IS NULL OR attempts < ? OR (attempts = ? AND digest > ?)
+        WHERE ${kept} (? IS NULL OR attempts < ? OR (attempts = ? AND digest > ?))
         ORDER BY attempts DESC,digest LIMIT 21
       ) s JOIN attempt_events e ON e.id = s.representative ORDER BY s.attempts DESC,s.digest`).bind(
       activityId,
@@ -152,6 +196,7 @@ export async function getStatistics(
         ? btoa(
             JSON.stringify({
               activityId,
+              ...(filter === "all" ? {} : { filter }),
               attempts: last.attempts,
               digest: last.digest,
             }),

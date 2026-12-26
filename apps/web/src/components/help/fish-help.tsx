@@ -104,7 +104,7 @@ export const fishChaptersOf = (topupOpen: boolean): HelpChapter[] => [
             </p>
             <p>
               转出不用审核，排队自动发放，通常几秒内就发出。平台当天的额度用完时，顺延到第二天
-              0 点后接着发，这笔转出的页面上写着在等什么。
+              0 点后继续发，这笔转出的页面上写着在等什么。
             </p>
             <p>本站不收费，Credit 站可能会收取分发费。</p>
           </>
@@ -129,7 +129,7 @@ export const fishChaptersOf = (topupOpen: boolean): HelpChapter[] => [
             </p>
             <p>
               一直是“发放中”的，页面上写着在等什么，比如平台当天的额度用完、平台账户的
-              LDC 暂时不够。等到了会自己接着发，不用重新申请。
+              LDC 暂时不够。等到了会自己继续发，不用重新申请。
             </p>
           </>
         ),
@@ -297,7 +297,10 @@ export const fishChaptersOf = (topupOpen: boolean): HelpChapter[] => [
                 Credit 站。
               </li>
             </ul>
-            <p>转出去不能撤回，要退只能请对方转回来。备注对方看得到。</p>
+            <p>
+              转出去不能撤回。要退只能请对方转回来，对方也要开通🐟额 PLUS
+              才能转账。备注对方看得到。
+            </p>
           </>
         ),
       },
@@ -328,8 +331,8 @@ export const fishChaptersOf = (topupOpen: boolean): HelpChapter[] => [
         a: (
           <>
             <p>
-              能。在<HelpLink to="/balance">🐟额</HelpLink>
-              页的“开放接口密钥”里新建一个，交给你的网站或程序，它就能用你的🐟额转账、查单和拉流水。每人最多{" "}
+              能。在🐟额的<HelpLink to="/balance/keys">开放接口密钥</HelpLink>
+              页新建一个，交给你的网站或程序，它就能用你的🐟额转账、查单和拉流水。每人最多{" "}
               {BALANCE_LIMITS.apiKeysMax} 个有效密钥，每个可以设每日上限。
             </p>
             <p>

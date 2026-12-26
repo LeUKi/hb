@@ -141,7 +141,7 @@ test("社区小程序的设置：公告没填好会说明；别处刚改过时�
     }
     return route.fulfill({ json: { settings } });
   });
-  await openApp(page, "/admin/settings");
+  await openApp(page, "/admin/settings?part=mini");
   const all = page.getByRole("switch", { name: "开放小程序通知" });
   await expect(all).toHaveAttribute("aria-checked", "true");
   const section = page.locator("section", {
@@ -162,14 +162,21 @@ test("社区小程序的设置：公告没填好会说明；别处刚改过时�
     board: [...settings.board, entry("b", "别处加的")],
   };
   await save.click();
-  await expect(section.getByText("别处刚改过这些设置。")).toBeVisible();
+  await expect(section.getByText("这里刚在别处改过。")).toBeVisible();
   await expect(all).toHaveAttribute("aria-checked", "false");
   await save.click();
-  await expect(section.getByText("已保存，立即生效")).toBeVisible();
+  await expect(section.getByText("已保存，马上生效")).toBeVisible();
   expect(settings.noticesOn).toBe(false);
   expect(settings.board.map(({ text }) => text)).toEqual([
     "第一条",
     "别处加的",
     "第二条",
   ]);
+
+  // Another change is one of its own, 在小程序里发红包 like the rest.
+  await section.getByRole("switch", { name: "开放在小程序里发红包" }).click();
+  await expect(section.getByText("开放在小程序里发红包 关 → 开")).toBeVisible();
+  await save.click();
+  await expect(section.getByText("已保存，马上生效")).toBeVisible();
+  expect(settings.sendOn).toBe(true);
 });

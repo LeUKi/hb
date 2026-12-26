@@ -1,76 +1,98 @@
 import {
   ADMIN_DIAGNOSTIC_THRESHOLDS,
-  type AdminPaymentDetailResponse,
+  ADMIN_STUCK_PAYMENT_MS,
   type AdminPaymentListItem,
+  type AdminPaymentType,
+  adminDayOf,
+  adminDayStart,
+  adminPaymentTypeSchema,
   adminThresholdText,
   normalizeActivityUuid,
   PAYMENT_LABELS,
-  type PaymentConversion,
   type PaymentState,
 } from "@hb/contracts";
 import { useNavigate } from "@tanstack/react-router";
-import { AlertTriangle } from "lucide-react";
-import { useState } from "react";
+import type { ReactNode } from "react";
 import {
   useAdminActivity,
-  useAdminList,
   useAdminPayment,
   useAdminUser,
+  useAdminWaiting,
 } from "../../../lib/admin";
-import { cn } from "../../../lib/cn";
 import {
-  paymentNextAction,
-  paymentOrderEvidence,
-  payoutLabel,
-} from "../../../lib/payment-display";
-import { paymentSteps } from "../../../lib/payments";
-import { clockLabel, clockSeconds } from "../../../lib/roster-time";
+  useAdminMerchant,
+  useAdminPayments,
+  useChosenRow,
+  useOpenPayment,
+  waitLine,
+} from "../../../lib/admin-payments";
+import { payoutLabel } from "../../../lib/payment-display";
+import { clockLabel } from "../../../lib/roster-time";
 import type { AdminSearch } from "../../../router";
 import { useQueryLazyList } from "../../page/lazy-list";
-import { Callout, EmptyNote } from "../../page/page";
+import { EmptyNote } from "../../page/page";
 import { PageLoad, resultOf } from "../../page/page-state";
-import { useSearchStep } from "../../shell/use-search-choice";
 import { Avatar } from "../../ui/avatar";
-import { Button } from "../../ui/button";
-import { MoreLink } from "../../ui/button-link";
-import { CopyButton } from "../../ui/copy-button";
-import { Segmented } from "../../ui/field";
+import { Segmented, TextInput } from "../../ui/field";
 import { StatusChip } from "../../ui/status-chip";
-import { Attempts, StateNote, Timeline } from "../payment-view";
-import { WithdrawalButton } from "./admin-balance";
+import { FilterGroup, type FilterTag, ListFilters } from "./admin-filters";
 import {
   AdminFrame,
-  countLine,
-  DetailPart,
-  DetailRows,
-  FilterChip,
+  ListCount,
   ListDetail,
   listLoad,
   SearchBox,
   ToggleChip,
-  useOpenSearched,
-  useSettled,
+  useSearchText,
 } from "./admin-frame";
+import { AdminMerchants } from "./admin-merchants";
+import {
+  activityName,
+  PaymentDetail,
+  paysPlatform,
+  recipientName,
+} from "./admin-payment-detail";
 
-type StateFilter = "all" | PaymentState;
-type ModeFilter = "all" | "real" | "simulation";
+// /admin/payments 付款 (redesign/07 §10). Its address, for the pages that
+// link here; anything else in it is left out of the filters:
+//   part=merchants         商户: who has payments waiting, and for what
+//                          (with it: id= a merchant, filter=all)
+//   id=                    a payment's full id: its detail, listed or not
+//   q=                     本站业务号, any full id, a Client ID, a whole
+//                          username or LINUX DO ID, a 红包 link, 订单号
+//   state=                 open (没发完), or pending, sending, reconciling,
+//                          waiting, attention, confirmed, failed; `status=`
+//                          is read the same
+//   anomaly=               waiting (要处理: the tab's number), stuck
+//                          (结果不明 over three hours), unknown, overdue
+//                          (not 发放异常, over an hour), undelivered,
+//                          conversion_refused (7 days); attention and
+//                          conversion are the state and the type
+//   type=                  claim, withdrawal, conversion
+//   from=, to=             days, 2026-12-01, both included
+//   merchant=, activity=, recipient=   full ids (recipient: a 本站 ID)
+//   sort=oldest, mode=real|simulation
 
-// The overview's checks that are not a state of their own (异常待处理 is:
-// the state filter above them), named from the thresholds the server
-// filters by.
+type StateFilter = "all" | "open" | PaymentState;
+
+// The checks that are not a state of their own, named from the thresholds
+// the server filters by.
 const anomalies = [
-  { key: "unknown", label: "结果未知" },
+  { key: "unknown", label: "结果不明" },
+  {
+    key: "stuck",
+    label: `结果不明超过${adminThresholdText(ADMIN_STUCK_PAYMENT_MS)}`,
+  },
   {
     key: "overdue",
-    label: `等待超过${adminThresholdText(ADMIN_DIAGNOSTIC_THRESHOLDS.paymentWaitMs)}`,
+    label: `等了超过${adminThresholdText(ADMIN_DIAGNOSTIC_THRESHOLDS.paymentWaitMs)}`,
   },
   {
     key: "undelivered",
-    label: `未投递超过${adminThresholdText(ADMIN_DIAGNOSTIC_THRESHOLDS.outboxWaitMs)}`,
+    label: `${adminThresholdText(ADMIN_DIAGNOSTIC_THRESHOLDS.outboxWaitMs)}还没开始处理`,
   },
   // A reward paid into 🐟额 instead (docs/claim-convert-design.md §8.6).
-  { key: "conversion", label: "转入🐟额" },
-  { key: "conversion_refused", label: "转入🐟额被拒" },
+  { key: "conversion_refused", label: "没能转入🐟额" },
 ] as const;
 
 const states = [
@@ -83,54 +105,84 @@ const states = [
   "failed",
 ] as const satisfies readonly PaymentState[];
 
-const stateOf = (value: string | undefined): StateFilter =>
-  states.find((state) => state === value) ?? "all";
-const modeOf = (value: string | undefined): ModeFilter =>
-  value === "real" || value === "simulation" ? value : "all";
-const anomalyOf = (value: string | undefined) =>
-  anomalies.find((item) => item.key === value)?.key;
-
-/** What became of a send, in 上次发送. */
-const sendOutcome: Record<string, string> = {
-  succeeded: "成功",
-  rejected: "被拒绝",
-  unknown: "结果未知",
+const typeLabels: Record<"all" | AdminPaymentType, string> = {
+  all: "全部",
+  claim: "奖励",
+  withdrawal: "🐟额转出",
+  conversion: "奖励转入🐟额",
 };
 
-/** The LINUX DO ID a payment goes to (a simulated one carries a prefix). */
-const linuxDoId = (recipientId: string) =>
-  recipientId.replace(/^simulation:/, "");
+const modes = { real: "真实", simulation: "模拟" } as const;
 
-/** How a 转入🐟额 began, and where it stands, in 转入记录. */
-const conversionStarts: Record<PaymentConversion["triggeredBy"], string> = {
-  claimant: "领取者选择",
-  lapse: "到期自动",
-  refused: "重新发送后仍未找到账户",
-};
-const conversionStates: Record<PaymentConversion["status"], string> = {
-  sending: "正在转入",
-  done: "已转入",
-  failed: "转入失败",
-};
-
-/**
- * The payment to the 站长's Credit account: its name and face are the
- * claimant's, its LINUX DO ID and order name the 站长's.
- */
-const paysPlatform = (payment: AdminPaymentListItem) =>
-  payment.conversion?.role === "payment";
-
-function recipientName(payment: AdminPaymentListItem) {
-  return (
-    payment.recipientDisplayName ??
-    payment.currentRecipientUsername ??
-    payment.recipientUsername ??
-    `LINUX DO ID ${linuxDoId(payment.recipientId)}`
-  );
+/** The address's filters, each a value the server takes. */
+function filtersOf(search: AdminSearch) {
+  const asked = search.state ?? search.status;
+  const state: StateFilter =
+    search.anomaly === "attention"
+      ? "attention"
+      : asked === "open"
+        ? "open"
+        : (states.find((item) => item === asked) ?? "all");
+  const type =
+    search.anomaly === "conversion"
+      ? ("conversion" as const)
+      : adminPaymentTypeSchema.safeParse(search.type).data;
+  return {
+    state,
+    type,
+    anomaly:
+      search.anomaly === "waiting"
+        ? ("waiting" as const)
+        : anomalies.find((item) => item.key === search.anomaly)?.key,
+    from: adminDayStart(search.from) === null ? undefined : search.from,
+    to: adminDayStart(search.to) === null ? undefined : search.to,
+    oldest: search.sort === "oldest",
+    mode: (["real", "simulation"] as const).find(
+      (item) => item === search.mode,
+    ),
+  };
 }
 
+/**
+ * Out of the 筛选 dialog: everything it sets, back to the default. The strip
+ * over the list (没发完, 要处理) is no part of it and stays.
+ */
+const defaults: Partial<AdminSearch> = {
+  state: undefined,
+  status: undefined,
+  anomaly: undefined,
+  type: undefined,
+  from: undefined,
+  to: undefined,
+  sort: undefined,
+  mode: undefined,
+};
+
+/** "12月1日", and with its year when it is not this one. */
+function dayName(day: string, today: string) {
+  if (day === today) return "今天";
+  const [year, month, date] = day.split("-").map(Number);
+  return `${year === Number(today.slice(0, 4)) ? "" : `${year}年`}${month}月${date}日`;
+}
+
+function daysTag(from: string | undefined, to: string | undefined) {
+  const today = adminDayOf(Date.now());
+  if (from && to)
+    return from === to
+      ? dayName(from, today)
+      : `${dayName(from, today)}到${dayName(to, today)}`;
+  if (from) return `${dayName(from, today)}起`;
+  return to ? `到${dayName(to, today)}为止` : "";
+}
+
+/** What it is for: the 红包, or the other things payments are made for. */
+const purpose = (payment: AdminPaymentListItem) =>
+  payment.source === "withdrawal" ? "🐟额转出" : activityName(payment);
+
+/** Whom it goes to and how much; for what, and when; and what it waits for. */
 function RowBody({ payment }: { payment: AdminPaymentListItem }) {
   const label = payoutLabel(payment);
+  const waits = waitLine(payment);
   return (
     <>
       <Avatar
@@ -139,29 +191,25 @@ function RowBody({ payment }: { payment: AdminPaymentListItem }) {
         size={36}
       />
       <span className="grid min-w-0 flex-1 gap-0.5">
-        <span className="flex min-w-0 items-baseline gap-2">
+        <span className="flex min-w-0 items-center gap-2">
           <span className="truncate text-base text-ink">
             {recipientName(payment)}
           </span>
           {/* Its state says so too, except once it has failed. */}
-          {paysPlatform(payment) && (
-            <StatusChip className="self-center">转入🐟额</StatusChip>
-          )}
-          <span className="truncate text-xs text-ink-3">
-            {payment.source === "withdrawal"
-              ? "🐟额转出"
-              : (payment.activityTitle ?? "恢复付款")}
-          </span>
+          {paysPlatform(payment) && <StatusChip>转入🐟额</StatusChip>}
         </span>
-        <span className="truncate font-mono text-xs text-ink-3">
-          {payment.businessNo.slice(0, 15)}… ·{" "}
-          <span className="font-sans">
-            {clockLabel(payment.createdAt)}
-            {payment.mode === "simulation" ? " · 模拟" : ""}
-          </span>
+        <span className="truncate text-xs text-ink-3">
+          {purpose(payment)} · {clockLabel(payment.createdAt)}
+          {payment.mode === "simulation" ? " · 模拟" : ""}
         </span>
+        {/* Whole, on a narrow window over two lines: why is what it is for. */}
+        {waits && (
+          <span className="text-xs text-ink-2 [overflow-wrap:anywhere]">
+            {waits}
+          </span>
+        )}
       </span>
-      <span className="grid shrink-0 justify-items-end gap-1">
+      <span className="grid shrink-0 justify-items-end gap-1 self-start">
         <span className="text-sm font-semibold text-ink tabular-nums">
           {payment.amount} LDC
         </span>
@@ -173,353 +221,111 @@ function RowBody({ payment }: { payment: AdminPaymentListItem }) {
   );
 }
 
-/**
- * 转入记录: the 🐟 a refused reward became, beside either of the claim's two
- * payments, and the way to the other one, opened over the list's filters.
- */
-function Conversion({
-  amount,
-  conversion,
-  onOther,
-}: {
-  amount: string;
-  conversion: PaymentConversion;
-  onOther: (id: string) => void;
-}) {
-  const other = conversion.otherId;
-  return (
-    <div className="grid gap-2">
-      <h3 className="text-sm font-medium text-ink">转入记录</h3>
-      <DetailRows
-        rows={[
-          { label: "面额", value: `${amount} LDC` },
-          { label: "费率", value: `${conversion.feePercent}%` },
-          { label: "记入的🐟", value: `${conversion.credit} 🐟` },
-          {
-            label: "怎么开始的",
-            value: conversionStarts[conversion.triggeredBy],
-          },
-          { label: "状态", value: conversionStates[conversion.status] },
-        ]}
-      />
-      {other && (
-        <MoreLink
-          className="-ml-2 justify-self-start"
-          href={`/admin/payments?q=${other}`}
-          onGo={() => onOther(other)}
-        >
-          {conversion.role === "payment" ? "原来的付款" : "转入的付款"}
-        </MoreLink>
-      )}
-    </div>
-  );
-}
-
-/** The fields only an admin needs, and the sender's own 付款详情 under them. */
-function DetailBody({
-  item,
-  detail,
-  onOther,
-}: {
-  item: AdminPaymentListItem;
-  detail: AdminPaymentDetailResponse;
-  onOther: (id: string) => void;
-}) {
-  const navigate = useNavigate({ from: "/admin/payments" });
-  const { payment, view, draw } = detail;
-  // The order's Client ID, and whether the merchant has changed it since.
-  const orderClientId =
-    view?.config?.effectiveClientId ?? view?.config?.originalClientId ?? null;
-  const previousApp =
-    orderClientId !== null &&
-    payment.merchantClientId !== null &&
-    orderClientId !== payment.merchantClientId;
-  const current = payment.currentRecipientUsername;
-  const conversion = payment.conversion;
-  const toPlatform = paysPlatform(payment);
-  return (
-    <>
-      {payment.source === "withdrawal" ? (
-        <Callout title="🐟额转出">
-          <span className="flex flex-wrap items-center gap-x-3 gap-y-1">
-            <span>
-              平台应用把🐟额转回这个人自己的 Credit
-              账户。发放中、已发放或转出失败，以🐟额里的这笔转出为准。
-            </span>
-            {/* That 转出 itself, over this detail; the list only when the
-                payment does not name it (sweep 2026-11-21 ADM-6). */}
-            {payment.withdrawalId ? (
-              <WithdrawalButton
-                id={payment.withdrawalId}
-                fromPayment
-                className="-my-1"
-              />
-            ) : (
-              <MoreLink
-                className="-my-1"
-                href="/admin/balance?status=withdrawals"
-                onGo={() =>
-                  void navigate({
-                    to: "/admin/balance",
-                    search: { status: "withdrawals" },
-                  })
-                }
-              >
-                在🐟额里看
-              </MoreLink>
-            )}
-          </span>
-        </Callout>
-      ) : !view ? (
-        <Callout
-          tone="warning"
-          icon={AlertTriangle}
-          title="红包作者视角读不出来"
-        >
-          这笔付款的记录对不上（日志里有原因），下面只列本站记下的字段。
-        </Callout>
-      ) : (
-        (payment.status !== "confirmed" || conversion) && (
-          <StateNote payment={view} admin />
-        )
-      )}
-      {conversion && (
-        <Conversion
-          amount={payment.amount}
-          conversion={conversion}
-          onOther={onOther}
-        />
-      )}
-      <DetailRows
-        rows={[
-          ...(toPlatform
-            ? [
-                {
-                  label: "领取者",
-                  value: `${recipientName(item)}${current ? ` @${current}` : ""}`,
-                },
-                {
-                  label: "收款人",
-                  value: `站长的 Credit 账户 · LINUX DO ID ${linuxDoId(payment.recipientId)}`,
-                },
-              ]
-            : [
-                {
-                  label: "收款人",
-                  value: `${recipientName(item)}${current ? ` @${current}` : ""} · LINUX DO ID ${linuxDoId(payment.recipientId)}`,
-                },
-              ]),
-          {
-            label: "订单用户名",
-            value: payment.recipientUsername
-              ? `@${payment.recipientUsername}${!toPlatform && current && current !== payment.recipientUsername ? `（现在是 @${current}）` : ""}`
-              : "—",
-          },
-          {
-            label: "红包",
-            value:
-              payment.source === "withdrawal"
-                ? "—（🐟额转出）"
-                : (payment.activityTitle ?? "—（恢复付款）"),
-          },
-          {
-            label: "付款商户",
-            value: `${payment.merchantLabel ?? "商户"} · ${orderClientId ?? payment.merchantId}${previousApp ? "（更换前的应用）" : ""}`,
-          },
-          {
-            label: "付款模式",
-            value: payment.mode === "real" ? "真实" : "模拟",
-          },
-          {
-            label: "本站业务号",
-            value: (
-              <span className="flex items-center gap-1">
-                <span className="min-w-0 font-mono text-xs">
-                  {payment.businessNo}
-                </span>
-                <CopyButton value={payment.businessNo} label="本站业务号" />
-              </span>
-            ),
-          },
-          {
-            label: "任务 ID",
-            value: <span className="font-mono text-xs">{payment.id}</span>,
-          },
-          {
-            label: "Credit 订单号",
-            value: payment.externalOrderId ? (
-              <span className="font-mono text-xs">
-                {payment.externalOrderId}
-              </span>
-            ) : (
-              "尚未收到"
-            ),
-          },
-          {
-            label: "订单证据",
-            value: paymentOrderEvidence(payment.orderEvidence),
-          },
-          { label: "结果未知", value: payment.unknownOutcome ? "是" : "否" },
-          { label: "下一步", value: paymentNextAction(payment.nextAction) },
-          {
-            label: "下次处理",
-            value:
-              payment.nextAction === "none"
-                ? "—"
-                : clockSeconds(
-                    payment.nextSendAt ??
-                      payment.nextQueryAt ??
-                      payment.nextRunAt,
-                  ),
-          },
-          {
-            label: "发送 / 查单",
-            value: `${payment.attemptCount} 次 / ${payment.reconciliationCount} 次`,
-          },
-          {
-            // However far back: 处理记录 keeps only the latest 20.
-            label: "上次发送",
-            value: payment.lastSend ? (
-              <span className="grid">
-                <span>
-                  {clockSeconds(payment.lastSend.at)} ·{" "}
-                  {sendOutcome[payment.lastSend.outcome] ??
-                    payment.lastSend.outcome}
-                  {payment.lastSend.httpStatus !== null &&
-                    ` · HTTP ${payment.lastSend.httpStatus}`}
-                </span>
-                {payment.lastSend.message && (
-                  <span className="text-ink-2">
-                    对方说：{payment.lastSend.message}
-                  </span>
-                )}
-              </span>
-            ) : (
-              "还没发过"
-            ),
-          },
-          { label: "创建", value: clockSeconds(payment.createdAt) },
-          {
-            label: "确认发放",
-            value: payment.confirmedAt
-              ? clockSeconds(payment.confirmedAt)
-              : "尚未确认",
-          },
-        ]}
-      />
-      {view && (
-        <>
-          <div className="grid gap-2">
-            <h3 className="text-sm font-medium text-ink">经过</h3>
-            <Timeline
-              steps={paymentSteps(view, {
-                draw,
-                recipient: recipientName(item),
-                admin: true,
-              })}
-            />
-          </div>
-          <div className="grid gap-2">
-            <h3 className="text-sm font-medium text-ink">
-              处理记录
-              {view.nextAttemptsCursor && (
-                <span className="ml-2 font-normal text-ink-3">最近 20 条</span>
-              )}
-            </h3>
-            <Attempts payment={view} stacked admin />
-          </div>
-        </>
-      )}
-      {payment.activityId && (
-        <Button
-          size="sm"
-          variant="quiet"
-          className="justify-self-start"
-          onClick={() =>
-            void navigate({
-              to: "/admin/activities",
-              search: { q: payment.activityId ?? undefined },
-            })
-          }
-        >
-          查看这个红包
-        </Button>
-      )}
-    </>
-  );
-}
-
-function Detail({
-  item,
-  onOther,
-}: {
-  item: AdminPaymentListItem;
-  onOther: (id: string) => void;
-}) {
-  const query = useAdminPayment(item.id);
-  const label = payoutLabel(item);
-  return (
-    <>
-      <div className="flex items-center justify-between gap-3">
-        <p className="text-xl font-semibold text-ink tabular-nums">
-          {item.amount}
-          <span className="ml-1 text-sm font-medium text-ink-3">LDC</span>
-        </p>
-        <StatusChip tone={label.tone} dot>
-          {label.text}
-        </StatusChip>
-      </div>
-      <DetailPart query={query} lines={8}>
-        {(detail) => (
-          <DetailBody item={item} detail={detail} onOther={onOther} />
-        )}
-      </DetailPart>
-    </>
-  );
-}
+type View = "all" | "open" | "waiting" | "merchants";
 
 /**
- * /admin/payments 付款: every payment on the site. Search by the numbers
- * people quote (本站业务号, 任务 ID, Credit 订单号); narrow by state, by mode or
- * by one of the overview's checks. The detail is the sender's 付款详情 plus
- * the fields only an admin needs. No actions: retries and checks run by
- * themselves (production keeps recovery grants in a CLI).
+ * /admin/payments 付款: every payment on the site, and 商户, who has payments
+ * waiting. Nothing here pays, stops or retries: that runs by itself
+ * (production keeps recovery grants in a CLI).
  */
 export function AdminPayments({ search }: { search: AdminSearch }) {
   const navigate = useNavigate({ from: "/admin/payments" });
-  const [query, setQuery] = useState(search.q ?? "");
-  const q = useSettled(query.trim());
-  // In the address, so the overview can link to 异常待处理.
-  const state = stateOf(search.state);
-  const mode = modeOf(search.mode);
-  const anomaly = anomalyOf(search.anomaly);
-  // The chosen row, in the address: a reload, or the way back from its
-  // pages, finds it open. Without one, the row the address searches for.
-  const selected = useSearchStep("id");
-  const openAt = selected.value === null ? search.q : undefined;
-  const setSearch = (patch: Partial<AdminSearch>) =>
+  const waiting = useAdminWaiting();
+  const merchants = search.part === "merchants";
+  const { state, anomaly } = filtersOf(search);
+  const view: View = merchants
+    ? "merchants"
+    : anomaly === "waiting"
+      ? "waiting"
+      : state === "open"
+        ? "open"
+        : "all";
+  // Each view opens as itself: the last one's state and row stay behind.
+  const go = (next: View) =>
+    void navigate({
+      search: (prev) =>
+        next === "merchants"
+          ? { part: "merchants" }
+          : {
+              ...prev,
+              part: undefined,
+              filter: undefined,
+              id: undefined,
+              status: undefined,
+              state: next === "open" ? "open" : undefined,
+              anomaly: next === "waiting" ? "waiting" : undefined,
+            },
+      replace: true,
+    });
+  const strip = (
+    <Segmented
+      size="sm"
+      label="看哪些付款"
+      value={view}
+      onChange={go}
+      options={[
+        { value: "all", label: "全部" },
+        { value: "open", label: "没发完" },
+        {
+          value: "waiting",
+          label: "要处理",
+          count: waiting?.payments || undefined,
+        },
+        { value: "merchants", label: "商户" },
+      ]}
+    />
+  );
+  return merchants ? (
+    <AdminMerchants search={search} strip={strip} />
+  ) : (
+    <Payments search={search} strip={strip} />
+  );
+}
+
+function Payments({
+  search,
+  strip,
+}: {
+  search: AdminSearch;
+  strip: ReactNode;
+}) {
+  const navigate = useNavigate({ from: "/admin/payments" });
+  const write = (patch: Partial<AdminSearch>) =>
     void navigate({
       search: (prev) => ({ ...prev, ...patch }),
       replace: true,
     });
+  const text = useSearchText(search.q, (q) => write({ q }));
+  const filters = filtersOf(search);
+  const { state, anomaly, type, from, to, oldest, mode } = filters;
+  // The chosen row, in the address: a reload, a link from another page or
+  // the way back finds it open, listed here or not.
+  const selected = useChosenRow();
   // Filters from another page; one the server would refuse (a cut-off
   // link) is shown as such and not sent.
-  const activityId = search.activity
-    ? normalizeActivityUuid(search.activity)
-    : null;
+  const uuidOf = (value: string | undefined) =>
+    value ? normalizeActivityUuid(value) : null;
+  const activityId = uuidOf(search.activity);
+  const merchantId = uuidOf(search.merchant);
   const recipientId =
     search.recipient && search.recipient.length <= 128
       ? search.recipient
       : null;
-  const listQuery = useAdminList("payments", {
-    q: q || undefined,
+  const listQuery = useAdminPayments({
+    q: text.q || undefined,
     status: state === "all" ? undefined : state,
-    mode: mode === "all" ? undefined : mode,
     anomaly,
+    type,
+    from,
+    to,
+    sort: oldest ? "oldest" : undefined,
+    mode,
     activityId: activityId ?? undefined,
+    merchantId: merchantId ?? undefined,
     recipientUserId: recipientId ?? undefined,
   });
   const detail = useAdminPayment(selected.value);
+  const open = useOpenPayment(selected.value, selected.choose);
   const busy = listQuery.isPlaceholderData;
   const list = useQueryLazyList({
     hasNextPage: listQuery.hasNextPage && !busy,
@@ -530,33 +336,12 @@ export function AdminPayments({ search }: { search: AdminSearch }) {
   });
   const pages = listQuery.data?.pages ?? [];
   const total = pages[0]?.total;
+  // Counted to two thousand: "2000 笔以上" past it.
+  const over = pages[0]?.totalOver;
   const seen = new Set<string>();
   const payments = pages
     .flatMap((page) => page.items)
     .filter((item) => !seen.has(item.id) && Boolean(seen.add(item.id)));
-  // A payment named in the address (在付款里看 from a 转出) opens its
-  // detail once the list has it, as 红包 and 用户 do (sweep 2026-11-21
-  // ADM-6).
-  useOpenSearched(
-    openAt,
-    q,
-    listQuery.data && !busy ? payments : undefined,
-    selected.choose,
-  );
-  // The other payment of a 转入🐟额: selected where the list has it, else
-  // searched for by its 任务 ID, with no filter left to keep it out.
-  const openOther = (id: string) => {
-    if (payments.some((item) => item.id === id)) return selected.choose(id);
-    setQuery(id);
-    setSearch({
-      id,
-      state: undefined,
-      mode: undefined,
-      anomaly: undefined,
-      activity: undefined,
-      recipient: undefined,
-    });
-  };
   // The filters' names: from the rows when they have them, otherwise read
   // (or cached from the page the filter came from).
   const listed = listQuery.data !== undefined && !busy;
@@ -569,11 +354,65 @@ export function AdminPayments({ search }: { search: AdminSearch }) {
       payments[0]?.currentRecipientUsername)
     : undefined;
   const recipient = useAdminUser(recipientId, listed && !recipientTitle);
+  const merchantTitle = payments.find(
+    (item) => merchantId && item.merchantId === merchantId,
+  )?.merchantLabel;
+  const merchant = useAdminMerchant(merchantId, listed && !merchantTitle);
   const nameOf = (
     id: string | null,
     name: string | null | undefined,
     failed: boolean,
   ) => (id === null ? "编号无效" : (name ?? (failed ? id : "…")));
+  const tag = (
+    key: string,
+    label: string | undefined | false,
+    clear: Partial<AdminSearch>,
+  ): FilterTag => ({
+    key,
+    label: label || "",
+    onClear: () => write(clear),
+  });
+  const noState = { state: undefined, status: undefined };
+  // 没发完 and 要处理 are lit in the strip above, not tagged here.
+  const stateTag = state !== "all" && state !== "open" && PAYMENT_LABELS[state];
+  const anomalyTag = anomalies.find((item) => item.key === anomaly)?.label;
+  const dated = daysTag(from, to);
+  const tags = [
+    tag("state", stateTag, {
+      ...noState,
+      ...(search.anomaly === "attention" ? { anomaly: undefined } : {}),
+    }),
+    tag("anomaly", anomalyTag, { anomaly: undefined }),
+    tag("type", type && typeLabels[type], {
+      type: undefined,
+      ...(search.anomaly === "conversion" ? { anomaly: undefined } : {}),
+    }),
+    tag("days", dated, { from: undefined, to: undefined }),
+    tag("sort", oldest && "最早的在前", { sort: undefined }),
+    tag("mode", mode && `${modes[mode]}付款`, { mode: undefined }),
+    tag(
+      "activity",
+      search.activity &&
+        `红包：${nameOf(activityId, activityTitle ?? activity.data?.activity.title, activity.isError)}`,
+      { activity: undefined },
+    ),
+    tag(
+      "recipient",
+      search.recipient &&
+        `收款人：${nameOf(recipientId, recipientTitle ?? recipient.data?.user.displayName, recipient.isError)}`,
+      { recipient: undefined },
+    ),
+    tag(
+      "merchant",
+      search.merchant &&
+        `商户：${nameOf(merchantId, merchantTitle ?? merchant.data?.merchant.label, merchant.isError)}`,
+      { merchant: undefined },
+    ),
+  ];
+  const changed = [stateTag, anomalyTag, type, dated, oldest, mode].filter(
+    Boolean,
+  ).length;
+  const today = adminDayOf(Date.now());
 
   return (
     // The search and filters stay once shown; the list loads in place.
@@ -584,90 +423,187 @@ export function AdminPayments({ search }: { search: AdminSearch }) {
     >
       <AdminFrame>
         <div className="grid gap-3">
+          {strip}
           <div className="flex flex-wrap items-center gap-2">
             <SearchBox
               label="搜索付款"
-              value={query}
-              onChange={setQuery}
+              value={text.value}
+              onChange={text.onChange}
               maxLength={2048}
-              placeholder="本站业务号、任务 ID、Credit 订单号、红包或商户 ID"
+              placeholder="用户名、本站业务号、Client ID 或红包链接"
             />
-          </div>
-          <Segmented
-            size="sm"
-            label="付款状态"
-            value={state}
-            onChange={(value) =>
-              setSearch({ state: value === "all" ? undefined : value })
-            }
-            options={[
-              { value: "all", label: "全部" },
-              ...states.map((value) => ({
-                value,
-                label: PAYMENT_LABELS[value],
-              })),
-            ]}
-          />
-          <div className="flex flex-wrap items-center gap-2">
-            <Segmented
-              size="sm"
-              label="付款模式"
-              value={mode}
-              onChange={(value) =>
-                setSearch({ mode: value === "all" ? undefined : value })
+            <ListFilters
+              title="筛选付款"
+              changed={changed}
+              onClear={() =>
+                write({
+                  ...defaults,
+                  ...(state === "open" ? { state } : {}),
+                  ...(anomaly === "waiting" ? { anomaly } : {}),
+                })
               }
-              options={[
-                { value: "all", label: "全部模式" },
-                { value: "real", label: "真实" },
-                { value: "simulation", label: "模拟" },
-              ]}
-            />
-            {anomalies.map((item) => (
-              <ToggleChip
-                key={item.key}
-                pressed={anomaly === item.key}
-                onChange={(pressed) =>
-                  setSearch({ anomaly: pressed ? item.key : undefined })
-                }
-              >
-                {item.label}
-              </ToggleChip>
-            ))}
-            {search.activity && (
-              <FilterChip
-                label={`红包：${nameOf(activityId, activityTitle ?? activity.data?.activity.title, activity.isError)}`}
-                onClear={() => setSearch({ activity: undefined })}
-              />
-            )}
-            {search.recipient && (
-              <FilterChip
-                label={`收款人：${nameOf(recipientId, recipientTitle ?? recipient.data?.user.displayName, recipient.isError)}`}
-                onClear={() => setSearch({ recipient: undefined })}
-              />
-            )}
-            <span
-              className={cn(
-                "ml-auto text-sm text-ink-3 transition-opacity",
-                busy && "opacity-60",
-              )}
+              total={over ?? total}
+              unit="笔"
+              over={over !== undefined}
+              busy={busy}
+              tags={tags}
+              width="34rem"
             >
-              {countLine(total, "笔")}
-            </span>
+              <FilterGroup title="状态">
+                <div className="flex flex-wrap gap-2">
+                  {states.map((value) => (
+                    <ToggleChip
+                      key={value}
+                      pressed={state === value}
+                      onChange={(pressed) =>
+                        write({
+                          status: undefined,
+                          state: pressed ? value : undefined,
+                          anomaly: undefined,
+                        })
+                      }
+                    >
+                      {PAYMENT_LABELS[value]}
+                    </ToggleChip>
+                  ))}
+                </div>
+              </FilterGroup>
+              <FilterGroup title="要留意的">
+                <div className="flex flex-wrap gap-2">
+                  {anomalies.map((item) => (
+                    <ToggleChip
+                      key={item.key}
+                      pressed={anomaly === item.key}
+                      onChange={(pressed) =>
+                        write({
+                          ...noState,
+                          anomaly: pressed ? item.key : undefined,
+                        })
+                      }
+                    >
+                      {item.label}
+                    </ToggleChip>
+                  ))}
+                </div>
+              </FilterGroup>
+              <FilterGroup title="类型">
+                <Segmented
+                  size="sm"
+                  label="付款类型"
+                  value={type ?? "all"}
+                  onChange={(value) =>
+                    write({
+                      type: value === "all" ? undefined : value,
+                      ...(search.anomaly === "conversion"
+                        ? { anomaly: undefined }
+                        : {}),
+                    })
+                  }
+                  options={(
+                    Object.keys(typeLabels) as (keyof typeof typeLabels)[]
+                  ).map((value) => ({ value, label: typeLabels[value] }))}
+                />
+              </FilterGroup>
+              <FilterGroup title="日期">
+                <div className="flex flex-wrap items-center gap-2">
+                  <TextInput
+                    type="date"
+                    aria-label="开始日期"
+                    className="w-fit"
+                    max={to ?? today}
+                    value={from ?? ""}
+                    onChange={(event) =>
+                      write({ from: event.target.value || undefined })
+                    }
+                  />
+                  <span className="text-sm text-ink-3">到</span>
+                  <TextInput
+                    type="date"
+                    aria-label="结束日期"
+                    className="w-fit"
+                    min={from}
+                    max={today}
+                    value={to ?? ""}
+                    onChange={(event) =>
+                      write({ to: event.target.value || undefined })
+                    }
+                  />
+                </div>
+              </FilterGroup>
+              <FilterGroup title="排序" inline>
+                <Segmented
+                  size="sm"
+                  label="排序"
+                  value={oldest ? "oldest" : "newest"}
+                  onChange={(value) =>
+                    write({ sort: value === "oldest" ? value : undefined })
+                  }
+                  options={[
+                    { value: "newest", label: "最新的在前" },
+                    { value: "oldest", label: "最早的在前" },
+                  ]}
+                />
+              </FilterGroup>
+              {/* Only where payments may be simulated: never in production. */}
+              {pages[0]?.simulates && (
+                <FilterGroup title="付款模式" inline>
+                  <Segmented
+                    size="sm"
+                    label="付款模式"
+                    value={mode ?? "all"}
+                    onChange={(value) =>
+                      write({ mode: value === "all" ? undefined : value })
+                    }
+                    options={[
+                      { value: "all", label: "全部" },
+                      { value: "real", label: "真实" },
+                      { value: "simulation", label: "模拟" },
+                    ]}
+                  />
+                </FilterGroup>
+              )}
+            </ListFilters>
+            <ListCount
+              total={over ?? total}
+              unit="笔"
+              over={over !== undefined}
+              busy={busy}
+            />
           </div>
         </div>
         <ListDetail
           items={payments}
           list={list}
+          listKey={JSON.stringify([
+            text.q,
+            filters,
+            activityId,
+            merchantId,
+            recipientId,
+          ])}
           total={total}
           load={resultOf(listQuery)}
           selectedId={selected.value}
           onSelect={selected.choose}
+          chosen={detail.data?.payment}
+          chosenRead={detail}
           placeholder="点一笔付款看详情。"
           unit="笔"
           noun="付款"
-          empty={<EmptyNote title="没有符合条件的付款" text="换个筛选看看。" />}
+          empty={
+            text.q ? (
+              <EmptyNote title="没有找到付款" text="用户名和编号要写完整。" />
+            ) : anomaly === "waiting" ? (
+              <EmptyNote
+                title="没有要处理的付款"
+                text="没发完的由系统接着发。"
+              />
+            ) : (
+              <EmptyNote title="没有符合条件的付款" text="换个筛选看看。" />
+            )
+          }
           row={(payment) => <RowBody payment={payment} />}
-          detail={(payment) => <Detail item={payment} onOther={openOther} />}
+          detail={(payment) => <PaymentDetail item={payment} onOpen={open} />}
         />
       </AdminFrame>
     </PageLoad>

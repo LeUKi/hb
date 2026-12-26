@@ -2,6 +2,7 @@ import { expect, test } from "@playwright/test";
 import {
   expectPath,
   identityButton,
+  mockNoMerchant,
   mockSession,
   openApp,
   stubLogin,
@@ -68,6 +69,7 @@ test.describe("登录与身份", () => {
       signedIn = false;
       return route.fulfill({ json: { ok: true } });
     });
+    await mockNoMerchant(page);
     await openApp(page);
     await identityButton(page).click();
     const card = page.getByRole("dialog", { name: viewer.displayName });

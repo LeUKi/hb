@@ -9,7 +9,8 @@ import { clockLabel } from "../../lib/roster-time";
 import { Swap } from "../ui/reveal";
 import { type ChipTone, StatusChip } from "../ui/status-chip";
 
-const credentialChips: Record<
+/** Its credential check in a chip, for its sender and on 网站管理 alike. */
+export const credentialChips: Record<
   Merchant["credentialVerification"]["status"],
   { text: string; tone: ChipTone }
 > = {
@@ -20,8 +21,18 @@ const credentialChips: Record<
   unavailable: { text: "暂时无法检查", tone: "warning" },
 };
 
-/** Whether the merchant can pay now: its credential check, in a chip and a line. */
-export function CredentialLine({ merchant }: { merchant: Merchant }) {
+/**
+ * Whether the merchant can pay now: its credential check, in a chip and a
+ * line. `rejectedNote`: what to do about a refused one, where nothing beside
+ * it says so (商户's page has its red note).
+ */
+export function CredentialLine({
+  merchant,
+  rejectedNote,
+}: {
+  merchant: Merchant;
+  rejectedNote?: string;
+}) {
   const { status, checkedAt } = merchant.credentialVerification;
   const current = merchant.usageStatus === "current";
   const chip = credentialChips[status];
@@ -54,7 +65,7 @@ export function CredentialLine({ merchant }: { merchant: Merchant }) {
                 ? "开放红包时自动检查"
                 : status === "unavailable"
                   ? "稍后会自动再查"
-                  : null}
+                  : rejectedNote}
         </span>
       </span>
     </Swap>

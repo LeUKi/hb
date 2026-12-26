@@ -12,6 +12,7 @@ import {
   type ManagedActivity,
   normalizePageUrl,
   openActivitySchema,
+  type ParticipationFilters,
   scheduleActivitySchema,
   type UpdateActivityInput,
 } from "@hb/contracts";
@@ -130,25 +131,39 @@ const cursorQuery = validator("query", (value): { cursor?: string } => {
     throw new ActivityError(400, "INVALID_CURSOR", "分页标识无效");
   return { cursor: value.cursor };
 });
+function historyFilters(
+  value: Record<string, string | string[]>,
+): ActivityHistoryFilters & { cursor?: string } {
+  const type = activityRewardFilterSchema.safeParse(value.type ?? "all");
+  if (!type.success)
+    throw new ActivityError(400, "INVALID_TYPE", "红包类型无效");
+  const status = value.status ?? "all";
+  if (
+    status !== "all" &&
+    status !== "draft" &&
+    status !== "active" &&
+    status !== "ended" &&
+    status !== "archived" &&
+    status !== "finished"
+  )
+    throw new ActivityError(400, "INVALID_STATUS", "红包状态无效");
+  if (value.cursor !== undefined && typeof value.cursor !== "string")
+    throw new ActivityError(400, "INVALID_CURSOR", "分页标识无效");
+  if (value.q !== undefined && typeof value.q !== "string")
+    throw new ActivityError(400, "INVALID_SEARCH", "搜索内容无效");
+  return { type: type.data, status, cursor: value.cursor, q: value.q };
+}
 const historyQuery = validator(
   "query",
-  (value): ActivityHistoryFilters & { cursor?: string } => {
-    const type = activityRewardFilterSchema.safeParse(value.type ?? "all");
-    if (!type.success)
-      throw new ActivityError(400, "INVALID_TYPE", "红包类型无效");
-    const status = value.status ?? "all";
-    if (
-      status !== "all" &&
-      status !== "draft" &&
-      status !== "active" &&
-      status !== "ended" &&
-      status !== "archived" &&
-      status !== "finished"
-    )
-      throw new ActivityError(400, "INVALID_STATUS", "红包状态无效");
-    if (value.cursor !== undefined && typeof value.cursor !== "string")
-      throw new ActivityError(400, "INVALID_CURSOR", "分页标识无效");
-    return { type: type.data, status, cursor: value.cursor };
+  (value): ActivityHistoryFilters & { cursor?: string } =>
+    historyFilters(value),
+);
+const participationQuery = validator(
+  "query",
+  (value): ParticipationFilters & { cursor?: string } => {
+    if (value.payout !== undefined && value.payout !== "waiting")
+      throw new ActivityError(400, "INVALID_PAYOUT", "发放状态无效");
+    return { ...historyFilters(value), payout: value.payout };
   },
 );
 const paymentActivityQuery = validator(
@@ -267,7 +282,7 @@ export const activityRoutes = new Hono<ApiContext>()
       await listActivities(c.env, session.user.id, query.cursor, query),
     );
   })
-  .get("/me/participations", historyQuery, async (c) => {
+  .get("/me/participations", participationQuery, async (c) => {
     const session = await requireActor(c);
     const query = c.req.valid("query");
     return c.json(

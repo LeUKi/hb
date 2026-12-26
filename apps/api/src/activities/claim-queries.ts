@@ -2,6 +2,7 @@ import {
   type ActivityInput,
   type AuthorClaim,
   type AuthorClaimList,
+  amountToMinor,
   type ClaimDetail,
   type ClaimList,
   type ClaimSummary,
@@ -48,6 +49,8 @@ import {
 export type ClaimRow = typeof claims.$inferSelect;
 type ClaimActivityRow = { claim: ClaimRow; activity: ActivityRow };
 type Cursor = { time: number; id: string };
+/** A drawn 限时开奖's winners go by their prize first. */
+type PrizeCursor = Cursor & { minor: number };
 type ClaimSpeedTitles = Map<string, RecipientSpeedTitle>;
 
 function parseCursor(value?: string): Cursor | undefined {
@@ -87,6 +90,50 @@ function afterCursor(cursor?: Cursor) {
         and(eq(claims.claimedAt, cursor.time), gt(claims.id, cursor.id)),
       )
     : undefined;
+}
+
+/** After it in the winners' order (rosterPages). */
+function afterPrize(cursor?: PrizeCursor) {
+  return cursor
+    ? or(
+        lt(rewardInventory.amountMinor, cursor.minor),
+        and(eq(rewardInventory.amountMinor, cursor.minor), afterCursor(cursor)),
+      )
+    : undefined;
+}
+
+/**
+ * A 名单's order and its pages: oldest first (redesign 06 §3), but a drawn
+ * 限时开奖's winners best prize first (05 §7), equal ones in that same
+ * order, as the 名单入口's faces go (roster-preview.ts). A cursor of the
+ * other order is refused.
+ */
+function rosterPages(activity: ActivityRow, cursor?: string) {
+  if (activity.drawState !== "completed")
+    return {
+      after: afterCursor(parseCursor(cursor)),
+      order: [asc(claims.claimedAt), asc(claims.id)],
+      cursorOf: (claim: ClaimRow, _minor: number) => encodeCursor(claim),
+    };
+  const last = parseCursor(cursor) as PrizeCursor | undefined;
+  if (last && !Number.isSafeInteger(last.minor))
+    invalidActivity("分页标识无效");
+  return {
+    after: afterPrize(last),
+    order: [
+      desc(rewardInventory.amountMinor),
+      asc(claims.claimedAt),
+      asc(claims.id),
+    ],
+    cursorOf: (claim: ClaimRow, minor: number) =>
+      btoa(
+        JSON.stringify({
+          minor,
+          time: claim.claimedAt,
+          id: claim.id,
+        } satisfies PrizeCursor),
+      ),
+  };
 }
 
 export function projectClaimSummary(
@@ -225,9 +272,14 @@ async function conversionContext(env: ApiBindings, userIds: string[]) {
   return { terms, active: new Set(people.map((row) => row.id)) };
 }
 
+/**
+ * `passwords: false` leaves the 口令 they came by out, not even decrypted:
+ * 网站管理 reads someone's claims without them (redesign/07 §10).
+ */
 export async function claimSummariesBatch(
   env: ApiBindings,
   rows: ClaimActivityRow[],
+  { passwords = true }: { passwords?: boolean } = {},
 ): Promise<Map<string, ClaimSummary>> {
   if (!rows.length) return new Map();
   const ids = rows.map((row) => row.claim.id);
@@ -246,10 +298,7 @@ export async function claimSummariesBatch(
     )
     .map(({ claim }) => claim.id);
   const [sources, payments, shares, pointsPayouts] = await Promise.all([
-    sourcePasswordsBatch(
-      env,
-      rows.map(({ claim }) => claim),
-    ),
+    sourcePasswordsBatch(env, passwords ? rows.map(({ claim }) => claim) : []),
     ids.length
       ? createDb(env.DB)
           .select()
@@ -634,6 +683,7 @@ export async function listAuthorClaims(
   cursor?: string,
 ): Promise<AuthorClaimList> {
   const activity = await ownedActivity(env, activityId, authorId);
+  const pages = rosterPages(activity, cursor);
   const rows = await createDb(env.DB)
     .select({
       claim: claims,
@@ -646,11 +696,18 @@ export async function listAuthorClaims(
     })
     .from(claims)
     .innerJoin(users, eq(users.id, claims.userId))
-    // Oldest first, like the public roster it adds to (redesign 06 §3).
-    .where(
-      and(eq(claims.activityId, activityId), afterCursor(parseCursor(cursor))),
+    // For the winners' order; read for no other list (SQLite leaves out a
+    // join by a whole key that nothing uses).
+    .leftJoin(
+      rewardInventory,
+      and(
+        eq(rewardInventory.activityId, claims.activityId),
+        eq(rewardInventory.id, claims.inventoryId),
+      ),
     )
-    .orderBy(asc(claims.claimedAt), asc(claims.id))
+    // In the public roster's order, which this adds to.
+    .where(and(eq(claims.activityId, activityId), pages.after))
+    .orderBy(...pages.order)
     .limit(21);
   const page = rows.slice(0, 20);
   const last = page.at(-1);
@@ -659,6 +716,7 @@ export async function listAuthorClaims(
     page.map(({ claim }) => ({ claim, activity })),
     { asked: true },
   );
+  const lastAmount = last && details.get(last.claim.id)?.amount;
   const speedTitles = await recipientSpeedTitles(env, activity);
   // The same 手气王 / 手气亡 as the public roster, row for row.
   const titles = drawPending(activity)
@@ -679,7 +737,10 @@ export async function listAuthorClaims(
         ...(claim.via === "token" ? { token: true as const } : {}),
       };
     }),
-    nextCursor: rows.length > 20 && last ? encodeCursor(last.claim) : null,
+    nextCursor:
+      rows.length > 20 && last
+        ? pages.cursorOf(last.claim, lastAmount ? amountToMinor(lastAmount) : 0)
+        : null,
   };
 }
 
@@ -694,19 +755,22 @@ export async function listPublicRecipients(
   // Claims can be allocated while a timed draw settles; publish only its completed results.
   if (drawPending(activity))
     return { items: [], nextCursor: null, titles: noTitles() };
-  // The roster is always public (06 §2), oldest first (06 §3).
+  // The roster is always public (06 §2).
   const titles = await publicRecipientTitles(env, activity);
   const speedTitles = await recipientSpeedTitles(env, activity);
-  let after: Cursor | undefined;
+  let after: string | undefined;
   if (cursor) {
     try {
-      after = parseCursor(
-        await decryptString(atob(cursor), env, `recipients:${activityId}`),
+      after = await decryptString(
+        atob(cursor),
+        env,
+        `recipients:${activityId}`,
       );
     } catch {
       invalidActivity("分页标识无效");
     }
   }
+  const pages = rosterPages(activity, after);
   const rows = await createDb(env.DB)
     .select({
       claim: claims,
@@ -728,8 +792,8 @@ export async function listPublicRecipients(
         eq(rewardInventory.id, claims.inventoryId),
       ),
     )
-    .where(and(eq(claims.activityId, activityId), afterCursor(after)))
-    .orderBy(asc(claims.claimedAt), asc(claims.id))
+    .where(and(eq(claims.activityId, activityId), pages.after))
+    .orderBy(...pages.order)
     .limit(21);
   const page = rows.slice(0, 20);
   const last = page.at(-1);
@@ -767,7 +831,7 @@ export async function listPublicRecipients(
       rows.length > 20 && last
         ? btoa(
             await encryptString(
-              encodeCursor(last.claim),
+              pages.cursorOf(last.claim, last.amountMinor ?? 0),
               env,
               `recipients:${activityId}`,
             ),

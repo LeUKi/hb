@@ -1,9 +1,11 @@
-import type {
-  AccountPaymentDetail,
-  MerchantPaymentDetail,
+import {
+  type AccountPaymentDetail,
+  type Merchant,
+  type MerchantPaymentDetail,
+  PAYMENT_LINE_MAX,
 } from "@hb/contracts";
 import { useQueryClient } from "@tanstack/react-query";
-import { useNavigate } from "@tanstack/react-router";
+import { useNavigate, useRouter } from "@tanstack/react-router";
 import {
   AlertTriangle,
   CheckCircle2,
@@ -24,15 +26,18 @@ import {
   useState,
 } from "react";
 import { ActivityRequestError, refused } from "../../lib/activities";
+import { activityPath, senderPagePath } from "../../lib/activity-route";
 import { cn } from "../../lib/cn";
+import { cameFrom } from "../../lib/history-trail";
 import { useMerchantIdentity, useMerchantWrites } from "../../lib/merchants";
 import { scrollBehavior } from "../../lib/motion";
 import {
   convertedPayment,
   failedPaymentNote,
   heldPaymentReason,
-  paymentReason,
+  merchantPausedFor,
   payoutLabel,
+  quotaResumeWords,
 } from "../../lib/payment-display";
 import {
   confirmedBy,
@@ -43,13 +48,19 @@ import {
   paymentSteps,
   useAccountPayment,
 } from "../../lib/payments";
-import { clockLabel, clockSeconds, fullTime } from "../../lib/roster-time";
+import {
+  clockLabel,
+  clockSeconds,
+  fullTime,
+  openingLabel,
+} from "../../lib/roster-time";
 import { type SessionUser, useIdentity } from "../../lib/session";
 import { useOmniboxController } from "../omnibox/use-omnibox-controller";
 import {
   Callout,
   InfoList,
   Page,
+  type PageBack,
   PageHeader,
   PageSection,
   Panel,
@@ -66,6 +77,7 @@ import { PersonName } from "../ui/person";
 import { Swap } from "../ui/reveal";
 import { radius, Squircle } from "../ui/squircle";
 import { StatusChip } from "../ui/status-chip";
+import { CreditMerchantLink, MerchantFixLink } from "./merchant-pause";
 import { MessageView } from "./message-view";
 
 const dotTones: Record<PaymentStep["tone"], string> = {
@@ -118,11 +130,35 @@ export function Timeline({ steps }: { steps: PaymentStep[] }) {
                 {clockSeconds(step.at)}
               </time>
             </p>
-            {step.detail && <p className="text-sm text-ink-2">{step.detail}</p>}
+            {step.detail && (
+              <p className="text-sm text-pretty text-ink-2">{step.detail}</p>
+            )}
           </div>
         </li>
       ))}
     </ol>
+  );
+}
+
+/**
+ * From when to when a run of requests went on: its day once, if one; two
+ * days are both named ("昨天 16:20 – 今天 00:15"); within a minute, one time.
+ * On two lines, it breaks after the dash only.
+ */
+function Span({ from, until }: { from: number; until: number }) {
+  const day = (at: number) => new Date(at).toDateString();
+  const start = clockLabel(from);
+  const end = clockLabel(until);
+  if (start === end) return start;
+  return (
+    <>
+      <span className="whitespace-nowrap">{start} –</span>{" "}
+      <span className="whitespace-nowrap">
+        {day(from) === day(until)
+          ? end.replace(/^.* /, "")
+          : openingLabel(until)}
+      </span>
+    </>
   );
 }
 
@@ -153,14 +189,18 @@ export function Attempts({
           className={cn(
             "grid gap-1 border-line border-b py-3 last:border-b-0",
             !stacked &&
-              "@wide/window:grid-cols-[8.5rem_6rem_minmax(0,1fr)] @wide/window:items-baseline @wide/window:gap-4",
+              "@wide/window:grid-cols-[8.5rem_7.5rem_minmax(0,1fr)] @wide/window:items-baseline @wide/window:gap-4",
           )}
         >
           <time
             dateTime={new Date(attempt.at).toISOString()}
             className="text-sm text-ink-3 tabular-nums"
           >
-            {clockSeconds(attempt.at)}
+            {attempt.until === null ? (
+              clockSeconds(attempt.at)
+            ) : (
+              <Span from={attempt.at} until={attempt.until} />
+            )}
           </time>
           <span className="text-sm font-medium text-ink">{attempt.action}</span>
           <span className="grid gap-0.5">
@@ -175,18 +215,12 @@ export function Attempts({
   );
 }
 
-function MerchantFix() {
-  const { leaveTo } = useOmniboxController();
+/** What to do about it, and beside it the way there. */
+function WayOut({ text, children }: { text: ReactNode; children: ReactNode }) {
   return (
-    <span className="flex flex-wrap items-center gap-x-2 gap-y-1">
-      <span>到 LDC 商户配置更新密钥，检查通过后自动继续。</span>
-      <MoreLink
-        className="-my-1"
-        href="/merchant"
-        onGo={() => void leaveTo({ to: "/merchant" })}
-      >
-        去更新
-      </MoreLink>
+    <span className="flex flex-wrap items-center gap-x-3 gap-y-1.5">
+      <span>{text}</span>
+      {children}
     </span>
   );
 }
@@ -196,7 +230,8 @@ function OtherPayment({ id, children }: { id: string; children: ReactNode }) {
   const navigate = useNavigate();
   return (
     <MoreLink
-      className="-my-1"
+      // Its text in line with the note's, on a line of its own.
+      className="-my-1 -ml-2.5"
       href={`/payments/${id}`}
       onGo={() =>
         void navigate({ to: "/payments/$paymentId", params: { paymentId: id } })
@@ -248,7 +283,7 @@ function ConversionNote({
           };
   return (
     <Callout icon={note.icon} tone={note.tone} title={note.title}>
-      <span className="flex flex-wrap items-center gap-x-2 gap-y-1">
+      <span className="flex flex-wrap items-center gap-x-3 gap-y-1">
         <span>{note.text}</span>
         {!admin && conversion.otherId && (
           <OtherPayment id={conversion.otherId}>{note.other}</OtherPayment>
@@ -259,20 +294,28 @@ function ConversionNote({
 }
 
 /**
- * Where the payment stands, in a sentence. `admin`: read from 网站管理,
- * where the 红包's sender is the one who can act. Turned into 🐟, the
- * refused one says only that; the one to the 站长 says it over its state.
+ * Where the payment stands, in a sentence, and what its sender can do about
+ * it: `merchant` is the one that pays it. `admin`: read from 网站管理, where
+ * the 红包's sender is the one who can act. Turned into 🐟, the refused one
+ * says only that; the one to the 站长 says it over its state.
  */
 export function StateNote(props: {
   payment: MerchantPaymentDetail;
+  merchant?: Merchant;
   admin?: boolean;
 }) {
-  const { payment, admin = false } = props;
+  const { payment, merchant, admin = false } = props;
   const role = payment.conversion?.role;
+  // What its merchant waits for is part of the note only while it waits its
+  // turn; a place moving up is not another note.
+  const waitsFor =
+    payment.status === "pending"
+      ? `${merchant ? merchantPausedFor(merchant) : ""}:${payment.line?.stalled ? 1 : 0}`
+      : "";
   // A payment moving on (发放中 → 已发放) changes its note in place.
   return (
     <Swap
-      id={`${role ?? ""}:${payment.status}:${payment.reason ?? ""}:${payment.unknownOutcome ? 1 : 0}`}
+      id={`${role ?? ""}:${payment.status}:${payment.reason ?? ""}:${payment.unknownOutcome ? 1 : 0}:${waitsFor}`}
     >
       <div className="grid gap-3">
         <ConversionNote payment={payment} admin={admin} />
@@ -282,14 +325,73 @@ export function StateNote(props: {
   );
 }
 
+/** Until when the balance is waited for; known a minute after it ran out. */
+function fundsStopWords(merchant: Merchant) {
+  return merchant.fundsStopAt
+    ? `${openingLabel(Date.parse(merchant.fundsStopAt))} 前仍不足，这笔会终止发放。`
+    : "";
+}
+
+/**
+ * 待发放, to its sender: a merchant sends one payment at a time, oldest
+ * first, so what it waits for is its merchant's, or the payments before it
+ * (docs/payout-line-design.md).
+ */
+function PendingNote({
+  payment,
+  merchant,
+}: {
+  payment: MerchantPaymentDetail;
+  merchant: Merchant;
+}) {
+  const pausedFor = merchantPausedFor(merchant);
+  if (pausedFor)
+    return (
+      <Callout tone="warning" icon={PauseCircle} title="等待发放">
+        {pausedFor === "funds" ? (
+          <WayOut
+            text={`商户余额不足，发放已暂停。补足后系统会接着发放这一笔。${fundsStopWords(merchant)}`}
+          >
+            <CreditMerchantLink />
+          </WayOut>
+        ) : pausedFor === "credentials" ? (
+          <WayOut text="商户的密钥未通过检查，更新后系统会接着发放这一笔。">
+            <MerchantFixLink merchant={merchant}>去更新</MerchantFixLink>
+          </WayOut>
+        ) : (
+          `今日在 Credit 站的发放额度已用完，${quotaResumeWords(merchant.quotaResumeAt)}接着发放。`
+        )}
+      </Callout>
+    );
+  const line = payment.line;
+  const ahead = line?.ahead ?? 0;
+  const before =
+    ahead >= PAYMENT_LINE_MAX ? `${PAYMENT_LINE_MAX} 笔以上` : `${ahead} 笔`;
+  return (
+    // Its turn, and nothing moves: the payment before it is the 站长's to look
+    // at (in no line any more), or sends are stopped. Not known here which.
+    <Callout tone="warning" icon={Clock3} title="等待发放">
+      {ahead > 0
+        ? line?.stalled
+          ? `前面还有 ${before}，排在最前的一笔还没有处理完，处理完后系统会接着发放。不会重复付款。`
+          : `前面还有 ${before}，按先后一笔一笔发放。系统会自动发出，不会重复付款。`
+        : line?.stalled
+          ? "等待的时间比平时长。系统会自动发出这笔 LDC，不会重复付款。"
+          : "本站会自动通过 Credit 站发出这笔 LDC，不会重复付款。"}
+    </Callout>
+  );
+}
+
 function StateNoteBody({
   payment,
+  merchant,
   admin = false,
 }: {
   payment: MerchantPaymentDetail;
+  merchant?: Merchant;
   admin?: boolean;
 }) {
-  const reason = paymentReason(payment.reason);
+  const reason = heldPaymentReason(payment, admin ? "admin" : "sender");
   if (payment.status === "confirmed")
     return (
       <Callout tone="success" icon={CheckCircle2}>
@@ -310,12 +412,21 @@ function StateNoteBody({
   // 待重新发送: its claimant still can, nothing is wrong with it.
   if (payment.status === "attention" && payment.resendUntil)
     return (
-      <Callout
-        tone="warning"
-        icon={UserRoundX}
-        title={heldPaymentReason(payment)}
-      >
+      <Callout tone="warning" icon={UserRoundX} title={reason}>
         这笔付款不会自动重新发送，也不会重复付款。
+      </Callout>
+    );
+  // Credit 站 has no such 集市应用 any more: another one pays it.
+  if (payment.status === "attention" && payment.reason === "configuration")
+    return (
+      <Callout tone="danger" icon={KeyRound} title={reason}>
+        {admin || !merchant ? (
+          "要等红包作者给商户换一个集市应用，检查通过后自动继续。"
+        ) : (
+          <WayOut text="在 Credit 站新建一个集市应用，把 LDC 商户的 Client ID 和密钥都换成新的，检查通过后自动继续。只换密钥不会继续。">
+            <MerchantFixLink merchant={merchant}>去更换</MerchantFixLink>
+          </WayOut>
+        )}
       </Callout>
     );
   if (payment.status === "attention")
@@ -332,16 +443,17 @@ function StateNoteBody({
         {failedPaymentNote(payment)}
         {admin
           ? "这笔 LDC 没有付出去，还在红包作者的商户里。"
-          : "这笔 LDC 没有付出去，还在你的商户里。"}
+          : payment.reason === "funds"
+            ? "这笔 LDC 没有付出去。"
+            : "这笔 LDC 没有付出去，还在你的商户里。"}
       </Callout>
     );
   if (payment.status === "waiting" && payment.config?.canRepairCredentials)
     return (
       <Callout tone="warning" icon={KeyRound} title={reason}>
-        这笔付款用的是更换前的集市应用，它的密钥失效了。
         {admin
-          ? "要等红包作者在付款详情里填上它现在的密钥后继续。"
-          : "在下面填上它现在的密钥后继续。"}
+          ? "这笔付款用的是更换前的集市应用，它的密钥失效了。要等红包作者在付款详情里填上它现在的密钥后继续。"
+          : "这笔付款用的是更换前的集市应用。在下面填写它现在的密钥后继续。"}
       </Callout>
     );
   // The current merchant's 密钥 failed its check: the sender fixes it on
@@ -349,11 +461,41 @@ function StateNoteBody({
   if (needsMerchantKey(payment))
     return (
       <Callout tone="warning" icon={KeyRound} title={reason}>
-        {admin ? "要等红包作者更新商户密钥，检查通过后继续。" : <MerchantFix />}
+        {admin || !merchant ? (
+          "要等红包作者更新商户密钥，检查通过后继续。"
+        ) : (
+          <WayOut text="到 LDC 商户配置更新密钥，检查通过后自动继续。">
+            <MerchantFixLink merchant={merchant}>去更新</MerchantFixLink>
+          </WayOut>
+        )}
       </Callout>
     );
   const next = payment.nextSendAt ?? payment.nextQueryAt ?? payment.nextRunAt;
   const nextAt = next ? clockLabel(Date.parse(next)) : null;
+  if (payment.status === "waiting" && merchant && payment.reason === "funds")
+    return (
+      <Callout
+        tone="warning"
+        icon={PauseCircle}
+        title="商户余额不足，发放已暂停"
+      >
+        <WayOut
+          text={`在 Credit 站补足余额后自动继续${nextAt ? `，下次尝试约在 ${nextAt}` : ""}。${fundsStopWords(merchant)}`}
+        >
+          <CreditMerchantLink />
+        </WayOut>
+      </Callout>
+    );
+  if (payment.status === "waiting" && merchant && payment.reason === "quota")
+    return (
+      <Callout
+        tone="warning"
+        icon={PauseCircle}
+        title="今日在 Credit 站的发放额度已用完，发放已暂停"
+      >
+        {quotaResumeWords(merchant.quotaResumeAt)}自动继续，不需要在这里操作。
+      </Callout>
+    );
   if (payment.status === "waiting")
     return (
       <Callout tone="warning" icon={PauseCircle} title={reason}>
@@ -372,6 +514,8 @@ function StateNoteBody({
         {nextAt ? `；下次核对约在 ${nextAt}` : ""}。
       </Callout>
     );
+  if (payment.status === "pending" && merchant && !payment.reason)
+    return <PendingNote payment={payment} merchant={merchant} />;
   return (
     <Callout tone="warning" icon={Clock3} title={reason ?? "正在发放"}>
       本站会自动通过 Credit 站发出这笔 LDC，不会重复付款。
@@ -563,6 +707,23 @@ function Payment({
   );
 }
 
+/**
+ * Where this payment was opened from, so 返回 goes there: the 红包's own
+ * 付款记录 (🧾), its page (the 名单's payment state), else /payments.
+ */
+function usePaymentBack(activity: AccountPaymentDetail["activity"]): PageBack {
+  const router = useRouter();
+  const [back] = useState(() => {
+    const index = router.history.location.state.__TSR_index;
+    const records = senderPagePath(activity.id, "payments");
+    if (cameFrom(index, records)) return { label: "付款记录", href: records };
+    const own = activityPath(activity.id);
+    if (cameFrom(index, own)) return { label: activity.title, href: own };
+    return { label: "付款记录", href: "/payments" };
+  });
+  return back;
+}
+
 function PaymentPage({
   detail,
   stateRef,
@@ -594,12 +755,13 @@ function PaymentPage({
     draw: activity.draw,
     recipient: recipient.displayName,
   });
+  const back = usePaymentBack(activity);
 
   return (
     <Page>
       <PageHeader
         refreshable
-        back={{ label: "付款记录", href: "/payments" }}
+        back={back}
         title={
           converted
             ? `转入 ${recipient.displayName} 的🐟额`
@@ -607,35 +769,42 @@ function PaymentPage({
         }
         description={`${activity.title} · ${clockSeconds(Date.parse(payment.createdAt))} ${payment.conversion?.role === "payment" ? "改为转入🐟额" : verb}`}
       />
-      <Panel className="grid gap-4 p-5">
-        <div className="flex flex-wrap items-center gap-x-4 gap-y-3">
+      <Panel className="grid grid-cols-[minmax(0,1fr)] gap-4 p-5">
+        <div className="flex items-center gap-4">
           <Avatar
             name={recipient.displayName}
             src={recipient.avatarUrl}
             size={48}
           />
-          <div className="grid min-w-0 flex-1 gap-0.5">
-            <p className="flex min-w-0 text-lg font-semibold text-ink">
-              <PersonName
-                name={recipient.displayName}
-                username={recipient.username}
-                avatarUrl={recipient.avatarUrl}
-              />
-            </p>
-            <p className="truncate text-sm text-ink-2">@{recipient.username}</p>
-          </div>
-          <div className="grid justify-items-end gap-1.5">
-            <p className="text-2xl font-semibold text-ink tabular-nums">
-              <RollingText arrive text={payment.amount} />
-              <span className="ml-1 text-sm font-medium text-ink-3">LDC</span>
-            </p>
-            <StatusChip tone={state.tone} dot>
-              {state.text}
-            </StatusChip>
+          {/* Two lines, each sharing its width: a large amount takes none
+              from the @用户名, which is whole (the payment is asked about
+              by it). */}
+          <div className="grid min-w-0 flex-1 grid-cols-[minmax(0,1fr)] gap-1">
+            <div className="flex items-baseline justify-between gap-3">
+              <p className="flex min-w-0 text-lg font-semibold text-ink">
+                <PersonName
+                  name={recipient.displayName}
+                  username={recipient.username}
+                  avatarUrl={recipient.avatarUrl}
+                />
+              </p>
+              <p className="shrink-0 text-2xl font-semibold text-ink tabular-nums">
+                <RollingText arrive text={payment.amount} />
+                <span className="ml-1 text-sm font-medium text-ink-3">LDC</span>
+              </p>
+            </div>
+            <div className="flex items-start justify-between gap-3">
+              <p className="min-w-0 text-sm text-ink-2 [overflow-wrap:anywhere]">
+                @{recipient.username}
+              </p>
+              <StatusChip tone={state.tone} dot>
+                {state.text}
+              </StatusChip>
+            </div>
           </div>
         </div>
-        <div ref={stateRef} tabIndex={-1} className="outline-none">
-          <StateNote payment={payment} />
+        <div ref={stateRef} tabIndex={-1} className="text-pretty outline-none">
+          <StateNote payment={payment} merchant={merchant} />
         </div>
       </Panel>
 
@@ -649,7 +818,7 @@ function PaymentPage({
 
       <PageSection
         title="订单"
-        description="询问这笔付款时，提供本站业务号即可。"
+        description="向站长询问这笔付款时，提供本站业务号。"
       >
         <InfoList
           items={[
@@ -671,7 +840,6 @@ function PaymentPage({
                 </Squircle>
               ),
             },
-            { label: "来源", value: verb },
             {
               label: "本站业务号",
               value: (
@@ -681,44 +849,31 @@ function PaymentPage({
                 <CopyButton value={payment.businessNo} label="本站业务号" />
               ),
             },
-            {
-              label: "Credit 订单号",
-              value: payment.externalOrderId ? (
-                <span className="font-mono text-sm">
-                  {payment.externalOrderId}
-                </span>
-              ) : (
-                <span className="text-ink-3">尚未收到</span>
-              ),
-              action: payment.externalOrderId ? (
-                <CopyButton
-                  value={payment.externalOrderId}
-                  label="Credit 订单号"
-                />
-              ) : undefined,
-            },
-            {
-              label: "创建时间",
-              value: (
-                <span title={fullTime(Date.parse(payment.createdAt))}>
-                  {clockSeconds(Date.parse(payment.createdAt))}
-                </span>
-              ),
-            },
-            {
-              label: "确认发放",
-              value: payment.confirmedAt ? (
-                clockSeconds(Date.parse(payment.confirmedAt))
-              ) : (
-                <span className="text-ink-3">尚未确认</span>
-              ),
-            },
+            // Only once there is one: until then 经过 says where it stands.
+            ...(payment.externalOrderId
+              ? [
+                  {
+                    label: "Credit 订单号",
+                    value: (
+                      <span className="font-mono text-sm">
+                        {payment.externalOrderId}
+                      </span>
+                    ),
+                    action: (
+                      <CopyButton
+                        value={payment.externalOrderId}
+                        label="Credit 订单号"
+                      />
+                    ),
+                  },
+                ]
+              : []),
             {
               label: "付款商户",
               value: (
-                <span>
-                  {merchant.label}
-                  <span className="ml-2 font-mono text-sm text-ink-3">
+                <span className="flex flex-wrap items-baseline gap-x-2">
+                  <span>{merchant.label}</span>
+                  <span className="font-mono text-sm text-ink-3">
                     {orderClientId}
                   </span>
                 </span>
@@ -736,7 +891,7 @@ function PaymentPage({
         title="处理记录"
         description={
           payment.nextAttemptsCursor
-            ? "本站每次向 Credit 站发出的付款请求和查单（最近 20 条）。"
+            ? "最近 20 次向 Credit 站发出的付款请求和查单。"
             : "本站每次向 Credit 站发出的付款请求和查单。"
         }
       >

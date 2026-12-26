@@ -408,7 +408,7 @@ describe("admin read-only contracts", () => {
         q: "  活动名  ",
         rewardType: "ldc",
         status: "active",
-        drawException: "1",
+        anomaly: "draw",
         cursor,
       }),
     ).toMatchObject({ q: "活动名", rewardType: "ldc", status: "active" });
@@ -431,7 +431,8 @@ describe("admin read-only contracts", () => {
     for (const invalid of [
       { rewardType: "money" },
       { status: "running" },
-      { drawException: "true" },
+      { anomaly: "true" },
+      { from: "2026-02-30" },
       { unexpected: "value" },
     ])
       expect(adminActivitiesQuerySchema.safeParse(invalid).success).toBe(false);
@@ -439,7 +440,7 @@ describe("admin read-only contracts", () => {
       { activityId: "not-uuid" },
       { mode: "live" },
       { status: "lost" },
-      { anomaly: "stuck" },
+      { anomaly: "late" },
       { exception: "true" },
     ])
       expect(adminPaymentsQuerySchema.safeParse(invalid).success).toBe(false);

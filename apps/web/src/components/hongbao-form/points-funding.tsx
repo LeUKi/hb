@@ -346,7 +346,7 @@ export function KeyDialog({
         </Button>
       </header>
       <form
-        className="grid gap-3 px-5 pb-5"
+        className="flex flex-col gap-3 px-5 pb-5"
         onSubmit={(event) => {
           event.preventDefault();
           // A portal's events still bubble up React's tree: not into the
@@ -405,6 +405,7 @@ export function KeyDialog({
             variant="primary"
             type="submit"
             aria-disabled={save.isPending || !key.trim() || undefined}
+            data-disabled={save.isPending || !key.trim() || undefined}
           >
             {save.isPending ? "正在核对…" : "保存"}
           </Button>

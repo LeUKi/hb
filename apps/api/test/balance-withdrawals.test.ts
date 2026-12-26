@@ -632,9 +632,10 @@ describe("网站管理 · 🐟额", () => {
       await openWithdrawals();
     type Overview = {
       heldMinor: number;
+      availableMinor: number;
+      hongbaoMinor: number;
       sending: { count: number; minor: number };
       attention: { withdrawals: number };
-      mismatches: number;
     };
     const read = async () =>
       (await call("GET", "/admin/balance/overview", admin)).json as Overview;
@@ -648,9 +649,11 @@ describe("网站管理 · 🐟额", () => {
     });
     const { withdrawal } = asked.json as WithdrawalJson;
     await cycle(platformId);
-    // Still held for everyone: 代存合计 does not move; 转出中 does.
+    // Still held for everyone: 代存合计 does not move, 转出中 does, and the
+    // three parts still add up to it.
     expect(await read()).toEqual({
       ...before,
+      availableMinor: before.availableMinor - 1000,
       sending: {
         count: before.sending.count + 1,
         minor: before.sending.minor + 1000,
@@ -659,8 +662,9 @@ describe("网站管理 · 🐟额", () => {
         ...before.attention,
         withdrawals: before.attention.withdrawals + 1,
       },
-      mismatches: 0,
     });
+    const checked = await call("GET", "/admin/balance/ledger-check", admin);
+    expect(checked.json).toMatchObject({ count: 0, parts: [] });
     const attention = await call("GET", "/admin/balance/attention", admin);
     expect(
       (attention.json as { items: { type: string; id: string }[] }).items,
@@ -681,8 +685,8 @@ describe("网站管理 · 🐟额", () => {
     });
     const site = await call("GET", "/admin/overview", admin);
     expect(
-      (site.json as { warnings: { balanceWithdrawals: number } }).warnings
-        .balanceWithdrawals,
+      (site.json as { waiting: { balance: { withdrawals: number } } }).waiting
+        .balance.withdrawals,
     ).toBe(before.attention.withdrawals + 1);
     // Members see none of it.
     expect((await call("GET", "/admin/balance/attention", tester)).status).toBe(

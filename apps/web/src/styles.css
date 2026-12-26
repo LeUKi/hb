@@ -3636,6 +3636,80 @@ html[data-embed] .build-stamp {
   border-radius: 3px;
   background: linear-gradient(90deg, var(--t-top), var(--t-bottom));
 }
+.tip-label {
+  font-size: 13.5px;
+}
+.tip-other {
+  padding-inline: 10px;
+}
+/* Beside the avatar: two lines of the 一句话, or one and what is under it.
+   The box is two lines high and clips what a second line pushes out. */
+.tip-head {
+  flex: 1 1 0;
+  min-width: 0;
+  max-height: 2.5em;
+  overflow: hidden;
+  font-size: 15px;
+}
+.tip-prompt {
+  display: -webkit-box;
+  overflow: hidden;
+  text-wrap: balance;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  font-weight: 600;
+  line-height: 1.25;
+  overflow-wrap: anywhere;
+}
+.tip-under {
+  overflow: hidden;
+  color: var(--color-ink-3);
+  font-size: 12px;
+  line-height: 16px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+/* Its 目标, or why it takes nothing, stays: the 一句话 is one line. */
+.tip-head[data-keeps] {
+  max-height: none;
+}
+.tip-head[data-keeps] .tip-prompt {
+  -webkit-line-clamp: 1;
+  text-wrap: wrap;
+  overflow-wrap: normal;
+  word-break: break-all;
+}
+/* The figures wrap to a second, clipped line when they do not fit; the
+   percent then has the first to itself (tip-card.tsx, GoalLine). */
+.tip-goal {
+  display: flex;
+  flex-wrap: wrap;
+  height: 16px;
+  margin-top: 2px;
+  overflow: hidden;
+  color: var(--color-ink-3);
+  font-size: 12px;
+  line-height: 16px;
+  font-variant-numeric: tabular-nums;
+}
+.tip-goal > * {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  white-space: nowrap;
+}
+.tip-goal-short {
+  flex: 1 1 0;
+  min-width: 0;
+  overflow: hidden;
+}
+.tip-goal-full {
+  flex: 9999 0 auto;
+}
+.tip-goal .tip-bar {
+  flex: 1 0 24px;
+  width: 24px;
+}
 .tip-amount-tier-2 {
   color: var(--t-ink);
   background: var(--t-soft-2);
@@ -3682,7 +3756,36 @@ html[data-embed] .build-stamp {
     display: inline;
   }
 }
+/* The choices, each as wide as it needs; 其他 lends them its margins. */
+@container tip (max-width: 330px) {
+  .tip-options[data-fit] > .tip-option:not(.tip-other) {
+    flex: 1 1 auto;
+  }
+  .tip-options[data-fit] > .tip-other {
+    padding-inline: 4px;
+  }
+  .tip-options[data-fit="small"] .tip-label {
+    font-size: 12px;
+  }
+}
+@container tip (max-width: 300px) {
+  .tip-options[data-fit="small"] .tip-label {
+    font-size: 11px;
+  }
+  .tip-options[data-fit="small"] > .tip-option {
+    padding-inline: 3px;
+  }
+}
 @container tip (max-width: 290px) {
+  .tip-head {
+    font-size: 13px;
+  }
+  .tip-main {
+    padding-inline: 10px;
+  }
+  .tip-unit-crowded {
+    display: none;
+  }
   .tip-card[data-style="simple"] :is(.tip-v-wide, .tip-v-mid) {
     display: none;
   }

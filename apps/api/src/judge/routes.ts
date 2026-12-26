@@ -448,9 +448,16 @@ export const judgeRoutes = new Hono<ApiContext>()
     "/me/activities/:id/judge-timeline",
     validator("query", (value) => ({
       filter:
-        (["claimed", "unclaimed", "failed"] as const).find(
-          (filter) => filter === value.filter,
-        ) ?? ("all" as const),
+        (
+          [
+            "claimed",
+            "unclaimed",
+            "added",
+            "deducted",
+            "settled",
+            "failed",
+          ] as const
+        ).find((filter) => filter === value.filter) ?? ("all" as const),
       cursor: typeof value.cursor === "string" ? value.cursor : null,
     })),
     async (c) => {
@@ -474,16 +481,22 @@ export const judgeRoutes = new Hono<ApiContext>()
         (["most", "claimed"] as const).find((sort) => sort === value.sort) ??
         ("recent" as const),
       cursor: typeof value.cursor === "string" ? value.cursor : null,
+      // A name with its @, as it shows; as long as any (07 §1's 搜索).
+      q:
+        typeof value.q === "string"
+          ? value.q.trim().replace(/^@/, "").slice(0, 64)
+          : "",
     })),
     async (c) => {
       const session = await requireAuth(c);
-      const { sort, cursor } = c.req.valid("query");
+      const { sort, cursor, q } = c.req.valid("query");
       const list = await judgePeople(
         c.env,
         c.req.param("id"),
         session.user.id,
         sort,
         cursor,
+        q,
       );
       if (!list) throw badCursor();
       return c.json(list);

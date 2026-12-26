@@ -1268,6 +1268,35 @@ describe("author attempt statistics", () => {
     ).toBe(200);
   });
 
+  it("filters the texts tried by whether one matched, each with pages of its own", async () => {
+    const activity = await create();
+    const path = `/api/me/activities/${activity.id}/statistics`;
+    // 21 wrong texts, then a right one.
+    for (let index = 0; index < 21; index += 1)
+      await claim(activity.id, `wrong${index}`, alice);
+    await claim(activity.id, "correct123", alice);
+    const read = async (query: string) => {
+      const response = await request(`${path}?${query}`, owner);
+      expect(response.status).toBe(200);
+      return (await response.json()) as ActivityStatistics;
+    };
+    const texts = (stats: ActivityStatistics) =>
+      stats.items.map((item) => item.password);
+    const hit = await read("filter=hit");
+    expect(texts(hit)).toEqual(["correct123"]);
+    // The numbers above the list are of every attempt, whatever it shows.
+    expect(hit).toMatchObject({ totalAttempts: 22, matchedAttempts: 1 });
+    const miss = await read("filter=miss");
+    const next = encodeURIComponent(miss.nextCursor ?? "");
+    const rest = await read(`filter=miss&cursor=${next}`);
+    expect(new Set([...texts(miss), ...texts(rest)]).size).toBe(21);
+    expect(texts(rest)).toHaveLength(1);
+    expect(rest.nextCursor).toBeNull();
+    // Unknown is 全部, and one filter's place is no other's.
+    expect((await read("filter=other")).items).toHaveLength(20);
+    expect((await request(`${path}?cursor=${next}`, owner)).status).toBe(400);
+  });
+
   it("counts each 口令's claims in one pass over the 红包's, not once per 口令", async () => {
     // Counted per 口令, every claim of the 红包 was read once for each
     // 口令, every 15 s while the sender looks (sweep 2026-11-21).

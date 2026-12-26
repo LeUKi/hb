@@ -8,6 +8,8 @@ import {
 import { clockLabel } from "../../lib/roster-time";
 import type { SessionUser } from "../../lib/session";
 import { PageSection, Panel } from "../page/page";
+import { useWindowInfo } from "../shell/window-info";
+import { DotLine } from "../ui/dot-line";
 import { PointsMark } from "../ui/points-mark";
 import { ListItem, Reveal } from "../ui/reveal";
 import { radius, Squircle } from "../ui/squircle";
@@ -19,8 +21,12 @@ import { statusTones } from "../views/points-view";
 // page (/points/:id, 我的密钥), where removing says what it ends.
 
 function KeyRow({ item }: { item: MyPointsKey }) {
+  const { compact } = useWindowInfo();
   const { system, key } = item;
   const online = system.status === "online";
+  // Paused or taken down, its key cannot be changed: it is as it was.
+  const change = online && key.status === "invalid";
+  const checked = key.status === "ok" && !compact;
   return (
     <ListItem>
       <Squircle radius={radius.row}>
@@ -35,19 +41,23 @@ function KeyRow({ item }: { item: MyPointsKey }) {
             aria-hidden="true"
           />
           <span className="grid min-w-0 flex-1 gap-0.5">
-            <span className="flex min-w-0 items-center gap-2">
-              <span className="truncate text-sm font-medium text-ink">
-                {system.name}
-              </span>
-              <span className="shrink-0 font-mono text-xs text-ink-3">
-                {system.host}
-              </span>
+            <span className="truncate text-sm font-medium text-ink">
+              {system.name}
             </span>
-            <span className="truncate text-xs text-ink-3 tabular-nums">
-              {key.status === "ok"
-                ? `从 @${key.accountUsername ?? "?"} 的账户扣 · ${clockLabel(key.checkedAt)} 核对`
-                : `${system.host} 上次说这把密钥无效`}
-            </span>
+            {/* The address goes on a line of its own where it must, and never
+                runs under the chip. */}
+            <DotLine
+              className="text-xs text-ink-3 tabular-nums"
+              parts={[
+                change
+                  ? "点开更换密钥"
+                  : `从 @${key.accountUsername ?? "?"} 的账户扣`,
+                <span key="host" className="font-mono">
+                  {system.host}
+                </span>,
+                ...(checked ? [`${clockLabel(key.checkedAt)} 核对`] : []),
+              ]}
+            />
           </span>
           {!online ? (
             <StatusChip tone={statusTones[system.status] ?? "neutral"}>

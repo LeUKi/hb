@@ -438,7 +438,7 @@ async function mockLive(page: Page) {
 
 /**
  * The sender's own reads: the 红包 as saved (with the versions its draft
- * deployed, if given), no 出错记录, and the 名单 with each claim's input and
+ * deployed, if given), no 出错记录 unless given, and the 名单 with each claim's input and
  * both amounts (07 §6). `draft`: still a draft, saved with this code and
  * these tests, never run (the server says JUDGE_CHECK_REQUIRED) unless
  * `passed`: a run of its sender's passed them, in this 红包 or another.
@@ -453,12 +453,19 @@ async function mockSenderReads(
     draft,
     passed = !draft,
     judgeKeys,
+    failures = {
+      items: [],
+      failuresInRow: 0,
+      failuresToPause: 5,
+      pausedAt: null,
+    },
   }: {
     versions?: JudgeVersions;
     draft?: { code: string; tests: string };
     passed?: boolean;
     /** 密钥 kept (judge-key §3): their keys. */
     judgeKeys?: string[];
+    failures?: CodeFailureList;
   } = {},
 ) {
   const managed: ManagedActivity = {
@@ -511,14 +518,7 @@ async function mockSenderReads(
       `/api/me/activities/${id}`.length,
     );
     if (rest === "") return route.fulfill({ json: { activity: managed } });
-    if (rest === "/code-failures")
-      return route.fulfill({
-        json: {
-          items: [],
-          failuresInRow: 0,
-          pausedAt: null,
-        } satisfies CodeFailureList,
-      });
+    if (rest === "/code-failures") return route.fulfill({ json: failures });
     if (rest === "/claims")
       return route.fulfill({
         json: {
@@ -1464,7 +1464,7 @@ test.describe("代码判定红包", () => {
     const open = row.getByRole("button", { name: /输入/ });
     await expect(open).toHaveAttribute("aria-expanded", "false");
     // Its ⌄ says it opens.
-    await expect(open.locator("svg")).toBeVisible();
+    await expect(open.locator("..").locator("svg")).toBeVisible();
     const text = row.getByText(ticket, { exact: true });
     const closed = (await text.boundingBox())?.height ?? 0;
     expect(
@@ -1477,6 +1477,58 @@ test.describe("代码判定红包", () => {
     expect((await text.boundingBox())?.height ?? 0).toBeGreaterThan(closed * 2);
     await open.click();
     await expect(open).toHaveAttribute("aria-expanded", "false");
+  });
+
+  test("出错记录：最近 3 条写是谁碰到的，几次会自动暂停；看全部去判定记录的出错；结束后不写连续几次", async ({
+    page,
+  }) => {
+    await mockSession(page, author);
+    const state = await mockCodeHongbao(page);
+    await mockLive(page);
+    await mockSenderReads(page);
+    const person = (name: string) => ({
+      id: name,
+      username: name,
+      displayName: name,
+      avatarUrl: null,
+    });
+    await page.route(`**/api/me/activities/${id}/code-failures`, (route) =>
+      route.fulfill({
+        json: {
+          items: ["阿青", "小鹿", "林间", "晴"].map((name, index) => ({
+            at: new Date(Date.now() - index * 60_000).toISOString(),
+            kind: "threw" as const,
+            detail: `TypeError: ${"很长的报错 ".repeat(30)}`,
+            user: person(name),
+          })),
+          failuresInRow: 3,
+          failuresToPause: 5,
+          pausedAt: null,
+        } satisfies CodeFailureList,
+      }),
+    );
+    await openApp(page, path);
+    const tools = page.locator("[data-hb-part=author]");
+    await expect(
+      tools.getByText("已连续出错 3 次，满 5 次会自动暂停"),
+    ).toBeVisible();
+    await expect(tools.getByText("林间")).toBeVisible();
+    await expect(tools.getByText("晴")).toHaveCount(0);
+    const detail = await tools
+      .getByText(/^TypeError/)
+      .first()
+      .boundingBox();
+    // Two lines of it at most.
+    expect(detail?.height ?? 99).toBeLessThan(45);
+    await expect(
+      tools.getByRole("link", { name: "看全部出错" }),
+    ).toHaveAttribute("href", `${path}/📊?filter=failed`);
+
+    // Over: nothing fails in a row any more.
+    state.activity = { ...state.activity, status: "ended" };
+    await openApp(page, path);
+    await expect(tools.getByText("林间")).toBeVisible();
+    await expect(tools.getByText(/^已连续出错/)).toHaveCount(0);
   });
 
   test("代码弹窗（领的人，进行中）：代码结束后才公开，只有指纹、封存值和不联网", async ({
@@ -2208,7 +2260,7 @@ test.describe("代码判定红包", () => {
       },
     ]);
     await openApp(page, "/history?tab=joined");
-    const row = page.getByRole("button", { name: new RegExp(title) });
+    const row = page.getByRole("link", { name: new RegExp(title) });
     await expect(row).toContainText("小满的红包 · 代码判定领取");
     await expect(row.locator(".mini-lacquer")).toHaveCount(1);
     await expect(row).toContainText("+0.30");
@@ -4070,7 +4122,7 @@ test.describe("发红包 · 代码判定", () => {
   });
 
   // 我的判定器 and 判定器页 (docs/judge-square-design.md §8, §14.4).
-  test("我的判定器：一行写名字、说明、第几版和部署日期、开放过几个；点进判定器页，用它发红包回到第 2 步，上面写接下来先填发多少再填参数", async ({
+  test("我的判定器：一行写名字、状态、说明、第几版、开放过几个；点进判定器页，用它发红包回到第 2 步，上面写接下来先填发多少再填参数", async ({
     page,
   }) => {
     await mockDeploys(page);
@@ -4079,10 +4131,10 @@ test.describe("发红包 · 代码判定", () => {
     await expect(
       page.getByRole("heading", { name: "判定器广场", level: 1 }),
     ).toBeVisible();
-    const day = `${new Date(openedAt).getMonth() + 1}月${new Date(openedAt).getDate()}日`;
     const row = page.getByRole("link", { name: /猜数字/ });
     await expect(row).toContainText("猜中的领");
-    await expect(row).toContainText(`第 3 版 · ${day}部署 · 开放过 2 个红包`);
+    await expect(row).toContainText("没加入广场");
+    await expect(row).toContainText("第 3 版 · 开放过 2 个红包");
     await row.click();
     await expect(page).toHaveURL(new RegExp(`/judges/${GUESS_ID}$`));
     // Its 判定器页 as others see it, with 编辑 (2026-11-22).

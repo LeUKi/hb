@@ -935,7 +935,8 @@ export class ActivityDO extends DurableObject<ApiBindings> {
     // Ended by 额度不够 or 密钥无效: everyone's page hears it, and the
     // sender's own copy changed with it (a bare mine).
     if (ended === true) this.announce(id);
-    this.tellMine(userIds, ended !== true);
+    if (this.tellMine(userIds, ended !== true) > 0 && ended !== true)
+      await this.releaseIfOver(id);
     return new Response(null, { status: 204 });
   }
 
@@ -960,23 +961,26 @@ export class ActivityDO extends DurableObject<ApiBindings> {
         { status: 400 },
       );
     if (line === true) this.announceLine(id);
-    if (this.tellMine(userIds, true) > 0) {
-      // Over already: that may have been the last payment anyone waited on.
-      // Its row tells: the whole public read, built here for every payment
-      // only to learn it still ran, was 4 to 15 queries each, thrown away
-      // (sweep 2026-11-21, L4).
-      try {
-        const row = await findActivity(this.env, id);
-        if (row) {
-          const state = projectActivitySummary(row);
-          if (viewersOver(state)) await this.endViewers();
-          if (liveEnded(state)) await this.releaseSettled(id, row.authorId);
-        }
-      } catch {
-        // Unread: the next payment's move, or the page's own read, catches up.
-      }
-    }
+    if (this.tellMine(userIds, true) > 0) await this.releaseIfOver(id);
     return new Response(null, { status: 204 });
+  }
+
+  /**
+   * A payment moved. Over already: that may have been the last one anyone
+   * waited on. The 红包's row tells: the whole public read, built here for
+   * every payment only to learn it still ran, was 4 to 15 queries each,
+   * thrown away (sweep 2026-11-21, L4).
+   */
+  private async releaseIfOver(id: string) {
+    try {
+      const row = await findActivity(this.env, id);
+      if (!row) return;
+      const state = projectActivitySummary(row);
+      if (viewersOver(state)) await this.endViewers();
+      if (liveEnded(state)) await this.releaseSettled(id, row.authorId);
+    } catch {
+      // Unread: the next payment's move, or the page's own read, catches up.
+    }
   }
 
   /**

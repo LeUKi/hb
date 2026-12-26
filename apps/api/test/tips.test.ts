@@ -666,6 +666,14 @@ describe("打赏卡", () => {
       { reason: "冒充别人收款" },
     );
     expect(stopped.status).toBe(200);
+    // Pressed again on an old page: refused, the first reason kept.
+    const twice = await call(
+      "POST",
+      `/admin/tip-cards/${card.code}/stop`,
+      admin,
+      { reason: "另一个原因" },
+    );
+    expect(twice.status).toBe(409);
     const mine = (await call("GET", "/me/tips", owner)).json as {
       cards: { active: boolean; stoppedByAdmin: boolean; stopReason: string }[];
     };
@@ -866,7 +874,13 @@ describe("打赏 at Credit 站", () => {
       tips: { direction: string; counterpart: { username: string } }[];
       stats: { count: number; people: number; amountMinor: number };
     };
-    expect(received.stats).toEqual({ count: 1, people: 1, amountMinor: 500 });
+    expect(received.stats).toEqual({
+      count: 1,
+      people: 1,
+      guests: 0,
+      amountMinor: 500,
+      balanceMinor: 0,
+    });
     expect(received.tips[0]?.counterpart.username).toBe(fan.username);
     const given = (await call("GET", "/me/tips/list/out?range=all", fan))
       .json as {
@@ -960,6 +974,46 @@ describe("打赏 at Credit 站", () => {
     expect(await businessNoOf(renewed.tip.id)).not.toBe(
       await businessNoOf(first.tip.id),
     );
+  });
+
+  // “我打赏的” leads to the tip's own page, which goes back to the cashier
+  // (docs/tip-design.md §5): the order already made, for its tipper only.
+  it("gives its tipper the same order's cashier again while it waits, and 没付 once that has expired", async () => {
+    const { owner, fan, credit } = await open();
+    await merchantFor(owner, credit);
+    const card = await newCard(owner);
+    const made = (await tip(card, fan, {})).json as TipJson;
+    const pay = (who?: Actor, id = made.tip.id) =>
+      call("POST", `/tip/${card.code}/tips/${id}/pay`, who);
+    const again = await pay(fan);
+    expect(again.status).toBe(200);
+    expect(again.json).toMatchObject({
+      tip: { id: made.tip.id, status: "pending" },
+      payUrl: made.payUrl,
+    });
+    // One order at Credit 站, however often it is opened.
+    expect(credit.orders.size).toBe(1);
+    // Not for anyone else: not its card's owner, not a guest.
+    for (const who of [owner, await actor("stranger")])
+      expect(code(await pay(who)).code).toBe("TIP_NOT_FOUND");
+    expect((await pay()).status).toBe(401);
+    const other = await newCard(owner, { name: "帖子" });
+    expect(
+      code(
+        await call("POST", `/tip/${other.code}/tips/${made.tip.id}/pay`, fan),
+      ).code,
+    ).toBe("TIP_NOT_FOUND");
+    // Expired at Credit 站 (400), and never paid.
+    credit.refuse(400);
+    expect((await pay(fan)).json).toMatchObject({
+      tip: { status: "unpaid" },
+      payUrl: null,
+    });
+    credit.refuse(null);
+    expect((await pay(fan)).json).toMatchObject({
+      tip: { status: "unpaid" },
+      payUrl: null,
+    });
   });
 
   it("is checked once more after 15 minutes, and paid later still counts", async () => {
@@ -1144,6 +1198,38 @@ describe("打赏 from 🐟额", () => {
       .bind((made.json as TipJson).tip.id)
       .first<{ remark: string; destination: string }>();
     expect(transfer).toEqual({ remark: "打赏", destination: "balance" });
+    // 🐟额's 明细 knows it for a 打赏 by the tip; a 转账 with that 备注 of
+    // its own stays one. Opened, it has the 留言.
+    const lines = (await call("GET", "/me/balance?filter=transfer", owner))
+      .json as { items: { transfer: { id: string; purpose: string } }[] };
+    expect(lines.items.map((item) => item.transfer.purpose)).toEqual(["tip"]);
+    const opened = await call(
+      "GET",
+      `/me/balance/transfers/${lines.items[0]?.transfer.id}`,
+      fan,
+    );
+    expect(opened.json).toMatchObject({
+      transfer: {
+        direction: "out",
+        purpose: "tip",
+        tip: { message: "支持", messageHidden: false },
+      },
+    });
+    const plan = await env.DB.prepare(
+      `EXPLAIN QUERY PLAN SELECT transfer_id,'tip' AS purpose,NULL AS shares FROM tips WHERE transfer_id IN (?1,?2)
+      UNION ALL
+      SELECT transfer_id,'share_pack',shares FROM share_quota_packs WHERE transfer_id IN (?1,?2)`,
+    )
+      .bind("a", "b")
+      .all<{ detail: string }>();
+    expect(
+      plan.results
+        .map(({ detail }) => detail)
+        .filter((detail) => /^(SCAN|SEARCH) (tips|share_quota)/.test(detail)),
+    ).toEqual([
+      expect.stringMatching(/tips_transfer_unique/),
+      expect.stringMatching(/share_quota_packs_transfer_unique/),
+    ]);
     // The mini app's card page: this card's own last tips, the newest first.
     const other = await newCard(owner, { name: "帖子" });
     const recent = await recentTipsByCard(env, owner.id, [
@@ -1160,6 +1246,48 @@ describe("打赏 from 🐟额", () => {
     expect(
       code(await tip(card, fan, { method: "balance", amount: "20" })).code,
     ).toBe("BALANCE_INSUFFICIENT");
+  });
+
+  it("counts what came as 🐟 apart, and a guest's as a tip but not a person", async () => {
+    const { admin, owner, fan, credit } = await open();
+    await merchantFor(owner, credit);
+    const card = await newCard(owner);
+    await fund(admin, fan, "20.00");
+    capAnswer = () => ({ success: true, scope: `tip:${card.code}` });
+    const paid = async (made: Called) => {
+      const { id } = (made.json as TipJson).tip;
+      credit.pay((await businessNoOf(id)) ?? "");
+      await env.DB.prepare("UPDATE tips SET check_claimed_at=0 WHERE id=?")
+        .bind(id)
+        .run();
+      await call("POST", `/tip/${card.code}/tips/${id}/check`);
+    };
+    await tip(card, fan, { method: "balance", amount: "10" });
+    await paid(await tip(card, fan, { amount: "5" }));
+    await paid(await tip(card, undefined, { amount: "1", capToken: "good" }));
+    const stats = async (query: string) =>
+      (
+        (await call("GET", `/me/tips/list/in?range=all${query}`, owner))
+          .json as { stats: unknown }
+      ).stats;
+    expect(await stats("")).toEqual({
+      count: 3,
+      people: 1,
+      guests: 1,
+      amountMinor: 1600,
+      balanceMinor: 1000,
+    });
+    expect(await stats("&method=balance")).toMatchObject({
+      count: 1,
+      guests: 0,
+      amountMinor: 1000,
+      balanceMinor: 1000,
+    });
+    expect(await stats("&method=checkout")).toMatchObject({
+      count: 2,
+      amountMinor: 600,
+      balanceMinor: 0,
+    });
   });
 
   it("is closed with 免密打赏", async () => {
@@ -1202,6 +1330,19 @@ describe("打赏 from 🐟额", () => {
       messageHidden: true,
       amountMinor: 500,
     });
+    // Its two sides read a hidden one in 🐟额 too, told that it is hidden.
+    const moved = await env.DB.prepare(
+      "SELECT transfer_id FROM tips WHERE id=?",
+    )
+      .bind(made.tip.id)
+      .first<{ transfer_id: string }>();
+    for (const who of [owner, fan])
+      expect(
+        (await call("GET", `/me/balance/transfers/${moved?.transfer_id}`, who))
+          .json,
+      ).toMatchObject({
+        transfer: { tip: { message: "广告", messageHidden: true } },
+      });
     // “查一下” needs no sign-in: anyone else with the tip's id is told only
     // that its 留言 is hidden, and not the card's name; its tipper and the
     // card's owner still read it.

@@ -10,10 +10,11 @@ import {
 } from "@hb/contracts";
 import { useNavigate } from "@tanstack/react-router";
 import { AlertTriangle } from "lucide-react";
-import { useEffect, useState } from "react";
+import { Fragment, useEffect, useState } from "react";
 import { keyParams, paramValues } from "../../../../../kit/runtime/params.mjs";
 import { ActivityRequestError, refused } from "../../lib/activities";
 import {
+  useJudgeActivities,
   useJudgePage,
   useMyJudge,
   useMyJudgeVersion,
@@ -57,6 +58,7 @@ import {
   ruleLines,
   VersionDialog,
   VersionRowButton,
+  VersionsPanel,
 } from "./judge-public-view";
 import { MessageView } from "./message-view";
 
@@ -564,6 +566,14 @@ function VersionRow({
   onOpen: () => void;
   onWithdraw?: () => void;
 }) {
+  const parts = [
+    // A 旧判定器 (multi-prize §3.6): passed on the old rules.
+    version.passed &&
+      version.protocol < JUDGE_OLDEST_PROTOCOL &&
+      "旧判定器，要按新规则重新跑测试",
+    version.opened > 0 && `开放过 ${version.opened} 个红包`,
+    standing,
+  ].filter((part) => typeof part === "string");
   return (
     <VersionRowButton
       onOpen={onOpen}
@@ -582,27 +592,22 @@ function VersionRow({
     >
       <span className="grid min-w-0 flex-1 gap-0.5">
         <span className="text-base font-medium text-ink">
-          第 {version.n} 版 · {deployedLabel(Date.parse(version.deployedAt))}{" "}
-          部署
+          第 {version.n} 版 ·{" "}
+          <span className="inline-block">
+            {deployedLabel(Date.parse(version.deployedAt))} 部署
+          </span>
         </span>
-        <span className="text-sm">
+        <span className="text-sm text-ink-3">
           <span className={version.passed ? "text-success" : "text-danger"}>
             {version.passed ? "测试全过" : "测试没过"}
           </span>
-          {/* A 旧判定器 (multi-prize §3.6): passed on the old rules. */}
-          {version.passed && version.protocol < JUDGE_OLDEST_PROTOCOL && (
-            <span className="text-ink-3">
-              {" "}
-              · 旧判定器，要按新规则重新跑测试
-            </span>
-          )}
-          {version.opened > 0 && (
-            <span className="text-ink-3">
-              {" "}
-              · 开放过 {version.opened} 个红包
-            </span>
-          )}
-          {standing && <span className="text-ink-3"> · {standing}</span>}
+          {/* On a phone it breaks between its parts, not inside one. */}
+          {parts.map((part) => (
+            <Fragment key={part}>
+              {"\u00a0· "}
+              <span className="inline-block">{part}</span>
+            </Fragment>
+          ))}
         </span>
       </span>
     </VersionRowButton>
@@ -618,6 +623,7 @@ function Versions({
   userId,
   versions,
   standing,
+  publicN,
   withdrawable,
   onWithdraw,
 }: {
@@ -625,6 +631,8 @@ function Versions({
   userId: string;
   versions: MyJudgeVersion[];
   standing: (version: MyJudgeVersion) => string | null;
+  /** The one others use: always in sight, as the one 撤回 is on. */
+  publicN: number | null;
   withdrawable: number | null;
   onWithdraw: (n: number) => void;
 }) {
@@ -635,8 +643,10 @@ function Versions({
   const detail = useMyJudgeVersion(userId, judgeId, shown?.n ?? null);
   return (
     <>
-      <Panel as="ul" className="flex flex-col gap-0.5 p-1.5">
-        {versions.map((version) => (
+      <VersionsPanel
+        versions={versions}
+        keep={(version) => version.n === withdrawable || version.n === publicN}
+        row={(version) => (
           <VersionRow
             key={version.n}
             version={version}
@@ -648,8 +658,8 @@ function Versions({
                 : undefined
             }
           />
-        ))}
-      </Panel>
+        )}
+      />
       <VersionDialog
         open={opened !== null}
         onClose={() => setOpened(null)}
@@ -924,7 +934,7 @@ function JudgePage({
             {judge.description && (
               <span className="block">{judge.description}</span>
             )}
-            <span className="block text-ink-3">{line}</span>
+            <span className="block break-keep text-ink-3">{line}</span>
             {standing && (
               <span className="mt-1 block text-ink-2">{standing}</span>
             )}
@@ -967,6 +977,7 @@ function JudgePage({
           userId={user.id}
           versions={judge.versions}
           standing={rowStanding}
+          publicN={others}
           withdrawable={judge.withdrawable}
           onWithdraw={(n) => {
             setWithdrawError(null);
@@ -1006,7 +1017,10 @@ function JudgePage({
           </>
         }
       />
-      <PageSection title="部署新版本" action={<JudgeHelpLinks />}>
+      <PageSection title="部署新版本">
+        {/* Under the title as in 写一个新的判定器: beside it, on a phone,
+            they broke the title in two. */}
+        <JudgeHelpLinks className="-mt-2 px-1" />
         <DeployNew
           judge={judge}
           userId={user.id}
@@ -1060,6 +1074,10 @@ export function JudgeView({ id }: { id: string }) {
   const { user, ready } = useIdentity();
   const viewerId = user?.id ?? null;
   const query = useJudgePage(viewerId, id, ready);
+  // 用它的红包 is in the middle of the page: read with it, or given up on,
+  // before anything shows, so nothing under it moves.
+  const used = useJudgeActivities(id, viewerId, ready);
+  const load = queryLoad(query);
   const error = query.error;
   if (error instanceof ActivityRequestError && error.status === 404)
     return (
@@ -1069,8 +1087,10 @@ export function JudgeView({ id }: { id: string }) {
       />
     );
   return (
-    <PageLoad load={queryLoad(query)}>
-      {query.data && <PublicJudgePage judge={query.data} viewerId={viewerId} />}
+    <PageLoad load={{ ...load, hasData: load.hasData && used.isFetched }}>
+      {query.data && (
+        <PublicJudgePage judge={query.data} used={used} viewerId={viewerId} />
+      )}
     </PageLoad>
   );
 }

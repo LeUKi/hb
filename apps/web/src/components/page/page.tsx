@@ -236,6 +236,13 @@ export function PageHeader({
   );
 }
 
+/**
+ * The name shown right beside this content already (网站设置's list of
+ * groups, 07 §10): a PageSection titled the same keeps its heading for a
+ * screen reader only, as one title is shown once on a page.
+ */
+export const NamedBesideContext = createContext<string | null>(null);
+
 /** A titled group on a page. */
 export function PageSection({
   title,
@@ -250,6 +257,7 @@ export function PageSection({
   children: ReactNode;
   id?: string;
 }) {
+  const named = useContext(NamedBesideContext) === title;
   return (
     <section
       className="grid grid-cols-[minmax(0,1fr)] gap-3"
@@ -258,11 +266,16 @@ export function PageSection({
       <div className="flex items-end justify-between gap-3 px-1">
         <div className="flex flex-col gap-0.5">
           {/* A link to it (#id) leaves a little air under the 顶栏. */}
-          <h2 id={id} className="scroll-mt-4 text-base font-semibold text-ink">
+          <h2
+            id={id}
+            className={
+              named ? "sr-only" : "scroll-mt-4 text-base font-semibold text-ink"
+            }
+          >
             {title}
           </h2>
           <Reveal show={Boolean(description)}>
-            <p className="text-sm text-ink-3">
+            <p className="text-sm text-ink-2">
               <MorphLabel fit={false}>{description}</MorphLabel>
             </p>
           </Reveal>
@@ -375,7 +388,7 @@ export function EmptyNote({
   return (
     <Panel className="grid justify-items-center gap-2 px-6 py-10 text-center">
       <p className="text-base font-medium text-ink">{title}</p>
-      {text && <p className="text-sm text-ink-3">{text}</p>}
+      {text && <p className="text-sm text-balance text-ink-3">{text}</p>}
       {action && <div className="mt-2">{action}</div>}
     </Panel>
   );
@@ -436,20 +449,39 @@ const calloutTones = {
   success: "bg-success-soft text-success",
 } as const;
 
-/** A short note in a tinted squircle: what is going on and what to do. */
+/**
+ * A short note in a tinted squircle: what is going on and what to do.
+ * `action`, where there is one to take, stands at the right, or under the
+ * words on a line of its own when they fill the first.
+ */
 export function Callout({
   tone = "neutral",
   icon: Icon,
   title,
   children,
+  action,
   className,
 }: {
   tone?: keyof typeof calloutTones;
   icon?: ComponentType<{ className?: string }>;
   title?: ReactNode;
   children?: ReactNode;
+  action?: ReactNode;
   className?: string;
 }) {
+  const words = (
+    <div
+      className={cn(
+        "grid min-w-0 gap-0.5",
+        action && "flex-1 basis-64 text-pretty",
+      )}
+    >
+      {title && <p className="font-medium">{title}</p>}
+      {children && (
+        <div className={title ? "text-ink-2" : undefined}>{children}</div>
+      )}
+    </div>
+  );
   return (
     <Squircle radius={radius.callout}>
       <div
@@ -460,12 +492,14 @@ export function Callout({
         )}
       >
         {Icon && <Icon className="mt-0.5 size-4 shrink-0" aria-hidden="true" />}
-        <div className="grid min-w-0 gap-0.5">
-          {title && <p className="font-medium">{title}</p>}
-          {children && (
-            <div className={title ? "text-ink-2" : undefined}>{children}</div>
-          )}
-        </div>
+        {action ? (
+          <div className="flex min-w-0 flex-1 flex-wrap items-center gap-x-3 gap-y-1">
+            {words}
+            {action}
+          </div>
+        ) : (
+          words
+        )}
       </div>
     </Squircle>
   );

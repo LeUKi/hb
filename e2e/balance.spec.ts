@@ -11,6 +11,7 @@ import {
   expectPath,
   haptics,
   identityButton,
+  mockNoMerchant,
   mockSession,
   omniboxInput,
   openApp,
@@ -66,6 +67,61 @@ function topup(extra: Partial<BalanceTopup> = {}): BalanceTopup {
   };
 }
 
+const friend = {
+  userId: "200",
+  username: "Friend",
+  displayName: "新朋友",
+  avatarUrl: null,
+};
+
+function transfer(extra: Partial<BalanceTransfer> = {}): BalanceTransfer {
+  return {
+    id: "22222222-3333-4444-8555-666666666666",
+    direction: "out",
+    destination: "balance",
+    purpose: "transfer",
+    shares: null,
+    amountMinor: 1000,
+    remark: null,
+    counterpart: friend,
+    apiKeyName: null,
+    outTransferNo: null,
+    status: "sent",
+    withdrawal: null,
+    createdAt: Date.now() - 60_000,
+    ...extra,
+  };
+}
+
+/** One's keys, for the page that lists them. */
+const apiKeys = (page: Page) => ({
+  key: (extra: Partial<BalanceApiKey> = {}): BalanceApiKey => ({
+    id: "key-1",
+    name: "我的小站",
+    lastFour: "aZ9_",
+    status: "active",
+    dailyLimitMinor: null,
+    usedTodayMinor: 0,
+    createdAt: Date.now() - 86_400_000,
+    lastTransferAt: null,
+    lastTransferIp: null,
+    transferCount: 0,
+    transferTotalMinor: 0,
+    revokedAt: null,
+    revokeReason: null,
+    ...extra,
+  }),
+  mockKeys: (items: BalanceApiKey[]) =>
+    page.route("**/api/me/balance/api-keys", (route) =>
+      route.fulfill({ json: { items, max: 10 } }),
+    ),
+});
+
+const transferRecord = (extra: Partial<BalanceTransfer> = {}) => {
+  const item = transfer(extra);
+  return { type: "transfer", createdAt: item.createdAt, transfer: item };
+};
+
 const plusFeatures = [
   { name: "转入", text: "把 Credit 的 LDC 转进🐟额" },
   { name: "转账", text: "转给别人的🐟额或 Credit 账户" },
@@ -81,6 +137,9 @@ async function mockBalance(
     hongbao?: boolean;
     /** 可用, 12.34 unless said. */
     availableMinor?: number;
+    /** 转出中, 发出未领 and what of it is 定时开放. */
+    account?: Record<string, number>;
+    openTopups?: number;
     /** 转入对所有人开放 is on (docs/topup-open-design.md). */
     topupOpen?: boolean;
     /** 明细 in place of the two below. */
@@ -118,6 +177,10 @@ async function mockBalance(
         account: {
           availableMinor: options.availableMinor ?? 1234,
           lockedMinor: 0,
+          withdrawingMinor: 0,
+          unclaimedMinor: 0,
+          scheduledMinor: 0,
+          ...options.account,
         },
         access: {
           topup: invited || topupOpen,
@@ -136,7 +199,7 @@ async function mockBalance(
           featureCount: features.length,
           topupOpen,
         },
-        openTopups: 1,
+        openTopups: options.openTopups ?? 1,
         items: options.items ?? [
           { type: "topup", createdAt: Date.now() - 60_000, topup: topup() },
           {
@@ -211,9 +274,9 @@ test.describe("🐟额", () => {
       await expect(
         header.getByRole("button", { name, exact: true }),
       ).toHaveCount(0);
-    await expect(
-      page.getByRole("heading", { name: "开放接口密钥" }),
-    ).toHaveCount(0);
+    await expect(page.getByRole("link", { name: /开放接口密钥/ })).toHaveCount(
+      0,
+    );
     await header
       .getByRole("button", { name: "🐟额 PLUS，还没开通", exact: true })
       .click();
@@ -239,6 +302,7 @@ test.describe("🐟额", () => {
       balanceTopupOpen: true,
     });
     await mockBalance(page, { invited: false, topupOpen: true });
+    await mockNoMerchant(page);
     await openApp(page);
     await identityButton(page).click();
     await expect(
@@ -675,11 +739,229 @@ test.describe("🐟额", () => {
     const read = page.waitForRequest(/\/api\/me\/balance\?.*filter=hongbao/);
     await openApp(page, "/balance?filter=hongbao");
     await read;
-    const row = page.getByRole("button", { name: /奖励转入「周末红包」/ });
+    const row = page.getByRole("link", { name: /奖励转入 周末红包/ });
     await expect(row).toBeVisible();
     await expect(row).toContainText("+15.98");
+    // A link of its own, to open in another tab too.
+    await expect(row).toHaveAttribute(
+      "href",
+      `/🧧/${encodeActivityEmoji(activityId)}`,
+    );
     await row.click();
     await expectPath(page, `/🧧/${encodeActivityEmoji(activityId)}`);
+  });
+
+  test("明细：先写做了什么，再写对方和备注；打赏和额度包按记录认，不看备注；发放中的写着在等什么", async ({
+    page,
+  }) => {
+    const resumeAt = new Date();
+    resumeAt.setDate(resumeAt.getDate() + 1);
+    resumeAt.setHours(2, 27, 0, 0);
+    await mockSession(page, { ...viewer, balance: true, balancePlus: true });
+    await mockBalance(page, {
+      items: [
+        transferRecord({
+          id: "in",
+          direction: "in",
+          remark: "打赏",
+          amountMinor: 88,
+        }),
+        transferRecord({
+          id: "credit",
+          destination: "credit",
+          status: "sending",
+          withdrawal: withdrawal({
+            wait: "quota",
+            resumeAt: resumeAt.getTime(),
+          }),
+        }),
+        transferRecord({
+          id: "tip",
+          direction: "in",
+          purpose: "tip",
+          remark: "打赏",
+        }),
+        transferRecord({
+          id: "pack",
+          purpose: "share_pack",
+          shares: 1000,
+          remark: "发红包的额度包 1,000 份",
+        }),
+        {
+          type: "topup",
+          createdAt: Date.now() - 90_000,
+          topup: topup({ flag: "mismatch" }),
+        },
+        {
+          type: "checkout",
+          createdAt: Date.now() - 100_000,
+          checkout: {
+            id: "77777777-8888-4777-8666-555555555555",
+            direction: "out",
+            counterpart: friend,
+            amountMinor: 10_000,
+            remark: "键盘的钱",
+            status: "paid",
+            mismatch: false,
+            businessNo: "hb.lafi.sh_tr_0123456789abcdef0123456789abcdef",
+            externalOrderId: "credit_1",
+            createdAt: Date.now() - 100_000,
+            payableUntil: Date.now(),
+            paidAt: Date.now() - 80_000,
+            lastCheckedAt: Date.now() - 80_000,
+          },
+        },
+      ],
+    });
+    await openApp(page, "/balance?filter=all");
+    // Someone's own 备注 “打赏” does not make it one.
+    const received = page.getByRole("button", { name: /^收到转账/ });
+    await expect(received).toContainText("@Friend · 打赏");
+    await expect(received).toContainText("+0.88");
+    const credit = page.getByRole("button", { name: /^转账到 Credit 账户/ });
+    await expect(credit).toContainText("明天 02:27 后继续发");
+    await expect(credit).toContainText("发放中");
+    const tip = page.getByRole("button", { name: /^收到打赏/ });
+    await expect(tip).toContainText("@Friend");
+    await expect(tip).not.toContainText("打赏 ·");
+    const pack = page.getByRole("button", { name: /^买额度包 ?1,000 份/ });
+    await expect(pack).toBeVisible();
+    await expect(pack).not.toContainText("@Friend");
+    // Credit 站 answered with an order that is not this one.
+    await expect(page.getByRole("link", { name: /^转入/ })).toContainText(
+      "核对中",
+    );
+    // Whose, and what for; that it was not 🐟额 stands by the time, whole.
+    const cashier = page.getByRole("link", { name: /^付到收银台/ });
+    await expect(cashier.getByText("@Friend · 键盘的钱")).toBeVisible();
+    await expect(
+      cashier.getByText("不经过🐟额", { exact: true }),
+    ).toBeVisible();
+    await expect(cashier).toContainText("−100.00 LDC");
+  });
+
+  test("转账详情：编号写在地址里，后退关掉；打赏写着留言，去我的打赏；没有备注就不写", async ({
+    page,
+  }) => {
+    await mockSession(page, { ...viewer, balance: true, balancePlus: true });
+    const tip = transfer({
+      id: "33333333-3333-4444-8555-666666666666",
+      direction: "in",
+      purpose: "tip",
+      remark: "打赏",
+    });
+    const plain = transfer();
+    await mockBalance(page, {
+      items: [transferRecord(tip), transferRecord(plain)],
+    });
+    await page.route("**/api/me/balance/transfers/*", (route) => {
+      const id = new URL(route.request().url()).pathname.split("/").at(-1);
+      if (id === tip.id)
+        return route.fulfill({
+          json: {
+            transfer: {
+              ...tip,
+              tip: { message: "谢谢你的判定器", messageHidden: false },
+            },
+          },
+        });
+      if (id === plain.id)
+        return route.fulfill({ json: { transfer: { ...plain, tip: null } } });
+      return route.fulfill({
+        status: 404,
+        json: { error: { code: "NOT_FOUND", message: "x" } },
+      });
+    });
+    await page.route("**/api/me/tips?**", (route) =>
+      route.fulfill({
+        status: 500,
+        json: { error: { code: "X", message: "x" } },
+      }),
+    );
+    await openApp(page, "/balance");
+    await page.getByRole("button", { name: /^转账 @Friend/ }).click();
+    const dialog = page.getByRole("dialog", { name: "转账" });
+    await expect(dialog.getByText("网页")).toBeVisible();
+    await expect(dialog.getByText("备注")).toHaveCount(0);
+    await expect(dialog.getByText("我的打赏")).toHaveCount(0);
+    expect(new URL(page.url()).searchParams.get("transfer")).toBe(plain.id);
+    await page.goBack();
+    await expect(dialog).toHaveCount(0);
+    await expectPath(page, "/balance");
+
+    // By its link, without the list first.
+    await openApp(page, `/balance?transfer=${tip.id}`);
+    const received = page.getByRole("dialog", { name: "收到打赏" });
+    await expect(received.getByText("谢谢你的判定器")).toBeVisible();
+    await expect(received.getByText("备注")).toHaveCount(0);
+    await expect(received.getByText("从哪转")).toHaveCount(0);
+    await expect(
+      received.getByRole("link", { name: "我的打赏" }),
+    ).toHaveAttribute("href", "/tips?range=all&method=balance#records");
+    await received.getByRole("button", { name: "关闭" }).click();
+    await expect(received).toHaveCount(0);
+    expect(new URL(page.url()).searchParams.has("transfer")).toBe(false);
+
+    await openApp(page, "/balance?transfer=nothing-here");
+    await expect(page.getByText("没有找到这笔转账。")).toBeVisible();
+  });
+
+  test("转账详情开着时发完了：明细和转出中跟着重新读取", async ({ page }) => {
+    await mockSession(page, { ...viewer, balance: true, balancePlus: true });
+    let sent = false;
+    const credit = () =>
+      transfer({
+        destination: "credit",
+        status: sent ? "sent" : "sending",
+        withdrawal: withdrawal(
+          sent ? { status: "sent", wait: null, sentAt: Date.now() } : {},
+        ),
+      });
+    const items: unknown[] = [];
+    await mockBalance(page, { withdraw: true, items });
+    items.push(transferRecord(credit()));
+    await page.route("**/api/me/balance/transfers/*", (route) =>
+      route.fulfill({ json: { transfer: { ...credit(), tip: null } } }),
+    );
+    await openApp(page, "/balance");
+    const row = page.getByRole("button", { name: /^转账到 Credit 账户/ });
+    await expect(row).toContainText("发放中");
+    await row.click();
+    const dialog = page.getByRole("dialog", { name: "转账到 Credit 账户" });
+    await expect(dialog.getByText("发放中")).toBeVisible();
+    sent = true;
+    items[0] = transferRecord(credit());
+    await expect(dialog.getByText("已发放")).toBeVisible();
+    await expect(page.locator("li", { hasText: "已发放" })).toHaveCount(1);
+  });
+
+  test("转入打开后才查出对不上：返回明细，那一笔也写核对中", async ({
+    page,
+  }) => {
+    await mockSession(page, { ...viewer, balance: true });
+    const items: unknown[] = [];
+    await mockBalance(page, { items });
+    const pending = topup();
+    const line = (item: BalanceTopup) => ({
+      type: "topup",
+      createdAt: item.createdAt,
+      topup: item,
+    });
+    items.push(line(pending));
+    const mismatch = { ...pending, flag: "mismatch" as const };
+    await page.route(`**/api/me/balance/topups/${topupId}/check`, (route) => {
+      items[0] = line(mismatch);
+      return route.fulfill({ json: { topup: mismatch } });
+    });
+    await openApp(page, "/balance");
+    const row = page.getByRole("link", { name: /^转入/ });
+    await expect(row).toContainText("待确认");
+    await row.click();
+    // Only its own page says this: the row may read 核对中 as it leaves.
+    await expect(page.getByText("等站长核对")).toBeVisible();
+    await page.goBack();
+    // Not the list kept from before, whose status is the same.
+    await expect(row).toContainText("核对中");
   });
 
   test("🐟额红包开着时，说明写上可用于发红包", async ({ page }) => {
@@ -689,6 +971,63 @@ test.describe("🐟额", () => {
     await expect(
       page.getByText("1 🐟 = 1 LDC，由本站托管，可用于发红包。"),
     ).toBeVisible();
+  });
+
+  test("还没到账的转入：提示里直接打开那一笔；不止一笔时去看转入", async ({
+    page,
+  }) => {
+    await mockSession(page, { ...viewer, balance: true });
+    await mockBalance(page);
+    await openApp(page, "/balance");
+    await expect(
+      page.getByText(/^有 1 笔转入还没到账：100\.00 🐟，.*下单。$/),
+    ).toBeVisible();
+    await page.getByRole("link", { name: "看这一笔" }).click();
+    await expectPath(page, `/balance/${topupId}`);
+
+    await mockBalance(page, { openTopups: 2 });
+    await openApp(page, "/balance");
+    await expect(page.getByText("有 2 笔转入还没到账。")).toBeVisible();
+    const read = page.waitForRequest(/\/api\/me\/balance\?.*filter=topup/);
+    await page.getByRole("link", { name: "去看" }).click();
+    await read;
+    await expect(page).toHaveURL(/\/balance\?filter=topup$/);
+  });
+
+  test("转出中和发出未领写着是哪些，点得到；负数时说明原因；筛选下没有时换个筛选", async ({
+    page,
+  }) => {
+    await mockSession(page, { ...viewer, balance: true });
+    await mockBalance(page, {
+      hongbao: true,
+      availableMinor: -2500,
+      openTopups: 0,
+      items: [],
+      account: {
+        withdrawingMinor: 100_000,
+        unclaimedMinor: 45_000,
+        scheduledMinor: 20_000,
+      },
+    });
+    await openApp(page, "/balance");
+    await expect(page.getByText("还没有明细")).toBeVisible();
+    await expect(page.getByText("含定时开放的 200.00 🐟")).toBeVisible();
+    // Nothing to send 红包 with.
+    await expect(
+      page.getByText("1 🐟 = 1 LDC，由本站托管。", { exact: true }),
+    ).toBeVisible();
+    await page.getByRole("button", { name: "看是哪几笔" }).click();
+    await expect(page).toHaveURL(/\/balance\?filter=withdrawal$/);
+    // One fades in over the last one fading out.
+    await expect(page.getByText("没有转出记录").last()).toBeVisible();
+    await expect(page.getByText("换个筛选看看。").last()).toBeVisible();
+    await page
+      .getByRole("button", { name: "站长扣回时不够扣，之后收到的🐟会先补上" })
+      .click();
+    await expect(page).toHaveURL(/\/balance\?filter=adjustment$/);
+    await expect(page.getByText("没有补加或扣回的记录").last()).toBeVisible();
+    await page.getByRole("link", { name: "红包结束后退回可用" }).click();
+    await expectPath(page, "/history");
   });
 
   test("转出：可用不到 1 🐟 时只能一次全部转出，别的数说清可用多少", async ({
@@ -711,19 +1050,185 @@ test.describe("🐟额", () => {
       .click();
     const dialog = page.getByRole("dialog", { name: "转出🐟额" });
     const send = dialog.getByRole("button", { name: "转出", exact: true });
+    // The one amount that goes is there already.
+    await expect(dialog.getByLabel("转出数量")).toHaveValue("0.37");
+    await expect(
+      dialog.getByText("可用 0.37 🐟，不到 1.00 🐟 时只能全部转出"),
+    ).toBeVisible();
+    await expect(dialog.getByRole("button", { name: "全部" })).toHaveCount(0);
     // Part of it, or more than there is: all of it or nothing.
     for (const amount of ["0.2", "0.5", "1"]) {
       await dialog.getByLabel("转出数量").fill(amount);
       await expect(
-        dialog.getByText("不到 1.00 🐟 时只能全部转出，可用 0.37 🐟。"),
+        dialog.getByText("现在只能转出全部的 0.37 🐟。"),
       ).toBeVisible();
       await expect(send).toHaveAttribute("aria-disabled", "true");
     }
-    await dialog.getByLabel("转出数量").fill("0.37");
-    await expect(dialog.getByText(/只能全部转出|至少|可用只有/)).toHaveCount(0);
+    await dialog.getByRole("button", { name: "全部" }).click();
+    await expect(dialog.getByLabel("转出数量")).toHaveValue("0.37");
+    await expect(dialog.getByText(/现在只能|至少|可用只有/)).toHaveCount(0);
     await send.click();
     await expectPath(page, `/balance/out/${withdrawalId}`);
     expect(asked.map(({ amount }) => amount)).toEqual(["0.37"]);
+  });
+
+  test("转出和转账的数量框下面写着可用，按一下填上最多能转的；弹窗比窗口高时按钮一直在底部", async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width: 390, height: 664 });
+    await mockSession(page, { ...viewer, balance: true, balancePlus: true });
+    await mockBalance(page, { withdraw: true, availableMinor: 123_456 });
+    await openApp(page, "/balance");
+    const header = page.locator("header");
+    await header.getByRole("button", { name: "转出", exact: true }).click();
+    const out = page.getByRole("dialog", { name: "转出🐟额" });
+    await expect(
+      out.getByText("可用 1234.56 🐟，一笔最多 1000.00 🐟"),
+    ).toBeVisible();
+    await out.getByRole("button", { name: "填 1000.00" }).click();
+    await expect(out.getByLabel("转出数量")).toHaveValue("1000.00");
+    await out.getByRole("button", { name: "返回" }).click();
+    await expect(out).toHaveCount(0);
+
+    await header.getByRole("button", { name: "转账", exact: true }).click();
+    const dialog = page.getByRole("dialog", { name: "转账" });
+    // Said once, under the amount.
+    await expect(dialog.getByText(/可用 1234.56 🐟/)).toHaveCount(1);
+    await dialog.getByRole("button", { name: "全部" }).click();
+    await expect(dialog.getByLabel("数量")).toHaveValue("1234.56");
+    // The answers stay in sight as the rest scrolls, and so does the amount
+    // from the start: the two pairs of cards are side by side.
+    const send = dialog.getByRole("button", { name: "转账", exact: true });
+    await expect(send).toBeInViewport({ ratio: 1 });
+    await dialog.getByLabel("备注").scrollIntoViewIfNeeded();
+    await expect(send).toBeInViewport({ ratio: 1 });
+    const cards = await Promise.all(
+      ["对方的🐟额", "对方的 Credit 账户"].map((name) =>
+        dialog.getByRole("button", { name }).boundingBox(),
+      ),
+    );
+    expect(cards[0]?.y).toBe(cards[1]?.y);
+    await dialog.getByRole("button", { name: "对方的 Credit 账户" }).click();
+    await dialog.getByRole("button", { name: "填 1000.00" }).click();
+    await expect(dialog.getByLabel("数量")).toHaveValue("1000.00");
+  });
+
+  test("可用是负数时照实写，不能转出也不能转账", async ({ page }) => {
+    await mockSession(page, { ...viewer, balance: true, balancePlus: true });
+    await mockBalance(page, { withdraw: true, availableMinor: -2500 });
+    await openApp(page, "/balance");
+    const header = page.locator("header");
+    await header.getByRole("button", { name: "转出", exact: true }).click();
+    const out = page.getByRole("dialog", { name: "转出🐟额" });
+    await expect(out.getByText("现在没有可以转出的🐟")).toBeVisible();
+    await expect(out.getByRole("button", { name: "全部" })).toHaveCount(0);
+    await page.keyboard.press("Escape");
+    await expect(out).toHaveCount(0);
+    await header.getByRole("button", { name: "转账", exact: true }).click();
+    const dialog = page.getByRole("dialog", { name: "转账" });
+    await expect(dialog.getByText("可用 −25.00 🐟")).toBeVisible();
+    await dialog.getByLabel("数量").fill("1");
+    await expect(dialog.getByText("现在没有可以转的🐟。")).toBeVisible();
+  });
+
+  test("最近转过的人一按就填上；详情里能转给对方；Credit 没发成的能原样再转一次", async ({
+    page,
+  }) => {
+    await mockSession(page, { ...viewer, balance: true, balancePlus: true });
+    const long = {
+      userId: "300",
+      username: "lin_xia_de_feng_2026",
+      displayName: "名字很长的朋友",
+      avatarUrl: null,
+    };
+    const failed = transfer({
+      destination: "credit",
+      status: "not_sent",
+      amountMinor: 250,
+      remark: "午饭钱",
+      withdrawal: withdrawal({
+        status: "failed",
+        wait: null,
+        failure: "recipient",
+      }),
+    });
+    const received = transfer({
+      id: "44444444-3333-4444-8555-666666666666",
+      direction: "in",
+      counterpart: { ...friend, userId: "400", username: "Giver" },
+      createdAt: Date.now() - 120_000,
+    });
+    await mockBalance(page, {
+      withdraw: true,
+      items: [
+        transferRecord(failed),
+        transferRecord(received),
+        transferRecord({ id: "a", counterpart: long }),
+        // The same person again, and a 打赏: neither adds a name.
+        transferRecord({ id: "b", counterpart: long }),
+        transferRecord({
+          id: "c",
+          purpose: "tip",
+          counterpart: { ...friend, userId: "500", username: "Tipped" },
+        }),
+      ],
+    });
+    await page.route("**/api/me/balance/transfers/*", (route) =>
+      route.fulfill({
+        json: {
+          transfer: {
+            ...(route.request().url().endsWith(failed.id) ? failed : received),
+            tip: null,
+          },
+        },
+      }),
+    );
+    await page.route("**/api/me/balance/recipients?**", (route) => {
+      const name = new URL(route.request().url()).searchParams.get("username");
+      const user = [friend, long].find(({ username }) => username === name);
+      return route.fulfill({
+        json: { user: user ?? null, self: false, owner: false },
+      });
+    });
+    await openApp(page, "/balance");
+    const header = page.locator("header");
+    await header.getByRole("button", { name: "转账", exact: true }).click();
+    const dialog = page.getByRole("dialog", { name: "转账" });
+    await expect(dialog.getByText("最近转过")).toBeVisible();
+    await expect(dialog.getByRole("button", { name: /^填上 @/ })).toHaveCount(
+      2,
+    );
+    await dialog
+      .getByRole("button", { name: "填上 @lin_xia_de_feng_2026" })
+      .click();
+    await expect(dialog.getByText("数字 ID 300")).toBeVisible();
+    await expect(dialog.getByText("最近转过")).toHaveCount(0);
+    await expect(dialog.getByLabel("数量")).toBeFocused();
+    await page.keyboard.press("Escape");
+    await expect(dialog).toHaveCount(0);
+
+    // All of it again, still to be confirmed.
+    await page.getByRole("button", { name: /^转账到 Credit 账户/ }).click();
+    await page.getByRole("button", { name: "再转一次" }).click();
+    await expect(dialog.getByLabel("收款人")).toHaveValue("Friend");
+    await expect(dialog.getByLabel("数量")).toHaveValue("2.50");
+    await expect(dialog.getByLabel("备注")).toHaveValue("午饭钱");
+    await expect(
+      dialog.getByRole("button", { name: /对方的 Credit 账户/ }),
+    ).toHaveAttribute("aria-pressed", "true");
+    await dialog.getByRole("button", { name: "返回" }).click();
+    await expect(dialog).toHaveCount(0);
+
+    // The person alone.
+    await page.getByRole("button", { name: /^收到转账/ }).click();
+    await page.getByRole("button", { name: "转给对方" }).click();
+    await expect(dialog.getByLabel("收款人")).toHaveValue("Giver");
+    await expect(dialog.getByLabel("数量")).toHaveValue("");
+    await dialog.getByRole("button", { name: "返回" }).click();
+    await expect(dialog).toHaveCount(0);
+    // Opened by itself, it is blank again.
+    await header.getByRole("button", { name: "转账", exact: true }).click();
+    await expect(dialog.getByLabel("收款人")).toHaveValue("");
   });
 
   test("转出：只填🐟，说明 Credit 站可能收分发费，越界说是哪一头，申请后跟着它发出去", async ({
@@ -1306,9 +1811,7 @@ test.describe("🐟额", () => {
     const dialog = page.getByRole("dialog", { name: "转账" });
     const checkoutCard = dialog.getByRole("button", { name: /对方的收银台/ });
     await dialog.getByLabel("收款人").fill("friend");
-    await expect(checkoutCard).toContainText(
-      "在 Credit 站付款，进对方的 LDC 商户",
-    );
+    await expect(checkoutCard).toContainText("在 Credit 站付 LDC");
     await checkoutCard.click();
     await dialog.getByLabel("付多少").fill("100");
     const send = dialog.getByRole("button", { name: "去 Credit 站确认" });
@@ -1401,9 +1904,7 @@ test.describe("🐟额", () => {
     await expect(checkoutCard).toContainText("对方还没有配置 LDC 商户");
     await expect(checkoutCard).toBeDisabled();
     await dialog.getByLabel("收款人").fill("friend");
-    await expect(checkoutCard).toContainText(
-      "在 Credit 站付款，进对方的 LDC 商户",
-    );
+    await expect(checkoutCard).toContainText("在 Credit 站付 LDC");
     await checkoutCard.click();
     // No 到哪: it goes into their LDC 商户.
     await expect(
@@ -1476,6 +1977,168 @@ test.describe("🐟额", () => {
     await expect(page.getByText("Level 3（5%）95.00 LDC")).toBeVisible();
   });
 
+  test("🐟额页上开放接口密钥只占一行，点了去 /balance/keys，返回行回来；没开通的人不能新建", async ({
+    page,
+  }) => {
+    const { mockKeys, key } = apiKeys(page);
+    await mockSession(page, { ...viewer, balance: true, balancePlus: true });
+    await mockBalance(page);
+    await mockKeys([
+      key({ usedTodayMinor: 12_340 }),
+      key({ id: "key-2", name: "旧网站", status: "revoked" }),
+      key({ id: "key-3", name: "被停的", status: "admin_revoked" }),
+    ]);
+    // Matched before /balance/<编号>: no 转入 of that id is asked for.
+    const topups: string[] = [];
+    page.on("request", (request) => {
+      if (request.url().includes("/topups/keys")) topups.push(request.url());
+    });
+    await openApp(page, "/balance");
+    const entry = page.getByRole("link", { name: /^开放接口密钥/ });
+    await expect(entry).toContainText(
+      "1 个有效 · 今天已转 123.40 🐟 · 1 个由站长停用",
+    );
+    await expect(page.getByRole("button", { name: "新建" })).toHaveCount(0);
+    await entry.click();
+    await expectPath(page, "/balance/keys");
+    await expect(
+      page.getByRole("heading", { name: "开放接口密钥" }),
+    ).toBeVisible();
+    await expect(page.getByRole("button", { name: /我的小站/ })).toBeVisible();
+    await expect(page.getByRole("button", { name: "新建" })).toBeVisible();
+    await page.getByRole("link", { name: "‹ 🐟额", exact: true }).click();
+    await expectPath(page, "/balance");
+    expect(topups).toEqual([]);
+
+    await mockSession(page, { ...viewer, balance: true, balancePlus: false });
+    await mockKeys([]);
+    await openApp(page, "/balance/keys");
+    await expect(
+      page.getByText("开通🐟额 PLUS 后才能新建密钥。"),
+    ).toBeVisible();
+    await expect(page.getByText("还没有密钥")).toBeVisible();
+    await expect(page.getByRole("button", { name: "新建" })).toHaveCount(0);
+  });
+
+  test("Credit 站的回复对不上：转入写核对中、先不要再付，收银台请对方看看，都能复制业务号", async ({
+    page,
+  }) => {
+    await mockSession(page, { ...viewer, balance: true, balancePlus: true });
+    const checkoutId = "99999999-8888-4777-8666-555555555555";
+    // Still payable by the clock: it must not be paid again all the same.
+    await page.route(`**/api/me/balance/topups/${topupId}/check`, (route) =>
+      route.fulfill({
+        json: {
+          topup: topup({ flag: "mismatch", lastCheckedAt: Date.now() }),
+        },
+      }),
+    );
+    await page.route(
+      `**/api/me/balance/checkouts/${checkoutId}/check`,
+      (route) =>
+        route.fulfill({
+          json: {
+            checkout: {
+              id: checkoutId,
+              direction: "out",
+              counterpart: friend,
+              amountMinor: 10_000,
+              remark: null,
+              status: "unpaid",
+              mismatch: true,
+              businessNo: "hb.lafi.sh_tr_0123456789abcdef0123456789abcdef",
+              externalOrderId: null,
+              createdAt: Date.now() - 60_000,
+              payableUntil: Date.now() + 540_000,
+              paidAt: null,
+              lastCheckedAt: Date.now() - 30_000,
+            },
+          },
+        }),
+    );
+    // The button with the words, not the order row's icon.
+    const copyNumber = page
+      .getByRole("button")
+      .filter({ hasText: "复制本站业务号" });
+    await openApp(page, `/balance/${topupId}`);
+    await expect(
+      page.getByText(
+        "Credit 站的回复和这笔转入对不上，站长会核对。先不要再付一次。",
+      ),
+    ).toBeVisible();
+    await expect(page.getByText("核对中")).toBeVisible();
+    await expect(page.getByText("等站长核对")).toBeVisible();
+    await expect(copyNumber).toBeVisible();
+    for (const name of ["去 Credit 站确认", "重新查询", "重新转入"])
+      await expect(page.getByRole("button", { name })).toHaveCount(0);
+    // Credit 站 gave no number: no empty row for it.
+    await expect(page.getByText("Credit 订单号")).toHaveCount(0);
+
+    await openApp(page, `/balance/pay/${checkoutId}`);
+    await expect(
+      page.getByText(
+        "Credit 站的回复和这笔付款对不上。先不要再付一次，请 @Friend 看看 Credit 站有没有收到。",
+      ),
+    ).toBeVisible();
+    await expect(copyNumber).toBeVisible();
+    await expect(page.getByRole("button", { name: "重新查询" })).toBeVisible();
+    await expect(page.getByText("备注")).toHaveCount(0);
+  });
+
+  test("没转入成的能重新转入，没转出成的能再转出一次，数量都填好；找不到账户的先去登录 Credit 站", async ({
+    page,
+  }) => {
+    await mockSession(page, { ...viewer, balance: true, balancePlus: true });
+    await mockBalance(page, { withdraw: true });
+    let answered = Promise.resolve();
+    await page.route(
+      `**/api/me/balance/topups/${topupId}/check`,
+      async (route) => {
+        await answered;
+        await route.fulfill({
+          json: {
+            topup: topup({ status: "unpaid", lastCheckedAt: Date.now() }),
+          },
+        });
+      },
+    );
+    const failed = withdrawal({
+      status: "failed",
+      wait: null,
+      failedAt: Date.now(),
+      failure: "recipient",
+    });
+    await page.route(`**/api/me/balance/withdrawals/${withdrawalId}`, (route) =>
+      route.fulfill({ json: { withdrawal: failed } }),
+    );
+    await openApp(page, `/balance/${topupId}`);
+    await expect(
+      page.getByText(
+        "没有查到这笔转入。在 Credit 站付过的，点重新查询；没付过的，重新转入一笔就行。",
+      ),
+    ).toBeVisible();
+    let answer = () => {};
+    answered = new Promise((done) => {
+      answer = done;
+    });
+    await page.getByRole("button", { name: "重新查询" }).click();
+    await expect(page.getByRole("button", { name: "正在查询…" })).toBeVisible();
+    answer();
+    await expect(page.getByRole("button", { name: "重新查询" })).toBeVisible();
+    await page.getByRole("button", { name: "重新转入" }).click();
+    const into = page.getByRole("dialog", { name: "转入🐟额" });
+    await expect(into.getByLabel("到账")).toHaveValue("100.00");
+    await expect(into.getByLabel("Credit 扣除")).toHaveValue("113.64");
+
+    await openApp(page, `/balance/out/${withdrawalId}`);
+    await expect(
+      page.getByRole("link", { name: "去登录 Credit 站" }),
+    ).toHaveAttribute("href", "https://credit.linux.do");
+    await page.getByRole("button", { name: "再转出一次" }).click();
+    const out = page.getByRole("dialog", { name: "转出🐟额" });
+    await expect(out.getByLabel("转出数量")).toHaveValue("10.00");
+  });
+
   test("开放接口密钥：名称和上限，生成后只显示一次，说清拿到它能做什么", async ({
     page,
   }) => {
@@ -1508,7 +2171,7 @@ test.describe("🐟额", () => {
       }
       return route.fulfill({ json: { items: [], max: 10 } });
     });
-    await openApp(page, "/balance");
+    await openApp(page, "/balance/keys");
     await expect(
       page.getByRole("heading", { name: "开放接口密钥" }),
     ).toBeVisible();
@@ -1574,7 +2237,7 @@ test.describe("🐟额", () => {
         },
       });
     });
-    await openApp(page, "/balance");
+    await openApp(page, "/balance/keys");
     await page.getByRole("button", { name: /我的小站/ }).click();
     const detail = page.getByRole("dialog", { name: "密钥「我的小站」" });
     await expect(detail.getByText("每日上限", { exact: true })).toBeVisible();
@@ -1646,7 +2309,7 @@ test.describe("🐟额", () => {
         },
       });
     });
-    await openApp(page, "/balance");
+    await openApp(page, "/balance/keys");
     await page.getByRole("button", { name: /我的小站/ }).click();
     const waiting = page.getByRole("dialog", { name: "密钥", exact: true });
     await expect(waiting.getByText("读取失败")).toBeVisible();
@@ -1696,24 +2359,15 @@ test.describe("🐟额", () => {
         revokeReason: "滥用",
       }),
     ];
-    const transfer = (index: number): BalanceTransfer => ({
-      id: `transfer-${index}`,
-      direction: "out",
-      destination: "balance",
-      amountMinor: 100,
-      remark: `第 ${index} 笔`,
-      counterpart: {
-        userId: "200",
-        username: "Friend",
-        displayName: "Friend",
-        avatarUrl: null,
-      },
-      apiKeyName: "我的小站",
-      outTransferNo: `out-${index}`,
-      status: "sent",
-      withdrawal: null,
-      createdAt: now - index * 1000,
-    });
+    const sentTransfer = (index: number) =>
+      transfer({
+        id: `transfer-${index}`,
+        amountMinor: 100,
+        remark: `第 ${index} 笔`,
+        apiKeyName: "我的小站",
+        outTransferNo: `out-${index}`,
+        createdAt: now - index * 1000,
+      });
     const totals = (count: number) => ({
       today: { count, totalMinor: count * 100 },
       week: { count, totalMinor: count * 100 },
@@ -1736,24 +2390,19 @@ test.describe("🐟额", () => {
             count === 0
               ? []
               : Array.from({ length: later ? 5 : 20 }, (_, index) =>
-                  transfer(later ? 20 + index : index),
+                  sentTransfer(later ? 20 + index : index),
                 ),
           nextCursor: count > 0 && !later ? "next" : null,
         },
       });
     });
-    await openApp(page, "/balance");
-    const section = page.locator("section", {
-      has: page.getByRole("heading", { name: "开放接口密钥" }),
-    });
+    await openApp(page, "/balance/keys");
     // The working key alone, with no word for it.
-    await expect(
-      section.getByRole("button", { name: /我的小站/ }),
-    ).toBeVisible();
-    await expect(section.getByText("有效", { exact: true })).toHaveCount(0);
-    await expect(section.getByText("旧网站")).toHaveCount(0);
+    await expect(page.getByRole("button", { name: /我的小站/ })).toBeVisible();
+    await expect(page.getByText("有效", { exact: true })).toHaveCount(0);
+    await expect(page.getByText("旧网站")).toHaveCount(0);
 
-    await section
+    await page
       .getByRole("button", { name: "已停用的密钥 2 个（1 个由站长停用）" })
       .click();
     const stopped = page.getByRole("dialog", { name: "已停用的密钥 · 2 个" });
@@ -1775,15 +2424,15 @@ test.describe("🐟额", () => {
     await expect(stopped).toHaveCount(0);
 
     // Its detail: 停用 in reach, what it sent one step further.
-    await section.getByRole("button", { name: /我的小站/ }).click();
+    await page.getByRole("button", { name: /我的小站/ }).click();
     const detail = page.getByRole("dialog", { name: "密钥「我的小站」" });
     await expect(detail.getByRole("button", { name: "停用" })).toBeInViewport();
     await expect(detail.getByText("第 3 笔")).toHaveCount(0);
     await detail.getByRole("button", { name: "用它转的 25 笔" }).click();
     const sent = page.getByRole("dialog", { name: "用它转的 · 25 笔" });
-    await expect(sent.getByText("转给 @Friend · 第 3 笔")).toBeVisible();
-    await sent.getByText("转给 @Friend · 第 19 笔").scrollIntoViewIfNeeded();
-    await expect(sent.getByText("转给 @Friend · 第 24 笔")).toBeAttached();
+    await expect(sent.getByText("@Friend · 第 3 笔")).toBeVisible();
+    await sent.getByText("@Friend · 第 19 笔").scrollIntoViewIfNeeded();
+    await expect(sent.getByText("@Friend · 第 24 笔")).toBeAttached();
     await expect(sent.getByText("共 25 笔").last()).toBeAttached();
   });
 });

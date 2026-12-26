@@ -12,6 +12,7 @@ import { getClaimDetail } from "../src/activities/claim-queries";
 import { claimActivity } from "../src/activities/claim-service";
 import { refreshTimedDraw } from "../src/activities/draw-service";
 import { refreshActivityLifecycle } from "../src/activities/lifecycle";
+import { payoutSummary } from "../src/activities/payout-summary";
 import { registerForDraw } from "../src/activities/registration-service";
 import {
   createActivity,
@@ -20,7 +21,7 @@ import {
   updateActivity,
 } from "../src/activities/service";
 import { app } from "../src/app";
-import { adminBalanceOverview } from "../src/balance/admin";
+import { ledgerCheck } from "../src/balance/admin-ledger";
 import {
   adjustBalance,
   type BalanceHongbaoView,
@@ -216,7 +217,7 @@ describe("🐟额红包", () => {
       ["refund", 100],
       ["sent", -300],
     ]);
-    expect((await adminBalanceOverview(bindings)).mismatches).toBe(0);
+    expect((await ledgerCheck(bindings)).count).toBe(0);
   });
 
   it("gives its sender's own share back to their 可用 on the spot (自领)", async () => {
@@ -237,7 +238,36 @@ describe("🐟额红包", () => {
       availableMinor: 200,
       lockedMinor: 100,
     });
-    expect((await adminBalanceOverview(bindings)).mismatches).toBe(0);
+    expect((await ledgerCheck(bindings)).count).toBe(0);
+  });
+
+  it("tells its sender what was given and what is left, their own share with what comes back", async () => {
+    await give(author, "3.00");
+    const opened = await create(
+      fish({ mode: "custom", amounts: ["0.50", "0.70", "0.80"] }),
+    );
+    const summary = () => payoutSummary(bindings, opened.id, author.id);
+    await redeem(opened.id, await actor());
+    await redeem(opened.id, author);
+    expect(await summary()).toEqual({
+      confirmed: { count: 1, amount: "0.50" },
+      open: { count: 0, amount: "0.00" },
+      failed: { count: 0, amount: "0.00" },
+      moving: 0,
+      left: { amount: "0.80", returned: false },
+      claimed: 2,
+      registered: null,
+    });
+    await env.DB.prepare("UPDATE activities SET deadline=? WHERE id=?")
+      .bind(Date.now() - 1, opened.id)
+      .run();
+    await refreshActivityLifecycle(bindings, opened.id);
+    // 0.80 back at the end, 0.70 as they took it.
+    expect(await account(author)).toMatchObject({
+      availableMinor: 250,
+      lockedMinor: 0,
+    });
+    expect((await summary()).left).toEqual({ amount: "1.50", returned: true });
   });
 
   it("spends the lock when all is taken, with nothing to give back", async () => {
@@ -263,7 +293,7 @@ describe("🐟额红包", () => {
       availableMinor: 0,
       lockedMinor: 0,
     });
-    expect((await adminBalanceOverview(bindings)).mismatches).toBe(0);
+    expect((await ledgerCheck(bindings)).count).toBe(0);
   });
 
   it("credits a draw's winners and gives back the rest of the pool", async () => {
@@ -295,7 +325,7 @@ describe("🐟额红包", () => {
       availableMinor: 100 + (400 - won),
       lockedMinor: 0,
     });
-    expect((await adminBalanceOverview(bindings)).mismatches).toBe(0);
+    expect((await ledgerCheck(bindings)).count).toBe(0);
   });
 
   it("opens only with enough 🐟额 and the switch on; a draft may wait", async () => {
@@ -424,7 +454,7 @@ describe("🐟额红包", () => {
         .bind(opened.id)
         .run(),
     ).rejects.toThrow(/funding/);
-    expect((await adminBalanceOverview(bindings)).mismatches).toBe(0);
+    expect((await ledgerCheck(bindings)).count).toBe(0);
   });
 });
 

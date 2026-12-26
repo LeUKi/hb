@@ -7,11 +7,18 @@ import {
 } from "@hb/contracts";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { claimActivity } from "../src/activities/claim-service";
+import { liveWaiting } from "../src/activities/live";
+import { payoutSummary } from "../src/activities/payout-summary";
 import { activityProofData } from "../src/activities/random-proof";
+import {
+  accountHistorySummary,
+  listParticipations,
+} from "../src/activities/registration-queries";
 import { scheduleActivity } from "../src/activities/schedule";
 import {
   createActivity,
   getManagedActivity,
+  listActivities,
   openActivity,
   updateActivity,
 } from "../src/activities/service";
@@ -24,6 +31,8 @@ import {
   adminOverview,
   failingDay,
   failPayout,
+  pointsAttention,
+  pointsSystemOfHongbao,
   requeryPayout,
 } from "../src/points/admin";
 import { listPointsEvents } from "../src/points/events";
@@ -46,6 +55,8 @@ import {
   pointsTrend,
   pointsUsage,
   searchPayouts,
+  unknownPayouts,
+  unsentPayouts,
 } from "../src/points/records";
 import { runSelfTest } from "../src/points/self-test";
 import {
@@ -367,6 +378,25 @@ describe("三方积分红包", () => {
     // 自领 pays nothing.
     const own = await claim(hongbao.id, sender);
     expect(own.claim.payment).toBeUndefined();
+    // 发放情况 on the sender's page: one paid, one on its way, not theirs.
+    const second = await actor();
+    issuer.open(second.externalId, second.username, 0);
+    const last = await claim(hongbao.id, second);
+    expect(await payoutSummary(bindings, hongbao.id, sender.id)).toMatchObject({
+      confirmed: { count: 1, amount: "10.00" },
+      open: { count: 1, amount: "10.00" },
+      failed: { count: 0, amount: "0.00" },
+      claimed: 3,
+      moving: 1,
+    });
+    // Over by now: the live channel stays for the two who wait on it.
+    const waiting = () => liveWaiting(bindings, hongbao.id, sender.id);
+    expect(await waiting()).toEqual(new Set([second.id, sender.id]));
+    expect(await run(last.claim.payment?.id ?? "")).toBe("confirmed");
+    expect(await waiting()).toEqual(new Set());
+    expect((await payoutSummary(bindings, hongbao.id, sender.id)).moving).toBe(
+      0,
+    );
   });
 
   it("is claimed and paid where real LDC claims are off (Stage, or the 站长's pause)", async () => {
@@ -1064,6 +1094,17 @@ describe("三方积分红包", () => {
       reason: "no_recipient",
     });
 
+    // Its claimant's 还没到账: one to wait for, no LDC of it.
+    expect(await accountHistorySummary(bindings, stranger.id)).toMatchObject({
+      pendingCount: 1,
+      pendingAmount: "0.00",
+      receivedAmount: "0.00",
+    });
+    const waiting = (userId: string) =>
+      listParticipations(bindings, userId, undefined, { payout: "waiting" });
+    expect((await waiting(stranger.id)).total).toBe(1);
+    expect((await waiting((people[1] as Actor).id)).total).toBe(0);
+
     // 搜一笔: by name (any case, with @), ID, or either order number.
     const person = people[1] as Actor;
     const byName = await searchPayouts(
@@ -1278,6 +1319,150 @@ describe("站长端：操作记录和发放质量 (§17)", () => {
     });
   });
 
+  it("gives the 站长 only what they can settle as 要处理的, and the rest that did not go apart (§7)", async () => {
+    await online();
+    const hongbao = await opened({
+      mode: "fixed",
+      totalAmount: "50",
+      count: 5,
+    });
+    const claims: string[] = [];
+    const people: Actor[] = [];
+    for (let i = 0; i < 4; i += 1) {
+      const person = await actor();
+      people.push(person);
+      const claimed = await claim(hongbao.id, person);
+      claims.push(claimed.claim.payment?.id ?? "");
+    }
+    const [unknown, held, refused, old] = claims as [
+      string,
+      string,
+      string,
+      string,
+    ];
+    const now = Date.now();
+    await env.DB.batch(
+      (
+        [
+          [unknown, "unknown", "unknown", now],
+          [held, "held", "no_recipient", now - 1000],
+          [refused, "failed", "not_allowed", now - 2000],
+          [old, "failed", "conflict", now - 8 * 86_400_000],
+        ] as const
+      ).map(([id, status, reason, at]) =>
+        env.DB.prepare(
+          "UPDATE points_payments SET status=?,reason=?,updated_at=?,next_run_at=NULL WHERE id=?",
+        ).bind(status, reason, at, id),
+      ),
+    );
+
+    const attention = await unknownPayouts(bindings, systemId);
+    expect(attention.map((item) => item.id)).toEqual([unknown]);
+    expect(attention[0]).toMatchObject({
+      recipientUserId: people[0]?.id,
+      authorId: sender.id,
+      activityDeleted: false,
+    });
+    const unsent = await unsentPayouts(bindings, systemId, undefined, 1);
+    expect(unsent.items.map((item) => item.id)).toEqual([held]);
+    const rest = await unsentPayouts(bindings, systemId, unsent.next ?? "");
+    expect(rest.items.map((item) => item.id)).toEqual([refused]);
+    expect(rest.next).toBeNull();
+    // The issuer's own page still lists all of what did not go, and no
+    // user ids of this site.
+    const theirs = await attentionPayouts(bindings, systemId);
+    expect(theirs.map((item) => item.id)).toContain(held);
+    expect(theirs[0]).not.toHaveProperty("recipientUserId");
+
+    // The cards of the page add up to the red dot's number.
+    const { systems } = await adminOverview(bindings);
+    const waiting = await pointsAttention(bindings);
+    expect(systems.find((row) => row.id === systemId)?.attention).toBe(1);
+    expect(waiting).toMatchObject({
+      payouts: systems.reduce((sum, row) => sum + row.attention, 0),
+      reviewing: systems.filter((row) => row.status === "reviewing").length,
+      changes: systems.reduce((sum, row) => sum + row.unseenChanges, 0),
+    });
+
+    // A link that knows only the 红包 finds its records.
+    expect(await pointsSystemOfHongbao(bindings, hongbao.id)).toEqual({
+      systemId,
+    });
+    await expect(
+      pointsSystemOfHongbao(bindings, "no-such-hongbao"),
+    ).rejects.toMatchObject({ status: 404 });
+    // A filter there is not, whatever its name, is all of them.
+    const boss = await codeActor();
+    const strange = await app.request(
+      `${origin}/api/admin/points/${systemId}/records?kind=payouts&hongbao=${hongbao.id}&filter=toString`,
+      { headers: { Cookie: boss.cookie } },
+      { ...bindings, ADMIN_LINUX_DO_IDS: boss.externalId },
+    );
+    expect(strange.status).toBe(200);
+    expect(await strange.json()).toMatchObject({ items: { length: 4 } });
+    // 进行中 only.
+    const open = await listHongbaoRecords(
+      bindings,
+      systemId,
+      undefined,
+      undefined,
+      { admin: true, open: true },
+    );
+    expect(open.items).toEqual([
+      expect.objectContaining({ id: hongbao.id, authorId: sender.id }),
+    ]);
+    await env.DB.prepare("UPDATE activities SET ended_at=? WHERE id=?")
+      .bind(now, hongbao.id)
+      .run();
+    expect(
+      (
+        await listHongbaoRecords(bindings, systemId, undefined, undefined, {
+          open: true,
+        })
+      ).items,
+    ).toEqual([]);
+  });
+
+  it("reads the 站长's list by its indexes: not every call, nor every 红包", async () => {
+    await online();
+    const statements: { sql: string; params: unknown[] }[] = [];
+    const prepare = env.DB.prepare.bind(env.DB);
+    vi.spyOn(env.DB, "prepare").mockImplementation((sql: string) => {
+      const entry = { sql, params: [] as unknown[] };
+      statements.push(entry);
+      const statement = prepare(sql);
+      const bind = statement.bind.bind(statement);
+      statement.bind = (...values: unknown[]) => {
+        entry.params = values;
+        return bind(...values);
+      };
+      return statement;
+    });
+    try {
+      await adminOverview(bindings);
+      await pointsAttention(bindings);
+      await unknownPayouts(bindings, systemId);
+      await unsentPayouts(bindings, systemId, undefined);
+    } finally {
+      vi.restoreAllMocks();
+    }
+    const plans: string[] = [];
+    for (const { sql, params } of statements) {
+      const plan = await env.DB.prepare(`EXPLAIN QUERY PLAN ${sql}`)
+        .bind(...params)
+        .all<{ detail: string }>();
+      plans.push(...plan.results.map((row) => row.detail));
+    }
+    expect(
+      plans.filter((detail) =>
+        /^SCAN (activities|points_calls|points_payments|users)\b/.test(detail),
+      ),
+    ).toEqual([]);
+    expect(plans).toContain(
+      "SEARCH points_calls USING INDEX points_calls_time_idx (at>?)",
+    );
+  });
+
   it("tells its usage, 14 days of payouts and who sends with it (第二批)", async () => {
     await online();
     const hongbao = await opened({
@@ -1319,6 +1504,59 @@ describe("站长端：操作记录和发放质量 (§17)", () => {
     ]);
   });
 
+  it("gives the 14 days of payouts to who added it alone, read from its own indexes", async () => {
+    await online();
+    const cookies: string[] = [];
+    for (const user of [owner, sender]) {
+      const token = crypto.randomUUID();
+      await createDb(env.DB)
+        .insert(sessions)
+        .values({
+          tokenHash: await sha256Hex(`hb.session-token.v1:${token}`),
+          userId: user.id,
+          csrfToken: crypto.randomUUID(),
+          createdAt: new Date(),
+          lastSeenAt: new Date(),
+          expiresAt: new Date(Date.now() + 3600000),
+        });
+      cookies.push(`hb_session=${token}`);
+    }
+    const trend = (cookie?: string) =>
+      app.request(
+        `${origin}/api/me/points/${systemId}/trend`,
+        cookie ? { headers: { Cookie: cookie } } : {},
+        bindings,
+      );
+    const own = await trend(cookies[0]);
+    expect(own.status).toBe(200);
+    expect(await own.json()).toEqual({
+      trend: await pointsTrend(bindings, systemId),
+    });
+    expect((await trend(cookies[1])).status).toBe(404);
+    expect((await trend()).status).toBe(401);
+    // Its own 14 days, never the whole of either table.
+    const plan = async (sql: string) =>
+      (
+        await env.DB.prepare(`EXPLAIN QUERY PLAN ${sql}`).all<{
+          detail: string;
+        }>()
+      ).results
+        .map((row) => row.detail)
+        .join("\n");
+    expect(
+      await plan(
+        "SELECT CAST(updated_at/86400000 AS INTEGER) AS day, status, COUNT(*) FROM points_payments WHERE system_id='s' AND status IN ('confirmed','failed') AND updated_at>=1 GROUP BY day, status",
+      ),
+    ).toContain(
+      "points_payments_system_idx (system_id=? AND status=? AND updated_at>?)",
+    );
+    expect(
+      await plan(
+        "SELECT CAST(at/86400000 AS INTEGER) AS day, AVG(ms) FROM points_calls WHERE system_id='s' AND at>=1 AND kind='transfer' GROUP BY day",
+      ),
+    ).toContain("points_calls_system_time_idx (system_id=? AND at>?)");
+  });
+
   it("lets the 站长 set its calls a second, logged and told to its adder (第三批)", async () => {
     await online();
     const before = (await requireSystem(bindings, systemId)).rate;
@@ -1340,6 +1578,32 @@ describe("站长端：操作记录和发放质量 (§17)", () => {
     await expect(
       setRateByAdmin(bindings, admin.id, systemId, 0),
     ).rejects.toThrow("每秒最多调用要在");
+  });
+
+  it("tells its sender's list while claims are paused, a draw's sign-ups not being (redesign 07 §3)", async () => {
+    await online();
+    const fixed = await opened({
+      mode: "fixed",
+      totalAmount: "30",
+      count: 3,
+    });
+    const draw = await opened({
+      mode: "timed_draw",
+      algorithm: "double_mean_v1",
+      totalAmount: "30",
+      count: 3,
+      participantLimit: null,
+      countdownSeconds: 86_400,
+      distributeFullPool: true,
+    });
+    const paused = async (id: string) =>
+      (await listActivities(bindings, sender.id)).items.find(
+        (item) => item.id === id,
+      )?.claimsPaused;
+    expect(await paused(fixed.id)).toBeUndefined();
+    await pauseSystem(bindings, owner.id, systemId, false, "在升级");
+    expect(await paused(fixed.id)).toBe("points");
+    expect(await paused(draw.id)).toBeUndefined();
   });
 
   it("settles a payout with no known result once: 标为发放失败 is final, never queried or sent again (sweep 2026-11-21 ADM-1)", async () => {

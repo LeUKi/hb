@@ -1,5 +1,6 @@
 import { X } from "lucide-react";
 import { useId, useState } from "react";
+import { cn } from "../../lib/cn";
 import { useMyJudges, useSquareJudges } from "../../lib/judge";
 import { LazyListEnd, useQueryLazyList } from "../page/lazy-list";
 import { Bone } from "../page/page-state";
@@ -43,7 +44,12 @@ export function SquarePicker({
   const mine = useMyJudges(userId, open && tab === "mine");
   const square = tab === "all" ? all : featured;
   const cards = square.data?.pages.flatMap((page) => page.items) ?? [];
-  const own = (mine.data ?? []).filter((judge) => judge.usable !== null);
+  // One taken down can't open a 红包: there, saying so, after the rest.
+  const passed = (mine.data ?? []).filter((judge) => judge.usable !== null);
+  const own = [
+    ...passed.filter((judge) => !judge.takenDown),
+    ...passed.filter((judge) => judge.takenDown),
+  ];
   const list = useQueryLazyList({
     hasNextPage: all.hasNextPage,
     isFetchingNextPage: all.isFetchingNextPage,
@@ -154,27 +160,52 @@ export function SquarePicker({
                     <Squircle radius={radius.card}>
                       <button
                         type="button"
+                        disabled={judge.takenDown !== null}
                         aria-disabled={busy || undefined}
                         onClick={() => {
                           if (!busy) onPick(judge.id, judge.name);
                         }}
-                        className="choice flex h-full w-full items-center gap-3 p-3 text-left"
+                        className="choice flex h-full w-full items-center gap-3 p-3 text-left disabled:cursor-default disabled:opacity-100"
                       >
-                        <JudgeMark />
+                        {/* Faded but for the words that say why. */}
+                        <span
+                          className={cn(
+                            "flex",
+                            judge.takenDown && "opacity-45",
+                          )}
+                        >
+                          <JudgeMark />
+                        </span>
                         <span className="grid min-w-0 flex-1 gap-0.5">
-                          <span className="truncate text-base font-semibold text-ink">
+                          <span
+                            className={cn(
+                              "truncate text-base font-semibold",
+                              judge.takenDown ? "text-ink-3" : "text-ink",
+                            )}
+                          >
                             {judge.name}
                           </span>
                           {judge.description && (
-                            <span className="truncate text-sm text-ink-2">
+                            <span
+                              className={cn(
+                                "truncate text-sm",
+                                judge.takenDown ? "text-ink-3" : "text-ink-2",
+                              )}
+                            >
                               {judge.description}
                             </span>
                           )}
-                          {/* Multi-prize §3.6: its tests run again first. */}
-                          {judge.usable?.old && (
-                            <span className="text-xs text-ink-3">
-                              旧判定器，用之前要按新规则重新跑一遍测试
+                          {judge.takenDown ? (
+                            <span className="text-xs text-danger">
+                              已被站长撤下，不能用来发红包
                             </span>
+                          ) : (
+                            // Multi-prize §3.6: its tests run again first.
+                            judge.usable?.old && (
+                              <span className="text-xs text-ink-3">
+                                旧判定器，用之前要按新规则重新跑一遍测试
+                              </span>
+                            )
                           )}
                         </span>
                       </button>

@@ -258,7 +258,7 @@ function HongbaoPage({
           <JudgeBoard activity={activity} draft={activity.draft} />
         )}
         {hongbao.author && (
-          <AuthorTools activity={activity} ended={view.ended} />
+          <AuthorTools activity={activity} view={view} payouts={data.payouts} />
         )}
         {/* Comes with the end, often while people watch: it opens in
             place, and what is under it slides (sweep 2026-11-21). */}

@@ -133,8 +133,116 @@ test.describe("红包作者的页面", () => {
     await expect(page).toHaveTitle("尝试统计 · 周末红包 · lafish的红包站");
     await expect(page.getByText("4 次", { exact: true })).toBeVisible();
     await expect(page.getByText("25%")).toBeVisible();
-    await expect(page.getByText("未命中 3 次")).toBeVisible();
+    // How often stands on the bar's line, once; what came of it above it.
+    await expect(page.getByText("3 次 · 2 人")).toBeVisible();
+    await expect(page.getByText("1 次 · 1 人")).toBeVisible();
     await expect(page.getByText("领取 1 人")).toBeVisible();
-    await expect(page.getByText("是口令")).toBeVisible();
+    await expect(page.getByText("是口令", { exact: true })).toBeVisible();
+    // Two texts: nothing to filter.
+    await expect(page.getByRole("button", { name: "不是口令" })).toHaveCount(0);
+  });
+
+  test("尝试统计：口令多时领过的在前，先列 5 个；手机上长口令换行，份数不出面板", async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width: 390, height: 844 });
+    await mockSession(page, author);
+    await mockActivity(page);
+    const long = "口令藏在帖子一楼最后一句话里面的那几个字";
+    const used: Record<number, number> = { 0: 0, 7: 3, 20: 12 };
+    const answer = {
+      totalAttempts: 40_000,
+      uniqueUsers: 900,
+      matchedAttempts: 15,
+      successfulClaims: 15,
+      items: [],
+      validPasswords: Array.from({ length: 32 }, (_, index) => ({
+        password: `${long}${index}`,
+        successfulClaims: used[index] ?? 0,
+        registrations: 0,
+      })),
+      nextCursor: null,
+    } satisfies ActivityStatistics;
+    await page.route(`**/api/me/activities/${id}/statistics**`, (route) =>
+      route.fulfill({ json: answer }),
+    );
+    await openApp(page, `/🧧/${code}/📊`);
+    await expect(page.getByText("不到 1%")).toBeVisible();
+    await expect(page.getByText("32 个口令里有 2 个领过。")).toBeVisible();
+    const rows = page.getByRole("listitem").filter({ hasText: long });
+    await expect(rows).toHaveCount(5);
+    await expect(rows.nth(0)).toHaveText(`${long}2012 份`);
+    await expect(rows.nth(1)).toHaveText(`${long}73 份`);
+    await expect(rows.nth(2)).toHaveText(`${long}00 份`);
+    const panel = await rows.first().locator("..").boundingBox();
+    for (const count of await rows.getByText(/^\d+ 份$/).all()) {
+      const box = await count.boundingBox();
+      expect((box?.x ?? 0) + (box?.width ?? 0)).toBeLessThanOrEqual(
+        (panel?.x ?? 0) + (panel?.width ?? 0) + 0.5,
+      );
+    }
+    // Read again by 刷新 only are the rows put in order anew.
+    answer.validPasswords[3] = {
+      password: `${long}3`,
+      successfulClaims: 40,
+      registrations: 0,
+    };
+    await page.getByRole("button", { name: "刷新" }).click();
+    await expect(rows.nth(0)).toHaveText(`${long}340 份`);
+    await page.getByRole("button", { name: "展开全部 32 个" }).click();
+    await expect(rows).toHaveCount(32);
+    await page.getByRole("button", { name: "收起" }).click();
+    await expect(rows).toHaveCount(5);
+  });
+
+  test("尝试统计：只看是口令或不是口令的，记在地址里；没有就说换个筛选", async ({
+    page,
+  }) => {
+    await mockSession(page, author);
+    await mockActivity(page);
+    const row = (password: string, hit: boolean) => ({
+      password,
+      attempts: 4,
+      uniqueUsers: 3,
+      matchedAttempts: hit ? 1 : 0,
+      matchedUsers: hit ? 1 : 0,
+      unmatchedAttempts: hit ? 3 : 4,
+      successfulClaims: hit ? 1 : 0,
+    });
+    const asked: (string | null)[] = [];
+    await page.route(`**/api/me/activities/${id}/statistics**`, (route) => {
+      const filter = new URL(route.request().url()).searchParams.get("filter");
+      asked.push(filter);
+      return route.fulfill({
+        json: {
+          totalAttempts: 90,
+          uniqueUsers: 9,
+          matchedAttempts: 1,
+          successfulClaims: 1,
+          items:
+            filter === "hit"
+              ? [row("周末口令2026", true)]
+              : filter === "miss"
+                ? []
+                : Array.from({ length: 20 }, (_, index) =>
+                    row(`猜测${index}`, false),
+                  ),
+          validPasswords: [],
+          nextCursor: null,
+        } satisfies ActivityStatistics,
+      });
+    });
+    await openApp(page, `/🧧/${code}/📊`);
+    const rows = page.getByRole("listitem").filter({ hasText: "次 ·" });
+    await expect(rows).toHaveCount(20);
+    await page.getByRole("button", { name: "是口令", exact: true }).click();
+    await expect(rows).toHaveCount(1);
+    await expect(page.getByText("其中 3 次是在它成为口令之前")).toBeVisible();
+    expect(new URL(page.url()).searchParams.get("filter")).toBe("hit");
+    await page.reload();
+    await expect(rows).toHaveCount(1);
+    await page.getByRole("button", { name: "不是口令", exact: true }).click();
+    await expect(page.getByText("换个筛选看看。")).toBeVisible();
+    expect(asked).toEqual([null, "hit", "hit", "miss"]);
   });
 });

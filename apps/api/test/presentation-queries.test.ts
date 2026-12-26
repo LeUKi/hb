@@ -6,6 +6,7 @@ import {
   type ActivityList,
   type ActivityPaymentList,
   type ActivityPaymentTargetList,
+  type ActivityPayoutSummary,
   ARCHIVE_DELAY_MS,
   type AuthorClaimList,
   type DiscoveryList,
@@ -16,6 +17,7 @@ import {
   type PublicActivity,
   type PublicRecipientList,
   type PublicRegistrationList,
+  type RosterPlace,
 } from "@hb/contracts";
 import { eq } from "drizzle-orm";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -50,6 +52,7 @@ import type { ApiBindings } from "../src/env";
 import { withForumAvatars } from "../src/mini/forum-avatars";
 import { createMerchant } from "../src/payments/merchants";
 import { sweepPointsPayments } from "../src/points/payments";
+import { startOfBeijingMonth } from "../src/runtime/day";
 import { sha256Hex } from "../src/security/crypto";
 import { findUserByUsername } from "../src/users/find";
 import { advanceAttemptCooldown } from "./advance-attempt-cooldown";
@@ -617,6 +620,10 @@ describe("production presentation queries", () => {
       sentAmount: "3.00",
       receivedAmount: "0.00",
       raisedCount: 0,
+      pendingAmount: "0.00",
+      pendingCount: 0,
+      sentThisMonth: "3.00",
+      receivedThisMonth: "0.00",
     });
     expect(await data("/me/history-summary", participant)).toEqual({
       initiatedCount: 0,
@@ -624,6 +631,11 @@ describe("production presentation queries", () => {
       sentAmount: "0.00",
       receivedAmount: "3.00",
       raisedCount: 0,
+      // None of the three is paid yet.
+      pendingAmount: "3.00",
+      pendingCount: 3,
+      sentThisMonth: "0.00",
+      receivedThisMonth: "3.00",
     });
     const history = await data<ParticipationList>(
       "/me/participations",
@@ -631,6 +643,65 @@ describe("production presentation queries", () => {
     );
     expect(history.total).toBe(3);
     expect(history.items).toHaveLength(3);
+    // 还没到账: claims and a won sign-up alike, whose payment is neither
+    // done nor failed for good.
+    const waiting = (more = "") =>
+      data<ParticipationList>(
+        `/me/participations?payout=waiting${more}`,
+        participant,
+      );
+    const all = await waiting();
+    expect(all).toMatchObject({ total: 3, statusCounts: { all: 3 } });
+    expect(all.items.map((item) => item.kind).sort()).toEqual([
+      "claim",
+      "claim",
+      "registration",
+    ]);
+    expect((await waiting("&status=active")).total).toBe(1);
+    const pay = (activityId: string, status: string) =>
+      env.DB.prepare(
+        "UPDATE payment_tasks SET status=? WHERE claim_id=(SELECT id FROM claims WHERE activity_id=? AND user_id=?)",
+      )
+        .bind(status, activityId, participant.id)
+        .run();
+    await pay(active.id, "confirmed");
+    await pay(archived.id, "attention");
+    expect(await waiting()).toMatchObject({ total: 2 });
+    // This calendar month in Beijing: 23:59 of the last day is the month
+    // before, 0:00 of the first is this one.
+    const month = startOfBeijingMonth();
+    const took = (activityId: string, at: number) =>
+      env.DB.prepare(
+        "UPDATE claims SET claimed_at=? WHERE activity_id=? AND user_id=?",
+      )
+        .bind(at, activityId, participant.id)
+        .run();
+    await took(active.id, month - 1);
+    await took(archived.id, month);
+    expect(await data("/me/history-summary", participant)).toMatchObject({
+      receivedAmount: "3.00",
+      receivedThisMonth: "2.00",
+      pendingAmount: "2.00",
+      pendingCount: 2,
+    });
+    expect(await data("/me/history-summary", owner)).toMatchObject({
+      sentAmount: "3.00",
+      sentThisMonth: "2.00",
+    });
+    // Failed for good: received by nobody, and nothing left to wait for.
+    await pay(archived.id, "failed");
+    expect(await data("/me/history-summary", participant)).toMatchObject({
+      receivedAmount: "2.00",
+      receivedThisMonth: "1.00",
+      pendingAmount: "1.00",
+      pendingCount: 1,
+    });
+    expect((await waiting()).items).toMatchObject([
+      { kind: "registration", registration: { status: "won" } },
+    ]);
+    expect(
+      (await get("/me/participations?payout=done", participant)).status,
+    ).toBe(400);
     const timedHistory = await data<ParticipationList>(
       "/me/participations?type=timed_draw",
       participant,
@@ -751,6 +822,7 @@ describe("production presentation queries", () => {
       failedCount: 0,
       repairableCount: 0,
       firstRepairableId: null,
+      openMerchantIds: [merchantId],
     });
     expect(first.items).toHaveLength(20);
     // The 红包 paid most recently comes first, its payments together.
@@ -772,10 +844,13 @@ describe("production presentation queries", () => {
     expect(
       new Set([...first.items, ...second.items].map((item) => item.id)).size,
     ).toBe(26);
+    // How far the 红包 is, whatever part of it this page holds.
     expect(second.activities[earlier.id]).toMatchObject({
       id: earlier.id,
       confirmedAmount: "1.00",
-      claimedCount: 4,
+      confirmedCount: 1,
+      openCount: 3,
+      failedCount: 0,
     });
 
     const confirmed = await data<AccountPaymentList>(
@@ -790,6 +865,12 @@ describe("production presentation queries", () => {
     );
     expect(one.total).toBe(3);
     expect(one.summary).toMatchObject({ confirmedCount: 1, openCount: 3 });
+    const stopped = await data<AccountPaymentList>(
+      "/me/payments?status=attention",
+      owner,
+    );
+    expect(stopped.total).toBe(1);
+    expect(stopped.items.map((item) => item.status)).toEqual(["attention"]);
     expect(
       (await data<AccountPaymentList>("/me/payments", outsider)).total,
     ).toBe(0);
@@ -810,6 +891,7 @@ describe("production presentation queries", () => {
       payments: 26,
       openPayments: 25,
       openAmount: "25.00",
+      failedPayments: 0,
       confirmedAmount: "1.00",
     });
     expect(
@@ -836,6 +918,93 @@ describe("production presentation queries", () => {
     );
     expect((await get(`/me/payments/${paused?.id}`)).status).toBe(401);
   });
+
+  it("finds the account's payments by the claimant's name or the 本站业务号, within a filter and a 红包", async () => {
+    const small = await create(
+      ldc({ mode: "fixed", totalAmount: "3.00", count: 3 }),
+    );
+    const large = await create(
+      ldc({ mode: "fixed", totalAmount: "21.00", count: 21 }),
+    );
+    const entrants = await Promise.all(Array.from({ length: 21 }, actor));
+    const tag = crypto.randomUUID().slice(0, 8);
+    // 21 of one name; one of them has a _ in theirs, and 小满 a name of her own.
+    await env.DB.batch(
+      entrants.map((user, index) =>
+        env.DB.prepare(
+          "UPDATE users SET username=?,display_name=? WHERE id=?",
+        ).bind(
+          index === 0 ? `Li_n${tag}` : `lixn${tag}${index}`,
+          index === 1 ? `小满${tag}` : `momo${tag}`,
+          user.id,
+        ),
+      ),
+    );
+    for (const user of entrants.slice(0, 3)) await redeem(small.id, user);
+    for (const user of entrants) await redeem(large.id, user);
+    const find = (q: string, more = "") =>
+      data<AccountPaymentList>(
+        `/me/payments?q=${encodeURIComponent(q)}${more}`,
+        owner,
+      );
+    // By @用户名, in any case, a _ being itself; still grouped by 红包, the
+    // latest first, and the figures over the list are all of the account's.
+    const one = await find(` @li_n${tag} `);
+    expect(one.items.map((item) => item.activityId)).toEqual([
+      large.id,
+      small.id,
+    ]);
+    expect(one).toMatchObject({
+      total: 2,
+      nextCursor: null,
+      summary: { openCount: 24 },
+    });
+    expect((await find(`小满${tag}`)).total).toBe(2);
+    // Longer than D1's LIKE takes.
+    expect((await find("啊".repeat(60))).items).toEqual([]);
+    // More than a batch: counted, and gone on from where it stopped.
+    const all = await find(tag);
+    expect(all).toMatchObject({ total: 24 });
+    expect(all.items).toHaveLength(20);
+    const rest = await find(
+      tag,
+      `&cursor=${encodeURIComponent(all.nextCursor ?? "")}`,
+    );
+    expect(rest).toMatchObject({ total: 24, nextCursor: null });
+    expect(
+      new Set([...all.items, ...rest.items].map((item) => item.id)).size,
+    ).toBe(24);
+    // Another search's place in the list is not this one's.
+    expect(
+      (
+        await get(
+          `/me/payments?q=momo&cursor=${encodeURIComponent(all.nextCursor ?? "")}`,
+          owner,
+        )
+      ).status,
+    ).toBe(400);
+    // The 本站业务号, whole; only the account's own.
+    const [target] = all.items;
+    const byNumber = await find(target?.businessNo ?? "");
+    expect(byNumber.items.map((item) => item.id)).toEqual([target?.id]);
+    expect((await find(target?.businessNo.slice(0, -1) ?? "")).total).toBe(0);
+    expect(
+      (
+        await data<AccountPaymentList>(
+          `/me/payments?q=${target?.businessNo}`,
+          outsider,
+        )
+      ).total,
+    ).toBe(0);
+    // With a filter, and within one 红包.
+    expect((await find(tag, "&status=confirmed")).total).toBe(0);
+    expect((await find(tag, `&status=open&activity=${small.id}`)).total).toBe(
+      3,
+    );
+    expect((await get(`/me/payments?q=${"a".repeat(129)}`, owner)).status).toBe(
+      400,
+    );
+  }, 60_000);
 
   it("keeps zero-target activities and whole-activity totals across filtered target pages", async () => {
     const selected = await create(
@@ -1200,6 +1369,134 @@ describe("production presentation queries", () => {
     expect(recipients.items[0]).not.toHaveProperty("speedTitle");
   });
 
+  it("pages a drawn 限时开奖's winners best prize first, the same for its sender, and tells each their place", async () => {
+    // Read by time and sorted 20 at a time in the browser, the first page's
+    // best was 第 1 名 until a bigger prize came with the next page.
+    const timed = await create(
+      ldc({
+        ...draw,
+        totalAmount: "25.00",
+        count: 25,
+        participantLimit: 25,
+      }),
+    );
+    const entrants = await Promise.all(Array.from({ length: 25 }, actor));
+    for (const user of entrants) await register(timed.id, user);
+    expect(
+      await data<RosterPlace>(`/activities/${timed.id}/place`, entrants[24]),
+    ).toEqual({ registrations: 25 });
+    await refreshTimedDraw(bindings, timed.id);
+    const pages = async <T extends { nextCursor: string | null }>(
+      path: string,
+      user?: Actor,
+    ) => {
+      const first = await data<T>(path, user);
+      expect(first.nextCursor).not.toBeNull();
+      const second = await data<T>(
+        `${path}?cursor=${encodeURIComponent(first.nextCursor ?? "")}`,
+        user,
+      );
+      expect(second.nextCursor).toBeNull();
+      return [first, second] as const;
+    };
+    const shown = await pages<PublicRecipientList>(
+      `/activities/${timed.id}/recipients`,
+    );
+    const winners = shown.flatMap((page) => page.items);
+    expect(shown.map((page) => page.items.length)).toEqual([20, 5]);
+    expect(new Set(winners.map((row) => row.id)).size).toBe(25);
+    const order = (rows: { id: string; amount?: string }[]) =>
+      rows.map((row) => [row.id, row.amount]);
+    expect(order(winners)).toEqual(
+      order(
+        [...winners].sort(
+          (a, b) =>
+            Number(b.amount) - Number(a.amount) ||
+            Date.parse(a.claimedAt) - Date.parse(b.claimedAt) ||
+            (a.id < b.id ? -1 : 1),
+        ),
+      ),
+    );
+    const managed = await pages<AuthorClaimList>(
+      `/me/activities/${timed.id}/claims`,
+      owner,
+    );
+    expect(order(managed.flatMap((page) => page.items))).toEqual(
+      order(winners),
+    );
+    const last = entrants.find(
+      (user) => `member_${user.id}` === winners[24]?.username,
+    );
+    expect(
+      await data<RosterPlace>(`/activities/${timed.id}/place`, last),
+    ).toMatchObject({ claims: 25 });
+    expect(
+      await data<RosterPlace>(`/activities/${timed.id}/place`, outsider),
+    ).toEqual({});
+    // A cursor of the other order is refused, not read as this one's.
+    const byTime = btoa(
+      JSON.stringify({ time: Date.now(), id: crypto.randomUUID() }),
+    );
+    expect(
+      (
+        await get(
+          `/me/activities/${timed.id}/claims?cursor=${encodeURIComponent(byTime)}`,
+          owner,
+        )
+      ).status,
+    ).toBe(400);
+  }, 60_000);
+
+  it("tells the sender what a 红包 has paid out, the numbers its 付款记录 has", async () => {
+    const activity = await create(
+      ldc({ mode: "custom", amounts: ["1.00", "2.00", "4.00", "8.00"] }),
+    );
+    const path = `/me/activities/${activity.id}/payout-summary`;
+    expect(await data<ActivityPayoutSummary>(path, owner)).toEqual({
+      confirmed: { count: 0, amount: "0.00" },
+      open: { count: 0, amount: "0.00" },
+      failed: { count: 0, amount: "0.00" },
+      moving: 0,
+      claimed: 0,
+      registered: null,
+    });
+    const people = [participant, outsider, await actor()];
+    for (const user of people) await redeem(activity.id, user);
+    // Their own share is sent to nobody.
+    await redeem(activity.id, owner);
+    const set = (amount: number, fields: string) =>
+      env.DB.prepare(
+        `UPDATE payment_tasks SET ${fields} WHERE amount_minor=? AND claim_id IN (SELECT id FROM claims WHERE activity_id=?)`,
+      )
+        .bind(amount, activity.id)
+        .run();
+    await set(100, "status='confirmed',confirmed_at=created_at+1");
+    await set(200, "status='attention',reason='validation'");
+    const summary = await data<ActivityPayoutSummary>(path, owner);
+    expect(summary).toEqual({
+      confirmed: { count: 1, amount: "1.00" },
+      open: { count: 2, amount: "6.00" },
+      failed: { count: 0, amount: "0.00" },
+      // The one stopped for its sender to look at waits on nobody.
+      moving: 1,
+      claimed: 4,
+      registered: null,
+    });
+    const { summary: records } = await data<AccountPaymentList>(
+      `/me/payments?activity=${activity.id}`,
+      owner,
+    );
+    expect(records).toMatchObject({
+      confirmedCount: summary.confirmed.count,
+      confirmedAmount: summary.confirmed.amount,
+      openCount: summary.open.count,
+      openAmount: summary.open.amount,
+      failedCount: summary.failed.count,
+    });
+    expect((await get(path, participant)).status).toBe(404);
+    expect((await get(path)).status).toBe(401);
+  });
+
   it("offers a separate public registration roster with 20-row protected cursors", async () => {
     const timed = await create(ldc(draw));
     const entrants = await Promise.all(Array.from({ length: 21 }, actor));
@@ -1460,6 +1757,16 @@ describe("D1 reads that would grow with the data (06 §12)", () => {
       data<AccountPaymentList>(`/me/payments?activity=${made[0]?.id}`, owner),
     );
     expect(one).toBeLessThan(180);
+    // A search reads each payment's claimant too, by id: one row more each.
+    const search = await rowsReadDuring(() =>
+      data<AccountPaymentList>("/me/payments?q=nobody-at-all", owner),
+    );
+    expect(search).toBeLessThan(list + 32);
+    // The merchant page's figures, in one pass over its payments.
+    const usage = await rowsReadDuring(() =>
+      data(`/me/merchants/${merchantId}/usage`, owner),
+    );
+    expect(usage).toBeLessThan(120);
   }, 60_000);
 
   it("reads a 红包's 名单, its 统计 and the square by index, not every 红包's rows", async () => {
@@ -1482,6 +1789,8 @@ describe("D1 reads that would grow with the data (06 §12)", () => {
       await data<DiscoveryList>("/discovery/activities?status=all");
       await data<DiscoveryList>("/discovery/activities?status=all", owner);
       await data(`/me/activities/${shown.id}/statistics`, owner);
+      await data(`/me/activities/${shown.id}/payout-summary`, owner);
+      await data(`/activities/${shown.id}/place`, entrants[2]);
       await data<ParticipationList>("/me/participations", entrants[0]);
     });
     // A scan of a table (not of a subquery, or json_each) reads all of it.
@@ -1511,6 +1820,12 @@ describe("D1 reads that would grow with the data (06 §12)", () => {
       }
     }
     expect(scans).toEqual([]);
+    // 发放情况 of a 红包 of three: its three claims, each with its payment
+    // and the 红包, whatever else the merchant or the account has.
+    const rows = await rowsReadDuring(() =>
+      data(`/me/activities/${shown.id}/payout-summary`, owner),
+    );
+    expect(rows).toBeLessThan(25);
   }, 60_000);
 
   it("finds people by name through the name's own index, not every user", async () => {

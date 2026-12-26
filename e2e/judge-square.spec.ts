@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto";
 import { expect, type Page, test } from "@playwright/test";
 import {
+  type DiscoveryCard,
   JUDGE_PROTOCOL,
   type JudgeCheck,
   type JudgePage,
@@ -101,6 +102,28 @@ const guessPage: JudgePage = {
   },
   versions: [{ n: 2, deployedAt, opened: 3 }],
 };
+
+/** A 红包 on a 判定器, as 红包广场 lists it. */
+const usedCard = {
+  id: "cccccccc-0000-4000-8000-000000000000",
+  title: "猜数字红包",
+  rewardType: "ldc",
+  participationMode: "code",
+  status: "active",
+  author: { id: "maker-id", ...maker },
+  forceDedicated: false,
+  topicUrl: null,
+  openedAt: deployedAt,
+  deadlineAt: new Date(Date.now() + 3_600_000).toISOString(),
+  quantity: { mode: "exact", total: 5, claimed: 2, remaining: 3 },
+  reward: {
+    mode: "fixed",
+    totalAmount: "0.50",
+    unitAmount: "0.10",
+    count: 5,
+  },
+  myClaim: null,
+} satisfies DiscoveryCard;
 
 /** One's own, out of the 广场 at first. */
 function mineDetail(): MyJudgeDetail {
@@ -240,7 +263,13 @@ async function mockSquare(page: Page, user: MockUser | null) {
             description: mine.description,
             own: true,
             listed: mine.listed && !mine.takenDown,
-            ...(mine.publicN === null ? { onlyMine: true as const } : {}),
+            ...(mine.publicN !== null
+              ? {}
+              : mine.usable
+                ? { onlyMine: true as const }
+                : { version: null, versions: [] }),
+            ...(mine.updating !== null ? { updating: mine.updating } : {}),
+            ...(mine.takenDown ? { takenDown: mine.takenDown } : {}),
           } satisfies JudgePage,
         },
       });
@@ -458,7 +487,8 @@ test.describe("判定器广场", () => {
       page.getByText(`第 2 版 · 代码指纹 ${sha256(guessCode).slice(0, 8)}…`),
     ).toBeVisible();
     const version = page.getByRole("button", { name: /^第 2 版 ·/ });
-    await expect(version).toContainText("部署 · 开放过 3 个红包");
+    await expect(version).toContainText("部署");
+    await expect(version).toContainText("开放过 3 个红包");
     // 点开看代码 (§8): a version opens in its own dialog (2026-11-11).
     await version.click();
     const opened = page.getByRole("dialog", { name: "第 2 版" });
@@ -585,6 +615,315 @@ test.describe("判定器广场", () => {
     await expect(
       page.getByRole("menuitem", { name: "复制用它发红包的链接" }),
     ).toBeVisible();
+    // A newer version waits for its first 红包: others can't use it, and
+    // no link of it is worth passing on.
+    state.mine = { ...state.mine, updating: 2 };
+    await openApp(page, `/judges/${MINE}`);
+    await expect(
+      page.getByText(
+        "别人暂时用不了：你用第 2 版开放一个红包后，别人就能用这一版。",
+      ),
+    ).toBeVisible();
+    await expect(
+      page.getByRole("link", { name: "用它发红包", exact: true }),
+    ).toBeVisible();
+    await expect(arrow).toHaveCount(0);
+    // Taken down: the reason and what it means; nothing to send with.
+    state.mine = {
+      ...mineDetail(),
+      takenDown: { at: deployedAt, reason: "抄袭别人的判定器" },
+    };
+    await openApp(page, `/judges/${MINE}`);
+    await expect(page.getByText("原因：抄袭别人的判定器")).toBeVisible();
+    await expect(
+      page.getByText(
+        "新的红包选不到它，已经选进草稿的也不能开放；已经开放的照常。",
+      ),
+    ).toBeVisible();
+    await expect(
+      page.getByText("没有加入判定器广场，别人看不到也用不了。"),
+    ).toHaveCount(0);
+    await expect(
+      page.getByRole("link", { name: "用它发红包", exact: true }),
+    ).toHaveCount(0);
+    await expect(
+      page.getByRole("link", { name: "编辑", exact: true }),
+    ).toBeVisible();
+    // None that passed its tests yet: what to do, and nothing to send with.
+    state.mine = { ...mineDetail(), usable: null, publicN: null, versions: [] };
+    await openApp(page, `/judges/${MINE}`);
+    await expect(
+      page.getByText(
+        "还没有能用的版本。到“编辑”里部署一个新版本，测试全过后就能用它发红包。",
+      ),
+    ).toBeVisible();
+    await expect(
+      page.getByRole("link", { name: "用它发红包", exact: true }),
+    ).toHaveCount(0);
+  });
+
+  test("我的：每个判定器名字右边只写一个状态；最新一版用不了时写发红包用哪一版", async ({
+    page,
+  }) => {
+    await mockSquare(page, member);
+    const base = { ...mineDetail(), listed: true, opened: 3 };
+    const latest = { n: 3, deployedAt, passed: true };
+    const usable = { n: 3, declarations: null, network: null };
+    const takenDown = { at: deployedAt, reason: "抄袭别人的判定器" };
+    const cases: [string, Partial<MyJudgeDetail>, string | null, string][] = [
+      ["正常的", {}, null, "第 3 版 · 开放过 3 个红包"],
+      ["撤下的", { takenDown }, "被站长撤下", "第 3 版 · 开放过 3 个红包"],
+      [
+        "没过的",
+        { latest: { ...latest, passed: false }, usable: null, opened: 0 },
+        "测试没过",
+        "第 3 版 · 还没开放过红包",
+      ],
+      [
+        "撤回的",
+        { usable: null, opened: 0 },
+        "已撤回",
+        "第 3 版 · 还没开放过红包",
+      ],
+      [
+        "用旧版的",
+        { latest: { ...latest, passed: false }, usable: { ...usable, n: 2 } },
+        null,
+        "第 3 版测试没过，发红包时用第 2 版 · 开放过 3 个红包",
+      ],
+      [
+        "退回上一版的",
+        { usable: { ...usable, n: 2 } },
+        null,
+        "第 3 版已撤回，发红包时用第 2 版 · 开放过 3 个红包",
+      ],
+      [
+        "旧规则的",
+        { usable: { ...usable, old: true } },
+        "旧判定器",
+        "第 3 版 · 开放过 3 个红包",
+      ],
+      [
+        "在更新的",
+        { updating: 3, outdated: true },
+        "别人暂时用不了",
+        "第 3 版 · 开放过 3 个红包",
+      ],
+      ["刚写好的", { opened: 0 }, "别人暂时用不了", "第 3 版 · 还没开放过红包"],
+      ["不维护的", { outdated: true }, "过时", "第 3 版 · 开放过 3 个红包"],
+      ["精选的", { featured: 3 }, "精选", "第 3 版 · 开放过 3 个红包"],
+      [
+        "没加入的",
+        { listed: false },
+        "没加入广场",
+        "第 3 版 · 开放过 3 个红包",
+      ],
+    ];
+    await page.route("**/api/me/judges", (route) =>
+      route.fulfill({
+        json: {
+          items: cases.map(([name, change], index) => ({
+            ...base,
+            latest,
+            usable,
+            id: `${MINE.slice(0, -2)}${10 + index}`,
+            name,
+            ...change,
+          })),
+        },
+      }),
+    );
+    await openApp(page, "/judges?tab=mine");
+    for (const [name, , standing, line] of cases) {
+      const row = page.getByRole("link", { name: new RegExp(name) });
+      await expect(row).toHaveText(
+        new RegExp(`${name}${standing ?? ""}${line}$`.replaceAll(" ", "\\s")),
+      );
+    }
+  });
+
+  test("判定器页：用它的红包在代码前面，先放四个，全部在弹窗里往下读；版本先露三版，全部 N 版原地展开；读不到红包时整节没有", async ({
+    page,
+  }) => {
+    await mockSquare(page, null);
+    const cards = Array.from({ length: 6 }, (_, index) => ({
+      ...usedCard,
+      id: `cccccccc-0000-4000-8000-00000000000${index}`,
+      title: `第 ${index + 1} 个猜数字`,
+    }));
+    let fail = false;
+    let failed = 0;
+    await page.route(`**/api/judges/${GUESS}/activities**`, (route) => {
+      if (fail) {
+        failed += 1;
+        return route.fulfill({ status: 503, json: { error: {} } });
+      }
+      const cursor = new URL(route.request().url()).searchParams.get("cursor");
+      return route.fulfill({
+        json: cursor
+          ? { items: cards.slice(5), nextCursor: null }
+          : { items: cards.slice(0, 5), nextCursor: "next" },
+      });
+    });
+    await page.route(`**/api/judges/${GUESS}`, (route) =>
+      route.fulfill({
+        json: {
+          judge: {
+            ...guessPage,
+            versions: [6, 5, 4, 3, 2].map((n) => ({
+              n,
+              deployedAt,
+              opened: n,
+            })),
+          },
+        },
+      }),
+    );
+    await openApp(page, `/judges/${GUESS}`);
+    await expect(page.locator("main h2")).toHaveText([
+      "参数",
+      "发红包时的默认值",
+      "用它的红包",
+      "代码",
+      "版本",
+    ]);
+    await expect(page.getByText(/^第 \d 个猜数字$/)).toHaveCount(4);
+    await page.getByRole("button", { name: "全部", exact: true }).click();
+    const all = page.getByRole("dialog", { name: "用它的红包" });
+    await expect(all.getByText(/^第 \d 个猜数字$/)).toHaveCount(6);
+    await expect(all.getByText("共 6 个").first()).toBeAttached();
+    await all.getByRole("button", { name: "关闭" }).click();
+    const rows = page.getByRole("button", { name: /^第 \d 版 ·/ });
+    await expect(rows).toHaveCount(3);
+    await page.getByRole("button", { name: "全部 5 版" }).click();
+    await expect(rows).toHaveCount(5);
+    await page.getByRole("button", { name: "收起" }).click();
+    await expect(rows).toHaveCount(3);
+    fail = true;
+    await openApp(page, `/judges/${GUESS}`);
+    await expect(page.getByRole("heading", { name: "代码" })).toBeVisible();
+    await expect(page.getByRole("heading", { name: "用它的红包" })).toHaveCount(
+      0,
+    );
+    // Not tried again under the page: it would push the code down.
+    await page.waitForLoadState("networkidle");
+    expect(failed).toBe(1);
+  });
+
+  test("一版的弹窗：代码指纹和长的代码行都不把窗口撑宽，手机上复制按钮也在里面", async ({
+    page,
+  }) => {
+    await mockSquare(page, null);
+    await page.route(`**/api/judges/${GUESS}/versions/2`, (route) =>
+      route.fulfill({
+        json: {
+          code: `export const long = "${"很长的一行".repeat(80)}";`,
+          fingerprint: sha256(guessCode),
+        },
+      }),
+    );
+    for (const width of [360, 1280]) {
+      await page.setViewportSize({ width, height: 800 });
+      await openApp(page, `/judges/${GUESS}`);
+      await page.getByRole("button", { name: /^第 2 版 ·/ }).click();
+      const dialog = page.getByRole("dialog", { name: "第 2 版" });
+      await expect(dialog.getByText(sha256(guessCode))).toBeVisible();
+      const over = await dialog
+        .locator(".view-scroll")
+        .first()
+        .evaluate((element) => element.scrollWidth - element.clientWidth);
+      expect(over).toBe(0);
+      const box = await dialog.boundingBox();
+      const copy = await dialog
+        .getByRole("button", { name: /代码指纹/ })
+        .boundingBox();
+      if (!box || !copy) throw new Error("NO_BOX");
+      expect(copy.x + copy.width).toBeLessThanOrEqual(box.x + box.width);
+    }
+  });
+
+  test("表格参数：列名在参数名下面、第一行上面；一行都没有时不写列名", async ({
+    page,
+  }) => {
+    const { state } = await mockSquare(page, member);
+    state.mine = {
+      ...mineDetail(),
+      usable: {
+        n: 1,
+        declarations: {
+          meta: null,
+          params: [
+            {
+              key: "quiz",
+              label: "题库",
+              type: "table",
+              columns: [
+                { key: "q", label: "题目", type: "text" },
+                { key: "a", label: "答案", type: "text" },
+              ],
+              maxRows: 5,
+            },
+          ],
+          hongbao: null,
+          check: false,
+        },
+        network: null,
+      },
+    };
+    await openApp(page, `/judges/${MINE}/edit`);
+    const table = page.locator("#hb-try-param-quiz");
+    const name = table.getByText("题目", { exact: true });
+    await expect(table.getByRole("button", { name: "加一行" })).toBeVisible();
+    await expect(name).toHaveCount(0);
+    await table.getByRole("button", { name: "加一行" }).click();
+    const label = await page.getByText("题库", { exact: true }).boundingBox();
+    const column = await name.boundingBox();
+    const cell = await table
+      .getByRole("textbox", { name: "第 1 行的题目" })
+      .boundingBox();
+    if (!label || !column || !cell) throw new Error("NO_BOX");
+    expect(column.y).toBeGreaterThanOrEqual(label.y + label.height);
+    expect(cell.y).toBeGreaterThanOrEqual(column.y + column.height);
+  });
+
+  test("编辑页：版本多时先露三版，别人在用的那一版和能撤回的那一版总在", async ({
+    page,
+  }) => {
+    const { state } = await mockSquare(page, member);
+    state.mine = {
+      ...mineDetail(),
+      listed: true,
+      publicN: 2,
+      latest: { n: 7, deployedAt, passed: true },
+      usable: { n: 7, declarations: null, network: null },
+      versions: [7, 6, 5, 4, 3, 2, 1].map((n) =>
+        mineVersion(n, n === 2 ? 4 : 0),
+      ),
+    };
+    await openApp(page, `/judges/${MINE}/edit`);
+    const rows = page.getByRole("button", { name: /^第 \d 版 ·/ });
+    await expect(rows).toHaveCount(4);
+    await expect(rows.last()).toContainText("别人用的是这一版");
+    await page.getByRole("button", { name: "全部 7 版" }).click();
+    await expect(rows).toHaveCount(7);
+  });
+
+  test("去判定器广场挑一个 · 我的：被站长撤下的排在后面，写不能用来发红包，选不了", async ({
+    page,
+  }) => {
+    const { state } = await mockSquare(page, member);
+    state.mine = {
+      ...mineDetail(),
+      takenDown: { at: deployedAt, reason: "抄袭别人的判定器" },
+    };
+    await openApp(page, "/new");
+    await page.getByRole("button", { name: /^代码判定/ }).click();
+    await page.getByRole("button", { name: /^去判定器广场挑一个/ }).click();
+    const dialog = page.getByRole("dialog", { name: "判定器广场" });
+    await dialog.getByRole("button", { name: "我的", exact: true }).click();
+    const card = dialog.getByRole("button", { name: /我的猜谜/ });
+    await expect(card).toContainText("已被站长撤下，不能用来发红包");
+    await expect(card).toBeDisabled();
   });
 
   test("自己的判定器页：参数和试一试（§16.2）用测试全过的最新一版，参数带默认值，发多少照判定器写，试一试按默认值的红包判定；没有测试全过的版本时只写一句", async ({

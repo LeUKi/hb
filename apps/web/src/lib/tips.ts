@@ -3,6 +3,7 @@
 
 import type {
   CreateTipInput,
+  Tip,
   TipCard,
   TipCardInput,
   TipCardView,
@@ -16,6 +17,7 @@ import type {
   UpdateTipCardInput,
 } from "@hb/contracts";
 import {
+  type InfiniteData,
   useInfiniteQuery,
   useMutation,
   useQuery,
@@ -55,7 +57,8 @@ export const tipKeys = {
   ) => ["tips", userId, "list", side, filter] as const,
   card: (code: string, userId: string | null) =>
     ["tip-card", code, userId ?? "guest"] as const,
-  receipt: (code: string, id: string) => ["tip-receipt", code, id] as const,
+  receipt: (code: string, id: string, userId: string | null) =>
+    ["tip-receipt", code, id, userId ?? "guest"] as const,
 };
 
 function useCsrf() {
@@ -239,24 +242,69 @@ export function useTipActions(
   );
 }
 
+/**
+ * A tip's own page: the receipt anyone with its address sees, and the tip as
+ * this viewer sees it (its 留言, for its tipper and its card's owner only).
+ */
 export function useTipReceipt(code: string, id: string) {
+  const { user } = useIdentity();
+  const queryClient = useQueryClient();
+  const queryKey = tipKeys.receipt(code, id, user?.id ?? null);
+  type Read = { receipt: TipReceipt; tip: Tip | null };
   return useQuery({
-    queryKey: tipKeys.receipt(code, id),
-    queryFn: async ({ signal }) => {
-      // Reading it asks Credit 站 once (at most every 5 s for anyone).
-      await api.api.tip[":code"].tips[":id"].check
+    queryKey,
+    queryFn: async ({ signal }): Promise<Read> => {
+      // Reading it asks Credit 站 once (at most every 5 s for anyone). What
+      // is known of the tip stays if that got no answer this time.
+      const checked = await api.api.tip[":code"].tips[":id"].check
         .$post({ param: { code, id } })
+        .then((response) => readResponse<TipResult>(response))
         .catch(() => null);
-      return readResponse<{ receipt: TipReceipt }>(
+      const { receipt } = await readResponse<{ receipt: TipReceipt }>(
         await api.api.tip[":code"].tips[":id"].$get(
           { param: { code, id } },
           { init: { signal, cache: "no-store" } },
         ),
       );
+      // 我打赏的 has it as it was when that was read: read again if this
+      // says otherwise (as lib/balance.ts rereadIfMoved).
+      if (
+        user &&
+        queryClient
+          .getQueriesData<InfiniteData<TipList>>({
+            queryKey: ["tips", user.id, "list"],
+          })
+          .some(([, data]) =>
+            data?.pages.some((page) =>
+              page.tips.some(
+                (row) => row.id === id && row.status !== receipt.status,
+              ),
+            ),
+          )
+      )
+        void queryClient.invalidateQueries({
+          queryKey: ["tips", user.id, "list"],
+        });
+      const before = queryClient.getQueryData<Read>(queryKey)?.tip ?? null;
+      return { receipt, tip: checked?.tip ?? before };
     },
     retry: false,
     refetchInterval: (query) =>
       query.state.data?.receipt.status === "pending" ? 5000 : false,
+  });
+}
+
+/** 去 Credit 站付款 again for one's own tip: the same order's cashier. */
+export function useTipPay(code: string, id: string) {
+  const options = useCsrf();
+  return useMutation({
+    mutationFn: async () =>
+      readResponse<TipResult>(
+        await api.api.tip[":code"].tips[":id"].pay.$post(
+          { param: { code, id } },
+          options,
+        ),
+      ),
   });
 }
 

@@ -39,6 +39,7 @@ import {
   checkTipOnCard,
   createTip,
   listTips,
+  payTipOnCard,
   receiptOf,
   receivingOf,
   setMessageHidden,
@@ -262,6 +263,14 @@ export const tipRoutes = new Hono<ApiContext>()
         c.req.param("id"),
         session?.user.id ?? null,
       ),
+    );
+  })
+  // 去 Credit 站付款 again: the same order's cashier, for its tipper only.
+  .post("/tip/:code/tips/:id/pay", async (c) => {
+    const session = await requireProtectedMutation(c);
+    const card = await requireCard(c.env, c.req.param("code"));
+    return c.json(
+      await payTipOnCard(c.env, card.id, c.req.param("id"), session.user.id),
     );
   })
   .get("/tip/:code/tips/:id", async (c) =>

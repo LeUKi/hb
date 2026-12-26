@@ -1,3 +1,4 @@
+import type { AdminJob } from "@hb/contracts";
 import { sweepActivityLifecycle } from "./activities/lifecycle";
 import { settleEndedWithdrawals } from "./balance/withdrawal-settlement";
 import type { ApiBindings } from "./env";
@@ -13,6 +14,12 @@ import { endLapsedResends } from "./payments/resend";
 import { sweepPayments } from "./payments/scheduler";
 import { recoverCredentialChecks } from "./payments/verification";
 import { sweepPointsPayments } from "./points/payments";
+import {
+  causeOf,
+  failureReason,
+  reasonAfterSuccessSql,
+  reasonAtStartSql,
+} from "./runtime/job-reason";
 import { inMaintenanceMode } from "./runtime/maintenance-mode";
 import { maintenanceObject } from "./runtime/objects";
 import { sweepTips } from "./tips/service";
@@ -46,7 +53,8 @@ export async function runScheduled(
 // Cron only wakes this DO. Its independent job observations and D1 conditions
 // remain the source of truth, including retries of the same scheduled event.
 export async function runMaintenance(env: ApiBindings, scheduledAt: number) {
-  return runScheduledJobs(env.DB, scheduledAt, [
+  // Each has its name on 概览 (ADMIN_JOBS).
+  const jobs: (MaintenanceJob & { name: AdminJob })[] = [
     {
       name: "identity",
       run: () => cleanupExpiredIdentityRows(env.DB, new Date(scheduledAt)),
@@ -83,7 +91,8 @@ export async function runMaintenance(env: ApiBindings, scheduledAt: number) {
     { name: "tips", run: () => sweepTips(env) },
     // 私信通知 (docs/notification-design.md §2.3): left queued, old bodies.
     { name: "notices", run: () => sweepNotices(env, scheduledAt) },
-  ]);
+  ];
+  return runScheduledJobs(env.DB, scheduledAt, jobs);
 }
 
 type MaintenanceJob = { name: string; run: () => Promise<unknown> };
@@ -102,7 +111,7 @@ export async function runScheduledJobs(
          SELECT json_extract(value,'$.job'),?,json_extract(value,'$.startedAt'),NULL,'running',NULL
          FROM json_each(?) WHERE 1
          ON CONFLICT(job) DO UPDATE SET scheduled_at=excluded.scheduled_at,
-          started_at=excluded.started_at,finished_at=NULL,status='running',reason=NULL
+          started_at=excluded.started_at,finished_at=NULL,status='running',reason=${reasonAtStartSql}
          WHERE excluded.scheduled_at>maintenance_runs.scheduled_at
           OR (excluded.scheduled_at=maintenance_runs.scheduled_at AND excluded.started_at>=maintenance_runs.started_at)`,
       )
@@ -125,23 +134,24 @@ export async function runScheduledJobs(
   const outcomes = await Promise.allSettled(
     scans.map(async (job) => {
       const { startedAt } = job;
-      let status: "succeeded" | "failed" = "succeeded";
+      let failure: { error: unknown } | null = null;
       try {
         await job.run();
-      } catch {
-        status = "failed";
+      } catch (error) {
+        failure = { error };
       }
+      const status = failure ? "failed" : "succeeded";
       const finishedAt = Date.now();
       try {
         await database
           .prepare(
-            `UPDATE maintenance_runs SET finished_at=?,status=?,reason=?
+            `UPDATE maintenance_runs SET finished_at=?,status=?,reason=${failure ? "?" : reasonAfterSuccessSql}
          WHERE job=? AND scheduled_at=? AND started_at=?`,
           )
           .bind(
             finishedAt,
             status,
-            status === "failed" ? "job_failed" : null,
+            failure ? failureReason(finishedAt, failure.error) : finishedAt,
             job.name,
             scheduledAt,
             startedAt,
@@ -157,6 +167,7 @@ export async function runScheduledJobs(
         job: job.name,
         status,
         durationMs: finishedAt - startedAt,
+        ...(failure && { cause: causeOf(failure.error) }),
       });
       return { job: job.name, status };
     }),

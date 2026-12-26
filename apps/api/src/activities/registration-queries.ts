@@ -1,12 +1,12 @@
 import {
   type AccountHistorySummary,
-  type ActivityHistoryFilters,
   type ActivityInput,
   type ActivityParticipationResponse,
   type ActivityStatus,
   type AuthorRegistrationList,
   type ClaimDetail,
   formatAmount,
+  type ParticipationFilters,
   type ParticipationList,
   type PublicRegistrationList,
   type RegistrationDetail,
@@ -19,6 +19,7 @@ import { ownStanding } from "../judge/ledger";
 import { currentPaymentSql } from "../payments/current";
 import { paymentLine } from "../payments/line";
 import { activityPointsOf } from "../points/funding";
+import { startOfBeijingMonth } from "../runtime/day";
 import { decryptString, encryptString } from "../security/crypto";
 import {
   claimDetailsBatch,
@@ -46,6 +47,11 @@ import {
   historyStatusTotal,
   rewardFilterSql,
 } from "./history-query";
+import {
+  recordSearch,
+  recordSearchScope,
+  recordSearchSql,
+} from "./record-search";
 import { activityStatus, rewardSummary } from "./service";
 import { type ActivityRow, findActivity, ownedActivity } from "./storage";
 
@@ -348,18 +354,34 @@ export async function listAuthorRegistrations(
   };
 }
 
+/** SQL: a payment, LDC's or a 三方积分's, still on its way (还没到账). */
+const openPayoutSql = (p: string) =>
+  `${p}.status NOT IN ('confirmed','failed')`;
+
+/**
+ * The 红包 whose reward this account has not got yet: its claims (a draw's
+ * prizes are claims too) with a payment neither done nor failed for good. A
+ * 🐟额红包 and 自领 have none. By its own claims, then a row or two of each.
+ */
+const WAITING_PAYOUTS_SQL = `SELECT c.activity_id AS id FROM claims c
+    LEFT JOIN payment_tasks p ON p.claim_id=c.id AND p.source='claim' AND ${currentPaymentSql("p")}
+    LEFT JOIN points_payments pp ON pp.claim_id=c.id
+    WHERE c.user_id=? AND (${openPayoutSql("p")} OR ${openPayoutSql("pp")})`;
+
 /** A timed winner is listed once as their participation, never as a second history row. */
 export async function listParticipations(
   env: ApiBindings,
   userId: string,
   cursorValue?: string,
-  filters: ActivityHistoryFilters = {},
+  filters: ParticipationFilters = {},
 ): Promise<ParticipationList> {
   const db = createDb(env.DB);
   const state = activityListStatusSql();
   const type = filters.type ?? "all";
   const status = filters.status ?? "all";
-  const scope = `participations:${userId}:${type}:${status}`;
+  const waiting = filters.payout === "waiting";
+  const search = recordSearch(filters.q, env.APP_ORIGIN);
+  const scope = `participations:${userId}:${type}:${status}${waiting ? ":waiting" : ""}${recordSearchScope(search)}`;
   const before = cursor(cursorValue, scope);
   const history = sql`(
     SELECT 'registration' AS kind,r.id,r.activity_id,r.registered_at AS time FROM activity_registrations r WHERE r.user_id=${userId}
@@ -367,17 +389,42 @@ export async function listParticipations(
     SELECT 'claim' AS kind,c.id,c.activity_id,c.claimed_at AS time FROM claims c WHERE c.user_id=${userId}
       AND NOT EXISTS(SELECT 1 FROM activity_registrations r WHERE r.activity_id=c.activity_id AND r.user_id=c.user_id)
     ) h JOIN ${activities} ON ${activities.id}=h.activity_id`;
-  const base = and(isNull(activities.deletedAt), rewardFilterSql(type));
+  const base = and(
+    isNull(activities.deletedAt),
+    rewardFilterSql(type),
+    recordSearchSql(search, { author: true }),
+  );
   const counts = await db.all<{ status: ActivityStatus; count: number }>(
     sql`SELECT ${state} AS status,COUNT(*) AS count FROM ${history} WHERE ${base} GROUP BY ${state}`,
   );
   const statusCounts = historyStatusCounts(counts);
+  // Read only while that filter is chosen; the lists it narrows are few.
+  const unpaid = waiting
+    ? await env.DB.prepare(WAITING_PAYOUTS_SQL)
+        .bind(userId)
+        .all<{ id: string }>()
+    : null;
+  const kept = and(
+    base,
+    historyStatusFilterSql(state, status),
+    unpaid
+      ? sql`h.activity_id IN (SELECT value FROM json_each(${JSON.stringify(unpaid.results.map((row) => row.id))}))`
+      : undefined,
+  );
+  const [found] = unpaid
+    ? await db.all<{ count: number }>(
+        sql`SELECT COUNT(*) AS count FROM ${history} WHERE ${kept}`,
+      )
+    : [];
+  const total = unpaid
+    ? (found?.count ?? 0)
+    : historyStatusTotal(statusCounts, status);
   const rows = await db.all<{
     kind: "claim" | "registration";
     id: string;
     time: number;
   }>(
-    sql`SELECT h.kind,h.id,h.time FROM ${history} WHERE ${and(base, historyStatusFilterSql(state, status), before ? sql`(h.time<${before.time} OR (h.time=${before.time} AND h.id<${before.id}))` : undefined)} ORDER BY h.time DESC,h.id DESC LIMIT 21`,
+    sql`SELECT h.kind,h.id,h.time FROM ${history} WHERE ${and(kept, before ? sql`(h.time<${before.time} OR (h.time=${before.time} AND h.id<${before.id}))` : undefined)} ORDER BY h.time DESC,h.id DESC LIMIT 21`,
   );
   const page = rows.slice(0, 20);
   const last = page.at(-1);
@@ -448,7 +495,7 @@ export async function listParticipations(
     : [];
   const byAuthor = new Map(authors.map((author) => [author.id, author]));
   return {
-    total: historyStatusTotal(statusCounts, status),
+    total,
     statusCounts,
     items: page.map((row) => {
       const activity = historyActivities.get(row.id) ?? activityNotFound();
@@ -523,31 +570,39 @@ export async function accountHistorySummary(
   env: ApiBindings,
   userId: string,
 ): Promise<AccountHistorySummary> {
+  const month = startOfBeijingMonth();
+  // Each sum with this month's part, and what is on its way beside what was
+  // received, from the same rows. A 三方积分 payout is looked up only for a
+  // claim of one (it counts in pendingCount alone).
   const result = await env.DB.prepare(`SELECT
-    (SELECT COUNT(*) FROM activities WHERE author_id=? AND reward_type='ldc' AND deleted_at IS NULL) AS initiatedCount,
+    (SELECT COUNT(*) FROM activities WHERE author_id=?1 AND reward_type='ldc' AND deleted_at IS NULL) AS initiatedCount,
     (SELECT COUNT(*) FROM activities a WHERE a.reward_type='ldc' AND a.deleted_at IS NULL AND a.id IN (
-      SELECT activity_id FROM claims WHERE user_id=?
-      UNION SELECT activity_id FROM activity_registrations WHERE user_id=?
+      SELECT activity_id FROM claims WHERE user_id=?1
+      UNION SELECT activity_id FROM activity_registrations WHERE user_id=?1
     )) AS participatedCount,
-    (SELECT COALESCE(SUM(${claimAmount}),0) ${claimJoins}
-      WHERE a.author_id=? AND a.reward_type='ldc' AND a.deleted_at IS NULL AND ${othersOnly} AND ${delivered}) AS sentMinor,
-    (SELECT COALESCE(SUM(${claimAmount}),0) ${claimJoins}
-      WHERE c.user_id=? AND a.reward_type='ldc' AND a.deleted_at IS NULL AND ${othersOnly} AND ${delivered}) AS receivedMinor,
-    (SELECT COUNT(*) FROM activity_raises WHERE user_id=?) AS raisedCount`)
-    .bind(userId, userId, userId, userId, userId, userId)
-    .first<{
-      initiatedCount: number;
-      participatedCount: number;
-      sentMinor: number;
-      receivedMinor: number;
-      raisedCount: number;
-    }>();
+    sent.*, received.*,
+    (SELECT COUNT(*) FROM activity_raises WHERE user_id=?1) AS raisedCount
+    FROM (SELECT SUM(${claimAmount}) AS sentMinor,
+        SUM(CASE WHEN c.claimed_at>=?2 THEN ${claimAmount} END) AS sentMonthMinor ${claimJoins}
+      WHERE a.author_id=?1 AND a.reward_type='ldc' AND a.deleted_at IS NULL AND ${othersOnly} AND ${delivered}) sent,
+    (SELECT SUM(CASE WHEN a.funding<>'points' AND ${delivered} THEN ${claimAmount} END) AS receivedMinor,
+        SUM(CASE WHEN a.funding<>'points' AND ${delivered} AND c.claimed_at>=?2 THEN ${claimAmount} END) AS receivedMonthMinor,
+        SUM(CASE WHEN ${openPayoutSql("p")} THEN ${claimAmount} END) AS pendingMinor,
+        SUM(CASE WHEN ${openPayoutSql("p")} OR ${openPayoutSql("pp")} THEN 1 ELSE 0 END) AS pendingCount ${claimJoins}
+      LEFT JOIN points_payments pp ON pp.claim_id=CASE WHEN a.funding='points' THEN c.id END
+      WHERE c.user_id=?1 AND a.reward_type='ldc' AND a.deleted_at IS NULL AND c.user_id!=a.author_id) received`)
+    .bind(userId, month)
+    .first<Record<string, number | null>>();
   return {
     initiatedCount: result?.initiatedCount ?? 0,
     participatedCount: result?.participatedCount ?? 0,
     sentAmount: formatAmount(result?.sentMinor ?? 0),
     receivedAmount: formatAmount(result?.receivedMinor ?? 0),
     raisedCount: result?.raisedCount ?? 0,
+    pendingAmount: formatAmount(result?.pendingMinor ?? 0),
+    pendingCount: result?.pendingCount ?? 0,
+    sentThisMonth: formatAmount(result?.sentMonthMinor ?? 0),
+    receivedThisMonth: formatAmount(result?.receivedMonthMinor ?? 0),
   };
 }
 

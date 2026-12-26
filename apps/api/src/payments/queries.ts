@@ -1,4 +1,5 @@
 import {
+  ADMIN_STUCK_PAYMENT_MS,
   formatAmount,
   type MerchantPayment,
   type MerchantPaymentDetail,
@@ -12,6 +13,7 @@ import { decryptString } from "../security/crypto";
 import { listedPaymentSql } from "./current";
 import { decodeTimeCursor, encodeTimeCursor } from "./merchants";
 import { sanitizeUpstreamMessage } from "./real-protocol";
+import { heldForRecipientSql } from "./resend-rules";
 import { paymentStandings, standingRow } from "./standing";
 
 type PaymentSqlRow = {
@@ -337,22 +339,21 @@ export async function merchantPaymentDetail(
 }
 
 /** Unknown this long after its first send: nothing automatic is left to try. */
-export const STUCK_PAYMENT_MS = 3 * 3_600_000;
+export const STUCK_PAYMENT_MS = ADMIN_STUCK_PAYMENT_MS;
 
 /**
- * Payments the 站长 should look at: their outcome unknown for over
- * STUCK_PAYMENT_MS, past the same-业务号 resends (recovery.ts). The 站长's
- * avatar shows it; two such sat nine hours unseen (2026-11-05).
+ * SQL: payments nothing automatic will finish, for the 站长 to look at:
+ * unknown for over STUCK_PAYMENT_MS (the one bound value: that time), past
+ * the same-业务号 resends (recovery.ts; two such sat nine hours unseen,
+ * 2026-11-05), or 发放异常 that is not only waiting for its claimant to send
+ * it again. One still `pending` or `waiting` was never sent, or its answer
+ * is known: left out by name, so a long line costs this read nothing.
+ * COALESCE: one stopped with no reason kept is counted, not lost to a NULL.
  */
-export async function stuckPaymentCount(env: ApiBindings) {
-  const row = await env.DB.prepare(
-    `SELECT COUNT(*) AS count FROM payment_tasks
-    WHERE status IN ('pending','sending','reconciling','waiting','attention')
-      AND unknown_outcome=1 AND first_send_at IS NOT NULL AND first_send_at<?`,
-  )
-    .bind(Date.now() - STUCK_PAYMENT_MS)
-    .first<{ count: number }>();
-  return row?.count ?? 0;
+export function paymentWaitsForAdminSql(alias: "p" | "payment_tasks") {
+  return `${alias}.status IN ('sending','reconciling','attention')
+    AND ((${alias}.unknown_outcome=1 AND ${alias}.first_send_at<?)
+      OR (${alias}.status='attention' AND NOT COALESCE((${heldForRecipientSql(alias)}),0)))`;
 }
 
 /**

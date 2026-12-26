@@ -209,7 +209,9 @@ export async function adminRevokePersonalToken(
   console.info(
     JSON.stringify({ event: "personal_token_admin_revoked", tokenId: id }),
   );
-  return personalTokenView(row);
+  // Where it was last used from is its owner's to see, not the 站长's.
+  const { lastUsedIp: _hidden, ...token } = personalTokenView(row);
+  return token;
 }
 
 type TokenAccountRow = AccountRow & {

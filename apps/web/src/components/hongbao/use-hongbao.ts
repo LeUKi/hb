@@ -1,4 +1,4 @@
-import type { MyStanding } from "@hb/contracts";
+import type { ActivityPayoutSummary, MyStanding } from "@hb/contracts";
 import { publicScopeAllows } from "@hb/contracts";
 import { useQueryClient } from "@tanstack/react-query";
 import { useRouter } from "@tanstack/react-router";
@@ -58,6 +58,11 @@ export type HongbaoData = {
   waiting?: { submissionId: string } | null;
   /** On its 黑名单 (docs/claim-blocklist-design.md), as last read. */
   blocked?: boolean;
+  /**
+   * 发放情况, for its sender once somebody took part (05 §3): null while it
+   * is read, absent when there is none to tell.
+   */
+  payouts?: ActivityPayoutSummary | null;
 };
 
 /**

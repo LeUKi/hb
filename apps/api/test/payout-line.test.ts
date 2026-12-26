@@ -1,6 +1,7 @@
 import { env } from "cloudflare:test";
 import { PAYMENT_LINE_MAX } from "@hb/contracts";
 import { beforeAll, beforeEach, describe, expect, it } from "vitest";
+import { accountPaymentDetail } from "../src/payments/account-queries";
 import { linePlaces, paymentLine, paymentLineSql } from "../src/payments/line";
 import { resetMerchantHistory } from "./reset-merchant-history";
 
@@ -142,6 +143,17 @@ describe("a payment's place in its merchant's line", () => {
       new Map([["elsewhere", 1]]),
     );
     expect((await linePlaces(env, "no-such", at)).places.size).toBe(0);
+  });
+
+  it("tells the sender too, in its 付款详情, and only while it waits", async () => {
+    await waits("done", 1, { status: "confirmed" });
+    await waits("stuck", 2, { status: "waiting" });
+    await waits("behind", 3);
+    const line = async (id: string) =>
+      (await accountPaymentDetail(env, author, id)).payment.line;
+    expect(await line("pay-behind")).toEqual({ ahead: 1, stalled: true });
+    expect(await line("pay-stuck")).toBeUndefined();
+    expect(await line("pay-done")).toBeUndefined();
   });
 
   it("puts one sent again back where it was, so those behind move back", async () => {

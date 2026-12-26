@@ -46,6 +46,8 @@ export type NewSearch = {
   page?: string;
   /** The 红包's title, with it. */
   title?: string;
+  /** 用它发红包 on a 三方积分's page: the one to pay with. */
+  points?: string;
   /** Where this tab keeps what the link had after its # (lib/link-fill.ts). */
   fill?: string;
   from?: string;
@@ -193,6 +195,10 @@ const newRoute = createRoute({
         ? (normalizePageUrl(search.page) ?? undefined)
         : undefined,
     title: linkTitleOf(search.title),
+    points:
+      typeof search.points === "string" && /^[0-9a-f-]{36}$/.test(search.points)
+        ? search.points
+        : undefined,
     fill:
       typeof search.fill === "string" && /^f-[a-z0-9]{1,8}$/.test(search.fill)
         ? search.fill
@@ -312,6 +318,8 @@ const merchantDetailRoute = subRoute(
   "商户详情",
 );
 const balanceTopupRoute = subRoute("/balance/$topupId", "balance", "转入详情");
+// A word where a 转入's id goes: the fixed path is matched first.
+const balanceKeysRoute = subRoute("/balance/keys", "balance", "开放接口密钥");
 const balanceWithdrawalRoute = subRoute(
   "/balance/out/$withdrawalId",
   "balance",
@@ -365,10 +373,17 @@ const paymentDetailRoute = subRoute(
 // straight to a filtered list (and a list can be shared or reloaded).
 export type AdminSearch = {
   q?: string;
-  /** /admin/payments: one payment state (异常待处理 from the overview). */
+  /**
+   * /admin/payments: one payment state, or `open` for all not over (概览's
+   * 还没发完). /admin/activities reads it as `status`, its own name for it.
+   */
   state?: string;
-  /** /admin/activities and /admin/users: the status filter. */
+  /**
+   * The status filter of /admin/activities, /admin/users, /admin/points and
+   * /admin/roadmap; on /admin/balance, which of its lists is shown.
+   */
   status?: string;
+  /** Only the rows with something to look at: which kind, as each page has. */
   anomaly?: string;
   /** /admin/payments: real or simulated payments only. */
   mode?: string;
@@ -376,13 +391,35 @@ export type AdminSearch = {
   author?: string;
   activity?: string;
   recipient?: string;
-  /** /admin/users: the order, and 等级 ("lv2,lv3,unknown"), 🐟额 and login. */
+  /** The order, where a list has more than one. */
   sort?: string;
+  /** /admin/users: 等级 ("lv2,lv3,unknown"), 🐟额 and login. */
   level?: string;
   fish?: string;
   login?: string;
-  /** /admin/points: the 三方积分 chosen in the list. */
+  /** The row chosen in a list (its full id): its detail is open. */
   id?: string;
+  /** Payments of one merchant, by its id. */
+  merchant?: string;
+  /** /admin/activities: 玩法, and what it pays from. */
+  play?: string;
+  funding?: string;
+  /** A list's days, "2026-12-01": from and to, both included. */
+  from?: string;
+  to?: string;
+  /** /admin/audit: what kind of change; /admin/payments: paid for what. */
+  type?: string;
+  /**
+   * Which part of a page is shown: 网站设置's groups, 判定器's parts, 付款's
+   * 商户, the tab of a 用户's detail.
+   */
+  part?: string;
+  /** 三方积分's 发放记录: its tab. */
+  tab?: string;
+  /** Its filter; on 付款's 商户, `all` for those not stopped too. */
+  filter?: string;
+  /** The 红包 opened in it; /admin/points goes to that 红包's 发放记录. */
+  hongbao?: string;
 };
 const text = (value: unknown) =>
   typeof value === "string" && value ? value : undefined;
@@ -405,6 +442,16 @@ const adminRoute2 = <Path extends string>(path: Path, title: string) =>
       fish: text(search.fish),
       login: text(search.login),
       id: text(search.id),
+      merchant: text(search.merchant),
+      play: text(search.play),
+      funding: text(search.funding),
+      from: text(search.from),
+      to: text(search.to),
+      type: text(search.type),
+      part: text(search.part),
+      tab: text(search.tab),
+      filter: text(search.filter),
+      hongbao: text(search.hongbao),
     }),
   });
 const adminActivitiesRoute = adminRoute2("/admin/activities", "红包");
@@ -541,6 +588,7 @@ const routeTree = rootRoute.addChildren([
   roadmapRoute,
   balanceRoute,
   balanceTopupRoute,
+  balanceKeysRoute,
   balanceWithdrawalRoute,
   balanceCheckoutRoute,
   tipsRoute,

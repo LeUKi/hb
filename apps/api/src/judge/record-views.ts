@@ -1,7 +1,8 @@
 // 判定记录 (docs/judge-records-design.md): a 代码判定红包's judgments for its
 // sender only, along a timeline with the failed ones among them, person by
-// person (code_judge_people), and one person's whole record. What each
-// typed is decrypted here as for 我的提交 (mine.ts); none of it is public.
+// person (code_judge_people), and one person's whole record, others'
+// judgments that moved them too. What each typed is decrypted here as for
+// 我的提交 (mine.ts); none of it is public.
 import {
   formatAmount,
   formatSignedAmount,
@@ -9,7 +10,9 @@ import {
   type JudgeRecordFacts,
   type JudgeRecordFilter,
   type JudgeRecordList,
+  type JudgeRecordOther,
   type JudgeRecordPeople,
+  type JudgeRecordPeopleRow,
   type JudgeRecordPeopleSort,
   type JudgeRecordRow,
 } from "@hb/contracts";
@@ -42,6 +45,31 @@ type JudgedRow = {
   moveBefore: number | null;
   moveAfter: number | null;
   moveSettles: number | null;
+  /** Protocol 5: the others it moved or settled (OtherMove[] as JSON). */
+  others: string;
+};
+
+type OtherMove = {
+  name: string;
+  before: number;
+  after: number;
+  settles: number;
+};
+
+/** Someone else's judgment that moved the person (position above 0). */
+type MovedRow = {
+  sequence: number;
+  attempt: number;
+  at: number;
+  userId: string;
+  username: string;
+  level: number | null;
+  displayName: string;
+  avatarUrl: string | null;
+  message: string | null;
+  before: number;
+  after: number;
+  settles: number;
 };
 
 type FailedRow = {
@@ -55,11 +83,21 @@ type FailedRow = {
   detail: string;
 };
 
+/** A move worth telling: it changed the amount, or settled them. */
+const TOLD = (move: string) =>
+  `(${move}.after_minor <> ${move}.before_minor OR ${move}.settles = 1)`;
+
+// Its others come with each row, off the moves' own key (at most ten, and
+// only for the rows the page returns).
 const JUDGED = `SELECT j.submission_row_id AS rowId, j.sequence, j.attempt, j.judged_at AS at,
     j.user_id AS userId, j.username, j.level, u.display_name AS displayName, u.avatar_url AS avatarUrl,
     j.ok, j.asked_minor AS asked, j.paid_minor AS paid, j.note, j.message, j.ends,
     a.text AS announce, e.ciphertext, m.before_minor AS moveBefore, m.after_minor AS moveAfter,
-    m.settles AS moveSettles
+    m.settles AS moveSettles,
+    (SELECT json_group_array(json_object('name', COALESCE(NULLIF(ou.display_name, ''), ou.username),
+        'before', o.before_minor, 'after', o.after_minor, 'settles', o.settles))
+      FROM code_judgment_moves o JOIN users ou ON ou.id = o.user_id
+      WHERE o.submission_row_id = j.submission_row_id AND o.position > 0 AND ${TOLD("o")}) AS others
   FROM code_judgments j
   JOIN users u ON u.id = j.user_id
   JOIN attempt_events e ON e.submission_row_id = j.submission_row_id
@@ -70,9 +108,35 @@ const JUDGED = `SELECT j.submission_row_id AS rowId, j.sequence, j.attempt, j.ju
 const PAID = `(j.ok = 1 OR EXISTS(SELECT 1 FROM code_judgment_moves paid WHERE paid.submission_row_id = j.submission_row_id
   AND paid.position = 0 AND paid.settles = 1 AND paid.after_minor > 0))`;
 
+/**
+ * What each 筛选 keeps of the judgments. 结算 is one that settled anyone:
+ * a table's last hand settles three people, two of them not the one judged.
+ */
+const KEPT: Record<JudgeRecordFilter, string> = {
+  all: "",
+  failed: "",
+  claimed: ` AND ${PAID}`,
+  unclaimed: ` AND NOT ${PAID}`,
+  added: " AND m.after_minor > m.before_minor",
+  deducted: " AND m.after_minor < m.before_minor",
+  settled: ` AND EXISTS(SELECT 1 FROM code_judgment_moves settled
+    WHERE settled.submission_row_id = j.submission_row_id AND settled.settles = 1)`,
+};
+
 const FAILED = `SELECT f.id, f.created_at AS at, f.user_id AS userId, u.username,
     u.display_name AS displayName, u.avatar_url AS avatarUrl, f.kind, f.detail
   FROM code_failures f JOIN users u ON u.id = f.user_id`;
+
+/** What a move did, as the rows say it: signed, and settled with how much. */
+const movedOf = (before: number, after: number, settles: boolean) => ({
+  moved: {
+    // Signed: protocol 5 takes off too (formatAmount refuses it).
+    added: formatSignedAmount(after - before),
+    pending: formatAmount(after),
+    settled: settles,
+  },
+  ...(settles && after > 0 ? { amount: formatAmount(after) } : {}),
+});
 
 async function judgedRow(
   env: ApiBindings,
@@ -84,14 +148,14 @@ async function judgedRow(
   const moved =
     row.moveAfter === null || row.moveBefore === null
       ? null
-      : {
-          // Signed: protocol 5 takes off too (formatAmount refuses it).
-          added: formatSignedAmount(row.moveAfter - row.moveBefore),
-          pending: formatAmount(row.moveAfter),
-          settled: row.moveSettles === 1,
-        };
-  const paid =
-    row.paid ?? (moved?.settled && row.moveAfter ? row.moveAfter : null);
+      : movedOf(row.moveBefore, row.moveAfter, row.moveSettles === 1);
+  const amount = row.paid === null ? moved?.amount : formatAmount(row.paid);
+  const others = (JSON.parse(row.others) as OtherMove[]).map(
+    (other): JudgeRecordOther => ({
+      name: other.name,
+      ...movedOf(other.before, other.after, other.settles === 1),
+    }),
+  );
   return {
     kind: "judged",
     at: new Date(row.at).toISOString(),
@@ -108,11 +172,12 @@ async function judgedRow(
       env,
       attemptAssociatedData(activityId, row.rowId),
     ),
-    claimed: paid !== null,
-    ...(paid !== null ? { amount: formatAmount(paid) } : {}),
+    claimed: amount !== undefined,
+    ...(amount !== undefined ? { amount } : {}),
     ...(pulled && row.asked !== null ? { asked: formatAmount(row.asked) } : {}),
     ...(pulled && row.note ? { note: row.note } : {}),
-    ...(moved ? { moved } : {}),
+    ...(moved ? { moved: moved.moved } : {}),
+    ...(others.length > 0 ? { others } : {}),
     ...(row.message ? { message: row.message } : {}),
     ...(row.announce ? { announce: row.announce } : {}),
     ...(row.ends === 1 ? { ends: true as const } : {}),
@@ -133,20 +198,40 @@ const failedRow = (row: FailedRow, level: number | null): JudgeRecordRow => ({
   detail: row.detail,
 });
 
+const movedRow = (row: MovedRow): JudgeRecordRow => ({
+  kind: "moved",
+  at: new Date(row.at).toISOString(),
+  user: {
+    id: row.userId,
+    username: row.username,
+    displayName: row.displayName,
+    avatarUrl: row.avatarUrl,
+    level: row.level,
+  },
+  attempt: row.attempt + 1,
+  ...movedOf(row.before, row.after, row.settles === 1),
+  ...(row.message ? { message: row.message } : {}),
+});
+
 /**
  * Where a page ended, each side its own: judgments by sequence (or, for
- * one person, by 第 N 次), failures by time and id. null: not begun;
- * "done": nothing left. Written j<n|*|->.f<at:id|*|->.
+ * one person, by 第 N 次), failures by time and id, others' moves on one
+ * person by time and sequence. null: not begun; "done": nothing left.
+ * Written j<n|*|->.f<at:id|*|->.o<at:sequence|*|->; one from before the
+ * others were read has no o, and none are read after it.
  */
 type Cursor = {
   judged: number | null | "done";
   failed: { at: number; id: string } | null | "done";
+  moved: { at: number; sequence: number } | null | "done";
 };
 
 function readCursor(value: string | null): Cursor | null {
-  if (value === null) return { judged: null, failed: null };
+  if (value === null) return { judged: null, failed: null, moved: null };
   const match =
-    /^j(\d{1,9}|\*|-)\.f(?:(\d{1,15}):([0-9a-f-]{36})|(\*|-))$/.exec(value);
+    /^j(\d{1,9}|\*|-)\.f(?:(\d{1,15}):([0-9a-f-]{36})|(\*|-))(?:\.o(?:(\d{1,15}):(\d{1,9})|(\*|-)))?$/.exec(
+      value,
+    );
   if (!match) return null;
   return {
     judged:
@@ -157,11 +242,22 @@ function readCursor(value: string | null): Cursor | null {
         : match[4] === "-"
           ? "done"
           : null,
+    moved:
+      match[5] && match[6]
+        ? { at: Number(match[5]), sequence: Number(match[6]) }
+        : match[7] === "*"
+          ? null
+          : "done",
   };
 }
 
 function writeCursor(cursor: Cursor): string | null {
-  if (cursor.judged === "done" && cursor.failed === "done") return null;
+  if (
+    cursor.judged === "done" &&
+    cursor.failed === "done" &&
+    cursor.moved === "done"
+  )
+    return null;
   const judged =
     cursor.judged === "done"
       ? "-"
@@ -174,57 +270,92 @@ function writeCursor(cursor: Cursor): string | null {
       : cursor.failed === null
         ? "*"
         : `${cursor.failed.at}:${cursor.failed.id}`;
-  return `j${judged}.f${failed}`;
+  const moved =
+    cursor.moved === "done"
+      ? "-"
+      : cursor.moved === null
+        ? "*"
+        : `${cursor.moved.at}:${cursor.moved.sequence}`;
+  return `j${judged}.f${failed}.o${moved}`;
+}
+
+/** Where a side stands: done once it gave all it had and all was taken. */
+function sideAfter<Row, At>(
+  before: At | null | "done",
+  rows: Row[] | null,
+  taken: Row[],
+  placeOf: (row: Row) => At,
+) {
+  if (
+    rows === null ||
+    (rows.length <= JUDGE_RECORDS_PAGE && taken.length === rows.length)
+  )
+    return "done" as const;
+  const last = taken.at(-1);
+  return last ? placeOf(last) : before;
 }
 
 /**
- * The two sides merged by time into one page, and where each now stands:
- * a side is done once it gave all it had and all of it was taken.
+ * The sides (null: not asked for) merged by time into one page, and where
+ * each now stands. Judged in the same millisecond (a batch), they follow
+ * their sequence, so one's 待结算 still reads on from row to row.
  */
 function mergePage(
   cursor: Cursor,
-  judgedRows: JudgedRow[] | null,
-  failedRows: FailedRow[] | null,
+  rows: {
+    judged: JudgedRow[] | null;
+    failed: FailedRow[] | null;
+    moved: MovedRow[] | null;
+  },
   order: "newest" | "oldest",
   judgedKey: (row: JudgedRow) => number,
 ) {
-  const page = JUDGE_RECORDS_PAGE;
+  const way = order === "newest" ? -1 : 1;
   const merged = [
-    ...(judgedRows ?? []).map((row) => ({ at: row.at, judged: row })),
-    ...(failedRows ?? []).map((row) => ({ at: row.at, failed: row })),
+    ...(rows.judged ?? []).map((row) => ({
+      at: row.at,
+      sequence: row.sequence,
+      judged: row,
+    })),
+    ...(rows.failed ?? []).map((row) => ({
+      at: row.at,
+      sequence: -1,
+      failed: row,
+    })),
+    ...(rows.moved ?? []).map((row) => ({
+      at: row.at,
+      sequence: row.sequence,
+      moved: row,
+    })),
   ]
-    .sort((a, b) => (order === "newest" ? b.at - a.at : a.at - b.at))
-    .slice(0, page);
-  const takenJudged = merged.flatMap((item) =>
-    "judged" in item ? [item.judged] : [],
-  );
-  const takenFailed = merged.flatMap((item) =>
-    "failed" in item ? [item.failed] : [],
-  );
-  const lastJudged = takenJudged.at(-1);
-  const lastFailed = takenFailed.at(-1);
+    .sort((a, b) => way * (a.at - b.at || a.sequence - b.sequence))
+    .slice(0, JUDGE_RECORDS_PAGE);
   const next: Cursor = {
-    judged:
-      judgedRows === null ||
-      (judgedRows.length <= page && takenJudged.length === judgedRows.length)
-        ? "done"
-        : lastJudged
-          ? judgedKey(lastJudged)
-          : cursor.judged,
-    failed:
-      failedRows === null ||
-      (failedRows.length <= page && takenFailed.length === failedRows.length)
-        ? "done"
-        : lastFailed
-          ? { at: lastFailed.at, id: lastFailed.id }
-          : cursor.failed,
+    judged: sideAfter(
+      cursor.judged,
+      rows.judged,
+      merged.flatMap((item) => ("judged" in item ? [item.judged] : [])),
+      judgedKey,
+    ),
+    failed: sideAfter(
+      cursor.failed,
+      rows.failed,
+      merged.flatMap((item) => ("failed" in item ? [item.failed] : [])),
+      ({ at, id }) => ({ at, id }),
+    ),
+    moved: sideAfter(
+      cursor.moved,
+      rows.moved,
+      merged.flatMap((item) => ("moved" in item ? [item.moved] : [])),
+      ({ at, sequence }) => ({ at, sequence }),
+    ),
   };
   return { merged, next };
 }
 
 /**
  * 时间线 (§1.1): judgments and failures together, the newest first, twenty
- * at a time; `filter` keeps shares, the rest, or failures only.
+ * at a time; `filter` keeps some of the judgments (KEPT) or failures only.
  */
 export async function judgeTimeline(
   env: ApiBindings,
@@ -240,18 +371,12 @@ export async function judgeTimeline(
   const wantJudged = filter !== "failed" && cursor.judged !== "done";
   const wantFailed =
     (filter === "all" || filter === "failed") && cursor.failed !== "done";
-  const okClause =
-    filter === "claimed"
-      ? ` AND ${PAID}`
-      : filter === "unclaimed"
-        ? ` AND NOT ${PAID}`
-        : "";
   const before =
     cursor.failed && cursor.failed !== "done" ? cursor.failed : null;
   const [judged, failed] = await Promise.all([
     wantJudged
       ? env.DB.prepare(
-          `${JUDGED} WHERE j.activity_id = ?1 AND j.sequence < ?2${okClause}
+          `${JUDGED} WHERE j.activity_id = ?1 AND j.sequence < ?2${KEPT[filter]}
             ORDER BY j.sequence DESC LIMIT ?3`,
         )
           .bind(
@@ -275,8 +400,11 @@ export async function judgeTimeline(
   ]);
   const { merged, next } = mergePage(
     cursor,
-    judged?.results ?? null,
-    failed?.results ?? null,
+    {
+      judged: judged?.results ?? null,
+      failed: failed?.results ?? null,
+      moved: null,
+    },
     "newest",
     (row) => row.sequence,
   );
@@ -288,7 +416,9 @@ export async function judgeTimeline(
     merged.map((item) =>
       "judged" in item
         ? judgedRow(env, activityId, item.judged)
-        : failedRow(item.failed, levels.get(item.failed.userId) ?? null),
+        : "moved" in item
+          ? movedRow(item.moved)
+          : failedRow(item.failed, levels.get(item.failed.userId) ?? null),
     ),
   );
   return { items, nextCursor: writeCursor(next) };
@@ -304,9 +434,48 @@ const personCursor = (value: string | null): PersonCursor | null | "bad" => {
     : "bad";
 };
 
+type PeopleRow = {
+  userId: string;
+  judged: number;
+  claimed: number;
+  paid: number | null;
+  lastAt: number;
+  pending: number;
+  settledAt: number | null;
+  username: string;
+  level: number | null;
+  displayName: string;
+  avatarUrl: string | null;
+};
+
+const PEOPLE = `SELECT p.user_id AS userId, p.judged, p.claimed, p.paid_minor AS paid, p.last_at AS lastAt,
+    p.pending_minor AS pending, p.settled_at AS settledAt,
+    u.username, u.trust_level AS level, u.display_name AS displayName, u.avatar_url AS avatarUrl
+  FROM code_judge_people p JOIN users u ON u.id = p.user_id`;
+
+const peopleRow = (row: PeopleRow): JudgeRecordPeopleRow => ({
+  user: {
+    id: row.userId,
+    username: row.username,
+    displayName: row.displayName,
+    avatarUrl: row.avatarUrl,
+    level: row.level,
+  },
+  judged: row.judged,
+  ...(row.paid !== null ? { amount: formatAmount(row.paid) } : {}),
+  ...(row.settledAt === null && row.pending > 0
+    ? { pending: formatAmount(row.pending) }
+    : {}),
+  ...(row.settledAt !== null ? { settled: true as const } : {}),
+  lastAt: new Date(row.lastAt).toISOString(),
+});
+
 /**
  * 按人 (§1.2): a page of people from code_judge_people, the latest judged
- * first, or the most judged, or those with a share first.
+ * first, or the most judged, or those with a share first; `q`: those with
+ * it in their 昵称 or 用户名. No index has a part of a name, so a search
+ * reads this 红包's people in order until the page is full: at most all of
+ * them, a row here and one in users each.
  */
 export async function judgePeople(
   env: ApiBindings,
@@ -314,6 +483,7 @@ export async function judgePeople(
   authorId: string,
   sort: JudgeRecordPeopleSort,
   cursorText: string | null,
+  q = "",
 ): Promise<JudgeRecordPeople | null> {
   await ownedCode(env, activityId, authorId);
   const cursor = personCursor(cursorText);
@@ -326,12 +496,13 @@ export async function judgePeople(
       ? ` AND (${key} < ?2 OR (${key} = ?2 AND (p.last_at < ?3 OR (p.last_at = ?3 AND p.user_id < ?4))))`
       : " AND (p.last_at < ?3 OR (p.last_at = ?3 AND p.user_id < ?4))"
     : "";
+  // instr, not LIKE: D1 takes a LIKE pattern of 50 bytes at most.
+  const named = q
+    ? ` AND (instr(lower(u.display_name), lower(?6)) > 0 OR instr(lower(u.username), lower(?6)) > 0)`
+    : "";
   const found = await env.DB.prepare(
-    `SELECT p.user_id AS userId, p.judged, p.claimed, p.paid_minor AS paid, p.last_at AS lastAt,
-        p.pending_minor AS pending, p.settled_at AS settledAt,
-        u.username, u.display_name AS displayName, u.avatar_url AS avatarUrl
-      FROM code_judge_people p JOIN users u ON u.id = p.user_id
-      WHERE p.activity_id = ?1${after}
+    `${PEOPLE}
+      WHERE p.activity_id = ?1${after}${named}
       ORDER BY ${key ? `${key} DESC, ` : ""}p.last_at DESC, p.user_id DESC LIMIT ?5`,
   )
     .bind(
@@ -340,37 +511,13 @@ export async function judgePeople(
       cursor?.at ?? null,
       cursor?.userId ?? null,
       JUDGE_RECORDS_PAGE + 1,
+      ...(q ? [q] : []),
     )
-    .all<{
-      userId: string;
-      judged: number;
-      claimed: number;
-      paid: number | null;
-      lastAt: number;
-      pending: number;
-      settledAt: number | null;
-      username: string;
-      displayName: string;
-      avatarUrl: string | null;
-    }>();
+    .all<PeopleRow>();
   const rows = found.results.slice(0, JUDGE_RECORDS_PAGE);
   const last = rows.at(-1);
   return {
-    items: rows.map((row) => ({
-      user: {
-        id: row.userId,
-        username: row.username,
-        displayName: row.displayName,
-        avatarUrl: row.avatarUrl,
-      },
-      judged: row.judged,
-      ...(row.paid !== null ? { amount: formatAmount(row.paid) } : {}),
-      ...(row.settledAt === null && row.pending > 0
-        ? { pending: formatAmount(row.pending) }
-        : {}),
-      ...(row.settledAt !== null ? { settled: true as const } : {}),
-      lastAt: new Date(row.lastAt).toISOString(),
-    })),
+    items: rows.map(peopleRow),
     nextCursor:
       found.results.length > JUDGE_RECORDS_PAGE && last
         ? `${sort === "most" ? last.judged : sort === "claimed" ? last.claimed : 0}:${last.lastAt}:${last.userId}`
@@ -380,7 +527,11 @@ export async function judgePeople(
 
 /**
  * One person's whole record (§1.2), the oldest first — how they got where
- * they did — failures in their place, twenty at a time.
+ * they did — failures in their place, and from protocol 5 others'
+ * judgments that moved their amount or settled them, twenty at a time;
+ * the first page says how they stand. The others' come off their own
+ * partial index (code_judgment_moves_others_idx), so a page reads at most
+ * 21 rows of each side with what they join, not the whole 红包's moves.
  */
 export async function judgePerson(
   env: ApiBindings,
@@ -395,7 +546,7 @@ export async function judgePerson(
   const page = JUDGE_RECORDS_PAGE;
   const after =
     cursor.failed && cursor.failed !== "done" ? cursor.failed : null;
-  const [judged, failed] = await Promise.all([
+  const [judged, failed, moved, person] = await Promise.all([
     cursor.judged === "done"
       ? null
       : env.DB.prepare(
@@ -419,11 +570,42 @@ export async function judgePerson(
             page + 1,
           )
           .all<FailedRow>(),
+    cursor.moved === "done"
+      ? null
+      : env.DB.prepare(
+          // `created_at >= ?3` only repeats what the cursor implies, so the
+          // index can seek to it; named, as the planner would take the one
+          // that has the person's own judgments too.
+          `SELECT j.sequence, j.attempt, m.created_at AS at, j.user_id AS userId, j.username, j.level,
+              u.display_name AS displayName, u.avatar_url AS avatarUrl, m.message,
+              m.before_minor AS before, m.after_minor AS after, m.settles
+            FROM code_judgment_moves m INDEXED BY code_judgment_moves_others_idx
+            JOIN code_judgments j ON j.submission_row_id = m.submission_row_id JOIN users u ON u.id = j.user_id
+            WHERE m.activity_id = ?1 AND m.user_id = ?2 AND m.position > 0 AND ${TOLD("m")}
+              AND m.created_at >= ?3 AND (m.created_at, j.sequence) > (?3, ?4)
+            ORDER BY m.created_at, j.sequence LIMIT ?5`,
+        )
+          .bind(
+            activityId,
+            userId,
+            cursor.moved?.at ?? 0,
+            cursor.moved?.sequence ?? -1,
+            page + 1,
+          )
+          .all<MovedRow>(),
+    cursorText === null
+      ? env.DB.prepare(`${PEOPLE} WHERE p.activity_id = ? AND p.user_id = ?`)
+          .bind(activityId, userId)
+          .first<PeopleRow>()
+      : null,
   ]);
   const { merged, next } = mergePage(
     cursor,
-    judged?.results ?? null,
-    failed?.results ?? null,
+    {
+      judged: judged?.results ?? null,
+      failed: failed?.results ?? null,
+      moved: moved?.results ?? null,
+    },
     "oldest",
     (row) => row.attempt,
   );
@@ -432,10 +614,16 @@ export async function judgePerson(
     merged.map((item) =>
       "judged" in item
         ? judgedRow(env, activityId, item.judged)
-        : failedRow(item.failed, level),
+        : "moved" in item
+          ? movedRow(item.moved)
+          : failedRow(item.failed, level),
     ),
   );
-  return { items, nextCursor: writeCursor(next) };
+  return {
+    items,
+    nextCursor: writeCursor(next),
+    ...(person ? { person: peopleRow(person) } : {}),
+  };
 }
 
 /** The numbers over it all (§1), from code_judge_people and its failures. */

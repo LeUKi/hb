@@ -10,6 +10,7 @@ import {
 import { type FormEvent, useEffect, useId, useRef, useState } from "react";
 import { ActivityRequestError } from "../../lib/activities";
 import { useReceivedCheckouts } from "../../lib/balance";
+import { onLinkClick } from "../../lib/link-click";
 import {
   MerchantChangeConfirmationError,
   useMerchant,
@@ -17,7 +18,11 @@ import {
   useMerchantUsage,
   useMerchantWrites,
 } from "../../lib/merchants";
-import { credentialReason, merchantPause } from "../../lib/payment-display";
+import {
+  credentialReason,
+  merchantPause,
+  merchantPausedFor,
+} from "../../lib/payment-display";
 import { clockLabel } from "../../lib/roster-time";
 import { type SessionUser, useIdentity } from "../../lib/session";
 import { useMyTips } from "../../lib/tips";
@@ -31,7 +36,7 @@ import {
   PageSection,
   Panel,
 } from "../page/page";
-import { PageLoad, queryLoad } from "../page/page-state";
+import { Bone, PageLoad, queryLoad } from "../page/page-state";
 import { LeaveGuard } from "../shell/leave-guard";
 import { Avatar } from "../ui/avatar";
 import { Button } from "../ui/button";
@@ -45,6 +50,7 @@ import { StatusChip } from "../ui/status-chip";
 import { ChangeDialog, clientIdError, saveError } from "./merchant-change";
 import { CredentialLine } from "./merchant-credential";
 import { MerchantGuide } from "./merchant-guide";
+import { CreditMerchantLink } from "./merchant-pause";
 import { MessageView } from "./message-view";
 
 const PAGE_NOTE = "用商户发的红包，由集市应用直接付给领取者，不经过本站。";
@@ -59,7 +65,8 @@ function MerchantSummary({
   user: SessionUser;
   focusNext?: { current: boolean };
 }) {
-  const usage = useMerchantUsage(user.id, merchant.id).data;
+  const usageQuery = useMerchantUsage(user.id, merchant.id);
+  const usage = usageQuery.data;
   // Just configured: the form gave way to this panel; focus its name.
   const titleRef = useRef<HTMLSpanElement>(null);
   useEffect(() => {
@@ -70,15 +77,18 @@ function MerchantSummary({
   const { leaveTo } = useOmniboxController();
   const current = merchant.usageStatus === "current";
   const verification = merchant.credentialVerification;
-  // Short of funds is said whatever the engine's last word (payout-stop §4).
-  const pausedFor = merchant.fundsStopAt ? "funds" : merchant.pausedReason;
-  const pause = pausedFor
-    ? merchantPause(pausedFor, {
-        resumeAt: merchant.quotaResumeAt,
-        queued: usage?.openPayments,
-        stopAt: merchant.fundsStopAt,
-      })
-    : null;
+  const rejected = verification.status === "rejected";
+  const pausedFor = merchantPausedFor(merchant);
+  // Its 密钥 turned down is the red note's to say, once.
+  const pause =
+    pausedFor && !(pausedFor === "credentials" && rejected)
+      ? merchantPause(pausedFor, {
+          resumeAt: merchant.quotaResumeAt,
+          queued: usage?.openPayments,
+          stopAt: merchant.fundsStopAt,
+          legacy: !current,
+        })
+      : null;
   return (
     <Panel className="flex flex-col gap-4 p-5">
       <div className="flex flex-wrap items-start gap-x-3.5 gap-y-3">
@@ -109,23 +119,42 @@ function MerchantSummary({
         </div>
       </div>
       {/* They follow the merchant's state: they open and close in place. */}
-      <Reveal show={verification.status === "rejected"}>
+      <Reveal show={rejected}>
         <Callout
           tone="danger"
           icon={AlertTriangle}
           title={credentialReason(verification.reason)}
+          className="text-pretty"
         >
-          新红包暂时不能开放；已开放红包的付款会等新凭证通过后继续。请在下面重新填写密钥。
+          {current
+            ? "新红包暂时不能开放，已领取的奖励也暂停发放。"
+            : "用它发的红包，奖励暂停发放。"}
+          在下面填写现在的密钥，检查通过后自动继续。
         </Callout>
       </Reveal>
-      <Reveal show={Boolean(pause)}>
-        <Callout tone="warning" icon={PauseCircle} title={pause?.title}>
-          {pause?.text}
+      {/* How many wait is part of it: it opens once that is read. */}
+      <Reveal show={Boolean(pause) && !usageQuery.isPending}>
+        <Callout
+          tone="warning"
+          icon={PauseCircle}
+          title={pause?.title}
+          className="text-pretty"
+        >
+          {pausedFor === "funds" ? (
+            <span className="flex flex-wrap items-center gap-x-3 gap-y-1.5">
+              <span>{pause?.text}</span>
+              <CreditMerchantLink />
+            </span>
+          ) : (
+            pause?.text
+          )}
         </Callout>
       </Reveal>
       <Reveal show={!current}>
         <Callout>
-          历史商户不能用来开放新红包。已开放的红包继续用它付款；如果它的密钥变了，可以在这里更新。
+          历史商户不能用来开放新红包。
+          {!rejected &&
+            "已开放的红包继续用它付款；如果它的密钥变了，可以在这里更新。"}
         </Callout>
       </Reveal>
       <div className="border-line border-t pt-4">
@@ -159,7 +188,9 @@ function MerchantSummary({
                   ? `${usage.openAmount} LDC`
                   : usage.payments === 0
                     ? "还没有付款"
-                    : "全部已发放",
+                    : usage.failedPayments > 0
+                      ? `另有 ${usage.failedPayments} 笔发放失败`
+                      : "全部已发放",
             },
             {
               label: "已发放",
@@ -401,6 +432,16 @@ function MerchantDetail({
   );
 }
 
+/** What a 历史商户 needs its owner for, on its row; null when nothing. */
+function legacyState(merchant: Merchant) {
+  if (merchant.credentialVerification.status === "rejected")
+    return { text: "凭证未通过", tone: "danger" as const };
+  const pausedFor = merchantPausedFor(merchant);
+  return pausedFor === "funds" || pausedFor === "quota"
+    ? { text: "发放暂停", tone: "warning" as const }
+    : null;
+}
+
 function LegacyRow({
   merchant,
   user,
@@ -409,29 +450,25 @@ function LegacyRow({
   user: SessionUser;
 }) {
   const navigate = useNavigate();
-  const usage = useMerchantUsage(user.id, merchant.id).data;
-  const href = `/merchant/${encodeURIComponent(merchant.id)}`;
+  const usageQuery = useMerchantUsage(user.id, merchant.id);
+  const usage = usageQuery.data;
+  const state = legacyState(merchant);
   return (
     <li>
       <Squircle radius={radius.row}>
         {/* A real link: a modified click opens it in a new tab. */}
         <a
-          href={href}
-          onClick={(event) => {
-            if (
-              event.metaKey ||
-              event.ctrlKey ||
-              event.shiftKey ||
-              event.altKey ||
-              event.button !== 0
+          href={`/merchant/${encodeURIComponent(merchant.id)}`}
+          onClick={(event) =>
+            onLinkClick(
+              event,
+              () =>
+                void navigate({
+                  to: "/merchant/$merchantId",
+                  params: { merchantId: merchant.id },
+                }),
             )
-              return;
-            event.preventDefault();
-            void navigate({
-              to: "/merchant/$merchantId",
-              params: { merchantId: merchant.id },
-            });
-          }}
+          }
           className="flex w-full items-center gap-3.5 p-3 text-left press hover:bg-fill-2"
         >
           <Squircle radius={11}>
@@ -443,11 +480,42 @@ function LegacyRow({
             <span className="truncate text-base font-medium text-ink">
               {merchant.label}
             </span>
-            <span className="truncate text-sm text-ink-3">
-              <span className="font-mono">{merchant.clientId}</span>
-              {usage ? ` · ${usage.activities} 个红包用它付款` : ""}
-            </span>
+            {/* What it still pays for comes first, whole; its Client ID is
+                on its page, and here where there is room. */}
+            <Swap id={usageQuery.isPending ? "reading" : "read"}>
+              {usageQuery.isPending ? (
+                <span className="flex h-5 items-center">
+                  <Bone className="h-3.5 w-36" />
+                </span>
+              ) : (
+                <span className="flex min-w-0 flex-wrap items-baseline gap-x-2.5 text-sm text-ink-3 @wide/window:flex-nowrap">
+                  <span className="shrink-0">
+                    {usage ? `${usage.activities} 个红包` : "用量没有读到"}
+                    {/* A phone has no room for it beside the chip; the
+                        section says it over the list. */}
+                    {usage && (
+                      <span className="hidden @wide/window:inline">
+                        用它付款
+                      </span>
+                    )}
+                  </span>
+                  {usage && usage.openPayments > 0 && (
+                    <span className="shrink-0">
+                      {usage.openPayments} 笔未完成
+                    </span>
+                  )}
+                  <span className="hidden min-w-0 truncate font-mono @wide/window:inline">
+                    {merchant.clientId}
+                  </span>
+                </span>
+              )}
+            </Swap>
           </span>
+          {state && (
+            <StatusChip tone={state.tone} dot>
+              {state.text}
+            </StatusChip>
+          )}
           <ChevronRight
             className="lead-on size-5 shrink-0 text-ink-3"
             aria-hidden="true"
@@ -766,11 +834,12 @@ function Merchants({
             />
           )}
         </Swap>
-        <ReceivedPayments user={user} />
         <TipCardsNote user={user} />
         <Reveal show={legacy.length > 0}>
           <LegacyList items={legacy} user={user} />
         </Reveal>
+        {/* Last: it goes on loading as its end comes near. */}
+        <ReceivedPayments user={user} />
       </Page>
     </PageLoad>
   );

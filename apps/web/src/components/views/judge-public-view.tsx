@@ -1,14 +1,16 @@
 import type {
+  DiscoveryCard,
   JudgeHongbaoRules,
   JudgePage,
   JudgePageVersion,
 } from "@hb/contracts";
 import { useNavigate } from "@tanstack/react-router";
 import { AlertTriangle, ChevronRight, X } from "lucide-react";
+import { AnimatePresence } from "motion/react";
 import { type ReactNode, useId, useRef, useState } from "react";
 import { optionLines, paramLine } from "../../../../../kit/runtime/params.mjs";
 import { cn } from "../../lib/cn";
-import { useJudgeActivities, useJudgePageCode } from "../../lib/judge";
+import { type useJudgeActivities, useJudgePageCode } from "../../lib/judge";
 import { squareRecordOf } from "../../lib/records";
 import { useIdentity } from "../../lib/session";
 import { HongbaoCard } from "../hongbao/hongbao-card";
@@ -35,14 +37,14 @@ import { Button } from "../ui/button";
 import { ButtonLink } from "../ui/button-link";
 import { CodeEditor, CodePeek } from "../ui/code-editor";
 import { CopyButton, CopyLabelButton } from "../ui/copy-button";
-import { Reveal, Swap } from "../ui/reveal";
+import { ListItem, Reveal, Swap } from "../ui/reveal";
 import { radius, Squircle } from "../ui/squircle";
 import { TagHint } from "../ui/tag-hint";
 
 // 判定器页 for anyone it is open to (docs/judge-square-design.md §8,
 // §15.4): what its 广场 version asks of a sender — its params and the
-// ranges it sets — its code, its versions that opened a 红包, and the 红包
-// in 红包广场 it judged. 用它发红包 and 复制一份来改 at the top.
+// ranges it sets — the 红包 in 红包广场 it judged, its code, and its
+// versions that opened a 红包. 用它发红包 and 复制一份来改 at the top.
 
 /** 500 → "5", 10 → "0.10" (LDC from 分). */
 const ldc = (minor: number) =>
@@ -193,53 +195,57 @@ export function VersionDialog({
             <X />
           </Button>
         </header>
-        <div className="view-scroll grid min-h-0 flex-1 gap-3 overflow-y-auto px-5 pb-5">
-          <Reveal show={fingerprint !== undefined}>
-            <div className="grid gap-1">
-              <span className="text-xs text-ink-3">代码指纹</span>
-              <span className="flex items-center gap-2">
-                <span className="min-w-0 flex-1 font-mono text-sm break-all text-ink">
-                  {fingerprint}
+        <div className="view-scroll min-h-0 flex-1 overflow-y-auto px-5 pb-5">
+          {/* A column no wider than the window: the code's long lines
+              scroll in their own box, and the fingerprint folds. */}
+          <div className="flex min-w-0 flex-col gap-3">
+            <Reveal show={fingerprint !== undefined}>
+              <div className="grid gap-1">
+                <span className="text-xs text-ink-3">代码指纹</span>
+                <span className="flex items-center gap-2">
+                  <span className="min-w-0 flex-1 font-mono text-sm break-all text-ink">
+                    {fingerprint}
+                  </span>
+                  <CopyButton value={fingerprint ?? ""} label="代码指纹" />
                 </span>
-                <CopyButton value={fingerprint ?? ""} label="代码指纹" />
-              </span>
-            </div>
-          </Reveal>
-          {extra}
-          <Swap id={code.data ? "code" : code.isError ? "failed" : "loading"}>
-            {code.data ? (
-              <CodeEditor
-                value={code.data.code}
-                language="js"
-                readOnly
-                labelledBy={titleId}
-                rows={4}
-                maxRows={22}
-              />
-            ) : code.isError ? (
-              <p className="flex items-center gap-3 text-sm text-danger">
-                读取失败
-                <Button
-                  size="xs"
-                  aria-disabled={retrying || undefined}
-                  onClick={() => {
-                    if (!retrying) void code.refetch();
-                  }}
-                >
-                  {retrying ? "正在读取…" : "重试"}
-                </Button>
-              </p>
-            ) : (
-              <div className="grid gap-2">
-                <p role="status" className="sr-only">
-                  正在读取…
-                </p>
-                <Bone className="h-3 w-full" />
-                <Bone className="h-3 w-5/6" />
-                <Bone className="h-3 w-2/3" />
               </div>
-            )}
-          </Swap>
+            </Reveal>
+            {extra}
+            <Swap id={code.data ? "code" : code.isError ? "failed" : "loading"}>
+              {code.data ? (
+                <CodeEditor
+                  value={code.data.code}
+                  language="js"
+                  readOnly
+                  labelledBy={titleId}
+                  rows={4}
+                  maxRows={22}
+                />
+              ) : code.isError ? (
+                <p className="flex items-center gap-3 text-sm text-danger">
+                  读取失败
+                  <Button
+                    size="xs"
+                    aria-disabled={retrying || undefined}
+                    onClick={() => {
+                      if (!retrying) void code.refetch();
+                    }}
+                  >
+                    {retrying ? "正在读取…" : "重试"}
+                  </Button>
+                </p>
+              ) : (
+                <div className="grid gap-2">
+                  <p role="status" className="sr-only">
+                    正在读取…
+                  </p>
+                  <Bone className="h-3 w-full" />
+                  <Bone className="h-3 w-5/6" />
+                  <Bone className="h-3 w-2/3" />
+                </div>
+              )}
+            </Swap>
+          </div>
         </div>
       </div>
     </WindowDialog>
@@ -260,7 +266,7 @@ export function VersionRowButton({
   after?: ReactNode;
 }) {
   return (
-    <li className="flex flex-col">
+    <ListItem className="flex flex-col">
       <Squircle radius={radius.row}>
         <div className="flex items-center">
           <button
@@ -278,7 +284,54 @@ export function VersionRowButton({
           {after}
         </div>
       </Squircle>
-    </li>
+    </ListItem>
+  );
+}
+
+/** Versions a page shows before 全部 N 版: what is asked for is new. */
+const VERSIONS_SHOWN = 3;
+
+/**
+ * 版本's rows on both pages: the newest three, and any that must stay in
+ * sight (`keep`); 全部 N 版 opens the rest in place, so what is under the
+ * list (部署新版本) is near however many there are.
+ */
+export function VersionsPanel<Version extends { n: number }>({
+  versions,
+  keep,
+  row,
+}: {
+  /** The newest first. */
+  versions: Version[];
+  keep?: (version: Version) => boolean;
+  /** A VersionRowButton, keyed by its number. */
+  row: (version: Version) => ReactNode;
+}) {
+  const [open, setOpen] = useState(false);
+  const listId = useId();
+  const shown = versions.filter(
+    (version, index) => index < VERSIONS_SHOWN || keep?.(version),
+  );
+  return (
+    <Panel className="flex flex-col p-1.5">
+      <ul id={listId} className="flex flex-col gap-0.5">
+        <AnimatePresence initial={false}>
+          {(open ? versions : shown).map(row)}
+        </AnimatePresence>
+      </ul>
+      {shown.length < versions.length && (
+        <Button
+          variant="ghost"
+          size="xs"
+          aria-expanded={open}
+          aria-controls={listId}
+          className="mt-0.5 self-center"
+          onClick={() => setOpen((current) => !current)}
+        >
+          {open ? "收起" : `全部 ${versions.length} 版`}
+        </Button>
+      )}
+    </Panel>
   );
 }
 
@@ -297,17 +350,24 @@ function Versions({
   const code = useJudgePageCode(judgeId, shown?.n ?? null);
   return (
     <>
-      <Panel as="ul" className="flex flex-col gap-0.5 p-1.5">
-        {versions.map((version) => (
+      <VersionsPanel
+        versions={versions}
+        row={(version) => (
           <VersionRowButton key={version.n} onOpen={() => setOpened(version)}>
-            <span className="min-w-0 flex-1 text-base text-ink">
-              第 {version.n} 版 ·{" "}
-              {deployedLabel(Date.parse(version.deployedAt))} 部署 · 开放过{" "}
-              {version.opened} 个红包
+            <span className="grid min-w-0 flex-1 gap-0.5">
+              <span className="text-base font-medium text-ink">
+                第 {version.n} 版 ·{" "}
+                <span className="inline-block">
+                  {deployedLabel(Date.parse(version.deployedAt))} 部署
+                </span>
+              </span>
+              <span className="text-sm text-ink-3">
+                开放过 {version.opened} 个红包
+              </span>
             </span>
           </VersionRowButton>
-        ))}
-      </Panel>
+        )}
+      />
       <VersionDialog
         open={opened !== null}
         onClose={() => setOpened(null)}
@@ -328,16 +388,55 @@ function CopyCode({ code }: { code: string }) {
   );
 }
 
-/** 用它的红包 (§8): those in 红包广场, as it shows them. */
+/** 用它的红包 a page shows; the rest are in 全部. */
+const USED_SHOWN = 4;
+
+/** Cards of 用它的红包, as 红包广场 shows them. */
+function UsedCards({
+  items,
+  viewerId,
+  onOpen,
+}: {
+  items: DiscoveryCard[];
+  viewerId: string | null;
+  onOpen: (id: string) => void;
+}) {
+  return (
+    <ul className="grid grid-cols-[repeat(auto-fill,minmax(15rem,1fr))] gap-3">
+      {items.map((card) => {
+        const record = squareRecordOf(card, viewerId);
+        return (
+          <li key={card.id}>
+            <HongbaoCard
+              activity={record.activity}
+              view={record.view}
+              mine={record.mine}
+              onOpen={() => onOpen(card.id)}
+            />
+          </li>
+        );
+      })}
+    </ul>
+  );
+}
+
+/**
+ * 用它的红包 (§8): the latest four of those in 红包广场, over the code (it
+ * is long, and what it was used for says more of a 判定器 than its lines);
+ * 全部 opens them all over the page. Read before the page shows (JudgeView's
+ * `query`, once: a second reader here would try a failed one again), so
+ * nothing under it moves; none, or not read, and it is not there.
+ */
 function UsedBy({
-  judgeId,
+  query,
   viewerId,
 }: {
-  judgeId: string;
+  query: ReturnType<typeof useJudgeActivities>;
   viewerId: string | null;
 }) {
   const { leaveTo } = useOmniboxController();
-  const query = useJudgeActivities(judgeId, viewerId);
+  const titleId = useId();
+  const [open, setOpen] = useState(false);
   const items = query.data?.pages.flatMap((page) => page.items) ?? [];
   const list = useQueryLazyList({
     hasNextPage: query.hasNextPage,
@@ -346,44 +445,87 @@ function UsedBy({
     fetchNextPage: query.fetchNextPage,
     pageCount: query.data?.pages.length ?? 0,
   });
-  // At the page's foot: it opens in place once there is something in it.
+  if (items.length === 0) return null;
+  const go = (id: string) => void leaveTo({ to: "activity", id });
   return (
-    <Reveal show={items.length > 0}>
-      <PageSection title="用它的红包">
-        <ul className="grid grid-cols-[repeat(auto-fill,minmax(15rem,1fr))] gap-3">
-          {items.map((card) => {
-            const record = squareRecordOf(card, viewerId);
-            return (
-              <li key={card.id}>
-                <HongbaoCard
-                  activity={record.activity}
-                  view={record.view}
-                  mine={record.mine}
-                  onOpen={() => void leaveTo({ to: "activity", id: card.id })}
-                />
-              </li>
-            );
-          })}
-        </ul>
-        <LazyListEnd list={list} done={`共 ${items.length} 个`} />
-      </PageSection>
-    </Reveal>
+    <PageSection
+      title="用它的红包"
+      action={
+        items.length > USED_SHOWN && (
+          <Button
+            variant="ghost"
+            size="xs"
+            aria-haspopup="dialog"
+            className="shrink-0 gap-0.5 pr-1.5"
+            onClick={() => setOpen(true)}
+          >
+            全部
+            <ChevronRight aria-hidden="true" />
+          </Button>
+        )
+      }
+    >
+      <UsedCards
+        items={items.slice(0, USED_SHOWN)}
+        viewerId={viewerId}
+        onOpen={go}
+      />
+      <WindowDialog
+        open={open}
+        onClose={() => setOpen(false)}
+        labelledBy={titleId}
+        width="48rem"
+      >
+        <div className="flex max-h-[min(44rem,85dvh)] flex-col">
+          <header className="flex items-center justify-between gap-3 px-5 pt-4 pb-3">
+            <h2 id={titleId} className="text-lg font-semibold text-ink">
+              用它的红包
+            </h2>
+            <Button
+              variant="ghost"
+              size="icon-sm"
+              aria-label="关闭"
+              className="-mr-2"
+              onClick={() => setOpen(false)}
+            >
+              <X />
+            </Button>
+          </header>
+          <div className="view-scroll min-h-0 flex-1 overflow-y-auto px-5 pb-5">
+            <UsedCards items={items} viewerId={viewerId} onOpen={go} />
+            <LazyListEnd list={list} done={`共 ${items.length} 个`} />
+          </div>
+        </div>
+      </WindowDialog>
+    </PageSection>
   );
 }
 
-/** Whether others see one's own, under its title; null when they do. */
+/**
+ * Whether others can use one's own, under its title, and what makes it so;
+ * null when they can. Taken down, the callout below says it.
+ */
 function ownStanding(judge: JudgePage) {
+  if (judge.takenDown) return null;
+  if (!judge.version)
+    return "还没有能用的版本。到“编辑”里部署一个新版本，测试全过后就能用它发红包。";
   if (!judge.listed) return "没有加入判定器广场，别人看不到也用不了。";
   if (judge.onlyMine)
     return "已加入判定器广场，用它开放一个红包以后，别人才能看到和使用。";
+  // 在更新 (§17), in 编辑's words.
+  if (judge.updating !== undefined)
+    return `别人暂时用不了：你用第 ${judge.updating} 版开放一个红包后，别人就能用这一版。`;
   return null;
 }
 
 export function PublicJudgePage({
   judge,
+  used,
   viewerId,
 }: {
   judge: JudgePage;
+  /** 用它的红包, read with the page. */
+  used: ReturnType<typeof useJudgeActivities>;
   viewerId: string | null;
 }) {
   const navigate = useNavigate();
@@ -450,7 +592,9 @@ export function PublicJudgePage({
                 )}
               </span>
             )}
-            <span className="block text-ink-3">{statsLine(judge.stats)}</span>
+            <span className="block break-keep text-ink-3">
+              {statsLine(judge.stats)}
+            </span>
             <span className="mt-1.5 block">
               <JudgeTags judge={judge} />
             </span>
@@ -485,11 +629,18 @@ export function PublicJudgePage({
               {version && waiting && !judge.own ? (
                 <span className="text-sm text-ink-3">{waiting}</span>
               ) : (
-                version && (
+                // One's own taken down can't open a 红包 any more.
+                version &&
+                !(judge.own && judge.takenDown) && (
                   <SendWithJudge
                     judgeId={judge.id}
                     signedIn={Boolean(viewerId)}
-                    share={!judge.own || (judge.listed && !judge.onlyMine)}
+                    share={
+                      !judge.own ||
+                      (judge.listed &&
+                        !judge.onlyMine &&
+                        judge.updating === undefined)
+                    }
                   />
                 )
               )}
@@ -532,7 +683,12 @@ export function PublicJudgePage({
       <JudgeNoticeCallout outdated={judge.outdated} notice={judge.notice} />
       <Reveal show={Boolean(judge.takenDown)}>
         <Callout tone="danger" icon={AlertTriangle} title="已被站长撤下">
-          原因：{takenDownReason}
+          <span className="block">原因：{takenDownReason}</span>
+          {judge.own && (
+            <span className="block">
+              新的红包选不到它，已经选进草稿的也不能开放；已经开放的照常。
+            </span>
+          )}
         </Callout>
       </Reveal>
       {admin && (
@@ -621,6 +777,7 @@ export function PublicJudgePage({
           <RulesList rules={rules} note={note} />
         </PageSection>
       )}
+      <UsedBy query={used} viewerId={viewerId} />
       {version?.code && (
         <PageSection
           title="代码"
@@ -636,10 +793,9 @@ export function PublicJudgePage({
             </span>
             <CopyButton value={version.fingerprint} label="代码指纹" />
           </p>
-          {/* On a phone a 30-line box took over the swipe, and 版本 and
-              用它的红包 were thousands of px of code away: there the code is
-              folded to its first lines, as in the 红包's 代码 dialog
-              (sweep 2026-11-21). */}
+          {/* On a phone a 30-line box took over the swipe, and 版本 was
+              thousands of px of code away: there the code is folded to its
+              first lines, as in the 红包's 代码 dialog (sweep 2026-11-21). */}
           {compact ? (
             <CodePeek
               key={version.fingerprint}
@@ -686,7 +842,6 @@ export function PublicJudgePage({
           <Versions judgeId={judge.id} versions={judge.versions} />
         </PageSection>
       )}
-      <UsedBy judgeId={judge.id} viewerId={viewerId} />
     </Page>
   );
 }

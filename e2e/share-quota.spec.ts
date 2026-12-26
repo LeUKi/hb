@@ -549,6 +549,30 @@ test.describe("发放份数额度", () => {
     await expect(panel).toContainText("本周还能发 1,800 份");
   });
 
+  test("账号资料：额度包 3 天内到期，写出哪天和多少份", async ({ page }) => {
+    await mockSession(page, withFish);
+    await mockAccount(page);
+    const pack = (id: string, left: number, days: number) => ({
+      id,
+      shares: 1000,
+      left,
+      expiresAt: new Date(Date.now() + days * DAY).toISOString(),
+    });
+    const quota = await mockQuota(page, {
+      packs: [pack("a", 300, 2), pack("b", 100, 2), pack("c", 100, 11)],
+    });
+    const day = new Date(Date.now() + 2 * DAY);
+    const date = `${day.getMonth() + 1} 月 ${day.getDate()} 日`;
+    const panel = page.getByRole("region", { name: "红包", exact: true });
+    await openApp(page, "/me");
+    await expect(panel).toContainText(
+      `每周 3,000 份，额度包还剩 500 份，其中 400 份 ${date}到期`,
+    );
+    quota.quota = { ...quota.quota, packs: [pack("a", 300, 2)] };
+    await openApp(page, "/me");
+    await expect(panel).toContainText(`额度包还剩 300 份，${date}到期`);
+  });
+
   test("加注加名额算自己的份数：不够时同一行、同一个窗口，没有“下周一再开放”", async ({
     page,
   }) => {
@@ -671,7 +695,7 @@ test.describe("发放份数额度", () => {
       }
       return route.fulfill({ json: { settings, recentChanges: [] } });
     });
-    await openApp(page, "/admin/settings");
+    await openApp(page, "/admin/settings?part=share");
     const section = page.getByRole("region", { name: "发放份数" });
     const save = section.getByRole("button", { name: "保存设置" });
     await expect(save).toHaveAttribute("aria-disabled", "true");
@@ -686,7 +710,7 @@ test.describe("发放份数额度", () => {
       .fill("1000");
     await section.getByRole("textbox", { name: "小额度包价格" }).fill("12.5");
     await save.click();
-    await expect(section.getByText("已保存，立即生效")).toBeVisible();
+    await expect(section.getByText("已保存，马上生效")).toBeVisible();
     expect(sent).toEqual([
       {
         expectedVersion: 1,
@@ -700,7 +724,11 @@ test.describe("发放份数额度", () => {
         packDays: 14,
       },
     ]);
-    await expect(section).toContainText("第 2 版");
+    // As it is saved now: nothing to save again.
+    await expect(save).toHaveAttribute("aria-disabled", "true");
+    await expect(
+      section.getByRole("textbox", { name: "小额度包价格" }),
+    ).toHaveValue("12.50");
   });
 });
 

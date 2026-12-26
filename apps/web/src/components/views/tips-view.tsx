@@ -1,30 +1,24 @@
 import type {
-  Tip,
   TipCard,
+  TipList,
   TipMethod,
   TipMethods,
-  TipPaletteOption,
   TipRange,
 } from "@hb/contracts";
 import { useNavigate, useRouter } from "@tanstack/react-router";
 import { Check, ChevronDown, X } from "lucide-react";
+import { AnimatePresence } from "motion/react";
 import { useId, useState } from "react";
-import { ActivityRequestError } from "../../lib/activities";
-import { cn } from "../../lib/cn";
 import { haptic } from "../../lib/haptics";
+import { useHashTarget } from "../../lib/hash-target";
 import { type SessionUser, useSessionUser } from "../../lib/session";
-import {
-  previewOf,
-  tipEmbedCode,
-  useMyTips,
-  useTipCardActions,
-  useTipList,
-} from "../../lib/tips";
+import { useMyTips, useTipCardActions, useTipList } from "../../lib/tips";
 import { PlusTag } from "../balance/plus";
 import { LazyListEnd, useQueryLazyList } from "../page/lazy-list";
 import {
   Callout,
   EmptyNote,
+  Facts,
   Page,
   PageHeader,
   PageSection,
@@ -39,48 +33,25 @@ import {
 } from "../page/page-state";
 import { useSearchChoice } from "../shell/use-search-choice";
 import { WindowDialog } from "../shell/window-dialog";
-import { tipCardHeight } from "../tips/embed";
-import { ldc, TipCardView } from "../tips/tip-card";
-import { Avatar } from "../ui/avatar";
+import { failedText, linkText, OwnCards } from "../tips/own-cards";
+import { TipRow, tipAmount } from "../tips/tip-row";
 import { Button } from "../ui/button";
 import { ButtonLink } from "../ui/button-link";
-import { CopyLabelButton } from "../ui/copy-button";
-import { Reveal, RevealInline } from "../ui/reveal";
+import { RevealInline } from "../ui/reveal";
 import { Segmented } from "../ui/segmented";
 import { radius, Squircle } from "../ui/squircle";
 import { StatusChip } from "../ui/status-chip";
 
-// 我的打赏 (/tips, docs/tip-design.md §7): one's 打赏卡, then one table of
+// 我的打赏 (/tips, docs/tip-design.md §7): one's 打赏卡, then one list of
 // tips, received or given, filtered by card, method and time.
 
-export const tipMethodName: Record<TipMethod, string> = {
-  checkout: "Credit 站",
-  merchant: "我的商户",
-  balance: "🐟额",
-};
+/** 打赏记录's place on the page: a link to it (/tips#records) opens there. */
+const RECORDS = "records";
 
 export function TipsView() {
   const user = useSessionUser();
   if (!user) return null;
   return <MyTips key={user.id} user={user} />;
-}
-
-/**
- * A button that copies, and says so for a moment: the site's copy button
- * with words (sweep 2026-11-21 I5), words only, at the 打赏卡's size.
- */
-export function CopyTextButton({
-  text,
-  label,
-}: {
-  text: string;
-  label: string;
-}) {
-  return (
-    <CopyLabelButton value={text} size="xs" icon={null}>
-      {label}
-    </CopyLabelButton>
-  );
 }
 
 /**
@@ -126,45 +97,13 @@ export function ReceivingNotice({
   );
 }
 
-/** Its style and palette (named as 红包站 serves them), what it shows. */
-function cardSummary(card: TipCard, palettes: TipPaletteOption[]) {
-  const palette = palettes.find((item) => item.id === card.palette);
-  const parts = [
-    [card.style === "simple" ? "简洁" : "标准", palette?.name]
-      .filter(Boolean)
-      .join(" · "),
-  ];
-  if (card.goal) parts.push(`目标 ${ldc(card.goal.amountMinor)} LDC`);
-  if (card.showRecent && card.showTop) parts.push("最近和总榜");
-  else if (card.showRecent) parts.push("最近");
-  else if (card.showTop) parts.push("总榜");
-  return parts.join(" · ");
-}
-
-/**
- * A write on this page that did not go through, as 07 §1 words them: the
- * server's reason, or that the network or the service failed; never the
- * browser's own “Failed to fetch” (sweep 2026-11-21, E6).
- */
-function failedText(what: string, error: Error | null) {
-  if (!error) return null;
-  return error instanceof ActivityRequestError
-    ? `${what}没有完成：${error.message}`
-    : `${what}没有完成：网络或服务出了问题。可以再试一次。`;
-}
-
-function linkText(card: TipCard) {
-  if (card.link.kind === "profile") return "关联：我的个人页";
-  if (card.link.kind === "topic") return `关联：帖子 ${card.link.topicId}`;
-  return "没有关联";
-}
-
 type Side = "in" | "out";
 type MethodFilter = TipMethod | "all";
 
 function MyTips({ user }: { user: SessionUser }) {
   const navigate = useNavigate();
   const query = useMyTips(user.id);
+  useHashTarget("start");
   const actions = useTipCardActions(user.id);
   // In the address (07 §1): Back and a reload find the table as it was.
   const [side, setSide] = useSearchChoice<Side>("tab", "in", ["in", "out"]);
@@ -209,23 +148,10 @@ function MyTips({ user }: { user: SessionUser }) {
     pageCount: list.data?.pages.length ?? 0,
     isPlaceholderData: list.isPlaceholderData,
   });
-  const owner = {
-    username: user.username,
-    displayName: user.displayName,
-    avatarUrl: user.avatarUrl ?? null,
-  };
   const pages = list.data?.pages ?? [];
   const tips = pages.flatMap((page) => page.tips);
   const stats = pages[0]?.stats ?? null;
-  const stopping = actions.stop.isPending ? actions.stop.variables : null;
-  const starting = actions.start.isPending ? actions.start.variables : null;
-  // Why 停用 or 启用 did not go through, under that card (E6).
-  const cardFailure = (code: string) =>
-    actions.stop.isError && actions.stop.variables === code
-      ? failedText("停用", actions.stop.error)
-      : actions.start.isError && actions.start.variables === code
-        ? failedText("启用", actions.start.error)
-        : null;
+  const canAdd = Boolean(data?.enabled && data.used < data.limit);
   const hide = actions.hideMessage;
   // Narrowed by 付法 or 打赏卡; the time is always one of three.
   const narrowed = method !== "all" || card !== "";
@@ -270,12 +196,11 @@ function MyTips({ user }: { user: SessionUser }) {
             actions={
               <Button
                 variant="primary"
-                aria-disabled={
-                  !data.enabled || data.used >= data.limit || undefined
-                }
+                // Why is on the page: 打赏暂时关闭, or 已经用满.
+                aria-disabled={!canAdd || undefined}
+                data-disabled={!canAdd || undefined}
                 onClick={() => {
-                  if (data.enabled && data.used < data.limit)
-                    void navigate({ to: "/tips/new" });
+                  if (canAdd) void navigate({ to: "/tips/new" });
                 }}
               >
                 新建打赏卡
@@ -288,114 +213,8 @@ function MyTips({ user }: { user: SessionUser }) {
             </Callout>
           )}
           <ReceivingNotice receiving={data.receiving} />
-          <PageSection
-            title="打赏卡"
-            action={
-              <span className="text-sm text-ink-3">
-                用了 {data.used} 张，最多 {data.limit} 张
-              </span>
-            }
-          >
-            {data.cards.length === 0 ? (
-              <EmptyNote
-                title="还没有打赏卡"
-                text="建一张，贴到社区的帖子末尾或个人页的“关于我”里，看到的人点一下就能打赏你。"
-              />
-            ) : (
-              // Two columns only where each has room for a card at its
-              // narrowest (288 + the panel's 32): no sideways scroll.
-              <div className="grid grid-cols-[repeat(auto-fill,minmax(min(100%,20rem),1fr))] gap-3">
-                {data.cards.map((item) => (
-                  // A column, so the line saying why 停用 or 启用 did not go
-                  // through opens in place (Reveal).
-                  <Panel key={item.code} className="flex flex-col gap-3 p-4">
-                    <div className="grid gap-0.5 text-sm text-ink-2">
-                      <div className="flex items-center gap-2">
-                        <b className="text-base text-ink">{item.name}</b>
-                        {!item.active && (
-                          <StatusChip tone="neutral">
-                            {item.stoppedByAdmin ? "站长停用" : "已停用"}
-                          </StatusChip>
-                        )}
-                      </div>
-                      <span>{cardSummary(item, data.palettes)}</span>
-                      <span>{linkText(item)}</span>
-                      <span>
-                        近 7 天 {item.week.count} 次 ·{" "}
-                        {ldc(item.week.amountMinor)} LDC
-                      </span>
-                      {item.stopReason && (
-                        <span>站长说：{item.stopReason}</span>
-                      )}
-                    </div>
-                    <div className="flex flex-wrap gap-2">
-                      <CopyTextButton
-                        label="复制嵌入代码"
-                        text={tipEmbedCode(
-                          item.code,
-                          user.displayName,
-                          tipCardHeight(previewOf(item, owner)),
-                          "forum",
-                        )}
-                      />
-                      <Button
-                        size="xs"
-                        onClick={() =>
-                          void navigate({
-                            to: "/tips/$code",
-                            params: { code: item.code },
-                          })
-                        }
-                      >
-                        编辑
-                      </Button>
-                      {item.active ? (
-                        <Button
-                          size="xs"
-                          aria-disabled={actions.stop.isPending || undefined}
-                          onClick={() => {
-                            if (actions.stop.isPending) return;
-                            actions.stop.mutate(item.code);
-                          }}
-                        >
-                          {stopping === item.code ? "正在停用…" : "停用"}
-                        </Button>
-                      ) : !item.stoppedByAdmin ? (
-                        <Button
-                          size="xs"
-                          aria-disabled={
-                            actions.start.isPending ||
-                            data.used >= data.limit ||
-                            undefined
-                          }
-                          data-disabled={data.used >= data.limit || undefined}
-                          onClick={() => {
-                            if (actions.start.isPending) return;
-                            if (data.used >= data.limit) return;
-                            actions.start.mutate(item.code);
-                          }}
-                        >
-                          {starting === item.code ? "正在启用…" : "启用"}
-                        </Button>
-                      ) : null}
-                    </div>
-                    <Reveal show={cardFailure(item.code) !== null}>
-                      <p role="alert" className="text-sm text-danger">
-                        {cardFailure(item.code)}
-                      </p>
-                    </Reveal>
-                    <div className="overflow-x-auto">
-                      <TipCardView
-                        card={previewOf(item, owner, false)}
-                        viewer={null}
-                      />
-                    </div>
-                  </Panel>
-                ))}
-              </div>
-            )}
-          </PageSection>
-          <PageSection title="打赏记录">
+          <OwnCards user={user} data={data} />
+          <PageSection title="打赏记录" id={RECORDS}>
             <div className="flex flex-col gap-3">
               <Segmented
                 label="打赏记录分类"
@@ -447,53 +266,42 @@ function MyTips({ user }: { user: SessionUser }) {
                 <EmptyNote title={empty.title} text={empty.text} />
               ) : (
                 <div className="grid gap-3">
-                  {side === "in" && stats && (
-                    <div className="grid grid-cols-3 gap-2">
-                      {[
-                        ["次数", `${stats.count} 次`],
-                        ["打赏的人", `${stats.people} 人`],
-                        ["合计", `${ldc(stats.amountMinor)} LDC`],
-                      ].map(([label, value]) => (
-                        <Panel key={label} className="grid gap-0.5 px-4 py-3">
-                          <span className="text-xs text-ink-3">{label}</span>
-                          <b className="text-xl tabular-nums">{value}</b>
-                        </Panel>
-                      ))}
-                    </div>
-                  )}
+                  {side === "in" && stats && <Received stats={stats} />}
                   <div className="grid gap-2">
-                    <Panel as="ul" className="divide-y divide-line">
-                      {tips.map((tip) => (
-                        <TipRow
-                          key={tip.id}
-                          tip={tip}
-                          onHide={
-                            side === "in" && tip.message
-                              ? () => {
-                                  if (hide.isPending) return;
-                                  hide.mutate({
-                                    id: tip.id,
-                                    hidden: !tip.messageHidden,
-                                  });
-                                }
-                              : undefined
-                          }
-                          busy={hide.isPending}
-                          hiding={
-                            hide.isPending && hide.variables?.id === tip.id
-                          }
-                          failure={
-                            hide.isError && hide.variables?.id === tip.id
-                              ? failedText(
-                                  hide.variables.hidden
-                                    ? "隐藏留言"
-                                    : "显示留言",
-                                  hide.error,
-                                )
-                              : null
-                          }
-                        />
-                      ))}
+                    <Panel as="ul" className="flex flex-col gap-0.5 p-1.5">
+                      <AnimatePresence initial={false}>
+                        {tips.map((tip) => (
+                          <TipRow
+                            key={tip.id}
+                            tip={tip}
+                            onHide={
+                              side === "in" && tip.message
+                                ? () => {
+                                    if (hide.isPending) return;
+                                    hide.mutate({
+                                      id: tip.id,
+                                      hidden: !tip.messageHidden,
+                                    });
+                                  }
+                                : undefined
+                            }
+                            busy={hide.isPending}
+                            hiding={
+                              hide.isPending && hide.variables?.id === tip.id
+                            }
+                            failure={
+                              hide.isError && hide.variables?.id === tip.id
+                                ? failedText(
+                                    hide.variables.hidden
+                                      ? "隐藏留言"
+                                      : "显示留言",
+                                    hide.error,
+                                  )
+                                : null
+                            }
+                          />
+                        ))}
+                      </AnimatePresence>
                     </Panel>
                     <LazyListEnd list={lazy} done={`共 ${tips.length} 条`} />
                   </div>
@@ -504,6 +312,44 @@ function MyTips({ user }: { user: SessionUser }) {
         </Page>
       )}
     </PageLoad>
+  );
+}
+
+/**
+ * What the filter took in. One sum, 1 🐟 as 1 LDC (tip-design §1, the
+ * user), and how much of it is 🐟: that part is in 🐟额, not at Credit 站.
+ * All of it 🐟 (only 🐟额 chosen, say), the sum is in 🐟: told by the
+ * numbers, as the last filter's stay up while the next one's are read.
+ */
+function Received({ stats }: { stats: NonNullable<TipList["stats"]> }) {
+  const fish =
+    stats.balanceMinor > 0 && stats.balanceMinor === stats.amountMinor;
+  return (
+    <Panel className="px-5 py-4">
+      <Facts
+        // Two columns on a phone: the sum has the second line to itself, so
+        // a long one keeps its unit.
+        className="@wide/window:grid-cols-3 [&>:last-child]:col-span-2 @wide/window:[&>:last-child]:col-span-1"
+        items={[
+          { label: "次数", value: `${stats.count} 次` },
+          {
+            label: "打赏的人",
+            value: `${stats.people} 人`,
+            // Nobody knows who a guest is: 3 次 by guests alone is 0 人.
+            note:
+              stats.guests > 0 ? `另有游客打赏 ${stats.guests} 次` : undefined,
+          },
+          {
+            label: "合计",
+            value: tipAmount(stats.amountMinor, fish ? "balance" : null),
+            note:
+              !fish && stats.balanceMinor > 0
+                ? `其中 ${tipAmount(stats.balanceMinor, "balance")}`
+                : undefined,
+          },
+        ]}
+      />
+    </Panel>
   );
 }
 
@@ -580,7 +426,9 @@ function CardFilter({
                       ? "站长停用"
                       : "已停用"
                 }
-                note={`${linkText(item)} · 近 7 天 ${item.week.count} 次`}
+                note={[linkText(item), `近 7 天 ${item.week.count} 次`]
+                  .filter(Boolean)
+                  .join(" · ")}
                 chosen={item.code === chosen?.code}
                 onPick={() => pick(item.code)}
               />
@@ -628,97 +476,5 @@ function CardOption({
         )}
       </button>
     </Squircle>
-  );
-}
-
-const statusText: Partial<Record<Tip["status"], string>> = {
-  pending: "等付款",
-  unpaid: "未付款",
-  sending: "发放中",
-  not_sent: "发放失败",
-};
-
-function TipRow({
-  tip,
-  onHide,
-  busy,
-  hiding,
-  failure,
-}: {
-  tip: Tip;
-  onHide?: () => void;
-  /** A 隐藏留言 is on its way (this row's or another's): one at a time. */
-  busy: boolean;
-  /** This row's. */
-  hiding: boolean;
-  /** Why this row's 隐藏留言 or 显示留言 did not go through (E6). */
-  failure: string | null;
-}) {
-  const time = new Intl.DateTimeFormat("zh-CN", {
-    timeZone: "Asia/Shanghai",
-    month: "2-digit",
-    day: "2-digit",
-    hour: "2-digit",
-    minute: "2-digit",
-  }).format(new Date(tip.doneAt ?? tip.createdAt));
-  const who = tip.counterpart;
-  return (
-    // A column: the row, and under it, opening in place, why its 隐藏留言
-    // did not go through.
-    <li className="flex flex-col gap-1 px-4 py-3 text-sm">
-      <div className="grid grid-cols-[auto_minmax(0,1fr)_auto] items-center gap-x-3 gap-y-1 @wide/window:grid-cols-[6.5rem_minmax(0,10rem)_6rem_minmax(0,1fr)_auto]">
-        <span className="text-ink-3 tabular-nums">{time}</span>
-        <span className="flex min-w-0 items-center gap-2">
-          <Avatar
-            name={who?.displayName ?? "游"}
-            src={who?.avatarUrl ?? null}
-            size={24}
-          />
-          <span className="truncate">{who ? who.displayName : "游客"}</span>
-          {!who && <StatusChip tone="neutral">没登录</StatusChip>}
-        </span>
-        <span className="text-right font-semibold tabular-nums">
-          {ldc(tip.amountMinor)} {tip.method === "balance" ? "🐟" : "LDC"}
-        </span>
-        <span className="col-span-2 min-w-0 truncate text-ink-2 @wide/window:col-span-1">
-          {tipMethodName[tip.method]}
-          {statusText[tip.status] && <> · {statusText[tip.status]}</>}
-          {tip.card.name && <> · {tip.card.name}</>}
-          {tip.message && (
-            <span
-              className={cn(
-                "ml-2",
-                tip.messageHidden ? "text-ink-3 line-through" : "text-ink",
-              )}
-            >
-              “{tip.message}”
-            </span>
-          )}
-        </span>
-        {onHide ? (
-          <Button
-            size="xs"
-            variant="ghost"
-            aria-disabled={busy || undefined}
-            onClick={onHide}
-          >
-            {hiding
-              ? tip.messageHidden
-                ? "正在显示…"
-                : "正在隐藏…"
-              : tip.messageHidden
-                ? "显示留言"
-                : "隐藏留言"}
-          </Button>
-        ) : (
-          <span />
-        )}
-      </div>
-      <Reveal show={failure !== null}>
-        <p role="alert" className="text-danger">
-          {failure}
-        </p>
-      </Reveal>
-    </li>
   );
 }

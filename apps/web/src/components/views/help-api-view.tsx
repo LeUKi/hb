@@ -207,7 +207,7 @@ for transfer in page["items"]:
             <PlusBadge />
           </span>
         }
-        description="开通🐟额 PLUS 后，在🐟额页新建开放接口密钥，从你的服务器调用。"
+        description="开通🐟额 PLUS 后，在🐟额的“开放接口密钥”页新建一个密钥，从你的服务器调用。"
       />
       <PageSection id="auth" title="认证">
         <Fields

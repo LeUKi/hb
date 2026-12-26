@@ -12,9 +12,12 @@ import {
   convertedPayment,
   failedPaymentNote,
   heldPaymentReason,
+  merchantPause,
+  merchantPausedFor,
   payoutLabel,
+  shortPaymentReason,
 } from "../../apps/web/src/lib/payment-display";
-import { paymentSteps } from "../../apps/web/src/lib/payments";
+import { paymentAttempts, paymentSteps } from "../../apps/web/src/lib/payments";
 import {
   type ActivityInput,
   type ClaimConversionView,
@@ -238,6 +241,54 @@ describe("payoutLabel", () => {
     );
   });
 
+  it("tells the sender of their own 密钥, and the 站长 of the sender's", () => {
+    const refused = { reason: "credential_rejected" };
+    const config = {
+      originalClientId: "a",
+      effectiveClientId: "a",
+      credentialVersion: 1,
+      identityCorrectionVersion: 0,
+      canRepairCredentials: false,
+    };
+    // A list does not know which 集市应用 it is about.
+    expect(heldPaymentReason(refused)).toBe("商户密钥未通过检查，发放已暂停。");
+    expect(heldPaymentReason({ ...refused, config })).toBe(
+      "你的商户密钥未通过检查，发放已暂停。",
+    );
+    expect(
+      heldPaymentReason({
+        ...refused,
+        config: { ...config, canRepairCredentials: true },
+      }),
+    ).toBe("原来集市应用的密钥未通过检查，发放已暂停。");
+    expect(heldPaymentReason({ ...refused, config }, "admin")).toBe(
+      "当前凭证认证未通过，奖励已锁定，等待红包作者更新密钥。",
+    );
+  });
+
+  it("says it in a few words on a phone, never empty for one held up", () => {
+    const short = (status: PaymentState, reason: string | null) =>
+      shortPaymentReason({ status, reason });
+    expect(short("pending", null)).toBeNull();
+    expect(short("confirmed", "timeout")).toBeNull();
+    expect(short("waiting", "funds")).toBe("商户余额不足");
+    expect(short("waiting", "credentials")).toBe("密钥未通过检查");
+    expect(short("waiting", "credential_checking")).toBe("等待检查密钥");
+    expect(short("attention", "recipient")).toBe("没有 Credit 账户");
+    expect(short("reconciling", "timeout")).toBe("正在核对原订单");
+    // Stopped for what has no short word: its page says it.
+    expect(short("attention", "retry_expired")).toBe("点开看原因");
+    expect(short("failed", "quota")).toBe("超过每日额度");
+    expect(short("failed", "converted")).toBeNull();
+    expect(
+      shortPaymentReason({
+        status: "failed",
+        reason: "self_payment",
+        conversion: conversion(),
+      }),
+    ).toBe("未能转入🐟额");
+  });
+
   it("knows the payment that is the claimant's 🐟", () => {
     expect(convertedPayment({ conversion: conversion() })).toBe(true);
     expect(
@@ -308,6 +359,62 @@ const payment = (
     nextAttemptsCursor: null,
     ...extra,
   }) as MerchantPaymentDetail;
+
+describe("a merchant that cannot pay", () => {
+  const paused = (
+    pausedReason: string | null,
+    status: "passed" | "checking" | "rejected" | "unavailable" = "passed",
+    fundsStopAt?: string,
+  ) =>
+    merchantPausedFor({
+      pausedReason,
+      ...(fundsStopAt ? { fundsStopAt } : {}),
+      credentialVerification: {
+        status,
+        credentialVersion: 1,
+        checkedAt: null,
+        nextCheckAt: null,
+        reason: null,
+      },
+    });
+
+  it("is said for the balance, the 密钥 and the day's limit alone", () => {
+    expect(paused(null)).toBeNull();
+    // Each payment sent leaves this until its order is checked.
+    expect(paused("unknown")).toBeNull();
+    expect(paused("checking_not_found")).toBeNull();
+    expect(paused("timeout")).toBeNull();
+    expect(paused("funds")).toBe("funds");
+    // Short of funds, whatever the engine's last word.
+    expect(paused("unknown", "passed", at(60))).toBe("funds");
+    expect(paused("quota")).toBe("quota");
+    expect(paused(null, "rejected")).toBe("credentials");
+    expect(paused("credentials", "unavailable")).toBe("credentials");
+    // A new 密钥 is being checked, or has just passed.
+    expect(paused("credentials", "checking")).toBeNull();
+    expect(paused("credential_rejected")).toBeNull();
+  });
+
+  it("says what to do, and never both that and 无需在此操作", () => {
+    const funds = merchantPause("funds", { queued: 32, stopAt: at(60) });
+    expect(funds.title).toBe("发放已暂停：商户余额不足");
+    expect(funds.text).toMatch(
+      /^还有 32 笔付款未完成，补足余额后自动继续。.+ 前仍不足，没发出的奖励会终止发放，进行中的红包也会结束。在此期间，用它发的红包暂停领取，也不能开放新红包。$/,
+    );
+    // Nothing read of how many, or how long: neither is said.
+    expect(merchantPause("funds").text).toBe(
+      "在 Credit 站补足余额后，系统会自动继续发放。在此期间，用它发的红包暂停领取，也不能开放新红包。",
+    );
+    expect(merchantPause("funds", { brief: true }).text).toBe(
+      "在 Credit 站补足余额后，系统会自动继续发放。",
+    );
+    expect(merchantPause("credentials", { brief: true })).toEqual({
+      title: "发放已暂停：商户的 Client ID 或密钥未通过检查",
+      text: "更新密钥、检查通过后，系统会自动继续发放。",
+    });
+    expect(merchantPause("credential_rejected").text).not.toContain("无需");
+  });
+});
 
 const options = { draw: false, recipient: "林间" };
 const titles = (
@@ -479,6 +586,129 @@ describe("paymentSteps with 转入🐟额", () => {
     expect(titles(detail, { admin: true }).at(-1)?.detail).toMatch(
       /^红包作者是站长，/,
     );
+  });
+});
+
+describe("a payment tried again and again", () => {
+  /** Newest first, as read: each send after a check that found no order. */
+  const tries = (count: number, from = 0): PaymentAttemptView[] =>
+    Array.from({ length: count }, (_, index) => [
+      attempt(`s${index}`, from + index * 10 + 1, {
+        reason: "funds",
+        httpStatus: index === 0 ? 402 : 400,
+      }),
+      attempt(`q${index}`, from + index * 10, {
+        operation: "query",
+        outcome: "unknown",
+        reason: "funds",
+        httpStatus: 404,
+      }),
+    ])
+      .flat()
+      .reverse();
+
+  it("starts from the first send there was, not the first of the latest 20", () => {
+    const steps = titles(
+      payment({
+        status: "waiting",
+        reason: "funds",
+        attempts: tries(10, 4000),
+        attemptCount: 131,
+        nextAttemptsCursor: "more",
+      }),
+    );
+    expect(steps[1]).toMatchObject({
+      at: Date.parse(at(1)),
+      title: "发给 Credit 站",
+      detail: "前后共发送 131 次",
+    });
+    expect(steps.at(-1)).toMatchObject({
+      at: Date.parse(at(4091)),
+      detail:
+        "最近一次尝试仍未成功。商户余额不足，补足后自动继续；3 天内仍不足则终止",
+    });
+  });
+
+  it("is one line of 处理记录, with the checks between", () => {
+    const rows = paymentAttempts(payment({ attempts: tries(10) }));
+    expect(rows).toHaveLength(2);
+    expect(rows[0]).toMatchObject({
+      action: "订单查询",
+      until: null,
+      note: "没有查到订单",
+    });
+    expect(rows[1]).toMatchObject({
+      at: Date.parse(at(1)),
+      until: Date.parse(at(91)),
+      action: "分发请求 10 次",
+      result: "请求未通过",
+      note: "商户余额不足。每次发送前都先查过原订单，没有重复付款。",
+    });
+    // 网站管理 keeps another HTTP status apart, and the full words.
+    const admin = paymentAttempts(payment({ attempts: tries(10) }), {
+      admin: true,
+    });
+    expect(admin.map((row) => row.action)).toEqual([
+      "订单查询",
+      "分发请求",
+      "订单查询",
+      "分发请求 9 次",
+    ]);
+    expect(admin[3]?.note).toBe(
+      "LDC 商户余额不足，奖励暂未发放，系统将自动重试。每次发送前都先查过原订单，没有重复付款。 · HTTP 400",
+    );
+  });
+
+  it("says a check came before each send only when it did", () => {
+    // The third went out with no check before it.
+    const attempts = tries(3).filter((one) => one.id !== "q2");
+    const rows = paymentAttempts(payment({ attempts }));
+    expect(rows.at(-1)).toMatchObject({
+      action: "分发请求 3 次",
+      note: "商户余额不足",
+    });
+  });
+
+  it("keeps what broke the run: another answer, a check with none", () => {
+    const rows = paymentAttempts(
+      payment({
+        attempts: [
+          attempt("a", 1, { reason: "funds" }),
+          attempt("b", 2, {
+            operation: "query",
+            outcome: "unknown",
+            reason: "timeout",
+          }),
+          attempt("c", 3, { reason: "funds" }),
+          attempt("d", 4, { reason: "throttled" }),
+          attempt("e", 5, { outcome: "succeeded", reason: null }),
+        ],
+        externalOrderId: "42",
+      }),
+    );
+    expect(rows.map((row) => [row.action, row.note])).toEqual([
+      ["分发请求", "商户余额不足"],
+      ["订单查询", "Credit 站太久没有回应"],
+      ["分发请求", "商户余额不足"],
+      ["分发请求", "请求太频繁"],
+      ["分发请求", "已在 Credit 站下单，Credit 订单号 42"],
+    ]);
+  });
+
+  it("stopped for its 集市应用: what makes it go on", () => {
+    expect(
+      titles(
+        payment({
+          status: "attention",
+          reason: "configuration",
+          attempts: [attempt("s1", 1, { reason: "configuration" })],
+        }),
+      ).at(-1),
+    ).toMatchObject({
+      title: "发放已暂停",
+      detail: "换成新的集市应用后自动继续",
+      tone: "stop",
+    });
   });
 });
 

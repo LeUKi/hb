@@ -19,6 +19,7 @@ import { type ActivityRow, ownedActivity } from "../activities/storage";
 import type { ApiBindings } from "../env";
 import { judgeUnitOf, stepText } from "../points/judge";
 import { decryptString } from "../security/crypto";
+import { FAILURES_TO_PAUSE } from "./claims";
 import { declarationsFor, judgedParams } from "./params";
 import { publicJudge } from "./public";
 import { fetchesOf, findJudgeRow, judgeData } from "./storage";
@@ -123,6 +124,7 @@ export async function listFailures(
       },
     })),
     failuresInRow: judge?.failuresInRow ?? 0,
+    failuresToPause: FAILURES_TO_PAUSE,
     pausedAt:
       judge?.pausedAt == null ? null : new Date(judge.pausedAt).toISOString(),
   };

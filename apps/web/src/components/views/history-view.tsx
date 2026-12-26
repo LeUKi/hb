@@ -1,28 +1,27 @@
 import type { MyRaise } from "@hb/contracts";
-import { ChevronRight, LayoutGrid, Plus } from "lucide-react";
+import { LayoutGrid, Plus } from "lucide-react";
 import { AnimatePresence } from "motion/react";
-import { useEffect } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useHistorySummary } from "../../lib/activities";
-import { cn } from "../../lib/cn";
+import { activityPath } from "../../lib/activity-route";
 import { statusOf as plainStatusOf } from "../../lib/hongbao-text";
-import { myRaiseText, raisedText, useMyRaises } from "../../lib/raise";
+import { myRaiseText, useMyRaises } from "../../lib/raise";
 import {
   type JoinedRecord,
   joinedRecordOf,
-  type SentRecord,
-  sentCounts,
+  listCounts,
   sentRecordOf,
   useJoinedPages,
   useSentPages,
 } from "../../lib/records";
-import { clockLabel, openingLabel } from "../../lib/roster-time";
 import { type SessionUser, useSessionUser } from "../../lib/session";
-import { amountText } from "../../lib/units";
-import { quantityLine, statusOf } from "../hongbao/hongbao-card";
+import { amountText, minorOf } from "../../lib/units";
 import { JoinedRowButton } from "../hongbao/joined-row";
-import { SenderLinks } from "../hongbao/sender-links";
+import { SentRow } from "../hongbao/sent-row";
 import { useOmniboxController } from "../omnibox/use-omnibox-controller";
 import { LazyListEnd, useQueryLazyList } from "../page/lazy-list";
+import { ListSearch } from "../page/list-search";
+import { MoneyRow } from "../page/money-row";
 import { EmptyNote, Page, PageHeader, Panel } from "../page/page";
 import {
   PageLoad,
@@ -32,109 +31,39 @@ import {
   resultOf,
 } from "../page/page-state";
 import { useSearchChoice } from "../shell/use-search-choice";
-import { useWindowInfo } from "../shell/window-info";
+import { useSearchText } from "../shell/use-search-text";
 import { Button } from "../ui/button";
 import { Segmented } from "../ui/field";
+import { Fish } from "../ui/fish";
 import { MiniEnvelope } from "../ui/mini-envelope";
 import { RollingText } from "../ui/morph-label";
 import { ListItem, Reveal } from "../ui/reveal";
-import { radius, Squircle } from "../ui/squircle";
-import { StatusChip } from "../ui/status-chip";
+import { Term } from "../ui/term";
 
 /** 我加注的 is there once this account has added to one (§3.6). */
 type Tab = "sent" | "joined" | "raised";
-/** In the address as 已结束 reads; the API calls it finished. */
-type SentFilter = "all" | "active" | "draft" | "ended";
-
-/** 草稿 / 进行中 / 开奖中 / 已领完 … / 已归档 for a 红包 this account sent. */
-function sentStatus({ activity, view, archived }: SentRecord) {
-  const tag = statusOf(view, {
-    draft: activity.draft,
-    archived,
-    scheduled: activity.scheduledOpenAt !== undefined,
-  });
-  // 开奖中 is still running (its result is to come), as on the square.
-  const ended =
-    !activity.draft && Boolean(view.endReason) && view.endReason !== "settling";
-  return { ...tag, ended };
-}
-
 /**
- * What is taken: "已领 1 / 3 份"; 代码判定's pool says who got something
- * and what is left, its whole named just before it (no share needed).
+ * One in the address for both lists: 已结束 as it reads (the API calls it
+ * finished), 还没到账 as waiting. One that a list has not is its 全部.
  */
-function sentQuantity({ activity, view, claimants }: SentRecord) {
-  if (view.quantity.kind !== "pool" || claimants === undefined)
-    return quantityLine(activity, view);
-  return `已领 ${claimants} 人 · 还剩 ${amountText(view.quantity.left, activity.unit)}`;
+type Filter = "all" | "active" | "draft" | "ended" | "waiting";
+type SentFilter = Exclude<Filter, "waiting">;
+type JoinedFilter = Exclude<Filter, "draft">;
+
+const asked = <F extends string>(filter: F) =>
+  filter === "ended" ? ("finished" as const) : (filter as Exclude<F, "ended">);
+
+/** What a list is read by; off screen, what it last was: not read anew. */
+function useWhileShown<T extends string>(value: T, shown: boolean) {
+  const [last, setLast] = useState(value);
+  if (shown && last !== value) setLast(value);
+  return shown ? value : last;
 }
 
-function SentRow({ record }: { record: SentRecord }) {
-  const { leaveTo } = useOmniboxController();
-  const { compact } = useWindowInfo();
-  const { activity, view, scheduleFailure } = record;
-  const status = sentStatus(record);
-  const draw = activity.mode === "timed_draw";
-  // A draft too: its 红包 page comes first, 继续编辑 is on it (07 §3).
-  const open = () => void leaveTo({ to: "activity", id: activity.id });
-  return (
-    <ListItem
-      className={cn(
-        "flex items-center gap-2",
-        compact ? "flex-wrap gap-y-0" : "pr-2",
-      )}
-    >
-      <Squircle radius={radius.row}>
-        <button
-          type="button"
-          onClick={open}
-          className="flex min-w-0 flex-1 items-center gap-3.5 p-3 text-left transition-colors hover:bg-fill-2"
-        >
-          <MiniEnvelope
-            ended={status.ended}
-            draft={activity.draft}
-            code={activity.participation === "code"}
-          />
-          <span className="grid min-w-0 flex-1 gap-0.5">
-            <span className="flex min-w-0 items-center gap-2">
-              <span className="truncate text-base font-medium text-ink">
-                {activity.title}
-              </span>
-              <StatusChip tone={status.tone} dot>
-                {status.text}
-              </StatusChip>
-            </span>
-            <span className="truncate text-sm text-ink-2">
-              {activity.rewardSummary}
-              {record.raise && ` · ${raisedText(record.raise)}`}
-              {!activity.draft && ` · ${sentQuantity(record)}`}
-            </span>
-            <span className="truncate text-xs text-ink-3">
-              {activity.draft
-                ? activity.scheduledOpenAt !== undefined
-                  ? `${openingLabel(activity.scheduledOpenAt)} 开放`
-                  : scheduleFailure
-                    ? `定时开放没有成功：${scheduleFailure.reason}`
-                    : "还没开放，拿到链接的人能看到"
-                : view.endReason
-                  ? `${clockLabel(view.openedAt)} 开放`
-                  : `${clockLabel(view.openedAt)} 开放 · ${draw ? "开奖" : "截止"} ${clockLabel(view.deadlineAt)}`}
-            </span>
-          </span>
-        </button>
-      </Squircle>
-      {/* Narrow windows: labelled, in a line (or two) under the 红包. */}
-      <span
-        className={cn(
-          "flex shrink-0 items-center gap-0.5",
-          compact && "basis-full flex-wrap gap-1 pb-2 pl-[4.25rem]",
-        )}
-      >
-        <SenderLinks activity={activity} iconsOnly={!compact} inList />
-      </span>
-    </ListItem>
-  );
-}
+/** Past one batch, looking through a list takes a search. */
+const SEARCH_ABOVE = 20;
+/** As long as the server takes: a link's emoji are twelve letters each. */
+const SEARCH_MAX = 500;
 
 function JoinedRow({ item }: { item: JoinedRecord }) {
   const { leaveTo } = useOmniboxController();
@@ -142,51 +71,50 @@ function JoinedRow({ item }: { item: JoinedRecord }) {
     <ListItem>
       <JoinedRowButton
         item={item}
+        href={activityPath(item.activityId)}
         onOpen={() => void leaveTo({ to: "activity", id: item.activityId })}
       />
     </ListItem>
   );
 }
 
-/** One of one's own 加注 (docs/raise-design.md §3.6); it opens the 红包. */
+/** One of one's own 加注 (raise-design §3.6): the 红包, what was added, its 🐟. */
 function RaisedRow({ item }: { item: MyRaise }) {
   const { leaveTo } = useOmniboxController();
   const { activity } = item;
-  const status = plainStatusOf({ status: activity.status, deadlineAt: null });
+  const { ended } = plainStatusOf({
+    status: activity.status,
+    deadlineAt: null,
+  });
   return (
-    <ListItem>
-      <Squircle radius={radius.row}>
-        <button
-          type="button"
-          onClick={() => void leaveTo({ to: "activity", id: activity.id })}
-          className="flex w-full items-center gap-3.5 p-3 text-left transition-colors hover:bg-fill-2"
-        >
-          <MiniEnvelope ended={status.ended} />
-          <span className="grid min-w-0 flex-1 gap-0.5">
-            <span className="flex min-w-0 items-center gap-2">
-              <span className="truncate text-base font-medium text-ink">
-                {activity.title}
-              </span>
-              <StatusChip tone={status.tone} dot>
-                {status.ended && activity.status !== "archived"
-                  ? "已结束"
-                  : status.text}
-              </StatusChip>
-            </span>
-            <span className="truncate text-sm text-ink-2 tabular-nums">
-              {myRaiseText(item)}
-            </span>
-            <span className="truncate text-xs text-ink-3">
-              {clockLabel(item.at)}
-            </span>
-          </span>
-          <ChevronRight
-            className="size-5 shrink-0 text-ink-3"
-            aria-hidden="true"
-          />
-        </button>
-      </Squircle>
-    </ListItem>
+    <MoneyRow
+      lead={
+        <MiniEnvelope
+          ended={ended}
+          code={activity.participationMode === "code"}
+        />
+      }
+      title={activity.title}
+      line={myRaiseText(item)}
+      at={item.at}
+      amount={<Fish minor={minorOf(item.amount) ?? 0} />}
+      status={
+        ended
+          ? { text: "已结束", tone: "neutral" }
+          : { text: "进行中", tone: "success" }
+      }
+      href={activityPath(activity.id)}
+      onGo={() => void leaveTo({ to: "activity", id: activity.id })}
+    />
+  );
+}
+
+function NothingFound({ filtered }: { filtered: boolean }) {
+  return (
+    <EmptyNote
+      title="没有找到相关的红包"
+      text={filtered ? "换个词，或者换个筛选看看。" : "换个词再搜。"}
+    />
   );
 }
 
@@ -205,30 +133,61 @@ export function HistoryView() {
 function History({ user }: { user: SessionUser }) {
   const { leaveTo } = useOmniboxController();
   // In the address: back from a 红包 opened here lands on the same list.
-  const [chosen, setTab] = useSearchChoice<Tab>("tab", "sent", [
+  const [asking, setTab] = useSearchChoice<Tab | "">("tab", "", [
     "sent",
     "joined",
     "raised",
   ]);
-  const [filter, setFilter] = useSearchChoice<SentFilter>("filter", "all", [
+  const [filter, setFilter] = useSearchChoice<Filter>("filter", "all", [
     "all",
     "active",
     "draft",
     "ended",
+    "waiting",
   ]);
   const summary = useHistorySummary(user.id);
+  // With none in the address: 我发的, but 我参与的 for who has only taken
+  // part. Settled as the counts arrive, once: it does not move by itself.
+  const [home, setHome] = useState<Tab | null>(null);
+  if (home === null && summary.data)
+    setHome(
+      summary.data.initiatedCount === 0 && summary.data.participatedCount > 0
+        ? "joined"
+        : "sent",
+    );
+  const chosen = asking || home || "sent";
   const raisedCount = summary.data?.raisedCount ?? 0;
   // An address for 我加注的 with none of them: 我发的.
   const tab =
     chosen === "raised" && summary.data && raisedCount === 0 ? "sent" : chosen;
+  // The filter and the search as they close over 我加注的: still the last
+  // list's.
+  const lined = useWhileShown(tab, tab !== "raised");
+  const search = useSearchText("q", SEARCH_MAX);
+  const sentSearch = useWhileShown(search.q, tab === "sent");
+  const joinedSearch = useWhileShown(search.q, tab === "joined");
+  const sentFilter = useWhileShown<SentFilter>(
+    filter === "waiting" ? "all" : filter,
+    tab === "sent",
+  );
+  const joinedFilter = useWhileShown<JoinedFilter>(
+    filter === "draft" ? "all" : filter,
+    tab === "joined",
+  );
   // Both are read, so either tab shows at once; only the one on screen
   // polls (sweep 2026-11-21).
   const sent = useSentPages(
     user.id,
-    filter === "ended" ? "finished" : filter,
+    asked(sentFilter),
     tab === "sent",
+    sentSearch,
   );
-  const joined = useJoinedPages(user.id, tab === "joined");
+  const joined = useJoinedPages(
+    user.id,
+    asked(joinedFilter),
+    tab === "joined",
+    joinedSearch,
+  );
   const raised = useMyRaises(user.id, tab === "raised");
   const query = tab === "sent" ? sent : tab === "joined" ? joined : raised;
   const list = useQueryLazyList({
@@ -259,17 +218,48 @@ function History({ user }: { user: SessionUser }) {
   const joinedRecords =
     joined.data?.pages.flatMap((page) => page.items.map(joinedRecordOf)) ?? [];
   const raises = raised.data?.pages.flatMap((page) => page.items) ?? [];
-  const counts = sentCounts(sent.data?.pages[0]?.statusCounts);
+  const sentCounts = listCounts(sent.data?.pages[0]?.statusCounts);
+  const joinedCounts = listCounts(joined.data?.pages[0]?.statusCounts);
   const sentTotal = sent.data?.pages[0]?.total ?? sentRecords.length;
   const joinedTotal = joined.data?.pages[0]?.total ?? joinedRecords.length;
   const totals = summary.data;
+  const moved =
+    Number(totals?.sentAmount) > 0 || Number(totals?.receivedAmount) > 0;
+  // 还没到账 is offered while something is, and stays while it is chosen:
+  // then its list, which is read again as rewards arrive, has the number.
+  const waitingCount =
+    joinedFilter === "waiting" &&
+    !joinedSearch &&
+    joined.data &&
+    !joined.isPlaceholderData
+      ? joinedTotal
+      : (totals?.pendingCount ?? 0);
+
+  // 还没到账 N is the summary's, the rows are the list's: one that came
+  // through since the list's last read has the numbers read again.
+  const onTheWay = joinedRecords.filter(
+    ({ payment }) =>
+      payment && payment.status !== "confirmed" && payment.status !== "failed",
+  ).length;
+  const joinedRead =
+    joined.data && !joined.isPlaceholderData ? joined.dataUpdatedAt : 0;
+  const refetchSummary = summary.refetch;
+  const lastRead = useRef({ list: "", count: 0 });
+  useEffect(() => {
+    if (joinedRead === 0) return;
+    const listed = `${joinedFilter}:${joinedSearch}`;
+    const before = lastRead.current;
+    lastRead.current = { list: listed, count: onTheWay };
+    if (before.list === listed && onTheWay < before.count)
+      void refetchSummary({ cancelRefetch: false });
+  }, [joinedRead, joinedFilter, joinedSearch, onTheWay, refetchSummary]);
 
   // What the list area shows: which list, and whether it has rows.
   const shown =
     tab === "sent"
-      ? `sent:${filter}:${sentRecords.length === 0 ? "empty" : "rows"}`
+      ? `sent:${sentFilter}:${sentSearch}:${sentRecords.length === 0 ? "empty" : "rows"}`
       : tab === "joined"
-        ? `joined:${joinedRecords.length === 0 ? "empty" : "rows"}`
+        ? `joined:${joinedFilter}:${joinedSearch}:${joinedRecords.length === 0 ? "empty" : "rows"}`
         : "raised";
 
   return (
@@ -280,10 +270,19 @@ function History({ user }: { user: SessionUser }) {
           refreshable
           title="红包记录"
           description={
-            totals ? (
-              <RollingText
-                text={`已发 ${totals.initiatedCount} 个，发出 ${totals.sentAmount} LDC · 参与过 ${totals.participatedCount} 个，领到 ${totals.receivedAmount} LDC`}
-              />
+            // The counts are the tabs'; nothing yet, nothing to add up.
+            totals && moved ? (
+              <>
+                <span className="inline-block">
+                  <Term term="发出合计">发出</Term>{" "}
+                  <RollingText text={amountText(totals.sentAmount)} />
+                </span>
+                {" · "}
+                <span className="inline-block">
+                  <Term term="领到合计">领到</Term>{" "}
+                  <RollingText text={amountText(totals.receivedAmount)} />
+                </span>
+              </>
             ) : undefined
           }
         />
@@ -310,37 +309,110 @@ function History({ user }: { user: SessionUser }) {
                 : []),
             ]}
           />
-          {/* Only what this account sent has states: its own line, opening
-              and closing with the tab. */}
-          <Reveal show={tab === "sent" && counts.all > 0}>
-            <Segmented
-              size="sm"
-              label="状态筛选"
-              value={filter}
-              onChange={setFilter}
-              options={[
-                { value: "all", label: "全部", count: counts.all },
-                { value: "active", label: "进行中", count: counts.active },
-                { value: "draft", label: "草稿", count: counts.draft },
-                { value: "ended", label: "已结束", count: counts.finished },
-              ]}
+          {/* 我加注的 has no states: the line opens and closes with the tab. */}
+          <Reveal
+            show={
+              tab === "sent"
+                ? (totals?.initiatedCount ?? 0) > 0
+                : tab === "joined" && (totals?.participatedCount ?? 0) > 0
+            }
+          >
+            {lined === "joined" ? (
+              <Segmented<JoinedFilter>
+                size="sm"
+                label="状态筛选"
+                value={joinedFilter}
+                onChange={setFilter}
+                options={[
+                  { value: "all", label: "全部", count: joinedCounts.all },
+                  {
+                    value: "active",
+                    label: "进行中",
+                    count: joinedCounts.active,
+                  },
+                  {
+                    value: "ended",
+                    label: "已结束",
+                    count: joinedCounts.finished,
+                  },
+                  ...(waitingCount > 0 || joinedFilter === "waiting"
+                    ? [
+                        {
+                          value: "waiting" as const,
+                          label: "还没到账",
+                          // Of them all, not of what a search found.
+                          count: joinedSearch ? undefined : waitingCount,
+                        },
+                      ]
+                    : []),
+                ]}
+              />
+            ) : (
+              <Segmented<SentFilter>
+                size="sm"
+                label="状态筛选"
+                value={sentFilter}
+                onChange={setFilter}
+                options={[
+                  { value: "all", label: "全部", count: sentCounts.all },
+                  {
+                    value: "active",
+                    label: "进行中",
+                    count: sentCounts.active,
+                  },
+                  { value: "draft", label: "草稿", count: sentCounts.draft },
+                  {
+                    value: "ended",
+                    label: "已结束",
+                    count: sentCounts.finished,
+                  },
+                ]}
+              />
+            )}
+          </Reveal>
+          <Reveal
+            show={
+              tab !== "raised" &&
+              (search.came ||
+                ((tab === "sent"
+                  ? totals?.initiatedCount
+                  : totals?.participatedCount) ?? 0) > SEARCH_ABOVE)
+            }
+          >
+            <ListSearch
+              search={search}
+              label="搜索红包记录"
+              placeholder={
+                lined === "joined"
+                  ? "搜索标题、红包作者或红包链接"
+                  : "搜索标题或红包链接"
+              }
+              found={
+                query.data && !query.isPlaceholderData
+                  ? tab === "sent"
+                    ? sentTotal
+                    : joinedTotal
+                  : null
+              }
             />
           </Reveal>
         </div>
         <ResultLoad id={shown} load={resultOf(query)}>
           {tab === "sent" ? (
-            sentRecords.length === 0 ? (
+            sentRecords.length === 0 && sentSearch ? (
+              <NothingFound filtered={sentFilter !== "all"} />
+            ) : sentRecords.length === 0 ? (
               <EmptyNote
                 title={
-                  counts.all === 0 ? "还没有发过红包" : "没有符合条件的红包"
+                  sentCounts.all === 0 ? "还没有发过红包" : "没有符合条件的红包"
                 }
                 text={
-                  counts.all === 0
+                  sentCounts.all === 0
                     ? "发一个试试：填好奖励和口令，开放后把链接发到帖子里。"
                     : "换个筛选看看。"
                 }
                 action={
-                  counts.all === 0 ? (
+                  sentCounts.all === 0 ? (
                     <Button
                       variant="primary"
                       onClick={() => void leaveTo({ to: "/new" })}
@@ -360,7 +432,11 @@ function History({ user }: { user: SessionUser }) {
                     ))}
                   </AnimatePresence>
                 </Panel>
-                <LazyListEnd list={list} done={`共 ${sentTotal} 个`} />
+                <LazyListEnd
+                  // A search always says how many it found.
+                  list={sentSearch ? { ...list, paged: true } : list}
+                  done={`${sentSearch ? "找到" : "共"} ${sentTotal} 个`}
+                />
               </>
             )
           ) : tab === "raised" ? (
@@ -374,6 +450,15 @@ function History({ user }: { user: SessionUser }) {
               </Panel>
               <LazyListEnd list={list} done={`共 ${raisedCount} 笔`} />
             </>
+          ) : joinedRecords.length === 0 && joinedSearch ? (
+            <NothingFound filtered={joinedFilter !== "all"} />
+          ) : joinedRecords.length === 0 && joinedCounts.all > 0 ? (
+            <EmptyNote
+              title={
+                joinedFilter === "waiting" ? "都已到账" : "没有符合条件的红包"
+              }
+              text="换个筛选看看。"
+            />
           ) : joinedRecords.length === 0 ? (
             <EmptyNote
               title="还没有参与过红包"
@@ -397,7 +482,10 @@ function History({ user }: { user: SessionUser }) {
                   ))}
                 </AnimatePresence>
               </Panel>
-              <LazyListEnd list={list} done={`共 ${joinedTotal} 个`} />
+              <LazyListEnd
+                list={joinedSearch ? { ...list, paged: true } : list}
+                done={`${joinedSearch ? "找到" : "共"} ${joinedTotal} 个`}
+              />
             </>
           )}
         </ResultLoad>

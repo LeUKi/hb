@@ -57,6 +57,8 @@ const summary: AccountHistorySummary = {
   participatedCount: 2,
   sentAmount: "11.00",
   receivedAmount: "3.54",
+  pendingAmount: "3.00",
+  pendingCount: 2,
 };
 
 function sent(
@@ -156,8 +158,22 @@ async function mockHistory(page: Page) {
       } satisfies ActivityList,
     });
   });
-  await page.route("**/api/me/participations?**", (route) =>
-    route.fulfill({
+  await page.route("**/api/me/participations?**", (route) => {
+    const search = new URL(route.request().url()).searchParams;
+    statuses.push(
+      `joined:${search.get("payout") ?? search.get("status") ?? ""}`,
+    );
+    // All paid by the time 还没到账 is asked for.
+    if (search.get("payout"))
+      return route.fulfill({
+        json: {
+          items: [],
+          nextCursor: null,
+          total: 0,
+          statusCounts: { ...statusCounts, all: 4, draft: 0 },
+        } satisfies ParticipationList,
+      });
+    return route.fulfill({
       json: {
         items: [
           {
@@ -218,16 +234,40 @@ async function mockHistory(page: Page) {
               },
               registeredAt: new Date(Date.now() - 2 * hour).toISOString(),
               status: "registered",
-              drawAt: null,
+              drawAt: tomorrowAt20().toISOString(),
               claim: null,
+            },
+          },
+          {
+            kind: "claim",
+            claim: {
+              id: "claim-3",
+              activity: {
+                id: "77777777-7777-4777-8777-777777777777",
+                title: "商户没钱了",
+                status: "active",
+                author,
+              },
+              rewardType: "ldc",
+              claimedAt: new Date(Date.now() - 4 * hour).toISOString(),
+              amount: "2.00",
+              payment: {
+                id: "payment-3",
+                mode: "real",
+                status: "waiting",
+                reason: "funds",
+                confirmedAt: null,
+                fundsStopAt: tomorrowAt20().toISOString(),
+              },
             },
           },
         ],
         nextCursor: null,
-        total: 3,
+        total: 4,
+        statusCounts: { ...statusCounts, all: 4, draft: 0 },
       } satisfies ParticipationList,
-    }),
-  );
+    });
+  });
   return statuses;
 }
 
@@ -441,25 +481,30 @@ test.describe("红包记录", () => {
     await expect(records).toHaveAttribute("aria-current", "page");
   });
 
-  test("我发的：合计、状态筛选（已结束含已归档）和行", async ({ page }) => {
+  test("我发的：合计、状态筛选（已结束写怎么结束的）和行", async ({ page }) => {
     await mockSession(page, viewer);
     const statuses = await mockHistory(page);
     await openApp(page, "/history");
+    // What each adds up is explained where it stands.
+    const totals = page.locator("main header");
+    await expect(totals).toContainText(/发出.* 11\.00 LDC · 领到.* 3\.54 LDC/);
     await expect(
-      page.getByText("已发 3 个，发出 11.00 LDC · 参与过 2 个，领到 3.54 LDC"),
-    ).toBeVisible();
+      totals.getByRole("button", { name: "领到" }),
+    ).toHaveAccessibleDescription(/^你领取和中奖的合计/);
     await expect(page.getByText("还没开放，拿到链接的人能看到")).toBeVisible();
-    // 代码判定 with a pool: how many people got something, then what is
+    // 代码判定 with a pool: how many people got something, and what is
     // left (the 奖池 named just before).
-    await expect(
-      page.getByRole("listitem").filter({ hasText: "猜数字" }),
-    ).toContainText("代码判定 · 20.00 LDC 奖池 · 已领 8 人 · 还剩 12.00 LDC");
+    const code = page.getByRole("listitem").filter({ hasText: "猜数字" });
+    await expect(code).toContainText("代码判定 · 20.00 LDC 奖池 · 已领 8 人");
+    await expect(code).toContainText("还剩 12.00 LDC");
     // 定时开放: 待开放 and when; one that did not open says why.
     const timed = page.getByRole("listitem").filter({ hasText: "明晚的红包" });
     await expect(timed).toContainText("待开放");
     await expect(timed).toContainText("明天 20:00 开放");
+    const failed = page.getByRole("listitem").filter({ hasText: "没开成的" });
+    await expect(failed).toContainText("定时开放没有成功");
     await expect(
-      page.getByText("定时开放没有成功：🐟额可用不够"),
+      failed.getByText("🐟额可用不够", { exact: true }),
     ).toBeVisible();
     // Each opened 红包 has its 名单 (opened in place); a draft has nobody yet.
     await expect(
@@ -474,9 +519,118 @@ test.describe("红包记录", () => {
     ).toBeVisible();
     await filter.getByRole("button", { name: /已结束/ }).click();
     await expect(page.getByText("旧红包")).toBeVisible();
-    await expect(page.getByText("已归档")).toBeVisible();
+    // However long ago, how it ended (07 §3), not 已归档.
+    await expect(page.getByText("已过期")).toBeVisible();
     expect(statuses).toContain("finished");
     await expect(page).toHaveURL(/filter=ended/);
+  });
+
+  test("我发的：暂停和没到账的付款写在行里，图标上下对齐，手机上最后一行放得下", async ({
+    page,
+  }) => {
+    await mockSession(page, viewer);
+    await mockHistory(page);
+    const row = (n: number, title: string, extra: Partial<ActivitySummary>) =>
+      sent(`${n}0000000-1111-4111-8111-111111111111`, title, {
+        totalCount: 1000,
+        claimedCount: 999,
+        ...extra,
+      });
+    const items = [
+      row(1, "口令直发", { openPayments: 3 }),
+      row(2, "口令鱼额", { funding: "balance" }),
+      row(3, "直接直发", {
+        participationMode: "direct",
+        fundsPaused: { stopAt: tomorrowAt20().toISOString() },
+      }),
+      row(4, "直接鱼额", {
+        participationMode: "direct",
+        funding: "balance",
+        claimsPaused: "judge",
+      }),
+      row(5, "奖池很大", {
+        participationMode: "code",
+        totalCount: 200_000,
+        claimedCount: 8,
+        poolLeft: "1888.88",
+        reward: { mode: "code", totalAmount: "2000.00" },
+      }),
+    ];
+    await page.route("**/api/me/activities?**", (route) =>
+      route.fulfill({
+        json: {
+          items,
+          nextCursor: null,
+          total: items.length,
+          statusCounts,
+        } satisfies ActivityList,
+      }),
+    );
+    await openApp(page, "/history");
+    const of = (title: string) =>
+      page.getByRole("listitem").filter({ hasText: title });
+    await expect(of("口令直发")).toContainText("3 笔付款卡住了 · ");
+    await expect(of("口令鱼额")).toContainText("🐟额 · 固定均分");
+    await expect(of("口令鱼额")).not.toContainText("付款未完成");
+    await expect(of("直接直发")).toContainText("领取已暂停");
+    await expect(of("直接直发")).toContainText(
+      "商户余额不足，明天 20:00 前补足会自动恢复",
+    );
+    await expect(of("直接鱼额")).toContainText("判定器连续出错，已暂停领取");
+    // Held up payments: their list opens on 未完成.
+    await expect(
+      page.getByRole("link", { name: "付款记录「口令直发」" }),
+    ).toHaveAttribute("href", /\/🧾\?filter=open$/);
+    const x = async (name: string) =>
+      (await page.getByLabel(name).boundingBox())?.x;
+    const across = async () => {
+      // 编辑, 尝试统计, 名单, 付款记录: each in one column, whichever a 红包 has.
+      const edit = await x("编辑红包「口令直发」");
+      const roster = await x("名单「口令直发」");
+      const stats = await x("尝试统计「口令直发」");
+      const payments = await x("付款记录「口令直发」");
+      const inOrder = [edit, stats, roster, payments];
+      expect(inOrder).toEqual(
+        [...inOrder].sort((a, b) => Number(a) - Number(b)),
+      );
+      expect(await x("名单「口令鱼额」")).toBe(roster);
+      expect(await x("尝试统计「口令鱼额」")).toBe(stats);
+      expect(await x("名单「直接直发」")).toBe(roster);
+      expect(await x("付款记录「直接直发」")).toBe(payments);
+      expect(await x("编辑红包「直接鱼额」")).toBe(edit);
+      expect(await x("名单「直接鱼额」")).toBe(roster);
+      expect(await x("判定记录「奖池很大」")).toBe(stats);
+    };
+    await across();
+    // In a wide one the number is under the title's line, not beside it.
+    const title = await of("口令直发")
+      .getByText("口令直发", { exact: true })
+      .boundingBox();
+    const claimed = await of("口令直发")
+      .getByText("已领 999 / 1000 份")
+      .boundingBox();
+    if (!title || !claimed) throw new Error("No row");
+    expect(claimed.y).toBeGreaterThanOrEqual(title.y + title.height - 1);
+    // In a narrow window the longest numbers stand left of four icons.
+    await page.setViewportSize({ width: 360, height: 760 });
+    // Read one after another: not while the window is still settling.
+    await expect(across).toPass({ timeout: 5000 });
+    for (const [title, text, icon] of [
+      ["口令直发", "已领 999 / 1000 份", "编辑红包「口令直发」"],
+      ["奖池很大", "还剩 1,888.88 LDC", "编辑红包「奖池很大」"],
+    ] as const) {
+      const number = await of(title).getByText(text).boundingBox();
+      const first = await page.getByLabel(icon).boundingBox();
+      if (!number || !first) throw new Error("No last line");
+      expect(number.x + number.width).toBeLessThanOrEqual(first.x);
+      expect(number.y).toBeGreaterThanOrEqual(first.y);
+      expect(number.y + number.height).toBeLessThanOrEqual(
+        first.y + first.height,
+      );
+    }
+    // The row is a link to the 红包.
+    await page.getByRole("link", { name: /^口令直发/ }).click();
+    await expectPath(page, `/🧧/${encodeActivityEmoji(items[0]?.id ?? "")}`);
   });
 
   test("我参与的：金额、发放状态和报名结果", async ({ page }) => {
@@ -493,6 +647,226 @@ test.describe("红包记录", () => {
     await expect(page.getByText("已发放")).toBeVisible();
     await expect(page.getByText("小满的红包 · 直接报名")).toBeVisible();
     await expect(page.getByText("已报名", { exact: true })).toBeVisible();
+    // Signed up: when to come back for the result.
+    await expect(page.getByText("明天 20:00 开奖")).toBeVisible();
+    // One held up says why under its row, whole on a phone too.
+    await page.setViewportSize({ width: 360, height: 760 });
+    const why = page.getByText(
+      "红包作者的商户余额不足，系统会重试到明天 20:00。",
+      { exact: true },
+    );
+    await expect(why).toBeVisible();
+    // There the amount is level with the title: the line under them has the
+    // width to stay one line.
+    await expect(async () => {
+      const title = await page
+        .getByText("读书会红包", { exact: true })
+        .boundingBox();
+      const amount = await page.getByText("+3.54").boundingBox();
+      const how = await page.getByText("小满的红包 · 用口令领取").boundingBox();
+      if (!title || !amount || !how) throw new Error("No row");
+      expect(
+        Math.abs(title.y + title.height / 2 - amount.y - amount.height / 2),
+      ).toBeLessThan(2);
+      expect(how.height).toBeLessThan(title.height * 1.5);
+    }).toPass({ timeout: 5000 });
+    expect(
+      await why.evaluate(
+        (line) =>
+          line.scrollWidth <= line.clientWidth &&
+          line.scrollHeight <= line.clientHeight,
+      ),
+    ).toBe(true);
+  });
+});
+
+test.describe("红包记录打开时的页签", () => {
+  test("只参与过的人先看到我参与的，没有合计时不写；换过的页签写进地址", async ({
+    page,
+  }) => {
+    await mockSession(page, viewer);
+    await mockHistory(page);
+    await page.route("**/api/me/history-summary", (route) =>
+      route.fulfill({
+        json: {
+          initiatedCount: 0,
+          participatedCount: 4,
+          sentAmount: "0.00",
+          receivedAmount: "0.00",
+        } satisfies AccountHistorySummary,
+      }),
+    );
+    await openApp(page, "/history");
+    await expect(page.getByText("读书会红包")).toBeVisible();
+    await expect(
+      page.getByRole("button", { name: /我参与的/ }),
+    ).toHaveAttribute("aria-pressed", "true");
+    await expect(page.locator("main header")).not.toContainText("LDC");
+    await page.getByRole("button", { name: /我发的/ }).click();
+    await expect(page).toHaveURL(/\?tab=sent$/);
+    await page.reload();
+    await expect(page.getByRole("button", { name: /我发的/ })).toHaveAttribute(
+      "aria-pressed",
+      "true",
+    );
+  });
+});
+
+test.describe("红包记录的筛选", () => {
+  test("我参与的也有状态筛选；没到账的单独一项，都到了这样写", async ({
+    page,
+  }) => {
+    await mockSession(page, viewer);
+    const statuses = await mockHistory(page);
+    // 草稿 is 我发的's alone: here it is 全部.
+    await openApp(page, "/history?tab=joined&filter=draft");
+    const filter = page.getByRole("group", { name: "状态筛选" });
+    await expect(filter.getByRole("button")).toHaveText([
+      /全部\s*4/,
+      /进行中\s*1/,
+      /已结束\s*1/,
+      /还没到账\s*2/,
+    ]);
+    await expect(filter.getByRole("button", { name: /全部/ })).toHaveAttribute(
+      "aria-pressed",
+      "true",
+    );
+    expect(statuses).toContain("joined:all");
+    await filter.getByRole("button", { name: /已结束/ }).click();
+    await expect(page).toHaveURL(/tab=joined&filter=ended$/);
+    await expect.poll(() => statuses).toContain("joined:finished");
+    await filter.getByRole("button", { name: /还没到账/ }).click();
+    await expect(page).toHaveURL(/filter=waiting$/);
+    await expect(page.getByText("都已到账")).toBeVisible();
+    // While it is chosen its number is its own list's: none left.
+    await expect(
+      filter.getByRole("button", { name: /^还没到账\s*0$/ }),
+    ).toBeVisible();
+    await expect(page.getByText("换个筛选看看。")).toBeVisible();
+    expect(statuses).toContain("joined:waiting");
+    // 我发的 has no 还没到账: its 全部.
+    const before = statuses.length;
+    await page.getByRole("button", { name: /我发的/ }).click();
+    await expect(
+      page.getByRole("link", { name: /^周末红包/ }).first(),
+    ).toBeVisible();
+    await expect(filter.getByRole("button", { name: /全部/ })).toHaveAttribute(
+      "aria-pressed",
+      "true",
+    );
+    expect(statuses.slice(before).every((status) => status === "all")).toBe(
+      true,
+    );
+  });
+});
+
+test.describe("红包记录的搜索", () => {
+  test("超过 20 个才有搜索框：按标题找，词写进地址，没找到时这样写", async ({
+    page,
+  }) => {
+    await mockSession(page, viewer);
+    await mockHistory(page);
+    await page.route("**/api/me/history-summary", (route) =>
+      route.fulfill({
+        json: { ...summary, initiatedCount: 25, participatedCount: 20 },
+      }),
+    );
+    const asked: string[] = [];
+    const rows = ["周末红包", "周末聚会", "猜数字"].map((title, index) =>
+      sent(`${index + 1}1111111-1111-4111-8111-111111111111`, title),
+    );
+    await page.route("**/api/me/activities?**", (route) => {
+      const q = new URL(route.request().url()).searchParams.get("q") ?? "";
+      asked.push(q);
+      const items = rows.filter((row) => row.title.includes(q));
+      return route.fulfill({
+        json: {
+          items,
+          nextCursor: null,
+          total: items.length,
+          statusCounts: { ...statusCounts, draft: 0, all: items.length },
+        } satisfies ActivityList,
+      });
+    });
+    await openApp(page, "/history?tab=joined");
+    const box = page.getByRole("searchbox", { name: "搜索红包记录" });
+    // 20 are one batch: looked through at a glance.
+    await expect(page.getByText("读书会红包")).toBeVisible();
+    await expect(box).toHaveCount(0);
+    await page.getByRole("button", { name: /我发的/ }).click();
+    await expect(box).toBeVisible();
+    const rowsShown = page.locator("main li");
+    await expect(rowsShown).toHaveCount(3);
+    await box.fill("周末");
+    await expect(rowsShown).toHaveCount(2);
+    await expect(page.getByText("猜数字")).toHaveCount(0);
+    // The filter counts what it found.
+    await expect(
+      page.getByRole("button", { name: /^全部\s*2$/ }),
+    ).toBeVisible();
+    await expect(page).toHaveURL(new RegExp(`q=${encodeURIComponent("周末")}`));
+    // How many: at the list's end, and said to a screen reader.
+    await expect(page.getByText("找到 2 个").last()).toBeVisible();
+    await expect(page.getByRole("status").getByText("找到 2 个")).toHaveCount(
+      1,
+    );
+    // Letters on their way to 汉字 are not searched for.
+    await box.dispatchEvent("compositionstart");
+    await box.fill("周末ju");
+    await page.waitForTimeout(500);
+    expect(asked).not.toContain("周末ju");
+    await box.fill("周末聚");
+    await box.dispatchEvent("compositionend");
+    await expect(rowsShown).toHaveCount(1);
+    // Kept with the filter, over a reload too.
+    await box.fill("没有");
+    await expect(page.getByText("没有找到相关的红包")).toBeVisible();
+    await expect(page.getByText("换个词再搜。")).toBeVisible();
+    await page
+      .getByRole("group", { name: "状态筛选" })
+      .getByRole("button", { name: /进行中/ })
+      .click();
+    // One, once the note before it has faded out.
+    await expect(page.getByText("换个词，或者换个筛选看看。")).toHaveCount(1);
+    // Opened anew, and waited for until it can be typed in.
+    await openApp(page, page.url());
+    await expect(box).toHaveValue("没有");
+    await expect(page.getByText("没有找到相关的红包")).toBeVisible();
+    // A page still coming in takes no keys; a click waits for it.
+    await box.click();
+    await box.fill("");
+    await expect(rowsShown).toHaveCount(3);
+    await expect(page).not.toHaveURL(/q=/);
+    // Searched for here, it stays on 我参与的 too, whose 20 have none: also
+    // emptied, with who is typing still in it. What comes next is not the
+    // old words again.
+    await box.fill("周末");
+    await expect(rowsShown).toHaveCount(2);
+    await page.getByRole("button", { name: /我参与的/ }).click();
+    await expect(page.getByRole("link", { name: /读书会红包/ })).toBeVisible();
+    await box.click();
+    await box.fill("");
+    await expect(page).not.toHaveURL(/q=/);
+    await page.waitForTimeout(400);
+    await expect(box).toBeFocused();
+    await page.getByRole("button", { name: /我发的/ }).click();
+    await expect(rowsShown).toHaveCount(3);
+    asked.length = 0;
+    await box.fill("猜数");
+    await expect(rowsShown).toHaveCount(1);
+    expect(asked.filter((words) => words !== "")).toEqual(["猜数"]);
+    await box.fill("");
+    await expect(rowsShown).toHaveCount(3);
+    // Typed, and a 红包 opened before it was searched for: its page's address
+    // gets none of it. Its row is found first: 0.3 s on, the list has gone.
+    const row = await page
+      .getByRole("link", { name: /^周末红包/ })
+      .elementHandle();
+    await box.fill("猜");
+    await row?.evaluate((link) => (link as HTMLElement).click());
+    await expectPath(page, `/🧧/${encodeActivityEmoji(rows[0]?.id ?? "")}`);
+    await page.waitForTimeout(500);
+    expect(new URL(page.url()).search).toBe("");
   });
 });
 
@@ -598,7 +972,9 @@ test.describe("账号资料", () => {
     await openApp(page, "/me");
     await expect(page.getByText(viewer.id)).toBeVisible();
     // The often used first, 资料 after them (2026-10-28).
+    // What needs doing goes over them, only while there is something.
     await expect(page.locator("main h2")).toHaveText([
+      "需要处理",
       "红包",
       "打赏",
       "LDC 商户",
@@ -608,7 +984,8 @@ test.describe("账号资料", () => {
     ]);
     const tips = page.getByRole("region", { name: "打赏" });
     await expect(tips).toContainText("1 张在用");
-    await expect(tips).toContainText("6 次 · 58 LDC");
+    await expect(tips).toContainText("58 LDC");
+    await expect(tips).toContainText("6 次");
     await expect(tips).toContainText("LDC 商户的密钥还没通过检查");
     await expect(tips.getByRole("link", { name: /我的打赏/ })).toHaveAttribute(
       "href",

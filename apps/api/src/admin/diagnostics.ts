@@ -1,6 +1,15 @@
 // The thresholds are the contracts', so the 站长's pages name the same ones
 // (sweep 2026-11-21).
-import { ADMIN_DIAGNOSTIC_THRESHOLDS } from "@hb/contracts";
+import {
+  ADMIN_DIAGNOSTIC_THRESHOLDS,
+  type AdminJobRun,
+  type AdminJobState,
+} from "@hb/contracts";
+import {
+  isUnfinished,
+  JOB_FAILURE_KEPT_MS,
+  parseJobReason,
+} from "../runtime/job-reason";
 
 export const ADMIN_RUNTIME_BLOCKERS = {
   appEnv: "APP_ENV",
@@ -20,24 +29,54 @@ type QueueDiagnostics = {
   }>;
 };
 
-export function isAdminMaintenanceStale(
-  row: {
-    status: string;
-    started_at?: number | null;
-    startedAt?: number | null;
-    finished_at?: number | null;
-    finishedAt?: number | null;
-  },
+/** One row of maintenance_runs. */
+export type MaintenanceRow = {
+  job: string;
+  started_at: number;
+  finished_at: number | null;
+  status: string;
+  reason: string | null;
+};
+
+/**
+ * How a job goes (AdminJobState): the state 概览 shows, and since when. No
+ * run for too long comes first, whatever the last one came to: with the
+ * timer stopped, one that happened to fail last is no trouble of its own.
+ * One that failed is still failing while it runs again, and one that never
+ * ends is told by what each new run writes down (job-reason.ts): its times
+ * are the new run's, minutes old at most.
+ */
+export function maintenanceState(
+  row: Omit<MaintenanceRow, "job">,
   now: number,
-) {
-  if (row.status === "failed") return true;
-  const finishedAt = row.finished_at ?? row.finishedAt ?? null;
-  const startedAt = row.started_at ?? row.startedAt ?? null;
-  const reference = finishedAt ?? startedAt;
-  return (
-    typeof reference === "number" &&
-    now - reference > ADMIN_DIAGNOSTIC_THRESHOLDS.maintenanceStaleMs
-  );
+): { state: AdminJobState; since: number | null } {
+  const { failure, failing, unfinishedSince } = parseJobReason(row.reason);
+  const seen = row.finished_at ?? row.started_at;
+  if (now - seen > ADMIN_DIAGNOSTIC_THRESHOLDS.maintenanceStaleMs)
+    return { state: "late", since: seen };
+  if (row.status === "failed" || (row.status === "running" && failing))
+    return { state: "failed", since: failure?.at ?? seen };
+  if (isUnfinished(row.reason, now))
+    return { state: "unfinished", since: unfinishedSince };
+  return { state: "ok", since: null };
+}
+
+export function adminJobRun(row: MaintenanceRow, now: number): AdminJobRun {
+  const { failure } = parseJobReason(row.reason);
+  const { state, since } = maintenanceState(row, now);
+  const told =
+    failure &&
+    (state === "failed" ||
+      row.status === "failed" ||
+      (failure.at !== null && now - failure.at < JOB_FAILURE_KEPT_MS));
+  return {
+    job: row.job,
+    state,
+    since,
+    startedAt: row.started_at,
+    finishedAt: row.finished_at,
+    failure: told ? failure : null,
+  };
 }
 
 export function adminDiagnosticQueries(now: number) {
@@ -165,21 +204,17 @@ export function adminDiagnosticWarnings(
   )
     warnings.push("OUTBOX_WAIT_OVER_TEN_MINUTES");
   if (
-    data.maintenance?.some(
-      (row) =>
-        isAdminMaintenanceStale(
-          {
-            status: String(row.status),
-            started_at:
-              typeof row.started_at === "number" ? row.started_at : undefined,
-            finished_at:
-              typeof row.finished_at === "number" ? row.finished_at : undefined,
-          },
-          now,
-        ) ||
-        Number(row.finished_age_seconds) >
-          ADMIN_DIAGNOSTIC_THRESHOLDS.maintenanceStaleMs / 1000,
-    )
+    data.maintenance?.some((row) => {
+      const time = (value: unknown) =>
+        typeof value === "number" ? value : null;
+      const run = {
+        status: String(row.status),
+        started_at: time(row.started_at) ?? now,
+        finished_at: time(row.finished_at),
+        reason: typeof row.reason === "string" ? row.reason : null,
+      };
+      return maintenanceState(run, now).state !== "ok";
+    })
   )
     warnings.push("MAINTENANCE_FAILED_OR_STALE");
   if (queues?.observations.some((item) => item.status === "unknown"))

@@ -105,13 +105,13 @@ export function TryJudge({
           aria-expanded={open}
           aria-controls={panel}
           onClick={() => setOpen(!open)}
-          className="flex min-h-11 items-center gap-2 px-3.5 text-left text-sm"
+          className="flex min-h-11 items-center gap-2 px-3.5 py-2.5 text-left text-sm"
         >
           <ChevronRight
             className={`size-4 text-ink-3 transition-transform ${open ? "rotate-90" : ""}`}
             aria-hidden="true"
           />
-          <span className="font-medium text-ink">试一试</span>
+          <span className="shrink-0 font-medium text-ink">试一试</span>
           <span className="text-ink-3">
             · 按现在的参数判定一次，不发奖励，也不记录
           </span>

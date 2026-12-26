@@ -908,6 +908,15 @@ export type ActivityHistoryFilters = {
   type?: ActivityRewardFilter;
   /** finished: ended or archived (已结束 includes 已归档). */
   status?: ActivityStatus | "all" | "finished";
+  /**
+   * Part of a 红包's name (我参与的: or of its 红包作者's), or a pasted link of
+   * a 红包 or of the post it is in.
+   */
+  q?: string;
+};
+/** 我参与的 only: `waiting` keeps the rewards still on their way (还没到账). */
+export type ParticipationFilters = ActivityHistoryFilters & {
+  payout?: "waiting";
 };
 /** A public projection summarizes LDC amounts without exposing custom amount arrays. */
 export type ActivityRewardSummary = {
@@ -930,7 +939,30 @@ export type AccountHistorySummary = {
   receivedAmount: string;
   /** Its own 加注 (docs/raise-design.md §3.6): 我加注的, shown from the first. */
   raisedCount?: number;
+  /**
+   * Of receivedAmount, the LDC not in its Credit account yet: paused,
+   * queued or being checked. What failed for good is in neither.
+   */
+  pendingAmount?: string;
+  /** Rewards still on their way to it, LDC and 三方积分 (我参与的's 还没到账). */
+  pendingCount?: number;
+  /** This calendar month's part of sentAmount and receivedAmount (UTC+8). */
+  sentThisMonth?: string;
+  receivedThisMonth?: string;
 };
+
+/**
+ * Why a 红包 ended, as stored when it did (activities.end_reason): the pages
+ * say it from here instead of guessing from its clock and its shares.
+ */
+export type ActivityEndReason =
+  | "exhausted"
+  | "expired"
+  | "manual"
+  | "judge"
+  | "stopped"
+  | "funds"
+  | "points";
 
 export type ActivityAuthor = PublicUserProfile & {
   id: string;
@@ -1097,6 +1129,22 @@ export type ActivitySummary = {
    * (docs/payout-stop-design.md §1).
    */
   fundsStopped?: true;
+  /** Once it ended: why. Absent until then, and before the sweep saw it. */
+  endReason?: ActivityEndReason;
+  /** 代码判定, protocol 5: over, and everyone's share is still being settled. */
+  settling?: true;
+  /** As PublicActivity's: running, and its claims wait for its merchant. */
+  fundsPaused?: { stopAt: string };
+  /**
+   * Running, and its claims wait for another reason: its code failed five
+   * times running, or its 三方积分 is paused or gone.
+   */
+  claimsPaused?: "judge" | "points";
+  /**
+   * Payments of its claims that are held up (no balance, the day's limit, a
+   * refused 密钥, or over ten minutes old), for 我发的; absent when none.
+   */
+  openPayments?: number;
   /** 定时开放 (docs/scheduled-opening-design.md): a draft opening then. */
   scheduledOpenAt?: string;
   /** Its last timing did not open it: when, and why in words. */
@@ -1180,6 +1228,8 @@ export type PublicActivity = {
    * (docs/payout-stop-design.md §1).
    */
   fundsStopped?: true;
+  /** Once it ended: why. Absent until then, and before the sweep saw it. */
+  endReason?: ActivityEndReason;
   /**
    * Open, and its merchant's Credit balance ran short: claims and sign-ups
    * wait; at stopAt (ISO) it ends if still short (payout-stop §6).
@@ -1362,8 +1412,16 @@ export type ActivityPaymentTargetList = {
 };
 /** One payment of the account's 红包, across all of them (/payments). */
 export type AccountPayment = ActivityPaymentTarget & { merchantId: string };
-/** A 红包 heading its payments: what it is, and what it has paid out. */
-export type AccountPaymentGroup = ActivitySummary & { confirmedAmount: string };
+/**
+ * A 红包 heading its payments: what it is, and how far its payments are,
+ * whatever the filter or the search.
+ */
+export type AccountPaymentGroup = ActivitySummary & {
+  confirmedAmount: string;
+  confirmedCount: number;
+  openCount: number;
+  failedCount: number;
+};
 export type AccountPaymentSummary = {
   confirmedAmount: string;
   confirmedCount: number;
@@ -1382,12 +1440,23 @@ export type AccountPaymentSummary = {
   /** Waiting for its sender to update the original order's key. */
   repairableCount: number;
   firstRepairableId: string | null;
+  /** Whose the open payments are: one of these paused holds them back. */
+  openMerchantIds: string[];
 };
-export type AccountPaymentFilter = "all" | "open" | "confirmed" | "failed";
+/** attention: those `attentionCount` counts (发放异常). */
+export type AccountPaymentFilter =
+  | "all"
+  | "open"
+  | "attention"
+  | "confirmed"
+  | "failed";
+/** The longest search the payments take. */
+export const ACCOUNT_PAYMENT_SEARCH_MAX = 128;
 /**
  * Payments grouped by 红包: the 红包 with the latest payment first, each
  * one's payments newest first, 20 at a time (a group may go on in the next
- * page). The summary covers every payment in scope, whatever the filter.
+ * page). The summary covers every payment in scope, whatever the filter or
+ * the search; `total` counts what the list holds.
  */
 export type AccountPaymentList = {
   items: AccountPayment[];
@@ -1637,6 +1706,33 @@ export type AuthorRegistrationList = {
   items: AuthorRegistration[];
   nextCursor: string | null;
 };
+/** So many payouts, and what they come to. */
+export type PayoutTotal = { count: number; amount: string };
+/**
+ * 发放情况: what a 红包 has paid out so far, on its sender's own page
+ * (docs/redesign/05-hongbao.md §3). 自领 is in none of it: nothing is sent.
+ */
+export type ActivityPayoutSummary = {
+  /** Reached the claimant; a 🐟额红包's shares do as they are taken. */
+  confirmed: PayoutTotal;
+  /** 未完成, as 付款记录 counts them: on their way, held or stopped. */
+  open: PayoutTotal;
+  failed: PayoutTotal;
+  /** Of the open ones, how many still move by themselves (live.ts). */
+  moving: number;
+  /** Of the open ones: held as the merchant's Credit balance is short. */
+  held?: PayoutTotal & { stopAt: string };
+  /** Of the failed ones: ended after three days short (payout-stop §1). */
+  stopped?: PayoutTotal;
+  /**
+   * A 🐟额红包: what was not given to anyone else. Once over it is all back
+   * in the sender's 🐟额 (returned), the share they took themselves too.
+   */
+  left?: { amount: string; returned: boolean };
+  /** People so far, for a 模糊 红包's sender: nobody else reads them. */
+  claimed: number;
+  registered: number | null;
+};
 export type AuthorClaim = Omit<ClaimDetail, "afterClaimInfo" | "judge"> & {
   /** 代码判定: as the claimant's, with what the code asked when it was pulled in. */
   judge?: NonNullable<ClaimDetail["judge"]> & { asked?: string };
@@ -1666,14 +1762,23 @@ export type PublicRecipient = PublicUserProfile & {
   /** Taken with a 个人令牌 (docs/personal-token-design.md §8). */
   token?: true;
 };
-/** Always public (redesign 06 §2), oldest first (06 §3). */
+/**
+ * Always public (redesign 06 §2), oldest first (06 §3); a drawn 限时开奖's
+ * winners best prize first (05 §7).
+ */
 export type PublicRecipientList = {
   items: PublicRecipient[];
   nextCursor: string | null;
   /** First page: how many took theirs with a 个人令牌. */
   tokens?: number;
+  /** 手气王 / 手气亡 over the whole roster, on every page. */
   titles?: { highestClaimIds: string[]; lowestClaimIds: string[] };
 };
+/**
+ * The viewer's own place in the 名单 (from 1), whose row may be pages down:
+ * among those who claimed (or won), and among a draw's sign-ups.
+ */
+export type RosterPlace = { claims?: number; registrations?: number };
 export type PublicRegistration = PublicUserProfile & {
   id: string;
   registeredAt: string;
@@ -1718,7 +1823,11 @@ export type AttemptStatisticsRow = {
   matchedUsers: number;
   unmatchedAttempts: number;
   successfulClaims: number;
+  /** 代码判定 on protocol 5: those of the attempts that added to 待结算. */
+  addedAttempts?: number;
 };
+/** 按内容's filter (07 §7): texts that matched a 口令, and those none did. */
+export type AttemptStatisticsFilter = "all" | "hit" | "miss";
 export type ActivityStatistics = {
   totalAttempts: number;
   uniqueUsers: number;

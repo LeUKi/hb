@@ -454,6 +454,28 @@ describe("one payment for each claim, wherever they are listed or summed (§11)"
     });
   });
 
+  it("counts 发放失败 apart from what is still to be paid", async () => {
+    const f = await claimed();
+    await run(
+      "UPDATE payment_tasks SET status='failed' WHERE id=?",
+      f.payment.id,
+    );
+    expect(await readMerchantUsage(bindings, f.shop.id)).toMatchObject({
+      payments: 1,
+      openPayments: 0,
+      openAmount: "0.00",
+      failedPayments: 1,
+      confirmedAmount: "0.00",
+    });
+    const list = await listAccountPayments(bindings, f.sender.id);
+    expect(list.summary.openMerchantIds).toEqual([]);
+    expect(list.activities[f.activityId]).toMatchObject({
+      confirmedCount: 0,
+      openCount: 0,
+      failedCount: 1,
+    });
+  });
+
   it("keeps the 站长's own in their list, as paid, in every sum", async () => {
     const { shop } = await credited();
     const before = await readMerchantUsage(bindings, shop.id);
@@ -557,6 +579,18 @@ describe("one payment for each claim, wherever they are listed or summed (§11)"
     const broken = await converted();
     await refused(broken.second.id, "configuration");
     expect(await sums(broken)).toMatchObject(stopped);
+    // Its filter lists those it counts, and no other.
+    const listed = async (f: Claimed) => {
+      const part = await listAccountPayments(
+        bindings,
+        f.sender.id,
+        "attention",
+      );
+      return [part.total, part.items.map((item) => item.id)];
+    };
+    expect(await listed(broken)).toEqual([1, [broken.second.id]]);
+    expect(await listed(off)).toEqual([0, []]);
+    expect(await listed(c)).toEqual([0, []]);
     expect(
       await sums(await claimed({ reason: "configuration" })),
     ).toMatchObject(stopped);
@@ -773,9 +807,9 @@ describe("one payment for each claim, wherever they are listed or summed (§11)"
 
     it("finds conversions, and those Credit refused lately as 概览 counts them", async () => {
       const count = async () =>
-        (await admin<AdminOverview>("/api/admin/overview")).warnings
-          .balanceConversions;
-      const before = (await count()) ?? Number.NaN;
+        (await admin<AdminOverview>("/api/admin/overview")).reminders
+          .conversionsRefused;
+      const before = await count();
       const [c, own, plain] = [
         await converted(),
         await credited(),

@@ -7,7 +7,14 @@ import {
 } from "@hb/contracts";
 import { Crown, Lock } from "lucide-react";
 import { AnimatePresence, motion } from "motion/react";
-import { type CSSProperties, type ReactNode, useEffect, useState } from "react";
+import {
+  type CSSProperties,
+  type ReactNode,
+  useCallback,
+  useEffect,
+  useRef,
+  useState,
+} from "react";
 import { cn } from "../../lib/cn";
 import { durations, ease, useReducedMotionPref } from "../../lib/motion";
 import { useRankPages, useSetRankVisibility } from "../../lib/rank";
@@ -25,7 +32,9 @@ import {
   resultOf,
 } from "../page/page-state";
 import { useSearchChoice } from "../shell/use-search-choice";
+import { useWindowInfo } from "../shell/window-info";
 import { Avatar } from "../ui/avatar";
+import { DotLine } from "../ui/dot-line";
 import { Segmented, Switch } from "../ui/field";
 import { MorphLabel, RollingText } from "../ui/morph-label";
 import { PersonName } from "../ui/person";
@@ -74,29 +83,23 @@ function countsOf(
 }
 
 /**
- * The parts in one line, wrapping between parts (never inside one) where
- * a phone is too narrow for all three.
+ * The parts in one line. `short`: a row of the list on a phone, a line each:
+ * without how many 红包, which the score does not count.
  */
 function Parts({
   board,
   entry,
-  className,
+  short = false,
 }: {
   board: RankBoard;
   entry: { amount: string; people: number; activities: number };
-  className?: string;
+  short?: boolean;
 }) {
-  const parts = countsOf(board, entry);
   return (
-    <span
-      className={cn("flex flex-wrap gap-x-1 text-xs text-ink-3", className)}
-    >
-      {parts.map((text, index) => (
-        <span key={text} className="whitespace-nowrap">
-          {index < parts.length - 1 ? `${text} · ` : text}
-        </span>
-      ))}
-    </span>
+    <DotLine
+      className="text-xs text-ink-3"
+      parts={countsOf(board, entry).slice(0, short ? 2 : undefined)}
+    />
   );
 }
 
@@ -280,17 +283,21 @@ function Row({
   user: SessionUser | null;
   visible: boolean;
 }) {
+  const { compact } = useWindowInfo();
   const face = faceOf(entry, user);
   const row = (
     <div
       className={cn(
-        "flex items-center gap-3 px-3 py-2.5",
+        "flex items-center py-2.5",
+        // The amount and the people stay on one line at 360 as well.
+        compact ? "gap-2 px-1.5" : "gap-3 px-3",
         entry.me && "bg-accent-soft",
       )}
     >
       <span
         className={cn(
-          "w-8 shrink-0 text-right text-sm tabular-nums",
+          "shrink-0 text-right text-sm tabular-nums",
+          compact ? "w-7" : "w-8",
           entry.me ? "font-semibold text-accent-ink" : "text-ink-3",
         )}
       >
@@ -302,7 +309,7 @@ function Row({
           <span className="min-w-0 truncate">{face.name}</span>
           {entry.me && <SeenAs visible={visible} />}
         </span>
-        <Parts board={board} entry={entry} />
+        <Parts board={board} entry={entry} short={compact} />
       </span>
       <Score value={entry.score} className="shrink-0 text-base" />
     </div>
@@ -379,6 +386,29 @@ function MyRank({
       </div>
     </Panel>
   );
+}
+
+/** Tells whether any of what it holds is in the window. */
+function InView({
+  onChange,
+  children,
+}: {
+  /** A setState: the same one each time. */
+  onChange: (inView: boolean) => void;
+  children: ReactNode;
+}) {
+  const box = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    const element = box.current;
+    if (!element) return;
+    const observer = new IntersectionObserver(
+      ([entry]) => entry && onChange(entry.isIntersecting),
+      { root: element.closest(".view-scroll") },
+    );
+    observer.observe(element);
+    return () => observer.disconnect();
+  }, [onChange]);
+  return <div ref={box}>{children}</div>;
 }
 
 /**
@@ -464,12 +494,21 @@ function Rank({
   const me = first?.me ?? null;
   const total = first?.total ?? 0;
   const [ownRow, setOwnRow] = useState<HTMLElement | null>(null);
+  // Its own row leaves with the board before it, after the new one's is in:
+  // it must not take that away.
+  const keepOwnRow = useCallback((element: HTMLElement | null) => {
+    if (!element) return;
+    setOwnRow(element);
+    return () => setOwnRow((current) => (current === element ? null : current));
+  }, []);
   const ownLoaded =
     me?.position !== null &&
     me?.position !== undefined &&
     seen.has(me.position) &&
     me.position >= 3;
   const away = useOwnRowAway(ownRow, ownLoaded);
+  // Taken as in view until told: the held row does not flash in at first.
+  const [mineInView, setMineInView] = useState(true);
   const ownEntry: RankEntry | null =
     me && me.rank !== null && me.position !== null
       ? {
@@ -484,9 +523,14 @@ function Rank({
           claims: me.claims,
         }
       : null;
-  // On the podium it is in view already; below it, held until reached.
+  // On the podium it is in view already; below it, held until reached. Not
+  // while 你的排名 at the top says the same: it covered the list then.
   const holdOwnRow =
-    ownEntry !== null && ownEntry.position >= 3 && away && entries.length > 0;
+    ownEntry !== null &&
+    ownEntry.position >= 3 &&
+    away &&
+    !mineInView &&
+    entries.length > 0;
 
   return (
     // The title and the switchers stay once shown; the board loads in place.
@@ -527,13 +571,15 @@ function Rank({
         >
           <div className="flex flex-col gap-3">
             {user && csrfToken && me && (
-              <MyRank
-                me={me}
-                board={board}
-                user={user}
-                csrfToken={csrfToken}
-                arrive={opening}
-              />
+              <InView onChange={setMineInView}>
+                <MyRank
+                  me={me}
+                  board={board}
+                  user={user}
+                  csrfToken={csrfToken}
+                  arrive={opening}
+                />
+              </InView>
             )}
             {entries.length === 0 ? (
               <EmptyNote
@@ -558,7 +604,7 @@ function Rank({
                           {/* Only the rows of the first batch, which
                               ListItem leaves still; later ones open. */}
                           <div
-                            ref={entry.me ? setOwnRow : undefined}
+                            ref={entry.me ? keepOwnRow : undefined}
                             className={
                               opening && index + 3 < (first?.items.length ?? 0)
                                 ? "arrive-at"

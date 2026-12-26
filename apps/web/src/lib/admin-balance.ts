@@ -1,4 +1,13 @@
 import type {
+  AdminAdjustmentsQuery,
+  AdminBalanceDay,
+  AdminBalanceOverview,
+  AdminLedgerCheck,
+  AdminMembersQuery,
+  AdminTopupsQuery,
+  AdminTransfersQuery,
+  AdminUserListItem,
+  AdminWithdrawalsQuery,
   BalanceAdjustmentInput,
   BalanceInviteLink,
   BalanceTopup,
@@ -6,10 +15,13 @@ import type {
   CreateInviteLinkInput,
   PlatformApp,
   SavePlatformAppInput,
+  TopupTrouble,
   UpdateBalanceSettingsInput,
 } from "@hb/contracts";
 import {
+  type InfiniteData,
   keepPreviousData,
+  type QueryClient,
   useInfiniteQuery,
   useQuery,
   useQueryClient,
@@ -18,67 +30,63 @@ import type { InferResponseType } from "hono/client";
 import type { api } from "../api";
 import { readResponse } from "./activities";
 import { adminKey, useAdminIdentity } from "./admin";
+import { sessionQueryKey } from "./auth";
 import { haptic } from "./haptics";
 
 // 网站管理 · 🐟额 (docs/balance-design.md §7): its own reads, and the few
-// writes an admin makes (查单, 确认到账, 调整, settings, the platform app).
+// writes an admin makes (查单, 确认到账, 处理好了, 调整, settings, the
+// platform app).
 
 type AdminBalance = (typeof api)["api"]["admin"]["balance"];
-export type BalanceOverview = InferResponseType<
-  AdminBalance["overview"]["$get"],
-  200
->;
-export type AdminTopupList = InferResponseType<
-  AdminBalance["topups"]["$get"],
-  200
->;
-export type AdminTopupItem = AdminTopupList["items"][number];
-export type AdminTopupDetail = InferResponseType<
-  AdminBalance["topups"][":id"]["$get"],
-  200
->;
-export type AdminWithdrawalList = InferResponseType<
-  AdminBalance["withdrawals"]["$get"],
-  200
->;
-export type AdminWithdrawalItem = AdminWithdrawalList["items"][number];
-export type AdminWithdrawalDetail = InferResponseType<
-  AdminBalance["withdrawals"][":id"]["$get"],
-  200
->;
-export type AdminAttentionList = InferResponseType<
-  AdminBalance["attention"]["$get"],
-  200
->;
-export type AdminAttentionItem = AdminAttentionList["items"][number];
-export type AdminInviteList = InferResponseType<
-  AdminBalance["invites"]["$get"],
-  200
->;
-export type AdminInviteLinkList = InferResponseType<
-  AdminBalance["invite-links"]["$get"],
-  200
->;
-export type AdminTransferList = InferResponseType<
-  AdminBalance["transfers"]["$get"],
-  200
->;
-export type AdminMemberList = InferResponseType<
-  AdminBalance["members"]["$get"],
-  200
->;
-export type AdminAdjustmentList = InferResponseType<
-  AdminBalance["adjustments"]["$get"],
-  200
->;
-export type AdminUserBalance = InferResponseType<
-  AdminBalance["users"][":id"]["$get"],
-  200
->;
-export type BalanceSettingsResponse = InferResponseType<
-  AdminBalance["settings"]["$get"],
-  200
->;
+type Read<T extends { $get: unknown }> = InferResponseType<T["$get"], 200>;
+
+/** The four lists and 要处理, by their path. */
+type Lists = {
+  topups: Read<AdminBalance["topups"]>;
+  withdrawals: Read<AdminBalance["withdrawals"]>;
+  transfers: Read<AdminBalance["transfers"]>;
+  adjustments: Read<AdminBalance["adjustments"]>;
+  attention: Read<AdminBalance["attention"]>;
+};
+type Queries = {
+  topups: AdminTopupsQuery;
+  withdrawals: AdminWithdrawalsQuery;
+  transfers: AdminTransfersQuery;
+  adjustments: AdminAdjustmentsQuery;
+  attention: Record<string, never>;
+};
+export type AdminTopupItem = Lists["topups"]["items"][number];
+export type AdminTopupDetail = Read<AdminBalance["topups"][":id"]>;
+export type AdminWithdrawalItem = Lists["withdrawals"]["items"][number];
+export type AdminWithdrawalDetail = Read<AdminBalance["withdrawals"][":id"]>;
+export type AdminTransferItem = Lists["transfers"]["items"][number];
+export type AdminAdjustmentItem = Lists["adjustments"]["items"][number];
+export type AdminInviteList = Read<AdminBalance["invites"]>;
+export type AdminInviteLinkList = Read<AdminBalance["invite-links"]>;
+export type AdminMemberList = Read<AdminBalance["members"]>;
+export type AdminUserBalance = Read<AdminBalance["users"][":id"]>;
+export type AdminBalanceRecords = Read<AdminBalance["users"][":id"]["records"]>;
+export type AdminBalanceRecord = AdminBalanceRecords["items"][number];
+export type AdminRecordFilter =
+  | "all"
+  | "topup"
+  | "withdrawal"
+  | "hongbao"
+  | "transfer"
+  | "adjustment";
+export type BalanceSettingsResponse = Read<AdminBalance["settings"]>;
+
+/** "topups?q=…&cursor=…": what is not set is left out. */
+function pathWith(
+  path: string,
+  query: Record<string, string | null | undefined>,
+) {
+  const params = new URLSearchParams();
+  for (const [name, value] of Object.entries(query))
+    if (value) params.set(name, value);
+  const text = params.toString();
+  return text ? `${path}?${text}` : path;
+}
 
 async function read<T>(path: string, signal: AbortSignal) {
   return readResponse<T>(
@@ -137,53 +145,152 @@ export function useClaimConvertStats() {
   });
 }
 
+type BalanceWaiting = Pick<
+  AdminBalanceOverview,
+  "attention" | "sending" | "paying"
+>;
+
+/**
+ * What a new read of what waits means for the rest: 要处理's count moved,
+ * so the lists it counts read again too (the one on screen now, the rest
+ * when shown), and the count and the rows under it agree, with no second
+ * poll (sweep 2026-11-21 ADM-2); and so does the session, whose number the
+ * tab shows (lib/admin.ts useAdminWaiting). Whether what is held moved
+ * with it.
+ */
+function takeWaiting(
+  queryClient: QueryClient,
+  identity: string,
+  now: BalanceWaiting,
+) {
+  const before = queryClient.getQueryData<BalanceWaiting>(
+    key(identity, "waiting"),
+  );
+  if (!before) return false;
+  const counted =
+    before.attention.topups !== now.attention.topups ||
+    before.attention.withdrawals !== now.attention.withdrawals;
+  if (counted) {
+    void queryClient.invalidateQueries({ queryKey: sessionQueryKey });
+    for (const part of ["attention", "topups", "withdrawals"])
+      void queryClient.invalidateQueries(
+        { queryKey: key(identity, part) },
+        { cancelRefetch: false },
+      );
+  }
+  return counted || before.sending.minor !== now.sending.minor;
+}
+
+/**
+ * What everyone has. Read with the page, on 刷新, and after something here
+ * or on the poll changed it: it adds up every account (balance/admin.ts).
+ * What waits for the 站长 is read again every 30 s on its own, only from
+ * rows still open.
+ */
 export function useBalanceOverview() {
   const identity = useAdminIdentity();
   const queryClient = useQueryClient();
-  return useQuery({
+  const overview = useQuery({
     queryKey: key(identity, "overview"),
     queryFn: async ({ signal }) => {
-      const before = queryClient.getQueryData<BalanceOverview>(
-        key(identity, "overview"),
-      );
-      const data = await read<BalanceOverview>("overview", signal);
-      // 待处理's count moved on a poll: the lists it counts read again too
-      // (the one on screen now, the rest when shown), so the count and the
-      // rows under it agree, with no second poll (sweep 2026-11-21 ADM-2).
-      if (
-        before &&
-        (before.attention.topups !== data.attention.topups ||
-          before.attention.withdrawals !== data.attention.withdrawals)
-      ) {
-        void queryClient.invalidateQueries(
-          { queryKey: key(identity, "attention") },
-          { cancelRefetch: false },
-        );
-        void queryClient.invalidateQueries(
-          { queryKey: key(identity, "topups", "attention") },
-          { cancelRefetch: false },
-        );
-      }
+      const data = await read<AdminBalanceOverview>("overview", signal);
+      const { attention, sending, paying } = data;
+      takeWaiting(queryClient, identity, data);
+      // The newest of what waits too: the poll goes on from here.
+      queryClient.setQueryData<BalanceWaiting>(key(identity, "waiting"), {
+        attention,
+        sending,
+        paying,
+      });
       return data;
     },
     retry: false,
+  });
+  const waiting = useQuery({
+    queryKey: key(identity, "waiting"),
+    enabled: overview.data !== undefined,
+    queryFn: async ({ signal }) => {
+      const data = await read<BalanceWaiting>("waiting", signal);
+      // The total and its parts are read as one, not half of each.
+      if (takeWaiting(queryClient, identity, data))
+        void queryClient.invalidateQueries({
+          queryKey: key(identity, "overview"),
+        });
+      return data;
+    },
+    retry: false,
+    staleTime: 25_000,
     refetchInterval: 30_000,
     refetchIntervalInBackground: false,
   });
+  // 等付款 comes and goes without moving the total, so it is said from the
+  // poll, not from a new read of everyone.
+  return {
+    overview,
+    attention: waiting.data?.attention,
+    paying: waiting.data?.paying,
+  };
 }
 
-export function useAdminTopups(view: "attention" | "all") {
+/** 最近 30 天进出: with the page and on 刷新 (balance/admin-flow.ts). */
+export function useBalanceFlow() {
+  const identity = useAdminIdentity();
+  return useQuery({
+    queryKey: key(identity, "flow"),
+    queryFn: ({ signal }) => read<{ days: AdminBalanceDay[] }>("flow", signal),
+    retry: false,
+    staleTime: Number.POSITIVE_INFINITY,
+    refetchOnWindowFocus: false,
+  });
+}
+
+/**
+ * 对账: it goes through every entry, so once with the page and on 刷新,
+ * never on a timer (balance/admin-ledger.ts).
+ */
+export function useLedgerCheck() {
+  const identity = useAdminIdentity();
+  return useQuery({
+    queryKey: key(identity, "ledger-check"),
+    queryFn: ({ signal }) => read<AdminLedgerCheck>("ledger-check", signal),
+    retry: false,
+    staleTime: Number.POSITIVE_INFINITY,
+    refetchOnWindowFocus: false,
+  });
+}
+
+/** One of the lists, 20 at a time, newest first, as `query` narrows it. */
+export function useAdminBalanceList<K extends keyof Lists>(
+  kind: K,
+  query: Omit<Queries[K], "cursor" | "id">,
+) {
   const identity = useAdminIdentity();
   return useInfiniteQuery({
-    queryKey: key(identity, "topups", view),
+    queryKey: key(identity, kind, query),
     initialPageParam: null as string | null,
     queryFn: ({ pageParam, signal }) =>
-      read<AdminTopupList>(
-        `topups?view=${view}${pageParam ? `&cursor=${encodeURIComponent(pageParam)}` : ""}`,
-        signal,
-      ),
+      read<Lists[K]>(pathWith(kind, { ...query, cursor: pageParam }), signal),
     getNextPageParam: (last) => last.nextCursor,
     placeholderData: keepPreviousData,
+    retry: false,
+  });
+}
+
+/**
+ * One row by its id, for a link to it from another page or one no longer
+ * among the rows read; null when there is no such row in this list.
+ */
+export function useAdminBalanceRow<
+  K extends "topups" | "withdrawals" | "transfers" | "adjustments",
+>(kind: K, id: string | null, missing: boolean) {
+  const identity = useAdminIdentity();
+  return useQuery({
+    queryKey: key(identity, kind, "row", id),
+    enabled: id !== null && missing,
+    queryFn: async ({ signal }) => {
+      const found = await read<Lists[K]>(pathWith(kind, { id }), signal);
+      return (found.items[0] ?? null) as Lists[K]["items"][number] | null;
+    },
     retry: false,
   });
 }
@@ -195,39 +302,6 @@ export function useAdminTopup(id: string | null) {
     enabled: id !== null,
     queryFn: ({ signal }) =>
       read<AdminTopupDetail>(`topups/${id ?? ""}`, signal),
-    retry: false,
-  });
-}
-
-/** 待处理: the 转入 and 转出 that need a look, one list. */
-export function useAdminAttention() {
-  const identity = useAdminIdentity();
-  return useInfiniteQuery({
-    queryKey: key(identity, "attention"),
-    initialPageParam: null as string | null,
-    queryFn: ({ pageParam, signal }) =>
-      read<AdminAttentionList>(
-        `attention${pageParam ? `?cursor=${encodeURIComponent(pageParam)}` : ""}`,
-        signal,
-      ),
-    getNextPageParam: (last) => last.nextCursor,
-    placeholderData: keepPreviousData,
-    retry: false,
-  });
-}
-
-export function useAdminWithdrawals() {
-  const identity = useAdminIdentity();
-  return useInfiniteQuery({
-    queryKey: key(identity, "withdrawals"),
-    initialPageParam: null as string | null,
-    queryFn: ({ pageParam, signal }) =>
-      read<AdminWithdrawalList>(
-        `withdrawals?view=all${pageParam ? `&cursor=${encodeURIComponent(pageParam)}` : ""}`,
-        signal,
-      ),
-    getNextPageParam: (last) => last.nextCursor,
-    placeholderData: keepPreviousData,
     retry: false,
   });
 }
@@ -280,23 +354,29 @@ export function useRereadShownBalance() {
     queryClient.refetchQueries({
       queryKey: key(identity),
       type: "active",
-      predicate: (query) => query.queryKey[3] !== "overview",
+      // The overview brings what waits with it.
+      predicate: ({ queryKey }) =>
+        queryKey[3] !== "overview" && queryKey[3] !== "waiting",
     });
 }
 
-/** 受邀的人: everyone who may 转入, read when the modal shows them. */
-export function useAdminMembers(enabled: boolean) {
+/** 开通的人: everyone who may 转入, read when the modal shows them. */
+export function useAdminMembers(
+  enabled: boolean,
+  query: Omit<AdminMembersQuery, "cursor">,
+) {
   const identity = useAdminIdentity();
   return useInfiniteQuery({
-    queryKey: key(identity, "members"),
+    queryKey: key(identity, "members", query),
     enabled,
     initialPageParam: null as string | null,
     queryFn: ({ pageParam, signal }) =>
       read<AdminMemberList>(
-        `members${pageParam ? `?cursor=${encodeURIComponent(pageParam)}` : ""}`,
+        pathWith("members", { ...query, cursor: pageParam }),
         signal,
       ),
     getNextPageParam: (last) => last.nextCursor,
+    placeholderData: keepPreviousData,
     retry: false,
   });
 }
@@ -335,42 +415,35 @@ export function useAdminInviteLinks(enabled: boolean) {
   });
 }
 
-export function useAdminAdjustments() {
-  const identity = useAdminIdentity();
-  return useInfiniteQuery({
-    queryKey: key(identity, "adjustments"),
-    initialPageParam: null as string | null,
-    queryFn: ({ pageParam, signal }) =>
-      read<AdminAdjustmentList>(
-        `adjustments${pageParam ? `?cursor=${encodeURIComponent(pageParam)}` : ""}`,
-        signal,
-      ),
-    getNextPageParam: (last) => last.nextCursor,
-    retry: false,
-  });
-}
-
-/** 转账 (balance-design §16), newest first. */
-export function useAdminTransfers() {
-  const identity = useAdminIdentity();
-  return useInfiniteQuery({
-    queryKey: key(identity, "transfers"),
-    initialPageParam: null as string | null,
-    queryFn: ({ pageParam, signal }) =>
-      read<AdminTransferList>(
-        `transfers${pageParam ? `?cursor=${encodeURIComponent(pageParam)}` : ""}`,
-        signal,
-      ),
-    getNextPageParam: (last) => last.nextCursor,
-    retry: false,
-  });
-}
-
-export function useAdminUserBalance(userId: string) {
+export function useAdminUserBalance(userId: string, enabled = true) {
   const identity = useAdminIdentity();
   return useQuery({
     queryKey: key(identity, "user", userId),
+    enabled,
     queryFn: ({ signal }) => read<AdminUserBalance>(`users/${userId}`, signal),
+    retry: false,
+  });
+}
+
+/** One person's 明细, by kind, 20 at a time: read when 全部明细 is open. */
+export function useAdminUserRecords(
+  userId: string,
+  filter: AdminRecordFilter,
+  enabled: boolean,
+) {
+  const identity = useAdminIdentity();
+  return useInfiniteQuery({
+    // Under the person's: a 调整 reads it again with the rest.
+    queryKey: key(identity, "user", userId, "records", filter),
+    enabled,
+    initialPageParam: null as string | null,
+    queryFn: ({ pageParam, signal }) =>
+      read<AdminBalanceRecords>(
+        pathWith(`users/${userId}/records`, { filter, cursor: pageParam }),
+        signal,
+      ),
+    getNextPageParam: (last) => last.nextCursor,
+    placeholderData: keepPreviousData,
     retry: false,
   });
 }
@@ -392,6 +465,16 @@ export function useBalanceAdmin(csrfToken: string) {
   const queryClient = useQueryClient();
   const refresh = (...rest: unknown[]) =>
     queryClient.invalidateQueries({ queryKey: key(identity, ...rest) });
+  // A 转入 looked at: it, the lists it is in, what is held, and with that
+  // the tab's number (takeWaiting).
+  const afterTopup = async (id: string) => {
+    await Promise.all([
+      refresh("topup", id),
+      refresh("topups"),
+      refresh("attention"),
+      refresh("overview"),
+    ]);
+  };
   return {
     check: async (id: string) => {
       const result = await write<{ topup: BalanceTopup }>(
@@ -399,12 +482,7 @@ export function useBalanceAdmin(csrfToken: string) {
         `topups/${id}/check`,
         csrfToken,
       );
-      await Promise.all([
-        refresh("topup", id),
-        refresh("topups"),
-        refresh("attention"),
-        refresh("overview"),
-      ]);
+      await afterTopup(id);
       return result;
     },
     confirm: async (id: string, reason: string) => {
@@ -414,24 +492,42 @@ export function useBalanceAdmin(csrfToken: string) {
         csrfToken,
         { reason },
       );
-      await Promise.all([
-        refresh("topup", id),
-        refresh("topups"),
-        refresh("attention"),
-        refresh("overview"),
-      ]);
+      await afterTopup(id);
       return result;
+    },
+    /** 处理好了: only the trouble that was on screen (409 if another came). */
+    settle: async (id: string, trouble: TopupTrouble) => {
+      try {
+        await write<{ topup: BalanceTopup }>(
+          "POST",
+          `topups/${id}/settle`,
+          csrfToken,
+          { trouble },
+        );
+      } catch (error) {
+        // What it is held by now, beside what went wrong.
+        void afterTopup(id);
+        throw error;
+      }
+      await afterTopup(id);
     },
     adjust: async (userId: string, input: BalanceAdjustmentInput) => {
       const reread = () =>
         Promise.all([
           refresh("user", userId),
+          // An open 转入 says whether it was taken back: read again also
+          // when no answer came, or it would offer its 扣回 a second time.
+          refresh("topup"),
           refresh("adjustments"),
+          refresh("members"),
           refresh("overview"),
         ]);
-      let result: { adjustment: unknown };
+      let result: {
+        adjustment: unknown;
+        account: AdminUserBalance["account"];
+      };
       try {
-        result = await write<{ adjustment: unknown }>(
+        result = await write<typeof result>(
           "POST",
           `users/${userId}/adjustments`,
           csrfToken,
@@ -444,6 +540,29 @@ export function useBalanceAdmin(csrfToken: string) {
         void reread();
         throw error;
       }
+      // 用户's rows beside this detail say the same 🐟 at once, wherever the
+      // list has been read to.
+      const { availableMinor, lockedMinor } = result.account;
+      queryClient.setQueriesData<
+        InfiniteData<{ items: AdminUserListItem[]; nextCursor: string | null }>
+      >(
+        {
+          queryKey: adminKey(identity, "users"),
+          predicate: ({ queryKey }) => queryKey[3] !== "detail",
+        },
+        (list) =>
+          list?.pages && {
+            ...list,
+            pages: list.pages.map((page) => ({
+              ...page,
+              items: page.items.map((user) =>
+                user.id === userId
+                  ? { ...user, fish: { availableMinor, lockedMinor } }
+                  : user,
+              ),
+            })),
+          },
+      );
       await reread();
       return result;
     },
@@ -503,7 +622,7 @@ export function useBalanceAdmin(csrfToken: string) {
         "platform-app/check",
         csrfToken,
       );
-      await refresh("settings");
+      await Promise.all([refresh("settings"), refresh("overview")]);
       return result;
     },
   };

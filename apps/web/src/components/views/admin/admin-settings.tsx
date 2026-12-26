@@ -1,305 +1,442 @@
-import type {
-  AttemptRateLimits,
-  AttemptRateLimitsResponse,
-} from "@hb/contracts";
-import { useNavigate } from "@tanstack/react-router";
-import { Check } from "lucide-react";
-import { useIsPresent } from "motion/react";
-import { type FormEvent, useEffect, useId, useRef, useState } from "react";
-import { refused } from "../../../lib/activities";
-import { useRateLimits, useSaveRateLimits } from "../../../lib/admin";
-import { useBalanceSettings } from "../../../lib/admin-balance";
-import { clockLabel } from "../../../lib/roster-time";
-import { useIdentity } from "../../../lib/session";
-import { PageSection, Panel } from "../../page/page";
-import { PageLoad, queryLoad } from "../../page/page-state";
+import type { AdminSettingsSummary } from "@hb/contracts";
+import { Link, useRouterState } from "@tanstack/react-router";
+import { ChevronLeft, ChevronRight } from "lucide-react";
+import {
+  type ReactNode,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
+import { useAdminSettingsSummary } from "../../../lib/admin-settings";
+import { cn } from "../../../lib/cn";
+import { useMiniSettings } from "../../../lib/notices";
+import type { AdminSearch } from "../../../router";
+import { NamedBesideContext } from "../../page/page";
+import { Bone } from "../../page/page-state";
 import { LeaveGuard } from "../../shell/leave-guard";
+import { useSearchStep } from "../../shell/use-search-choice";
+import { useWindowInfo } from "../../shell/window-info";
 import { Button } from "../../ui/button";
-import { MoreLink } from "../../ui/button-link";
-import { Field, TextInput } from "../../ui/field";
-import { Reveal, RevealInline } from "../../ui/reveal";
+import { MorphLabel } from "../../ui/morph-label";
+import { RevealInline } from "../../ui/reveal";
+import { radius, Squircle } from "../../ui/squircle";
+import { AttemptLimitsSection } from "./admin-attempt-limits";
 import {
   BalanceSettingsSection,
+  HongbaoSettingsSection,
+  PayoutSettingsSection,
   PlatformAppSection,
+  verificationText,
 } from "./admin-balance-settings";
-import { AdminFrame, DetailPart } from "./admin-frame";
+import { AdminFrame, rowFace } from "./admin-frame";
+import type { AdminListPath } from "./admin-links";
 import { MiniSettingsSection } from "./admin-mini";
 import { NoticePaceSection } from "./admin-notice-pace";
 import { PersonalTokensAdminSection } from "./admin-personal-tokens";
+import { SettingsLoad, SettingsPartContext } from "./admin-settings-form";
 import { ShareQuotaSection } from "./admin-share-quota";
 
-const valid = (value: string) =>
-  /^\d+$/.test(value.trim()) && Number(value) >= 1 && Number(value) <= 3600;
+/** How a group stands now, in a few words; `bad`: something to see to. */
+type State = string | { text: string; bad: true };
 
-const sameValues = (
-  config: AttemptRateLimits,
-  values: { home: number; page: number },
-) =>
-  config.homeIntervalSeconds === values.home &&
-  config.activityIntervalSeconds === values.page;
+type SettingsPart = {
+  /** In the address, `?part=`. */
+  id: string;
+  /** Also the title of its section, which is shown once (page.tsx). */
+  label: string;
+  state?: (now: AdminSettingsSummary) => State;
+  content: ReactNode;
+};
 
-/** "第 4 版 · 23:41 由林间修改", from the change that made this version. */
-function versionLine({ config, recentChanges }: AttemptRateLimitsResponse) {
-  const change = recentChanges.find(
-    (item) => item.nextVersion === config.version,
-  );
-  return change
-    ? `第 ${config.version} 版 · ${clockLabel(change.createdAt)} 由 ${change.actorDisplayName} 修改`
-    : `第 ${config.version} 版`;
+/** "都开着", or which of these are off. */
+function switches(on: Record<string, boolean>): string {
+  const off = Object.keys(on).filter((name) => !on[name]);
+  if (off.length === 0) return "都开着";
+  return off.length === Object.keys(on).length
+    ? "都关着"
+    : `关着：${off.join("、")}`;
 }
 
-function SettingsForm({ data }: { data: AttemptRateLimitsResponse }) {
-  const navigate = useNavigate();
-  const identity = useIdentity();
-  const save = useSaveRateLimits(identity.csrfToken ?? "");
-  const saved = data.config;
-  // The version typing started from. A save is checked against it, not
-  // against whatever is read in the background meanwhile: someone else's
-  // save then comes back as a conflict instead of being overwritten.
-  const [base, setBase] = useState<AttemptRateLimits | null>(null);
-  const shown = base ?? saved;
-  // What was typed, field by field; a field not typed in shows the version.
-  const [draft, setDraft] = useState<{ home?: string; page?: string }>({});
-  const home = draft.home ?? String(shown.homeIntervalSeconds);
-  const page = draft.page ?? String(shown.activityIntervalSeconds);
-  const edit = (field: "home" | "page", value: string) => {
-    setBase((current) => current ?? saved);
-    setDraft((current) => ({ ...current, [field]: value }));
-  };
-  const reset = () => {
-    setBase(null);
-    setDraft({});
-  };
-  const [busy, setBusy] = useState(false);
-  const [done, setDone] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-  const saveRef = useRef<HTMLButtonElement>(null);
-  const ids = { home: useId(), page: useId() };
-  // A save already sent finishes even if the page is left meanwhile; only
-  // what the page says about it needs the page.
-  const present = useIsPresent();
-  const here = useRef(present);
-  here.current = present;
-  useEffect(
-    () => () => {
-      here.current = false;
-    },
-    [],
-  );
-  useEffect(() => {
-    if (!done) return;
-    const timer = window.setTimeout(() => setDone(false), 2400);
-    return () => window.clearTimeout(timer);
-  }, [done]);
-  const next = { home: Number(home), page: Number(page) };
-  const ok = valid(home) && valid(page);
-  const changed = ok
-    ? !sameValues(shown, next)
-    : draft.home !== undefined || draft.page !== undefined;
-
-  /** Someone saved first, or the answer was lost: read what is saved now. */
-  const settle = async (expected: number) => {
-    const fresh = await save.check();
-    if (!here.current) return;
-    if (!fresh) {
-      setError(
-        "保存结果未知：网络或服务出了问题。稍后刷新，看看是否已经生效。",
-      );
-      return;
-    }
-    const { config } = fresh;
-    await save.adopt(fresh);
-    if (!here.current) return;
-    if (sameValues(config, next)) {
-      // Saved after all (the answer was lost on the way back).
-      reset();
-      setDone(true);
-      return;
-    }
-    // The fields typed in stay; the others follow this version.
-    setBase(config);
-    if (config.version === expected) {
-      setError("保存没有完成：网络或服务出了问题，设置没有改。可以再试一次。");
-      return;
-    }
-    // The 站长 is the only admin: the other save was theirs, elsewhere.
-    setError(
-      `保存没有完成：设置刚在别处改成第 ${config.version} 版（首页 ${config.homeIntervalSeconds} 秒、红包页 ${config.activityIntervalSeconds} 秒）。你的输入还在，确认后再保存一次。`,
-    );
-  };
-
-  const submit = async (event: FormEvent) => {
-    event.preventDefault();
-    if (!changed || !ok || busy) return;
-    setBusy(true);
-    setError(null);
-    setDone(false);
-    const expected = shown.version;
-    try {
-      await save.run({
-        expectedVersion: expected,
-        homeIntervalSeconds: next.home,
-        activityIntervalSeconds: next.page,
-      });
-      if (!here.current) return;
-      reset();
-      setDone(true);
-    } catch (failure) {
-      if (refused(failure) && failure.status !== 409) {
-        if (failure.status === 401 || failure.status === 403) {
-          // Signed out, or no longer an admin: the page follows the
-          // session once it is read again.
-          void identity.retry();
-          if (here.current)
-            setError("保存没有完成：登录状态已变化，设置没有改。");
-          return;
-        }
-        if (here.current)
-          setError(
-            failure.status === 429
-              ? "尝试过于频繁，请稍后再试。"
-              : (failure.issues[0]?.message ?? failure.message),
-          );
-        return;
-      }
-      await settle(expected);
-    } finally {
-      setBusy(false);
-    }
-  };
-
-  return (
-    <PageSection
-      title="口令尝试间隔"
-      description="同一个人两次提交口令之间至少隔多久。首页查口令和红包页领取分开计算；无需口令的红包按红包页的间隔。"
-    >
-      <Panel>
-        <LeaveGuard
-          when={changed && !busy}
-          message="网站设置改过的内容还没保存，离开后会丢失。"
-        />
-        <form className="flex flex-col gap-4 p-5" onSubmit={submit} noValidate>
-          <div className="grid gap-4 @wide/window:grid-cols-2">
-            <Field
-              label="首页"
-              htmlFor={ids.home}
-              hint="默认 5 秒"
-              error={valid(home) ? null : "请填写 1–3600 的整数"}
-              live
-            >
-              <TextInput
-                id={ids.home}
-                inputMode="numeric"
-                suffix="秒"
-                value={home}
-                invalid={!valid(home)}
-                onChange={(event) => edit("home", event.target.value)}
-              />
-            </Field>
-            <Field
-              label="红包页"
-              htmlFor={ids.page}
-              hint="默认 2 秒"
-              error={valid(page) ? null : "请填写 1–3600 的整数"}
-              live
-            >
-              <TextInput
-                id={ids.page}
-                inputMode="numeric"
-                suffix="秒"
-                value={page}
-                invalid={!valid(page)}
-                onChange={(event) => edit("page", event.target.value)}
-              />
-            </Field>
-          </div>
-          <Reveal show={Boolean(error)}>
-            <p role="alert" className="text-sm text-danger">
-              {error}
-            </p>
-          </Reveal>
-          <div className="flex flex-wrap items-center gap-2">
-            <Button
-              ref={saveRef}
-              type="submit"
-              variant="primary"
-              // Focusable while it waits: a disabled button drops focus.
-              aria-disabled={!changed || !ok || busy || undefined}
-              data-disabled={!changed || !ok || undefined}
-            >
-              {busy ? "正在保存…" : "保存设置"}
-            </Button>
-            <RevealInline show={changed && !busy}>
-              <Button
-                variant="quiet"
-                onClick={() => {
-                  reset();
-                  setError(null);
-                  // It goes away with the changes: focus to 保存设置.
-                  saveRef.current?.focus();
-                }}
-              >
-                撤销修改
-              </Button>
-            </RevealInline>
-            <span role="status" className="text-sm text-success">
-              <RevealInline show={done}>
-                <span className="inline-flex items-center gap-1">
-                  <Check className="size-4" aria-hidden="true" />
-                  已保存，立即生效
-                </span>
-              </RevealInline>
-            </span>
-          </div>
-        </form>
-      </Panel>
-      <p className="flex flex-wrap items-center gap-x-2 px-1 text-xs text-ink-3">
-        {versionLine(data)}
-        <MoreLink
-          className="-my-1"
-          href="/admin/audit"
-          onGo={() => void navigate({ to: "/admin/audit" })}
-        >
-          操作记录
-        </MoreLink>
-      </p>
-    </PageSection>
-  );
-}
+const onOff = (on: boolean) => (on ? "开着" : "关着");
 
 /**
- * /admin/settings 网站设置: the one thing an admin can change — how long a
- * person waits between two 口令 attempts, on the start page and on a 红包
- * page (production defaults 5 s and 2 s). Saves are checked against the
- * version read, so two admins cannot overwrite each other unseen.
+ * The groups, in their order on the page. Another one is a line here: its
+ * section reads and saves on its own, and need not know about the others.
+ */
+const parts: SettingsPart[] = [
+  {
+    id: "balance",
+    label: "🐟额",
+    // 转入对所有人开放 is a choice of who, not something left off.
+    state: ({ balance }) =>
+      switches({
+        转入: balance.topupEnabled,
+        转出: balance.withdrawEnabled,
+        转账: balance.transferEnabled,
+      }),
+    content: <BalanceSettingsSection />,
+  },
+  {
+    id: "hongbao",
+    label: "红包和打赏",
+    state: ({ balance }) =>
+      switches({
+        "🐟额红包": balance.hongbaoEnabled,
+        加注: balance.raiseEnabled,
+        附带网页: balance.pageEnabled,
+        打赏: balance.tipEnabled,
+        免密打赏: balance.tipPasswordFreeEnabled,
+      }),
+    content: <HongbaoSettingsSection />,
+  },
+  {
+    id: "payout",
+    label: "收款账户",
+    state: ({ balance }) =>
+      switches({
+        验证账户: balance.creditVerifyEnabled,
+        "奖励改发到🐟额": balance.claimConvertEnabled,
+      }),
+    content: <PayoutSettingsSection />,
+  },
+  {
+    id: "app",
+    label: "平台应用",
+    state: ({ platformApp }) =>
+      platformApp === null
+        ? "还没有建"
+        : platformApp === "rejected"
+          ? { text: verificationText.rejected, bad: true }
+          : verificationText[platformApp],
+    content: <PlatformAppSection />,
+  },
+  {
+    id: "claim",
+    label: "口令尝试间隔",
+    state: ({ attempts }) =>
+      `首页 ${attempts.homeIntervalSeconds} 秒，红包页 ${attempts.activityIntervalSeconds} 秒`,
+    content: <AttemptLimitsSection />,
+  },
+  {
+    id: "share",
+    label: "发放份数",
+    state: ({ shareQuota }) =>
+      shareQuota.enabled ? `每周 ${shareQuota.weeklyShares} 份` : "不限制",
+    content: <ShareQuotaSection />,
+  },
+  {
+    id: "notice",
+    label: "私信通知",
+    state: ({ noticePace }) => `两封之间隔 ${noticePace.anyGapSeconds} 秒`,
+    content: <NoticePaceSection />,
+  },
+  {
+    id: "mini",
+    label: "社区小程序",
+    state: ({ mini }) => {
+      const on = `通知${onOff(mini.noticesOn)}，发红包${onOff(mini.sendOn)}`;
+      return mini.board ? `${on}，${mini.board} 条公告` : on;
+    },
+    content: <MiniPart />,
+  },
+  {
+    id: "tokens",
+    label: "个人令牌",
+    state: ({ personalTokens }) => onOff(personalTokens.enabled),
+    content: <PersonalTokensAdminSection />,
+  },
+];
+
+/** Switches that are on a page of their own, and how they stand. */
+const elsewhere: {
+  label: string;
+  to: AdminListPath;
+  search?: AdminSearch;
+  state: (now: AdminSettingsSummary) => State;
+}[] = [
+  {
+    label: "判定器",
+    to: "/admin/judge",
+    search: { part: "settings" },
+    state: ({ judge }) =>
+      switches({ 代码判定红包: judge.enabled, 联网: judge.networkEnabled }),
+  },
+  {
+    label: "三方积分",
+    to: "/admin/points",
+    state: ({ points }) => onOff(points.enabled),
+  },
+];
+
+/**
+ * 社区小程序 keeps its own form (admin-mini.tsx) and shows nothing until it
+ * is read: the bars and 重试 meanwhile are here.
+ */
+function MiniPart() {
+  return (
+    <SettingsLoad query={useMiniSettings()} switches={4}>
+      {() => <MiniSettingsSection />}
+    </SettingsLoad>
+  );
+}
+
+const rowClass =
+  "flex w-full items-center gap-2 px-3 py-2.5 text-left transition-colors";
+
+/** A row of the list: the group's name, and how it stands under it. */
+function RowText({
+  label,
+  state,
+  loading,
+  unsaved = false,
+  chevron,
+}: {
+  label: string;
+  state: State | null;
+  loading: boolean;
+  unsaved?: boolean;
+  chevron: boolean;
+}) {
+  const text = typeof state === "string" ? state : state?.text;
+  return (
+    <>
+      <span className="grid min-w-0 flex-1 gap-0.5">
+        <span className="flex items-baseline gap-2">
+          <span className="truncate text-sm font-medium text-ink">{label}</span>
+          <RevealInline show={unsaved}>
+            <span className="text-xs text-warning">没保存</span>
+          </RevealInline>
+        </span>
+        {/* Its line keeps its height while it is read, and if it is not. */}
+        <span
+          className={cn(
+            "block min-h-4 text-xs leading-4",
+            typeof state === "object" && state?.bad
+              ? "text-danger"
+              : "text-ink-3",
+          )}
+        >
+          {text ? (
+            <MorphLabel fit={false}>
+              <span className="truncate">{text}</span>
+            </MorphLabel>
+          ) : loading ? (
+            <span className="flex h-4 items-center" aria-hidden="true">
+              <Bone className="h-2.5 w-20" />
+            </span>
+          ) : null}
+        </span>
+      </span>
+      {chevron && (
+        <ChevronRight
+          className="size-4 shrink-0 text-ink-3"
+          aria-hidden="true"
+        />
+      )}
+    </>
+  );
+}
+
+/** Where 网站设置's list stays as the group beside it scrolls, in px. */
+const STICKY_TOP = 16;
+
+/**
+ * /admin/settings 网站设置 (redesign/07 §10): everything the 站长 can
+ * change about the site, in groups of a screen each. Wide, their list is on
+ * the left with how each stands; on a phone the list comes first and a
+ * group opens over it. The group is in the address (`?part=`).
+ *
+ * Each group reads and saves on its own. One opened stays mounted while
+ * another is shown, so what was typed in it is still there; the list marks
+ * it, and leaving the page asks once for all of them.
  */
 export function AdminSettings() {
-  const query = useRateLimits();
-  const balance = useBalanceSettings();
+  const { roomy } = useWindowInfo();
+  const step = useSearchStep("part");
+  // Read live, so Back moves between groups; a page on its way out keeps
+  // the one it shows.
+  const here = useRouterState({
+    select: (state) => state.location.pathname === "/admin/settings",
+  });
+  const chosen = parts.find(({ id }) => id === step.value)?.id ?? null;
+  const last = useRef(chosen);
+  if (here) last.current = chosen;
+  const current = last.current ?? (roomy ? (parts[0]?.id ?? null) : null);
+
+  const [opened, setOpened] = useState<readonly string[]>([]);
+  if (current && !opened.includes(current)) setOpened([...opened, current]);
+
+  const [unsaved, setUnsaved] = useState<readonly string[]>([]);
+  const mark = useMemo(
+    () =>
+      new Map(
+        parts.map(({ id }) => [
+          id,
+          (on: boolean) =>
+            setUnsaved((ids) =>
+              on === ids.includes(id)
+                ? ids
+                : on
+                  ? [...ids, id]
+                  : ids.filter((item) => item !== id),
+            ),
+        ]),
+      ),
+    [],
+  );
+
+  // Another group starts from its top: from where the list is held while
+  // the page is scrolled down, so the list does not move under the pointer.
+  const area = useRef<HTMLDivElement>(null);
+  const before = useRef(current);
+  useLayoutEffect(() => {
+    if (before.current === current) return;
+    before.current = current;
+    const scroller = area.current?.closest(".view-scroll");
+    if (!area.current || !scroller) return;
+    const past =
+      area.current.getBoundingClientRect().top -
+      scroller.getBoundingClientRect().top -
+      Number.parseFloat(getComputedStyle(scroller).paddingTop) -
+      STICKY_TOP;
+    if (past < 0) scroller.scrollTop += past;
+  }, [current]);
+
+  const summary = useAdminSettingsSummary();
+  const now = summary.data;
+  const loading = !now && !summary.isError;
+  const choose = (id: string) => {
+    if (id === current) return;
+    if (roomy) step.choose(id);
+    else step.open(id);
+  };
+  const names = parts
+    .filter(({ id }) => unsaved.includes(id))
+    .map(({ label }) => label);
+
   return (
-    <PageLoad load={queryLoad(query)} area>
-      {query.data && (
-        <AdminFrame>
-          <SettingsForm data={query.data} />
-          {/* 发放份数 (docs/send-quota-design.md §6) reads on its own. */}
-          <ShareQuotaSection />
-          {/* 私信通知's pace reads on its own, like 🐟额. */}
-          <NoticePaceSection />
-          {/* 小程序通知 and 公告, on its own too. */}
-          <MiniSettingsSection />
-          {/* 个人令牌 reads on its own too. */}
-          <PersonalTokensAdminSection />
-          {/* 🐟额 reads on its own: its failing never holds the intervals. */}
-          <DetailPart query={balance} lines={3}>
-            {(data) => (
-              <>
-                <BalanceSettingsSection data={data} />
-                <PlatformAppSection app={data.platformApp} owner={data.owner} />
-              </>
-            )}
-          </DetailPart>
-        </AdminFrame>
-      )}
-    </PageLoad>
+    <AdminFrame>
+      <LeaveGuard
+        when={names.length > 0}
+        message={`${names.join("、")}改过还没有保存，离开后会丢失。`}
+      />
+      <div
+        ref={area}
+        className={cn(
+          "grid grid-cols-[minmax(0,1fr)] items-start gap-6",
+          roomy && "grid-cols-[15rem_minmax(0,1fr)]",
+        )}
+      >
+        {(roomy || current === null) && (
+          <nav aria-label="设置分组" className={cn(roomy && "sticky top-4")}>
+            {/* Panel, scrolling itself when the window is short: its corners
+                stay round, and at its end the page goes on from there. */}
+            <Squircle radius={radius.card}>
+              <div
+                className={cn(
+                  "panel grid gap-0.5 p-1.5",
+                  roomy &&
+                    "max-h-[calc(100cqh-var(--bar-h)-2rem)] overflow-y-auto",
+                )}
+              >
+                {parts.map((part) => (
+                  <Squircle key={part.id} radius={radius.row}>
+                    <button
+                      type="button"
+                      aria-current={part.id === current ? "true" : undefined}
+                      onClick={() => choose(part.id)}
+                      className={cn(rowClass, rowFace(part.id === current))}
+                    >
+                      <RowText
+                        label={part.label}
+                        state={now && part.state ? part.state(now) : null}
+                        loading={loading}
+                        unsaved={unsaved.includes(part.id)}
+                        chevron={!roomy}
+                      />
+                    </button>
+                  </Squircle>
+                ))}
+                <p className="px-3 pt-3 pb-1 text-xs text-ink-3">
+                  在别的页里改
+                </p>
+                {elsewhere.map((item) => (
+                  <Squircle key={item.to} radius={radius.row}>
+                    <Link
+                      to={item.to}
+                      search={item.search ?? {}}
+                      className={cn(rowClass, "hover:bg-fill-2")}
+                    >
+                      <RowText
+                        label={item.label}
+                        state={now ? item.state(now) : null}
+                        loading={loading}
+                        chevron
+                      />
+                    </Link>
+                  </Squircle>
+                ))}
+              </div>
+            </Squircle>
+          </nav>
+        )}
+        <div className={cn("grid gap-3", current === null && "hidden")}>
+          {!roomy && (
+            <div>
+              <Button
+                variant="quiet"
+                size="sm"
+                className="gap-1"
+                onClick={step.close}
+              >
+                <ChevronLeft aria-hidden="true" />
+                所有设置
+              </Button>
+            </div>
+          )}
+          {parts.map(
+            (part) =>
+              opened.includes(part.id) && (
+                <Part
+                  key={part.id}
+                  part={part}
+                  shown={part.id === current}
+                  named={roomy}
+                  unsaved={mark.get(part.id)}
+                />
+              ),
+          )}
+        </div>
+      </div>
+    </AdminFrame>
+  );
+}
+
+function Part({
+  part,
+  shown,
+  named,
+  unsaved = () => {},
+}: {
+  part: SettingsPart;
+  shown: boolean;
+  /** Its name is in the list beside it. */
+  named: boolean;
+  unsaved?: (on: boolean) => void;
+}) {
+  const context = useMemo(() => ({ shown, unsaved }), [shown, unsaved]);
+  return (
+    <SettingsPartContext.Provider value={context}>
+      <NamedBesideContext.Provider value={named ? part.label : null}>
+        {/* Coming back into view, it fades in again. */}
+        <div
+          hidden={!shown}
+          className="animate-[page-arrive_0.2s_ease-out] motion-reduce:animate-none"
+        >
+          {part.content}
+        </div>
+      </NamedBesideContext.Provider>
+    </SettingsPartContext.Provider>
   );
 }

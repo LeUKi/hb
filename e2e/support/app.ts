@@ -1,4 +1,5 @@
 import { expect, type Page, type Route } from "@playwright/test";
+import type { AdminWaiting } from "../../packages/contracts/src";
 
 // Shared by the mocked-API specs. Every page starts behind the boot loader
 // (index.html): the app is inert until it hands over, so tests wait for that
@@ -18,6 +19,8 @@ export type MockUser = {
   balanceTopupOpen?: boolean;
   /** The 站长's: payments stuck past every automatic try. */
   stuckPayments?: number;
+  /** The 站长's: what waits on each 网站管理 page (its tabs' numbers). */
+  adminWaiting?: AdminWaiting;
   /** The 站长's: 三方积分 to look at (review, words changed, no known result). */
   pointsAttention?: number;
   /** 信任等级 as of the last sign-in (领取范围); null: not read yet. */
@@ -98,6 +101,12 @@ export async function mockSession(
   await page.route("**/api/admin/mini", (route) =>
     route.fulfill({ status: 404, json: { error: {} } }),
   );
+  // Read beside the page itself, by the 用户卡片 and a sender's own 红包. Not
+  // answered here, the site's own 401 would sign the account out.
+  await mockNoMerchant(page);
+  await page.route("**/api/me/activities/*/payout-summary", (route) =>
+    route.fulfill({ status: 404, json: { error: {} } }),
+  );
 }
 
 /** Sign-in leaves for LINUX DO: answer it here instead of following it. */
@@ -112,6 +121,21 @@ export async function stubLogin(page: Page) {
     });
   });
   return visits;
+}
+
+/** No LDC 商户 yet. */
+export async function mockNoMerchant(page: Page) {
+  await page.route("**/api/me/merchants", (route) =>
+    route.fulfill({
+      json: {
+        items: [],
+        nextCursor: null,
+        currentMerchantId: null,
+        canCreate: true,
+        canSimulate: false,
+      },
+    }),
+  );
 }
 
 /** The 指令框 on the start page (or the expanded one). */

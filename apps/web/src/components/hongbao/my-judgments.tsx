@@ -139,6 +139,8 @@ export function JudgmentRow({
   const label = `${whoseOf(item)} · ${clockSeconds(Date.parse(item.at))}`;
   const unit = useAtomValue(activeUnitAtom);
   const result = pending ? "正在判定…" : resultOf(item, unit, !latest);
+  const changed =
+    item.moved && !item.moved.settled && Number(item.moved.added) !== 0;
   return (
     <ListItem className="flex flex-col gap-1.5">
       <Squircle radius={12}>
@@ -157,7 +159,11 @@ export function JudgmentRow({
             <span
               className={cn(
                 "shrink-0 text-sm tabular-nums",
-                won ? "font-medium text-success" : "text-ink-3",
+                won
+                  ? "font-medium text-success"
+                  : changed
+                    ? "text-ink-2"
+                    : "text-ink-3",
               )}
             >
               {latest ? (
@@ -464,7 +470,7 @@ export function MyJudgments({ activityId }: { activityId: string }) {
             <h2 className="text-sm font-medium text-ink-3">
               <RollingText text={`我的记录 · ${first.total} 条`} />
             </h2>
-            <span className="-mr-2 flex items-center">
+            <span className="flex items-center">
               <Privacy />
             </span>
           </div>
@@ -548,7 +554,7 @@ function JudgmentsBody({
               </span>
             </p>
           )}
-          <span className="-my-1 -mr-2 flex items-center">
+          <span className="-my-1 flex shrink-0 items-center">
             <Privacy />
           </span>
         </div>

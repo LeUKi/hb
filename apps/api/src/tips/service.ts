@@ -644,6 +644,27 @@ export async function checkTipOnCard(
 }
 
 /**
+ * 去 Credit 站付款 again, from the tip's own page: the cashier of the order
+ * already made, for whoever made it. The same 业务号, so it cannot be paid
+ * twice; one that has expired at Credit 站 comes back 没付, and its page
+ * then offers a new tip.
+ */
+export async function payTipOnCard(
+  env: ApiBindings,
+  cardId: string,
+  tipId: string,
+  tipperId: string,
+): Promise<TipResult> {
+  const row = await env.DB.prepare(
+    "SELECT * FROM tips WHERE id=? AND card_id=? AND tipper_id=?",
+  )
+    .bind(tipId, cardId, tipperId)
+    .first<TipRow>();
+  if (!row) tipError(404, "TIP_NOT_FOUND", "没有找到这笔打赏");
+  return submitCheckout(env, row, tipperId);
+}
+
+/**
  * 兜底检查 (§5), with the 5-minute cron: links still waiting after 15
  * minutes are asked about once more, 50 a round, the one asked about
  * longest ago first (sweep 2026-11-21): one Credit 站 has no answer for
@@ -759,17 +780,29 @@ export async function listTips(
   const last = page.at(-1);
   let stats: TipList["stats"] = null;
   if (side === "in" && !cursor) {
+    // +t.status: by its owner's index, not by every tip of the site that is
+    // done.
     const row = await env.DB.prepare(
-      `SELECT COUNT(*) AS count,COUNT(DISTINCT t.tipper_id) AS people,COALESCE(SUM(t.amount_minor),0) AS amount
+      `SELECT COUNT(*) AS count,COUNT(DISTINCT t.tipper_id) AS people,
+        COUNT(*)-COUNT(t.tipper_id) AS guests,COALESCE(SUM(t.amount_minor),0) AS amount,
+        COALESCE(SUM(CASE WHEN t.method='balance' THEN t.amount_minor END),0) AS balance
       FROM tips t JOIN tip_cards c ON c.id=t.card_id
-      WHERE t.owner_id=?1 AND t.status='done' AND t.flag IS NULL ${filters}`,
+      WHERE t.owner_id=?1 AND +t.status='done' AND t.flag IS NULL ${filters}`,
     )
       .bind(userId, filter.card ?? null, filter.method ?? null, since)
-      .first<{ count: number; people: number; amount: number }>();
+      .first<{
+        count: number;
+        people: number;
+        guests: number;
+        amount: number;
+        balance: number;
+      }>();
     stats = {
       count: row?.count ?? 0,
       people: row?.people ?? 0,
+      guests: row?.guests ?? 0,
       amountMinor: row?.amount ?? 0,
+      balanceMinor: row?.balance ?? 0,
     };
   }
   return {

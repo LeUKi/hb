@@ -1,4 +1,5 @@
 import type {
+  ActivityEndReason,
   ActivityInput,
   ActivityParticipationResponse,
   ActivityPasswords,
@@ -76,6 +77,10 @@ export type HongbaoActivity = {
   points?: ActivityPoints;
   /** What its amounts are in: LDC, or its 三方积分's unit and 最小单位. */
   unit: AmountUnit;
+  /** 限时开奖: who signed up so far; null when that is not public. */
+  registered?: number | null;
+  /** 商户直发: whose Credit account pays it (the sender's read only). */
+  merchantId?: string;
   /** 自定义金额's order, known to the sender only. */
   custom?: { allocation: "sequential" | "random" };
   /**
@@ -309,6 +314,10 @@ export function hongbaoOf(
     fish: activity.funding === "balance",
     ...(activity.points ? { points: activity.points } : {}),
     unit: unitOf(activity),
+    ...(activity.draw
+      ? { registered: activity.draw.registeredCount ?? null }
+      : {}),
+    ...(config?.merchantId ? { merchantId: config.merchantId } : {}),
     custom:
       config && config.money.mode === "custom"
         ? { allocation: config.allocation }
@@ -358,9 +367,27 @@ function soldOut(activity: PublicActivity) {
   return false;
 }
 
+/** The stored reason in the page's words (points: 三方积分 stopped paying). */
+const storedReasons: Record<ActivityEndReason, EndReason> = {
+  exhausted: "sold_out",
+  expired: "expired",
+  manual: "closed",
+  judge: "judge",
+  stopped: "stopped",
+  funds: "funds",
+  points: "closed",
+};
+
+/**
+ * Why it ended, as stored when it did. The clock and what is left tell only
+ * until then (at its deadline, before the sweep): one ended early passes its
+ * deadline too, and a 🐟额 pool reads 0 once its rest went back.
+ */
 function endReasonOf(activity: PublicActivity, now: number): EndReason | null {
   if (activity.status === "draft") return null;
-  if (activity.fundsStopped) return "funds";
+  if (activity.fundsStopped || activity.endReason === "funds") return "funds";
+  // Its draw never ran: `empty` there is no 无人报名.
+  if (activity.endReason === "points") return "closed";
   const draw = activity.draw;
   if (draw) {
     if (draw.state === "settling") return "settling";
@@ -371,6 +398,7 @@ function endReasonOf(activity: PublicActivity, now: number): EndReason | null {
   if (activity.judge?.settling) return "settle";
   if (activity.stopped || activity.judge?.stopped) return "stopped";
   if (activity.judge?.endedByCode) return "judge";
+  if (activity.endReason) return storedReasons[activity.endReason];
   if (soldOut(activity)) return "sold_out";
   const deadline = activity.deadlineAt ? Date.parse(activity.deadlineAt) : null;
   if (deadline !== null && deadline <= now) return "expired";
@@ -510,13 +538,10 @@ export type Roster =
 /** Whose shares are 手气王 and 手气亡, over the whole 名单. */
 type LuckTitles = NonNullable<PublicRecipientList["titles"]>;
 
-const centsOf = (amount: string | null) => {
-  if (!amount) return 0;
-  const [whole = "0", fraction = ""] = amount.split(".");
-  return Number(whole) * 100 + Number(fraction.padEnd(2, "0").slice(0, 2));
-};
-
-/** The roster as the cover and the 名单弹窗 show it. */
+/**
+ * The roster as the cover and the 名单弹窗 show it. Winners come from the
+ * API best prize first, page after page: a rank is their place in it.
+ */
 export function rosterOf(
   view: PublicView,
   claims: RosterRow[],
@@ -526,10 +551,7 @@ export function rosterOf(
   if (!view.draw) return { kind: "claims", rows: claims, luck };
   if (view.draw.state !== "completed")
     return { kind: "registrations", rows: registrations };
-  const winners = [...claims]
-    .sort((a, b) => centsOf(b.amount) - centsOf(a.amount) || a.at - b.at)
-    .map((row, index) => ({ ...row, rank: index + 1 }));
-  return { kind: "draw", winners, registrations, luck };
+  return { kind: "draw", winners: claims, registrations, luck };
 }
 
 /** Why a 口令 is known to this viewer, in the order the labels win. */
@@ -651,25 +673,49 @@ export const luckOf = (
         ? ["lowest"]
         : [];
 
-/** The viewer's own claim or sign-up, with their titles from the roster. */
+/**
+ * Whether the end may still change the viewer's 手气王 / 手气亡, so their page
+ * reads the 名单 once more then: among the rows it has read, nobody else took
+ * more, or nobody took less. Most are neither by then, and read nothing.
+ */
+export function mayTakeTitle(
+  participation: Partial<ActivityParticipationResponse> | null | undefined,
+  rows: RosterRow[],
+) {
+  const own = participation?.registration?.claim ?? participation?.claim;
+  if (!own || own.self) return false;
+  const mine = Number(own.amount);
+  const others = rows.filter(
+    (row) => !row.you && row.amount !== null && !row.titles.includes("self"),
+  );
+  return !(
+    others.some((row) => Number(row.amount) > mine) &&
+    others.some((row) => Number(row.amount) < mine)
+  );
+}
+
+/**
+ * The viewer's own claim or sign-up, with their titles: 手气王 and 手气亡 from
+ * who has them in all of the 名单 (its own row may be pages down), the others
+ * from that row (手速王 is always on the first page).
+ */
 export function mineOf(
   participation: Partial<ActivityParticipationResponse> | null | undefined,
   view: PublicView,
   roster: Roster,
 ): Mine | null {
   const rows = roster.kind === "draw" ? roster.winners : roster.rows;
-  // Their row is only there while it is in what was read (20 at a time).
-  const own = rows.find((row) => row.you)?.titles ?? [];
+  const share = participation?.registration?.claim ?? participation?.claim;
+  const own =
+    rows.find((row) => row.you)?.titles ?? (share?.self ? ["self"] : []);
   const luck = roster.kind === "registrations" ? undefined : roster.luck;
-  const titles = luck
-    ? [
-        ...luckOf(
-          luck,
-          (participation?.claim ?? participation?.registration?.claim)?.id,
-        ),
-        ...own.filter((title) => title !== "highest" && title !== "lowest"),
-      ]
-    : own;
+  const titles: RosterTitle[] =
+    luck && !share?.self
+      ? [
+          ...luckOf(luck, share?.id),
+          ...own.filter((title) => title !== "highest" && title !== "lowest"),
+        ]
+      : own;
   if (participation?.claim && !participation.registration)
     return claimed(participation.claim, titles);
   const registration = participation?.registration;

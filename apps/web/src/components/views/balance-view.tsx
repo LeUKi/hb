@@ -1,51 +1,40 @@
 import {
-  amountToMinor,
   BALANCE_LIMITS,
   type BalanceTopup,
-  type BalanceWithdrawal,
-  type CreateTopupInput,
-  type CreateWithdrawalInput,
   type OwnerAdjustmentInput,
-  quoteTopup,
 } from "@hb/contracts";
 import { useNavigate } from "@tanstack/react-router";
-import {
-  ArrowDownToLine,
-  ArrowUpFromLine,
-  ChevronRight,
-  Gift,
-  PenLine,
-} from "lucide-react";
+import { ChevronRight } from "lucide-react";
 import { AnimatePresence } from "motion/react";
 import { useId, useRef, useState } from "react";
 import { ActivityRequestError, failureText } from "../../lib/activities";
 import {
   type BalanceFilter,
   type BalancePage,
-  type BalanceRecord,
-  goToCashier,
   useBalancePages,
   useCheckOpenTopups,
   useInviteActions,
   useInviteePreview,
   useMyInvites,
   useOwnerAdjustment,
-  useTopupActions,
-  useWithdrawalActions,
   writeFailureText,
 } from "../../lib/balance";
-import { clockSeconds } from "../../lib/roster-time";
+import { onLinkClick } from "../../lib/link-click";
+import { scrollBehavior } from "../../lib/motion";
+import { clockLabel, clockSeconds } from "../../lib/roster-time";
 import { type SessionUser, useSessionUser } from "../../lib/session";
-import { ApiKeysSection } from "../balance/api-keys";
+import { ApiKeysEntry } from "../balance/api-keys";
 import { PlusBadge, PlusName, PlusTag } from "../balance/plus";
+import { BalanceRow, balanceRecordId } from "../balance/records";
+import { typedMinor } from "../balance/states";
+import { TopupDialog } from "../balance/topup-dialog";
 import {
-  CheckoutRow,
   TransferDetailDialog,
   TransferDialog,
-  TransferRow,
+  type TransferPrefill,
   useKeptOnceRequest,
 } from "../balance/transfer";
-import { useOmniboxController } from "../omnibox/use-omnibox-controller";
+import { WithdrawDialog } from "../balance/withdraw-dialog";
 import { LazyListEnd, useQueryLazyList } from "../page/lazy-list";
 import {
   Callout,
@@ -57,222 +46,80 @@ import {
 } from "../page/page";
 import { PageLoad, queryLoad, ResultLoad, resultOf } from "../page/page-state";
 import { ConfirmDialog } from "../shell/confirm-dialog";
-import { useSearchChoice } from "../shell/use-search-choice";
+import { useSearchChoice, useSearchStep } from "../shell/use-search-choice";
 import { Button } from "../ui/button";
+import { MoreLink } from "../ui/button-link";
 import { CopyButton } from "../ui/copy-button";
 import { Field, isPlainEnter, Segmented, TextInput } from "../ui/field";
 import { Fish, fishText } from "../ui/fish";
 import { PersonLine } from "../ui/person-line";
-import { ListItem, Reveal, Swap } from "../ui/reveal";
-import { radius, Squircle } from "../ui/squircle";
+import { Reveal, Swap } from "../ui/reveal";
 import { StatusChip } from "../ui/status-chip";
 import { useSettled } from "./admin/admin-frame";
-import {
-  withdrawalStatusText,
-  withdrawalStatusTone,
-} from "./balance-withdrawal-view";
 import { MessageView } from "./message-view";
 
-export const topupStatusText = {
-  pending: "待确认",
-  unpaid: "未完成",
-  credited: "已到账",
-} as const;
-export const topupStatusTone = {
-  pending: "warning",
-  unpaid: "neutral",
-  credited: "success",
-} as const;
-
-function TopupRow({ topup }: { topup: BalanceTopup }) {
-  const navigate = useNavigate();
-  return (
-    <ListItem>
-      <Squircle radius={radius.row}>
-        <button
-          type="button"
-          onClick={() =>
-            void navigate({
-              to: "/balance/$topupId",
-              params: { topupId: topup.id },
-            })
-          }
-          className="flex w-full items-center gap-3 px-3 py-2.5 text-left transition-colors hover:bg-fill-2"
-        >
-          <ArrowDownToLine
-            className="size-[18px] shrink-0 text-ink-3"
-            aria-hidden="true"
-          />
-          <span className="grid min-w-0 flex-1 gap-0.5">
-            <span className="text-sm font-medium text-ink">转入</span>
-            <span className="text-xs text-ink-3 tabular-nums">
-              {clockSeconds(topup.createdAt)}
-            </span>
-          </span>
-          <span className="grid shrink-0 justify-items-end gap-1">
-            <Fish
-              minor={topup.creditMinor}
-              signed
-              className={
-                topup.status === "credited"
-                  ? "text-sm text-ink"
-                  : "text-sm text-ink-3"
-              }
-            />
-            <StatusChip tone={topupStatusTone[topup.status]}>
-              {topupStatusText[topup.status]}
-            </StatusChip>
-          </span>
-          <ChevronRight
-            className="size-4 shrink-0 text-ink-3"
-            aria-hidden="true"
-          />
-        </button>
-      </Squircle>
-    </ListItem>
-  );
-}
-
-function WithdrawalRow({ withdrawal }: { withdrawal: BalanceWithdrawal }) {
-  const navigate = useNavigate();
-  return (
-    <ListItem>
-      <Squircle radius={radius.row}>
-        <button
-          type="button"
-          onClick={() =>
-            void navigate({
-              to: "/balance/out/$withdrawalId",
-              params: { withdrawalId: withdrawal.id },
-            })
-          }
-          className="flex w-full items-center gap-3 px-3 py-2.5 text-left transition-colors hover:bg-fill-2"
-        >
-          <ArrowUpFromLine
-            className="size-[18px] shrink-0 text-ink-3"
-            aria-hidden="true"
-          />
-          <span className="grid min-w-0 flex-1 gap-0.5">
-            <span className="truncate text-sm font-medium text-ink">
-              {/* 验证 LINUX DO Credit 账户: the 站长's 0.01 to someone. */}
-              {withdrawal.verification
-                ? `验证 @${withdrawal.recipientUsername} 的 Credit 账户`
-                : "转出"}
-            </span>
-            <span className="text-xs text-ink-3 tabular-nums">
-              {clockSeconds(withdrawal.createdAt)}
-            </span>
-          </span>
-          <span className="grid shrink-0 justify-items-end gap-1">
-            <Fish
-              minor={-withdrawal.debitMinor}
-              signed
-              className={
-                withdrawal.status === "sent"
-                  ? "text-sm text-ink"
-                  : "text-sm text-ink-3"
-              }
-            />
-            <StatusChip tone={withdrawalStatusTone[withdrawal.status]}>
-              {withdrawalStatusText[withdrawal.status]}
-            </StatusChip>
-          </span>
-          <ChevronRight
-            className="size-4 shrink-0 text-ink-3"
-            aria-hidden="true"
-          />
-        </button>
-      </Squircle>
-    </ListItem>
-  );
-}
-
-function AdjustmentRow({
-  adjustment,
-}: {
-  adjustment: Extract<BalanceRecord, { type: "adjustment" }>["adjustment"];
-}) {
-  const minor =
-    adjustment.direction === "add"
-      ? adjustment.amountMinor
-      : -adjustment.amountMinor;
-  return (
-    <ListItem className="flex items-center gap-3 px-3 py-2.5">
-      <PenLine className="size-[18px] shrink-0 text-ink-3" aria-hidden="true" />
-      <span className="grid min-w-0 flex-1 gap-0.5">
-        <span className="text-sm font-medium text-ink">
-          {adjustment.direction === "add" ? "站长补加" : "站长扣回"}
-        </span>
-        <span className="text-xs text-ink-2">{adjustment.reason}</span>
-        <span className="text-xs text-ink-3 tabular-nums">
-          {clockSeconds(adjustment.createdAt)}
-        </span>
-      </span>
-      <Fish minor={minor} signed className="shrink-0 text-sm text-ink" />
-    </ListItem>
-  );
-}
-
-export const hongbaoWords = {
-  sent: "发红包",
-  raised: "加注",
-  // An admin's read only (balance/ledger.ts): what others added to theirs.
-  raiseLocked: "收到加注（锁定）",
-  refund: "红包结束退回",
-  untimed: "取消定时退回",
-  received: "领到红包",
-  converted: "奖励转入",
-} as const;
-
-/** A 🐟额红包 in 明细 (balance-design §14): a row opens the 红包. */
-function HongbaoRow({
-  hongbao,
-}: {
-  hongbao: Extract<BalanceRecord, { type: "hongbao" }>["hongbao"];
-}) {
-  const { leaveTo } = useOmniboxController();
-  return (
-    <ListItem>
-      <Squircle radius={radius.row}>
-        <button
-          type="button"
-          onClick={() =>
-            void leaveTo({ to: "activity", id: hongbao.activityId })
-          }
-          className="flex w-full items-center gap-3 px-3 py-2.5 text-left transition-colors hover:bg-fill-2"
-        >
-          <Gift
-            className="size-[18px] shrink-0 text-ink-3"
-            aria-hidden="true"
-          />
-          <span className="grid min-w-0 flex-1 gap-0.5">
-            <span className="truncate text-sm font-medium text-ink">
-              {hongbaoWords[hongbao.kind]}「{hongbao.title}」
-            </span>
-            <span className="text-xs text-ink-3 tabular-nums">
-              {clockSeconds(hongbao.createdAt)}
-            </span>
-          </span>
-          <Fish
-            minor={hongbao.amountMinor}
-            signed
-            className="shrink-0 text-sm text-ink"
-          />
-          <ChevronRight
-            className="size-4 shrink-0 text-ink-3"
-            aria-hidden="true"
-          />
-        </button>
-      </Squircle>
-    </ListItem>
-  );
-}
+// 网站管理's 🐟额 lists use the same words.
+export { hongbaoWords } from "../balance/records";
+export { topupStatusText, topupStatusTone } from "../balance/states";
 
 /** The page's figures: kept while another filter's list loads. */
 type Summary = Pick<
   BalancePage,
   "settings" | "account" | "openTopups" | "access" | "plus"
 >;
+
+const emptyTitle: Record<BalanceFilter, string> = {
+  all: "还没有明细",
+  topup: "没有转入记录",
+  withdrawal: "没有转出记录",
+  transfer: "没有转账记录",
+  adjustment: "没有补加或扣回的记录",
+  hongbao: "没有🐟额红包的记录",
+};
+
+/**
+ * A figure's note that leads to what it is made of: small as the note is,
+ * and taller to press than it looks.
+ */
+function NoteLink({
+  href,
+  onGo,
+  children,
+}: {
+  /** To another page: a real link. Without it, a place on this one. */
+  href?: string;
+  onGo: () => void;
+  children: string;
+}) {
+  const className =
+    "-my-1.5 inline-block py-1.5 text-left transition-colors hover:text-ink";
+  const body = (
+    <>
+      {children.slice(0, -4)}
+      {/* In a narrow column the arrow goes down with the last words. */}
+      <span className="whitespace-nowrap">
+        {children.slice(-4)}
+        <ChevronRight
+          className="ml-0.5 inline size-3.5 align-[-0.2em]"
+          aria-hidden="true"
+        />
+      </span>
+    </>
+  );
+  return href ? (
+    <a
+      href={href}
+      onClick={(event) => onLinkClick(event, onGo)}
+      className={className}
+    >
+      {body}
+    </a>
+  ) : (
+    <button type="button" onClick={onGo} className={className}>
+      {body}
+    </button>
+  );
+}
 
 /**
  * 🐟额: what is kept here, what came in and why it changed. Only for
@@ -311,11 +158,45 @@ function Balance({ user }: { user: SessionUser }) {
   if (first) kept.current = first;
   const summary = first ?? kept.current;
   const records = query.data?.pages.flatMap((page) => page.items) ?? [];
+  // The one 还没到账 still to be paid, from the rows read: kept while a
+  // filter without 转入 shows. Not one Credit 站's answer did not match.
+  const lastPending = useRef<BalanceTopup | undefined>(undefined);
+  if (first && !query.isPlaceholderData) {
+    const pending = records.find(
+      (record) =>
+        record.type === "topup" &&
+        record.topup.status === "pending" &&
+        record.topup.flag !== "mismatch" &&
+        record.topup.payableUntil > Date.now(),
+    );
+    if (pending?.type === "topup") lastPending.current = pending.topup;
+    else if (filter === "all" || filter === "topup")
+      lastPending.current = undefined;
+  }
+  const pendingTopup =
+    summary?.openTopups === 1 ? lastPending.current : undefined;
+  const navigate = useNavigate();
+  const recordsTop = useRef<HTMLDivElement>(null);
+  /** Goes to 明细 under one filter: which ones a figure is made of. */
+  const showRecords = (next: BalanceFilter) => {
+    setFilter(next);
+    recordsTop.current?.scrollIntoView({
+      block: "start",
+      behavior: scrollBehavior(),
+    });
+  };
   const [topupOpen, setTopupOpen] = useState(false);
   const [withdrawOpen, setWithdrawOpen] = useState(false);
   const [inviteOpen, setInviteOpen] = useState(false);
+  // 转账, blank or for someone in particular: a new form for each of these.
   const [transferOpen, setTransferOpen] = useState(false);
-  const [transferId, setTransferId] = useState<string | null>(null);
+  const [prefill, setPrefill] = useState<{
+    seq: number;
+    form?: TransferPrefill;
+  }>({ seq: 0 });
+  // One 转账 opened, in the address: Back closes it, and a link can go
+  // straight to it (07 §14).
+  const openedTransfer = useSearchStep("transfer");
   // The 站长's own 补加 / 扣回 (balance-design §15); the way stays as the
   // dialog fades out.
   const [ownerOpen, setOwnerOpen] = useState(false);
@@ -439,7 +320,13 @@ function Balance({ user }: { user: SessionUser }) {
           />
           <Panel className="grid gap-3 p-5">
             <Facts
-              className="@wide/window:grid-cols-2"
+              className={
+                summary.account.withdrawingMinor > 0 &&
+                summary.account.unclaimedMinor > 0
+                  ? // On a phone the third takes the line, for its notes.
+                    "@wide/window:grid-cols-3 [&>:last-child]:col-span-2 @wide/window:[&>:last-child]:col-span-1"
+                  : "@wide/window:grid-cols-2"
+              }
               items={[
                 {
                   label: "可用",
@@ -452,6 +339,11 @@ function Balance({ user }: { user: SessionUser }) {
                         value: (
                           <Fish minor={summary.account.withdrawingMinor} />
                         ),
+                        note: (
+                          <NoteLink onGo={() => showRecords("withdrawal")}>
+                            看是哪几笔
+                          </NoteLink>
+                        ),
                       },
                     ]
                   : []),
@@ -461,94 +353,127 @@ function Balance({ user }: { user: SessionUser }) {
                       {
                         label: "发出未领",
                         value: <Fish minor={summary.account.unclaimedMinor} />,
-                        // 你发的🐟额红包里还没被领走的部分.
-                        note: "红包结束后退回可用",
+                        // 你发的🐟额红包里还没被领走的部分, 定时开放 ones
+                        // among them: they are drafts in 红包记录, so the
+                        // link goes to all of it.
+                        note: (
+                          <>
+                            <NoteLink
+                              href="/history"
+                              onGo={() => void navigate({ to: "/history" })}
+                            >
+                              红包结束后退回可用
+                            </NoteLink>
+                            {summary.account.scheduledMinor > 0 && (
+                              <span className="block">
+                                含定时开放的{" "}
+                                <span className="whitespace-nowrap">
+                                  {fishText(summary.account.scheduledMinor)} 🐟
+                                </span>
+                              </span>
+                            )}
+                          </>
+                        ),
                       },
                     ]
                   : []),
               ]}
             />
+            {/* Below nothing: why, and what comes next (balance-design §4). */}
+            {summary.account.availableMinor < 0 && (
+              <p className="text-xs text-ink-3">
+                <NoteLink onGo={() => showRecords("adjustment")}>
+                  站长扣回时不够扣，之后收到的🐟会先补上
+                </NoteLink>
+              </p>
+            )}
             <p className="text-xs text-ink-3">
-              {summary.settings.hongbaoEnabled
+              {summary.settings.hongbaoEnabled &&
+              summary.account.availableMinor >= 0
                 ? "1 🐟 = 1 LDC，由本站托管，可用于发红包。"
                 : "1 🐟 = 1 LDC，由本站托管。"}
             </p>
           </Panel>
           <Reveal show={summary.openTopups > 0}>
-            <Callout tone="warning">
-              有 {summary.openTopups} 笔转入还没到账。如果已经在 Credit
-              站付过，点开明细里的那一笔，本站就会去 Credit 站查。
+            <Callout
+              tone="warning"
+              action={
+                <MoreLink
+                  className="-mx-2.5 -my-1.5 text-inherit"
+                  href={
+                    pendingTopup
+                      ? `/balance/${pendingTopup.id}`
+                      : "/balance?filter=topup"
+                  }
+                  onGo={() => {
+                    if (pendingTopup)
+                      void navigate({
+                        to: "/balance/$topupId",
+                        params: { topupId: pendingTopup.id },
+                      });
+                    else showRecords("topup");
+                  }}
+                >
+                  {pendingTopup ? "看这一笔" : "去看"}
+                </MoreLink>
+              }
+            >
+              {pendingTopup ? (
+                <>
+                  有 1 笔转入还没到账：
+                  <span className="inline-block">
+                    {fishText(pendingTopup.creditMinor)} 🐟，
+                  </span>
+                  <span className="inline-block">
+                    {clockLabel(pendingTopup.createdAt)} 下单。
+                  </span>
+                </>
+              ) : (
+                `有 ${summary.openTopups} 笔转入还没到账。`
+              )}
             </Callout>
           </Reveal>
           {/* Above 明细: the list loads on as it is scrolled, never ending. */}
-          {summary.access.transfer && <ApiKeysSection user={user} />}
-          <Segmented
-            label="明细筛选"
-            value={filter}
-            onChange={setFilter}
-            options={[
-              { value: "all", label: "全部" },
-              { value: "topup", label: "转入" },
-              { value: "withdrawal", label: "转出" },
-              { value: "transfer", label: "转账" },
-              { value: "adjustment", label: "调整" },
-              { value: "hongbao", label: "红包" },
-            ]}
-          />
+          {summary.access.transfer && <ApiKeysEntry user={user} />}
+          <div ref={recordsTop} className="min-w-0 scroll-mt-4">
+            <Segmented
+              label="明细筛选"
+              value={filter}
+              onChange={setFilter}
+              options={[
+                { value: "all", label: "全部" },
+                { value: "topup", label: "转入" },
+                { value: "withdrawal", label: "转出" },
+                { value: "transfer", label: "转账" },
+                { value: "adjustment", label: "调整" },
+                { value: "hongbao", label: "红包" },
+              ]}
+            />
+          </div>
           <ResultLoad
             id={`${filter}:${records.length > 0 ? "rows" : "empty"}`}
             load={resultOf(query)}
           >
             {records.length === 0 ? (
               <EmptyNote
-                title="还没有明细"
+                title={emptyTitle[filter]}
                 text={
-                  filter === "adjustment"
-                    ? "站长补加或扣回时，这里会写明原因。"
-                    : filter === "hongbao"
-                      ? "用🐟额发的红包和领到的🐟额红包，都在这里。"
-                      : filter === "withdrawal"
-                        ? "转出以后，每一笔都在这里。"
-                        : filter === "transfer"
-                          ? "转给别人的和别人转来的，都在这里。"
-                          : "转入、转出、转账和🐟额红包，每一笔都在这里。"
+                  filter === "all"
+                    ? "转入、转出、转账和🐟额红包，每一笔都在这里。"
+                    : "换个筛选看看。"
                 }
               />
             ) : (
               <div className="grid gap-2">
                 <Panel as="ul" className="flex flex-col gap-0.5 p-1.5">
                   <AnimatePresence initial={false}>
-                    {records.map((record) =>
-                      record.type === "topup" ? (
-                        <TopupRow key={record.topup.id} topup={record.topup} />
-                      ) : record.type === "withdrawal" ? (
-                        <WithdrawalRow
-                          key={record.withdrawal.id}
-                          withdrawal={record.withdrawal}
-                        />
-                      ) : record.type === "hongbao" ? (
-                        <HongbaoRow
-                          key={record.hongbao.id}
-                          hongbao={record.hongbao}
-                        />
-                      ) : record.type === "transfer" ? (
-                        <TransferRow
-                          key={record.transfer.id}
-                          transfer={record.transfer}
-                          onOpen={setTransferId}
-                        />
-                      ) : record.type === "checkout" ? (
-                        <CheckoutRow
-                          key={record.checkout.id}
-                          checkout={record.checkout}
-                        />
-                      ) : (
-                        <AdjustmentRow
-                          key={record.adjustment.id}
-                          adjustment={record.adjustment}
-                        />
-                      ),
-                    )}
+                    {records.map((record) => (
+                      <BalanceRow
+                        key={balanceRecordId(record)}
+                        record={record}
+                        onOpenTransfer={openedTransfer.open}
+                      />
+                    ))}
                   </AnimatePresence>
                 </Panel>
                 <LazyListEnd list={list} done={`共 ${records.length} 条`} />
@@ -582,6 +507,8 @@ function Balance({ user }: { user: SessionUser }) {
             user={user}
           />
           <TransferDialog
+            key={prefill.seq}
+            prefill={prefill.form}
             open={transferOpen}
             onClose={() => setTransferOpen(false)}
             user={user}
@@ -590,315 +517,20 @@ function Balance({ user }: { user: SessionUser }) {
           />
           <TransferDetailDialog
             user={user}
-            id={transferId}
-            onClose={() => setTransferId(null)}
+            id={openedTransfer.value}
+            onClose={openedTransfer.close}
+            onTransfer={
+              summary.access.transfer && summary.settings.transferEnabled
+                ? (form) => {
+                    setPrefill((last) => ({ seq: last.seq + 1, form }));
+                    setTransferOpen(true);
+                  }
+                : undefined
+            }
           />
         </Page>
       )}
     </PageLoad>
-  );
-}
-
-/** No answer, or 500 and up: whether it went is not known. */
-const topupUnsureText =
-  "没有收到结果，这笔转入可能已经下单。再按一次去 Credit 站确认，会接着用这一笔，不会重复下单。";
-const withdrawUnsureText =
-  "没有收到结果，这笔转出可能已经申请好了。再按一次转出会告诉你结果，不会重复转出。";
-
-/** Cents from what was typed, or null while it is not an amount yet. */
-function typedMinor(value: string) {
-  if (!/^\d{1,7}(\.\d{0,2})?$/.test(value.trim())) return null;
-  try {
-    return amountToMinor(value.trim().replace(/\.$/, ""));
-  } catch {
-    return null;
-  }
-}
-
-/**
- * 转入: two boxes side by side, what Credit takes and what arrives; either
- * one works out the other (docs/balance-design.md §3.1). 去 Credit 站确认
- * opens Credit's cashier in this tab; Credit brings it back to the 转入.
- */
-function TopupDialog({
-  open,
-  onClose,
-  user,
-  settings,
-  plusOnly,
-}: {
-  open: boolean;
-  onClose: () => void;
-  user: SessionUser;
-  settings: BalancePage["settings"];
-  /** 转入 is PLUS's (转入对所有人开放 is off): the title carries its mark. */
-  plusOnly: boolean;
-}) {
-  const ids = { debit: useId(), credit: useId() };
-  const once = useKeptOnceRequest<CreateTopupInput>("topup", user.id);
-  // A blank form, or the 转入 whose outcome is unknown as it was: the same
-  // press is the same order (sweep 2026-11-21 E1).
-  const keptTyped = () => {
-    const kept = once.kept();
-    return kept
-      ? { by: kept.by, value: kept.amount }
-      : { by: "credit" as const, value: "" };
-  };
-  const [typed, setTyped] = useState<{ by: "debit" | "credit"; value: string }>(
-    keptTyped,
-  );
-  const [error, setError] = useState<string | null>(null);
-  const { create } = useTopupActions(user.id);
-  const navigate = useNavigate();
-  const minor = typedMinor(typed.value);
-  const quote =
-    minor === null || minor <= 0
-      ? null
-      : quoteTopup(
-          settings.topupFeePercent,
-          typed.by === "debit" ? { debitMinor: minor } : { creditMinor: minor },
-        );
-  const inRange =
-    quote !== null &&
-    quote.debitMinor >= settings.topupMinMinor &&
-    quote.debitMinor <= settings.topupMaxMinor;
-  const shown = (box: "debit" | "credit") =>
-    typed.by === box
-      ? typed.value
-      : quote
-        ? fishText(box === "debit" ? quote.debitMinor : quote.creditMinor)
-        : "";
-  const busy = create.isPending;
-  const ask = { by: typed.by, amount: typed.value.trim().replace(/\.$/, "") };
-  const submit = async () => {
-    if (!quote || !inRange || busy) return;
-    setError(null);
-    try {
-      const { topup, cashierUrl } = await create.mutateAsync(
-        once.input(ask, { settingsVersion: settings.version }),
-      );
-      once.settle();
-      if (cashierUrl) goToCashier(cashierUrl);
-      else {
-        onClose();
-        void navigate({
-          to: "/balance/$topupId",
-          params: { topupId: topup.id },
-        });
-      }
-    } catch (failure) {
-      // Turned down (a rate that changed meanwhile: the page reads it
-      // again; the boxes stay): a new request next time. No answer: the
-      // same order again (sweep 2026-11-21 E1).
-      once.settle(failure);
-      setError(writeFailureText(failure, topupUnsureText));
-    }
-  };
-  return (
-    <ConfirmDialog
-      open={open}
-      onClose={onClose}
-      onClosed={() => {
-        setTyped(keptTyped());
-        setError(null);
-      }}
-      busy={busy}
-      title={
-        <span className="inline-flex items-center gap-2">
-          转入🐟额
-          {plusOnly && <PlusBadge />}
-        </span>
-      }
-      text="在 Credit 站收银台确认，需要登录 Credit 站并输入安全密码。流转费由 Credit 站收取，本站不另外收费。"
-      // Opened again on the one whose outcome is unknown: said again.
-      error={error ?? (!busy && once.unsure(ask) ? topupUnsureText : null)}
-      actions={
-        <>
-          <Button onClick={onClose} aria-disabled={busy || undefined}>
-            返回
-          </Button>
-          <Button
-            variant="primary"
-            onClick={() => void submit()}
-            aria-disabled={!inRange || busy || undefined}
-            data-disabled={!inRange || undefined}
-          >
-            {busy ? "正在下单…" : "去 Credit 站确认"}
-          </Button>
-        </>
-      }
-    >
-      <div className="grid grid-cols-2 gap-3">
-        <Field label="Credit 扣除" htmlFor={ids.debit}>
-          <TextInput
-            id={ids.debit}
-            inputMode="decimal"
-            suffix="LDC"
-            value={shown("debit")}
-            placeholder="0.00"
-            onChange={(event) =>
-              setTyped({ by: "debit", value: event.target.value })
-            }
-          />
-        </Field>
-        <Field label="到账" htmlFor={ids.credit}>
-          <TextInput
-            id={ids.credit}
-            inputMode="decimal"
-            suffix="🐟"
-            value={shown("credit")}
-            placeholder="0.00"
-            onChange={(event) =>
-              setTyped({ by: "credit", value: event.target.value })
-            }
-          />
-        </Field>
-      </div>
-      <p className="text-xs text-ink-3">
-        流转费{" "}
-        {quote
-          ? `${fishText(quote.feeMinor)} LDC（${settings.topupFeePercent}%）`
-          : `${settings.topupFeePercent}%`}
-      </p>
-      <Reveal show={inRange && quote.debitMinor > settings.topupDailyHintMinor}>
-        <p className="text-xs text-warning">
-          Credit 站每天最多能花出 800–2000 LDC（按你在 Credit
-          站的等级），超出会失败。
-        </p>
-      </Reveal>
-      {/* Only once an amount is out of bounds, and which bound. */}
-      <Reveal show={quote !== null && !inRange}>
-        <p className="text-xs text-danger">
-          {quote !== null && quote.debitMinor < settings.topupMinMinor
-            ? `一笔转入至少 ${fishText(settings.topupMinMinor)} LDC。`
-            : `一笔转入最多 ${fishText(settings.topupMaxMinor)} LDC。`}
-        </p>
-      </Reveal>
-    </ConfirmDialog>
-  );
-}
-
-/**
- * 转出: how much leaves 🐟额, in 🐟 (docs/balance-design.md §5.1). What
- * arrives is not shown: Credit may take its 分发费 on the way, and the
- * dialog says so. Asked for once, it is sent by itself; the page goes to
- * the 转出 to follow it.
- */
-function WithdrawDialog({
-  open,
-  onClose,
-  user,
-  settings,
-  availableMinor,
-}: {
-  open: boolean;
-  onClose: () => void;
-  user: SessionUser;
-  settings: BalancePage["settings"];
-  availableMinor: number;
-}) {
-  const inputId = useId();
-  const once = useKeptOnceRequest<CreateWithdrawalInput>("withdraw", user.id);
-  // A blank box, or the 转出 whose outcome is unknown as it was: the same
-  // press is the same request (sweep 2026-11-21 E1).
-  const [typed, setTyped] = useState(() => once.kept()?.amount ?? "");
-  const [error, setError] = useState<string | null>(null);
-  const { create } = useWithdrawalActions(user.id);
-  const navigate = useNavigate();
-  const minor = typedMinor(typed);
-  const ask = { by: "debit" as const, amount: typed.trim().replace(/\.$/, "") };
-  // At least 1 🐟; under 1 only all of 可用 at once (balance-design §5).
-  const allOnly =
-    availableMinor > 0 && availableMinor < settings.withdrawMinMinor;
-  // The ask whose outcome is unknown goes again as it was: the server looks
-  // its id up before it checks 可用, so 可用 read since (lower, if it went
-  // through) must not hold it back (sweep 2026-11-21 E1).
-  const bound =
-    minor === null || minor <= 0 || once.unsure(ask)
-      ? null
-      : allOnly && minor !== availableMinor
-        ? `不到 ${fishText(settings.withdrawMinMinor)} 🐟 时只能全部转出，可用 ${fishText(availableMinor)} 🐟。`
-        : minor < settings.withdrawMinMinor && minor !== availableMinor
-          ? `一笔转出至少 ${fishText(settings.withdrawMinMinor)} 🐟。`
-          : minor > settings.withdrawMaxMinor
-            ? `一笔转出最多 ${fishText(settings.withdrawMaxMinor)} 🐟。`
-            : minor > availableMinor
-              ? `可用只有 ${fishText(Math.max(0, availableMinor))} 🐟。`
-              : null;
-  const ready = minor !== null && minor > 0 && bound === null;
-  const busy = create.isPending;
-  const submit = async () => {
-    if (!ready || busy) return;
-    setError(null);
-    try {
-      const { withdrawal } = await create.mutateAsync(
-        once.input(ask, { settingsVersion: settings.version }),
-      );
-      once.settle();
-      onClose();
-      void navigate({
-        to: "/balance/out/$withdrawalId",
-        params: { withdrawalId: withdrawal.id },
-      });
-    } catch (failure) {
-      // Turned down (a rate that changed meanwhile: the page reads it
-      // again; the box stays): a new request next time. No answer, or 500
-      // and up: the same one, so it cannot go twice (sweep 2026-11-21 E1).
-      once.settle(failure);
-      setError(writeFailureText(failure, withdrawUnsureText));
-    }
-  };
-  return (
-    <ConfirmDialog
-      open={open}
-      onClose={onClose}
-      onClosed={() => {
-        setTyped(once.kept()?.amount ?? "");
-        setError(null);
-      }}
-      busy={busy}
-      title="转出🐟额"
-      text={`发到你的 Credit 账户 @${user.username}，Credit 站可能会收取分发费。`}
-      // Opened again on the one whose outcome is unknown: said again.
-      error={error ?? (!busy && once.unsure(ask) ? withdrawUnsureText : null)}
-      actions={
-        <>
-          <Button onClick={onClose} aria-disabled={busy || undefined}>
-            返回
-          </Button>
-          <Button
-            variant="primary"
-            onClick={() => void submit()}
-            aria-disabled={!ready || busy || undefined}
-            data-disabled={!ready || undefined}
-          >
-            {busy ? "正在申请…" : "转出"}
-          </Button>
-        </>
-      }
-    >
-      <Field label="转出数量" htmlFor={inputId}>
-        <TextInput
-          id={inputId}
-          inputMode="decimal"
-          suffix="🐟"
-          value={typed}
-          placeholder="0.00"
-          onChange={(event) => setTyped(event.target.value)}
-          onKeyDown={(event) => {
-            if (isPlainEnter(event)) void submit();
-          }}
-        />
-      </Field>
-      <p className="text-xs text-ink-3">
-        你需要先登录过一次 Credit 站。本站每天能发出的 LDC
-        有上限，当天发完了就顺延到第二天。
-      </p>
-      {/* Only once an amount is out of bounds, and which bound. */}
-      <Reveal show={bound !== null}>
-        <p className="text-xs text-danger">{bound}</p>
-      </Reveal>
-    </ConfirmDialog>
   );
 }
 

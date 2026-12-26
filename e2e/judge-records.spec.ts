@@ -32,12 +32,14 @@ const xiaoming = {
   username: "xiaoming",
   displayName: "小明",
   avatarUrl: null,
+  level: 1,
 };
 const xiaohong = {
   id: "66666666-7777-4888-8999-000000000000",
   username: "xiaohong",
   displayName: "小红",
   avatarUrl: null,
+  level: 2,
 };
 
 function publicActivity(): PublicActivity {
@@ -67,7 +69,7 @@ const timeline: JudgeRecordList["items"] = [
   {
     kind: "judged",
     at: minutesAgo(1),
-    user: { ...xiaohong, level: 2 },
+    user: xiaohong,
     attempt: 2,
     input: "42",
     claimed: true,
@@ -80,14 +82,14 @@ const timeline: JudgeRecordList["items"] = [
   {
     kind: "failed",
     at: minutesAgo(2),
-    user: { ...xiaoming, level: 1 },
+    user: xiaoming,
     failure: "threw",
     detail: "炸了",
   },
   {
     kind: "judged",
     at: minutesAgo(3),
-    user: { ...xiaohong, level: 2 },
+    user: xiaohong,
     attempt: 1,
     input: "50",
     claimed: false,
@@ -95,15 +97,106 @@ const timeline: JudgeRecordList["items"] = [
   },
 ];
 
-async function mockRecords(page: Page) {
+const move = (added: string, pending: string, settled = false) => ({
+  added,
+  pending,
+  settled,
+});
+
+/** On protocol 5 (docs/multi-prize-design.md): amounts pend, then settle. */
+const table: JudgeRecordList["items"] = [
+  {
+    kind: "judged",
+    at: minutesAgo(1),
+    user: xiaohong,
+    attempt: 3,
+    input: "散桌",
+    claimed: true,
+    amount: "1.20",
+    moved: move("0.00", "1.20", true),
+    others: [
+      { name: "小明", moved: move("0.00", "0.70", true), amount: "0.70" },
+      { name: "阿飞", moved: move("0.00", "0.00", true) },
+    ],
+  },
+  {
+    kind: "judged",
+    at: minutesAgo(2),
+    user: xiaohong,
+    attempt: 2,
+    input: "抢",
+    claimed: false,
+    moved: move("0.40", "1.20"),
+    message: "抢到了",
+    others: ["小明", "阿飞", "秋", "Neo"].map((name) => ({
+      name,
+      moved: move("-0.10", "0.70"),
+    })),
+  },
+  {
+    kind: "judged",
+    at: minutesAgo(3),
+    user: xiaohong,
+    attempt: 1,
+    input: "看看",
+    claimed: false,
+    moved: move("0.00", "0.80"),
+  },
+  {
+    kind: "judged",
+    at: minutesAgo(4),
+    user: xiaoming,
+    attempt: 1,
+    input: "弃牌",
+    claimed: false,
+    moved: move("-0.20", "0.80"),
+  },
+];
+
+/** 小明's record there: his own, and what 小红's did to him. */
+const mingsRecord: JudgeRecordList["items"] = [
+  ...table.slice(3),
+  {
+    kind: "moved",
+    at: minutesAgo(2),
+    user: xiaohong,
+    attempt: 2,
+    moved: move("-0.10", "0.70"),
+    message: "被抢走了",
+  },
+  {
+    kind: "moved",
+    at: minutesAgo(1),
+    user: xiaohong,
+    attempt: 3,
+    moved: move("0.00", "0.70", true),
+    amount: "0.70",
+  },
+];
+
+const oldFacts: JudgeRecordFacts = {
+  judged: 2,
+  people: 2,
+  claimedPeople: 1,
+  paid: "0.50",
+  failed: 1,
+};
+const tableFacts: JudgeRecordFacts = {
+  judged: 4,
+  people: 30,
+  claimedPeople: 2,
+  paid: "1.90",
+  pending: "0.00",
+  failed: 0,
+};
+
+async function mockRecords(
+  page: Page,
+  { five = false, ended = false }: { five?: boolean; ended?: boolean } = {},
+) {
   const asked: string[] = [];
-  let facts: JudgeRecordFacts = {
-    judged: 2,
-    people: 2,
-    claimedPeople: 1,
-    paid: "0.50",
-    failed: 1,
-  };
+  let facts = five ? tableFacts : oldFacts;
+  const rows = five ? table : timeline;
   await mockSession(page, author);
   await page.route(`**/api/activities/${id}`, (route) =>
     route.fulfill({ json: { activity: publicActivity() } }),
@@ -117,7 +210,7 @@ async function mockRecords(page: Page) {
           rewardType: "ldc",
           participationMode: "code",
           forceDedicated: true,
-          status: "active",
+          status: ended ? "ended" : "active",
           version: 2,
           createdAt: openedAt,
           openedAt,
@@ -137,21 +230,45 @@ async function mockRecords(page: Page) {
       },
     }),
   );
-  await page.route(`**/api/me/activities/${id}/judge-facts`, (route) =>
-    route.fulfill({ json: facts }),
-  );
+  await page.route(`**/api/me/activities/${id}/judge-facts`, (route) => {
+    asked.push(`facts:${facts.judged}`);
+    return route.fulfill({ json: facts });
+  });
   await page.route(`**/api/me/activities/${id}/judge-timeline**`, (route) => {
     const filter = new URL(route.request().url()).searchParams.get("filter");
     asked.push(`timeline:${filter}`);
-    const items = timeline.filter((item) =>
+    const items = rows.filter((item) =>
       filter === "failed"
         ? item.kind === "failed"
-        : filter === "claimed"
+        : filter === "claimed" || filter === "settled"
           ? item.kind === "judged" && item.claimed
-          : true,
+          : filter === "deducted"
+            ? Number(item.kind === "judged" && item.moved?.added) < 0
+            : true,
     );
     return route.fulfill({ json: { items, nextCursor: null } });
   });
+  const people: JudgeRecordPeople["items"] = five
+    ? [
+        {
+          user: xiaohong,
+          judged: 3,
+          amount: "1.20",
+          settled: true,
+          lastAt: minutesAgo(1),
+        },
+        {
+          user: xiaoming,
+          judged: 1,
+          amount: "0.70",
+          settled: true,
+          lastAt: minutesAgo(4),
+        },
+      ]
+    : [
+        { user: xiaohong, judged: 2, amount: "0.50", lastAt: minutesAgo(1) },
+        { user: xiaoming, judged: 1, lastAt: minutesAgo(2) },
+      ];
   await page.route(`**/api/me/activities/${id}/judge-people**`, (route) => {
     const url = new URL(route.request().url());
     if (url.pathname.endsWith(`/judge-people/${xiaohong.id}`)) {
@@ -162,43 +279,58 @@ async function mockRecords(page: Page) {
             .reverse()
             .filter((item) => item.user.id === xiaohong.id),
           nextCursor: null,
+          person: people[0],
         } satisfies JudgeRecordList,
       });
     }
-    asked.push(`people:${url.searchParams.get("sort")}`);
+    if (url.pathname.endsWith(`/judge-people/${xiaoming.id}`))
+      return route.fulfill({
+        json: {
+          items: mingsRecord,
+          nextCursor: null,
+          person: people[1],
+        } satisfies JudgeRecordList,
+      });
+    const q = url.searchParams.get("q");
+    asked.push(`people:${url.searchParams.get("sort")}${q ? `:${q}` : ""}`);
     return route.fulfill({
       json: {
-        items: [
-          { user: xiaohong, judged: 2, amount: "0.50", lastAt: minutesAgo(1) },
-          { user: xiaoming, judged: 1, lastAt: minutesAgo(2) },
-        ],
+        items: people.filter((row) => row.user.displayName.includes(q ?? "")),
         nextCursor: null,
       } satisfies JudgeRecordPeople,
     });
   });
-  await page.route(`**/api/me/activities/${id}/statistics**`, (route) =>
-    route.fulfill({
+  const text = (
+    password: string,
+    attempts: number,
+    paid: number,
+    addedAttempts: number,
+  ) => ({
+    password,
+    attempts,
+    uniqueUsers: 1,
+    matchedAttempts: paid,
+    matchedUsers: paid,
+    unmatchedAttempts: attempts - paid,
+    successfulClaims: paid,
+    ...(five ? { addedAttempts } : {}),
+  });
+  await page.route(`**/api/me/activities/${id}/statistics**`, (route) => {
+    asked.push("content");
+    return route.fulfill({
       json: {
         totalAttempts: 2,
         uniqueUsers: 1,
         matchedAttempts: 1,
         successfulClaims: 1,
-        items: [
-          {
-            password: "50",
-            attempts: 1,
-            uniqueUsers: 1,
-            matchedAttempts: 0,
-            matchedUsers: 0,
-            unmatchedAttempts: 1,
-            successfulClaims: 0,
-          },
-        ],
+        items: five
+          ? [text("抢", 8, 0, 6), text("散桌", 4, 1, 0), text("看看", 2, 0, 0)]
+          : [text("50", 1, 0, 0)],
         validPasswords: [],
         nextCursor: null,
       },
-    }),
-  );
+    });
+  });
   return {
     asked,
     setFacts: (next: JudgeRecordFacts) => {
@@ -226,10 +358,12 @@ test.describe("判定记录", () => {
     await expect(rows).toHaveCount(3);
     await expect(rows.nth(0)).toContainText("第 2 次");
     await expect(rows.nth(0)).toContainText("42");
+    await expect(rows.nth(0)).toContainText("领到 0.50 LDC");
     await expect(rows.nth(0)).toContainText("判定器给 0.80，按上限发 0.50");
     await expect(rows.nth(0)).toContainText("回复：猜对了");
     await expect(rows.nth(0)).toContainText("动态：小红猜中了");
-    await expect(rows.nth(1)).toContainText("出错：抛错 · 炸了");
+    await expect(rows.nth(1)).toContainText("出错 · 抛错");
+    await expect(rows.nth(1)).toContainText("炸了");
     await expect(rows.nth(2)).toContainText("没领到");
     await page.getByRole("button", { name: "出错", exact: true }).click();
     await expect(rows).toHaveCount(1);
@@ -251,8 +385,13 @@ test.describe("判定记录", () => {
     await expect(dialog).toBeVisible();
     const items = dialog.locator("li");
     await expect(items).toHaveCount(2);
+    await expect(
+      dialog.getByText("提交 2 次 · 领到 0.50 LDC · 等级 2"),
+    ).toBeVisible();
     await expect(items.nth(0)).toContainText("第 1 次");
     await expect(items.nth(1)).toContainText("第 2 次");
+    // The title says who: not again on every row.
+    await expect(items.nth(0)).not.toContainText("小红");
     await dialog.getByRole("button", { name: "关闭" }).click();
     await page.getByRole("button", { name: "按内容" }).click();
     await expect(
@@ -260,7 +399,7 @@ test.describe("判定记录", () => {
         "同样的内容合成一行，按提交次数从多到少排。每一次提交发没发，看的是判定器那一次的判定。",
       ),
     ).toBeVisible();
-    await expect(page.getByText("没发 1 次")).toBeVisible();
+    await expect(page.getByText("1 次 · 1 人")).toBeVisible();
   });
 
   test("有新的提交时，时间线顶上写有 N 次新的提交，点了读最新的", async ({
@@ -286,5 +425,173 @@ test.describe("判定记录", () => {
       .poll(() => asked.filter((item) => item === "timeline:all").length)
       .toBeGreaterThan(before);
     await expect(fresh).toBeHidden();
+  });
+
+  test("按刷新时，正在看的列表也读到最新的，不再说有新的提交", async ({
+    page,
+  }) => {
+    const { asked, setFacts } = await mockRecords(page);
+    await openApp(page, `/🧧/${code}/📊`);
+    await expect(page.locator("main li")).toHaveCount(3);
+    for (const [index, [tab, list]] of [
+      ["时间线", "timeline:all"],
+      ["按人", "people:recent"],
+      ["按内容", "content"],
+    ].entries()) {
+      await page.getByRole("button", { name: tab, exact: true }).click();
+      await expect.poll(() => asked).toContain(list);
+      setFacts({ ...oldFacts, judged: 5 + index });
+      asked.length = 0;
+      await page.getByRole("button", { name: "刷新" }).click();
+      await expect.poll(() => asked).toEqual([`facts:${5 + index}`, list]);
+      await expect(page.getByText(`${5 + index} 次`).first()).toBeVisible();
+      await expect(page.getByRole("button", { name: /新的提交/ })).toHaveCount(
+        0,
+      );
+    }
+    // The list not read: what is there stays, and the page says so.
+    await page.route("**/statistics**", (route) =>
+      route.fulfill({ status: 503, json: { error: {} } }),
+    );
+    await page.getByRole("button", { name: "刷新" }).click();
+    await expect(page.getByText("刷新失败，当前内容已保留。")).toBeVisible();
+    await expect(page.getByText("1 次 · 1 人")).toBeVisible();
+  });
+
+  test("只看出错时，只数新的出错记录；别的筛选只写有新的提交；按人和按内容也有", async ({
+    page,
+  }) => {
+    const { asked, setFacts } = await mockRecords(page);
+    await page.clock.install();
+    await openApp(page, `/🧧/${code}/📊?filter=failed`);
+    await expect(page.locator("main li")).toHaveCount(1);
+    setFacts({ ...oldFacts, judged: 9 });
+    await page.clock.runFor(16_000);
+    await expect.poll(() => asked).toContain("facts:9");
+    await expect(page.getByRole("button", { name: /^有/ })).toHaveCount(0);
+    setFacts({ ...oldFacts, judged: 9, failed: 3 });
+    await page.clock.runFor(16_000);
+    await expect(
+      page.getByRole("button", { name: "有 2 条新的出错记录" }),
+    ).toBeVisible();
+    await page.getByRole("button", { name: "领到的", exact: true }).click();
+    // Not counted: with the clock moved on by hand, the list before it
+    // stays as it fades.
+    await expect(page.getByText("领到 0.50 LDC")).toBeVisible();
+    setFacts({ ...oldFacts, judged: 11, failed: 3 });
+    await page.clock.runFor(16_000);
+    await expect(
+      page.getByRole("button", { name: "有新的提交", exact: true }),
+    ).toBeVisible();
+    await page.getByRole("button", { name: "按人" }).click();
+    await expect(page.getByText("提交 2 次")).toBeVisible();
+    setFacts({ ...oldFacts, judged: 12, failed: 3 });
+    await page.clock.runFor(16_000);
+    await expect(
+      page.getByRole("button", { name: "有 1 次新的提交" }),
+    ).toBeVisible();
+  });
+
+  test("第五版：筛选是加了金额、扣了金额和结算，旧地址里的领到的当作结算；一行右边写加了多少，下面写还改了谁的", async ({
+    page,
+  }) => {
+    const { asked } = await mockRecords(page, { five: true });
+    await openApp(page, `/🧧/${code}/📊?filter=claimed`);
+    const filter = page.getByRole("group", { name: "结果筛选" });
+    await expect(filter.getByRole("button")).toHaveText([
+      "全部",
+      "加了金额",
+      "扣了金额",
+      "结算",
+      "出错",
+    ]);
+    const rows = page.locator("main li");
+    await expect(rows).toHaveCount(1);
+    expect(asked.filter((item) => item.startsWith("timeline"))).toEqual([
+      "timeline:settled",
+    ]);
+    await expect(rows.nth(0)).toContainText("结算 1.20 LDC");
+    await expect(rows.nth(0)).toContainText(
+      "还结算了 2 个人：小明 0.70 LDC、阿飞 0.00 LDC",
+    );
+    await filter.getByRole("button", { name: "全部" }).click();
+    await expect(rows).toHaveCount(4);
+    await expect(rows.nth(1)).toContainText("+0.40 → 1.20");
+    await expect(rows.nth(1)).toContainText(
+      "还改了 4 个人的金额：小明 −0.10、阿飞 −0.10、秋 −0.10 等",
+    );
+    await expect(rows.nth(2)).toContainText("金额没变，还是 0.80");
+    await filter.getByRole("button", { name: "扣了金额" }).click();
+    await expect(rows).toHaveCount(1);
+    await expect(rows.nth(0)).toContainText("−0.20 → 0.80");
+    await expect(page).toHaveURL(/[?&]filter=deducted/);
+    await page.getByRole("button", { name: "按内容" }).click();
+    await expect(
+      page.getByText(
+        "同样的内容合成一行，按提交次数从多到少排。绿色是加了金额或者发出奖励的次数。",
+      ),
+    ).toBeVisible();
+    await expect(rows.nth(0)).toContainText("加了金额 6 次");
+    await expect(rows.nth(1)).toContainText("领取 1 人");
+    await expect(rows.nth(2)).toContainText("没有加过金额");
+    await expect(page.getByText("发了", { exact: true })).toHaveCount(0);
+  });
+
+  test("第五版，已结束：看结算时说明统一结算的人在按人里；一个人的记录里有别人改到他的那几次", async ({
+    page,
+  }) => {
+    await mockRecords(page, { five: true, ended: true });
+    await openApp(page, `/🧧/${code}/📊?filter=settled`);
+    await expect(
+      page.getByText("红包结束时统一结算的人不在这里，每个人领到多少看"),
+    ).toBeVisible();
+    await page.getByRole("button", { name: "“按人”" }).click();
+    await expect(page).toHaveURL(/tab=people/);
+    await expect(page).toHaveURL(/sort=claimed/);
+    await page.getByRole("button", { name: /小明/ }).click();
+    const dialog = page.getByRole("dialog", { name: /小明/ });
+    await expect(
+      dialog.getByText("提交 1 次 · 已结算 0.70 LDC · 等级 1"),
+    ).toBeVisible();
+    const items = dialog.locator("li");
+    await expect(items).toHaveCount(3);
+    await expect(items.nth(1)).toContainText("小红的第 2 次");
+    await expect(items.nth(1)).toContainText("−0.10 → 0.70");
+    await expect(items.nth(1)).toContainText("回复：被抢走了");
+    await expect(items.nth(2)).toContainText("结算 0.70 LDC");
+  });
+
+  test("按人：参加的人多时能搜昵称或用户名，搜什么记在地址里", async ({
+    page,
+  }) => {
+    const { asked } = await mockRecords(page, { five: true });
+    await openApp(page, `/🧧/${code}/📊?tab=people`);
+    const rows = page.locator("main li");
+    await expect(rows).toHaveCount(2);
+    const search = page.getByRole("searchbox", { name: "搜昵称或用户名" });
+    // On a phone too the 用户名 is there to see: it is searched as well.
+    await expect(rows.nth(0)).toContainText("@xiaohong");
+    await search.fill("小明");
+    await expect(rows).toHaveCount(1);
+    expect(asked).toContain("people:recent:小明");
+    await expect(page).toHaveURL(/[?&]q=/);
+    await search.fill("成语");
+    await expect(page.getByText("没有找到“成语”")).toBeVisible();
+    await openApp(page, page.url());
+    await expect(search).toHaveValue("成语");
+    await search.fill("");
+    await expect(rows).toHaveCount(2);
+    await expect(page).not.toHaveURL(/[?&]q=/);
+    // Text, whatever it looks like.
+    await openApp(page, `/🧧/${code}/📊?tab=people&q=true`);
+    await expect(search).toHaveValue("true");
+    await expect(page.getByText("没有找到“true”")).toBeVisible();
+  });
+
+  test("按人：人少时没有搜索框", async ({ page }) => {
+    await mockRecords(page);
+    await openApp(page, `/🧧/${code}/📊?tab=people`);
+    await expect(page.getByText("提交 2 次")).toBeVisible();
+    await expect(page.getByRole("searchbox")).toHaveCount(0);
   });
 });

@@ -6,6 +6,7 @@ import {
   runInDurableObject,
 } from "cloudflare:test";
 import type {
+  AdminDays,
   AdminOverview,
   AdminUserDetail,
   DiscoveryList,
@@ -490,6 +491,10 @@ describe("retired text reward data", () => {
         sentAmount: "0.00",
         receivedAmount: "0.00",
         raisedCount: 0,
+        pendingAmount: "0.00",
+        pendingCount: 0,
+        sentThisMonth: "0.00",
+        receivedThisMonth: "0.00",
       });
     }
     expect(
@@ -512,8 +517,11 @@ describe("retired text reward data", () => {
         target,
       )
     ).json()) as AdminOverview;
-    expect(overview.counts.activities).toBe(0);
-    expect(JSON.stringify(overview)).not.toMatch(
+    const days = (await (
+      await request("/api/admin/days", administrator, "GET", undefined, target)
+    ).json()) as AdminDays;
+    expect(days.totals).toMatchObject({ opened: 0, drafts: 0 });
+    expect(JSON.stringify([overview, days])).not.toMatch(
       /Legacy text|SENSITIVE-RETIRED/,
     );
     const detail = (await (
