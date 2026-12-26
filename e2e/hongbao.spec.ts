@@ -2133,6 +2133,25 @@ test.describe("红包页", () => {
       ),
     ).toBeVisible();
     await expect(result.getByText("quota")).toHaveCount(0);
+
+    // Credit turned it down for good: nobody is said to be seeing to it.
+    state.claim = {
+      ...state.claim,
+      payment: {
+        id: "payment-mine",
+        mode: "real",
+        status: "attention",
+        reason: "self_payment",
+        confirmedAt: null,
+      },
+    };
+    await openApp(page, path);
+    await expect(result.getByText("发放异常")).toBeVisible();
+    await expect(
+      result.getByText(
+        "Credit 站拒绝了这笔付款，发放已暂停，系统不会自动重新发送。",
+      ),
+    ).toBeVisible();
   });
 
   test("商户余额不足：发放暂停写明重试到何时，领取暂停；到期写发放失败（docs/payout-stop-design.md）", async ({
