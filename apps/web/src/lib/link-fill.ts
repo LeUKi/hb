@@ -8,7 +8,6 @@
 // buttons, has none and gets nothing of it. Not cleared by signing out: it
 // came with the link, whose address is still open, not with the account.
 import { ACTIVITY_LIMITS } from "@hb/contracts";
-import type { NewSearch } from "../router";
 import { inspectPassword } from "./password-rules";
 
 const KEPT = "hb.link-fill";
@@ -24,6 +23,29 @@ export type LinkFill = Partial<
 
 /** This page's own, for a tab whose storage is off. */
 let here: [id: string, fill: LinkFill][] = [];
+
+/** The 玩法 /new may open on; 代码判定 with no 判定器 picked yet (`judge`). */
+export const presetModes = [
+  "fixed",
+  "random",
+  "custom",
+  "timed_draw",
+  "code",
+] as const;
+
+/** What /new takes after its ?, as the router reads it. */
+export type NewSearch = {
+  judge?: string;
+  mode?: (typeof presetModes)[number];
+  participation?: "password" | "direct";
+  /** A 附带网页 to start with (docs/attached-page-design.md §2.1). */
+  page?: string;
+  /** The 红包's title, with it. */
+  title?: string;
+  /** Where this tab keeps what the link had after its # (below). */
+  fill?: string;
+  from?: string;
+};
 
 /** Which link /new was opened by; none for the page by itself. */
 export const newLinkOf = ({

@@ -3,9 +3,8 @@ import { useSearch } from "@tanstack/react-router";
 import { useRef, useState } from "react";
 import { revealsAtEnd } from "../../../../../kit/runtime/params.mjs";
 import { useManagedActivity } from "../../lib/activities";
-import { linkFillOf, newLinkOf } from "../../lib/link-fill";
+import { linkFillOf, type NewSearch, newLinkOf } from "../../lib/link-fill";
 import { type SessionUser, useIdentity } from "../../lib/session";
-import type { NewSearch } from "../../router";
 import { useHongbaoPageData } from "../hongbao/use-hongbao-data";
 import {
   copiedJudgeOf,

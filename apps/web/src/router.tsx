@@ -19,7 +19,12 @@ import {
 } from "./lib/activity-route";
 import type { CommandId } from "./lib/commands";
 import { noteEntry } from "./lib/history-trail";
-import { fillInHref, keepLinkFill } from "./lib/link-fill";
+import {
+  fillInHref,
+  keepLinkFill,
+  type NewSearch,
+  presetModes,
+} from "./lib/link-fill";
 import { parseSearch, stringifySearch } from "./lib/search-params";
 
 // Routes carry no components: the shell renders views itself so it can run
@@ -35,27 +40,6 @@ declare module "@tanstack/react-router" {
     router: typeof router;
   }
 }
-
-/** The 玩法 /new may open on; 代码判定 with no 判定器 picked yet (`judge`). */
-export const presetModes = [
-  "fixed",
-  "random",
-  "custom",
-  "timed_draw",
-  "code",
-] as const;
-export type NewSearch = {
-  judge?: string;
-  mode?: (typeof presetModes)[number];
-  participation?: "password" | "direct";
-  /** A 附带网页 to start with (docs/attached-page-design.md §2.1). */
-  page?: string;
-  /** The 红包's title, with it. */
-  title?: string;
-  /** Where this tab keeps what the link had after its # (lib/link-fill.ts). */
-  fill?: string;
-  from?: string;
-};
 
 /** One against the rules is as if not written, as with `page`. */
 function linkTitleOf(value: unknown): string | undefined {
