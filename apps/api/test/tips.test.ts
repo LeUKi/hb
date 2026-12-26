@@ -968,6 +968,46 @@ describe("打赏 at Credit 站", () => {
     );
   });
 
+  // “我打赏的” leads to the tip's own page, which goes back to the cashier
+  // (docs/tip-design.md §5): the order already made, for its tipper only.
+  it("gives its tipper the same order's cashier again while it waits, and 没付 once that has expired", async () => {
+    const { owner, fan, credit } = await open();
+    await merchantFor(owner, credit);
+    const card = await newCard(owner);
+    const made = (await tip(card, fan, {})).json as TipJson;
+    const pay = (who?: Actor, id = made.tip.id) =>
+      call("POST", `/tip/${card.code}/tips/${id}/pay`, who);
+    const again = await pay(fan);
+    expect(again.status).toBe(200);
+    expect(again.json).toMatchObject({
+      tip: { id: made.tip.id, status: "pending" },
+      payUrl: made.payUrl,
+    });
+    // One order at Credit 站, however often it is opened.
+    expect(credit.orders.size).toBe(1);
+    // Not for anyone else: not its card's owner, not a guest.
+    for (const who of [owner, await actor("stranger")])
+      expect(code(await pay(who)).code).toBe("TIP_NOT_FOUND");
+    expect((await pay()).status).toBe(401);
+    const other = await newCard(owner, { name: "帖子" });
+    expect(
+      code(
+        await call("POST", `/tip/${other.code}/tips/${made.tip.id}/pay`, fan),
+      ).code,
+    ).toBe("TIP_NOT_FOUND");
+    // Expired at Credit 站 (400), and never paid.
+    credit.refuse(400);
+    expect((await pay(fan)).json).toMatchObject({
+      tip: { status: "unpaid" },
+      payUrl: null,
+    });
+    credit.refuse(null);
+    expect((await pay(fan)).json).toMatchObject({
+      tip: { status: "unpaid" },
+      payUrl: null,
+    });
+  });
+
   it("is checked once more after 15 minutes, and paid later still counts", async () => {
     const { owner, fan, credit } = await open();
     await merchantFor(owner, credit);

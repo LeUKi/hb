@@ -163,9 +163,41 @@ async function mockMine(
 
 const uid = (n: number) =>
   `aaaaaaaa-bbbb-4ccc-8ddd-${String(n).padStart(12, "0")}`;
+/** 🧾: a tip's own page. */
+const tipHref = (id: string) => `/☕/k7Q2mX/🧾/${id}`;
 /** 打赏记录, title and all. */
 const recordsOf = (page: Page) =>
   page.locator("section").filter({ has: page.locator("#records") });
+
+/** The answers of one tip's own page: its receipt, and what /check says. */
+async function mockTipPage(
+  page: Page,
+  one: Tip,
+  pay?: () => { tip: Tip; payUrl: string | null },
+) {
+  await page.route(`**/api/tip/k7Q2mX/tips/${one.id}/check`, (route) =>
+    route.fulfill({ json: { tip: one, payUrl: null } }),
+  );
+  await page.route(`**/api/tip/k7Q2mX/tips/${one.id}/pay`, (route) => {
+    expect(route.request().headers()["x-csrf-token"]).toBe(csrfToken);
+    return route.fulfill({ json: pay?.() });
+  });
+  await page.route(`**/api/tip/k7Q2mX/tips/${one.id}`, (route) =>
+    route.fulfill({
+      json: {
+        receipt: {
+          id: one.id,
+          card: { code: "k7Q2mX", owner, palette: "coffee" },
+          amountMinor: one.amountMinor,
+          method: one.method,
+          status: one.status,
+          createdAt: one.createdAt,
+          doneAt: one.doneAt,
+        },
+      },
+    }),
+  );
+}
 
 test.describe("打赏", () => {
   test("☕ 页面：选数额，选🐟额，确认后打赏完成；请求带着卡的版本和数额", async ({
@@ -714,6 +746,103 @@ test.describe("打赏", () => {
       "隐藏留言没有完成：网络或服务出了问题。可以再试一次。",
     );
     await expect(row.getByRole("button", { name: "隐藏留言" })).toBeVisible();
+  });
+
+  test("我打赏的：点一行到这笔自己的页面，等付款的能接着付；返回回到原来的页签", async ({
+    page,
+    context,
+  }) => {
+    const waiting = tip({
+      id: uid(1),
+      method: "checkout",
+      status: "pending",
+      doneAt: null,
+      message: "加油更新",
+    });
+    await mockMine(page, {
+      cards: [],
+      outgoing: [waiting, tip({ id: uid(2), amountMinor: 888 })],
+    });
+    await mockTipPage(page, waiting, () => ({
+      tip: waiting,
+      payUrl: "https://credit.example.test/paying?order_no=1",
+    }));
+    await context.route("https://credit.example.test/**", (route) =>
+      route.fulfill({
+        contentType: "text/html",
+        body: "<title>Credit</title>",
+      }),
+    );
+    await openApp(page, "/tips?tab=out&range=all");
+    await expect(recordsOf(page)).toContainText("8.88 🐟");
+    const row = page.getByRole("link", { name: /lafish.*等付款/ });
+    await expect(row).toHaveAttribute("href", tipHref(uid(1)));
+    await row.click();
+    await expect(page).toHaveURL(new RegExp(`${encodeURI(tipHref(uid(1)))}$`));
+    await expect(page.getByText("“加油更新”")).toBeVisible();
+    await expect(
+      page.getByRole("button", { name: "我付好了，查一下" }),
+    ).toBeVisible();
+    await expect(page.getByRole("link", { name: "重新打赏" })).toHaveCount(0);
+    await page.getByRole("link", { name: "我的打赏" }).click();
+    await expect(page).toHaveURL(/\/tips\?tab=out&range=all$/);
+    await page.getByRole("link", { name: /lafish.*等付款/ }).click();
+    await page.getByRole("button", { name: "去 Credit 站付款" }).click();
+    await page.waitForURL("https://credit.example.test/**");
+  });
+
+  test("一笔打赏的页面：未付款的能重新打赏；用🐟额付的不说 Credit 站；别人看不到留言", async ({
+    page,
+  }) => {
+    await mockSession(page, viewer);
+    const unpaid = tip({
+      id: uid(1),
+      method: "checkout",
+      status: "unpaid",
+      doneAt: null,
+    });
+    await mockTipPage(page, unpaid);
+    await openApp(page, tipHref(uid(1)));
+    await expect(page.getByText("未付款", { exact: true })).toBeVisible();
+    await expect(
+      page.getByRole("button", { name: "去 Credit 站付款" }),
+    ).toHaveCount(0);
+    await expect(page.getByRole("link", { name: "重新打赏" })).toHaveAttribute(
+      "href",
+      "/☕/k7Q2mX",
+    );
+    // Not from 我的打赏: up is the card.
+    await expect(page.getByRole("link", { name: "打赏 lafish" })).toBeVisible();
+
+    await mockTipPage(page, tip({ id: uid(2), message: "给你" }));
+    await openApp(page, tipHref(uid(2)));
+    await expect(page.getByText("已经从🐟额转给 @lafish。")).toBeVisible();
+    await expect(page.getByText("Credit 站")).toHaveCount(0);
+    await expect(page.getByText("“给你”")).toBeVisible();
+    await expect(page.getByRole("link", { name: "再打赏一次" })).toBeVisible();
+
+    // Someone else with its address: /check says 留言已隐藏 to them at
+    // most, and never whose it is.
+    await mockTipPage(
+      page,
+      tip({
+        id: uid(3),
+        direction: "in",
+        counterpart: null,
+        method: "checkout",
+        status: "pending",
+        doneAt: null,
+        message: "悄悄话",
+      }),
+    );
+    await openApp(page, tipHref(uid(3)));
+    await expect(
+      page.getByRole("button", { name: "我付好了，查一下" }),
+    ).toBeVisible();
+    await expect(
+      page.getByRole("button", { name: "去 Credit 站付款" }),
+    ).toHaveCount(0);
+    await expect(page.getByText("悄悄话")).toHaveCount(0);
   });
 
   test("我的打赏：在用三张起每张一行，先列三张，停用的收成一行；/tips#records 直接到记录", async ({

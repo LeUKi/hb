@@ -644,6 +644,27 @@ export async function checkTipOnCard(
 }
 
 /**
+ * 去 Credit 站付款 again, from the tip's own page: the cashier of the order
+ * already made, for whoever made it. The same 业务号, so it cannot be paid
+ * twice; one that has expired at Credit 站 comes back 没付, and its page
+ * then offers a new tip.
+ */
+export async function payTipOnCard(
+  env: ApiBindings,
+  cardId: string,
+  tipId: string,
+  tipperId: string,
+): Promise<TipResult> {
+  const row = await env.DB.prepare(
+    "SELECT * FROM tips WHERE id=? AND card_id=? AND tipper_id=?",
+  )
+    .bind(tipId, cardId, tipperId)
+    .first<TipRow>();
+  if (!row) tipError(404, "TIP_NOT_FOUND", "没有找到这笔打赏");
+  return submitCheckout(env, row, tipperId);
+}
+
+/**
  * 兜底检查 (§5), with the 5-minute cron: links still waiting after 15
  * minutes are asked about once more, 50 a round, the one asked about
  * longest ago first (sweep 2026-11-21): one Credit 站 has no answer for
