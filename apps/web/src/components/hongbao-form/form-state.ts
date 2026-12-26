@@ -1146,7 +1146,7 @@ export function copiedJudgeOf(activity: ManagedActivity) {
  * How much and how many shares stay the sender's to fill in.
  */
 export function presetFormOf(
-  mode: Exclude<RewardMode, "code">,
+  mode: RewardMode,
   participation: "password" | "direct",
   {
     page,

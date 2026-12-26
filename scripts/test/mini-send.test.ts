@@ -25,7 +25,9 @@ import {
   sourceOf,
   type Unsure,
   valuesWith,
+  withFilled,
 } from "../../apps/mini/src/send-state";
+import { fillInHref, namesInHref } from "../../apps/web/src/lib/link-fill";
 import type {
   MiniSendField,
   MiniSendInput,
@@ -33,7 +35,10 @@ import type {
   MiniSendResult,
   MiniSendSource,
 } from "../../packages/contracts/src/index";
-import { miniSendSchema } from "../../packages/contracts/src/index";
+import {
+  MINI_HOP_MAX_CHARACTERS,
+  miniSendSchema,
+} from "../../packages/contracts/src/index";
 
 type Store = Parameters<typeof arrive>[1];
 
@@ -539,5 +544,90 @@ describe("the form of 发红包", () => {
     expect(fieldProblems(fields, typed("1.0"))).toEqual({});
     for (const text of ["", "1.", "0.05", "abc"])
       expect(fieldProblems(fields, typed(text))).toHaveProperty("more-rate");
+  });
+});
+
+describe("what goes along to 红包站", () => {
+  const searchOf = (to: string) =>
+    Object.fromEntries(new URL(to, "https://hb.example").searchParams);
+  const text =
+    "第一行 & 100% #1 + 1\n\n第二行 😀 a=b [链接](https://x.y/?a=1&b=2)";
+
+  it("reads there just as it was written here", () => {
+    const form: SendForm = {
+      ...filled,
+      title: " a+b & 50% 😀 #1 ",
+      beforeInfo: text,
+      more: { afterClaimInfo: `谢谢 1+1\n${text}` },
+    };
+    const to = withFilled("/new?mode=timed_draw", form);
+    expect(searchOf(to)).toEqual({
+      mode: "timed_draw",
+      participation: "password",
+      title: "a+b & 50% 😀 #1",
+    });
+    expect(fillInHref(to)).toEqual({
+      password: "周末口令2026",
+      beforeInfo: text,
+      afterClaimInfo: `谢谢 1+1\n${text}`,
+    });
+    expect(namesInHref(to)).toEqual(["标题", "口令", "说明", "领取后附言"]);
+    // Nothing servers are sent has the 口令 or the notes.
+    expect(decodeURIComponent(to.split("#")[0] ?? "")).not.toMatch(
+      /周末口令|第一行/,
+    );
+  });
+
+  it("leaves the address of an untouched form, and any other, alone", () => {
+    for (const to of ["/new", "/new?mode=code"])
+      expect(withFilled(to, emptyForm())).toBe(to);
+    for (const to of ["/", "/points/1", "/new/x", "/new?mode=code#x=1"])
+      expect(withFilled(to, filled)).toBe(to);
+  });
+
+  it("goes with the link's 玩法, else the form's own, never its amounts", () => {
+    const form: SendForm = { ...filled, mode: "random", total: "88.88" };
+    expect(searchOf(withFilled("/new", form)).mode).toBe("random");
+    const to = withFilled("/new?mode=custom", form);
+    expect(searchOf(to).mode).toBe("custom");
+    expect(to).not.toContain("88.88");
+  });
+
+  it("brings the first 口令 that is one, and none to 直接领取", () => {
+    const passwords = ["", "短", "周末口令2026", "另一个口令2026"].map((each) =>
+      passwordRow(each),
+    );
+    const to = withFilled("/new", { ...filled, passwords });
+    expect(fillInHref(to)).toEqual({ password: "周末口令2026" });
+    const direct = withFilled("/new", {
+      ...filled,
+      passwords,
+      participation: "direct",
+    });
+    expect(searchOf(direct).participation).toBe("direct");
+    expect(direct).not.toContain("#");
+  });
+
+  it("leaves the 附言 behind first, then the 说明, when it is too long", () => {
+    const long = "长".repeat(3000);
+    const both: SendForm = {
+      ...filled,
+      beforeInfo: long,
+      more: { afterClaimInfo: long },
+    };
+    const to = withFilled("/new", both);
+    expect(to.length).toBeLessThanOrEqual(MINI_HOP_MAX_CHARACTERS);
+    expect(namesInHref(to)).toEqual(["口令", "说明"]);
+    expect(
+      namesInHref(withFilled("/new", { ...both, beforeInfo: long.repeat(3) })),
+    ).toEqual(["口令"]);
+  });
+
+  it("is named only as far as /new takes it", () => {
+    expect(namesInHref("/new")).toEqual([]);
+    expect(namesInHref("/new?title=x#password=周末口令2026")).toEqual([]);
+    expect(
+      namesInHref(withFilled("/new?mode=code", { ...filled, title: "x" })),
+    ).toEqual(["标题"]);
   });
 });

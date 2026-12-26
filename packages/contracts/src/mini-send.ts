@@ -114,8 +114,19 @@ export type MiniSendOptions = {
     count: number;
     deadlineDays: number;
   };
-  /** Under 更多设置: what is only on 红包站. */
-  more: { text: string; link: MiniSiteLink };
+  /**
+   * What is only on 红包站, under 玩法. Its links are all to 发红包 there,
+   * and take what is filled in here with them.
+   */
+  more: {
+    title: string;
+    /** 玩法 of its own; an `icon` a version does not know is a plain one. */
+    modes: { icon: string; title: string; text: string; to: string }[];
+    text: string;
+    link: MiniSiteLink;
+    /** At the foot of 更多设置. */
+    rest: { text: string; link: MiniSiteLink };
+  };
 };
 
 /**

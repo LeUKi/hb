@@ -388,6 +388,37 @@ export const requireSender = (sender: MiniSender | null) => {
   return sender;
 };
 
+/** What the app sends people to 红包站 for (lib/link-fill.ts there). */
+const onSite: MiniSendOptions["more"] = {
+  title: "红包站有更多玩法",
+  modes: [
+    {
+      icon: "timer",
+      title: "限时开奖",
+      text: "先报名，到时抽奖",
+      to: "/new?mode=timed_draw",
+    },
+    {
+      icon: "list",
+      title: "自定义金额",
+      text: "每份金额自己定",
+      to: "/new?mode=custom",
+    },
+    {
+      icon: "code",
+      title: "代码判定",
+      text: "谁领多少，代码说了算",
+      to: "/new?mode=code",
+    },
+  ],
+  text: "定时开放、人机验证、领取范围和黑名单也在那边设置。填好的标题、口令和说明会带过去，金额和份数要重填。",
+  link: { label: "去红包站发", to: "/new" },
+  rest: {
+    text: "没找到要的设置？红包站还有定时开放、人机验证、领取范围和黑名单。",
+    link: { label: "去红包站设置", to: "/new" },
+  },
+};
+
 export async function sendOptionsOf(
   env: ApiBindings,
   /** `isAdmin` by who the 社区 says they are, signed in here ever or not. */
@@ -416,10 +447,7 @@ export async function sendOptionsOf(
       count: ACTIVITY_LIMITS.rewards,
       deadlineDays: DEADLINE_MAX_DAYS,
     },
-    more: {
-      text: "限时开奖、自定义金额、代码判定、三方积分、领取范围、黑名单和定时开放，请到红包站设置。",
-      link: { label: "去红包站发", to: "/new" },
-    },
+    more: onSite,
   };
 }
 

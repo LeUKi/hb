@@ -8,6 +8,7 @@ import {
   encodeActivityEmoji,
   forumAvatar,
   type LdcActivityInput,
+  MINI_HOP_MAX_CHARACTERS,
   MINI_HOP_TTL_MS,
   type MiniHongbaoResponse,
   type MiniLiveMessage,
@@ -1162,6 +1163,34 @@ describe("中转 (docs/mini-app-design.md §8)", () => {
       42,
     ])
       expect((await hop("332940", to)).status).toBe(400);
+  });
+
+  it("takes a 发红包 link with a 说明 in it, up to its limit", async () => {
+    const start = "/new?mode=fixed#beforeInfo=";
+    const most = start + "a".repeat(MINI_HOP_MAX_CHARACTERS - start.length);
+    expect((await hop("332940", most)).status).toBe(200);
+    expect((await hop("332940", `${most}a`)).status).toBe(400);
+    expect((await hop("332940", most.repeat(2))).status).toBe(413);
+  });
+
+  it("knows 发红包, whatever is filled in, and gives its address back as it was", async () => {
+    const someone = await actor();
+    const after = new URLSearchParams({
+      password: "周末口令2026",
+      beforeInfo: "第一行 & 100% #1 + 1\n第二行 😀",
+    });
+    for (const [to, kind] of [
+      [`/new?mode=timed_draw&title=a%2Bb+%26#${after}`, "send"],
+      ["/new", "send"],
+      ["/new#x", "send"],
+      ["/news?mode=code", "page"],
+    ]) {
+      expect((await hop(someone.externalId, to)).status).toBe(200);
+      const { hop: shown } = (await (
+        await go(someone.cookie)
+      ).json()) as MiniMagic;
+      expect(shown).toMatchObject({ to, kind, title: null });
+    }
   });
 
   it("tells whoever is signed in what their 社区 self asked for last, and what it is", async () => {
