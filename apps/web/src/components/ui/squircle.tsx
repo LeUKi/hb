@@ -13,7 +13,6 @@ import {
   type ReactNode,
   useCallback,
   useEffect,
-  useRef,
   useState,
 } from "react";
 import { flushSync } from "react-dom";
@@ -117,7 +116,7 @@ function observe(
   listener: (size: { width: number; height: number }) => void,
 ) {
   observer ??= new ResizeObserver((entries) => {
-    const tell = () => {
+    flushSync(() => {
       for (const entry of entries) {
         const box = entry.borderBoxSize?.[0];
         if (box)
@@ -126,10 +125,7 @@ function observe(
             height: box.blockSize,
           });
       }
-    };
-    // Native squircles are styled in place: no render to flush.
-    if (supportsCornerShape) tell();
-    else flushSync(tell);
+    });
   });
   listeners.set(element, listener);
   observer.observe(element);
@@ -170,47 +166,6 @@ function useBorderBox() {
     return observe(element, update);
   }, []);
   return [ref, box] as const;
-}
-
-type NativeBox = Omit<Box, "scrolls">;
-
-/**
- * A native squircle's style, from the element's border box. It is written
- * on the element itself as its box changes, after layout and before paint:
- * a box kept as state had every new squircle measured as it was put in the
- * page (a layout of its own) and rendered a second time, and one changing
- * size rendered in every frame. A render gives the same style from the last
- * box, so React and the element never disagree.
- */
-function useNativeShape(shape: (box: NativeBox | null) => CSSProperties) {
-  const last = useRef<NativeBox | null>(null);
-  const current = useRef(shape);
-  current.current = shape;
-  const ref = useCallback((element: HTMLElement | null) => {
-    if (!element) return;
-    return observe(element, (next) => {
-      const box = last.current;
-      if (box?.width === next.width && box.height === next.height) return;
-      // Read once, before the shape's own overflow is on the element.
-      const style = box ? null : getComputedStyle(element);
-      last.current = {
-        ...next,
-        clips: style
-          ? style.overflowX === "visible" && style.overflowY === "visible"
-          : (box?.clips ?? false),
-      };
-      const { borderRadius, cornerShape, overflow } = current.current(
-        last.current,
-      );
-      element.style.borderRadius =
-        typeof borderRadius === "number"
-          ? `${borderRadius}px`
-          : (borderRadius ?? "");
-      element.style.setProperty("corner-shape", cornerShape ?? "");
-      if (overflow) element.style.overflow = overflow;
-    });
-  }, []);
-  return [ref, shape(last.current)] as const;
 }
 
 function useRadius(value: number | MotionValue<number>) {
@@ -289,37 +244,33 @@ export function withRing(
   });
 }
 
-type SquircleProps = {
-  radius: number | MotionValue<number>;
-  children: ReactElement;
-};
-
 /**
  * Shapes its only child as a squircle. Props (style, ref, data-*) are
  * merged onto the child, so components must forward them.
  */
-export const Squircle = supportsCornerShape ? NativeSquircle : ClippedSquircle;
-
-function NativeSquircle({ radius: value, children }: SquircleProps) {
+export function Squircle({
+  radius: value,
+  children,
+}: {
+  radius: number | MotionValue<number>;
+  children: ReactElement;
+}) {
+  const [ref, box] = useBorderBox();
   const cornerRadius = useRadius(value);
-  const [ref, style] = useNativeShape((box) =>
-    box
+  const native = useNativeSquircle();
+  if (native) {
+    const style: CSSProperties = box
       ? {
           ...cornerShape(box.width, box.height, cornerRadius, SMOOTHING),
           ...(box.clips ? { overflow: "clip" } : null),
         }
-      : { borderRadius: cornerRadius },
-  );
-  return (
-    <Slot ref={ref} data-squircle="" style={style}>
-      {children}
-    </Slot>
-  );
-}
-
-function ClippedSquircle({ radius: value, children }: SquircleProps) {
-  const [ref, box] = useBorderBox();
-  const cornerRadius = useRadius(value);
+      : { borderRadius: cornerRadius };
+    return (
+      <Slot ref={ref} data-squircle="" style={style}>
+        {children}
+      </Slot>
+    );
+  }
   const path = box
     ? squirclePath(0, 0, box.width, box.height, cornerRadius)
     : null;
@@ -334,52 +285,26 @@ function ClippedSquircle({ radius: value, children }: SquircleProps) {
   );
 }
 
-type PlateProps = {
-  radius: number | MotionValue<number>;
-} & Omit<HTMLMotionProps<"span">, "style" | "children" | "ref">;
-
 /**
  * A plate: the unclipped layer behind a squircle that carries its outer
  * shadow, absolutely placed over the same box. Natively the same
  * superellipse as the surface; elsewhere a plain radius, within 1px of it.
  */
-export const SquirclePlate = supportsCornerShape ? NativePlate : PlainPlate;
-
-function NativePlate({ radius: value, ...rest }: PlateProps) {
+export function SquirclePlate({
+  radius: value,
+  ...rest
+}: {
+  radius: number | MotionValue<number>;
+} & Omit<HTMLMotionProps<"span">, "style" | "children" | "ref">) {
+  const [ref, box] = useBorderBox();
   const cornerRadius = useRadius(value);
-  const [ref, style] = useNativeShape((box) =>
-    box
+  const native = useNativeSquircle();
+  const style: CSSProperties =
+    native && box
       ? cornerShape(box.width, box.height, cornerRadius, SMOOTHING)
-      : { borderRadius: cornerRadius },
-  );
+      : { borderRadius: cornerRadius };
   return <motion.span ref={ref} aria-hidden="true" style={style} {...rest} />;
 }
-
-function PlainPlate({ radius: value, ...rest }: PlateProps) {
-  const cornerRadius = useRadius(value);
-  return (
-    <motion.span
-      aria-hidden="true"
-      style={{ borderRadius: cornerRadius }}
-      {...rest}
-    />
-  );
-}
-
-type TopProps = {
-  radius: number | MotionValue<number>;
-  className?: string;
-  style?: CSSProperties;
-};
-
-/** A squircle's two upper corners, the lower ones square. */
-const topCorners = (shape: {
-  borderRadius: number;
-  cornerShape?: string;
-}): CSSProperties => ({
-  ...shape,
-  borderRadius: `${shape.borderRadius}px ${shape.borderRadius}px 0 0`,
-});
 
 /**
  * A strip along the top of a squircle surface, with the surface's two upper
@@ -391,35 +316,31 @@ const topCorners = (shape: {
  * shorter side of a window being far over the corner); elsewhere a plain
  * radius, within 1px of it, as the plate's.
  */
-export const SquircleTop = supportsCornerShape ? NativeTop : PlainTop;
-
-function NativeTop({ radius: value, className, style: own }: TopProps) {
+export function SquircleTop({
+  radius: value,
+  className,
+  style: own,
+}: {
+  radius: number | MotionValue<number>;
+  className?: string;
+  style?: CSSProperties;
+}) {
+  const [ref, box] = useBorderBox();
   const cornerRadius = useRadius(value);
-  const [ref, shape] = useNativeShape((box) =>
-    topCorners(
-      box
-        ? cornerShape(box.width, box.width, cornerRadius, SMOOTHING)
-        : { borderRadius: cornerRadius },
-    ),
-  );
+  const native = useNativeSquircle();
+  const shape =
+    native && box
+      ? cornerShape(box.width, box.width, cornerRadius, SMOOTHING)
+      : { borderRadius: cornerRadius };
+  const style: CSSProperties = {
+    ...own,
+    borderRadius: `${shape.borderRadius}px ${shape.borderRadius}px 0 0`,
+    ...("cornerShape" in shape && shape.cornerShape
+      ? { cornerShape: shape.cornerShape }
+      : null),
+  };
   return (
-    <span
-      ref={ref}
-      aria-hidden="true"
-      className={className}
-      style={{ ...own, ...shape }}
-    />
-  );
-}
-
-function PlainTop({ radius: value, className, style: own }: TopProps) {
-  const cornerRadius = useRadius(value);
-  return (
-    <span
-      aria-hidden="true"
-      className={className}
-      style={{ ...own, ...topCorners({ borderRadius: cornerRadius }) }}
-    />
+    <span ref={ref} aria-hidden="true" className={className} style={style} />
   );
 }
 
