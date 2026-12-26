@@ -716,6 +716,21 @@ test.describe("付款记录", () => {
     await expect(page.getByText("没有查到订单")).toHaveCount(1);
     // What was to come next then is not said of what is past.
     await expect(page.getByText(/系统将自动重试/)).toHaveCount(0);
+
+    // On a phone a long name is cut, never the amount beside it, and the
+    // @用户名 stays whole.
+    await page.setViewportSize({ width: 390, height: 844 });
+    waiting.payment.recipientProfile = {
+      displayName: "一个昵称特别特别长的社区用户阿巴阿巴",
+      username: "a_very_long_username_2026",
+      avatarUrl: null,
+    };
+    waiting.payment.amount = "1200.00";
+    await openApp(page, `/payments/${id}`);
+    for (const text of [/^1200\.00\s*LDC$/, /^@a_very_long_username_2026$/]) {
+      const box = await page.getByText(text).first().boundingBox();
+      expect((box?.x ?? 999) + (box?.width ?? 999)).toBeLessThan(370);
+    }
   });
 
   test("付款详情：集市应用不可用时写明换一个就能继续；排队的写前面还有几笔", async ({

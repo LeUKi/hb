@@ -145,17 +145,21 @@ export function Timeline({ steps }: { steps: PaymentStep[] }) {
  * days are both named ("昨天 16:20 – 今天 00:15"); within a minute, one time.
  * On two lines, it breaks after the dash only.
  */
-function spanLabel(from: number, until: number) {
+function Span({ from, until }: { from: number; until: number }) {
   const day = (at: number) => new Date(at).toDateString();
-  const whole = (label: string) => label.replaceAll(" ", "\u00a0");
   const start = clockLabel(from);
   const end = clockLabel(until);
   if (start === end) return start;
-  return `${whole(start)}\u00a0– ${
-    day(from) === day(until)
-      ? end.replace(/^.* /, "")
-      : whole(openingLabel(until))
-  }`;
+  return (
+    <>
+      <span className="whitespace-nowrap">{start} –</span>{" "}
+      <span className="whitespace-nowrap">
+        {day(from) === day(until)
+          ? end.replace(/^.* /, "")
+          : openingLabel(until)}
+      </span>
+    </>
+  );
 }
 
 /** Each request to LDC and each order check, as production's 处理记录. */
@@ -192,9 +196,11 @@ export function Attempts({
             dateTime={new Date(attempt.at).toISOString()}
             className="text-sm text-ink-3 tabular-nums"
           >
-            {attempt.until === null
-              ? clockSeconds(attempt.at)
-              : spanLabel(attempt.at, attempt.until)}
+            {attempt.until === null ? (
+              clockSeconds(attempt.at)
+            ) : (
+              <Span from={attempt.at} until={attempt.until} />
+            )}
           </time>
           <span className="text-sm font-medium text-ink">{attempt.action}</span>
           <span className="grid gap-0.5">
@@ -763,7 +769,7 @@ function PaymentPage({
         }
         description={`${activity.title} · ${clockSeconds(Date.parse(payment.createdAt))} ${payment.conversion?.role === "payment" ? "改为转入🐟额" : verb}`}
       />
-      <Panel className="grid gap-4 p-5">
+      <Panel className="grid grid-cols-[minmax(0,1fr)] gap-4 p-5">
         <div className="flex items-center gap-4">
           <Avatar
             name={recipient.displayName}
@@ -773,7 +779,7 @@ function PaymentPage({
           {/* Two lines, each sharing its width: a large amount takes none
               from the @用户名, which is whole (the payment is asked about
               by it). */}
-          <div className="grid min-w-0 flex-1 gap-1">
+          <div className="grid min-w-0 flex-1 grid-cols-[minmax(0,1fr)] gap-1">
             <div className="flex items-baseline justify-between gap-3">
               <p className="flex min-w-0 text-lg font-semibold text-ink">
                 <PersonName
@@ -797,7 +803,7 @@ function PaymentPage({
             </div>
           </div>
         </div>
-        <div ref={stateRef} tabIndex={-1} className="outline-none">
+        <div ref={stateRef} tabIndex={-1} className="text-pretty outline-none">
           <StateNote payment={payment} merchant={merchant} />
         </div>
       </Panel>
