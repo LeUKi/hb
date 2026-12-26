@@ -1,4 +1,4 @@
-import { expect, type Page, test } from "@playwright/test";
+import { expect, type Locator, type Page, test } from "@playwright/test";
 import type { Merchant } from "../packages/contracts/src";
 import {
   csrfToken,
@@ -41,6 +41,19 @@ const rejected = {
   nextCheckAt: null,
   reason: "credentials",
 } as const;
+
+/** Where it is laid out: a part coming up is drawn some pixels under that. */
+const layoutTop = (part: Locator) =>
+  part.evaluate((element) => {
+    let top = 0;
+    for (
+      let at: Element | null = element;
+      at instanceof HTMLElement;
+      at = at.offsetParent
+    )
+      top += at.offsetTop;
+    return top;
+  });
 
 /** A draft whose 定时开放 did not open it, so long ago. */
 const unopened = (id: string, title: string, ago: number) => ({
@@ -470,10 +483,7 @@ test.describe("账号资料：各节", () => {
       return route.fallback();
     });
     await openApp(page, "/me");
-    const top = () =>
-      page
-        .locator("#me-profile")
-        .evaluate((element) => element.getBoundingClientRect().top);
+    const top = () => layoutTop(page.locator("#me-profile"));
     await expect(
       page.getByRole("status", { name: "正在读取用量" }),
     ).toBeVisible();
@@ -502,10 +512,7 @@ test.describe("账号资料：各节", () => {
         return route.fallback();
       });
     await openApp(page, "/me");
-    const top = () =>
-      page
-        .locator("#me-personal-tokens")
-        .evaluate((element) => element.getBoundingClientRect().top);
+    const top = () => layoutTop(page.locator("#me-personal-tokens"));
     const first = await top();
     await page.waitForTimeout(1200);
     expect(Math.abs((await top()) - first)).toBeLessThan(2);

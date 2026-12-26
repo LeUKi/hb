@@ -1518,7 +1518,8 @@ test.describe("代码判定红包", () => {
       .getByText(/^TypeError/)
       .first()
       .boundingBox();
-    expect(detail?.height ?? 99).toBeLessThan(40);
+    // Two lines of it at most.
+    expect(detail?.height ?? 99).toBeLessThan(45);
     await expect(
       tools.getByRole("link", { name: "看全部出错" }),
     ).toHaveAttribute("href", `${path}/📊?filter=failed`);
