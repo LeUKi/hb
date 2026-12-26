@@ -56,3 +56,15 @@ export function credentialRejectionStatement(
     leaseToken,
   );
 }
+
+/**
+ * SQL: this claim's payment is held up while its merchant's key is refused:
+ * in line, or 结果核对中 with nothing sent. Which refusal came first does not
+ * matter: one short of funds has its key refused at the lookup before its
+ * next send. One whose send got no clear answer may have been paid.
+ */
+export function heldByKeySql(p: string) {
+  return `${p}.source='claim' AND (${p}.status IN ('pending','waiting')
+    OR (${p}.status='reconciling' AND ${p}.unknown_outcome=0 AND ${p}.order_observed_at IS NULL
+      AND ${p}.external_order_id IS NULL AND ${p}.send_acknowledged_at IS NULL))`;
+}
