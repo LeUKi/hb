@@ -35,8 +35,11 @@ export function useLinearSteps(
   });
   const [reached, setReached] = useState(1);
   // Leaving (after a save), the page keeps the step it showed: the address
-  // it reads is already the next page's.
-  const present = useIsPresent();
+  // it reads is already the next page's, a render before the page itself
+  // is told to go.
+  const pathname = useLocation({ select: (location) => location.pathname });
+  const [home] = useState(pathname);
+  const present = useIsPresent() && pathname === home;
   const live = Math.max(1, Math.min(inState, reached, openable));
   const shown = useRef(live);
   if (present) shown.current = live;
