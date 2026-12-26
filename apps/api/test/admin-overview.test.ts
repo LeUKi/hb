@@ -266,6 +266,34 @@ describe("概览 · the last 30 days", () => {
     expect(await read(NOON + 10 * DAY)).toEqual(is);
   });
 
+  it("takes off one that ends weeks after its day: Credit refused it, or its key was mended late", async () => {
+    await forget();
+    const author = await person(NOON - 40 * DAY);
+    const of = await hongbao(author, NOON - 26 * DAY);
+    const refused = await take(
+      of,
+      await person(NOON - 27 * DAY),
+      NOON - 25 * DAY,
+      1880,
+      "attention",
+    );
+    const read = async (now: number) =>
+      (await adminDays(env, now)).days.find(
+        (item) => item.day === "2026-12-21",
+      );
+    const was = await read(NOON);
+    await env.DB.prepare("UPDATE payment_tasks SET status='failed' WHERE id=?")
+      .bind(refused)
+      .run();
+    // 概览 is open all the while: the next reading, five minutes on.
+    const is = await read(NOON + 6 * 60_000);
+    expect(is?.failed).toBe((was?.failed ?? 0) + 1);
+    expect(is?.claims).toBe(was?.claims);
+    expect(Math.round((Number(was?.amount) - Number(is?.amount)) * 100)).toBe(
+      1880,
+    );
+  });
+
   it("comes to the same from the few 红包 since yesterday as from all of them", async () => {
     await forget();
     const author = await person(NOON - 20 * DAY);
@@ -346,7 +374,7 @@ describe("概览 · reads (06 §12)", () => {
   });
 
   it("reads today from the 红包 that can still be taken, not every one there was", async () => {
-    const queries = daysQueries(NOON - 12 * HOUR, NOON - 6 * DAY, NOON);
+    const queries = daysQueries(NOON - 12 * HOUR, NOON - 30 * DAY, NOON);
     for (const sql of Object.values(queries)) {
       const plan = await env.DB.prepare(`EXPLAIN QUERY PLAN ${sql}`).all<{
         detail: string;
@@ -358,6 +386,11 @@ describe("概览 · reads (06 §12)", () => {
         // By time within a 红包: not everyone who ever took of it.
         if (/^SEARCH c\b/.test(detail) && sql.includes("COUNT(DISTINCT"))
           expect(detail).toContain("claims_activity_time_idx");
+        // The failed ones alone, of these 30 days: no other payment.
+        if (/^SEARCH p\b/.test(detail) && sql.includes("p.status='failed'"))
+          expect(detail).toContain(
+            "payment_tasks_admin_status_time_idx (status=? AND created_at>?)",
+          );
       }
     }
   });

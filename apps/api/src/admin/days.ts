@@ -19,8 +19,9 @@ import { BEIJING_OFFSET_MS } from "../runtime/day";
 // out once and kept; only today (and, just after midnight, yesterday) is
 // read again, from the 红包 that could have been taken since. What failed is
 // taken off later: a share waits up to three days for its sender's balance
-// before it ends 发放失败 (payout-stop-design §1), so failures are counted
-// again from FAILURE_DAYS before the last reading, however long ago it was.
+// before it ends 发放失败 (payout-stop-design §1), longer for a new key, and
+// one Credit refused can end weeks after its day (claim-convert-design §6.4).
+// So failures are counted again over all 30 days; they are few.
 //
 // Kept in rank_snapshots, in a row of its own (board 'site', range 'days'):
 // a cache, as the 排行榜's rows are, that is worked out again should it go.
@@ -33,7 +34,6 @@ export const DAYS_FRESH_MS = 5 * 60_000;
 const TOTALS_FRESH_MS = 60 * 60_000;
 /** Claims of a day's last moments may land after midnight. */
 const SETTLED_AFTER_MS = 60 * 60_000;
-const FAILURE_DAYS = 7;
 
 /** A Beijing day as a number, as the queries group by it. */
 const dayNumber = (at: number) => Math.floor((at + BEIJING_OFFSET_MS) / DAY_MS);
@@ -130,13 +130,7 @@ async function readDays(
   // Everything from the first day that is missing: after a while away, a few.
   let from = first;
   while (over.has(from)) from += 1;
-  const failedFrom = kept
-    ? Math.max(
-        first,
-        Math.min(from, dayNumber(kept.computedAt) - FAILURE_DAYS + 1),
-      )
-    : first;
-  const queries = daysQueries(dayStart(from), dayStart(failedFrom), now);
+  const queries = daysQueries(dayStart(from), dayStart(first), now);
   type Counted = { day: number } & Record<string, number | null>;
   const [opened, claims, users, failed] = (
     await env.DB.batch<Counted>([
@@ -161,9 +155,8 @@ async function readDays(
             claims?.get(day)?.minor ?? 0,
             users?.get(day)?.users ?? 0,
           ] as const)),
-      ...(day < failedFrom && before
-        ? ([before[6], before[7]] as const)
-        : ([lost?.failed ?? 0, lost?.minor ?? 0] as const)),
+      lost?.failed ?? 0,
+      lost?.minor ?? 0,
     ];
   });
 }
