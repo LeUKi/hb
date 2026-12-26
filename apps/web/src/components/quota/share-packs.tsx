@@ -15,6 +15,7 @@ import {
   fitHint,
   laterTitle,
   laterWeek,
+  packsEnding,
   packsFor,
   resetTime,
   type ShortOfShares,
@@ -423,6 +424,7 @@ export function WeekShares({ quota }: { quota: LimitedShareQuota }) {
   const now = Date.now();
   const { weekly, packs, total } = shareRoom(quota, now);
   const { day, time } = resetTime(now);
+  const ending = packsEnding(quota, now);
   return (
     <div className="grid gap-2 border-line border-t pt-4">
       <div className="flex items-center justify-between gap-3 text-sm">
@@ -446,12 +448,22 @@ export function WeekShares({ quota }: { quota: LimitedShareQuota }) {
         )}
       </div>
       <ShareBar part={1 - weekly / quota.weekly} />
-      <div className="flex items-center justify-between gap-3 text-xs text-ink-3 tabular-nums">
-        <span>
+      <div className="flex items-start justify-between gap-3 text-xs text-ink-3 tabular-nums">
+        <span className="text-pretty">
           每周 {shareCount(quota.weekly)} 份
           {packs > 0 && `，额度包还剩 ${shareCount(packs)} 份`}
+          {/* What is not used by then is lost, and the week's go first. */}
+          {ending && (
+            <>
+              ，
+              <span className="text-warning">
+                {!ending.whole && `其中 ${shareCount(ending.shares)} 份 `}
+                <span className="whitespace-nowrap">{ending.when}到期</span>
+              </span>
+            </>
+          )}
         </span>
-        <span>
+        <span className="shrink-0">
           {day} {time} 重置
         </span>
       </div>
