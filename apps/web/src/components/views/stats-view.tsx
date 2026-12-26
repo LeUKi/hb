@@ -44,7 +44,17 @@ function AttemptList({
     <Panel className="grid gap-0.5 p-1.5">
       <ul className="grid" aria-busy={list.state === "loading" || undefined}>
         {rows.map((row) => {
+          // 代码判定 on protocol 5: most of what pays only adds to 待结算,
+          // so those are its hits; a text that only ever settled (收手)
+          // has the times that paid out (judge-records §1.3).
+          const five = row.addedAttempts !== undefined;
+          const hits = row.addedAttempts || row.matchedAttempts;
           const hit = row.matchedAttempts > 0;
+          const green = five
+            ? (hits / Math.max(1, row.attempts)) * 100
+            : hit
+              ? 100
+              : 0;
           return (
             <li
               key={row.password}
@@ -54,7 +64,7 @@ function AttemptList({
                 <span className="min-w-0 truncate font-mono text-base text-ink">
                   {row.password}
                 </span>
-                {hit && (
+                {hit && !five && (
                   <StatusChip tone="success">
                     {code ? "发了" : "是口令"}
                   </StatusChip>
@@ -72,16 +82,25 @@ function AttemptList({
                     <span
                       className={cn(
                         "block h-full",
-                        hit ? "bg-success" : "bg-ink-3/45",
+                        green < 100 && "bg-ink-3/45",
                       )}
                       style={{ width: `${(row.attempts / max) * 100}%` }}
-                    />
+                    >
+                      <span
+                        className="block h-full bg-success"
+                        style={{ width: `${green}%` }}
+                      />
+                    </span>
                   </span>
                 </Squircle>
                 <span className="w-28 shrink-0 text-right text-xs text-ink-3 tabular-nums">
-                  {hit
-                    ? `${verb} ${draw ? row.matchedUsers : row.successfulClaims} 人`
-                    : `${code ? "没发" : "未命中"} ${row.unmatchedAttempts} 次`}
+                  {row.addedAttempts
+                    ? `加了金额 ${row.addedAttempts} 次`
+                    : hit
+                      ? `${verb} ${draw ? row.matchedUsers : row.successfulClaims} 人`
+                      : five
+                        ? "没有加过金额"
+                        : `${code ? "没发" : "未命中"} ${row.unmatchedAttempts} 次`}
                 </span>
               </div>
             </li>

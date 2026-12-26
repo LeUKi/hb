@@ -15,6 +15,7 @@ import type {
   JudgeRecordFacts,
   JudgeRecordFilter,
   JudgeRecordList,
+  JudgeRecordOther,
   JudgeRecordPeople,
   JudgeRecordPeopleSort,
   JudgeTry,
@@ -542,7 +543,9 @@ export function useJudgeTry() {
  * What a protocol 5 judgment moved for one person (docs/multi-prize-design.md
  * §4.1, §4.2): “+0.50 → 1.20”, in full “+0.50 · 待结算 1.20 LDC”; what it
  * settled them with; 金额没变 for one that added nothing and left them in
- * play: they may have only helped somebody else, and have lost nothing.
+ * play: they may have only helped somebody else, and have lost nothing. In
+ * a list it says so beside what they still have, so the ones that moved it
+ * are told apart at a glance.
  */
 export function moveLabel(
   moved: { added: string; pending: string; settled: boolean },
@@ -557,13 +560,27 @@ export function moveLabel(
   const added = Number(moved.added);
   const pending = shownAmount(moved.pending, unit).text;
   if (added === 0)
-    return Number(moved.pending) > 0
-      ? `待结算 ${pending} ${unit.unit}`
-      : "金额没变";
+    return Number(moved.pending) === 0
+      ? "金额没变"
+      : full
+        ? `待结算 ${pending} ${unit.unit}`
+        : `金额没变，还是 ${pending}`;
   const change = `${added > 0 ? "+" : "−"}${shownAmount(moved.added.replace("-", ""), unit).text}`;
   return full
     ? `${change} · 待结算 ${pending} ${unit.unit}`
     : `${change} → ${pending}`;
+}
+
+/** Whom else one moved: “小明 −0.10”, “秋 结算 12.80 LDC” (判定记录 §1.1). */
+export function otherLabel(other: JudgeRecordOther, unit: AmountUnit) {
+  // Kept on one line: a list of them wraps between people.
+  if (other.moved.settled)
+    return `${other.name} 结算 ${amountText(other.amount ?? "0.00", unit)}`.replaceAll(
+      " ",
+      "\u00a0",
+    );
+  const added = Number(other.moved.added);
+  return `${other.name}\u00a0${added > 0 ? "+" : "−"}${shownAmount(other.moved.added.replace("-", ""), unit).text}`;
 }
 
 /** 我的记录: the viewer's own; a private read, gone at sign-out. */
@@ -698,17 +715,19 @@ export function useJudgePeople(
   userId: string,
   activityId: string,
   sort: JudgeRecordPeopleSort,
+  /** A part of a 昵称 or 用户名; empty: everyone. */
+  q: string,
   enabled: boolean,
 ) {
   return useInfiniteQuery({
-    queryKey: [...judgeRecordsKey(userId, activityId), "people", sort],
+    queryKey: [...judgeRecordsKey(userId, activityId), "people", sort, q],
     enabled,
     initialPageParam: null as string | null,
     queryFn: ({ pageParam, signal }) =>
       readJson<JudgeRecordPeople>(
         recordsPath(
           activityId,
-          `judge-people?sort=${sort}${pageParam ? `&cursor=${encodeURIComponent(pageParam)}` : ""}`,
+          `judge-people?sort=${sort}${q ? `&q=${encodeURIComponent(q)}` : ""}${pageParam ? `&cursor=${encodeURIComponent(pageParam)}` : ""}`,
         ),
         signal,
       ),

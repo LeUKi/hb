@@ -19,7 +19,9 @@ export function useSearchChoice<T extends string>(
   });
   const set = (next: T) => {
     setValue(next);
-    const url = new URL(window.location.href);
+    // The router's, not the window's: that one follows a moment later, and
+    // two choices made at once would lose the first.
+    const url = new URL(router.history.location.href, window.location.origin);
     if (next === fallback) url.searchParams.delete(key);
     else url.searchParams.set(key, next);
     router.history.replace(

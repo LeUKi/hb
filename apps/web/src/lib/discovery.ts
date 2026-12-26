@@ -236,6 +236,8 @@ export function useStatisticsPages(
   userId: string,
   id: string,
   enabled: boolean,
+  /** 按内容 of 判定记录 says itself when there is more: no polling. */
+  polls = true,
 ) {
   return useInfiniteQuery({
     queryKey: ["activity-private", userId, "statistics", id, "pages"],
@@ -252,7 +254,7 @@ export function useStatisticsPages(
     retry: false,
     // While one batch long only (listPoll): its totals on the first page
     // then wait for 刷新 too.
-    refetchInterval: listPoll(enabled ? 15_000 : false),
+    refetchInterval: listPoll(enabled && polls ? 15_000 : false),
     refetchIntervalInBackground: false,
   });
 }

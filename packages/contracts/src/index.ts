@@ -1786,6 +1786,8 @@ export type AttemptStatisticsRow = {
   matchedUsers: number;
   unmatchedAttempts: number;
   successfulClaims: number;
+  /** 代码判定 on protocol 5: those of the attempts that added to 待结算. */
+  addedAttempts?: number;
 };
 export type ActivityStatistics = {
   totalAttempts: number;
