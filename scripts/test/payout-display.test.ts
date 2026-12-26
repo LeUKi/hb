@@ -12,7 +12,10 @@ import {
   convertedPayment,
   failedPaymentNote,
   heldPaymentReason,
+  merchantPause,
+  merchantPausedFor,
   payoutLabel,
+  shortPaymentReason,
 } from "../../apps/web/src/lib/payment-display";
 import { paymentSteps } from "../../apps/web/src/lib/payments";
 import {
@@ -238,6 +241,54 @@ describe("payoutLabel", () => {
     );
   });
 
+  it("tells the sender of their own 密钥, and the 站长 of the sender's", () => {
+    const refused = { reason: "credential_rejected" };
+    const config = {
+      originalClientId: "a",
+      effectiveClientId: "a",
+      credentialVersion: 1,
+      identityCorrectionVersion: 0,
+      canRepairCredentials: false,
+    };
+    // A list does not know which 集市应用 it is about.
+    expect(heldPaymentReason(refused)).toBe("商户密钥未通过检查，发放已暂停。");
+    expect(heldPaymentReason({ ...refused, config })).toBe(
+      "你的商户密钥未通过检查，发放已暂停。",
+    );
+    expect(
+      heldPaymentReason({
+        ...refused,
+        config: { ...config, canRepairCredentials: true },
+      }),
+    ).toBe("原来集市应用的密钥未通过检查，发放已暂停。");
+    expect(heldPaymentReason({ ...refused, config }, "admin")).toBe(
+      "当前凭证认证未通过，奖励已锁定，等待红包作者更新密钥。",
+    );
+  });
+
+  it("says it in a few words on a phone, never empty for one held up", () => {
+    const short = (status: PaymentState, reason: string | null) =>
+      shortPaymentReason({ status, reason });
+    expect(short("pending", null)).toBeNull();
+    expect(short("confirmed", "timeout")).toBeNull();
+    expect(short("waiting", "funds")).toBe("商户余额不足");
+    expect(short("waiting", "credentials")).toBe("密钥未通过检查");
+    expect(short("waiting", "credential_checking")).toBe("等待检查密钥");
+    expect(short("attention", "recipient")).toBe("没有 Credit 账户");
+    expect(short("reconciling", "timeout")).toBe("正在核对原订单");
+    // Stopped for what has no short word: its page says it.
+    expect(short("attention", "retry_expired")).toBe("点开看原因");
+    expect(short("failed", "quota")).toBe("超过每日额度");
+    expect(short("failed", "converted")).toBeNull();
+    expect(
+      shortPaymentReason({
+        status: "failed",
+        reason: "self_payment",
+        conversion: conversion(),
+      }),
+    ).toBe("未能转入🐟额");
+  });
+
   it("knows the payment that is the claimant's 🐟", () => {
     expect(convertedPayment({ conversion: conversion() })).toBe(true);
     expect(
@@ -308,6 +359,62 @@ const payment = (
     nextAttemptsCursor: null,
     ...extra,
   }) as MerchantPaymentDetail;
+
+describe("a merchant that cannot pay", () => {
+  const paused = (
+    pausedReason: string | null,
+    status: "passed" | "checking" | "rejected" | "unavailable" = "passed",
+    fundsStopAt?: string,
+  ) =>
+    merchantPausedFor({
+      pausedReason,
+      ...(fundsStopAt ? { fundsStopAt } : {}),
+      credentialVerification: {
+        status,
+        credentialVersion: 1,
+        checkedAt: null,
+        nextCheckAt: null,
+        reason: null,
+      },
+    });
+
+  it("is said for the balance, the 密钥 and the day's limit alone", () => {
+    expect(paused(null)).toBeNull();
+    // Each payment sent leaves this until its order is checked.
+    expect(paused("unknown")).toBeNull();
+    expect(paused("checking_not_found")).toBeNull();
+    expect(paused("timeout")).toBeNull();
+    expect(paused("funds")).toBe("funds");
+    // Short of funds, whatever the engine's last word.
+    expect(paused("unknown", "passed", at(60))).toBe("funds");
+    expect(paused("quota")).toBe("quota");
+    expect(paused(null, "rejected")).toBe("credentials");
+    expect(paused("credentials", "unavailable")).toBe("credentials");
+    // A new 密钥 is being checked, or has just passed.
+    expect(paused("credentials", "checking")).toBeNull();
+    expect(paused("credential_rejected")).toBeNull();
+  });
+
+  it("says what to do, and never both that and 无需在此操作", () => {
+    const funds = merchantPause("funds", { queued: 32, stopAt: at(60) });
+    expect(funds.title).toBe("发放已暂停：商户余额不足");
+    expect(funds.text).toMatch(
+      /^还有 32 笔没有发出，补足余额后自动继续。.+ 前仍不足，没发出的奖励会终止发放，进行中的红包也会结束。在此期间，用它发的红包暂停领取，也不能开放新红包。$/,
+    );
+    // Nothing read of how many, or how long: neither is said.
+    expect(merchantPause("funds").text).toBe(
+      "在 Credit 站补足余额后，系统会自动继续发放。在此期间，用它发的红包暂停领取，也不能开放新红包。",
+    );
+    expect(merchantPause("funds", { brief: true }).text).toBe(
+      "在 Credit 站补足余额后，系统会自动继续发放。",
+    );
+    expect(merchantPause("credentials", { brief: true })).toEqual({
+      title: "发放已暂停：商户的 Client ID 或密钥未通过检查",
+      text: "更新密钥、检查通过后，系统会自动继续发放。",
+    });
+    expect(merchantPause("credential_rejected").text).not.toContain("无需");
+  });
+});
 
 const options = { draw: false, recipient: "林间" };
 const titles = (

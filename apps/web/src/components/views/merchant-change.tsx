@@ -40,7 +40,9 @@ export function saveError(error: unknown, what: string) {
 const impactLabels: [keyof MerchantChangeImpact, string][] = [
   ["activeActivities", "进行中的红包"],
   ["unfinishedDraws", "未完成的开奖"],
-  ["pendingPayments", "待发放"],
+  // Those held up or stopped too: a new 密钥 or 集市应用 is what some of
+  // them wait for.
+  ["pendingPayments", "还没发出"],
   ["sendingPayments", "发放中"],
   ["reconcilingPayments", "核对中"],
 ];

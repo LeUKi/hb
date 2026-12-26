@@ -98,8 +98,10 @@ export type MerchantUsage = {
   /** Still running, or a draw still to settle. */
   activeActivities: number;
   payments: number;
+  /** Not confirmed yet (发放失败 not: it is over), as /payments counts them. */
   openPayments: number;
   openAmount: string;
+  failedPayments: number;
   confirmedAmount: string;
 };
 export type CreateMerchantInput = z.input<typeof createMerchantSchema>;

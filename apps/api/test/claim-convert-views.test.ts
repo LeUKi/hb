@@ -454,6 +454,28 @@ describe("one payment for each claim, wherever they are listed or summed (§11)"
     });
   });
 
+  it("counts 发放失败 apart from what is still to be paid", async () => {
+    const f = await claimed();
+    await run(
+      "UPDATE payment_tasks SET status='failed' WHERE id=?",
+      f.payment.id,
+    );
+    expect(await readMerchantUsage(bindings, f.shop.id)).toMatchObject({
+      payments: 1,
+      openPayments: 0,
+      openAmount: "0.00",
+      failedPayments: 1,
+      confirmedAmount: "0.00",
+    });
+    const list = await listAccountPayments(bindings, f.sender.id);
+    expect(list.summary.openMerchantIds).toEqual([]);
+    expect(list.activities[f.activityId]).toMatchObject({
+      confirmedCount: 0,
+      openCount: 0,
+      failedCount: 1,
+    });
+  });
+
   it("keeps the 站长's own in their list, as paid, in every sum", async () => {
     const { shop } = await credited();
     const before = await readMerchantUsage(bindings, shop.id);

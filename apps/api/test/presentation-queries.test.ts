@@ -879,6 +879,7 @@ describe("production presentation queries", () => {
       payments: 26,
       openPayments: 25,
       openAmount: "25.00",
+      failedPayments: 0,
       confirmedAmount: "1.00",
     });
     expect(

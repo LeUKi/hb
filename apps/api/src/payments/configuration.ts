@@ -70,17 +70,20 @@ export async function readMerchantUsage(
   merchantId: string,
 ): Promise<MerchantUsage> {
   const opened = `merchant_id=?1 AND reward_type='ldc' AND deleted_at IS NULL AND opened_at IS NOT NULL`;
-  const payments = `FROM payment_tasks p WHERE p.merchant_id=?1 AND p.source='claim' AND ${listedPaymentSql("p")}`;
   const state = listedStateSql("p");
+  // One pass over the merchant's payments for all their figures; 发放失败 is
+  // over, so it is not among the open ones (as in account-queries.ts).
   const row = await env.DB.prepare(`SELECT
       (SELECT COUNT(*) FROM activities WHERE ${opened}) AS activities,
       (SELECT COUNT(*) FROM activities WHERE ${opened}
         AND ((ended_at IS NULL AND deadline>CAST(unixepoch('subsec')*1000 AS INTEGER) AND claimed_count<total_count)
           OR draw_state IN ('waiting','settling'))) AS activeActivities,
-      (SELECT COUNT(*) ${payments}) AS payments,
-      (SELECT COUNT(*) ${payments} AND ${state}<>'confirmed') AS openPayments,
-      (SELECT COALESCE(SUM(p.amount_minor),0) ${payments} AND ${state}<>'confirmed') AS openMinor,
-      (SELECT COALESCE(SUM(p.amount_minor),0) ${payments} AND ${state}='confirmed') AS confirmedMinor`)
+      COUNT(*) AS payments,
+      COALESCE(SUM(CASE WHEN ${state} NOT IN ('confirmed','failed') THEN 1 ELSE 0 END),0) AS openPayments,
+      COALESCE(SUM(CASE WHEN ${state} NOT IN ('confirmed','failed') THEN p.amount_minor ELSE 0 END),0) AS openMinor,
+      COALESCE(SUM(CASE WHEN ${state}='failed' THEN 1 ELSE 0 END),0) AS failedPayments,
+      COALESCE(SUM(CASE WHEN ${state}='confirmed' THEN p.amount_minor ELSE 0 END),0) AS confirmedMinor
+      FROM payment_tasks p WHERE p.merchant_id=?1 AND p.source='claim' AND ${listedPaymentSql("p")}`)
     .bind(merchantId)
     .first<{
       activities: number;
@@ -88,6 +91,7 @@ export async function readMerchantUsage(
       payments: number;
       openPayments: number;
       openMinor: number;
+      failedPayments: number;
       confirmedMinor: number;
     }>();
   return {
@@ -96,6 +100,7 @@ export async function readMerchantUsage(
     payments: Number(row?.payments ?? 0),
     openPayments: Number(row?.openPayments ?? 0),
     openAmount: formatAmount(Number(row?.openMinor ?? 0)),
+    failedPayments: Number(row?.failedPayments ?? 0),
     confirmedAmount: formatAmount(Number(row?.confirmedMinor ?? 0)),
   };
 }

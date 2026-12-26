@@ -194,6 +194,32 @@ async function mockPayments(page: Page) {
   return filters;
 }
 
+/** The account's merchants; how many times they were read. */
+async function mockMerchants(page: Page, items: Merchant[]) {
+  const reads = { count: 0 };
+  await page.route("**/api/me/merchants", (route) => {
+    reads.count += 1;
+    return route.fulfill({
+      json: {
+        items,
+        nextCursor: null,
+        currentMerchantId: merchantId,
+        canCreate: false,
+        canSimulate: false,
+      } satisfies MerchantList,
+    });
+  });
+  return reads;
+}
+
+const rejected: Merchant["credentialVerification"] = {
+  status: "rejected",
+  credentialVersion: 2,
+  checkedAt: new Date(Date.now() - hour).toISOString(),
+  nextCheckAt: null,
+  reason: "credentials",
+};
+
 test.describe("付款记录", () => {
   test("合计、两条提示、按红包分组和筛选", async ({ page }) => {
     await mockSession(page, viewer);
@@ -495,6 +521,7 @@ test.describe("LDC 商户配置", () => {
     payments: 3,
     openPayments: 2,
     openAmount: "1.32",
+    failedPayments: 0,
     confirmedAmount: "0.66",
   };
 
@@ -530,7 +557,20 @@ test.describe("LDC 商户配置", () => {
     await expect(
       page.getByText("凭证认证未通过，请核对 Client ID 和密钥。"),
     ).toBeVisible();
+    await expect(
+      page.getByText(
+        "新红包暂时不能开放，已领取的奖励也暂停发放。在下面填写现在的密钥，检查通过后自动继续。",
+      ),
+    ).toBeVisible();
     await expect(page.getByText("发放已暂停：商户余额不足")).toBeVisible();
+    await expect(
+      page.getByText(
+        "还有 2 笔没有发出，补足余额后自动继续。在此期间，用它发的红包暂停领取，也不能开放新红包。",
+      ),
+    ).toBeVisible();
+    await expect(
+      page.getByRole("link", { name: "前往 Credit 站" }),
+    ).toBeVisible();
     await expect(page.getByText("进行中 1 个")).toBeVisible();
     await expect(page.getByText("1.32 LDC")).toBeVisible();
     // A new Client ID needs its own key.
@@ -578,6 +618,47 @@ test.describe("LDC 商户配置", () => {
         "系统将于明天 0 点后自动继续发放，2 笔在排队，无需在此操作。领取不受影响。",
       ),
     ).toBeVisible();
+  });
+
+  test("密钥未通过只有一条提示；历史商户的行写清还有几笔、出了什么事", async ({
+    page,
+  }) => {
+    await mockSession(page, viewer);
+    const old = "bbbbbbbb-1111-4222-8333-555555555555";
+    await mockMerchants(page, [
+      merchant({
+        pausedReason: "credential_rejected",
+        credentialVerification: rejected,
+      }),
+      merchant({
+        id: old,
+        label: "去年的商户",
+        usageStatus: "legacy",
+        credentialVerification: rejected,
+      }),
+    ]);
+    await page.route("**/api/me/merchants/*/usage", (route) =>
+      route.fulfill({
+        json: route.request().url().includes(old)
+          ? { ...usage, activities: 4 }
+          : {
+              ...usage,
+              openPayments: 0,
+              openAmount: "0.00",
+              failedPayments: 4,
+            },
+      }),
+    );
+    await openApp(page, "/merchant");
+    await expect(
+      page.getByText("凭证认证未通过，请核对 Client ID 和密钥。"),
+    ).toBeVisible();
+    await expect(page.getByText("另有 4 笔发放失败")).toBeVisible();
+    await expect(page.getByText(/发放已暂停/)).toHaveCount(0);
+    await expect(page.getByText(/无需在此操作/)).toHaveCount(0);
+    const row = page.getByRole("link", { name: /去年的商户/ });
+    await expect(row).toContainText("4 个红包用它付款2 笔未完成");
+    await expect(row).toContainText("凭证未通过");
   });
 
   test("还没有商户：填好三项保存后显示商户", async ({ page, context }) => {

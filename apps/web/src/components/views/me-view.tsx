@@ -16,7 +16,11 @@ import { useBalancePages } from "../../lib/balance";
 import { useHashTarget } from "../../lib/hash-target";
 import { onLinkClick } from "../../lib/link-click";
 import { currentMerchantOf, useMerchants } from "../../lib/merchants";
-import { merchantPause, quotaResumeWords } from "../../lib/payment-display";
+import {
+  merchantPause,
+  merchantPausedFor,
+  quotaResumeWords,
+} from "../../lib/payment-display";
 import {
   usePersonalTokens,
   usePersonalTokenUsage,
@@ -559,9 +563,8 @@ function MeMerchant({
   const { leaveTo } = useOmniboxController();
   const merchant = currentMerchantOf(merchants.data);
   const state = readState(merchants);
-  // Short of funds is said whatever the engine's last word (payout-stop §4).
   const stopAt = merchant?.fundsStopAt;
-  const pausedFor = stopAt ? "funds" : merchant?.pausedReason;
+  const pausedFor = merchant && merchantPausedFor(merchant);
   const next =
     pausedFor === "quota"
       ? `，${quotaResumeWords(merchant?.quotaResumeAt)}自动继续`

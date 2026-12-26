@@ -1,5 +1,6 @@
 import {
   CONVERSION_REFUSALS,
+  type Merchant,
   type MerchantPayment,
   type MerchantPaymentDetail,
   PAYMENT_LABELS,
@@ -154,7 +155,7 @@ export function paymentReason(
     recipient: `收款人还没有 LINUX DO Credit 账户，发放已暂停；领取者可在 ${PAYMENT_RESEND_MINUTES} 分钟内注册后重新发送一次，逾期本次发放将终止。`,
     resend: "领取者已重新发送，系统先核对原订单再发放。",
     self_payment: "收款人就是付款的账号，不能付给自己，发放已暂停。",
-    configuration: "商户的付款设置有问题，发放已暂停。",
+    configuration: "Credit 站找不到这个集市应用的支付配置，发放已暂停。",
     validation: "订单内容没有被接受，发放已暂停。",
     throttled: "请求太频繁，系统会等到允许的时间再继续。",
     upstream_pending: "已查到订单，Credit 站还没确认完成，系统会继续查。",
@@ -187,16 +188,115 @@ export function paymentReason(
   return labels[reason] ?? fallback;
 }
 
+/** A 密钥 not checked yet, being checked, or whose check got no answer. */
+const uncheckedKey = [
+  "credential_unverified",
+  "credential_checking",
+  "credential_unavailable",
+];
+
+/** The merchant's 密钥 was turned down. */
+export function keyRefused(reason: string | null) {
+  return reason === "credentials" || reason === "credential_rejected";
+}
+
 /**
  * Why a sender's payment is held up: as paymentReason, but one that 转入🐟额
- * follows says so (docs/claim-convert-design.md §8.4).
+ * follows says so (docs/claim-convert-design.md §8.4), and to its sender,
+ * whose merchant it is, the 密钥 is their own to fix. A list's payment has
+ * no `config`: which 集市应用 it is about is not known there.
  */
 export function heldPaymentReason(
-  payment: Pick<MerchantPayment, "reason" | "convertsAfter">,
+  payment: Pick<MerchantPayment, "reason" | "convertsAfter"> &
+    Pick<Partial<MerchantPaymentDetail>, "config">,
+  reader: "sender" | "admin" = "sender",
 ) {
-  return payment.convertsAfter && payment.reason === "recipient"
-    ? `收款人还没有 LINUX DO Credit 账户，发放已暂停；领取者可在 ${PAYMENT_RESEND_MINUTES} 分钟内重新发送一次或转入🐟额，逾期系统将自动转入对方的🐟额。`
-    : paymentReason(payment.reason);
+  const { reason, config } = payment;
+  if (payment.convertsAfter && reason === "recipient")
+    return `收款人还没有 LINUX DO Credit 账户，发放已暂停；领取者可在 ${PAYMENT_RESEND_MINUTES} 分钟内重新发送一次或转入🐟额，逾期系统将自动转入对方的🐟额。`;
+  if (reader === "sender" && reason) {
+    if (keyRefused(reason))
+      return !config
+        ? "商户密钥未通过检查，发放已暂停。"
+        : config.canRepairCredentials
+          ? "原来集市应用的密钥未通过检查，发放已暂停。"
+          : "你的商户密钥未通过检查，发放已暂停。";
+    if (reason === "credential_unavailable")
+      return "暂时无法检查密钥，系统稍后会再查。";
+    if (uncheckedKey.includes(reason))
+      return "正在等待密钥检查，通过后自动继续发放。";
+  }
+  return paymentReason(reason);
+}
+
+/**
+ * heldPaymentReason and failedPaymentNote in a few words, for a row on a
+ * phone: never cut there. Null when the time says enough.
+ */
+export function shortPaymentReason(
+  payment: Pick<MerchantPayment, "status" | "reason" | "conversion">,
+): string | null {
+  const { status, reason } = payment;
+  if (status === "confirmed" || !reason) return null;
+  if (status === "failed") {
+    const ended: Record<string, string> = {
+      funds: "商户余额不足",
+      recipient: "没有 Credit 账户",
+      quota: "超过每日额度",
+      convert: "未能转入🐟额",
+    };
+    return (
+      ended[reason] ??
+      (payment.conversion?.role === "payment" ? "未能转入🐟额" : null)
+    );
+  }
+  if (keyRefused(reason)) return "密钥未通过检查";
+  if (uncheckedKey.includes(reason)) return "等待检查密钥";
+  const held: Record<string, string | null> = {
+    funds: "商户余额不足",
+    quota: "今日额度已用完",
+    recipient: "没有 Credit 账户",
+    self_payment: "不能付给自己",
+    configuration: "集市应用不可用",
+    validation: "订单未被接受",
+    conflict: "订单信息对不上",
+    throttled: "请求太频繁，稍后再发",
+    // Nothing went out, so there is no order to check.
+    disabled: null,
+    real_disabled: null,
+  };
+  if (reason in held) return held[reason] ?? null;
+  return status === "attention" ? "点开看原因" : "正在核对原订单";
+}
+
+/**
+ * What a request met, once it is over: what happened then, without what
+ * the site was to do next (it has done it since).
+ */
+export function pastPaymentReason(reason: string) {
+  if (keyRefused(reason)) return "密钥未通过检查";
+  const labels: Record<string, string> = {
+    funds: "商户余额不足",
+    quota: "当天的额度已用完",
+    recipient: "收款人没有 LINUX DO Credit 账户",
+    self_payment: "收款人就是付款的账号，不能付给自己",
+    configuration: "找不到这个集市应用的支付配置",
+    validation: "订单内容没有被接受",
+    conflict: "订单信息对不上",
+    throttled: "请求太频繁",
+    checking_not_found: "没有查到订单",
+    query_unavailable: "没有查到订单状态",
+    query_delayed: "订单查询有延迟",
+    interrupted: "处理中途断开了",
+    network: "没连上 Credit 站",
+    timeout: "Credit 站太久没有回应",
+    http: "Credit 站出错了",
+    redirect: "Credit 站把请求转到了别的地址",
+    invalid_response: "Credit 站的回复无法识别",
+    upstream_pending: "已查到订单，Credit 站还没确认完成",
+    duplicate_order: "Credit 站已经有同一业务号的订单",
+  };
+  return labels[reason] ?? paymentReason(reason)?.replace(/。$/u, "") ?? "";
 }
 
 /**
@@ -264,6 +364,31 @@ export function quotaResumeWords(resumeAt?: string, now = Date.now()) {
   return day(at) > day(now) ? "明天 0 点后" : "几分钟后";
 }
 
+/**
+ * What holds a merchant's payments back, when its owner is to hear of it.
+ * `pausedReason` is the engine's last word on it, and between a payment's
+ * sending and its check that is "unknown", for a moment, on every one:
+ * nobody is told of those. A 密钥 being checked has said so itself.
+ */
+export function merchantPausedFor(
+  merchant: Pick<
+    Merchant,
+    "pausedReason" | "fundsStopAt" | "credentialVerification"
+  >,
+): "funds" | "credentials" | "quota" | null {
+  const { pausedReason, credentialVerification } = merchant;
+  // Short of funds is said whatever the engine's last word (payout-stop §4).
+  if (merchant.fundsStopAt || pausedReason === "funds") return "funds";
+  if (
+    credentialVerification.status === "rejected" ||
+    (keyRefused(pausedReason) &&
+      credentialVerification.status !== "checking" &&
+      credentialVerification.status !== "passed")
+  )
+    return "credentials";
+  return pausedReason === "quota" ? "quota" : null;
+}
+
 /** A merchant's sending is paused: why, briefly, and what happens next. */
 export function merchantPause(
   reason: string,
@@ -271,28 +396,46 @@ export function merchantPause(
    * For the daily limit: when it sends again, and how many wait for it;
    * for funds, when its unsent payments stop (payout-stop §4).
    */
-  quota: { resumeAt?: string; queued?: number; stopAt?: string } = {},
+  quota: {
+    resumeAt?: string;
+    queued?: number;
+    stopAt?: string;
+    /** On 付款记录: not what it means for its 红包, the merchant page has it. */
+    brief?: boolean;
+    /** A 历史商户: it opens no new 红包 anyway. */
+    legacy?: boolean;
+  } = {},
 ) {
   const short: Record<string, string> = {
     funds: "商户余额不足",
     quota: "今日在 Credit 站的发放额度已用完",
     credentials: "商户的 Client ID 或密钥未通过检查",
     credential_rejected: "商户的 Client ID 或密钥未通过检查",
-    unknown: "发放结果尚未明确",
   };
   const queued = quota.queued ? `，${quota.queued} 笔在排队` : "";
   const when = quotaResumeWords(quota.resumeAt);
+  const stops = quota.stopAt
+    ? `${openingLabel(Date.parse(quota.stopAt))} 前仍不足，没发出的奖励会终止发放，进行中的红包也会结束。`
+    : "";
   return {
     title: `发放已暂停：${short[reason] ?? (paymentReason(reason) ?? "").replace(/。$/u, "")}`,
     text:
       reason === "funds"
-        ? `在 Credit 站补足余额后，系统将自动继续发放${queued}，无需在此操作。在此期间，用这个商户发的红包暂停领取，也不能开放新红包。${
-            quota.stopAt
-              ? `系统将自动重试至 ${openingLabel(Date.parse(quota.stopAt))}；届时仍未成功，未发放的奖励将终止发放，进行中的红包也将结束。`
-              : ""
-          }`
+        ? [
+            quota.queued && !quota.brief
+              ? `还有 ${quota.queued} 笔没有发出，补足余额后自动继续。`
+              : "在 Credit 站补足余额后，系统会自动继续发放。",
+            stops,
+            quota.brief
+              ? ""
+              : `在此期间，用它发的红包暂停领取${quota.legacy ? "" : "，也不能开放新红包"}。`,
+          ].join("")
         : reason === "quota"
           ? `系统将${when === "稍后" ? "稍后" : `于${when}`}自动继续发放${queued}，无需在此操作。领取不受影响。`
-          : "条件满足后系统将自动继续发放，无需在此操作。领取不受影响。",
+          : keyRefused(reason)
+            ? quota.brief
+              ? "更新密钥、检查通过后，系统会自动继续发放。"
+              : "密钥检查通过后，系统会自动继续发放。领取不受影响。"
+            : "条件满足后系统将自动继续发放，无需在此操作。领取不受影响。",
   };
 }
