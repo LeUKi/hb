@@ -392,7 +392,11 @@ test("站长：🐟额页补加和扣回自己的🐟，扣回不超过可用；
   await add.getByLabel("补加数量").fill("5");
   await add.getByRole("button", { name: "补加", exact: true }).click();
   await expect(add).toBeHidden();
-  const first = page.getByRole("listitem").first();
+  // The newest of 明细: the row of 开放接口密钥 above it is a list too.
+  const first = page
+    .getByRole("listitem")
+    .filter({ hasNotText: "开放接口密钥" })
+    .first();
   await expect(first).toContainText("站长补加");
   await expect(first).toContainText("给自己补加");
 
@@ -405,7 +409,7 @@ test("站长：🐟额页补加和扣回自己的🐟，扣回不超过可用；
   await back.getByLabel("扣回数量").fill("2");
   await back.getByRole("button", { name: "扣回", exact: true }).click();
   await expect(back).toBeHidden();
-  await expect(page.getByRole("listitem").first()).toContainText("给自己扣回");
+  await expect(first).toContainText("给自己扣回");
 
   // 网站设置: another Client ID would stand behind what the 站长 holds.
   await page.goto("/admin/settings?part=app");

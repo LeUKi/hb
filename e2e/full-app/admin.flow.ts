@@ -50,7 +50,9 @@ test("网站管理：全站的红包和用户，改尝试间隔记进操作记�
   await page.goto("/admin");
   await waitForBoot(page);
   await expect(page.getByText(/每 30 秒自动刷新。$/)).toBeVisible();
-  await expect(page.getByText("真实红包开放")).toBeVisible();
+  await expect(
+    page.getByText("真实红包的开放、领取、付款和限时开奖都开着"),
+  ).toBeVisible();
 
   // The draft, found by its title; its detail counts the 口令 it has.
   await tab("红包");

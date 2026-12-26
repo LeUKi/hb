@@ -221,7 +221,9 @@ test("🐟额红包：站长打开开关并给人加🐟，那人在发红包里
   await sender.page.goto("/balance");
   await waitForBoot(sender.page);
   await expect(sender.page.getByText("发出未领")).toBeVisible();
-  await expect(sender.page.getByText(`发红包「${title}」`)).toBeVisible();
+  await expect(
+    sender.page.getByRole("link", { name: `发红包 ${title}` }),
+  ).toBeVisible();
   await admin.context.close();
   await sender.context.close();
   await claimer.context.close();
@@ -622,7 +624,7 @@ test("没有 Credit 账户：选转入🐟额，作者的商户发给站长，Cr
   await main.getByRole("link", { name: "查看🐟额" }).click();
   await claimant.page.waitForURL(/\/balance$/);
   await expect(
-    claimant.page.getByRole("button", { name: `奖励转入「${title}」` }),
+    claimant.page.getByRole("link", { name: `奖励转入 ${title}` }),
   ).toContainText("0.08");
   await admin.context.close();
   await sender.context.close();
