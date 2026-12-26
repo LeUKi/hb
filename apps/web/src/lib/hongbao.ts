@@ -1,4 +1,5 @@
 import type {
+  ActivityEndReason,
   ActivityInput,
   ActivityParticipationResponse,
   ActivityPasswords,
@@ -357,9 +358,27 @@ function soldOut(activity: PublicActivity) {
   return false;
 }
 
+/** The stored reason in the page's words (points: 三方积分 stopped paying). */
+const storedReasons: Record<ActivityEndReason, EndReason> = {
+  exhausted: "sold_out",
+  expired: "expired",
+  manual: "closed",
+  judge: "judge",
+  stopped: "stopped",
+  funds: "funds",
+  points: "closed",
+};
+
+/**
+ * Why it ended, as stored when it did. The clock and what is left tell only
+ * until then (at its deadline, before the sweep): one ended early passes its
+ * deadline too, and a 🐟额 pool reads 0 once its rest went back.
+ */
 function endReasonOf(activity: PublicActivity, now: number): EndReason | null {
   if (activity.status === "draft") return null;
-  if (activity.fundsStopped) return "funds";
+  if (activity.fundsStopped || activity.endReason === "funds") return "funds";
+  // Its draw never ran: `empty` there is no 无人报名.
+  if (activity.endReason === "points") return "closed";
   const draw = activity.draw;
   if (draw) {
     if (draw.state === "settling") return "settling";
@@ -370,6 +389,7 @@ function endReasonOf(activity: PublicActivity, now: number): EndReason | null {
   if (activity.judge?.settling) return "settle";
   if (activity.stopped || activity.judge?.stopped) return "stopped";
   if (activity.judge?.endedByCode) return "judge";
+  if (activity.endReason) return storedReasons[activity.endReason];
   if (soldOut(activity)) return "sold_out";
   const deadline = activity.deadlineAt ? Date.parse(activity.deadlineAt) : null;
   if (deadline !== null && deadline <= now) return "expired";

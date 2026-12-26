@@ -1,5 +1,6 @@
 import {
   ACTIVITY_LIMITS,
+  type ActivityEndReason,
   type ActivityHistoryFilters,
   type ActivityInput,
   type ActivityList,
@@ -55,7 +56,7 @@ import type { ApiBindings } from "../env";
 import { passedCheck, requireCodeHongbao } from "../judge/check";
 import { migrateJudgesOf } from "../judge/judges";
 import { keyNamesOf, saveKeysStatement } from "../judge/keys";
-import { ledgerPool, withPoolLeft } from "../judge/ledger";
+import { ledgerPool } from "../judge/ledger";
 import {
   CODE_OPENING_ALLOWED,
   codeOpeningBlocked,
@@ -156,6 +157,7 @@ import {
   sealQueue,
 } from "./random-proof";
 import { raiseFaces, rosterPreview } from "./roster-preview";
+import { withSentStates } from "./sent-states";
 import {
   type ActivityRow,
   activityWriteGuard,
@@ -431,8 +433,7 @@ export function projectActivitySummary(row: ActivityRow): ActivitySummary {
     ...activityPointsOf(row),
     ...(row.paymentMode ? { paymentMode: row.paymentMode } : {}),
     ...(drawSummary(row) ? { draw: drawSummary(row) } : {}),
-    ...(row.endReason === "stopped" ? { stopped: true as const } : {}),
-    ...(row.endReason === "funds" ? { fundsStopped: true as const } : {}),
+    ...endingOf(row),
     ...scheduleOf(row),
     // 加注, for its sender, 模糊 or not (docs/raise-design.md §3.6).
     ...(row.raiseCount > 0
@@ -444,6 +445,19 @@ export function projectActivitySummary(row: ActivityRow): ActivitySummary {
           },
         }
       : {}),
+  };
+}
+
+/**
+ * Why it ended, as stored when it did: pages guessed it from the deadline,
+ * and named a 红包 ended early 已过期 once that had passed (redesign 07 §1).
+ * `stopped` and `fundsStopped` stay for the pages that read them.
+ */
+export function endingOf(row: { endReason: ActivityEndReason | null }) {
+  return {
+    ...(row.endReason ? { endReason: row.endReason } : {}),
+    ...(row.endReason === "stopped" ? { stopped: true as const } : {}),
+    ...(row.endReason === "funds" ? { fundsStopped: true as const } : {}),
   };
 }
 
@@ -855,8 +869,7 @@ export function projectPublicActivity(
         }
       : {}),
     ...(config.scope ? { scope: publicScope(config.scope) } : {}),
-    ...(row.endReason === "stopped" ? { stopped: true as const } : {}),
-    ...(row.endReason === "funds" ? { fundsStopped: true as const } : {}),
+    ...endingOf(row),
     // 附带网页: not once the 站长 stopped it; the switch is the reader's
     // (withPageSwitch).
     ...(config.pageUrl && row.pageStoppedAt === null
@@ -941,7 +954,7 @@ export async function listActivities(
   const page = rows.slice(0, 20);
   const last = page.at(-1);
   return {
-    items: await withPoolLeft(
+    items: await withSentStates(
       env,
       page.map((row) => {
         const summary = projectActivitySummary(row);

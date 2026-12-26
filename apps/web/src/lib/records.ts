@@ -1,12 +1,9 @@
 import type {
-  ActivityAuthor,
   ActivityHistoryFilters,
   ActivityList,
   ActivityStatusCounts,
-  ActivitySummary,
   DiscoveryList,
   ParticipationList,
-  PublicActivity,
 } from "@hb/contracts";
 import { useInfiniteQuery } from "@tanstack/react-query";
 import { api } from "../api";
@@ -17,86 +14,12 @@ import {
   readResponse,
 } from "./activities";
 import { claimKeys } from "./claims";
-import {
-  type HongbaoActivity,
-  hongbaoOf,
-  type PublicView,
-  publicViewOf,
-} from "./hongbao";
 
 export * from "./record-shapes";
 
 // The lists of 红包 outside a 红包 page — the 红包广场 and the account's own
 // 红包记录 — as the pages draw them: production's list rows mapped onto the
 // 红包 page's shapes (lib/hongbao.ts), read 20 at a time.
-
-/** A 红包 this account sent (drafts included), as its own lists show it. */
-export type SentRecord = {
-  activity: HongbaoActivity;
-  view: PublicView;
-  archived: boolean;
-  scheduleFailure?: { at: string; reason: string };
-  /**
-   * 代码判定, protocol 5: how many people got something (one settlement,
-   * one claim each). Its pool has no shares to count them by.
-   */
-  claimants?: number;
-  /** 加注 on it so far (docs/raise-design.md §3.6). */
-  raise?: ActivitySummary["raise"];
-};
-
-export function sentRecordOf(
-  summary: ActivitySummary,
-  author: ActivityAuthor,
-): SentRecord {
-  // The sender always sees exact counts.
-  const activity: PublicActivity = {
-    participationMode: summary.participationMode,
-    id: summary.id,
-    title: summary.title,
-    rewardType: "ldc",
-    // Its money's unit (LDC, 🐟额, a 三方积分) on every line it shows.
-    ...(summary.funding ? { funding: summary.funding } : {}),
-    ...(summary.points ? { points: summary.points } : {}),
-    status: summary.status,
-    author,
-    forceDedicated: summary.forceDedicated,
-    topicUrl: summary.topicUrl,
-    openedAt: summary.openedAt,
-    deadlineAt: summary.deadlineAt,
-    // Protocol 5 has no shares: totalCount is the pool in 分 there.
-    quantity:
-      summary.poolLeft !== undefined
-        ? { mode: "pool", left: summary.poolLeft }
-        : {
-            mode: "exact",
-            total: summary.totalCount,
-            claimed: summary.claimedCount,
-            remaining: Math.max(0, summary.totalCount - summary.claimedCount),
-          },
-    reward: summary.reward,
-    beforeInfo: "",
-    ...(summary.paymentMode ? { paymentMode: summary.paymentMode } : {}),
-    ...(summary.draw ? { draw: summary.draw } : {}),
-    ...(summary.stopped ? { stopped: true as const } : {}),
-    ...(summary.scheduledOpenAt
-      ? { scheduledOpenAt: summary.scheduledOpenAt }
-      : {}),
-  };
-  return {
-    activity: hongbaoOf(activity),
-    view: publicViewOf(activity),
-    archived: summary.status === "archived",
-    ...(summary.poolLeft !== undefined
-      ? { claimants: summary.claimedCount }
-      : {}),
-    ...(summary.raise ? { raise: summary.raise } : {}),
-    // 定时开放 that did not open (scheduled-opening §5): said on its row.
-    ...(summary.scheduleFailure
-      ? { scheduleFailure: summary.scheduleFailure }
-      : {}),
-  };
-}
 
 /** 即将开放: timed drafts, nearest first (scheduled-opening §7). */
 export type SquareFilter = "upcoming" | "active" | "ended" | "all";

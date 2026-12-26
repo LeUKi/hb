@@ -46,11 +46,13 @@ type Tab = "sent" | "joined" | "raised";
 /** In the address as 已结束 reads; the API calls it finished. */
 type SentFilter = "all" | "active" | "draft" | "ended";
 
-/** 草稿 / 进行中 / 开奖中 / 已领完 … / 已归档 for a 红包 this account sent. */
-function sentStatus({ activity, view, archived }: SentRecord) {
+/**
+ * 草稿 / 进行中 / 开奖中 / 已领完 … for a 红包 this account sent. 已归档 is
+ * not said here: how it ended still is, however long ago (07 §3).
+ */
+function sentStatus({ activity, view }: SentRecord) {
   const tag = statusOf(view, {
     draft: activity.draft,
-    archived,
     scheduled: activity.scheduledOpenAt !== undefined,
   });
   // 开奖中 is still running (its result is to come), as on the square.
@@ -61,12 +63,21 @@ function sentStatus({ activity, view, archived }: SentRecord) {
 
 /**
  * What is taken: "已领 1 / 3 份"; 代码判定's pool says who got something
- * and what is left, its whole named just before it (no share needed).
+ * and what is left, its whole named just before it (no share needed). Over,
+ * what is left went back to its sender (a 🐟额 one's reads 0 by then).
  */
 function sentQuantity({ activity, view, claimants }: SentRecord) {
   if (view.quantity.kind !== "pool" || claimants === undefined)
     return quantityLine(activity, view);
+  if (view.ended) return `已领 ${claimants} 人`;
   return `已领 ${claimants} 人 · 还剩 ${amountText(view.quantity.left, activity.unit)}`;
+}
+
+/** Ended by the system, not by its sender or its clock: why, first. */
+function systemEnd({ activity }: SentRecord) {
+  if (activity.fundsStopped) return "商户余额不足，系统已结束";
+  if (activity.points?.stop) return "三方积分停止发放，系统已结束";
+  return null;
 }
 
 function SentRow({ record }: { record: SentRecord }) {
@@ -117,7 +128,9 @@ function SentRow({ record }: { record: SentRecord }) {
                     ? `定时开放没有成功：${scheduleFailure.reason}`
                     : "还没开放，拿到链接的人能看到"
                 : view.endReason
-                  ? `${clockLabel(view.openedAt)} 开放`
+                  ? [systemEnd(record), `${clockLabel(view.openedAt)} 开放`]
+                      .filter(Boolean)
+                      .join(" · ")
                   : `${clockLabel(view.openedAt)} 开放 · ${draw ? "开奖" : "截止"} ${clockLabel(view.deadlineAt)}`}
             </span>
           </span>
@@ -168,9 +181,7 @@ function RaisedRow({ item }: { item: MyRaise }) {
                 {activity.title}
               </span>
               <StatusChip tone={status.tone} dot>
-                {status.ended && activity.status !== "archived"
-                  ? "已结束"
-                  : status.text}
+                {status.ended ? "已结束" : status.text}
               </StatusChip>
             </span>
             <span className="truncate text-sm text-ink-2 tabular-nums">

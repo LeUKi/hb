@@ -219,29 +219,66 @@ export async function ledgerPools(
   env: ApiBindings,
   activityIds: string[],
 ): Promise<Map<string, number>> {
-  if (activityIds.length === 0) return new Map();
-  const total = `CAST(ROUND(CAST(json_extract(a.config, '$.money.totalAmount') AS REAL) * 100) AS INTEGER)`;
-  const found = await env.DB.prepare(`SELECT a.id, MAX(0, CASE
-        WHEN a.opened_at IS NULL THEN ${total}
-        WHEN a.funding = 'balance'
-          THEN COALESCE((SELECT remaining_minor FROM balance_locks WHERE activity_id = a.id AND purpose = 'activity' AND status = 'active'), 0)
-            - c.pending_minor
-        ELSE ${total} - COALESCE((SELECT SUM(amount_minor) FROM reward_inventory WHERE activity_id = a.id), 0)
-          - c.pending_minor END) AS left
-    FROM activities a LEFT JOIN activity_code c ON c.activity_id = a.id
-    WHERE a.id IN (SELECT value FROM json_each(?)) AND a.participation_mode = 'code'
-      AND (a.opened_at IS NULL OR c.protocol >= 5)`)
-    .bind(JSON.stringify(activityIds))
-    .all<{ id: string; left: number | null }>();
+  const states = await ledgerStates(env, activityIds);
   return new Map(
-    found.results.flatMap((row) =>
-      row.left === null ? [] : [[row.id, row.left] as const],
+    [...states].flatMap(([id, state]) =>
+      state.left === null ? [] : [[id, state.left] as const],
     ),
   );
 }
 
+export type LedgerState = {
+  /** 奖池还剩 in 分; null for one with shares (before protocol 5). */
+  left: number | null;
+  /** 结算中: protocol 5, over, and not everyone settled yet (§2). */
+  settling: boolean;
+  /** Its code failed five times running: claims wait. */
+  paused: boolean;
+};
+
+/**
+ * Where these 代码判定 红包 stand, in one read: ledgerPools' numbers, and
+ * from the same row of each whether it is settling or paused.
+ */
+export async function ledgerStates(
+  env: ApiBindings,
+  activityIds: string[],
+): Promise<Map<string, LedgerState>> {
+  if (activityIds.length === 0) return new Map();
+  const total = `CAST(ROUND(CAST(json_extract(a.config, '$.money.totalAmount') AS REAL) * 100) AS INTEGER)`;
+  const found = await env.DB.prepare(`SELECT a.id, MAX(0, CASE
+        WHEN a.opened_at IS NULL THEN ${total}
+        WHEN COALESCE(c.protocol, 0) < 5 THEN NULL
+        WHEN a.funding = 'balance'
+          THEN COALESCE((SELECT remaining_minor FROM balance_locks WHERE activity_id = a.id AND purpose = 'activity' AND status = 'active'), 0)
+            - c.pending_minor
+        ELSE ${total} - COALESCE((SELECT SUM(amount_minor) FROM reward_inventory WHERE activity_id = a.id), 0)
+          - c.pending_minor END) AS left,
+      c.protocol >= 5 AND a.ended_at IS NOT NULL AND c.settled_at IS NULL AS settling,
+      c.paused_at IS NOT NULL AS paused
+    FROM activities a LEFT JOIN activity_code c ON c.activity_id = a.id
+    WHERE a.id IN (SELECT value FROM json_each(?)) AND a.participation_mode = 'code'`)
+    .bind(JSON.stringify(activityIds))
+    .all<{
+      id: string;
+      left: number | null;
+      settling: number | null;
+      paused: number;
+    }>();
+  return new Map(
+    found.results.map((row) => [
+      row.id,
+      {
+        left: row.left,
+        settling: row.settling === 1,
+        paused: row.paused === 1,
+      },
+    ]),
+  );
+}
+
 /** Only 代码判定 may have a pool: a list without one reads nothing more. */
-const codeIds = (items: { id: string; participationMode?: string }[]) =>
+export const codeIds = (items: { id: string; participationMode?: string }[]) =>
   items.flatMap((item) => (item.participationMode === "code" ? [item.id] : []));
 
 /**

@@ -441,7 +441,7 @@ test.describe("红包记录", () => {
     await expect(records).toHaveAttribute("aria-current", "page");
   });
 
-  test("我发的：合计、状态筛选（已结束含已归档）和行", async ({ page }) => {
+  test("我发的：合计、状态筛选（已结束写怎么结束的）和行", async ({ page }) => {
     await mockSession(page, viewer);
     const statuses = await mockHistory(page);
     await openApp(page, "/history");
@@ -474,7 +474,8 @@ test.describe("红包记录", () => {
     ).toBeVisible();
     await filter.getByRole("button", { name: /已结束/ }).click();
     await expect(page.getByText("旧红包")).toBeVisible();
-    await expect(page.getByText("已归档")).toBeVisible();
+    // However long ago, how it ended (07 §3), not 已归档.
+    await expect(page.getByText("已过期")).toBeVisible();
     expect(statuses).toContain("finished");
     await expect(page).toHaveURL(/filter=ended/);
   });

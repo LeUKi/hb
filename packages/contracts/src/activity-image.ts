@@ -1,4 +1,4 @@
-import type { PaymentState, PublicActivity } from ".";
+import type { ActivityEndReason, PaymentState, PublicActivity } from ".";
 import { formatDisplayAmount } from "./amount";
 import { encodeActivityEmoji } from "./ecoji-v2";
 import { forumHref } from "./forum-emoji";
@@ -282,16 +282,33 @@ function remainingLine(activity: PublicActivity) {
   return soldOut(activity) ? "已领完" : "进行中";
 }
 
-/** Why it is over, as under the page's seal. */
+/** Why it is over, in the page's words, by how it was stored to end. */
+const endLines: Record<ActivityEndReason, string> = {
+  exhausted: "红包已领完",
+  expired: "红包已过期",
+  manual: "红包已提前结束",
+  judge: "判定器结束了这个红包",
+  stopped: "红包已被站长停用",
+  funds: "红包作者的商户余额不足，红包已结束",
+  points: "红包已提前结束",
+};
+
+/**
+ * Why it is over, as under the page's seal. The clock and what is left tell
+ * only until its end is stored: one ended early passes its deadline too.
+ */
 function endLine(activity: PublicActivity, now: Date) {
-  if (activity.fundsStopped) return "红包作者的商户余额不足，红包已结束";
+  if (activity.fundsStopped) return endLines.funds;
+  // Its draw never ran, whatever its state says (draw-service.ts).
+  if (activity.endReason === "points") return endLines.points;
   if (activity.draw)
     return activity.draw.state === "empty" ? "无人报名" : "已开奖";
-  if (activity.stopped || activity.judge?.stopped) return "红包已被站长停用";
-  if (soldOut(activity)) return "红包已领完";
+  if (activity.stopped || activity.judge?.stopped) return endLines.stopped;
+  if (activity.endReason) return endLines[activity.endReason];
+  if (soldOut(activity)) return endLines.exhausted;
   if (activity.deadlineAt && Date.parse(activity.deadlineAt) <= now.getTime())
-    return "红包已过期";
-  return "红包已提前结束";
+    return endLines.expired;
+  return endLines.manual;
 }
 
 /** The page's payment words (PAYMENT_LABELS, docs/payout-stop-design.md §2). */

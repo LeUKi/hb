@@ -1,4 +1,5 @@
 import type {
+  ActivityEndReason,
   ActivityRewardSummary,
   ActivityStatus,
   DiscoveryCard,
@@ -66,6 +67,18 @@ type StatusFacts = {
   claimedCount?: number;
   totalCount?: number;
   draw?: DrawSummary;
+  /** As stored when it ended. */
+  endReason?: ActivityEndReason;
+};
+
+const endedBy: Record<ActivityEndReason, string> = {
+  exhausted: "已领完",
+  expired: "已过期",
+  manual: "已提前结束",
+  judge: "判定器结束",
+  stopped: "已停用",
+  funds: "已提前结束",
+  points: "已提前结束",
 };
 
 /** Nothing left to claim (exact or fuzzy counts). */
@@ -99,8 +112,13 @@ export function statusOf(facts: StatusFacts, now = Date.now()) {
     tone: "neutral" as ChipTone,
     ended: true,
   });
+  // As lib/hongbao.ts endReasonOf: the stored reason before the clock, and a
+  // draw that never ran (its payouts stopped) is no 无人报名.
+  if (facts.endReason === "funds" || facts.endReason === "points")
+    return ended(endedBy[facts.endReason]);
   if (facts.draw?.state === "completed") return ended("已开奖");
   if (facts.draw?.state === "empty") return ended("无人报名");
+  if (facts.endReason && !facts.draw) return ended(endedBy[facts.endReason]);
   if (!facts.draw && soldOut(facts)) return ended("已领完");
   if (facts.deadlineAt && Date.parse(facts.deadlineAt) <= now)
     return ended("已过期");
