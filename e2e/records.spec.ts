@@ -806,7 +806,10 @@ test.describe("红包记录的搜索", () => {
     ).toBeVisible();
     await expect(page).toHaveURL(new RegExp(`q=${encodeURIComponent("周末")}`));
     // How many: at the list's end, and said to a screen reader.
-    await expect(page.getByText("找到 2 个")).toHaveCount(2);
+    await expect(page.getByText("找到 2 个").last()).toBeVisible();
+    await expect(page.getByRole("status").getByText("找到 2 个")).toHaveCount(
+      1,
+    );
     // Letters on their way to 汉字 are not searched for.
     await box.dispatchEvent("compositionstart");
     await box.fill("周末ju");
