@@ -440,7 +440,7 @@ describe("admin read-only contracts", () => {
       { activityId: "not-uuid" },
       { mode: "live" },
       { status: "lost" },
-      { anomaly: "stuck" },
+      { anomaly: "late" },
       { exception: "true" },
     ])
       expect(adminPaymentsQuerySchema.safeParse(invalid).success).toBe(false);

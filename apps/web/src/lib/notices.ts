@@ -2,16 +2,19 @@
 // was sent to them, 开放时提醒我 on a timed 红包, and 红包广场's 下一个红包
 // 开放时提醒我. Each flips at once and goes back if it was not saved.
 import type {
+  MiniSettings,
   NoticeAdminStats,
   NoticeCategory,
   NoticePace,
   NoticeSettingsView,
   OpeningWatchView,
   SquareWatchView,
+  UpdateMiniSettingsInput,
   UpdateNoticePaceInput,
 } from "@hb/contracts";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { readResponse } from "./activities";
+import { offerMini } from "./mini-offer";
 import { useIdentity } from "./session";
 
 /**
@@ -39,6 +42,7 @@ export const noticeKeys = {
     ["notices", userId ?? "guest", "square"] as const,
   admin: ["notices", "admin"] as const,
   pace: ["notices", "admin", "pace"] as const,
+  mini: ["notices", "admin", "mini"] as const,
 };
 
 async function get<T>(path: string, signal?: AbortSignal) {
@@ -139,7 +143,15 @@ export function useSetOpeningWatch(activityId: string) {
     onError: (_error, _watching, context) => {
       if (context?.before) queryClient.setQueryData(key, context.before);
     },
-    onSuccess: (view) => queryClient.setQueryData(key, view),
+    onSuccess: (view, watching) => {
+      const now = queryClient.getQueryData<OpeningWatchView>(key);
+      queryClient.setQueryData(key, view);
+      offerMini(
+        view,
+        watching && now?.openingWatch?.watching !== false,
+        activityId,
+      );
+    },
   });
 }
 
@@ -177,7 +189,11 @@ export function useSetSquareWatch() {
     onError: (_error, _watching, context) => {
       if (context?.before) queryClient.setQueryData(key, context.before);
     },
-    onSuccess: (view) => queryClient.setQueryData(key, view),
+    onSuccess: (view, watching) => {
+      const now = queryClient.getQueryData<SquareWatchView>(key);
+      queryClient.setQueryData(key, view);
+      offerMini(view, watching && now?.squareWatch?.watching !== false, null);
+    },
   });
 }
 
@@ -209,5 +225,27 @@ export function useSaveNoticePace() {
     // Someone saved first: read what is saved now.
     onError: () =>
       void queryClient.invalidateQueries({ queryKey: noticeKeys.pace }),
+  });
+}
+
+/** 社区小程序's 小程序通知 and 公告 (网站管理 → 设置). */
+export function useMiniSettings() {
+  return useQuery({
+    queryKey: noticeKeys.mini,
+    queryFn: ({ signal }) =>
+      get<{ settings: MiniSettings }>("admin/mini", signal),
+  });
+}
+
+export function useSaveMiniSettings() {
+  const patch = usePut("PATCH");
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: (input: UpdateMiniSettingsInput) =>
+      patch<{ settings: MiniSettings }>("admin/mini", input),
+    onSuccess: (view) => queryClient.setQueryData(noticeKeys.mini, view),
+    // Someone saved first: read what is saved now.
+    onError: () =>
+      void queryClient.invalidateQueries({ queryKey: noticeKeys.mini }),
   });
 }

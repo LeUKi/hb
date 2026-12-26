@@ -4,6 +4,7 @@ import { readPlatformApp } from "../balance/platform-app";
 import { readBalanceSettings } from "../balance/settings";
 import type { ApiBindings } from "../env";
 import { readJudgeSettings } from "../judge/settings";
+import { readMiniSettings } from "../notices/mini";
 import { readNoticePace } from "../notices/outbox";
 import { readPointsSettings } from "../points/systems";
 import { readShareQuotaSettings } from "../quota/settings";
@@ -11,7 +12,7 @@ import { readShareQuotaSettings } from "../quota/settings";
 /**
  * How each of 网站设置's groups stands now (redesign/07 §10): the list of
  * them says it beside each name, so a switch left off is seen without
- * opening its group. Nine reads by primary key or unique index, one row
+ * opening its group. Ten reads by primary key or unique index, one row
  * each: on opening the page, when its window comes back, and after a save.
  */
 export async function settingsSummary(
@@ -23,6 +24,7 @@ export async function settingsSummary(
     attempts,
     shareQuota,
     noticePace,
+    mini,
     tokens,
     judge,
     points,
@@ -36,6 +38,7 @@ export async function settingsSummary(
     ).first<AdminSettingsSummary["attempts"]>(),
     readShareQuotaSettings(env),
     readNoticePace(env),
+    readMiniSettings(env),
     tokenSettingsOf(env),
     readJudgeSettings(env),
     readPointsSettings(env),
@@ -47,6 +50,10 @@ export async function settingsSummary(
     attempts,
     shareQuota,
     noticePace,
+    mini: {
+      noticesOn: mini.noticesOn,
+      board: mini.board.filter(({ on }) => on).length,
+    },
     personalTokens: { enabled: tokens.enabled },
     judge: { enabled: judge.enabled, networkEnabled: judge.networkEnabled },
     points: { enabled: points.enabled },

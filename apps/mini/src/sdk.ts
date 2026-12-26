@@ -82,6 +82,35 @@ export type MiniSdk = {
   readonly clipboard: { writeText(text: string): Promise<null> };
   /** A new tab, once the 社区 has shown where and the person said yes. */
   readonly links: { open(url: string): Promise<null> };
+  /** This app's own, in this browser (its sandbox build's apart). */
+  readonly localStorage?: {
+    getItem(key: string): Promise<string | null>;
+    setItem(key: string, value: string): Promise<null>;
+    removeItem(key: string): Promise<null>;
+  };
+  /**
+   * 小程序通知 (docs/mini-app-design.md §11): asks the person, in an action
+   * of theirs, for one message later. The released app only.
+   */
+  readonly notifications?: {
+    request(
+      templateId: string,
+      request: {
+        mode: "backend";
+        reason: string;
+        params?: Record<string, string>;
+        query?: Record<string, string | string[]>;
+      },
+    ): Promise<NoticePermit>;
+  };
+};
+
+/** One message's permit: 红包站 sends it to deliveryUrl before expiresAt. */
+export type NoticePermit = {
+  mode: "backend";
+  token: string;
+  expiresAt: number;
+  deliveryUrl: string;
 };
 
 export function getSdk(): MiniSdk | null {

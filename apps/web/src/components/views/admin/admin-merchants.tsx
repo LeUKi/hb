@@ -19,12 +19,12 @@ import type { AdminSearch } from "../../../router";
 import type { LazyList } from "../../page/lazy-list";
 import { Callout, EmptyNote } from "../../page/page";
 import { PageLoad, resultOf } from "../../page/page-state";
-import { ShareBar } from "../../quota/share-packs";
 import { useSearchStep } from "../../shell/use-search-choice";
 import { Avatar } from "../../ui/avatar";
 import { MoreLink } from "../../ui/button-link";
 import { CopyButton } from "../../ui/copy-button";
 import { Segmented } from "../../ui/field";
+import { ShareBar } from "../../ui/share-bar";
 import { StatusChip } from "../../ui/status-chip";
 import {
   AdminFrame,

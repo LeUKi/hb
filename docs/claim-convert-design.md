@@ -338,8 +338,8 @@ ALTER TABLE balance_settings ADD claim_convert_fee_percent integer DEFAULT 15 NO
 
 ### 6.7 私信
 
-- **已转入**：新种类 `claim_converted`（“领红包”组，可在通知设置里关）。只有自动转入（`lapse`、`refused`）在🐟到账时发一封，领取者自己按的不发；去重键 `claim_converted:<领取 id>`。`noticeClaimConverted(env, taskId)` 加在 `notices/events.ts`，在 `MerchantDO.run` 里 `noticePayoutStuck` 旁边（`durable-objects.ts` 第 2351 行）和 `direct` 那一批之后调用。进程可能在记🐟和发私信之间停掉，所以 `payment_conversions` 每次再看一遍最近 1 小时内 `done` 的自动转入（最多 50 条，走 `claim_conversions_status_time_idx`），去重键保证不会发两封。
-- **转入没成**：转入付款终止的，领取者收到现有的“领到的奖励发放失败”。余额不足、超额度的已经会发；6.4 第 2 段结束的补发一封，`payoutFailed` 的 `reason` 多一种 `convert`；进程在结束付款和发私信之间停掉的，`payment_conversions` 照“已转入”那封的办法补（最近 1 小时内 `failed`、原因是被拒的，去重键 `payout_failed:<红包 id>:<领取者 id>`）。
+- **已转入**：不发。2026-12-20 起自动转入会发一封“奖励已转入🐟额”，用户 2026-12-26 定不需要：结果卡和🐟额明细都写着，钱也没少。种类 `claim_converted` 连同开关、文案和补发一起去掉；部署时还排着队的，发信队列标成 `retired`，不发。
+- **转入没成**：转入付款终止的，领取者收到现有的“领到的奖励发放失败”。余额不足、超额度的已经会发；6.4 第 2 段结束的补发一封，`payoutFailed` 的 `reason` 多一种 `convert`；进程在结束付款和发私信之间停掉的，`payment_conversions` 每次再看一遍，补上（最近 1 小时内 `failed`、原因是被拒的，去重键 `payout_failed:<红包 id>:<领取者 id>`）。
 - **写给作者的“有一份奖励发放已终止”**：`noticePayoutOverLimit` 现在把付款的收款人写成领到的人，转入付款的收款人是站长，所以 `conversion_id` 有值时用 `u.username`。
 
 ## 7 接口
@@ -378,7 +378,7 @@ ALTER TABLE balance_settings ADD claim_convert_fee_percent integer DEFAULT 15 NO
 - `AccountPaymentSummary` 多 `heldCount`：停着等领取者或等付款任务的笔数。它们算在 `openCount` 里，不算在 `attentionCount`（发放异常）里；`/payments` 也不为它们加快重读。
 - `AdminPaymentListItem` 多 `conversion?: PaymentConversion`、`resendUntil?`、`convertsAfter?`；`adminPaymentAnomalySchema` 多上面两种。
 - `ClaimConvertStats`：`{ paid: { count; amount; credit }; direct: { count; credit }; sending: number }`。两种分开：`paid` 的 LDC 到了平台账户，`direct` 的没有。
-- `BalanceHongbaoView.kind` 多 `"converted"`；`simulationScenarioSchema` 多 `"no_recipient"`；`NOTICE_CATEGORIES`、`NOTICE_SWITCHES` 多 `claim_converted`；`balanceSettingsSchema`、`ldcActivitySchema` 各多上面的字段；`quoteConversion`。
+- `BalanceHongbaoView.kind` 多 `"converted"`；`simulationScenarioSchema` 多 `"no_recipient"`；`balanceSettingsSchema`、`ldcActivitySchema` 各多上面的字段；`quoteConversion`。
 
 实况推送没有新消息：转入的每一步都调 `tellPaymentWatchers`，页面照旧重读自己的领取。`liveWaiting` 多数一种人：原付款停着、红包开了转入的领取者（他们在等系统，不是只等自己）；红包结束以后，他们的页面（红包站和小程序）也为这一笔连着实况，转入后就地更新。没有新的轮询。
 
@@ -483,12 +483,6 @@ ALTER TABLE balance_settings ADD claim_convert_fee_percent integer DEFAULT 15 NO
 
 | 位置 | 文案 |
 | --- | --- |
-| 通知设置里的名称 | 奖励自动转入🐟额 |
-| 名称下的说明 | 你没有 LINUX DO Credit 账户，在期限内没有选择，或者重新发送后仍未找到账户时，系统把领到的奖励自动转入了🐟额。 |
-| 标题 | 「红包标题」的奖励已转入🐟额 |
-| 正文第一段 | LINUX DO Credit 站未找到你的账户，你在「红包标题」领到的 18.80 LDC 没有发到 Credit 账户。红包作者开启了“对方没有 Credit 账户时，改发到对方的🐟额”，系统已把这份奖励转入你在红包站的🐟额：扣除 15% 的分发费后，到账 15.98 🐟。 |
-| 正文第二段 | 以后想换成 LDC，可以注册 Credit 账户后从🐟额转出，Credit 站会再收一次分发费。 |
-| 链接 | 查看🐟额 |
 | “领到的奖励发放失败”，转入没成的正文 | LINUX DO Credit 站未找到你的账户，系统也未能把你在「红包标题」领到的 18.80 LDC 转入🐟额，发放已终止。 |
 | 通知设置里“领到的奖励发放失败”的说明，末尾加 | ；或者系统未能把这份奖励转入你的🐟额 |
 
@@ -527,7 +521,7 @@ ALTER TABLE balance_settings ADD claim_convert_fee_percent integer DEFAULT 15 NO
 | 转入付款终止 | `failed` / `funds`、`quota` | 发放失败和现有的说明 |
 | 转入付款被拒，已结束 | `failed` / `convert` | 发放失败，“本次发放已终止，奖励没有发出。” |
 
-`MerchantPayment` 的 `status`、`reason` 用同一个换算（`current.ts`）。网页一发版就换成新包；还开着旧网页的人，🐟额明细里这一行没有“奖励转入”四个字，只有标题和数量。小程序 0.2.5 在下一个版本过审前，会把已转入的显示成“已发放”；自动转入的人同时收到私信，写明在🐟额。
+`MerchantPayment` 的 `status`、`reason` 用同一个换算（`current.ts`）。网页一发版就换成新包；还开着旧网页的人，🐟额明细里这一行没有“奖励转入”四个字，只有标题和数量。小程序 0.2.5 在下一个版本过审前，会把已转入的显示成“已发放”。
 
 ## 10 模拟和 Stage
 
@@ -590,7 +584,7 @@ API（`apps/api/test`）：
   9. 站长中途关开关：`sending` 的照常记🐟；新的不给按钮、到期发放失败。
   10. 转入付款被回 `recipient`、`self_payment`、`validation`：下一轮结束为发放失败，记录 `failed`，领取者收到一封“发放失败”，后台的数加一、筛选里有它；被回 `configuration`：停在发放异常，换 Client ID 后继续。
   11. 各处只看到一行：付款记录的列表和合计、一个红包的付款、商户用量、排行榜和“我的”合计、分享图片的状态、红包广场；后台两行都在；站长的用户页不数转入付款。
-  12. 私信：自动转入到账后一封，再触发不重复；自己按的没有；记了🐟没来得及发的由定时任务补上；超额度终止写给作者的私信里是领取者的名字。
+  12. 私信：转入到账的都不发；超额度终止写给作者的私信里是领取者的名字。
   13. 身份核对：平台应用换了作者以后，排着的转入付款照样发得出去。
   14. 第 9 节的表逐行断言 `status`、`reason`、`confirmedAt`、有没有 `resendUntil`。
   15. 一批里没有“停着又开了这一项”的原付款时，`claimSummariesBatch` 的语句数和今天一样。
@@ -629,7 +623,7 @@ e2e（用现有的假数据，各加一条）：`hongbao.spec.ts` 结果卡的�
 5. 🐟的流水沿用“领到红包”那一种（`hongbao`），不给流水表加新种类；明细里显示成“奖励转入”。
 6. 业务号 `hb.lafi.sh_cv_…`；站长在 Credit 站看到的备注是“hb.lafi.sh 奖励转入🐟额 @领取者”。
 7. 自动转入只由每 5 分钟的任务做，到期后最多晚 5 分钟；这几分钟写“正在转入🐟额”，不给按钮。
-8. 私信在🐟**到账时**发，不是开始转入时；只有自动转入的发，自己按的不发；可以在通知设置里关。转入没成的，领取者收到“领到的奖励发放失败”，作者不另外收信。
+8. 转入成功不发私信（用户 2026-12-26）。转入没成的，领取者收到“领到的奖励发放失败”，作者不另外收信。
 9. 🐟算出来是 0 的不转。领取者账号已停用的不转。
 10. 站长的开关没有平台应用也能存，只是不转。
 11. 站长关掉开关后，15 分钟内的按钮消失，到期照旧发放失败；已经在转入的做完。

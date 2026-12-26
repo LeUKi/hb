@@ -16,6 +16,8 @@ export type AdminSettingsSummary = {
   >;
   shareQuota: ShareQuotaSettings;
   noticePace: NoticePace;
+  /** 小程序通知's switch, and how many 公告 show now. */
+  mini: { noticesOn: boolean; board: number };
   personalTokens: { enabled: boolean };
   /** Set on their own pages, 判定器 and 三方积分. */
   judge: Pick<JudgeSettings, "enabled" | "networkEnabled">;

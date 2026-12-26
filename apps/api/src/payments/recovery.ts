@@ -1627,10 +1627,7 @@ export async function runRealMerchantCycle(
     processed: true,
     nextRunAt: await realMerchantNextDue(env, merchantId),
     ...((taken ? after?.status !== "reconciling" : lookedUp || changed)
-      ? {
-          moved: task.id,
-          ...(task.conversionId ? { conversion: true as const } : {}),
-        }
+      ? { moved: task.id }
       : {}),
   };
 }

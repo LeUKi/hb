@@ -15,13 +15,13 @@ import {
 } from "../../../lib/personal-tokens";
 import { limitsLine, TokenUsageChart } from "../../account/token-usage";
 import { PageSection, Panel } from "../../page/page";
-import { LeaveGuard } from "../../shell/leave-guard";
 import { Avatar } from "../../ui/avatar";
 import { Button } from "../../ui/button";
 import { Switch } from "../../ui/field";
 import { Reveal, RevealInline } from "../../ui/reveal";
 import { radius, Squircle } from "../../ui/squircle";
 import { Board } from "./admin-judge";
+import { useUnsaved } from "./admin-settings-form";
 
 /**
  * 个人令牌 (docs/personal-token-design.md §8): the master switch, every
@@ -108,6 +108,8 @@ function SwitchForm({ saved }: { saved: PersonalTokenAdminView["settings"] }) {
   const [done, setDone] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const saveRef = useRef<HTMLButtonElement>(null);
+  // 网站设置 marks the group, and asks once on leaving for all of them.
+  useUnsaved(changed && !save.isPending);
   useEffect(() => {
     if (!done) return;
     const timer = window.setTimeout(() => setDone(false), 2400);
@@ -136,10 +138,6 @@ function SwitchForm({ saved }: { saved: PersonalTokenAdminView["settings"] }) {
 
   return (
     <Panel>
-      <LeaveGuard
-        when={changed && !save.isPending}
-        message="个人令牌的开关改过还没保存，离开后会丢失。"
-      />
       <form className="flex flex-col gap-4 p-5" onSubmit={submit} noValidate>
         <Switch
           label="允许用个人令牌"

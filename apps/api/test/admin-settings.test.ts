@@ -101,6 +101,7 @@ describe("网站设置", () => {
       },
       shareQuota: quota.settings,
       noticePace: expect.objectContaining({ anyGapSeconds: 20 }),
+      mini: { noticesOn: false, board: 0 },
       personalTokens: { enabled: true },
       judge: {
         enabled: expect.any(Boolean),

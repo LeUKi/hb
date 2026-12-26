@@ -518,6 +518,7 @@ test.describe("网站管理 · 判定器", () => {
     await answer(page, `users/${author.id}`, () => ({
       user: {
         ...authorRow(),
+        lastSeenAt: null,
         counts: {
           authoredActivities: 1,
           claims: 0,
@@ -551,6 +552,7 @@ test.describe("网站管理 · 判定器", () => {
           pending: 0,
           confirmed: 0,
           attention: 0,
+          failed: 0,
           unknown: 0,
         },
       } satisfies AdminActivityDetail,

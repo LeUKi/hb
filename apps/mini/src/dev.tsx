@@ -3,13 +3,19 @@
 // dev-fixtures.ts (`?hb=password`, `direct`, `fish`, `draw`, `code`,
 // `human`, `ended`, `stranger`, `taken`, `scheduled`, `self`, `preview`, `long`;
 // none: no 红包; `?guest`: not signed in; `&title=`, `&note=`, `&after=`, `&pay=`,
-// `&opens=`, `&late=`, `&nolive`), people's pictures, and a bar to switch what the forum would — light or dark,
+// `&opens=`, `&late=`, `&nolive`, `&line=N`: its payment N back in line; `?page=test`), people's pictures, and a bar to switch what the forum would — light or dark,
 // reduced motion. Never in app.js.
 import {
+  type DiscoveryCard,
   MINI_HOP_PATH,
   type MiniClaimInput,
+  type MiniExtras,
+  type MiniHome,
   type MiniHopInput,
   type MiniLiveMessage,
+  type MiniNoticeAsk,
+  type MiniTestInput,
+  type MiniTestView,
 } from "@hb/contracts";
 import { caseNames, caseOf, rosterPage } from "./dev-fixtures";
 import { fullLink, SITE } from "./open-link";
@@ -17,7 +23,7 @@ import type { LaunchParameters, MiniSdk, MiniSocket, MiniTheme } from "./sdk";
 
 const query = new URLSearchParams(window.location.search);
 const picked = query.get("hb");
-const sample = picked ? caseOf(picked) : null;
+let sample = picked ? caseOf(picked) : null;
 // `&title=` and `&note=` try a sample with another title or 说明 (`&note=`
 // empty: none), `&after=` another 附言, to see how tall the page gets.
 if (sample) {
@@ -128,7 +134,16 @@ function liveSocket(): MiniSocket {
     seq += 1;
     send({ type: "viewers", count: Math.max(2, viewers), seq });
   }, 4000);
+  if (query.has("viewers")) viewers = Number(query.get("viewers"));
   queueMicrotask(() => send({ type: "viewers", count: viewers, seq }));
+  // `&line=N`: their payment N back, moving up two a second.
+  let ahead = Number(query.get("line") ?? 0);
+  const line = query.has("line")
+    ? window.setInterval(() => {
+        ahead = Math.max(0, ahead - 2);
+        send({ type: "place", ahead });
+      }, 1000)
+    : undefined;
   // `&opens=`: its opening pushed as it happens, as the 红包's object does.
   const opening =
     opensAt === null
@@ -145,6 +160,7 @@ function liveSocket(): MiniSocket {
     ready: Promise.resolve(),
     close: async () => {
       window.clearInterval(timer);
+      window.clearInterval(line);
       window.clearTimeout(opening);
       return null;
     },
@@ -361,6 +377,155 @@ function tipRequest(endpoint: string, options?: { json?: unknown }) {
   return null;
 }
 
+// 公告 and 小程序通知 (extras.tsx), 首页 (home.tsx) and 测试页
+// (test-page.tsx): permits kept here for the run.
+const permits: MiniTestView["permits"] = [];
+const sentTests: MiniTestView["sent"] = [];
+const setFor = new Set<string>();
+function extras(place: string): MiniExtras {
+  const ready = permits.filter(({ state }) => state === "ready");
+  const ask = (
+    what: MiniNoticeAsk["for"],
+    title: string,
+    button: string,
+    done: string,
+  ): MiniNoticeAsk => ({
+    for: what,
+    template: "message",
+    reason: title,
+    title,
+    button,
+    done,
+    on: what.kind !== "any" && setFor.has(what.kind),
+  });
+  const activity = sample?.read.activity;
+  const id = activity?.id ?? "";
+  return {
+    notices: {
+      ready: ready.length,
+      soonest: ready[0]?.expiresAt ?? null,
+      asks:
+        place === "home"
+          ? [
+              ask(
+                { kind: "square" },
+                "红包广场有新红包时提醒你",
+                "提醒我一次",
+                "已设提醒，下一个红包开放时私信你",
+              ),
+              ask({ kind: "any" }, "多存一条，留给之后的提醒", "存一条", ""),
+            ]
+          : activity?.status === "draft"
+            ? [
+                ask(
+                  { kind: "opening", id },
+                  "红包开放时提醒你",
+                  "开放时提醒我",
+                  "已设提醒，开放时私信你",
+                ),
+              ]
+            : activity?.draw
+              ? [
+                  ask(
+                    { kind: "draw", id },
+                    "中奖了就私信你",
+                    "中奖了告诉我",
+                    "已设提醒，中奖了会私信你",
+                  ),
+                ]
+              : [],
+    },
+    board: query.has("board")
+      ? [
+          {
+            id: "b1",
+            text: "加注上线了：红包开着的时候，谁都能往里加钱。小程序里还不能加，要到红包站。",
+            button: { label: "去红包站看看", to: "/square" },
+          },
+        ]
+      : [],
+    tester: true,
+  };
+}
+const homeSamples = new Map<string, NonNullable<typeof sample>>();
+const sampleOf = (id: string) =>
+  caseNames.map(caseOf).find((one) => one?.read.activity.id === id) ?? null;
+function home(): MiniHome {
+  const cards = (["password", "draw", "code", "scheduled"] as const)
+    .map((name) => caseOf(name)?.read.activity)
+    .filter((activity) => activity !== undefined);
+  const joined = (["direct", "fish"] as const).flatMap((name) => {
+    const one = caseOf(name);
+    const result = one?.claim?.(undefined);
+    return one && result?.result === "claimed"
+      ? [
+          {
+            kind: "claim" as const,
+            claim: { ...result.claim, activity: one.read.activity },
+          },
+        ]
+      : [];
+  });
+  return {
+    joined: {
+      items: joined as unknown as MiniHome["joined"]["items"],
+      total: query.has("empty") ? 0 : 12,
+    },
+    square: query.has("empty")
+      ? []
+      : cards.map(
+          (activity) =>
+            ({ ...activity, myClaim: null }) as unknown as DiscoveryCard,
+        ),
+  };
+}
+function testView(): MiniTestView {
+  return {
+    version: "0.3.0",
+    channel: "sandbox",
+    noticesOn: false,
+    permits: [...permits].reverse(),
+    sent: [...sentTests].reverse(),
+  };
+}
+function noticeRequest(
+  endpoint: string,
+  options?: { query?: Record<string, string>; json?: unknown },
+) {
+  if (endpoint === "home") return home();
+  if (endpoint === "extras") return extras(options?.query?.place ?? "home");
+  if (endpoint === "permit") {
+    const input = options?.json as { expiresAt: number; for: { kind: string } };
+    permits.push({
+      id: `p${permits.length + 1}`,
+      state: "ready",
+      reservedFor: input.for.kind === "any" ? null : input.for.kind,
+      lastCode: null,
+      createdAt: Date.now(),
+      expiresAt: input.expiresAt,
+    });
+    setFor.add(input.for.kind);
+    return extras(options?.query?.place ?? "home");
+  }
+  if (endpoint !== "test") return null;
+  const input = options?.json as MiniTestInput;
+  if (input.action === "read") return testView();
+  const permit = permits.find(({ id }) => id === input.permitId);
+  if (permit) permit.state = "used";
+  sentTests.push({
+    id: `n${sentTests.length + 1}`,
+    subject: input.title,
+    status: input.delaySeconds ? "queued" : "sent",
+    reason: null,
+    createdAt: Date.now(),
+    sentAt: input.delaySeconds ? null : Date.now(),
+  });
+  return {
+    ...testView(),
+    ...(input.delaySeconds ? {} : { answer: { status: 202, code: null } }),
+  };
+}
+
 const sdk: MiniSdk = {
   ready: Promise.resolve(),
   permissions: { has: () => true },
@@ -423,6 +588,15 @@ const sdk: MiniSdk = {
       // 打赏 (`?tip=simple|standard|list`): a sample card and its tips.
       const tipAnswer = tipRequest(endpoint, options);
       if (tipAnswer) return { status: 200, headers: {}, body: tipAnswer };
+      const noticeAnswer = noticeRequest(endpoint, options);
+      if (noticeAnswer) return { status: 200, headers: {}, body: noticeAnswer };
+      // One opened from the home: its own sample, kept as it was left.
+      const opened = options?.query?.id;
+      if (!picked && opened) {
+        const known = homeSamples.get(opened) ?? sampleOf(opened);
+        if (known) homeSamples.set(opened, known);
+        sample = known;
+      }
       if (!sample)
         return {
           status: 404,
@@ -480,6 +654,33 @@ const sdk: MiniSdk = {
     writeText: async (text) => {
       await navigator.clipboard?.writeText(text);
       return null;
+    },
+  },
+  // The 社区 keeps these per app; here in this browser's own.
+  localStorage: {
+    getItem: async (key) => window.localStorage.getItem(`mini:${key}`),
+    setItem: async (key, value) => {
+      window.localStorage.setItem(`mini:${key}`, value);
+      return null;
+    },
+    removeItem: async (key) => {
+      window.localStorage.removeItem(`mini:${key}`);
+      return null;
+    },
+  },
+  notifications: {
+    request: async (_template, { reason }) => {
+      await wait(200);
+      if (!window.confirm(`允许“红包”给你发一条通知？\n${reason}`))
+        throw Object.assign(new Error("Cancelled"), {
+          code: "USER_CANCELLED",
+        });
+      return {
+        mode: "backend",
+        token: `dev-${Math.random()}`,
+        expiresAt: Date.now() + 30 * 86_400_000,
+        deliveryUrl: "https://linux.do/mini-app-api/notification-deliveries",
+      };
     },
   },
   // As the 社区 since its kit of 2026-11-08: only manifest.json's exact

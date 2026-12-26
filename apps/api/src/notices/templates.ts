@@ -1,11 +1,17 @@
 // What each 私信通知 says (docs/notification-design.md §6): a subject that
 // says it all, a few short lines, one link, and where to turn it off.
 
-import { encodeActivityEmoji, PAYOUT_FUNDS_WAIT_DAYS } from "@hb/contracts";
+import {
+  encodeActivityEmoji,
+  MINI_APP_HONGBAO_PARAM,
+  PAYOUT_FUNDS_WAIT_DAYS,
+} from "@hb/contracts";
 import type { ApiBindings } from "../env";
+import type { MiniText } from "./mini";
 import { bodyOf, nameOf, subjectOf, timeOf } from "./text";
 
-export type Notice = { subject: string; body: string };
+/** `mini`: the same said by the mini app (notices/mini.ts), where it can be. */
+export type Notice = { subject: string; body: string; mini?: MiniText };
 
 function originOf(env: Pick<ApiBindings, "APP_ORIGIN">) {
   return (env.APP_ORIGIN || "https://hb.lafi.sh").replace(/\/+$/, "");
@@ -18,6 +24,11 @@ export function hongbaoUrl(env: Pick<ApiBindings, "APP_ORIGIN">, id: string) {
 function off(env: Pick<ApiBindings, "APP_ORIGIN">) {
   return `${originOf(env)}/notifications`;
 }
+
+/** The 红包 it is of, opened in the mini app. */
+const opens = (activityId: string) => ({
+  [MINI_APP_HONGBAO_PARAM]: activityId,
+});
 
 const points = (name: string) => nameOf(name, "「", "」");
 
@@ -37,13 +48,22 @@ export function drawWon(
       : input.funding === "points"
         ? "会发放到你在对方网站的账户。"
         : "会发放到你的 Credit 账户。";
+  const title = `你在${nameOf(input.title)}中了 ${input.amount}`;
+  const text = `${nameOf(input.title)}开奖了，你中了 ${input.amount}，${where}`;
   return {
-    subject: subjectOf(`你在${nameOf(input.title)}中了 ${input.amount}`),
+    subject: subjectOf(title),
     body: bodyOf(
-      [`${nameOf(input.title)}开奖了，你中了 ${input.amount}，${where}`],
+      [text],
       { label: "开奖结果", url: hongbaoUrl(env, input.activityId) },
       off(env),
     ),
+    mini: {
+      kind: "draw",
+      reservedFor: `draw:${input.activityId}`,
+      title,
+      text,
+      query: opens(input.activityId),
+    },
   };
 }
 
@@ -145,34 +165,6 @@ export function payoutFailed(
             : `你在${name}领到的 ${input.amount}，因红包作者的 Credit 余额不足，系统自动重试 ${PAYOUT_FUNDS_WAIT_DAYS} 天仍未成功，发放已终止。`,
       ],
       { label: "查看红包", url: hongbaoUrl(env, input.activityId) },
-      off(env),
-    ),
-  };
-}
-
-/**
- * 奖励自动转入🐟额 (docs/claim-convert-design.md §8.7): no Credit account,
- * and the claimant did not choose in time, or sent it again in vain.
- */
-export function claimConverted(
-  env: ApiBindings,
-  input: {
-    title: string;
-    /** "18.80 LDC" as claimed, and "15.98 🐟" as credited. */
-    amount: string;
-    credit: string;
-    feePercent: number;
-  },
-): Notice {
-  const name = nameOf(input.title);
-  return {
-    subject: subjectOf(`${name}的奖励已转入🐟额`),
-    body: bodyOf(
-      [
-        `LINUX DO Credit 站未找到你的账户，你在${name}领到的 ${input.amount} 没有发到 Credit 账户。红包作者开启了“对方没有 Credit 账户时，改发到对方的🐟额”，系统已把这份奖励转入你在红包站的🐟额：扣除 ${input.feePercent}% 的分发费后，到账 ${input.credit}。`,
-        "以后想换成 LDC，可以注册 Credit 账户后从🐟额转出，Credit 站会再收一次分发费。",
-      ],
-      { label: "查看🐟额", url: `${originOf(env)}/balance` },
       off(env),
     ),
   };
@@ -479,15 +471,22 @@ export function openingWatch(
   },
 ): Notice {
   const name = nameOf(input.title);
+  const title = `你等的${name}开放了`;
+  const text = `@${input.author} 的${name}开放了${input.deadline ? `，${timeOf(input.deadline)} 截止` : ""}。`;
   return {
-    subject: subjectOf(`你等的${name}开放了`),
+    subject: subjectOf(title),
     body: bodyOf(
-      [
-        `@${input.author} 的${name}开放了${input.deadline ? `，${timeOf(input.deadline)} 截止` : ""}。`,
-      ],
+      [text],
       { label: "去领", url: hongbaoUrl(env, input.activityId) },
       null,
     ),
+    mini: {
+      kind: "opening",
+      reservedFor: `opening:${input.activityId}`,
+      title,
+      text,
+      query: opens(input.activityId),
+    },
   };
 }
 
@@ -505,15 +504,21 @@ export function squareOpened(
   },
 ): Notice {
   const name = nameOf(input.title);
+  const title = `红包广场有新红包：${name}`;
+  const text = `@${input.author} 的${name}刚在红包广场开放${input.deadline ? `，${timeOf(input.deadline)} 截止` : ""}。`;
   return {
-    subject: subjectOf(`红包广场有新红包：${name}`),
+    subject: subjectOf(title),
     body: bodyOf(
-      [
-        `@${input.author} 的${name}刚在红包广场开放${input.deadline ? `，${timeOf(input.deadline)} 截止` : ""}。`,
-        "这是你在红包广场设的那一次提醒。想再收到，回红包广场再设一次。",
-      ],
+      [text, "这是你在红包广场设的那一次提醒。想再收到，回红包广场再设一次。"],
       { label: "去领", url: hongbaoUrl(env, input.activityId) },
       null,
     ),
+    mini: {
+      kind: "square",
+      reservedFor: "square",
+      title,
+      text: `${text}\n\n这是你设的那一次提醒。想再收到，请打开小程序的首页再设一次。`,
+      query: opens(input.activityId),
+    },
   };
 }

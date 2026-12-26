@@ -49,6 +49,7 @@ export * from "./ecoji-v2";
 export * from "./forum-emoji";
 export * from "./judge";
 export * from "./mini-app";
+export * from "./mini-notices";
 export * from "./notices";
 export * from "./page-url";
 export * from "./payments";
@@ -928,7 +929,30 @@ export type AccountHistorySummary = {
   receivedAmount: string;
   /** Its own 加注 (docs/raise-design.md §3.6): 我加注的, shown from the first. */
   raisedCount?: number;
+  /**
+   * Of receivedAmount, the LDC not in its Credit account yet: paused,
+   * queued or being checked. What failed for good is in neither.
+   */
+  pendingAmount?: string;
+  /** Rewards still on their way to it, LDC and 三方积分 (我参与的's 还没到账). */
+  pendingCount?: number;
+  /** This calendar month's part of sentAmount and receivedAmount (UTC+8). */
+  sentThisMonth?: string;
+  receivedThisMonth?: string;
 };
+
+/**
+ * Why a 红包 ended, as stored when it did (activities.end_reason): the pages
+ * say it from here instead of guessing from its clock and its shares.
+ */
+export type ActivityEndReason =
+  | "exhausted"
+  | "expired"
+  | "manual"
+  | "judge"
+  | "stopped"
+  | "funds"
+  | "points";
 
 export type ActivityAuthor = PublicUserProfile & {
   id: string;
@@ -1095,6 +1119,22 @@ export type ActivitySummary = {
    * (docs/payout-stop-design.md §1).
    */
   fundsStopped?: true;
+  /** Once it ended: why. Absent until then, and before the sweep saw it. */
+  endReason?: ActivityEndReason;
+  /** 代码判定, protocol 5: over, and everyone's share is still being settled. */
+  settling?: true;
+  /** As PublicActivity's: running, and its claims wait for its merchant. */
+  fundsPaused?: { stopAt: string };
+  /**
+   * Running, and its claims wait for another reason: its code failed five
+   * times running, or its 三方积分 is paused or gone.
+   */
+  claimsPaused?: "judge" | "points";
+  /**
+   * Payments of its claims that are held up (no balance, the day's limit, a
+   * refused 密钥, or over ten minutes old), for 我发的; absent when none.
+   */
+  openPayments?: number;
   /** 定时开放 (docs/scheduled-opening-design.md): a draft opening then. */
   scheduledOpenAt?: string;
   /** Its last timing did not open it: when, and why in words. */
@@ -1178,6 +1218,8 @@ export type PublicActivity = {
    * (docs/payout-stop-design.md §1).
    */
   fundsStopped?: true;
+  /** Once it ended: why. Absent until then, and before the sweep saw it. */
+  endReason?: ActivityEndReason;
   /**
    * Open, and its merchant's Credit balance ran short: claims and sign-ups
    * wait; at stopAt (ISO) it ends if still short (payout-stop §6).

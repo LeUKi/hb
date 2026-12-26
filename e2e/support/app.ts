@@ -1,4 +1,5 @@
 import { expect, type Page, type Route } from "@playwright/test";
+import type { AdminWaiting } from "../../packages/contracts/src";
 
 // Shared by the mocked-API specs. Every page starts behind the boot loader
 // (index.html): the app is inert until it hands over, so tests wait for that
@@ -18,6 +19,8 @@ export type MockUser = {
   balanceTopupOpen?: boolean;
   /** The 站长's: payments stuck past every automatic try. */
   stuckPayments?: number;
+  /** The 站长's: what waits on each 网站管理 page (its tabs' numbers). */
+  adminWaiting?: AdminWaiting;
   /** The 站长's: 三方积分 to look at (review, words changed, no known result). */
   pointsAttention?: number;
   /** 信任等级 as of the last sign-in (领取范围); null: not read yet. */
@@ -90,8 +93,12 @@ export async function mockSession(
   await page.route("**/api/me/share-quota", (route) =>
     route.fulfill({ json: { quota: { limited: false } } }),
   );
-  // Its settings, a section of 网站设置, stay out of the other specs' way.
+  // Its settings and 社区小程序's, sections of 网站设置, stay out of the
+  // other specs' way.
   await page.route("**/api/admin/share-quota/settings", (route) =>
+    route.fulfill({ status: 404, json: { error: {} } }),
+  );
+  await page.route("**/api/admin/mini", (route) =>
     route.fulfill({ status: 404, json: { error: {} } }),
   );
 }

@@ -3887,7 +3887,12 @@ export const notifications = sqliteTable(
      * Which way a sent one went (§2.5): the 社区's mailbox, or Cloudflare's
      * 发信 once that is full. Each way's allowance is counted from these.
      */
-    channel: text("channel", { enum: ["linux_do", "cloudflare"] }),
+    channel: text("channel", { enum: ["linux_do", "cloudflare", "mini"] }),
+    /**
+     * What it says as a 小程序通知, for the kinds that can go that way
+     * (docs/mini-app-design.md §11): JSON, notices/mini.ts MiniText.
+     */
+    mini: text("mini"),
   },
   (table) => [
     uniqueIndex("notifications_dedupe_key_unique").on(table.dedupeKey),
@@ -3896,6 +3901,81 @@ export const notifications = sqliteTable(
     index("notifications_created_idx").on(table.createdAt),
     index("notifications_channel_sent_idx").on(table.channel, table.sentAt),
   ],
+);
+
+/**
+ * 小程序通知's permits (docs/mini-app-design.md §11): each is one private
+ * message the 社区 will send for the mini app, because the person agreed to
+ * it there, within 30 days. The token is sealed; its digest keeps one from
+ * being kept twice. `sending` is held by a notice whose answer was lost: it
+ * is asked again with the same token and words, which the 社区 sends once.
+ */
+export const miniPermits = sqliteTable(
+  "mini_permits",
+  {
+    id: text("id").primaryKey(),
+    userId: text("user_id")
+      .notNull()
+      .references(() => users.id, { onDelete: "cascade" }),
+    tokenHash: text("token_hash").notNull(),
+    tokenCiphertext: text("token_ciphertext").notNull(),
+    deliveryUrl: text("delivery_url").notNull(),
+    template: text("template").notNull(),
+    /** "any", "square", "opening:<红包>" or "draw:<红包>". */
+    reservedFor: text("reserved_for").notNull(),
+    state: text("state", {
+      enum: ["ready", "sending", "used", "dead"],
+    }).notNull(),
+    noticeId: text("notice_id"),
+    /** The words it was sent with, for asking again. */
+    params: text("params"),
+    /** The 社区's last answer about it, when it was not taken. */
+    lastCode: text("last_code"),
+    createdAt: integer("created_at").notNull(),
+    expiresAt: integer("expires_at").notNull(),
+    updatedAt: integer("updated_at").notNull(),
+  },
+  (table) => [
+    uniqueIndex("mini_permits_token_unique").on(table.tokenHash),
+    index("mini_permits_user_idx").on(
+      table.userId,
+      table.state,
+      table.expiresAt,
+    ),
+    index("mini_permits_notice_idx")
+      .on(table.noticeId)
+      .where(sql`${table.noticeId} IS NOT NULL`),
+    // The sweep's (notices/mini.ts): what is kept, and what is held.
+    index("mini_permits_reserved_idx")
+      .on(table.reservedFor)
+      .where(sql`${table.state} = 'ready'`),
+    index("mini_permits_held_idx")
+      .on(table.updatedAt)
+      .where(sql`${table.state} = 'sending'`),
+    index("mini_permits_expires_idx").on(table.expiresAt),
+  ],
+);
+
+/**
+ * 社区小程序 in 网站管理 (docs/mini-app-design.md §11): 小程序通知 (off until
+ * the version that has it is out), which kinds go that way, and its 公告.
+ */
+export const miniSettings = sqliteTable(
+  "mini_settings",
+  {
+    id: text("id").primaryKey(),
+    noticesOn: integer("notices_on", { mode: "boolean" })
+      .notNull()
+      .default(false),
+    /** The kinds turned off, as JSON (MINI_NOTICE_KINDS). */
+    kindsOff: text("kinds_off").notNull().default("[]"),
+    /** 公告, as JSON (MiniBoardEntry[]). */
+    board: text("board").notNull().default("[]"),
+    version: integer("version").notNull().default(1),
+    updatedBy: text("updated_by").references(() => users.id),
+    updatedAt: integer("updated_at").notNull(),
+  },
+  (table) => [check("mini_settings_singleton", sql`${table.id} = 'global'`)],
 );
 
 /** A 私信通知 kind someone turned off (or back on): no row is on. */

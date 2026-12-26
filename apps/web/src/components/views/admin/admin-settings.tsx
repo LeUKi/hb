@@ -14,6 +14,7 @@ import {
   useSettingsSaved,
 } from "../../../lib/admin-settings";
 import { cn } from "../../../lib/cn";
+import { useMiniSettings } from "../../../lib/notices";
 import { usePersonalTokenAdmin } from "../../../lib/personal-tokens";
 import type { AdminSearch } from "../../../router";
 import { NamedBesideContext, Panel } from "../../page/page";
@@ -35,6 +36,7 @@ import {
 } from "./admin-balance-settings";
 import { AdminFrame } from "./admin-frame";
 import type { AdminListPath } from "./admin-links";
+import { MiniSettingsSection } from "./admin-mini";
 import { NoticePaceSection } from "./admin-notice-pace";
 import { PersonalTokensAdminSection } from "./admin-personal-tokens";
 import { SettingsPartContext } from "./admin-settings-form";
@@ -135,6 +137,15 @@ const parts: SettingsPart[] = [
     content: <NoticePaceSection />,
   },
   {
+    id: "mini",
+    label: "社区小程序",
+    state: ({ mini }) => {
+      const notices = `通知${onOff(mini.noticesOn)}`;
+      return mini.board ? `${notices}，${mini.board} 条公告` : notices;
+    },
+    content: <MiniPart />,
+  },
+  {
     id: "tokens",
     label: "个人令牌",
     state: ({ personalTokens }) => onOff(personalTokens.enabled),
@@ -163,20 +174,34 @@ const elsewhere: {
   },
 ];
 
+/** A group with a form of its own was saved: the list beside it says so too. */
+function useListFollows(version: number | undefined) {
+  const settled = useSettingsSaved();
+  const seen = useRef(version);
+  useEffect(() => {
+    if (seen.current !== undefined && seen.current !== version) settled();
+    seen.current = version;
+  });
+}
+
+/** 社区小程序 shows nothing until it is read, like 个人令牌 below. */
+function MiniPart() {
+  const query = useMiniSettings();
+  useListFollows(query.data?.settings.version);
+  return (
+    <ResultLoad id="mini" load={resultOf(query)}>
+      <MiniSettingsSection />
+    </ResultLoad>
+  );
+}
+
 /**
  * 个人令牌 keeps its own form (admin-personal-tokens.tsx) and shows nothing
  * until it is read: the bars and 重试 meanwhile are here.
  */
 function TokensPart() {
   const query = usePersonalTokenAdmin();
-  const settled = useSettingsSaved();
-  const version = query.data?.settings.version;
-  const seen = useRef(version);
-  // Saved there: the list beside it says so too.
-  useEffect(() => {
-    if (seen.current !== undefined && seen.current !== version) settled();
-    seen.current = version;
-  });
+  useListFollows(query.data?.settings.version);
   return (
     <ResultLoad id="tokens" load={resultOf(query)}>
       <PersonalTokensAdminSection />

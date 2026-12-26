@@ -2,14 +2,23 @@ import {
   type ClaimResult,
   createTipSchema,
   decodeActivityEmoji,
-  FORUM_ORIGIN,
+  MINI_BOARD_PLACES,
+  MINI_HOME_JOINED,
+  MINI_HOME_SQUARE,
   MINI_HOP_TTL_MS,
+  MINI_PLACE_VERSION,
   MINI_POINTS_VERSION,
+  type MiniBoardPlace,
+  type MiniExtras,
+  type MiniHome,
   type MiniHongbaoResponse,
   type MiniHopKind,
   type MiniMagic,
   type MiniPointsCopy,
   type MiniRosterPage,
+  type MiniTestView,
+  miniPermitSchema,
+  miniTestSchema,
   miniVersionAtLeast,
   type PublicActivity,
   passwordSchema,
@@ -26,12 +35,25 @@ import { humanCheckEnabled } from "../activities/human-check";
 import { LIVE_MINI_HEADER, LIVE_USER_HEADER } from "../activities/live";
 import {
   getCurrentParticipationForActivity,
+  listParticipations,
   listPublicRegistrations,
 } from "../activities/registration-queries";
 import { getPublicActivity } from "../activities/service";
 import { findActivity } from "../activities/storage";
+import { isAdministrator } from "../admin/authorization";
 import { requireAuth } from "../auth/session";
+import { listSquare } from "../discovery/service";
 import type { ApiBindings, ApiContext } from "../env";
+import {
+  boardOf,
+  forumOriginOf as forumOrigin,
+  keepPermit,
+  type MiniText,
+  miniNoticesOf,
+  readMiniSettings,
+  sendByMini,
+} from "../notices/mini";
+import { enqueue } from "../notices/outbox";
 import { CREDIT_ORIGIN } from "../payments/real-protocol";
 import { copyOf, readSystem } from "../points/systems";
 import { activityObject } from "../runtime/objects";
@@ -61,10 +83,6 @@ import {
 // session. A 红包 and one's own part of it; a claim (or a timed draw's
 // sign-up) by someone 红包站 knows; its live channel. 代码判定 and a
 // human check are claimed on 红包站 itself.
-
-/** The forum's own origin: its host page makes the app's requests. */
-const forumOrigin = (env: ApiBindings) =>
-  new URL(env.MINI_APP_ISSUER?.trim() || FORUM_ORIGIN).origin;
 
 /** CORS for the forum alone, on every answer (errors and 维护模式 too). */
 export const miniCors = cors({
@@ -277,7 +295,11 @@ miniRoutes.get("/mini/hongbao", async (c) => {
   if (!row) activityNotFound();
   assertShowsPoints(row, identity);
   const [participation, pointsCopy] = await Promise.all([
-    user ? getCurrentParticipationForActivity(c.env, row, user.id) : null,
+    user
+      ? getCurrentParticipationForActivity(c.env, row, user.id, {
+          line: miniVersionAtLeast(identity.version, MINI_PLACE_VERSION),
+        })
+      : null,
     row.funding === "points"
       ? pointsCopyOf(c.env, row.pointsSystemId)
       : undefined,
@@ -462,7 +484,12 @@ miniRoutes.get("/mini/live", async (c) => {
       headers: {
         Upgrade: "websocket",
         [LIVE_USER_HEADER]: user?.id ?? `forum:${identity.sub}`,
-        [LIVE_MINI_HEADER]: "1",
+        [LIVE_MINI_HEADER]: miniVersionAtLeast(
+          identity.version,
+          MINI_PLACE_VERSION,
+        )
+          ? "place"
+          : "1",
       },
     },
   );
@@ -719,3 +746,257 @@ miniRoutes.get("/mini/tips-home", async (c) => {
     }),
   );
 });
+
+// 小程序通知 and 公告 (docs/mini-app-design.md §11): what 红包站 adds to the
+// page the app shows, the permits people give there, and 测试页.
+
+function placeOf(c: Context<ApiContext>): MiniBoardPlace {
+  const place = c.req.query("place");
+  const known = MINI_BOARD_PLACES.find((each) => each === place);
+  if (!known) throw new ActivityError(400, "INVALID_PLACE", "页面不对。");
+  return known;
+}
+
+async function extrasOf(
+  c: Context<ApiContext>,
+  identity: PlatformIdentity,
+  place: MiniBoardPlace,
+  user: SiteUser | null,
+): Promise<MiniExtras> {
+  const settings = await readMiniSettings(c.env);
+  const id = c.req.query("id") ?? "";
+  const activity =
+    settings.noticesOn && place === "hongbao" && idPattern.test(id)
+      ? await findActivity(c.env, id.toLowerCase())
+      : null;
+  return {
+    notices: settings.noticesOn
+      ? await miniNoticesOf(
+          c.env,
+          settings,
+          user?.id ?? null,
+          place,
+          activity ?? null,
+        )
+      : null,
+    board: boardOf(settings, place, identity.version),
+    tester: isAdministrator(c.env, "linux_do", identity.sub),
+  };
+}
+
+miniRoutes.get("/mini/extras", async (c) => {
+  const trust = await trustOf(c.env);
+  const identity = await identityOf(c, trust);
+  const user = await siteUserOf(c.env, identity);
+  c.header("Cache-Control", "no-store");
+  return c.json(await extrasOf(c, identity, placeOf(c), user));
+});
+
+miniRoutes.get("/mini/home", async (c) => {
+  const trust = await trustOf(c.env);
+  const identity = await identityOf(c, trust);
+  const user = await siteUserOf(c.env, identity);
+  const [joined, active, upcoming] = await Promise.all([
+    user ? listParticipations(c.env, user.id) : null,
+    listSquare(c.env, "active", user?.id),
+    listSquare(c.env, "upcoming", user?.id),
+  ]);
+  c.header("Cache-Control", "no-store");
+  return c.json(
+    await withForumAvatars(c.env, {
+      joined: {
+        items: joined?.items.slice(0, MINI_HOME_JOINED) ?? [],
+        total: joined?.total ?? 0,
+      },
+      square: [...active.items, ...upcoming.items].slice(0, MINI_HOME_SQUARE),
+    } satisfies MiniHome),
+  );
+});
+
+miniRoutes.post(
+  "/mini/permit",
+  bodyLimit({
+    maxSize: 16_384,
+    onError: () => {
+      throw new ActivityError(413, "PAYLOAD_TOO_LARGE", "提交内容太长。");
+    },
+  }),
+  async (c) => {
+    const trust = await trustOf(c.env);
+    const identity = await identityOf(c, trust);
+    const place = placeOf(c);
+    if (lookOnly(trust, identity))
+      throw new ActivityError(
+        403,
+        "LOOK_ONLY",
+        "沙箱里不能申请通知，正式版上线后才能用。",
+      );
+    const tester = isAdministrator(c.env, "linux_do", identity.sub);
+    const settings = await readMiniSettings(c.env);
+    if (!settings.noticesOn && !tester)
+      throw new ActivityError(409, "MINI_NOTICES_OFF", "小程序通知还没开放。");
+    const parsed = miniPermitSchema.safeParse(
+      await c.req.json().catch(() => null),
+    );
+    if (!parsed.success)
+      throw new ActivityError(400, "INVALID_PERMIT", "社区给的凭证不对。");
+    const user =
+      (await siteUserOf(c.env, identity)) ??
+      (await registerFromForum(c.env, identity, parsed.data.forumUser));
+    await keepPermit(c.env, user.id, parsed.data);
+    return c.json(await extrasOf(c, identity, place, user));
+  },
+);
+
+async function testViewOf(
+  c: Context<ApiContext>,
+  identity: PlatformIdentity,
+  userId: string | null,
+): Promise<MiniTestView> {
+  const settings = await readMiniSettings(c.env);
+  const [permits, sent] = userId
+    ? await c.env.DB.batch([
+        c.env.DB.prepare(
+          `SELECT id,state,reserved_for,last_code,created_at,expires_at FROM mini_permits
+           WHERE user_id=? ORDER BY created_at DESC LIMIT 50`,
+        ).bind(userId),
+        c.env.DB.prepare(
+          `SELECT id,subject,status,reason,created_at,sent_at FROM notifications
+           WHERE user_id=? AND kind='mini_test' ORDER BY created_at DESC LIMIT 10`,
+        ).bind(userId),
+      ])
+    : [];
+  return {
+    version: identity.version,
+    channel: identity.channel,
+    noticesOn: settings.noticesOn,
+    permits: (
+      (permits?.results ?? []) as {
+        id: string;
+        state: MiniTestView["permits"][number]["state"];
+        reserved_for: string;
+        last_code: string | null;
+        created_at: number;
+        expires_at: number;
+      }[]
+    ).map((row) => ({
+      id: row.id,
+      state: row.state,
+      reservedFor: row.reserved_for === "any" ? null : row.reserved_for,
+      lastCode: row.last_code,
+      createdAt: row.created_at,
+      expiresAt: row.expires_at,
+    })),
+    sent: (
+      (sent?.results ?? []) as {
+        id: string;
+        subject: string;
+        status: MiniTestView["sent"][number]["status"];
+        reason: string | null;
+        created_at: number;
+        sent_at: number | null;
+      }[]
+    ).map((row) => ({
+      id: row.id,
+      subject: row.subject,
+      status: row.status,
+      reason: row.reason,
+      createdAt: row.created_at,
+      sentAt: row.sent_at,
+    })),
+  };
+}
+
+// 测试页: the 站长 alone, 小程序通知 on or off. A message goes at once, with
+// the 社区's answer as it came, or later through the queue as real ones do.
+miniRoutes.post(
+  "/mini/test",
+  bodyLimit({
+    maxSize: 16_384,
+    onError: () => {
+      throw new ActivityError(413, "PAYLOAD_TOO_LARGE", "提交内容太长。");
+    },
+  }),
+  async (c) => {
+    const trust = await trustOf(c.env);
+    const identity = await identityOf(c, trust);
+    if (!isAdministrator(c.env, "linux_do", identity.sub))
+      throw new ActivityError(403, "FORBIDDEN", "测试页只有站长能用。");
+    const parsed = miniTestSchema.safeParse(
+      await c.req.json().catch(() => null),
+    );
+    if (!parsed.success)
+      throw new ActivityError(
+        400,
+        "INVALID_TEST",
+        parsed.error.issues[0]?.message ?? "提交内容不对。",
+      );
+    const user = await siteUserOf(c.env, identity);
+    c.header("Cache-Control", "no-store");
+    const input = parsed.data;
+    if (input.action === "read")
+      return c.json(await testViewOf(c, identity, user?.id ?? null));
+    const permit = user
+      ? await c.env.DB.prepare(
+          "SELECT 1 FROM mini_permits WHERE id=? AND user_id=? AND state='ready' AND expires_at>?",
+        )
+          .bind(input.permitId, user.id, Date.now())
+          .first()
+      : null;
+    if (!user || !permit)
+      throw new ActivityError(409, "PERMIT_GONE", "这一条已经用掉或过期了。");
+    const now = Date.now();
+    const id = `nt_${crypto.randomUUID()}`;
+    const mini: MiniText = {
+      kind: null,
+      reservedFor: null,
+      title: input.title,
+      text: input.body,
+      query: { page: "test" },
+      permitId: input.permitId,
+    };
+    const due = now + input.delaySeconds * 1000;
+    await c.env.DB.prepare(
+      `INSERT INTO notifications (id,user_id,kind,dedupe_key,subject,body,mini,status,attempts,created_at,updated_at)
+       VALUES (?,?,'mini_test',?,?,'',?,'queued',0,?,?)`,
+    )
+      .bind(
+        id,
+        user.id,
+        `mini_test:${id}`,
+        input.title,
+        JSON.stringify(mini),
+        now,
+        due,
+      )
+      .run();
+    if (input.delaySeconds > 0) {
+      await enqueue(c.env, [id], input.delaySeconds);
+      return c.json(await testViewOf(c, identity, user.id));
+    }
+    const outcome = await sendByMini(c.env, {
+      id,
+      userId: user.id,
+      mini,
+      last: true,
+    });
+    const answer = outcome.answer ?? { status: 0, code: "NO_PERMIT" };
+    const sent = "sent" in outcome && outcome.sent;
+    await c.env.DB.prepare(
+      "UPDATE notifications SET status=?,reason=?,channel=?,attempts=1,sent_at=?,updated_at=? WHERE id=?",
+    )
+      .bind(
+        sent ? "sent" : "failed",
+        sent ? null : (answer.code ?? `HTTP_${answer.status}`),
+        sent ? "mini" : null,
+        sent ? Date.now() : null,
+        Date.now(),
+        id,
+      )
+      .run();
+    return c.json({
+      ...(await testViewOf(c, identity, user.id)),
+      answer,
+    } satisfies MiniTestView);
+  },
+);

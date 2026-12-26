@@ -12,8 +12,8 @@ import { useNoticeAdmin } from "../../../lib/notices";
 import { clockLabel } from "../../../lib/roster-time";
 import { Facts, PageSection, Panel } from "../../page/page";
 import { Bone } from "../../page/page-state";
-import { ShareBar } from "../../quota/share-packs";
 import { Reveal } from "../../ui/reveal";
+import { ShareBar } from "../../ui/share-bar";
 import { DetailRetry } from "./admin-frame";
 
 export const HEALTH_ID = "admin-health";

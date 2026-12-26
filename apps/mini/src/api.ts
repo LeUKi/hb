@@ -1,12 +1,19 @@
 import type {
+  AttemptCooldown,
   ClaimResult,
   CreateTipInput,
+  MiniBoardPlace,
   MiniClaimInput,
+  MiniExtras,
+  MiniHome,
   MiniHongbaoResponse,
   MiniHopInput,
   MiniLiveMessage,
+  MiniPermitInput,
   MiniRosterKind,
   MiniRosterPage,
+  MiniTestInput,
+  MiniTestView,
   Tip,
   TipCard,
   TipCardView,
@@ -19,14 +26,29 @@ import type { MiniSdk, MiniSocket } from "./sdk";
 // 红包站's mini app routes (docs/mini-app-design.md §7), through the SDK:
 // the endpoints are manifest.json's, each request signed by the forum.
 
+/** The SDK's refusals before anything is sent. */
+const KEPT_BACK = new Set([
+  "PERMISSION_DENIED",
+  "ACCESS_DENIED",
+  "ACCESS_REVOKED",
+  "INVALID_ARGUMENTS",
+]);
+
 /** 红包站's answer when it says no, in its own words. */
 export class HongbaoError extends Error {
   constructor(
     readonly status: number,
     readonly code: string,
     message: string,
+    /** When the next 口令 may be tried, where the answer says. */
+    readonly cooldown: AttemptCooldown | null = null,
   ) {
     super(message);
+  }
+
+  /** Never answered: 红包站 may have got it, unless the 社区 kept it back. */
+  get lost() {
+    return this.status === 0 && !KEPT_BACK.has(this.code);
   }
 }
 
@@ -57,13 +79,16 @@ async function call<T>(
   }
   if (response.status >= 200 && response.status < 300)
     return response.body as T;
-  const error = (
-    response.body as { error?: { code?: string; message?: string } } | null
-  )?.error;
+  const body = response.body as {
+    error?: { code?: string; message?: string };
+    attemptCooldown?: AttemptCooldown;
+  } | null;
+  const error = body?.error;
   throw new HongbaoError(
     response.status,
     error?.code ?? `HTTP_${response.status}`,
     error?.message ?? "红包站出了点问题，请再试一次。",
+    body?.attemptCooldown ?? null,
   );
 }
 
@@ -82,6 +107,30 @@ export const readRoster = (
   call<MiniRosterPage>(sdk, "roster", {
     query: { id, kind, ...(cursor ? { cursor } : {}) },
   });
+
+/** The app's own page: what they took part in, 红包广场 (§12). */
+export const readHome = (sdk: MiniSdk) => call<MiniHome>(sdk, "home", {});
+
+/** What 红包站 adds to a page: 公告, and 小程序通知 it can offer (§11). */
+const at = (place: MiniBoardPlace, id: string | null) => ({
+  place,
+  ...(id ? { id } : {}),
+});
+export const readExtras = (
+  sdk: MiniSdk,
+  place: MiniBoardPlace,
+  id: string | null,
+) => call<MiniExtras>(sdk, "extras", { query: at(place, id) });
+
+export const keepPermit = (
+  sdk: MiniSdk,
+  place: MiniBoardPlace,
+  id: string | null,
+  input: MiniPermitInput,
+) => call<MiniExtras>(sdk, "permit", { query: at(place, id), json: input });
+
+export const askTest = (sdk: MiniSdk, input: MiniTestInput) =>
+  call<MiniTestView>(sdk, "test", { json: input });
 
 /** Closed by the 红包's object for good: ended, push only, replaced. */
 const FINAL_CODES = new Set([1000, 1008, 4001]);
