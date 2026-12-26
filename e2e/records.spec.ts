@@ -485,9 +485,12 @@ test.describe("红包记录", () => {
     await mockSession(page, viewer);
     const statuses = await mockHistory(page);
     await openApp(page, "/history");
+    // What each adds up is explained where it stands.
+    const totals = page.locator("main header");
+    await expect(totals).toContainText(/发出.* 11\.00 LDC · 领到.* 3\.54 LDC/);
     await expect(
-      page.getByText("已发 3 个，发出 11.00 LDC · 参与过 2 个，领到 3.54 LDC"),
-    ).toBeVisible();
+      totals.getByRole("button", { name: "领到" }),
+    ).toHaveAccessibleDescription(/^你领取和中奖的合计/);
     await expect(page.getByText("还没开放，拿到链接的人能看到")).toBeVisible();
     // 代码判定 with a pool: how many people got something, and what is
     // left (the 奖池 named just before).
@@ -653,6 +656,38 @@ test.describe("红包记录", () => {
   });
 });
 
+test.describe("红包记录打开时的页签", () => {
+  test("只参与过的人先看到我参与的，没有合计时不写；换过的页签写进地址", async ({
+    page,
+  }) => {
+    await mockSession(page, viewer);
+    await mockHistory(page);
+    await page.route("**/api/me/history-summary", (route) =>
+      route.fulfill({
+        json: {
+          initiatedCount: 0,
+          participatedCount: 4,
+          sentAmount: "0.00",
+          receivedAmount: "0.00",
+        } satisfies AccountHistorySummary,
+      }),
+    );
+    await openApp(page, "/history");
+    await expect(page.getByText("读书会红包")).toBeVisible();
+    await expect(
+      page.getByRole("button", { name: /我参与的/ }),
+    ).toHaveAttribute("aria-pressed", "true");
+    await expect(page.locator("main header")).not.toContainText("LDC");
+    await page.getByRole("button", { name: /我发的/ }).click();
+    await expect(page).toHaveURL(/\?tab=sent$/);
+    await page.reload();
+    await expect(page.getByRole("button", { name: /我发的/ })).toHaveAttribute(
+      "aria-pressed",
+      "true",
+    );
+  });
+});
+
 test.describe("红包记录的筛选", () => {
   test("我参与的也有状态筛选；没到账的单独一项，都到了这样写", async ({
     page,
@@ -684,7 +719,9 @@ test.describe("红包记录的筛选", () => {
     // 我发的 has no 还没到账: its 全部.
     const before = statuses.length;
     await page.getByRole("button", { name: /我发的/ }).click();
-    await expect(page.getByText("周末红包")).toBeVisible();
+    await expect(
+      page.getByRole("link", { name: /^周末红包/ }).first(),
+    ).toBeVisible();
     await expect(filter.getByRole("button", { name: /全部/ })).toHaveAttribute(
       "aria-pressed",
       "true",
@@ -730,10 +767,15 @@ test.describe("红包记录的搜索", () => {
     await expect(box).toHaveCount(0);
     await page.getByRole("button", { name: /我发的/ }).click();
     await expect(box).toBeVisible();
-    await expect(page.getByText("共 3 个")).toBeVisible();
+    const rowsShown = page.locator("main li");
+    await expect(rowsShown).toHaveCount(3);
     await box.fill("周末");
-    await expect(page.getByText("找到 2 个")).toBeVisible();
+    await expect(rowsShown).toHaveCount(2);
     await expect(page.getByText("猜数字")).toHaveCount(0);
+    // The filter counts what it found.
+    await expect(
+      page.getByRole("button", { name: /^全部\s*2$/ }),
+    ).toBeVisible();
     await expect(page).toHaveURL(new RegExp(`q=${encodeURIComponent("周末")}`));
     // Letters on their way to 汉字 are not searched for.
     await box.dispatchEvent("compositionstart");
@@ -742,7 +784,7 @@ test.describe("红包记录的搜索", () => {
     expect(asked).not.toContain("周末ju");
     await box.fill("周末聚");
     await box.dispatchEvent("compositionend");
-    await expect(page.getByText("找到 1 个")).toBeVisible();
+    await expect(rowsShown).toHaveCount(1);
     // Kept with the filter, over a reload too.
     await box.fill("没有");
     await expect(page.getByText("没有找到相关的红包")).toBeVisible();
@@ -756,7 +798,7 @@ test.describe("红包记录的搜索", () => {
     await expect(box).toHaveValue("没有");
     await expect(page.getByText("没有找到相关的红包")).toBeVisible();
     await box.fill("");
-    await expect(page.getByText("共 3 个")).toBeVisible();
+    await expect(rowsShown).toHaveCount(3);
     await expect(page).not.toHaveURL(/q=/);
   });
 });

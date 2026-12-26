@@ -1,8 +1,9 @@
 import type { MyRaise } from "@hb/contracts";
-import { ChevronRight, LayoutGrid, Plus } from "lucide-react";
+import { LayoutGrid, Plus } from "lucide-react";
 import { AnimatePresence } from "motion/react";
 import { type CompositionEvent, useEffect, useRef, useState } from "react";
 import { useHistorySummary } from "../../lib/activities";
+import { activityPath } from "../../lib/activity-route";
 import { statusOf as plainStatusOf } from "../../lib/hongbao-text";
 import { myRaiseText, useMyRaises } from "../../lib/raise";
 import {
@@ -13,12 +14,13 @@ import {
   useJoinedPages,
   useSentPages,
 } from "../../lib/records";
-import { clockLabel } from "../../lib/roster-time";
 import { type SessionUser, useSessionUser } from "../../lib/session";
+import { amountText, minorOf } from "../../lib/units";
 import { JoinedRowButton } from "../hongbao/joined-row";
 import { SentRow } from "../hongbao/sent-row";
 import { useOmniboxController } from "../omnibox/use-omnibox-controller";
 import { LazyListEnd, useQueryLazyList } from "../page/lazy-list";
+import { MoneyRow } from "../page/money-row";
 import { EmptyNote, Page, PageHeader, Panel } from "../page/page";
 import {
   PageLoad,
@@ -30,11 +32,11 @@ import {
 import { useSearchChoice, useSearchText } from "../shell/use-search-choice";
 import { Button } from "../ui/button";
 import { Segmented } from "../ui/field";
+import { Fish } from "../ui/fish";
 import { MiniEnvelope } from "../ui/mini-envelope";
 import { RollingText } from "../ui/morph-label";
 import { ListItem, Reveal } from "../ui/reveal";
-import { radius, Squircle } from "../ui/squircle";
-import { StatusChip } from "../ui/status-chip";
+import { Term } from "../ui/term";
 import { SearchBox, useSettled } from "./admin/admin-frame";
 
 /** 我加注的 is there once this account has added to one (§3.6). */
@@ -108,43 +110,34 @@ function JoinedRow({ item }: { item: JoinedRecord }) {
   );
 }
 
-/** One of one's own 加注 (docs/raise-design.md §3.6); it opens the 红包. */
+/** One of one's own 加注 (raise-design §3.6): the 红包, what was added, its 🐟. */
 function RaisedRow({ item }: { item: MyRaise }) {
   const { leaveTo } = useOmniboxController();
   const { activity } = item;
-  const status = plainStatusOf({ status: activity.status, deadlineAt: null });
+  const { ended } = plainStatusOf({
+    status: activity.status,
+    deadlineAt: null,
+  });
   return (
-    <ListItem>
-      <Squircle radius={radius.row}>
-        <button
-          type="button"
-          onClick={() => void leaveTo({ to: "activity", id: activity.id })}
-          className="flex w-full items-center gap-3.5 p-3 text-left transition-colors hover:bg-fill-2"
-        >
-          <MiniEnvelope ended={status.ended} />
-          <span className="grid min-w-0 flex-1 gap-0.5">
-            <span className="flex min-w-0 items-center gap-2">
-              <span className="truncate text-base font-medium text-ink">
-                {activity.title}
-              </span>
-              <StatusChip tone={status.tone} dot>
-                {status.ended ? "已结束" : status.text}
-              </StatusChip>
-            </span>
-            <span className="truncate text-sm text-ink-2 tabular-nums">
-              {myRaiseText(item)}
-            </span>
-            <span className="truncate text-xs text-ink-3">
-              {clockLabel(item.at)}
-            </span>
-          </span>
-          <ChevronRight
-            className="size-5 shrink-0 text-ink-3"
-            aria-hidden="true"
-          />
-        </button>
-      </Squircle>
-    </ListItem>
+    <MoneyRow
+      lead={
+        <MiniEnvelope
+          ended={ended}
+          code={activity.participationMode === "code"}
+        />
+      }
+      title={activity.title}
+      line={myRaiseText(item)}
+      at={item.at}
+      amount={<Fish minor={minorOf(item.amount) ?? 0} />}
+      status={
+        ended
+          ? { text: "已结束", tone: "neutral" }
+          : { text: "进行中", tone: "success" }
+      }
+      href={activityPath(activity.id)}
+      onGo={() => void leaveTo({ to: "activity", id: activity.id })}
+    />
   );
 }
 
@@ -172,7 +165,7 @@ export function HistoryView() {
 function History({ user }: { user: SessionUser }) {
   const { leaveTo } = useOmniboxController();
   // In the address: back from a 红包 opened here lands on the same list.
-  const [chosen, setTab] = useSearchChoice<Tab>("tab", "sent", [
+  const [asking, setTab] = useSearchChoice<Tab | "">("tab", "", [
     "sent",
     "joined",
     "raised",
@@ -185,12 +178,20 @@ function History({ user }: { user: SessionUser }) {
     "waiting",
   ]);
   const summary = useHistorySummary(user.id);
+  // With none in the address: 我发的, but 我参与的 for who has only taken
+  // part. Settled as the counts arrive, once: it does not move by itself.
+  const [home, setHome] = useState<Tab | null>(null);
+  if (home === null && summary.data)
+    setHome(
+      summary.data.initiatedCount === 0 && summary.data.participatedCount > 0
+        ? "joined"
+        : "sent",
+    );
+  const chosen = asking || home || "sent";
   const raisedCount = summary.data?.raisedCount ?? 0;
   // An address for 我加注的 with none of them: 我发的.
   const tab =
     chosen === "raised" && summary.data && raisedCount === 0 ? "sent" : chosen;
-  // Both are read, so either tab shows at once; only the one on screen
-  // polls (sweep 2026-11-21).
   const search = useListSearch();
   // One that came in the address keeps its box, emptied too.
   const [searching] = useState(search.q !== "");
@@ -204,6 +205,8 @@ function History({ user }: { user: SessionUser }) {
     filter === "draft" ? "all" : filter,
     tab === "joined",
   );
+  // Both are read, so either tab shows at once; only the one on screen
+  // polls (sweep 2026-11-21).
   const sent = useSentPages(
     user.id,
     asked(sentFilter),
@@ -251,6 +254,8 @@ function History({ user }: { user: SessionUser }) {
   const sentTotal = sent.data?.pages[0]?.total ?? sentRecords.length;
   const joinedTotal = joined.data?.pages[0]?.total ?? joinedRecords.length;
   const totals = summary.data;
+  const moved =
+    Number(totals?.sentAmount) > 0 || Number(totals?.receivedAmount) > 0;
   // 还没到账 is offered while something is, and stays while it is chosen.
   const waitingCount = totals?.pendingCount ?? 0;
 
@@ -270,10 +275,19 @@ function History({ user }: { user: SessionUser }) {
           refreshable
           title="红包记录"
           description={
-            totals ? (
-              <RollingText
-                text={`已发 ${totals.initiatedCount} 个，发出 ${totals.sentAmount} LDC · 参与过 ${totals.participatedCount} 个，领到 ${totals.receivedAmount} LDC`}
-              />
+            // The counts are the tabs'; nothing yet, nothing to add up.
+            totals && moved ? (
+              <>
+                <span className="inline-block">
+                  <Term term="发出合计">发出</Term>{" "}
+                  <RollingText text={amountText(totals.sentAmount)} />
+                </span>
+                {" · "}
+                <span className="inline-block">
+                  <Term term="领到合计">领到</Term>{" "}
+                  <RollingText text={amountText(totals.receivedAmount)} />
+                </span>
+              </>
             ) : undefined
           }
         />

@@ -214,6 +214,7 @@ export async function listMyRaises(
         id: activity.id,
         title: activity.title,
         status: activityStatus(activity),
+        participationMode: activity.participationMode,
         author,
       },
     })),
