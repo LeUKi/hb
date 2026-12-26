@@ -616,7 +616,11 @@ type PartyRow = {
   avatar_url: string | null;
 };
 
-/** The people, keys and 转出 a page of 转账 names, read at once. */
+/**
+ * The people, keys and 转出 a page of 转账 names, read at once. Each list is
+ * one value: a page or a batch of 100 names over 100 people, and D1 binds
+ * 100 values at most.
+ */
 async function relatedOf(env: ApiBindings, rows: TransferRow[]) {
   const userIds = [
     ...new Set(rows.flatMap((row) => [row.from_user_id, row.to_user_id])),
@@ -627,27 +631,25 @@ async function relatedOf(env: ApiBindings, rows: TransferRow[]) {
   const withdrawalIds = rows.flatMap((row) =>
     row.withdrawal_id ? [row.withdrawal_id] : [],
   );
-  const marks = (count: number) => Array(count).fill("?").join(",");
+  const listed = "IN (SELECT value FROM json_each(?))";
   const [users, keys, withdrawals] = await Promise.all([
     userIds.length
       ? env.DB.prepare(
-          `SELECT id,external_id,username,display_name,avatar_url FROM users WHERE id IN (${marks(userIds.length)})`,
+          `SELECT id,external_id,username,display_name,avatar_url FROM users WHERE id ${listed}`,
         )
-          .bind(...userIds)
+          .bind(JSON.stringify(userIds))
           .all<PartyRow>()
       : { results: [] as PartyRow[] },
     keyIds.length
       ? env.DB.prepare(
-          `SELECT id,name FROM balance_api_keys WHERE id IN (${marks(keyIds.length)})`,
+          `SELECT id,name FROM balance_api_keys WHERE id ${listed}`,
         )
-          .bind(...keyIds)
+          .bind(JSON.stringify(keyIds))
           .all<{ id: string; name: string }>()
       : { results: [] as { id: string; name: string }[] },
     withdrawalIds.length
-      ? env.DB.prepare(
-          `SELECT * FROM balance_withdrawals WHERE id IN (${marks(withdrawalIds.length)})`,
-        )
-          .bind(...withdrawalIds)
+      ? env.DB.prepare(`SELECT * FROM balance_withdrawals WHERE id ${listed}`)
+          .bind(JSON.stringify(withdrawalIds))
           .all<WithdrawalRow>()
       : { results: [] as WithdrawalRow[] },
   ]);

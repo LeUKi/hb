@@ -1304,6 +1304,64 @@ describe("open API", () => {
   });
 });
 
+describe("open API, with as many people as it says it takes", () => {
+  it("answers a batch to 100 people, sent again too, and lists 100 at a time both ways", async () => {
+    const { sender } = await openTransfers();
+    const { token } = await newKey(sender);
+    const people: Actor[] = [];
+    for (let index = 0; index < 100; index++) people.push(await actor("p"));
+    const transfers = people.map((person, index) => ({
+      outTransferNo: `n-${index}`,
+      ...to(person),
+      amount: "0.10",
+    }));
+    const batch = async (dryRun?: true) => {
+      const answer = await open("POST", "/balance/transfers/batch", token, {
+        transfers,
+        ...(dryRun ? { dryRun } : {}),
+      });
+      expect(answer.status).toBe(200);
+      const { results } = answer.json as {
+        results: { transfer?: { id: string | null } }[];
+      };
+      expect(results.filter((result) => result.transfer)).toHaveLength(100);
+      return results.map((result) => result.transfer?.id);
+    };
+    await batch(true);
+    const made = await batch();
+    expect(await account(sender.id)).toEqual({ available: 4000, locked: 0 });
+    expect(await batch()).toEqual(made);
+    expect(await account(sender.id)).toEqual({ available: 4000, locked: 0 });
+
+    // And 100 people who pay a site, as it reads who did.
+    const site = await actor("site");
+    await member(site);
+    const theirs = await newKey(site);
+    for (const person of people) {
+      await member(person);
+      const paid = await call("POST", "/me/balance/transfers", person, {
+        requestId: crypto.randomUUID(),
+        ...to(site),
+        destination: "balance",
+        amount: "0.10",
+      });
+      expect(paid.status).toBe(200);
+    }
+    for (const [direction, key] of [
+      ["out", token],
+      ["in", theirs.token],
+    ] as const) {
+      const listed = await open(
+        "GET",
+        `/balance/transfers?direction=${direction}&limit=100`,
+        key,
+      );
+      expect(listed.status).toBe(200);
+      expect((listed.json as { items: unknown[] }).items).toHaveLength(100);
+    }
+  }, 60_000);
+});
+
 describe("🐟额 PLUS", () => {
   it("tells members what it adds, and others only how many things", async () => {
     const { sender, friend, admin } = await openTransfers();
