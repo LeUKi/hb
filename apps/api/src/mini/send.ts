@@ -18,6 +18,7 @@ import {
   type MiniSendResult,
   type MiniSendSource,
   type MiniSendValue,
+  type MiniSettings,
   miniFieldShown,
   miniSendTitle,
   newActivityInputSchema,
@@ -40,6 +41,7 @@ import {
 import { readAccount } from "../balance/ledger";
 import { balanceAccessFor, readBalanceSettings } from "../balance/settings";
 import type { ApiBindings } from "../env";
+import { readMiniSettings } from "../notices/mini";
 import { dbCurrentMerchant, getMerchant } from "../payments/merchants";
 import {
   publicationEligibility,
@@ -360,10 +362,24 @@ function activityOf(
 /** An account 红包站 has seen sign in, not one made by a claim here. */
 export type MiniSender = { id: string; isAdmin: boolean };
 
-const signIn: NonNullable<MiniSendOptions["signIn"]> = {
+const signIn: NonNullable<MiniSendOptions["instead"]> = {
   text: "第一次在小程序里发红包，要先到红包站用 LINUX DO 登录一次。登录后回到这里就能发。",
   link: { label: "去红包站登录", to: "/new" },
 };
+
+/** 网站管理's switch for it is off, as it starts. */
+const switchedOff: NonNullable<MiniSendOptions["instead"]> = {
+  text: "小程序里还不能发红包，请到红包站发。",
+  link: { label: "去红包站发红包", to: "/new" },
+};
+
+/** Off, the 站长 alone sends from here: to try it before it is opened. */
+export const sendingOn = (
+  settings: Pick<MiniSettings, "sendOn">,
+  isAdmin: boolean,
+) => settings.sendOn || isAdmin;
+const maySend = async (env: ApiBindings, sender: MiniSender) =>
+  sendingOn(await readMiniSettings(env), sender.isAdmin);
 
 export const requireSender = (sender: MiniSender | null) => {
   if (!sender) throw new ActivityError(403, "SIGN_IN_FIRST", signIn.text);
@@ -376,12 +392,22 @@ export async function sendOptionsOf(
   lookOnly: boolean,
   later: Later,
 ): Promise<MiniSendOptions> {
+  // Off comes first: signing in would not open it to them.
+  const instead = !sendingOn(
+    await readMiniSettings(env),
+    sender?.isAdmin ?? false,
+  )
+    ? switchedOff
+    : sender
+      ? null
+      : signIn;
   return {
-    signIn: sender ? null : signIn,
+    instead,
     lookOnly,
-    sources: sender
-      ? (await sourcesOf(env, sender, lookOnly ? null : later)).sources
-      : [],
+    sources:
+      sender && !instead
+        ? (await sourcesOf(env, sender, lookOnly ? null : later)).sources
+        : [],
     fields: settings.map(({ field }) => field),
     limits: {
       titleCharacters: ACTIVITY_LIMITS.titleCharacters,
@@ -481,14 +507,17 @@ export async function sendHongbao(
   // One never changed has version 1: before it opens, only its sender on
   // 红包站 (changed, timed) raises that, never making it or the key check.
   // What they made of it there is not opened as what was sent from here.
+  const on = await maySend(env, sender);
   const goOn = (saved: Saved & { openedAt: number | string | null }) => {
     if (saved.openedAt !== null) return opened(saved);
-    return saved.version === 1
+    if (saved.version !== 1) return kept(saved, CHANGED);
+    return on
       ? openDraft(env, sender.id, saved)
-      : kept(saved, CHANGED);
+      : kept(saved, switchedOff.text);
   };
   const earlier = await made();
   if (earlier) return goOn(earlier);
+  if (!on) throw new ActivityError(403, "MINI_SEND_OFF", switchedOff.text);
   const { sources, merchantId } = await sourcesOf(
     env,
     sender,
@@ -538,6 +567,7 @@ export async function openHongbao(
   // Not opened as something they have not seen here; the next press is with
   // the version given back.
   if (row.version !== version) return kept(row, CHANGED);
+  if (!(await maySend(env, sender))) return kept(row, switchedOff.text);
   if (waiting && row.merchantId) {
     const { status } = (await getMerchant(env, row.merchantId, sender.id))
       .credentialVerification;

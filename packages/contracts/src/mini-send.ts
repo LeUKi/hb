@@ -98,10 +98,11 @@ export function miniFieldShown(
  */
 export type MiniSendOptions = {
   /**
-   * They have to sign in on 红包站 once before the first one: an account
-   * made by a claim here has only the name the app was told.
+   * In place of the form, for someone who cannot send here yet: 网站管理 has
+   * it off, or they have to sign in on 红包站 once before the first one (an
+   * account made by a claim here has only the name the app was told).
    */
-  signIn: { text: string; link: MiniSiteLink } | null;
+  instead: { text: string; link: MiniSiteLink } | null;
   /** A sandbox build on the production site: nothing is sent. */
   lookOnly: boolean;
   sources: MiniSendSource[];

@@ -176,13 +176,13 @@ function Form({ sdk, busy }: { sdk: MiniSdk; busy: boolean }) {
         ) : (
           <div className="loading-sheen h-96 rounded-[22px] bg-fill" />
         )
-      ) : data.signIn ? (
+      ) : data.instead ? (
         <div className="grid justify-items-start gap-3">
-          <Line>{data.signIn.text}</Line>
+          <Line>{data.instead.text}</Line>
           <OpenLink
             sdk={sdk}
-            to={data.signIn.link.to}
-            label={data.signIn.link.label}
+            to={data.instead.link.to}
+            label={data.instead.link.label}
           />
         </div>
       ) : (

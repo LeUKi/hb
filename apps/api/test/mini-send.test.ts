@@ -7,6 +7,7 @@ import {
   waitOnExecutionContext,
 } from "cloudflare:test";
 import type {
+  MiniExtras,
   MiniSendInput,
   MiniSendOptions,
   MiniSendResult,
@@ -34,7 +35,16 @@ beforeAll(async () => {
     } as ApiBindings,
     origin,
   );
+  await switchSending(true);
 });
+
+/** 网站管理's switch for 发红包 in the app: off until turned on. */
+const switchSending = (on: boolean) =>
+  env.DB.prepare(
+    "UPDATE mini_settings SET send_on=?,version=version+1 WHERE id='global'",
+  )
+    .bind(Number(on))
+    .run();
 
 type Person = { id: string; externalId: string };
 
@@ -237,7 +247,7 @@ describe("what a 红包 can be sent with", () => {
         "/api/mini/send-options",
         sub,
       );
-      expect(body.signIn?.link.to).toBe("/new");
+      expect(body.instead?.link.to).toBe("/new");
       expect(body.sources).toEqual([]);
       const { status, body: answer } = await call<Refused>(
         "/api/mini/send",
@@ -270,7 +280,7 @@ describe("what a 红包 can be sent with", () => {
   it("leads to 红包站 for a 商户, whose key is only typed there", async () => {
     const user = await person();
     const before = await optionsOf(user);
-    expect(before.signIn).toBeNull();
+    expect(before.instead).toBeNull();
     expect(before.sources).toMatchObject([
       { key: "merchant", ok: false, link: { to: "/merchant" } },
     ]);
@@ -320,6 +330,63 @@ describe("what a 红包 can be sent with", () => {
     for (const field of fields)
       if (field.type !== "note") expect(field.default).toBeDefined();
     expect(more.link.to).toBe("/new");
+  });
+});
+
+describe("while 网站管理 has it off", () => {
+  const off = async (work: () => Promise<void>) => {
+    await switchSending(false);
+    try {
+      await work();
+    } finally {
+      await switchSending(true);
+    }
+  };
+
+  it("leads to 红包站 and sends nothing, but for the 站长", async () => {
+    const user = await sender();
+    const extras = (bindings: Partial<ApiBindings> = {}) =>
+      call<MiniExtras>("/api/mini/extras?place=home", user.externalId, {
+        bindings,
+      });
+    expect((await extras()).body.send).toBe(true);
+    await off(async () => {
+      expect((await extras()).body.send).toBe(false);
+      expect(await optionsOf(user)).toMatchObject({
+        instead: { link: { to: "/new" } },
+        sources: [],
+      });
+      await refused(user, form(), 403, "MINI_SEND_OFF", "请到红包站发");
+      const own = { ADMIN_LINUX_DO_IDS: user.externalId };
+      expect((await extras(own)).body.send).toBe(true);
+      expect((await optionsOf(user, own)).instead).toBeNull();
+      expect((await send(user, form(), own)).body.state).toBe("opened");
+    });
+  });
+
+  it("still says what became of one sent before, and opens no draft", async () => {
+    const user = await sender();
+    const out = form();
+    expect((await send(user, out)).body.state).toBe("opened");
+    const waits = form();
+    const { body: draft } = await send(
+      user,
+      waits,
+      refusing("REAL_LDC_NOT_ENABLED", "暂时不能开放新红包"),
+    );
+    expect(draft.state).toBe("draft");
+    await off(async () => {
+      expect((await send(user, out)).body.state).toBe("opened");
+      for (const { status, body } of [
+        await send(user, waits),
+        await open(user, draft, false),
+      ]) {
+        expect(status).toBe(200);
+        expect(body).toMatchObject({ state: "draft", id: draft.id });
+        expect(body.reason).toMatch(/请到红包站发。草稿已保存。$/);
+      }
+    });
+    expect((await open(user, draft, false)).body.state).toBe("opened");
   });
 });
 

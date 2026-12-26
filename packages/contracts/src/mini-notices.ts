@@ -90,6 +90,8 @@ export type MiniExtras = {
   /** Null while 小程序通知 is off. */
   notices: MiniNotices | null;
   board: MiniBoardItem[];
+  /** 发红包 is open to them in the app; else it is on 红包站 alone. */
+  send: boolean;
   /** 测试页 is theirs to open. */
   tester: boolean;
 };
@@ -136,6 +138,8 @@ export type MiniSettings = {
   version: number;
   noticesOn: boolean;
   kinds: Record<MiniNoticeKind, boolean>;
+  /** 发红包 in the app (docs/mini-app-design.md §13); off, the 站长 alone. */
+  sendOn: boolean;
   board: MiniBoardEntry[];
   updatedAt: string;
 };
@@ -147,6 +151,8 @@ export const updateMiniSettingsSchema = z.strictObject({
     draw: z.boolean(),
     square: z.boolean(),
   }),
+  /** Left out by a page from before it: as it is. */
+  sendOn: z.boolean().optional(),
   board: z.array(miniBoardEntrySchema).max(MINI_BOARD_MAX),
 });
 export type UpdateMiniSettingsInput = z.infer<typeof updateMiniSettingsSchema>;

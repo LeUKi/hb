@@ -47,6 +47,7 @@ export type MiniText = {
 type SettingsRow = {
   notices_on: number;
   kinds_off: string;
+  send_on: number;
   board: string;
   version: number;
   updated_at: number;
@@ -56,7 +57,7 @@ export async function readMiniSettings(
   env: ApiBindings,
 ): Promise<MiniSettings> {
   const row = await env.DB.prepare(
-    "SELECT notices_on,kinds_off,board,version,updated_at FROM mini_settings WHERE id='global'",
+    "SELECT notices_on,kinds_off,send_on,board,version,updated_at FROM mini_settings WHERE id='global'",
   ).first<SettingsRow>();
   const off = new Set(JSON.parse(row?.kinds_off ?? "[]") as string[]);
   return {
@@ -65,6 +66,7 @@ export async function readMiniSettings(
     kinds: Object.fromEntries(
       MINI_NOTICE_KINDS.map((kind) => [kind, !off.has(kind)]),
     ) as MiniSettings["kinds"],
+    sendOn: row?.send_on === 1,
     board: JSON.parse(row?.board ?? "[]") as MiniBoardEntry[],
     updatedAt: new Date(row?.updated_at ?? 0).toISOString(),
   };

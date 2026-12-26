@@ -123,6 +123,7 @@ test("社区小程序的设置：公告没填好会说明；别处刚改过时�
     version: 4,
     noticesOn: true,
     kinds: { opening: true, draw: true, square: true },
+    sendOn: false,
     board: [entry("a", "第一条")],
     updatedAt: new Date().toISOString(),
   };

@@ -1,5 +1,5 @@
 // Local only (dev.tsx): 红包站's answers to 发红包 (docs/mini-app-design.md
-// §13). `&send=` picks one: `signin`, `nomerchant`, `fish` (🐟额 too),
+// §13). `&send=` picks one: `off` (网站管理's switch), `signin`, `nomerchant`, `fish` (🐟额 too),
 // `checking` (its 商户's key), `draft` (not opened, then opened), `refused`,
 // `lost` (no answer until asked once more), `lostopen` (a draft whose opening
 // gets none until then), `maintenance`, `old` (a 红包站 without these routes),
@@ -34,13 +34,18 @@ const merchant: MiniSendOptions["sources"][number] = {
 };
 
 const options = (): MiniSendOptions => ({
-  signIn:
-    variant === "signin"
+  instead:
+    variant === "off"
       ? {
-          text: "第一次在小程序里发红包，要先到红包站用 LINUX DO 登录一次。登录后回到这里就能发。",
-          link: { label: "去红包站登录", to: "/new" },
+          text: "小程序里还不能发红包，请到红包站发。",
+          link: { label: "去红包站发红包", to: "/new" },
         }
-      : null,
+      : variant === "signin"
+        ? {
+            text: "第一次在小程序里发红包，要先到红包站用 LINUX DO 登录一次。登录后回到这里就能发。",
+            link: { label: "去红包站登录", to: "/new" },
+          }
+        : null,
   lookOnly: variant === "look",
   sources: [
     variant === "nomerchant"

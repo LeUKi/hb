@@ -4,7 +4,7 @@
 // `human`, `ended`, `stranger`, `taken`, `scheduled`, `self`, `preview`, `long`;
 // none: no 红包; `?guest`: not signed in; `&title=`, `&note=`, `&after=`, `&pay=`,
 // `&opens=`, `&late=`, `&nolive`, `&drawn=`, `&king`: a claim here is 手气王, `&line=N`:
-// its payment N back in line; `?page=test`; `?page=send`, see dev-send.ts), people's
+// its payment N back in line; `?page=test`; `?page=send`, see dev-send.ts; `&nosend`: 发红包 is off), people's
 // pictures, and a bar to switch what the forum would — light or dark, reduced motion.
 // Never in app.js.
 import {
@@ -493,6 +493,7 @@ function extras(place: string): MiniExtras {
           },
         ]
       : [],
+    send: !query.has("nosend"),
     tester: true,
   };
 }

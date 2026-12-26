@@ -85,6 +85,7 @@ import {
   openHongbao,
   requireSender,
   sendHongbao,
+  sendingOn,
   sendOptionsOf,
 } from "./send";
 
@@ -893,6 +894,7 @@ async function extrasOf(
   user: SiteUser | null,
 ): Promise<MiniExtras> {
   const settings = await readMiniSettings(c.env);
+  const tester = isAdministrator(c.env, "linux_do", identity.sub);
   const id = c.req.query("id") ?? "";
   const activity =
     settings.noticesOn && place === "hongbao" && idPattern.test(id)
@@ -909,7 +911,8 @@ async function extrasOf(
         )
       : null,
     board: boardOf(settings, place, identity.version),
-    tester: isAdministrator(c.env, "linux_do", identity.sub),
+    send: sendingOn(settings, tester),
+    tester,
   };
 }
 
