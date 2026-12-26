@@ -112,6 +112,12 @@ test("says why one is held up, until when, and what the claimant can do", () => 
       undefined,
       "发放已暂停，等待红包作者处理。",
     ],
+    // Turned down for good: nobody's to put right, as its own page says.
+    [
+      payment("attention", "self_payment"),
+      undefined,
+      "Credit 站拒绝了这笔付款，发放已暂停，系统不会自动重新发送。",
+    ],
     [payment("attention", "unknown"), "星尘公益站", "发放已暂停，等待处理。"],
   ];
   for (const [view, points, text] of cases)

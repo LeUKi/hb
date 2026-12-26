@@ -662,7 +662,7 @@ export function TransferDialog({
                       {
                         value: "credit",
                         title: "对方的 Credit 账户",
-                        description: "排队发放，可能收费",
+                        description: "排队发放，可能收分发费",
                         disabled: creditBlock !== null,
                       },
                     ]}

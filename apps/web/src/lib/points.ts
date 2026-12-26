@@ -326,7 +326,16 @@ export function usePointsKeyActions(userId: string, systemId: string) {
           `me/points/${encodeURIComponent(systemId)}/key`,
           { key },
         ),
-      onSuccess: settle,
+      onSuccess: () => {
+        // 没填密钥 was read before this one was pasted: not what to show
+        // while its own balance is read.
+        const queryKey = pointsKeys.balance(userId, systemId);
+        if (
+          queryClient.getQueryData<PointsBalance>(queryKey)?.kind === "no_key"
+        )
+          queryClient.getQueryCache().find({ queryKey })?.reset();
+        settle();
+      },
     }),
     remove: useMutation({
       mutationFn: () =>
@@ -624,7 +633,7 @@ export type PayoutRecord = {
   doneAt: number | null;
 };
 
-/** Whose side stopped a payout: 没到账的's filter (§7). */
+/** Whose side stopped a payout: 要留意的's filter (§7). */
 export type PayoutCause = "no_recipient" | "not_allowed" | "issuer" | "other";
 
 /** The issuer answered against the protocol, or did not answer. */

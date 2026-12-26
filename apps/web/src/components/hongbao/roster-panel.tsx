@@ -19,6 +19,7 @@ import { Segmented } from "../ui/field";
 import { useArrivingRows } from "../ui/first-show";
 import { Swap } from "../ui/reveal";
 import { RevealToggle } from "./password-text";
+import { ownCounts } from "./payout-line";
 import {
   amountColumn,
   ChallengerList,
@@ -102,11 +103,11 @@ function senderNote(
  * only, so a screenshot of the title and the numbers under it stays as the
  * others see it.
  */
-function ownNote({ own }: HongbaoActivity) {
+function ownNote({ own }: HongbaoActivity, payouts: HongbaoData["payouts"]) {
   if (!own) return null;
-  if (own.registered !== null)
-    return `已报名 ${own.registered} 人，只有你能看到人数。`;
-  return `已领 ${own.claimed} / ${own.total} 份，只有你能看到人数。`;
+  const { claimed, registered } = ownCounts(own, payouts);
+  if (registered !== null) return `已报名 ${registered} 人，只有你能看到人数。`;
+  return `已领 ${claimed} / ${own.total} 份，只有你能看到这个数。`;
 }
 
 /** What a 名单 opens with: one's own row in it is a short scroll away. */
@@ -150,7 +151,10 @@ export function RosterPanel({
   onPayment,
   children,
 }: {
-  data: Pick<HongbaoData, "activity" | "view" | "roster" | "author">;
+  data: Pick<
+    HongbaoData,
+    "activity" | "view" | "roster" | "author" | "payouts"
+  >;
   /** The lists the rows came from: their state and their next pages. */
   lists: { claims: RosterQuery; registrations: RosterQuery };
   /** The viewer's username, for 挑战's own row. */
@@ -239,7 +243,7 @@ export function RosterPanel({
 
   const note = data.author
     ? [
-        ownNote(activity),
+        ownNote(activity, data.payouts),
         challenging
           ? null
           : senderNote(activity.participation, activity.fish, kind),

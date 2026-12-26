@@ -1404,7 +1404,7 @@ test.describe("网站管理", () => {
     await expect(rows.first()).toContainText("一共 800 星星（80 笔）");
     await expect(rows.nth(1)).toContainText("@old_sender");
     await expect(rows.nth(1)).toContainText("密钥失效");
-    // The issuer's 没到账的 is the 站长's to settle, and keeps its name.
+    // The issuer's 要留意的 is the 站长's to settle, and keeps its name.
     await page.getByRole("button", { name: "要处理的" }).click();
     await expect(page.getByText("@lucky")).toBeVisible();
     await expect(page.getByRole("button", { name: "再查一次" })).toBeVisible();

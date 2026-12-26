@@ -17,6 +17,7 @@ import type {
   UpdateTipCardInput,
 } from "@hb/contracts";
 import {
+  type InfiniteData,
   useInfiniteQuery,
   useMutation,
   useQuery,
@@ -265,6 +266,25 @@ export function useTipReceipt(code: string, id: string) {
           { init: { signal, cache: "no-store" } },
         ),
       );
+      // 我打赏的 has it as it was when that was read: read again if this
+      // says otherwise (as lib/balance.ts rereadIfMoved).
+      if (
+        user &&
+        queryClient
+          .getQueriesData<InfiniteData<TipList>>({
+            queryKey: ["tips", user.id, "list"],
+          })
+          .some(([, data]) =>
+            data?.pages.some((page) =>
+              page.tips.some(
+                (row) => row.id === id && row.status !== receipt.status,
+              ),
+            ),
+          )
+      )
+        void queryClient.invalidateQueries({
+          queryKey: ["tips", user.id, "list"],
+        });
       const before = queryClient.getQueryData<Read>(queryKey)?.tip ?? null;
       return { receipt, tip: checked?.tip ?? before };
     },

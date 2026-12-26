@@ -125,8 +125,8 @@ async function fromPoints(
     confirmed: among(["confirmed"]),
     open: among(["pending", "sending", "held", "unknown"]),
     failed: among(["failed"]),
-    // The live channel stays open for LDC payments only (liveWaiting).
-    moving: 0,
+    // As liveWaiting: held and unknown ones wait on a person.
+    moving: among(["pending", "sending"]).count,
   };
 }
 

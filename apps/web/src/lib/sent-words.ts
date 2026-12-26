@@ -121,12 +121,12 @@ export function sentNote(record: SentRecord, now = Date.now()): SentNote {
   }
   const opened = `${clockLabel(view.openedAt, now)} 开放`;
   const systemEnd = activity.fundsStopped
-    ? "商户余额不足，系统已结束"
+    ? "商户余额不足，红包已结束"
     : activity.points?.stop
-      ? "三方积分停止发放，系统已结束"
+      ? "三方积分无法继续发放，红包已结束"
       : null;
   return {
-    ...(openPayments ? { lead: `${openPayments} 笔付款未完成` } : {}),
+    ...(openPayments ? { lead: `${openPayments} 笔付款迟迟没有发出` } : {}),
     text: view.endReason
       ? [systemEnd, opened].filter(Boolean).join(" · ")
       : `${opened} · ${activity.mode === "timed_draw" ? "开奖" : "截止"} ${clockLabel(view.deadlineAt, now)}`,

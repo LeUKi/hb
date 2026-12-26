@@ -4,7 +4,7 @@ import type {
   AttemptStatisticsRow,
 } from "@hb/contracts";
 import { ChevronDown } from "lucide-react";
-import { useContext, useId, useState } from "react";
+import { useContext, useId, useRef, useState } from "react";
 import { useManagedActivity } from "../../lib/activities";
 import { activityPath } from "../../lib/activity-route";
 import { cn } from "../../lib/cn";
@@ -309,6 +309,12 @@ export function StatsView({ id, userId }: { id: string; userId: string }) {
     pageCount: stats.data?.pages.length ?? 0,
     isPlaceholderData: stats.isPlaceholderData,
   });
+  // The numbers over the list are the whole 红包's, whatever the filter:
+  // they stay when another filter's list could not be read.
+  const fresh = stats.data?.pages[0];
+  const kept = useRef(fresh);
+  if (fresh) kept.current = fresh;
+  const first = fresh ?? kept.current;
   if (activity && !available)
     return (
       <MessageView
@@ -331,7 +337,6 @@ export function StatsView({ id, userId }: { id: string; userId: string }) {
         attemptList={(props) => <AttemptList {...props} draw={false} code />}
       />
     );
-  const first = stats.data?.pages[0];
   const rows = stats.data?.pages.flatMap((page) => page.items) ?? [];
   const draw = activity?.config.money.mode === "timed_draw";
   const verb = draw ? "报名" : "领取";
@@ -344,9 +349,14 @@ export function StatsView({ id, userId }: { id: string; userId: string }) {
   // Under a page of texts there is nothing to pick from.
   const filtered = filter !== "all" || rows.length >= 20;
 
+  const load = activity ? queriesLoad(managed, stats) : queryLoad(managed);
   return (
     <PageLoad
-      load={activity ? queriesLoad(managed, stats) : queryLoad(managed)}
+      load={load}
+      frame={{
+        ...load,
+        hasData: managed.data !== undefined && first !== undefined,
+      }}
     >
       {activity && first && (
         <Page>

@@ -1,7 +1,7 @@
 import type { MyRaise } from "@hb/contracts";
 import { LayoutGrid, Plus } from "lucide-react";
 import { AnimatePresence } from "motion/react";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useHistorySummary } from "../../lib/activities";
 import { activityPath } from "../../lib/activity-route";
 import { statusOf as plainStatusOf } from "../../lib/hongbao-text";
@@ -234,6 +234,25 @@ function History({ user }: { user: SessionUser }) {
     !joined.isPlaceholderData
       ? joinedTotal
       : (totals?.pendingCount ?? 0);
+
+  // 还没到账 N is the summary's, the rows are the list's: one that came
+  // through since the list's last read has the numbers read again.
+  const onTheWay = joinedRecords.filter(
+    ({ payment }) =>
+      payment && payment.status !== "confirmed" && payment.status !== "failed",
+  ).length;
+  const joinedRead =
+    joined.data && !joined.isPlaceholderData ? joined.dataUpdatedAt : 0;
+  const refetchSummary = summary.refetch;
+  const lastRead = useRef({ list: "", count: 0 });
+  useEffect(() => {
+    if (joinedRead === 0) return;
+    const listed = `${joinedFilter}:${joinedSearch}`;
+    const before = lastRead.current;
+    lastRead.current = { list: listed, count: onTheWay };
+    if (before.list === listed && onTheWay < before.count)
+      void refetchSummary({ cancelRefetch: false });
+  }, [joinedRead, joinedFilter, joinedSearch, onTheWay, refetchSummary]);
 
   // What the list area shows: which list, and whether it has rows.
   const shown =

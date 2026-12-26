@@ -11,6 +11,21 @@ import { MoreLink } from "../ui/button-link";
 import { Reveal, Swap } from "../ui/reveal";
 import { ShareBar } from "../ui/share-bar";
 
+/** Both only grow: the newer of the sender's own read and 发放情况's. */
+export function ownCounts(
+  own: NonNullable<HongbaoActivity["own"]>,
+  payouts?: ActivityPayoutSummary | null,
+) {
+  const registered = payouts?.registered ?? null;
+  return {
+    claimed: Math.max(payouts?.claimed ?? 0, own.claimed),
+    registered:
+      registered === null && own.registered === null
+        ? null
+        : Math.max(registered ?? 0, own.registered ?? 0),
+  };
+}
+
 /** What a 模糊 红包 hides from everyone else, for its sender. */
 export function ownNumbers(
   activity: HongbaoActivity,
@@ -19,10 +34,9 @@ export function ownNumbers(
 ) {
   const { own } = activity;
   if (!own) return null;
-  const claimed = payouts?.claimed ?? own.claimed;
+  const { claimed, registered } = ownCounts(own, payouts);
   if (!view.draw)
     return claimed > 0 ? `已领 ${claimed} / ${own.total} 份` : null;
-  const registered = payouts?.registered ?? own.registered;
   if (!registered) return null;
   return view.draw.state === "completed"
     ? `${registered} 人报名，${claimed} 人中奖`

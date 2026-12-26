@@ -283,7 +283,7 @@ function PaymentStream({
  */
 function openNote(summary: AccountPaymentSummary, paying: Merchant[] | null) {
   const { openCount, attentionCount, heldCount } = summary;
-  if (openCount === 0) return "没有等待发放的";
+  if (openCount === 0) return "没有未完成的付款";
   const rest = openCount - attentionCount;
   if (rest <= 0) return `${openCount} 笔，都是发放异常`;
   const sendable = rest > heldCount;
@@ -571,7 +571,7 @@ function Payments({
                   title={`有 ${summary.attentionCount} 笔付款发放异常`}
                 >
                   <span className="flex flex-wrap items-center gap-x-3 gap-y-1">
-                    <span>这几笔已经停住，点开可以看到原因。</span>
+                    <span>已经停住，点开可以看到原因。</span>
                     <RevealInline show={filter !== "attention"}>
                       <MoreLink
                         className="-my-1 -ml-2.5"
@@ -646,7 +646,7 @@ function Payments({
               >
                 {payments.length === 0 ? (
                   <EmptyNote
-                    title={q ? "没有找到" : "没有符合条件的付款"}
+                    title={q ? "没有找到相关的付款" : "没有符合条件的付款"}
                     text={
                       !q
                         ? "换个筛选看看。"

@@ -996,7 +996,7 @@ test.describe("打赏", () => {
     await expect(tipCard(page)).toHaveCount(2);
     // Where it is put opens the topic.
     await expect(
-      page.getByRole("link", { name: "关联：帖子 1234567" }),
+      page.getByRole("link", { name: "贴在帖子 1234567" }),
     ).toHaveAttribute("href", "https://linux.do/t/topic/1234567");
     await expect(page.getByText("没有关联")).toHaveCount(0);
     const stopped = { ...first, active: false, stoppedAt: Date.now() };

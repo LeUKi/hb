@@ -266,8 +266,20 @@ export function shortPaymentReason(
     real_disabled: null,
   };
   if (reason in held) return held[reason] ?? null;
-  return status === "attention" ? "点开看原因" : "正在核对原订单";
+  return status === "attention" ? "点开看原因" : "正在核对这笔订单";
 }
+
+/** Credit turned the payment down for good: nothing its sender can change. */
+const refusedReasons = new Set(["self_payment", "validation"]);
+
+/** What a claimant is told of a payment turned down so; null for others. */
+export const refusedNote = ({
+  status,
+  reason,
+}: Pick<PaymentView, "status" | "reason">) =>
+  status === "attention" && refusedReasons.has(reason ?? "")
+    ? "Credit 站拒绝了这笔付款，发放已暂停，系统不会自动重新发送。"
+    : null;
 
 /**
  * What a request met, once it is over: what happened then, without what
@@ -436,7 +448,7 @@ export function merchantPause(
       reason === "funds"
         ? [
             quota.queued && !quota.brief
-              ? `还有 ${quota.queued} 笔没有发出，补足余额后自动继续。`
+              ? `还有 ${quota.queued} 笔付款未完成，补足余额后自动继续。`
               : "在 Credit 站补足余额后，系统会自动继续发放。",
             stops,
             quota.brief

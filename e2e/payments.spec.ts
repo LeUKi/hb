@@ -643,7 +643,7 @@ test.describe("付款记录", () => {
     await expect(shown(page, "共 1 笔")).toBeVisible();
 
     await box.fill("nobody");
-    await expect(page.getByText("没有找到")).toBeVisible();
+    await expect(page.getByText("没有找到相关的付款")).toBeVisible();
     await expect(
       page.getByText("换个筛选，或者改一下搜索的内容。"),
     ).toBeVisible();
@@ -711,7 +711,9 @@ test.describe("付款记录", () => {
     ).toBeVisible();
     await expect(page.getByText("分发请求 10 次")).toBeVisible();
     await expect(
-      page.getByText("商户余额不足。每次发送前都先查过原订单，没有重复付款。"),
+      page.getByText(
+        "商户余额不足。每次发送前都先查过有没有发出，没有重复付款。",
+      ),
     ).toBeVisible();
     await expect(page.getByText("没有查到订单")).toHaveCount(1);
     // What was to come next then is not said of what is past.
@@ -989,7 +991,7 @@ test.describe("LDC 商户配置", () => {
     await expect(page.getByText("发放已暂停：商户余额不足")).toBeVisible();
     await expect(
       page.getByText(
-        "还有 2 笔没有发出，补足余额后自动继续。在此期间，用它发的红包暂停领取，也不能开放新红包。",
+        "还有 2 笔付款未完成，补足余额后自动继续。在此期间，用它发的红包暂停领取，也不能开放新红包。",
       ),
     ).toBeVisible();
     await expect(

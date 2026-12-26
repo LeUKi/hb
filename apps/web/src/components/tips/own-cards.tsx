@@ -79,8 +79,8 @@ function cardSummary(card: TipCard, palettes: TipPaletteOption[]) {
 
 /** Where it is put, when its owner said so. */
 export function linkText(card: TipCard) {
-  if (card.link.kind === "profile") return "关联：我的个人页";
-  if (card.link.kind === "topic") return `关联：帖子 ${card.link.topicId}`;
+  if (card.link.kind === "profile") return "贴在我的个人页";
+  if (card.link.kind === "topic") return `贴在帖子 ${card.link.topicId}`;
   return null;
 }
 

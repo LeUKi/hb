@@ -1,5 +1,5 @@
 import type { PaymentView } from "@hb/contracts";
-import { payoutLabel, quotaResumeWords } from "./payment-display";
+import { payoutLabel, quotaResumeWords, refusedNote } from "./payment-display";
 import { openingLabel } from "./roster-time";
 
 /**
@@ -64,7 +64,7 @@ export function payoutWait(
     );
   if (reason === "credentials")
     return amber("红包作者的商户密钥没有通过检查，更新后会继续发放。");
-  return amber("发放已暂停，等待红包作者处理。");
+  return amber(refusedNote(payment) ?? "发放已暂停，等待红包作者处理。");
 }
 
 function failed(reason: string | null) {

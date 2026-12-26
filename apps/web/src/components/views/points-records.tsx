@@ -1,7 +1,7 @@
 // 三方积分's 发放记录 (docs/third-party-points-design.md §7), the same page
 // for the 站长 (/admin/points/:id/records) and the issuer (/points/:id/
 // records), laid out as the site's other lists (redesign 07 §1): the sums
-// on top, a search that runs once typing pauses, then 要处理的 (没到账的 to
+// on top, a search that runs once typing pauses, then 要处理的 (要留意的 to
 // the issuer) / 按红包 / 红包作者 / 调用记录. The tab is in the address
 // (?tab=), and so are why a payout stopped (?why=) and a 红包 opened from
 // 按红包 (?hongbao=, a step of its own: Back returns to the list), with its
@@ -259,7 +259,7 @@ function Records({
                 {
                   value: "attention",
                   // The issuer can only look: most of these have ended.
-                  label: props.scope === "own" ? "没到账的" : "要处理的",
+                  label: props.scope === "own" ? "要留意的" : "要处理的",
                   count: overview.data?.attention.length,
                 },
                 { value: "hongbao", label: "按红包" },

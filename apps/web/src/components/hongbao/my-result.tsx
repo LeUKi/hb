@@ -32,6 +32,7 @@ import {
   paymentReason,
   payoutLabel,
   quotaNote,
+  refusedNote,
 } from "../../lib/payment-display";
 import { usePointsDetail } from "../../lib/points";
 import { pointsFailureWords } from "../../lib/points-words";
@@ -108,9 +109,6 @@ const paymentReasons: Partial<Record<PaymentState, string>> = {
  * sees the plain line for the payment's state instead.
  */
 const claimantReasons = new Set(["recipient", "credentials"]);
-
-/** Credit turned the payment down for good: nothing its sender can change. */
-const refusedReasons = new Set(["self_payment", "validation"]);
 
 /** Into 🐟额, done (docs/claim-convert-design.md §2.1), and the way there. */
 function ConvertedNote({ amount, credit }: { amount: string; credit: string }) {
@@ -214,12 +212,11 @@ function PaymentNote({
               ? payment.fundsStopAt
                 ? fundsWaitNote(payment.fundsStopAt)
                 : paymentReason("funds", null)
-              : payment.status === "attention" &&
-                  refusedReasons.has(payment.reason ?? "")
-                ? "Credit 站拒绝了这笔付款，发放已暂停，系统不会自动重新发送。"
-                : ((payment.reason && claimantReasons.has(payment.reason)
-                    ? paymentReason(payment.reason, null)
-                    : null) ?? paymentReasons[payment.status]);
+              : (refusedNote(payment) ??
+                (payment.reason && claimantReasons.has(payment.reason)
+                  ? paymentReason(payment.reason, null)
+                  : null) ??
+                paymentReasons[payment.status]);
   return text ? <p className="text-sm text-ink-2">{text}</p> : null;
 }
 

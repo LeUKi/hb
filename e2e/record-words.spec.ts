@@ -206,7 +206,7 @@ test("a sent row's last line says what matters most", () => {
     );
   expect(note({}).text).toBe("09:05 开放 · 截止 12月28日 21:23");
   expect(note({ openPayments: 3 })).toMatchObject({
-    lead: "3 笔付款未完成",
+    lead: "3 笔付款迟迟没有发出",
     text: "09:05 开放 · 截止 12月28日 21:23",
   });
   expect(note({ fundsPaused: { stopAt: at } })).toMatchObject({
@@ -223,7 +223,7 @@ test("a sent row's last line says what matters most", () => {
     true,
   );
   expect(note({ fundsStopped: true }, "funds").text).toBe(
-    "商户余额不足，系统已结束 · 09:05 开放",
+    "商户余额不足，红包已结束 · 09:05 开放",
   );
   const draft = { status: "draft" as const, openedAt: null };
   expect(note({ ...draft, scheduledOpenAt: at }).text).toBe(
