@@ -10,6 +10,7 @@ import { sweepNotices } from "./notices/outbox";
 import { settleEndedConversions } from "./payments/convert";
 import { sweepFundsWaits } from "./payments/funds-stop";
 import { sweepQuotaFailures } from "./payments/quota";
+import { sweepRefusedKeys } from "./payments/refused-keys";
 import { endLapsedResends } from "./payments/resend";
 import { sweepPayments } from "./payments/scheduler";
 import { recoverCredentialChecks } from "./payments/verification";
@@ -78,7 +79,14 @@ export async function runMaintenance(env: ApiBindings, scheduledAt: number) {
     { name: "payment_quota", run: () => sweepQuotaFailures(env) },
     // 三方积分's payouts: due, stale leases, lapsed resends.
     { name: "points_payments", run: () => sweepPointsPayments(env) },
-    { name: "credentials", run: () => recoverCredentialChecks(env) },
+    // Key checks cut short, then the keys refused: their owners are told.
+    {
+      name: "credentials",
+      run: async () => {
+        await recoverCredentialChecks(env);
+        await sweepRefusedKeys(env);
+      },
+    },
     // 代码判定红包's 用量记录 are kept 90 days (programmable-hongbao §7).
     { name: "judge_usage", run: () => pruneJudgeUsage(env, scheduledAt) },
     // 红包 sent before 判定器, moved over a few at a time (judge-square §14.3).

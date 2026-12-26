@@ -8,6 +8,7 @@ import { ChevronRight, KeyRound, X } from "lucide-react";
 import { AnimatePresence } from "motion/react";
 import { useId, useRef, useState } from "react";
 import { failureText } from "../../lib/activities";
+import { cn } from "../../lib/cn";
 import {
   usePersonalTokenActions,
   usePersonalTokens,
@@ -23,6 +24,7 @@ import { Button } from "../ui/button";
 import { CopyButton } from "../ui/copy-button";
 import { DotLine } from "../ui/dot-line";
 import { Field, isPlainEnter, TextInput } from "../ui/field";
+import { useArrivingRows } from "../ui/first-show";
 import { MorphLabel } from "../ui/morph-label";
 import { ListItem, Reveal, Swap } from "../ui/reveal";
 import { Segmented } from "../ui/segmented";
@@ -94,7 +96,7 @@ function TokenRow({
           type="button"
           aria-haspopup="dialog"
           onClick={() => onOpen(token.id)}
-          className="flex w-full items-center gap-3 px-3 py-2.5 text-left transition-colors hover:bg-fill-2"
+          className="press flex w-full items-center gap-3 px-3 py-2.5 text-left hover:bg-fill-2"
         >
           <KeyRound
             className="size-[18px] shrink-0 text-ink-3"
@@ -140,6 +142,7 @@ export function PersonalTokensSection({
   onRetry: () => void;
 }) {
   const query = usePersonalTokens(user.id);
+  const arriving = useArrivingRows(query.data !== undefined);
   const [making, setMaking] = useState(false);
   const [opened, setOpened] = useState<string | null>(null);
   const [showEnded, setShowEnded] = useState(false);
@@ -210,7 +213,10 @@ export function PersonalTokensSection({
               text="新建一个，交给你的脚本或客户端。"
             />
           ) : (
-            <Panel as="ul" className="flex flex-col gap-0.5 p-1.5">
+            <Panel
+              as="ul"
+              className={cn("flex flex-col gap-0.5 p-1.5", arriving)}
+            >
               <AnimatePresence initial={false}>
                 {active.map((token) => (
                   <TokenRow key={token.id} token={token} onOpen={setOpened} />

@@ -108,6 +108,9 @@ function Attention({ search }: { search: AdminSearch }) {
   );
 }
 
+/** As the switcher has them, left to right. */
+const views = ["attention", "all", "withdrawals", "transfers", "adjustments"];
+
 /**
  * 网站管理 · 🐟额: what is kept for everyone and how it moves, the 转入 and
  * 转出 that need a look, and every 转入, 转出, 转账 and 调整. Settings and
@@ -195,7 +198,7 @@ export function AdminBalance({ search }: { search: AdminSearch }) {
             </Button>
           </div>
           <div ref={lists}>
-            <Swap id={view}>
+            <Swap id={view} place={views.indexOf(view)}>
               {view === "adjustments" ? (
                 <Adjustments search={search} />
               ) : view === "transfers" ? (

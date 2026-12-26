@@ -817,6 +817,34 @@ test.describe("发放情况", () => {
     ).toBeVisible();
   });
 
+  test("还没读到发放情况时：有人领过的先画灰条，正在开奖的还没有发放、什么都不画", async ({
+    page,
+  }) => {
+    await mockPanels(page, { who: author });
+    const never = (target: Page) =>
+      target.route(`**/api/me/activities/${id}/payout-summary`, () => {});
+    await never(page);
+    await openApp(page, path);
+    const bars = page.locator("[data-hb-part=author] .skeleton");
+    await expect(bars).toBeVisible();
+    const drawing = draw("waiting", 23);
+    await mockPanels(page, {
+      who: author,
+      activity: {
+        ...drawing,
+        ...(drawing.draw
+          ? { draw: { ...drawing.draw, state: "settling" as const } }
+          : {}),
+      },
+    });
+    await never(page);
+    await openApp(page, path);
+    await expect(
+      page.locator("[data-hb-part=author]").getByText("付款记录"),
+    ).toBeVisible();
+    await expect(bars).toHaveCount(0);
+  });
+
   test("付款的商户密钥没通过检查：红包页提示去更新，别的商户不算", async ({
     page,
   }) => {

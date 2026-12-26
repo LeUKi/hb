@@ -61,6 +61,7 @@ import { WindowDialog } from "../shell/window-dialog";
 import { Avatar } from "../ui/avatar";
 import { Button } from "../ui/button";
 import { Segmented } from "../ui/field";
+import { useArrivingRows } from "../ui/first-show";
 import { Reveal } from "../ui/reveal";
 import { radius, Squircle } from "../ui/squircle";
 import { StatusChip } from "../ui/status-chip";
@@ -194,7 +195,7 @@ function RecordBody({ row }: { row: JudgeRecordRow }) {
   const unit = useContext(UnitContext);
   if (row.kind === "failed")
     return (
-      <p className="font-mono text-sm break-all whitespace-pre-wrap text-ink-3">
+      <p className="font-mono text-sm whitespace-pre-wrap [overflow-wrap:anywhere] text-ink-3">
         {row.detail}
       </p>
     );
@@ -318,14 +319,19 @@ function RecordList({
   rows,
   list,
   onOpen,
+  arriving,
 }: {
   rows: JudgeRecordRow[];
   list: LazyList;
   onOpen?: (person: JudgeRecordPerson) => void;
+  arriving?: string;
 }) {
   return (
     <Panel className="grid gap-0.5 p-1.5">
-      <ul className="grid" aria-busy={list.state === "loading" || undefined}>
+      <ul
+        className={cn("grid", arriving)}
+        aria-busy={list.state === "loading" || undefined}
+      >
         {rows.map((row) => (
           <RecordRow
             key={`${row.kind}-${row.user.id}-${row.at}-${row.kind === "failed" ? row.detail : row.attempt}`}
@@ -452,23 +458,28 @@ function PeopleList({
   list,
   five,
   onOpen,
+  arriving,
 }: {
   rows: JudgeRecordPeopleRow[];
   list: LazyList;
   five: boolean;
   onOpen: (row: JudgeRecordPeopleRow) => void;
+  arriving?: string;
 }) {
   const unit = useContext(UnitContext);
   return (
     <Panel className="grid gap-0.5 p-1.5">
-      <ul className="grid" aria-busy={list.state === "loading" || undefined}>
+      <ul
+        className={cn("grid", arriving)}
+        aria-busy={list.state === "loading" || undefined}
+      >
         {rows.map((row) => (
           <li key={row.user.id}>
             <Squircle radius={radius.row}>
               <button
                 type="button"
                 onClick={() => onOpen(row)}
-                className="grid w-full gap-1 px-3 py-3 text-left text-sm transition-colors hover:bg-fill-2"
+                className="press grid w-full gap-1 px-3 py-3 text-left text-sm hover:bg-fill-2"
               >
                 <span className="flex min-w-0 items-center gap-2">
                   <Who user={row.user} />
@@ -693,6 +704,10 @@ export function JudgeRecordsView({
   });
   const [person, setPerson] = useState<Opened | null>(null);
   const switcher = useRef<HTMLDivElement>(null);
+  // The first rows come up in turn; another tab's slide in (11-motion §2, §3).
+  const arriving = useArrivingRows(
+    (tab === "people" ? people : timeline).data !== undefined,
+  );
   const timelineList = useQueryLazyList({
     hasNextPage: timeline.hasNextPage,
     isFetchingNextPage: timeline.isFetchingNextPage,
@@ -849,7 +864,11 @@ export function JudgeRecordsView({
                     。
                   </p>
                 </Reveal>
-                <ResultLoad id={`timeline-${filter}`} load={resultOf(timeline)}>
+                <ResultLoad
+                  id={`timeline-${filter}`}
+                  place={filters.indexOf(filter)}
+                  load={resultOf(timeline)}
+                >
                   {rows.length === 0 ? (
                     filter === "all" ? (
                       <EmptyNote title="还没有人提交" />
@@ -866,6 +885,7 @@ export function JudgeRecordsView({
                   ) : (
                     <RecordList
                       rows={rows}
+                      arriving={arriving}
                       list={timelineList}
                       onOpen={(user) => setPerson({ user })}
                     />
@@ -885,11 +905,13 @@ export function JudgeRecordsView({
                 />
                 <ResultLoad
                   id={`people-${sort}-${search.q}`}
+                  place={sorts.indexOf(sort)}
                   load={resultOf(people)}
                 >
                   {peopleRows.length > 0 ? (
                     <PeopleList
                       rows={peopleRows}
+                      arriving={arriving}
                       list={peopleList}
                       five={five}
                       onOpen={(row) => setPerson({ user: row.user, row })}

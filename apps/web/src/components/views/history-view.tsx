@@ -4,6 +4,7 @@ import { AnimatePresence } from "motion/react";
 import { useEffect, useRef, useState } from "react";
 import { useHistorySummary } from "../../lib/activities";
 import { activityPath } from "../../lib/activity-route";
+import { cn } from "../../lib/cn";
 import { statusOf as plainStatusOf } from "../../lib/hongbao-text";
 import { myRaiseText, useMyRaises } from "../../lib/raise";
 import {
@@ -34,6 +35,7 @@ import { useSearchChoice } from "../shell/use-search-choice";
 import { useSearchText } from "../shell/use-search-text";
 import { Button } from "../ui/button";
 import { Segmented } from "../ui/field";
+import { useArrivingRows } from "../ui/first-show";
 import { Fish } from "../ui/fish";
 import { MiniEnvelope } from "../ui/mini-envelope";
 import { RollingText } from "../ui/morph-label";
@@ -41,12 +43,14 @@ import { ListItem, Reveal } from "../ui/reveal";
 import { Term } from "../ui/term";
 
 /** 我加注的 is there once this account has added to one (§3.6). */
-type Tab = "sent" | "joined" | "raised";
+const tabs = ["sent", "joined", "raised"] as const;
+type Tab = (typeof tabs)[number];
 /**
  * One in the address for both lists: 已结束 as it reads (the API calls it
  * finished), 还没到账 as waiting. One that a list has not is its 全部.
  */
-type Filter = "all" | "active" | "draft" | "ended" | "waiting";
+const states = ["all", "active", "draft", "ended", "waiting"] as const;
+type Filter = (typeof states)[number];
 type SentFilter = Exclude<Filter, "waiting">;
 type JoinedFilter = Exclude<Filter, "draft">;
 
@@ -133,18 +137,8 @@ export function HistoryView() {
 function History({ user }: { user: SessionUser }) {
   const { leaveTo } = useOmniboxController();
   // In the address: back from a 红包 opened here lands on the same list.
-  const [asking, setTab] = useSearchChoice<Tab | "">("tab", "", [
-    "sent",
-    "joined",
-    "raised",
-  ]);
-  const [filter, setFilter] = useSearchChoice<Filter>("filter", "all", [
-    "all",
-    "active",
-    "draft",
-    "ended",
-    "waiting",
-  ]);
+  const [asking, setTab] = useSearchChoice<Tab | "">("tab", "", tabs);
+  const [filter, setFilter] = useSearchChoice<Filter>("filter", "all", states);
   const summary = useHistorySummary(user.id);
   // With none in the address: 我发的, but 我参与的 for who has only taken
   // part. Settled as the counts arrive, once: it does not move by itself.
@@ -261,6 +255,11 @@ function History({ user }: { user: SessionUser }) {
       : tab === "joined"
         ? `joined:${joinedFilter}:${joinedSearch}:${joinedRecords.length === 0 ? "empty" : "rows"}`
         : "raised";
+  const place =
+    10 * tabs.indexOf(tab) +
+    states.indexOf(tab === "sent" ? sentFilter : joinedFilter);
+  // The first rows come up in turn; another tab's slide in (11-motion §2, §3).
+  const arriving = useArrivingRows(query.data !== undefined);
 
   return (
     // The title and the switchers stay once shown; the list loads in place.
@@ -397,7 +396,7 @@ function History({ user }: { user: SessionUser }) {
             />
           </Reveal>
         </div>
-        <ResultLoad id={shown} load={resultOf(query)}>
+        <ResultLoad id={shown} place={place} load={resultOf(query)}>
           {tab === "sent" ? (
             sentRecords.length === 0 && sentSearch ? (
               <NothingFound filtered={sentFilter !== "all"} />
@@ -425,7 +424,10 @@ function History({ user }: { user: SessionUser }) {
               />
             ) : (
               <>
-                <Panel as="ul" className="flex flex-col gap-0.5 p-1.5">
+                <Panel
+                  as="ul"
+                  className={cn("flex flex-col gap-0.5 p-1.5", arriving)}
+                >
                   <AnimatePresence initial={false}>
                     {sentRecords.map((record) => (
                       <SentRow key={record.activity.id} record={record} />
@@ -441,7 +443,10 @@ function History({ user }: { user: SessionUser }) {
             )
           ) : tab === "raised" ? (
             <>
-              <Panel as="ul" className="flex flex-col gap-0.5 p-1.5">
+              <Panel
+                as="ul"
+                className={cn("flex flex-col gap-0.5 p-1.5", arriving)}
+              >
                 <AnimatePresence initial={false}>
                   {raises.map((item) => (
                     <RaisedRow key={item.id} item={item} />
@@ -475,7 +480,10 @@ function History({ user }: { user: SessionUser }) {
             />
           ) : (
             <>
-              <Panel as="ul" className="flex flex-col gap-0.5 p-1.5">
+              <Panel
+                as="ul"
+                className={cn("flex flex-col gap-0.5 p-1.5", arriving)}
+              >
                 <AnimatePresence initial={false}>
                   {joinedRecords.map((item) => (
                     <JoinedRow key={item.key} item={item} />

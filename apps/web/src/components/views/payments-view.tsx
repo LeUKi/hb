@@ -12,6 +12,7 @@ import { AnimatePresence } from "motion/react";
 import { useEffect, useRef, useState } from "react";
 import { useActivityFacts } from "../../lib/activity-facts";
 import { activityPath } from "../../lib/activity-route";
+import { cn } from "../../lib/cn";
 import { useMerchants } from "../../lib/merchants";
 import {
   convertedPayment,
@@ -49,6 +50,7 @@ import { Avatar } from "../ui/avatar";
 import { Button } from "../ui/button";
 import { MoreLink } from "../ui/button-link";
 import { Segmented } from "../ui/field";
+import { useArrivingRows } from "../ui/first-show";
 import { MiniEnvelope } from "../ui/mini-envelope";
 import { MorphLabel } from "../ui/morph-label";
 import { Reveal, RevealInline } from "../ui/reveal";
@@ -225,12 +227,15 @@ function SectionPanel({
  */
 function PaymentStream({
   payments,
+  arriving,
   groups,
   grouped,
   user,
   list,
   done,
 }: {
+  /** While the page first shows (useArrivingRows). */
+  arriving?: string;
   payments: AccountPayment[];
   groups: Record<string, AccountPaymentGroup>;
   grouped: boolean;
@@ -247,7 +252,10 @@ function PaymentStream({
   return (
     <div
       // Never wider than the page: a row's longest word would push it.
-      className="grid grid-cols-[minmax(0,1fr)] gap-6 @wide/window:gap-8"
+      className={cn(
+        "grid grid-cols-[minmax(0,1fr)] gap-6 @wide/window:gap-8",
+        arriving,
+      )}
       aria-busy={list.state === "loading" || undefined}
     >
       {sections.map((section) => {
@@ -391,6 +399,14 @@ export function PaymentsView({ activityId }: { activityId?: string }) {
   return <Payments key={user.id} user={user} activityId={activityId} />;
 }
 
+const paymentFilters: AccountPaymentFilter[] = [
+  "all",
+  "open",
+  "attention",
+  "confirmed",
+  "failed",
+];
+
 function Payments({
   user,
   activityId,
@@ -403,11 +419,13 @@ function Payments({
   const [filter, setFilter] = useSearchChoice<AccountPaymentFilter>(
     "filter",
     "all",
-    ["all", "open", "attention", "confirmed", "failed"],
+    paymentFilters,
   );
   const search = useSearchText("q", ACCOUNT_PAYMENT_SEARCH_MAX);
   const { q } = search;
   const query = useAccountPaymentPages(user.id, filter, activityId, q);
+  // The first groups come up in turn; another filter's slide in (11-motion §2, §3).
+  const arriving = useArrivingRows(query.data !== undefined);
   const list = useQueryLazyList({
     hasNextPage: query.hasNextPage,
     isFetchingNextPage: query.isFetchingNextPage,
@@ -641,6 +659,7 @@ function Payments({
               </div>
               <ResultLoad
                 id={`${filter}:${q}:${payments.length === 0 ? "empty" : "rows"}`}
+                place={paymentFilters.indexOf(filter)}
                 load={resultOf(query)}
                 className="grid-cols-[minmax(0,1fr)]"
               >
@@ -658,6 +677,7 @@ function Payments({
                 ) : (
                   <PaymentStream
                     payments={payments}
+                    arriving={arriving}
                     groups={groups}
                     grouped={!activityId}
                     user={user}

@@ -229,7 +229,7 @@ function MatterRow({ matter, urgent }: { matter: Matter; urgent: boolean }) {
   const reduced = useReducedMotionPref();
   const Icon = matter.icon ?? (urgent ? AlertTriangle : Clock);
   const className =
-    "flex w-full items-center gap-3 p-3 text-left transition-colors hover:bg-fill-2";
+    "press flex w-full items-center gap-3 p-3 text-left hover:bg-fill-2";
   const body = (
     <>
       <Icon

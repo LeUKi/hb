@@ -130,7 +130,7 @@ function Usage({ usage }: { usage: AdminJudgeUsage }) {
             <p className="flex items-baseline gap-2 text-sm text-ink-3">
               本月
               <span className="text-2xl font-semibold text-ink tabular-nums">
-                <RollingText text={`${thisMonth.rows} 份`} />
+                <RollingText arrive text={`${thisMonth.rows} 份`} />
               </span>
             </p>
             <p className="text-sm text-ink-3 tabular-nums">
@@ -292,7 +292,7 @@ export function BoardRow({
           to={to}
           // Its detail opens there, read by the id.
           search={{ id }}
-          className="flex w-full items-center gap-3 p-3 text-left transition-colors hover:bg-fill-2"
+          className="press flex w-full items-center gap-3 p-3 text-left hover:bg-fill-2"
         >
           {children}
         </Link>
@@ -576,7 +576,7 @@ export function AdminJudge({ search }: { search: AdminSearch }) {
             </Callout>
           )}
           {part !== "settings" && (
-            <Swap id={part}>
+            <Swap id={part} place={part === "usage" ? 0 : 1}>
               {part === "usage" ? (
                 <UsagePart />
               ) : (

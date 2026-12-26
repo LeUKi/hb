@@ -114,6 +114,10 @@ export function SquarePicker({
         </header>
         <div className="view-scroll min-h-0 flex-1 overflow-y-auto overscroll-contain px-5 pb-4">
           <Swap
+            place={
+              10 * ["featured", "all", "mine"].indexOf(tab) +
+              (tab === "all" && sort === "used" ? 1 : 0)
+            }
             id={`${tab}-${sort}-${shown.data !== undefined ? "cards" : shown.isError ? "failed" : "loading"}`}
           >
             {shown.data === undefined ? (

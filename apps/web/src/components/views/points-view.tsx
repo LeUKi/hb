@@ -151,7 +151,10 @@ function UsableSection({
     <PageSection title="能用的积分">
       {none && <Panel className="p-4 text-sm text-ink-2">{none}</Panel>}
       {rows.length > 0 && (
-        <Panel as="ul" className="flex flex-col gap-0.5 p-1.5">
+        <Panel
+          as="ul"
+          className="arrive-rows arrive-few flex flex-col gap-0.5 p-1.5"
+        >
           {rows.map((row) => (
             <UsableRow key={row.system.id} {...row} />
           ))}
@@ -200,7 +203,10 @@ function MySection({ items, max }: { items: PointsOwnerView[]; max: number }) {
           text="添加以后，这里会显示它的状态、站长的审核意见和接口测试的结果。"
         />
       ) : (
-        <Panel as="ul" className="flex flex-col gap-0.5 p-1.5">
+        <Panel
+          as="ul"
+          className="arrive-rows arrive-few flex flex-col gap-0.5 p-1.5"
+        >
           {[...live, ...retired].map((item) => (
             <MyPointsRow key={item.id} item={item} />
           ))}
@@ -279,7 +285,7 @@ function PointsRow({
         <Link
           to={to}
           params={{ id: system.id }}
-          className="flex w-full items-center gap-3 p-3 text-left transition-colors hover:bg-fill-2"
+          className="press flex w-full items-center gap-3 p-3 text-left hover:bg-fill-2"
         >
           <span className="grid min-w-0 flex-1 justify-items-start gap-1 text-sm">
             <span className="flex max-w-full min-w-0 flex-wrap items-center gap-x-2 gap-y-1">

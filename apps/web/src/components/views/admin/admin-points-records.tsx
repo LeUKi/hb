@@ -66,6 +66,7 @@ import {
 } from "../../page/page-state";
 import { ConfirmDialog } from "../../shell/confirm-dialog";
 import { Button } from "../../ui/button";
+import { useArrivingRows } from "../../ui/first-show";
 import { MorphLabel } from "../../ui/morph-label";
 import { PersonName } from "../../ui/person";
 import { PointsCapsule } from "../../ui/points-mark";
@@ -266,6 +267,8 @@ function Records(props: Props) {
   const search = useSearchText(place.q || undefined, (q) => go({ q }));
   const { q } = search;
   const attention = overview.data?.attention;
+  // The first rows come up in turn; another part slides in (11-motion §2, §3).
+  const arriving = useArrivingRows(overview.data !== undefined);
   return (
     <div className="grid gap-4">
       <Totals totals={overview.data?.totals} unit={props.unit} />
@@ -298,9 +301,9 @@ function Records(props: Props) {
                 count: tab === "attention" ? attention?.length : undefined,
               }))}
             />
-            <Swap id={place.tab}>
+            <Swap id={place.tab} place={tabs.indexOf(place.tab)}>
               {place.tab === "attention" ? (
-                <Attention {...props} />
+                <Attention {...props} arriving={arriving} />
               ) : place.tab === "unsent" ? (
                 <Unsent {...props} />
               ) : place.tab === "hongbao" ? (
@@ -398,6 +401,7 @@ function ListArea({
   children,
   list,
   done,
+  arriving,
 }: {
   pending: boolean;
   failed: boolean;
@@ -406,13 +410,15 @@ function ListArea({
   children: ReactNode[];
   list?: LazyList;
   done?: string;
+  /** The rows' class as the page first shows them. */
+  arriving?: string;
 }) {
   if (pending) return <ListSkeleton rows={3} />;
   if (failed && children.length === 0) return <ResultError onRetry={onRetry} />;
   if (children.length === 0) return <>{empty}</>;
   return (
     <Panel className="grid px-1.5 py-1.5">
-      <ul className="grid">{children}</ul>
+      <ul className={cn("grid", arriving)}>{children}</ul>
       {list && <LazyListEnd list={list} done={done ?? "已全部加载"} />}
     </Panel>
   );
@@ -440,7 +446,11 @@ function SearchResults({ systemId, unit, q }: Props & { q: string }) {
   );
 }
 
-function Attention({ systemId, unit }: Props) {
+function Attention({
+  systemId,
+  unit,
+  arriving,
+}: Props & { arriving?: string }) {
   const query = useRecordsOverview("admin", systemId);
   const settled = useContext(SettledContext);
   const items = withSettled(
@@ -458,6 +468,7 @@ function Attention({ systemId, unit }: Props) {
           text="结果不明的发放会列在这里，可以再查一次，或者标为发放失败。"
         />
       }
+      arriving={arriving}
     >
       {items.map((payout, index) => (
         <PayoutRow
@@ -508,7 +519,7 @@ function Unsent({ systemId, unit }: Props) {
 function ByHongbao({ at, ...props }: Props & { at: PlaceState }) {
   const { hongbao } = at.place;
   return (
-    <Swap id={hongbao ?? "list"}>
+    <Swap id={hongbao ?? "list"} place={hongbao ? 1 : 0}>
       {hongbao ? (
         <HongbaoPayouts {...props} at={at} hongbaoId={hongbao} />
       ) : (
@@ -559,7 +570,7 @@ function HongbaoList({ systemId, unit, at }: Props & { at: PlaceState }) {
                   true,
                 )
               }
-              className="flex w-full items-center gap-3 p-3 text-left text-sm transition-colors hover:bg-fill-2"
+              className="press flex w-full items-center gap-3 p-3 text-left text-sm hover:bg-fill-2"
             >
               <HongbaoSummary hongbao={hongbao} unit={unit} />
               <ChevronRight
@@ -584,7 +595,9 @@ function HongbaoList({ systemId, unit, at }: Props & { at: PlaceState }) {
           { value: "open", label: "进行中" },
         ]}
       />
-      <Swap id={open ? "open" : "all"}>{area}</Swap>
+      <Swap id={open ? "open" : "all"} place={open ? 1 : 0}>
+        {area}
+      </Swap>
     </div>
   );
 }

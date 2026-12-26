@@ -106,6 +106,49 @@ export function payoutWaiting(
   };
 }
 
+/** 红包 named in a 商户密钥失效 notice; the rest are counted. */
+const KEY_TITLES = 3;
+
+/**
+ * 奖励发放暂停 for a key Credit turned down: which merchant, which 红包, and
+ * where to put a new one. Once each time the key fails (payments/
+ * refused-keys.ts).
+ */
+export function payoutKey(
+  env: ApiBindings,
+  input: {
+    merchantId: string;
+    label: string;
+    /** Its 红包 with payments waiting, the most first. */
+    titles: string[];
+    payments: number;
+    amount: string;
+  },
+): Notice {
+  const named = input.titles
+    .slice(0, KEY_TITLES)
+    .map((title) => nameOf(title))
+    .join("");
+  const which =
+    input.titles.length > KEY_TITLES
+      ? `${named}等 ${input.titles.length} 个红包`
+      : named;
+  return {
+    subject: subjectOf("奖励发放暂停：商户密钥失效"),
+    body: bodyOf(
+      [
+        `你的 LDC 商户${nameOf(input.label, "“", "”")}的密钥没有通过 Credit 站的检查，${which}有 ${input.payments} 笔奖励（共 ${input.amount}）暂未发放。`,
+        "更新密钥并通过检查后，系统将自动继续发放。密钥恢复之前不再提醒。",
+      ],
+      {
+        label: "更新密钥",
+        url: `${originOf(env)}/merchant/${encodeURIComponent(input.merchantId)}`,
+      },
+      off(env),
+    ),
+  };
+}
+
 /**
  * 奖励发放已终止, to the sender: three days short, what stopped, over
  * every 红包 of the merchant (payout-stop §4).

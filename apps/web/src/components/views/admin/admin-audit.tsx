@@ -13,6 +13,7 @@ import { ChevronRight } from "lucide-react";
 import type { ReactNode } from "react";
 import { useAdminList } from "../../../lib/admin";
 import { auditWords } from "../../../lib/admin-audit-words";
+import { cn } from "../../../lib/cn";
 import { fullTime } from "../../../lib/roster-time";
 import { useIdentity } from "../../../lib/session";
 import type { AdminSearch } from "../../../router";
@@ -20,6 +21,7 @@ import { LazyListEnd, useQueryLazyList } from "../../page/lazy-list";
 import { EmptyNote, PageSection, Panel } from "../../page/page";
 import { PageLoad, ResultLoad, resultOf } from "../../page/page-state";
 import { TextInput } from "../../ui/field";
+import { useArrivingRows } from "../../ui/first-show";
 import { Segmented } from "../../ui/segmented";
 import { radius, Squircle } from "../../ui/squircle";
 import { StatusChip } from "../../ui/status-chip";
@@ -142,8 +144,7 @@ function EntryLink({
   entry: AdminAuditEntry;
   children: ReactNode;
 }) {
-  const className =
-    "flex w-full items-start gap-3 p-3 transition-colors hover:bg-fill-2";
+  const className = "press flex w-full items-start gap-3 p-3 hover:bg-fill-2";
   const place = placeOf(entry);
   // The link itself is the squircle: its hover fill and focus ring follow it.
   if (entry.judge)
@@ -244,6 +245,8 @@ export function AdminAudit({ search }: { search: AdminSearch }) {
     to: before === null ? undefined : String(before - 1),
   });
   const busy = listQuery.isPlaceholderData;
+  // The first days come up in turn (11-motion §2).
+  const arriving = useArrivingRows(listQuery.data !== undefined);
   const list = useQueryLazyList({
     hasNextPage: listQuery.hasNextPage && !busy,
     isFetchingNextPage: listQuery.isFetchingNextPage,
@@ -413,7 +416,7 @@ export function AdminAudit({ search }: { search: AdminSearch }) {
               />
             )
           ) : (
-            <div className="flex flex-col gap-6">
+            <div className={cn("flex flex-col gap-6", arriving)}>
               {days.map(({ day, entries }) => (
                 <PageSection
                   key={day}

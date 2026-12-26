@@ -93,7 +93,7 @@ function AccountRow({ id, children }: { id: string; children: ReactNode }) {
         <Link
           to="/admin/users"
           search={{ id, part: "tokens" }}
-          className="flex w-full items-center gap-3 p-3 text-left transition-colors hover:bg-fill-2"
+          className="press flex w-full items-center gap-3 p-3 text-left hover:bg-fill-2"
         >
           {children}
         </Link>

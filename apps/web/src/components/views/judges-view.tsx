@@ -1,6 +1,7 @@
 import type { MyJudge } from "@hb/contracts";
 import { Link, useNavigate } from "@tanstack/react-router";
 import { ChevronRight } from "lucide-react";
+import { cn } from "../../lib/cn";
 import { useMyJudges, useSquareJudges } from "../../lib/judge";
 import { useIdentity } from "../../lib/session";
 import { JudgeMark } from "../judges/judge-bits";
@@ -20,6 +21,7 @@ import { useSearchChoice } from "../shell/use-search-choice";
 import { Button } from "../ui/button";
 import { ButtonLink } from "../ui/button-link";
 import { Segmented } from "../ui/field";
+import { useArrivingRows } from "../ui/first-show";
 import { radius, Squircle } from "../ui/squircle";
 import { type ChipTone, StatusChip } from "../ui/status-chip";
 
@@ -81,7 +83,7 @@ function MyJudgeRow({ judge }: { judge: MyJudge }) {
         <Link
           to="/judges/$judgeId"
           params={{ judgeId: judge.id }}
-          className="flex w-full items-center gap-3.5 p-3 text-left transition-colors hover:bg-fill-2"
+          className="press flex w-full items-center gap-3.5 p-3 text-left hover:bg-fill-2"
         >
           <JudgeMark />
           <span className="grid min-w-0 flex-1 gap-0.5">
@@ -164,6 +166,10 @@ function Square({ userId }: { userId: string | null }) {
   });
   const shown = tab === "mine" ? mine : square;
   const own = mine.data ?? [];
+  const place =
+    10 * tabs.indexOf(tab) + (tab === "all" && sort === "used" ? 1 : 0);
+  // The first rows come up in turn; another tab's slide in (11-motion §2, §3).
+  const arriving = useArrivingRows(shown.data !== undefined);
   return (
     // The title and the tabs stay once shown; each tab loads in place.
     <PageLoad load={queryLoad(shown)} frame>
@@ -214,6 +220,7 @@ function Square({ userId }: { userId: string | null }) {
         {tab === "mine" ? (
           <ResultLoad
             id={`mine:${own.length === 0 ? "empty" : "rows"}`}
+            place={place}
             load={resultOf(mine)}
           >
             {own.length === 0 ? (
@@ -222,7 +229,7 @@ function Square({ userId }: { userId: string | null }) {
                 text="按右上的“自己写一个”，部署以后就在这里。"
               />
             ) : (
-              <Panel as="ul" className="grid gap-0.5 p-1.5">
+              <Panel as="ul" className={cn("grid gap-0.5 p-1.5", arriving)}>
                 {own.map((judge) => (
                   <MyJudgeRow key={judge.id} judge={judge} />
                 ))}
@@ -232,6 +239,7 @@ function Square({ userId }: { userId: string | null }) {
         ) : (
           <ResultLoad
             id={`${tab}:${tab === "all" ? sort : ""}:${cards.length === 0 ? "empty" : "cards"}`}
+            place={place}
             load={resultOf(square)}
             skeleton={<CardsSkeleton />}
           >
@@ -257,7 +265,12 @@ function Square({ userId }: { userId: string | null }) {
               )
             ) : (
               <>
-                <ul className="grid grid-cols-[repeat(auto-fill,minmax(17rem,1fr))] gap-3">
+                <ul
+                  className={cn(
+                    "grid grid-cols-[repeat(auto-fill,minmax(17rem,1fr))] gap-3",
+                    arriving,
+                  )}
+                >
                   {cards.map((judge) => (
                     <li key={judge.id}>
                       <SquareJudgeCard

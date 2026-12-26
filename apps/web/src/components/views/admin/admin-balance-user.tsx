@@ -199,7 +199,8 @@ function RecordsDialog({
         </div>
         <div className="view-scroll min-h-0 flex-1 overflow-y-auto overscroll-contain px-5 pb-4">
           <ResultLoad
-            id={lines.length ? "rows" : "empty"}
+            id={`${filter}:${lines.length ? "rows" : "empty"}`}
+            place={recordFilters.findIndex((item) => item.value === filter)}
             load={resultOf(query)}
           >
             {lines.length === 0 && !query.hasNextPage ? (

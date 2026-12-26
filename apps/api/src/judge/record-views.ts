@@ -626,7 +626,11 @@ export async function judgePerson(
   };
 }
 
-/** The numbers over it all (§1), from code_judge_people and its failures. */
+/**
+ * The numbers over it all (§1), from code_judge_people and its failures.
+ * 发出 is without the sender's own share, which never left them
+ * (docs/self-claim-design.md), as 发放情况 on the 红包 page has it.
+ */
 export async function judgeRecordFacts(
   env: ApiBindings,
   activityId: string,
@@ -636,10 +640,11 @@ export async function judgeRecordFacts(
   const [people, failed, pending] = await Promise.all([
     env.DB.prepare(
       `SELECT COUNT(*) AS people, COALESCE(SUM(judged), 0) AS judged,
-        COALESCE(SUM(claimed), 0) AS claimedPeople, COALESCE(SUM(paid_minor), 0) AS paid
-      FROM code_judge_people WHERE activity_id = ?`,
+        COALESCE(SUM(claimed), 0) AS claimedPeople,
+        COALESCE(SUM(CASE WHEN user_id <> ?2 THEN paid_minor END), 0) AS paid
+      FROM code_judge_people WHERE activity_id = ?1`,
     )
-      .bind(activityId)
+      .bind(activityId, authorId)
       .first<{
         people: number;
         judged: number;

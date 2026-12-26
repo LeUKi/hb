@@ -57,6 +57,7 @@ import { OwnTrend, PayoutTotalsPanel } from "../points/payout-totals";
 import { useSearchChoice, useSearchStep } from "../shell/use-search-choice";
 import { useSearchText } from "../shell/use-search-text";
 import { Button } from "../ui/button";
+import { useArrivingRows } from "../ui/first-show";
 import { PersonName } from "../ui/person";
 import { PointsCapsule } from "../ui/points-mark";
 import { Swap } from "../ui/reveal";
@@ -65,7 +66,8 @@ import { radius, Squircle } from "../ui/squircle";
 import { StatusChip } from "../ui/status-chip";
 import { MessageView } from "./message-view";
 
-type Tab = "attention" | "hongbao" | "senders" | "calls";
+const recordTabs = ["attention", "hongbao", "senders", "calls"] as const;
+type Tab = (typeof recordTabs)[number];
 type Why = PayoutCause | "all";
 type Props = {
   systemId: string;
@@ -158,12 +160,7 @@ function Records({
   overview: ReturnType<typeof useRecordsOverview>;
   trend?: ReactNode;
 }) {
-  const [tab, setTab] = useSearchChoice<Tab>("tab", "attention", [
-    "attention",
-    "hongbao",
-    "senders",
-    "calls",
-  ]);
+  const [tab, setTab] = useSearchChoice<Tab>("tab", "attention", recordTabs);
   const [why, setWhy] = useSearchChoice<Why>("why", "all", [
     "all",
     ...causes.map((cause) => cause.value),
@@ -171,6 +168,8 @@ function Records({
   const search = useSearchText("q", 128);
   const { q } = search;
   const lists = useRef<HTMLDivElement>(null);
+  // The first rows come up in turn; another part slides in (11-motion §2, §3).
+  const arriving = useArrivingRows(overview.data !== undefined);
   return (
     <div className="flex flex-col gap-4">
       <PayoutTotalsPanel
@@ -215,13 +214,14 @@ function Records({
                 { value: "calls", label: "调用记录" },
               ]}
             />
-            <Swap id={tab}>
+            <Swap id={tab} place={recordTabs.indexOf(tab)}>
               {tab === "attention" ? (
                 <Attention
                   {...props}
                   overview={overview}
                   why={why}
                   onWhy={setWhy}
+                  arriving={arriving}
                 />
               ) : tab === "hongbao" ? (
                 <ByHongbao {...props} />
@@ -304,10 +304,12 @@ function Attention({
   overview,
   why,
   onWhy,
+  arriving,
 }: Props & {
   overview: ReturnType<typeof useRecordsOverview>;
   why: Why;
   onWhy: (why: Why) => void;
+  arriving?: string;
 }) {
   const items = overview.data?.attention ?? [];
   const of = (cause: PayoutCause) =>
@@ -340,7 +342,10 @@ function Attention({
               })),
             ]}
           />
-          <Swap id={why}>
+          <Swap
+            id={why}
+            place={causes.findIndex((cause) => cause.value === why)}
+          >
             {shown.length === 0 ? (
               <EmptyNote title="没有符合条件的发放" text="换个筛选看看。" />
             ) : (
@@ -349,6 +354,7 @@ function Attention({
                 unit={unit}
                 paused={paused}
                 withHongbao
+                arriving={arriving}
                 end={
                   items.length >= RECORDS_MAX.attention && (
                     <ListCap>
@@ -371,7 +377,7 @@ function Attention({
 function ByHongbao(props: Props) {
   const step = useSearchStep("hongbao");
   return (
-    <Swap id={step.value ?? "list"}>
+    <Swap id={step.value ?? "list"} place={step.value ? 1 : 0}>
       {step.value ? (
         <HongbaoPayouts {...props} hongbaoId={step.value} onBack={step.close} />
       ) : (
@@ -410,7 +416,7 @@ function HongbaoList({
                 <button
                   type="button"
                   onClick={() => onOpen(hongbao.id)}
-                  className="flex w-full items-center gap-3 p-3 text-left text-sm transition-colors hover:bg-fill-2"
+                  className="press flex w-full items-center gap-3 p-3 text-left text-sm hover:bg-fill-2"
                 >
                   <HongbaoSummary hongbao={hongbao} unit={unit} />
                   <ChevronRight
@@ -628,7 +634,12 @@ function HongbaoPayouts({
           { value: "failed", label: "发放失败" },
         ]}
       />
-      <ResultLoad id={filter} load={resultOf(query)} skeleton={bars}>
+      <ResultLoad
+        id={filter}
+        place={["all", "confirmed", "waiting", "failed"].indexOf(filter)}
+        load={resultOf(query)}
+        skeleton={bars}
+      >
         {items.length === 0 ? (
           <EmptyNote
             title={filter === "all" ? "还没有发放" : "没有符合条件的发放"}
@@ -679,7 +690,12 @@ function Calls({ systemId }: { systemId: string }) {
           { value: "all", label: "全部" },
         ]}
       />
-      <ResultLoad id={which} load={resultOf(query)} skeleton={bars}>
+      <ResultLoad
+        id={which}
+        place={which === "all" ? 1 : 0}
+        load={resultOf(query)}
+        skeleton={bars}
+      >
         {items.length === 0 ? (
           <EmptyNote
             title={
