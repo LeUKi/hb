@@ -6,7 +6,6 @@
 // stopped (?why=) and a 红包 opened from 按红包 (?hongbao=, a step of its
 // own: Back returns to the list), with its state filter (?filter=). Lists
 // load 20 at a time as their end comes near.
-
 import type { AmountUnit } from "@hb/contracts";
 import { formatCount } from "@hb/contracts";
 import { useQueryClient } from "@tanstack/react-query";

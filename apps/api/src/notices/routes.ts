@@ -2,6 +2,7 @@
 // what was sent to them, 开放时提醒我 on a timed 红包, and the 站长's count.
 
 import {
+  formatCount,
   isNoticeCategory,
   MINI_NOTICE_KINDS,
   NOTICE_CATEGORIES,
@@ -341,7 +342,7 @@ export const noticeRoutes = new Hono<ApiContext>()
       throw new ActivityError(
         400,
         "INVALID_NOTICE_PACE",
-        `间隔要填 0 到 600 秒、0 到 3600 秒的整数，额度要填 0 到 ${NOTICE_LINUX_DO_CAP_MAX} 封、0 到 ${NOTICE_CLOUDFLARE_CAP_MAX} 封的整数`,
+        `间隔要填 0 到 600 秒、0 到 3,600 秒的整数，额度要填 0 到 ${formatCount(NOTICE_LINUX_DO_CAP_MAX)} 封、0 到 ${formatCount(NOTICE_CLOUDFLARE_CAP_MAX)} 封的整数`,
       );
     const {
       expectedVersion,

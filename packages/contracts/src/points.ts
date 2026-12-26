@@ -184,7 +184,7 @@ export function normalizePointsBaseUrl(
 export const pointsStepSchema = z
   .number()
   .int()
-  .refine(isValidStep, `最小单位要在 0.01 到 ${MAX_STEP / 100} 之间`);
+  .refine(isValidStep, `最小单位要在 0.01 到 ${formatStep(MAX_STEP)} 之间`);
 
 /** What an issuer fills in on the 配置页 (§6), all but the test key. */
 export const pointsSystemConfigSchema = z.strictObject({

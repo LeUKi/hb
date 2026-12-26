@@ -1,7 +1,6 @@
 // 从哪发 (docs/redesign/07-pages.md 发多少): the line under the cards, one
 // look for every source — where the chosen one stands, and one button on
 // its right that fixes or manages it.
-
 import type { Merchant } from "@hb/contracts";
 import { KeyRound, Store, Wallet } from "lucide-react";
 import { type ReactNode, useState } from "react";

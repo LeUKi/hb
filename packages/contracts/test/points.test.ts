@@ -59,8 +59,9 @@ describe("三方积分 contracts (third-party-points-design)", () => {
     const parsed = pointsSystemConfigSchema.parse(config);
     expect(parsed.rate).toBe(10);
     expect(
-      pointsSystemConfigSchema.safeParse({ ...config, step: 0 }).success,
-    ).toBe(false);
+      pointsSystemConfigSchema.safeParse({ ...config, step: 0 }).error
+        ?.issues[0]?.message,
+    ).toBe("最小单位要在 0.01 到 100,000,000 之间");
     expect(
       pointsSystemConfigSchema.safeParse({
         ...config,

@@ -1,7 +1,6 @@
 // 私信通知 (docs/notification-design.md §4): someone's switches and what
 // was sent to them, 开放时提醒我 on a timed 红包, and 红包广场's 下一个红包
 // 开放时提醒我. Each flips at once and goes back if it was not saved.
-
 import type {
   MiniSettings,
   NoticeAdminStats,

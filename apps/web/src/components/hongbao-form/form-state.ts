@@ -527,12 +527,10 @@ export function cents(value: string): number | null {
 
 /** 报名上限: any positive whole number (contracts set no other cap). */
 function positiveInteger(value: string) {
-  const text = value.trim();
-  return (
-    /^\d+$/.test(text) &&
-    Number(text) >= 1 &&
-    Number.isSafeInteger(Number(text))
-  );
+  const text = ungroupDigits(value.trim());
+  if (!/^\d+$/.test(text)) return null;
+  const result = Number(text);
+  return result >= 1 && Number.isSafeInteger(result) ? result : null;
 }
 
 export function count(value: string) {
@@ -767,7 +765,7 @@ export function issuesOf(
         add("hb-draw-pool", `奖池要是 ${least} 的整数倍`);
       else if (total !== null && shares !== null && total < shares * step)
         add("hb-draw-pool", `奖池不够分：每个名额至少 ${least}`);
-      if (form.draw.limit.trim() && !positiveInteger(form.draw.limit))
+      if (form.draw.limit.trim() && positiveInteger(form.draw.limit) === null)
         add("hb-draw-limit", "报名上限要是正整数，或者留空不限");
       break;
     case "code": {
@@ -1222,9 +1220,7 @@ export function inputOf(
                 algorithm: algorithm(form.draw.algorithm),
                 totalAmount: pool,
                 count,
-                participantLimit: form.draw.limit.trim()
-                  ? Number(form.draw.limit)
-                  : null,
+                participantLimit: positiveInteger(form.draw.limit),
                 distributeFullPool: form.draw.fillPool,
                 ...(countdown ? { countdownSeconds: countdown } : {}),
               };

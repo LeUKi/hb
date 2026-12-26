@@ -97,5 +97,9 @@ describe("🐟额 amounts", () => {
     expect(ok({ maxUses: 2.5, days: 1 })).toBe(false);
     expect(ok({ maxUses: 5, days: 3 })).toBe(false);
     expect(ok({ maxUses: 5, days: 1, username: "x" })).toBe(false);
+    expect(
+      createInviteLinkSchema.safeParse({ maxUses: 1001, days: 1 }).error
+        ?.issues[0]?.message,
+    ).toBe("最多 1,000 个人");
   });
 });

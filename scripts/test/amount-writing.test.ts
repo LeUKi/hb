@@ -6,6 +6,7 @@ import {
   emptyForm,
   type FormState,
   inputOf,
+  issuesOf,
   plan,
 } from "../../apps/web/src/components/hongbao-form/form-state";
 import {
@@ -89,6 +90,27 @@ describe("发红包", () => {
       fixed: { ...base.fixed, unit: "1,000", count: "3" },
     });
     expect(inputOf(fixed, "").money).toMatchObject({ totalAmount: "3000.00" });
+  });
+
+  it("takes 报名上限 with separators, as the other counts", () => {
+    const base = emptyForm();
+    const draw = (limit: string) =>
+      form({
+        mode: "timed_draw",
+        draw: { ...base.draw, pool: "100", winners: "10", limit },
+      });
+    const wrong = (limit: string) =>
+      issuesOf(draw(limit)).some(({ field }) => field === "hb-draw-limit");
+    expect(wrong("1,200")).toBe(false);
+    expect(inputOf(draw(" 1,200 "), "").money).toMatchObject({
+      participantLimit: 1200,
+    });
+    expect(inputOf(draw(""), "").money).toMatchObject({
+      participantLimit: null,
+    });
+    // 1,2 groups nothing: asked again, never read as 12.
+    expect(wrong("1,2")).toBe(true);
+    expect(wrong("0")).toBe(true);
   });
 
   it("opens a saved one with plain digits in its boxes", () => {

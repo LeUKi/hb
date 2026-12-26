@@ -1175,16 +1175,21 @@ describe("私信通知's pace in 网站管理", () => {
       { anyGapSeconds: -1 },
       { linuxDoDailyCap: 1001 },
       { cloudflareMonthlyCap: 1.5 },
-    ])
-      expect(
-        (
-          await call("PATCH", "/admin/notifications/pace", owner, {
-            expectedVersion: version + 1,
-            ...valid,
-            ...wrong,
-          })
-        ).status,
-      ).toBe(400);
+    ]) {
+      const refused = await call("PATCH", "/admin/notifications/pace", owner, {
+        expectedVersion: version + 1,
+        ...valid,
+        ...wrong,
+      });
+      expect(refused.status).toBe(400);
+      // Long numbers with separators, as the page writes its ranges.
+      expect(refused.json).toMatchObject({
+        error: {
+          message:
+            "间隔要填 0 到 600 秒、0 到 3,600 秒的整数，额度要填 0 到 1,000 封、0 到 100,000 封的整数",
+        },
+      });
+    }
   });
 });
 

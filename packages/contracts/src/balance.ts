@@ -1,6 +1,7 @@
 // 🐟额 (docs/balance-design.md): LDC kept on this site, 1 🐟 to 1 LDC.
 // Amounts are whole cents (minor units) everywhere here, as in payments.ts.
 import { z } from "zod";
+import { formatCount } from "./amount";
 import type { CredentialVerification } from "./payments";
 import { moneySchema } from "./payments";
 
@@ -718,7 +719,7 @@ export const createInviteLinkSchema = z.strictObject({
     .min(1, "至少 1 个人")
     .max(
       BALANCE_LIMITS.inviteLinkMaxUses,
-      `最多 ${BALANCE_LIMITS.inviteLinkMaxUses} 个人`,
+      `最多 ${formatCount(BALANCE_LIMITS.inviteLinkMaxUses)} 个人`,
     )
     .nullable(),
   days: z.union([z.literal(1), z.literal(7), z.null()], {
