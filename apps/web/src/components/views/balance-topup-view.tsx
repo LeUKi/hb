@@ -114,7 +114,7 @@ function Topup({ user, id }: { user: SessionUser; id: string }) {
           <Panel className="flex flex-col gap-4 p-5">
             <div className="flex flex-wrap items-center justify-between gap-3">
               <p className="text-2xl font-semibold text-ink">
-                <Fish minor={topup.creditMinor} signed />
+                <Fish minor={topup.creditMinor} signed arrive />
               </p>
               <OrderMark
                 key={topup.id}

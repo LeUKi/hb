@@ -138,7 +138,7 @@ function Withdrawal({ user, id }: { user: SessionUser; id: string }) {
                     : "text-2xl font-semibold text-ink"
                 }
               >
-                <Fish minor={-withdrawal.debitMinor} signed />
+                <Fish minor={-withdrawal.debitMinor} signed arrive />
               </p>
               <OrderMark
                 key={withdrawal.id}
