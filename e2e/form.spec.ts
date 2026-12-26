@@ -8,6 +8,7 @@ import {
   type MerchantList,
 } from "../packages/contracts/src";
 import {
+  arrived,
   expectPath,
   haptics,
   identityButton,
@@ -401,17 +402,7 @@ test.describe("发红包", () => {
     await expect(code).toBeDisabled();
     await expect(code).toHaveAttribute("aria-busy", "true");
     await expect(code).toHaveClass(/loading-sheen/);
-    // The page has come up (docs/redesign/11-motion.md §2), sheen or not.
-    await code.evaluate(async (element) => {
-      const over = document
-        .getAnimations()
-        .filter(
-          (animation) =>
-            animation.effect?.getComputedTiming().iterations === 1 &&
-            (animation.effect as KeyframeEffect).target?.contains(element),
-        );
-      await Promise.all(over.map((animation) => animation.finished));
-    });
+    await arrived(page);
     const before = await code.boundingBox();
     release();
     await expect(code).toBeEnabled();

@@ -165,3 +165,21 @@ export const haptics = {
   warning: [24, 80, 24],
   error: [18, 45, 18, 45, 28],
 } as const;
+
+/**
+ * The page's parts have come up (docs/redesign/11-motion.md §2): what is
+ * measured, or closes at a scroll, waits for it. A click on a part still
+ * moving has Playwright scroll the page to it.
+ */
+export async function arrived(page: Page) {
+  await page.waitForFunction(() =>
+    document
+      .getAnimations()
+      .every(
+        (animation) =>
+          animation.playState === "finished" ||
+          !(animation instanceof CSSAnimation) ||
+          !animation.animationName.startsWith("arrive"),
+      ),
+  );
+}
