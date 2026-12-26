@@ -523,8 +523,8 @@ test.describe("打赏", () => {
     // The preview comes after the name and the buttons.
     const order = await page.evaluate(() => {
       const preview = document.querySelector(".tip-card");
-      const edit = [...document.querySelectorAll("button")].find(
-        (button) => button.textContent?.trim() === "编辑",
+      const edit = [...document.querySelectorAll("a")].find(
+        (link) => link.textContent?.trim() === "编辑",
       );
       return preview && edit
         ? edit.compareDocumentPosition(preview) &
@@ -611,6 +611,10 @@ test.describe("打赏", () => {
     await expect(tipCard(page)).toContainText(
       "你自己的打赏卡：点开看别人看到的样子",
     );
+    // On the page too: a narrow card has no room for it.
+    await expect(page.getByText(/^这是你自己的打赏卡/)).toHaveText(
+      "这是你自己的打赏卡，可以点开看别人看到的样子，不会真的打赏。",
+    );
     await tipCard(page)
       .getByRole("button", { name: /打赏 10 LDC/ })
       .click();
@@ -621,6 +625,16 @@ test.describe("打赏", () => {
       "这是你自己的打赏卡，不能打赏自己。别人到这一步会去 Credit 站付款。",
     );
     expect(posted).toBe(0);
+    // Stopped, it does not open, so nothing says it can be.
+    await mockCard(page, {
+      card: card({ active: false }),
+      viewer: signedInViewer({ own: true }),
+    });
+    await page.reload();
+    await expect(page.getByText(/^这是你自己的打赏卡/)).toHaveText(
+      "这是你自己的打赏卡。",
+    );
+    await expect(tipCard(page)).toContainText("这张打赏卡已停用");
   });
 
   test("作者没开通收款：别人看卡就写着暂时不能打赏，作者自己点进去看到原因", async ({
@@ -944,6 +958,27 @@ test.describe("打赏", () => {
       page.getByRole("button", { name: "新建打赏卡" }),
     ).toHaveAttribute("data-disabled", "true");
     await expect(page.getByText("已经用满，停用一张才能新建。")).toBeVisible();
+  });
+
+  test("我的打赏：停用的都是站长停用的，不说可以启用", async ({ page }) => {
+    const byAdmin = ownCard("def222", "旧的", {
+      active: false,
+      stoppedAt: Date.now(),
+      stoppedByAdmin: true,
+      stopReason: "一句话里有广告",
+    });
+    await mockMine(page, { cards: [byAdmin] });
+    await openApp(page, "/tips");
+    await expect(page.getByText("没有在用的打赏卡")).toBeVisible();
+    await expect(page.getByText("可以新建一张。")).toBeVisible();
+    // Opened at once: there is nothing else to see.
+    await expect(page.getByText("站长说：一句话里有广告")).toBeVisible();
+    const buttons = page.getByRole("group", { name: "旧的" });
+    await expect(buttons.getByRole("link", { name: "编辑" })).toHaveAttribute(
+      "href",
+      "/tips/def222",
+    );
+    await expect(buttons.getByRole("button", { name: "启用" })).toHaveCount(0);
   });
 
   test("停用一张卡：它收进“已停用”，焦点留在打赏卡这一节", async ({ page }) => {

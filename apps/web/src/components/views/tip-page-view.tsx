@@ -50,7 +50,14 @@ export function TipCardPageView({ code }: { code: string }) {
         <Page>
           <PageHeader
             title={`打赏 ${view.card.owner.displayName}`}
-            description={`@${view.card.owner.username} 的打赏卡`}
+            description={
+              !view.viewer.own
+                ? `@${view.card.owner.username} 的打赏卡`
+                : view.card.active && !view.viewer.paused
+                  ? "这是你自己的打赏卡，可以点开看别人看到的样子，不会真的打赏。"
+                  : // It takes nothing now and does not open: the card says why.
+                    "这是你自己的打赏卡。"
+            }
             actions={
               view.viewer.own ? (
                 <Button
@@ -71,12 +78,6 @@ export function TipCardPageView({ code }: { code: string }) {
               onChanged={() => void query.refetch()}
             />
           </div>
-          {/* On the card too, where there is room beside its button. */}
-          {view.viewer.own && (
-            <p className="px-1 text-center text-sm text-ink-3">
-              这是你自己的打赏卡。可以一步步点开看别人看到的样子，到付款那一步会停下，不会真的打赏。
-            </p>
-          )}
         </Page>
       )}
     </PageLoad>

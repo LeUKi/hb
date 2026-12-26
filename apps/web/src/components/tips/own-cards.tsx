@@ -14,6 +14,7 @@ import {
 } from "../../lib/tips";
 import { EmptyNote, PageSection, Panel } from "../page/page";
 import { Button } from "../ui/button";
+import { ButtonLink } from "../ui/button-link";
 import { CopyLabelButton } from "../ui/copy-button";
 import { ListItem, Reveal, Swap } from "../ui/reveal";
 import { radius, Squircle } from "../ui/squircle";
@@ -90,6 +91,8 @@ export function OwnCards({ user, data }: { user: SessionUser; data: MyTips }) {
   const active = data.cards.filter((card) => card.active);
   const stopped = data.cards.filter((card) => !card.active);
   const full = data.used >= data.limit;
+  // One the 站长 stopped is started again by the 站长 only.
+  const startable = stopped.some((card) => !card.stoppedByAdmin);
   const actions = useTipCardActions(user.id);
   const list = useRef<HTMLDivElement>(null);
   // 停用 and 启用 move a card away with the button just pressed: the focus
@@ -143,7 +146,11 @@ export function OwnCards({ user, data }: { user: SessionUser; data: MyTips }) {
     <PageSection
       title="打赏卡"
       // Why 新建打赏卡 and 启用 are grey.
-      description={full ? "已经用满，停用一张才能新建。" : undefined}
+      description={
+        full
+          ? `已经用满，停用一张才能新建${startable ? "或启用别的" : ""}。`
+          : undefined
+      }
       action={
         <span className="shrink-0 text-sm text-ink-3">
           用了 {data.used} 张，最多 {data.limit} 张
@@ -167,7 +174,11 @@ export function OwnCards({ user, data }: { user: SessionUser; data: MyTips }) {
             {active.length === 0 ? (
               <EmptyNote
                 title="没有在用的打赏卡"
-                text="启用下面停用的，或者新建一张。"
+                text={
+                  startable
+                    ? "启用下面停用的，或者新建一张。"
+                    : "可以新建一张。"
+                }
               />
             ) : previews ? (
               // Two columns only where each has room for a card at its
@@ -424,7 +435,12 @@ function CardButtons({
 }) {
   const navigate = useNavigate();
   return (
-    <div className="flex shrink-0 flex-wrap gap-2">
+    // biome-ignore lint/a11y/useSemanticElements: buttons, not a form's fields
+    <div
+      role="group"
+      aria-label={card.name}
+      className="flex shrink-0 flex-wrap gap-2"
+    >
       {card.active && (
         <CopyTextButton
           label="复制嵌入代码"
@@ -436,14 +452,16 @@ function CardButtons({
           )}
         />
       )}
-      <Button
-        size="xs"
-        onClick={() =>
+      <ButtonLink
+        href={`/tips/${card.code}`}
+        onGo={() =>
           void navigate({ to: "/tips/$code", params: { code: card.code } })
         }
+        variant="secondary"
+        size="xs"
       >
         编辑
-      </Button>
+      </ButtonLink>
       {card.active ? (
         <Button
           size="xs"

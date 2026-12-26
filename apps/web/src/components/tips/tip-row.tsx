@@ -1,5 +1,6 @@
 import type { Tip, TipMethod, TipStatus } from "@hb/contracts";
 import { useNavigate } from "@tanstack/react-router";
+import { useId } from "react";
 import { cn } from "../../lib/cn";
 import { MoneyRow } from "../page/money-row";
 import { Avatar } from "../ui/avatar";
@@ -63,6 +64,7 @@ export function TipRow({
   failure: string | null;
 }) {
   const navigate = useNavigate();
+  const messageId = useId();
   const out = tip.direction === "out";
   const who = tip.counterpart;
   const came = !out && tip.status === "done";
@@ -122,6 +124,7 @@ export function TipRow({
           <div className="flex flex-col gap-1 text-sm">
             <div className="flex items-start gap-3">
               <p
+                id={messageId}
                 className={cn(
                   "min-w-0 flex-1 transition-colors [overflow-wrap:anywhere]",
                   tip.messageHidden ? "text-ink-3" : "text-ink",
@@ -136,6 +139,7 @@ export function TipRow({
                   // Centred on the 留言's first line, its words at the edge.
                   className="-my-1.5 -mr-2.5 shrink-0"
                   aria-disabled={busy || undefined}
+                  aria-describedby={messageId}
                   onClick={onHide}
                 >
                   {hiding
