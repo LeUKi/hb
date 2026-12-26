@@ -9,7 +9,7 @@ import {
   type BalanceWithdrawal,
   CREDIT_VERIFY,
   type CreateWithdrawalInput,
-  formatAmount,
+  formatFullAmount,
   quoteWithdraw,
   type WithdrawalFailure,
   type WithdrawalWait,
@@ -270,7 +270,7 @@ export async function createWithdrawal(
     balanceError(
       400,
       "BALANCE_WITHDRAW_RANGE",
-      `一笔转出最多 ${formatAmount(settings.withdrawMaxMinor)} 🐟。`,
+      `一笔转出最多 ${formatFullAmount(settings.withdrawMaxMinor)} 🐟。`,
     );
   const recent = await env.DB.prepare(
     "SELECT COUNT(*) AS count FROM balance_withdrawals WHERE user_id=? AND created_at>?",
@@ -329,12 +329,12 @@ export async function createWithdrawal(
 
 /** Refuses a 转出 under 1 🐟 that is not all of 可用, saying which rule. */
 function allOrAtLeast(available: number, status: 400 | 409 = 400): never {
-  const least = formatAmount(BALANCE_LIMITS.withdrawMinMinor);
+  const least = formatFullAmount(BALANCE_LIMITS.withdrawMinMinor);
   return balanceError(
     status,
     "BALANCE_WITHDRAW_RANGE",
     available > 0 && available < BALANCE_LIMITS.withdrawMinMinor
-      ? `不到 ${least} 🐟 时只能全部转出，可用 ${formatAmount(available)} 🐟。`
+      ? `不到 ${least} 🐟 时只能全部转出，可用 ${formatFullAmount(available)} 🐟。`
       : `一笔转出至少 ${least} 🐟。`,
   );
 }

@@ -10,6 +10,7 @@ import {
   type BalanceTransferParty,
   type CheckoutBlock,
   type CreateCheckoutInput,
+  formatFullAmount,
 } from "@hb/contracts";
 import type { ApiBindings } from "../env";
 import { loadMerchantSecret } from "../payments/credentials";
@@ -253,7 +254,7 @@ export async function createCheckout(
     balanceError(
       400,
       "AMOUNT_OUT_OF_RANGE",
-      "付多少要在 1.00 到 2000.00 LDC 之间。",
+      `付多少要在 ${formatFullAmount(BALANCE_LIMITS.topupMinMinor)} 到 ${formatFullAmount(BALANCE_LIMITS.topupMaxMinor)} LDC 之间。`,
     );
   const { block, merchant } = await checkoutMerchant(env, recipient.id);
   if (block !== null) balanceError(409, "CHECKOUT_BLOCKED", blockText[block]);

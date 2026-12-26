@@ -8,7 +8,8 @@ import {
   ACTIVITY_LIMITS,
   DEADLINE_MAX_DAYS,
   emptyActivityInput,
-  formatAmount,
+  formatCount,
+  formatFullAmount,
   type LdcActivityInput,
   ldcRewardCount,
   type MiniSendField,
@@ -105,7 +106,7 @@ async function sourcesOf(
       text: !open
         ? NOT_OPEN
         : available > 0
-          ? `可用 ${formatAmount(available)} 🐟`
+          ? `可用 ${formatFullAmount(available)} 🐟`
           : "🐟额里没有可用的🐟",
       link: open ? { label: "去🐟额", to: "/balance" } : null,
       availableMinor: available,
@@ -291,7 +292,7 @@ function checkedValue(
       return Array.from(sent).length <= field.maxCharacters
         ? sent
         : invalidActivity(
-            `${field.label}最多 ${field.maxCharacters.toLocaleString("en")} 个字`,
+            `${field.label}最多 ${formatCount(field.maxCharacters)} 个字`,
           );
     case "number":
       return typeof sent === "number" && sent >= field.min && sent <= field.max
@@ -473,7 +474,7 @@ async function requireOpenable(
   const capped = shareCapProblem(activity);
   if (capped)
     invalidActivity(
-      `在小程序里，每份最多 ${formatAmount(capped.cap)} LDC。要发更多，请到红包站发。`,
+      `在小程序里，每份最多 ${formatFullAmount(capped.cap)} LDC。要发更多，请到红包站发。`,
     );
   const checked = newActivityInputSchema.safeParse(activity);
   if (!checked.success)

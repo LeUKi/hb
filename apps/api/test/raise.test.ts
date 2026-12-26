@@ -388,7 +388,7 @@ describe("what a 加注 takes and adds", () => {
       { kind: "shares", count: 1, amount: "5.00" },
       400,
       "RAISE_TOO_MANY_SHARES",
-      "这个红包已经有 1000 份，不能再加名额。",
+      "这个红包已经有 1,000 份，不能再加名额。",
     );
   });
 });
@@ -556,7 +556,7 @@ describe("a 加注 that is not taken", () => {
       { kind: "shares", count: 997, amount: "20.00" },
       400,
       "RAISE_TOO_MANY_SHARES",
-      "一个红包最多 1000 份，现在最多还能加 996 份。",
+      "一个红包最多 1,000 份，现在最多还能加 996 份。",
     );
     const draw = await opened(author, MONEY.draw("10.00", 3));
     await refused(

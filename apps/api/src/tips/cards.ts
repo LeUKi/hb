@@ -3,6 +3,7 @@
 import {
   amountToMinor,
   type BalanceSettings,
+  formatFullAmount,
   normalizeTopicLink,
   type PublicTipCard,
   TIP_LIMITS,
@@ -107,7 +108,7 @@ function columnsOf(input: TipCardInput) {
       tipError(
         400,
         "TIP_AMOUNT_OUT_OF_RANGE",
-        "每个数额要在 1.00 到 2000.00 LDC 之间。",
+        `每个数额要在 ${formatFullAmount(TIP_LIMITS.amountMinMinor)} 到 ${formatFullAmount(TIP_LIMITS.amountMaxMinor)} LDC 之间。`,
       );
     return { amountMinor, label: item.label };
   });
@@ -127,7 +128,7 @@ function columnsOf(input: TipCardInput) {
       tipError(
         400,
         "TIP_GOAL_OUT_OF_RANGE",
-        "目标要在 1.00 到 100000.00 LDC 之间。",
+        `目标要在 ${formatFullAmount(TIP_LIMITS.amountMinMinor)} 到 ${formatFullAmount(TIP_LIMITS.goalMaxMinor)} LDC 之间。`,
       );
   }
   let link: {

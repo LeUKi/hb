@@ -1,6 +1,8 @@
 // What 🐟额 PLUS adds (docs/balance-design.md §13), written only here and
 // sent only to those who may read it (plus.ts, the invitation's page).
 
+import { formatCount } from "@hb/contracts";
+
 export type PlusFeature = { name: string; text: string };
 
 /** PLUS's numbers from 判定器设置. */
@@ -43,7 +45,7 @@ export function plusFeatures(
       ? [
           {
             name: "发红包",
-            text: `每周能发 ${weeklyShares.toLocaleString("en-US")} 份`,
+            text: `每周能发 ${formatCount(weeklyShares)} 份`,
           },
         ]
       : []),

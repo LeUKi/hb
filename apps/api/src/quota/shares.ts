@@ -6,6 +6,7 @@
 import {
   chargedShares,
   DEADLINE_MAX_MS,
+  formatCount,
   SHARE_BASE_MS,
   startOfBeijingWeek,
 } from "@hb/contracts";
@@ -87,11 +88,9 @@ export function weekName(weekAt: number, now = Date.now()) {
   return `${monday.getUTCMonth() + 1} 月 ${monday.getUTCDate()} 日那周`;
 }
 
-const count = (value: number) => value.toLocaleString("en-US");
-
 /** 本周还能发 400 份, to be followed by what it is not enough for. */
 const roomText = (room: Room) =>
-  `${weekName(room.weekAt)}还能发 ${count(room.total)} 份`;
+  `${weekName(room.weekAt)}还能发 ${formatCount(room.total)} 份`;
 
 export type ShareTake = {
   userId: string;
@@ -131,8 +130,8 @@ export const tooFewShares = (
     409,
     "SHARE_QUOTA_INSUFFICIENT",
     take.raiseId
-      ? `你${roomText(room)}，不够加 ${count(units)} 份。${kept}`
-      : `${roomText(room)}，这个红包要 ${count(units)} 份，${kept}`,
+      ? `你${roomText(room)}，不够加 ${formatCount(units)} 份。${kept}`
+      : `${roomText(room)}，这个红包要 ${formatCount(units)} 份，${kept}`,
   );
 
 /** The writes of a take there is room for: the week's first, then 额度包. */

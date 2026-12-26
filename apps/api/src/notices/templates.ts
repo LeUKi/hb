@@ -3,6 +3,7 @@
 
 import {
   encodeActivityEmoji,
+  formatCount,
   MINI_APP_HONGBAO_PARAM,
   PAYOUT_FUNDS_WAIT_DAYS,
 } from "@hb/contracts";
@@ -77,7 +78,7 @@ export function payoutStuck(
     subject: subjectOf(`${name}奖励发放暂停：今日额度已用完`),
     body: bodyOf(
       [
-        `${name}已有 ${input.waiting} 人领取，你在 Credit 站今日的发放额度已用完，奖励暂未发放。系统将于明日 0 点后自动继续发放。这个红包只提醒这一次。`,
+        `${name}已有 ${formatCount(input.waiting)} 人领取，你在 Credit 站今日的发放额度已用完，奖励暂未发放。系统将于明日 0 点后自动继续发放。这个红包只提醒这一次。`,
       ],
       { label: "查看红包", url: hongbaoUrl(env, input.activityId) },
       off(env),
@@ -97,7 +98,7 @@ export function payoutWaiting(
     subject: subjectOf("奖励发放暂停：Credit 余额不足"),
     body: bodyOf(
       [
-        `你用 LDC 商户发的红包有 ${input.payments} 笔奖励（共 ${input.amount}）因你的 Credit 余额不足暂未发放，这些红包的新领取也已暂停。补足余额后，系统将自动继续发放；未发放的奖励全部发出后，领取自动恢复。`,
+        `你用 LDC 商户发的红包有 ${formatCount(input.payments)} 笔奖励（共 ${input.amount}）因你的 Credit 余额不足暂未发放，这些红包的新领取也已暂停。补足余额后，系统将自动继续发放；未发放的奖励全部发出后，领取自动恢复。`,
         `系统将自动重试至 ${timeOf(input.stopAt)}；届时仍未成功，未发放的奖励将终止发放，用这个商户发的进行中红包也将结束。`,
       ],
       { label: "付款记录", url: `${originOf(env)}/payments` },
@@ -131,13 +132,13 @@ export function payoutKey(
     .join("");
   const which =
     input.titles.length > KEY_TITLES
-      ? `${named}等 ${input.titles.length} 个红包`
+      ? `${named}等 ${formatCount(input.titles.length)} 个红包`
       : named;
   return {
     subject: subjectOf("奖励发放暂停：商户密钥失效"),
     body: bodyOf(
       [
-        `你的 LDC 商户${nameOf(input.label, "“", "”")}的密钥没有通过 Credit 站的检查，${which}有 ${input.payments} 笔奖励（共 ${input.amount}）暂未发放。`,
+        `你的 LDC 商户${nameOf(input.label, "“", "”")}的密钥没有通过 Credit 站的检查，${which}有 ${formatCount(input.payments)} 笔奖励（共 ${input.amount}）暂未发放。`,
         "更新密钥并通过检查后，系统将自动继续发放。密钥恢复之前不再提醒。",
       ],
       {
@@ -165,13 +166,13 @@ export function payoutStopped(
 ): Notice {
   const which =
     input.activities > 1
-      ? `${nameOf(input.firstTitle)}等 ${input.activities} 个红包`
+      ? `${nameOf(input.firstTitle)}等 ${formatCount(input.activities)} 个红包`
       : nameOf(input.firstTitle);
   return {
     subject: subjectOf("奖励发放已终止：Credit 余额不足"),
     body: bodyOf(
       [
-        `你的 Credit 余额不足已持续 ${PAYOUT_FUNDS_WAIT_DAYS} 天，${which}中 ${input.payments} 笔奖励（共 ${input.amount}）的发放已终止，不再重试。用这个商户发的进行中红包已结束。`,
+        `你的 Credit 余额不足已持续 ${PAYOUT_FUNDS_WAIT_DAYS} 天，${which}中 ${formatCount(input.payments)} 笔奖励（共 ${input.amount}）的发放已终止，不再重试。用这个商户发的进行中红包已结束。`,
       ],
       { label: "付款记录", url: `${originOf(env)}/payments` },
       off(env),

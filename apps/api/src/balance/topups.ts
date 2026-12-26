@@ -7,6 +7,7 @@ import {
   BALANCE_LIMITS,
   type BalanceTopup,
   type CreateTopupInput,
+  formatFullAmount,
   quoteTopup,
   type TopupTrouble,
 } from "@hb/contracts";
@@ -187,7 +188,7 @@ export async function createTopup(
     balanceError(
       400,
       "BALANCE_TOPUP_RANGE",
-      "Credit 扣除要在 1.00 到 2000.00 LDC 之间。",
+      `Credit 扣除要在 ${formatFullAmount(BALANCE_LIMITS.topupMinMinor)} 到 ${formatFullAmount(BALANCE_LIMITS.topupMaxMinor)} LDC 之间。`,
     );
 
   const id = crypto.randomUUID();

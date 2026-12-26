@@ -3,7 +3,8 @@
 // one write.
 import {
   type BuySharePackInput,
-  formatAmount,
+  formatCount,
+  formatFullAmount,
   SCHEDULE_MAX_LEAD_MS,
   type ShareQuota,
   sharePackChoice,
@@ -142,7 +143,7 @@ export async function buySharePack(
     new ActivityError(
       409,
       "BALANCE_INSUFFICIENT",
-      `🐟额可用只有 ${formatAmount(Math.max(0, availableMinor))} 🐟，不够付。没有扣款。`,
+      `🐟额可用只有 ${formatFullAmount(Math.max(0, availableMinor))} 🐟，不够付。没有扣款。`,
     );
   if (account.availableMinor < choice.amountMinor)
     throw short(account.availableMinor);
@@ -165,7 +166,7 @@ export async function buySharePack(
         choice.amountMinor,
         input.requestId,
         digest,
-        `发红包的额度包 ${choice.shares.toLocaleString("en-US")} 份`,
+        `发红包的额度包 ${formatCount(choice.shares)} 份`,
         now,
         platform.author_id,
       ),

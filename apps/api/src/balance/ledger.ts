@@ -9,7 +9,7 @@ import {
   type BalanceTopup,
   type BalanceTransfer,
   type BalanceWithdrawal,
-  formatAmount,
+  formatFullAmount,
   type OwnerAdjustmentInput,
 } from "@hb/contracts";
 import { ActivityError } from "../activities/errors";
@@ -497,7 +497,7 @@ export async function adjustOwnBalance(
     balanceError(
       400,
       "OWNER_ADJUSTMENT_TOO_LARGE",
-      `一次最多 ${formatAmount(BALANCE_LIMITS.ownerAdjustMaxMinor)} 🐟。`,
+      `一次最多 ${formatFullAmount(BALANCE_LIMITS.ownerAdjustMaxMinor)} 🐟。`,
     );
   return writeAdjustment(
     env,
@@ -599,7 +599,7 @@ async function writeAdjustment(
       balanceError(
         409,
         "BALANCE_INSUFFICIENT",
-        `可用只有 ${formatAmount(Math.max(0, availableMinor))} 🐟，最多扣回这么多。`,
+        `可用只有 ${formatFullAmount(Math.max(0, availableMinor))} 🐟，最多扣回这么多。`,
       );
     }
   }

@@ -12,6 +12,7 @@ import {
   type BalanceTransferParty,
   type BalanceTransferRef,
   formatAmount,
+  formatFullAmount,
   quoteWithdraw,
   type TransferDestination,
   type TransferPurpose,
@@ -268,7 +269,7 @@ async function checkTransfer(
       balanceError(
         400,
         "AMOUNT_OUT_OF_RANGE",
-        `发到 Credit 至少 ${formatAmount(BALANCE_LIMITS.withdrawMinMinor)} 🐟，单笔不超过 ${formatAmount(settings.withdrawMaxMinor)} 🐟`,
+        `发到 Credit 至少 ${formatFullAmount(BALANCE_LIMITS.withdrawMinMinor)} 🐟，单笔不超过 ${formatFullAmount(settings.withdrawMaxMinor)} 🐟`,
       );
     platform = await readPlatformAppRow(env);
     if (!platform)

@@ -437,7 +437,7 @@ describe("转账 through 对方的收银台", () => {
     for (const amount of ["0.99", "2000.01"])
       expect(code(await send(payer, friend, amount))).toMatchObject({
         code: "AMOUNT_OUT_OF_RANGE",
-        message: "付多少要在 1.00 到 2000.00 LDC 之间。",
+        message: "付多少要在 1.00 到 2,000.00 LDC 之间。",
       });
     expect(
       code(

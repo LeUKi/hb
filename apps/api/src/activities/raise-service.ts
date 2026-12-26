@@ -7,7 +7,8 @@ import {
   ACTIVITY_LIMITS,
   amountToMinor,
   bytesToHex,
-  formatAmount,
+  formatCount,
+  formatFullAmount,
   type LdcActivityInput,
   type LdcMoney,
   ldcTotalMinor,
@@ -298,8 +299,8 @@ function sharesPlan(
       400,
       "RAISE_TOO_MANY_SHARES",
       room > 0
-        ? `一个红包最多 ${ACTIVITY_LIMITS.rewards} 份，现在最多还能加 ${room} 份。`
-        : `这个红包已经有 ${ACTIVITY_LIMITS.rewards} 份，不能再加名额。`,
+        ? `一个红包最多 ${formatCount(ACTIVITY_LIMITS.rewards)} 份，现在最多还能加 ${room} 份。`
+        : `这个红包已经有 ${formatCount(ACTIVITY_LIMITS.rewards)} 份，不能再加名额。`,
     );
   const asked = amounts
     ? amounts.reduce((sum, amount) => sum + amount, 0)
@@ -324,13 +325,13 @@ function sharesPlan(
     shares: shareCount,
   });
   if (asked < least) {
-    const average = formatAmount(Math.round(totalMinor / row.totalCount));
+    const average = formatFullAmount(Math.round(totalMinor / row.totalCount));
     refuse(
       400,
       "RAISE_SHARES_TOO_SMALL",
       money.mode === "timed_draw"
-        ? `现在平均每个名额 ${average} LDC，加 ${shareCount} 个至少要 ${formatAmount(least)} 🐟。`
-        : `现在平均每份 ${average} LDC，加 ${shareCount} 份至少要 ${formatAmount(least)} 🐟。`,
+        ? `现在平均每个名额 ${average} LDC，加 ${shareCount} 个至少要 ${formatFullAmount(least)} 🐟。`
+        : `现在平均每份 ${average} LDC，加 ${shareCount} 份至少要 ${formatFullAmount(least)} 🐟。`,
     );
   }
   return { ...nothingAdded, amountMinor: asked, shareCount, amounts };
@@ -348,7 +349,7 @@ function planOf(env: ApiBindings, facts: Facts, input: RaiseInput) {
     refuse(
       409,
       "BALANCE_INSUFFICIENT",
-      `🐟额可用只有 ${formatAmount(Math.max(0, facts.availableMinor))} 🐟，不够这笔加注。`,
+      `🐟额可用只有 ${formatFullAmount(Math.max(0, facts.availableMinor))} 🐟，不够这笔加注。`,
     );
   return { row, money, plan };
 }
