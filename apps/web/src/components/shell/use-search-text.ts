@@ -1,6 +1,5 @@
 import { useRouter } from "@tanstack/react-router";
 import { type CompositionEvent, useEffect, useRef, useState } from "react";
-import { useSettled } from "../views/admin/admin-frame";
 
 /**
  * What a list is searched for (红包记录, 付款记录, 判定记录, 发放记录), kept
@@ -26,11 +25,19 @@ export function useSearchText(
   const [words, setWords] = useState(typed);
   const composing = useRef(false);
   const text = words.trim();
-  const paused = useSettled(text);
-  // Emptied, at once: the whole list is wanted back.
-  const q = text === "" ? "" : paused;
-  // One that came in the address keeps its box, emptied too.
-  const [came] = useState(typed !== "");
+  // What it was once typing paused. Emptied, at once: the whole list is
+  // wanted back, and what is typed next is not the old search again.
+  const [q, setQ] = useState(text);
+  if (text === "" && q !== "") setQ("");
+  useEffect(() => {
+    if (text === "") return;
+    const timer = window.setTimeout(() => setQ(text), 300);
+    return () => window.clearTimeout(timer);
+  }, [text]);
+  // One that came in the address, or has been searched in, keeps its box,
+  // emptied too: it never closes under who is typing in it.
+  const [came, setCame] = useState(q !== "");
+  if (q !== "" && !came) setCame(true);
   // Written once typing pauses, so not over the page gone to meanwhile: a
   // page that is leaving stays mounted for a moment.
   const [page] = useState(() => router.history.location.pathname);

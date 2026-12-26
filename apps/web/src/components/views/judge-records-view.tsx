@@ -692,6 +692,7 @@ export function JudgeRecordsView({
     polls: false,
   });
   const [person, setPerson] = useState<Opened | null>(null);
+  const switcher = useRef<HTMLDivElement>(null);
   const timelineList = useQueryLazyList({
     hasNextPage: timeline.hasNextPage,
     isFetchingNextPage: timeline.isFetchingNextPage,
@@ -760,16 +761,18 @@ export function JudgeRecordsView({
               />
             </Panel>
             <div className="flex flex-col gap-3">
-              <Segmented
-                label="判定记录分类"
-                value={tab}
-                onChange={setTab}
-                options={[
-                  { value: "timeline", label: "时间线" },
-                  { value: "people", label: "按人" },
-                  { value: "content", label: "按内容" },
-                ]}
-              />
+              <div ref={switcher}>
+                <Segmented
+                  label="判定记录分类"
+                  value={tab}
+                  onChange={setTab}
+                  options={[
+                    { value: "timeline", label: "时间线" },
+                    { value: "people", label: "按人" },
+                    { value: "content", label: "按内容" },
+                  ]}
+                />
+              </div>
               <Reveal show={tab === "timeline"}>
                 <Segmented
                   size="sm"
@@ -782,7 +785,15 @@ export function JudgeRecordsView({
               <Reveal show={tab === "people"}>
                 <div className="flex flex-wrap items-center gap-2">
                   {(facts.data.people > SEARCHED || search.came) && (
-                    <ListSearch search={search} label="搜昵称或用户名" />
+                    <ListSearch
+                      search={search}
+                      label="搜昵称或用户名"
+                      found={
+                        people.isPlaceholderData || people.hasNextPage
+                          ? null
+                          : people.data && peopleRows.length
+                      }
+                    />
                   )}
                   <Segmented
                     size="sm"
@@ -826,6 +837,10 @@ export function JudgeRecordsView({
                       onClick={() => {
                         setSort("claimed");
                         setTab("people");
+                        // The button goes with 时间线: on to 按人.
+                        switcher.current
+                          ?.querySelectorAll<HTMLElement>("[data-segment]")[1]
+                          ?.focus();
                       }}
                       className="text-accent-ink hover:underline"
                     >

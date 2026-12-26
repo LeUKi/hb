@@ -2260,7 +2260,7 @@ test.describe("代码判定红包", () => {
       },
     ]);
     await openApp(page, "/history?tab=joined");
-    const row = page.getByRole("button", { name: new RegExp(title) });
+    const row = page.getByRole("link", { name: new RegExp(title) });
     await expect(row).toContainText("小满的红包 · 代码判定领取");
     await expect(row.locator(".mini-lacquer")).toHaveCount(1);
     await expect(row).toContainText("+0.30");

@@ -384,7 +384,8 @@ function NoteLink({ href, children }: { href: string; children: ReactNode }) {
         onLinkClick(event, () => void router.navigate({ href }))
       }
       // Breaks only where a <wbr> says, and never before the arrow.
-      className="whitespace-nowrap text-accent-ink hover:underline"
+      // Taller to press than it looks.
+      className="py-1.5 whitespace-nowrap text-accent-ink hover:underline"
     >
       {children}
       <ChevronRight

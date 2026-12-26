@@ -897,7 +897,7 @@ test.describe("🐟额", () => {
     await expect(received.getByText("从哪转")).toHaveCount(0);
     await expect(
       received.getByRole("link", { name: "我的打赏" }),
-    ).toHaveAttribute("href", "/tips?range=all&method=balance");
+    ).toHaveAttribute("href", "/tips?range=all&method=balance#records");
     await received.getByRole("button", { name: "关闭" }).click();
     await expect(received).toHaveCount(0);
     expect(new URL(page.url()).searchParams.has("transfer")).toBe(false);

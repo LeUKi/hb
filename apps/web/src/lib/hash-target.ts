@@ -1,6 +1,9 @@
 import { useLocation } from "@tanstack/react-router";
 import { useEffect } from "react";
 
+/** The entries that have been placed: Back to one finds it as it was left. */
+const placed = new Set<string>();
+
 /**
  * A link to a section of a page that reads its data first (/me#me-…,
  * /points/:id#my-key): the router scrolls before the section exists, so
@@ -10,10 +13,16 @@ import { useEffect } from "react";
  * `start`: a long section, from its title down (/tips#records).
  */
 export function useHashTarget(block: "center" | "start" = "center") {
-  const id = useLocation().hash.replace(/^#/, "");
+  const { hash, state } = useLocation();
+  const id = hash.replace(/^#/, "");
+  const key = (state as { __TSR_key?: string }).__TSR_key ?? "";
   useEffect(() => {
-    if (!id) return;
-    const show = (element: HTMLElement) => element.scrollIntoView({ block });
+    // Back to it: the page keeps its own place (view-stage.tsx).
+    if (!id || placed.has(key)) return;
+    const show = (element: HTMLElement) => {
+      if (key) placed.add(key);
+      element.scrollIntoView({ block });
+    };
     const there = document.getElementById(id);
     if (there) {
       show(there);
@@ -31,5 +40,5 @@ export function useHashTarget(block: "center" | "start" = "center") {
       observer.disconnect();
       window.clearTimeout(timer);
     };
-  }, [id, block]);
+  }, [id, block, key]);
 }

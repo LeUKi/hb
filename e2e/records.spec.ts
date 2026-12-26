@@ -805,6 +805,8 @@ test.describe("红包记录的搜索", () => {
       page.getByRole("button", { name: /^全部\s*2$/ }),
     ).toBeVisible();
     await expect(page).toHaveURL(new RegExp(`q=${encodeURIComponent("周末")}`));
+    // How many: at the list's end, and said to a screen reader.
+    await expect(page.getByText("找到 2 个")).toHaveCount(2);
     // Letters on their way to 汉字 are not searched for.
     await box.dispatchEvent("compositionstart");
     await box.fill("周末ju");
@@ -832,6 +834,26 @@ test.describe("红包记录的搜索", () => {
     await box.fill("");
     await expect(rowsShown).toHaveCount(3);
     await expect(page).not.toHaveURL(/q=/);
+    // Searched for here, it stays on 我参与的 too, whose 20 have none: also
+    // emptied, with who is typing still in it. What comes next is not the
+    // old words again.
+    await box.fill("周末");
+    await expect(rowsShown).toHaveCount(2);
+    await page.getByRole("button", { name: /我参与的/ }).click();
+    await expect(page.getByRole("link", { name: /读书会红包/ })).toBeVisible();
+    await box.click();
+    await box.fill("");
+    await expect(page).not.toHaveURL(/q=/);
+    await page.waitForTimeout(400);
+    await expect(box).toBeFocused();
+    await page.getByRole("button", { name: /我发的/ }).click();
+    await expect(rowsShown).toHaveCount(3);
+    asked.length = 0;
+    await box.fill("猜数");
+    await expect(rowsShown).toHaveCount(1);
+    expect(asked.filter((words) => words !== "")).toEqual(["猜数"]);
+    await box.fill("");
+    await expect(rowsShown).toHaveCount(3);
     // Typed, and a 红包 opened before it was searched for: its page's address
     // gets none of it. Its row is found first: 0.3 s on, the list has gone.
     const row = await page

@@ -124,7 +124,8 @@ function SpanCell({
             <button
               type="button"
               onClick={onFailed}
-              className="flex text-left text-ink underline-offset-2 hover:underline"
+              // Taller to press than it looks.
+              className="-my-1.5 flex py-1.5 text-left text-ink underline-offset-2 hover:underline"
             >
               {failed}
               <ChevronRight

@@ -150,7 +150,11 @@ export function WithdrawDialog({
               ? null
               : Math.min(availableMinor, settings.withdrawMaxMinor)
           }
-          onFill={setOwn}
+          onFill={(amount) => {
+            setOwn(amount);
+            // Under 1 🐟 the button goes as it is pressed: on to the box.
+            if (allOnly) document.getElementById(inputId)?.focus();
+          }}
         >
           {availableMinor <= 0
             ? "现在没有可以转出的🐟"

@@ -107,7 +107,7 @@ export function todosOf({
       .map((activity) => ({
         key: `schedule:${activity.id}`,
         icon: CalendarClock,
-        tone: "warning" as const,
+        tone: "danger" as const,
         name: activity.title,
         title: "定时开放没有成功",
         // As its own page says it (author-tools.tsx).
@@ -123,7 +123,7 @@ export function todosOf({
       .map(({ system }) => ({
         key: `points:${system.id}`,
         icon: PointsMark,
-        tone: "warning" as const,
+        tone: "danger" as const,
         name: system.name,
         title: "的密钥无效",
         text: "更换以后才能继续用它发红包。",

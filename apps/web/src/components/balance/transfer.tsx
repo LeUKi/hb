@@ -889,7 +889,7 @@ export function TransferDetailDialog({
   const failed = !transfer && !missing && query.isError && !query.isFetching;
   const tips =
     transfer?.purpose === "tip"
-      ? `/tips?${transfer.direction === "out" ? "tab=out&" : ""}range=all&method=balance`
+      ? `/tips?${transfer.direction === "out" ? "tab=out&" : ""}range=all&method=balance#records`
       : null;
   const again = transfer && onTransfer ? againPrefill(transfer) : null;
   const retry = transfer?.status === "not_sent" && again?.amount !== undefined;

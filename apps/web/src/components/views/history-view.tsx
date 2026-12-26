@@ -71,6 +71,7 @@ function JoinedRow({ item }: { item: JoinedRecord }) {
     <ListItem>
       <JoinedRowButton
         item={item}
+        href={activityPath(item.activityId)}
         onOpen={() => void leaveTo({ to: "activity", id: item.activityId })}
       />
     </ListItem>
@@ -354,7 +355,6 @@ function History({ user }: { user: SessionUser }) {
             show={
               tab !== "raised" &&
               (search.came ||
-                search.q !== "" ||
                 ((tab === "sent"
                   ? totals?.initiatedCount
                   : totals?.participatedCount) ?? 0) > SEARCH_ABOVE)
@@ -367,6 +367,13 @@ function History({ user }: { user: SessionUser }) {
                 lined === "joined"
                   ? "搜索标题、红包作者或红包链接"
                   : "搜索标题或红包链接"
+              }
+              found={
+                query.data && !query.isPlaceholderData
+                  ? tab === "sent"
+                    ? sentTotal
+                    : joinedTotal
+                  : null
               }
             />
           </Reveal>
@@ -407,7 +414,8 @@ function History({ user }: { user: SessionUser }) {
                   </AnimatePresence>
                 </Panel>
                 <LazyListEnd
-                  list={list}
+                  // A search always says how many it found.
+                  list={sentSearch ? { ...list, paged: true } : list}
                   done={`${sentSearch ? "找到" : "共"} ${sentTotal} 个`}
                 />
               </>
@@ -456,7 +464,7 @@ function History({ user }: { user: SessionUser }) {
                 </AnimatePresence>
               </Panel>
               <LazyListEnd
-                list={list}
+                list={joinedSearch ? { ...list, paged: true } : list}
                 done={`${joinedSearch ? "找到" : "共"} ${joinedTotal} 个`}
               />
             </>

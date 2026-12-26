@@ -1,5 +1,6 @@
 import { ChevronRight } from "lucide-react";
 import { cn } from "../../lib/cn";
+import { onLinkClick } from "../../lib/link-click";
 import { payoutLabel } from "../../lib/payment-display";
 import { payoutWait } from "../../lib/payout-wait";
 import type { JoinedRecord } from "../../lib/record-shapes";
@@ -12,13 +13,16 @@ import { MiniEnvelope } from "../ui/mini-envelope";
 import { radius, Squircle } from "../ui/squircle";
 import { type ChipTone, StatusChip } from "../ui/status-chip";
 
-/** One of 我参与的, whole a button: 红包记录, and the 社区小程序's home. */
+/** One of 我参与的, pressed whole: 红包记录, and the 社区小程序's home. */
 export function JoinedRowButton({
   item,
+  href,
   onOpen,
   dense = false,
 }: {
   item: JoinedRecord;
+  /** The 红包's address here: the row is a real link then. */
+  href?: string;
   onOpen: () => void;
   /** Two lines, for a short list among others (the 社区小程序's home). */
   dense?: boolean;
@@ -104,64 +108,77 @@ export function JoinedRowButton({
         </button>
       </Squircle>
     );
-  return (
-    <Squircle radius={radius.row}>
-      <button
-        type="button"
-        onClick={onOpen}
-        className="grid w-full gap-1 p-3 text-left transition-colors hover:bg-fill-2"
-      >
-        <span className="flex min-w-0 items-center gap-3.5">
-          <MiniEnvelope ended={item.ended} code={item.code} />
-          <span className="grid min-w-0 flex-1 gap-0.5">
-            <span className="flex min-w-0 items-center justify-between gap-3">
-              <span className="truncate text-base font-medium text-ink">
-                {item.title}
-              </span>
-              {compact && amount}
+  const className =
+    "grid w-full gap-1 p-3 text-left transition-colors hover:bg-fill-2";
+  const inside = (
+    <>
+      <span className="flex min-w-0 items-center gap-3.5">
+        <MiniEnvelope ended={item.ended} code={item.code} />
+        <span className="grid min-w-0 flex-1 gap-0.5">
+          <span className="flex min-w-0 items-center justify-between gap-3">
+            <span className="truncate text-base font-medium text-ink">
+              {item.title}
             </span>
-            <span className="line-clamp-2 text-sm text-ink-2 [overflow-wrap:anywhere]">
-              {item.author}的红包 ·{" "}
-              <span className={item.password ? undefined : "inline-block"}>
-                {how}
-              </span>
-            </span>
-            <span className="flex min-w-0 items-center justify-between gap-2">
-              <span className="text-xs text-ink-3 tabular-nums">
-                <span className="inline-block">
-                  {drawing && item.drawAt !== undefined
-                    ? openingLabel(item.drawAt)
-                    : clockLabel(item.at)}
-                </span>{" "}
-                <span className="inline-block">{drawing ? "开奖" : verb}</span>
-              </span>
-              {compact && state}
+            {compact && amount}
+          </span>
+          <span className="line-clamp-2 text-sm text-ink-2 [overflow-wrap:anywhere]">
+            {item.author}的红包 ·{" "}
+            <span className={item.password ? undefined : "inline-block"}>
+              {how}
             </span>
           </span>
-          {!compact && (
-            <span className="grid shrink-0 justify-items-end gap-1">
-              {amount}
-              {state}
+          <span className="flex min-w-0 items-center justify-between gap-2">
+            <span className="text-xs text-ink-3 tabular-nums">
+              <span className="inline-block">
+                {drawing && item.drawAt !== undefined
+                  ? openingLabel(item.drawAt)
+                  : clockLabel(item.at)}
+              </span>{" "}
+              <span className="inline-block">{drawing ? "开奖" : verb}</span>
             </span>
-          )}
-          <ChevronRight
-            className="size-5 shrink-0 text-ink-3"
-            aria-hidden="true"
-          />
+            {compact && state}
+          </span>
         </span>
-        {/* Why it has not arrived: whole, from the title's edge to the end. */}
-        {wait && (
-          <span
-            className={cn(
-              // Broken between its phrases, a date never in two.
-              "pl-14.5 text-xs text-pretty break-keep tabular-nums [overflow-wrap:anywhere]",
-              wait.tone === "warning" ? "text-warning" : "text-ink-3",
-            )}
-          >
-            {wait.text}
+        {!compact && (
+          <span className="grid shrink-0 justify-items-end gap-1">
+            {amount}
+            {state}
           </span>
         )}
-      </button>
+        <ChevronRight
+          className="size-5 shrink-0 text-ink-3"
+          aria-hidden="true"
+        />
+      </span>
+      {/* Why it has not arrived: whole, from the title's edge to the end. */}
+      {wait && (
+        <span
+          className={cn(
+            // Broken between its phrases, a date never in two.
+            "pl-14.5 text-xs text-pretty break-keep tabular-nums [overflow-wrap:anywhere]",
+            wait.tone === "warning" ? "text-warning" : "text-ink-3",
+          )}
+        >
+          {wait.text}
+        </span>
+      )}
+    </>
+  );
+  return (
+    <Squircle radius={radius.row}>
+      {href ? (
+        <a
+          href={href}
+          onClick={(event) => onLinkClick(event, onOpen)}
+          className={className}
+        >
+          {inside}
+        </a>
+      ) : (
+        <button type="button" onClick={onOpen} className={className}>
+          {inside}
+        </button>
+      )}
     </Squircle>
   );
 }

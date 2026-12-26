@@ -95,7 +95,7 @@ function PaymentRow({
       title={
         <span className="flex flex-wrap items-baseline gap-x-1.5">
           <span className="max-w-full truncate">{recipient.displayName}</span>
-          <span className="max-w-full truncate text-xs text-ink-3">
+          <span className="max-w-full whitespace-normal text-xs text-ink-3 [overflow-wrap:anywhere]">
             @{recipient.username}
           </span>
         </span>
@@ -595,6 +595,7 @@ function Payments({
                     search={search}
                     label="找一笔付款"
                     placeholder="找一笔：用户名、昵称或业务号"
+                    found={query.isPlaceholderData ? null : first?.total}
                   />
                 </Reveal>
                 <div ref={filters}>

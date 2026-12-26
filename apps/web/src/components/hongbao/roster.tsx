@@ -382,7 +382,9 @@ function RowLine({
           )}
           {detail?.why && (
             <Reveal show={asked}>
-              <p className="text-xs text-ink-2">{detail.why}</p>
+              <p className="text-xs text-ink-2 [overflow-wrap:anywhere]">
+                {detail.why}
+              </p>
             </Reveal>
           )}
         </span>
