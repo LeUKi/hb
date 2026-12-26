@@ -2,7 +2,7 @@
  * An emoji (with its modifiers and joins), or a flag's two letters: kept
  * whole so it still draws as one.
  */
-const EMOJI =
+export const EMOJI =
   /((?:\p{Extended_Pictographic}|\p{Regional_Indicator}{2})(?:\p{Emoji_Modifier}|\u{FE0F}|\u{20E3}|\u{200D}\p{Extended_Pictographic})*)/u;
 
 /**

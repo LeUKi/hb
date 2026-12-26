@@ -37,8 +37,12 @@ import {
  * One way or the other, it is one motion (lib/spring.ts): Back halfway
  * turns it round from where it is, at the speed it has.
  *
- * Not for: reduced motion, 代码判定's black lacquer (its 回纹 cannot be
- * stretched), a card or a cover off the screen. Those keep the fade.
+ * 代码判定's black lacquer goes the same way (05 §14). Its 回纹 would be bent
+ * on the way, so it fades off the card as it leaves and comes up on the
+ * page's cover in the last of the way, where it is all but its own size.
+ *
+ * Not for: reduced motion, a card or a cover off the screen. Those keep the
+ * fade.
  */
 
 /** The red over the window's top edge once landed: its springing past. */
@@ -56,6 +60,8 @@ type Look = {
   bottom: number;
   curve: number;
   ended: boolean;
+  /** 代码判定's lacquer, not red. */
+  code: boolean;
   avatar: Spot & { element: HTMLElement };
   name: Words;
   title: Words;
@@ -93,6 +99,7 @@ function lookOf(root: HTMLElement, origin: Origin): Look | null {
       getComputedStyle(red).borderBottomLeftRadius.split(" ").at(-1) ?? "0",
     ),
     ended: red.closest(".hb-ended") !== null,
+    code: red.closest(".hb-code") !== null,
     avatar: {
       element: avatar,
       left: face.left - origin.left,
@@ -138,11 +145,12 @@ function greyed(face: HTMLElement) {
 
 /**
  * One thing that travels, `inside` it as it is. Grey, that is `inside`'s
- * own: painted once with it, not worked out in every frame.
+ * own: painted once with it, not worked out in every frame. On the lacquer
+ * it is drawn in its gold, or its silver.
  */
-function partOf(inside: HTMLElement, ended: boolean) {
-  if (ended) inside.classList.add("hb-ended");
-  const node = box("hb-flight-part");
+function partOf(inside: HTMLElement, ended: boolean, code: boolean) {
+  const node = box(code ? "hb-flight-part hb-code" : "hb-flight-part");
+  if (ended) (code ? node : inside).classList.add("hb-ended");
   node.append(inside);
   return node;
 }
@@ -222,9 +230,12 @@ class Flight {
       lerp(card.bottom, page.bottom, v.p) + v.foot;
     const curve = (v: Values<Key>) =>
       lerp(card.curve, page.curve, clamp(v.p, 0, 1.1));
+    const { code } = page;
     const paint = (ended: boolean, shows?: (p: number) => number) => {
       const face = box("hb-flight-face");
-      if (ended) greyed(face);
+      if (code) face.classList.add("hb-code");
+      if (ended && code) face.classList.add("hb-ended");
+      else if (ended) greyed(face);
       face.style.setProperty("--w", px(page.width));
       face.style.setProperty("--h", px(height));
       face.style.setProperty("--c", px(page.curve));
@@ -256,6 +267,42 @@ class Flight {
         ],
         [edge, (v) => ({ transform: edgeAt(v) })],
       );
+      if (code) {
+        // Its rim is metal, 3px out from under the face.
+        const rim = box("hb-flight-rim");
+        edge.before(rim);
+        parts.push([
+          rim,
+          (v) => ({
+            transform: move(
+              left(v),
+              bottom(v) - curve(v) + lerp(2, 3, v.p),
+              width(v),
+              curve(v) / page.curve,
+            ),
+          }),
+        ]);
+        // The page's 回纹, in the face's own pieces, so where it lands it is
+        // the page's to the pixel; and the card's, at its size, on its way out.
+        for (const piece of [red, edge]) {
+          const fret = box("hb-flight-fret");
+          piece.append(fret);
+          parts.push([fret, (v) => ({ opacity: ramp(v.p, 0.72, 1) })]);
+        }
+        const fret = box("hb-flight-card-fret", {
+          width: px(card.width),
+          height: px(card.bottom - card.top),
+          borderRadius: `${CARD_CORNER}px ${CARD_CORNER}px 50% 50% / ${CARD_CORNER}px ${CARD_CORNER}px ${px(card.curve)} ${px(card.curve)}`,
+        });
+        face.append(fret);
+        parts.push([
+          fret,
+          (v) => ({
+            transform: move(left(v), top(v)),
+            opacity: 1 - ramp(v.p, 0, 0.25),
+          }),
+        ]);
+      }
       if (shows) parts.push([face, (v) => ({ opacity: shows(v.p) })]);
     };
     paint(page.ended);
@@ -266,7 +313,7 @@ class Flight {
 
     // Who sent it.
     const { avatar } = page;
-    add(partOf(copyOf(avatar.element), grey), (v) => ({
+    add(partOf(copyOf(avatar.element), grey, code), (v) => ({
       transform: move(
         lerp(card.avatar.left, avatar.left, v.p),
         lerp(card.avatar.top, avatar.top, v.p) + v.head,
@@ -293,7 +340,11 @@ class Flight {
         ] as const) {
           const copy = copyOf(end.element);
           copy.style.cssText = `width:${px(end.element.offsetWidth)};max-width:none;`;
-          const node = partOf(copy, end === from ? card.ended : page.ended);
+          const node = partOf(
+            copy,
+            end === from ? card.ended : page.ended,
+            code,
+          );
           const rest = end === from ? 0 : 1;
           add(node, (v) => ({
             transform: move(end.left, end.top + up * (rest - v.p) + v.head, 1),
@@ -321,12 +372,13 @@ class Flight {
         v.head;
       const put = (
         piece: string,
+        line: number,
         x: Along,
         y: Along,
         size: Along,
         shows?: (p: number) => number,
       ) => {
-        const node = partOf(lettersOf(piece, to), grey);
+        const node = partOf(lettersOf(piece, to, line), grey, code);
         add(node, (v) => ({
           transform: move(x(v), y(v) - (to.line / 2) * size(v), size(v)),
           ...(shows ? { opacity: shows(v.p) } : {}),
@@ -345,6 +397,7 @@ class Flight {
         if (index === 0 || (same && pieces.length === 2)) {
           put(
             text,
+            b.line,
             at(a.left, b.left),
             (v) => rise(v) + lerp(tall, low, v.p),
             scale,
@@ -353,6 +406,7 @@ class Flight {
         }
         put(
           text,
+          b.line,
           (v) => a.left + (lead.to.left - lead.from.left) * v.p,
           (v) => rise(v) + tall,
           () => from.size / to.size,
@@ -360,6 +414,7 @@ class Flight {
         );
         put(
           text,
+          b.line,
           () => b.left,
           (v) => rise(v) + low,
           () => 1,
@@ -396,7 +451,11 @@ class Flight {
         "-translate-x-1/2",
         "-translate-y-1/2",
       );
-      const node = partOf(copy, seal === page.seal ? page.ended : card.ended);
+      const node = partOf(
+        copy,
+        seal === page.seal ? page.ended : card.ended,
+        code,
+      );
       node.style.setProperty("--seal", px(seal.size));
       add(node, (v) => {
         const size = lerp(small.size, large.size, v.seal);
@@ -646,11 +705,11 @@ function onScreen(look: Look, host: HTMLElement) {
 
 /** A card is pressed: its page is to grow out of it. */
 export function liftCard(element: HTMLElement | null, record: SquareRecord) {
-  const { id, mode } = record.activity;
+  const { id } = record.activity;
   if (flight && flight.id !== id) flight.end();
   lifted = null;
   const host = stage();
-  if (!host || !element || mode === "code" || reduced()) return;
+  if (!host || !element || reduced()) return;
   const look = lookOf(element, host.getBoundingClientRect());
   if (look && onScreen(look, host)) lifted = { record, element, look };
 }
@@ -753,8 +812,6 @@ export function stageMoved(
       !card ||
       !page ||
       page.bottom < 72 ||
-      element.querySelector(".hb-code") ||
-      article.querySelector(".hb-code") ||
       !onScreen(card, host)
     ) {
       flight?.fade();
