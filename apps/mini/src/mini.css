@@ -290,7 +290,7 @@ html[data-hold-scroll] {
 .hb-on-site .choice {
   background: rgb(255 255 255 / 0.75);
 }
-.hb-on-site .choice:hover {
+.hb-on-site .choice:hover:not(:disabled) {
   background: rgb(255 255 255 / 0.95);
 }
 :root[data-mode="dark"] .hb-on-site {

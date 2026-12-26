@@ -95,7 +95,7 @@ export function Ways({
                     if (!chosen) haptic("selection");
                     onChange(way);
                   }}
-                  className="choice flex items-center gap-2 px-2.5 py-2.5 text-left @wide/window:gap-3 @wide/window:px-3.5"
+                  className="choice flex items-start gap-2 px-2.5 py-2.5 text-left @min-[24rem]/window:items-center @wide/window:gap-3 @wide/window:px-3.5"
                 >
                   <Chip
                     icon={icon}
@@ -157,7 +157,7 @@ function OnSite({
           aria-disabled={opening("all") || undefined}
           onClick={() => open("all", more.link.to)}
           className={cn(
-            "press flex w-full rounded-[14px] items-center gap-2.5 px-1.5 py-1 text-left hover:bg-gold-soft @wide/window:px-2",
+            "press flex w-full rounded-[14px] items-center gap-2.5 px-1.5 py-1 text-left disabled:cursor-not-allowed disabled:opacity-45 not-disabled:hover:bg-gold-soft @wide/window:px-2",
             opening("all") && "loading-sheen",
           )}
         >
