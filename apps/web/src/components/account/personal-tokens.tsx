@@ -1,4 +1,5 @@
 import {
+  formatCount,
   PERSONAL_TOKEN_LIMITS,
   type PersonalToken,
   type PersonalTokenStatus,
@@ -511,7 +512,7 @@ function TokenDialog({
               [
                 "近 30 天",
                 calls?.calls || calls?.limited
-                  ? `${calls.calls} 次${calls.limited ? `，被限流 ${calls.limited} 次` : ""}`
+                  ? `${formatCount(calls.calls)} 次${calls.limited ? `，被限流 ${formatCount(calls.limited)} 次` : ""}`
                   : "没有调用",
               ] as [string, string],
             ]

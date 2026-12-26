@@ -1,4 +1,5 @@
 import {
+  formatCount,
   PERSONAL_TOKEN_RATE_LIMITS,
   type PersonalTokenUsage,
   type PersonalTokenUsageBucket,
@@ -48,14 +49,15 @@ function label(at: string, span: "hours" | "days") {
 
 function detail(bucket: PersonalTokenUsageBucket, span: "hours" | "days") {
   const parts = [
-    `读取 ${bucket.read}`,
-    `红包广场 ${bucket.square}`,
-    `领取和口令 ${bucket.claim}`,
-    `确认身份 ${bucket.identity}`,
-    `写判定器 ${bucket.judge}`,
+    `读取 ${formatCount(bucket.read)}`,
+    `红包广场 ${formatCount(bucket.square)}`,
+    `领取和口令 ${formatCount(bucket.claim)}`,
+    `确认身份 ${formatCount(bucket.identity)}`,
+    `写判定器 ${formatCount(bucket.judge)}`,
   ];
-  if (bucket.limited) parts.push(`限流 ${bucket.limited}`);
-  if (bucket.paused) parts.push(`站长关闭令牌时被拒 ${bucket.paused}`);
+  if (bucket.limited) parts.push(`限流 ${formatCount(bucket.limited)}`);
+  if (bucket.paused)
+    parts.push(`站长关闭令牌时被拒 ${formatCount(bucket.paused)}`);
   return `${label(bucket.at, span)}：${parts.join("，")}`;
 }
 
@@ -74,9 +76,12 @@ export function TokenUsageChart({ usage }: { usage: PersonalTokenUsage }) {
     <div className="grid gap-2">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <p className="text-sm text-ink-2 tabular-nums">
-          {span === "hours" ? "最近 24 小时" : "最近 30 天"} {calls} 次
+          {span === "hours" ? "最近 24 小时" : "最近 30 天"}{" "}
+          {formatCount(calls)} 次
           {limited ? (
-            <span className="text-danger">，被限流 {limited} 次</span>
+            <span className="text-danger">
+              ，被限流 {formatCount(limited)} 次
+            </span>
           ) : null}
         </p>
         <Segmented
