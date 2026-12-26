@@ -1,13 +1,14 @@
 import {
   type ActivityPoints,
+  formatDisplayAmount,
   PAYMENT_RESEND_MINUTES,
   type PaymentState,
   type PaymentView,
 } from "@hb/contracts";
 import { useNavigate } from "@tanstack/react-router";
 import { ArrowUpRight, Lock, UserRoundX, X } from "lucide-react";
-import { motion } from "motion/react";
 import {
+  type CSSProperties,
   type ReactNode,
   type Ref,
   useContext,
@@ -36,6 +37,7 @@ import { usePointsDetail } from "../../lib/points";
 import { pointsFailureWords } from "../../lib/points-words";
 import { clockLabel, clockSeconds } from "../../lib/roster-time";
 import { useIdentity } from "../../lib/session";
+import type { RosterTitle } from "../../lib/titles";
 import { amountText } from "../../lib/units";
 import { useBefore } from "../../lib/use-before";
 import { useLineResumed, useLineWords } from "../../lib/use-payment-line";
@@ -56,8 +58,9 @@ import { StatusChip } from "../ui/status-chip";
 import { useNow } from "./clock";
 import { Countdown } from "./cover-data";
 import { CreditVerify } from "./credit-verify";
-import { CountUp } from "./parts";
-import { TitleBadges } from "./title-badge";
+import { GatheredAmount, secondsLeft } from "./opening";
+import { openingTimes } from "./opening-fx";
+import { TitleBadge } from "./title-badge";
 
 /** A 🐟额红包's share: in 🐟额 already, and the way on to Credit. */
 function FishStored() {
@@ -966,10 +969,29 @@ const privateNote = (mine: Mine) =>
     ...(mine.afterClaimInfo ? ["附言只有领到的人看得到"] : []),
   ].join("，");
 
+/**
+ * A 称号 showing at its time, 手气王 as a stamp coming down. In CSS, from a
+ * time on the clock: a payment that moves on draws the row again, and this
+ * goes on from where it was.
+ */
+function TitleIn({ title, at }: { title: RosterTitle; at: number }) {
+  const [delay] = useState(() => (at - performance.now()) / 1000);
+  return (
+    <span
+      className={title === "highest" ? "hb-title-stamp" : "hb-title-in"}
+      style={{ animationDelay: `${delay}s` }}
+    >
+      <TitleBadge title={title} size="md" />
+    </span>
+  );
+}
+
 export function MyResult({
   activity,
   mine,
   play,
+  arriving,
+  since,
   delay,
   deadlineAt,
   drawNote,
@@ -979,14 +1001,44 @@ export function MyResult({
   mine: Mine;
   /** A v2 draw's step while it is drawn (useDrawStep). */
   drawNote?: string;
-  /** Count up and stagger in (the opening, or a draw result arriving). */
+  /** The gold makes the amount (the opening, or a draw won just now). */
   play: boolean;
+  /** The whole result comes with it: what is around the amount fades in. */
+  arriving: boolean;
+  /** When that began (performance.now()), and D, in seconds after it. */
+  since: number;
   delay: number;
   deadlineAt: number;
   ref?: Ref<HTMLDivElement>;
 }) {
   const won = mine.kind === "claimed" || mine.outcome === "won";
   const amount = won ? mine.amount : undefined;
+  const amountShown = amount
+    ? `+${formatDisplayAmount(Math.round(Number(amount) * 100), activity.unit.step).text}`
+    : "";
+  // Over once it is all there: what shows here later is just there.
+  const [gathered, setGathered] = useState(false);
+  useEffect(() => {
+    if (!play) return;
+    const timer = window.setTimeout(
+      () => setGathered(true),
+      (delay + 1.5) * 1000,
+    );
+    return () => window.clearTimeout(timer);
+  }, [play, delay]);
+  const gathering = play && !gathered;
+  // When their 称号 show (performance.now()): in the opening's time, or as
+  // they come with the 名单 after it.
+  const [titlesAt, setTitlesAt] = useState<number | null>(null);
+  if (play && titlesAt === null && mine.titles.length > 0)
+    setTitlesAt(
+      performance.now() +
+        1000 *
+          (mine.titles.includes("highest")
+            ? secondsLeft(since, delay + openingTimes.crown) +
+              openingTimes.stamp
+            : secondsLeft(since, delay + openingTimes.titles)),
+    );
   const payment = usePaymentNow(mine.payment, activity.id);
   useLineResumed(payment, activity.id);
   // Sent again from here: until it lands, the note says so.
@@ -1058,6 +1110,14 @@ export function MyResult({
       ref={root}
       tabIndex={-1}
       data-hb-part="result"
+      data-arriving={
+        gathering && arriving ? (amount ? "amount" : "words") : undefined
+      }
+      style={
+        {
+          "--hb-arrive-at": `${delay + openingTimes.result}s`,
+        } as CSSProperties
+      }
       className="mx-auto grid w-full max-w-[36rem] justify-items-center gap-3 px-5 pt-6 text-center outline-none"
     >
       {/* 已报名 → 正在开奖… → 本次未中奖 morph in place; the words give way
@@ -1069,15 +1129,13 @@ export function MyResult({
             className={`flex items-baseline justify-center gap-2 transition-colors duration-300 ${payment?.status === "failed" ? "text-ink-3" : "text-success"}`}
           >
             <span className="hb-result-amount text-[clamp(2.75rem,12cqw,4.5rem)] leading-none font-semibold tracking-tight">
-              <CountUp
-                value={amount}
-                play={play}
-                delay={delay}
-                prefix="+"
-                step={activity.unit.step}
-              />
+              {gathering ? (
+                <GatheredAmount text={amountShown} delay={delay} />
+              ) : (
+                amountShown
+              )}
             </span>
-            <span className="text-xl font-medium">
+            <span className="hb-result-unit text-xl font-medium">
               {activity.unit.unit}
               {activity.fish && <FishMark explained />}
             </span>
@@ -1126,15 +1184,22 @@ export function MyResult({
               {/* Titles share the row with the status, arriving last. The
                   口令 used is in the 口令区, what was typed in 我的提交: not
                   again here. */}
-              {mine.titles.length > 0 && (
-                <motion.span
-                  className="inline-flex"
-                  initial={play ? { opacity: 0, scale: 0.92 } : false}
-                  animate={{ opacity: 1, scale: 1 }}
-                  transition={{ duration: 0.2, delay: delay + 0.3 }}
-                >
-                  <TitleBadges titles={mine.titles} size="md" />
-                </motion.span>
+              {mine.titles.map((title) =>
+                titlesAt === null ? (
+                  <TitleBadge key={title} title={title} size="md" />
+                ) : (
+                  <TitleIn
+                    key={title}
+                    title={title}
+                    at={
+                      titlesAt +
+                      // After 手气王's stamp, not under it.
+                      (title !== "highest" && mine.titles.includes("highest")
+                        ? 200
+                        : 0)
+                    }
+                  />
+                ),
               )}
             </div>
           )}

@@ -103,8 +103,16 @@ export function useHongbao(data: HongbaoData) {
   // Over, or theirs already: nothing waits any more.
   const waiting = !mine && !view.ended ? (data.waiting ?? null) : null;
   // Only a claim spins the seal; verifying another 口令 does not.
+  // Claimed, its result a moment away: still on its way, or the seal turned
+  // to its 冷却 grey just before it pops.
+  const arriving =
+    !mine &&
+    animation?.landed === true &&
+    animation.activityId === activity.id &&
+    animation.token !== animationAtMount.current;
   const spinning =
     claiming ||
+    arriving ||
     Boolean(waiting) ||
     Boolean(queue) ||
     (pending &&

@@ -88,7 +88,7 @@ export function PageSkeleton({ focus = false }: { focus?: boolean }) {
     if (focus) status.current?.focus({ preventScroll: true });
   }, [focus]);
   return (
-    <Page>
+    <Page still>
       <p
         ref={status}
         role="status"
@@ -211,12 +211,15 @@ export function ResultLoad({
   load,
   skeleton,
   className,
+  place,
   children,
 }: {
   id: string;
   load: ReturnType<typeof resultOf>;
   skeleton?: ReactNode;
   className?: string;
+  /** Which option of its switcher this is (Swap). */
+  place?: number;
   children: ReactNode;
 }) {
   const kind = load.hasData
@@ -236,7 +239,7 @@ export function ResultLoad({
         ? `ready:${readyId.current}`
         : kind;
   return (
-    <Swap id={swapId}>
+    <Swap id={swapId} place={place}>
       {kind === "loading" ? (
         <>
           <p role="status" className="sr-only">

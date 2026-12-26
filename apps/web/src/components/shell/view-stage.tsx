@@ -1,7 +1,13 @@
 import { useLocation, useMatches } from "@tanstack/react-router";
 import { useAtomValue, useSetAtom } from "jotai";
 import { AnimatePresence, motion, useIsPresent } from "motion/react";
-import { type ReactNode, useEffect, useLayoutEffect, useRef } from "react";
+import {
+  type ReactNode,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+} from "react";
 import { useActivityFacts } from "../../lib/activity-facts";
 import { activityIdFromCode, senderPageTitle } from "../../lib/activity-route";
 import { documentTitle } from "../../lib/brand";
@@ -114,8 +120,26 @@ const adminPages: Record<string, (search: AdminSearch) => ReactNode> = {
   "/admin/points": (search) => <AdminPoints search={search} />,
 };
 
+type PageMatch = ReturnType<typeof useMatches>[number];
+
+/** What a match shows: its route and params (the id), and its search. */
+const pageOf = (match: PageMatch | undefined) =>
+  match && `${match.id} ${JSON.stringify(match.search)}`;
+
+/**
+ * The last route's match, the same object while it shows the same page: the
+ * router makes a new one at every change of address, a dialog opening over
+ * the page too, and the whole page rendered again under it.
+ */
 function useLeaf() {
-  return useMatches({ select: (matches) => matches[matches.length - 1] });
+  const kept = useRef<PageMatch | undefined>(undefined);
+  return useMatches({
+    select: (matches) => {
+      const leaf = matches[matches.length - 1];
+      if (pageOf(leaf) !== pageOf(kept.current)) kept.current = leaf;
+      return kept.current;
+    },
+  });
 }
 
 function renderView(leaf: NonNullable<Leaf>): ReactNode {
@@ -370,12 +394,15 @@ const scrollKeys = new Set([
 ]);
 
 function ViewFrame({
+  first,
   start,
   bleed,
   lacquer,
   persistent,
   children,
 }: {
+  /** The first page of the visit: it does not come in, it is there. */
+  first: boolean;
   start: boolean;
   bleed: boolean;
   /** What bleeds is a 代码判定红包's black lacquer. */
@@ -507,13 +534,22 @@ function ViewFrame({
         bleed ? "" : "pt-(--bar-h)"
       }`}
       style={{ pointerEvents: present ? "auto" : "none" }}
-      initial={start ? { opacity: 0 } : { opacity: 0, y: reduced ? 0 : 14 }}
+      initial={
+        first
+          ? false
+          : start
+            ? { opacity: 0 }
+            : { opacity: 0, y: reduced ? 0 : 8 }
+      }
       animate={{
         opacity: 1,
         y: 0,
         transition: {
-          duration: reduced ? 0 : durations.enter,
-          delay: reduced ? 0 : start ? 0.04 : 0.1,
+          // Its parts come up and fade in by themselves (.arrive): the frame
+          // only gets out of their way, or the two fades multiply and the
+          // window stands empty for a moment.
+          duration: reduced ? 0 : start ? durations.enter : durations.exit,
+          delay: reduced ? 0 : 0.04,
           ease,
         },
       }}
@@ -541,6 +577,14 @@ export function ViewStage() {
         ? documentTitle(pageTitle.title)
         : titleFor(leaf, activityTitle, code);
   }, [leaf, pageTitle, activityTitle, code]);
+  // The page the site opened on is there when the loader leaves.
+  const first = useRef(true);
+  const shown = leaf !== undefined && leaf !== null;
+  useEffect(() => {
+    if (shown) first.current = false;
+  }, [shown]);
+  // The page renders again for its own reasons, not the stage's.
+  const view = useMemo(() => leaf && renderView(leaf), [leaf]);
   if (!leaf) return null;
   const start = leaf.routeId === "/";
   const admin = leaf.staticData.command === "admin";
@@ -551,18 +595,23 @@ export function ViewStage() {
         tabIndex={-1}
         className="absolute inset-0 isolate grid grid-cols-[minmax(0,1fr)] grid-rows-[minmax(0,1fr)] outline-none [grid-template-areas:'stack']"
       >
-        <AnimatePresence initial={false}>
+        {/* No initial={false} here: Motion hands it down to all of the first
+            page's parts, for good, so what came later on it (a claim's 礼花
+            and ring) was mounted already over. The first frame holds still
+            by itself instead (first). */}
+        <AnimatePresence>
           {/* The 红包 page draws from the window's top edge, under the 顶栏,
               once it has its 红包 to draw. */}
           {/* 网站管理 keeps one frame for its tabs (AdminArea). */}
           <ViewFrame
             key={admin ? "admin" : leaf.id}
+            first={first.current}
             start={start}
             bleed={leaf.routeId === "/🧧/$code" && activity !== null}
             lacquer={leaf.routeId === "/🧧/$code" && Boolean(activity?.code)}
             persistent={admin}
           >
-            {renderView(leaf)}
+            {view}
           </ViewFrame>
         </AnimatePresence>
       </main>

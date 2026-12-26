@@ -1,4 +1,5 @@
 import { useAtomValue } from "jotai";
+import { Check } from "lucide-react";
 import { AnimatePresence, motion } from "motion/react";
 import { useEffect, useRef, useState } from "react";
 import { solveCap } from "../../lib/cap";
@@ -143,14 +144,24 @@ export function CapWidget({
     <div aria-hidden="true" className="grid gap-2 py-2">
       <div className="loading-sheen h-2 overflow-hidden rounded-full bg-fill">
         <div
-          className="h-full rounded-full bg-accent transition-[width] duration-300 ease-out"
-          style={{ width: `${done ? 100 : Math.max(4, progress)}%` }}
+          className="h-full rounded-full bg-accent transition-[translate] duration-300 ease-out"
+          style={{
+            translate: `${(done ? 100 : Math.max(4, progress)) - 100}% 0`,
+          }}
         />
       </div>
       <Swap id={done ? "done" : "wait"}>
-        <p className={done ? "text-sm text-ink-2" : "text-sm text-ink-3"}>
-          {done ?? CAP_WAIT}
-        </p>
+        {done ? (
+          <p className="flex items-center gap-1.5 text-sm text-ink-2">
+            <Check
+              className="draw-tick size-4 shrink-0 text-success"
+              strokeWidth={2.5}
+            />
+            {done}
+          </p>
+        ) : (
+          <p className="text-sm text-ink-3">{CAP_WAIT}</p>
+        )}
       </Swap>
     </div>
   );

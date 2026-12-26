@@ -86,7 +86,7 @@ export function HongbaoCard({
       <button
         type="button"
         onClick={onOpen}
-        className="panel group grid h-full w-full content-start text-left transition-colors hover:bg-white/80"
+        className="panel press lift group grid h-full w-full content-start text-left hover:bg-white/80"
       >
         <span
           className={cn(

@@ -20,7 +20,6 @@ import { JudgeBoard } from "../hongbao/judge-board";
 import { LiveViewers } from "../hongbao/live-viewers";
 import { MyJudgments } from "../hongbao/my-judgments";
 import { PageActions } from "../hongbao/page-actions";
-import { Sparks } from "../hongbao/parts";
 import { PasswordSection } from "../hongbao/passwords";
 import { PlayAgain } from "../hongbao/play-again";
 import { RaiseDialog } from "../hongbao/raise-dialog";
@@ -145,12 +144,8 @@ function HongbaoPage({
   // Back here: nothing left to go back to from 转入.
   useEffect(() => forgetRaiseReturn(activity.id), [activity.id]);
   const { compact } = useWindowInfo();
-  const { view, passwords, phase, fresh, reveal, reduced } = hongbao;
+  const { view, passwords, phase } = hongbao;
   const opened = phase === "open";
-  const play = opened && fresh && !reduced;
-  const won =
-    hongbao.mine?.kind === "claimed" || hongbao.mine?.outcome === "won";
-  const flecks = !reduced && won && (play || reveal);
 
   return (
     <article
@@ -215,7 +210,7 @@ function HongbaoPage({
         />
       )}
       <div
-        className="hb-under-cover mx-auto flex w-full max-w-[36rem] flex-col gap-8 px-5 pt-8 transition-[padding] duration-[420ms] ease-[cubic-bezier(0.2,0,0,1)] @wide/window:px-8"
+        className="hb-under-cover arrive mx-auto flex w-full max-w-[36rem] flex-col gap-8 px-5 pt-8 transition-[padding] duration-[420ms] ease-[cubic-bezier(0.2,0,0,1)] @wide/window:px-8"
         data-morph-children="move"
       >
         <RefreshNotice />
@@ -267,14 +262,6 @@ function HongbaoPage({
           author={Boolean(hongbao.author)}
         />
       </div>
-      {flecks && (
-        <div className="pointer-events-none absolute inset-x-0 top-0 z-30 h-[100cqh]">
-          <Sparks
-            delay={play ? hongbao.openDelay + 0.64 : 0.2}
-            count={compact ? 22 : 34}
-          />
-        </div>
-      )}
     </article>
   );
 }

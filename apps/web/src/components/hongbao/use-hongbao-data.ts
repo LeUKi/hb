@@ -354,11 +354,13 @@ export function useHongbaoPageData(id: string) {
     activity?.status === "draft" ? LIST_POLL_MS : false,
   );
   // The sender's too: they may take a share of their own (自领,
-  // docs/self-claim-design.md).
+  // docs/self-claim-design.md). Read beside the public read, not after it:
+  // a round trip later, a page already taken part in came with its big
+  // cover and folded it. Not where the public read failed (none there).
   const participationQuery = useCurrentParticipation(
     userId ?? "",
     id,
-    Boolean(activity && userId),
+    Boolean(userId && (activity || publicQuery.isPending)),
     activity?.draw?.state,
     live,
   );

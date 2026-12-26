@@ -1,4 +1,5 @@
 import { useInfiniteQuery } from "@tanstack/react-query";
+import { useMemo } from "react";
 import type { RosterRow } from "./hongbao";
 import { paymentOpen } from "./live-state";
 import {
@@ -121,8 +122,15 @@ export function useRosterList(
         ),
       ),
   });
-  const rows = (query.data?.pages ?? [])
-    .flatMap((page) => page.items)
-    .map((item, index) => rowOf(item, index + 1, options.viewer));
+  // The same rows until another read or viewer: a long 名单 renders none anew.
+  const pages = query.data?.pages;
+  const { viewer } = options;
+  const rows = useMemo(
+    () =>
+      (pages ?? [])
+        .flatMap((page) => page.items)
+        .map((item, index) => rowOf(item, index + 1, viewer)),
+    [pages, viewer],
+  );
   return { query, rows };
 }

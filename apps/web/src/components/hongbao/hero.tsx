@@ -35,6 +35,8 @@ import { CoverData, type CoverRaise } from "./cover-data";
 import { CoverHead } from "./cover-head";
 import { coverMotion } from "./cover-motion";
 import { MyResult } from "./my-result";
+import { Opening } from "./opening";
+import { openingTimes } from "./opening-fx";
 import { Seal } from "./parts";
 import { useCoverHeight } from "./use-cover-height";
 import { COVER_RESERVE, scrollerOf, useCoverState } from "./use-cover-state";
@@ -154,7 +156,10 @@ function ActionHint({
     >
       <p id={hintId} className="text-lg text-ink">
         <MorphLabel fit={false}>
-          {hongbao.cooldown && phase === "closed" ? (
+          {/* 冷却 begins with the claim: its seconds wait for the answer. */}
+          {hongbao.cooldown &&
+          phase === "closed" &&
+          hongbao.sealState !== "pending" ? (
             <CooldownText />
           ) : (
             hongbao.hint
@@ -304,9 +309,21 @@ export function HongbaoHero({
   /** That skeleton was red: a 代码判定红包's lacquer fades in from it. */
   fromRed?: boolean;
 }) {
-  const { phase, mine, fresh, reveal, openDelay: delay, reduced } = hongbao;
+  const { phase, mine, fresh, reveal, reduced } = hongbao;
   const opened = phase === "open";
   const play = opened && fresh && !reduced;
+  // A draw's result arriving on the open page: the gold without the seal.
+  const drawn = opened && reveal && !fresh && !reduced;
+  const won = mine?.kind === "claimed" || mine?.outcome === "won";
+  const gold = play || (drawn && won);
+  // When it began, by this device's clock (claimedAt is the server's).
+  // D is kept as it was then: the command box closing turns it back.
+  const [began, setBegan] = useState<{ at: number; delay: number } | null>(
+    null,
+  );
+  if (gold && began === null)
+    setBegan({ at: performance.now(), delay: play ? hongbao.openDelay : 0.1 });
+  const delay = began?.delay ?? hongbao.openDelay;
   const resultRef = useRef<HTMLDivElement>(null);
   const frameRef = useRef<HTMLDivElement>(null);
   const faceRef = useRef<HTMLDivElement>(null);
@@ -345,12 +362,13 @@ export function HongbaoHero({
     reduced,
     anchorRef: frameRef,
   });
-  const { state, pinned, opening, comp } = cover;
-  const transition: Transition = reduced
-    ? { duration: 0 }
-    : opening
-      ? { duration: 0.62, ease: [0.6, 0, 0.2, 1] }
-      : { duration: 0.42, ease: [0.3, 0, 0.1, 1] };
+  const { state, pinned, opening, comp, unseen } = cover;
+  const transition: Transition =
+    reduced || unseen
+      ? { duration: 0 }
+      : opening
+        ? { duration: openingTimes.foldFor, ease: [0.6, 0, 0.2, 1] }
+        : { duration: 0.42, ease: [0.3, 0, 0.1, 1] };
   const motions = coverMotion(state, transition, opening, reduced);
   const { height, smallHeight } = useCoverHeight({
     state,
@@ -379,6 +397,23 @@ export function HongbaoHero({
 
   return (
     <>
+      <Opening
+        frameRef={frameRef}
+        resultRef={resultRef}
+        // From the command box the page is behind it: nothing to see yet.
+        waiting={
+          !opened &&
+          !reduced &&
+          hongbao.sealState === "pending" &&
+          !hongbao.drawing &&
+          delay < 0.5
+        }
+        play={gold}
+        won={won}
+        king={mine?.titles.includes("highest") ?? false}
+        since={began?.at ?? 0}
+        delay={delay}
+      />
       <motion.div
         ref={frameRef}
         layout
@@ -436,16 +471,6 @@ export function HongbaoHero({
           />
         </motion.div>
 
-        {play && (
-          <motion.span
-            aria-hidden="true"
-            className="hb-ring-flash pointer-events-none absolute top-full left-1/2 size-(--seal) -translate-x-1/2 -translate-y-1/2"
-            initial={{ scale: 0.9, opacity: 0 }}
-            animate={{ scale: [0.9, 2.4], opacity: [0.8, 0] }}
-            transition={{ duration: 0.46, delay: delay + 0.14 }}
-          />
-        )}
-
         <AnimatePresence
           onExitComplete={() => {
             // Focus is wherever the claim left it: <body> (the seal went),
@@ -454,6 +479,8 @@ export function HongbaoHero({
             const active = document.activeElement;
             if (
               active === document.body ||
+              // Pressed by key or finger, the seal still has it as it goes.
+              active?.closest('[data-hb-part="seal"]') ||
               active === omniboxElements.address ||
               active?.id === "view"
             )
@@ -465,10 +492,11 @@ export function HongbaoHero({
               key="seal"
               className="absolute top-full left-1/2 z-10 -translate-x-1/2 -translate-y-1/2"
               exit={{
-                scale: [1, 1.12, 0.5],
+                // Pressed in, then it bursts (opening-fx.ts).
+                scale: [1, 0.88, 1.3],
                 opacity: [1, 1, 0],
                 transition: {
-                  duration: reduced ? 0 : 0.36,
+                  duration: reduced ? 0 : 0.18,
                   delay: reduced ? 0 : delay,
                   times: [0, 0.4, 1],
                 },
@@ -501,17 +529,16 @@ export function HongbaoHero({
           <motion.div
             key="result"
             // Clears the content kept under the small cover.
-            className="hb-under-cover pt-[calc(var(--hb-reserve)-0.5rem)]"
-            transition={{ duration: 0.36, delay: play ? delay + 0.62 : 0 }}
-            initial={play ? { opacity: 0, y: 12 } : false}
-            animate={{ opacity: 1, y: 0 }}
+            className="hb-under-cover relative pt-[calc(var(--hb-reserve)-0.5rem)]"
           >
             <MyResult
               ref={resultRef}
               activity={activity}
               mine={mine}
-              play={play || reveal}
-              delay={play ? delay + 0.7 : 0.2}
+              play={gold}
+              arriving={play}
+              since={began?.at ?? 0}
+              delay={delay}
               deadlineAt={hongbao.view.deadlineAt}
               drawNote={hongbao.drawStep?.note}
             />

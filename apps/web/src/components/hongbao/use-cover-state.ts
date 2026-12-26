@@ -13,6 +13,8 @@ import {
   useState,
 } from "react";
 import { flushSync } from "react-dom";
+import { isBootGone } from "../../lib/boot";
+import { openingTimes } from "./opening-fx";
 
 export type CoverState = "big" | "small";
 
@@ -46,7 +48,8 @@ export const scrollerOf = (element: RefObject<HTMLElement | null>) =>
  *   in a later commit, flip. A flip never moves the page in the same commit,
  *   so the title's shared crossfade starts exactly where the title was.
  * - The claim on this page (the opening) first scrolls back to the top with
- *   the cover still unpinned, then collapses D + 0.26 s after the claim.
+ *   the cover still unpinned, then collapses openingTimes.fold after the seal is
+ *   pressed in (D).
  */
 export function useCoverState({
   opened,
@@ -71,6 +74,9 @@ export function useCoverState({
     after: number;
     opening: boolean;
   } | null>(null);
+  // Their part became known while the loader still covered the page: the
+  // cover is small when it leaves, not folding as it does.
+  const [unseen, setUnseen] = useState(false);
   // The current flip is the opening: slower, with its own easing.
   const [opening, setOpening] = useState(false);
   /** The margin under the frame that holds the body still while pinning. */
@@ -99,6 +105,7 @@ export function useCoverState({
     const scroller = scrollerOf(anchorRef);
     // Taken part elsewhere (say, switching accounts): just collapse.
     if (claimedAt === null) {
+      setUnseen(!isBootGone());
       setPending({ after: 0, opening: false });
       return;
     }
@@ -107,11 +114,16 @@ export function useCoverState({
       setPending({ after: 0, opening: false });
       return;
     }
-    // The fold starts D + 0.26s after the claim, however long the way up took.
+    // The fold starts at its time, however long the way up took.
+    // By this device's clock: claimedAt is the server's.
+    const since = performance.now();
     const enter = () => {
       setGating(false);
       setPending({
-        after: Math.max(0, openDelay + 0.26 - (Date.now() - claimedAt) / 1000),
+        after: Math.max(
+          0,
+          openDelay + openingTimes.fold - (performance.now() - since) / 1000,
+        ),
         opening: true,
       });
     };
@@ -181,6 +193,7 @@ export function useCoverState({
       if (!next) return;
       flushSync(() => {
         setPending(null);
+        setUnseen(false);
         setOpening(false);
         setState(next);
       });
@@ -190,13 +203,17 @@ export function useCoverState({
   }, [opened, gating, present, anchorRef]);
 
   /** The opening's flip has finished: later flips use the usual timing. */
-  const settle = useCallback(() => setOpening(false), []);
+  const settle = useCallback(() => {
+    setOpening(false);
+    setUnseen(false);
+  }, []);
 
   return {
     state,
     /** Pinned under the bar: taken part, and not on the way up. */
     pinned: opened && !gating,
     opening,
+    unseen,
     comp,
     settle,
   };

@@ -7,6 +7,7 @@ import { ease, useReducedMotionPref } from "../../lib/motion";
 import { closeOverlay, type Panel } from "../../lib/overlay";
 import { windowDialogsAtom } from "../../lib/store";
 import { radius, Squircle, SquirclePlate } from "../ui/squircle";
+import { dialogMotion, useGrowFrom } from "./grow-from";
 import { useOverlayFocus } from "./use-overlay-focus";
 import { WindowClip } from "./window-clip";
 import { StacksDialogs } from "./window-dialog";
@@ -49,6 +50,7 @@ export function PanelDialog({
   const trigger = useRef(triggerId);
   if (open) trigger.current = forId ? `${triggerId}-${forId}` : triggerId;
   const { panelRef, onExitComplete } = useOverlayFocus(open, trigger.current);
+  useGrowFrom(panelRef, open);
   // Keep showing the last 红包 while the dialog animates out.
   const lastId = useRef<string | null>(null);
   if (open && currentId) lastId.current = currentId;
@@ -114,23 +116,11 @@ export function PanelDialog({
                 compact ? "max-h-[85%]" : "max-h-[min(42rem,100%)]"
               }`}
               style={compact ? undefined : { maxWidth: width }}
-              initial={
-                compact
-                  ? { y: reduced ? 0 : 24 }
-                  : { scale: reduced ? 1 : 0.96 }
-              }
-              animate={compact ? { y: 0 } : { scale: 1 }}
-              exit={{
-                ...(compact
-                  ? { y: reduced ? 0 : 16 }
-                  : { scale: reduced ? 1 : 0.97 }),
-                transition: { duration: reduced ? 0 : 0.12 },
-              }}
+              {...dialogMotion(compact, reduced)}
               // The window turning narrow or wide while it is open: from the
               // middle to the bottom (or back), its width tweened, its words
               // rewrapping, never stretched (布局补间).
               data-morph="panel"
-              transition={{ duration: reduced ? 0 : 0.2, ease }}
             >
               <SquirclePlate
                 className="pop-plate"

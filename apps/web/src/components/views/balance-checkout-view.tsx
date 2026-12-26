@@ -10,6 +10,7 @@ import {
 import type { PaymentStep } from "../../lib/payments";
 import { clockSeconds, fullTime } from "../../lib/roster-time";
 import { type SessionUser, useSessionUser } from "../../lib/session";
+import { OrderMark } from "../balance/order-mark";
 import {
   CheckoutReceipts,
   checkoutStatusText,
@@ -20,9 +21,8 @@ import { PageLoad, queryLoad } from "../page/page-state";
 import { Button } from "../ui/button";
 import { CopyButton } from "../ui/copy-button";
 import { fishText } from "../ui/fish";
-import { MorphLabel } from "../ui/morph-label";
+import { MorphLabel, RollingText } from "../ui/morph-label";
 import { Reveal } from "../ui/reveal";
-import { StatusChip } from "../ui/status-chip";
 import { MessageView } from "./message-view";
 import { Timeline } from "./payment-view";
 
@@ -107,14 +107,24 @@ function Checkout({ user, id }: { user: SessionUser; id: string }) {
             title={`付给 @${checkout.counterpart.username} 的收银台`}
             description={clockSeconds(checkout.createdAt)}
           />
-          <Panel className="grid gap-4 p-5">
+          <Panel className="flex flex-col gap-4 p-5">
             <div className="flex flex-wrap items-center justify-between gap-3">
               <p className="text-2xl font-semibold text-ink tabular-nums">
-                {fishText(checkout.amountMinor)} LDC
+                <RollingText
+                  arrive
+                  text={`${fishText(checkout.amountMinor)} LDC`}
+                />
               </p>
-              <StatusChip tone={checkoutStatusTone[checkout.status]} dot>
+              <OrderMark
+                key={checkout.id}
+                id={checkout.id}
+                tone={checkoutStatusTone[checkout.status]}
+                done={checkout.status === "paid"}
+                at={checkout.paidAt}
+                gold
+              >
                 {checkoutStatusText[checkout.status]}
-              </StatusChip>
+              </OrderMark>
             </div>
             <p role="status" className="text-sm text-ink-2">
               <MorphLabel fit={false}>

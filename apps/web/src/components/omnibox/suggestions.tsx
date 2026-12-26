@@ -8,10 +8,22 @@ import {
   Search,
   Wand,
 } from "lucide-react";
-import { motion } from "motion/react";
-import { type ReactNode, useEffect, useRef } from "react";
+import {
+  type AnimationPlaybackControls,
+  animate,
+  motion,
+  useMotionValue,
+} from "motion/react";
+import {
+  type ReactNode,
+  type RefObject,
+  useEffect,
+  useLayoutEffect,
+  useRef,
+} from "react";
 import { useActivityFacts } from "../../lib/activity-facts";
 import { shortLinkParam } from "../../lib/activity-route";
+import { cn } from "../../lib/cn";
 import {
   type Command,
   type CommandFeatures,
@@ -19,12 +31,13 @@ import {
   matchCommands,
   type Role,
 } from "../../lib/commands";
-import { useReducedMotionPref } from "../../lib/motion";
+import { ease, useReducedMotionPref } from "../../lib/motion";
 import { optimizePassword } from "../../lib/password-rules";
 import type { RecentEntry } from "../../lib/recent-inputs";
 import { agoLabel } from "../../lib/roster-time";
 import { type EntryScheme, looksLikeAddress } from "../../lib/scheme";
 import { useSessionUser } from "../../lib/session";
+import { useStillFirst } from "../../lib/still-first";
 import { PlusMark } from "../balance/plus";
 import { HongbaoIcon } from "../ui/hongbao-icon";
 import { Kbd } from "../ui/kbd";
@@ -416,6 +429,50 @@ export function SuggestionContent({
   );
 }
 
+/**
+ * Where the current row is, for the one highlight behind the rows: it slides
+ * to another row of the same list, and is at once where a new list, or a row
+ * that moved or grew (a long 口令 wrapping), puts it.
+ */
+function useRowHighlight(
+  list: RefObject<HTMLElement | null>,
+  active: number,
+  listKey: string,
+) {
+  const reduced = useReducedMotionPref();
+  const y = useMotionValue(0);
+  const height = useMotionValue(0);
+  const shown = useRef<{ listKey: string; active: number } | null>(null);
+  const run = useRef<AnimationPlaybackControls | null>(null);
+  useLayoutEffect(() => {
+    const element = list.current;
+    const row = element?.querySelector<HTMLElement>(`[data-index="${active}"]`);
+    const from = shown.current;
+    shown.current = row ? { listKey, active } : null;
+    if (!element || !row) return;
+    let to = row.offsetTop;
+    const place = () => {
+      run.current?.stop();
+      y.jump(to);
+    };
+    height.jump(row.offsetHeight);
+    if (from?.listKey === listKey && from.active !== active && !reduced) {
+      run.current?.stop();
+      run.current = animate(y, to, { duration: 0.18, ease });
+    } else place();
+    const observer = new ResizeObserver(() => {
+      height.jump(row.offsetHeight);
+      if (row.offsetTop === to) return;
+      to = row.offsetTop;
+      place();
+    });
+    observer.observe(element);
+    return () => observer.disconnect();
+  }, [list, active, listKey, reduced, y, height]);
+  useEffect(() => () => run.current?.stop(), []);
+  return { y, height };
+}
+
 /** The glass list under the omnibox, shared by the start page and the expanded box. */
 export function SuggestionPanel({
   id,
@@ -448,6 +505,10 @@ export function SuggestionPanel({
       ?.querySelector(`[data-index="${active}"]`)
       ?.scrollIntoView({ block: "nearest" });
   }, [active]);
+  const listKey = items.map((item) => item.key).join("|");
+  const highlight = useRowHighlight(listRef, active, listKey);
+  // The rows come up in turn as the list opens; typing only changes them.
+  const opening = useStillFirst(listKey);
   const timing = { duration: reduced ? 0 : 0.18, delay: reduced ? 0 : 0.06 };
   const fade = {
     initial: { opacity: 0 },
@@ -469,45 +530,55 @@ export function SuggestionPanel({
           <div className="relative overflow-y-auto p-2" style={{ maxHeight }}>
             {message && <div className="px-2.5 pt-2 pb-2.5">{message}</div>}
             {items.length > 0 ? (
-              <div
-                ref={listRef}
-                id={id}
-                role="listbox"
-                aria-label="可执行的操作"
-              >
-                {items.map((item, index) => (
-                  // Focus stays in the textarea (aria-activedescendant); arrow
-                  // keys and Enter are handled there, the mouse is handled here.
-                  <Squircle key={item.key} radius={radius.row}>
-                    <div
-                      id={`${id}-${index}`}
-                      role="option"
-                      aria-selected={index === active}
-                      tabIndex={-1}
-                      data-index={index}
-                      onMouseDown={(event) => event.preventDefault()}
-                      // Only a pointer that moves picks a row: a row growing
-                      // under a still one (a long 口令 wrapping) must not
-                      // take the choice from the row it was on.
-                      onMouseMove={(event) => {
-                        if (event.movementX !== 0 || event.movementY !== 0)
-                          onHover(index);
-                      }}
-                      onClick={() => onRun(item)}
-                      onKeyDown={(event) => {
-                        if (event.key === "Enter") onRun(item);
-                      }}
-                      className={`flex min-h-12 w-full cursor-pointer items-center gap-3 px-2.5 py-1.5 text-left text-base transition-colors ${
-                        index === active ? "bg-fill-2" : ""
-                      }`}
-                    >
-                      <SuggestionContent
-                        item={item}
-                        active={index === active}
-                      />
-                    </div>
-                  </Squircle>
-                ))}
+              // Clipped: a row on its way up must not make the list scroll.
+              <div className="relative overflow-clip">
+                <Squircle radius={radius.row}>
+                  <motion.span
+                    aria-hidden="true"
+                    className="absolute inset-x-0 top-0 bg-fill-2"
+                    style={highlight}
+                  />
+                </Squircle>
+                {/* relative: over the highlight. */}
+                <div
+                  ref={listRef}
+                  id={id}
+                  role="listbox"
+                  aria-label="可执行的操作"
+                  className={cn("relative", opening && "arrive-rows")}
+                >
+                  {items.map((item, index) => (
+                    // Focus stays in the textarea (aria-activedescendant); arrow
+                    // keys and Enter are handled there, the mouse is handled here.
+                    <Squircle key={item.key} radius={radius.row}>
+                      <div
+                        id={`${id}-${index}`}
+                        role="option"
+                        aria-selected={index === active}
+                        tabIndex={-1}
+                        data-index={index}
+                        onMouseDown={(event) => event.preventDefault()}
+                        // Only a pointer that moves picks a row: a row growing
+                        // under a still one (a long 口令 wrapping) must not
+                        // take the choice from the row it was on.
+                        onMouseMove={(event) => {
+                          if (event.movementX !== 0 || event.movementY !== 0)
+                            onHover(index);
+                        }}
+                        onClick={() => onRun(item)}
+                        onKeyDown={(event) => {
+                          if (event.key === "Enter") onRun(item);
+                        }}
+                        className="press flex min-h-12 w-full cursor-pointer items-center gap-3 px-2.5 py-1.5 text-left text-base"
+                      >
+                        <SuggestionContent
+                          item={item}
+                          active={index === active}
+                        />
+                      </div>
+                    </Squircle>
+                  ))}
+                </div>
               </div>
             ) : (
               !message && empty

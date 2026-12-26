@@ -175,7 +175,7 @@ function Row({ ok, children }: { ok: boolean; children: ReactNode }) {
     <li className="flex items-start gap-2 text-sm">
       {ok ? (
         <Check
-          className="mt-0.5 size-4 shrink-0 text-success"
+          className="draw-tick mt-0.5 size-4 shrink-0 text-success"
           aria-label="通过"
         />
       ) : (
@@ -193,7 +193,7 @@ function CheckResult({ check }: { check: JudgeCheck }) {
   const loaded = check.problems.length === 0 && !check.loadProblem;
   const passedTests = check.tests.filter((test) => test.passed).length;
   return (
-    <ul className="grid gap-1.5" aria-label="测试结果">
+    <ul className="ticks-in-turn grid gap-1.5" aria-label="测试结果">
       <Row ok={check.problems.length === 0}>
         import 都在清单里
         {check.problems.map((problem) => (

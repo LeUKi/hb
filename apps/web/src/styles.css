@@ -144,6 +144,8 @@
   --color-cream-2: rgb(255 236 214 / 0.74);
 
   --ease-snappy: cubic-bezier(0.2, 0, 0, 1);
+  /* What was pressed coming back up: a little past, then still (11-motion). */
+  --ease-give: cubic-bezier(0.3, 1.5, 0.5, 1);
   /* Every transition-* utility eases on the site's one curve (02 §12). */
   --default-transition-timing-function: var(--ease-snappy);
 
@@ -835,10 +837,19 @@
     border-radius: 999px;
     background: #fff;
     box-shadow: 0 1px 3px rgb(42 21 25 / 0.25);
-    transition: transform 160ms var(--ease-snappy);
+    transition:
+      transform 260ms var(--ease-give),
+      width 160ms var(--ease-snappy);
   }
   .switch[aria-checked="true"] .switch-knob {
     transform: translateX(1rem);
+  }
+  /* Held, the knob stretches towards where it will go. */
+  .switch:active:not(:disabled) .switch-knob {
+    width: 1.5rem;
+  }
+  .switch[aria-checked="true"]:active:not(:disabled) .switch-knob {
+    transform: translateX(0.75rem);
   }
   /* Option cards (reward modes): a panel that turns accent when chosen. */
   .choice {
@@ -848,8 +859,13 @@
     --sq-ring: rgb(42 21 25 / 0.08);
     box-shadow: var(--sq-ring-shadow);
     transition:
+      scale 300ms var(--ease-give),
       background-color 150ms,
       box-shadow 150ms var(--ease-snappy);
+  }
+  :is(button, a).choice:active:not(:disabled, [aria-disabled="true"]) {
+    scale: 0.975;
+    transition-duration: 80ms;
   }
   .choice:hover:not(:disabled) {
     background: rgb(255 255 255 / 0.85);
@@ -951,6 +967,7 @@
   /* 代码判定 turning clickable once its switch is known: no snap. */
   .choice-settle {
     transition:
+      scale 300ms var(--ease-give),
       background-color 150ms,
       box-shadow 150ms var(--ease-snappy),
       opacity 240ms var(--ease-snappy);
@@ -1126,13 +1143,191 @@
     user-select: none;
     box-shadow: var(--btn-drop, 0 0 #0000);
     transition:
-      transform 90ms var(--ease-snappy),
+      scale 300ms var(--ease-give),
       box-shadow 120ms var(--ease-snappy),
       color 150ms,
       opacity 150ms,
       --btn-top 200ms var(--ease-snappy),
       --btn-bottom 200ms var(--ease-snappy);
   }
+  /* 依次入场 (11-motion §2): a page's parts, or a list's rows (arrive-rows)
+     and cards, come up one after another as they first show. `translate`,
+     so a part's own transform is left alone; over, nothing is left on it. A
+     part added later comes up by itself, at once. */
+  .arrive > *,
+  .arrive-rows > * {
+    animation: arrive-up 420ms var(--ease-snappy) backwards;
+  }
+  .arrive > :nth-child(2) {
+    animation-delay: 45ms;
+  }
+  .arrive > :nth-child(3) {
+    animation-delay: 90ms;
+  }
+  .arrive > :nth-child(4) {
+    animation-delay: 130ms;
+  }
+  .arrive > :nth-child(n + 5) {
+    animation-delay: 165ms;
+  }
+  .arrive-rows > :nth-child(2) {
+    animation-delay: 28ms;
+  }
+  .arrive-rows > :nth-child(3) {
+    animation-delay: 56ms;
+  }
+  .arrive-rows > :nth-child(4) {
+    animation-delay: 84ms;
+  }
+  .arrive-rows > :nth-child(5) {
+    animation-delay: 110ms;
+  }
+  .arrive-rows > :nth-child(6) {
+    animation-delay: 135ms;
+  }
+  .arrive-rows > :nth-child(7) {
+    animation-delay: 158ms;
+  }
+  .arrive-rows > :nth-child(n + 8) {
+    animation-delay: 180ms;
+  }
+  /* 名单 and the other lists that can be long (useArrivingRows): from the
+     ninth on they come with the eighth, and what is out of sight stays. */
+  .arrive-few > :nth-child(n + 9) {
+    animation-delay: 180ms;
+  }
+  .arrive-few > :nth-child(n + 15) {
+    animation: none;
+  }
+  @keyframes arrive-up {
+    from {
+      opacity: 0;
+      translate: 0 14px;
+    }
+  }
+  /* 数字滚入 (§2): a figure's digits come up one after another. */
+  .digits-arrive > * {
+    animation: digit-up 460ms var(--ease-snappy) backwards;
+    animation-delay: calc(120ms + 34ms * var(--digit, 0));
+  }
+  .digits-arrive > :nth-child(2) {
+    --digit: 1;
+  }
+  .digits-arrive > :nth-child(3) {
+    --digit: 2;
+  }
+  .digits-arrive > :nth-child(4) {
+    --digit: 3;
+  }
+  .digits-arrive > :nth-child(5) {
+    --digit: 4;
+  }
+  .digits-arrive > :nth-child(n + 6) {
+    --digit: 5;
+  }
+  @keyframes digit-up {
+    from {
+      opacity: 0;
+      translate: 0 0.7em;
+    }
+  }
+  /* 画勾 (§4): a ✓ that has just come true is drawn. */
+  .draw-tick path {
+    stroke-dasharray: 24;
+    animation: draw-tick 340ms var(--ease-snappy) backwards;
+  }
+  @keyframes draw-tick {
+    from {
+      stroke-dashoffset: 24;
+    }
+  }
+  /* 悬停抬起: a card that opens something comes a little nearer under a
+     mouse. It grows, never moves: moved up, its lower edge would slip from
+     under the pointer and the card would flicker. */
+  @media (hover: hover) and (pointer: fine) {
+    .lift {
+      transition:
+        scale 300ms var(--ease-give),
+        background-color 150ms var(--ease-snappy);
+    }
+    .lift:hover:not(:active, :disabled) {
+      scale: 1.014;
+    }
+  }
+  .arrive > *,
+  .arrive-rows > *,
+  .digits-arrive > *,
+  .draw-tick path {
+    @variant reduce-motion {
+      animation: none;
+    }
+  }
+  :is(.btn, .split-half, .press, .lift, .choice, .chip, .switch-knob) {
+    @variant reduce-motion {
+      /* biome-ignore lint/complexity/noImportantStyles: over their own :active and :hover, which are more specific */
+      scale: none !important;
+    }
+  }
+  /* ---- 起始页、广场、排行榜 (motion-a) ---- */
+  /* One part coming up at its own time, --arrive-at, where the order is not
+     the document's (排行榜's podium: the third, the second, the first) or the
+     rows are ListItems. A figure in it rolls in with it. */
+  .arrive-at {
+    animation: arrive-up 420ms var(--ease-snappy) var(--arrive-at, 0ms)
+      backwards;
+    @variant reduce-motion {
+      animation: none;
+    }
+  }
+  .arrive-at .digits-arrive > * {
+    animation-delay: calc(
+      var(--arrive-at, 0ms) +
+      60ms +
+      34ms *
+      var(--digit, 0)
+    );
+  }
+  /* The first's crown is put on last. */
+  .arrive-at .podium-crown {
+    animation: crown-on 320ms var(--ease-give)
+      calc(var(--arrive-at, 0ms) + 100ms) backwards;
+    @variant reduce-motion {
+      animation: none;
+    }
+  }
+  @keyframes crown-on {
+    from {
+      opacity: 0;
+      scale: 0.4;
+    }
+  }
+  /* 广场卡片: as it comes nearer under a mouse, one light crosses its gold
+     seal. */
+  .hb-card-seal {
+    overflow: hidden;
+  }
+  @media (hover: hover) and (pointer: fine) and (
+      prefers-reduced-motion: no-preference
+    ) {
+    .hb-card-seal::after {
+      content: "";
+      position: absolute;
+      inset: 0;
+      pointer-events: none;
+      background: linear-gradient(
+        105deg,
+        transparent 35%,
+        rgb(255 255 255 / 0.55) 50%,
+        transparent 65%
+      );
+      transform: translateX(-120%);
+    }
+    .lift:hover:where(:not([data-motion="reduce"] *))
+      .hb-card-seal:not(.hb-seal-muted)::after {
+      animation: hb-seal-sheen-fast 640ms var(--ease-snappy) 80ms;
+    }
+  }
+  /* ---- end of motion-a ---- */
   /* Squircle face behind an unclipped element's content (SquircleFill); the
      host needs position and isolation so the face stays behind its text. */
   .sq-fill {
@@ -1173,8 +1368,20 @@
     --sq-ring-2: var(--focus-band-color);
     --sq-ring-2-w: 2px;
   }
-  .btn:active:not(:disabled, [data-disabled]) {
-    transform: translateY(1px);
+  .btn:active:not(:disabled, [data-disabled], [aria-disabled="true"]) {
+    scale: 0.965;
+    transition-duration: 80ms;
+  }
+  /* A whole card or row that is one button or link gives a little too. */
+  .press {
+    transition:
+      scale 300ms var(--ease-give),
+      background-color 150ms var(--ease-snappy),
+      box-shadow 150ms var(--ease-snappy);
+  }
+  .press:active:not(:disabled, [aria-disabled="true"]) {
+    scale: 0.985;
+    transition-duration: 80ms;
   }
   /* A button with a menu (04 §4): one face, two halves, a thin line
      between; each half lights and presses on its own. */
@@ -1184,7 +1391,7 @@
     align-items: center;
     gap: 0.5rem;
     outline: none;
-    transition: transform 90ms var(--ease-snappy);
+    transition: scale 300ms var(--ease-give);
   }
   .split-half::before {
     content: "";
@@ -1198,7 +1405,8 @@
     background: rgb(255 255 255 / 0.12);
   }
   .split-half:active:not([aria-disabled]) {
-    transform: translateY(1px);
+    scale: 0.95;
+    transition-duration: 80ms;
   }
   .split-half:focus-visible::before {
     box-shadow:
@@ -1206,7 +1414,7 @@
       0 0 0 4px var(--focus-band-color);
   }
   .split-button.btn:active:not(:disabled, [data-disabled]) {
-    transform: none;
+    scale: none;
   }
   .split-line {
     align-self: center;
@@ -1365,7 +1573,13 @@
     line-height: var(--text-sm--line-height);
     color: var(--color-ink);
     background: var(--color-fill);
-    transition: background-color 150ms;
+    transition:
+      scale 300ms var(--ease-give),
+      background-color 150ms;
+  }
+  :is(button, a).chip:active:not(:disabled) {
+    scale: 0.95;
+    transition-duration: 80ms;
   }
   button.chip:hover,
   a.chip:hover {
@@ -1589,6 +1803,150 @@
     .settings-flash {
       animation: none;
     }
+  }
+
+  /* ── The form, 帮助, 施工中 and the like: their own motion (11-motion) ── */
+
+  /* 发红包's bar: a window as long as what is done slides out along the
+     track, and the gradient in it slides back by as much, so it stays put
+     and is uncovered. Both in percent of the same width, on one curve. */
+  .step-done {
+    position: absolute;
+    inset: 0;
+    overflow: hidden;
+    border-radius: 3px;
+  }
+  .step-done,
+  .step-done > .step-fill {
+    transition: translate 340ms var(--ease-snappy);
+    @variant reduce-motion {
+      transition: none;
+    }
+  }
+  /* A step done: one light runs along what is filled, and is gone. */
+  .step-gleam {
+    position: absolute;
+    inset: 0 auto 0 0;
+    width: 30%;
+    background: linear-gradient(
+      90deg,
+      transparent,
+      rgb(255 255 255 / 0.8),
+      transparent
+    );
+    animation: step-gleam 640ms var(--ease-snappy) 80ms both;
+    @variant reduce-motion {
+      display: none;
+    }
+  }
+  @keyframes step-gleam {
+    from {
+      translate: -100%;
+    }
+    to {
+      translate: 340%;
+    }
+  }
+  /* A step's strip gives as a whole card when its row is pressed (the open
+     card, tall, does not). */
+  .step-card {
+    transition:
+      scale 300ms var(--ease-give),
+      background-color 150ms var(--ease-snappy);
+  }
+  .step-card:not([data-open]):has(> div > h2 > .step-head:active) {
+    scale: 0.985;
+    transition-duration: 80ms;
+    @variant reduce-motion {
+      scale: none;
+    }
+  }
+  /* The › of a row or card that leads on moves the way it points while a
+     mouse is on the row. */
+  .lead-on {
+    transition: translate 260ms var(--ease-snappy);
+  }
+  @media (hover: hover) and (pointer: fine) {
+    :is(a, button):hover:not(:disabled, [aria-disabled="true"]) .lead-on {
+      translate: 3px;
+      @variant reduce-motion {
+        translate: none;
+      }
+    }
+  }
+  /* One more in a list the reader is filling in: a row comes up, a chip
+     pops out in its place. Only for those added since the list showed. */
+  .row-added {
+    animation: arrive-up 320ms var(--ease-snappy) backwards;
+  }
+  .chip-added {
+    animation: chip-added 320ms var(--ease-give) backwards;
+  }
+  @keyframes chip-added {
+    from {
+      opacity: 0;
+      scale: 0.7;
+    }
+  }
+  .row-added,
+  .chip-added {
+    @variant reduce-motion {
+      animation: none;
+    }
+  }
+  /* 帮助's long pages: only what the window first shows comes up in turn;
+     the sections far below are just there. */
+  .arrive-near > :nth-child(n + 6) {
+    animation: none;
+  }
+  /* 施工中's 点赞: a small label, so it gives as one, and the card it sits
+     on keeps still; given, the thumb goes up. */
+  .vote {
+    transition:
+      scale 300ms var(--ease-give),
+      background-color 150ms var(--ease-snappy),
+      color 150ms var(--ease-snappy);
+  }
+  .vote:active {
+    scale: 0.95;
+    transition-duration: 80ms;
+    @variant reduce-motion {
+      scale: none;
+    }
+  }
+  .press:active:has(.vote:active) {
+    scale: none;
+  }
+  .vote-given {
+    animation: vote-given 480ms var(--ease-snappy);
+    @variant reduce-motion {
+      animation: none;
+    }
+  }
+  @keyframes vote-given {
+    0% {
+      scale: 0.7;
+    }
+    45% {
+      scale: 1.35;
+      translate: 0 -3px;
+    }
+  }
+  /* 正在施工's slow sheen stops while nobody is here (lib/awake.ts), faded
+     out rather than caught halfway. */
+  .building-sheen::after {
+    transition: opacity 400ms var(--ease-snappy);
+  }
+  .building-sheen[data-rest]::after {
+    opacity: 0;
+    animation-play-state: paused;
+  }
+  /* A run's results: their ticks are drawn one after another. */
+  .ticks-in-turn > :nth-child(2) .draw-tick path {
+    animation-delay: 110ms;
+  }
+  .ticks-in-turn > :nth-child(n + 3) .draw-tick path {
+    animation-delay: 220ms;
   }
 }
 
@@ -2292,11 +2650,6 @@
   .hb-cover-sweep[data-play]::after {
     animation: hb-sweep 600ms var(--ease-snappy) var(--sweep-delay, 0s) both;
   }
-  .hb-ring-flash {
-    border: 3px solid var(--color-gold);
-    border-radius: 50%;
-  }
-
   /* 印章: a coin, so it stays a true circle. A sheen crosses it now and
      then; while confirming, the sheen runs on and a gold arc circles it. */
   .hb-seal {
@@ -2412,17 +2765,132 @@
     stroke-linecap: round;
     stroke-dasharray: 30 100;
   }
-  /* 礼花: many colours, each piece lit from the top so it reads on red and
-     on glass alike. */
-  .hb-spark {
-    border-radius: 1.5px;
-    background: var(--spark, #f7c948);
-    box-shadow:
-      inset 0 1px 0 rgb(255 255 255 / 0.45),
-      0 1px 2px rgb(60 0 10 / 0.18);
+  /* 开包 (05 §11, opening.tsx): what it draws over and under the page, as
+     tall as the window at most. */
+  .hb-opening {
+    position: absolute;
+    inset: 0 0 auto;
+    width: 100%;
+    height: 100cqh;
+    max-height: 100%;
+    overflow: clip;
+    pointer-events: none;
   }
-  .hb-spark-dot {
-    border-radius: 999px;
+  /* 聚金: a character of the amount shows as the gold lands in it. */
+  .hb-glyph {
+    display: inline-block;
+    animation:
+      hb-glyph-in 320ms var(--ease-snappy) backwards,
+      hb-glyph-gold 640ms linear backwards;
+  }
+  @keyframes hb-glyph-in {
+    from {
+      opacity: 0;
+      transform: scale(1.18);
+    }
+    40% {
+      opacity: 1;
+    }
+  }
+  @keyframes hb-glyph-gold {
+    from,
+    30% {
+      color: #c98a2b;
+    }
+  }
+  /* What is around the amount (all of it, with no amount). */
+  [data-arriving="words"],
+  [data-arriving="amount"] > :not(:first-child),
+  [data-arriving="amount"] .hb-result-unit {
+    animation: hb-result-in 300ms var(--ease-snappy) var(--hb-arrive-at)
+      backwards;
+  }
+  @keyframes hb-result-in {
+    from {
+      opacity: 0;
+      transform: translateY(10px);
+    }
+  }
+  /* 称号; 手气王 comes down as a stamp and gives a little as it lands. */
+  .hb-title-in,
+  .hb-title-stamp {
+    display: inline-flex;
+    animation: hb-title-in 200ms var(--ease-snappy) backwards;
+  }
+  .hb-title-stamp {
+    animation: hb-title-stamp 420ms linear backwards;
+  }
+  @keyframes hb-title-in {
+    from {
+      opacity: 0;
+      transform: scale(0.92);
+    }
+  }
+  @keyframes hb-title-stamp {
+    from {
+      opacity: 0;
+      transform: scale(2.6) rotate(-14deg);
+      animation-timing-function: ease-in;
+    }
+    12% {
+      opacity: 1;
+    }
+    31% {
+      opacity: 1;
+      transform: scale(0.9) rotate(0deg);
+      animation-timing-function: ease-out;
+    }
+    55% {
+      transform: scale(1.05);
+      animation-timing-function: ease-in-out;
+    }
+  }
+  /* 满堂彩: rays turning behind the amount, once. */
+  .hb-rays {
+    position: absolute;
+    left: 50%;
+    width: 40rem;
+    height: 40rem;
+    margin: -20rem;
+    opacity: 0;
+    will-change: transform, opacity;
+    background: repeating-conic-gradient(
+      rgb(226 170 74 / 0.34) 0 9deg,
+      transparent 9deg 24deg
+    );
+    -webkit-mask: radial-gradient(
+      closest-side,
+      transparent 8%,
+      #000 26%,
+      transparent 96%
+    );
+    mask: radial-gradient(
+      closest-side,
+      transparent 8%,
+      #000 26%,
+      transparent 96%
+    );
+  }
+  .hb-rays[data-play] {
+    animation: hb-rays 2.4s linear;
+  }
+  @keyframes hb-rays {
+    from {
+      opacity: 0;
+      transform: scale(0.5);
+      animation-timing-function: cubic-bezier(0.2, 0, 0, 1);
+    }
+    22% {
+      opacity: 1;
+      transform: rotate(9deg) scale(1);
+    }
+    66% {
+      opacity: 1;
+    }
+    to {
+      opacity: 0;
+      transform: rotate(34deg) scale(1);
+    }
   }
 
   /* 公开数据 on the red cover: cream text, a gold bar on a cream track.
@@ -2498,6 +2966,18 @@
   .hb-data-avatar {
     box-shadow: 0 0 0 4px var(--color-cover-mid);
   }
+  /* Someone new in the row: a gold ring off their face, once (faces.tsx). */
+  .hb-face-ring {
+    position: absolute;
+    inset: 0;
+    border: 1.5px solid var(--color-gold);
+    border-radius: 50%;
+    pointer-events: none;
+  }
+  /* A share taken: the bar runs on with the figure over it. */
+  .hb-data-fill {
+    transition: width 420ms var(--ease-snappy);
+  }
   .hb-roster-entry {
     color: var(--color-cream);
     outline: none;
@@ -2531,6 +3011,53 @@
   .hb-note-card {
     background: var(--color-gold-soft);
     box-shadow: inset 0 1px 0 rgb(255 255 255 / 0.7);
+  }
+
+  /* 名单's first three (05 §7): their number on a small gold, silver or
+     bronze disc, stamped on as the list comes up. The number itself never
+     waits for its disc. */
+  .rank-medal {
+    --medal: var(--color-gold-mark);
+    position: relative;
+    isolation: isolate;
+    display: grid;
+    place-items: center;
+    width: 1.25rem;
+    height: 1.25rem;
+    font-weight: 600;
+    color: color-mix(in srgb, var(--medal) 62%, var(--color-ink));
+  }
+  .rank-medal[data-rank="2"] {
+    --medal: var(--color-silver);
+  }
+  .rank-medal[data-rank="3"] {
+    --medal: var(--color-bronze);
+  }
+  .rank-medal::before {
+    content: "";
+    position: absolute;
+    inset: 0;
+    z-index: -1;
+    border-radius: 9999px;
+    background: color-mix(in srgb, var(--medal) 24%, transparent);
+  }
+  .arrive-rows .rank-medal::before {
+    animation: medal-stamp 280ms var(--ease-snappy) 220ms backwards;
+    @variant reduce-motion {
+      animation: none;
+    }
+  }
+  .arrive-rows .rank-medal[data-rank="2"]::before {
+    animation-delay: 270ms;
+  }
+  .arrive-rows .rank-medal[data-rank="3"]::before {
+    animation-delay: 320ms;
+  }
+  @keyframes medal-stamp {
+    from {
+      opacity: 0;
+      scale: 1.9;
+    }
   }
 
   /* 称号: one shape (text-only squircle tags), colour per title. */
@@ -2984,6 +3511,51 @@ html[data-embed] .build-stamp {
 }
 @media (prefers-reduced-motion: reduce) {
   :is(.tip-dot, .tip-mine) {
+    animation: none;
+  }
+}
+
+/* 打赏卡 under the finger, and done (11-motion §1 and §4). In rules of its
+   own after the card's: they are unlayered, as those are. */
+.tip-option {
+  transition:
+    scale 300ms var(--ease-give),
+    background 0.18s var(--ease-snappy),
+    box-shadow 0.18s var(--ease-snappy);
+}
+.tip-tap {
+  transition: scale 300ms var(--ease-give);
+}
+.tip-option:active:not(:disabled) {
+  scale: 0.975;
+  transition-duration: 80ms;
+}
+.tip-tap:active {
+  scale: 0.95;
+  transition-duration: 80ms;
+}
+/* 打赏 went through: its ✓ is drawn on a disc that is stamped on. */
+.tip-done {
+  display: grid;
+  flex-shrink: 0;
+  place-items: center;
+  border-radius: 9999px;
+  color: var(--t-on);
+  background: linear-gradient(180deg, var(--t-top), var(--t-bottom));
+  animation: tip-done 300ms var(--ease-snappy) backwards;
+}
+@keyframes tip-done {
+  from {
+    scale: 1.45;
+  }
+}
+[data-motion="reduce"] :is(.tip-option, .tip-tap, .tip-done) {
+  scale: none;
+  animation: none;
+}
+@media (prefers-reduced-motion: reduce) {
+  :is(.tip-option, .tip-tap, .tip-done) {
+    scale: none;
     animation: none;
   }
 }

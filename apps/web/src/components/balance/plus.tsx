@@ -11,8 +11,9 @@ import {
 } from "react";
 import { createPortal } from "react-dom";
 import { cn } from "../../lib/cn";
-import { ease, useReducedMotionPref } from "../../lib/motion";
+import { useReducedMotionPref } from "../../lib/motion";
 import { StandIn } from "../hongbao/password-text";
+import { popMotion } from "../shell/grow-from";
 import { PopLayer, tabOut } from "../ui/popover";
 import { radius, Squircle, SquirclePlate } from "../ui/squircle";
 
@@ -491,18 +492,11 @@ function Bubble({
             top: place.y,
             maxWidth: place.room - 16,
             visibility: left === undefined ? "hidden" : "visible",
-            transformOrigin: "top center",
+            transformOrigin: `${place.x - (left ?? place.x)}px 0`,
           }}
           onPointerEnter={onPointerEnter}
           onPointerLeave={onPointerLeave}
-          initial={{ opacity: 0, scale: reduced ? 1 : 0.96 }}
-          animate={{ opacity: 1, scale: 1 }}
-          exit={{
-            opacity: 0,
-            scale: reduced ? 1 : 0.97,
-            transition: { duration: reduced ? 0 : 0.1 },
-          }}
-          transition={{ duration: reduced ? 0 : 0.14, ease }}
+          {...popMotion(reduced)}
         >
           <SquirclePlate className="pop-plate" radius={radius.card} />
           <Squircle radius={radius.card}>

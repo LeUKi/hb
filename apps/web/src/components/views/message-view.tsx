@@ -33,7 +33,7 @@ export function MessageView({
   const { goHome } = useOmniboxController();
   usePageTitle(title);
   return (
-    <div className="flex min-h-full flex-col items-center justify-center gap-5 px-6 py-10 text-center">
+    <div className="arrive flex min-h-full flex-col items-center justify-center gap-5 px-6 py-10 text-center">
       <Squircle radius={18}>
         <span className="grid size-14 place-items-center bg-fill text-ink-2 shadow-[inset_0_1px_0_rgb(255_255_255/0.7)]">
           <Icon className="size-6" />

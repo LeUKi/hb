@@ -315,7 +315,7 @@ export function CodeEntry({
           type="button"
           aria-haspopup="dialog"
           onClick={() => switchOverlay(router, { panel: "code" })}
-          className="flex w-full items-center gap-3 bg-fill px-3.5 py-3 text-left transition-colors hover:bg-fill-2"
+          className="flex w-full items-center gap-3 press bg-fill px-3.5 py-3 text-left hover:bg-fill-2"
         >
           <Braces
             className="size-[18px] shrink-0 text-gold-mark"

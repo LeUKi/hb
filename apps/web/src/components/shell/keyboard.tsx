@@ -81,19 +81,26 @@ function useKeyboard(setInset: (inset: number) => void) {
       until = performance.now() + SETTLE_MS;
       if (!frame) frame = requestAnimationFrame(tick);
     };
+    // Focus going between buttons (a press, a dialog opening) raises no
+    // keyboard: a second of measuring each frame is for a field's alone.
+    // A keyboard moving for any other reason resizes the view, as below.
+    const onFocus = (event: FocusEvent) => {
+      if (event.target instanceof Element && event.target.matches(TEXT_FIELD))
+        settle();
+    };
     update();
     viewport.addEventListener("resize", settle);
     viewport.addEventListener("scroll", settle);
     window.addEventListener("scroll", settle);
-    document.addEventListener("focusin", settle);
-    document.addEventListener("focusout", settle);
+    document.addEventListener("focusin", onFocus);
+    document.addEventListener("focusout", onFocus);
     return () => {
       cancelAnimationFrame(frame);
       viewport.removeEventListener("resize", settle);
       viewport.removeEventListener("scroll", settle);
       window.removeEventListener("scroll", settle);
-      document.removeEventListener("focusin", settle);
-      document.removeEventListener("focusout", settle);
+      document.removeEventListener("focusin", onFocus);
+      document.removeEventListener("focusout", onFocus);
       document
         .querySelector<HTMLElement>("[data-desktop]")
         ?.style.removeProperty("translate");
