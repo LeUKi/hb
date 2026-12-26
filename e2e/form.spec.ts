@@ -2469,6 +2469,13 @@ test.describe("发出", () => {
     await page.route(`**/api/me/activities/${createdId}`, (route) =>
       opened ? route.fulfill({ json: { activity: opened } }) : route.fallback(),
     );
+    // Its sender's own reads: a real 401 would clear the page as signed out.
+    await page.route(`**/api/activities/${createdId}/participation`, (route) =>
+      route.fulfill({ json: { claim: null, registration: null } }),
+    );
+    await page.route(`**/api/me/activities/${createdId}/claims*`, (route) =>
+      route.fulfill({ json: { items: [], nextCursor: null } }),
+    );
     await page.route(`**/api/activities/${createdId}`, (route) =>
       opened
         ? route.fulfill({
