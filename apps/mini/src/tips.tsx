@@ -358,7 +358,7 @@ export function CardDetail({
   }, [sdk]);
   const preview = previewOf(card, owner);
   return (
-    <div className="mx-auto grid max-w-[36rem] gap-3 px-4 pt-3 pb-8">
+    <div className="hb-mini-page mx-auto grid max-w-[36rem] gap-3 px-4 pt-3 pb-8">
       <button
         type="button"
         onClick={onBack}

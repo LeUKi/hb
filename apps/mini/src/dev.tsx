@@ -5,9 +5,9 @@
 // none: no 红包; `?guest`: not signed in; `&title=`, `&note=`, `&after=`, `&pay=`,
 // `&opens=`, `&late=`, `&nolive`, `&drawn=`, `&king`: a claim here is 手气王, `&line=N`:
 // its payment N back in line; `?page=test`; `?page=send`, see dev-send.ts;
-// `&nosend`: 发红包 is off; the home: `?empty`, `?board`, `?cards`, `?real`: as the
-// 站长's own was found), people's pictures, and a bar to switch what the
-// forum would — light or dark, reduced motion.
+// `&nosend`: 发红包 is off; the home: `?empty`, `?board`, `?cards`, `?real`: as a
+// member's really is, realHome below), people's pictures, and a bar to switch what
+// the forum would — light or dark, reduced motion.
 // Never in app.js.
 import {
   type DiscoveryCard,
@@ -31,6 +31,7 @@ import type { LaunchParameters, MiniSdk, MiniSocket, MiniTheme } from "./sdk";
 
 const query = new URLSearchParams(window.location.search);
 const picked = query.get("hb");
+const real = query.has("real");
 let sample = picked ? caseOf(picked) : null;
 // `&title=` and `&note=` try a sample with another title or 说明 (`&note=`
 // empty: none), `&after=` another 附言, to see how tall the page gets.
@@ -367,7 +368,7 @@ function tipRequest(endpoint: string, options?: { json?: unknown }) {
       payUrl: null,
     };
   }
-  if (endpoint === "tipsHome" && query.has("real"))
+  if (endpoint === "tipsHome" && real)
     return {
       known: true,
       cards: [],
@@ -485,7 +486,7 @@ function extras(place: string): MiniExtras {
   const activity = sample?.read.activity;
   const id = activity?.id ?? "";
   return {
-    notices: query.has("real")
+    notices: real
       ? null
       : {
           ready: ready.length,
@@ -539,36 +540,53 @@ function extras(place: string): MiniExtras {
     tester: true,
   };
 }
-/** `?real`: five 红包 claimed before today, four of them 代码判定, all over. */
-function lafishHome() {
-  const code = caseOf("code")?.read.activity;
-  const direct = caseOf("direct")?.read.activity;
-  if (!code || !direct) return [];
-  const claimed = [
-    { from: code, title: "矿洞夺宝 · 第 6 局", amount: "3.20", hours: 26 },
-    { from: code, title: "矿洞夺宝 · 第 5 局", amount: "0.85", hours: 27 },
-    { from: code, title: "猜灯谜，答对就领", amount: "1.00", hours: 75 },
-    { from: direct, title: "谢谢大家这一年的支持", amount: "2.00", hours: 122 },
-    { from: code, title: "矿洞夺宝 · 多人试玩", amount: "12.40", hours: 171 },
-  ];
-  return claimed.map(({ from, title, amount, hours }) => {
-    const activity = { ...from, title, status: "ended" as const };
-    const claim = claimOf(activity, amount);
-    return {
-      kind: "claim" as const,
-      claim: {
-        ...claim,
-        activity,
-        claimedAt: new Date(Date.now() - hours * 3_600_000).toISOString(),
-        payment: claim.payment && { ...claim.payment, status: "confirmed" },
-      },
-    };
-  }) as unknown as MiniHome["joined"]["items"];
-}
 const homeSamples = new Map<string, NonNullable<typeof sample>>();
+/**
+ * `?real`: five 红包 taken, four of them 代码判定, all over; nothing in
+ * 红包广场, no 打赏卡, 小程序通知 off. Each opens as it was left, taken.
+ */
+function realHome(): MiniHome {
+  const taken = [
+    ["code", "矿洞夺宝 · 多人试玩", "12.40"],
+    ["code", "猜数字，越接近领得越多", "3.20"],
+    ["password", "周末红包", "6.66"],
+    ["code", "一起找出图里的二十只猫", "0.88"],
+    ["code", "代码判定试玩第三场", "5.00"],
+  ] as const;
+  const items = taken.flatMap(([name, title, amount], index) => {
+    const one = caseOf(name);
+    if (!one) return [];
+    const activity = {
+      ...one.read.activity,
+      id: `33333333-2222-4333-8444-55555555550${index}`,
+      title,
+      status: "ended" as const,
+    };
+    const claim = {
+      ...claimOf(activity, amount),
+      claimedAt: new Date(
+        Date.now() - (index * 26 + 3) * 3_600_000,
+      ).toISOString(),
+      ...(name === "code"
+        ? { judge: { input: "C7", message: "挖到了一块金子。", attempt: 3 } }
+        : { sourcePassword: "你好社区朋友" }),
+    };
+    if (claim.payment) claim.payment.status = "confirmed";
+    homeSamples.set(activity.id, {
+      read: {
+        ...one.read,
+        activity,
+        participation: { claim, registration: null },
+      },
+    });
+    return [{ kind: "claim" as const, claim: { ...claim, activity } }];
+  });
+  return { joined: { items, total: items.length }, square: [] };
+}
 const sampleOf = (id: string) =>
   caseNames.map(caseOf).find((one) => one?.read.activity.id === id) ?? null;
 function home(): MiniHome {
+  if (real) return realHome();
   // Someone else's but for the last, one of them with a long name.
   const people = ["阿离", "七七不想上班只想睡觉", "BigFish"];
   const cards = (["password", "draw", "code", "scheduled"] as const)
@@ -603,19 +621,16 @@ function home(): MiniHome {
   return {
     joined: query.has("empty")
       ? { items: [], total: 0 }
-      : query.has("real")
-        ? { items: lafishHome(), total: 5 }
-        : {
-            items: joined as unknown as MiniHome["joined"]["items"],
-            total: 12,
-          },
-    square:
-      query.has("empty") || query.has("real")
-        ? []
-        : cards.map(
-            (activity) =>
-              ({ ...activity, myClaim: null }) as unknown as DiscoveryCard,
-          ),
+      : {
+          items: joined as unknown as MiniHome["joined"]["items"],
+          total: 12,
+        },
+    square: query.has("empty")
+      ? []
+      : cards.map(
+          (activity) =>
+            ({ ...activity, myClaim: null }) as unknown as DiscoveryCard,
+        ),
   };
 }
 function testView(): MiniTestView {

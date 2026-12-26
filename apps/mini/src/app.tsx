@@ -16,7 +16,7 @@ import {
   RouterProvider,
 } from "@tanstack/react-router";
 import { useAtomValue, useSetAtom, useStore } from "jotai";
-import { Check, Copy, ExternalLink, RotateCcw, X } from "lucide-react";
+import { Check, Copy, ExternalLink, X } from "lucide-react";
 import { MotionConfig } from "motion/react";
 import {
   type CSSProperties,
@@ -48,21 +48,16 @@ import {
   WindowInfoProvider,
 } from "../../web/src/components/shell/window-info";
 import {
-  Button,
   buttonHeight,
   buttonRadius,
   useButtonShape,
 } from "../../web/src/components/ui/button";
-import { MorphLabel } from "../../web/src/components/ui/morph-label";
 import { Reveal } from "../../web/src/components/ui/reveal";
-import {
-  radius,
-  Squircle,
-  SquircleFill,
-} from "../../web/src/components/ui/squircle";
+import { SquircleFill } from "../../web/src/components/ui/squircle";
 import { activityCode, RED_PACKET } from "../../web/src/lib/activity-route";
 import { passwordMatchResult } from "../../web/src/lib/attempt-history-result";
 import { AvatarSourceContext } from "../../web/src/lib/avatar-source";
+import { cn } from "../../web/src/lib/cn";
 import {
   EmbeddedContext,
   SiteLinkContext,
@@ -107,6 +102,7 @@ import { useRecentPasswords } from "./recent-passwords";
 import type { MiniSdk } from "./sdk";
 import { SendPage } from "./send-page";
 import { sendingAtom } from "./send-state";
+import { CoverSkeleton, glimpseOf, ReadFailed, Sheet } from "./sheet";
 import { TestPage } from "./test-page";
 import { TipScreen } from "./tips";
 
@@ -165,7 +161,7 @@ const emptyRead = {
   beforeInfo: "",
 } satisfies MiniHongbaoResponse["activity"];
 
-/** Why this is done on 红包站, and its link there to open. */
+/** Why this is done on 红包站, and the way there: all there is to do here. */
 function OnSite({
   sdk,
   to,
@@ -176,12 +172,10 @@ function OnSite({
   children: string;
 }) {
   return (
-    <Squircle radius={radius.card}>
-      <div className="hb-note-card mt-2 grid w-full max-w-[36rem] gap-2.5 px-4 py-3 text-left">
-        <p className="text-sm text-ink">{children}</p>
-        <OpenLink sdk={sdk} to={to} />
-      </div>
-    </Squircle>
+    <div className="flex flex-col items-center gap-3">
+      <p className="text-sm text-balance text-ink-2">{children}</p>
+      <OpenLink sdk={sdk} to={to} variant="primary" size="md" />
+    </div>
   );
 }
 
@@ -190,13 +184,17 @@ function Slash() {
   return <span className="px-0.5 font-medium text-ink-2">/</span>;
 }
 
+/** Smaller than this, in px, the 表情码's emoji cannot be told apart. */
+const CODE_LEAST = 12;
+
 /**
  * Where 分享 is on 红包站 (page-actions.tsx), across from 「N 人在看」: the
  * 红包's address as 红包站 writes it, /🧧/ and its 表情码, and the copy
  * icon, which copies that link; beside it, the open icon, which opens the
- * 红包 on 红包站 (中转, open-link.tsx). The code shrinks until all 14 fit,
- * never below 8px (the address bar's FitCode, its room the row's less the
- * open button rather than its own).
+ * 红包 on 红包站 (中转, open-link.tsx). The code shrinks until all 14 fit
+ * (the address bar's FitCode, its room the row's less the open button rather
+ * than its own); below CODE_LEAST, as beside 「N 人在看」 on a phone, the two
+ * are icons alone, no address with its code missing.
  */
 function AddressActions({
   sdk,
@@ -213,7 +211,7 @@ function AddressActions({
   const digits = live
     ? String(viewers?.id === id ? viewers.count : 1).length
     : 0;
-  /** Too narrow for the code at a size to read: the link's icon alone. */
+  /** Too narrow for the code at a size to read: the copy icon alone. */
   const [short, setShort] = useState(false);
   const shape = useButtonShape(buttonRadius.sm, buttonHeight.sm);
   const code = activityCode(id);
@@ -242,18 +240,15 @@ function AddressActions({
     if (!row || !text || !button || !open) return;
     // Its width at 15px, once. The room is the row's less the open button
     // and the gap, the copy button's padding, slashes, 🧧 and icon: none of
-    // them follow the code.
+    // them follow the code, so they too are measured once, before a narrow
+    // row hides them.
     text.style.fontSize = "15px";
     const natural = text.scrollWidth;
+    const rest = open.offsetWidth + 6 + button.offsetWidth - text.offsetWidth;
     const fit = () => {
-      const room =
-        row.clientWidth -
-        open.offsetWidth -
-        6 -
-        (button.offsetWidth - text.offsetWidth);
-      const fits = (15 * room) / natural - 0.1;
-      setShort(fits < 8);
-      const next = Math.max(8, Math.min(15, fits));
+      const fits = (15 * (row.clientWidth - rest)) / natural - 0.1;
+      setShort(fits < CODE_LEAST);
+      const next = Math.max(CODE_LEAST, Math.min(15, fits));
       text.style.fontSize = `${next}px`;
       setSize(next);
     };
@@ -287,7 +282,8 @@ function AddressActions({
         className="absolute top-0 right-3 left-(--from) flex justify-end gap-1.5 @wide/window:right-5"
         style={
           {
-            "--from": digits ? `${7.25 + digits * 0.6}rem` : "0.75rem",
+            // Past the way back (sheet.tsx) and 「N 人在看」.
+            "--from": `calc(var(--back, 0rem) + ${digits ? 7.25 + digits * 0.6 : 0.75}rem)`,
           } as CSSProperties
         }
       >
@@ -295,21 +291,27 @@ function AddressActions({
         <button
           ref={buttonRef}
           type="button"
-          className="btn btn-secondary pointer-events-auto h-9 shrink-0 gap-1.5 px-3 text-sm [&_svg]:size-4"
+          className={cn(
+            "btn btn-secondary pointer-events-auto h-9 shrink-0 gap-1.5 text-sm [&_svg]:size-4",
+            short ? "w-9" : "px-3",
+          )}
           style={shape}
           aria-label="复制红包链接"
           title="复制红包链接"
           onClick={copy}
         >
           <SquircleFill radius={buttonRadius.sm} />
-          <span aria-hidden="true" className="flex items-center">
+          <span
+            aria-hidden="true"
+            className={cn("items-center", short ? "hidden" : "flex")}
+          >
             <Slash />
             <span className="font-emoji">{RED_PACKET}</span>
             <Slash />
             <span
               ref={codeRef}
               className="font-emoji whitespace-nowrap"
-              style={{ fontSize: size, display: short ? "none" : undefined }}
+              style={{ fontSize: size }}
             >
               {code}
             </span>
@@ -393,6 +395,12 @@ function Page({
   const cooling = useCooling();
   const store = useStore();
   const queryClient = useQueryClient();
+  /** What the home's lists say of it, for the page before it is read. */
+  const [glimpse] = useState(() =>
+    glimpseOf(queryClient.getQueryData(["mini-home"]), id),
+  );
+  /** That page's cover height: the cover goes on from it. */
+  const skeleton = useRef<number | null>(null);
   const setViewers = useSetAtom(liveViewersAtom);
   const setPlace = useSetAtom(livePlaceAtom);
   const seq = useRef(0);
@@ -743,18 +751,15 @@ function Page({
 
   if (!activity && guest) return <SignInFirst />;
   if (!activity)
-    return (
-      <div className="grid min-h-[60vh] content-center justify-items-center gap-3 px-6 text-center">
-        <p className="text-lg text-ink">
-          <MorphLabel fit={false}>{failure ?? "正在读取红包…"}</MorphLabel>
-        </p>
-        {failure && (
-          <Button variant="secondary" size="sm" onClick={() => void read()}>
-            <RotateCcw aria-hidden="true" />
-            再试一次
-          </Button>
-        )}
-      </div>
+    return failure ? (
+      <ReadFailed why={failure} onRetry={read} />
+    ) : (
+      <CoverSkeleton
+        glimpse={glimpse}
+        onMeasure={(height) => {
+          skeleton.current = height;
+        }}
+      />
     );
 
   const author = data?.author ?? false;
@@ -949,7 +954,7 @@ function Page({
     hint:
       blocked ??
       (open && password && asking && !claiming
-        ? `输入口令，再点“${verb}”`
+        ? `输入口令，再点「${verb}」`
         : seal.hint),
     drawing: seal.drawing,
     drawStep,
@@ -1008,7 +1013,7 @@ function Page({
       <SiteOpenContext.Provider value={siteOpen}>
         <PointsCopyContext.Provider value={data?.pointsCopy ?? null}>
           <div
-            className="relative flex flex-col pb-4 [overflow-anchor:none]"
+            className="hb-arrive relative flex flex-col pb-4 [overflow-anchor:none] @roomy/window:pb-7"
             data-phase={seal.phase}
           >
             <LiveViewers activityId={id} running={!view.ended} plain />
@@ -1021,9 +1026,12 @@ function Page({
                 activity={activity}
                 hongbao={hongbao}
                 action={action}
+                arriveFrom={skeleton.current}
+                fromRed={!glimpse.code}
               />
             </OwnLineContext.Provider>
-            <div className="mx-auto grid w-full max-w-[36rem] gap-2 px-4 pt-3 empty:hidden">
+            {/* As wide as 我的结果's cards above it. */}
+            <div className="mx-auto grid w-full max-w-[36rem] gap-2 px-5 pt-3 empty:hidden">
               <Notices
                 sdk={sdk}
                 place="hongbao"
@@ -1031,7 +1039,7 @@ function Page({
                 source={extras}
                 opened={data?.activity.status !== "draft"}
               />
-              <Board sdk={sdk} items={extras.extras?.board} />
+              <Board sdk={sdk} items={extras.extras?.board} quiet />
             </div>
             <WindowDialog
               open={noteOpen}
@@ -1164,7 +1172,11 @@ function Root() {
   const home = () => go({ to: "home" });
   if (props.tip) return <TipScreen sdk={props.sdk} code={props.tip} />;
   if (props.id)
-    return <Page sdk={props.sdk} id={props.id} reduced={props.reduced} />;
+    return (
+      <Sheet>
+        <Page sdk={props.sdk} id={props.id} reduced={props.reduced} />
+      </Sheet>
+    );
   if (place.to === "test") return <TestPage sdk={props.sdk} onBack={home} />;
   if (place.to === "send")
     return (
@@ -1177,22 +1189,20 @@ function Root() {
     );
   if (place.to === "hongbao")
     return (
-      <>
-        <button
-          type="button"
-          onClick={place.sent ? () => go({ to: "send" }) : home}
-          // Over the red the cover draws above itself (.hb-cover-frame).
-          className="relative z-20 block w-full bg-[var(--mini-page)] px-4 pt-3 pb-2 text-left text-sm text-ink-2"
-        >
-          {place.sent ? "‹ 发红包" : "‹ 首页"}
-        </button>
+      <Sheet
+        back={
+          place.sent
+            ? { label: "发红包", onBack: () => go({ to: "send" }) }
+            : { label: "首页", onBack: home }
+        }
+      >
         <Page
           key={place.id}
           sdk={props.sdk}
           id={place.id}
           reduced={props.reduced}
         />
-      </>
+      </Sheet>
     );
   return (
     <Home

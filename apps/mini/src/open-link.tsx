@@ -1,7 +1,7 @@
 import { forumHref, MINI_HOP_PATH } from "@hb/contracts";
 import { ExternalLink } from "lucide-react";
 import { useState } from "react";
-import { Button } from "@/components/ui/button";
+import { Button, type ButtonProps } from "@/components/ui/button";
 import { MorphLabel } from "@/components/ui/morph-label";
 import { cn } from "@/lib/cn";
 import { activityShareUrl } from "@/lib/emoji-links";
@@ -78,6 +78,8 @@ export function OpenLink({
   to,
   label = "在红包站打开",
   aside = false,
+  variant = aside ? "ghost" : "secondary",
+  size = aside ? "xs" : "sm",
 }: {
   sdk: MiniSdk;
   to: string;
@@ -87,6 +89,9 @@ export function OpenLink({
    * to, its icon last, the link to select on a line under both.
    */
   aside?: boolean;
+  /** Primary where going there is all one can do. */
+  variant?: ButtonProps["variant"];
+  size?: ButtonProps["size"];
 }) {
   const { failed, opening, open } = useSiteLink(sdk, to);
   const icon = <ExternalLink aria-hidden="true" />;
@@ -103,8 +108,8 @@ export function OpenLink({
         </p>
       )}
       <Button
-        variant={aside ? "ghost" : "secondary"}
-        size={aside ? "xs" : "sm"}
+        variant={variant}
+        size={size}
         className={aside ? "-mr-2.5" : "justify-self-start"}
         title={aside ? "在红包站打开" : undefined}
         aria-disabled={opening || undefined}

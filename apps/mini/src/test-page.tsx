@@ -133,7 +133,7 @@ export function TestPage({
   };
 
   return (
-    <div className="mx-auto grid max-w-[36rem] gap-4 px-4 pt-6 pb-6 text-sm">
+    <div className="hb-mini-page mx-auto grid max-w-[36rem] gap-4 px-4 pt-6 pb-6 text-sm">
       <button
         type="button"
         onClick={onBack}

@@ -368,7 +368,7 @@ export function Home({
       <div className="flex min-w-0 flex-col gap-3 @wide/window:gap-4 @roomy/window:col-start-1 @roomy/window:row-span-2 @roomy/window:row-start-1">
         <Reveal show={board.length > 0}>
           <div className="grid gap-3">
-            <Board sdk={sdk} items={board} wide />
+            <Board sdk={sdk} items={board} />
           </div>
         </Reveal>
         {home.isError && !home.data ? (

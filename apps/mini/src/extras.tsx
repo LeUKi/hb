@@ -277,22 +277,21 @@ export function HomeNotices({
 function BoardLine({
   sdk,
   item,
-  wide,
+  quiet,
 }: {
   sdk: MiniSdk;
   item: MiniBoardItem;
-  wide: boolean;
+  quiet: boolean;
 }) {
   return (
     <Squircle radius={radius.card}>
       <div
         className={cn(
-          "hb-note-card grid gap-2 px-4 py-3 text-left",
-          wide &&
-            "@wide/window:grid-cols-[1fr_auto] @wide/window:items-center @wide/window:gap-4",
+          "grid gap-2 px-4 py-3 text-left @wide/window:flex @wide/window:items-center @wide/window:gap-4",
+          quiet ? "bg-fill" : "hb-note-card",
         )}
       >
-        <p className="flex items-start gap-2 text-sm text-ink">
+        <p className="flex min-w-0 flex-1 items-start gap-2.5 text-sm text-ink">
           <Megaphone
             aria-hidden="true"
             className="mt-0.5 size-4 shrink-0 text-gold-ink"
@@ -300,7 +299,10 @@ function BoardLine({
           <span className="min-w-0 [overflow-wrap:anywhere]">{item.text}</span>
         </p>
         {item.button && (
-          <OpenLink sdk={sdk} to={item.button.to} label={item.button.label} />
+          // Under the words on a phone, at the row's end where it is wide.
+          <div className="grid min-w-0 gap-2 pl-6.5 @wide/window:max-w-1/2 @wide/window:pl-0">
+            <OpenLink sdk={sdk} to={item.button.to} label={item.button.label} />
+          </div>
         )}
       </div>
     </Squircle>
@@ -311,14 +313,17 @@ function BoardLine({
 export function Board({
   sdk,
   items,
-  wide = false,
+  quiet = false,
 }: {
   sdk: MiniSdk;
   items: MiniBoardItem[] | undefined;
-  /** Its button beside the words where there is room (the home). */
-  wide?: boolean;
+  /**
+   * Under a 红包: grey as 小程序通知, not a 附言's gold, as these are 红包站's
+   * words and not the sender's.
+   */
+  quiet?: boolean;
 }) {
   return items?.map((item) => (
-    <BoardLine key={item.id} sdk={sdk} item={item} wide={wide} />
+    <BoardLine key={item.id} sdk={sdk} item={item} quiet={quiet} />
   ));
 }
