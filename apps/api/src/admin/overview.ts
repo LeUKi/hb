@@ -9,6 +9,7 @@ import {
 } from "../runtime/controls";
 import { ADMIN_RUNTIME_BLOCKERS, isAdminMaintenanceStale } from "./diagnostics";
 import { asInt } from "./query";
+import { adminWaiting } from "./waiting";
 
 function firstBatchRow(
   result: { results?: unknown[] } | undefined,
@@ -22,9 +23,10 @@ function firstBatchRow(
 
 export async function overview(env: ApiBindings): Promise<AdminOverview> {
   const now = Date.now();
-  const [controls, balance] = await Promise.all([
+  const [controls, balance, waiting] = await Promise.all([
     readPlatformControls(env),
     balanceAttentionCounts(env),
+    adminWaiting(env),
   ]);
   const [
     counts,
@@ -156,6 +158,7 @@ export async function overview(env: ApiBindings): Promise<AdminOverview> {
       backlog: "未接入",
       note: "首版未接入 Cloudflare 队列指标。",
     },
+    waiting,
     warnings: {
       stalePayments: asInt(stalePaymentRow.count),
       unknownPayments: asInt(unknownPaymentRow.count),

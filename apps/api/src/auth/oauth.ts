@@ -2,13 +2,13 @@ import { normalizeAvatarUrl, normalizeConnectEmail } from "@hb/contracts";
 import { and, eq, gt } from "drizzle-orm";
 import { type Context, Hono } from "hono";
 import { deleteCookie, getCookie, setCookie } from "hono/cookie";
+import { adminWaiting } from "../admin/waiting";
 import { balanceAccessFor } from "../balance/settings";
 import { transferAccess } from "../balance/transfers";
 import { createDb } from "../db/client";
 import { oauthAttempts, users } from "../db/schema";
 import type { ApiBindings, ApiContext } from "../env";
 import { stuckPaymentCount } from "../payments/queries";
-import { pointsAttentionCount } from "../points/admin";
 import {
   decryptString,
   encryptString,
@@ -80,11 +80,11 @@ export const authRoutes = new Hono<ApiContext>()
     if (!byToken && isFirstPartySessionRead(c))
       await setImageSessionCookie(c, session);
 
-    const [access, transfer, stuck, points] = await Promise.all([
+    const [access, transfer, stuck, waiting] = await Promise.all([
       balanceAccessFor(c.env, session.user.id, session.user.isAdmin),
       transferAccess(c.env, session.user.id),
       session.user.isAdmin ? stuckPaymentCount(c.env) : 0,
-      session.user.isAdmin ? pointsAttentionCount(c.env) : 0,
+      session.user.isAdmin ? adminWaiting(c.env) : null,
     ]);
     return c.json({
       user: {
@@ -101,7 +101,9 @@ export const authRoutes = new Hono<ApiContext>()
          * The 站长's 三方积分 to look at: under review, words changed and
          * not seen, payouts with no known result (0 for others).
          */
-        pointsAttention: points,
+        pointsAttention: waiting?.points.count ?? 0,
+        /** The 站长's: what waits on each 网站管理 page (its tabs' numbers). */
+        adminWaiting: waiting,
       },
       csrfToken: byToken ? null : session.csrfToken,
       attemptCooldown: session.attemptCooldown,

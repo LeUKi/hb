@@ -12,6 +12,7 @@ import { decryptString } from "../security/crypto";
 import { listedPaymentSql } from "./current";
 import { decodeTimeCursor, encodeTimeCursor } from "./merchants";
 import { sanitizeUpstreamMessage } from "./real-protocol";
+import { heldForRecipientSql } from "./resend-rules";
 import { paymentStandings, standingRow } from "./standing";
 
 type PaymentSqlRow = {
@@ -353,6 +354,17 @@ export async function stuckPaymentCount(env: ApiBindings) {
     .bind(Date.now() - STUCK_PAYMENT_MS)
     .first<{ count: number }>();
   return row?.count ?? 0;
+}
+
+/**
+ * SQL: payments nothing automatic will finish, for the 站长 to look at:
+ * unknown for over STUCK_PAYMENT_MS (the one bound value: that time), or
+ * 发放异常 that is not only waiting for its claimant to send it again.
+ */
+export function paymentWaitsForAdminSql(alias: "p" | "payment_tasks") {
+  return `${alias}.status IN ('pending','sending','reconciling','waiting','attention')
+    AND ((${alias}.unknown_outcome=1 AND ${alias}.first_send_at<?)
+      OR (${alias}.status='attention' AND NOT (${heldForRecipientSql(alias)})))`;
 }
 
 /**

@@ -1,23 +1,24 @@
-import type {
-  AdminActivityDetail,
-  AdminActivityListItem,
-  AdminAuditEntry,
-  AdminCursorList,
-  AdminJudgeCuration,
-  AdminJudgeUsage,
-  AdminOverview,
-  AdminPaymentDetailResponse,
-  AdminPaymentListItem,
-  AdminUserDetail,
-  AdminUserListItem,
-  AttemptRateLimitsResponse,
-  JudgeSettingChange,
-  JudgeSettings,
-  ShareQuotaSettingChange,
-  ShareQuotaSettings,
-  UpdateAttemptRateLimitsInput,
-  UpdateJudgeSettingsInput,
-  UpdateShareQuotaSettingsInput,
+import {
+  type AdminActivityDetail,
+  type AdminActivityListItem,
+  type AdminAuditEntry,
+  type AdminCursorList,
+  type AdminJudgeCuration,
+  type AdminJudgeUsage,
+  type AdminOverview,
+  type AdminPaymentDetailResponse,
+  type AdminPaymentListItem,
+  type AdminUserDetail,
+  type AdminUserListItem,
+  type AttemptRateLimitsResponse,
+  adminWaitingCounts,
+  type JudgeSettingChange,
+  type JudgeSettings,
+  type ShareQuotaSettingChange,
+  type ShareQuotaSettings,
+  type UpdateAttemptRateLimitsInput,
+  type UpdateJudgeSettingsInput,
+  type UpdateShareQuotaSettingsInput,
 } from "@hb/contracts";
 import {
   keepPreviousData,
@@ -47,7 +48,7 @@ export function useAdminIdentity() {
 export const adminKey = (identity: string, ...rest: unknown[]) =>
   ["admin-private", identity, ...rest] as const;
 
-async function readAdmin<T>(
+export async function readAdmin<T>(
   path: string,
   params: Record<string, string | undefined>,
   signal: AbortSignal,
@@ -64,17 +65,39 @@ async function readAdmin<T>(
   );
 }
 
+const overviewRead = (identity: string) => ({
+  queryKey: adminKey(identity, "overview"),
+  queryFn: ({ signal }: { signal: AbortSignal }) =>
+    readAdmin<AdminOverview>("overview", {}, signal),
+});
+
 /** 概览: read every 30 s, and again when the window comes back. */
 export function useAdminOverview() {
   const identity = useAdminIdentity();
   return useQuery({
-    queryKey: adminKey(identity, "overview"),
-    queryFn: ({ signal }) => readAdmin<AdminOverview>("overview", {}, signal),
+    ...overviewRead(identity),
     retry: false,
     refetchInterval: 30_000,
     refetchIntervalInBackground: false,
     refetchOnWindowFocus: true,
   });
+}
+
+/**
+ * How many things wait on each page (the tabs' numbers): from the session,
+ * there before the tabs are drawn, or from 概览's own read when that is the
+ * newer. No request of its own.
+ */
+export function useAdminWaiting() {
+  const session = useSession();
+  const identity = useAdminIdentity();
+  // Watched, not read: 概览 does the reading.
+  const overview = useQuery({ ...overviewRead(identity), enabled: false });
+  const read =
+    overview.data?.waiting && overview.dataUpdatedAt > session.dataUpdatedAt
+      ? overview.data.waiting
+      : session.data?.user?.adminWaiting;
+  return read ? adminWaitingCounts(read) : null;
 }
 
 type ListItems = {

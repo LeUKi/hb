@@ -1,3 +1,4 @@
+import type { adminWaitingCounts } from "@hb/contracts";
 import type { UseQueryResult } from "@tanstack/react-query";
 import { useMatches } from "@tanstack/react-router";
 import { RotateCw, Search, X } from "lucide-react";
@@ -14,6 +15,7 @@ import {
   useRef,
   useState,
 } from "react";
+import { useAdminWaiting } from "../../../lib/admin";
 import { cn } from "../../../lib/cn";
 import { type LazyList, LazyListEnd } from "../../page/lazy-list";
 import { Page, PageHeader, Panel, RefreshContext } from "../../page/page";
@@ -39,75 +41,84 @@ import { radius, Squircle } from "../../ui/squircle";
 // Production's admin area is read-only except the 尝试间隔 settings; this one
 // also changes 🐟额, 判定器设置 and a 代码判定红包's 停用 (07 §10).
 
-const tabs: {
+type Tab = {
   to: string;
   label: string;
-  /** Under the title while this tab shows (概览 says when it last read). */
-  description?: string;
-  /** A list read from the server: 刷新 in the header. */
+  /**
+   * Under the title while this tab shows (概览 says when it last read): one
+   * short line on every tab, so the strip below stays where it is under a
+   * finger as the tabs change.
+   */
+  description: string;
+  /** Read from the server: 刷新 in the header. */
   refreshable: boolean;
-}[] = [
-  { to: "/admin", label: "概览", refreshable: true },
+  /** Whose number of things to handle the tab shows (AdminWaiting). */
+  waiting?: keyof ReturnType<typeof adminWaitingCounts>;
+};
+
+const tabs: Tab[] = [
+  {
+    to: "/admin",
+    label: "概览",
+    description: "正在读取…",
+    refreshable: true,
+  },
   {
     to: "/admin/activities",
     label: "红包",
-    description:
-      "全站的红包，草稿也在内。只能查看，不能修改、结束或删除；进行中的代码判定红包可以停用。",
+    description: "全站的红包，草稿也在内。",
     refreshable: true,
+    waiting: "activities",
   },
   {
     to: "/admin/users",
     label: "用户",
-    description:
-      "登录过本站的人。状态跟随 LINUX DO 账号，每次登录时同步；这里只能查看。",
+    description: "登录过本站的人。",
     refreshable: true,
   },
   {
     to: "/admin/payments",
     label: "付款",
-    description: "全站的付款。重试和查单都是系统自己做的，这里只能查看。",
+    description: "全站的付款，重试和查单由系统自己做。",
     refreshable: true,
+    waiting: "payments",
   },
   {
     to: "/admin/balance",
     label: "🐟额",
-    description:
-      "替大家存着多少🐟，哪些转入、转出要看一下，以及每一笔转出和调整。平台应用和费率在网站设置里。",
+    description: "替大家存着的🐟，和每一笔进出。",
     refreshable: true,
+    waiting: "balance",
   },
   {
     to: "/admin/judge",
     label: "判定器",
-    description:
-      "代码判定红包的判定器用了多少份、谁在用，以及它的开关和上限。设置保存后立即生效。",
+    description: "代码判定红包用了多少份、谁在用。",
     refreshable: true,
   },
   {
     to: "/admin/points",
     label: "三方积分",
-    description:
-      "大家添加的积分：审核、暂停、下架；点一种看它的状态和今天的调用，再进它的配置、发放记录和文案改动。页面不自动刷新。",
+    description: "大家添加的积分，在这里审核和暂停。",
     refreshable: true,
+    waiting: "points",
   },
   {
     to: "/admin/roadmap",
     label: "施工",
-    description:
-      "管理施工页上的需求：开工、写进展、完成、不做、标为重复。改了马上生效。",
+    description: "施工页上的需求，改了马上生效。",
     refreshable: true,
   },
   {
     to: "/admin/settings",
     label: "网站设置",
-    description:
-      "口令尝试间隔、发放份数、私信通知的间隔和额度、个人令牌、🐟额和它的平台应用，保存后立即生效。",
+    description: "保存后马上生效。",
     refreshable: false,
   },
   {
     to: "/admin/audit",
     label: "操作记录",
-    description:
-      "尝试间隔、🐟额设置和判定器设置的每一次修改，站长停用代码判定红包、附带网页和打赏卡，判定器广场的精选和撤下，三方积分和施工页的处理。记录一直保留。",
+    description: "改过的设置和处理过的事，一直保留。",
     refreshable: true,
   },
 ];
@@ -116,7 +127,13 @@ function AdminTabs() {
   const current = useMatches({
     select: (matches) => matches.at(-1)?.routeId ?? "",
   });
-  return <SegmentedNav label="管理入口" items={tabs} current={current} />;
+  const waiting = useAdminWaiting();
+  const items = tabs.map((tab) => ({
+    to: tab.to,
+    label: tab.label,
+    waiting: tab.waiting && waiting?.[tab.waiting],
+  }));
+  return <SegmentedNav label="管理入口" items={items} current={current} />;
 }
 
 /** What the page below tells the header: its state of reading. */
@@ -259,6 +276,37 @@ export function useSettled(value: string, delay = 300) {
 }
 
 /**
+ * A list's search box, kept in the address (`?q=`): what was typed goes in
+ * once typing pauses, on the same history entry, so the way back finds it;
+ * and a link to this same page with another `q` fills the box. `write` is
+ * the page's own navigate (replace), not called by a page that is leaving.
+ */
+export function useSearchText(
+  address: string | undefined,
+  write: (q: string | undefined) => void,
+) {
+  const present = useIsPresent();
+  const [value, setValue] = useState(address ?? "");
+  const q = useSettled(value.trim());
+  // The `q` the address and the box last agreed on.
+  const agreed = useRef(address ?? "");
+  const writer = useRef(write);
+  writer.current = write;
+  useEffect(() => {
+    if (!present || q === agreed.current) return;
+    agreed.current = q;
+    writer.current(q || undefined);
+  }, [q, present]);
+  useEffect(() => {
+    const next = address ?? "";
+    if (!present || next === agreed.current) return;
+    agreed.current = next;
+    setValue(next);
+  }, [address, present]);
+  return { value, onChange: setValue, q };
+}
+
+/**
  * A full id brought in the address's search (判定器's 谁在用, 查看这个红包):
  * once the list has read it, the one row it finds opens its detail. Only
  * on arriving, and not after the search has been changed.
@@ -395,6 +443,7 @@ export function ListDetail<T extends { id: string }>({
   unit,
   noun,
   covered = false,
+  chosen,
 }: {
   items: T[];
   list: LazyList;
@@ -420,10 +469,18 @@ export function ListDetail<T extends { id: string }>({
    * (narrow windows; sweep 2026-11-21).
    */
   covered?: boolean;
+  /**
+   * The chosen row read on its own (from its detail), for one that is not
+   * among the rows loaded: a link from another page, or an old row found by
+   * a search since cleared. Its detail opens all the same.
+   */
+  chosen?: T | null;
 }) {
   const { roomy } = useWindowInfo();
   const titleId = useId();
-  const selected = items.find((item) => item.id === selectedId) ?? null;
+  const selected =
+    items.find((item) => item.id === selectedId) ??
+    (chosen && chosen.id === selectedId ? chosen : null);
   // The compact dialog keeps showing the last item while it animates out.
   const last = useRef<T | null>(null);
   if (selected) last.current = selected;

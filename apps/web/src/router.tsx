@@ -381,8 +381,24 @@ export type AdminSearch = {
   level?: string;
   fish?: string;
   login?: string;
-  /** /admin/points: the 三方积分 chosen in the list. */
+  /** The row chosen in a list (its full id): its detail is open. */
   id?: string;
+  /** Payments of one merchant, by its id. */
+  merchant?: string;
+  /** /admin/activities: 玩法, and what it pays from. */
+  play?: string;
+  funding?: string;
+  /** A list's days, "2026-12-01": from and to, both included. */
+  from?: string;
+  to?: string;
+  /** /admin/audit: what kind of change. */
+  type?: string;
+  /** Which part of a page is shown (网站设置's groups, 判定器's parts). */
+  part?: string;
+  /** 三方积分's 发放记录: its tab, filter and the 红包 opened from it. */
+  tab?: string;
+  filter?: string;
+  hongbao?: string;
 };
 const text = (value: unknown) =>
   typeof value === "string" && value ? value : undefined;
@@ -405,6 +421,16 @@ const adminRoute2 = <Path extends string>(path: Path, title: string) =>
       fish: text(search.fish),
       login: text(search.login),
       id: text(search.id),
+      merchant: text(search.merchant),
+      play: text(search.play),
+      funding: text(search.funding),
+      from: text(search.from),
+      to: text(search.to),
+      type: text(search.type),
+      part: text(search.part),
+      tab: text(search.tab),
+      filter: text(search.filter),
+      hongbao: text(search.hongbao),
     }),
   });
 const adminActivitiesRoute = adminRoute2("/admin/activities", "红包");
