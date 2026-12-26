@@ -18,7 +18,12 @@ import { databaseNow } from "../activities/lifecycle";
 import type { ApiBindings } from "../env";
 import { claimPaymentParameterDigest } from "../payments/identity";
 import { heldByQuota, quotaHolds } from "../payments/quota";
-import { reachesCredit } from "../runtime/controls";
+import {
+  allowsRealSending,
+  controlsOf,
+  platformControlsStatement,
+  reachesCredit,
+} from "../runtime/controls";
 import { sha256Hex } from "../security/crypto";
 import { balanceError } from "./errors";
 import { availableMinor } from "./hongbao";
@@ -62,10 +67,18 @@ export type WithdrawalPayment = {
   nextRunAt: number;
 };
 
-function waitOf(
-  payment: WithdrawalPayment,
-  hold: number | undefined,
-): { wait: WithdrawalWait; resumeAt: number | null } {
+type PaymentWait = {
+  payment: WithdrawalPayment;
+  /** Kept back by the day's limit until then. */
+  hold: number | undefined;
+  /** 暂停付款: nothing goes out until the 站长 lets it. */
+  paused: boolean;
+};
+
+function waitOf({ payment, hold, paused }: PaymentWait): {
+  wait: WithdrawalWait;
+  resumeAt: number | null;
+} {
   if (payment.status === "attention")
     return { wait: "attention", resumeAt: null };
   if (
@@ -74,15 +87,18 @@ function waitOf(
     payment.status === "sending"
   )
     return { wait: "checking", resumeAt: null };
-  if (payment.status === "waiting") {
-    if (payment.reason === "quota")
-      return {
-        wait: "quota",
-        resumeAt: payment.nextSendAt ?? payment.nextRunAt,
-      };
-    if (payment.reason === "funds" || payment.reason === "credentials")
-      return { wait: payment.reason, resumeAt: null };
-  }
+  if (
+    payment.status === "waiting" &&
+    (payment.reason === "funds" || payment.reason === "credentials")
+  )
+    return { wait: payment.reason, resumeAt: null };
+  // Whatever would go on by itself does not while payments are paused.
+  if (paused) return { wait: "paused", resumeAt: null };
+  if (payment.status === "waiting" && payment.reason === "quota")
+    return {
+      wait: "quota",
+      resumeAt: payment.nextSendAt ?? payment.nextRunAt,
+    };
   // Its turn has not come: behind another the daily limit holds, perhaps.
   if (hold !== undefined) return { wait: "quota", resumeAt: hold };
   return { wait: "queued", resumeAt: null };
@@ -92,9 +108,12 @@ export function withdrawalView(
   row: WithdrawalRow,
   payment?: WithdrawalPayment | null,
   hold?: number,
+  paused = false,
 ): BalanceWithdrawal {
   const waiting =
-    row.status === "sending" && payment ? waitOf(payment, hold) : null;
+    row.status === "sending" && payment
+      ? waitOf({ payment, hold, paused })
+      : null;
   return {
     id: row.id,
     businessNo: row.business_no,
@@ -123,16 +142,23 @@ export function readWithdrawal(env: ApiBindings, id: string) {
     .first<WithdrawalRow>();
 }
 
-export async function readWithdrawalPayment(
-  env: ApiBindings,
-  withdrawalId: string,
-) {
-  const row = await env.DB.prepare(
-    `SELECT id,status,reason,unknown_outcome,external_order_id,next_send_at,next_run_at,merchant_id,amount_minor
-    FROM payment_tasks WHERE withdrawal_id=?`,
-  )
-    .bind(withdrawalId)
-    .first<{
+/**
+ * 转出 as their pages show them, by id: each one still 发放中 with what its
+ * payment is waiting on, read for those alone.
+ */
+export async function withdrawalViews(env: ApiBindings, rows: WithdrawalRow[]) {
+  const waits = new Map<string, PaymentWait>();
+  const sending = rows.filter((row) => row.status === "sending");
+  if (sending.length) {
+    const [tasks, control] = await env.DB.batch<Record<string, unknown>>([
+      env.DB.prepare(
+        `SELECT withdrawal_id,id,status,reason,unknown_outcome,external_order_id,next_send_at,next_run_at,merchant_id,amount_minor
+        FROM payment_tasks WHERE withdrawal_id IN (SELECT value FROM json_each(?))`,
+      ).bind(JSON.stringify(sending.map((row) => row.id))),
+      platformControlsStatement(env),
+    ]);
+    const payments = (tasks?.results ?? []) as unknown as {
+      withdrawal_id: string;
       id: string;
       status: string;
       reason: string | null;
@@ -142,38 +168,51 @@ export async function readWithdrawalPayment(
       next_run_at: number;
       merchant_id: string;
       amount_minor: number;
-    }>();
-  if (!row) return null;
-  return {
-    payment: {
-      id: row.id,
-      status: row.status,
-      reason: row.reason,
-      unknownOutcome: row.unknown_outcome === 1,
-      externalOrderId: row.external_order_id,
-      nextSendAt: row.next_send_at,
-      nextRunAt: row.next_run_at,
-    } satisfies WithdrawalPayment,
-    merchantId: row.merchant_id,
-    amountMinor: row.amount_minor,
-  };
+    }[];
+    const paused =
+      reachesCredit(env) &&
+      !allowsRealSending(env, controlsOf(control?.results[0]));
+    const quotas = await quotaHolds(
+      env,
+      payments.map((row) => row.merchant_id),
+    );
+    for (const row of payments) {
+      const payment: WithdrawalPayment = {
+        id: row.id,
+        status: row.status,
+        reason: row.reason,
+        unknownOutcome: row.unknown_outcome === 1,
+        externalOrderId: row.external_order_id,
+        nextSendAt: row.next_send_at,
+        nextRunAt: row.next_run_at,
+      };
+      // Kept back by the day's limit (quota.ts): a smaller one may still go.
+      const quota = quotas.get(row.merchant_id);
+      waits.set(row.withdrawal_id, {
+        payment,
+        hold: heldByQuota({ ...payment, amountMinor: row.amount_minor }, quota)
+          ? quota?.resumeAt
+          : undefined,
+        paused,
+      });
+    }
+  }
+  return new Map(
+    rows.map((row) => {
+      const wait = waits.get(row.id);
+      return [
+        row.id,
+        withdrawalView(row, wait?.payment, wait?.hold, wait?.paused),
+      ];
+    }),
+  );
 }
 
-/** One 转出 with what its payment is waiting on. */
+/** One 转出, so. */
 export async function withdrawalDetail(env: ApiBindings, row: WithdrawalRow) {
-  const found = await readWithdrawalPayment(env, row.id);
-  const quota =
-    row.status === "sending" && found
-      ? (await quotaHolds(env, [found.merchantId])).get(found.merchantId)
-      : undefined;
-  // Kept back by the day's limit (quota.ts): a smaller one may still go.
-  const hold =
-    found &&
-    quota &&
-    heldByQuota({ ...found.payment, amountMinor: found.amountMinor }, quota)
-      ? quota.resumeAt
-      : undefined;
-  return withdrawalView(row, found?.payment ?? null, hold);
+  const view = (await withdrawalViews(env, [row])).get(row.id);
+  if (!view) throw new Error("Withdrawal view missing");
+  return view;
 }
 
 export async function ownedWithdrawal(

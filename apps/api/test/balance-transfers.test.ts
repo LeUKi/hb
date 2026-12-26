@@ -147,7 +147,7 @@ function fakeCredit() {
   type Order = { outTradeNo: string; money: string; tradeNo: string };
   const orders = new Map<string, Order>();
   const sent: Record<string, unknown>[] = [];
-  let next: "ok" | "recipient" = "ok";
+  let next: "ok" | "recipient" | "quota" = "ok";
   const json = (body: unknown, status = 200) =>
     new Response(JSON.stringify(body), {
       status,
@@ -168,6 +168,8 @@ function fakeCredit() {
       sent.push(body);
       if (next === "recipient")
         return json({ error_msg: "收款人不存在", data: null }, 400);
+      if (next === "quota")
+        return json({ error_msg: "已超过每日限额", data: null }, 400);
       const order = {
         outTradeNo: String(body.out_trade_no),
         money: String(body.amount),
@@ -196,7 +198,7 @@ function fakeCredit() {
   });
   return {
     sent,
-    next(kind: "ok" | "recipient") {
+    next(kind: "ok" | "recipient" | "quota") {
       next = kind;
     },
   };
@@ -689,6 +691,37 @@ describe("转账 to a Credit account", () => {
     }
     // Nothing in the recipient's 🐟额.
     expect(await account(friend.id)).toBeNull();
+  });
+
+  it("says what it waits for to its sender, wherever they read it", async () => {
+    const { sender, friend, credit, platformId } = await openTransfers();
+    credit.next("quota");
+    const made = await call("POST", "/me/balance/transfers", sender, {
+      requestId: crypto.randomUUID(),
+      ...to(friend),
+      destination: "credit",
+      amount: "10.00",
+    });
+    const { transfer } = made.json as TransferJson;
+    expect(transfer).toMatchObject({ withdrawal: { wait: "queued" } });
+    await cycle(platformId);
+    const held = {
+      id: transfer.id,
+      withdrawal: { wait: "quota", resumeAt: expect.any(Number) },
+    };
+    const read = await call(
+      "GET",
+      `/me/balance/transfers/${transfer.id}`,
+      sender,
+    );
+    expect((read.json as TransferJson).transfer).toMatchObject(held);
+    for (const filter of ["all", "withdrawal", "transfer"]) {
+      const records = await call("GET", `/me/balance?filter=${filter}`, sender);
+      expect(
+        (records.json as { items: { transfer?: unknown }[] }).items[0]
+          ?.transfer,
+      ).toMatchObject(held);
+    }
   });
 
   it("pages 转出 with the 转账 to others' Credit accounts in it, each once", async () => {

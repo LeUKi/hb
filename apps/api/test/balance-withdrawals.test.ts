@@ -918,6 +918,33 @@ describe("转出 while real payments are paused", () => {
     expect(await account(tester.id)).toEqual({ available: 3500, locked: 0 });
   });
 
+  it("says so, on its own page and in 明细, until it is let out again", async () => {
+    const opened = await openWithdrawals();
+    const { admin, tester, platformId } = opened;
+    const withdrawal = await ask(opened);
+    const waits = async () => {
+      const own = await call(
+        "GET",
+        `/me/balance/withdrawals/${withdrawal.id}`,
+        tester,
+      );
+      const list = await call("GET", "/me/balance?filter=withdrawal", tester);
+      return [
+        (own.json as WithdrawalJson).withdrawal.wait,
+        ...(list.json as { items: Partial<WithdrawalJson>[] }).items.map(
+          (item) => item.withdrawal?.wait,
+        ),
+      ];
+    };
+    expect(await waits()).toEqual(["queued", "queued"]);
+    await pause(admin);
+    expect(await waits()).toEqual(["paused", "paused"]);
+    await resume();
+    expect(await waits()).toEqual(["queued", "queued"]);
+    for (let round = 0; round < 3; round++) await cycle(platformId);
+    expect(await waits()).toEqual([null, null]);
+  });
+
   it("goes on looking up one whose result is not known, and sends nothing for it", async () => {
     const opened = await openWithdrawals();
     const { admin, tester, credit, platformId } = opened;

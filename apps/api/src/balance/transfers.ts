@@ -11,6 +11,7 @@ import {
   type BalanceTransferDetail,
   type BalanceTransferParty,
   type BalanceTransferRef,
+  type BalanceWithdrawal,
   formatAmount,
   formatFullAmount,
   quoteWithdraw,
@@ -34,7 +35,7 @@ import {
   newWithdrawalPlan,
   type WithdrawalRow,
   withdrawalStatements,
-  withdrawalView,
+  withdrawalViews,
 } from "./withdrawals";
 
 export type TransferRow = {
@@ -689,6 +690,7 @@ function pageView(
   viewerId: string,
   related: Related,
   purposes: Purposes,
+  withdrawals: Map<string, BalanceWithdrawal>,
 ): BalanceTransfer {
   const out = row.from_user_id === viewerId;
   const withdrawal = row.withdrawal_id
@@ -713,7 +715,8 @@ function pageView(
       out && row.api_key_id ? (related.keys.get(row.api_key_id) ?? null) : null,
     outTransferNo: out ? row.out_transfer_no : null,
     status: statusOf(row, withdrawal),
-    withdrawal: out && withdrawal ? withdrawalView(withdrawal) : null,
+    withdrawal:
+      (out && row.withdrawal_id && withdrawals.get(row.withdrawal_id)) || null,
     createdAt: row.created_at,
     returnOf: row.return_of,
   };
@@ -729,7 +732,20 @@ export async function transferViews(
     relatedOf(env, rows),
     purposesOf(env, rows),
   ]);
-  return rows.map((row) => pageView(row, viewerId, related, purposes));
+  // What one to a Credit account waits on is its sender's to read.
+  const withdrawals = await withdrawalViews(
+    env,
+    rows.flatMap((row) => {
+      const withdrawal =
+        row.from_user_id === viewerId && row.withdrawal_id
+          ? related.withdrawals.get(row.withdrawal_id)
+          : undefined;
+      return withdrawal ? [withdrawal] : [];
+    }),
+  );
+  return rows.map((row) =>
+    pageView(row, viewerId, related, purposes, withdrawals),
+  );
 }
 
 /** One 转账 its sender or recipient opens; anyone else finds nothing. */

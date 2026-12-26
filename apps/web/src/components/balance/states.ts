@@ -171,6 +171,8 @@ export function withdrawalWaitText(withdrawal: BalanceWithdrawal) {
       return "本站的 LDC 暂时不够，站长补足后继续发。";
     case "credentials":
       return "本站在 Credit 站的密钥要重新检查，通过后继续发。";
+    case "paused":
+      return "本站暂停了付款，恢复后会自动继续发。";
     case "checking":
       return "正在向 Credit 站确认…";
     case "attention":
@@ -195,6 +197,8 @@ export function waitNote(withdrawal: BalanceWithdrawal | null) {
       return "等站长补足 LDC";
     case "credentials":
       return "等本站检查密钥";
+    case "paused":
+      return "等本站恢复付款";
     case "attention":
       return "等站长核对";
     default:

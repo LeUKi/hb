@@ -20,7 +20,7 @@ import { balanceError } from "./errors";
 import { readPlatformAppRow } from "./platform-app";
 import { type TopupRow, topupView } from "./topups";
 import { type TransferRow, transferViews } from "./transfers";
-import { type WithdrawalRow, withdrawalView } from "./withdrawals";
+import { type WithdrawalRow, withdrawalViews } from "./withdrawals";
 
 export type BalanceAccountView = {
   availableMinor: number;
@@ -319,6 +319,10 @@ export async function listRecords(
     filter === "withdrawal"
       ? await transfersOfWithdrawals(env, userId, withdrawals)
       : new Map<string, BalanceTransfer>();
+  const ownWithdrawals = await withdrawalViews(
+    env,
+    withdrawals.filter((row) => !sentToOthers.has(row.id)),
+  );
   for (const row of withdrawals) {
     const transfer = sentToOthers.get(row.id);
     if (transfer) {
@@ -329,11 +333,13 @@ export async function listRecords(
       });
       continue;
     }
-    records.push({
-      type: "withdrawal",
-      createdAt: row.created_at,
-      withdrawal: withdrawalView(row),
-    });
+    const withdrawal = ownWithdrawals.get(row.id);
+    if (withdrawal)
+      records.push({
+        type: "withdrawal",
+        createdAt: row.created_at,
+        withdrawal,
+      });
   }
   for (const row of rowsOf("adjustments"))
     records.push({

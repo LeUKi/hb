@@ -40,7 +40,8 @@ function latestText(view: CreditVerifyView) {
   if (
     latest.wait === "funds" ||
     latest.wait === "quota" ||
-    latest.wait === "credentials"
+    latest.wait === "credentials" ||
+    latest.wait === "paused"
   )
     return "红包站这边暂时付不出，会自动接着付，有结果后这里会更新。";
   if (latest.wait === "checking") return "正在核对结果，核对清楚之前不会再付。";

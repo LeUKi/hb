@@ -44,6 +44,7 @@ import { AdminLink, UserLink } from "./admin-links";
 /** A 转出 发放中, by what holds it, and whether it goes on by itself. */
 const waitTitle: Record<WithdrawalWait, string> = {
   queued: "在排队",
+  paused: "真实付款停着，恢复后会自己继续",
   quota: "等明天的额度，会自己继续",
   funds: "平台应用余额不足，要补",
   credentials: "密钥被拒，要换",

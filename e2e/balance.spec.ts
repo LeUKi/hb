@@ -1821,7 +1821,8 @@ test.describe("🐟额", () => {
       asked.push(route.request().postDataJSON());
       return route.fulfill({ json: { withdrawal: withdrawal() } });
     });
-    // The queue moves it: held by the daily limit, then 已发放.
+    // Payments paused, then the queue moves it: held by the daily limit,
+    // then 已发放.
     let reads = 0;
     await page.route(
       `**/api/me/balance/withdrawals/${withdrawalId}`,
@@ -1831,16 +1832,18 @@ test.describe("🐟额", () => {
           json: {
             withdrawal:
               reads === 1
-                ? withdrawal({
-                    wait: "quota",
-                    resumeAt: Date.now() + 3_600_000,
-                  })
-                : withdrawal({
-                    status: "sent",
-                    wait: null,
-                    sentAt: Date.now(),
-                    externalOrderId: "credit_9",
-                  }),
+                ? withdrawal({ wait: "paused" })
+                : reads === 2
+                  ? withdrawal({
+                      wait: "quota",
+                      resumeAt: Date.now() + 3_600_000,
+                    })
+                  : withdrawal({
+                      status: "sent",
+                      wait: null,
+                      sentAt: Date.now(),
+                      externalOrderId: "credit_9",
+                    }),
           },
         });
       },
@@ -1871,6 +1874,9 @@ test.describe("🐟额", () => {
     await dialog.getByRole("button", { name: "转出", exact: true }).click();
 
     await expectPath(page, `/balance/out/${withdrawalId}`);
+    await expect(
+      page.getByText("本站暂停了付款，恢复后会自动继续发。").first(),
+    ).toBeVisible({ timeout: 10_000 });
     await expect(page.getByText(/平台今天的额度用完了/).first()).toBeVisible({
       timeout: 10_000,
     });

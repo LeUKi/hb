@@ -318,10 +318,11 @@ export type WithdrawalStatus = "sending" | "sent" | "failed";
 /**
  * What a 发放中 one waits on, from its payment: its turn, Credit's daily
  * limit, the platform account's LDC, the platform app's credentials, a
- * check at Credit, or an admin (Credit's answer did not match).
+ * check at Credit, an admin (Credit's answer did not match), or 暂停付款.
  */
 export type WithdrawalWait =
   | "queued"
+  | "paused"
   | "quota"
   | "funds"
   | "credentials"
