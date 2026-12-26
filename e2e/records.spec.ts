@@ -833,11 +833,12 @@ test.describe("红包记录的搜索", () => {
     await expect(rowsShown).toHaveCount(3);
     await expect(page).not.toHaveURL(/q=/);
     // Typed, and a 红包 opened before it was searched for: its page's address
-    // gets none of it.
-    await box.fill("猜");
-    await page
+    // gets none of it. Its row is found first: 0.3 s on, the list has gone.
+    const row = await page
       .getByRole("link", { name: /^周末红包/ })
-      .evaluate((link: HTMLElement) => link.click());
+      .elementHandle();
+    await box.fill("猜");
+    await row?.evaluate((link) => (link as HTMLElement).click());
     await expectPath(page, `/🧧/${encodeActivityEmoji(rows[0]?.id ?? "")}`);
     await page.waitForTimeout(500);
     expect(new URL(page.url()).search).toBe("");
