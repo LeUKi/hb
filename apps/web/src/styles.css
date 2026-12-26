@@ -605,7 +605,9 @@
     pointer-events: none;
   }
   .hb-flight-face,
-  .hb-flight-face > *,
+  .hb-flight-window,
+  .hb-flight-edge,
+  .hb-flight-drop,
   .hb-flight-body,
   .hb-flight-part {
     position: absolute;
@@ -673,7 +675,36 @@
   [data-flown] [data-fly="name"],
   [data-flown] [data-fly="title"],
   [data-flown] [data-hb-part="seal"] {
+    /* biome-ignore lint/complexity/noImportantStyles: Motion writes the opacity inline. */
     opacity: 0 !important;
+  }
+  /* 发出 (send-off.ts): the letter under the page's cover coming down, and
+     the seal's ring over it. Gone once 分享 opens. */
+  .hb-send {
+    position: absolute;
+    inset: 0;
+    z-index: 1;
+    display: block;
+    overflow: hidden;
+    pointer-events: none;
+  }
+  .hb-send-over {
+    z-index: 3;
+  }
+  .hb-send-part {
+    position: absolute;
+    top: 0;
+    left: 0;
+    display: block;
+    transform-origin: 0 0;
+  }
+  .hb-send-letter {
+    background: linear-gradient(180deg, #fffdfa, #fbf3ea);
+    box-shadow: 0 16px 32px -20px rgb(90 10 20 / 0.35);
+  }
+  .hb-send-ring {
+    border-radius: 50%;
+    box-shadow: inset 0 0 0 2px var(--color-cover-rim);
   }
   /* What is only for a slow read. */
   .hb-late {
@@ -3316,6 +3347,9 @@ html[data-embed] .build-stamp {
   }
   :root[data-site-dark] .step-card[data-open] {
     background: rgb(255 255 255 / 0.08);
+  }
+  :root[data-site-dark] .hb-send-letter {
+    background: linear-gradient(180deg, #3d3436, #30282a);
   }
   :root[data-site-dark] .step-plate {
     box-shadow: 0 18px 36px -20px rgb(0 0 0 / 0.7);

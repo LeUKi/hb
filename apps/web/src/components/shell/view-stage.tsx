@@ -21,6 +21,7 @@ import { FishHelpView } from "../help/fish-help";
 import { SendHelpView } from "../help/send-help";
 import { TipsHelpView } from "../help/tips-help";
 import { isFlownTo, stageMoved } from "../hongbao/card-flight";
+import { isSentTo, sentMoved } from "../hongbao/send-off";
 import { AdminActivities } from "../views/admin/admin-activities";
 import { AdminAudit } from "../views/admin/admin-audit";
 import { AdminBalance } from "../views/admin/admin-balance";
@@ -405,7 +406,10 @@ function ViewFrame({
 }: {
   /** The first page of the visit: it does not come in, it is there. */
   first: boolean;
-  /** Its card is growing into it (card-flight.ts): it is there at once. */
+  /**
+   * Its card is growing into it (card-flight.ts), or its cover comes down
+   * (send-off.ts): it is there at once.
+   */
   flown: boolean;
   start: boolean;
   bleed: boolean;
@@ -594,8 +598,10 @@ export function ViewStage() {
     const from = stood.current;
     stood.current = activityId;
     stageMoved(from, { activity: activityId, square });
+    sentMoved(activityId);
   }, [activityId, square]);
-  const flown = activityId !== null && isFlownTo(activityId);
+  const flown =
+    activityId !== null && (isFlownTo(activityId) || isSentTo(activityId));
   // The page renders again for its own reasons, not the stage's.
   const view = useMemo(() => leaf && renderView(leaf), [leaf]);
   if (!leaf) return null;

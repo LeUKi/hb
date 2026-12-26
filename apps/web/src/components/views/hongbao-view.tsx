@@ -12,7 +12,7 @@ import { useCoverLook } from "../../lib/activity-facts";
 import { cn } from "../../lib/cn";
 import type { HongbaoActivity } from "../../lib/hongbao";
 import { useActivityLive } from "../../lib/live";
-import { switchOverlay } from "../../lib/overlay";
+import { openOverlay, switchOverlay } from "../../lib/overlay";
 import { raiseOpenAtom } from "../../lib/raise";
 import { forgetRaiseReturn } from "../../lib/raise-return";
 import { useSessionUser } from "../../lib/session";
@@ -36,6 +36,7 @@ import {
   useRaiseAccess,
   useRaiseNews,
 } from "../hongbao/raise-entry";
+import { pageOfSent } from "../hongbao/send-off";
 import { type HongbaoData, useHongbao } from "../hongbao/use-hongbao";
 import { useHongbaoPageData } from "../hongbao/use-hongbao-data";
 import { RefreshContext, RefreshNotice } from "../page/page";
@@ -155,6 +156,15 @@ function HongbaoPage({
   // 加注 (docs/raise-design.md): the 红包's own answer, the same for all.
   const user = useSessionUser();
   const router = useRouter();
+  // Just sent from the form: its cover comes down, then 分享 opens by
+  // itself (send-off.ts).
+  useLayoutEffect(() => {
+    if (articleRef.current)
+      pageOfSent(activity.id, articleRef.current, () => {
+        const { panel, omnibox } = router.history.location.state;
+        if (!panel && !omnibox) openOverlay(router, { panel: "share" });
+      });
+  }, [activity.id, articleRef, router]);
   const { raise } = activity;
   const access = useRaiseAccess(activity, data.author);
   const news = useRaiseNews(activity);
