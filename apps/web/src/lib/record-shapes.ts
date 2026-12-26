@@ -139,6 +139,10 @@ export type JoinedRecord = {
   fish: boolean;
   /** Its amounts' unit: LDC, or its 三方积分's. */
   unit: AmountUnit;
+  /** A 三方积分红包's: the points' name, whose account the reward goes to. */
+  points?: string;
+  /** Signed up, its draw to come: when it draws. */
+  drawAt?: number;
   /** 自领: the sender's own share, unpaid (docs/self-claim-design.md). */
   self: boolean;
   /** 代码判定红包: its code judged the claim (代码判定领取). */
@@ -158,6 +162,7 @@ export function joinedRecordOf(item: Participation): JoinedRecord {
     password: record.sourcePassword ?? null,
     fish: activity.funding === "balance",
     unit: unitOf(activity),
+    ...(activity.points ? { points: activity.points.name } : {}),
     code: activity.participationMode === "code",
     ended: activity.status !== "active",
   };
@@ -187,6 +192,9 @@ export function joinedRecordOf(item: Participation): JoinedRecord {
     ...base,
     verb: "报名",
     at: Date.parse(registration.registeredAt),
+    ...(registration.status === "registered" && registration.drawAt
+      ? { drawAt: Date.parse(registration.drawAt) }
+      : {}),
     outcome,
     payment:
       registration.status === "won"

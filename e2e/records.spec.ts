@@ -218,13 +218,36 @@ async function mockHistory(page: Page) {
               },
               registeredAt: new Date(Date.now() - 2 * hour).toISOString(),
               status: "registered",
-              drawAt: null,
+              drawAt: tomorrowAt20().toISOString(),
               claim: null,
+            },
+          },
+          {
+            kind: "claim",
+            claim: {
+              id: "claim-3",
+              activity: {
+                id: "77777777-7777-4777-8777-777777777777",
+                title: "商户没钱了",
+                status: "active",
+                author,
+              },
+              rewardType: "ldc",
+              claimedAt: new Date(Date.now() - 4 * hour).toISOString(),
+              amount: "2.00",
+              payment: {
+                id: "payment-3",
+                mode: "real",
+                status: "waiting",
+                reason: "funds",
+                confirmedAt: null,
+                fundsStopAt: tomorrowAt20().toISOString(),
+              },
             },
           },
         ],
         nextCursor: null,
-        total: 3,
+        total: 4,
       } satisfies ParticipationList,
     }),
   );
@@ -595,6 +618,22 @@ test.describe("红包记录", () => {
     await expect(page.getByText("已发放")).toBeVisible();
     await expect(page.getByText("小满的红包 · 直接报名")).toBeVisible();
     await expect(page.getByText("已报名", { exact: true })).toBeVisible();
+    // Signed up: when to come back for the result.
+    await expect(page.getByText("明天 20:00 开奖")).toBeVisible();
+    // One held up says why under its row, whole on a phone too.
+    await page.setViewportSize({ width: 360, height: 760 });
+    const why = page.getByText(
+      "红包作者的商户余额不足，系统会重试到明天 20:00。",
+      { exact: true },
+    );
+    await expect(why).toBeVisible();
+    expect(
+      await why.evaluate(
+        (line) =>
+          line.scrollWidth <= line.clientWidth &&
+          line.scrollHeight <= line.clientHeight,
+      ),
+    ).toBe(true);
   });
 });
 
