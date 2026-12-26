@@ -43,7 +43,12 @@ export function SquarePicker({
   const mine = useMyJudges(userId, open && tab === "mine");
   const square = tab === "all" ? all : featured;
   const cards = square.data?.pages.flatMap((page) => page.items) ?? [];
-  const own = (mine.data ?? []).filter((judge) => judge.usable !== null);
+  // One taken down can't open a 红包: there, saying so, after the rest.
+  const passed = (mine.data ?? []).filter((judge) => judge.usable !== null);
+  const own = [
+    ...passed.filter((judge) => !judge.takenDown),
+    ...passed.filter((judge) => judge.takenDown),
+  ];
   const list = useQueryLazyList({
     hasNextPage: all.hasNextPage,
     isFetchingNextPage: all.isFetchingNextPage,
@@ -154,11 +159,12 @@ export function SquarePicker({
                     <Squircle radius={radius.card}>
                       <button
                         type="button"
+                        disabled={judge.takenDown !== null}
                         aria-disabled={busy || undefined}
                         onClick={() => {
                           if (!busy) onPick(judge.id, judge.name);
                         }}
-                        className="choice flex h-full w-full items-center gap-3 p-3 text-left"
+                        className="choice flex h-full w-full items-center gap-3 p-3 text-left disabled:cursor-default"
                       >
                         <JudgeMark />
                         <span className="grid min-w-0 flex-1 gap-0.5">
@@ -170,11 +176,17 @@ export function SquarePicker({
                               {judge.description}
                             </span>
                           )}
-                          {/* Multi-prize §3.6: its tests run again first. */}
-                          {judge.usable?.old && (
-                            <span className="text-xs text-ink-3">
-                              旧判定器，用之前要按新规则重新跑一遍测试
+                          {judge.takenDown ? (
+                            <span className="text-xs text-danger">
+                              已被站长撤下，不能用来发红包
                             </span>
+                          ) : (
+                            // Multi-prize §3.6: its tests run again first.
+                            judge.usable?.old && (
+                              <span className="text-xs text-ink-3">
+                                旧判定器，用之前要按新规则重新跑一遍测试
+                              </span>
+                            )
                           )}
                         </span>
                       </button>

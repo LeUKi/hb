@@ -371,7 +371,10 @@ function UsedBy({
   );
 }
 
-/** Whether others see one's own, under its title; null when they do. */
+/**
+ * Whether others can use one's own, under its title, and what makes it so;
+ * null when they can. Taken down, the callout below says it.
+ */
 function ownStanding(judge: JudgePage) {
   if (!judge.listed) return "没有加入判定器广场，别人看不到也用不了。";
   if (judge.onlyMine)
@@ -489,7 +492,12 @@ export function PublicJudgePage({
                   <SendWithJudge
                     judgeId={judge.id}
                     signedIn={Boolean(viewerId)}
-                    share={!judge.own || (judge.listed && !judge.onlyMine)}
+                    share={
+                      !judge.own ||
+                      (judge.listed &&
+                        !judge.onlyMine &&
+                        judge.updating === undefined)
+                    }
                   />
                 )
               )}
@@ -501,9 +509,13 @@ export function PublicJudgePage({
                       to: "/judges/$judgeId/edit",
                       params: { judgeId: judge.id },
                     })
+  if (judge.takenDown) return null;
                   }
                 >
                   编辑
+  // 在更新 (§17), in 编辑's words.
+  if (judge.updating !== undefined)
+    return `别人暂时用不了：你用第 ${judge.updating} 版开放一个红包后，别人就能用这一版。`;
                 </ButtonLink>
               ) : version && viewerId ? (
                 <ButtonLink
@@ -518,7 +530,9 @@ export function PublicJudgePage({
                   复制一份来改
                 </ButtonLink>
               ) : (
-                version && (
+                // One's own taken down can't open a 红包 any more.
+                version &&
+                !(judge.own && judge.takenDown) && (
                   <Button size="sm" onClick={openAccount}>
                     复制一份来改
                   </Button>
@@ -532,7 +546,12 @@ export function PublicJudgePage({
       <JudgeNoticeCallout outdated={judge.outdated} notice={judge.notice} />
       <Reveal show={Boolean(judge.takenDown)}>
         <Callout tone="danger" icon={AlertTriangle} title="已被站长撤下">
-          原因：{takenDownReason}
+          <span className="block">原因：{takenDownReason}</span>
+          {judge.own && (
+            <span className="block">
+              新的红包选不到它，已经选进草稿的也不能开放；已经开放的照常。
+            </span>
+          )}
         </Callout>
       </Reveal>
       {admin && (

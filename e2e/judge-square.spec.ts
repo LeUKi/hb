@@ -241,6 +241,8 @@ async function mockSquare(page: Page, user: MockUser | null) {
             own: true,
             listed: mine.listed && !mine.takenDown,
             ...(mine.publicN === null ? { onlyMine: true as const } : {}),
+            ...(mine.updating !== null ? { updating: mine.updating } : {}),
+            ...(mine.takenDown ? { takenDown: mine.takenDown } : {}),
           } satisfies JudgePage,
         },
       });
@@ -585,6 +587,137 @@ test.describe("判定器广场", () => {
     await expect(
       page.getByRole("menuitem", { name: "复制用它发红包的链接" }),
     ).toBeVisible();
+    // A newer version waits for its first 红包: others can't use it, and
+    // no link of it is worth passing on.
+    state.mine = { ...state.mine, updating: 2 };
+    await openApp(page, `/judges/${MINE}`);
+    await expect(
+      page.getByText(
+        "别人暂时用不了：你用第 2 版开放一个红包后，别人就能用这一版。",
+      ),
+    ).toBeVisible();
+    await expect(
+      page.getByRole("link", { name: "用它发红包", exact: true }),
+    ).toBeVisible();
+    await expect(arrow).toHaveCount(0);
+    // Taken down: the reason and what it means; nothing to send with.
+    state.mine = {
+      ...mineDetail(),
+      takenDown: { at: deployedAt, reason: "抄袭别人的判定器" },
+    };
+    await openApp(page, `/judges/${MINE}`);
+    await expect(page.getByText("原因：抄袭别人的判定器")).toBeVisible();
+    await expect(
+      page.getByText(
+        "新的红包选不到它，已经选进草稿的也不能开放；已经开放的照常。",
+      ),
+    ).toBeVisible();
+    await expect(
+      page.getByText("没有加入判定器广场，别人看不到也用不了。"),
+    ).toHaveCount(0);
+    await expect(
+      page.getByRole("link", { name: "用它发红包", exact: true }),
+    ).toHaveCount(0);
+    await expect(
+      page.getByRole("link", { name: "编辑", exact: true }),
+    ).toBeVisible();
+  });
+
+  test("我的：每个判定器名字右边只写一个状态；最新一版用不了时写发红包用哪一版", async ({
+    page,
+  }) => {
+    await mockSquare(page, member);
+    const base = { ...mineDetail(), listed: true, opened: 3 };
+    const latest = { n: 3, deployedAt, passed: true };
+    const usable = { n: 3, declarations: null, network: null };
+    const takenDown = { at: deployedAt, reason: "抄袭别人的判定器" };
+    const cases: [string, Partial<MyJudgeDetail>, string | null, string][] = [
+      ["正常的", {}, null, "第 3 版 · 开放过 3 个红包"],
+      ["撤下的", { takenDown }, "被站长撤下", "第 3 版 · 开放过 3 个红包"],
+      [
+        "没过的",
+        { latest: { ...latest, passed: false }, usable: null, opened: 0 },
+        "测试没过",
+        "第 3 版 · 还没开放过红包",
+      ],
+      [
+        "撤回的",
+        { usable: null, opened: 0 },
+        "已撤回",
+        "第 3 版 · 还没开放过红包",
+      ],
+      [
+        "用旧版的",
+        { latest: { ...latest, passed: false }, usable: { ...usable, n: 2 } },
+        null,
+        "第 3 版测试没过，发红包时用第 2 版 · 开放过 3 个红包",
+      ],
+      [
+        "退回上一版的",
+        { usable: { ...usable, n: 2 } },
+        null,
+        "第 3 版已撤回，发红包时用第 2 版 · 开放过 3 个红包",
+      ],
+      [
+        "旧规则的",
+        { usable: { ...usable, old: true } },
+        "旧判定器",
+        "第 3 版 · 开放过 3 个红包",
+      ],
+      [
+        "在更新的",
+        { updating: 3, outdated: true },
+        "别人暂时用不了",
+        "第 3 版 · 开放过 3 个红包",
+      ],
+      ["不维护的", { outdated: true }, "过时", "第 3 版 · 开放过 3 个红包"],
+      ["精选的", { featured: 3 }, "精选", "第 3 版 · 开放过 3 个红包"],
+      [
+        "没加入的",
+        { listed: false },
+        "没加入广场",
+        "第 3 版 · 开放过 3 个红包",
+      ],
+    ];
+    await page.route("**/api/me/judges", (route) =>
+      route.fulfill({
+        json: {
+          items: cases.map(([name, change], index) => ({
+            ...base,
+            latest,
+            usable,
+            id: `${MINE.slice(0, -2)}${10 + index}`,
+            name,
+            ...change,
+          })),
+        },
+      }),
+    );
+    await openApp(page, "/judges?tab=mine");
+    for (const [name, , standing, line] of cases) {
+      const row = page.getByRole("link", { name: new RegExp(name) });
+      await expect(row).toHaveText(
+        new RegExp(`${name}${standing ?? ""}${line}$`),
+      );
+    }
+  });
+
+  test("去判定器广场挑一个 · 我的：被站长撤下的排在后面，写不能用来发红包，选不了", async ({
+    page,
+  }) => {
+    const { state } = await mockSquare(page, member);
+    state.mine = {
+      ...mineDetail(),
+      takenDown: { at: deployedAt, reason: "抄袭别人的判定器" },
+    };
+    await openApp(page, "/new");
+    await page.getByRole("button", { name: /^代码判定/ }).click();
+    await page.getByRole("button", { name: /^去判定器广场挑一个/ }).click();
+    const dialog = page.getByRole("dialog", { name: "判定器广场" });
+    await dialog.getByRole("button", { name: "我的", exact: true }).click();
+    const card = dialog.getByRole("button", { name: /我的猜谜/ });
+    await expect(card).toContainText("已被站长撤下，不能用来发红包");
+    await expect(card).toBeDisabled();
   });
 
   test("自己的判定器页：参数和试一试（§16.2）用测试全过的最新一版，参数带默认值，发多少照判定器写，试一试按默认值的红包判定；没有测试全过的版本时只写一句", async ({

@@ -442,7 +442,7 @@ export async function judgePage(
       : null,
     versions,
     ...(mineN !== null ? { onlyMine: true as const } : {}),
-    ...(viewer?.isAdmin &&
+    ...((viewer?.isAdmin || own) &&
     row.takenDownAt !== null &&
     row.takenDownReason !== null
       ? {

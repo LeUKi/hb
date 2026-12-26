@@ -4070,7 +4070,7 @@ test.describe("发红包 · 代码判定", () => {
   });
 
   // 我的判定器 and 判定器页 (docs/judge-square-design.md §8, §14.4).
-  test("我的判定器：一行写名字、说明、第几版和部署日期、开放过几个；点进判定器页，用它发红包回到第 2 步，上面写接下来先填发多少再填参数", async ({
+  test("我的判定器：一行写名字、状态、说明、第几版、开放过几个；点进判定器页，用它发红包回到第 2 步，上面写接下来先填发多少再填参数", async ({
     page,
   }) => {
     await mockDeploys(page);
@@ -4079,10 +4079,10 @@ test.describe("发红包 · 代码判定", () => {
     await expect(
       page.getByRole("heading", { name: "判定器广场", level: 1 }),
     ).toBeVisible();
-    const day = `${new Date(openedAt).getMonth() + 1}月${new Date(openedAt).getDate()}日`;
     const row = page.getByRole("link", { name: /猜数字/ });
     await expect(row).toContainText("猜中的领");
-    await expect(row).toContainText(`第 3 版 · ${day}部署 · 开放过 2 个红包`);
+    await expect(row).toContainText("没加入广场");
+    await expect(row).toContainText("第 3 版 · 开放过 2 个红包");
     await row.click();
     await expect(page).toHaveURL(new RegExp(`/judges/${GUESS_ID}$`));
     // Its 判定器页 as others see it, with 编辑 (2026-11-22).

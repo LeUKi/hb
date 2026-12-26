@@ -15,7 +15,7 @@ import {
   updateActivity,
 } from "../src/activities/service";
 import { app } from "../src/app";
-import { getMyJudge, tryMyJudge } from "../src/judge/judges";
+import { getMyJudge, listMyJudges, tryMyJudge } from "../src/judge/judges";
 import {
   judgePage,
   refreshJudgeStats,
@@ -183,6 +183,15 @@ describe("判定器广场", () => {
     expect((await getMyJudge(bindings, author.id, judge.id)).takenDown).toEqual(
       { at: expect.any(String), reason: "抄袭" },
     );
+    // Its author's page says it too, with the reason.
+    expect(
+      (await get<{ judge: JudgePage }>(`/judges/${judge.id}`, author)).body
+        .judge,
+    ).toMatchObject({
+      own: true,
+      listed: false,
+      takenDown: { at: expect.any(String), reason: "抄袭" },
+    });
   });
 
   it("shows its author its page as others see it; before a version others use, their own newest that passed, marked onlyMine (2026-11-22)", async () => {
@@ -596,6 +605,12 @@ describe("在更新 and 撤回 (§17)", () => {
       updating: 2,
       withdrawable: 2,
     });
+    // 我的 says so as well.
+    const mine = async () =>
+      (await listMyJudges(bindings, author.id)).find(
+        (item) => item.id === judge.id,
+      );
+    expect(await mine()).toMatchObject({ updating: 2 });
     await expect(borrow(judge.id, await sender())).rejects.toMatchObject({
       code: "JUDGE_UPDATING",
       message: "作者正在更新这个判定器，要等作者用新版本开放一个红包后才能用。",
@@ -603,6 +618,8 @@ describe("在更新 and 撤回 (§17)", () => {
     // Picked before: saved again and opened, as it was.
     await openActivity(bindings, kept.id, keeper.id, kept.version);
     await opened({ id: judge.id, code: second });
+    // At once, though its numbers are of the last run.
+    expect((await mine())?.updating).toBeUndefined();
     expect(await getMyJudge(bindings, author.id, judge.id)).toMatchObject({
       publicN: 2,
       updating: null,

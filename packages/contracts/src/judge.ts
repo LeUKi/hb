@@ -455,6 +455,8 @@ export type MyJudge = {
   /** 过时 and 公告 (§20), as its author set them. */
   outdated: boolean;
   notice: JudgeNotice | null;
+  /** 在更新 (§17): the newer version others wait for; absent when none is. */
+  updating?: number | null;
   /** Its numbers, as the 广场 shows them (§8). */
   stats: JudgeStats;
 };
@@ -560,7 +562,7 @@ export type JudgePage = SquareJudge & {
    * newest that passed its tests, what 用它发红包 takes for them.
    */
   onlyMine?: true;
-  /** For the 站长 only: taken down, when and why. */
+  /** For the 站长 and its author only: taken down, when and why. */
   takenDown?: { at: string; reason: string };
 };
 

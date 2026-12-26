@@ -360,6 +360,7 @@ type ListedJudge = JudgeRecord & {
   stat_hongbao: number | null;
   stat_judged: number | null;
   stat_claimed: number | null;
+  stat_public_n: number | null;
   featured_n: number | null;
 };
 
@@ -369,7 +370,8 @@ const SUMMARY = `SELECT j.*, ${OPENED} AS opened,
     (SELECT passed FROM judge_versions WHERE judge_id = j.id ORDER BY n DESC LIMIT 1) AS latest_passed,
     (SELECT n FROM judge_versions WHERE judge_id = j.id AND passed = 1 AND withdrawn_at IS NULL
       ORDER BY n DESC LIMIT 1) AS usable_n,
-    s.hongbao AS stat_hongbao, s.judged AS stat_judged, s.claimed AS stat_claimed, f.n AS featured_n
+    s.hongbao AS stat_hongbao, s.judged AS stat_judged, s.claimed AS stat_claimed,
+    s.public_n AS stat_public_n, f.n AS featured_n
   FROM judges j LEFT JOIN judge_stats s ON s.judge_id = j.id LEFT JOIN judge_features f ON f.judge_id = j.id`;
 
 async function summaryOf(env: ApiBindings, row: ListedJudge): Promise<MyJudge> {
@@ -430,6 +432,20 @@ async function summaryOf(env: ApiBindings, row: ListedJudge): Promise<MyJudge> {
   };
 }
 
+/**
+ * Whether others may be waiting for its newest version (在更新, §17), told
+ * from what the row has: only then is it worked out live, which reads its
+ * versions and their 红包. The numbers are a run behind a 红包 just opened
+ * (judge_stats), so they rule out, never in.
+ */
+const mayUpdate = (row: ListedJudge) =>
+  row.listed_at !== null &&
+  row.taken_down_at === null &&
+  row.featured_n === null &&
+  row.opened > 0 &&
+  row.usable_n !== null &&
+  row.usable_n > (row.stat_public_n ?? 0);
+
 /** 我的判定器 (§1 认得出来): the newest first, with their sender's 红包 moved over. */
 export async function listMyJudges(
   env: ApiBindings,
@@ -443,7 +459,15 @@ export async function listMyJudges(
       .bind(userId)
       .all<ListedJudge>()
   ).results;
-  return Promise.all(rows.map((row) => summaryOf(env, row)));
+  return Promise.all(
+    rows.map(async (row) => {
+      const [judge, updating] = await Promise.all([
+        summaryOf(env, row),
+        mayUpdate(row) ? updatingOf(env, row.id) : null,
+      ]);
+      return updating === null ? judge : { ...judge, updating };
+    }),
+  );
 }
 
 /** One's own 判定器 with every version (判定器页, §8). */
