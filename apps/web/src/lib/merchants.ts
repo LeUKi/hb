@@ -120,7 +120,16 @@ export function useMerchantIdentity(userId: string) {
   };
 }
 
-export function useMerchants(userId: string, cursor: string | null = null) {
+/**
+ * One's merchants, and how each stands. `live`: it polls, the page being
+ * about them; the 用户卡片 reads it only as it opens, within a minute not
+ * again.
+ */
+export function useMerchants(
+  userId: string,
+  cursor: string | null = null,
+  live = true,
+) {
   const session = useMerchantIdentity(userId);
   return useQuery({
     queryKey: [...merchantKeys.mine(session.identity), "list", cursor],
@@ -133,23 +142,41 @@ export function useMerchants(userId: string, cursor: string | null = null) {
         ),
       ),
     retry: false,
+    ...(live ? {} : { staleTime: 60_000 }),
     refetchInterval: (query) =>
-      query.state.data?.items.some(
+      live &&
+      (query.state.data?.items.some(
         (merchant) => merchant.credentialVerification.status === "checking",
       )
         ? 2_000
-        : 15_000,
+        : 15_000),
   });
 }
 
+/** The one that pays what opens now. */
+export const currentMerchantOf = (list: MerchantList | undefined) =>
+  list?.items.find((item) => item.id === list.currentMerchantId) ?? null;
+
 /** The account's current merchant (it pays what opens now), once known. */
-export function useCurrentMerchant(userId: string) {
-  const query = useMerchants(userId);
-  const data = query.data;
+export function useCurrentMerchant(userId: string, live = true) {
+  const { data } = useMerchants(userId, null, live);
+  return { merchant: currentMerchantOf(data), loaded: data !== undefined };
+}
+
+/**
+ * What only its owner can put right, said on /me and in the 用户卡片: no
+ * money at Credit 站, or a refused 密钥. The day's limit is not among them:
+ * it passes by itself.
+ */
+export function merchantTrouble(merchant: Merchant | null) {
+  const paused = merchant?.pausedReason ?? "";
   return {
-    merchant:
-      data?.items.find((item) => item.id === data.currentMerchantId) ?? null,
-    loaded: data !== undefined,
+    // Short of funds whatever the engine's last word (payout-stop §4).
+    funds: Boolean(merchant?.fundsStopAt) || paused === "funds",
+    credential:
+      merchant?.credentialVerification.status === "rejected" ||
+      paused === "credentials" ||
+      paused === "credential_rejected",
   };
 }
 

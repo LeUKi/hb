@@ -7,28 +7,45 @@ import {
   PauseCircle,
   RotateCw,
 } from "lucide-react";
-import { useEffect, useState } from "react";
+import { type ReactNode, useEffect, useRef, useState } from "react";
 import { useAccountProfile } from "../../lib/account-profile";
 import { useHistorySummary } from "../../lib/activities";
 import { getLoginHref } from "../../lib/auth";
 import { authErrorOf } from "../../lib/auth-errors";
 import { useBalancePages } from "../../lib/balance";
-import { cn } from "../../lib/cn";
 import { useHashTarget } from "../../lib/hash-target";
-import { useCurrentMerchant } from "../../lib/merchants";
-import { merchantPause } from "../../lib/payment-display";
+import { onLinkClick } from "../../lib/link-click";
+import { currentMerchantOf, useMerchants } from "../../lib/merchants";
+import { merchantPause, quotaResumeWords } from "../../lib/payment-display";
+import {
+  usePersonalTokens,
+  usePersonalTokenUsage,
+} from "../../lib/personal-tokens";
+import { useMyPointsKeys } from "../../lib/points";
 import { useRankVisibility, useSetRankVisibility } from "../../lib/rank";
 import { listCounts, useSentPages } from "../../lib/records";
+import { openingLabel } from "../../lib/roster-time";
 import {
   type SessionUser,
   useIdentity,
   useSessionUser,
 } from "../../lib/session";
-import { useShareQuota } from "../../lib/share-quota";
+import { limitedOf, useShareQuotaRead } from "../../lib/share-quota";
 import { authErrorAtom } from "../../lib/store";
 import { useMyTips } from "../../lib/tips";
 import { PersonalTokensSection } from "../account/personal-tokens";
 import { PointsKeysSection } from "../account/points-keys";
+import {
+  FigureBone,
+  NoteBone,
+  RetryButton,
+  readState,
+  SectionReadFailed,
+  settled,
+  useRereadFailed,
+  useShownWith,
+} from "../account/section-read";
+import { TodoSection, todosOf } from "../account/todo";
 import { useOmniboxController } from "../omnibox/use-omnibox-controller";
 import {
   Callout,
@@ -39,9 +56,10 @@ import {
   PageSection,
   Panel,
 } from "../page/page";
-import { Bone, PageLoad, queriesLoad, readFailed } from "../page/page-state";
+import { Bone, PageLoad, readFailed } from "../page/page-state";
 import { WeekShares } from "../quota/share-packs";
 import { useSignOut } from "../shell/identity-check";
+import { useWindowInfo } from "../shell/window-info";
 import { ldc } from "../tips/tip-card";
 import { Avatar } from "../ui/avatar";
 import { Button } from "../ui/button";
@@ -104,6 +122,7 @@ export function MeView() {
   if (!user) return null;
   return (
     <>
+      <TokensRead user={user} />
       {user.balance && <BalanceRead user={user} />}
       <Me user={user} />
     </>
@@ -114,14 +133,22 @@ function Me({ user }: { user: SessionUser }) {
   const { goHome, leaveTo } = useOmniboxController();
   // /help/token links to #me-personal-tokens.
   useHashTarget();
+  // Everything the page shows is asked for as it opens, not once the page's
+  // own two reads are in: the sections came a whole round trip later, and
+  // pushed what one was looking at down (2026-12-26).
   const profile = useAccountProfile(user);
   const summary = useHistorySummary(user.id);
-  const shareQuota = useShareQuota(user.id);
   // The first page of 我发的 carries the counts (草稿 among them). Read as
   // the page opens, never polled here: it was read every 15 s for that
   // one number (sweep 2026-11-21). It is 红包记录's own 全部 list, so
   // either page opens with what the other read.
   const sent = useSentPages(user.id, "all", false);
+  const shareQuota = useShareQuotaRead(user.id);
+  const tips = useMyTips(user.id);
+  const merchants = useMerchants(user.id);
+  const pointsKeys = useMyPointsKeys(user.id);
+  const rereadFailed = useRereadFailed();
+  const reread = () => void rereadFailed();
   const refresh = useProfileRefresh();
   const [authError] = useAtom(authErrorAtom);
   const signOut = useSignOut(goHome);
@@ -129,62 +156,57 @@ function Me({ user }: { user: SessionUser }) {
     authError && authError.owner === user.id
       ? authErrorOf(authError.code)
       : null;
-  const email = profile.data?.user?.email ?? null;
-  const linuxDoId = profile.data?.user?.linuxDoId ?? null;
-  const totals = summary.data;
-  const drafts = listCounts(sent.data?.pages[0]?.statusCounts).draft;
+
+  // Its own two reads; one that fails says so where it would show, and only
+  // both failing is the site not answering.
+  const own = [profile, summary];
+  const down = own.every((read) => read.data === undefined && read.isError);
+  const ready = useShownWith(
+    own.every(settled),
+    [sent, shareQuota, tips, merchants, pointsKeys].every(settled),
+  );
+  const shown = ready && !down;
+
+  const merchant = currentMerchantOf(merchants.data);
+  const todos = todosOf({
+    merchant,
+    sent: sent.data?.pages[0]?.items ?? [],
+    keys: pointsKeys.data?.items ?? [],
+  });
+  // What there was as the page appeared. A later one is not put in over
+  // what is being read (its own section says it); one put right leaves.
+  const first = useRef<Set<string> | null>(null);
+  if (shown && !first.current)
+    first.current = new Set(todos.map((todo) => todo.key));
+  const listed = todos.filter((todo) => first.current?.has(todo.key));
+  const quota = limitedOf(shareQuota.data);
 
   return (
-    <PageLoad load={queriesLoad(profile, summary)}>
+    <PageLoad
+      frame
+      load={{
+        hasData: shown,
+        isError:
+          down ||
+          (shown &&
+            own.some((read) => read.data !== undefined && readFailed(read))),
+        isFetching: own.some((read) => read.isFetching),
+        refetch: async () => {
+          reread();
+          // Joins the reads just started, so none goes twice.
+          const reads = await Promise.all(
+            own.map((read) => read.refetch({ cancelRefetch: false })),
+          );
+          return reads.every((read) => !read.isError);
+        },
+      }}
+    >
       <Page>
         <PageHeader
           title="账号资料"
           description="资料来自 LINUX DO，每次登录时同步。"
         />
-        <Panel className="flex flex-wrap items-center gap-x-4 gap-y-3 p-5">
-          <Avatar name={user.displayName} src={user.avatarUrl} size={60} />
-          {/* On phones 刷新资料 takes a line of its own, not the name's room. */}
-          <div className="grid min-w-40 flex-1 grid-cols-[minmax(0,1fr)] gap-0.5">
-            <p className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-0.5">
-              <span className="max-w-full truncate text-lg font-semibold text-ink">
-                {user.displayName}
-              </span>
-              {user.isAdmin && <StatusChip tone="gold">站长</StatusChip>}
-            </p>
-            <p className="truncate text-sm text-ink-2">@{user.username}</p>
-          </div>
-          <div className="flex items-center">
-            <span
-              role="status"
-              className={cn(
-                "text-sm text-ink-3",
-                refresh.state !== "idle" && "mr-2",
-              )}
-            >
-              <MorphLabel>
-                {refresh.state === "busy"
-                  ? "正在读取社区资料…"
-                  : refresh.state === "done"
-                    ? "资料已是最新"
-                    : ""}
-              </MorphLabel>
-            </span>
-            <Button
-              size="sm"
-              onClick={refresh.start}
-              aria-disabled={refresh.state === "busy" || undefined}
-              title="重新登录一次，读取社区里最新的昵称和头像"
-            >
-              <RotateCw
-                className={
-                  refresh.state === "busy" ? "motion-safe:animate-spin" : ""
-                }
-                aria-hidden="true"
-              />
-              刷新资料
-            </Button>
-          </div>
-        </Panel>
+        <WhoPanel user={user} refresh={refresh} />
         <Reveal show={Boolean(refreshError)}>
           <div role="alert">
             <Callout
@@ -196,6 +218,8 @@ function Me({ user }: { user: SessionUser }) {
             </Callout>
           </div>
         </Reveal>
+
+        <TodoSection items={listed} />
 
         <PageSection
           title="红包"
@@ -210,126 +234,33 @@ function Me({ user }: { user: SessionUser }) {
           }
         >
           <Panel className="flex flex-col gap-4 p-5">
-            {/* Two by two on a phone: what went out, then what came in. */}
-            <Facts
-              items={[
-                {
-                  label: "发出的红包",
-                  value: `${totals?.initiatedCount ?? 0} 个`,
-                  // Not 草稿 0 个 before the count is read, nor after a
-                  // failed read: a sheen bar, then the count (sweep
-                  // 2026-11-21).
-                  note: (
-                    <Swap
-                      id={
-                        sent.data ? "count" : sent.isError ? "none" : "loading"
-                      }
-                    >
-                      {sent.data ? (
-                        drafts > 0 ? (
-                          <DraftsLink count={drafts} />
-                        ) : (
-                          `草稿 ${drafts} 个`
-                        )
-                      ) : sent.isError ? null : (
-                        <span
-                          aria-hidden="true"
-                          className="flex h-4 items-center"
-                        >
-                          <Bone className="h-3 w-14" />
-                        </span>
-                      )}
-                    </Swap>
-                  ),
-                },
-                {
-                  label: "发出的金额",
-                  value: `${totals?.sentAmount ?? "0.00"} LDC`,
-                  note: "大家领到的合计",
-                },
-                {
-                  label: "参与的红包",
-                  value: `${totals?.participatedCount ?? 0} 个`,
-                },
-                {
-                  label: "领到",
-                  value: `${totals?.receivedAmount ?? "0.00"} LDC`,
-                  note: "领取和中奖的合计",
-                },
-              ]}
-            />
+            <Totals summary={summary} sent={sent} onRetry={reread} />
             {/* Only while 份 are limited (docs/send-quota-design.md §5). */}
-            <Reveal show={shareQuota !== undefined}>
-              {shareQuota && <WeekShares quota={shareQuota} />}
+            <Reveal show={quota !== undefined}>
+              {quota && <WeekShares quota={quota} />}
             </Reveal>
           </Panel>
         </PageSection>
 
-        {user.balance && <MeBalance user={user} />}
+        {user.balance && <MeBalance user={user} onRetry={reread} />}
 
-        <MeTips user={user} />
+        <MeTips tips={tips} onRetry={reread} />
 
-        <MeMerchant user={user} />
+        <MeMerchant
+          merchants={merchants}
+          stopSaid={listed.some((todo) => todo.key === "funds")}
+          onRetry={reread}
+        />
 
-        {/* Its own read: the page does not wait for it, and without it
-            the section stays away. */}
-        <MeRank user={user} />
+        <MeRank user={user} onRetry={reread} />
 
-        <PersonalTokensSection user={user} />
+        <PersonalTokensSection user={user} onRetry={reread} />
 
-        {/* Its own read too: only for those who have pasted a key. */}
+        {/* Only for those who have pasted a key. */}
         <PointsKeysSection user={user} />
 
         <PageSection title="资料" id="me-profile">
-          <InfoList
-            items={[
-              { label: "昵称", value: user.displayName },
-              { label: "社区用户名", value: `@${user.username}` },
-              // What others and sites 转账 to (balance-design §16).
-              ...(linuxDoId
-                ? [
-                    {
-                      label: "LINUX DO 数字 ID",
-                      value: (
-                        <span className="font-mono text-sm">{linuxDoId}</span>
-                      ),
-                      action: (
-                        <CopyButton
-                          value={linuxDoId}
-                          label="LINUX DO 数字 ID"
-                        />
-                      ),
-                    },
-                  ]
-                : []),
-              {
-                label: "本账号 ID",
-                value: <span className="font-mono text-sm">{user.id}</span>,
-                action: <CopyButton value={user.id} label="本账号 ID" />,
-              },
-              {
-                label: "隐私邮箱",
-                value: email ?? "未提供",
-                action: email ? (
-                  <CopyButton value={email} label="隐私邮箱" />
-                ) : undefined,
-                // 私信通知 (docs/notification-design.md §4) go to it.
-                note: (
-                  <span className="flex flex-wrap items-center gap-x-2 gap-y-1">
-                    <span>
-                      由 LINUX DO Connect 提供，发到这里的信会变成你的社区私信。
-                    </span>
-                    <MoreLink
-                      href="/notifications"
-                      onGo={() => void leaveTo({ to: "/notifications" })}
-                    >
-                      私信通知设置
-                    </MoreLink>
-                  </span>
-                ),
-              },
-            ]}
-          />
+          <ProfileRows user={user} profile={profile} onRetry={reread} />
         </PageSection>
 
         <div className="grid justify-items-start gap-2 px-1">
@@ -353,76 +284,336 @@ function Me({ user }: { user: SessionUser }) {
   );
 }
 
-const draftsHref = "/history?filter=draft";
+/**
+ * Who this is, and 刷新资料, which reads just that anew. On a phone the
+ * button is its icon, as 刷新 is, and what it is doing is said in @用户名's
+ * place: neither takes a line of its own.
+ */
+function WhoPanel({
+  user,
+  refresh,
+}: {
+  user: SessionUser;
+  refresh: ReturnType<typeof useProfileRefresh>;
+}) {
+  const { compact } = useWindowInfo();
+  const busy = refresh.state === "busy";
+  const said = busy
+    ? "正在读取社区资料…"
+    : refresh.state === "done"
+      ? "资料已是最新"
+      : "";
+  return (
+    <Panel className="flex items-center gap-4 p-5">
+      <Avatar name={user.displayName} src={user.avatarUrl} size={60} />
+      <div className="grid min-w-0 flex-1 grid-cols-[minmax(0,1fr)] gap-0.5">
+        <p className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-0.5">
+          <span className="line-clamp-2 min-w-0 text-lg leading-6 font-semibold text-ink [overflow-wrap:anywhere]">
+            {user.displayName}
+          </span>
+          {user.isAdmin && <StatusChip tone="gold">站长</StatusChip>}
+        </p>
+        {compact ? (
+          <Swap id={refresh.state}>
+            <p
+              className={
+                said
+                  ? "truncate text-sm text-ink-3"
+                  : "truncate text-sm text-ink-2"
+              }
+            >
+              {said || `@${user.username}`}
+            </p>
+          </Swap>
+        ) : (
+          <p className="truncate text-sm text-ink-2">@{user.username}</p>
+        )}
+      </div>
+      <div className="flex shrink-0 items-center">
+        {compact ? (
+          <span role="status" className="sr-only">
+            {said}
+          </span>
+        ) : (
+          <span
+            role="status"
+            className={said ? "mr-2 text-sm text-ink-3" : "text-sm text-ink-3"}
+          >
+            <MorphLabel>{said}</MorphLabel>
+          </span>
+        )}
+        <Button
+          size={compact ? "icon-sm" : "sm"}
+          onClick={refresh.start}
+          aria-disabled={busy || undefined}
+          aria-label={compact ? "刷新资料" : undefined}
+          title="重新登录一次，读取社区里最新的昵称和头像"
+        >
+          <RotateCw
+            className={busy ? "motion-safe:animate-spin" : ""}
+            aria-hidden="true"
+          />
+          {!compact && "刷新资料"}
+        </Button>
+      </div>
+    </Panel>
+  );
+}
 
-/** 草稿 N 个, the way to them: 红包记录, 我发的, its 草稿 filter. */
-function DraftsLink({ count }: { count: number }) {
+/** “草稿 2 个 ›”, in a figure's note: the way to what it counts. */
+function NoteLink({ href, children }: { href: string; children: ReactNode }) {
   const router = useRouter();
   return (
     <a
-      href={draftsHref}
-      onClick={(event) => {
-        if (
-          event.metaKey ||
-          event.ctrlKey ||
-          event.shiftKey ||
-          event.altKey ||
-          event.button !== 0
-        )
-          return;
-        event.preventDefault();
-        void router.navigate({ href: draftsHref });
-      }}
-      className="inline-flex items-center text-accent-ink hover:underline"
+      href={href}
+      onClick={(event) =>
+        onLinkClick(event, () => void router.navigate({ href }))
+      }
+      // Breaks only where a <wbr> says, and never before the arrow.
+      className="whitespace-nowrap text-accent-ink hover:underline"
     >
-      草稿 {count} 个
-      <ChevronRight className="size-3" aria-hidden="true" />
+      {children}
+      <ChevronRight
+        className="inline size-3 align-[-0.125em]"
+        aria-hidden="true"
+      />
     </a>
+  );
+}
+
+/** “，本月 46.00 LDC” after what a sum is of; nothing in a month without. */
+const monthPart = (amount: string | undefined) =>
+  Number(amount) > 0 && (
+    <>
+      ，<span className="whitespace-nowrap">本月 {amount} LDC</span>
+    </>
+  );
+
+/** 红包's four figures, two by two on a phone: what went out, what came in. */
+function Totals({
+  summary,
+  sent,
+  onRetry,
+}: {
+  summary: ReturnType<typeof useHistorySummary>;
+  sent: ReturnType<typeof useSentPages>;
+  onRetry: () => void;
+}) {
+  const totals = summary.data;
+  const drafts = listCounts(sent.data?.pages[0]?.statusCounts).draft;
+  const state = readState(summary);
+  // Not 草稿 0 个 before the count is read, nor after a failed read: a
+  // sheen bar, then the count (sweep 2026-11-21).
+  const draftsNote = (
+    <Swap id={sent.data ? "count" : sent.isError ? "none" : "loading"}>
+      {sent.data ? (
+        drafts > 0 ? (
+          <NoteLink href="/history?filter=draft">草稿 {drafts} 个</NoteLink>
+        ) : (
+          `草稿 ${drafts} 个`
+        )
+      ) : sent.isError ? null : (
+        <NoteBone />
+      )}
+    </Swap>
+  );
+  return (
+    <Swap id={state === "again" ? "loading" : state}>
+      {state === "failed" ? (
+        <SectionReadFailed what="红包合计" onRetry={onRetry} />
+      ) : (
+        <Facts
+          items={[
+            {
+              label: "发出的红包",
+              value: totals ? (
+                `${totals.initiatedCount} 个`
+              ) : (
+                <FigureBone said />
+              ),
+              note: draftsNote,
+            },
+            {
+              label: "发出的金额",
+              value: totals ? `${totals.sentAmount} LDC` : <FigureBone />,
+              note: totals ? (
+                <>大家领到的合计{monthPart(totals.sentThisMonth)}</>
+              ) : (
+                <NoteBone />
+              ),
+            },
+            {
+              label: "参与的红包",
+              value: totals ? `${totals.participatedCount} 个` : <FigureBone />,
+            },
+            {
+              label: "领到",
+              value: totals ? `${totals.receivedAmount} LDC` : <FigureBone />,
+              // What is still on its way comes first: without it the sum
+              // does not add up to what the Credit account got.
+              note: !totals ? (
+                <NoteBone />
+              ) : Number(totals.pendingAmount) > 0 ? (
+                <NoteLink href="/history?tab=joined&filter=waiting">
+                  其中 {totals.pendingAmount} LDC <wbr />
+                  还没到账
+                </NoteLink>
+              ) : (
+                <>领取和中奖的合计{monthPart(totals.receivedThisMonth)}</>
+              ),
+            },
+          ]}
+        />
+      )}
+    </Swap>
+  );
+}
+
+/** What is copied from here: the ids, and the e-mail 私信 go to. */
+function ProfileRows({
+  user,
+  profile,
+  onRetry,
+}: {
+  user: SessionUser;
+  profile: ReturnType<typeof useAccountProfile>;
+  onRetry: () => void;
+}) {
+  const { leaveTo } = useOmniboxController();
+  const state = readState(profile);
+  const email = profile.data?.user?.email ?? null;
+  const linuxDoId = profile.data?.user?.linuxDoId ?? null;
+  // Only these two are read: the rest is known from the sign-in.
+  const unread =
+    state === "failed" ? (
+      <span className="text-ink-3">读取失败</span>
+    ) : (
+      <Bone className="h-4 w-32" radius={5} />
+    );
+  const retry =
+    state === "failed" ? <RetryButton onRetry={onRetry} /> : undefined;
+  return (
+    <InfoList
+      items={[
+        // What others and sites 转账 to (balance-design §16).
+        ...(linuxDoId || !profile.data
+          ? [
+              {
+                label: "LINUX DO 数字 ID",
+                value: linuxDoId ? (
+                  <span className="font-mono text-sm">{linuxDoId}</span>
+                ) : (
+                  unread
+                ),
+                action: linuxDoId ? (
+                  <CopyButton value={linuxDoId} label="LINUX DO 数字 ID" />
+                ) : (
+                  retry
+                ),
+              },
+            ]
+          : []),
+        {
+          label: "本账号 ID",
+          value: <span className="font-mono text-sm">{user.id}</span>,
+          action: <CopyButton value={user.id} label="本账号 ID" />,
+        },
+        {
+          label: "隐私邮箱",
+          value: profile.data ? (email ?? "未提供") : unread,
+          action: email ? <CopyButton value={email} label="隐私邮箱" /> : retry,
+          // 私信通知 (docs/notification-design.md §4) go to it.
+          note: (
+            <span className="flex flex-wrap items-center gap-x-2 gap-y-1">
+              <span>
+                由 LINUX DO Connect 提供，发到这里的信会变成你的社区私信。
+              </span>
+              <MoreLink
+                href="/notifications"
+                onGo={() => void leaveTo({ to: "/notifications" })}
+              >
+                私信通知设置
+              </MoreLink>
+            </span>
+          ),
+        },
+      ]}
+    />
   );
 }
 
 /**
  * LDC 商户 (07 §4), for accounts with one: whether it can pay now. A
  * failed credential or a pause holds payments, unseen from here before.
+ * `stopSaid`: 需要处理 says until when a short balance may last.
  */
-function MeMerchant({ user }: { user: SessionUser }) {
+function MeMerchant({
+  merchants,
+  stopSaid,
+  onRetry,
+}: {
+  merchants: ReturnType<typeof useMerchants>;
+  stopSaid: boolean;
+  onRetry: () => void;
+}) {
   const { leaveTo } = useOmniboxController();
-  const { merchant } = useCurrentMerchant(user.id);
+  const merchant = currentMerchantOf(merchants.data);
+  const state = readState(merchants);
   // Short of funds is said whatever the engine's last word (payout-stop §4).
-  const pausedFor = merchant?.fundsStopAt ? "funds" : merchant?.pausedReason;
-  const pause = pausedFor
-    ? merchantPause(pausedFor, {
-        resumeAt: merchant?.quotaResumeAt,
-        stopAt: merchant?.fundsStopAt,
-      })
-    : null;
+  const stopAt = merchant?.fundsStopAt;
+  const pausedFor = stopAt ? "funds" : merchant?.pausedReason;
+  const next =
+    pausedFor === "quota"
+      ? `，${quotaResumeWords(merchant?.quotaResumeAt)}自动继续`
+      : stopAt && !stopSaid
+        ? `，将自动重试至 ${openingLabel(Date.parse(stopAt))}`
+        : "";
   return (
-    <Reveal show={Boolean(merchant)}>
-      {merchant && (
-        <PageSection
-          title="LDC 商户"
-          id="me-merchant"
-          action={
-            <MoreLink
-              href="/merchant"
-              onGo={() => void leaveTo({ to: "/merchant" })}
-            >
-              商户
-            </MoreLink>
-          }
-        >
-          <Panel className="grid gap-2 p-5">
-            <p className="truncate font-semibold text-ink">{merchant.label}</p>
-            <CredentialLine merchant={merchant} />
-            {pause && (
-              <p className="flex items-center gap-1.5 text-sm text-warning">
-                <PauseCircle className="size-4 shrink-0" aria-hidden="true" />
-                {pause.title}
-              </p>
+    // Most accounts have none, and one read for the first time says nothing;
+    // a failed read does, or a merchant would seem to be gone.
+    <Reveal show={merchant !== null || state === "failed" || state === "again"}>
+      <PageSection
+        title="LDC 商户"
+        id="me-merchant"
+        action={
+          <MoreLink
+            href="/merchant"
+            onGo={() => void leaveTo({ to: "/merchant" })}
+          >
+            商户
+          </MoreLink>
+        }
+      >
+        <Panel className="p-5">
+          <Swap id={state}>
+            {merchant ? (
+              <div className="grid gap-2">
+                <p className="truncate font-semibold text-ink">
+                  {merchant.label}
+                </p>
+                <CredentialLine
+                  merchant={merchant}
+                  rejectedNote="需要重新填写密钥"
+                />
+                {pausedFor && (
+                  <p className="flex items-start gap-1.5 text-sm text-warning tabular-nums">
+                    <PauseCircle
+                      className="mt-[3px] size-4 shrink-0"
+                      aria-hidden="true"
+                    />
+                    {merchantPause(pausedFor).title}
+                    {next}
+                  </p>
+                )}
+              </div>
+            ) : state === "failed" ? (
+              <SectionReadFailed what="LDC 商户" onRetry={onRetry} />
+            ) : (
+              <FigureBone said />
             )}
-          </Panel>
-        </PageSection>
-      )}
+          </Swap>
+        </Panel>
+      </PageSection>
     </Reveal>
   );
 }
@@ -430,73 +621,109 @@ function MeMerchant({ user }: { user: SessionUser }) {
 /**
  * 打赏 (docs/tip-design.md): one's cards in use and the last 7 days' tips,
  * the way to 我的打赏, and its warning when tips cannot come in at Credit
- * 站. With no card: how to make one. Away while 打赏 is off and none made.
+ * 站. With no card: how to make one. Away while 打赏 is off and none made:
+ * most have it, so its place is kept while it is read.
  */
-function MeTips({ user }: { user: SessionUser }) {
+function MeTips({
+  tips,
+  onRetry,
+}: {
+  tips: ReturnType<typeof useMyTips>;
+  onRetry: () => void;
+}) {
   const { leaveTo } = useOmniboxController();
   const navigate = useNavigate();
-  const query = useMyTips(user.id);
-  const data = query.data;
+  const { data } = tips;
+  const state = readState(tips);
   const active = data?.cards.filter((card) => card.active) ?? [];
-  const week = active.reduce(
+  // A card stopped since brought its week's in too, as 我的打赏 counts it.
+  const week = (data?.cards ?? []).reduce(
     (sum, card) => ({
       count: sum.count + card.week.count,
       amountMinor: sum.amountMinor + card.week.amountMinor,
     }),
     { count: 0, amountMinor: 0 },
   );
-  const shown = Boolean(data && (data.enabled || data.cards.length > 0));
   return (
-    <Reveal show={shown}>
-      {data && (
-        <PageSection
-          title="打赏"
-          id="me-tips"
-          action={
-            <MoreLink href="/tips" onGo={() => void leaveTo({ to: "/tips" })}>
-              我的打赏
-            </MoreLink>
-          }
-        >
-          <Panel className="grid gap-3 p-5">
-            {data.cards.length === 0 ? (
-              <div className="grid gap-2 text-sm text-ink-2">
-                <p>
-                  还没有打赏卡。建一张，贴到社区的帖子末尾或个人页的“关于我”里，别人点一下就能打赏你。
-                </p>
-                <ButtonLink
-                  href="/tips/new"
-                  onGo={() => void navigate({ to: "/tips/new" })}
-                  variant="secondary"
-                  size="xs"
-                  className="justify-self-start"
-                >
-                  新建打赏卡
-                </ButtonLink>
+    <Reveal show={!data || data.enabled || data.cards.length > 0}>
+      <PageSection
+        title="打赏"
+        id="me-tips"
+        action={
+          <MoreLink href="/tips" onGo={() => void leaveTo({ to: "/tips" })}>
+            我的打赏
+          </MoreLink>
+        }
+      >
+        <Panel className="p-5">
+          <Swap id={state === "again" ? "loading" : state}>
+            {data ? (
+              <div className="grid gap-3">
+                {data.cards.length === 0 ? (
+                  <div className="grid gap-2 text-sm text-ink-2">
+                    <p>
+                      还没有打赏卡。建一张，贴到社区的帖子末尾或个人页的“关于我”里，别人点一下就能打赏你。
+                    </p>
+                    <ButtonLink
+                      href="/tips/new"
+                      onGo={() => void navigate({ to: "/tips/new" })}
+                      variant="secondary"
+                      size="xs"
+                      className="justify-self-start"
+                    >
+                      新建打赏卡
+                    </ButtonLink>
+                  </div>
+                ) : (
+                  <Facts
+                    items={[
+                      { label: "打赏卡", value: `${active.length} 张在用` },
+                      {
+                        label: "近 7 天收到",
+                        value: `${ldc(week.amountMinor)} LDC`,
+                        note: `${week.count} 次`,
+                      },
+                    ]}
+                  />
+                )}
+                {!data.receiving.available &&
+                  data.receiving.reason !== "offline" && (
+                    <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-sm text-warning">
+                      <span>
+                        {data.receiving.reason === "unverified"
+                          ? "LDC 商户的密钥还没通过检查"
+                          : "还没有配置 LDC 商户"}
+                        ：现在只有开通🐟额 PLUS 的人能打赏你。
+                      </span>
+                      <MoreLink
+                        href="/merchant"
+                        onGo={() => void leaveTo({ to: "/merchant" })}
+                        className="-my-1 -ml-2"
+                      >
+                        {data.receiving.reason === "unverified"
+                          ? "去更新"
+                          : "去配置"}
+                      </MoreLink>
+                    </div>
+                  )}
               </div>
+            ) : state === "failed" ? (
+              <SectionReadFailed what="打赏" onRetry={onRetry} />
             ) : (
               <Facts
                 items={[
-                  { label: "打赏卡", value: `${active.length} 张在用` },
+                  { label: "打赏卡", value: <FigureBone said /> },
                   {
                     label: "近 7 天收到",
-                    value: `${week.count} 次 · ${ldc(week.amountMinor)} LDC`,
+                    value: <FigureBone />,
+                    note: <NoteBone />,
                   },
                 ]}
               />
             )}
-            {!data.receiving.available &&
-              data.receiving.reason !== "offline" && (
-                <p className="text-sm text-warning">
-                  {data.receiving.reason === "unverified"
-                    ? "LDC 商户的密钥还没通过检查"
-                    : "还没有配置 LDC 商户"}
-                  ：现在只有开通🐟额 PLUS 的人能打赏你。
-                </p>
-              )}
-          </Panel>
-        </PageSection>
-      )}
+          </Swap>
+        </Panel>
+      </PageSection>
     </Reveal>
   );
 }
@@ -510,8 +737,21 @@ function BalanceRead({ user }: { user: SessionUser }) {
   return null;
 }
 
+/** And 个人令牌's, which its section reads for itself too. */
+function TokensRead({ user }: { user: SessionUser }) {
+  const tokens = usePersonalTokens(user.id).data?.items;
+  usePersonalTokenUsage(user.id, !!tokens?.length);
+  return null;
+}
+
 /** 🐟额, for accounts let in: what is kept, and the way to its page. */
-function MeBalance({ user }: { user: SessionUser }) {
+function MeBalance({
+  user,
+  onRetry,
+}: {
+  user: SessionUser;
+  onRetry: () => void;
+}) {
   const { leaveTo } = useOmniboxController();
   const query = useBalancePages(user.id, "all");
   const account = query.data?.pages[0]?.account;
@@ -562,35 +802,9 @@ function MeBalance({ user }: { user: SessionUser }) {
               ]}
             />
           ) : state === "failed" ? (
-            <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-sm text-ink-2">
-              <span role="alert">🐟额读取失败。</span>
-              <Button
-                size="xs"
-                variant="quiet"
-                className="-my-1"
-                onClick={() => void query.refetch()}
-              >
-                <RotateCw aria-hidden="true" />
-                重试
-              </Button>
-            </div>
+            <SectionReadFailed what="🐟额" onRetry={onRetry} />
           ) : (
-            <Facts
-              items={[
-                {
-                  label: "可用",
-                  value: (
-                    <span
-                      role="status"
-                      aria-label="正在读取"
-                      className="flex h-7 items-center"
-                    >
-                      <Bone className="h-5 w-24" radius={6} />
-                    </span>
-                  ),
-                },
-              ]}
-            />
+            <Facts items={[{ label: "可用", value: <FigureBone said /> }]} />
           )}
         </Swap>
       </Panel>
@@ -598,47 +812,77 @@ function MeBalance({ user }: { user: SessionUser }) {
   );
 }
 
+const rankBoards = ["sent", "received"] as const;
+
 /**
  * 排行榜 (07 §4, §15): the two switches, as on the board itself, and the
- * way to it.
+ * way to it. Everyone has them, so their place is kept while they are read.
  */
-function MeRank({ user }: { user: SessionUser }) {
+function MeRank({ user, onRetry }: { user: SessionUser; onRetry: () => void }) {
   const { leaveTo } = useOmniboxController();
   const { csrfToken } = useIdentity();
   const visibility = useRankVisibility(user.id);
   const save = useSetRankVisibility(user.id, csrfToken ?? "");
   const shown = visibility.data;
+  const state = readState(visibility);
   return (
-    <Reveal show={Boolean(shown)}>
-      {shown && (
-        <PageSection
-          title="排行榜"
-          id="me-rank"
-          action={
-            <MoreLink href="/rank" onGo={() => void leaveTo({ to: "/rank" })}>
-              排行榜
-            </MoreLink>
-          }
-        >
-          <Panel className="grid gap-4 p-5">
-            {(["sent", "received"] as const).map((board) => (
-              <Switch
-                key={board}
-                checked={shown[board]}
-                onChange={(visible) => save.mutate({ board, visible })}
-                label={rankSwitchLabel[board]}
-                description={
-                  <MorphLabel fit={false}>
-                    {save.isError && save.variables?.board === board
-                      ? "没有保存，请稍后再试。"
-                      : rankVisibilityNote(shown[board])}
-                  </MorphLabel>
-                }
-              />
-            ))}
-          </Panel>
-        </PageSection>
-      )}
-    </Reveal>
+    <PageSection
+      title="排行榜"
+      id="me-rank"
+      action={
+        <MoreLink href="/rank" onGo={() => void leaveTo({ to: "/rank" })}>
+          排行榜
+        </MoreLink>
+      }
+    >
+      <Panel className="p-5">
+        <Swap id={state === "again" ? "loading" : state}>
+          {state === "failed" ? (
+            <SectionReadFailed what="排行榜设置" onRetry={onRetry} />
+          ) : (
+            <div className="grid gap-4">
+              {rankBoards.map((board) =>
+                shown ? (
+                  <Switch
+                    key={board}
+                    checked={shown[board]}
+                    onChange={(visible) => save.mutate({ board, visible })}
+                    label={rankSwitchLabel[board]}
+                    description={
+                      <MorphLabel fit={false}>
+                        {save.isError && save.variables?.board === board
+                          ? "没有保存，请稍后再试。"
+                          : rankVisibilityNote(shown[board])}
+                      </MorphLabel>
+                    }
+                  />
+                ) : (
+                  // Its words are known; whether it is on is not.
+                  <div
+                    key={board}
+                    className="flex items-start justify-between gap-4"
+                  >
+                    <div className="grid gap-0.5">
+                      <span className="text-sm font-medium text-ink">
+                        {rankSwitchLabel[board]}
+                      </span>
+                      <span
+                        aria-hidden="true"
+                        className="flex h-5 items-center"
+                      >
+                        <Bone className="h-3 w-44" />
+                      </span>
+                    </div>
+                    <span aria-hidden="true" className="mt-0.5">
+                      <Bone className="h-6 w-10" radius={12} />
+                    </span>
+                  </div>
+                ),
+              )}
+            </div>
+          )}
+        </Swap>
+      </Panel>
+    </PageSection>
   );
 }

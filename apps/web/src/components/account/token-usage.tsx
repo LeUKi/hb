@@ -13,6 +13,14 @@ import { Segmented } from "../ui/segmented";
 const callsOf = (bucket: PersonalTokenUsageBucket) =>
   bucket.read + bucket.square + bucket.claim + bucket.identity + bucket.judge;
 
+/** The last 30 days: whether there was a call at all, and one turned away. */
+export function monthOf(usage: PersonalTokenUsage) {
+  const sum = (count: (bucket: PersonalTokenUsageBucket) => number) =>
+    usage.days.reduce((all, bucket) => all + count(bucket), 0);
+  const limited = sum((bucket) => bucket.limited);
+  return { calls: sum(callsOf) + sum((b) => b.paused) + limited, limited };
+}
+
 function label(at: string, span: "hours" | "days") {
   const date = new Date(at);
   return span === "hours"

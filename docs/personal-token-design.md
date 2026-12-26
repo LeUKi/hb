@@ -91,7 +91,7 @@
 - **允许用令牌领**：发红包的人在“更多设置”里开关，默认开，开放以后也能改。关掉后，带令牌领这个红包、认人回 403 `TOKEN_CLAIMS_OFF`，带令牌兑口令不会兑到这个红包。判定器那一层不另做限制。
 - **名单上的标记**：用令牌领的，名单上名字后面有一把灰色钥匙，点开提示“用个人令牌领的：脚本或客户端，不是在网页上点的。”名单开头写“其中 N 人用令牌领”。领取记录的 `via` 记成 `token`；限时开奖记在报名上，开奖时带到领取记录。
 - **统计**：每个带令牌的请求在 Analytics Engine 里记一个数据点（绑定 `TOKEN_EVENTS`，数据集 `hb_token_requests_staging`、`hb_token_requests_production`）：账号、类别（读取、广场、领取、认人、写判定器）、结果（`ok`、`limited`、`paused`）、令牌编号。写不进去不影响请求。
-  - 本人在“我的 → 个人令牌”看自己的：最近 24 小时按小时，最近 30 天按天（按北京时间分天），被限流的标红；每个令牌后面写近 30 天的次数。接口 `GET /api/me/personal-tokens/usage`，带令牌的请求不能看。
+  - 本人在“我的 → 个人令牌”看自己的：最近 24 小时按小时，最近 30 天按天（按北京时间分天），被限流的标红；每个令牌后面写近 30 天的次数。近 30 天一次都没调用过时不显示这张图；图下面的每分钟次数只在近 30 天被限流过时写，平时看“接口说明”（2026-12-26）。接口 `GET /api/me/personal-tokens/usage`，带令牌的请求不能看。
   - 站长在网站设置里看所有账号的这两张图，和最近 24 小时调用最多的 20 个账号（`GET /api/admin/personal-tokens`）。
   - 读的时候走 Analytics Engine 的 SQL 接口，同样的查询一分钟只问一次。要一个只有“Account Analytics → Read”权限的 Cloudflare API 令牌，用 `bun scripts/token-stats-secret.ts --env staging|production|both --execute` 存成 API 的 `TOKEN_STATS_API_TOKEN`：输入时不显示，先试读一次再存。账号写在 wrangler 配置的 `TOKEN_STATS_ACCOUNT_ID`。没配好时页面写“用量统计暂时看不到。”
   - 额度：Workers 付费版每月含 1000 万个数据点、100 万次查询。

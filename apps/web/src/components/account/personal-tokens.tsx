@@ -27,7 +27,7 @@ import { ListItem, Reveal, Swap } from "../ui/reveal";
 import { Segmented } from "../ui/segmented";
 import { radius, Squircle } from "../ui/squircle";
 import { StatusChip } from "../ui/status-chip";
-import { limitsLine, TokenUsageChart } from "./token-usage";
+import { limitsLine, monthOf, TokenUsageChart } from "./token-usage";
 
 // 个人令牌 (docs/personal-token-design.md): made, listed, opened and stopped
 // here only, laid out as 🐟额's 开放接口密钥 are (api-keys.tsx): the ones in
@@ -96,7 +96,7 @@ function TokenRow({
                 …{token.lastFour}
               </span>
             </span>
-            <span className="truncate text-xs text-ink-3 tabular-nums">
+            <span className="text-xs text-ink-3 tabular-nums">
               {rowLine(token)}
             </span>
           </span>
@@ -117,7 +117,14 @@ function TokenRow({
 }
 
 /** 我的 → 个人令牌: for one's own scripts and clients. */
-export function PersonalTokensSection({ user }: { user: SessionUser }) {
+export function PersonalTokensSection({
+  user,
+  onRetry,
+}: {
+  user: SessionUser;
+  /** 重试 here reads all that failed on the page again. */
+  onRetry: () => void;
+}) {
   const query = usePersonalTokens(user.id);
   const [making, setMaking] = useState(false);
   const [opened, setOpened] = useState<string | null>(null);
@@ -131,6 +138,7 @@ export function PersonalTokensSection({ user }: { user: SessionUser }) {
   const max = query.data?.max ?? PERSONAL_TOKEN_LIMITS.activeMax;
   const full = active.length >= max;
   const usage = usePersonalTokenUsage(user.id, tokens.length > 0).data?.usage;
+  const month = usage?.available ? monthOf(usage) : null;
   const calls = new Map(
     usage?.tokens.map((entry) => [entry.id, entry] as const),
   );
@@ -171,7 +179,7 @@ export function PersonalTokensSection({ user }: { user: SessionUser }) {
           appears stay put; one made or stopped later opens or closes. */}
       <ResultLoad
         id={active.length > 0 ? "rows" : "empty"}
-        load={resultOf(query)}
+        load={{ ...resultOf(query), retry: () => void onRetry() }}
         skeleton={<ListSkeleton rows={2} />}
       >
         {active.length === 0 ? (
@@ -202,13 +210,17 @@ export function PersonalTokensSection({ user }: { user: SessionUser }) {
           <ChevronRight aria-hidden="true" />
         </Button>
       )}
-      <Reveal show={Boolean(usage) && active.length > 0}>
+      {/* Not a row of empty bars before the first call, and the limits only
+          to those who met them: 接口说明 has them for everyone. */}
+      <Reveal show={Boolean(usage) && active.length > 0 && month?.calls !== 0}>
         {usage && (
           <Panel className="grid gap-3 p-4">
             <TokenUsageChart usage={usage} />
-            <p className="text-xs text-ink-3">
-              {limitsLine}超过的请求会被拒绝，下一分钟恢复。
-            </p>
+            {month !== null && month.limited > 0 && (
+              <p className="text-xs text-ink-3">
+                {limitsLine}超过的请求会被拒绝，下一分钟恢复。
+              </p>
+            )}
           </Panel>
         )}
       </Reveal>

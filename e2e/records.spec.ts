@@ -905,7 +905,9 @@ test.describe("账号资料", () => {
     await openApp(page, "/me");
     await expect(page.getByText(viewer.id)).toBeVisible();
     // The often used first, 资料 after them (2026-10-28).
+    // What needs doing goes over them, only while there is something.
     await expect(page.locator("main h2")).toHaveText([
+      "需要处理",
       "红包",
       "打赏",
       "LDC 商户",
@@ -915,7 +917,8 @@ test.describe("账号资料", () => {
     ]);
     const tips = page.getByRole("region", { name: "打赏" });
     await expect(tips).toContainText("1 张在用");
-    await expect(tips).toContainText("6 次 · 58 LDC");
+    await expect(tips).toContainText("58 LDC");
+    await expect(tips).toContainText("6 次");
     await expect(tips).toContainText("LDC 商户的密钥还没通过检查");
     await expect(tips.getByRole("link", { name: /我的打赏/ })).toHaveAttribute(
       "href",
