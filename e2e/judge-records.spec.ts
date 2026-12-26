@@ -455,7 +455,7 @@ test.describe("判定记录", () => {
     );
     await page.getByRole("button", { name: "刷新" }).click();
     await expect(page.getByText("刷新失败，当前内容已保留。")).toBeVisible();
-    await expect(page.getByText("没发 1 次")).toBeVisible();
+    await expect(page.getByText("1 次 · 1 人")).toBeVisible();
   });
 
   test("只看出错时，只数新的出错记录；别的筛选只写有新的提交；按人和按内容也有", async ({

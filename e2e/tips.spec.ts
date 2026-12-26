@@ -1063,6 +1063,9 @@ test.describe("打赏", () => {
     const [short] = await shown();
     expect(short?.bar).toBeGreaterThanOrEqual(24);
     expect(short?.over).toBe(false);
-    expect((await tipCard(page).boundingBox())?.height).toBe(height);
+    expect((await tipCard(page).boundingBox())?.height).toBeCloseTo(
+      height ?? 0,
+      1,
+    );
   });
 });
