@@ -26,6 +26,7 @@ import { Button } from "../ui/button";
 import { LinuxDoMark } from "../ui/linux-do-mark";
 import { radius, Squircle, SquirclePlate } from "../ui/squircle";
 import { CommandLink } from "./command-link";
+import { popMotion } from "./grow-from";
 import { useIdentityRetry, useSignOut } from "./identity-check";
 import { ThemeSwitch } from "./theme-switch";
 import { useOverlayFocus } from "./use-overlay-focus";
@@ -324,16 +325,11 @@ export function AccountCard() {
             style={{
               top: "calc(var(--bar-h) - 0.25rem)",
               maxHeight: "calc(100% - var(--bar-h) - 0.75rem)",
-              transformOrigin: "top right",
-            }}
-            initial={{ scale: reduced ? 1 : 0.96, y: reduced ? 0 : -4 }}
-            animate={{ scale: 1, y: 0 }}
-            exit={{
-              scale: reduced ? 1 : 0.97,
-              transition: { duration: reduced ? 0 : 0.12 },
+              // The avatar's middle, 40px wide above its right end.
+              transformOrigin: "calc(100% - 20px) 0",
             }}
             data-morph="panel"
-            transition={{ duration: reduced ? 0 : 0.18, ease }}
+            {...popMotion(reduced, { fade: false })}
           >
             <SquirclePlate
               className="pop-plate"
