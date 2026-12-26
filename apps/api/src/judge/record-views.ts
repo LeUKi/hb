@@ -641,7 +641,8 @@ export async function judgeRecordFacts(
     env.DB.prepare(
       `SELECT COUNT(*) AS people, COALESCE(SUM(judged), 0) AS judged,
         COALESCE(SUM(claimed), 0) AS claimedPeople,
-        COALESCE(SUM(CASE WHEN user_id <> ?2 THEN paid_minor END), 0) AS paid
+        COALESCE(SUM(CASE WHEN user_id <> ?2 THEN paid_minor END), 0) AS paid,
+        COALESCE(SUM(CASE WHEN user_id = ?2 THEN claimed END), 0) AS self
       FROM code_judge_people WHERE activity_id = ?1`,
     )
       .bind(activityId, authorId)
@@ -650,6 +651,7 @@ export async function judgeRecordFacts(
         judged: number;
         claimedPeople: number;
         paid: number;
+        self: number;
       }>(),
     env.DB.prepare(
       "SELECT COUNT(*) AS count FROM code_failures WHERE activity_id = ?",
@@ -668,6 +670,7 @@ export async function judgeRecordFacts(
     people: people?.people ?? 0,
     claimedPeople: people?.claimedPeople ?? 0,
     paid: formatAmount(people?.paid ?? 0),
+    ...(people?.self ? { selfClaimed: true as const } : {}),
     ...(pending !== null ? { pending: formatAmount(pending) } : {}),
     failed: failed ?? 0,
   };

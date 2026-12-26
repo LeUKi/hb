@@ -952,6 +952,8 @@ export type JudgeRecordFacts = {
   claimedPeople: number;
   /** Paid in all but to the sender themselves (自领), as "1.20". */
   paid: string;
+  /** The sender is one of claimedPeople, their share not in `paid`. */
+  selfClaimed?: true;
   /** Protocol 5 (§4.2): everyone's pending together, as "1.20". */
   pending?: string;
   failed: number;

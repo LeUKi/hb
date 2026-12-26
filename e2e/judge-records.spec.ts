@@ -186,6 +186,7 @@ const tableFacts: JudgeRecordFacts = {
   people: 30,
   claimedPeople: 2,
   paid: "1.90",
+  selfClaimed: true,
   pending: "0.00",
   failed: 0,
 };
@@ -497,6 +498,9 @@ test.describe("判定记录", () => {
   }) => {
     const { asked } = await mockRecords(page, { five: true });
     await openApp(page, `/🧧/${code}/📊?filter=claimed`);
+    await expect(
+      page.getByText("发出 1.90 LDC，不含你自领的", { exact: true }),
+    ).toBeVisible();
     const filter = page.getByRole("group", { name: "结果筛选" });
     await expect(filter.getByRole("button")).toHaveText([
       "全部",

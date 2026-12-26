@@ -760,7 +760,7 @@ export function JudgeRecordsView({
                   {
                     label: "领到的人",
                     value: `${facts.data.claimedPeople} 人`,
-                    note: `发出 ${amountText(facts.data.paid, unit)}`,
+                    note: `发出 ${amountText(facts.data.paid, unit)}${facts.data.selfClaimed ? "，不含你自领的" : ""}`,
                   },
                   // Protocol 5: everyone's pending together (§4.2).
                   ...(facts.data.pending !== undefined

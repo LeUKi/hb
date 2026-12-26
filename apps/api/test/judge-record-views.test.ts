@@ -494,7 +494,11 @@ describe("判定记录", () => {
     const facts = await get<JudgeRecordFacts>(
       `/me/activities/${opened.id}/judge-facts`,
     );
-    expect(facts.body).toMatchObject({ claimedPeople: 2, paid: "0.30" });
+    expect(facts.body).toMatchObject({
+      claimedPeople: 2,
+      paid: "0.30",
+      selfClaimed: true,
+    });
     const payouts = await payoutSummary(bindings, opened.id, author.id);
     expect(payouts.confirmed.amount).toBe(facts.body.paid);
   });
