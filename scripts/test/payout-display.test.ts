@@ -659,6 +659,16 @@ describe("a payment tried again and again", () => {
     );
   });
 
+  it("says a check came before each send only when it did", () => {
+    // The third went out with no check before it.
+    const attempts = tries(3).filter((one) => one.id !== "q2");
+    const rows = paymentAttempts(payment({ attempts }));
+    expect(rows.at(-1)).toMatchObject({
+      action: "分发请求 3 次",
+      note: "商户余额不足",
+    });
+  });
+
   it("keeps what broke the run: another answer, a check with none", () => {
     const rows = paymentAttempts(
       payment({

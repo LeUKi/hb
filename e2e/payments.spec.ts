@@ -765,6 +765,32 @@ test.describe("付款记录", () => {
         "前面还有 37 笔，按先后一笔一笔发放。系统会自动发出，不会重复付款。",
       ),
     ).toBeVisible();
+    await expect(page.getByText("还没有发给 Credit 站")).toBeVisible();
+    // Its turn, and nothing moves.
+    answer = {
+      ...base,
+      payment: { ...pending, line: { ahead: 0, stalled: true } },
+    };
+    await openApp(page, `/payments/${id}`);
+    await expect(
+      page.getByText(
+        "等待的时间比平时长。系统会自动发出这笔 LDC，不会重复付款。",
+      ),
+    ).toBeVisible();
+    answer = {
+      ...base,
+      merchant: merchant({
+        pausedReason: "funds",
+        fundsStopAt: new Date(Date.now() + 52 * hour).toISOString(),
+      }),
+      payment: { ...pending, line: null },
+    };
+    await openApp(page, `/payments/${id}`);
+    await expect(
+      page.getByText(
+        /补足后系统会接着发放这一笔。.+ 前仍不足，这笔会终止发放。/,
+      ),
+    ).toBeVisible();
     answer = {
       ...base,
       merchant: merchant({ credentialVerification: rejected }),

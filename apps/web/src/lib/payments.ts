@@ -396,7 +396,11 @@ export function paymentSteps(
         steps.push({
           at: created,
           title: "等待发送",
-          detail: "系统会按计划发给 Credit 站",
+          // True too while its merchant is stopped: the note says what it
+          // waits for.
+          detail: options.admin
+            ? "系统会按计划发给 Credit 站"
+            : "还没有发给 Credit 站",
           tone: "now",
         });
   }
@@ -436,7 +440,8 @@ export function paymentAttempts(
     first: PaymentAttemptView;
     last: PaymentAttemptView;
     sends: number;
-    checked: boolean;
+    /** Of the pauses between them, those with a check of the order. */
+    checked: number;
   };
   const runs: Run[] = [];
   // The sends so far with one answer, and the checks since the last of them.
@@ -453,7 +458,7 @@ export function paymentAttempts(
     if (open && alike(open.last, attempt)) {
       open.last = attempt;
       open.sends += 1;
-      open.checked ||= checks.length > 0;
+      open.checked += checks.length > 0 ? 1 : 0;
       checks = [];
       continue;
     }
@@ -461,7 +466,7 @@ export function paymentAttempts(
       first: attempt,
       last: attempt,
       sends: 1,
-      checked: false,
+      checked: 0,
     };
     if (open && foundNothing(attempt)) {
       checks.push(run);
@@ -491,7 +496,7 @@ export function paymentAttempts(
             ? `已在 Credit 站下单，Credit 订单号 ${payment.externalOrderId}`
             : "已在 Credit 站下单"
           : "订单已返回"
-        : many && checked
+        : many && checked === sends - 1
           ? `${why && !why.endsWith("。") ? `${why}。` : why}每次发送前都先查过原订单，没有重复付款。`
           : why;
     const status =

@@ -130,7 +130,9 @@ export function Timeline({ steps }: { steps: PaymentStep[] }) {
                 {clockSeconds(step.at)}
               </time>
             </p>
-            {step.detail && <p className="text-sm text-ink-2">{step.detail}</p>}
+            {step.detail && (
+              <p className="text-sm text-pretty text-ink-2">{step.detail}</p>
+            )}
           </div>
         </li>
       ))}
@@ -138,11 +140,22 @@ export function Timeline({ steps }: { steps: PaymentStep[] }) {
   );
 }
 
-/** From when to when a run of requests went on: its day once, if one. */
+/**
+ * From when to when a run of requests went on: its day once, if one; two
+ * days are both named ("昨天 16:20 – 今天 00:15"); within a minute, one time.
+ * On two lines, it breaks after the dash only.
+ */
 function spanLabel(from: number, until: number) {
   const day = (at: number) => new Date(at).toDateString();
+  const whole = (label: string) => label.replaceAll(" ", "\u00a0");
+  const start = clockLabel(from);
   const end = clockLabel(until);
-  return `${clockLabel(from)} – ${day(from) === day(until) ? end.replace(/^.* /, "") : end}`;
+  if (start === end) return start;
+  return `${whole(start)}\u00a0– ${
+    day(from) === day(until)
+      ? end.replace(/^.* /, "")
+      : whole(openingLabel(until))
+  }`;
 }
 
 /** Each request to LDC and each order check, as production's 处理记录. */
@@ -211,7 +224,8 @@ function OtherPayment({ id, children }: { id: string; children: ReactNode }) {
   const navigate = useNavigate();
   return (
     <MoreLink
-      className="-my-1"
+      // Its text in line with the note's, on a line of its own.
+      className="-my-1 -ml-2.5"
       href={`/payments/${id}`}
       onGo={() =>
         void navigate({ to: "/payments/$paymentId", params: { paymentId: id } })
@@ -263,7 +277,7 @@ function ConversionNote({
           };
   return (
     <Callout icon={note.icon} tone={note.tone} title={note.title}>
-      <span className="flex flex-wrap items-center gap-x-2 gap-y-1">
+      <span className="flex flex-wrap items-center gap-x-3 gap-y-1">
         <span>{note.text}</span>
         {!admin && conversion.otherId && (
           <OtherPayment id={conversion.otherId}>{note.other}</OtherPayment>
@@ -305,6 +319,13 @@ export function StateNote(props: {
   );
 }
 
+/** Until when the balance is waited for; known a minute after it ran out. */
+function fundsStopWords(merchant: Merchant) {
+  return merchant.fundsStopAt
+    ? `${openingLabel(Date.parse(merchant.fundsStopAt))} 前仍不足，这笔会终止发放。`
+    : "";
+}
+
 /**
  * 待发放, to its sender: a merchant sends one payment at a time, oldest
  * first, so what it waits for is its merchant's, or the payments before it
@@ -322,7 +343,9 @@ function PendingNote({
     return (
       <Callout tone="warning" icon={PauseCircle} title="等待发放">
         {pausedFor === "funds" ? (
-          <WayOut text="商户余额不足，发放已暂停。补足后系统会接着发放这一笔。">
+          <WayOut
+            text={`商户余额不足，发放已暂停。补足后系统会接着发放这一笔。${fundsStopWords(merchant)}`}
+          >
             <CreditMerchantLink />
           </WayOut>
         ) : pausedFor === "credentials" ? (
@@ -339,12 +362,16 @@ function PendingNote({
   const before =
     ahead >= PAYMENT_LINE_MAX ? `${PAYMENT_LINE_MAX} 笔以上` : `${ahead} 笔`;
   return (
+    // Its turn, and nothing moves: the payment before it is the 站长's to look
+    // at (in no line any more), or sends are stopped. Not known here which.
     <Callout tone="warning" icon={Clock3} title="等待发放">
       {ahead > 0
         ? line?.stalled
           ? `前面还有 ${before}，排在最前的一笔还没有处理完，处理完后系统会接着发放。不会重复付款。`
           : `前面还有 ${before}，按先后一笔一笔发放。系统会自动发出，不会重复付款。`
-        : "本站会自动通过 Credit 站发出这笔 LDC，不会重复付款。"}
+        : line?.stalled
+          ? "等待的时间比平时长。系统会自动发出这笔 LDC，不会重复付款。"
+          : "本站会自动通过 Credit 站发出这笔 LDC，不会重复付款。"}
     </Callout>
   );
 }
@@ -447,11 +474,7 @@ function StateNoteBody({
         title="商户余额不足，发放已暂停"
       >
         <WayOut
-          text={`在 Credit 站补足余额后自动继续${nextAt ? `，下次尝试约在 ${nextAt}` : ""}。${
-            merchant.fundsStopAt
-              ? `${openingLabel(Date.parse(merchant.fundsStopAt))} 前仍不足，这笔会终止发放。`
-              : ""
-          }`}
+          text={`在 Credit 站补足余额后自动继续${nextAt ? `，下次尝试约在 ${nextAt}` : ""}。${fundsStopWords(merchant)}`}
         >
           <CreditMerchantLink />
         </WayOut>
@@ -741,30 +764,37 @@ function PaymentPage({
         description={`${activity.title} · ${clockSeconds(Date.parse(payment.createdAt))} ${payment.conversion?.role === "payment" ? "改为转入🐟额" : verb}`}
       />
       <Panel className="grid gap-4 p-5">
-        <div className="flex flex-wrap items-center gap-x-4 gap-y-3">
+        <div className="flex items-center gap-4">
           <Avatar
             name={recipient.displayName}
             src={recipient.avatarUrl}
             size={48}
           />
-          <div className="grid min-w-0 flex-1 gap-0.5">
-            <p className="flex min-w-0 text-lg font-semibold text-ink">
-              <PersonName
-                name={recipient.displayName}
-                username={recipient.username}
-                avatarUrl={recipient.avatarUrl}
-              />
-            </p>
-            <p className="truncate text-sm text-ink-2">@{recipient.username}</p>
-          </div>
-          <div className="grid justify-items-end gap-1.5">
-            <p className="text-2xl font-semibold text-ink tabular-nums">
-              <RollingText arrive text={payment.amount} />
-              <span className="ml-1 text-sm font-medium text-ink-3">LDC</span>
-            </p>
-            <StatusChip tone={state.tone} dot>
-              {state.text}
-            </StatusChip>
+          {/* Two lines, each sharing its width: a large amount takes none
+              from the @用户名, which is whole (the payment is asked about
+              by it). */}
+          <div className="grid min-w-0 flex-1 gap-1">
+            <div className="flex items-baseline justify-between gap-3">
+              <p className="flex min-w-0 text-lg font-semibold text-ink">
+                <PersonName
+                  name={recipient.displayName}
+                  username={recipient.username}
+                  avatarUrl={recipient.avatarUrl}
+                />
+              </p>
+              <p className="shrink-0 text-2xl font-semibold text-ink tabular-nums">
+                <RollingText arrive text={payment.amount} />
+                <span className="ml-1 text-sm font-medium text-ink-3">LDC</span>
+              </p>
+            </div>
+            <div className="flex items-start justify-between gap-3">
+              <p className="min-w-0 text-sm text-ink-2 [overflow-wrap:anywhere]">
+                @{recipient.username}
+              </p>
+              <StatusChip tone={state.tone} dot>
+                {state.text}
+              </StatusChip>
+            </div>
           </div>
         </div>
         <div ref={stateRef} tabIndex={-1} className="outline-none">
@@ -855,7 +885,7 @@ function PaymentPage({
         title="处理记录"
         description={
           payment.nextAttemptsCursor
-            ? "本站每次向 Credit 站发出的付款请求和查单（最近 20 条）。"
+            ? "最近 20 次向 Credit 站发出的付款请求和查单。"
             : "本站每次向 Credit 站发出的付款请求和查单。"
         }
       >
