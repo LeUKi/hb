@@ -678,6 +678,62 @@ test.describe("红包记录", () => {
       ),
     ).toBe(true);
   });
+
+  test("我参与的：手机上带年份的日期也在一行里，放不下的状态换到下一行", async ({
+    page,
+  }) => {
+    await mockSession(page, viewer);
+    await mockHistory(page);
+    const lastYear = new Date(new Date().getFullYear() - 1, 11, 17, 21, 23);
+    await page.route("**/api/me/participations?**", (route) =>
+      route.fulfill({
+        json: {
+          items: [
+            {
+              kind: "claim",
+              claim: {
+                id: "claim-1",
+                activity: {
+                  id: "44444444-4444-4444-8444-444444444444",
+                  title: "去年的红包",
+                  status: "ended",
+                  author,
+                },
+                rewardType: "ldc",
+                claimedAt: lastYear.toISOString(),
+                amount: "3.54",
+                payment: {
+                  id: "payment-1",
+                  mode: "real",
+                  status: "failed",
+                  reason: "funds",
+                  confirmedAt: null,
+                },
+              },
+            },
+          ],
+          nextCursor: null,
+          total: 1,
+          statusCounts: { ...statusCounts, all: 1, draft: 0 },
+        } satisfies ParticipationList,
+      }),
+    );
+    await page.setViewportSize({ width: 360, height: 760 });
+    await openApp(page, "/history?tab=joined");
+    const when = page.getByText(
+      `${lastYear.getFullYear()}年12月17日 21:23 领取`,
+    );
+    const state = page.getByText("发放失败", { exact: true });
+    await expect(when).toBeVisible();
+    await expect(state).toBeVisible();
+    await expect(async () => {
+      const date = await when.boundingBox();
+      const chip = await state.boundingBox();
+      if (!date || !chip) throw new Error("No row");
+      expect(date.height).toBeLessThan(24);
+      expect(chip.y).toBeGreaterThanOrEqual(date.y + date.height);
+    }).toPass({ timeout: 5000 });
+  });
 });
 
 test.describe("红包记录打开时的页签", () => {

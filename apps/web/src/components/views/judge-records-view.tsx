@@ -195,7 +195,7 @@ function RecordBody({ row }: { row: JudgeRecordRow }) {
   const unit = useContext(UnitContext);
   if (row.kind === "failed")
     return (
-      <p className="font-mono text-sm break-all whitespace-pre-wrap text-ink-3">
+      <p className="font-mono text-sm whitespace-pre-wrap [overflow-wrap:anywhere] text-ink-3">
         {row.detail}
       </p>
     );
