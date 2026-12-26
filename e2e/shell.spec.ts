@@ -265,6 +265,34 @@ test.describe("外壳", () => {
     await expect(identityButton(page)).toBeFocused();
   });
 
+  // Safari and Firefox have no CSS corner-shape: an <svg> draws a squircle's
+  // edge there (components/ui/squircle.tsx), and a button sizes the <svg>s
+  // in it as its icon.
+  test("不支持 corner-shape 的浏览器：边框和按钮、卡片一样大", async ({
+    page,
+  }) => {
+    await page.addInitScript(() => {
+      const supports = CSS.supports.bind(CSS);
+      CSS.supports = (...given: [string, string?]) =>
+        given[0] === "corner-shape" ? false : supports(...(given as [string]));
+    });
+    await mockSession(page, viewer);
+    await openApp(page, "/help");
+    const rings = page.locator(".btn > .sq-fill > .sq-ring");
+    await expect(rings.first()).toBeAttached();
+    const off = await page.locator(".sq-ring").evaluateAll((all) =>
+      all.flatMap((ring) => {
+        const box = ring.getBoundingClientRect();
+        const face = (ring.parentElement as Element).getBoundingClientRect();
+        return Math.abs(box.width - face.width) < 1 &&
+          Math.abs(box.height - face.height) < 1
+          ? []
+          : [`${box.width}×${box.height} in ${face.width}×${face.height}`];
+      }),
+    );
+    expect(off).toEqual([]);
+  });
+
   test("手机宽度满屏，构建标记仍在", async ({ page }) => {
     await page.setViewportSize({ width: 375, height: 760 });
     await mockSession(page, null);
