@@ -4,6 +4,7 @@ import {
   type PersonalTokenUsageBucket,
 } from "@hb/contracts";
 import { useState } from "react";
+import { Bone } from "../page/page-state";
 import { Segmented } from "../ui/segmented";
 
 // 个人令牌's usage (docs/personal-token-design.md §8), by hour for a day or by
@@ -19,6 +20,23 @@ export function monthOf(usage: PersonalTokenUsage) {
     usage.days.reduce((all, bucket) => all + count(bucket), 0);
   const limited = sum((bucket) => bucket.limited);
   return { calls: sum(callsOf) + sum((b) => b.paused) + limited, limited };
+}
+
+/** Its place, as tall as it is, while it is read. */
+export function TokenUsageBones() {
+  return (
+    <div role="status" aria-label="正在读取用量" className="grid gap-2">
+      <div className="flex h-10 items-center justify-between gap-2">
+        <Bone className="h-4 w-32" radius={5} />
+        <Bone className="h-10 w-36" radius={12} />
+      </div>
+      <Bone className="h-16 w-full" />
+      <div className="flex h-5 items-center justify-between">
+        <Bone className="h-3 w-10" />
+        <Bone className="h-3 w-8" />
+      </div>
+    </div>
+  );
 }
 
 function label(at: string, span: "hours" | "days") {

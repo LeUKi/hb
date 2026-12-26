@@ -29,7 +29,7 @@ export type Todo = {
   key: string;
   icon: ComponentType<{ className?: string }>;
   tone: "warning" | "danger";
-  /** A name in 「」 before what is wrong: cut when too long, never the words. */
+  /** A name in 「」 before what is wrong. */
   name?: string;
   title: string;
   /** What it means, and what puts it right. */
@@ -41,6 +41,18 @@ const DAY_MS = 86_400_000;
 /** A timing that did not open its 红包 is said for a week: the draft keeps it. */
 const SCHEDULE_SAID_DAYS = 7;
 const SCHEDULES_MAX = 2;
+/** A name longer than this is cut, never the words after it. */
+const NAME_MAX = 20;
+
+function cutName(name: string) {
+  const characters = [...name];
+  return characters.length > NAME_MAX
+    ? `${characters
+        .slice(0, NAME_MAX - 1)
+        .join("")
+        .trimEnd()}…`
+    : name;
+}
 
 export function todosOf({
   merchant,
@@ -98,7 +110,8 @@ export function todosOf({
         tone: "warning" as const,
         name: activity.title,
         title: "定时开放没有成功",
-        text: `${activity.scheduleFailure?.reason}。草稿还在，可以重新开放。`,
+        // As its own page says it (author-tools.tsx).
+        text: `${activity.scheduleFailure?.reason}。已退回草稿，可以重新定时，或者直接开放。`,
         href: activityPath(activity.id),
       })),
     ...keys
@@ -140,17 +153,9 @@ function TodoRow({ item }: { item: Todo }) {
             aria-hidden="true"
           />
           <span className="grid min-w-0 flex-1 gap-0.5">
-            <span className="flex min-w-0 text-sm font-medium text-ink">
-              {name && (
-                <>
-                  <span aria-hidden="true">「</span>
-                  <span className="truncate">{name}</span>
-                  <span aria-hidden="true">」</span>
-                </>
-              )}
-              <span className={name ? "shrink-0" : undefined}>
-                {item.title}
-              </span>
+            <span className="text-sm font-medium text-pretty text-ink [overflow-wrap:anywhere]">
+              {name && `「${cutName(name)}」`}
+              {item.title}
             </span>
             <span className="text-xs text-pretty text-ink-3 tabular-nums">
               {item.text}

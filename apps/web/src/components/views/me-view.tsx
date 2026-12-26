@@ -123,14 +123,7 @@ function useProfileRefresh() {
  */
 export function MeView() {
   const user = useSessionUser();
-  if (!user) return null;
-  return (
-    <>
-      <TokensRead user={user} />
-      {user.balance && <BalanceRead user={user} />}
-      <Me user={user} />
-    </>
-  );
+  return user ? <Me user={user} /> : null;
 }
 
 function Me({ user }: { user: SessionUser }) {
@@ -151,6 +144,10 @@ function Me({ user }: { user: SessionUser }) {
   const tips = useMyTips(user.id);
   const merchants = useMerchants(user.id);
   const pointsKeys = useMyPointsKeys(user.id);
+  const balance = useBalancePages(user.id, "all", Boolean(user.balance));
+  const tokens = usePersonalTokens(user.id);
+  // For its section, which reads it for itself too.
+  usePersonalTokenUsage(user.id, Boolean(tokens.data?.items.length));
   const rereadFailed = useRereadFailed();
   const reread = () => void rereadFailed();
   const refresh = useProfileRefresh();
@@ -167,7 +164,15 @@ function Me({ user }: { user: SessionUser }) {
   const down = own.every((read) => read.data === undefined && read.isError);
   const ready = useShownWith(
     own.every(settled),
-    [sent, shareQuota, tips, merchants, pointsKeys].every(settled),
+    [
+      sent,
+      shareQuota,
+      tips,
+      merchants,
+      pointsKeys,
+      tokens,
+      ...(user.balance ? [balance] : []),
+    ].every(settled),
   );
   const shown = ready && !down;
 
@@ -246,7 +251,7 @@ function Me({ user }: { user: SessionUser }) {
           </Panel>
         </PageSection>
 
-        {user.balance && <MeBalance user={user} onRetry={reread} />}
+        {user.balance && <MeBalance query={balance} onRetry={reread} />}
 
         <MeTips tips={tips} onRetry={reread} />
 
@@ -307,6 +312,12 @@ function WhoPanel({
     : refresh.state === "done"
       ? "资料已是最新"
       : "";
+  // In full, on two lines if it must: nowhere else on the page has it.
+  const username = (
+    <p className="text-sm text-ink-2 [overflow-wrap:anywhere]">
+      @{user.username}
+    </p>
+  );
   return (
     <Panel className="flex items-center gap-4 p-5">
       <Avatar name={user.displayName} src={user.avatarUrl} size={60} />
@@ -319,18 +330,17 @@ function WhoPanel({
         </p>
         {compact ? (
           <Swap id={refresh.state}>
-            <p
-              className={
-                said
-                  ? "truncate text-sm text-ink-3"
-                  : "truncate text-sm text-ink-2"
-              }
-            >
-              {said || `@${user.username}`}
-            </p>
+            {said ? (
+              // Said by the status beside the button.
+              <p aria-hidden="true" className="text-sm text-ink-3">
+                {said}
+              </p>
+            ) : (
+              username
+            )}
           </Swap>
         ) : (
-          <p className="truncate text-sm text-ink-2">@{user.username}</p>
+          username
         )}
       </div>
       <div className="flex shrink-0 items-center">
@@ -731,32 +741,15 @@ function MeTips({
   );
 }
 
-/**
- * Starts the 🐟额 read as /me opens, beside the page's own reads: inside
- * the page it waited for them, a whole round trip (sweep 2026-11-21).
- */
-function BalanceRead({ user }: { user: SessionUser }) {
-  useBalancePages(user.id, "all");
-  return null;
-}
-
-/** And 个人令牌's, which its section reads for itself too. */
-function TokensRead({ user }: { user: SessionUser }) {
-  const tokens = usePersonalTokens(user.id).data?.items;
-  usePersonalTokenUsage(user.id, !!tokens?.length);
-  return null;
-}
-
 /** 🐟额, for accounts let in: what is kept, and the way to its page. */
 function MeBalance({
-  user,
+  query,
   onRetry,
 }: {
-  user: SessionUser;
+  query: ReturnType<typeof useBalancePages>;
   onRetry: () => void;
 }) {
   const { leaveTo } = useOmniboxController();
-  const query = useBalancePages(user.id, "all");
   const account = query.data?.pages[0]?.account;
   // Never a 0 that is not one: a sheen bar until the figures are in, and a
   // failed read says so, with 重试 (sweep 2026-11-21). A retry shows the

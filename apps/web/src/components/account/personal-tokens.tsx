@@ -27,7 +27,12 @@ import { ListItem, Reveal, Swap } from "../ui/reveal";
 import { Segmented } from "../ui/segmented";
 import { radius, Squircle } from "../ui/squircle";
 import { StatusChip } from "../ui/status-chip";
-import { limitsLine, monthOf, TokenUsageChart } from "./token-usage";
+import {
+  limitsLine,
+  monthOf,
+  TokenUsageBones,
+  TokenUsageChart,
+} from "./token-usage";
 
 // 个人令牌 (docs/personal-token-design.md): made, listed, opened and stopped
 // here only, laid out as 🐟额's 开放接口密钥 are (api-keys.tsx): the ones in
@@ -52,6 +57,9 @@ const lifetimes = PERSONAL_TOKEN_LIMITS.lifetimeDays.map((days) => ({
   value: `${days}` as Lifetime,
   label: `${days} 天`,
 }));
+
+/** What the usage chart goes back to (docs/personal-token-design.md §8). */
+const USAGE_MS = 30 * 86_400_000;
 
 /** A token's last 30 days, from 用量统计. */
 type Calls = { calls: number; limited: number };
@@ -137,8 +145,14 @@ export function PersonalTokensSection({
   ).length;
   const max = query.data?.max ?? PERSONAL_TOKEN_LIMITS.activeMax;
   const full = active.length >= max;
-  const usage = usePersonalTokenUsage(user.id, tokens.length > 0).data?.usage;
+  const usageRead = usePersonalTokenUsage(user.id, tokens.length > 0);
+  const usage = usageRead.data?.usage;
   const month = usage?.available ? monthOf(usage) : null;
+  // A token used in the 30 days it counts: there will be a chart, so its
+  // place is kept, and what is under it does not move down as it comes.
+  const awaited =
+    usageRead.isPending &&
+    active.some((token) => (token.lastUsedAt ?? 0) > Date.now() - USAGE_MS);
   const calls = new Map(
     usage?.tokens.map((entry) => [entry.id, entry] as const),
   );
@@ -212,17 +226,25 @@ export function PersonalTokensSection({
       )}
       {/* Not a row of empty bars before the first call, and the limits only
           to those who met them: 接口说明 has them for everyone. */}
-      <Reveal show={Boolean(usage) && active.length > 0 && month?.calls !== 0}>
-        {usage && (
-          <Panel className="grid gap-3 p-4">
-            <TokenUsageChart usage={usage} />
-            {month !== null && month.limited > 0 && (
-              <p className="text-xs text-ink-3">
-                {limitsLine}超过的请求会被拒绝，下一分钟恢复。
-              </p>
+      <Reveal
+        show={active.length > 0 && (usage ? month?.calls !== 0 : awaited)}
+      >
+        <Panel className="p-4">
+          <Swap id={usage ? "usage" : "loading"}>
+            {usage ? (
+              <div className="grid gap-3">
+                <TokenUsageChart usage={usage} />
+                {month !== null && month.limited > 0 && (
+                  <p className="text-xs text-ink-3">
+                    {limitsLine}超过的请求会被拒绝，下一分钟恢复。
+                  </p>
+                )}
+              </div>
+            ) : (
+              <TokenUsageBones />
             )}
-          </Panel>
-        )}
+          </Swap>
+        </Panel>
       </Reveal>
       <NewTokenDialog
         open={making}

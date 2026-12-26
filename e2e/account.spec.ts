@@ -425,6 +425,66 @@ test.describe("账号资料：各节", () => {
     await expect(tokens).toContainText("每个账号每分钟最多");
   });
 
+  test("个人令牌的用量图晚到：位置先占着，下面的不动", async ({ page }) => {
+    await mockSession(page, viewer);
+    const day = {
+      at: iso(0),
+      read: 4,
+      square: 0,
+      claim: 0,
+      identity: 0,
+      judge: 0,
+      limited: 0,
+      paused: 0,
+    };
+    await mockMe(page, viewer, {
+      "personal-tokens": {
+        items: [
+          {
+            id: "t1",
+            name: "脚本",
+            lastFour: "a9Xk",
+            status: "active",
+            createdAt: Date.now() - DAY,
+            expiresAt: Date.now() + 9 * DAY,
+            lastUsedAt: Date.now() - DAY,
+            lastUsedIp: null,
+            useCount: 4,
+            revokedAt: null,
+            revokeReason: null,
+          },
+        ],
+        max: 10,
+      },
+      "personal-tokens/usage": {
+        usage: { available: true, hours: [day], days: [day], tokens: [] },
+        limits: {},
+      },
+    });
+    let answer = () => {};
+    const late = new Promise<void>((resolve) => {
+      answer = resolve;
+    });
+    await page.route("**/api/me/personal-tokens/usage", async (route) => {
+      await late;
+      return route.fallback();
+    });
+    await openApp(page, "/me");
+    const top = () =>
+      page
+        .locator("#me-profile")
+        .evaluate((element) => element.getBoundingClientRect().top);
+    await expect(
+      page.getByRole("status", { name: "正在读取用量" }),
+    ).toBeVisible();
+    await page.waitForTimeout(600);
+    const first = await top();
+    answer();
+    await expect(section(page, "个人令牌")).toContainText("最近 24 小时 4 次");
+    await page.waitForTimeout(600);
+    expect(Math.abs((await top()) - first)).toBeLessThan(3);
+  });
+
   test("手机上：几节晚一点到，下面的不动；密钥的域名不压到标签", async ({
     page,
   }) => {
