@@ -193,65 +193,68 @@ export function PersonalTokensSection({
         </Button>
       }
     >
-      {/* Bars with the sheen while the first read is out, 读取失败 with
+      {/* A flex column: the chart's gap opens and closes with it. */}
+      <div className="flex flex-col gap-3">
+        {/* Bars with the sheen while the first read is out, 读取失败 with
           重试 if it fails, and a fade as the list arrives, as 开放接口密钥
           (sweep 2026-11-21, R3-TASTE-8). Rows already there when the list
           appears stay put; one made or stopped later opens or closes. */}
-      <ResultLoad
-        id={active.length > 0 ? "rows" : "empty"}
-        load={{ ...resultOf(query), retry: () => void onRetry() }}
-        skeleton={<ListSkeleton rows={2} />}
-      >
-        {active.length === 0 ? (
-          <EmptyNote
-            title="还没有令牌"
-            text="新建一个，交给你的脚本或客户端。"
-          />
-        ) : (
-          <Panel as="ul" className="flex flex-col gap-0.5 p-1.5">
-            <AnimatePresence initial={false}>
-              {active.map((token) => (
-                <TokenRow key={token.id} token={token} onOpen={setOpened} />
-              ))}
-            </AnimatePresence>
-          </Panel>
-        )}
-      </ResultLoad>
-      {ended.length > 0 && (
-        <Button
-          variant="quiet"
-          size="xs"
-          aria-haspopup="dialog"
-          className="-mt-1 gap-0.5 justify-self-center pr-1.5"
-          onClick={() => setShowEnded(true)}
+        <ResultLoad
+          id={active.length > 0 ? "rows" : "empty"}
+          load={{ ...resultOf(query), retry: () => void onRetry() }}
+          skeleton={<ListSkeleton rows={2} />}
         >
-          已失效的令牌 {ended.length} 个
-          {byAdmin > 0 && `（${byAdmin} 个由站长停用）`}
-          <ChevronRight aria-hidden="true" />
-        </Button>
-      )}
-      {/* Not a row of empty bars before the first call, and the limits only
+          {active.length === 0 ? (
+            <EmptyNote
+              title="还没有令牌"
+              text="新建一个，交给你的脚本或客户端。"
+            />
+          ) : (
+            <Panel as="ul" className="flex flex-col gap-0.5 p-1.5">
+              <AnimatePresence initial={false}>
+                {active.map((token) => (
+                  <TokenRow key={token.id} token={token} onOpen={setOpened} />
+                ))}
+              </AnimatePresence>
+            </Panel>
+          )}
+        </ResultLoad>
+        {ended.length > 0 && (
+          <Button
+            variant="quiet"
+            size="xs"
+            aria-haspopup="dialog"
+            className="-mt-1 gap-0.5 self-center pr-1.5"
+            onClick={() => setShowEnded(true)}
+          >
+            已失效的令牌 {ended.length} 个
+            {byAdmin > 0 && `（${byAdmin} 个由站长停用）`}
+            <ChevronRight aria-hidden="true" />
+          </Button>
+        )}
+        {/* Not a row of empty bars before the first call, and the limits only
           to those who met them: 接口说明 has them for everyone. */}
-      <Reveal
-        show={active.length > 0 && (usage ? month?.calls !== 0 : awaited)}
-      >
-        <Panel className="p-4">
-          <Swap id={usage ? "usage" : "loading"}>
-            {usage ? (
-              <div className="grid gap-3">
-                <TokenUsageChart usage={usage} />
-                {month !== null && month.limited > 0 && (
-                  <p className="text-xs text-ink-3">
-                    {limitsLine}超过的请求会被拒绝，下一分钟恢复。
-                  </p>
-                )}
-              </div>
-            ) : (
-              <TokenUsageBones />
-            )}
-          </Swap>
-        </Panel>
-      </Reveal>
+        <Reveal
+          show={active.length > 0 && (usage ? month?.calls !== 0 : awaited)}
+        >
+          <Panel className="p-4">
+            <Swap id={usage ? "usage" : "loading"}>
+              {usage ? (
+                <div className="grid gap-3">
+                  <TokenUsageChart usage={usage} />
+                  {month !== null && month.limited > 0 && (
+                    <p className="text-xs text-ink-3">
+                      {limitsLine}超过的请求会被拒绝，下一分钟恢复。
+                    </p>
+                  )}
+                </div>
+              ) : (
+                <TokenUsageBones />
+              )}
+            </Swap>
+          </Panel>
+        </Reveal>
+      </div>
       <NewTokenDialog
         open={making}
         onClose={() => setMaking(false)}

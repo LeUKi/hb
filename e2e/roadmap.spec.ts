@@ -201,11 +201,11 @@ test.describe("施工中", () => {
     await expect(building).toHaveClass(/loading-sheen-gold/);
     // 已完成: not on the page; its list opens in a dialog, and one opened
     // from there stacks over it.
-    const done = page.getByRole("button", { name: "已完成 1 件" });
+    const done = page.getByRole("button", { name: "已完成 1 个" });
     await expect(done).toHaveAttribute("aria-haspopup", "dialog");
     await expect(page.getByText("定时开放")).toHaveCount(0);
     await done.click();
-    const doneDialog = page.getByRole("dialog", { name: "已完成 · 1 件" });
+    const doneDialog = page.getByRole("dialog", { name: "已完成 · 1 个" });
     await doneDialog.getByRole("button", { name: /定时开放/ }).click();
     const opened = page.getByRole("dialog", { name: "定时开放" });
     await expect(opened).toContainText("草稿定好时间，到点自己开放。");
@@ -220,8 +220,8 @@ test.describe("施工中", () => {
     await page.getByRole("button", { name: "最新" }).click();
     await expect(page).toHaveURL(/[?&]sort=new/);
     await expect(cards.first()).toContainText("红包记录能按金额排序");
-    await page.getByRole("button", { name: "不做的 1 件" }).click();
-    const declined = page.getByRole("dialog", { name: "不做的 · 1 件" });
+    await page.getByRole("button", { name: "不做的 1 个" }).click();
+    const declined = page.getByRole("dialog", { name: "不做的 · 1 个" });
     await expect(declined.getByText("不做：先不做图片上传")).toBeVisible();
     await declined.getByRole("button", { name: "关闭" }).click();
     await expect(declined).toBeHidden();

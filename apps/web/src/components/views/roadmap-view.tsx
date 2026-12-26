@@ -296,12 +296,12 @@ function listOf(query: UseInfiniteQueryResult<{ pages: RoadmapList[] }>) {
   };
 }
 
-/** The end of a list: “共 N 件” once the count is known. */
+/** The end of a list: “共 N 个” once the count is known. */
 const endOf = (total: number | undefined) =>
-  total === undefined ? "已全部加载" : `共 ${total} 件`;
+  total === undefined ? "已全部加载" : `共 ${total} 个`;
 
 /**
- * “已完成 N 件 ›”, “不做的 N 件 ›” (§2.2, §2.3): a quiet link-like button
+ * “已完成 N 个 ›”, “不做的 N 个 ›” (§2.2, §2.3): a quiet link-like button
  * that opens the list in a dialog (as 🐟额's 已停用的密钥).
  */
 function FoldedButton({
@@ -933,7 +933,7 @@ export function RoadmapView() {
               <>
                 正在施工
                 <span className="ml-1.5 text-sm font-normal text-ink-3">
-                  {building.length} 件
+                  {building.length} 个
                 </span>
               </>
             }
@@ -954,7 +954,7 @@ export function RoadmapView() {
             )}
             {(counts?.done ?? 0) > 0 && (
               <FoldedButton
-                label={`已完成 ${counts?.done} 件`}
+                label={`已完成 ${counts?.done} 个`}
                 onOpen={() => setFolded("done")}
               />
             )}
@@ -995,7 +995,7 @@ export function RoadmapView() {
             />
             {(counts?.declined ?? 0) > 0 && (
               <FoldedButton
-                label={`不做的 ${counts?.declined} 件`}
+                label={`不做的 ${counts?.declined} 个`}
                 onOpen={() => setFolded("declined")}
               />
             )}
@@ -1003,7 +1003,7 @@ export function RoadmapView() {
           {/* Each opens its own one over it; the page's below stays shut. */}
           <FoldedDialog
             open={folded === "done"}
-            title={`已完成 · ${counts?.done ?? 0} 件`}
+            title={`已完成 · ${counts?.done ?? 0} 个`}
             onClose={() => setFolded(null)}
           >
             <DoneList total={counts?.done} onOpen={setOpenId} />
@@ -1015,7 +1015,7 @@ export function RoadmapView() {
           </FoldedDialog>
           <FoldedDialog
             open={folded === "declined"}
-            title={`不做的 · ${counts?.declined ?? 0} 件`}
+            title={`不做的 · ${counts?.declined ?? 0} 个`}
             onClose={() => setFolded(null)}
           >
             <DeclinedList total={counts?.declined} onOpen={setOpenId} />
