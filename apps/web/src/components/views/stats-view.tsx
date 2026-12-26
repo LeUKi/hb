@@ -1,8 +1,16 @@
-import type { AttemptStatisticsRow } from "@hb/contracts";
+import type {
+  ActivityStatistics,
+  AttemptStatisticsFilter,
+  AttemptStatisticsRow,
+} from "@hb/contracts";
+import { ChevronDown } from "lucide-react";
+import { useContext, useId, useState } from "react";
 import { useManagedActivity } from "../../lib/activities";
 import { activityPath } from "../../lib/activity-route";
 import { cn } from "../../lib/cn";
 import { useStatisticsPages } from "../../lib/discovery";
+import { poolShare } from "../../lib/hongbao";
+import { textWidth } from "../../lib/text-width";
 import {
   type LazyList,
   LazyListEnd,
@@ -15,14 +23,66 @@ import {
   PageHeader,
   PageSection,
   Panel,
+  RefreshContext,
 } from "../page/page";
-import { PageLoad, queriesLoad, queryLoad } from "../page/page-state";
+import {
+  PageLoad,
+  queriesLoad,
+  queryLoad,
+  ResultLoad,
+  resultOf,
+} from "../page/page-state";
+import { useSearchChoice } from "../shell/use-search-choice";
+import { Button } from "../ui/button";
+import { Segmented } from "../ui/field";
+import { Reveal } from "../ui/reveal";
 import { Squircle } from "../ui/squircle";
 import { StatusChip } from "../ui/status-chip";
 import { JudgeRecordsView } from "./judge-records-view";
 import { MessageView } from "./message-view";
 
-/** What people typed, the most frequent first; 20 more as its end nears. */
+/** How much of a text two lines hold on a phone, in half-width characters. */
+const LINES_FIT = { hit: 32, miss: 60 };
+
+/** One text, up to two lines; a longer one opens to the whole on a tap. */
+function TypedText({ text, fits }: { text: string; fits: number }) {
+  const [open, setOpen] = useState(false);
+  const words = (
+    <span
+      className={cn(
+        "min-w-0 font-mono text-base text-ink [overflow-wrap:anywhere]",
+        !open && "line-clamp-2",
+      )}
+    >
+      {text}
+    </span>
+  );
+  if (textWidth(text) <= fits) return words;
+  return (
+    <button
+      type="button"
+      aria-expanded={open}
+      title={open ? "收起" : "展开完整内容"}
+      onClick={() => setOpen((value) => !value)}
+      className="flex min-w-0 cursor-pointer items-end gap-1 text-left"
+    >
+      {words}
+      <ChevronDown
+        aria-hidden="true"
+        className={cn(
+          "mb-1 size-4 shrink-0 text-gold-ink transition-transform",
+          open && "rotate-180",
+        )}
+      />
+    </button>
+  );
+}
+
+/**
+ * What people typed, the most frequent first; 20 more as its end nears.
+ * What came of it is at the end of the text's line; under it, how often, on
+ * tracks of one length so the bars compare.
+ */
 function AttemptList({
   rows,
   max,
@@ -55,23 +115,33 @@ function AttemptList({
             : hit
               ? 100
               : 0;
+          const came = row.addedAttempts
+            ? `加了金额 ${row.addedAttempts} 次`
+            : hit
+              ? `${verb} ${draw ? row.matchedUsers : row.successfulClaims} 人`
+              : five
+                ? "没有加过金额"
+                : "";
           return (
             <li
               key={row.password}
               className="grid gap-1.5 border-line border-b px-3 py-3 last:border-b-0"
             >
-              <div className="flex min-w-0 items-center gap-2">
-                <span className="min-w-0 truncate font-mono text-base text-ink">
-                  {row.password}
-                </span>
+              <div className="flex min-w-0 items-start gap-2">
+                <TypedText
+                  text={row.password}
+                  fits={came ? LINES_FIT.hit : LINES_FIT.miss}
+                />
                 {hit && !five && (
                   <StatusChip tone="success">
                     {code ? "发了" : "是口令"}
                   </StatusChip>
                 )}
-                <span className="ml-auto shrink-0 text-sm text-ink-2 tabular-nums">
-                  {row.attempts} 次 · {row.uniqueUsers} 人
-                </span>
+                {came && (
+                  <span className="ml-auto shrink-0 text-sm leading-6 text-ink-2 tabular-nums">
+                    {came}
+                  </span>
+                )}
               </div>
               <div className="flex items-center gap-3">
                 <Squircle radius={3}>
@@ -93,16 +163,20 @@ function AttemptList({
                     </span>
                   </span>
                 </Squircle>
-                <span className="w-28 shrink-0 text-right text-xs text-ink-3 tabular-nums">
-                  {row.addedAttempts
-                    ? `加了金额 ${row.addedAttempts} 次`
-                    : hit
-                      ? `${verb} ${draw ? row.matchedUsers : row.successfulClaims} 人`
-                      : five
-                        ? "没有加过金额"
-                        : `${code ? "没发" : "未命中"} ${row.unmatchedAttempts} 次`}
+                <span className="min-w-28 shrink-0 text-right text-xs text-ink-3 tabular-nums">
+                  {row.attempts} 次 · {row.uniqueUsers} 人
                 </span>
               </div>
+              {/* A 口令 added once it ran, tried before; or a code that
+                  judged the same text otherwise another time. Those that
+                  only added to 待结算 are the green of the bar. */}
+              {hit && !five && row.unmatchedAttempts > 0 && (
+                <p className="text-xs text-ink-3 tabular-nums">
+                  {code
+                    ? `其中 ${row.unmatchedAttempts} 次没有发`
+                    : `其中 ${row.unmatchedAttempts} 次是在它成为口令之前`}
+                </p>
+              )}
             </li>
           );
         })}
@@ -112,11 +186,101 @@ function AttemptList({
   );
 }
 
+/** Rows shown before 展开全部, as the 红包 page's 口令区 has. */
+const FOLDED = 5;
+
+type ValidPassword = ActivityStatistics["validPasswords"][number];
+
+/**
+ * What each 口令 brought. Up to 32 of them (05 §2): past FOLDED the used
+ * ones come first and the rest wait under 展开全部. The order is of when the
+ * page opened, or 刷新 was last pressed: the reads in between move the
+ * numbers, never the rows.
+ */
+function ValidPasswords({
+  items,
+  draw,
+}: {
+  items: ValidPassword[];
+  draw: boolean;
+}) {
+  const countOf = (item: ValidPassword) =>
+    draw ? item.registrations : item.successfulClaims;
+  const ranked = () =>
+    [...items]
+      .sort((a, b) => countOf(b) - countOf(a))
+      .map((item) => item.password);
+  const [order, setOrder] = useState(ranked);
+  const refreshing = useContext(RefreshContext)?.retrying ?? false;
+  const [wasRefreshing, setWasRefreshing] = useState(refreshing);
+  if (wasRefreshing !== refreshing) {
+    setWasRefreshing(refreshing);
+    if (!refreshing) setOrder(ranked());
+  }
+  const [expanded, setExpanded] = useState(false);
+  const moreId = useId();
+  const folds = items.length > FOLDED;
+  // One added since is not in the order yet: it comes last.
+  const place = (item: ValidPassword) => {
+    const index = order.indexOf(item.password);
+    return index < 0 ? order.length : index;
+  };
+  const rows = folds ? [...items].sort((a, b) => place(a) - place(b)) : items;
+  const used = items.filter((item) => countOf(item) > 0).length;
+  const row = (item: ValidPassword) => (
+    <li
+      key={item.password}
+      className="flex items-baseline justify-between gap-3 border-line border-b py-3 last:border-b-0"
+    >
+      <span className="min-w-0 break-all font-mono text-base text-ink">
+        {item.password}
+      </span>
+      <span className="shrink-0 text-sm text-ink-2 tabular-nums">
+        {countOf(item)} {draw ? "人" : "份"}
+      </span>
+    </li>
+  );
+  return (
+    <PageSection
+      title={`每个口令${draw ? "报名" : "领取"}了多少`}
+      description={
+        folds
+          ? `${items.length} 个口令里有 ${used} 个${draw ? "用来报过名" : "领过"}。`
+          : undefined
+      }
+    >
+      <Panel className="flex flex-col px-4">
+        <ul>{rows.slice(0, FOLDED).map(row)}</ul>
+        {folds && (
+          <Reveal show={expanded}>
+            <ul id={moreId} className="border-line border-t">
+              {rows.slice(FOLDED).map(row)}
+            </ul>
+          </Reveal>
+        )}
+      </Panel>
+      {folds && (
+        <Button
+          variant="quiet"
+          size="sm"
+          className="justify-self-center"
+          aria-expanded={expanded}
+          aria-controls={moreId}
+          onClick={() => setExpanded((current) => !current)}
+        >
+          {expanded ? "收起" : `展开全部 ${items.length} 个`}
+        </Button>
+      )}
+    </PageSection>
+  );
+}
+
+const filters = ["all", "hit", "miss"] as const;
+
 /**
  * /🧧/<码>/📊 尝试统计: what people submitted on the 红包 page, grouped by
  * what they typed — how many times, by how many people, whether it was one
- * of the 口令. Never who typed what. Only for 口令红包 sent with 口令尝试统计
- * on.
+ * of the 口令. Never who typed what. For every 口令红包 once it opened.
  */
 export function StatsView({ id, userId }: { id: string; userId: string }) {
   const managed = useManagedActivity(userId, id);
@@ -126,10 +290,16 @@ export function StatsView({ id, userId }: { id: string; userId: string }) {
       activity.status !== "draft" &&
       activity.participationMode !== "direct",
   );
+  const [filter, setFilter] = useSearchChoice<AttemptStatisticsFilter>(
+    "filter",
+    "all",
+    filters,
+  );
   const stats = useStatisticsPages(
     userId,
     id,
     available && activity?.participationMode !== "code",
+    { filter },
   );
   const list = useQueryLazyList({
     hasNextPage: stats.hasNextPage,
@@ -137,6 +307,7 @@ export function StatsView({ id, userId }: { id: string; userId: string }) {
     isFetchNextPageError: stats.isFetchNextPageError,
     fetchNextPage: stats.fetchNextPage,
     pageCount: stats.data?.pages.length ?? 0,
+    isPlaceholderData: stats.isPlaceholderData,
   });
   if (activity && !available)
     return (
@@ -163,14 +334,15 @@ export function StatsView({ id, userId }: { id: string; userId: string }) {
   const first = stats.data?.pages[0];
   const rows = stats.data?.pages.flatMap((page) => page.items) ?? [];
   const draw = activity?.config.money.mode === "timed_draw";
-  // 代码判定: what people typed for its code, and whether it paid.
-  const code = activity?.participationMode === "code";
   const verb = draw ? "报名" : "领取";
   const max = Math.max(1, ...rows.map((row) => row.attempts));
+  // "不到 1%" while a few of very many were right, not 0%.
   const hitRate =
-    first && first.totalAttempts > 0
-      ? Math.round((first.matchedAttempts / first.totalAttempts) * 100)
-      : 0;
+    (first &&
+      poolShare(String(first.matchedAttempts), String(first.totalAttempts))) ||
+    "0%";
+  // Under a page of texts there is nothing to pick from.
+  const filtered = filter !== "all" || rows.length >= 20;
 
   return (
     <PageLoad
@@ -182,11 +354,7 @@ export function StatsView({ id, userId }: { id: string; userId: string }) {
             refreshable
             back={{ label: activity.title, href: activityPath(activity.id) }}
             title="尝试统计"
-            description={
-              code
-                ? "大家在红包页提交的内容，按内容匿名汇总。"
-                : "大家在红包页提交的口令，按内容匿名汇总。"
-            }
+            description="大家在红包页提交的口令，按内容匿名汇总。"
           />
           <Panel className="p-5">
             <Facts
@@ -198,56 +366,57 @@ export function StatsView({ id, userId }: { id: string; userId: string }) {
                   value: `${draw ? (first.registeredParticipants ?? 0) : first.successfulClaims} 人`,
                 },
                 {
-                  label: code ? "发了的比例" : "猜中的比例",
-                  value: `${hitRate}%`,
+                  label: "猜中的比例",
+                  value: hitRate,
                   note: "按次数算",
                 },
               ]}
             />
           </Panel>
 
-          {!code && (
-            <PageSection title={`每个口令${verb}了多少`}>
-              <Panel as="ul" className="grid px-4">
-                {first.validPasswords.map((item) => (
-                  <li
-                    key={item.password}
-                    className="flex items-center justify-between gap-3 border-line border-b py-3 last:border-b-0"
-                  >
-                    <span className="min-w-0 truncate font-mono text-base text-ink">
-                      {item.password}
-                    </span>
-                    <span className="shrink-0 text-sm text-ink-2 tabular-nums">
-                      {draw
-                        ? `${item.registrations} 人`
-                        : `${item.successfulClaims} 份`}
-                    </span>
-                  </li>
-                ))}
-              </Panel>
-            </PageSection>
-          )}
+          <ValidPasswords items={first.validPasswords} draw={draw} />
 
           <PageSection
             title="提交的内容"
-            description={
-              code
-                ? "按次数从多到少。发没发按那一次判定器的判定。"
-                : "按次数从多到少。是否猜中按提交那一刻的口令判断。"
-            }
+            description="按次数从多到少。是否猜中按提交那一刻的口令判断。"
           >
-            {rows.length === 0 ? (
-              <EmptyNote title={code ? "还没有人提交" : "还没有人提交口令"} />
-            ) : (
-              <AttemptList
-                rows={rows}
-                max={max}
-                draw={draw}
-                code={code}
-                list={list}
-                total={list.state === "done" ? `共 ${rows.length} 条` : ""}
+            {filtered && (
+              <Segmented
+                label="提交的内容"
+                size="sm"
+                value={filter}
+                onChange={setFilter}
+                options={[
+                  { value: "all", label: "全部" },
+                  { value: "hit", label: "是口令" },
+                  { value: "miss", label: "不是口令" },
+                ]}
               />
             )}
+            <ResultLoad
+              id={`${filter}:${rows.length === 0 ? "empty" : "rows"}`}
+              load={resultOf(stats)}
+            >
+              {rows.length === 0 ? (
+                filter === "all" ? (
+                  <EmptyNote title="还没有人提交口令" />
+                ) : (
+                  <EmptyNote
+                    title={filter === "hit" ? "还没有人猜中" : "提交的都是口令"}
+                    text="换个筛选看看。"
+                  />
+                )
+              ) : (
+                <AttemptList
+                  rows={rows}
+                  max={max}
+                  draw={draw}
+                  code={false}
+                  list={list}
+                  total={list.state === "done" ? `共 ${rows.length} 条` : ""}
+                />
+              )}
+            </ResultLoad>
           </PageSection>
         </Page>
       )}

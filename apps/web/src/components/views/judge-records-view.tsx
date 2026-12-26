@@ -568,7 +568,9 @@ function ContentList({
     total: string;
   }) => ReactNode;
 }) {
-  const stats = useStatisticsPages(userId, activityId, true, false);
+  const stats = useStatisticsPages(userId, activityId, true, {
+    polls: false,
+  });
   const rows = stats.data?.pages.flatMap((page) => page.items) ?? [];
   const list = useQueryLazyList({
     hasNextPage: stats.hasNextPage,

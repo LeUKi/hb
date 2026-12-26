@@ -399,7 +399,7 @@ test.describe("判定记录", () => {
         "同样的内容合成一行，按提交次数从多到少排。每一次提交发没发，看的是判定器那一次的判定。",
       ),
     ).toBeVisible();
-    await expect(page.getByText("没发 1 次")).toBeVisible();
+    await expect(page.getByText("1 次 · 1 人")).toBeVisible();
   });
 
   test("有新的提交时，时间线顶上写有 N 次新的提交，点了读最新的", async ({

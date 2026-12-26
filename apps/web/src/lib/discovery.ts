@@ -1,10 +1,12 @@
 import type {
   ActivityStatistics,
+  AttemptStatisticsFilter,
   DiscoveryList,
   GlobalRedemptionInput,
   GlobalRedemptionResult,
 } from "@hb/contracts";
 import {
+  keepPreviousData,
   useInfiniteQuery,
   useMutation,
   useQueryClient,
@@ -13,6 +15,7 @@ import { atom } from "jotai";
 import { api } from "../api";
 import { ActivityRequestError, listPoll, readResponse } from "./activities";
 import { activityToolsEnabled } from "./activity-tools-release";
+import { answered } from "./answered";
 import {
   applyAttemptCooldown,
   applyRetryAfterCooldown,
@@ -231,25 +234,40 @@ export function topicActivitiesQuery(
   } as const;
 }
 
-/** A 红包's 尝试统计 (its sender's), the most frequent text first, 20 at a time. */
+/**
+ * A 红包's 尝试统计 (its sender's), the most frequent text first, 20 at a
+ * time; its totals are the same under every filter.
+ */
 export function useStatisticsPages(
   userId: string,
   id: string,
   enabled: boolean,
-  /** 按内容 of 判定记录 says itself when there is more: no polling. */
-  polls = true,
+  {
+    filter = "all",
+    polls = true,
+  }: {
+    filter?: AttemptStatisticsFilter;
+    /** 按内容 of 判定记录 says itself when there is more: no polling. */
+    polls?: boolean;
+  } = {},
 ) {
   return useInfiniteQuery({
-    queryKey: ["activity-private", userId, "statistics", id, "pages"],
+    queryKey: ["activity-private", userId, "statistics", id, "pages", filter],
     initialPageParam: null as string | null,
-    queryFn: async ({ pageParam, signal }) =>
-      readResponse<ActivityStatistics>(
-        await api.api.me.activities[":id"].statistics.$get(
-          { param: { id }, query: pageParam ? { cursor: pageParam } : {} },
-          { init: { signal, cache: "no-store" } },
+    queryFn: async ({ pageParam, signal }) => {
+      const query = new URLSearchParams({
+        ...(filter === "all" ? {} : { filter }),
+        ...(pageParam ? { cursor: pageParam } : {}),
+      }).toString();
+      return readResponse<ActivityStatistics>(
+        await answered(
+          `/api/me/activities/${encodeURIComponent(id)}/statistics${query && `?${query}`}`,
+          { signal, cache: "no-store" },
         ),
-      ),
+      );
+    },
     getNextPageParam: (last) => last.nextCursor,
+    placeholderData: keepPreviousData,
     enabled,
     retry: false,
     // While one batch long only (listPoll): its totals on the first page

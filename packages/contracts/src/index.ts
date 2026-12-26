@@ -1825,6 +1825,8 @@ export type AttemptStatisticsRow = {
   /** 代码判定 on protocol 5: those of the attempts that added to 待结算. */
   addedAttempts?: number;
 };
+/** 按内容's filter (07 §7): texts that matched a 口令, and those none did. */
+export type AttemptStatisticsFilter = "all" | "hit" | "miss";
 export type ActivityStatistics = {
   totalAttempts: number;
   uniqueUsers: number;
