@@ -347,13 +347,30 @@ test.describe("网站管理", () => {
   test("站长：三方积分有要处理的（待审核、改过的文案、结果不明），头像上有红点，网站管理写几项", async ({
     page,
   }) => {
-    await mockSession(page, { ...admin, pointsAttention: 3 });
+    await mockSession(page, { ...admin, pointsAttention: 1_234 });
     await openApp(page, "/");
     const avatar = page.getByRole("button", {
-      name: /打开用户卡片，三方积分有 3 项要处理/,
+      name: /打开用户卡片，三方积分有 1,234 项要处理/,
     });
     await expect(avatar).toBeVisible();
     await avatar.click();
-    await expect(page.getByText("三方积分 3 项要处理")).toBeVisible();
+    await expect(page.getByText("三方积分 1,234 项要处理")).toBeVisible();
+  });
+
+  test("站长：付款和三方积分都有要处理的，网站管理写一共几项", async ({
+    page,
+  }) => {
+    await mockSession(page, {
+      ...admin,
+      pointsAttention: 1_234,
+      stuckPayments: 2,
+    });
+    await openApp(page, "/");
+    await page
+      .getByRole("button", {
+        name: /有 2 笔付款要处理，三方积分有 1,234 项要处理/,
+      })
+      .click();
+    await expect(page.getByText("1,236 项要处理")).toBeVisible();
   });
 });

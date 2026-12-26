@@ -243,10 +243,10 @@ function AccountContent({ onDone }: { onDone: () => void }) {
                   ? {
                       text:
                         stuck > 0 && points > 0
-                          ? `${stuck + points} 项要处理`
+                          ? `${formatCount(stuck + points)} 项要处理`
                           : stuck > 0
                             ? `${formatCount(stuck)} 笔付款要处理`
-                            : `三方积分 ${points} 项要处理`,
+                            : `三方积分 ${formatCount(points)} 项要处理`,
                       tone: "bg-danger-soft text-danger",
                     }
                   : null;
