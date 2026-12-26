@@ -16,10 +16,7 @@ import {
   users,
 } from "../db/schema";
 import type { ApiBindings } from "../env";
-import {
-  noticeClaimConverted,
-  noticeConversionRefused,
-} from "../notices/events";
+import { noticeConversionRefused } from "../notices/events";
 import type { PaymentTaskRow } from "./adapter";
 import { conversionBusinessNo } from "./business-no";
 import { CONVERSION_REFUSALS_SQL } from "./current";
@@ -287,7 +284,6 @@ export async function convertHeldPayment(
       console.error("claim_conversion_wake_failed", { taskId: paymentId });
     });
   await tellPaymentWatchers(env, task.id).catch(() => {});
-  if (direct) await noticeClaimConverted(env, task.id);
   return { kind: "converted", paymentId: direct ? null : paymentId };
 }
 
@@ -468,24 +464,16 @@ export async function settleEndedConversions(
       );
     await tellPaymentWatchers(env, row.taskId).catch(() => {});
   }
-  const [untold, unheard] = await env.DB.batch<{ taskId: string }>([
-    env.DB.prepare(
-      `SELECT v.task_id AS taskId FROM claim_conversions v
-        WHERE v.status='done' AND v.updated_at>=? AND v.triggered_by IN ('lapse','refused')
-          AND NOT EXISTS(SELECT 1 FROM notifications n WHERE n.dedupe_key='claim_converted:' || v.claim_id)
-        ORDER BY v.updated_at LIMIT ?`,
-    ).bind(now - NOTICE_LOOKBACK_MS, NOTICE_PAGE),
-    env.DB.prepare(
-      `SELECT (SELECT p.id FROM payment_tasks p WHERE p.conversion_id=v.id) AS taskId FROM claim_conversions v
-        WHERE v.status='failed' AND v.updated_at>=? AND v.failure_reason IN (${CONVERSION_REFUSALS_SQL})
-          AND NOT EXISTS(SELECT 1 FROM notifications n
-            WHERE n.dedupe_key='payout_failed:' || v.activity_id || ':' || v.user_id)
-        ORDER BY v.updated_at LIMIT ?`,
-    ).bind(now - NOTICE_LOOKBACK_MS, NOTICE_PAGE),
-  ]);
-  for (const { taskId } of untold?.results ?? [])
-    await noticeClaimConverted(env, taskId);
-  for (const { taskId } of unheard?.results ?? [])
+  const unheard = await env.DB.prepare(
+    `SELECT (SELECT p.id FROM payment_tasks p WHERE p.conversion_id=v.id) AS taskId FROM claim_conversions v
+      WHERE v.status='failed' AND v.updated_at>=? AND v.failure_reason IN (${CONVERSION_REFUSALS_SQL})
+        AND NOT EXISTS(SELECT 1 FROM notifications n
+          WHERE n.dedupe_key='payout_failed:' || v.activity_id || ':' || v.user_id)
+      ORDER BY v.updated_at LIMIT ?`,
+  )
+    .bind(now - NOTICE_LOOKBACK_MS, NOTICE_PAGE)
+    .all<{ taskId: string }>();
+  for (const { taskId } of unheard.results)
     await noticeConversionRefused(env, taskId);
   if (failures > 0) throw new Error("CLAIM_CONVERSION_SETTLE_FAILED");
   return ended.results.length;

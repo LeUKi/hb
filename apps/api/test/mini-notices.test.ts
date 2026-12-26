@@ -1,0 +1,871 @@
+// 小程序通知, 公告 and the mini app's home (docs/mini-app-design.md §11,
+// §12): the permits people give in the 社区, how the outbox spends them
+// before any mail, 测试页, and what 红包站 tells the app beside its page.
+import { env } from "cloudflare:test";
+import {
+  emptyActivityInput,
+  type LdcActivityInput,
+  MINI_PERMIT_MAX,
+  type MiniExtras,
+  type MiniHome,
+  type MiniTestView,
+} from "@hb/contracts";
+import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
+import { createActivity, openActivity } from "../src/activities/service";
+import { app } from "../src/app";
+import { emailAssociatedData } from "../src/auth/oauth";
+import type { ApiBindings } from "../src/env";
+import { type MiniText, permitCount, sweepPermits } from "../src/notices/mini";
+import { handleNoticeBatch, notify } from "../src/notices/outbox";
+import type { Mail } from "../src/notices/smtp";
+import { createMerchant } from "../src/payments/merchants";
+import { encryptString } from "../src/security/crypto";
+import { type MiniForum, miniForum } from "./mini-fixtures";
+
+const origin = "https://hb.example.com";
+const forum = "https://linux.do";
+const deliveryUrl = `${forum}/mini-app-api/notification-deliveries`;
+const owner = "700001";
+let mini: MiniForum;
+let bindings: ApiBindings;
+let authorId: string;
+let merchantId: string;
+let count = 0;
+
+beforeAll(async () => {
+  mini = await miniForum(
+    {
+      ...env,
+      ADMIN_LINUX_DO_IDS: owner,
+      NOTICE_QUEUE: undefined,
+      NOTICE_SMTP_USER: "site@linux.do",
+      NOTICE_SMTP_TOKEN: "token",
+    } as ApiBindings,
+    origin,
+  );
+  bindings = mini.bindings;
+  authorId = (await person()).id;
+  merchantId = (
+    await createMerchant(bindings, authorId, {
+      requestId: crypto.randomUUID(),
+      clientId: `mini_notices_${crypto.randomUUID()}`,
+      label: "Local fixture",
+      secret: "fake-only",
+    })
+  ).id;
+});
+
+const settings = (
+  on: boolean,
+  more: { off?: string[]; board?: unknown } = {},
+) =>
+  env.DB.prepare(
+    "UPDATE mini_settings SET notices_on=?,kinds_off=?,board=? WHERE id='global'",
+  )
+    .bind(
+      on ? 1 : 0,
+      JSON.stringify(more.off ?? []),
+      JSON.stringify(more.board ?? []),
+    )
+    .run();
+
+afterEach(async () => {
+  vi.restoreAllMocks();
+  await settings(false);
+});
+
+async function person(externalId = String(800_000 + ++count)) {
+  const id = crypto.randomUUID();
+  await env.DB.prepare(
+    `INSERT INTO users (id,provider,external_id,username,display_name,active,created_at,updated_at)
+     VALUES (?,'linux_do',?,?,?,1,?,?)`,
+  )
+    .bind(
+      id,
+      externalId,
+      `mn_${externalId}`,
+      `MN ${externalId}`,
+      Date.now(),
+      Date.now(),
+    )
+    .run();
+  return { id, externalId };
+}
+
+async function call<T>(
+  path: string,
+  sub: string,
+  options: { json?: unknown; version?: string } = {},
+) {
+  const url = new URL(path, origin);
+  const method = options.json === undefined ? "GET" : "POST";
+  const token = await mini.token(url.pathname, {
+    sub,
+    htm: method,
+    version: options.version ?? "0.3.0",
+    query_keys: [...url.searchParams.keys()],
+  });
+  const response = await app.request(
+    url.href,
+    {
+      method,
+      headers: {
+        Origin: forum,
+        Authorization: `Bearer ${token}`,
+        ...(options.json === undefined
+          ? {}
+          : { "Content-Type": "application/json" }),
+      },
+      body:
+        options.json === undefined ? undefined : JSON.stringify(options.json),
+    },
+    bindings,
+  );
+  return { status: response.status, body: (await response.json()) as T };
+}
+
+const permit = (more: Record<string, unknown> = {}) => ({
+  template: "message",
+  token: `token-${crypto.randomUUID()}`,
+  deliveryUrl,
+  expiresAt: Date.now() + 30 * 86_400_000,
+  for: { kind: "any" },
+  ...more,
+});
+
+async function hongbao(extra: Partial<LdcActivityInput> = {}, open = true) {
+  const saved = await createActivity(bindings, authorId, {
+    requestId: crypto.randomUUID(),
+    activity: {
+      ...emptyActivityInput(),
+      title: "小程序里的红包",
+      merchantId,
+      passwords: [`测试口令${crypto.randomUUID().slice(0, 8)}`],
+      allocation: "sequential",
+      money: { mode: "fixed", totalAmount: "3.00", count: 3 },
+      ...extra,
+    },
+  });
+  if (open) await openActivity(bindings, saved.id, authorId, saved.version);
+  return saved.id;
+}
+
+const said = (
+  kind: "opening" | "square" | "draw",
+  id: string,
+): { subject: string; body: string; mini: MiniText } => ({
+  subject: "红包站：你等的红包开放了",
+  body: "开放了。\n",
+  mini: {
+    kind,
+    reservedFor: kind === "square" ? "square" : `${kind}:${id}`,
+    title: "你等的红包开放了",
+    text: "开放了。",
+    query: { hb: id },
+  },
+});
+
+/** One queued notice for `userId`, and a run of the queue over it. */
+async function queued(userId: string, activityId = crypto.randomUUID()) {
+  const key = `opening_watch:${activityId}:${userId}`;
+  await notify(bindings, {
+    userId,
+    kind: "opening_watch",
+    key,
+    ...said("opening", activityId),
+  });
+  const row = () =>
+    env.DB.prepare(
+      "SELECT id,status,reason,channel,attempts FROM notifications WHERE dedupe_key=?",
+    )
+      .bind(key)
+      .first<{
+        id: string;
+        status: string;
+        reason: string | null;
+        channel: string | null;
+        attempts: number;
+      }>();
+  const id = (await row())?.id ?? "";
+  const run = async (answers: (Response | Error)[]) => {
+    const posts: { url: string; auth: string | null; body: string }[] = [];
+    const mails: Mail[] = [];
+    await handleNoticeBatch(
+      {
+        queue: "notices",
+        messages: [
+          {
+            id,
+            timestamp: new Date(),
+            body: { type: "notice.send", id },
+            attempts: 1,
+            ack: () => {},
+            retry: () => {},
+          },
+        ],
+        ackAll: () => {},
+        retryAll: () => {},
+      } as unknown as Parameters<typeof handleNoticeBatch>[0],
+      bindings,
+      async (_account, batch) => {
+        mails.push(...batch);
+        return batch.map((mail) => ({
+          id: mail.id,
+          ok: true as const,
+          at: Date.now(),
+          via: "linux_do" as const,
+        }));
+      },
+      undefined,
+      (async (url: string, init: RequestInit) => {
+        posts.push({
+          url,
+          auth: new Headers(init.headers).get("Authorization"),
+          body: String(init.body),
+        });
+        const answer = answers.shift() ?? new Error("nothing more to say");
+        if (answer instanceof Error) throw answer;
+        return answer;
+      }) as typeof fetch,
+    );
+    return { posts, mails, row: await row() };
+  };
+  return { id, run, activityId };
+}
+
+const refusal = (status: number, code: string) =>
+  Response.json({ code, message: code }, { status });
+const taken = () => new Response(null, { status: 202 });
+const statesOf = async (userId: string) =>
+  (
+    await env.DB.prepare(
+      "SELECT state,last_code FROM mini_permits WHERE user_id=? ORDER BY expires_at",
+    )
+      .bind(userId)
+      .all<{ state: string; last_code: string | null }>()
+  ).results;
+
+describe("a permit", () => {
+  it("is taken only while 小程序通知 is on, and never for an address off the 社区", async () => {
+    const { externalId } = await person();
+    const path = "/api/mini/permit?place=home";
+    expect(await call(path, externalId, { json: permit() })).toMatchObject({
+      status: 409,
+      body: { error: { code: "MINI_NOTICES_OFF" } },
+    });
+    await settings(true);
+    for (const url of [
+      "https://evil.example/mini-app-api/notification-deliveries",
+      "http://linux.do/mini-app-api/notification-deliveries",
+      "https://linux.do.evil.example/x",
+      "https://user:pass@linux.do/x",
+      "https://linux.do:8443/x",
+      "https://linux.do/posts",
+    ])
+      expect(
+        await call(path, externalId, { json: permit({ deliveryUrl: url }) }),
+      ).toMatchObject({ status: 400 });
+    for (const more of [{ expiresAt: 1 }, { template: "transfer" }])
+      expect(
+        await call(path, externalId, { json: permit(more) }),
+      ).toMatchObject({ status: 400 });
+  });
+
+  it("is kept sealed and once, sets the reminder, and is counted for its giver", async () => {
+    await settings(true);
+    const { id, externalId } = await person();
+    const before = await call<MiniExtras>(
+      "/api/mini/extras?place=home",
+      externalId,
+    );
+    expect(before.body).toMatchObject({
+      notices: {
+        ready: 0,
+        soonest: null,
+        asks: [{ on: false }, { for: { kind: "any" } }],
+      },
+      board: [],
+      tester: false,
+    });
+    const given = permit({ for: { kind: "square" } });
+    const path = "/api/mini/permit?place=home";
+    const kept = await call<MiniExtras>(path, externalId, { json: given });
+    expect(kept).toMatchObject({
+      status: 200,
+      body: {
+        notices: {
+          ready: 1,
+          soonest: given.expiresAt,
+          asks: [{ on: true }, {}],
+        },
+      },
+    });
+    await call(path, externalId, { json: given });
+    expect(await permitCount(bindings, id)).toMatchObject({ ready: 1 });
+    const row = await env.DB.prepare(
+      "SELECT * FROM mini_permits WHERE user_id=?",
+    )
+      .bind(id)
+      .first();
+    expect(JSON.stringify(row)).not.toContain(given.token);
+    expect(
+      await env.DB.prepare("SELECT 1 FROM square_watchers WHERE user_id=?")
+        .bind(id)
+        .first(),
+    ).not.toBeNull();
+  });
+
+  it("makes an account for a first-timer, and offers a timed 红包's opening", async () => {
+    await settings(true);
+    const id = await hongbao({}, false);
+    await env.DB.prepare("UPDATE activities SET scheduled_open_at=? WHERE id=?")
+      .bind(Date.now() + 3_600_000, id)
+      .run();
+    const newcomer = String(810_000 + ++count);
+    const place = `place=hongbao&id=${id}`;
+    const shown = await call<MiniExtras>(`/api/mini/extras?${place}`, newcomer);
+    expect(shown.body.notices?.asks).toMatchObject([
+      { for: { kind: "opening", id }, on: false },
+    ]);
+    const kept = await call<MiniExtras>(`/api/mini/permit?${place}`, newcomer, {
+      json: permit({
+        for: { kind: "opening", id },
+        forumUser: { username: `new_${newcomer}`, name: "" },
+      }),
+    });
+    expect(kept.body.notices).toMatchObject({ ready: 1, asks: [{ on: true }] });
+    // The kind turned off: no longer offered.
+    await settings(true, { off: ["opening"] });
+    const off = await call<MiniExtras>(`/api/mini/extras?${place}`, newcomer);
+    expect(off.body.notices?.asks).toEqual([]);
+  });
+
+  it("goes back to being good for anything once its reminder is gone", async () => {
+    await settings(true);
+    const { id, externalId } = await person();
+    await call("/api/mini/permit?place=home", externalId, {
+      json: permit({ for: { kind: "square" } }),
+    });
+    await env.DB.prepare("DELETE FROM square_watchers WHERE user_id=?")
+      .bind(id)
+      .run();
+    const now = Math.ceil((Date.now() + 120_000) / 900_000) * 900_000;
+    await sweepPermits(bindings, now);
+    expect(
+      await env.DB.prepare(
+        "SELECT reserved_for FROM mini_permits WHERE user_id=?",
+      )
+        .bind(id)
+        .first("reserved_for"),
+    ).toBe("any");
+  });
+});
+
+describe("a notice", () => {
+  const give = async (
+    externalId: string,
+    more: Record<string, unknown> = {},
+  ) => {
+    const given = permit(more);
+    const kept = await call("/api/mini/permit?place=home", externalId, {
+      json: given,
+    });
+    expect(kept.status).toBe(200);
+    return given.token;
+  };
+
+  it("goes by the mini app when a permit fits, with no mail, the one kept for it first", async () => {
+    await settings(true);
+    const { id, externalId } = await person();
+    const activityId = crypto.randomUUID();
+    await give(externalId, { expiresAt: Date.now() + 1_000_000 });
+    const own = await give(externalId, {
+      for: { kind: "opening", id: activityId },
+    });
+    const sent = await (await queued(id, activityId)).run([taken()]);
+    expect(sent.mails).toEqual([]);
+    expect(sent.posts).toMatchObject([
+      { url: deliveryUrl, auth: `Bearer ${own}` },
+    ]);
+    expect(JSON.parse(sent.posts[0]?.body ?? "")).toEqual({
+      params: {
+        title: "你等的红包开放了",
+        text: "开放了。\n\n还能再收 1 条小程序通知。",
+      },
+      query: { hb: activityId },
+    });
+    expect(sent.row).toMatchObject({ status: "sent", channel: "mini" });
+    expect(await permitCount(bindings, id)).toMatchObject({ ready: 1 });
+  });
+
+  it("is as before with 小程序通知 or its kind off, or no permit", async () => {
+    await settings(true);
+    const { id, externalId } = await person();
+    await give(externalId);
+    await settings(true, { off: ["opening"] });
+    const off = await (await queued(id)).run([taken()]);
+    // Nobody here has a 隐私邮箱: the mail's own way says so.
+    expect(off).toMatchObject({ posts: [], row: { reason: "no_email" } });
+    const without = await person();
+    await settings(true);
+    const none = await (await queued(without.id)).run([taken()]);
+    expect(none).toMatchObject({ posts: [], row: { reason: "no_email" } });
+  });
+
+  it("keeps the permit when they turned the 社区's notices off, and drops one that is no good", async () => {
+    await settings(true);
+    const { id, externalId } = await person();
+    await give(externalId, { expiresAt: Date.now() + 1_000_000 });
+    await give(externalId);
+    const disabled = await (await queued(id)).run([
+      refusal(403, "NOTIFICATIONS_DISABLED"),
+    ]);
+    expect(disabled.posts).toHaveLength(1);
+    expect(disabled.row).toMatchObject({ reason: "no_email" });
+    expect(await statesOf(id)).toMatchObject([
+      { state: "ready", last_code: "NOTIFICATIONS_DISABLED" },
+      { state: "ready" },
+    ]);
+    const next = await (await queued(id)).run([
+      refusal(410, "NOTIFICATION_TOKEN_INVALID"),
+      taken(),
+    ]);
+    expect(next.posts).toHaveLength(2);
+    expect(next.row).toMatchObject({ status: "sent", channel: "mini" });
+    expect(await statesOf(id)).toMatchObject([
+      { state: "dead" },
+      { state: "used" },
+    ]);
+  });
+
+  it("asks again with the very same permit and words when the answer was lost", async () => {
+    await settings(true);
+    const { id, externalId } = await person();
+    await give(externalId);
+    await give(externalId);
+    const notice = await queued(id);
+    const lost = await notice.run([new Error("timeout")]);
+    expect(lost.row).toMatchObject({ status: "queued", attempts: 1 });
+    expect(lost.mails).toEqual([]);
+    // It had gone: the 社区 says the token is used up.
+    const again = await notice.run([
+      refusal(410, "NOTIFICATION_TOKEN_INVALID"),
+    ]);
+    expect(again.posts).toEqual(lost.posts);
+    expect(again.row).toMatchObject({ status: "sent", channel: "mini" });
+    expect(await permitCount(bindings, id)).toMatchObject({ ready: 1 });
+  });
+
+  it("is not sent twice by a run that stopped before writing it down", async () => {
+    await settings(true);
+    const { id, externalId } = await person();
+    await give(externalId);
+    await give(externalId);
+    const notice = await queued(id);
+    await notice.run([taken()]);
+    await env.DB.prepare(
+      "UPDATE notifications SET status='queued',sent_at=NULL WHERE id=?",
+    )
+      .bind(notice.id)
+      .run();
+    const again = await notice.run([taken()]);
+    expect(again).toMatchObject({ posts: [], row: { status: "sent" } });
+    expect(await permitCount(bindings, id)).toMatchObject({ ready: 1 });
+  });
+
+  const mail = async (id: string, externalId: string) =>
+    env.DB.prepare("UPDATE users SET email_ciphertext=? WHERE id=?")
+      .bind(
+        await encryptString(
+          `${externalId}@privaterelay.linux.do`,
+          bindings,
+          emailAssociatedData("linux_do", externalId),
+        ),
+        id,
+      )
+      .run();
+  const reserved = (userId: string) =>
+    env.DB.prepare(
+      "SELECT state,reserved_for,notice_id FROM mini_permits WHERE user_id=?",
+    )
+      .bind(userId)
+      .first<{ state: string; reserved_for: string; notice_id: string }>();
+  const sweepAt = () => Math.ceil((Date.now() + 1_200_000) / 900_000) * 900_000;
+
+  it("waits while the 社区 is busy, for as long as a mail would with no mail to turn to", async () => {
+    await settings(true);
+    const { id, externalId } = await person();
+    await give(externalId);
+    const notice = await queued(id);
+    for (const answer of [
+      refusal(503, "NOTIFICATIONS_UNAVAILABLE"),
+      new Response("slow down", { status: 429 }),
+      new Response("bad gateway", { status: 502 }),
+      new Error("timeout"),
+    ])
+      expect((await notice.run([answer])).row).toMatchObject({
+        status: "queued",
+      });
+    const sent = await notice.run([taken()]);
+    expect(sent.row).toMatchObject({ status: "sent", channel: "mini" });
+    expect(await statesOf(id)).toMatchObject([{ state: "used" }]);
+  });
+
+  it("goes by mail after three tries, and a permit that was not taken stays good", async () => {
+    await settings(true);
+    const { id, externalId } = await person();
+    await mail(id, externalId);
+    await give(externalId);
+    const notice = await queued(id);
+    const busy = () => refusal(503, "NOTIFICATIONS_UNAVAILABLE");
+    await notice.run([busy()]);
+    await notice.run([busy()]);
+    const last = await notice.run([busy()]);
+    expect(last.mails).toHaveLength(1);
+    expect(last.row).toMatchObject({ status: "sent", channel: "linux_do" });
+    expect(await permitCount(bindings, id)).toMatchObject({ ready: 1 });
+  });
+
+  it("is never mailed too once the 社区 may have it, whatever is turned off since", async () => {
+    await settings(true);
+    const { id, externalId } = await person();
+    await mail(id, externalId);
+    await give(externalId);
+    const notice = await queued(id);
+    await notice.run([new Error("timeout")]);
+    await settings(false);
+    const again = await notice.run([
+      refusal(410, "NOTIFICATION_TOKEN_INVALID"),
+    ]);
+    expect(again.posts).toHaveLength(1);
+    expect(again.mails).toEqual([]);
+    expect(again.row).toMatchObject({ status: "sent", channel: "mini" });
+  });
+
+  it("is not called sent when the 社区 only said it was busy before the token went bad", async () => {
+    await settings(true);
+    const { id, externalId } = await person();
+    await mail(id, externalId);
+    await give(externalId);
+    const notice = await queued(id);
+    await notice.run([new Response(null, { status: 429 })]);
+    const after = await notice.run([
+      refusal(410, "NOTIFICATION_TOKEN_INVALID"),
+    ]);
+    expect(after.mails).toHaveLength(1);
+    expect(after.row).toMatchObject({ status: "sent", channel: "linux_do" });
+  });
+
+  it("goes by no other permit and no mail after a lost answer, whatever is said next", async () => {
+    await settings(true);
+    for (const said of [
+      refusal(403, "NOTIFICATIONS_DISABLED"),
+      refusal(403, "NOTIFICATION_PERMISSION_DENIED"),
+      new Response("<html>", { status: 403 }),
+    ]) {
+      const { id, externalId } = await person();
+      await mail(id, externalId);
+      await give(externalId);
+      await give(externalId);
+      const notice = await queued(id);
+      const lost = await notice.run([new Error("timeout")]);
+      const next = await notice.run([said]);
+      expect(next.posts).toEqual(lost.posts);
+      expect(next.mails).toEqual([]);
+      expect(next.row).toMatchObject({ status: "queued" });
+      // It had gone, and the 社区 says so at last.
+      const end = await notice.run([
+        refusal(410, "NOTIFICATION_TOKEN_INVALID"),
+      ]);
+      expect(end).toMatchObject({
+        mails: [],
+        row: { status: "sent", channel: "mini" },
+      });
+      expect(await permitCount(bindings, id)).toMatchObject({ ready: 1 });
+    }
+  });
+
+  it("is the mail's for good once the mini app was given up on", async () => {
+    await settings(true);
+    const { id, externalId } = await person();
+    await mail(id, externalId);
+    for (let index = 0; index < 3; index += 1) await give(externalId);
+    const notice = await queued(id);
+    for (let index = 0; index < 2; index += 1)
+      await notice.run([new Error("timeout")]);
+    const mailed = await notice.run([new Error("timeout")]);
+    expect(mailed.mails).toHaveLength(1);
+    // As if that mail had failed for now.
+    await env.DB.prepare("UPDATE notifications SET status='queued' WHERE id=?")
+      .bind(notice.id)
+      .run();
+    const again = await notice.run([taken()]);
+    expect(again.posts).toEqual([]);
+    expect(again.mails).toHaveLength(1);
+    expect(await permitCount(bindings, id)).toMatchObject({ ready: 2 });
+  });
+
+  it("takes no permit about to lapse, and a refusal without a code is not the end", async () => {
+    await settings(true);
+    const { id, externalId } = await person();
+    await give(externalId, { expiresAt: Date.now() + 60_000 });
+    const good = await give(externalId);
+    const notice = await queued(id);
+    const page = await notice.run([new Response("<html>", { status: 403 })]);
+    expect(page.posts).toMatchObject([{ auth: `Bearer ${good}` }]);
+    expect(page.row).toMatchObject({ status: "queued" });
+    expect((await notice.run([taken()])).row).toMatchObject({
+      status: "sent",
+      channel: "mini",
+    });
+  });
+
+  it("tries another permit when one is refused, and that one last from then on", async () => {
+    await settings(true);
+    const { id, externalId } = await person();
+    const odd = await give(externalId, { expiresAt: Date.now() + 1_000_000 });
+    const good = await give(externalId, { expiresAt: Date.now() + 2_000_000 });
+    const next = await give(externalId);
+    const first = await (await queued(id)).run([
+      refusal(422, "NOTIFICATION_INVALID_ARGUMENTS"),
+      taken(),
+    ]);
+    expect(first.posts.map(({ auth }) => auth)).toEqual([
+      `Bearer ${odd}`,
+      `Bearer ${good}`,
+    ]);
+    const second = await (await queued(id)).run([taken()]);
+    expect(second.posts.map(({ auth }) => auth)).toEqual([`Bearer ${next}`]);
+  });
+
+  it("lets go of a permit whose notice ended another way, or whose 红包 will not open", async () => {
+    await settings(true);
+    const { id, externalId } = await person();
+    await give(externalId);
+    const notice = await queued(id);
+    await notice.run([refusal(503, "NOTIFICATIONS_UNAVAILABLE")]);
+    expect(await reserved(id)).toMatchObject({ state: "sending" });
+    await env.DB.prepare("UPDATE notifications SET status='skipped' WHERE id=?")
+      .bind(notice.id)
+      .run();
+    await sweepPermits(bindings, sweepAt());
+    expect(await reserved(id)).toMatchObject({
+      state: "ready",
+      notice_id: null,
+    });
+    const other = await person();
+    const activityId = await hongbao({}, false);
+    await env.DB.prepare("UPDATE activities SET scheduled_open_at=? WHERE id=?")
+      .bind(Date.now() + 86_400_000, activityId)
+      .run();
+    await give(other.externalId, { for: { kind: "opening", id: activityId } });
+    await sweepPermits(bindings, sweepAt());
+    expect(await reserved(other.id)).toMatchObject({
+      reserved_for: `opening:${activityId}`,
+    });
+    await env.DB.prepare(
+      "UPDATE activities SET scheduled_open_at=NULL WHERE id=?",
+    )
+      .bind(activityId)
+      .run();
+    await sweepPermits(bindings, sweepAt());
+    expect(await reserved(other.id)).toMatchObject({ reserved_for: "any" });
+  });
+
+  it("still sets a reminder with all the permits one may keep", async () => {
+    await settings(true);
+    const { id, externalId } = await person();
+    for (let index = 0; index < MINI_PERMIT_MAX; index += 1)
+      await give(externalId);
+    const path = "/api/mini/permit?place=home";
+    expect(await call(path, externalId, { json: permit() })).toMatchObject({
+      status: 409,
+      body: { error: { code: "PERMITS_FULL" } },
+    });
+    const kept = await call<MiniExtras>(path, externalId, {
+      json: permit({ for: { kind: "square" } }),
+    });
+    expect(kept).toMatchObject({
+      status: 200,
+      body: { notices: { ready: MINI_PERMIT_MAX, asks: [{ on: true }] } },
+    });
+    expect(kept.body.notices?.asks).toHaveLength(1);
+    expect(
+      await env.DB.prepare("SELECT 1 FROM square_watchers WHERE user_id=?")
+        .bind(id)
+        .first(),
+    ).not.toBeNull();
+  });
+
+  it("keeps one past the most one may keep, if none of those would tell it", async () => {
+    await settings(true);
+    const { id, externalId } = await person();
+    for (let index = 0; index < MINI_PERMIT_MAX; index += 1)
+      await give(externalId, {
+        for: { kind: "opening", id: crypto.randomUUID() },
+      });
+    await give(externalId, { for: { kind: "square" } });
+    expect(await permitCount(bindings, id)).toMatchObject({
+      ready: MINI_PERMIT_MAX + 1,
+    });
+    await give(externalId, { for: { kind: "square" } });
+    expect(await permitCount(bindings, id)).toMatchObject({
+      ready: MINI_PERMIT_MAX + 1,
+    });
+  });
+
+  it("reaches the 站长 this way alone", async () => {
+    await settings(true);
+    const admin =
+      (await env.DB.prepare("SELECT id FROM users WHERE external_id=?")
+        .bind(owner)
+        .first<{ id: string }>()) ?? (await person(owner));
+    const nothing = await queued(admin.id);
+    expect(nothing.id).toBe("");
+    await give(owner);
+    const sent = await (await queued(admin.id)).run([taken()]);
+    expect(sent.row).toMatchObject({ status: "sent", channel: "mini" });
+  });
+});
+
+describe("测试页", () => {
+  it("is the 站长's alone, works while 小程序通知 is off, and gives the 社区's answer as it came", async () => {
+    if (
+      !(await env.DB.prepare("SELECT 1 FROM users WHERE external_id=?")
+        .bind(owner)
+        .first())
+    )
+      await person(owner);
+    await env.DB.prepare(
+      "DELETE FROM mini_permits WHERE user_id=(SELECT id FROM users WHERE external_id=?)",
+    )
+      .bind(owner)
+      .run();
+    const other = await person();
+    expect(
+      await call("/api/mini/test", other.externalId, {
+        json: { action: "read" },
+      }),
+    ).toMatchObject({ status: 403 });
+    for (let index = 0; index < 3; index += 1)
+      expect(
+        await call("/api/mini/permit?place=home", owner, {
+          json: permit({ expiresAt: Date.now() + (index + 1) * 1_000_000 }),
+        }),
+      ).toMatchObject({ status: 200, body: { tester: true, notices: null } });
+    const view = await call<MiniTestView>("/api/mini/test", owner, {
+      json: { action: "read" },
+    });
+    expect(view.body).toMatchObject({ version: "0.3.0", noticesOn: false });
+    expect(view.body.permits).toHaveLength(3);
+    // The one asked for, not the first to lapse.
+    const chosen = view.body.permits[1]?.id ?? "";
+    const post = vi
+      .spyOn(globalThis, "fetch")
+      .mockResolvedValueOnce(refusal(403, "NOTIFICATIONS_DISABLED"))
+      .mockResolvedValueOnce(taken());
+    const input = {
+      action: "send",
+      permitId: chosen,
+      title: "测试",
+      body: "正文",
+      delaySeconds: 0,
+    };
+    const refused = await call<MiniTestView>("/api/mini/test", owner, {
+      json: input,
+    });
+    expect(refused.body.answer).toEqual({
+      status: 403,
+      code: "NOTIFICATIONS_DISABLED",
+    });
+    const sent = await call<MiniTestView>("/api/mini/test", owner, {
+      json: input,
+    });
+    expect(sent.body.answer).toEqual({ status: 202, code: null });
+    expect(post).toHaveBeenCalledTimes(2);
+    expect(sent.body.permits.find(({ id }) => id === chosen)?.state).toBe(
+      "used",
+    );
+    expect(sent.body.sent.map(({ status }) => status).sort()).toEqual([
+      "failed",
+      "sent",
+    ]);
+    expect(await call("/api/mini/test", owner, { json: input })).toMatchObject({
+      status: 409,
+    });
+    // Later: written for the queue, not sent yet.
+    const later = await call<MiniTestView>("/api/mini/test", owner, {
+      json: {
+        ...input,
+        permitId: view.body.permits[0]?.id,
+        delaySeconds: 60,
+      },
+    });
+    expect(later.body.sent[0]).toMatchObject({ status: "queued" });
+    expect(post).toHaveBeenCalledTimes(2);
+  });
+});
+
+describe("公告 and the home", () => {
+  it("shows a 公告 where and to whom it was meant", async () => {
+    const entry = (id: string, more: Record<string, unknown> = {}) => ({
+      id,
+      places: ["home"],
+      text: id,
+      label: "去看看",
+      to: "/square",
+      maxVersion: null,
+      on: true,
+      ...more,
+    });
+    await settings(false, {
+      board: [
+        entry("shown"),
+        entry("off", { on: false }),
+        entry("elsewhere", { places: ["hongbao"] }),
+        entry("older", { maxVersion: "0.2.5" }),
+        entry("plain", { label: "", to: "", maxVersion: "0.3.0" }),
+      ],
+    });
+    const { externalId } = await person();
+    const extras = await call<MiniExtras>(
+      "/api/mini/extras?place=home",
+      externalId,
+    );
+    expect(extras.body).toMatchObject({
+      notices: null,
+      board: [
+        { id: "shown", button: { label: "去看看", to: "/square" } },
+        { id: "plain", button: null },
+      ],
+    });
+  });
+
+  it("lists what they took part in and the 红包广场's running ones, without a page or code", async () => {
+    const { externalId } = await person();
+    const shown = await hongbao({
+      joinSquare: true,
+      passwords: ["广场里的口令"],
+    });
+    await hongbao();
+    const claimed = await call<{ result: string }>(
+      `/api/mini/claim?id=${shown}`,
+      externalId,
+      {
+        json: {
+          submissionId: crypto.randomUUID(),
+          password: "广场里的口令",
+        },
+      },
+    );
+    expect(claimed.body.result).toBe("claimed");
+    const home = await call<MiniHome>("/api/mini/home", externalId);
+    expect(home.status).toBe(200);
+    expect(home.body.joined).toMatchObject({
+      total: 1,
+      items: [{ kind: "claim", claim: { activity: { id: shown } } }],
+    });
+    expect(home.body.square.map(({ id }) => id)).toEqual([shown]);
+    expect(home.body.square[0]?.myClaim).not.toBeNull();
+  });
+});

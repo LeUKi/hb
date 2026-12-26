@@ -1232,16 +1232,17 @@
       stroke-dashoffset: 24;
     }
   }
-  /* 悬停抬起: a card that opens something rises under a mouse. */
+  /* 悬停抬起: a card that opens something comes a little nearer under a
+     mouse. It grows, never moves: moved up, its lower edge would slip from
+     under the pointer and the card would flicker. */
   @media (hover: hover) and (pointer: fine) {
     .lift {
       transition:
-        translate 260ms var(--ease-snappy),
         scale 300ms var(--ease-give),
         background-color 150ms var(--ease-snappy);
     }
     .lift:hover:not(:active, :disabled) {
-      translate: 0 -3px;
+      scale: 1.014;
     }
   }
   .arrive > *,
@@ -1255,7 +1256,6 @@
   :is(.btn, .split-half, .press, .lift, .choice, .chip, .switch-knob) {
     @variant reduce-motion {
       scale: none;
-      translate: none;
     }
   }
   /* Squircle face behind an unclipped element's content (SquircleFill); the

@@ -3,6 +3,7 @@
 
 import {
   isNoticeCategory,
+  MINI_NOTICE_KINDS,
   NOTICE_CATEGORIES,
   NOTICE_CLOUDFLARE_CAP_MAX,
   NOTICE_LINUX_DO_CAP_MAX,
@@ -12,6 +13,7 @@ import {
   type NoticeSettingsView,
   type OpeningWatchView,
   type SquareWatchView,
+  updateMiniSettingsSchema,
   updateNoticePaceSchema,
 } from "@hb/contracts";
 import { Hono } from "hono";
@@ -26,6 +28,12 @@ import {
   requireProtectedMutation,
 } from "../auth/session";
 import type { ApiBindings, ApiContext } from "../env";
+import {
+  miniOfferOf,
+  permitCount,
+  readMiniSettings,
+  releasePermits,
+} from "./mini";
 import { noticeAdminStats, readNoticePace } from "./outbox";
 
 const RECENT_MS = 30 * 86_400_000;
@@ -51,6 +59,8 @@ export async function noticeSettingsOf(
   userId: string,
   now = Date.now(),
 ): Promise<NoticeSettingsView> {
+  const miniOn = (await readMiniSettings(env)).noticesOn;
+  const mini = miniOn ? await permitCount(env, userId, now) : null;
   const [user, settings, recent, groups] = await env.DB.batch([
     env.DB.prepare(
       "SELECT provider, external_id, email_ciphertext IS NOT NULL AS has_email FROM users WHERE id=?",
@@ -86,6 +96,7 @@ export async function noticeSettingsOf(
       (user?.results?.[0] as Reachable | undefined) ?? null,
     ),
     switches,
+    mini,
     groups: { judge: Boolean(seen?.judge), points: Boolean(seen?.points) },
     recent: (
       (recent?.results ?? []) as {
@@ -158,6 +169,31 @@ async function squareWaiting(env: ApiBindings) {
   return row?.waiting ?? 0;
 }
 
+/** Set here, and the mini app could tell it: offered while it has no permit. */
+async function openingOffer(
+  env: ApiBindings,
+  userId: string | undefined,
+  watch: { watching: boolean } | null | undefined,
+  activityId: string,
+) {
+  return userId &&
+    watch?.watching &&
+    (await miniOfferOf(env, userId, "opening", `opening:${activityId}`))
+    ? { miniOffer: true }
+    : {};
+}
+async function squareOffer(
+  env: ApiBindings,
+  userId: string | undefined,
+  watch: { watching: boolean } | null,
+) {
+  return userId &&
+    watch?.watching &&
+    (await miniOfferOf(env, userId, "square", "square"))
+    ? { miniOffer: true }
+    : {};
+}
+
 export const noticeRoutes = new Hono<ApiContext>()
   .get("/me/notifications", async (c) => {
     const session = await requireAuth(c);
@@ -186,7 +222,15 @@ export const noticeRoutes = new Hono<ApiContext>()
     const watch = activity
       ? await openingWatchOf(c.env, activity, session?.user.id)
       : undefined;
-    return c.json({ openingWatch: watch ?? null } satisfies OpeningWatchView);
+    return c.json({
+      openingWatch: watch ?? null,
+      ...(await openingOffer(
+        c.env,
+        session?.user.id,
+        watch,
+        c.req.param("id"),
+      )),
+    } satisfies OpeningWatchView);
   })
   // On, or off again.
   .put("/activities/:id/opening-watch", async (c) => {
@@ -216,8 +260,21 @@ export const noticeRoutes = new Hono<ApiContext>()
           "DELETE FROM opening_watchers WHERE activity_id=? AND user_id=?",
         ).bind(activity.id, session.user.id)
     ).run();
+    // 小程序通知's permit kept for it is good for anything else now.
+    if (!body.watching)
+      await releasePermits(
+        c.env,
+        session.user.id,
+        `opening:${activity.id}`,
+      ).run();
     return c.json({
       openingWatch: { watching: body.watching },
+      ...(await openingOffer(
+        c.env,
+        session.user.id,
+        { watching: body.watching },
+        activity.id,
+      )),
     } satisfies OpeningWatchView);
   })
   // 红包广场's 下一个红包开放时提醒我: whether this viewer can, and has.
@@ -227,7 +284,11 @@ export const noticeRoutes = new Hono<ApiContext>()
       session ? squareWatchOf(c.env, session.user.id) : null,
       squareWaiting(c.env),
     ]);
-    return c.json({ squareWatch: watch, waiting } satisfies SquareWatchView);
+    return c.json({
+      squareWatch: watch,
+      waiting,
+      ...(await squareOffer(c.env, session?.user.id, watch)),
+    } satisfies SquareWatchView);
   })
   // On (used up by the next 红包 they may claim), or off again.
   .put("/square/watch", async (c) => {
@@ -251,9 +312,14 @@ export const noticeRoutes = new Hono<ApiContext>()
           session.user.id,
         )
     ).run();
+    if (!body.watching)
+      await releasePermits(c.env, session.user.id, "square").run();
     return c.json({
       squareWatch: { watching: body.watching },
       waiting: await squareWaiting(c.env),
+      ...(await squareOffer(c.env, session.user.id, {
+        watching: body.watching,
+      })),
     } satisfies SquareWatchView);
   })
   .get("/admin/notifications", async (c) => {
@@ -305,4 +371,42 @@ export const noticeRoutes = new Hono<ApiContext>()
         "设置刚被改过，刷新后再改。",
       );
     return c.json({ pace: await readNoticePace(c.env) });
+  })
+  // 社区小程序 (docs/mini-app-design.md §11): 小程序通知 and 公告.
+  .get("/admin/mini", async (c) => {
+    await requireAdmin(c);
+    return c.json({ settings: await readMiniSettings(c.env) });
+  })
+  .patch("/admin/mini", async (c) => {
+    const session = await requireAdminMutation(c);
+    const input = updateMiniSettingsSchema.safeParse(
+      await c.req.json().catch(() => null),
+    );
+    if (!input.success)
+      throw new ActivityError(
+        400,
+        "INVALID_MINI_SETTINGS",
+        input.error.issues[0]?.message ?? "设置无效",
+      );
+    const { expectedVersion, noticesOn, kinds, board } = input.data;
+    const saved = await c.env.DB.prepare(
+      `UPDATE mini_settings SET notices_on=?,kinds_off=?,board=?,version=version+1,updated_by=?,updated_at=?
+       WHERE id='global' AND version=?`,
+    )
+      .bind(
+        noticesOn ? 1 : 0,
+        JSON.stringify(MINI_NOTICE_KINDS.filter((kind) => !kinds[kind])),
+        JSON.stringify(board),
+        session.user.id,
+        Date.now(),
+        expectedVersion,
+      )
+      .run();
+    if (saved.meta.changes === 0)
+      throw new ActivityError(
+        409,
+        "MINI_SETTINGS_CHANGED",
+        "设置刚被改过，刷新后再改。",
+      );
+    return c.json({ settings: await readMiniSettings(c.env) });
   });

@@ -45,7 +45,7 @@ function hongbao(
       algorithm: "double_mean_v1",
     },
     beforeInfo:
-      "社区里也能领了。口令是「**你好社区**」，[红包站](https://hb.lafi.sh)上也行。",
+      "社区里也能领了。口令是「**你好社区朋友**」，[红包站](https://hb.lafi.sh)上也行。",
     paymentMode: "simulation",
     ...extra,
   };
@@ -175,7 +175,7 @@ export function caseOf(name: string): Case | null {
           lookOnly: false,
         },
         claim: (password) =>
-          password === "你好社区"
+          password === "你好社区朋友"
             ? { result: "claimed", claim: claimOf(activity, "13.28") }
             : { result: "incorrect" },
       };
@@ -332,7 +332,7 @@ export function caseOf(name: string): Case | null {
           lookOnly: false,
         },
         claim: (password) =>
-          password === "你好社区"
+          password === "你好社区朋友"
             ? { result: "claimed", claim: claimOf(activity, "6.66") }
             : { result: "incorrect" },
       };

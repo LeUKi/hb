@@ -1,10 +1,11 @@
 import {
+  forumMiniAppUrl,
   NOTICE_GROUPS,
   NOTICE_SWITCHES,
   type NoticeGroup,
   type NoticeSettingsView,
 } from "@hb/contracts";
-import { Info } from "lucide-react";
+import { BellRing, Info } from "lucide-react";
 import { useNoticeSettings, useSetNoticeSwitch } from "../../lib/notices";
 import { agoLabel, fullTime } from "../../lib/roster-time";
 import {
@@ -48,9 +49,31 @@ function Notifications({ view }: { view: NoticeSettingsView }) {
         title="私信通知"
         description="和你有关的事，红包站会通过社区私信告诉你。私信标题以【邮件】开头，从站长的账号发出，不能回复。"
       />
+      {view.mini && (
+        <Callout icon={BellRing}>
+          <span className="grid justify-items-start gap-2">
+            <span>
+              {view.mini.ready > 0
+                ? `小程序通知还能收 ${view.mini.ready} 条，会先用它，由社区直接私信你。`
+                : "还可以用小程序通知：在社区的“红包”小程序里每同意一次，30 天内能收一条，由社区直接私信你，不经过邮件。"}
+            </span>
+            <a
+              href={forumMiniAppUrl()}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="font-medium text-ink underline underline-offset-2"
+            >
+              {view.mini.ready > 0 ? "再存几条" : "打开小程序"}
+            </a>
+          </span>
+        </Callout>
+      )}
       {view.availability === "owner" && (
         <Callout icon={Info}>
-          站长收不到私信通知：社区不能自己给自己发私信。
+          站长收不到邮件转成的私信：社区不能自己给自己发。
+          {view.mini
+            ? "小程序通知可以收到。"
+            : "小程序通知可以收到，要先在“网站管理”的设置里开放。"}
         </Callout>
       )}
       {view.availability === "no_email" && (

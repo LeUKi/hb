@@ -200,7 +200,9 @@ export const liveAnnounce = (
  * it with its token (before, 300 s, and the object's alarm closed it).
  */
 export const LIVE_MINI_TAG = "mini";
-/** The mini route's word that a socket is a mini app's. */
+/** One whose version reads its person's place in line (MINI_PLACE_VERSION). */
+export const LIVE_MINI_PLACE_TAG = "mini-place";
+/** The mini route's word that a socket is a mini app's: "1", or "place". */
 export const LIVE_MINI_HEADER = "X-HB-Live-Mini";
 
 /**
