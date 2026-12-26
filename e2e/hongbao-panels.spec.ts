@@ -387,6 +387,11 @@ test.describe("名单", () => {
     ).toBeVisible();
     // Only the 名单 asks for a place.
     expect(state.reads.place).toBe(0);
+    // Reads that came through: StrictMode's first mount drops its own.
+    let places = 0;
+    page.on("requestfinished", (request) => {
+      if (request.url().endsWith("/place")) places += 1;
+    });
     const roster = await openRoster(page, /领取名单/);
     const own = roster.getByRole("region", { name: "你在名单里的位置" });
     await expect(own).toContainText("第91位");
@@ -404,7 +409,7 @@ test.describe("名单", () => {
       await expect(row).toBeAttached({ timeout: 300 });
     }).toPass();
     await expect(own).toHaveCount(0);
-    expect(state.reads.place).toBe(1);
+    expect(places).toBe(1);
   });
 
   test("中奖名单：第 21 个以后接着前面的名次，不按读到的重新排", async ({
@@ -526,7 +531,7 @@ test.describe("名单", () => {
     expect(await cut()).toBe(true);
     await open.click();
     await expect(row.getByRole("button", { name: "收起口令" })).toBeVisible();
-    expect(await cut()).toBe(false);
+    await expect.poll(cut).toBe(false);
     await eye.click();
     await expect(row.getByRole("button", { name: /口令/ })).toHaveCount(0);
     await eye.click();
@@ -552,6 +557,9 @@ test.describe("名单", () => {
     await expect(
       roster.getByText(/^报名 23 人 · 抽 5 人 · 共 500\.00 LDC/),
     ).toBeVisible();
+    // Closed first: the same address opened again has its 弹窗 open too.
+    await roster.getByRole("button", { name: "关闭" }).click();
+    await expect(roster).toBeHidden();
     await mockPanels(page, { who: author, activity: draw("waiting", 23) });
     await openApp(page, path);
     const direct = await openRoster(page, /报名名单/);
@@ -797,10 +805,10 @@ test.describe("发放情况", () => {
       canSimulate: false,
     });
     let answer = merchants(merchantId, "legacy");
+    await mockPanels(page, { who: author, payouts: summary() });
     await page.route("**/api/me/merchants**", (route) =>
       route.fulfill({ json: answer }),
     );
-    await mockPanels(page, { who: author, payouts: summary() });
     await openApp(page, path);
     const tools = page.locator("[data-hb-part=author]");
     await expect(tools.getByText("商户密钥未通过检查")).toBeVisible();

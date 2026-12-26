@@ -793,8 +793,12 @@ test.describe("红包记录的搜索", () => {
       .getByRole("group", { name: "状态筛选" })
       .getByRole("button", { name: /进行中/ })
       .click();
-    await expect(page.getByText("换个词，或者换个筛选看看。")).toBeVisible();
-    await page.reload();
+    // One fades in over the last one fading out.
+    await expect(
+      page.getByText("换个词，或者换个筛选看看。").last(),
+    ).toBeVisible();
+    // Opened anew, and waited for until it can be typed in.
+    await openApp(page, page.url());
     await expect(box).toHaveValue("没有");
     await expect(page.getByText("没有找到相关的红包")).toBeVisible();
     await box.fill("");

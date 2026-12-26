@@ -782,9 +782,12 @@ test.describe("打赏", () => {
     await expect(row).toHaveAttribute("href", tipHref(uid(1)));
     await row.click();
     await expect(page).toHaveURL(new RegExp(`${encodeURI(tipHref(uid(1)))}$`));
-    await expect(page.getByText("“加油更新”")).toBeVisible();
+    // The page being left has it too, on its row.
     await expect(
-      page.getByRole("button", { name: "我付好了，查一下" }),
+      page.getByRole("definition").getByText("“加油更新”"),
+    ).toBeVisible();
+    await expect(
+      page.getByRole("button", { name: /^(查一下|\d+ 秒后再查)$/ }),
     ).toBeVisible();
     await expect(page.getByRole("link", { name: "重新打赏" })).toHaveCount(0);
     await page.getByRole("link", { name: "我的打赏" }).click();
