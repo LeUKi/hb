@@ -268,6 +268,11 @@ describe("付款 for the 站长", () => {
       block: "self_payment",
       createdAt: now - 4 * hour,
     });
+    // Stopped with no reason kept: a NULL in the rule must not hide it.
+    const silent = await pay(from, to, {
+      status: "attention",
+      createdAt: now - 3 * hour,
+    });
     const queued = await pay(from, to, { createdAt: now - 2 * hour });
     const fresh = await pay(from, to, { createdAt: now - 60_000 });
     await pay(from, to, { status: "confirmed", createdAt: now - 6 * hour });
@@ -279,19 +284,25 @@ describe("付款 for the 站长", () => {
       expect(list.total, query).toBe(list.items.length);
       return list.items.map((item) => item.id);
     };
-    expect(await ids("anomaly=waiting")).toEqual([refused.id, stuck.id]);
+    expect(await ids("anomaly=waiting")).toEqual([
+      silent.id,
+      refused.id,
+      stuck.id,
+    ]);
     expect(await ids("anomaly=stuck")).toEqual([stuck.id]);
     expect(await ids("anomaly=unknown")).toEqual([stuck.id]);
     expect(await ids("anomaly=overdue")).toEqual([queued.id, stuck.id]);
     expect(await ids("status=open")).toEqual([
       fresh.id,
       queued.id,
+      silent.id,
       refused.id,
       stuck.id,
     ]);
     expect(await ids("status=open&sort=oldest")).toEqual([
       stuck.id,
       refused.id,
+      silent.id,
       queued.id,
       fresh.id,
     ]);
@@ -305,7 +316,7 @@ describe("付款 for the 站长", () => {
     const counts = async (waiting: typeof before) =>
       adminWaitingCounts(waiting).payments;
     expect(total).toBe(await counts(await adminWaiting(bindings)));
-    expect(total).toBe((await counts(before)) + 2);
+    expect(total).toBe((await counts(before)) + 3);
   });
 
   it("pages from the oldest without a gap, and keeps to the days and the kind", async () => {

@@ -348,11 +348,12 @@ export const STUCK_PAYMENT_MS = ADMIN_STUCK_PAYMENT_MS;
  * 2026-11-05), or 发放异常 that is not only waiting for its claimant to send
  * it again. One still `pending` or `waiting` was never sent, or its answer
  * is known: left out by name, so a long line costs this read nothing.
+ * COALESCE: one stopped with no reason kept is counted, not lost to a NULL.
  */
 export function paymentWaitsForAdminSql(alias: "p" | "payment_tasks") {
   return `${alias}.status IN ('sending','reconciling','attention')
     AND ((${alias}.unknown_outcome=1 AND ${alias}.first_send_at<?)
-      OR (${alias}.status='attention' AND NOT (${heldForRecipientSql(alias)})))`;
+      OR (${alias}.status='attention' AND NOT COALESCE((${heldForRecipientSql(alias)}),0)))`;
 }
 
 /**
