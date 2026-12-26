@@ -107,7 +107,8 @@ export function useHongbao(data: HongbaoData) {
   // to its 冷却 grey just before it pops.
   const arriving =
     !mine &&
-    animation?.activityId === activity.id &&
+    animation?.landed === true &&
+    animation.activityId === activity.id &&
     animation.token !== animationAtMount.current;
   const spinning =
     claiming ||
