@@ -2608,6 +2608,18 @@
   .hb-data-avatar {
     box-shadow: 0 0 0 4px var(--color-cover-mid);
   }
+  /* Someone new in the row: a gold ring off their face, once (faces.tsx). */
+  .hb-face-ring {
+    position: absolute;
+    inset: 0;
+    border: 1.5px solid var(--color-gold);
+    border-radius: 50%;
+    pointer-events: none;
+  }
+  /* A share taken: the bar runs on with the figure over it. */
+  .hb-data-fill {
+    transition: width 420ms var(--ease-snappy);
+  }
   .hb-roster-entry {
     color: var(--color-cream);
     outline: none;
