@@ -687,8 +687,8 @@ test("转账：退回的写着是退回，点得到原来那一笔", async ({ pa
   await mockBalance(page);
   await openApp(page, "/admin/balance?status=transfers");
   const main = page.getByRole("main");
-  await expect(main.getByText("（退回）")).toHaveCount(1);
-  await main.getByRole("button", { name: /（退回）/ }).click();
+  await expect(main.getByText(/^退回 · /)).toHaveCount(1);
+  await main.getByRole("button", { name: /退回 · / }).click();
   const pane = page.getByRole("complementary", { name: "详情" });
   await expect(pane.getByText("1.50")).toBeVisible();
   await pane.getByRole("link", { name: transferId }).click();

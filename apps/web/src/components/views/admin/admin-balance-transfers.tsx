@@ -39,14 +39,18 @@ function TransferRowBody({ item }: { item: AdminTransferItem }) {
         <span className="truncate text-base text-ink">
           @{item.from.username} → @{item.to.username}
           {item.destination === "credit" ? "（Credit）" : ""}
-          {item.returnOf ? "（退回）" : ""}
         </span>
         {item.remark && (
           <span className="truncate text-xs text-ink-2">{item.remark}</span>
         )}
         <span className="truncate text-xs text-ink-3">
-          {item.apiKeyName ? `密钥「${item.apiKeyName}」` : "网页"} ·{" "}
-          {clockSeconds(item.createdAt)}
+          {/* Always from the page. Here, two long names never cut it off. */}
+          {item.returnOf
+            ? "退回"
+            : item.apiKeyName
+              ? `密钥「${item.apiKeyName}」`
+              : "网页"}{" "}
+          · {clockSeconds(item.createdAt)}
         </span>
       </span>
       <span className="grid shrink-0 justify-items-end gap-1">
