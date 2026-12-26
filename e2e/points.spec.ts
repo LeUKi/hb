@@ -417,3 +417,74 @@ test.describe("三方积分的发放记录", () => {
     await expect(page.getByText("合计读取失败")).toHaveCount(0);
   });
 });
+
+async function mockEdit(page: Page, shown: ReturnType<typeof system>) {
+  await mockSession(page, viewer);
+  let saved = shown;
+  await page.route("**/api/me/points/*", (route) => {
+    const request = route.request();
+    if (request.method() === "GET")
+      return route.fulfill({ json: { system: saved, tests: [] } });
+    const body = request.postDataJSON() as { config?: object };
+    saved = { ...saved, ...body.config, version: saved.version + 1 };
+    return route.fulfill({ json: { system: saved } });
+  });
+}
+
+test.describe("三方积分的设置页", () => {
+  test("草稿没通过测试：主按钮带到接口测试；通过后才是提交审核", async ({
+    page,
+  }) => {
+    await mockEdit(
+      page,
+      system(1, { status: "draft", onlineAt: null, passed: false }),
+    );
+    await openApp(page, `/points/${idOf(1)}/edit`);
+    await expect(page.getByRole("button", { name: "提交审核" })).toHaveCount(0);
+    const heading = page.getByRole("heading", { name: "接口测试" });
+    await expect(heading).not.toBeInViewport();
+    await page.getByRole("button", { name: "去测试接口" }).click();
+    await expect(heading).toBeInViewport();
+    await expect(
+      page.getByRole("button", { name: "开始测试" }),
+    ).toHaveAttribute("data-disabled", "true");
+  });
+
+  test("站长暂停的写怎么恢复；已下架的没有表单和接口测试", async ({ page }) => {
+    await mockEdit(
+      page,
+      system(1, {
+        status: "paused",
+        pausedBy: "admin",
+        pauseReason: "回复里没有带单号",
+      }),
+    );
+    await openApp(page, `/points/${idOf(1)}/edit`);
+    await expect(page.getByText(/改好以后，请.*私信站长/)).toBeVisible();
+    await page.unroute("**/api/me/points/*");
+    await mockEdit(page, system(1, { status: "retired" }));
+    await openApp(page, `/points/${idOf(1)}/edit`);
+    await expect(
+      page.getByText("已经下架，不能再改。要重新接入，请添加一个新的。"),
+    ).toBeVisible();
+    await expect(page.getByRole("link", { name: "发放记录" })).toBeVisible();
+    await expect(page.getByRole("textbox")).toHaveCount(0);
+    await expect(page.getByText("接口测试")).toHaveCount(0);
+  });
+
+  test("手机上改了东西，保存就在窗口底部；存好后说已保存再收起", async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width: 390, height: 844 });
+    await mockEdit(page, system(1));
+    await openApp(page, `/points/${idOf(1)}/edit`);
+    const name = page.getByLabel("名称", { exact: true });
+    await expect(name).toBeVisible();
+    await expect(page.getByRole("button", { name: "保存" })).toHaveCount(0);
+    await name.fill("小星星");
+    await expect(page.getByText("修改还没保存")).toBeInViewport();
+    await page.getByRole("button", { name: "保存" }).click();
+    await expect(page.getByText("已保存")).toBeInViewport();
+    await expect(page.getByRole("button", { name: "保存" })).toHaveCount(0);
+  });
+});
