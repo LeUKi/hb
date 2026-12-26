@@ -399,7 +399,7 @@ describe("a merchant that cannot pay", () => {
     const funds = merchantPause("funds", { queued: 32, stopAt: at(60) });
     expect(funds.title).toBe("发放已暂停：商户余额不足");
     expect(funds.text).toMatch(
-      /^还有 32 笔没有发出，补足余额后自动继续。.+ 前仍不足，没发出的奖励会终止发放，进行中的红包也会结束。在此期间，用它发的红包暂停领取，也不能开放新红包。$/,
+      /^还有 32 笔付款未完成，补足余额后自动继续。.+ 前仍不足，没发出的奖励会终止发放，进行中的红包也会结束。在此期间，用它发的红包暂停领取，也不能开放新红包。$/,
     );
     // Nothing read of how many, or how long: neither is said.
     expect(merchantPause("funds").text).toBe(
