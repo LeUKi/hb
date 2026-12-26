@@ -458,6 +458,12 @@ function textWidth(text: string, size: number) {
   return width;
 }
 
+/** The amount's size: 56, or as large as leaves it and its unit on the card. */
+function amountSize(amount: string, unit: string, fish = false) {
+  const room = 372 - 6 - textWidth(unit, 20) - (fish ? 3 + 15 : 0);
+  return Math.min(56, Math.floor(room / textWidth(`+${amount}`, 1)));
+}
+
 /** Up to `lines` lines within `max` px, the last one cut with "…". */
 function wrap(text: string, size: number, max: number, lines: number) {
   const result: string[] = [];
@@ -827,8 +833,9 @@ export function renderActivityImage(input: ActivityImageInput) {
     const { label, amount, unit, status, at, fish } = input.body;
     const tone = toneColors[status.tone];
     const pillWidth = textWidth(status.text, 13) + 24;
+    const size = amountSize(amount, unit, fish);
     below = `<text x="210" y="318" class="label rise r1 motion">${escapeXml(label)}</text>
-  <text x="210" y="380" class="amount rise r2 motion"><tspan>+${escapeXml(amount)}</tspan><tspan class="unit" dx="6">${escapeXml(unit)}</tspan>${fish ? `<tspan class="fish" dx="3">🐟</tspan>` : ""}</text>
+  <text x="210" y="380" class="amount rise r2 motion"><tspan${size < 56 ? ` font-size="${size}"` : ""}>+${escapeXml(amount)}</tspan><tspan class="unit" dx="6">${escapeXml(unit)}</tspan>${fish ? `<tspan class="fish" dx="3">🐟</tspan>` : ""}</text>
   <g class="rise r3 motion">
     <path d="${squirclePath(210 - pillWidth / 2, 400, pillWidth, 26, 9)}" fill="${tone.fill}"/>
     <text x="210" y="417.5" class="pill" fill="${tone.text}">${escapeXml(status.text)}</text>

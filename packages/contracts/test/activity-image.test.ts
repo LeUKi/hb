@@ -250,7 +250,7 @@ describe("activity image", () => {
       paymentStatus: "confirmed",
     });
     // Exact: LDC is never shortened to 万 here.
-    expect(claimed).toContain("<tspan>+1,234,567.80</tspan>");
+    expect(claimed).toContain(">+1,234,567.80</tspan>");
     expect(claimed).toContain("你已领取 1,234,567.80 LDC");
     const pool = (left: string) =>
       image(
@@ -278,6 +278,27 @@ describe("activity image", () => {
         { draw: { ...draw("waiting"), registeredCount: 1234 } },
       ),
     ).toContain("已报名 1,234 人");
+  });
+
+  it("sizes a long amount down so that it and its unit stay on the card", () => {
+    const sizeOf = (amount: string, fish = false) => {
+      const svg = image({
+        kind: "claimed",
+        amount,
+        claimedAt: renderedAt,
+        paymentStatus: "confirmed",
+        ...(fish ? { fish: true as const } : {}),
+      });
+      return Number(/<tspan(?: font-size="(\d+)")?>\+/.exec(svg)?.[1] ?? 56);
+    };
+    expect(sizeOf("10.00")).toBe(56);
+    expect(sizeOf("12345.60")).toBe(56);
+    expect(sizeOf("1234.50", true)).toBe(56);
+    // The digits are about 0.62 em wide, and the card 400.
+    expect(sizeOf("123456.78")).toBeLessThan(56);
+    expect(sizeOf("1234567.80")).toBeLessThan(sizeOf("123456.78"));
+    expect(sizeOf("1234567.80", true)).toBeLessThan(sizeOf("1234567.80"));
+    expect(sizeOf("1234567.80")).toBeGreaterThan(38);
   });
 
   it("writes a 三方积分红包's amounts in its own unit and 最小单位", () => {
