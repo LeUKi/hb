@@ -192,6 +192,9 @@ function History({ user }: { user: SessionUser }) {
   // An address for 我加注的 with none of them: 我发的.
   const tab =
     chosen === "raised" && summary.data && raisedCount === 0 ? "sent" : chosen;
+  // The filter and the search as they close over 我加注的: still the last
+  // list's.
+  const lined = useWhileShown(tab, tab !== "raised");
   const search = useListSearch();
   // One that came in the address keeps its box, emptied too.
   const [searching] = useState(search.q !== "");
@@ -256,8 +259,15 @@ function History({ user }: { user: SessionUser }) {
   const totals = summary.data;
   const moved =
     Number(totals?.sentAmount) > 0 || Number(totals?.receivedAmount) > 0;
-  // 还没到账 is offered while something is, and stays while it is chosen.
-  const waitingCount = totals?.pendingCount ?? 0;
+  // 还没到账 is offered while something is, and stays while it is chosen:
+  // then its list, which is read again as rewards arrive, has the number.
+  const waitingCount =
+    joinedFilter === "waiting" &&
+    !joinedSearch &&
+    joined.data &&
+    !joined.isPlaceholderData
+      ? joinedTotal
+      : (totals?.pendingCount ?? 0);
 
   // What the list area shows: which list, and whether it has rows.
   const shown =
@@ -322,7 +332,7 @@ function History({ user }: { user: SessionUser }) {
                 : tab === "joined" && (totals?.participatedCount ?? 0) > 0
             }
           >
-            {tab === "joined" ? (
+            {lined === "joined" ? (
               <Segmented<JoinedFilter>
                 size="sm"
                 label="状态筛选"
@@ -389,7 +399,7 @@ function History({ user }: { user: SessionUser }) {
               <SearchBox
                 label="搜索红包记录"
                 placeholder={
-                  tab === "joined"
+                  lined === "joined"
                     ? "搜索标题、红包作者或红包链接"
                     : "搜索标题或红包链接"
                 }

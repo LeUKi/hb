@@ -34,16 +34,20 @@ export function useSearchChoice<T extends string>(
 
 /**
  * Words kept in the address the same way (a list's search). Read as text:
- * the router's own reading would make "100" a number.
+ * the router's own reading would make "100" a number. They are written once
+ * typing pauses, so not over the page gone to meanwhile: a page that is
+ * leaving stays mounted for a moment.
  */
 export function useSearchText(key: string) {
   const router = useRouter();
+  const [page] = useState(() => router.history.location.pathname);
   const [value, setValue] = useState(
     () =>
       new URLSearchParams(router.state.location.searchStr).get(key)?.trim() ??
       "",
   );
   const set = (next: string) => {
+    if (router.history.location.pathname !== page) return;
     setValue(next);
     const url = new URL(window.location.href);
     if (next) url.searchParams.set(key, next);

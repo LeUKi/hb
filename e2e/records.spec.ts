@@ -738,6 +738,10 @@ test.describe("红包记录的筛选", () => {
     await filter.getByRole("button", { name: /还没到账/ }).click();
     await expect(page).toHaveURL(/filter=waiting$/);
     await expect(page.getByText("都已到账")).toBeVisible();
+    // While it is chosen its number is its own list's: none left.
+    await expect(
+      filter.getByRole("button", { name: /^还没到账\s*0$/ }),
+    ).toBeVisible();
     await expect(page.getByText("换个筛选看看。")).toBeVisible();
     expect(statuses).toContain("joined:waiting");
     // 我发的 has no 还没到账: its 全部.
@@ -817,17 +821,26 @@ test.describe("红包记录的搜索", () => {
       .getByRole("group", { name: "状态筛选" })
       .getByRole("button", { name: /进行中/ })
       .click();
-    // One fades in over the last one fading out.
-    await expect(
-      page.getByText("换个词，或者换个筛选看看。").last(),
-    ).toBeVisible();
+    // One, once the note before it has faded out.
+    await expect(page.getByText("换个词，或者换个筛选看看。")).toHaveCount(1);
     // Opened anew, and waited for until it can be typed in.
     await openApp(page, page.url());
     await expect(box).toHaveValue("没有");
     await expect(page.getByText("没有找到相关的红包")).toBeVisible();
+    // A page still coming in takes no keys; a click waits for it.
+    await box.click();
     await box.fill("");
     await expect(rowsShown).toHaveCount(3);
     await expect(page).not.toHaveURL(/q=/);
+    // Typed, and a 红包 opened before it was searched for: its page's address
+    // gets none of it.
+    await box.fill("猜");
+    await page
+      .getByRole("link", { name: /^周末红包/ })
+      .evaluate((link: HTMLElement) => link.click());
+    await expectPath(page, `/🧧/${encodeActivityEmoji(rows[0]?.id ?? "")}`);
+    await page.waitForTimeout(500);
+    expect(new URL(page.url()).search).toBe("");
   });
 });
 
