@@ -44,7 +44,12 @@ function standingOf(judge: MyJudge): { text: string; tone: ChipTone } | null {
       ? { text: "已撤回", tone: "neutral" }
       : { text: "测试没过", tone: "danger" };
   if (judge.usable.old) return { text: "旧判定器", tone: "neutral" };
-  if (judge.updating) return { text: "别人暂时用不了", tone: "warning" };
+  // A new version waits for its first 红包 (§17), or the first one does.
+  if (
+    judge.updating ||
+    (judge.listed && judge.featured === null && judge.opened === 0)
+  )
+    return { text: "别人暂时用不了", tone: "warning" };
   if (judge.outdated) return { text: "过时", tone: "neutral" };
   if (judge.featured !== null) return { text: "精选", tone: "gold" };
   if (!judge.listed) return { text: "没加入广场", tone: "neutral" };
@@ -59,7 +64,7 @@ function lineOf({ latest, usable, takenDown, opened }: MyJudge) {
   if (!latest) return null;
   const version =
     usable && usable.n < latest.n && !takenDown
-      ? `第 ${latest.n} 版${latest.passed ? "已撤回" : "测试没过"}，发红包时用第 ${usable.n} 版`
+      ? `第 ${latest.n} 版${latest.passed ? "已撤回" : "测试没过"}，发红包时用第\u00a0${usable.n}\u00a0版`
       : `第 ${latest.n} 版`;
   return {
     version,

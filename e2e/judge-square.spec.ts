@@ -263,7 +263,11 @@ async function mockSquare(page: Page, user: MockUser | null) {
             description: mine.description,
             own: true,
             listed: mine.listed && !mine.takenDown,
-            ...(mine.publicN === null ? { onlyMine: true as const } : {}),
+            ...(mine.publicN !== null
+              ? {}
+              : mine.usable
+                ? { onlyMine: true as const }
+                : { version: null, versions: [] }),
             ...(mine.updating !== null ? { updating: mine.updating } : {}),
             ...(mine.takenDown ? { takenDown: mine.takenDown } : {}),
           } satisfies JudgePage,
@@ -645,6 +649,17 @@ test.describe("判定器广场", () => {
     await expect(
       page.getByRole("link", { name: "编辑", exact: true }),
     ).toBeVisible();
+    // None that passed its tests yet: what to do, and nothing to send with.
+    state.mine = { ...mineDetail(), usable: null, publicN: null, versions: [] };
+    await openApp(page, `/judges/${MINE}`);
+    await expect(
+      page.getByText(
+        "还没有能用的版本。到“编辑”里部署一个新版本，测试全过后就能用它发红包。",
+      ),
+    ).toBeVisible();
+    await expect(
+      page.getByRole("link", { name: "用它发红包", exact: true }),
+    ).toHaveCount(0);
   });
 
   test("我的：每个判定器名字右边只写一个状态；最新一版用不了时写发红包用哪一版", async ({
@@ -694,6 +709,7 @@ test.describe("判定器广场", () => {
         "别人暂时用不了",
         "第 3 版 · 开放过 3 个红包",
       ],
+      ["刚写好的", { opened: 0 }, "别人暂时用不了", "第 3 版 · 还没开放过红包"],
       ["不维护的", { outdated: true }, "过时", "第 3 版 · 开放过 3 个红包"],
       ["精选的", { featured: 3 }, "精选", "第 3 版 · 开放过 3 个红包"],
       [
@@ -736,8 +752,12 @@ test.describe("判定器广场", () => {
       title: `第 ${index + 1} 个猜数字`,
     }));
     let fail = false;
+    let failed = 0;
     await page.route(`**/api/judges/${GUESS}/activities**`, (route) => {
-      if (fail) return route.fulfill({ status: 503, json: { error: {} } });
+      if (fail) {
+        failed += 1;
+        return route.fulfill({ status: 503, json: { error: {} } });
+      }
       const cursor = new URL(route.request().url()).searchParams.get("cursor");
       return route.fulfill({
         json: cursor
@@ -785,6 +805,9 @@ test.describe("判定器广场", () => {
     await expect(page.getByRole("heading", { name: "用它的红包" })).toHaveCount(
       0,
     );
+    // Not tried again under the page: it would push the code down.
+    await page.waitForLoadState("networkidle");
+    expect(failed).toBe(1);
   });
 
   test("一版的弹窗：代码指纹和长的代码行都不把窗口撑宽，手机上复制按钮也在里面", async ({

@@ -46,7 +46,9 @@ export function SquareJudgeCard({
             {judge.description}
           </p>
         )}
-        <p className="text-xs text-ink-3">{statsLine(judge.stats)}</p>
+        <p className="text-xs break-keep text-ink-3">
+          {statsLine(judge.stats)}
+        </p>
         <JudgeTags judge={judge} />
         <div className="mt-auto flex flex-wrap items-center justify-end gap-2 pt-1">
           {waiting ? (

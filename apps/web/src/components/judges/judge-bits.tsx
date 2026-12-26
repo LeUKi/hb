@@ -43,10 +43,13 @@ export function JudgeMark() {
   );
 }
 
-/** 发过 3 个红包 · 判定 120 次 · 领到 15 人次, or 还没发过红包. */
+/**
+ * 发过 3 个红包 · 判定 120 次 · 领到 15 人次, or 还没发过红包. With
+ * `break-keep` it breaks after a dot, not between a number and its unit.
+ */
 export function statsLine(stats: JudgeStats) {
   return stats.hongbao > 0
-    ? `发过 ${stats.hongbao} 个红包 · 判定 ${stats.judged} 次 · 领到 ${stats.claimed} 人次`
+    ? `发过\u00a0${stats.hongbao}\u00a0个红包\u00a0· 判定\u00a0${stats.judged}\u00a0次\u00a0· 领到\u00a0${stats.claimed}\u00a0人次`
     : "还没发过红包";
 }
 

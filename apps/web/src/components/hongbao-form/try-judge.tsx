@@ -105,7 +105,7 @@ export function TryJudge({
           aria-expanded={open}
           aria-controls={panel}
           onClick={() => setOpen(!open)}
-          className="flex min-h-11 items-center gap-2 px-3.5 text-left text-sm"
+          className="flex min-h-11 items-center gap-2 px-3.5 py-2.5 text-left text-sm"
         >
           <ChevronRight
             className={`size-4 text-ink-3 transition-transform ${open ? "rotate-90" : ""}`}

@@ -934,7 +934,7 @@ function JudgePage({
             {judge.description && (
               <span className="block">{judge.description}</span>
             )}
-            <span className="block text-ink-3">{line}</span>
+            <span className="block break-keep text-ink-3">{line}</span>
             {standing && (
               <span className="mt-1 block text-ink-2">{standing}</span>
             )}
@@ -1088,7 +1088,9 @@ export function JudgeView({ id }: { id: string }) {
     );
   return (
     <PageLoad load={{ ...load, hasData: load.hasData && used.isFetched }}>
-      {query.data && <PublicJudgePage judge={query.data} viewerId={viewerId} />}
+      {query.data && (
+        <PublicJudgePage judge={query.data} used={used} viewerId={viewerId} />
+      )}
     </PageLoad>
   );
 }

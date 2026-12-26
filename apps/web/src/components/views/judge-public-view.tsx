@@ -10,7 +10,7 @@ import { AnimatePresence } from "motion/react";
 import { type ReactNode, useId, useRef, useState } from "react";
 import { optionLines, paramLine } from "../../../../../kit/runtime/params.mjs";
 import { cn } from "../../lib/cn";
-import { useJudgeActivities, useJudgePageCode } from "../../lib/judge";
+import { type useJudgeActivities, useJudgePageCode } from "../../lib/judge";
 import { squareRecordOf } from "../../lib/records";
 import { useIdentity } from "../../lib/session";
 import { HongbaoCard } from "../hongbao/hongbao-card";
@@ -423,20 +423,20 @@ function UsedCards({
 /**
  * 用它的红包 (§8): the latest four of those in 红包广场, over the code (it
  * is long, and what it was used for says more of a 判定器 than its lines);
- * 全部 opens them all over the page. Read before the page shows (JudgeView),
- * so nothing under it moves; none, or not read, and it is not there.
+ * 全部 opens them all over the page. Read before the page shows (JudgeView's
+ * `query`, once: a second reader here would try a failed one again), so
+ * nothing under it moves; none, or not read, and it is not there.
  */
 function UsedBy({
-  judgeId,
+  query,
   viewerId,
 }: {
-  judgeId: string;
+  query: ReturnType<typeof useJudgeActivities>;
   viewerId: string | null;
 }) {
   const { leaveTo } = useOmniboxController();
   const titleId = useId();
   const [open, setOpen] = useState(false);
-  const query = useJudgeActivities(judgeId, viewerId);
   const items = query.data?.pages.flatMap((page) => page.items) ?? [];
   const list = useQueryLazyList({
     hasNextPage: query.hasNextPage,
@@ -507,6 +507,8 @@ function UsedBy({
  */
 function ownStanding(judge: JudgePage) {
   if (judge.takenDown) return null;
+  if (!judge.version)
+    return "还没有能用的版本。到“编辑”里部署一个新版本，测试全过后就能用它发红包。";
   if (!judge.listed) return "没有加入判定器广场，别人看不到也用不了。";
   if (judge.onlyMine)
     return "已加入判定器广场，用它开放一个红包以后，别人才能看到和使用。";
@@ -518,9 +520,12 @@ function ownStanding(judge: JudgePage) {
 
 export function PublicJudgePage({
   judge,
+  used,
   viewerId,
 }: {
   judge: JudgePage;
+  /** 用它的红包, read with the page. */
+  used: ReturnType<typeof useJudgeActivities>;
   viewerId: string | null;
 }) {
   const navigate = useNavigate();
@@ -587,7 +592,9 @@ export function PublicJudgePage({
                 )}
               </span>
             )}
-            <span className="block text-ink-3">{statsLine(judge.stats)}</span>
+            <span className="block break-keep text-ink-3">
+              {statsLine(judge.stats)}
+            </span>
             <span className="mt-1.5 block">
               <JudgeTags judge={judge} />
             </span>
@@ -770,7 +777,7 @@ export function PublicJudgePage({
           <RulesList rules={rules} note={note} />
         </PageSection>
       )}
-      <UsedBy judgeId={judge.id} viewerId={viewerId} />
+      <UsedBy query={used} viewerId={viewerId} />
       {version?.code && (
         <PageSection
           title="代码"
