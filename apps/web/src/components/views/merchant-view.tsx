@@ -124,6 +124,7 @@ function MerchantSummary({
           tone="danger"
           icon={AlertTriangle}
           title={credentialReason(verification.reason)}
+          className="text-pretty"
         >
           {current
             ? "新红包暂时不能开放，已领取的奖励也暂停发放。"
@@ -133,7 +134,12 @@ function MerchantSummary({
       </Reveal>
       {/* How many wait is part of it: it opens once that is read. */}
       <Reveal show={Boolean(pause) && !usageQuery.isPending}>
-        <Callout tone="warning" icon={PauseCircle} title={pause?.title}>
+        <Callout
+          tone="warning"
+          icon={PauseCircle}
+          title={pause?.title}
+          className="text-pretty"
+        >
           {pausedFor === "funds" ? (
             <span className="flex flex-wrap items-center gap-x-3 gap-y-1.5">
               <span>{pause?.text}</span>

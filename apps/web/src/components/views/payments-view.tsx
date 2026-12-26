@@ -89,10 +89,14 @@ function PaymentRow({
           size={36}
         />
       }
-      title={recipient.displayName}
-      mark={
-        <span className="hidden truncate text-xs text-ink-3 @wide/window:inline">
-          @{recipient.username}
+      // Of three momo, the @用户名 tells which: with no room beside the
+      // name it goes under it, whole.
+      title={
+        <span className="flex flex-wrap items-baseline gap-x-1.5">
+          <span className="max-w-full truncate">{recipient.displayName}</span>
+          <span className="max-w-full truncate text-xs text-ink-3">
+            @{recipient.username}
+          </span>
         </span>
       }
       // A phone has room for the reason in a few words, whole; the sentence
@@ -109,19 +113,10 @@ function PaymentRow({
       at={at}
       when={
         <>
-          {/* Of three momo, the @用户名 tells which. Too long, it alone is
-              cut, the time never; with less than 4rem left for it, the time
-              goes to a line of its own. */}
-          <span className="grid grid-cols-[minmax(0,1fr)] @wide/window:hidden">
-            <span className="flex flex-wrap gap-x-2">
-              <span className="max-w-max shrink-0 grow basis-16 truncate">
-                @{recipient.username}
-              </span>
-              <span className="shrink-0">{clockLabel(at)}</span>
-            </span>
-          </span>
+          {clockLabel(at)}
+          {/* No room for it on a narrow phone, beside a day long past. */}
           <span className="hidden @wide/window:inline">
-            {clockLabel(at)} {draw ? "中奖" : "领取"}
+            {draw ? " 中奖" : " 领取"}
           </span>
         </>
       }
@@ -282,17 +277,22 @@ function PaymentStream({
  * so they are not among the ones it speaks of. Of several merchants,
  * stopped for different things (or one of them not), it only counts: each
  * has its own note under the figures. So it does while not each of them is
- * read (null).
+ * read (null). Those only waiting for their claimant, or for 转入🐟额, wait
+ * for no merchant.
  */
 function openNote(summary: AccountPaymentSummary, paying: Merchant[] | null) {
-  const { openCount, attentionCount } = summary;
+  const { openCount, attentionCount, heldCount } = summary;
   if (openCount === 0) return "没有等待发放的";
   const rest = openCount - attentionCount;
   if (rest <= 0) return `${openCount} 笔，都是发放异常`;
-  if (!paying) return `${openCount} 笔`;
-  const [first] = paying;
+  const sendable = rest > heldCount;
+  if (sendable && !paying) return `${openCount} 笔`;
+  const [first] = (sendable && paying) || [];
   const pausedFor = first ? merchantPausedFor(first) : null;
-  if (paying.some((merchant) => merchantPausedFor(merchant) !== pausedFor))
+  if (
+    sendable &&
+    paying?.some((merchant) => merchantPausedFor(merchant) !== pausedFor)
+  )
     return `${openCount} 笔`;
   const next =
     pausedFor === "funds"
@@ -309,8 +309,11 @@ function openNote(summary: AccountPaymentSummary, paying: Merchant[] | null) {
 
 /**
  * The merchants whose payments are still to go out. Read once, and again
- * only when the payments' own poll shows they moved (a payment paid, a
- * reason come or gone), a minute apart at most: no poll of its own.
+ * with the payments' own poll, a minute apart at most (no poll of its own):
+ * when that shows they moved (a payment paid, a reason come or gone), and
+ * while what was read is still to change (until when a balance is waited
+ * for is known a minute after the wait began; a 密钥 being checked) or was
+ * not read at all.
  */
 function usePayingMerchants(
   userId: string,
@@ -319,8 +322,9 @@ function usePayingMerchants(
   readAt: number,
 ) {
   const open = summary?.openCount ?? 0;
+  const ids = summary?.openMerchantIds ?? [];
   const query = useMerchants(userId, null, { enabled: open > 0, poll: false });
-  const { data, dataUpdatedAt, refetch } = query;
+  const { data, dataUpdatedAt, errorUpdatedAt, refetch } = query;
   const moved = [
     summary?.confirmedCount,
     open,
@@ -330,29 +334,45 @@ function usePayingMerchants(
       ),
     ),
   ].join(":");
+  const unsettled = data?.items.some(
+    (merchant) =>
+      ids.includes(merchant.id) &&
+      ((merchant.pausedReason === "funds" && !merchant.fundsStopAt) ||
+        merchant.credentialVerification.status === "checking"),
+  );
   const seen = useRef<string | null>(null);
   // biome-ignore lint/correctness/useExhaustiveDependencies: readAt is each read of the payments: a change too soon after the last read is taken up by a later one
   useEffect(() => {
-    if (!data || seen.current === moved) return;
-    const first = seen.current === null;
-    if (!first && Date.now() - dataUpdatedAt < 60_000) return;
-    seen.current = moved;
-    if (!first) void refetch();
-  }, [data, dataUpdatedAt, moved, readAt, refetch]);
+    const read = Math.max(dataUpdatedAt, errorUpdatedAt);
+    // Off, or on its way for the first time.
+    if (open === 0 || read === 0) return;
+    if (data && seen.current === null) seen.current = moved;
+    if (data && seen.current === moved && !unsettled) return;
+    if (Date.now() - read < 60_000) return;
+    if (data) seen.current = moved;
+    void refetch();
+  }, [
+    data,
+    dataUpdatedAt,
+    errorUpdatedAt,
+    moved,
+    open,
+    readAt,
+    refetch,
+    unsettled,
+  ]);
   const rank = { funds: 0, credentials: 1, quota: 2 } as const;
   const order = (merchant: Merchant) => {
     const pausedFor = merchantPausedFor(merchant);
     return pausedFor ? rank[pausedFor] : 3;
   };
-  const ids = summary?.openMerchantIds ?? [];
-  const paying = (data?.items ?? [])
-    .filter((merchant) => ids.includes(merchant.id))
-    .sort((a, b) => order(a) - order(b));
+  const all = [...(data?.items ?? [])].sort((a, b) => order(a) - order(b));
+  const paying = all.filter((merchant) => ids.includes(merchant.id));
   return {
+    all,
     paying,
     /** Each of them read: else what they wait for is not known. */
     known: paying.length === ids.length,
-    several: (data?.items.length ?? 0) > 1,
     /** With 刷新: they are part of what the page says. */
     reread: () => (open > 0 ? refetch() : null),
   };
@@ -365,8 +385,11 @@ function usePayingMerchants(
  */
 function useAddressSearch() {
   const router = useRouter();
-  const [typed, setTyped] = useState(
-    () => new URLSearchParams(router.state.location.searchStr).get("q") ?? "",
+  const [typed, setTyped] = useState(() =>
+    (new URLSearchParams(router.state.location.searchStr).get("q") ?? "").slice(
+      0,
+      ACCOUNT_PAYMENT_SEARCH_MAX,
+    ),
   );
   const came = useRef(typed !== "");
   const page = useRef(router.state.location.pathname);
@@ -533,11 +556,12 @@ function Payments({
                 />
               </Panel>
               {/* These follow the polls: they open and close in place. */}
-              {merchants.paying.map((merchant) => (
+              {merchants.all.map((merchant) => (
                 <MerchantPauseNote
                   key={merchant.id}
                   merchant={merchant}
-                  named={merchants.several}
+                  paying={merchants.paying.includes(merchant)}
+                  named={merchants.all.length > 1}
                 />
               ))}
               <Reveal
@@ -583,6 +607,8 @@ function Payments({
                         className="-my-1 -ml-2.5"
                         href="?filter=attention"
                         onGo={() => {
+                          // All of them, not those of a search.
+                          search.setTyped("");
                           setFilter("attention");
                           setJumped(true);
                         }}
@@ -657,7 +683,7 @@ function Payments({
                         ? "换个筛选看看。"
                         : filter === "all"
                           ? "换个用户名、昵称或业务号试试。"
-                          : "换个筛选，或者换个用户名、昵称、业务号试试。"
+                          : "换个筛选，或者改一下搜索的内容。"
                     }
                   />
                 ) : (

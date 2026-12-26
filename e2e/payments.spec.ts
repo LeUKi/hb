@@ -7,7 +7,9 @@ import type {
   MerchantList,
   MerchantPaymentDetail,
   MerchantUsage,
+  PublicActivity,
 } from "../packages/contracts/src";
+import { encodeActivityEmoji } from "../packages/contracts/src";
 import { mockSession, openApp, shown, viewer } from "./support/app";
 
 // 付款记录, 付款详情 and LDC 商户配置 (migration phase 3), mocked.
@@ -479,6 +481,110 @@ test.describe("付款记录", () => {
     );
   });
 
+  test("商户缺余额、密钥又没通过：两条都写；只剩等领取者的，不写在等商户；截止时间定下以后自己出现", async ({
+    page,
+  }) => {
+    await page.clock.install();
+    await mockSession(page, viewer);
+    const answer = {
+      ...list,
+      summary: {
+        ...list.summary,
+        openCount: 3,
+        attentionCount: 0,
+        heldCount: 0,
+        repairableCount: 0,
+        firstRepairableId: null,
+      },
+    };
+    await page.route("**/api/me/payments?**", (route) =>
+      route.fulfill({ json: answer }),
+    );
+    let reads = await mockMerchants(page, [
+      merchant({ pausedReason: "funds", credentialVerification: rejected }),
+    ]);
+    await openApp(page, "/payments");
+    await expect(page.getByText("3 笔，等商户补足余额")).toBeVisible();
+    await expect(page.getByText("发放已暂停：商户余额不足")).toBeVisible();
+    await expect(
+      page.getByText("发放已暂停：商户的 Client ID 或密钥未通过检查"),
+    ).toBeVisible();
+    // Until when is not known yet.
+    await expect(page.getByText(/前仍不足/)).toHaveCount(0);
+
+    // Known a minute after: no count of the payments moved, but it is asked.
+    await page.unroute("**/api/me/merchants");
+    reads = await mockMerchants(page, [
+      merchant({
+        pausedReason: "funds",
+        fundsStopAt: new Date(Date.now() + 52 * hour).toISOString(),
+      }),
+    ]);
+    await page.clock.runFor(80_000);
+    await expect(page.getByText(/前仍不足/)).toBeVisible();
+    // Closing, it is out of reach at once (the clock moved by hand leaves the
+    // animation behind).
+    await expect(page.getByRole("link", { name: "去更新" })).toHaveCount(0);
+    // Once known, not again.
+    await page.clock.runFor(150_000);
+    expect(reads.count).toBe(1);
+
+    // The three wait for their claimants now: no merchant's to put right.
+    answer.summary.heldCount = 3;
+    await page.clock.runFor(16_000);
+    await expect(page.getByText("3 笔，系统会继续处理")).toBeVisible();
+  });
+
+  test("从一个红包的付款记录点进一笔，返回还是这个红包的", async ({ page }) => {
+    await mockSession(page, viewer);
+    await mockPayments(page);
+    await mockMerchants(page, [merchant()]);
+    const id = "11111111-2222-4333-8444-555555555551";
+    await page.route(`**/api/me/payments/${id}`, (route) =>
+      route.fulfill({ json: detail(false) }),
+    );
+    await page.route(`**/api/activities/${activityId}**`, (route) =>
+      route.fulfill({
+        json: {
+          activity: {
+            id: activityId,
+            title: "周末红包",
+            rewardType: "ldc",
+            participationMode: "password",
+            status: "active",
+            author: {
+              id: viewer.id,
+              username: viewer.username,
+              displayName: viewer.displayName,
+              avatarUrl: null,
+            },
+            forceDedicated: false,
+            topicUrl: null,
+            openedAt: new Date(Date.now() - hour).toISOString(),
+            deadlineAt: new Date(Date.now() + hour).toISOString(),
+            quantity: { mode: "exact", total: 50, claimed: 38, remaining: 12 },
+            beforeInfo: "",
+          } satisfies PublicActivity,
+        },
+      }),
+    );
+    const records = `/🧧/${encodeActivityEmoji(activityId)}/🧾`;
+    await openApp(page, `${records}?filter=open`);
+    await page.locator("main li").getByRole("link").first().click();
+    await expect(
+      page.getByRole("heading", { name: "付给 林间" }),
+    ).toBeVisible();
+    await page.getByRole("link", { name: "‹ 付款记录" }).click();
+    await expect
+      .poll(() => decodeURI(page.url()))
+      .toMatch(new RegExp(`${records}\\?filter=open$`, "u"));
+    // Opened by itself: to all of them.
+    await openApp(page, `/payments/${id}`);
+    await expect(
+      page.getByRole("link", { name: "‹ 付款记录" }),
+    ).toHaveAttribute("href", "/payments");
+  });
+
   test("找一笔：搜索写在地址里，和筛选同时有效，结尾写找到几笔；从详情返回还在", async ({
     page,
   }) => {
@@ -539,8 +645,13 @@ test.describe("付款记录", () => {
     await box.fill("nobody");
     await expect(page.getByText("没有找到")).toBeVisible();
     await expect(
-      page.getByText("换个筛选，或者换个用户名、昵称、业务号试试。"),
+      page.getByText("换个筛选，或者改一下搜索的内容。"),
     ).toBeVisible();
+    // 查看 is for all that stopped, not those of the search.
+    await page.getByRole("link", { name: "查看" }).click();
+    await expect(box).toHaveValue("");
+    await expect(page).toHaveURL(/\/payments\?filter=attention$/);
+    await expect.poll(() => asked.at(-1)).toBe("attention:");
   });
 
   test("付款详情：重试很多次时，经过写第一次发送的时间和一共几次，处理记录把同样的几次合成一行", async ({
