@@ -227,7 +227,7 @@ test.describe("账号资料：需要处理", () => {
     });
     await openApp(page, "/me");
     await expect(section(page, "LDC 商户")).toContainText("凭证检查通过");
-    await expect(section(page, "LDC 商户")).toContainText("发放已暂停");
+    await expect(section(page, "LDC 商户")).not.toContainText("发放已暂停");
     await expect(section(page, "需要处理")).toHaveCount(0);
     await identityButton(page).click();
     await expect(
