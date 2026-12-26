@@ -16,6 +16,7 @@ import {
   type PublicActivity,
   type PublicRecipientList,
   type PublicRegistrationList,
+  type RosterPlace,
 } from "@hb/contracts";
 import { eq } from "drizzle-orm";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -1367,7 +1368,7 @@ describe("production presentation queries", () => {
     expect(recipients.items[0]).not.toHaveProperty("speedTitle");
   });
 
-  it("pages a drawn 限时开奖's winners best prize first, and the same for its sender", async () => {
+  it("pages a drawn 限时开奖's winners best prize first, the same for its sender, and tells each their place", async () => {
     // Read by time and sorted 20 at a time in the browser, the first page's
     // best was 第 1 名 until a bigger prize came with the next page.
     const timed = await create(
@@ -1380,6 +1381,9 @@ describe("production presentation queries", () => {
     );
     const entrants = await Promise.all(Array.from({ length: 25 }, actor));
     for (const user of entrants) await register(timed.id, user);
+    expect(
+      await data<RosterPlace>(`/activities/${timed.id}/place`, entrants[24]),
+    ).toEqual({ registrations: 25 });
     await refreshTimedDraw(bindings, timed.id);
     const pages = async <T extends { nextCursor: string | null }>(
       path: string,
@@ -1419,6 +1423,15 @@ describe("production presentation queries", () => {
     expect(order(managed.flatMap((page) => page.items))).toEqual(
       order(winners),
     );
+    const last = entrants.find(
+      (user) => `member_${user.id}` === winners[24]?.username,
+    );
+    expect(
+      await data<RosterPlace>(`/activities/${timed.id}/place`, last),
+    ).toMatchObject({ claims: 25 });
+    expect(
+      await data<RosterPlace>(`/activities/${timed.id}/place`, outsider),
+    ).toEqual({});
     // A cursor of the other order is refused, not read as this one's.
     const byTime = btoa(
       JSON.stringify({ time: Date.now(), id: crypto.randomUUID() }),
@@ -1725,6 +1738,7 @@ describe("D1 reads that would grow with the data (06 §12)", () => {
       await data<DiscoveryList>("/discovery/activities?status=all");
       await data<DiscoveryList>("/discovery/activities?status=all", owner);
       await data(`/me/activities/${shown.id}/statistics`, owner);
+      await data(`/activities/${shown.id}/place`, entrants[2]);
       await data<ParticipationList>("/me/participations", entrants[0]);
     });
     // A scan of a table (not of a subquery, or json_each) reads all of it.

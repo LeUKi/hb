@@ -2,6 +2,8 @@
 // behind them, kept apart from lib/points.ts so the 社区's mini app (which
 // builds its own stand-in for that file) has them too.
 
+import type { PaymentView } from "@hb/contracts";
+
 /** Why a payout of a 三方积分 did not go, in the claimant's words (§5 §9). */
 export function pointsFailureWords(
   reason: string | null,
@@ -30,6 +32,48 @@ export function pointsFailureWords(
       return "站长核对后确认本次奖励未发放，发放已终止。";
     case "unknown":
       return `尚未确认 ${system.host} 是否已收到本次发放，站长将进行核对。`;
+    default:
+      return null;
+  }
+}
+
+/**
+ * Why a payout of the sender's own 三方积分红包 is not out, as their 名单
+ * says it (docs/redesign/05-hongbao.md §7): the claimant is 对方, and what is
+ * short or no longer works is theirs. null: nothing is wrong with it.
+ */
+export function pointsSenderWords(
+  payment: Pick<PaymentView, "status" | "reason" | "resendUntil">,
+  system: { name: string; host: string },
+) {
+  if (payment.status === "reconciling")
+    return `${system.host} 刚才没有回复，稍后会再试。`;
+  if (payment.status !== "attention" && payment.status !== "failed")
+    return null;
+  switch (payment.reason) {
+    case "recipient":
+      return payment.resendUntil
+        ? `对方在 ${system.host} 还没有账户，注册后可以重新发送一次；逾期没有重新发送，这份奖励将终止发放。`
+        : `对方在 ${system.host} 没有账户，这份奖励没有发出，已终止发放。`;
+    case "insufficient":
+      return `你在 ${system.host} 的余额不足，这份奖励没有发出。`;
+    case "key_invalid":
+    case "key_removed":
+      return `你在 ${system.host} 的密钥已失效，这份奖励没有发出。`;
+    case "stopped":
+      return "红包提前结束时，这份奖励还没有发出，已终止发放。";
+    case "retired":
+      return `「${system.name}」已下架，这份奖励没有发出。`;
+    case "not_allowed":
+    case "bad_request":
+    case "conflict":
+      return `${system.host} 拒绝了这笔发放，这份奖励没有发出。`;
+    case "network":
+      return `持续无法连接 ${system.host}，这份奖励没有发出。`;
+    case "admin":
+      return "站长核对后确认这份奖励没有发出，已终止发放。";
+    case "unknown":
+      return `尚未确认 ${system.host} 是否已收到这笔发放，站长将进行核对，不会重复发放。`;
     default:
       return null;
   }

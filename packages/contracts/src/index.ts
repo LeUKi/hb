@@ -1746,6 +1746,11 @@ export type PublicRecipientList = {
   /** 手气王 / 手气亡 over the whole roster, on every page. */
   titles?: { highestClaimIds: string[]; lowestClaimIds: string[] };
 };
+/**
+ * The viewer's own place in the 名单 (from 1), whose row may be pages down:
+ * among those who claimed (or won), and among a draw's sign-ups.
+ */
+export type RosterPlace = { claims?: number; registrations?: number };
 export type PublicRegistration = PublicUserProfile & {
   id: string;
   registeredAt: string;

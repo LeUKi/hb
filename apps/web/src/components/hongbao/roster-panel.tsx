@@ -7,6 +7,7 @@ import {
   type RosterRow,
 } from "../../lib/hongbao";
 import type { useChallengers } from "../../lib/judge";
+import { pointsSenderWords } from "../../lib/points-words";
 import type { useRosterList } from "../../lib/roster";
 import { clockLabel } from "../../lib/roster-time";
 import { amountText } from "../../lib/units";
@@ -18,7 +19,9 @@ import { Segmented } from "../ui/field";
 import { Swap } from "../ui/reveal";
 import { RevealToggle } from "./password-text";
 import {
+  amountColumn,
   ChallengerList,
+  OwnRow,
   RosterHeader,
   type RosterKind,
   RosterList,
@@ -39,7 +42,13 @@ function metaLine(activity: HongbaoActivity, view: PublicView) {
   const { draw, quantity } = view;
   if (draw) {
     if (draw.registered === null) parts.push("名额不公开");
-    else parts.push(`报名 ${draw.registered} 人`, `抽 ${activity.shares} 人`);
+    else
+      parts.push(
+        `报名 ${draw.registered} 人`,
+        draw.winners === null
+          ? `抽 ${activity.shares} 人`
+          : `${draw.winners} 人中奖`,
+      );
   } else if (quantity.kind === "pool") {
     parts.push(
       `奖池还剩 ${amountText(quantity.left, activity.unit)}${quantity.share ? `（${quantity.share}）` : ""}`,
@@ -54,7 +63,7 @@ function metaLine(activity: HongbaoActivity, view: PublicView) {
     parts.push(`已领 ${quantity.taken} / ${quantity.total} 份`);
   }
   if (!(activity.mode === "fixed" && quantity.kind === "fuzzy"))
-    parts.push(amountText(activity.totalAmount, activity.unit));
+    parts.push(`共 ${amountText(activity.totalAmount, activity.unit)}`);
   parts.push(`${clockLabel(view.openedAt)} 开放`);
   return parts.join(" · ");
 }
@@ -62,11 +71,13 @@ function metaLine(activity: HongbaoActivity, view: PublicView) {
 /**
  * The line above the sender's own 名单: what the rows show only them, and
  * for a 🐟额红包 that every share went into 🐟额, said once here rather
- * than on every row (2026-12-02).
+ * than on every row (2026-12-02). 报名名单 has no payments: nothing to say
+ * there but the 口令.
  */
 function senderNote(
   participation: HongbaoActivity["participation"],
   fish: boolean,
+  kind: RosterKind,
 ) {
   const typed =
     participation === "password"
@@ -74,11 +85,38 @@ function senderNote(
       : participation === "code"
         ? "输入"
         : "";
+  if (kind === "registrations")
+    return typed
+      ? `这是你发的红包，每个人下面会多显示${typed}，只有你能看到。`
+      : null;
   if (!fish)
     return `这是你发的红包，每个人下面会多显示${typed ? `${typed}和` : ""}付款状态，只有你能看到。`;
   return typed
     ? `这是你发的红包，每个人下面会多显示${typed}，只有你能看到。领到的都已存入各自的🐟额。`
     : "这是你发的红包，领到的都已存入各自的🐟额。";
+}
+
+/**
+ * What a 模糊 红包 does not tell the others, for its sender: in the gold line
+ * only, so a screenshot of the title and the numbers under it stays as the
+ * others see it.
+ */
+function ownNote({ own }: HongbaoActivity) {
+  if (!own) return null;
+  if (own.registered !== null)
+    return `已报名 ${own.registered} 人，只有你能看到人数。`;
+  return `已领 ${own.claimed} / ${own.total} 份，只有你能看到人数。`;
+}
+
+/**
+ * The largest one share can be, known as the list opens: the column keeps
+ * its width as more rows are read. Equal shares are all the same, until a
+ * 加注 adds to them; any other is under the total.
+ */
+function largestShare(activity: HongbaoActivity) {
+  const { totalAmount } = activity;
+  const each = activity.mode === "fixed" ? activity.unitAmount : undefined;
+  return (activity.raise?.count ? "" : each) || totalAmount || each || null;
 }
 
 /** How many people a list holds, as the public counts say (none if fuzzy). */
@@ -104,6 +142,7 @@ export function RosterPanel({
   onClose,
   challengers,
   proof,
+  own,
   onPayment,
   children,
 }: {
@@ -117,6 +156,8 @@ export function RosterPanel({
   challengers?: ReturnType<typeof useChallengers>;
   /** 开奖证明's line, under the numbers. */
   proof?: ReactNode;
+  /** The viewer's own rows, shown over the list until it has read them. */
+  own?: Partial<Record<RosterKind, RosterRow>>;
   /** The sender's rows: a payment, opened. */
   onPayment?: (paymentId: string) => void;
   /** After the list (开奖证明's dialog). */
@@ -177,13 +218,31 @@ export function RosterPanel({
     // 自领: the sender's own, no payment (docs/self-claim-design.md).
     const self = row.titles.includes("self");
     if (!row.password && !payment && !self && !row.judge) return null;
+    const why =
+      payment && activity.points
+        ? pointsSenderWords(payment, activity.points)
+        : null;
     return {
       password: row.password ?? null,
       payment,
       self,
+      ...(why ? { why } : {}),
       ...(row.judge ? { judge: row.judge } : {}),
     };
   };
+
+  const note = data.author
+    ? [
+        ownNote(activity),
+        challenging
+          ? null
+          : senderNote(activity.participation, activity.fish, kind),
+      ]
+        .filter(Boolean)
+        .join("")
+    : "";
+  const ownRow = own?.[kind];
+  const passwordsShown = view.ended || code || passwordsRevealed;
 
   return (
     <>
@@ -215,9 +274,9 @@ export function RosterPanel({
           {tokens ? ` · 其中 ${tokens} 人用令牌领` : ""}
         </p>
         {proof}
-        {data.author && (
+        {note && (
           <p className="flex items-center justify-between gap-2 text-xs text-gold-ink">
-            <span>{senderNote(activity.participation, activity.fish)}</span>
+            <span>{note}</span>
             {/* 代码判定's inputs show as typed (05 §3); 口令 hide until asked. */}
             {activity.participation === "password" && !view.ended && (
               <RevealToggle
@@ -271,38 +330,59 @@ export function RosterPanel({
           />
         </div>
       )}
-      {!challenging && <RosterHeader kind={kind} unit={activity.unit.unit} />}
-      {/* The list's own scroller: its end row is watched in it. */}
-      <div className="view-scroll relative min-h-0 flex-1 overflow-y-auto overscroll-contain">
-        {/* Bars until the first batch is in (not 还没有人领取), and each
+      <div
+        className="flex min-h-0 flex-1 flex-col"
+        style={amountColumn(largestShare(activity), activity.unit)}
+      >
+        {!challenging && <RosterHeader kind={kind} unit={activity.unit.unit} />}
+        {!challenging && (
+          <OwnRow
+            key={kind}
+            row={
+              pending === null && ownRow && !rows.some((row) => row.you)
+                ? ownRow
+                : null
+            }
+            kind={kind}
+            unit={activity.unit}
+            openedAt={view.openedAt}
+            detail={data.author && ownRow ? detailOf(ownRow) : null}
+            passwordsShown={passwordsShown}
+            onPayment={onPayment}
+          />
+        )}
+        {/* The list's own scroller: its end row is watched in it. */}
+        <div className="view-scroll relative min-h-0 flex-1 overflow-y-auto overscroll-contain">
+          {/* Bars until the first batch is in (not 还没有人领取), and each
             tab's list fades in over the other's. */}
-        <Swap id={pending ?? `rows:${challenging ? "challengers" : kind}`}>
-          {pending === "loading" ? (
-            <RosterSkeleton />
-          ) : pending === "error" ? (
-            <RosterRetry onRetry={() => void source.refetch()} />
-          ) : challenging ? (
-            <ChallengerList
-              items={(challengers?.data?.pages ?? []).flatMap(
-                (one) => one.items,
-              )}
-              list={list}
-              viewer={viewer}
-            />
-          ) : (
-            <RosterList
-              rows={rows}
-              list={list}
-              kind={kind}
-              unit={activity.unit}
-              openedAt={view.openedAt}
-              done={total === null || fuzzy ? "已全部加载" : `共 ${total} 人`}
-              detailOf={data.author ? detailOf : undefined}
-              passwordsShown={view.ended || code || passwordsRevealed}
-              onPayment={onPayment}
-            />
-          )}
-        </Swap>
+          <Swap id={pending ?? `rows:${challenging ? "challengers" : kind}`}>
+            {pending === "loading" ? (
+              <RosterSkeleton />
+            ) : pending === "error" ? (
+              <RosterRetry onRetry={() => void source.refetch()} />
+            ) : challenging ? (
+              <ChallengerList
+                items={(challengers?.data?.pages ?? []).flatMap(
+                  (one) => one.items,
+                )}
+                list={list}
+                viewer={viewer}
+              />
+            ) : (
+              <RosterList
+                rows={rows}
+                list={list}
+                kind={kind}
+                unit={activity.unit}
+                openedAt={view.openedAt}
+                done={total === null || fuzzy ? "已全部加载" : `共 ${total} 人`}
+                detailOf={data.author ? detailOf : undefined}
+                passwordsShown={passwordsShown}
+                onPayment={onPayment}
+              />
+            )}
+          </Swap>
+        </div>
       </div>
       {children}
     </>

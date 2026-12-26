@@ -30,6 +30,7 @@ const author: MockUser = {
   avatarUrl: null,
   isAdmin: false,
 };
+const phone = { width: 390, height: 844 };
 const openedMs = Date.now() - 60 * 60_000;
 const at = (index: number) => new Date(openedMs + index * 1000).toISOString();
 
@@ -317,6 +318,18 @@ async function mockPanels(page: Page, options: Options) {
   return state;
 }
 
+const summary = (
+  change: Partial<ActivityPayoutSummary> = {},
+): ActivityPayoutSummary => ({
+  confirmed: { count: 23, amount: "261.44" },
+  open: { count: 0, amount: "0.00" },
+  failed: { count: 0, amount: "0.00" },
+  moving: 0,
+  claimed: 23,
+  registered: null,
+  ...change,
+});
+
 const draw = (
   state: "waiting" | "completed",
   registered: number,
@@ -353,6 +366,47 @@ const openRoster = async (page: Page, name: RegExp) => {
 };
 
 test.describe("名单", () => {
+  test("自己在第 91 个：我的结果有手气王；名单里先固定显示自己的位置，滑到那一行就收起", async ({
+    page,
+  }) => {
+    const state = await mockPanels(page, {
+      who: viewer,
+      count: 100,
+      own: 90,
+      amountOf: (index) => (index === 90 ? "88.00" : "1.00"),
+      titles: { highestClaimIds: ["claim-mine"], lowestClaimIds: [] },
+      place: { claims: 91 },
+      activity: {
+        status: "ended",
+        quantity: { mode: "exact", total: 100, claimed: 100, remaining: 0 },
+      },
+    });
+    await openApp(page, path);
+    await expect(
+      page.locator("[data-hb-part=result]").getByText("手气王"),
+    ).toBeVisible();
+    // Only the 名单 asks for a place.
+    expect(state.reads.place).toBe(0);
+    const roster = await openRoster(page, /领取名单/);
+    const own = roster.getByRole("region", { name: "你在名单里的位置" });
+    await expect(own).toContainText("第91位");
+    await expect(own).toContainText(viewer.displayName);
+    await expect(own).toContainText("88.00");
+    const list = roster.locator(".view-scroll");
+    const row = roster
+      .getByRole("listitem")
+      .filter({ hasText: viewer.displayName });
+    // 20 more each time the end nears.
+    await expect(async () => {
+      await list.evaluate((element) =>
+        element.scrollTo(0, element.scrollHeight),
+      );
+      await expect(row).toBeAttached({ timeout: 300 });
+    }).toPass();
+    await expect(own).toHaveCount(0);
+    expect(state.reads.place).toBe(1);
+  });
+
   test("中奖名单：第 21 个以后接着前面的名次，不按读到的重新排", async ({
     page,
   }) => {
@@ -384,6 +438,127 @@ test.describe("名单", () => {
     await expect(rows).toHaveCount(25);
     await expect(rows.nth(20)).toContainText("第21位");
     await expect(rows.nth(20)).toContainText("30.00");
+  });
+
+  test("1,000 以上的金额：手机上不超出弹窗，也不超出表头单位的右边", async ({
+    page,
+  }) => {
+    await page.setViewportSize(phone);
+    await mockPanels(page, {
+      who: null,
+      amountOf: (index) => (index % 2 ? "120.00" : "20000.00"),
+      activity: {
+        reward: {
+          mode: "random",
+          totalAmount: "250000.00",
+          count: 50,
+          algorithm: "double_mean_v1",
+        },
+      },
+    });
+    await openApp(page, path);
+    const roster = await openRoster(page, /领取名单/);
+    await expect(roster.getByText("20,000.00").first()).toBeVisible();
+    // Settled: the dialog grows in.
+    await page.waitForTimeout(600);
+    const edges = await roster.evaluate((dialog) => {
+      const right = (element: Element) => {
+        const range = document.createRange();
+        range.selectNodeContents(element);
+        return range.getBoundingClientRect().right;
+      };
+      const texts = [...dialog.querySelectorAll("span")].filter(
+        (element) => element.children.length <= 1,
+      );
+      const unit = texts.find((element) => element.textContent === "LDC");
+      return {
+        dialog: dialog.getBoundingClientRect().right,
+        unit: unit ? right(unit) : 0,
+        amounts: texts
+          .filter((element) =>
+            /^(20,000|120)\.00/.test(element.textContent ?? ""),
+          )
+          .map((element) => {
+            const text = element.firstChild;
+            if (!text) return 0;
+            const range = document.createRange();
+            range.selectNode(text);
+            return range.getBoundingClientRect().right;
+          }),
+      };
+    });
+    expect(edges.amounts.length).toBeGreaterThan(10);
+    for (const edge of edges.amounts) {
+      expect(edge).toBeLessThanOrEqual(edges.unit + 1);
+      expect(edge).toBeLessThan(edges.dialog);
+    }
+  });
+
+  test("红包作者：长口令隐藏时没有 ⌄，显示后能展开全文，再隐藏就收起", async ({
+    page,
+  }) => {
+    await page.setViewportSize(phone);
+    const long = "口令藏在帖子一楼最后一句话里面的那几个字";
+    await mockPanels(page, {
+      who: author,
+      passwords: [long, "短口令"],
+      payouts: summary(),
+    });
+    await openApp(page, path);
+    const roster = await openRoster(page, /领取名单/);
+    const row = roster.getByRole("listitem").first();
+    const open = row.getByRole("button", { name: "展开完整的口令" });
+    await expect(row).toContainText("口令");
+    await expect(open).toHaveCount(0);
+    const eye = roster.getByRole("button", { name: "显示名单里的口令" });
+    await eye.click();
+    await expect(open).toBeVisible();
+    await expect(
+      roster
+        .getByRole("listitem")
+        .nth(1)
+        .getByRole("button", { name: "展开完整的口令" }),
+    ).toHaveCount(0);
+    const text = row.getByText(long, { exact: true });
+    const cut = () =>
+      text.evaluate((element) => element.scrollWidth > element.clientWidth);
+    await expect(text).toBeVisible();
+    expect(await cut()).toBe(true);
+    await open.click();
+    await expect(row.getByRole("button", { name: "收起口令" })).toBeVisible();
+    expect(await cut()).toBe(false);
+    await eye.click();
+    await expect(row.getByRole("button", { name: /口令/ })).toHaveCount(0);
+    await eye.click();
+    await expect(open).toHaveAttribute("aria-expanded", "false");
+  });
+
+  test("红包作者看报名名单：只说多显示口令，不说付款状态；不用口令的没有这一行", async ({
+    page,
+  }) => {
+    await mockPanels(page, {
+      who: author,
+      passwords: ["周末口令2026"],
+      activity: draw("waiting", 23),
+    });
+    await openApp(page, path);
+    const roster = await openRoster(page, /报名名单/);
+    await expect(
+      roster.getByText(
+        "这是你发的红包，每个人下面会多显示口令，只有你能看到。",
+        { exact: true },
+      ),
+    ).toBeVisible();
+    await expect(
+      roster.getByText(/^报名 23 人 · 抽 5 人 · 共 500\.00 LDC/),
+    ).toBeVisible();
+    await mockPanels(page, { who: author, activity: draw("waiting", 23) });
+    await openApp(page, path);
+    const direct = await openRoster(page, /报名名单/);
+    await expect(direct.getByText("领取者0")).toBeVisible();
+    await expect(
+      direct.getByText("这是你发的红包", { exact: false }),
+    ).toHaveCount(0);
   });
 });
 
