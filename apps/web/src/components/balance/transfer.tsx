@@ -1,16 +1,17 @@
 import {
-  amountToMinor,
   BALANCE_LIMITS,
   type BalanceCheckout,
   type BalanceTransfer,
+  type BalanceTransferDetail,
+  type BalanceTransferParty,
   type CheckoutBlock,
   type CreateCheckoutInput,
   type CreateTransferInput,
   checkoutReceipts,
   type TransferDestination,
 } from "@hb/contracts";
-import { useNavigate } from "@tanstack/react-router";
-import { ArrowRightLeft, ChevronRight, Store, Wallet } from "lucide-react";
+import { useNavigate, useRouter } from "@tanstack/react-router";
+import { Coffee, Package, Store, Wallet } from "lucide-react";
 import {
   type ReactNode,
   useEffect,
@@ -29,23 +30,29 @@ import {
   useTransferActions,
   writeFailureText,
 } from "../../lib/balance";
-import { clockSeconds } from "../../lib/roster-time";
+import { clockSeconds, fullTime } from "../../lib/roster-time";
 import type { SessionUser } from "../../lib/session";
+import { MoneyRow, RowIcon } from "../page/money-row";
 import { ListSkeleton, ResultError } from "../page/page-state";
 import { ConfirmDialog } from "../shell/confirm-dialog";
 import { Avatar } from "../ui/avatar";
 import { Button } from "../ui/button";
+import { MoreLink } from "../ui/button-link";
 import { CopyButton } from "../ui/copy-button";
 import { ChoiceCards, Field, TextInput } from "../ui/field";
 import { Fish, fishText } from "../ui/fish";
 import { MorphLabel } from "../ui/morph-label";
 import { PersonLine } from "../ui/person-line";
-import { ListItem, Reveal, Swap } from "../ui/reveal";
-import { radius, Squircle } from "../ui/squircle";
+import { Reveal, Swap } from "../ui/reveal";
 import { StatusChip } from "../ui/status-chip";
 import { useSettled } from "../views/admin/admin-frame";
-import { withdrawalWaitText } from "../views/balance-withdrawal-view";
 import { PlusBadge } from "./plus";
+import {
+  checkoutState,
+  typedMinor,
+  withdrawalWaitText,
+  withdrawalWhen,
+} from "./states";
 
 // 转账 (docs/balance-design.md §16): from 🐟额 to someone who has been
 // here, to their 🐟额 at once or to their Credit account (a 转出 to them);
@@ -69,17 +76,6 @@ const notSentText = {
   self_payment: "这个 Credit 账户是本站发 LDC 用的账户，不能发给它。",
   configuration: "本站在 Credit 站的设置出了问题，请稍后再试。",
   validation: "Credit 站没有接受这个数量，换个数量再试。",
-} as const;
-
-export const checkoutStatusText = {
-  pending: "待确认",
-  unpaid: "未完成",
-  paid: "已付款",
-} as const;
-export const checkoutStatusTone = {
-  pending: "warning",
-  unpaid: "neutral",
-  paid: "success",
 } as const;
 
 const checkoutBlockText: Record<CheckoutBlock, string> = {
@@ -106,67 +102,51 @@ export function CheckoutReceipts({ minor }: { minor: number | null }) {
   );
 }
 
-/** A 转账 to 对方的收银台 in its payer's 明细: it opens its own page. */
+/**
+ * A 转账 to 对方的收银台 in its payer's 明细: it opens its own page. Said
+ * there that it is LDC of theirs, never 🐟额's.
+ */
 export function CheckoutRow({ checkout }: { checkout: BalanceCheckout }) {
   const navigate = useNavigate();
-  const who = `付给 @${checkout.counterpart.username} 的收银台`;
+  const { counterpart } = checkout;
   return (
-    <ListItem>
-      <Squircle radius={radius.row}>
-        <button
-          type="button"
-          onClick={() =>
-            void navigate({
-              to: "/balance/pay/$checkoutId",
-              params: { checkoutId: checkout.id },
-            })
-          }
-          className="flex w-full items-center gap-3 px-3 py-2.5 text-left transition-colors hover:bg-fill-2"
-        >
-          <ArrowRightLeft
-            className="size-[18px] shrink-0 text-ink-3"
-            aria-hidden="true"
-          />
-          <span className="grid min-w-0 flex-1 gap-0.5">
-            <span className="truncate text-sm font-medium text-ink">
-              {checkout.remark ? `${who} · ${checkout.remark}` : who}
-            </span>
-            <span className="truncate text-xs text-ink-3 tabular-nums">
-              {clockSeconds(checkout.createdAt)} · 不经过🐟额
-            </span>
-          </span>
-          <span className="grid shrink-0 justify-items-end gap-1">
-            <span
-              className={
-                checkout.status === "paid"
-                  ? "text-sm text-ink tabular-nums"
-                  : "text-sm text-ink-3 tabular-nums"
-              }
-            >
-              −{fishText(checkout.amountMinor)} LDC
-            </span>
-            <StatusChip tone={checkoutStatusTone[checkout.status]}>
-              {checkoutStatusText[checkout.status]}
-            </StatusChip>
-          </span>
-          <ChevronRight
-            className="size-4 shrink-0 text-ink-3"
-            aria-hidden="true"
-          />
-        </button>
-      </Squircle>
-    </ListItem>
+    <MoneyRow
+      lead={<PartyAvatar party={counterpart} />}
+      title="付到对方的收银台"
+      line={[`@${counterpart.username}`, "不经过🐟额", checkout.remark]
+        .filter(Boolean)
+        .join(" · ")}
+      at={checkout.createdAt}
+      amount={`−${fishText(checkout.amountMinor)} LDC`}
+      amountTone={checkout.status === "paid" ? "ink" : "quiet"}
+      status={checkoutState(checkout)}
+      href={`/balance/pay/${checkout.id}`}
+      onGo={() =>
+        void navigate({
+          to: "/balance/pay/$checkoutId",
+          params: { checkoutId: checkout.id },
+        })
+      }
+    />
   );
 }
 
-/** 转给 @xxx（Credit）· 备注, or @xxx 转来 · 备注. */
+function PartyAvatar({ party }: { party: BalanceTransferParty }) {
+  return <Avatar name={party.displayName} src={party.avatarUrl} size={36} />;
+}
+
+/**
+ * What a 转账 was, before who it was with: the list and the detail's title
+ * say it the same way. A 打赏 or an 额度包 is known by its own record
+ * (`purpose`), not by a 备注 anyone can write.
+ */
 function transferTitle(transfer: BalanceTransfer) {
-  const who = `@${transfer.counterpart.username}`;
-  const head =
-    transfer.direction === "out"
-      ? `转给 ${who}${transfer.destination === "credit" ? "（Credit）" : ""}`
-      : `${who} 转来`;
-  return transfer.remark ? `${head} · ${transfer.remark}` : head;
+  const out = transfer.direction === "out";
+  if (transfer.purpose === "tip") return out ? "打赏" : "收到打赏";
+  if (transfer.purpose === "share_pack")
+    return `${out ? "买" : "卖出"}额度包 ${(transfer.shares ?? 0).toLocaleString("en-US")} 份`;
+  if (!out) return "收到转账";
+  return transfer.destination === "credit" ? "转账到 Credit 账户" : "转账";
 }
 
 /** A 转账 in 明细: a row opens it. */
@@ -177,64 +157,53 @@ export function TransferRow({
   transfer: BalanceTransfer;
   onOpen: (id: string) => void;
 }) {
-  const minor =
-    transfer.direction === "out" ? -transfer.amountMinor : transfer.amountMinor;
-  const credit = transfer.destination === "credit";
+  const out = transfer.direction === "out";
+  const who = `@${transfer.counterpart.username}`;
+  const when = withdrawalWhen(transfer.createdAt, transfer.withdrawal);
   return (
-    <ListItem>
-      <Squircle radius={radius.row}>
-        <button
-          type="button"
-          onClick={() => onOpen(transfer.id)}
-          className="flex w-full items-center gap-3 px-3 py-2.5 text-left transition-colors hover:bg-fill-2"
-        >
-          <ArrowRightLeft
-            className="size-[18px] shrink-0 text-ink-3"
-            aria-hidden="true"
-          />
-          <span className="grid min-w-0 flex-1 gap-0.5">
-            <span className="truncate text-sm font-medium text-ink">
-              {transferTitle(transfer)}
-            </span>
-            <span className="truncate text-xs text-ink-3 tabular-nums">
-              {clockSeconds(transfer.createdAt)}
-              {transfer.apiKeyName && ` · 密钥「${transfer.apiKeyName}」`}
-            </span>
-          </span>
-          <span className="grid shrink-0 justify-items-end gap-1">
-            <Fish
-              minor={minor}
-              signed
-              className={
-                transfer.status === "sent"
-                  ? "text-sm text-ink"
-                  : "text-sm text-ink-3"
-              }
-            />
-            {credit && (
-              <StatusChip tone={transferStatusTone[transfer.status]}>
-                {transferStatusText[transfer.status]}
-              </StatusChip>
-            )}
-          </span>
-          <ChevronRight
-            className="size-4 shrink-0 text-ink-3"
-            aria-hidden="true"
-          />
-        </button>
-      </Squircle>
-    </ListItem>
+    <MoneyRow
+      lead={
+        transfer.purpose === "tip" ? (
+          <RowIcon icon={Coffee} />
+        ) : transfer.purpose === "share_pack" ? (
+          <RowIcon icon={Package} />
+        ) : (
+          <PartyAvatar party={transfer.counterpart} />
+        )
+      }
+      title={transferTitle(transfer)}
+      line={
+        transfer.purpose === "tip"
+          ? who
+          : transfer.purpose === "share_pack"
+            ? // Bought from the site: whose account it went to says nothing.
+              out
+              ? undefined
+              : who
+            : [who, transfer.remark].filter(Boolean).join(" · ")
+      }
+      at={transfer.createdAt}
+      when={
+        transfer.apiKeyName ? `${when} · 密钥「${transfer.apiKeyName}」` : when
+      }
+      amount={
+        <Fish
+          minor={out ? -transfer.amountMinor : transfer.amountMinor}
+          signed
+        />
+      }
+      amountTone={transfer.status === "sent" ? "ink" : "quiet"}
+      status={
+        transfer.destination === "credit"
+          ? {
+              text: transferStatusText[transfer.status],
+              tone: transferStatusTone[transfer.status],
+            }
+          : null
+      }
+      onOpen={() => onOpen(transfer.id)}
+    />
   );
-}
-
-/** Cents from what was typed, or null while it is not an amount yet. */
-function typedMinor(value: string) {
-  if (!/^\d{1,7}(\.\d{0,2})?$/.test(value.trim())) return null;
-  try {
-    return amountToMinor(value.trim().replace(/\.$/, ""));
-  } catch {
-    return null;
-  }
 }
 
 /**
@@ -744,7 +713,10 @@ export function TransferDialog({
   );
 }
 
-/** One 转账 opened from 明细: everything about it, and how it is going. */
+/**
+ * One 转账 opened from 明细: everything about it, and how it is going. A
+ * 打赏 has its 留言, and the way to 我的打赏 where it is with the others.
+ */
 export function TransferDetailDialog({
   user,
   id,
@@ -754,6 +726,7 @@ export function TransferDetailDialog({
   id: string | null;
   onClose: () => void;
 }) {
+  const router = useRouter();
   const kept = useRef<string | null>(null);
   if (id) kept.current = id;
   const query = useTransfer(user.id, kept.current);
@@ -764,103 +737,10 @@ export function TransferDetailDialog({
   const missing =
     query.error instanceof ActivityRequestError && query.error.status === 404;
   const failed = !transfer && !missing && query.isError && !query.isFetching;
-  const out = transfer?.direction === "out";
-  const lines: { label: string; value: ReactNode }[] = transfer
-    ? [
-        {
-          label: out ? "转给" : "来自",
-          value: (
-            <span className="flex flex-wrap items-center gap-x-2">
-              <Avatar
-                name={transfer.counterpart.displayName}
-                src={transfer.counterpart.avatarUrl}
-                size={20}
-              />
-              {transfer.counterpart.displayName} @
-              {transfer.counterpart.username}
-              <span className="text-xs text-ink-3">
-                数字 ID {transfer.counterpart.userId}
-              </span>
-            </span>
-          ),
-        },
-        {
-          label: "数量",
-          value: (
-            <Fish
-              minor={out ? -transfer.amountMinor : transfer.amountMinor}
-              signed
-            />
-          ),
-        },
-        {
-          label: "到哪",
-          value:
-            transfer.destination === "credit"
-              ? `${out ? "对方" : "你"}的 Credit 账户`
-              : `${out ? "对方" : "你"}的🐟额`,
-        },
-        ...(transfer.destination === "credit"
-          ? [
-              {
-                label: "状态",
-                value: (
-                  <span className="grid gap-1">
-                    <StatusChip tone={transferStatusTone[transfer.status]}>
-                      {transferStatusText[transfer.status]}
-                    </StatusChip>
-                    {transfer.status === "sending" && transfer.withdrawal && (
-                      <span className="text-xs text-ink-3">
-                        {withdrawalWaitText(transfer.withdrawal)}
-                      </span>
-                    )}
-                    {transfer.status === "not_sent" && (
-                      <span className="text-xs text-ink-3">
-                        发放失败，🐟 已退回你的🐟额。
-                        {transfer.withdrawal?.failure
-                          ? notSentText[transfer.withdrawal.failure]
-                          : ""}
-                      </span>
-                    )}
-                  </span>
-                ),
-              },
-            ]
-          : []),
-        { label: "备注", value: transfer.remark ?? "未填写" },
-        ...(out
-          ? [
-              {
-                label: "从哪转",
-                value: transfer.apiKeyName
-                  ? `密钥「${transfer.apiKeyName}」`
-                  : "网页",
-              },
-            ]
-          : []),
-        {
-          label: "编号",
-          value: (
-            <span className="flex items-center gap-1">
-              <span className="truncate font-mono text-xs">{transfer.id}</span>
-              <CopyButton value={transfer.id} label="编号" />
-            </span>
-          ),
-        },
-        ...(transfer.outTransferNo
-          ? [
-              {
-                label: "转账单号",
-                value: (
-                  <span className="font-mono text-xs">
-                    {transfer.outTransferNo}
-                  </span>
-                ),
-              },
-            ]
-          : []),
-      ]
-    : [];
+  const tips =
+    transfer?.purpose === "tip"
+      ? `/tips?${transfer.direction === "out" ? "tab=out&" : ""}range=all&method=balance`
+      : null;
   return (
     <ConfirmDialog
       open={id !== null}
@@ -870,24 +750,43 @@ export function TransferDetailDialog({
       }}
       title={transfer ? transferTitle(transfer) : "转账"}
       text={
-        transfer
-          ? clockSeconds(transfer.createdAt)
-          : missing
-            ? "没有找到这笔转账。"
-            : failed
-              ? ""
-              : "正在读取…"
+        transfer ? (
+          <span title={fullTime(transfer.createdAt)}>
+            {clockSeconds(transfer.createdAt)}
+          </span>
+        ) : missing ? (
+          "没有找到这笔转账。"
+        ) : failed ? (
+          ""
+        ) : (
+          "正在读取…"
+        )
       }
-      actions={<Button onClick={onClose}>关闭</Button>}
+      actions={
+        <>
+          {tips && (
+            <MoreLink
+              href={tips}
+              onGo={() => void router.navigate({ href: tips })}
+              className="mr-auto -ml-2.5 self-center"
+            >
+              我的打赏
+            </MoreLink>
+          )}
+          <Button onClick={onClose}>关闭</Button>
+        </>
+      }
     >
       {!missing && (
         <Swap id={transfer ? "transfer" : failed ? "failed" : "wait"}>
           {transfer ? (
             <dl className="grid grid-cols-[max-content_minmax(0,1fr)] gap-x-4 gap-y-2 text-sm">
-              {lines.map((line) => (
+              {transferLines(transfer).map((line) => (
                 <div key={line.label} className="contents">
                   <dt className="text-ink-3">{line.label}</dt>
-                  <dd className="min-w-0 text-ink">{line.value}</dd>
+                  <dd className="min-w-0 text-ink [overflow-wrap:anywhere]">
+                    {line.value}
+                  </dd>
                 </div>
               ))}
             </dl>
@@ -900,4 +799,109 @@ export function TransferDetailDialog({
       )}
     </ConfirmDialog>
   );
+}
+
+/** What the dialog says of one, a line each; nothing left blank. */
+function transferLines(transfer: BalanceTransferDetail) {
+  const out = transfer.direction === "out";
+  // One of its own, not what a 打赏 or an 额度包 was paid with: their 备注
+  // and way of sending were the site's to write.
+  const plain = transfer.purpose === "transfer";
+  const lines: { label: string; value: ReactNode }[] = [
+    {
+      label: out ? "转给" : "来自",
+      value: (
+        <span className="flex flex-wrap items-center gap-x-2">
+          <Avatar
+            name={transfer.counterpart.displayName}
+            src={transfer.counterpart.avatarUrl}
+            size={20}
+          />
+          {transfer.counterpart.displayName} @{transfer.counterpart.username}
+          <span className="text-xs text-ink-3">
+            数字 ID {transfer.counterpart.userId}
+          </span>
+        </span>
+      ),
+    },
+    {
+      label: "数量",
+      value: (
+        <Fish
+          minor={out ? -transfer.amountMinor : transfer.amountMinor}
+          signed
+        />
+      ),
+    },
+    {
+      label: "到哪",
+      value:
+        transfer.destination === "credit"
+          ? `${out ? "对方" : "你"}的 Credit 账户`
+          : `${out ? "对方" : "你"}的🐟额`,
+    },
+  ];
+  if (transfer.destination === "credit")
+    lines.push({
+      label: "状态",
+      value: (
+        <span className="grid justify-items-start gap-1">
+          <StatusChip tone={transferStatusTone[transfer.status]}>
+            {transferStatusText[transfer.status]}
+          </StatusChip>
+          {transfer.status === "sending" && transfer.withdrawal && (
+            <span className="text-xs text-ink-3">
+              {withdrawalWaitText(transfer.withdrawal)}
+            </span>
+          )}
+          {transfer.status === "not_sent" && (
+            <span className="text-xs text-ink-3">
+              发放失败，🐟 已退回你的🐟额。
+              {transfer.withdrawal?.failure
+                ? notSentText[transfer.withdrawal.failure]
+                : ""}
+            </span>
+          )}
+        </span>
+      ),
+    });
+  if (plain && transfer.remark)
+    lines.push({ label: "备注", value: transfer.remark });
+  if (transfer.tip)
+    lines.push({
+      label: "留言",
+      value: transfer.tip.message ? (
+        <span className="whitespace-pre-line">
+          {transfer.tip.message}
+          {/* Hidden from the card's others; both sides of it still read it. */}
+          {transfer.tip.messageHidden && (
+            <span className="text-ink-3">（已隐藏）</span>
+          )}
+        </span>
+      ) : (
+        <span className="text-ink-3">没有留言</span>
+      ),
+    });
+  if (plain && out)
+    lines.push({
+      label: "从哪转",
+      value: transfer.apiKeyName ? `密钥「${transfer.apiKeyName}」` : "网页",
+    });
+  lines.push({
+    label: "编号",
+    value: (
+      <span className="flex items-center gap-1">
+        <span className="truncate font-mono text-xs">{transfer.id}</span>
+        <CopyButton value={transfer.id} label="编号" />
+      </span>
+    ),
+  });
+  if (transfer.outTransferNo)
+    lines.push({
+      label: "转账单号",
+      value: (
+        <span className="font-mono text-xs">{transfer.outTransferNo}</span>
+      ),
+    });
+  return lines;
 }

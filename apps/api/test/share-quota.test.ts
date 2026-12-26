@@ -394,6 +394,20 @@ describe("额度包", () => {
     expect((await account(owner)).availableMinor).toBe(500);
     const records = await listRecords(bindings, author.id, "transfer");
     expect(JSON.stringify(records)).toContain("发红包的额度包 12 份");
+    // Known for one by the 额度包 itself, on either side of it.
+    for (const [who, direction] of [
+      [author.id, "out"],
+      [owner.id, "in"],
+    ] as const)
+      expect((await listRecords(bindings, who, "transfer")).items).toEqual([
+        expect.objectContaining({
+          transfer: expect.objectContaining({
+            direction,
+            purpose: "share_pack",
+            shares: 12,
+          }),
+        }),
+      ]);
     const big = await opened(author, money(18));
     const after = await quota();
     // The weeks one can time a 红包 for: 5, or 6 late in a week.

@@ -145,7 +145,7 @@ export const tipsChapters: HelpChapter[] = [
               开通🐟额 PLUS
               的人可以用自己的🐟额打赏你，不用输密码，当场存进你的🐟额；你不用开通
               PLUS。它在<HelpLink to="/balance">🐟额</HelpLink>
-              明细里是一笔转账，写着“@对方 转来 · 打赏”，在我的打赏里数额写 🐟。
+              明细里写着“收到打赏”，在我的打赏里数额写 🐟。
             </p>
             <p>
               收到的🐟和别的🐟一样，可以发🐟额红包，也可以

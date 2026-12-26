@@ -1,4 +1,3 @@
-import type { BalanceCheckout } from "@hb/contracts";
 import { ExternalLink, RotateCw } from "lucide-react";
 import { useState } from "react";
 import { ActivityRequestError, failureText } from "../../lib/activities";
@@ -7,14 +6,10 @@ import {
   useCheckout,
   useCheckoutActions,
 } from "../../lib/balance";
-import type { PaymentStep } from "../../lib/payments";
 import { clockSeconds, fullTime } from "../../lib/roster-time";
 import { type SessionUser, useSessionUser } from "../../lib/session";
-import {
-  CheckoutReceipts,
-  checkoutStatusText,
-  checkoutStatusTone,
-} from "../balance/transfer";
+import { checkoutState, checkoutSteps } from "../balance/states";
+import { CheckoutReceipts } from "../balance/transfer";
 import { InfoList, Page, PageHeader, PageSection, Panel } from "../page/page";
 import { PageLoad, queryLoad } from "../page/page-state";
 import { Button } from "../ui/button";
@@ -25,38 +20,6 @@ import { Reveal } from "../ui/reveal";
 import { StatusChip } from "../ui/status-chip";
 import { MessageView } from "./message-view";
 import { Timeline } from "./payment-view";
-
-/** What a 转账 to 对方的收银台 has been through, oldest first. */
-function checkoutSteps(checkout: BalanceCheckout): PaymentStep[] {
-  const steps: PaymentStep[] = [
-    {
-      at: checkout.createdAt,
-      title: "在本站下单",
-      detail: `付给 @${checkout.counterpart.username} 的收银台 ${fishText(checkout.amountMinor)} LDC`,
-      tone: "done",
-    },
-  ];
-  if (checkout.status === "paid" && checkout.paidAt !== null)
-    steps.push({
-      at: checkout.paidAt,
-      title: "已付款",
-      detail: "Credit 站确认付款成功",
-      tone: "done",
-    });
-  else if (checkout.status === "unpaid")
-    steps.push({
-      at: checkout.lastCheckedAt ?? checkout.payableUntil,
-      title: "没有查到付款",
-      tone: "warn",
-    });
-  else
-    steps.push({
-      at: checkout.lastCheckedAt ?? checkout.createdAt,
-      title: "等你在 Credit 站确认",
-      tone: "now",
-    });
-  return steps;
-}
 
 /**
  * One 转账 to 对方的收银台 (/balance/pay/<编号>, balance-design §16): where
@@ -112,8 +75,8 @@ function Checkout({ user, id }: { user: SessionUser; id: string }) {
               <p className="text-2xl font-semibold text-ink tabular-nums">
                 {fishText(checkout.amountMinor)} LDC
               </p>
-              <StatusChip tone={checkoutStatusTone[checkout.status]} dot>
-                {checkoutStatusText[checkout.status]}
+              <StatusChip tone={checkoutState(checkout).tone} dot>
+                {checkoutState(checkout).text}
               </StatusChip>
             </div>
             <p role="status" className="text-sm text-ink-2">

@@ -2,8 +2,13 @@ import type { BalanceWithdrawal } from "@hb/contracts";
 import { ActivityRequestError } from "../../lib/activities";
 import { useWithdrawal } from "../../lib/balance";
 import type { PaymentStep } from "../../lib/payments";
-import { clockLabel, clockSeconds, fullTime } from "../../lib/roster-time";
+import { clockSeconds, fullTime } from "../../lib/roster-time";
 import { type SessionUser, useSessionUser } from "../../lib/session";
+import {
+  withdrawalStatusText,
+  withdrawalStatusTone,
+  withdrawalWaitText,
+} from "../balance/states";
 import { InfoList, Page, PageHeader, PageSection, Panel } from "../page/page";
 import { PageLoad, queryLoad } from "../page/page-state";
 import { CopyButton } from "../ui/copy-button";
@@ -13,36 +18,8 @@ import { StatusChip } from "../ui/status-chip";
 import { MessageView } from "./message-view";
 import { Timeline } from "./payment-view";
 
-export const withdrawalStatusText = {
-  sending: "发放中",
-  sent: "已发放",
-  failed: "转出失败",
-} as const;
-export const withdrawalStatusTone = {
-  sending: "warning",
-  sent: "success",
-  failed: "neutral",
-} as const;
-
-/** Why one is still 发放中, in the person's words. */
-export function withdrawalWaitText(withdrawal: BalanceWithdrawal) {
-  switch (withdrawal.wait) {
-    case "quota":
-      return withdrawal.resumeAt
-        ? `平台今天的额度用完了，${clockLabel(withdrawal.resumeAt)} 后继续发。`
-        : "平台今天的额度用完了，0 点后继续发。";
-    case "funds":
-      return "本站的 LDC 暂时不够，站长补足后接着发。";
-    case "credentials":
-      return "本站在 Credit 站的密钥要重新检查，通过后接着发。";
-    case "checking":
-      return "正在向 Credit 站确认…";
-    case "attention":
-      return "Credit 站的回复和这笔转出对不上，站长会核对。🐟 仍在转出中。";
-    default:
-      return "排队发放，通常几秒内就发出。";
-  }
-}
+// 网站管理's 🐟额 lists use the same words.
+export { withdrawalStatusText, withdrawalStatusTone };
 
 const failureText = {
   recipient:

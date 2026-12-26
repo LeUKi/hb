@@ -66,6 +66,37 @@ function topup(extra: Partial<BalanceTopup> = {}): BalanceTopup {
   };
 }
 
+const friend = {
+  userId: "200",
+  username: "Friend",
+  displayName: "新朋友",
+  avatarUrl: null,
+};
+
+function transfer(extra: Partial<BalanceTransfer> = {}): BalanceTransfer {
+  return {
+    id: "22222222-3333-4444-8555-666666666666",
+    direction: "out",
+    destination: "balance",
+    purpose: "transfer",
+    shares: null,
+    amountMinor: 1000,
+    remark: null,
+    counterpart: friend,
+    apiKeyName: null,
+    outTransferNo: null,
+    status: "sent",
+    withdrawal: null,
+    createdAt: Date.now() - 60_000,
+    ...extra,
+  };
+}
+
+const transferRecord = (extra: Partial<BalanceTransfer> = {}) => {
+  const item = transfer(extra);
+  return { type: "transfer", createdAt: item.createdAt, transfer: item };
+};
+
 const plusFeatures = [
   { name: "转入", text: "把 Credit 的 LDC 转进🐟额" },
   { name: "转账", text: "转给别人的🐟额或 Credit 账户" },
@@ -674,11 +705,174 @@ test.describe("🐟额", () => {
     const read = page.waitForRequest(/\/api\/me\/balance\?.*filter=hongbao/);
     await openApp(page, "/balance?filter=hongbao");
     await read;
-    const row = page.getByRole("button", { name: /奖励转入「周末红包」/ });
+    const row = page.getByRole("link", { name: /奖励转入 周末红包/ });
     await expect(row).toBeVisible();
     await expect(row).toContainText("+15.98");
+    // A link of its own, to open in another tab too.
+    await expect(row).toHaveAttribute(
+      "href",
+      `/🧧/${encodeActivityEmoji(activityId)}`,
+    );
     await row.click();
     await expectPath(page, `/🧧/${encodeActivityEmoji(activityId)}`);
+  });
+
+  test("明细：先写做了什么，再写对方和备注；打赏和额度包按记录认，不看备注；发放中的写着在等什么", async ({
+    page,
+  }) => {
+    const resumeAt = new Date();
+    resumeAt.setDate(resumeAt.getDate() + 1);
+    resumeAt.setHours(2, 27, 0, 0);
+    await mockSession(page, { ...viewer, balance: true, balancePlus: true });
+    await mockBalance(page, {
+      items: [
+        transferRecord({
+          id: "in",
+          direction: "in",
+          remark: "打赏",
+          amountMinor: 88,
+        }),
+        transferRecord({
+          id: "credit",
+          destination: "credit",
+          status: "sending",
+          withdrawal: withdrawal({
+            wait: "quota",
+            resumeAt: resumeAt.getTime(),
+          }),
+        }),
+        transferRecord({
+          id: "tip",
+          direction: "in",
+          purpose: "tip",
+          remark: "打赏",
+        }),
+        transferRecord({
+          id: "pack",
+          purpose: "share_pack",
+          shares: 1000,
+          remark: "发红包的额度包 1,000 份",
+        }),
+        {
+          type: "topup",
+          createdAt: Date.now() - 90_000,
+          topup: topup({ flag: "mismatch" }),
+        },
+      ],
+    });
+    await openApp(page, "/balance?filter=all");
+    // Someone's own 备注 “打赏” does not make it one.
+    const received = page.getByRole("button", { name: /^收到转账/ });
+    await expect(received).toContainText("@Friend · 打赏");
+    await expect(received).toContainText("+0.88");
+    const credit = page.getByRole("button", { name: /^转账到 Credit 账户/ });
+    await expect(credit).toContainText("明天 02:27 后继续发");
+    await expect(credit).toContainText("发放中");
+    const tip = page.getByRole("button", { name: /^收到打赏/ });
+    await expect(tip).toContainText("@Friend");
+    await expect(tip).not.toContainText("打赏 ·");
+    const pack = page.getByRole("button", { name: /^买额度包 1,000 份/ });
+    await expect(pack).toBeVisible();
+    await expect(pack).not.toContainText("@Friend");
+    // Credit 站 answered with an order that is not this one.
+    await expect(page.getByRole("link", { name: /^转入/ })).toContainText(
+      "核对中",
+    );
+  });
+
+  test("转账详情：编号写在地址里，后退关掉；打赏写着留言，去我的打赏；没有备注就不写", async ({
+    page,
+  }) => {
+    await mockSession(page, { ...viewer, balance: true, balancePlus: true });
+    const tip = transfer({
+      id: "33333333-3333-4444-8555-666666666666",
+      direction: "in",
+      purpose: "tip",
+      remark: "打赏",
+    });
+    const plain = transfer();
+    await mockBalance(page, {
+      items: [transferRecord(tip), transferRecord(plain)],
+    });
+    await page.route("**/api/me/balance/transfers/*", (route) => {
+      const id = new URL(route.request().url()).pathname.split("/").at(-1);
+      if (id === tip.id)
+        return route.fulfill({
+          json: {
+            transfer: {
+              ...tip,
+              tip: { message: "谢谢你的判定器", messageHidden: false },
+            },
+          },
+        });
+      if (id === plain.id)
+        return route.fulfill({ json: { transfer: { ...plain, tip: null } } });
+      return route.fulfill({
+        status: 404,
+        json: { error: { code: "NOT_FOUND", message: "x" } },
+      });
+    });
+    await page.route("**/api/me/tips?**", (route) =>
+      route.fulfill({
+        status: 500,
+        json: { error: { code: "X", message: "x" } },
+      }),
+    );
+    await openApp(page, "/balance");
+    await page.getByRole("button", { name: /^转账 @Friend/ }).click();
+    const dialog = page.getByRole("dialog", { name: "转账" });
+    await expect(dialog.getByText("网页")).toBeVisible();
+    await expect(dialog.getByText("备注")).toHaveCount(0);
+    await expect(dialog.getByText("我的打赏")).toHaveCount(0);
+    expect(new URL(page.url()).searchParams.get("transfer")).toBe(plain.id);
+    await page.goBack();
+    await expect(dialog).toHaveCount(0);
+    await expectPath(page, "/balance");
+
+    // By its link, without the list first.
+    await openApp(page, `/balance?transfer=${tip.id}`);
+    const received = page.getByRole("dialog", { name: "收到打赏" });
+    await expect(received.getByText("谢谢你的判定器")).toBeVisible();
+    await expect(received.getByText("备注")).toHaveCount(0);
+    await expect(received.getByText("从哪转")).toHaveCount(0);
+    await expect(
+      received.getByRole("link", { name: "我的打赏" }),
+    ).toHaveAttribute("href", "/tips?range=all&method=balance");
+    await received.getByRole("button", { name: "关闭" }).click();
+    await expect(received).toHaveCount(0);
+    expect(new URL(page.url()).searchParams.has("transfer")).toBe(false);
+
+    await openApp(page, "/balance?transfer=nothing-here");
+    await expect(page.getByText("没有找到这笔转账。")).toBeVisible();
+  });
+
+  test("转账详情开着时发完了：明细和转出中跟着重新读取", async ({ page }) => {
+    await mockSession(page, { ...viewer, balance: true, balancePlus: true });
+    let sent = false;
+    const credit = () =>
+      transfer({
+        destination: "credit",
+        status: sent ? "sent" : "sending",
+        withdrawal: withdrawal(
+          sent ? { status: "sent", wait: null, sentAt: Date.now() } : {},
+        ),
+      });
+    const items: unknown[] = [];
+    await mockBalance(page, { withdraw: true, items });
+    items.push(transferRecord(credit()));
+    await page.route("**/api/me/balance/transfers/*", (route) =>
+      route.fulfill({ json: { transfer: { ...credit(), tip: null } } }),
+    );
+    await openApp(page, "/balance");
+    const row = page.getByRole("button", { name: /^转账到 Credit 账户/ });
+    await expect(row).toContainText("发放中");
+    await row.click();
+    const dialog = page.getByRole("dialog", { name: "转账到 Credit 账户" });
+    await expect(dialog.getByText("发放中")).toBeVisible();
+    sent = true;
+    items[0] = transferRecord(credit());
+    await expect(dialog.getByText("已发放")).toBeVisible();
+    await expect(page.locator("li", { hasText: "已发放" })).toHaveCount(1);
   });
 
   test("🐟额红包开着时，说明写上可用于发红包", async ({ page }) => {
@@ -1695,24 +1889,15 @@ test.describe("🐟额", () => {
         revokeReason: "滥用",
       }),
     ];
-    const transfer = (index: number): BalanceTransfer => ({
-      id: `transfer-${index}`,
-      direction: "out",
-      destination: "balance",
-      amountMinor: 100,
-      remark: `第 ${index} 笔`,
-      counterpart: {
-        userId: "200",
-        username: "Friend",
-        displayName: "Friend",
-        avatarUrl: null,
-      },
-      apiKeyName: "我的小站",
-      outTransferNo: `out-${index}`,
-      status: "sent",
-      withdrawal: null,
-      createdAt: now - index * 1000,
-    });
+    const sentTransfer = (index: number) =>
+      transfer({
+        id: `transfer-${index}`,
+        amountMinor: 100,
+        remark: `第 ${index} 笔`,
+        apiKeyName: "我的小站",
+        outTransferNo: `out-${index}`,
+        createdAt: now - index * 1000,
+      });
     const totals = (count: number) => ({
       today: { count, totalMinor: count * 100 },
       week: { count, totalMinor: count * 100 },
@@ -1735,7 +1920,7 @@ test.describe("🐟额", () => {
             count === 0
               ? []
               : Array.from({ length: later ? 5 : 20 }, (_, index) =>
-                  transfer(later ? 20 + index : index),
+                  sentTransfer(later ? 20 + index : index),
                 ),
           nextCursor: count > 0 && !later ? "next" : null,
         },
@@ -1780,9 +1965,9 @@ test.describe("🐟额", () => {
     await expect(detail.getByText("第 3 笔")).toHaveCount(0);
     await detail.getByRole("button", { name: "用它转的 25 笔" }).click();
     const sent = page.getByRole("dialog", { name: "用它转的 · 25 笔" });
-    await expect(sent.getByText("转给 @Friend · 第 3 笔")).toBeVisible();
-    await sent.getByText("转给 @Friend · 第 19 笔").scrollIntoViewIfNeeded();
-    await expect(sent.getByText("转给 @Friend · 第 24 笔")).toBeAttached();
+    await expect(sent.getByText("@Friend · 第 3 笔")).toBeVisible();
+    await sent.getByText("@Friend · 第 19 笔").scrollIntoViewIfNeeded();
+    await expect(sent.getByText("@Friend · 第 24 笔")).toBeAttached();
     await expect(sent.getByText("共 25 笔").last()).toBeAttached();
   });
 });

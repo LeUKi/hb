@@ -567,10 +567,16 @@ export type BalanceTransferParty = {
   avatarUrl: string | null;
 };
 
+/** What a 转账 was for: one of its own, a 打赏, or an 额度包 bought. */
+export type TransferPurpose = "transfer" | "tip" | "share_pack";
+
 /** A 转账 in 明细, from its sender's side (out) or its recipient's (in). */
 export type BalanceTransfer = {
   id: string;
   direction: "out" | "in";
+  purpose: TransferPurpose;
+  /** An 额度包's 份. */
+  shares: number | null;
   destination: TransferDestination;
   amountMinor: number;
   remark: string | null;
@@ -582,6 +588,11 @@ export type BalanceTransfer = {
   /** To a Credit account: its 转出, with what it waits on. */
   withdrawal: BalanceWithdrawal | null;
   createdAt: number;
+};
+
+/** One 转账 opened: a 打赏 with its 留言, which both its sides may read. */
+export type BalanceTransferDetail = BalanceTransfer & {
+  tip: { message: string | null; messageHidden: boolean } | null;
 };
 
 /** 待确认 / 未完成 / 已付款, as a 转入's. */

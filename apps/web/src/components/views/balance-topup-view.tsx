@@ -1,13 +1,12 @@
-import type { BalanceTopup } from "@hb/contracts";
 import { ChevronRight, ExternalLink, RotateCw } from "lucide-react";
 import { useState } from "react";
 import { ActivityRequestError, failureText } from "../../lib/activities";
 import { activityPath } from "../../lib/activity-route";
 import { goToCashier, useTopup, useTopupActions } from "../../lib/balance";
-import type { PaymentStep } from "../../lib/payments";
 import { peekRaiseReturn } from "../../lib/raise-return";
 import { clockSeconds, fullTime } from "../../lib/roster-time";
 import { type SessionUser, useSessionUser } from "../../lib/session";
+import { topupState, topupSteps } from "../balance/states";
 import { useOmniboxController } from "../omnibox/use-omnibox-controller";
 import { InfoList, Page, PageHeader, PageSection, Panel } from "../page/page";
 import { PageLoad, queryLoad } from "../page/page-state";
@@ -18,44 +17,8 @@ import { Fish, fishText } from "../ui/fish";
 import { MorphLabel } from "../ui/morph-label";
 import { Reveal } from "../ui/reveal";
 import { StatusChip } from "../ui/status-chip";
-import { topupStatusText, topupStatusTone } from "./balance-view";
 import { MessageView } from "./message-view";
 import { Timeline } from "./payment-view";
-
-/** What a 转入 has been through, oldest first. */
-function topupSteps(topup: BalanceTopup): PaymentStep[] {
-  const steps: PaymentStep[] = [
-    {
-      at: topup.createdAt,
-      title: "在本站下单",
-      detail: `Credit 扣除 ${fishText(topup.debitMinor)} LDC`,
-      tone: "done",
-    },
-  ];
-  if (topup.status === "credited" && topup.creditedAt !== null)
-    steps.push({
-      at: topup.creditedAt,
-      title: "已到账",
-      detail:
-        topup.creditedBy === "admin"
-          ? "站长在 Credit 站核对后确认到账"
-          : "Credit 站确认付款成功",
-      tone: "done",
-    });
-  else if (topup.status === "unpaid")
-    steps.push({
-      at: topup.lastCheckedAt ?? topup.payableUntil,
-      title: "没有查到付款",
-      tone: "warn",
-    });
-  else
-    steps.push({
-      at: topup.lastCheckedAt ?? topup.createdAt,
-      title: "等你在 Credit 站确认",
-      tone: "now",
-    });
-  return steps;
-}
 
 /**
  * One 转入 (/balance/<编号>): where it stands, and the way back to Credit's
@@ -116,8 +79,8 @@ function Topup({ user, id }: { user: SessionUser; id: string }) {
               <p className="text-2xl font-semibold text-ink">
                 <Fish minor={topup.creditMinor} signed />
               </p>
-              <StatusChip tone={topupStatusTone[topup.status]} dot>
-                {topupStatusText[topup.status]}
+              <StatusChip tone={topupState(topup).tone} dot>
+                {topupState(topup).text}
               </StatusChip>
             </div>
             <p role="status" className="text-sm text-ink-2">

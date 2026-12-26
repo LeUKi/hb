@@ -6,6 +6,7 @@ import type {
   BalanceInviteUser,
   BalanceTopup,
   BalanceTransfer,
+  BalanceTransferDetail,
   BalanceWithdrawal,
   CheckoutBlock,
   CreateApiKeyInput,
@@ -17,6 +18,8 @@ import type {
   UpdateApiKeyInput,
 } from "@hb/contracts";
 import {
+  type InfiniteData,
+  type QueryClient,
   useInfiniteQuery,
   useMutation,
   useQuery,
@@ -185,6 +188,31 @@ function useRereadAfterFailure(
   };
 }
 
+/** 明细 as it is kept, whichever filters have been read. */
+function keptRecords(queryClient: QueryClient, identity: string) {
+  return queryClient
+    .getQueriesData<InfiniteData<BalancePage>>({
+      queryKey: [...balanceKeys.all(identity), "list"],
+    })
+    .flatMap(([, data]) => data?.pages.flatMap((page) => page.items) ?? []);
+}
+
+/**
+ * One read by itself has moved on since 明细 had it (a 发放中 one sent while
+ * it was open): 明细 and the page's figures read again, or they would go on
+ * saying 发放中 and 转出中 beside it.
+ */
+function rereadIfMoved(
+  queryClient: QueryClient,
+  identity: string,
+  moved: (record: BalanceRecord) => boolean,
+) {
+  if (keptRecords(queryClient, identity).some(moved))
+    void queryClient.invalidateQueries({
+      queryKey: [...balanceKeys.all(identity), "list"],
+    });
+}
+
 /**
  * The 🐟额 page, opened: its 转入 not yet arrived, and its 转账 to 对方的收银台
  * not yet paid, are checked once (a write, so not part of the read); the
@@ -227,17 +255,28 @@ export function useCheckOpenTopups(userId: string, enabled: boolean) {
  */
 export function useTopup(userId: string, id: string) {
   const session = useMerchantIdentity(userId);
+  const queryClient = useQueryClient();
   const options = useCsrf();
   return useQuery({
     queryKey: balanceKeys.topup(session.identity, id),
     enabled: session.enabled,
-    queryFn: async () =>
-      session.read<{ topup: BalanceTopup }>(
+    queryFn: async () => {
+      const read = await session.read<{ topup: BalanceTopup }>(
         await api.api.me.balance.topups[":id"].check.$post(
           { param: { id } },
           options,
         ),
-      ),
+      );
+      rereadIfMoved(
+        queryClient,
+        session.identity,
+        (record) =>
+          record.type === "topup" &&
+          record.topup.id === id &&
+          record.topup.status !== read.topup.status,
+      );
+      return read;
+    },
     retry: false,
     refetchInterval: (query) => {
       const topup = query.state.data?.topup;
@@ -305,16 +344,27 @@ export function goToCashier(url: string) {
  */
 export function useWithdrawal(userId: string, id: string) {
   const session = useMerchantIdentity(userId);
+  const queryClient = useQueryClient();
   return useQuery({
     queryKey: balanceKeys.withdrawal(session.identity, id),
     enabled: session.enabled,
-    queryFn: async ({ signal }) =>
-      session.read<{ withdrawal: BalanceWithdrawal }>(
+    queryFn: async ({ signal }) => {
+      const read = await session.read<{ withdrawal: BalanceWithdrawal }>(
         await api.api.me.balance.withdrawals[":id"].$get(
           { param: { id } },
           { init: { signal, cache: "no-store" } },
         ),
-      ),
+      );
+      rereadIfMoved(
+        queryClient,
+        session.identity,
+        (record) =>
+          record.type === "withdrawal" &&
+          record.withdrawal.id === id &&
+          record.withdrawal.status !== read.withdrawal.status,
+      );
+      return read;
+    },
     retry: false,
     refetchInterval: (query) =>
       query.state.data?.withdrawal.status === "sending" ? 3000 : false,
@@ -592,16 +642,41 @@ export function useTransferActions(userId: string) {
 /** One 转账, read again every 3 s while one to a Credit account is 发放中. */
 export function useTransfer(userId: string, id: string | null) {
   const session = useMerchantIdentity(userId);
+  const queryClient = useQueryClient();
   return useQuery({
     queryKey: balanceKeys.transfer(session.identity, id ?? ""),
     enabled: session.enabled && id !== null,
-    queryFn: async ({ signal }) =>
-      session.read<{ transfer: BalanceTransfer }>(
+    queryFn: async ({ signal }) => {
+      const read = await session.read<{ transfer: BalanceTransferDetail }>(
         await api.api.me.balance.transfers[":id"].$get(
           { param: { id: id ?? "" } },
           { init: { signal, cache: "no-store" } },
         ),
-      ),
+      );
+      rereadIfMoved(
+        queryClient,
+        session.identity,
+        (record) =>
+          record.type === "transfer" &&
+          record.transfer.id === id &&
+          record.transfer.status !== read.transfer.status,
+      );
+      // 用它转的, the key's own list of the same 转账.
+      const byKey = queryClient.getQueriesData<InfiniteData<ApiKeyPage>>({
+        queryKey: balanceKeys.apiKeys(session.identity),
+      });
+      for (const [queryKey, data] of byKey)
+        if (
+          data?.pages?.some((page) =>
+            page.transfers.some(
+              (transfer) =>
+                transfer.id === id && transfer.status !== read.transfer.status,
+            ),
+          )
+        )
+          void queryClient.invalidateQueries({ queryKey });
+      return read;
+    },
     retry: false,
     refetchInterval: (query) =>
       query.state.data?.transfer.status === "sending" ? 3000 : false,
@@ -615,17 +690,28 @@ export function useTransfer(userId: string, id: string | null) {
  */
 export function useCheckout(userId: string, id: string) {
   const session = useMerchantIdentity(userId);
+  const queryClient = useQueryClient();
   const options = useCsrf();
   return useQuery({
     queryKey: balanceKeys.checkout(session.identity, id),
     enabled: session.enabled,
-    queryFn: async () =>
-      session.read<{ checkout: BalanceCheckout }>(
+    queryFn: async () => {
+      const read = await session.read<{ checkout: BalanceCheckout }>(
         await api.api.me.balance.checkouts[":id"].check.$post(
           { param: { id } },
           options,
         ),
-      ),
+      );
+      rereadIfMoved(
+        queryClient,
+        session.identity,
+        (record) =>
+          record.type === "checkout" &&
+          record.checkout.id === id &&
+          record.checkout.status !== read.checkout.status,
+      );
+      return read;
+    },
     retry: false,
     refetchInterval: (query) => {
       const checkout = query.state.data?.checkout;

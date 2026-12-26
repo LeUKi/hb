@@ -1144,6 +1144,38 @@ describe("打赏 from 🐟额", () => {
       .bind((made.json as TipJson).tip.id)
       .first<{ remark: string; destination: string }>();
     expect(transfer).toEqual({ remark: "打赏", destination: "balance" });
+    // 🐟额's 明细 knows it for a 打赏 by the tip; a 转账 with that 备注 of
+    // its own stays one. Opened, it has the 留言.
+    const lines = (await call("GET", "/me/balance?filter=transfer", owner))
+      .json as { items: { transfer: { id: string; purpose: string } }[] };
+    expect(lines.items.map((item) => item.transfer.purpose)).toEqual(["tip"]);
+    const opened = await call(
+      "GET",
+      `/me/balance/transfers/${lines.items[0]?.transfer.id}`,
+      fan,
+    );
+    expect(opened.json).toMatchObject({
+      transfer: {
+        direction: "out",
+        purpose: "tip",
+        tip: { message: "支持", messageHidden: false },
+      },
+    });
+    const plan = await env.DB.prepare(
+      `EXPLAIN QUERY PLAN SELECT transfer_id,'tip' AS purpose,NULL AS shares FROM tips WHERE transfer_id IN (?1,?2)
+      UNION ALL
+      SELECT transfer_id,'share_pack',shares FROM share_quota_packs WHERE transfer_id IN (?1,?2)`,
+    )
+      .bind("a", "b")
+      .all<{ detail: string }>();
+    expect(
+      plan.results
+        .map(({ detail }) => detail)
+        .filter((detail) => /^(SCAN|SEARCH) (tips|share_quota)/.test(detail)),
+    ).toEqual([
+      expect.stringMatching(/tips_transfer_unique/),
+      expect.stringMatching(/share_quota_packs_transfer_unique/),
+    ]);
     // The mini app's card page: this card's own last tips, the newest first.
     const other = await newCard(owner, { name: "帖子" });
     const recent = await recentTipsByCard(env, owner.id, [
@@ -1202,6 +1234,19 @@ describe("打赏 from 🐟额", () => {
       messageHidden: true,
       amountMinor: 500,
     });
+    // Its two sides read a hidden one in 🐟额 too, told that it is hidden.
+    const moved = await env.DB.prepare(
+      "SELECT transfer_id FROM tips WHERE id=?",
+    )
+      .bind(made.tip.id)
+      .first<{ transfer_id: string }>();
+    for (const who of [owner, fan])
+      expect(
+        (await call("GET", `/me/balance/transfers/${moved?.transfer_id}`, who))
+          .json,
+      ).toMatchObject({
+        transfer: { tip: { message: "广告", messageHidden: true } },
+      });
     // “查一下” needs no sign-in: anyone else with the tip's id is told only
     // that its 留言 is hidden, and not the card's name; its tipper and the
     // card's owner still read it.

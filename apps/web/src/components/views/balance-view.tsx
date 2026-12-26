@@ -1,28 +1,17 @@
 import {
-  amountToMinor,
   BALANCE_LIMITS,
-  type BalanceTopup,
-  type BalanceWithdrawal,
   type CreateTopupInput,
   type CreateWithdrawalInput,
   type OwnerAdjustmentInput,
   quoteTopup,
 } from "@hb/contracts";
 import { useNavigate } from "@tanstack/react-router";
-import {
-  ArrowDownToLine,
-  ArrowUpFromLine,
-  ChevronRight,
-  Gift,
-  PenLine,
-} from "lucide-react";
 import { AnimatePresence } from "motion/react";
 import { useId, useRef, useState } from "react";
 import { ActivityRequestError, failureText } from "../../lib/activities";
 import {
   type BalanceFilter,
   type BalancePage,
-  type BalanceRecord,
   goToCashier,
   useBalancePages,
   useCheckOpenTopups,
@@ -38,14 +27,13 @@ import { clockSeconds } from "../../lib/roster-time";
 import { type SessionUser, useSessionUser } from "../../lib/session";
 import { ApiKeysSection } from "../balance/api-keys";
 import { PlusBadge, PlusName, PlusTag } from "../balance/plus";
+import { BalanceRow, balanceRecordId } from "../balance/records";
+import { typedMinor } from "../balance/states";
 import {
-  CheckoutRow,
   TransferDetailDialog,
   TransferDialog,
-  TransferRow,
   useKeptOnceRequest,
 } from "../balance/transfer";
-import { useOmniboxController } from "../omnibox/use-omnibox-controller";
 import { LazyListEnd, useQueryLazyList } from "../page/lazy-list";
 import {
   Callout,
@@ -57,216 +45,20 @@ import {
 } from "../page/page";
 import { PageLoad, queryLoad, ResultLoad, resultOf } from "../page/page-state";
 import { ConfirmDialog } from "../shell/confirm-dialog";
-import { useSearchChoice } from "../shell/use-search-choice";
+import { useSearchChoice, useSearchStep } from "../shell/use-search-choice";
 import { Button } from "../ui/button";
 import { CopyButton } from "../ui/copy-button";
 import { Field, isPlainEnter, Segmented, TextInput } from "../ui/field";
 import { Fish, fishText } from "../ui/fish";
 import { PersonLine } from "../ui/person-line";
-import { ListItem, Reveal, Swap } from "../ui/reveal";
-import { radius, Squircle } from "../ui/squircle";
+import { Reveal, Swap } from "../ui/reveal";
 import { StatusChip } from "../ui/status-chip";
 import { useSettled } from "./admin/admin-frame";
-import {
-  withdrawalStatusText,
-  withdrawalStatusTone,
-} from "./balance-withdrawal-view";
 import { MessageView } from "./message-view";
 
-export const topupStatusText = {
-  pending: "待确认",
-  unpaid: "未完成",
-  credited: "已到账",
-} as const;
-export const topupStatusTone = {
-  pending: "warning",
-  unpaid: "neutral",
-  credited: "success",
-} as const;
-
-function TopupRow({ topup }: { topup: BalanceTopup }) {
-  const navigate = useNavigate();
-  return (
-    <ListItem>
-      <Squircle radius={radius.row}>
-        <button
-          type="button"
-          onClick={() =>
-            void navigate({
-              to: "/balance/$topupId",
-              params: { topupId: topup.id },
-            })
-          }
-          className="flex w-full items-center gap-3 px-3 py-2.5 text-left transition-colors hover:bg-fill-2"
-        >
-          <ArrowDownToLine
-            className="size-[18px] shrink-0 text-ink-3"
-            aria-hidden="true"
-          />
-          <span className="grid min-w-0 flex-1 gap-0.5">
-            <span className="text-sm font-medium text-ink">转入</span>
-            <span className="text-xs text-ink-3 tabular-nums">
-              {clockSeconds(topup.createdAt)}
-            </span>
-          </span>
-          <span className="grid shrink-0 justify-items-end gap-1">
-            <Fish
-              minor={topup.creditMinor}
-              signed
-              className={
-                topup.status === "credited"
-                  ? "text-sm text-ink"
-                  : "text-sm text-ink-3"
-              }
-            />
-            <StatusChip tone={topupStatusTone[topup.status]}>
-              {topupStatusText[topup.status]}
-            </StatusChip>
-          </span>
-          <ChevronRight
-            className="size-4 shrink-0 text-ink-3"
-            aria-hidden="true"
-          />
-        </button>
-      </Squircle>
-    </ListItem>
-  );
-}
-
-function WithdrawalRow({ withdrawal }: { withdrawal: BalanceWithdrawal }) {
-  const navigate = useNavigate();
-  return (
-    <ListItem>
-      <Squircle radius={radius.row}>
-        <button
-          type="button"
-          onClick={() =>
-            void navigate({
-              to: "/balance/out/$withdrawalId",
-              params: { withdrawalId: withdrawal.id },
-            })
-          }
-          className="flex w-full items-center gap-3 px-3 py-2.5 text-left transition-colors hover:bg-fill-2"
-        >
-          <ArrowUpFromLine
-            className="size-[18px] shrink-0 text-ink-3"
-            aria-hidden="true"
-          />
-          <span className="grid min-w-0 flex-1 gap-0.5">
-            <span className="truncate text-sm font-medium text-ink">
-              {/* 验证 LINUX DO Credit 账户: the 站长's 0.01 to someone. */}
-              {withdrawal.verification
-                ? `验证 @${withdrawal.recipientUsername} 的 Credit 账户`
-                : "转出"}
-            </span>
-            <span className="text-xs text-ink-3 tabular-nums">
-              {clockSeconds(withdrawal.createdAt)}
-            </span>
-          </span>
-          <span className="grid shrink-0 justify-items-end gap-1">
-            <Fish
-              minor={-withdrawal.debitMinor}
-              signed
-              className={
-                withdrawal.status === "sent"
-                  ? "text-sm text-ink"
-                  : "text-sm text-ink-3"
-              }
-            />
-            <StatusChip tone={withdrawalStatusTone[withdrawal.status]}>
-              {withdrawalStatusText[withdrawal.status]}
-            </StatusChip>
-          </span>
-          <ChevronRight
-            className="size-4 shrink-0 text-ink-3"
-            aria-hidden="true"
-          />
-        </button>
-      </Squircle>
-    </ListItem>
-  );
-}
-
-function AdjustmentRow({
-  adjustment,
-}: {
-  adjustment: Extract<BalanceRecord, { type: "adjustment" }>["adjustment"];
-}) {
-  const minor =
-    adjustment.direction === "add"
-      ? adjustment.amountMinor
-      : -adjustment.amountMinor;
-  return (
-    <ListItem className="flex items-center gap-3 px-3 py-2.5">
-      <PenLine className="size-[18px] shrink-0 text-ink-3" aria-hidden="true" />
-      <span className="grid min-w-0 flex-1 gap-0.5">
-        <span className="text-sm font-medium text-ink">
-          {adjustment.direction === "add" ? "站长补加" : "站长扣回"}
-        </span>
-        <span className="text-xs text-ink-2">{adjustment.reason}</span>
-        <span className="text-xs text-ink-3 tabular-nums">
-          {clockSeconds(adjustment.createdAt)}
-        </span>
-      </span>
-      <Fish minor={minor} signed className="shrink-0 text-sm text-ink" />
-    </ListItem>
-  );
-}
-
-export const hongbaoWords = {
-  sent: "发红包",
-  raised: "加注",
-  // An admin's read only (balance/ledger.ts): what others added to theirs.
-  raiseLocked: "收到加注（锁定）",
-  refund: "红包结束退回",
-  untimed: "取消定时退回",
-  received: "领到红包",
-  converted: "奖励转入",
-} as const;
-
-/** A 🐟额红包 in 明细 (balance-design §14): a row opens the 红包. */
-function HongbaoRow({
-  hongbao,
-}: {
-  hongbao: Extract<BalanceRecord, { type: "hongbao" }>["hongbao"];
-}) {
-  const { leaveTo } = useOmniboxController();
-  return (
-    <ListItem>
-      <Squircle radius={radius.row}>
-        <button
-          type="button"
-          onClick={() =>
-            void leaveTo({ to: "activity", id: hongbao.activityId })
-          }
-          className="flex w-full items-center gap-3 px-3 py-2.5 text-left transition-colors hover:bg-fill-2"
-        >
-          <Gift
-            className="size-[18px] shrink-0 text-ink-3"
-            aria-hidden="true"
-          />
-          <span className="grid min-w-0 flex-1 gap-0.5">
-            <span className="truncate text-sm font-medium text-ink">
-              {hongbaoWords[hongbao.kind]}「{hongbao.title}」
-            </span>
-            <span className="text-xs text-ink-3 tabular-nums">
-              {clockSeconds(hongbao.createdAt)}
-            </span>
-          </span>
-          <Fish
-            minor={hongbao.amountMinor}
-            signed
-            className="shrink-0 text-sm text-ink"
-          />
-          <ChevronRight
-            className="size-4 shrink-0 text-ink-3"
-            aria-hidden="true"
-          />
-        </button>
-      </Squircle>
-    </ListItem>
-  );
-}
+// 网站管理's 🐟额 lists use the same words.
+export { hongbaoWords } from "../balance/records";
+export { topupStatusText, topupStatusTone } from "../balance/states";
 
 /** The page's figures: kept while another filter's list loads. */
 type Summary = Pick<
@@ -315,7 +107,9 @@ function Balance({ user }: { user: SessionUser }) {
   const [withdrawOpen, setWithdrawOpen] = useState(false);
   const [inviteOpen, setInviteOpen] = useState(false);
   const [transferOpen, setTransferOpen] = useState(false);
-  const [transferId, setTransferId] = useState<string | null>(null);
+  // One 转账 opened, in the address: Back closes it, and a link can go
+  // straight to it (07 §14).
+  const openedTransfer = useSearchStep("transfer");
   // The 站长's own 补加 / 扣回 (balance-design §15); the way stays as the
   // dialog fades out.
   const [ownerOpen, setOwnerOpen] = useState(false);
@@ -518,37 +312,13 @@ function Balance({ user }: { user: SessionUser }) {
               <div className="grid gap-2">
                 <Panel as="ul" className="flex flex-col gap-0.5 p-1.5">
                   <AnimatePresence initial={false}>
-                    {records.map((record) =>
-                      record.type === "topup" ? (
-                        <TopupRow key={record.topup.id} topup={record.topup} />
-                      ) : record.type === "withdrawal" ? (
-                        <WithdrawalRow
-                          key={record.withdrawal.id}
-                          withdrawal={record.withdrawal}
-                        />
-                      ) : record.type === "hongbao" ? (
-                        <HongbaoRow
-                          key={record.hongbao.id}
-                          hongbao={record.hongbao}
-                        />
-                      ) : record.type === "transfer" ? (
-                        <TransferRow
-                          key={record.transfer.id}
-                          transfer={record.transfer}
-                          onOpen={setTransferId}
-                        />
-                      ) : record.type === "checkout" ? (
-                        <CheckoutRow
-                          key={record.checkout.id}
-                          checkout={record.checkout}
-                        />
-                      ) : (
-                        <AdjustmentRow
-                          key={record.adjustment.id}
-                          adjustment={record.adjustment}
-                        />
-                      ),
-                    )}
+                    {records.map((record) => (
+                      <BalanceRow
+                        key={balanceRecordId(record)}
+                        record={record}
+                        onOpenTransfer={openedTransfer.open}
+                      />
+                    ))}
                   </AnimatePresence>
                 </Panel>
                 <LazyListEnd list={list} done={`共 ${records.length} 条`} />
@@ -590,8 +360,8 @@ function Balance({ user }: { user: SessionUser }) {
           />
           <TransferDetailDialog
             user={user}
-            id={transferId}
-            onClose={() => setTransferId(null)}
+            id={openedTransfer.value}
+            onClose={openedTransfer.close}
           />
         </Page>
       )}
@@ -604,16 +374,6 @@ const topupUnsureText =
   "没有收到结果，这笔转入可能已经下单。再按一次去 Credit 站确认，会接着用这一笔，不会重复下单。";
 const withdrawUnsureText =
   "没有收到结果，这笔转出可能已经申请好了。再按一次转出会告诉你结果，不会重复转出。";
-
-/** Cents from what was typed, or null while it is not an amount yet. */
-function typedMinor(value: string) {
-  if (!/^\d{1,7}(\.\d{0,2})?$/.test(value.trim())) return null;
-  try {
-    return amountToMinor(value.trim().replace(/\.$/, ""));
-  } catch {
-    return null;
-  }
-}
 
 /**
  * 转入: two boxes side by side, what Credit takes and what arrives; either

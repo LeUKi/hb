@@ -51,6 +51,7 @@ export function MoneyRow({
   title,
   mark,
   line,
+  lineInFull = false,
   at,
   when,
   amount,
@@ -66,6 +67,8 @@ export function MoneyRow({
   mark?: ReactNode;
   /** What tells it from the others: wraps to two lines, never cut in one. */
   line?: ReactNode;
+  /** All of `line`, however long: a reason someone is owed (站长扣回). */
+  lineInFull?: boolean;
   /** When, in ms: to the minute here, to the second on hover. */
   at?: number;
   /** Instead of the time alone: what happens next, or the time and more. */
@@ -87,7 +90,12 @@ export function MoneyRow({
           {mark}
         </span>
         {line && (
-          <span className="line-clamp-2 text-sm text-ink-2 [overflow-wrap:anywhere]">
+          <span
+            className={cn(
+              "text-sm text-ink-2 [overflow-wrap:anywhere]",
+              !lineInFull && "line-clamp-2",
+            )}
+          >
             {line}
           </span>
         )}
