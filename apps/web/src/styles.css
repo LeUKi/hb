@@ -1187,7 +1187,7 @@
   .arrive-rows > :nth-child(7) {
     animation-delay: 158ms;
   }
-  .arrive-rows > :nth-child(8) {
+  .arrive-rows > :nth-child(n + 8) {
     animation-delay: 180ms;
   }
   @keyframes arrive-up {
@@ -1255,7 +1255,8 @@
   }
   :is(.btn, .split-half, .press, .lift, .choice, .chip, .switch-knob) {
     @variant reduce-motion {
-      scale: none;
+      /* Over their own :active and :hover, which are more specific. */
+      scale: none !important;
     }
   }
   /* ---- 起始页、广场、排行榜 (motion-a) ---- */
