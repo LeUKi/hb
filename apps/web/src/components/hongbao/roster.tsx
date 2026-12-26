@@ -380,13 +380,6 @@ function RowLine({
               )}
             </span>
           )}
-          {detail?.why && (
-            <Reveal show={asked}>
-              <p className="text-xs text-ink-2 [overflow-wrap:anywhere]">
-                {detail.why}
-              </p>
-            </Reveal>
-          )}
         </span>
         {kind !== "winners" && (
           <span className="text-right font-mono text-xs text-ink-2 tabular-nums transition-[font-size] duration-[420ms] ease-[cubic-bezier(0.2,0,0,1)] @wide/window:text-sm">
@@ -399,6 +392,17 @@ function RowLine({
             {row.amount ? shownAmount(row.amount, unit).text : row.amount}
             <span className="sr-only"> {unit.unit}</span>
           </span>
+        )}
+        {/* Under the whole line, not in the name's narrow column: there it
+            ran to five lines on a phone. */}
+        {detail?.why && (
+          <div className="col-start-3 -col-end-1">
+            <Reveal show={asked}>
+              <p className="pt-0.5 text-xs text-ink-2 [overflow-wrap:anywhere]">
+                {detail.why}
+              </p>
+            </Reveal>
+          </div>
         )}
       </div>
     </RowShape>
