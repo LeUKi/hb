@@ -172,10 +172,15 @@ export function AuthErrorWatcher() {
 
 /**
  * LDC 商户配置, when payments wait for its owner: which of the two, in the
- * path's place. Read as the card opens, and the card does not wait for it.
+ * path's place. Read as the card opens, within a minute not again, and the
+ * card does not wait for it.
  */
 function useMerchantTag(userId: string) {
-  const trouble = merchantTrouble(useCurrentMerchant(userId, false).merchant);
+  const { merchant } = useCurrentMerchant(userId, {
+    poll: false,
+    staleTime: 60_000,
+  });
+  const trouble = merchantTrouble(merchant);
   return trouble.credential
     ? { text: "凭证未通过", tone: "bg-danger-soft text-danger" }
     : trouble.funds

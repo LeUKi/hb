@@ -1,4 +1,5 @@
 import {
+  ACCOUNT_PAYMENT_SEARCH_MAX,
   type AccountPaymentFilter,
   createMerchantSchema,
   repairPaymentCredentialSchema,
@@ -47,11 +48,13 @@ const accountPaymentQuery = validator(
     status: AccountPaymentFilter;
     activity?: string;
     cursor?: string;
+    q?: string;
   } => {
     const status = value.status ?? "all";
     if (
       status !== "all" &&
       status !== "open" &&
+      status !== "attention" &&
       status !== "confirmed" &&
       status !== "failed"
     )
@@ -63,7 +66,22 @@ const accountPaymentQuery = validator(
       throw new ActivityError(400, "INVALID_ACTIVITY", "红包标识无效");
     if (value.cursor !== undefined && typeof value.cursor !== "string")
       throw new ActivityError(400, "INVALID_CURSOR", "分页标识无效");
-    return { status, activity: value.activity, cursor: value.cursor };
+    if (
+      value.q !== undefined &&
+      (typeof value.q !== "string" ||
+        value.q.trim().length > ACCOUNT_PAYMENT_SEARCH_MAX)
+    )
+      throw new ActivityError(
+        400,
+        "INVALID_SEARCH",
+        `搜索内容最多 ${ACCOUNT_PAYMENT_SEARCH_MAX} 个字`,
+      );
+    return {
+      status,
+      activity: value.activity,
+      cursor: value.cursor,
+      q: value.q,
+    };
   },
 );
 const body = bodyLimit({
@@ -229,6 +247,7 @@ export const merchantRoutes = new Hono<ApiContext>()
         query.status,
         query.activity,
         query.cursor,
+        query.q,
       ),
     );
   })

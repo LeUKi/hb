@@ -15,7 +15,6 @@ import { projectActivitySummary } from "../activities/service";
 import { createDb } from "../db/client";
 import { activities } from "../db/schema";
 import type { ApiBindings } from "../env";
-import { ledgerPools } from "../judge/ledger";
 import {
   listedPaymentSql,
   listedStateSql,
@@ -137,7 +136,8 @@ async function summaryOf(
       COALESCE(SUM(CASE WHEN ${STATE} NOT IN ('confirmed','failed') THEN 1 ELSE 0 END),0) AS openCount,
       COALESCE(SUM(CASE WHEN ${STATE}='attention' AND NOT ${HELD} THEN 1 ELSE 0 END),0) AS attentionCount,
       COALESCE(SUM(CASE WHEN ${STATE}='attention' AND ${HELD} THEN 1 ELSE 0 END),0) AS heldCount,
-      COALESCE(SUM(CASE WHEN ${STATE}='failed' THEN 1 ELSE 0 END),0) AS failedCount
+      COALESCE(SUM(CASE WHEN ${STATE}='failed' THEN 1 ELSE 0 END),0) AS failedCount,
+      GROUP_CONCAT(DISTINCT CASE WHEN ${STATE} NOT IN ('confirmed','failed') THEN p.merchant_id END) AS openMerchants
       FROM payment_tasks p JOIN claims c ON c.id=p.claim_id JOIN activities a ON a.id=c.activity_id
       WHERE ${listedSql(activityId)}`).bind(...binds),
     // The same rule as the detail's canRepairCredentials: an unconfirmed
@@ -168,6 +168,7 @@ async function summaryOf(
         attentionCount: number;
         heldCount: number;
         failedCount: number;
+        openMerchants: string | null;
       }
     | undefined;
   const ids = (repairable?.results ?? []) as { id: string }[];
@@ -181,7 +182,30 @@ async function summaryOf(
     failedCount: Number(row?.failedCount ?? 0),
     repairableCount: ids.length,
     firstRepairableId: ids[0]?.id ?? null,
+    openMerchantIds: row?.openMerchants?.split(",") ?? [],
   };
+}
+
+/** What a filter keeps of `mine`; 发放异常 reads `held` (HELD) beside it. */
+const FILTERS: Record<AccountPaymentFilter, string> = {
+  all: "",
+  open: "AND m.status NOT IN ('confirmed','failed')",
+  attention: "AND m.status='attention' AND NOT m.held",
+  confirmed: "AND m.status='confirmed'",
+  failed: "AND m.status='failed'",
+};
+
+/**
+ * A search: a part of the recipient's name or @用户名, or a whole
+ * 本站业务号. instr, not LIKE: a _ in a name is no wildcard, and D1 takes a
+ * pattern of 50 bytes at most.
+ */
+const SEARCH = `AND (instr(lower(u.username),lower(?))>0
+      OR instr(lower(u.display_name),lower(?))>0 OR m.business_no=?)`;
+
+/** As it is searched for; "" and "@" are no search. */
+export function paymentSearch(value: string | undefined) {
+  return value?.trim().replace(/^@/, "") ?? "";
 }
 
 export async function listAccountPayments(
@@ -190,20 +214,14 @@ export async function listAccountPayments(
   filter: AccountPaymentFilter = "all",
   activityId?: string,
   cursorValue?: string,
+  search?: string,
 ): Promise<AccountPaymentList> {
-  const scope = `account-payments:${authorId}:${activityId ?? "*"}:${filter}`;
+  const q = paymentSearch(search);
+  const scope = `account-payments:${authorId}:${activityId ?? "*"}:${filter}${q ? `:${encodeURIComponent(q)}` : ""}`;
   const after = parseCursor(cursorValue, scope);
   const binds: (string | number)[] = activityId
     ? [authorId, activityId]
     : [authorId];
-  const status =
-    filter === "confirmed"
-      ? "AND m.status='confirmed'"
-      : filter === "open"
-        ? "AND m.status NOT IN ('confirmed','failed')"
-        : filter === "failed"
-          ? "AND m.status='failed'"
-          : "";
   const page = after
     ? `AND (m.group_at<? OR (m.group_at=? AND (m.activity_id<? OR (m.activity_id=? AND (m.created_at<? OR (m.created_at=? AND m.id<?))))))`
     : "";
@@ -211,61 +229,89 @@ export async function listAccountPayments(
     ? [after.g, after.g, after.a, after.a, after.t, after.t, after.id]
     : [];
   // A 红包's place is its latest payment, so its payments stay together:
-  // one window over the listed payments, each read once.
-  const rows = await env.DB.prepare(`WITH mine AS (
+  // one window over the listed payments, each read once. The filter and the
+  // search come after it, and so move no 红包.
+  const mine = `WITH mine AS (
       SELECT p.id, p.mode, ${STATE} AS status, p.reason, p.send_block_reason, p.confirmed_at,
         p.conversion_id, p.superseded_at, p.amount_minor, p.business_no, p.external_order_id, p.created_at, p.next_run_at, p.claim_id, p.merchant_id,
-        c.activity_id, c.user_id AS claimant_id,
+        c.activity_id, c.user_id AS claimant_id,${filter === "attention" ? ` ${HELD} AS held,` : ""}
         MAX(p.created_at) OVER (PARTITION BY c.activity_id) AS group_at
       FROM payment_tasks p JOIN claims c ON c.id=p.claim_id JOIN activities a ON a.id=c.activity_id
       WHERE ${listedSql(activityId)}
-    )
+    )`;
+  const found = `FROM mine m LEFT JOIN users u ON u.id=m.claimant_id
+    WHERE 1=1 ${FILTERS[filter]} ${q ? SEARCH : ""}`;
+  const foundBinds = [...binds, ...(q ? [q, q, q] : [])];
+  const rows = await env.DB.prepare(`${mine}
     SELECT m.*, u.username, u.display_name, u.avatar_url
-    FROM mine m LEFT JOIN users u ON u.id=m.claimant_id
-    WHERE 1=1 ${status} ${page}
+    ${found} ${page}
     ORDER BY m.group_at DESC, m.activity_id DESC, m.created_at DESC, m.id DESC
     LIMIT 21`)
-    .bind(...binds, ...pageBinds)
+    .bind(...foundBinds, ...pageBinds)
     .all<Row>();
   const items = rows.results.slice(0, 20);
   const last = items.at(-1);
-  const [summary, standings] = await Promise.all([
+  const [summary, standings, counted] = await Promise.all([
     summaryOf(env, authorId, activityId),
     paymentStandings(env, items.map(standingRow)),
+    // No figure of the summary's is a search's: what one batch holds is
+    // counted by itself, more than that in a query.
+    !q
+      ? null
+      : !after && rows.results.length <= 20
+        ? rows.results.length
+        : env.DB.prepare(`${mine} SELECT COUNT(*) AS count ${found}`)
+            .bind(...foundBinds)
+            .first<number>("count"),
   ]);
   const ids = [...new Set(items.map((row) => row.activity_id))];
   const groups: Record<string, AccountPaymentGroup> = {};
   if (ids.length > 0) {
-    const [activityRows, paid, pools] = await Promise.all([
+    const [activityRows, sums] = await Promise.all([
       createDb(env.DB)
         .select()
         .from(activities)
         .where(inArray(activities.id, ids)),
       env.DB.prepare(
-        `SELECT c.activity_id AS id, COALESCE(SUM(p.amount_minor),0) AS minor
+        `SELECT c.activity_id AS id,
+          COALESCE(SUM(CASE WHEN ${STATE}='confirmed' THEN p.amount_minor ELSE 0 END),0) AS minor,
+          SUM(CASE WHEN ${STATE}='confirmed' THEN 1 ELSE 0 END) AS confirmed,
+          SUM(CASE WHEN ${STATE} NOT IN ('confirmed','failed') THEN 1 ELSE 0 END) AS open,
+          SUM(CASE WHEN ${STATE}='failed' THEN 1 ELSE 0 END) AS failed
         FROM payment_tasks p JOIN claims c ON c.id=p.claim_id
-        WHERE p.source='claim' AND ${listedPaymentSql("p")} AND ${STATE}='confirmed' AND c.activity_id IN (${ids.map(() => "?").join(",")})
+        WHERE p.source='claim' AND ${listedPaymentSql("p")} AND c.activity_id IN (${ids.map(() => "?").join(",")})
         GROUP BY c.activity_id`,
       )
         .bind(...ids)
-        .all<{ id: string; minor: number }>(),
-      // Protocol 5 has no shares: 奖池还剩 instead (multi-prize §4.5).
-      ledgerPools(env, ids),
+        .all<{
+          id: string;
+          minor: number;
+          confirmed: number;
+          open: number;
+          failed: number;
+        }>(),
     ]);
-    const confirmed = new Map(
-      paid.results.map((row) => [row.id, Number(row.minor)]),
-    );
+    const paid = new Map(sums.results.map((row) => [row.id, row]));
     for (const row of activityRows) {
       const activity = projectActivitySummary(row);
-      const left = pools.get(row.id);
+      const sum = paid.get(row.id);
       groups[row.id] = {
         ...activity,
         ...activityListFields(row, activity.status),
-        ...(left !== undefined ? { poolLeft: formatAmount(left) } : {}),
-        confirmedAmount: formatAmount(confirmed.get(row.id) ?? 0),
+        confirmedAmount: formatAmount(Number(sum?.minor ?? 0)),
+        confirmedCount: Number(sum?.confirmed ?? 0),
+        openCount: Number(sum?.open ?? 0),
+        failedCount: Number(sum?.failed ?? 0),
       };
     }
   }
+  const totals: Record<AccountPaymentFilter, number> = {
+    all: summary.confirmedCount + summary.openCount + summary.failedCount,
+    open: summary.openCount,
+    attention: summary.attentionCount,
+    confirmed: summary.confirmedCount,
+    failed: summary.failedCount,
+  };
   return {
     items: items.map((row) => ({
       ...paymentOf(row),
@@ -273,14 +319,7 @@ export async function listAccountPayments(
     })),
     activities: groups,
     summary,
-    total:
-      filter === "confirmed"
-        ? summary.confirmedCount
-        : filter === "open"
-          ? summary.openCount
-          : filter === "failed"
-            ? summary.failedCount
-            : summary.confirmedCount + summary.openCount + summary.failedCount,
+    total: counted ?? totals[filter],
     nextCursor:
       rows.results.length > 20 && last
         ? btoa(

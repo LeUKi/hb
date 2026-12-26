@@ -579,6 +579,18 @@ describe("one payment for each claim, wherever they are listed or summed (§11)"
     const broken = await converted();
     await refused(broken.second.id, "configuration");
     expect(await sums(broken)).toMatchObject(stopped);
+    // Its filter lists those it counts, and no other.
+    const listed = async (f: Claimed) => {
+      const part = await listAccountPayments(
+        bindings,
+        f.sender.id,
+        "attention",
+      );
+      return [part.total, part.items.map((item) => item.id)];
+    };
+    expect(await listed(broken)).toEqual([1, [broken.second.id]]);
+    expect(await listed(off)).toEqual([0, []]);
+    expect(await listed(c)).toEqual([0, []]);
     expect(
       await sums(await claimed({ reason: "configuration" })),
     ).toMatchObject(stopped);

@@ -820,6 +820,7 @@ describe("production presentation queries", () => {
       failedCount: 0,
       repairableCount: 0,
       firstRepairableId: null,
+      openMerchantIds: [merchantId],
     });
     expect(first.items).toHaveLength(20);
     // The 红包 paid most recently comes first, its payments together.
@@ -841,10 +842,13 @@ describe("production presentation queries", () => {
     expect(
       new Set([...first.items, ...second.items].map((item) => item.id)).size,
     ).toBe(26);
+    // How far the 红包 is, whatever part of it this page holds.
     expect(second.activities[earlier.id]).toMatchObject({
       id: earlier.id,
       confirmedAmount: "1.00",
-      claimedCount: 4,
+      confirmedCount: 1,
+      openCount: 3,
+      failedCount: 0,
     });
 
     const confirmed = await data<AccountPaymentList>(
@@ -859,6 +863,12 @@ describe("production presentation queries", () => {
     );
     expect(one.total).toBe(3);
     expect(one.summary).toMatchObject({ confirmedCount: 1, openCount: 3 });
+    const stopped = await data<AccountPaymentList>(
+      "/me/payments?status=attention",
+      owner,
+    );
+    expect(stopped.total).toBe(1);
+    expect(stopped.items.map((item) => item.status)).toEqual(["attention"]);
     expect(
       (await data<AccountPaymentList>("/me/payments", outsider)).total,
     ).toBe(0);
@@ -906,6 +916,93 @@ describe("production presentation queries", () => {
     );
     expect((await get(`/me/payments/${paused?.id}`)).status).toBe(401);
   });
+
+  it("finds the account's payments by the claimant's name or the 本站业务号, within a filter and a 红包", async () => {
+    const small = await create(
+      ldc({ mode: "fixed", totalAmount: "3.00", count: 3 }),
+    );
+    const large = await create(
+      ldc({ mode: "fixed", totalAmount: "21.00", count: 21 }),
+    );
+    const entrants = await Promise.all(Array.from({ length: 21 }, actor));
+    const tag = crypto.randomUUID().slice(0, 8);
+    // 21 of one name; one of them has a _ in theirs, and 小满 a name of her own.
+    await env.DB.batch(
+      entrants.map((user, index) =>
+        env.DB.prepare(
+          "UPDATE users SET username=?,display_name=? WHERE id=?",
+        ).bind(
+          index === 0 ? `Li_n${tag}` : `lixn${tag}${index}`,
+          index === 1 ? `小满${tag}` : `momo${tag}`,
+          user.id,
+        ),
+      ),
+    );
+    for (const user of entrants.slice(0, 3)) await redeem(small.id, user);
+    for (const user of entrants) await redeem(large.id, user);
+    const find = (q: string, more = "") =>
+      data<AccountPaymentList>(
+        `/me/payments?q=${encodeURIComponent(q)}${more}`,
+        owner,
+      );
+    // By @用户名, in any case, a _ being itself; still grouped by 红包, the
+    // latest first, and the figures over the list are all of the account's.
+    const one = await find(` @li_n${tag} `);
+    expect(one.items.map((item) => item.activityId)).toEqual([
+      large.id,
+      small.id,
+    ]);
+    expect(one).toMatchObject({
+      total: 2,
+      nextCursor: null,
+      summary: { openCount: 24 },
+    });
+    expect((await find(`小满${tag}`)).total).toBe(2);
+    // Longer than D1's LIKE takes.
+    expect((await find("啊".repeat(60))).items).toEqual([]);
+    // More than a batch: counted, and gone on from where it stopped.
+    const all = await find(tag);
+    expect(all).toMatchObject({ total: 24 });
+    expect(all.items).toHaveLength(20);
+    const rest = await find(
+      tag,
+      `&cursor=${encodeURIComponent(all.nextCursor ?? "")}`,
+    );
+    expect(rest).toMatchObject({ total: 24, nextCursor: null });
+    expect(
+      new Set([...all.items, ...rest.items].map((item) => item.id)).size,
+    ).toBe(24);
+    // Another search's place in the list is not this one's.
+    expect(
+      (
+        await get(
+          `/me/payments?q=momo&cursor=${encodeURIComponent(all.nextCursor ?? "")}`,
+          owner,
+        )
+      ).status,
+    ).toBe(400);
+    // The 本站业务号, whole; only the account's own.
+    const [target] = all.items;
+    const byNumber = await find(target?.businessNo ?? "");
+    expect(byNumber.items.map((item) => item.id)).toEqual([target?.id]);
+    expect((await find(target?.businessNo.slice(0, -1) ?? "")).total).toBe(0);
+    expect(
+      (
+        await data<AccountPaymentList>(
+          `/me/payments?q=${target?.businessNo}`,
+          outsider,
+        )
+      ).total,
+    ).toBe(0);
+    // With a filter, and within one 红包.
+    expect((await find(tag, "&status=confirmed")).total).toBe(0);
+    expect((await find(tag, `&status=open&activity=${small.id}`)).total).toBe(
+      3,
+    );
+    expect((await get(`/me/payments?q=${"a".repeat(129)}`, owner)).status).toBe(
+      400,
+    );
+  }, 60_000);
 
   it("keeps zero-target activities and whole-activity totals across filtered target pages", async () => {
     const selected = await create(
@@ -1530,6 +1627,16 @@ describe("D1 reads that would grow with the data (06 §12)", () => {
       data<AccountPaymentList>(`/me/payments?activity=${made[0]?.id}`, owner),
     );
     expect(one).toBeLessThan(180);
+    // A search reads each payment's claimant too, by id: one row more each.
+    const search = await rowsReadDuring(() =>
+      data<AccountPaymentList>("/me/payments?q=nobody-at-all", owner),
+    );
+    expect(search).toBeLessThan(list + 32);
+    // The merchant page's figures, in one pass over its payments.
+    const usage = await rowsReadDuring(() =>
+      data(`/me/merchants/${merchantId}/usage`, owner),
+    );
+    expect(usage).toBeLessThan(120);
   }, 60_000);
 
   it("reads a 红包's 名单, its 统计 and the square by index, not every 红包's rows", async () => {

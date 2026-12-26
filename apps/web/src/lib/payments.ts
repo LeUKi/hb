@@ -34,11 +34,15 @@ export const paymentKeys = {
     ["merchant-private", identity, "account-payment", id] as const,
 };
 
-/** The account's payments grouped by 红包 (or one 红包's), 20 at a time. */
+/**
+ * The account's payments grouped by 红包 (or one 红包's), 20 at a time:
+ * `search` finds a recipient's name or a 本站业务号 among them.
+ */
 export function useAccountPaymentPages(
   userId: string,
   filter: AccountPaymentFilter,
   activityId?: string,
+  search = "",
 ) {
   const session = useMerchantIdentity(userId);
   return useInfiniteQuery({
@@ -46,12 +50,14 @@ export function useAccountPaymentPages(
       ...paymentKeys.list(session.identity),
       activityId ?? "*",
       filter,
+      search,
     ],
     enabled: session.enabled,
     initialPageParam: null as string | null,
     queryFn: async ({ pageParam, signal }) => {
       const query = new URLSearchParams({ status: filter });
       if (activityId) query.set("activity", activityId);
+      if (search) query.set("q", search);
       if (pageParam) query.set("cursor", pageParam);
       return session.read<AccountPaymentList>(
         await fetch(`/api/me/payments?${query.toString()}`, {
@@ -62,8 +68,8 @@ export function useAccountPaymentPages(
     },
     getNextPageParam: (last) => last.nextCursor,
     retry: false,
-    // Another filter's payments stay, dimmed, until this one's are in —
-    // the same merchant identity's and the same 红包's only.
+    // Another filter's (or search's) payments stay, dimmed, until this
+    // one's are in — the same merchant identity's and the same 红包's only.
     placeholderData: (previous, previousQuery) =>
       previousQuery?.queryKey[1] === session.identity &&
       previousQuery.queryKey[3] === (activityId ?? "*")

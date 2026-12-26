@@ -120,20 +120,22 @@ export function useMerchantIdentity(userId: string) {
   };
 }
 
+type MerchantsRead = { enabled?: boolean; poll?: boolean; staleTime?: number };
+
 /**
- * One's merchants, and how each stands. `live`: it polls, the page being
- * about them; the 用户卡片 reads it only as it opens, within a minute not
- * again.
+ * One's merchants, and how each stands: read again and again where the page
+ * is about them. `poll: false` reads them once, and again only when the page
+ * says so; `staleTime` leaves a recent answer as it is.
  */
 export function useMerchants(
   userId: string,
   cursor: string | null = null,
-  live = true,
+  { enabled = true, poll = true, staleTime }: MerchantsRead = {},
 ) {
   const session = useMerchantIdentity(userId);
   return useQuery({
     queryKey: [...merchantKeys.mine(session.identity), "list", cursor],
-    enabled: session.enabled,
+    enabled: session.enabled && enabled,
     queryFn: async ({ signal }) =>
       session.read<MerchantList>(
         await api.api.me.merchants.$get(
@@ -142,14 +144,16 @@ export function useMerchants(
         ),
       ),
     retry: false,
-    ...(live ? {} : { staleTime: 60_000 }),
+    ...(staleTime === undefined ? {} : { staleTime }),
     refetchInterval: (query) =>
-      live &&
-      (query.state.data?.items.some(
-        (merchant) => merchant.credentialVerification.status === "checking",
-      )
-        ? 2_000
-        : 15_000),
+      !poll
+        ? false
+        : query.state.data?.items.some(
+              (merchant) =>
+                merchant.credentialVerification.status === "checking",
+            )
+          ? 2_000
+          : 15_000,
   });
 }
 
@@ -158,8 +162,8 @@ export const currentMerchantOf = (list: MerchantList | undefined) =>
   list?.items.find((item) => item.id === list.currentMerchantId) ?? null;
 
 /** The account's current merchant (it pays what opens now), once known. */
-export function useCurrentMerchant(userId: string, live = true) {
-  const { data } = useMerchants(userId, null, live);
+export function useCurrentMerchant(userId: string, read?: MerchantsRead) {
+  const { data } = useMerchants(userId, null, read);
   return { merchant: currentMerchantOf(data), loaded: data !== undefined };
 }
 

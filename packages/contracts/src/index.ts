@@ -1411,8 +1411,16 @@ export type ActivityPaymentTargetList = {
 };
 /** One payment of the account's 红包, across all of them (/payments). */
 export type AccountPayment = ActivityPaymentTarget & { merchantId: string };
-/** A 红包 heading its payments: what it is, and what it has paid out. */
-export type AccountPaymentGroup = ActivitySummary & { confirmedAmount: string };
+/**
+ * A 红包 heading its payments: what it is, and how far its payments are,
+ * whatever the filter or the search.
+ */
+export type AccountPaymentGroup = ActivitySummary & {
+  confirmedAmount: string;
+  confirmedCount: number;
+  openCount: number;
+  failedCount: number;
+};
 export type AccountPaymentSummary = {
   confirmedAmount: string;
   confirmedCount: number;
@@ -1431,12 +1439,23 @@ export type AccountPaymentSummary = {
   /** Waiting for its sender to update the original order's key. */
   repairableCount: number;
   firstRepairableId: string | null;
+  /** Whose the open payments are: one of these paused holds them back. */
+  openMerchantIds: string[];
 };
-export type AccountPaymentFilter = "all" | "open" | "confirmed" | "failed";
+/** attention: those `attentionCount` counts (发放异常). */
+export type AccountPaymentFilter =
+  | "all"
+  | "open"
+  | "attention"
+  | "confirmed"
+  | "failed";
+/** The longest search the payments take. */
+export const ACCOUNT_PAYMENT_SEARCH_MAX = 128;
 /**
  * Payments grouped by 红包: the 红包 with the latest payment first, each
  * one's payments newest first, 20 at a time (a group may go on in the next
- * page). The summary covers every payment in scope, whatever the filter.
+ * page). The summary covers every payment in scope, whatever the filter or
+ * the search; `total` counts what the list holds.
  */
 export type AccountPaymentList = {
   items: AccountPayment[];
