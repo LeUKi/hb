@@ -69,7 +69,10 @@ export async function readMerchantUsage(
   env: ApiBindings,
   merchantId: string,
 ): Promise<MerchantUsage> {
-  const opened = `merchant_id=?1 AND reward_type='ldc' AND deleted_at IS NULL AND opened_at IS NOT NULL`;
+  // Found by its author, whose own 红包 alone it pays for: nothing else has an
+  // index, and an open page asks again every 15 seconds.
+  const opened = `author_id=(SELECT author_id FROM merchants WHERE id=?1) AND merchant_id=?1
+    AND reward_type='ldc' AND deleted_at IS NULL AND opened_at IS NOT NULL`;
   const state = listedStateSql("p");
   // One pass over the merchant's payments for all their figures; 发放失败 is
   // over, so it is not among the open ones (as in account-queries.ts).
