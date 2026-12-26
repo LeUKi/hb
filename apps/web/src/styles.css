@@ -1258,6 +1258,44 @@
       translate: none;
     }
   }
+  /* ---- 起始页、广场、排行榜 (motion-a) ---- */
+  /* 广场卡片: it rises under a mouse and gives when pressed, both eased
+     (.press alone, later in this file, would leave the rise uneased); as it
+     rises, one light crosses its gold seal. */
+  .hb-card-seal {
+    overflow: hidden;
+  }
+  @media (hover: hover) and (pointer: fine) {
+    .press.lift {
+      transition:
+        translate 260ms var(--ease-snappy),
+        scale 300ms var(--ease-give),
+        background-color 150ms var(--ease-snappy),
+        box-shadow 150ms var(--ease-snappy);
+    }
+  }
+  @media (hover: hover) and (pointer: fine) and (
+      prefers-reduced-motion: no-preference
+    ) {
+    .hb-card-seal::after {
+      content: "";
+      position: absolute;
+      inset: 0;
+      pointer-events: none;
+      background: linear-gradient(
+        105deg,
+        transparent 35%,
+        rgb(255 255 255 / 0.55) 50%,
+        transparent 65%
+      );
+      transform: translateX(-120%);
+    }
+    .lift:hover:where(:not([data-motion="reduce"] *))
+      .hb-card-seal:not(.hb-seal-muted)::after {
+      animation: hb-seal-sheen-fast 640ms var(--ease-snappy) 80ms;
+    }
+  }
+  /* ---- end of motion-a ---- */
   /* Squircle face behind an unclipped element's content (SquircleFill); the
      host needs position and isolation so the face stays behind its text. */
   .sq-fill {
