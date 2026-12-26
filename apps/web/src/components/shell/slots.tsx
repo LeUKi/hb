@@ -33,7 +33,20 @@ class SlotRegistry {
       ? null
       : new ResizeObserver(() => this.schedule());
   private frame = 0;
-  private readonly onScroll = () => this.schedule();
+  /**
+   * Only the start page's slot scrolls with its page: what scrolls without
+   * a slot in it (a 红包, a list, the 名单) moves none, and measuring them
+   * in each of its frames lays the page out once more.
+   */
+  private readonly onScroll = (event: Event) => {
+    const scrolled = event.target;
+    if (!(scrolled instanceof Node)) return;
+    for (const element of this.elements.values())
+      if (scrolled.contains(element)) {
+        this.schedule();
+        return;
+      }
+  };
 
   setStage(element: HTMLElement | null) {
     if (this.stage) {
