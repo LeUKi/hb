@@ -517,6 +517,33 @@ describe("the form of 发红包", () => {
     expect(problemsOf(filled, all, all.sources[0])).toEqual({});
   });
 
+  it("takes an amount copied off a page, and sends plain digits", () => {
+    const all = options(source("balance"));
+    const first = all.sources[0] as MiniSendSource;
+    const pasted = { ...filled, each: "1,234.50", count: "1,000" };
+    expect(figuresOf(pasted)).toMatchObject({
+      count: 1000,
+      total: 123_450_000,
+    });
+    expect(problemsOf(pasted, all, first)).toEqual({});
+    const sent = inputOf(pasted, all, first);
+    expect(JSON.stringify(sent)).not.toMatch(/\d,\d/);
+    expect(miniSendSchema.safeParse(sent).success).toBe(true);
+    // 1,5 may be a slip for 1.5: asked again, never read as 15.
+    expect(
+      problemsOf({ ...filled, each: "1,5" }, all, first).each,
+    ).toBeTruthy();
+    // What is said about them has separators.
+    const poor = {
+      ...first,
+      availableMinor: 123_450,
+    } as MiniSendSource;
+    expect(
+      problemsOf({ ...filled, each: "200", count: "10" }, options(poor), poor)
+        .each,
+    ).toContain("一共要 2,000.00 ");
+  });
+
   it("comes back from what was sent", () => {
     const all = options(source("balance"));
     const { requestId: _, ...sent } = input;

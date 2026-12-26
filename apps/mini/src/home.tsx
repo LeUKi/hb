@@ -1,4 +1,5 @@
 import type { DiscoveryCard, MiniHome } from "@hb/contracts";
+import { formatCount } from "@hb/contracts";
 import { useQuery } from "@tanstack/react-query";
 import { useAtomValue } from "jotai";
 import { ExternalLink, RotateCcw } from "lucide-react";
@@ -272,7 +273,7 @@ function Joined({
           <OpenLink
             sdk={sdk}
             to="/history?tab=joined"
-            label={`查看全部 ${joined.total} 个`}
+            label={`查看全部 ${formatCount(joined.total)} 个`}
             aside
           />
         ) : null

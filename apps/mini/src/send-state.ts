@@ -2,6 +2,8 @@ import {
   ACTIVITY_LIMITS,
   amountToMinor,
   formatAmount,
+  formatCount,
+  formatFullAmount,
   MINI_HOP_MAX_CHARACTERS,
   MINI_SEND_FIELD_TYPES,
   type MiniSendField,
@@ -16,6 +18,7 @@ import {
   miniFieldShown,
   miniSendOpenSchema,
   miniSendSchema,
+  ungroupDigits,
 } from "@hb/contracts";
 import { atom, type createStore } from "jotai";
 import { MAINTENANCE } from "../../web/src/lib/maintenance";
@@ -121,15 +124,18 @@ type Store = ReturnType<typeof createStore>;
 
 // ── What is filled in ────────────────────────────────────────────────
 
+/** Typed text in 分; copied off a page it has its thousands separators. */
 const minorOf = (text: string) => {
   try {
-    return amountToMinor(text.trim());
+    return amountToMinor(ungroupDigits(text.trim()));
   } catch {
     return null;
   }
 };
-const whole = (text: string) =>
-  /^\d{1,9}$/u.test(text.trim()) ? Number(text.trim()) : null;
+const whole = (text: string) => {
+  const typed = ungroupDigits(text.trim());
+  return /^\d{1,9}$/u.test(typed) ? Number(typed) : null;
+};
 
 const unitDays = { minutes: 1 / 1440, hours: 1 / 24, days: 1 } as const;
 
@@ -188,7 +194,7 @@ export function problemsOf(
         ? "每份金额要大于 0，最多两位小数"
         : "总额要大于 0，最多两位小数";
   if (count === null || count < 1 || count > limits.count)
-    problems.count = `份数要在 1 到 ${limits.count.toLocaleString("en")} 之间`;
+    problems.count = `份数要在 1 到 ${formatCount(limits.count)} 之间`;
   else if (total !== null && total < count)
     problems.total = "总额不够分：每份至少 0.01";
   else if (total === null && each !== null)
@@ -196,7 +202,7 @@ export function problemsOf(
   if (source && !problems[amount]) {
     const { maxShareMinor, availableMinor, unit } = source;
     if (each !== null && maxShareMinor !== null && each > maxShareMinor)
-      problems.each = `在小程序里，每份最多 ${formatAmount(maxShareMinor)} ${unit}。要发更多，请到红包站发`;
+      problems.each = `在小程序里，每份最多 ${formatFullAmount(maxShareMinor)} ${unit}。要发更多，请到红包站发`;
     else if (
       total !== null &&
       availableMinor !== null &&
@@ -204,7 +210,7 @@ export function problemsOf(
       total > availableMinor
     )
       problems[amount] =
-        `一共要 ${formatAmount(total)} ${unit}，现在可用 ${formatAmount(availableMinor)} ${unit}`;
+        `一共要 ${formatFullAmount(total)} ${unit}，现在可用 ${formatFullAmount(availableMinor)} ${unit}`;
   }
   if (form.participation === "password") {
     const filled = form.passwords.filter(({ text }) => text.trim());
@@ -227,7 +233,7 @@ export function problemsOf(
   if (Array.from(form.title.trim()).length > limits.titleCharacters)
     problems.title = `标题最多 ${limits.titleCharacters} 个字`;
   if (Array.from(form.beforeInfo).length > limits.infoCharacters)
-    problems.beforeInfo = `说明最多 ${limits.infoCharacters.toLocaleString("en")} 个字`;
+    problems.beforeInfo = `说明最多 ${formatCount(limits.infoCharacters)} 个字`;
   return {
     ...problems,
     ...fieldProblems(options.fields, formValues(form, options, source)),
@@ -366,8 +372,10 @@ export function valuesWith(
 }
 
 /** A number as typed, which on its way may be none yet (empty, “1.”). */
-const numberOf = (text: string) =>
-  /^-?\d+(\.\d+)?$/u.test(text.trim()) ? Number(text) : Number.NaN;
+const numberOf = (text: string) => {
+  const typed = ungroupDigits(text.trim());
+  return /^-?\d+(\.\d+)?$/u.test(typed) ? Number(typed) : Number.NaN;
+};
 
 /** What is wrong with one of them, by its key (`more-<key>`). */
 export function fieldProblems(fields: MiniSendField[], values: FieldValues) {
@@ -380,7 +388,7 @@ export function fieldProblems(fields: MiniSendField[], values: FieldValues) {
       Array.from(String(value)).length > field.maxCharacters
     )
       problems[`more-${field.key}`] =
-        `最多 ${field.maxCharacters.toLocaleString("en")} 个字`;
+        `最多 ${formatCount(field.maxCharacters)} 个字`;
     if (
       field.type === "number" &&
       !(Number(value) >= field.min && Number(value) <= field.max)

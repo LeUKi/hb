@@ -1,5 +1,7 @@
 import {
   FORUM_FRAME_MIN,
+  formatCount,
+  formatWholeAmount,
   forumAvatar,
   type Tip,
   type TipCard,
@@ -15,7 +17,6 @@ import {
 } from "react";
 import { tipCardHeight, tipForumEmbed } from "@/components/tips/embed";
 import {
-  ldc,
   previewOf,
   type TipCardActions,
   TipCardView,
@@ -198,7 +199,7 @@ export function useTipsHome(sdk: MiniSdk) {
 
 /** What came in within the last 7 days: "近 7 天 6 次 · 58 LDC". */
 const weekLine = (week: TipCard["week"], all = "") =>
-  `近 7 天${all} ${week.count} 次 · ${ldc(week.amountMinor)} LDC`;
+  `近 7 天${all} ${formatCount(week.count)} 次 · ${formatWholeAmount(week.amountMinor)} LDC`;
 
 /**
  * 我的打赏, a block of the home: one's own cards, each opening to its last
@@ -399,7 +400,9 @@ function CardDetail({
         <b className="truncate text-base text-ink">{card.name}</b>
         <span className="shrink-0 text-xs text-ink-3">
           {styleName[card.style]}
-          {card.goal ? ` · 目标 ${ldc(card.goal.amountMinor)} LDC` : ""}
+          {card.goal
+            ? ` · 目标 ${formatWholeAmount(card.goal.amountMinor)} LDC`
+            : ""}
         </span>
       </div>
       <div className="overflow-x-auto">
@@ -417,7 +420,8 @@ function CardDetail({
       <div className="flex items-baseline justify-between gap-3 text-xs text-ink-3">
         <span>最近收到的</span>
         <span>
-          近 7 天 {card.week.count} 次 · {ldc(card.week.amountMinor)} LDC
+          近 7 天 {formatCount(card.week.count)} 次 ·{" "}
+          {formatWholeAmount(card.week.amountMinor)} LDC
         </span>
       </div>
       {recent.length === 0 ? (
@@ -433,7 +437,8 @@ function CardDetail({
                 {tip.messageHidden ? "留言已隐藏" : tip.message}
               </span>
               <span className="shrink-0 font-semibold tabular-nums">
-                {ldc(tip.amountMinor)} {tip.method === "balance" ? "🐟" : "LDC"}
+                {formatWholeAmount(tip.amountMinor)}{" "}
+                {tip.method === "balance" ? "🐟" : "LDC"}
               </span>
             </li>
           ))}

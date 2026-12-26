@@ -1,5 +1,6 @@
 import {
-  formatAmount,
+  formatCount,
+  formatFullAmount,
   forumMiniAppEmbed,
   type MiniSendOptions,
   type MiniSendResult,
@@ -35,6 +36,7 @@ import {
   inspectPassword,
   optimizePassword,
 } from "../../web/src/lib/password-rules";
+import { fullAmount } from "../../web/src/lib/units";
 import { readSendOptions } from "./api";
 import { MoreWays } from "./more-ways";
 import { OpenLink, siteLink, sitePath } from "./open-link";
@@ -453,7 +455,7 @@ function Fields({
       <div className="grid gap-2 border-t border-line pt-4">
         {source?.ok && total !== null && !problems.count ? (
           <p className="text-sm text-ink-2">
-            一共 {formatAmount(total)} {unit}，{count} 份
+            一共 {formatFullAmount(total)} {unit}，{formatCount(count ?? 0)} 份
             {form.mode === "fixed" ? "，每份一样多" : "，每份随机"}。
             {source.key === "merchant"
               ? "有人领取时才从你的商户付。"
@@ -478,7 +480,7 @@ function Fields({
             {busy
               ? "正在发出…"
               : source?.ok && total !== null && !problems.count
-                ? `发出 ${formatAmount(total)} ${unit}`
+                ? `发出 ${formatFullAmount(total)} ${unit}`
                 : "发红包"}
           </MorphLabel>
         </Button>
@@ -865,7 +867,8 @@ function NotSure({ sdk, unsure }: { sdk: MiniSdk; unsure: Unsure }) {
       <Head good={false} title="还没确认有没有发出去">
         <p className="text-sm text-ink [overflow-wrap:anywhere]">
           {input.title || miniSendTitle(input.mode, input.count)}，一共{" "}
-          {input.totalAmount} {input.funding === "balance" ? "🐟" : "LDC"}
+          {fullAmount(input.totalAmount)}{" "}
+          {input.funding === "balance" ? "🐟" : "LDC"}
         </p>
         {held && (
           <p className="text-sm text-ink-2">
