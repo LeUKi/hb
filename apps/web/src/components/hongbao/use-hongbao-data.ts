@@ -17,6 +17,7 @@ import { isAwake, onAwakeChange } from "../../lib/awake";
 import { useCurrentParticipation } from "../../lib/claims";
 import {
   hongbaoOf,
+  luckOf,
   mineOf,
   passwordViewOf,
   publicViewOf,
@@ -441,8 +442,17 @@ export function useHongbaoPageData(id: string) {
     registrations: registrationsEnabled ? registrations.query : null,
     author,
     open: rosterOpen,
-    // Their own row is in what was read: its titles may change at the end.
-    shown: claims.rows.some((row) => row.you),
+    // Their titles may change at the end: 手气王 is lost to a larger share,
+    // and only the first few (their row is in what was read) gain any.
+    shown:
+      claims.rows.some((row) => row.you) ||
+      luckOf(
+        claims.luck,
+        (
+          participationQuery.data?.claim ??
+          participationQuery.data?.registration?.claim
+        )?.id,
+      ).length > 0,
   });
   // At the end every 口令 shows: read them once more.
   const seenSettled = useRef(settled);
@@ -461,7 +471,7 @@ export function useHongbaoPageData(id: string) {
   let data: HongbaoData | null = null;
   if (activity && ready) {
     const view = publicViewOf(activity);
-    const roster = rosterOf(view, claims.rows, registrations.rows);
+    const roster = rosterOf(view, claims.rows, registrations.rows, claims.luck);
     data = {
       activity: hongbaoOf(activity, managed),
       view,

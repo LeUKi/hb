@@ -311,7 +311,10 @@ export function HongbaoHero({
 }) {
   const { phase, mine, fresh, reveal, reduced } = hongbao;
   const opened = phase === "open";
-  const play = opened && fresh && !reduced;
+  // Opened without the motion: turned on later, it is not played then.
+  const [still, setStill] = useState(false);
+  if (opened && fresh && reduced && !still) setStill(true);
+  const play = opened && fresh && !reduced && !still;
   // A draw's result arriving on the open page: the gold without the seal.
   const drawn = opened && reveal && !fresh && !reduced;
   const won = mine?.kind === "claimed" || mine?.outcome === "won";

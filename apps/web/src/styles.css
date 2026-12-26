@@ -2966,6 +2966,13 @@
   /* 满堂彩: rays turning behind the amount, once. */
   .hb-rays {
     position: absolute;
+    inset-inline: 0;
+  }
+  /* Drawn before it, so no element reaches past the page's end: the 社区
+     sizes the 小程序's frame by where elements end. */
+  .hb-rays::before {
+    content: "";
+    position: absolute;
     left: 50%;
     width: 40rem;
     height: 40rem;
@@ -2989,7 +2996,7 @@
       transparent 96%
     );
   }
-  .hb-rays[data-play] {
+  .hb-rays[data-play]::before {
     animation: hb-rays 2.4s linear;
   }
   @keyframes hb-rays {

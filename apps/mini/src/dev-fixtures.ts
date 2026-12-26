@@ -79,7 +79,7 @@ export const caseNames = Object.keys(ids) as CaseName[];
 
 const none = { claim: null, registration: null };
 
-function claimOf(activity: PublicActivity, amount: string): ClaimDetail {
+export function claimOf(activity: PublicActivity, amount: string): ClaimDetail {
   return {
     id: crypto.randomUUID(),
     activity: {

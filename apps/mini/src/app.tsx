@@ -74,6 +74,7 @@ import { activityShareUrl } from "../../web/src/lib/emoji-links";
 import { haptic } from "../../web/src/lib/haptics";
 import {
   hongbaoOf,
+  luckOf,
   mineOf,
   type PasswordView,
   publicViewOf,
@@ -119,8 +120,10 @@ const OPENING_RECHECK_MS = 3_000;
 
 /** An open 名单 reads its lists again at most this often (红包站's too). */
 const ROSTER_FOLLOW_MS = 10_000;
-/** At the end, those who took part read it once more spread over this. */
+/** At the end, those with a 称号 read it once more spread over this. */
 const ROSTER_END_SPREAD_MS = 10_000;
+/** A draw's registrants read their result within this (lib/claims.ts too). */
+const DRAW_READ_SPREAD_MS = 3_000;
 
 /**
  * A 红包's link on 红包站 to copy: likely pasted into a post here, so as
@@ -480,9 +483,8 @@ function Page({
   // one with a share, once without it: their 称号 (手气王) are in it.
   const draw = data?.activity.reward?.mode === "timed_draw";
   const listed = rosterOpen && data?.activity.status !== "draft";
-  const share = Boolean(
-    data?.participation.claim ?? data?.participation.registration?.claim,
-  );
+  const share =
+    data?.participation.claim ?? data?.participation.registration?.claim;
   const claimsShown =
     Boolean(listed || share) &&
     (!draw || data?.activity.draw?.state === "completed");
@@ -498,7 +500,12 @@ function Page({
     poll: () => false,
   });
   // Its kind names the 名单 on the cover (a draw's 报名 or 中奖名单).
-  const roster = rosterOf(view, claimsList.rows, registrationsList.rows);
+  const roster = rosterOf(
+    view,
+    claimsList.rows,
+    registrationsList.rows,
+    claimsList.luck,
+  );
   const mine = data ? mineOf(data.participation, view, roster) : null;
   const drawStep = useDrawStep(view);
   const reveal = useDrawMoments(mine, drawStep);
@@ -507,8 +514,8 @@ function Page({
   // after the last read, as 红包站's (use-hongbao-data.ts). Every open 名单
   // reading on each claim was 2026-11-04's storm, and here each read also
   // spends the 社区's calls a claim needs (2026-11-05). Closed, only the end
-  // is read, once, by those with their own row in it: 手气王 may be
-  // another's by then.
+  // is read, once, by those whose 称号 may change with it: 手气王 is lost to
+  // a larger share, and only the first few (their row is there) gain any.
   const counts = data
     ? JSON.stringify([
         data.activity.quantity,
@@ -525,14 +532,14 @@ function Page({
   );
   const rosterReading =
     claimsList.query.isFetching || registrationsList.query.isFetching;
-  // Read, or being read: what is not yet will be the end's anyway.
-  const rosterAsked = useRef(false);
-  rosterAsked.current = rosterRead > 0 || rosterReading;
   const seenCounts = useRef({ counts, stage });
   const [rosterBehind, setRosterBehind] = useState<{
+    since: number;
     /** The end came: when to read it once more, open or not. */
     endAt: number | null;
   } | null>(null);
+  /** The claims were read, or being read, as of the last render. */
+  const claimsAsked = useRef(false);
   useEffect(() => {
     const before = seenCounts.current;
     if (counts === before.counts) return;
@@ -543,21 +550,35 @@ function Page({
       queryKey: ["activity-roster", id],
       refetchType: "none",
     });
-    const ended = before.stage !== stage && rosterAsked.current;
+    // Not read yet: what comes will be the end's anyway.
+    const ended = before.stage !== stage && claimsAsked.current;
+    const now = Date.now();
     setRosterBehind((current) => ({
+      since: now,
       endAt:
         current?.endAt ??
-        (ended ? Date.now() + Math.random() * ROSTER_END_SPREAD_MS : null),
+        (ended ? now + Math.random() * ROSTER_END_SPREAD_MS : null),
     }));
   }, [counts, stage, id, queryClient]);
-  const ownRow = claimsList.rows.some((row) => row.you);
+  // After the effect above, which asks about before the change it saw.
+  const claimsRead =
+    claimsList.query.dataUpdatedAt > 0 || claimsList.query.isFetching;
+  useEffect(() => {
+    claimsAsked.current = claimsRead;
+  });
+  const titled =
+    claimsList.rows.some((row) => row.you) ||
+    luckOf(claimsList.luck, share?.id).length > 0;
   const refetchClaims = claimsList.query.refetch;
   const refetchRegistrations = registrationsList.query.refetch;
   useEffect(() => {
     if (!rosterBehind || rosterReading) return;
+    // Read since (the 名单 opening does): nothing to follow.
+    if (rosterBehind.endAt === null && rosterRead > rosterBehind.since)
+      return setRosterBehind(null);
     const at = listed
       ? rosterRead + ROSTER_FOLLOW_MS
-      : ownRow
+      : titled
         ? rosterBehind.endAt
         : null;
     if (at === null) return;
@@ -574,7 +595,7 @@ function Page({
   }, [
     rosterBehind,
     listed,
-    ownRow,
+    titled,
     rosterReading,
     rosterRead,
     claimsShown,
@@ -582,6 +603,12 @@ function Page({
     refetchClaims,
     refetchRegistrations,
   ]);
+  // Read already for their 称号: again as it opens, as anyone's first is. A
+  // 余量模糊 红包 says nothing as people claim, so its list has no other cue.
+  const openRoster = () => {
+    setRosterOpen(true);
+    if (claimsShown) void refetchClaims({ cancelRefetch: false });
+  };
 
   // Over for the live channel (api activities/live.ts liveEnded): a draw
   // once its result is out, not when it closes, or its viewers never hear
@@ -655,6 +682,22 @@ function Page({
   // 公告 and 小程序通知 for it: again once they signed up. Not as it opens:
   // everyone waiting would ask at once, just as they claim.
   const registered = Boolean(data?.participation.registration);
+  // Their result (lib/claims.ts): the push that brings a draw's closes the
+  // channel (`over`), so nothing else would say it is out.
+  const drawSeen = useRef(drawState);
+  useEffect(() => {
+    const before = drawSeen.current;
+    drawSeen.current = drawState;
+    if (
+      !registered ||
+      before === undefined ||
+      before === drawState ||
+      (drawState !== "completed" && drawState !== "empty")
+    )
+      return;
+    const timer = setTimeout(reread, Math.random() * DRAW_READ_SPREAD_MS);
+    return () => clearTimeout(timer);
+  }, [registered, drawState, reread]);
   // The home behind it lists what one took: read again on the way back.
   const taken = data ? registered || Boolean(data.participation.claim) : null;
   const wasTaken = useRef(taken);
@@ -869,7 +912,7 @@ function Page({
     roster,
     passwords: noPasswords,
     openVerify: noop,
-    openRoster: () => setRosterOpen(true),
+    openRoster,
     openNote: () => setNoteOpen(true),
     mine,
     standing: null,

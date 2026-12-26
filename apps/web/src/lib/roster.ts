@@ -132,5 +132,6 @@ export function useRosterList(
         .map((item, index) => rowOf(item, index + 1, viewer)),
     [pages, viewer],
   );
-  return { query, rows };
+  // 手气王 / 手气亡 of the whole 红包 come with the first page.
+  return { query, rows, luck: pages?.[0]?.titles };
 }

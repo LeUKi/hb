@@ -64,26 +64,39 @@ export function Opening({
   const wanted = waiting || (play && !played) || crowning;
   if (wanted && !alive) setAlive(true);
 
+  // Read as it ends, by an engine made before.
+  const playing = useRef(play);
+  playing.current = play;
+
   useLayoutEffect(() => {
     const element = canvas.current;
     if (!alive || !element) return;
+    // The seal's own size, kept for when it is gone; a draw's result has
+    // none, so as 红包站's --seal is worked out: a fifth of the page's width.
+    const button = frameRef.current?.querySelector<HTMLElement>(
+      '[data-hb-part="seal"]',
+    );
+    const r = button?.offsetWidth
+      ? button.offsetWidth / 2
+      : Math.min(56, Math.max(38, element.clientWidth * 0.1));
     const seal = (): Spot => {
       const frame = frameRef.current?.getBoundingClientRect();
       const own = element.getBoundingClientRect();
-      if (!frame) return { x: own.width / 2, y: own.height / 2, r: 40 };
-      const size = Number.parseFloat(
-        getComputedStyle(element).getPropertyValue("width"),
-      );
+      if (!frame) return { x: own.width / 2, y: own.height / 2, r };
       return {
         x: frame.left - own.left + frame.width / 2,
         y: frame.bottom - own.top,
-        // As --seal is worked out: a fifth of the page's width.
-        r: Math.min(56, Math.max(38, size * 0.1)),
+        r,
       };
     };
     const engine = createOpeningFx(element, {
       seal,
-      onRest: () => setAlive(false),
+      onRest: (late) => {
+        setAlive(false);
+        if (!late || !playing.current) return;
+        setPlayed(true);
+        setCrowned((now) => now ?? "over");
+      },
     });
     fx.current = engine;
     return () => {
@@ -149,7 +162,11 @@ export function Opening({
       )}
       {alive && (
         <div aria-hidden="true" className="hb-opening z-40">
-          <canvas ref={canvas} className="block size-full" />
+          <canvas
+            ref={canvas}
+            // Cut off at the page's end, never stretched (opening-fx.ts).
+            className="block size-full object-cover object-left-top"
+          />
         </div>
       )}
     </>

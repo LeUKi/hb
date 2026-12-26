@@ -27,6 +27,9 @@ export const openingTimes = {
   stamp: 0.45,
 } as const;
 
+/** Seconds gold is drawn to the seal, however long the claim takes. */
+const GATHER_FOR = 4;
+
 const golds = ["#f3c65f", "#e4ab3c", "#cf8f2f", "#ffe3a0"];
 /** Festive, and each still visible on the red cover. */
 const festive = [
@@ -143,15 +146,23 @@ function lightSprite() {
 
 export function createOpeningFx(
   canvas: HTMLCanvasElement,
-  { seal, onRest }: { seal: () => Spot; onRest: () => void },
+  {
+    seal,
+    onRest,
+  }: {
+    seal: () => Spot;
+    /** Nothing more to draw; `late`, cut short: nothing of it plays again. */
+    onRest: (late: boolean) => void;
+  },
 ) {
   const context = canvas.getContext("2d");
   const width = canvas.clientWidth;
-  const height = canvas.clientHeight;
-  // Kept at that size: the 社区小程序's window is as tall as its page, which
-  // grows and folds meanwhile. A stretched canvas draws beside the seal.
-  canvas.style.width = `${width}px`;
-  canvas.style.height = `${height}px`;
+  // The 社区小程序's window is as tall as its page, which grows and folds
+  // meanwhile: drawn as far below the seal as above it from the start, and
+  // what the page does not reach is cut off (opening.tsx's object-fit), so
+  // it is never stretched.
+  const height = max(canvas.clientHeight, Math.ceil(seal().y * 2));
+  canvas.style.maxHeight = `${height}px`;
   // Specks a pixel or two wide: more than 1.5 is not seen, only paid for.
   const scale = min(1.5, window.devicePixelRatio || 1);
   canvas.width = Math.round(width * scale);
@@ -215,7 +226,7 @@ export function createOpeningFx(
     if (gathering) {
       // More and more, then steady; none for a long wait in line.
       const age = now - gatheredAt;
-      if (age < 4) owed += step * mix(30, 100, clamp(age / 0.8));
+      if (age < GATHER_FOR) owed += step * mix(30, 100, clamp(age / 0.8));
       for (; owed > 1; owed -= 1) {
         const angle = between(-PI, PI);
         const away = between(90, 190);
@@ -326,13 +337,18 @@ export function createOpeningFx(
 
   const tick = (time: number) => {
     frame = 0;
-    const real = max(1, time - last) / 1000;
+    let real = max(1, time - last) / 1000;
     last = time;
-    // Away in another tab: it is over, nothing plays late.
+    // Away in another tab: it is over, nothing plays late. A claim still
+    // being confirmed goes on from here.
     if (real > 0.5 && frames > 1) {
-      stop();
-      onRest();
-      return;
+      if (!gathering) {
+        context?.clearRect(0, 0, width, height);
+        onRest(true);
+        return;
+      }
+      motes = [];
+      real = 1 / 60;
     }
     frames += 1;
     if (frames > 2) pace += (real * 1000 - pace) * 0.2;
@@ -366,10 +382,11 @@ export function createOpeningFx(
       motes.length ||
       rings.length ||
       glow ||
-      gathering
+      (gathering && now - gatheredAt < GATHER_FOR)
     )
       frame = requestAnimationFrame(tick);
-    else onRest();
+    // A long wait: still, until gather() or burst() says how it ended.
+    else if (!gathering) onRest(false);
   };
   function start() {
     if (frame) return;
@@ -390,6 +407,7 @@ export function createOpeningFx(
       gatheredAt = now;
       owed = 0;
       if (on) start();
+      else if (!frame) onRest(false);
     },
 
     /**
@@ -464,7 +482,7 @@ export function createOpeningFx(
         // Fewer where frames already came late.
         const count = thinned ? 28 : width < 640 ? 60 : 96;
         // What shows of it by now: a folded page is shorter than it was.
-        const floor = min(height, canvas.parentElement?.clientHeight || height);
+        const floor = canvas.clientHeight || height;
         const reach = min(1.2, max(0.62, floor / 760));
         for (let index = 0; index < count; index += 1) {
           const left = index % 2 === 0;

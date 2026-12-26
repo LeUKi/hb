@@ -3,7 +3,7 @@
 // dev-fixtures.ts (`?hb=password`, `direct`, `fish`, `draw`, `code`,
 // `human`, `ended`, `stranger`, `taken`, `scheduled`, `self`, `preview`, `long`;
 // none: no 红包; `?guest`: not signed in; `&title=`, `&note=`, `&after=`, `&pay=`,
-// `&opens=`, `&late=`, `&nolive`, `&king`: a claim here is 手气王, `&line=N`:
+// `&opens=`, `&late=`, `&nolive`, `&drawn=`, `&king`: a claim here is 手气王, `&line=N`:
 // its payment N back in line; `?page=test`), people's pictures, and a bar to
 // switch what the forum would — light or dark, reduced motion. Never in app.js.
 import {
@@ -12,13 +12,15 @@ import {
   type MiniClaimInput,
   type MiniExtras,
   type MiniHome,
+  type MiniHongbaoResponse,
   type MiniHopInput,
   type MiniLiveMessage,
   type MiniNoticeAsk,
   type MiniTestInput,
   type MiniTestView,
+  type RegistrationDetail,
 } from "@hb/contracts";
-import { caseNames, caseOf, rosterPage } from "./dev-fixtures";
+import { caseNames, caseOf, claimOf, rosterPage } from "./dev-fixtures";
 import { fullLink, SITE } from "./open-link";
 import type { LaunchParameters, MiniSdk, MiniSocket, MiniTheme } from "./sdk";
 
@@ -62,8 +64,43 @@ if (sample) {
 const opens = query.get("opens");
 const opensAt = opens === null ? null : Date.now() + Number(opens) * 1000;
 const openedAt = (opensAt ?? 0) + Number(query.get("late") ?? 0) * 1000;
+// `&drawn=<s>` (the `draw` sample): drawn that many seconds from now, and
+// one who signed up here has won. The live channel brings the draw alone.
+const drawnAt = query.has("drawn")
+  ? Date.now() + Number(query.get("drawn")) * 1000
+  : null;
+let signedUp: RegistrationDetail | null = null;
+if (sample?.claim && drawnAt !== null) {
+  const signUp = sample.claim;
+  sample.claim = (password) => {
+    const result = signUp(password);
+    if ("registration" in result) signedUp = result.registration;
+    return result;
+  };
+}
+function drawn(read: MiniHongbaoResponse): MiniHongbaoResponse {
+  const { activity } = read;
+  if (!activity.draw) return read;
+  return {
+    ...read,
+    activity: {
+      ...activity,
+      status: "ended",
+      draw: { ...activity.draw, state: "completed", winnerCount: 5 },
+    },
+    participation: {
+      claim: null,
+      registration: signedUp && {
+        ...signedUp,
+        status: "won",
+        claim: claimOf(activity, "13.28"),
+      },
+    },
+  };
+}
 function readNow() {
   if (!sample) return null;
+  if (drawnAt !== null && Date.now() >= drawnAt) return drawn(sample.read);
   const { read } = sample;
   if (opensAt === null || read.activity.status !== "draft") return read;
   if (Date.now() < openedAt)
@@ -157,9 +194,18 @@ function liveSocket(): MiniSocket {
           },
           Math.max(0, openedAt - Date.now()),
         );
+  const drawing =
+    drawnAt === null || Date.now() >= drawnAt
+      ? undefined
+      : window.setTimeout(() => {
+          const read = readNow();
+          seq += 1;
+          if (read) send({ type: "activity", activity: read.activity, seq });
+        }, drawnAt - Date.now());
   return {
     ready: Promise.resolve(),
     close: async () => {
+      window.clearTimeout(drawing);
       window.clearInterval(timer);
       window.clearInterval(line);
       window.clearTimeout(opening);

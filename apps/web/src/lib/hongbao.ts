@@ -16,6 +16,7 @@ import type {
   PublicActivity,
   PublicClaimScope,
   PublicJudge,
+  PublicRecipientList,
   ViewerStats,
 } from "@hb/contracts";
 import { rewardSummaryOf, type Split, splitOf } from "./hongbao-text";
@@ -497,9 +498,17 @@ export type RosterRow = {
  * best prize first.
  */
 export type Roster =
-  | { kind: "claims"; rows: RosterRow[] }
+  | { kind: "claims"; rows: RosterRow[]; luck?: LuckTitles }
   | { kind: "registrations"; rows: RosterRow[] }
-  | { kind: "draw"; winners: RosterRow[]; registrations: RosterRow[] };
+  | {
+      kind: "draw";
+      winners: RosterRow[];
+      registrations: RosterRow[];
+      luck?: LuckTitles;
+    };
+
+/** Whose shares are 手气王 and 手气亡, over the whole 名单. */
+type LuckTitles = NonNullable<PublicRecipientList["titles"]>;
 
 const centsOf = (amount: string | null) => {
   if (!amount) return 0;
@@ -512,14 +521,15 @@ export function rosterOf(
   view: PublicView,
   claims: RosterRow[],
   registrations: RosterRow[],
+  luck?: LuckTitles,
 ): Roster {
-  if (!view.draw) return { kind: "claims", rows: claims };
+  if (!view.draw) return { kind: "claims", rows: claims, luck };
   if (view.draw.state !== "completed")
     return { kind: "registrations", rows: registrations };
   const winners = [...claims]
     .sort((a, b) => centsOf(b.amount) - centsOf(a.amount) || a.at - b.at)
     .map((row, index) => ({ ...row, rank: index + 1 }));
-  return { kind: "draw", winners, registrations };
+  return { kind: "draw", winners, registrations, luck };
 }
 
 /** Why a 口令 is known to this viewer, in the order the labels win. */
@@ -628,6 +638,19 @@ function claimed(claim: ClaimDetail, titles: RosterTitle[]): Mine {
   };
 }
 
+/** 手气王 or 手气亡 of one share, wherever its row is in the 名单. */
+export const luckOf = (
+  luck: LuckTitles | undefined,
+  claimId: string | undefined,
+): RosterTitle[] =>
+  claimId === undefined
+    ? []
+    : luck?.highestClaimIds.includes(claimId)
+      ? ["highest"]
+      : luck?.lowestClaimIds.includes(claimId)
+        ? ["lowest"]
+        : [];
+
 /** The viewer's own claim or sign-up, with their titles from the roster. */
 export function mineOf(
   participation: Partial<ActivityParticipationResponse> | null | undefined,
@@ -635,7 +658,18 @@ export function mineOf(
   roster: Roster,
 ): Mine | null {
   const rows = roster.kind === "draw" ? roster.winners : roster.rows;
-  const titles = rows.find((row) => row.you)?.titles ?? [];
+  // Their row is only there while it is in what was read (20 at a time).
+  const own = rows.find((row) => row.you)?.titles ?? [];
+  const luck = roster.kind === "registrations" ? undefined : roster.luck;
+  const titles = luck
+    ? [
+        ...luckOf(
+          luck,
+          (participation?.claim ?? participation?.registration?.claim)?.id,
+        ),
+        ...own.filter((title) => title !== "highest" && title !== "lowest"),
+      ]
+    : own;
   if (participation?.claim && !participation.registration)
     return claimed(participation.claim, titles);
   const registration = participation?.registration;
