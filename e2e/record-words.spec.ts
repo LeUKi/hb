@@ -132,7 +132,8 @@ const stars = {
   name: "星尘公益站",
   unit: "星星",
   step: 1,
-} as ActivitySummary["points"];
+  host: "stars.example",
+};
 
 test("a sent row's number says how far along it is, with a bar only while it runs", () => {
   expect(sentQuantity(open())).toEqual({ text: "已领 12 / 50 份", part: 0.24 });
@@ -206,7 +207,7 @@ test("a sent row's last line says what matters most", () => {
     );
   expect(note({}).text).toBe("09:05 开放 · 截止 12月28日 21:23");
   expect(note({ openPayments: 3 })).toMatchObject({
-    lead: "3 笔付款迟迟没有发出",
+    lead: "3 笔付款卡住了",
     text: "09:05 开放 · 截止 12月28日 21:23",
   });
   expect(note({ fundsPaused: { stopAt: at } })).toMatchObject({
@@ -225,6 +226,9 @@ test("a sent row's last line says what matters most", () => {
   expect(note({ fundsStopped: true }, "funds").text).toBe(
     "商户余额不足，红包已结束 · 09:05 开放",
   );
+  expect(
+    note({ points: { ...stars, stop: "key_invalid" as const } }, "points").text,
+  ).toBe(`你在 ${stars.host} 的密钥已失效，红包已提前结束 · 09:05 开放`);
   const draft = { status: "draft" as const, openedAt: null };
   expect(note({ ...draft, scheduledOpenAt: at }).text).toBe(
     "12月28日 21:23 开放",

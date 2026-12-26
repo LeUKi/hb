@@ -64,6 +64,9 @@ export function payoutWait(
     );
   if (reason === "credentials")
     return amber("红包作者的商户密钥没有通过检查，更新后会继续发放。");
+  // Its merchant was just put right: the next try is the system's.
+  if (status === "waiting" && !reason)
+    return amber("奖励暂未发放，系统将自动重试。");
   return amber(refusedNote(payment) ?? "发放已暂停，等待红包作者处理。");
 }
 

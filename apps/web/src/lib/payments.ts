@@ -497,7 +497,7 @@ export function paymentAttempts(
             : "已在 Credit 站下单"
           : "订单已返回"
         : many && checked === sends - 1
-          ? `${why && !why.endsWith("。") ? `${why}。` : why}每次发送前都先查过有没有发出，没有重复付款。`
+          ? `${why && !why.endsWith("。") ? `${why}。` : why}每次发送前都先查过原订单，没有重复付款。`
           : why;
     const status =
       admin && first.httpStatus !== null ? `HTTP ${first.httpStatus}` : "";

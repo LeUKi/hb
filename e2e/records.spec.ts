@@ -502,7 +502,7 @@ test.describe("红包记录", () => {
     await expect(timed).toContainText("待开放");
     await expect(timed).toContainText("明天 20:00 开放");
     const failed = page.getByRole("listitem").filter({ hasText: "没开成的" });
-    await expect(failed).toContainText("定时没有成功");
+    await expect(failed).toContainText("定时开放没有成功");
     await expect(
       failed.getByText("🐟额可用不够", { exact: true }),
     ).toBeVisible();
@@ -569,7 +569,7 @@ test.describe("红包记录", () => {
     await openApp(page, "/history");
     const of = (title: string) =>
       page.getByRole("listitem").filter({ hasText: title });
-    await expect(of("口令直发")).toContainText("3 笔付款迟迟没有发出 · ");
+    await expect(of("口令直发")).toContainText("3 笔付款卡住了 · ");
     await expect(of("口令鱼额")).toContainText("🐟额 · 固定均分");
     await expect(of("口令鱼额")).not.toContainText("付款未完成");
     await expect(of("直接直发")).toContainText("领取已暂停");

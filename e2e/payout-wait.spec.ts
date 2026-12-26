@@ -112,6 +112,7 @@ test("says why one is held up, until when, and what the claimant can do", () => 
       undefined,
       "发放已暂停，等待红包作者处理。",
     ],
+    [payment("waiting"), undefined, "奖励暂未发放，系统将自动重试。"],
     // Turned down for good: nobody's to put right, as its own page says.
     [
       payment("attention", "self_payment"),

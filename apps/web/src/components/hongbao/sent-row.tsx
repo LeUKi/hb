@@ -27,7 +27,7 @@ import { SenderIcons } from "./sender-links";
 function sentStatus(record: SentRecord): { text: string; tone: ChipTone } {
   const { activity, view, scheduleFailure } = record;
   if (activity.draft && scheduleFailure)
-    return { text: "定时没有成功", tone: "danger" };
+    return { text: "定时开放没有成功", tone: "danger" };
   if (sentPaused(record))
     return {
       text: activity.mode === "timed_draw" ? "报名已暂停" : "领取已暂停",

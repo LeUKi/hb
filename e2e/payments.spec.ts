@@ -711,9 +711,7 @@ test.describe("付款记录", () => {
     ).toBeVisible();
     await expect(page.getByText("分发请求 10 次")).toBeVisible();
     await expect(
-      page.getByText(
-        "商户余额不足。每次发送前都先查过有没有发出，没有重复付款。",
-      ),
+      page.getByText("商户余额不足。每次发送前都先查过原订单，没有重复付款。"),
     ).toBeVisible();
     await expect(page.getByText("没有查到订单")).toHaveCount(1);
     // What was to come next then is not said of what is past.

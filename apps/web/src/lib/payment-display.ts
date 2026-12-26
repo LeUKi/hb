@@ -266,7 +266,7 @@ export function shortPaymentReason(
     real_disabled: null,
   };
   if (reason in held) return held[reason] ?? null;
-  return status === "attention" ? "点开看原因" : "正在核对这笔订单";
+  return status === "attention" ? "点开看原因" : "正在核对原订单";
 }
 
 /** Credit turned the payment down for good: nothing its sender can change. */

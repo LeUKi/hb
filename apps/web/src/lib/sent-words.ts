@@ -1,3 +1,4 @@
+import type { ActivityPoints } from "@hb/contracts";
 import type { SentRecord } from "./record-shapes";
 import { clockLabel, fullTime, openingLabel } from "./roster-time";
 import { amountText, shownAmount } from "./units";
@@ -85,6 +86,14 @@ export type SentNote = {
   title?: string;
 };
 
+/** Why a 三方积分 one ended by itself, as its own page has it. */
+function pointsStopWords({ stop, host, name }: ActivityPoints) {
+  if (stop === "insufficient") return `你在 ${host} 的余额不足`;
+  if (stop === "key_invalid") return `你在 ${host} 的密钥已失效`;
+  if (stop === "key_removed") return "你删除了这个积分的密钥";
+  return `${name}已下架`;
+}
+
 /**
  * The last line: when it opened and ends, or what matters more than that —
  * why a timing did not open it, why nobody can claim now, why the system
@@ -123,10 +132,10 @@ export function sentNote(record: SentRecord, now = Date.now()): SentNote {
   const systemEnd = activity.fundsStopped
     ? "商户余额不足，红包已结束"
     : activity.points?.stop
-      ? "三方积分无法继续发放，红包已结束"
+      ? `${pointsStopWords(activity.points)}，红包已提前结束`
       : null;
   return {
-    ...(openPayments ? { lead: `${openPayments} 笔付款迟迟没有发出` } : {}),
+    ...(openPayments ? { lead: `${openPayments} 笔付款卡住了` } : {}),
     text: view.endReason
       ? [systemEnd, opened].filter(Boolean).join(" · ")
       : `${opened} · ${activity.mode === "timed_draw" ? "开奖" : "截止"} ${clockLabel(view.deadlineAt, now)}`,
