@@ -967,6 +967,7 @@
   /* 代码判定 turning clickable once its switch is known: no snap. */
   .choice-settle {
     transition:
+      scale 300ms var(--ease-give),
       background-color 150ms,
       box-shadow 150ms var(--ease-snappy),
       opacity 240ms var(--ease-snappy);
@@ -1255,7 +1256,7 @@
   }
   :is(.btn, .split-half, .press, .lift, .choice, .chip, .switch-knob) {
     @variant reduce-motion {
-      /* Over their own :active and :hover, which are more specific. */
+      /* biome-ignore lint/complexity/noImportantStyles: over their own :active and :hover, which are more specific */
       scale: none !important;
     }
   }
@@ -1292,20 +1293,10 @@
       scale: 0.4;
     }
   }
-  /* 广场卡片: it rises under a mouse and gives when pressed, both eased
-     (.press alone, later in this file, would leave the rise uneased); as it
-     rises, one light crosses its gold seal. */
+  /* 广场卡片: as it comes nearer under a mouse, one light crosses its gold
+     seal. */
   .hb-card-seal {
     overflow: hidden;
-  }
-  @media (hover: hover) and (pointer: fine) {
-    .press.lift {
-      transition:
-        translate 260ms var(--ease-snappy),
-        scale 300ms var(--ease-give),
-        background-color 150ms var(--ease-snappy),
-        box-shadow 150ms var(--ease-snappy);
-    }
   }
   @media (hover: hover) and (pointer: fine) and (
       prefers-reduced-motion: no-preference
