@@ -535,9 +535,10 @@ function Balance({ user }: { user: SessionUser }) {
             id={openedTransfer.value}
             onClose={openedTransfer.close}
             onOpen={openedTransfer.move}
-            returnFrom={
-              summary.settings.transferEnabled ? summary.account : undefined
-            }
+            returnFrom={{
+              availableMinor: summary.account.availableMinor,
+              enabled: summary.settings.transferEnabled,
+            }}
             onTransfer={
               summary.access.transfer && summary.settings.transferEnabled
                 ? (form) => {

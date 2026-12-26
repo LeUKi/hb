@@ -1,5 +1,6 @@
 import { expect, type Page, test } from "@playwright/test";
 import {
+  BALANCE_LIMITS,
   type BalanceApiKey,
   type BalanceTopup,
   type BalanceTransfer,
@@ -1330,11 +1331,13 @@ test.describe("🐟额", () => {
     ).toBeVisible();
     const confirm = dialog.getByRole("button", { name: /^退回/ });
     await expect(confirm).toHaveText("退回 12.34 🐟");
-    await amount.fill("50.01");
-    await expect(dialog.getByText("最多还能退 50.00 🐟。")).toBeVisible();
-    await expect(confirm).toHaveAttribute("aria-disabled", "true");
-    await amount.fill("12.35");
-    await expect(dialog.getByText("可用只有 12.34 🐟。")).toBeVisible();
+    // Over both, the lower one is said: 50.00 would be refused as well.
+    for (const over of ["50.01", "12.35"]) {
+      await amount.fill(over);
+      await expect(dialog.getByText("可用只有 12.34 🐟。")).toBeVisible();
+      await expect(dialog.getByText("最多还能退")).toHaveCount(0);
+      await expect(confirm).toHaveAttribute("aria-disabled", "true");
+    }
     await dialog.getByRole("button", { name: "全部" }).click();
     await expect(amount).toHaveValue("12.34");
     await amount.fill("10");
@@ -1469,6 +1472,93 @@ test.describe("🐟额", () => {
     const dialog = page.getByRole("dialog", { name: "转账" });
     await expect(dialog.getByLabel("收款人")).toBeVisible();
     await expect(dialog.getByText("最近转过")).toHaveCount(0);
+  });
+
+  test("退回开着时转账被关掉：弹窗留着，写明转账暂时关闭；可用不到 0 时说没有可以退的🐟；次数用完时写明；接口退回旧版时照样能看", async ({
+    page,
+  }) => {
+    await mockSession(page, { ...viewer, balance: true });
+    const received = transfer({
+      id: "44444444-3333-4444-8555-666666666666",
+      direction: "in",
+    });
+    const options = {
+      invited: false,
+      availableMinor: 5000,
+      transferEnabled: true,
+      items: [transferRecord(received)],
+    };
+    await mockBalance(page, options);
+    let shown: unknown = detail(received, { returnableMinor: 1000 });
+    await page.route("**/api/me/balance/transfers/*", (route) =>
+      route.fulfill({ json: { transfer: shown } }),
+    );
+    await page.route(
+      `**/api/me/balance/transfers/${received.id}/returns`,
+      (route) => {
+        options.transferEnabled = false;
+        return route.fulfill({
+          status: 403,
+          json: {
+            error: { code: "TRANSFER_DISABLED", message: "转账暂时关闭" },
+          },
+        });
+      },
+    );
+    await openApp(page, `/balance?transfer=${received.id}`);
+    const original = page.getByRole("dialog", { name: "收到转账" });
+    const giveBack = original.getByRole("button", {
+      name: "退回",
+      exact: true,
+    });
+    await giveBack.click();
+    const dialog = page.getByRole("dialog", { name: "退回转账" });
+    await dialog.getByLabel("数量").fill("10.01");
+    await expect(dialog.getByText("最多还能退 10.00 🐟。")).toBeVisible();
+    await dialog.getByRole("button", { name: "全部" }).click();
+    await dialog.getByRole("button", { name: "退回 10.00 🐟" }).click();
+    await expect(giveBack).toHaveCount(0);
+    await expect(dialog.getByRole("alert")).toHaveText("转账暂时关闭");
+    await dialog.getByRole("button", { name: "返回" }).click();
+    await expect(dialog).toHaveCount(0);
+
+    options.transferEnabled = true;
+    options.availableMinor = -500;
+    await openApp(page, `/balance?transfer=${received.id}`);
+    await giveBack.click();
+    await expect(
+      dialog.getByText("可用 −5.00 🐟，现在没有可以退的🐟"),
+    ).toBeVisible();
+    await expect(dialog.getByText("还能退")).toHaveCount(0);
+    await expect(dialog.getByRole("button", { name: "全部" })).toHaveCount(0);
+    await expect(dialog.getByRole("button", { name: /^退回/ })).toHaveAttribute(
+      "aria-disabled",
+      "true",
+    );
+
+    // In as many parts as it may be, and not all of it: why it is no more.
+    const parts = Array.from(
+      { length: BALANCE_LIMITS.returnsPerTransfer },
+      (_, index) => ({
+        id: `part-${index}`,
+        amountMinor: 1,
+        createdAt: Date.now() - index * 60_000,
+      }),
+    );
+    shown = detail(received, {
+      returned: { totalMinor: parts.length, items: parts },
+    });
+    await openApp(page, `/balance?transfer=${received.id}`);
+    await expect(
+      original.getByText("一笔转账最多分 20 次退回，这笔不能再退了。"),
+    ).toBeVisible();
+    await expect(giveBack).toHaveCount(0);
+
+    // An API rolled back to before it: the 转账 reads as it did.
+    shown = { ...received, returnOf: undefined, tip: null };
+    await openApp(page, `/balance?transfer=${received.id}`);
+    await expect(original.getByText("新朋友 @Friend")).toBeVisible();
+    await expect(giveBack).toHaveCount(0);
   });
 
   test("转出：只填🐟，说明 Credit 站可能收分发费，越界说是哪一头，申请后跟着它发出去", async ({

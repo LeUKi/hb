@@ -50,8 +50,17 @@ export function ReturnDialog({
     user.id,
   );
   const send = useReturnTransfer(user.id, transfer.id);
-  const { counterpart, returnableMinor: left } = transfer;
-  const most = Math.max(0, Math.min(left, availableMinor));
+  const { counterpart } = transfer;
+  // An API rolled back to before 退回 does not say how much is left.
+  const now = {
+    left: transfer.returnableMinor ?? 0,
+    available: availableMinor,
+  };
+  // Held as it goes: both are read again meanwhile, and what is said of
+  // them would change under the press.
+  const [held, setHeld] = useState<typeof now | null>(null);
+  const { left, available } = held ?? now;
+  const most = Math.max(0, Math.min(left, available));
   // Null until something is typed. A 退回 whose outcome is unknown comes
   // back as it was: the same press is the same request (as in 转出).
   const [own, setOwn] = useState<string | null>(null);
@@ -67,14 +76,14 @@ export function ReturnDialog({
   };
   // Asked again as it was, 可用 and what is left may be lower by it already.
   const unsure = once.unsure(ask);
+  // The lower of the two, or the next amount typed would be refused too.
+  // None of either: the line above it, or the last try's error, says so.
   const bound =
-    minor === null || minor <= 0 || unsure
+    minor === null || minor <= most || most === 0 || unsure
       ? null
-      : minor > left
-        ? `最多还能退 ${fishText(left)} 🐟。`
-        : minor > availableMinor && availableMinor > 0
-          ? `可用只有 ${fishText(availableMinor)} 🐟。`
-          : null;
+      : available < left
+        ? `可用只有 ${fishText(available)} 🐟。`
+        : `最多还能退 ${fishText(left)} 🐟。`;
   const remarkTooLong =
     Array.from(remark.trim()).length > BALANCE_LIMITS.transferRemarkMax;
   const ready =
@@ -92,15 +101,16 @@ export function ReturnDialog({
   const submit = async () => {
     if (!ready || busy) return;
     setError(null);
-    // Held as they go: both are read again meanwhile.
     setOwn(typed);
     setRemark(remark);
+    setHeld(now);
     try {
       const { transfer: made } = await send.mutateAsync(once.input(ask, {}));
       once.settle();
       setDone(made);
     } catch (failure) {
       once.settle(failure);
+      setHeld(null);
       setError(writeFailureText(failure, returnUnsureText));
     }
   };
@@ -111,6 +121,7 @@ export function ReturnDialog({
       onClosed={() => {
         setOwn(null);
         setRemark(null);
+        setHeld(null);
         setError(null);
         setDone(null);
         onClosed();
@@ -179,8 +190,9 @@ export function ReturnDialog({
                 most={most > 0 ? most : null}
                 onFill={setOwn}
               >
-                还能退 {fishText(left)} 🐟，可用 {fishText(availableMinor)} 🐟
-                {availableMinor <= 0 && "，现在没有可以退的🐟"}
+                {available > 0
+                  ? `还能退 ${fishText(left)} 🐟，可用 ${fishText(available)} 🐟`
+                  : `可用 ${fishText(available)} 🐟，现在没有可以退的🐟`}
               </AvailableLine>
               <Reveal show={bound !== null}>
                 <p className="text-xs text-danger">{bound}</p>

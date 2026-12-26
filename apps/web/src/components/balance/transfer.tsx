@@ -880,10 +880,10 @@ export function TransferDetailDialog({
   /** To the 转账 this one returns, or a 退回 of it: here, in its place. */
   onOpen: (id: string) => void;
   /**
-   * One's 可用, while 转账 is on: what a 退回 comes out of. Not given over
-   * a key's own list, which has none received.
+   * One's 可用, what a 退回 comes out of, and whether 转账 is on. Not given
+   * over a key's own list, which has none received.
    */
-  returnFrom?: { availableMinor: number };
+  returnFrom?: { availableMinor: number; enabled: boolean };
   /**
    * Those who may 转账 now: opens it for the other person, once this has
    * closed. Not given over a key's own list, dialogs deep already.
@@ -985,7 +985,7 @@ export function TransferDetailDialog({
               {retry ? "再转一次" : "转给对方"}
             </Button>
           )}
-          {returnFrom && transfer && transfer.returnableMinor > 0 && (
+          {returnFrom?.enabled && transfer && transfer.returnableMinor > 0 && (
             <Button onClick={() => setReturning(transfer.id)}>退回</Button>
           )}
         </>
@@ -1011,6 +1011,8 @@ export function TransferDetailDialog({
           )}
         </Swap>
       )}
+      {/* Whatever 转账's switch says: turned off while it is open, it stays
+          to say why this one was refused. */}
       {returnFrom && transfer?.direction === "in" && (
         <ReturnDialog
           key={transfer.id}
@@ -1064,9 +1066,12 @@ function TransferLink({
 /** What came back of one: each 退回, and how much in all when several. */
 function ReturnedLines({
   returned,
+  spent,
   onOpen,
 }: {
   returned: { totalMinor: number; items: BalanceTransferRef[] };
+  /** In as many parts as it may be, with some left: why there is no 退回. */
+  spent: boolean;
   onOpen: (id: string) => void;
 }) {
   const { items, totalMinor } = returned;
@@ -1087,6 +1092,12 @@ function ReturnedLines({
           {fishText(item.amountMinor)} 🐟 ·
         </TransferLink>
       ))}
+      {spent && (
+        <span className="text-xs text-ink-3">
+          一笔转账最多分 {BALANCE_LIMITS.returnsPerTransfer}{" "}
+          次退回，这笔不能再退了。
+        </span>
+      )}
     </span>
   );
 }
@@ -1223,7 +1234,17 @@ function transferLines(
   if (returned)
     lines.push({
       label: "已退回",
-      value: <ReturnedLines returned={returned} onOpen={onOpen} />,
+      value: (
+        <ReturnedLines
+          returned={returned}
+          spent={
+            !out &&
+            transfer.returnableMinor === 0 &&
+            returned.totalMinor < transfer.amountMinor
+          }
+          onOpen={onOpen}
+        />
+      ),
     });
   if (plain && out && !transfer.returnOf)
     lines.push({
