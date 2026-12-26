@@ -438,7 +438,7 @@ async function mockLive(page: Page) {
 
 /**
  * The sender's own reads: the 红包 as saved (with the versions its draft
- * deployed, if given), no 出错记录, and the 名单 with each claim's input and
+ * deployed, if given), no 出错记录 unless given, and the 名单 with each claim's input and
  * both amounts (07 §6). `draft`: still a draft, saved with this code and
  * these tests, never run (the server says JUDGE_CHECK_REQUIRED) unless
  * `passed`: a run of its sender's passed them, in this 红包 or another.
@@ -453,12 +453,14 @@ async function mockSenderReads(
     draft,
     passed = !draft,
     judgeKeys,
+    failures = { items: [], failuresInRow: 0, pausedAt: null },
   }: {
     versions?: JudgeVersions;
     draft?: { code: string; tests: string };
     passed?: boolean;
     /** 密钥 kept (judge-key §3): their keys. */
     judgeKeys?: string[];
+    failures?: CodeFailureList;
   } = {},
 ) {
   const managed: ManagedActivity = {
@@ -511,14 +513,7 @@ async function mockSenderReads(
       `/api/me/activities/${id}`.length,
     );
     if (rest === "") return route.fulfill({ json: { activity: managed } });
-    if (rest === "/code-failures")
-      return route.fulfill({
-        json: {
-          items: [],
-          failuresInRow: 0,
-          pausedAt: null,
-        } satisfies CodeFailureList,
-      });
+    if (rest === "/code-failures") return route.fulfill({ json: failures });
     if (rest === "/claims")
       return route.fulfill({
         json: {
@@ -1392,6 +1387,75 @@ test.describe("代码判定红包", () => {
   // 第 N 次领到, the 输入 and 判定器给 …，按上限发 …: in the 480px dialog it
   // wraps rather than squeezing the input or running over the time and the
   // amount (07 §6 “写他的输入和发了多少”).
+  test("出错记录（红包作者）：最近三条，写时间、是谁和哪种错；全部去判定记录的出错；进行中才写连续出错几次", async ({
+    page,
+  }) => {
+    await mockSession(page, author);
+    const state = await mockCodeHongbao(page);
+    await mockLive(page);
+    const at = (minute: number) =>
+      new Date(2026, 11, 26, 21, 23 - minute).toISOString();
+    const by = (username: string, displayName: string) => ({
+      username,
+      displayName,
+      avatarUrl: null,
+    });
+    const failures: CodeFailureList = {
+      items: [
+        {
+          at: at(0),
+          kind: "threw",
+          detail: "TypeError: x is not a function",
+          user: by("xiaoming", "小明"),
+        },
+        {
+          at: at(1),
+          kind: "timeout",
+          detail: "2000 毫秒内没有返回",
+          user: by("afei", "阿飞"),
+        },
+        {
+          at: at(2),
+          kind: "invalid",
+          detail: "message 超过 100 个字",
+          user: by("xiaoming", "小明"),
+        },
+        {
+          at: at(3),
+          kind: "memory",
+          detail: "超过 32 MB",
+          user: by("neo", "Neo"),
+        },
+      ],
+      failuresInRow: 4,
+      pausedAt: null,
+    };
+    await mockSenderReads(page, { failures });
+    await openApp(page, path);
+    const heading = page.getByRole("heading", { name: "出错记录" });
+    await expect(heading).toBeVisible();
+    await expect(page.getByText("现在连续出错 4 次")).toBeVisible();
+    await expect(page.getByText("21:23 · 小明 · 抛错")).toBeVisible();
+    await expect(
+      page.getByText("TypeError: x is not a function"),
+    ).toBeVisible();
+    await expect(page.getByText("21:22 · 阿飞 · 超时")).toBeVisible();
+    await expect(page.getByText("21:21 · 小明 · 返回不对")).toBeVisible();
+    await expect(page.getByText(/Neo · 内存超了/)).toHaveCount(0);
+    const all = page.getByRole("link", { name: "全部出错记录" });
+    await expect(all).toHaveAttribute("href", /\?filter=failed$/);
+    await all.click();
+    await expect(page).toHaveURL(/\?filter=failed$/);
+
+    // Over: nothing fails in a row any more.
+    failures.items.pop();
+    state.activity = { ...state.activity, status: "ended" };
+    await openApp(page, path);
+    await expect(heading).toBeVisible();
+    await expect(page.getByText(/^现在连续出错/)).toHaveCount(0);
+    await expect(all).toHaveCount(0);
+  });
+
   test("名单（红包作者）：输入看得见，那行小字不压到右边的时间和金额", async ({
     page,
   }) => {

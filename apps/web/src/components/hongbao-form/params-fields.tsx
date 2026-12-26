@@ -376,7 +376,8 @@ function ParamControl({
       const empty = () =>
         Object.fromEntries(item.columns.map((column) => [column.key, null]));
       return (
-        <div id={id} tabIndex={-1} className="outline-none">
+        <div id={id} tabIndex={-1} className="grid gap-1.5 outline-none">
+          {rows.length > 0 && <ColumnNames columns={item.columns} />}
           <Rows
             count={rows.length}
             add={() => onChange([...rows, empty()])}
@@ -422,17 +423,16 @@ function ParamControl({
 }
 
 /** A table's column names, over its rows. */
-function ColumnNames({ item }: { item: JudgeParam }) {
-  if (item.type !== "table") return null;
+function ColumnNames({ columns }: { columns: Column[] }) {
   return (
     <div
       aria-hidden="true"
       className="grid gap-2 pr-10 text-xs text-ink-3"
       style={{
-        gridTemplateColumns: `repeat(${item.columns.length}, minmax(0, 1fr))`,
+        gridTemplateColumns: `repeat(${columns.length}, minmax(0, 1fr))`,
       }}
     >
-      {item.columns.map((column) => (
+      {columns.map((column) => (
         <span key={column.key} className="truncate px-1">
           {column.label}
         </span>
@@ -745,41 +745,38 @@ export function ParamsFields({
                         )
                       : undefined;
                   return (
-                    <div className="grid min-w-0 gap-1.5">
-                      <ColumnNames item={item} />
-                      <Field
-                        label={label}
-                        htmlFor={
-                          item.type === "list" || item.type === "table"
-                            ? undefined
-                            : `${idPrefix}${item.key}`
-                        }
-                        hint={hintLines(
-                          lineOf(item, chosen?.hint ?? item.hint),
-                          ...more,
-                          item.guide && <Guide item={item} />,
-                        )}
-                        error={error}
-                      >
-                        <ParamControl
-                          item={item}
-                          id={`${idPrefix}${item.key}`}
-                          value={values[item.key]}
-                          disabled={locked}
-                          invalid={Boolean(error)}
-                          onChange={(value) => {
-                            onChange(item.key, value);
-                            if (item.type !== "choice") return;
-                            const set = item.options.find(
-                              (option) => option.value === value,
-                            )?.set;
-                            for (const [key, next] of Object.entries(set ?? {}))
-                              if (params.some((other) => other.key === key))
-                                onChange(key, next);
-                          }}
-                        />
-                      </Field>
-                    </div>
+                    <Field
+                      label={label}
+                      htmlFor={
+                        item.type === "list" || item.type === "table"
+                          ? undefined
+                          : `${idPrefix}${item.key}`
+                      }
+                      hint={hintLines(
+                        lineOf(item, chosen?.hint ?? item.hint),
+                        ...more,
+                        item.guide && <Guide item={item} />,
+                      )}
+                      error={error}
+                    >
+                      <ParamControl
+                        item={item}
+                        id={`${idPrefix}${item.key}`}
+                        value={values[item.key]}
+                        disabled={locked}
+                        invalid={Boolean(error)}
+                        onChange={(value) => {
+                          onChange(item.key, value);
+                          if (item.type !== "choice") return;
+                          const set = item.options.find(
+                            (option) => option.value === value,
+                          )?.set;
+                          for (const [key, next] of Object.entries(set ?? {}))
+                            if (params.some((other) => other.key === key))
+                              onChange(key, next);
+                        }}
+                      />
+                    </Field>
                   );
                 })()}
               </ParamCell>

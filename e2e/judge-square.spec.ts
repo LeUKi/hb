@@ -819,6 +819,50 @@ test.describe("判定器广场", () => {
     }
   });
 
+  test("表格参数：列名在参数名下面、第一行上面；一行都没有时不写列名", async ({
+    page,
+  }) => {
+    const { state } = await mockSquare(page, member);
+    state.mine = {
+      ...mineDetail(),
+      usable: {
+        n: 1,
+        declarations: {
+          meta: null,
+          params: [
+            {
+              key: "quiz",
+              label: "题库",
+              type: "table",
+              columns: [
+                { key: "q", label: "题目", type: "text" },
+                { key: "a", label: "答案", type: "text" },
+              ],
+              maxRows: 5,
+            },
+          ],
+          hongbao: null,
+          check: false,
+        },
+        network: null,
+      },
+    };
+    await openApp(page, `/judges/${MINE}/edit`);
+    const table = page.locator("#hb-try-param-quiz");
+    const name = table.getByText("题目", { exact: true });
+    await expect(table.getByRole("button", { name: "加一行" })).toBeVisible();
+    await expect(name).toHaveCount(0);
+    await table.getByRole("button", { name: "加一行" }).click();
+    const label = await page.getByText("题库", { exact: true }).boundingBox();
+    const column = await name.boundingBox();
+    const cell = await table
+      .getByRole("textbox", { name: "第 1 行的题目" })
+      .boundingBox();
+    if (!label || !column || !cell) throw new Error("NO_BOX");
+    expect(column.y).toBeGreaterThanOrEqual(label.y + label.height);
+    expect(cell.y).toBeGreaterThanOrEqual(column.y + column.height);
+  });
+
   test("编辑页：版本多时先露三版，别人在用的那一版和能撤回的那一版总在", async ({
     page,
   }) => {

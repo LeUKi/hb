@@ -33,24 +33,44 @@ const failureKinds = {
   memory: "内存超了",
 } as const;
 
-/** 出错记录 (07 §6): the latest failures, and how many in a row now. */
-function CodeFailures({ activity }: { activity: HongbaoActivity }) {
+/** How many failures the 红包 page lists; the rest are in 判定记录. */
+const FAILURES_SHOWN = 3;
+
+/**
+ * 出错记录 (07 §6): the latest failures and whose, the way to all of them,
+ * and while the 红包 runs, how many in a row now.
+ */
+function CodeFailures({
+  activity,
+  ended,
+}: {
+  activity: HongbaoActivity;
+  ended: boolean;
+}) {
+  const navigate = useNavigate();
   const user = useSessionUser();
   const failures = useCodeFailures(user?.id ?? "", activity.id, true).data;
   if (!failures || failures.items.length === 0) return null;
+  const all = `${senderPagePath(activity.id, "stats")}?filter=failed`;
   return (
     <Panel className="grid gap-2 p-4">
       <div className="flex flex-wrap items-baseline justify-between gap-x-3">
         <h3 className="text-sm font-medium text-ink">出错记录</h3>
-        <span className="text-xs text-ink-3">
-          现在连续出错 {failures.failuresInRow} 次
-        </span>
+        {!ended && failures.failuresInRow > 0 && (
+          <span className="text-xs text-ink-3">
+            现在连续出错 {failures.failuresInRow} 次
+          </span>
+        )}
       </div>
       <ul className="grid gap-2">
-        {failures.items.slice(0, 5).map((item) => (
-          <li key={`${item.at}:${item.detail}`} className="grid gap-0.5">
-            <span className="text-sm text-ink-2">
-              {clockLabel(Date.parse(item.at))} · {failureKinds[item.kind]}
+        {failures.items.slice(0, FAILURES_SHOWN).map((item) => (
+          <li
+            key={`${item.at}:${item.user.username}:${item.detail}`}
+            className="grid gap-0.5"
+          >
+            <span className="text-sm break-words text-ink-2">
+              {clockLabel(Date.parse(item.at))} · {item.user.displayName} ·{" "}
+              {failureKinds[item.kind]}
             </span>
             <span className="font-mono text-xs break-all text-ink-3">
               {item.detail}
@@ -58,6 +78,15 @@ function CodeFailures({ activity }: { activity: HongbaoActivity }) {
           </li>
         ))}
       </ul>
+      {failures.items.length > FAILURES_SHOWN && (
+        <MoreLink
+          href={all}
+          onGo={() => void navigate({ href: all })}
+          className="-ml-2 justify-self-start"
+        >
+          全部出错记录
+        </MoreLink>
+      )}
     </Panel>
   );
 }
@@ -301,7 +330,7 @@ export function AuthorTools({
           <SenderLinks activity={activity} draftFirst />
         </span>
       </Panel>
-      {code && !draft && <CodeFailures activity={activity} />}
+      {code && !draft && <CodeFailures activity={activity} ended={ended} />}
       {code && ended && (
         <Panel className="flex flex-wrap items-center justify-between gap-3 p-4">
           <p className="min-w-0 flex-1 text-sm text-ink-2">
