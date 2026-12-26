@@ -10,7 +10,9 @@ import {
   type CSSProperties,
   memo,
   type ReactElement,
+  type RefObject,
   useEffect,
+  useLayoutEffect,
   useRef,
   useState,
 } from "react";
@@ -139,8 +141,46 @@ const pulledIn = {
   last: "最后一份发",
 } as const;
 
-/** What a phone's line of a row holds of it, in half-width characters. */
-const TYPED_FITS = 14;
+/**
+ * What the narrowest line of a row holds of it, in half-width characters:
+ * only a longer one is measured.
+ */
+const TYPED_FITS = 8;
+
+let ruler: CanvasRenderingContext2D | null | undefined;
+
+/**
+ * Whether the text is cut on its line, by the room after the label and not
+ * by what is drawn there: that scrambles as the eye shows it, and ⌄ itself
+ * takes some. null: nothing to measure.
+ */
+function useCut(line: RefObject<HTMLElement | null>, text: string | null) {
+  const [cut, setCut] = useState(false);
+  useLayoutEffect(() => {
+    const box = line.current;
+    const [label, typed] = box?.children ?? [];
+    if (text === null || !box || !label || !typed) return;
+    ruler ??= document.createElement("canvas").getContext("2d");
+    if (!ruler) return;
+    const style = getComputedStyle(typed);
+    ruler.font = `${style.fontWeight} ${style.fontSize} ${style.fontFamily}`;
+    const needs = ruler.measureText(text).width;
+    const gap = Number.parseFloat(getComputedStyle(box).columnGap) || 0;
+    const measure = () =>
+      setCut(
+        needs >
+          box.getBoundingClientRect().width -
+            label.getBoundingClientRect().width -
+            gap +
+            0.5,
+      );
+    measure();
+    const observer = new ResizeObserver(measure);
+    observer.observe(box);
+    return () => observer.disconnect();
+  }, [line, text]);
+  return cut;
+}
 
 /**
  * What was typed (口令 or 代码判定's 输入), on one line cut short: a long
@@ -165,9 +205,15 @@ function Typed({
 }) {
   const [open, setOpen] = useState(false);
   if (open && !shown) setOpen(false);
+  const line = useRef<HTMLSpanElement>(null);
+  const long = shown && textWidth(text) > TYPED_FITS;
+  const cut = useCut(line, long ? text : null);
   const what = open ? `收起${label}` : `展开完整的${label}`;
   return (
-    <span className="relative flex min-w-[8em] flex-1 items-baseline gap-1">
+    <span
+      ref={line}
+      className="relative flex min-w-[8em] flex-1 items-baseline gap-1"
+    >
       <span className="shrink-0">{label}</span>
       <PasswordText
         text={text}
@@ -176,7 +222,7 @@ function Typed({
         wrap={open}
         className="min-w-0"
       />
-      {shown && textWidth(text) > TYPED_FITS && (
+      {long && (cut || open) && (
         <>
           <ChevronDown
             aria-hidden="true"
@@ -250,7 +296,7 @@ function RowLine({
       <div
         title={fullTime(row.at)}
         className={`grid items-center gap-x-2 px-4 transition-[grid-template-columns,column-gap] duration-[420ms] ease-[cubic-bezier(0.2,0,0,1)] @wide/window:gap-x-2.5 ${columns[kind]} ${
-          detail || again ? "py-1.5" : "h-10"
+          detail || again ? "py-1.5" : "min-h-10 py-1"
         } ${row.you ? "bg-gold-soft" : ""}`}
       >
         {/* The column heads are hidden from screen readers (the list
@@ -270,12 +316,15 @@ function RowLine({
         </span>
         <Avatar name={row.name} src={row.avatarUrl} size={22} />
         <span className="flex min-w-0 flex-col gap-0.5">
-          <span className="flex min-w-0 items-center gap-1.5">
+          {/* A long name is cut to make room for the marks, down to 2.5em;
+              what does not fit then goes on a line of its own, not over
+              the 用时. */}
+          <span className="flex min-w-0 flex-wrap items-center gap-x-1.5 gap-y-0.5">
             <PersonName
               name={row.name}
               username={row.username}
               avatarUrl={row.avatarUrl}
-              className="min-w-[2.5em] text-sm text-ink"
+              className="max-w-max min-w-0 grow basis-[2.5em] text-sm text-ink"
             />
             {/* Taken with a 个人令牌 (docs/personal-token-design.md
                   §8): a quiet key, its meaning on a tap. */}
@@ -289,7 +338,7 @@ function RowLine({
               </TagHint>
             )}
             {row.you && <YouMark />}
-            <TitleBadges titles={row.titles} className="shrink-0" />
+            <TitleBadges titles={row.titles} className="flex-wrap" />
           </span>
           {(detail || again) && (
             // One line: what was typed, cut short, then the state at its

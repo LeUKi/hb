@@ -577,6 +577,79 @@ test.describe("名单", () => {
     await expect(open).toHaveAttribute("aria-expanded", "false");
   });
 
+  test("红包作者：口令一行放得下就没有 ⌄，窄的手机上放不下才有；隐藏时只画整个的字", async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width: 360, height: 780 });
+    const text = "HB-2026-XMAS";
+    await mockPanels(page, {
+      who: author,
+      passwords: [text],
+      payouts: summary(),
+    });
+    await openApp(page, path);
+    const roster = await openRoster(page, /领取名单/);
+    const row = roster.getByRole("listitem").first();
+    // Each letter is 0.75em wide: none is cut in the middle.
+    const letters = await row
+      .locator(".font-mono > span[aria-hidden=true]")
+      .evaluate(
+        (element) =>
+          element.getBoundingClientRect().width /
+          (Number.parseFloat(getComputedStyle(element).fontSize) * 0.75),
+      );
+    expect(letters).toBeGreaterThan(4);
+    expect(letters).toBeLessThan(8);
+    expect(Math.abs(letters - Math.round(letters))).toBeLessThan(0.05);
+    await roster.getByRole("button", { name: "显示名单里的口令" }).click();
+    const open = row.getByRole("button", { name: "展开完整的口令" });
+    await expect(open).toBeVisible();
+    await page.setViewportSize({ width: 1280, height: 900 });
+    const line = row.locator(".font-mono").filter({ hasText: text });
+    const fits = () =>
+      line.evaluate((element) => element.scrollWidth <= element.clientWidth);
+    await expect.poll(fits).toBe(true);
+    // Once the columns have reached their new widths, not on the way there.
+    await page.waitForTimeout(800);
+    await expect(open).toHaveCount(0);
+    expect(await fits()).toBe(true);
+  });
+
+  test("最窄的手机：自己那一行的标签放不下时换一行，不盖住用时", async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width: 360, height: 780 });
+    await mockPanels(page, {
+      who: viewer,
+      own: 0,
+      titles: { highestClaimIds: ["claim-mine"], lowestClaimIds: [] },
+    });
+    await openApp(page, path);
+    const roster = await openRoster(page, /领取名单/);
+    const row = roster.getByRole("listitem").first();
+    await expect(row.locator(".title-badge").first()).toBeVisible();
+    const edges = await row.evaluate((element) => {
+      const marks = [...element.querySelectorAll(".title-badge, .chip")];
+      const time = [...element.querySelectorAll("span")].find((one) =>
+        one.firstElementChild?.textContent?.startsWith("用时"),
+      );
+      const text = document.createRange();
+      if (time?.lastChild) text.selectNode(time.lastChild);
+      return {
+        marks: marks.map((mark) => mark.getBoundingClientRect().right),
+        time: text.getBoundingClientRect().left,
+        bottom: element.getBoundingClientRect().bottom,
+        lowest: Math.max(
+          ...marks.map((mark) => mark.getBoundingClientRect().bottom),
+        ),
+      };
+    });
+    expect(edges.marks.length).toBeGreaterThan(1);
+    expect(edges.time).toBeGreaterThan(0);
+    for (const mark of edges.marks) expect(mark).toBeLessThan(edges.time);
+    expect(edges.lowest).toBeLessThanOrEqual(edges.bottom);
+  });
+
   test("红包作者看报名名单：只说多显示口令，不说付款状态；不用口令的没有这一行", async ({
     page,
   }) => {

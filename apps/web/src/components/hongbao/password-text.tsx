@@ -268,7 +268,12 @@ export function PasswordText({
       ) : shown ? (
         text
       ) : (
-        <StandIn seed={seed} index={index} />
+        // Too narrow for all of it: whole letters only (CELL / 8 em each).
+        <StandIn
+          seed={seed}
+          index={index}
+          className="max-w-[round(down,100%,0.75em)] overflow-hidden align-bottom"
+        />
       )}
       {(moving || !shown) && (
         <span className="sr-only">{shown ? text : "已隐藏"}</span>
