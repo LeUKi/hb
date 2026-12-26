@@ -1734,6 +1734,103 @@
       animation: none;
     }
   }
+
+  /* ── The form, 帮助, 施工中 and the like: their own motion (11-motion) ── */
+
+  /* 发红包's bar: a window as long as what is done slides out along the
+     track, and the gradient in it slides back by as much, so it stays put
+     and is uncovered. Both in percent of the same width, on one curve. */
+  .step-done {
+    position: absolute;
+    inset: 0;
+    overflow: hidden;
+    border-radius: 3px;
+  }
+  .step-done,
+  .step-done > .step-fill {
+    transition: translate 340ms var(--ease-snappy);
+    @variant reduce-motion {
+      transition: none;
+    }
+  }
+  /* A step done: one light runs along what is filled, and is gone. */
+  .step-gleam {
+    position: absolute;
+    inset: 0 auto 0 0;
+    width: 30%;
+    background: linear-gradient(
+      90deg,
+      transparent,
+      rgb(255 255 255 / 0.8),
+      transparent
+    );
+    animation: step-gleam 640ms var(--ease-snappy) 80ms both;
+    @variant reduce-motion {
+      display: none;
+    }
+  }
+  @keyframes step-gleam {
+    from {
+      translate: -100%;
+    }
+    to {
+      translate: 340%;
+    }
+  }
+  /* A step's strip gives as a whole card when its row is pressed (the open
+     card, tall, does not). */
+  .step-card {
+    transition:
+      scale 300ms var(--ease-give),
+      background-color 150ms var(--ease-snappy);
+  }
+  .step-card:not([data-open]):has(> div > h2 > .step-head:active) {
+    scale: 0.985;
+    transition-duration: 80ms;
+    @variant reduce-motion {
+      scale: none;
+    }
+  }
+  /* The › of a row or card that leads on moves the way it points while a
+     mouse is on the row. */
+  .lead-on {
+    transition: translate 260ms var(--ease-snappy);
+  }
+  @media (hover: hover) and (pointer: fine) {
+    :is(a, button):hover:not(:disabled, [aria-disabled="true"]) .lead-on {
+      translate: 3px;
+      @variant reduce-motion {
+        translate: none;
+      }
+    }
+  }
+  /* One more in a list the reader is filling in: a row comes up, a chip
+     pops out in its place. Only for those added since the list showed. */
+  .row-added {
+    animation: arrive-up 320ms var(--ease-snappy) backwards;
+  }
+  .chip-added {
+    animation: chip-added 320ms var(--ease-give) backwards;
+  }
+  @keyframes chip-added {
+    from {
+      opacity: 0;
+      scale: 0.7;
+    }
+  }
+  .row-added,
+  .chip-added {
+    @variant reduce-motion {
+      animation: none;
+    }
+  }
+  /* A run's results: their ticks are drawn one after another. */
+  .ticks-in-turn > :nth-child(2) .draw-tick path {
+    animation-delay: 110ms;
+  }
+  .ticks-in-turn > :nth-child(n + 3) .draw-tick path {
+    animation-delay: 220ms;
+  }
 }
 
 /* 红包: the one place where the 背景's red comes into the window. Flat red

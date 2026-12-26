@@ -48,6 +48,7 @@ export type StepCardProps = {
  * of cards; open it shows the step, raised on a plate. Only real heights
  * move (no scaling): the surface animates from its height to the new one,
  * the body and the answer cross-fade in place, and the cards below follow.
+ * Pressed, a strip gives a little, as every card does (styles.css).
  */
 export function StepCard({
   index,
@@ -136,7 +137,7 @@ export function StepCard({
       ) : !open ? (
         <span className="flex shrink-0 items-center text-sm text-accent-ink">
           改
-          <ChevronRight className="size-4" aria-hidden="true" />
+          <ChevronRight className="lead-on size-4" aria-hidden="true" />
         </span>
       ) : null}
     </>
