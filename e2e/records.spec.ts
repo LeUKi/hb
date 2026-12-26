@@ -656,6 +656,20 @@ test.describe("红包记录", () => {
       { exact: true },
     );
     await expect(why).toBeVisible();
+    // There the amount is level with the title: the line under them has the
+    // width to stay one line.
+    await expect(async () => {
+      const title = await page
+        .getByText("读书会红包", { exact: true })
+        .boundingBox();
+      const amount = await page.getByText("+3.54").boundingBox();
+      const how = await page.getByText("小满的红包 · 用口令领取").boundingBox();
+      if (!title || !amount || !how) throw new Error("No row");
+      expect(
+        Math.abs(title.y + title.height / 2 - amount.y - amount.height / 2),
+      ).toBeLessThan(2);
+      expect(how.height).toBeLessThan(title.height * 1.5);
+    }).toPass({ timeout: 5000 });
     expect(
       await why.evaluate(
         (line) =>

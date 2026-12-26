@@ -135,12 +135,15 @@ test("says of a failed one why it never came, no longer in amber", () => {
 });
 
 test("keeps when a sign-up's draw is, only until it is drawn", () => {
-  const signUp = (status: "registered" | "drawing" | "won" | "not_won") =>
+  const signUp = (
+    status: "registered" | "drawing" | "won" | "not_won",
+    activity = "active",
+  ) =>
     joinedRecordOf({
       kind: "registration",
       registration: {
         id: "r",
-        activity: { id: "a", title: "开奖", status: "active" },
+        activity: { id: "a", title: "开奖", status: activity },
         registeredAt: iso(now),
         status,
         drawAt: iso(at(27, 2, 23)),
@@ -150,4 +153,6 @@ test("keeps when a sign-up's draw is, only until it is drawn", () => {
   expect(signUp("registered")).toBe(at(27, 2, 23));
   for (const status of ["drawing", "won", "not_won"] as const)
     expect(signUp(status), status).toBeUndefined();
+  // Ended before its time (its payouts stopped): it never draws.
+  expect(signUp("registered", "ended")).toBeUndefined();
 });

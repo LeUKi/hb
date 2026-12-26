@@ -195,7 +195,10 @@ export function joinedRecordOf(item: Participation): JoinedRecord {
     ...base,
     verb: "报名",
     at: Date.parse(registration.registeredAt),
-    ...(registration.status === "registered" && registration.drawAt
+    // Not of one that ended first (its payouts stopped): it never draws.
+    ...(registration.status === "registered" &&
+    activity.status === "active" &&
+    registration.drawAt
       ? { drawAt: Date.parse(registration.drawAt) }
       : {}),
     outcome,
