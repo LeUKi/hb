@@ -17,6 +17,7 @@ import {
 import type { ScopeViewer } from "../activities/claim-scope";
 import type { ApiBindings } from "../env";
 import { currentPaymentSql, originalPaymentSql } from "../payments/current";
+import { releaseDraw } from "./mini";
 import { notify } from "./outbox";
 import * as notice from "./templates";
 
@@ -93,6 +94,7 @@ export function noticeDrawWon(
           }),
         })),
     );
+    await releaseDraw(env, activity.id);
   });
 }
 
@@ -238,44 +240,6 @@ export function noticePayoutStopped(
           }),
         })),
     ]);
-  });
-}
-
-/**
- * 奖励自动转入🐟额 (docs/claim-convert-design.md §6.7): once its 🐟 are in,
- * for one the job converted; a claimant who pressed the button knows.
- * `taskId` is either of the claim's two payments.
- */
-export function noticeClaimConverted(env: ApiBindings, taskId: string) {
-  return quietly("claim_converted", async () => {
-    const row = await env.DB.prepare(
-      `SELECT v.claim_id AS claimId, v.user_id AS userId, a.title, v.amount_minor AS minor,
-          v.credit_minor AS creditMinor, v.fee_percent AS feePercent
-        FROM claim_conversions v JOIN activities a ON a.id=v.activity_id
-        WHERE (v.task_id=?1 OR v.id=(SELECT conversion_id FROM payment_tasks WHERE id=?1))
-          AND v.status='done' AND v.triggered_by IN ('lapse','refused')`,
-    )
-      .bind(taskId)
-      .first<{
-        claimId: string;
-        userId: string;
-        title: string;
-        minor: number;
-        creditMinor: number;
-        feePercent: number;
-      }>();
-    if (!row) return;
-    await notify(env, {
-      userId: row.userId,
-      kind: "claim_converted",
-      key: `claim_converted:${row.claimId}`,
-      ...notice.claimConverted(env, {
-        title: row.title,
-        amount: formatAmountWithUnit(row.minor, LDC_UNIT),
-        credit: formatAmountWithUnit(row.creditMinor, FISH_UNIT),
-        feePercent: row.feePercent,
-      }),
-    });
   });
 }
 

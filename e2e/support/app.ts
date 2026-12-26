@@ -90,8 +90,12 @@ export async function mockSession(
   await page.route("**/api/me/share-quota", (route) =>
     route.fulfill({ json: { quota: { limited: false } } }),
   );
-  // Its settings, a section of 网站设置, stay out of the other specs' way.
+  // Its settings and 社区小程序's, sections of 网站设置, stay out of the
+  // other specs' way.
   await page.route("**/api/admin/share-quota/settings", (route) =>
+    route.fulfill({ status: 404, json: { error: {} } }),
+  );
+  await page.route("**/api/admin/mini", (route) =>
     route.fulfill({ status: 404, json: { error: {} } }),
   );
 }

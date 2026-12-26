@@ -1,6 +1,6 @@
 import { env } from "cloudflare:test";
 import { emptyActivityInput, type LdcActivityInput } from "@hb/contracts";
-import { describe, expect, it, vi } from "vitest";
+import { describe, expect, it } from "vitest";
 import { getClaimDetail } from "../src/activities/claim-queries";
 import {
   claimActivity,
@@ -337,42 +337,5 @@ describe("发放失败转入🐟额 with simulated payments, as on Stage (docs/c
       trigger: "refused",
     });
     expect(await available(f)).toBe(1598);
-  });
-
-  it("has the merchant's own object write the 已转入 letter", async () => {
-    const f = await claimed();
-    await settle(f);
-    await resendClaimPayment(stage, f.recipient, f.claimId);
-    await settle(f);
-    expect(await endLapsedResends(stage)).toBe(1);
-    const merchant = env.MERCHANT_DO.get(
-      env.MERCHANT_DO.idFromName(f.merchant.clientId),
-    );
-    const letters = async () =>
-      (
-        await env.DB.prepare("SELECT kind FROM notifications WHERE user_id=?")
-          .bind(f.recipient)
-          .all()
-      ).results;
-    expect(await letters()).toEqual([]);
-    await vi.waitFor(async () => {
-      await env.DB.prepare(
-        "UPDATE payment_tasks SET next_run_at=0 WHERE merchant_id=? AND status NOT IN ('attention','confirmed','failed')",
-      )
-        .bind(f.merchant.id)
-        .run();
-      const response = await merchant.fetch(
-        "https://merchant.internal/internal/payments/run",
-        {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ merchantId: f.merchant.id }),
-        },
-      );
-      expect(response.status).toBe(200);
-      await response.arrayBuffer();
-      expect(await letters()).toEqual([{ kind: "claim_converted" }]);
-    }, 10_000);
-    expect(await conversion(f)).toMatchObject({ status: "done" });
   });
 });

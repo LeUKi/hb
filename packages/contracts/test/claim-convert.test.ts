@@ -81,10 +81,8 @@ describe("发放失败转入🐟额 (docs/claim-convert-design.md)", () => {
   });
 
   it("has its 私信, filters and simulated refusal", () => {
-    expect(isNoticeCategory("claim_converted")).toBe(true);
-    expect(
-      NOTICE_SWITCHES.find((item) => item.id === "claim_converted"),
-    ).toMatchObject({ group: "claim", title: "奖励自动转入🐟额" });
+    // Converted: no 私信 (2026-12-26); not converted: the payment's own.
+    expect(isNoticeCategory("claim_converted")).toBe(false);
     expect(NOTICE_SWITCHES.map((item) => item.id).sort()).toEqual(
       [...NOTICE_CATEGORIES].sort(),
     );

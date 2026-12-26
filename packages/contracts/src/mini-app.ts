@@ -1,5 +1,8 @@
 import type {
   ActivityParticipationResponse,
+  DiscoveryCard,
+  Participation,
+  PaymentLine,
   PublicActivity,
   PublicRecipientList,
   PublicRegistrationList,
@@ -60,6 +63,12 @@ export type MiniHopInput = { to: string };
  * §9): older ones are told to claim on 红包站, as before.
  */
 export const MINI_POINTS_VERSION = "0.2.5";
+
+/**
+ * The first version that says a payment's place in line
+ * (docs/payout-line-design.md): older ones take the push for a 红包.
+ */
+export const MINI_PLACE_VERSION = "0.3.0";
 
 /** `version` (x.y.z, maybe more after) is at least `least`. */
 export function miniVersionAtLeast(version: string, least: string) {
@@ -159,6 +168,10 @@ const attribute = (value: string) =>
     .replaceAll("<", "&lt;")
     .replaceAll(">", "&gt;");
 
+/** The mini app's own address in the 社区: its home, or one 红包 in it. */
+export const forumMiniAppUrl = (activityId: string | null = null) =>
+  `${FORUM_ORIGIN}/apps/${FORUM_MINI_APP_ID}${activityId ? `?${MINI_APP_HONGBAO_PARAM}=${encodeURIComponent(activityId)}` : ""}`;
+
 /**
  * 社区小程序嵌入代码: the iframe the 社区 gives its apps to embed in a post
  * (as its own 分享 writes it, embed_mode), on this 红包, so it opens right
@@ -222,6 +235,19 @@ export type MiniPointsCopy = {
 };
 
 /**
+ * GET /api/mini/home: the app's own page (docs/mini-app-design.md §12):
+ * what they last took part in, and the 红包广场's running and next ones.
+ * All of either is on 红包站.
+ */
+export type MiniHome = {
+  joined: { items: Participation[]; total: number };
+  square: DiscoveryCard[];
+};
+/** How many of each the home shows. */
+export const MINI_HOME_JOINED = 5;
+export const MINI_HOME_SQUARE = 4;
+
+/**
  * GET /api/mini/roster?id=&kind=claims|registrations&cursor=: the 名单 as
  * 红包站 shows everyone, 20 at a time (the sender's own view, with 口令 and
  * payments, stays on 红包站).
@@ -262,4 +288,6 @@ export type MiniLiveMessage =
   | { type: "activity"; activity: MiniLiveActivity; seq: number }
   | { type: "changed"; seq: number }
   | { type: "viewers"; count: number; seq: number }
-  | { type: "mine" };
+  | { type: "mine" }
+  /** Their place in the merchant's line, from MINI_PLACE_VERSION on. */
+  | ({ type: "place" } & PaymentLine);

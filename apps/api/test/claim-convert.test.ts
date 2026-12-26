@@ -27,7 +27,6 @@ import {
   users,
 } from "../src/db/schema";
 import type { ApiBindings } from "../src/env";
-import { noticeClaimConverted } from "../src/notices/events";
 import type {
   AdapterResult,
   PaymentAdapter,
@@ -1225,32 +1224,18 @@ describe("of the 站长's own 红包", () => {
 });
 
 describe("the 私信", () => {
-  it("tells of one converted by itself, once, and not of one chosen", async () => {
+  it("is none for one converted, by itself or chosen (2026-12-26)", async () => {
     const chosen = await turnedDown();
     await press(chosen);
-    const chosenPayment = await secondPayment(chosen.claimId);
-    await pay(chosen, chosenPayment);
-    await noticeClaimConverted(bindings, chosenPayment);
-    expect(await mail(chosen.claimant.id)).toEqual([]);
-
+    await pay(chosen, await secondPayment(chosen.claimId));
     const f = await turnedDown();
     lapse();
     await endLapsedResends(bindings);
-    const second = await secondPayment(f.claimId);
-    await noticeClaimConverted(bindings, second);
-    expect(await mail(f.claimant.id)).toEqual([]);
-    const adapter = credit();
-    await cycle(f, adapter);
-    await due(second);
-    const moved = await cycle(f, adapter);
-    expect(moved).toMatchObject({ moved: second, conversion: true });
-    await noticeClaimConverted(bindings, second);
-    await noticeClaimConverted(bindings, second);
-    const letters = await mail(f.claimant.id);
-    expect(letters.map(({ kind }) => kind)).toEqual(["claim_converted"]);
-    expect(letters[0]?.body).toContain("15.98");
+    await pay(f, await secondPayment(f.claimId));
     await settleEndedConversions(bindings);
-    expect(await mail(f.claimant.id)).toHaveLength(1);
+    expect(await conversion(f.claimId)).toMatchObject({ status: "done" });
+    expect(await mail(chosen.claimant.id)).toEqual([]);
+    expect(await mail(f.claimant.id)).toEqual([]);
   });
 
   it("names who claimed it, not the 站长, to the sender of one over the daily limit", async () => {
@@ -1278,24 +1263,6 @@ describe("the 私信", () => {
     expect(over).toHaveLength(1);
     expect(over[0]).toContain(f.claimant.username);
     expect(over[0]).not.toContain(owner.username);
-  });
-
-  it("is written by the job when its own process stopped before it", async () => {
-    const f = await turnedDown();
-    lapse();
-    await endLapsedResends(bindings);
-    await pay(f, await secondPayment(f.claimId));
-    expect(await mail(f.claimant.id)).toEqual([]);
-    await settleEndedConversions(bindings);
-    await settleEndedConversions(bindings);
-    expect((await mail(f.claimant.id)).map(({ kind }) => kind)).toEqual([
-      "claim_converted",
-    ]);
-    // Not of one longer ago: its letter would come out of nowhere.
-    await run("DELETE FROM notifications");
-    now += 3_600_001;
-    await settleEndedConversions(bindings);
-    expect(await mail(f.claimant.id)).toEqual([]);
   });
 });
 

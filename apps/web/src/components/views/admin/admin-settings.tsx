@@ -23,6 +23,7 @@ import {
   PlatformAppSection,
 } from "./admin-balance-settings";
 import { AdminFrame, DetailPart } from "./admin-frame";
+import { MiniSettingsSection } from "./admin-mini";
 import { NoticePaceSection } from "./admin-notice-pace";
 import { PersonalTokensAdminSection } from "./admin-personal-tokens";
 import { ShareQuotaSection } from "./admin-share-quota";
@@ -284,6 +285,8 @@ export function AdminSettings() {
           <ShareQuotaSection />
           {/* 私信通知's pace reads on its own, like 🐟额. */}
           <NoticePaceSection />
+          {/* 小程序通知 and 公告, on its own too. */}
+          <MiniSettingsSection />
           {/* 个人令牌 reads on its own too. */}
           <PersonalTokensAdminSection />
           {/* 🐟额 reads on its own: its failing never holds the intervals. */}

@@ -968,6 +968,38 @@ describe("社区小程序's live channel", () => {
     );
   });
 
+  it("says a payment's place in line from 0.3.0 on; an older one would take it for a 红包", async () => {
+    const activity = await running();
+    await person("41");
+    const newer = await connect(activity.id, { sub: "41", version: "0.3.0" });
+    const older = await connect(activity.id, { sub: "41", version: "0.2.5" });
+    await claim(
+      activity.id,
+      { submissionId: crypto.randomUUID(), password: "社区里的口令" },
+      "41",
+    );
+    const place = { type: "place", ahead: 0 };
+    await vi.waitFor(
+      () => expect(newer.heard).toContainEqual(expect.objectContaining(place)),
+      { timeout: 4000 },
+    );
+    expect(older.heard).not.toContainEqual(expect.objectContaining(place));
+    const lineOf = async (version: string) => {
+      const jwt = await token("/api/mini/hongbao", {
+        claims: { sub: "41", version },
+      });
+      const response = await app.request(
+        `${origin}/api/mini/hongbao?id=${activity.id}`,
+        { headers: { Origin: forum, Authorization: `Bearer ${jwt}` } },
+        bindings,
+      );
+      const read = (await response.json()) as MiniHongbaoResponse;
+      return read.participation.claim?.payment?.line;
+    };
+    expect(await lineOf("0.3.0")).toMatchObject({ ahead: 0 });
+    expect(await lineOf("0.2.5")).toBeUndefined();
+  });
+
   it("pushes the whole lighter read, however long (no 4 KiB cap since 2026-11-08)", () => {
     const long = "长".repeat(3000);
     const message = JSON.parse(

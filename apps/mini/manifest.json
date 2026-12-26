@@ -2,7 +2,7 @@
   "format": 1,
   "id": "01a19ba5-b9d2-766f-9fb9-b7eddc10e0c7",
   "name": "红包",
-  "version": "0.2.5",
+  "version": "0.3.0",
   "entry": "index.html",
   "script": "app.js",
   "style": "app.css",
@@ -11,8 +11,13 @@
     "user.lookup",
     "theme.read",
     "launch.read",
+    "storage.read",
+    "storage.write",
+    "clipboard.read",
     "clipboard.write",
     "links.open",
+    "sharing.share",
+    "notifications",
     "network.request",
     "network.websocket"
   ],
@@ -65,6 +70,30 @@
       "method": "POST",
       "query": [],
       "auth": "platform"
+    },
+    "home": {
+      "url": "https://staging.hb.lafi.sh/api/mini/home",
+      "method": "GET",
+      "query": [],
+      "auth": "platform"
+    },
+    "extras": {
+      "url": "https://staging.hb.lafi.sh/api/mini/extras",
+      "method": "GET",
+      "query": ["place", "id"],
+      "auth": "platform"
+    },
+    "permit": {
+      "url": "https://staging.hb.lafi.sh/api/mini/permit",
+      "method": "POST",
+      "query": ["place", "id"],
+      "auth": "platform"
+    },
+    "test": {
+      "url": "https://staging.hb.lafi.sh/api/mini/test",
+      "method": "POST",
+      "query": [],
+      "auth": "platform"
     }
   },
   "websockets": {
@@ -72,6 +101,42 @@
       "url": "wss://staging.hb.lafi.sh/api/mini/live",
       "query": ["id"],
       "auth": "platform"
+    }
+  },
+  "notifications": {
+    "message": {
+      "title": "%title%",
+      "body": "%text%",
+      "examples": {
+        "title": "你等的红包开放了",
+        "text": "lafish 的红包“周末红包”开放了，打开小程序就能领。"
+      }
+    },
+    "transfer": {
+      "title": "%from% 转给你 %amount%",
+      "body": "%text%",
+      "examples": {
+        "from": "lafish",
+        "amount": "10.00 🐟额",
+        "text": "留言：谢谢。已经到你的🐟额，可以在红包站查看。"
+      }
+    },
+    "tip": {
+      "title": "%from% 打赏了你 %amount%",
+      "body": "%text%",
+      "examples": {
+        "from": "lafish",
+        "amount": "5.00 LDC",
+        "text": "留言：整理得很清楚，谢谢。"
+      }
+    },
+    "payout": {
+      "title": "红包“%item%”的一笔发放没有成功",
+      "body": "%text%",
+      "examples": {
+        "item": "周末红包",
+        "text": "10.00 LDC 没有发出去，请到红包站查看原因和处理办法。"
+      }
     }
   }
 }
