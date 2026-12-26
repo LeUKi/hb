@@ -1829,6 +1829,48 @@
   .arrive-near > :nth-child(n + 6) {
     animation: none;
   }
+  /* 施工中's 点赞: a small label, so it gives as one, and the card it sits
+     on keeps still; given, the thumb goes up. */
+  .vote {
+    transition:
+      scale 300ms var(--ease-give),
+      background-color 150ms var(--ease-snappy),
+      color 150ms var(--ease-snappy);
+  }
+  .vote:active {
+    scale: 0.95;
+    transition-duration: 80ms;
+    @variant reduce-motion {
+      scale: none;
+    }
+  }
+  .press:active:has(.vote:active) {
+    scale: none;
+  }
+  .vote-given {
+    animation: vote-given 480ms var(--ease-snappy);
+    @variant reduce-motion {
+      animation: none;
+    }
+  }
+  @keyframes vote-given {
+    0% {
+      scale: 0.7;
+    }
+    45% {
+      scale: 1.35;
+      translate: 0 -3px;
+    }
+  }
+  /* 正在施工's slow sheen stops while nobody is here (lib/awake.ts), faded
+     out rather than caught halfway. */
+  .building-sheen::after {
+    transition: opacity 400ms var(--ease-snappy);
+  }
+  .building-sheen[data-rest]::after {
+    opacity: 0;
+    animation-play-state: paused;
+  }
   /* A run's results: their ticks are drawn one after another. */
   .ticks-in-turn > :nth-child(2) .draw-tick path {
     animation-delay: 110ms;
