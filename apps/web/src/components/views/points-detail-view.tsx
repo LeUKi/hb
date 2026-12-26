@@ -38,9 +38,10 @@ export function PointsDetailView({ id }: { id: string }) {
   const data = query.data;
   // Where 我的密钥 is, settled as the page opens: a key pasted or removed
   // here changes the section where it is, not its place.
-  const settled = useRef<boolean | null>(null);
-  if (data && settled.current === null) settled.current = data.key !== null;
-  const keyFirst = settled.current === true;
+  const settled = useRef<{ id: string; first: boolean } | null>(null);
+  if (data && settled.current?.id !== id)
+    settled.current = { id, first: data.key !== null };
+  const keyFirst = settled.current?.first === true;
   const system = data?.system;
   const unit = system ? { unit: system.unit, step: system.step } : undefined;
   // Off line, a key already pasted can still be removed: 我的 → 三方积分密钥

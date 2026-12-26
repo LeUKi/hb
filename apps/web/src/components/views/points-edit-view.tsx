@@ -981,11 +981,14 @@ function StatusPart({ system }: { system: PointsOwnerView }) {
               <Button
                 size="sm"
                 variant="primary"
-                onClick={() =>
-                  document
-                    .getElementById(TEST_ID)
-                    ?.scrollIntoView({ behavior: scrollBehavior() })
-                }
+                onClick={() => {
+                  const heading = document.getElementById(TEST_ID);
+                  heading?.scrollIntoView({ behavior: scrollBehavior() });
+                  // Reading goes on from there too (a field would open a
+                  // phone's keyboard over what it says).
+                  heading?.setAttribute("tabindex", "-1");
+                  heading?.focus({ preventScroll: true });
+                }}
               >
                 去测试接口
               </Button>

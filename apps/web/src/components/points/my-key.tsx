@@ -28,7 +28,7 @@ type System = PointsDetail["system"];
 
 export function MyKeySection({
   system,
-  saved,
+  saved: held,
 }: {
   system: System;
   saved: PointsDetail["key"];
@@ -37,8 +37,11 @@ export function MyKeySection({
   const [keying, setKeying] = useState(false);
   const [removing, setRemoving] = useState(false);
   const online = system.status === "online";
-  const balance = useKeyBalance(system.id, online && saved !== null);
-  const points = useOnlineSystems(online && saved !== null);
+  const balance = useKeyBalance(system.id, online && held !== null);
+  const points = useOnlineSystems(online);
+  // Removed in another tab since the page was read.
+  const saved = balance.data?.kind === "no_key" ? null : held;
+  const closed = online && points.loaded && !points.enabled;
   // Off line none can be sent, nor while 三方积分红包 are off; until that is
   // known the button is there, as it almost always stays.
   const sendable =
@@ -56,13 +59,19 @@ export function MyKeySection({
       title="我的密钥"
       description={
         online
-          ? undefined
+          ? closed
+            ? "三方积分红包暂时关闭，现在不能用它发红包。"
+            : undefined
           : `这个积分${statusWords[system.status]}，现在换不了密钥；不用了可以删掉。`
       }
     >
       <Panel className="flex flex-col gap-4 p-4 text-sm text-ink-2">
         {saved === null ? (
-          <p>填好你在 {system.host} 的密钥，就能用它发红包。</p>
+          <p>
+            {closed
+              ? `还没填你在 ${system.host} 的密钥。`
+              : `填好你在 ${system.host} 的密钥，就能用它发红包。`}
+          </p>
         ) : online ? (
           <KeyBalance system={system} balance={balance} />
         ) : (
@@ -163,6 +172,11 @@ function KeyBalance({
               />
               <p className="text-xs text-ink-3 tabular-nums">
                 你开放中的红包还要发 {amountText(data.committed, unit)}
+                {data.committed > data.available && (
+                  <span className="text-warning">
+                    ，现在的余额不够。余额用完后，这些红包会提前结束。
+                  </span>
+                )}
               </p>
             </div>
           )}

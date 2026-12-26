@@ -75,6 +75,7 @@ export function PointsView() {
                   {guide}
                   <Button
                     variant="primary"
+                    size="sm"
                     aria-disabled={!data.canAdd || undefined}
                     data-disabled={!data.canAdd || undefined}
                     onClick={() => {

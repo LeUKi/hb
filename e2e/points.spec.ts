@@ -192,11 +192,12 @@ async function mockDetail(
   shown: ReturnType<typeof system>,
   saved: ReturnType<typeof key> | null,
   balance?: unknown,
+  enabled = true,
 ) {
   const asked = { balance: 0 };
   await mockSession(page, viewer);
   await page.route("**/api/points", (route) =>
-    route.fulfill({ json: { enabled: true, items: [shown] } }),
+    route.fulfill({ json: { enabled, items: [shown] } }),
   );
   await page.route("**/api/points/*", (route) =>
     route.fulfill({ json: { system: shown, key: saved } }),
@@ -272,6 +273,53 @@ test.describe("三方积分详情页", () => {
     await expect(
       page.getByText("stars.example.com 说你的密钥失效了，换一把才能发红包"),
     ).toBeVisible();
+    await expect(page.getByRole("link", { name: "用它发红包" })).toHaveCount(0);
+  });
+
+  test("可用的不够发开放中的红包：说红包会提前结束；密钥已经在别处删掉的，当没填", async ({
+    page,
+  }) => {
+    await mockDetail(page, system(1), key(), {
+      kind: "ok",
+      available: 100_00,
+      committed: 300_00,
+      accountId: "9",
+      accountUsername: "viewer",
+      key: key(),
+    });
+    await openApp(page, `/points/${idOf(1)}`);
+    await expect(
+      page.getByText("现在的余额不够。余额用完后，这些红包会提前结束。"),
+    ).toBeVisible();
+    await page.unrouteAll();
+    await mockDetail(page, system(1), key(), { kind: "no_key", key: null });
+    await openApp(page, `/points/${idOf(1)}`);
+    await expect(page.getByRole("button", { name: "填密钥" })).toBeVisible();
+    await expect(page.getByRole("button", { name: "删掉" })).toHaveCount(0);
+  });
+
+  test("总开关关着：写三方积分红包暂时关闭，不给用它发红包", async ({
+    page,
+  }) => {
+    await mockDetail(
+      page,
+      system(1),
+      key(),
+      {
+        kind: "ok",
+        available: 1234_00,
+        committed: 0,
+        accountId: "9",
+        accountUsername: "viewer",
+        key: key(),
+      },
+      false,
+    );
+    await openApp(page, `/points/${idOf(1)}`);
+    await expect(
+      page.getByText("三方积分红包暂时关闭，现在不能用它发红包。"),
+    ).toBeVisible();
+    await expect(page.getByText("1,234")).toBeVisible();
     await expect(page.getByRole("link", { name: "用它发红包" })).toHaveCount(0);
   });
 });
