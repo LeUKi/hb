@@ -56,11 +56,16 @@ function Steps({ filled }: { filled: number }) {
   );
 }
 
+/** “920 / 1,200 份”: beside a pool of five figures it would be cut. */
+function longCount(value: string) {
+  return value.includes(" / ") && value.length >= 12;
+}
+
 /**
  * A value, its unit (LDC, or a 三方积分's) set smaller after the figure so
  * a big pool fits its cell; a figure of five characters or more before the
- * point a step smaller still. A shortened one (1.2亿) says itself in full
- * in its hint and to screen readers.
+ * point a step smaller still, from 100,000 up another. A shortened one
+ * (1.2亿) says itself in full in its hint and to screen readers.
  */
 function Amount({
   value,
@@ -71,11 +76,19 @@ function Amount({
   unit?: string;
   full?: string;
 }) {
-  if (!unit) return <RollingText text={value} />;
+  if (!unit)
+    return (
+      <span className={cn(longCount(value) && "hb-data-value-longer")}>
+        <RollingText text={value} />
+      </span>
+    );
   const digits = value.split(".")[0]?.length ?? 0;
   return (
     <span
-      className={cn(digits >= 5 && "hb-data-value-long")}
+      className={cn(
+        digits >= 5 && "hb-data-value-long",
+        digits >= 7 && "hb-data-value-longer",
+      )}
       {...(full ? { title: full, "aria-label": full } : {})}
     >
       <RollingText text={value} />
@@ -310,7 +323,7 @@ export function CoverData({
         className={cn(
           small
             ? "flex w-full flex-wrap items-baseline justify-center gap-x-5 gap-y-0.5 @wide/window:w-auto"
-            : "grid w-full max-w-[34rem] grid-cols-[repeat(3,minmax(0,auto))] justify-between gap-x-4 px-4 @wide/window:gap-x-8 @wide/window:px-0",
+            : "grid w-full max-w-[34rem] grid-cols-[repeat(3,minmax(0,auto))] justify-between gap-x-3 px-4 @wide/window:gap-x-8 @wide/window:px-0",
         )}
       >
         {coverCells(activity, view, judged).map((cell) => (

@@ -336,7 +336,9 @@ export function Facts({
   const fact = (item: (typeof items)[number]) => (
     <>
       <dt className="text-sm text-ink-3">{item.label}</dt>
-      <dd className="truncate text-lg font-semibold text-ink tabular-nums">
+      {/* A long amount (“1,234,567.89 LDC”) has its unit on a second line
+          at phone width: cut short, nobody could tell LDC from 🐟. */}
+      <dd className="min-w-0 text-lg font-semibold text-ink tabular-nums *:whitespace-normal">
         {/* Figures roll as they change (a poll, 刷新). */}
         {typeof item.value === "string" ? (
           <RollingText text={item.value} arrive />

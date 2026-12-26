@@ -259,12 +259,11 @@ function Podium({
                   className="text-base"
                   arrive={arrive}
                 />
-                {/* A line each: a podium card is narrow on a phone. */}
-                <span className="grid text-xs leading-snug text-ink-3">
+                {/* A line each: a podium card is narrow on a phone, and a
+                    long amount has its LDC below it. */}
+                <span className="-mx-1 grid text-xs leading-snug text-ink-3">
                   {countsOf(board, entry).map((text) => (
-                    <span key={text} className="whitespace-nowrap">
-                      {text}
-                    </span>
+                    <span key={text}>{text}</span>
                   ))}
                 </span>
               </div>

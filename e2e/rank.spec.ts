@@ -302,6 +302,36 @@ test.describe("排行榜", () => {
     await expect(shown(page, "3 个红包")).toHaveCount(3);
   });
 
+  test("手机上领奖台的金额很长时，LDC 换到下一行，不出卡片", async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width: 360, height: 780 });
+    await mockSession(page, null);
+    await answerRank(page, () =>
+      rankPage(
+        Array.from({ length: 3 }, (_, position) => ({
+          ...entry(position, `第${position + 1}位`, String(900 - position)),
+          amount: "1234567.89",
+        })),
+      ),
+    );
+    await openApp(page, "/rank");
+    const amounts = page.getByText("1,234,567.89 LDC", { exact: true });
+    await expect(amounts).toHaveCount(3);
+    // Room left on both sides of the text, inside its card.
+    const room = await amounts.evaluateAll((lines) =>
+      lines.flatMap((line) => {
+        const card = line.closest("li")?.getBoundingClientRect();
+        const text = document.createRange();
+        text.selectNodeContents(line);
+        const box = text.getBoundingClientRect();
+        return card ? [box.left - card.left, card.right - box.right] : [];
+      }),
+    );
+    expect(room).toHaveLength(6);
+    for (const side of room) expect(side).toBeGreaterThanOrEqual(3);
+  });
+
   test("没人上榜：近 7 天提示换到全部", async ({ page }) => {
     await mockSession(page, null);
     await answerRank(page, () => rankPage([]));

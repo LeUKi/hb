@@ -720,7 +720,7 @@ export function PublicJudgePage({
                   className="grid gap-0.5 border-line border-b py-3 last:border-b-0"
                 >
                   {/* Its line says when it is shown (结束后公开, 不公开). */}
-                  <p className="text-base break-all text-ink">
+                  <p className="text-base break-words text-ink">
                     {paramLine(item, {
                       params,
                       network: version.network,

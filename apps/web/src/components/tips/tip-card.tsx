@@ -618,7 +618,7 @@ export function TipCardView({
         <b
           className={cn(
             "max-w-full truncate font-semibold tabular-nums",
-            label ? "tip-label" : "text-[15px]",
+            label ? "tip-label" : "tip-figure",
           )}
         >
           {label || formatWholeAmount(minor)}
@@ -661,7 +661,7 @@ export function TipCardView({
         ? "own"
         : undefined;
   // Three or more of four figures under a 说明: no room for their unit on
-  // the narrowest.
+  // a narrow card.
   const crowded =
     card.amounts.filter((item) => item.label && long(item)).length > 2;
   const options = (

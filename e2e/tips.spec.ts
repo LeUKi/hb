@@ -1053,6 +1053,47 @@ test.describe("打赏", () => {
     await expect(page.getByRole("button", { name: "启用" })).toBeVisible();
   });
 
+  test("窄的打赏卡：四个四位数的数额都写得全，有说明的小字不出框", async ({
+    page,
+  }) => {
+    await mockSession(page, viewer);
+    for (const [width, labels] of [
+      [320, ["", "", "", ""]],
+      [360, ["咖啡豆子", "一顿饭", "一顿大餐", "请大家吃"]],
+    ] as const) {
+      await mockCard(page, {
+        card: card({
+          amounts: [100_000, 120_000, 150_000, 200_000].map(
+            (amountMinor, index) => ({
+              amountMinor,
+              label: labels[index] ?? "",
+            }),
+          ),
+        }),
+        viewer: signedInViewer(),
+      });
+      await page.setViewportSize({ width, height: 780 });
+      await openApp(page, "/☕/k7Q2mX");
+      const options = tipCard(page).locator(".tip-option:not(.tip-other)");
+      await expect(options).toHaveCount(4);
+      await expect(options.last()).toContainText("2,000");
+      // 3px of the button on either side of each of its two lines.
+      const least = await options.evaluateAll((buttons) =>
+        Math.min(
+          ...buttons.flatMap((button) => {
+            const box = button.getBoundingClientRect();
+            return [...button.children].map((line) => {
+              const text = document.createRange();
+              text.selectNodeContents(line);
+              return (box.width - text.getBoundingClientRect().width) / 2;
+            });
+          }),
+        ),
+      );
+      expect(least).toBeGreaterThanOrEqual(2.9);
+    }
+  });
+
   test("窄的打赏卡：那句话排两行，目标数字放不下时写百分比，都不盖到按钮", async ({
     page,
   }) => {

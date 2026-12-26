@@ -3125,6 +3125,9 @@
   .hb-data-value-long {
     font-size: 0.86em;
   }
+  .hb-data-value-longer {
+    font-size: 0.74em;
+  }
   /* The small cover: everything a size or two down, on one line. */
   [data-cover="small"] .hb-data-label {
     font-size: 0.75rem;
@@ -3638,6 +3641,9 @@ html[data-embed] .build-stamp {
 .tip-label {
   font-size: 13.5px;
 }
+.tip-figure {
+  font-size: 15px;
+}
 .tip-other {
   padding-inline: 10px;
 }
@@ -3768,6 +3774,9 @@ html[data-embed] .build-stamp {
   }
 }
 @container tip (max-width: 300px) {
+  .tip-unit-crowded {
+    display: none;
+  }
   .tip-options[data-fit="small"] .tip-label {
     font-size: 11px;
   }
@@ -3776,14 +3785,18 @@ html[data-embed] .build-stamp {
   }
 }
 @container tip (max-width: 290px) {
+  /* Four of “1,000”: whole, not “1,0…”. */
+  .tip-options[data-fit] .tip-figure {
+    font-size: 13px;
+  }
+  .tip-options[data-fit] > .tip-option {
+    padding-inline: 3px;
+  }
   .tip-head {
     font-size: 13px;
   }
   .tip-main {
     padding-inline: 10px;
-  }
-  .tip-unit-crowded {
-    display: none;
   }
   .tip-card[data-style="simple"] :is(.tip-v-wide, .tip-v-mid) {
     display: none;

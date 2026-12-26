@@ -1174,6 +1174,20 @@ test.describe("🐟额", () => {
     expect(asked.map(({ amount }) => amount)).toEqual(["1000.00"]);
   });
 
+  test("手机上可用很长时，单位换到下一行，不被截掉", async ({ page }) => {
+    await page.setViewportSize({ width: 360, height: 780 });
+    await mockSession(page, { ...viewer, balance: true });
+    await mockBalance(page, { availableMinor: 123_456_789 });
+    await openApp(page, "/balance");
+    const available = page.locator("dl dd").first();
+    await expect(available).toHaveText(/1,234,567\.89\s*🐟/);
+    expect(
+      await available.evaluate(
+        (value) => value.scrollWidth <= value.clientWidth,
+      ),
+    ).toBe(true);
+  });
+
   test("可用是负数时照实写，不能转出也不能转账", async ({ page }) => {
     await mockSession(page, { ...viewer, balance: true, balancePlus: true });
     await mockBalance(page, { withdraw: true, availableMinor: -2500 });
