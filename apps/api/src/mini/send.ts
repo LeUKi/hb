@@ -390,7 +390,7 @@ export const requireSender = (sender: MiniSender | null) => {
 
 /** What the app sends people to 红包站 for (lib/link-fill.ts there). */
 const onSite: MiniSendOptions["more"] = {
-  title: "红包站有更多玩法",
+  title: "红包站有更多玩法，设置也更完整",
   modes: [
     {
       icon: "timer",
@@ -411,10 +411,10 @@ const onSite: MiniSendOptions["more"] = {
       to: "/new?mode=code",
     },
   ],
-  text: "定时开放、人机验证、领取范围和黑名单也在那边设置。填好的标题、第一个口令和说明会带过去，别的要重填。",
+  text: "那边还有定时开放、人机验证、领取范围和黑名单。",
   link: { label: "去红包站发", to: "/new" },
   rest: {
-    text: "没找到要的设置？红包站还有定时开放、人机验证、领取范围和黑名单。",
+    text: "没找到要的设置？可以去红包站接着填：标题、第一个口令和说明会带过去，别的要重填。",
     link: { label: "去红包站设置", to: "/new" },
   },
 };

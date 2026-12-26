@@ -36,7 +36,6 @@ import {
   optimizePassword,
 } from "../../web/src/lib/password-rules";
 import { readSendOptions } from "./api";
-import { MoreWays } from "./more-ways";
 import { OpenLink, siteLink, sitePath } from "./open-link";
 import type { MiniSdk } from "./sdk";
 import { MoreFields } from "./send-fields";
@@ -66,6 +65,7 @@ import {
 } from "./send-state";
 import { toTopOf } from "./stage";
 import { CopyButton } from "./tips";
+import { Ways } from "./ways";
 
 // 发红包 (docs/mini-app-design.md §13): 固定均分 or 拼手气 with what is set
 // most, sent in one press; then its embed and link to copy. What is not
@@ -272,28 +272,20 @@ function Fields({
   return (
     <>
       <fieldset disabled={busy} className="grid min-w-0 gap-5">
+        <Ways
+          sdk={sdk}
+          mode={form.mode}
+          onChange={(mode) => update({ mode })}
+          more={options.more}
+          filled={filled}
+        />
+
         <Source
           sdk={sdk}
           options={options}
           source={source}
           onChange={(funding) => update({ funding })}
         />
-
-        <div className="grid gap-3">
-          <Field label="玩法">
-            <Segmented
-              label="玩法"
-              stretch
-              value={form.mode}
-              onChange={(mode) => update({ mode })}
-              options={[
-                { value: "fixed", label: "固定均分" },
-                { value: "random", label: "拼手气" },
-              ]}
-            />
-          </Field>
-          <MoreWays sdk={sdk} more={options.more} filled={filled} />
-        </div>
 
         {/* Side by side, each keeping its control under its label. */}
         <div className="grid grid-cols-2 items-start gap-3">
