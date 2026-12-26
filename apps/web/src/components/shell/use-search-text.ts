@@ -10,13 +10,15 @@ import { useSettled } from "../views/admin/admin-frame";
  */
 export function useSearchText(key: string) {
   const router = useRouter();
-  const [typed, setTyped] = useState(() => {
-    const raw = (router.state.location.search as Record<string, unknown>)[key];
-    // The router reads ?q=100 as a number.
-    return typeof raw === "string" || typeof raw === "number"
-      ? String(raw)
-      : "";
-  });
+  // From the address as written: the router reads ?q=100 as a number and
+  // ?q=true as neither.
+  const [typed, setTyped] = useState(
+    () =>
+      new URL(
+        router.history.location.href,
+        window.location.origin,
+      ).searchParams.get(key) ?? "",
+  );
   const text = typed.trim();
   const paused = useSettled(text);
   // Emptied, at once: the whole list is wanted back.

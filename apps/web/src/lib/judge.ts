@@ -590,16 +590,20 @@ export function moveLabel(
     : `${change} → ${pending}`;
 }
 
-/** Whom else one moved: “小明 −0.10”, “秋 结算 12.80 LDC” (判定记录 §1.1). */
-export function otherLabel(other: JudgeRecordOther, unit: AmountUnit) {
-  // Kept on one line: a list of them wraps between people.
+/**
+ * What one did to somebody else, after their name (判定记录 §1.1): “−0.10”,
+ * “结算 12.80 LDC”; only the amount where all of them were settled
+ * (`settledAll`), said before.
+ */
+export function otherLabel(
+  other: JudgeRecordOther,
+  unit: AmountUnit,
+  settledAll = false,
+) {
   if (other.moved.settled)
-    return `${other.name} 结算 ${amountText(other.amount ?? "0.00", unit)}`.replaceAll(
-      " ",
-      "\u00a0",
-    );
+    return `${settledAll ? "" : "结算 "}${amountText(other.amount ?? "0.00", unit)}`;
   const added = Number(other.moved.added);
-  return `${other.name}\u00a0${added > 0 ? "+" : "−"}${shownAmount(other.moved.added.replace("-", ""), unit).text}`;
+  return `${added > 0 ? "+" : "−"}${shownAmount(other.moved.added.replace("-", ""), unit).text}`;
 }
 
 /** 我的记录: the viewer's own; a private read, gone at sign-out. */
@@ -760,10 +764,12 @@ export function useJudgePersonRecord(
   userId: string,
   activityId: string,
   personId: string | null,
+  /** False as the dialog closes: what it shows stays, and is read again. */
+  open: boolean,
 ) {
   return useInfiniteQuery({
     queryKey: [...judgeRecordsKey(userId, activityId), "person", personId],
-    enabled: personId !== null,
+    enabled: open && personId !== null,
     initialPageParam: null as string | null,
     queryFn: ({ pageParam, signal }) =>
       readJson<JudgeRecordList>(

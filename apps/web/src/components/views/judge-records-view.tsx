@@ -51,6 +51,7 @@ import {
   PageLoad,
   queryLoad,
   ResultLoad,
+  readFailed,
   resultOf,
 } from "../page/page-state";
 import { useSearchChoice } from "../shell/use-search-choice";
@@ -136,17 +137,27 @@ const pulledIn: Record<JudgeNote, string> = {
 /** The 红包's unit (LDC, or its 三方积分's) for every amount below. */
 const UnitContext = createContext<AmountUnit>(LDC_UNIT);
 
-/** A face and name; the @ name too where there is room for it. */
+/**
+ * A face and name, and the @ name: on the timeline only where there is room
+ * for it beside the result (`tight`).
+ */
 function Who({
   user,
+  tight = false,
 }: {
   user: { displayName: string; username: string; avatarUrl: string | null };
+  tight?: boolean;
 }) {
   return (
     <>
       <Avatar name={user.displayName} src={user.avatarUrl} size={20} />
       <span className="truncate text-ink">{user.displayName}</span>
-      <span className="hidden truncate text-ink-3 @wide/window:inline">
+      <span
+        className={cn(
+          "truncate text-ink-3",
+          tight && "hidden @wide/window:inline",
+        )}
+      >
         @{user.username}
       </span>
     </>
@@ -188,6 +199,8 @@ function RecordBody({ row }: { row: JudgeRecordRow }) {
       </p>
     );
   const others = row.kind === "judged" ? (row.others ?? []) : [];
+  // A table's last hand: nobody's amount changed, all are paid out.
+  const allSettled = others.every((other) => other.moved.settled);
   return (
     <>
       {row.kind === "judged" && (
@@ -213,19 +226,24 @@ function RecordBody({ row }: { row: JudgeRecordRow }) {
           )}
           {others.length > 0 && (
             <p className="text-xs break-words text-ink-3 tabular-nums">
-              还改了 {others.length} 个人的金额：
-              {/* Breaks between people, not inside a name. */}
+              {allSettled
+                ? `还结算了 ${others.length} 个人：`
+                : `还改了 ${others.length} 个人的金额：`}
+              {/* Breaks between people; a long name is cut, not its amount. */}
               {others.slice(0, 3).map((other, index, shown) => (
                 <span
                   // Two may have one name; the order is the judgment's.
                   // biome-ignore lint/suspicious/noArrayIndexKey: see above
                   key={index}
-                  className="inline-block max-w-full"
+                  className="inline-flex max-w-full align-bottom"
                 >
-                  {otherLabel(other, unit)}
-                  {index < shown.length - 1
-                    ? "、"
-                    : others.length > 3 && "\u00a0等"}
+                  <span className="truncate">{other.name}</span>
+                  <span className="shrink-0 whitespace-pre">
+                    {` ${otherLabel(other, unit, allSettled)}`}
+                    {index < shown.length - 1
+                      ? "、"
+                      : others.length > 3 && " 等"}
+                  </span>
                 </span>
               ))}
             </p>
@@ -271,7 +289,7 @@ function RecordRow({
           onClick={() => onOpen(row.user)}
           className="flex min-h-6 max-w-full min-w-0 items-center gap-2 justify-self-start hover:underline"
         >
-          <Who user={row.user} />
+          <Who user={row.user} tight />
         </button>
       ) : (
         <span className="flex min-h-6 min-w-0 items-center text-xs break-words text-ink-3 tabular-nums @wide/window:col-span-2">
@@ -363,7 +381,8 @@ function PersonDialog({
   const record = useJudgePersonRecord(
     userId,
     activityId,
-    person?.user.id ?? null,
+    shown?.user.id ?? null,
+    person !== null,
   );
   const rows = record.data?.pages.flatMap((page) => page.items) ?? [];
   const list = useQueryLazyList({
@@ -385,12 +404,14 @@ function PersonDialog({
       <div className="flex max-h-[min(44rem,85dvh)] flex-col">
         <header className="flex items-start justify-between gap-3 px-5 pt-4 pb-3">
           <div className="grid min-w-0 gap-0.5">
+            {/* Whole, both of them: a row on a phone may have cut the one
+                and left out the other. */}
             <h2
               id={titleId}
-              className="truncate text-lg font-semibold text-ink"
+              className="text-lg font-semibold break-words text-ink"
             >
-              {shown?.user.displayName}
-              <span className="ml-2 text-sm font-normal text-ink-3">
+              {shown?.user.displayName}{" "}
+              <span className="inline-block max-w-full text-sm font-normal text-ink-3">
                 @{shown?.user.username}
               </span>
             </h2>
@@ -557,17 +578,17 @@ function FreshNotice({
 
 const submissions = ({ judged }: { judged: number }) =>
   judged > 0 ? `有 ${judged} 次新的提交` : null;
+const anyNew = ({ judged }: { judged: number }) =>
+  judged > 0 ? "有新的提交" : null;
 
 /** 按内容 (§1.3): what was typed, grouped and anonymous, as before. */
 function ContentList({
-  userId,
-  activityId,
+  stats,
   five,
   facts,
   attemptList,
 }: {
-  userId: string;
-  activityId: string;
+  stats: ReturnType<typeof useStatisticsPages>;
   five: boolean;
   facts: Parameters<typeof FreshNotice>[0]["facts"];
   attemptList: (props: {
@@ -577,9 +598,6 @@ function ContentList({
     total: string;
   }) => ReactNode;
 }) {
-  const stats = useStatisticsPages(userId, activityId, true, {
-    polls: false,
-  });
   const rows = stats.data?.pages.flatMap((page) => page.items) ?? [];
   const list = useQueryLazyList({
     hasNextPage: stats.hasNextPage,
@@ -676,6 +694,11 @@ export function JudgeRecordsView({
     search.settled,
     tab === "people",
   );
+  const stats = useStatisticsPages(userId, id, tab === "content", {
+    polls: false,
+  });
+  // Come with a name to find, the box stays when that is cleared.
+  const [cameSearching] = useState(search.typed !== "");
   const [person, setPerson] = useState<Opened | null>(null);
   const timelineList = useQueryLazyList({
     hasNextPage: timeline.hasNextPage,
@@ -695,9 +718,24 @@ export function JudgeRecordsView({
   });
   const rows = timeline.data?.pages.flatMap((page) => page.items) ?? [];
   const peopleRows = people.data?.pages.flatMap((page) => page.items) ?? [];
+  const load = queryLoad(facts);
+  const list =
+    tab === "timeline" ? timeline : tab === "people" ? people : stats;
   return (
     <UnitContext.Provider value={unit}>
-      <PageLoad load={queryLoad(facts)}>
+      <PageLoad
+        load={{
+          ...load,
+          isError:
+            load.isError || (list.data !== undefined && readFailed(list)),
+          // 刷新 reads the list on screen too: the numbers first, so what
+          // the list then has is not told of as new.
+          refetch: async () => {
+            const read = await load.refetch();
+            return !(await list.refetch()).isError && read;
+          },
+        }}
+      >
         {facts.data && (
           <Page>
             <PageHeader
@@ -751,7 +789,7 @@ export function JudgeRecordsView({
               </Reveal>
               <Reveal show={tab === "people"}>
                 <div className="flex flex-wrap items-center gap-2">
-                  {(facts.data.people > SEARCHED || search.typed !== "") && (
+                  {(facts.data.people > SEARCHED || cameSearching) && (
                     <SearchBox
                       label="搜昵称或用户名"
                       placeholder="搜昵称或用户名"
@@ -788,9 +826,7 @@ export function JudgeRecordsView({
                       : filter === "all"
                         ? submissions({ judged: judged + failed })
                         : // How many of them this 筛选 would keep is unknown.
-                          judged > 0
-                          ? "有新的提交"
-                          : null
+                          anyNew({ judged })
                   }
                 />
                 {/* Those the end settled are no judgment's (§1.1). */}
@@ -841,7 +877,10 @@ export function JudgeRecordsView({
                   id={`people-${sort}-${search.settled}`}
                   query={people}
                   facts={facts}
-                  labelOf={submissions}
+                  labelOf={(more) =>
+                    // Whether any is of those found is not known.
+                    search.settled ? anyNew(more) : submissions(more)
+                  }
                 />
                 <ResultLoad
                   id={`people-${sort}-${search.settled}`}
@@ -866,8 +905,7 @@ export function JudgeRecordsView({
               </div>
             ) : (
               <ContentList
-                userId={userId}
-                activityId={id}
+                stats={stats}
                 five={five}
                 facts={facts}
                 attemptList={attemptList}

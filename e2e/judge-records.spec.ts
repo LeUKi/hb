@@ -427,6 +427,37 @@ test.describe("判定记录", () => {
     await expect(fresh).toBeHidden();
   });
 
+  test("按刷新时，正在看的列表也读到最新的，不再说有新的提交", async ({
+    page,
+  }) => {
+    const { asked, setFacts } = await mockRecords(page);
+    await openApp(page, `/🧧/${code}/📊`);
+    await expect(page.locator("main li")).toHaveCount(3);
+    for (const [index, [tab, list]] of [
+      ["时间线", "timeline:all"],
+      ["按人", "people:recent"],
+      ["按内容", "content"],
+    ].entries()) {
+      await page.getByRole("button", { name: tab, exact: true }).click();
+      await expect.poll(() => asked).toContain(list);
+      setFacts({ ...oldFacts, judged: 5 + index });
+      asked.length = 0;
+      await page.getByRole("button", { name: "刷新" }).click();
+      await expect.poll(() => asked).toEqual([`facts:${5 + index}`, list]);
+      await expect(page.getByText(`${5 + index} 次`).first()).toBeVisible();
+      await expect(page.getByRole("button", { name: /新的提交/ })).toHaveCount(
+        0,
+      );
+    }
+    // The list not read: what is there stays, and the page says so.
+    await page.route("**/statistics**", (route) =>
+      route.fulfill({ status: 503, json: { error: {} } }),
+    );
+    await page.getByRole("button", { name: "刷新" }).click();
+    await expect(page.getByText("刷新失败，当前内容已保留。")).toBeVisible();
+    await expect(page.getByText("没发 1 次")).toBeVisible();
+  });
+
   test("只看出错时，只数新的出错记录；别的筛选只写有新的提交；按人和按内容也有", async ({
     page,
   }) => {
@@ -481,7 +512,7 @@ test.describe("判定记录", () => {
     ]);
     await expect(rows.nth(0)).toContainText("结算 1.20 LDC");
     await expect(rows.nth(0)).toContainText(
-      "还改了 2 个人的金额：小明 结算 0.70 LDC、阿飞 结算 0.00 LDC",
+      "还结算了 2 个人：小明 0.70 LDC、阿飞 0.00 LDC",
     );
     await filter.getByRole("button", { name: "全部" }).click();
     await expect(rows).toHaveCount(4);
@@ -538,6 +569,8 @@ test.describe("判定记录", () => {
     const rows = page.locator("main li");
     await expect(rows).toHaveCount(2);
     const search = page.getByRole("searchbox", { name: "搜昵称或用户名" });
+    // On a phone too the 用户名 is there to see: it is searched as well.
+    await expect(rows.nth(0)).toContainText("@xiaohong");
     await search.fill("小明");
     await expect(rows).toHaveCount(1);
     expect(asked).toContain("people:recent:小明");
@@ -549,6 +582,10 @@ test.describe("判定记录", () => {
     await search.fill("");
     await expect(rows).toHaveCount(2);
     await expect(page).not.toHaveURL(/[?&]q=/);
+    // Text, whatever it looks like.
+    await openApp(page, `/🧧/${code}/📊?tab=people&q=true`);
+    await expect(search).toHaveValue("true");
+    await expect(page.getByText("没有找到“true”")).toBeVisible();
   });
 
   test("按人：人少时没有搜索框", async ({ page }) => {

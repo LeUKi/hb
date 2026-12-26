@@ -114,6 +114,38 @@ async function all(path: string) {
   return items;
 }
 
+/** What a read runs on D1, to look at how it is found. */
+async function watched<T>(read: () => Promise<T>) {
+  const statements: { sql: string; params: unknown[] }[] = [];
+  const prepare = env.DB.prepare.bind(env.DB);
+  const spy = vi.spyOn(env.DB, "prepare").mockImplementation((sql) => {
+    const entry = { sql, params: [] as unknown[] };
+    statements.push(entry);
+    const statement = prepare(sql);
+    const bind = statement.bind.bind(statement);
+    statement.bind = (...values: unknown[]) => {
+      entry.params = values;
+      return bind(...values);
+    };
+    return statement;
+  });
+  const result = await read().finally(() => spy.mockRestore());
+  return {
+    result,
+    /** The plan of the first statement with `part` in it, in one line. */
+    planOf: async (part: RegExp) => {
+      const statement = statements.find(({ sql }) => part.test(sql));
+      return (
+        await env.DB.prepare(`EXPLAIN QUERY PLAN ${statement?.sql}`)
+          .bind(...(statement?.params ?? []))
+          .all<{ detail: string }>()
+      ).results
+        .map((row) => row.detail)
+        .join(" | ");
+    },
+  };
+}
+
 describe("判定记录", () => {
   it("lays every judgment and failure along one timeline, the newest first, with what each typed and got; filters by share, none, failure", async () => {
     const opened = await open();
@@ -371,22 +403,9 @@ describe("判定记录", () => {
       await submit(opened.id, one, `拿 1 ${two.externalId}`);
       await submit(opened.id, two, "加 2");
     }
-    const statements: { sql: string; params: unknown[] }[] = [];
-    const prepare = env.DB.prepare.bind(env.DB);
-    const spy = vi.spyOn(env.DB, "prepare").mockImplementation((sql) => {
-      const entry = { sql, params: [] as unknown[] };
-      statements.push(entry);
-      const statement = prepare(sql);
-      const bind = statement.bind.bind(statement);
-      statement.bind = (...values: unknown[]) => {
-        entry.params = values;
-        return bind(...values);
-      };
-      return statement;
-    });
-    const items = await all(
-      `/me/activities/${opened.id}/judge-people/${two.id}`,
-    ).finally(() => spy.mockRestore());
+    const { result: items, planOf } = await watched(() =>
+      all(`/me/activities/${opened.id}/judge-people/${two.id}`),
+    );
     // 1 of their own, then 11 rounds of one taken and two added.
     expect(items).toHaveLength(23);
     let pending = 0;
@@ -397,16 +416,7 @@ describe("判定记录", () => {
     }
     expect(pending).toBe(31);
     const plans = await Promise.all(
-      [/m\.position > 0/, /json_group_array/].map(async (part) => {
-        const statement = statements.find(({ sql }) => part.test(sql));
-        return (
-          await env.DB.prepare(`EXPLAIN QUERY PLAN ${statement?.sql}`)
-            .bind(...(statement?.params ?? []))
-            .all<{ detail: string }>()
-        ).results
-          .map((row) => row.detail)
-          .join(" | ");
-      }),
+      [/m\.position > 0/, /json_group_array/].map(planOf),
     );
     expect(plans[0]).toMatch(/code_judgment_moves_others_idx/);
     // Whom each judgment moved comes by its own key.
@@ -449,8 +459,8 @@ describe("判定记录", () => {
     await submit(opened.id, one, "加 -1");
     await submit(opened.id, one, "加 5");
     await submit(opened.id, one, "散 0");
-    const read = await get<ActivityStatistics>(
-      `/me/activities/${opened.id}/statistics`,
+    const { result: read, planOf } = await watched(() =>
+      get<ActivityStatistics>(`/me/activities/${opened.id}/statistics`),
     );
     expect(
       read.body.items
@@ -466,6 +476,14 @@ describe("判定记录", () => {
       ["加 5", 3, 3, 0],
       ["散 0", 1, 0, 1],
     ]);
+    // Each text's own submissions, then a move by its key: no others.
+    const plan = await planOf(/addedAttempts/);
+    expect(plan).toMatch(
+      /SEARCH x USING INDEX attempt_events_activity_digest_idx \(activity_id=\? AND digest=\?\)/,
+    );
+    expect(plan).toMatch(
+      /SEARCH m USING .*\(submission_row_id=\? AND position=\?\)/,
+    );
   });
 
   it("is its sender's only", async () => {
