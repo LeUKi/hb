@@ -650,7 +650,7 @@ test.describe("网站管理", () => {
     await expect(page.getByText("星星乐园")).toBeVisible();
   });
 
-  test("添加的人自己的发放记录：要处理的照旧连没发出的一起列，没有站长才有的页签、按钮和链接", async ({
+  test("添加的人自己的发放记录：要留意的连没发出的一起列，没有站长才有的页签、按钮和链接", async ({
     page,
   }) => {
     await mockSession(page, viewer);
@@ -685,13 +685,23 @@ test.describe("网站管理", () => {
       }),
     );
     await openApp(page, `/points/${system.id}/records`);
-    const rows = page.getByRole("listitem").filter({ hasText: "本站单号" });
+    // Each row opens its detail, and that is all it does.
+    const rows = page.getByRole("listitem").filter({ hasText: "@starry" });
     await expect(rows).toHaveCount(2);
-    await expect(rows.getByRole("button")).toHaveCount(0);
-    await expect(rows.getByRole("link", { name: "@starry" })).toHaveCount(0);
+    await expect(rows.getByRole("button")).toHaveCount(2);
+    await expect(rows.getByRole("link")).toHaveCount(0);
+    await rows.first().getByRole("button").click();
+    const detail = page.getByRole("dialog", { name: "发放详情" });
+    await expect(detail).toContainText("pp1001_1");
+    await expect(detail.getByRole("link", { name: "@starry" })).toHaveCount(0);
     await expect(
-      rows.first().getByRole("link", { name: "周末星星" }),
+      detail.getByRole("link", { name: "周末星星" }),
     ).not.toHaveAttribute("href", /admin/);
+    await expect(detail.getByRole("button", { name: /再查|标为/ })).toHaveCount(
+      0,
+    );
+    await detail.getByRole("button", { name: "关闭" }).click();
+    await expect(detail).toHaveCount(0);
     await expect(
       page.getByRole("button", { name: "近 7 天没发出" }),
     ).toHaveCount(0);
