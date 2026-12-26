@@ -390,6 +390,25 @@ test.describe("账号资料：各节", () => {
     );
   });
 
+  test("打赏：没建过卡的先不提醒没配商户", async ({ page }) => {
+    await mockSession(page, viewer);
+    await mockMe(page, viewer, {
+      tips: {
+        cards: [],
+        used: 0,
+        limit: 3,
+        enabled: true,
+        plus: {},
+        palettes: [],
+        receiving: { available: false, reason: "none" },
+      },
+    });
+    await openApp(page, "/me");
+    const tips = section(page, "打赏");
+    await expect(tips.getByRole("link", { name: "新建打赏卡" })).toBeVisible();
+    await expect(tips).not.toContainText("LDC 商户");
+  });
+
   test("个人令牌：没调用过不画图，没被限流过不写限流说明", async ({ page }) => {
     await mockSession(page, viewer);
     const bucket = { read: 0, square: 0, claim: 0, identity: 0, judge: 0 };

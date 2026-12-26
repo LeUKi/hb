@@ -700,7 +700,10 @@ function MeTips({
                     ]}
                   />
                 )}
-                {!data.receiving.available &&
+                {/* Not before the first card: to someone new it read as if
+                    something were wrong with the account. Making one says it. */}
+                {data.cards.length > 0 &&
+                  !data.receiving.available &&
                   data.receiving.reason !== "offline" && (
                     <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-sm text-warning">
                       <span>
