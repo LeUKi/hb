@@ -386,3 +386,67 @@ test.describe("名单", () => {
     await expect(rows.nth(20)).toContainText("30.00");
   });
 });
+
+test.describe("我的结果", () => {
+  const registration = (
+    status: RegistrationDetail["status"],
+  ): RegistrationDetail => ({
+    id: "registration-mine",
+    activity: { id, title: "周末红包", status: "active" },
+    registeredAt: at(4),
+    status,
+    drawAt: new Date(Date.now() + 3_600_000).toISOString(),
+    claim: null,
+  });
+
+  test("限时开奖：报了名写几人报名、抽几人；没中写多少人里中了几个", async ({
+    page,
+  }) => {
+    const result = page.locator("[data-hb-part=result]");
+    await mockPanels(page, {
+      who: viewer,
+      registration: registration("registered"),
+      activity: draw("waiting", 23),
+    });
+    await openApp(page, path);
+    await expect(result.getByText("23 人报名，抽 5 人")).toBeVisible();
+    await mockPanels(page, {
+      who: viewer,
+      registration: registration("registered"),
+      activity: draw("waiting", 3),
+    });
+    await openApp(page, path);
+    await expect(
+      result.getByText("3 人报名，抽 5 人，现在人人都能中奖"),
+    ).toBeVisible();
+    await mockPanels(page, {
+      who: viewer,
+      registration: registration("not_won"),
+      activity: draw("completed", 23),
+    });
+    await openApp(page, path);
+    await expect(result.getByText("本次未中奖")).toBeVisible();
+    await expect(result.getByText("23 人报名，5 人中奖")).toBeVisible();
+  });
+
+  test("Credit 站拒绝的付款：不说等红包作者处理", async ({ page }) => {
+    await mockPanels(page, {
+      who: viewer,
+      own: 3,
+      claim: {
+        payment: {
+          ...paid(3),
+          status: "attention",
+          reason: "self_payment",
+          confirmedAt: null,
+        },
+      },
+    });
+    await openApp(page, path);
+    await expect(
+      page.getByText(
+        "Credit 站拒绝了这笔付款，发放已暂停，系统不会自动重新发送。",
+      ),
+    ).toBeVisible();
+  });
+});

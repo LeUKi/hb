@@ -77,6 +77,8 @@ export type HongbaoActivity = {
   points?: ActivityPoints;
   /** What its amounts are in: LDC, or its 三方积分's unit and 最小单位. */
   unit: AmountUnit;
+  /** 限时开奖: who signed up so far; null when that is not public. */
+  registered?: number | null;
   /** 自定义金额's order, known to the sender only. */
   custom?: { allocation: "sequential" | "random" };
   /**
@@ -310,6 +312,9 @@ export function hongbaoOf(
     fish: activity.funding === "balance",
     ...(activity.points ? { points: activity.points } : {}),
     unit: unitOf(activity),
+    ...(activity.draw
+      ? { registered: activity.draw.registeredCount ?? null }
+      : {}),
     custom:
       config && config.money.mode === "custom"
         ? { allocation: config.allocation }
