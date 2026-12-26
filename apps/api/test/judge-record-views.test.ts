@@ -8,6 +8,7 @@ import type {
 } from "@hb/contracts";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { claimActivity } from "../src/activities/claim-service";
+import { payoutSummary } from "../src/activities/payout-summary";
 import { createActivity, openActivity } from "../src/activities/service";
 import { app } from "../src/app";
 import { advanceAttemptCooldown } from "./advance-attempt-cooldown";
@@ -484,6 +485,18 @@ describe("判定记录", () => {
     expect(plan).toMatch(
       /SEARCH m USING .*\(submission_row_id=\? AND position=\?\)/,
     );
+  });
+
+  it("counts 发出 without the sender's own share, the number their 红包 page has", async () => {
+    const opened = await open();
+    await submit(opened.id, await actor(), "go");
+    await submit(opened.id, author, "go");
+    const facts = await get<JudgeRecordFacts>(
+      `/me/activities/${opened.id}/judge-facts`,
+    );
+    expect(facts.body).toMatchObject({ claimedPeople: 2, paid: "0.30" });
+    const payouts = await payoutSummary(bindings, opened.id, author.id);
+    expect(payouts.confirmed.amount).toBe(facts.body.paid);
   });
 
   it("is its sender's only", async () => {

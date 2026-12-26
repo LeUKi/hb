@@ -245,4 +245,55 @@ test.describe("红包作者的页面", () => {
     await expect(page.getByText("换个筛选看看。")).toBeVisible();
     expect(asked).toEqual([null, "hit", "hit", "miss"]);
   });
+
+  test("尝试统计：换筛选时筛选一直在、焦点不丢，读到之前不把旧的结果说成新的", async ({
+    page,
+  }) => {
+    await mockSession(page, author);
+    await mockActivity(page);
+    let answer = () => {};
+    const all = new Promise<void>((resolve) => {
+      answer = resolve;
+    });
+    await page.route(
+      `**/api/me/activities/${id}/statistics**`,
+      async (route) => {
+        const hit = route.request().url().includes("filter=hit");
+        if (!hit) await all;
+        return route.fulfill({
+          json: {
+            totalAttempts: 8,
+            uniqueUsers: 2,
+            matchedAttempts: 0,
+            successfulClaims: 0,
+            items: hit
+              ? []
+              : ["猜测一", "猜测二"].map((password) => ({
+                  password,
+                  attempts: 4,
+                  uniqueUsers: 2,
+                  matchedAttempts: 0,
+                  matchedUsers: 0,
+                  unmatchedAttempts: 4,
+                  successfulClaims: 0,
+                })),
+            validPasswords: [],
+            nextCursor: null,
+          } satisfies ActivityStatistics,
+        });
+      },
+    );
+    await openApp(page, `/🧧/${code}/📊?filter=hit`);
+    await expect(page.getByText("还没有人猜中")).toBeVisible();
+    const choice = page.getByRole("button", { name: "全部", exact: true });
+    await choice.focus();
+    await page.keyboard.press("Enter");
+    await expect(choice).toHaveAttribute("aria-pressed", "true");
+    // Still the old answer, dimmed: what was asked before, not now.
+    await expect(page.getByText("还没有人猜中")).toBeVisible();
+    await expect(page.getByText("还没有人提交口令")).toHaveCount(0);
+    answer();
+    await expect(page.getByText("猜测一")).toBeVisible();
+    await expect(choice).toBeFocused();
+  });
 });

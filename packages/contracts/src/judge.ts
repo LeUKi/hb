@@ -950,7 +950,7 @@ export type JudgeRecordFacts = {
   judged: number;
   people: number;
   claimedPeople: number;
-  /** Paid in all, as "1.20". */
+  /** Paid in all but to the sender themselves (自领), as "1.20". */
   paid: string;
   /** Protocol 5 (§4.2): everyone's pending together, as "1.20". */
   pending?: string;

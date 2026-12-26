@@ -9,7 +9,6 @@ import { useManagedActivity } from "../../lib/activities";
 import { activityPath } from "../../lib/activity-route";
 import { cn } from "../../lib/cn";
 import { useStatisticsPages } from "../../lib/discovery";
-import { poolShare } from "../../lib/hongbao";
 import { textWidth } from "../../lib/text-width";
 import {
   type LazyList,
@@ -41,6 +40,17 @@ import { Squircle } from "../ui/squircle";
 import { StatusChip } from "../ui/status-chip";
 import { JudgeRecordsView } from "./judge-records-view";
 import { MessageView } from "./message-view";
+
+/**
+ * "17%"; "不到 1%" while a few of very many were right, not 0%, and 100%
+ * only when every one was.
+ */
+function rateOf(part: number, whole: number) {
+  if (part <= 0 || whole <= 0) return "0%";
+  const percent = (part / whole) * 100;
+  if (percent < 1) return "不到 1%";
+  return part < whole ? `${Math.min(99, Math.round(percent))}%` : "100%";
+}
 
 /** How much of a text two lines hold on a phone, in half-width characters. */
 const LINES_FIT = { hit: 32, miss: 60 };
@@ -323,6 +333,16 @@ export function StatsView({ id, userId }: { id: string; userId: string }) {
   const first = fresh ?? kept.current;
   // The first rows come up in turn; another filter's slide in (11-motion §2, §3).
   const arriving = useArrivingRows(stats.data !== undefined);
+  const rows = stats.data?.pages.flatMap((page) => page.items) ?? [];
+  // Under a page of texts there is nothing to pick from. Once offered the
+  // filter stays: the answer to a choice, fewer texts, must not take it away
+  // from under the finger that made it.
+  const [filterable, setFilterable] = useState(false);
+  if (!filterable && (filter !== "all" || rows.length >= 20))
+    setFilterable(true);
+  // What the rows on show answer: the last choice, until this one is read.
+  const [shown, setShown] = useState(filter);
+  if (shown !== filter && !stats.isPlaceholderData) setShown(filter);
   if (activity && !available)
     return (
       <MessageView
@@ -345,17 +365,9 @@ export function StatsView({ id, userId }: { id: string; userId: string }) {
         attemptList={(props) => <AttemptList {...props} draw={false} code />}
       />
     );
-  const rows = stats.data?.pages.flatMap((page) => page.items) ?? [];
   const draw = activity?.config.money.mode === "timed_draw";
   const verb = draw ? "报名" : "领取";
   const max = Math.max(1, ...rows.map((row) => row.attempts));
-  // "不到 1%" while a few of very many were right, not 0%.
-  const hitRate =
-    (first &&
-      poolShare(String(first.matchedAttempts), String(first.totalAttempts))) ||
-    "0%";
-  // Under a page of texts there is nothing to pick from.
-  const filtered = filter !== "all" || rows.length >= 20;
 
   const load = activity ? queriesLoad(managed, stats) : queryLoad(managed);
   return (
@@ -385,7 +397,7 @@ export function StatsView({ id, userId }: { id: string; userId: string }) {
                 },
                 {
                   label: "猜中的比例",
-                  value: hitRate,
+                  value: rateOf(first.matchedAttempts, first.totalAttempts),
                   note: "按次数算",
                 },
               ]}
@@ -398,45 +410,49 @@ export function StatsView({ id, userId }: { id: string; userId: string }) {
             title="提交的内容"
             description="按次数从多到少。是否猜中按提交那一刻的口令判断。"
           >
-            {filtered && (
-              <Segmented
-                label="提交的内容"
-                size="sm"
-                value={filter}
-                onChange={setFilter}
-                options={[
-                  { value: "all", label: "全部" },
-                  { value: "hit", label: "是口令" },
-                  { value: "miss", label: "不是口令" },
-                ]}
-              />
-            )}
-            <ResultLoad
-              id={`${filter}:${rows.length === 0 ? "empty" : "rows"}`}
-              place={filters.indexOf(filter)}
-              load={resultOf(stats)}
-            >
-              {rows.length === 0 ? (
-                filter === "all" ? (
-                  <EmptyNote title="还没有人提交口令" />
-                ) : (
-                  <EmptyNote
-                    title={filter === "hit" ? "还没有人猜中" : "提交的都是口令"}
-                    text="换个筛选看看。"
-                  />
-                )
-              ) : (
-                <AttemptList
-                  rows={rows}
-                  max={max}
-                  draw={draw}
-                  code={false}
-                  arriving={arriving}
-                  list={list}
-                  total={list.state === "done" ? `共 ${rows.length} 条` : ""}
+            <div className="flex min-w-0 flex-col gap-3">
+              <Reveal show={filterable}>
+                <Segmented
+                  label="提交的内容"
+                  size="sm"
+                  value={filter}
+                  onChange={setFilter}
+                  options={[
+                    { value: "all", label: "全部" },
+                    { value: "hit", label: "是口令" },
+                    { value: "miss", label: "不是口令" },
+                  ]}
                 />
-              )}
-            </ResultLoad>
+              </Reveal>
+              <ResultLoad
+                id={`${filter}:${rows.length === 0 ? "empty" : "rows"}`}
+                place={filters.indexOf(filter)}
+                load={resultOf(stats)}
+              >
+                {rows.length === 0 ? (
+                  shown === "all" ? (
+                    <EmptyNote title="还没有人提交口令" />
+                  ) : (
+                    <EmptyNote
+                      title={
+                        shown === "hit" ? "还没有人猜中" : "提交的都是口令"
+                      }
+                      text="换个筛选看看。"
+                    />
+                  )
+                ) : (
+                  <AttemptList
+                    rows={rows}
+                    max={max}
+                    draw={draw}
+                    code={false}
+                    arriving={arriving}
+                    list={list}
+                    total={list.state === "done" ? `共 ${rows.length} 条` : ""}
+                  />
+                )}
+              </ResultLoad>
+            </div>
           </PageSection>
         </Page>
       )}
