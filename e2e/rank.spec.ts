@@ -153,12 +153,20 @@ test.describe("排行榜", () => {
     });
     await openApp(page, "/rank");
     await expect(shown(page, "第 26 名")).toBeVisible();
-    // Not loaded yet: one's row is held at the bottom of the window.
+    // While 你的排名 says it, not held at the bottom as well.
+    await expect(shown(page, "大家看得到你")).toHaveCount(1);
+    await expect(page.locator(".sticky")).toHaveCount(0);
+    const scroller = page.locator(".view-scroll").first();
+    await scroller.evaluate((element) => element.scrollTo({ top: 620 }));
+    // Past it, and one's place not reached: held.
+    await expect(page.locator(".sticky")).toHaveCount(1);
     await expect(shown(page, "你")).toHaveCount(1);
     await expect(shown(page, "大家看得到你")).toHaveCount(2);
+    await scroller.evaluate((element) => element.scrollTo({ top: 0 }));
+    await expect(page.locator(".sticky")).toHaveCount(0);
 
     await page.getByRole("switch", { name: "在发出榜上显示我" }).click();
-    await expect(shown(page, "别人看到匿名")).toHaveCount(2);
+    await expect(shown(page, "别人看到匿名")).toHaveCount(1);
     await expect(
       shown(page, "别人看到的是“匿名”，名次和金额照常。"),
     ).toBeVisible();
@@ -168,7 +176,6 @@ test.describe("排行榜", () => {
 
     // Down to one's place: the held row goes, the list's own stays. Rows
     // open in place as they arrive: scroll again until it has settled.
-    const scroller = page.locator(".view-scroll").first();
     await expect(async () => {
       await scroller.evaluate((element) =>
         element.scrollTo({ top: element.scrollHeight }),
@@ -181,8 +188,8 @@ test.describe("排行榜", () => {
     // No total at the end (the user's call): only that it is all here.
     await expect(shown(page, "已全部加载")).toBeVisible();
     await expect(shown(page, "你")).toHaveCount(1);
-    // Back up past the first rows: held at the bottom again.
-    await scroller.evaluate((element) => element.scrollTo({ top: 0 }));
+    // Back up over the first rows: held at the bottom again.
+    await scroller.evaluate((element) => element.scrollTo({ top: 620 }));
     await expect(page.locator(".sticky")).toHaveCount(1);
   });
 
@@ -212,7 +219,6 @@ test.describe("排行榜", () => {
     });
     await openApp(page, "/rank");
     await expect(shown(page, "第 126 名")).toBeVisible();
-    await expect(page.locator(".sticky")).toHaveCount(1);
     const scroller = page.locator(".view-scroll").first();
     // Rows open in place as they arrive, so a jump to the bottom can land
     // short of it: scroll again until the batch is there.
@@ -233,6 +239,51 @@ test.describe("排行榜", () => {
     // Still there at the end: one's place is past the list.
     await expect(page.locator(".sticky")).toHaveCount(1);
     await expect(shown(page, "你")).toHaveCount(1);
+  });
+
+  test("换页签以后，自己那一行看得见时不再贴一份在底部", async ({ page }) => {
+    await mockSession(page, viewer);
+    const people = Array.from({ length: 14 }, (_, position) =>
+      entry(position, `第${position + 1}位`, "9.0", position === 9),
+    );
+    await answerRank(page, (url) =>
+      rankPage(people, {
+        board:
+          url.searchParams.get("board") === "received" ? "received" : "sent",
+        me: { ...people[9], rank: 10, position: 9, visible: true } as RankMe,
+      }),
+    );
+    await openApp(page, "/rank");
+    const scroller = page.locator(".view-scroll").first();
+    for (const board of ["领到", "发出"]) {
+      await page.getByRole("button", { name: board, exact: true }).click();
+      await page.waitForTimeout(600);
+      await scroller.evaluate((element) => element.scrollTo({ top: 560 }));
+      await expect(shown(page, "你")).toBeInViewport();
+      await page.waitForTimeout(300);
+      await expect(page.locator(".sticky")).toHaveCount(0);
+    }
+  });
+
+  test("手机上一行一个人：不写红包个数，也不折行", async ({ page }) => {
+    await page.setViewportSize({ width: 360, height: 780 });
+    await mockSession(page, null);
+    await answerRank(page, () =>
+      rankPage(
+        Array.from({ length: 6 }, (_, position) => ({
+          ...entry(position, `第${position + 1}位`, String(900 - position)),
+          amount: "10743.04",
+          people: 268,
+        })),
+      ),
+    );
+    await openApp(page, "/rank");
+    const parts = shown(page, "10743.04 LDC · 发给 268 人");
+    await expect(parts).toHaveCount(3);
+    // One line of the small text (20px), not two.
+    expect((await parts.last().boundingBox())?.height).toBeLessThan(24);
+    // The podium still says all three.
+    await expect(shown(page, "3 个红包")).toHaveCount(3);
   });
 
   test("没人上榜：近 7 天提示换到全部", async ({ page }) => {
