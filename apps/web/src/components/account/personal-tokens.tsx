@@ -21,6 +21,7 @@ import { ConfirmDialog } from "../shell/confirm-dialog";
 import { WindowDialog } from "../shell/window-dialog";
 import { Button } from "../ui/button";
 import { CopyButton } from "../ui/copy-button";
+import { DotLine } from "../ui/dot-line";
 import { Field, isPlainEnter, TextInput } from "../ui/field";
 import { MorphLabel } from "../ui/morph-label";
 import { ListItem, Reveal, Swap } from "../ui/reveal";
@@ -66,11 +67,15 @@ type Calls = { calls: number; limited: number };
 
 function rowLine(token: PersonalToken) {
   if (token.status === "active")
-    return `${clockLabel(token.expiresAt)} 到期 · ${
-      token.lastUsedAt ? `最近使用 ${clockLabel(token.lastUsedAt)}` : "还没用过"
-    }`;
-  if (token.status === "expired") return `${clockLabel(token.expiresAt)} 过期`;
-  return token.revokedAt ? `${clockLabel(token.revokedAt)} 停用` : "";
+    return [
+      `${clockLabel(token.expiresAt)} 到期`,
+      token.lastUsedAt
+        ? `最近使用 ${clockLabel(token.lastUsedAt)}`
+        : "还没用过",
+    ];
+  if (token.status === "expired")
+    return [`${clockLabel(token.expiresAt)} 过期`];
+  return token.revokedAt ? [`${clockLabel(token.revokedAt)} 停用`] : [];
 }
 
 /** A token in a list: what it is, and how it was used or ended. */
@@ -104,9 +109,10 @@ function TokenRow({
                 …{token.lastFour}
               </span>
             </span>
-            <span className="text-xs text-ink-3 tabular-nums">
-              {rowLine(token)}
-            </span>
+            <DotLine
+              className="text-xs text-ink-3 tabular-nums"
+              parts={rowLine(token)}
+            />
           </span>
           {/* The section lists the working ones alone: no word for them. */}
           {!active && (

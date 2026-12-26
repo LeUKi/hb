@@ -86,7 +86,9 @@ test.describe("排行榜", () => {
     await expect(shown(page, "第 1 名")).toBeVisible();
     // The score, and what it is made of: a line each on the podium.
     await expect(shown(page, "1846")).toBeVisible();
-    await expect(shown(page, "发给 8 人")).toHaveCount(3);
+    await expect(
+      page.locator("main ol").getByText("发给 8 人", { exact: true }),
+    ).toHaveCount(3);
     await expect(shown(page, "120.00 LDC · 发给 8 人 · 3 个红包")).toHaveCount(
       2,
     );
@@ -96,7 +98,9 @@ test.describe("排行榜", () => {
     await expect(page).toHaveURL(/\/rank\?board=received$/);
     await expect(shown(page, "匿名")).toHaveCount(3);
     await expect(page.getByRole("button", { name: "秋刀鱼" })).toBeVisible();
-    await expect(shown(page, "来自 8 人")).toHaveCount(3);
+    await expect(
+      page.locator("main ol").getByText("来自 8 人", { exact: true }),
+    ).toHaveCount(3);
     await expect(shown(page, "120.00 LDC · 来自 8 人 · 3 个红包")).toHaveCount(
       1,
     );
@@ -282,6 +286,18 @@ test.describe("排行榜", () => {
     await expect(parts).toHaveCount(3);
     // One line of the small text (20px), not two.
     expect((await parts.last().boundingBox())?.height).toBeLessThan(24);
+    // Where they do take two, no line begins or ends with the “·”.
+    await page.setViewportSize({ width: 320, height: 780 });
+    const people = page.getByText("发给 268 人", { exact: true }).last();
+    const amount = page.getByText("10743.04 LDC", { exact: true }).last();
+    await expect(async () => {
+      const [second, first] = await Promise.all([
+        people.boundingBox(),
+        amount.boundingBox(),
+      ]);
+      expect(second?.y).toBeGreaterThan((first?.y ?? 0) + 10);
+      expect(second?.x).toBeCloseTo(first?.x ?? 0, 0);
+    }).toPass({ timeout: 5000 });
     // The podium still says all three.
     await expect(shown(page, "3 个红包")).toHaveCount(3);
   });

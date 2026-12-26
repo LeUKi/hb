@@ -26,6 +26,7 @@ import { useKeptOnceRequest } from "../balance/transfer";
 import { FundingLine, LineButton } from "../hongbao-form/funding-lines";
 import { useOmniboxController } from "../omnibox/use-omnibox-controller";
 import { WindowDialog } from "../shell/window-dialog";
+import { useWindowInfo } from "../shell/window-info";
 import { Button } from "../ui/button";
 import { ButtonLink } from "../ui/button-link";
 import { ChoiceCards } from "../ui/field";
@@ -420,11 +421,29 @@ function ShortBody({
 
 /** 账号资料's 红包: what is left this week, when it starts over, 额度包. */
 export function WeekShares({ quota }: { quota: LimitedShareQuota }) {
+  const { compact } = useWindowInfo();
   const [open, setOpen] = useState(false);
   const now = Date.now();
   const { weekly, packs, total } = shareRoom(quota, now);
   const { day, time } = resetTime(now);
   const ending = packsEnding(quota, now);
+  // Beside 重置 on a phone, when some end soon would take three lines.
+  const apart = compact && ending !== null;
+  const kept = (
+    <>
+      额度包还剩 {shareCount(packs)} 份
+      {/* What is not used by then is lost, and the week's go first. */}
+      {ending && (
+        <>
+          ，
+          <span className="text-warning">
+            {!ending.whole && `其中 ${shareCount(ending.shares)} 份 `}
+            <span className="whitespace-nowrap">{ending.when}到期</span>
+          </span>
+        </>
+      )}
+    </>
+  );
   return (
     <div className="grid gap-2 border-line border-t pt-4">
       <div className="flex items-center justify-between gap-3 text-sm">
@@ -448,24 +467,17 @@ export function WeekShares({ quota }: { quota: LimitedShareQuota }) {
         )}
       </div>
       <ShareBar part={1 - weekly / quota.weekly} />
-      <div className="flex items-start justify-between gap-3 text-xs text-ink-3 tabular-nums">
-        <span className="text-pretty">
-          每周 {shareCount(quota.weekly)} 份
-          {packs > 0 && `，额度包还剩 ${shareCount(packs)} 份`}
-          {/* What is not used by then is lost, and the week's go first. */}
-          {ending && (
-            <>
-              ，
-              <span className="text-warning">
-                {!ending.whole && `其中 ${shareCount(ending.shares)} 份 `}
-                <span className="whitespace-nowrap">{ending.when}到期</span>
-              </span>
-            </>
-          )}
-        </span>
-        <span className="shrink-0">
-          {day} {time} 重置
-        </span>
+      <div className="grid text-xs text-ink-3 tabular-nums">
+        <div className="flex items-start justify-between gap-3">
+          <span className="text-pretty">
+            每周 {shareCount(quota.weekly)} 份
+            {packs > 0 && !apart && <>，{kept}</>}
+          </span>
+          <span className="shrink-0">
+            {day} {time} 重置
+          </span>
+        </div>
+        {packs > 0 && apart && <span className="text-pretty">{kept}</span>}
       </div>
       <SharePacksDialog
         open={open}

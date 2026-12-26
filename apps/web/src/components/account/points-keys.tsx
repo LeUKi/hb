@@ -9,6 +9,7 @@ import { clockLabel } from "../../lib/roster-time";
 import type { SessionUser } from "../../lib/session";
 import { PageSection, Panel } from "../page/page";
 import { useWindowInfo } from "../shell/window-info";
+import { DotLine } from "../ui/dot-line";
 import { PointsMark } from "../ui/points-mark";
 import { ListItem, Reveal } from "../ui/reveal";
 import { radius, Squircle } from "../ui/squircle";
@@ -43,16 +44,20 @@ function KeyRow({ item }: { item: MyPointsKey }) {
             <span className="truncate text-sm font-medium text-ink">
               {system.name}
             </span>
-            {/* Wraps before the address, inside it only when it is longer than
-                a line: it never runs under the chip. */}
-            <span className="text-xs text-ink-3 tabular-nums [overflow-wrap:anywhere]">
-              {change
-                ? "点开更换密钥"
-                : `从 @${key.accountUsername ?? "?"} 的账户扣`}
-              {" · "}
-              <span className="font-mono">{system.host}</span>
-              {checked && ` · ${clockLabel(key.checkedAt)} 核对`}
-            </span>
+            {/* The address goes on a line of its own where it must, and never
+                runs under the chip. */}
+            <DotLine
+              className="text-xs text-ink-3 tabular-nums"
+              parts={[
+                change
+                  ? "点开更换密钥"
+                  : `从 @${key.accountUsername ?? "?"} 的账户扣`,
+                <span key="host" className="font-mono">
+                  {system.host}
+                </span>,
+                ...(checked ? [`${clockLabel(key.checkedAt)} 核对`] : []),
+              ]}
+            />
           </span>
           {!online ? (
             <StatusChip tone={statusTones[system.status] ?? "neutral"}>

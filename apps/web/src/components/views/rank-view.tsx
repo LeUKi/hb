@@ -34,6 +34,7 @@ import {
 import { useSearchChoice } from "../shell/use-search-choice";
 import { useWindowInfo } from "../shell/window-info";
 import { Avatar } from "../ui/avatar";
+import { DotLine } from "../ui/dot-line";
 import { Segmented, Switch } from "../ui/field";
 import { MorphLabel, RollingText } from "../ui/morph-label";
 import { PersonName } from "../ui/person";
@@ -82,8 +83,7 @@ function countsOf(
 }
 
 /**
- * The parts in one line, wrapping between parts (never inside one), the “·”
- * with what follows it. `short`: a row of the list on a phone, a line each:
+ * The parts in one line. `short`: a row of the list on a phone, a line each:
  * without how many 红包, which the score does not count.
  */
 function Parts({
@@ -96,15 +96,10 @@ function Parts({
   short?: boolean;
 }) {
   return (
-    <span className="flex flex-wrap gap-x-1 text-xs text-ink-3">
-      {countsOf(board, entry)
-        .slice(0, short ? 2 : undefined)
-        .map((text, index) => (
-          <span key={text} className="whitespace-nowrap">
-            {index > 0 ? ` · ${text}` : text}
-          </span>
-        ))}
-    </span>
+    <DotLine
+      className="text-xs text-ink-3"
+      parts={countsOf(board, entry).slice(0, short ? 2 : undefined)}
+    />
   );
 }
 
