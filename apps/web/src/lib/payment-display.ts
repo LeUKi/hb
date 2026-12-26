@@ -364,29 +364,42 @@ export function quotaResumeWords(resumeAt?: string, now = Date.now()) {
   return day(at) > day(now) ? "明天 0 点后" : "几分钟后";
 }
 
+type MerchantStanding = Pick<
+  Merchant,
+  "pausedReason" | "fundsStopAt" | "credentialVerification"
+>;
+
+/** No money at Credit 站, whatever the engine's last word (payout-stop §4). */
+export const merchantShort = (merchant: MerchantStanding) =>
+  Boolean(merchant.fundsStopAt) || merchant.pausedReason === "funds";
+
+/**
+ * Its 密钥 is refused: the one in use by its check, or by the last payment
+ * where no check has said since. Why sending stopped stays over a 密钥
+ * changed after it, until the next payment goes.
+ */
+export function merchantKeyRefused(merchant: MerchantStanding) {
+  const { status } = merchant.credentialVerification;
+  return (
+    status === "rejected" ||
+    (keyRefused(merchant.pausedReason) &&
+      status !== "checking" &&
+      status !== "passed")
+  );
+}
+
 /**
  * What holds a merchant's payments back, when its owner is to hear of it.
  * `pausedReason` is the engine's last word on it, and between a payment's
  * sending and its check that is "unknown", for a moment, on every one:
- * nobody is told of those. A 密钥 being checked has said so itself.
+ * nobody is told of those.
  */
 export function merchantPausedFor(
-  merchant: Pick<
-    Merchant,
-    "pausedReason" | "fundsStopAt" | "credentialVerification"
-  >,
+  merchant: MerchantStanding,
 ): "funds" | "credentials" | "quota" | null {
-  const { pausedReason, credentialVerification } = merchant;
-  // Short of funds is said whatever the engine's last word (payout-stop §4).
-  if (merchant.fundsStopAt || pausedReason === "funds") return "funds";
-  if (
-    credentialVerification.status === "rejected" ||
-    (keyRefused(pausedReason) &&
-      credentialVerification.status !== "checking" &&
-      credentialVerification.status !== "passed")
-  )
-    return "credentials";
-  return pausedReason === "quota" ? "quota" : null;
+  if (merchantShort(merchant)) return "funds";
+  if (merchantKeyRefused(merchant)) return "credentials";
+  return merchant.pausedReason === "quota" ? "quota" : null;
 }
 
 /** A merchant's sending is paused: why, briefly, and what happens next. */

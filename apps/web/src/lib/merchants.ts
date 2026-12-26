@@ -13,6 +13,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { api } from "../api";
 import { ActivityRequestError, activityKeys, readResponse } from "./activities";
 import { type SessionResponse, sessionQueryKey, useSession } from "./auth";
+import { merchantKeyRefused, merchantShort } from "./payment-display";
 
 export class MerchantChangeConfirmationError extends ActivityRequestError {
   constructor(
@@ -174,11 +175,8 @@ export function useCurrentMerchant(userId: string, read?: MerchantsRead) {
  */
 export function merchantTrouble(merchant: Merchant | null) {
   return {
-    // Short of funds whatever the engine's last word (payout-stop §4).
-    funds: Boolean(merchant?.fundsStopAt) || merchant?.pausedReason === "funds",
-    // The 密钥 in use now, not why sending last stopped: that stays over a
-    // 密钥 changed since, until the next payment goes.
-    credential: merchant?.credentialVerification.status === "rejected",
+    funds: merchant !== null && merchantShort(merchant),
+    credential: merchant !== null && merchantKeyRefused(merchant),
   };
 }
 
