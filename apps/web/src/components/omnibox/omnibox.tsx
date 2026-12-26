@@ -41,7 +41,11 @@ import { JudgmentRecord } from "../hongbao/my-judgments";
 import { keyboardInsetAtom } from "../shell/keyboard";
 import { MORPH_MS, morphTiming } from "../shell/layout-morph";
 import { type SlotRect, useSlotRect } from "../shell/slots";
-import { isPhoneLike, useWindowInfo } from "../shell/window-info";
+import {
+  isPhoneLike,
+  useWindowHeight,
+  useWindowInfo,
+} from "../shell/window-info";
 import {
   Button,
   buttonHeight,
@@ -338,6 +342,7 @@ function CooldownLabel({ compact }: { compact: boolean }) {
 export function Omnibox() {
   const mode = useOmniboxMode();
   const windowInfo = useWindowInfo();
+  const windowHeight = useWindowHeight();
   const phoneLike = isPhoneLike(windowInfo);
   const keyboardInset = useAtomValue(keyboardInsetAtom);
   const { compact } = windowInfo;
@@ -932,7 +937,7 @@ export function Omnibox() {
   const panelMaxHeight = target
     ? Math.max(
         160,
-        windowInfo.height -
+        windowHeight -
           keyboardInset -
           (target.y + target.height) -
           (scopeShown ? scopeTagSpace(compact) : 0) -

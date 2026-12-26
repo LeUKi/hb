@@ -2,7 +2,7 @@ import { useEffect, useLayoutEffect, useRef } from "react";
 import { cn } from "../../lib/cn";
 import { Bone } from "../page/page-state";
 import { useWindowInfo } from "../shell/window-info";
-import { hongbaoSizes, sizeVars } from "./hero";
+import { sizeVars } from "./hero";
 
 /**
  * The 红包 page before its data arrives: the cover's red from the window's
@@ -28,7 +28,7 @@ export function HongbaoSkeleton({
 }) {
   const status = useRef<HTMLParagraphElement>(null);
   const cover = useRef<HTMLDivElement>(null);
-  const info = useWindowInfo();
+  const { compact } = useWindowInfo();
   useEffect(() => {
     if (focus) status.current?.focus({ preventScroll: true });
   }, [focus]);
@@ -36,10 +36,7 @@ export function HongbaoSkeleton({
     if (cover.current) onMeasure(cover.current.offsetHeight);
   });
   return (
-    <div
-      className="flex min-h-full flex-col"
-      style={sizeVars(hongbaoSizes(info))}
-    >
+    <div className="flex min-h-full flex-col" style={sizeVars(compact)}>
       <p
         ref={status}
         role="status"
@@ -70,7 +67,7 @@ export function HongbaoSkeleton({
               <Bone red className="h-4 w-24" />
               <Bone red className="h-6 w-48 max-w-full" radius={8} />
               {/* The 说明 line: wide windows only, as on the small cover. */}
-              {!info.compact && <Bone red className="h-4 w-64 max-w-full" />}
+              {!compact && <Bone red className="h-4 w-64 max-w-full" />}
               <Bone red className="h-6 w-32" radius={7} />
             </>
           ) : (

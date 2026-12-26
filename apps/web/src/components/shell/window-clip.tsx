@@ -2,7 +2,7 @@ import { Slot } from "@radix-ui/react-slot";
 import type { CSSProperties, ReactElement } from "react";
 import { SMOOTHING, squirclePath } from "../../lib/squircle-path";
 import { cornerShape, useNativeSquircle, withRing } from "../ui/squircle";
-import { useWindowInfo } from "./window-info";
+import { useWindowInfo, useWindowSize } from "./window-info";
 
 /**
  * Shapes a layer that starts at the window's top-left corner as the
@@ -24,7 +24,8 @@ export function WindowClip({
   top?: boolean;
   ring?: boolean;
 }) {
-  const { width, height, radius } = useWindowInfo();
+  const { radius } = useWindowInfo();
+  const { width, height } = useWindowSize();
   const native = useNativeSquircle();
   // Square (a phone's full-bleed window): unshaped, but still in a Slot,
   // so crossing to or from it keeps the layer's element and all the page's

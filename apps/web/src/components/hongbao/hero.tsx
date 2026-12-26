@@ -25,7 +25,7 @@ import { amountText, minorOf } from "../../lib/units";
 import { useCooldownSeconds } from "../omnibox/cooldown";
 import { omniboxElements } from "../omnibox/elements";
 import { MORPH_MS } from "../shell/layout-morph";
-import { useWindowInfo, type WindowInfo } from "../shell/window-info";
+import { useWindowInfo } from "../shell/window-info";
 import { Button } from "../ui/button";
 import { ShortcutKbd } from "../ui/kbd";
 import { MorphLabel, RollingNumber, RollingText } from "../ui/morph-label";
@@ -40,13 +40,6 @@ import { useCoverHeight } from "./use-cover-height";
 import { COVER_RESERVE, scrollerOf, useCoverState } from "./use-cover-state";
 import type { Hongbao } from "./use-hongbao";
 
-const clamp = (min: number, value: number, max: number) =>
-  Math.min(max, Math.max(min, value));
-
-/**
- * The page's geometry in px, from the window (not the viewport), so the CSS
- * and the animations use the same numbers.
- */
 /** “还有 02:13:05”, by the second, to a timed draft's opening. */
 function OpensIn({ at }: { at: number }) {
   const now = useNow(1000);
@@ -57,23 +50,19 @@ function OpensIn({ at }: { at: number }) {
   );
 }
 
-export function hongbaoSizes({ width, height, compact }: WindowInfo) {
-  const seal = clamp(76, width * 0.2, 112);
-  const curve = clamp(36, height * 0.06, 64);
-  // A tall window gets a tall big cover; a phone a little less, or the head
-  // floats in empty red. Content can make it taller, up to the window.
-  const cover = clamp(432, height * (compact ? 0.6 : 0.68), 736);
-  return { seal, curve, cover, reserve: COVER_RESERVE };
-}
-
-export type HongbaoSizes = ReturnType<typeof hongbaoSizes>;
-
-export function sizeVars(sizes: HongbaoSizes) {
+/**
+ * The page's geometry, from the window (not the viewport) in its container's
+ * units: the browser follows a window being resized by itself, the page need
+ * not render again in each of its frames.
+ */
+export function sizeVars(compact: boolean) {
   return {
-    "--hb-cover": `${sizes.cover}px`,
-    "--hb-curve": `${sizes.curve}px`,
-    "--seal": `${sizes.seal}px`,
-    "--hb-reserve": `${sizes.reserve}px`,
+    // A tall window gets a tall big cover; a phone a little less, or the
+    // head floats in empty red. Content can make it taller, up to the window.
+    "--hb-cover": `clamp(432px, ${compact ? 60 : 68}cqh, 736px)`,
+    "--hb-curve": "clamp(36px, 6cqh, 64px)",
+    "--seal": "clamp(76px, 20cqw, 112px)",
+    "--hb-reserve": `${COVER_RESERVE}px`,
   } as CSSProperties;
 }
 

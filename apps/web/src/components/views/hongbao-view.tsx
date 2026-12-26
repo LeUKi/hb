@@ -14,7 +14,7 @@ import { activeUnitAtom } from "../../lib/units";
 import { AuthorTools } from "../hongbao/author-tools";
 import { CodeEntry } from "../hongbao/code-section";
 import { InfoNote } from "../hongbao/details";
-import { HongbaoHero, hongbaoSizes, sizeVars } from "../hongbao/hero";
+import { HongbaoHero, sizeVars } from "../hongbao/hero";
 import { HongbaoSkeleton } from "../hongbao/hongbao-skeleton";
 import { JudgeBoard } from "../hongbao/judge-board";
 import { LiveViewers } from "../hongbao/live-viewers";
@@ -144,8 +144,7 @@ function HongbaoPage({
   );
   // Back here: nothing left to go back to from 转入.
   useEffect(() => forgetRaiseReturn(activity.id), [activity.id]);
-  const info = useWindowInfo();
-  const sizes = hongbaoSizes(info);
+  const { compact } = useWindowInfo();
   const { view, passwords, phase, fresh, reveal, reduced } = hongbao;
   const opened = phase === "open";
   const play = opened && fresh && !reduced;
@@ -164,7 +163,7 @@ function HongbaoPage({
         opened ? "min-h-[calc(100cqh+var(--hb-reserve)+1rem)]" : "min-h-full",
         arriveFrom !== null && "hb-arrive",
       )}
-      style={sizeVars(sizes)}
+      style={sizeVars(compact)}
       data-phase={phase}
       data-cover-pinned={opened || undefined}
     >
@@ -272,7 +271,7 @@ function HongbaoPage({
         <div className="pointer-events-none absolute inset-x-0 top-0 z-30 h-[100cqh]">
           <Sparks
             delay={play ? hongbao.openDelay + 0.64 : 0.2}
-            count={info.compact ? 22 : 34}
+            count={compact ? 22 : 34}
           />
         </div>
       )}

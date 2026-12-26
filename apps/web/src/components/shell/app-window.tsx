@@ -1,7 +1,7 @@
 import { useLocation } from "@tanstack/react-router";
 import { useAtomValue } from "jotai";
 import { AnimatePresence, motion } from "motion/react";
-import { useLayoutEffect, useRef, useSyncExternalStore } from "react";
+import { useCallback, useRef, useSyncExternalStore } from "react";
 import { useBootDone } from "../../lib/boot";
 import { ease, useReducedMotionPref } from "../../lib/motion";
 import { windowDialogsAtom } from "../../lib/store";
@@ -132,7 +132,6 @@ function Scrim() {
 export function AppWindow() {
   const windowRef = useRef<HTMLDivElement>(null);
   const frameRadius = useFrameRadius();
-  const info = useMeasuredWindow(windowRef, frameRadius);
   const bootDone = useBootDone();
   const reduced = useReducedMotionPref();
   const stageRef = useSlotStage();
@@ -144,12 +143,16 @@ export function AppWindow() {
   // 布局补间: each new size is measured; crossing a layout line moves the
   // marked parts from where they were.
   const measureSlots = useMeasureSlots();
-  useLayoutEffect(() => {
-    const root = windowRef.current;
-    if (root) morphPass(root, layoutKey(info.width), reduced);
-    // The omnibox's slot moved with the window: placed in this frame.
-    measureSlots();
-  }, [info.width, reduced, measureSlots]);
+  const onMeasured = useCallback(
+    (width: number) => {
+      const root = windowRef.current;
+      if (root) morphPass(root, layoutKey(width), reduced);
+      // The omnibox's slot moved with the window: placed in this frame.
+      measureSlots();
+    },
+    [reduced, measureSlots],
+  );
+  const info = useMeasuredWindow(windowRef, frameRadius, onMeasured);
 
   return (
     <WindowInfoProvider value={info}>
