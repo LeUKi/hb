@@ -3,13 +3,14 @@ import { useEffect, useState } from "react";
 import { ActivityRequestError } from "../../lib/activities";
 import { clockSeconds, fullTime } from "../../lib/roster-time";
 import { useTipActions, useTipCard, useTipReceipt } from "../../lib/tips";
+import { OrderMark } from "../balance/order-mark";
 import { InfoList, Page, PageHeader, PageSection, Panel } from "../page/page";
 import { PageLoad, queryLoad } from "../page/page-state";
 import { ldc, TipCardView } from "../tips/tip-card";
 import { Button } from "../ui/button";
 import { CopyButton } from "../ui/copy-button";
-import { MorphLabel, RollingNumber } from "../ui/morph-label";
-import { StatusChip } from "../ui/status-chip";
+import { MorphLabel, RollingNumber, RollingText } from "../ui/morph-label";
+import { Reveal } from "../ui/reveal";
 import { MessageView } from "./message-view";
 import { tipMethodName } from "./tips-view";
 
@@ -111,12 +112,20 @@ export function TipReceiptView({ code, id }: { code: string; id: string }) {
             title={`打赏 ${amount}`}
             description={`给 @${receipt.card.owner.username}`}
           />
-          <Panel className="grid gap-4 p-5">
+          <Panel className="flex flex-col gap-4 p-5">
             <div className="flex flex-wrap items-center justify-between gap-3">
-              <p className="text-2xl font-semibold tabular-nums">{amount}</p>
-              <StatusChip tone={tone[receipt.status]} dot>
+              <p className="text-2xl font-semibold tabular-nums">
+                <RollingText arrive text={amount} />
+              </p>
+              <OrderMark
+                key={receipt.id}
+                id={receipt.id}
+                tone={tone[receipt.status]}
+                done={receipt.status === "done"}
+                at={receipt.doneAt}
+              >
                 {statusText[receipt.status]}
-              </StatusChip>
+              </OrderMark>
             </div>
             <p role="status" className="text-sm text-ink-2">
               <MorphLabel fit={false}>
@@ -129,26 +138,24 @@ export function TipReceiptView({ code, id }: { code: string; id: string }) {
                       : "付完回到这里会自己变；没变就点“查一下”。"}
               </MorphLabel>
             </p>
-            {receipt.status !== "done" && (
-              <div>
-                <Button
-                  disabled={query.isFetching || cool > 0}
-                  onClick={() => {
-                    setCool(5);
-                    void query.refetch();
-                  }}
-                >
-                  {cool ? (
-                    <>
-                      再查一下（
-                      <RollingNumber value={cool} />）
-                    </>
-                  ) : (
-                    "我付好了，查一下"
-                  )}
-                </Button>
-              </div>
-            )}
+            <Reveal show={receipt.status !== "done"}>
+              <Button
+                disabled={query.isFetching || cool > 0}
+                onClick={() => {
+                  setCool(5);
+                  void query.refetch();
+                }}
+              >
+                {cool ? (
+                  <>
+                    再查一下（
+                    <RollingNumber value={cool} />）
+                  </>
+                ) : (
+                  "我付好了，查一下"
+                )}
+              </Button>
+            </Reveal>
           </Panel>
           <PageSection title="这笔打赏">
             <InfoList
