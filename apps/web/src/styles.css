@@ -658,15 +658,79 @@
         var(--color-cover-bottom) calc(var(--y) + var(--h))
       );
   }
+  /* 代码判定's lacquer on the way (05 §14): the cover's own layers but its
+     回纹, which is apart. --y is where the cover's top is in the piece. */
+  .hb-flight-face.hb-code :is(.hb-flight-body, .hb-flight-edge) {
+    /* The sheen's own line, corner to corner of the whole cover: in px from
+       this piece's corner, so it goes on over the cover's top. */
+    --sheen-from: calc(var(--y) * 0.4695);
+    --sheen-long: calc(var(--w) * 0.8829 + var(--h) * 0.4695);
+    box-shadow: none;
+    background:
+      linear-gradient(
+        118deg,
+        transparent calc(var(--sheen-from) + var(--sheen-long) * 0.3),
+        var(--hb-sheen) calc(var(--sheen-from) + var(--sheen-long) * 0.45),
+        transparent calc(var(--sheen-from) + var(--sheen-long) * 0.6)
+      ),
+      radial-gradient(
+        calc(var(--w) * 1.1) calc(var(--h) * 0.7) at calc(var(--w) * 0.16)
+          var(--y),
+        var(--hb-warm),
+        transparent 62%
+      ),
+      linear-gradient(
+        180deg,
+        var(--color-cover-top) var(--y),
+        var(--color-cover-mid) calc(var(--y) + var(--h) * 0.6),
+        var(--color-cover-bottom) calc(var(--y) + var(--h))
+      );
+  }
+  .hb-flight-face.hb-code .hb-flight-edge {
+    overflow: hidden;
+  }
+  .hb-flight-face.hb-code .hb-flight-drop {
+    box-shadow: 0 14px 26px -14px rgb(0 0 0 / 0.6);
+  }
+  .hb-flight-rim,
+  .hb-flight-card-fret {
+    position: absolute;
+    top: 0;
+    left: 0;
+    transform-origin: 0 0;
+  }
+  .hb-flight-rim {
+    width: 100%;
+    height: var(--c);
+    border-radius: 0 0 50% 50% / 0 0 100% 100%;
+    background: linear-gradient(
+      90deg,
+      var(--hb-rim-0),
+      var(--hb-rim-1) 22%,
+      var(--hb-rim-2) 48%,
+      var(--hb-rim-3) 72%,
+      var(--hb-rim-0)
+    );
+  }
+  .hb-flight-fret {
+    position: absolute;
+    inset: 0;
+    background: var(--hb-fret) 0 var(--y) / 24px 24px;
+  }
+  .hb-flight-card-fret {
+    background: var(--hb-fret) 0 0 / 24px 24px;
+  }
   .hb-flight-words {
     display: block;
     white-space: pre;
   }
-  .hb-flight .hb-ended {
+  .hb-flight .hb-ended:not(.hb-code) {
     filter: saturate(0.18) brightness(0.92);
   }
   /* The page's own, while they travel. */
-  [data-flown] .hb-cover-frame::before {
+  [data-flown] .hb-cover-frame::before,
+  [data-flown] .hb-cover-frame.hb-code::after,
+  [data-flown] .hb-code .hb-cover::before {
     visibility: hidden;
   }
   /* Over the dark theme's own rim too (:root[data-site-dark] .hb-cover). */
@@ -2314,7 +2378,8 @@
     -webkit-text-fill-color: initial;
   }
   .hb-cover-frame.hb-code.hb-ended,
-  .hb-card-cover.hb-code.hb-ended {
+  .hb-card-cover.hb-code.hb-ended,
+  .hb-flight .hb-code.hb-ended {
     filter: none;
     --color-cover-top: #5a5e65;
     --color-cover-mid: #4c5056;

@@ -53,6 +53,8 @@ export function CardCover({ record }: { record: SquareRecord }) {
           className={cn(
             "hb-cover-frame relative z-10",
             ended && !joined && "hb-ended",
+            // 代码判定红包: 黑漆描金 (05 §14).
+            activity.mode === "code" && "hb-code",
           )}
           data-hb-part="hero"
         >
