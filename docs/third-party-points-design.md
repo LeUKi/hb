@@ -261,7 +261,7 @@
 - **不走 LDC 的付款流水**：LDC 的 `payment_tasks` 有“同一单号查过才能重发、无限等待”一整套触发器和恢复规则，和“业务失败当场结束、网络问题最多 3 次”正好相反。三方积分用自己的 `points_payments`，规则简单，也不会碰坏 LDC 的付款。
 - **怎么调用对方**：领取的同一批写入里插一行 `points_payments`，写完由队列（`PAYMENT_QUEUE`，消息 `points.run`）去发；重试用队列的延迟投递（1、5、30 分钟），每 5 分钟的维护任务再兜底扫一遍到期的。都不在红包自己的对象里等对方回复。同一笔用租约防止同时发两次；租约过期、这一次没留下任何回复（比如密钥读不出来，每次都在半路出错），算一次没拿到回复，重发用完以后标“结果不明”停下等站长（2026-11-21：原来这种一直不算次数，每 5 分钟重发一次，没有尽头）。
 - **结果怎么给页面**：领取详情、名单照旧拿 `PaymentView`（状态 pending、sending、confirmed、attention、failed 等），从 `points_payments` 换算出来，网页现有的“发放中、已到账、未发出、重新发送”都能直接用；三方积分专有的文案（找不到收款人、不允许、到账说明）另带在红包的三方积分信息里。
-- **页面**：`/points`（谁都看得到的“能用的积分”，每行去详情页，填过密钥的标“已填密钥”或“密钥无效”，填过密钥而现在不在线的排在最后；下面是“我添加的积分”，每行写当前状态下最有用的一句，没开通 PLUS 也没添加过的人看到怎么开通。2026-12-26）、`/points/:id/edit`（设置页：每一项旁边的预览、接口测试、提交）、`/points/:id`（详情页，登录的人还能在这里管自己的密钥）、`/admin/points`（审核和后台）。
+- **页面**：`/points`（谁都看得到的“能用的积分”，每行去详情页，填过密钥的标“已填密钥”或“密钥已失效”，填过密钥而现在不在线的排在最后；下面是“我添加的积分”，每行写当前状态下最有用的一句，没开通 PLUS 也没添加过的人看到怎么开通。2026-12-26）、`/points/:id/edit`（设置页：每一项旁边的预览、接口测试、提交）、`/points/:id`（详情页，登录的人还能在这里管自己的密钥）、`/admin/points`（审核和后台）。
 - **网页显示**：一个金额组件 `UnitAmount`、一个 `unitOf(红包)`；现有约 120 处写死的 “LDC” 逐处换掉（只换显示红包金额的地方，🐟额、Credit、商户、打赏这些本来就是 LDC 的不动）。
 - **判定器**（第 10 节）：现行运行时（协议第五版，没有冻结）的 `readMeta` 收 `points: true`，`tools.money.format()` 按 `hongbao.step` 写；`apps/api/src/points/judge.ts` 在判定边界换算（`submissionForJudge`、`readingFromJudge`、`hongbaoForJudge`），`judge/batch.ts`、`params.ts`（check）、`opening.ts`（setup）调用；开放三方积分的代码判定红包要求判定器声明了 `meta.points`（`JUDGE_NOT_FOR_POINTS`）。不加迁移。
 - **示例发行方** `examples/points-issuer`：协议第一版的最小实现（一个 Durable Object 的 SQLite 账本、开户和发密钥的演示页），Stage 上部署为 `https://hb-points-demo.lafish.workers.dev`（接口地址 `…/hb`）；本地完整应用用 `HB_FULL_APP_POINTS_ISSUER=http://127.0.0.1:8790` 把 `https://stars.points.test` 转给它。

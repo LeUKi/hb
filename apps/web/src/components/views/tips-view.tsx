@@ -75,15 +75,15 @@ export function ReceivingNotice({
       tone="warning"
       title={
         receiving.reason === "unverified"
-          ? "LDC 商户的密钥还没通过检查"
+          ? "LDC 商户的凭证还没通过检查"
           : "还没有配置 LDC 商户"
       }
     >
       <p>
         现在只有开通🐟额 PLUS 的人能用🐟额打赏你，其他人和没登录的人都打赏不了。
         {receiving.reason === "unverified"
-          ? "密钥检查通过后"
-          : "配好商户、密钥检查通过后"}
+          ? "凭证检查通过后"
+          : "配好商户、凭证检查通过后"}
         ，大家都能在 Credit 站打赏你，打赏的 LDC 进你的商户。
       </p>
       <ButtonLink

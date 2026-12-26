@@ -209,7 +209,7 @@ test.describe("账号资料：需要处理", () => {
     await expect(rows.nth(1)).toHaveAttribute("href", "/merchant");
     await expect(rows.nth(2)).toContainText("「周末红包」定时开放没有成功");
     await expect(rows.nth(2)).toContainText("🐟额可用不够。");
-    await expect(rows.nth(3)).toContainText("「积分 a」的密钥无效");
+    await expect(rows.nth(3)).toContainText("「积分 a」的密钥已失效");
     // Until when is said once, up there; the section itself says it stopped.
     const shop = section(page, "LDC 商户");
     await expect(shop).toContainText("商户余额不足");
@@ -540,7 +540,7 @@ test.describe("账号资料：各节", () => {
     await expect(row).toContainText("点开更换密钥");
     const [host, chip] = await Promise.all([
       row.getByText(/example\.org/).boundingBox(),
-      row.getByText("无效", { exact: true }).boundingBox(),
+      row.getByText("已失效", { exact: true }).boundingBox(),
     ]);
     expect((host?.x ?? 0) + (host?.width ?? 0)).toBeLessThanOrEqual(
       chip?.x ?? 0,

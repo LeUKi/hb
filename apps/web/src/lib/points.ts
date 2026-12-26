@@ -577,7 +577,7 @@ export function useAdminPointsActions() {
 /** Why a payout stopped, for the 站长 and the issuer (§7). */
 export const payoutReasonWords: Record<string, string> = {
   insufficient: "余额不够",
-  key_invalid: "密钥无效",
+  key_invalid: "密钥已失效",
   key_removed: "密钥删了",
   no_recipient: "找不到收款人",
   not_allowed: "不允许",
@@ -691,7 +691,7 @@ export const callResults: Record<string, string> = {
   insufficient: "余额不够",
   no_recipient: "找不到收款人",
   not_allowed: "不允许",
-  key_invalid: "密钥无效",
+  key_invalid: "密钥已失效",
   bad_request: "参数不对",
   conflict: "单号冲突",
   not_found: "没有这一笔",

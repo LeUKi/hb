@@ -124,7 +124,7 @@ test.describe("三方积分 /points", () => {
     const rows = rowsIn(page, "能用的积分");
     await expect(rows).toHaveCount(4);
     await expect(rows.nth(0)).toContainText("已填密钥");
-    await expect(rows.nth(1)).toContainText("密钥无效");
+    await expect(rows.nth(1)).toContainText("密钥已失效");
     await expect(rows.nth(2)).not.toContainText("密钥");
     await expect(rows.nth(3)).toContainText("鱼干");
     await expect(rows.nth(3)).toContainText("已暂停");

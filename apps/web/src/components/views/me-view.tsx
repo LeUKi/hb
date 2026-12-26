@@ -708,7 +708,7 @@ function MeTips({
                     <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-sm text-warning">
                       <span>
                         {data.receiving.reason === "unverified"
-                          ? "LDC 商户的密钥还没通过检查"
+                          ? "LDC 商户的凭证还没通过检查"
                           : "还没有配置 LDC 商户"}
                         ：现在只有开通🐟额 PLUS 的人能打赏你。
                       </span>

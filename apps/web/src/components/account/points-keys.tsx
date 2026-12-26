@@ -64,7 +64,7 @@ function KeyRow({ item }: { item: MyPointsKey }) {
               {statusWords[system.status]}
             </StatusChip>
           ) : key.status === "invalid" ? (
-            <StatusChip tone="danger">无效</StatusChip>
+            <StatusChip tone="danger">已失效</StatusChip>
           ) : null}
           <ChevronRight
             className="size-4 shrink-0 text-ink-3"

@@ -1042,7 +1042,7 @@ test.describe("账号资料", () => {
     await expect(tips).toContainText("1 张在用");
     await expect(tips).toContainText("58 LDC");
     await expect(tips).toContainText("6 次");
-    await expect(tips).toContainText("LDC 商户的密钥还没通过检查");
+    await expect(tips).toContainText("LDC 商户的凭证还没通过检查");
     await expect(tips.getByRole("link", { name: /我的打赏/ })).toHaveAttribute(
       "href",
       "/tips",

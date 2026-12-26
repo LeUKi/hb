@@ -467,7 +467,7 @@ function Senders({ systemId, unit }: Props) {
                   className="font-medium text-ink"
                 />
                 {sender.key === "invalid" ? (
-                  <StatusChip tone="danger">密钥失效</StatusChip>
+                  <StatusChip tone="danger">密钥已失效</StatusChip>
                 ) : sender.key === "none" ? (
                   <StatusChip tone="neutral">没有密钥</StatusChip>
                 ) : null}

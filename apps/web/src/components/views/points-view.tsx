@@ -176,7 +176,7 @@ function UsableRow({ system, saved }: Usable) {
             {statusWords[system.status]}
           </StatusChip>
         ) : saved?.status === "invalid" ? (
-          <StatusChip tone="danger">密钥无效</StatusChip>
+          <StatusChip tone="danger">密钥已失效</StatusChip>
         ) : saved ? (
           <StatusChip tone="success">已填密钥</StatusChip>
         ) : undefined

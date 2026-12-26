@@ -125,7 +125,7 @@ export function todosOf({
         icon: PointsMark,
         tone: "danger" as const,
         name: system.name,
-        title: "的密钥无效",
+        title: "的密钥已失效",
         text: "更换以后才能继续用它发红包。",
         href: `/points/${encodeURIComponent(system.id)}#my-key`,
       })),
