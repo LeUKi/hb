@@ -521,4 +521,52 @@ test.describe("打赏", () => {
       tipCard(page).getByRole("button", { name: /打赏 10 LDC/ }),
     ).toBeDisabled();
   });
+
+  test("窄的打赏卡：那句话排两行，目标数字放不下时写百分比，都不盖到按钮", async ({
+    page,
+  }) => {
+    await mockSession(page, viewer);
+    await mockCard(page, { card: card(), viewer: signedInViewer() });
+    await page.setViewportSize({ width: 390, height: 844 });
+    await openApp(page, "/☕/k7Q2mX");
+    const prompt = tipCard(page).locator(".tip-prompt");
+    await expect(prompt).toHaveText("觉得有用的话，请我喝杯咖啡");
+    expect(
+      await prompt.evaluate(
+        (line) =>
+          line.scrollHeight <= line.clientHeight + 1 &&
+          line.scrollWidth <= line.clientWidth,
+      ),
+    ).toBe(true);
+    const height = (await tipCard(page).boundingBox())?.height;
+    await page.unrouteAll();
+    await mockSession(page, viewer);
+    await mockCard(page, {
+      card: card({
+        goal: { amountMinor: 10_000_000, reachedMinor: 1_234_567 },
+      }),
+      viewer: signedInViewer(),
+    });
+    await page.reload();
+    const shown = () =>
+      tipCard(page)
+        .locator(".tip-goal")
+        .evaluate((line) => {
+          const box = line.getBoundingClientRect();
+          return [...line.children]
+            .filter((part) => part.getBoundingClientRect().top < box.bottom - 1)
+            .map((part) => ({
+              text: part.textContent,
+              bar: part.querySelector(".tip-bar")?.getBoundingClientRect()
+                .width,
+              over: part.getBoundingClientRect().right > box.right + 1,
+            }))
+            .filter((part) => (part.bar ?? 0) > 0);
+        });
+    await expect.poll(async () => (await shown())[0]?.text).toBe("12%");
+    const [short] = await shown();
+    expect(short?.bar).toBeGreaterThanOrEqual(24);
+    expect(short?.over).toBe(false);
+    expect((await tipCard(page).boundingBox())?.height).toBe(height);
+  });
 });

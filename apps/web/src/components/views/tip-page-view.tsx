@@ -56,6 +56,12 @@ export function TipCardPageView({ code }: { code: string }) {
               onChanged={() => void query.refetch()}
             />
           </div>
+          {/* On the card too, where there is room beside its button. */}
+          {view.viewer.own && (
+            <p className="px-1 text-center text-sm text-ink-3">
+              这是你自己的打赏卡。可以一步步点开看别人看到的样子，到付款那一步会停下，不会真的打赏。
+            </p>
+          )}
         </Page>
       )}
     </PageLoad>

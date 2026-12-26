@@ -494,6 +494,7 @@ export function TipCardView({
 
   const owner = card.owner;
   const prompt = card.prompt || `打赏 ${owner.displayName}`;
+  const goal = simple ? null : card.goal;
   const unit = method === "balance" ? "🐟" : "LDC";
   const thanks =
     !list || !card.recent
@@ -529,25 +530,16 @@ export function TipCardView({
         src={owner.avatarUrl}
         size={simple ? 40 : 36}
       />
-      <div className="min-w-0 flex-1">
-        <div className="truncate text-[15px] font-semibold leading-snug">
-          {prompt}
-        </div>
-        {!simple && card.goal && !blocked ? (
-          <div className="mt-1 flex items-center gap-1.5">
-            <div className="tip-bar flex-1">
-              <i
-                style={{
-                  width: `${Math.min(100, (card.goal.reachedMinor / card.goal.amountMinor) * 100)}%`,
-                }}
-              />
-            </div>
-            <span className="shrink-0 text-xs text-ink-3 tabular-nums">
-              {ldc(card.goal.reachedMinor)} / {ldc(card.goal.amountMinor)} LDC
-            </span>
-          </div>
+      {/* The 一句话 in up to two lines, and what is under it only when it
+          took one: the head is two lines high and clips the rest, so the
+          card keeps its height. A 目标, or why nothing can be tipped, always
+          shows, and the 一句话 keeps to one line (2026-12-26). */}
+      <div className="tip-head" data-keeps={goal || blocked ? "" : undefined}>
+        <div className="tip-prompt">{prompt}</div>
+        {goal && !blocked ? (
+          <GoalLine goal={goal} />
         ) : (
-          <div className="truncate text-xs text-ink-3">
+          <div className="tip-under">
             {blocked ??
               (own
                 ? "你自己的打赏卡：点开看别人看到的样子"
@@ -561,6 +553,7 @@ export function TipCardView({
         <Button
           variant="primary"
           size="sm"
+          className="tip-main"
           disabled={live && blocked !== null}
           onClick={() => go("pick", 1)}
         >
@@ -570,6 +563,7 @@ export function TipCardView({
         <Button
           variant="primary"
           size="sm"
+          className="tip-main"
           disabled={live && blocked !== null}
           onClick={() => startPay(picked)}
         >
@@ -596,13 +590,20 @@ export function TipCardView({
         <b
           className={cn(
             "max-w-full truncate font-semibold tabular-nums",
-            label ? "text-[13.5px]" : "text-[15px]",
+            label ? "tip-label" : "text-[15px]",
           )}
         >
           {label || ldc(minor)}
         </b>
-        <small className="text-[11px] text-ink-3">
-          {label ? `${ldc(minor)} LDC` : "LDC"}
+        <small className="text-[11px] whitespace-nowrap text-ink-3">
+          {label ? (
+            <>
+              {ldc(minor)}
+              <span className={cn(crowded && "tip-unit-crowded")}> LDC</span>
+            </>
+          ) : (
+            "LDC"
+          )}
         </small>
       </button>
     </Squircle>
@@ -613,15 +614,30 @@ export function TipCardView({
         type="button"
         disabled={live && blocked !== null}
         onClick={() => go("other", 1)}
-        className="tip-option h-11 shrink-0 px-2.5"
+        className="tip-option tip-other h-11 shrink-0"
       >
         <b className="text-[13.5px] font-semibold">其他</b>
         <small className="text-[11px] text-ink-3">自己填</small>
       </button>
     </Squircle>
   ) : null;
+  // Side by side the choices are as wide as each other. With a longer
+  // 说明 or four figures, a narrow card gives each what it needs instead,
+  // and with many of them smaller type (styles.css, .tip-options).
+  const long = (item: { amountMinor: number }) =>
+    ldc(item.amountMinor).length > 3;
+  const fit =
+    card.amounts.reduce((sum, item) => sum + item.label.length, 0) > 6
+      ? "small"
+      : card.amounts.some((item) => item.label.length > 2 || long(item))
+        ? "own"
+        : undefined;
+  // Three or more of four figures under a 说明: no room for their unit on
+  // the narrowest.
+  const crowded =
+    card.amounts.filter((item) => item.label && long(item)).length > 2;
   const options = (
-    <div className="flex min-w-0 gap-1.5">
+    <div className="tip-options flex min-w-0 gap-1.5" data-fit={fit}>
       {card.amounts.map((item, index) =>
         option(
           item.amountMinor,
@@ -849,7 +865,10 @@ export function TipCardView({
         return (
           <div className="flex min-w-0 items-center gap-2">
             {back("idle")}
-            <div className="flex min-w-0 flex-1 gap-1.5">
+            <div
+              className="tip-options flex min-w-0 flex-1 gap-1.5"
+              data-fit={fit}
+            >
               {card.amounts.map((item, index) =>
                 option(
                   item.amountMinor,
@@ -1365,6 +1384,36 @@ function OtherAmount({
       >
         下一步
       </Button>
+    </div>
+  );
+}
+
+/**
+ * How far a 目标 has come: a bar and “126 / 300” in LDC, or “12%” where the
+ * figures leave the bar less than 24px. Both are there, in a box one line
+ * high that wraps (styles.css): the figures go to the clipped second line
+ * when they do not fit, and the percent, no wider than what they leave,
+ * takes the first. No measuring, at any width.
+ */
+function GoalLine({ goal }: { goal: NonNullable<PublicTipCard["goal"]> }) {
+  const part = goal.amountMinor
+    ? (goal.reachedMinor / goal.amountMinor) * 100
+    : 0;
+  const bar = (
+    <span className="tip-bar">
+      <i style={{ width: `${Math.min(100, part)}%` }} />
+    </span>
+  );
+  return (
+    <div className="tip-goal">
+      <span className="tip-goal-short" aria-hidden="true">
+        {bar}
+        {part > 0 && part < 1 ? "不到 1%" : `${Math.floor(part)}%`}
+      </span>
+      <span className="tip-goal-full">
+        {bar}
+        {ldc(goal.reachedMinor)} / {ldc(goal.amountMinor)}
+      </span>
     </div>
   );
 }
