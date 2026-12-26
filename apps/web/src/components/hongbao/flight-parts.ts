@@ -1,3 +1,5 @@
+import { EMOJI } from "../ui/emoji-text";
+
 /**
  * What 点开 (card-flight.ts) and 发出 (send-off.ts) are made of: copies of
  * what a page shows, measured and put in a layer over the pages.
@@ -80,8 +82,12 @@ export function copyOf(element: HTMLElement) {
   return copy;
 }
 
-/** Words of its own, drawn as `like` draws them, wherever it is put. */
-export function lettersOf(text: string, like: Words) {
+/**
+ * Words of its own, drawn as `like` draws them, wherever it is put. On the
+ * lacquer a title's gold runs down all its lines (.hb-code .hb-cover-title):
+ * `line` is which of them this is.
+ */
+export function lettersOf(text: string, like: Words, line = 0) {
   const style = getComputedStyle(like.element);
   const node = box("hb-flight-words", {
     font: style.font,
@@ -89,7 +95,21 @@ export function lettersOf(text: string, like: Words) {
     letterSpacing: style.letterSpacing,
     color: style.color,
   });
-  node.textContent = text;
+  if (like.element.classList.contains("hb-cover-title")) {
+    node.classList.add("hb-cover-title");
+    node.style.backgroundSize = `100% ${px(like.element.offsetHeight)}`;
+    node.style.backgroundPosition = `0 ${px(-line * like.line)}`;
+  }
+  // An emoji keeps its own colours, as EmojiText's.
+  text.split(EMOJI).forEach((part, index) => {
+    if (index % 2 === 0) {
+      node.append(part);
+      return;
+    }
+    const emoji = box("hb-emoji");
+    emoji.textContent = part;
+    node.append(emoji);
+  });
   return node;
 }
 

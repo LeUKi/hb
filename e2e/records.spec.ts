@@ -652,6 +652,7 @@ test.describe("账号资料", () => {
 test.describe("点开", () => {
   const plain = "77777777-7777-4777-8777-777777777777";
   const code = "88888888-8888-4888-8888-888888888888";
+  const codeOver = "99999999-9999-4999-8999-999999999999";
   const path = (id: string) => `/🧧/${encodeActivityEmoji(id)}`;
 
   async function square(page: Page) {
@@ -661,6 +662,11 @@ test.describe("点开", () => {
       card(code, "猜数字", {
         participationMode: "code",
         reward: { mode: "code", totalAmount: "20.00" },
+      }),
+      card(codeOver, "猜完了", {
+        participationMode: "code",
+        reward: { mode: "code", totalAmount: "20.00" },
+        status: "ended",
       }),
     ];
     await page.route("**/api/discovery/activities?**", (route) =>
@@ -706,23 +712,31 @@ test.describe("点开", () => {
     ).toBe(true);
   }
 
-  test("卡片的红长成红包皮，返回缩回卡片；落定后什么都不留下", async ({
-    page,
-  }) => {
-    await square(page);
-    await openApp(page, "/square");
-    await page.getByRole("button", { name: /周末红包/ }).click();
-    await expectPath(page, path(plain));
-    await expect(page.getByRole("heading", { name: "周末红包" })).toBeVisible();
-    await landed(page);
-    expect(await flights(page)).toBeGreaterThan(0);
-    const there = await flights(page);
-    await page.goBack();
-    await expectPath(page, "/square");
-    await expect(page.getByRole("button", { name: /周末红包/ })).toBeVisible();
-    await landed(page);
-    expect(await flights(page)).toBeGreaterThan(there);
-  });
+  // 代码判定's black lacquer goes the same way as the red.
+  for (const [look, id, title] of [
+    ["红", plain, "周末红包"],
+    ["代码判定的黑漆", code, "猜数字"],
+    ["结束了的代码判定", codeOver, "猜完了"],
+  ] as const)
+    test(`${look}：卡片长成红包皮，返回缩回卡片；落定后什么都不留下`, async ({
+      page,
+    }) => {
+      await square(page);
+      await openApp(page, "/square");
+      await page.getByRole("button", { name: new RegExp(title) }).click();
+      await expectPath(page, path(id));
+      await expect(page.getByRole("heading", { name: title })).toBeVisible();
+      await landed(page);
+      const there = await flights(page);
+      expect(there).toBeGreaterThan(0);
+      await page.goBack();
+      await expectPath(page, "/square");
+      await expect(
+        page.getByRole("button", { name: new RegExp(title) }),
+      ).toBeVisible();
+      await landed(page);
+      expect(await flights(page)).toBeGreaterThan(there);
+    });
 
   test("半路返回也落回卡片", async ({ page }) => {
     await square(page);
@@ -735,18 +749,8 @@ test.describe("点开", () => {
     await expect(page.getByRole("button", { name: /周末红包/ })).toBeVisible();
   });
 
-  test("代码判定的黑漆、直接打开的链接、减少动态效果：照旧淡入，不飞", async ({
-    page,
-  }) => {
+  test("直接打开的链接、减少动态效果：照旧淡入，不飞", async ({ page }) => {
     await square(page);
-    await openApp(page, "/square");
-    await page.getByRole("button", { name: /猜数字/ }).click();
-    await expectPath(page, path(code));
-    await expect(page.getByRole("heading", { name: "猜数字" })).toBeVisible();
-    await page.goBack();
-    await expect(page.getByRole("button", { name: /猜数字/ })).toBeVisible();
-    expect(await flights(page)).toBe(0);
-    await landed(page);
     await openApp(page, path(plain));
     await expect(page.getByRole("heading", { name: "周末红包" })).toBeVisible();
     expect(await flights(page)).toBe(0);
