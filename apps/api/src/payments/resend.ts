@@ -9,7 +9,10 @@ import { tellPaymentWatchers } from "../activities/live";
 import { createDb } from "../db/client";
 import { activities, claims, paymentTasks, users } from "../db/schema";
 import type { ApiBindings } from "../env";
-import { noticeConversionRefused } from "../notices/events";
+import {
+  noticeConversionRefused,
+  noticePaymentsRefused,
+} from "../notices/events";
 import { resendPointsPayment } from "../points/payments";
 import {
   allowsRealSending,
@@ -28,6 +31,7 @@ import { refusedConversionSql } from "./current";
 import { effectiveClaimPaymentTask } from "./identity";
 import { realQueryDecision } from "./policy";
 import {
+  endsRefusedSql,
   heldForRecipient,
   heldForRecipientSql,
   recipientRejections,
@@ -226,12 +230,15 @@ const LAPSED = `EXISTS(SELECT 1 FROM payment_attempts a WHERE a.task_id=p.id
  * again and refused again); nothing else would ever move it. It ends
  * 未发出, as a refused 转出 does, so it no longer reads as one to see to
  * (docs/redesign/05-hongbao.md §3), or goes into its claimant's 🐟额 where
- * its 红包 says so (docs/claim-convert-design.md §6.4). Each part stands by
- * itself: one that fails holds no other back. Returns how many moved.
+ * its 红包 says so (docs/claim-convert-design.md §6.4). One refused for
+ * good, to its claimant or as a conversion's, ends with no such time. Each
+ * part stands by itself: one that fails holds no other back. Returns how
+ * many moved.
  */
 export async function endLapsedResends(env: ApiBindings, now = Date.now()) {
   const parts = await Promise.allSettled([
     endUnconverted(env, now),
+    endRefusedClaims(env, now),
     endRefusedConversions(env, now),
     convertLapsed(env, now),
   ]);
@@ -264,6 +271,38 @@ async function tellLapsed(env: ApiBindings, taskId: string) {
   console.info(JSON.stringify({ event: "ldc_payment_resend_lapsed", taskId }));
   await tellPaymentWatchers(env, taskId).catch(() => {});
 }
+
+/**
+ * Payments to their claimants that Credit refused for good, with no order
+ * made (endsRefusedSql): the merchant is the claimant's own Credit account,
+ * or the order was not taken. 重新发送 and 转入🐟额 are for one with no
+ * Credit account; before 2026-12-27 these stayed 发放异常, 未完成 for ever.
+ */
+async function endRefusedClaims(env: ApiBindings, now: number) {
+  const ended = await env.DB.prepare(REFUSED_CLAIMS_SQL)
+    .bind(now)
+    .all<{ id: string }>();
+  const ids = ended.results.map(({ id }) => id);
+  if (!ids.length) return 0;
+  await noticePaymentsRefused(env, ids, now);
+  for (const id of ids) {
+    console.info(
+      JSON.stringify({ event: "ldc_payment_refused_ended", taskId: id }),
+    );
+    await tellPaymentWatchers(env, id).catch(() => {});
+  }
+  return ids.length;
+}
+
+/**
+ * Bound: now. By the status index: it reads the payments in attention, a
+ * handful, and each one's attempts. The state is asked again as it is
+ * written; both are one statement, so no send comes between them.
+ */
+export const REFUSED_CLAIMS_SQL = `UPDATE payment_tasks SET status='failed',reason=send_block_reason,next_action='none',updated_at=?
+  WHERE id IN (SELECT p.id FROM payment_tasks p WHERE ${endsRefusedSql("p")} ORDER BY p.updated_at LIMIT 50)
+    AND status='attention'
+  RETURNING id`;
 
 /**
  * 转入🐟额's own payments, refused by Credit with no order made: the 站长's

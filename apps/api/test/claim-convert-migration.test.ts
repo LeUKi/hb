@@ -352,7 +352,8 @@ describe("a claim's second payment", () => {
     ).rejects.toThrow(SUPERSESSION);
   });
 
-  it("ends failed on 不能转账给自己 and 金额不对 too, which the first does not", async () => {
+  // The first ends on these two since 0096 (refused-ends-migration.test.ts).
+  it("ends failed on 不能转账给自己 and 金额不对 too, as the first does", async () => {
     const end = (taskId: string) =>
       run("UPDATE payment_tasks SET status='failed' WHERE id=?", taskId);
     for (const reason of ["self_payment", "validation", "recipient"]) {
@@ -362,9 +363,11 @@ describe("a claim's second payment", () => {
     }
     for (const reason of ["self_payment", "validation"]) {
       const f = await claimed({ reason });
-      await expect(end(f.payment.id)).rejects.toThrow(/cannot be cleared/);
+      await end(f.payment.id);
     }
     // The 支付配置不存在 one waits for its author; none ends without a refusal.
+    const author = await claimed({ reason: "configuration" });
+    await expect(end(author.payment.id)).rejects.toThrow(/cannot be cleared/);
     const waits = await converted();
     await refused(waits.second.id, "configuration");
     await expect(end(waits.second.id)).rejects.toThrow(/cannot be cleared/);
@@ -390,16 +393,23 @@ describe("a claim's second payment", () => {
       );
       return taskId;
     };
-    await settle(await unclear((await claimed()).payment.id, "recipient"));
-    for (const reason of ["recipient", "self_payment", "validation"])
+    for (const reason of ["recipient", "self_payment", "validation"]) {
+      await settle(
+        await unclear((await claimed({ reason })).payment.id, reason),
+      );
       await settle(await unclear((await converted()).second.id, reason));
+    }
 
     const kept = /cannot be cleared/;
     // Another refusal, another state, or an order seen: it stays unclear.
-    for (const reason of ["self_payment", "configuration"])
-      await expect(
-        settle(await unclear((await claimed()).payment.id, reason)),
-      ).rejects.toThrow(kept);
+    await expect(
+      settle(
+        await unclear(
+          (await claimed({ reason: "configuration" })).payment.id,
+          "configuration",
+        ),
+      ),
+    ).rejects.toThrow(kept);
     await expect(
       settle(await unclear((await converted()).second.id, "configuration")),
     ).rejects.toThrow(kept);

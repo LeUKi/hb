@@ -79,7 +79,11 @@ import {
   publicViewOf,
   rosterOf,
 } from "../../web/src/lib/hongbao";
-import { livePlaceAtom, liveViewersAtom } from "../../web/src/lib/live-state";
+import {
+  livePlaceAtom,
+  liveViewersAtom,
+  paymentMoves,
+} from "../../web/src/lib/live-state";
 import { MAINTENANCE } from "../../web/src/lib/maintenance";
 import { inspectPassword } from "../../web/src/lib/password-rules";
 import { useRosterList } from "../../web/src/lib/roster";
@@ -142,19 +146,6 @@ const noPasswords: PasswordView = { known: [], hidden: 0, canVerify: false };
 const noop = () => {};
 /** The cover's sizes are the app's own (postSizes), on what holds it all. */
 const noSizes = {};
-
-/**
- * A payment still on its way, or held for its claimant with 转入🐟额 to
- * follow by itself: its changes come on the live channel.
- */
-const paying = (payment: ClaimDetail["payment"] | null | undefined) =>
-  Boolean(
-    payment &&
-      (["pending", "sending", "reconciling", "waiting"].includes(
-        payment.status,
-      ) ||
-        (payment.status === "attention" && payment.convert)),
-  );
 
 /** A read with nothing in it, for the hooks before the first one lands. */
 const emptyRead = {
@@ -663,7 +654,7 @@ function Page({
         activity.participation !== "code" &&
         (data?.activity.status === "draft"
           ? data.activity.scheduledOpenAt !== undefined
-          : !over || paying(mine?.payment)),
+          : !over || paymentMoves(mine?.payment)),
     ),
     (live: MiniLiveMessage) => {
       if (live.type === "mine") return reread();

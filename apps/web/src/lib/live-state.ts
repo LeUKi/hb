@@ -1,10 +1,11 @@
-import type {
-  JudgeAnnouncement,
-  JudgeView,
-  PaymentLine,
-  PaymentView,
-  PublicActivity,
-  RaiseEntry,
+import {
+  CLAIM_REFUSALS,
+  type JudgeAnnouncement,
+  type JudgeView,
+  type PaymentLine,
+  type PaymentView,
+  type PublicActivity,
+  type RaiseEntry,
 } from "@hb/contracts";
 import { atom } from "jotai";
 import type { ParticipationCache } from "./participation-cache";
@@ -132,15 +133,23 @@ export const paymentOpen = (payment?: { status: string } | null) =>
   );
 
 /**
- * A payment that moves with nobody doing anything: one on its way, or one
- * held for its claimant that 转入🐟额 follows by itself (api: live.ts
- * liveWaiting). Worth the live channel; the second is no reason to poll.
+ * A payment that moves with nobody doing anything: one on its way, one held
+ * for its claimant that 转入🐟额 follows by itself, or one refused for good
+ * that the payments job ends in minutes (api: live.ts liveWaiting). Worth
+ * the live channel; the last two are no reason to poll.
  */
 export const paymentMoves = (
-  payment?: { status: string; convert?: PaymentView["convert"] } | null,
+  payment?: {
+    status: string;
+    reason?: string | null;
+    convert?: PaymentView["convert"];
+  } | null,
 ) =>
   paymentOpen(payment) ||
-  Boolean(payment?.status === "attention" && payment.convert);
+  Boolean(
+    payment?.status === "attention" &&
+      (payment.convert || CLAIM_REFUSALS.includes(payment.reason ?? "")),
+  );
 
 /** This person's part of a 红包 that can still move: a payment, a draw. */
 export function participationOpen(data: ParticipationCache | undefined) {

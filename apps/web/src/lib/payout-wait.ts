@@ -67,8 +67,13 @@ export function payoutWait(
   // Its merchant was just put right: the next try is the system's.
   if (status === "waiting" && !reason)
     return amber("奖励暂未发放，系统将自动重试。");
+  // Shorter than the result card's, which breaks inside its first half here.
+  if (reason === "self_payment")
+    return amber(`${ownAccount}，系统将在几分钟内终止本次奖励发放。`);
   return amber(refusedNote(payment) ?? "发放已暂停，等待红包作者处理。");
 }
+
+const ownAccount = "付款账户就是你自己的 Credit 账户";
 
 function failed(reason: string | null) {
   if (reason === "funds")
@@ -76,5 +81,8 @@ function failed(reason: string | null) {
   if (reason === "quota")
     return "这一份超过了红包作者每天能发出的额度，没有发出。";
   if (reason === "recipient") return "没有找到你的账户，这份奖励没有发出。";
+  if (reason === "self_payment") return `${ownAccount}，这份奖励没有发出。`;
+  if (reason === "validation")
+    return "Credit 站没有接受这笔付款，这份奖励没有发出。";
   return "这份奖励没有发出。";
 }

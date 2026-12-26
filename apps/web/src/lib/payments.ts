@@ -2,6 +2,7 @@ import {
   type AccountPaymentDetail,
   type AccountPaymentFilter,
   type AccountPaymentList,
+  CLAIM_REFUSALS,
   type MerchantPaymentDetail,
   PAYMENT_RESEND_MINUTES,
   PAYMENT_RESEND_WINDOW_MS,
@@ -332,7 +333,10 @@ export function paymentSteps(
           detail:
             payment.reason === "configuration"
               ? "换成新的集市应用后自动继续"
-              : "这笔付款不会自动重新发送",
+              : payment.source === "claim" &&
+                  CLAIM_REFUSALS.includes(payment.reason ?? "")
+                ? "系统将在几分钟内终止本次发放"
+                : "这笔付款不会自动重新发送",
           tone: "stop",
         });
       break;

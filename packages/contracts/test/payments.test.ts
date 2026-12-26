@@ -59,6 +59,19 @@ describe("payment channel contracts", () => {
     expect(paymentLabel("real", "confirmed")).toBe("已发放");
     expect(paymentLabel("real", "reconciling")).toBe("结果核对中");
   });
+  // What the claimant can be told of a payment that ended: its switch names
+  // each cause (docs/notification-design.md §3).
+  it("names every end of a reward beside its 私信 switch", () => {
+    const hint =
+      NOTICE_SWITCHES.find(({ id }) => id === "payout_failed")?.hint ?? "";
+    for (const cause of [
+      "余额不足",
+      "每天能发出的额度",
+      "转入你的🐟额",
+      "Credit 站拒绝了这笔付款",
+    ])
+      expect(hint).toContain(cause);
+  });
   // 余额不足终止 (docs/payout-stop-design.md §1): the 私信 switches name the
   // wait in the days it is counted in, none of their own (sweep 2026-11-21).
   it("names the funds wait in its own days", () => {

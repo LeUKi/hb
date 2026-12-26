@@ -46,7 +46,7 @@ test("私信通知：关掉“领到的奖励发放失败”后发给服务器�
   const failed = claim.getByRole("switch", { name: "领到的奖励发放失败" });
   await expect(failed).toHaveAttribute("aria-checked", "true");
   await expect(failed).toHaveAccessibleDescription(
-    /；或者系统未能把这份奖励转入你的🐟额。$/,
+    /；或者系统未能把这份奖励转入你的🐟额；或者 Credit 站拒绝了这笔付款。$/,
   );
   await failed.click();
   await expect(failed).toHaveAttribute("aria-checked", "false");

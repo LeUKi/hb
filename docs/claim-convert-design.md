@@ -227,6 +227,8 @@ OR (NEW.source='claim' AND NEW.conversion_id IS NOT NULL AND OLD.status='attenti
 
 新触发器 `payment_tasks_superseded_guard`（`BEFORE UPDATE OF superseded_at`，别的更新不触发它）：`OLD.superseded_at` 已有值、`NEW.superseded_at` 为空、`NEW.conversion_id` 有值、`NEW.source!='claim'`、`NEW.status!='failed'`、或者没有 `claim_conversions.task_id = NEW.id` 的行，任一成立就 `RAISE(ABORT, 'payment task supersession is invalid')`。
 
+**原付款也能这样结束**（用户 2026-12-27，迁移 0096 `0096_refused_ends.sql`）：给领取者本人的付款被回“不能转账给自己”“金额不对”，原来一直停在“发放异常”，谁也处理不了，一直算在红包作者的“未完成”里。0096 重建 `payment_tasks_real_evidence_sticky`，只去掉上面两处 `NEW.conversion_id IS NOT NULL` 的限制（结束为 `failed` 的那一支、`unknown_outcome` 回到 0 的那一种），其余一字不改；不改任何一行已有的付款。`refused-ends-migration.test.ts` 把新旧两个条件放在同一批造出来的状态上逐一比对，多放行的只有这两种。“支付配置不存在”和“订单冲突”仍然不能结束。
+
 ### 5.3 其他
 
 ```sql
@@ -299,7 +301,7 @@ ALTER TABLE balance_settings ADD claim_convert_fee_percent integer DEFAULT 15 NO
 
 ### 6.4 到期：`endLapsedResends`（`resend.ts`，每 5 分钟）
 
-现在是一条 `UPDATE … WHERE id IN (SELECT … LIMIT 50)`。改成三段，互不拖累；都从 `status='attention'` 的行开始找，这样的行一向只有几条：
+现在是一条 `UPDATE … WHERE id IN (SELECT … LIMIT 50)`。改成三段（2026-12-27 起四段），互不拖累；都从 `status='attention'` 的行开始找，这样的行一向只有几条：
 
 1. **没开这一项的红包**：现在这条 `UPDATE` 原样，多两个条件：`p.conversion_id IS NULL`，并且领取的红包 `convert_to_balance=0`。它们不受后两段影响。
 2. **被拒的转入付款**（`conversion_id` 有值，原因是 `recipient`、`self_payment`、`validation`，没有未结束的请求，有带证据的拒绝）：不等 15 分钟，结束为 `failed`；接着跑 6.5 的结算，给领取者发“领到的奖励发放失败”（6.7）。
@@ -308,7 +310,9 @@ ALTER TABLE balance_settings ADD claim_convert_fee_percent integer DEFAULT 15 NO
    - 读到的就是不成立（站长关了、没有平台应用、🐟为 0、领取者停用） → 结束为 `failed`，和第 1 段一样；
    - 出错，或者 S1 什么都没插进去（读和写之间有东西变了） → **不结束**，把这一行的 `updated_at` 改成现在，排到队尾，下一轮再看。几行一直不成也不会挡住后面的。过期 30 分钟还停着的记一条日志 `claim_conversion_stuck`；它本来就数在“发放异常待处理”里。
 
-每条之后照旧 `tellPaymentWatchers`。自动转入只在这里发生。
+4. **给领取者本人、被明确拒绝的付款**（用户 2026-12-27）：原因是 `self_payment`、`validation`（contracts 的 `CLAIM_REFUSALS`），下一轮就结束为 `failed`，不等 15 分钟，不能重新发送，也不转入🐟额，红包开没开这一项都一样；每轮最多 50 条，发私信见 6.7。钱是真的，所以条件写全（`resend-rules.ts` 的 `endsRefusedSql`，比触发器只严不松）：**最后一次**发送就是这个拒绝，并且留有证据；没有见过任何订单（订单号、受理时间、见到订单的时间都为空）；结果不是未知；没有未结束的请求。缺一条就留在“发放异常”，照旧数给站长看。发送超时过、后来才被这样拒绝的，先照 5.2 再查一次单：查不到订单才停到“发放异常”、放开商户，再由这一段结束；查到了就是已发放。
+
+每条之后照旧 `tellPaymentWatchers`。自动转入只在这里发生。等第 4 段来结束的几分钟里，红包作者看到的仍是“发放异常”，说明写“系统将在几分钟内终止本次发放”；站长的“要处理的”不数它；红包结束后，领取者和红包作者开着的页面仍留在实时推送上，结束时当场更新。
 
 ### 6.5 结算：`settleConversion(env, taskId, now)`
 
@@ -340,6 +344,7 @@ ALTER TABLE balance_settings ADD claim_convert_fee_percent integer DEFAULT 15 NO
 
 - **已转入**：不发。2026-12-20 起自动转入会发一封“奖励已转入🐟额”，用户 2026-12-26 定不需要：结果卡和🐟额明细都写着，钱也没少。种类 `claim_converted` 连同开关、文案和补发一起去掉；部署时还排着队的，发信队列标成 `retired`，不发。
 - **转入没成**：转入付款终止的，领取者收到现有的“领到的奖励发放失败”。余额不足、超额度的已经会发；6.4 第 2 段结束的补发一封，`payoutFailed` 的 `reason` 多一种 `convert`；进程在结束付款和发私信之间停掉的，`payment_conversions` 每次再看一遍，补上（最近 1 小时内 `failed`、原因是被拒的，去重键 `payout_failed:<红包 id>:<领取者 id>`）。
+- **原付款被明确拒绝的**（6.4 第 4 段，2026-12-27）：领取者收到同一封“领到的奖励发放失败”，写明原因；红包作者不另外收信，和没有 Credit 账户的一样，付款记录里写着。拒绝发生在 7 天以前的不发：上线前停了很久的付款会在头几轮一起结束。
 - **写给作者的“有一份奖励发放已终止”**：`noticePayoutOverLimit` 现在把付款的收款人写成领到的人，转入付款的收款人是站长，所以 `conversion_id` 有值时用 `u.username`。
 
 ## 7 接口
@@ -520,13 +525,14 @@ ALTER TABLE balance_settings ADD claim_convert_fee_percent integer DEFAULT 15 NO
 | 已转入 | `confirmed`，`confirmedAt` 是记🐟的时间 | 已发放 |
 | 转入付款终止 | `failed` / `funds`、`quota` | 发放失败和现有的说明 |
 | 转入付款被拒，已结束 | `failed` / `convert` | 发放失败，“本次发放已终止，奖励没有发出。” |
+| 原付款被明确拒绝，已结束（2026-12-27） | `failed` / `self_payment`、`validation` | 同上 |
 
 `MerchantPayment` 的 `status`、`reason` 用同一个换算（`current.ts`）。网页一发版就换成新包；还开着旧网页的人，🐟额明细里这一行没有“奖励转入”四个字，只有标题和数量。小程序 0.2.5 在下一个版本过审前，会把已转入的显示成“已发放”。
 
 ## 10 模拟和 Stage
 
 - 新场景 `no_recipient`（`POST /me/merchants/:id/simulation`）：`simulateSend` 对**没有 `conversionId`** 的付款回 `{ kind: "rejected", reason: "recipient", httpStatus: 400, noOrderEvidence: "protocol_rejection_v1" }`，对转入付款照常成功；`createSimulationPaymentAdapter` 现在把所有拒绝都变成 `waiting`，这一种要原样传出来。要试转入付款的余额不足、额度，先让原付款被拒，再把场景换成 `insufficient_funds`、`daily_limit`。
-- 模拟周期（`scheduler.ts` 的 `applyResult`）加一支：`rejected` + `recipient` → `status='attention'`、`reason='recipient'`、`send_block_reason='recipient'`、不占着商户、商户不暂停；最后一批的 `UPDATE payment_tasks` 多写 `send_block_reason`。
+- 模拟周期（`scheduler.ts` 的 `applyResult`）加一支：`rejected` + `recipient` → `status='attention'`、`reason='recipient'`、`send_block_reason='recipient'`、不占着商户、商户不暂停；最后一批的 `UPDATE payment_tasks` 多写 `send_block_reason`。2026-12-27 起 `self_payment`、`validation` 也走这一支（同一个 `endsPayment`），由 6.4 第 4 段结束。
 - “停在找不到收款人”的条件对模拟付款放宽两点：不要求 `first_send_at`、`recovery_policy`（模拟付款没有），拒绝记录不要求 `no_order_evidence`（写法同 `quota.ts` 第 164 行的 `payment_tasks.mode='simulation' OR …`）。仅在 `simulatesPayments(env)` 的环境里有模拟付款，生产没有。
 - 模拟里的重新发送：`resendClaimPayment` 对模拟付款把它改回 `pending`、清掉 `send_block_reason`、叫醒 Outbox（真实付款的那一段不变）。这样“重新发送再次被拒 → 自动转入”也试得了。
 - 模拟的转入付款：`mode='simulation'`，`recipient_id = 'simulation:' ||` 站长的社区 id，没有策略和摘要。
@@ -542,7 +548,7 @@ ALTER TABLE balance_settings ADD claim_convert_fee_percent integer DEFAULT 15 NO
 | `activities/claim-queries.ts` 232 `claimSummariesBatch` | 仍读全部行（走 `payment_tasks_claim_idx`）；每笔领取分出当前付款和原付款；有 `conversion_id` 或 `superseded_at` 的才再读 `claim_conversions`（按 `claim_id`）；`readConversionTerms` 见 6.1；按第 9 节组装 |
 | `activities/registration-queries.ts` 478 `claimJoins` | 加 `currentPaymentSql`。排行榜（`rank/service.ts`）、`accountHistorySummary`、后台用户页的两个合计跟着对 |
 | `activity-images/routes.ts` 411、`discovery/service.ts` 154 | `LEFT JOIN` 加 `listedPaymentSql`，状态取 `listedStateSql` |
-| `activities/live.ts` 237 `liveWaiting` | 再并上“原付款停着且红包开了转入”的领取者 |
+| `activities/live.ts` 237 `liveWaiting` | 再并上“原付款停着且红包开了转入”的领取者；2026-12-27 再并上原付款被明确拒绝、等 6.4 第 4 段来结束的 |
 | `payments/resend.ts` 46 `resendClaimPayment` | 加 `isNull(paymentTasks.conversionId)`，只取原付款；先看有没有转入记录（6.3） |
 | `payments/resend.ts` 149 `endLapsedResends` | 6.4 |
 | `payments/resend-rules.ts` `heldForRecipient`、`unsentForRecipient` | 各加 `conversionId === null`；后者再加 `supersededAt === null` |
@@ -569,7 +575,7 @@ API（`apps/api/test`）：
   - 同一笔领取插第二行原付款被拒；没有转入记录的转入付款被拒；原付款没被替换时插转入付款被拒；条件都对的插得进；`superseded_at` 只能设一次且必须有转入记录；
   - `hongbao` 流水两种都收：有自己的 `deduct` 的，和对着 `done` 转入记录的；对着 `sending` 的被拒；
   - 转入记录：原付款不是 `attention` + `recipient` 的（余额不足、额度、已经 `failed`）插不进；
-  - 转入付款因 `self_payment`、`validation` 能结束为 `failed`；原付款因这两种原因仍然不能；
+  - 转入付款因 `self_payment`、`validation` 能结束为 `failed`；原付款 2026-12-27 起也能（`refused-ends-migration.test.ts`）；
   - `EXPLAIN QUERY PLAN`：第 11 节每条查询和 `payment_tasks_no_replace` 里都没有 `SCAN payment_tasks`；`claimJoins` 走 `payment_tasks_claim_current_unique`；`scopeSql`、一个红包的付款、每个红包已发放合计都从领取找付款。
   - `migration.test.ts` 的 `tableOrder` 加 `claim_conversions`。
 - `claim-convert.test.ts`（真实模式加注入的 adapter）：
@@ -588,6 +594,7 @@ API（`apps/api/test`）：
   13. 身份核对：平台应用换了作者以后，排着的转入付款照样发得出去。
   14. 第 9 节的表逐行断言 `status`、`reason`、`confirmedAt`、有没有 `resendUntil`。
   15. 一批里没有“停着又开了这一项”的原付款时，`claimSummariesBatch` 的语句数和今天一样。
+- `refused-ends.test.ts`（2026-12-27）：6.4 第 4 段。可能已经付出去的每一种都不结束；结束以后在每个页面、合计、筛选里和“没有 Credit 账户”结束的一样；私信只发一次，7 天以前的不发。`payment-resend.test.ts` 用真实周期走一遍，包括任务和发送、查单撞在一起。
 - `balance-hongbao.test.ts`：明细里转入的一行有标题、数量、去红包页的 id，翻页不重不漏。
 - `nonlocal-simulation.test.ts` 加一组：Stage 的设置下 `no_recipient` → 停住 → 转入 → 确认 → 记🐟；模拟里重新发送再被拒 → 自动转入。
 - `ldc-activities.test.ts`：`convertToBalance` 只有商户直发 LDC 存得上；建的时候省略是 `false`；改的时候省略保持原值（开着的进行中红包改标题不报错、值不变）；开放和定时以后能开不能关。`balance.test.ts`：两项设置默认关和 15、读写和变更记录，站长关着时 `GET /me/balance/hongbao` 不带 `convert`。`balance-consistency.test.ts`：对账的三条新规则。`notice-templates.test.ts`：两封私信。`live.test.ts`：`liveWaiting` 的新一种人。

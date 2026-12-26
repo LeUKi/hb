@@ -8,6 +8,7 @@ import {
   sameInput,
   withConvertSent,
 } from "../../apps/web/src/components/hongbao-form/form-state";
+import { paymentMoves, paymentOpen } from "../../apps/web/src/lib/live-state";
 import {
   convertedPayment,
   failedPaymentNote,
@@ -15,6 +16,7 @@ import {
   merchantPause,
   merchantPausedFor,
   payoutLabel,
+  refusedNote,
   shortPaymentReason,
 } from "../../apps/web/src/lib/payment-display";
 import { paymentAttempts, paymentSteps } from "../../apps/web/src/lib/payments";
@@ -241,6 +243,50 @@ describe("payoutLabel", () => {
     );
   });
 
+  it("says of one Credit refused for good that it is over, or about to be", () => {
+    const [self, order] = [
+      { reason: "self_payment" },
+      { reason: "validation" },
+    ];
+    expect(failedPaymentNote(self)).toBe(
+      "收款人就是付款的账号，Credit 站不能付给自己，本次发放已终止。",
+    );
+    expect(failedPaymentNote(order)).toBe(
+      "Credit 站没有接受这笔订单，本次发放已终止。",
+    );
+    expect(failedPaymentNote(self, "claimant")).toBe(
+      "你的 Credit 账户就是这个红包的付款账户，不能付给自己，本次奖励发放已终止。",
+    );
+    expect(failedPaymentNote(order, "claimant")).toBe(
+      "Credit 站没有接受这笔付款，本次奖励发放已终止。",
+    );
+    // The minutes before the job ends it: nobody is waited for.
+    const stopped = { source: "claim", status: "attention" } as const;
+    for (const reader of ["sender", "admin"] as const) {
+      expect(heldPaymentReason({ ...stopped, ...self }, reader)).toBe(
+        "收款人就是付款的账号，Credit 站不能付给自己，系统将在几分钟内终止本次发放。",
+      );
+      expect(heldPaymentReason({ ...stopped, ...order }, reader)).toBe(
+        "Credit 站没有接受这笔订单，系统将在几分钟内终止本次发放。",
+      );
+    }
+    for (const reason of ["self_payment", "validation"]) {
+      const note = refusedNote({ status: "attention", reason });
+      expect(note).toMatch(/，系统将在几分钟内终止本次奖励发放。$/);
+      expect(note).not.toMatch(/等待|暂停/);
+      expect(refusedNote({ status: "failed", reason })).toBeNull();
+      expect(payoutLabel({ status: "failed", reason }).text).toBe("发放失败");
+      // The page hears of the end on the live channel, with no polling.
+      const claimed = view({ status: "attention", reason });
+      expect(paymentMoves(claimed)).toBe(true);
+      expect(paymentOpen(claimed)).toBe(false);
+      expect(paymentMoves({ ...claimed, status: "failed" })).toBe(false);
+    }
+    expect(refusedNote({ status: "attention", reason: "conflict" })).toBeNull();
+    for (const reason of ["recipient", "configuration", "conflict"])
+      expect(paymentMoves(view({ status: "attention", reason }))).toBe(false);
+  });
+
   it("tells the sender of their own 密钥, and the 站长 of the sender's", () => {
     const refused = { reason: "credential_rejected" };
     const config = {
@@ -280,6 +326,10 @@ describe("payoutLabel", () => {
     expect(short("attention", "retry_expired")).toBe("点开看原因");
     expect(short("failed", "quota")).toBe("超过每日额度");
     expect(short("failed", "converted")).toBeNull();
+    for (const status of ["attention", "failed"] as const) {
+      expect(short(status, "self_payment")).toBe("不能付给自己");
+      expect(short(status, "validation")).toBe("订单未被接受");
+    }
     expect(
       shortPaymentReason({
         status: "failed",
@@ -693,6 +743,29 @@ describe("a payment tried again and again", () => {
       ["分发请求", "请求太频繁"],
       ["分发请求", "已在 Credit 站下单，Credit 订单号 42"],
     ]);
+  });
+
+  it.each([
+    ["self_payment", "收款人就是付款的账号，Credit 站不能付给自己"],
+    ["validation", "Credit 站没有接受这笔订单"],
+  ])("refused for good (%s): about to end, then ended", (reason, why) => {
+    const attempts = [attempt("s1", 1, { reason })];
+    expect(
+      titles(payment({ status: "attention", reason, attempts })).at(-1),
+    ).toMatchObject({
+      title: "发放已暂停",
+      detail: "系统将在几分钟内终止本次发放",
+      tone: "stop",
+    });
+    expect(
+      titles(
+        payment({ status: "failed", reason, attempts, endedAt: at(5) }),
+      ).at(-1),
+    ).toMatchObject({
+      at: Date.parse(at(5)),
+      title: "发放失败",
+      detail: `${why}，本次发放已终止`,
+    });
   });
 
   it("stopped for its 集市应用: what makes it go on", () => {

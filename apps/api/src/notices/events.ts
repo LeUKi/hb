@@ -17,7 +17,11 @@ import {
 import type { ScopeViewer } from "../activities/claim-scope";
 import type { ApiBindings } from "../env";
 import { heldByKeySql } from "../payments/credentials";
-import { currentPaymentSql, originalPaymentSql } from "../payments/current";
+import {
+  CLAIM_REFUSALS_SQL,
+  currentPaymentSql,
+  originalPaymentSql,
+} from "../payments/current";
 import { releaseDraw } from "./mini";
 import { notify } from "./outbox";
 import * as notice from "./templates";
@@ -320,6 +324,60 @@ export function noticeConversionRefused(env: ApiBindings, taskId: string) {
         reason: "convert",
       }),
     });
+  });
+}
+
+/**
+ * How long after Credit refused it a payment's end is still written about.
+ * Those refused before 2026-12-27 waited in 发放异常 for weeks and all end
+ * in the first runs after it: nobody is written to of them so late.
+ */
+const REFUSAL_NEWS_MS = 7 * 86_400_000;
+
+/**
+ * Payments to their claimants that Credit refused for good, ended failed:
+ * each claimant hears why, as of any other end. Their senders do not, as of
+ * one with no Credit account: 付款记录 has it, and nothing is theirs to do.
+ */
+export function noticePaymentsRefused(
+  env: ApiBindings,
+  taskIds: string[],
+  now = Date.now(),
+) {
+  return quietly("payout_refused", async () => {
+    const rows = await env.DB.prepare(
+      `SELECT c.activity_id AS activityId, c.user_id AS userId, a.title, t.amount_minor AS minor,
+          t.send_block_reason AS reason
+        FROM payment_tasks t JOIN claims c ON c.id=t.claim_id
+        JOIN activities a ON a.id=c.activity_id
+        WHERE t.id IN (SELECT value FROM json_each(?)) AND t.status='failed'
+          AND t.send_block_reason IN (${CLAIM_REFUSALS_SQL})
+          AND ${originalPaymentSql("t")} AND ${currentPaymentSql("t")}
+          AND (SELECT MAX(p.finished_at) FROM payment_attempts p WHERE p.task_id=t.id AND p.operation='send')>=?`,
+    )
+      .bind(JSON.stringify(taskIds), now - REFUSAL_NEWS_MS)
+      .all<{
+        activityId: string;
+        userId: string;
+        title: string;
+        minor: number;
+        reason: "self_payment" | "validation";
+      }>();
+    if (!rows.results.length) return;
+    await notify(
+      env,
+      rows.results.map((row) => ({
+        userId: row.userId,
+        kind: "payout_failed" as const,
+        key: `payout_failed:${row.activityId}:${row.userId}`,
+        ...notice.payoutFailed(env, {
+          activityId: row.activityId,
+          title: row.title,
+          amount: formatAmountWithUnit(row.minor, LDC_UNIT),
+          reason: row.reason,
+        }),
+      })),
+    );
   });
 }
 

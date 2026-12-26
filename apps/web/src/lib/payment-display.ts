@@ -67,9 +67,10 @@ export function payoutLabel(payment: LabelledPayment): {
  * funds through the whole wait, no Credit account by the end of its
  * 重新发送, or a share over 800 LDC the day's limit refused on two days
  * (docs/payout-cap-design.md §3). A 转入🐟额 Credit refused is a fourth
- * (docs/claim-convert-design.md §2.1, §8.4). The claimant reads of the
- * 红包作者's merchant and their own account; the sender and the 站长, of the
- * 商户 and the 收款人.
+ * (docs/claim-convert-design.md §2.1, §8.4), a payment to its claimant it
+ * refused for good a fifth (CLAIM_REFUSALS, migration 0096). The claimant
+ * reads of the 红包作者's merchant and their own account; the sender and the
+ * 站长, of the 商户 and the 收款人.
  */
 export function failedPaymentNote(
   payment: Pick<PaymentView, "reason"> & { conversion?: AnyConversion },
@@ -98,6 +99,14 @@ export function failedPaymentNote(
     return claimant
       ? "LINUX DO Credit 站未找到你的账户，重新发送期限已过，本次奖励发放已终止。"
       : "收款人没有 LINUX DO Credit 账户，重新发送期限已过，本次发放已终止。";
+  if (payment.reason === "self_payment")
+    return claimant
+      ? "你的 Credit 账户就是这个红包的付款账户，不能付给自己，本次奖励发放已终止。"
+      : "收款人就是付款的账号，Credit 站不能付给自己，本次发放已终止。";
+  if (payment.reason === "validation")
+    return claimant
+      ? "Credit 站没有接受这笔付款，本次奖励发放已终止。"
+      : "Credit 站没有接受这笔订单，本次发放已终止。";
   // Any other reason: that it is over, without guessing why.
   return "本次发放已终止，奖励没有发出。";
 }
@@ -200,20 +209,35 @@ export function keyRefused(reason: string | null) {
   return reason === "credentials" || reason === "credential_rejected";
 }
 
+/** Refused for good (CLAIM_REFUSALS), in the minutes before the job ends it. */
+const endingSoon: Record<string, string> = {
+  self_payment:
+    "收款人就是付款的账号，Credit 站不能付给自己，系统将在几分钟内终止本次发放。",
+  validation: "Credit 站没有接受这笔订单，系统将在几分钟内终止本次发放。",
+};
+
 /**
  * Why a sender's payment is held up: as paymentReason, but one that 转入🐟额
  * follows says so (docs/claim-convert-design.md §8.4), and to its sender,
  * whose merchant it is, the 密钥 is their own to fix. A list's payment has
- * no `config`: which 集市应用 it is about is not known there.
+ * no `config`: which 集市应用 it is about is not known there. One refused
+ * for good waits for nobody: the 5-minute job ends it.
  */
 export function heldPaymentReason(
   payment: Pick<MerchantPayment, "reason" | "convertsAfter"> &
-    Pick<Partial<MerchantPaymentDetail>, "config">,
+    Partial<Pick<MerchantPaymentDetail, "config" | "source" | "status">>,
   reader: "sender" | "admin" = "sender",
 ) {
   const { reason, config } = payment;
   if (payment.convertsAfter && reason === "recipient")
     return `收款人还没有 LINUX DO Credit 账户，发放已暂停；领取者可在 ${PAYMENT_RESEND_MINUTES} 分钟内重新发送一次或转入🐟额，逾期系统将自动转入对方的🐟额。`;
+  if (
+    payment.source === "claim" &&
+    payment.status === "attention" &&
+    reason &&
+    reason in endingSoon
+  )
+    return endingSoon[reason] ?? null;
   if (reader === "sender" && reason) {
     if (keyRefused(reason))
       return !config
@@ -244,11 +268,15 @@ export function shortPaymentReason(
       recipient: "没有 Credit 账户",
       quota: "超过每日额度",
       convert: "未能转入🐟额",
+      self_payment: "不能付给自己",
+      validation: "订单未被接受",
     };
-    return (
-      ended[reason] ??
-      (payment.conversion?.role === "payment" ? "未能转入🐟额" : null)
-    );
+    // As failedPaymentNote: a 转入🐟额's, whatever Credit said to it.
+    const converting =
+      payment.conversion?.role === "payment" &&
+      reason !== "funds" &&
+      reason !== "quota";
+    return ended[converting ? "convert" : reason] ?? null;
   }
   if (keyRefused(reason)) return "密钥未通过检查";
   if (uncheckedKey.includes(reason)) return "等待检查密钥";
@@ -269,17 +297,22 @@ export function shortPaymentReason(
   return status === "attention" ? "点开看原因" : "正在核对原订单";
 }
 
-/** Credit turned the payment down for good: nothing its sender can change. */
-const refusedReasons = new Set(["self_payment", "validation"]);
-
-/** What a claimant is told of a payment turned down so; null for others. */
+/**
+ * What a claimant is told of a payment Credit turned down for good, in the
+ * minutes before the 5-minute job ends it (failedPaymentNote then); null
+ * for others.
+ */
 export const refusedNote = ({
   status,
   reason,
-}: Pick<PaymentView, "status" | "reason">) =>
-  status === "attention" && refusedReasons.has(reason ?? "")
-    ? "Credit 站拒绝了这笔付款，发放已暂停，系统不会自动重新发送。"
-    : null;
+}: Pick<PaymentView, "status" | "reason">) => {
+  if (status !== "attention") return null;
+  if (reason === "self_payment")
+    return "你的 Credit 账户就是这个红包的付款账户，不能付给自己，系统将在几分钟内终止本次奖励发放。";
+  if (reason === "validation")
+    return "Credit 站没有接受这笔付款，系统将在几分钟内终止本次奖励发放。";
+  return null;
+};
 
 /**
  * What a request met, once it is over: what happened then, without what

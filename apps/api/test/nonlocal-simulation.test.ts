@@ -1,6 +1,6 @@
 import { env } from "cloudflare:test";
 import { emptyActivityInput, type LdcActivityInput } from "@hb/contracts";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { getClaimDetail } from "../src/activities/claim-queries";
 import {
   claimActivity,
@@ -323,6 +323,36 @@ describe("发放失败转入🐟额 with simulated payments, as on Stage (docs/c
     });
     expect(await available(f)).toBe(1598);
   });
+
+  // The simulation answers neither by itself; the adapter is told to.
+  it.each(["self_payment", "validation"] as const)(
+    "ends a payment refused for good on the job's next run, as a real one (%s)",
+    async (reason) => {
+      const f = await claimed();
+      const send = vi.fn(async () => ({ kind: "rejected" as const, reason }));
+      await runMerchantCycle(stage, f.merchant.id, {
+        adapterFactory: () => ({
+          mode: "simulation",
+          send,
+          query: async () => ({ kind: "not_found" }),
+        }),
+      });
+      expect(send).toHaveBeenCalledOnce();
+      expect(await payments(f)).toMatchObject([
+        { status: "attention", reason, block: reason },
+      ]);
+      expect(
+        await env.DB.prepare(
+          "SELECT paused_reason AS paused,active_task_id AS task FROM merchants WHERE id=?",
+        )
+          .bind(f.merchant.id)
+          .first(),
+      ).toEqual({ paused: null, task: null });
+      expect(await endLapsedResends(stage)).toBe(1);
+      expect(await payments(f)).toMatchObject([{ status: "failed", reason }]);
+      expect(await conversion(f)).toBeNull();
+    },
+  );
 
   it("converts by itself one sent again and refused again", async () => {
     const f = await claimed();

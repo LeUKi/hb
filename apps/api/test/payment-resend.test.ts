@@ -214,13 +214,17 @@ async function fixture() {
 }
 type Fixture = Awaited<ReturnType<typeof fixture>>;
 
-/** The upstream's answer when the recipient has no Credit account. */
-const noAccount: AdapterResult = {
+/** The upstream's refusal, on record: no order was made of it. */
+const refusedFor = (
+  reason: "recipient" | "self_payment" | "validation" | "configuration",
+): AdapterResult => ({
   kind: "rejected",
-  reason: "recipient",
+  reason,
   httpStatus: 400,
   noOrderEvidence: "protocol_rejection_v1",
-};
+});
+/** The upstream's answer when the recipient has no Credit account. */
+const noAccount = refusedFor("recipient");
 
 function upstream(send: AdapterResult, query: AdapterResult): PaymentAdapter {
   return {
@@ -368,15 +372,7 @@ describe("sending a payment again for its claimant", () => {
     const other = await fixture();
     await cycle(
       other,
-      upstream(
-        {
-          kind: "rejected",
-          reason: "self_payment",
-          httpStatus: 400,
-          noOrderEvidence: "protocol_rejection_v1",
-        },
-        { kind: "not_found" },
-      ),
+      upstream(refusedFor("self_payment"), { kind: "not_found" }),
     );
     expect(await resendUntil(other)).toBeUndefined();
     expect(
@@ -527,15 +523,7 @@ describe("a payment past its resend", () => {
     const other = await fixture();
     await cycle(
       other,
-      upstream(
-        {
-          kind: "rejected",
-          reason: "self_payment",
-          httpStatus: 400,
-          noOrderEvidence: "protocol_rejection_v1",
-        },
-        { kind: "not_found" },
-      ),
+      upstream(refusedFor("configuration"), { kind: "not_found" }),
     );
     expect((await task(other)).status).toBe("attention");
     now += 3_600_000;
@@ -547,3 +535,100 @@ describe("a payment past its resend", () => {
     ).rejects.toThrow(/observed real payment evidence cannot be cleared/u);
   });
 });
+
+// 不能转账给自己 and 金额不对 (docs/claim-convert-design.md §6.4): nobody can
+// put them right. The rows themselves are in refused-ends.test.ts.
+describe.each(["self_payment", "validation"] as const)(
+  "a payment refused for good (%s)",
+  (reason) => {
+    it("ends on the job's next run: no 15 minutes, nothing sent or looked up again", async () => {
+      const f = await fixture();
+      const adapter = upstream(refusedFor(reason), { kind: "not_found" });
+      await cycle(f, adapter);
+      expect(await task(f)).toMatchObject({
+        status: "attention",
+        reason,
+        sendBlockReason: reason,
+        unknownOutcome: false,
+      });
+      expect(await resendUntil(f)).toBeUndefined();
+      now += 1;
+      expect(await endLapsedResends(f.bindings)).toBe(1);
+      const ended = await task(f);
+      expect(ended).toMatchObject({
+        status: "failed",
+        reason,
+        sendBlockReason: reason,
+        nextAction: "none",
+        updatedAt: now,
+      });
+      expect(
+        (await getClaimDetail(f.bindings, f.claimId, f.recipient)).payment,
+      ).toMatchObject({ status: "failed", reason });
+      expect(
+        (await refusal(resendClaimPayment(f.bindings, f.recipient, f.claimId)))
+          .code,
+      ).toBe("PAYMENT_RESEND_NOT_NEEDED");
+      // Over: neither the job nor its merchant touches it again.
+      now += 3_600_000;
+      expect(await endLapsedResends(f.bindings)).toBe(0);
+      await cycle(f, adapter);
+      expect(await task(f)).toEqual(ended);
+      expect(adapter.send).toHaveBeenCalledOnce();
+      expect(adapter.query).not.toHaveBeenCalled();
+    });
+
+    it("is left alone by a run that comes while it is being sent", async () => {
+      const f = await fixture();
+      const runs: number[] = [];
+      const during = async () => {
+        runs.push(await endLapsedResends(f.bindings));
+      };
+      const adapter: PaymentAdapter = {
+        mode: "real",
+        send: async () => {
+          await during();
+          return { kind: "unknown", reason: "timeout" };
+        },
+        query: async () => {
+          await during();
+          return { kind: "not_found" };
+        },
+      };
+      await cycle(f, adapter);
+      await during();
+      expect(await task(f)).toMatchObject({ unknownOutcome: true });
+      await due(f);
+      await cycle(f, adapter);
+      await due(f);
+      // The same order again, refused: still unclear, for the first one.
+      await cycle(f, {
+        ...adapter,
+        send: async () => {
+          await during();
+          return refusedFor(reason);
+        },
+      });
+      await during();
+      expect(await task(f)).toMatchObject({
+        status: "reconciling",
+        sendBlockReason: reason,
+        unknownOutcome: true,
+      });
+      // The first was taken after all: paid, and never ended.
+      await due(f);
+      await cycle(f, {
+        mode: "real",
+        send: vi.fn(),
+        query: async () => {
+          await during();
+          return confirmation(f);
+        },
+      });
+      await during();
+      expect((await task(f)).status).toBe("confirmed");
+      expect(runs.length).toBeGreaterThan(5);
+      expect(runs.every((ended) => ended === 0)).toBe(true);
+    });
+  },
+);

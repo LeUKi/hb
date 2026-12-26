@@ -7,7 +7,11 @@ import type {
   RaiseEntry,
 } from "@hb/contracts";
 import type { ApiBindings } from "../env";
-import { originalPaymentSql, refusedConversionSql } from "../payments/current";
+import {
+  originalPaymentSql,
+  refusedClaimSql,
+  refusedConversionSql,
+} from "../payments/current";
 import { activityObject } from "../runtime/objects";
 import type { ActivityRow } from "./storage";
 import { publicViewerStats, type ViewerTally } from "./viewer-stats";
@@ -254,15 +258,15 @@ export function movingPaymentSql(p: string, a: string) {
   return `(${p}.status IN ('pending','sending','reconciling','waiting')
     OR (${originalPaymentSql(p)} AND ${p}.status = 'attention'
       AND ${p}.send_block_reason = 'recipient' AND ${a}.convert_to_balance = 1)
-    OR (${refusedConversionSql(p)}))`;
+    OR (${refusedClaimSql(p)}) OR (${refusedConversionSql(p)}))`;
 }
 
 /**
  * Who still waits on this 红包 once it is over: each person whose payment
  * is on its way (a 三方积分 one too), and the sender while any is. One stopped in attention
  * waits on nobody: only its claimant moves it again (payments/resend.ts),
- * unless the payments job is to: one 转入🐟额 follows by itself, or a
- * refused conversion it ends (docs/claim-convert-design.md §6.4).
+ * unless the payments job is to: one 转入🐟额 follows by itself, or one
+ * refused for good, which it ends (docs/claim-convert-design.md §6.4).
  */
 export async function liveWaiting(
   env: ApiBindings,

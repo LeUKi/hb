@@ -113,11 +113,16 @@ test("says why one is held up, until when, and what the claimant can do", () => 
       "发放已暂停，等待红包作者处理。",
     ],
     [payment("waiting"), undefined, "奖励暂未发放，系统将自动重试。"],
-    // Turned down for good: nobody's to put right, as its own page says.
+    // Turned down for good: nobody's to put right, and about to be ended.
     [
       payment("attention", "self_payment"),
       undefined,
-      "Credit 站拒绝了这笔付款，发放已暂停，系统不会自动重新发送。",
+      "付款账户就是你自己的 Credit 账户，系统将在几分钟内终止本次奖励发放。",
+    ],
+    [
+      payment("attention", "validation"),
+      undefined,
+      "Credit 站没有接受这笔付款，系统将在几分钟内终止本次奖励发放。",
     ],
     [payment("attention", "unknown"), "星尘公益站", "发放已暂停，等待处理。"],
   ];
@@ -132,6 +137,12 @@ test("says of a failed one why it never came, no longer in amber", () => {
     ["recipient", undefined, "没有找到你的账户，这份奖励没有发出。"],
     ["recipient", "星尘公益站", "没有找到你的账户，这份奖励没有发出。"],
     ["convert", undefined, "这份奖励没有发出。"],
+    [
+      "self_payment",
+      undefined,
+      "付款账户就是你自己的 Credit 账户，这份奖励没有发出。",
+    ],
+    ["validation", undefined, "Credit 站没有接受这笔付款，这份奖励没有发出。"],
     ["insufficient", "星尘公益站", "这份奖励没有发出。"],
   ];
   for (const [reason, points, text] of cases)

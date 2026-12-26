@@ -10,6 +10,7 @@
 // the forum would — light or dark, reduced motion.
 // Never in app.js.
 import {
+  CLAIM_REFUSALS,
   type DiscoveryCard,
   forumAvatar,
   MINI_HOP_PATH,
@@ -42,7 +43,7 @@ if (sample) {
   if (note !== null) sample.read.activity.beforeInfo = note;
   // `&after=`: the 附言 a claim here shows. `&pay=recipient`: its payment
   // refused, no Credit account (PAYMENT_RESEND_MINUTES to send it again); `&pay=unsent`:
-  // past that, 未发出.
+  // past that, 未发出; `&pay=self_payment`, `&pay=validation`: refused for good.
   const after = query.get("after");
   const pay = query.get("pay");
   const claim = sample.claim;
@@ -59,6 +60,12 @@ if (sample) {
           ...(pay === "recipient"
             ? { resendUntil: new Date(Date.now() + 15 * 60_000).toISOString() }
             : {}),
+        };
+      if (result.claim.payment && pay && CLAIM_REFUSALS.includes(pay))
+        result.claim.payment = {
+          ...result.claim.payment,
+          status: "failed",
+          reason: pay,
         };
       return result;
     };

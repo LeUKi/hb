@@ -1021,7 +1021,7 @@ test.describe("我的结果", () => {
     await openApp(page, path);
     await expect(
       page.getByText(
-        "Credit 站拒绝了这笔付款，发放已暂停，系统不会自动重新发送。",
+        "你的 Credit 账户就是这个红包的付款账户，不能付给自己，系统将在几分钟内终止本次奖励发放。",
       ),
     ).toBeVisible();
   });

@@ -256,6 +256,15 @@ export const CONVERSION_REFUSALS: readonly string[] = [
   "validation",
 ];
 
+/**
+ * Those of them that end the payment to the claimant themself as well: its
+ * merchant's Credit account is the claimant's own, or Credit did not take
+ * the order. Nobody can put either right, so the same job ends it with no
+ * 重新发送 and no 转入🐟额 (docs/claim-convert-design.md §6.4); `recipient`
+ * waits for its claimant first.
+ */
+export const CLAIM_REFUSALS: readonly string[] = ["self_payment", "validation"];
+
 /** A conversion beside one of the claim's two payments, for the sender and the 站长. */
 export type PaymentConversion = {
   /** This row: the payment Credit refused, or the one to the 站长. */

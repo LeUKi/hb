@@ -817,6 +817,49 @@ test.describe("付款记录", () => {
     ).toBeVisible();
   });
 
+  test("付款详情：Credit 站明确拒绝的，先写几分钟内终止，再写已终止和原因", async ({
+    page,
+  }) => {
+    await mockSession(page, viewer);
+    const base = detail(true);
+    const id = "11111111-2222-4333-8444-777777777773";
+    let answer = base;
+    await page.route(`**/api/me/payments/${id}`, (route) =>
+      route.fulfill({ json: answer }),
+    );
+    for (const [reason, soon, ended] of [
+      [
+        "self_payment",
+        "收款人就是付款的账号，Credit 站不能付给自己，系统将在几分钟内终止本次发放。",
+        "收款人就是付款的账号，Credit 站不能付给自己，本次发放已终止。",
+      ],
+      [
+        "validation",
+        "Credit 站没有接受这笔订单，系统将在几分钟内终止本次发放。",
+        "Credit 站没有接受这笔订单，本次发放已终止。",
+      ],
+    ] as const) {
+      const refused = {
+        ...base.payment,
+        id,
+        reason,
+        sendBlockReason: reason,
+        unknownOutcome: false,
+      };
+      answer = { ...base, payment: { ...refused, status: "attention" } };
+      await openApp(page, `/payments/${id}`);
+      await expect(page.getByText("发放异常", { exact: true })).toBeVisible();
+      await expect(page.getByText(soon)).toBeVisible();
+      answer = { ...base, payment: { ...refused, status: "failed" } };
+      await openApp(page, `/payments/${id}`);
+      await expect(
+        page.getByText("发放失败", { exact: true }).first(),
+      ).toBeVisible();
+      await expect(page.getByText(ended)).toBeVisible();
+      await expect(page.getByText(/几分钟内/)).toHaveCount(0);
+    }
+  });
+
   test("切走再回到标签页：列表和详情都不闪骨架屏", async ({ page }) => {
     await mockSession(page, viewer);
     await mockPayments(page);

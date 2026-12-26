@@ -191,9 +191,10 @@ export function payoutFailed(
     amount: string;
     /**
      * Why: the sender's balance (default), one share over the day's limit,
-     * or Credit refused the 站长's payment of a 转入🐟额.
+     * Credit refused the 站长's payment of a 转入🐟额, or the claimant's own
+     * for good (CLAIM_REFUSALS).
      */
-    reason?: "funds" | "quota" | "convert";
+    reason?: "funds" | "quota" | "convert" | "self_payment" | "validation";
   },
 ): Notice {
   const name = nameOf(input.title);
@@ -205,7 +206,11 @@ export function payoutFailed(
           ? `你在${name}领到的 ${input.amount}，超过了红包作者在 Credit 站每天能发出的额度，第二天重试仍未成功，发放已终止。`
           : input.reason === "convert"
             ? `LINUX DO Credit 站未找到你的账户，系统也未能把你在${name}领到的 ${input.amount} 转入🐟额，发放已终止。`
-            : `你在${name}领到的 ${input.amount}，因红包作者的 Credit 余额不足，系统自动重试 ${PAYOUT_FUNDS_WAIT_DAYS} 天仍未成功，发放已终止。`,
+            : input.reason === "self_payment"
+              ? `你在${name}领到的 ${input.amount} 没有发出。你的 Credit 账户就是这个红包的付款账户，不能付给自己，本次奖励发放已终止。`
+              : input.reason === "validation"
+                ? `你在${name}领到的 ${input.amount} 没有发出。Credit 站没有接受这笔付款，本次奖励发放已终止。`
+                : `你在${name}领到的 ${input.amount}，因红包作者的 Credit 余额不足，系统自动重试 ${PAYOUT_FUNDS_WAIT_DAYS} 天仍未成功，发放已终止。`,
       ],
       { label: "查看红包", url: hongbaoUrl(env, input.activityId) },
       off(env),

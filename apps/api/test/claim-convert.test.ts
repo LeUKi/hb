@@ -656,11 +656,13 @@ describe("the claimant puts a refused reward into their 🐟额", () => {
     const limited = await claim(await hongbao());
     await cycle(limited, credit(shortOf("quota")));
     expect(await refusedWith(press(limited))).toEqual(NOT_NEEDED);
+    // Refused for good: it ends, at once, and not in their 🐟额 (§6.4).
+    expect(await endLapsedResends(bindings)).toBe(1);
+    expect((await payment(f.taskId)).status).toBe("failed");
     lapse();
     expect(await endLapsedResends(bindings)).toBe(0);
     for (const one of [f, short, limited])
       expect(await conversions(one.claimId)).toEqual([]);
-    expect((await payment(f.taskId)).status).toBe("attention");
   });
 });
 
@@ -923,7 +925,68 @@ describe("refused after a send that timed out", () => {
     },
   );
 
-  it("stays unclear while the lookup finds the order, or for any other refusal", async () => {
+  it.each(["self_payment", "validation"] as const)(
+    "ends 发放失败 as the payment to its claimant, once the lookup finds no order (%s)",
+    async (reason) => {
+      const f = await claim(await hongbao());
+      const adapter = timedOut(credit(refusal(reason)));
+      await cycle(f, adapter);
+      await due(f.taskId);
+      // Looked up, sent again and refused: what the first came to is not
+      // known until it is looked up once more.
+      while ((await payment(f.taskId)).sendBlockReason !== reason) {
+        await cycle(f, adapter);
+        expect(await endLapsedResends(bindings)).toBe(0);
+        expect((await payment(f.taskId)).unknownOutcome).toBe(true);
+        await due(f.taskId);
+      }
+      expect(await heldBy(f)).toBe(f.taskId);
+      await stops(f, f.taskId, adapter);
+      expect(await heldBy(f)).toBeNull();
+      expect(adapter.send).toHaveBeenCalledTimes(2);
+      expect(await endLapsedResends(bindings)).toBe(1);
+      expect(await payment(f.taskId)).toMatchObject({
+        status: "failed",
+        reason,
+        unknownOutcome: false,
+      });
+      expect(await conversions(f.claimId)).toEqual([]);
+      const next = await claim(f, 500);
+      await pay(next, next.taskId);
+    },
+  );
+
+  it("is paid, not ended, when that lookup finds the order after all", async () => {
+    const f = await claim(await hongbao());
+    const upstream = credit();
+    let sends = 0;
+    // The first did reach Credit; its lookup does not show the order yet,
+    // and the second is refused.
+    const adapter: PaymentAdapter = {
+      ...upstream,
+      send: async () => {
+        sends += 1;
+        if (sends > 1) return refusal("self_payment");
+        return { kind: "unknown", reason: "timeout" };
+      },
+    };
+    while (sends < 2) {
+      await cycle(f, adapter);
+      await due(f.taskId);
+    }
+    expect(await payment(f.taskId)).toMatchObject({
+      sendBlockReason: "self_payment",
+      unknownOutcome: true,
+    });
+    expect(await endLapsedResends(bindings)).toBe(0);
+    await upstream.send(await payment(f.taskId));
+    await cycle(f, adapter);
+    expect(await endLapsedResends(bindings)).toBe(0);
+    await pay(f, f.taskId, upstream);
+    expect(await mail(f.claimant.id)).toEqual([]);
+  });
+
+  it("stays unclear while the lookup finds the order, or for a refusal its author can act on", async () => {
     // The one that timed out did reach Credit: confirmed, not stopped.
     const paid = await claim(await hongbao());
     const upstream = credit();
@@ -937,9 +1000,9 @@ describe("refused after a send that timed out", () => {
     await pay(paid, paid.taskId, upstream);
     expect(upstream.send).toHaveBeenCalledOnce();
 
-    // 不能转账给自己, to the claimant: none of the conversion's.
+    // 支付配置不存在: a new 集市应用 has it go on.
     const f = await claim(await hongbao());
-    const adapter = timedOut(credit(refusal("self_payment")));
+    const adapter = timedOut(credit(refusal("configuration")));
     for (let round = 0; round < 6; round++) {
       await cycle(f, adapter);
       await due(f.taskId);

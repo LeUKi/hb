@@ -2151,7 +2151,8 @@ test.describe("红包页", () => {
     ).toBeVisible();
     await expect(result.getByText("quota")).toHaveCount(0);
 
-    // Credit turned it down for good: nobody is said to be seeing to it.
+    // Credit turned it down for good: nobody is said to be seeing to it,
+    // and the payments job ends it (docs/claim-convert-design.md §6.4).
     state.claim = {
       ...state.claim,
       payment: {
@@ -2166,9 +2167,30 @@ test.describe("红包页", () => {
     await expect(result.getByText("发放异常")).toBeVisible();
     await expect(
       result.getByText(
-        "Credit 站拒绝了这笔付款，发放已暂停，系统不会自动重新发送。",
+        "你的 Credit 账户就是这个红包的付款账户，不能付给自己，系统将在几分钟内终止本次奖励发放。",
       ),
     ).toBeVisible();
+    for (const [reason, note] of [
+      [
+        "self_payment",
+        "你的 Credit 账户就是这个红包的付款账户，不能付给自己，本次奖励发放已终止。",
+      ],
+      ["validation", "Credit 站没有接受这笔付款，本次奖励发放已终止。"],
+    ] as const) {
+      state.claim = {
+        ...state.claim,
+        payment: {
+          id: "payment-mine",
+          mode: "real",
+          status: "failed",
+          reason,
+          confirmedAt: null,
+        },
+      };
+      await openApp(page, path);
+      await expect(result.getByText("发放失败")).toBeVisible();
+      await expect(result.getByText(note)).toBeVisible();
+    }
   });
 
   test("商户余额不足：发放暂停写明重试到何时，领取暂停；到期写发放失败（docs/payout-stop-design.md）", async ({

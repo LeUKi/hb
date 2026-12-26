@@ -1,4 +1,5 @@
 import {
+  CLAIM_REFUSALS,
   CONVERSION_REFUSALS,
   formatAmount,
   type PaymentConversion,
@@ -40,24 +41,36 @@ export const CONVERSION_REFUSALS_SQL = CONVERSION_REFUSALS.map(
 ).join(",");
 
 /**
- * Whether Credit's refusal ends a claim's payment for good: 收款人不存在 of
- * the one to the claimant, any of CONVERSION_REFUSALS of a conversion's.
+ * Whether Credit's refusal of a claim's payment is for good: nothing it
+ * sent can have made an order, and nobody can have it go through as it is.
+ * 收款人不存在 of the one to the claimant waits for them before it ends
+ * (resend-rules.ts); the others, and any of a conversion's, end at once.
  */
 export function endsPayment(
-  payment: { source: string; conversionId: string | null },
+  payment: { source: string },
   reason: string | null,
 ) {
   return (
-    payment.source === "claim" &&
-    (payment.conversionId === null
-      ? reason === "recipient"
-      : CONVERSION_REFUSALS.includes(reason ?? ""))
+    payment.source === "claim" && CONVERSION_REFUSALS.includes(reason ?? "")
   );
 }
 
-/** SQL: the payment is stopped by such a refusal; the payments job ends it. */
+/** SQL: a conversion's payment is stopped by such a refusal; the payments job ends it. */
 export function refusedConversionSql(p: string) {
   return `${p}.conversion_id IS NOT NULL AND ${p}.status='attention' AND ${p}.send_block_reason IN (${CONVERSION_REFUSALS_SQL})`;
+}
+
+/** SQL: CLAIM_REFUSALS, for IN. */
+export const CLAIM_REFUSALS_SQL = CLAIM_REFUSALS.map(
+  (reason) => `'${reason}'`,
+).join(",");
+
+/**
+ * SQL: the payment to the claimant is stopped by a refusal nobody can put
+ * right; the same job ends it (resend-rules.ts endsRefusedSql).
+ */
+export function refusedClaimSql(p: string) {
+  return `${originalPaymentSql(p)} AND ${p}.status='attention' AND ${p}.send_block_reason IN (${CLAIM_REFUSALS_SQL})`;
 }
 
 /** How long 网站管理 keeps a refused conversion in 概览. */

@@ -16,6 +16,7 @@ import {
   type PaymentTaskRow,
 } from "./adapter";
 import { settleConversionQuietly } from "./convert";
+import { endsPayment } from "./current";
 import {
   merchantOwnsClientId,
   synchronizeMerchantPaymentIdentities,
@@ -347,7 +348,7 @@ export async function runMerchantCycle(
   let unknownOutcome = task.unknownOutcome;
   let retainActive = true;
   let refusedForQuota = false;
-  let heldForAccount = false;
+  let turnedDown = false;
   let outcome: "succeeded" | "rejected" | "unknown" = "unknown";
   let nextRunAt =
     Date.now() + backoff(task.attemptCount + task.reconciliationCount + 1);
@@ -394,14 +395,14 @@ export async function runMerchantCycle(
             : Date.now() + 30_000;
         return;
       }
-      // No Credit account: stopped alone, as a real one (recovery.ts); the
-      // merchant goes on.
-      if (result.kind === "rejected" && result.reason === "recipient") {
+      // No Credit account, or refused for good: stopped alone, as a real one
+      // (recovery.ts); the merchant goes on.
+      if (result.kind === "rejected" && endsPayment(task, result.reason)) {
         status = "attention";
         reason = result.reason;
         outcome = "rejected";
         retainActive = false;
-        heldForAccount = true;
+        turnedDown = true;
         return;
       }
       if (result.kind === "not_found" && phase === "query") {
@@ -442,7 +443,7 @@ export async function runMerchantCycle(
       WHERE id=? AND EXISTS(SELECT 1 FROM merchants WHERE id=? AND lease_token=?)`).bind(
       status,
       reason,
-      heldForAccount ? reason : null,
+      turnedDown ? reason : null,
       Number(unknownOutcome),
       externalOrderId,
       nextRunAt,
@@ -479,7 +480,7 @@ export async function runMerchantCycle(
       `UPDATE merchants SET active_task_id=?,lease_token=NULL,lease_until=NULL,paused_reason=?,updated_at=? WHERE id=? AND lease_token=?`,
     ).bind(
       retainActive ? task.id : null,
-      heldForAccount ? null : reason,
+      turnedDown ? null : reason,
       finishedAt,
       merchantId,
       token,

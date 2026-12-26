@@ -63,7 +63,7 @@ export const NOTICE_SWITCHES: {
     id: "payout_failed",
     group: "claim",
     title: "领到的奖励发放失败",
-    hint: `你领到的奖励发放已终止：红包作者的 Credit 余额不足，自动重试 ${PAYOUT_FUNDS_WAIT_DAYS} 天仍未成功；或者这一份超过了作者每天能发出的额度，第二天重试仍未成功；或者系统未能把这份奖励转入你的🐟额。`,
+    hint: `你领到的奖励发放已终止：红包作者的 Credit 余额不足，自动重试 ${PAYOUT_FUNDS_WAIT_DAYS} 天仍未成功；或者这一份超过了作者每天能发出的额度，第二天重试仍未成功；或者系统未能把这份奖励转入你的🐟额；或者 Credit 站拒绝了这笔付款。`,
   },
   {
     id: "payout_stuck",

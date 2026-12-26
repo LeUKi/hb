@@ -58,3 +58,26 @@ describe("发放失败转入🐟额's 私信 (docs/claim-convert-design.md §8.7
     expect(daysIn(body)).toEqual([]);
   });
 });
+
+describe("a payment Credit refused for good (docs/claim-convert-design.md §6.7)", () => {
+  it.each([
+    [
+      "self_payment",
+      "你的 Credit 账户就是这个红包的付款账户，不能付给自己，本次奖励发放已终止。",
+    ],
+    ["validation", "Credit 站没有接受这笔付款，本次奖励发放已终止。"],
+  ] as const)("says why as the 红包 page does (%s)", (reason, why) => {
+    const { subject, body } = payoutFailed(bindings, {
+      activityId: crypto.randomUUID(),
+      title: "周五摸鱼",
+      amount: "18.80 LDC",
+      reason,
+    });
+    expect(subject).toBe("红包站：《周五摸鱼》的奖励发放失败");
+    expect(said(body)).toContain(
+      said(`你在《周五摸鱼》领到的 18.80 LDC 没有发出。${why}`),
+    );
+    expect(said(body)).not.toContain("余额不足");
+    expect(daysIn(body)).toEqual([]);
+  });
+});
