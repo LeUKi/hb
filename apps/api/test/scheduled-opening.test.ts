@@ -17,7 +17,11 @@ import {
   updateActivity,
 } from "../src/activities/service";
 import { app } from "../src/app";
-import { listRecords, readAccount } from "../src/balance/ledger";
+import {
+  listRecords,
+  readAccount,
+  readScheduledMinor,
+} from "../src/balance/ledger";
 import { createMerchant } from "../src/payments/merchants";
 import { advanceAttemptCooldown } from "./advance-attempt-cooldown";
 import {
@@ -220,6 +224,8 @@ describe("定时开放: timing a draft", () => {
       availableMinor: 300,
       unclaimedMinor: 200,
     });
+    // 🐟额 says how much of 发出未领 is for one not open yet.
+    expect(await readScheduledMinor(bindings, author.id)).toBe(200);
     // Its time come: it opens on the lock it holds, not a second one.
     await due(saved.id);
     expect(await openScheduled(bindings, saved.id)).toEqual({
@@ -228,6 +234,7 @@ describe("定时开放: timing a draft", () => {
     const opened = await getPublicActivity(bindings, saved.id);
     expect(opened.status).toBe("active");
     expect(opened.scheduledOpenAt).toBeUndefined();
+    expect(await readScheduledMinor(bindings, author.id)).toBe(0);
     expect(await readAccount(bindings, author.id)).toMatchObject({
       availableMinor: 300,
       unclaimedMinor: 200,

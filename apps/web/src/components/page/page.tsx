@@ -432,20 +432,34 @@ const calloutTones = {
   success: "bg-success-soft text-success",
 } as const;
 
-/** A short note in a tinted squircle: what is going on and what to do. */
+/**
+ * A short note in a tinted squircle: what is going on and what to do.
+ * `action`, where there is one to take, stands at the right, or under the
+ * words on a line of its own when they fill the first.
+ */
 export function Callout({
   tone = "neutral",
   icon: Icon,
   title,
   children,
+  action,
   className,
 }: {
   tone?: keyof typeof calloutTones;
   icon?: ComponentType<{ className?: string }>;
   title?: ReactNode;
   children?: ReactNode;
+  action?: ReactNode;
   className?: string;
 }) {
+  const words = (
+    <div className={cn("grid min-w-0 gap-0.5", action && "flex-1 basis-64")}>
+      {title && <p className="font-medium">{title}</p>}
+      {children && (
+        <div className={title ? "text-ink-2" : undefined}>{children}</div>
+      )}
+    </div>
+  );
   return (
     <Squircle radius={radius.callout}>
       <div
@@ -456,12 +470,14 @@ export function Callout({
         )}
       >
         {Icon && <Icon className="mt-0.5 size-4 shrink-0" aria-hidden="true" />}
-        <div className="grid min-w-0 gap-0.5">
-          {title && <p className="font-medium">{title}</p>}
-          {children && (
-            <div className={title ? "text-ink-2" : undefined}>{children}</div>
-          )}
-        </div>
+        {action ? (
+          <div className="flex min-w-0 flex-1 flex-wrap items-center gap-x-3 gap-y-1">
+            {words}
+            {action}
+          </div>
+        ) : (
+          words
+        )}
       </div>
     </Squircle>
   );

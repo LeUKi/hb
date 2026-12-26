@@ -136,6 +136,9 @@ async function mockBalance(
     hongbao?: boolean;
     /** 可用, 12.34 unless said. */
     availableMinor?: number;
+    /** 转出中, 发出未领 and what of it is 定时开放. */
+    account?: Record<string, number>;
+    openTopups?: number;
     /** 转入对所有人开放 is on (docs/topup-open-design.md). */
     topupOpen?: boolean;
     /** 明细 in place of the two below. */
@@ -173,6 +176,10 @@ async function mockBalance(
         account: {
           availableMinor: options.availableMinor ?? 1234,
           lockedMinor: 0,
+          withdrawingMinor: 0,
+          unclaimedMinor: 0,
+          scheduledMinor: 0,
+          ...options.account,
         },
         access: {
           topup: invited || topupOpen,
@@ -191,7 +198,7 @@ async function mockBalance(
           featureCount: features.length,
           topupOpen,
         },
-        openTopups: 1,
+        openTopups: options.openTopups ?? 1,
         items: options.items ?? [
           { type: "topup", createdAt: Date.now() - 60_000, topup: topup() },
           {
@@ -906,6 +913,62 @@ test.describe("🐟额", () => {
     await expect(
       page.getByText("1 🐟 = 1 LDC，由本站托管，可用于发红包。"),
     ).toBeVisible();
+  });
+
+  test("还没到账的转入：提示里直接打开那一笔；不止一笔时去看转入", async ({
+    page,
+  }) => {
+    await mockSession(page, { ...viewer, balance: true });
+    await mockBalance(page);
+    await openApp(page, "/balance");
+    await expect(
+      page.getByText(/^有 1 笔转入还没到账：100\.00 🐟，.*下单。$/),
+    ).toBeVisible();
+    await page.getByRole("link", { name: "看这一笔" }).click();
+    await expectPath(page, `/balance/${topupId}`);
+
+    await mockBalance(page, { openTopups: 2 });
+    await openApp(page, "/balance");
+    await expect(page.getByText("有 2 笔转入还没到账。")).toBeVisible();
+    const read = page.waitForRequest(/\/api\/me\/balance\?.*filter=topup/);
+    await page.getByRole("link", { name: "去看" }).click();
+    await read;
+    await expectPath(page, "/balance?filter=topup");
+  });
+
+  test("转出中和发出未领写着是哪些，点得到；负数时说明原因；筛选下没有时换个筛选", async ({
+    page,
+  }) => {
+    await mockSession(page, { ...viewer, balance: true });
+    await mockBalance(page, {
+      hongbao: true,
+      availableMinor: -2500,
+      openTopups: 0,
+      items: [],
+      account: {
+        withdrawingMinor: 100_000,
+        unclaimedMinor: 45_000,
+        scheduledMinor: 20_000,
+      },
+    });
+    await openApp(page, "/balance");
+    await expect(page.getByText("还没有明细")).toBeVisible();
+    await expect(page.getByText("含定时开放的 200.00 🐟")).toBeVisible();
+    // Nothing to send 红包 with.
+    await expect(
+      page.getByText("1 🐟 = 1 LDC，由本站托管。", { exact: true }),
+    ).toBeVisible();
+    await page.getByRole("button", { name: "看是哪几笔" }).click();
+    await expectPath(page, "/balance?filter=withdrawal");
+    await expect(page.getByText("没有转出记录")).toBeVisible();
+    await expect(page.getByText("换个筛选看看。")).toBeVisible();
+    await page
+      .getByRole("button", { name: "站长扣回时不够扣，之后收到的🐟会先补上" })
+      .click();
+    await expectPath(page, "/balance?filter=adjustment");
+    await expect(page.getByText("没有补加或扣回的记录")).toBeVisible();
+    await page.getByRole("link", { name: "红包结束后退回可用" }).click();
+    await expectPath(page, "/history");
   });
 
   test("转出：可用不到 1 🐟 时只能一次全部转出，别的数说清可用多少", async ({

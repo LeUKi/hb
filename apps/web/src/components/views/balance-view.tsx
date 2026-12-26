@@ -1,6 +1,12 @@
-import { BALANCE_LIMITS, type OwnerAdjustmentInput } from "@hb/contracts";
+import {
+  BALANCE_LIMITS,
+  type BalanceTopup,
+  type OwnerAdjustmentInput,
+} from "@hb/contracts";
+import { useNavigate } from "@tanstack/react-router";
+import { ChevronRight } from "lucide-react";
 import { AnimatePresence } from "motion/react";
-import { useId, useRef, useState } from "react";
+import { type ReactNode, useId, useRef, useState } from "react";
 import { ActivityRequestError, failureText } from "../../lib/activities";
 import {
   type BalanceFilter,
@@ -13,7 +19,9 @@ import {
   useOwnerAdjustment,
   writeFailureText,
 } from "../../lib/balance";
-import { clockSeconds } from "../../lib/roster-time";
+import { onLinkClick } from "../../lib/link-click";
+import { scrollBehavior } from "../../lib/motion";
+import { clockLabel, clockSeconds } from "../../lib/roster-time";
 import { type SessionUser, useSessionUser } from "../../lib/session";
 import { ApiKeysEntry } from "../balance/api-keys";
 import { PlusBadge, PlusName, PlusTag } from "../balance/plus";
@@ -40,6 +48,7 @@ import { PageLoad, queryLoad, ResultLoad, resultOf } from "../page/page-state";
 import { ConfirmDialog } from "../shell/confirm-dialog";
 import { useSearchChoice, useSearchStep } from "../shell/use-search-choice";
 import { Button } from "../ui/button";
+import { MoreLink } from "../ui/button-link";
 import { CopyButton } from "../ui/copy-button";
 import { Field, isPlainEnter, Segmented, TextInput } from "../ui/field";
 import { Fish, fishText } from "../ui/fish";
@@ -58,6 +67,52 @@ type Summary = Pick<
   BalancePage,
   "settings" | "account" | "openTopups" | "access" | "plus"
 >;
+
+const emptyTitle: Record<BalanceFilter, string> = {
+  all: "还没有明细",
+  topup: "没有转入记录",
+  withdrawal: "没有转出记录",
+  transfer: "没有转账记录",
+  adjustment: "没有补加或扣回的记录",
+  hongbao: "没有🐟额红包的记录",
+};
+
+/**
+ * A figure's note that leads to what it is made of: small as the note is,
+ * and taller to press than it looks.
+ */
+function NoteLink({
+  href,
+  onGo,
+  children,
+}: {
+  /** To another page: a real link. Without it, a place on this one. */
+  href?: string;
+  onGo: () => void;
+  children: ReactNode;
+}) {
+  const className =
+    "-my-1.5 inline-flex items-center gap-0.5 py-1.5 text-left transition-colors hover:text-ink";
+  const body = (
+    <>
+      {children}
+      <ChevronRight className="size-3.5 shrink-0" aria-hidden="true" />
+    </>
+  );
+  return href ? (
+    <a
+      href={href}
+      onClick={(event) => onLinkClick(event, onGo)}
+      className={className}
+    >
+      {body}
+    </a>
+  ) : (
+    <button type="button" onClick={onGo} className={className}>
+      {body}
+    </button>
+  );
+}
 
 /**
  * 🐟额: what is kept here, what came in and why it changed. Only for
@@ -96,6 +151,33 @@ function Balance({ user }: { user: SessionUser }) {
   if (first) kept.current = first;
   const summary = first ?? kept.current;
   const records = query.data?.pages.flatMap((page) => page.items) ?? [];
+  // The one 还没到账 still to be paid, from the rows read: kept while a
+  // filter without 转入 shows. Not one Credit 站's answer did not match.
+  const lastPending = useRef<BalanceTopup | undefined>(undefined);
+  if (first && !query.isPlaceholderData) {
+    const pending = records.find(
+      (record) =>
+        record.type === "topup" &&
+        record.topup.status === "pending" &&
+        record.topup.flag !== "mismatch" &&
+        record.topup.payableUntil > Date.now(),
+    );
+    if (pending?.type === "topup") lastPending.current = pending.topup;
+    else if (filter === "all" || filter === "topup")
+      lastPending.current = undefined;
+  }
+  const pendingTopup =
+    summary?.openTopups === 1 ? lastPending.current : undefined;
+  const navigate = useNavigate();
+  const recordsTop = useRef<HTMLDivElement>(null);
+  /** Goes to 明细 under one filter: which ones a figure is made of. */
+  const showRecords = (next: BalanceFilter) => {
+    setFilter(next);
+    recordsTop.current?.scrollIntoView({
+      block: "start",
+      behavior: scrollBehavior(),
+    });
+  };
   const [topupOpen, setTopupOpen] = useState(false);
   const [withdrawOpen, setWithdrawOpen] = useState(false);
   const [inviteOpen, setInviteOpen] = useState(false);
@@ -231,7 +313,12 @@ function Balance({ user }: { user: SessionUser }) {
           />
           <Panel className="grid gap-3 p-5">
             <Facts
-              className="@wide/window:grid-cols-2"
+              className={
+                summary.account.withdrawingMinor > 0 &&
+                summary.account.unclaimedMinor > 0
+                  ? "@wide/window:grid-cols-3"
+                  : "@wide/window:grid-cols-2"
+              }
               items={[
                 {
                   label: "可用",
@@ -244,6 +331,11 @@ function Balance({ user }: { user: SessionUser }) {
                         value: (
                           <Fish minor={summary.account.withdrawingMinor} />
                         ),
+                        note: (
+                          <NoteLink onGo={() => showRecords("withdrawal")}>
+                            看是哪几笔
+                          </NoteLink>
+                        ),
                       },
                     ]
                   : []),
@@ -253,57 +345,102 @@ function Balance({ user }: { user: SessionUser }) {
                       {
                         label: "发出未领",
                         value: <Fish minor={summary.account.unclaimedMinor} />,
-                        // 你发的🐟额红包里还没被领走的部分.
-                        note: "红包结束后退回可用",
+                        // 你发的🐟额红包里还没被领走的部分, 定时开放 ones
+                        // among them: they are drafts in 红包记录, so the
+                        // link goes to all of it.
+                        note: (
+                          <>
+                            <NoteLink
+                              href="/history"
+                              onGo={() => void navigate({ to: "/history" })}
+                            >
+                              红包结束后退回可用
+                            </NoteLink>
+                            {summary.account.scheduledMinor > 0 && (
+                              <span className="block">
+                                含定时开放的{" "}
+                                {fishText(summary.account.scheduledMinor)} 🐟
+                              </span>
+                            )}
+                          </>
+                        ),
                       },
                     ]
                   : []),
               ]}
             />
+            {/* Below nothing: why, and what comes next (balance-design §4). */}
+            {summary.account.availableMinor < 0 && (
+              <p className="text-xs text-ink-3">
+                <NoteLink onGo={() => showRecords("adjustment")}>
+                  站长扣回时不够扣，之后收到的🐟会先补上
+                </NoteLink>
+              </p>
+            )}
             <p className="text-xs text-ink-3">
-              {summary.settings.hongbaoEnabled
+              {summary.settings.hongbaoEnabled &&
+              summary.account.availableMinor >= 0
                 ? "1 🐟 = 1 LDC，由本站托管，可用于发红包。"
                 : "1 🐟 = 1 LDC，由本站托管。"}
             </p>
           </Panel>
           <Reveal show={summary.openTopups > 0}>
-            <Callout tone="warning">
-              有 {summary.openTopups} 笔转入还没到账。如果已经在 Credit
-              站付过，点开明细里的那一笔，本站就会去 Credit 站查。
+            <Callout
+              tone="warning"
+              action={
+                <MoreLink
+                  className="-mx-2.5 -my-1.5 text-inherit"
+                  href={
+                    pendingTopup
+                      ? `/balance/${pendingTopup.id}`
+                      : "/balance?filter=topup"
+                  }
+                  onGo={() => {
+                    if (pendingTopup)
+                      void navigate({
+                        to: "/balance/$topupId",
+                        params: { topupId: pendingTopup.id },
+                      });
+                    else showRecords("topup");
+                  }}
+                >
+                  {pendingTopup ? "看这一笔" : "去看"}
+                </MoreLink>
+              }
+            >
+              {pendingTopup
+                ? `有 1 笔转入还没到账：${fishText(pendingTopup.creditMinor)} 🐟，${clockLabel(pendingTopup.createdAt)} 下单。`
+                : `有 ${summary.openTopups} 笔转入还没到账。`}
             </Callout>
           </Reveal>
           {/* Above 明细: the list loads on as it is scrolled, never ending. */}
           {summary.access.transfer && <ApiKeysEntry user={user} />}
-          <Segmented
-            label="明细筛选"
-            value={filter}
-            onChange={setFilter}
-            options={[
-              { value: "all", label: "全部" },
-              { value: "topup", label: "转入" },
-              { value: "withdrawal", label: "转出" },
-              { value: "transfer", label: "转账" },
-              { value: "adjustment", label: "调整" },
-              { value: "hongbao", label: "红包" },
-            ]}
-          />
+          <div ref={recordsTop} className="min-w-0 scroll-mt-4">
+            <Segmented
+              label="明细筛选"
+              value={filter}
+              onChange={setFilter}
+              options={[
+                { value: "all", label: "全部" },
+                { value: "topup", label: "转入" },
+                { value: "withdrawal", label: "转出" },
+                { value: "transfer", label: "转账" },
+                { value: "adjustment", label: "调整" },
+                { value: "hongbao", label: "红包" },
+              ]}
+            />
+          </div>
           <ResultLoad
             id={`${filter}:${records.length > 0 ? "rows" : "empty"}`}
             load={resultOf(query)}
           >
             {records.length === 0 ? (
               <EmptyNote
-                title="还没有明细"
+                title={emptyTitle[filter]}
                 text={
-                  filter === "adjustment"
-                    ? "站长补加或扣回时，这里会写明原因。"
-                    : filter === "hongbao"
-                      ? "用🐟额发的红包和领到的🐟额红包，都在这里。"
-                      : filter === "withdrawal"
-                        ? "转出以后，每一笔都在这里。"
-                        : filter === "transfer"
-                          ? "转给别人的和别人转来的，都在这里。"
-                          : "转入、转出、转账和🐟额红包，每一笔都在这里。"
+                  filter === "all"
+                    ? "转入、转出、转账和🐟额红包，每一笔都在这里。"
+                    : "换个筛选看看。"
                 }
               />
             ) : (

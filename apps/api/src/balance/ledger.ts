@@ -53,6 +53,22 @@ export async function readAccount(
 }
 
 /**
+ * Of 发出未领, what is held for 红包 not open yet (定时开放). A read of its
+ * own, for 🐟额's page only: readAccount is on every 转账's and 打赏's way.
+ * It goes over the account's 🐟额红包 locks still held, and their 红包.
+ */
+export async function readScheduledMinor(env: ApiBindings, userId: string) {
+  const row = await env.DB.prepare(
+    `SELECT COALESCE(SUM(l.remaining_minor),0) AS total
+    FROM balance_locks l CROSS JOIN activities a ON a.id=l.activity_id
+    WHERE l.user_id=? AND l.status='active' AND l.purpose='activity' AND a.opened_at IS NULL`,
+  )
+    .bind(userId)
+    .first<{ total: number }>();
+  return row?.total ?? 0;
+}
+
+/**
  * What the 站长 holds in 🐟额 (balance-design §15): the platform app's
  * settings warn of it when its Client ID changes. Null with no platform app.
  */
