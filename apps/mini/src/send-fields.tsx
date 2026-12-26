@@ -157,7 +157,7 @@ export function MoreFields({
           </p>
         )}
         <div className="flex flex-wrap items-center justify-between gap-x-3">
-          <p className="min-w-0 flex-1 basis-48 text-xs text-ink-3">
+          <p className="min-w-0 flex-1 basis-64 text-xs text-ink-2">
             {more.rest.text}
           </p>
           <OpenLink

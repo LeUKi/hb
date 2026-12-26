@@ -281,6 +281,22 @@ html[data-hold-scroll] {
 :root[data-mode="dark"] .hb-code .hb-cover {
   box-shadow: none;
 }
+/* What 红包站 alone sends (ways.tsx), in the gold of its 帮助中心's card. */
+.hb-on-site {
+  background: color-mix(in srgb, var(--color-gold) 18%, rgb(255 255 255 / 0.6));
+  --sq-ring: color-mix(in srgb, var(--color-gold-mark) 45%, transparent);
+  box-shadow: var(--sq-ring-shadow);
+}
+.hb-on-site .choice {
+  background: rgb(255 255 255 / 0.75);
+}
+.hb-on-site .choice:hover:not(:disabled) {
+  background: rgb(255 255 255 / 0.95);
+}
+:root[data-mode="dark"] .hb-on-site {
+  background: rgb(237 203 134 / 0.1);
+  --sq-ring: rgb(237 203 134 / 0.28);
+}
 /* 发红包's controls (send-page.tsx), as 红包站 has them in dark. */
 :root[data-mode="dark"] .switch-knob {
   background: #f2eeee;
