@@ -88,7 +88,7 @@ export function MerchantPauseNote({
         title={`${pause.title}${named ? `（${merchant.label}）` : ""}`}
       >
         <span className="flex flex-wrap items-center gap-x-3 gap-y-1.5">
-          <span>{pause.text}</span>
+          <span className="text-pretty">{pause.text}</span>
           {kind === "funds" ? (
             <CreditMerchantLink />
           ) : (
