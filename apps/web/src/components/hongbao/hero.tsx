@@ -150,7 +150,7 @@ function ActionHint({
   const { phase, message, standing } = hongbao;
   return (
     <div
-      className="grid justify-items-center gap-1.5 px-6 text-center"
+      className="flex flex-col items-center gap-1.5 px-6 text-center"
       style={{ paddingTop: "calc(var(--seal) / 2 + 0.875rem)" }}
       data-hb-part="hint"
     >
