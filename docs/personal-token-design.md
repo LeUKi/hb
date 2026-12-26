@@ -21,7 +21,7 @@
 
 令牌没有单独的权限范围：每个令牌都能做下面这些，别的都不能。
 
-- **看**：`GET /api/session`（我是谁，`csrfToken` 为 `null`）、`/api/me/claims`、`/api/me/claims/:id`、`/api/me/participations`、`/api/me/activities`（我发的，只有列表）、`/api/me/history-summary`、`/api/me/balance`、`/api/discovery/activities`（广场）、`/api/activities/:id`、`/api/activities/:id/claim`、`/api/activities/:id/registration`、`/api/activities/:id/participation`、`/api/activities/:id/judgments`（我的提交）、`/api/redemptions/:id`。
+- **看**：`GET /api/session`（我是谁，`csrfToken` 为 `null`）、`/api/me/claims`、`/api/me/claims/:id`、`/api/me/participations`（带 `?played=1` 时也列出玩过、没有领取记录的代码判定红包，和网页的“我参与的”一样；不带时照旧，2026-12-27）、`/api/me/activities`（我发的，只有列表）、`/api/me/history-summary`、`/api/me/balance`、`/api/discovery/activities`（广场）、`/api/activities/:id`、`/api/activities/:id/claim`、`/api/activities/:id/registration`、`/api/activities/:id/participation`、`/api/activities/:id/judgments`（我的提交）、`/api/redemptions/:id`。
 - **领取**：`POST /api/activities/:id/claim`。
 - **口令兑换**：`POST /api/redemptions/discover`、`POST /api/redemptions`。
 - **附带网页认人**：`POST /api/activities/:id/page-identity`（[page-identity-design](page-identity-design.md)），终端客户端也能进附带网页的游戏。

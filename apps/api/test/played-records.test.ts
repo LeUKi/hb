@@ -11,6 +11,7 @@ import {
   endActivity,
   refreshActivityLifecycle,
 } from "../src/activities/lifecycle";
+import { registerForDraw } from "../src/activities/registration-service";
 import { createActivity, openActivity } from "../src/activities/service";
 import { app } from "../src/app";
 import { stopCodeActivity } from "../src/judge/stop";
@@ -27,6 +28,7 @@ import {
   plus,
   settings,
 } from "./code-fixtures";
+import { fish, MONEY, bindings as raiseBindings } from "./raise-fixtures";
 
 // 我参与的 with the 代码判定红包 one has played and has no claim of (docs/
 // multi-prize-design.md §4.1, 2026-12-27): only for who asks, the list, its
@@ -146,6 +148,61 @@ const claimedAgo = (activityId: string, ago: number) =>
   )
     .bind(Date.now() - ago, activityId, player.id)
     .run();
+
+/** So many more like it, nothing pending, each two a minute further back. */
+async function copies(of: string, count: number) {
+  const guard = await env.DB.prepare(
+    "SELECT sql FROM sqlite_master WHERE name='activity_code_insert_guard'",
+  ).first<string>("sql");
+  await env.DB.prepare("DROP TRIGGER activity_code_insert_guard").run();
+  const columns = async (table: string, change: Record<string, string>) => {
+    const { results } = await env.DB.prepare(
+      `SELECT name FROM pragma_table_info('${table}')`,
+    ).all<{ name: string }>();
+    return {
+      names: results.map(({ name }) => `"${name}"`).join(","),
+      values: results.map(({ name }) => change[name] ?? `"${name}"`).join(","),
+    };
+  };
+  const [row, code, part] = await Promise.all([
+    columns("activities", { id: "?1", creation_request_id: "?1" }),
+    columns("activity_code", { activity_id: "?1" }),
+    columns("code_judge_people", {
+      activity_id: "?1",
+      first_at: "first_at-?3*60000",
+    }),
+  ]);
+  for (let index = 0; index < count; index++) {
+    const id = crypto.randomUUID();
+    await env.DB.batch([
+      env.DB.prepare(
+        `INSERT INTO activities (${row.names}) SELECT ${row.values} FROM activities WHERE id=?2`,
+      ).bind(id, of),
+      env.DB.prepare(
+        `INSERT INTO activity_code (${code.names}) SELECT ${code.values} FROM activity_code WHERE activity_id=?2`,
+      ).bind(id, of),
+      env.DB.prepare(
+        `INSERT INTO code_judge_people (${part.names}) SELECT ${part.values} FROM code_judge_people WHERE activity_id=?2`,
+      ).bind(id, of, Math.ceil((index + 1) / 2)),
+    ]);
+  }
+  await env.DB.prepare(guard ?? "").run();
+}
+
+/** As the ones opened before protocol 5 are kept (activity_code.protocol). */
+async function beforeFive(activityId: string) {
+  // Nothing changes it once open.
+  const guard = await env.DB.prepare(
+    "SELECT sql FROM sqlite_master WHERE name='activity_code_update_guard'",
+  ).first<string>("sql");
+  await env.DB.prepare("DROP TRIGGER activity_code_update_guard").run();
+  await env.DB.prepare(
+    "UPDATE activity_code SET protocol=4 WHERE activity_id=?",
+  )
+    .bind(activityId)
+    .run();
+  await env.DB.prepare(guard ?? "").run();
+}
 
 /** The list, its counts and /me's, all saying the same. */
 async function agrees(all: number) {
@@ -392,63 +449,136 @@ describe("我参与的: a 代码判定红包 one has played", () => {
     const game = await open();
     await submit(game.id, "look");
     await agrees(1);
-    // As the ones opened before protocol 5 are kept (activity_code.protocol,
-    // which nothing changes once open).
-    const guard = await env.DB.prepare(
-      "SELECT sql FROM sqlite_master WHERE name='activity_code_update_guard'",
-    ).first<string>("sql");
-    await env.DB.prepare("DROP TRIGGER activity_code_update_guard").run();
-    await env.DB.prepare(
-      "UPDATE activity_code SET protocol=4 WHERE activity_id=?",
-    )
-      .bind(game.id)
-      .run();
-    await env.DB.prepare(guard ?? "").run();
+    await beforeFive(game.id);
     await agrees(0);
+  });
+
+  it("counts every filter as long as its list, each row once, and gives an older page what it had", async () => {
+    // Every kind at once, past one page of them. (None is deleted: the
+    // database lets no 红包 go that has opened.)
+    const draws = await createActivity(raiseBindings, author.id, {
+      requestId: crypto.randomUUID(),
+      activity: {
+        ...fish(MONEY.draw("2.00", 2), { allowRaise: false }),
+        title: "限时开奖",
+      },
+    });
+    await openActivity(raiseBindings, draws.id, author.id, draws.version);
+    await registerForDraw(raiseBindings, draws.id, player.id, {
+      submissionId: crypto.randomUUID(),
+      password: "RaisePassword",
+    });
+    await advanceAttemptCooldown(env.DB, player.id);
+    await classic("领到的");
+    const over = await classic("领到的，过期了");
+    const pending = await open("待结算的");
+    await submit(pending.id, "add 10");
+    const nothing = await open("什么都没有的");
+    await submit(nothing.id, "look");
+    await copies(nothing.id, 18);
+    const zero = await open("结算是 0 的");
+    await submit(zero.id, "cash");
+    const prize = await open("结算到金额的");
+    await submit(prize.id, "add 20");
+    await submit(prize.id, "cash");
+    const ended = await open("过期了，还没结算的");
+    await submit(ended.id, "add 10");
+    const old = await open("第 4 版的");
+    await submit(old.id, "look");
+    await beforeFive(old.id);
+    const passed = await open("第 4 版通过了的");
+    await submit(passed.id, "add 20");
+    await submit(passed.id, "cash");
+    await beforeFive(passed.id);
+    for (const id of [over, ended.id])
+      await env.DB.prepare("UPDATE activities SET deadline=? WHERE id=?")
+        .bind(Date.now() - 1000, id)
+        .run();
+
+    const idOf = (item: ParticipationList["items"][number]) =>
+      item.kind === "claim"
+        ? item.claim.activity.id
+        : item.kind === "played"
+          ? item.played.activity.id
+          : item.registration.activity.id;
+    const all = async (query: string) => {
+      const items: ParticipationList["items"] = [];
+      let cursor: string | null = null;
+      let first: ParticipationList | undefined;
+      do {
+        const page: ParticipationList = await read<ParticipationList>(
+          `/me/participations?${query}${cursor ? `&cursor=${encodeURIComponent(cursor)}` : ""}`,
+        );
+        first ??= page;
+        items.push(...page.items);
+        expect(page.total, query).toBe(first.total);
+        cursor = page.nextCursor;
+      } while (cursor);
+      expect(items, query).toHaveLength(first.total);
+      expect(new Set(items.map(idOf)).size, query).toBe(items.length);
+      return { items, counts: first.statusCounts };
+    };
+    const kinds = (items: ParticipationList["items"]) => {
+      const found = { registration: 0, claim: 0, played: 0 };
+      for (const item of items) found[item.kind]++;
+      return found;
+    };
+    for (const type of ["all", "ldc", "fixed", "random", "timed_draw"])
+      for (const q of ["", "&q=的"]) {
+        const lists = new Map<string, ParticipationList["items"]>();
+        for (const status of [
+          "all",
+          "active",
+          "finished",
+          "ended",
+          "archived",
+        ]) {
+          const query = `type=${type}&status=${status}${q}`;
+          const now = await all(`played=1&${query}`);
+          const before = await all(query);
+          // What an older page asks for has the same rows but those, as they
+          // were, and counts them alone.
+          expect(before.items, query).toEqual(
+            now.items.filter((item) => item.kind !== "played"),
+          );
+          lists.set(status, now.items);
+          for (const { counts, list } of [
+            { counts: now.counts, list: now.items },
+            { counts: before.counts, list: before.items },
+          ])
+            expect(
+              status === "all"
+                ? counts?.all
+                : status === "finished"
+                  ? (counts?.ended ?? 0) + (counts?.archived ?? 0)
+                  : counts?.[status as "active" | "ended" | "archived"],
+              query,
+            ).toBe(list.length);
+        }
+        // 进行中 and 已结束 are 全部 between them.
+        const ids = (status: string) => (lists.get(status) ?? []).map(idOf);
+        expect([...ids("active"), ...ids("finished")].sort()).toEqual(
+          ids("all").sort(),
+        );
+      }
+    const everything = await all("played=1");
+    expect(kinds(everything.items)).toEqual({
+      registration: 1,
+      claim: 4,
+      played: 22,
+    });
+    expect(everything.items.map(idOf)).not.toContain(old.id);
+    expect(everything.counts).toMatchObject({ active: 25, ended: 2 });
+    expect(await summary()).toMatchObject({
+      participatedCount: 5,
+      playedCount: 22,
+    });
   });
 
   it("pages through both kinds, each row once, and only by its own cursor", async () => {
     const game = await open();
     await submit(game.id, "look");
-    // 23 more, each played a minute after the one before, two at one time.
-    const copies = Array.from({ length: 23 }, () => crypto.randomUUID());
-    const guard = await env.DB.prepare(
-      "SELECT sql FROM sqlite_master WHERE name='activity_code_insert_guard'",
-    ).first<string>("sql");
-    await env.DB.prepare("DROP TRIGGER activity_code_insert_guard").run();
-    const columns = async (table: string, change: Record<string, string>) => {
-      const { results } = await env.DB.prepare(
-        `SELECT name FROM pragma_table_info('${table}')`,
-      ).all<{ name: string }>();
-      return {
-        names: results.map(({ name }) => `"${name}"`).join(","),
-        values: results
-          .map(({ name }) => change[name] ?? `"${name}"`)
-          .join(","),
-      };
-    };
-    const [row, code, part] = await Promise.all([
-      columns("activities", { id: "?1", creation_request_id: "?1" }),
-      columns("activity_code", { activity_id: "?1" }),
-      columns("code_judge_people", {
-        activity_id: "?1",
-        first_at: "first_at-?3*60000",
-      }),
-    ]);
-    for (const [index, id] of copies.entries()) {
-      await env.DB.batch([
-        env.DB.prepare(
-          `INSERT INTO activities (${row.names}) SELECT ${row.values} FROM activities WHERE id=?2`,
-        ).bind(id, game.id),
-        env.DB.prepare(
-          `INSERT INTO activity_code (${code.names}) SELECT ${code.values} FROM activity_code WHERE activity_id=?2`,
-        ).bind(id, game.id),
-        env.DB.prepare(
-          `INSERT INTO code_judge_people (${part.names}) SELECT ${part.values} FROM code_judge_people WHERE activity_id=?2`,
-        ).bind(id, game.id, Math.ceil((index + 1) / 2)),
-      ]);
-    }
-    await env.DB.prepare(guard ?? "").run();
+    await copies(game.id, 23);
     const middle = await classic("中间领的");
     await claimedAgo(middle, 10.5 * MINUTE);
 

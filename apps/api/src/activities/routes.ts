@@ -164,7 +164,7 @@ const participationQuery = validator(
     if (value.payout !== undefined && value.payout !== "waiting")
       throw new ActivityError(400, "INVALID_PAYOUT", "发放状态无效");
     if (value.played !== undefined && value.played !== "1")
-      throw new ActivityError(400, "INVALID_PLAYED", "红包类型无效");
+      throw new ActivityError(400, "INVALID_PLAYED", "筛选无效");
     return {
       ...historyFilters(value),
       payout: value.payout,

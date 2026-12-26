@@ -17,7 +17,10 @@ const endpoints = [
   ["GET /session", "我是谁"],
   ["GET /me/claims", "我领到的"],
   ["GET /me/claims/{id}", "一笔领取的详情"],
-  ["GET /me/participations", "我参与的（限时开奖的报名等）"],
+  [
+    "GET /me/participations",
+    "我参与的（限时开奖的报名等）；带上 ?played=1，也列出玩过、没有领取记录的代码判定红包",
+  ],
   ["GET /me/activities", "我发的"],
   ["GET /me/history-summary", "发了多少、领了多少"],
   ["GET /me/balance", "我的🐟额，数量是整数，单位是分（0.01）"],
