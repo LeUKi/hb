@@ -88,7 +88,9 @@ function Checkout({ user, id }: { user: SessionUser; id: string }) {
               <p
                 className={cn(
                   "text-2xl font-semibold tabular-nums",
-                  checkout.status === "unpaid" ? "text-ink-3" : "text-ink",
+                  checkout.status === "unpaid" || mismatch
+                    ? "text-ink-3"
+                    : "text-ink",
                 )}
               >
                 <RollingText
@@ -148,7 +150,7 @@ function Checkout({ user, id }: { user: SessionUser; id: string }) {
                         query.isFetching ? "motion-safe:animate-spin" : ""
                       }
                     />
-                    重新查询
+                    {query.isFetching ? "正在查询…" : "重新查询"}
                   </Button>
                 )}
               </div>

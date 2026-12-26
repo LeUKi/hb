@@ -167,9 +167,9 @@ export function withdrawalWaitText(withdrawal: BalanceWithdrawal) {
         ? `平台今天的额度用完了，${clockLabel(withdrawal.resumeAt)} 后继续发。`
         : "平台今天的额度用完了，0 点后继续发。";
     case "funds":
-      return "本站的 LDC 暂时不够，站长补足后接着发。";
+      return "本站的 LDC 暂时不够，站长补足后继续发。";
     case "credentials":
-      return "本站在 Credit 站的密钥要重新检查，通过后接着发。";
+      return "本站在 Credit 站的密钥要重新检查，通过后继续发。";
     case "checking":
       return "正在向 Credit 站确认…";
     case "attention":
@@ -180,18 +180,10 @@ export function withdrawalWaitText(withdrawal: BalanceWithdrawal) {
 }
 
 /**
- * When it was asked for, as 明细 has it, and why it is still 发放中 when
- * that is not a matter of seconds (a day, or the 站长): all read 发放中.
+ * Beside its time in 明细: why it is still 发放中, when that is not a matter
+ * of seconds (a day, or the 站长). All of them read 发放中.
  */
-export function withdrawalWhen(
-  at: number,
-  withdrawal: BalanceWithdrawal | null,
-) {
-  const note = waitNote(withdrawal);
-  return note ? `${clockLabel(at)} · ${note}` : clockLabel(at);
-}
-
-function waitNote(withdrawal: BalanceWithdrawal | null) {
+export function waitNote(withdrawal: BalanceWithdrawal | null) {
   if (withdrawal?.status !== "sending") return null;
   switch (withdrawal.wait) {
     case "quota":
@@ -199,11 +191,11 @@ function waitNote(withdrawal: BalanceWithdrawal | null) {
         ? `${clockLabel(withdrawal.resumeAt)} 后继续发`
         : "0 点后继续发";
     case "funds":
-      return "站长补足 LDC 后继续发";
+      return "等站长补足 LDC";
     case "credentials":
-      return "密钥检查通过后继续发";
+      return "等本站检查密钥";
     case "attention":
-      return "站长会核对";
+      return "等站长核对";
     default:
       return null;
   }

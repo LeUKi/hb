@@ -792,6 +792,25 @@ test.describe("🐟额", () => {
           createdAt: Date.now() - 90_000,
           topup: topup({ flag: "mismatch" }),
         },
+        {
+          type: "checkout",
+          createdAt: Date.now() - 100_000,
+          checkout: {
+            id: "77777777-8888-4777-8666-555555555555",
+            direction: "out",
+            counterpart: friend,
+            amountMinor: 10_000,
+            remark: "键盘的钱",
+            status: "paid",
+            mismatch: false,
+            businessNo: "hb.lafi.sh_tr_0123456789abcdef0123456789abcdef",
+            externalOrderId: "credit_1",
+            createdAt: Date.now() - 100_000,
+            payableUntil: Date.now(),
+            paidAt: Date.now() - 80_000,
+            lastCheckedAt: Date.now() - 80_000,
+          },
+        },
       ],
     });
     await openApp(page, "/balance?filter=all");
@@ -812,6 +831,13 @@ test.describe("🐟额", () => {
     await expect(page.getByRole("link", { name: /^转入/ })).toContainText(
       "核对中",
     );
+    // Whose, and what for; that it was not 🐟额 stands by the time, whole.
+    const cashier = page.getByRole("link", { name: /^付到收银台/ });
+    await expect(cashier.getByText("@Friend · 键盘的钱")).toBeVisible();
+    await expect(
+      cashier.getByText("不经过🐟额", { exact: true }),
+    ).toBeVisible();
+    await expect(cashier).toContainText("−100.00 LDC");
   });
 
   test("转账详情：编号写在地址里，后退关掉；打赏写着留言，去我的打赏；没有备注就不写", async ({
@@ -2064,10 +2090,17 @@ test.describe("🐟额", () => {
   }) => {
     await mockSession(page, { ...viewer, balance: true, balancePlus: true });
     await mockBalance(page, { withdraw: true });
-    await page.route(`**/api/me/balance/topups/${topupId}/check`, (route) =>
-      route.fulfill({
-        json: { topup: topup({ status: "unpaid", lastCheckedAt: Date.now() }) },
-      }),
+    let answered = Promise.resolve();
+    await page.route(
+      `**/api/me/balance/topups/${topupId}/check`,
+      async (route) => {
+        await answered;
+        await route.fulfill({
+          json: {
+            topup: topup({ status: "unpaid", lastCheckedAt: Date.now() }),
+          },
+        });
+      },
     );
     const failed = withdrawal({
       status: "failed",
@@ -2084,6 +2117,14 @@ test.describe("🐟额", () => {
         "没有查到这笔转入。在 Credit 站付过的，点重新查询；没付过的，重新转入一笔就行。",
       ),
     ).toBeVisible();
+    let answer = () => {};
+    answered = new Promise((done) => {
+      answer = done;
+    });
+    await page.getByRole("button", { name: "重新查询" }).click();
+    await expect(page.getByRole("button", { name: "正在查询…" })).toBeVisible();
+    answer();
+    await expect(page.getByRole("button", { name: "重新查询" })).toBeVisible();
     await page.getByRole("button", { name: "重新转入" }).click();
     const into = page.getByRole("dialog", { name: "转入🐟额" });
     await expect(into.getByLabel("到账")).toHaveValue("100.00");

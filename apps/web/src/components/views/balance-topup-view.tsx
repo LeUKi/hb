@@ -96,11 +96,14 @@ function Topup({ user, id }: { user: SessionUser; id: string }) {
           />
           <Panel className="flex flex-col gap-4 p-5">
             <div className="flex flex-wrap items-center justify-between gap-3">
-              {/* 未完成: nothing came in, so it reads as nothing, as in 明细. */}
+              {/* 未完成 or 核对中: nothing came in that is known of, so it
+                  reads as nothing, as in 明细. */}
               <p
                 className={cn(
                   "text-2xl font-semibold",
-                  topup.status === "unpaid" ? "text-ink-3" : "text-ink",
+                  topup.status === "unpaid" || mismatch
+                    ? "text-ink-3"
+                    : "text-ink",
                 )}
               >
                 <Fish minor={topup.creditMinor} signed arrive />
@@ -170,7 +173,7 @@ function Topup({ user, id }: { user: SessionUser; id: string }) {
                         query.isFetching ? "motion-safe:animate-spin" : ""
                       }
                     />
-                    重新查询
+                    {query.isFetching ? "正在查询…" : "重新查询"}
                   </Button>
                 )}
                 <RevealInline show={canAgain}>

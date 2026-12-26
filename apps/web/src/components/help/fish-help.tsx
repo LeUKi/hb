@@ -104,7 +104,7 @@ export const fishChaptersOf = (topupOpen: boolean): HelpChapter[] => [
             </p>
             <p>
               转出不用审核，排队自动发放，通常几秒内就发出。平台当天的额度用完时，顺延到第二天
-              0 点后接着发，这笔转出的页面上写着在等什么。
+              0 点后继续发，这笔转出的页面上写着在等什么。
             </p>
             <p>本站不收费，Credit 站可能会收取分发费。</p>
           </>
@@ -129,7 +129,7 @@ export const fishChaptersOf = (topupOpen: boolean): HelpChapter[] => [
             </p>
             <p>
               一直是“发放中”的，页面上写着在等什么，比如平台当天的额度用完、平台账户的
-              LDC 暂时不够。等到了会自己接着发，不用重新申请。
+              LDC 暂时不够。等到了会自己继续发，不用重新申请。
             </p>
           </>
         ),
@@ -298,8 +298,8 @@ export const fishChaptersOf = (topupOpen: boolean): HelpChapter[] => [
               </li>
             </ul>
             <p>
-              转出去不能撤回。要退只能请对方转回来，对方也开通了🐟额 PLUS
-              才转得了。备注对方看得到。
+              转出去不能撤回。要退只能请对方转回来，对方也要开通🐟额 PLUS
+              才能转账。备注对方看得到。
             </p>
           </>
         ),

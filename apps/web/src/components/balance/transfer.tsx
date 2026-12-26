@@ -33,7 +33,7 @@ import {
 } from "../../lib/balance";
 import { cn } from "../../lib/cn";
 import { goldWhenSeen } from "../../lib/gold";
-import { clockSeconds, fullTime } from "../../lib/roster-time";
+import { clockLabel, clockSeconds, fullTime } from "../../lib/roster-time";
 import type { SessionUser } from "../../lib/session";
 import { MoneyRow, RowIcon } from "../page/money-row";
 import { ListSkeleton, ResultError } from "../page/page-state";
@@ -51,12 +51,13 @@ import { StatusChip } from "../ui/status-chip";
 import { useSettled } from "../views/admin/admin-frame";
 import { AvailableLine } from "./available-line";
 import { DoneDisc } from "./order-mark";
+import { Handle, Parts } from "./parts";
 import { PlusBadge } from "./plus";
 import {
   checkoutState,
   typedMinor,
+  waitNote,
   withdrawalWaitText,
-  withdrawalWhen,
 } from "./states";
 
 // 转账 (docs/balance-design.md §16): from 🐟额 to someone who has been
@@ -109,7 +110,8 @@ export function CheckoutReceipts({ minor }: { minor: number | null }) {
 
 /**
  * A 转账 to 对方的收银台 in its payer's 明细: it opens its own page. Said
- * there that it is LDC of theirs, never 🐟额's.
+ * beside its time, where nothing cuts it short, that it is LDC of theirs
+ * and never 🐟额's.
  */
 export function CheckoutRow({ checkout }: { checkout: BalanceCheckout }) {
   const navigate = useNavigate();
@@ -118,10 +120,9 @@ export function CheckoutRow({ checkout }: { checkout: BalanceCheckout }) {
     <MoneyRow
       lead={<PartyAvatar party={counterpart} />}
       title="付到收银台"
-      line={[`@${counterpart.username}`, "不经过🐟额", checkout.remark]
-        .filter(Boolean)
-        .join(" · ")}
+      line={<PartyLine party={counterpart} note={checkout.remark} />}
       at={checkout.createdAt}
+      when={<Parts of={[clockLabel(checkout.createdAt), "不经过🐟额"]} />}
       amount={`−${fishText(checkout.amountMinor)} LDC`}
       amountTone={checkout.status === "paid" ? "ink" : "quiet"}
       status={checkoutState(checkout)}
@@ -138,6 +139,22 @@ export function CheckoutRow({ checkout }: { checkout: BalanceCheckout }) {
 
 function PartyAvatar({ party }: { party: BalanceTransferParty }) {
   return <Avatar name={party.displayName} src={party.avatarUrl} size={36} />;
+}
+
+/** Who it was with, then the 备注 or what was bought. */
+function PartyLine({
+  party,
+  note,
+}: {
+  party: BalanceTransferParty;
+  note?: string | null;
+}) {
+  return (
+    <>
+      <Handle username={party.username} />
+      {note && ` · ${note}`}
+    </>
+  );
 }
 
 /**
@@ -166,8 +183,7 @@ export function TransferRow({
   onOpen: (id: string) => void;
 }) {
   const out = transfer.direction === "out";
-  const who = `@${transfer.counterpart.username}`;
-  const when = withdrawalWhen(transfer.createdAt, transfer.withdrawal);
+  const { counterpart } = transfer;
   return (
     <MoneyRow
       lead={
@@ -176,23 +192,43 @@ export function TransferRow({
         ) : transfer.purpose === "share_pack" ? (
           <RowIcon icon={Package} />
         ) : (
-          <PartyAvatar party={transfer.counterpart} />
+          <PartyAvatar party={counterpart} />
         )
       }
-      title={transferTitle(transfer)}
+      title={
+        out && transfer.destination === "credit" ? (
+          // Where it went is what tells it: on to a second line in a narrow
+          // row, never cut short.
+          <span className="whitespace-normal">
+            转账到 <span className="inline-block">Credit 账户</span>
+          </span>
+        ) : (
+          transferTitle(transfer)
+        )
+      }
       line={
-        transfer.purpose === "tip"
-          ? who
-          : transfer.purpose === "share_pack"
-            ? // Bought from the site: whose account it went to says nothing.
-              [out ? undefined : who, packShares(transfer)]
-                .filter(Boolean)
-                .join(" · ")
-            : [who, transfer.remark].filter(Boolean).join(" · ")
+        transfer.purpose === "tip" ? (
+          <PartyLine party={counterpart} />
+        ) : transfer.purpose === "share_pack" ? (
+          // Bought from the site: whose account it went to says nothing.
+          out ? (
+            packShares(transfer)
+          ) : (
+            <PartyLine party={counterpart} note={packShares(transfer)} />
+          )
+        ) : (
+          <PartyLine party={counterpart} note={transfer.remark} />
+        )
       }
       at={transfer.createdAt}
       when={
-        transfer.apiKeyName ? `${when} · 密钥「${transfer.apiKeyName}」` : when
+        <Parts
+          of={[
+            clockLabel(transfer.createdAt),
+            waitNote(transfer.withdrawal),
+            transfer.apiKeyName && `密钥「${transfer.apiKeyName}」`,
+          ]}
+        />
       }
       amount={
         <Fish
@@ -626,7 +662,7 @@ export function TransferDialog({
                       {
                         value: "credit",
                         title: "对方的 Credit 账户",
-                        description: "排队发，可能收费",
+                        description: "排队发放，可能收费",
                         disabled: creditBlock !== null,
                       },
                     ]}
@@ -977,9 +1013,12 @@ function transferLines(transfer: BalanceTransferDetail) {
             size={20}
           />
           {/* A long name wraps beside the face, not under it. */}
-          <span className="min-w-0">
-            {transfer.counterpart.displayName} @{transfer.counterpart.username}{" "}
-            <span className="ml-1 text-xs whitespace-nowrap text-ink-3">
+          <span className="flex min-w-0 flex-wrap items-baseline gap-x-2">
+            <span className="min-w-0">
+              {transfer.counterpart.displayName} @
+              {transfer.counterpart.username}
+            </span>
+            <span className="text-xs whitespace-nowrap text-ink-3">
               数字 ID {transfer.counterpart.userId}
             </span>
           </span>
@@ -1018,7 +1057,7 @@ function transferLines(transfer: BalanceTransferDetail) {
           )}
           {transfer.status === "not_sent" && (
             <span className="text-xs text-ink-3">
-              发放失败，🐟 已退回你的🐟额。
+              🐟 已退回你的🐟额。
               {transfer.withdrawal?.failure
                 ? notSentText[transfer.withdrawal.failure]
                 : ""}

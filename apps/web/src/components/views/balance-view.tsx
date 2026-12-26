@@ -6,7 +6,7 @@ import {
 import { useNavigate } from "@tanstack/react-router";
 import { ChevronRight } from "lucide-react";
 import { AnimatePresence } from "motion/react";
-import { type ReactNode, useId, useRef, useState } from "react";
+import { useId, useRef, useState } from "react";
 import { ActivityRequestError, failureText } from "../../lib/activities";
 import {
   type BalanceFilter,
@@ -89,14 +89,21 @@ function NoteLink({
   /** To another page: a real link. Without it, a place on this one. */
   href?: string;
   onGo: () => void;
-  children: ReactNode;
+  children: string;
 }) {
   const className =
-    "-my-1.5 inline-flex items-center gap-0.5 py-1.5 text-left transition-colors hover:text-ink";
+    "-my-1.5 inline-block py-1.5 text-left transition-colors hover:text-ink";
   const body = (
     <>
-      {children}
-      <ChevronRight className="size-3.5 shrink-0" aria-hidden="true" />
+      {children.slice(0, -4)}
+      {/* In a narrow column the arrow goes down with the last words. */}
+      <span className="whitespace-nowrap">
+        {children.slice(-4)}
+        <ChevronRight
+          className="ml-0.5 inline size-3.5 align-[-0.2em]"
+          aria-hidden="true"
+        />
+      </span>
     </>
   );
   return href ? (
@@ -360,7 +367,9 @@ function Balance({ user }: { user: SessionUser }) {
                             {summary.account.scheduledMinor > 0 && (
                               <span className="block">
                                 含定时开放的{" "}
-                                {fishText(summary.account.scheduledMinor)} 🐟
+                                <span className="whitespace-nowrap">
+                                  {fishText(summary.account.scheduledMinor)} 🐟
+                                </span>
                               </span>
                             )}
                           </>
@@ -409,9 +418,16 @@ function Balance({ user }: { user: SessionUser }) {
                 </MoreLink>
               }
             >
-              {pendingTopup
-                ? `有 1 笔转入还没到账：${fishText(pendingTopup.creditMinor)} 🐟，${clockLabel(pendingTopup.createdAt)} 下单。`
-                : `有 ${summary.openTopups} 笔转入还没到账。`}
+              {pendingTopup ? (
+                <>
+                  有 1 笔转入还没到账：{fishText(pendingTopup.creditMinor)} 🐟，
+                  <span className="inline-block">
+                    {clockLabel(pendingTopup.createdAt)} 下单。
+                  </span>
+                </>
+              ) : (
+                `有 ${summary.openTopups} 笔转入还没到账。`
+              )}
             </Callout>
           </Reveal>
           {/* Above 明细: the list loads on as it is scrolled, never ending. */}

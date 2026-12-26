@@ -29,6 +29,7 @@ import { useArrivingRows } from "../ui/first-show";
 import { fishText } from "../ui/fish";
 import { MorphLabel } from "../ui/morph-label";
 import { Reveal, Swap } from "../ui/reveal";
+import { Parts } from "./parts";
 import { PlusBadge } from "./plus";
 import { typedMinor } from "./states";
 import { TransferDetailDialog, TransferRow } from "./transfer";
@@ -72,15 +73,18 @@ function KeyRow({
         </span>
       }
       when={
-        active
-          ? `${limitLine(apiKey)} · ${
+        active ? (
+          <Parts
+            of={[
+              limitLine(apiKey),
               apiKey.lastTransferAt
                 ? `上次转账 ${clockLabel(apiKey.lastTransferAt)}`
-                : "还没用它转过"
-            }`
-          : apiKey.revokedAt
-            ? `${clockLabel(apiKey.revokedAt)} 停用`
-            : undefined
+                : "还没用它转过",
+            ]}
+          />
+        ) : apiKey.revokedAt ? (
+          `${clockLabel(apiKey.revokedAt)} 停用`
+        ) : undefined
       }
       // The page lists the working ones alone: no word for them.
       status={
@@ -138,15 +142,27 @@ function keysSummary(keys: BalanceApiKey[]) {
   const byAdmin = keys.filter((key) => key.status === "admin_revoked").length;
   const today = active.reduce((sum, key) => sum + key.usedTodayMinor, 0);
   if (keys.length === 0) return "接入网站或程序时用，还没有密钥";
-  return [
-    active.length > 0
-      ? `${active.length} 个有效 · 今天已转 ${fishText(today)} 🐟`
-      : `没有有效的密钥，已停用 ${keys.length} 个`,
-    // The 站长 stopped one: not to be missed behind a row.
-    byAdmin > 0 && `${byAdmin} 个由站长停用`,
-  ]
-    .filter(Boolean)
-    .join(active.length > 0 ? " · " : "，");
+  // The 站长 stopped one: not to be missed behind a row.
+  if (active.length === 0)
+    return (
+      <>
+        没有有效的密钥，已停用 {keys.length} 个
+        {byAdmin > 0 && (
+          <>
+            ，<span className="inline-block">其中 {byAdmin} 个由站长停用</span>
+          </>
+        )}
+      </>
+    );
+  return (
+    <Parts
+      of={[
+        `${active.length} 个有效`,
+        `今天已转 ${fishText(today)} 🐟`,
+        byAdmin > 0 && `${byAdmin} 个由站长停用`,
+      ]}
+    />
+  );
 }
 
 /**
@@ -193,7 +209,7 @@ export function ApiKeysPage({ user }: { user: SessionUser }) {
                 接入网站或程序时用，用法见
                 <Link
                   to="/help/api"
-                  className="text-accent-ink hover:underline"
+                  className="whitespace-nowrap text-accent-ink hover:underline"
                 >
                   接口说明
                 </Link>
@@ -694,7 +710,7 @@ function KeyDialog({
                   ["近 7 天", sum(totals.week)],
                   ["全部", sum(totals.all)],
                   [
-                    "最近一次转账",
+                    "上次转账",
                     key.lastTransferAt
                       ? `${clockSeconds(key.lastTransferAt)}${key.lastTransferIp ? `，来自 ${key.lastTransferIp}` : ""}`
                       : "还没用它转过",

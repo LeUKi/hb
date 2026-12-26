@@ -3,14 +3,16 @@ import { useNavigate } from "@tanstack/react-router";
 import { ArrowDownToLine, ArrowUpFromLine, Gift, PenLine } from "lucide-react";
 import { activityPath } from "../../lib/activity-route";
 import type { BalanceRecord } from "../../lib/balance";
+import { clockLabel } from "../../lib/roster-time";
 import { useOmniboxController } from "../omnibox/use-omnibox-controller";
 import { MoneyRow, RowIcon } from "../page/money-row";
 import { Fish } from "../ui/fish";
+import { Handle, Parts } from "./parts";
 import {
   topupState,
+  waitNote,
   withdrawalStatusText,
   withdrawalStatusTone,
-  withdrawalWhen,
 } from "./states";
 import { CheckoutRow, TransferRow } from "./transfer";
 
@@ -89,10 +91,14 @@ function WithdrawalRow({ withdrawal }: { withdrawal: BalanceWithdrawal }) {
       // 验证 LINUX DO Credit 账户: the 站长's 0.01 to someone.
       title={withdrawal.verification ? "验证 Credit 账户" : "转出"}
       line={
-        withdrawal.verification ? `@${withdrawal.recipientUsername}` : undefined
+        withdrawal.verification ? (
+          <Handle username={withdrawal.recipientUsername} />
+        ) : undefined
       }
       at={withdrawal.createdAt}
-      when={withdrawalWhen(withdrawal.createdAt, withdrawal)}
+      when={
+        <Parts of={[clockLabel(withdrawal.createdAt), waitNote(withdrawal)]} />
+      }
       amount={<Fish minor={-withdrawal.debitMinor} signed />}
       amountTone={withdrawal.status === "sent" ? "ink" : "quiet"}
       status={{
