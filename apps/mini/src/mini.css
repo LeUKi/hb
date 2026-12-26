@@ -78,23 +78,72 @@ html[data-hold-scroll] {
     max-width: 40rem;
     padding: 1.25rem 1.75rem 2rem;
   }
-  .hb-mini-sheet {
+  .hb-mini-place {
     max-width: 48rem;
   }
-  .hb-mini-sheet,
+  .hb-mini-place,
   .hb-mini-page {
     margin: 1.5rem auto;
+  }
+  /* The 红包's surface is apart from its page: the red that grows into the
+     page goes between the two (stage.tsx). */
+  .hb-mini-panel,
+  .hb-mini-page {
     background: color-mix(in srgb, var(--color-white) 55%, transparent);
-    border-radius: 28px;
     box-shadow: inset 0 0 0 1px var(--color-line);
+  }
+  .hb-mini-panel,
+  .hb-mini-sheet,
+  .hb-mini-page {
+    --fly-corner: 28px;
+    border-radius: var(--fly-corner);
     overflow: clip;
   }
   @supports (corner-shape: superellipse(2)) {
+    .hb-mini-panel,
     .hb-mini-sheet,
     .hb-mini-page {
-      border-radius: 50.4px;
+      --fly-corner: 50.4px;
       corner-shape: superellipse(1.965);
     }
+  }
+}
+.hb-mini-panel {
+  position: absolute;
+  inset: 0;
+}
+
+/* The app's pages, one on another (stage.tsx). */
+.hb-mini-stage {
+  position: relative;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+}
+.hb-mini-stage[data-moving] {
+  overflow: clip;
+}
+.hb-mini-layer {
+  grid-area: 1 / 1;
+  min-width: 0;
+  outline: none;
+}
+/* Kept as it is, but for its height. Not display: none, which would play
+   what comes up as it first shows (.arrive) at every return. */
+.hb-mini-layer[data-out] {
+  position: absolute;
+  inset: 0 0 auto;
+  height: 0;
+  overflow: clip;
+  visibility: hidden;
+}
+.hb-mini-stage[data-moving="slide"] > [data-upper] {
+  background: var(--mini-page);
+  box-shadow: -10px 0 30px -10px rgb(60 0 10 / 0.18);
+}
+/* As its corners are drawn on the card and on the page. */
+@supports (corner-shape: superellipse(2)) {
+  .hb-mini .hb-flight-window {
+    corner-shape: superellipse(1.965);
   }
 }
 
@@ -217,6 +266,10 @@ html[data-hold-scroll] {
     0 3px 0 0 var(--color-cover-rim),
     0 18px 30px -14px rgb(0 0 0 / 0.7);
 }
+/* While its red is on its way (card-flight.ts), nothing of it. */
+:root[data-mode="dark"] [data-flown] .hb-cover {
+  box-shadow: none;
+}
 /* The lacquer draws its own metal rim and drop (.hb-code::after); a flat
    gold band over it stayed gold once ended (sweep 2026-11-21). */
 :root[data-mode="dark"] .hb-code .hb-cover {
@@ -245,11 +298,24 @@ html[data-hold-scroll] {
 /* The home's 红包 (home.tsx): 红包站's card cover without its paper, so no
    curve and no rim to it, only a lit top edge. */
 .hb-mini .hb-strip {
+  --fly-corner: 20px;
   /* The site's red ring is lost on red. */
   --focus-ring-color: var(--color-cream);
   --focus-band-color: transparent;
   border-radius: 0;
   box-shadow: inset 0 1px 0 rgb(255 255 255 / 0.16);
+}
+/* Where 点开 begins on a row (joined-row.tsx): its small envelope. */
+.hb-mini [data-fly="red"] {
+  --fly-corner: 7px;
+}
+@supports (corner-shape: superellipse(2)) {
+  .hb-mini .hb-strip {
+    --fly-corner: 36px;
+  }
+  .hb-mini [data-fly="red"] {
+    --fly-corner: 12.6px;
+  }
 }
 /* Not open yet: its seal is grey, as an ended one's is on 红包站. */
 .hb-mini .hb-strip .hb-seal-muted {

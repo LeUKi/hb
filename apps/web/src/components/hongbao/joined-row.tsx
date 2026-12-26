@@ -15,7 +15,8 @@ export function JoinedRowButton({
   dense = false,
 }: {
   item: JoinedRecord;
-  onOpen: () => void;
+  /** With the row pressed: its envelope grows into the page (card-flight.ts). */
+  onOpen: (row: HTMLElement) => void;
   /** Two lines, for a short list among others (the 社区小程序's home). */
   dense?: boolean;
 }) {
@@ -51,12 +52,22 @@ export function JoinedRowButton({
       <Squircle radius={radius.row}>
         <button
           type="button"
-          onClick={onOpen}
-          className="flex h-16 w-full items-center gap-3 px-2 text-left transition-colors hover:bg-fill-2"
+          onClick={(event) => onOpen(event.currentTarget)}
+          className="press flex h-16 w-full items-center gap-3 px-2 text-left hover:bg-fill-2"
+          data-fly-card={item.activityId}
         >
-          <MiniEnvelope ended={item.ended} code={item.code} size="sm" />
+          <span
+            className="flex shrink-0"
+            data-fly="red"
+            data-ended={item.ended || undefined}
+          >
+            <MiniEnvelope ended={item.ended} code={item.code} size="sm" />
+          </span>
           <span className="grid min-w-0 flex-1 gap-0.5">
-            <span className="truncate text-base font-medium text-ink">
+            <span
+              className="truncate text-base font-medium text-ink"
+              data-fly="title"
+            >
               {item.title}
             </span>
             <span className="truncate text-xs text-ink-3">
@@ -87,7 +98,7 @@ export function JoinedRowButton({
     <Squircle radius={radius.row}>
       <button
         type="button"
-        onClick={onOpen}
+        onClick={(event) => onOpen(event.currentTarget)}
         className="flex w-full items-center gap-3.5 p-3 text-left transition-colors hover:bg-fill-2"
       >
         <MiniEnvelope ended={item.ended} code={item.code} />

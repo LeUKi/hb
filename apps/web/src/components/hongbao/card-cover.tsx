@@ -1,4 +1,4 @@
-import { useLayoutEffect, useRef } from "react";
+import { type CSSProperties, useLayoutEffect, useRef } from "react";
 import { cn } from "../../lib/cn";
 import { rosterOf } from "../../lib/hongbao";
 import type { SquareRecord } from "../../lib/records";
@@ -21,7 +21,14 @@ const nothing = () => {};
  * (card-flight.ts) and no skeleton comes between. Only looked at: nothing
  * in it can be pressed or read out until the page is there.
  */
-export function CardCover({ record }: { record: SquareRecord }) {
+export function CardCover({
+  record,
+  sizes,
+}: {
+  record: SquareRecord;
+  /** The cover's sizes, unless they are 红包站's own (the 社区小程序's). */
+  sizes?: CSSProperties;
+}) {
   const { activity, view, joined } = record;
   const { compact } = useWindowInfo();
   const article = useRef<HTMLDivElement>(null);
@@ -45,7 +52,7 @@ export function CardCover({ record }: { record: SquareRecord }) {
         inert
         aria-hidden="true"
         className="relative flex min-h-full flex-col"
-        style={sizeVars(compact)}
+        style={sizes ?? sizeVars(compact)}
         data-fly-page={activity.id}
         data-stand-in=""
       >
@@ -56,6 +63,7 @@ export function CardCover({ record }: { record: SquareRecord }) {
             // 代码判定红包: 黑漆描金 (05 §14).
             activity.mode === "code" && "hb-code",
           )}
+          data-cover={joined ? "small" : "big"}
           data-hb-part="hero"
         >
           <div className="hb-cover relative" data-hb-part="cover">

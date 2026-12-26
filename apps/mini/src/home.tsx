@@ -3,6 +3,7 @@ import { useQuery } from "@tanstack/react-query";
 import { useAtomValue } from "jotai";
 import { ExternalLink, RotateCcw } from "lucide-react";
 import { type ReactNode, useEffect, useState } from "react";
+import { liftCard } from "../../web/src/components/hongbao/card-flight";
 import {
   cardSeal,
   quantityLine,
@@ -36,7 +37,7 @@ import { useHomeShape } from "./home-shape";
 import { fullLink, OpenLink, useSiteLink } from "./open-link";
 import type { MiniSdk } from "./sdk";
 import { sendingAtom } from "./send-state";
-import { CardDetail, MyTips, useTipsHome } from "./tips";
+import { MyTips, useTipsHome } from "./tips";
 
 // The app's own page (docs/mini-app-design.md §12): on a wide frame a main
 // column, what can be claimed now and what one claimed, and beside it a
@@ -46,6 +47,9 @@ import { CardDetail, MyTips, useTipsHome } from "./tips";
 // Only what is above can move what is below as it comes in: 发红包 is first
 // and there from the first frame, 小程序通知 (there or not) is last, and 公告
 // comes with the lists under it.
+//
+// It stays while a page opened from it is over it (stage.tsx): its parts come
+// up in turn once, and Back finds it as it was left.
 
 /** The lists wait this long for a 公告 to come with them, no longer. */
 const BOARD_WAIT_MS = 1_500;
@@ -111,7 +115,8 @@ function SquareStrip({
   own: boolean;
   onOpen: () => void;
 }) {
-  const { activity, view, mine } = squareRecordOf(card, null);
+  const record = squareRecordOf(card, null);
+  const { activity, view, mine } = record;
   const { glyph } = cardSeal(activity, view);
   // 即将开放 (scheduled-opening §7): a draft timed to open.
   const opening = activity.draft ? activity.scheduledOpenAt : undefined;
@@ -126,54 +131,67 @@ function SquareStrip({
       ? `还剩 ${amountText(view.quantity.left, activity.unit)}`
       : quantityLine(activity, view);
   return (
-    <Squircle radius={radius.card}>
-      <button
-        type="button"
-        onClick={onOpen}
-        className={cn(
-          "hb-card-cover hb-strip press lift flex h-29 w-full items-center gap-3 px-4 text-left",
-          activity.mode === "code" && "hb-code",
-        )}
-      >
-        <span className="grid min-w-0 flex-1 text-xs text-cream-2">
-          <span className="flex h-5 min-w-0 items-center gap-1.5">
-            <Avatar
-              name={activity.author.displayName}
-              src={activity.author.avatarUrl}
-              size={18}
-            />
-            <span className="truncate">{activity.author.displayName}</span>
-            {tags.map((tag) => (
-              <Squircle key={tag} radius={6}>
-                <span className="hb-chip-red shrink-0 px-1.5 leading-5">
-                  {tag}
-                </span>
-              </Squircle>
-            ))}
-          </span>
-          <span className="hb-cover-title mt-0.5 mb-1 truncate text-lg leading-7 font-semibold text-cream">
-            <EmojiText text={activity.title} />
-          </span>
-          <span className="truncate">{activity.rewardSummary}</span>
-          <span className="truncate">
-            {opening !== undefined
-              ? `${openingLabel(opening)} 开放`
-              : `${left} · ${activity.mode === "timed_draw" ? "开奖" : "截止"} ${clockLabel(view.deadlineAt)}`}
-          </span>
-        </span>
-        <span
-          aria-hidden="true"
+    // What of it goes on to its page is named (card-flight.ts).
+    <div data-fly-card={activity.id}>
+      <Squircle radius={radius.card}>
+        <button
+          type="button"
+          onClick={(event) => {
+            liftCard(event.currentTarget.closest("[data-fly-card]"), record);
+            onOpen();
+          }}
           className={cn(
-            "hb-card-seal relative grid size-11 shrink-0 place-items-center rounded-full font-bold",
-            Array.from(glyph).length > 1 ? "text-[11px]" : "text-base",
-            // Not yet to be pressed.
-            opening !== undefined && "hb-seal-muted",
+            "hb-card-cover hb-strip press lift flex h-29 w-full items-center gap-3 px-4 text-left",
+            activity.mode === "code" && "hb-code",
           )}
         >
-          {glyph}
-        </span>
-      </button>
-    </Squircle>
+          <span className="grid min-w-0 flex-1 text-xs text-cream-2">
+            <span className="flex h-5 min-w-0 items-center gap-1.5">
+              <span className="inline-flex shrink-0" data-fly="avatar">
+                <Avatar
+                  name={activity.author.displayName}
+                  src={activity.author.avatarUrl}
+                  size={18}
+                />
+              </span>
+              <span className="truncate" data-fly="name">
+                {activity.author.displayName}
+              </span>
+              {tags.map((tag) => (
+                <Squircle key={tag} radius={6}>
+                  <span className="hb-chip-red shrink-0 px-1.5 leading-5">
+                    {tag}
+                  </span>
+                </Squircle>
+              ))}
+            </span>
+            <span
+              className="hb-cover-title mt-0.5 mb-1 truncate text-lg leading-7 font-semibold text-cream"
+              data-fly="title"
+            >
+              <EmojiText text={activity.title} />
+            </span>
+            <span className="truncate">{activity.rewardSummary}</span>
+            <span className="truncate">
+              {opening !== undefined
+                ? `${openingLabel(opening)} 开放`
+                : `${left} · ${activity.mode === "timed_draw" ? "开奖" : "截止"} ${clockLabel(view.deadlineAt)}`}
+            </span>
+          </span>
+          <span
+            aria-hidden="true"
+            className={cn(
+              "hb-card-seal relative grid size-11 shrink-0 place-items-center rounded-full font-bold",
+              Array.from(glyph).length > 1 ? "text-[11px]" : "text-base",
+              // Not yet to be pressed.
+              opening !== undefined && "hb-seal-muted",
+            )}
+          >
+            {glyph}
+          </span>
+        </button>
+      </Squircle>
+    </div>
   );
 }
 
@@ -204,7 +222,7 @@ function Square({
       aside={<OpenLink sdk={sdk} to="/square" label="查看全部" aside />}
     >
       {cards?.length ? (
-        <div className={grid}>
+        <div className={cn(grid, "arrive-rows")}>
           {cards.map((card) => (
             <SquareStrip
               key={card.id}
@@ -261,14 +279,18 @@ function Joined({
       }
     >
       {joined?.items.length ? (
-        <div className={rowsClass}>
+        <div className={cn(rowsClass, "arrive-rows")}>
           {joined.items.map(joinedRecordOf).map((item) => (
-            <JoinedRowButton
-              key={item.key}
-              item={item}
-              dense
-              onOpen={() => onOpen(item.activityId)}
-            />
+            <div key={item.key}>
+              <JoinedRowButton
+                item={item}
+                dense
+                onOpen={(row) => {
+                  liftCard(row, item.activityId);
+                  onOpen(item.activityId);
+                }}
+              />
+            </div>
           ))}
         </div>
       ) : joined ? (
@@ -290,6 +312,7 @@ export function Home({
   sdk,
   guest,
   onOpen,
+  onTip,
   onSend,
   onTest,
 }: {
@@ -297,6 +320,8 @@ export function Home({
   /** In place of it all for someone not signed in to the 社区. */
   guest: ReactNode;
   onOpen: (id: string) => void;
+  /** One of their 打赏卡, by its code. */
+  onTip: (code: string) => void;
   onSend: () => void;
   onTest: () => void;
 }) {
@@ -304,7 +329,7 @@ export function Home({
   const home = useQuery({
     queryKey: ["mini-home"],
     queryFn: () => readHome(sdk),
-    // Back from a 红包 a moment later: as it was.
+    // Back from a 红包 a moment later: as it was (app.tsx reads it again).
     staleTime: 15_000,
   });
   const tips = useTipsHome(sdk);
@@ -327,8 +352,6 @@ export function Home({
       () => setName(null),
     );
   }, [sdk]);
-  /** The 打赏卡 opened, by its code. */
-  const [tipCode, setTipCode] = useState<string | null>(null);
   // One sent from here and not known yet to be out: asked about there only.
   const sending = useAtomValue(sendingAtom);
   const [waited, setWaited] = useState(false);
@@ -338,26 +361,12 @@ export function Home({
   }, []);
 
   if (name === null) return <>{guest}</>;
-  const showTip = (code: string | null) => {
-    setTipCode(code);
-    window.scrollTo(0, 0);
-  };
-  const card = tips.data?.cards.find(({ code }) => code === tipCode);
-  if (card)
-    return (
-      <CardDetail
-        sdk={sdk}
-        card={card}
-        recent={tips.data?.recent[card.code] ?? []}
-        onBack={() => showTip(null)}
-      />
-    );
   const { extras } = source;
   const lists = source.settled || waited ? home.data : undefined;
   // As it was last time until the lists are in, and then as it is now.
   const board = (lists && extras ? extras : shape).board;
   return (
-    <div className="mx-auto grid max-w-[42rem] gap-3 px-3 pt-3 pb-6 @wide/window:gap-4 @wide/window:px-4 @wide/window:pt-5 @roomy/window:max-w-[67rem] @roomy/window:grid-cols-[minmax(0,1fr)_20.5rem] @roomy/window:grid-rows-[auto_1fr] @roomy/window:px-6 @roomy/window:pt-6">
+    <div className="arrive mx-auto grid max-w-[42rem] gap-3 px-3 pt-3 pb-6 @wide/window:gap-4 @wide/window:px-4 @wide/window:pt-5 @roomy/window:max-w-[67rem] @roomy/window:grid-cols-[minmax(0,1fr)_20.5rem] @roomy/window:grid-rows-[auto_1fr] @roomy/window:px-6 @roomy/window:pt-6">
       <div className="@roomy/window:col-start-2">
         <Send
           sdk={sdk}
@@ -402,7 +411,7 @@ export function Home({
         )}
       </div>
       <div className="grid content-start gap-3 @wide/window:gap-4 @roomy/window:col-start-2">
-        <MyTips sdk={sdk} tips={tips} expected={shape.tips} onOpen={showTip} />
+        <MyTips sdk={sdk} tips={tips} expected={shape.tips} onOpen={onTip} />
         <HomeNotices sdk={sdk} source={source} />
       </div>
       <footer className="grid justify-items-center gap-1 pt-4 @roomy/window:col-span-2">
