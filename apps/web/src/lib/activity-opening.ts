@@ -5,6 +5,7 @@ import { api } from "../api";
 import {
   ActivityRequestError,
   activityKeys,
+  publicActivityQuery,
   readResponse,
   refused,
 } from "./activities";
@@ -113,6 +114,14 @@ export function useActivityOpening(userId: string, csrfToken: string) {
       await queryClient.invalidateQueries({
         queryKey: ["activity-public", activity.id],
       });
+      // Its page comes next: read before, its first frame is the 红包 and
+      // not a skeleton. Not waited for long.
+      await Promise.race([
+        queryClient.prefetchQuery(
+          publicActivityQuery(queryClient, activity.id, userId),
+        ),
+        new Promise((resolve) => window.setTimeout(resolve, 1200)),
+      ]);
       return opened;
     }
     try {

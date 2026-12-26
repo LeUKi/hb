@@ -271,21 +271,19 @@ export function nextPublicActivityReadGeneration(previous = 0) {
   return publicActivityReadGeneration;
 }
 
-export function usePublicActivity(
+/** The public read of a 红包, as its page asks for it. */
+export function publicActivityQuery(
+  client: QueryClient,
   id: string,
   userId: string | null,
-  enabled: boolean,
-  /**
-   * How often to read it again, from what was read last; false: not at all
-   * (pushed instead, or nothing left to change). Coming back to the page
-   * reads it again only while it polls.
-   */
-  poll: (activity: PublicActivity | undefined) => number | false = () => 5_000,
 ) {
-  const client = useQueryClient();
-  const query = useQuery({
+  return {
     queryKey: activityKeys.public(id, userId),
-    queryFn: async ({ signal }): Promise<PublicActivityDetail> => {
+    queryFn: async ({
+      signal,
+    }: {
+      signal: AbortSignal;
+    }): Promise<PublicActivityDetail> => {
       const result = await readResponse<{ activity: PublicActivity }>(
         await api.api.activities[":id"].$get(
           { param: { id } },
@@ -303,8 +301,25 @@ export function usePublicActivity(
         ),
       };
     },
-    enabled,
     retry: false,
+  };
+}
+
+export function usePublicActivity(
+  id: string,
+  userId: string | null,
+  enabled: boolean,
+  /**
+   * How often to read it again, from what was read last; false: not at all
+   * (pushed instead, or nothing left to change). Coming back to the page
+   * reads it again only while it polls.
+   */
+  poll: (activity: PublicActivity | undefined) => number | false = () => 5_000,
+) {
+  const client = useQueryClient();
+  const query = useQuery({
+    ...publicActivityQuery(client, id, userId),
+    enabled,
     refetchInterval: (query) =>
       enabled ? poll(query.state.data?.activity) : false,
     refetchIntervalInBackground: false,
