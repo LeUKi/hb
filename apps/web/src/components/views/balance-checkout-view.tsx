@@ -129,6 +129,7 @@ function Checkout({ user, id }: { user: SessionUser; id: string }) {
                 )}
                 {(checkout.status === "unpaid" || mismatch) && (
                   <Button
+                    variant={mismatch ? "secondary" : "primary"}
                     onClick={() => void query.refetch()}
                     aria-disabled={query.isFetching || undefined}
                   >

@@ -316,7 +316,8 @@ function Balance({ user }: { user: SessionUser }) {
               className={
                 summary.account.withdrawingMinor > 0 &&
                 summary.account.unclaimedMinor > 0
-                  ? "@wide/window:grid-cols-3"
+                  ? // On a phone the third takes the line, for its notes.
+                    "@wide/window:grid-cols-3 [&>:last-child]:col-span-2 @wide/window:[&>:last-child]:col-span-1"
                   : "@wide/window:grid-cols-2"
               }
               items={[

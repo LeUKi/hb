@@ -104,7 +104,7 @@ export function MoneyRow({
         )}
         {(when || at !== undefined) && (
           <span
-            className="text-xs text-ink-3 tabular-nums"
+            className="text-xs text-pretty text-ink-3 tabular-nums"
             title={at === undefined ? undefined : fullTime(at)}
           >
             {when ?? (at === undefined ? null : clockLabel(at))}

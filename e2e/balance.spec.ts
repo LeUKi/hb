@@ -802,7 +802,7 @@ test.describe("🐟额", () => {
     const tip = page.getByRole("button", { name: /^收到打赏/ });
     await expect(tip).toContainText("@Friend");
     await expect(tip).not.toContainText("打赏 ·");
-    const pack = page.getByRole("button", { name: /^买额度包 1,000 份/ });
+    const pack = page.getByRole("button", { name: /^买额度包 ?1,000 份/ });
     await expect(pack).toBeVisible();
     await expect(pack).not.toContainText("@Friend");
     // Credit 站 answered with an order that is not this one.
@@ -933,7 +933,7 @@ test.describe("🐟额", () => {
     const read = page.waitForRequest(/\/api\/me\/balance\?.*filter=topup/);
     await page.getByRole("link", { name: "去看" }).click();
     await read;
-    await expectPath(page, "/balance?filter=topup");
+    await expect(page).toHaveURL(/\/balance\?filter=topup$/);
   });
 
   test("转出中和发出未领写着是哪些，点得到；负数时说明原因；筛选下没有时换个筛选", async ({
@@ -959,14 +959,15 @@ test.describe("🐟额", () => {
       page.getByText("1 🐟 = 1 LDC，由本站托管。", { exact: true }),
     ).toBeVisible();
     await page.getByRole("button", { name: "看是哪几笔" }).click();
-    await expectPath(page, "/balance?filter=withdrawal");
-    await expect(page.getByText("没有转出记录")).toBeVisible();
-    await expect(page.getByText("换个筛选看看。")).toBeVisible();
+    await expect(page).toHaveURL(/\/balance\?filter=withdrawal$/);
+    // One fades in over the last one fading out.
+    await expect(page.getByText("没有转出记录").last()).toBeVisible();
+    await expect(page.getByText("换个筛选看看。").last()).toBeVisible();
     await page
       .getByRole("button", { name: "站长扣回时不够扣，之后收到的🐟会先补上" })
       .click();
-    await expectPath(page, "/balance?filter=adjustment");
-    await expect(page.getByText("没有补加或扣回的记录")).toBeVisible();
+    await expect(page).toHaveURL(/\/balance\?filter=adjustment$/);
+    await expect(page.getByText("没有补加或扣回的记录").last()).toBeVisible();
     await page.getByRole("link", { name: "红包结束后退回可用" }).click();
     await expectPath(page, "/history");
   });
@@ -1997,6 +1998,10 @@ test.describe("🐟额", () => {
           },
         }),
     );
+    // The button with the words, not the order row's icon.
+    const copyNumber = page
+      .getByRole("button")
+      .filter({ hasText: "复制本站业务号" });
     await openApp(page, `/balance/${topupId}`);
     await expect(
       page.getByText(
@@ -2005,9 +2010,7 @@ test.describe("🐟额", () => {
     ).toBeVisible();
     await expect(page.getByText("核对中")).toBeVisible();
     await expect(page.getByText("等站长核对")).toBeVisible();
-    await expect(
-      page.getByRole("button", { name: "复制本站业务号" }),
-    ).toBeVisible();
+    await expect(copyNumber).toBeVisible();
     for (const name of ["去 Credit 站确认", "重新查询", "重新转入"])
       await expect(page.getByRole("button", { name })).toHaveCount(0);
     // Credit 站 gave no number: no empty row for it.
@@ -2019,9 +2022,7 @@ test.describe("🐟额", () => {
         "Credit 站的回复和这笔付款对不上。先不要再付一次，请 @Friend 看看 Credit 站有没有收到。",
       ),
     ).toBeVisible();
-    await expect(
-      page.getByRole("button", { name: "复制本站业务号" }),
-    ).toBeVisible();
+    await expect(copyNumber).toBeVisible();
     await expect(page.getByRole("button", { name: "重新查询" })).toBeVisible();
     await expect(page.getByText("备注")).toHaveCount(0);
   });

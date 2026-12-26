@@ -31,6 +31,7 @@ import {
   useTransferActions,
   writeFailureText,
 } from "../../lib/balance";
+import { cn } from "../../lib/cn";
 import { clockSeconds, fullTime } from "../../lib/roster-time";
 import type { SessionUser } from "../../lib/session";
 import { MoneyRow, RowIcon } from "../page/money-row";
@@ -145,11 +146,14 @@ function PartyAvatar({ party }: { party: BalanceTransferParty }) {
 function transferTitle(transfer: BalanceTransfer) {
   const out = transfer.direction === "out";
   if (transfer.purpose === "tip") return out ? "打赏" : "收到打赏";
-  if (transfer.purpose === "share_pack")
-    return `${out ? "买" : "卖出"}额度包 ${(transfer.shares ?? 0).toLocaleString("en-US")} 份`;
+  if (transfer.purpose === "share_pack") return out ? "买额度包" : "卖出额度包";
   if (!out) return "收到转账";
   return transfer.destination === "credit" ? "转账到 Credit 账户" : "转账";
 }
+
+/** How much an 额度包 was: beside its name, or under it in a narrow row. */
+const packShares = (transfer: BalanceTransfer) =>
+  `${(transfer.shares ?? 0).toLocaleString("en-US")} 份`;
 
 /** A 转账 in 明细: a row opens it. */
 export function TransferRow({
@@ -179,9 +183,9 @@ export function TransferRow({
           ? who
           : transfer.purpose === "share_pack"
             ? // Bought from the site: whose account it went to says nothing.
-              out
-              ? undefined
-              : who
+              [out ? undefined : who, packShares(transfer)]
+                .filter(Boolean)
+                .join(" · ")
             : [who, transfer.remark].filter(Boolean).join(" · ")
       }
       at={transfer.createdAt}
@@ -604,12 +608,12 @@ export function TransferDialog({
                       {
                         value: "balance",
                         title: "对方的🐟额",
-                        description: "当场到账，没有手续费",
+                        description: "当场到账，不收费",
                       },
                       {
                         value: "credit",
                         title: "对方的 Credit 账户",
-                        description: "排队发，可能收分发费",
+                        description: "排队发，可能收费",
                         disabled: creditBlock !== null,
                       },
                     ]}
@@ -735,6 +739,9 @@ export function TransferDialog({
   );
 }
 
+/** Leaves room for two more beside it on a phone (最近转过). */
+const shortName = (person: { username: string }) => person.username.length <= 7;
+
 /**
  * Under 收款人: who the name is, once found. Until then, whom one paid
  * lately, on the same line: a press puts the name in the box, and it is
@@ -770,11 +777,15 @@ function RecipientLine({
             <span className="shrink-0 text-xs text-ink-3">最近转过</span>
             {recent.map((person) => (
               // As tall to press as a small button, and cut short before
-              // it widens the line.
+              // it widens the line; a short name gives none of its own
+              // while there is a long one to cut.
               <button
                 key={person.userId}
                 type="button"
-                className="-my-1.5 flex min-w-0 items-center gap-1.5 px-1 py-1.5 text-sm text-accent-ink hover:underline"
+                className={cn(
+                  "-my-1.5 flex min-w-0 items-center gap-1.5 px-1 py-1.5 text-sm text-accent-ink hover:underline",
+                  shortName(person) && !recent.every(shortName) && "shrink-0",
+                )}
                 aria-label={`填上 @${person.username}`}
                 onClick={() => onPick(person.username)}
               >
@@ -840,7 +851,13 @@ export function TransferDetailDialog({
         next.current = null;
         if (prefill) onTransfer?.(prefill);
       }}
-      title={transfer ? transferTitle(transfer) : "转账"}
+      title={
+        !transfer
+          ? "转账"
+          : transfer.purpose === "share_pack"
+            ? `${transferTitle(transfer)} ${packShares(transfer)}`
+            : transferTitle(transfer)
+      }
       text={
         transfer ? (
           <span title={fullTime(transfer.createdAt)}>

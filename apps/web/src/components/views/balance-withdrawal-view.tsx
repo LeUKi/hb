@@ -167,7 +167,11 @@ function Withdrawal({ user, id }: { user: SessionUser; id: string }) {
                 {toRegister && (
                   <ButtonLink href={CREDIT_URL} variant="primary" size="md">
                     去登录 Credit 站
-                    <ExternalLink aria-hidden="true" />
+                    {/* The two buttons keep to one line on a narrow phone. */}
+                    <ExternalLink
+                      className="hidden @min-[370px]/window:block"
+                      aria-hidden="true"
+                    />
                   </ButtonLink>
                 )}
                 <RevealInline show={canAgain}>

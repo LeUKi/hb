@@ -193,7 +193,16 @@ function Topup({ user, id }: { user: SessionUser; id: string }) {
                 ...orderRows(topup),
                 {
                   label: "Credit 扣除",
-                  value: `${fishText(topup.debitMinor)} LDC，含流转费 ${fishText(topup.feeMinor)} LDC（${topup.feePercent}%）`,
+                  value: (
+                    <>
+                      {fishText(topup.debitMinor)} LDC，
+                      {/* Whole on the next line where it does not fit. */}
+                      <span className="inline-block">
+                        含流转费 {fishText(topup.feeMinor)} LDC（
+                        {topup.feePercent}%）
+                      </span>
+                    </>
+                  ),
                 },
               ]}
             />

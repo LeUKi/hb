@@ -371,7 +371,7 @@ export function EmptyNote({
   return (
     <Panel className="grid justify-items-center gap-2 px-6 py-10 text-center">
       <p className="text-base font-medium text-ink">{title}</p>
-      {text && <p className="text-sm text-ink-3">{text}</p>}
+      {text && <p className="text-sm text-balance text-ink-3">{text}</p>}
       {action && <div className="mt-2">{action}</div>}
     </Panel>
   );
@@ -453,7 +453,12 @@ export function Callout({
   className?: string;
 }) {
   const words = (
-    <div className={cn("grid min-w-0 gap-0.5", action && "flex-1 basis-64")}>
+    <div
+      className={cn(
+        "grid min-w-0 gap-0.5",
+        action && "flex-1 basis-64 text-pretty",
+      )}
+    >
       {title && <p className="font-medium">{title}</p>}
       {children && (
         <div className={title ? "text-ink-2" : undefined}>{children}</div>
