@@ -11,6 +11,7 @@ import { raiseRoutes } from "./activities/raise-routes";
 import { ActivityValidationError, activityRoutes } from "./activities/routes";
 import { viewerRoutes } from "./activities/viewer-routes";
 import { activityImageRoutes } from "./activity-images/routes";
+import { adminGuard } from "./admin/guard";
 import { adminRoutes } from "./admin/routes";
 import { authRoutes } from "./auth/oauth";
 import { personalTokenRoutes } from "./auth/personal-token-routes";
@@ -62,6 +63,8 @@ export const app = new Hono<ApiContext>()
       "Retry-After": "60",
     });
   })
+  // 网站管理: the 站长 alone, for every route below (admin/guard.ts).
+  .use("/api/admin/*", adminGuard)
   .get("/api/health", (c) => c.json({ status: "ok" as const }))
   .route("/api", authRoutes)
   .route("/api", balanceAdminRoutes)

@@ -8,15 +8,16 @@ import {
   type MiniSettings,
   miniBoardEntrySchema,
 } from "@hb/contracts";
-import { Check, Plus, Trash2 } from "lucide-react";
+import { Plus, Trash2 } from "lucide-react";
 import { type FormEvent, useEffect, useId, useRef, useState } from "react";
 import { refused } from "../../../lib/activities";
+import { useSettingsSaved } from "../../../lib/admin-settings";
 import { useMiniSettings, useSaveMiniSettings } from "../../../lib/notices";
-import { PageSection, Panel } from "../../page/page";
-import { LeaveGuard } from "../../shell/leave-guard";
+import { PageSection } from "../../page/page";
 import { Button } from "../../ui/button";
 import { Field, Switch, TextInput } from "../../ui/field";
-import { Reveal, RevealInline } from "../../ui/reveal";
+import { Reveal } from "../../ui/reveal";
+import { SettingsFormBody, useUnsaved } from "./admin-settings-form";
 
 const kindWords: Record<MiniNoticeKind, { label: string; hint: string }> = {
   opening: {
@@ -76,6 +77,40 @@ function withEdits(saved: MiniSettings, edits: Edits | null) {
   };
 }
 
+const onOff = (label: string, was: boolean, is: boolean) =>
+  was === is
+    ? []
+    : [
+        {
+          name: label,
+          text: `${label} ${was ? "开" : "关"} → ${is ? "开" : "关"}`,
+        },
+      ];
+
+/** What the edits change, as the bar with 保存 says it. */
+function changesOf(
+  saved: ReturnType<typeof withEdits>,
+  shown: ReturnType<typeof withEdits>,
+) {
+  const was = saved.board.length;
+  const is = shown.board.length;
+  return [
+    ...onOff("开放小程序通知", saved.noticesOn, shown.noticesOn),
+    ...MINI_NOTICE_KINDS.flatMap((kind) =>
+      onOff(kindWords[kind].label, saved.kinds[kind], shown.kinds[kind]),
+    ),
+    ...onOff("开放在小程序里发红包", saved.sendOn, shown.sendOn),
+    ...(JSON.stringify(shown.board) === JSON.stringify(saved.board)
+      ? []
+      : [
+          {
+            name: "公告",
+            text: was === is ? "公告的内容" : `公告 ${was} 条 → ${is} 条`,
+          },
+        ]),
+  ];
+}
+
 /**
  * 社区小程序 (docs/mini-app-design.md §11): 小程序通知's switch and each
  * kind's, and 公告, which reach the app without a new version. Saved against
@@ -83,18 +118,16 @@ function withEdits(saved: MiniSettings, edits: Edits | null) {
  */
 export function MiniSettingsSection() {
   const saved = useMiniSettings().data?.settings;
-  return (
-    <Reveal show={Boolean(saved)}>{saved && <MiniForm saved={saved} />}</Reveal>
-  );
+  return saved && <MiniForm saved={saved} />;
 }
 
 function MiniForm({ saved }: { saved: MiniSettings }) {
   const save = useSaveMiniSettings();
+  const settled = useSettingsSaved();
   const [edits, setEdits] = useState<Edits | null>(null);
   const shown = withEdits(saved, edits);
-  const changed =
-    edits !== null &&
-    JSON.stringify(shown) !== JSON.stringify(withEdits(saved, null));
+  const changes = edits ? changesOf(withEdits(saved, null), shown) : [];
+  const changed = changes.length > 0;
   const wrong = shown.board.findIndex(
     (entry) => !miniBoardEntrySchema.safeParse(entry).success,
   );
@@ -105,9 +138,10 @@ function MiniForm({ saved }: { saved: MiniSettings }) {
   const [error, setError] = useState<string | null>(null);
   /** Beaten by another save: the next one goes from what it left. */
   const [rebase, setRebase] = useState(false);
-  const formRef = useRef<HTMLFormElement>(null);
-  const saveRef = useRef<HTMLButtonElement>(null);
+  const boardRef = useRef<HTMLDivElement>(null);
   const addRef = useRef<HTMLButtonElement>(null);
+  // 网站设置 marks the group, and asks once on leaving for all of them.
+  useUnsaved(changed && !save.isPending);
   useEffect(() => {
     if (!done) return;
     const timer = window.setTimeout(() => setDone(false), 2400);
@@ -133,7 +167,7 @@ function MiniForm({ saved }: { saved: MiniSettings }) {
           : `第 ${wrong + 1} 条公告还没填好。`,
       );
       requestAnimationFrame(() =>
-        formRef.current
+        boardRef.current
           ?.querySelector<HTMLElement>("[aria-invalid=true]")
           ?.focus(),
       );
@@ -153,15 +187,16 @@ function MiniForm({ saved }: { saved: MiniSettings }) {
       );
       setTried(false);
       setDone(true);
+      settled();
     } catch (failure) {
       const beaten = refused(failure) && failure.status === 409;
       if (beaten) setRebase(true);
       setError(
         beaten
-          ? "别处刚改过这些设置。你没动过的几项已经换成最新的，你改的还在，看一眼再保存。"
+          ? "保存没有完成：这里刚在别处改过。你没动过的几项已经换成最新的，你改的还在，确认后再保存一次。"
           : refused(failure)
             ? failure.message
-            : "保存结果未知：网络或服务出了问题。稍后刷新看看是否已经生效。",
+            : "保存结果未知：网络或服务出了问题。稍后刷新，看看是否已经生效。",
       );
     }
   };
@@ -177,48 +212,62 @@ function MiniForm({ saved }: { saved: MiniSettings }) {
       title="社区小程序"
       description="小程序通知要用户在小程序里点同意，同意一次能发一条，由社区直接私信，不占邮件额度。没有同意过的人仍然照原来的方式发邮件。0.3.0 以前的小程序没有这些功能。"
     >
-      <Panel>
-        <LeaveGuard
-          when={changed && !save.isPending}
-          message="社区小程序的设置改过还没保存，离开后会丢失。"
+      <SettingsFormBody
+        // 保存 is there whatever is wrong with a 公告: pressed, it says
+        // which one and goes to it.
+        form={{
+          changes,
+          changed,
+          ok: true,
+          busy: save.isPending,
+          done,
+          // With the changes undone there is nothing it is about.
+          error: changed ? error : null,
+          reset: () => {
+            setEdits(null);
+            setTried(false);
+            setError(null);
+          },
+          submit,
+        }}
+      >
+        <Switch
+          checked={shown.noticesOn}
+          onChange={(noticesOn) => edit((now) => ({ ...now, noticesOn }))}
+          label="开放小程序通知"
+          description="关着的时候只有站长能在小程序的测试页里试。"
         />
-        <form
-          ref={formRef}
-          className="flex flex-col gap-5 p-5"
-          onSubmit={submit}
-          noValidate
-        >
+        <Reveal show={!shown.noticesOn}>
+          <p className="text-xs text-warning">
+            小程序通知关着，下面三项现在不起作用。
+          </p>
+        </Reveal>
+        {MINI_NOTICE_KINDS.map((kind) => (
           <Switch
-            checked={shown.noticesOn}
-            onChange={(noticesOn) => edit((now) => ({ ...now, noticesOn }))}
-            label="开放小程序通知"
-            description="关着的时候只有站长能在小程序的测试页里试。"
+            key={kind}
+            checked={shown.kinds[kind]}
+            disabled={!shown.noticesOn}
+            onChange={(on) =>
+              edit((now) => ({ ...now, kinds: { ...now.kinds, [kind]: on } }))
+            }
+            label={kindWords[kind].label}
+            description={kindWords[kind].hint}
           />
-          {MINI_NOTICE_KINDS.map((kind) => (
-            <Switch
-              key={kind}
-              checked={shown.kinds[kind]}
-              disabled={!shown.noticesOn}
-              onChange={(on) =>
-                edit((now) => ({ ...now, kinds: { ...now.kinds, [kind]: on } }))
-              }
-              label={kindWords[kind].label}
-              description={kindWords[kind].hint}
-            />
-          ))}
-          <Switch
-            checked={shown.sendOn}
-            onChange={(sendOn) => edit((now) => ({ ...now, sendOn }))}
-            label="开放在小程序里发红包"
-            description="0.4.0 起的小程序有。关着的时候只有站长能在小程序里发，别人点“发红包”会去红包站。"
-          />
-          <div className="grid gap-1">
-            <b className="text-sm font-semibold text-ink">公告</b>
-            <p className="text-xs text-ink-3">
-              保存后立即显示在小程序里，不用重新送审。可以带一个按钮，打开红包站的页面。最多{" "}
-              {MINI_BOARD_MAX} 条。
-            </p>
-          </div>
+        ))}
+        <Switch
+          checked={shown.sendOn}
+          onChange={(sendOn) => edit((now) => ({ ...now, sendOn }))}
+          label="开放在小程序里发红包"
+          description="0.4.0 起的小程序有。关着的时候只有站长能在小程序里发，别人点“发红包”会去红包站。"
+        />
+        <div className="grid gap-1">
+          <b className="text-sm font-semibold text-ink">公告</b>
+          <p className="text-xs text-ink-3">
+            保存后马上显示在小程序里，不用重新送审。可以带一个按钮，打开红包站的页面。最多{" "}
+            {MINI_BOARD_MAX} 条。
+          </p>
+        </div>
+        <div ref={boardRef} className="contents">
           {shown.board.map((entry, index) => (
             <BoardEntry
               key={entry.id}
@@ -236,67 +285,30 @@ function MiniForm({ saved }: { saved: MiniSettings }) {
               }}
             />
           ))}
-          {shown.board.length < MINI_BOARD_MAX && (
-            <Button
-              ref={addRef}
-              size="sm"
-              variant="quiet"
-              className="justify-self-start self-start"
-              onClick={() =>
-                write({
-                  id: crypto.randomUUID(),
-                  places: ["home"],
-                  text: "",
-                  label: "",
-                  to: "",
-                  maxVersion: null,
-                  on: true,
-                })
-              }
-            >
-              <Plus aria-hidden="true" />
-              加一条公告
-            </Button>
-          )}
-          <Reveal show={Boolean(error)}>
-            <p role="alert" className="text-sm text-danger">
-              {error}
-            </p>
-          </Reveal>
-          <div className="flex flex-wrap items-center gap-2">
-            <Button
-              ref={saveRef}
-              type="submit"
-              variant="primary"
-              aria-disabled={!changed || save.isPending || undefined}
-              data-disabled={!changed || undefined}
-            >
-              {save.isPending ? "正在保存…" : "保存设置"}
-            </Button>
-            <RevealInline show={changed && !save.isPending}>
-              <Button
-                variant="quiet"
-                onClick={() => {
-                  setEdits(null);
-                  setTried(false);
-                  setError(null);
-                  saveRef.current?.focus();
-                }}
-              >
-                撤销修改
-              </Button>
-            </RevealInline>
-            <span role="status" className="text-sm text-success">
-              <RevealInline show={done}>
-                <span className="inline-flex items-center gap-1">
-                  <Check className="size-4" aria-hidden="true" />
-                  已保存，立即生效
-                </span>
-              </RevealInline>
-            </span>
-          </div>
-        </form>
-      </Panel>
+        </div>
+        {shown.board.length < MINI_BOARD_MAX && (
+          <Button
+            ref={addRef}
+            size="sm"
+            variant="quiet"
+            className="justify-self-start self-start"
+            onClick={() =>
+              write({
+                id: crypto.randomUUID(),
+                places: ["home"],
+                text: "",
+                label: "",
+                to: "",
+                maxVersion: null,
+                on: true,
+              })
+            }
+          >
+            <Plus aria-hidden="true" />
+            加一条公告
+          </Button>
+        )}
+      </SettingsFormBody>
     </PageSection>
   );
 }

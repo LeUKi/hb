@@ -1,6 +1,8 @@
 import { env } from "cloudflare:test";
 import type {
   AdminAuditEntry,
+  AdminRoadmapDetail,
+  AdminRoadmapList,
   RoadmapDetail,
   RoadmapItem,
   RoadmapList,
@@ -281,6 +283,154 @@ describe("施工中", () => {
       "done",
       "back",
     ]);
+  });
+
+  it("puts a line right or takes it away, and opens one by its id: hidden too, and one merged as the one it went into", async () => {
+    const a = await actor();
+    const item = await ask(a, "领取记录按天分组");
+    await act(item.id, { action: "start" });
+    await act(item.id, { action: "note", text: "写了一伴" });
+    await act(item.id, { action: "note", text: "写错地方了" });
+    const open = async (id: string) =>
+      (
+        await call<AdminRoadmapDetail>(
+          "GET",
+          `/admin/roadmap/items/${id}`,
+          owner,
+        )
+      ).body;
+    const { notes } = await open(item.id);
+    expect(notes.map((note) => note.text)).toEqual(["写错地方了", "写了一伴"]);
+    const [wrong, typo] = notes;
+    await act(item.id, {
+      action: "note_edit",
+      note: typo?.id,
+      text: "写了一半",
+    });
+    // Saved as it was: nothing to write down.
+    await act(item.id, {
+      action: "note_edit",
+      note: typo?.id,
+      text: "写了一半",
+    });
+    await act(item.id, { action: "note_delete", note: wrong?.id });
+    const page = await call<RoadmapDetail>(
+      "GET",
+      `/roadmap/items/${item.id}`,
+      null,
+    );
+    expect(page.body.notes.map((note) => note.text)).toEqual(["写了一半"]);
+    // 改 says what the title was; saved as it was, nothing.
+    await act(item.id, { action: "edit", title: "领取记录按天分", detail: "" });
+    await act(item.id, { action: "edit", title: "领取记录按天分", detail: "" });
+    // Gone already, and one of another item: not found, nothing changed.
+    const again = await act(item.id, {
+      action: "note_delete",
+      note: wrong?.id,
+    });
+    expect(again.status).toBe(404);
+    expect(again.body.error?.code).toBe("ROADMAP_NOTE_NOT_FOUND");
+    const other = await ask(a, "另一件");
+    await act(other.id, { action: "start" });
+    expect(
+      (await act(other.id, { action: "note_delete", note: typo?.id })).status,
+    ).toBe(404);
+    const twin = await ask(a, "领取记录按天归类");
+    const early = await ask(a, "按天看领取记录");
+    await act(early.id, { action: "merge", into: twin.id });
+    expect((await open(early.id)).item.id).toBe(twin.id);
+    await act(twin.id, { action: "merge", into: item.id });
+    expect((await open(twin.id)).item.id).toBe(item.id);
+    // The one it went into was merged too: on to the one that is left.
+    expect((await open(early.id)).item.id).toBe(item.id);
+    // 完成 keeps its lines on the page, and they can still be put right.
+    await act(item.id, { action: "done" });
+    expect(
+      (
+        await act(item.id, {
+          action: "note_edit",
+          note: typo?.id,
+          text: "写完了",
+        })
+      ).status,
+    ).toBe(200);
+    await act(item.id, { action: "hide" });
+    expect(await open(item.id)).toMatchObject({
+      item: { id: item.id, hidden: true, authorId: a.id },
+      notes: [{ text: "写完了" }],
+    });
+    expect(
+      (await call("GET", `/admin/roadmap/items/${item.id}`, a)).status,
+    ).toBe(403);
+    const audit = await call<{ items: AdminAuditEntry[] }>(
+      "GET",
+      "/admin/audit?type=roadmap",
+      owner,
+    );
+    const lines = audit.body.items.map((entry) => entry.roadmap);
+    expect(
+      lines
+        .filter((entry) => entry?.id === item.id)
+        .filter((entry) => /^(note_|edit)/u.test(entry?.action ?? ""))
+        .map((entry) => [entry?.action, entry?.reason]),
+    ).toEqual([
+      ["note_edit", "写了一半 → 写完了"],
+      ["edit", "原来的标题是「领取记录按天分组」"],
+      ["note_delete", "写错地方了"],
+      ["note_edit", "写了一伴 → 写了一半"],
+    ]);
+    expect(lines.find((entry) => entry?.id === twin.id)?.openId).toBe(item.id);
+  });
+
+  it("is searched and sorted by the 站长, its counts of what matches, and offers more to merge into", async () => {
+    const a = await actor();
+    const b = await actor();
+    const word = crypto.randomUUID().slice(0, 6);
+    const less = await ask(a, `希望支持${word}模式`);
+    const more = await ask(a, `${word}主题也要`, "");
+    await call("PUT", `/roadmap/items/${more.id}/vote`, b, { voted: true });
+    const begun = await ask(b, "别的标题", `说明里写了${word}`);
+    await act(begun.id, { action: "start" });
+    const search = (query: string) =>
+      call<AdminRoadmapList>("GET", `/admin/roadmap?${query}`, owner);
+    const fresh = await search(`status=request&q=${word}`);
+    expect(fresh.body.counts).toEqual({
+      request: 2,
+      building: 1,
+      done: 0,
+      declined: 0,
+    });
+    const hot = await search(`status=request&sort=hot&q=${word}`);
+    expect(hot.body.items.map((item) => item.id)).toEqual([more.id, less.id]);
+    expect(
+      (await search(`status=building&q=${word}`)).body.items[0],
+    ).toMatchObject({ id: begun.id, authorId: b.id });
+    // More words than the 50 bytes D1 takes in a LIKE.
+    const long = await ask(a, "希望网站管理里的每个列表都能按时间筛选和排序");
+    const pasted = await search(
+      `status=request&q=${encodeURIComponent(long.title)}`,
+    );
+    expect(pasted.status).toBe(200);
+    expect(pasted.body.items.map((item) => item.id)).toEqual([long.id]);
+    expect(pasted.body.counts.request).toBe(1);
+    // A word alone finds the long title it is in; the page's three never
+    // have the one being merged.
+    const like = await call<RoadmapList>(
+      "GET",
+      `/admin/roadmap/similar?q=${word}&except=${less.id}`,
+      owner,
+    );
+    expect(like.body.items.map((item) => item.id)).toEqual([more.id]);
+    expect(
+      (await call("GET", `/admin/roadmap/similar?q=${word}`, a)).status,
+    ).toBe(403);
+    // Who asked is only in 网站管理's reads.
+    const open = await call<RoadmapDetail>(
+      "GET",
+      `/roadmap/items/${more.id}`,
+      null,
+    );
+    expect(open.body.item).not.toHaveProperty("authorId");
   });
 
   it("keeps the silenced from asking", async () => {

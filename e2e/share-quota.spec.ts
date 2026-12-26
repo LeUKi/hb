@@ -695,7 +695,7 @@ test.describe("发放份数额度", () => {
       }
       return route.fulfill({ json: { settings, recentChanges: [] } });
     });
-    await openApp(page, "/admin/settings");
+    await openApp(page, "/admin/settings?part=share");
     const section = page.getByRole("region", { name: "发放份数" });
     const save = section.getByRole("button", { name: "保存设置" });
     await expect(save).toHaveAttribute("aria-disabled", "true");
@@ -710,7 +710,7 @@ test.describe("发放份数额度", () => {
       .fill("1000");
     await section.getByRole("textbox", { name: "小额度包价格" }).fill("12.5");
     await save.click();
-    await expect(section.getByText("已保存，立即生效")).toBeVisible();
+    await expect(section.getByText("已保存，马上生效")).toBeVisible();
     expect(sent).toEqual([
       {
         expectedVersion: 1,
@@ -724,7 +724,11 @@ test.describe("发放份数额度", () => {
         packDays: 14,
       },
     ]);
-    await expect(section).toContainText("第 2 版");
+    // As it is saved now: nothing to save again.
+    await expect(save).toHaveAttribute("aria-disabled", "true");
+    await expect(
+      section.getByRole("textbox", { name: "小额度包价格" }),
+    ).toHaveValue("12.50");
   });
 });
 

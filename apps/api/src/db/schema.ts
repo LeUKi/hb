@@ -65,13 +65,14 @@ export const users = sqliteTable(
  * 排行榜's snapshots (docs/leaderboard-design.md §3): each board's full
  * order as of `computedAt`, read for 5 minutes, worked out again when
  * someone opens it later. `entries` is JSON: [userId, amountMinor,
- * activities, claims][], best first.
+ * activities, claims][], best first. One row is no board: 'site' / 'days'
+ * keeps 概览's days for the 站长 (admin/days.ts).
  */
 export const rankSnapshots = sqliteTable(
   "rank_snapshots",
   {
-    board: text("board", { enum: ["sent", "received"] }).notNull(),
-    range: text("range", { enum: ["week", "all"] }).notNull(),
+    board: text("board", { enum: ["sent", "received", "site"] }).notNull(),
+    range: text("range", { enum: ["week", "all", "days"] }).notNull(),
     computedAt: integer("computed_at").notNull(),
     entries: text("entries").notNull(),
   },

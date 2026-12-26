@@ -60,7 +60,7 @@ export function refusedConversionSql(p: string) {
   return `${p}.conversion_id IS NOT NULL AND ${p}.status='attention' AND ${p}.send_block_reason IN (${CONVERSION_REFUSALS_SQL})`;
 }
 
-/** How long 网站管理 keeps a refused conversion in 需要留意. */
+/** How long 网站管理 keeps a refused conversion in 概览. */
 const REFUSED_NOTICE_MS = 7 * 86_400_000;
 
 /**

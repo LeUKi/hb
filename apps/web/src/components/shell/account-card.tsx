@@ -245,7 +245,7 @@ function AccountContent({ onDone }: { onDone: () => void }) {
                           ? `${stuck + points} 项要处理`
                           : stuck > 0
                             ? `${stuck} 笔付款要处理`
-                            : `三方积分 ${points} 项要看`,
+                            : `三方积分 ${points} 项要处理`,
                       tone: "bg-danger-soft text-danger",
                     }
                   : null;

@@ -1256,7 +1256,7 @@ function StepRow({ step }: { step: SelfTestStep }) {
               {step.n}. {step.title}
             </span>
             <span className="shrink-0 text-xs text-ink-3 tabular-nums">
-              {step.ms} ms
+              {step.ms} 毫秒
             </span>
           </button>
           {open && more && (

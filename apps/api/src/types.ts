@@ -1,7 +1,6 @@
 import type { AppType } from "./app";
 
 export type { AuthenticatedSession, AuthenticatedUser } from "./auth/session";
-export type { AdminTopupView } from "./balance/admin";
 export type {
   BalanceAccountView,
   BalanceAdjustmentView,

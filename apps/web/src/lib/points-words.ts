@@ -90,8 +90,8 @@ export const POINTS_EVENT_WORDS: Record<string, string> = {
   endpoint: "改了接口地址或最小单位",
   rate: "改了每秒最多调用",
   profile: "改了名称",
-  breaker: "熔断",
-  breaker_end: "熔断结束，接口又有回复了",
+  breaker: "接口连续没有回复，发放暂停",
+  breaker_end: "接口又有回复了，恢复发放",
   test_passed: "接口测试通过",
   test_failed: "接口测试没通过",
   payout_requery: "让一笔结果不明的发放再查一次",
@@ -106,6 +106,8 @@ export function pointsEventLine(action: string, note: string | null) {
     (action === "endpoint" || action === "rate" || action === "profile")
   )
     return `改了${note}`;
+  // This one is a sentence short of its subject: "连续 5 次没有回复，…".
+  if (note && action === "breaker") return `接口${note}`;
   const what = POINTS_EVENT_WORDS[action] ?? action;
   return note ? `${what}：${note}` : what;
 }

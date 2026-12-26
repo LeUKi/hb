@@ -2,9 +2,13 @@ import { randomBytes, randomUUID } from "node:crypto";
 import { type BrowserContext, expect, type Page } from "@playwright/test";
 import type { Merchant, MerchantList } from "../../packages/contracts/src";
 
-/** On 网站设置: the platform app, made by this admin if there is none yet. */
+/**
+ * On 网站设置's 平台应用 (?part=app): the platform app, made by this admin if
+ * there is none yet.
+ */
 export async function ensurePlatformApp(admin: Page) {
   const app = admin.getByRole("region", { name: "平台应用" });
+  await expect(app.getByLabel("Client ID")).toBeVisible();
   if (await admin.getByRole("button", { name: "新建平台应用" }).count()) {
     await admin
       .getByLabel("Client ID")

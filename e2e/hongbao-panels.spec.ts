@@ -404,14 +404,20 @@ test.describe("名单", () => {
     const row = roster
       .getByRole("listitem")
       .filter({ hasText: viewer.displayName });
-    // 20 more each time the end nears.
+    // 20 more each time the end nears, until all are in; then to the row, once
+    // the last ones have grown in.
     await expect(async () => {
       await list.evaluate((element) =>
         element.scrollTo(0, element.scrollHeight),
       );
-      await expect(row).toBeInViewport({ timeout: 300 });
+      await expect(roster.getByText("共 100 人").last()).toBeInViewport({
+        timeout: 300,
+      });
     }).toPass();
-    await expect(own).toHaveCount(0);
+    await expect(async () => {
+      await row.scrollIntoViewIfNeeded();
+      await expect(own).toHaveCount(0, { timeout: 300 });
+    }).toPass();
     expect(places).toBe(1);
   });
 

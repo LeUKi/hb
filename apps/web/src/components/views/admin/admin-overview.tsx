@@ -1,473 +1,365 @@
 import {
   ADMIN_DIAGNOSTIC_THRESHOLDS,
-  type AdminRuntimeFlag,
+  ADMIN_STUCK_PAYMENT_MS,
   adminThresholdText,
   type AdminOverview as Overview,
-  PAYMENT_LABELS,
-  type PaymentState,
 } from "@hb/contracts";
+import { useQueryClient } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
-import { AlertTriangle, ChevronRight, Clock } from "lucide-react";
-import { useAdminOverview } from "../../../lib/admin";
+import {
+  AlertTriangle,
+  Check,
+  ChevronRight,
+  Clock,
+  type LucideIcon,
+  MessageSquarePlus,
+  Undo2,
+} from "lucide-react";
+import { AnimatePresence } from "motion/react";
+import {
+  adminKey,
+  useAdminIdentity,
+  useAdminOverview,
+} from "../../../lib/admin";
 import { cn } from "../../../lib/cn";
+import { useReducedMotionPref } from "../../../lib/motion";
 import { useNoticeAdmin } from "../../../lib/notices";
-import { clockLabel, clockSeconds, fullTime } from "../../../lib/roster-time";
-import { Facts, PageSection, Panel } from "../../page/page";
-import { PageLoad, queryLoad } from "../../page/page-state";
-import { Reveal } from "../../ui/reveal";
+import { clockLabel } from "../../../lib/roster-time";
+import type { AdminSearch } from "../../../router";
+import { PageSection, Panel } from "../../page/page";
+import { PageLoad } from "../../page/page-state";
+import { ListItem, Reveal, Swap } from "../../ui/reveal";
 import { radius, Squircle } from "../../ui/squircle";
-import { StatusChip } from "../../ui/status-chip";
-import { AdminFrame } from "./admin-frame";
+import { AdminFrame, listLoad } from "./admin-frame";
+import type { AdminListPath } from "./admin-links";
+import { AdminDaysSection, count } from "./admin-overview-days";
+import {
+  AdminHealth,
+  AdminNotices,
+  environmentName,
+  HEALTH_ID,
+  jobTrouble,
+  stoppedPermissions,
+} from "./admin-overview-health";
 
-const environments: Record<string, string> = {
-  production: "生产环境",
-  staging: "预发环境",
-  development: "开发环境",
-};
-
-/** Why real money may not move (production's runtime blockers). */
-const blockerLabels: Record<string, string> = {
-  APP_ENV: "当前环境不是生产环境",
-  LDC_NETWORK_MODE: "真实付款网络未启用",
-  LDC_STOP_NEW_OPENINGS: "新的红包开放已暂停",
-  LDC_STOP_NEW_CLAIMS: "新的领取已暂停",
-  LDC_STOP_SENDS: "付款发送已暂停",
-  PLATFORM_CONTROL: "运行许可未启用",
-  LDC_TIMED_DRAW_ENABLED: "限时开奖未启用",
-};
-
-/**
- * The scheduled jobs, in the order a reader thinks of them: every job
- * apps/api/src/scheduled.ts runs, so the one the 维护失败 card counts is
- * always on this list. 付款补偿's four checks are jobs of their own since
- * the split (sweep 2026-11-21, B7); the 判定器, 打赏 and 私信 jobs had been
- * left off (sweep 2026-11-21).
- */
-const jobs = [
-  { job: "activities", name: "红包与开奖维护" },
-  { job: "payments", name: "付款补偿" },
-  { job: "payment_withdrawals", name: "转出状态核对" },
-  { job: "payment_resends", name: "未发出的付款收尾和自动转入" },
-  { job: "payment_conversions", name: "转入🐟额补查" },
-  { job: "payment_funds", name: "余额不足等待检查" },
-  { job: "payment_quota", name: "超额度的付款收尾" },
-  { job: "points_payments", name: "三方积分发放补偿" },
-  { job: "credentials", name: "凭证检查恢复" },
-  { job: "identity", name: "过期登录清理" },
-  { job: "judge_usage", name: "判定器用量清理" },
-  { job: "judge_migration", name: "旧红包迁到判定器" },
-  { job: "judge_stats", name: "判定器广场统计" },
-  { job: "judge_keys", name: "判定器密钥清理" },
-  { job: "tips", name: "打赏补查" },
-  { job: "notices", name: "私信通知补发与清理" },
-] as const;
-
-type Check = {
+/** One line of 要处理的 or 不用马上处理: what, how many, since when. */
+type Matter = {
   key: string;
-  label: string;
-  count: number;
-  /** Red (needs handling) rather than amber (worth a look). */
-  severe: boolean;
-  /** Where the list is, filtered to these. */
-  link?: {
-    to: "/admin/payments" | "/admin/activities" | "/admin/balance";
-    search: { anomaly?: string; state?: string };
-  };
+  title: string;
+  note: string;
+  icon?: LucideIcon;
+  /** Amber: slow, though it goes on by itself. */
+  slow?: boolean;
+  /** The list it opens, filtered to these; none: 运行情况, further down. */
+  to?: AdminListPath;
+  search?: AdminSearch;
 };
 
-/** A threshold in words: 一小时, 十分钟, 十五分钟. */
+/** A threshold in words: 一小时, 十分钟. */
 const thresholdText = (key: keyof typeof ADMIN_DIAGNOSTIC_THRESHOLDS) =>
   adminThresholdText(ADMIN_DIAGNOSTIC_THRESHOLDS[key]);
 
+/** "2 笔转入，1 笔转出": the parts that are not zero. */
+const parts = (...items: [amount: number | undefined, text: string][]) =>
+  items
+    .filter(([amount]) => amount)
+    .map(([amount, text]) => `${count(amount ?? 0)} ${text}`)
+    .join("，");
+
+const sentence = (...clauses: (string | false | null | undefined)[]) =>
+  `${clauses.filter(Boolean).join("，")}。`;
+
+/** Since when the oldest of them. */
+const oldest = (since: number | null | undefined) =>
+  since ? `从 ${clockLabel(since)} 起` : null;
+
 /**
- * The checks, with production's thresholds (the server counts them, the
- * labels name them from the same numbers), and 🐟额's three: 转出 held or
- * slow, 转入 with a flag or a refused key, and 转入🐟额 (a reward's) that
- * Credit refused in the last 7 days: it has ended, so nothing clears it but
- * time (docs/claim-convert-design.md §8.6).
+ * What only the 站长 can see to. One line for each page whose tab has a
+ * number, with that very number (AdminWaiting), then the site's own: real
+ * money switched off, the platform app's key, the maintenance jobs.
  */
-function checksOf(overview: Overview): Check[] {
-  const { warnings } = overview;
+function mattersOf(overview: Overview): Matter[] {
+  const { activities, payments, balance, points } = overview.waiting;
+  const stopped = stoppedPermissions(overview);
+  const { troubled, stoppedSince } = jobTrouble(overview);
+  const waiting = payments.stuck + payments.attention;
+  const moves = balance.topups + balance.withdrawals;
   return [
-    {
-      key: "unknown",
-      label: "付款结果未知",
-      count: warnings.unknownPayments,
-      severe: true,
-      link: { to: "/admin/payments", search: { anomaly: "unknown" } },
+    waiting > 0 && {
+      key: "payments",
+      title: `${count(waiting)} 笔付款要处理`,
+      note: sentence(
+        parts(
+          [
+            payments.stuck,
+            `笔结果不明超过${adminThresholdText(ADMIN_STUCK_PAYMENT_MS)}`,
+          ],
+          [payments.attention, "笔发放异常"],
+        ),
+        oldest(payments.since),
+      ),
+      to: "/admin/payments" as const,
+      search: { anomaly: "waiting" },
     },
-    {
-      key: "attention",
-      label: "发放异常待处理",
-      count: warnings.attentionPayments,
-      severe: true,
-      // A payment state of its own: the list's state filter.
-      link: { to: "/admin/payments", search: { state: "attention" } },
+    activities.draws > 0 && {
+      key: "draws",
+      title: `${activities.draws} 个红包到点没有开奖`,
+      note: sentence(
+        `超过${thresholdText("drawWaitMs")}了`,
+        oldest(activities.since),
+      ),
+      to: "/admin/activities" as const,
+      search: { anomaly: "draw" },
     },
-    {
+    moves > 0 && {
+      key: "balance",
+      title: `${moves} 笔🐟额进出要处理`,
+      note: sentence(
+        parts([balance.topups, "笔转入"], [balance.withdrawals, "笔转出"]),
+        oldest(balance.since),
+      ),
+      to: "/admin/balance" as const,
+      search: { anomaly: "attention" },
+    },
+    points.count > 0 && {
+      key: "points",
+      title: `三方积分有 ${points.count} 项要处理`,
+      note: sentence(
+        parts(
+          [points.reviewing, "种等审核"],
+          [points.changes, "处文案改动没看过"],
+          [points.payouts, "笔发放结果不明"],
+        ),
+        oldest(points.since),
+      ),
+      to: "/admin/points" as const,
+    },
+    stopped.length > 0 && {
+      key: "stopped",
+      title: `${stopped.map(({ name }) => name).join("、")}停着`,
+      note: "原因在下面的运行情况里。",
+    },
+    overview.runtime.platformKeyFailed && {
+      key: "platform",
+      title: "平台应用的密钥没有通过检查",
+      note: "🐟额的转入和转出都要用它。",
+      to: "/admin/settings" as const,
+      search: { part: "app" },
+    },
+    stoppedSince !== null
+      ? {
+          key: "jobs",
+          title: "定时维护停了",
+          note: sentence(`${clockLabel(stoppedSince)} 之后没有再跑`),
+        }
+      : troubled.length > 0 && {
+          key: "jobs",
+          title: `${troubled.length} 项维护出了问题`,
+          note: "是哪几项在下面的运行情况里。",
+        },
+  ].filter((matter) => matter !== false);
+}
+
+/** What goes on by itself, or others see to: worth knowing, no number. */
+function remindersOf({ reminders }: Overview): Matter[] {
+  const { overdue, funds, quota, undelivered } = reminders;
+  return [
+    overdue.count > 0 && {
       key: "overdue",
-      label: `付款等待超过${thresholdText("paymentWaitMs")}`,
-      count: warnings.stalePayments,
-      severe: false,
-      link: { to: "/admin/payments", search: { anomaly: "overdue" } },
+      title: `${count(overdue.count)} 笔付款等了超过${thresholdText("paymentWaitMs")}`,
+      note: sentence("多数会自己发出去", oldest(overdue.since)),
+      slow: true,
+      to: "/admin/payments" as const,
+      search: { anomaly: "overdue" },
     },
-    {
-      key: "draw",
-      label: `开奖等待超过${thresholdText("drawWaitMs")}`,
-      count: warnings.drawBacklog,
-      severe: false,
-      link: { to: "/admin/activities", search: { anomaly: "draw" } },
+    funds.merchants > 0 && {
+      key: "funds",
+      title: `${funds.merchants} 个商户余额不足`,
+      note: sentence(
+        "在等红包作者补足余额",
+        `后面排着 ${count(funds.payments)} 笔付款`,
+        oldest(funds.since),
+      ),
+      slow: true,
+      to: "/admin/payments" as const,
+      search: { part: "merchants" },
     },
-    {
+    quota.merchants > 0 && {
+      key: "quota",
+      title: `${quota.merchants} 个商户用完了当天的额度`,
+      note: sentence(
+        "第二天接着发",
+        `后面排着 ${count(quota.payments)} 笔付款`,
+      ),
+      slow: true,
+      to: "/admin/payments" as const,
+      search: { part: "merchants" },
+    },
+    undelivered.count > 0 && {
       key: "undelivered",
-      label: `任务未投递超过${thresholdText("outboxWaitMs")}`,
-      count: warnings.undeliveredPaymentTasksOverdue,
-      severe: false,
-      link: { to: "/admin/payments", search: { anomaly: "undelivered" } },
+      title: `${count(undelivered.count)} 笔付款还没有开始处理`,
+      note: sentence(
+        `超过${thresholdText("outboxWaitMs")}了`,
+        "定时维护会接着处理",
+        oldest(undelivered.since),
+      ),
+      slow: true,
+      to: "/admin/payments" as const,
+      search: { anomaly: "undelivered" },
     },
-    {
-      key: "maintenance",
-      label: `维护失败或超过${thresholdText("maintenanceStaleMs")}未更新`,
-      count: warnings.staleMaintenance,
-      severe: true,
-    },
-    {
-      key: "withdrawals",
-      label: "卡住的转出",
-      count: warnings.balanceWithdrawals,
-      severe: false,
-      link: { to: "/admin/balance", search: {} },
-    },
-    {
-      key: "topups",
-      label: "要看一下的转入",
-      count: warnings.balanceTopups,
-      severe: false,
-      link: { to: "/admin/balance", search: {} },
-    },
-    {
+    reminders.conversionsRefused > 0 && {
       key: "conversions",
-      label: "转入🐟额被拒",
-      count: warnings.balanceConversions ?? 0,
-      severe: false,
-      link: {
-        to: "/admin/payments",
-        search: { anomaly: "conversion_refused" },
-      },
+      title: `${reminders.conversionsRefused} 笔奖励没能转入🐟额`,
+      note: "最近 7 天里被 Credit 拒绝的，已经按发放失败结束。",
+      icon: Undo2,
+      to: "/admin/payments" as const,
+      search: { anomaly: "conversion_refused" },
     },
-  ];
+    reminders.requests > 0 && {
+      key: "requests",
+      title: `${reminders.requests} 个新需求`,
+      note: "最近 7 天里大家在施工页提的。",
+      icon: MessageSquarePlus,
+      to: "/admin/roadmap" as const,
+    },
+  ].filter((matter) => matter !== false);
 }
 
-function waited(seconds: number | null) {
-  if (seconds === null) return "—";
-  const minutes = Math.floor(seconds / 60);
-  if (minutes >= 1440) return `${Math.floor(minutes / 1440)} 天`;
-  if (minutes >= 60) return `${Math.floor(minutes / 60)} 小时`;
-  return `${minutes} 分钟`;
-}
-
-function CheckCard({ check }: { check: Check }) {
-  const hot = check.count > 0;
+function MatterRow({ matter, urgent }: { matter: Matter; urgent: boolean }) {
+  const reduced = useReducedMotionPref();
+  const Icon = matter.icon ?? (urgent ? AlertTriangle : Clock);
+  const className =
+    "flex w-full items-center gap-3 p-3 text-left transition-colors hover:bg-fill-2";
   const body = (
     <>
-      <span className="text-sm text-ink-2">{check.label}</span>
-      {/* Not by colour alone: an icon and words say how urgent. */}
-      <span
+      <Icon
+        aria-hidden="true"
         className={cn(
-          "flex items-center gap-1.5 text-2xl font-semibold tabular-nums",
-          !hot ? "text-ink-3" : check.severe ? "text-danger" : "text-warning",
+          "size-5 shrink-0",
+          urgent ? "text-danger" : matter.slow ? "text-warning" : "text-ink-3",
         )}
-      >
-        {hot &&
-          (check.severe ? (
-            <AlertTriangle className="size-5" aria-hidden="true" />
-          ) : (
-            <Clock className="size-5" aria-hidden="true" />
-          ))}
-        {check.count}
-        {hot && (
-          <span className="sr-only">
-            {check.severe ? "，需要处理" : "，需要留意"}
-          </span>
-        )}
-      </span>
-      {check.link && hot && (
-        <span className="flex items-center gap-0.5 text-xs text-ink-3">
-          查看
-          <ChevronRight className="size-3.5" aria-hidden="true" />
+      />
+      <span className="grid min-w-0 flex-1 gap-0.5">
+        <span
+          className={cn(
+            "text-sm font-medium tabular-nums",
+            urgent ? "text-danger" : "text-ink",
+          )}
+        >
+          {matter.title}
         </span>
-      )}
+        <span className="text-xs text-pretty text-ink-3 tabular-nums">
+          {matter.note}
+        </span>
+      </span>
+      <ChevronRight
+        aria-hidden="true"
+        className={cn("size-4 shrink-0 text-ink-3", !matter.to && "rotate-90")}
+      />
     </>
   );
-  return check.link && hot ? (
-    // The link is the squircle, so its focus ring follows it.
-    <Squircle radius={radius.card}>
-      <Link
-        to={check.link.to}
-        search={check.link.search}
-        className="panel grid h-full content-start gap-1 p-4 transition-colors hover:bg-white/80"
-      >
-        {body}
-      </Link>
+  return (
+    <Squircle radius={radius.row}>
+      {matter.to ? (
+        <Link to={matter.to} search={matter.search ?? {}} className={className}>
+          {body}
+        </Link>
+      ) : (
+        <button
+          type="button"
+          className={className}
+          onClick={() =>
+            document.getElementById(HEALTH_ID)?.scrollIntoView({
+              behavior: reduced ? "auto" : "smooth",
+            })
+          }
+        >
+          {body}
+        </button>
+      )}
     </Squircle>
-  ) : (
-    <Panel className="grid h-full content-start gap-1 p-4">{body}</Panel>
   );
 }
 
-function Permission({
-  label,
-  flag,
+function Matters({
+  matters,
+  urgent = false,
 }: {
-  label: string;
-  flag: AdminRuntimeFlag;
+  matters: Matter[];
+  urgent?: boolean;
 }) {
   return (
-    <li className="flex items-center justify-between gap-3 border-line border-b py-3 last:border-b-0">
-      <span className="text-sm text-ink">{label}</span>
-      <span className="flex min-w-0 items-center gap-2">
-        {flag.blockers.length > 0 && (
-          <span className="text-right text-xs text-ink-3">
-            {flag.blockers
-              .map((reason) => blockerLabels[reason] ?? reason)
-              .join("、")}
-          </span>
-        )}
-        <StatusChip tone={flag.allowed ? "success" : "danger"} dot>
-          {flag.allowed ? "允许" : "不允许"}
-        </StatusChip>
-      </span>
-    </li>
-  );
-}
-
-function Maintenance({ overview }: { overview: Overview }) {
-  return (
-    <Panel as="ul" className="grid px-4">
-      {jobs.map(({ job, name }) => {
-        const run = overview.maintenance.find((item) => item.job === job);
-        const state = !run
-          ? { text: "暂无运行记录", tone: "text-ink-3" }
-          : run.status === "failed"
-            ? { text: "失败", tone: "text-danger" }
-            : run.stale
-              ? {
-                  text: `${run.status === "running" ? "运行中" : "已完成"} · 超过${thresholdText("maintenanceStaleMs")}未更新`,
-                  tone: "text-warning",
-                }
-              : run.status === "running"
-                ? { text: "运行中", tone: "text-ink-2" }
-                : { text: "已完成", tone: "text-success" };
-        return (
-          <li
-            key={job}
-            className="grid gap-1 border-line border-b py-3 last:border-b-0 @wide/window:grid-cols-[10rem_minmax(6rem,auto)_minmax(0,1fr)] @wide/window:items-baseline @wide/window:gap-4"
-          >
-            <span className="text-sm font-medium text-ink">{name}</span>
-            <span className={cn("text-sm", state.tone)}>{state.text}</span>
-            {run && (
-              <span className="text-xs text-ink-3 tabular-nums">
-                {clockLabel(run.startedAt)} 开始
-                {run.finishedAt === null
-                  ? "，还在运行"
-                  : ` · 用时 ${Math.max(1, Math.round((run.finishedAt - run.startedAt) / 1000))} 秒`}
-                {run.reason
-                  ? ` · ${run.reason === "job_failed" ? "执行出错" : run.reason}`
-                  : ""}
-              </span>
-            )}
-          </li>
-        );
-      })}
+    <Panel as="ul" className="flex flex-col gap-0.5 p-1.5">
+      <AnimatePresence initial={false}>
+        {matters.map((matter) => (
+          <ListItem key={matter.key}>
+            <MatterRow matter={matter} urgent={urgent} />
+          </ListItem>
+        ))}
+      </AnimatePresence>
     </Panel>
   );
 }
 
 function OverviewPage({ overview }: { overview: Overview }) {
-  const checks = checksOf(overview);
-  const waiting = checks.filter((check) => check.count > 0).length;
-  const { runtime, counts } = overview;
-  const environment =
-    environments[runtime.environment] ?? `环境 ${runtime.environment}`;
+  const matters = mattersOf(overview);
+  const reminders = remindersOf(overview);
+  const { environment } = overview.runtime;
   return (
     <AdminFrame
-      description={`上次读取 ${clockSeconds(overview.readAt)} · ${environment} · 每 30 秒自动刷新`}
+      description={`${environment === "production" ? "" : `${environmentName(environment)}，`}每 30 秒自动刷新。`}
     >
-      <PageSection
-        title="需要留意"
-        description={
-          waiting > 0 ? `${waiting} 项不为零，点开看具体是哪些。` : "都正常。"
-        }
-      >
-        <ul className="grid grid-cols-2 gap-3 @wide/window:grid-cols-4">
-          {checks.map((check) => (
-            <li key={check.key}>
-              <CheckCard check={check} />
-            </li>
-          ))}
-        </ul>
-      </PageSection>
-
-      <PageSection title="总量">
-        <Panel className="p-5">
-          <Facts
-            className="@wide/window:grid-cols-3"
-            items={[
-              { label: "用户", value: counts.users },
-              {
-                label: "红包",
-                value: counts.activities,
-                note: `草稿 ${counts.drafts} 个`,
-              },
-              {
-                label: "付款",
-                value: counts.payments.total,
-                note: `未确认 ${counts.payments.unconfirmed} 笔`,
-              },
-            ]}
-          />
-        </Panel>
-      </PageSection>
-
-      <div className="grid gap-8 @wide/window:grid-cols-2 @wide/window:gap-6">
-        <PageSection
-          title="运行许可"
-          description="真实的 LDC 能不能动，由环境变量和数据库开关一起决定。"
-        >
-          <Panel as="ul" className="grid px-4">
-            <Permission
-              label="真实红包开放"
-              flag={runtime.realActivityOpening}
-            />
-            {runtime.realClaims && (
-              <Permission label="真实领取" flag={runtime.realClaims} />
+      {/* One column of its own: a section that opens moves its gap too. */}
+      <div className="flex flex-col gap-6 @wide/window:gap-8">
+        <PageSection title="要处理的">
+          <Swap id={matters.length ? "matters" : "none"}>
+            {matters.length ? (
+              <Matters matters={matters} urgent />
+            ) : (
+              <Panel className="flex items-center gap-3 px-4.5 py-4 text-sm text-ink-2">
+                <Check
+                  className="size-5 shrink-0 text-success"
+                  aria-hidden="true"
+                />
+                现在没有要处理的事。
+              </Panel>
             )}
-            <Permission label="真实付款" flag={runtime.realPayments} />
-            <Permission label="限时开奖" flag={runtime.timedDraw} />
-            <li className="flex items-center justify-between gap-3 border-line border-b py-3 last:border-b-0">
-              <span className="text-sm text-ink">本站待投递任务</span>
-              <span className="text-sm text-ink-2 tabular-nums">
-                {overview.warnings.undeliveredPaymentTasks}
-              </span>
-            </li>
-            <li className="flex items-center justify-between gap-3 py-3">
-              <span className="text-sm text-ink">队列积压</span>
-              <span className="text-sm text-ink-3">
-                {overview.paymentQueue.backlog}
-              </span>
-            </li>
-          </Panel>
+          </Swap>
         </PageSection>
-
-        <PageSection title="未确认的付款" description="按状态汇总。">
-          {overview.paymentsByMode.length === 0 ? (
-            <Panel className="p-5 text-sm text-ink-3">所有付款都已确认。</Panel>
-          ) : (
-            <Panel as="ul" className="grid px-4">
-              {overview.paymentsByMode.map((row) => (
-                <li
-                  key={`${row.mode}:${row.status}`}
-                  className="flex items-center gap-3 border-line border-b py-3 last:border-b-0"
-                >
-                  <StatusChip
-                    tone={row.status === "attention" ? "danger" : "warning"}
-                    dot
-                  >
-                    {PAYMENT_LABELS[row.status as PaymentState] ?? row.status}
-                  </StatusChip>
-                  {row.mode === "simulation" && <StatusChip>模拟</StatusChip>}
-                  <span className="text-sm text-ink tabular-nums">
-                    {row.count} 笔
-                  </span>
-                  <span className="ml-auto text-xs text-ink-3">
-                    最久等了 {waited(row.oldestAgeSeconds)}
-                  </span>
-                </li>
-              ))}
-            </Panel>
-          )}
-        </PageSection>
+        <Reveal show={reminders.length > 0}>
+          <PageSection title="不用马上处理">
+            <Matters matters={reminders} />
+          </PageSection>
+        </Reveal>
+        <AdminDaysSection openPayments={overview.openPayments} />
+        <AdminHealth overview={overview} />
+        <AdminNotices />
       </div>
-
-      <PageSection title="维护任务" description="定时任务最近一次的运行。">
-        <Maintenance overview={overview} />
-      </PageSection>
-
-      <NoticeStats />
     </AdminFrame>
   );
 }
 
 /**
- * 私信通知 (docs/notification-design.md §2.3, §2.5): today's, how much of
- * each way's allowance is used, and the last that never reached the 社区,
- * with why. Read once, not with the 30 s poll.
- */
-function NoticeStats() {
-  const stats = useNoticeAdmin(true).data;
-  const usage = (way: { used: number; cap: number; configured: boolean }) =>
-    way.configured ? `${way.used} / ${way.cap}` : "没有配置";
-  return (
-    <Reveal show={Boolean(stats)}>
-      {stats && (
-        <PageSection
-          title="私信通知"
-          description={
-            stats.configured || stats.usage.cloudflare.configured
-              ? "今天（北京时间）发给社区隐私邮箱的。跳过的是关了这一类、没有隐私邮箱的。"
-              : "还没配置发信：Worker 机密 NOTICE_SMTP_USER 和 NOTICE_SMTP_TOKEN。"
-          }
-        >
-          <Panel className="grid gap-4 p-5">
-            <Facts
-              items={[
-                // 私信's words, as 我的 · 私信通知 says them: 发放 is for
-                // rewards (payout-stop-design §5; sweep 2026-11-21 ADM-10).
-                { label: "发出", value: stats.today.sent },
-                { label: "发送中", value: stats.today.queued },
-                { label: "跳过", value: stats.today.skipped },
-                { label: "发送失败", value: stats.today.failed },
-                {
-                  label: "社区邮箱 24 小时内",
-                  value: usage(stats.usage.linuxDo),
-                },
-                {
-                  label: "Cloudflare 本月",
-                  value: usage(stats.usage.cloudflare),
-                },
-              ]}
-            />
-            {stats.failures.length > 0 && (
-              <ul className="grid gap-2 border-t border-line pt-4 text-sm">
-                {stats.failures.map((failure) => (
-                  <li key={failure.id} className="grid gap-0.5">
-                    <span className="text-ink">
-                      {failure.subject.replace(/^红包站：/u, "")}
-                    </span>
-                    <span className="text-xs text-ink-3">
-                      {fullTime(Date.parse(failure.createdAt))} ·{" "}
-                      {failure.reason ?? "没有原因"}
-                    </span>
-                  </li>
-                ))}
-              </ul>
-            )}
-          </Panel>
-        </PageSection>
-      )}
-    </Reveal>
-  );
-}
-
-/**
- * /admin 概览: what needs a look now (nine checks, each linking to the list
- * filtered to it), totals, whether real money may move, unconfirmed payments
- * by state, and the maintenance jobs. Read every 30 s.
+ * /admin 概览 (redesign/07 §10): what waits for the 站长, each line opening
+ * the list of just those; what is only slow; today and the last 30 days;
+ * how the site runs. Open rows are read every 30 s; the days and 私信通知
+ * have reads of their own, and 刷新 reads all three.
  */
 export function AdminOverview() {
   const query = useAdminOverview();
+  const identity = useAdminIdentity();
+  const queryClient = useQueryClient();
+  // The same query 私信通知's part reads.
+  const notices = useNoticeAdmin(true);
+  const others = {
+    refetch: () =>
+      Promise.all([
+        queryClient.refetchQueries({ queryKey: adminKey(identity, "days") }),
+        notices.refetch(),
+      ]),
+  };
   return (
-    <PageLoad load={queryLoad(query)} area>
+    <PageLoad load={listLoad(query, others)} area>
       {query.data && <OverviewPage overview={query.data} />}
     </PageLoad>
   );

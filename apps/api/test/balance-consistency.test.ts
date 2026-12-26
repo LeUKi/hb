@@ -7,7 +7,7 @@ import {
 import { describe, expect, it, vi } from "vitest";
 import { claimActivity } from "../src/activities/claim-service";
 import { createActivity, openActivity } from "../src/activities/service";
-import { adminBalanceOverview } from "../src/balance/admin";
+import { ledgerCheck } from "../src/balance/admin-ledger";
 import { adjustBalance } from "../src/balance/ledger";
 import { createDb } from "../src/db/client";
 import { users } from "../src/db/schema";
@@ -18,8 +18,8 @@ import * as convert from "./claim-convert-fixtures";
 import { actor, give } from "./code-fixtures";
 import * as raises from "./raise-fixtures";
 
-// 网站管理 · 🐟额's consistency check (balance/admin.ts MISMATCHES): what it
-// reads, and that it still finds a 🐟额红包 lock that does not add up. A file
+// 网站管理 · 🐟额's 对账 (balance/admin-ledger.ts): what it reads, and that it
+// still finds a 🐟额红包 lock that does not add up. A file
 // of its own: the second test breaks the ledger on purpose.
 
 const bindings: ApiBindings = { ...env, APP_ORIGIN: "https://hb.example.com" };
@@ -92,18 +92,17 @@ async function ledger() {
   return { author, opened };
 }
 
-/** Rows read by the overview's consistency check alone. */
+/** Rows read by 对账: all its statements together. */
 async function checkRowsRead() {
   let rows = 0;
   const batch = env.DB.batch.bind(env.DB);
   vi.spyOn(env.DB, "batch").mockImplementation(async (statements) => {
     const results = await batch(statements);
-    // The overview's batch: the check is its sixth statement.
-    rows = results[5]?.meta.rows_read ?? 0;
+    rows = results.reduce((sum, { meta }) => sum + (meta.rows_read ?? 0), 0);
     return results;
   });
   try {
-    await adminBalanceOverview(bindings);
+    await ledgerCheck(bindings);
   } finally {
     vi.restoreAllMocks();
   }
@@ -115,7 +114,7 @@ describe("网站管理 · 🐟额's consistency check", () => {
 
   it("reads the entries in one pass, not again for every 🐟额红包", async () => {
     made = await ledger();
-    expect((await adminBalanceOverview(bindings)).mismatches).toBe(0);
+    expect((await ledgerCheck(bindings)).count).toBe(0);
     expect(
       await env.DB.prepare(
         "SELECT COUNT(*) AS count FROM balance_entries",
@@ -125,6 +124,30 @@ describe("网站管理 · 🐟额's consistency check", () => {
     // one pass: 180 rows here. Three sums over every entry for each 红包's
     // lock read 430, growing with 红包 times entries (2026-10-25, 06 §12).
     expect(await checkRowsRead()).toBeLessThan(250);
+  }, 60_000);
+
+  it("reads as much for each 🐟额红包 of one author, however many they have", async () => {
+    const open = async (count: number) => {
+      for (let index = 0; index < count; index++) {
+        const saved = await createActivity(bindings, made.author, {
+          requestId: crypto.randomUUID(),
+          activity: fish({ mode: "fixed", totalAmount: "0.10", count: 1 }),
+        });
+        await openActivity(bindings, saved.id, made.author, saved.version);
+      }
+    };
+    const few = await checkRowsRead();
+    await open(20);
+    const more = await checkRowsRead();
+    await open(20);
+    const most = await checkRowsRead();
+    // Twenty more cost what the twenty before them did. Asked of each 红包,
+    // its author's locks (no index by 红包 since 0048) made the second
+    // twenty read 20 × 20 more than the first: half a million rows for one
+    // person with 700.
+    expect(most - more).toBeLessThan((more - few) * 1.2);
+    expect((more - few) / 20).toBeLessThan(25);
+    expect((await ledgerCheck(bindings)).count).toBe(0);
   }, 60_000);
 
   it("still counts a 🐟额红包 whose lock gave out a share no claim took", async () => {
@@ -148,11 +171,83 @@ describe("网站管理 · 🐟额's consistency check", () => {
     } finally {
       await env.DB.prepare(guard ?? "").run();
     }
-    expect((await adminBalanceOverview(bindings)).mismatches).toBe(1);
+    const checked = await ledgerCheck(bindings);
+    expect(checked.count).toBe(
+      checked.parts.reduce((sum, part) => sum + part.count, 0),
+    );
+    // It names the 红包, for a link to it.
+    expect(checked.parts).toContainEqual({
+      kind: "hongbao",
+      count: 1,
+      items: [{ id: made.opened[2], label: "🐟额红包" }],
+    });
+  }, 60_000);
+
+  it("names the person whose 🐟额 is off, and a 转账 with nothing behind it", async () => {
+    const before = (await ledgerCheck(bindings)).count;
+    const to = await env.DB.prepare(
+      "SELECT id,external_id,username FROM users WHERE id=?",
+    )
+      .bind(await person())
+      .first<{ id: string; external_id: string; username: string }>();
+    const name = await env.DB.prepare("SELECT username FROM users WHERE id=?")
+      .bind(made.author)
+      .first<string>("username");
+    // Off by one either way, or a 🐟 moved between 可用 and 锁定.
+    for (const change of [
+      "available_minor=available_minor+1",
+      "locked_minor=locked_minor+1",
+      "available_minor=available_minor-1,locked_minor=locked_minor+1",
+    ]) {
+      await env.DB.prepare(
+        `UPDATE balance_accounts SET ${change} WHERE user_id=?`,
+      )
+        .bind(made.author)
+        .run();
+      const { count, parts } = await ledgerCheck(bindings);
+      expect(count).toBe(before + 1);
+      expect(parts).toContainEqual({
+        kind: "account",
+        count: 1,
+        items: [{ id: made.author, label: `@${name}` }],
+      });
+      const back = change.replace(/([+-])1/g, (_, sign) =>
+        sign === "+" ? "-1" : "+1",
+      );
+      await env.DB.prepare(
+        `UPDATE balance_accounts SET ${back} WHERE user_id=?`,
+      )
+        .bind(made.author)
+        .run();
+    }
+    expect((await ledgerCheck(bindings)).count).toBe(before);
+
+    const id = crypto.randomUUID();
+    await env.DB.prepare(
+      `INSERT INTO balance_transfers (id,from_user_id,to_user_id,destination,amount_minor,request_id,request_digest,recipient_external_id,recipient_username,created_at)
+      VALUES (?,?,?,'balance',100,?,'digest',?,?,?)`,
+    )
+      .bind(
+        id,
+        made.author,
+        to?.id,
+        crypto.randomUUID(),
+        to?.external_id,
+        to?.username,
+        Date.now(),
+      )
+      .run();
+    const { count, parts } = await ledgerCheck(bindings);
+    expect(count).toBe(before + 1);
+    expect(parts).toContainEqual({
+      kind: "transfer",
+      count: 1,
+      items: [{ id, label: `@${to?.username}` }],
+    });
   }, 60_000);
 
   it("counts a 加注 short of an entry, a lock or a total off by one, and none when they add up (raise-design §4.4)", async () => {
-    const before = (await adminBalanceOverview(bindings)).mismatches;
+    const before = (await ledgerCheck(bindings)).count;
     await raises.switches();
     const [admin, author, helper] = await Promise.all([
       actor(),
@@ -180,8 +275,7 @@ describe("网站管理 · 🐟额's consistency check", () => {
       amount: "4.00",
     });
     await raises.take(id, helper);
-    const mismatches = async () =>
-      (await adminBalanceOverview(bindings)).mismatches - before;
+    const mismatches = async () => (await ledgerCheck(bindings)).count - before;
     expect(await mismatches()).toBe(0);
 
     // Each broken past the triggers that refuse it, then put right again.
@@ -232,9 +326,8 @@ describe("网站管理 · 🐟额's consistency check", () => {
 
   it("counts a 转入🐟额 without its 🐟, its 🐟 before it is done, and one left unsettled (claim-convert-design §8.6)", async () => {
     await convert.setUpSiteOwner();
-    const before = (await adminBalanceOverview(bindings)).mismatches;
-    const mismatches = async () =>
-      (await adminBalanceOverview(bindings)).mismatches - before;
+    const before = (await ledgerCheck(bindings)).count;
+    const mismatches = async () => (await ledgerCheck(bindings)).count - before;
 
     // Done, and nothing came in.
     const bare = await convert.converted();

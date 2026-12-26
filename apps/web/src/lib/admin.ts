@@ -1,23 +1,24 @@
-import type {
-  AdminActivityDetail,
-  AdminActivityListItem,
-  AdminAuditEntry,
-  AdminCursorList,
-  AdminJudgeCuration,
-  AdminJudgeUsage,
-  AdminOverview,
-  AdminPaymentDetailResponse,
-  AdminPaymentListItem,
-  AdminUserDetail,
-  AdminUserListItem,
-  AttemptRateLimitsResponse,
-  JudgeSettingChange,
-  JudgeSettings,
-  ShareQuotaSettingChange,
-  ShareQuotaSettings,
-  UpdateAttemptRateLimitsInput,
-  UpdateJudgeSettingsInput,
-  UpdateShareQuotaSettingsInput,
+import {
+  type AdminActivityDetail,
+  type AdminActivityListItem,
+  type AdminAuditEntry,
+  type AdminCursorList,
+  type AdminJudgeCuration,
+  type AdminJudgeUsage,
+  type AdminOverview,
+  type AdminPaymentDetailResponse,
+  type AdminPaymentListItem,
+  type AdminUserDetail,
+  type AdminUserListItem,
+  type AttemptRateLimitsResponse,
+  adminWaitingCounts,
+  type JudgeSettingChange,
+  type JudgeSettings,
+  type ShareQuotaSettingChange,
+  type ShareQuotaSettings,
+  type UpdateAttemptRateLimitsInput,
+  type UpdateJudgeSettingsInput,
+  type UpdateShareQuotaSettingsInput,
 } from "@hb/contracts";
 import {
   keepPreviousData,
@@ -29,7 +30,6 @@ import {
 import { readResponse } from "./activities";
 import { adminIdentity } from "./admin-identity";
 import { useSession } from "./auth";
-import { haptic } from "./haptics";
 import { useIdentity } from "./session";
 
 // 网站管理 (/admin): production's read-only admin API, and the settings
@@ -47,7 +47,7 @@ export function useAdminIdentity() {
 export const adminKey = (identity: string, ...rest: unknown[]) =>
   ["admin-private", identity, ...rest] as const;
 
-async function readAdmin<T>(
+export async function readAdmin<T>(
   path: string,
   params: Record<string, string | undefined>,
   signal: AbortSignal,
@@ -64,17 +64,39 @@ async function readAdmin<T>(
   );
 }
 
+const overviewRead = (identity: string) => ({
+  queryKey: adminKey(identity, "overview"),
+  queryFn: ({ signal }: { signal: AbortSignal }) =>
+    readAdmin<AdminOverview>("overview", {}, signal),
+});
+
 /** 概览: read every 30 s, and again when the window comes back. */
 export function useAdminOverview() {
   const identity = useAdminIdentity();
   return useQuery({
-    queryKey: adminKey(identity, "overview"),
-    queryFn: ({ signal }) => readAdmin<AdminOverview>("overview", {}, signal),
+    ...overviewRead(identity),
     retry: false,
     refetchInterval: 30_000,
     refetchIntervalInBackground: false,
     refetchOnWindowFocus: true,
   });
+}
+
+/**
+ * How many things wait on each page (the tabs' numbers): from the session,
+ * there before the tabs are drawn, or from 概览's own read when that is the
+ * newer. No request of its own.
+ */
+export function useAdminWaiting() {
+  const session = useSession();
+  const identity = useAdminIdentity();
+  // Watched, not read: 概览 does the reading.
+  const overview = useQuery({ ...overviewRead(identity), enabled: false });
+  const read =
+    overview.data?.waiting && overview.dataUpdatedAt > session.dataUpdatedAt
+      ? overview.data.waiting
+      : session.data?.user?.adminWaiting;
+  return read ? adminWaitingCounts(read) : null;
 }
 
 type ListItems = {
@@ -151,51 +173,28 @@ export function useRateLimits() {
 }
 
 /**
- * Saving the intervals, against the version read (a 409 when someone saved
- * first). `check` reads what is saved now, outside the page's data (a lost
- * answer, a conflict); `adopt` makes an answer the page's data and has
- * 操作记录 read again.
+ * Saves the intervals against the version read (a 409 when someone saved
+ * first), and makes the answer the page's data.
  */
 export function useSaveRateLimits(csrfToken: string) {
   const identity = useAdminIdentity();
   const queryClient = useQueryClient();
-  const adopt = async (saved: AttemptRateLimitsResponse) => {
+  return async (input: UpdateAttemptRateLimitsInput) => {
+    const saved = await readResponse<AttemptRateLimitsResponse>(
+      await fetch("/api/admin/rate-limits", {
+        method: "PATCH",
+        headers: {
+          "Content-Type": "application/json",
+          "X-CSRF-Token": csrfToken,
+        },
+        body: JSON.stringify(input),
+        cache: "no-store",
+      }),
+    );
     const queryKey = adminKey(identity, "rate-limits");
     // A read already on its way must not put the older version back.
     await queryClient.cancelQueries({ queryKey });
     queryClient.setQueryData(queryKey, saved);
-    void queryClient.invalidateQueries({
-      queryKey: adminKey(identity, "audit"),
-    });
-  };
-  return {
-    run: async (input: UpdateAttemptRateLimitsInput) => {
-      // 震动反馈: felt as it answers.
-      const saved = await readResponse<AttemptRateLimitsResponse>(
-        await fetch("/api/admin/rate-limits", {
-          method: "PATCH",
-          headers: {
-            "Content-Type": "application/json",
-            "X-CSRF-Token": csrfToken,
-          },
-          body: JSON.stringify(input),
-          cache: "no-store",
-        }),
-      ).catch((error: unknown) => {
-        haptic("error");
-        throw error;
-      });
-      haptic("success");
-      await adopt(saved);
-      return saved;
-    },
-    check: () =>
-      readAdmin<AttemptRateLimitsResponse>(
-        "rate-limits",
-        {},
-        new AbortController().signal,
-      ).catch(() => null),
-    adopt,
   };
 }
 
@@ -478,12 +477,19 @@ export function useJudgeCurationWrites() {
     // Done once what shows it is read again: a dialog closes on the page
     // as it now is, a row moves when the list has.
     onSuccess: async (answer) => {
-      if ("features" in answer) queryClient.setQueryData(queryKey, answer);
       void queryClient.invalidateQueries({
         queryKey: adminKey(identity, "audit"),
       });
+      // 精选's answers are the list as it now is: not read a second time, nor
+      // put back by a read of before it that is still on its way (刷新).
+      if ("features" in answer) {
+        await queryClient.cancelQueries({ queryKey });
+        queryClient.setQueryData(queryKey, answer);
+      }
       await Promise.all([
-        queryClient.invalidateQueries({ queryKey }),
+        ...("features" in answer
+          ? []
+          : [queryClient.invalidateQueries({ queryKey })]),
         queryClient.invalidateQueries({ queryKey: ["judge-square"] }),
       ]);
     },

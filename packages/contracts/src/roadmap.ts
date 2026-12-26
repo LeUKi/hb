@@ -55,6 +55,8 @@ export type RoadmapItem = {
   note: { text: string; at: string } | null;
   /** 网站管理 only. */
   hidden?: boolean;
+  /** 网站管理 only: who asked, for the link to 用户. */
+  authorId?: string;
 };
 
 /** The page's top: all being built, and how many of the rest (§2). */
@@ -71,6 +73,21 @@ export type RoadmapDetail = {
   notes: { text: string; at: string }[];
 };
 
+/** 网站管理 · 施工's list (§4): how many of each match the search. */
+export type AdminRoadmapList = RoadmapList & {
+  counts: Record<RoadmapStatus, number>;
+};
+
+/**
+ * One opened in 网站管理 (§4): hidden ones too, and each line with its id,
+ * to change or take away. One merged since comes back as the one it went
+ * into (its own `id`, not the one asked for).
+ */
+export type AdminRoadmapDetail = {
+  item: RoadmapItem;
+  notes: { id: string; text: string; at: string }[];
+};
+
 /** 网站管理 · 施工 (§4): what the 站长 does to one. */
 export const roadmapAdminActionSchema = z.discriminatedUnion("action", [
   z.strictObject({ action: z.literal("start") }),
@@ -78,6 +95,12 @@ export const roadmapAdminActionSchema = z.discriminatedUnion("action", [
     action: z.literal("note"),
     text: text(ROADMAP_LIMITS.note, "写一句进展", "进展最多 100 个字"),
   }),
+  z.strictObject({
+    action: z.literal("note_edit"),
+    note: z.uuid(),
+    text: text(ROADMAP_LIMITS.note, "写一句进展", "进展最多 100 个字"),
+  }),
+  z.strictObject({ action: z.literal("note_delete"), note: z.uuid() }),
   z.strictObject({ action: z.literal("done") }),
   z.strictObject({
     action: z.literal("decline"),

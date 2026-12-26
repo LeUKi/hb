@@ -1,12 +1,11 @@
-// 三方积分's 发放记录 (docs/third-party-points-design.md §7), the same page
-// for the 站长 (/admin/points/:id/records) and the issuer (/points/:id/
-// records), laid out as the site's other lists (redesign 07 §1): the sums
-// on top, a search that runs once typing pauses, then 要处理的 (要留意的 to
-// the issuer) / 按红包 / 红包作者 / 调用记录. The tab is in the address
-// (?tab=), and so are why a payout stopped (?why=) and a 红包 opened from
-// 按红包 (?hongbao=, a step of its own: Back returns to the list), with its
-// state filter (?filter=). Lists load 20 at a time as their end comes near.
-// Only the 站长 may settle a payout with no known result.
+// 三方积分's 发放记录 for its issuer (docs/third-party-points-design.md §7),
+// /points/:id/records; the 站长's is admin/admin-points-records.tsx. Laid
+// out as the site's other lists (redesign 07 §1): the sums on top, a search
+// that runs once typing pauses, then 要留意的 / 按红包 / 红包作者 /
+// 调用记录. The tab is in the address (?tab=), and so are why a payout
+// stopped (?why=) and a 红包 opened from 按红包 (?hongbao=, a step of its
+// own: Back returns to the list), with its state filter (?filter=). Lists
+// load 20 at a time as their end comes near.
 import type { AmountUnit } from "@hb/contracts";
 import { useQueryClient } from "@tanstack/react-query";
 import { useNavigate } from "@tanstack/react-router";
@@ -18,15 +17,14 @@ import { cn } from "../../lib/cn";
 import { onLinkClick } from "../../lib/link-click";
 import { scrollBehavior } from "../../lib/motion";
 import {
-  type CallRecord,
+  callKinds,
+  callResults,
   type HongbaoRecord,
   type PayoutCause,
   type PayoutFilter,
   payoutCauseOf,
   pointsKeys,
   RECORDS_MAX,
-  type RecordsScope,
-  useAdminPointsDetail,
   useCallRecords,
   useHongbaoPayouts,
   useHongbaoRecords,
@@ -54,7 +52,7 @@ import {
   readFailed,
   resultOf,
 } from "../page/page-state";
-import { ListCap, PayoutRows, type PayoutSide } from "../points/payout-rows";
+import { ListCap, PayoutRows } from "../points/payout-rows";
 import { OwnTrend, PayoutTotalsPanel } from "../points/payout-totals";
 import { useSearchChoice, useSearchStep } from "../shell/use-search-choice";
 import { useSearchText } from "../shell/use-search-text";
@@ -67,61 +65,27 @@ import { radius, Squircle } from "../ui/squircle";
 import { StatusChip } from "../ui/status-chip";
 import { MessageView } from "./message-view";
 
-const callKinds: Record<CallRecord["kind"], string> = {
-  balance: "查余额",
-  transfer: "发放",
-  query: "查单",
-};
-
-const callResults: Record<string, string> = {
-  ok: "成功",
-  insufficient: "余额不够",
-  no_recipient: "找不到收款人",
-  not_allowed: "不允许",
-  key_invalid: "密钥无效",
-  bad_request: "参数不对",
-  conflict: "单号冲突",
-  not_found: "没有这一笔",
-  "missed:timeout": "10 秒没回复",
-  "missed:network": "连不上",
-  "missed:redirect": "回了跳转（不跟）",
-  "missed:too_large": "回复超过 64 KB",
-  "missed:invalid": "回复看不懂",
-};
-
 type Tab = "attention" | "hongbao" | "senders" | "calls";
 type Why = PayoutCause | "all";
 type Props = {
-  scope: RecordsScope;
   systemId: string;
   unit: AmountUnit;
-  side: PayoutSide;
+  /** The points are paused: what is not sent yet waits for that. */
+  paused: boolean;
 };
 
 /** The page: the system read for its name and unit, then the records. */
-export function PointsRecordsView({
-  scope,
-  id,
-}: {
-  scope: RecordsScope;
-  id: string;
-}) {
+export function PointsRecordsView({ id }: { id: string }) {
   const user = useSessionUser();
   const queryClient = useQueryClient();
-  const own = useOwnPoints(scope === "own" ? (user?.id ?? "") : "", id);
-  const admin = useAdminPointsDetail(scope === "admin" ? id : "");
-  const query = scope === "admin" ? admin : own;
+  const query = useOwnPoints(user?.id ?? "", id);
   const system = query.data?.system;
-  const overview = useRecordsOverview(scope, system?.id ?? "");
+  const overview = useRecordsOverview("own", system?.id ?? "");
   if (query.error instanceof ActivityRequestError && query.error.status === 404)
     return (
       <MessageView
         title="没有找到这种积分"
-        text={
-          scope === "admin"
-            ? "地址不对，或者它已经不在了。"
-            : "地址不对，或者它不是你添加的。"
-        }
+        text="地址不对，或者它不是你添加的。"
       />
     );
   // 刷新 reads the system again, and the records shown (not the 走势, which
@@ -133,7 +97,7 @@ export function PointsRecordsView({
     isFetching: query.isFetching || overview.isFetching,
     refetch: async () => {
       const shown = {
-        queryKey: pointsKeys.records(scope, id),
+        queryKey: pointsKeys.records("own", id),
         type: "active",
       } as const;
       const [read] = await Promise.all([
@@ -160,38 +124,22 @@ export function PointsRecordsView({
         <Page>
           <PageHeader
             refreshable
-            back={
-              scope === "admin"
-                ? {
-                    label: "三方积分",
-                    href: `/admin/points?id=${encodeURIComponent(id)}`,
-                  }
-                : { label: "三方积分", href: "/points" }
-            }
+            back={{ label: "三方积分", href: "/points" }}
             title={
               <span className="inline-flex flex-wrap items-center gap-2">
                 <PointsCapsule name={system.name} />
                 发放记录
               </span>
             }
-            description={
-              scope === "admin"
-                ? system.issuerName
-                : "红包站每一次给领取者发你的积分、每一次调用你的接口，都在这里。"
-            }
+            description="红包站每一次给领取者发你的积分、每一次调用你的接口，都在这里。"
           />
           <Records
-            scope={scope}
             systemId={system.id}
             unit={{ unit: system.unit, step: system.step }}
-            side={{
-              scope,
-              host: system.host,
-              paused: system.status === "paused",
-            }}
+            paused={system.status === "paused"}
             overview={overview}
             trend={
-              scope === "own" && user ? (
+              user ? (
                 <OwnTrend userId={user.id} systemId={system.id} />
               ) : undefined
             }
@@ -258,8 +206,8 @@ function Records({
               options={[
                 {
                   value: "attention",
-                  // The issuer can only look: most of these have ended.
-                  label: props.scope === "own" ? "要留意的" : "要处理的",
+                  // They can only look: most of these have ended.
+                  label: "要留意的",
                   count: overview.data?.attention.length,
                 },
                 { value: "hongbao", label: "按红包" },
@@ -280,7 +228,7 @@ function Records({
               ) : tab === "senders" ? (
                 <Senders {...props} />
               ) : (
-                <Calls scope={props.scope} systemId={props.systemId} />
+                <Calls systemId={props.systemId} />
               )}
             </Swap>
           </div>
@@ -314,14 +262,8 @@ function RowsPanel({
 
 const bars = <ListSkeleton rows={3} />;
 
-function SearchResults({
-  scope,
-  systemId,
-  unit,
-  side,
-  q,
-}: Props & { q: string }) {
-  const query = useSearchPayouts(scope, systemId, q);
+function SearchResults({ systemId, unit, paused, q }: Props & { q: string }) {
+  const query = useSearchPayouts("own", systemId, q);
   const items = query.data?.items ?? [];
   return (
     <ResultLoad id={q} load={resultOf(query)} skeleton={bars}>
@@ -334,7 +276,7 @@ function SearchResults({
         <PayoutRows
           payouts={items}
           unit={unit}
-          side={side}
+          paused={paused}
           withHongbao
           q={q}
           end={
@@ -355,11 +297,10 @@ const causes: { value: PayoutCause; label: string }[] = [
   { value: "other", label: "其他" },
 ];
 
-/** 要处理的, by why each stopped: of the rows at hand, no read of its own. */
+/** 要留意的, by why each stopped: of the rows at hand, no read of its own. */
 function Attention({
-  scope,
   unit,
-  side,
+  paused,
   overview,
   why,
   onWhy,
@@ -381,7 +322,7 @@ function Attention({
     >
       {items.length === 0 ? (
         <EmptyNote
-          title={scope === "own" ? "没有需要留意的发放" : "没有要处理的发放"}
+          title="没有需要留意的发放"
           text="结果不明的、等待领取者开户的、近 7 天发放失败的会列在这里。"
         />
       ) : (
@@ -406,7 +347,7 @@ function Attention({
               <PayoutRows
                 payouts={shown}
                 unit={unit}
-                side={side}
+                paused={paused}
                 withHongbao
                 end={
                   items.length >= RECORDS_MAX.attention && (
@@ -441,12 +382,11 @@ function ByHongbao(props: Props) {
 }
 
 function HongbaoList({
-  scope,
   systemId,
   unit,
   onOpen,
 }: Props & { onOpen: (id: string) => void }) {
-  const query = useHongbaoRecords(scope, systemId);
+  const query = useHongbaoRecords("own", systemId);
   const list = useQueryLazyList({
     hasNextPage: query.hasNextPage,
     isFetchingNextPage: query.isFetchingNextPage,
@@ -491,8 +431,8 @@ function HongbaoList({
  * 红包作者 (§17 第二批): who sends 红包 with it, the most in the last 7
  * days first — their 红包, what went out, and whether their key works now.
  */
-function Senders({ scope, systemId, unit }: Props) {
-  const query = useSenderRecords(scope, systemId);
+function Senders({ systemId, unit }: Props) {
+  const query = useSenderRecords("own", systemId);
   const items = query.data?.items ?? [];
   return (
     <ResultLoad id="senders" load={resultOf(query)} skeleton={bars}>
@@ -618,10 +558,9 @@ function HongbaoSummary({
 
 /** One 红包's payouts, by state, 20 at a time. */
 function HongbaoPayouts({
-  scope,
   systemId,
   unit,
-  side,
+  paused,
   hongbaoId,
   onBack,
 }: Props & { hongbaoId: string; onBack: () => void }) {
@@ -632,7 +571,7 @@ function HongbaoPayouts({
     "waiting",
     "failed",
   ]);
-  const query = useHongbaoPayouts(scope, systemId, hongbaoId, filter);
+  const query = useHongbaoPayouts("own", systemId, hongbaoId, filter);
   const list = useQueryLazyList({
     hasNextPage: query.hasNextPage,
     isFetchingNextPage: query.isFetchingNextPage,
@@ -703,7 +642,7 @@ function HongbaoPayouts({
           <PayoutRows
             payouts={items}
             unit={unit}
-            side={side}
+            paused={paused}
             end={<LazyListEnd list={list} done={`共 ${items.length} 笔`} />}
           />
         )}
@@ -712,13 +651,13 @@ function HongbaoPayouts({
   );
 }
 
-function Calls({ scope, systemId }: { scope: RecordsScope; systemId: string }) {
+function Calls({ systemId }: { systemId: string }) {
   const [which, setWhich] = useSearchChoice<"problems" | "all">(
     "calls",
     "problems",
     ["problems", "all"],
   );
-  const query = useCallRecords(scope, systemId, which === "problems");
+  const query = useCallRecords("own", systemId, which === "problems");
   const list = useQueryLazyList({
     hasNextPage: query.hasNextPage,
     isFetchingNextPage: query.isFetchingNextPage,

@@ -1,17 +1,17 @@
 import { expect, type Page, test } from "@playwright/test";
-import type {
-  AdminActivityDetail,
-  AdminActivityListItem,
-  AdminAuditEntry,
-  AdminCursorList,
-  AdminJudgeCuration,
-  AdminJudgeFeature,
-  AdminJudgeUsage,
-  AdminUserDetail,
-  AdminUserListItem,
-  JudgeSettingChange,
-  JudgeSettings,
-  JudgeSettingsInput,
+import {
+  type AdminActivityDetail,
+  type AdminActivityListItem,
+  type AdminCursorList,
+  type AdminJudgeCuration,
+  type AdminJudgeFeature,
+  type AdminJudgeUsage,
+  type AdminUserDetail,
+  type AdminUserListItem,
+  JUDGE_OLDEST_PROTOCOL,
+  type JudgeSettingChange,
+  type JudgeSettings,
+  type JudgeSettingsInput,
 } from "../packages/contracts/src";
 import {
   type MockUser,
@@ -21,10 +21,10 @@ import {
   viewer,
 } from "./support/app";
 
-// 网站管理 · 判定器 (redesign/07 §10) against a mocked admin API: 用量's
-// figures and its 30-day chart, 谁在用's rows opening their tab's detail,
-// and 设置 keeping what was typed through a conflict, and there when 用量
-// cannot be read.
+// 网站管理 · 判定器 (redesign/07 §10) against a mocked admin API: 出错暂停的
+// 红包 before 用量's bar, figures and its 30-day chart, 谁在用's rows opening
+// their tab's detail, 判定器广场's 精选 and 已撤下, and 设置 keeping what was
+// typed through a conflict and while another part is looked at.
 
 const admin: MockUser = {
   ...viewer,
@@ -91,6 +91,7 @@ function usage(patch: Partial<AdminJudgeUsage> = {}): AdminJudgeUsage {
       day: utcDay(now - (29 - index) * day),
       rows: index === 28 ? 7 : index === 29 ? 3 : index % 3,
     })),
+    paused: [],
     people: [{ user: author, deploys: 4, rows: 6 }],
     hongbao: [
       {
@@ -254,7 +255,8 @@ async function mockSettings(page: Page) {
           json: {
             error: {
               code: "JUDGE_SETTINGS_CONFLICT",
-              message: "判定器设置已经变了，请刷新后再试。当前输入已保留。",
+              message:
+                "保存没有完成：这里刚在别处改过。你的输入还在，确认后再保存一次。",
             },
           },
         });
@@ -272,6 +274,11 @@ async function mockSettings(page: Page) {
 
 test.describe("网站管理 · 判定器", () => {
   test.beforeEach(async ({ page }) => {
+    // What a detail opened from here reads beyond its own mocks: not found,
+    // never the local server, which would sign the page out.
+    await page.route("**/api/admin/**", (route) =>
+      route.fulfill({ status: 404, json: { error: {} } }),
+    );
     await mockSession(page, admin);
     await answer(page, "judge/usage", usage);
     // 精选 and 已撤下: none, unless a test answers otherwise.
@@ -316,26 +323,47 @@ test.describe("网站管理 · 判定器", () => {
       "操作记录",
     ]);
     await expect(page).toHaveTitle(/网站管理 · 判定器/);
-    const section = page
-      .locator("section")
-      .filter({ has: page.getByRole("heading", { name: "用量" }) });
+    await expect(
+      page.getByText("代码判定红包的用量、判定器广场和设置。"),
+    ).toBeVisible();
+    // The part's name is on the control over it: its heading is for a
+    // screen reader only.
+    expect(
+      (
+        await page
+          .getByRole("heading", { name: "用量", exact: true })
+          .boundingBox()
+      )?.width,
+    ).toBeLessThanOrEqual(1);
+    const section = page.locator("section").filter({
+      has: page.getByRole("heading", { name: "用量", exact: true }),
+    });
+    await expect(section.getByText("本月1024 份")).toBeVisible();
+    await expect(section.getByText("上限 2000 份")).toBeVisible();
+    await expect(
+      section.getByText("竖线是免费的 1000 份，已经多用了 24 份。"),
+    ).toBeVisible();
     const figures = section.locator("dl");
     await expect(figures).toContainText("今天3 份");
-    await expect(figures).toContainText("本月1024 份免费 1000 份");
     await expect(figures).toContainText("本月估算费用约 $0.05");
-    await expect(figures).toContainText("超出 24 份 × $0.002");
-    await expect(figures).toContainText("本月上限2000 份");
-    await expect(
-      section.getByText(/^一个判定器在某个 UTC 日第一次被用到时记一份/),
-    ).toBeVisible();
+    await expect(figures).toContainText("多用的 24 份 × $0.002");
+    await expect(figures).toContainText("领取时判定340 次其中超时 2 次");
+    await expect(figures).toContainText("部署新版本12 次");
     await expect(
       section.getByText(
-        "本月：部署新版本 12 次 · 重新跑测试 5 次 · 领取时判定 340 次 · 超时 2 次（其中换了 1 次实例）",
+        "本月还有：重新跑测试 5 次、超时后换一处重新判定 1 次。",
       ),
     ).toBeVisible();
+    // None stopped on errors: nothing says so.
+    await expect(
+      page.getByRole("heading", { name: "出错暂停的红包" }),
+    ).toHaveCount(0);
 
-    // 30 bars, each said to a screen reader; hovering one shows its day.
-    const chart = section.getByRole("figure", { name: "最近 30 天，每天几份" });
+    // 30 columns, each said to a screen reader; hovering one shows its day.
+    const chart = section.getByRole("figure");
+    await expect(
+      chart.getByRole("slider", { name: "最近 30 天，每天的用量" }),
+    ).toBeVisible();
     await expect(chart.getByRole("listitem")).toHaveCount(30);
     const yesterday = Date.now() - day;
     await expect(chart.getByRole("listitem").nth(28)).toHaveText(
@@ -349,8 +377,8 @@ test.describe("网站管理 · 判定器", () => {
       Date.UTC(now.getUTCFullYear(), now.getUTCMonth() + 1, 0),
     ).getUTCDate();
     await expect(
-      chart.getByText(
-        `虚线：本月上限 2000 份平均到每天，约 ${Math.round(2000 / monthDays)} 份`,
+      section.getByText(
+        `本月上限平均到每天，约 ${Math.round(2000 / monthDays)} 份`,
       ),
     ).toBeVisible();
   });
@@ -361,12 +389,9 @@ test.describe("网站管理 · 判定器", () => {
     // This month's 1024 份 are past a 1000 上限.
     await answer(page, "judge/usage", () => usage({ monthlyLimit: 1000 }));
     await openApp(page, "/admin/judge");
-    const figures = page
-      .locator("section")
-      .filter({ has: page.getByRole("heading", { name: "用量" }) })
-      .locator("dl");
-    await expect(figures).toContainText("本月上限1000 份新版本暂时不能部署");
-    const note = figures.getByText("新版本暂时不能部署", { exact: true });
+    const note = page.getByText(
+      "到上限了，新版本暂时不能部署；已经开放的红包照常领取。",
+    );
     await expect(note).toBeVisible();
     expect(
       await note.evaluate(
@@ -375,14 +400,23 @@ test.describe("网站管理 · 判定器", () => {
     ).toBe(true);
   });
 
+  test("用量：免费的刚好用完，不写还没有用完", async ({ page }) => {
+    await mockSettings(page);
+    await answer(page, "judge/usage", () => {
+      const now = usage();
+      return { ...now, thisMonth: { ...now.thisMonth, rows: 1000 } };
+    });
+    await openApp(page, "/admin/judge");
+    await expect(
+      page.getByText("竖线是免费的 1000 份，刚好用完。"),
+    ).toBeVisible();
+  });
+
   test("用量：上限小到每天不到 1 份，虚线那句不写约 0 份", async ({ page }) => {
     await mockSettings(page);
     await answer(page, "judge/usage", () => usage({ monthlyLimit: 10 }));
     await openApp(page, "/admin/judge");
-    const chart = page.getByRole("figure", { name: "最近 30 天，每天几份" });
-    await expect(
-      chart.getByText("虚线：本月上限 10 份平均到每天，不到 1 份"),
-    ).toBeVisible();
+    await expect(page.getByText("本月上限平均到每天，不到 1 份")).toBeVisible();
   });
 
   test("用量：上限调得比用量高得多，不画虚线，柱子照数据画", async ({
@@ -391,19 +425,83 @@ test.describe("网站管理 · 判定器", () => {
     await mockSettings(page);
     await answer(page, "judge/usage", () => usage({ monthlyLimit: 100_000 }));
     await openApp(page, "/admin/judge");
-    const chart = page.getByRole("figure", { name: "最近 30 天，每天几份" });
-    await expect(
-      chart.getByText(/远高于这 30 天每天的用量，图里没有画。$/),
-    ).toBeVisible();
+    const chart = page.getByRole("figure");
+    await expect(chart.locator("[data-day]")).toHaveCount(30);
+    await expect(page.getByText(/^本月上限平均到每天/)).toHaveCount(0);
     await expect(chart.locator(".border-dashed")).toHaveCount(0);
-    // The tallest bar (7 份) fills most of the chart.
-    const bar = chart.locator(`[data-day] > span`).nth(28);
-    const tall = await bar.evaluate(
-      (element) =>
-        element.getBoundingClientRect().height /
-        (element.parentElement?.getBoundingClientRect().height ?? 1),
-    );
+    // The tallest column (7 份) fills most of the chart.
+    const tall = await chart
+      .locator("[data-day]")
+      .nth(28)
+      .evaluate(
+        (element) =>
+          (element.firstElementChild?.getBoundingClientRect().height ?? 0) /
+          element.getBoundingClientRect().height,
+      );
     expect(tall).toBeGreaterThan(0.8);
+  });
+
+  test("出错暂停的红包排在最前面，点开就是它的详情；代码判定红包关着时写一句，能去设置", async ({
+    page,
+  }) => {
+    const settings = await mockSettings(page);
+    settings.saveElsewhere({ enabled: false });
+    await answer(page, "activities", () => list([codeActivity()]));
+    await answer(page, "judge/usage", () =>
+      usage({
+        paused: [
+          {
+            activity: { id: activityId, title: "猜数字", author },
+            pausedAt: Date.now() - 3 * hour,
+            claimed: 2,
+            total: 10,
+          },
+        ],
+      }),
+    );
+    await openApp(page, "/admin/judge");
+    const headings = page.getByRole("heading", { level: 2 });
+    await expect(headings).toHaveText(["出错暂停的红包", "用量", "谁在用"]);
+    const row = page.getByRole("link", { name: /3 小时前暂停/ });
+    await expect(row).toContainText("小明 · 领了 2/10 份");
+    await expect(row).toHaveAttribute(
+      "href",
+      `/admin/activities?id=${activityId}`,
+    );
+    await expect(page.getByText("代码判定红包现在关着")).toBeVisible();
+    await page.getByRole("link", { name: "去设置" }).click();
+    await expect(page).toHaveURL(/\/admin\/judge\?part=settings$/);
+    await expect(
+      page.getByRole("switch", { name: "代码判定红包" }),
+    ).toHaveAttribute("aria-checked", "false");
+    await expect(page.getByText("代码判定红包现在关着")).toHaveCount(0);
+  });
+
+  test("设置里改到一半，去看用量再回来还在；没保存时页签写明，离开这一页会先问", async ({
+    page,
+  }) => {
+    await mockSettings(page);
+    await openApp(page, "/admin/judge?part=settings");
+    const monthly = page.getByRole("textbox", { name: "每月判定器上限" });
+    await monthly.fill("2000");
+    const parts = page.getByRole("group", { name: "判定器的内容" });
+    await expect(
+      parts.getByRole("button", { name: "设置（没保存）" }),
+    ).toBeVisible();
+    await parts.getByRole("button", { name: "用量" }).click();
+    await expect(page).toHaveURL(/\/admin\/judge$/);
+    await expect(monthly).toBeHidden();
+    await expect(
+      page.getByRole("heading", { name: "用量", exact: true }),
+    ).toBeVisible();
+    // Another page: asked first, and staying keeps it.
+    await page.getByRole("link", { name: "施工", exact: true }).click();
+    await expect(
+      page.getByText("判定器设置改过的内容还没保存，离开后会丢失。"),
+    ).toBeVisible();
+    await page.getByRole("button", { name: "继续编辑" }).click();
+    await parts.getByRole("button", { name: /^设置/ }).click();
+    await expect(monthly).toHaveValue("2000");
   });
 
   test("用量读不出来：设置照样在，开关能关；重试后用量回来", async ({
@@ -420,22 +518,29 @@ test.describe("网站管理 · 判定器", () => {
     );
     await openApp(page, "/admin/judge");
     await expect(shown(page, "用量读取失败。")).toBeVisible();
-    await expect(page.getByRole("heading", { name: "用量" })).toHaveCount(0);
+    await expect(
+      page.getByRole("heading", { name: "用量", exact: true }),
+    ).toHaveCount(0);
 
     // The switch, what holds when something goes wrong, still saves.
+    const parts = page.getByRole("group", { name: "判定器的内容" });
+    await parts.getByRole("button", { name: "设置" }).click();
     const toggle = page.getByRole("switch", { name: "代码判定红包" });
     await toggle.click();
     await expect(toggle).toHaveAttribute("aria-checked", "false");
     await page.getByRole("button", { name: "保存设置" }).click();
-    await expect(shown(page, "已保存，立即生效")).toBeVisible();
+    await expect(shown(page, "已保存，马上生效")).toBeVisible();
     expect(settings.sent[0]).toMatchObject({
       expectedVersion: 2,
       enabled: false,
     });
 
+    await parts.getByRole("button", { name: "用量" }).click();
     failing = false;
     await page.getByRole("button", { name: "重试" }).click();
-    await expect(page.getByRole("heading", { name: "用量" })).toBeVisible();
+    await expect(
+      page.getByRole("heading", { name: "用量", exact: true }),
+    ).toBeVisible();
     await expect(shown(page, "用量读取失败。")).toHaveCount(0);
   });
 
@@ -443,10 +548,11 @@ test.describe("网站管理 · 判定器", () => {
     page,
   }) => {
     await mockSettings(page);
-    const users = await answer(page, "users", () => list([authorRow()]));
+    await answer(page, "users", () => list([authorRow()]));
     await answer(page, `users/${author.id}`, () => ({
       user: {
         ...authorRow(),
+        lastSeenAt: null,
         counts: {
           authoredActivities: 1,
           claims: 0,
@@ -458,9 +564,7 @@ test.describe("网站管理 · 判定器", () => {
         tips: { cards: [], received: { count: 0, amountMinor: 0 }, given: 0 },
       } satisfies AdminUserDetail,
     }));
-    const activities = await answer(page, "activities", () =>
-      list([codeActivity()]),
-    );
+    await answer(page, "activities", () => list([codeActivity()]));
     await answer(page, `activities/${activityId}`, () => ({
       activity: {
         ...codeActivity(),
@@ -482,6 +586,7 @@ test.describe("网站管理 · 判定器", () => {
           pending: 0,
           confirmed: 0,
           attention: 0,
+          failed: 0,
           unknown: 0,
         },
       } satisfies AdminActivityDetail,
@@ -489,33 +594,23 @@ test.describe("网站管理 · 判定器", () => {
     await openApp(page, "/admin/judge");
 
     const person = page.getByRole("link", { name: /小明.*@xiaoming/ });
-    await expect(person).toContainText("部署了 4 个新版本 · 占了 6 份");
-    await expect(person).toHaveAttribute("href", `/admin/users?q=${author.id}`);
+    await expect(person).toContainText("部署了 4 个新版本 · 用量 6 份");
     await person.click();
-    await expect(page).toHaveURL(
-      new RegExp(`/admin/users\\?q=${author.id}&id=${author.id}$`),
-    );
-    await expect
-      .poll(() => users.map((query) => query.get("q")))
-      .toContain(author.id);
+    await expect(page).toHaveURL(new RegExp(`/admin/users\\?id=${author.id}$`));
     const pane = page.getByRole("complementary", { name: "详情" });
     await expect(pane.getByText("2001", { exact: true })).toBeVisible();
-    await expect(page.getByRole("button", { name: /小明/ })).toHaveAttribute(
-      "aria-current",
-      "true",
-    );
+    await expect(
+      page.getByRole("button", { name: /小明/ }).first(),
+    ).toHaveAttribute("aria-current", "true");
 
     await page.goBack();
     const hongbao = page.getByRole("link", { name: /猜数字/ });
     await expect(hongbao).toContainText("进行中");
-    await expect(hongbao).toContainText("小明 · 9 份 · 判定 120 次");
+    await expect(hongbao).toContainText("小明 · 用量 9 份 · 判定 120 次");
     await hongbao.click();
     await expect(page).toHaveURL(
-      new RegExp(`/admin/activities\\?q=${activityId}&id=${activityId}$`),
+      new RegExp(`/admin/activities\\?id=${activityId}$`),
     );
-    await expect
-      .poll(() => activities.map((query) => query.get("q")))
-      .toContain(activityId);
     // There it can be stopped.
     await expect(pane.getByText("代码判定", { exact: true })).toBeVisible();
     await expect(pane.getByRole("button", { name: "停用" })).toBeVisible();
@@ -525,11 +620,14 @@ test.describe("网站管理 · 判定器", () => {
     page,
   }) => {
     const settings = await mockSettings(page);
-    await answer(page, "audit", () => list([]));
-    await openApp(page, "/admin/judge");
+    await openApp(page, "/admin/judge?part=settings");
+    // 最近改过, and the way to every one of them.
     await expect(
-      page.getByText(/^第 2 版 · .* 由 测试管理员 修改/),
+      page.getByText("每月判定器上限 500 份 → 1000 份"),
     ).toBeVisible();
+    await expect(
+      page.getByRole("link", { name: "操作记录" }).last(),
+    ).toHaveAttribute("href", "/admin/audit?type=judge_settings");
     await expect(
       page.getByRole("switch", { name: "代码判定红包" }),
     ).toHaveAttribute("aria-checked", "true");
@@ -564,7 +662,7 @@ test.describe("网站管理 · 判定器", () => {
     await save.click();
     await expect(
       page.getByText(
-        "保存没有完成：判定器设置刚在别处改成第 3 版。你的输入还在，确认后再保存一次。",
+        "保存没有完成：这里刚在别处改过，现在是每人每天部署 20 次。你的输入还在，确认后再保存一次。",
       ),
     ).toBeVisible();
     await expect(monthly).toHaveValue("2000");
@@ -572,7 +670,7 @@ test.describe("网站管理 · 判定器", () => {
       page.getByRole("textbox", { name: "每人每天部署" }),
     ).toHaveValue("20");
     await save.click();
-    await expect(shown(page, "已保存，立即生效")).toBeVisible();
+    await expect(shown(page, "已保存，马上生效")).toBeVisible();
     expect(settings.sent[1]).toEqual({
       expectedVersion: 3,
       enabled: true,
@@ -584,7 +682,7 @@ test.describe("网站管理 · 判定器", () => {
       monthlyLimit: 2000,
     });
     await expect(
-      page.getByText(/^第 4 版 · .* 由 测试管理员 修改/),
+      page.getByText("每月判定器上限 1000 份 → 2000 份", { exact: true }),
     ).toBeVisible();
   });
 
@@ -592,8 +690,7 @@ test.describe("网站管理 · 判定器", () => {
     page,
   }) => {
     const settings = await mockSettings(page);
-    await answer(page, "audit", () => list([]));
-    await openApp(page, "/admin/judge");
+    await openApp(page, "/admin/judge?part=settings");
     const network = page.getByRole("switch", { name: "代码判定联网" });
     await expect(network).toHaveAttribute("aria-checked", "false");
     await expect(
@@ -603,40 +700,8 @@ test.describe("网站管理 · 判定器", () => {
     ).toBeVisible();
     await network.click();
     await page.getByRole("button", { name: "保存设置" }).click();
-    await expect(shown(page, "已保存，立即生效")).toBeVisible();
+    await expect(shown(page, "已保存，马上生效")).toBeVisible();
     expect(settings.sent.at(-1)).toMatchObject({ networkEnabled: true });
-  });
-
-  test("操作记录：判定器设置写成中文", async ({ page }) => {
-    const entry: AdminAuditEntry = {
-      id: "change-3",
-      type: "judge_settings",
-      actorUserId: admin.id,
-      actorDisplayName: admin.displayName,
-      actorAvatarUrl: null,
-      createdAt: Date.now() - hour,
-      previousVersion: 2,
-      nextVersion: 3,
-      before: {
-        enabled: true,
-        dailyOpenLimit: 3,
-        dailyDeployLimit: 10,
-        monthlyLimit: 1000,
-      },
-      after: {
-        enabled: false,
-        dailyOpenLimit: 3,
-        dailyDeployLimit: 10,
-        monthlyLimit: 2000,
-      },
-    };
-    await answer(page, "audit", () => list([entry]));
-    await openApp(page, "/admin/audit");
-    await expect(shown(page, "判定器设置")).toBeVisible();
-    await expect(
-      page.getByText("代码判定红包 开 → 关；每月判定器上限 1000 份 → 2000 份"),
-    ).toBeVisible();
-    await expect(page.getByText("第 2 版 → 第 3 版")).toBeVisible();
   });
 
   test("精选：上移、下移、移出，作者有新版本时换成新版本；按编号或地址查找后选一版选入；已撤下的能恢复", async ({
@@ -729,21 +794,29 @@ test.describe("网站管理 · 判定器", () => {
         },
       }),
     );
-    await openApp(page, "/admin/judge");
+    await openApp(page, "/admin/judge?part=square");
     const featured = page.getByRole("region", { name: "精选" });
     await expect(featured).toContainText("发红包第 2 步显示前 6 个。");
-    await expect(featured).toContainText("猜数字 · @maker · 第 3 版");
-    await expect(featured).toContainText(
-      "答题 · @maker · 第 1 版 · 基于 @quizzer",
-    );
+    // The name on a line of its own, whose it is under it.
+    await expect(featured.getByText("猜数字", { exact: true })).toBeVisible();
+    await expect(featured).toContainText("@maker · 第 3 版");
+    await expect(featured).toContainText("@maker · 第 1 版 · 基于 @quizzer");
     await expect(featured).toContainText("作者有第 4 版");
+    // Nowhere to move the first up or the last down: gray, not only inert.
+    const nowhere = featured.locator(".btn[data-disabled]");
+    await expect(nowhere).toHaveText(["上移", "下移"]);
     await featured.getByRole("button", { name: "换成第 4 版" }).click();
     await expect.poll(() => sent.at(-1)?.body).toEqual({ n: 4 });
     expect(sent.at(-1)?.path).toBe(`/api/admin/judge/features/${GUESS}`);
     await featured.getByRole("button", { name: "下移" }).first().click();
     await expect.poll(() => sent.at(-1)?.body).toEqual({ move: "down" });
-    await featured.getByRole("button", { name: "移出" }).last().click();
+    // Clicked twice: sent once.
+    await featured.getByRole("button", { name: "移出" }).last().dblclick();
     await expect.poll(() => sent.at(-1)?.method).toBe("DELETE");
+    await expect(
+      featured.getByRole("button", { name: "正在保存…" }),
+    ).toHaveCount(0);
+    expect(sent.filter(({ method }) => method === "DELETE")).toHaveLength(1);
     await featured
       .getByRole("textbox", { name: "判定器的编号或地址" })
       .fill(`https://hb.lafi.sh/judges/${QUIZ}`);
@@ -771,46 +844,153 @@ test.describe("网站管理 · 判定器", () => {
     await expect(page.getByRole("region", { name: "已撤下" })).toHaveCount(0);
   });
 
-  test("操作记录：判定器广场的撤下、恢复和精选写成一句话，不写第几版", async ({
+  test("精选：选入自己的判定器时，不列测试没过和撤回的版本", async ({
     page,
   }) => {
-    const entry = (
-      id: string,
-      judge: NonNullable<AdminAuditEntry["judge"]>,
-    ): AdminAuditEntry => ({
-      id,
-      type: "judge_square",
-      actorUserId: admin.id,
-      actorDisplayName: admin.displayName,
-      actorAvatarUrl: null,
-      createdAt: Date.now() - hour,
-      previousVersion: 0,
-      nextVersion: 0,
-      before: {},
-      after: {},
-      judge,
+    await mockSettings(page);
+    const id = "0c2a7e66-6f0f-4c80-9f8a-6f6f8a0b1c2d";
+    const at = new Date().toISOString();
+    const version = (
+      n: number,
+      passed: boolean,
+      withdrawnAt: string | null,
+    ) => ({
+      n,
+      fingerprint: "a".repeat(64),
+      deployedAt: at,
+      checkedAt: at,
+      protocol: JUDGE_OLDEST_PROTOCOL,
+      testsDigest: "b".repeat(64),
+      passed,
+      network: null,
+      declarations: null,
+      opened: 0,
+      withdrawnAt,
     });
-    const judge = { id: "j", name: "猜数字", reason: null, n: null };
-    await answer(page, "audit", () =>
-      list([
-        entry("a", { ...judge, action: "take_down", reason: "抄袭" }),
-        entry("b", { ...judge, action: "restore" }),
-        entry("c", { ...judge, action: "feature", n: 3 }),
-        entry("d", { ...judge, action: "unfeature" }),
-        entry("e", { ...judge, action: "move" }),
-        entry("f", { ...judge, action: "version", n: 4 }),
-      ]),
+    let versions = [
+      version(4, true, at),
+      version(3, true, null),
+      version(2, false, null),
+      version(1, true, null),
+    ];
+    await answer(page, "judge/curation", () => ({
+      features: [],
+      takenDown: [],
+    }));
+    await page.route(`**/api/judges/${id}`, (route) =>
+      route.fulfill({
+        json: {
+          judge: {
+            id,
+            name: "答题",
+            description: "",
+            author: { username: "admin", displayName: null, avatarUrl: null },
+            basedOn: null,
+            featured: false,
+            bySiteOwner: true,
+            network: false,
+            stats: { hongbao: 0, judged: 0, claimed: 0 },
+            own: true,
+            listed: true,
+            codePublic: "always",
+            version: null,
+            versions: [],
+          },
+        },
+      }),
     );
-    await openApp(page, "/admin/audit");
-    for (const line of [
-      "撤下判定器「猜数字」：抄袭",
-      "恢复判定器「猜数字」",
-      "选入精选：判定器「猜数字」第 3 版",
-      "移出精选：判定器「猜数字」",
-      "精选排序：判定器「猜数字」",
-      "精选换成第 4 版：判定器「猜数字」",
-    ])
-      await expect(page.getByText(line, { exact: true })).toBeVisible();
-    await expect(page.getByText("第 0 版 → 第 0 版")).toHaveCount(0);
+    await page.route(`**/api/me/judges/${id}`, (route) =>
+      route.fulfill({ json: { judge: { id, versions } } }),
+    );
+    await openApp(page, "/admin/judge?part=square");
+    const featured = page.getByRole("region", { name: "精选" });
+    await featured
+      .getByRole("textbox", { name: "判定器的编号或地址" })
+      .fill(id);
+    await featured.getByRole("button", { name: "查找" }).click();
+    const choice = featured.getByRole("group", { name: "版本" });
+    await expect(choice.getByRole("button")).toHaveText(["第 3 版", "第 1 版"]);
+    // With none left, it says so instead of a button nobody can press.
+    versions = [version(4, true, at)];
+    await featured.getByRole("button", { name: "查找" }).click();
+    await expect(featured).toContainText("没有能选入的版本");
+    await expect(featured.getByRole("button", { name: "选入" })).toHaveCount(0);
+  });
+
+  /** 判定器广场 with two chosen and two taken down. */
+  function twoAndTwo(): AdminJudgeCuration {
+    const maker = { username: "maker", displayName: "做题家", avatarUrl: null };
+    const feature = (judgeId: string, name: string): AdminJudgeFeature => ({
+      judgeId,
+      name,
+      author: maker,
+      bySiteOwner: false,
+      basedOn: null,
+      n: 1,
+      newer: null,
+      listed: true,
+    });
+    const removed = (judgeId: string, name: string) => ({
+      judgeId,
+      name,
+      author: maker,
+      reason: "抄袭别人的判定器",
+      at: new Date(Date.now() - hour).toISOString(),
+    });
+    return {
+      features: [feature("one", "猜数字"), feature("two", "答题")],
+      takenDown: [removed("three", "抄来的"), removed("four", "也是抄的")],
+    };
+  }
+
+  test("判定器广场：刷新还没读完就移出，晚到的旧列表不把它放回来", async ({
+    page,
+  }) => {
+    await mockSettings(page);
+    const before = twoAndTwo();
+    let holding = false;
+    const late: (() => void)[] = [];
+    await page.route("**/api/admin/judge/curation", async (route) => {
+      // 刷新's read, taken before the change, comes back after it.
+      if (holding) await new Promise<void>((resolve) => late.push(resolve));
+      return route.fulfill({ json: before }).catch(() => {});
+    });
+    await page.route("**/api/admin/judge/features/**", (route) =>
+      route.fulfill({
+        json: { ...before, features: before.features.slice(1) },
+      }),
+    );
+    await openApp(page, "/admin/judge?part=square");
+    const out = page
+      .getByRole("region", { name: "精选" })
+      .getByRole("button", { name: "移出" });
+    await expect(out).toHaveCount(2);
+    holding = true;
+    await page.getByRole("button", { name: "刷新" }).click();
+    await expect.poll(() => late.length).toBe(1);
+    await out.first().click();
+    await expect(out).toHaveCount(1);
+    for (const answered of late) answered();
+    await page.waitForTimeout(500);
+    await expect(out).toHaveCount(1);
+  });
+
+  test("判定器广场：恢复失败写在弹窗里，下一次打开不留着", async ({ page }) => {
+    await mockSettings(page);
+    await answer(page, "judge/curation", twoAndTwo);
+    await page.route("**/api/admin/judges/*/restore", (route) =>
+      route.fulfill({ status: 500, json: { error: {} } }),
+    );
+    await openApp(page, "/admin/judge?part=square");
+    const removed = page.getByRole("region", { name: "已撤下" });
+    const restore = page.getByRole("dialog", { name: "恢复到判定器广场？" });
+    await removed.getByRole("button", { name: "恢复" }).first().click();
+    await restore.getByRole("button", { name: "恢复" }).click();
+    await expect(restore.getByRole("alert")).toContainText("保存没有完成");
+    await restore.getByRole("button", { name: "返回" }).click();
+    await expect(restore).toHaveCount(0);
+    await removed.getByRole("button", { name: "恢复" }).last().click();
+    await expect(restore).toBeVisible();
+    await expect(restore.getByRole("alert")).toHaveCount(0);
   });
 });

@@ -1,6 +1,7 @@
 import { env } from "cloudflare:test";
 import { eq } from "drizzle-orm";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { adminWaiting } from "../src/admin/waiting";
 import { createDb } from "../src/db/client";
 import {
   activities,
@@ -21,10 +22,7 @@ import {
   realQueryDecision,
   realSendDecision,
 } from "../src/payments/policy";
-import {
-  merchantPaymentDetail,
-  stuckPaymentCount,
-} from "../src/payments/queries";
+import { merchantPaymentDetail } from "../src/payments/queries";
 import { realMerchantNextDue } from "../src/payments/recovery";
 import {
   runMerchantCycle,
@@ -557,7 +555,7 @@ describe("ordinary real claim payments", () => {
       );
     await cycle(f, a);
     expect(a.send).toHaveBeenCalledTimes(1);
-    expect(await stuckPaymentCount(f.bindings)).toBe(0);
+    expect((await adminWaiting(f.bindings)).payments.stuck).toBe(0);
     const original = await task(f);
     const first = now;
     const sentAt = [first];
@@ -582,7 +580,7 @@ describe("ordinary real claim payments", () => {
       firstSendAt: original.firstSendAt,
     });
     // Past every try and three hours on: the 站长's avatar says so.
-    expect(await stuckPaymentCount(f.bindings)).toBe(1);
+    expect((await adminWaiting(f.bindings)).payments.stuck).toBe(1);
   });
 
   it("does not send again after other answers it cannot read", async () => {

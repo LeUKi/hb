@@ -31,6 +31,8 @@ import {
   adminOverview,
   failingDay,
   failPayout,
+  pointsAttention,
+  pointsSystemOfHongbao,
   requeryPayout,
 } from "../src/points/admin";
 import { listPointsEvents } from "../src/points/events";
@@ -53,6 +55,8 @@ import {
   pointsTrend,
   pointsUsage,
   searchPayouts,
+  unknownPayouts,
+  unsentPayouts,
 } from "../src/points/records";
 import { runSelfTest } from "../src/points/self-test";
 import {
@@ -1313,6 +1317,150 @@ describe("站长端：操作记录和发放质量 (§17)", () => {
       notAllowed: 0,
       other: 0,
     });
+  });
+
+  it("gives the 站长 only what they can settle as 要处理的, and the rest that did not go apart (§7)", async () => {
+    await online();
+    const hongbao = await opened({
+      mode: "fixed",
+      totalAmount: "50",
+      count: 5,
+    });
+    const claims: string[] = [];
+    const people: Actor[] = [];
+    for (let i = 0; i < 4; i += 1) {
+      const person = await actor();
+      people.push(person);
+      const claimed = await claim(hongbao.id, person);
+      claims.push(claimed.claim.payment?.id ?? "");
+    }
+    const [unknown, held, refused, old] = claims as [
+      string,
+      string,
+      string,
+      string,
+    ];
+    const now = Date.now();
+    await env.DB.batch(
+      (
+        [
+          [unknown, "unknown", "unknown", now],
+          [held, "held", "no_recipient", now - 1000],
+          [refused, "failed", "not_allowed", now - 2000],
+          [old, "failed", "conflict", now - 8 * 86_400_000],
+        ] as const
+      ).map(([id, status, reason, at]) =>
+        env.DB.prepare(
+          "UPDATE points_payments SET status=?,reason=?,updated_at=?,next_run_at=NULL WHERE id=?",
+        ).bind(status, reason, at, id),
+      ),
+    );
+
+    const attention = await unknownPayouts(bindings, systemId);
+    expect(attention.map((item) => item.id)).toEqual([unknown]);
+    expect(attention[0]).toMatchObject({
+      recipientUserId: people[0]?.id,
+      authorId: sender.id,
+      activityDeleted: false,
+    });
+    const unsent = await unsentPayouts(bindings, systemId, undefined, 1);
+    expect(unsent.items.map((item) => item.id)).toEqual([held]);
+    const rest = await unsentPayouts(bindings, systemId, unsent.next ?? "");
+    expect(rest.items.map((item) => item.id)).toEqual([refused]);
+    expect(rest.next).toBeNull();
+    // The issuer's own page still lists all of what did not go, and no
+    // user ids of this site.
+    const theirs = await attentionPayouts(bindings, systemId);
+    expect(theirs.map((item) => item.id)).toContain(held);
+    expect(theirs[0]).not.toHaveProperty("recipientUserId");
+
+    // The cards of the page add up to the red dot's number.
+    const { systems } = await adminOverview(bindings);
+    const waiting = await pointsAttention(bindings);
+    expect(systems.find((row) => row.id === systemId)?.attention).toBe(1);
+    expect(waiting).toMatchObject({
+      payouts: systems.reduce((sum, row) => sum + row.attention, 0),
+      reviewing: systems.filter((row) => row.status === "reviewing").length,
+      changes: systems.reduce((sum, row) => sum + row.unseenChanges, 0),
+    });
+
+    // A link that knows only the 红包 finds its records.
+    expect(await pointsSystemOfHongbao(bindings, hongbao.id)).toEqual({
+      systemId,
+    });
+    await expect(
+      pointsSystemOfHongbao(bindings, "no-such-hongbao"),
+    ).rejects.toMatchObject({ status: 404 });
+    // A filter there is not, whatever its name, is all of them.
+    const boss = await codeActor();
+    const strange = await app.request(
+      `${origin}/api/admin/points/${systemId}/records?kind=payouts&hongbao=${hongbao.id}&filter=toString`,
+      { headers: { Cookie: boss.cookie } },
+      { ...bindings, ADMIN_LINUX_DO_IDS: boss.externalId },
+    );
+    expect(strange.status).toBe(200);
+    expect(await strange.json()).toMatchObject({ items: { length: 4 } });
+    // 进行中 only.
+    const open = await listHongbaoRecords(
+      bindings,
+      systemId,
+      undefined,
+      undefined,
+      { admin: true, open: true },
+    );
+    expect(open.items).toEqual([
+      expect.objectContaining({ id: hongbao.id, authorId: sender.id }),
+    ]);
+    await env.DB.prepare("UPDATE activities SET ended_at=? WHERE id=?")
+      .bind(now, hongbao.id)
+      .run();
+    expect(
+      (
+        await listHongbaoRecords(bindings, systemId, undefined, undefined, {
+          open: true,
+        })
+      ).items,
+    ).toEqual([]);
+  });
+
+  it("reads the 站长's list by its indexes: not every call, nor every 红包", async () => {
+    await online();
+    const statements: { sql: string; params: unknown[] }[] = [];
+    const prepare = env.DB.prepare.bind(env.DB);
+    vi.spyOn(env.DB, "prepare").mockImplementation((sql: string) => {
+      const entry = { sql, params: [] as unknown[] };
+      statements.push(entry);
+      const statement = prepare(sql);
+      const bind = statement.bind.bind(statement);
+      statement.bind = (...values: unknown[]) => {
+        entry.params = values;
+        return bind(...values);
+      };
+      return statement;
+    });
+    try {
+      await adminOverview(bindings);
+      await pointsAttention(bindings);
+      await unknownPayouts(bindings, systemId);
+      await unsentPayouts(bindings, systemId, undefined);
+    } finally {
+      vi.restoreAllMocks();
+    }
+    const plans: string[] = [];
+    for (const { sql, params } of statements) {
+      const plan = await env.DB.prepare(`EXPLAIN QUERY PLAN ${sql}`)
+        .bind(...params)
+        .all<{ detail: string }>();
+      plans.push(...plan.results.map((row) => row.detail));
+    }
+    expect(
+      plans.filter((detail) =>
+        /^SCAN (activities|points_calls|points_payments|users)\b/.test(detail),
+      ),
+    ).toEqual([]);
+    expect(plans).toContain(
+      "SEARCH points_calls USING INDEX points_calls_time_idx (at>?)",
+    );
   });
 
   it("tells its usage, 14 days of payouts and who sends with it (第二批)", async () => {

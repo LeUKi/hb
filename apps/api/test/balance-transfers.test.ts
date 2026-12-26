@@ -504,11 +504,13 @@ describe("转账 to 🐟额", () => {
 
   it("refuses entries that do not match their 转账, and keeps 转账 as they are", async () => {
     const { admin, sender, friend } = await openTransfers();
-    const before = (
-      (await call("GET", "/admin/balance/overview", admin)).json as {
-        today: { transfers: number; transferredMinor: number };
-      }
-    ).today;
+    const today = async () =>
+      (
+        (await call("GET", "/admin/balance/flow", admin)).json as {
+          days: { transfers: { count: number; minor: number } }[];
+        }
+      ).days.at(-1)?.transfers;
+    const before = await today();
     const made = await call("POST", "/me/balance/transfers", sender, {
       requestId: crypto.randomUUID(),
       ...to(friend),
@@ -534,13 +536,11 @@ describe("转账 to 🐟额", () => {
         .bind(transfer.id)
         .run(),
     ).rejects.toThrow(/permanent/);
-    const overview = await call("GET", "/admin/balance/overview", admin);
-    expect(overview.json).toMatchObject({
-      mismatches: 0,
-      today: {
-        transfers: before.transfers + 1,
-        transferredMinor: before.transferredMinor + 200,
-      },
+    const checked = await call("GET", "/admin/balance/ledger-check", admin);
+    expect(checked.json).toMatchObject({ count: 0 });
+    expect(await today()).toEqual({
+      count: (before?.count ?? 0) + 1,
+      minor: (before?.minor ?? 0) + 200,
     });
   });
 
@@ -803,8 +803,8 @@ describe("转账 to a Credit account", () => {
           )
         ).json,
     ).toMatchObject({ transfer: { status: "sent" } });
-    const overview = await call("GET", "/admin/balance/overview", admin);
-    expect(overview.json).toMatchObject({ mismatches: 0 });
+    const checked = await call("GET", "/admin/balance/ledger-check", admin);
+    expect(checked.json).toMatchObject({ count: 0 });
   });
 
   it("gives the 🐟 back when Credit refuses the recipient", async () => {

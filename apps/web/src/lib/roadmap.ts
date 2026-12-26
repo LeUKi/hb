@@ -1,4 +1,6 @@
 import type {
+  AdminRoadmapDetail,
+  AdminRoadmapList,
   RoadmapAdminAction,
   RoadmapCreateInput,
   RoadmapDetail,
@@ -200,24 +202,73 @@ export function useRoadmapDelete() {
   });
 }
 
-/** 网站管理 · 施工 (§4): every status, hidden ones too, with counts. */
-export function useAdminRoadmap(status: RoadmapStatus) {
+/**
+ * 网站管理 · 施工 (§4): one status at a time, hidden ones too, 最新 or 最热,
+ * with `q` only what has it in the title or the 说明; and how many of each
+ * status match.
+ */
+export function useAdminRoadmap(
+  status: RoadmapStatus,
+  sort: RoadmapSort,
+  q: string,
+) {
   const { user } = useIdentity();
   return useInfiniteQuery({
-    queryKey: [...roadmapKey, user?.id ?? null, "admin", status],
+    queryKey: [...roadmapKey, user?.id ?? null, "admin", status, sort, q],
     initialPageParam: null as string | null,
     queryFn: ({ pageParam, signal }) =>
-      read<
-        RoadmapList & {
-          counts: Record<RoadmapStatus, number>;
-        }
-      >(
-        `/api/admin/roadmap?status=${status}&sort=new${pageParam ? `&cursor=${encodeURIComponent(pageParam)}` : ""}`,
+      read<AdminRoadmapList>(
+        `/api/admin/roadmap?${new URLSearchParams({
+          status,
+          sort,
+          ...(q ? { q } : {}),
+          ...(pageParam ? { cursor: pageParam } : {}),
+        })}`,
         signal,
       ),
     getNextPageParam: (last) => last.nextCursor,
     placeholderData: keepPreviousData,
     retry: false,
+  });
+}
+
+/** One opened there: a hidden one too, its 进展 each with its id. */
+export function useAdminRoadmapItem(id: string | null) {
+  const { user } = useIdentity();
+  return useQuery({
+    queryKey: [...roadmapKey, user?.id ?? null, "admin", "item", id],
+    enabled: id !== null,
+    queryFn: ({ signal }) =>
+      read<AdminRoadmapDetail>(
+        `/api/admin/roadmap/items/${encodeURIComponent(id ?? "")}`,
+        signal,
+      ),
+    retry: false,
+  });
+}
+
+/** 标为重复's choices, and 新建's 可能已经有了: up to eight, not `except`. */
+export function useAdminRoadmapSimilar(q: string, except = "") {
+  const { user } = useIdentity();
+  const text = q.trim();
+  return useQuery({
+    queryKey: [
+      ...roadmapKey,
+      user?.id ?? null,
+      "admin",
+      "similar",
+      text,
+      except,
+    ],
+    enabled: Array.from(text).length >= 2,
+    queryFn: ({ signal }) =>
+      read<RoadmapList>(
+        `/api/admin/roadmap/similar?${new URLSearchParams({ q: text, except })}`,
+        signal,
+      ),
+    placeholderData: keepPreviousData,
+    retry: false,
+    staleTime: 30_000,
   });
 }
 

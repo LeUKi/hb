@@ -55,14 +55,26 @@ const stalled = (now: number) => {
  * the index: a draw's payments all have the same moment, and compared as
  * one pair every one of them would be read.
  */
-export const paymentLineSql = (now: number) =>
-  `SELECT (SELECT COUNT(*) FROM (
+const aheadSql = `(SELECT COUNT(*) FROM (
         SELECT 1 FROM ${line("q")} WHERE q.merchant_id=p.merchant_id AND ${open("q")}
           AND q.created_at<p.created_at
         UNION ALL
         SELECT 1 FROM ${line("q")} WHERE q.merchant_id=p.merchant_id AND ${open("q")}
           AND q.created_at=p.created_at AND q.id<p.id
-        LIMIT ${PAYMENT_LINE_MAX})) AS ahead,
+        LIMIT ${PAYMENT_LINE_MAX}))`;
+
+/** How many of its merchant's open payments go before this one, held or not. */
+export async function paymentsAhead(env: ApiBindings, paymentId: string) {
+  const row = await env.DB.prepare(
+    `SELECT ${aheadSql} AS ahead FROM payment_tasks p WHERE p.id=?`,
+  )
+    .bind(paymentId)
+    .first<{ ahead: number }>();
+  return row?.ahead ?? null;
+}
+
+export const paymentLineSql = (now: number) =>
+  `SELECT ${aheadSql} AS ahead,
       ${stalled(now)} AS stalled
     FROM payment_tasks p JOIN merchants m ON m.id=p.merchant_id
     WHERE p.id=? AND p.status='pending' AND NOT ${held(now)}`;

@@ -3,6 +3,7 @@ import { ChevronRight, RotateCw } from "lucide-react";
 import type { ReactNode } from "react";
 import {
   type PayoutTotals,
+  type PointsTrendDay,
   useOwnPointsTrend,
   type useRecordsOverview,
 } from "../../lib/points";
@@ -10,10 +11,10 @@ import { fullAmountText, shownAmount } from "../../lib/units";
 import { Panel } from "../page/page";
 import { Bone } from "../page/page-state";
 import { Button } from "../ui/button";
+import { type DayColumn, DayColumns } from "../ui/day-columns";
 import { RollingText } from "../ui/morph-label";
 import { Swap } from "../ui/reveal";
 import { Squircle } from "../ui/squircle";
-import { PointsTrend } from "../views/admin/points-trend";
 
 // 发放记录's top (docs/third-party-points-design.md §7): 今天 beside 近 7 天,
 // each how much went out over a bar of how its payouts ended, and under
@@ -208,6 +209,23 @@ export function PayoutTotalsPanel({
   );
 }
 
+const dayLabel = (at: number) => {
+  const date = new Date(at);
+  return `${date.getMonth() + 1}月${date.getDate()}日`;
+};
+
+const trendColumn = (day: PointsTrendDay): DayColumn => ({
+  key: String(day.day),
+  label: dayLabel(day.day),
+  values: [day.confirmed, day.failed],
+  text:
+    day.confirmed + day.failed === 0
+      ? "没有发放"
+      : `已发放 ${day.confirmed} 笔，发放失败 ${day.failed} 笔${
+          day.averageMs === null ? "" : `，接口平均 ${day.averageMs} 毫秒`
+        }`,
+});
+
 /** 近 14 天走势, on the issuer's own page (the 站长 has it on its detail). */
 export function OwnTrend({
   userId,
@@ -219,18 +237,29 @@ export function OwnTrend({
   const query = useOwnPointsTrend(userId, systemId);
   const days = query.data?.trend;
   return (
-    // The chart keeps a line for the day pointed at; it needs no more under.
-    <div className="-mb-2 border-line border-t pt-4">
+    <div className="border-line border-t pt-4">
       <Swap id={days ? "trend" : query.isError ? "failed" : "loading"}>
         {days ? (
-          <PointsTrend days={days} arrived="已发放" />
+          <div className="grid gap-1.5">
+            <span className="text-sm text-ink-2">近 14 天发放</span>
+            <DayColumns
+              days={days.map(trendColumn)}
+              series={[
+                { key: "confirmed", label: "已发放", color: colors.confirmed },
+                { key: "failed", label: "发放失败", color: colors.failed },
+              ]}
+              label="近 14 天，每天已发放和发放失败几笔"
+              className="h-20"
+              empty="近 14 天没有发放。"
+            />
+          </div>
         ) : query.isError ? (
           <p className="text-sm text-ink-3">近 14 天走势读取失败。</p>
         ) : (
-          // As tall as the chart: 20 + 80 + 16 + 20 and the gaps.
-          <div aria-hidden="true" className="grid h-40 content-start gap-2">
+          // As tall as the chart: 20 + 16 + 80 + 16 and the gaps.
+          <div aria-hidden="true" className="grid h-37.5 content-start gap-2">
             <Bone className="my-0.5 h-4 w-24" />
-            <Bone className="h-20 w-full" radius={5} />
+            <Bone className="mt-5 h-20 w-full" radius={5} />
           </div>
         )}
       </Swap>

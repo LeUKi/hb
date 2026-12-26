@@ -236,6 +236,13 @@ export function PageHeader({
   );
 }
 
+/**
+ * The name shown right beside this content already (网站设置's list of
+ * groups, 07 §10): a PageSection titled the same keeps its heading for a
+ * screen reader only, as one title is shown once on a page.
+ */
+export const NamedBesideContext = createContext<string | null>(null);
+
 /** A titled group on a page. */
 export function PageSection({
   title,
@@ -250,6 +257,7 @@ export function PageSection({
   children: ReactNode;
   id?: string;
 }) {
+  const named = useContext(NamedBesideContext) === title;
   return (
     <section
       className="grid grid-cols-[minmax(0,1fr)] gap-3"
@@ -258,11 +266,16 @@ export function PageSection({
       <div className="flex items-end justify-between gap-3 px-1">
         <div className="flex flex-col gap-0.5">
           {/* A link to it (#id) leaves a little air under the 顶栏. */}
-          <h2 id={id} className="scroll-mt-4 text-base font-semibold text-ink">
+          <h2
+            id={id}
+            className={
+              named ? "sr-only" : "scroll-mt-4 text-base font-semibold text-ink"
+            }
+          >
             {title}
           </h2>
           <Reveal show={Boolean(description)}>
-            <p className="text-sm text-ink-3">
+            <p className="text-sm text-ink-2">
               <MorphLabel fit={false}>{description}</MorphLabel>
             </p>
           </Reveal>
