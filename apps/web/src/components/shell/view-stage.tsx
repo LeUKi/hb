@@ -539,7 +539,7 @@ function ViewFrame({
           ? false
           : start
             ? { opacity: 0 }
-            : { opacity: 0, y: reduced ? 0 : 14 }
+            : { opacity: 0, y: reduced ? 0 : 8 }
       }
       animate={{
         opacity: 1,

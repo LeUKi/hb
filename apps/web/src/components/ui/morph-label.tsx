@@ -375,7 +375,14 @@ const magnitude = (value: number | string) =>
  * move, downwards while it counts down (a countdown), upwards as it grows.
  * A string keeps its form ("11.00", "1,000"): its digits roll the same way.
  */
-export function RollingNumber({ value }: { value: number | string }) {
+export function RollingNumber({
+  value,
+  arrive = false,
+}: {
+  value: number | string;
+  /** As it first shows, its digits come up one after another. */
+  arrive?: boolean;
+}) {
   const reduced = useReducedMotionPref();
   const [last, setLast] = useState({ value, down: true });
   if (last.value !== value)
@@ -390,7 +397,11 @@ export function RollingNumber({ value }: { value: number | string }) {
   }));
   // One name for readers: digit by digit they hear "1 0" for 10.
   return (
-    <span role="img" aria-label={text} className="inline-flex tabular-nums">
+    <span
+      role="img"
+      aria-label={text}
+      className={cn("inline-flex tabular-nums", arrive && "digits-arrive")}
+    >
       <AnimatePresence initial={false}>
         {places.map(({ digit, place }) => (
           <motion.span
@@ -417,14 +428,20 @@ inlineTypes.add(RollingNumber);
  * Words with figures in them ("2 / 3 份", "10.63 LDC"): the figures roll as
  * they change, the words stay.
  */
-export function RollingText({ text }: { text: string }) {
+export function RollingText({
+  text,
+  arrive = false,
+}: {
+  text: string;
+  arrive?: boolean;
+}) {
   const parts = text.split(/(\d[\d,]*(?:\.\d+)?)/);
   return (
     <>
       {parts.map((part, index) =>
         index % 2 === 1 ? (
           // biome-ignore lint/suspicious/noArrayIndexKey: a figure's place in the words
-          <RollingNumber key={index} value={part} />
+          <RollingNumber key={index} value={part} arrive={arrive} />
         ) : (
           part
         ),

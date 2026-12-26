@@ -144,6 +144,8 @@
   --color-cream-2: rgb(255 236 214 / 0.74);
 
   --ease-snappy: cubic-bezier(0.2, 0, 0, 1);
+  /* What was pressed coming back up: a little past, then still (11-motion). */
+  --ease-give: cubic-bezier(0.3, 1.5, 0.5, 1);
   /* Every transition-* utility eases on the site's one curve (02 §12). */
   --default-transition-timing-function: var(--ease-snappy);
 
@@ -835,10 +837,19 @@
     border-radius: 999px;
     background: #fff;
     box-shadow: 0 1px 3px rgb(42 21 25 / 0.25);
-    transition: transform 160ms var(--ease-snappy);
+    transition:
+      transform 260ms var(--ease-give),
+      width 160ms var(--ease-snappy);
   }
   .switch[aria-checked="true"] .switch-knob {
     transform: translateX(1rem);
+  }
+  /* Held, the knob stretches towards where it will go. */
+  .switch:active:not(:disabled) .switch-knob {
+    width: 1.5rem;
+  }
+  .switch[aria-checked="true"]:active:not(:disabled) .switch-knob {
+    transform: translateX(0.75rem);
   }
   /* Option cards (reward modes): a panel that turns accent when chosen. */
   .choice {
@@ -848,8 +859,13 @@
     --sq-ring: rgb(42 21 25 / 0.08);
     box-shadow: var(--sq-ring-shadow);
     transition:
+      scale 300ms var(--ease-give),
       background-color 150ms,
       box-shadow 150ms var(--ease-snappy);
+  }
+  :is(button, a).choice:active:not(:disabled, [aria-disabled="true"]) {
+    scale: 0.975;
+    transition-duration: 80ms;
   }
   .choice:hover:not(:disabled) {
     background: rgb(255 255 255 / 0.85);
@@ -1126,12 +1142,121 @@
     user-select: none;
     box-shadow: var(--btn-drop, 0 0 #0000);
     transition:
-      transform 90ms var(--ease-snappy),
+      scale 300ms var(--ease-give),
       box-shadow 120ms var(--ease-snappy),
       color 150ms,
       opacity 150ms,
       --btn-top 200ms var(--ease-snappy),
       --btn-bottom 200ms var(--ease-snappy);
+  }
+  /* 依次入场 (11-motion §2): a page's parts, or a list's rows (arrive-rows)
+     and cards, come up one after another as they first show. `translate`,
+     so a part's own transform is left alone; over, nothing is left on it. A
+     part added later comes up by itself, at once. */
+  .arrive > *,
+  .arrive-rows > * {
+    animation: arrive-up 420ms var(--ease-snappy) backwards;
+  }
+  .arrive > :nth-child(2) {
+    animation-delay: 45ms;
+  }
+  .arrive > :nth-child(3) {
+    animation-delay: 90ms;
+  }
+  .arrive > :nth-child(4) {
+    animation-delay: 130ms;
+  }
+  .arrive > :nth-child(n + 5) {
+    animation-delay: 165ms;
+  }
+  .arrive-rows > :nth-child(2) {
+    animation-delay: 28ms;
+  }
+  .arrive-rows > :nth-child(3) {
+    animation-delay: 56ms;
+  }
+  .arrive-rows > :nth-child(4) {
+    animation-delay: 84ms;
+  }
+  .arrive-rows > :nth-child(5) {
+    animation-delay: 110ms;
+  }
+  .arrive-rows > :nth-child(6) {
+    animation-delay: 135ms;
+  }
+  .arrive-rows > :nth-child(7) {
+    animation-delay: 158ms;
+  }
+  .arrive-rows > :nth-child(8) {
+    animation-delay: 180ms;
+  }
+  @keyframes arrive-up {
+    from {
+      opacity: 0;
+      translate: 0 14px;
+    }
+  }
+  /* 数字滚入 (§2): a figure's digits come up one after another. */
+  .digits-arrive > * {
+    animation: digit-up 460ms var(--ease-snappy) backwards;
+    animation-delay: calc(120ms + 34ms * var(--digit, 0));
+  }
+  .digits-arrive > :nth-child(2) {
+    --digit: 1;
+  }
+  .digits-arrive > :nth-child(3) {
+    --digit: 2;
+  }
+  .digits-arrive > :nth-child(4) {
+    --digit: 3;
+  }
+  .digits-arrive > :nth-child(5) {
+    --digit: 4;
+  }
+  .digits-arrive > :nth-child(n + 6) {
+    --digit: 5;
+  }
+  @keyframes digit-up {
+    from {
+      opacity: 0;
+      translate: 0 0.7em;
+    }
+  }
+  /* 画勾 (§4): a ✓ that has just come true is drawn. */
+  .draw-tick path {
+    stroke-dasharray: 24;
+    animation: draw-tick 340ms var(--ease-snappy) backwards;
+  }
+  @keyframes draw-tick {
+    from {
+      stroke-dashoffset: 24;
+    }
+  }
+  /* 悬停抬起: a card that opens something rises under a mouse. */
+  @media (hover: hover) and (pointer: fine) {
+    .lift {
+      transition:
+        translate 260ms var(--ease-snappy),
+        scale 300ms var(--ease-give),
+        background-color 150ms var(--ease-snappy);
+    }
+    .lift:hover:not(:active, :disabled) {
+      translate: 0 -3px;
+    }
+  }
+  .arrive > *,
+  .arrive-rows > *,
+  .digits-arrive > *,
+  .draw-tick path {
+    @variant reduce-motion {
+      animation: none;
+    }
+  }
+  :is(.btn, .split-half, .press, .lift, .choice, .chip, .switch-knob) {
+    @variant reduce-motion {
+      scale: none;
+      translate: none;
+    }
   }
   /* Squircle face behind an unclipped element's content (SquircleFill); the
      host needs position and isolation so the face stays behind its text. */
@@ -1173,8 +1298,20 @@
     --sq-ring-2: var(--focus-band-color);
     --sq-ring-2-w: 2px;
   }
-  .btn:active:not(:disabled, [data-disabled]) {
-    transform: translateY(1px);
+  .btn:active:not(:disabled, [data-disabled], [aria-disabled="true"]) {
+    scale: 0.965;
+    transition-duration: 80ms;
+  }
+  /* A whole card or row that is one button or link gives a little too. */
+  .press {
+    transition:
+      scale 300ms var(--ease-give),
+      background-color 150ms var(--ease-snappy),
+      box-shadow 150ms var(--ease-snappy);
+  }
+  .press:active:not(:disabled, [aria-disabled="true"]) {
+    scale: 0.985;
+    transition-duration: 80ms;
   }
   /* A button with a menu (04 §4): one face, two halves, a thin line
      between; each half lights and presses on its own. */
@@ -1184,7 +1321,7 @@
     align-items: center;
     gap: 0.5rem;
     outline: none;
-    transition: transform 90ms var(--ease-snappy);
+    transition: scale 300ms var(--ease-give);
   }
   .split-half::before {
     content: "";
@@ -1198,7 +1335,8 @@
     background: rgb(255 255 255 / 0.12);
   }
   .split-half:active:not([aria-disabled]) {
-    transform: translateY(1px);
+    scale: 0.95;
+    transition-duration: 80ms;
   }
   .split-half:focus-visible::before {
     box-shadow:
@@ -1206,7 +1344,7 @@
       0 0 0 4px var(--focus-band-color);
   }
   .split-button.btn:active:not(:disabled, [data-disabled]) {
-    transform: none;
+    scale: none;
   }
   .split-line {
     align-self: center;
@@ -1365,7 +1503,13 @@
     line-height: var(--text-sm--line-height);
     color: var(--color-ink);
     background: var(--color-fill);
-    transition: background-color 150ms;
+    transition:
+      scale 300ms var(--ease-give),
+      background-color 150ms;
+  }
+  :is(button, a).chip:active:not(:disabled) {
+    scale: 0.95;
+    transition-duration: 80ms;
   }
   button.chip:hover,
   a.chip:hover {
