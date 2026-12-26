@@ -11,7 +11,8 @@ import {
 import { createPortal } from "react-dom";
 import { cn } from "../../lib/cn";
 import { useEmbedded } from "../../lib/embedded";
-import { ease, useReducedMotionPref } from "../../lib/motion";
+import { useReducedMotionPref } from "../../lib/motion";
+import { popMotion } from "../shell/grow-from";
 import { Avatar } from "./avatar";
 import { LinuxDoMark } from "./linux-do-mark";
 import { PopLayer, tabOut } from "./popover";
@@ -103,6 +104,8 @@ function ProfileCard({
     x: number;
     y: number;
     above: boolean;
+    /** The name's middle, from the card's left: it grows from there. */
+    from: number;
   }>();
 
   // Under the name, inside the window; above it when there is no room.
@@ -120,7 +123,12 @@ function ProfileCard({
     );
     const below = at.bottom - box.top + 6;
     const above = below + 140 > box.height;
-    setPlace({ x, y: above ? at.top - box.top - 6 : below, above });
+    setPlace({
+      x,
+      y: above ? at.top - box.top - 6 : below,
+      above,
+      from: Math.min(at.left - box.left + at.width / 2 - x, CARD_WIDTH),
+    });
   }, [open, anchor]);
 
   // Read at event time: a parent re-rendering must not re-run this.
@@ -192,16 +200,9 @@ function ProfileCard({
             top: place.y,
             width: CARD_WIDTH,
             translateY: place.above ? "-100%" : 0,
-            transformOrigin: place.above ? "bottom left" : "top left",
+            transformOrigin: `${place.from}px ${place.above ? "100%" : "0"}`,
           }}
-          initial={{ opacity: 0, scale: reduced ? 1 : 0.96 }}
-          animate={{ opacity: 1, scale: 1 }}
-          exit={{
-            opacity: 0,
-            scale: reduced ? 1 : 0.97,
-            transition: { duration: reduced ? 0 : 0.1 },
-          }}
-          transition={{ duration: reduced ? 0 : 0.16, ease }}
+          {...popMotion(reduced)}
         >
           <SquirclePlate className="pop-plate" radius={radius.pop} />
           <Squircle radius={radius.pop}>
