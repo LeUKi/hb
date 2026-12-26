@@ -10,6 +10,7 @@ import { PageLoad, queryLoad } from "../page/page-state";
 import { Avatar } from "../ui/avatar";
 import { Button } from "../ui/button";
 import { MoreLink } from "../ui/button-link";
+import { Reveal } from "../ui/reveal";
 import { MessageView } from "./message-view";
 
 /** Why this viewer cannot accept, in a sentence; null when they can. */
@@ -136,12 +137,12 @@ export function InviteView({ token }: { token: string }) {
                 )}
               </div>
             ) : (
-              <div className="grid gap-2">
-                {error && (
+              <div className="flex flex-col gap-2">
+                <Reveal show={error !== null}>
                   <p role="alert" className="text-sm text-danger">
                     {error}
                   </p>
-                )}
+                </Reveal>
                 <div className="flex flex-wrap gap-2">
                   {page.viewer ? (
                     <Button

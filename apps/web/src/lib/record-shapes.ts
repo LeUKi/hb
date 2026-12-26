@@ -22,6 +22,8 @@ export type SquareRecord = {
   activity: HongbaoActivity;
   view: PublicView;
   mine: { text: string; tone: ChipTone } | null;
+  /** Taken part in: its page has the small cover. */
+  joined: boolean;
 };
 
 export function squareRecordOf(
@@ -36,6 +38,7 @@ export function squareRecordOf(
       viewerId && card.author.id === viewerId
         ? { text: "你发的", tone: "gold" }
         : mineOf(card),
+    joined: Boolean(card.myClaim || card.myRegistration),
   };
 }
 

@@ -10,9 +10,9 @@ import { switchOverlay } from "../../lib/overlay";
 import { raiseNewsText, raiseOpenAtom } from "../../lib/raise";
 import { useSessionUser } from "../../lib/session";
 import { useKeptOnceRequest } from "../balance/transfer";
-import { Avatar } from "../ui/avatar";
 import { Squircle } from "../ui/squircle";
 import type { CoverMotion } from "./cover-motion";
+import { Faces } from "./faces";
 import { raiseOnceKey } from "./raise-dialog";
 
 /** How long a 加注 just made is said in the entries' place. */
@@ -98,22 +98,13 @@ export function RaiseEntry({
         data-hb-part="raise"
         data-morph="move"
       >
-        {faces.length > 0 && (
-          <span aria-hidden="true" className="flex -space-x-1.5">
-            {faces.map((person) => (
-              <span
-                key={person.id}
-                className="hb-data-avatar flex rounded-full"
-              >
-                <Avatar
-                  name={person.displayName || person.username}
-                  src={person.avatarUrl}
-                  size={22}
-                />
-              </span>
-            ))}
-          </span>
-        )}
+        <Faces
+          people={faces.map((person) => ({
+            id: person.id,
+            name: person.displayName || person.username,
+            avatarUrl: person.avatarUrl,
+          }))}
+        />
         <span className="hb-roster-label text-[15px] font-medium">
           加注名单
         </span>

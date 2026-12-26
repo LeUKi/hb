@@ -3,6 +3,7 @@ import { RotateCw } from "lucide-react";
 import { api } from "../../api";
 import { Page, PageHeader, Panel } from "../page/page";
 import { Button } from "../ui/button";
+import { Swap } from "../ui/reveal";
 
 async function fetchHealth() {
   const response = await api.api.health.$get();
@@ -47,7 +48,8 @@ export function StatusView() {
       />
       <Panel className="grid gap-3 p-5">
         <p className="text-sm text-ink-3">现在</p>
-        <div className="grid gap-1">
+        {/* What it found fades in over 检查中; the same again changes nothing. */}
+        <Swap id={health}>
           <h2
             className={`text-lg font-semibold ${
               health === "ok"
@@ -59,8 +61,8 @@ export function StatusView() {
           >
             {title}
           </h2>
-          <p className="text-sm text-ink-2">{detail}</p>
-        </div>
+          <p className="mt-1 text-sm text-ink-2">{detail}</p>
+        </Swap>
         <div>
           <Button
             size="sm"

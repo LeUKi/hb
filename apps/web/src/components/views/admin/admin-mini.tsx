@@ -44,6 +44,7 @@ type Edits = {
   base: number;
   noticesOn?: boolean;
   kinds: Partial<Record<MiniNoticeKind, boolean>>;
+  sendOn?: boolean;
   /** 公告 written or added here, by id. */
   entries: Record<string, MiniBoardEntry>;
   removed: string[];
@@ -61,12 +62,14 @@ function withEdits(saved: MiniSettings, edits: Edits | null) {
     return {
       noticesOn: saved.noticesOn,
       kinds: saved.kinds,
+      sendOn: saved.sendOn,
       board: saved.board,
     };
   const known = new Set(saved.board.map(({ id }) => id));
   return {
     noticesOn: edits.noticesOn ?? saved.noticesOn,
     kinds: { ...saved.kinds, ...edits.kinds },
+    sendOn: edits.sendOn ?? saved.sendOn,
     board: [
       ...saved.board.map((entry) => edits.entries[entry.id] ?? entry),
       ...Object.values(edits.entries).filter(({ id }) => !known.has(id)),
@@ -96,6 +99,7 @@ function changesOf(
     ...MINI_NOTICE_KINDS.flatMap((kind) =>
       onOff(kindWords[kind].label, saved.kinds[kind], shown.kinds[kind]),
     ),
+    ...onOff("开放在小程序里发红包", saved.sendOn, shown.sendOn),
     ...(JSON.stringify(shown.board) === JSON.stringify(saved.board)
       ? []
       : [
@@ -250,6 +254,12 @@ function MiniForm({ saved }: { saved: MiniSettings }) {
             description={kindWords[kind].hint}
           />
         ))}
+        <Switch
+          checked={shown.sendOn}
+          onChange={(sendOn) => edit((now) => ({ ...now, sendOn }))}
+          label="开放在小程序里发红包"
+          description="0.4.0 起的小程序有。关着的时候只有站长能在小程序里发，别人点“发红包”会去红包站。"
+        />
         <div className="grid gap-1">
           <b className="text-sm font-semibold text-ink">公告</b>
           <p className="text-xs text-ink-3">

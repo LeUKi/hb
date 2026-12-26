@@ -123,6 +123,7 @@ test("社区小程序的设置：公告没填好会说明；别处刚改过时�
     version: 4,
     noticesOn: true,
     kinds: { opening: true, draw: true, square: true },
+    sendOn: false,
     board: [entry("a", "第一条")],
     updatedAt: new Date().toISOString(),
   };
@@ -171,4 +172,11 @@ test("社区小程序的设置：公告没填好会说明；别处刚改过时�
     "别处加的",
     "第二条",
   ]);
+
+  // Another change is one of its own, 在小程序里发红包 like the rest.
+  await section.getByRole("switch", { name: "开放在小程序里发红包" }).click();
+  await expect(section.getByText("开放在小程序里发红包 关 → 开")).toBeVisible();
+  await save.click();
+  await expect(section.getByText("已保存，马上生效")).toBeVisible();
+  expect(settings.sendOn).toBe(true);
 });

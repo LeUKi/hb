@@ -1,17 +1,25 @@
 import { LDC_UNIT } from "@hb/contracts";
 import { useRouter } from "@tanstack/react-router";
 import { useAtom, useSetAtom } from "jotai";
-import { type RefObject, useEffect, useRef } from "react";
+import {
+  type RefObject,
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+} from "react";
 import { useCoverLook } from "../../lib/activity-facts";
 import { cn } from "../../lib/cn";
 import type { HongbaoActivity } from "../../lib/hongbao";
 import { useActivityLive } from "../../lib/live";
-import { switchOverlay } from "../../lib/overlay";
+import { openOverlay, switchOverlay } from "../../lib/overlay";
 import { raiseOpenAtom } from "../../lib/raise";
 import { forgetRaiseReturn } from "../../lib/raise-return";
 import { useSessionUser } from "../../lib/session";
 import { activeUnitAtom } from "../../lib/units";
 import { AuthorTools } from "../hongbao/author-tools";
+import { CardCover } from "../hongbao/card-cover";
+import { dropFlight, liftedCard, pageArrived } from "../hongbao/card-flight";
 import { CodeEntry } from "../hongbao/code-section";
 import { InfoNote } from "../hongbao/details";
 import { HongbaoHero, sizeVars } from "../hongbao/hero";
@@ -20,7 +28,6 @@ import { JudgeBoard } from "../hongbao/judge-board";
 import { LiveViewers } from "../hongbao/live-viewers";
 import { MyJudgments } from "../hongbao/my-judgments";
 import { PageActions } from "../hongbao/page-actions";
-import { Sparks } from "../hongbao/parts";
 import { PasswordSection } from "../hongbao/passwords";
 import { PlayAgain } from "../hongbao/play-again";
 import { RaiseDialog } from "../hongbao/raise-dialog";
@@ -29,6 +36,7 @@ import {
   useRaiseAccess,
   useRaiseNews,
 } from "../hongbao/raise-entry";
+import { pageOfSent } from "../hongbao/send-off";
 import { type HongbaoData, useHongbao } from "../hongbao/use-hongbao";
 import { useHongbaoPageData } from "../hongbao/use-hongbao-data";
 import { RefreshContext, RefreshNotice } from "../page/page";
@@ -47,9 +55,16 @@ export function HongbaoView({ id }: { id: string }) {
   // What the skeleton drew: a 代码判定红包 drawn red fades into its lacquer.
   const look = useCoverLook(id);
   const skeletonCode = useRef(false);
+  // Opened from its card in 红包广场: the first frame is the card's own
+  // data, not a skeleton (card-flight.ts).
+  const [card] = useState(() => liftedCard(id));
   const load = usePageLoad(page.load, () =>
     article.current?.querySelector<HTMLElement>("h1[tabindex]"),
   );
+  const failed = page.missing || load.state === "error";
+  useLayoutEffect(() => {
+    if (failed) dropFlight(id);
+  }, [failed, id]);
   // Anyone with its link reads a 草稿 too: missing is missing.
   if (page.missing)
     return (
@@ -60,6 +75,13 @@ export function HongbaoView({ id }: { id: string }) {
       />
     );
   if (load.state === "error") return <LoadError onRetry={load.retryLoad} />;
+  // One the card says was taken part in waits for their part as well: the
+  // page would come with its big cover, and fold it.
+  if (
+    card &&
+    (!page.data || (card.joined && !page.data.mine && page.partLoading))
+  )
+    return <CardCover record={card} />;
   if (!page.data)
     return (
       <HongbaoSkeleton
@@ -121,6 +143,10 @@ function HongbaoPage({
 }) {
   const activity: HongbaoActivity = data.activity;
   const hongbao = useHongbao(data);
+  // The card it was opened from has been growing into it (card-flight.ts).
+  useLayoutEffect(() => {
+    if (articleRef.current) pageArrived(activity.id, articleRef.current);
+  }, [activity.id, articleRef]);
   // What is drawn outside this tree (my judgments' dialog) reads its unit.
   const setUnit = useSetAtom(activeUnitAtom);
   useEffect(() => {
@@ -130,6 +156,15 @@ function HongbaoPage({
   // 加注 (docs/raise-design.md): the 红包's own answer, the same for all.
   const user = useSessionUser();
   const router = useRouter();
+  // Just sent from the form: its cover comes down, then 分享 opens by
+  // itself (send-off.ts).
+  useLayoutEffect(() => {
+    if (articleRef.current)
+      pageOfSent(activity.id, articleRef.current, () => {
+        const { panel, omnibox } = router.history.location.state;
+        if (!panel && !omnibox) openOverlay(router, { panel: "share" });
+      });
+  }, [activity.id, articleRef, router]);
   const { raise } = activity;
   const access = useRaiseAccess(activity, data.author);
   const news = useRaiseNews(activity);
@@ -145,12 +180,8 @@ function HongbaoPage({
   // Back here: nothing left to go back to from 转入.
   useEffect(() => forgetRaiseReturn(activity.id), [activity.id]);
   const { compact } = useWindowInfo();
-  const { view, passwords, phase, fresh, reveal, reduced } = hongbao;
+  const { view, passwords, phase } = hongbao;
   const opened = phase === "open";
-  const play = opened && fresh && !reduced;
-  const won =
-    hongbao.mine?.kind === "claimed" || hongbao.mine?.outcome === "won";
-  const flecks = !reduced && won && (play || reveal);
 
   return (
     <article
@@ -165,6 +196,7 @@ function HongbaoPage({
       )}
       style={sizeVars(compact)}
       data-phase={phase}
+      data-fly-page={activity.id}
       data-cover-pinned={opened || undefined}
     >
       <PageActions />
@@ -215,7 +247,7 @@ function HongbaoPage({
         />
       )}
       <div
-        className="hb-under-cover mx-auto flex w-full max-w-[36rem] flex-col gap-8 px-5 pt-8 transition-[padding] duration-[420ms] ease-[cubic-bezier(0.2,0,0,1)] @wide/window:px-8"
+        className="hb-under-cover arrive mx-auto flex w-full max-w-[36rem] flex-col gap-8 px-5 pt-8 transition-[padding] duration-[420ms] ease-[cubic-bezier(0.2,0,0,1)] @wide/window:px-8"
         data-morph-children="move"
       >
         <RefreshNotice />
@@ -267,14 +299,6 @@ function HongbaoPage({
           author={Boolean(hongbao.author)}
         />
       </div>
-      {flecks && (
-        <div className="pointer-events-none absolute inset-x-0 top-0 z-30 h-[100cqh]">
-          <Sparks
-            delay={play ? hongbao.openDelay + 0.64 : 0.2}
-            count={compact ? 22 : 34}
-          />
-        </div>
-      )}
     </article>
   );
 }

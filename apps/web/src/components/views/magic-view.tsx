@@ -127,7 +127,7 @@ function MagicLayout({
   usePageTitle(title);
   return (
     // Centred in what the window shows under its bar.
-    <div className="flex min-h-[calc(100cqh-var(--bar-h))] flex-col items-center justify-center gap-6 px-6 py-10 text-center">
+    <div className="arrive flex min-h-[calc(100cqh-var(--bar-h))] flex-col items-center justify-center gap-6 px-6 py-10 text-center">
       <Route state={route} />
       <div className="grid max-w-[26rem] justify-items-center gap-2">
         {/* Focusable from code: where reading starts again after 重试. */}
@@ -135,12 +135,13 @@ function MagicLayout({
           tabIndex={-1}
           className="text-xl font-semibold text-ink outline-none"
         >
-          {title}
+          {/* 先不打开: these words fade into the next in place. */}
+          <MorphLabel fit={false}>{title}</MorphLabel>
         </h1>
         {/* Lines break at the punctuation, inside a word only when one
             would not fit (a long 红包 title on a phone). */}
         <p className="text-base break-keep text-ink-2 [overflow-wrap:anywhere]">
-          {text}
+          <MorphLabel fit={false}>{text}</MorphLabel>
         </p>
         {note && (
           <p className="text-sm break-keep text-ink-3 [overflow-wrap:anywhere]">

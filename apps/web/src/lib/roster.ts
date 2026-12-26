@@ -1,4 +1,5 @@
 import { useInfiniteQuery } from "@tanstack/react-query";
+import { useMemo } from "react";
 import type { RosterRow } from "./hongbao";
 import { paymentOpen } from "./live-state";
 import {
@@ -121,8 +122,16 @@ export function useRosterList(
         ),
       ),
   });
-  const rows = (query.data?.pages ?? [])
-    .flatMap((page) => page.items)
-    .map((item, index) => rowOf(item, index + 1, options.viewer));
-  return { query, rows };
+  // The same rows until another read or viewer: a long 名单 renders none anew.
+  const pages = query.data?.pages;
+  const { viewer } = options;
+  const rows = useMemo(
+    () =>
+      (pages ?? [])
+        .flatMap((page) => page.items)
+        .map((item, index) => rowOf(item, index + 1, viewer)),
+    [pages, viewer],
+  );
+  // 手气王 / 手气亡 of the whole 红包 come with the first page.
+  return { query, rows, luck: pages?.[0]?.titles };
 }

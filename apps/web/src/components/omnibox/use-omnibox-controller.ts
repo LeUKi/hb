@@ -765,6 +765,15 @@ export function useOmniboxController() {
           withClaim(store.get(unconfirmedAtom), activityId, null),
         );
         if (stale()) return;
+        if (
+          result.result === "claimed" ||
+          (result.result === "judged" && result.settled?.claim)
+        )
+          store.set(rewardAnimationAtom, {
+            activityId,
+            token: input.submissionId,
+            landed: true,
+          });
         // 代码判定: its card turns into the answer at once, and 我的提交
         // (05 §3) is read again behind it.
         judged =
@@ -1052,6 +1061,15 @@ export function useOmniboxController() {
       try {
         const result = await claimWithHumanCheck(activityId, input, stale);
         if (!result) return notJudged("human_check");
+        if (
+          result.result === "claimed" ||
+          (result.result === "judged" && result.settled?.claim)
+        )
+          store.set(rewardAnimationAtom, {
+            activityId,
+            token: input.submissionId,
+            landed: true,
+          });
         // The page has its answer now; 我的提交 is read behind it.
         judged =
           result.result === "claimed" ||

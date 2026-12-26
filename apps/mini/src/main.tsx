@@ -85,8 +85,10 @@ async function start() {
     const id = launch?.query[MINI_APP_HONGBAO_PARAM]?.[0]?.trim() || null;
     // 打赏 (docs/tip-design.md §7): `?tip=<卡号>` names a 打赏卡.
     const tip = launch?.query[MINI_APP_TIP_PARAM]?.[0]?.trim() || null;
-    // 通知测试页 (docs/mini-app-design.md §11): `?page=test`.
-    const test = launch?.query[MINI_APP_PAGE_PARAM]?.[0] === "test";
+    // 通知测试页 (docs/mini-app-design.md §11): `?page=test`; 发红包 (§13):
+    // `?page=send`.
+    const named = launch?.query[MINI_APP_PAGE_PARAM]?.[0];
+    const page = named === "test" || named === "send" ? named : null;
     // The site's parts read a router: one page in memory, loaded before
     // the first render so that render has it.
     const router = createMiniRouter();
@@ -95,22 +97,22 @@ async function start() {
       next: Pick<MiniTheme, "mode" | "reducedMotion"> &
         Partial<Pick<MiniTheme, "background">>,
     ) => {
-      const page = document.documentElement;
-      page.dataset.mode = next.mode;
+      const html = document.documentElement;
+      html.dataset.mode = next.mode;
       // In dark the page is the forum's own background (mini.css).
       if (
         next.mode === "dark" &&
         next.background &&
         CSS.supports("color", next.background)
       )
-        page.style.setProperty("--mini-page", next.background);
-      else page.style.removeProperty("--mini-page");
+        html.style.setProperty("--mini-page", next.background);
+      else html.style.removeProperty("--mini-page");
       root.render(
         <App
           sdk={sdk}
           id={id}
           tip={tip}
-          test={test}
+          page={page}
           mode={next.mode}
           reduced={next.reducedMotion}
           router={router}

@@ -1,6 +1,6 @@
 import { useNavigate } from "@tanstack/react-router";
 import { useAtomValue } from "jotai";
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { useChallengers } from "../../lib/judge";
 import { liveJudgedAtom } from "../../lib/live-state";
 import { PanelDialog } from "../shell/panel-dialog";
@@ -92,13 +92,16 @@ function RosterContent({
       : view.quantity.kind === "exact"
         ? view.quantity.taken
         : null;
-  const openPayment = (paymentId: string) =>
-    void navigate({
-      to: "/payments/$paymentId",
-      params: { paymentId },
-      // Leaves the dialog's history entry behind, as closing would.
-      replace: true,
-    });
+  const openPayment = useCallback(
+    (paymentId: string) =>
+      void navigate({
+        to: "/payments/$paymentId",
+        params: { paymentId },
+        // Leaves the dialog's history entry behind, as closing would.
+        replace: true,
+      }),
+    [navigate],
+  );
 
   return (
     <RosterPanel

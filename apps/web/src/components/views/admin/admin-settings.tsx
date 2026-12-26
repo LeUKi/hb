@@ -135,8 +135,8 @@ const parts: SettingsPart[] = [
     id: "mini",
     label: "社区小程序",
     state: ({ mini }) => {
-      const notices = `通知${onOff(mini.noticesOn)}`;
-      return mini.board ? `${notices}，${mini.board} 条公告` : notices;
+      const on = `通知${onOff(mini.noticesOn)}，发红包${onOff(mini.sendOn)}`;
+      return mini.board ? `${on}，${mini.board} 条公告` : on;
     },
     content: <MiniPart />,
   },

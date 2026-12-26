@@ -1,7 +1,7 @@
 import { useLocation } from "@tanstack/react-router";
 import { useAtomValue } from "jotai";
 import { AnimatePresence, motion } from "motion/react";
-import { useCallback, useRef, useSyncExternalStore } from "react";
+import { memo, useCallback, useRef, useSyncExternalStore } from "react";
 import { useBootDone } from "../../lib/boot";
 import { ease, useReducedMotionPref } from "../../lib/motion";
 import { windowDialogsAtom } from "../../lib/store";
@@ -129,6 +129,38 @@ function Scrim() {
   );
 }
 
+/**
+ * The window's parts, each following what it shows by itself. The window
+ * renders again as an address changes or a dialog opens or closes (its
+ * frame, what is out of reach): these need not with it, and on a slow phone
+ * all of them together were most of a dialog's first frame.
+ */
+const Bar = memo(WindowBar);
+const Box = memo(Omnibox);
+const Views = memo(ViewStage);
+const Dialogs = memo(function Dialogs() {
+  return (
+    <>
+      <AccountCard />
+      <AuthErrorWatcher />
+      <RosterDialog />
+      <RaiseListDialog />
+      <NoteDialog />
+      <MyJudgmentsDialog />
+      <AnnouncementsDialog />
+      <CodeDialog />
+      <ShareDialog />
+      <HumanCheckDialog />
+      <SelfClaimDialog />
+      <MiniOfferDialog />
+      <PagePermissionDialog />
+      <ScopeDialog />
+      <UpdatePrompt />
+      <KeyboardLayer />
+    </>
+  );
+});
+
 /** The app window: a fixed-size frame; everything scrolls inside it. */
 export function AppWindow() {
   const windowRef = useRef<HTMLDivElement>(null);
@@ -196,28 +228,13 @@ export function AppWindow() {
                 reached with Tab; the 内容区 still lies beneath them (they
                 are stacked by z-index), so pages scroll under the bar. */}
             <SkipLink />
-            <WindowBar />
+            <Bar />
             <CommandSlot compact={info.compact} />
             <Scrim />
-            <Omnibox />
-            <ViewStage />
+            <Box />
+            <Views />
           </motion.div>
-          <AccountCard />
-          <AuthErrorWatcher />
-          <RosterDialog />
-          <RaiseListDialog />
-          <NoteDialog />
-          <MyJudgmentsDialog />
-          <AnnouncementsDialog />
-          <CodeDialog />
-          <ShareDialog />
-          <HumanCheckDialog />
-          <SelfClaimDialog />
-          <MiniOfferDialog />
-          <PagePermissionDialog />
-          <ScopeDialog />
-          <UpdatePrompt />
-          <KeyboardLayer />
+          <Dialogs />
           <WindowClip>
             <MorphVeil tick={companion.tick} hold={companion.holding} />
           </WindowClip>

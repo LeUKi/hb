@@ -617,6 +617,13 @@
       "when": 1798290065816,
       "tag": "0087_mini_notices",
       "breakpoints": true
+    },
+    {
+      "idx": 88,
+      "version": "6",
+      "when": 1798303047332,
+      "tag": "0088_mini_send_switch",
+      "breakpoints": true
     }
   ]
 }

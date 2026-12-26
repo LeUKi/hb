@@ -174,3 +174,23 @@ html[data-hold-scroll] {
 :root[data-mode="dark"] .hb-code .hb-cover {
   box-shadow: none;
 }
+/* 发红包's controls (send-page.tsx), as 红包站 has them in dark. */
+:root[data-mode="dark"] .switch-knob {
+  background: #f2eeee;
+  box-shadow: 0 1px 3px rgb(0 0 0 / 0.5);
+}
+:root[data-mode="dark"] .switch[aria-checked="true"] {
+  box-shadow: inset 0 1px 0 rgb(255 255 255 / 0.2);
+}
+:root[data-mode="dark"] .choice {
+  background: rgb(255 255 255 / 0.04);
+  --sq-ring: rgb(255 255 255 / 0.08);
+}
+:root[data-mode="dark"] .choice:hover:not(:disabled) {
+  background: rgb(255 255 255 / 0.07);
+}
+:root[data-mode="dark"] .choice[aria-pressed="true"] {
+  background: rgb(255 255 255 / 0.09);
+  --sq-ring: color-mix(in srgb, var(--color-accent) 55%, transparent);
+  --sq-ring-2: rgb(236 74 78 / 0.12);
+}

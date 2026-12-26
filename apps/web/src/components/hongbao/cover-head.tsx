@@ -281,7 +281,11 @@ export function CoverHead({
           nameClear ? { maxWidth: `calc(100% - ${nameClear}rem)` } : undefined
         }
       >
-        <motion.span {...motions.leaf} className="inline-flex shrink-0">
+        <motion.span
+          {...motions.leaf}
+          className="inline-flex shrink-0"
+          data-fly="avatar"
+        >
           <Avatar
             name={author}
             src={activity.author.avatarUrl}
@@ -295,6 +299,7 @@ export function CoverHead({
             small ? "text-[13px]" : "text-[15px]",
             "leading-[1.4]",
           )}
+          data-fly="name"
         >
           <PersonName
             name={author}
@@ -309,6 +314,7 @@ export function CoverHead({
             <motion.span
               key="topic"
               className="inline-flex shrink-0 items-center gap-1.5 text-[13px] leading-[1.4] whitespace-nowrap"
+              data-fly="topic"
               {...motions.fade}
             >
               <span aria-hidden="true">·</span>
@@ -330,6 +336,7 @@ export function CoverHead({
         ref={titleRef}
         tabIndex={-1}
         className={titleClass}
+        data-fly="title"
         style={{
           maxWidth: clear
             ? `min(${titleEm}em, calc(100% - ${clear}rem))`
@@ -348,6 +355,7 @@ export function CoverHead({
           <motion.div
             key="chips"
             className="relative flex w-full flex-wrap justify-center gap-2"
+            data-fly="chips"
             {...motions.fade}
           >
             {coverTags(activity).map((tag) =>

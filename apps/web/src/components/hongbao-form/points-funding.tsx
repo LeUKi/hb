@@ -120,7 +120,7 @@ export function PointsChoice({
           ) : (
             <span className="flex shrink-0 items-center gap-0.5 text-xs font-medium text-accent-ink">
               选择
-              <ChevronRight className="size-4" aria-hidden="true" />
+              <ChevronRight className="lead-on size-4" aria-hidden="true" />
             </span>
           )}
         </button>

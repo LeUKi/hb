@@ -1,5 +1,11 @@
 import { Link } from "@tanstack/react-router";
-import { animate, motion, useMotionValue } from "motion/react";
+import {
+  type AnimationPlaybackControls,
+  animate,
+  cubicBezier,
+  motion,
+  useMotionValue,
+} from "motion/react";
 import {
   type ReactNode,
   type RefObject,
@@ -38,6 +44,8 @@ const sizes = {
   },
 } as const;
 
+const eased = cubicBezier(...ease);
+
 /** The fade at a long bar's scrolled edge, in px (1.75rem in trackClass). */
 const EDGE_FADE = 28;
 
@@ -53,6 +61,7 @@ function useHighlight(track: RefObject<HTMLElement | null>, index: number) {
   const [placed, setPlaced] = useState(false);
   const shown = useRef<number | null>(null);
   const sliding = useRef(false);
+  const run = useRef<AnimationPlaybackControls | null>(null);
 
   useLayoutEffect(() => {
     const element = track.current;
@@ -94,14 +103,26 @@ function useHighlight(track: RefObject<HTMLElement | null>, index: number) {
           sliding.current = false;
           follow();
         };
-        animate(x, target.offsetLeft, {
-          duration: durations.slide,
-          ease,
+        // The edge it is heading for goes first and the other follows, so it
+        // reaches over and draws itself in (11-motion §3).
+        const left = x.get();
+        const right = left + width.get();
+        const toLeft = target.offsetLeft;
+        const toRight = toLeft + target.offsetWidth;
+        const rightwards = toLeft > left;
+        run.current?.stop();
+        run.current = animate(0, 1, {
+          duration: durations.slide * 1.25,
+          ease: "linear",
+          onUpdate: (at) => {
+            const lead = eased(Math.min(1, at * 1.5));
+            const trail = eased(at);
+            const l = left + (toLeft - left) * (rightwards ? trail : lead);
+            const r = right + (toRight - right) * (rightwards ? lead : trail);
+            x.set(l);
+            width.set(Math.max(0, r - l));
+          },
           onComplete: settle,
-        });
-        animate(width, target.offsetWidth, {
-          duration: durations.slide,
-          ease,
         });
         reveal(target, scrollBehavior());
       }

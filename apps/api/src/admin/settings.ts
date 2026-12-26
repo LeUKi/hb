@@ -52,6 +52,7 @@ export async function settingsSummary(
     noticePace,
     mini: {
       noticesOn: mini.noticesOn,
+      sendOn: mini.sendOn,
       board: mini.board.filter(({ on }) => on).length,
     },
     personalTokens: { enabled: tokens.enabled },

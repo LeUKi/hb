@@ -129,7 +129,7 @@ const summary: AdminSettingsSummary = {
     cloudflareMonthlyCap: 3000,
     updatedAt: new Date(0).toISOString(),
   },
-  mini: { noticesOn: false, board: 0 },
+  mini: { noticesOn: false, sendOn: false, board: 0 },
   personalTokens: { enabled: false },
   judge: { enabled: true, networkEnabled: false },
   points: { enabled: true },
