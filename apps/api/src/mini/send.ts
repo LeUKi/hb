@@ -373,13 +373,15 @@ const switchedOff: NonNullable<MiniSendOptions["instead"]> = {
   link: { label: "去红包站发红包", to: "/new" },
 };
 
-/** Off, the 站长 alone sends from here: to try it before it is opened. */
+/**
+ * Off, the 站长 alone sends from here: to try it before it is opened. Only
+ * a new one is held back: one taken in before is followed to its end, or it
+ * would be called a draft while its object is still opening it.
+ */
 export const sendingOn = (
   settings: Pick<MiniSettings, "sendOn">,
   isAdmin: boolean,
 ) => settings.sendOn || isAdmin;
-const maySend = async (env: ApiBindings, sender: MiniSender) =>
-  sendingOn(await readMiniSettings(env), sender.isAdmin);
 
 export const requireSender = (sender: MiniSender | null) => {
   if (!sender) throw new ActivityError(403, "SIGN_IN_FIRST", signIn.text);
@@ -388,15 +390,13 @@ export const requireSender = (sender: MiniSender | null) => {
 
 export async function sendOptionsOf(
   env: ApiBindings,
-  sender: MiniSender | null,
+  /** `isAdmin` by who the 社区 says they are, signed in here ever or not. */
+  { sender, isAdmin }: { sender: MiniSender | null; isAdmin: boolean },
   lookOnly: boolean,
   later: Later,
 ): Promise<MiniSendOptions> {
   // Off comes first: signing in would not open it to them.
-  const instead = !sendingOn(
-    await readMiniSettings(env),
-    sender?.isAdmin ?? false,
-  )
+  const instead = !sendingOn(await readMiniSettings(env), isAdmin)
     ? switchedOff
     : sender
       ? null
@@ -507,17 +507,16 @@ export async function sendHongbao(
   // One never changed has version 1: before it opens, only its sender on
   // 红包站 (changed, timed) raises that, never making it or the key check.
   // What they made of it there is not opened as what was sent from here.
-  const on = await maySend(env, sender);
   const goOn = (saved: Saved & { openedAt: number | string | null }) => {
     if (saved.openedAt !== null) return opened(saved);
-    if (saved.version !== 1) return kept(saved, CHANGED);
-    return on
+    return saved.version === 1
       ? openDraft(env, sender.id, saved)
-      : kept(saved, switchedOff.text);
+      : kept(saved, CHANGED);
   };
   const earlier = await made();
   if (earlier) return goOn(earlier);
-  if (!on) throw new ActivityError(403, "MINI_SEND_OFF", switchedOff.text);
+  if (!sendingOn(await readMiniSettings(env), sender.isAdmin))
+    throw new ActivityError(403, "MINI_SEND_OFF", switchedOff.text);
   const { sources, merchantId } = await sourcesOf(
     env,
     sender,
@@ -567,7 +566,6 @@ export async function openHongbao(
   // Not opened as something they have not seen here; the next press is with
   // the version given back.
   if (row.version !== version) return kept(row, CHANGED);
-  if (!(await maySend(env, sender))) return kept(row, switchedOff.text);
   if (waiting && row.merchantId) {
     const { status } = (await getMerchant(env, row.merchantId, sender.id))
       .credentialVerification;

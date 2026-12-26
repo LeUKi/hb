@@ -364,29 +364,34 @@ describe("while 网站管理 has it off", () => {
     });
   });
 
-  it("still says what became of one sent before, and opens no draft", async () => {
+  it("follows one sent before to its end", async () => {
     const user = await sender();
     const out = form();
     expect((await send(user, out)).body.state).toBe("opened");
+    const refusal = refusing("REAL_LDC_NOT_ENABLED", "暂时不能开放新红包");
     const waits = form();
-    const { body: draft } = await send(
-      user,
-      waits,
-      refusing("REAL_LDC_NOT_ENABLED", "暂时不能开放新红包"),
-    );
+    expect((await send(user, waits, refusal)).body.state).toBe("draft");
+    const { body: draft } = await send(user, form(), refusal);
     expect(draft.state).toBe("draft");
     await off(async () => {
-      expect((await send(user, out)).body.state).toBe("opened");
-      for (const { status, body } of [
+      for (const { body } of [
+        await send(user, out),
         await send(user, waits),
         await open(user, draft, false),
-      ]) {
-        expect(status).toBe(200);
-        expect(body).toMatchObject({ state: "draft", id: draft.id });
-        expect(body.reason).toMatch(/请到红包站发。草稿已保存。$/);
-      }
+      ])
+        expect(body.state).toBe("opened");
     });
-    expect((await open(user, draft, false)).body.state).toBe("opened");
+  });
+
+  it("asks a 站长 never here to sign in, not to go elsewhere", async () => {
+    await off(async () => {
+      const { body } = await call<MiniSendOptions>(
+        "/api/mini/send-options",
+        "990002",
+        { bindings: { ADMIN_LINUX_DO_IDS: "990002" } },
+      );
+      expect(body.instead?.text).toContain("登录一次");
+    });
   });
 });
 

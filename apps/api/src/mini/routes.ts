@@ -816,7 +816,10 @@ miniRoutes.get("/mini/send-options", async (c) => {
   return c.json(
     await sendOptionsOf(
       c.env,
-      await senderOf(c.env, identity),
+      {
+        sender: await senderOf(c.env, identity),
+        isAdmin: isAdministrator(c.env, "linux_do", identity.sub),
+      },
       lookOnly(trust, identity),
       (work) => c.executionCtx.waitUntil(work),
     ),
