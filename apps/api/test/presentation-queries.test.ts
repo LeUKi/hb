@@ -617,6 +617,7 @@ describe("production presentation queries", () => {
     expect(await data("/me/history-summary", owner)).toEqual({
       initiatedCount: 5,
       participatedCount: 0,
+      playedCount: 0,
       sentAmount: "3.00",
       receivedAmount: "0.00",
       raisedCount: 0,
@@ -628,6 +629,7 @@ describe("production presentation queries", () => {
     expect(await data("/me/history-summary", participant)).toEqual({
       initiatedCount: 0,
       participatedCount: 3,
+      playedCount: 0,
       sentAmount: "0.00",
       receivedAmount: "3.00",
       raisedCount: 0,

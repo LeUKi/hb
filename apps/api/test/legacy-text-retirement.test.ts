@@ -488,6 +488,7 @@ describe("retired text reward data", () => {
       ).toEqual({
         initiatedCount: 0,
         participatedCount: 0,
+        playedCount: 0,
         sentAmount: "0.00",
         receivedAmount: "0.00",
         raisedCount: 0,

@@ -125,17 +125,22 @@ export function sentRecordOf(
   };
 }
 
-/** A claim or sign-up of this account, as 我参与的 lists it. */
+/** A claim, a sign-up or a 代码判定 one played, as 我参与的 lists it. */
 export type JoinedRecord = {
   key: string;
   activityId: string;
   title: string;
   author: string;
-  verb: "领取" | "报名";
+  verb: "领取" | "报名" | "开始玩";
   password: string | null;
   at: number;
-  /** The amount taken, or how a sign-up went. */
+  /** The amount taken, or how a sign-up or a game went. */
   outcome: { label: string; tone: ChipTone; amount?: string };
+  /**
+   * 代码判定, played and not settled: its amount is 待结算, not theirs yet
+   * (docs/multi-prize-design.md §4.1), so no + and not in 到账's green.
+   */
+  unsettled?: true;
   /** The payment of a claimed or won share; null for a sign-up. */
   payment: PaymentView | null;
   /** A 🐟额红包's: what was taken is in 🐟额 (在🐟额), no payment. */
@@ -154,7 +159,12 @@ export type JoinedRecord = {
 };
 
 export function joinedRecordOf(item: Participation): JoinedRecord {
-  const record = item.kind === "claim" ? item.claim : item.registration;
+  const record =
+    item.kind === "claim"
+      ? item.claim
+      : item.kind === "played"
+        ? item.played
+        : item.registration;
   const activity = record.activity;
   const base = {
     key: `${item.kind}:${record.id}`,
@@ -162,7 +172,7 @@ export function joinedRecordOf(item: Participation): JoinedRecord {
     title: activity.title,
     author:
       activity.author?.displayName || activity.author?.username || "红包作者",
-    password: record.sourcePassword ?? null,
+    password: ("sourcePassword" in record && record.sourcePassword) || null,
     fish: activity.funding === "balance",
     unit: unitOf(activity),
     ...(activity.points ? { points: activity.points.name } : {}),
@@ -178,6 +188,23 @@ export function joinedRecordOf(item: Participation): JoinedRecord {
       payment: item.claim.payment ?? null,
       self: item.claim.self === true,
     };
+  if (item.kind === "played") {
+    const { pending, settled, startedAt } = item.played;
+    return {
+      ...base,
+      verb: "开始玩",
+      at: Date.parse(startedAt),
+      outcome: settled
+        ? // With a prize it would be a claim.
+          { label: "没有领到", tone: "neutral" }
+        : Number(pending) > 0
+          ? { label: "待结算", tone: "warning", amount: pending }
+          : { label: "已参与", tone: "neutral" },
+      ...(settled ? {} : { unsettled: true as const }),
+      payment: null,
+      self: false,
+    };
+  }
   const registration = item.registration;
   const outcome =
     registration.status === "won"

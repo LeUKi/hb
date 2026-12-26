@@ -2758,6 +2758,10 @@ export const codeJudgePeople = sqliteTable(
     index("code_judge_people_unsettled_idx")
       .on(table.activityId, table.firstAt, table.userId)
       .where(sql`${table.settledAt} IS NULL`),
+    // 我参与的: what one has played and has no claim of, by when they began.
+    index("code_judge_people_user_idx")
+      .on(table.userId, table.firstAt, table.activityId)
+      .where(sql`${table.claimed} = 0`),
     check(
       "code_judge_people_shape",
       sql`typeof(${table.judged}) = 'integer' AND ${table.judged} >= 1

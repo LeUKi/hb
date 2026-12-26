@@ -917,6 +917,12 @@ export type ActivityHistoryFilters = {
 /** 我参与的 only: `waiting` keeps the rewards still on their way (还没到账). */
 export type ParticipationFilters = ActivityHistoryFilters & {
   payout?: "waiting";
+  /**
+   * With the 代码判定红包 one has played and has no claim of (PlayedSummary).
+   * Only for who asks: a page or 小程序 from before them breaks on their kind,
+   * so its list and its counts stay without them.
+   */
+  played?: "1";
 };
 /** A public projection summarizes LDC amounts without exposing custom amount arrays. */
 export type ActivityRewardSummary = {
@@ -932,7 +938,13 @@ export type ActivityRewardSummary = {
 };
 export type AccountHistorySummary = {
   initiatedCount: number;
+  /** 红包 it has a claim or a sign-up in: 我参与的 without `played`. */
   participatedCount: number;
+  /**
+   * 代码判定红包 it has played and has no claim of (PlayedSummary), in none of
+   * the above: 我参与的 with `played` lists the two together.
+   */
+  playedCount?: number;
   /** What everyone took from this account's 红包: claims and prizes. */
   sentAmount: string;
   /** What this account took: its claims and prizes. */
@@ -1690,9 +1702,26 @@ export type MyStanding = {
    */
   link: string | null;
 };
+/**
+ * One's own part in a 代码判定红包 of protocol 5 on, with no claim of theirs
+ * (docs/multi-prize-design.md §4.1): not settled yet, or settled with nothing.
+ * On an earlier protocol who never passed has no part, as after a wrong 口令.
+ */
+export type PlayedSummary = {
+  /** The 红包's: one a person. */
+  id: string;
+  activity: ParticipationActivity;
+  /** Their first submission judged (开始玩). */
+  startedAt: string;
+  /** 待结算, as "1.20": not theirs yet, a later judgment may take it off. */
+  pending: string;
+  /** Settled, then with nothing (没有领到). */
+  settled: boolean;
+};
 export type Participation =
   | { kind: "claim"; claim: ClaimSummary }
-  | { kind: "registration"; registration: RegistrationDetail };
+  | { kind: "registration"; registration: RegistrationDetail }
+  | { kind: "played"; played: PlayedSummary };
 export type ParticipationList = {
   items: Participation[];
   nextCursor: string | null;

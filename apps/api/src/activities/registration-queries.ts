@@ -6,6 +6,8 @@ import {
   type AuthorRegistrationList,
   type ClaimDetail,
   formatAmount,
+  type Participation,
+  type ParticipationActivity,
   type ParticipationFilters,
   type ParticipationList,
   type PublicRegistrationList,
@@ -13,7 +15,13 @@ import {
 } from "@hb/contracts";
 import { and, asc, eq, gt, inArray, isNull, or, sql } from "drizzle-orm";
 import { createDb } from "../db/client";
-import { activities, activityRegistrations, claims, users } from "../db/schema";
+import {
+  activities,
+  activityRegistrations,
+  claims,
+  codeJudgePeople,
+  users,
+} from "../db/schema";
 import type { ApiBindings } from "../env";
 import { ownStanding } from "../judge/ledger";
 import { currentPaymentSql } from "../payments/current";
@@ -87,6 +95,27 @@ async function detail(
   );
 }
 
+/** The 红包 of a sign-up, or of a 代码判定 one played: as 我参与的 has them. */
+function participationActivity(activity: ActivityRow): ParticipationActivity {
+  return {
+    id: activity.id,
+    title: activity.title,
+    participationMode: activity.participationMode,
+    ...(activity.funding === "balance" ? { funding: "balance" as const } : {}),
+    ...activityPointsOf(activity),
+    status: activityStatus(activity),
+    deadlineAt:
+      activity.deadline === null
+        ? null
+        : new Date(activity.deadline).toISOString(),
+    reward: rewardSummary(
+      activity,
+      (JSON.parse(activity.config) as ActivityInput).quantityVisibility ===
+        "exact",
+    ),
+  };
+}
+
 async function registrationDetailsBatch(
   env: ApiBindings,
   rows: { entry: RegistrationRow; activity: ActivityRow }[],
@@ -146,25 +175,7 @@ async function registrationDetailsBatch(
         entry.id,
         {
           id: entry.id,
-          activity: {
-            id: activity.id,
-            title: activity.title,
-            participationMode: activity.participationMode,
-            ...(activity.funding === "balance"
-              ? { funding: "balance" as const }
-              : {}),
-            ...activityPointsOf(activity),
-            status: activityStatus(activity),
-            deadlineAt:
-              activity.deadline === null
-                ? null
-                : new Date(activity.deadline).toISOString(),
-            reward: rewardSummary(
-              activity,
-              (JSON.parse(activity.config) as ActivityInput)
-                .quantityVisibility === "exact",
-            ),
-          },
+          activity: participationActivity(activity),
           registeredAt: new Date(entry.registeredAt).toISOString(),
           status: registrationStatus(activity, Boolean(claim)),
           drawAt:
@@ -368,6 +379,17 @@ const WAITING_PAYOUTS_SQL = `SELECT c.activity_id AS id FROM claims c
     LEFT JOIN points_payments pp ON pp.claim_id=c.id
     WHERE c.user_id=? AND (${openPayoutSql("p")} OR ${openPayoutSql("pp")})`;
 
+/**
+ * Of `p`, code_judge_people, by `p.user_id`: the 代码判定红包 one has played
+ * and has no claim of (docs/multi-prize-design.md §4.1), the one rule of the
+ * list, its counts and accountHistorySummary. Of protocol 5 on, where what
+ * one won waits as 待结算; before it who never passed has no part, as after a
+ * wrong 口令. claimed=0 is the index's too (code_judge_people_user_idx): not
+ * settled, or settled with nothing — a prize is a claim, listed as one.
+ */
+const PLAYED_SQL = `code_judge_people p JOIN activity_code k ON k.activity_id=p.activity_id AND k.protocol>=5
+    WHERE p.claimed=0 AND p.user_id=`;
+
 /** A timed winner is listed once as their participation, never as a second history row. */
 export async function listParticipations(
   env: ApiBindings,
@@ -380,15 +402,21 @@ export async function listParticipations(
   const type = filters.type ?? "all";
   const status = filters.status ?? "all";
   const waiting = filters.payout === "waiting";
+  // Only for who asks: an older page or 小程序 knows no such row (contracts).
+  const withPlayed = filters.played === "1";
   const search = recordSearch(filters.q, env.APP_ORIGIN);
-  const scope = `participations:${userId}:${type}:${status}${waiting ? ":waiting" : ""}${recordSearchScope(search)}`;
+  const scope = `participations:${userId}:${type}:${status}${waiting ? ":waiting" : ""}${withPlayed ? ":played" : ""}${recordSearchScope(search)}`;
   const before = cursor(cursorValue, scope);
   const history = sql`(
     SELECT 'registration' AS kind,r.id,r.activity_id,r.registered_at AS time FROM activity_registrations r WHERE r.user_id=${userId}
     UNION ALL
     SELECT 'claim' AS kind,c.id,c.activity_id,c.claimed_at AS time FROM claims c WHERE c.user_id=${userId}
       AND NOT EXISTS(SELECT 1 FROM activity_registrations r WHERE r.activity_id=c.activity_id AND r.user_id=c.user_id)
-    ) h JOIN ${activities} ON ${activities.id}=h.activity_id`;
+    ${
+      withPlayed
+        ? sql`UNION ALL SELECT 'played' AS kind,p.activity_id AS id,p.activity_id,p.first_at AS time FROM ${sql.raw(PLAYED_SQL)}${userId}`
+        : sql``
+    }) h JOIN ${activities} ON ${activities.id}=h.activity_id`;
   const base = and(
     isNull(activities.deletedAt),
     rewardFilterSql(type),
@@ -420,7 +448,7 @@ export async function listParticipations(
     ? (found?.count ?? 0)
     : historyStatusTotal(statusCounts, status);
   const rows = await db.all<{
-    kind: "claim" | "registration";
+    kind: Participation["kind"];
     id: string;
     time: number;
   }>(
@@ -465,6 +493,29 @@ export async function listParticipations(
           ),
         )
     : [];
+  const playedIds = page
+    .filter((row) => row.kind === "played")
+    .map((row) => row.id);
+  const played = playedIds.length
+    ? await db
+        .select({
+          pendingMinor: codeJudgePeople.pendingMinor,
+          settledAt: codeJudgePeople.settledAt,
+          settledMinor: codeJudgePeople.settledMinor,
+          activity: activities,
+        })
+        .from(codeJudgePeople)
+        .innerJoin(activities, eq(activities.id, codeJudgePeople.activityId))
+        .where(
+          and(
+            inArray(codeJudgePeople.activityId, playedIds),
+            eq(codeJudgePeople.userId, userId),
+            eq(activities.rewardType, "ldc"),
+            isNull(activities.deletedAt),
+          ),
+        )
+    : [];
+  const parts = new Map(played.map((part) => [part.activity.id, part]));
   const [summaries, registrationDetails] = await Promise.all([
     claimSummariesBatch(env, ordinaryClaims),
     registrationDetailsBatch(env, registrations),
@@ -476,6 +527,7 @@ export async function listParticipations(
     ...registrations.map(
       ({ entry, activity }) => [entry.id, activity] as const,
     ),
+    ...played.map(({ activity }) => [activity.id, activity] as const),
   ]);
   const authorIds = [
     ...new Set(
@@ -518,6 +570,22 @@ export async function listParticipations(
               ...registration.activity,
               ...activityFields,
             },
+          },
+        };
+      }
+      if (row.kind === "played") {
+        const part = parts.get(row.id) ?? activityNotFound();
+        // Settled with a prize since the rows were read: it still waits here,
+        // never 没有领到, and the next read has the claim.
+        const won = part.settledMinor ?? 0;
+        return {
+          kind: "played" as const,
+          played: {
+            id: row.id,
+            activity: { ...participationActivity(activity), ...activityFields },
+            startedAt: new Date(row.time).toISOString(),
+            pending: formatAmount(won || part.pendingMinor),
+            settled: part.settledAt !== null && won === 0,
           },
         };
       }
@@ -580,6 +648,9 @@ export async function accountHistorySummary(
       SELECT activity_id FROM claims WHERE user_id=?1
       UNION SELECT activity_id FROM activity_registrations WHERE user_id=?1
     )) AS participatedCount,
+    (SELECT COUNT(*) FROM activities a WHERE a.reward_type='ldc' AND a.deleted_at IS NULL AND a.id IN (
+      SELECT p.activity_id FROM ${PLAYED_SQL}?1
+    )) AS playedCount,
     sent.*, received.*,
     (SELECT COUNT(*) FROM activity_raises WHERE user_id=?1) AS raisedCount
     FROM (SELECT SUM(${claimAmount}) AS sentMinor,
@@ -596,6 +667,7 @@ export async function accountHistorySummary(
   return {
     initiatedCount: result?.initiatedCount ?? 0,
     participatedCount: result?.participatedCount ?? 0,
+    playedCount: result?.playedCount ?? 0,
     sentAmount: formatAmount(result?.sentMinor ?? 0),
     receivedAmount: formatAmount(result?.receivedMinor ?? 0),
     raisedCount: result?.raisedCount ?? 0,

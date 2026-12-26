@@ -39,21 +39,28 @@ export function JoinedRowButton({
     <span
       className={cn(
         "shrink-0 text-base font-semibold whitespace-nowrap tabular-nums",
-        payment?.status === "failed" ? "text-ink-3" : "text-success",
+        item.unsettled
+          ? "text-ink"
+          : payment?.status === "failed"
+            ? "text-ink-3"
+            : "text-success",
       )}
     >
-      +{shownAmount(outcome.amount, item.unit).text}
+      {!item.unsettled && "+"}
+      {shownAmount(outcome.amount, item.unit).text}
       <span className="ml-0.5 text-xs font-medium">{item.unit.unit}</span>
       {item.fish && <FishMark />}
     </span>
   );
   const status: { text: string; tone: ChipTone } | null | undefined =
-    outcome.amount && item.fish
-      ? { text: "在🐟额", tone: "success" }
-      : outcome.amount && item.self
-        ? // 自领 (docs/self-claim-design.md): no payment to follow.
-          { text: "自领", tone: "neutral" }
-        : payment && payoutLabel(payment);
+    outcome.amount && item.unsettled
+      ? { text: outcome.label, tone: outcome.tone }
+      : outcome.amount && item.fish
+        ? { text: "在🐟额", tone: "success" }
+        : outcome.amount && item.self
+          ? // 自领 (docs/self-claim-design.md): no payment to follow.
+            { text: "自领", tone: "neutral" }
+          : payment && payoutLabel(payment);
   const state = !outcome.amount ? (
     <StatusChip tone={outcome.tone}>{outcome.label}</StatusChip>
   ) : (
@@ -66,7 +73,8 @@ export function JoinedRowButton({
   // A running 红包's 口令 stays off the list: a screenshot of it would give
   // the 口令 away (05 §9). It is public once the 红包 ended.
   const how = item.code
-    ? `代码判定${verb}`
+    ? // Played, nothing claimed: 代码判定 alone.
+      `代码判定${verb === "开始玩" ? "" : verb}`
     : !item.password
       ? `直接${verb}`
       : item.ended

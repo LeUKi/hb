@@ -9,7 +9,7 @@ import {
 } from "lucide-react";
 import { type ReactNode, useEffect, useRef, useState } from "react";
 import { useAccountProfile } from "../../lib/account-profile";
-import { useHistorySummary } from "../../lib/activities";
+import { joinedCountOf, useHistorySummary } from "../../lib/activities";
 import { getLoginHref } from "../../lib/auth";
 import { authErrorOf } from "../../lib/auth-errors";
 import { useBalancePages } from "../../lib/balance";
@@ -459,7 +459,7 @@ function Totals({
             },
             {
               label: "参与的红包",
-              value: totals ? `${totals.participatedCount} 个` : <FigureBone />,
+              value: totals ? `${joinedCountOf(totals)} 个` : <FigureBone />,
             },
             {
               label: "领到",

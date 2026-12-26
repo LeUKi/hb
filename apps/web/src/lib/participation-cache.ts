@@ -137,10 +137,11 @@ async function syncStanding(
     });
   if (claim) client.setQueryData(claimDetailKey(userId, claim.id), { claim });
   void client.invalidateQueries({ queryKey: key, exact: true });
-  if (claim) {
+  if (claim)
     void client.invalidateQueries({ queryKey: ["claim-private", userId] });
+  // The first submission puts the 红包 in 我参与的, a claim moves the sums.
+  if (claim || !previous?.standing)
     void client.invalidateQueries({ queryKey: ["history-private", userId] });
-  }
   void client.invalidateQueries({
     queryKey: ["participation-private", userId],
   });

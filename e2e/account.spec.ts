@@ -320,12 +320,16 @@ test.describe("账号资料：一样读不到，别的照常", () => {
 });
 
 test.describe("账号资料：各节", () => {
-  test("领到里还没到账的是链接，本月的接在合计后面", async ({ page }) => {
+  test("参与的红包和我参与的一样多，领到里还没到账的是链接，本月的接在合计后面", async ({
+    page,
+  }) => {
     await mockSession(page, viewer);
     await mockMe(page, viewer, {
       "history-summary": {
         initiatedCount: 12,
         participatedCount: 48,
+        // 代码判定 ones played and with no claim: 我参与的 lists them too.
+        playedCount: 5,
         sentAmount: "860.00",
         receivedAmount: "73.50",
         pendingAmount: "10.00",
@@ -336,6 +340,7 @@ test.describe("账号资料：各节", () => {
     });
     await openApp(page, "/me");
     const panel = section(page, "红包");
+    await expect(panel).toContainText(/参与的红包\s*53 个/);
     await expect(panel).toContainText("大家领到的合计，本月 46.00 LDC");
     await expect(
       panel.getByRole("link", { name: "其中 10.00 LDC 还没到账" }),

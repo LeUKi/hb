@@ -163,7 +163,13 @@ const participationQuery = validator(
   (value): ParticipationFilters & { cursor?: string } => {
     if (value.payout !== undefined && value.payout !== "waiting")
       throw new ActivityError(400, "INVALID_PAYOUT", "发放状态无效");
-    return { ...historyFilters(value), payout: value.payout };
+    if (value.played !== undefined && value.played !== "1")
+      throw new ActivityError(400, "INVALID_PLAYED", "红包类型无效");
+    return {
+      ...historyFilters(value),
+      payout: value.payout,
+      played: value.played,
+    };
   },
 );
 const paymentActivityQuery = validator(

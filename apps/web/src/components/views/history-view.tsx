@@ -2,7 +2,7 @@ import type { MyRaise } from "@hb/contracts";
 import { LayoutGrid, Plus } from "lucide-react";
 import { AnimatePresence } from "motion/react";
 import { useEffect, useRef, useState } from "react";
-import { useHistorySummary } from "../../lib/activities";
+import { joinedCountOf, useHistorySummary } from "../../lib/activities";
 import { activityPath } from "../../lib/activity-route";
 import { cn } from "../../lib/cn";
 import { statusOf as plainStatusOf } from "../../lib/hongbao-text";
@@ -124,8 +124,9 @@ function NothingFound({ filtered }: { filtered: boolean }) {
 
 /**
  * /history 红包记录: what this account sent (drafts included; the sender's
- * pages from each row) and what it took part in (claims and sign-ups, with
- * the amount and the payment), and its own 加注. Newest first, 20 at a time.
+ * pages from each row) and what it took part in (claims, sign-ups and the
+ * 代码判定 ones it played, with the amount and the payment), and its own
+ * 加注. Newest first, 20 at a time.
  */
 export function HistoryView() {
   const user = useSessionUser();
@@ -145,7 +146,7 @@ function History({ user }: { user: SessionUser }) {
   const [home, setHome] = useState<Tab | null>(null);
   if (home === null && summary.data)
     setHome(
-      summary.data.initiatedCount === 0 && summary.data.participatedCount > 0
+      summary.data.initiatedCount === 0 && joinedCountOf(summary.data) > 0
         ? "joined"
         : "sent",
     );
@@ -217,6 +218,7 @@ function History({ user }: { user: SessionUser }) {
   const sentTotal = sent.data?.pages[0]?.total ?? sentRecords.length;
   const joinedTotal = joined.data?.pages[0]?.total ?? joinedRecords.length;
   const totals = summary.data;
+  const joinedCount = totals && joinedCountOf(totals);
   const moved =
     Number(totals?.sentAmount) > 0 || Number(totals?.receivedAmount) > 0;
   // 还没到账 is offered while something is, and stays while it is chosen:
@@ -230,23 +232,35 @@ function History({ user }: { user: SessionUser }) {
       : (totals?.pendingCount ?? 0);
 
   // 还没到账 N is the summary's, the rows are the list's: one that came
-  // through since the list's last read has the numbers read again.
+  // through since the list's last read has the numbers read again, and one
+  // settled, now in the sums.
   const onTheWay = joinedRecords.filter(
     ({ payment }) =>
       payment && payment.status !== "confirmed" && payment.status !== "failed",
   ).length;
+  const unsettled = joinedRecords.filter((record) => record.unsettled).length;
   const joinedRead =
     joined.data && !joined.isPlaceholderData ? joined.dataUpdatedAt : 0;
   const refetchSummary = summary.refetch;
-  const lastRead = useRef({ list: "", count: 0 });
+  const lastRead = useRef({ list: "", onTheWay: 0, unsettled: 0 });
   useEffect(() => {
     if (joinedRead === 0) return;
     const listed = `${joinedFilter}:${joinedSearch}`;
     const before = lastRead.current;
-    lastRead.current = { list: listed, count: onTheWay };
-    if (before.list === listed && onTheWay < before.count)
+    lastRead.current = { list: listed, onTheWay, unsettled };
+    if (
+      before.list === listed &&
+      (onTheWay < before.onTheWay || unsettled < before.unsettled)
+    )
       void refetchSummary({ cancelRefetch: false });
-  }, [joinedRead, joinedFilter, joinedSearch, onTheWay, refetchSummary]);
+  }, [
+    joinedRead,
+    joinedFilter,
+    joinedSearch,
+    onTheWay,
+    unsettled,
+    refetchSummary,
+  ]);
 
   // What the list area shows: which list, and whether it has rows.
   const shown =
@@ -295,7 +309,7 @@ function History({ user }: { user: SessionUser }) {
               {
                 value: "joined",
                 label: "我参与的",
-                count: totals?.participatedCount,
+                count: joinedCount,
               },
               ...(raisedCount > 0
                 ? [
@@ -313,7 +327,7 @@ function History({ user }: { user: SessionUser }) {
             show={
               tab === "sent"
                 ? (totals?.initiatedCount ?? 0) > 0
-                : tab === "joined" && (totals?.participatedCount ?? 0) > 0
+                : tab === "joined" && (joinedCount ?? 0) > 0
             }
           >
             {lined === "joined" ? (
@@ -373,9 +387,8 @@ function History({ user }: { user: SessionUser }) {
             show={
               tab !== "raised" &&
               (search.came ||
-                ((tab === "sent"
-                  ? totals?.initiatedCount
-                  : totals?.participatedCount) ?? 0) > SEARCH_ABOVE)
+                ((tab === "sent" ? totals?.initiatedCount : joinedCount) ?? 0) >
+                  SEARCH_ABOVE)
             }
           >
             <ListSearch

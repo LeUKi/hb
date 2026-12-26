@@ -119,6 +119,8 @@ export function useJoinedPages(
         await fetch(
           `/api/me/participations?${new URLSearchParams({
             type: "all",
+            // Only for who asks: this page knows their rows (contracts).
+            played: "1",
             status: filter === "waiting" ? "all" : filter,
             ...(filter === "waiting" ? { payout: "waiting" } : {}),
             ...(q ? { q } : {}),

@@ -736,6 +736,234 @@ test.describe("红包记录", () => {
   });
 });
 
+/** 代码判定 ones played and with no claim: 待结算, nothing yet, and 0. */
+const played: ParticipationList["items"] = [
+  {
+    kind: "played",
+    played: {
+      id: "a1111111-1111-4111-8111-111111111111",
+      activity: {
+        id: "a1111111-1111-4111-8111-111111111111",
+        title: "挖矿",
+        status: "active",
+        participationMode: "code",
+        author,
+      },
+      startedAt: new Date(Date.now() - 2 * hour).toISOString(),
+      pending: "1.20",
+      settled: false,
+    },
+  },
+  {
+    kind: "played",
+    played: {
+      id: "a2222222-2222-4222-8222-222222222222",
+      activity: {
+        id: "a2222222-2222-4222-8222-222222222222",
+        title: "星星矿",
+        status: "active",
+        participationMode: "code",
+        funding: "points",
+        points: {
+          id: "star",
+          name: "星星积分",
+          unit: "星",
+          step: 0.01,
+          host: "points.example.test",
+        },
+        author,
+      },
+      startedAt: new Date(Date.now() - 3 * hour).toISOString(),
+      pending: "120.00",
+      settled: false,
+    },
+  },
+  {
+    kind: "played",
+    played: {
+      id: "a3333333-3333-4333-8333-333333333333",
+      activity: {
+        id: "a3333333-3333-4333-8333-333333333333",
+        title: "猜数字",
+        status: "active",
+        participationMode: "code",
+        author,
+      },
+      startedAt: new Date(Date.now() - 4 * hour).toISOString(),
+      pending: "0.00",
+      settled: false,
+    },
+  },
+  {
+    kind: "played",
+    played: {
+      id: "a4444444-4444-4444-8444-444444444444",
+      activity: {
+        id: "a4444444-4444-4444-8444-444444444444",
+        title: "开盲盒",
+        status: "ended",
+        participationMode: "code",
+        funding: "balance",
+        author,
+      },
+      startedAt: new Date(Date.now() - 5 * hour).toISOString(),
+      pending: "0.00",
+      settled: true,
+    },
+  },
+];
+
+/** 我参与的 with those alone; what it asked the API for. */
+async function mockPlayed(page: Page, rows = played) {
+  const asked: URLSearchParams[] = [];
+  const answer = { items: rows };
+  await page.route("**/api/me/participations?**", (route) => {
+    asked.push(new URL(route.request().url()).searchParams);
+    return route.fulfill({
+      json: {
+        items: answer.items,
+        nextCursor: null,
+        total: answer.items.length,
+        statusCounts: {
+          all: answer.items.length,
+          draft: 0,
+          active: 3,
+          ended: 1,
+          archived: 0,
+        },
+      } satisfies ParticipationList,
+    });
+  });
+  return { asked, answer };
+}
+
+test.describe("我参与的：玩过、没有领到的代码判定红包", () => {
+  test("待结算的金额不带加号；什么都没有的是已参与，结算是 0 的是没有领到；点行打开红包", async ({
+    page,
+  }) => {
+    await mockSession(page, viewer);
+    await mockHistory(page);
+    const { asked } = await mockPlayed(page);
+    await openApp(page, "/history?tab=joined");
+    const row = (title: string) =>
+      page.getByRole("link", { name: new RegExp(`^${title}`) });
+    const mining = row("挖矿");
+    await expect(mining).toContainText("小满的红包 · 代码判定");
+    await expect(mining).not.toContainText("代码判定领取");
+    await expect(mining).toContainText("开始玩");
+    await expect(mining.getByText("待结算", { exact: true })).toBeVisible();
+    const amount = mining.getByText(/^1\.20\s*LDC$/);
+    await expect(amount).toBeVisible();
+    await expect(mining).not.toContainText("+");
+    // The text's own color: green is for what has come (redesign 04 §2).
+    const color = (of: typeof amount) =>
+      of.evaluate((element) => getComputedStyle(element).color);
+    expect(await color(amount)).toBe(
+      await color(mining.getByText("挖矿", { exact: true })),
+    );
+    await expect(row("星星矿")).toContainText(/120\.00\s*星/);
+    await expect(row("星星矿")).toContainText("待结算");
+    const nothing = row("猜数字");
+    await expect(nothing.getByText("已参与", { exact: true })).toBeVisible();
+    await expect(nothing).not.toContainText("0.00");
+    const zero = row("开盲盒");
+    await expect(zero.getByText("没有领到", { exact: true })).toBeVisible();
+    await expect(zero).not.toContainText("0.00");
+    await expect(zero).not.toContainText("在🐟额");
+    // The page asks for them: one from before does not, and is not sent any.
+    expect(asked.length).toBeGreaterThan(0);
+    for (const search of asked) expect(search.get("played")).toBe("1");
+    await mining.click();
+    await expectPath(
+      page,
+      `/🧧/${encodeActivityEmoji(played[0]?.kind === "played" ? played[0].played.id : "")}`,
+    );
+  });
+
+  test("页签的数量和我参与的一样多；只玩过的人先看到我参与的", async ({
+    page,
+  }) => {
+    await mockSession(page, viewer);
+    await mockHistory(page);
+    await mockPlayed(page);
+    await page.route("**/api/me/history-summary", (route) =>
+      route.fulfill({
+        json: {
+          initiatedCount: 0,
+          participatedCount: 0,
+          playedCount: 4,
+          sentAmount: "0.00",
+          receivedAmount: "0.00",
+          pendingAmount: "0.00",
+          pendingCount: 0,
+        } satisfies AccountHistorySummary,
+      }),
+    );
+    await openApp(page, "/history");
+    const tab = page.getByRole("button", { name: /我参与的/ });
+    await expect(tab).toHaveAttribute("aria-pressed", "true");
+    await expect(tab).toHaveText(/我参与的\s*4/);
+    const filter = page.getByRole("group", { name: "状态筛选" });
+    // Pending is not on its way: no 还没到账.
+    await expect(filter.getByRole("button")).toHaveText([
+      /全部\s*4/,
+      /进行中\s*3/,
+      /已结束\s*1/,
+    ]);
+    await expect(page.locator("main li")).toHaveCount(4);
+  });
+
+  test("结算以后变成一行领取，合计跟着重读", async ({ page }) => {
+    await page.clock.install();
+    await mockSession(page, viewer);
+    await mockHistory(page);
+    const [mining, ...rest] = played;
+    if (mining?.kind !== "played") throw new Error("No row");
+    const { answer, asked } = await mockPlayed(page);
+    let summaries = 0;
+    await page.route("**/api/me/history-summary", (route) => {
+      summaries++;
+      return route.fulfill({ json: { ...summary, playedCount: 4 } });
+    });
+    await openApp(page, "/history?tab=joined");
+    // Not one that is closing: past the clock's jump it takes its time.
+    const rows = page.locator("main li:not([inert])");
+    await expect(rows).toHaveCount(4);
+    // With nothing settled, a read of the list alone.
+    const [lists, before] = [asked.length, summaries];
+    await page.clock.fastForward(16_000);
+    await expect.poll(() => asked.length).toBeGreaterThan(lists);
+    expect(summaries).toBe(before);
+    answer.items = [
+      {
+        kind: "claim",
+        claim: {
+          id: "claim-mining",
+          activity: { ...mining.played.activity, status: "ended" },
+          rewardType: "ldc",
+          claimedAt: new Date().toISOString(),
+          amount: "1.20",
+          payment: {
+            id: "payment-mining",
+            mode: "real",
+            status: "confirmed",
+            reason: null,
+            confirmedAt: new Date().toISOString(),
+          },
+        },
+      },
+      ...rest,
+    ];
+    await page.clock.fastForward(16_000);
+    const claimed = rows.filter({ hasText: "挖矿" });
+    await expect(claimed).toHaveCount(1);
+    await expect(claimed).toContainText("+1.20");
+    await expect(claimed).toContainText("代码判定领取");
+    await expect(rows).toHaveCount(4);
+    await expect.poll(() => summaries).toBe(before + 1);
+  });
+});
+
 test.describe("红包记录打开时的页签", () => {
   test("只参与过的人先看到我参与的，没有合计时不写；换过的页签写进地址", async ({
     page,

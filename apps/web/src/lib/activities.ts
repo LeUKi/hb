@@ -233,6 +233,10 @@ export function useHistorySummary(userId: string) {
   return query;
 }
 
+/** 我参与的's number: its list, asked with `played`, has both. */
+export const joinedCountOf = (summary: AccountHistorySummary) =>
+  summary.participatedCount + (summary.playedCount ?? 0);
+
 export function useManagedActivity(
   userId: string,
   id: string,

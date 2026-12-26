@@ -406,4 +406,34 @@ describe("shared submission cache synchronization", () => {
     // Others may have moved theirs too: read again behind it.
     expect(cache.getQueryState(key)?.isInvalidated).toBe(true);
   });
+
+  it("has 红包记录's numbers read again on the first submission, which lists it, and not on every one", async () => {
+    const cache = client();
+    const numbers = ["history-private", userId] as const;
+    const submit = (settled?: { claim: ClaimDetail | null }) =>
+      syncParticipationResult(
+        cache,
+        userId,
+        activityId,
+        {
+          result: "judged",
+          moved: { added: "0.20", pending: "0.20" },
+          view: null,
+          ...(settled ? { settled } : {}),
+        },
+        () => true,
+      );
+    const stale = () => cache.getQueryState(numbers)?.isInvalidated;
+    cache.setQueryData(key, { ...empty, standing: null });
+    cache.setQueryData(numbers, {});
+    await submit();
+    expect(stale()).toBe(true);
+    // Listed already: only what is pending moved, and no sum has it.
+    cache.setQueryData(numbers, {});
+    await submit();
+    expect(stale()).toBe(false);
+    // Settled with a prize, it is in 领到.
+    await submit({ claim });
+    expect(stale()).toBe(true);
+  });
 });
