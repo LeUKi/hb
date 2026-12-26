@@ -173,14 +173,12 @@ export function useCurrentMerchant(userId: string, read?: MerchantsRead) {
  * it passes by itself.
  */
 export function merchantTrouble(merchant: Merchant | null) {
-  const paused = merchant?.pausedReason ?? "";
   return {
     // Short of funds whatever the engine's last word (payout-stop §4).
-    funds: Boolean(merchant?.fundsStopAt) || paused === "funds",
-    credential:
-      merchant?.credentialVerification.status === "rejected" ||
-      paused === "credentials" ||
-      paused === "credential_rejected",
+    funds: Boolean(merchant?.fundsStopAt) || merchant?.pausedReason === "funds",
+    // The 密钥 in use now, not why sending last stopped: that stays over a
+    // 密钥 changed since, until the next payment goes.
+    credential: merchant?.credentialVerification.status === "rejected",
   };
 }
 

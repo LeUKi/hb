@@ -206,6 +206,22 @@ test.describe("账号资料：需要处理", () => {
     await expect(page).toHaveURL(/\/points\/a#my-key$/);
   });
 
+  test("密钥换好了、发放还没恢复：不再说凭证未通过", async ({ page }) => {
+    await mockSession(page, viewer);
+    // Why the last payment stopped stays until the next one goes.
+    await mockMe(page, viewer, {
+      merchants: oneMerchant({ pausedReason: "credentials" }),
+    });
+    await openApp(page, "/me");
+    await expect(section(page, "LDC 商户")).toContainText("凭证检查通过");
+    await expect(section(page, "LDC 商户")).toContainText("发放已暂停");
+    await expect(section(page, "需要处理")).toHaveCount(0);
+    await identityButton(page).click();
+    await expect(
+      page.getByRole("link", { name: /LDC 商户配置/ }),
+    ).toContainText("/merchant");
+  });
+
   test("页面显示以后才到的不插到顶上，写在自己那一节", async ({ page }) => {
     await mockSession(page, viewer);
     await mockMe(page, viewer);
