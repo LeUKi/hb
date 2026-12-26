@@ -10,7 +10,13 @@ import {
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useAtom, useAtomValue, useStore } from "jotai";
 import { ChevronDown, CircleAlert, CircleCheck, Plus, X } from "lucide-react";
-import { type ReactNode, useEffect, useState } from "react";
+import {
+  type ReactNode,
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+} from "react";
 import { Button } from "../../web/src/components/ui/button";
 import {
   ChoiceCards,
@@ -58,6 +64,7 @@ import {
   type Unsure,
   withFilled,
 } from "./send-state";
+import { toTopOf } from "./stage";
 import { CopyButton } from "./tips";
 
 // 发红包 (docs/mini-app-design.md §13): 固定均分 or 拼手气 with what is set
@@ -85,13 +92,20 @@ export function SendPage({
   // Another view starts at its top, and its heading takes the focus: what
   // was pressed went with the view before.
   const view = !sending || sending.phase === "sending" ? "form" : sending.phase;
+  /** `after` another, it comes up by itself; the first comes with the page. */
+  const [shown, setShown] = useState({ view, after: false });
+  if (shown.view !== view) setShown({ view, after: true });
+  const page = useRef<HTMLDivElement>(null);
   // biome-ignore lint/correctness/useExhaustiveDependencies: as it changes.
-  useEffect(() => {
-    window.scrollTo(0, 0);
+  useLayoutEffect(() => {
     document.getElementById("send-title")?.focus({ preventScroll: true });
+    if (page.current && shown.after) toTopOf(page.current);
   }, [view]);
   return (
-    <div className="hb-mini-page mx-auto grid max-w-[36rem] gap-5 px-4 pt-3 pb-8">
+    <div
+      ref={page}
+      className="hb-mini-page relative mx-auto grid max-w-[36rem] content-start gap-5 px-4 pt-3 pb-8"
+    >
       <button
         type="button"
         onClick={onBack}
@@ -99,22 +113,27 @@ export function SendPage({
       >
         ‹ 首页
       </button>
-      {sender === "guest" ? (
-        guest
-      ) : !sending || sending.phase === "sending" ? (
-        <Form sdk={sdk} busy={Boolean(sending)} />
-      ) : sending.phase === "unsure" ? (
-        <NotSure sdk={sdk} unsure={sending} />
-      ) : sending.phase === "opened" ? (
-        <Opened
-          sdk={sdk}
-          result={sending.result}
-          onOpen={onOpen}
-          onNext={() => setSending(null)}
-        />
-      ) : (
-        <Unfinished sdk={sdk} sending={sending} />
-      )}
+      <div
+        key={view}
+        className={cn("grid min-w-0 gap-5", shown.after && "arrive")}
+      >
+        {sender === "guest" ? (
+          guest
+        ) : !sending || sending.phase === "sending" ? (
+          <Form sdk={sdk} busy={Boolean(sending)} />
+        ) : sending.phase === "unsure" ? (
+          <NotSure sdk={sdk} unsure={sending} />
+        ) : sending.phase === "opened" ? (
+          <Opened
+            sdk={sdk}
+            result={sending.result}
+            onOpen={onOpen}
+            onNext={() => setSending(null)}
+          />
+        ) : (
+          <Unfinished sdk={sdk} sending={sending} />
+        )}
+      </div>
     </div>
   );
 }

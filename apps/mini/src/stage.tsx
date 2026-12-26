@@ -154,6 +154,19 @@ function scrollTo(
   mark.remove();
 }
 
+/**
+ * Another view in the same `page`, mostly a shorter one: up to where it
+ * begins. As tall as its frame until then, or there would be nothing to see
+ * until the 社区 has shrunk that.
+ */
+export function toTopOf(page: HTMLElement) {
+  page.style.minHeight = `${window.innerHeight}px`;
+  void seenOf(page).then(({ from, to }) => {
+    if (from > 0) scrollTo(page, to - from - BAR, "end", "instant");
+    requestAnimationFrame(() => page.style.removeProperty("min-height"));
+  });
+}
+
 /** Once the 社区's frame holds the whole page, or will not. */
 function frameFits(done: () => void) {
   const page = document.documentElement;
