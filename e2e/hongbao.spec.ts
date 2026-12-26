@@ -2039,7 +2039,8 @@ test.describe("红包页", () => {
     // its redeem answering as Cap would, both across origins (CORS).
     const cap: string[] = [];
     const cors = {
-      "Access-Control-Allow-Origin": "http://127.0.0.1:5173",
+      // Whatever port the site is on here.
+      "Access-Control-Allow-Origin": "*",
       "Access-Control-Allow-Methods": "POST",
       "Access-Control-Allow-Headers": "Content-Type",
     };
