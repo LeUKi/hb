@@ -51,7 +51,8 @@ export async function balanceFlow(
       WHERE status='sent' AND created_at>=? AND sent_at>=?
         AND substr(request_id,1,${CREDIT_VERIFY.requestPrefix.length})!=? GROUP BY 2`,
     ).bind(made, since, CREDIT_VERIFY.requestPrefix),
-    // A 转账 to a Credit account is a 转出, counted above.
+    // A 转账 to a Credit account is a 转出, counted above. A 退回 is one more
+    // 转账: 🐟 that moved, as every other here.
     env.DB.prepare(
       `${moves("'transfers'", "created_at", "amount_minor")} FROM balance_transfers
       WHERE created_at>=? AND destination='balance' GROUP BY 2`,

@@ -23,6 +23,7 @@ import {
   origin,
   plus,
   rejects,
+  settings,
 } from "./code-fixtures";
 import {
   account,
@@ -408,6 +409,27 @@ describe("额度包", () => {
           }),
         }),
       ]);
+    // Bought, so not one to 退回 (balance-design §16), the 站长's or not.
+    const paid = await env.DB.prepare(
+      "SELECT transfer_id FROM share_quota_packs WHERE user_id=?",
+    )
+      .bind(author.id)
+      .first<string>("transfer_id");
+    await settings({ transfer_enabled: 1 });
+    const refused = await request(
+      owner,
+      `/api/me/balance/transfers/${paid}/returns`,
+      {
+        method: "POST",
+        body: JSON.stringify({
+          requestId: crypto.randomUUID(),
+          amount: "1.00",
+        }),
+      },
+    );
+    expect(await refused.json()).toMatchObject({
+      error: { code: "TRANSFER_NOT_RETURNABLE" },
+    });
     const big = await opened(author, money(18));
     const after = await quota();
     // The weeks one can time a 红包 for: 5, or 6 late in a week.

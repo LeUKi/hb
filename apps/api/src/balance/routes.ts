@@ -10,6 +10,7 @@ import {
   createWithdrawalSchema,
   inviteUsernameSchema,
   ownerAdjustmentSchema,
+  returnTransferSchema,
   updateApiKeySchema,
 } from "@hb/contracts";
 import { Hono } from "hono";
@@ -62,6 +63,7 @@ import {
 } from "./ledger";
 import { readPlatformAppRow } from "./platform-app";
 import { plusOf } from "./plus";
+import { returnTransfer } from "./returns";
 import { readBalanceSettings, requireBalanceEntry } from "./settings";
 import {
   checkOpenTopups,
@@ -423,6 +425,37 @@ export const balanceRoutes = new Hono<ApiContext>()
             console.error("balance_transfer_wake_failed", { taskId });
           }),
         );
+      const [transfer] = await transferViews(c.env, [row], session.user.id);
+      return c.json({ transfer: transfer ?? null });
+    },
+  )
+  // 退回 (§16): a 转账 one received, back to who made it; PLUS or not.
+  .post(
+    "/me/balance/transfers/:id/returns",
+    body,
+    validator("json", (value) => {
+      const parsed = returnTransferSchema.safeParse(value);
+      if (!parsed.success)
+        throw new ActivityError(
+          400,
+          "INVALID_TRANSFER",
+          parsed.error.issues[0]?.message ?? "请检查退回内容",
+        );
+      return parsed.data;
+    }),
+    async (c) => {
+      const session = await requireProtectedMutation(c);
+      const input = c.req.valid("json");
+      const row = await returnTransfer(
+        c.env,
+        session.user.id,
+        c.req.param("id"),
+        {
+          requestId: input.requestId,
+          amountMinor: amountToMinor(input.amount),
+          remark: input.remark,
+        },
+      );
       const [transfer] = await transferViews(c.env, [row], session.user.id);
       return c.json({ transfer: transfer ?? null });
     },

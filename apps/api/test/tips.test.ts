@@ -1215,6 +1215,19 @@ describe("打赏 from 🐟额", () => {
         tip: { message: "支持", messageHidden: false },
       },
     });
+    // It is not one to 退回 (§16), though its owner received it.
+    const tipped = `/me/balance/transfers/${lines.items[0]?.transfer.id}`;
+    expect((await call("GET", tipped, owner)).json).toMatchObject({
+      transfer: { purpose: "tip", returnableMinor: 0 },
+    });
+    expect(
+      code(
+        await call("POST", `${tipped}/returns`, owner, {
+          requestId: crypto.randomUUID(),
+          amount: "1.00",
+        }),
+      ).code,
+    ).toBe("TRANSFER_NOT_RETURNABLE");
     const plan = await env.DB.prepare(
       `EXPLAIN QUERY PLAN SELECT transfer_id,'tip' AS purpose,NULL AS shares FROM tips WHERE transfer_id IN (?1,?2)
       UNION ALL

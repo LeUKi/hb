@@ -80,6 +80,7 @@ function transfer(extra: Partial<BalanceTransfer> = {}): BalanceTransfer {
     direction: "out",
     destination: "balance",
     purpose: "transfer",
+    returnOf: null,
     shares: null,
     amountMinor: 1000,
     remark: null,

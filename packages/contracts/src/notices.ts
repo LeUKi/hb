@@ -111,7 +111,7 @@ export const NOTICE_SWITCHES: {
     id: "transfer_received",
     group: "money",
     title: "收到转账",
-    hint: "每收到一笔🐟额转账。",
+    hint: "每收到一笔🐟额转账，包括对方退回给你的。",
   },
   {
     id: "judge_withdrawn",

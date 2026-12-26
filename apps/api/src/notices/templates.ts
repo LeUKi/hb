@@ -363,6 +363,42 @@ export function transferReceived(
   };
 }
 
+/** 收到转账, as a 退回: what came back, and of which 转账. */
+export function transferReturned(
+  env: ApiBindings,
+  input: {
+    transferId: string;
+    sender: string;
+    amount: string;
+    remark: string | null;
+    original: { amount: string; at: number };
+  },
+): Notice {
+  const remark = input.remark?.trim();
+  return {
+    subject: subjectOf(`@${input.sender} 退回给你 ${input.amount}`),
+    body: bodyOf(
+      [
+        [
+          `@${input.sender} 退回给你 ${input.amount}${remark ? "：" : "。"}`,
+          remark ? `“${remark}”` : "",
+        ],
+        [
+          "已经存进你的🐟额。",
+          // On two lines: broken by its width, the 🐟 left its number.
+          `退的是你 ${timeOf(input.original.at)} 转给对方的`,
+          `${input.original.amount}。`,
+        ],
+      ],
+      {
+        label: "去看这笔退回",
+        url: `${originOf(env)}/balance?transfer=${encodeURIComponent(input.transferId)}`,
+      },
+      off(env),
+    ),
+  };
+}
+
 /** 判定器被撤下. */
 export function judgeWithdrawn(
   env: ApiBindings,

@@ -536,6 +536,8 @@ export function noticeTransfer(
     recipientId: string;
     amountMinor: number;
     remark: string | null;
+    /** A 退回: the 转账 its recipient had made, which this sends back. */
+    returnOf?: { amountMinor: number; at: number };
   },
 ) {
   return quietly("transfer_received", async () => {
@@ -544,15 +546,28 @@ export function noticeTransfer(
       .bind(transfer.senderId)
       .first<{ username: string }>();
     if (!sender) return;
+    const said = {
+      sender: sender.username,
+      amount: formatAmountWithUnit(transfer.amountMinor, FISH_UNIT),
+      remark: transfer.remark,
+    };
     await notify(env, {
       userId: transfer.recipientId,
       kind: "transfer_received",
       key: `transfer_received:${transfer.id}`,
-      ...notice.transferReceived(env, {
-        sender: sender.username,
-        amount: formatAmountWithUnit(transfer.amountMinor, FISH_UNIT),
-        remark: transfer.remark,
-      }),
+      ...(transfer.returnOf
+        ? notice.transferReturned(env, {
+            ...said,
+            transferId: transfer.id,
+            original: {
+              amount: formatAmountWithUnit(
+                transfer.returnOf.amountMinor,
+                FISH_UNIT,
+              ),
+              at: transfer.returnOf.at,
+            },
+          })
+        : notice.transferReceived(env, said)),
     });
   });
 }

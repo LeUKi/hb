@@ -91,6 +91,7 @@ const PARTS: { kind: LedgerPart; sql: string }[] = [
   {
     // A 转账 to 🐟额: one entry out, the same amount in (balance-design §16);
     // to a Credit account: its own 转出, the same amount to the same person.
+    // A 退回 goes back the way its 转账 came; all of one's within its amount.
     kind: "transfer",
     sql: `SELECT COUNT(*) OVER () AS total,t.id,'@' || t.recipient_username AS label
     FROM balance_transfers t WHERE
@@ -98,7 +99,10 @@ const PARTS: { kind: LedgerPart; sql: string }[] = [
         ON i.transfer_id=o.transfer_id AND i.kind='transfer_in' AND i.user_id=t.to_user_id AND i.available_delta_minor=t.amount_minor
         WHERE o.transfer_id=t.id AND o.kind='transfer_out' AND o.user_id=t.from_user_id AND -o.available_delta_minor=t.amount_minor))
       OR (t.destination='credit' AND NOT EXISTS(SELECT 1 FROM balance_withdrawals w WHERE w.id=t.withdrawal_id
-        AND w.user_id=t.from_user_id AND w.debit_minor=t.amount_minor AND w.recipient_id=t.recipient_external_id))`,
+        AND w.user_id=t.from_user_id AND w.debit_minor=t.amount_minor AND w.recipient_id=t.recipient_external_id))
+      OR (t.return_of IS NOT NULL AND NOT EXISTS(SELECT 1 FROM balance_transfers o WHERE o.id=t.return_of AND o.return_of IS NULL
+        AND o.destination='balance' AND o.from_user_id=t.to_user_id AND o.to_user_id=t.from_user_id
+        AND o.amount_minor>=(SELECT SUM(r.amount_minor) FROM balance_transfers r WHERE r.return_of=o.id)))`,
   },
   {
     // 转入🐟额 (claim-convert-design §8.6): one that is done put its 🐟 in,

@@ -2100,7 +2100,9 @@ export const balanceApiKeys = sqliteTable(
  * A 转账 (docs/balance-design.md §16): 🐟 from one person to another's 🐟额
  * (its two entries, at once), or to their Credit account (a 转出 to them,
  * balance_withdrawals). Made from the page (request_id) or an open API key
- * (out_transfer_no, the caller's own); fixed once made.
+ * (out_transfer_no, the caller's own); fixed once made. A 退回 is one too,
+ * naming the 转账 it returns; all of one's never pass its amount (trigger
+ * in migration 0097).
  */
 export const balanceTransfers = sqliteTable(
   "balance_transfers",
@@ -2126,6 +2128,10 @@ export const balanceTransfers = sqliteTable(
     recipientExternalId: text("recipient_external_id").notNull(),
     recipientUsername: text("recipient_username").notNull(),
     createdAt: integer("created_at").notNull(),
+    /** A 退回: the 转账 its sender had received and sends back, or part of. */
+    returnOf: text("return_of").references(
+      (): AnySQLiteColumn => balanceTransfers.id,
+    ),
   },
   (table) => [
     uniqueIndex("balance_transfers_out_no_unique")
@@ -2149,6 +2155,9 @@ export const balanceTransfers = sqliteTable(
     ),
     index("balance_transfers_key_time_idx").on(table.apiKeyId, table.createdAt),
     index("balance_transfers_time_idx").on(table.createdAt, table.id),
+    index("balance_transfers_return_idx")
+      .on(table.returnOf)
+      .where(sql`${table.returnOf} IS NOT NULL`),
     check(
       "balance_transfers_valid",
       sql`${table.amountMinor} > 0 AND ${table.fromUserId} != ${table.toUserId}

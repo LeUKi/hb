@@ -3,12 +3,14 @@
 // or to their Credit account (a 转出 to them, withdrawals.ts). From the page
 // (a request id) or an open API key (the caller's 转账单号); each is one
 // batch, guarded as it is written, and the same request twice is the same
-// 转账. A 试转 runs the same checks and writes nothing.
+// 转账. A 试转 runs the same checks and writes nothing. What its recipient
+// sends back, PLUS or not, is returns.ts.
 import {
   BALANCE_LIMITS,
   type BalanceTransfer,
   type BalanceTransferDetail,
   type BalanceTransferParty,
+  type BalanceTransferRef,
   formatAmount,
   quoteWithdraw,
   type TransferDestination,
@@ -49,6 +51,8 @@ export type TransferRow = {
   recipient_external_id: string;
   recipient_username: string;
   created_at: number;
+  /** A 退回 (returns.ts): the 转账 it sends back, or part of. */
+  return_of: string | null;
 };
 
 /** One 转账 as asked for, from the page or the open API. */
@@ -152,7 +156,7 @@ function transferDigest(input: TransferInput) {
   );
 }
 
-function findPrevious(
+export function findPrevious(
   env: ApiBindings,
   senderId: string,
   origin: TransferOrigin,
@@ -170,7 +174,7 @@ function findPrevious(
         .first<TransferRow>();
 }
 
-function reused(origin: TransferOrigin): never {
+export function reused(origin: TransferOrigin): never {
   if (origin.kind === "page")
     balanceError(
       409,
@@ -365,8 +369,40 @@ export async function dryRunTransfer(
     recipient_external_id: recipient.external_id,
     recipient_username: recipient.username,
     created_at: Date.now(),
+    return_of: null,
   };
   return { row, dryRun: true as const };
+}
+
+/** The two entries of a 转账 to 🐟额: out of its sender, then in. */
+export function transferEntries(
+  env: ApiBindings,
+  transfer: {
+    id: string;
+    fromUserId: string;
+    toUserId: string;
+    amountMinor: number;
+    createdAt: number;
+  },
+) {
+  const { id, amountMinor, createdAt } = transfer;
+  return [
+    // 可用 must cover it (balance_entries_available_guard).
+    env.DB.prepare(
+      `INSERT INTO balance_entries (id,user_id,kind,available_delta_minor,locked_delta_minor,transfer_id,created_at)
+      VALUES (?,?,'transfer_out',?,0,?,?)`,
+    ).bind(
+      crypto.randomUUID(),
+      transfer.fromUserId,
+      -amountMinor,
+      id,
+      createdAt,
+    ),
+    env.DB.prepare(
+      `INSERT INTO balance_entries (id,user_id,kind,available_delta_minor,locked_delta_minor,transfer_id,created_at)
+      VALUES (?,?,'transfer_in',?,0,?,?)`,
+    ).bind(crypto.randomUUID(), transfer.toUserId, amountMinor, id, createdAt),
+  ];
 }
 
 /**
@@ -461,17 +497,13 @@ export async function makeTransfer(
   );
   const entries =
     input.destination === "balance"
-      ? [
-          // 可用 must cover it (balance_entries_available_guard).
-          env.DB.prepare(
-            `INSERT INTO balance_entries (id,user_id,kind,available_delta_minor,locked_delta_minor,transfer_id,created_at)
-            VALUES (?,?,'transfer_out',?,0,?,?)`,
-          ).bind(crypto.randomUUID(), senderId, -input.amountMinor, id, now),
-          env.DB.prepare(
-            `INSERT INTO balance_entries (id,user_id,kind,available_delta_minor,locked_delta_minor,transfer_id,created_at)
-            VALUES (?,?,'transfer_in',?,0,?,?)`,
-          ).bind(crypto.randomUUID(), recipient.id, input.amountMinor, id, now),
-        ]
+      ? transferEntries(env, {
+          id,
+          fromUserId: senderId,
+          toUserId: recipient.id,
+          amountMinor: input.amountMinor,
+          createdAt: now,
+        })
       : [];
   const keyUse = key
     ? [
@@ -682,6 +714,7 @@ function pageView(
     status: statusOf(row, withdrawal),
     withdrawal: out && withdrawal ? withdrawalView(withdrawal) : null,
     createdAt: row.created_at,
+    returnOf: row.return_of,
   };
 }
 
@@ -729,6 +762,58 @@ export async function transferDetail(
       message: tip.message,
       messageHidden: tip.message_hidden === 1,
     },
+    ...(await returnsAround(env, view, row, viewerId)),
+  };
+}
+
+/** What is still to be 退回 of one, with these of it returned already. */
+export function leftToReturn(
+  amountMinor: number,
+  returned: { totalMinor: number; count: number },
+) {
+  return returned.count < BALANCE_LIMITS.returnsPerTransfer
+    ? Math.max(0, amountMinor - returned.totalMinor)
+    : 0;
+}
+
+/**
+ * The 退回 one opened has to do with: the 转账 it returns, or what came
+ * back of it and how much still can. One row by its id, or the 退回 of this
+ * one by their own index (at most returnsPerTransfer); nothing for one that
+ * cannot be returned at all.
+ */
+async function returnsAround(
+  env: ApiBindings,
+  view: BalanceTransfer,
+  row: TransferRow,
+  viewerId: string,
+): Promise<
+  Pick<BalanceTransferDetail, "original" | "returned" | "returnableMinor">
+> {
+  const none = { original: null, returned: null, returnableMinor: 0 };
+  const columns =
+    "SELECT id,amount_minor AS amountMinor,created_at AS createdAt FROM balance_transfers";
+  if (row.return_of !== null)
+    return {
+      ...none,
+      original: await env.DB.prepare(`${columns} WHERE id=?`)
+        .bind(row.return_of)
+        .first<BalanceTransferRef>(),
+    };
+  if (view.purpose !== "transfer" || row.destination !== "balance") return none;
+  const { results: items } = await env.DB.prepare(
+    `${columns} WHERE return_of=? ORDER BY created_at DESC,id DESC`,
+  )
+    .bind(row.id)
+    .all<BalanceTransferRef>();
+  const totalMinor = items.reduce((sum, item) => sum + item.amountMinor, 0);
+  return {
+    original: null,
+    returned: items.length > 0 ? { totalMinor, items } : null,
+    returnableMinor:
+      row.to_user_id === viewerId
+        ? leftToReturn(row.amount_minor, { totalMinor, count: items.length })
+        : 0,
   };
 }
 
@@ -827,6 +912,8 @@ export async function adminTransferViews(
       status: statusOf(row, withdrawal),
       withdrawalId: row.withdrawal_id,
       createdAt: row.created_at,
+      /** A 退回: the 转账 it sends back, or part of. */
+      returnOf: row.return_of,
     };
   });
 }

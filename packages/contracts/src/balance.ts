@@ -29,6 +29,8 @@ export const BALANCE_LIMITS = {
   inviteLinkNoteMax: 100,
   /** 转账 (balance-design §16): its remark, and its open API keys. */
   transferRemarkMax: 64,
+  /** One 转账 may be returned in this many parts (against scripts). */
+  returnsPerTransfer: 20,
   apiKeyNameMax: 20,
   apiKeysMax: 10,
   /** One key's 转账 in any 60 seconds, and its reads in a minute. */
@@ -488,6 +490,14 @@ export const createTransferSchema = z.strictObject({
 });
 export type CreateTransferInput = z.infer<typeof createTransferSchema>;
 
+/** 退回: part or all of a 转账 received, back to the one who made it. */
+export const returnTransferSchema = z.strictObject({
+  requestId: z.uuid(),
+  amount: moneySchema,
+  remark: transferRemarkSchema,
+});
+export type ReturnTransferInput = z.infer<typeof returnTransferSchema>;
+
 /**
  * 转账 through 对方的收银台 (balance-design §16): paid at Credit 站 from
  * one's own Credit account into the recipient's LDC 商户, in LDC.
@@ -588,11 +598,26 @@ export type BalanceTransfer = {
   /** To a Credit account: its 转出, with what it waits on. */
   withdrawal: BalanceWithdrawal | null;
   createdAt: number;
+  /** A 退回: the 转账 it sends back, or part of. */
+  returnOf: string | null;
+};
+
+/** Another 转账 named by one opened: the one it returns, or a 退回 of it. */
+export type BalanceTransferRef = {
+  id: string;
+  amountMinor: number;
+  createdAt: number;
 };
 
 /** One 转账 opened: a 打赏 with its 留言, which both its sides may read. */
 export type BalanceTransferDetail = BalanceTransfer & {
   tip: { message: string | null; messageHidden: boolean } | null;
+  /** A 退回's own: the 转账 it returns. */
+  original: BalanceTransferRef | null;
+  /** What came back of it so far, newest first; null while nothing has. */
+  returned: { totalMinor: number; items: BalanceTransferRef[] } | null;
+  /** What this reader, who received it, can still 退回; 0 for anyone else. */
+  returnableMinor: number;
 };
 
 /** 待确认 / 未完成 / 已付款, as a 转入's. */
