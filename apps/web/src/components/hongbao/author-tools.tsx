@@ -32,7 +32,7 @@ import { Callout, Panel } from "../page/page";
 import { Button, buttonVariants } from "../ui/button";
 import { ButtonLink, MoreLink } from "../ui/button-link";
 import { PersonName } from "../ui/person";
-import { Reveal } from "../ui/reveal";
+import { Reveal, Swap } from "../ui/reveal";
 import { PayoutLine } from "./payout-line";
 import { SenderLinks } from "./sender-links";
 
@@ -125,7 +125,11 @@ function KeyNotice({ activity }: { activity: HongbaoActivity }) {
           <span>
             领取不受影响，但领到的奖励要等密钥更新、检查通过后才发放。
           </span>
-          <MoreLink href={href} onGo={() => void navigate({ href })}>
+          <MoreLink
+            href={href}
+            onGo={() => void navigate({ href })}
+            className="-ml-2.5"
+          >
             去更新
           </MoreLink>
         </span>
@@ -158,6 +162,7 @@ function PointsStopNotice({ points }: { points: ActivityPoints }) {
         <span>{words}</span>
         {points.stop !== "retired" && (
           <MoreLink
+            className="-ml-2.5"
             href={`/points/${points.id}`}
             onGo={() => void navigate({ href: `/points/${points.id}` })}
           >
@@ -173,7 +178,8 @@ function PointsStopNotice({ points }: { points: ActivityPoints }) {
  * 商户余额不足 (docs/payout-stop-design.md §4): how many of its payouts wait
  * on it and how much they come to, until when, and once over that they
  * ended. A 红包 领完 or 过期 before its payouts went through says so too:
- * only claims stop with it, not its payments.
+ * only claims stop with it, not its payments. The 红包 says that it waits or
+ * stopped, its payouts how many: until those are read the words go without.
  */
 function FundsNotices({
   activity,
@@ -199,16 +205,16 @@ function FundsNotices({
           icon={PauseCircle}
           title="商户余额不足，奖励发放已暂停"
         >
-          <span className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1">
+          <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1">
             {paused ? (
-              <span>
+              <Swap id={held ? "counted" : "plain"}>
                 {held
                   ? `有 ${some(held)}因你的 Credit 余额不足暂未发放`
                   : "已有奖励因你的 Credit 余额不足暂未发放"}
                 ，新领取也已暂停。补足余额后，系统将自动继续发放；未发放的奖励全部发出后，领取自动恢复。系统将自动重试至{" "}
                 {openingLabel(paused.stopAt)}
                 ；届时仍未成功，未发放的奖励将终止发放，红包也将结束。
-              </span>
+              </Swap>
             ) : (
               held && (
                 <span>
@@ -222,7 +228,7 @@ function FundsNotices({
               前往 Credit 站
               <ArrowUpRight aria-hidden="true" />
             </ButtonLink>
-          </span>
+          </div>
         </Callout>
       </Reveal>
       <Reveal show={Boolean(activity.fundsStopped || stopped)}>
@@ -235,21 +241,22 @@ function FundsNotices({
               : "商户余额不足，奖励发放已终止"
           }
         >
-          <span className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1">
+          <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1">
             {/* The wait the API stops at, not a copy of it (sweep 2026-11-21). */}
-            <span>
+            <Swap id={stopped ? "counted" : "plain"}>
               你的 Credit 余额不足已持续 {PAYOUT_FUNDS_WAIT_DAYS} 天，
               {stopped ? some(stopped) : "未发放的奖励"}已终止发放，不再重试。
-            </span>
+            </Swap>
             {(stopped || !payouts) && (
               <MoreLink
+                className="-ml-2.5"
                 href={failed}
                 onGo={() => void navigate({ href: failed })}
               >
                 看发放失败的付款
               </MoreLink>
             )}
-          </span>
+          </div>
         </Callout>
       </Reveal>
     </>
@@ -338,6 +345,7 @@ export function AuthorTools({
             </span>
             {credential === "rejected" && (
               <MoreLink
+                className="-ml-2.5"
                 href="/merchant"
                 onGo={() => void navigate({ to: "/merchant" })}
               >
@@ -397,6 +405,7 @@ export function AuthorTools({
                 : "开放后判定器不能换。提前结束后，未领取的部分不再发放。"}
             </span>
             <MoreLink
+              className="-ml-2.5"
               href={senderPagePath(activity.id, "edit")}
               onGo={() =>
                 void navigate({

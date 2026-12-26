@@ -118,7 +118,7 @@ function Payouts({
           已发放 {confirmed.count} / {all} 笔
         </span>
       </span>
-      <span className="-mx-1.5 flex shrink-0 flex-wrap">
+      <span className="-mr-1.5 -ml-2.5 flex shrink-0 flex-wrap">
         {open.count > 0 && (
           <PayoutLink activity={activity} filter="open">
             {`${open.count} 笔未完成`}
@@ -150,10 +150,10 @@ export function PayoutLine({
   payouts: ActivityPayoutSummary | null | undefined;
 }) {
   const own = ownNumbers(activity, view, payouts);
-  // Only their own share was taken, or a draw still takes sign-ups: none.
+  // Only their own share was taken, or a draw has not drawn yet: none.
   const paid = payouts
     ? payouts.confirmed.count + payouts.open.count + payouts.failed.count > 0
-    : payouts === null && view.draw?.state !== "waiting";
+    : payouts === null && (!view.draw || view.draw.state === "completed");
   return (
     <Reveal show={own !== null || paid}>
       <div className="mt-1.5 grid gap-1.5 border-t border-line px-2.5 pt-2 pb-1 text-sm text-ink-2 tabular-nums">
