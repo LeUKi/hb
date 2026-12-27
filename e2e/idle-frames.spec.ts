@@ -196,6 +196,10 @@ test("看得见背景时整页先画完再交给屏幕，实时模糊都在里�
   const drawn = () =>
     page.evaluate(() => ({
       opacity: getComputedStyle(document.body).opacity,
+      whole: getComputedStyle(document.body).filter,
+      glass: getComputedStyle(
+        document.querySelector(".window-glass") as Element,
+      ).backdropFilter,
       outside: [...document.querySelectorAll("*")].filter(
         (el) =>
           getComputedStyle(el).backdropFilter !== "none" &&
@@ -209,8 +213,57 @@ test("看得见背景时整页先画完再交给屏幕，实时模糊都在里�
   expect(wide.opacity).toBe("0.999");
   expect(wide.outside).toBe(0);
   expect(wide.blurs).toBeGreaterThan(0);
+  // Never drawn in parts, or a blur at a part's edge leaves a line across
+  // the window (09-idle-frames §7); the window's own glass blurs nothing.
+  expect(wide.whole).toBe("blur(0px)");
+  expect(wide.glass).toBe("saturate(1.4)");
   await page.setViewportSize({ width: 390, height: 844 });
-  expect((await drawn()).opacity).toBe("1");
+  const phone = await drawn();
+  expect(phone.opacity).toBe("1");
+  expect(phone.whole).toBe("none");
+});
+
+// A game in the 附带网页 draws 60 times a second: while it shows, the site is
+// not drawn whole with each of its frames (09-idle-frames §7).
+test("附带网页露着时整页不跟着它每帧重画，看不见了又恢复", async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await mockSession(page, viewer);
+  await mock(page);
+  await openApp(page, path);
+  await expect(page.locator("iframe")).toBeAttached();
+  const whole = () =>
+    page.evaluate(() => getComputedStyle(document.body).filter);
+  await expect.poll(whole).toBe("none");
+  await page.getByRole("button", { name: /^收起/ }).click();
+  await expect.poll(whole).toBe("blur(0px)");
+  // A narrow window: under the 红包 window in its sheet, which steps aside
+  // for a dialog.
+  await page
+    .getByRole("button", { name: /附带网页/ })
+    .first()
+    .click();
+  await expect.poll(whole).toBe("none");
+  await page.setViewportSize({ width: 800, height: 900 });
+  await expect.poll(whole).toBe("none");
+  await page.locator("#identity-button").click();
+  await expect.poll(whole).toBe("blur(0px)");
+  await page.keyboard.press("Escape");
+  await expect.poll(whole).toBe("none");
+});
+
+test("系统要求降低透明度时没有实时模糊，整页也不用每次全画", async ({
+  page,
+}) => {
+  const devtools = await page.context().newCDPSession(page);
+  await devtools.send("Emulation.setEmulatedMedia", {
+    features: [{ name: "prefers-reduced-transparency", value: "reduce" }],
+  });
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await mockSession(page, viewer);
+  await openApp(page, "/");
+  expect(
+    await page.evaluate(() => getComputedStyle(document.body).filter),
+  ).toBe("none");
 });
 
 // An unfolded Android phone (09-idle-frames §6): its browser gives a page the

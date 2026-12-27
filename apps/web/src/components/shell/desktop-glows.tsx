@@ -5,11 +5,12 @@ import { useReducedMotionPref } from "../../lib/motion";
 import { pageFullAtom } from "./attached-page";
 
 // 背景's three lantern glows (.desktop-glow in styles.css) drift and
-// breathe, in steps: four a second, all three at once. The window's glass
-// blurs what lies under it, so each change of the background blurs the
-// whole window again. Moved every frame, the glows kept the GPU drawing
-// with nothing else happening: 250 ms of the GPU's main thread in 3 s at
-// rest, against 9 ms still (measured 2026-10-27). A step is under a pixel.
+// breathe, in steps: four a second, all three at once. The window lies over
+// them, so each change of the background draws the whole of it again, with
+// every blur in it (docs/redesign/09-idle-frames.md). Moved every frame,
+// the glows kept the GPU drawing with nothing else happening: 250 ms of the
+// GPU's main thread in 3 s at rest, against 9 ms still (measured
+// 2026-10-27). A step is under a pixel.
 
 const STEP_MS = 250;
 

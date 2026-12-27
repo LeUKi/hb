@@ -1966,6 +1966,15 @@ export function AttachedPageLayout({ children }: { children: ReactNode }) {
   // A dialog of the 红包 window's comes over it (the SDK's 让这个网页替你提交,
   // a human check, the login card): out of full screen until it closes.
   const windowCovered = useWindowCovered();
+  // The page shown draws by itself, a game 60 times a second: until it is
+  // out of sight (the sheet steps aside for a dialog) the site is not drawn
+  // whole each time (index.html, docs/redesign/09-idle-frames.md §7).
+  const pageShown = held.loaded && (split || (sheetBelow && !windowCovered));
+  useLayoutEffect(() => {
+    const root = document.documentElement;
+    root.toggleAttribute("data-page-shown", pageShown);
+    return () => root.removeAttribute("data-page-shown");
+  }, [pageShown]);
   // The line between the windows waits with the page's window too.
   const windowDialogOpen = useWindowDialogOpen();
   const full = split && fullAsked && !windowCovered;

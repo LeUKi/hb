@@ -74,6 +74,24 @@
         body {
           opacity: 0.999;
         }
+        /* And always the whole of it, never a part: Chrome draws again only
+           what changed, and a live blur at the edge of that part then took
+           in what was on the screen before, its own glass included: a line
+           across the window, gone with the next whole frame (09 §7). A blur
+           of nothing on the page keeps it from being drawn in parts. Not
+           while a 附带网页 shows (a game draws 60 times a second: the site
+           would be drawn whole with each), nor without live blurs, and only
+           in Chromium, which alone does it and alone knows app-region. */
+        @supports (-webkit-app-region: no-drag) {
+          html:not([data-page-shown]) body {
+            filter: blur(0);
+          }
+          @media (prefers-reduced-transparency: reduce) {
+            html:not([data-page-shown]) body {
+              filter: none;
+            }
+          }
+        }
       }
       /* Absolute, not fixed: iOS Safari colours its strips above and below
          the page from the root's background when the page loads, and a
@@ -146,8 +164,8 @@
         place-items: center;
         border-radius: var(--sq-r);
         background: rgb(255 250 248 / 0.84);
-        -webkit-backdrop-filter: blur(22px) saturate(1.4);
-        backdrop-filter: blur(22px) saturate(1.4);
+        -webkit-backdrop-filter: saturate(1.4);
+        backdrop-filter: saturate(1.4);
         box-shadow:
           inset 0 1px 0 rgb(255 255 255 / 0.95),
           inset 0 0 0 1px rgb(255 255 255 / 0.5);

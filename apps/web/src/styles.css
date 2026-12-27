@@ -440,11 +440,14 @@
 
   /* 玻璃层: frosted white glass with a top light edge, the same size as the
      window. Its long shadow is on .window-plate (the squircle clip would cut
-     it), and the 内容区 is a separate layer on top. */
+     it), and the 内容区 is a separate layer on top. Not blurred: only the
+     背景's own soft light lies under it, the same to the eye blurred or not,
+     and the blur left a line across the window where only a part of it was
+     drawn again (docs/redesign/09-idle-frames.md §7). */
   .window-glass {
     background: rgb(255 250 248 / 0.84);
-    -webkit-backdrop-filter: blur(22px) saturate(1.4);
-    backdrop-filter: blur(22px) saturate(1.4);
+    -webkit-backdrop-filter: saturate(1.4);
+    backdrop-filter: saturate(1.4);
     --sq-ring: rgb(255 255 255 / 0.5);
     box-shadow:
       var(--sq-ring-shadow),
