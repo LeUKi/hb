@@ -32,6 +32,7 @@ import {
   omniboxInput,
   openApp,
   recordHaptics,
+  setInArial,
   shown,
   viewer,
 } from "./support/app";
@@ -2816,24 +2817,25 @@ test.describe("红包页 · 手机", () => {
     await expect(bubble).toBeHidden();
   });
 
-  test("奖池五位数、份数四位数：三格都写得全，不出省略号", async ({ page }) => {
+  test("奖池六位数、份数四位数：三格都写得全，不出省略号", async ({ page }) => {
     await mockSession(page, null);
     const state = await mockHongbao(page);
     state.activity = {
       ...state.activity,
       reward: {
         mode: "random",
-        totalAmount: "40000.89",
-        count: 1200,
+        totalAmount: "140000.89",
+        count: 4200,
         algorithm: "bounded_mean_v1",
       },
-      quantity: { mode: "exact", total: 1200, claimed: 920, remaining: 280 },
+      quantity: { mode: "exact", total: 4200, claimed: 3920, remaining: 280 },
     };
     await page.setViewportSize({ width: 360, height: 780 });
     await openApp(page, path);
+    await setInArial(page);
     const stats = page.locator("[data-hb-part=stats]");
-    await expect(stats).toContainText("40,000.89 LDC");
-    await expect(stats).toContainText("920 / 1,200 份");
+    await expect(stats).toContainText("140,000.89 LDC");
+    await expect(stats).toContainText("3,920 / 4,200 份");
     await expect(stats).toContainText("平均约 33.33 LDC");
     expect(
       await stats

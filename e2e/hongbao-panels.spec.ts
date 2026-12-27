@@ -761,6 +761,8 @@ test.describe("发放情况", () => {
   test("不按时间重读：连着实况说付款变了，才在上一次读完 15 秒后再读一次", async ({
     page,
   }) => {
+    // 17 s of quiet, then up to 15 s more: a second read may come at 15 s.
+    test.setTimeout(60_000);
     const state = await mockPanels(page, {
       who: author,
       payouts: summary({

@@ -1,6 +1,13 @@
 import { expect, type Page, test } from "@playwright/test";
 import type { RankEntry, RankMe, RankPage } from "../packages/contracts/src";
-import { csrfToken, mockSession, openApp, shown, viewer } from "./support/app";
+import {
+  csrfToken,
+  mockSession,
+  openApp,
+  setInArial,
+  shown,
+  viewer,
+} from "./support/app";
 
 // 排行榜 (07 §15) against a mocked API: anyone can look, 匿名 says nobody,
 // the switches reach the server, and one's own row is held at the bottom
@@ -282,6 +289,7 @@ test.describe("排行榜", () => {
       ),
     );
     await openApp(page, "/rank");
+    await setInArial(page);
     const parts = shown(page, "10,743.04 LDC · 发给 268 人");
     await expect(parts).toHaveCount(3);
     // One line of the small text (20px), not two.

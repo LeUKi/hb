@@ -207,3 +207,15 @@ export async function arrived(page: Page) {
       ),
   );
 }
+
+/**
+ * Text set in Arial (Liberation Sans, as wide, on Linux), for a test of what
+ * fits a line: the system font differs from machine to machine, and the one
+ * the CI's Linux falls back to is much wider than a phone's usual one.
+ */
+export async function setInArial(page: Page) {
+  await page.addStyleTag({
+    content: ":root { --font-sans: Arial, sans-serif !important; }",
+  });
+  await page.evaluate(() => document.fonts.ready);
+}

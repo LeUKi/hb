@@ -18,6 +18,7 @@ import {
   omniboxInput,
   openApp,
   recordHaptics,
+  setInArial,
   viewer,
 } from "./support/app";
 
@@ -1327,10 +1328,11 @@ test.describe("🐟额", () => {
   test("手机上可用很长时，单位换到下一行，不被截掉", async ({ page }) => {
     await page.setViewportSize({ width: 360, height: 780 });
     await mockSession(page, { ...viewer, balance: true });
-    await mockBalance(page, { availableMinor: 123_456_789 });
+    await mockBalance(page, { availableMinor: 1_234_567_890 });
     await openApp(page, "/balance");
+    await setInArial(page);
     const available = page.locator("dl dd").first();
-    await expect(available).toHaveText(/1,234,567\.89\s*🐟/);
+    await expect(available).toHaveText(/12,345,678\.90\s*🐟/);
     expect(
       await available.evaluate(
         (value) => value.scrollWidth <= value.clientWidth,

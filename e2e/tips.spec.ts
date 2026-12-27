@@ -11,6 +11,9 @@ import { csrfToken, mockSession, openApp, viewer } from "./support/app";
 // tipped from 🐟额 to done, a Credit 站 link with its manual check, a guest
 // who only gets Credit 站, and 我的打赏 with the PLUS tag and its cards.
 
+// Times are shown in the viewer's own zone.
+test.use({ timezoneId: "Asia/Shanghai" });
+
 const owner = { username: "lafish", displayName: "lafish", avatarUrl: null };
 // 咖啡, as 红包站 serves it (apps/api/src/tips/palettes.ts).
 const coffee = {
