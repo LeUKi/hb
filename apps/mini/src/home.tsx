@@ -127,9 +127,7 @@ function Sent({ sdk }: { sdk: MiniSdk }) {
         </Squircle>
         <span className="grid min-w-0 flex-1 gap-0.5">
           <span className="text-sm font-semibold text-ink">我发的红包</span>
-          <span className="text-xs text-ink-2">
-            领取记录和管理都在红包站
-          </span>
+          <span className="text-xs text-ink-2">领取记录和管理都在红包站</span>
         </span>
         <ExternalLink
           aria-hidden="true"
