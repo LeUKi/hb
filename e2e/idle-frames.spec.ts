@@ -4,8 +4,8 @@ import { mockSession, omniboxInput, openApp, viewer } from "./support/app";
 
 // 闲着不画 (docs/redesign/09-idle-frames.md): a 红包 page left open, with
 // its 附带网页 beside it, and the start page draw nothing once nobody is
-// here. Every frame drawn under a window's glass blurs the whole window
-// again, so a loop that never ends keeps the GPU busy (and the fans on).
+// here. Every frame drawn draws the whole page again, with every live blur
+// in it (§7), so a loop that never ends keeps the GPU busy (and the fans on).
 // Loading looks (the skeleton's sheen, 开 while it waits) are allowed;
 // nothing else may loop, and the page may change at most a few times a
 // second (a clock ticking).
