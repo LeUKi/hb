@@ -2,7 +2,7 @@ import type { DiscoveryCard, MiniHome } from "@hb/contracts";
 import { formatCount } from "@hb/contracts";
 import { useQuery } from "@tanstack/react-query";
 import { useAtomValue } from "jotai";
-import { ExternalLink, RotateCcw } from "lucide-react";
+import { ExternalLink, History, RotateCcw } from "lucide-react";
 import { type ReactNode, useEffect, useState } from "react";
 import { liftCard } from "../../web/src/components/hongbao/card-flight";
 import {
@@ -98,7 +98,51 @@ function Send({
           <p className="break-all select-all">{fullLink("/new")}</p>
         )}
       </div>
+      <Sent sdk={sdk} />
     </Surface>
+  );
+}
+
+/** 红包记录 → 我发的, on 红包站: what one sent is kept and managed there. */
+const SENT = "/history?tab=sent";
+
+function Sent({ sdk }: { sdk: MiniSdk }) {
+  const { failed, opening, open } = useSiteLink(sdk, SENT);
+  return (
+    <div className="-mx-2 -mb-2 grid border-t border-line pt-2 @wide/window:col-span-full @wide/window:order-last">
+      <button
+        type="button"
+        title="在红包站打开"
+        aria-disabled={opening || undefined}
+        onClick={open}
+        className={cn(
+          "press flex min-h-14 w-full items-center gap-3 rounded-[14px] px-2 py-1.5 text-left hover:bg-fill",
+          opening && "loading-sheen",
+        )}
+      >
+        <Squircle radius={10}>
+          <span className="grid size-8 shrink-0 place-items-center bg-gold-soft text-gold-ink">
+            <History aria-hidden="true" className="size-[18px]" />
+          </span>
+        </Squircle>
+        <span className="grid min-w-0 flex-1 gap-0.5">
+          <span className="text-sm font-semibold text-ink">我发的红包</span>
+          <span className="text-xs text-ink-2">
+            领取记录和管理都在红包站
+          </span>
+        </span>
+        <ExternalLink
+          aria-hidden="true"
+          className="size-4 shrink-0 text-ink-3"
+        />
+      </button>
+      {failed && (
+        <div role="alert" className="px-2 pb-2 text-xs text-ink-2">
+          <p>没能打开，请手动复制链接。</p>
+          <p className="break-all select-all">{fullLink(SENT)}</p>
+        </div>
+      )}
+    </div>
   );
 }
 
