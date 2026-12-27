@@ -254,25 +254,41 @@ test.describe("排行榜", () => {
 
   test("换页签以后，自己那一行看得见时不再贴一份在底部", async ({ page }) => {
     await mockSession(page, viewer);
-    const people = Array.from({ length: 14 }, (_, position) =>
-      entry(position, `第${position + 1}位`, "9.0", position === 9),
-    );
-    await answerRank(page, (url) =>
-      rankPage(people, {
-        board:
-          url.searchParams.get("board") === "received" ? "received" : "sent",
-        me: { ...people[9], rank: 10, position: 9, visible: true } as RankMe,
-      }),
-    );
+    // Each board's people by their own names, so either list can be told
+    // from the other: both are on the page while one takes the other's place.
+    const people = (board: string) =>
+      Array.from({ length: 14 }, (_, position) =>
+        entry(position, `${board}第${position + 1}位`, "9.0", position === 9),
+      );
+    await answerRank(page, (url) => {
+      const received = url.searchParams.get("board") === "received";
+      const items = people(received ? "领到" : "发出");
+      return rankPage(items, {
+        board: received ? "received" : "sent",
+        me: { ...items[9], rank: 10, position: 9, visible: true } as RankMe,
+      });
+    });
     await openApp(page, "/rank");
     const scroller = page.locator(".view-scroll").first();
-    for (const board of ["领到", "发出"]) {
+    for (const [board, before] of [
+      ["领到", "发出"],
+      ["发出", "领到"],
+    ]) {
+      await expect(shown(page, `${before}第1位`)).toBeVisible();
       await page.getByRole("button", { name: board, exact: true }).click();
-      await page.waitForTimeout(600);
-      await scroller.evaluate((element) => element.scrollTo({ top: 560 }));
-      await expect(shown(page, "你")).toBeInViewport();
+      await expect(shown(page, `${board}第1位`)).toBeVisible();
+      await expect(shown(page, `${before}第1位`)).toHaveCount(0);
+      // The page is still growing to the new list's height: scroll again
+      // until its own row is there.
+      await expect(async () => {
+        await scroller.evaluate((element) => element.scrollTo({ top: 560 }));
+        await expect(shown(page, `${board}第11位`)).toBeInViewport({
+          timeout: 500,
+        });
+      }).toPass({ timeout: 15_000 });
       await page.waitForTimeout(300);
       await expect(page.locator(".sticky")).toHaveCount(0);
+      await expect(shown(page, "你")).toBeInViewport();
     }
   });
 
