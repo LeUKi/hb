@@ -18,6 +18,7 @@ import {
   type JudgeChallengerList,
   type JudgeCheck,
   type JudgeParam,
+  type JudgePeoplePage,
   type JudgeVersions,
   type ManagedActivity,
   type MyJudgment,
@@ -4380,6 +4381,7 @@ test.describe("附带网页 SDK（judge-page §3、§11.8）", () => {
     view(): Promise<unknown>;
     on(kind: string, listener: (value: unknown) => void): () => void;
     submit(input: string): Promise<Record<string, unknown>>;
+    people(): Promise<unknown>;
     mine(next?: string | null): Promise<unknown>;
     identity(options?: { nonce?: string }): Promise<unknown>;
     me(): Promise<unknown>;
@@ -4876,6 +4878,39 @@ test.describe("附带网页 SDK（judge-page §3、§11.8）", () => {
     await expect(page.getByRole("dialog", { name: "登录" })).toBeVisible();
     await expect(allowDialog(page)).toBeHidden();
     expect(state.submissions).toEqual([]);
+  });
+
+  test("hb.people()（judge-wake §6）：没登录也有，按第一次被判定的先后，翻完每一页；再调只要后面新来的", async ({
+    page,
+  }) => {
+    await mockGame(page, null);
+    const people = [
+      { id: 1, name: "先来的", avatar: "https://cdn.ldstatic.com/a.png" },
+      { id: 22, name: "第二位", avatar: null },
+      { id: 333, name: "第三位", avatar: null },
+    ];
+    const asked: (string | null)[] = [];
+    await page.route(`**/api/activities/${id}/people**`, (route) => {
+      const after = new URL(route.request().url()).searchParams.get("after");
+      asked.push(after);
+      const from = Number(after ?? -1) + 1;
+      return route.fulfill({
+        json: {
+          items: people.slice(from, from + 2),
+          cursor: Math.min(from + 2, people.length) - 1,
+          more: from + 2 < people.length,
+        } satisfies JudgePeoplePage,
+      });
+    });
+    await openApp(page, path);
+    const frame = await openGame(page);
+    const read = () =>
+      frame.evaluate(() => (window as unknown as GameWindow).hb.people());
+    expect(await read()).toEqual(people);
+    expect(asked).toEqual([null, "1"]);
+    people.push({ id: 4444, name: "刚来的", avatar: null });
+    expect(await read()).toEqual(people);
+    expect(asked).toEqual([null, "1", "2"]);
   });
 
   test("推送：公开数据变了、来了新动态，网页的 hb.on 一条一条收到，从旧到新", async ({

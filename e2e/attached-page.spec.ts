@@ -168,6 +168,7 @@ test.describe("附带网页", () => {
       hb: {
         ready(): Promise<unknown>;
         mine(): Promise<unknown>;
+        people(): Promise<unknown>;
         submit(input: string): Promise<unknown>;
         fill(text: string): Promise<unknown>;
       };
@@ -178,6 +179,10 @@ test.describe("附带网页", () => {
     expect(
       await frame.evaluate(() => (window as unknown as PageWindow).hb.mine()),
     ).toEqual({ total: 0, items: [], next: null });
+    // Nobody is judged in it (judge-wake §6).
+    expect(
+      await frame.evaluate(() => (window as unknown as PageWindow).hb.people()),
+    ).toEqual([]);
     expect(
       await frame.evaluate(() =>
         (window as unknown as PageWindow).hb.submit("答案"),

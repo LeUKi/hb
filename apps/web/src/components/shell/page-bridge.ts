@@ -41,6 +41,7 @@ import { sdkUnitOf } from "../../lib/units";
 import { useJudgeBoard } from "../hongbao/judge-board";
 import { useOmniboxController } from "../omnibox/use-omnibox-controller";
 import { mineOf } from "./page-mine";
+import { peopleOf } from "./page-people";
 
 // 附带网页 SDK (docs/judge-page-design.md §3, §11.8): what /sdk/v1.js in
 // the page beside a 红包 asks, answered over postMessage. Only that frame
@@ -194,11 +195,18 @@ async function readMine(
   return mineOf(list, money);
 }
 
+/** A read that failed, as the SDK throws it. */
+const notRead = (error: unknown) => ({
+  code: "error",
+  message: error instanceof Error ? error.message : "没有读到",
+});
+
 type Ask =
   | { hb: 1; id: number; type: "hello" }
   | { hb: 1; id: number; type: "submit"; input: string }
   | { hb: 1; id: number; type: "fill"; text: string }
   | { hb: 1; id: number; type: "login" }
+  | { hb: 1; id: number; type: "people" }
   | { hb: 1; id: number; type: "mine"; next: string | null }
   | { hb: 1; id: number; type: "identity"; nonce?: string }
   | { hb: 1; id: number; type: "share"; text?: string };
@@ -211,7 +219,8 @@ function askOf(data: unknown): Ask | null {
   if (typeof data !== "object" || data === null) return null;
   const ask = data as Record<string, unknown>;
   if (ask.hb !== 1 || !Number.isSafeInteger(ask.id)) return null;
-  if (ask.type === "hello" || ask.type === "login") return ask as Ask;
+  if (ask.type === "hello" || ask.type === "login" || ask.type === "people")
+    return ask as Ask;
   // Longer than any answer could be: not worth reading.
   if (
     ask.type === "submit" &&
@@ -257,9 +266,10 @@ function shareLineOf(text: string | undefined): string | undefined | null {
  * Answers the page in `frame` (at `url`, the 附带网页 of `activityId`):
  * hello with the 红包 as it is, then its changes pushed; a submission
  * while its 红包 page is the one shown, one at a time; text for the box
- * (any 红包); the viewer's own record; their standing (hb.me()) and the
- * server's clock, pushed as they move; the login card, asked for; a token
- * saying who they are, for the page's own server (any 红包, allowed first).
+ * (any 红包); the viewer's own record; everyone judged; their standing
+ * (hb.me()) and the server's clock, pushed as they move; the login card,
+ * asked for; a token saying who they are, for the page's own server (any
+ * 红包, allowed first).
  */
 export function usePageBridge(
   frame: RefObject<HTMLIFrameElement | null>,
@@ -467,6 +477,16 @@ export function usePageBridge(
         }
         return;
       }
+      if (ask.type === "people") {
+        // Signed in or not: the 红包 page shows them to anyone (judge-wake §6).
+        if (!state.hongbao?.code || state.hongbao.status === "draft")
+          return reply({ value: [] });
+        try {
+          return reply({ value: await peopleOf(activityId) });
+        } catch (error) {
+          return reply({ error: notRead(error) });
+        }
+      }
       if (!state.user) return reply({ value: null });
       // Only a 代码判定红包 keeps submissions: none here.
       if (state.hongbao && !state.hongbao.code)
@@ -479,12 +499,7 @@ export function usePageBridge(
       try {
         reply({ value: await readMine(activityId, ask.next, state.money) });
       } catch (error) {
-        reply({
-          error: {
-            code: "error",
-            message: error instanceof Error ? error.message : "没有读到",
-          },
-        });
+        reply({ error: notRead(error) });
       } finally {
         busy.current.mine = false;
       }

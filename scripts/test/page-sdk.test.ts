@@ -1,5 +1,6 @@
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { mineOf } from "../../apps/web/src/components/shell/page-mine";
+import { peopleOf } from "../../apps/web/src/components/shell/page-people";
 import { pageStanding } from "../../apps/web/src/lib/page-standing";
 import type { ParticipationCache } from "../../apps/web/src/lib/participation-cache";
 import { sdkUnitOf } from "../../apps/web/src/lib/units";
@@ -7,6 +8,10 @@ import type {
   MyJudgmentList,
   PublicActivity,
 } from "../../packages/contracts/src/index";
+
+// page-people.ts reads answers as the rest of the site does, whose client
+// reads the page's origin as it loads.
+vi.mock("../../apps/web/src/api", () => ({ api: {} }));
 
 // 附带网页 SDK (docs/judge-page-design.md §11): hb.me() and hb.fill() say
 // paused as the seal does, and hb.mine() writes amounts as hb.submit() and
@@ -132,5 +137,82 @@ describe("hb.mine()", () => {
       added: "-3.00",
       pending: "0.00",
     });
+  });
+});
+
+// docs/judge-wake-design.md §6.
+describe("hb.people()", () => {
+  afterEach(() => vi.unstubAllGlobals());
+
+  const person = (id: number) => ({ id, name: `第 ${id} 位`, avatar: null });
+
+  /** A server with people judged one after another, two to a page. */
+  function server(judged: number[]) {
+    const asked: string[] = [];
+    const state = { judged, broken: false, hold: Promise.resolve() };
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (path: string) => {
+        asked.push(path.replace(/^.*people/, ""));
+        const after = Number(/after=(-?\d+)$/.exec(path)?.[1] ?? -1);
+        // As they stand when it is asked, however long the answer takes.
+        const rest = state.judged.filter((sequence) => sequence > after);
+        const { broken } = state;
+        await state.hold;
+        if (broken)
+          return Response.json(
+            { error: { code: "INTERNAL_ERROR", message: "出错了" } },
+            { status: 500 },
+          );
+        const items = rest.slice(0, 2);
+        return Response.json({
+          items: items.map(person),
+          cursor: items.at(-1) ?? after,
+          more: rest.length > 2,
+        });
+      }),
+    );
+    return { state, asked };
+  }
+  const ids = async (activityId: string) =>
+    (await peopleOf(activityId)).map((one) => one.id);
+
+  it("reads every page once, then only who came since, each 红包 its own", async () => {
+    const { state, asked } = server([0, 3, 4, 9, 11]);
+    expect(await ids("one")).toEqual([0, 3, 4, 9, 11]);
+    expect(asked).toEqual(["", "?after=3", "?after=9"]);
+    state.judged.push(15);
+    expect(await ids("one")).toEqual([0, 3, 4, 9, 11, 15]);
+    expect(await ids("one")).toEqual([0, 3, 4, 9, 11, 15]);
+    expect(asked.slice(3)).toEqual(["?after=11", "?after=15"]);
+    state.judged = [2];
+    expect(await ids("two")).toEqual([2]);
+  });
+
+  it("asked many times at once reads twice at most, and an ask sees who submitted before it", async () => {
+    const { state, asked } = server([0]);
+    let answer = () => {};
+    state.hold = new Promise((done) => {
+      answer = done;
+    });
+    const early = ids("busy");
+    await vi.waitFor(() => expect(asked).toHaveLength(1));
+    state.judged.push(1);
+    const late = [ids("busy"), ids("busy"), ids("busy")];
+    answer();
+    expect(await early).toEqual([0]);
+    for (const list of await Promise.all(late)) expect(list).toEqual([0, 1]);
+    expect(asked).toEqual(["", "?after=0"]);
+  });
+
+  it("goes on from what it has after a read that failed", async () => {
+    const { state, asked } = server([0, 1]);
+    expect(await ids("shaky")).toEqual([0, 1]);
+    state.judged.push(2);
+    state.broken = true;
+    await expect(ids("shaky")).rejects.toThrow("出错了");
+    state.broken = false;
+    expect(await ids("shaky")).toEqual([0, 1, 2]);
+    expect(asked).toEqual(["", "?after=1", "?after=1"]);
   });
 });

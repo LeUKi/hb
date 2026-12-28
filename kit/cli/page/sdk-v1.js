@@ -236,6 +236,11 @@
       await ready();
       return ask("mine", { next: next ?? null });
     },
+    /** 所有判定过的人 [{ id, name, avatar }]，按第一次被判定的先后；登不登录都有。 */
+    async people() {
+      await ready();
+      return ask("people", {});
+    },
   });
   Object.defineProperty(window, "hb", { value: hb, enumerable: true });
 })();
