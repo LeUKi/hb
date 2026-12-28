@@ -170,6 +170,7 @@ export function wake({ state, params, now, hongbao, players }, tools) {
 - `reveal`：`setup: true` 的从 `setup()` 写的开始，不然测试上写 `reveal: { rounds: 1 }`（之前已经公开到第几行）；到点执行的 `expect.reveal` 比这次以后一共公开了几行。写了不能写的参数，这一步算返回不对，同线上。
 - 模拟器到了时间自己跑，面板上有“跳到下一次”；通知和多公开了哪几行写在日志里，网页的 `params` 和红包信息跟着变。
 - `npm run replay` 见第 3 节。
+- 样例是开发包的 `examples/timed-guess`（限时竞猜）和 `examples/minority`（少数决）；怎么拼成一局、容易错在哪，写在 `kit/AGENTS.md` 的“回合制、能跨天的玩法”，不在这里重复。
 
 ## 9 没做的
 

@@ -1735,8 +1735,9 @@ describe("协议第四版：公开数据、动态和结束", () => {
 });
 
 // The six 判定器 of the first 站长精选 (docs/judge-square-design.md §9,
-// §15.5), and 限时竞猜 (docs/judge-wake-design.md §8): each passes its own
-// tests and its check, declarations and all.
+// §15.5), and the two with 到点执行, 限时竞猜 and 少数决
+// (docs/judge-wake-design.md §8): each passes its own tests and its check,
+// declarations and all.
 describe("kit/examples", () => {
   const examples = [
     "guess-number",
@@ -1746,6 +1747,7 @@ describe("kit/examples", () => {
     "first-correct",
     "timed-password",
     "timed-guess",
+    "minority",
   ];
   it.each(examples)("%s passes npm test and npm run check", async (name) => {
     const dir = join(kitDir, "examples", name);
