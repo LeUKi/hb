@@ -1,6 +1,6 @@
 import {
   formatCount,
-  forumMiniAppUrl,
+  forumMiniNoticeUrl,
   type MiniPool,
   NOTICE_GROUPS,
   NOTICE_SWITCHES,
@@ -76,7 +76,7 @@ function Pool({ pool }: { pool: MiniPool }) {
         <ButtonLink
           ref={add}
           small
-          href={forumMiniAppUrl()}
+          href={forumMiniNoticeUrl({ kind: "any" }, pool.free + 1)}
           className="gap-1.5"
         >
           增加

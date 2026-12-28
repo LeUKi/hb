@@ -7,6 +7,13 @@ import type {
   PublicRecipientList,
   PublicRegistrationList,
 } from "./index";
+import {
+  MINI_APP_PAGE_PARAM,
+  MINI_NOTICE_COUNT_PARAM,
+  MINI_NOTICE_FOR_PARAM,
+  MINI_NOTICE_PAGE,
+  type MiniPermitFor,
+} from "./mini-notices";
 
 // 社区小程序 (docs/mini-app-design.md §7): LINUX DO's mini app for a 红包,
 // opened from a forum link that names it, to claim it inside the forum.
@@ -182,6 +189,13 @@ const attribute = (value: string) =>
  */
 export const forumMiniAppUrl = (activityId: string | null = null) =>
   `${FORUM_ORIGIN}/apps/${FORUM_MINI_APP_ID}?embed_mode=true${activityId ? `&${MINI_APP_HONGBAO_PARAM}=${encodeURIComponent(activityId)}` : ""}`;
+
+/**
+ * The same, on the page that adds 微通知 (MINI_NOTICE_PAGE) for `what`,
+ * until there are `count` of them for it in all.
+ */
+export const forumMiniNoticeUrl = (what: MiniPermitFor, count: number) =>
+  `${forumMiniAppUrl("id" in what ? what.id : null)}&${MINI_APP_PAGE_PARAM}=${MINI_NOTICE_PAGE}&${MINI_NOTICE_FOR_PARAM}=${what.kind}&${MINI_NOTICE_COUNT_PARAM}=${count}`;
 
 /**
  * 社区小程序嵌入代码: the iframe the 社区 gives its apps to embed in a post,

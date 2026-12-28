@@ -1,4 +1,4 @@
-import { formatCount, forumMiniAppUrl } from "@hb/contracts";
+import { formatCount, forumMiniNoticeUrl } from "@hb/contracts";
 import { useAtom } from "jotai";
 import { ArrowUpRight } from "lucide-react";
 import { useEffect, useRef } from "react";
@@ -104,7 +104,12 @@ export function NoticeShortDialog() {
               small
               size="md"
               variant="primary"
-              href={forumMiniAppUrl(activityId)}
+              href={forumMiniNoticeUrl(
+                activityId === null
+                  ? { kind: "square" }
+                  : { kind: "opening", id: activityId },
+                wanted,
+              )}
               className="gap-1.5"
             >
               打开小程序
@@ -115,16 +120,9 @@ export function NoticeShortDialog() {
       }
     >
       <div className="grid gap-2 text-sm text-ink-2">
-        {/* What there is in the 小程序 0.4.0: its 首页 for the 广场, the
-            红包's own page for its opening. */}
         <ol className="grid list-decimal gap-1 pl-5">
           <li>打开社区的“红包”小程序，点“启动应用”。</li>
-          {activityId === null ? (
-            <li>滑到最下面，“红包广场有新红包时通知你”右边点“增加 1 条”。</li>
-          ) : (
-            <li>在这个红包下面点“开放时通知我”。</li>
-          )}
-          <li>社区弹窗问你时，点同意。</li>
+          <li>点“增加 1 条”，社区弹窗问你时，点同意。</li>
         </ol>
         <p>加好以后，这里会自动预留。</p>
         {mine && mine.free > usable && (

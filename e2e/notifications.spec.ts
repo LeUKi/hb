@@ -100,6 +100,11 @@ test("私信通知：关掉“领到的奖励发放失败”后发给服务器�
     pool.locator("dl > div", { hasText: label }).locator("dd");
   await expect(fact("可用")).toHaveText("2 条");
   await expect(fact("已预留")).toHaveText("3 条");
+  // One more than there are now.
+  await expect(pool.getByRole("link", { name: "增加" })).toHaveAttribute(
+    "href",
+    "https://linux.do/apps/01a19ba5-b9d2-766f-9fb9-b7eddc10e0c7?embed_mode=true&page=notice&for=any&n=3",
+  );
   await expect(pool.getByRole("listitem")).toHaveText([
     /红包广场有新红包\s*2 条/,
     /“周五摸鱼”开放\s*1 条/,
@@ -226,7 +231,7 @@ test("红包广场：有新红包时通知我预留微通知，不够时引导�
   await expect(dialog).toBeVisible();
   // In a small window beside this one; where none may open, in a new tab.
   const app =
-    "https://linux.do/apps/01a19ba5-b9d2-766f-9fb9-b7eddc10e0c7?embed_mode=true";
+    "https://linux.do/apps/01a19ba5-b9d2-766f-9fb9-b7eddc10e0c7?embed_mode=true&page=notice&for=square&n=2";
   const link = dialog.getByRole("link", { name: "打开小程序" });
   await page.evaluate(() => {
     const open = window.open.bind(window);

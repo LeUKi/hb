@@ -2576,12 +2576,13 @@ test.describe("红包页", () => {
     await expect(
       dialog.getByText("你可用的 2 条在红包开放前就会过期，这次用不上。"),
     ).toBeVisible();
-    // The 小程序 opens on this 红包, without the 社区's page around it.
+    // The 小程序 opens on 增加微通知 for this 红包, without the 社区's page
+    // around it.
     await expect(
       dialog.getByRole("link", { name: "打开小程序" }),
     ).toHaveAttribute(
       "href",
-      `https://linux.do/apps/01a19ba5-b9d2-766f-9fb9-b7eddc10e0c7?embed_mode=true&hb=${id}`,
+      `https://linux.do/apps/01a19ba5-b9d2-766f-9fb9-b7eddc10e0c7?embed_mode=true&hb=${id}&page=notice&for=opening&n=1`,
     );
     // Back from it with a new one.
     fit = 1;
