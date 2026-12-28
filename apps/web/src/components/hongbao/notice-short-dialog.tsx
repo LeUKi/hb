@@ -1,7 +1,11 @@
-import { formatCount, forumMiniNoticeUrl } from "@hb/contracts";
+import {
+  formatCount,
+  forumMiniNoticeUrl,
+  type MiniPermitFor,
+} from "@hb/contracts";
 import { useAtom } from "jotai";
 import { ArrowUpRight } from "lucide-react";
-import { useEffect, useRef } from "react";
+import { type ReactNode, useEffect, useRef } from "react";
 import { noticeShortAtom } from "../../lib/notice-short";
 import {
   useOpeningWatch,
@@ -15,9 +19,63 @@ import { Button } from "../ui/button";
 import { ButtonLink } from "../ui/button-link";
 
 /** The link it takes the place of had the focus: the keyboard stays here. */
-const standIn = (button: HTMLButtonElement | null) => {
+export const standIn = (button: HTMLButtonElement | null) => {
   if (document.activeElement === document.body) button?.focus();
 };
+
+/** The 小程序's page that adds 微通知, in a small window beside this one. */
+export function AddNoticesLink({
+  what,
+  count,
+  children,
+}: {
+  what: MiniPermitFor;
+  /** To be set aside for it, in all. */
+  count: number;
+  children: ReactNode;
+}) {
+  return (
+    <ButtonLink
+      small
+      size="md"
+      variant="primary"
+      href={forumMiniNoticeUrl(what, count)}
+      className="gap-1.5"
+    >
+      {children}
+      <ArrowUpRight aria-hidden="true" />
+    </ButtonLink>
+  );
+}
+
+/** How to add 微通知 in the 小程序, and what is done here after (`then`). */
+export function AddNoticesSteps({
+  missing = 1,
+  then,
+  children,
+}: {
+  missing?: number;
+  then: string;
+  /** Why those they have will not do. */
+  children?: ReactNode;
+}) {
+  return (
+    <div className="grid gap-2 text-sm text-ink-2">
+      <ol className="grid list-decimal gap-1 pl-5">
+        <li>打开社区的“红包”小程序，点“启动应用”。</li>
+        <li>
+          点“增加 1 条”，社区弹窗问你时，点同意
+          {missing > 1 && `，加够 ${formatCount(missing)} 条`}。
+        </li>
+      </ol>
+      <p>{then}</p>
+      {children}
+      <p className="text-xs text-ink-3">
+        每条微通知能让社区私信你一次，30 天内有效。
+      </p>
+    </div>
+  );
+}
 
 /**
  * Too few 微通知 for what was just pressed (docs/notification-design.md
@@ -100,41 +158,28 @@ export function NoticeShortDialog() {
               {isPending ? watchWords.saving : "再试一次"}
             </Button>
           ) : (
-            <ButtonLink
-              small
-              size="md"
-              variant="primary"
-              href={forumMiniNoticeUrl(
+            <AddNoticesLink
+              what={
                 activityId === null
                   ? { kind: "square" }
-                  : { kind: "opening", id: activityId },
-                wanted,
-              )}
-              className="gap-1.5"
+                  : { kind: "opening", id: activityId }
+              }
+              count={wanted}
             >
               打开小程序
-              <ArrowUpRight aria-hidden="true" />
-            </ButtonLink>
+            </AddNoticesLink>
           )}
         </>
       }
     >
-      <div className="grid gap-2 text-sm text-ink-2">
-        <ol className="grid list-decimal gap-1 pl-5">
-          <li>打开社区的“红包”小程序，点“启动应用”。</li>
-          <li>点“增加 1 条”，社区弹窗问你时，点同意。</li>
-        </ol>
-        <p>加好以后，这里会自动预留。</p>
+      <AddNoticesSteps then="加好以后，这里会自动预留。">
         {mine && mine.free > usable && (
           <p>
             你可用的 {formatCount(mine.free)}{" "}
             条在红包开放前就会过期，这次用不上。
           </p>
         )}
-        <p className="text-xs text-ink-3">
-          每条微通知能让社区私信你一次，30 天内有效。
-        </p>
-      </div>
+      </AddNoticesSteps>
     </ConfirmDialog>
   );
 }

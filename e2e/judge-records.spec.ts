@@ -174,6 +174,84 @@ const mingsRecord: JudgeRecordList["items"] = [
   },
 ];
 
+/**
+ * With 到点执行 (docs/judge-wake-design.md §3), 封票 until it ends (§5): one
+ * that moved people, one that failed and paused it, a judgment nobody may
+ * read yet.
+ */
+const rounds: JudgeRecordList["items"] = [
+  {
+    kind: "wake",
+    at: minutesAgo(1),
+    n: 3,
+    dueAt: minutesAgo(1),
+    people: 12,
+    notified: 9,
+    others: ["小明", "小红", "阿飞", "秋"].map((name, index) => ({
+      name,
+      moved: move(index ? "0.10" : "-0.20", index ? "0.40" : "0.00"),
+    })),
+    ends: true,
+  },
+  {
+    kind: "wake",
+    at: minutesAgo(10),
+    n: 2,
+    dueAt: minutesAgo(25),
+    people: 0,
+    notified: 1,
+  },
+  {
+    kind: "wake",
+    at: minutesAgo(30),
+    n: 1,
+    dueAt: minutesAgo(30),
+    people: 0,
+    notified: 0,
+    failure: "threw",
+    detail: "rounds is not iterable",
+  },
+  {
+    kind: "judged",
+    at: minutesAgo(40),
+    user: xiaohong,
+    attempt: 1,
+    claimed: false,
+    moved: move("0.00", "0.30"),
+  },
+];
+
+/** 小明's there: what each 到点执行 did to him or told him. */
+const mingsRounds: JudgeRecordList["items"] = [
+  {
+    kind: "judged",
+    at: minutesAgo(41),
+    user: xiaoming,
+    attempt: 1,
+    claimed: false,
+    moved: move("0.20", "0.20"),
+  },
+  {
+    kind: "wake",
+    at: minutesAgo(10),
+    n: 2,
+    dueAt: minutesAgo(25),
+    people: 0,
+    notified: 1,
+    message: "别忘了选",
+  },
+  {
+    kind: "wake",
+    at: minutesAgo(1),
+    n: 3,
+    dueAt: minutesAgo(1),
+    people: 12,
+    notified: 9,
+    moved: move("-0.20", "0.00"),
+    message: "第 3 轮揭晓：你出局了",
+  },
+];
+
 const oldFacts: JudgeRecordFacts = {
   judged: 2,
   people: 2,
@@ -193,11 +271,15 @@ const tableFacts: JudgeRecordFacts = {
 
 async function mockRecords(
   page: Page,
-  { five = false, ended = false }: { five?: boolean; ended?: boolean } = {},
+  {
+    five = false,
+    ended = false,
+    waking = false,
+  }: { five?: boolean; ended?: boolean; waking?: boolean } = {},
 ) {
   const asked: string[] = [];
   let facts = five ? tableFacts : oldFacts;
-  const rows = five ? table : timeline;
+  const rows = waking ? rounds : five ? table : timeline;
   await mockSession(page, author);
   await page.route(`**/api/activities/${id}`, (route) =>
     route.fulfill({ json: { activity: publicActivity() } }),
@@ -278,7 +360,9 @@ async function mockRecords(
         json: {
           items: [...timeline]
             .reverse()
-            .filter((item) => item.user.id === xiaohong.id),
+            .filter(
+              (item) => item.kind !== "wake" && item.user.id === xiaohong.id,
+            ),
           nextCursor: null,
           person: people[0],
         } satisfies JudgeRecordList,
@@ -287,7 +371,7 @@ async function mockRecords(
     if (url.pathname.endsWith(`/judge-people/${xiaoming.id}`))
       return route.fulfill({
         json: {
-          items: mingsRecord,
+          items: waking ? mingsRounds : mingsRecord,
           nextCursor: null,
           person: people[1],
         } satisfies JudgeRecordList,
@@ -401,6 +485,55 @@ test.describe("判定记录", () => {
       ),
     ).toBeVisible();
     await expect(page.getByText("1 次 · 1 人")).toBeVisible();
+  });
+
+  test("到点执行是一行：改了谁、通知了几个人、结束了红包、晚了多久、为什么出错；封票时输入写结束后可见；一个人的记录里也有", async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width: 390, height: 844 });
+    await mockRecords(page, { five: true, waking: true });
+    await openApp(page, `/🧧/${code}/📊`);
+    const rows = page.locator("main li");
+    await expect(rows).toHaveCount(4);
+    await expect(rows.nth(0)).toContainText("到点执行 · 第 3 次");
+    await expect(rows.nth(0)).toContainText("改了 12 人");
+    await expect(rows.nth(0)).toContainText(
+      "小明 −0.20、小红 +0.10、阿飞 +0.10 等",
+    );
+    await expect(rows.nth(0)).toContainText("微通知 9 人");
+    await expect(rows.nth(0)).toContainText("判定器结束了这个红包");
+    await expect(rows.nth(0)).not.toContainText("定在");
+    // Nobody's: nothing to open.
+    await expect(rows.nth(0).getByRole("button")).toHaveCount(0);
+    await expect(rows.nth(1)).toContainText("到点执行 · 第 2 次");
+    await expect(rows.nth(1)).toContainText("金额没变");
+    await expect(rows.nth(1)).toContainText("微通知 1 人");
+    await expect(rows.nth(1)).toContainText("定在");
+    await expect(rows.nth(2)).toContainText("出错 · 抛错");
+    await expect(rows.nth(2)).toContainText("rounds is not iterable");
+    await expect(rows.nth(2)).toContainText("红包暂停了领取");
+    await expect(rows.nth(2)).not.toContainText("微通知");
+    await expect(rows.nth(3)).toContainText("结束后可见");
+    expect(
+      await page.evaluate(
+        () =>
+          document.documentElement.scrollWidth <=
+          document.documentElement.clientWidth,
+      ),
+    ).toBe(true);
+
+    await page.getByRole("button", { name: "按人" }).click();
+    await page.getByRole("button", { name: /小明/ }).first().click();
+    const items = page.getByRole("dialog", { name: /小明/ }).locator("li");
+    await expect(items).toHaveCount(3);
+    await expect(items.nth(0)).toContainText("结束后可见");
+    await expect(items.nth(1)).toContainText("到点执行 · 第 2 次");
+    await expect(items.nth(1)).toContainText("金额没变");
+    await expect(items.nth(1)).toContainText("回复：别忘了选");
+    await expect(items.nth(2)).toContainText("−0.20 → 0.00");
+    await expect(items.nth(2)).toContainText("回复：第 3 轮揭晓：你出局了");
+    // How many others were told is not his.
+    await expect(items.nth(2)).not.toContainText("微通知");
   });
 
   test("有新的提交时，时间线顶上写有 N 次新的提交，点了读最新的", async ({

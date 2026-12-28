@@ -103,6 +103,16 @@ const SETTLED_READ_SPREAD_MS = 3_000;
 /** On the live channel, a draw not yet pushed drawn is read this past its round. */
 const DRAW_RECHECK_MS = 3_000;
 
+/**
+ * 到点执行 (docs/judge-wake-design.md §2): what it wrote comes pushed, but
+ * maybe not when it runs next. On the live channel the 红包 is read this past
+ * its time, this page's own moment within the spread, then every
+ * WAKE_POLL_MS while it has not run.
+ */
+const WAKE_READ_MS = 2_000 + Math.random() * 6_000;
+const WAKE_POLL_MS = 60_000;
+const DAY_MS = 86_400_000;
+
 /** An open 名单弹窗 reads its lists again at most this often. */
 export const ROSTER_FOLLOW_MS = 10_000;
 /** At the end, the pages that read it again do so within this, not at once. */
@@ -342,6 +352,33 @@ export function useHongbaoPageData(id: string) {
     );
     return () => clearTimeout(timer);
   }, [drawDue, live, refetchPublic]);
+  const wakeDue =
+    activity?.judge?.wakeAt &&
+    !activity.judge.paused &&
+    !activity.judge.stopped &&
+    !activity.fundsPaused &&
+    !settled
+      ? Date.parse(activity.judge.wakeAt)
+      : null;
+  useEffect(() => {
+    if (wakeDue === null || !live) return;
+    let timer: ReturnType<typeof setTimeout>;
+    const wait = () => {
+      const left = wakeDue + WAKE_READ_MS - Date.now();
+      timer =
+        left > DAY_MS
+          ? // A timer holds 24 days at most.
+            setTimeout(wait, DAY_MS)
+          : setTimeout(read, left > 0 ? left : WAKE_POLL_MS);
+    };
+    const read = () => {
+      // Several parts of one page wait for it: they share the read.
+      void refetchPublic();
+      wait();
+    };
+    wait();
+    return () => clearTimeout(timer);
+  }, [wakeDue, live, refetchPublic]);
   // Only the clock ends a 红包 at its deadline: the page turns over then.
   useBefore(
     activity && !activity.draw && activity.deadlineAt && !settled

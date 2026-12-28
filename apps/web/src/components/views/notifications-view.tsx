@@ -65,6 +65,7 @@ export function NotificationsView() {
 function reservedName({ for: what, title }: MiniPool["reserved"][number]) {
   if (what.kind === "square") return "红包广场有新红包";
   const name = title ? `“${title}”` : "红包";
+  if (what.kind === "judge") return `${name}到点通知`;
   return what.kind === "opening" ? `${name}开放` : `${name}开奖中了`;
 }
 
@@ -121,7 +122,7 @@ function Pool({
   return (
     <PageSection
       title="微通知"
-      description="每条能让社区私信你一次，30 天内有效。红包开放和红包广场有新红包只用微通知，限时开奖中了先用微通知，其他事发邮件。"
+      description="每条能让社区私信你一次，30 天内有效。红包开放、红包广场有新红包和判定器到点通知只用微通知，限时开奖中了先用微通知，其他事发邮件。"
       action={
         <ButtonLink
           ref={add}

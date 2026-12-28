@@ -81,6 +81,8 @@ export type HbReason =
   | "busy"
   /** 没完成或没通过人机验证 */
   | "human_check"
+  /** 第一次提交要预留微通知，看的人关掉了弹窗（没预留，或者还不够），没有提交 */
+  | "notices"
   /** 不在领取范围，或在黑名单里（hb.submit() 会带 message，先显示它） */
   | "not_in_scope"
   /** 已经领到过或已经结算了 */
@@ -93,7 +95,10 @@ export type HbReason =
   | "paused"
   /** 判定器出错了，这次没有判定，可以再提交 */
   | "judge_failed"
-  /** 提交的人太多、太频繁，或判定暂时不可用 */
+  /**
+   * 提交的人太多、太频繁，或判定暂时不可用；判定器正在到点执行（wake()）时
+   * message 是原因，先显示它
+   */
   | "try_later"
   /** 输入不合规则（空、超过 200 字、有换行），message 是原因 */
   | "invalid_input"
@@ -277,17 +282,19 @@ export interface HbMyView {
  * （这时有 by，没有 input）。
  */
 export interface HbMyJudgment extends Partial<HbMoved> {
-  /** 第几次，从 1 起；by 时是那个人的第几次 */
+  /** 第几次，从 1 起；by 时是那个人的第几次，wake 时是第几次到点 */
   n: number;
   at: string;
-  /** 他提交的输入；by 时没有 */
+  /** 他提交的输入；by、wake 时没有 */
   input?: string;
   /** 别人的判定改到了他：那个人的昵称 */
   by?: string;
+  /** 判定器到点执行（wake()）改到了他，或者对他说了话 */
+  wake?: true;
   /** 结算了，领到了钱 */
   claimed: boolean;
   amount?: string;
-  /** 判定器的回复；by 时是判定器写给他的话 */
+  /** 判定器的回复；by、wake 时是判定器写给他的话 */
   reply?: string;
 }
 

@@ -14,6 +14,7 @@ import { NETWORK_LIMITS } from "../../../../../kit/runtime/network.mjs";
 import { cn } from "../../lib/cn";
 import { moveLabel, useMyJudgments } from "../../lib/judge";
 import { liveJudgedAtom, liveQueuedAtom } from "../../lib/live-state";
+import { watchWords } from "../../lib/notices";
 import { switchOverlay } from "../../lib/overlay";
 import { clockSeconds } from "../../lib/roster-time";
 import { useSessionUser } from "../../lib/session";
@@ -113,17 +114,33 @@ function FetchAnswers({ answers }: { answers: JudgeFetchAnswer[] }) {
  */
 function resultOf(item: MyJudgment, unit: AmountUnit, short = false) {
   if (!item.moved)
-    return item.amount ? `领到 ${amountText(item.amount, unit)}` : "没领到";
+    return item.amount
+      ? `领到 ${amountText(item.amount, unit)}`
+      : // 到点执行 only told them something: nothing was asked for.
+        item.wake
+        ? "金额没变"
+        : "没领到";
   return moveLabel(item.moved, item.amount, !short, unit);
 }
 
-/** 第 N 次, or (protocol 5) whose judgment it was that moved them. */
+/**
+ * 第 N 次, or (protocol 5) whose judgment it was that moved them, or nobody's:
+ * 到点执行 (docs/judge-wake-design.md §3).
+ */
 const whoseOf = (item: MyJudgment) =>
-  item.by ? `${item.by.name}的第 ${item.attempt} 次` : `第 ${item.attempt} 次`;
+  item.wake
+    ? `到点执行 · 第 ${item.attempt} 次`
+    : item.by
+      ? `${item.by.name}的第 ${item.attempt} 次`
+      : `第 ${item.attempt} 次`;
 
 /** One key from 正在判定… to its result: the same row turns. */
 const keyOf = (item: MyJudgment) =>
-  item.by ? `${item.at} ${item.by.name} ${item.attempt}` : String(item.attempt);
+  item.wake
+    ? `wake ${item.attempt}`
+    : item.by
+      ? `${item.at} ${item.by.name} ${item.attempt}`
+      : String(item.attempt);
 
 export function JudgmentRow({
   item,
@@ -381,6 +398,9 @@ export function JudgmentRecord({ activityId }: { activityId: string }) {
       {rows.length === 0 ? (
         <p className="px-2.5 pb-1 text-xs text-ink-3">
           提交后，你的昵称和判定次数会出现在参与名单里。
+          {activity?.judge?.notices
+            ? `${watchWords.judge(activity.judge.notices)}。`
+            : null}
           {network &&
             `这个红包会联网：你的提交（数字 ID、用户名、昵称、头像、等级和输入）可能被发到 ${hostsOf(network)}。`}
         </p>

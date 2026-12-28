@@ -129,6 +129,8 @@ export type PageSubmitReason =
   | "cooldown"
   | "busy"
   | "human_check"
+  /** 判定器微通知 not set aside (docs/judge-wake-design.md §4). */
+  | "notices"
   | "not_in_scope"
   | "already_claimed"
   | "not_open"

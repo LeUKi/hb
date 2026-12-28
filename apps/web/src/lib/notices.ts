@@ -4,6 +4,7 @@
 // at once and goes back if it was not saved; what counts 微通知 says 正在…
 // until the server has counted.
 import type {
+  MiniPool,
   MiniReservedFor,
   MiniSettings,
   NoticeAdminStats,
@@ -56,6 +57,9 @@ export const watchWords = {
   squareJoin: (count: number) =>
     `现在有 ${formatCount(count)} 人在等新红包的通知，开放后能领的人会收到私信。`,
   failed: "没有保存，请稍后再试。",
+  /** 判定器微通知 (docs/judge-wake-design.md §4), before they take part. */
+  judge: (count: number) =>
+    `第一次提交要预留 ${formatCount(count)} 条微通知，到点会用私信叫你回来`,
 };
 
 export const noticeKeys = {
@@ -124,17 +128,47 @@ function useReadOnBack(
   }, [on]);
 }
 
-export function useNoticeSettings() {
+const noticeSettingsQuery = (userId: string) => ({
+  queryKey: noticeKeys.settings(userId),
+  queryFn: ({ signal }: { signal?: AbortSignal }) =>
+    get<NoticeSettingsView>("me/notifications", signal),
+});
+
+export function useNoticeSettings(enabled = true, how: Live = "back") {
   const { user } = useIdentity();
+  const on = enabled && Boolean(user);
   const query = useQuery({
-    queryKey: noticeKeys.settings(user?.id ?? ""),
-    enabled: Boolean(user),
-    ...live("back"),
-    queryFn: ({ signal }) =>
-      get<NoticeSettingsView>("me/notifications", signal),
+    ...noticeSettingsQuery(user?.id ?? ""),
+    enabled: on,
+    ...live(how),
   });
-  useReadOnBack(Boolean(user), query.refetch);
+  useReadOnBack(on, query.refetch);
   return query;
+}
+
+/** 微通知 set aside for this 代码判定红包's 判定器 (judge-wake §4). */
+export const judgeReserved = (pool: MiniPool, activityId: string) =>
+  pool.reserved.find(
+    ({ for: what }) =>
+      what.kind === "judge" && what.id.toLowerCase() === activityId,
+  )?.count ?? 0;
+
+/** The same as counted just now; 0 when it could not be read. */
+export async function readJudgeReserved(
+  queryClient: QueryClient,
+  userId: string,
+  activityId: string,
+) {
+  try {
+    const { mini } = await queryClient.fetchQuery({
+      ...noticeSettingsQuery(userId),
+      staleTime: 0,
+      retry: false,
+    });
+    return mini ? judgeReserved(mini, activityId) : 0;
+  } catch {
+    return 0;
+  }
 }
 
 export function useSetNoticeSwitch() {

@@ -29,6 +29,10 @@ const kindWords: Record<MiniNoticeKind, { label: string; hint: string }> = {
     label: "红包广场有新红包",
     hint: "在红包广场或小程序首页预留了微通知的人，每个新红包开放时收到。只用微通知，不发邮件",
   },
+  judge: {
+    label: "判定器到点通知",
+    hint: "第一次提交时预留了微通知的人，判定器到点执行时叫他们回来。只用微通知，不发邮件",
+  },
 };
 
 /**
@@ -235,7 +239,7 @@ function MiniForm({ saved }: { saved: MiniSettings }) {
         />
         <Reveal show={!shown.noticesOn}>
           <p className="text-xs text-warning">
-            微通知关着，下面三项现在不起作用。
+            微通知关着，下面四项现在不起作用。
           </p>
         </Reveal>
         {MINI_NOTICE_KINDS.map((kind) => (

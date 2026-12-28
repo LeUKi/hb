@@ -33,7 +33,12 @@ export const MINI_PERMIT_MAX = 500;
 export const MINI_SQUARE_MAX = 20;
 
 /** What can be sent this way; each has its own switch in 网站管理. */
-export const MINI_NOTICE_KINDS = ["opening", "draw", "square"] as const;
+export const MINI_NOTICE_KINDS = [
+  "opening",
+  "draw",
+  "square",
+  "judge",
+] as const;
 export type MiniNoticeKind = (typeof MINI_NOTICE_KINDS)[number];
 
 /**
@@ -44,6 +49,7 @@ export const miniReservedForSchema = z.discriminatedUnion("kind", [
   z.strictObject({ kind: z.literal("square") }),
   z.strictObject({ kind: z.literal("opening"), id: z.uuid() }),
   z.strictObject({ kind: z.literal("draw"), id: z.uuid() }),
+  z.strictObject({ kind: z.literal("judge"), id: z.uuid() }),
 ]);
 export type MiniReservedFor = z.infer<typeof miniReservedForSchema>;
 /** One of those, or anything (可用). */

@@ -253,7 +253,18 @@ function HongbaoPage({
             Mounted for a 草稿 too, closed: when a 定时开放 one opens on
             screen, its first 红包状态 opens in place (sweep 2026-11-21). */}
         {activity.judge && (
-          <JudgeBoard activity={activity} draft={activity.draft} />
+          <JudgeBoard
+            activity={activity}
+            draft={activity.draft}
+            waits={
+              view.ended ||
+              Boolean(
+                activity.judge.paused ||
+                  activity.judge.stopped ||
+                  activity.fundsPaused,
+              )
+            }
+          />
         )}
         {hongbao.author && (
           <AuthorTools activity={activity} view={view} payouts={data.payouts} />

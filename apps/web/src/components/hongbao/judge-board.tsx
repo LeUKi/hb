@@ -11,13 +11,14 @@ import {
   mergeAnnouncements,
 } from "../../lib/live-state";
 import { switchOverlay } from "../../lib/overlay";
-import { clockLabel, fullTime } from "../../lib/roster-time";
+import { clockLabel, fullTime, openingLabel } from "../../lib/roster-time";
 import { LazyListEnd, useQueryLazyList } from "../page/lazy-list";
 import { PanelDialog } from "../shell/panel-dialog";
 import { Avatar } from "../ui/avatar";
 import { Button } from "../ui/button";
 import { ListItem, Reveal, RevealInline, Swap } from "../ui/reveal";
 import { Squircle } from "../ui/squircle";
+import { countdown, useNow } from "./clock";
 import { useHongbaoPageData } from "./use-hongbao-data";
 
 // 红包状态 and 动态 (docs/judge-page-design.md §2, §11.3): what a 代码判定
@@ -52,6 +53,21 @@ export function useJudgeBoard(activity: BoardActivity) {
     total: Math.max(shown?.total ?? 0, lines?.total ?? 0),
     lines: mergeAnnouncements(shown?.latest, lines?.items),
   };
+}
+
+/**
+ * When its 判定器 runs next by itself (docs/judge-wake-design.md §2), by the
+ * second; past it, until the read or a push says what came of it.
+ */
+function NextWake({ at }: { at: number }) {
+  const now = useNow(1000);
+  return (
+    <p className="text-sm text-ink-2 tabular-nums">
+      {at > now
+        ? `下次到点 ${openingLabel(at, now)} · 还有 ${countdown(Math.max(1000, at - now))}`
+        : "已到点，正在揭晓…"}
+    </p>
+  );
 }
 
 /** One line: who was judged and when, then what the code wrote. */
@@ -94,23 +110,28 @@ function AnnouncementRow({ item }: { item: JudgeAnnouncement }) {
 export function JudgeBoard({
   activity,
   draft = false,
+  waits = false,
 }: {
   activity: BoardActivity;
   /** Not open yet: nothing to show, but mounted, to open when it opens. */
   draft?: boolean;
+  /** Paused or over: its 判定器 will not run at the time it set. */
+  waits?: boolean;
 }) {
   const router = useRouter();
   const board = useJudgeBoard(activity);
   const summary = draft ? undefined : board.view?.summary;
   const total = draft ? 0 : board.total;
+  const wakeAt = draft || waits ? undefined : activity.judge?.wakeAt;
   const { lines } = board;
+  const state = Boolean(summary) || wakeAt !== undefined;
   return (
-    <Reveal show={Boolean(summary) || total > 0}>
+    <Reveal show={state || total > 0}>
       {/* A column, as Reveal needs: a grid keeps the gap of a part that
           closes until it is gone. */}
       <div className="flex flex-col gap-6" data-hb-part="judge-board">
-        <Reveal show={Boolean(summary)}>
-          {summary && (
+        <Reveal show={state}>
+          {state && (
             <section aria-labelledby="judge-state-title">
               <Squircle radius={14}>
                 <div className="grid gap-1 bg-fill-2 px-4 py-3">
@@ -120,14 +141,17 @@ export function JudgeBoard({
                   >
                     红包状态
                   </h2>
-                  <Swap id={summary}>
-                    <p
-                      className="text-base leading-snug break-words text-ink"
-                      aria-live="polite"
-                    >
-                      {summary}
-                    </p>
-                  </Swap>
+                  {summary && (
+                    <Swap id={summary}>
+                      <p
+                        className="text-base leading-snug break-words text-ink"
+                        aria-live="polite"
+                      >
+                        {summary}
+                      </p>
+                    </Swap>
+                  )}
+                  {wakeAt !== undefined && <NextWake at={Date.parse(wakeAt)} />}
                 </div>
               </Squircle>
             </section>

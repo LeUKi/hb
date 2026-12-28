@@ -1,0 +1,612 @@
+import { expect, type Page, test } from "@playwright/test";
+import {
+  type ActivityPasswords,
+  type ClaimResult,
+  encodeActivityEmoji,
+  type JudgeChallengerList,
+  type JudgeNoticesNeeded,
+  type MyJudgment,
+  type MyJudgmentList,
+  type MyStanding,
+  NOTICE_CATEGORIES,
+  type NoticeSettingsView,
+  type PublicActivity,
+  type PublicJudge,
+} from "../packages/contracts/src";
+import { mockSession, omniboxInput, openApp, viewer } from "./support/app";
+
+// 到点执行 and 判定器微通知 (docs/judge-wake-design.md §3, §4) on the web,
+// against a mocked API that counts someone's 微通知 as the server does: what
+// a first submission asks for, and how it goes again once they are there.
+
+const id = "61616161-6262-4737-8848-595959595959";
+const path = `/🧧/${encodeActivityEmoji(id)}`;
+const title = "少数决";
+const said = "第一次提交要预留 2 条微通知，到点会用私信叫你回来";
+const gameUrl = "https://game.example.com/play";
+const minutesAgo = (minutes: number) =>
+  new Date(Date.now() - minutes * 60_000).toISOString();
+
+type Submission = {
+  submissionId: string;
+  input: string;
+  notices?: number;
+};
+
+type State = {
+  judge: PublicJudge;
+  /** 可用, those of them with 7 days left, and set aside for this 红包. */
+  free: number;
+  lasting: number;
+  reserved: number;
+  standing: MyStanding | null;
+  judgments: MyJudgment[];
+  /** What each claim sent. */
+  submissions: Submission[];
+  /** While set, a claim that is judged waits for it. */
+  hold?: Promise<void>;
+  /** 到点执行 is running. */
+  waking: boolean;
+  /** Reads of their 微通知, and of the 红包. */
+  reads: number;
+  pageReads: number;
+};
+
+const waking = "正在揭晓，请稍后再试。";
+
+async function mockWakeHongbao(page: Page, given: Partial<State> = {}) {
+  const state: State = {
+    judge: {
+      protocol: 5,
+      prompt: "选左边还是右边",
+      seedCommitment: "a".repeat(64),
+      judged: 7,
+      unclaimed: "1.00",
+      notices: 2,
+      wakeAt: new Date(Date.now() + 750_000).toISOString(),
+    },
+    free: 3,
+    lasting: 3,
+    reserved: 0,
+    standing: null,
+    judgments: [],
+    submissions: [],
+    waking: false,
+    reads: 0,
+    pageReads: 0,
+    ...given,
+  };
+  const activity = (): PublicActivity => ({
+    id,
+    title,
+    rewardType: "ldc",
+    participationMode: "code",
+    funding: "balance",
+    status: "active",
+    author: {
+      id: "author-e2e",
+      username: "author",
+      displayName: "小满",
+      avatarUrl: null,
+    },
+    forceDedicated: true,
+    topicUrl: null,
+    openedAt: minutesAgo(10),
+    deadlineAt: new Date(Date.now() + 86_400_000).toISOString(),
+    quantity: { mode: "pool", left: "1.00" },
+    reward: { mode: "code", totalAmount: "1.00" },
+    beforeInfo: "选人少的那边。",
+    page: { url: gameUrl, host: "game.example.com" },
+    judge: state.judge,
+  });
+  await mockSession(page, viewer);
+  await page.route("**/api/me/balance/hongbao", (route) =>
+    route.fulfill({ json: { available: false, availableMinor: 10 } }),
+  );
+  await page.route("**/api/me/notifications", (route) => {
+    state.reads += 1;
+    return route.fulfill({
+      json: {
+        availability: "ok",
+        switches: Object.fromEntries(
+          NOTICE_CATEGORIES.map((category) => [category, true]),
+        ) as NoticeSettingsView["switches"],
+        groups: { judge: false, points: false },
+        recent: [],
+        mini: {
+          ready: state.free + state.reserved,
+          free: state.free,
+          soonest: null,
+          reserved: state.reserved
+            ? [{ for: { kind: "judge", id }, count: state.reserved, title }]
+            : [],
+        },
+      } satisfies NoticeSettingsView,
+    });
+  });
+  await page.route(`**/api/activities/${id}**`, async (route) => {
+    const request = route.request();
+    const rest = new URL(request.url()).pathname.slice(
+      `/api/activities/${id}`.length,
+    );
+    if (rest === "") {
+      state.pageReads += 1;
+      return route.fulfill({ json: { activity: activity() } });
+    }
+    if (rest === "/participation")
+      return route.fulfill({
+        json: {
+          claim: null,
+          registration: null,
+          ...(state.standing ? { standing: state.standing } : {}),
+        },
+      });
+    if (rest === "/passwords")
+      return route.fulfill({
+        json: {
+          passwords: [],
+          hiddenCount: 0,
+          canSolve: false,
+        } satisfies ActivityPasswords,
+      });
+    if (rest === "/recipients")
+      return route.fulfill({
+        json: {
+          items: [],
+          nextCursor: null,
+          titles: { highestClaimIds: [], lowestClaimIds: [] },
+        },
+      });
+    if (rest === "/challengers")
+      return route.fulfill({
+        json: {
+          items: [],
+          total: 0,
+          nextCursor: null,
+        } satisfies JudgeChallengerList,
+      });
+    const own = state.judgments.filter((item) => !item.by && !item.wake);
+    if (rest === "/judgments")
+      return route.fulfill({
+        json: {
+          items: state.judgments,
+          total: state.judgments.length,
+          attempts: own.length,
+          nextCursor: null,
+        } satisfies MyJudgmentList,
+      });
+    if (rest !== "/claim")
+      return route.fulfill({ status: 404, json: { error: {} } });
+    const body = request.postDataJSON() as Submission;
+    state.submissions.push(body);
+    if (state.waking)
+      return route.fulfill({
+        status: 503,
+        json: { error: { code: "JUDGE_WAKING", message: waking } },
+      });
+    const need = state.judge.notices ?? 0;
+    if (own.length === 0 && need > 0) {
+      const usable = state.lasting + state.reserved;
+      const missing = Math.max(0, need - usable);
+      if ((body.notices ?? 0) < need || missing > 0)
+        return route.fulfill({
+          status: 409,
+          json: {
+            error: { code: "JUDGE_NOTICES", message: "要先预留微通知。" },
+            judgeNotices: {
+              need,
+              usable,
+              missing,
+            } satisfies JudgeNoticesNeeded,
+          },
+        });
+      const more = Math.max(0, need - state.reserved);
+      state.reserved += more;
+      state.free -= more;
+      state.lasting -= more;
+    }
+    await state.hold;
+    const attempt = own.length + 1;
+    const moved = { added: "0.00", pending: "0.00" };
+    state.standing = {
+      pending: "0.00",
+      settled: false,
+      view: null,
+      link: null,
+    };
+    state.judge = { ...state.judge, judged: state.judge.judged + 1 };
+    state.judgments.unshift({
+      attempt,
+      at: new Date().toISOString(),
+      input: body.input,
+      message: `记下了：${body.input}`,
+      moved: { ...moved, settled: false },
+    });
+    return route.fulfill({
+      json: {
+        result: "judged",
+        message: `记下了：${body.input}`,
+        moved,
+        view: null,
+        attemptCooldown: {
+          revision: state.submissions.length,
+          serverTime: Date.now(),
+          nextAllowedAt: Date.now() + 500,
+        },
+      } satisfies ClaimResult,
+    });
+  });
+  return state;
+}
+
+const record = (page: Page) =>
+  page.locator(".glass-pop").getByRole("region", { name: "我的记录" });
+
+/** Opens the 指令框 in this 红包 and submits. */
+async function submit(page: Page, input: string) {
+  if (!(await omniboxInput(page).isVisible()))
+    await page.locator("[data-hb-part=seal] button").click();
+  await omniboxInput(page).fill(input);
+  await page.keyboard.press("Enter");
+}
+
+/** Opens its 附带网页, allowed to submit, and hands back its frame. */
+async function openGame(page: Page) {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.context().grantPermissions(["local-network-access"]);
+  await page.addInitScript(
+    ([allowed]) => {
+      localStorage.setItem(
+        "hb.page-sites",
+        JSON.stringify(["game.example.com"]),
+      );
+      localStorage.setItem("hb.page-submit", JSON.stringify([allowed]));
+    },
+    [`${viewer.id} ${id} https://game.example.com`],
+  );
+  await page.context().route("https://game.example.com/**", (route) =>
+    route.fulfill({
+      contentType: "text/html; charset=utf-8",
+      body: `<!doctype html><title>少数决</title><h1>少数决</h1><script src="${new URL(page.url()).origin}/sdk/v1.js"></script>`,
+    }),
+  );
+  await openApp(page, path);
+  await page.locator("#page-button").click();
+  await expect(
+    page
+      .frameLocator("iframe[title='game.example.com 的网页']")
+      .getByRole("heading", { name: title }),
+  ).toBeVisible();
+  const frame = page.frame({ url: gameUrl });
+  if (!frame) throw new Error("GAME_FRAME_MISSING");
+  await frame.waitForFunction(() => "hb" in window);
+  type Hb = {
+    submit(input: string): Promise<unknown>;
+    mine(): Promise<unknown>;
+  };
+  return {
+    submit: (input: string) =>
+      frame.evaluate(
+        (text) => (window as unknown as { hb: Hb }).hb.submit(text),
+        input,
+      ),
+    mine: () =>
+      frame.evaluate(() => (window as unknown as { hb: Hb }).hb.mine()),
+  };
+}
+
+test.describe("判定器微通知", () => {
+  test("够：先说要预留几条；提交后弹窗点一次就预留并提交，同一次提交；之后再提交不再问", async ({
+    page,
+  }) => {
+    let release = () => {};
+    const state = await mockWakeHongbao(page, {
+      hold: new Promise<void>((resolve) => {
+        release = resolve;
+      }),
+    });
+    await openApp(page, path);
+    const before = page.locator("[data-hb-part=judge-notices]");
+    await expect(before).toHaveText(said);
+    await submit(page, "左");
+    const dialog = page.getByRole("dialog", { name: "预留 2 条微通知" });
+    await expect(dialog).toContainText(`${said}。`);
+    await expect(dialog).toContainText("你有 3 条能用。");
+    // Nothing is judged while they are asked: it waits in the box.
+    expect(state.submissions).toHaveLength(1);
+    expect(state.submissions[0]).not.toHaveProperty("notices");
+    await expect(omniboxInput(page)).toHaveValue("左");
+    await expect(record(page)).toHaveCount(0);
+    await dialog.getByRole("button", { name: "预留 2 条并提交" }).click();
+    const sending = dialog.getByRole("button", { name: "正在提交…" });
+    await expect(sending).toHaveAttribute("aria-disabled", "true");
+    await sending.click({ force: true });
+    release();
+    await expect(dialog).toBeHidden();
+    await expect(record(page)).toContainText("记下了：左");
+    await expect(omniboxInput(page)).toHaveValue("");
+    expect(state.submissions).toHaveLength(2);
+    expect(state.submissions[1]).toEqual({
+      ...state.submissions[0],
+      notices: 2,
+    });
+    expect(state.reserved).toBe(2);
+    // Once judged, neither said nor asked.
+    await expect(before).toHaveCount(0);
+    await page.waitForTimeout(600);
+    await submit(page, "右");
+    await expect(record(page)).toContainText("记下了：右");
+    await expect(dialog).toBeHidden();
+    expect(state.submissions).toHaveLength(3);
+  });
+
+  test("不够：只能去小程序增加，加一条数一条，够了自己预留并提交", async ({
+    page,
+  }) => {
+    // One of the two they have is too close to its end for this.
+    const state = await mockWakeHongbao(page, {
+      free: 1,
+      lasting: 0,
+    });
+    await openApp(page, path);
+    await submit(page, "左");
+    const dialog = page.getByRole("dialog", { name: /还差 \d 条微通知/ });
+    await expect(dialog).toHaveAccessibleName("还差 2 条微通知");
+    await expect(dialog).toContainText("不够就不能参加。");
+    await expect(dialog).toContainText("点同意，加够 2 条。");
+    await expect(dialog).toContainText("你可用的有 1 条快到期了，这次用不上。");
+    await expect(dialog.getByRole("button")).toHaveText(["取消"]);
+    await expect(
+      dialog.getByRole("link", { name: "去小程序增加" }),
+    ).toHaveAttribute(
+      "href",
+      `https://linux.do/apps/01a19ba5-b9d2-766f-9fb9-b7eddc10e0c7?embed_mode=true&hb=${id}&page=notice&for=judge&n=2`,
+    );
+    const back = () =>
+      page.evaluate(() => window.dispatchEvent(new Event("focus")));
+    state.free += 1;
+    state.lasting += 1;
+    await back();
+    await expect(dialog).toHaveAccessibleName("还差 1 条微通知");
+    expect(state.submissions).toHaveLength(1);
+    // The next on a phone beside this page: read while it is in sight.
+    state.free += 1;
+    state.lasting += 1;
+    await expect(dialog).toBeHidden({ timeout: 15_000 });
+    await expect(record(page)).toContainText("记下了：左");
+    expect(state.submissions).toHaveLength(2);
+    expect(state.submissions[1]).toEqual({
+      ...state.submissions[0],
+      notices: 2,
+    });
+  });
+
+  test("关掉：没有提交，输入还在；再提交再问", async ({ page }) => {
+    const state = await mockWakeHongbao(page);
+    await openApp(page, path);
+    await submit(page, "左");
+    const dialog = page.getByRole("dialog", { name: "预留 2 条微通知" });
+    await dialog.getByRole("button", { name: "取消" }).click();
+    await expect(dialog).toBeHidden();
+    await expect(omniboxInput(page)).toHaveValue("左");
+    await expect(
+      page.getByText("没有预留微通知，这次没有提交。").first(),
+    ).toBeVisible();
+    expect(state.judgments).toEqual([]);
+    expect(state.reserved).toBe(0);
+    // Pressed again, it is asked again; Esc closes it the same way.
+    await omniboxInput(page).focus();
+    await page.keyboard.press("Enter");
+    await expect(dialog).toBeVisible();
+    await page.keyboard.press("Escape");
+    await expect(dialog).toBeHidden();
+    await expect(omniboxInput(page)).toHaveValue("左");
+    expect(state.judgments).toEqual([]);
+    expect(state.submissions.every((sent) => !sent.notices)).toBe(true);
+  });
+
+  test("已经替这个红包预留过：不再问，直接提交", async ({ page }) => {
+    const state = await mockWakeHongbao(page, {
+      free: 0,
+      lasting: 0,
+      reserved: 2,
+    });
+    await openApp(page, path);
+    await submit(page, "左");
+    await expect(record(page)).toContainText("记下了：左");
+    await expect(page.getByRole("dialog", { name: /微通知/ })).toHaveCount(0);
+    expect(state.submissions.map(({ notices }) => notices)).toEqual([
+      undefined,
+      2,
+    ]);
+  });
+
+  test("判定器没要微通知：红包页不说，提交不问", async ({ page }) => {
+    const state = await mockWakeHongbao(page);
+    state.judge = { ...state.judge, notices: undefined, wakeAt: undefined };
+    await openApp(page, path);
+    await submit(page, "左");
+    await expect(record(page)).toContainText("记下了：左");
+    await expect(page.getByText(/预留/)).toHaveCount(0);
+    await expect(page.getByText(/到点/)).toHaveCount(0);
+    expect(state.submissions).toHaveLength(1);
+    expect(state.reads).toBe(0);
+  });
+
+  test("附带网页：关掉时 hb.submit() 拿到 notices，预留了就判定；到点执行时是 try_later 和原因", async ({
+    page,
+  }) => {
+    const state = await mockWakeHongbao(page);
+    state.judgments.push({
+      attempt: 1,
+      at: minutesAgo(1),
+      wake: true,
+      message: "第 1 轮揭晓：你留下了",
+    });
+    const game = await openGame(page);
+    const dialog = page.getByRole("dialog", { name: "预留 2 条微通知" });
+    const closed = game.submit("左");
+    await dialog.getByRole("button", { name: "取消" }).click();
+    expect(await closed).toEqual({ judged: false, reason: "notices" });
+    expect(state.reserved).toBe(0);
+
+    state.waking = true;
+    expect(await game.submit("左")).toEqual({
+      judged: false,
+      reason: "try_later",
+      message: waking,
+    });
+    state.waking = false;
+
+    const judged = game.submit("左");
+    await dialog.getByRole("button", { name: "预留 2 条并提交" }).click();
+    expect(await judged).toMatchObject({ judged: true, reply: "记下了：左" });
+    await expect(dialog).toBeHidden();
+    // 到点执行 among hb.mine(): nobody's submission.
+    expect(await game.mine()).toMatchObject({
+      total: 2,
+      items: [
+        { n: 1, input: "左" },
+        { n: 1, wake: true, claimed: false, reply: "第 1 轮揭晓：你留下了" },
+      ],
+    });
+  });
+
+  test("通知页：替判定器预留的写着是哪个红包的到点通知，能取消预留", async ({
+    page,
+  }) => {
+    await mockWakeHongbao(page, { free: 3, reserved: 4 });
+    await openApp(page, "/notifications");
+    const row = page.getByRole("listitem").filter({ hasText: title });
+    await expect(row).toContainText("“少数决”到点通知");
+    await expect(row).toContainText("4 条");
+    await expect(row.getByRole("button", { name: /取消预留/ })).toBeVisible();
+  });
+
+  test("手机宽度：弹窗在屏幕里，字和按钮都放得下", async ({ page }) => {
+    await page.setViewportSize({ width: 360, height: 640 });
+    await mockWakeHongbao(page, { free: 0, lasting: 0 });
+    await openApp(page, path);
+    await submit(page, "左");
+    const dialog = page.getByRole("dialog", { name: "还差 2 条微通知" });
+    await expect(dialog).toBeVisible();
+    const link = dialog.getByRole("link", { name: "去小程序增加" });
+    await expect(link).toBeInViewport({ ratio: 1 });
+    await expect(dialog.getByRole("button", { name: "取消" })).toBeInViewport({
+      ratio: 1,
+    });
+    expect(
+      await dialog.evaluate((node) => node.scrollWidth <= node.clientWidth),
+    ).toBe(true);
+  });
+});
+
+test.describe("到点执行", () => {
+  test("正在揭晓时提交：说稍后再试，输入还在，没有要确认的提交", async ({
+    page,
+  }) => {
+    const state = await mockWakeHongbao(page, { waking: true });
+    await openApp(page, path);
+    await submit(page, "左");
+    await expect(page.getByText(waking).first()).toBeVisible();
+    await expect(omniboxInput(page)).toHaveValue("左");
+    state.waking = false;
+    await page.keyboard.press("Enter");
+    await expect(
+      page.getByRole("dialog", { name: "预留 2 条微通知" }),
+    ).toBeVisible();
+    // A new submission: the first is known not to have been judged.
+    expect(state.submissions[1]?.submissionId).not.toBe(
+      state.submissions[0]?.submissionId,
+    );
+  });
+
+  test("红包状态里写下次到点，过了时间说正在揭晓，跑完换成下一次；我的记录里到点执行是一行", async ({
+    page,
+  }) => {
+    await page.clock.install();
+    const state = await mockWakeHongbao(page);
+    const soon = new Date(Date.now() + 55_000).toISOString();
+    state.judge = { ...state.judge, wakeAt: soon };
+    state.standing = {
+      pending: "0.30",
+      settled: false,
+      view: null,
+      link: null,
+    };
+    state.judgments = [
+      {
+        attempt: 2,
+        at: minutesAgo(1),
+        wake: true,
+        message: "第 2 轮揭晓：你留下了",
+        moved: { added: "0.30", pending: "0.30", settled: false },
+      },
+      { attempt: 1, at: minutesAgo(3), wake: true, message: "别忘了选" },
+      {
+        attempt: 1,
+        at: minutesAgo(5),
+        input: "左",
+        moved: { added: "0.00", pending: "0.00", settled: false },
+      },
+    ];
+    await openApp(page, path);
+    const board = page.locator("[data-hb-part=judge-board]");
+    await expect(board).toContainText("红包状态");
+    await expect(board).toContainText(/下次到点 .+ · 还有 00:00:\d\d/);
+    const rows = page
+      .locator("[data-hb-part=my-judgments]")
+      .getByRole("listitem");
+    await expect(rows.nth(0)).toContainText("到点执行 · 第 2 次");
+    await expect(rows.nth(0)).toContainText("+0.30 → 0.30");
+    await expect(rows.nth(0)).toContainText("第 2 轮揭晓：你留下了");
+    await expect(rows.nth(1)).toContainText("到点执行 · 第 1 次");
+    await expect(rows.nth(1)).toContainText("金额没变");
+    await expect(rows.nth(2)).toContainText("左");
+    // Someone judged before is not told of what a first submission takes.
+    await expect(page.getByText(said)).toHaveCount(0);
+
+    await page.clock.fastForward(56_000);
+    await expect(board).toContainText("已到点，正在揭晓…");
+    state.judge = {
+      ...state.judge,
+      wakeAt: new Date(Date.now() + 2 * 86_400_000).toISOString(),
+    };
+    await page.clock.fastForward(31_000);
+    await expect(board).toContainText(/下次到点 .+ · 还有 1天/);
+  });
+
+  test("实时推送开着的页面，过了时间自己读一次下次什么时候", async ({
+    page,
+  }) => {
+    await page.routeWebSocket(/\/api\/activities\/[^/]+\/live$/, (ws) => {
+      ws.onMessage((message) => {
+        if (message === "ping") ws.send("pong");
+      });
+    });
+    const state = await mockWakeHongbao(page);
+    state.judge = {
+      ...state.judge,
+      wakeAt: new Date(Date.now() + 12_000).toISOString(),
+    };
+    await openApp(page, path);
+    const board = page.locator("[data-hb-part=judge-board]");
+    await expect(board).toContainText("下次到点");
+    const before = state.pageReads;
+    state.judge = {
+      ...state.judge,
+      wakeAt: new Date(Date.now() + 2 * 86_400_000).toISOString(),
+    };
+    await expect(board).toContainText(/还有 1天/, { timeout: 25_000 });
+    expect(state.pageReads).toBe(before + 1);
+  });
+
+  test("暂停领取时不写下次到点", async ({ page }) => {
+    const state = await mockWakeHongbao(page);
+    await openApp(page, path);
+    const board = page.locator("[data-hb-part=judge-board]");
+    await expect(board).toContainText("下次到点");
+    state.judge = { ...state.judge, paused: true };
+    await expect(board).toBeHidden({ timeout: 15_000 });
+  });
+});
