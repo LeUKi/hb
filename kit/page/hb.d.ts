@@ -41,7 +41,8 @@ export interface HbHongbao {
   sender: { name: string; avatar: string | null };
   /**
    * 代码判定红包现在公开的参数（key → 值），同红包页代码一节列出的：结束后公开的
-   * 结束后才有，密钥永远没有；没有参数时是 {}。地址参数是规范后的地址，以 / 结尾。
+   * 结束后才有，判定器先公开几行的表格和列表（reveal）只有那几行，密钥永远没有；
+   * 没有参数时是 {}。地址参数是规范后的地址，以 / 结尾。
    * 只用来显示：后端要用的从红包信息接口读，网页交上去的能被改
    */
   params: Record<string, unknown>;

@@ -58,7 +58,7 @@
 
 - 慢的事（调 AI、处理图片）放在网页传给后端时做，判定只查一下结果：判定最多等 15 秒，人多时排队。
 - 后端存的结果带红包编号和玩家（令牌的 `sub`），判定器核对得上才发；用过的结果编号记在 `player.state`，同一个结果不能领两次。
-- 后端用到的玩法参数（题目、次数上限）从红包信息接口读，不让网页交：一个红包的参数开放后不变，按红包编号缓存就行。
+- 后端用到的玩法参数（题目、次数上限）从红包信息接口读，不让网页交：一个红包的参数开放后不变，按红包编号缓存就行（用 `reveal` 先公开几行的，那张表会越来越长）。
 - 作者大家共用的后端核对令牌的 `judge` 是自己的判定器：不核对，别人写一个判定器指向你的网页和后端，花的是你的钱。
 - 后端挂了，判定器要接住，回一句话、不加钱。
 - 发红包的人要做的越少越好：作者的后端够用就别让他部署；要他部署时，只让他设一项（`OWNER_ID`），步骤写进地址参数的 `guide`。
@@ -284,7 +284,7 @@ export async function judge(submission) {
   - `switch`：开关，`true` 或 `false`
   - `choice`：选一个，`options` 是 2–20 个 `{ value, label, hint, set }`，值是 `value`。选项联动：`set` 是选了这一项时把别的参数改成的值（写法同 `default`，金额是整数分），比如难度选“简单”就 `set: { bombs: 3, max: 50 }`，发红包的人之后还能改；`hint` 是选了这一项时下面显示的说明（最多 60 个字），代替这个参数自己的 `hint`。默认选中的那一项改的值，要和那个参数自己的 `default` 一样（或者那个参数不写 `default`）
   - `list`：一行一个的文字，`minItems`、`maxItems`（最多 100）、`maxLength`（每项最多几个字，最多 200）
-  - `table`：每行几格，`columns` 是 1–6 列 `{ key, label, type, required }`，`type` 是 `text`、`integer`、`money`（带各自的限制）或 `time`（一张表最多一列），`minRows`、`maxRows`（最多 100）。三列以上或者有时间列的，表单上一行画成一张卡片，标题是这个参数的 `label` 加序号（“回合 1”），`label` 按这个写。`default` 里的格子可以是 `null`（必填的列也行），填写和开放时才要求填满：`default: Array(4).fill({ at: null, question: null, a: null, b: null })` 就是默认给 4 张空卡片
+  - `table`：每行几格，`columns` 是 1–8 列 `{ key, label, type, required }`，`type` 是 `text`、`textarea`（能换行的长文字，不写 `maxLength` 最多 200 个字，最多能写到 1000）、`integer`、`money`（带各自的限制）或 `time`（一张表最多一列），`minRows`、`maxRows`（最多 100）。三列以上或者有时间列的，表单上一行画成一张卡片，标题是这个参数的 `label` 加序号（“回合 1”），`label` 按这个写。`default` 里的格子可以是 `null`（必填的列也行），填写和开放时才要求填满：`default: Array(4).fill({ at: null, question: null, a: null, b: null })` 就是默认给 4 张空卡片
   - `key`：密钥（比如 AI 服务的），见下面“密钥”
   - `url`：地址，发红包的人填一个 https 地址（比如他自己部署的服务）。规则同 `network` 的地址；代码收到的以 `/` 结尾（填 `https://a.workers.dev` 收到 `https://a.workers.dev/`），用 `new URL("api/x", params.server)` 拼。公开，开放后不能改。最多 3 项，不能写 `default` 和 `revealAtEnd`。写进 `network`（`{ param: key }`）判定器才能请求它；密钥的 `to`、`meta.page` 也能指向它。
 - 网站按声明校验，代码收到的都是对的：文字去掉了首尾空白；没填的选填项，开关是 `false`，列表和表格是 `[]`，其他是 `null`。整份最大 16 KB。
@@ -293,12 +293,12 @@ export async function judge(submission) {
   | | 代码读得到 | 红包进行中 | 结束后 | 用来放 |
   | --- | --- | --- | --- | --- |
   | 普通参数 | 能 | 公开 | 公开 | 范围、次数 |
-  | `revealAtEnd: true` | 能 | 不公开，只公布参数封存值 | 公开，能核对没换过 | 答案、谜底 |
+  | `revealAtEnd: true` | 能 | 不公开，只公布参数封存值；表格和列表能一行行先公开（`reveal`） | 公开，能核对没换过 | 答案、谜底、每一轮的题目 |
   | `type: "key"` | 不能 | 不公开 | 不公开，结束后删除 | AI 等服务的密钥 |
 
   公开的参数：附带网页从 `hb.ready()` 的 `hongbao.params` 读（只用来显示），后端从红包信息接口读（见“后端认人和读红包”）。
 
-- 结束后公开（`revealAtEnd: true`；旧写法 `secret: true` 同样认）：开放时只公布参数封存值，结束后和代码、种子一起公开。回复里会不会透露它，要看代码怎么写。
+- 结束后公开（`revealAtEnd: true`；旧写法 `secret: true` 同样认）：开放时只公布参数封存值，结束后和代码、种子一起公开。回复里会不会透露它，要看代码怎么写。表格和列表能提前公开前几行，见“先公开几行”。
 - 密钥（`type: "key"`）：`{ key, label, hint, type: "key", to, header, prefix, required }`。发红包的人自己填，代码读不到（`submission.params` 里没有它），代码请求 `to` 开头的地址时，网站把它加进请求头 `header`（默认 `Authorization`），值是 `prefix`（默认 `"Bearer "`）加密钥；Anthropic 这类写 `header: "x-api-key", prefix: ""`。`to` 要在 `network` 里；`to` 写 `{ param: "server" }` 就只发给发红包的人在地址参数 `server` 填的地址（`network` 里也要有 `{ param: "server" }`）。最多 3 项，不能写 `default` 和 `revealAtEnd`。领的人每提交一次就可能调一次服务，费用从发红包的人的密钥扣：限制每人能试几次，提醒他在服务商那边设消费上限。本地 `--live` 时密钥从 judge.js 旁边的 `keys.local.json`（`{ "ai": "sk-…" }`，不提交）读；`npm test` 用不到密钥。会联网的判定器里有文字参数像密钥（名字里有 key、token、密钥这类字样），`npm run check` 会提醒改用 `type: "key"`。
 - 看情况显示：参数可以写 `when: { param: "mode", is: ["fixed"] }`，前面一项“选一个”选的是 `is` 里的值时才显示这一项（跟着开关写 `is: true` 或 `false`）。藏起来的项不用填，代码收到 `null`，红包页也不列。用在两种做法二选一时：一个“选一个”当切换器，下面各放各的项，比如“奖励怎么定：按奖池分 / 自己定价”，按奖池分时显示“预计人数”，自己定价时显示“每份多少”。`param` 要写在这一项前面；密钥和地址不能写 `when`。
 - `export function explain(params, hongbao)`（可选）：发红包的人边填边看的说明，把要他自己算的写成算好的数。改了参数网站就问一次（打字停一下再问），返回 `{ hints, warnings, summary }`，都可以不写：`hints` 是参数的 key 对一句话，代替那一项写死的 `hint`（“每份约 0.35 LDC，大约够 17 人”）；`warnings` 是那一项下面的黄字提醒，不拦，能照样发（“价定得高，一局会很快结束”）；`summary` 是参数下面最多 3 行总结。每句最多 60 个字。`hongbao` 同 `check`，金额按 `hongbao.step` 写（三方积分红包按积分的单位）。不能联网，`Math.random()` 每次都一样；要拦住的写在 `check` 里。`npm run check` 用默认参数跑一次，把它算的写在参数表单预览下面。
@@ -311,10 +311,10 @@ export async function judge(submission) {
 
 让所有人看到红包现在是什么样，比如安全区间、刮开了哪些格子、谁猜了什么。秘密照旧放在 `state` 里，只有代码看得到。
 
-- `view`：公开数据 `{ summary, data }`，所有人都看得到，游客也是。`summary` 是一句话，最多 200 个字，网站显示在红包页的“红包状态”里；`data` 是任意 JSON，最大 16 KB、最多嵌套 100 层，给附带网页用。写了就整个换掉，不写不变，`null` 是清空。放进 `view` 的就是公开的：保密参数的值出现在里面，`npm run check` 会提醒。
+- `view`：公开数据 `{ summary, data }`，所有人都看得到，游客也是。`summary` 是一句话，最多 200 个字，网站显示在红包页的“红包状态”里；`data` 是任意 JSON，最大 16 KB、最多嵌套 100 层，给附带网页用。写了就整个换掉，不写不变，`null` 是清空。放进 `view` 的就是公开的：保密参数的值出现在里面，`npm run check` 会提醒（已经用 `reveal` 公开的行不算）。
 - `announce`：一条动态，纯文字，最多 100 个字，每次判定最多一条。显示在红包页的“动态”里，最新的在上面；网站在前面写上判定的人的头像和昵称，代码冒充不了别人，所以不用再写他是谁；要写到别人时写昵称。
 - `end`：`true` 就在这次判定后结束红包：这次照常加减、结算，然后还没结算的人一起结算，没发出的照提前结束退回。红包页写“判定器结束了这个红包”。出错、超时的判定不算。
-- `export function setup(params, hongbao, tools)`（可选）：开放时跑一次，返回 `{ state, view }`，是最开始的共用 state 和公开数据；不写就是 state 为 `null`、没有公开数据。`hongbao` 同 `check` 的，`openedAt`、`endsAt` 是真正开放和截止的时间；还能返回 `wakeAt`、`notices`，见下一节。里面的 `Math.random()` 来自开放时封存的种子，结束后 `npm run replay` 能核对；不能联网。出错红包就开放不了。
+- `export function setup(params, hongbao, tools)`（可选）：开放时跑一次，返回 `{ state, view }`，是最开始的共用 state 和公开数据；不写就是 state 为 `null`、没有公开数据。`hongbao` 同 `check` 的，`openedAt`、`endsAt` 是真正开放和截止的时间；还能返回 `wakeAt`、`notices`、`reveal`，见下一节。里面的 `Math.random()` 来自开放时封存的种子，结束后 `npm run replay` 能核对；不能联网。出错红包就开放不了。
 
 ```js
 // 数字炸弹：1–100 里藏一个炸弹，大家轮流猜，踩中的拿走整个奖池，红包结束。
@@ -393,11 +393,18 @@ export function wake({ state: { round }, now, hongbao, players }, tools) {
 
 - 到了定好的时间网站跑一次，没有人提交也跑。时间由 `setup()` 或上一次 `wake()` 返回的 `wakeAt`（毫秒）定，`judge()` 里不能定；同时只有一次等着，不写就没有下一次。离现在不到 1 分钟的，1 分钟后跑；晚于截止前 1 分钟的，截止前 1 分钟跑；离截止已经不到 2 分钟的不跑了。写了 `wakeAt` 就要导出 `wake`，不然测试不通过。
 - 收到 `{ state, params, now, hongbao, players }`：`state`、`params`、`hongbao` 同 `submission` 的；`players` 是判定过、还没结算的人，按第一次被判定的先后，每人 `{ id, username, pending, state }`，`state` 是他的 `player.state`。`now` 是真正开始跑的时间，可能比定的晚（网站停过机）：下一次从 `now` 算起，每一轮就都有那么长。
-- 返回 `{ state, view, others, wakeAt, notices, end }`，都可以不写。`state`、`view`、`end` 同 `judge()` 的；`others` 每项 `{ id, add, message, notify }`，只能写 `players` 里的人，每人最多一项，一次最多 500 项，`message` 最多 200 个字。人可能更多的玩法，在 `judge()` 里数着人数，满了不收新人。
+- 返回 `{ state, view, others, wakeAt, notices, reveal, end }`，都可以不写。`state`、`view`、`end` 同 `judge()` 的；`others` 每项 `{ id, add, message, notify }`，只能写 `players` 里的人，每人最多一项，一次最多 500 项，`message` 最多 200 个字。人可能更多的玩法，在 `judge()` 里数着人数，满了不收新人。
 - `tools` 同 `judge()` 的，只是没有 `userRandom`（`setup()` 也拿得到）；随机数来自封存的种子，能重放。`wake()` 里不能联网。
 - **每个人选了什么，放在他自己的 `player.state` 里，连同是第几轮**：`wake()` 从 `players` 读得到，改不了，也不用清空，按轮数认出哪些是这一轮的。共用的 `state` 只放第几轮、几个人押了：它最大 64 KB，放不下几百个人的选择。
 - **揭晓了没有、第几轮、下一次什么时候，都由 `wake()` 写进 `view`**：网页拿 `view.data` 里的时间和 `hb.now()` 倒数，数到 0 写“正在揭晓”，等 `hb.on("view")` 收到新的再换，不要按 `endsAt` 或者自己的倒计时猜。到点以后才来的提交，网站先跑完 `wake()` 再判定，代码不用自己比时间。
 - 抛错、返回不对，红包马上暂停领取；超时的会再试几次，还不行也暂停。
+
+**先公开几行：`reveal`**
+
+- `setup()`、`wake()` 返回 `reveal: { rounds: 2 }`：结束后公开（`revealAtEnd: true`）的表格或列表 `rounds`，现在就公开前 2 行。每一轮的题目、背景故事、选项写在一张表里，一轮一行，到那一轮才给大家看，就用它：`setup()` 写 1，`wake()` 每次多写 1。
+- 公开的行列在红包页的参数里，网页从 `hb.ready()` 的 `hongbao.params.rounds` 读，是只有前几行的数组，多公开了 `hb.on("hongbao")` 会收到；晚来的人也能往回翻。后面的行照旧保密，结束后公开全部。
+- 只能越来越多：不写不变，比上次少的不算，超过行数就是全部。只能写结束后公开的表格和列表，写别的参数算返回不对。`judge()` 里不能写。
+- **不要把这些文字抄进 `view`**：`view.data` 只有 16 KB，几轮的背景故事就满了，而且写一次就整份重存、重推一遍。`view.data` 里写现在是第几轮、几点揭晓，题目网页按第几轮去 `params` 里取；`summary` 写一句当前的题目没关系。
 
 **微通知：`notices` 和 `notify`**
 
@@ -469,7 +476,7 @@ export function wake({ state: { round }, now, hongbao, players }, tools) {
 
 网页里加 `<script src="https://hb.lafi.sh/sdk/v1.js"></script>`，就有全局的 `hb`。每个方法的返回和每种原因写在 `page/hb.d.ts`。
 
-- `await hb.ready()`：`{ hongbao, viewer, theme }`。`hongbao` 有 `id`、`title`、`status`（`draft`、`active`、`ended`）、`unclaimed`（奖池还剩多少，比如 `"12.50"`）、`pool`（总奖池，含加注的）、`raised`（其中加注来的）、`unit`、`step`、`points`（同红包信息的）、`judged`、`params`（现在公开的参数，同红包页代码一节列出的；结束后公开的结束后才有，密钥永远没有；只用来显示，后端要用的从红包信息接口读）、`sender`（发红包的人，`{ name, avatar }`：昵称和头像地址，没有头像时 `avatar` 是 `null`）等；`viewer` 是 `{ signedIn: true, name, avatar }` 或 `{ signedIn: false }`，只有昵称和头像；`param` 是红包页链接后面 `?p=` 的值，没有时 `null`，只用来显示（提交时红包站把它交给代码，见“链接参数”）。单独打开网页时它会报错。
+- `await hb.ready()`：`{ hongbao, viewer, theme }`。`hongbao` 有 `id`、`title`、`status`（`draft`、`active`、`ended`）、`unclaimed`（奖池还剩多少，比如 `"12.50"`）、`pool`（总奖池，含加注的）、`raised`（其中加注来的）、`unit`、`step`、`points`（同红包信息的）、`judged`、`params`（现在公开的参数，同红包页代码一节列出的；结束后公开的结束后才有，代码用 `reveal` 先公开的有那几行，密钥永远没有；只用来显示，后端要用的从红包信息接口读）、`sender`（发红包的人，`{ name, avatar }`：昵称和头像地址，没有头像时 `avatar` 是 `null`）等；`viewer` 是 `{ signedIn: true, name, avatar }` 或 `{ signedIn: false }`，只有昵称和头像；`param` 是红包页链接后面 `?p=` 的值，没有时 `null`，只用来显示（提交时红包站把它交给代码，见“链接参数”）。单独打开网页时它会报错。
 - `await hb.view()`：公开数据 `{ summary, data, at }`，没有时 `null`。`hb.on("view" | "hongbao" | "announce" | "me" | "myView", fn)` 订阅变化，返回取消订阅的函数；`announce` 每次一条 `{ n, at, user: { name, avatar }, text }`。
 - `await hb.submit(input)`：替看的人提交一次，同一个红包第一次会先问他（和 `hb.identity()` 一起问）。判定了是 `{ judged: true, claimed, amount, unit, reply, added, pending, settled }`，这时 `hb.me()` 和 `hb.myView()` 已经是这次判定之后的，接着读就行；没判定是 `{ judged: false, reason, seconds, message }`，给玩的人看的话由网页自己写。
 - `await hb.fill(text)`：把内容填进指令框（换掉里面原来打的字），不提交，按提交的是看的人自己；所有红包都能用，直接领的红包没有指令框，回 `no_input`。
@@ -615,14 +622,14 @@ export async function claimsOf(request, kind) {
 - `status`：`active` 或 `ended`（到截止、奖池占满、提前结束、站长停用都是 `ended`）。草稿只有 `id`、`status`（`draft`）、`sender`、`page`、`pageAt`（后三样 2026-12-24 起有）：参数还会改，不给。没有这个红包是 404。
 - `paused`：判定器连续出错 5 次，领取暂停，这时判定器不判。红包作者的 LDC 商户余额不足时领取也会暂停，这里仍是 `false`：开局前网页先看 `hb.me()`，`why` 是 `paused` 就不要开局。
 - `judge`：判定器和第几版，没有判定器时是 `null`；`fingerprint`：代码指纹（同红包页上的），不是代码判定时是 `null`。
-- `params`：现在公开的参数，同 `hongbao.params`：结束后公开的结束以后才有，密钥永远没有。
+- `params`：现在公开的参数，同 `hongbao.params`：结束后公开的结束以后才有（代码用 `reveal` 先公开的有那几行），密钥永远没有。
 - `unit`（`LDC`，🐟额红包是 `🐟`，三方积分红包是积分的单位）、`step`（最小单位，LDC 和🐟是 `"0.01"`）、`points`（三方积分的名称、单位和发行方的域名，别的红包是 `null`）、`pool`（总奖池，含加注的）、`raised`（其中加注来的；2026-12-20 起有，红包没公开数量时是 `null`）、`unclaimed`（奖池还剩，第五版以前的红包是 `null`），金额按最小单位的小数位写（`"100.00"`，整数积分是 `"100"`）；`units` 是这几个数有多少个最小单位，判定器和凭证用的就是它。后端要按奖池做预算时读这里，不信网页交来的。
 - `raises`：最近 20 笔加注，早的在前：`{ "n": 1, "username": "someone", "amount": "5.00", "units": 500, "at": "…" }`，`n` 是第几笔，从 1 起，不会重复。红包没公开数量时 `amount`、`units` 是 `null`。`null` 是这个红包不能加注（不是🐟额红包，或者判定器没声明 `meta.raise`），开放后不会变；能加注、还没人加过是 `[]`。它给后端用来说“谁加注了多少”，加了多少以 `units.pool` 为准。
 - `openedAt`、`deadlineAt`：开放和截止时间，ISO 8601，精确到毫秒（没有截止时间是 `null`）。`openedAt` 解析成毫秒，就是判定器拿到的 `submission.hongbao.openedAt`：后端签名、交给判定器核对的东西带上它，就绑在了这个红包上，拿到别的红包用不了。
 - `page`：红包带的附带网页的地址（2026-12-24 起有），没有或被停用时是 `null`。每个红包一个地址的网页（比如 `/r/<编号>`），后端用它核对是哪一个：打开网页的人报来的地址能改，不能信。别人的红包也能填同一个地址，只凭地址认不出是谁的红包：不能凭它把只该让发红包的人看到的东西（比如口令）给出去。红包没开放时，拿到链接的人就看得到地址，能抄进自己的红包抢先开放。一个地址只给一个红包用的话，几个红包都带着它时，`pageAt` 最早的是原来那个。
 - `pageAt`：填上这个网页地址的时间（2026-12-24 起有），没有网页或以前存的是 `null`。
 - `scope`：领取范围（2026-11-07 起有），没有范围（谁都能领）是 `null`：`levels` 是能领的信任等级，`users` 是指定的人（现在的用户名）；两样有一样对得上就能领。范围以外的人提交了也不判、领不到；后端要在认人时就拦下他们：令牌里的 `level` 在 `levels` 里，或者 `username`（不分大小写）在 `users` 里才行，不然积分、名额、奖池预算都被白白占掉。网页那边先看 `hb.me()`：`open` 是 `false`、`why` 是 `not_in_scope` 时直接告诉他，不让他开始玩。发红包的人还可以设黑名单，它不公开，不在红包信息里。名单里的人拿不到新的 `hb.identity()` 令牌（在这个红包里参加过的除外），提交也不判。玩到一半才被加进名单的人，手里的令牌到期以前还能用，已经连上的服务也不会知道：每开一局让网页重新要一次令牌。
-- 参数和 `page` 开放后到结束前就不变了，按红包编号缓存；`status`、`paused` 和能加注的红包的 `pool` 几十秒读一次就够。读不到时先用上次的；从没读到过就拒绝这一次，回一句“稍后再试”。
+- 参数和 `page` 开放后到结束前就不变了，按红包编号缓存（只有 `reveal` 的那张表会多出几行，几十秒读一次）；`status`、`paused` 和能加注的红包的 `pool` 几十秒读一次就够。读不到时先用上次的；从没读到过就拒绝这一次，回一句“稍后再试”。
 - `status` 不是 `active` 或者 `paused` 时，别再做花钱的事（比如调 AI）：判定器这时不判，做了也白做。已经存下的结果照样能查。
 
 ```js
@@ -1127,8 +1134,9 @@ export async function judge(submission, tools) {
 | `players` | 前面已经玩过、还没结算的人：名字对应 `{ "pending", "state", "view", "param" }`，比如 `{ "小明": { "pending": 50, "state": { "tries": 2 } } }`；这次提交的人也可以在里面（单次测试按 `user.username`，默认 tester） | 没有 |
 | `param` | 这次提交的 `submission.param`（他从带 `?p=` 的链接打开），1–64 个字母、数字、`-` 或 `_`；多步场景写在每一步上 | null |
 | `state` | 代码之前存的共用状态 | null |
-| `setup` | 写 `true` 就从刚开放开始，先跑 `setup()`，`state`、公开数据、第一次到点的时间都是它返回的；这时不写 `state`、`wakeAt`、`claims`、`players` | 不跑 |
+| `setup` | 写 `true` 就从刚开放开始，先跑 `setup()`，`state`、公开数据、第一次到点的时间、先公开的行都是它返回的；这时不写 `state`、`wakeAt`、`reveal`、`claims`、`players` | 不跑 |
 | `wakeAt` | 只用在多步场景：之前定下的到点执行的时间，和 `state` 一起写 | 没有在等的 |
+| `reveal` | 之前已经公开到第几行，比如 `{ "rounds": 1 }`，和 `state` 一起写 | 都没公开 |
 | `seed` | 种子（64 位小写十六进制） | 固定的测试种子 |
 
 剩余奖池、奖池里还没被占的和兼容旧代码的几项（`remaining`、`unclaimed`、`remainingCount`、`share`）由 `claims` 和 `players` 推出来，不能直接写。
@@ -1160,7 +1168,7 @@ export async function judge(submission, tools) {
 - 每一步 `{ "who", "input", "expect" }`，可选 `level`（默认 2）、`at`（默认上一步往后 1 分钟，第一步是 `now`；要按先后写）、`param`（这一步的 `submission.param`）和 `fetch`（这一步的请求拿到的返回，见下）。
 - 同一个 `who` 是同一个人（`username` 就是它，`id` 按第一次出现的先后从 10001 编，`players` 里的人先编）。共用的状态、每个人的待结算和状态、已经结算的、每人被判定过几次、奖池都像线上一样一步步往下传，和 `npm run simulate`、`npm run replay` 同一套推进。
 - 已经结算的人、或者红包已经结束了（代码 `end`、奖池占满）还要提交，这一步算不通过（线上根本不会交给代码）。
-- `hongbao`、`claims`、`players`、`state`、`seed` 写在测试上，是第一步之前的样子。
+- `hongbao`、`claims`、`players`、`state`、`wakeAt`、`reveal`、`seed` 写在测试上，是第一步之前的样子。
 - 到点执行也是一步：`{ "wake": true, "expect": { … } }`，跑正在等的那一次，时间就是定的时间；写 `at` 是真正跑的时间，不能更早，写晚一些试网站停机以后。没有在等的，或者一次提交的时间已经到了定的时间却没先写这一步，都算不通过。
 - 一步不通过，后面的步就不跑了。
 
@@ -1219,7 +1227,7 @@ export async function judge(submission, tools) {
 - `state`（这次判定以后的共用状态，整份比，键的顺序不算）或 `stateIncludes`（只比写了的键，数组整个比），只能写一个。
 - `view`（这次判定以后的公开数据，整份比，没有写 `null`）或 `viewIncludes`（只比写了的键），只能写一个；`announce`（这次的动态，逐字比，没有写 `""`）；`end`（这次以后红包结束了没有：`end` 结束的，或者奖池占满了）。
 - 以前的 `asked`、`note` 没有了：代码给的写 `add`，加上以后的待结算写 `pending`。
-- 到点执行的一步：`state` 或 `stateIncludes`、`view` 或 `viewIncludes`、`end`、`people`（多一个 `notify`：有没有用微通知发给他），还有 `wakeAt`（下一次真正会跑的时间，没有写 `null`）和 `notices`（以后新来的人要预留几条）。
+- 到点执行的一步：`state` 或 `stateIncludes`、`view` 或 `viewIncludes`、`end`、`people`（多一个 `notify`：有没有用微通知发给他），还有 `wakeAt`（下一次真正会跑的时间，没有写 `null`）、`notices`（以后新来的人要预留几条）和 `reveal`（这次以后一共公开了几行，`{ "rounds": 2 }`，只比写了的）。
 - 代码返回协议以外的字段也算不通过。
 
 测试不通过时，`npm test` 会写出 `实际：{ … }`，字段和 `expect` 一一对应，照着改。
@@ -1249,10 +1257,10 @@ export async function judge(submission, tools) {
 
 - `npm test`：先按网站部署的规则查 import，不过就列出第几行什么问题、不跑测试；然后每条一行 `✓ 名字（3 毫秒）` 或 `✗ 名字：哪里不对`，`console` 的输出缩进跟在那一条下面；最后 `测试 N / M 通过`。`npm test -- 名字` 只跑名字里含这几个字的。
 - `npm run check`：网站部署时同样的几行（import 都在清单里、代码能加载、导出了 judge、联网的写出白名单、测试 N / M 通过），每条测试跑两遍，结果不一样的提醒用了真随机，公开数据里出现保密参数的值也提醒；封票的写一行；再写最慢的一次判定、最慢的一次到点执行、文件大小和代码指纹（和网站上展开代码时显示的一致）；最后 `可以去网站部署了` 或 `还不能开放`。
-- `npm run simulate`：一行一次提交：第几次、谁、输入、加减了多少和之后的待结算（比如“+0.50 · 待结算 1.20”，结算了写“结算 1.20”，什么都没加写“金额没变”）、代码的回复；`others` 改到的人、只给某人看的数据、公开数据（“公开：……”）、动态（“动态：……”）各跟一行；到点执行写“到点执行 · 第 1 次（2026-10-24 12:10）”，下面是动了谁的金额、微通知给谁写了什么（还剩几条）、下次什么时候，每个人第一次提交时写预留几条，模拟里人人都够；结束了写“判定器结束了这个红包”或“奖池占满了，红包结束”和一起结算的人；最后到截止时间还没结算的人一起结算，写发出多少、几个人领到钱。`npm run simulate -- --seed 别的` 换一个种子，`npm run simulate -- 别的.json` 换一个文件，`npm run simulate -- --live` 让请求真的从这台电脑发出去（`--local http://127.0.0.1:8796` 是同样，只是带 `X-Hb-Token` 的请求改发到本机的服务，见“后端认人和读红包”的本地开发；照样只许白名单里的地址；发给发红包的人填的地址和 `{ url, token: true }` 的请求带模拟的 `X-Hb-Token`；跑的时候在 `http://127.0.0.1:8730` 放公钥和红包信息，端口被占用就换一个，开头写出来；见“后端认人和读红包”的本地开发）。
+- `npm run simulate`：一行一次提交：第几次、谁、输入、加减了多少和之后的待结算（比如“+0.50 · 待结算 1.20”，结算了写“结算 1.20”，什么都没加写“金额没变”）、代码的回复；`others` 改到的人、只给某人看的数据、公开数据（“公开：……”）、动态（“动态：……”）各跟一行；到点执行写“到点执行 · 第 1 次（2026-10-24 12:10）”，下面是动了谁的金额、微通知给谁写了什么（还剩几条）、多公开了哪几行、下次什么时候，每个人第一次提交时写预留几条，模拟里人人都够；结束了写“判定器结束了这个红包”或“奖池占满了，红包结束”和一起结算的人；最后到截止时间还没结算的人一起结算，写发出多少、几个人领到钱。`npm run simulate -- --seed 别的` 换一个种子，`npm run simulate -- 别的.json` 换一个文件，`npm run simulate -- --live` 让请求真的从这台电脑发出去（`--local http://127.0.0.1:8796` 是同样，只是带 `X-Hb-Token` 的请求改发到本机的服务，见“后端认人和读红包”的本地开发；照样只许白名单里的地址；发给发红包的人填的地址和 `{ url, token: true }` 的请求带模拟的 `X-Hb-Token`；跑的时候在 `http://127.0.0.1:8730` 放公钥和红包信息，端口被占用就换一个，开头写出来；见“后端认人和读红包”的本地开发）。
 - `npm run page`：模拟器。浏览器打开它写的地址（`http://127.0.0.1:8730`），布局和提示大致照网站：宽屏是左边红包窗口、右边网页窗口；手机是底部抽屉；多人是并排几个手机，每个是不同的人，一人提交其他人同步更新。红包窗口里有红包皮（说明里的按钮、奖池还剩、已判定次数）、“开”和指令框、红包状态、我的记录、待结算；判定器写了 `pageAutoOpen` 就一进来打开网页，第一次打开网页先确认，网页第一次提交或要身份时先问许可，都用网站上的原话。工具栏能换布局、换人、“快进到截止”（还没结算的人一起结算）、重新开始；有到点执行在等时多一个“跳到下一次”，时间跳到那时并且跑完，不点它到了时间也会跑。微通知不真的发，写在日志里：给谁、写了什么；`hb.submit()` 在这里不问预留，待结算下面写他还剩几条。网页从另一个地址打开，能用什么、不能用什么也和线上一样；网页里的 `https://hb.lafi.sh/sdk/v1.js` 在本地自动换成模拟器的那一份。提交交给本地的 `judge.js` 跑，同 `npm run simulate`（先跑 setup，共用的 state、每个人的待结算、奖池接着往下算；红包和参数取 `simulate.json`）。时间也照 `simulate.json`：从它的 `now` 开始走（默认 2026-10-24 12:00），判定的 `at`、公开数据和动态的时间、截止、`cooldownUntil` 和网页里的 `hb.now()` 都在这条时间上，倒计时照常用 `hb.now()` 算。每个人第一次提交会问允不允许，选“没登录”能测 `login`。`npm run page -- examples/number-bomb` 打开一个样例；每人提交后要等 2 秒才能再交，同网站，`--cooldown 0` 关掉；`--param abc` 让红包页带着 `?p=abc` 打开，网页从 `hb.ready()` 的 `param` 读到，提交时交给代码当 `submission.param`（网页调 `hb.share()` 时模拟器写出要分享的链接，带的是代码给他写的 `player.param`；点“换一个人用这个链接打开”就换一个人带着它打开，多人布局里是下一个手机）；`--port` 换端口；`--live` 让联网的请求真的发出去（`X-Hb-Token` 用模拟器的钥匙签，`iss` 是模拟器的地址加 `/judge`）；`--local http://127.0.0.1:8796` 让判定器自己后端的请求和 `meta.page` 的网页都走本机的服务；模拟器也答红包信息（`/api/hongbao/test`，快进到截止以后是 `ended`）。`meta.page` 放在地址参数下时，打开的是 `simulate.json` 里填的那个地址上的网页（经模拟器转一道，换上模拟器的 SDK），不用 `page/`。改了网页刷新就行，改了 `judge.js` 要 Ctrl+C 再运行一次。
   - `npm run page -- --shot`：给 AI 用的。不开浏览器窗口，在后台打开模拟器，截五张图存到 `shots/`（`wide.png` 宽屏网页打开、`wide-720.png` 1280×720 的屏幕网页打开、`phone.png` 手机抽屉露一条、`phone-open.png` 手机抽屉拉起、`phone-turned.png` 手机横过来抽屉拉起），再列出网页里的报错、加载失败的请求、接没接上 SDK；有问题时退出码不是 0。`--play` 先按 `simulate.json` 提交完再截。要一个浏览器：先找这台电脑的 Chrome，再找 Edge，再找 Playwright 下载过的 Chromium；都没有就照提示在开发包目录里运行 `npx playwright-core install chromium`（Linux 上加 `--with-deps`）；别用 `npx playwright`，它会另装一个版本，开发包的驱动找不到它的浏览器。
-- `npm run replay -- judge-records-xxx.json`：用网站上下载的完整记录逐条重放，先核对指纹和种子，再核对开放时的 setup；到点执行按记录里的先后插在判定之间，一样核对；联网的红包用记录里的返回，先比请求再比判定（第四版起还比公开数据、动态和结束，第五版起还比 `add`、`settle`、`player` 和 `others`）。记录里的金额和 `hongbao.unit`、`step`、`points` 都是代码当时看到的（三方积分红包是多少个最小单位）。早先几版开放的红包用那一版的运行时重放。
+- `npm run replay -- judge-records-xxx.json`：用网站上下载的完整记录逐条重放，先核对指纹和种子，再核对开放时的 setup；到点执行按记录里的先后插在判定之间，一样核对；联网的红包用记录里的返回，先比请求再比判定（第四版起还比公开数据、动态和结束，第五版起还比 `add`、`settle`、`player` 和 `others`，setup 和到点执行还比 `reveal`）。记录里的金额和 `hongbao.unit`、`step`、`points` 都是代码当时看到的（三方积分红包是多少个最小单位）。早先几版开放的红包用那一版的运行时重放。
 
 失败时退出码都不是 0。
 
@@ -1320,6 +1328,7 @@ export function judge({ player }, tools) {
 - **状态写太大**：`state` 最大 64 KB，别把每次的输入原样全存进去；只存要用的，比如计数、名单的一部分。
 - **`wake()` 里要用的选择放进共用的 `state`**：人一多就超过 64 KB，判定开始出错。放进每个人的 `player.state`，`wake()` 从 `players` 读。
 - **倒计时到 0 就当已经揭晓**：`wake()` 可能晚一会才跑。网页等 `view` 变了再换，下一轮从 `wake()` 的 `now` 算起。
+- **把每一轮的题目抄进 `view`**：超过 16 KB 就出错。题目放在结束后公开的表格里，用 `reveal` 一行行公开。
 - **要的微通知比会发的多**：条数不够的人参加不了。还会通知几次就写几条，`wake()` 里跟着减。
 - **靠全局变量记东西**：下一次判定可能在新的沙箱里，变量没了。要记的放进 `state`，或者从 `claims`、`user.attempts` 算出来。
 - **拼错返回的字段**：`mesage`、`ad` 会被忽略，测试里算不通过。

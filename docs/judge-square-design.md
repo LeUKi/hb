@@ -60,7 +60,7 @@
 | `switch` | 开关 | — |
 | `choice` | 选项卡片，多了是下拉 | `options`：`{ value, label }`，2–20 个 |
 | `list` | 一行一个，能加能删 | 每项是 `text`；`minItems`、`maxItems`（≤ 100） |
-| `table` | 每行几格，能加能删；三列以上或者有时间列时一行一张卡片 | `columns`：每格 `text` / `integer` / `money` / `time`（最多一列）；最多 100 行 |
+| `table` | 每行几格，能加能删；三列以上或者有时间列时一行一张卡片 | `columns`：1–8 列，每格 `text` / `textarea`（默认 ≤ 200，最多 1000）/ `integer` / `money` / `time`（最多一列）；最多 100 行 |
 
 - **选项联动**：见 §3.1。
 - **校验**：本站按声明校验。判定器还可以导出 `check(params, hongbao)`，做跨项的检查（比如“最小值不能大于最大值”），返回 `[{ key, message }]`；它在同一个判定器里跑，不多算份，计入每人每天 50 次的隐藏上限。

@@ -146,7 +146,7 @@ export function wake({ state, params, now, hongbao, players }, tools) {
 少数决每回合的题目、背景故事、选项都在一张 `revealAtEnd` 的表里。以前要给大家看，只能抄进公开数据，10 回合的背景故事写满就超过 16 KB，而且每判定一次就要再存、再推一遍。
 
 - `setup()`、`wake()` 可以返回 `reveal: { rounds: 2 }`：这张表现在公开前 2 行。**只有结束后公开的表格和列表能写**，写别的参数算出错；只能越来越多，比上次少的不算，超过行数就是全部。
-- 公开的那几行记进 `activity_code.params_shown`（明文 JSON），以后读红包不用解密。`PublicJudge.params` 里这一项的 `value` 就是这几行，带 `partial: true`；没公开过的照旧不出现。附带网页在 `hb.hongbao().params` 里拿得到，晚来的人能往回翻。
+- 公开的那几行记进 `activity_code.params_shown`（明文 JSON），以后读红包不用解密。`PublicJudge.params` 里这一项的 `value` 就是这几行，带 `partial: true`；没公开过的照旧不出现。附带网页在 `hb.ready()` 的 `hongbao.params` 里拿得到（多公开了，`hb.on("hongbao")` 会收到），晚来的人能往回翻。
 - 红包页的参数列表照样画这几行，写“其余的到时候公开”。
 - 封存值照旧按整份参数算，结束后公布全部，谁都能核对。
 - 记录、下载、重放都有它；没公开的行不能出现在任何给别人看的地方（红包页、接口、实时推送、判定器页）。
@@ -157,7 +157,8 @@ export function wake({ state, params, now, hongbao, players }, tools) {
 
 - `tests.json` 的步骤多一种：`{ "wake": true, "at"?, "raise"?, "expect" }`，跑正在等的那一次。`at` 不写就是定的时间；写了是真正跑的时间，不能早于定的时间（试停机恢复以后）。没有在等的、或者一次提交的 `at` 已经到了定的时间却没先跑，这一步不通过。
 - 从哪里开始等：测试上写 `setup: true`，先跑一次 `setup()`，`state`、公开数据、`wakeAt`、`notices` 都是它返回的（`openedAt` 不写就是 `now`，算一次判定）；或者和 `state` 一起写 `wakeAt`，就是之前定下的时间。没写这两样的测试照旧不跑 `setup()`，除非代码里写了 `wakeAt` 又没导出 `wake`：跑一次看它是不是真的要，要就不通过。
-- 模拟器到了时间自己跑，面板上有“跳到下一次”；通知写在日志里。
+- `reveal`：`setup: true` 的从 `setup()` 写的开始，不然测试上写 `reveal: { rounds: 1 }`（之前已经公开到第几行）；到点执行的 `expect.reveal` 比这次以后一共公开了几行。写了不能写的参数，这一步算返回不对，同线上。
+- 模拟器到了时间自己跑，面板上有“跳到下一次”；通知和多公开了哪几行写在日志里，网页的 `params` 和红包信息跟着变。
 - `npm run replay` 见第 3 节。
 
 ## 9 没做的
