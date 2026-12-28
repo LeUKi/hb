@@ -666,6 +666,32 @@ test.describe("代码判定红包", () => {
     await expect(challengers.nth(1)).toContainText("3 分钟前");
   });
 
+  test("截止在明年：手机上写月和日，不被切掉；宽的窗口连年份和几点都写", async ({
+    page,
+  }) => {
+    await mockSession(page, null);
+    const state = await mockCodeHongbao(page);
+    const year = new Date().getFullYear() + 1;
+    state.activity = {
+      ...state.activity,
+      deadlineAt: new Date(year, 11, 24, 23, 43).toISOString(),
+    };
+    await openApp(page, path);
+    const note = thirdRows(page).nth(2);
+    const reads = (text: string) =>
+      expect(note).toHaveText(text, { useInnerText: true });
+    await reads(`截止 ${year}年12月24日 23:43`);
+    for (const width of [390, 360, 320]) {
+      await page.setViewportSize({ width, height: 844 });
+      await reads("截止 12月24日");
+      await expect
+        .poll(() =>
+          note.evaluate((node) => node.scrollWidth <= node.clientWidth),
+        )
+        .toBe(true);
+    }
+  });
+
   test("登录后：已判定次数随推送的 judged 变化，不重读公开数据", async ({
     page,
   }) => {
@@ -730,6 +756,35 @@ test.describe("代码判定红包", () => {
     expect(
       await page.evaluate(() => localStorage.getItem("hb.self-claim")),
     ).toBe(JSON.stringify([state.activity.id]));
+  });
+
+  // Under 按奖池 there are no 份: what the first submission is, a game's
+  // move, takes none.
+  test("没有份数的红包，红包作者第一次参加：不说会占掉一份", async ({
+    page,
+  }) => {
+    await mockSession(page, author);
+    const state = await mockCodeHongbao(page);
+    state.activity = {
+      ...state.activity,
+      quantity: { mode: "pool", left: "1.00" },
+      reward: { mode: "code", totalAmount: "1.00" },
+    };
+    state.judge = { ...state.judge, protocol: 5, unclaimed: "1.00" };
+    await mockLive(page);
+    await mockSenderReads(page);
+    await openApp(page, path);
+    await seal(page).click();
+    await omniboxInput(page).fill("1A");
+    await page.keyboard.press("Enter");
+    const confirm = page.getByRole("dialog", { name: "参加自己的红包" });
+    await expect(confirm).toContainText(
+      "和别人一样由判定器判定；领到了的话，名单里显示「自领的屑」。",
+    );
+    await expect(confirm).not.toContainText("一份");
+    expect(state.submissions).toHaveLength(0);
+    await confirm.getByRole("button", { name: "参加" }).click();
+    await expect.poll(() => state.submissions.length).toBe(1);
   });
 
   // §3 热点 (2026-11-01): the answer shows as it comes, not after 我的记录
@@ -1701,6 +1756,9 @@ test.describe("代码判定红包", () => {
     ).toBeVisible();
     await expect(page.getByText(/判定器连续出错/)).toHaveCount(0);
     await expect(tools.getByRole("link", { name: "提前结束" })).toBeVisible();
+    await expect(
+      tools.getByText(/提前结束后，待结算的照常发放，/),
+    ).toBeVisible();
     const why = tools.getByRole("link", { name: "看原因" });
     await expect(why).toHaveAttribute("href", `${path}/📊?filter=failed`);
     await why.click();
@@ -1899,6 +1957,56 @@ test.describe("代码判定红包", () => {
     ).toBeVisible();
     await expect(dialog.getByText("和封存值一致")).toHaveCount(2);
     await expect(dialog.getByText("另有 1 项参数结束后公开")).toHaveCount(0);
+  });
+
+  test("红包页的判定器一行写着它的一句说明，还没参加就看得到；弹窗里也有；没写的不占地方", async ({
+    page,
+  }) => {
+    await mockSession(page, viewer);
+    const state = await mockCodeHongbao(page);
+    const description =
+      "每回合两个选项，选的人少的那边留下，选多的那边掉一条命；两条命用完就出局，最后留下的平分大奖。";
+    const judge = {
+      id: "77777777-8888-4999-8aaa-bbbbbbbbbbbb",
+      name: "少数决",
+      version: 3,
+      author: { username: "author", displayName: "小满" },
+      listed: false,
+      featured: false,
+      bySiteOwner: false,
+      basedOn: null,
+    };
+    state.judge = { ...state.judge, judge: { ...judge, description } };
+    await page.setViewportSize({ width: 390, height: 844 });
+    await openApp(page, path);
+    const entry = page.locator("#code-entry");
+    const line = entry.getByText(description);
+    await expect(line).toBeVisible();
+    // Two lines at most, the rest in the dialog.
+    expect(
+      await line.evaluate(
+        (node) =>
+          node.clientHeight /
+          Number.parseFloat(getComputedStyle(node).lineHeight),
+      ),
+    ).toBeLessThanOrEqual(2.1);
+    await entry.click();
+    const dialog = page.getByRole("dialog", { name: "判定器「少数决」" });
+    await expect(dialog.getByText(description)).toBeVisible();
+    await page.keyboard.press("Escape");
+    // And in the 指令框, until they have taken part.
+    await seal(page).click();
+    const panel = page.locator(".glass-pop");
+    await expect(panel.getByText(description)).toBeVisible();
+    await omniboxInput(page).fill("1A");
+    await page.keyboard.press("Enter");
+    await expect(panel.getByRole("listitem")).toHaveCount(1);
+    await expect(panel.getByText(description)).toHaveCount(0);
+    state.judge = { ...state.judge, judge };
+    await openApp(page, path);
+    await expect(entry).toHaveText(
+      /^判定器「少数决」@author · 代码结束后公开$/,
+    );
   });
 
   test("已结束（参与过）：我的记录照样留着，输入直接显示，没有眼睛", async ({
@@ -3864,6 +3972,23 @@ test.describe("发红包 · 代码判定", () => {
     await expect(
       page.getByText(
         "这个红包封票：一旦有别人提交过，就只能等它领完或到时间。",
+      ),
+    ).toBeVisible();
+  });
+
+  test("编辑页（出错暂停后）：提前结束写明待结算的照常发放", async ({
+    page,
+  }) => {
+    await mockSession(page, author);
+    await mockCodeHongbao(page);
+    await mockNoMerchant(page);
+    await mockSenderReads(page, {
+      more: { claimedCount: 0, judgePaused: true, judgePausedByWake: true },
+    });
+    await openApp(page, `${path}/📝`);
+    await expect(
+      page.getByText(
+        "已经领到的不受影响，待结算的照常发放，剩下的退回你的🐟额。结束后不能重新开放。",
       ),
     ).toBeVisible();
   });

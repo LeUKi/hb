@@ -1,6 +1,7 @@
 import type { MyJudgment } from "@hb/contracts";
 import { useLocation, useMatches } from "@tanstack/react-router";
 import { atom } from "jotai";
+import type { BoxScope } from "../../lib/overlay";
 import type { TermMark } from "../ui/term";
 
 export type OmniMode = "start" | "docked" | "expanded";
@@ -12,9 +13,9 @@ export const editDraftAtom = atom("");
 /**
  * The expanded box's 作用域: claim into one 红包, verify another of its
  * 口令 (验证其他口令), or submit to a 代码判定红包's code (02 §4). null =
- * global lookup.
+ * global lookup. Its history entry keeps it too (`omniScope`), for a reload.
  */
-export type Scope = { id: string; purpose: "claim" | "verify" | "code" } | null;
+export type Scope = BoxScope | null;
 export const scopeAtom = atom<Scope>(null);
 /**
  * What the box could do inside the 红包 on screen: claim into it, or verify

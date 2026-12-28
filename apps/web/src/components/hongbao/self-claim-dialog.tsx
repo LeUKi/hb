@@ -1,8 +1,23 @@
 import { useAtomValue } from "jotai";
 import { useRef } from "react";
-import { selfClaimAtom } from "../../lib/self-claim";
+import { type SelfClaimKind, selfClaimAtom } from "../../lib/self-claim";
 import { ConfirmDialog } from "../shell/confirm-dialog";
 import { Button } from "../ui/button";
+
+const words: Record<SelfClaimKind, [title: string, text: string, go: string]> =
+  {
+    share: ["领自己的红包", "会占掉一份，名单里显示「自领的屑」。", "领取"],
+    draw: [
+      "报名自己的红包",
+      "会占掉一个名额；中了的话，名单里显示「自领的屑」。",
+      "报名",
+    ],
+    pool: [
+      "参加自己的红包",
+      "和别人一样由判定器判定；领到了的话，名单里显示「自领的屑」。",
+      "参加",
+    ],
+  };
 
 /**
  * 自领 (docs/self-claim-design.md): before the sender first takes a share
@@ -14,22 +29,18 @@ export function SelfClaimDialog() {
   // Closing, it keeps showing what it showed as it fades.
   const last = useRef(request);
   if (request) last.current = request;
-  const draw = (request ?? last.current)?.draw === true;
+  const [title, text, go] = words[(request ?? last.current)?.kind ?? "share"];
   return (
     <ConfirmDialog
       open={request !== null}
       onClose={() => request?.resolve(false)}
-      title={draw ? "报名自己的红包" : "领自己的红包"}
-      text={
-        draw
-          ? "会占掉一个名额；中了的话，名单里显示「自领的屑」。"
-          : "会占掉一份，名单里显示「自领的屑」。"
-      }
+      title={title}
+      text={text}
       actions={
         <>
           <Button onClick={() => request?.resolve(false)}>返回</Button>
           <Button variant="primary" onClick={() => request?.resolve(true)}>
-            {draw ? "报名" : "领取"}
+            {go}
           </Button>
         </>
       }

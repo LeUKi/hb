@@ -73,7 +73,7 @@ function EndEarly({
         done
           ? undefined
           : activity.judgePaused
-            ? `${activity.judgePausedByWake ? "判定器到点执行时出错，已暂停领取（原因见判定记录）" : "判定器连续出错，已暂停领取"}，所以现在可以提前结束。已经领到的不受影响，${activity.config.funding === "balance" ? "剩下的退回你的🐟额" : "未领取的部分不再发放"}。结束后不能重新开放。`
+            ? `${activity.judgePausedByWake ? "判定器到点执行时出错，已暂停领取（原因见判定记录）" : "判定器连续出错，已暂停领取"}，所以现在可以提前结束。已经领到的不受影响，待结算的照常发放，${activity.config.funding === "balance" ? "剩下的退回你的🐟额" : "未领取的部分不再发放"}。结束后不能重新开放。`
             : "还没有人领取或报名，所以现在可以提前结束。结束后不能再领取或报名，也不能重新开放。"
       }
     >

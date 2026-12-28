@@ -70,7 +70,7 @@ import {
 } from "../../lib/redemption-intent";
 import { openingLabel } from "../../lib/roster-time";
 import { detectScheme, type EntryScheme } from "../../lib/scheme";
-import { askSelfClaim } from "../../lib/self-claim";
+import { askSelfClaim, type SelfClaimKind } from "../../lib/self-claim";
 import { sessionUserOf, useSessionUser } from "../../lib/session";
 import { verifyNoticeAtom } from "../../lib/store";
 import { sdkUnitOf } from "../../lib/units";
@@ -255,17 +255,28 @@ export function useOmniboxController() {
     switchOverlay(router, { panel: "account" });
   }, [router]);
 
+  /** The box's 作用域, in its history entry as well while it is open. */
+  const rescope = useCallback(
+    (scope: Scope) => {
+      store.set(scopeAtom, scope);
+      const { href, state } = router.history.location;
+      if (state.omnibox)
+        router.history.replace(href, { ...state, omniScope: scope });
+    },
+    [router, store],
+  );
+
   const expand = useCallback(
     (scope: Scope, initial = "") => {
       store.set(editDraftAtom, initial);
       store.set(messageAtom, null);
-      store.set(scopeAtom, scope);
+      rescope(scope);
       // Focus synchronously inside the user gesture so phones open the keyboard.
       omniboxElements.input?.focus({ preventScroll: true });
       if (!router.history.location.state.omnibox)
-        openOverlay(router, { omnibox: "expanded" });
+        openOverlay(router, { omnibox: "expanded", omniScope: scope });
     },
-    [router, store],
+    [rescope, router, store],
   );
 
   const collapse = useCallback(() => closeOverlay(router), [router]);
@@ -565,12 +576,22 @@ export function useOmniboxController() {
         : "领取",
     [queryClient],
   );
-  /** 自领: the 红包 is the one asking's own (docs/self-claim-design.md). */
+  /**
+   * 自领 (docs/self-claim-design.md): the 红包 is the one asking's own, and
+   * what taking part in it comes to; null for another's.
+   */
   const ownOf = useCallback(
-    (activityId: string, userId: string) =>
-      queryClient.getQueryData<PublicActivityDetail>(
+    (activityId: string, userId: string): SelfClaimKind | null => {
+      const activity = queryClient.getQueryData<PublicActivityDetail>(
         activityKeys.public(activityId, userId),
-      )?.activity.author.id === userId,
+      )?.activity;
+      if (activity?.author.id !== userId) return null;
+      return activity.reward?.mode === "timed_draw"
+        ? "draw"
+        : activity.quantity?.mode === "pool"
+          ? "pool"
+          : "share";
+    },
     [queryClient],
   );
 
@@ -741,12 +762,8 @@ export function useOmniboxController() {
       }
       // 自领: asked once for each 红包 before it is sent (not for a retry
       // of it); 返回 sends nothing and leaves the box as it was.
-      if (
-        !retrying &&
-        ownOf(activityId, account.id) &&
-        !(await askSelfClaim(store, activityId, verb === "报名"))
-      )
-        return;
+      const own = retrying ? null : ownOf(activityId, account.id);
+      if (own && !(await askSelfClaim(store, activityId, own))) return;
       const href = router.history.location.href;
       const stale = () =>
         router.history.location.href !== href ||
@@ -1055,6 +1072,7 @@ export function useOmniboxController() {
       };
       const before = waiting();
       if (before) return before;
+      const own = ownOf(activityId, account.id);
       if (
         !(await askPagePermission(store, {
           userId: account.id,
@@ -1063,8 +1081,7 @@ export function useOmniboxController() {
           code: true,
           want: "submit",
         })) ||
-        (ownOf(activityId, account.id) &&
-          !(await askSelfClaim(store, activityId, false)))
+        (own && !(await askSelfClaim(store, activityId, own)))
       )
         return notJudged("denied");
       // Asked meanwhile: the box may have sent one, or the account changed.
@@ -1439,12 +1456,12 @@ export function useOmniboxController() {
       const expanded = Boolean(router.history.location.state.omnibox);
       const draftAtom = expanded ? editDraftAtom : startDraftAtom;
       if (action === "global") {
-        store.set(scopeAtom, null);
+        rescope(null);
         store.set(messageAtom, null);
         void runDiscover(store.get(draftAtom), true);
       }
     },
-    [leaveTo, openAccount, router, runDiscover, store],
+    [leaveTo, openAccount, rescope, router, runDiscover, store],
   );
 
   const goHome = useCallback(() => {
@@ -1465,6 +1482,7 @@ export function useOmniboxController() {
   return {
     leaveTo,
     expand,
+    rescope,
     collapse,
     submit,
     runCommand,

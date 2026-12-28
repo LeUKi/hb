@@ -150,6 +150,7 @@ export function RosterPanel({
   viewer,
   onClose,
   challengers,
+  judged = false,
   proof,
   own,
   onPayment,
@@ -166,6 +167,8 @@ export function RosterPanel({
   onClose: () => void;
   /** 代码判定's 参与名单: 领到 (the claims) or 挑战 (everyone judged), 05 §7. */
   challengers?: ReturnType<typeof useChallengers>;
+  /** Somebody was judged: with nobody paid yet, it opens on 挑战. */
+  judged?: boolean;
   /** 开奖证明's line, under the numbers. */
   proof?: ReactNode;
   /** The viewer's own rows, for a list that has not read them yet. */
@@ -178,7 +181,14 @@ export function RosterPanel({
   const { activity, view, roster } = data;
   const [tab, setTab] = useState<"winners" | "registrations">("winners");
   const code = activity.participation === "code" && challengers !== undefined;
-  const [codeTab, setCodeTab] = useState<"claims" | "challengers">("claims");
+  // Chosen as it opens: a first share meanwhile does not turn the page.
+  const [codeTab, setCodeTab] = useState<"claims" | "challengers">(() =>
+    code &&
+    judged &&
+    (totalOf(view, "claims") ?? view.rosterPreview.length) === 0
+      ? "challengers"
+      : "claims",
+  );
   const challenging = code && codeTab === "challengers";
   // The 口令 on the sender's rows: hidden while it runs, until asked here.
   const [passwordsRevealed, setPasswordsRevealed] = useState(false);

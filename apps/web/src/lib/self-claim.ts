@@ -1,13 +1,19 @@
 import { atom, type useStore } from "jotai";
 
 /**
+ * What taking part in one's own 红包 comes to: a share, a place in a draw
+ * (限时开奖), or being judged from a pool that has no shares (代码判定,
+ * protocol 5).
+ */
+export type SelfClaimKind = "share" | "draw" | "pool";
+
+/**
  * 自领 (docs/self-claim-design.md): the sender about to take a share of
  * their own 红包 (or sign up for their own draw), asked in SelfClaimDialog
  * the first time for each 红包.
  */
 export type SelfClaimRequest = {
-  /** 限时开奖: 报名, a place rather than a share. */
-  draw: boolean;
+  kind: SelfClaimKind;
   /** Yes to go on, no to send nothing. */
   resolve: (go: boolean) => void;
 };
@@ -56,7 +62,7 @@ function agree(activityId: string) {
 export async function askSelfClaim(
   store: Store,
   activityId: string,
-  draw: boolean,
+  kind: SelfClaimKind,
 ) {
   if (agreedNow.has(activityId) || agreedList().includes(activityId))
     return true;
@@ -64,7 +70,7 @@ export async function askSelfClaim(
   const go = await new Promise<boolean>((resolve) => {
     let settled = false;
     store.set(selfClaimAtom, {
-      draw,
+      kind,
       resolve: (answer) => {
         if (settled) return;
         settled = true;

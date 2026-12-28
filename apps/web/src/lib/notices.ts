@@ -60,11 +60,18 @@ export const watchWords = {
   /** 判定器微通知 (docs/judge-wake-design.md §4), before they take part. */
   judge: (count: number) =>
     `第一次提交要预留 ${formatCount(count)} 条微通知，到点会用私信叫你回来`,
-  /** Judged there already, with none left set aside. */
-  judgeNone: "没有预留微通知，下次到点不会私信你",
-  judgeOn: "已预留 1 条，下次到点会私信你",
+  /**
+   * Judged there already, with none left set aside. Whether the next time
+   * has anything for them is the code's to say (one who is out, say), so
+   * nothing is promised.
+   */
+  judgeNone: "没有预留微通知，下次有给你的消息时不会私信你",
+  judgeOn: "已预留 1 条，下次有给你的消息时会私信你",
   judgeOne: "预留 1 条",
 };
+
+/** The line on the 红包 page that says judgeNone or judgeOn. */
+export const judgeWatchId = "judge-watch";
 
 export const noticeKeys = {
   settings: (userId: string) => ["notices", userId, "settings"] as const,

@@ -12,10 +12,12 @@ import {
 } from "react";
 import { cn } from "../../lib/cn";
 import { useEmbedded } from "../../lib/embedded";
+import { focusLost } from "../../lib/focus";
 import { haptic } from "../../lib/haptics";
 import type { HongbaoActivity } from "../../lib/hongbao";
 import { ease, useReducedMotionPref } from "../../lib/motion";
 import {
+  judgeWatchId,
   useJudgeNotices,
   useOpeningWatch,
   useSetJudgeNotice,
@@ -31,7 +33,7 @@ import { useWindowInfo } from "../shell/window-info";
 import { Button } from "../ui/button";
 import { ShortcutKbd } from "../ui/kbd";
 import { MorphLabel, RollingNumber, RollingText } from "../ui/morph-label";
-import { Reveal, RevealInline } from "../ui/reveal";
+import { Reveal, RevealInline, Swap } from "../ui/reveal";
 import { countdown, useNow } from "./clock";
 import { CoverData, type CoverRaise } from "./cover-data";
 import { CoverHead } from "./cover-head";
@@ -136,6 +138,12 @@ function OpeningWatch({ activityId }: { activityId: string }) {
 }
 
 /**
+ * How long after a time has come what is set aside is counted again: the
+ * private messages go out in the seconds after it, and take theirs.
+ */
+const SPENT_READS_MS = [2_000, 10_000, 30_000, 90_000];
+
+/**
  * 判定器微通知 (docs/judge-wake-design.md §4): someone judged here with none
  * left set aside is not told of its next time, and may set one aside.
  */
@@ -148,24 +156,55 @@ function JudgeWatch({
 }) {
   // Read again on coming back: its last one may have called them here.
   const { data, refetch } = useJudgeNotices(activityId, true, "back");
+  const line = useRef<HTMLParagraphElement>(null);
   const save = useSetJudgeNotice(activityId);
   const next = data?.next;
   const on = Boolean(next?.reserved);
   const read = useRef(refetch);
   read.current = refetch;
-  // biome-ignore lint/correctness/useExhaustiveDependencies: each time that comes takes one.
+  // Each time that comes takes one, a while after: whoever stays on the page
+  // is told once theirs is gone. Every open page learns of the time at once,
+  // so each reads at its own moment.
+  const counted = useRef(wakeAt);
   useEffect(() => {
-    void read.current();
+    if (counted.current === wakeAt) return;
+    counted.current = wakeAt;
+    const timers = SPENT_READS_MS.map((ms) =>
+      window.setTimeout(
+        () => {
+          if (document.visibilityState === "visible") void read.current();
+        },
+        ms * (1 + Math.random() / 2),
+      ),
+    );
+    return () => {
+      for (const timer of timers) window.clearTimeout(timer);
+    };
   }, [wakeAt]);
+  // Pressed, 预留 1 条 goes: the keyboard is on the line it turned into.
+  const set = on && save.isSuccess;
+  useLayoutEffect(() => {
+    if (set && focusLost()) line.current?.focus({ preventScroll: true });
+  }, [set]);
   return (
     <Reveal show={next !== undefined && (!on || save.isSuccess)}>
       <div
         className="flex flex-col items-center gap-1"
         data-hb-part="judge-watch"
       >
-        <p className="flex items-center gap-1.5 text-sm text-ink-2">
+        {/* There before the press, so what it turns into is read out. */}
+        <p
+          id={judgeWatchId}
+          ref={line}
+          role="status"
+          tabIndex={-1}
+          className="flex items-center gap-1.5 text-sm text-ink-2 outline-none"
+        >
           {on && (
-            <BellRing aria-hidden="true" className="size-4 text-gold-ink" />
+            <BellRing
+              aria-hidden="true"
+              className="size-4 shrink-0 text-gold-ink"
+            />
           )}
           {on ? watchWords.judgeOn : watchWords.judgeNone}
         </p>
@@ -202,6 +241,13 @@ function ActionHint({
   const embedded = useEmbedded();
   const reduced = useReducedMotionPref();
   const { phase, message, standing } = hongbao;
+  // Paused by its own errors or stopped, no time of its comes any more.
+  const { judge } = activity;
+  const runs = Boolean(judge && !judge.paused && !judge.stopped);
+  // What only they see: what the last 到点执行 told them, until they submit
+  // again (docs/judge-wake-design.md §3); the code's own line for them is
+  // from their last submission, a round behind by then.
+  const own = standing?.said ?? standing?.view?.summary;
   return (
     <div
       className="flex flex-col items-center gap-1.5 px-6 text-center"
@@ -228,13 +274,15 @@ function ActionHint({
         </p>
       )}
       {/* 判定器微通知 (docs/judge-wake-design.md §4): what their first
-          submission sets aside, said before it; not once judged. */}
-      {activity.judge?.notices &&
+          submission sets aside, a condition of taking part, said before
+          it; not once judged, nor while nobody can. */}
+      {judge?.notices &&
+      runs &&
       !activity.draft &&
       !standing &&
       phase === "closed" ? (
-        <p className="text-xs text-ink-3" data-hb-part="judge-notices">
-          {watchWords.judge(activity.judge.notices)}
+        <p className="text-sm text-ink-2" data-hb-part="judge-notices">
+          {watchWords.judge(judge.notices)}
         </p>
       ) : null}
       {/* 排队 (docs/claim-capacity-design.md §3 第 1 期): their claim waits
@@ -267,11 +315,16 @@ function ActionHint({
             className="grid justify-items-center gap-1"
             data-hb-part="standing"
           >
-            <Reveal show={Boolean(standing.view?.summary)}>
-              <p className="text-base break-words text-ink">
-                {standing.view?.summary}
-              </p>
-            </Reveal>
+            {/* Read out as a time changes it while they watch. */}
+            <div aria-live="polite">
+              <Reveal show={Boolean(own)}>
+                <Swap id={own ?? ""}>
+                  <p className="text-base break-words text-pretty text-ink">
+                    {own}
+                  </p>
+                </Swap>
+              </Reveal>
+            </div>
             {/* Its figure rolls as each judgment moves it. */}
             <p className="text-sm text-ink-2">
               <RollingText
@@ -286,10 +339,11 @@ function ActionHint({
       </Reveal>
       {standing &&
         !standing.settled &&
-        activity.judge?.wakeAt !== undefined &&
+        runs &&
+        judge?.wakeAt !== undefined &&
         !embedded &&
         phase === "closed" && (
-          <JudgeWatch activityId={activity.id} wakeAt={activity.judge.wakeAt} />
+          <JudgeWatch activityId={activity.id} wakeAt={judge.wakeAt} />
         )}
       {/* 定时开放 (scheduled-opening §6): how long until it opens. */}
       {hongbao.draft &&

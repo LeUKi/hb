@@ -928,7 +928,7 @@ function Page({
     if (
       author &&
       lost === null &&
-      !(await askSelfClaim(store, id, seal.isDraw))
+      !(await askSelfClaim(store, id, seal.isDraw ? "draw" : "share"))
     )
       return;
     await claim();

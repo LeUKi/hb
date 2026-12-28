@@ -4,6 +4,7 @@ import { useRouter } from "@tanstack/react-router";
 import { useAtomValue } from "jotai";
 import { ChevronRight, X } from "lucide-react";
 import { AnimatePresence } from "motion/react";
+import type { PublicView } from "../../lib/hongbao";
 import { useAnnouncements } from "../../lib/judge";
 import {
   liveAnnouncementsAtom,
@@ -54,6 +55,16 @@ export function useJudgeBoard(activity: BoardActivity) {
     lines: mergeAnnouncements(shown?.latest, lines?.items),
   };
 }
+
+/**
+ * What the code wrote last is where it stands, or how it ended when the
+ * code (or its last share or 奖池 taken) ended it. Ended by anything else,
+ * it still says what to do next: from before the end.
+ */
+export const stateTitle = (activity: BoardActivity, view: PublicView) =>
+  view.ended && view.endReason !== "sold_out" && !activity.judge?.endedByCode
+    ? "结束前的状态"
+    : "红包状态";
 
 /**
  * When its 判定器 runs next by itself (docs/judge-wake-design.md §2), by the
@@ -109,10 +120,12 @@ function AnnouncementRow({ item }: { item: JudgeAnnouncement }) {
  */
 export function JudgeBoard({
   activity,
+  view,
   draft = false,
   waits = false,
 }: {
   activity: BoardActivity;
+  view: PublicView;
   /** Not open yet: nothing to show, but mounted, to open when it opens. */
   draft?: boolean;
   /** Paused or over: its 判定器 will not run at the time it set. */
@@ -139,7 +152,7 @@ export function JudgeBoard({
                     id="judge-state-title"
                     className="text-xs font-medium text-ink-3"
                   >
-                    红包状态
+                    {stateTitle(activity, view)}
                   </h2>
                   {summary && (
                     <Swap id={summary}>

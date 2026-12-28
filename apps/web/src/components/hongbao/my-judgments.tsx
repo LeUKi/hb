@@ -28,7 +28,7 @@ import { Button } from "../ui/button";
 import { MorphLabel, RollingText } from "../ui/morph-label";
 import { ListItem, Reveal, Swap } from "../ui/reveal";
 import { radius, Squircle } from "../ui/squircle";
-import { type BoardActivity, useJudgeBoard } from "./judge-board";
+import { type BoardActivity, stateTitle, useJudgeBoard } from "./judge-board";
 import { useHongbaoPageData } from "./use-hongbao-data";
 
 /** On the page; the rest are in the dialog (05 §3). */
@@ -334,16 +334,22 @@ function useOursOnTop(
  * 红包状态 in the 指令框 (judge-page §11.3): the code's sentence, as on the
  * 红包 page, and the latest line in 动态 under it; nothing without either.
  */
-function JudgeState({ activity }: { activity: BoardActivity }) {
+function JudgeState({
+  activity,
+  title,
+}: {
+  activity: BoardActivity;
+  title: string;
+}) {
   const { view, lines } = useJudgeBoard(activity);
   const summary = view?.summary;
   const line = lines[0];
   if (!summary && !line) return null;
   return (
-    <section aria-label="红包状态">
+    <section aria-label={title}>
       <Squircle radius={12}>
         <div className="grid gap-0.5 bg-fill-2 px-3.5 py-2.5">
-          <h3 className="text-xs font-medium text-ink-3">红包状态</h3>
+          <h3 className="text-xs font-medium text-ink-3">{title}</h3>
           {summary && (
             <Swap id={summary}>
               <p className="text-base leading-snug break-words text-ink">
@@ -381,7 +387,8 @@ export function JudgmentRecord({ activityId }: { activityId: string }) {
     fetchNextPage: query.fetchNextPage,
     pageCount: query.data?.pages.length ?? 0,
   });
-  const activity = useHongbaoPageData(activityId).data?.activity;
+  const page = useHongbaoPageData(activityId).data;
+  const activity = page?.activity;
   const unit = unitOf(activity ?? {});
   const network = activity?.judge?.network;
   const total = query.data?.pages[0]?.total ?? 0;
@@ -395,11 +402,25 @@ export function JudgmentRecord({ activityId }: { activityId: string }) {
   const latest = items[0];
   return (
     <div className="flex flex-col gap-3 px-0.5 pb-1">
-      {activity && <JudgeState activity={activity} />}
+      {page && (
+        <JudgeState
+          activity={page.activity}
+          title={stateTitle(page.activity, page.view)}
+        />
+      )}
+      {/* What it judges, for whoever has yet to take part: its row on the
+          page is further down than 开. */}
+      {rows.length === 0 && activity?.judge?.judge?.description && (
+        <p className="px-2.5 text-sm break-words text-ink-2">
+          {activity.judge.judge.description}
+        </p>
+      )}
       {rows.length === 0 ? (
         <p className="px-2.5 pb-1 text-xs text-ink-3">
           提交后，你的昵称和判定次数会出现在参与名单里。
-          {activity?.judge?.notices
+          {activity?.judge?.notices &&
+          !activity.judge.paused &&
+          !activity.judge.stopped
             ? `${watchWords.judge(activity.judge.notices)}。`
             : null}
           {network &&

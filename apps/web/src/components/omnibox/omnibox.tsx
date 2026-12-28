@@ -1,5 +1,5 @@
 import { activityPath, readShareText, withLinkParam } from "@hb/contracts";
-import { useLocation } from "@tanstack/react-router";
+import { useLocation, useRouter } from "@tanstack/react-router";
 import { useAtom, useAtomValue, useStore } from "jotai";
 import { Info, X } from "lucide-react";
 import {
@@ -24,8 +24,11 @@ import { createPortal } from "react-dom";
 import { useActivityFacts } from "../../lib/activity-facts";
 import { useCurrentActivityId } from "../../lib/activity-route";
 import { useCooldownActive } from "../../lib/attempt-cooldown";
+import { useBootDone } from "../../lib/boot";
 import { featuresOf, roleOf } from "../../lib/commands";
+import { focusLost } from "../../lib/focus";
 import { durations, ease, useReducedMotionPref } from "../../lib/motion";
+import { closeOverlay } from "../../lib/overlay";
 import { inspectPassword } from "../../lib/password-rules";
 import { isOpenShortcut } from "../../lib/platform";
 import { useRecentInputs } from "../../lib/recent-inputs";
@@ -358,6 +361,8 @@ export function Omnibox() {
   const [startDraft, setStartDraft] = useAtom(startDraftAtom);
   const [editDraft, setEditDraft] = useAtom(editDraftAtom);
   const [scope, setScope] = useAtom(scopeAtom);
+  const { rescope } = controller;
+  const router = useRouter();
   const scopeFacts = useActivityFacts(scope?.id ?? null);
   const [message, setMessage] = useAtom(messageAtom);
   const pending = useAtomValue(pendingAtom);
@@ -634,6 +639,30 @@ export function Omnibox() {
   if (docked) lastAddress.current = liveAddress;
   const address = docked ? liveAddress : lastAddress.current;
 
+  // Open by its history entry rather than by a press here — the page read
+  // again, 前进, or pressed while it was still closing — the box has the
+  // 作用域 kept with that entry: unscoped, it took what was meant for this
+  // 红包 for a 口令. An entry from before one was kept: closed.
+  useLayoutEffect(() => {
+    if (!expanded) return;
+    const kept = router.history.location.state.omniScope;
+    if (kept === undefined) closeOverlay(router, true);
+    else
+      setScope((now) =>
+        now?.id === kept?.id && now?.purpose === kept?.purpose ? now : kept,
+      );
+  }, [expanded, router, setScope]);
+
+  // The page read again with it open: typing goes on in it, once the boot
+  // loader has handed over.
+  const bootDone = useBootDone();
+  const openAtLoad = useRef(expanded);
+  useEffect(() => {
+    if (!bootDone || !openAtLoad.current) return;
+    openAtLoad.current = false;
+    if (expanded && focusLost()) focusOmniboxInput();
+  }, [bootDone, expanded]);
+
   // Leaving a mode resets transient state; focus follows the visible control:
   // closing the box returns to the bar, arriving somewhere new goes to the view.
   const previousMode = useRef(mode);
@@ -735,7 +764,7 @@ export function Omnibox() {
       }
       // This 红包's row: type into it from here on.
       if (item.kind === "scope") {
-        setScope({ id: item.activityId, purpose: item.purpose });
+        rescope({ id: item.activityId, purpose: item.purpose });
         setMessage(null);
         focusOmniboxInput();
         return;
@@ -750,10 +779,10 @@ export function Omnibox() {
         void controller.verifyIn(item.activityId, value);
         return;
       }
-      if (item.kind === "discover") setScope(null);
+      if (item.kind === "discover") rescope(null);
       void controller.submit(value, true);
     },
-    [controller, scope, setEditDraft, setMessage, setScope, setValue, value],
+    [controller, rescope, scope, setEditDraft, setMessage, setValue, value],
   );
 
   const execute = useCallback(() => {
@@ -804,7 +833,7 @@ export function Omnibox() {
       }
       if (event.key === "Backspace" && expanded && scope && value === "") {
         event.preventDefault();
-        setScope(null);
+        rescope(null);
         return true;
       }
       if (
@@ -845,11 +874,11 @@ export function Omnibox() {
       locked,
       panelOpen,
       history.remove,
+      rescope,
       runSuggestion,
       scope,
       setActive,
       setMessage,
-      setScope,
       setValue,
       suggestions,
       value,
@@ -1234,7 +1263,7 @@ export function Omnibox() {
           maxWidth={target?.width ?? 0}
           growth={growth}
           onRemove={() => {
-            setScope(null);
+            rescope(null);
             focusOmniboxInput();
           }}
         />

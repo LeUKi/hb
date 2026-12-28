@@ -455,7 +455,8 @@ function useChecks(activityId: string, judge?: PublicJudge) {
 
 /**
  * The 判定器 row (05 §9): its name and whose once it has one
- * (play-again-design §4), whether its code is out; opens the dialog. Under
+ * (play-again-design §4), whether its code is out, and what its author says
+ * of it, for whoever has yet to take part; opens the dialog. Under
  * it, of a 封票 one, that nobody sees what is submitted until it is over
  * (docs/judge-wake-design.md §5).
  */
@@ -484,14 +485,21 @@ export function CodeEntry({
             className="size-[18px] shrink-0 text-gold-mark"
             aria-hidden="true"
           />
-          <span className="flex min-w-0 flex-1 items-baseline gap-2">
-            <span className="max-w-[70%] shrink-0 truncate text-base font-medium text-ink">
-              {judge ? `判定器「${judge.name}」` : "判定器"}
+          <span className="grid min-w-0 flex-1 gap-0.5">
+            <span className="flex min-w-0 items-baseline gap-2">
+              <span className="max-w-[70%] shrink-0 truncate text-base font-medium text-ink">
+                {judge ? `判定器「${judge.name}」` : "判定器"}
+              </span>
+              <span className="min-w-0 truncate text-xs text-ink-3">
+                {judge && `@${judge.author.username} · `}
+                {published ? "代码已公开" : "代码结束后公开"}
+              </span>
             </span>
-            <span className="min-w-0 truncate text-xs text-ink-3">
-              {judge && `@${judge.author.username} · `}
-              {published ? "代码已公开" : "代码结束后公开"}
-            </span>
+            {judge?.description && (
+              <span className="line-clamp-2 text-sm break-words text-ink-2">
+                {judge.description}
+              </span>
+            )}
           </span>
           <ChevronRight
             className="size-4 shrink-0 text-ink-3"
@@ -574,6 +582,9 @@ function CodeBody({
             <X />
           </Button>
         </div>
+        {named?.description && (
+          <p className="text-base break-words text-ink">{named.description}</p>
+        )}
         {named && <JudgeSourceLine judge={named} />}
         <p className="flex min-w-0 items-center gap-1.5 text-sm text-ink-2">
           <Avatar

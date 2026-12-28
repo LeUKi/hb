@@ -44,7 +44,17 @@ export const csrfToken = "csrf-e2e-token";
 /** Opens a path and waits until the boot loader has handed over. */
 export async function openApp(page: Page, path = "/") {
   await page.goto(path);
-  await page.waitForFunction(
+  await handedOver(page);
+}
+
+/** Reloads the page as a person does, and waits the same way. */
+export async function reloadApp(page: Page) {
+  await page.reload();
+  await handedOver(page);
+}
+
+function handedOver(page: Page) {
+  return page.waitForFunction(
     () =>
       (window as unknown as { hbBoot?: { done: boolean } }).hbBoot?.done ===
       true,

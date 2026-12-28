@@ -280,6 +280,7 @@ const oldFacts: JudgeRecordFacts = {
   claimedPeople: 1,
   paid: "0.50",
   failed: 1,
+  wakes: 0,
 };
 const tableFacts: JudgeRecordFacts = {
   judged: 4,
@@ -289,6 +290,7 @@ const tableFacts: JudgeRecordFacts = {
   selfClaimed: true,
   pending: "0.00",
   failed: 0,
+  wakes: 0,
 };
 
 async function mockRecords(
@@ -574,13 +576,7 @@ test.describe("判定记录", () => {
     await page.clock.install();
     await openApp(page, `/🧧/${code}/📊`);
     await expect(page.locator("main li")).toHaveCount(3);
-    setFacts({
-      judged: 4,
-      people: 2,
-      claimedPeople: 1,
-      paid: "0.50",
-      failed: 1,
-    });
+    setFacts({ ...oldFacts, judged: 4 });
     await page.clock.runFor(16_000);
     const fresh = page.getByRole("button", { name: "有 2 次新的提交" });
     await expect(fresh).toBeVisible();
@@ -590,6 +586,39 @@ test.describe("判定记录", () => {
       .poll(() => asked.filter((item) => item === "timeline:all").length)
       .toBeGreaterThan(before);
     await expect(fresh).toBeHidden();
+  });
+
+  test("到点执行跑完、没有人提交：时间线和按人也说有新的记录，点了读最新的；只看出错和按内容不说", async ({
+    page,
+  }) => {
+    const { asked, setFacts } = await mockRecords(page, { waking: true });
+    await page.clock.install();
+    await openApp(page, `/🧧/${code}/📊`);
+    await expect(page.locator("main li").first()).toBeVisible();
+    const fresh = page.getByRole("button", { name: "有新的记录", exact: true });
+    const press = async (wakes: number, list: string) => {
+      setFacts({ ...oldFacts, wakes });
+      await page.clock.runFor(16_000);
+      await expect(fresh).toBeVisible();
+      const before = asked.filter((item) => item === list).length;
+      await fresh.click();
+      await expect
+        .poll(() => asked.filter((item) => item === list).length)
+        .toBeGreaterThan(before);
+      await expect(fresh).toBeHidden();
+    };
+    await press(1, "timeline:all");
+    await page.getByRole("button", { name: "按人", exact: true }).click();
+    await expect(page.getByText("提交 2 次")).toBeVisible();
+    await press(2, "people:recent");
+    // Nothing of a 到点执行 is in what was typed.
+    await page.getByRole("button", { name: "按内容", exact: true }).click();
+    await expect.poll(() => asked).toContain("content");
+    const reads = asked.length;
+    setFacts({ ...oldFacts, wakes: 3 });
+    await page.clock.runFor(16_000);
+    await expect.poll(() => asked.length).toBeGreaterThan(reads);
+    await expect(page.getByRole("button", { name: /^有/ })).toHaveCount(0);
   });
 
   test("按刷新时，正在看的列表也读到最新的，不再说有新的提交", async ({

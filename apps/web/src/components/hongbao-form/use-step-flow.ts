@@ -66,6 +66,7 @@ export function useLinearSteps(
       formStepBase,
       panel,
       omnibox,
+      omniScope,
       overlayBase,
       ...rest
     } = state;
