@@ -11,7 +11,7 @@
 
 下面先说我的看法，再列要改的地方（修改前 → 修改后）。
 
-**状态**：2026-12-09 用户说“都照草稿改”，全部改完：要点 3、4、10–13，选做法，`AGENTS.md` 新一节“做游戏的经验”，网站 /help/start、/help/code、/help/page 的说法；`npm run check` 两条新提醒（有金额参数没写 `meta.points`、参数超过 6 项），`by-level`、`first-correct` 写上了 `points: true`；截图加了 1280×720 和手机横过来（模拟器 `turn=1`）；“本地开发”写了模拟器的时间；样例 `examples/game-service`（翻牌配对，Bun 服务 + 网页 + 判定器 + 测试）。
+**状态**：2026-12-09 用户说“都照草稿改”，全部改完：要点 3、4、10–13，选做法，`AGENTS.md` 新一节“做游戏的经验”，网站 /help/start、/help/code、/help/page 的说法；`npm run check` 两条新提醒（有金额参数没写 `meta.points`、参数超过 6 项），`by-level`、`first-correct` 写上了 `points: true`；截图加了 1280×720 和手机横过来（模拟器 `turn=1`）；“本地开发”写了模拟器的时间；样例 `examples/game-service`（翻牌配对，Bun 服务 + 网页 + 判定器 + 测试）。2026-12-29 分出一类留在判定器里：每回合交一次、到点一起揭晓的（少数决），有了到点执行就不用自己的服务；要实时操作的游戏照旧首选自己的服务。
 
 ## 1 我的看法
 

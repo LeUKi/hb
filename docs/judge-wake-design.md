@@ -170,8 +170,99 @@ export function wake({ state, params, now, hongbao, players }, tools) {
 - `reveal`：`setup: true` 的从 `setup()` 写的开始，不然测试上写 `reveal: { rounds: 1 }`（之前已经公开到第几行）；到点执行的 `expect.reveal` 比这次以后一共公开了几行。写了不能写的参数，这一步算返回不对，同线上。
 - 模拟器到了时间自己跑，面板上有“跳到下一次”；通知和多公开了哪几行写在日志里，网页的 `params` 和红包信息跟着变。
 - `npm run replay` 见第 3 节。
+- 样例是开发包的 `examples/timed-guess`（限时竞猜）和 `examples/minority`（少数决）；怎么拼成一局、容易错在哪，写在 `kit/AGENTS.md` 的“回合制、能跨天的玩法”，不在这里重复。
 
 ## 9 没做的
 
 - `judge()` 里写 `wakeAt`、`notify`（轮流行动）。
 - 用作者自己的网页填参数（`export const form`、`hb.form()`、`hb.setParams()`）：第二批。
+
+## 10 发布和退回
+
+SQL 都在那个环境的 D1 上跑，时间是毫秒。
+
+### 10.1 发布
+
+1. **换 API 以前，看 10 分钟内有没有红包要到点执行**。有就等它跑完再换：换版本会打断正在跑的，几百条私信也要发几分钟，那一次揭晓就晚了。0099 还没跑过的库没有这张表，跳过这一步。
+
+   ```sql
+   SELECT a.id, a.title, datetime(w.due_at/1000,'unixepoch','+8 hours') AS due_beijing
+   FROM judge_wakes w JOIN activities a ON a.id=w.activity_id
+   WHERE w.ran_at IS NULL AND w.failure IS NULL AND a.ended_at IS NULL
+     AND w.due_at<(unixepoch()+600)*1000;
+   ```
+
+2. **0099 跑完到新 API 换上之间，不要保存网站管理 › 网站设置里的“社区小程序”**。旧版保存时会丢掉它不认识的 `judge`，新版读起来就是“判定器的通知”开着。
+3. **换完 API 马上看 `kinds_off`**，里面应该有 `judge`（站长已经打开过“判定器的通知”的除外）：
+
+   ```sql
+   SELECT kinds_off FROM mini_settings WHERE id='global';
+   ```
+
+   没有就补上：
+
+   ```sql
+   UPDATE mini_settings SET kinds_off=json_insert(kinds_off,'$[#]','judge')
+   WHERE NOT EXISTS(SELECT 1 FROM json_each(kinds_off) WHERE value='judge');
+   ```
+
+4. 要发微通知时，站长在“社区小程序”里打开“判定器的通知”。
+
+### 10.2 退回到没有到点执行的版本
+
+旧版不认识到点执行、封票和为判定器预留的微通知。能改好再往前发一版，就不要退。
+
+1. **看哪些进行中的红包会受影响**：
+
+   ```sql
+   SELECT a.id, a.title, c.sealed,
+     (SELECT COUNT(*) FROM code_judge_people p WHERE p.activity_id=a.id) AS people,
+     datetime(w.due_at/1000,'unixepoch','+8 hours') AS due_beijing,
+     datetime(a.deadline/1000,'unixepoch','+8 hours') AS deadline_beijing
+   FROM activity_code c JOIN activities a ON a.id=c.activity_id
+   LEFT JOIN judge_wakes w ON w.activity_id=a.id AND w.ran_at IS NULL AND w.failure IS NULL
+   WHERE a.opened_at IS NOT NULL AND a.ended_at IS NULL AND (c.sealed=1 OR w.due_at IS NOT NULL)
+   ORDER BY a.deadline;
+   ```
+
+   - `sealed` 是 1 的（封票）：退回以后，红包作者看得到每个人提交了什么，还可能提前结束。等它们结束再退；等不了，就先在网站管理 › 红包里把它们一个个停用（有待结算的照样结算，剩下的退回），再退。
+   - 其余的：退回期间不揭晓，换回新版才补跑，会晚。告诉红包作者；拖到截止还没换回来，就按那时的待结算结束。
+2. **不让新的开放**：旧版也能开放这类判定器，但不会揭晓、不封票，换回新版也补不回来。先看定了时间、还没开放的：
+
+   ```sql
+   SELECT a.id, a.title, datetime(a.scheduled_open_at/1000,'unixepoch','+8 hours') AS opens_beijing
+   FROM activity_code c JOIN activities a ON a.id=c.activity_id
+   JOIN judge_versions v ON v.judge_id=c.judge_id AND v.n=c.judge_version
+   WHERE a.opened_at IS NULL AND a.scheduled_open_at IS NOT NULL
+     AND (json_extract(v.declarations,'$.wake')=1 OR json_extract(v.declarations,'$.meta.sealed')=1);
+   ```
+
+   再到网站管理 › 判定器 › 设置关掉“代码判定红包”，换回新版以前一直关着。已经开放的照常领；定时的到点开不了，变回草稿，红包作者会收到通知。
+3. **等排着的判定器私信发完**，旧版发它们时会动用别的条数。下面是 0 再往下走：
+
+   ```sql
+   SELECT COUNT(*) FROM notifications WHERE kind='judge_wake' AND status='queued';
+   ```
+
+4. **换回旧版**，再看一次 `kinds_off`（10.1 第 3 步）。退回期间每保存一次“社区小程序”，`judge` 都会被去掉。
+5. **要退回一两天以上的，放回大家为判定器预留的微通知**：旧版的“取消预留”认不出它们，会一直占到过期。放回以后，玩家在新版上要重新预留。
+
+   ```sql
+   UPDATE mini_permits SET reserved_for='any', notice_id=NULL, updated_at=unixepoch()*1000
+   WHERE state='ready' AND reserved_for LIKE 'judge:%';
+   ```
+
+6. **换回新版以后**，马上再做一遍 10.1 第 3 步，然后打开“代码判定红包”。如果退回期间没有关它，找出那时开放的：
+
+   ```sql
+   SELECT a.id, a.title, datetime(a.opened_at/1000,'unixepoch','+8 hours') AS opened_beijing
+   FROM activity_code c JOIN activities a ON a.id=c.activity_id
+   JOIN judge_versions v ON v.judge_id=c.judge_id AND v.n=c.judge_version
+   WHERE a.opened_at IS NOT NULL AND a.ended_at IS NULL
+     AND ((json_extract(v.declarations,'$.meta.sealed')=1 AND c.sealed=0)
+       OR (json_extract(v.declarations,'$.wake')=1
+         AND NOT EXISTS(SELECT 1 FROM judge_wakes w WHERE w.activity_id=a.id)));
+   ```
+
+   它们不会揭晓，也没有封票，救不回来：告诉红包作者，停用以后重新发一个。
+7. **退回期间部署的判定器版本**没有记下它导出了 `wake`（第 1 节），请作者重新部署一次。

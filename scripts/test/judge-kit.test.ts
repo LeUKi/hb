@@ -1735,8 +1735,9 @@ describe("协议第四版：公开数据、动态和结束", () => {
 });
 
 // The six 判定器 of the first 站长精选 (docs/judge-square-design.md §9,
-// §15.5), and 限时竞猜 (docs/judge-wake-design.md §8): each passes its own
-// tests and its check, declarations and all.
+// §15.5), and the two with 到点执行, 限时竞猜 and 少数决
+// (docs/judge-wake-design.md §8): each passes its own tests and its check,
+// declarations and all.
 describe("kit/examples", () => {
   const examples = [
     "guess-number",
@@ -1746,6 +1747,7 @@ describe("kit/examples", () => {
     "first-correct",
     "timed-password",
     "timed-guess",
+    "minority",
   ];
   it.each(examples)("%s passes npm test and npm run check", async (name) => {
     const dir = join(kitDir, "examples", name);
@@ -2640,6 +2642,152 @@ export const judge = () => ({});`,
       expect((await ask("/api/wake", {})).error).toContain("红包暂停了");
     } finally {
       await broken.page.close();
+    }
+  }, 60_000);
+
+  // hb.mine() as the site gives it (apps/api/src/judge/mine.ts): a page that
+  // read `pending` or waited for `settled` here broke there.
+  it("npm run page: 我的记录 has a wake() for whom it moved or spoke to, and never settles there; said in place of the older summary", async () => {
+    const dir = kit({
+      "judge.js": `export const setup = (_params, { openedAt }) => ({ wakeAt: openedAt + 600_000 });
+export const judge = ({ input }) => ({
+  add: input === "赢" ? 100 : 0,
+  player: { view: { summary: "选了" + input } },
+});
+export const wake = ({ players, now, hongbao }) =>
+  now < hongbao.openedAt + 900_000
+    ? { others: players.slice(0, 1).map(({ id }) => ({ id, message: "只说一句" })), wakeAt: now + 600_000 }
+    : { others: players.map(({ id }) => ({ id, add: 50 })), end: true };`,
+      "simulate.json": {
+        hongbao: { openedAt: TEST_DEFAULTS.now },
+        submissions: [
+          { who: "小明", input: "赢" },
+          { who: "小红", input: "等" },
+        ],
+      },
+    });
+    cpSync(join(kitDir, "page"), join(dir, "page"), { recursive: true });
+    const page = await startPage({
+      root: dir,
+      port: 0,
+      cooldown: 0,
+      print: () => {},
+    });
+    const ask = async (path: string, body?: unknown) =>
+      (
+        await fetch(
+          `${page.hostUrl}${path}`,
+          body === undefined
+            ? {}
+            : { method: "POST", body: JSON.stringify(body) },
+        )
+      ).json();
+    const mineOf = async (who: string) =>
+      (await ask(`/api/mine?who=${encodeURIComponent(who)}`)).items;
+    const meOf = (who: string) => ask(`/api/me?who=${encodeURIComponent(who)}`);
+    try {
+      await page.play(() => {});
+      await ask("/api/wake", {});
+      expect((await mineOf("小明"))[0]).toEqual({
+        n: 1,
+        at: "2026-10-24T04:10:00.000Z",
+        wake: true,
+        claimed: false,
+        reply: "只说一句",
+      });
+      // Neither moved nor spoken to: nothing in theirs.
+      expect(await mineOf("小红")).toHaveLength(1);
+      expect(await meOf("小明")).toMatchObject({
+        said: "只说一句",
+        myView: { summary: "选了赢" },
+      });
+      expect((await meOf("小红")).said).toBeUndefined();
+      await ask("/api/submit", { who: "小明", input: "等" });
+      expect((await meOf("小明")).said).toBeUndefined();
+      await ask("/api/wake", {});
+      // It ended the 红包, which settled them: not the wake's to say.
+      expect((await mineOf("小明"))[0]).toEqual({
+        n: 2,
+        at: "2026-10-24T04:20:00.000Z",
+        wake: true,
+        claimed: false,
+        added: "0.50",
+        pending: "1.50",
+        settled: false,
+      });
+      expect((await meOf("小明")).settled).toBe("1.50");
+    } finally {
+      await page.close();
+    }
+  }, 60_000);
+
+  it("npm run page -- --play judges each submission at its own time, as simulate does", async () => {
+    const plan = {
+      hongbao: { openedAt: TEST_DEFAULTS.now },
+      submissions: [
+        { who: "小明", input: "早" },
+        { who: "小明", input: "晚", at: "2026-10-24T12:30:00+08:00" },
+        { who: "小红", input: "醒后", at: "2026-10-24T13:05:00+08:00" },
+      ],
+    };
+    const dir = kit({
+      "judge.js": `export const setup = (_params, { openedAt }) => ({ wakeAt: openedAt + 3_600_000 });
+export const judge = ({ now, hongbao }) => ({ message: "第 " + Math.floor((now - hongbao.openedAt) / 60_000) + " 分钟" });
+export const wake = () => ({});`,
+      "simulate.json": plan,
+    });
+    cpSync(join(kitDir, "page"), join(dir, "page"), { recursive: true });
+    const said = (lines: string[]) =>
+      lines.flatMap((line) => /第 \d+ 分钟/.exec(line)?.[0] ?? []);
+    const simulated = await run(simulateCommand, { dir });
+    const page = await startPage({
+      root: dir,
+      port: 0,
+      cooldown: 0,
+      print: () => {},
+    });
+    try {
+      const played: string[] = [];
+      await page.play((line) => played.push(line));
+      expect(said(played)).toEqual(["第 0 分钟", "第 30 分钟", "第 65 分钟"]);
+      expect(said(simulated.lines)).toEqual(said(played));
+    } finally {
+      await page.close();
+    }
+  }, 60_000);
+
+  it("the template page says a 到点执行 as one, with no input and no 待结算 it was not given", async () => {
+    const dir = kit({ "judge.js": GUESS, "simulate.json": SIMULATION });
+    cpSync(join(kitDir, "page"), join(dir, "page"), { recursive: true });
+    const page = await startPage({
+      root: dir,
+      port: 0,
+      cooldown: 0,
+      print: () => {},
+    });
+    let browser: import("@playwright/test").Browser | undefined;
+    try {
+      const { chromium } = await import("@playwright/test");
+      for (const channel of ["chrome", "msedge", undefined])
+        try {
+          browser = await chromium.launch(channel ? { channel } : {});
+          break;
+        } catch {
+          // The next one.
+        }
+      // No browser here: nothing to open it in.
+      if (!browser) return;
+      await page.play(() => {});
+      const tab = await browser.newPage();
+      await tab.goto(`${page.hostUrl}/?layout=wide&open=1&accept=1`);
+      const mine = tab.frameLocator("iframe").locator("#mine");
+      await expect
+        .poll(() => mine.textContent(), { timeout: 10_000 })
+        .toContain("到点执行 · 第 1 次：第 1 轮开出 3 点");
+      expect(await mine.textContent()).not.toContain("undefined");
+    } finally {
+      await browser?.close();
+      await page.close();
     }
   }, 60_000);
 });

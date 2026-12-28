@@ -399,17 +399,20 @@ async function openGame({ sandbox, plan, params, hostUrl, cooldown, print }) {
     const how = { at: dueAt, scenario, notices, before };
     const ok = printWake((line) => lines.push(line), ran, how);
     if (ok) {
+      // 我的记录, as the site gives it (apps/api/src/judge/mine.ts): only those
+      // it moved or spoke to, what it moved only when it moved something, and
+      // never settled: the end of the 红包 settles them, not the wake.
       for (const move of ran.ledger.moves) {
-        const settled = settledIn(ran, move.id);
+        const moved = move.after !== move.before;
+        if (!moved && !move.message) continue;
         game.judgments.push({
           who: move.username,
           n: ran.n,
           at: iso(dueAt),
           wake: true,
-          claimed: Boolean(settled),
-          ...(settled ? { amount: yuan(settled) } : {}),
+          claimed: false,
           ...(move.message ? { reply: move.message } : {}),
-          ...movedOf(move, settled),
+          ...(moved ? movedOf(move) : {}),
         });
       }
       if (!ran.reading.view.keep) game.viewAt = dueAt;
@@ -435,7 +438,7 @@ async function openGame({ sandbox, plan, params, hostUrl, cooldown, print }) {
 
   /** 快进到截止: the clock to the deadline, everyone left settled then. */
   const endNow = async () => {
-    game.skipped += Math.max(0, plan.hongbao.endsAt - game.clock());
+    game.until(plan.hongbao.endsAt);
     await wakeDue();
     if (scenario.ended) return [];
     return endScenario(scenario, "deadline", plan.hongbao.endsAt).map(
@@ -572,6 +575,10 @@ async function openGame({ sandbox, plan, params, hostUrl, cooldown, print }) {
       return submitNow(who, input, param);
     });
   game.end = () => inTurn(endNow);
+  /** The clock no earlier than `at`: a submission with a time of its own. */
+  game.until = (at) => {
+    game.skipped += Math.max(0, at - game.clock());
+  };
   /** The 红包 as it is now, any wake() due run first. */
   game.catchUp = () => inTurn(wakeDue);
   /** 跳到下一次: the clock to the next wake()'s time, and that wake() run. */
@@ -581,9 +588,21 @@ async function openGame({ sandbox, plan, params, hostUrl, cooldown, print }) {
       if (game.paused)
         throw new KitError("到点执行出错，红包暂停了：重新开始再试");
       if (!scenario.wake) throw new KitError("没有等着的到点执行");
-      game.skipped += Math.max(0, scenario.wake.dueAt - game.clock());
+      game.until(scenario.wake.dueAt);
       await wakeDue();
     });
+
+  /**
+   * What the last wake() told this person, when they have submitted nothing
+   * since: the 红包 page says it in place of their older player.view.summary
+   * (standing.said on the site), which no wake() can write.
+   */
+  const saidTo = (who) => {
+    const last = game.judgments.findLast(
+      (item) => item.who === who && (item.input !== undefined || item.wake),
+    );
+    return last?.wake ? (last.reply ?? null) : null;
+  };
 
   /**
    * hb.me()'s part of protocol 5 and hb.myView(): this person's 待结算,
@@ -609,8 +628,10 @@ async function openGame({ sandbox, plan, params, hostUrl, cooldown, print }) {
         cooldownUntil,
       };
     const left = notices.left(person.user.id);
+    const said = saidTo(who);
     return {
       cooldownUntil,
+      ...(said ? { said } : {}),
       /** 微通知 they set aside for this 红包 and have left, when any. */
       ...(left > 0 ? { notices: left } : {}),
       // What the judge wrote as their player.param: 分享 carries it.
@@ -1088,6 +1109,7 @@ export async function startPage({
       for (const { who, input, param, at } of plan.submissions ?? []) {
         while (!game.paused && game.scenario.wake?.dueAt <= at)
           await game.jump();
+        game.until(at);
         const answer = await game.submit(who, input, param);
         tellWakes();
         say(`  ${answer.line}`);

@@ -1,0 +1,446 @@
+{
+  "$schema": "../../tests.schema.json",
+  "params": {
+    "rounds": [
+      {
+        "at": 1792846800000,
+        "question": "带猫还是带狗去荒岛？",
+        "background": "船要沉了，救生艇上只剩一个位置给它。\n选的人少的那边，才有船来接。",
+        "a": "猫",
+        "b": "狗",
+        "prize": null
+      },
+      {
+        "at": 1792933200000,
+        "question": "先吃甜的还是咸的？",
+        "background": null,
+        "a": "甜的",
+        "b": "咸的",
+        "prize": null
+      },
+      {
+        "at": 1793019600000,
+        "question": "左边的门还是右边的门？",
+        "background": null,
+        "a": "左边",
+        "b": "右边",
+        "prize": 100
+      },
+      {
+        "at": 1793106000000,
+        "question": "说真话还是骗人？",
+        "background": "最后一晚。\n大家都知道彼此说过什么。",
+        "a": "真话",
+        "b": "骗人",
+        "prize": null
+      }
+    ],
+    "lives": 2,
+    "join": 2,
+    "finalists": 2
+  },
+  "tests": [
+    {
+      "name": "整局：人少的一边安全，掉两条命出局，第 2 回合还能加入，剩两个人就发最终奖",
+      "now": "2026-10-24T12:00:00+08:00",
+      "hongbao": {
+        "title": "少数决",
+        "total": 10000,
+        "endsAt": "2026-10-31T12:00:00+08:00"
+      },
+      "setup": true,
+      "steps": [
+        {
+          "who": "小明",
+          "input": "1a",
+          "expect": {
+            "message": "选好了，10月24日 21:00 揭晓，之前可以改",
+            "player": {
+              "state": {
+                "round": 0,
+                "choice": "A"
+              }
+            }
+          }
+        },
+        {
+          "who": "小红",
+          "input": "1B",
+          "expect": {}
+        },
+        {
+          "who": "小刚",
+          "input": "1 b",
+          "expect": {}
+        },
+        {
+          "who": "小刚",
+          "input": "１说Ａ",
+          "expect": {
+            "announce": "第 1 回合说自己选“猫”"
+          }
+        },
+        {
+          "who": "小刚",
+          "input": "1说B",
+          "expect": {
+            "message": "这回合已经放过话了"
+          }
+        },
+        {
+          "who": "小刚",
+          "input": "2A",
+          "expect": {
+            "message": "现在是第 1 回合，发 1A 或 1B"
+          }
+        },
+        {
+          "wake": true,
+          "expect": {
+            "people": {
+              "小明": {
+                "pending": 300,
+                "message": "第 1 回合“猫” 1 人，“狗” 2 人。你选对了，得小奖 3.00。第 2 回合：先吃甜的还是咸的？ 发 2A 选“甜的”，发 2B 选“咸的”，10月25日 21:00 前选。",
+                "notify": true
+              },
+              "小红": {
+                "pending": 0,
+                "message": "第 1 回合“猫” 1 人，“狗” 2 人。你掉了一条命，还剩 1 条。第 2 回合：先吃甜的还是咸的？ 发 2A 选“甜的”，发 2B 选“咸的”，10月25日 21:00 前选。",
+                "notify": true
+              }
+            },
+            "wakeAt": "2026-10-25T21:00:00+08:00",
+            "notices": 3,
+            "end": false,
+            "stateIncludes": {
+              "round": 1
+            }
+          }
+        },
+        {
+          "who": "小李",
+          "input": "2A",
+          "expect": {
+            "message": "选好了，10月25日 21:00 揭晓，之前可以改"
+          }
+        },
+        {
+          "who": "小明",
+          "input": "2B",
+          "expect": {}
+        },
+        {
+          "who": "小红",
+          "input": "2B",
+          "expect": {}
+        },
+        {
+          "wake": true,
+          "expect": {
+            "people": {
+              "小李": {
+                "settled": 5000,
+                "message": "第 2 回合“甜的” 1 人，“咸的” 2 人。你选对了，得小奖 3.00。结束了，你分到最终奖 47.00。",
+                "notify": true
+              },
+              "小明": {
+                "settled": 5000,
+                "message": "第 2 回合“甜的” 1 人，“咸的” 2 人。你掉了一条命，还剩 1 条。结束了，你分到最终奖 47.00。"
+              },
+              "小红": {
+                "settled": 0,
+                "message": "第 2 回合“甜的” 1 人，“咸的” 2 人。你出局了。结束了。",
+                "notify": true
+              },
+              "小刚": {
+                "settled": 0,
+                "message": "第 2 回合“甜的” 1 人，“咸的” 2 人。你没来，出局了。结束了。"
+              }
+            },
+            "end": true,
+            "wakeAt": null,
+            "viewIncludes": {
+              "summary": "结束了，2 人走到最后",
+              "data": {
+                "round": 2,
+                "at": null,
+                "final": {
+                  "prize": 4700,
+                  "people": 2
+                }
+              }
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "没人参加：两回合都没人，结束，钱退回",
+      "now": "2026-10-24T12:00:00+08:00",
+      "hongbao": {
+        "title": "少数决",
+        "total": 10000,
+        "endsAt": "2026-10-31T12:00:00+08:00"
+      },
+      "setup": true,
+      "steps": [
+        {
+          "wake": true,
+          "expect": {
+            "wakeAt": "2026-10-25T21:00:00+08:00",
+            "notices": 3,
+            "end": false,
+            "reveal": {
+              "rounds": 2
+            }
+          }
+        },
+        {
+          "wake": true,
+          "expect": {
+            "end": true,
+            "wakeAt": null
+          }
+        }
+      ]
+    },
+    {
+      "name": "第 3 回合不能再加入",
+      "now": "2026-10-24T12:00:00+08:00",
+      "hongbao": {
+        "title": "少数决",
+        "total": 10000,
+        "endsAt": "2026-10-31T12:00:00+08:00"
+      },
+      "setup": true,
+      "steps": [
+        {
+          "who": "小明",
+          "input": "1a",
+          "expect": {}
+        },
+        {
+          "who": "小红",
+          "input": "1a",
+          "expect": {}
+        },
+        {
+          "who": "小刚",
+          "input": "1a",
+          "expect": {}
+        },
+        {
+          "wake": true,
+          "expect": {
+            "wakeAt": "2026-10-25T21:00:00+08:00",
+            "reveal": {
+              "rounds": 2
+            }
+          }
+        },
+        {
+          "who": "小明",
+          "input": "2a",
+          "expect": {}
+        },
+        {
+          "who": "小红",
+          "input": "2a",
+          "expect": {}
+        },
+        {
+          "who": "小刚",
+          "input": "2a",
+          "expect": {}
+        },
+        {
+          "wake": true,
+          "expect": {
+            "wakeAt": "2026-10-26T21:00:00+08:00",
+            "notices": 0,
+            "reveal": {
+              "rounds": 3
+            }
+          }
+        },
+        {
+          "who": "小李",
+          "input": "3a",
+          "expect": {
+            "message": "已经不能加入，可以看"
+          }
+        }
+      ]
+    },
+    {
+      "name": "晚了半小时才跑：这回合再给 5 分钟，不揭晓",
+      "now": "2026-10-24T12:00:00+08:00",
+      "hongbao": {
+        "title": "少数决",
+        "total": 10000,
+        "endsAt": "2026-10-31T12:00:00+08:00"
+      },
+      "setup": true,
+      "steps": [
+        {
+          "who": "小明",
+          "input": "1a",
+          "expect": {}
+        },
+        {
+          "wake": true,
+          "at": "2026-10-24T21:30:00+08:00",
+          "expect": {
+            "wakeAt": "2026-10-24T21:35:00+08:00",
+            "end": false,
+            "stateIncludes": {
+              "round": 0
+            },
+            "reveal": {
+              "rounds": 1
+            }
+          }
+        },
+        {
+          "who": "小明",
+          "input": "1b",
+          "expect": {}
+        },
+        {
+          "wake": true,
+          "expect": {
+            "wakeAt": "2026-10-25T21:00:00+08:00",
+            "stateIncludes": {
+              "round": 1
+            },
+            "reveal": {
+              "rounds": 2
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "看不懂的输入只告诉他怎么写",
+      "now": "2026-10-24T12:00:00+08:00",
+      "hongbao": {
+        "title": "少数决",
+        "total": 10000,
+        "endsAt": "2026-10-31T12:00:00+08:00"
+      },
+      "setup": true,
+      "steps": [
+        {
+          "who": "小明",
+          "input": "猫",
+          "expect": {
+            "message": "发 1A 选“猫”，发 1B 选“狗”；想放话就发 1说A"
+          }
+        },
+        {
+          "who": "小明",
+          "input": "1说A",
+          "expect": {
+            "message": "还活着的人才能放话"
+          }
+        }
+      ]
+    },
+    {
+      "name": "剩下的人同一回合都没来、一起出局：最终奖由这回合开始时还活着的人平分",
+      "now": "2026-10-24T12:00:00+08:00",
+      "hongbao": {
+        "title": "少数决",
+        "total": 10000,
+        "endsAt": "2026-10-31T12:00:00+08:00"
+      },
+      "params": {
+        "rounds": [
+          {
+            "at": 1792846800000,
+            "question": "带猫还是带狗去荒岛？",
+            "background": "船要沉了，救生艇上只剩一个位置给它。\n选的人少的那边，才有船来接。",
+            "a": "猫",
+            "b": "狗",
+            "prize": null
+          },
+          {
+            "at": 1792933200000,
+            "question": "先吃甜的还是咸的？",
+            "background": null,
+            "a": "甜的",
+            "b": "咸的",
+            "prize": null
+          },
+          {
+            "at": 1793019600000,
+            "question": "左边的门还是右边的门？",
+            "background": null,
+            "a": "左边",
+            "b": "右边",
+            "prize": 100
+          },
+          {
+            "at": 1793106000000,
+            "question": "说真话还是骗人？",
+            "background": "最后一晚。\n大家都知道彼此说过什么。",
+            "a": "真话",
+            "b": "骗人",
+            "prize": null
+          }
+        ],
+        "lives": 1,
+        "join": 2,
+        "finalists": 1
+      },
+      "setup": true,
+      "steps": [
+        {
+          "who": "小明",
+          "input": "1A",
+          "expect": {}
+        },
+        {
+          "who": "小红",
+          "input": "1A",
+          "expect": {}
+        },
+        {
+          "who": "小刚",
+          "input": "1A",
+          "expect": {}
+        },
+        {
+          "wake": true,
+          "expect": {
+            "end": false,
+            "people": {
+              "小明": {
+                "pending": 0,
+                "message": "第 1 回合“猫” 3 人，“狗” 0 人。你安全。第 2 回合：先吃甜的还是咸的？ 发 2A 选“甜的”，发 2B 选“咸的”，10月25日 21:00 前选。"
+              }
+            }
+          }
+        },
+        {
+          "wake": true,
+          "expect": {
+            "end": true,
+            "people": {
+              "小明": {
+                "settled": 3333,
+                "message": "第 2 回合“甜的” 0 人，“咸的” 0 人。你没来，出局了。结束了，你分到最终奖 33.33。"
+              },
+              "小红": {
+                "settled": 3333
+              },
+              "小刚": {
+                "settled": 3333
+              }
+            }
+          }
+        }
+      ]
+    }
+  ]
+}

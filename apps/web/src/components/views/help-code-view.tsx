@@ -3,8 +3,8 @@ import type { ReactNode } from "react";
 // view.data's size comes from the runtime itself: this page once said 64 KB
 // while the runtime refused past 16 KB (sweep 2026-11-21).
 import { LIMITS } from "../../../../../kit/runtime/verdict.mjs";
-import { KIT_AGENTS_URL, KIT_URL } from "../../lib/judge";
-import { approachLines, keyPoints } from "../../lib/kit-guide";
+import { KIT_AGENTS_PAGE_URL, KIT_AGENTS_URL, KIT_URL } from "../../lib/judge";
+import { approachLead, approachLines, keyPoints } from "../../lib/kit-guide";
 import { HelpFrame } from "../help/help-doc";
 import { PageHeader, PageSection, Panel } from "../page/page";
 import { Code } from "../ui/code";
@@ -43,12 +43,12 @@ const aiPrompt = (
 - 本地开发包：${KIT_URL} ，用 npx degit LeUKi/hb/kit 我的红包 取到本地，里面有能跑通的模板、npm test 和 npm run check。
 - 开发包里写给 AI 的完整说明 AGENTS.md（纯文本，能直接读）：${KIT_AGENTS_URL}
 - 开发文档：${origin}/help/code （网页要用浏览器打开，直接抓取读不到内容）
-- 附带网页、认人和自有后端的做法：AGENTS.md 的“选做法”“带网页的玩法”“后端认人和读红包”“自有后端”“发红包的人自己部署的服务”“热闹的玩法”“中大型游戏”“做游戏的经验”，接入说明 ${origin}/help/page
+- 附带网页、认人和自有后端的做法：AGENTS.md 的“选做法”“带网页的玩法”“后端认人和读红包”“自有后端”“发红包的人自己部署的服务”“热闹的玩法”“回合制、能跨天的玩法”“中大型游戏”“做游戏的经验”，接入说明 ${origin}/help/page
 
 要点（先读）：
 ${keyPoints}
 
-选做法（做游戏首选“游戏放在自己的服务上”，不是游戏的能简单就简单）：
+选做法。${approachLead}
 ${approachLines}
 
 谁信谁：网页发来的请求验 hb.identity() 的令牌（iss ${origin}），判定器发来的请求验 X-Hb-Token（iss ${origin}/judge），两种同一把公钥 ${origin}/api/page-identity/keys，都带 hongbao、sender（发红包的人的数字 ID）和 judge（判定器编号，作者大家共用的后端要核对是自己的判定器）；后端要玩法参数和红包状态，读红包信息 ${origin}/api/hongbao/<红包编号>（参数开放后不变，可以缓存，只有 reveal 的那张表会多出几行），别用本站别的接口；昵称、hb.ready() 里的参数、X-Hb-Hongbao 和网页交来的分数都可能是伪造的；钱只由判定器发，后端的结果要判定器核对（联网问它，或者验它签的凭证）。
@@ -82,10 +82,11 @@ ${approachLines}
 - 钱怎么算：先加减这次提交的人，再按顺序加减 others 里的人，然后结算说了要结算的人。待结算扣到 0 为止（结算前一分钱都不发）；加的不超过 hongbao.unclaimed，超出的部分加不上；扣掉的钱回到奖池。结算每人只有一次，金额是他那时的待结算，是 0 就不发，他也不能再提交。hongbao.unclaimed 变成 0 的那一刻红包马上结束；红包结束时（奖池占满、到截止时间、代码 end、发红包的人提前结束），还没结算的人由红包站一起结算，然后未发放的部分照提前结束的规则退回。玩的人只看得到自己的待结算，名单只列已经结算的人；想要比分榜，用公开数据和动态自己做。
 - 结算过的人和领取范围以外的人走不到代码（红包作者自己也能玩，结算时不付款，钱留在奖池）。平台不限提交次数，要限次数就按 user.attempts 自己拒绝，并在 message 里说清楚；规则里该结束的时候（机会用完、牌打完）写 settle: true。平台的尝试间隔代码改不了，代码可以更严（在 player.state 里记上次的时间）。轮到某人却不动，等下一个人提交时，代码按 now 判断超时、替他处理；要到了时间自己跑，用下面的 wake。
 - 开放时的样子（可选）：导出 setup(params, hongbao, tools)，开放时跑一次，返回 { state, view }，是最开始的共用 state 和公开数据；hongbao 是 { title, total, count, minEach, openedAt, endsAt }（count、minEach 是上面的兼容值）。里面的 Math.random() 来自开放时封存的种子，结束后能核对；出错红包就开放不了。
-- 到点执行（可选，分轮、到点揭晓的玩法）：导出 wake({ state, params, now, hongbao, players }, tools)，到了定好的时间网站跑一次，没有人提交也跑。时间由 setup 或上一次 wake 返回的 wakeAt（毫秒）定，不写就没有下一次；最早 1 分钟后，最晚截止前 1 分钟。players 是判定过、还没结算的人，每人 { id, username, pending, state }，state 是他的 player.state：各人选了什么连同第几轮放在那里，别堆进共用的 state。返回 { state, view, others, wakeAt, notices, reveal, end }，都可以不写；others 每项 { id, add, message, notify }，只能写 players 里的人，最多 ${LIMITS.wakeOthers} 项，message 最多 ${LIMITS.wakeMessageCharacters} 个字。CPU 最多 200 毫秒，不能联网；抛错、返回不对，红包马上暂停领取。
-- 微通知：wake 的 others 里写 notify: true，就把 message 用社区私信发给他，用掉他给这个红包预留的 1 条。setup、wake 返回的 notices（0–${LIMITS.notices}）是新来的人要先预留几条，条数不够的人参加不了：还会通知几次就写几条，能少就少。
-- 先公开几行：setup、wake 返回 reveal: { rounds: 2 }，revealAtEnd 的表格或列表 rounds 现在就公开前 2 行，只能越来越多。每一轮的题目、背景故事用它，别抄进 view；附带网页从 hb.ready() 的 hongbao.params.rounds 读。
+- 到点执行（可选，分回合、到点揭晓的玩法）：导出 wake({ state, params, now, hongbao, players }, tools)，到了定好的时间网站跑一次，没有人提交也跑。时间由 setup 或上一次 wake 返回的 wakeAt（毫秒）定，不写就没有下一次；最早 1 分钟后，最晚截止前 1 分钟。players 是判定过、还没结算的人，每人 { id, username, pending, state }，state 是他的 player.state。返回 { state, view, others, wakeAt, notices, reveal, end }，都可以不写；others 每项 { id, add, message, notify }，只能写 players 里的人，最多 ${LIMITS.wakeOthers} 项，message 最多 ${LIMITS.wakeMessageCharacters} 个字。CPU 最多 200 毫秒，不能联网；改不了各人的 player.state、player.view，也不能只给一个人结算，要结束就写 end。抛错、返回不对，红包马上暂停领取，恢复不了，所以每种情况都写测试。
+- 微通知：wake 的 others 里写 notify: true，就把 message 用社区私信发给他，用掉他给这个红包预留的 1 条。setup、wake 返回的 notices（0–${LIMITS.notices}）是新来的人要先预留几条，条数不够的人参加不了：还会通知他几次就写几条，不能再加入了写 0。私信前面有“@红包作者 的红包：”，整条最多 200 个字，message 留在 170 个字左右。
+- 逐回合公开：setup、wake 返回 reveal: { rounds: 2 }，revealAtEnd 的表格或列表 rounds 现在就公开前 2 行，只能越来越多。每回合的题目（text 列）、背景故事（textarea 列）、揭晓时间（time 列）写在一张表里，一回合一行，别抄进 view；附带网页从 hb.ready() 的 hongbao.params.rounds 读，只有前几行时 hongbao.partialParams 里有它的 key。
 - 封票：meta 里写 sealed: true，红包结束以前，红包站不给红包作者看大家提交了什么；这时不能联网，meta.page 要写死网址，谁选了什么也别写进 view 和 announce。
+- 怎么拼成一局分回合、能跨天的玩法（照开发包的 examples/minority 改，细节在 AGENTS.md 的“回合制、能跨天的玩法”）：揭晓就是下一回合的开始，只有一个时间；没揭晓的选择只放他的 player.state，连同是第几回合，view 里只写他选了没有；两次揭晓至少隔 10 分钟（几百条私信要发好几分钟），最后一次到截止留 1 小时，一局最好 7 天以内，用 check 拦住；now 比定的晚很多就先给大家补几分钟再揭晓，下一次不早于 now 加 10 分钟；平分向下取整，零头归最终奖；一样多、没人来、一起出局都要想好；view.data 最大 16 KB，一个人写成一小段文字，名字和头像让网页用 hb.people() 拿，最多收 500 人。网页想更热闹，可以连自己的后端（一个 Cloudflare Worker，每个红包一个 Durable Object），但没揭晓的选择绝不发给它，输赢和钱只认判定器。
 - 每次判定可能在不同的沙箱里，不要靠全局变量记东西；要记的放进 state。
 - 能用：Web 标准（完整的 crypto、Intl、TextEncoder、URL、atob、btoa 等）。Node 模块只能在文件开头静态 import，必须带 node: 前缀：${MODULES.join("、")}。
 - 不能用：别的 Node 模块、npm 包、import 别的文件、动态 import()、require、caches。console 的输出线上丢弃。
@@ -205,17 +206,20 @@ export function judge({ input, state, hongbao }) {
   };
 }`;
 
-const WAKE_EXAMPLE = `// 猜多数：每轮 10 分钟，选 A 或 B，人多的一边每人加 0.50。题目到那一轮才公开。
+const WAKE_EXAMPLE = `// 猜多数：每回合 10 分钟，选 A 或 B，人多的一边每人加 0.50。题目到那回合才公开。
 export const params = [
-  { key: "rounds", label: "回合", type: "table", maxRows: 10, revealAtEnd: true, columns: [
-    { key: "question", label: "题目", type: "text", maxLength: 40 },
-    { key: "story", label: "背景故事", type: "textarea", required: false },
-  ] },
+  {
+    key: "rounds", label: "回合", type: "table", maxRows: 10, revealAtEnd: true,
+    columns: [
+      { key: "question", label: "题目", type: "text", maxLength: 40 },
+      { key: "story", label: "背景故事", type: "textarea", required: false },
+    ],
+  },
 ];
 
 const start = (round, from, { rounds }) => ({
   state: { round },
-  view: { summary: \`第 \${round} 轮\`, data: { round, at: from + 600_000 } },
+  view: { summary: \`第 \${round} 回合\`, data: { round, at: from + 600_000 } },
   reveal: { rounds: round },
   wakeAt: from + 600_000,
   notices: rounds.length - round + 1,
@@ -224,7 +228,10 @@ export const setup = (params, { openedAt }) => start(1, openedAt, params);
 
 export function judge({ input, state: { round } }) {
   if (input !== "A" && input !== "B") return { message: "请输入 A 或 B" };
-  return { player: { state: { round, pick: input } }, message: \`第 \${round} 轮选了 \${input}\` };
+  return {
+    player: { state: { round, pick: input } },
+    message: \`第 \${round} 回合选了 \${input}\`,
+  };
 }
 
 export function wake({ state: { round }, params, now, players }) {
@@ -235,7 +242,7 @@ export function wake({ state: { round }, params, now, players }) {
   const others = players.map((one) => ({
     id: one.id,
     add: won.includes(one) ? 50 : 0,
-    message: \`第 \${round} 轮：A \${a.length} 人，B \${b.length} 人\`,
+    message: \`第 \${round} 回合：A \${a.length} 人，B \${b.length} 人\`,
     notify: true,
   }));
   if (round === params.rounds.length) return { others, end: true };
@@ -258,6 +265,20 @@ const TESTS = `{
     ] }
   ]
 }`;
+
+/** A link to the kit on GitHub, in a new tab. */
+function KitLink({ href, children }: { href: string; children: ReactNode }) {
+  return (
+    <a
+      href={href}
+      target="_blank"
+      rel="noreferrer"
+      className="text-accent-ink hover:underline"
+    >
+      {children} ↗
+    </a>
+  );
+}
 
 /** A link to another section of this page. */
 function See({ to, children }: { to: string; children: ReactNode }) {
@@ -921,7 +942,7 @@ export function judge(submission, tools) {
       <PageSection
         id="wake"
         title="到点执行、微通知和封票"
-        description="可选：分轮的玩法用它。到了时间自己揭晓，用私信叫大家回来，题目一轮一轮公开。"
+        description="可选：分回合的玩法用它。到了时间自己揭晓，用私信叫大家回来，题目一回合一回合公开。这里是写法，怎么拼成一局看下一节。"
       >
         <Block label="judge.js" code={WAKE_EXAMPLE} />
         <Fields
@@ -939,8 +960,10 @@ export function judge(submission, tools) {
                   <Code>
                     {"{ state, view, others, wakeAt, notices, reveal, end }"}
                   </Code>
-                  ，都可以不写。CPU 最多 200
-                  毫秒，不能联网，随机数能重放。抛错、返回不对，红包马上暂停领取
+                  ，都可以不写。改不了各人的
+                  player.state，也不能只给一个人结算，要结束就写 end。CPU 最多
+                  200
+                  毫秒，不能联网，随机数能重放。抛错、返回不对，红包马上暂停领取，恢复不了，所以每种情况都写测试
                 </>
               ),
             },
@@ -954,19 +977,15 @@ export function judge(submission, tools) {
             },
             {
               name: "notify、notices",
-              note: `微通知：notify: true 把 message 用社区私信发给他，用掉他给这个红包预留的 1 条。notices（0–${LIMITS.notices}）是新来的人要先预留几条，setup 和 wake 都能写：第一次提交时网站问他，条数不够就参加不了，所以还会通知他几次就写几条，能少就少`,
+              note: `微通知：notify: true 把 message 用社区私信发给他，用掉他给这个红包预留的 1 条。notices（0–${LIMITS.notices}）是新来的人要先预留几条，setup 和 wake 都能写。第一次提交时网站弹窗问他，条数不够就参加不了，能少就少`,
             },
             {
               name: "reveal",
-              note: "{ rounds: 2 }：结束后公开的表格或列表 rounds，现在就公开前 2 行，setup 和 wake 都能写，只能越来越多。每一轮的题目、背景故事用它，不要抄进 view：view.data 装不下几轮，还要一遍遍重推。红包页的参数里看得到，附带网页从 hb.ready() 的 hongbao.params.rounds 读",
-            },
-            {
-              name: "各人选了什么",
-              note: "放在他的 player.state 里，连同是第几轮：wake 从 players 读。第几轮、几点揭晓写进 view.data，网页用 hb.now() 倒数，等 view 变了再换下一轮",
+              note: "{ rounds: 2 }：结束后公开的表格或列表 rounds，现在就公开前 2 行，setup 和 wake 都能写，只能越来越多。每回合的揭晓时间、题目、背景故事写在一张表里，一回合一行，到那回合才公开。红包页的参数里看得到，附带网页从 hb.ready() 的 hongbao.params.rounds 读",
             },
             {
               name: "meta.sealed",
-              note: "封票：meta 里写 sealed: true，红包结束以前，红包站不给红包作者看大家提交了什么，他自己也能下场。这时不能联网，meta.page 要写死网址；谁选了什么，代码也别写进 view 和 announce",
+              note: "封票：meta 里写 sealed: true，红包结束以前，红包站不给红包作者看大家提交了什么，他自己也能参加。这时不能联网，meta.page 要写死网址；谁选了什么，代码也别写进 view 和 announce",
             },
             {
               name: "测试",
@@ -978,6 +997,76 @@ export function judge(submission, tools) {
                   ：expect 能写 state、view、end、people（多一个
                   notify），还有这次以后的 wakeAt、notices 和
                   reveal（一共公开了几行）
+                </>
+              ),
+            },
+          ]}
+        />
+      </PageSection>
+      <PageSection
+        id="rounds"
+        title="回合制、能跨天的玩法"
+        description={
+          <>
+            几十到几百人，每回合每人交一次，到点一起揭晓，隔一会儿或者隔天再来：投票、竞猜、淘汰赛。判定器自己就能做完，不用服务器。照着开发包的
+            <KitLink href={`${KIT_URL}/examples/minority`}>
+              examples/minority
+            </KitLink>
+            （少数决：每回合二选一，选到人少的一边才安全，活到最后的分大奖）改，一步步的说明在
+            <KitLink href={`${KIT_AGENTS_PAGE_URL}#回合制能跨天的玩法`}>
+              AGENTS.md 的“回合制、能跨天的玩法”
+            </KitLink>
+            。
+          </>
+        }
+      >
+        <Fields
+          items={[
+            {
+              name: "一局怎么走",
+              note: "setup 开始第 1 回合。judge 记下每个人选了什么。到点 wake 算输赢、加钱、告诉每个人结果，同时公开下一回合的题目。揭晓就是下一回合的开始，大家只用记一个时间",
+            },
+            {
+              name: "没揭晓的选择",
+              note: "放在他自己的 player.state 里，连同是第几回合，wake 从 players 读。公开数据只写他选了没有。上一回合的清不掉，也不用清：比一比回合数，不是这一回合的就当没来",
+            },
+            {
+              name: "时间",
+              note: "两次揭晓至少隔 10 分钟，几百条私信要发好几分钟。最后一次揭晓到截止留 1 小时。一局最好在 7 天以内，再久，预留的微通知可能已经过期。这些用 check 拦住",
+            },
+            {
+              name: "晚了",
+              note: "网站停过机，wake 会跑得比定的晚，那段时间大家也交不了。晚得多，就先给大家补几分钟，再揭晓，并在 view 里写一句",
+            },
+            {
+              name: "微通知要几条",
+              note: "还会通知他几次就写几条：开始写一共几回合，揭晓以后写还剩几回合，不能再加入了写 0。一回合发一条，结果和下一题写在一起。私信前面有“@红包作者 的红包：”，整条最多 200 个字，自己写的留在 170 个字左右",
+            },
+            {
+              name: "奖金",
+              note: "平分时向下取整，零头留给最终奖。出局的人以前得的，也等红包结束一起结算。一样多、没人来、剩下的人一起出局，都要想好钱归谁",
+            },
+            {
+              name: "几百人",
+              note: `view.data 最大 ${LIMITS.viewBytes / 1024} KB：一个人写成一小段文字，题目用 reveal 公开，名字和头像让网页用 hb.people() 拿，都不写进去。公开的东西没变，就别写 view。wake 一次最多 ${LIMITS.wakeOthers} 人，在 judge 里数着，满了不收新人`,
+            },
+            {
+              name: "附带网页",
+              note: '用 view.data 里的时间和 hb.now() 倒数，数到 0 写“正在揭晓”，等 hb.on("view") 收到新的再换。他不想预留微通知，hb.submit() 的 reason 是 notices：没有提交，不是出错。出题的就是红包作者，昵称和头像在 hongbao.sender',
+            },
+            {
+              name: "更热闹",
+              note: (
+                <>
+                  网页可以连自己的后端：一个 Cloudflare Worker，每个红包一个
+                  Durable
+                  Object，大家看得到谁在线、能扔表情。没揭晓的选择绝不发给它；输赢和钱只认判定器，后端连不上也照样能玩。它怎么知道是谁，见
+                  <a
+                    href="/help/page#identity"
+                    className="text-accent-ink underline underline-offset-2"
+                  >
+                    认出看的人
+                  </a>
                 </>
               ),
             },

@@ -482,7 +482,7 @@ export interface Meta {
   raise?: true;
   /**
    * 封票，写 true：红包结束以前，红包站不给红包作者看大家提交了什么（只看得到谁、什么
-   * 时候），所以作者自己也能下场。开放以后不变，所有人都看得到这一句。这时 page
+   * 时候），所以作者自己也能参加。开放以后不变，所有人都看得到这一句。这时 page
    * 必须是写死的网址，不能联网（network），也不能提前结束红包（有别人玩过以后）。
    */
   sealed?: true;
@@ -559,7 +559,7 @@ export interface SetupAnswer {
   wakeAt?: number | null;
   /**
    * 第五版：新来的人要先预留几条微通知，0–20，不写是 0。第一次提交时网站问他，不够就让他去
-   * 小程序增加，够了才判定。wake() 里 notify 的人每次用 1 条
+   * 小程序增加，够了才判定。还会通知他几次就写几条：wake() 里 notify 的人每次用 1 条
    */
   notices?: number;
   /**
@@ -586,11 +586,14 @@ export interface WakeInput {
   /** 代码上次存的，同 submission.state */
   state: Json;
   params: Params;
-  /** 真正开始跑的时间，可能比定的时间晚（网站停过机）；Date.now()、new Date() 都是它 */
+  /**
+   * 真正开始跑的时间，网站停过机时比定的晚：晚得多，先给大家补时间再揭晓（见 AGENTS.md
+   * 的“回合制、能跨天的玩法”）；Date.now()、new Date() 都是它
+   */
   now: number;
   /** 同 submission.hongbao */
   hongbao: Submission["hongbao"];
-  /** 判定过、还没结算的人，按第一次被判定的先后 */
+  /** 判定过、还没结算的人，按第一次被判定的先后；只交过一次看不懂的输入的人也在里面 */
   players: WakePlayer[];
 }
 
@@ -600,17 +603,23 @@ export interface WakePlayer {
   username: string;
   /** 待结算（分） */
   pending: number;
-  /** 判定器给他存的，同 submission.player.state */
+  /**
+   * 判定器给他存的，同 submission.player.state，还没存过是 null。wake() 改不了它：
+   * 里面记上是第几回合，才分得出是不是这一回合的
+   */
   state: Json;
 }
 
-/** wake() 里给一个人的。 */
+/** wake() 里给一个人的。不能只结算他一个，也改不了他的 player.state、player.view。 */
 export interface WakeOther {
   /** players 里的 id，每人最多一项 */
   id: number;
   /** 给他加多少，整数（分），可以是负数 */
   add?: number;
-  /** 给他看的一句话，纯文字，最多 200 个字 */
+  /**
+   * 给他看的一句话，纯文字，最多 200 个字。发微通知时前面加上“@红包作者 的红包：”，
+   * 整条最多 200 个字，多的截掉
+   */
   message?: string;
   /** true：把 message 用微通知私信发给他，用掉他给这个红包预留的 1 条；没有预留的不发 */
   notify?: boolean;
@@ -626,7 +635,7 @@ export interface WakeAnswer {
   others?: WakeOther[];
   /** 下一次什么时候跑，规则同 setup()；不写或 null：没有下一次 */
   wakeAt?: number | null;
-  /** 以后新来的人要预留几条微通知；不写不变 */
+  /** 以后新来的人要预留几条微通知：还会通知他几次就写几条，不能再加入了写 0；不写不变 */
   notices?: number;
   /** 同 setup() 的 reveal；不写不变 */
   reveal?: Record<string, number>;

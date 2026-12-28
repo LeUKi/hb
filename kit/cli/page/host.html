@@ -250,6 +250,8 @@
       /** One record's move, as the site's 我的记录 says it: “+0.50 → 1.20”. */
       function moveText(item) {
         if (item.settled) return item.claimed ? `结算 ${shown(item.amount)} ${UNIT}` : "结算，没有领到";
+        // 到点执行 that only spoke to them.
+        if (item.added === undefined) return "";
         const added = Number(item.added);
         if (added === 0) return Number(item.pending) > 0 ? `待结算 ${shown(item.pending)} ${UNIT}` : "金额没变";
         return `${added > 0 ? "+" : "−"}${shown(item.added.replace("-", ""))} → ${shown(item.pending)}`;
@@ -310,8 +312,10 @@
       function standingOf(seat) {
         const me = seat.me;
         if (!me?.signedIn || (me.pending === null && !seat.myView)) return null;
+        // What 到点执行 told them since they last submitted, else what the code wrote for them.
+        const line = seat.said ?? seat.myView?.summary;
         return h("div", { class: "card" },
-          seat.myView?.summary && h("div", { class: "big" }, seat.myView.summary),
+          line && h("div", { class: "big" }, line),
           me.settled
             ? h("div", { class: "muted" }, me.claim ? `结算了 ${shown(me.claim.amount)} ${UNIT}` : "结算了，没有领到")
             : me.pending !== null && h("div", { class: "muted" }, `待结算 ${shown(me.pending)} ${UNIT} · 判定器结算或红包结束时发`),
@@ -524,6 +528,7 @@
           seat.myView = null;
           seat.mine = null;
           seat.notices = 0;
+          seat.said = null;
           return;
         }
         const [own, mine] = await Promise.all([
@@ -548,6 +553,7 @@
         seat.myView = own?.myView ?? null;
         seat.ownParam = own?.param ?? null;
         seat.notices = own?.notices ?? 0;
+        seat.said = own?.said ?? null;
         seat.mine = mine;
       }
 

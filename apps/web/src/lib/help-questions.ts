@@ -98,6 +98,7 @@ export const helpQuestions: Record<string, Record<string, string>> = {
   "/help/start": {
     "first-game": "怎么做一个小游戏红包？",
     "three-parts": "判定器、附带网页、自己的服务各是什么，都要做吗？",
+    rounds: "能做分几回合、玩好几天的吗？",
     "no-code": "不会写代码能做吗？",
     local: "怎么在自己电脑上试？",
     deploy: "怎么部署和开放，有次数限制吗？",

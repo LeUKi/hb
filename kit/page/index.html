@@ -125,13 +125,19 @@
         $("mine-title").textContent = mine ? `我的记录 · ${mine.total} 条` : "我的记录（登录后看得到）";
         $("mine").replaceChildren(
           ...(mine?.items ?? []).map((item) => {
-            // 别人的判定改到了他：by 是那个人，没有输入。
-            const what = item.by ? `${item.by}的第 ${item.n} 次` : `第 ${item.n} 次「${item.input}」`;
+            // 到点执行（wake）没有输入，只说话、没动金额时也没有待结算；
+            // 别人的判定改到了他：by 是那个人，也没有输入。
+            const what = item.wake
+              ? `到点执行 · 第 ${item.n} 次`
+              : item.by
+                ? `${item.by}的第 ${item.n} 次`
+                : `第 ${item.n} 次「${item.input}」`;
             const moved = item.settled
               ? item.claimed ? `结算 ${item.amount}` : "结算，没有领到"
-              : `待结算 ${item.pending ?? "0.00"}`;
+              : item.pending === undefined ? "" : `待结算 ${item.pending}`;
+            const head = moved ? `${what} · ${moved}` : what;
             return Object.assign(document.createElement("li"), {
-              textContent: `${what} ${moved}${item.reply ? `：${item.reply}` : ""}`,
+              textContent: `${head}${item.reply ? `：${item.reply}` : ""}`,
             });
           }),
         );

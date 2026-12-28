@@ -42,7 +42,7 @@ const loginCode = `function openLogin() {
 const sdkMethods = [
   [
     "hb.ready()",
-    "红包的公开信息、看的人（登录了只给昵称和头像）和链接参数；单独打开网页时报错，网页可以照常显示一段说明",
+    "红包的公开信息（含现在公开的参数，和红包作者的昵称、头像）、看的人（登录了只给昵称和头像）和链接参数；单独打开网页时报错，网页可以照常显示一段说明",
   ],
   [
     "hb.view()、hb.on()",
@@ -168,13 +168,15 @@ const aiPrompt = (
 5. 想知道是哪个红包，读 document.referrer（红包页的地址）。
 6. 网页里不要收钱、交易，不要让人输账号密码。
 7. 附带网页可以接红包站的 SDK：页面里加 <script src="${origin}/sdk/v1.js"></script>，就有全局的 hb。每个方法的返回和没成功的原因，以开发包 AGENTS.md 的“SDK”（${KIT_AGENTS_URL}）和类型 page/hb.d.ts（${KIT_SDK_TYPES_URL}）为准，两个都是纯文本，能直接读；读不了就告诉我。
-   - await hb.ready() 是红包的公开信息和看的人，单独打开网页时报错；它的 param 是红包页链接后面 ?p= 的值（没有时 null），只用来显示：提交时红包站把它交给判定器（submission.param），谁都能改链接，只能当线索。
+   - await hb.ready() 是红包的公开信息和看的人，单独打开网页时报错；它的 param 是红包页链接后面 ?p= 的值（没有时 null），只用来显示：提交时红包站把它交给判定器（submission.param），谁都能改链接，只能当线索。hongbao.params 是现在公开的参数；分回合的玩法会把一张表一行行公开，这时它只有前几行，hongbao.partialParams 里列着它的 key，别当成全部，又公开几行时 hb.on("hongbao") 会收到。
    - await hb.view() 是判定器的公开数据，hb.on("view" | "hongbao" | "announce" | "me" | "myView", fn) 订阅变化，返回取消订阅的函数。
    - await hb.fill(text) 把内容填进这个红包的指令框，不提交，所有红包都能用。
    - 代码判定红包才能用 await hb.submit(input)：替看的人提交一次，同一个红包第一次会先问他。
    - await hb.me()、hb.myView()、hb.mine(next) 是看的人自己的情况、判定器写给他的数据和他的记录；hb.now() 是校准过的时间；hb.login() 要在他点了按钮时调用。
    - await hb.people() 是所有判定过的人 [{ id, name, avatar }]，按第一次被判定的先后，id 是 LINUX DO 数字 ID；发红包的人自己参加了时，他那一项有 sender: true（没参加也能从 hongbao.sender 拿到他的昵称和头像）；选人、画座位用它。hb.on("hongbao") 收到新的 judged 时再调一次就有新来的人。
    - hb.me() 的 why 或 hb.submit() 的 reason 是 paused 时，红包暂停领取：判定器出错，或者红包作者的 LDC 商户余额不足；余额不足时 hb.submit() 带的 message 是原因，照着显示。
+   - hb.submit() 的 reason 是 notices 时，没有提交：这个玩法第一次提交要预留几条微通知（到点用私信叫他回来），红包页弹窗问他，他关掉了。是他自己没参加，不是出错，写一句“还没参加，想好了再点”。弹窗开着时 hb.submit() 一直等着。
+   - 分回合、到点揭晓的玩法：用公开数据里的时间和 hb.now() 倒数，数到 0 写“正在揭晓”，等 hb.on("view") 收到新的再换，不要自己当作已经揭晓；网页重新显示出来时再读一次 hb.view()。想更热闹（谁在线、扔表情），网页连自己的后端，但没揭晓的选择绝不发给它，输赢和钱只认判定器。
    - await hb.identity({ nonce }) 拿一个红包站签名的身份令牌，见第 8 条。
    - await hb.share({ text }) 在看的人点了按钮时请红包页弹出分享窗口：text 是一行字（最多 60 个字），放在分享内容的第一行。链接后面的 ?p= 由判定器定：它给这个人写 player.param（1–64 个字母、数字、- 或 _），他用红包页的「分享」或 hb.share() 分享时链接都带上 ?p=<param>；别人从这个链接打开、提交时，判定器从 submission.param 读到。分不分享由看的人自己定；没弹出时 reason 是 away、busy。
    - 做不到：读红包站的 Cookie 和登录信息、看别人的输入、转账、发红包、改红包、绕过冷却和人机验证。
@@ -405,6 +407,25 @@ export function HelpPageView() {
             时，红包暂停领取：判定器出错，或者红包作者的 LDC
             商户余额不足。余额不足时 <Code>hb.submit()</Code> 带的{" "}
             <Code>message</Code> 是原因，照着显示就行。
+          </p>
+          <p>
+            <Code>hb.submit()</Code> 的 <Code>reason</Code> 是{" "}
+            <Code>notices</Code>
+            时，没有提交：这个玩法要先预留几条微通知，红包页弹窗问他，他关掉了。是他自己没参加，不是出错。
+          </p>
+          <p>
+            <Code>hongbao.params</Code>{" "}
+            是现在公开的参数。分回合的玩法会把一张表一行行公开，这时它只有前几行，
+            <Code>hongbao.partialParams</Code>{" "}
+            里列着它的名字，别当成全部；又公开几行时，
+            <Code>hb.on("hongbao")</Code> 会收到。倒数、揭晓怎么画，见
+            <a
+              href="/help/code#rounds"
+              className="text-accent-ink hover:underline"
+            >
+              回合制、能跨天的玩法
+            </a>
+            。
           </p>
         </Panel>
         <Panel className={text}>

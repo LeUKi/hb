@@ -48,8 +48,8 @@ export interface HbHongbao {
   params: Record<string, unknown>;
   /**
    * params 里只公开了前几行的表格和列表的 key，比如 ["rounds"]（判定器用 reveal 先
-   * 公开的，其余的结束后公开）；没有这样的就不带。又公开几行时 hb.on("hongbao") 会
-   * 收到新的
+   * 公开的，其余的结束后公开）：别把现有的行当成全部。没有这样的就不带。又公开几行时
+   * hb.on("hongbao") 会收到新的，和 hb.on("view") 哪个先到不一定
    */
   partialParams?: string[];
 }
@@ -88,7 +88,10 @@ export type HbReason =
   | "busy"
   /** 没完成或没通过人机验证 */
   | "human_check"
-  /** 第一次提交要预留微通知，看的人关掉了弹窗（没预留，或者还不够），没有提交 */
+  /**
+   * 第一次提交要预留微通知，看的人关掉了弹窗（没预留，或者还不够），没有提交。是他
+   * 自己不参加，不是出错；弹窗开着时 hb.submit() 一直等着
+   */
   | "notices"
   /** 不在领取范围，或在黑名单里（hb.submit() 会带 message，先显示它） */
   | "not_in_scope"
@@ -285,8 +288,10 @@ export interface HbMyView {
 }
 
 /**
- * 看的人自己的一条记录：他的一次提交，或者别人的一次判定通过 others 改到了他
- * （这时有 by，没有 input）。
+ * 看的人自己的一条记录：他的一次提交；别人的一次判定通过 others 改到了他（有 by，
+ * 没有 input）；或者判定器到点执行改到了他、对他说了话（有 wake，没有 input）。
+ * 到点执行只说了话、没动金额的，没有 added、pending、settled；它结束了红包的，结算
+ * 也不在这条里，领到多少看 hb.me() 的 claim。
  */
 export interface HbMyJudgment extends Partial<HbMoved> {
   /** 第几次，从 1 起；by 时是那个人的第几次，wake 时是第几次到点 */
