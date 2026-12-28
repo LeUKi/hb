@@ -41,6 +41,8 @@ export function networkError(reason) {
 
 export const NETWORK_REASONS = Object.freeze({
   none: "这个红包没有联网（judge.js 没有导出 network）",
+  // docs/judge-wake-design.md §1: a judge that goes online too.
+  wake: "wake 不能联网，只有 judge 可以",
   ended: "fetch 只能在 judge 运行时用（判定结束以后也不行）",
   tooMany: `这次判定已经发了 ${NETWORK_LIMITS.requests} 个请求`,
   method: `只能用 ${NETWORK_METHODS.join(" 和 ")}`,

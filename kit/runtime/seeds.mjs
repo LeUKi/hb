@@ -53,3 +53,15 @@ export function setupSeed(hongbaoId, secret) {
     ["hb.lafi.sh/judge/v1/setup", hongbaoId, checked(secret)].join("\n"),
   );
 }
+
+/**
+ * tools.random and Math.random() in the 红包's n-th wake(), from 1
+ * (docs/judge-wake-design.md §1).
+ */
+export function wakeSeed(hongbaoId, secret, n) {
+  return sha256Text(
+    ["hb.lafi.sh/judge/v1/wake", hongbaoId, checked(secret), String(n)].join(
+      "\n",
+    ),
+  );
+}

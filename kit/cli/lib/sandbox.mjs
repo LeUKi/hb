@@ -452,7 +452,7 @@ export async function openSandbox(
       const logs = body.logs?.length ? { logs: body.logs } : {};
       if (body.error)
         return { failure: body.error.kind, detail: body.error.detail, ...logs };
-      const reading = readSetup(body.answer);
+      const reading = readSetup(body.answer, protocol);
       return "error" in reading
         ? { failure: "invalid", detail: reading.error.detail, ...logs }
         : { ...reading, ...logs };

@@ -7,7 +7,9 @@
 // protocol 5 (docs/multi-prize-design.md §3) a judgment adds to or takes
 // from each person's pending and settles them: `add`, `settle`, the
 // person's own `player: { state, view }` and `others` at the same table;
-// `{ ok, amount }` is short for an add settled at once.
+// `{ ok, amount }` is short for an add settled at once. wake()'s answer
+// (docs/judge-wake-design.md §1), with no one submitting, is read here too,
+// and when the next one runs.
 import { settle } from "./money.mjs";
 
 export const LIMITS = Object.freeze({
@@ -31,6 +33,13 @@ export const LIMITS = Object.freeze({
   playerViewBytes: 4 * 1024,
   /** People one judgment writes to besides the one judged (protocol 5). */
   others: 10,
+  /** People one wake() writes to, and each one's message (judge-wake §1). */
+  wakeOthers: 500,
+  wakeMessageCharacters: 200,
+  /** wake()'s whole answer as JSON. */
+  wakeBytes: 1024 * 1024,
+  /** 微通知 a newcomer may be asked to set aside (judge-wake §4). */
+  notices: 20,
   inputCharacters: 200,
   promptCharacters: 40,
   tests: 200,
@@ -44,6 +53,10 @@ const KNOWN = new Set(["ok", "amount", "message", "state"]);
 const KNOWN_V4 = new Set([...KNOWN, "view", "announce", "end"]);
 const KNOWN_V5 = new Set([...KNOWN_V4, "add", "settle", "player", "others"]);
 const OTHER_KEYS = ["id", "add", "settle", "state", "view", "param", "message"];
+const SETUP_KEYS = new Set(["state", "view"]);
+const SETUP_KEYS_V5 = new Set([...SETUP_KEYS, "wakeAt", "notices"]);
+const WAKE_KEYS = new Set([...SETUP_KEYS_V5, "others", "end"]);
+const WAKE_OTHER_KEYS = ["id", "add", "message", "notify"];
 
 /**
  * 链接参数 (hb's docs/liebian-design.md §1): what a 红包 link carries after
@@ -429,23 +442,149 @@ function readLedger(raw) {
 }
 
 /**
+ * `wakeAt` and `notices` as setup() and wake() answer them
+ * (docs/judge-wake-design.md §1): `wakeAt` the time asked for, null for
+ * none; `notices` null when not written. Or `{ error }`. When it really
+ * runs is wakeTime's to say.
+ */
+function readWaking(raw) {
+  const { wakeAt = null, notices = null } = raw;
+  if (wakeAt !== null && !Number.isSafeInteger(wakeAt))
+    return { error: "wakeAt 要是整数（毫秒），没有下一次写 null" };
+  if (
+    raw.notices !== undefined &&
+    (!Number.isSafeInteger(notices) || notices < 0 || notices > LIMITS.notices)
+  )
+    return { error: `notices 要是 0–${LIMITS.notices} 的整数` };
+  return { wakeAt, notices };
+}
+
+/**
  * setup()'s answer at opening (protocol 4): `{ state, view }` as a verdict's
  * (`{ keep: true }` for what it leaves out), or `{ error }`. No setup, or
  * one answering nothing: both kept, so state starts null and view empty.
+ * From protocol 5 also `wakeAt` and `notices` (readWaking), null when not
+ * written; before it they are fields it does not have.
  */
-export function readSetup(raw) {
+export function readSetup(raw, protocol = LEDGER_PROTOCOL) {
   if (raw === undefined || raw === null)
-    return { state: { keep: true }, view: { keep: true }, unknown: [] };
+    return {
+      state: { keep: true },
+      view: { keep: true },
+      wakeAt: null,
+      notices: null,
+      unknown: [],
+    };
   if (typeof raw !== "object" || Array.isArray(raw))
     return invalid("setup 返回的要是一个对象，比如 { state, view }");
-  const unknown = Object.keys(raw).filter(
-    (key) => key !== "state" && key !== "view",
-  );
+  const v5 = protocol >= LEDGER_PROTOCOL;
+  const known = v5 ? SETUP_KEYS_V5 : SETUP_KEYS;
+  const unknown = Object.keys(raw).filter((key) => !known.has(key));
   const state = readState(raw.state);
   if ("error" in state) return invalid(`setup 的 ${state.error}`);
   const view = readView(raw.view);
   if ("error" in view) return invalid(`setup 的 ${view.error}`);
-  return { state, view, unknown };
+  const waking = readWaking(v5 ? raw : {});
+  if ("error" in waking) return invalid(`setup 的 ${waking.error}`);
+  return { state, view, ...waking, unknown };
+}
+
+/**
+ * wake()'s `others` (docs/judge-wake-design.md §1): each `{ id, add,
+ * message, notify }`, or `{ error }`. Whether each is one of the `players`
+ * it was given is the ledger's to say (ledger.mjs wakeOthersProblem).
+ */
+function readWakeOthers(raw) {
+  if (raw === undefined) return { value: [] };
+  if (!Array.isArray(raw))
+    return { error: "others 要是一个数组，每一项是一个人，比如 [{ id, add }]" };
+  if (raw.length > LIMITS.wakeOthers)
+    return { error: `others 最多 ${LIMITS.wakeOthers} 个人` };
+  const seen = new Set();
+  const value = [];
+  for (const [index, item] of raw.entries()) {
+    const where = `others 第 ${index + 1} 项`;
+    if (item === null || typeof item !== "object" || Array.isArray(item))
+      return { error: `${where}要是一个对象，比如 { id, add }` };
+    const extra = Object.keys(item).filter(
+      (key) => !WAKE_OTHER_KEYS.includes(key),
+    );
+    if (extra.length > 0)
+      return {
+        error: `${where}只能有 ${WAKE_OTHER_KEYS.join("、")}，多了 ${extra.join("、")}`,
+      };
+    if (!Number.isSafeInteger(item.id) || item.id < 1)
+      return { error: `${where}的 id 要是 players 里的 id` };
+    if (seen.has(item.id)) return { error: `others 里 ${item.id} 写了两次` };
+    seen.add(item.id);
+    const add = readAdd(item.add, `${where}的 add`);
+    if ("error" in add) return add;
+    let message;
+    if (item.message !== undefined) {
+      const read = line(
+        item.message,
+        `${where}的 message`,
+        LIMITS.wakeMessageCharacters,
+      );
+      if ("error" in read) return read;
+      message = read.value;
+    }
+    if (item.notify !== undefined && typeof item.notify !== "boolean")
+      return { error: `${where}的 notify 要是 true 或 false` };
+    const notify = item.notify === true;
+    if (notify && message === undefined)
+      return {
+        error: `${where}写了 notify: true，就要写 message：通知里发的是它`,
+      };
+    value.push({ id: item.id, add: add.value, message, notify });
+  }
+  return { value };
+}
+
+/**
+ * wake()'s answer (docs/judge-wake-design.md §1), read as a verdict is:
+ * `{ error }`, or `state` and `view` as readVerdict gives them, `others`,
+ * `wakeAt` (the next time as asked, null for none: wakeTime), `notices`
+ * (null when not written: as before), `end` and `unknown`.
+ */
+export function readWake(raw) {
+  if (raw === undefined || raw === null)
+    return invalid("wake 没有返回东西：没有要改的也要返回 {}");
+  if (typeof raw !== "object" || Array.isArray(raw))
+    return invalid("wake 返回的要是一个对象，比如 { state, wakeAt } 或 {}");
+  const unknown = Object.keys(raw).filter((key) => !WAKE_KEYS.has(key));
+  const state = readState(raw.state);
+  if ("error" in state) return invalid(`wake 的 ${state.error}`);
+  const view = readView(raw.view);
+  if ("error" in view) return invalid(`wake 的 ${view.error}`);
+  const others = readWakeOthers(raw.others);
+  if ("error" in others) return invalid(`wake 的 ${others.error}`);
+  const waking = readWaking(raw);
+  if ("error" in waking) return invalid(`wake 的 ${waking.error}`);
+  if (raw.end !== undefined && typeof raw.end !== "boolean")
+    return invalid("wake 的 end 要是 true 或 false");
+  return {
+    state,
+    view,
+    others: others.value,
+    ...waking,
+    end: raw.end === true,
+    unknown,
+  };
+}
+
+const WAKE_MARGIN_MS = 60_000;
+
+/**
+ * When a wake asked for at `asked` runs (docs/judge-wake-design.md §2.1):
+ * at least a minute from `now` and at most a minute before `endsAt`; null
+ * when none was asked for, or the 红包 ends within two minutes.
+ */
+export function wakeTime(asked, { now, endsAt }) {
+  if (asked === null || asked === undefined) return null;
+  const first = now + WAKE_MARGIN_MS;
+  const last = endsAt - WAKE_MARGIN_MS;
+  return first > last ? null : Math.min(last, Math.max(first, asked));
 }
 
 function invalid(detail) {

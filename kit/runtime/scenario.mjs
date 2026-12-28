@@ -5,12 +5,19 @@
 // its view too, and one that ends the 红包 is the last. From protocol 5
 // (docs/multi-prize-design.md) there are no shares: each person has
 // pending, their own state and view, and is settled once — by the code, or
-// by the site when the 红包 ends (ledger.mjs). tests.json's steps, npm run
-// simulate and npm run replay all go through here.
-import { moveMoney, othersProblem } from "./ledger.mjs";
+// by the site when the 红包 ends (ledger.mjs) — and wake() runs when it is
+// due (docs/judge-wake-design.md), one waiting at a time. tests.json's
+// steps, npm run simulate and npm run replay all go through here.
+import { moveMoney, othersProblem, wakeOthersProblem } from "./ledger.mjs";
 import { defaultCount, shareRange } from "./money.mjs";
-import { submissionSeed, userSeed } from "./seeds.mjs";
-import { givenParam, LEDGER_PROTOCOL, readVerdict } from "./verdict.mjs";
+import { submissionSeed, userSeed, wakeSeed } from "./seeds.mjs";
+import {
+  givenParam,
+  LEDGER_PROTOCOL,
+  readVerdict,
+  readWake,
+  wakeTime,
+} from "./verdict.mjs";
 
 const copyClaim = (claim) => ({ ...claim, user: { ...claim.user } });
 
@@ -104,8 +111,10 @@ export function pointsProblem(points) {
  * `params`, from the third protocol, is submission.params (none before
  * it: an earlier 红包's submissions stay as they were). `protocol` is how
  * its answers are read. From protocol 5 `players` are people judged here
- * before and not settled: `{ user: { id, username }, pending, state, view,
- * param, judged, input }`, all but user optional.
+ * before and not settled, in the order first judged: `{ user: { id,
+ * username }, pending, state, view, param, judged, input }`, all but user
+ * optional. `wakeAt` and `notices` are as setup() answered them
+ * (docs/judge-wake-design.md §1): the first wake() waits from the opening.
  */
 export function startScenario({
   hongbao,
@@ -117,6 +126,8 @@ export function startScenario({
   secret = null,
   params,
   protocol = LEDGER_PROTOCOL,
+  wakeAt = null,
+  notices = 0,
 }) {
   const scenario = {
     ...(params !== undefined ? { params } : {}),
@@ -140,6 +151,13 @@ export function startScenario({
   scenario.pending = 0;
   /** What ended it (protocol 5): "judge" (end), "empty" or "deadline". */
   scenario.endedBy = null;
+  /** How many times wake() ran. */
+  scenario.wakes = 0;
+  /** The one waiting, `{ n, dueAt }`, or null. */
+  scenario.wake = null;
+  /** 微通知 a newcomer is asked to set aside. */
+  scenario.notices = notices ?? 0;
+  scheduleWake(scenario, wakeAt, scenario.hongbao.openedAt);
   for (const player of players) {
     const pending = player.pending ?? 0;
     scenario.people.set(player.user.id, {
@@ -158,6 +176,16 @@ export function startScenario({
 }
 
 const ledgered = (scenario) => scenario.protocol >= LEDGER_PROTOCOL;
+
+/**
+ * The next wake(), asked for at `asked` (null for none) at `now`: due when
+ * the site would run it (verdict.mjs wakeTime). `{ n, dueAt }`, or null.
+ */
+export function scheduleWake(scenario, asked, now) {
+  const dueAt = wakeTime(asked, { now, endsAt: scenario.hongbao.endsAt });
+  scenario.wake = dueAt === null ? null : { n: scenario.wakes + 1, dueAt };
+  return scenario.wake;
+}
 
 /**
  * Someone adds `amount` to its pool while it runs (加注, hb's docs/
@@ -258,15 +286,34 @@ export function givenName(name) {
 }
 
 /**
- * Protocol 5's submission (docs/multi-prize-design.md §3.1, §3.5): the old
- * numbers as n shares would have them, n about 1 LDC each
- * (hongbao.count), with `unclaimed`; `player`, this person's pending and
- * own state and view.
+ * Protocol 5's submission.hongbao (docs/multi-prize-design.md §3.1, §3.5),
+ * wake()'s too: the old numbers as n shares would have them, n about 1 LDC
+ * each (hongbao.count), with `unclaimed`.
  */
-function nextLedgered(scenario, { input, now, user, title, param }) {
+function hongbaoNow(scenario, title) {
   const { hongbao } = scenario;
   const count = defaultCount(hongbao.total);
-  const unclaimed = unclaimedOf(scenario);
+  return {
+    title: title ?? hongbao.title,
+    total: hongbao.total,
+    raised: hongbao.raised ?? 0,
+    count,
+    minEach: 1,
+    remaining: hongbao.total - scenario.paid,
+    remainingCount: Math.max(1, count - scenario.claims.length),
+    unclaimed: unclaimedOf(scenario),
+    openedAt: hongbao.openedAt,
+    endsAt: hongbao.endsAt,
+    ...unitsOf(hongbao),
+  };
+}
+
+/**
+ * Protocol 5's submission (docs/multi-prize-design.md §3.1): `player` is
+ * this person's pending and own state and view.
+ */
+function nextLedgered(scenario, { input, now, user, title, param }) {
+  const hongbao = hongbaoNow(scenario, title);
   const own = scenario.people.get(user.id);
   return {
     input,
@@ -283,20 +330,8 @@ function nextLedgered(scenario, { input, now, user, title, param }) {
       level: user.level,
       attempts: user.attempts ?? scenario.judged.get(user.id) ?? 0,
     },
-    hongbao: {
-      title: title ?? hongbao.title,
-      total: hongbao.total,
-      raised: hongbao.raised ?? 0,
-      count,
-      minEach: 1,
-      remaining: hongbao.total - scenario.paid,
-      remainingCount: Math.max(1, count - scenario.claims.length),
-      unclaimed,
-      openedAt: hongbao.openedAt,
-      endsAt: hongbao.endsAt,
-      ...unitsOf(hongbao),
-    },
-    share: { min: 1, max: unclaimed, last: false },
+    hongbao,
+    share: { min: 1, max: hongbao.unclaimed, last: false },
     claims: scenario.claims.map(copyClaim),
     state: scenario.state,
     ...(scenario.params !== undefined
@@ -307,6 +342,28 @@ function nextLedgered(scenario, { input, now, user, title, param }) {
       state: own?.state ?? null,
       view: own?.view ?? null,
     },
+  };
+}
+
+/**
+ * What wake() is given at `now` (docs/judge-wake-design.md §1): `players`
+ * are those judged and not settled, in the order first judged, by the
+ * username of their latest judgment. `title` as nextSubmission's.
+ */
+export function nextWake(scenario, { now, title }) {
+  return {
+    state: scenario.state,
+    params: structuredClone(scenario.params ?? {}),
+    now,
+    hongbao: hongbaoNow(scenario, title),
+    players: [...scenario.people.values()]
+      .filter((person) => person.settled === null)
+      .map(({ user, pending, state }) => ({
+        id: user.id,
+        username: user.username,
+        pending,
+        state,
+      })),
   };
 }
 
@@ -336,6 +393,7 @@ function settleOne(scenario, person, at) {
 export function endScenario(scenario, by, at) {
   scenario.ended = true;
   scenario.endedBy = by;
+  scenario.wake = null;
   const settled = [];
   for (const person of scenario.people.values())
     if (person.settled === null) settled.push(settleOne(scenario, person, at));
@@ -422,6 +480,49 @@ export function advanceLedger(scenario, submission, reading, at) {
 }
 
 /**
+ * One wake()'s mark at `at` (docs/judge-wake-design.md §2.6): the shared
+ * state and view; each of `others` moved in the order written, as a
+ * judgment's are; what newcomers set aside, when written; everyone settled
+ * once it ended the 红包 or nothing is left unclaimed, or else the next one
+ * waiting. `others` were checked (wakeOthersProblem). What moved, as
+ * advanceLedger says it, each with `notify`.
+ */
+export function advanceWake(scenario, reading, at) {
+  scenario.wakes += 1;
+  if (!reading.state.keep) scenario.state = reading.state.value;
+  if (!reading.view.keep) scenario.view = reading.view.value;
+  if (reading.notices !== null) scenario.notices = reading.notices;
+  const people = reading.others.map(({ id }) => scenario.people.get(id));
+  const moved = moveMoney(
+    unclaimedOf(scenario),
+    reading.others.map(({ id, add }, index) => ({
+      id,
+      pending: people[index].pending,
+      add,
+    })),
+  );
+  const moves = reading.others.map(({ id, add, message, notify }, index) => {
+    const { before, after } = moved.moves[index];
+    const person = people[index];
+    person.pending = after;
+    scenario.pending += after - before;
+    return {
+      id,
+      username: person.user.username,
+      before,
+      after,
+      add,
+      ...(message !== undefined ? { message } : {}),
+      notify,
+    };
+  });
+  const ended = reading.end ? "judge" : moved.unclaimed === 0 ? "empty" : null;
+  if (!ended) scheduleWake(scenario, reading.wakeAt, at);
+  const settled = ended ? endScenario(scenario, ended, at) : [];
+  return { moves, settled, ended };
+}
+
+/**
  * One judgment's mark on the 红包: `state` and `view` as readVerdict gives
  * them (`{ keep: true }` or `{ keep: false, value }`), `end`, and `paid`
  * with `at` when a share was claimed (before it ends, as on the site).
@@ -498,4 +599,32 @@ export async function judgeNext(
   }
   const ledger = advanceLedger(scenario, submission, reading, at);
   return { submission, seeds, answer, ms, reading, ledger };
+}
+
+/**
+ * The wake() waiting, run at `at` (when it is due unless told; later is the
+ * site back from being down) by `run` (the sandbox, given the input and
+ * `{ seed, settled }`: `{ answer }` or `{ failure, detail }`), and the 红包
+ * moved on. `{ refused }` when there is none to run: "ended", "none"
+ * waiting, or "early", not due yet. A failure or an answer that does not
+ * follow the protocol moves nothing: the site pauses the 红包 there.
+ */
+export async function wakeNext(scenario, { at, title } = {}, run) {
+  if (scenario.ended) return { refused: "ended" };
+  if (!scenario.wake) return { refused: "none" };
+  const { n, dueAt } = scenario.wake;
+  const now = at ?? dueAt;
+  if (now < dueAt) return { refused: "early" };
+  const input = nextWake(scenario, { now, title });
+  const seed = wakeSeed(scenario.hongbaoId, scenario.secret, n);
+  const started = Date.now();
+  const answer = await run(input, { seed, settled: scenario.claims.length });
+  const ran = { n, dueAt, input, seed, answer, ms: Date.now() - started };
+  if ("failure" in answer) return ran;
+  const reading = readWake(answer.answer);
+  if ("error" in reading) return { ...ran, reading };
+  const problem = wakeOthersProblem(reading.others, input.players);
+  if (problem)
+    return { ...ran, reading: { error: { kind: "invalid", detail: problem } } };
+  return { ...ran, reading, ledger: advanceWake(scenario, reading, now) };
 }

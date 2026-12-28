@@ -3,16 +3,19 @@
 // all follow from the judgments before it (from protocol 4, the first
 // state from setup()'s), stepped on as the site did (scenario.mjs). From
 // protocol 5 each person's pending and own state follow too, moved by each
-// recorded answer as the site moved them (ledger.mjs).
+// recorded answer as the site moved them (ledger.mjs), wake()'s among them
+// (docs/judge-wake-design.md §3).
 import {
   advance,
   advanceLedger,
+  advanceWake,
   nextSubmission,
+  nextWake,
   raiseScenario,
   startScenario,
   unitFieldsOf,
 } from "./scenario.mjs";
-import { LEDGER_PROTOCOL, readVerdict } from "./verdict.mjs";
+import { LEDGER_PROTOCOL, readVerdict, readWake } from "./verdict.mjs";
 
 /**
  * What a judgment's requests got (协议第 9 节), as a test writes its answers
@@ -53,6 +56,18 @@ export function unitsOfRecords(records) {
 
 /** Each judgment's submission, in order. */
 export function submissionsOf(records) {
+  return givenOf(records).flatMap((given) =>
+    "submission" in given ? [given.submission] : [],
+  );
+}
+
+/**
+ * What each judgment and each wake() was given, in the order they ran:
+ * `{ submission }`, or `{ wake, input, settled }` — a recorded wake, its
+ * input and how many were paid by then — between the judgments it ran
+ * between (its `after`).
+ */
+export function givenOf(records) {
   const { hongbao } = records;
   const ledgered = records.protocol >= LEDGER_PROTOCOL;
   const scenario = startScenario({
@@ -75,9 +90,27 @@ export function submissionsOf(records) {
   // 加注 (protocol 5): each in the pool from the first judgment at its time
   // or after, as the site's times have it (raise-service.ts, batch.ts).
   const raises = [...(records.raises ?? [])];
-  return records.judgments.map((judgment) => {
-    while (raises.length > 0 && raises[0].at <= judgment.at)
+  const raiseUntil = (at) => {
+    while (raises.length > 0 && raises[0].at <= at)
       raiseScenario(scenario, raises.shift().amount);
+  };
+  const wakes = [...(records.wakes ?? [])];
+  /** Those that ran before the judgment with `before` others before it. */
+  const wakeUntil = (before) => {
+    const given = [];
+    while (wakes.length > 0 && wakes[0].after <= before) {
+      const wake = wakes.shift();
+      raiseUntil(wake.at);
+      const input = nextWake(scenario, { now: wake.at, title: wake.title });
+      given.push({ wake, input, settled: scenario.claims.length });
+      // The site kept only answers it took: read as it read them.
+      const reading = readWake(wake.answer);
+      if (!("error" in reading)) advanceWake(scenario, reading, wake.at);
+    }
+    return given;
+  };
+  const judged = (judgment) => {
+    raiseUntil(judgment.at);
     const submission = nextSubmission(scenario, {
       input: judgment.input,
       now: judgment.at,
@@ -114,5 +147,12 @@ export function submissionsOf(records) {
       ...(claimed ? { paid: judgment.paid, at: judgment.claimedAt } : {}),
     });
     return submission;
-  });
+  };
+  return [
+    ...records.judgments.flatMap((judgment, index) => [
+      ...wakeUntil(index),
+      { submission: judged(judgment) },
+    ]),
+    ...wakeUntil(records.judgments.length),
+  ];
 }

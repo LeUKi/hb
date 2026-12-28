@@ -228,7 +228,7 @@ export async function openingSetup(
   );
   if ("failure" in outcome) throw setupFailedError(outcome.detail);
   if (outcome.answer === null && !declarations) return null;
-  const read = readSetup(outcome.answer);
+  const read = readSetup(outcome.answer, protocol);
   if ("error" in read) throw setupFailedError(read.error.detail);
   const view = read.view.keep ? undefined : read.view.value;
   const record = {
