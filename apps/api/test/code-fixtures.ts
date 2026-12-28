@@ -173,6 +173,26 @@ export async function check(
   };
 }
 
+/**
+ * Makes a draft's 判定器 封票 (docs/judge-wake-design.md §5) before it
+ * opens: what its version declares, and what opening keeps of it.
+ */
+export async function seal(activityId: string, meta: Record<string, unknown>) {
+  await env.DB.batch([
+    env.DB.prepare(
+      `UPDATE judge_versions SET declarations = json_set(declarations, '$.meta', json(?2))
+        WHERE declarations IS NOT NULL
+          AND fingerprint = (SELECT fingerprint FROM activity_code WHERE activity_id = ?1)`,
+    ).bind(
+      activityId,
+      JSON.stringify({ name: "封票测试", ...meta, sealed: true }),
+    ),
+    env.DB.prepare(
+      "UPDATE activity_code SET sealed = 1 WHERE activity_id = ?",
+    ).bind(activityId),
+  ]);
+}
+
 /** Code of its own, so its 判定器 and 用量 rows are this test's alone. */
 export const unique = (code = JUDGE) => `${code}// ${crypto.randomUUID()}\n`;
 

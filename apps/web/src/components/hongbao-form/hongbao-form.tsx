@@ -382,6 +382,19 @@ export function HongbaoForm({
         : current,
     );
   });
+  // 封票 (docs/judge-wake-design.md §5): what is typed goes through its
+  // page, so that is its 判定器's own and never the sender's to change; a
+  // draft saved with another gets it too. With pages off: that one or none.
+  const sealed =
+    !over &&
+    (activity?.judgeSealed !== undefined ||
+      declarations?.meta?.sealed === true);
+  useEffect(() => {
+    if (!sealed || fixed || carried === undefined || !funding) return;
+    const own = carried ?? "";
+    const page = pagesOn || form.page === own ? own : "";
+    if (form.page !== page) update((current) => ({ ...current, page }));
+  });
   // Its title and 说明 to start with (judge-square §4.1), the same way.
   const startWith = !coded
     ? { title: "", note: "" }
@@ -1030,6 +1043,7 @@ export function HongbaoForm({
               timeLine={timingLine(form)}
               scopeLine={scopeLine(form, !locked)}
               userId={user.id}
+              sealed={sealed}
               borrow={borrow}
               start={start}
               hint={
@@ -1454,6 +1468,14 @@ export function HongbaoForm({
           raiseOn={raiseOn}
           pageOffered={funding?.page === true}
           pageCarried={pageCarried}
+          sealed={sealed}
+          savedCheck={
+            opened && activity
+              ? activity.config.humanCheck
+                ? formOf(activity).humanCheckMethod
+                : null
+              : undefined
+          }
           pageStopped={activity?.pageStopped === true}
           pageOver={over}
           humanCheckSuggested={declarations?.hongbao?.humanCheck === true}

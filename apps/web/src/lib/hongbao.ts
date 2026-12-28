@@ -414,6 +414,13 @@ function endReasonOf(activity: PublicActivity, now: number): EndReason | null {
   return "closed";
 }
 
+/**
+ * 封票 and not over (docs/judge-wake-design.md §5): its sender sees nobody
+ * else's submissions. Its code comes out as they do, by the server's clock.
+ */
+export const sealedNow = ({ judge }: { judge?: PublicJudge }) =>
+  judge?.sealed === true && judge.code === undefined;
+
 const fuzzyLevelOf = (activity: PublicActivity): FuzzyLevel => {
   const { quantity } = activity;
   if (quantity.mode === "fuzzy") return quantity.level;

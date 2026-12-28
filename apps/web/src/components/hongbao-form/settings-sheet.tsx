@@ -158,6 +158,8 @@ export function SettingsSheet({
   raiseOn,
   pageOffered,
   pageCarried = null,
+  sealed = false,
+  savedCheck,
   pageStopped,
   pageOver = false,
   humanCheckSuggested = false,
@@ -188,6 +190,16 @@ export function SettingsSheet({
   pageOffered: boolean;
   /** The page its 判定器 carries (judge-page §11.9): said so under it. */
   pageCarried?: string | null;
+  /**
+   * Its 判定器 is 封票 and it is not over (docs/judge-wake-design.md §5):
+   * its page is the 判定器's own.
+   */
+  sealed?: boolean;
+  /**
+   * 领取前人机验证 as an opened 红包 has it, null for off: a 封票 one may
+   * only turn it off. Absent before it opens.
+   */
+  savedCheck?: FormState["humanCheckMethod"] | null;
   /** The 站长 stopped this 红包's 附带网页. */
   pageStopped: boolean;
   /**
@@ -223,12 +235,17 @@ export function SettingsSheet({
     (pageOffered || opened) && !pageStopped ? checkedPage : null,
   );
   // Fixed from opening until it is over; for good once the 站长 stopped it.
-  const pageLocked = opened && (!pageOver || pageStopped);
-  const pageLockNote = pageLocked
+  const pageFixed = opened && (!pageOver || pageStopped);
+  // Its 判定器's own from the start while it is 封票; whether it opens by
+  // itself is still the sender's until it opens.
+  const pageLocked = sealed || pageFixed;
+  const pageLockNote = pageFixed
     ? "结束后才能改。"
     : opened
       ? ""
       : "开放后到结束前不能改。";
+  // 封票, opened: the check it opened with, or none.
+  const checkFixed = sealed && savedCheck !== undefined;
   // 首页领取 off keeps 红包广场 on (07 §6); 代码判定 is only on its page.
   const coded = form.mode === "code";
   // 有新红包时通知我: how many will hear of it when this opens (its
@@ -464,6 +481,7 @@ export function SettingsSheet({
                   errorOf={errorOf}
                   opened={opened}
                   over={pageOver}
+                  sealed={sealed}
                   scopeUsers={scopeUsers}
                   batch={{
                     open: blockedBatch,
@@ -498,8 +516,13 @@ export function SettingsSheet({
             <Setting>
               <Switch
                 label="领取前人机验证"
-                description={`领取前要先通过人机验证，挡住抢红包的脚本。开放后也能改。${humanCheckSuggested ? "这个判定器建议打开。" : ""}`}
+                description={`领取前要先通过人机验证，挡住抢红包的脚本。${
+                  sealed
+                    ? "这个判定器封票，开放后只能关掉，不能再打开。"
+                    : "开放后也能改。"
+                }${humanCheckSuggested ? "这个判定器建议打开。" : ""}`}
                 checked={form.humanCheck}
+                disabled={sealed && savedCheck === null}
                 onChange={(humanCheck) =>
                   update((current) => ({ ...current, humanCheck }))
                 }
@@ -518,12 +541,14 @@ export function SettingsSheet({
                         title: "Cap",
                         description:
                           "浏览器自己算一两秒，不用点选，中国大陆也能用。",
+                        disabled: checkFixed && savedCheck !== "cap",
                       },
                       {
                         value: "turnstile",
                         title: "Cloudflare Turnstile",
                         description:
                           "挡脚本更强；中国大陆网络常加载不出，这些人领不了。",
+                        disabled: checkFixed && savedCheck !== "turnstile",
                       },
                     ]}
                   />
@@ -639,15 +664,20 @@ export function SettingsSheet({
                   hint={
                     pageStopped ? (
                       "站长停用了这个网页，红包页上不再显示。"
+                    ) : sealed && form.page === "" ? (
+                      "这个判定器封票：结束前，连你也看不到大家提交了什么。它没有自带网页，所以也不能附带别的网页。"
                     ) : (
                       <>
-                        {pageLocked
-                          ? pageLockNote
-                          : `${
-                              pageCarried !== null && form.page === pageCarried
-                                ? "判定器带的网页，可以改成别的，也可以删掉。"
-                                : "选填。红包页旁边会显示这个网页（手机上在底部），比如题目、规则或排行榜。"
-                            }${pageLockNote}`}
+                        {sealed
+                          ? "这个判定器封票：结束前，连你也看不到大家提交了什么。所以附带网页固定用判定器自带的，不能改。"
+                          : pageLocked
+                            ? pageLockNote
+                            : `${
+                                pageCarried !== null &&
+                                form.page === pageCarried
+                                  ? "判定器带的网页，可以改成别的，也可以删掉。"
+                                  : "选填。红包页旁边会显示这个网页（手机上在底部），比如题目、规则或排行榜。"
+                              }${pageLockNote}`}
                         说明里写{" "}
                         <code className="font-mono text-ink-2">
                           [文字](#附带网页)
@@ -663,7 +693,7 @@ export function SettingsSheet({
                     <TextInput
                       id="hb-page"
                       inputMode="url"
-                      placeholder="https://example.com/…"
+                      placeholder={sealed ? "没有" : "https://example.com/…"}
                       value={form.page}
                       readOnly={pageLocked}
                       invalid={Boolean(errorOf("hb-page"))}
@@ -707,7 +737,7 @@ export function SettingsSheet({
                       label="打开红包页时自动打开"
                       description={`第一次打开某个网站前，仍会先问看的人。看的人自己关掉过，下次就不再自动打开。${pageLockNote}${pageAutoOpenSuggested ? "这个判定器建议打开。" : ""}`}
                       checked={form.pageAutoOpen}
-                      disabled={pageLocked}
+                      disabled={pageFixed}
                       onChange={(pageAutoOpen) =>
                         update((current) => ({ ...current, pageAutoOpen }))
                       }

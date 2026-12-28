@@ -16,6 +16,7 @@ import { ActivityError } from "../activities/errors";
 import { saveKeptSettings } from "../admin/setting-changes";
 import { transferAccess } from "../balance/transfers";
 import type { ApiBindings } from "../env";
+import { SEALED_IN_PLAY } from "../judge/sealed";
 import {
   noticePointsEnded,
   noticePointsRate,
@@ -557,6 +558,30 @@ export function endOpenStatements(
 }
 
 /**
+ * 封票 (docs/judge-wake-design.md §5): taking a key away or 下架 ends the
+ * 红包 on it, which someone may not do to their own 封票红包 once others
+ * are in.
+ */
+export async function keepSealedOpen(
+  env: ApiBindings,
+  systemId: string,
+  authorId: string,
+) {
+  const open = await env.DB.prepare(
+    `SELECT title FROM activities WHERE points_system_id=? AND author_id=? AND funding='points'
+      AND opened_at IS NOT NULL AND ended_at IS NULL AND ${SEALED_IN_PLAY} LIMIT 1`,
+  )
+    .bind(systemId, authorId)
+    .first<{ title: string }>();
+  if (open)
+    pointsError(
+      409,
+      "JUDGE_SEALED",
+      `你的红包「${open.title}」封票，已经有别人提交过，要等它结束。`,
+    );
+}
+
+/**
  * The 限时开奖 among those closes with no draw in its own object, and its 份
  * go back then: at once, or at the object's next look within a day where
  * this does not get through.
@@ -593,6 +618,7 @@ export async function retireSystem(
     ? await requireSystem(env, id)
     : await requireOwnSystem(env, actorId, id);
   if (row.status === "retired") return ownerView(row);
+  if (!admin) await keepSealedOpen(env, id, actorId);
   const now = Date.now();
   // The 红包 this ends, to tell their senders (docs/notification-design.md §3.3).
   const open = await env.DB.prepare(

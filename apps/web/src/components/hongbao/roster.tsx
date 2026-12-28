@@ -357,7 +357,8 @@ function RowLine({
                   seed={row.id}
                 />
               )}
-              {detail?.judge && (
+              {/* None from a 封票 one that is not over (judge-wake §5). */}
+              {detail?.judge?.input !== undefined && (
                 <Typed
                   label="输入"
                   text={detail.judge.input}

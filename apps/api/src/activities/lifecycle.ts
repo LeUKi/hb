@@ -2,10 +2,11 @@ import { ARCHIVE_DELAY_MS } from "@hb/contracts";
 import { refundStatement } from "../balance/hongbao";
 import type { ApiBindings } from "../env";
 import { settleEnded } from "../judge/ledger";
+import { SEALED_IN_PLAY, sealedInPlay } from "../judge/sealed";
 import { returnStatement } from "../quota/shares";
 import { activityObject } from "../runtime/objects";
 import { refreshTimedDraw } from "./draw-service";
-import { activityConflict, invalidActivity } from "./errors";
+import { ActivityError, activityConflict, invalidActivity } from "./errors";
 import { activityStatus, getManagedActivity } from "./service";
 import { activityWriteGuard, ownedActivity } from "./storage";
 
@@ -54,6 +55,14 @@ export async function refreshActivityLifecycle(
   return settleEnded(env, activityId);
 }
 
+function sealedStays(): never {
+  throw new ActivityError(
+    409,
+    "JUDGE_SEALED",
+    "这个红包封票，已经有别人提交过，不能提前结束。判定器出错暂停了才可以。",
+  );
+}
+
 export async function endActivity(
   env: ApiBindings,
   activityId: string,
@@ -84,6 +93,9 @@ export async function endActivity(
     invalidActivity("已有人领取或报名，不能提前结束");
   if (!paused && (code?.pending ?? 0) !== 0)
     invalidActivity("已经有人有待结算的奖励，不能提前结束。");
+  // 封票 (docs/judge-wake-design.md §5): its sender plays too, so once
+  // anyone else is in, it is not theirs to stop, pending or not.
+  if (await sealedInPlay(env, activityId)) sealedStays();
   try {
     await env.DB.batch([
       activityWriteGuard(env.DB, activityId, authorId, version),
@@ -92,6 +104,7 @@ export async function endActivity(
         AND ((claimed_count = 0 AND registered_count = 0
             AND NOT EXISTS(SELECT 1 FROM activity_code WHERE activity_id = activities.id AND pending_minor != 0))
           OR EXISTS(SELECT 1 FROM activity_code WHERE activity_id = activities.id AND paused_at IS NOT NULL))
+        AND NOT (${SEALED_IN_PLAY})
         AND opened_at IS NOT NULL AND ended_at IS NULL AND deadline > ${databaseNow}
         THEN version + 1 ELSE NULL END,
       ended_at = ${databaseNow}, end_reason = 'manual', updated_at = ${databaseNow}
@@ -108,6 +121,7 @@ export async function endActivity(
       (current.claimedCount !== 0 || current.registeredCount !== 0)
     )
       invalidActivity("已有人领取或报名，不能提前结束");
+    if (await sealedInPlay(env, activityId)) sealedStays();
     if (current.version !== version) activityConflict();
     throw error;
   }

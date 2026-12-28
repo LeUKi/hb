@@ -197,6 +197,10 @@ export type LdcOpeningBlockedReason =
   | "JUDGE_TAKEN_DOWN"
   /** 判定器's version withdrawn by its author (judge-square §17). */
   | "JUDGE_VERSION_WITHDRAWN"
+  /** 封票 (docs/judge-wake-design.md §5): its 附带网页 is not its 判定器's. */
+  | "JUDGE_SEALED_PAGE"
+  /** 封票: its version goes online, or has its sender fill the page in. */
+  | "JUDGE_SEALED_INVALID"
   /** A 密钥 its version needs is not filled (docs/judge-key-design.md §3). */
   | "JUDGE_KEY_MISSING"
   | "TIMED_DRAW_NOT_ENABLED"

@@ -2,7 +2,14 @@ import type { JudgeParam, PublicJudge } from "@hb/contracts";
 import { type AmountUnit, LDC_UNIT } from "@hb/contracts";
 import { Link, useNavigate, useRouter } from "@tanstack/react-router";
 import { useAtomValue } from "jotai";
-import { Braces, Check, ChevronDown, ChevronRight, X } from "lucide-react";
+import {
+  Braces,
+  Check,
+  ChevronDown,
+  ChevronRight,
+  Lock,
+  X,
+} from "lucide-react";
 import { useEffect, useState } from "react";
 import {
   revealsAtEnd,
@@ -21,6 +28,7 @@ import { Button } from "../ui/button";
 import { ButtonLink } from "../ui/button-link";
 import { CodeEditor } from "../ui/code-editor";
 import { CopyButton, CopyLabelButton } from "../ui/copy-button";
+import { Reveal } from "../ui/reveal";
 import { radius, Squircle } from "../ui/squircle";
 import { PanelWait } from "./panel-wait";
 import { useHongbaoPageData } from "./use-hongbao-data";
@@ -293,14 +301,19 @@ function useChecks(activityId: string, judge?: PublicJudge) {
 
 /**
  * The 判定器 row (05 §9): its name and whose once it has one
- * (play-again-design §4), whether its code is out; opens the dialog.
+ * (play-again-design §4), whether its code is out; opens the dialog. Under
+ * it, of a 封票 one, that nobody sees what is submitted until it is over
+ * (docs/judge-wake-design.md §5).
  */
 export function CodeEntry({
   published,
   judge,
+  sealed = false,
 }: {
   published: boolean;
   judge?: NamedJudge;
+  /** 封票 and not over. */
+  sealed?: boolean;
 }) {
   const router = useRouter();
   return (
@@ -332,6 +345,13 @@ export function CodeEntry({
           />
         </button>
       </Squircle>
+      {/* The end, often watched, takes it away in place. */}
+      <Reveal show={sealed}>
+        <p className="flex items-start gap-1.5 px-3.5 pt-2 text-xs text-ink-3">
+          <Lock className="mt-0.5 size-3.5 shrink-0" aria-hidden="true" />
+          封票：红包结束前，连红包作者也看不到大家提交了什么。
+        </p>
+      </Reveal>
     </section>
   );
 }

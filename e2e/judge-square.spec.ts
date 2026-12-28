@@ -1772,7 +1772,11 @@ test.describe("判定器带的附带网页（judge-page §4、§11.9）", () => 
   const carried = "https://game.example.com/play";
 
   /** 猜数字 carrying a page; 附带网页's switch on, PLUS or not. */
-  async function mockCarried(page: Page, user: MockUser) {
+  async function mockCarried(
+    page: Page,
+    user: MockUser,
+    meta: { page?: string; sealed?: true } = { page: carried },
+  ) {
     const { asked } = await mockSquare(page, user);
     const version = guessPage.version;
     if (!version?.declarations) throw new Error("GUESS_VERSION_MISSING");
@@ -1783,7 +1787,7 @@ test.describe("判定器带的附带网页（judge-page §4、§11.9）", () => 
         ...version,
         declarations: {
           ...version.declarations,
-          meta: { name: "猜数字", page: carried },
+          meta: { name: "猜数字", ...meta },
           hongbao: {
             ...version.declarations.hongbao,
             title: "猜数字红包",
@@ -1916,6 +1920,59 @@ test.describe("判定器带的附带网页（judge-page §4、§11.9）", () => 
     expect((await saveDraft(page, 1, asked)).pageUrl).toBe(
       "https://my.example.com/",
     );
+  });
+
+  test("封票的判定器（judge-wake §5）：附带网页固定是它自带的，不能改，写清为什么；第 2 步先说清结束前看不到、不能提前结束", async ({
+    page,
+  }) => {
+    const asked = await mockCarried(page, member, {
+      page: carried,
+      sealed: true,
+    });
+    await openApp(page, `/new?judge=${GUESS}`);
+    await expect(
+      page.getByText(
+        "这个判定器封票：结束前，你看不到别人提交了什么；有别人提交过以后，不能提前结束。",
+      ),
+    ).toBeVisible();
+    await toParams(page);
+    await page.locator("#hb-param-answer").fill("42");
+    await page.getByRole("button", { name: "下一步" }).first().click();
+    await page.getByRole("button", { name: /更多设置/ }).click();
+    const sheet = page.getByRole("dialog", { name: "更多设置" });
+    const field = sheet.locator("#hb-page");
+    await expect(field).toHaveValue(carried);
+    await expect(field).toHaveAttribute("readonly", "");
+    await expect(
+      sheet.getByText(
+        "这个判定器封票：结束前，连你也看不到大家提交了什么。所以附带网页固定用判定器自带的，不能改。",
+      ),
+    ).toBeVisible();
+    // Whether it opens by itself is still the sender's.
+    await expect(
+      sheet.getByRole("switch", { name: "打开红包页时自动打开" }),
+    ).toBeEnabled();
+    await sheet.getByRole("button", { name: "完成" }).click();
+    expect((await saveDraft(page, 1, asked)).pageUrl).toBe(carried);
+  });
+
+  test("封票的判定器没有自带网页（judge-wake §5）：附带网页空着，不能填，写清为什么", async ({
+    page,
+  }) => {
+    const asked = await mockCarried(page, member, { sealed: true });
+    await pickGuess(page);
+    await page.getByRole("button", { name: /更多设置/ }).click();
+    const sheet = page.getByRole("dialog", { name: "更多设置" });
+    const field = sheet.locator("#hb-page");
+    await expect(field).toHaveValue("");
+    await expect(field).toHaveAttribute("readonly", "");
+    await expect(
+      sheet.getByText(
+        "这个判定器封票：结束前，连你也看不到大家提交了什么。它没有自带网页，所以也不能附带别的网页。",
+      ),
+    ).toBeVisible();
+    await sheet.getByRole("button", { name: "完成" }).click();
+    expect(await saveDraft(page, 1, asked)).not.toHaveProperty("pageUrl");
   });
 
   test("判定器建议打开红包页时自动打开（attached-page §2.7）：挑了就替你打开，开关下写这个判定器建议打开，能关；判定器页也写", async ({

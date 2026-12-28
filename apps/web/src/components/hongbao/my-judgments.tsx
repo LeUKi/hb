@@ -12,6 +12,7 @@ import { AnimatePresence } from "motion/react";
 import { type ReactNode, useEffect, useId, useRef, useState } from "react";
 import { NETWORK_LIMITS } from "../../../../../kit/runtime/network.mjs";
 import { cn } from "../../lib/cn";
+import { sealedNow } from "../../lib/hongbao";
 import { moveLabel, useMyJudgments } from "../../lib/judge";
 import { liveJudgedAtom, liveQueuedAtom } from "../../lib/live-state";
 import { switchOverlay } from "../../lib/overlay";
@@ -433,11 +434,17 @@ export function JudgmentRecord({ activityId }: { activityId: string }) {
 
 /**
  * Who sees these, beside the title on the page and in the dialog: the
- * sender too, in 判定记录 (docs/judge-records-design.md §3).
+ * sender too, in 判定记录 (docs/judge-records-design.md §3) — of a 封票
+ * one only once it is over (docs/judge-wake-design.md §5).
  */
-function Privacy() {
+function Privacy({ activityId }: { activityId: string }) {
+  const activity = useHongbaoPageData(activityId).data?.activity;
   return (
-    <span className="shrink-0 text-xs text-ink-3">你和红包作者看得到</span>
+    <span className="shrink-0 text-xs text-ink-3">
+      {activity && sealedNow(activity)
+        ? "结束前只有你看得到"
+        : "你和红包作者看得到"}
+    </span>
   );
 }
 
@@ -472,7 +479,7 @@ export function MyJudgments({ activityId }: { activityId: string }) {
               <RollingText text={`我的记录 · ${formatCount(first.total)} 条`} />
             </h2>
             <span className="flex items-center">
-              <Privacy />
+              <Privacy activityId={activityId} />
             </span>
           </div>
           <ul className="flex flex-col gap-1.5">
@@ -556,7 +563,7 @@ function JudgmentsBody({
             </p>
           )}
           <span className="-my-1 flex shrink-0 items-center">
-            <Privacy />
+            <Privacy activityId={activityId} />
           </span>
         </div>
       </header>

@@ -205,11 +205,15 @@ function RecordBody({ row }: { row: JudgeRecordRow }) {
   const allSettled = others.every((other) => other.moved.settled);
   return (
     <>
-      {row.kind === "judged" && (
-        <p className="font-mono text-sm break-all whitespace-pre-wrap text-ink">
-          {row.input}
-        </p>
-      )}
+      {row.kind === "judged" &&
+        (row.input === undefined ? (
+          // Another's, of a 封票 one (docs/judge-wake-design.md §5).
+          <p className="text-sm text-ink-3">封票，结束后才看得到</p>
+        ) : (
+          <p className="font-mono text-sm break-all whitespace-pre-wrap text-ink">
+            {row.input}
+          </p>
+        ))}
       {row.message && (
         <p className="text-sm break-words text-ink-2">回复：{row.message}</p>
       )}
@@ -639,7 +643,12 @@ function ContentList({
           id="content"
           load={resultOf({ ...stats, isPlaceholderData: false })}
         >
-          {rows.length === 0 ? (
+          {stats.data?.pages[0]?.sealed ? (
+            <EmptyNote
+              title="封票，结束后才看得到"
+              text="红包结束前，提交的内容不给任何人看。"
+            />
+          ) : rows.length === 0 ? (
             <EmptyNote title="还没有人提交" />
           ) : (
             attemptList({
@@ -754,7 +763,11 @@ export function JudgeRecordsView({
               refreshable
               back={{ label: activity.title, href: activityPath(activity.id) }}
               title="判定记录"
-              description="每一次提交和判定器的判定，只有你看得到。"
+              description={
+                activity.judgeSealed
+                  ? "每一次提交和判定器的判定，只有你看得到。这个红包封票：别人提交了什么、判定器怎么回复，结束后才看得到。"
+                  : "每一次提交和判定器的判定，只有你看得到。"
+              }
             />
             <Panel className="p-5">
               <Facts

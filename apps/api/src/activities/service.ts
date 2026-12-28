@@ -71,7 +71,8 @@ import {
   paramsRejectedError,
   sealParamsStatement,
 } from "../judge/params";
-import { publicJudge } from "../judge/public";
+import { isOver, publicJudge } from "../judge/public";
+import { sealedInPlay, sealedNow } from "../judge/sealed";
 import { judgeAuthorOf, judgeSourceOf } from "../judge/square";
 import {
   dropJudgeStatement,
@@ -705,6 +706,9 @@ async function managed(
             judgeRow.judgeVersion,
           ).then((judgeSource) => (judgeSource ? { judgeSource } : {}))),
           ...(judgeRow.pausedAt !== null ? { judgePaused: true as const } : {}),
+          ...(judgeRow.sealed && !isOver(row)
+            ? { judgeSealed: { held: await sealedInPlay(env, row.id) } }
+            : {}),
           ...(row.funding === "balance" && (await judgeTakesRaises(env, row))
             ? { judgeRaises: true as const }
             : {}),
@@ -1304,6 +1308,15 @@ export async function updateActivity(
     !humanCheckAvailable(env, humanCheck)
   )
     humanCheckUnavailable();
+  // 封票 (docs/judge-wake-design.md §5): nobody is asked halfway for a
+  // check they may not get past; the one it opened with may be turned off.
+  if (
+    humanCheck &&
+    humanCheck !== humanCheckMethodOf(oldConfig) &&
+    row.openedAt !== null &&
+    (await sealedNow(env, row))
+  )
+    invalidActivity("这个红包封票，开放后不能再打开人机验证，也不能换一种");
   // 附带网页 is fixed from opening until it is over, and for good once the
   // 站长 stopped it (docs/attached-page-design.md §1).
   if (

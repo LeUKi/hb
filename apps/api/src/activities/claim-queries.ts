@@ -24,6 +24,7 @@ import {
   users,
 } from "../db/schema";
 import type { ApiBindings } from "../env";
+import { sealedNow } from "../judge/sealed";
 import { conversionOffer, readConversionTerms } from "../payments/convert";
 import { conversionsOfClaims, shownPayment } from "../payments/current";
 import { fundsHolds, stillToSend } from "../payments/funds-stop";
@@ -515,6 +516,9 @@ export async function claimSummariesBatch(
   );
 }
 
+/** Whole, before a claimant or a 封票红包's sender is given less of it. */
+type AskedJudgment = NonNullable<ClaimDetail["judge"]> & { asked?: string };
+
 /**
  * 代码判定: what each claimant typed, what the code said to them and, when
  * its number was pulled into range, that number (the sender's roster only).
@@ -523,7 +527,7 @@ async function judgmentsBatch(env: ApiBindings, rows: ClaimActivityRow[]) {
   const coded = rows.filter(
     ({ activity }) => activity.participationMode === "code",
   );
-  const judgments = new Map<string, NonNullable<AuthorClaim["judge"]>>();
+  const judgments = new Map<string, AskedJudgment>();
   if (!coded.length) return judgments;
   const found =
     // From attempt_events.claim_id (indexed; set on the paying judgment's
@@ -585,11 +589,20 @@ async function judgmentsBatch(env: ApiBindings, rows: ClaimActivityRow[]) {
   return judgments;
 }
 
+/** What a sender sees of another's judgment while the 红包 is 封票. */
+function withoutWords({
+  input: _input,
+  message: _message,
+  ...judge
+}: NonNullable<ClaimDetail["judge"]>): NonNullable<AuthorClaim["judge"]> {
+  return judge;
+}
+
 /** What the claimant sees of their judgment: not the code's own number. */
 function claimantView({
   asked: _asked,
   ...judge
-}: NonNullable<AuthorClaim["judge"]>): NonNullable<ClaimDetail["judge"]> {
+}: AskedJudgment): NonNullable<ClaimDetail["judge"]> {
   return judge;
 }
 
@@ -727,6 +740,9 @@ export async function listAuthorClaims(
     { asked: true },
   );
   const lastAmount = last && details.get(last.claim.id)?.amount;
+  // 封票 (docs/judge-wake-design.md §5): not what others submitted, nor
+  // what they were told, until it is over.
+  const closed = await sealedNow(env, activity);
   const speedTitles = await recipientSpeedTitles(env, activity);
   // The same 手气王 / 手气亡 as the public roster, row for row.
   const titles = drawPending(activity)
@@ -736,11 +752,22 @@ export async function listAuthorClaims(
   return {
     ...(tokens ? { tokens } : {}),
     items: page.map(({ claim, claimant }) => {
-      const { afterClaimInfo: _privateNote, ...detail } =
-        details.get(claim.id) ?? activityNotFound();
+      const {
+        afterClaimInfo: _privateNote,
+        judge,
+        ...detail
+      } = details.get(claim.id) ?? activityNotFound();
       const speedTitle = speedTitles.get(claim.id);
       return {
         ...detail,
+        ...(judge
+          ? {
+              judge:
+                closed && claim.userId !== authorId
+                  ? withoutWords(judge)
+                  : judge,
+            }
+          : {}),
         claimant,
         ...(speedTitle === undefined ? {} : { speedTitle }),
         ...luckTitle(titles, claim.id),

@@ -1,6 +1,7 @@
 import { type QueryClient, useQueryClient } from "@tanstack/react-query";
 import { activityKeys, type PublicActivityDetail } from "./activities";
 import { useCachedQueryData } from "./cached-query";
+import { sealedNow } from "./hongbao";
 import { useSessionUser } from "./session";
 
 /** What the shell says about a 红包 it names (scope chip, address, hints). */
@@ -14,8 +15,11 @@ export type ActivityFacts = {
   /** 🐟额红包: nothing is paid out, so it has no 付款记录. */
   fish: boolean;
   authorUsername: string;
-  /** 代码判定红包: what its sender wrote above the box (02 §4). */
-  code?: { prompt: string };
+  /**
+   * 代码判定红包: what its sender wrote above the box (02 §4), and whether
+   * it is 封票 and not over (docs/judge-wake-design.md §5).
+   */
+  code?: { prompt: string; sealed: boolean };
 };
 
 /**
@@ -36,7 +40,14 @@ export function useActivityFacts(id: string | null): ActivityFacts | null {
     password: activity.participationMode === "password",
     fish: activity.funding === "balance",
     authorUsername: activity.author.username,
-    ...(activity.judge ? { code: { prompt: activity.judge.prompt } } : {}),
+    ...(activity.judge
+      ? {
+          code: {
+            prompt: activity.judge.prompt,
+            sealed: sealedNow(activity),
+          },
+        }
+      : {}),
   };
 }
 

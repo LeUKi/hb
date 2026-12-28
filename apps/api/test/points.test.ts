@@ -78,6 +78,7 @@ import {
   coded,
   plus as codePlus,
   judgeSettings,
+  seal,
 } from "./code-fixtures";
 import { forum, miniForum } from "./mini-fixtures";
 
@@ -1867,6 +1868,45 @@ export function judge(s, tools) {
       points: { name: expect.any(String), unit: "星星" },
     });
     expect(records.judgments[0]?.verdict).toMatchObject({ add: 3 });
+  });
+
+  it("keeps a 封票红包's sender from ending it by taking the key away once others are in (judge-wake §5)", async () => {
+    await online();
+    const sender = await codedSender();
+    const deployed = (await check(sender, GAME, TESTS, { name: "封票游戏" }))
+      .body.check;
+    const saved = await createActivity(bindings, sender.id, {
+      requestId: crypto.randomUUID(),
+      activity: input(GAME, deployed.judge?.id ?? ""),
+    });
+    await seal(saved.id, { points: true });
+    const hongbao = await openActivity(
+      bindings,
+      saved.id,
+      sender.id,
+      saved.version,
+    );
+    const player = await codeActor();
+    await claimActivity(bindings, hongbao.id, player.id, {
+      submissionId: crypto.randomUUID(),
+      participationMode: "code",
+      input: "add 3",
+    });
+    await expect(
+      removeKey(bindings, sender.id, systemId),
+    ).rejects.toMatchObject({ code: "JUDGE_SEALED" });
+    expect(
+      (await getManagedActivity(bindings, hongbao.id, sender.id)).status,
+    ).toBe("active");
+    // Paused by its code, it is theirs to end again.
+    await env.DB.prepare(
+      "UPDATE activity_code SET paused_at = ? WHERE activity_id = ?",
+    )
+      .bind(Date.now(), hongbao.id)
+      .run();
+    expect(await removeKey(bindings, sender.id, systemId)).toEqual({
+      removed: true,
+    });
   });
 
   it("refuses a judge that does not declare meta.points", async () => {

@@ -28,12 +28,17 @@ const wordsOf = (draw: boolean): PeopleWords => ({
   batchFull: `黑名单已经有 ${most} 人，加不了更多。`,
 });
 
-/** What a change to a running 红包's 黑名单 leaves as it is. */
-const runningNote = (mode: FormState["mode"]) =>
+/**
+ * What a change to a running 红包's 黑名单 leaves as it is: of a 封票 one,
+ * whoever submitted before (docs/judge-wake-design.md §5).
+ */
+const runningNote = (mode: FormState["mode"], sealed: boolean) =>
   mode === "timed_draw"
     ? "保存后马上生效。已经报名的人照常参加开奖。"
     : mode === "code"
-      ? "保存后马上生效。已经领到的和待结算的照常发放。"
+      ? sealed
+        ? "保存后马上生效。这个红包封票，已经提交过的人不受影响，还能继续提交。"
+        : "保存后马上生效。已经领到的和待结算的照常发放。"
       : "保存后马上生效。已经领到的人不受影响。";
 
 /** The setting in 更多设置, after 领取范围. */
@@ -43,6 +48,7 @@ export function BlockedFields({
   errorOf,
   opened,
   over,
+  sealed,
   scopeUsers,
   batch,
 }: {
@@ -53,6 +59,8 @@ export function BlockedFields({
   opened: boolean;
   /** Ended or archived: only who is in it. */
   over: boolean;
+  /** 封票 and not over. */
+  sealed: boolean;
   /** 指定的人 as saved, IDs and all. */
   scopeUsers?: ClaimScope["users"];
   /** 批量导入, opened from the setting's heading. */
@@ -82,7 +90,7 @@ export function BlockedFields({
         </p>
       </Reveal>
       {opened && !over && by === "opened" && (
-        <p className="text-xs text-ink-3">{runningNote(form.mode)}</p>
+        <p className="text-xs text-ink-3">{runningNote(form.mode, sealed)}</p>
       )}
       {over && <LockNote>红包已经结束，黑名单不能再修改。</LockNote>}
     </div>

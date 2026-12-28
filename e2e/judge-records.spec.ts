@@ -153,6 +153,27 @@ const table: JudgeRecordList["items"] = [
   },
 ];
 
+/** 封票 and not over (docs/judge-wake-design.md §5): another's, one's own. */
+const closed: JudgeRecordList["items"] = [
+  {
+    kind: "judged",
+    at: minutesAgo(1),
+    user: xiaohong,
+    attempt: 1,
+    claimed: false,
+    moved: move("0.40", "1.20"),
+  },
+  {
+    kind: "judged",
+    at: minutesAgo(2),
+    user: { ...author, avatarUrl: null, level: 3 },
+    attempt: 1,
+    input: "我出的",
+    claimed: false,
+    moved: move("0.10", "0.10"),
+  },
+];
+
 /** 小明's record there: his own, and what 小红's did to him. */
 const mingsRecord: JudgeRecordList["items"] = [
   ...table.slice(3),
@@ -193,11 +214,15 @@ const tableFacts: JudgeRecordFacts = {
 
 async function mockRecords(
   page: Page,
-  { five = false, ended = false }: { five?: boolean; ended?: boolean } = {},
+  {
+    five = false,
+    ended = false,
+    sealed = false,
+  }: { five?: boolean; ended?: boolean; sealed?: boolean } = {},
 ) {
   const asked: string[] = [];
-  let facts = five ? tableFacts : oldFacts;
-  const rows = five ? table : timeline;
+  let facts = five || sealed ? tableFacts : oldFacts;
+  const rows = sealed ? closed : five ? table : timeline;
   await mockSession(page, author);
   await page.route(`**/api/activities/${id}`, (route) =>
     route.fulfill({ json: { activity: publicActivity() } }),
@@ -220,6 +245,7 @@ async function mockRecords(
           totalCount: 3,
           claimedCount: 1,
           author: publicActivity().author,
+          ...(sealed ? { judgeSealed: { held: true } } : {}),
           config: {
             ...emptyActivityInput(),
             title: "猜数字",
@@ -329,6 +355,7 @@ async function mockRecords(
           : [text("50", 1, 0, 0)],
         validPasswords: [],
         nextCursor: null,
+        ...(sealed ? { items: [], sealed: true } : {}),
       },
     });
   });
@@ -597,5 +624,29 @@ test.describe("判定记录", () => {
     await openApp(page, `/🧧/${code}/📊?tab=people`);
     await expect(page.getByText("提交 2 次")).toBeVisible();
     await expect(page.getByRole("searchbox")).toHaveCount(0);
+  });
+
+  test("封票（judge-wake §5）：结束前别人的那几行没有输入，写结束后才看得到；自己的照常；按内容一样", async ({
+    page,
+  }) => {
+    await mockRecords(page, { sealed: true });
+    await openApp(page, `/🧧/${code}/📊`);
+    await expect(
+      page.getByText(
+        "每一次提交和判定器的判定，只有你看得到。这个红包封票：别人提交了什么、判定器怎么回复，结束后才看得到。",
+      ),
+    ).toBeVisible();
+    const rows = page.locator("main li");
+    await expect(rows).toHaveCount(2);
+    await expect(rows.nth(0)).toContainText("小红");
+    await expect(rows.nth(0)).toContainText("+0.40 → 1.20");
+    await expect(rows.nth(0)).toContainText("封票，结束后才看得到");
+    await expect(rows.nth(1)).toContainText("我出的");
+    await expect(rows.nth(1)).not.toContainText("封票");
+    await page.getByRole("button", { name: "按内容" }).click();
+    await expect(
+      page.getByText("红包结束前，提交的内容不给任何人看。"),
+    ).toBeVisible();
+    await expect(page.getByText("还没有人提交")).toHaveCount(0);
   });
 });
