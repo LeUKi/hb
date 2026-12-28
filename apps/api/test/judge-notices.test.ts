@@ -3,11 +3,12 @@
 // tells people by them at its times. The wakes are written here as the engine
 // leaves them, under the triggers of 0099.
 import { env } from "cloudflare:test";
-import type {
-  ActivityInput,
-  JudgeNoticesView,
-  MiniExtras,
-  PublicActivity,
+import {
+  type ActivityInput,
+  encodeActivityEmoji,
+  type JudgeNoticesView,
+  type MiniExtras,
+  type PublicActivity,
 } from "@hb/contracts";
 import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { endActivity } from "../src/activities/lifecycle";
@@ -271,6 +272,8 @@ type Row = {
   mini: string;
   attempts: number;
 };
+/** The 红包's address, as its 微通知 has it. */
+const addressOf = (id: string) => `${origin}/🧧/${encodeActivityEmoji(id)}`;
 const rowsOf = async (id: string) =>
   (
     await env.DB.prepare(
@@ -644,7 +647,7 @@ describe("what a 判定器 tells people at its times", () => {
       held: true,
       only: true,
       title: "你参加的《三国杀》有新消息",
-      text: `@code_${author.id.slice(0, 8)} 的红包：天黑了（第 2 夜）`,
+      text: `@code_${author.id.slice(0, 8)} 的红包：天黑了（第 2 夜）\n\n${addressOf(id)}`,
       query: { hb: id },
     });
     expect(enqueued).toEqual([rows[0]?.id]);
@@ -657,7 +660,7 @@ describe("what a 判定器 tells people at its times", () => {
     expect(await notified(id, 1)).toBe(at);
   });
 
-  it("cuts what is too long, and makes half-width brackets full-width as it goes out", async () => {
+  it("cuts what is too long but not the address, and makes half-width brackets full-width as it goes out", async () => {
     const id = await open(1);
     const person = await actor();
     await joined(id, [person]);
@@ -666,12 +669,19 @@ describe("what a 判定器 tells people at its times", () => {
     await sendWakeNotices(bindings, id, 1);
     const [row] = await rowsOf(id);
     const text = JSON.parse(row?.mini ?? "").text as string;
-    // 200 of it, then “…”.
-    expect([...text]).toHaveLength(201);
-    expect(text.endsWith("长…")).toBe(true);
+    const [said = "", address, ...more] = text.split("\n\n");
+    // 200 of it, then “…”; the address below it whole.
+    expect([...said]).toHaveLength(201);
+    expect(said.endsWith("长…")).toBe(true);
+    expect([address, more]).toEqual([addressOf(id), []]);
     const [post] = await run(row?.id ?? "");
     expect(post?.query).toEqual({ hb: id });
     expect(post?.params.text).toContain("的红包：（a）［b］长");
+    // Lines of their own: what it said, the address as it was, what is left.
+    expect(post?.params.text.split("\n\n").slice(1)).toEqual([
+      addressOf(id),
+      expect.stringMatching(/^已使用 1 条微通知，/),
+    ]);
     expect(post?.params.text).not.toMatch(/[()[\]]/);
   });
 
