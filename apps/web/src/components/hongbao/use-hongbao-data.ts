@@ -111,6 +111,13 @@ const DRAW_RECHECK_MS = 3_000;
  */
 const WAKE_READ_MS = 2_000 + Math.random() * 6_000;
 const WAKE_POLL_MS = 60_000;
+/**
+ * Off it (a guest) that read is how the page hears of it at all: this past
+ * its time, then every POLL_MS until DUE_POLL_FOR_MS past, run late or not;
+ * after that the poll goes on alone. Watching the clock run down is being
+ * idle (lib/awake), so without it a guest saw 揭晓 up to IDLE_POLL_MS late.
+ */
+const GUEST_WAKE_READ_MS = 1_000 + Math.random() * 2_000;
 const DAY_MS = 86_400_000;
 
 /** An open 名单弹窗 reads its lists again at most this often. */
@@ -361,15 +368,18 @@ export function useHongbaoPageData(id: string) {
       ? Date.parse(activity.judge.wakeAt)
       : null;
   useEffect(() => {
-    if (wakeDue === null || !live) return;
+    if (wakeDue === null) return;
+    const past = live ? WAKE_READ_MS : GUEST_WAKE_READ_MS;
     let timer: ReturnType<typeof setTimeout>;
     const wait = () => {
-      const left = wakeDue + WAKE_READ_MS - Date.now();
+      const now = Date.now();
+      if (!live && now > wakeDue + DUE_POLL_FOR_MS) return;
+      const left = wakeDue + past - now;
       timer =
         left > DAY_MS
           ? // A timer holds 24 days at most.
             setTimeout(wait, DAY_MS)
-          : setTimeout(read, left > 0 ? left : WAKE_POLL_MS);
+          : setTimeout(read, left > 0 ? left : live ? WAKE_POLL_MS : POLL_MS);
     };
     const read = () => {
       // Several parts of one page wait for it: they share the read.

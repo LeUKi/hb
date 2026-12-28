@@ -772,6 +772,29 @@ test.describe("到点执行", () => {
     expect(state.pageReads).toBe(before + 1);
   });
 
+  test("没有实时推送的页面（没登录的人）放着不动，过了时间也马上读一次，还没揭晓就隔几秒再读", async ({
+    page,
+  }) => {
+    const state = await mockWakeHongbao(page);
+    const due = Date.now() + 22_000;
+    state.judge = { ...state.judge, wakeAt: new Date(due).toISOString() };
+    await openApp(page, path);
+    const board = page.locator("[data-hb-part=judge-board]");
+    await expect(board).toContainText("下次到点");
+    // Nobody at the page: by then it is read every 30 s.
+    await expect(board).toContainText("已到点，正在揭晓…", { timeout: 30_000 });
+    const before = state.pageReads;
+    // It runs late: the first read is of before it.
+    await expect
+      .poll(() => state.pageReads, { timeout: 6_000 })
+      .toBeGreaterThan(before);
+    state.judge = {
+      ...state.judge,
+      wakeAt: new Date(Date.now() + 2 * 86_400_000).toISOString(),
+    };
+    await expect(board).toContainText(/还有 1天/, { timeout: 8_000 });
+  });
+
   test("暂停领取时不写下次到点", async ({ page }) => {
     const state = await mockWakeHongbao(page);
     await openApp(page, path);
