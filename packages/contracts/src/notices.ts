@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { MINI_PERMIT_MAX, type MiniPool } from "./mini-notices";
+import { MINI_SQUARE_MAX, type MiniPool } from "./mini-notices";
 import { PAYOUT_FUNDS_WAIT_DAYS } from "./payments";
 
 // 私信通知 (docs/notification-design.md): mail to a user's 社区 隐私邮箱,
@@ -243,7 +243,7 @@ export type SquareWatchView = {
  * away, so it says nothing was saved rather than promise a mail.
  */
 export const squareWatchInputSchema = z.strictObject({
-  reserved: z.number().int().min(0).max(MINI_PERMIT_MAX),
+  reserved: z.number().int().min(0).max(MINI_SQUARE_MAX),
 });
 /** PUT /api/activities/:id/opening-watch: one, or none. */
 export const openingWatchInputSchema = z.strictObject({

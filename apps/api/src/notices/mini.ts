@@ -13,6 +13,7 @@ import {
   type MINI_NOTICE_PAGE,
   MINI_NOTICE_TEMPLATE,
   MINI_PERMIT_MAX,
+  MINI_SQUARE_MAX,
   type MiniBoardEntry,
   type MiniBoardItem,
   type MiniBoardPlace,
@@ -334,14 +335,15 @@ export async function miniNoticesOf(
     // Pressed again, one more: each new 红包 uses one.
     const kept = await reserved("square");
     const title = `红包广场有新红包时通知你${kept ? `（已预留 ${kept} 条）` : ""}`;
+    const most = kept >= MINI_SQUARE_MAX;
     if (!full || kept)
       say({
         for: { kind: "square" },
         reason: askReasons.square,
         title,
         button: "增加 1 条",
-        done: full ? title : "",
-        on: full,
+        done: most ? `${title}。${fullWords("square")}` : title,
+        on: full || most,
       });
   }
   if (place === "home") {
@@ -411,11 +413,13 @@ const PERMIT_MS = 31 * 86_400_000;
  * The most one may keep, whatever for; of the free ones, MINI_PERMIT_MAX.
  */
 export const MINI_PERMIT_LIMIT = 2 * MINI_PERMIT_MAX;
-/** Said when they have the most: in all, or of the free ones. */
-export const fullWords = (what: "all" | "free") =>
-  what === "all"
-    ? `每人最多 ${MINI_PERMIT_LIMIT} 条微通知，已经加满了，收到通知用掉一些后才能再增加。`
-    : `可用的最多 ${MINI_PERMIT_MAX} 条，已经加满了，用掉或预留一些后才能再增加。`;
+/** Said when they have the most: in all, for 红包广场, or of the free ones. */
+export const fullWords = (what: "all" | "square" | "free") =>
+  what === "square"
+    ? `红包广场最多预留 ${MINI_SQUARE_MAX} 条，用掉一些后才能再加。`
+    : what === "all"
+      ? `每人最多 ${MINI_PERMIT_LIMIT} 条微通知，已经加满了，收到通知用掉一些后才能再增加。`
+      : `可用的最多 ${MINI_PERMIT_MAX} 条，已经加满了，用掉或预留一些后才能再增加。`;
 
 /**
  * Keeps what the 社区 gave the app when they agreed. The address must be
@@ -488,6 +492,12 @@ async function keep(
   const { ready, free } = await permitCount(env, userId, now);
   if (ready >= MINI_PERMIT_LIMIT)
     throw new ActivityError(409, "PERMITS_FULL", fullWords("all"));
+  if (
+    what.kind === "square" &&
+    (await setAside(env, userId, "square", now, now)).reserved >=
+      MINI_SQUARE_MAX
+  )
+    throw new ActivityError(409, "PERMITS_FULL", fullWords("square"));
   if (what.kind === "any" && free >= MINI_PERMIT_MAX)
     throw new ActivityError(409, "PERMITS_FULL", fullWords("free"));
   const statements: D1PreparedStatement[] = [

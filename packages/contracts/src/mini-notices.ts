@@ -23,6 +23,11 @@ export const MINI_NOTICE_COUNT_PARAM = "n";
 export const MINI_NOTICE_TEMPLATE = "message";
 /** Permits one person may have waiting at once. */
 export const MINI_PERMIT_MAX = 20;
+/**
+ * The most set aside for 红包广场: it takes one with every new 红包, and is
+ * not to leave no room for anything else. Whoever has more keeps them.
+ */
+export const MINI_SQUARE_MAX = 20;
 
 /** What can be sent this way; each has its own switch in 网站管理. */
 export const MINI_NOTICE_KINDS = ["opening", "draw", "square"] as const;

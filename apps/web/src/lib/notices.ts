@@ -15,7 +15,7 @@ import type {
   UpdateMiniSettingsInput,
   UpdateNoticePaceInput,
 } from "@hb/contracts";
-import { formatCount, MINI_PERMIT_MAX } from "@hb/contracts";
+import { formatCount, MINI_SQUARE_MAX } from "@hb/contracts";
 import {
   type QueryClient,
   type QueryKey,
@@ -39,7 +39,7 @@ export const watchWords = {
   squareOn: (count: number) =>
     `已预留 ${formatCount(count)} 条，每个新红包用 1 条`,
   squareMore: "再加 1 条",
-  squareMost: `在这里最多预留 ${MINI_PERMIT_MAX} 条，用掉一些后才能再加。`,
+  squareMost: `最多预留 ${MINI_SQUARE_MAX} 条，用掉一些后才能再加。`,
   /** Set before 微通知. */
   squareOnce: "已设提醒，下一个红包开放时私信你",
   opening: "开放时通知我",

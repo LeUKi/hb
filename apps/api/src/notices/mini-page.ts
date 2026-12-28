@@ -5,6 +5,7 @@
 import {
   MINI_NOTICE_TEMPLATE,
   MINI_PERMIT_MAX,
+  MINI_SQUARE_MAX,
   type MiniNoticeAdd,
   type MiniPermitFor,
   type MiniSettings,
@@ -81,9 +82,11 @@ export async function noticeAddOf(
     const full =
       count && count.ready >= MINI_PERMIT_LIMIT
         ? fullWords("all")
-        : target.kind === "any" && free >= MINI_PERMIT_MAX
-          ? fullWords("free")
-          : null;
+        : target.kind === "square" && kept >= MINI_SQUARE_MAX
+          ? fullWords("square")
+          : target.kind === "any" && free >= MINI_PERMIT_MAX
+            ? fullWords("free")
+            : null;
     if (full && missing) return none([told, STAYS], full);
     const status = [
       kept && `已预留 ${kept} 条`,

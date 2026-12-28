@@ -1,4 +1,4 @@
-import { formatCount, MINI_PERMIT_MAX } from "@hb/contracts";
+import { formatCount, MINI_SQUARE_MAX } from "@hb/contracts";
 import { Bell, BellRing } from "lucide-react";
 import { useEffect, useRef } from "react";
 import { cn } from "../../lib/cn";
@@ -217,7 +217,7 @@ function SquareWatch() {
     </p>
   );
   // There is room for one more.
-  const more = reserved > 0 && reserved < MINI_PERMIT_MAX;
+  const more = reserved > 0 && reserved < MINI_SQUARE_MAX;
   // 取消预留 goes with what it called off: the keyboard moves to the button
   // that sets it again.
   const add = useRef<HTMLButtonElement>(null);
@@ -294,7 +294,7 @@ function SquareWatch() {
           <div className="flex flex-col">
             <Reveal show={waiting > 0}>{count}</Reveal>
             {/* Why 再加 1 条 is not there. */}
-            <Reveal show={reserved >= MINI_PERMIT_MAX}>
+            <Reveal show={reserved >= MINI_SQUARE_MAX}>
               <p className="text-ink-3">{watchWords.squareMost}</p>
             </Reveal>
             <WatchResult

@@ -666,6 +666,10 @@ describe("the page that adds 微通知", () => {
     });
     for (let n = 0; n < MINI_PERMIT_MAX; n++)
       await page("for=square", externalId, permit({ for: { kind: "square" } }));
+    expect((await page("for=square&n=20", externalId)).add).toMatchObject({
+      status: "已预留 20 条，可用 20 条",
+      ask: null,
+    });
     const id = await timed(24 * 28);
     await env.DB.prepare(
       "UPDATE mini_permits SET expires_at=? WHERE reserved_for='any' AND user_id=(SELECT id FROM users WHERE external_id=?)",
@@ -1589,6 +1593,39 @@ describe("a notice", () => {
       ready: MINI_PERMIT_MAX + 1,
       free: 1,
     });
+    // 红包广场 has all it may, with room left for anything else.
+    const oneMore = () =>
+      call<MiniExtras>("/api/mini/permit?place=home", keen.externalId, {
+        json: permit({ for: { kind: "square" } }),
+      });
+    const no = "红包广场最多预留 20 条，用掉一些后才能再加。";
+    expect(await oneMore()).toMatchObject({
+      status: 409,
+      body: { error: { code: "PERMITS_FULL", message: no } },
+    });
+    const asks = async () =>
+      (await call<MiniExtras>("/api/mini/extras?place=home", keen.externalId))
+        .body.notices?.asks;
+    expect(await asks()).toMatchObject([
+      { for: { kind: "square" }, done: expect.stringContaining(no), on: true },
+      { for: { kind: "any" }, on: false },
+    ]);
+    // More than that from before stay; the next goes once it is below.
+    await env.DB.prepare(
+      "UPDATE mini_permits SET reserved_for='square' WHERE user_id=?",
+    )
+      .bind(keen.id)
+      .run();
+    expect(await asks()).toMatchObject([
+      { done: expect.stringContaining("（已预留 21 条）"), on: true },
+      { on: false },
+    ]);
+    await env.DB.prepare(
+      "UPDATE mini_permits SET state='used' WHERE id IN (SELECT id FROM mini_permits WHERE user_id=? LIMIT 2)",
+    )
+      .bind(keen.id)
+      .run();
+    expect(await oneMore()).toMatchObject({ status: 200 });
     const { id, externalId } = await person();
     for (let index = 0; index < MINI_PERMIT_MAX; index += 1)
       await give(externalId);
@@ -1632,7 +1669,7 @@ describe("a notice", () => {
       asks: [
         {
           for: { kind: "square" },
-          done: "红包广场有新红包时通知你（已预留 20 条）",
+          done: "红包广场有新红包时通知你（已预留 20 条）。红包广场最多预留 20 条，用掉一些后才能再加。",
           on: true,
         },
         {
