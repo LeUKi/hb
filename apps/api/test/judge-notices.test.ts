@@ -1072,6 +1072,130 @@ describe("someone judged here with none left set aside", () => {
     expect(await view(id, told)).toEqual({ judgeNotices: null });
   });
 
+  it("does not count one that lapses before the next time, and sets aside one that lasts", async () => {
+    const id = await open(2, {
+      deadline: { mode: "duration", value: 25, unit: "days" },
+    });
+    const label = `judge:${id}`;
+    const person = await actor();
+    await joined(id, [person]);
+    await fill(person.id, label, 1, { days: 8 });
+    await fill(person.id, "any", 1, { days: 29 });
+    await next(id, 1, 240);
+    expect((await view(id, person)).next).toEqual({
+      reserved: 0,
+      free: 1,
+      fit: 1,
+    });
+    expect(await addPage(person, `for=judge&id=${id}`)).toMatchObject({
+      status: "可用 1 条",
+      missing: 0,
+      enough: "够了，回红包站点“预留 1 条”。",
+    });
+    // Pressed twice at once: one more all the same.
+    const [first] = await Promise.all([
+      put(id, person, { reserved: 1 }),
+      put(id, person, { reserved: 1 }),
+    ]);
+    expect(first.body).toEqual({
+      judgeNotices: null,
+      next: { reserved: 1, free: 0, fit: 0 },
+    });
+    expect(await kept(person.id)).toEqual({ [label]: 2 });
+    expect(await addPage(person, `for=judge&id=${id}`)).toMatchObject({
+      status: "已预留 1 条",
+      missing: 0,
+      enough: "预留好了，下次到点有你的消息时会私信你。",
+    });
+  });
+
+  it("does not count the one that what it was just told is about to use", async () => {
+    const id = await open(2);
+    const label = `judge:${id}`;
+    const person = await actor();
+    await joined(id, [person]);
+    await fill(person.id, label, 1);
+    await wake(id, 1, [{ to: person, message: "天黑了" }]);
+    await next(id, 2);
+    const used = { reserved: 0, free: 0, fit: 0 };
+    // Its time has come and the pages read again: nothing written yet.
+    expect((await view(id, person)).next).toEqual(used);
+    await sendWakeNotices(bindings, id, 1);
+    expect((await view(id, person)).next).toEqual(used);
+    expect(await addPage(person, `for=judge&id=${id}`)).toMatchObject({
+      status: "还差 1 条",
+      missing: 1,
+    });
+    expect((await put(id, person, { reserved: 1 })).body).toMatchObject({
+      next: used,
+      short: 1,
+    });
+    await fill(person.id, "any", 2);
+    const one = { reserved: 1, free: 1, fit: 1 };
+    for (const _ of [1, 2])
+      expect((await put(id, person, { reserved: 1 })).body.next).toEqual(one);
+    expect(await kept(person.id)).toEqual({ any: 1, [label]: 2 });
+    // Out, it has used one: the other is still there for the next time.
+    const [row] = await rowsOf(id);
+    expect(await run(row?.id ?? "")).toHaveLength(1);
+    expect((await view(id, person)).next).toEqual(one);
+    expect(await kept(person.id)).toEqual({ any: 1, [label]: 1 });
+  });
+
+  it("counts one that lasts while what it was just told goes by one that does not", async () => {
+    const id = await open(2, {
+      deadline: { mode: "duration", value: 25, unit: "days" },
+    });
+    const person = await actor();
+    await joined(id, [person]);
+    await fill(person.id, `judge:${id}`, 1, { days: 5 });
+    await fill(person.id, `judge:${id}`, 1, { days: 29 });
+    await wake(id, 1, [{ to: person, message: "天黑了" }]);
+    await next(id, 2, 240);
+    await sendWakeNotices(bindings, id, 1);
+    const one = { reserved: 1, free: 0, fit: 0 };
+    expect((await view(id, person)).next).toEqual(one);
+    const [row] = await rowsOf(id);
+    await run(row?.id ?? "");
+    expect((await view(id, person)).next).toEqual(one);
+  });
+
+  it("asks nothing of anyone once it is paused or stopped, which it never comes back from", async () => {
+    for (const gone of [
+      "paused_at=?1",
+      `stopped_at=?1,stopped_by_user_id='${author.id}'`,
+    ]) {
+      const id = await open(2);
+      const [person, newcomer] = [await actor(), await actor()];
+      await joined(id, [person]);
+      await next(id, 1);
+      expect(await view(id, person)).toHaveProperty("next");
+      expect((await view(id, newcomer)).judgeNotices).toMatchObject({
+        need: 2,
+      });
+      await env.DB.prepare(
+        `UPDATE activity_code SET ${gone} WHERE activity_id=?2`,
+      )
+        .bind(Date.now(), id)
+        .run();
+      const shown = await ask<{ activity: PublicActivity }>(
+        `/activities/${id}`,
+      );
+      expect(shown.activity.status).toBe("active");
+      expect(shown.activity.judge).not.toHaveProperty("notices");
+      for (const someone of [person, newcomer])
+        expect(await view(id, someone)).toEqual({ judgeNotices: null });
+      expect(await addPage(newcomer, `for=judge&id=${id}`)).toMatchObject({
+        status: "“三国杀”现在不用预留微通知。",
+        ask: null,
+      });
+      expect(await addPage(person, `for=judge&id=${id}`)).toMatchObject({
+        status: "“三国杀”不会再通知你了，不用再预留。",
+        ask: null,
+      });
+    }
+  });
+
   it("adds one on the mini app's page, where it stays set aside", async () => {
     const id = await open(2);
     const person = await actor();
@@ -1088,7 +1212,7 @@ describe("someone judged here with none left set aside", () => {
     await fill(person.id, `judge:${id}`, 1);
     expect(
       JSON.stringify(await addPage(person, `for=judge&id=${id}`)),
-    ).toContain("预留好了，下次到点会私信你。");
+    ).toContain("预留好了，下次到点有你的消息时会私信你。");
   });
 });
 

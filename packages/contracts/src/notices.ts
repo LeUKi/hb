@@ -256,7 +256,9 @@ export type SquareWatchView = {
  *
  * `next`: judged here already and not settled, with a time still to come at
  * which it tells people. How many are set aside for it (with none they will
- * not be told), all their 可用, and how many of those last until then.
+ * not be told): those that last until then, less one that what it says to
+ * them now is about to use. All their 可用, and how many of those last
+ * until then.
  */
 export type JudgeNoticesView = {
   judgeNotices: (JudgeNoticesNeeded & { free: number }) | null;

@@ -776,7 +776,8 @@ export type PublicJudge = {
   wakeAt?: string;
   /**
    * 微通知 a newcomer sets aside with their first submission (§4); absent
-   * for none, and while 微通知 or this kind is off.
+   * for none, while 微通知 or this kind is off, and once it is paused or
+   * stopped.
    */
   notices?: number;
 };

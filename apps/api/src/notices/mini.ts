@@ -129,6 +129,33 @@ const COUNTED = `p.user_id=?1 AND p.state='ready' AND p.expires_at>?2
 /** The 社区 found nothing wrong with it when it last had it (meaning). */
 const SOUND = `COALESCE(last_code IN ('NOTIFICATIONS_DISABLED','NOTIFICATIONS_UNAVAILABLE') OR substr(last_code,1,5)='HTTP_',1)`;
 
+/** Left at least this long, a permit outlasts the tries after a lost one. */
+export const TIME_TO_ASK_MS = 10 * 60_000;
+
+/**
+ * Whether a 判定器 has something for `?1` that will take one kept for `?3`
+ * and has not yet: queued, the 社区 not asked, or still to be written after
+ * its 到点执行 (docs/judge-wake-design.md §4). One at most: a later one takes
+ * its place (wake.ts).
+ */
+const SPOKEN_FOR = `(EXISTS(SELECT 1 FROM notifications n
+    WHERE n.dedupe_key>=?3||':'||?1||':' AND n.dedupe_key<?3||':'||?1||';' AND +n.status='queued'
+      AND NOT EXISTS(SELECT 1 FROM mini_permits h WHERE h.notice_id=n.id AND h.state<>'ready'))
+  OR EXISTS(SELECT 1 FROM judge_wakes w JOIN judge_wake_moves m ON m.activity_id=w.activity_id AND m.n=w.n
+    WHERE w.activity_id=substr(?3,7) AND w.ran_at IS NOT NULL AND w.notified_at IS NULL
+      AND m.user_id=?1 AND m.notify=1
+      AND NOT EXISTS(SELECT 1 FROM notifications n WHERE n.dedupe_key=?3||':'||?1||':'||m.n)))`;
+
+/**
+ * How many kept for `?3` are there at its next time: they last until then,
+ * and what is said before (SPOKEN_FOR) leaves them, going by the soonest to
+ * lapse that the 社区 would take.
+ */
+const keptForNext = (until: string) =>
+  `(SELECT MAX(0,COALESCE(SUM(p.expires_at>${until}),0)-(${SPOKEN_FOR}
+      AND NOT COALESCE(SUM(p.expires_at<=${until} AND p.expires_at>?2+${TIME_TO_ASK_MS} AND ${SOUND}),0)))
+    FROM mini_permits p WHERE ${COUNTED} AND p.reserved_for=?3)`;
+
 /** Someone's 微通知: in all, 可用, and when the first of them lapses. */
 export async function permitCount(
   env: ApiBindings,
@@ -195,11 +222,29 @@ export async function setAside(
   return row ?? { reserved: 0, lasting: 0, free: 0, fit: 0 };
 }
 
+/** The same for a 判定器's next time, at `until`: `reserved` as keptForNext has it. */
+export async function setAsideForNext(
+  env: ApiBindings,
+  userId: string,
+  label: string,
+  until: number,
+  now = Date.now(),
+) {
+  const row = await env.DB.prepare(
+    `SELECT ${keptForNext("?4")} AS reserved, COUNT(*) AS free, COALESCE(SUM(p.expires_at>?4),0) AS fit
+     FROM mini_permits p WHERE ${COUNTED} AND p.reserved_for='any'`,
+  )
+    .bind(userId, now, label, until)
+    .first<{ reserved: number; free: number; fit: number }>();
+  return row ?? { reserved: 0, free: 0, fit: 0 };
+}
+
 /**
  * 预留: `count` of theirs set aside for this in all, the soonest to lapse
  * first (one the 社区 would not take, last), of those that last past `until`.
  * All that are missing or none: one statement counts and takes, so two at
- * once never take one twice.
+ * once never take one twice. `next`: only those there at a 判定器's next
+ * time, `until`, count as set aside (keptForNext).
  */
 export const reservePermits = (
   env: ApiBindings,
@@ -208,10 +253,11 @@ export const reservePermits = (
   count: number,
   until: number,
   now = Date.now(),
+  { next = false } = {},
 ) =>
   env.DB.prepare(
     `WITH counted AS (SELECT p.id, p.reserved_for, p.expires_at, p.last_code FROM mini_permits p WHERE ${COUNTED}),
-      need AS (SELECT MAX(0,?4-(SELECT COUNT(*) FROM counted WHERE reserved_for=?3)) AS n),
+      need AS (SELECT MAX(0,?4-${next ? keptForNext("?5") : "(SELECT COUNT(*) FROM counted WHERE reserved_for=?3)"}) AS n),
       fit AS (SELECT id, ROW_NUMBER() OVER (ORDER BY NOT ${SOUND}, expires_at, id) AS turn
         FROM counted WHERE reserved_for='any' AND expires_at>?5)
      UPDATE mini_permits SET reserved_for=?3, notice_id=NULL, updated_at=?2
@@ -755,9 +801,6 @@ async function settle(
     ]);
   await write().catch(write);
 }
-
-/** Left at least this long, a permit outlasts the tries after a lost one. */
-export const TIME_TO_ASK_MS = 10 * 60_000;
 
 /** The tries of a notice that is never mailed take this long in all. */
 const ASKING_MS = 90 * 60_000;

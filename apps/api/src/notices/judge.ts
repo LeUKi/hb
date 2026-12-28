@@ -20,6 +20,7 @@ import {
   readMiniSettings,
   reservePermits,
   setAside,
+  setAsideForNext,
 } from "./mini";
 
 /** One set aside for this has to be good for as long: its times are to come. */
@@ -37,12 +38,15 @@ export class JudgeNoticesError extends ActivityError {
   }
 }
 
-/** How many it asks a newcomer for now; 0 while 微通知 or this kind is off. */
-export async function noticesAsked(
-  env: ApiBindings,
-  row: Pick<JudgeRow, "notices">,
-) {
-  if (row.notices === 0) return 0;
+type Asking = Pick<JudgeRow, "notices" | "pausedAt" | "stoppedAt">;
+
+/** What it wants of a newcomer; 0 once paused or stopped: none can take part again. */
+export const noticesWanted = (row: Asking) =>
+  row.pausedAt === null && row.stoppedAt === null ? row.notices : 0;
+
+/** How many it asks a newcomer for now; 0 while 微通知 or this kind is off too. */
+export async function noticesAsked(env: ApiBindings, row: Asking) {
+  if (noticesWanted(row) === 0) return 0;
   const { noticesOn, kinds } = await readMiniSettings(env);
   return noticesOn && kinds.judge ? row.notices : 0;
 }
@@ -61,9 +65,9 @@ export const judgedHere = async (
 
 /**
  * Until when a 微通知 has to last to tell someone judged here of its next
- * time; null when it will tell them nothing more: settled, no time to come,
- * or its 判定器 tells nobody. What a newcomer is asked for may be 0 by now,
- * so having been told before counts too.
+ * time; null when it will tell them nothing more: settled, no time to come
+ * (paused or stopped, none will), or its 判定器 tells nobody. What a newcomer
+ * is asked for may be 0 by now, so having been told before counts too.
  */
 export async function nextTold(
   env: ApiBindings,
@@ -72,8 +76,10 @@ export async function nextTold(
 ) {
   const next = await env.DB.prepare(
     `SELECT w.due_at AS at FROM judge_wakes w JOIN code_judge_people p ON p.activity_id=w.activity_id
+       JOIN activity_code c ON c.activity_id=w.activity_id
      WHERE w.activity_id=?1 AND w.ran_at IS NULL AND w.failure IS NULL AND p.user_id=?2 AND p.settled_at IS NULL
-       AND (EXISTS(SELECT 1 FROM activity_code c WHERE c.activity_id=?1 AND c.notices>0)
+       AND c.paused_at IS NULL AND c.stopped_at IS NULL
+       AND (c.notices>0
          OR EXISTS(SELECT 1 FROM judge_wake_moves m WHERE m.activity_id=?1 AND m.user_id=?2 AND m.notify=1))`,
   )
     .bind(activityId, userId)
@@ -115,7 +121,7 @@ async function standing(
  */
 export async function noticesToSetAside(
   env: ApiBindings,
-  row: Pick<JudgeRow, "activityId" | "notices">,
+  row: Asking & Pick<JudgeRow, "activityId">,
   userId: string,
   agreed = 0,
 ): Promise<(() => Promise<void>) | null> {
@@ -180,30 +186,22 @@ export async function judgeNoticesOf(
   )
     return none;
   if (!(await judgedHere(env, activityId, userId))) {
-    if (!row.notices) return none;
-    const { asked, free } = await standing(
-      env,
-      activityId,
-      userId,
-      row.notices,
-      now,
-    );
+    const need = noticesWanted(row);
+    if (!need) return none;
+    const { asked, free } = await standing(env, activityId, userId, need, now);
     return { judgeNotices: { ...asked, free } };
   }
   const until = await nextTold(env, activityId, userId);
   if (until === null) return none;
   const label = miniPermitForKey({ kind: "judge", id: activityId });
-  if (set) await reservePermits(env, userId, label, 1, until, now).run();
-  const { reserved, free, fit } = await setAside(
-    env,
-    userId,
-    label,
-    until,
-    now,
-  );
+  if (set)
+    await reservePermits(env, userId, label, 1, until, now, {
+      next: true,
+    }).run();
+  const next = await setAsideForNext(env, userId, label, until, now);
   return {
     ...none,
-    next: { reserved, free, fit },
-    ...(set && !reserved ? { short: 1 } : {}),
+    next,
+    ...(set && !next.reserved ? { short: 1 } : {}),
   };
 }
