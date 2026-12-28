@@ -821,7 +821,7 @@ describe("改发到对方的🐟额 in the form", () => {
     expect(sent({ ...on, convertToBalance: false })).toBe(false);
     // 接着玩 keeps the last choice.
     expect(
-      copyFormOf(saved({ convertToBalance: true }), new Set()).convertToBalance,
+      copyFormOf(saved({ convertToBalance: true }), []).convertToBalance,
     ).toBe(true);
   });
 

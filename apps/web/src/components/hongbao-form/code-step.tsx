@@ -1214,7 +1214,7 @@ export function ParamsStep({
   locked,
   frozen,
   declarations,
-  paramErrorOf,
+  paramErrorsOf,
   explanation,
   explaining,
   network,
@@ -1228,8 +1228,8 @@ export function ParamsStep({
   frozen: boolean;
   /** What the version the code is declares (§3, §4); null before it is known. */
   declarations: JudgeDeclarations | null;
-  /** A param's problem: its declaration's rules, then the code's check(). */
-  paramErrorOf: (key: string) => string | undefined;
+  /** A param's problems: its declaration's rules, then the code's check(). */
+  paramErrorsOf: (key: string) => string[];
   /** What explain() last said as the params were filled (§3.3). */
   explanation: JudgeExplanation | null;
   /** The params are being asked about now. */
@@ -1252,7 +1252,7 @@ export function ParamsStep({
           <ParamsFields
             params={params}
             values={form.judge.params}
-            errorOf={paramErrorOf}
+            errorsOf={paramErrorsOf}
             explanation={explanation}
             explaining={explaining}
             locked={locked}

@@ -12,6 +12,7 @@ import {
 import { cn } from "../../lib/cn";
 import { textDigest } from "../../lib/judge";
 import { switchOverlay } from "../../lib/overlay";
+import { openingLabel } from "../../lib/roster-time";
 import { useIdentity } from "../../lib/session";
 import { activeUnitAtom, amountText, fullAmountText } from "../../lib/units";
 import { useOmniboxController } from "../omnibox/use-omnibox-controller";
@@ -58,7 +59,10 @@ function Fact({
   );
 }
 
-/** A param's value as the page says it (§14.4): amounts in LDC, lists by count. */
+/**
+ * A param's value as the page says it (§14.4): amounts in LDC, times in the
+ * reader's zone, lists by count.
+ */
 function valueText(
   param: JudgeParam,
   value: unknown,
@@ -68,6 +72,8 @@ function valueText(
   switch (param.type) {
     case "money":
       return typeof value === "number" ? moneyText(value, unit) : String(value);
+    case "time":
+      return typeof value === "number" ? openingLabel(value) : String(value);
     case "switch":
       return value === true ? "开" : "关";
     case "choice":
@@ -109,7 +115,9 @@ function entryText(
       return `${column.label}：${
         column.type === "money" && typeof cell === "number"
           ? moneyText(cell, unit)
-          : (cell ?? "")
+          : column.type === "time" && typeof cell === "number"
+            ? openingLabel(cell)
+            : (cell ?? "")
       }`;
     })
     .join(" · ");

@@ -123,6 +123,6 @@ describe("发红包", () => {
         money: { mode: "fixed", totalAmount: "3703.50", count: 3 },
       },
     } as ManagedActivity;
-    expect(copyFormOf(saved, new Set()).fixed.unit).toBe("1234.50");
+    expect(copyFormOf(saved, []).fixed.unit).toBe("1234.50");
   });
 });

@@ -27,6 +27,7 @@ import {
 import { readAddress } from "../../../../../kit/runtime/network.mjs";
 import { shownParams } from "../../../../../kit/runtime/params.mjs";
 import { cn } from "../../lib/cn";
+import { localInput, localTime } from "../../lib/local-time";
 import { durations, ease, useReducedMotionPref } from "../../lib/motion";
 import { inputAmount } from "../../lib/units";
 import { addressLabel, ParamTags } from "../judges/judge-bits";
@@ -41,6 +42,7 @@ import {
 } from "../ui/field";
 import { Reveal } from "../ui/reveal";
 import { radius, Squircle } from "../ui/squircle";
+import { hasTimes } from "./judge-issues";
 
 // 判定器的参数 (docs/judge-square-design.md §3, §14.4): the form its code
 // declares, drawn by the site. Values are kept as the code gets them —
@@ -48,7 +50,8 @@ import { radius, Squircle } from "../ui/squircle";
 // draft saves what was typed, and the site's rules say what is wrong.
 
 type Values = Record<string, unknown>;
-type Column = Extract<JudgeParam, { type: "table" }>["columns"][number];
+type Table = Extract<JudgeParam, { type: "table" }>;
+type Column = Table["columns"][number];
 
 /** What an integer box holds, as the code would get it. */
 function integerOf(text: string): number | string {
@@ -156,6 +159,50 @@ function NumberInput({
   );
 }
 
+/**
+ * A 时间 (docs/judge-wake-design.md §7): datetime-local, in this device's
+ * zone as 定时开放's is; the value is that time in ms. What is typed stays
+ * as typed: a year half typed is a time too, long past.
+ */
+function TimeInput({
+  id,
+  value,
+  onChange,
+  disabled,
+  invalid,
+  label,
+}: {
+  id: string;
+  value: unknown;
+  onChange: (value: number | null) => void;
+  disabled: boolean;
+  invalid: boolean;
+  label?: string;
+}) {
+  const of = (at: unknown) => (typeof at === "number" ? localInput(at) : "");
+  const [text, setText] = useState(() => of(value));
+  // Changed from outside (a row taken away above it): show that.
+  const outside = (value ?? null) !== localTime(text);
+  return (
+    <TextInput
+      id={id}
+      type="datetime-local"
+      // Four digits of a year, no more: what the site takes.
+      min="2000-01-01T00:00"
+      max="2100-12-31T23:59"
+      className="w-fit"
+      value={outside ? of(value) : text}
+      disabled={disabled}
+      invalid={invalid}
+      aria-label={label}
+      onChange={(event) => {
+        setText(event.target.value);
+        onChange(localTime(event.target.value));
+      }}
+    />
+  );
+}
+
 /** One line of a list, or a table's rows: added and taken away. */
 function Rows({
   count,
@@ -190,12 +237,26 @@ function Rows({
           </Button>
         </div>
       ))}
-      <div>
-        <Button size="xs" disabled={disabled} onClick={add}>
-          <Plus />
-          {addLabel}
-        </Button>
-      </div>
+      <AddButton label={addLabel} disabled={disabled} onClick={add} />
+    </div>
+  );
+}
+
+function AddButton({
+  label,
+  disabled,
+  onClick,
+}: {
+  label: string;
+  disabled: boolean;
+  onClick: () => void;
+}) {
+  return (
+    <div>
+      <Button size="xs" disabled={disabled} onClick={onClick}>
+        <Plus />
+        {label}
+      </Button>
     </div>
   );
 }
@@ -207,12 +268,25 @@ function cellInput(
   onChange: (value: unknown) => void,
   disabled: boolean,
   label: string,
+  invalid = false,
 ) {
+  if (column.type === "time")
+    return (
+      <TimeInput
+        id={id}
+        value={value}
+        disabled={disabled}
+        invalid={invalid}
+        label={label}
+        onChange={onChange}
+      />
+    );
   return column.type === "text" ? (
     <TextInput
       id={id}
       value={shown(value, "text")}
       disabled={disabled}
+      invalid={invalid}
       aria-label={label}
       autoComplete="off"
       onChange={(event) => onChange(event.target.value)}
@@ -223,10 +297,116 @@ function cellInput(
       type={column.type}
       value={value}
       disabled={disabled}
-      invalid={false}
+      invalid={invalid}
       label={label}
       onChange={onChange}
     />
+  );
+}
+
+/**
+ * A table drawn as a card a row (docs/judge-wake-design.md §7): three
+ * columns or more, or a time, are too much for one line.
+ */
+const inCards = (item: JudgeParam) =>
+  item.type === "table" && (item.columns.length >= 3 || hasTimes([item]));
+
+const blank = (value: unknown) =>
+  value === undefined || value === null || String(value).trim() === "";
+
+/** A text short enough to share its line with another. */
+const shortText = (item: { type: string; maxLength?: number }) =>
+  item.type === "text" && (item.maxLength ?? 200) <= 40;
+
+/** A card's lines: a column each, two short texts running side by side. */
+function linesOf(columns: readonly Column[]) {
+  const lines: Column[][] = [];
+  for (const column of columns) {
+    const last = lines.at(-1);
+    if (
+      last?.length === 1 &&
+      last.every((other) => shortText(other)) &&
+      shortText(column)
+    )
+      last.push(column);
+    else lines.push([column]);
+  }
+  return lines;
+}
+
+/** One row as a card, named by the table and its number. */
+function RowCard({
+  item,
+  index,
+  id,
+  row,
+  onChange,
+  onRemove,
+  disabled,
+  invalid,
+}: {
+  item: Table;
+  index: number;
+  id: string;
+  row: Record<string, unknown> | undefined;
+  onChange: (key: string, cell: unknown) => void;
+  onRemove: () => void;
+  disabled: boolean;
+  /** The table is wrong: a cell still to fill is marked. */
+  invalid: boolean;
+}) {
+  const name = `${item.label} ${index + 1}`;
+  return (
+    <Squircle radius={radius.card}>
+      <fieldset
+        aria-label={name}
+        className="grid min-w-0 gap-3 bg-fill px-3.5 pt-2 pb-3.5"
+      >
+        <div className="-mr-2 flex min-h-9 items-center justify-between gap-2">
+          <span className="min-w-0 truncate text-sm font-medium text-ink">
+            {name}
+          </span>
+          <Button
+            variant="ghost"
+            size="icon-sm"
+            aria-label={`删掉${name}`}
+            disabled={disabled}
+            onClick={onRemove}
+          >
+            <X />
+          </Button>
+        </div>
+        {linesOf(item.columns).map((line) => (
+          <div
+            key={line[0]?.key}
+            className={cn("grid gap-3", line.length === 2 && "grid-cols-2")}
+          >
+            {line.map((column) => (
+              <div key={column.key} className="flex min-w-0 flex-col gap-1">
+                <label
+                  htmlFor={`${id}-${index}-${column.key}`}
+                  className="truncate text-xs text-ink-3"
+                >
+                  {column.label}
+                  {column.required === false && "（选填）"}
+                </label>
+                {cellInput(
+                  column,
+                  `${id}-${index}-${column.key}`,
+                  row?.[column.key],
+                  (cell) => onChange(column.key, cell),
+                  disabled,
+                  `第 ${index + 1} 行的${column.label}`,
+                  invalid &&
+                    column.required !== false &&
+                    blank(row?.[column.key]),
+                )}
+              </div>
+            ))}
+          </div>
+        ))}
+      </fieldset>
+    </Squircle>
   );
 }
 
@@ -302,6 +482,16 @@ function ParamControl({
           onChange={onChange}
         />
       );
+    case "time":
+      return (
+        <TimeInput
+          id={id}
+          value={value}
+          disabled={disabled}
+          invalid={invalid}
+          onChange={onChange}
+        />
+      );
     case "choice":
       return item.options.length <= 4 ? (
         <div id={id} tabIndex={-1} className="outline-none">
@@ -371,15 +561,43 @@ function ParamControl({
         : [];
       const empty = () =>
         Object.fromEntries(item.columns.map((column) => [column.key, null]));
+      const add = () => onChange([...rows, empty()]);
+      const remove = (index: number) =>
+        onChange(rows.filter((_, place) => place !== index));
+      const change = (index: number, key: string, cell: unknown) =>
+        onChange(
+          rows.map((row, place) =>
+            place === index ? { ...row, [key]: cell } : row,
+          ),
+        );
+      if (inCards(item))
+        return (
+          <div id={id} tabIndex={-1} className="grid gap-2 outline-none">
+            {rows.map((row, index) => (
+              <RowCard
+                // As Rows: their place is it.
+                // biome-ignore lint/suspicious/noArrayIndexKey: see above
+                key={index}
+                item={item}
+                index={index}
+                id={id}
+                row={row}
+                disabled={disabled}
+                invalid={invalid}
+                onChange={(key, cell) => change(index, key, cell)}
+                onRemove={() => remove(index)}
+              />
+            ))}
+            <AddButton label="加一行" disabled={disabled} onClick={add} />
+          </div>
+        );
       return (
         <div id={id} tabIndex={-1} className="grid gap-1.5 outline-none">
           {rows.length > 0 && <ColumnNames columns={item.columns} />}
           <Rows
             count={rows.length}
-            add={() => onChange([...rows, empty()])}
-            remove={(index) =>
-              onChange(rows.filter((_, place) => place !== index))
-            }
+            add={add}
+            remove={remove}
             addLabel="加一行"
             disabled={disabled}
           >
@@ -395,14 +613,7 @@ function ParamControl({
                     column,
                     `${id}-${index}-${column.key}`,
                     rows[index]?.[column.key],
-                    (cell) =>
-                      onChange(
-                        rows.map((row, place) =>
-                          place === index
-                            ? { ...row, [column.key]: cell }
-                            : row,
-                        ),
-                      ),
+                    (cell) => change(index, column.key, cell),
                     disabled,
                     `第 ${index + 1} 行的${column.label}`,
                   ),
@@ -567,7 +778,7 @@ export function ParamsFields({
   params,
   values,
   onChange,
-  errorOf,
+  errorsOf,
   locked,
   keys,
   network = null,
@@ -579,7 +790,8 @@ export function ParamsFields({
   params: JudgeParam[];
   values: Values;
   onChange: (key: string, value: unknown) => void;
-  errorOf: (key: string) => string | undefined;
+  /** Its problems: the first shows under it, a table's cards list them all. */
+  errorsOf: (key: string) => string[];
   locked: boolean;
   /**
    * 密钥 (docs/judge-key-design.md §3): those kept, what is typed, and
@@ -616,7 +828,8 @@ export function ParamsFields({
   const short = (item: JudgeParam) =>
     item.type === "integer" ||
     item.type === "money" ||
-    (item.type === "text" && (item.maxLength ?? 200) <= 40);
+    item.type === "time" ||
+    shortText(item);
   // 看情况显示 (§3.2): the items shown for these values.
   const shown = shownParams(params, values);
   const visible = params.filter(
@@ -658,7 +871,9 @@ export function ParamsFields({
       >
         <AnimatePresence initial={false} mode="popLayout">
           {visible.map((item) => {
-            const error = errorOf(item.key);
+            const errors = errorsOf(item.key);
+            const error = errors[0];
+            const cards = inCards(item);
             const wide = item.type === "switch" || !short(item);
             return (
               <ParamCell
@@ -709,7 +924,9 @@ export function ParamsFields({
                           ownId &&
                             `你的 LINUX DO 数字 ID 是 ${ownId}，部署说明里要填 ID 时就填这个。`,
                         ]
-                      : [];
+                      : hasTimes([item])
+                        ? ["时间按这台设备的时区。"]
+                        : [];
                   if (item.type === "switch")
                     return (
                       <div
@@ -753,7 +970,8 @@ export function ParamsFields({
                         ...more,
                         item.guide && <Guide item={item} />,
                       )}
-                      error={error}
+                      error={cards ? hintLines(...errors) : error}
+                      noteAbove={cards}
                     >
                       <ParamControl
                         item={item}

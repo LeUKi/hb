@@ -1,17 +1,12 @@
 import { SCHEDULE_MAX_LEAD_MS, SCHEDULE_MIN_LEAD_MS } from "@hb/contracts";
 import { X } from "lucide-react";
 import { useId, useState } from "react";
+import { localInput } from "../../lib/local-time";
 import { openingLabel } from "../../lib/roster-time";
 import { WindowDialog } from "../shell/window-dialog";
 import { Button } from "../ui/button";
 import { Field, TextInput } from "../ui/field";
 import { QuietLine } from "./fields";
-
-/** datetime-local's value for a time, in this device's zone. */
-function localInput(at: number) {
-  const date = new Date(at - new Date(at).getTimezoneOffset() * 60_000);
-  return date.toISOString().slice(0, 16);
-}
 
 /** The next whole hour at least a quarter of an hour on: a start to change. */
 function suggested(now: number) {

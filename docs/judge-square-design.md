@@ -56,10 +56,11 @@
 | `textarea` | 多行输入框 | `maxLength`（≤ 2000） |
 | `integer` | 数字框 | `min`、`max`、`step` |
 | `money` | 金额框（LDC，代码收到的是整数分） | `min`（≥ 1）、`max` |
+| `time` | 日期和时间（按设备时区，代码收到的是毫秒；2026-12-28 加，见 [judge-wake-design.md](judge-wake-design.md) 第 7 节） | 精确到分钟，2000–2100 年；早晚由 `check()` 查 |
 | `switch` | 开关 | — |
 | `choice` | 选项卡片，多了是下拉 | `options`：`{ value, label }`，2–20 个 |
 | `list` | 一行一个，能加能删 | 每项是 `text`；`minItems`、`maxItems`（≤ 100） |
-| `table` | 每行几格，能加能删 | `columns`：每格 `text` / `integer` / `money`；最多 100 行 |
+| `table` | 每行几格，能加能删；三列以上或者有时间列时一行一张卡片 | `columns`：每格 `text` / `integer` / `money` / `time`（最多一列）；最多 100 行 |
 
 - **选项联动**：见 §3.1。
 - **校验**：本站按声明校验。判定器还可以导出 `check(params, hongbao)`，做跨项的检查（比如“最小值不能大于最大值”），返回 `[{ key, message }]`；它在同一个判定器里跑，不多算份，计入每人每天 50 次的隐藏上限。
@@ -94,7 +95,7 @@
 写死的说明要发红包的人自己算（“绿宝石值多少按奖池、人数和每人挖几次算”），改成判定器算好给他看。
 
 - 判定器可以导出 `explain(params, hongbao)`，返回 `{ hints, warnings, summary }`，都可以不写：`hints` 按参数的 key，代替那一项写死的说明；`warnings` 按参数的 key，那一项下面的黄字提醒，不拦，能照样发（同一项有提醒时只显示提醒）；`summary` 是参数下面最多 3 行的总结。每句最多 60 个字，key 要是声明过的参数。和 `check()` 一样在判定器里跑，不能联网，`Math.random()` 每次都一样；`hongbao` 带单位和最小单位（三方积分红包按积分写）。（`describe` 是部署时读导出的那一步的名字，所以叫 `explain`。）
-- 填表试算：发红包的人改了参数，选项、开关一改就问，打字停 0.8 秒再问；同样的参数和奖池不重复问；问的时候旧的说明留着、扫一道光，新的到了换上（MorphLabel）。`check()` 和 `explain()` 在同一次请求里一起跑，`check()` 的问题填的时候就标在那一项下面（边填边查），点“下一步”时用这次的结果，不再问一次。本站自己的规则（必填、范围）查出问题时不问，那一项照旧显示写死的说明。
+- 填表试算：发红包的人改了参数，选项、开关一改就问，打字停 0.8 秒再问；同样的参数和奖池不重复问；问的时候旧的说明留着、扫一道光，新的到了换上（MorphLabel）。`check()` 和 `explain()` 在同一次请求里一起跑，`check()` 的问题填的时候就标在那一项下面（边填边查），点“下一步”时用这次的结果，不再问一次；过了一分钟的，开放前再问一次。有时间参数的，下一步不拦（[到点执行](judge-wake-design.md) 第 7 节）。本站自己的规则（必填、范围）查出问题时不问，那一项照旧显示写死的说明。
 - 用量：不占每人每天 50 次（`RUNS_PER_DAY`），不写 `judge_tries`；每人每分钟最多 30 次（Cloudflare 限流 `JUDGE_FILLS`），超了这一次不问，说明留着。站长的用量里单算一列“填表试算”（`judge_usage.fills`，迁移 0065），和“检查参数和试一试”分开。同一版判定器当天已经用过就不多算份，多的只是请求和 CPU。
 - 开发包：`npm run check` 用默认参数跑一次 `explain()`，在参数表单预览下面写出它算的说明；返回的不对就不通过。
 - 运行时：协议第五版的运行时多认一种请求 `{ explain }`，读导出时多报 `explain` 是不是函数。只是加，已经部署的判定器照旧；部署时没读到 `explain` 的版本，表单不问它。
@@ -363,7 +364,7 @@
 
 - `npm run check` 多一段“参数表单预览”，一项一行：“范围（整数，1–100，默认 100）”“答案（文字，保密）”。
 - 声明有问题，部署和 `npm run check` 都写“params 第 N 项（key）：……”，比如：
-  - “type 只能是 text、textarea、integer、money、switch、choice、list、table”；
+  - “type 只能是 text、textarea、integer、money、time、switch、choice、list、table、key、url”；
   - “key 只能用字母、数字和下划线”；
   - “key 重复了”；
   - “default 不在范围里”；

@@ -3,6 +3,7 @@ import {
   formatFullAmount,
   type JudgeDeclarations,
   type JudgeHongbaoRules,
+  type JudgeParam,
   type JudgeParamProblem,
   LDC_UNIT,
 } from "@hb/contracts";
@@ -13,9 +14,12 @@ import {
   readKeyValue,
   shownParams,
 } from "../../../../../kit/runtime/params.mjs";
+import { localTime } from "../../lib/local-time";
+import { openingLabel } from "../../lib/roster-time";
 import { amountText, minorOf } from "../../lib/units";
 import {
   cents,
+  durationMs,
   type FormState,
   type Issue,
   withDefaultTitle,
@@ -42,9 +46,19 @@ export function declaredParams(
   );
 }
 
+/** A 时间 among them, or a table with one (docs/judge-wake-design.md §7). */
+export const hasTimes = (params: readonly JudgeParam[]) =>
+  params.some(
+    (item) =>
+      item.type === "time" ||
+      (item.type === "table" &&
+        item.columns.some((column) => column.type === "time")),
+  );
+
 /**
  * 参数's strip (judge-square §6): the shown choices, switches, whole
- * numbers and amounts as filled — “标准 · 领满多少 2 LDC · 预计人数 20”.
+ * numbers, amounts and times as filled — “标准 · 领满多少 2 LDC · 预计人数
+ * 20”.
  */
 export function paramsLineOf(
   declarations: JudgeDeclarations,
@@ -62,6 +76,8 @@ export function paramsLineOf(
         return `${item.label}${value ? "开" : "关"}`;
       if (item.type === "integer" && typeof value === "number")
         return `${item.label} ${value}`;
+      if (item.type === "time" && typeof value === "number")
+        return `${item.label} ${openingLabel(value)}`;
       if (
         item.type === "money" &&
         (typeof value === "number" || typeof value === "string") &&
@@ -92,11 +108,12 @@ export function judgeIssuesOf(
     declarations.params,
     declaredParams(declarations, form.judge.params),
   );
-  const problems = "problems" in read ? read.problems : checked;
-  for (const problem of problems)
+  const own = "problems" in read;
+  for (const problem of own ? read.problems : checked)
     issues.push({
       field: `hb-param-${problem.key || declarations.params[0]?.key || ""}`,
       message: problem.message,
+      ...(own ? {} : { checked: true }),
     });
   // 密钥 (docs/judge-key-design.md §3): one kept, or one typed as it may be.
   for (const item of keyParams(declarations.params)) {
@@ -184,7 +201,10 @@ export function triedHongbao(
   rules: JudgeHongbaoRules | null | undefined,
   /** A 三方积分红包's: the code counts its 最小单位. */
   points?: { name: string; unit: string; step: number; host: string },
+  /** 定时开放's time as chosen; null opens it at once. */
+  opensAt: number | null = null,
 ) {
+  const deadline = deadlineOf(form);
   return {
     title: withDefaultTitle(form).title,
     total:
@@ -195,5 +215,20 @@ export function triedHongbao(
         : undefined) ??
       Math.max(100, points?.step ?? 0),
     ...(points ? { points } : {}),
+    ...(opensAt !== null ? { opensAt } : {}),
+    ...(deadline ? { deadline } : {}),
   };
+}
+
+/**
+ * The deadline as filled in (docs/judge-wake-design.md §7), not counted from
+ * now: the same form is the same question. Null while it says none.
+ */
+function deadlineOf(form: FormState) {
+  if (form.timing.kind === "at") {
+    const at = localTime(form.timing.at);
+    return at !== null && at > 0 ? { at } : null;
+  }
+  const after = durationMs(form);
+  return Number.isSafeInteger(after) && after > 0 ? { after } : null;
 }
