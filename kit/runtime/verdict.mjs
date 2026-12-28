@@ -54,7 +54,7 @@ const KNOWN_V4 = new Set([...KNOWN, "view", "announce", "end"]);
 const KNOWN_V5 = new Set([...KNOWN_V4, "add", "settle", "player", "others"]);
 const OTHER_KEYS = ["id", "add", "settle", "state", "view", "param", "message"];
 const SETUP_KEYS = new Set(["state", "view"]);
-const SETUP_KEYS_V5 = new Set([...SETUP_KEYS, "wakeAt", "notices"]);
+const SETUP_KEYS_V5 = new Set([...SETUP_KEYS, "wakeAt", "notices", "reveal"]);
 const WAKE_KEYS = new Set([...SETUP_KEYS_V5, "others", "end"]);
 const WAKE_OTHER_KEYS = ["id", "add", "message", "notify"];
 
@@ -442,10 +442,11 @@ function readLedger(raw) {
 }
 
 /**
- * `wakeAt` and `notices` as setup() and wake() answer them
+ * `wakeAt`, `notices` and `reveal` as setup() and wake() answer them
  * (docs/judge-wake-design.md §1): `wakeAt` the time asked for, null for
- * none; `notices` null when not written. Or `{ error }`. When it really
- * runs is wakeTime's to say.
+ * none; the others null when not written. Or `{ error }`. When it really
+ * runs is wakeTime's to say, and which params `reveal` may name is
+ * revealRows' (params.mjs).
  */
 function readWaking(raw) {
   const { wakeAt = null, notices = null } = raw;
@@ -456,14 +457,26 @@ function readWaking(raw) {
     (!Number.isSafeInteger(notices) || notices < 0 || notices > LIMITS.notices)
   )
     return { error: `notices 要是 0–${LIMITS.notices} 的整数` };
-  return { wakeAt, notices };
+  const { reveal = null } = raw;
+  if (raw.reveal !== undefined) {
+    if (reveal === null || typeof reveal !== "object" || Array.isArray(reveal))
+      return {
+        error: "reveal 要写成 { 参数的 key: 公开到第几行 }，比如 { rounds: 1 }",
+      };
+    const wrong = Object.keys(reveal).find(
+      (key) => !Number.isSafeInteger(reveal[key]) || reveal[key] < 0,
+    );
+    if (wrong !== undefined)
+      return { error: `reveal 的 ${wrong} 要是不小于 0 的整数` };
+  }
+  return { wakeAt, notices, reveal };
 }
 
 /**
  * setup()'s answer at opening (protocol 4): `{ state, view }` as a verdict's
  * (`{ keep: true }` for what it leaves out), or `{ error }`. No setup, or
  * one answering nothing: both kept, so state starts null and view empty.
- * From protocol 5 also `wakeAt` and `notices` (readWaking), null when not
+ * From protocol 5 also `wakeAt`, `notices` and `reveal` (readWaking), null when not
  * written; before it they are fields it does not have.
  */
 export function readSetup(raw, protocol = LEDGER_PROTOCOL) {
@@ -473,6 +486,7 @@ export function readSetup(raw, protocol = LEDGER_PROTOCOL) {
       view: { keep: true },
       wakeAt: null,
       notices: null,
+      reveal: null,
       unknown: [],
     };
   if (typeof raw !== "object" || Array.isArray(raw))

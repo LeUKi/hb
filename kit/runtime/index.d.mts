@@ -274,7 +274,18 @@ export type WakingReading = {
   wakeAt: number | null;
   /** 微通知 a newcomer sets aside; null when not written. */
   notices: number | null;
+  /** 先公开几行 (§7.1), by param, as asked (revealRows says what shows); null when not written. */
+  reveal: Record<string, number> | null;
 };
+/** The first rows shown so far of the tables and lists kept back until the end, by key. */
+export type RevealedRows = Record<string, unknown[]>;
+/** What shows once `asked` (WakingReading's `reveal`) is answered; it only grows. */
+export function revealRows(
+  list: readonly ParamDeclaration[],
+  values: Params,
+  before: RevealedRows | null,
+  asked: Record<string, number> | null,
+): { shown: RevealedRows | null } | { error: string };
 /** `wakeAt` and `notices` are read from protocol 5 (the default) on. */
 export function readSetup(
   raw: unknown,
@@ -396,7 +407,13 @@ export function requestProblem(
 
 // params.mjs
 export const PARAM_TYPES: readonly ParamDeclaration["type"][];
-export const COLUMN_TYPES: readonly ("text" | "integer" | "money" | "time")[];
+export const COLUMN_TYPES: readonly (
+  | "text"
+  | "textarea"
+  | "integer"
+  | "money"
+  | "time"
+)[];
 export const PARAM_LIMITS: Readonly<{
   params: number;
   keyCharacters: number;
@@ -404,6 +421,9 @@ export const PARAM_LIMITS: Readonly<{
   hintCharacters: number;
   textCharacters: number;
   textareaCharacters: number;
+  /** 多行文字 in a table's column: unless it says, and at most. */
+  cellCharacters: number;
+  cellMaxCharacters: number;
   minOptions: number;
   maxOptions: number;
   optionValueCharacters: number;

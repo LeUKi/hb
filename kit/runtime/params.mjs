@@ -30,7 +30,13 @@ export const PARAM_TYPES = Object.freeze([
 ]);
 
 /** What a table's columns may be. */
-export const COLUMN_TYPES = Object.freeze(["text", "integer", "money", "time"]);
+export const COLUMN_TYPES = Object.freeze([
+  "text",
+  "textarea",
+  "integer",
+  "money",
+  "time",
+]);
 
 export const PARAM_LIMITS = Object.freeze({
   params: 20,
@@ -39,12 +45,15 @@ export const PARAM_LIMITS = Object.freeze({
   hintCharacters: 60,
   textCharacters: 200,
   textareaCharacters: 2000,
+  /** 多行文字 in a table's column: this many unless it says, and at most. */
+  cellCharacters: 200,
+  cellMaxCharacters: 1000,
   minOptions: 2,
   maxOptions: 20,
   optionValueCharacters: 50,
   items: 100,
   rows: 100,
-  columns: 6,
+  columns: 8,
   /** All of submission.params as JSON, as a state. */
   bytes: 16 * 1024,
   /** What check() may say at once. */
@@ -236,8 +245,11 @@ function timeProblem(item) {
   return limit ? `时间不能写 ${limit}，先后、早晚写在 check 里` : null;
 }
 
-/** A value's own limits (text, integer or money): problem, or null. */
-function limitsProblem(item, type) {
+/**
+ * A value's own limits (text, integer or money): problem, or null. `cell`:
+ * it is a table's column, whose 多行文字 is shorter.
+ */
+function limitsProblem(item, type, cell = false) {
   if (type === "text")
     return (
       wholeProblem(item.minLength, "minLength", {
@@ -255,7 +267,9 @@ function limitsProblem(item, type) {
   if (type === "textarea")
     return wholeProblem(item.maxLength, "maxLength", {
       least: 1,
-      most: PARAM_LIMITS.textareaCharacters,
+      most: cell
+        ? PARAM_LIMITS.cellMaxCharacters
+        : PARAM_LIMITS.textareaCharacters,
     });
   if (type === "integer")
     return (
@@ -360,7 +374,7 @@ function columnsProblem(columns) {
       (column.required !== undefined && typeof column.required !== "boolean"
         ? `${where}的 required 要是 true 或 false`
         : null) ??
-      limitsProblem(column, column.type);
+      limitsProblem(column, column.type, true);
     if (problem) return `${where}：${problem}`;
   }
   if (columns.filter((column) => column.type === "time").length > 1)
@@ -538,6 +552,9 @@ function tidy(item) {
     kept.columns = item.columns.map((column) => ({
       ...column,
       label: column.label.trim(),
+      ...(column.type === "textarea" && column.maxLength === undefined
+        ? { maxLength: PARAM_LIMITS.cellCharacters }
+        : {}),
     }));
   if (item.type === "choice")
     kept.options = item.options.map((option) => ({
@@ -1640,6 +1657,33 @@ export function splitParams(list, values) {
     if (Object.hasOwn(values, item.key))
       (revealsAtEnd(item) ? secret : shown)[item.key] = values[item.key];
   return { shown, secret };
+}
+
+/**
+ * 先公开几行 (docs/judge-wake-design.md §7.1): what is shown of the params
+ * kept back until the end, once setup() or wake() answered `reveal`
+ * (`asked`, as readSetup and readWake read it) — `{ shown }`, the first rows
+ * of each table or list by key, null for none — or `{ error }`. `before` is
+ * what was shown already: it only ever grows.
+ */
+export function revealRows(list, values, before, asked) {
+  const shown = { ...before };
+  for (const [key, count] of Object.entries(asked ?? {})) {
+    const item = list.find((each) => each.key === key);
+    if (
+      !item ||
+      !revealsAtEnd(item) ||
+      (item.type !== "table" && item.type !== "list")
+    )
+      return {
+        error: `reveal 的 ${key} 要是结束后公开（revealAtEnd）的表格或列表`,
+      };
+    // Hidden by its `when`, it is null.
+    const rows = Array.isArray(values[key]) ? values[key] : [];
+    const most = Math.min(count, rows.length);
+    if (most > (shown[key]?.length ?? 0)) shown[key] = rows.slice(0, most);
+  }
+  return { shown: Object.keys(shown).length > 0 ? shown : null };
 }
 
 /**
