@@ -1,0 +1,277 @@
+<!doctype html>
+<!--
+  npm run page -- --form：发红包时填参数的那一步，参数在判定器自己的网页（judge.js 的 form）里填。
+  左边是网页，右边是这个红包和现在填的参数，在右边改就像在表单别处或者普通表单里改。网页通过 SDK
+  发来的消息在这里回答，和网站上一样：只听这个 iframe、来源是网页的地址。
+  地址参数：layout=wide|phone。
+-->
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>模拟器：用网页填参数</title>
+    <style>
+      :root {
+        --ink: #2a1a1c;
+        --ink-2: #6b5457;
+        --ink-3: #9a8689;
+        --line: #ecdfe0;
+        --glass: #fbf5f5;
+        --fill: #f3e9ea;
+        --red: #c8102e;
+        --red-ink: #a30d25;
+        font-family: system-ui, -apple-system, "PingFang SC", sans-serif;
+        color: var(--ink);
+      }
+      * { box-sizing: border-box; }
+      html [hidden][hidden] { display: none; }
+      body { margin: 0; min-height: 100vh; background: linear-gradient(160deg, #a3162d, #5a0b18 70%); }
+      button, input, textarea { font: inherit; }
+      button { cursor: pointer; }
+      .bar { position: sticky; top: 0; z-index: 50; height: 48px; display: flex; align-items: center; gap: 8px; padding: 0 12px; background: rgb(255 255 255 / 0.94); border-bottom: 1px solid var(--line); font-size: 13px; }
+      .bar strong { font-size: 14px; margin-right: 8px; white-space: nowrap; }
+      .bar .grow { flex: 1; }
+      .seg { display: inline-flex; background: var(--fill); border-radius: 9px; padding: 2px; }
+      .seg button { border: 0; background: transparent; padding: 4px 10px; border-radius: 7px; color: var(--ink-2); }
+      .seg button[aria-pressed="true"] { background: #fff; color: var(--ink); box-shadow: 0 1px 2px rgb(0 0 0 / 0.08); }
+      .quiet { border: 1px solid var(--line); background: #fff; border-radius: 8px; padding: 4px 10px; color: var(--ink); font-size: 13px; white-space: nowrap; }
+      #stage { display: flex; gap: 16px; justify-content: center; align-items: flex-start; padding: 16px 16px 64px; }
+      .window { background: var(--glass); border-radius: 24px; overflow: hidden; box-shadow: 0 20px 60px rgb(40 0 10 / 0.35); }
+      /* 填参数的那一步：网页的大小照网站，宽屏 640 宽、最高 736，手机上是 390×844 的屏幕里剩下的。 */
+      #step { flex: none; width: 640px; display: flex; flex-direction: column; position: relative; z-index: 1; /* 盖住右边投下的影子 */ }
+      #step.phone { width: 358px; }
+      .titlebar { height: 52px; flex: none; display: flex; align-items: center; gap: 10px; padding: 0 16px; border-bottom: 1px solid var(--line); }
+      .titles { flex: 1; min-width: 0; display: grid; }
+      .titles strong { font-size: 14px; }
+      .titles span { font-size: 12px; color: var(--ink-3); font-family: ui-monospace, Menlo, monospace; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+      iframe { flex: none; width: 100%; height: clamp(352px, calc(100vh - 224px), 736px); border: 0; background: #fff; }
+      .phone iframe { height: 620px; }
+      #late { padding: 10px 16px; font-size: 13px; line-height: 1.6; color: var(--red-ink); border-bottom: 1px solid var(--line); }
+      #side { width: 380px; padding: 16px; display: grid; gap: 14px; font-size: 13px; }
+      #side h2 { margin: 0; font-size: 14px; }
+      #side label { color: var(--ink-2); }
+      #side input { margin-top: 4px; }
+      #side input, #side textarea { width: 100%; padding: 7px 10px; border: 1px solid var(--line); border-radius: 10px; background: #fff; color: var(--ink); }
+      #side textarea { height: 260px; resize: vertical; font: 12px/1.5 ui-monospace, Menlo, monospace; }
+      .muted { color: var(--ink-3); font-size: 12px; line-height: 1.6; }
+      .bad { color: var(--red-ink); }
+      ul { margin: 0; padding: 0; list-style: none; display: grid; gap: 4px; }
+      #log { position: fixed; left: 0; right: 0; bottom: 0; z-index: 60; background: rgb(255 255 255 / 0.96); border-top: 1px solid var(--line); }
+      #log summary { cursor: pointer; padding: 8px 12px; font-size: 13px; color: var(--ink-2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+      #log pre { margin: 0; padding: 0 12px 10px; max-height: 30vh; overflow-y: auto; font: 12px/1.5 ui-monospace, Menlo, monospace; white-space: pre-wrap; color: var(--ink-2); }
+    </style>
+  </head>
+  <body>
+    <div class="bar">
+      <strong>模拟器：用网页填参数</strong>
+      <span class="seg" id="layouts">
+        <button type="button" data-layout="wide">宽屏</button>
+        <button type="button" data-layout="phone">手机</button>
+      </span>
+      <span class="grow"></span>
+      <button type="button" class="quiet" id="defaults">从默认值开始</button>
+      <button type="button" class="quiet" id="sample" hidden></button>
+    </div>
+    <main id="stage">
+      <div class="window" id="step">
+        <div class="titlebar">
+          <div class="titles"><strong>参数</strong><span id="host"></span></div>
+          <button type="button" class="quiet" id="reload">刷新</button>
+        </div>
+        <div id="late" role="status" hidden>网页 12 秒没有调用 hb.form()：网站上这时不显示它，写“网页没有接上红包站”。</div>
+      </div>
+      <div class="window" id="side">
+        <h2>这个红包</h2>
+        <label>标题<input id="title" autocomplete="off" /></label>
+        <label>总奖池<span id="total-label"></span><input id="total" type="number" min="1" step="1" /></label>
+        <label>定时开放（空着是马上开放）<input id="opensAt" type="datetime-local" /></label>
+        <label>截止<input id="endsAt" type="datetime-local" /></label>
+        <h2>现在的参数</h2>
+        <textarea id="values" aria-label="现在的参数" spellcheck="false"></textarea>
+        <div><button type="button" class="quiet" id="apply">改成这样</button> <span class="bad" id="wrong" role="alert"></span></div>
+        <div class="muted" id="plain"></div>
+        <h2>要改的</h2>
+        <ul id="problems"></ul>
+      </div>
+    </main>
+    <details id="log"><summary id="log-last">日志</summary><pre id="log-lines"></pre></details>
+    <script>
+      // Filled in by npm run page -- --form as the page is served.
+      const config = __CONFIG__;
+      // The SDK answers only the address it came from: opened as localhost, go there.
+      if (location.origin !== config.hostUrl)
+        location.replace(`${config.hostUrl}${location.pathname}${location.search}`);
+      const query = new URLSearchParams(location.search);
+      let layout = query.get("layout") === "phone" ? "phone" : "wide";
+      const $ = (id) => document.getElementById(id);
+      /** `page`: hb.form()'s answer; `site`: what is left to fill on the site itself. */
+      let state = null;
+      /** What the page was last told, as JSON; null until it calls hb.form(). */
+      let told = null;
+      /** For npm run page -- --form --shot: whether the page called hb.form(). */
+      window.__sim = { connected: {}, built: false };
+
+      // What the page may use, as on the site (PAGE_SANDBOX and PAGE_FEATURES
+      // in its attached-page.tsx; scripts/test/judge-kit.test.ts keeps them one).
+      const PAGE_SANDBOX =
+        "allow-scripts allow-forms allow-same-origin allow-popups allow-popups-to-escape-sandbox allow-modals allow-downloads allow-pointer-lock allow-orientation-lock allow-presentation allow-storage-access-by-user-activation";
+      const PAGE_FEATURES =
+        "fullscreen; clipboard-write; autoplay; encrypted-media; picture-in-picture; web-share; screen-wake-lock; gamepad; accelerometer; gyroscope; magnetometer; storage-access";
+
+      async function api(path, body) {
+        const response = await fetch(path, body === undefined ? {} : {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify(body),
+        });
+        const value = await response.json();
+        if (!response.ok) throw new Error(value.error ?? "出错了");
+        return value;
+      }
+
+      function log(line) {
+        const box = $("log-lines");
+        box.textContent += `${line}\n`;
+        box.scrollTop = box.scrollHeight;
+        $("log-last").textContent = `日志：${line}`;
+      }
+
+      /** datetime-local's text for a time, in this computer's zone. */
+      const localText = (at) =>
+        at === null ? "" : new Date(at - new Date(at).getTimezoneOffset() * 60_000).toISOString().slice(0, 16);
+
+      function render() {
+        const { values, problems, hongbao } = state.page;
+        const put = (id, text) => { if (document.activeElement !== $(id)) $(id).value = text; };
+        put("title", hongbao.title);
+        put("total", hongbao.total ?? "");
+        put("opensAt", localText(hongbao.opensAt));
+        put("endsAt", localText(hongbao.endsAt));
+        put("values", JSON.stringify(values, null, 2));
+        $("total-label").textContent = `（多少个 ${hongbao.step} ${hongbao.unit}，同 simulate.json 的 total；空着是还没填）`;
+        const lines = [
+          ...problems.map(({ key, message }) => [key, message]),
+          ...state.site.map(({ key, message }) => [key, `${message}（在红包站上填，不告诉网页）`]),
+        ];
+        $("problems").replaceChildren(...(lines.length > 0 ? lines : [[null, "没有要改的，可以开放"]]).map(([key, text]) => {
+          const line = document.createElement("li");
+          line.className = key === null ? "muted" : "bad";
+          line.textContent = key ? `${config.labels[key] ?? key}：${text}` : text;
+          return line;
+        }));
+      }
+
+      /** Changed here, not by the page: hb.on("form") hears it, once the page asked. */
+      function changed(next) {
+        state = next;
+        render();
+        const text = JSON.stringify(state.page);
+        if (told === null || told === text) return;
+        told = text;
+        frame.contentWindow.postMessage({ hb: 1, event: "form", value: state.page }, config.pageOrigin);
+      }
+
+      // ---- the page ----
+
+      const frame = document.createElement("iframe");
+      frame.title = `${new URL(config.page).host} 的网页`;
+      frame.setAttribute("sandbox", PAGE_SANDBOX);
+      frame.allow = PAGE_FEATURES;
+      let late = 0;
+      function open() {
+        told = null;
+        $("late").hidden = true;
+        clearTimeout(late);
+        late = setTimeout(() => { $("late").hidden = told !== null; }, 12_000);
+        frame.src = config.pageUrl;
+      }
+
+      window.addEventListener("message", async (event) => {
+        if (event.origin !== config.pageOrigin || event.source !== frame.contentWindow) return;
+        const ask = event.data;
+        if (ask?.hb !== 1 || !Number.isSafeInteger(ask.id)) return;
+        const reply = (answer) => event.source.postMessage({ hb: 1, re: ask.id, ...answer }, config.pageOrigin);
+        if (ask.type === "form") {
+          // Knocked more than once before it was read: said once.
+          if (told === null) log("网页调用了 hb.form()");
+          told = JSON.stringify(state.page);
+          $("late").hidden = true;
+          window.__sim.connected.form = true;
+          return reply({ value: state.page });
+        }
+        // hello: this is no 红包 page, so hb.ready() hears nothing, as on the site.
+        if (ask.type !== "setParams") return;
+        try {
+          const next = await api("/api/params", { params: ask.params, by: "page" });
+          log(next.line);
+          // As on the site, hb.on("form") hears what comes after: check()'s
+          // word, and what a choice set along with it.
+          const problems = next.checked ? [] : next.page.problems;
+          told = next.follows ? "" : JSON.stringify({ ...next.page, problems });
+          reply({ value: { problems } });
+          changed(next);
+        } catch (error) {
+          log(`hb.setParams() 没收下：${error.message}`);
+          reply({ error: { code: "bad_params", message: `hb.setParams：${error.message}` } });
+        }
+      });
+
+      // ---- the red packet and the plain form's side ----
+
+      for (const id of ["title", "total", "opensAt", "endsAt"])
+        $(id).addEventListener("change", async () => {
+          const text = $(id).value;
+          const value = id === "title" ? text : text === "" ? null : id === "total" ? Number(text) : new Date(text).getTime();
+          if (id === "endsAt" && value === null) return render();
+          changed(await api("/api/hongbao", { [id]: value }));
+        });
+      $("apply").addEventListener("click", async () => {
+        $("wrong").textContent = "";
+        try {
+          const next = await api("/api/params", { params: JSON.parse($("values").value), by: "here" });
+          log(next.line);
+          changed(next);
+        } catch (error) {
+          $("wrong").textContent = error.message;
+        }
+      });
+      const begin = async (from) => {
+        changed(await api("/api/start", { from }));
+        $("wrong").textContent = "";
+        log(from === "defaults" ? "从默认值开始" : `从 ${config.from} 的参数开始`);
+        open();
+      };
+      $("defaults").addEventListener("click", () => begin("defaults"));
+      if (config.from) {
+        $("sample").hidden = false;
+        $("sample").textContent = `从 ${config.from} 的参数开始`;
+        $("sample").addEventListener("click", () => begin("sample"));
+      }
+      $("reload").addEventListener("click", open);
+
+      function arrange() {
+        $("step").className = `window ${layout}`;
+        for (const button of $("layouts").children)
+          button.setAttribute("aria-pressed", String(button.dataset.layout === layout));
+      }
+      for (const button of $("layouts").children)
+        button.addEventListener("click", () => {
+          layout = button.dataset.layout;
+          arrange();
+        });
+
+      $("host").textContent = new URL(config.page).host;
+      $("plain").textContent = config.plain
+        ? "在这里改，就像发红包的人改用普通表单填：网页从 hb.on(\"form\") 听到。"
+        : "form 没写 plain: true，网站上只能在网页里填；在这里改只是为了试 hb.on(\"form\")。";
+      arrange();
+      api("/api/form").then((first) => {
+        state = first;
+        render();
+        $("step").append(frame);
+        open();
+        window.__sim.built = true;
+      });
+    </script>
+  </body>
+</html>

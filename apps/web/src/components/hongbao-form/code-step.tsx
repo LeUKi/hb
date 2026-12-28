@@ -4,6 +4,7 @@ import {
   type JudgeCheck,
   type JudgeDeclarations,
   type JudgeExplanation,
+  type JudgeForm,
   type JudgeNetworkEntry,
   type JudgeParam,
   type JudgeTryInput,
@@ -20,7 +21,14 @@ import {
   ListChecks,
   X,
 } from "lucide-react";
-import { type ReactNode, useEffect, useId, useRef, useState } from "react";
+import {
+  type ReactNode,
+  type RefObject,
+  useEffect,
+  useId,
+  useRef,
+  useState,
+} from "react";
 import { ActivityRequestError, refused } from "../../lib/activities";
 import { cn } from "../../lib/cn";
 import {
@@ -46,7 +54,10 @@ import { counter, type ErrorOf, QuietLine, type Update } from "./fields";
 import { type FormState, withJudgeDefaults } from "./form-state";
 import { CardButton, FilePicker, fromClipboard, JudgeCard } from "./judge-card";
 import { JudgeEntries, LoadingJudge, PickedJudge } from "./judge-picker";
+import { siteFills } from "./page-params";
 import { ParamsFields, ParamsUnitContext, paramsFor } from "./params-fields";
+import { ParamsPage, SwitchForm } from "./params-page";
+import type { FormForPage, SettlePage } from "./params-page-bridge";
 import { useFormUnit } from "./points-funding";
 import { testCount } from "./steps";
 import { TryJudge } from "./try-judge";
@@ -838,6 +849,7 @@ export function CodeStep({
   scopeLine,
   userId,
   sealed,
+  pageProblem,
   borrow,
   start,
   hint,
@@ -858,6 +870,8 @@ export function CodeStep({
   userId: string;
   /** 封票 (docs/judge-wake-design.md §5): what its sender gives up, said. */
   sealed: boolean;
+  /** Its page to fill the params on is down (judge-wake §7.2): why, or null. */
+  pageProblem: string | null;
   /** Another's 判定器 from the 广场 (§15.4): picked, 联网 asked first. */
   borrow: BorrowJudge;
   /**
@@ -1048,6 +1062,11 @@ export function CodeStep({
     })();
   });
   const picked = shown === "card";
+  // Told as it is picked, not at opening, amount and params filled for it.
+  const pageDown =
+    pageProblem === null
+      ? undefined
+      : { tone: "danger" as const, text: `${pageProblem}，先不能开放。` };
   return (
     // A grid of one shrinkable column: the long lines of the code stay in
     // their editors and never widen the step. Its children are no Reveals;
@@ -1089,12 +1108,13 @@ export function CodeStep({
                     tone: "danger",
                     text: "这个判定器已被站长撤下，换一个才能开放。",
                   }
-                : !borrowed.source.listed
-                  ? {
-                      tone: "quiet",
-                      text: "作者已经让它退出判定器广场，不影响你用它开放这个红包。",
-                    }
-                  : undefined
+                : (pageDown ??
+                  (!borrowed.source.listed
+                    ? {
+                        tone: "quiet",
+                        text: "作者已经让它退出判定器广场，不影响你用它开放这个红包。",
+                      }
+                    : undefined))
             }
             locked={locked}
             busy={borrow.busy || frozen}
@@ -1113,7 +1133,7 @@ export function CodeStep({
             back={withdrawn === undefined ? undefined : mineNow?.usable?.n}
             notice={
               withdrawn === undefined
-                ? undefined
+                ? pageDown
                 : {
                     tone: "danger",
                     text: `你撤回了第 ${withdrawn} 版，换一个版本才能开放。`,
@@ -1225,6 +1245,7 @@ export function ParamsStep({
   network,
   tried,
   usedN,
+  page,
 }: {
   form: FormState;
   update: Update;
@@ -1245,17 +1266,70 @@ export function ParamsStep({
   tried: JudgeTryInput["hongbao"];
   /** The version opened with. */
   usedN: number | undefined;
+  /** Its 判定器's own page to fill them on (judge-wake §7.2); null: none. */
+  page: {
+    judgeForm: JudgeForm;
+    known: boolean;
+    /** Shown now, not the site's fields (改用普通表单). */
+    shown: boolean;
+    show: (page: boolean) => void;
+    problem: string | null;
+    said: FormForPage;
+    checked: boolean;
+    settle: RefObject<SettlePage | null>;
+    onRecheck: () => void;
+  } | null;
 }) {
   const formUnit = useFormUnit(form);
   const sessionUser = useSessionUser();
   const params = declarations?.params ?? [];
+  const onPage = page?.shown === true;
+  // Under its page: what no page gets, and what explain() says.
+  const besides =
+    params.some(siteFills) ||
+    (explanation !== null &&
+      (explanation.summary.length > 0 ||
+        Object.keys(explanation.warnings).length > 0));
   return (
-    <div className="grid min-w-0 grid-cols-[minmax(0,1fr)] gap-5">
-      <Reveal show={params.length > 0} className="min-w-0">
+    <div className="flex min-w-0 flex-col gap-5">
+      {page &&
+        (onPage ? (
+          <ParamsPage
+            key={page.judgeForm.page}
+            judgeForm={page.judgeForm}
+            known={page.known}
+            author={form.judge.borrowed?.source.author.username ?? null}
+            problem={page.problem}
+            form={page.said}
+            frozen={frozen}
+            checked={page.checked}
+            settle={page.settle}
+            onChange={(values) =>
+              update((current) => ({
+                ...current,
+                judge: {
+                  ...current.judge,
+                  params: { ...current.judge.params, ...values },
+                },
+              }))
+            }
+            onPlain={() => page.show(false)}
+            onRecheck={page.onRecheck}
+          />
+        ) : (
+          <div className="flex justify-end">
+            <SwitchForm onClick={() => page.show(true)}>改用网页</SwitchForm>
+          </div>
+        ))}
+      <Reveal
+        show={params.length > 0 && (!onPage || besides)}
+        className="min-w-0"
+      >
         {/* 三方积分: money params in its 最小单位 (third-party-points §10). */}
         <ParamsUnitContext.Provider value={formUnit}>
           <ParamsFields
             params={params}
+            only={onPage ? siteFills : undefined}
             values={form.judge.params}
             errorsOf={paramErrorsOf}
             explanation={explanation}

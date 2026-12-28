@@ -20,9 +20,10 @@ import {
   VIEW_PROTOCOL,
   wakeTime,
 } from "../../../../kit/runtime/index.mjs";
-import { attachedPagesOn } from "../activities/attached-page";
+import { attachedPagesOn, checkFormPage } from "../activities/attached-page";
 import { ActivityError } from "../activities/errors";
 import { databaseNow } from "../activities/lifecycle";
+import { limitOutboundCheck } from "../activities/outbound-checks";
 import type { ActivityRow } from "../activities/storage";
 import type { ApiBindings } from "../env";
 import { hongbaoForJudge, judgeUnitOf } from "../points/judge";
@@ -90,6 +91,31 @@ async function openedToday(env: ApiBindings, authorId: string) {
     .bind(authorId, startOfBeijingDay())
     .first<{ count: number }>();
   return row?.count ?? 0;
+}
+
+/**
+ * A 判定器 with a page of its own to fill the params on (docs/judge-wake-
+ * design.md §7.2) opens no 红包, and times none, while that page does not
+ * answer or may not be shown here, `plain` or not. Asked only then: a read
+ * and a save never call out. A refused opening can be sent again at once, so
+ * its author has only so many a minute. With the 站长's switch for pages off
+ * the site shows none and asks none.
+ */
+export async function requireFormPage(
+  env: ApiBindings,
+  authorId: string,
+  declarations: JudgeDeclarations | null,
+) {
+  const page = declarations?.form?.page;
+  if (!page || !(await attachedPagesOn(env))) return;
+  await limitOutboundCheck(env, "form", authorId);
+  const { problem } = await checkFormPage(env, page);
+  if (problem)
+    throw new ActivityError(
+      409,
+      "JUDGE_FORM_PAGE",
+      `${problem}，先不能开放，草稿已保存。`,
+    );
 }
 
 export async function codeOpeningBlocked(

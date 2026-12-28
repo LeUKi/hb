@@ -551,13 +551,25 @@ export function useActivityWrites(
  * in a frame, by its own headers, read by the API; once a minute at most.
  */
 export function useAttachedPageCheck(url: string | null) {
+  return usePageCheck(url, "");
+}
+
+/**
+ * A 判定器's page to fill its params on (docs/judge-wake-design.md §7.2),
+ * held to what opening asks of it: `problem` says what is wrong now.
+ */
+export function useFormPageCheck(url: string | null) {
+  return usePageCheck(url, "&for=form");
+}
+
+function usePageCheck(url: string | null, use: "" | "&for=form") {
   return useQuery({
-    queryKey: ["attached-page-check", url],
+    queryKey: ["attached-page-check", url, use],
     enabled: url !== null,
     queryFn: async ({ signal }) =>
       readResponse<AttachedPageCheck>(
         await answered(
-          `/api/me/attached-page/check?url=${encodeURIComponent(url ?? "")}`,
+          `/api/me/attached-page/check?url=${encodeURIComponent(url ?? "")}${use}`,
           { signal, cache: "no-store" },
         ),
       ),

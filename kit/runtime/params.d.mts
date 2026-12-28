@@ -26,6 +26,7 @@ export {
   readCheckAnswer,
   readDeclarations,
   readExplainAnswer,
+  readForm,
   readHongbaoRules,
   readKeyValue,
   readMeta,

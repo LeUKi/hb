@@ -325,6 +325,59 @@ export interface HbPerson {
   sender?: true;
 }
 
+/**
+ * 一个参数的值，写法同判定器的 submission.params：金额是多少个最小单位的整数（LDC 和🐟
+ * 的最小单位是 0.01，0.50 LDC 是 50），时间是毫秒、精确到分钟，开关是 true、false，选项是
+ * 它的 value，列表是文字的数组，表格是一行一个对象。没填的是 null，表格里没填的格子也是。
+ * 金额写成文字（<input> 的 value）不收，先换算：
+ * Math.round(Number(input.value) / Number(hongbao.step))。
+ */
+export type HbParamValue =
+  | string
+  | number
+  | boolean
+  | null
+  | string[]
+  | Record<string, string | number | null>[];
+
+/** 参数里还要改的一处：哪个参数、错在哪。判定器的 check() 说的也在里面。 */
+export interface HbParamProblem {
+  key: string;
+  message: string;
+}
+
+/** hb.form()：发红包的人现在填的。 */
+export interface HbForm {
+  /**
+   * 每个参数的 key 对值；密钥和地址不在里面，它们在红包站上填。填错的也照原样在，
+   * 哪里不对看 problems
+   */
+  values: Record<string, HbParamValue>;
+  /** 还要改的，没有是 []；填参数的网页只显示它，规则写在判定器的 check() 里 */
+  problems: HbParamProblem[];
+  /** 发红包的表单上别处填的，后面都还会变：标题和定时开放在最后一步才填 */
+  hongbao: {
+    /** 还没填时是判定器的 hongbao.title，没写就是“代码判定” */
+    title: string;
+    /** 总奖池，多少个最小单位（同 check() 的 hongbao.total）；还没填时 null */
+    total: number | null;
+    /** "LDC"、"🐟"，或三方积分的单位 */
+    unit: string;
+    /** 最小单位，比如 "0.01"、"1" */
+    step: string;
+    /** 定时开放的时间（毫秒）；马上开放时 null */
+    opensAt: number | null;
+    /**
+     * 截止时间（毫秒），挑判定器那一步定的；没填对时 null。写“开放后多久截止”的，没选
+     * 定时开放就从现在算
+     */
+    endsAt: number | null;
+  };
+  /** 用的是判定器的第几版；还不知道时 null，模拟器里是 0 */
+  version: number | null;
+  theme: "light" | "dark";
+}
+
 export interface Hb {
   version: 1;
   /** 等红包页接上；不在红包页里打开时报错（error.code 是 not_embedded）。 */
@@ -350,6 +403,8 @@ export interface Hb {
   ): () => void;
   on(kind: "me", listener: (me: HbMe) => void): () => void;
   on(kind: "myView", listener: (myView: HbMyView | null) => void): () => void;
+  /** 参数或红包在别处改了（普通表单、金额、时间），或者 check() 有了结果。 */
+  on(kind: "form", listener: (form: HbForm) => void): () => void;
   /** 看的人自己的情况，变了用 hb.on("me", fn) 订阅。 */
   me(): Promise<HbMe>;
   /**
@@ -396,6 +451,22 @@ export interface Hb {
    * 数据。有人提交时 hb.on("hongbao") 会收到新的 judged，那时再调一次就有新来的人。
    */
   people(): Promise<HbPerson[]>;
+  /**
+   * 用网页填参数（判定器的 `form`）时，发红包的人现在填的；别的时候（在红包页旁边、
+   * 单独打开）是 null。网页一打开就要调用它：调用以后红包站才显示网页，约 12 秒
+   * 没有就写没有接上。这时 ready()、me()、submit() 这些都用不了。
+   */
+  form(): Promise<HbForm | null>;
+  /**
+   * 改参数，只写要改的。红包站收下以后回还要改的；check() 说的晚一点从 hb.on("form") 来。
+   * 每改一下就调用（文字框用 input 事件，不用 change）：他点“存草稿”时，红包站不等网页里
+   * 还攒着的。没有这个参数、是密钥或地址、写法不对、超过 16 KB 时整次不收，报错
+   * （error.code 是 bad_params，message 是写给网页作者看的原因）；一下子发来几百次时 code 是
+   * busy；不是在填参数时是 not_filling。正在保存时改的，存完再收，那时才回。
+   */
+  setParams(
+    params: Record<string, HbParamValue>,
+  ): Promise<{ problems: HbParamProblem[] }>;
 }
 
 declare global {

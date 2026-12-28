@@ -44,6 +44,13 @@ export const judgeNetworkSchema = z
   .min(1)
   .max(3);
 
+/**
+ * judge.js's `form` (docs/judge-wake-design.md §7.2): its author's own page,
+ * shown where a sender fills the params; `plain`: they may fill the site's
+ * own form instead.
+ */
+export type JudgeForm = { page: string; plain: boolean };
+
 /** What a v3 judge.js exports besides judge, as its deploy read it. */
 export type JudgeDeclarations = {
   meta: Meta | null;
@@ -60,6 +67,8 @@ export type JudgeDeclarations = {
    * does the wakeAt it writes count; absent before it was read.
    */
   wake?: boolean;
+  /** Null for none; absent before it was read, the same. */
+  form?: JudgeForm | null;
 };
 
 /**

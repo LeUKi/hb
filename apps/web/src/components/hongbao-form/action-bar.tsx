@@ -128,6 +128,7 @@ export function SaveButtons({
   opened,
   scheduled = false,
   checking = null,
+  settling = false,
   onSave,
   onSchedule,
   onUnschedule,
@@ -140,6 +141,8 @@ export function SaveButtons({
   scheduled?: boolean;
   /** What is asked before opening (its params, its 份): on 保存并开放. */
   checking?: string | null;
+  /** 存草稿 pressed, and what is typed in the 判定器's page still coming. */
+  settling?: boolean;
   onSave: (open: boolean) => void;
   /**
    * 保存并开放 ▾ (scheduled-opening §1): the time's dialog, and dropping a
@@ -157,7 +160,7 @@ export function SaveButtons({
     waits,
     nothingToSave,
   } = submit;
-  const busy = saving || checking !== null;
+  const busy = saving || settling || checking !== null;
   // What is checked is left out in the bottom bar: with it, the button was
   // wider than a phone's bar and pushed the whole form past the right edge.
   const openLabel =
@@ -191,7 +194,7 @@ export function SaveButtons({
         data-disabled={waits(false) || undefined}
         onClick={() => onSave(false)}
       >
-        {saving && !opening
+        {settling || (saving && !opening)
           ? "正在保存…"
           : uncertain && !uncertain.open
             ? "重试原提交"

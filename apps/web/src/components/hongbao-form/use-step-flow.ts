@@ -56,6 +56,14 @@ export function useLinearSteps(
     pending.current = false;
   }
 
+  // A 判定器's page in the params step (docs/judge-wake-design.md §7.2) may
+  // have put entries of its own in this same history: a walk then ends short
+  // of its step, or one of those goes back instead and nothing arrives here.
+  // Either way, a second later at most, its step is written where it stands.
+  const bound = useRef<{ to: number; from: number; timer: number } | null>(
+    null,
+  );
+
   const strip = useCallback(() => {
     const { state } = router.history.location;
     const {
@@ -73,25 +81,61 @@ export function useLinearSteps(
     return { state, rest };
   }, [router]);
 
+  /** Write step `to` into the entry shown. */
+  const write = useCallback(
+    (to: number) => {
+      const { state, rest } = strip();
+      const { href } = router.history.location;
+      router.history.replace(
+        href,
+        to > 1
+          ? { ...rest, formStep: to, formStepBase: state.formStepBase }
+          : rest,
+      );
+    },
+    [router, strip],
+  );
+
+  /** The walk is over: at its step, whatever entry it came to. */
+  const settle = useCallback(() => {
+    if (!bound.current) return;
+    const { to, timer } = bound.current;
+    window.clearTimeout(timer);
+    bound.current = null;
+    pending.current = false;
+    const { pathname, state } = router.history.location;
+    if (pathname === home && (state.formStep ?? 1) !== to) write(to);
+  }, [router, home, write]);
+
+  const travel = useCallback(
+    (steps: number, to: number) => {
+      pending.current = true;
+      bound.current = {
+        to,
+        from: router.history.location.state.__TSR_index,
+        timer: window.setTimeout(settle, 1000),
+      };
+      router.history.go(steps);
+    },
+    [router, settle],
+  );
+  useEffect(() => {
+    if (bound.current && bound.current.from !== index) settle();
+  }, [index, settle]);
+  useEffect(() => () => window.clearTimeout(bound.current?.timer), []);
+
   /** Show step `to` by walking the history there, or by rewriting it. */
   const walk = useCallback(
     (to: number) => {
-      const { state, rest } = strip();
+      const { state } = strip();
       const at = state.formStep ?? 1;
       if (to === at || pending.current) return;
       const base = state.formStepBase;
-      if (base !== undefined && pageIndex(state) - base === at - 1) {
-        pending.current = true;
-        router.history.go(to - at - (state.layer ?? 0));
-      } else {
-        const { href } = router.history.location;
-        router.history.replace(
-          href,
-          to > 1 ? { ...rest, formStep: to, formStepBase: base } : rest,
-        );
-      }
+      if (base !== undefined && pageIndex(state) - base === at - 1)
+        travel(to - at - (state.layer ?? 0), to);
+      else write(to);
     },
-    [router, strip],
+    [strip, travel, write],
   );
 
   // Arrival: a fresh form starts at the first step.
@@ -102,15 +146,11 @@ export function useLinearSteps(
     const { state } = router.history.location;
     if ((state.formStep ?? 1) > 1 || state.panel === "settings") {
       const base = state.formStepBase;
-      if (base !== undefined && state.__TSR_index > base) {
-        pending.current = true;
-        router.history.go(base - state.__TSR_index);
-      } else {
-        const { href } = router.history.location;
-        router.history.replace(href, strip().rest);
-      }
+      if (base !== undefined && state.__TSR_index > base)
+        travel(base - state.__TSR_index, 1);
+      else write(1);
     }
-  }, [active, router, strip]);
+  }, [active, router, travel, write]);
 
   // A step that can no longer show (an earlier answer was undone, then
   // forward was pressed) walks the history back to what is shown.

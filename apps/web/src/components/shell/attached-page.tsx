@@ -16,7 +16,6 @@ import {
   ChevronsLeft,
   ChevronsRight,
   ChevronUp,
-  Globe,
   LoaderCircle,
   Maximize2,
   Minimize2,
@@ -89,6 +88,7 @@ import { WindowToProvider } from "./held-frame";
 import { dragged, moveBegan, moveEnded } from "./layout-morph";
 import { clickOutsideDialogs } from "./outside-click";
 import { usePageBridge } from "./page-bridge";
+import { PageMark, RiskWords } from "./page-frame";
 
 export { useAttachedPageOpener };
 
@@ -273,22 +273,6 @@ const thinLine = (author: string | null, host: string) =>
 /** The thin bar's height; and the title bar's, beside the 红包 window. */
 const BAR_THIN = 32;
 
-/** The page's mark wherever it is named: a globe on the 红包's red. */
-function PageMark({ small = false }: { small?: boolean }) {
-  return (
-    <span
-      aria-hidden="true"
-      className={`grid shrink-0 place-items-center rounded-full bg-accent text-on-accent shadow-sm transition-[width,height] duration-[260ms] ${
-        small ? "size-5" : "size-8"
-      }`}
-    >
-      <Globe
-        className={`transition-[width,height] duration-[260ms] ${small ? "size-3" : "size-4"}`}
-      />
-    </span>
-  );
-}
-
 /** The 红包 window's frame as the layout sets it (AppWindow reads it). */
 type Frame = {
   /** Its width beside the page; null: the frame's own (app-window-frame). */
@@ -416,7 +400,7 @@ export function MorphVeil({
  * nor use the camera, the microphone, the place or payments (their prompts
  * would bear this site's name). It is told which 红包 page it is on.
  */
-const PAGE_SANDBOX = [
+export const PAGE_SANDBOX = [
   "allow-scripts",
   "allow-forms",
   "allow-same-origin",
@@ -429,7 +413,7 @@ const PAGE_SANDBOX = [
   "allow-presentation",
   "allow-storage-access-by-user-activation",
 ].join(" ");
-const PAGE_FEATURES = [
+export const PAGE_FEATURES = [
   "fullscreen",
   "clipboard-write",
   "autoplay",
@@ -446,9 +430,6 @@ const PAGE_FEATURES = [
   "magnetometer",
   "storage-access",
 ].join("; ");
-
-/** The 站长's LINUX DO username: whom to tell about a page that breaks the rules. */
-const OWNER = "lafish";
 
 /**
  * The page itself: its own origin, never this site's; only what the SDK
@@ -526,34 +507,16 @@ function PageRisk({
       className="absolute inset-0 overflow-y-auto"
     >
       <div className="grid min-h-full place-items-center px-6 py-8">
-        <div className="flex w-full max-w-sm flex-col gap-4">
-          <div className="grid gap-1">
-            <h2 id={titleId} className="text-lg font-semibold text-ink">
-              打开附带网页？
-            </h2>
-            <p className="text-sm text-ink-2">
-              {site} 不是红包站的网页
-              {author ? `，是 @${author} 附带的` : ""}。它能看到你的 IP
-              和浏览器信息。不要在里面付款、转账或做任何交易；发现违规推广，请联系站长{" "}
-              <a
-                href={`https://linux.do/u/${OWNER}`}
-                target="_blank"
-                rel="noopener noreferrer"
-                className="font-medium text-accent-ink underline underline-offset-2"
-              >
-                @{OWNER}
-              </a>
-              。
-            </p>
-          </div>
-          <p className="text-xs text-ink-3">确认后，这个网站下次直接打开。</p>
-          <div className="flex flex-wrap justify-end gap-2">
-            <Button onClick={onHide}>收起</Button>
-            <Button variant="primary" onClick={onOpen}>
-              打开
-            </Button>
-          </div>
-        </div>
+        <RiskWords
+          titleId={titleId}
+          title="打开附带网页？"
+          what={`${site} 不是红包站的网页${author ? `，是 @${author} 附带的` : ""}。它能看到你的 IP 和浏览器信息。`}
+        >
+          <Button onClick={onHide}>收起</Button>
+          <Button variant="primary" onClick={onOpen}>
+            打开
+          </Button>
+        </RiskWords>
       </div>
     </section>
   );

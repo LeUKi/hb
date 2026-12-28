@@ -17,13 +17,24 @@
       : "https://hb.lafi.sh";
   const host = window.parent;
   const kinds = ["view", "hongbao", "announce", "me", "myView"];
-  const listeners = new Map(kinds.map((kind) => [kind, new Set()]));
+  const listeners = new Map(
+    [...kinds, "form"].map((kind) => [kind, new Set()]),
+  );
   /** Asks sent and not yet answered, by number. */
   const waiting = new Map();
   let sequence = 0;
   /** What the 红包 page said on connecting, kept up to date by its pushes. */
   let state = null;
   let connecting = null;
+  /**
+   * 用网页填参数 (docs/judge-wake-design.md §7.2): the site's 发红包 form is
+   * around this page and answers it, a 红包 page never is as well.
+   */
+  let filling = false;
+  let asking = null;
+  /** hb.setParams() on their way, and a push that came meanwhile. */
+  let setting = 0;
+  let missed = false;
 
   const failure = (code, text) => Object.assign(new Error(text), { code });
 
@@ -61,6 +72,23 @@
       else pending.resolve(message.value);
       return;
     }
+    if (message.event === "form") {
+      if (!filling) return;
+      // From before what this page has just set: read again once that is in.
+      if (setting > 0) missed = true;
+      else tell("form", message.value);
+      return;
+    }
+    // The form is about to be read, or this page to close: a box still being
+    // typed in hands over what it holds (`change` comes as it is left), and
+    // that is on its way before this is answered.
+    if (message.event === "settle") {
+      document.activeElement?.blur?.();
+      setTimeout(() => {
+        host.postMessage({ hb: 1, id: message.id, type: "settled" }, site);
+      });
+      return;
+    }
     if (!state) return;
     // How far the 红包 page's clock (the server's) is from this one.
     if (message.event === "clock") {
@@ -78,12 +106,11 @@
   });
 
   /**
-   * Knocks until the 红包 page answers (a quarter second apart, ten
-   * seconds in all). Opened on its own or framed elsewhere, nobody does.
+   * Knocks until the site's page answers, a quarter second apart, `times`
+   * at most. Opened on its own or framed elsewhere, nobody does.
    */
-  function ready() {
-    if (connecting) return connecting;
-    connecting = new Promise((resolve, reject) => {
+  function knocking(type, times) {
+    return new Promise((resolve, reject) => {
       if (host === window) {
         reject(failure("not_embedded", "没有接上红包页：网页要在红包页里打开"));
         return;
@@ -91,7 +118,7 @@
       const knocks = [];
       let timer = 0;
       const knock = () => {
-        if (knocks.length >= 40) {
+        if (knocks.length >= times) {
           clearInterval(timer);
           for (const id of knocks) waiting.delete(id);
           reject(failure("not_embedded", "没有接上红包页"));
@@ -104,26 +131,64 @@
           resolve: (value) => {
             clearInterval(timer);
             for (const other of knocks) waiting.delete(other);
-            state = value;
-            resolve({
-              hongbao: value.hongbao,
-              viewer: value.viewer,
-              theme: value.theme,
-              param: value.param ?? null,
-            });
+            resolve(value);
           },
           reject,
         });
-        host.postMessage({ hb: 1, id, type: "hello", version: 1 }, site);
+        host.postMessage({ hb: 1, id, type, version: 1 }, site);
       };
       timer = setInterval(knock, 250);
       knock();
+    });
+  }
+
+  /** Connected to the 红包 page: ten seconds of knocking. */
+  function ready() {
+    if (connecting) return connecting;
+    connecting = knocking("hello", 40).then((value) => {
+      state = value;
+      return {
+        hongbao: value.hongbao,
+        viewer: value.viewer,
+        theme: value.theme,
+        param: value.param ?? null,
+      };
     });
     // Not connected: the next call knocks again.
     connecting.catch(() => {
       connecting = null;
     });
     return connecting;
+  }
+
+  /**
+   * The 发红包 form around this page as it is now, asked each time (what a
+   * page was given is its own to change); null where there is none: beside a
+   * 红包, on its own, or a site from before this, which never answers (5 s).
+   */
+  function form() {
+    if (filling) return ask("form", {});
+    if (asking) return asking;
+    asking = knocking("form", 20).then(
+      (value) => {
+        filling = value !== null;
+        return value;
+      },
+      () => null,
+    );
+    // Not connected: the next call asks again.
+    asking.then(() => {
+      asking = null;
+    });
+    return asking;
+  }
+
+  /** What a push said while hb.setParams() was on its way, read again. */
+  async function catchUp() {
+    missed = false;
+    const value = await form();
+    if (setting > 0) missed = true;
+    else tell("form", value);
   }
 
   const hb = Object.freeze({
@@ -158,17 +223,17 @@
       await ready();
       return ask("login", {});
     },
-    /** view、hongbao、announce、me、myView 有变化时调用 listener；返回取消订阅的函数。 */
+    /** view、hongbao、announce、me、myView、form 有变化时调用 listener；返回取消订阅的函数。 */
     on(kind, listener) {
       if (!listeners.has(kind))
         throw new TypeError(
-          `hb.on：没有“${kind}”，只有 view、hongbao、announce、me、myView`,
+          `hb.on：没有“${kind}”，只有 view、hongbao、announce、me、myView、form`,
         );
       if (typeof listener !== "function")
         throw new TypeError("hb.on：第二个参数要是函数");
       listeners.get(kind).add(listener);
       // Listening connects; a page opened on its own just hears nothing.
-      ready().catch(() => {});
+      (kind === "form" ? form() : ready()).catch(() => {});
       return () => {
         listeners.get(kind).delete(listener);
       };
@@ -240,6 +305,36 @@
     async people() {
       await ready();
       return ask("people", {});
+    },
+    /**
+     * 判定器用这个网页填参数时（export const form），发红包的人现在填的：
+     * { values, problems, hongbao, version, theme }；别的时候 null。红包站等网页调用过
+     * 它才显示网页。values、problems 或 hongbao 在别处变了，hb.on("form") 会收到。
+     */
+    form,
+    /**
+     * 改参数：{ key: 值 }，只写要改的；红包站收下以后回 { problems }，check() 说的晚一点由
+     * hb.on("form") 给。没有这个参数、是密钥或地址、写法不对、超过 16 KB，都不收，会抛错。
+     */
+    async setParams(params) {
+      if (
+        typeof params !== "object" ||
+        params === null ||
+        Array.isArray(params)
+      )
+        throw new TypeError("hb.setParams：要写成 { 参数的 key: 值 }");
+      if (!filling && (await form()) === null)
+        throw failure(
+          "not_filling",
+          "hb.setParams 只能在发红包的人用这个网页填参数时用",
+        );
+      setting += 1;
+      try {
+        return await ask("setParams", { params });
+      } finally {
+        setting -= 1;
+        if (setting === 0 && missed) catchUp();
+      }
     },
   });
   Object.defineProperty(window, "hb", { value: hb, enumerable: true });

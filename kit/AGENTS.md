@@ -14,7 +14,7 @@
 7. 钱只由 `judge.js` 发：网页只照着 `view.data` 和 `player.view` 画，算不了输赢；自己的后端算出的结果，要经判定器核对才算数（联网问它，或者验它签的凭证）。
 8. 联网失败要在代码里接住，回一句话、不加钱；没接住算出错，连续出错 5 次红包会暂停领取。
 9. 后端要认人：网页发来的请求验 `hb.identity()` 的令牌，判定器发来的请求验红包站加的 `X-Hb-Token`，作者大家共用的后端还要核对令牌里的 `judge` 是自己的判定器；后端要玩法参数和红包状态，读红包信息接口；`hb.ready()` 里的昵称和参数、请求头 `X-Hb-Hongbao`、网页交来的分数都可能是伪造的。
-10. 会变的东西（答案、范围、次数、几个人能领）做成参数，别写死。参数是给发红包的人填的，要少、要好懂：用难度预设加几个关键开关，细的数值留在代码里跟着预设走；`explain` 把要他自己算的算好（每份多少、大约够几人）。
+10. 会变的东西（答案、范围、次数、几个人能领）做成参数，别写死。参数是给发红包的人填的，要少、要好懂：用难度预设加几个关键开关，细的数值留在代码里跟着预设走；`explain` 把要他自己算的算好（每份多少、大约够几人）。要排好多回合、填的东西很多的，可以让他在你自己的网页上填（`form`，见 `AGENTS.md` 的“用网页填参数”），别的不用。
 11. 金额都按奖池和参数算、代码里没写死金额的，`meta` 写上 `points: true`，三方积分红包也能用。这时所有金额都是多少个最小单位：显示用 `tools.money.format()`，网页和服务按红包信息的 `step`、`unit` 写，不要写死“LDC”；测试里加一条三方积分红包的。每次都按这次拿到的 `hongbao.total`、`hongbao.unclaimed` 算的，再写上 `raise: true`，🐟额红包开放以后就能加注（见 AGENTS.md 的“加注”）。
 12. 几个人一起玩、比谁得得多的游戏，推荐做排行榜：这个红包里谁得了多少，“已领”和“还没领”分开写，放在开始页和结束页上。
 13. 写完跑 `npm test` 和 `npm run check`，带网页的再跑 `npm run page -- --shot` 看宽屏和手机的截图；照输出改，“提醒”也要看；不删测试凑数。
@@ -306,7 +306,138 @@ export async function judge(submission) {
 - `export function check(params, hongbao)`（可选）：查几项合起来对不对，比如“最小不能大于最大”“奖池够不够每份 0.01”。`hongbao` 是 `{ title, total, count, minEach, unit, step, points, openedAt, endsAt }`（`count`、`minEach` 同 `submission.hongbao` 的兼容值，`unit`、`step`、`points` 见“三方积分红包”；`openedAt`、`endsAt` 是开放和截止的时间，毫秒：还没开放时，`openedAt` 是选好的定时开放时间，没选就是现在）。时间参数的先后、早晚就在这里查，比如第一回合要晚于 `openedAt`、最后一回合要早于 `endsAt`；开放前网站会再查一次。返回问题的数组 `[{ key, message }]`（`key` 是参数的 `key`，`message` 最多 100 个字），没问题返回 `[]`。发红包的人填参数时在判定器里跑（边填边查，问题填的时候就标出来），不能联网，`Math.random()` 每次都一样。
 - `export const hongbao = { … }`（可选）：用它发的红包在“发多少”的默认值和范围，只能收窄网站的规则：`total: { min, max, default }`（金额是整数分；`meta.points` 的判定器用在三方积分红包上时，三个数都是多少个最小单位）、`deadline: { value, unit }`（默认截止时长，最长 90 天，`unit` 是 `"minutes"`、`"hours"` 或 `"days"`）、`prompt`（领取提示的默认值，最多 40 个字）、`humanCheck`（建议打开领取前人机验证；默认别写，见要点第 2 条）、`pageAutoOpen`（建议打开红包页时自动打开附带网页；带网页的玩法都写上，有附带网页才起作用）、`title`（红包标题的默认值，最多 100 个字）、`note`（说明的默认值，最多 2000 个字，写法同发红包时的说明：一个回车就换行，`[文字](#附带网页)` 是打开附带网页的按钮，没有网页时只剩文字；带网页的第一行就放这个按钮）。标题和说明是挑了这个判定器时替发红包的人填好的，他没改过的才跟着判定器换。以前的 `count`（份数）和 `minEach`（每份至少）不起作用了，`npm run check` 会提醒；要几个人能领，做成参数。
 - `export const meta = { name, description, page }`（可选）：判定器的名字（最多 20 个字）和一句说明（最多 60 个字），贴代码时自动填好，之后以网站上的为准。`page` 是判定器带的附带网页（https，规则同附带网页），用它发红包时替发红包的人填好；怎么做见“带网页的玩法”。网页放在发红包的人自己的服务上时写 `page: { param: "server", path: "play/" }`：跟着他填的地址填好，`path` 选填，接在地址后面（不以 `/` 开头）。
-- 这几个导出写得不对，`npm test` 不跑，`npm run check` 写“参数声明写得不对”和哪里不对。
+- 这几个导出（还有下面的 `form`）写得不对，`npm test` 不跑，`npm run check` 写“参数声明写得不对”和哪里不对。
+
+### 用网页填参数：`form`（可选）
+
+参数平时由网站照 `params` 画成表单。也能换成你自己的网页，显示在发红包填参数的那一步里：
+
+```js
+export const form = { page: "https://game.example.com/form", plain: true };
+```
+
+- `page` 是一个写死的 https 网址，规则同附带网页（最多 500 个字，不能写 `{ param, path }`）。写了 `plain: true`，发红包的人能改用网站的普通表单，填的是同一份，换来换去不会丢；不写就只有网页。
+- 值得做：参数多、分回合（一次排好十回合的时间），或者想让他边填边看玩家会看到什么。三五项参数不值得：`params` 加 `explain` 就够了，也不用一直管着一个网页。
+- **网页打不开，就不能开放，也不能定时**，写了 `plain: true` 也一样。网站的服务器会请求一次 `page`，要回 2xx，还要允许红包站嵌入（见“网页这边”）；要登录才能看、会拦服务器请求的网页都不行。草稿照样能存；已经定时的，到点照常开放。
+- **`page` 写最后停下的那个网址**：红包站只认 `page` 里的域名。写 `https://example.com/form`、打开却跳到 `https://www.example.com/form` 的接不上，也算打不开。同一个域名里跳转没关系。
+- **`check()` 照样拦**。网页只是替人填表，谁都能绕过它：规则都写在 `params` 和 `check()` 里，网页只显示 `problems`，别只在网页里查。
+- 密钥和地址不给网页，网页也不能写，网站把它们画在网页旁边；`params` 里只有这两种时不能写 `form`。写了 `revealAtEnd` 的照样给网页，网站会告诉他：这一项结束后才公开，但这个网页看得到。
+- **每改一下就交**：文字框用 `input` 事件，不要等 `change`（离开那一格才有），也不要攒着一起交。他点“存草稿”“保存并开放”时，网站只等网页把正在填的那一格交过来；还在网页里攒着的，存的、开放的都是没改之前的。
+- 网页里分几屏的，不要用 `history.pushState`，也不要改 `#`：每多一条历史，他就要多按一次没有反应的返回。要记在地址里用 `history.replaceState`。
+- 第一次打开，网站会先问他，同附带网页。网页不知道他是谁：`hb.ready()`、`hb.submit()`、`hb.identity()` 这些在这里都用不了。不要让他在里面登录、付款。
+- 网页是活的，判定器的版本是冻结的：旧草稿可能还用着旧版，改网页时看 `version`（判定器的第几版），旧版的参数也要能填。
+
+网页用这三个方法，类型在 `page/hb.d.ts`：
+
+- `await hb.form()`：现在填的，`{ values, problems, hongbao, version, theme }`；不是在填参数时是 `null`，所以同一个网页也能兼作附带网页。**一打开就要调用它**：调用以后网站才显示网页，约 12 秒没有就写“网页没有接上红包站”。
+  - `values` 是每个参数的 `key` 对值，写法同 `submission.params`：金额是多少个最小单位的整数（0.50 LDC 是 `50`），时间是毫秒。没填的是 `null`，表格里没填的格子也是；没有行的表格是 `[]`。
+  - `problems` 是还要改的，`[{ key, message }]`，`check()` 说的也在里面。
+  - `hongbao` 是 `{ title, total, unit, step, opensAt, endsAt }`，发红包的表单上别处填的：`total` 是总奖池，多少个最小单位，还没填是 `null`；`opensAt` 是 `null` 就是马上开放。截止时间在挑判定器那一步就定了，排时间要排在 `endsAt` 之前；标题和定时开放到最后一步才填：标题没填时，`title` 是你的 `hongbao.title`，没写就是“代码判定”，别拿它当网页的大标题。这些后面都还会变（写“开放后 24 小时截止”的，`endsAt` 跟着开放时间走）。
+- `await hb.setParams({ key: 值 })`：只写要改的，草稿由网站存。回 `{ problems }`；`check()` 要跑一下，它说的晚一点从 `hb.on("form")` 来。没有这个参数、写法不对、超过 16 KB 的，整次不收并抛错，`error.message` 是原因：这是网页写错了，写给你看的，给他看的话自己写。选项带 `set` 的，跟着改的参数也一起改。
+  - **金额写数字，不写文字**。`<input>` 的 `value` 是文字，写的又是 LDC：`"50"` 不收，要先换算成多少个最小单位，`Math.round(Number(input.value) / Number(hongbao.step))`。
+- `hb.on("form", fn)`：在别处改了（普通表单、金额、时间），或者 `check()` 有了结果，`fn` 收到的同 `hb.form()`。
+
+本地试：网页放在 `page/form.html`，运行 `npm run page -- --form`（见“五个命令”）。
+
+一个完整的网页，填一张 `rounds` 表（`at` 是时间列，`question` 是文字列），一次排好每回合的揭晓时间：
+
+```html
+<!doctype html>
+<html lang="zh-CN">
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>排回合</title>
+  <script src="https://hb.lafi.sh/sdk/v1.js"></script>
+  <p id="said">正在接上红包站…</p>
+  <main id="fill" hidden>
+    <form id="plan">
+      <label>几回合 <input id="count" type="number" min="2" max="10" /></label>
+      <label>每隔几小时揭晓一次 <input id="gap" type="number" min="1" /></label>
+      <button>排好时间</button>
+    </form>
+    <!-- 放在表单外面：在题目里按回车，不会把时间重排一遍。 -->
+    <ol id="rounds"></ol>
+    <ul id="problems"></ul>
+  </main>
+  <script>
+    const $ = (id) => document.getElementById(id);
+    /** hb.form() 给的，改了就跟着改。 */
+    let form = null;
+    let drawn = "";
+
+    function draw() {
+      const { rounds } = form.values;
+      // 回合没变就不重画：重画会打断正在打字的人。
+      if (JSON.stringify(rounds) !== drawn) {
+        drawn = JSON.stringify(rounds);
+        $("rounds").replaceChildren(...rounds.map(rowOf));
+      }
+      $("problems").replaceChildren(...form.problems.map(({ message }) => {
+        const line = document.createElement("li");
+        line.textContent = message; // 文字用 textContent、value 放，不拼 innerHTML
+        return line;
+      }));
+    }
+
+    function rowOf({ at, question }, index) {
+      const input = document.createElement("input");
+      input.placeholder = "题目";
+      input.value = question ?? "";
+      // 打一个字就交一次，不用 onchange：他打完就点“存草稿”，也不会少最后一句。
+      input.oninput = () => {
+        form.values.rounds[index].question = input.value;
+        drawn = JSON.stringify(form.values.rounds);
+        save();
+      };
+      const line = document.createElement("li");
+      line.append(input, at ? ` ${new Date(at).toLocaleString()} 揭晓` : " 没定时间");
+      return line;
+    }
+
+    // 每改一处就交给红包站，还有哪些要改由它说。
+    async function save() {
+      try {
+        form.problems = (await hb.setParams({ rounds: form.values.rounds })).problems;
+      } catch (error) {
+        console.error(error); // 哪里写得不对，看 error.message
+        form.problems = [{ message: "刚才改的没有交给红包站，请再改一次。" }];
+      }
+      draw();
+    }
+
+    $("plan").onsubmit = (event) => {
+      event.preventDefault();
+      // 时间精确到分钟；没选定时开放，就从现在算。
+      const start = Math.ceil((form.hongbao.opensAt ?? Date.now()) / 60_000) * 60_000;
+      form.values.rounds = Array.from({ length: Number($("count").value) }, (_, index) => ({
+        at: start + (index + 1) * Number($("gap").value) * 3_600_000,
+        question: form.values.rounds[index]?.question ?? null,
+      }));
+      save();
+    };
+
+    hb.on("form", (now) => {
+      form = now;
+      draw();
+    });
+    hb.form().then((now) => {
+      if (!now) {
+        $("said").textContent = "这个网页是发红包时填参数用的，请在红包站发红包时打开。";
+        return;
+      }
+      form = now;
+      // 草稿里排过的，照它写；没有就先写 4 回合、隔 24 小时。
+      const [first, second] = now.values.rounds;
+      const hours = first?.at && second?.at ? (second.at - first.at) / 3_600_000 : 0;
+      $("count").value = now.values.rounds.length || 4;
+      $("gap").value = Math.round(hours) > 0 ? Math.round(hours) : 24;
+      $("said").textContent = "每回合问什么？";
+      $("fill").hidden = false;
+      draw();
+    });
+  </script>
+</html>
+```
 
 ### 公开数据和动态（可选）
 
@@ -496,6 +627,7 @@ export function wake({ state: { round }, now, hongbao, players }, tools) {
 - `hb.now()`：按服务器校准过的当前时间（毫秒），倒计时用它。`await hb.login()`：在看的人点了按钮时请红包页弹出登录卡片。
 - `await hb.identity({ nonce })`：红包站签名的身份令牌，交给网页自己的后端验证，见“后端认人和读红包”。
 - `await hb.share({ text })`：在看的人点了按钮时请红包页弹出它的分享窗口，所有带附带网页的红包都能用；分不分享、分享到哪由看的人自己定。`text`（可选，一行字，最多 60 个字）放在分享内容的第一行。链接后面的 `?p=` 是代码给这个人写的 `player.param`，没写就不带，网页定不了它（见“链接参数”）。弹出了是 `{ shared: true }`，没弹出是 `{ shared: false, reason }`，`reason` 是 `away`（他没在看这个红包页）或 `busy`（红包页上开着别的窗口）。写错了报 `TypeError`，不在点击里调用报错（`error.code` 是 `no_gesture`）。
+- `await hb.form()`、`await hb.setParams({ … })`、`hb.on("form", fn)`：发红包的人用你的网页填参数时用，见“用网页填参数”。在红包页旁边 `hb.form()` 是 `null`。
 - 做不到：读红包站的 Cookie 和登录信息、看别人的输入、转账、发红包、改红包、绕过冷却和人机验证。
 - 样例：`examples/number-bomb`（数字炸弹）和 `examples/scratch-card`（刮刮乐），判定器和网页都有。
 
@@ -1356,9 +1488,10 @@ export async function judge(submission, tools) {
 ## 五个命令
 
 - `npm test`：先按网站部署的规则查 import，不过就列出第几行什么问题、不跑测试；然后每条一行 `✓ 名字（3 毫秒）` 或 `✗ 名字：哪里不对`，`console` 的输出缩进跟在那一条下面；最后 `测试 N / M 通过`。`npm test -- 名字` 只跑名字里含这几个字的。
-- `npm run check`：网站部署时同样的几行（import 都在清单里、代码能加载、导出了 judge、联网的写出白名单、测试 N / M 通过），每条测试跑两遍，结果不一样的提醒用了真随机，公开数据里出现保密参数的值也提醒；封票的写一行；再写最慢的一次判定、最慢的一次到点执行、文件大小和代码指纹（和网站上展开代码时显示的一致）；最后 `可以去网站部署了` 或 `还不能开放`。
+- `npm run check`：网站部署时同样的几行（import 都在清单里、代码能加载、导出了 judge、联网的写出白名单、测试 N / M 通过），每条测试跑两遍，结果不一样的提醒用了真随机，公开数据里出现保密参数的值也提醒；封票的、用网页填参数的各写一行；再写最慢的一次判定、最慢的一次到点执行、文件大小和代码指纹（和网站上展开代码时显示的一致）；最后 `可以去网站部署了` 或 `还不能开放`。
 - `npm run simulate`：一行一次提交：第几次、谁、输入、加减了多少和之后的待结算（比如“+0.50 · 待结算 1.20”，结算了写“结算 1.20”，什么都没加写“金额没变”）、代码的回复；`others` 改到的人、只给某人看的数据、公开数据（“公开：……”）、动态（“动态：……”）各跟一行；到点执行写“到点执行 · 第 1 次（2026-10-24 12:10）”，下面是动了谁的金额、微通知给谁写了什么（还剩几条）、多公开了哪几行、下次什么时候，每个人第一次提交时写预留几条，模拟里人人都够；结束了写“判定器结束了这个红包”或“奖池占满了，红包结束”和一起结算的人；最后到截止时间还没结算的人一起结算，写发出多少、几个人领到钱。`npm run simulate -- --seed 别的` 换一个种子，`npm run simulate -- 别的.json` 换一个文件，`npm run simulate -- --live` 让请求真的从这台电脑发出去（`--local http://127.0.0.1:8796` 是同样，只是带 `X-Hb-Token` 的请求改发到本机的服务，见“后端认人和读红包”的本地开发；照样只许白名单里的地址；发给发红包的人填的地址和 `{ url, token: true }` 的请求带模拟的 `X-Hb-Token`；跑的时候在 `http://127.0.0.1:8730` 放公钥和红包信息，端口被占用就换一个，开头写出来；见“后端认人和读红包”的本地开发）。
 - `npm run page`：模拟器。浏览器打开它写的地址（`http://127.0.0.1:8730`），布局和提示大致照网站：宽屏是左边红包窗口、右边网页窗口；手机是底部抽屉；多人是并排几个手机，每个是不同的人，一人提交其他人同步更新。红包窗口里有红包皮（说明里的按钮、奖池还剩、已判定次数）、“开”和指令框、红包状态、我的记录、待结算；判定器写了 `pageAutoOpen` 就一进来打开网页，第一次打开网页先确认，网页第一次提交或要身份时先问许可，都用网站上的原话。工具栏能换布局、换人、“快进到截止”（还没结算的人一起结算）、重新开始；有到点执行在等时多一个“跳到下一次”，时间跳到那时并且跑完，不点它到了时间也会跑。微通知不真的发，写在日志里：给谁、写了什么；`hb.submit()` 在这里不问预留，待结算下面写他还剩几条。网页从另一个地址打开，能用什么、不能用什么也和线上一样；网页里的 `https://hb.lafi.sh/sdk/v1.js` 在本地自动换成模拟器的那一份。提交交给本地的 `judge.js` 跑，同 `npm run simulate`（先跑 setup，共用的 state、每个人的待结算、奖池接着往下算；红包和参数取 `simulate.json`）。时间也照 `simulate.json`：从它的 `now` 开始走（默认 2026-10-24 12:00），判定的 `at`、公开数据和动态的时间、截止、`cooldownUntil` 和网页里的 `hb.now()` 都在这条时间上，倒计时照常用 `hb.now()` 算。每个人第一次提交会问允不允许，选“没登录”能测 `login`。`npm run page -- examples/number-bomb` 打开一个样例；每人提交后要等 2 秒才能再交，同网站，`--cooldown 0` 关掉；`--param abc` 让红包页带着 `?p=abc` 打开，网页从 `hb.ready()` 的 `param` 读到，提交时交给代码当 `submission.param`（网页调 `hb.share()` 时模拟器写出要分享的链接，带的是代码给他写的 `player.param`；点“换一个人用这个链接打开”就换一个人带着它打开，多人布局里是下一个手机）；`--port` 换端口；`--live` 让联网的请求真的发出去（`X-Hb-Token` 用模拟器的钥匙签，`iss` 是模拟器的地址加 `/judge`）；`--local http://127.0.0.1:8796` 让判定器自己后端的请求和 `meta.page` 的网页都走本机的服务；模拟器也答红包信息（`/api/hongbao/test`，快进到截止以后是 `ended`）。`meta.page` 放在地址参数下时，打开的是 `simulate.json` 里填的那个地址上的网页（经模拟器转一道，换上模拟器的 SDK），不用 `page/`。改了网页刷新就行，改了 `judge.js` 要 Ctrl+C 再运行一次。
+  - `npm run page -- --form`：发红包时填参数的那一步，打开的是 `judge.js` 的 `form` 写的网页：本地放在 `page/form.html`（或 `page/form/index.html`），`--local` 换成本机服务上同一个路径。`hb.form()`、`hb.setParams()`、`hb.on("form")` 都照网站答，问题由 `params` 的声明和 `check()` 说。参数从 `simulate.json` 的 `params` 开始（没有就用 `tests.json` 顶层的，再没有就是默认值），里面的时间挪到今天；右边能改标题、总奖池、开放和截止时间，也能直接改参数，就像在表单别处和普通表单里改。加 `--shot` 截两张图：`form.png` 宽屏、`form-phone.png` 手机。
   - `npm run page -- --shot`：给 AI 用的。不开浏览器窗口，在后台打开模拟器，截五张图存到 `shots/`（`wide.png` 宽屏网页打开、`wide-720.png` 1280×720 的屏幕网页打开、`phone.png` 手机抽屉露一条、`phone-open.png` 手机抽屉拉起、`phone-turned.png` 手机横过来抽屉拉起），再列出网页里的报错、加载失败的请求、接没接上 SDK；有问题时退出码不是 0。`--play` 先按 `simulate.json` 提交完再截。要一个浏览器：先找这台电脑的 Chrome，再找 Edge，再找 Playwright 下载过的 Chromium；都没有就照提示在开发包目录里运行 `npx playwright-core install chromium`（Linux 上加 `--with-deps`）；别用 `npx playwright`，它会另装一个版本，开发包的驱动找不到它的浏览器。
 - `npm run replay -- judge-records-xxx.json`：用网站上下载的完整记录逐条重放，先核对指纹和种子，再核对开放时的 setup；到点执行按记录里的先后插在判定之间，一样核对；联网的红包用记录里的返回，先比请求再比判定（第四版起还比公开数据、动态和结束，第五版起还比 `add`、`settle`、`player` 和 `others`，setup 和到点执行还比 `reveal`）。记录里的金额和 `hongbao.unit`、`step`、`points` 都是代码当时看到的（三方积分红包是多少个最小单位）。早先几版开放的红包用那一版的运行时重放。
 
@@ -1443,12 +1576,15 @@ export function judge({ player }, tools) {
 - **写了 `hongbao.humanCheck: true`**：用它发的红包默认打开人机验证，红包作者常不明白为什么有，有些人还领不了。红包作者没要求就别写。
 - **打开网页的按钮放在说明最后**：说明长了会折叠，要点“展开”才看得到。放第一行。
 - **带网页却没写 `pageAutoOpen: true`**：玩家进了红包页还要自己找网页。
+- **填参数的网页没调用 `hb.form()`，或者规则只写在网页里**：没调用，网站不显示这个网页；规则不写进 `check()`，绕过网页就能填错。
+- **填参数的网页等离开那一格才交**（`change`）：看着填好了，`check()` 却没跟上。用 `input` 事件，每改一下就交。
 - **还在测试里写份数**：`hongbao.count`、`hongbao.minEach`、`expect.asked`、`expect.note` 第五版都没有了，测试会不通过。
 
 ## 上线前
 
 - 先发一个小红包试一轮：奖池小、截止时间短，自己和朋友玩一遍，看红包页的判定记录和出错记录，再发大的。
 - 判定器在广场里时，部署了新版本，别人要等作者用它开放一个红包才能再用这个判定器；不想要的新版本在判定器页按“编辑”撤回（只能撤回最新的一版）。
+- 写了 `form` 的，填参数的网页要一直开着：它打不开，用这个判定器的红包都不能开放。
 - `npm run simulate` 让几十个人走一遍，看钱的流向对不对、奖池会不会提前被占满。
 - 游戏放在自己服务上的：预算分完、截止前收尾、有人不领各走一遍，再核对红包站实际发出的和服务记的已领总数对得上。
 - 红包结束后用下载的完整记录 `npm run replay` 核对；联网用过的密钥换掉。

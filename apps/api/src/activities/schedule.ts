@@ -18,8 +18,12 @@ import {
   releaseStatement,
 } from "../balance/hongbao";
 import type { ApiBindings } from "../env";
-import { codeOpeningBlocked } from "../judge/opening";
-import { paramsRejected, paramsRejectedError } from "../judge/params";
+import { codeOpeningBlocked, requireFormPage } from "../judge/opening";
+import {
+  declarationsFor,
+  paramsRejected,
+  paramsRejectedError,
+} from "../judge/params";
 import { findJudgeRow } from "../judge/storage";
 import { noticeScheduleFailed } from "../notices/events";
 import { ownedMerchant } from "../payments/merchants";
@@ -132,6 +136,13 @@ export async function scheduleActivity(
         endsAt: at + openMs,
       }));
     if (rejected) throw paramsRejectedError(rejected);
+    // The page its params are filled on: now, and not again at its time.
+    if (judge)
+      await requireFormPage(
+        env,
+        authorId,
+        await declarationsFor(env, authorId, judge),
+      );
   }
   // Its 份 are taken now, of the week it opens in (§2 there).
   const taken =

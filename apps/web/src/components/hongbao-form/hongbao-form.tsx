@@ -1,5 +1,6 @@
 import {
   formatCount,
+  type JudgeForm,
   type JudgeParamProblem,
   type ManagedActivity,
   normalizePageUrl,
@@ -21,7 +22,7 @@ import {
   useState,
 } from "react";
 import { flushSync } from "react-dom";
-import { useActivityWrites } from "../../lib/activities";
+import { useActivityWrites, useFormPageCheck } from "../../lib/activities";
 import { useBalanceFunding } from "../../lib/balance";
 import { cn } from "../../lib/cn";
 import { haptic } from "../../lib/haptics";
@@ -62,6 +63,7 @@ import {
 import {
   blockedFormOf,
   carriedPage,
+  cents,
   convertApplies,
   durationMs,
   emptyForm,
@@ -89,6 +91,9 @@ import {
   triedHongbao,
 } from "./judge-issues";
 import { takeKeptForm } from "./kept-form";
+import { siteFills } from "./page-params";
+import { PARAMS_PAGE } from "./params-page";
+import type { FormForPage, SettlePage } from "./params-page-bridge";
 import { useFormPoints, useFormUnit } from "./points-funding";
 import { sameJson } from "./same-json";
 import { ScheduleDialog, ScheduleLine } from "./schedule-fields";
@@ -126,6 +131,9 @@ const notice = {
   danger: "text-danger",
 } as const;
 
+/** A param's field id: this and its key. */
+const PARAM_FIELD = "hb-param-";
+
 /** The quiet line on a step that leads to a group of 更多设置. */
 const quietLineOf: Partial<Record<SettingsGroup, string>> = {
   split: "hb-quiet-split",
@@ -153,6 +161,10 @@ const codeHolds: Partial<Record<CodeOffer, string>> = {
 const CHECK_STANDS_MS = 60_000;
 const stillStands = (said: { at: number }) =>
   Date.now() - said.at < CHECK_STANDS_MS;
+
+/** What waits on the page that fills the params, for its own words. */
+type Press = "next" | "draft" | "open";
+const PAGE_WAIT = "正在取网页里填的…";
 
 /** Where each 玩法's 份 are typed (fields.tsx). */
 const countFields: Partial<Record<FormState["mode"], string>> = {
@@ -483,6 +495,65 @@ export function HongbaoForm({
     said?.problems ?? [],
     formUnit,
   );
+  // 用网页填参数 (docs/judge-wake-design.md §7.2): its 判定器's own page in
+  // the params step. The site's fields instead once timed or opened, there
+  // being nothing to fill, and while the 站长 has pages off or took the
+  // 判定器 down, which is how one bad form page is stopped.
+  const takenDown = borrowed
+    ? borrowed.source.takenDown
+    : Boolean(judgeDetail.data?.takenDown);
+  const pageForm: JudgeForm | null =
+    !fixed && !takenDown && (pagesOn || fundingRead.isPending)
+      ? (declarations?.form ?? null)
+      : null;
+  // 改用普通表单, for this form alone: another one starts with the page.
+  const [plainFor, setPlainFor] = useState<string | null>(null);
+  const pageShown =
+    pageForm !== null && !(pageForm.plain && plainFor === pageForm.page);
+  const pageCheck = useFormPageCheck(pagesOn ? (pageForm?.page ?? null) : null);
+  const pageProblem = (pageForm && pageCheck.data?.problem) ?? null;
+  // What is typed in the page comes as a message, after the press that left
+  // it: whatever reads the form, or takes the page away, waits for it first.
+  const settlePage = useRef<SettlePage>(null);
+  const settling = useRef(false);
+  const [settlingFor, setSettlingFor] = useState<Press | null>(null);
+  const afterPage = (then: () => void, press: Press | null = null) => {
+    if (settling.current) return;
+    const settled = settlePage.current?.();
+    if (!settled) return then();
+    settling.current = true;
+    // A few ms as a rule; said on what was pressed once it is felt.
+    const slow = window.setTimeout(() => setSettlingFor(press), 300);
+    void settled.then(() => {
+      window.clearTimeout(slow);
+      settling.current = false;
+      setSettlingFor(null);
+      then();
+    });
+  };
+  const saidToPage: FormForPage = {
+    params: declarations?.params ?? [],
+    values: form.judge.params,
+    problems: judgeIssues
+      .filter((issue) => issue.field.startsWith(PARAM_FIELD))
+      .map(({ field, message }) => ({
+        key: field.slice(PARAM_FIELD.length),
+        message,
+      })),
+    version: usedN ?? null,
+    title: tried.title,
+    total: cents(form.judge.total),
+    unit: formUnit,
+    fish: form.funding === "balance",
+    opensAt: scheduleAt,
+    deadline: tried.deadline ?? null,
+  };
+  /** Its problem is shown at the page, which has the field. */
+  const onPage = (field: string) =>
+    pageShown &&
+    declarations?.params.some(
+      (item) => `${PARAM_FIELD}${item.key}` === field && !siteFills(item),
+    ) === true;
   // What check() said as they were filled shows at once (边填边查), its
   // own rules' problems once the step was checked, as ever.
   const liveParamErrors = (key: string) =>
@@ -590,10 +661,17 @@ export function HongbaoForm({
       ? placeOf(openStep)
       : -1
     : linear.current - 1;
-  const onParams = order[currentIndex]?.id === "params";
+  const stepId = order[currentIndex]?.id;
+  const onParams = stepId === "params";
   useEffect(() => {
     if (onParams) setParamsReached(true);
   }, [onParams]);
+  // Said to be down a while ago: asked again as a step that says so opens.
+  // biome-ignore lint/correctness/useExhaustiveDependencies: as the step opens
+  useEffect(() => {
+    if (pageProblem && (stepId === "claim" || stepId === "params"))
+      void pageCheck.refetch();
+  }, [stepId]);
 
   // 更多设置: a history entry of its own; remounted per opening, so it
   // starts at the group (and field) it was opened for.
@@ -642,11 +720,11 @@ export function HongbaoForm({
     // check()'s, from a later step: /new goes back to the params first.
     if (!editing && step === "params" && !onParams) {
       linear.back(placeOf(step) + 1);
-      window.setTimeout(() => jumpTo(field), 400);
+      window.setTimeout(() => jumpTo(onPage(field) ? PARAMS_PAGE : field), 400);
       return;
     }
     const group = groupOfField(field);
-    if (!group) jumpTo(field);
+    if (!group) jumpTo(onPage(field) ? PARAMS_PAGE : field);
     else if (fromList) openSheet(group, field);
     else jumpTo(quietLineOf[group] ?? field);
   };
@@ -876,6 +954,12 @@ export function HongbaoForm({
     submit.run(open);
   };
 
+  // As of the last render: a press may have waited for the page (afterPage).
+  const presses = useRef({ advance, save });
+  presses.current = { advance, save };
+  const saveNow = (open: boolean) =>
+    afterPage(() => void presses.current.save(open), open ? "open" : "draft");
+
   // A new step (or, on 📝, a step opened): its title takes focus on /new,
   // and the page scrolls so it shows, the strip above it too.
   const root = useRef<HTMLDivElement>(null);
@@ -1080,6 +1164,20 @@ export function HongbaoForm({
             network={borrowed ? borrowed.network : judge.network}
             tried={tried}
             usedN={usedN}
+            page={
+              pageForm && {
+                judgeForm: pageForm,
+                known: pagesOn,
+                shown: pageShown,
+                show: (page) =>
+                  afterPage(() => setPlainFor(page ? null : pageForm.page)),
+                problem: pageProblem,
+                said: saidToPage,
+                checked: checked.has("params"),
+                settle: settlePage,
+                onRecheck: () => void pageCheck.refetch(),
+              }
+            }
           />
         );
       case "claim":
@@ -1100,6 +1198,7 @@ export function HongbaoForm({
               scopeLine={scopeLine(form, !locked)}
               userId={user.id}
               sealed={sealed}
+              pageProblem={pageProblem}
               borrow={borrow}
               start={start}
               hint={
@@ -1216,17 +1315,18 @@ export function HongbaoForm({
         type="submit"
         variant="primary"
         size={small ? "sm" : "md"}
-        aria-disabled={checking !== null || undefined}
+        aria-disabled={checking !== null || settlingFor !== null || undefined}
       >
-        {checking ?? "下一步"}
+        {checking ?? (settlingFor === "next" ? PAGE_WAIT : "下一步")}
       </Button>
     ) : (
       <SaveButtons
         submit={submit}
         opened={fixed}
         scheduled={scheduleAt !== null}
-        checking={checking}
-        onSave={save}
+        checking={checking ?? (settlingFor === "open" ? PAGE_WAIT : null)}
+        settling={settlingFor === "draft"}
+        onSave={saveNow}
         onSchedule={() => openSchedule()}
         onUnschedule={() => setScheduleAt(null)}
         small={small}
@@ -1321,7 +1421,8 @@ export function HongbaoForm({
           className="flex min-w-0 flex-col gap-5"
           onSubmit={(event) => {
             event.preventDefault();
-            if (!editing) void advance();
+            if (!editing)
+              afterPage(() => void presses.current.advance(), "next");
           }}
           onKeyDown={(event: KeyboardEvent<HTMLFormElement>) => {
             // Enter that ends a word in an input method is not 下一步.
@@ -1383,10 +1484,12 @@ export function HongbaoForm({
                     }
                     problems={problems}
                     headingRef={open ? heading : undefined}
-                    onToggle={() => {
-                      if (editing) setOpenStep(open ? null : step.id);
-                      else linear.back(index + 1);
-                    }}
+                    onToggle={() =>
+                      afterPage(() => {
+                        if (editing) setOpenStep(open ? null : step.id);
+                        else linear.back(index + 1);
+                      })
+                    }
                   >
                     <fieldset disabled={locks} className="grid min-w-0 gap-5">
                       {body(step.id)}

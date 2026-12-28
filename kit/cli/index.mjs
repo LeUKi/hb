@@ -5,6 +5,8 @@ export {
   defaultsReminders,
   TESTS_BYTES,
 } from "./lib/check.mjs";
+export { startForm } from "./lib/form.mjs";
+export { paramsFromPage, valuesForPage } from "./lib/form-params.mjs";
 export {
   GUEST,
   pageCommand,

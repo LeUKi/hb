@@ -6,7 +6,9 @@
 // judge.js exports besides judge — `network` (协议第 9 节), and from the
 // third version `meta`, `params`, `hongbao` and whether it has `check`
 // (docs/judge-square-design.md §3, §4), from the fourth whether it has
-// `setup` (docs/judge-page-design.md §2) — for a deploy to check.
+// `setup` (docs/judge-page-design.md §2), and `form`, its author's own page
+// to fill the params on (docs/judge-wake-design.md §7.2) — for a deploy to
+// check.
 // { check: { params, hongbao, now } } runs check(params, hongbao) once;
 // { explain: { params, hongbao, now } } runs explain(params, hongbao) once,
 // as a sender fills the form (docs/judge-square-design.md §3.3);
@@ -25,7 +27,7 @@ import { createSetupTools, createTools } from "./tools.mjs";
 import { LIMITS, nestsDeeper } from "./verdict.mjs";
 
 /** The exports a deploy reads, as data. */
-const DESCRIBED = ["network", "meta", "params", "hongbao"];
+const DESCRIBED = ["network", "meta", "params", "hongbao", "form"];
 /** check() has no submission to seed it: Math.random() is the same for all. */
 const CHECK_SEED = "0".repeat(64);
 const encoder = new TextEncoder();

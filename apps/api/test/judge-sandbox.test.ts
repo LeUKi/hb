@@ -361,6 +361,7 @@ export function judge(submission) {
         { key: "answer", label: "答案", type: "integer", secret: true },
       ],
       hongbao: { count: { min: 1, max: 10, default: 5 } },
+      form: null,
       check: true,
       setup: false,
       explain: false,

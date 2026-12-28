@@ -58,7 +58,7 @@ type Table = Extract<JudgeParam, { type: "table" }>;
 type Column = Table["columns"][number];
 
 /** What an integer box holds, as the code would get it. */
-function integerOf(text: string): number | string {
+export function integerOf(text: string): number | string {
   return /^-?\d+$/.test(text.trim()) && Number.isSafeInteger(Number(text))
     ? Number(text)
     : text;
@@ -91,6 +91,10 @@ function unitsOf(text: string, unit: AmountUnit): number | string {
   const minor = parseUnitAmount(text, unit.step);
   return minor === null ? text : minor / unit.step;
 }
+
+/** What an amount box in this unit holds, as the code would get it. */
+export const amountOf = (text: string, unit: AmountUnit) =>
+  unit.step === 1 ? moneyOf(text) : unitsOf(text, unit);
 
 /** A value shown in its box: amounts in LDC, or the 红包's unit. */
 function shown(
@@ -126,8 +130,7 @@ function NumberInput({
   label?: string;
 }) {
   const unit = useContext(ParamsUnitContext);
-  const money = (typed: string) =>
-    unit.step === 1 ? moneyOf(typed) : unitsOf(typed, unit);
+  const money = (typed: string) => amountOf(typed, unit);
   const [text, setText] = useState(() => shown(value, type, unit));
   // Changed from outside (another version's defaults): show that.
   const read =
@@ -636,6 +639,19 @@ function TableCards({
   );
 }
 
+/** 选项联动 (judge-square §3): what choosing `value` of a choice sets. */
+export function setBy(
+  item: JudgeParam,
+  value: unknown,
+  params: readonly JudgeParam[],
+) {
+  if (item.type !== "choice") return [];
+  const chosen = item.options.find((option) => option.value === value);
+  return Object.entries(chosen?.set ?? {}).filter(([key]) =>
+    params.some((other) => other.key === key),
+  );
+}
+
 /** One declared item's control. */
 function ParamControl({
   item,
@@ -993,6 +1009,7 @@ function KeyField({
  */
 export function ParamsFields({
   params,
+  only,
   values,
   onChange,
   errorsOf,
@@ -1005,6 +1022,11 @@ export function ParamsFields({
   explaining = false,
 }: {
   params: JudgeParam[];
+  /**
+   * Draw these alone: beside a page that fills the others (params-page.tsx),
+   * the 密钥 and 地址, and the summary under them.
+   */
+  only?: (item: JudgeParam) => boolean;
   values: Values;
   onChange: (key: string, value: unknown) => void;
   /** Its problems: the first shows under it, a table's cards list them all. */
@@ -1050,7 +1072,10 @@ export function ParamsFields({
   // 看情况显示 (§3.2): the items shown for these values.
   const shown = shownParams(params, values);
   const visible = params.filter(
-    (item) => shown.has(item.key) && (item.type !== "key" || keys),
+    (item) =>
+      shown.has(item.key) &&
+      (item.type !== "key" || keys) &&
+      (!only || only(item)),
   );
   const which = visible.map((item) => item.key).join(" ");
   const grid = useHeightTween(which);
@@ -1074,6 +1099,13 @@ export function ParamsFields({
     return written;
   };
   const summary = explanation?.summary ?? [];
+  // It warns of one drawn elsewhere: said here, by its name.
+  const elsewhere = only
+    ? params.filter(
+        (item) =>
+          shown.has(item.key) && !only(item) && explanation?.warnings[item.key],
+      )
+    : [];
   return (
     <div className="@container/params flex flex-col gap-4">
       <div
@@ -1192,13 +1224,8 @@ export function ParamsFields({
                         invalid={Boolean(error)}
                         onChange={(value) => {
                           onChange(item.key, value);
-                          if (item.type !== "choice") return;
-                          const set = item.options.find(
-                            (option) => option.value === value,
-                          )?.set;
-                          for (const [key, next] of Object.entries(set ?? {}))
-                            if (params.some((other) => other.key === key))
-                              onChange(key, next);
+                          for (const [key, next] of setBy(item, value, params))
+                            onChange(key, next);
                         }}
                       />
                     </Field>
@@ -1209,6 +1236,17 @@ export function ParamsFields({
           })}
         </AnimatePresence>
       </div>
+      <Reveal show={elsewhere.length > 0}>
+        <div
+          className={cn("grid gap-1 text-sm", explaining && "loading-sheen")}
+        >
+          {elsewhere.map((item) => (
+            <Warning key={item.key}>
+              {item.label}：{explanation?.warnings[item.key]}
+            </Warning>
+          ))}
+        </div>
+      </Reveal>
       <Reveal show={summary.length > 0}>
         {/* A fill box: the squircle every surface has (04), the callout's
             radius (sweep 2026-11-21). */}

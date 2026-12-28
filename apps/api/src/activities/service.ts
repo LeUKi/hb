@@ -63,6 +63,7 @@ import {
   codeOpeningDay,
   codeOpeningRun,
   openingSetup,
+  requireFormPage,
 } from "../judge/opening";
 import {
   declarationsFor,
@@ -1729,10 +1730,11 @@ export async function openActivity(
     // Timed, check() is told that time, not when it got to open (judge-wake
     // §7): what it let through as it was timed, it lets through now.
     const asked = Date.now();
-    const openedAt =
+    const timedTo =
       row.scheduledOpenAt !== null && row.scheduledOpenAt <= asked
         ? row.scheduledOpenAt
-        : asked;
+        : null;
+    const openedAt = timedTo ?? asked;
     const rejected = await paramsRejected(
       env,
       row,
@@ -1741,6 +1743,11 @@ export async function openActivity(
       { openedAt, endsAt: openedAt + openMsFrom(configuration(row), openedAt) },
     );
     if (rejected) throw paramsRejectedError(rejected);
+    // The page its params are filled on must be up to open a 红包 by hand,
+    // but not one whose time has come: it was up as it was timed, the params
+    // are fixed since, and its sender may be asleep (judge-wake §7.2).
+    if (timedTo === null)
+      await requireFormPage(env, row.authorId, opening?.declarations ?? null);
   }
   if (coded && ldcRewardCount(checked.data) !== row.totalCount)
     invalidActivity("红包金额与库存不一致，无法开放");
