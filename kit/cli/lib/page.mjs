@@ -12,9 +12,8 @@
 import { existsSync } from "node:fs";
 import { mkdir, readFile } from "node:fs/promises";
 import { createServer } from "node:http";
-import { extname, join, relative, resolve, sep } from "node:path";
+import { join, relative, resolve } from "node:path";
 import {
-  checkSource,
   defaultCount,
   endScenario,
   judgeNext,
@@ -34,10 +33,20 @@ import {
   keyLines,
   localAddressLines,
   localOrigin,
+  readJudge,
   readLocalKeys,
   readText,
 } from "./files.mjs";
+import { startForm } from "./form.mjs";
 import { openSandbox } from "./sandbox.mjs";
+import {
+  bodyOf,
+  closeBoth,
+  json,
+  listenBoth,
+  proxyPage,
+  servePage,
+} from "./serve.mjs";
 import {
   INFO_PATH,
   localInfo,
@@ -92,39 +101,20 @@ export function avatarOf(/** @type {string} */ name) {
 
 const HOUR = 3_600_000;
 const DAY = 86_400_000;
-/** What a page writes; served from the simulator here. */
-const SITE_SDK = "https://hb.lafi.sh/sdk/v1.js";
 const DEFAULT_PEOPLE = ["小明", "小红", "小刚"];
 /** The viewer who has not signed in. */
 export const GUEST = "没登录";
 const FIRST_PERSON = 10001;
 const PAGE_SIZE = 20;
 
-const TYPES = {
-  ".html": "text/html; charset=utf-8",
-  ".js": "text/javascript; charset=utf-8",
-  ".mjs": "text/javascript; charset=utf-8",
-  ".css": "text/css; charset=utf-8",
-  ".json": "application/json; charset=utf-8",
-  ".svg": "image/svg+xml",
-  ".png": "image/png",
-  ".jpg": "image/jpeg",
-  ".jpeg": "image/jpeg",
-  ".gif": "image/gif",
-  ".webp": "image/webp",
-  ".ico": "image/x-icon",
-  ".woff2": "font/woff2",
-  ".mp3": "audio/mpeg",
-  ".wav": "audio/wav",
-};
-
 const iso = (ms) => new Date(ms).toISOString();
 const characters = (text) => [...text].length;
 
-/** `[folder]`, `--port 8730`, `--cooldown 3`, `--param abc`, `--live`, `--local http://127.0.0.1:8796`, `--shot`, `--play`. */
+/** `[folder]`, `--form`, `--port 8730`, `--cooldown 3`, `--param abc`, `--live`, `--local http://127.0.0.1:8796`, `--shot`, `--play`. */
 function readArgs(args) {
   const options = {
     folder: null,
+    form: false,
     port: 8730,
     // As the site's: 2 seconds between one person's submissions.
     cooldown: 2,
@@ -160,7 +150,8 @@ function readArgs(args) {
     } else if (name === "--local") {
       options.local = localOrigin(value());
       options.live = true;
-    } else if (arg === "--live") options.live = true;
+    } else if (arg === "--form") options.form = true;
+    else if (arg === "--live") options.live = true;
     else if (arg === "--shot") options.shot = true;
     else if (arg === "--play") options.play = true;
     else if (!arg.startsWith("--")) options.folder = arg;
@@ -676,113 +667,6 @@ async function openGame({ sandbox, plan, params, hostUrl, cooldown, print }) {
   return game;
 }
 
-/** A file of the page's folder; the SDK line of an .html pointed here. */
-async function servePage(folder, sdkUrl, request, response) {
-  const path = decodeURIComponent(new URL(request.url, "http://x").pathname);
-  const file = resolve(
-    folder,
-    `.${path.endsWith("/") ? `${path}index.html` : path}`,
-  );
-  if (file !== folder && !file.startsWith(folder + sep)) {
-    response.writeHead(403).end();
-    return;
-  }
-  let body;
-  try {
-    body = await readFile(file);
-  } catch {
-    response
-      .writeHead(404, { "content-type": "text/plain; charset=utf-8" })
-      .end(`找不到 ${path}`);
-    return;
-  }
-  const type = TYPES[extname(file).toLowerCase()] ?? "application/octet-stream";
-  if (extname(file).toLowerCase() === ".html")
-    body = body.toString("utf8").replaceAll(SITE_SDK, sdkUrl);
-  response
-    .writeHead(200, { "content-type": type, "cache-control": "no-store" })
-    .end(body);
-}
-
-/**
- * A page under an 地址参数: each request passed to the service at `target`
- * (its origin), the site's SDK pointed at the simulator in what it answers
- * as HTML, so the page and its own interface stay one site, as online.
- */
-async function proxyPage(target, sdkUrl, request, response) {
-  const address = new URL(request.url, target);
-  const body =
-    request.method === "GET" || request.method === "HEAD"
-      ? undefined
-      : await new Promise((done, failed) => {
-          const chunks = [];
-          request.on("data", (chunk) => chunks.push(chunk));
-          request.on("end", () => done(Buffer.concat(chunks)));
-          request.on("error", failed);
-        });
-  const headers = { ...request.headers };
-  for (const name of ["host", "connection", "accept-encoding"])
-    delete headers[name];
-  let answer;
-  try {
-    answer = await fetch(address, {
-      method: request.method,
-      headers,
-      body,
-      redirect: "manual",
-    });
-  } catch {
-    response
-      .writeHead(502, { "content-type": "text/plain; charset=utf-8" })
-      .end(`连不上 ${target}：先把服务跑起来（比如 npx wrangler dev）`);
-    return;
-  }
-  let out = Buffer.from(await answer.arrayBuffer());
-  if ((answer.headers.get("content-type") ?? "").includes("text/html"))
-    out = Buffer.from(out.toString("utf8").replaceAll(SITE_SDK, sdkUrl));
-  const back = Object.fromEntries(answer.headers);
-  for (const name of [
-    "content-encoding",
-    "content-length",
-    "transfer-encoding",
-    // Who may embed it names the site, not this simulator.
-    "x-frame-options",
-  ])
-    delete back[name];
-  const policy = back["content-security-policy"];
-  if (policy) {
-    const rest = policy
-      .split(";")
-      .filter((rule) => !/^\s*frame-ancestors\b/i.test(rule))
-      .join(";");
-    if (rest.trim()) back["content-security-policy"] = rest;
-    else delete back["content-security-policy"];
-  }
-  response.writeHead(answer.status, back).end(out);
-}
-
-const json = (response, value, status = 200, headers = {}) =>
-  response
-    .writeHead(status, {
-      "content-type": "application/json; charset=utf-8",
-      "cache-control": "no-store",
-      ...headers,
-    })
-    .end(JSON.stringify(value));
-
-async function bodyOf(request) {
-  const chunks = [];
-  for await (const chunk of request) chunks.push(chunk);
-  return JSON.parse(Buffer.concat(chunks).toString("utf8") || "{}");
-}
-
-function listen(server, port, host) {
-  return new Promise((done, fail) => {
-    server.once("error", fail);
-    server.listen(port, host, () => done(server.address().port));
-  });
-}
-
 /**
  * Starts both servers for the kit at `root` (judge.js, simulate.json,
  * page/): `{ hostUrl, pageUrl, close }`, or a KitError said as it is.
@@ -796,14 +680,7 @@ export async function startPage({
   local = null,
   print = console.log,
 }) {
-  const code = await readText(join(root, "judge.js"), "judge.js");
-  const problems = checkSource(code);
-  if (problems.length > 0)
-    throw new KitError(
-      problems
-        .map(({ line, message }) => `judge.js 第 ${line} 行：${message}`)
-        .join("\n"),
-    );
+  const code = await readJudge(root);
   const folder = join(root, "page");
   const plan = await planOf(root);
   const keys = live ? await readLocalKeys(root) : {};
@@ -1012,24 +889,7 @@ export async function startPage({
       : servePage(folder, `${hostUrl}/sdk/v1.js`, request, response)
     ).catch(() => response.writeHead(500).end()),
   );
-  try {
-    const hostPort = await listen(hostServer, port, "127.0.0.1");
-    const pagePort = await listen(
-      pageServer,
-      port === 0 ? 0 : port + 1,
-      "localhost",
-    );
-    hostUrl = `http://127.0.0.1:${hostPort}`;
-    pageOrigin = `http://localhost:${pagePort}`;
-  } catch (error) {
-    hostServer.close();
-    pageServer.close();
-    if (error?.code === "EADDRINUSE")
-      throw new KitError(
-        `端口 ${port} 或 ${port + 1} 被占用了：换一个，比如 npm run page -- --port 8740`,
-      );
-    throw error;
-  }
+  ({ hostUrl, pageOrigin } = await listenBoth(hostServer, pageServer, port));
   sandbox = await openSandbox(code, {
     live: live || local !== null,
     local,
@@ -1096,6 +956,8 @@ export async function startPage({
     network: sandbox.addresses,
     /** The service a page under an 地址参数 is passed through to. */
     served,
+    /** judge.js's own page to fill the params on, for --form; null for none. */
+    form: sandbox.declarations.form,
     /**
      * --play: simulate.json's submissions, judged in order, each after the
      * wake()s due by its time.
@@ -1116,12 +978,7 @@ export async function startPage({
       }
     },
     close: async () => {
-      hostServer.closeAllConnections();
-      pageServer.closeAllConnections();
-      await Promise.all([
-        new Promise((done) => hostServer.close(done)),
-        new Promise((done) => pageServer.close(done)),
-      ]);
+      await closeBoth(hostServer, pageServer);
       await sandbox.close();
     },
   };
@@ -1140,11 +997,13 @@ export async function pageCommand({
     return shotCommand({
       root,
       out: join(cwd, "shots"),
+      form: options.form,
       play: options.play,
       live: options.live,
       local: options.local,
       print,
     });
+  if (options.form) return formCommand({ root, options, print });
   const page = await startPage({ root, ...options, print });
   print(`模拟器：${page.hostUrl}`);
   print(
@@ -1166,6 +1025,15 @@ export async function pageCommand({
     print(
       `链接参数：红包页带着 ?p=${options.param} 打开（hb.ready() 的 param）`,
     );
+  if (page.form)
+    print(
+      `填参数的网页（${page.form.page}）：加 --form 打开发红包时填参数的那一步`,
+    );
+  return untilStopped(page, print);
+}
+
+/** Runs until Ctrl+C. */
+async function untilStopped(page, print) {
   print("改了网页刷新就行；改了 judge.js 要 Ctrl+C 再运行一次");
   await new Promise((done) => {
     process.once("SIGINT", done);
@@ -1173,6 +1041,23 @@ export async function pageCommand({
   });
   await page.close();
   return { exitCode: 0 };
+}
+
+/** npm run page -- --form: the step where a sender fills the params (form.mjs). */
+async function formCommand({ root, options, print }) {
+  const page = await startForm({ root, ...options, print });
+  print(`模拟器（用网页填参数）：${page.hostUrl}`);
+  print(
+    page.served
+      ? `网页：${page.served}（经 ${page.pageUrl} 打开）`
+      : `网页：${options.folder ? `${options.folder.replace(/\/$/, "")}/` : ""}page/${page.file}（从 ${page.pageUrl} 打开）`,
+  );
+  print(
+    page.from
+      ? `参数从 ${page.from} 的 params 开始，时间挪到了今天`
+      : "参数从默认值开始",
+  );
+  return untilStopped(page, print);
 }
 
 /**
@@ -1213,25 +1098,93 @@ async function browserOf() {
   );
 }
 
+/** The 红包 and its page, as --shot takes them. */
+const PAGE_SHOTS = [
+  {
+    file: "wide.png",
+    what: "宽屏，网页窗口打开",
+    size: { width: 1440, height: 900 },
+    query: "layout=wide&open=1&accept=1",
+    part: null,
+    connects: true,
+  },
+  {
+    file: "wide-720.png",
+    what: "1280×720 的屏幕，网页窗口打开",
+    size: { width: 1280, height: 720 },
+    query: "layout=wide&open=1&accept=1",
+    part: null,
+    connects: true,
+  },
+  {
+    file: "phone.png",
+    what: "手机，抽屉露一条",
+    size: { width: 600, height: 1040 },
+    query: "layout=phone&open=0&accept=1",
+    part: ".phone-screen",
+    connects: false,
+  },
+  {
+    file: "phone-open.png",
+    what: "手机，抽屉拉起",
+    size: { width: 600, height: 1040 },
+    query: "layout=phone&open=1&accept=1",
+    part: ".phone-screen",
+    connects: true,
+  },
+  {
+    file: "phone-turned.png",
+    what: "手机横过来，抽屉拉起",
+    size: { width: 1100, height: 640 },
+    query: "layout=phone&turn=1&open=1&accept=1",
+    part: ".phone-screen",
+    connects: true,
+  },
+];
+
+/** With --form: the step where a sender fills the params. */
+const FORM_SHOTS = [
+  {
+    file: "form.png",
+    what: "宽屏，发红包时填参数的那一步",
+    size: { width: 1100, height: 900 },
+    query: "layout=wide",
+    part: null,
+    connects: true,
+  },
+  {
+    file: "form-phone.png",
+    what: "手机，填参数的那一步",
+    size: { width: 900, height: 900 },
+    query: "layout=phone",
+    part: "#step",
+    connects: true,
+  },
+];
+
 /**
  * npm run page --shot: the simulator in a browser no one sees, five
  * shots (wide with the page open, a smaller 1280×720 screen the same way,
  * the phone with its sheet down, and up, and turned on its side with the
  * sheet up), and what went wrong in the page: its errors, requests that failed,
- * whether it reached the SDK. Not 0 when something did.
+ * whether it reached the SDK. With --form two, of the step where a sender
+ * fills the params. Not 0 when something did.
  */
 export async function shotCommand({
   root,
   out,
+  form = false,
   play,
   live,
   local = null,
   print,
 }) {
-  const page = await startPage({ root, port: 0, live, local, print: () => {} });
+  const page = await (form
+    ? startForm({ root, port: 0, local, print: () => {} })
+    : startPage({ root, port: 0, live, local, print: () => {} }));
   let browser;
   try {
-    if (play) {
+    if (play && !form) {
       print("先按 simulate.json 提交：");
       await page.play(print);
     }
@@ -1265,48 +1218,7 @@ export async function shotCommand({
       });
     };
     await mkdir(out, { recursive: true });
-    const shots = [
-      {
-        file: "wide.png",
-        what: "宽屏，网页窗口打开",
-        size: { width: 1440, height: 900 },
-        query: "layout=wide&open=1&accept=1",
-        part: null,
-        connects: true,
-      },
-      {
-        file: "wide-720.png",
-        what: "1280×720 的屏幕，网页窗口打开",
-        size: { width: 1280, height: 720 },
-        query: "layout=wide&open=1&accept=1",
-        part: null,
-        connects: true,
-      },
-      {
-        file: "phone.png",
-        what: "手机，抽屉露一条",
-        size: { width: 600, height: 1040 },
-        query: "layout=phone&open=0&accept=1",
-        part: ".phone-screen",
-        connects: false,
-      },
-      {
-        file: "phone-open.png",
-        what: "手机，抽屉拉起",
-        size: { width: 600, height: 1040 },
-        query: "layout=phone&open=1&accept=1",
-        part: ".phone-screen",
-        connects: true,
-      },
-      {
-        file: "phone-turned.png",
-        what: "手机横过来，抽屉拉起",
-        size: { width: 1100, height: 640 },
-        query: "layout=phone&turn=1&open=1&accept=1",
-        part: ".phone-screen",
-        connects: true,
-      },
-    ];
+    const shots = form ? FORM_SHOTS : PAGE_SHOTS;
     let connected = true;
     for (const shot of shots) {
       const tab = await browser.newPage({ viewport: shot.size });
@@ -1338,17 +1250,20 @@ export async function shotCommand({
     }
     print("截图：");
     for (const line of notes) print(line);
-    print(
-      connected
-        ? "✓ 网页接上了红包站的 SDK"
-        : "提醒：网页没有接上红包站的 SDK（hb.ready() 没回来）。不用 SDK 的网页可以不管",
-    );
+    if (form && !connected)
+      problems.push("网页没有调用 hb.form()：网站上不会显示它");
+    else
+      print(
+        connected
+          ? "✓ 网页接上了红包站的 SDK"
+          : "提醒：网页没有接上红包站的 SDK（hb.ready() 没回来）。不用 SDK 的网页可以不管",
+      );
     const unique = [...new Set(problems)];
     if (unique.length === 0) print("✓ 网页没有报错，请求都加载成功");
     else for (const problem of unique) print(`✗ ${problem}`);
     print(
       unique.length === 0
-        ? "没有发现问题：看看五张图，宽屏和手机都对就行"
+        ? `没有发现问题：看看${form ? "两" : "五"}张图，宽屏和手机都对就行`
         : `发现 ${unique.length} 个问题`,
     );
     return { exitCode: unique.length === 0 ? 0 : 1 };

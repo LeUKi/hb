@@ -158,13 +158,14 @@ async function runAll(code, tests) {
  * 附带网页 not opening by itself or its button not on the note's first
  * line. Reminders only: the judge can still be deployed.
  */
-export function defaultsReminders({ meta, hongbao, params = [] }) {
+export function defaultsReminders({ meta, hongbao, params = [], form = null }) {
   const lines = [];
   if (params.some((item) => item.type === "money") && meta?.points !== true)
     lines.push(
       "有金额参数，没写 meta.points: true，三方积分红包用不了这个判定器。金额都按奖池和参数算、代码里没写死金额的，写上它（见 AGENTS.md 的“三方积分红包”）。",
     );
-  if (params.length > 6)
+  // A page of its own to fill them on is there for that many.
+  if (params.length > 6 && !form)
     lines.push(
       `参数有 ${params.length} 项，发红包的人不好填。把细的数值合进一个难度预设（choice 选项的 set），只留几个关键开关。`,
     );
@@ -266,6 +267,14 @@ export async function checkCommand({ dir, print = console.log }) {
         if (declared.meta?.sealed)
           print(
             row(true, "封票：红包结束前，红包站不给红包作者看大家提交了什么"),
+          );
+        // 用网页填参数 (§7.2): opening asks the page, this does not.
+        if (declared.form)
+          print(
+            row(
+              true,
+              `用网页填参数：${declared.form.page}${declared.form.plain ? "（也能改用普通表单）" : ""}`,
+            ),
           );
         shareRules = ["count", "minEach"].filter(
           (key) => declared.hongbao?.[key] !== undefined,
