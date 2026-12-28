@@ -85,7 +85,8 @@ export type MiniPermitInput = z.infer<typeof miniPermitSchema>;
 
 /**
  * The same on Stage, where the 社区 gives a sandbox build no permits: one to
- * practise with, never sent. The published site refuses it.
+ * practise with, used like any other but posted nowhere. The published site
+ * refuses it.
  */
 export const miniPracticeSchema = z.strictObject({
   practice: z.literal(true),

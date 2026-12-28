@@ -888,10 +888,54 @@ describe("the outbox", () => {
       attempts: 0,
       reason: null,
     });
+    // With no queue to put it on anew, the message it came by comes back.
     expect(acked).toEqual([]);
     expect(retried).toEqual([id]);
     expect(delays.get(id)).toBeGreaterThanOrEqual(29);
     expect(delays.get(id)).toBeLessThanOrEqual(30);
+  });
+
+  it("puts one whose turn is yet to come on the queue anew: waiting uses up none of its message's tries", async () => {
+    const ids = await queuedFor([await person(), await person()]);
+    const [waits, fails] = [ids[0] ?? "", ids[1] ?? ""];
+    const outcome: typeof sendMails = async (_account, mails) =>
+      mails.map((each) =>
+        each.id === waits
+          ? { id: each.id, ok: false, due: Date.now() + 30_000 }
+          : { id: each.id, ok: false, permanent: false, reason: "smtp 451" },
+      );
+    type Put = { body: { id: string }; delaySeconds?: number };
+    const put: Put[] = [];
+    let down = false;
+    const NOTICE_QUEUE = {
+      sendBatch: async (messages: Iterable<Put>) => {
+        if (down) throw new Error("queue down");
+        put.push(...messages);
+      },
+    } as unknown as Queue;
+    const { batch, acked, retried } = batchOf(ids);
+    await handleNoticeBatch(batch, sending({ NOTICE_QUEUE }), outcome);
+    expect(put).toEqual([
+      {
+        body: { type: "notice.send", id: waits },
+        delaySeconds: expect.any(Number),
+      },
+    ]);
+    expect(put[0]?.delaySeconds).toBeGreaterThanOrEqual(29);
+    expect(acked).toEqual([waits]);
+    // One that was tried and failed is a try, as before.
+    expect(retried).toEqual([fails]);
+    expect(await noticeById(waits)).toMatchObject({
+      status: "queued",
+      attempts: 0,
+    });
+    expect(await noticeById(fails)).toMatchObject({ attempts: 1 });
+    // It cannot be put on: never lost, its message comes back.
+    down = true;
+    const again = batchOf([waits]);
+    await handleNoticeBatch(again.batch, sending({ NOTICE_QUEUE }), outcome);
+    expect(again.acked).toEqual([]);
+    expect(again.retried).toEqual([waits]);
   });
 });
 

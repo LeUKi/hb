@@ -6,6 +6,7 @@ import {
 import type {
   ActivityInput,
   ActivityLiveMessage,
+  ActivityParticipationResponse,
   JudgeRecordRow,
 } from "@hb/contracts";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -568,6 +569,93 @@ describe("running it", () => {
   });
 });
 
+describe("prizes that do not come out even", () => {
+  /**
+   * As 少数决 pays: a round's 3% shared by everyone, then what is left by
+   * whoever is still there, each share rounded down.
+   */
+  const SHARES = `const share = (amount, people) => Math.floor(amount / people);
+    if (!state.round)
+      return {
+        state: { round: 1 },
+        others: players.map((one) => ({ id: one.id, add: share(Math.floor(hongbao.total * 0.03), players.length), message: "小奖" })),
+        wakeAt: now + 600000,
+      };
+    const last = players.slice(1);
+    return {
+      others: last.map((one) => ({ id: one.id, add: share(hongbao.unclaimed, last.length), message: "最终奖" })),
+      end: true,
+    };`;
+  const lockOf = (id: string) =>
+    env.DB.prepare(
+      "SELECT remaining_minor AS remaining FROM balance_locks WHERE activity_id = ?",
+    )
+      .bind(id)
+      .first<number>("remaining");
+  const balanceOf = async (user: Actor) =>
+    (await env.DB.prepare(
+      "SELECT available_minor AS available FROM balance_accounts WHERE user_id = ?",
+    )
+      .bind(user.id)
+      .first<number>("available")) ?? 0;
+
+  it.each([
+    // [total, players, the round's share each, then what each ends up with]
+    ["1.00", 5, 0, [0, 25, 25, 25, 25]],
+    ["1.00", 4, 0, [0, 33, 33, 33]],
+    ["1.00", 3, 1, [1, 49, 49]],
+    ["0.05", 8, 0, [0, 0, 0, 0, 0, 0, 0, 0]],
+  ])(
+    "of %s among %d: pending and the pool add up all along, and what is over goes back",
+    async (totalAmount, count, small, ends) => {
+      const total = Math.round(Number(totalAmount) * 100);
+      const before = await balanceOf(author);
+      const id = await open({ wake: SHARES }, {}, totalAmount);
+      expect(await balanceOf(author)).toBe(before - total);
+      const people: Actor[] = [];
+      for (let index = 0; index < count; index += 1) {
+        const person = await actor();
+        people.push(person);
+        await send(id, person, "看看");
+      }
+      const sum = (values: (number | null | undefined)[]) =>
+        values.reduce<number>((all, value) => all + (value ?? 0), 0);
+      const parts = () => Promise.all(people.map((each) => part(id, each)));
+
+      ahead = 2 * MINUTE + 5;
+      await alarm(id);
+      const waiting = await parts();
+      expect(waiting).toEqual(
+        people.map(() => ({ pending: small, settled: null })),
+      );
+      const pending = sum(waiting.map((each) => each?.pending));
+      expect((await code(id))?.pending).toBe(pending);
+      expect(await lockOf(id)).toBe(total);
+      expect((await publicJudge(id))?.unclaimed).toBe(
+        ((total - pending) / 100).toFixed(2),
+      );
+
+      ahead += 10 * MINUTE + 5;
+      await alarm(id);
+      expect(await activityRow(id)).toMatchObject({
+        endReason: expect.stringMatching(/^(judge|exhausted)$/),
+      });
+      const settled = await parts();
+      expect(settled).toEqual(
+        ends.map((amount) => ({ pending: 0, settled: amount })),
+      );
+      expect((await code(id))?.pending).toBe(0);
+      expect(await lockOf(id)).toBe(0);
+      // Each has theirs, the sender the rest: not one 分 more or less.
+      const got = await Promise.all(people.map(balanceOf));
+      expect(got).toEqual(ends);
+      expect((await balanceOf(author)) - (before - total)).toBe(
+        total - sum(got),
+      );
+    },
+  );
+});
+
 describe("its place among submissions (§2.2)", () => {
   it("judges those from before its time first, as before it, and itself before those after", async () => {
     const id = await open({
@@ -772,6 +860,7 @@ describe("when it fails (§2.4)", () => {
     ]);
     expect(await judgeRecordFacts(bindings, id, author.id)).toMatchObject({
       failed: 1,
+      wakes: 0,
     });
     // It may be ended by its sender, as one paused by its judgments.
     const managed = await getManagedActivity(bindings, id, author.id);
@@ -986,6 +1075,11 @@ describe("the records (§3)", () => {
       others: [{ moved: { added: "0.05", pending: "0.15", settled: false } }],
     });
     expect(timeline?.nextCursor).toBeNull();
+    expect(await judgeRecordFacts(bindings, id, author.id)).toMatchObject({
+      judged: 3,
+      failed: 0,
+      wakes: 2,
+    });
     expect(
       kinds(
         (await judgeTimeline(bindings, id, author.id, "added", null))?.items,
@@ -1027,6 +1121,57 @@ describe("the records (§3)", () => {
       at: expect.any(String),
       message: "看着",
     });
+  });
+
+  it("gives each in their own part what a 到点执行 last told them, until they submit again", async () => {
+    const id = await open({
+      wake: `const n = (state.n ?? 0) + 1;
+      return {
+        state: { n },
+        others: [{ id: id(0), add: 1, ...(n === 2 ? {} : { message: "第" + n + "次" }) }, ...(n === 1 ? [{ id: id(1), message: "你出局了" }] : [])],
+        ...(n < 3 ? { wakeAt: now + 60000 } : { end: true }),
+      };`,
+    });
+    const [playing, out, stranger] = [
+      await actor(),
+      await actor(),
+      await actor(),
+    ];
+    const said = async (person: Actor) => {
+      const response = await app.request(
+        `${origin}/api/activities/${id}/participation`,
+        { headers: { Cookie: person.cookie } },
+        bindings,
+      );
+      expect(response.status).toBe(200);
+      const { standing } =
+        (await response.json()) as ActivityParticipationResponse;
+      return standing && (standing.said ?? "没有");
+    };
+    await send(id, playing, "add 10");
+    await send(id, out, "add 20");
+    expect(await said(playing)).toBe("没有");
+    expect(await said(stranger)).toBeUndefined();
+    ahead = 2 * MINUTE + 5;
+    await alarm(id);
+    expect(await said(playing)).toBe("第1次");
+    expect(await said(out)).toBe("你出局了");
+    // Judged at the very time it ran, and after it: theirs is newer.
+    const [ran] = await wakes(id);
+    const [item] = await queued([[playing, "add 1"]], ran?.ranAt ?? 0);
+    await judgeBatch(bindings, id, item ? [item] : []);
+    expect(await said(playing)).toBe("没有");
+    expect(await said(out)).toBe("你出局了");
+    // Moved without a word: nothing newer is said.
+    ahead += MINUTE + 5;
+    await alarm(id);
+    expect(await wakes(id)).toHaveLength(3);
+    expect(await said(playing)).toBe("没有");
+    ahead += MINUTE + 5;
+    await alarm(id);
+    // Over, and settled: still what they were told last.
+    expect(await said(playing)).toBe("第3次");
+    expect(await said(out)).toBe("你出局了");
   });
 
   it("turns their pages past twenty, none lost and none twice", async () => {

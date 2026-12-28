@@ -718,7 +718,6 @@ describe("the page that adds 微通知", () => {
         .bind(userId)
         .first(),
     ).not.toBeNull();
-    // Counted as any other, and there is nothing in it to send.
     expect(
       (
         await page("for=square", externalId, {
@@ -729,6 +728,16 @@ describe("the page that adds 微通知", () => {
     ).toBe(400);
 
     const stage = bindings;
+    // Its own word for what it is counts as well as the app's channel.
+    bindings = { ...stage, APP_ENV: "production" };
+    try {
+      expect(await page("for=square", externalId, practice)).toMatchObject({
+        status: 403,
+      });
+      expect((await page("for=square", externalId)).add?.practice).toBe(false);
+    } finally {
+      bindings = stage;
+    }
     bindings = { ...stage, MINI_APP_CHANNEL: "production" };
     try {
       for (const channel of ["production", "sandbox"]) {

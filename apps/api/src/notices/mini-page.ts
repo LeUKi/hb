@@ -12,7 +12,7 @@ import {
 } from "@hb/contracts";
 import type { ApiBindings } from "../env";
 import { findJudgeRow } from "../judge/storage";
-import { JUDGE_LASTING_MS, judgedHere, nextTold } from "./judge";
+import { JUDGE_LASTING_MS, judgedHere, nextTold, noticesWanted } from "./judge";
 import {
   type AskedActivity,
   askReasons,
@@ -24,6 +24,7 @@ import {
   OPENING_ROOM_MS,
   permitCount,
   setAside,
+  setAsideForNext,
 } from "./mini";
 
 const TITLE = "增加微通知";
@@ -253,9 +254,12 @@ export async function noticeAddOf(
       const until = await nextTold(env, activity.id, userId);
       if (until === null)
         return none([], `${name}不会再通知你了，不用再预留。`);
-      const { reserved, free, fit } = await stands(
+      const { reserved, free, fit } = await setAsideForNext(
+        env,
+        userId,
         `judge:${activity.id}`,
         until,
+        now,
       );
       return page(
         { kind: "judge", id: activity.id },
@@ -263,12 +267,13 @@ export async function noticeAddOf(
         1,
         { kept: reserved, usable: fit },
         reserved
-          ? "预留好了，下次到点会私信你。"
+          ? "预留好了，下次到点有你的消息时会私信你。"
           : "够了，回红包站点“预留 1 条”。",
         free > fit ? "你可用的有几条等不到下次到点就会过期，这次用不上。" : "",
       );
     }
-    const need = (await findJudgeRow(env, activity.id))?.notices ?? 0;
+    const row = await findJudgeRow(env, activity.id);
+    const need = row ? noticesWanted(row) : 0;
     if (!need) return none([], `${name}现在不用预留微通知。`);
     const { reserved, free, fit } = await stands(
       `judge:${activity.id}`,

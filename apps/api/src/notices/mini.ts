@@ -129,6 +129,33 @@ const COUNTED = `p.user_id=?1 AND p.state='ready' AND p.expires_at>?2
 /** The 社区 found nothing wrong with it when it last had it (meaning). */
 const SOUND = `COALESCE(last_code IN ('NOTIFICATIONS_DISABLED','NOTIFICATIONS_UNAVAILABLE') OR substr(last_code,1,5)='HTTP_',1)`;
 
+/** Left at least this long, a permit outlasts the tries after a lost one. */
+export const TIME_TO_ASK_MS = 10 * 60_000;
+
+/**
+ * Whether a 判定器 has something for `?1` that will take one kept for `?3`
+ * and has not yet: queued, the 社区 not asked, or still to be written after
+ * its 到点执行 (docs/judge-wake-design.md §4). One at most: a later one takes
+ * its place (wake.ts).
+ */
+const SPOKEN_FOR = `(EXISTS(SELECT 1 FROM notifications n
+    WHERE n.dedupe_key>=?3||':'||?1||':' AND n.dedupe_key<?3||':'||?1||';' AND +n.status='queued'
+      AND NOT EXISTS(SELECT 1 FROM mini_permits h WHERE h.notice_id=n.id AND h.state<>'ready'))
+  OR EXISTS(SELECT 1 FROM judge_wakes w JOIN judge_wake_moves m ON m.activity_id=w.activity_id AND m.n=w.n
+    WHERE w.activity_id=substr(?3,7) AND w.ran_at IS NOT NULL AND w.notified_at IS NULL
+      AND m.user_id=?1 AND m.notify=1
+      AND NOT EXISTS(SELECT 1 FROM notifications n WHERE n.dedupe_key=?3||':'||?1||':'||m.n)))`;
+
+/**
+ * How many kept for `?3` are there at its next time: they last until then,
+ * and what is said before (SPOKEN_FOR) leaves them, going by the soonest to
+ * lapse that the 社区 would take.
+ */
+const keptForNext = (until: string) =>
+  `(SELECT MAX(0,COALESCE(SUM(p.expires_at>${until}),0)-(${SPOKEN_FOR}
+      AND NOT COALESCE(SUM(p.expires_at<=${until} AND p.expires_at>?2+${TIME_TO_ASK_MS} AND ${SOUND}),0)))
+    FROM mini_permits p WHERE ${COUNTED} AND p.reserved_for=?3)`;
+
 /** Someone's 微通知: in all, 可用, and when the first of them lapses. */
 export async function permitCount(
   env: ApiBindings,
@@ -195,11 +222,29 @@ export async function setAside(
   return row ?? { reserved: 0, lasting: 0, free: 0, fit: 0 };
 }
 
+/** The same for a 判定器's next time, at `until`: `reserved` as keptForNext has it. */
+export async function setAsideForNext(
+  env: ApiBindings,
+  userId: string,
+  label: string,
+  until: number,
+  now = Date.now(),
+) {
+  const row = await env.DB.prepare(
+    `SELECT ${keptForNext("?4")} AS reserved, COUNT(*) AS free, COALESCE(SUM(p.expires_at>?4),0) AS fit
+     FROM mini_permits p WHERE ${COUNTED} AND p.reserved_for='any'`,
+  )
+    .bind(userId, now, label, until)
+    .first<{ reserved: number; free: number; fit: number }>();
+  return row ?? { reserved: 0, free: 0, fit: 0 };
+}
+
 /**
  * 预留: `count` of theirs set aside for this in all, the soonest to lapse
  * first (one the 社区 would not take, last), of those that last past `until`.
  * All that are missing or none: one statement counts and takes, so two at
- * once never take one twice.
+ * once never take one twice. `next`: only those there at a 判定器's next
+ * time, `until`, count as set aside (keptForNext).
  */
 export const reservePermits = (
   env: ApiBindings,
@@ -208,10 +253,11 @@ export const reservePermits = (
   count: number,
   until: number,
   now = Date.now(),
+  { next = false } = {},
 ) =>
   env.DB.prepare(
     `WITH counted AS (SELECT p.id, p.reserved_for, p.expires_at, p.last_code FROM mini_permits p WHERE ${COUNTED}),
-      need AS (SELECT MAX(0,?4-(SELECT COUNT(*) FROM counted WHERE reserved_for=?3)) AS n),
+      need AS (SELECT MAX(0,?4-${next ? keptForNext("?5") : "(SELECT COUNT(*) FROM counted WHERE reserved_for=?3)"}) AS n),
       fit AS (SELECT id, ROW_NUMBER() OVER (ORDER BY NOT ${SOUND}, expires_at, id) AS turn
         FROM counted WHERE reserved_for='any' AND expires_at>?5)
      UPDATE mini_permits SET reserved_for=?3, notice_id=NULL, updated_at=?2
@@ -458,10 +504,21 @@ export async function keepPermit(
   );
 }
 
+/** What one to practise with holds: no token, sealed, reads so. */
+const PRACTICE = "practice";
+
 /**
- * One to practise with, on Stage alone (the caller sees to that): counted,
- * set aside and spent like any other, but with no token there is nothing to
- * send (postPermit: UNREADABLE).
+ * Whether 微通知 to practise with are made and used here: on Stage and one's
+ * own machine, never on the published site, whatever a request says or a row
+ * holds (there one would be a token that cannot be read).
+ */
+export const practisesHere = (env: ApiBindings) =>
+  env.APP_ENV !== "production" && env.MINI_APP_CHANNEL?.trim() !== "production";
+
+/**
+ * One to practise with, on Stage alone (practisesHere; the caller sees to
+ * that): counted, set aside and spent like any other, but posted nowhere
+ * (postPermit).
  */
 export const keepPractice = async (
   env: ApiBindings,
@@ -475,7 +532,7 @@ export const keepPractice = async (
     what,
     {
       hash: await sha256Hex(`practice:${crypto.randomUUID()}`),
-      ciphertext: "practice",
+      ciphertext: PRACTICE,
       url: `${forumOriginOf(env)}/mini-app-api/practice`,
       expiresAt: now + 30 * LAPSING_MS,
     },
@@ -596,6 +653,9 @@ export async function spendSquare(
   }));
 }
 
+/** One to practise with, in SQL. */
+const PRACTISING = `token_ciphertext='${PRACTICE}'`;
+
 type Permit = {
   id: string;
   user_id: string;
@@ -622,6 +682,13 @@ export async function postPermit(
   payload: string,
   fetcher: typeof fetch = fetch,
 ): Promise<MiniAnswer> {
+  // One to practise with: used as if the 社区 had taken it.
+  if (permit.token_ciphertext === PRACTICE && practisesHere(env)) {
+    const { title } = (JSON.parse(payload) as { params: { title: string } })
+      .params;
+    console.log("notice.practice", { permit: permit.id, title });
+    return { status: 202, code: null };
+  }
   // Read again before it leaves: the token goes nowhere but to the 社区.
   if (new URL(permit.delivery_url).origin !== forumOriginOf(env))
     return { status: 0, code: "NOT_FORUM" };
@@ -756,9 +823,6 @@ async function settle(
   await write().catch(write);
 }
 
-/** Left at least this long, a permit outlasts the tries after a lost one. */
-export const TIME_TO_ASK_MS = 10 * 60_000;
-
 /** The tries of a notice that is never mailed take this long in all. */
 const ASKING_MS = 90 * 60_000;
 
@@ -784,10 +848,11 @@ async function takePermit(
   tried: string[],
   soonest: boolean,
   now: number,
+  practice: boolean,
 ): Promise<Taken | null> {
   const own = mini.reservedFor ?? "any";
   const usable = `user_id=?1 AND state='ready' AND expires_at>?2
-    AND id NOT IN (SELECT value FROM json_each(?3))`;
+    AND id NOT IN (SELECT value FROM json_each(?3))${practice ? ` AND ${PRACTISING}` : ""}`;
   const { results } = await env.DB.prepare(
     `WITH fit AS (SELECT id AS fit_id, reserved_for AS fit_label, expires_at AS fit_until, ${SOUND} AS fit_sound
         FROM mini_permits WHERE ${usable}
@@ -888,6 +953,7 @@ const TRIES = 3;
  * `last`: no later try, so an answer still lost leaves it to the mail.
  * `heldOnly`: 微通知 was turned off since: only what an earlier try
  * began is seen to its end, as the 社区 may have it already.
+ * `practice`: only by one to practise with, which reaches nobody.
  */
 export async function sendByMini(
   env: ApiBindings,
@@ -897,10 +963,11 @@ export async function sendByMini(
     mini: MiniText;
     last?: boolean;
     heldOnly?: boolean;
+    practice?: boolean;
   },
   fetcher: typeof fetch = fetch,
 ): Promise<MiniOutcome> {
-  const { id, userId, mini } = notice;
+  const { id, userId, mini, practice = false } = notice;
   let answer: MiniAnswer | null = null;
   // Held by an earlier try: that one first. Taken by the 社区 in a run that
   // stopped before it wrote the notice down: done. Given up on without
@@ -908,6 +975,7 @@ export async function sendByMini(
   const earlier = await env.DB.prepare(
     `SELECT ${PERMIT},state FROM mini_permits WHERE notice_id=?1
         AND (state IN ('sending','used') OR (state='dead' AND substr(last_code,1,${LOST.length})='${LOST}'))
+        ${practice ? `AND ${PRACTISING}` : ""}
       ORDER BY CASE state WHEN 'used' THEN 0 WHEN 'dead' THEN 1 ELSE 2 END LIMIT 1`,
   )
     .bind(id)
@@ -950,6 +1018,7 @@ export async function sendByMini(
       tried,
       !tried.length,
       Date.now(),
+      practice,
     );
     if (!taken) break;
     const { permit, swapped } = taken;
@@ -1118,6 +1187,7 @@ export async function sweepPermits(env: ApiBindings, now: number) {
     ).bind(now),
     // What a 判定器 says at its times (docs/judge-wake-design.md §4): kept
     // until the last of it is written (notified_at) and out.
+    // `+`: by each one's keys, not every queued notice for each permit.
     env.DB.prepare(
       `UPDATE mini_permits SET reserved_for='any',notice_id=NULL,updated_at=?1 WHERE id IN (
         SELECT p.id FROM mini_permits p LEFT JOIN activities a ON a.id=substr(p.reserved_for,7)
@@ -1130,7 +1200,7 @@ export async function sweepPermits(env: ApiBindings, now: number) {
             WHERE w.activity_id=a.id AND w.ran_at IS NOT NULL AND w.notified_at IS NULL)
           AND NOT EXISTS(SELECT 1 FROM notifications n
             WHERE n.dedupe_key>=p.reserved_for||':'||p.user_id||':' AND n.dedupe_key<p.reserved_for||':'||p.user_id||';'
-              AND n.status='queued')
+              AND +n.status='queued')
         LIMIT ${JUDGE_SWEEP})`,
     ).bind(now),
     env.DB.prepare(

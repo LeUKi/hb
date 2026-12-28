@@ -272,6 +272,7 @@ describe("判定记录", () => {
       paid: "0.30",
       pending: "0.00",
       failed: 1,
+      wakes: 0,
     });
     // 参与名单 · 挑战 reads the same table: the same people, publicly.
     const challengers = await get<JudgeChallengerList>(

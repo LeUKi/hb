@@ -90,11 +90,12 @@ async function tell(
   const statements = [
     // What an earlier wake had for them and nobody was asked to send: this
     // takes its place. One a permit is held for (or went by) is left.
+    // `+`: by each one's keys, not every queued notice of the site for each.
     env.DB.prepare(
       `UPDATE notifications SET status='skipped',reason='replaced',updated_at=?4 WHERE id IN (
          SELECT o.id FROM json_each(?1) j CROSS JOIN notifications o
            ON o.dedupe_key>='judge:'||?2||':'||j.value||':' AND o.dedupe_key<'judge:'||?2||':'||j.value||';'
-         WHERE o.status='queued' AND o.dedupe_key<>'judge:'||?2||':'||j.value||':'||?3
+         WHERE +o.status='queued' AND o.dedupe_key<>'judge:'||?2||':'||j.value||':'||?3
            AND NOT EXISTS(SELECT 1 FROM mini_permits p WHERE p.notice_id=o.id AND p.state<>'ready'))`,
     ).bind(
       JSON.stringify(notices.map(({ userId }) => userId)),

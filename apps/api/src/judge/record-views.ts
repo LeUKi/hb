@@ -827,7 +827,7 @@ export async function judgeRecordFacts(
   authorId: string,
 ): Promise<JudgeRecordFacts> {
   await ownedCode(env, activityId, authorId);
-  const [people, failed, pending] = await Promise.all([
+  const [people, runs, pending] = await Promise.all([
     env.DB.prepare(
       `SELECT COUNT(*) AS people, COALESCE(SUM(judged), 0) AS judged,
         COALESCE(SUM(claimed), 0) AS claimedPeople,
@@ -846,10 +846,11 @@ export async function judgeRecordFacts(
     env.DB.prepare(
       // And the 到点执行 that failed, if one did: a row under 出错 too.
       `SELECT (SELECT COUNT(*) FROM code_failures WHERE activity_id = ?1)
-        + (SELECT COUNT(*) FROM judge_wakes WHERE activity_id = ?1 AND failure IS NOT NULL) AS count`,
+        + (SELECT COUNT(*) FROM judge_wakes WHERE activity_id = ?1 AND failure IS NOT NULL) AS failed,
+        (SELECT COUNT(*) FROM judge_wakes WHERE activity_id = ?1 AND ran_at IS NOT NULL) AS wakes`,
     )
       .bind(activityId)
-      .first<number>("count"),
+      .first<{ failed: number; wakes: number }>(),
     // Protocol 5: everyone's pending together.
     env.DB.prepare(
       "SELECT pending_minor FROM activity_code WHERE activity_id = ? AND protocol >= 5",
@@ -864,6 +865,7 @@ export async function judgeRecordFacts(
     paid: formatAmount(people?.paid ?? 0),
     ...(people?.self ? { selfClaimed: true as const } : {}),
     ...(pending !== null ? { pending: formatAmount(pending) } : {}),
-    failed: failed ?? 0,
+    failed: runs?.failed ?? 0,
+    wakes: runs?.wakes ?? 0,
   };
 }

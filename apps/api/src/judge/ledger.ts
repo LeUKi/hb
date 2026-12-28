@@ -95,8 +95,10 @@ export async function ownPart(
 
 /**
  * Their own part as they see it (§3.4, §4.1): pending, settled, their view
- * — never the code's own state. Null before their first judgment, or on a
- * 红包 before protocol 5.
+ * — never the code's own state — and what a 到点执行 has told them since they
+ * last submitted (docs/judge-wake-design.md §3), told apart by the place in
+ * the line, as both may have the same time. Null before their first judgment,
+ * or on a 红包 before protocol 5.
  */
 export async function ownStanding(
   env: ApiBindings,
@@ -105,7 +107,12 @@ export async function ownStanding(
 ) {
   const row = await env.DB.prepare(
     `SELECT p.pending_minor AS pending, p.settled_at AS settledAt, p.own_view_ciphertext AS ownView,
-      p.link AS link
+      p.link AS link,
+      (SELECT m.message FROM judge_wake_moves m JOIN judge_wakes w ON w.activity_id = m.activity_id AND w.n = m.n
+        WHERE m.activity_id = p.activity_id AND m.user_id = p.user_id AND m.message IS NOT NULL
+          AND w.judged_before > (SELECT j.sequence FROM code_judgments j
+            WHERE j.activity_id = p.activity_id AND j.user_id = p.user_id AND j.attempt = p.judged - 1)
+        ORDER BY m.n DESC LIMIT 1) AS said
       FROM code_judge_people p JOIN activity_code c ON c.activity_id = p.activity_id AND c.protocol >= 5
       WHERE p.activity_id = ? AND p.user_id = ?`,
   )
@@ -115,6 +122,7 @@ export async function ownStanding(
       settledAt: number | null;
       ownView: string | null;
       link: string | null;
+      said: string | null;
     }>();
   if (!row) return null;
   return {
@@ -122,6 +130,7 @@ export async function ownStanding(
     settled: row.settledAt !== null,
     view: await ownViewOf(env, activityId, userId, row.ownView),
     link: row.link,
+    ...(row.said !== null ? { said: row.said } : {}),
   };
 }
 

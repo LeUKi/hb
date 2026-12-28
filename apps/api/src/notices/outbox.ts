@@ -29,6 +29,7 @@ import {
 import {
   endSquareWaits,
   type MiniText,
+  practisesHere,
   readMiniSettings,
   sendByMini,
   sweepPermits,
@@ -125,6 +126,26 @@ export async function enqueue(
       ...(delaySeconds ? { delaySeconds } : {}),
     })),
   );
+}
+
+/** Each on the queue anew, for when its turn comes; false: none was put on. */
+async function putOff(
+  env: ApiBindings,
+  waits: { id: string; delay: number }[],
+) {
+  if (!waits.length) return true;
+  if (!env.NOTICE_QUEUE) return false;
+  try {
+    await env.NOTICE_QUEUE.sendBatch(
+      waits.map(({ id, delay }) => ({
+        body: { type: "notice.send", id } satisfies NoticeQueueMessage,
+        delaySeconds: delay,
+      })),
+    );
+    return true;
+  } catch {
+    return false;
+  }
 }
 
 /**
@@ -394,7 +415,8 @@ const MINI_AT_ONCE = 5;
  * again later, leaves it to the mail, or, for one that is never mailed,
  * ended there (`none`: 测试页's; `failed`: a reminder they asked for, and
  * see on /notifications that it did not reach them). A kind turned off by
- * them, or 微通知 turned off, is left as it was.
+ * them, or 微通知 turned off, is left as it was. Whoever Stage may not
+ * write to is told by one to practise with alone, which reaches nobody.
  */
 async function byMini(env: ApiBindings, rows: Row[], fetcher: typeof fetch) {
   const told = new Map<string, "sent" | "again" | "mail" | "none" | "failed">();
@@ -412,10 +434,11 @@ async function byMini(env: ApiBindings, rows: Row[], fetcher: typeof fetch) {
       told.set(row.id, "again");
       return;
     }
+    const practice = !test && Boolean(allowed && !allowed.has(row.external_id));
     if (
       !test &&
       ((isNoticeCategory(row.kind) && row.enabled === 0) ||
-        (allowed && !allowed.has(row.external_id)))
+        (practice && !practisesHere(env)))
     )
       return;
     const on =
@@ -434,6 +457,7 @@ async function byMini(env: ApiBindings, rows: Row[], fetcher: typeof fetch) {
           mini,
           last: row.attempts >= (mailed ? MINI_TRIES : NOTICE_MAX_ATTEMPTS - 1),
           heldOnly: !on,
+          practice,
         },
         fetcher,
       );
@@ -566,6 +590,8 @@ export async function handleNoticeBatch(
     if ("skip" in decision) finish(decision.id, "skipped", decision.skip);
 
   const retries: { id: string; delay: number }[] = [];
+  /** Not tried, their turn yet to come: put on the queue anew. */
+  const waits: { id: string; delay: number }[] = [];
   for (const row of rows) {
     const done = told.get(row.id);
     if (done === "sent") finish(row.id, "sent", null, Date.now(), "mini");
@@ -674,7 +700,7 @@ export async function handleNoticeBatch(
       if ("due" in outcome) {
         // Not tried, so no try counted: back on the queue when it is due.
         later.push({ id: outcome.id, due: outcome.due });
-        retries.push({ id: outcome.id, delay: delayUntil(outcome.due) });
+        waits.push({ id: outcome.id, delay: delayUntil(outcome.due) });
         continue;
       }
       const tried = (attempts.get(outcome.id) ?? 0) + 1;
@@ -716,6 +742,10 @@ export async function handleNoticeBatch(
       message.retry({ delaySeconds: 60 });
     return;
   }
+  // As messages of their own, this one done with: retried, a mail behind
+  // many others would use up the queue's tries by waiting alone, and then
+  // wait for the cron (sweepNotices).
+  if (!(await putOff(env, waits))) retries.push(...waits);
   const retried = new Map(retries.map((retry) => [retry.id, retry.delay]));
   for (const row of rows) {
     const message = messages.get(row.id);
