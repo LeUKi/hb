@@ -55,6 +55,11 @@ export type JudgeDeclarations = {
   setup?: boolean;
   /** It exports explain(params, hongbao) (§3.3); absent before it was read. */
   explain?: boolean;
+  /**
+   * It exports wake(input, tools) (docs/judge-wake-design.md §1): only then
+   * does the wakeAt it writes count; absent before it was read.
+   */
+  wake?: boolean;
 };
 
 /**
@@ -84,6 +89,11 @@ export const JUDGE_LIMITS = {
   stateBytes: 64 * 1024,
   /** Deployed versions a draft keeps (§5 换回). */
   versions: 10,
+  /** wake()'s others (docs/judge-wake-design.md §1), and one's message. */
+  wakeOthers: 500,
+  wakeMessageCharacters: 200,
+  /** 微通知 a 判定器 may ask a newcomer to set aside. */
+  notices: 20,
 } as const;
 
 const characters = (value: string) => Array.from(value).length;
@@ -596,6 +606,19 @@ const triedHongbaoSchema = z.strictObject({
       host: z.string().min(1).max(200),
     })
     .optional(),
+  /**
+   * When it opens and ends, for hongbao.openedAt and endsAt
+   * (docs/judge-wake-design.md §7), as filled in rather than as counted, so
+   * the same form asks the same: `opensAt` absent for 现在, the deadline a
+   * time or so long after opening (ms). Absent from an older page: 7 days.
+   */
+  opensAt: z.number().int().positive().max(Number.MAX_SAFE_INTEGER).optional(),
+  deadline: z
+    .union([
+      z.strictObject({ at: z.number().int().positive() }),
+      z.strictObject({ after: z.number().int().positive() }),
+    ])
+    .optional(),
 });
 
 /** check(params, hongbao) on a version (docs/judge-square-design.md §3). */
@@ -727,6 +750,48 @@ export type PublicJudge = {
   announcements?: { total: number; latest: JudgeAnnouncement[] };
   /** Its code ended the 红包 (docs/judge-page-design.md §2 end). */
   endedByCode?: true;
+  /**
+   * 封票 (docs/judge-wake-design.md §5): until it ends not even its sender
+   * sees what anyone submitted.
+   */
+  sealed?: true;
+  /** When wake() runs next (§2), while one is waiting. */
+  wakeAt?: string;
+  /**
+   * 微通知 a newcomer sets aside with their first submission (§4); absent
+   * for none, and while 微通知 or this kind is off.
+   */
+  notices?: number;
+};
+
+/**
+ * 参与名单 (docs/judge-wake-design.md §6): everyone judged, by when they
+ * first were, for the 附带网页 (hb.people()). `id` is submission.user.id.
+ */
+export type JudgeRosterPerson = {
+  id: number;
+  name: string;
+  avatar: string | null;
+};
+export type JudgePeoplePage = {
+  items: JudgeRosterPerson[];
+  /** For ?after=: where this page ends; the same given back when empty. */
+  cursor: number;
+  /** More after it now. */
+  more: boolean;
+};
+export const JUDGE_PEOPLE_PAGE = 500;
+
+/**
+ * 409 JUDGE_NOTICES (docs/judge-wake-design.md §4), beside `error`: how
+ * many 微通知 this 红包 asks them to set aside, how many of theirs may be
+ * (7 days left or more, those already set aside for it among them), and
+ * how many are missing.
+ */
+export type JudgeNoticesNeeded = {
+  need: number;
+  usable: number;
+  missing: number;
 };
 
 /**
@@ -772,9 +837,17 @@ export type JudgeChallengerList = {
 
 /** 我的提交 (05 §3): one of the viewer's own judged submissions. */
 export type MyJudgment = {
-  /** 第 N 次, from 1: theirs, or (by) the other person's. */
+  /**
+   * 第 N 次, from 1: theirs, or (by) the other person's, or (wake) which
+   * 到点执行.
+   */
   attempt: number;
   at: string;
+  /**
+   * 到点执行 (docs/judge-wake-design.md §3): no one's submission; message
+   * is what it told them.
+   */
+  wake?: true;
   /**
    * 我的记录, protocol 5 (docs/multi-prize-design.md §4.1): someone else's
    * judgment that moved them (others), whose; message is what it told them.
@@ -864,7 +937,8 @@ export type JudgeRecordRow =
       user: JudgeRecordPerson;
       /** 第 N 次, from 1. */
       attempt: number;
-      input: string;
+      /** Absent while its 红包 is 封票 and has not ended (judge-wake §5). */
+      input?: string;
       claimed: boolean;
       /** Paid, as "0.50"; what the 判定器 gave when it was pulled in. */
       amount?: string;
@@ -894,6 +968,30 @@ export type JudgeRecordRow =
       amount?: string;
       /** What it told the one whose record this is. */
       message?: string;
+    }
+  | {
+      /**
+       * 到点执行 (docs/judge-wake-design.md §3): no one's submission. In
+       * one person's record `moved`, `amount` and `message` are theirs and
+       * `others` is absent.
+       */
+      kind: "wake";
+      at: string;
+      /** Which, from 1, and when it was due. */
+      n: number;
+      dueAt: string;
+      /** How many people's amount it moved, and how many it told by 微通知. */
+      people: number;
+      notified: number;
+      /** The first ten it moved, in the code's order. */
+      others?: JudgeRecordOther[];
+      moved?: { added: string; pending: string; settled: boolean };
+      amount?: string;
+      message?: string;
+      ends?: true;
+      /** It failed, which paused the 红包: nothing of it counted. */
+      failure?: CodeFailure["kind"];
+      detail?: string;
     }
   | {
       kind: "failed";

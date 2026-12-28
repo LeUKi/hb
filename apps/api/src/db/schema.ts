@@ -2626,6 +2626,17 @@ export const activityCode = sqliteTable(
      * then) and the rest went back; null while open or settling.
      */
     settledAt: integer("settled_at"),
+    /**
+     * 封票 (docs/judge-wake-design.md §5): its version's meta.sealed, set
+     * at opening and fixed from then; until it ends not even its sender
+     * sees what anyone submitted.
+     */
+    sealed: integer("sealed", { mode: "boolean" }).notNull().default(false),
+    /**
+     * 微通知 a newcomer sets aside with their first submission (§4), as
+     * setup() or the last wake() that said so has it.
+     */
+    notices: integer("notices").notNull().default(0),
   },
   (table) => [
     // 判定器广场 (judge-square §8): the 红包 each 判定器 and version opened.
@@ -2785,6 +2796,11 @@ export const codeJudgments = sqliteTable(
     index("code_judgments_claimed_idx")
       .on(table.activityId, table.sequence)
       .where(sql`${table.ok} = 1`),
+    // 参与名单 and wake()'s players (docs/judge-wake-design.md §1, §6):
+    // everyone judged, by when they first were.
+    index("code_judgments_first_idx")
+      .on(table.activityId, table.sequence, table.userId)
+      .where(sql`${table.attempt} = 0`),
     // 我的记录: one person's judgments, newest first, a page at a time
     // (sweep 2026-11-21).
     index("code_judgments_user_time_idx").on(
@@ -2983,6 +2999,136 @@ export const codeJudgmentMoves = sqliteTable(
         AND typeof(${table.beforeMinor}) = 'integer' AND ${table.beforeMinor} >= 0
         AND typeof(${table.afterMinor}) = 'integer' AND ${table.afterMinor} >= 0
         AND (${table.message} IS NULL OR (${table.position} > 0 AND length(${table.message}) BETWEEN 1 AND 100))
+        AND typeof(${table.createdAt}) = 'integer'`,
+    ),
+  ],
+);
+
+/**
+ * 到点执行 (docs/judge-wake-design.md §2): the nth wake() of a protocol 5
+ * 红包, waiting for its time while ran_at is null (one at most) and then as
+ * it ran. Its guards (0099) are code_judgments': open, not ended, paused or
+ * stopped, once written never changed. One still waiting as its 红包 ends
+ * is deleted, unless it failed.
+ */
+export const judgeWakes = sqliteTable(
+  "judge_wakes",
+  {
+    activityId: text("activity_id")
+      .notNull()
+      .references(() => activities.id),
+    /** Which, from 1. */
+    n: integer("n").notNull(),
+    /** When it runs, as the site took what the code asked (§2.1). */
+    dueAt: integer("due_at").notNull(),
+    createdAt: integer("created_at").notNull(),
+    /** Its 超时 so far (§2.4), and the last thing that went wrong. */
+    tries: integer("tries").notNull().default(0),
+    /** Why it failed, as code_failures has it; set as it paused the 红包. */
+    failure: text("failure", {
+      enum: ["threw", "timeout", "invalid", "memory"],
+    }),
+    failureDetail: text("failure_detail"),
+    /** WakeInput.now; null while it waits. */
+    ranAt: integer("ran_at"),
+    /** Judgments before it, for replaying it in its place. */
+    judgedBefore: integer("judged_before"),
+    /** The 红包's title then. */
+    title: text("title"),
+    /** The state it set, if it set one (encrypted JSON). */
+    stateCiphertext: text("state_ciphertext"),
+    /** The view it wrote, as code_judgments.view has it. */
+    view: text("view"),
+    /** wakeAt and notices as it wrote them; null when it wrote none. */
+    wakeAt: integer("wake_at"),
+    notices: integer("notices"),
+    /** It ended the 红包 (end). */
+    ends: integer("ends", { mode: "boolean" }).notNull().default(false),
+    /** Its 微通知 are written (§4), or it had none to write. */
+    notifiedAt: integer("notified_at"),
+  },
+  (table) => [
+    primaryKey({ columns: [table.activityId, table.n] }),
+    uniqueIndex("judge_wakes_waiting_unique")
+      .on(table.activityId)
+      .where(sql`${table.ranAt} IS NULL`),
+    // The five-minute sweep: those due and not run (§2.5); one whose 红包
+    // ended first is deleted by it.
+    index("judge_wakes_due_idx")
+      .on(table.dueAt, table.activityId)
+      .where(sql`${table.ranAt} IS NULL AND ${table.failure} IS NULL`),
+    // And those run whose 微通知 are not written.
+    index("judge_wakes_untold_idx")
+      .on(table.ranAt, table.activityId)
+      .where(sql`${table.ranAt} IS NOT NULL AND ${table.notifiedAt} IS NULL`),
+    index("judge_wakes_ends_idx")
+      .on(table.activityId)
+      .where(sql`${table.ends} = 1`),
+    check(
+      "judge_wakes_shape",
+      sql`typeof(${table.n}) = 'integer' AND ${table.n} >= 1
+        AND typeof(${table.dueAt}) = 'integer' AND typeof(${table.createdAt}) = 'integer' AND ${table.dueAt} > ${table.createdAt}
+        AND typeof(${table.tries}) = 'integer' AND ${table.tries} >= 0
+        AND ((${table.failure} IS NULL) = (${table.failureDetail} IS NULL))
+        AND ${table.ends} IN (0, 1)
+        AND (${table.wakeAt} IS NULL OR typeof(${table.wakeAt}) = 'integer')
+        AND (${table.notices} IS NULL OR (typeof(${table.notices}) = 'integer' AND ${table.notices} BETWEEN 0 AND 20))
+        AND ((${table.ranAt} IS NULL AND ${table.judgedBefore} IS NULL AND ${table.title} IS NULL AND ${table.stateCiphertext} IS NULL
+            AND ${table.view} IS NULL AND ${table.wakeAt} IS NULL AND ${table.notices} IS NULL AND ${table.ends} = 0 AND ${table.notifiedAt} IS NULL)
+          OR (typeof(${table.ranAt}) = 'integer' AND ${table.ranAt} >= ${table.dueAt} AND ${table.failure} IS NULL
+            AND typeof(${table.judgedBefore}) = 'integer' AND ${table.judgedBefore} >= 0 AND ${table.title} IS NOT NULL
+            AND (${table.notifiedAt} IS NULL OR typeof(${table.notifiedAt}) = 'integer')))`,
+    ),
+  ],
+);
+
+/**
+ * One person a 到点执行 moved or spoke to (WakeOther), as
+ * code_judgment_moves has them for a judgment. The numbers follow the pool
+ * and never below 0: before and after are what they had.
+ */
+export const judgeWakeMoves = sqliteTable(
+  "judge_wake_moves",
+  {
+    activityId: text("activity_id")
+      .notNull()
+      .references(() => activities.id),
+    n: integer("n").notNull(),
+    /** Its place among others, from 0. */
+    position: integer("position").notNull(),
+    userId: text("user_id")
+      .notNull()
+      .references(() => users.id),
+    addMinor: integer("add_minor").notNull(),
+    beforeMinor: integer("before_minor").notNull(),
+    afterMinor: integer("after_minor").notNull(),
+    message: text("message"),
+    /** To be told by 微通知, if they have one set aside for it (§4). */
+    notify: integer("notify", { mode: "boolean" }).notNull().default(false),
+    /** The wake's ran_at. */
+    createdAt: integer("created_at").notNull(),
+  },
+  (table) => [
+    primaryKey({ columns: [table.activityId, table.n, table.position] }),
+    foreignKey({
+      name: "judge_wake_moves_wake_fk",
+      columns: [table.activityId, table.n],
+      foreignColumns: [judgeWakes.activityId, judgeWakes.n],
+    }),
+    // 我的记录 and the last thing it told them: one person's, newest first.
+    uniqueIndex("judge_wake_moves_person_unique").on(
+      table.activityId,
+      table.userId,
+      table.n,
+    ),
+    check(
+      "judge_wake_moves_shape",
+      sql`typeof(${table.position}) = 'integer' AND ${table.position} BETWEEN 0 AND 499
+        AND typeof(${table.addMinor}) = 'integer'
+        AND typeof(${table.beforeMinor}) = 'integer' AND ${table.beforeMinor} >= 0
+        AND typeof(${table.afterMinor}) = 'integer' AND ${table.afterMinor} >= 0
+        AND (${table.message} IS NULL OR length(${table.message}) BETWEEN 1 AND 200)
+        AND ${table.notify} IN (0, 1) AND (${table.notify} = 0 OR ${table.message} IS NOT NULL)
         AND typeof(${table.createdAt}) = 'integer'`,
     ),
   ],

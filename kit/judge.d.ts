@@ -5,7 +5,8 @@
  * 规则见 hb 仓库的 docs/programmable-hongbao-design.md 第 4 节，联网见第 9 节，
  * 参数（meta、params、hongbao、check）见 docs/judge-square-design.md 第 3、4 节，
  * 公开数据（view、announce、end、setup）见 docs/judge-page-design.md 第 2 节，
- * 待结算和结算（add、settle、player、others）见 docs/multi-prize-design.md 第 3 节。
+ * 待结算和结算（add、settle、player、others）见 docs/multi-prize-design.md 第 3 节，
+ * 到点执行、微通知和封票（wake、notices、sealed）见 docs/judge-wake-design.md。
  *
  * 一句话规则：每个人在一个红包里最后只结算一次。每次判定，判定器说给他加或减多少；
  * 判定器说“结算”，或者红包结束，他那时的待结算一次发给他。没有份数，只有总奖池。
@@ -326,6 +327,8 @@ export type TableColumn = {
   | { type: "text"; minLength?: number; maxLength?: number }
   | { type: "integer"; min?: number; max?: number; step?: number }
   | { type: "money"; min?: number; max?: number }
+  /** 时间：毫秒，精确到分钟；一张表最多一列。先后、早晚由 check() 查 */
+  | { type: "time" }
 );
 
 /**
@@ -344,6 +347,10 @@ export type ParamDeclaration = ParamBase &
         default?: number;
       }
     | { type: "money"; min?: number; max?: number; default?: number }
+    | {
+        /** 时间：毫秒，精确到分钟；表单上按设备的时区选。没有默认值，早晚由 check() 查 */
+        type: "time";
+      }
     | { type: "switch"; default?: boolean }
     | {
         type: "choice";
@@ -376,6 +383,7 @@ export type ParamDeclaration = ParamBase &
         minRows?: number;
         /** 最多 100 */
         maxRows?: number;
+        /** 默认的几行；格子可以是 null，留给发红包的人填（必填的列也行，开放时才要求填满） */
         default?: Record<string, string | number | null>[];
       }
     | {
@@ -470,6 +478,12 @@ export interface Meta {
    * 不变；加没加过注，不能影响一个人能不能领、领多少。不写就不能加注。
    */
   raise?: true;
+  /**
+   * 封票，写 true：红包结束以前，连红包作者也看不到大家提交了什么（只看得到谁、什么
+   * 时候），所以作者自己也能下场。开放以后不变，所有人都看得到这一句。这时 page
+   * 必须是写死的网址，不能联网（network），也不能提前结束红包（有别人玩过以后）。
+   */
+  sealed?: true;
 }
 
 /** check() 说的一个问题：哪个参数、错在哪（最多 100 个字）。 */
@@ -479,16 +493,30 @@ export interface ParamProblem {
 }
 
 /**
+ * check()、explain()、setup() 拿到的红包。填参数时 openedAt 是选好的开放时间，没选
+ * 就是现在；setup() 拿到的是真正开放的时间。
+ */
+export type OpeningHongbao = Pick<
+  Submission["hongbao"],
+  | "title"
+  | "total"
+  | "count"
+  | "minEach"
+  | "unit"
+  | "step"
+  | "points"
+  | "openedAt"
+  | "endsAt"
+>;
+
+/**
  * judge.js 可以导出 `check(params, hongbao)`：查单看每一项查不出来的，比如最小
  * 不能大于最大、题目至少要有一道。返回问题的数组，没问题返回 []。
  * 发红包的人填参数时在判定器里跑，Math.random() 每次都一样，不能联网。
  */
 export type Check = (
   params: Params,
-  hongbao: Pick<
-    Submission["hongbao"],
-    "title" | "total" | "count" | "minEach" | "unit" | "step" | "points"
-  >,
+  hongbao: OpeningHongbao,
 ) => ParamProblem[] | Promise<ParamProblem[]>;
 
 /**
@@ -500,10 +528,7 @@ export type Check = (
  */
 export type Explain = (
   params: Params,
-  hongbao: Pick<
-    Submission["hongbao"],
-    "title" | "total" | "count" | "minEach" | "unit" | "step" | "points"
-  >,
+  hongbao: OpeningHongbao,
 ) => Explanation | Promise<Explanation>;
 
 /** explain() 返回的。 */
@@ -517,20 +542,97 @@ export interface Explanation {
 }
 
 /**
- * 第四版：judge.js 可以导出 `setup(params, hongbao)`，开放时跑一次（算一次沙箱使用），
- * 返回最开始的 state 和公开数据；不导出就是 state 为 null、没有公开数据。
+ * 没有提交的人时的工具（setup()、wake()）：没有 userRandom，random 来自红包的种子。
+ */
+export type SetupTools = Omit<Tools, "userRandom">;
+
+/** setup() 返回的，都可以不写。 */
+export interface SetupAnswer {
+  state?: Json;
+  view?: View | null;
+  /**
+   * 第五版：什么时候跑 wake()（毫秒）。同时只有一次等着；离现在不到 1 分钟的 1 分钟后
+   * 跑，晚于截止前 1 分钟的在截止前 1 分钟跑。写了就要导出 wake
+   */
+  wakeAt?: number | null;
+  /**
+   * 第五版：新来的人要先预留几条微通知，0–20，不写是 0。第一次提交时网站问他，不够就让他去
+   * 小程序增加，够了才判定。wake() 里 notify 的人每次用 1 条
+   */
+  notices?: number;
+}
+
+/**
+ * 第四版：judge.js 可以导出 `setup(params, hongbao, tools)`，开放时跑一次（算一次沙箱
+ * 使用），返回最开始的 state 和公开数据；不导出就是 state 为 null、没有公开数据。
  * Math.random() 来自开放时封存的种子，结束后能重放核对；不能联网。出错红包就开放不了。
  */
 export type Setup = (
   params: Params,
-  hongbao: Pick<
-    Submission["hongbao"],
-    "title" | "total" | "count" | "minEach" | "unit" | "step" | "points"
-  >,
-) =>
-  | { state?: Json; view?: View | null }
-  | undefined
-  | Promise<{ state?: Json; view?: View | null } | undefined>;
+  hongbao: OpeningHongbao,
+  tools: SetupTools,
+) => SetupAnswer | undefined | Promise<SetupAnswer | undefined>;
+
+/** wake() 收到的第一个参数。 */
+export interface WakeInput {
+  /** 代码上次存的，同 submission.state */
+  state: Json;
+  params: Params;
+  /** 真正开始跑的时间，可能比定的时间晚（网站停过机）；Date.now()、new Date() 都是它 */
+  now: number;
+  /** 同 submission.hongbao */
+  hongbao: Submission["hongbao"];
+  /** 判定过、还没结算的人，按第一次被判定的先后 */
+  players: WakePlayer[];
+}
+
+export interface WakePlayer {
+  /** 同 submission.user.id */
+  id: number;
+  username: string;
+  /** 待结算（分） */
+  pending: number;
+  /** 判定器给他存的，同 submission.player.state */
+  state: Json;
+}
+
+/** wake() 里给一个人的。 */
+export interface WakeOther {
+  /** players 里的 id，每人最多一项 */
+  id: number;
+  /** 给他加多少，整数（分），可以是负数 */
+  add?: number;
+  /** 给他看的一句话，纯文字，最多 200 个字 */
+  message?: string;
+  /** true：把 message 用微通知私信发给他，用掉他给这个红包预留的 1 条；没有预留的不发 */
+  notify?: boolean;
+}
+
+/** wake() 返回的，都可以不写。 */
+export interface WakeAnswer {
+  /** 同 Verdict.state */
+  state?: Json;
+  /** 同 Verdict.view */
+  view?: View | null;
+  /** 最多 500 项 */
+  others?: WakeOther[];
+  /** 下一次什么时候跑，规则同 setup()；不写或 null：没有下一次 */
+  wakeAt?: number | null;
+  /** 以后新来的人要预留几条微通知；不写不变 */
+  notices?: number;
+  /** 同 Verdict.end */
+  end?: boolean;
+}
+
+/**
+ * 第五版：judge.js 可以导出 `wake(input, tools)`，到了 wakeAt 网站跑一次（算一次沙箱
+ * 使用），没有提交的人。一次最多 200 ms CPU；不能联网。Math.random() 来自红包的种子和
+ * 第几次，能重放。抛错或返回值不合格，红包马上暂停。
+ */
+export type Wake = (
+  input: WakeInput,
+  tools: SetupTools,
+) => WakeAnswer | Promise<WakeAnswer>;
 
 /**
  * 联网：judge.js 导出 network，列出能请求的地址前缀，最多 3 个；不导出就不联网。
@@ -683,7 +785,7 @@ export interface SingleTest extends TestBase {
  * 一步步往下传。已经结算的人、或者红包结束了还要提交，这一步算不通过。
  */
 export interface StepsTest extends TestBase {
-  steps: TestStep[];
+  steps: (TestStep | WakeStep)[];
   input?: never;
   user?: never;
   expect?: never;
@@ -706,6 +808,41 @@ export interface TestStep {
   /** 这一步的请求拿到的返回，最多 3 个 */
   fetch?: FetchAnswer[];
   expect: TestExpect;
+}
+
+/** 第五版：到点执行一次（wake()），跑正在等的那一次；没有在等的，这一步不通过。 */
+export interface WakeStep {
+  wake: true;
+  /**
+   * 真正跑的时间，默认就是定的时间；不能更早。写晚一些能试网站停机以后的样子。
+   * 一次提交的时间已经到了定的时间，就要先写这一步
+   */
+  at?: TestTime;
+  /** 同 TestStep.raise */
+  raise?: number;
+  expect: WakeExpect;
+  who?: never;
+  input?: never;
+}
+
+/** 到点执行的期望：写了才比。 */
+export interface WakeExpect {
+  /** 整份比 */
+  state?: Json;
+  /** 只比写了的键 */
+  stateIncludes?: { [key: string]: Json };
+  view?: View | null;
+  viewIncludes?: { summary?: string; data?: Json };
+  /** 这次以后红包结束了没有 */
+  end?: boolean;
+  /** 下一次的时间（处理过的，真正会跑的时间）；没有下一次写 null */
+  wakeAt?: TestTime | null;
+  /** 以后新来的人要预留几条 */
+  notices?: number;
+  /** 按名字：这些人这次以后的样子，message 是这次写给他的话（没写给他写 ""） */
+  people?: {
+    [name: string]: TestPart & { message?: string; notify?: boolean };
+  };
 }
 
 /** 第四版以前：拉进范围的原因：封顶、保底、最后一份，发完剩下的。 */
@@ -853,12 +990,35 @@ export interface JudgeRecords {
    * 第四版：开放时 setup() 的回答（导出了 setup 才有）：那时的时间和标题，
    * 写了才有 state、view
    */
-  setup?: { at: number; title: string; state?: Json; view?: View | null };
+  setup?: {
+    at: number;
+    title: string;
+    state?: Json;
+    view?: View | null;
+    /** 第五版：代码写的原样 */
+    wakeAt?: number | null;
+    notices?: number;
+  };
   /**
    * 加注（meta.raise，有人加过才有），按先后：什么时候、多少分。时间等于或晚于它的
    * 判定，总奖池里有这一笔
    */
   raises?: { at: number; amount: number }[];
+  /** 第五版：到点执行，按先后；没有跑过就没有 */
+  wakes?: {
+    /** 第几次，从 1 */
+    n: number;
+    /** 定的时间 */
+    dueAt: number;
+    /** WakeInput.now */
+    at: number;
+    /** 在几次判定以后 */
+    after: number;
+    /** 那时的红包标题 */
+    title: string;
+    /** 代码的回答，写了什么就有什么 */
+    answer: WakeAnswer;
+  }[];
   /** 按判定的先后 */
   judgments: {
     /** Submission.now */

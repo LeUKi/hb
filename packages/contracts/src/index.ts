@@ -6,6 +6,7 @@ import {
   type PublicClaimScope,
 } from "./claim-scope";
 import {
+  JUDGE_LIMITS,
   type JudgeAnnouncement,
   type JudgeNote,
   type JudgeSource,
@@ -1553,6 +1554,11 @@ export const claimActivitySchema = z.union([
      * sent from, for the code as submission.param.
      */
     link: z.string().regex(PAGE_LINK_PARAM).optional(),
+    /**
+     * 微通知 they agreed to set aside for this 红包 (docs/judge-wake-design.md
+     * §4), with their first submission; no part of what is submitted.
+     */
+    notices: z.number().int().min(1).max(JUDGE_LIMITS.notices).optional(),
     humanToken: humanTokenSchema,
   }),
 ]);
