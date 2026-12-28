@@ -758,6 +758,35 @@ test.describe("代码判定红包", () => {
     ).toBe(JSON.stringify([state.activity.id]));
   });
 
+  // Under 按奖池 there are no 份: what the first submission is, a game's
+  // move, takes none.
+  test("没有份数的红包，红包作者第一次参加：不说会占掉一份", async ({
+    page,
+  }) => {
+    await mockSession(page, author);
+    const state = await mockCodeHongbao(page);
+    state.activity = {
+      ...state.activity,
+      quantity: { mode: "pool", left: "1.00" },
+      reward: { mode: "code", totalAmount: "1.00" },
+    };
+    state.judge = { ...state.judge, protocol: 5, unclaimed: "1.00" };
+    await mockLive(page);
+    await mockSenderReads(page);
+    await openApp(page, path);
+    await seal(page).click();
+    await omniboxInput(page).fill("1A");
+    await page.keyboard.press("Enter");
+    const confirm = page.getByRole("dialog", { name: "参加自己的红包" });
+    await expect(confirm).toContainText(
+      "和别人一样由判定器判定；领到了的话，名单里显示「自领的屑」。",
+    );
+    await expect(confirm).not.toContainText("一份");
+    expect(state.submissions).toHaveLength(0);
+    await confirm.getByRole("button", { name: "参加" }).click();
+    await expect.poll(() => state.submissions.length).toBe(1);
+  });
+
   // §3 热点 (2026-11-01): the answer shows as it comes, not after 我的记录
   // is read again; read, the same row stays, once.
   test("判定结果一回来就显示，不等我的记录重读完；读到以后还是那一行", async ({
