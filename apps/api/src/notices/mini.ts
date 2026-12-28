@@ -330,7 +330,7 @@ export async function miniNoticesOf(
     userId ? (await setAside(env, userId, label, now, now)).reserved : 0;
   // With no more to be had, a line stays without its button (`on`) and says
   // so: an app out already draws nothing at all where there are no lines.
-  const full = count.ready >= MINI_PERMIT_LIMIT;
+  const full = count.ready >= MINI_PERMIT_MAX;
   if (place === "home" && settings.kinds.square) {
     // Pressed again, one more: each new 红包 uses one.
     const kept = await reserved("square");
@@ -347,15 +347,14 @@ export async function miniNoticesOf(
       });
   }
   if (place === "home") {
-    const most = full || count.free >= MINI_PERMIT_MAX;
     const title = `可用的微通知（${count.free} 条）`;
     say({
       for: { kind: "any" },
       reason: askReasons.any,
       title,
       button: "增加 1 条",
-      done: most ? `${title}。${fullWords(full ? "all" : "free")}` : "",
-      on: most,
+      done: full ? `${title}。${fullWords("all")}` : title,
+      on: full,
     });
   }
   if (place === "hongbao" && activity && activity.authorId !== userId) {
@@ -375,7 +374,7 @@ export async function miniNoticesOf(
           kept || !full
             ? "已预留 1 条微通知，开放时私信你"
             : count.free
-              ? `每人最多 ${MINI_PERMIT_LIMIT} 条微通知，已经加满了。想在开放时收到通知，请到红包站打开这个红包，用可用的条数预留。`
+              ? `每人最多 ${MINI_PERMIT_MAX} 条微通知，已经加满了。想在开放时收到通知，请到红包站打开这个红包，用可用的条数预留。`
               : fullWords("all"),
         on: kept || full,
       });
@@ -409,17 +408,11 @@ const aad = (userId: string) => `mini-permit:${userId}`;
 /** Longer than the 社区 gives (30 days): a date past this is cut to it. */
 const PERMIT_MS = 31 * 86_400_000;
 
-/**
- * The most one may keep, whatever for; of the free ones, MINI_PERMIT_MAX.
- */
-export const MINI_PERMIT_LIMIT = 2 * MINI_PERMIT_MAX;
-/** Said when they have the most: in all, for 红包广场, or of the free ones. */
-export const fullWords = (what: "all" | "square" | "free") =>
+/** Said when they have the most: in all, or for 红包广场. */
+export const fullWords = (what: "all" | "square") =>
   what === "square"
     ? `红包广场最多预留 ${MINI_SQUARE_MAX} 条，用掉一些后才能再加。`
-    : what === "all"
-      ? `每人最多 ${MINI_PERMIT_LIMIT} 条微通知，已经加满了，收到通知用掉一些后才能再增加。`
-      : `可用的最多 ${MINI_PERMIT_MAX} 条，已经加满了，用掉或预留一些后才能再增加。`;
+    : `每人最多 ${MINI_PERMIT_MAX} 条微通知，已经加满了，收到通知用掉一些后才能再增加。`;
 
 /**
  * Keeps what the 社区 gave the app when they agreed. The address must be
@@ -489,8 +482,8 @@ async function keep(
   permit: { hash: string; ciphertext: string; url: string; expiresAt: number },
   now: number,
 ) {
-  const { ready, free } = await permitCount(env, userId, now);
-  if (ready >= MINI_PERMIT_LIMIT)
+  const { ready } = await permitCount(env, userId, now);
+  if (ready >= MINI_PERMIT_MAX)
     throw new ActivityError(409, "PERMITS_FULL", fullWords("all"));
   if (
     what.kind === "square" &&
@@ -498,8 +491,6 @@ async function keep(
       MINI_SQUARE_MAX
   )
     throw new ActivityError(409, "PERMITS_FULL", fullWords("square"));
-  if (what.kind === "any" && free >= MINI_PERMIT_MAX)
-    throw new ActivityError(409, "PERMITS_FULL", fullWords("free"));
   const statements: D1PreparedStatement[] = [
     env.DB.prepare(
       `INSERT INTO mini_permits (id,user_id,token_hash,token_ciphertext,delivery_url,template,reserved_for,state,created_at,expires_at,updated_at)

@@ -6,6 +6,7 @@ import {
   emptyActivityInput,
   type LdcActivityInput,
   MINI_PERMIT_MAX,
+  MINI_SQUARE_MAX,
   type MiniExtras,
   type MiniHome,
   type MiniTestView,
@@ -141,6 +142,16 @@ const permit = (more: Record<string, unknown> = {}) => ({
   for: { kind: "any" },
   ...more,
 });
+
+/** That many 微通知 at once, as kept for `label`. */
+const fill = (userId: string, label: string, count: number) =>
+  env.DB.prepare(
+    `WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i+1 FROM n WHERE i<?3)
+     INSERT INTO mini_permits (id,user_id,token_hash,token_ciphertext,delivery_url,template,reserved_for,state,created_at,expires_at,updated_at)
+     SELECT 'mp_'||lower(hex(randomblob(16))),?1,lower(hex(randomblob(32))),'none','https://linux.do/mini-app-api/none','message',?2,'ready',?4,?4+2592000000,?4 FROM n`,
+  )
+    .bind(userId, label, count, Date.now())
+    .run();
 
 async function hongbao(extra: Partial<LdcActivityInput> = {}, open = true) {
   const saved = await createActivity(bindings, authorId, {
@@ -647,38 +658,44 @@ describe("the page that adds 微通知", () => {
     expect(await offered(fills)).toMatchObject([{ on: false }]);
   });
 
-  it("offers no more to one who has the most", async () => {
+  it("offers no more to one who has the most, for 红包广场 or in all", async () => {
     await settings(true);
-    const { externalId } = await person();
-    for (let n = 0; n < MINI_PERMIT_MAX; n++)
-      await page("for=any", externalId, permit());
-    expect((await page("for=any", externalId)).add).toMatchObject({
-      status: "可用 20 条",
+    const { id: userId, externalId } = await person();
+    await fill(userId, "any", 45);
+    // 可用 has no limit of its own: one more than now is asked for.
+    expect((await page("for=any&n=46", externalId)).add).toMatchObject({
+      status: "可用 45 条，还差 1 条",
+      missing: 1,
+      ask: { button: "增加 1 条" },
+    });
+    await fill(userId, "square", MINI_SQUARE_MAX);
+    // Why there is no button.
+    expect((await page("for=square&n=99", externalId)).add).toMatchObject({
+      status: "已预留 20 条，可用 45 条",
       missing: 0,
-      enough: "够了，可以关掉这一页了。",
-      // Why there is no button.
       lines: [
         expect.any(String),
         expect.any(String),
-        "可用的最多 20 条，已经加满了，用掉或预留一些后才能再增加。",
+        "红包广场最多预留 20 条，用掉一些后才能再加。",
       ],
       ask: null,
     });
-    for (let n = 0; n < MINI_PERMIT_MAX; n++)
-      await page("for=square", externalId, permit({ for: { kind: "square" } }));
-    expect((await page("for=square&n=20", externalId)).add).toMatchObject({
-      status: "已预留 20 条，可用 20 条",
+    await fill(userId, "any", MINI_PERMIT_MAX - MINI_SQUARE_MAX - 45);
+    const most =
+      "每人最多 500 条微通知，已经加满了，收到通知用掉一些后才能再增加。";
+    expect((await page("for=any", externalId)).add).toMatchObject({
+      status: "可用 480 条",
+      lines: [expect.any(String), expect.any(String), most],
       ask: null,
     });
     const id = await timed(24 * 28);
     await env.DB.prepare(
-      "UPDATE mini_permits SET expires_at=? WHERE reserved_for='any' AND user_id=(SELECT id FROM users WHERE external_id=?)",
+      "UPDATE mini_permits SET expires_at=? WHERE reserved_for='any' AND user_id=?",
     )
-      .bind(Date.now() + 5 * 86_400_000, externalId)
+      .bind(Date.now() + 5 * 86_400_000, userId)
       .run();
     expect((await page(`for=opening&id=${id}`, externalId)).add).toMatchObject({
-      status:
-        "每人最多 40 条微通知，已经加满了，收到通知用掉一些后才能再增加。",
+      status: most,
       missing: 0,
       ask: null,
     });
@@ -1582,103 +1599,63 @@ describe("a notice", () => {
     expect(await reserved(id)).toMatchObject({ reserved_for: "any" });
   });
 
-  it("is kept past the most one may keep free only for something named, and then to a limit", async () => {
+  it("is kept without a limit of its own while 可用, up to 20 for 红包广场, and in all to a guard", async () => {
     await settings(true);
-    // What is set aside takes nothing from how many may be free.
-    const keen = await person();
-    for (let index = 0; index < MINI_PERMIT_MAX; index += 1)
-      await give(keen.externalId, { for: { kind: "square" } });
-    await give(keen.externalId);
-    expect(await permitCount(bindings, keen.id)).toMatchObject({
-      ready: MINI_PERMIT_MAX + 1,
-      free: 1,
-    });
-    // 红包广场 has all it may, with room left for anything else.
-    const oneMore = () =>
-      call<MiniExtras>("/api/mini/permit?place=home", keen.externalId, {
-        json: permit({ for: { kind: "square" } }),
+    const { id, externalId } = await person();
+    const add = (kind: "any" | "square") =>
+      call<MiniExtras>("/api/mini/permit?place=home", externalId, {
+        json: permit({ for: { kind } }),
       });
-    const no = "红包广场最多预留 20 条，用掉一些后才能再加。";
-    expect(await oneMore()).toMatchObject({
-      status: 409,
-      body: { error: { code: "PERMITS_FULL", message: no } },
-    });
     const asks = async () =>
-      (await call<MiniExtras>("/api/mini/extras?place=home", keen.externalId))
-        .body.notices?.asks;
+      (await call<MiniExtras>("/api/mini/extras?place=home", externalId)).body
+        .notices?.asks;
+    const refused = (message: string) => ({
+      status: 409,
+      body: { error: { code: "PERMITS_FULL", message } },
+    });
+    await fill(id, "square", MINI_SQUARE_MAX);
+    // 红包广场 has all it may, with room left for anything else.
+    const no = "红包广场最多预留 20 条，用掉一些后才能再加。";
+    expect(await add("square")).toMatchObject(refused(no));
     expect(await asks()).toMatchObject([
-      { for: { kind: "square" }, done: expect.stringContaining(no), on: true },
+      {
+        for: { kind: "square" },
+        done: `红包广场有新红包时通知你（已预留 20 条）。${no}`,
+        on: true,
+      },
       { for: { kind: "any" }, on: false },
     ]);
+    await fill(id, "any", 30);
+    const kept = await add("any");
+    expect(kept.body.notices).toMatchObject({ ready: 51, free: 31 });
+    expect(kept.body.notices?.asks[1]).toMatchObject({ on: false });
     // More than that from before stay; the next goes once it is below.
-    await env.DB.prepare(
-      "UPDATE mini_permits SET reserved_for='square' WHERE user_id=?",
-    )
-      .bind(keen.id)
-      .run();
+    await fill(id, "square", 1);
     expect(await asks()).toMatchObject([
       { done: expect.stringContaining("（已预留 21 条）"), on: true },
       { on: false },
     ]);
     await env.DB.prepare(
-      "UPDATE mini_permits SET state='used' WHERE id IN (SELECT id FROM mini_permits WHERE user_id=? LIMIT 2)",
+      "UPDATE mini_permits SET state='used' WHERE id IN (SELECT id FROM mini_permits WHERE user_id=? AND reserved_for='square' LIMIT 2)",
     )
-      .bind(keen.id)
+      .bind(id)
       .run();
-    expect(await oneMore()).toMatchObject({ status: 200 });
-    const { id, externalId } = await person();
-    for (let index = 0; index < MINI_PERMIT_MAX; index += 1)
-      await give(externalId);
-    const path = "/api/mini/permit?place=home";
-    const full = {
-      status: 409,
-      body: { error: { code: "PERMITS_FULL" } },
-    };
-    expect(await call(path, externalId, { json: permit() })).toMatchObject(
-      full,
-    );
-    const square = permit({ for: { kind: "square" } });
-    const kept = await call<MiniExtras>(path, externalId, { json: square });
-    expect(kept.body.notices).toMatchObject({
-      ready: MINI_PERMIT_MAX + 1,
-      free: MINI_PERMIT_MAX,
-    });
-    // Free ones are not offered any more, and it says why.
-    expect(kept.body.notices?.asks).toMatchObject([
-      { for: { kind: "square" }, on: false },
+    expect(await add("square")).toMatchObject({ status: 200 });
+
+    const { ready } = await permitCount(bindings, id);
+    await fill(id, "any", MINI_PERMIT_MAX - ready);
+    const most =
+      "每人最多 500 条微通知，已经加满了，收到通知用掉一些后才能再增加。";
+    expect(await add("any")).toMatchObject(refused(most));
+    // The home keeps its lines, or the app would draw no 微通知 at all.
+    expect(await asks()).toMatchObject([
+      { for: { kind: "square" }, on: true },
       {
         for: { kind: "any" },
-        done: "可用的微通知（20 条）。可用的最多 20 条，已经加满了，用掉或预留一些后才能再增加。",
+        done: `可用的微通知（480 条）。${most}`,
         on: true,
       },
     ]);
-    for (let index = 1; index < MINI_PERMIT_MAX; index += 1)
-      await give(externalId, { for: { kind: "square" } });
-    const more = permit({ for: { kind: "square" } });
-    expect(await call(path, externalId, { json: more })).toMatchObject(full);
-    expect(await permitCount(bindings, id)).toMatchObject({
-      ready: 2 * MINI_PERMIT_MAX,
-    });
-    // The home keeps its lines, or the app would draw no 微通知 at all.
-    const home = await call<MiniExtras>(
-      "/api/mini/extras?place=home",
-      externalId,
-    );
-    expect(home.body.notices).toMatchObject({
-      ready: 40,
-      asks: [
-        {
-          for: { kind: "square" },
-          done: "红包广场有新红包时通知你（已预留 20 条）。红包广场最多预留 20 条，用掉一些后才能再加。",
-          on: true,
-        },
-        {
-          for: { kind: "any" },
-          done: "可用的微通知（20 条）。每人最多 40 条微通知，已经加满了，收到通知用掉一些后才能再增加。",
-          on: true,
-        },
-      ],
-    });
     // Nor is one asked for that would be turned away.
     const opening = await hongbao({}, false);
     await env.DB.prepare("UPDATE activities SET scheduled_open_at=? WHERE id=?")

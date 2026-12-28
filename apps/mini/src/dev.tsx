@@ -501,8 +501,8 @@ function extras(place: string): MiniExtras {
     notices: real
       ? null
       : {
-          ready: query.has("full") ? 40 : ready.length,
-          free: query.has("full") ? 10 : free.length,
+          ready: query.has("full") ? 500 : ready.length,
+          free: query.has("full") ? 480 : free.length,
           soonest: ready[0]?.expiresAt ?? null,
           // `&full`: the most one may keep, as 红包站 says it.
           asks:
@@ -513,7 +513,7 @@ function extras(place: string): MiniExtras {
                       { kind: "square" },
                       "",
                       "增加 1 条",
-                      "红包广场有新红包时通知你（已预留 30 条）",
+                      "红包广场有新红包时通知你（已预留 20 条）。红包广场最多预留 20 条，用掉一些后才能再加。",
                     ),
                     on: true,
                   },
@@ -522,7 +522,7 @@ function extras(place: string): MiniExtras {
                       { kind: "any" },
                       "",
                       "增加 1 条",
-                      "可用的微通知（10 条）。每人最多 40 条微通知，已经加满了，收到通知用掉一些后才能再增加。",
+                      "可用的微通知（480 条）。每人最多 500 条微通知，已经加满了，收到通知用掉一些后才能再增加。",
                     ),
                     on: true,
                   },

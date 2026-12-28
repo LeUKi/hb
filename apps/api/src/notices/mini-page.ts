@@ -19,7 +19,6 @@ import {
   drawUntil,
   fullWords,
   LAPSING_MS,
-  MINI_PERMIT_LIMIT,
   OPENING_ROOM_MS,
   permitCount,
   setAside,
@@ -33,9 +32,9 @@ const HOW_PRACTICE =
 const CLOSE = "可以关掉这一页了。";
 
 /** `n` as the address has it: that many set aside for it in all. */
-const wantedOf = (value: string | undefined) => {
+const wantedOf = (value: string | undefined, most: number) => {
   const n = /^\d{1,3}$/.test(value ?? "") ? Number(value) : 1;
-  return Math.min(Math.max(n, 1), MINI_PERMIT_MAX);
+  return Math.min(Math.max(n, 1), most);
 };
 
 export async function noticeAddOf(
@@ -80,13 +79,11 @@ export async function noticeAddOf(
     const missing = Math.max(0, wanted - kept - usable);
     const count = userId ? await permitCount(env, userId, now) : null;
     const full =
-      count && count.ready >= MINI_PERMIT_LIMIT
+      count && count.ready >= MINI_PERMIT_MAX
         ? fullWords("all")
         : target.kind === "square" && kept >= MINI_SQUARE_MAX
           ? fullWords("square")
-          : target.kind === "any" && free >= MINI_PERMIT_MAX
-            ? fullWords("free")
-            : null;
+          : null;
     if (full && missing) return none([told, STAYS], full);
     const status = [
       kept && `已预留 ${kept} 条`,
@@ -128,7 +125,7 @@ export async function noticeAddOf(
     return page(
       { kind: "any" },
       "你等的红包开放、红包广场有新红包、参加的开奖中奖时，社区会私信你，每次用 1 条。",
-      wantedOf(asked.n),
+      wantedOf(asked.n, MINI_PERMIT_MAX),
       { kept: 0, usable: free, free },
       `够了，${CLOSE}`,
     );
@@ -137,7 +134,7 @@ export async function noticeAddOf(
     const told = "红包广场有新红包时，社区会私信你，每个新红包用 1 条。";
     if (!settings.kinds.square)
       return none([told], "红包广场的通知现在没有开放。");
-    const wanted = wantedOf(asked.n);
+    const wanted = wantedOf(asked.n, MINI_SQUARE_MAX);
     const { reserved, free } = await stands("square");
     return page(
       { kind: "square" },

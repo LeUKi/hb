@@ -21,8 +21,11 @@ export const MINI_NOTICE_FOR_PARAM = "for";
 export const MINI_NOTICE_COUNT_PARAM = "n";
 /** The manifest's template: a title and a text, whatever they say. */
 export const MINI_NOTICE_TEMPLATE = "message";
-/** Permits one person may have waiting at once. */
-export const MINI_PERMIT_MAX = 20;
+/**
+ * Permits one person may have waiting at once, whatever for: a guard against
+ * abuse that nobody comes near. 可用 has no limit of its own.
+ */
+export const MINI_PERMIT_MAX = 500;
 /**
  * The most set aside for 红包广场: it takes one with every new 红包, and is
  * not to leave no room for anything else. Whoever has more keeps them.
