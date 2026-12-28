@@ -20,6 +20,7 @@ import {
   permitCount,
   poolOf,
   releasePermits,
+  reservePermits,
   spendSquare,
   sweepPermits,
 } from "../src/notices/mini";
@@ -553,31 +554,56 @@ describe("the page that adds 微通知", () => {
   it("waits for a draw they signed up for, and any 可用 will do for its result", async () => {
     await settings(true);
     const { id: userId, externalId } = await person();
-    const id = await hongbao({
-      allocation: "random",
-      money: {
-        mode: "timed_draw",
-        algorithm: "double_mean_v1",
-        totalAmount: "3.00",
-        count: 3,
-        participantLimit: null,
-        countdownSeconds: 86_400,
-        distributeFullPool: true,
-      },
-    });
-    const query = `for=draw&id=${id}`;
-    expect((await page(query, externalId)).add).toMatchObject({
+    const drawIn = (days: number) =>
+      hongbao({
+        allocation: "random",
+        money: {
+          mode: "timed_draw",
+          algorithm: "double_mean_v1",
+          totalAmount: "3.00",
+          count: 3,
+          participantLimit: null,
+          countdownSeconds: days * 86_400,
+          distributeFullPool: true,
+        },
+      });
+    const signUp = (id: string) =>
+      env.DB.prepare(
+        `INSERT INTO activity_registrations (id,activity_id,user_id,password_id,ordinal,recipient_id,registered_at)
+         SELECT ?1,?2,?3,p.id,1,'simulation:'||?4,?5 FROM activity_passwords p WHERE p.activity_id=?2`,
+      )
+        .bind(crypto.randomUUID(), id, userId, externalId, Date.now())
+        .run();
+    const soon = await drawIn(1);
+    expect((await page(`for=draw&id=${soon}`, externalId)).add).toMatchObject({
       status: "你还没有报名这个红包，先报名再来。",
       ask: null,
     });
-    await env.DB.prepare(
-      `INSERT INTO activity_registrations (id,activity_id,user_id,password_id,ordinal,recipient_id,registered_at)
-       SELECT ?1,?2,?3,p.id,1,'simulation:'||?4,?5 FROM activity_passwords p WHERE p.activity_id=?2`,
-    )
-      .bind(crypto.randomUUID(), id, userId, externalId, Date.now())
-      .run();
+    await signUp(soon);
+    expect((await page(`for=draw&id=${soon}`, externalId)).add).toMatchObject({
+      status: "还差 1 条",
+      ask: { for: { kind: "draw", id: soon } },
+    });
+    await page(
+      "for=any",
+      externalId,
+      permit({ expiresAt: Date.now() + 3 * 86_400_000 }),
+    );
+    expect((await page(`for=draw&id=${soon}`, externalId)).add).toMatchObject({
+      status: "可用 1 条",
+      enough: "中奖了会私信你，可以关掉这一页了。",
+      ask: null,
+    });
+    // It lapses before this one is drawn: one more, which does not.
+    const id = await drawIn(5);
+    await signUp(id);
+    const query = `for=draw&id=${id}`;
     const shown = await page(query, externalId);
     expect(shown.add).toMatchObject({
+      status: "还差 1 条",
+      lines: expect.arrayContaining([
+        "你已有的 1 条在开奖前就会过期，这次用不上。",
+      ]),
       missing: 1,
       ask: { for: { kind: "draw", id } },
     });
@@ -586,6 +612,12 @@ describe("the page that adds 微通知", () => {
     ).toMatchObject({
       status: "已预留 1 条",
       enough: "中奖了会私信你，可以关掉这一页了。",
+      ask: null,
+    });
+    const far = await drawIn(31);
+    await signUp(far);
+    expect((await page(`for=draw&id=${far}`, externalId)).add).toMatchObject({
+      status: expect.stringMatching(/^离开奖还有 30 天以上/),
       ask: null,
     });
   });
@@ -1176,6 +1208,27 @@ describe("a notice", () => {
     expect(await left(off.id)).toEqual([["any", 28]]);
   });
 
+  /** A run that ends with its permit held, and no word written of a post. */
+  async function stoppedBeforePost<T>(run: () => Promise<T>) {
+    const whole = bindings;
+    const DB = new Proxy(env.DB, {
+      get(db, name) {
+        if (name === "prepare")
+          return (sql: string) => {
+            if (sql.startsWith("UPDATE mini_permits SET params=?"))
+              throw new Error("stopped");
+            return db.prepare(sql);
+          };
+        const value = Reflect.get(db, name);
+        return typeof value === "function" ? value.bind(db) : value;
+      },
+    });
+    bindings = { ...whole, DB };
+    return run().finally(() => {
+      bindings = whole;
+    });
+  }
+
   it("still has its own after a run that stopped before the first post", async () => {
     await settings(true);
     for (const refused of [
@@ -1193,23 +1246,7 @@ describe("a notice", () => {
         expiresAt: inDays(5),
       });
       const { run } = await queued(id, activityId);
-      const whole = bindings;
-      const DB = new Proxy(env.DB, {
-        get(db, name) {
-          if (name === "prepare")
-            return (sql: string) => {
-              if (sql.startsWith("UPDATE mini_permits SET params=?"))
-                throw new Error("stopped");
-              return db.prepare(sql);
-            };
-          const value = Reflect.get(db, name);
-          return typeof value === "function" ? value.bind(db) : value;
-        },
-      });
-      bindings = { ...whole, DB };
-      const stopped = await run([]).finally(() => {
-        bindings = whole;
-      });
+      const stopped = await stoppedBeforePost(() => run([]));
       expect(stopped).toMatchObject({ posts: [], row: { status: "queued" } });
       expect(await left(id)).toEqual([["square", 28]]);
 
@@ -1250,6 +1287,62 @@ describe("a notice", () => {
       row: { status: "sent" },
     });
     expect(await left(id)).toEqual([[`square:${next}`, 10]]);
+  });
+
+  it("is told by the one it has in place of the one it traded, never left without that too", async () => {
+    await settings(true);
+    const { id, externalId } = await person();
+    await give(externalId, { expiresAt: inDays(10) });
+    await give(externalId, { for: { kind: "square" }, expiresAt: inDays(5) });
+    const spare = await give(externalId, {
+      for: { kind: "square" },
+      expiresAt: inDays(20),
+    });
+    // Good for anything, as is what it goes by.
+    const key = `draw_won:${crypto.randomUUID()}`;
+    const words = said("draw", crypto.randomUUID());
+    await notify(bindings, {
+      userId: id,
+      kind: "draw_won",
+      key,
+      ...words,
+      mini: { ...words.mini, reservedFor: null },
+    });
+    const row = () =>
+      env.DB.prepare("SELECT id,status FROM notifications WHERE dedupe_key=?")
+        .bind(key)
+        .first<{ id: string; status: string }>();
+    const next = crypto.randomUUID();
+    const { posts } = await runOf((await row())?.id ?? "")([
+      async () => {
+        await spendSquare(bindings, next, [id]);
+        return refusal(410, "NOTIFICATION_TOKEN_INVALID");
+      },
+      taken(),
+    ]);
+    expect(posts).toMatchObject([{}, { auth: `Bearer ${spare}` }]);
+    expect((await row())?.status).toBe("sent");
+    expect(await left(id)).toEqual([[`square:${next}`, 10]]);
+  });
+
+  it("leaves alone the one it traded with once that is set aside for something else", async () => {
+    await settings(true);
+    const { id, externalId } = await person();
+    const activityId = crypto.randomUUID();
+    await give(externalId, {
+      for: { kind: "opening", id: activityId },
+      expiresAt: inDays(28),
+    });
+    const sooner = await give(externalId, { expiresAt: inDays(5) });
+    const { run } = await queued(id, activityId);
+    await stoppedBeforePost(() => run([]));
+    const later = `opening:${crypto.randomUUID()}`;
+    await reservePermits(bindings, id, later, 1, inDays(15)).run();
+    expect(await left(id)).toEqual([[later, 28]]);
+    const again = await run([refusal(410, "NOTIFICATION_TOKEN_INVALID")]);
+    expect(again.posts).toMatchObject([{ auth: `Bearer ${sooner}` }]);
+    expect(again.row?.status).not.toBe("queued");
+    expect(await left(id)).toEqual([[later, 28]]);
   });
 
   it("keeps them waiting for the 广场 while the last one kept for it is on its way", async () => {

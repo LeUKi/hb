@@ -168,7 +168,7 @@ export async function poolOf(
   };
 }
 
-/** How many are set aside for this, and how many 可用 last past `until`. */
+/** How many are set aside for this and are 可用, and of each, those that last past `until`. */
 export async function setAside(
   env: ApiBindings,
   userId: string,
@@ -178,13 +178,14 @@ export async function setAside(
 ) {
   const row = await env.DB.prepare(
     `SELECT COALESCE(SUM(p.reserved_for=?3),0) AS reserved,
+      COALESCE(SUM(p.reserved_for=?3 AND p.expires_at>?4),0) AS lasting,
       COALESCE(SUM(p.reserved_for='any'),0) AS free,
       COALESCE(SUM(p.reserved_for='any' AND p.expires_at>?4),0) AS fit
      FROM mini_permits p WHERE ${COUNTED}`,
   )
     .bind(userId, now, label, until)
-    .first<{ reserved: number; free: number; fit: number }>();
-  return row ?? { reserved: 0, free: 0, fit: 0 };
+    .first<{ reserved: number; lasting: number; free: number; fit: number }>();
+  return row ?? { reserved: 0, lasting: 0, free: 0, fit: 0 };
 }
 
 /**
@@ -206,7 +207,7 @@ export const reservePermits = (
       need AS (SELECT MAX(0,?4-(SELECT COUNT(*) FROM counted WHERE reserved_for=?3)) AS n),
       fit AS (SELECT id, ROW_NUMBER() OVER (ORDER BY NOT ${SOUND}, expires_at, id) AS turn
         FROM counted WHERE reserved_for='any' AND expires_at>?5)
-     UPDATE mini_permits SET reserved_for=?3, updated_at=?2
+     UPDATE mini_permits SET reserved_for=?3, notice_id=NULL, updated_at=?2
      WHERE id IN (SELECT id FROM fit, need WHERE fit.turn<=need.n AND (SELECT COUNT(*) FROM fit)>=need.n)`,
   ).bind(userId, now, label, count, until);
 
@@ -220,7 +221,7 @@ export const releasePermits = (
   label: string,
 ) =>
   env.DB.prepare(
-    `UPDATE mini_permits SET reserved_for='any', updated_at=?1 WHERE user_id=?2 AND reserved_for=?3 AND state='ready'
+    `UPDATE mini_permits SET reserved_for='any', notice_id=NULL, updated_at=?1 WHERE user_id=?2 AND reserved_for=?3 AND state='ready'
      RETURNING expires_at>?1+${LAPSING_MS} AS free`,
   ).bind(Date.now(), userId, label);
 
@@ -230,17 +231,17 @@ export const releasedOf = ([released]: D1Result[]) =>
     ({ free }) => free,
   ).length ?? 0;
 
-/** Whether one would tell this: set aside for it, or good for anything. */
+/** Whether one would tell this at `until`: set aside for it, or good for anything. */
 export async function hasPermitFor(
   env: ApiBindings,
   userId: string,
   label: string,
-  now = Date.now(),
+  until = Date.now(),
 ) {
   const row = await env.DB.prepare(
     "SELECT 1 AS yes FROM mini_permits WHERE user_id=? AND state='ready' AND expires_at>? AND reserved_for IN (?,'any') LIMIT 1",
   )
-    .bind(userId, now, label)
+    .bind(userId, until, label)
     .first();
   return row !== null;
 }
@@ -248,7 +249,7 @@ export async function hasPermitFor(
 /** A draw is out: what was kept for its result is good for anything else. */
 export const releaseDraw = (env: ApiBindings, activityId: string) =>
   env.DB.prepare(
-    "UPDATE mini_permits SET reserved_for='any', updated_at=? WHERE reserved_for=? AND state='ready'",
+    "UPDATE mini_permits SET reserved_for='any', notice_id=NULL, updated_at=? WHERE reserved_for=? AND state='ready'",
   )
     .bind(Date.now(), `draw:${activityId}`)
     .run();
@@ -284,8 +285,15 @@ export type AskedActivity = {
   authorId: string;
   openedAt: number | null;
   scheduledOpenAt: number | null;
+  deadline: number | null;
   drawState: string | null;
 };
+
+/** What tells of its draw has to last until then. */
+export const drawUntil = (
+  { deadline }: Pick<AskedActivity, "deadline">,
+  now: number,
+) => Math.max(deadline ?? now, now) + OPENING_ROOM_MS;
 
 /**
  * What the page they are on could tell them later, and what is set aside:
@@ -365,7 +373,13 @@ export async function miniNoticesOf(
         title: "中奖了就私信你",
         button: "中奖了告诉我",
         done: "中奖了会用微通知私信你",
-        on: await hasPermitFor(env, userId, `draw:${id}`),
+        on: await hasPermitFor(
+          env,
+          userId,
+          `draw:${id}`,
+          // Further off than one lasts, any will do for now.
+          Math.min(drawUntil(activity, now), now + 29 * LAPSING_MS),
+        ),
       });
   }
   return { ...count, asks };
@@ -525,7 +539,7 @@ export async function spendSquare(
     mail?: number;
   }>([
     env.DB.prepare(
-      `UPDATE mini_permits SET reserved_for='square:'||?3, updated_at=?4 WHERE id IN (
+      `UPDATE mini_permits SET reserved_for='square:'||?3, notice_id=NULL, updated_at=?4 WHERE id IN (
         SELECT id FROM (
           SELECT p.id, ROW_NUMBER() OVER (PARTITION BY p.user_id ORDER BY NOT ${SOUND}, p.expires_at, p.id) AS turn
           FROM mini_permits p WHERE p.user_id IN (SELECT value FROM json_each(?1)) AND ${kept} AND p.state='ready')
@@ -787,20 +801,24 @@ const tradeBack = (env: ApiBindings, permit: Permit, swapped: Swapped) =>
     Date.now(),
   );
 
-/** It is no good at all: what it was kept for has a free one instead. */
+/**
+ * It is no good at all: what it was kept for has a free one instead. Before
+ * they trade back, while whatever this notice is to have instead is not
+ * free: it is never that one.
+ */
 const passOn = (env: ApiBindings, permit: Permit, swapped: Swapped) =>
   env.DB.prepare(
-    `UPDATE mini_permits SET reserved_for=?2,updated_at=?4
+    `UPDATE mini_permits SET reserved_for=?2,notice_id=NULL,updated_at=?4
      WHERE id=(SELECT id FROM mini_permits WHERE user_id=?1 AND state='ready' AND reserved_for='any'
-       AND id<>?6 AND expires_at>?3 AND ${SOUND} ORDER BY expires_at LIMIT 1)
-       AND EXISTS(SELECT 1 FROM mini_permits WHERE id=?5 AND state='sending' AND reserved_for=?2)`,
+       AND expires_at>?3 AND ${SOUND} ORDER BY expires_at LIMIT 1)
+       AND EXISTS(SELECT 1 FROM mini_permits WHERE id=?5 AND state='sending')
+       AND EXISTS(SELECT 1 FROM mini_permits WHERE user_id=?1 AND state='ready' AND reserved_for=?2 AND expires_at>?4)`,
   ).bind(
     permit.user_id,
     swapped.label,
     permit.expires_at,
     Date.now(),
     permit.id,
-    swapped.id,
   );
 
 export type MiniOutcome =
@@ -847,7 +865,8 @@ export async function sendByMini(
   if (earlier?.state === "dead") return { sent: false, answer: null };
   // Posted, and never heard what of it: only this can already have gone.
   const mayHaveGone = Boolean(earlier?.params) && earlier?.last_code === null;
-  // Held and never posted: the one it goes before is marked with the notice.
+  // Held and never posted: the one it goes before is marked with the notice,
+  // for as long as it is kept for what this one was.
   const before =
     earlier && !mayHaveGone
       ? await env.DB.prepare(
@@ -924,7 +943,7 @@ export async function sendByMini(
       return { sent: false, answer };
     }
     const back = swapped ? [tradeBack(env, permit, swapped)] : [];
-    if (swapped && means === "bad") back.push(passOn(env, permit, swapped));
+    if (swapped && means === "bad") back.unshift(passOn(env, permit, swapped));
     await settle(
       env,
       permit.id,
@@ -963,7 +982,7 @@ export async function endSquareWaits(env: ApiBindings, now: number) {
     AND (l.state='sending' OR l.state='ready' AND l.expires_at>?1+${LAPSING_MS}))`;
   const [, spent] = await env.DB.batch<{ id: string; user_id: string }>([
     env.DB.prepare(
-      `UPDATE mini_permits SET reserved_for=swap.label,updated_at=?1 FROM (
+      `UPDATE mini_permits SET reserved_for=swap.label,notice_id=NULL,updated_at=?1 FROM (
          WITH short AS (SELECT id, user_id, ROW_NUMBER() OVER (PARTITION BY user_id ORDER BY expires_at, id) AS turn
              FROM mini_permits WHERE reserved_for='square' AND state='ready'
                AND expires_at>?1 AND expires_at<=?1+${LAPSING_MS}),
@@ -975,7 +994,7 @@ export async function endSquareWaits(env: ApiBindings, now: number) {
        WHERE mini_permits.id=swap.id`,
     ).bind(now),
     env.DB.prepare(
-      `UPDATE mini_permits SET reserved_for='square:'||id,updated_at=?1 WHERE id IN (
+      `UPDATE mini_permits SET reserved_for='square:'||id,notice_id=NULL,updated_at=?1 WHERE id IN (
          SELECT id FROM (
            SELECT p.id, ROW_NUMBER() OVER (PARTITION BY p.user_id ORDER BY p.expires_at, p.id) AS turn
            FROM square_watchers w JOIN mini_permits p ON p.user_id=w.user_id
@@ -1017,7 +1036,7 @@ export async function sweepPermits(env: ApiBindings, now: number) {
         LIMIT 500)`,
     ).bind(now, now - 600_000),
     env.DB.prepare(
-      `UPDATE mini_permits SET reserved_for='any',updated_at=?1 WHERE id IN (
+      `UPDATE mini_permits SET reserved_for='any',notice_id=NULL,updated_at=?1 WHERE id IN (
         SELECT p.id FROM mini_permits p LEFT JOIN activities a ON a.id=substr(p.reserved_for,9)
         WHERE p.reserved_for>='opening:' AND p.reserved_for<'opening;'
           AND p.state='ready' AND p.expires_at>?1 AND p.created_at<?2
@@ -1031,7 +1050,7 @@ export async function sweepPermits(env: ApiBindings, now: number) {
         LIMIT 500)`,
     ).bind(now, now - 60_000, now - RETIME_MS),
     env.DB.prepare(
-      `UPDATE mini_permits SET reserved_for='any',updated_at=?1 WHERE id IN (
+      `UPDATE mini_permits SET reserved_for='any',notice_id=NULL,updated_at=?1 WHERE id IN (
         SELECT p.id FROM mini_permits p LEFT JOIN activities a ON a.id=substr(p.reserved_for,6)
         WHERE p.reserved_for>='draw:' AND p.reserved_for<'draw;'
           AND p.state='ready' AND p.expires_at>?1
@@ -1039,7 +1058,7 @@ export async function sweepPermits(env: ApiBindings, now: number) {
         LIMIT 500)`,
     ).bind(now),
     env.DB.prepare(
-      `UPDATE mini_permits SET reserved_for='any',updated_at=?1 WHERE id IN (
+      `UPDATE mini_permits SET reserved_for='any',notice_id=NULL,updated_at=?1 WHERE id IN (
         SELECT p.id FROM mini_permits p WHERE p.reserved_for='square' AND p.state='ready'
           AND p.expires_at>?1 AND p.created_at<?2
           AND NOT EXISTS(SELECT 1 FROM square_watchers w WHERE w.user_id=p.user_id)
@@ -1047,7 +1066,7 @@ export async function sweepPermits(env: ApiBindings, now: number) {
     ).bind(now, now - 60_000),
     // Spent on a 红包 in 红包广场 (spendSquare), and its notice did without.
     env.DB.prepare(
-      `UPDATE mini_permits SET reserved_for='any',updated_at=?1 WHERE id IN (
+      `UPDATE mini_permits SET reserved_for='any',notice_id=NULL,updated_at=?1 WHERE id IN (
         SELECT p.id FROM mini_permits p WHERE p.reserved_for>='square:' AND p.reserved_for<'square;'
           AND p.state='ready' AND p.expires_at>?1 AND p.updated_at<?2
           AND NOT EXISTS(SELECT 1 FROM notifications n

@@ -15,6 +15,7 @@ import {
   askReasons,
   drawAhead,
   drawStanding,
+  drawUntil,
   fullWords,
   LAPSING_MS,
   MINI_PERMIT_LIMIT,
@@ -117,7 +118,7 @@ export async function noticeAddOf(
   const stands = (label: string, until = now) =>
     userId
       ? setAside(env, userId, label, until, now)
-      : { reserved: 0, free: 0, fit: 0 };
+      : { reserved: 0, lasting: 0, free: 0, fit: 0 };
 
   if (what === "any") {
     const { free } = await stands("any");
@@ -201,21 +202,33 @@ export async function noticeAddOf(
         [told],
         "你在红包站的“私信通知”里关掉了“限时开奖中了”，打开以后再来。",
       );
-    const { reserved, free } = await stands(`draw:${activity.id}`);
+    const until = drawUntil(activity, now);
+    const { reserved, lasting, free, fit } = await stands(
+      `draw:${activity.id}`,
+      until,
+    );
     // A free one does without being set aside: the result takes it.
-    return reserved || free
-      ? none(
-          [told],
-          reserved ? "已预留 1 条" : `可用 ${free} 条`,
-          `中奖了会私信你，${CLOSE}`,
-        )
-      : page(
-          { kind: "draw", id: activity.id },
-          told,
-          1,
-          { kept: 0, usable: 0, free },
-          "",
-        );
+    if (lasting || fit)
+      return none(
+        [told],
+        lasting ? "已预留 1 条" : `可用 ${fit} 条`,
+        `中奖了会私信你，${CLOSE}`,
+      );
+    // One got today would lapse before the draw.
+    if (until >= now + 30 * LAPSING_MS)
+      return none(
+        [told],
+        "离开奖还有 30 天以上，今天增加的等不到那时候，过些天再来。",
+      );
+    const early = reserved + free;
+    return page(
+      { kind: "draw", id: activity.id },
+      told,
+      1,
+      { kept: 0, usable: 0, free },
+      "",
+      early ? `你已有的 ${early} 条在开奖前就会过期，这次用不上。` : "",
+    );
   }
   return none([], "没有找到要通知的事，请回红包站重新打开。");
 }
