@@ -1727,6 +1727,9 @@ test.describe("代码判定红包", () => {
     ).toBeVisible();
     await expect(page.getByText(/判定器连续出错/)).toHaveCount(0);
     await expect(tools.getByRole("link", { name: "提前结束" })).toBeVisible();
+    await expect(
+      tools.getByText(/提前结束后，待结算的照常发放，/),
+    ).toBeVisible();
     const why = tools.getByRole("link", { name: "看原因" });
     await expect(why).toHaveAttribute("href", `${path}/📊?filter=failed`);
     await why.click();
@@ -3890,6 +3893,23 @@ test.describe("发红包 · 代码判定", () => {
     await expect(
       page.getByText(
         "这个红包封票：一旦有别人提交过，就只能等它领完或到时间。",
+      ),
+    ).toBeVisible();
+  });
+
+  test("编辑页（出错暂停后）：提前结束写明待结算的照常发放", async ({
+    page,
+  }) => {
+    await mockSession(page, author);
+    await mockCodeHongbao(page);
+    await mockNoMerchant(page);
+    await mockSenderReads(page, {
+      more: { claimedCount: 0, judgePaused: true, judgePausedByWake: true },
+    });
+    await openApp(page, `${path}/📝`);
+    await expect(
+      page.getByText(
+        "已经领到的不受影响，待结算的照常发放，剩下的退回你的🐟额。结束后不能重新开放。",
       ),
     ).toBeVisible();
   });

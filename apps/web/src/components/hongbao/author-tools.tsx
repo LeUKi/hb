@@ -414,8 +414,8 @@ export function AuthorTools({
           <span className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1">
             <span>
               {activity.fish
-                ? "开放后判定器不能换。提前结束后，剩下的退回你的🐟额。"
-                : "开放后判定器不能换。提前结束后，未领取的部分不再发放。"}
+                ? "开放后判定器不能换。提前结束后，待结算的照常发放，剩下的退回你的🐟额。"
+                : "开放后判定器不能换。提前结束后，待结算的照常发放，未领取的部分不再发放。"}
             </span>
             <span className="-ml-2.5 flex flex-wrap items-center gap-x-1">
               {/* 出错记录 below has the judgments': a 到点执行 is nobody's,
