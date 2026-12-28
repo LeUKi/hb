@@ -12,6 +12,12 @@ import {
   paramsLineOf,
   triedHongbao,
 } from "../../apps/web/src/components/hongbao-form/judge-issues";
+import {
+  earlyWords,
+  nextTime,
+  timesSet,
+  withTimes,
+} from "../../apps/web/src/components/hongbao-form/row-times";
 import { localInput, localTime } from "../../apps/web/src/lib/local-time";
 import {
   type CommandOptions,
@@ -376,5 +382,98 @@ describe("时间 params in the 发红包 form", () => {
       at: null,
       rounds: [{ question: "几点", closesAt: null, note: "快" }],
     });
+  });
+});
+
+describe("a table's times going on below", () => {
+  const rowsAt = (...times: (number | null)[]) =>
+    times.map((at, index) => ({ at, question: `第 ${index + 1} 题` }));
+  const times = (rows: { at?: unknown }[]) => rows.map(({ at }) => at);
+
+  it("fills those still empty, the first two's gap after the row above", () => {
+    const rows = rowsAt(AT, AT + 90 * MINUTE, null, null);
+    expect(timesSet(rows, "at")).toBe(true);
+    const filled = withTimes(rows, "at");
+    expect(times(filled)).toEqual([
+      AT,
+      AT + 90 * MINUTE,
+      AT + 180 * MINUTE,
+      AT + 270 * MINUTE,
+    ]);
+    expect(filled[2]?.question).toBe("第 3 题");
+    // One there is never moved: they go on from it.
+    expect(
+      times(withTimes(rowsAt(AT, AT + HOUR, null, AT + DAY, null), "at")),
+    ).toEqual([AT, AT + HOUR, AT + 2 * HOUR, AT + DAY, AT + DAY + HOUR]);
+  });
+
+  it("waits for two times that say how the rest go", () => {
+    // The year 0202 on its way to 2027 is no time yet.
+    const typing = Date.UTC(202, 0, 1);
+    for (const [first, second] of [
+      [AT, null],
+      [null, AT],
+      [AT, AT],
+      [AT + HOUR, AT],
+      [typing, AT],
+    ] as const) {
+      const rows = rowsAt(first, second, null);
+      expect(timesSet(rows, "at")).toBe(false);
+      expect(withTimes(rows, "at")).toEqual(rows);
+    }
+  });
+
+  it("leaves empty what the site would not take", () => {
+    const last = PARAM_LIMITS.timeUntil - DAY;
+    expect(
+      times(withTimes(rowsAt(last - DAY, last, null, null), "at")),
+    ).toEqual([last - DAY, last, null, null]);
+    expect(nextTime(rowsAt(last - DAY, last), "at")).toBeNull();
+    expect(nextTime(rowsAt(last - DAY, last - MINUTE), "at")).toBe(
+      last + DAY - 2 * MINUTE,
+    );
+  });
+
+  it("goes on from the last two there as a row is added", () => {
+    expect(nextTime(rowsAt(), "at")).toBeNull();
+    expect(nextTime(rowsAt(AT), "at")).toBeNull();
+    expect(nextTime(rowsAt(AT, AT + HOUR, AT + DAY), "at")).toBe(
+      AT + 2 * DAY - HOUR,
+    );
+    // The place of one left empty stays free.
+    expect(nextTime(rowsAt(AT, AT + HOUR, null), "at")).toBe(AT + 3 * HOUR);
+    // Two an odd way apart: still a whole minute.
+    expect(nextTime(rowsAt(AT, null, AT + 3 * MINUTE), "at")).toBe(
+      AT + 5 * MINUTE,
+    );
+    expect(nextTime(rowsAt(AT + HOUR, AT), "at")).toBeNull();
+  });
+
+  it("counts between the moments, across 夏令时 too", () => {
+    const zone = process.env.TZ;
+    try {
+      process.env.TZ = "America/New_York";
+      const at = (text: string) => localTime(text) ?? 0;
+      // The clocks go on an hour in the night of 2027-03-14.
+      const rows = rowsAt(at("2027-03-12T20:00"), at("2027-03-13T20:00"), null);
+      const third = withTimes(rows, "at")[2]?.at ?? 0;
+      expect(third - (rows[1]?.at ?? 0)).toBe(DAY);
+      expect(localInput(third)).toBe("2027-03-14T21:00");
+    } finally {
+      if (zone === undefined) delete process.env.TZ;
+      else process.env.TZ = zone;
+    }
+  });
+
+  it("says under one not later than the row above that it is not", () => {
+    const rows = rowsAt(AT, AT + HOUR, AT + HOUR, AT, null, AT);
+    expect(rows.map((_, index) => earlyWords(rows, index, "at"))).toEqual([
+      null,
+      null,
+      "和上一行一样",
+      "比上一行早",
+      null,
+      null,
+    ]);
   });
 });

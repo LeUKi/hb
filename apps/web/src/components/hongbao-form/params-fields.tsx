@@ -20,6 +20,7 @@ import {
   type ReactNode,
   type Ref,
   useContext,
+  useId,
   useLayoutEffect,
   useRef,
   useState,
@@ -42,7 +43,9 @@ import {
 } from "../ui/field";
 import { Reveal } from "../ui/reveal";
 import { radius, Squircle } from "../ui/squircle";
+import { counter } from "./fields";
 import { hasTimes } from "./judge-issues";
+import { earlyWords, nextTime, timesSet, withTimes } from "./row-times";
 
 // 判定器的参数 (docs/judge-square-design.md §3, §14.4): the form its code
 // declares, drawn by the site. Values are kept as the code gets them —
@@ -171,6 +174,9 @@ function TimeInput({
   disabled,
   invalid,
   label,
+  warning,
+  onEnter,
+  onLeave,
 }: {
   id: string;
   value: unknown;
@@ -178,6 +184,11 @@ function TimeInput({
   disabled: boolean;
   invalid: boolean;
   label?: string;
+  /** The id of the yellow line under it, while there is one. */
+  warning?: string;
+  /** Come to it, and done with it (left, or ↵): not each digit typed. */
+  onEnter?: () => void;
+  onLeave?: () => void;
 }) {
   const of = (at: unknown) => (typeof at === "number" ? localInput(at) : "");
   const [text, setText] = useState(() => of(value));
@@ -195,6 +206,12 @@ function TimeInput({
       disabled={disabled}
       invalid={invalid}
       aria-label={label}
+      {...(warning ? { "aria-describedby": warning } : {})}
+      onFocus={onEnter}
+      onBlur={onLeave}
+      onKeyDown={(event) => {
+        if (event.key === "Enter") onLeave?.();
+      }}
       onChange={(event) => {
         setText(event.target.value);
         onChange(localTime(event.target.value));
@@ -261,37 +278,25 @@ function AddButton({
   );
 }
 
-function cellInput(
-  column: Column,
-  id: string,
-  value: unknown,
-  onChange: (value: unknown) => void,
-  disabled: boolean,
-  label: string,
+/** A cell of a table drawn a row a line: none is 多行文字 or 时间 there. */
+function CellInput({
+  column,
+  id,
+  value,
+  onChange,
+  disabled,
   invalid = false,
-) {
-  if (column.type === "time")
-    return (
-      <TimeInput
-        id={id}
-        value={value}
-        disabled={disabled}
-        invalid={invalid}
-        label={label}
-        onChange={onChange}
-      />
-    );
-  return column.type === "text" ? (
-    <TextInput
-      id={id}
-      value={shown(value, "text")}
-      disabled={disabled}
-      invalid={invalid}
-      aria-label={label}
-      autoComplete="off"
-      onChange={(event) => onChange(event.target.value)}
-    />
-  ) : (
+  label,
+}: {
+  column: Column;
+  id: string;
+  value: unknown;
+  onChange: (value: unknown) => void;
+  disabled: boolean;
+  invalid?: boolean;
+  label: string;
+}) {
+  return column.type === "integer" || column.type === "money" ? (
     <NumberInput
       id={id}
       type={column.type}
@@ -301,112 +306,291 @@ function cellInput(
       label={label}
       onChange={onChange}
     />
+  ) : (
+    <TextInput
+      id={id}
+      value={shown(value, "text")}
+      disabled={disabled}
+      invalid={invalid}
+      aria-label={label}
+      autoComplete="off"
+      onChange={(event) => onChange(event.target.value)}
+    />
   );
 }
 
 /**
  * A table drawn as a card a row (docs/judge-wake-design.md §7): three
- * columns or more, or a time, are too much for one line.
+ * columns or more, a time or 多行文字 are too much for one line.
  */
 const inCards = (item: JudgeParam) =>
-  item.type === "table" && (item.columns.length >= 3 || hasTimes([item]));
+  item.type === "table" &&
+  (item.columns.length >= 3 ||
+    hasTimes([item]) ||
+    item.columns.some((column) => column.type === "textarea"));
 
 const blank = (value: unknown) =>
   value === undefined || value === null || String(value).trim() === "";
+
+/** A text cell with more than its column takes. */
+const overlong = (column: Column, value: unknown) =>
+  (column.type === "text" || column.type === "textarea") &&
+  column.maxLength !== undefined &&
+  typeof value === "string" &&
+  Array.from(value.trim()).length > column.maxLength;
 
 /** A text short enough to share its line with another. */
 const shortText = (item: { type: string; maxLength?: number }) =>
   item.type === "text" && (item.maxLength ?? 200) <= 40;
 
-/** A card's lines: a column each, two short texts running side by side. */
+/** Half a line does for it: a short text, a number, an amount. */
+const halfLine = (column: Column) =>
+  column.type === "integer" || column.type === "money" || shortText(column);
+
+/** A card's lines: a column each, two short ones running side by side. */
 function linesOf(columns: readonly Column[]) {
   const lines: Column[][] = [];
   for (const column of columns) {
     const last = lines.at(-1);
-    if (
-      last?.length === 1 &&
-      last.every((other) => shortText(other)) &&
-      shortText(column)
-    )
+    if (last?.length === 1 && last.every(halfLine) && halfLine(column))
       last.push(column);
     else lines.push([column]);
   }
   return lines;
 }
 
-/** One row as a card, named by the table and its number. */
-function RowCard({
-  item,
-  index,
+/** What explain() or the form warns of: amber, shown, stopping no one. */
+function Warning({
   id,
-  row,
+  className,
+  children,
+}: {
+  id?: string;
+  className?: string;
+  children: ReactNode;
+}) {
+  return (
+    <span id={id} className={cn("block text-warning", className)}>
+      <TriangleAlert
+        aria-hidden="true"
+        className="mr-1 inline size-3.5 align-[-0.15em]"
+      />
+      {children}
+    </span>
+  );
+}
+
+/** One column of a card: its name, its control, a time's warning under it. */
+function CardCell({
+  column,
+  id,
+  label,
+  value,
   onChange,
-  onRemove,
+  disabled,
+  invalid,
+  early,
+  onEnter,
+  onLeave,
+}: {
+  column: Column;
+  id: string;
+  label: string;
+  value: unknown;
+  onChange: (value: unknown) => void;
+  disabled: boolean;
+  invalid: boolean;
+  /** A time not later than the row above's: what is said of it. */
+  early: string | null;
+  onEnter: () => void;
+  onLeave: () => void;
+}) {
+  const warning = useId();
+  const max = column.type === "textarea" ? column.maxLength : undefined;
+  return (
+    <div className="flex min-w-0 flex-col gap-1">
+      <div className="flex items-baseline justify-between gap-3 text-xs text-ink-3">
+        <label htmlFor={id} className="min-w-0 truncate">
+          {column.label}
+          {column.required === false && "（选填）"}
+        </label>
+        {max !== undefined && (
+          <span className="shrink-0">{counter(shown(value, "text"), max)}</span>
+        )}
+      </div>
+      {column.type === "textarea" ? (
+        <TextArea
+          id={id}
+          grow
+          rows={2}
+          value={shown(value, "text")}
+          disabled={disabled}
+          invalid={invalid}
+          aria-label={label}
+          onChange={(event) => onChange(event.target.value)}
+        />
+      ) : column.type === "time" ? (
+        <TimeInput
+          id={id}
+          value={value}
+          disabled={disabled}
+          invalid={invalid}
+          label={label}
+          warning={early === null ? undefined : warning}
+          onEnter={onEnter}
+          onLeave={onLeave}
+          onChange={onChange}
+        />
+      ) : (
+        <CellInput
+          column={column}
+          id={id}
+          value={value}
+          disabled={disabled}
+          invalid={invalid}
+          label={label}
+          onChange={onChange}
+        />
+      )}
+      {column.type === "time" && (
+        <Reveal show={early !== null}>
+          <Warning id={warning} className="text-xs">
+            {early}
+          </Warning>
+        </Reveal>
+      )}
+    </div>
+  );
+}
+
+type Row = Record<string, unknown>;
+
+/**
+ * A table's rows as cards, each named by the table and its number. Its 时间
+ * column goes on by itself (§7): once the first two rows have theirs, those
+ * still empty below, then each row added.
+ */
+function TableCards({
+  item,
+  id,
+  rows,
+  empty,
+  onChange,
   disabled,
   invalid,
 }: {
   item: Table;
-  index: number;
   id: string;
-  row: Record<string, unknown> | undefined;
-  onChange: (key: string, cell: unknown) => void;
-  onRemove: () => void;
+  rows: Row[];
+  empty: () => Row;
+  onChange: (rows: Row[]) => void;
   disabled: boolean;
-  /** The table is wrong: a cell still to fill is marked. */
+  /** The table is wrong: a cell still to fill, or too long, is marked. */
   invalid: boolean;
 }) {
-  const name = `${item.label} ${index + 1}`;
+  const time = item.columns.find((column) => column.type === "time")?.key;
+  // Filled as the first two come to say how the rest go, not whenever they
+  // do: a time cleared since stays empty. And only as one leaves the field:
+  // while it is typed it is another time at each digit (20:03 before 20:30).
+  const said = useRef(false);
+  const arrive = () => {
+    said.current = time !== undefined && timesSet(rows, time);
+  };
+  const leave = () => {
+    if (time === undefined || said.current || !timesSet(rows, time)) return;
+    said.current = true;
+    const filled = withTimes(rows, time);
+    if (filled.some((row, index) => row !== rows[index])) onChange(filled);
+  };
   return (
-    <Squircle radius={radius.card}>
-      <fieldset
-        aria-label={name}
-        className="grid min-w-0 gap-3 bg-fill px-3.5 pt-2 pb-3.5"
-      >
-        <div className="-mr-2 flex min-h-9 items-center justify-between gap-2">
-          <span className="min-w-0 truncate text-sm font-medium text-ink">
-            {name}
-          </span>
-          <Button
-            variant="ghost"
-            size="icon-sm"
-            aria-label={`删掉${name}`}
-            disabled={disabled}
-            onClick={onRemove}
-          >
-            <X />
-          </Button>
-        </div>
-        {linesOf(item.columns).map((line) => (
-          <div
-            key={line[0]?.key}
-            className={cn("grid gap-3", line.length === 2 && "grid-cols-2")}
-          >
-            {line.map((column) => (
-              <div key={column.key} className="flex min-w-0 flex-col gap-1">
-                <label
-                  htmlFor={`${id}-${index}-${column.key}`}
-                  className="truncate text-xs text-ink-3"
+    <div id={id} tabIndex={-1} className="grid gap-2 outline-none">
+      {rows.map((row, index) => {
+        const name = `${item.label} ${index + 1}`;
+        return (
+          // As Rows: their place is it.
+          // biome-ignore lint/suspicious/noArrayIndexKey: see above
+          <Squircle key={index} radius={radius.card}>
+            <fieldset
+              aria-label={name}
+              className="grid min-w-0 gap-3 bg-fill px-3.5 pt-2 pb-3.5"
+            >
+              <div className="-mr-2 flex min-h-9 items-center justify-between gap-2">
+                <span className="min-w-0 truncate text-sm font-medium text-ink">
+                  {name}
+                </span>
+                <Button
+                  variant="ghost"
+                  size="icon-sm"
+                  aria-label={`删掉${name}`}
+                  disabled={disabled}
+                  onClick={() =>
+                    onChange(rows.filter((_, place) => place !== index))
+                  }
                 >
-                  {column.label}
-                  {column.required === false && "（选填）"}
-                </label>
-                {cellInput(
-                  column,
-                  `${id}-${index}-${column.key}`,
-                  row?.[column.key],
-                  (cell) => onChange(column.key, cell),
-                  disabled,
-                  `第 ${index + 1} 行的${column.label}`,
-                  invalid &&
-                    column.required !== false &&
-                    blank(row?.[column.key]),
-                )}
+                  <X />
+                </Button>
               </div>
-            ))}
-          </div>
-        ))}
-      </fieldset>
-    </Squircle>
+              {linesOf(item.columns).map((line) => (
+                <div
+                  key={line[0]?.key}
+                  className={cn(
+                    "grid gap-3",
+                    line.length === 2 && "grid-cols-2",
+                  )}
+                >
+                  {line.map((column) => {
+                    const value = row?.[column.key];
+                    return (
+                      <CardCell
+                        key={column.key}
+                        column={column}
+                        id={`${id}-${index}-${column.key}`}
+                        label={`第 ${index + 1} 行的${column.label}`}
+                        value={value}
+                        disabled={disabled}
+                        invalid={
+                          invalid &&
+                          ((column.required !== false && blank(value)) ||
+                            overlong(column, value))
+                        }
+                        early={
+                          column.key === time
+                            ? earlyWords(rows, index, time)
+                            : null
+                        }
+                        onEnter={arrive}
+                        onLeave={leave}
+                        onChange={(cell) =>
+                          onChange(
+                            rows.map((other, place) =>
+                              place === index
+                                ? { ...other, [column.key]: cell }
+                                : other,
+                            ),
+                          )
+                        }
+                      />
+                    );
+                  })}
+                </div>
+              ))}
+            </fieldset>
+          </Squircle>
+        );
+      })}
+      <AddButton
+        label="加一行"
+        disabled={disabled}
+        onClick={() =>
+          onChange([
+            ...rows,
+            time === undefined
+              ? empty()
+              : { ...empty(), [time]: nextTime(rows, time) },
+          ])
+        }
+      />
+    </div>
   );
 }
 
@@ -556,48 +740,30 @@ function ParamControl({
       );
     }
     case "table": {
-      const rows = Array.isArray(value)
-        ? (value as Record<string, unknown>[])
-        : [];
+      const rows = Array.isArray(value) ? (value as Row[]) : [];
       const empty = () =>
         Object.fromEntries(item.columns.map((column) => [column.key, null]));
-      const add = () => onChange([...rows, empty()]);
-      const remove = (index: number) =>
-        onChange(rows.filter((_, place) => place !== index));
-      const change = (index: number, key: string, cell: unknown) =>
-        onChange(
-          rows.map((row, place) =>
-            place === index ? { ...row, [key]: cell } : row,
-          ),
-        );
       if (inCards(item))
         return (
-          <div id={id} tabIndex={-1} className="grid gap-2 outline-none">
-            {rows.map((row, index) => (
-              <RowCard
-                // As Rows: their place is it.
-                // biome-ignore lint/suspicious/noArrayIndexKey: see above
-                key={index}
-                item={item}
-                index={index}
-                id={id}
-                row={row}
-                disabled={disabled}
-                invalid={invalid}
-                onChange={(key, cell) => change(index, key, cell)}
-                onRemove={() => remove(index)}
-              />
-            ))}
-            <AddButton label="加一行" disabled={disabled} onClick={add} />
-          </div>
+          <TableCards
+            item={item}
+            id={id}
+            rows={rows}
+            empty={empty}
+            disabled={disabled}
+            invalid={invalid}
+            onChange={onChange}
+          />
         );
       return (
         <div id={id} tabIndex={-1} className="grid gap-1.5 outline-none">
           {rows.length > 0 && <ColumnNames columns={item.columns} />}
           <Rows
             count={rows.length}
-            add={add}
-            remove={remove}
+            add={() => onChange([...rows, empty()])}
+            remove={(index) =>
+              onChange(rows.filter((_, place) => place !== index))
+            }
             addLabel="加一行"
             disabled={disabled}
           >
@@ -608,16 +774,25 @@ function ParamControl({
                   gridTemplateColumns: `repeat(${item.columns.length}, minmax(0, 1fr))`,
                 }}
               >
-                {item.columns.map((column) =>
-                  cellInput(
-                    column,
-                    `${id}-${index}-${column.key}`,
-                    rows[index]?.[column.key],
-                    (cell) => change(index, column.key, cell),
-                    disabled,
-                    `第 ${index + 1} 行的${column.label}`,
-                  ),
-                )}
+                {item.columns.map((column) => (
+                  <CellInput
+                    key={column.key}
+                    column={column}
+                    id={`${id}-${index}-${column.key}`}
+                    value={rows[index]?.[column.key]}
+                    disabled={disabled}
+                    label={`第 ${index + 1} 行的${column.label}`}
+                    onChange={(cell) =>
+                      onChange(
+                        rows.map((row, place) =>
+                          place === index
+                            ? { ...row, [column.key]: cell }
+                            : row,
+                        ),
+                      )
+                    }
+                  />
+                ))}
               </div>
             )}
           </Rows>
@@ -844,15 +1019,9 @@ export function ParamsFields({
     const computed = explanation?.hints[item.key];
     if (warning)
       return (
-        <span
-          className={cn("block text-warning", explaining && "loading-sheen")}
-        >
-          <TriangleAlert
-            aria-hidden="true"
-            className="mr-1 inline size-3.5 align-[-0.15em]"
-          />
+        <Warning className={explaining ? "loading-sheen" : undefined}>
           {warning}
-        </span>
+        </Warning>
       );
     if (computed)
       return (
