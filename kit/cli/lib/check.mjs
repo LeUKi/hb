@@ -107,6 +107,9 @@ async function runAll(code, tests) {
               total,
               count,
               minEach,
+              // As a test's 红包 has them unless it says.
+              openedAt: TEST_DEFAULTS.now - 3_600_000,
+              endsAt: TEST_DEFAULTS.now + 86_400_000,
               ...unitFieldsOf(null),
             })
           : { skipped: read.problems[0]?.message ?? "" };

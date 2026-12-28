@@ -708,7 +708,10 @@ export async function checkMyParams(
     { code: await run.code(), fingerprint: run.row.fingerprint, fresh: 0 },
     {
       params: run.read.values,
-      hongbao: hongbaoForJudge(triedHongbao(input.hongbao), unit),
+      hongbao: hongbaoForJudge(
+        { ...triedHongbao(input.hongbao), ...triedOpening(input.hongbao, now) },
+        unit,
+      ),
     },
   );
   if ("failure" in outcome) return { failure: outcome.detail };
@@ -760,7 +763,7 @@ export async function fillMyParams(
   const asked = {
     params: run.read.values,
     hongbao: hongbaoForJudge(
-      triedHongbao(input.hongbao),
+      { ...triedHongbao(input.hongbao), ...triedOpening(input.hongbao, now) },
       triedUnit(input.hongbao),
     ),
   };
@@ -891,6 +894,27 @@ function triedHongbao(hongbao: JudgeTryInput["hongbao"]) {
     total: hongbao.total,
     count: defaultCount(hongbao.total),
     minEach: 1,
+  };
+}
+
+/** An older page says nothing of the deadline: a week (judgeParamsCheckSchema). */
+const UNSAID_OPEN_MS = 7 * 86_400_000;
+
+/**
+ * hongbao.openedAt and endsAt as filled in, for check() and explain()
+ * (docs/judge-wake-design.md §7): the time chosen to open, now without one.
+ */
+function triedOpening(
+  { opensAt, deadline }: JudgeTryInput["hongbao"],
+  now: number,
+) {
+  const openedAt = opensAt ?? now;
+  return {
+    openedAt,
+    endsAt:
+      deadline && "at" in deadline
+        ? deadline.at
+        : openedAt + (deadline?.after ?? UNSAID_OPEN_MS),
   };
 }
 

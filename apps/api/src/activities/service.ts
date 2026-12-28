@@ -1709,11 +1709,19 @@ export async function openActivity(
       publicationMessages.JUDGE_NOT_FOR_POINTS,
     );
   if (coded && judgeRow) {
+    // Timed, check() is told that time, not when it got to open (judge-wake
+    // §7): what it let through as it was timed, it lets through now.
+    const asked = Date.now();
+    const openedAt =
+      row.scheduledOpenAt !== null && row.scheduledOpenAt <= asked
+        ? row.scheduledOpenAt
+        : asked;
     const rejected = await paramsRejected(
       env,
       row,
       judgeRow,
       checked.data as LdcActivityInput,
+      { openedAt, endsAt: openedAt + openMsFrom(configuration(row), openedAt) },
     );
     if (rejected) throw paramsRejectedError(rejected);
   }

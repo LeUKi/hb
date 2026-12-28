@@ -127,7 +127,10 @@ export async function scheduleActivity(
     const judge = await findJudgeRow(env, id);
     const rejected =
       judge &&
-      (await paramsRejected(env, row, judge, config as LdcActivityInput));
+      (await paramsRejected(env, row, judge, config as LdcActivityInput, {
+        openedAt: at,
+        endsAt: at + openMs,
+      }));
     if (rejected) throw paramsRejectedError(rejected);
   }
   // Its 份 are taken now, of the week it opens in (§2 there).
