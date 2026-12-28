@@ -1,6 +1,11 @@
 import { Link } from "@tanstack/react-router";
 import { KIT_AGENTS_PAGE_URL, KIT_AGENTS_URL, KIT_URL } from "../../lib/judge";
-import { approaches, approachLines, keyPoints } from "../../lib/kit-guide";
+import {
+  approaches,
+  approachLead,
+  approachLines,
+  keyPoints,
+} from "../../lib/kit-guide";
 import { HelpChapters, HelpFrame } from "../help/help-doc";
 import { startFaq } from "../help/start-faq";
 import { PageHeader, PageSection, Panel } from "../page/page";
@@ -88,10 +93,10 @@ const aiPrompt = (
 要点（先读）：
 ${keyPoints}
 
-选做法（做游戏首选“游戏放在自己的服务上”；不是游戏的，能简单就简单：越往下，要部署、要维护、会出错的东西越多）：
+选做法。${approachLead}
 ${approachLines}
 
-我的玩法是：（在这里写清楚：玩什么、怎么算输赢、奖池多大、谁能玩、要不要网页、一个人多久操作一次）`;
+我的玩法是：（在这里写清楚：玩什么、怎么算输赢、奖池多大、谁能玩、要不要网页、一个人多久操作一次、分不分回合）`;
 
 const docs = [
   {
@@ -131,7 +136,7 @@ export function HelpStartView() {
         title="选一种做法"
         description={
           <>
-            做游戏首选“游戏放在自己的服务上”；不是游戏的，能简单就简单：越往下，要部署、要维护、会出错的东西越多。不想写代码的话，去
+            {approachLead}不想写代码的话，去
             <Link to="/judges" className={linkClass}>
               判定器广场
             </Link>

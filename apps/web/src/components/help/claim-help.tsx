@@ -460,6 +460,9 @@ export const claimChapters: HelpChapter[] = [
               条。不想等了就取消预留，还能用在别处。
             </p>
             <p>
+              有的代码判定红包分几回合，到点揭晓时用微通知告诉你结果、叫你回来。第一次提交时会问你预留几条，不够就先去增加，不然参加不了；红包结束后没用完的放回来。
+            </p>
+            <p>
               还有几条、预留在哪里，都在
               <HelpLink to="/notifications">私信通知</HelpLink>
               里看。

@@ -14,6 +14,12 @@ const marked = (name: string) =>
 
 export const keyPoints = marked("要点");
 
+const LEAD = "先按需求选一种。";
+/** What to pick first, said above the table of 选做法. */
+export const approachLead = skill
+  .slice(skill.indexOf(LEAD) + LEAD.length, skill.indexOf("<!-- 选做法："))
+  .trim();
+
 /** One row of 选做法; its cells keep the table's own marks. */
 export type Approach = {
   need: string;

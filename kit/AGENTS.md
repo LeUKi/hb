@@ -955,6 +955,7 @@ async function rate(env, photo, challenge) {
 - 倒数用 `view.data` 里的时间和 `hb.now()`。数到 0 写“正在揭晓”，等 `hb.on("view")` 收到新的再换，别自己当作已经揭晓；这时提交会收到 `try_later`，过一两秒再交。
 - 题目从 `hongbao.params.rounds` 读，只有公开了的那几行；一共几回合，由判定器写在 `view.data` 里。揭晓时 `view` 和 `hongbao` 哪个先到不一定：新回合的题目还没到，就等 `hb.on("hongbao")`。
 - 预留微通知的弹窗是红包站的，网页的 `hb.submit()` 一直等着就行。他关掉了，回答是 `notices`：没有提交，写“还没参加，想好了再点”，不要当成出错。
+- 出题的人就是红包作者，昵称和头像在 `hongbao.sender`，一直都有。他自己也参加时，`hb.people()` 里他那一项有 `sender: true`，给头像加个记号。
 - `judged: true` 只说明判过了，也可能是“你已经出局”“现在是第 3 回合”：画面照 `hb.view()` 和 `hb.myView()` 画。
 - 大家隔几小时才回来：网页重新显示出来时再读一次 `hb.view()`，每次都照整份画，别靠一条条推送拼。
 
