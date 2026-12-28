@@ -13,6 +13,8 @@ const TELLS_MS = 7_000;
 const WAITS_MS = 60_000;
 /** A clock a little slow: held a moment early, which nobody sees. */
 const EARLY_MS = 1_500;
+/** The longest setTimeout waits; a longer one it would run at once. */
+const LONGEST_WAIT = 2 ** 31 - 1;
 
 type Hold = { wakeAt: string; data: HongbaoData };
 
@@ -34,8 +36,9 @@ export function usePageTellsFirst(live: HongbaoData) {
   useEffect(() => {
     if (!page || !wakeAt) return;
     const left = Date.parse(wakeAt) - Date.now();
-    // Past already: the page opened while it ran, or it runs late.
-    if (left <= 0) return;
+    // Past already: the page opened while it ran, or it runs late. Or
+    // weeks away, and no page is open that long.
+    if (left <= 0 || left > LONGEST_WAIT) return;
     const timer = setTimeout(
       () => setHold({ wakeAt, data: latest.current }),
       Math.max(0, left - EARLY_MS),
