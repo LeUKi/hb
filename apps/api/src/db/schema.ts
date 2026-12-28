@@ -2637,6 +2637,11 @@ export const activityCode = sqliteTable(
      * setup() or the last wake() that said so has it.
      */
     notices: integer("notices").notNull().default(0),
+    /**
+     * reveal (§7.1): the rows its code already shows of its 结束后公开
+     * tables and lists, { key: rows } as JSON in the clear; null for none.
+     */
+    paramsShown: text("params_shown"),
   },
   (table) => [
     // 判定器广场 (judge-square §8): the 红包 each 判定器 and version opened.
@@ -3042,6 +3047,8 @@ export const judgeWakes = sqliteTable(
     /** wakeAt and notices as it wrote them; null when it wrote none. */
     wakeAt: integer("wake_at"),
     notices: integer("notices"),
+    /** reveal (§7.1) as it wrote it (JSON); null when it wrote none. */
+    reveal: text("reveal"),
     /** It ended the 红包 (end). */
     ends: integer("ends", { mode: "boolean" }).notNull().default(false),
     /** Its 微通知 are written (§4), or it had none to write. */
@@ -3074,7 +3081,7 @@ export const judgeWakes = sqliteTable(
         AND (${table.wakeAt} IS NULL OR typeof(${table.wakeAt}) = 'integer')
         AND (${table.notices} IS NULL OR (typeof(${table.notices}) = 'integer' AND ${table.notices} BETWEEN 0 AND 20))
         AND ((${table.ranAt} IS NULL AND ${table.judgedBefore} IS NULL AND ${table.title} IS NULL AND ${table.stateCiphertext} IS NULL
-            AND ${table.view} IS NULL AND ${table.wakeAt} IS NULL AND ${table.notices} IS NULL AND ${table.ends} = 0 AND ${table.notifiedAt} IS NULL)
+            AND ${table.view} IS NULL AND ${table.wakeAt} IS NULL AND ${table.notices} IS NULL AND ${table.reveal} IS NULL AND ${table.ends} = 0 AND ${table.notifiedAt} IS NULL)
           OR (typeof(${table.ranAt}) = 'integer' AND ${table.ranAt} >= ${table.dueAt} AND ${table.failure} IS NULL
             AND typeof(${table.judgedBefore}) = 'integer' AND ${table.judgedBefore} >= 0 AND ${table.title} IS NOT NULL
             AND (${table.notifiedAt} IS NULL OR typeof(${table.notifiedAt}) = 'integer')))`,

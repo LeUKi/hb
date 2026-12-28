@@ -23,6 +23,7 @@ export function wake({ state, params, now, hongbao, players }, tools) {
     others: [{ id, add, message, notify: true }], // 每人最多一项，最多 500 项
     wakeAt: next,                       // 下一次；不写或 null 就没有下一次
     notices: 3,                         // 以后新来的人要预留几条；不写不变
+    reveal: { rounds: 2 },              // 结束后公开的表格，现在公开前几行（7.1）
     end: false,
   };
 }
@@ -134,6 +135,18 @@ export function wake({ state, params, now, hongbao, players }, tools) {
 - 请求里是 `opensAt`（没选开放时间就不写）和 `deadline`（`{ at }` 或 `{ after }`），服务端算出 `openedAt`、`endsAt`。缓存的键也用这两样，不能用当前毫秒数，否则每次都对不上。上次结果超过 1 分钟，开放前再问一次。
 - 已定时、已开放、已结束的红包，表单里不再问 `check()`。保存草稿不被它拦。
 - 再发一个：不带结束后公开的表格（题目已经公开过），时间清空。
+
+### 7.1 先公开几行：`reveal`（12-28 加）
+
+少数决每回合的题目、背景故事、选项都在一张 `revealAtEnd` 的表里。以前要给大家看，只能抄进公开数据，10 回合的背景故事写满就超过 16 KB，而且每判定一次就要再存、再推一遍。
+
+- `setup()`、`wake()` 可以返回 `reveal: { rounds: 2 }`：这张表现在公开前 2 行。**只有结束后公开的表格和列表能写**，写别的参数算出错；只能越来越多，比上次少的不算，超过行数就是全部。
+- 公开的那几行记进 `activity_code.params_shown`（明文 JSON），以后读红包不用解密。`PublicJudge.params` 里这一项的 `value` 就是这几行，带 `partial: true`；没公开过的照旧不出现。附带网页在 `hb.hongbao().params` 里拿得到，晚来的人能往回翻。
+- 红包页的参数列表照样画这几行，写“其余的到时候公开”。
+- 封存值照旧按整份参数算，结束后公布全部，谁都能核对。
+- 记录、下载、重放都有它；没公开的行不能出现在任何给别人看的地方（红包页、接口、实时推送、判定器页）。
+
+表格的列多一种 `textarea`（能换行的长文字，默认最多 200 字，最多 1000），卡片里占整行；列数上限从 6 放宽到 8。整份参数还是最多 16 KB。
 
 ## 8 测试和模拟器
 

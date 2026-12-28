@@ -736,7 +736,16 @@ export type PublicJudge = {
    * Its params from opening (§3): the ones everyone sees, as declared, and
    * once it is over the secret ones too (marked).
    */
-  params?: { param: ParamDeclaration; value: unknown }[];
+  params?: {
+    param: ParamDeclaration;
+    value: unknown;
+    /**
+     * A 结束后公开 table or list its code shows the first rows of so far
+     * (reveal, docs/judge-wake-design.md §7.1): `value` is those, more may
+     * follow.
+     */
+    partial?: true;
+  }[];
   /** 保密参数 (§3): how many, their 封存值 from opening, the salt once over. */
   sealedParams?: { count: number; commitment: string; salt?: string };
   /**

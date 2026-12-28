@@ -17,6 +17,7 @@ CREATE TABLE `judge_wakes` (
 	`view` text,
 	`wake_at` integer,
 	`notices` integer,
+	`reveal` text,
 	`ends` integer DEFAULT false NOT NULL,
 	`notified_at` integer,
 	PRIMARY KEY(`activity_id`, `n`),
@@ -29,7 +30,7 @@ CREATE TABLE `judge_wakes` (
         AND ("judge_wakes"."wake_at" IS NULL OR typeof("judge_wakes"."wake_at") = 'integer')
         AND ("judge_wakes"."notices" IS NULL OR (typeof("judge_wakes"."notices") = 'integer' AND "judge_wakes"."notices" BETWEEN 0 AND 20))
         AND (("judge_wakes"."ran_at" IS NULL AND "judge_wakes"."judged_before" IS NULL AND "judge_wakes"."title" IS NULL AND "judge_wakes"."state_ciphertext" IS NULL
-            AND "judge_wakes"."view" IS NULL AND "judge_wakes"."wake_at" IS NULL AND "judge_wakes"."notices" IS NULL AND "judge_wakes"."ends" = 0 AND "judge_wakes"."notified_at" IS NULL)
+            AND "judge_wakes"."view" IS NULL AND "judge_wakes"."wake_at" IS NULL AND "judge_wakes"."notices" IS NULL AND "judge_wakes"."reveal" IS NULL AND "judge_wakes"."ends" = 0 AND "judge_wakes"."notified_at" IS NULL)
           OR (typeof("judge_wakes"."ran_at") = 'integer' AND "judge_wakes"."ran_at" >= "judge_wakes"."due_at" AND "judge_wakes"."failure" IS NULL
             AND typeof("judge_wakes"."judged_before") = 'integer' AND "judge_wakes"."judged_before" >= 0 AND "judge_wakes"."title" IS NOT NULL
             AND ("judge_wakes"."notified_at" IS NULL OR typeof("judge_wakes"."notified_at") = 'integer'))))
@@ -64,6 +65,7 @@ CREATE TABLE `judge_wake_moves` (
 CREATE UNIQUE INDEX `judge_wake_moves_person_unique` ON `judge_wake_moves` (`activity_id`,`user_id`,`n`);--> statement-breakpoint
 ALTER TABLE `activity_code` ADD `sealed` integer DEFAULT false NOT NULL;--> statement-breakpoint
 ALTER TABLE `activity_code` ADD `notices` integer DEFAULT 0 NOT NULL;--> statement-breakpoint
+ALTER TABLE `activity_code` ADD `params_shown` text;--> statement-breakpoint
 CREATE INDEX `code_judgments_first_idx` ON `code_judgments` (`activity_id`,`sequence`,`user_id`) WHERE "code_judgments"."attempt" = 0;--> statement-breakpoint
 -- One waits at a time, the next only once the last has run, and only while
 -- its 红包 takes submissions.
@@ -84,7 +86,8 @@ WHEN NEW.activity_id IS NOT OLD.activity_id OR NEW.n IS NOT OLD.n OR NEW.due_at 
    OR NEW.ran_at IS NOT OLD.ran_at OR NEW.tries IS NOT OLD.tries OR NEW.failure IS NOT NULL
    OR NEW.judged_before IS NOT OLD.judged_before OR NEW.title IS NOT OLD.title
    OR NEW.state_ciphertext IS NOT OLD.state_ciphertext OR NEW.view IS NOT OLD.view
-   OR NEW.wake_at IS NOT OLD.wake_at OR NEW.notices IS NOT OLD.notices OR NEW.ends IS NOT OLD.ends))
+   OR NEW.wake_at IS NOT OLD.wake_at OR NEW.notices IS NOT OLD.notices OR NEW.reveal IS NOT OLD.reveal
+   OR NEW.ends IS NOT OLD.ends))
  OR (OLD.ran_at IS NULL AND NEW.ran_at IS NOT NULL AND (
    (NEW.view IS NOT NULL AND (NOT json_valid(NEW.view) OR length(CAST(NEW.view AS BLOB))>17408))
    OR NEW.judged_before IS NOT (SELECT COALESCE(MAX(sequence)+1,0) FROM code_judgments WHERE activity_id=OLD.activity_id)
@@ -115,13 +118,16 @@ CREATE TRIGGER judge_wake_moves_update_guard BEFORE UPDATE ON judge_wake_moves
 BEGIN SELECT RAISE(ABORT,'immutable_judge_wake_move'); END;--> statement-breakpoint
 CREATE TRIGGER judge_wake_moves_delete_guard BEFORE DELETE ON judge_wake_moves
 BEGIN SELECT RAISE(ABORT,'immutable_judge_wake_move'); END;--> statement-breakpoint
--- 封票 is fixed from opening; what a newcomer sets aside starts with setup().
-CREATE TRIGGER activity_code_sealed_guard BEFORE UPDATE OF sealed, notices ON activity_code
+-- 封票 is fixed from opening; what a newcomer sets aside and what is shown of
+-- the 结束后公开 params start with setup(), and nothing shown is taken back.
+CREATE TRIGGER activity_code_sealed_guard BEFORE UPDATE OF sealed, notices, params_shown ON activity_code
 WHEN NEW.sealed NOT IN (0,1) OR typeof(NEW.notices)!='integer' OR NEW.notices NOT BETWEEN 0 AND 20
  OR (NEW.sealed IS NOT OLD.sealed
    AND EXISTS(SELECT 1 FROM activities WHERE id=OLD.activity_id AND opened_at IS NOT NULL))
- OR (NEW.notices IS NOT OLD.notices
+ OR ((NEW.notices IS NOT OLD.notices OR NEW.params_shown IS NOT OLD.params_shown)
    AND NOT EXISTS(SELECT 1 FROM activities WHERE id=OLD.activity_id AND opened_at IS NOT NULL))
+ OR (NEW.params_shown IS NOT NULL AND NOT json_valid(NEW.params_shown))
+ OR (OLD.params_shown IS NOT NULL AND NEW.params_shown IS NULL)
 BEGIN SELECT RAISE(ABORT,'invalid_activity_code'); END;--> statement-breakpoint
 -- As 0082 has it, plus: later than the last 到点执行 too.
 DROP TRIGGER activity_raises_insert_guard;--> statement-breakpoint

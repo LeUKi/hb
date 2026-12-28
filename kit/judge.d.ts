@@ -325,6 +325,8 @@ export type TableColumn = {
   required?: boolean;
 } & (
   | { type: "text"; minLength?: number; maxLength?: number }
+  /** 能换行的长文字，默认最多 200 个字，最多 1000 */
+  | { type: "textarea"; maxLength?: number }
   | { type: "integer"; min?: number; max?: number; step?: number }
   | { type: "money"; min?: number; max?: number }
   /** 时间：毫秒，精确到分钟；一张表最多一列。先后、早晚由 check() 查 */
@@ -378,7 +380,7 @@ export type ParamDeclaration = ParamBase &
       }
     | {
         type: "table";
-        /** 1–6 列 */
+        /** 1–8 列 */
         columns: TableColumn[];
         minRows?: number;
         /** 最多 100 */
@@ -560,6 +562,12 @@ export interface SetupAnswer {
    * 小程序增加，够了才判定。wake() 里 notify 的人每次用 1 条
    */
   notices?: number;
+  /**
+   * 第五版：结束后公开（revealAtEnd）的表格或列表，现在就公开前几行，比如
+   * { rounds: 1 }：一回合一行，到那回合才让大家看到题目。红包页和附带网页的
+   * params 里就有这几行。只能越来越多，比上次少的不算，超过行数就是全部
+   */
+  reveal?: Record<string, number>;
 }
 
 /**
@@ -620,6 +628,8 @@ export interface WakeAnswer {
   wakeAt?: number | null;
   /** 以后新来的人要预留几条微通知；不写不变 */
   notices?: number;
+  /** 同 setup() 的 reveal；不写不变 */
+  reveal?: Record<string, number>;
   /** 同 Verdict.end */
   end?: boolean;
 }
@@ -839,6 +849,8 @@ export interface WakeExpect {
   wakeAt?: TestTime | null;
   /** 以后新来的人要预留几条 */
   notices?: number;
+  /** 公开到第几行，只比写了的 */
+  reveal?: Record<string, number>;
   /** 按名字：这些人这次以后的样子，message 是这次写给他的话（没写给他写 ""） */
   people?: {
     [name: string]: TestPart & { message?: string; notify?: boolean };
@@ -998,6 +1010,7 @@ export interface JudgeRecords {
     /** 第五版：代码写的原样 */
     wakeAt?: number | null;
     notices?: number;
+    reveal?: Record<string, number>;
   };
   /**
    * 加注（meta.raise，有人加过才有），按先后：什么时候、多少分。时间等于或晚于它的
