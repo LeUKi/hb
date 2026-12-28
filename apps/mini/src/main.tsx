@@ -110,9 +110,11 @@ async function start() {
     ) => {
       const html = document.documentElement;
       html.dataset.mode = next.mode;
-      // In dark the page is the forum's own background (mini.css).
+      // In dark the page is the forum's own background (mini.css); 增加微通知
+      // always, as it is shorter than the small window it opens in, and the
+      // forum's shows under it.
       if (
-        next.mode === "dark" &&
+        (next.mode === "dark" || notice) &&
         next.background &&
         CSS.supports("color", next.background)
       )
