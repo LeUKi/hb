@@ -418,7 +418,9 @@ export function JudgmentRecord({ activityId }: { activityId: string }) {
       {rows.length === 0 ? (
         <p className="px-2.5 pb-1 text-xs text-ink-3">
           提交后，你的昵称和判定次数会出现在参与名单里。
-          {activity?.judge?.notices
+          {activity?.judge?.notices &&
+          !activity.judge.paused &&
+          !activity.judge.stopped
             ? `${watchWords.judge(activity.judge.notices)}。`
             : null}
           {network &&

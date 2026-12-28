@@ -241,6 +241,9 @@ function ActionHint({
   const embedded = useEmbedded();
   const reduced = useReducedMotionPref();
   const { phase, message, standing } = hongbao;
+  // Paused by its own errors or stopped, no time of its comes any more.
+  const { judge } = activity;
+  const runs = Boolean(judge && !judge.paused && !judge.stopped);
   return (
     <div
       className="flex flex-col items-center gap-1.5 px-6 text-center"
@@ -267,13 +270,15 @@ function ActionHint({
         </p>
       )}
       {/* 判定器微通知 (docs/judge-wake-design.md §4): what their first
-          submission sets aside, said before it; not once judged. */}
-      {activity.judge?.notices &&
+          submission sets aside, a condition of taking part, said before
+          it; not once judged, nor while nobody can. */}
+      {judge?.notices &&
+      runs &&
       !activity.draft &&
       !standing &&
       phase === "closed" ? (
-        <p className="text-xs text-ink-3" data-hb-part="judge-notices">
-          {watchWords.judge(activity.judge.notices)}
+        <p className="text-sm text-ink-2" data-hb-part="judge-notices">
+          {watchWords.judge(judge.notices)}
         </p>
       ) : null}
       {/* 排队 (docs/claim-capacity-design.md §3 第 1 期): their claim waits
@@ -325,10 +330,11 @@ function ActionHint({
       </Reveal>
       {standing &&
         !standing.settled &&
-        activity.judge?.wakeAt !== undefined &&
+        runs &&
+        judge?.wakeAt !== undefined &&
         !embedded &&
         phase === "closed" && (
-          <JudgeWatch activityId={activity.id} wakeAt={activity.judge.wakeAt} />
+          <JudgeWatch activityId={activity.id} wakeAt={judge.wakeAt} />
         )}
       {/* 定时开放 (scheduled-opening §6): how long until it opens. */}
       {hongbao.draft &&
