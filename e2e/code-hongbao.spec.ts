@@ -717,9 +717,12 @@ test.describe("代码判定红包", () => {
     await input.press("Enter");
     await confirm.getByRole("button", { name: "领取" }).click();
     await expect.poll(() => state.submissions.length).toBe(1);
-    // Past the attempt interval: straight on.
-    await page.waitForTimeout(2_100);
+    // Past the attempt interval, which the page counts from the answer, not
+    // from when it was sent: straight on.
     await input.fill("40");
+    await expect(
+      page.locator("search").getByRole("button", { name: "领取", exact: true }),
+    ).toBeEnabled({ timeout: 10_000 });
     await input.press("Enter");
     await expect.poll(() => state.submissions.length).toBe(2);
     await expect(confirm).toHaveCount(0);

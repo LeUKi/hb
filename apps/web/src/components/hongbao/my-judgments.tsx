@@ -11,8 +11,8 @@ import { ChevronDown, ChevronRight, X } from "lucide-react";
 import { AnimatePresence } from "motion/react";
 import { type ReactNode, useEffect, useId, useRef, useState } from "react";
 import { NETWORK_LIMITS } from "../../../../../kit/runtime/network.mjs";
+import { useActivityFacts } from "../../lib/activity-facts";
 import { cn } from "../../lib/cn";
-import { sealedNow } from "../../lib/hongbao";
 import { moveLabel, useMyJudgments } from "../../lib/judge";
 import { liveJudgedAtom, liveQueuedAtom } from "../../lib/live-state";
 import { watchWords } from "../../lib/notices";
@@ -458,12 +458,12 @@ export function JudgmentRecord({ activityId }: { activityId: string }) {
  * one only once it is over (docs/judge-wake-design.md §5).
  */
 function Privacy({ activityId }: { activityId: string }) {
-  const activity = useHongbaoPageData(activityId).data?.activity;
+  // As the page has read it: this shows with someone's first submission, and
+  // useHongbaoPageData would read the 红包 again before that is answered.
+  const sealed = useActivityFacts(activityId)?.code?.sealed;
   return (
     <span className="shrink-0 text-xs text-ink-3">
-      {activity && sealedNow(activity)
-        ? "结束前不给红包作者看"
-        : "你和红包作者看得到"}
+      {sealed ? "结束前不给红包作者看" : "你和红包作者看得到"}
     </span>
   );
 }
