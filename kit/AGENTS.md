@@ -319,18 +319,22 @@ export const form = { page: "https://game.example.com/form", plain: true };
 - `page` 是一个写死的 https 网址，规则同附带网页（最多 500 个字，不能写 `{ param, path }`）。写了 `plain: true`，发红包的人能改用网站的普通表单，填的是同一份，换来换去不会丢；不写就只有网页。
 - 值得做：参数多、分回合（一次排好十回合的时间），或者想让他边填边看玩家会看到什么。三五项参数不值得：`params` 加 `explain` 就够了，也不用一直管着一个网页。
 - **网页打不开，就不能开放，也不能定时**，写了 `plain: true` 也一样。网站的服务器会请求一次 `page`，要回 2xx，还要允许红包站嵌入（见“网页这边”）；要登录才能看、会拦服务器请求的网页都不行。草稿照样能存；已经定时的，到点照常开放。
+- **`page` 写最后停下的那个网址**：红包站只认 `page` 里的域名。写 `https://example.com/form`、打开却跳到 `https://www.example.com/form` 的接不上，也算打不开。同一个域名里跳转没关系。
 - **`check()` 照样拦**。网页只是替人填表，谁都能绕过它：规则都写在 `params` 和 `check()` 里，网页只显示 `problems`，别只在网页里查。
-- 密钥和地址不给网页，网页也不能写，网站把它们画在网页旁边；`params` 里只有这两种时不能写 `form`。
+- 密钥和地址不给网页，网页也不能写，网站把它们画在网页旁边；`params` 里只有这两种时不能写 `form`。写了 `revealAtEnd` 的照样给网页，网站会告诉他：这一项结束后才公开，但这个网页看得到。
+- **每改一下就交**：文字框用 `input` 事件，不要等 `change`（离开那一格才有），也不要攒着一起交。他点“存草稿”“保存并开放”时，网站只等网页把正在填的那一格交过来；还在网页里攒着的，存的、开放的都是没改之前的。
+- 网页里分几屏的，不要用 `history.pushState`，也不要改 `#`：每多一条历史，他就要多按一次没有反应的返回。要记在地址里用 `history.replaceState`。
 - 第一次打开，网站会先问他，同附带网页。网页不知道他是谁：`hb.ready()`、`hb.submit()`、`hb.identity()` 这些在这里都用不了。不要让他在里面登录、付款。
 - 网页是活的，判定器的版本是冻结的：旧草稿可能还用着旧版，改网页时看 `version`（判定器的第几版），旧版的参数也要能填。
 
 网页用这三个方法，类型在 `page/hb.d.ts`：
 
 - `await hb.form()`：现在填的，`{ values, problems, hongbao, version, theme }`；不是在填参数时是 `null`，所以同一个网页也能兼作附带网页。**一打开就要调用它**：调用以后网站才显示网页，约 12 秒没有就写“网页没有接上红包站”。
-  - `values` 是每个参数的 `key` 对值，写法同 `submission.params`：金额是多少个最小单位的整数，时间是毫秒。没填的是 `null`，表格里没填的格子也是；没有行的表格是 `[]`。
+  - `values` 是每个参数的 `key` 对值，写法同 `submission.params`：金额是多少个最小单位的整数（0.50 LDC 是 `50`），时间是毫秒。没填的是 `null`，表格里没填的格子也是；没有行的表格是 `[]`。
   - `problems` 是还要改的，`[{ key, message }]`，`check()` 说的也在里面。
-  - `hongbao` 是 `{ title, total, unit, step, opensAt, endsAt }`，发红包的表单上别处填的：`total` 是总奖池，多少个最小单位，还没填是 `null`；`opensAt` 是 `null` 就是马上开放。开放和截止时间在最后一步才选，后面还会变。
-- `await hb.setParams({ key: 值 })`：只写要改的，草稿由网站存。回 `{ problems }`；`check()` 要跑一下，它说的晚一点从 `hb.on("form")` 来。没有这个参数、写法不对、超过 16 KB 的，整次不收并抛错，`error.message` 是原因。选项带 `set` 的，跟着改的参数也一起改。
+  - `hongbao` 是 `{ title, total, unit, step, opensAt, endsAt }`，发红包的表单上别处填的：`total` 是总奖池，多少个最小单位，还没填是 `null`；`opensAt` 是 `null` 就是马上开放。截止时间在挑判定器那一步就定了，排时间要排在 `endsAt` 之前；标题和定时开放到最后一步才填：标题没填时，`title` 是你的 `hongbao.title`，没写就是“代码判定”，别拿它当网页的大标题。这些后面都还会变（写“开放后 24 小时截止”的，`endsAt` 跟着开放时间走）。
+- `await hb.setParams({ key: 值 })`：只写要改的，草稿由网站存。回 `{ problems }`；`check()` 要跑一下，它说的晚一点从 `hb.on("form")` 来。没有这个参数、写法不对、超过 16 KB 的，整次不收并抛错，`error.message` 是原因：这是网页写错了，写给你看的，给他看的话自己写。选项带 `set` 的，跟着改的参数也一起改。
+  - **金额写数字，不写文字**。`<input>` 的 `value` 是文字，写的又是 LDC：`"50"` 不收，要先换算成多少个最小单位，`Math.round(Number(input.value) / Number(hongbao.step))`。
 - `hb.on("form", fn)`：在别处改了（普通表单、金额、时间），或者 `check()` 有了结果，`fn` 收到的同 `hb.form()`。
 
 本地试：网页放在 `page/form.html`，运行 `npm run page -- --form`（见“五个命令”）。
@@ -345,13 +349,16 @@ export const form = { page: "https://game.example.com/form", plain: true };
   <title>排回合</title>
   <script src="https://hb.lafi.sh/sdk/v1.js"></script>
   <p id="said">正在接上红包站…</p>
-  <form id="fill" hidden>
-    <label>几回合 <input id="count" type="number" min="2" max="10" value="4" /></label>
-    <label>每隔几小时揭晓一次 <input id="gap" type="number" min="1" value="24" /></label>
-    <button>排好时间</button>
+  <main id="fill" hidden>
+    <form id="plan">
+      <label>几回合 <input id="count" type="number" min="2" max="10" /></label>
+      <label>每隔几小时揭晓一次 <input id="gap" type="number" min="1" /></label>
+      <button>排好时间</button>
+    </form>
+    <!-- 放在表单外面：在题目里按回车，不会把时间重排一遍。 -->
     <ol id="rounds"></ol>
     <ul id="problems"></ul>
-  </form>
+  </main>
   <script>
     const $ = (id) => document.getElementById(id);
     /** hb.form() 给的，改了就跟着改。 */
@@ -376,7 +383,8 @@ export const form = { page: "https://game.example.com/form", plain: true };
       const input = document.createElement("input");
       input.placeholder = "题目";
       input.value = question ?? "";
-      input.onchange = () => {
+      // 打一个字就交一次，不用 onchange：他打完就点“存草稿”，也不会少最后一句。
+      input.oninput = () => {
         form.values.rounds[index].question = input.value;
         drawn = JSON.stringify(form.values.rounds);
         save();
@@ -391,12 +399,13 @@ export const form = { page: "https://game.example.com/form", plain: true };
       try {
         form.problems = (await hb.setParams({ rounds: form.values.rounds })).problems;
       } catch (error) {
-        form.problems = [error];
+        console.error(error); // 哪里写得不对，看 error.message
+        form.problems = [{ message: "刚才改的没有交给红包站，请再改一次。" }];
       }
       draw();
     }
 
-    $("fill").onsubmit = (event) => {
+    $("plan").onsubmit = (event) => {
       event.preventDefault();
       // 时间精确到分钟；没选定时开放，就从现在算。
       const start = Math.ceil((form.hongbao.opensAt ?? Date.now()) / 60_000) * 60_000;
@@ -417,7 +426,12 @@ export const form = { page: "https://game.example.com/form", plain: true };
         return;
       }
       form = now;
-      $("said").textContent = `《${now.hongbao.title}》每回合问什么？`;
+      // 草稿里排过的，照它写；没有就先写 4 回合、隔 24 小时。
+      const [first, second] = now.values.rounds;
+      const hours = first?.at && second?.at ? (second.at - first.at) / 3_600_000 : 0;
+      $("count").value = now.values.rounds.length || 4;
+      $("gap").value = Math.round(hours) > 0 ? Math.round(hours) : 24;
+      $("said").textContent = "每回合问什么？";
       $("fill").hidden = false;
       draw();
     });
@@ -1562,6 +1576,7 @@ export function judge({ player }, tools) {
 - **打开网页的按钮放在说明最后**：说明长了会折叠，要点“展开”才看得到。放第一行。
 - **带网页却没写 `pageAutoOpen: true`**：玩家进了红包页还要自己找网页。
 - **填参数的网页没调用 `hb.form()`，或者规则只写在网页里**：没调用，网站不显示这个网页；规则不写进 `check()`，绕过网页就能填错。
+- **填参数的网页等离开那一格才交**（`change`）：看着填好了，`check()` 却没跟上。用 `input` 事件，每改一下就交。
 - **还在测试里写份数**：`hongbao.count`、`hongbao.minEach`、`expect.asked`、`expect.note` 第五版都没有了，测试会不通过。
 
 ## 上线前

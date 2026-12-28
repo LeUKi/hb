@@ -495,7 +495,10 @@ export interface Meta {
  * 网页打不开，用这个判定器的红包就不能开放、不能定时。
  */
 export interface Form {
-  /** 一个写死的 https 网址，规则同附带网页（最多 500 个字），不能写 { param, path } */
+  /**
+   * 一个写死的 https 网址，规则同附带网页（最多 500 个字），不能写 { param, path }；写最后
+   * 停下的那个，跳到别的域名就接不上
+   */
   page: string;
   /** 写 true：也能改用网站的普通表单，填的是同一份。默认 false，只有网页 */
   plain?: boolean;
