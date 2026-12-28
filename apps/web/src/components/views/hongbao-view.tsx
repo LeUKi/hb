@@ -255,6 +255,7 @@ function HongbaoPage({
         {activity.judge && (
           <JudgeBoard
             activity={activity}
+            view={view}
             draft={activity.draft}
             waits={
               view.ended ||
