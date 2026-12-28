@@ -41,6 +41,8 @@ export type JudgeHooks = {
   ended?: () => void;
   /** Protocol 5: the others a judgment moved (docs/multi-prize-design.md §4.3). */
   moved?: (userIds: string[]) => void;
+  /** 到点执行 was written (docs/judge-wake-design.md §2): everyone's pages. */
+  woke?: () => void;
   network?: {
     start(): NetworkSession;
     end(): void;

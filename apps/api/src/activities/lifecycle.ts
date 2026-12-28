@@ -17,11 +17,25 @@ export const databaseNow =
 const settled = (activity: string) =>
   `NOT EXISTS(SELECT 1 FROM activity_code WHERE activity_id = ${activity} AND protocol >= 5 AND settled_at IS NULL)`;
 
+/** The code of a 代码判定红包 said its end: a judgment's, or a 到点执行's. */
+const endedByCodeSql = (activity: string) =>
+  `(EXISTS(SELECT 1 FROM code_judgments WHERE activity_id = ${activity} AND ends = 1)
+    OR EXISTS(SELECT 1 FROM judge_wakes WHERE activity_id = ${activity} AND ends = 1))`;
+
+/** Whether its code said its end (docs/judge-wake-design.md §2.6). */
+export async function endedByCode(env: ApiBindings, activityId: string) {
+  return (
+    (await env.DB.prepare(`SELECT ${endedByCodeSql("?1")} AS ends`)
+      .bind(activityId)
+      .first<number>("ends")) === 1
+  );
+}
+
 /**
  * Rechecks the current deadline; a Cron candidate is never an authority to
- * end. A 代码判定红包 one of whose judgments ended it (docs/judge-page-
- * design.md §2 end) ends once no claim is still going in: that judgment's
- * own share is paid first. A protocol 5 one that has ended settles
+ * end. A 代码判定红包 one of whose judgments (or 到点执行) ended it (docs/
+ * judge-page-design.md §2 end) ends once no claim is still going in: that
+ * judgment's own share is paid first. A protocol 5 one that has ended settles
  * everyone left (docs/multi-prize-design.md §2, 结算中), then gives back.
  * True once there is nothing left to settle.
  */
@@ -37,7 +51,7 @@ export async function refreshActivityLifecycle(
     ),
     env.DB.prepare(`UPDATE activities SET ended_at = ${databaseNow}, end_reason = 'judge', version = version + 1, updated_at = ${databaseNow}
       WHERE id = ? AND participation_mode = 'code' AND deleted_at IS NULL AND opened_at IS NOT NULL AND ended_at IS NULL
-        AND EXISTS(SELECT 1 FROM code_judgments WHERE activity_id = activities.id AND ends = 1)
+        AND ${endedByCodeSql("activities.id")}
         AND NOT EXISTS(SELECT 1 FROM redemption_submissions WHERE activity_id = activities.id AND purpose = 'claim'
           AND outcome = 'pending')`).bind(activityId),
     // A 🐟额红包 that has ended gives back what nobody took.
@@ -129,7 +143,17 @@ export async function endActivity(
   return getManagedActivity(env, activityId, authorId);
 }
 
+/**
+ * What waited to run in a 红包 that has ended leaves nothing behind
+ * (docs/judge-wake-design.md §2.7); one that failed stays, for the records.
+ */
+async function dropEndedWakes(env: ApiBindings) {
+  await env.DB.prepare(`DELETE FROM judge_wakes INDEXED BY judge_wakes_due_idx WHERE ran_at IS NULL AND failure IS NULL
+      AND EXISTS(SELECT 1 FROM activities WHERE id = judge_wakes.activity_id AND ended_at IS NOT NULL)`).run();
+}
+
 export async function sweepActivityLifecycle(env: ApiBindings) {
+  await dropEndedWakes(env);
   let cursor = "";
   let processed = 0;
   for (;;) {
@@ -138,13 +162,15 @@ export async function sweepActivityLifecycle(env: ApiBindings) {
     // every 红包 ever sent (sweep 2026-11-21, B8). They only narrow where to
     // look: the conditions after them are the ones used before and still
     // decide, and every row those conditions pass is a candidate (the 红包
-    // running now cover both open cases: past the deadline, and ended by a
-    // judgment). The settling set repeats activities_unfinished_draw_idx's
-    // own terms so that index serves it. D1 takes at most five terms in one
-    // compound SELECT, so the sets from other tables sit in one subquery. A
-    // judgment that ended a 红包 is looked up for that 红包 alone (EXISTS: the
-    // same truth as IN here, as neither id is ever null), not read from
-    // every such judgment ever made.
+    // running now cover the open cases: past the deadline, ended by its
+    // code, and a 到点执行 whose time has come with its alarm lost,
+    // docs/judge-wake-design.md §2.5). The settling set repeats
+    // activities_unfinished_draw_idx's own terms so that index serves it. D1
+    // takes at most five terms in one compound SELECT, so the sets from
+    // other tables sit in one subquery. A judgment or 到点执行 that ended a
+    // 红包 is looked up for that 红包 alone (EXISTS: the same truth as IN
+    // here, as neither id is ever null), not read from every such one ever
+    // made.
     const page = await env.DB.prepare(`SELECT id FROM activities WHERE id IN (
         SELECT id FROM activities WHERE reward_type = 'ldc' AND deleted_at IS NULL AND opened_at IS NOT NULL AND ended_at IS NULL
         UNION SELECT id FROM activities WHERE reward_type = 'ldc' AND deleted_at IS NULL AND opened_at IS NOT NULL
@@ -159,7 +185,9 @@ export async function sweepActivityLifecycle(env: ApiBindings) {
       ((ended_at IS NULL AND deadline <= ${databaseNow}) OR (ended_at IS NOT NULL AND archived_at IS NULL AND ended_at + ?2 <= ${databaseNow})
         OR draw_state='settling'
         OR id IN (SELECT activity_id FROM redemption_submissions WHERE outcome = 'pending' AND purpose = 'claim')
-        OR (ended_at IS NULL AND EXISTS(SELECT 1 FROM code_judgments WHERE activity_id = activities.id AND ends = 1))
+        OR (ended_at IS NULL AND ${endedByCodeSql("activities.id")})
+        OR (ended_at IS NULL AND id IN (SELECT w.activity_id FROM judge_wakes w JOIN activity_code c ON c.activity_id = w.activity_id
+          WHERE w.ran_at IS NULL AND w.failure IS NULL AND w.due_at <= ${databaseNow} AND c.paused_at IS NULL AND c.stopped_at IS NULL))
         OR (ended_at IS NOT NULL AND id IN (SELECT activity_id FROM balance_locks WHERE purpose = 'activity' AND status = 'active'))
         OR (ended_at IS NOT NULL AND id IN (SELECT activity_id FROM activity_code WHERE protocol >= 5 AND settled_at IS NULL)))
       ORDER BY id LIMIT 50`)

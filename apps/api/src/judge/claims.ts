@@ -36,7 +36,11 @@ import {
 import { ActivityError } from "../activities/errors";
 import type { ActivityExecutionPolicy } from "../activities/execution-policy";
 import { requireHumanCheck } from "../activities/human-check";
-import { databaseNow, refreshActivityLifecycle } from "../activities/lifecycle";
+import {
+  databaseNow,
+  endedByCode,
+  refreshActivityLifecycle,
+} from "../activities/lifecycle";
 import { participationRequest } from "../activities/participation";
 import type { ApiBindings } from "../env";
 import { noticesToSetAside } from "../notices/judge";
@@ -146,9 +150,10 @@ const tooMany = () =>
  * 排队以前 (docs/programmable-hongbao-design.md §3, 一批一起写): the checks
  * of this person alone, made before the 红包's queue so several make
  * theirs at once. `{ item }` waits for a batch (batch.ts); `{ alone }` is
- * judged on its own (claimByCode): an answer to an earlier submission, an
- * earlier protocol, 联网. A newcomer's 微通知 are set aside here, and stay so
- * when it then fails to be judged (docs/judge-wake-design.md §4).
+ * judged on its own (claimByCode): an answer to an earlier submission
+ * (`answered`: nothing is judged), an earlier protocol, 联网. A newcomer's
+ * 微通知 are set aside here, and stay so when it then fails to be judged
+ * (docs/judge-wake-design.md §4).
  */
 export async function admitCodeClaim(
   env: ApiBindings,
@@ -157,7 +162,7 @@ export async function admitCodeClaim(
   input: CodeClaim,
   humanVerified: boolean,
   arrivedAt: number,
-): Promise<{ item: QueuedJudgment } | { alone: true }> {
+): Promise<{ item: QueuedJudgment } | { alone: true; answered?: true }> {
   const { fingerprint } = await participationRequest(
     env,
     activityId,
@@ -173,14 +178,14 @@ export async function admitCodeClaim(
     "code",
     undefined,
   );
-  if ("row" in admission) return { alone: true };
+  if ("row" in admission) return { alone: true, answered: true };
   const row = await findJudgeRow(env, activityId);
   if (!row?.seedCiphertext || row.protocol < LEDGER_PROTOCOL)
     return { alone: true };
   // 联网: its own checks are made as it is judged; here for its 微通知 alone.
   const online = networkOf(row) !== null;
   if (online && row.notices === 0) return { alone: true };
-  if (row.pausedAt !== null || row.stoppedAt !== null) throw paused();
+  if (row.pausedAt !== null || row.stoppedAt !== null) throw paused(row);
   // What they agreed to goes no further: no part of what is submitted. Asked
   // before the human check, whose token would lapse as they add some.
   const { notices, ...submitted } = input;
@@ -266,8 +271,17 @@ export const failed = () =>
     "JUDGE_FAILED",
     "判定器出错了，这次没有判定，可以再提交一次。",
   );
-export const paused = () =>
-  new ActivityError(409, "CODE_PAUSED", "判定器连续出错，暂停领取。");
+/** Why it takes none. A 到点执行 pauses it at once (judge-wake §2.4). */
+export const paused = (
+  row?: Pick<JudgeRow, "failuresInRow" | "stoppedAt"> | null,
+) =>
+  new ActivityError(
+    409,
+    "CODE_PAUSED",
+    row && row.stoppedAt === null && row.failuresInRow < FAILURES_TO_PAUSE
+      ? "判定器到点执行时出错，暂停领取。"
+      : "判定器连续出错，暂停领取。",
+  );
 
 export async function claimByCode(
   env: ApiBindings,
@@ -289,16 +303,10 @@ export async function claimByCode(
     "claim",
   );
   // Judged and not yet claimed (an interrupted write): finished first, so
-  // the pool this judgment sees has it out; then a judgment that ended it
-  // and was cut off before the end ends it now.
+  // the pool this judgment sees has it out; then a judgment (or 到点执行)
+  // that ended it and was cut off before the end ends it now.
   await resumePendingActivityClaims(env, activityId);
-  if (
-    await env.DB.prepare(
-      "SELECT 1 FROM code_judgments WHERE activity_id = ? AND ends = 1 LIMIT 1",
-    )
-      .bind(activityId)
-      .first()
-  )
+  if (await endedByCode(env, activityId))
     await refreshActivityLifecycle(env, activityId);
   const admission = await admitClaim(
     env,
@@ -317,7 +325,7 @@ export async function claimByCode(
   const { activity } = admission;
   const row = await findJudgeRow(env, activityId);
   if (!row?.seedCiphertext) throw new Error("代码判定红包 has no sealed code");
-  if (row.pausedAt !== null || row.stoppedAt !== null) throw paused();
+  if (row.pausedAt !== null || row.stoppedAt !== null) throw paused(row);
   // Every submission, before the code runs (§3).
   requireHumanCheck(env, activity, humanVerified);
   const network = networkOf(row);
@@ -360,7 +368,7 @@ export async function claimByCode(
       if (winner) return resultOfSubmission(env, winner);
       const current = await findJudgeRow(env, activityId);
       if (current && (current.pausedAt !== null || current.stoppedAt !== null))
-        throw paused();
+        throw paused(current);
       throw outcome.error;
     }
     // It ended, or began ending, meanwhile: answered as such, once.
@@ -684,7 +692,7 @@ export async function claimByCode(
         : resultOfSubmission(env, winner);
     const current = await findJudgeRow(env, activityId);
     if (current && (current.pausedAt !== null || current.stoppedAt !== null))
-      throw paused();
+      throw paused(current);
     throw error;
   }
   const saved = await findSubmission(env, userId, input.submissionId);

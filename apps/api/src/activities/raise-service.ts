@@ -94,7 +94,7 @@ type Facts = {
   /** How many this person has on it already, and their 可用. */
   mine: number;
   availableMinor: number;
-  /** Its last claim's; 代码判定: its last judgment's when that is later. */
+  /** Its last claim's; 代码判定: its last judgment's or 到点执行's if later. */
   lastTakenAt: number;
   /** 代码判定 (§10): what its 判定器 says; null for any other kind. */
   judge: { declared: boolean; running: boolean } | null;
@@ -580,8 +580,8 @@ export async function raiseActivity(
   const { row, money, plan } = planOf(env, facts, input);
   const seq = row.raiseCount + 1;
   // After every claim before it, whichever clock those were written by: its
-  // 开奖证明 checks that (§6.2). After every judgment too: a replay tells by
-  // the times which of them had it in the pool (judge/records.ts).
+  // 开奖证明 checks that (§6.2). After every judgment and 到点执行 too: a
+  // replay tells by the times which had it in the pool (judge/records.ts).
   const now = Math.max(facts.now, facts.lastTakenAt + 1);
   // 加名额 are its maker's 份 this week (docs/send-quota-design.md §2),
   // each as one: how long the 红包 stays open was not theirs to set.

@@ -40,6 +40,7 @@ import {
   readSeed,
   textDigest,
 } from "./storage";
+import { waitingWake } from "./wake";
 
 /** Over: ended, every share claimed, or its deadline passed. */
 export function isOver(row: ActivityRow) {
@@ -273,9 +274,15 @@ export async function publicJudge(
       (value): value is string =>
         typeof value === "string" && (network?.includes(value) ?? false),
     );
-  // Protocol 5: what the pool has left, and whether it is settling.
-  const left =
-    judge.protocol >= LEDGER_PROTOCOL ? await ledgerPool(env, row.id) : null;
+  // Protocol 5: what the pool has left, and whether it is settling; and
+  // when its wake() runs next (docs/judge-wake-design.md §2).
+  const [left, wake] =
+    judge.protocol >= LEDGER_PROTOCOL
+      ? await Promise.all([
+          ledgerPool(env, row.id),
+          activityStatus(row) === "active" ? waitingWake(env, row.id) : null,
+        ])
+      : [null, null];
   const ledger =
     left === null
       ? null
@@ -316,7 +323,9 @@ export async function publicJudge(
       : {}),
     ...(view ? { view } : {}),
     ...(total > 0 ? { announcements: { total, latest } } : {}),
+    // A 到点执行 that ended it writes the same reason (wake.ts).
     ...(row.endReason === "judge" ? { endedByCode: true as const } : {}),
     ...(notices > 0 ? { notices } : {}),
+    ...(wake ? { wakeAt: new Date(wake.dueAt).toISOString() } : {}),
   };
 }

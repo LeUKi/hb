@@ -17,6 +17,7 @@ import {
   readSetup,
   setupSeed,
   VIEW_PROTOCOL,
+  wakeTime,
 } from "../../../../kit/runtime/index.mjs";
 import { attachedPagesOn } from "../activities/attached-page";
 import { ActivityError } from "../activities/errors";
@@ -39,6 +40,7 @@ import { leaksSealed } from "./sealed";
 import { judgeAuthorOf } from "./square";
 import { findJudgeRow, type JudgeRow, judgeData, readCode } from "./storage";
 import { usageStatement } from "./usage";
+import { wakeStatement } from "./wake";
 
 /**
  * Whose run a 红包's code opens with — its own sender's, or for another's
@@ -192,7 +194,9 @@ export function setupFailedError(detail: string) {
  * drawn from its seed, so a replay draws the same. What it answered goes
  * in after the opening's UPDATE, the seed sealed as `commitment`: the
  * first state, what everyone sees and, for the records, setup()'s answer
- * itself. Null for code without setup() or an earlier protocol. Code not
+ * itself; for code that exports wake() (docs/judge-wake-design.md §1) also
+ * how many 微通知 a newcomer sets aside and the first time it waits for.
+ * Nothing for code without setup() or an earlier protocol. Code not
  * deployed into a 判定器 has no declarations: the sandbox is asked, and
  * says nothing (null) when there is no setup().
  */
@@ -208,11 +212,12 @@ export async function openingSetup(
     secret: string;
     commitment: string;
     now: number;
+    deadline: number;
   },
-) {
+): Promise<D1PreparedStatement[]> {
   const { protocol, now, declarations } = input;
   if (protocol < VIEW_PROTOCOL || (declarations && !declarations.setup))
-    return null;
+    return [];
   const code = await readCode(env, activity.id);
   await usageStatement(env, {
     now,
@@ -237,6 +242,8 @@ export async function openingSetup(
                 total: ldcTotalMinor(input.config),
                 count: defaultCount(ldcTotalMinor(input.config)),
                 minEach: 1,
+                openedAt: now,
+                endsAt: input.deadline,
               },
               judgeUnitOf(activity),
             )
@@ -251,35 +258,49 @@ export async function openingSetup(
     },
   );
   if ("failure" in outcome) throw setupFailedError(outcome.detail);
-  if (outcome.answer === null && !declarations) return null;
+  if (outcome.answer === null && !declarations) return [];
   const read = readSetup(outcome.answer, protocol);
   if ("error" in read) throw setupFailedError(read.error.detail);
   const view = read.view.keep ? undefined : read.view.value;
+  // Counted only for a version whose 部署 found its wake() (§1).
+  const wakes = protocol >= LEDGER_PROTOCOL && declarations?.wake === true;
+  const notices = wakes ? read.notices : null;
+  const first = wakes
+    ? wakeTime(read.wakeAt, { now, endsAt: input.deadline })
+    : null;
   const record = {
     at: now,
     title: activity.title,
     ...(read.state.keep ? {} : { state: read.state.value }),
     ...(read.view.keep ? {} : { view: read.view.value }),
+    // As written: when it runs is the row's, wakeTime's work.
+    ...(wakes && read.wakeAt !== null ? { wakeAt: read.wakeAt } : {}),
+    ...(notices === null ? {} : { notices }),
   };
-  return env.DB.prepare(`UPDATE activity_code SET state_ciphertext = ?1, view_summary = ?2, view_data = ?3,
-      view_at = ?4, setup_ciphertext = ?5, updated_at = ${databaseNow}
+  const opened =
+    env.DB.prepare(`UPDATE activity_code SET state_ciphertext = ?1, view_summary = ?2, view_data = ?3,
+      view_at = ?4, setup_ciphertext = ?5, notices = COALESCE(?8, notices), updated_at = ${databaseNow}
     WHERE activity_id = ?6 AND seed_commitment = ?7`).bind(
-    read.state.keep
-      ? null
-      : await encryptString(
-          JSON.stringify(read.state.value),
-          env,
-          judgeData(activity.id, "state"),
-        ),
-    view?.summary ?? null,
-    view?.data === undefined ? null : JSON.stringify(view.data),
-    view === undefined ? null : now,
-    await encryptString(
-      JSON.stringify(record),
-      env,
-      judgeData(activity.id, "setup"),
-    ),
-    activity.id,
-    input.commitment,
-  );
+      read.state.keep
+        ? null
+        : await encryptString(
+            JSON.stringify(read.state.value),
+            env,
+            judgeData(activity.id, "state"),
+          ),
+      view?.summary ?? null,
+      view?.data === undefined ? null : JSON.stringify(view.data),
+      view === undefined ? null : now,
+      await encryptString(
+        JSON.stringify(record),
+        env,
+        judgeData(activity.id, "setup"),
+      ),
+      activity.id,
+      input.commitment,
+      notices,
+    );
+  return first === null
+    ? [opened]
+    : [opened, wakeStatement(env, activity.id, { n: 1, dueAt: first, now })];
 }

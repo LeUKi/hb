@@ -1887,8 +1887,9 @@ export async function openActivity(
           secret: seed,
           commitment: seedCommitment(id, seed),
           now,
+          deadline,
         })
-      : null;
+      : [];
   try {
     await env.DB.batch([
       activityWriteGuard(env.DB, id, authorId, version),
@@ -1915,6 +1916,7 @@ export async function openActivity(
               seedCommitment(id, seed),
               codeRun.protocol,
               opening && "values" in opening.read ? opening.read.values : {},
+              opening?.declarations?.meta?.sealed === true,
             ),
           ]
         : []),
@@ -1953,8 +1955,9 @@ export async function openActivity(
         id,
       ),
       ...(sealed ? [sealed.after] : []),
-      // setup()'s state and view, once opened (activity_code_update_guard).
-      ...(setup ? [setup] : []),
+      // setup()'s state and view, once opened (activity_code_update_guard),
+      // and the first 到点执行 it asked for.
+      ...setup,
       // A 🐟额红包 locks its total in the same write (docs/balance-design.md
       // §14): not enough 可用 fails the whole opening.
       ...(balance && !held

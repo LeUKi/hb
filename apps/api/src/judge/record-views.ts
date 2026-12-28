@@ -74,6 +74,26 @@ type MovedRow = {
   settles: number;
 };
 
+/** A 到点执行 (docs/judge-wake-design.md §3), run or failed. */
+type WokeRow = {
+  n: number;
+  at: number;
+  dueAt: number;
+  /** Judgments before it; null for one that failed, the last of all. */
+  judgedBefore: number | null;
+  people: number;
+  notified: number;
+  ends: number;
+  failure: Extract<JudgeRecordRow, { kind: "failed" }>["failure"] | null;
+  detail: string | null;
+  /** The first ten it moved (OtherMove[] as JSON); null in one's own record. */
+  others: string | null;
+  /** In one person's record: what it did to them, and told them. */
+  before: number | null;
+  after: number | null;
+  message: string | null;
+};
+
 type FailedRow = {
   id: string;
   at: number;
@@ -128,6 +148,60 @@ const KEPT: Record<JudgeRecordFilter, string> = {
 const FAILED = `SELECT f.id, f.created_at AS at, f.user_id AS userId, u.username,
     u.display_name AS displayName, u.avatar_url AS avatarUrl, f.kind, f.detail
   FROM code_failures f JOIN users u ON u.id = f.user_id`;
+
+/**
+ * A 到点执行 and its counts: whom it moved, off its own moves, and whom it
+ * told by 微通知, by the notice's own key (notices/wake.ts). One that
+ * failed paused the 红包, which says when.
+ */
+const WOKE = `SELECT w.n, COALESCE(w.ran_at, c.paused_at, w.due_at) AS at, w.due_at AS dueAt,
+    w.judged_before AS judgedBefore, w.ends, w.failure, w.failure_detail AS detail,
+    (SELECT COUNT(*) FROM judge_wake_moves d WHERE d.activity_id = w.activity_id AND d.n = w.n
+      AND d.after_minor <> d.before_minor) AS people,
+    (SELECT COUNT(*) FROM judge_wake_moves t JOIN notifications o
+        ON o.dedupe_key = 'judge:' || t.activity_id || ':' || t.user_id || ':' || t.n
+      WHERE t.activity_id = w.activity_id AND t.n = w.n AND t.notify = 1 AND o.status IN ('queued', 'sent')) AS notified`;
+
+/** The 到点执行 on a page of 时间线, the newest first; `failed`: those only. */
+const wokenRows = (
+  env: ApiBindings,
+  activityId: string,
+  before: number | null,
+  failed: boolean,
+) =>
+  env.DB.prepare(
+    `${WOKE}, (SELECT json_group_array(json_object('name', name, 'before', before_minor, 'after', after_minor, 'settles', 0))
+        FROM (SELECT COALESCE(NULLIF(u.display_name, ''), u.username) AS name, m.before_minor, m.after_minor
+          FROM judge_wake_moves m JOIN users u ON u.id = m.user_id
+          WHERE m.activity_id = w.activity_id AND m.n = w.n AND m.after_minor <> m.before_minor
+          ORDER BY m.position LIMIT 10)) AS others,
+        NULL AS before, NULL AS after, NULL AS message
+      FROM judge_wakes w JOIN activity_code c ON c.activity_id = w.activity_id
+      WHERE w.activity_id = ?1 AND w.n < ?2 AND ${failed ? "" : "(w.ran_at IS NOT NULL OR "}w.failure IS NOT NULL${failed ? "" : ")"}
+      ORDER BY w.n DESC LIMIT ?3`,
+  )
+    .bind(activityId, before ?? Number.MAX_SAFE_INTEGER, JUDGE_RECORDS_PAGE + 1)
+    .all<WokeRow>()
+    .then((found) => found.results);
+
+/** Those that moved or spoke to one person, the oldest first. */
+const wokenFor = (
+  env: ApiBindings,
+  activityId: string,
+  userId: string,
+  after: number | null,
+) =>
+  env.DB.prepare(
+    `${WOKE}, NULL AS others, m.before_minor AS before, m.after_minor AS after, m.message
+      FROM judge_wake_moves m JOIN judge_wakes w ON w.activity_id = m.activity_id AND w.n = m.n
+      JOIN activity_code c ON c.activity_id = w.activity_id
+      WHERE m.activity_id = ?1 AND m.user_id = ?2 AND m.n > ?3
+        AND (m.after_minor <> m.before_minor OR m.message IS NOT NULL)
+      ORDER BY m.n LIMIT ?4`,
+  )
+    .bind(activityId, userId, after ?? 0, JUDGE_RECORDS_PAGE + 1)
+    .all<WokeRow>()
+    .then((found) => found.results);
 
 /** What a move did, as the rows say it: signed, and settled with how much. */
 const movedOf = (before: number, after: number, settles: boolean) => ({
@@ -215,23 +289,52 @@ const movedRow = (row: MovedRow): JudgeRecordRow => ({
   ...(row.message ? { message: row.message } : {}),
 });
 
+const wokeRow = (row: WokeRow): JudgeRecordRow => {
+  const others = (JSON.parse(row.others ?? "[]") as OtherMove[]).map(
+    (other): JudgeRecordOther => ({
+      name: other.name,
+      ...movedOf(other.before, other.after, false),
+    }),
+  );
+  return {
+    kind: "wake",
+    at: new Date(row.at).toISOString(),
+    n: row.n,
+    dueAt: new Date(row.dueAt).toISOString(),
+    people: row.people,
+    notified: row.notified,
+    ...(others.length > 0 ? { others } : {}),
+    ...(row.before !== null && row.after !== null && row.before !== row.after
+      ? movedOf(row.before, row.after, false)
+      : {}),
+    ...(row.message ? { message: row.message } : {}),
+    ...(row.ends === 1 ? { ends: true as const } : {}),
+    ...(row.failure !== null
+      ? { failure: row.failure, detail: row.detail ?? "" }
+      : {}),
+  };
+};
+
 /**
  * Where a page ended, each side its own: judgments by sequence (or, for
  * one person, by 第 N 次), failures by time and id, others' moves on one
  * person by time and sequence. null: not begun; "done": nothing left.
  * Written j<n|*|->.f<at:id|*|->.o<at:sequence|*|->; one from before the
- * others were read has no o, and none are read after it.
+ * others were read has no o, and none are read after it. 到点执行 go by
+ * their number: .w<n|*> after it, and nothing once none are left.
  */
 type Cursor = {
   judged: number | null | "done";
   failed: { at: number; id: string } | null | "done";
   moved: { at: number; sequence: number } | null | "done";
+  woke: number | null | "done";
 };
 
 function readCursor(value: string | null): Cursor | null {
-  if (value === null) return { judged: null, failed: null, moved: null };
+  if (value === null)
+    return { judged: null, failed: null, moved: null, woke: null };
   const match =
-    /^j(\d{1,9}|\*|-)\.f(?:(\d{1,15}):([0-9a-f-]{36})|(\*|-))(?:\.o(?:(\d{1,15}):(\d{1,9})|(\*|-)))?$/.exec(
+    /^j(\d{1,9}|\*|-)\.f(?:(\d{1,15}):([0-9a-f-]{36})|(\*|-))(?:\.o(?:(\d{1,15}):(\d{1,9})|(\*|-)))?(?:\.w(\d{1,9}|\*))?$/.exec(
       value,
     );
   if (!match) return null;
@@ -250,6 +353,7 @@ function readCursor(value: string | null): Cursor | null {
         : match[7] === "*"
           ? null
           : "done",
+    woke: !match[8] ? "done" : match[8] === "*" ? null : Number(match[8]),
   };
 }
 
@@ -257,7 +361,8 @@ function writeCursor(cursor: Cursor): string | null {
   if (
     cursor.judged === "done" &&
     cursor.failed === "done" &&
-    cursor.moved === "done"
+    cursor.moved === "done" &&
+    cursor.woke === "done"
   )
     return null;
   const judged =
@@ -278,7 +383,8 @@ function writeCursor(cursor: Cursor): string | null {
       : cursor.moved === null
         ? "*"
         : `${cursor.moved.at}:${cursor.moved.sequence}`;
-  return `j${judged}.f${failed}.o${moved}`;
+  const woke = cursor.woke === "done" ? "" : `.w${cursor.woke ?? "*"}`;
+  return `j${judged}.f${failed}.o${moved}${woke}`;
 }
 
 /** Where a side stands: done once it gave all it had and all was taken. */
@@ -300,7 +406,8 @@ function sideAfter<Row, At>(
 /**
  * The sides (null: not asked for) merged by time into one page, and where
  * each now stands. Judged in the same millisecond (a batch), they follow
- * their sequence, so one's 待结算 still reads on from row to row.
+ * their sequence, so one's 待结算 still reads on from row to row; a
+ * 到点执行 comes between the judgments it ran between.
  */
 function mergePage(
   cursor: Cursor,
@@ -308,6 +415,7 @@ function mergePage(
     judged: JudgedRow[] | null;
     failed: FailedRow[] | null;
     moved: MovedRow[] | null;
+    woke: WokeRow[] | null;
   },
   order: "newest" | "oldest",
   judgedKey: (row: JudgedRow) => number,
@@ -328,6 +436,14 @@ function mergePage(
       at: row.at,
       sequence: row.sequence,
       moved: row,
+    })),
+    ...(rows.woke ?? []).map((row) => ({
+      at: row.at,
+      sequence:
+        row.judgedBefore === null
+          ? Number.MAX_SAFE_INTEGER
+          : row.judgedBefore - 0.5,
+      woke: row,
     })),
   ]
     .sort((a, b) => way * (a.at - b.at || a.sequence - b.sequence))
@@ -351,6 +467,12 @@ function mergePage(
       merged.flatMap((item) => ("moved" in item ? [item.moved] : [])),
       ({ at, sequence }) => ({ at, sequence }),
     ),
+    woke: sideAfter(
+      cursor.woke,
+      rows.woke,
+      merged.flatMap((item) => ("woke" in item ? [item.woke] : [])),
+      ({ n }) => n,
+    ),
   };
   return { merged, next };
 }
@@ -358,6 +480,7 @@ function mergePage(
 /**
  * 时间线 (§1.1): judgments and failures together, the newest first, twenty
  * at a time; `filter` keeps some of the judgments (KEPT) or failures only.
+ * 到点执行 are nobody's: under 全部 all of them, under 出错 the one that failed.
  */
 export async function judgeTimeline(
   env: ApiBindings,
@@ -401,12 +524,17 @@ export async function judgeTimeline(
           .all<FailedRow>()
       : null,
   ]);
+  const woke =
+    (filter === "all" || filter === "failed") && cursor.woke !== "done"
+      ? await wokenRows(env, activityId, cursor.woke, filter === "failed")
+      : null;
   const { merged, next } = mergePage(
     cursor,
     {
       judged: judged?.results ?? null,
       failed: failed?.results ?? null,
       moved: null,
+      woke,
     },
     "newest",
     (row) => row.sequence,
@@ -421,7 +549,9 @@ export async function judgeTimeline(
         ? judgedRow(env, activityId, item.judged)
         : "moved" in item
           ? movedRow(item.moved)
-          : failedRow(item.failed, levels.get(item.failed.userId) ?? null),
+          : "woke" in item
+            ? wokeRow(item.woke)
+            : failedRow(item.failed, levels.get(item.failed.userId) ?? null),
     ),
   );
   return {
@@ -534,7 +664,8 @@ export async function judgePeople(
 /**
  * One person's whole record (§1.2), the oldest first — how they got where
  * they did — failures in their place, and from protocol 5 others'
- * judgments that moved their amount or settled them, twenty at a time;
+ * judgments that moved their amount or settled them, and the 到点执行 that
+ * moved or spoke to them, twenty at a time;
  * the first page says how they stand. The others' come off their own
  * partial index (code_judgment_moves_others_idx), so a page reads at most
  * 21 rows of each side with what they join, not the whole 红包's moves.
@@ -606,12 +737,17 @@ export async function judgePerson(
           .first<PeopleRow>()
       : null,
   ]);
+  const woke =
+    cursor.woke === "done"
+      ? null
+      : await wokenFor(env, activityId, userId, cursor.woke);
   const { merged, next } = mergePage(
     cursor,
     {
       judged: judged?.results ?? null,
       failed: failed?.results ?? null,
       moved: moved?.results ?? null,
+      woke,
     },
     "oldest",
     (row) => row.attempt,
@@ -623,7 +759,9 @@ export async function judgePerson(
         ? judgedRow(env, activityId, item.judged)
         : "moved" in item
           ? movedRow(item.moved)
-          : failedRow(item.failed, level),
+          : "woke" in item
+            ? wokeRow(item.woke)
+            : failedRow(item.failed, level),
     ),
   );
   return {
@@ -663,7 +801,9 @@ export async function judgeRecordFacts(
         self: number;
       }>(),
     env.DB.prepare(
-      "SELECT COUNT(*) AS count FROM code_failures WHERE activity_id = ?",
+      // And the 到点执行 that failed, if one did: a row under 出错 too.
+      `SELECT (SELECT COUNT(*) FROM code_failures WHERE activity_id = ?1)
+        + (SELECT COUNT(*) FROM judge_wakes WHERE activity_id = ?1 AND failure IS NOT NULL) AS count`,
     )
       .bind(activityId)
       .first<number>("count"),

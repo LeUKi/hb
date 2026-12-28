@@ -156,3 +156,28 @@ export function readingFromJudge<
     })),
   };
 }
+
+/** wake()'s input for the code (docs/judge-wake-design.md §1): its amounts in steps. */
+export function wakeForJudge<
+  I extends {
+    hongbao: Parameters<typeof hongbaoForJudge>[0];
+    players: { pending: number }[];
+  },
+>(input: I, unit: JudgeUnit): I {
+  const hongbao = hongbaoForJudge(input.hongbao, unit);
+  if (unit.step === 1) return { ...input, hongbao };
+  return {
+    ...input,
+    hongbao,
+    players: input.players.map((player) => ({
+      ...player,
+      pending: units(player.pending, unit.step),
+    })),
+  };
+}
+
+/** An amount wake() answered back in 分; null when it is past what counts. */
+export function minorFromJudge(amount: number, unit: JudgeUnit) {
+  const minor = amount * unit.step;
+  return Number.isSafeInteger(minor) ? minor : null;
+}

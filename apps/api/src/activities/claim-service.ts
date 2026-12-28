@@ -255,6 +255,62 @@ export async function readClaimContext(
 }
 
 /**
+ * That an open 红包 takes claims now, whoever makes them: the simulation,
+ * the real-LDC switches, its 三方积分 and its 商户. What each claim is let
+ * in by, and what a 到点执行 waits for (docs/judge-wake-design.md §2.3).
+ */
+export async function assertTakesClaims(
+  env: ApiBindings,
+  activity: ActivityRow,
+  controls: PlatformControls,
+  executionPolicy?: ActivityExecutionPolicy,
+): Promise<Pick<Admitted, "testPermission" | "realActivityPermitted">> {
+  if (
+    activity.rewardType === "ldc" &&
+    activity.paymentMode === "simulation" &&
+    !simulatesPayments(env)
+  )
+    throw new ActivityError(
+      400,
+      "SIMULATION_NOT_AVAILABLE",
+      "此环境不支持新的模拟奖励领取。",
+    );
+  // Stage's 🐟额红包 are let through as a test's would be (controls.ts).
+  const testPermission =
+    permitsRealActivity(activity.id, executionPolicy) ||
+    stageBalanceHongbao(env, activity.funding);
+  // 三方积分 pays through its issuer, not Credit: its own gate below.
+  const realActivityPermitted =
+    testPermission ||
+    activity.funding === "points" ||
+    (activity.paymentMode === "real" && allowsRealClaim(env, controls));
+  if (
+    activity.rewardType === "ldc" &&
+    activity.paymentMode === "real" &&
+    !realActivityPermitted
+  )
+    throw new ActivityError(
+      400,
+      env.APP_ENV === "production" && env.LDC_NETWORK_MODE === "live"
+        ? "REAL_LDC_CLAIMS_PAUSED"
+        : "REAL_LDC_NOT_ENABLED",
+      "LDC 红包暂时不能领取，已经领到的在红包记录里照常看得到。",
+    );
+  // 三方积分 paused, resting or retired: stopped before a share is taken
+  // (docs/third-party-points-design.md §5).
+  if (activity.funding === "points") {
+    const blocked = claimBlockedBy(
+      activity.pointsSystemId
+        ? await readSystem(env, activity.pointsSystemId)
+        : null,
+    );
+    if (blocked) throw new ActivityError(409, "POINTS_UNAVAILABLE", blocked);
+  }
+  await assertMerchantFunded(env, activity);
+  return { testPermission, realActivityPermitted };
+}
+
+/**
  * Everything a claim is checked for before its 口令 (or its code) is: an
  * earlier answer to this submission, the 红包 and its state, the real-LDC
  * switches, 领取范围 and the attempt interval. `{ row }` when it is
@@ -317,48 +373,12 @@ export async function admitClaim(
         read.attempt,
       ),
     };
-  if (
-    activity.rewardType === "ldc" &&
-    activity.paymentMode === "simulation" &&
-    !simulatesPayments(env)
-  )
-    throw new ActivityError(
-      400,
-      "SIMULATION_NOT_AVAILABLE",
-      "此环境不支持新的模拟奖励领取。",
-    );
-  // Stage's 🐟额红包 are let through as a test's would be (controls.ts).
-  const testPermission =
-    permitsRealActivity(activity.id, executionPolicy) ||
-    stageBalanceHongbao(env, activity.funding);
-  // 三方积分 pays through its issuer, not Credit: its own gate below.
-  const realActivityPermitted =
-    testPermission ||
-    activity.funding === "points" ||
-    (activity.paymentMode === "real" && allowsRealClaim(env, read.controls));
-  if (
-    activity.rewardType === "ldc" &&
-    activity.paymentMode === "real" &&
-    !realActivityPermitted
-  )
-    throw new ActivityError(
-      400,
-      env.APP_ENV === "production" && env.LDC_NETWORK_MODE === "live"
-        ? "REAL_LDC_CLAIMS_PAUSED"
-        : "REAL_LDC_NOT_ENABLED",
-      "LDC 红包暂时不能领取，已经领到的在红包记录里照常看得到。",
-    );
-  // 三方积分 paused, resting or retired: stopped before a share is taken
-  // (docs/third-party-points-design.md §5).
-  if (activity.funding === "points") {
-    const blocked = claimBlockedBy(
-      activity.pointsSystemId
-        ? await readSystem(env, activity.pointsSystemId)
-        : null,
-    );
-    if (blocked) throw new ActivityError(409, "POINTS_UNAVAILABLE", blocked);
-  }
-  await assertMerchantFunded(env, activity);
+  const permitted = await assertTakesClaims(
+    env,
+    activity,
+    read.controls,
+    executionPolicy,
+  );
   // 领取范围: someone outside never reaches the 口令 or its cooldown.
   try {
     checkInScope(activity, read.viewer);
@@ -367,7 +387,7 @@ export async function admitClaim(
     if (!(await judgedInSealed(env, activity, userId))) throw error;
   }
   checkAttempt(read.attempt, "activity", continuation);
-  return { activity, testPermission, realActivityPermitted };
+  return { activity, ...permitted };
 }
 
 /**
