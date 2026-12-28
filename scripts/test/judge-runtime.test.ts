@@ -512,6 +512,7 @@ describe("verdict.mjs", () => {
         view: { keep: true },
         wakeAt: null,
         notices: null,
+        reveal: null,
         unknown: [],
       });
     expect(
@@ -521,6 +522,7 @@ describe("verdict.mjs", () => {
       view: { keep: false, value: { summary: "开局" } },
       wakeAt: null,
       notices: null,
+      reveal: null,
       unknown: ["more"],
     });
     expect(readSetup([])).toHaveProperty("error.kind", "invalid");
@@ -529,8 +531,12 @@ describe("verdict.mjs", () => {
     });
   });
 
-  it("reads setup()'s wakeAt and notices from protocol 5 on", () => {
-    const waking = { wakeAt: 1_800_000_000_000, notices: 4 };
+  it("reads setup()'s wakeAt, notices and reveal from protocol 5 on", () => {
+    const waking = {
+      wakeAt: 1_800_000_000_000,
+      notices: 4,
+      reveal: { rounds: 1 },
+    };
     expect(readSetup(waking)).toMatchObject({ ...waking, unknown: [] });
     expect(readSetup({ wakeAt: null, notices: 0 })).toMatchObject({
       wakeAt: null,
@@ -540,7 +546,8 @@ describe("verdict.mjs", () => {
     expect(readSetup({ ...waking, notices: 99 }, 4)).toMatchObject({
       wakeAt: null,
       notices: null,
-      unknown: ["wakeAt", "notices"],
+      reveal: null,
+      unknown: ["wakeAt", "notices", "reveal"],
     });
     for (const wakeAt of [1.5, "2026-12-28", Number.NaN])
       expect(readSetup({ wakeAt })).toEqual({
@@ -552,6 +559,21 @@ describe("verdict.mjs", () => {
     for (const notices of [-1, 21, 1.5, "3", null])
       expect(readSetup({ notices })).toEqual({
         error: { kind: "invalid", detail: "setup 的 notices 要是 0–20 的整数" },
+      });
+    for (const reveal of [null, 2, [1], "rounds"])
+      expect(readSetup({ reveal })).toEqual({
+        error: {
+          kind: "invalid",
+          detail:
+            "setup 的 reveal 要写成 { 参数的 key: 公开到第几行 }，比如 { rounds: 1 }",
+        },
+      });
+    for (const rows of [-1, 1.5, "1", null])
+      expect(readSetup({ reveal: { rounds: rows } })).toEqual({
+        error: {
+          kind: "invalid",
+          detail: "setup 的 reveal 的 rounds 要是不小于 0 的整数",
+        },
       });
   });
 
@@ -973,6 +995,7 @@ describe("wake() (docs/judge-wake-design.md)", () => {
       others: [],
       wakeAt: null,
       notices: null,
+      reveal: null,
       end: false,
       unknown: [],
     });
@@ -986,6 +1009,7 @@ describe("wake() (docs/judge-wake-design.md)", () => {
         ],
         wakeAt: 1_800_000_000_000,
         notices: 3,
+        reveal: { rounds: 2 },
         end: true,
         announce: "没有动态",
       }),
@@ -998,6 +1022,7 @@ describe("wake() (docs/judge-wake-design.md)", () => {
       ],
       wakeAt: 1_800_000_000_000,
       notices: 3,
+      reveal: { rounds: 2 },
       end: true,
       unknown: ["announce"],
     });
@@ -1041,6 +1066,7 @@ describe("wake() (docs/judge-wake-design.md)", () => {
       [{ others: [{ id: 7, notify: true, message: "  " }] }, "就要写 message"],
       [{ wakeAt: "明天" }, "wake 的 wakeAt 要是整数"],
       [{ notices: 21 }, "wake 的 notices 要是 0–20 的整数"],
+      [{ reveal: { rounds: -1 } }, "wake 的 reveal 的 rounds 要是不小于 0"],
       [{ end: 1 }, "wake 的 end 要是 true 或 false"],
     ] as const)
       expect(detail(raw)).toContain(said);

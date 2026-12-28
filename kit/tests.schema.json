@@ -58,12 +58,16 @@
           "description": "代码之前存的共用状态（任意 JSON），默认 null；最大 64 KB，最多嵌套 100 层"
         },
         "setup": {
-          "description": "第五版：写 true 就从刚开放开始（hongbao.openedAt 不写就是 now），先跑一次 setup()：共用的 state、公开数据、第一次到点执行的时间和要预留的微通知都是它返回的（算一次判定）。这时不写 state、wakeAt、claims、players、hongbao.raised。",
+          "description": "第五版：写 true 就从刚开放开始（hongbao.openedAt 不写就是 now），先跑一次 setup()：共用的 state、公开数据、第一次到点执行的时间、要预留的微通知和先公开的行都是它返回的（算一次判定）。这时不写 state、wakeAt、reveal、claims、players、hongbao.raised。",
           "const": true
         },
         "wakeAt": {
           "$ref": "#/$defs/time",
           "description": "第五版：之前（setup() 或上一次 wake()）定下的到点执行的时间，和 state 一起写，只用在 steps 的测试里；要在开放 1 分钟以后、截止 1 分钟以前。从刚开放开始的写 setup: true，不写它"
+        },
+        "reveal": {
+          "$ref": "#/$defs/reveal",
+          "description": "第五版：之前（setup() 或 wake() 的 reveal）已经公开到第几行，和 state 一起写，比如 { \"rounds\": 1 }；默认都没公开。从刚开放开始的写 setup: true，不写它"
         },
         "seed": {
           "description": "种子（64 位小写十六进制）：tools.random 和 tools.userRandom 由它推出来。默认固定的测试种子",
@@ -93,7 +97,7 @@
         },
         "expect": { "$ref": "#/$defs/expect" },
         "steps": {
-          "description": "几个人依次提交，或者到点执行（wake）。共用的状态、每个人的待结算和状态、已经结算的、奖池都像线上一样一步步往下传；hongbao、claims、players、state、wakeAt、seed 是第一步之前的样子。写了 steps 就不写 input、user、fetch、expect。",
+          "description": "几个人依次提交，或者到点执行（wake）。共用的状态、每个人的待结算和状态、已经结算的、奖池都像线上一样一步步往下传；hongbao、claims、players、state、wakeAt、reveal、seed 是第一步之前的样子。写了 steps 就不写 input、user、fetch、expect。",
           "type": "array",
           "minItems": 1,
           "maxItems": 200,
@@ -139,6 +143,7 @@
               "anyOf": [
                 { "required": ["state"] },
                 { "required": ["wakeAt"] },
+                { "required": ["reveal"] },
                 { "required": ["claims"] },
                 { "required": ["players"] }
               ]
@@ -156,6 +161,11 @@
           "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}(:\\d{2}(\\.\\d{1,3})?)?(Z|[+-]\\d{2}:\\d{2})$"
         }
       ]
+    },
+    "reveal": {
+      "description": "结束后公开（revealAtEnd）的表格或列表，key 对应公开到第几行",
+      "type": "object",
+      "additionalProperties": { "type": "integer", "minimum": 0 }
     },
     "input": {
       "description": "提交的输入，规则同线上：一行，去掉首尾空白以后 1–200 个字；区分大小写，符号都算",
@@ -618,6 +628,10 @@
           "type": "integer",
           "minimum": 0,
           "maximum": 20
+        },
+        "reveal": {
+          "description": "这次以后，结束后公开的表格或列表（按参数的 key）一共公开了几行，只比写了的；没公开过是 0",
+          "$ref": "#/$defs/reveal"
         },
         "people": {
           "description": "按名字（who、username）：这些人这次以后的样子",

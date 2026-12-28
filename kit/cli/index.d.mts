@@ -117,6 +117,7 @@ export function simulateCommand(options: CommandOptions): Promise<{
       view: ViewChange;
       wakeAt: number | null;
       notices: number | null;
+      reveal: Record<string, number> | null;
     };
     judged: SimulatedSubmission[];
     /** 第五版: each wake() that ran, after how many judgments that counted. */

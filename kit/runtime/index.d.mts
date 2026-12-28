@@ -277,6 +277,8 @@ export type WakingReading = {
   /** 先公开几行 (§7.1), by param, as asked (revealRows says what shows); null when not written. */
   reveal: Record<string, number> | null;
 };
+/** Why `reveal` is not `{ key: rows }`, called `name` in it, or null. */
+export function revealProblem(reveal: unknown, name?: string): string | null;
 /** The first rows shown so far of the tables and lists kept back until the end, by key. */
 export type RevealedRows = Record<string, unknown[]>;
 /** What shows once `asked` (WakingReading's `reveal`) is answered; it only grows. */
@@ -587,6 +589,8 @@ export function secretsInView(
   list: readonly ParamDeclaration[],
   values: Params,
   view: View | null | undefined,
+  /** Rows shown early by then (shownCounts): no leak. */
+  reveal?: Record<string, number> | null,
 ): string[];
 
 // testing.mjs
@@ -679,6 +683,8 @@ export type TestActual = {
   view?: View;
   announce?: string;
   end?: true;
+  /** Rows of 结束后公开 params shown early by then, when there are any (§7.1). */
+  reveal?: Record<string, number>;
 };
 /** What a wake() came to (docs/judge-wake-design.md §8), as its expect is written. */
 export type WakeActual = {
@@ -688,6 +694,8 @@ export type WakeActual = {
   /** When the next runs, as tests.json may write it; null for none. */
   wakeAt: string | null;
   notices: number;
+  /** As TestActual's. */
+  reveal?: Record<string, number>;
   /** Those it wrote to or settled, by name. */
   people?: {
     [name: string]: {
@@ -866,7 +874,15 @@ export type Scenario = {
   wake?: { n: number; dueAt: number } | null;
   /** Protocol 5: 微通知 a newcomer is asked to set aside. */
   notices?: number;
+  /** Protocol 5: the judge's params, for what wake() reveals; null for unknown. */
+  declared?: readonly ParamDeclaration[] | null;
+  /** Protocol 5: rows of 结束后公开 params shown before the end (§7.1). */
+  shown?: RevealedRows | null;
 };
+/** How many rows of each are shown, as `reveal` is written; null for none. */
+export function shownCounts(
+  shown: RevealedRows | null | undefined,
+): Record<string, number> | null;
 /** A test's or simulate.json's 三方积分 (hongbao.points). */
 export type TestPoints = {
   name: string;
@@ -904,6 +920,10 @@ export function startScenario(input: {
   /** As setup() answered them (readSetup): waiting from openedAt on. */
   wakeAt?: number | null;
   notices?: number | null;
+  /** The judge's params: wake() may reveal rows of them (§7.1). */
+  declared?: readonly ParamDeclaration[] | null;
+  /** Those shown already (revealRows of what setup() answered). */
+  shown?: RevealedRows | null;
 }): Scenario;
 /** The next wake(), asked for at `now`, as the site would have it wait. */
 export function scheduleWake(

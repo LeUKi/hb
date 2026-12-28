@@ -751,10 +751,12 @@ interface TestBase {
   params?: Params;
   /**
    * 第五版：写 true 就从刚开放开始（hongbao.openedAt 不写就是 now），先跑一次 setup()：
-   * 共用的 state、公开数据、第一次到点执行的时间和要预留的微通知都是它返回的（算一次
-   * 判定）。这时不写 state、wakeAt、claims、players、hongbao.raised
+   * 共用的 state、公开数据、第一次到点执行的时间、要预留的微通知和先公开的行都是它返回的
+   * （算一次判定）。这时不写 state、wakeAt、reveal、claims、players、hongbao.raised
    */
   setup?: true;
+  /** 第五版：之前（setup() 或 wake() 的 reveal）已经公开到第几行，和 state 一起写；默认都没公开 */
+  reveal?: Record<string, number>;
 }
 
 /** 第五版：前面已经玩过、还没结算的一个人。 */

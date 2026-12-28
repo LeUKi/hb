@@ -441,6 +441,16 @@ function readLedger(raw) {
   };
 }
 
+/** Why `reveal` (a code's, or a test's as `name`) is not `{ key: rows }`, or null. */
+export function revealProblem(reveal, name = "reveal") {
+  if (reveal === null || typeof reveal !== "object" || Array.isArray(reveal))
+    return `${name} 要写成 { 参数的 key: 公开到第几行 }，比如 { rounds: 1 }`;
+  const wrong = Object.keys(reveal).find(
+    (key) => !Number.isSafeInteger(reveal[key]) || reveal[key] < 0,
+  );
+  return wrong === undefined ? null : `${name} 的 ${wrong} 要是不小于 0 的整数`;
+}
+
 /**
  * `wakeAt`, `notices` and `reveal` as setup() and wake() answer them
  * (docs/judge-wake-design.md §1): `wakeAt` the time asked for, null for
@@ -458,17 +468,8 @@ function readWaking(raw) {
   )
     return { error: `notices 要是 0–${LIMITS.notices} 的整数` };
   const { reveal = null } = raw;
-  if (raw.reveal !== undefined) {
-    if (reveal === null || typeof reveal !== "object" || Array.isArray(reveal))
-      return {
-        error: "reveal 要写成 { 参数的 key: 公开到第几行 }，比如 { rounds: 1 }",
-      };
-    const wrong = Object.keys(reveal).find(
-      (key) => !Number.isSafeInteger(reveal[key]) || reveal[key] < 0,
-    );
-    if (wrong !== undefined)
-      return { error: `reveal 的 ${wrong} 要是不小于 0 的整数` };
-  }
+  const wrong = raw.reveal === undefined ? null : revealProblem(reveal);
+  if (wrong) return { error: wrong };
   return { wakeAt, notices, reveal };
 }
 

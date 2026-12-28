@@ -10,11 +10,12 @@
 import { sha256Text } from "./hash.mjs";
 import { defaultCount } from "./money.mjs";
 import { NETWORK_LIMITS, NETWORK_METHODS } from "./network.mjs";
-import { paramValues } from "./params.mjs";
+import { paramValues, revealRows } from "./params.mjs";
 import {
   judgeNext,
   pointsProblem,
   raiseScenario,
+  shownCounts,
   startScenario,
   unitFieldsOf,
   wakeNext,
@@ -26,6 +27,7 @@ import {
   LINK,
   nestsDeeper,
   ownProblem,
+  revealProblem,
   wakeTime,
 } from "./verdict.mjs";
 
@@ -538,6 +540,7 @@ function wakeExpectProblem(expect) {
       "end",
       "wakeAt",
       "notices",
+      "reveal",
       "people",
     ],
     "到点执行的 expect 里",
@@ -554,6 +557,11 @@ function wakeExpectProblem(expect) {
       expect.notices > LIMITS.notices)
   )
     return `expect.notices 要是 0–${LIMITS.notices} 的整数`;
+  const reveal =
+    expect.reveal === undefined
+      ? null
+      : revealProblem(expect.reveal, "expect.reveal");
+  if (reveal) return reveal;
   return (
     peopleProblem(expect.people, ["notify"]) ?? sharedExpectProblem(expect)
   );
@@ -703,11 +711,15 @@ const named = (value, key) =>
     : "";
 
 /** What says where a 红包 stands, never written with setup: true. */
-const BEFORE = ["state", "wakeAt", "claims", "players"];
+const BEFORE = ["state", "wakeAt", "reveal", "claims", "players"];
 
-/** setup: true, or a waiting wake() (docs/judge-wake-design.md §8). */
+/** setup: true, or a waiting wake() and rows shown (docs/judge-wake-design.md §8). */
 function startProblem(test) {
-  if (test.setup === undefined) return timeProblem(test.wakeAt, "wakeAt");
+  if (test.setup === undefined)
+    return (
+      timeProblem(test.wakeAt, "wakeAt") ??
+      (test.reveal === undefined ? null : revealProblem(test.reveal))
+    );
   if (test.setup !== true) return "setup 要是 true，或者不写";
   const given = [
     ...BEFORE.filter((key) => Object.hasOwn(test, key)),
@@ -752,7 +764,7 @@ function shapeProblem(test, protocol) {
       "state",
       "seed",
       "params",
-      ...(protocol >= LEDGER_PROTOCOL ? ["players", "setup"] : []),
+      ...(protocol >= LEDGER_PROTOCOL ? ["players", "setup", "reveal"] : []),
       ...(multi
         ? ["steps", ...(protocol >= LEDGER_PROTOCOL ? ["wakeAt"] : [])]
         : [
@@ -1055,6 +1067,7 @@ function planOf(test, protocol) {
     claims,
     state,
     wakeAt,
+    reveal: test.reveal ?? null,
     secret: test.seed ?? TEST_SEED,
   };
   // Protocol 5's players, numbered as steps' people are: judged once.
@@ -1371,6 +1384,11 @@ function wakeDifferences(expect, reading, scenario, people) {
     found.push(
       `以后新来的人要预留的微通知（notices）应该是 ${expect.notices} 条，实际是 ${scenario.notices} 条`,
     );
+  for (const [key, wanted] of Object.entries(expect.reveal ?? {})) {
+    const rows = scenario.shown?.[key]?.length ?? 0;
+    if (wanted !== rows)
+      found.push(`${key} 公开的行数（reveal）应该是 ${wanted}，实际是 ${rows}`);
+  }
   return [...found, ...peopleDifferences(expect.people, people)];
 }
 
@@ -1515,6 +1533,9 @@ function peopleOf(scenario, others) {
   return people;
 }
 
+/** `reveal` as it stands, for `actual`: none when nothing is shown early. */
+const shownNow = ({ shown }) => (shown ? { reveal: shownCounts(shown) } : {});
+
 /** What a protocol 5 judgment came to (stepOutcome's `actual`). */
 function ledgerActual(scenario, judged) {
   const { reading, submission, ledger } = judged;
@@ -1549,6 +1570,7 @@ function ledgerActual(scenario, judged) {
     ...(scenario.view !== null ? { view: scenario.view } : {}),
     ...(reading.announce !== undefined ? { announce: reading.announce } : {}),
     ...(scenario.ended ? { end: true } : {}),
+    ...shownNow(scenario),
   };
 }
 
@@ -1593,6 +1615,7 @@ function wakeOutcome(step, ran, scenario) {
       ...(scenario.ended ? { end: true } : {}),
       wakeAt: scenario.wake ? timeText(scenario.wake.dueAt) : null,
       notices: scenario.notices,
+      ...shownNow(scenario),
       ...(touched.size > 0
         ? {
             people: Object.fromEntries(
@@ -1786,6 +1809,9 @@ export async function runTest(
   /** Everything the code answered, and how to ask it again (`twice`). */
   const asked = [];
   let opened = null;
+  /** What `reveal` shows of the params (§7.1): `{ shown }` or `{ error }`. */
+  const showing = (reveal) =>
+    revealRows(declared ?? [], params ?? {}, null, reveal);
   if (setup && (test.setup || (namesWakeAt && !wake))) {
     const { title, total, count, minEach, openedAt, endsAt } = plan.hongbao;
     const open = () =>
@@ -1802,7 +1828,11 @@ export async function runTest(
         },
         { now: openedAt, seed: setupSeed(TEST_HONGBAO_ID, plan.secret) },
       );
-    const answer = await open();
+    let answer = await open();
+    // Naming a param reveal may not is the answer's own error.
+    const wrong = "failure" in answer ? null : showing(answer.reveal).error;
+    if (wrong)
+      answer = { ...answer, failure: "invalid", detail: `setup 的 ${wrong}` };
     const failed = "failure" in answer;
     if (!failed && !wake && answer.wakeAt !== null)
       return fail(
@@ -1824,11 +1854,12 @@ export async function runTest(
           ...logs,
         };
       opened = answer;
-      const said = ({ state, view, wakeAt, notices }) => ({
+      const said = ({ state, view, wakeAt, notices, reveal }) => ({
         state,
         view,
         wakeAt,
         notices,
+        reveal,
       });
       asked.push({
         answer: said(answer),
@@ -1843,6 +1874,8 @@ export async function runTest(
     return fail(
       "到点执行（测试的 wakeAt、wake 的步骤）只能用在导出了 wake 的判定器上",
     );
+  const { shown, error } = showing(opened ? opened.reveal : plan.reveal);
+  if (error) return fail(error);
   const scenario = startScenario({
     hongbao: plan.hongbao,
     claims: plan.claims,
@@ -1852,6 +1885,8 @@ export async function runTest(
     secret: plan.secret,
     ...(params !== undefined ? { params } : {}),
     protocol,
+    declared: declared ?? [],
+    shown,
     wakeAt: plan.wakeAt,
     ...(opened
       ? {

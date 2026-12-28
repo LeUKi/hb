@@ -22,7 +22,6 @@ import {
   linkOf,
   pageOf,
   raiseScenario,
-  splitParams,
   TEST_DEFAULTS,
   TEST_HONGBAO_ID,
   TEST_SEED,
@@ -39,7 +38,13 @@ import {
   readText,
 } from "./files.mjs";
 import { openSandbox } from "./sandbox.mjs";
-import { INFO_PATH, localInfo, localSigner, SENDER_ID } from "./signer.mjs";
+import {
+  INFO_PATH,
+  localInfo,
+  localSigner,
+  paramsNow,
+  SENDER_ID,
+} from "./signer.mjs";
 
 /** One 加注 from the toolbar, in 最小单位: 10 🐟. */
 const RAISE = 1000;
@@ -54,6 +59,8 @@ import {
   printLedger,
   printWake,
   scenarioOf,
+  shownLines,
+  standing,
   WAKES,
   WAKES_STOPPED,
 } from "./simulate.mjs";
@@ -267,6 +274,7 @@ async function openGame({ sandbox, plan, params, hostUrl, cooldown, print }) {
     declarations: sandbox.declarations,
   });
   if (opened?.wakeAt && !sandbox.declarations.wake) print(NO_WAKE);
+  for (const line of shownLines(scenario)) print(`开放时${line}`);
   const notices = openNotices();
   const started = Date.now();
   const game = {
@@ -324,10 +332,12 @@ async function openGame({ sandbox, plan, params, hostUrl, cooldown, print }) {
       unclaimed: yuan(unclaimedOf(scenario)),
       deadlineAt: iso(plan.hongbao.endsAt),
       judged: game.judged,
-      // Those everyone sees; once over, those 结束后公开 too (§5).
-      params: ended()
-        ? params
-        : splitParams(sandbox.declarations.params, params).shown,
+      params: paramsNow({
+        declarations: sandbox.declarations.params,
+        values: params,
+        ended: ended(),
+        shown: scenario.shown,
+      }),
     },
     view: viewOf(),
     // Newest first, as the 红包 page shows them.
@@ -379,10 +389,10 @@ async function openGame({ sandbox, plan, params, hostUrl, cooldown, print }) {
   /** One wake(), at its time: its lines, 我的记录 of those it moved or spoke to. */
   const wakeNow = async () => {
     const { dueAt } = scenario.wake;
-    const noticesBefore = scenario.notices;
+    const before = standing(scenario);
     const ran = await wakeNext(scenario, {}, sandbox.wake);
     const lines = [];
-    const how = { at: dueAt, scenario, notices, noticesBefore };
+    const how = { at: dueAt, scenario, notices, before };
     const ok = printWake((line) => lines.push(line), ran, how);
     if (ok) {
       for (const move of ran.ledger.moves) {
@@ -884,6 +894,7 @@ export async function startPage({
             declarations: sandbox.declarations.params,
             values: params.values,
             ended: game.state().hongbao.status === "ended",
+            shown: game.scenario.shown,
             hongbao: game.scenario.hongbao,
             unclaimed: unclaimedOf(game.scenario),
             raises: game.raises,

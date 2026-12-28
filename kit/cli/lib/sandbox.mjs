@@ -462,9 +462,9 @@ export async function openSandbox(
 
   /**
    * setup(params, hongbao, tools) once (协议第四版), at `now`, Math.random()
-   * drawn from `seed`: `{ state, view, wakeAt, notices, unknown, logs? }` as
-   * readSetup reads it, or `{ failure, detail, logs? }`. Null before the
-   * fourth protocol.
+   * drawn from `seed`: `{ state, view, wakeAt, notices, reveal, unknown,
+   * logs? }` as readSetup reads it, or `{ failure, detail, logs? }`. Null
+   * before the fourth protocol.
    */
   async function setup(params, hongbao, { now, seed }) {
     if (protocol < VIEW_PROTOCOL) return null;

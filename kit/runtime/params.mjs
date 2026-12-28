@@ -1617,19 +1617,31 @@ function textsOf(value) {
 /**
  * The params shown only at the end (§3 结束后公开) whose value shows in a view (judge-page
  * §2): a text of two characters or more found in its summary or any text
- * in its data. Numbers are left out: a guess shown is not a leak.
+ * in its data. Numbers are left out: a guess shown is not a leak. Nor is
+ * what the rows shown early (`reveal`, how many of each; docs/
+ * judge-wake-design.md §7.1) say already, in a later row too.
  */
-export function secretsInView(list, values, view) {
+export function secretsInView(list, values, view, reveal = null) {
   if (view === null || view === undefined) return [];
   const shown = textsOf(view);
+  const early = Object.entries(reveal ?? {});
+  const said = textsOf(early.map(([key, rows]) => values[key].slice(0, rows)));
+  const kept = {
+    ...values,
+    ...Object.fromEntries(
+      early.map(([key, rows]) => [key, values[key].slice(rows)]),
+    ),
+  };
   return list
     .filter((item) => revealsAtEnd(item) && Object.hasOwn(values, item.key))
     .filter((item) =>
-      textsOf(values[item.key])
+      textsOf(kept[item.key])
         .map((text) => text.trim())
         .some(
           (text) =>
-            [...text].length >= 2 && shown.some((line) => line.includes(text)),
+            [...text].length >= 2 &&
+            !said.some((line) => line.includes(text)) &&
+            shown.some((line) => line.includes(text)),
         ),
     )
     .map((item) => item.key);

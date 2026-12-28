@@ -472,6 +472,7 @@ export async function wake({ state, params, now, hongbao, players }, tools) {
       others: [{ id: 7, add: 1000, message: "500.0星8", notify: true }],
       wakeAt: now + 60_000,
       notices: null,
+      reveal: null,
       end: false,
       unknown: [],
     });
@@ -632,6 +633,7 @@ export function setup(params, hongbao, tools) {
       view: { keep: true },
       wakeAt: now + 600_000,
       notices: 2,
+      reveal: null,
       unknown: [],
     });
   });

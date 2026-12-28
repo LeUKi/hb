@@ -181,6 +181,19 @@ function wakingDifferences(was, now) {
 }
 
 /**
+ * Where the reveal written differs (§7.1), only when the record has one: a
+ * file from before it was recorded says nothing of it.
+ */
+function revealDifferences(recorded, { reveal }) {
+  const was = recorded.reveal ?? null;
+  return was === null || sameJson(was, reveal)
+    ? []
+    : [
+        `reveal 记录是 ${shortJson(was, 300)}，重放${reveal === null ? "没写" : `是 ${shortJson(reveal, 300)}`}`,
+      ];
+}
+
+/**
  * setup()'s answer at opening against the recorded one (协议第四版). What
  * it asks for of wake() counts only for a code that exports it, and was
  * not recorded before there was one (`wakes`).
@@ -200,6 +213,7 @@ function setupDifferences(recorded, opened, wakes) {
           opened,
         )
       : []),
+    ...revealDifferences(recorded, opened),
   ];
 }
 
@@ -293,7 +307,10 @@ function wakeDifferences(recorded, reading) {
     found.push(
       `others 第 ${first + 1} 项 记录是 ${others[first][0]}，重放是 ${others[first][1]}`,
     );
-  found.push(...wakingDifferences(was, reading));
+  found.push(
+    ...wakingDifferences(was, reading),
+    ...revealDifferences(recorded, reading),
+  );
   if (was.end !== reading.end)
     found.push(
       was.end ? "记录里结束了红包，重放没结束" : "记录里没结束红包，重放结束了",

@@ -79,18 +79,30 @@ export const LOCAL_JUDGE = Object.freeze({ id: "test", version: 0 });
 export const INFO_PATH = `/api/hongbao/${TEST_HONGBAO_ID}`;
 
 /**
+ * A 红包's params as anyone gets them now, key → value (a page's
+ * hongbao.params and 红包信息): those everyone sees, with the rows of
+ * 结束后公开 ones its code shows early (`shown`; docs/judge-wake-design.md
+ * §7.1), and all of them once over, as `values` never has a 密钥.
+ */
+export function paramsNow({ declarations, values, ended, shown = null }) {
+  return ended
+    ? values
+    : { ...splitParams(declarations, values).shown, ...shown };
+}
+
+/**
  * 红包信息 as the kit answers it (judge-address §13.2, §13.4): the params
- * everyone sees — all of them once over, as `values` never has a 密钥 —
- * and the played 红包's pool and times (§13.7), `hongbao` as the judge is
- * given it (分, milliseconds) and `unclaimed` in 分; `raises` its 加注,
- * `{ n, who, amount (分), at }`, null for a judge without meta.raise;
- * `page` the 附带网页 it carries.
+ * as they are now (paramsNow) and the played 红包's pool and times (§13.7),
+ * `hongbao` as the judge is given it (分, milliseconds) and `unclaimed` in
+ * 分; `raises` its 加注, `{ n, who, amount (分), at }`, null for a judge
+ * without meta.raise; `page` the 附带网页 it carries.
  */
 export function localInfo({
   code,
   declarations,
   values,
   ended,
+  shown,
   hongbao,
   unclaimed,
   raises = null,
@@ -104,7 +116,7 @@ export function localInfo({
     sender: SENDER_ID,
     judge: { ...LOCAL_JUDGE },
     fingerprint: fingerprintOf(code),
-    params: ended ? values : splitParams(declarations, values).shown,
+    params: paramsNow({ declarations, values, ended, shown }),
     // 三方积分 as the site has it: amounts in the unit's decimals, and
     // `units` the whole 最小单位 the judge counts.
     ...unitFieldsOf(hongbao.points),

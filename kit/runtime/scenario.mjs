@@ -10,6 +10,7 @@
 // steps, npm run simulate and npm run replay all go through here.
 import { moveMoney, othersProblem, wakeOthersProblem } from "./ledger.mjs";
 import { defaultCount, shareRange } from "./money.mjs";
+import { revealRows } from "./params.mjs";
 import { submissionSeed, userSeed, wakeSeed } from "./seeds.mjs";
 import {
   givenParam,
@@ -115,6 +116,9 @@ export function pointsProblem(points) {
  * username }, pending, state, view, param, judged, input }`, all but user
  * optional. `wakeAt` and `notices` are as setup() answered them
  * (docs/judge-wake-design.md §1): the first wake() waits from the opening.
+ * `declared` are the judge's params and `shown` the rows of its 结束后公开
+ * ones public already (§7.1; revealRows, asked what setup() answered):
+ * without `declared` (a replay's records), nobody follows what wake() reveals.
  */
 export function startScenario({
   hongbao,
@@ -128,6 +132,8 @@ export function startScenario({
   protocol = LEDGER_PROTOCOL,
   wakeAt = null,
   notices = 0,
+  declared = null,
+  shown = null,
 }) {
   const scenario = {
     ...(params !== undefined ? { params } : {}),
@@ -157,6 +163,9 @@ export function startScenario({
   scenario.wake = null;
   /** 微通知 a newcomer is asked to set aside. */
   scenario.notices = notices ?? 0;
+  scenario.declared = declared;
+  /** Rows of 结束后公开 params public before the end, by key; null for none. */
+  scenario.shown = shown;
   scheduleWake(scenario, wakeAt, scenario.hongbao.openedAt);
   for (const player of players) {
     const pending = player.pending ?? 0;
@@ -185,6 +194,29 @@ export function scheduleWake(scenario, asked, now) {
   const dueAt = wakeTime(asked, { now, endsAt: scenario.hongbao.endsAt });
   scenario.wake = dueAt === null ? null : { n: scenario.wakes + 1, dueAt };
   return scenario.wake;
+}
+
+/**
+ * What is public once `asked` (wake()'s reveal, null for none) is answered
+ * too: `{ shown }`, or `{ error }` (docs/judge-wake-design.md §7.1).
+ */
+function revealed(scenario, asked) {
+  const { declared, params, shown } = scenario;
+  if (!declared) return { shown };
+  const after = revealRows(declared, params ?? {}, shown, asked);
+  return after.error ? { error: `wake 的 ${after.error}` } : after;
+}
+
+/**
+ * How many rows of each are public, `{ rounds: 1 }` as reveal is written,
+ * for saying; null for none.
+ */
+export function shownCounts(shown) {
+  return shown
+    ? Object.fromEntries(
+        Object.entries(shown).map(([key, rows]) => [key, rows.length]),
+      )
+    : null;
 }
 
 /**
@@ -482,16 +514,18 @@ export function advanceLedger(scenario, submission, reading, at) {
 /**
  * One wake()'s mark at `at` (docs/judge-wake-design.md §2.6): the shared
  * state and view; each of `others` moved in the order written, as a
- * judgment's are; what newcomers set aside, when written; everyone settled
- * once it ended the 红包 or nothing is left unclaimed, or else the next one
- * waiting. `others` were checked (wakeOthersProblem). What moved, as
- * advanceLedger says it, each with `notify`.
+ * judgment's are; what newcomers set aside and the rows it makes public,
+ * when written; everyone settled once it ended the 红包 or nothing is left
+ * unclaimed, or else the next one waiting. `others` (wakeOthersProblem) and
+ * `reveal` (revealRows) were checked. What moved, as advanceLedger says it,
+ * each with `notify`.
  */
 export function advanceWake(scenario, reading, at) {
   scenario.wakes += 1;
   if (!reading.state.keep) scenario.state = reading.state.value;
   if (!reading.view.keep) scenario.view = reading.view.value;
   if (reading.notices !== null) scenario.notices = reading.notices;
+  scenario.shown = revealed(scenario, reading.reveal).shown;
   const people = reading.others.map(({ id }) => scenario.people.get(id));
   const moved = moveMoney(
     unclaimedOf(scenario),
@@ -623,7 +657,9 @@ export async function wakeNext(scenario, { at, title } = {}, run) {
   if ("failure" in answer) return ran;
   const reading = readWake(answer.answer);
   if ("error" in reading) return { ...ran, reading };
-  const problem = wakeOthersProblem(reading.others, input.players);
+  const problem =
+    wakeOthersProblem(reading.others, input.players) ??
+    revealed(scenario, reading.reveal).error;
   if (problem)
     return { ...ran, reading: { error: { kind: "invalid", detail: problem } } };
   return { ...ran, reading, ledger: advanceWake(scenario, reading, now) };

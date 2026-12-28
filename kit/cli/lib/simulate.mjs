@@ -19,6 +19,7 @@ import {
   judgeNext,
   pageOf,
   paramValues,
+  revealRows,
   setupSeed,
   sha256Text,
   startScenario,
@@ -205,23 +206,34 @@ export function openNotices() {
   };
 }
 
-/** What waits after setup() or a wake(), in a line each. */
-export function printWaiting(print, scenario, noticesBefore) {
+/** What stands before a wake(), for saying what it changed. */
+export const standing = ({ notices, shown }) => ({ notices, shown });
+
+/** Each 结束后公开 param with more rows public than before (§7.1), in words. */
+export function shownLines({ shown, params }, before = null) {
+  return Object.entries(shown ?? {})
+    .filter(([key, { length }]) => length > (before?.[key]?.length ?? 0))
+    .map(([key, { length }]) =>
+      length === params[key].length
+        ? `公开参数 ${key} 的全部 ${length} 行`
+        : `公开参数 ${key} 的前 ${length} 行（共 ${params[key].length} 行）`,
+    );
+}
+
+/** What is public and what waits after setup() or a wake(), in a line each. */
+export function printWaiting(print, scenario, before) {
+  for (const line of shownLines(scenario, before.shown)) print(`  ${line}`);
   if (scenario.wake) print(`  下次到点执行：${whenText(scenario.wake.dueAt)}`);
-  if (scenario.notices !== noticesBefore)
+  if (scenario.notices !== before.notices)
     print(`  新来的人要预留 ${scenario.notices} 条微通知`);
 }
 
 /**
  * One wake() (wakeNext's result) at `at`: its line, those it moved or
  * spoke to, who was told by 微通知 and what, what everyone sees, and when
- * the next is. False when it failed.
+ * the next is; `before`, how it stood (standing). False when it failed.
  */
-export function printWake(
-  print,
-  ran,
-  { at, scenario, notices, noticesBefore },
-) {
+export function printWake(print, ran, { at, scenario, notices, before }) {
   const late = "answer" in ran.answer && isSlowWake(ran.ms);
   const failed =
     "failure" in ran.answer
@@ -256,7 +268,7 @@ export function printWake(
     );
   }
   printEnded(print, ledger);
-  printWaiting(print, scenario, noticesBefore);
+  printWaiting(print, scenario, before);
   return true;
 }
 
@@ -332,10 +344,14 @@ export async function paramsOf(given, hongbao, sandbox) {
   return read;
 }
 
-/** setup(params, hongbao, tools) at the opening of `hongbao`, as on the site. */
-export function openWith(sandbox, params, hongbao, seed) {
+/**
+ * setup(params, hongbao, tools) at the opening of `hongbao`, as on the site:
+ * its answer with `shown`, the rows its reveal makes public (§7.1), or how
+ * it failed, naming a param reveal may not among it.
+ */
+export async function openWith(sandbox, params, hongbao, seed) {
   const { title, total, count, minEach, openedAt, endsAt } = hongbao;
-  return sandbox.setup(
+  const opened = await sandbox.setup(
     params,
     {
       title,
@@ -348,6 +364,12 @@ export function openWith(sandbox, params, hongbao, seed) {
     },
     { now: openedAt, seed: setupSeed(TEST_HONGBAO_ID, seed) },
   );
+  if (!opened || "failure" in opened) return opened;
+  const { params: declared } = sandbox.declarations;
+  const { shown, error } = revealRows(declared, params, null, opened.reveal);
+  return error
+    ? { failure: "invalid", detail: `setup 的 ${error}`, logs: opened.logs }
+    : { ...opened, shown };
 }
 
 /**
@@ -360,10 +382,11 @@ export function scenarioOf({ hongbao, seed, params, opened, declarations }) {
     hongbaoId: TEST_HONGBAO_ID,
     secret: seed,
     params,
+    declared: declarations.params,
     ...(opened && !opened.state.keep ? { state: opened.state.value } : {}),
     ...(opened && !opened.view.keep ? { view: opened.view.value } : {}),
     ...(opened && declarations.wake ? { wakeAt: opened.wakeAt } : {}),
-    ...(opened ? { notices: opened.notices } : {}),
+    ...(opened ? { notices: opened.notices, shown: opened.shown } : {}),
   });
 }
 
@@ -482,7 +505,7 @@ export async function simulateCommand({
     print("开放时 setup");
     printLogs(print, opened.logs);
     printPublic(print, opened);
-    printWaiting(print, scenario, 0);
+    printWaiting(print, scenario, { notices: 0, shown: null });
     if (opened.wakeAt !== null && !declarations.wake) print(NO_WAKE);
   }
   for (const line of localAddressLines(declarations.params, params.values))
@@ -493,6 +516,7 @@ export async function simulateCommand({
       declarations: declarations.params,
       values: params.values,
       ended: false,
+      shown: scenario.shown,
       hongbao,
       unclaimed: unclaimedOf(scenario),
       page: pageOf(declarations.meta, params.values, { local: true }),
@@ -526,11 +550,11 @@ export async function simulateCommand({
         return;
       }
       const { dueAt } = scenario.wake;
-      const noticesBefore = scenario.notices;
+      const before = standing(scenario);
       const ran = await wakeNext(scenario, {}, sandbox.wake);
       wakes.push({ ...ran, after });
       slowWake ||= "answer" in ran.answer && isSlowWake(ran.ms);
-      const how = { at: dueAt, scenario, notices, noticesBefore };
+      const how = { at: dueAt, scenario, notices, before };
       if (printWake(print, ran, how)) continue;
       print("线上红包会在这里暂停领取，后面的没跑");
       stopped = true;
@@ -602,6 +626,7 @@ export async function simulateCommand({
               view: opened.view,
               wakeAt: opened.wakeAt,
               notices: opened.notices,
+              reveal: opened.reveal,
             },
           }
         : {}),

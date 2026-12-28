@@ -111,6 +111,7 @@ async function runAll(code, tests) {
             declarations.params,
             read.values,
             run.actual?.view,
+            run.actual?.reveal,
           ))
             leaked.add(key);
     }
