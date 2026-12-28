@@ -255,17 +255,28 @@ export function useOmniboxController() {
     switchOverlay(router, { panel: "account" });
   }, [router]);
 
+  /** The box's 作用域, in its history entry as well while it is open. */
+  const rescope = useCallback(
+    (scope: Scope) => {
+      store.set(scopeAtom, scope);
+      const { href, state } = router.history.location;
+      if (state.omnibox)
+        router.history.replace(href, { ...state, omniScope: scope });
+    },
+    [router, store],
+  );
+
   const expand = useCallback(
     (scope: Scope, initial = "") => {
       store.set(editDraftAtom, initial);
       store.set(messageAtom, null);
-      store.set(scopeAtom, scope);
+      rescope(scope);
       // Focus synchronously inside the user gesture so phones open the keyboard.
       omniboxElements.input?.focus({ preventScroll: true });
       if (!router.history.location.state.omnibox)
-        openOverlay(router, { omnibox: "expanded" });
+        openOverlay(router, { omnibox: "expanded", omniScope: scope });
     },
-    [router, store],
+    [rescope, router, store],
   );
 
   const collapse = useCallback(() => closeOverlay(router), [router]);
@@ -1439,12 +1450,12 @@ export function useOmniboxController() {
       const expanded = Boolean(router.history.location.state.omnibox);
       const draftAtom = expanded ? editDraftAtom : startDraftAtom;
       if (action === "global") {
-        store.set(scopeAtom, null);
+        rescope(null);
         store.set(messageAtom, null);
         void runDiscover(store.get(draftAtom), true);
       }
     },
-    [leaveTo, openAccount, router, runDiscover, store],
+    [leaveTo, openAccount, rescope, router, runDiscover, store],
   );
 
   const goHome = useCallback(() => {
@@ -1465,6 +1476,7 @@ export function useOmniboxController() {
   return {
     leaveTo,
     expand,
+    rescope,
     collapse,
     submit,
     runCommand,
