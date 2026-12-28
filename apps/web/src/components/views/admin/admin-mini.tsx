@@ -22,12 +22,12 @@ import { SettingsFormBody, useUnsaved } from "./admin-settings-form";
 const kindWords: Record<MiniNoticeKind, { label: string; hint: string }> = {
   opening: {
     label: "等的红包开放了",
-    hint: "在定时红包上设了提醒的人，开放时收到",
+    hint: "在定时红包上点了“开放时通知我”的人，开放时收到。只用微通知，不发邮件",
   },
   draw: { label: "限时开奖中奖了", hint: "报名后同意过的人，中奖时收到" },
   square: {
     label: "红包广场有新红包",
-    hint: "在红包广场或小程序首页设了提醒的人，下一个红包开放时收到",
+    hint: "在红包广场或小程序首页预留了微通知的人，每个新红包开放时收到。只用微通知，不发邮件",
   },
 };
 
@@ -91,7 +91,7 @@ function changesOf(
   const was = saved.board.length;
   const is = shown.board.length;
   return [
-    ...onOff("开放小程序通知", saved.noticesOn, shown.noticesOn),
+    ...onOff("开放微通知", saved.noticesOn, shown.noticesOn),
     ...MINI_NOTICE_KINDS.flatMap((kind) =>
       onOff(kindWords[kind].label, saved.kinds[kind], shown.kinds[kind]),
     ),
@@ -108,7 +108,7 @@ function changesOf(
 }
 
 /**
- * 社区小程序 (docs/mini-app-design.md §11): 小程序通知's switch and each
+ * 社区小程序 (docs/mini-app-design.md §11): 微通知's switch and each
  * kind's, and 公告, which reach the app without a new version. Saved against
  * the version read; in effect at once.
  */
@@ -206,7 +206,7 @@ function MiniForm({ saved }: { saved: MiniSettings }) {
   return (
     <PageSection
       title="社区小程序"
-      description="小程序通知要用户在小程序里点同意，同意一次能发一条，由社区直接私信，不占邮件额度。没有同意过的人仍然照原来的方式发邮件。0.3.0 以前的小程序没有这些功能。"
+      description="微通知要用户在小程序里点同意，同意一次加 1 条，由社区直接私信，不占邮件额度。0.3.0 以前的小程序没有这些功能。"
     >
       <SettingsFormBody
         // 保存 is there whatever is wrong with a 公告: pressed, it says
@@ -230,12 +230,12 @@ function MiniForm({ saved }: { saved: MiniSettings }) {
         <Switch
           checked={shown.noticesOn}
           onChange={(noticesOn) => edit((now) => ({ ...now, noticesOn }))}
-          label="开放小程序通知"
+          label="开放微通知"
           description="关着的时候只有站长能在小程序的测试页里试。"
         />
         <Reveal show={!shown.noticesOn}>
           <p className="text-xs text-warning">
-            小程序通知关着，下面三项现在不起作用。
+            微通知关着，下面三项现在不起作用。
           </p>
         </Reveal>
         {MINI_NOTICE_KINDS.map((kind) => (

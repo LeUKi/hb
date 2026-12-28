@@ -1,11 +1,12 @@
 import { z } from "zod";
-import type { MiniPermitCount } from "./mini-notices";
+import { MINI_PERMIT_MAX, type MiniPool } from "./mini-notices";
 import { PAYOUT_FUNDS_WAIT_DAYS } from "./payments";
 
 // 私信通知 (docs/notification-design.md): mail to a user's 社区 隐私邮箱,
 // which the 社区 turns into a private message from the 站长's account.
-// Each kind below can be turned off on /notifications; 等的红包开放了 has no
-// switch here, the 红包's own “开放时提醒我” is its switch.
+// Each kind below can be turned off on /notifications; 等的红包开放了 and
+// 红包广场有新红包 have no switch here: each is asked for where it is, and
+// goes by 微通知 alone, never by mail (§3.1).
 
 export const NOTICE_CATEGORIES = [
   "draw_won",
@@ -27,7 +28,7 @@ export type NoticeCategory = (typeof NOTICE_CATEGORIES)[number];
 
 /**
  * Every kind a notice is written as: the switches, 等的红包开放了, and
- * 红包广场's 下一个红包开放时提醒我 (each its own button, used once).
+ * 红包广场有新红包 (each its own button, a 微通知 set aside for it).
  */
 export type NoticeKind =
   | NoticeCategory
@@ -165,8 +166,8 @@ export type NoticeSettingsView = {
   groups: { judge: boolean; points: boolean };
   /** The last 30 days', newest first. */
   recent: NoticeRecent[];
-  /** 小程序通知: how many are left to come; null while it is off. */
-  mini: MiniPermitCount | null;
+  /** 微通知: how many, and what they are set aside for; null while off. */
+  mini: MiniPool | null;
 };
 
 /** The 站长's view of the outbox (/admin). */
@@ -194,25 +195,52 @@ export type NoticeAdminStats = {
 };
 
 /**
- * 开放时提醒我 (§3.1) on a timed 红包 not yet open: null when this viewer
- * cannot use it (signed out, its sender, or no notice can reach them).
+ * 开放时通知我 (§3.1) on a timed 红包 not yet open: null when this viewer
+ * cannot use it (signed out, its sender, or 微通知 is off).
  */
 export type OpeningWatchView = {
-  openingWatch: { watching: boolean } | null;
-  /** 小程序通知 can tell it too, and has no permit for it yet. */
-  miniOffer?: boolean;
+  openingWatch: {
+    watching: boolean;
+    /** 微通知 set aside for it: 1, or 0 if it was set before 微通知. */
+    reserved: number;
+    /** Their 可用 微通知, and how many of those last until it opens. */
+    free: number;
+    fit: number;
+  } | null;
+  /** Asked for and not set: this many 微通知 are missing. */
+  short?: number;
 };
 
 /**
- * 红包广场's 下一个红包开放时提醒我 (§3.1): this viewer's button (null when
- * they cannot use it), and how many wait now, shown to everyone.
+ * 红包广场's 有新红包时通知我 (§3.1): this viewer's button (null when they
+ * cannot use it), and how many wait now, shown to everyone.
  */
 export type SquareWatchView = {
-  squareWatch: { watching: boolean } | null;
+  squareWatch: {
+    watching: boolean;
+    /**
+     * 微通知 set aside for it; each new 红包 they may claim uses one. None
+     * while watching: set before 微通知, it is told once, by mail if need be.
+     */
+    reserved: number;
+    /** Their 可用 微通知. */
+    free: number;
+  } | null;
   waiting: number;
-  /** 小程序通知 can tell it too, and has no permit for it yet. */
-  miniOffer?: boolean;
+  /** Asked for and not set: this many 微通知 are missing. */
+  short?: number;
 };
+
+/**
+ * PUT /api/square/watch: at least this many 微通知 set aside, or 0 to call
+ * it off. `watching`: a page from before 微通知, for one or none.
+ */
+export const squareWatchInputSchema = z.union([
+  z.strictObject({ reserved: z.number().int().min(0).max(MINI_PERMIT_MAX) }),
+  z
+    .strictObject({ watching: z.boolean() })
+    .transform(({ watching }) => ({ reserved: Number(watching) })),
+]);
 
 /**
  * 私信通知's pace and allowances (§2.3, §2.5), set in 网站管理 → 设置: the

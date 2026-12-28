@@ -652,6 +652,13 @@
       "when": 1798311262965,
       "tag": "0097_transfer_return",
       "breakpoints": true
+    },
+    {
+      "idx": 98,
+      "version": "6",
+      "when": 1798432679088,
+      "tag": "0098_watch_mail",
+      "breakpoints": true
     }
   ]
 }

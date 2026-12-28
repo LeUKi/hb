@@ -28,6 +28,7 @@ export const helpQuestions: Record<string, Record<string, string>> = {
     "page-login": "附带网页要我“允许”，允许了会怎样？",
     "code-stuck": "代码判定红包一直领不到，是谁的问题？",
     notices: "私信通知是什么，为什么从站长的账号发来？",
+    "mini-notices": "微通知是什么，怎么增加？",
     public: "别人能看到我领了多少吗？",
     rank: "排行榜怎么算，能不能不显示我？",
     dark: "深色怎么打开？",

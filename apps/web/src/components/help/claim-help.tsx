@@ -264,7 +264,8 @@ export const claimChapters: HelpChapter[] = [
         a: (
           <>
             <p>
-              定时开放的红包，红包页上写着什么时候开放；点“开放时提醒我”，开放时会收到私信。
+              定时开放的红包，红包页上写着什么时候开放；点“开放时通知我”，预留 1
+              条微通知，开放时会收到私信。
             </p>
             <p>已领完、已过期、已开奖或提前结束的红包不能再领。</p>
           </>
@@ -438,6 +439,29 @@ export const claimChapters: HelpChapter[] = [
               每一类都能在
               <HelpLink to="/notifications">私信通知</HelpLink>
               里关掉。
+            </p>
+          </>
+        ),
+      },
+      // source: docs/notification-design.md §3.1, docs/mini-app-design.md §11
+      {
+        id: "q-mini-notices",
+        q: "微通知是什么，怎么增加？",
+        a: (
+          <>
+            <p>
+              每条微通知能让社区私信你一次，30
+              天内有效，标题以【微应用】开头。在社区的“红包”小程序里点“增加 1
+              条”，社区会弹窗问一次，同意了就加 1 条。
+            </p>
+            <p>
+              定时红包的“开放时通知我”和红包广场的“有新红包时通知我”只用微通知：点了就预留，到时候用掉。每个红包开放用
+              1 条，红包广场每个新红包用 1 条。不想等了可以退回，还能用在别处。
+            </p>
+            <p>
+              还有几条、预留在哪里，都在
+              <HelpLink to="/notifications">私信通知</HelpLink>
+              里看。
             </p>
           </>
         ),

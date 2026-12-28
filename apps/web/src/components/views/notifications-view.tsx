@@ -1,30 +1,41 @@
 import {
+  formatCount,
   forumMiniAppUrl,
+  type MiniPool,
   NOTICE_GROUPS,
   NOTICE_SWITCHES,
   type NoticeGroup,
   type NoticeSettingsView,
 } from "@hb/contracts";
-import { BellRing, Info } from "lucide-react";
-import { useNoticeSettings, useSetNoticeSwitch } from "../../lib/notices";
-import { agoLabel, fullTime } from "../../lib/roster-time";
+import { Info } from "lucide-react";
+import {
+  useNoticeSettings,
+  useReleaseNotices,
+  useSetNoticeSwitch,
+  watchWords,
+} from "../../lib/notices";
+import { agoLabel, clockLabel, fullTime } from "../../lib/roster-time";
 import {
   Callout,
   EmptyNote,
+  Facts,
   Page,
   PageHeader,
   PageSection,
   Panel,
 } from "../page/page";
 import { PageLoad, queryLoad } from "../page/page-state";
+import { Button } from "../ui/button";
+import { ButtonLink } from "../ui/button-link";
 import { Switch } from "../ui/field";
 import { MorphLabel } from "../ui/morph-label";
+import { Reveal } from "../ui/reveal";
 import { StatusChip } from "../ui/status-chip";
 
 /**
  * /notifications 私信通知 (docs/notification-design.md §4): what the
- * 社区's private messages tell you of, kind by kind, and what was sent to
- * you in the last 30 days.
+ * 社区's private messages tell you of, kind by kind, your 微通知 and what
+ * they are set aside for, and what was sent to you in the last 30 days.
  */
 export function NotificationsView() {
   const settings = useNoticeSettings();
@@ -32,6 +43,72 @@ export function NotificationsView() {
     <PageLoad load={queryLoad(settings)}>
       {settings.data && <Notifications view={settings.data} />}
     </PageLoad>
+  );
+}
+
+/** What is told with one of these, by the 红包's name. */
+function reservedName({ for: what, title }: MiniPool["reserved"][number]) {
+  if (what.kind === "square") return "红包广场有新红包";
+  const name = title ? `“${title}”` : "红包";
+  return what.kind === "opening" ? `${name}开放` : `${name}开奖中了`;
+}
+
+/** 微通知 (§3.1): how many, and each thing some are set aside for. */
+function Pool({ pool }: { pool: MiniPool }) {
+  const release = useReleaseNotices();
+  return (
+    <PageSection
+      title="微通知"
+      description="每条能让社区私信你一次，30 天内有效。红包开放和红包广场有新红包只用微通知，限时开奖中了先用微通知，其他事发邮件。"
+      action={<ButtonLink href={forumMiniAppUrl()}>增加</ButtonLink>}
+    >
+      <Panel className="grid gap-4 p-5">
+        <Facts
+          className="@wide/window:grid-cols-3"
+          items={[
+            { label: "可用", value: `${formatCount(pool.free)} 条` },
+            {
+              label: "已预留",
+              value: `${formatCount(pool.ready - pool.free)} 条`,
+            },
+            {
+              label: "最早到期",
+              value: pool.soonest === null ? "—" : clockLabel(pool.soonest),
+            },
+          ]}
+        />
+        {pool.reserved.length > 0 && (
+          <ul className="grid gap-1 border-t border-line pt-3">
+            {pool.reserved.map((item) => (
+              <li
+                key={JSON.stringify(item.for)}
+                className="flex min-h-9 items-center gap-3"
+              >
+                <span className="min-w-0 flex-1 text-sm text-ink [overflow-wrap:anywhere]">
+                  {reservedName(item)}
+                </span>
+                <span className="shrink-0 text-sm text-ink-2 tabular-nums">
+                  {formatCount(item.count)} 条
+                </span>
+                <Button
+                  size="xs"
+                  variant="ghost"
+                  className="-mr-2"
+                  onClick={() => !release.isPending && release.mutate(item.for)}
+                >
+                  {watchWords.release}
+                </Button>
+              </li>
+            ))}
+          </ul>
+        )}
+        <Reveal show={release.isError}>
+          <p role="alert" className="text-sm text-danger">
+            {watchWords.failed}
+          </p>
+        </Reveal>
+      </Panel>
+    </PageSection>
   );
 }
 
@@ -49,31 +126,12 @@ function Notifications({ view }: { view: NoticeSettingsView }) {
         title="私信通知"
         description="和你有关的事，红包站会通过社区私信告诉你。私信标题以【邮件】开头，从站长的账号发出，不能回复。"
       />
-      {view.mini && (
-        <Callout icon={BellRing}>
-          <span className="grid justify-items-start gap-2">
-            <span>
-              {view.mini.ready > 0
-                ? `小程序通知还能收 ${view.mini.ready} 条，会先用它，由社区直接私信你。`
-                : "还可以用小程序通知：在社区的“红包”小程序里每同意一次，30 天内能收一条，由社区直接私信你，不经过邮件。"}
-            </span>
-            <a
-              href={forumMiniAppUrl()}
-              target="_blank"
-              rel="noopener noreferrer"
-              className="font-medium text-ink underline underline-offset-2"
-            >
-              {view.mini.ready > 0 ? "再存几条" : "打开小程序"}
-            </a>
-          </span>
-        </Callout>
-      )}
       {view.availability === "owner" && (
         <Callout icon={Info}>
           站长收不到邮件转成的私信：社区不能自己给自己发。
           {view.mini
-            ? "小程序通知可以收到。"
-            : "小程序通知可以收到，要先在“网站管理”的设置里开放。"}
+            ? "微通知可以收到。"
+            : "微通知可以收到，要先在“网站管理”的设置里开放。"}
         </Callout>
       )}
       {view.availability === "no_email" && (
@@ -81,6 +139,7 @@ function Notifications({ view }: { view: NoticeSettingsView }) {
           本站还没有你的隐私邮箱，在网站上用 LINUX DO 登录一次就有了。
         </Callout>
       )}
+      {view.mini && <Pool pool={view.mini} />}
       {view.availability !== "owner" &&
         NOTICE_GROUPS.filter((group) => shown(group.id)).map((group) => (
           <PageSection key={group.id} title={group.title}>
@@ -110,10 +169,11 @@ function Notifications({ view }: { view: NoticeSettingsView }) {
         ))}
       {view.availability !== "owner" && (
         <p className="px-1 text-sm text-ink-3">
-          红包上的“开放时提醒我”和红包广场上的“下一个红包开放时提醒我”都只提醒一次，要在那两处设置，这里没有开关。
+          红包上的“{watchWords.opening}”和红包广场上的“{watchWords.square}
+          ”在那两处设置，这里没有开关。
         </p>
       )}
-      {view.availability !== "owner" && (
+      {(view.availability !== "owner" || view.recent.length > 0) && (
         <PageSection title="最近发给你的">
           {view.recent.length ? (
             <Panel as="ul">

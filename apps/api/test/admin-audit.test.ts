@@ -467,7 +467,7 @@ describe("操作记录", () => {
         { noticesOn: true, board: next },
         at + n,
       );
-    // 开放小程序通知 alone: its 公告 stand as they were, on both sides.
+    // 开放微通知 alone: its 公告 stand as they were, on both sides.
     await kept(
       "mini_settings",
       { noticesOn: true, board: [a, b] },

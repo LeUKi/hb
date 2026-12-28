@@ -1,9 +1,11 @@
-// 小程序通知 (docs/mini-app-design.md §11): the 社区 sends one private
-// message for the mini app each time someone agrees there. What they agreed
-// to is a permit: kept sealed here, spent by the outbox (outbox.ts) on the
-// first notice it fits, before any mail. With none, a notice goes by mail as
-// it always did. The 站长 turns all of it on, kind by kind, and writes the
-// app's 公告 (网站管理 → 设置).
+// 微通知 (docs/mini-app-design.md §11): the 社区 sends one private message
+// for the mini app each time someone agrees there. What they agreed to is a
+// permit (1 条): kept sealed here, free (可用) or set aside for one thing
+// (已预留), and spent by the outbox (outbox.ts) before any mail. The two
+// reminders people ask for (开放时通知我, 有新红包时通知我) set one aside as
+// they are asked for and go no other way; the other kinds fall back on mail.
+// The 站长 turns all of it on, kind by kind, and writes the app's 公告
+// (网站管理 → 设置).
 
 import {
   FORUM_ORIGIN,
@@ -18,6 +20,8 @@ import {
   type MiniNotices,
   type MiniPermitCount,
   type MiniPermitInput,
+  type MiniPool,
+  type MiniReservedFor,
   type MiniSettings,
   miniPermitForKey,
   miniVersionAtLeast,
@@ -34,8 +38,10 @@ export const forumOriginOf = (env: ApiBindings) =>
 export type MiniText = {
   /** What it is of; none for 测试页's, which names its permit. */
   kind: MiniNoticeKind | null;
-  /** The permit kept for just this: "opening:<红包>" and so on. */
+  /** The permit set aside for just this: "opening:<红包>" and so on. */
   reservedFor: string | null;
+  /** Never by mail: told this way or not at all. */
+  only?: true;
   title: string;
   text: string;
   /** How the mini app opens from it. */
@@ -93,59 +99,129 @@ export function boardOf(
     }));
 }
 
-/** How many more can reach them, and when the first of those lapses. */
+/** Free (可用), but in its last day: too late to set aside, not counted. */
+export const LAPSING_MS = 86_400_000;
+
+/**
+ * One condition on `p`, for every count of someone's 微通知 (`?1` them, `?2`
+ * now): not lapsed, not a free one about to, and not spent already
+ * ("square:<红包>": on its way out).
+ */
+const COUNTED = `p.user_id=?1 AND p.state='ready' AND p.expires_at>?2
+  AND (p.reserved_for<>'any' OR p.expires_at>?2+${LAPSING_MS})
+  AND substr(p.reserved_for,1,7)<>'square:'`;
+
+/** Someone's 微通知: in all, 可用, and when the first of them lapses. */
 export async function permitCount(
   env: ApiBindings,
   userId: string,
   now = Date.now(),
 ): Promise<MiniPermitCount> {
   const row = await env.DB.prepare(
-    "SELECT COUNT(*) AS ready, MIN(expires_at) AS soonest FROM mini_permits WHERE user_id=? AND state='ready' AND expires_at>?",
+    `SELECT COUNT(*) AS ready, COALESCE(SUM(p.reserved_for='any'),0) AS free, MIN(p.expires_at) AS soonest
+     FROM mini_permits p WHERE ${COUNTED}`,
   )
     .bind(userId, now)
-    .first<{ ready: number; soonest: number | null }>();
-  return { ready: row?.ready ?? 0, soonest: row?.soonest ?? null };
+    .first<MiniPermitCount>();
+  return row ?? { ready: 0, free: 0, soonest: null };
 }
 
-/** Whether one would tell this: kept for it, or good for anything. */
-export async function hasPermitFor(
+/** The same with what 已预留 is for, as /notifications shows it. */
+export async function poolOf(
   env: ApiBindings,
   userId: string,
-  reservedFor: string,
+  now = Date.now(),
+): Promise<MiniPool> {
+  const [count, rows] = await Promise.all([
+    permitCount(env, userId, now),
+    env.DB.prepare(
+      `SELECT p.reserved_for AS label, COUNT(*) AS count, a.title
+       FROM mini_permits p
+       LEFT JOIN activities a ON a.id=substr(p.reserved_for,instr(p.reserved_for,':')+1)
+       WHERE ${COUNTED} AND p.reserved_for<>'any'
+       GROUP BY p.reserved_for ORDER BY p.reserved_for<>'square', MIN(p.created_at)`,
+    )
+      .bind(userId, now)
+      .all<{ label: string; count: number; title: string | null }>(),
+  ]);
+  return {
+    ...count,
+    reserved: rows.results.map(({ label, count, title }) => {
+      const [kind, id] = label.split(":") as [MiniReservedFor["kind"], string];
+      return {
+        for: kind === "square" ? { kind } : { kind, id },
+        count,
+        title,
+      };
+    }),
+  };
+}
+
+/** How many are set aside for this, and how many 可用 last past `until`. */
+export async function setAside(
+  env: ApiBindings,
+  userId: string,
+  label: string,
+  until: number,
+  now = Date.now(),
+) {
+  const row = await env.DB.prepare(
+    `SELECT COALESCE(SUM(p.reserved_for=?3),0) AS reserved,
+      COALESCE(SUM(p.reserved_for='any'),0) AS free,
+      COALESCE(SUM(p.reserved_for='any' AND p.expires_at>?4),0) AS fit
+     FROM mini_permits p WHERE ${COUNTED}`,
+  )
+    .bind(userId, now, label, until)
+    .first<{ reserved: number; free: number; fit: number }>();
+  return row ?? { reserved: 0, free: 0, fit: 0 };
+}
+
+/**
+ * 预留: `count` of theirs set aside for this in all, the soonest to lapse
+ * first, of those that last past `until`. All that are missing or none: one
+ * statement counts and takes, so two at once never take one twice.
+ */
+export const reservePermits = (
+  env: ApiBindings,
+  userId: string,
+  label: string,
+  count: number,
+  until: number,
+  now = Date.now(),
+) =>
+  env.DB.prepare(
+    `WITH counted AS (SELECT p.id, p.reserved_for, p.expires_at FROM mini_permits p WHERE ${COUNTED}),
+      need AS (SELECT MAX(0,?4-(SELECT COUNT(*) FROM counted WHERE reserved_for=?3)) AS n),
+      fit AS (SELECT id, ROW_NUMBER() OVER (ORDER BY expires_at, id) AS turn
+        FROM counted WHERE reserved_for='any' AND expires_at>?5)
+     UPDATE mini_permits SET reserved_for=?3, updated_at=?2
+     WHERE id IN (SELECT id FROM fit, need WHERE fit.turn<=need.n AND (SELECT COUNT(*) FROM fit)>=need.n)`,
+  ).bind(userId, now, label, count, until);
+
+/** 退回: what was set aside for this is good for anything again. */
+export const releasePermits = (
+  env: ApiBindings,
+  userId: string,
+  label: string,
+) =>
+  env.DB.prepare(
+    "UPDATE mini_permits SET reserved_for='any', updated_at=? WHERE user_id=? AND reserved_for=? AND state='ready'",
+  ).bind(Date.now(), userId, label);
+
+/** Whether one would tell this: set aside for it, or good for anything. */
+async function hasPermitFor(
+  env: ApiBindings,
+  userId: string,
+  label: string,
   now = Date.now(),
 ) {
   const row = await env.DB.prepare(
     "SELECT 1 AS yes FROM mini_permits WHERE user_id=? AND state='ready' AND expires_at>? AND reserved_for IN (?,'any') LIMIT 1",
   )
-    .bind(userId, now, reservedFor)
+    .bind(userId, now, label)
     .first();
   return row !== null;
 }
-
-/** Whether 红包站 should offer to have this told by the mini app too. */
-export async function miniOfferOf(
-  env: ApiBindings,
-  userId: string,
-  kind: MiniNoticeKind,
-  reservedFor: string,
-) {
-  const settings = await readMiniSettings(env);
-  return (
-    settings.noticesOn &&
-    settings.kinds[kind] &&
-    !(await hasPermitFor(env, userId, reservedFor))
-  );
-}
-
-/** A reminder called off: its permit is good for anything else. */
-export const releasePermits = (
-  env: ApiBindings,
-  userId: string,
-  reservedFor: string,
-) =>
-  env.DB.prepare(
-    "UPDATE mini_permits SET reserved_for='any', updated_at=? WHERE user_id=? AND reserved_for=? AND state='ready'",
-  ).bind(Date.now(), userId, reservedFor);
 
 /** A draw is out: what was kept for its result is good for anything else. */
 export const releaseDraw = (env: ApiBindings, activityId: string) =>
@@ -163,7 +239,10 @@ type AskedActivity = {
   drawState: string | null;
 };
 
-/** What the page they are on could tell them later, and what is kept. */
+/**
+ * What the page they are on could tell them later, and what is set aside:
+ * every word of it is 红包站's, so a released version shows it as it is.
+ */
 export async function miniNoticesOf(
   env: ApiBindings,
   settings: MiniSettings,
@@ -171,36 +250,37 @@ export async function miniNoticesOf(
   place: MiniBoardPlace,
   activity: AskedActivity | null,
 ): Promise<MiniNotices> {
+  const now = Date.now();
   const count = userId
-    ? await permitCount(env, userId)
-    : { ready: 0, soonest: null };
+    ? await permitCount(env, userId, now)
+    : { ready: 0, free: 0, soonest: null };
   const asks: MiniNoticeAsk[] = [];
   const say = (ask: Omit<MiniNoticeAsk, "template">) =>
     asks.push({ ...ask, template: MINI_NOTICE_TEMPLATE });
-  if (place === "home" && settings.kinds.square) {
-    const watching = userId
-      ? await env.DB.prepare("SELECT 1 FROM square_watchers WHERE user_id=?")
-          .bind(userId)
-          .first()
-      : null;
+  const reserved = async (label: string) =>
+    userId ? (await setAside(env, userId, label, now, now)).reserved : 0;
+  if (
+    place === "home" &&
+    settings.kinds.square &&
+    count.ready < MINI_PERMIT_LIMIT
+  ) {
+    // Pressed again, one more: each new 红包 uses one.
+    const kept = await reserved("square");
     say({
       for: { kind: "square" },
-      reason: "红包广场有新红包时提醒你",
-      title: "红包广场有新红包时提醒你",
-      button: "提醒我一次",
-      done: "已设提醒，下一个红包开放时私信你",
-      on:
-        watching !== null &&
-        userId !== null &&
-        (await hasPermitFor(env, userId, "square")),
+      reason: "红包广场有新红包时通知你",
+      title: `红包广场有新红包时通知你${kept ? `（已预留 ${kept} 条）` : ""}`,
+      button: "增加 1 条",
+      done: "",
+      on: false,
     });
   }
   if (place === "home" && count.ready < MINI_PERMIT_MAX)
     say({
       for: { kind: "any" },
-      reason: "你等的红包开放了、参加的开奖中了时提醒你",
-      title: "多存一条，留给之后的提醒",
-      button: "存一条",
+      reason: "你等的红包开放、参加的开奖中奖时通知你",
+      title: `可用的微通知（${count.free} 条）`,
+      button: "增加 1 条",
       done: "",
       on: false,
     });
@@ -210,26 +290,15 @@ export async function miniNoticesOf(
       settings.kinds.opening &&
       activity.openedAt === null &&
       activity.scheduledOpenAt !== null
-    ) {
-      const watching = userId
-        ? await env.DB.prepare(
-            "SELECT 1 FROM opening_watchers WHERE activity_id=? AND user_id=?",
-          )
-            .bind(id, userId)
-            .first()
-        : null;
+    )
       say({
         for: { kind: "opening", id },
-        reason: "这个红包开放时提醒你",
-        title: "红包开放时提醒你",
-        button: "开放时提醒我",
-        done: "已设提醒，开放时私信你",
-        on:
-          watching !== null &&
-          userId !== null &&
-          (await hasPermitFor(env, userId, `opening:${id}`)),
+        reason: "这个红包开放时通知你",
+        title: "红包开放时通知你",
+        button: "开放时通知我",
+        done: "已预留 1 条微通知，开放时私信你",
+        on: (await reserved(`opening:${id}`)) > 0,
       });
-    }
     if (
       settings.kinds.draw &&
       userId &&
@@ -250,7 +319,7 @@ export async function miniNoticesOf(
         reason: "这个红包开奖后，中奖了就告诉你",
         title: "中奖了就私信你",
         button: "中奖了告诉我",
-        done: "已设提醒，中奖了会私信你",
+        done: "中奖了会用微通知私信你",
         on: await hasPermitFor(env, userId, `draw:${id}`),
       });
   }
@@ -263,9 +332,14 @@ const aad = (userId: string) => `mini-permit:${userId}`;
 const PERMIT_MS = 31 * 86_400_000;
 
 /**
+ * The most one may keep, whatever for. MINI_PERMIT_MAX is where the app stops
+ * offering free ones; one asked for by name (a 红包's opening) still fits.
+ */
+const MINI_PERMIT_LIMIT = 2 * MINI_PERMIT_MAX;
+
+/**
  * Keeps what the 社区 gave the app when they agreed. The address must be
- * the 社区's own: 红包站 posts the token there. With all that may be kept
- * already kept, a reminder is still set, and one of those tells it.
+ * the 社区's own: 红包站 posts the token there.
  */
 export async function keepPermit(
   env: ApiBindings,
@@ -288,54 +362,100 @@ export async function keepPermit(
     throw new ActivityError(400, "INVALID_PERMIT", "这次同意已经过期了。");
   const reservedFor = miniPermitForKey(input.for);
   const { ready } = await permitCount(env, userId, now);
-  // Past the most one may keep, only what none of those would tell.
-  const full =
-    ready >= MINI_PERMIT_MAX &&
-    (await hasPermitFor(env, userId, reservedFor, now));
-  if (
-    ready >= 2 * MINI_PERMIT_MAX ||
-    (ready >= MINI_PERMIT_MAX && input.for.kind === "any")
-  )
+  const most = input.for.kind === "any" ? MINI_PERMIT_MAX : MINI_PERMIT_LIMIT;
+  if (ready >= most)
     throw new ActivityError(
       409,
       "PERMITS_FULL",
-      `最多存 ${MINI_PERMIT_MAX} 条，先用掉一些再加。`,
+      `最多有 ${most} 条微通知，用掉一些再增加。`,
     );
-  const statements: D1PreparedStatement[] = [];
-  if (!full)
-    statements.push(
-      env.DB.prepare(
-        `INSERT INTO mini_permits (id,user_id,token_hash,token_ciphertext,delivery_url,template,reserved_for,state,created_at,expires_at,updated_at)
-         VALUES (?,?,?,?,?,?,?,'ready',?,?,?) ON CONFLICT(token_hash) DO NOTHING`,
-      ).bind(
-        `mp_${crypto.randomUUID()}`,
-        userId,
-        await sha256Hex(input.token),
-        await encryptString(input.token, env, aad(userId)),
-        url.href,
-        input.template,
-        reservedFor,
-        now,
-        Math.min(input.expiresAt, now + PERMIT_MS),
-        now,
-      ),
-    );
+  const statements: D1PreparedStatement[] = [
+    env.DB.prepare(
+      `INSERT INTO mini_permits (id,user_id,token_hash,token_ciphertext,delivery_url,template,reserved_for,state,created_at,expires_at,updated_at)
+       VALUES (?,?,?,?,?,?,?,'ready',?,?,?) ON CONFLICT(token_hash) DO NOTHING`,
+    ).bind(
+      `mp_${crypto.randomUUID()}`,
+      userId,
+      await sha256Hex(input.token),
+      await encryptString(input.token, env, aad(userId)),
+      url.href,
+      input.template,
+      reservedFor,
+      now,
+      Math.min(input.expiresAt, now + PERMIT_MS),
+      now,
+    ),
+  ];
   // The same wish the button on 红包站 writes: it makes the notice.
   if (input.for.kind === "square")
-    statements.push(
-      env.DB.prepare(
-        "INSERT INTO square_watchers (user_id,created_at) VALUES (?,?) ON CONFLICT DO NOTHING",
-      ).bind(userId, now),
-    );
+    statements.push(watchSquare(env, userId, now));
   if (input.for.kind === "opening")
-    statements.push(
-      env.DB.prepare(
-        `INSERT INTO opening_watchers (activity_id,user_id,created_at)
-         SELECT id,?,? FROM activities WHERE id=? AND opened_at IS NULL AND scheduled_open_at IS NOT NULL
-         ON CONFLICT DO NOTHING`,
-      ).bind(userId, now, input.for.id.toLowerCase()),
-    );
-  if (statements.length) await env.DB.batch(statements);
+    statements.push(watchOpening(env, userId, input.for.id.toLowerCase(), now));
+  await env.DB.batch(statements);
+}
+
+/** 有新红包时通知我, if there is a 微通知 set aside for it. */
+export const watchSquare = (env: ApiBindings, userId: string, now: number) =>
+  env.DB.prepare(
+    `INSERT INTO square_watchers (user_id,created_at,mail)
+     SELECT ?1,?2,0 WHERE EXISTS(SELECT 1 FROM mini_permits p WHERE ${COUNTED} AND p.reserved_for='square')
+     ON CONFLICT(user_id) DO UPDATE SET mail=0`,
+  ).bind(userId, now);
+
+/** 开放时通知我, the same way, while it has yet to open. */
+export const watchOpening = (
+  env: ApiBindings,
+  userId: string,
+  activityId: string,
+  now: number,
+) =>
+  env.DB.prepare(
+    `INSERT INTO opening_watchers (activity_id,user_id,created_at,mail)
+     SELECT a.id,?1,?2,0 FROM activities a
+     WHERE a.id=?3 AND a.opened_at IS NULL AND a.scheduled_open_at IS NOT NULL
+       AND EXISTS(SELECT 1 FROM mini_permits p WHERE ${COUNTED} AND p.reserved_for='opening:'||?3)
+     ON CONFLICT(activity_id,user_id) DO UPDATE SET mail=0`,
+  ).bind(userId, now, activityId);
+
+/**
+ * A new 红包 in 红包广场, told to these: each who has 微通知 set aside for it
+ * spends the soonest to lapse, and whoever has none left after that waits no
+ * more. One batch, so two openings at once never spend one twice. Those set
+ * before 微通知 (`mail`) are told once, with one or without.
+ */
+export async function spendSquare(
+  env: ApiBindings,
+  activityId: string,
+  userIds: string[],
+  now = Date.now(),
+) {
+  const ids = JSON.stringify(userIds);
+  const [spent, gone] = await env.DB.batch<{ user_id: string; mail?: number }>([
+    env.DB.prepare(
+      `UPDATE mini_permits SET reserved_for='square:'||?1, updated_at=?2 WHERE id IN (
+        SELECT id FROM (
+          SELECT p.id, ROW_NUMBER() OVER (PARTITION BY p.user_id ORDER BY p.expires_at, p.id) AS turn
+          FROM mini_permits p WHERE p.user_id IN (SELECT value FROM json_each(?3))
+            AND p.reserved_for='square' AND p.state='ready' AND p.expires_at>?4)
+        WHERE turn=1) RETURNING user_id`,
+    ).bind(activityId, now, ids, now + TIME_TO_ASK_MS),
+    env.DB.prepare(
+      `DELETE FROM square_watchers WHERE user_id IN (SELECT value FROM json_each(?1))
+        AND (mail=1 OR NOT EXISTS(SELECT 1 FROM mini_permits p WHERE p.user_id=square_watchers.user_id
+          AND p.reserved_for='square' AND p.state='ready' AND p.expires_at>?2))
+       RETURNING user_id, mail`,
+    ).bind(ids, now + TIME_TO_ASK_MS),
+  ]);
+  const left = new Map(gone?.results.map((row) => [row.user_id, row.mail]));
+  const told = new Set(spent?.results.map((row) => row.user_id));
+  for (const [userId, mail] of left) if (mail) told.add(userId);
+  return [...told].map((userId) => ({
+    userId,
+    /** By mail if need be. */
+    mail: left.get(userId) === 1,
+    /** Theirs is off now, until they ask again. */
+    last: left.has(userId),
+  }));
 }
 
 type Permit = {
@@ -432,9 +552,7 @@ function payloadOf(mini: MiniText, left: number | null) {
   const more =
     left === null
       ? ""
-      : left > 0
-        ? `\n\n还能再收 ${left} 条小程序通知。`
-        : "\n\n这是最后一条小程序通知。想继续收，请打开小程序再加一条。";
+      : `\n\n已使用 1 条微通知，剩余 ${left} 条${left ? "。" : "，打开小程序可以增加。"}`;
   return JSON.stringify({
     params: { title: mini.title, text: `${mini.text}${more}` },
     query: mini.query,
@@ -460,7 +578,7 @@ async function settle(
 }
 
 /** Left at least this long, a permit outlasts the tries after a lost one. */
-const TIME_TO_ASK_MS = 10 * 60_000;
+export const TIME_TO_ASK_MS = 10 * 60_000;
 
 /**
  * The next permit that fits, held for this notice: one kept for it before
@@ -510,7 +628,7 @@ const TRIES = 3;
 /**
  * Sends one notice by the mini app, if one of their permits fits it.
  * `last`: no later try, so an answer still lost leaves it to the mail.
- * `heldOnly`: 小程序通知 was turned off since: only what an earlier try
+ * `heldOnly`: 微通知 was turned off since: only what an earlier try
  * began is seen to its end, as the 社区 may have it already.
  */
 export async function sendByMini(
@@ -660,5 +778,19 @@ export async function sweepPermits(env: ApiBindings, now: number) {
           AND NOT EXISTS(SELECT 1 FROM square_watchers w WHERE w.user_id=p.user_id)
         LIMIT 500)`,
     ).bind(now, now - 60_000),
+    // Spent on a 红包 in 红包广场 (spendSquare), and its notice did without.
+    env.DB.prepare(
+      `UPDATE mini_permits SET reserved_for='any',updated_at=?1 WHERE id IN (
+        SELECT p.id FROM mini_permits p WHERE p.reserved_for>='square:' AND p.reserved_for<'square;'
+          AND p.state='ready' AND p.expires_at>?1 AND p.updated_at<?2
+          AND NOT EXISTS(SELECT 1 FROM notifications n
+            WHERE n.dedupe_key='square_watch:'||substr(p.reserved_for,8)||':'||p.user_id AND n.status='queued')
+        LIMIT 500)`,
+    ).bind(now, now - 600_000),
+    // 有新红包时通知我 whose last 微通知 lapsed: they wait no more.
+    env.DB.prepare(
+      `DELETE FROM square_watchers WHERE mail=0 AND NOT EXISTS(SELECT 1 FROM mini_permits p
+        WHERE p.user_id=square_watchers.user_id AND p.reserved_for='square' AND p.state='ready' AND p.expires_at>?)`,
+    ).bind(now),
   ]);
 }

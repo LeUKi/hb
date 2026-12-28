@@ -1,11 +1,15 @@
 // 私信通知's pages (docs/notification-design.md §4): someone's switches and
-// what was sent to them, 开放时提醒我 on a timed 红包, and the 站长's count.
+// what was sent to them, their 微通知, the two reminders that go by those
+// alone (开放时通知我 on a timed 红包, 红包广场's 有新红包时通知我), and the
+// 站长's count.
 
 import {
   formatCount,
   isNoticeCategory,
   MINI_NOTICE_KINDS,
+  type MiniNoticeKind,
   type MiniSettings,
+  miniPermitForKey,
   NOTICE_CATEGORIES,
   NOTICE_CLOUDFLARE_CAP_MAX,
   NOTICE_LINUX_DO_CAP_MAX,
@@ -15,7 +19,9 @@ import {
   type NoticeRecent,
   type NoticeSettingsView,
   type OpeningWatchView,
+  releaseNoticesSchema,
   type SquareWatchView,
+  squareWatchInputSchema,
   updateMiniSettingsSchema,
   updateNoticePaceSchema,
 } from "@hb/contracts";
@@ -33,10 +39,14 @@ import {
 } from "../auth/session";
 import type { ApiBindings, ApiContext } from "../env";
 import {
-  miniOfferOf,
-  permitCount,
+  LAPSING_MS,
+  poolOf,
   readMiniSettings,
   releasePermits,
+  reservePermits,
+  setAside,
+  watchOpening,
+  watchSquare,
 } from "./mini";
 import { noticeAdminStats, readNoticePace } from "./outbox";
 
@@ -64,7 +74,7 @@ export async function noticeSettingsOf(
   now = Date.now(),
 ): Promise<NoticeSettingsView> {
   const miniOn = (await readMiniSettings(env)).noticesOn;
-  const mini = miniOn ? await permitCount(env, userId, now) : null;
+  const mini = miniOn ? await poolOf(env, userId, now) : null;
   const [user, settings, recent, groups] = await env.DB.batch([
     env.DB.prepare(
       "SELECT provider, external_id, email_ciphertext IS NOT NULL AS has_email FROM users WHERE id=?",
@@ -120,49 +130,79 @@ export async function noticeSettingsOf(
   };
 }
 
+/** Whether 微通知 tells of this kind now. */
+async function toldByMini(env: ApiBindings, kind: MiniNoticeKind) {
+  const settings = await readMiniSettings(env);
+  return settings.noticesOn && settings.kinds[kind];
+}
+
+type TimedActivity = {
+  id: string;
+  authorId: string;
+  openedAt: number | null;
+  scheduledOpenAt: number | null;
+};
+
 /**
- * 开放时提醒我 as a timed 红包's page shows it: only to a signed-in viewer
- * other than its sender whom a notice can reach.
+ * A 微通知 set aside for an opening lasts this long past it: its notice is
+ * tried again for a while when the 社区 is busy.
+ */
+const OPENING_ROOM_MS = 2 * 3_600_000;
+
+/**
+ * 开放时通知我 as a timed 红包's page shows it: to a signed-in viewer other
+ * than its sender, while 微通知 tells of it. One set already always shows,
+ * so it can be called off.
  */
 export async function openingWatchOf(
   env: ApiBindings,
-  activity: {
-    id: string;
-    authorId: string;
-    openedAt: number | null;
-    scheduledOpenAt: number | null;
-  },
+  activity: TimedActivity,
   viewerId: string | undefined,
-) {
+): Promise<OpeningWatchView["openingWatch"]> {
   if (
     !viewerId ||
     viewerId === activity.authorId ||
     activity.openedAt !== null ||
     activity.scheduledOpenAt === null
   )
-    return undefined;
-  const row = await env.DB.prepare(
-    `SELECT u.provider, u.external_id, u.email_ciphertext IS NOT NULL AS has_email,
-      EXISTS(SELECT 1 FROM opening_watchers w WHERE w.activity_id=? AND w.user_id=u.id) AS watching
-     FROM users u WHERE u.id=?`,
-  )
-    .bind(activity.id, viewerId)
-    .first<Reachable & { watching: number }>();
-  if (availabilityOf(env, row) !== "ok") return undefined;
-  return { watching: Boolean(row?.watching) };
+    return null;
+  const [on, row, { reserved, free, fit }] = await Promise.all([
+    toldByMini(env, "opening"),
+    env.DB.prepare(
+      "SELECT mail FROM opening_watchers WHERE activity_id=? AND user_id=?",
+    )
+      .bind(activity.id, viewerId)
+      .first<{ mail: number }>(),
+    setAside(
+      env,
+      viewerId,
+      `opening:${activity.id}`,
+      activity.scheduledOpenAt + OPENING_ROOM_MS,
+    ),
+  ]);
+  const watching = row !== null && (row.mail === 1 || reserved > 0);
+  // One got today would lapse before it opens: not yet.
+  const reachable =
+    activity.scheduledOpenAt + OPENING_ROOM_MS < Date.now() + 30 * LAPSING_MS;
+  return watching || (on && reachable)
+    ? { watching, reserved, free, fit }
+    : null;
 }
 
-/** 下一个红包开放时提醒我 in 红包广场: undefined when no notice can reach them. */
-async function squareWatchOf(env: ApiBindings, userId: string) {
-  const row = await env.DB.prepare(
-    `SELECT u.provider, u.external_id, u.email_ciphertext IS NOT NULL AS has_email,
-      EXISTS(SELECT 1 FROM square_watchers w WHERE w.user_id=u.id) AS watching
-     FROM users u WHERE u.id=?`,
-  )
-    .bind(userId)
-    .first<Reachable & { watching: number }>();
-  if (availabilityOf(env, row) !== "ok") return null;
-  return { watching: Boolean(row?.watching) };
+/** 有新红包时通知我 in 红包广场: null while 微通知 does not tell of it. */
+async function squareWatchOf(
+  env: ApiBindings,
+  userId: string,
+): Promise<SquareWatchView["squareWatch"]> {
+  const [on, row, { reserved, free }] = await Promise.all([
+    toldByMini(env, "square"),
+    env.DB.prepare("SELECT mail FROM square_watchers WHERE user_id=?")
+      .bind(userId)
+      .first<{ mail: number }>(),
+    setAside(env, userId, "square", Date.now()),
+  ]);
+  const watching = row !== null && (row.mail === 1 || reserved > 0);
+  return watching || on ? { watching, reserved, free } : null;
 }
 
 /** How many wait for 红包广场's next 红包: a number only, never who. */
@@ -173,30 +213,12 @@ async function squareWaiting(env: ApiBindings) {
   return row?.waiting ?? 0;
 }
 
-/** Set here, and the mini app could tell it: offered while it has no permit. */
-async function openingOffer(
-  env: ApiBindings,
-  userId: string | undefined,
-  watch: { watching: boolean } | null | undefined,
-  activityId: string,
-) {
-  return userId &&
-    watch?.watching &&
-    (await miniOfferOf(env, userId, "opening", `opening:${activityId}`))
-    ? { miniOffer: true }
-    : {};
-}
-async function squareOffer(
-  env: ApiBindings,
-  userId: string | undefined,
-  watch: { watching: boolean } | null,
-) {
-  return userId &&
-    watch?.watching &&
-    (await miniOfferOf(env, userId, "square", "square"))
-    ? { miniOffer: true }
-    : {};
-}
+const unwatchSquare = (env: ApiBindings, userId: string) =>
+  env.DB.prepare("DELETE FROM square_watchers WHERE user_id=?").bind(userId);
+const unwatchOpening = (env: ApiBindings, userId: string, activityId: string) =>
+  env.DB.prepare(
+    "DELETE FROM opening_watchers WHERE activity_id=? AND user_id=?",
+  ).bind(activityId, userId);
 
 /** 私信通知's settings as 操作记录 keeps them, both sides of a save alike. */
 const keptPace = (pace: Omit<NoticePace, "version" | "updatedAt">) => ({
@@ -237,24 +259,38 @@ export const noticeRoutes = new Hono<ApiContext>()
       .run();
     return c.json(await noticeSettingsOf(c.env, session.user.id));
   })
-  // 开放时提醒我: whether this viewer can, and has.
+  // 退回: what was set aside is 可用 again, and what it was for is off.
+  .post("/me/notifications/release", async (c) => {
+    const session = await requireProtectedMutation(c);
+    const input = releaseNoticesSchema.safeParse(
+      await c.req.json().catch(() => null),
+    );
+    if (!input.success)
+      throw new ActivityError(400, "INVALID_NOTICE_RELEASE", "提交内容不对。");
+    const what = input.data.for;
+    const userId = session.user.id;
+    await c.env.DB.batch([
+      releasePermits(c.env, userId, miniPermitForKey(what)),
+      ...(what.kind === "square"
+        ? [unwatchSquare(c.env, userId)]
+        : what.kind === "opening"
+          ? [unwatchOpening(c.env, userId, what.id.toLowerCase())]
+          : []),
+    ]);
+    return c.json(await noticeSettingsOf(c.env, userId));
+  })
+  // 开放时通知我: whether this viewer can, and has.
   .get("/activities/:id/opening-watch", async (c) => {
     const session = await getOptionalSession(c);
     const activity = await findActivity(c.env, c.req.param("id"));
-    const watch = activity
-      ? await openingWatchOf(c.env, activity, session?.user.id)
-      : undefined;
     return c.json({
-      openingWatch: watch ?? null,
-      ...(await openingOffer(
-        c.env,
-        session?.user.id,
-        watch,
-        c.req.param("id"),
-      )),
+      openingWatch: activity
+        ? await openingWatchOf(c.env, activity, session?.user.id)
+        : null,
     } satisfies OpeningWatchView);
   })
-  // On, or off again.
+  // On, a 微通知 set aside for it (none to spare: nothing is set, and the
+  // answer says so), or off again and that 微通知 back.
   .put("/activities/:id/opening-watch", async (c) => {
     const session = await requireProtectedMutation(c);
     const body = (await c.req.json().catch(() => null)) as {
@@ -265,83 +301,92 @@ export const noticeRoutes = new Hono<ApiContext>()
     const activity = await findActivity(c.env, c.req.param("id"));
     if (!activity)
       throw new ActivityError(404, "ACTIVITY_NOT_FOUND", "红包不存在");
-    const current = await openingWatchOf(c.env, activity, session.user.id);
+    const userId = session.user.id;
+    const current = await openingWatchOf(c.env, activity, userId);
     if (!current)
       throw new ActivityError(
         409,
         "OPENING_WATCH_UNAVAILABLE",
         activity.openedAt !== null
           ? "红包已经开放了。"
-          : "这个红包现在不能提醒。",
+          : "这个红包现在不能设通知。",
       );
-    await (body.watching
-      ? c.env.DB.prepare(
-          "INSERT INTO opening_watchers (activity_id,user_id,created_at) VALUES (?,?,?) ON CONFLICT DO NOTHING",
-        ).bind(activity.id, session.user.id, Date.now())
-      : c.env.DB.prepare(
-          "DELETE FROM opening_watchers WHERE activity_id=? AND user_id=?",
-        ).bind(activity.id, session.user.id)
-    ).run();
-    // 小程序通知's permit kept for it is good for anything else now.
+    const label = `opening:${activity.id}`;
     if (!body.watching)
-      await releasePermits(
-        c.env,
-        session.user.id,
-        `opening:${activity.id}`,
-      ).run();
+      await c.env.DB.batch([
+        releasePermits(c.env, userId, label),
+        unwatchOpening(c.env, userId, activity.id),
+      ]);
+    else if (!current.watching) {
+      const now = Date.now();
+      await c.env.DB.batch([
+        reservePermits(
+          c.env,
+          userId,
+          label,
+          1,
+          (activity.scheduledOpenAt ?? now) + OPENING_ROOM_MS,
+          now,
+        ),
+        watchOpening(c.env, userId, activity.id, now),
+      ]);
+    }
+    const openingWatch = await openingWatchOf(c.env, activity, userId);
     return c.json({
-      openingWatch: { watching: body.watching },
-      ...(await openingOffer(
-        c.env,
-        session.user.id,
-        { watching: body.watching },
-        activity.id,
-      )),
+      openingWatch,
+      ...(body.watching && !openingWatch?.watching ? { short: 1 } : {}),
     } satisfies OpeningWatchView);
   })
-  // 红包广场's 下一个红包开放时提醒我: whether this viewer can, and has.
+  // 红包广场's 有新红包时通知我: whether this viewer can, and has.
   .get("/square/watch", async (c) => {
     const session = await getOptionalSession(c);
-    const [watch, waiting] = await Promise.all([
+    const [squareWatch, waiting] = await Promise.all([
       session ? squareWatchOf(c.env, session.user.id) : null,
       squareWaiting(c.env),
     ]);
-    return c.json({
-      squareWatch: watch,
-      waiting,
-      ...(await squareOffer(c.env, session?.user.id, watch)),
-    } satisfies SquareWatchView);
+    return c.json({ squareWatch, waiting } satisfies SquareWatchView);
   })
-  // On (used up by the next 红包 they may claim), or off again.
+  // That many 微通知 set aside for it, one for each new 红包 they may claim
+  // (too few to spare: nothing changes, and the answer says how many are
+  // missing), or none.
   .put("/square/watch", async (c) => {
     const session = await requireProtectedMutation(c);
-    const body = (await c.req.json().catch(() => null)) as {
-      watching?: unknown;
-    } | null;
-    if (typeof body?.watching !== "boolean")
+    const input = squareWatchInputSchema.safeParse(
+      await c.req.json().catch(() => null),
+    );
+    if (!input.success)
       throw new ActivityError(400, "INVALID_SQUARE_WATCH", "设置无效");
-    if (!(await squareWatchOf(c.env, session.user.id)))
+    const { reserved } = input.data;
+    const userId = session.user.id;
+    if (!(await squareWatchOf(c.env, userId)))
       throw new ActivityError(
         409,
         "SQUARE_WATCH_UNAVAILABLE",
-        "本站还没有你的隐私邮箱，发不了私信提醒。在网站上用 LINUX DO 登录一次就有了。",
+        "红包广场的通知现在没有开放。",
       );
-    await (body.watching
-      ? c.env.DB.prepare(
-          "INSERT INTO square_watchers (user_id,created_at) VALUES (?,?) ON CONFLICT DO NOTHING",
-        ).bind(session.user.id, Date.now())
-      : c.env.DB.prepare("DELETE FROM square_watchers WHERE user_id=?").bind(
-          session.user.id,
-        )
-    ).run();
-    if (!body.watching)
-      await releasePermits(c.env, session.user.id, "square").run();
+    const now = Date.now();
+    await c.env.DB.batch(
+      reserved
+        ? [
+            reservePermits(c.env, userId, "square", reserved, now, now),
+            watchSquare(c.env, userId, now),
+          ]
+        : [
+            releasePermits(c.env, userId, "square"),
+            unwatchSquare(c.env, userId),
+          ],
+    );
+    const [squareWatch, waiting] = await Promise.all([
+      squareWatchOf(c.env, userId),
+      squareWaiting(c.env),
+    ]);
+    const missing = reserved - (squareWatch?.reserved ?? 0);
     return c.json({
-      squareWatch: { watching: body.watching },
-      waiting: await squareWaiting(c.env),
-      ...(await squareOffer(c.env, session.user.id, {
-        watching: body.watching,
-      })),
+      squareWatch,
+      waiting,
+      ...(missing > 0
+        ? { short: Math.max(1, missing - (squareWatch?.free ?? 0)) }
+        : {}),
     } satisfies SquareWatchView);
   })
   .get("/admin/notifications", async (c) => {
@@ -390,7 +435,7 @@ export const noticeRoutes = new Hono<ApiContext>()
       );
     return c.json({ pace: await readNoticePace(c.env) });
   })
-  // 社区小程序 (docs/mini-app-design.md §11): 小程序通知 and 公告.
+  // 社区小程序 (docs/mini-app-design.md §11): 微通知 and 公告.
   .get("/admin/mini", async (c) => {
     await requireAdmin(c);
     return c.json({ settings: await readMiniSettings(c.env) });

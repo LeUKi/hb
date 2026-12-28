@@ -4081,7 +4081,7 @@ export const notifications = sqliteTable(
      */
     channel: text("channel", { enum: ["linux_do", "cloudflare", "mini"] }),
     /**
-     * What it says as a 小程序通知, for the kinds that can go that way
+     * What it says as a 微通知, for the kinds that can go that way
      * (docs/mini-app-design.md §11): JSON, notices/mini.ts MiniText.
      */
     mini: text("mini"),
@@ -4096,7 +4096,7 @@ export const notifications = sqliteTable(
 );
 
 /**
- * 小程序通知's permits (docs/mini-app-design.md §11): each is one private
+ * 微通知's permits (docs/mini-app-design.md §11): each is one private
  * message the 社区 will send for the mini app, because the person agreed to
  * it there, within 30 days. The token is sealed; its digest keeps one from
  * being kept twice. `sending` is held by a notice whose answer was lost: it
@@ -4113,7 +4113,10 @@ export const miniPermits = sqliteTable(
     tokenCiphertext: text("token_ciphertext").notNull(),
     deliveryUrl: text("delivery_url").notNull(),
     template: text("template").notNull(),
-    /** "any", "square", "opening:<红包>" or "draw:<红包>". */
+    /**
+     * "any" (可用), or what it is set aside for (已预留): "square",
+     * "opening:<红包>", "draw:<红包>". "square:<红包>": spent on it.
+     */
     reservedFor: text("reserved_for").notNull(),
     state: text("state", {
       enum: ["ready", "sending", "used", "dead"],
@@ -4149,7 +4152,7 @@ export const miniPermits = sqliteTable(
 );
 
 /**
- * 社区小程序 in 网站管理 (docs/mini-app-design.md §11): 小程序通知 (off until
+ * 社区小程序 in 网站管理 (docs/mini-app-design.md §11): 微通知 (off until
  * the version that has it is out), which kinds go that way, and its 公告.
  */
 export const miniSettings = sqliteTable(
@@ -4186,7 +4189,7 @@ export const notificationSettings = sqliteTable(
   (table) => [primaryKey({ columns: [table.userId, table.category] })],
 );
 
-/** 开放时提醒我: who waits for a timed 红包 to open (§3.1). */
+/** 开放时通知我: who waits for a timed 红包 to open (§3.1). */
 export const openingWatchers = sqliteTable(
   "opening_watchers",
   {
@@ -4197,6 +4200,8 @@ export const openingWatchers = sqliteTable(
       .notNull()
       .references(() => users.id, { onDelete: "cascade" }),
     createdAt: integer("created_at").notNull(),
+    /** Set before 微通知 (2026-12-28): a mail tells it if no 微通知 does. */
+    mail: integer("mail", { mode: "boolean" }).notNull().default(true),
   },
   (table) => [
     primaryKey({ columns: [table.activityId, table.userId] }),
@@ -4205,14 +4210,17 @@ export const openingWatchers = sqliteTable(
 );
 
 /**
- * 红包广场's 下一个红包开放时提醒我 (§3.1): one row a person, used up by
- * the first 红包 in the 广场 that opens and that they may claim.
+ * 红包广场's 有新红包时通知我 (§3.1): one row a person, for as long as they
+ * have a 微通知 set aside for it; each 红包 in the 广场 that opens and that
+ * they may claim uses one.
  */
 export const squareWatchers = sqliteTable("square_watchers", {
   userId: text("user_id")
     .primaryKey()
     .references(() => users.id, { onDelete: "cascade" }),
   createdAt: integer("created_at").notNull(),
+  /** Set before 微通知 (2026-12-28): told once, by mail if no 微通知 does. */
+  mail: integer("mail", { mode: "boolean" }).notNull().default(true),
 });
 
 /**

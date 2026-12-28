@@ -1,12 +1,12 @@
 import { z } from "zod";
 
-// 小程序通知 (docs/mini-app-design.md §11): the 社区 sends one private
-// message for each time someone agrees in the mini app. Agreeing gives a
-// permit, good for one message within 30 days; 红包站 keeps it and spends it
-// when there is something to tell. Beside it, what 红包站 tells the mini app
-// without a new version: 公告 with a way to 红包站.
+// 微通知 (docs/mini-app-design.md §11): the 社区 sends one private message
+// for each time someone agrees in the mini app. Agreeing gives a permit (to
+// people, 1 条), good for one message within 30 days; 红包站 keeps it and
+// spends it when there is something to tell. Beside it, what 红包站 tells the
+// mini app without a new version: 公告 with a way to 红包站.
 
-/** The first mini app version with 小程序通知. */
+/** The first mini app version with 微通知. */
 export const MINI_NOTICE_VERSION = "0.3.0";
 /** Launch parameter: `?page=test` is 测试页, for the 站长 alone. */
 export const MINI_APP_PAGE_PARAM = "page";
@@ -20,18 +20,26 @@ export const MINI_NOTICE_KINDS = ["opening", "draw", "square"] as const;
 export type MiniNoticeKind = (typeof MINI_NOTICE_KINDS)[number];
 
 /**
- * What a permit is kept for: one timed 红包's opening, one 限时开奖's
- * result, 红包广场's next 红包, or whichever of them comes first.
+ * What a permit can be set aside for (已预留): one timed 红包's opening, one
+ * 限时开奖's result, or 红包广场's new 红包.
  */
-export const miniPermitForSchema = z.discriminatedUnion("kind", [
-  z.strictObject({ kind: z.literal("any") }),
+export const miniReservedForSchema = z.discriminatedUnion("kind", [
   z.strictObject({ kind: z.literal("square") }),
   z.strictObject({ kind: z.literal("opening"), id: z.uuid() }),
   z.strictObject({ kind: z.literal("draw"), id: z.uuid() }),
 ]);
+export type MiniReservedFor = z.infer<typeof miniReservedForSchema>;
+/** One of those, or anything (可用). */
+export const miniPermitForSchema = z.discriminatedUnion("kind", [
+  z.strictObject({ kind: z.literal("any") }),
+  miniReservedForSchema,
+]);
 export type MiniPermitFor = z.infer<typeof miniPermitForSchema>;
 
-/** As it is kept: "any", "square", "opening:<红包>", "draw:<红包>". */
+/**
+ * As it is kept: "any", "square", "opening:<红包>", "draw:<红包>"; and
+ * "square:<红包>" once 红包广场's is spent on that 红包 and not yet sent.
+ */
 export const miniPermitForKey = (what: MiniPermitFor) =>
   "id" in what ? `${what.kind}:${what.id.toLowerCase()}` : what.kind;
 
@@ -64,8 +72,31 @@ export type MiniNoticeAsk = {
   on: boolean;
 };
 
-/** How many messages they can still get, and when the first one lapses. */
-export type MiniPermitCount = { ready: number; soonest: number | null };
+/**
+ * Someone's 微通知: `ready` 条 in all, the `free` ones (可用) not set aside
+ * for anything (已预留 is the rest), and when the first one lapses. A free
+ * one in its last day is left out: too late to set aside.
+ */
+export type MiniPermitCount = {
+  ready: number;
+  free: number;
+  soonest: number | null;
+};
+
+/** Someone's 微通知 as /notifications shows it: and what 已预留 is for. */
+export type MiniPool = MiniPermitCount & {
+  reserved: {
+    for: MiniReservedFor;
+    count: number;
+    /** Its 红包's; null for 红包广场. */
+    title: string | null;
+  }[];
+};
+
+/** POST /api/me/notifications/release: 退回. */
+export const releaseNoticesSchema = z.strictObject({
+  for: miniReservedForSchema,
+});
 
 export type MiniNotices = MiniPermitCount & { asks: MiniNoticeAsk[] };
 
@@ -92,7 +123,7 @@ export type MiniBoardItem = {
  * 打赏卡: those sit on people's profiles, seen all day.
  */
 export type MiniExtras = {
-  /** Null while 小程序通知 is off. */
+  /** Null while 微通知 is off. */
   notices: MiniNotices | null;
   board: MiniBoardItem[];
   /** 发红包 is open to them in the app; else it is on 红包站 alone. */

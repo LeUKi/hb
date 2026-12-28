@@ -553,6 +553,8 @@ export function openingWatch(
     title: string;
     author: string;
     deadline: number | null;
+    /** Set before 微通知: by mail if none tells it. */
+    mail: boolean;
   },
 ): Notice {
   const name = nameOf(input.title);
@@ -568,6 +570,7 @@ export function openingWatch(
     mini: {
       kind: "opening",
       reservedFor: `opening:${input.activityId}`,
+      ...(input.mail ? {} : { only: true }),
       title,
       text,
       query: opens(input.activityId),
@@ -575,10 +578,7 @@ export function openingWatch(
   };
 }
 
-/**
- * 红包广场 有新红包: the one reminder the button asked for; another needs
- * another press in the 广场.
- */
+/** 红包广场 有新红包: told for one 微通知 set aside for the 广场. */
 export function squareOpened(
   env: ApiBindings,
   input: {
@@ -586,6 +586,10 @@ export function squareOpened(
     title: string;
     author: string;
     deadline: number | null;
+    /** Set before 微通知: once, and by mail if none tells it. */
+    mail: boolean;
+    /** None left for the 广场 after this one. */
+    last: boolean;
   },
 ): Notice {
   const name = nameOf(input.title);
@@ -600,9 +604,12 @@ export function squareOpened(
     ),
     mini: {
       kind: "square",
-      reservedFor: "square",
+      reservedFor: `square:${input.activityId}`,
+      ...(input.mail ? {} : { only: true }),
       title,
-      text: `${text}\n\n这是你设的那一次提醒。想再收到，请打开小程序的首页再设一次。`,
+      text: input.last
+        ? `${text}\n\n你为红包广场预留的微通知用完了，想继续收，请回红包广场再预留。`
+        : text,
       query: opens(input.activityId),
     },
   };

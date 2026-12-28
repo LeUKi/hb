@@ -1,0 +1,116 @@
+import { formatCount, forumMiniAppUrl } from "@hb/contracts";
+import { useAtom } from "jotai";
+import { useEffect, useRef } from "react";
+import { noticeShortAtom } from "../../lib/notice-short";
+import {
+  useOpeningWatch,
+  useSetOpeningWatch,
+  useSetSquareWatch,
+  useSquareWatch,
+  watchWords,
+} from "../../lib/notices";
+import { ConfirmDialog } from "../shell/confirm-dialog";
+import { Button } from "../ui/button";
+
+/**
+ * Too few 微通知 for what was just pressed (docs/notification-design.md
+ * §3.1): how to add them in the 社区小程序. It stays while they are there,
+ * counts again as they come back, and with enough sets it and goes.
+ */
+export function NoticeShortDialog() {
+  const [short, setShort] = useAtom(noticeShortAtom);
+  // Closing, it keeps showing what it showed as it fades.
+  const last = useRef(short);
+  if (short) last.current = short;
+  const activityId = (short ?? last.current)?.activityId ?? null;
+  const wanted = (short ?? last.current)?.reserved ?? 1;
+  const square = useSquareWatch(short !== null && activityId === null, true);
+  const opening = useOpeningWatch(
+    activityId ?? "",
+    short !== null && activityId !== null,
+    true,
+  );
+  const saveSquare = useSetSquareWatch();
+  const saveOpening = useSetOpeningWatch(activityId ?? "");
+  const save = activityId === null ? saveSquare : saveOpening;
+  const set = () =>
+    activityId === null ? saveSquare.mutate(wanted) : saveOpening.mutate(true);
+  const mine =
+    activityId === null ? square.data?.squareWatch : opening.data?.openingWatch;
+  // It opened meanwhile, or 微通知 was turned off: nothing to set.
+  const gone = mine === null;
+  const usable =
+    (activityId === null
+      ? square.data?.squareWatch?.free
+      : opening.data?.openingWatch?.fit) ?? 0;
+  const missing = wanted - (mine?.reserved ?? 0) - usable;
+  const done = (mine?.reserved ?? 0) >= wanted;
+  // The count said, kept as it was while what was added is set aside.
+  const said = useRef(1);
+  if (short && missing > 0) said.current = missing;
+  const setting = useRef(set);
+  setting.current = set;
+  const { isPending, isError } = save;
+  useEffect(() => {
+    if (!short) return;
+    if (done || gone) setShort(null);
+    else if (missing <= 0 && !isPending && !isError) setting.current();
+  }, [short, done, gone, missing, isPending, isError, setShort]);
+  const close = () => {
+    setShort(null);
+    save.reset();
+  };
+  return (
+    <ConfirmDialog
+      open={short !== null}
+      onClose={close}
+      title={`还差 ${formatCount(said.current)} 条微通知`}
+      text={
+        activityId === null
+          ? "红包广场有新红包时，社区会私信你，每个新红包用 1\u00a0条。"
+          : "这个红包开放时，社区会私信你，用 1\u00a0条。"
+      }
+      error={isError ? watchWords.failed : null}
+      actions={
+        <>
+          <Button onClick={close}>取消</Button>
+          {isError && missing <= 0 ? (
+            <Button variant="primary" onClick={set}>
+              再试一次
+            </Button>
+          ) : (
+            <Button
+              variant="primary"
+              onClick={() =>
+                window.open(
+                  forumMiniAppUrl(activityId),
+                  "_blank",
+                  "noopener,noreferrer",
+                )
+              }
+            >
+              打开小程序
+            </Button>
+          )}
+        </>
+      }
+    >
+      <div className="grid gap-2 text-sm text-ink-2">
+        <p>
+          {activityId === null
+            ? "在社区的“红包”小程序里增加：滑到最下面，点“红包广场有新红包时通知你”右边的“增加 1\u00a0条”，社区弹窗问你时同意。回到这里就设好了。"
+            : "在社区的“红包”小程序里增加：在这个红包下面点“开放时通知我”，社区弹窗问你时同意。回到这里就设好了。"}
+        </p>
+        {mine && mine.free > usable && (
+          <p>
+            你可用的 {formatCount(mine.free)}{" "}
+            条在红包开放前就会过期，这次用不上。
+          </p>
+        )}
+        <p className="text-xs text-ink-3">
+          每条微通知能让社区私信你一次，30 天内有效。
+        </p>
+      </div>
+    </ConfirmDialog>
+  );
+}

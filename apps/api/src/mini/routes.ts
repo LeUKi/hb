@@ -884,7 +884,7 @@ miniRoutes.post(
   },
 );
 
-// 小程序通知 and 公告 (docs/mini-app-design.md §11): what 红包站 adds to the
+// 微通知 and 公告 (docs/mini-app-design.md §11): what 红包站 adds to the
 // page the app shows, the permits people give there, and 测试页.
 
 function placeOf(c: Context<ApiContext>): MiniBoardPlace {
@@ -973,7 +973,7 @@ miniRoutes.post(
     const tester = isAdministrator(c.env, "linux_do", identity.sub);
     const settings = await readMiniSettings(c.env);
     if (!settings.noticesOn && !tester)
-      throw new ActivityError(409, "MINI_NOTICES_OFF", "小程序通知还没开放。");
+      throw new ActivityError(409, "MINI_NOTICES_OFF", "微通知还没开放。");
     const parsed = miniPermitSchema.safeParse(
       await c.req.json().catch(() => null),
     );
@@ -1046,7 +1046,7 @@ async function testViewOf(
   };
 }
 
-// 测试页: the 站长 alone, 小程序通知 on or off. A message goes at once, with
+// 测试页: the 站长 alone, 微通知 on or off. A message goes at once, with
 // the 社区's answer as it came, or later through the queue as real ones do.
 miniRoutes.post(
   "/mini/test",

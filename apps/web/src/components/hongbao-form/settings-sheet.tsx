@@ -231,7 +231,7 @@ export function SettingsSheet({
       : "开放后到结束前不能改。";
   // 首页领取 off keeps 红包广场 on (07 §6); 代码判定 is only on its page.
   const coded = form.mode === "code";
-  // 下一个红包开放时提醒我: how many will hear of it when this opens (its
+  // 有新红包时通知我: how many will hear of it when this opens (its
   // sender's own 红包 never tells its sender).
   const square = useSquareWatch(!opened).data;
   const squareWaiting =

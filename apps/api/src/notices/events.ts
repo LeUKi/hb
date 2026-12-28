@@ -22,7 +22,7 @@ import {
   currentPaymentSql,
   originalPaymentSql,
 } from "../payments/current";
-import { releaseDraw } from "./mini";
+import { readMiniSettings, releaseDraw, spendSquare } from "./mini";
 import { notify } from "./outbox";
 import * as notice from "./templates";
 
@@ -406,10 +406,10 @@ export function noticeOpened(env: ApiBindings, activityId: string) {
   return quietly("opening_watch", async () => {
     // Most openings have nobody waiting: one small read, then nothing.
     const watchers = await env.DB.prepare(
-      "SELECT user_id FROM opening_watchers WHERE activity_id=? LIMIT 5000",
+      "SELECT user_id, mail FROM opening_watchers WHERE activity_id=? LIMIT 5000",
     )
       .bind(activityId)
-      .all<{ user_id: string }>();
+      .all<{ user_id: string; mail: number }>();
     const users = watchers.results;
     if (!users.length) return;
     const row = await env.DB.prepare(
@@ -423,19 +423,19 @@ export function noticeOpened(env: ApiBindings, activityId: string) {
         username: string;
       }>();
     if (!users.length || !row || row.opened_at === null) return;
-    const said = notice.openingWatch(env, {
-      activityId,
-      title: row.title,
-      author: row.username,
-      deadline: row.deadline,
-    });
     await notify(
       env,
       users.map((user) => ({
         userId: user.user_id,
         kind: "opening_watch" as const,
         key: `opening_watch:${activityId}:${user.user_id}`,
-        ...said,
+        ...notice.openingWatch(env, {
+          activityId,
+          title: row.title,
+          author: row.username,
+          deadline: row.deadline,
+          mail: user.mail === 1,
+        }),
       })),
     );
     await env.DB.prepare("DELETE FROM opening_watchers WHERE activity_id=?")
@@ -688,10 +688,10 @@ export function noticePointsBreaker(
 }
 
 /**
- * 红包广场's 下一个红包开放时提醒我: a 红包 in the 广场 just opened. Those
- * waiting who may claim it are let go first (so two openings at once tell
- * them once), then told; the rest wait for the next. Its sender's own
- * opening never uses theirs up.
+ * 红包广场's 有新红包时通知我: a 红包 in the 广场 just opened. Those waiting
+ * who may claim it are told, for one 微通知 each (mini.ts spendSquare); the
+ * rest wait for the next. Its sender's own opening never uses theirs up, nor
+ * does one whose opening they are told of already (开放时通知我).
  */
 export function noticeSquareOpened(env: ApiBindings, activityId: string) {
   return quietly("square_watch", async () => {
@@ -712,14 +712,21 @@ export function noticeSquareOpened(env: ApiBindings, activityId: string) {
       }>();
     if (!activity || activity.opened_at === null || !activity.join_square)
       return;
-    const watchers = await env.DB.prepare(
-      `SELECT w.user_id, u.external_id, u.username, u.trust_level, u.profile_seen_at
-       FROM square_watchers w JOIN users u ON u.id=w.user_id
-       WHERE w.user_id<>? LIMIT 5000`,
-    )
-      .bind(activity.author_id)
-      .all<ScopeViewer & { user_id: string }>();
-    if (!watchers.results.length) return;
+    const [watchers, settings] = await Promise.all([
+      env.DB.prepare(
+        `SELECT w.user_id, w.mail, u.external_id, u.username, u.trust_level, u.profile_seen_at
+         FROM square_watchers w JOIN users u ON u.id=w.user_id
+         WHERE w.user_id<>?1 AND NOT EXISTS(SELECT 1 FROM notifications n
+           WHERE n.dedupe_key IN ('square_watch:'||?2||':'||w.user_id,'opening_watch:'||?2||':'||w.user_id))
+         LIMIT 5000`,
+      )
+        .bind(activity.author_id, activity.id)
+        .all<ScopeViewer & { user_id: string; mail: number }>(),
+      readMiniSettings(env),
+    ]);
+    // With 微通知 or this kind off, only what may go by mail does; the rest
+    // wait until it is on again.
+    const on = settings.noticesOn && settings.kinds.square;
     // 领取范围 and 黑名单, as a claim checks them (activities/claim-scope.ts).
     const config = JSON.parse(activity.config) as {
       scope?: StoredClaimScope;
@@ -728,6 +735,7 @@ export function noticeSquareOpened(env: ApiBindings, activityId: string) {
     const scope = readClaimScope(config.scope);
     const inScope = watchers.results.filter(
       (viewer) =>
+        (on || viewer.mail === 1) &&
         scopeAllows(scope, {
           linuxDoId: viewer.external_id,
           username: viewer.profile_seen_at === null ? "" : viewer.username,
@@ -739,24 +747,25 @@ export function noticeSquareOpened(env: ApiBindings, activityId: string) {
         }),
     );
     if (!inScope.length) return;
-    const taken = await env.DB.prepare(
-      "DELETE FROM square_watchers WHERE user_id IN (SELECT value FROM json_each(?)) RETURNING user_id",
-    )
-      .bind(JSON.stringify(inScope.map((viewer) => viewer.user_id)))
-      .all<{ user_id: string }>();
-    const said = notice.squareOpened(env, {
-      activityId: activity.id,
-      title: activity.title,
-      author: activity.username,
-      deadline: activity.deadline,
-    });
+    const told = await spendSquare(
+      env,
+      activity.id,
+      inScope.map((viewer) => viewer.user_id),
+    );
     await notify(
       env,
-      taken.results.map((row) => ({
-        userId: row.user_id,
+      told.map(({ userId, mail, last }) => ({
+        userId,
         kind: "square_watch" as const,
-        key: `square_watch:${activity.id}:${row.user_id}`,
-        ...said,
+        key: `square_watch:${activity.id}:${userId}`,
+        ...notice.squareOpened(env, {
+          activityId: activity.id,
+          title: activity.title,
+          author: activity.username,
+          deadline: activity.deadline,
+          mail,
+          last,
+        }),
       })),
     );
   });

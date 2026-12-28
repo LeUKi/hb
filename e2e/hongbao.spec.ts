@@ -19,6 +19,7 @@ import {
   forumShareLink,
   forumShareWithPassword,
   type ManagedActivity,
+  type OpeningWatchView,
   type PublicActivity,
   type PublicRecipient,
   type SolveResult,
@@ -2537,6 +2538,52 @@ test.describe("红包页", () => {
         /^定时开放：(今天|明天) \d{2}:\d{2} 开放，拿到链接的人现在就能看到。$/,
       ),
     ).toBeVisible();
+  });
+
+  test("定时红包的“开放时通知我”预留 1 条微通知；可用的都等不到开放时，引导去增加，回来就设好", async ({
+    page,
+  }) => {
+    await mockSession(page, viewer);
+    const state = await mockHongbao(page);
+    state.activity = timed(state.activity, Date.now() + 9 * 86_400_000);
+    state.recipients = [];
+    // As the server counts them: two free, and neither lasts until then.
+    let fit = 0;
+    let watching = false;
+    await page.route(`**/api/activities/${id}/opening-watch`, (route) => {
+      const wanted =
+        route.request().method() === "PUT" &&
+        (route.request().postDataJSON() as { watching: boolean }).watching;
+      if (route.request().method() === "PUT")
+        watching = wanted && (watching || fit > 0);
+      return route.fulfill({
+        json: {
+          openingWatch: {
+            watching,
+            reserved: Number(watching),
+            free: 2 + fit - Number(watching),
+            fit: Math.max(0, fit - Number(watching)),
+          },
+          ...(wanted && !watching ? { short: 1 } : {}),
+        } satisfies OpeningWatchView,
+      });
+    });
+    await openApp(page, path);
+    const ask = page.getByRole("button", { name: "开放时通知我" });
+    await ask.click();
+    const dialog = page.getByRole("dialog", { name: "还差 1 条微通知" });
+    await expect(
+      dialog.getByText("你可用的 2 条在红包开放前就会过期，这次用不上。"),
+    ).toBeVisible();
+    // Back from the 社区小程序 with a new one.
+    fit = 1;
+    await page.evaluate(() =>
+      window.dispatchEvent(new Event("visibilitychange")),
+    );
+    await expect(dialog).toBeHidden();
+    await expect(page.getByText("已预留 1 条，开放时私信你")).toBeVisible();
+    await page.getByRole("button", { name: "取消", exact: true }).click();
+    await expect(ask).toBeVisible();
   });
 
   test("红包作者看定时开放的草稿：待开放，取消定时先确认，退回草稿；没开成的写原因", async ({

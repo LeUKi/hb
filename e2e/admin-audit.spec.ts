@@ -257,7 +257,7 @@ test.describe("网站管理 · 操作记录", () => {
       // Merged since: the one it went into.
       ["「深色模式」标为「夜间模式」的重复", `/admin/roadmap?id=${targetId}`],
       ["首页 8 秒 → 5 秒", "/admin/settings?part=claim"],
-      ["开放小程序通知 关 → 开", "/admin/settings?part=mini"],
+      ["开放微通知 关 → 开", "/admin/settings?part=mini"],
       ["任意两封之间 20 秒 → 30 秒", "/admin/settings?part=notice"],
       ["允许用个人令牌 开 → 关", "/admin/settings?part=tokens"],
       ["三方积分红包 关 → 开", "/admin/points"],

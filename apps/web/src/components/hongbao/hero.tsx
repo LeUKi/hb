@@ -77,7 +77,7 @@ function CooldownText() {
   );
 }
 
-/** 开放时提醒我: one 私信 when this timed 红包 opens. */
+/** 开放时通知我: a 微通知 set aside to tell when this timed 红包 opens. */
 function OpeningWatch({ activityId }: { activityId: string }) {
   const watch = useOpeningWatch(activityId, true);
   const save = useSetOpeningWatch(activityId);
@@ -100,7 +100,9 @@ function OpeningWatch({ activityId }: { activityId: string }) {
                     aria-hidden="true"
                     className="size-4 text-gold-ink"
                   />
-                  {watchWords.openingOn}
+                  {mine.reserved
+                    ? watchWords.openingOn
+                    : watchWords.openingOnce}
                 </span>
                 <Button
                   size="xs"
@@ -114,7 +116,7 @@ function OpeningWatch({ activityId }: { activityId: string }) {
               <Button
                 size="sm"
                 variant="quiet"
-                onClick={() => save.mutate(true)}
+                onClick={() => !save.isPending && save.mutate(true)}
               >
                 <Bell aria-hidden="true" />
                 {watchWords.opening}
@@ -226,8 +228,8 @@ function ActionHint({
         activity.scheduledOpenAt !== undefined && (
           <OpensIn at={activity.scheduledOpenAt} />
         )}
-      {/* 开放时提醒我 (docs/notification-design.md §3.1): under the time,
-          for one a 私信 can reach (not its sender). */}
+      {/* 开放时通知我 (docs/notification-design.md §3.1): under the time,
+          for anyone signed in but its sender. */}
       {hongbao.draft &&
         !hongbao.author &&
         activity.scheduledOpenAt !== undefined &&

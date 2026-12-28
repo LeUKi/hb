@@ -341,7 +341,7 @@ export function AdminNotices() {
   return (
     <PageSection
       title="私信通知"
-      description="今天发出的，社区隐私邮箱和小程序通知都算。对方关了这类通知，或者没有隐私邮箱，就算跳过。"
+      description="今天发出的，社区隐私邮箱和微通知都算。对方关了这类通知，或者没有隐私邮箱，就算跳过。"
     >
       <Panel className="flex flex-col gap-4 p-5">
         {query.isError && !stats ? (

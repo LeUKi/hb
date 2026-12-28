@@ -97,7 +97,7 @@ export const ADMIN_SETTING_LABELS: Record<
     cloudflareMonthlyCap: "Cloudflare 每月最多发",
   },
   mini_settings: {
-    noticesOn: "开放小程序通知",
+    noticesOn: "开放微通知",
     opening: "等的红包开放了",
     draw: "限时开奖中奖了",
     square: "红包广场有新红包",

@@ -5,9 +5,10 @@
 // privaterelay address, or (on Stage) not on the list are skipped; the rest
 // go out in one SMTP session while the 社区's mailbox has allowance left,
 // then by Cloudflare's 发信 while its month's has, then fail (§2.5). The
-// 站长 gets a row only while a 小程序通知 can tell them: the 社区 cannot mail
-// an account itself. Those (docs/mini-app-design.md §11) go before any mail,
-// to whoever has a permit that fits.
+// 站长 gets a row only while a 微通知 can tell them: the 社区 cannot mail an
+// account itself. Those (docs/mini-app-design.md §11) go before any mail, to
+// whoever has a permit that fits; the reminders people asked for go no other
+// way.
 
 import {
   isNoticeCategory,
@@ -57,7 +58,7 @@ const NOTIFY_CHUNK = 100;
 /** A message is tried this many times before it is failed for good. */
 export const NOTICE_MAX_ATTEMPTS = 5;
 const RETRY_DELAYS_SECONDS = [60, 300, 900, 3600];
-/** Tries more for a 小程序通知 whose answer was lost, before the mail. */
+/** Tries more for a 微通知 whose answer was lost, before the mail. */
 const MINI_TRIES = 2;
 /**
  * Queued and this long past due without a try: put on the queue again
@@ -373,11 +374,13 @@ const MINI_AT_ONCE = 5;
 
 /**
  * What the mini app did with each row that can go that way: told it, asks
- * again later, or leaves it to the mail (`none`: 测试页's, never mailed). A
- * kind turned off by them, or 小程序通知 turned off, is left as it was.
+ * again later, leaves it to the mail, or, for one that is never mailed,
+ * ended there (`none`: 测试页's; `failed`: a reminder they asked for, and
+ * see on /notifications that it did not reach them). A kind turned off by
+ * them, or 微通知 turned off, is left as it was.
  */
 async function byMini(env: ApiBindings, rows: Row[], fetcher: typeof fetch) {
-  const told = new Map<string, "sent" | "again" | "mail" | "none">();
+  const told = new Map<string, "sent" | "again" | "mail" | "none" | "failed">();
   const candidates = rows.filter((row) => row.mini !== null);
   if (!candidates.length) return told;
   const settings = await readMiniSettings(env).catch(() => null);
@@ -385,7 +388,7 @@ async function byMini(env: ApiBindings, rows: Row[], fetcher: typeof fetch) {
   const tell = async (row: Row) => {
     const mini = JSON.parse(row.mini ?? "null") as MiniText;
     const test = mini.permitId !== undefined;
-    told.set(row.id, test ? "none" : "mail");
+    told.set(row.id, test ? "none" : mini.only ? "failed" : "mail");
     // Not known whether it is on: it waits, as one the 社区 may have already
     // must not be mailed too.
     if (!test && !settings) {
@@ -403,7 +406,7 @@ async function byMini(env: ApiBindings, rows: Row[], fetcher: typeof fetch) {
       (settings?.noticesOn && mini.kind !== null && settings.kinds[mini.kind]);
     try {
       // With no mail to fall back on, it is asked for as long as a mail is.
-      const mailed = !test && "send" in (await decide(env, row));
+      const mailed = !test && !mini.only && "send" in (await decide(env, row));
       const outcome = await sendByMini(
         env,
         {
@@ -491,7 +494,7 @@ export async function handleNoticeBatch(
   for (const [id, message] of messages) if (!found.has(id)) message.ack();
 
   const now = Date.now();
-  // 小程序通知 first; only what none of them told goes on to the mail.
+  // 微通知 first; only what none of them told goes on to the mail.
   const told = await byMini(env, rows, miniFetch);
   const decisions = await Promise.all(
     rows.flatMap((row): Promise<Decision>[] => {
@@ -541,6 +544,8 @@ export async function handleNoticeBatch(
   for (const row of rows) {
     const done = told.get(row.id);
     if (done === "sent") finish(row.id, "sent", null, Date.now(), "mini");
+    if (done === "failed")
+      finish(row.id, "failed", "没有可用的微通知，或社区没有收下");
     if (done !== "again") continue;
     const delay = retryDelay(row.attempts + 1);
     statements.push(

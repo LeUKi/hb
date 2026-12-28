@@ -98,7 +98,7 @@
 - 信任等级升了，为什么还是领不了？`q-level-stale`（信任等级按最近一次登录时的记，重新登录一次）
 - 人机验证加载不出来或没有通过 `q-human-check`（cap-design）
 - 提示“尝试过于频繁” `q-too-often`（口令尝试间隔）
-- 红包还没开放、已领完或已结束 `q-not-open`（定时开放、开放时提醒我）
+- 红包还没开放、已领完或已结束 `q-not-open`（定时开放、开放时通知我）
 
 **领到以后**
 - 领到的什么时候到账？`q-when-paid`（现 FAQ）
@@ -118,6 +118,7 @@
 
 **通知、排行榜和账号**
 - 私信通知是什么，为什么从站长的账号发来？`q-notices`（notification-design §0、§4）
+- 微通知是什么，怎么增加？`q-mini-notices`（notification-design §3.1）
 - 怎么关掉某一类私信通知？`q-notices-off`
 - 别人能看到我领了多少吗？`q-public`（名单是公开的）
 - 排行榜怎么算，能不能不显示我？`q-rank`（leaderboard-design）

@@ -1,4 +1,4 @@
-import { formatCount } from "@hb/contracts";
+import { formatCount, MINI_PERMIT_MAX } from "@hb/contracts";
 import { Bell, BellRing } from "lucide-react";
 import { motion } from "motion/react";
 import { useEffect } from "react";
@@ -196,15 +196,17 @@ function CardsSkeleton() {
 }
 
 /**
- * 下一个红包开放时提醒我 (docs/notification-design.md §3.1): one 私信 when
- * the next 红包 here opens, then pressed again for another. How many have
- * it on is for everyone; the button only for whom a 私信 can reach.
+ * 有新红包时通知我 (docs/notification-design.md §3.1): 微通知 set aside for
+ * the 广场, one used by each new 红包 here, until they run out. How many
+ * wait is for everyone; the button for whoever is signed in.
  */
 function SquareWatch() {
   const watch = useSquareWatch();
   const save = useSetSquareWatch();
   const mine = watch.data?.squareWatch ?? null;
   const waiting = watch.data?.waiting ?? 0;
+  const reserved = mine?.reserved ?? 0;
+  const set = (count: number) => !save.isPending && save.mutate(count);
   const reduced = useReducedMotionPref();
   // A tap answers in place (sweep 2026-11-21): the button and the sentence
   // cross-fade, the count (raised by the same tap) grows in and slides to
@@ -217,28 +219,34 @@ function SquareWatch() {
           {mine && (
             <Swap id={mine.watching ? "on" : "off"}>
               {mine.watching ? (
-                <span className="flex items-center gap-1">
-                  <span className="inline-flex items-center gap-1.5 text-sm text-ink">
+                <span className="flex flex-wrap items-center gap-x-1 gap-y-1.5">
+                  <span className="inline-flex items-center gap-1.5 text-sm text-ink tabular-nums">
                     <BellRing
                       aria-hidden="true"
-                      className="size-4 text-gold-ink"
+                      className="size-4 shrink-0 text-gold-ink"
                     />
-                    {watchWords.squareOn}
+                    {reserved
+                      ? watchWords.squareOn(reserved)
+                      : watchWords.squareOnce}
                   </span>
-                  <Button
-                    size="xs"
-                    variant="ghost"
-                    onClick={() => save.mutate(false)}
-                  >
-                    {watchWords.cancel}
-                  </Button>
+                  {/* Together, on a line of their own on a phone. */}
+                  <span className="flex items-center">
+                    {reserved > 0 && reserved < MINI_PERMIT_MAX && (
+                      <Button
+                        size="xs"
+                        variant="ghost"
+                        onClick={() => set(reserved + 1)}
+                      >
+                        {watchWords.squareMore}
+                      </Button>
+                    )}
+                    <Button size="xs" variant="ghost" onClick={() => set(0)}>
+                      {reserved ? watchWords.release : watchWords.cancel}
+                    </Button>
+                  </span>
                 </span>
               ) : (
-                <Button
-                  size="sm"
-                  variant="quiet"
-                  onClick={() => save.mutate(true)}
-                >
+                <Button size="sm" variant="quiet" onClick={() => set(1)}>
                   <Bell aria-hidden="true" />
                   {watchWords.square}
                 </Button>

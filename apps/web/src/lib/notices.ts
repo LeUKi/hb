@@ -1,7 +1,9 @@
-// 私信通知 (docs/notification-design.md §4): someone's switches and what
-// was sent to them, 开放时提醒我 on a timed 红包, and 红包广场's 下一个红包
-// 开放时提醒我. Each flips at once and goes back if it was not saved.
+// 私信通知 (docs/notification-design.md §4): someone's switches, what was
+// sent to them and their 微通知; and the two reminders that set those aside,
+// 开放时通知我 on a timed 红包 and 红包广场's 有新红包时通知我. Each flips at
+// once and goes back if it was not saved.
 import type {
+  MiniReservedFor,
   MiniSettings,
   NoticeAdminStats,
   NoticeCategory,
@@ -13,25 +15,37 @@ import type {
   UpdateNoticePaceInput,
 } from "@hb/contracts";
 import { formatCount } from "@hb/contracts";
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import {
+  type QueryClient,
+  type QueryKey,
+  useMutation,
+  useQuery,
+  useQueryClient,
+} from "@tanstack/react-query";
 import { readResponse } from "./activities";
-import { offerMini } from "./mini-offer";
+import { askForNotices } from "./notice-short";
 import { useIdentity } from "./session";
 
 /**
- * The 提醒我 words, kept in one place: 设提醒, the user's pick
- * (docs/notification-design.md §3.1).
+ * The 通知我 words, kept in one place: 微通知 are counted in 条, 预留 for
+ * something and 退回 from it (docs/notification-design.md §3.1).
  */
 export const watchWords = {
-  square: "下一个红包开放时提醒我",
-  squareOn: "已设提醒，下一个红包开放时私信你",
-  opening: "开放时提醒我",
-  openingOn: "已设提醒，开放时私信你",
+  square: "有新红包时通知我",
+  squareOn: (count: number) =>
+    `已预留 ${formatCount(count)} 条，每个新红包用 1 条`,
+  squareMore: "再加 1 条",
+  /** Set before 微通知. */
+  squareOnce: "已设提醒，下一个红包开放时私信你",
+  opening: "开放时通知我",
+  openingOn: "已预留 1 条，开放时私信你",
+  openingOnce: "已设提醒，开放时私信你",
   cancel: "取消",
-  /** After the number: “12 人设了提醒”. */
-  waiting: "人设了提醒",
+  release: "退回",
+  /** After the number: “12 人在等新红包”. */
+  waiting: "人在等新红包",
   squareJoin: (count: number) =>
-    `现在有 ${formatCount(count)} 人设了下一个红包的提醒，开放后能领的人会收到私信。`,
+    `现在有 ${formatCount(count)} 人在等新红包的通知，开放后能领的人会收到私信。`,
   failed: "没有保存，请稍后再试。",
 };
 
@@ -56,7 +70,7 @@ async function get<T>(path: string, signal?: AbortSignal) {
   );
 }
 
-function usePut(method: "PUT" | "PATCH" = "PUT") {
+function usePut(method: "PUT" | "PATCH" | "POST" = "PUT") {
   const { csrfToken } = useIdentity();
   return async <T>(path: string, body: unknown) =>
     readResponse<T>(
@@ -77,6 +91,8 @@ export function useNoticeSettings() {
   return useQuery({
     queryKey: noticeKeys.settings(user?.id ?? ""),
     enabled: Boolean(user),
+    // Back from the 社区小程序, where 微通知 are added.
+    refetchOnWindowFocus: "always",
     queryFn: ({ signal }) =>
       get<NoticeSettingsView>("me/notifications", signal),
   });
@@ -109,12 +125,47 @@ export function useSetNoticeSwitch() {
   });
 }
 
-/** 开放时提醒我 on a timed 红包: null when this viewer cannot use it. */
-export function useOpeningWatch(activityId: string, enabled: boolean) {
+/** 微通知 moved: what else shows someone's count is read again. */
+const moved = (
+  queryClient: QueryClient,
+  userId: string | undefined,
+  saved: QueryKey,
+) =>
+  queryClient.invalidateQueries({
+    queryKey: ["notices", userId],
+    predicate: ({ queryKey }) => queryKey.join() !== saved.join(),
+  });
+
+/** 退回: what was set aside for this is 可用 again. */
+export function useReleaseNotices() {
+  const { user } = useIdentity();
+  const post = usePut("POST");
+  const queryClient = useQueryClient();
+  const key = noticeKeys.settings(user?.id ?? "");
+  return useMutation({
+    mutationFn: (what: MiniReservedFor) =>
+      post<NoticeSettingsView>("me/notifications/release", { for: what }),
+    onSuccess: (view) => {
+      queryClient.setQueryData(key, view);
+      void moved(queryClient, user?.id, key);
+    },
+  });
+}
+
+/**
+ * 开放时通知我 on a timed 红包: null when this viewer cannot use it. `live`:
+ * read again each time they come back to this page.
+ */
+export function useOpeningWatch(
+  activityId: string,
+  enabled: boolean,
+  live = false,
+) {
   const { user } = useIdentity();
   return useQuery({
     queryKey: noticeKeys.opening(activityId, user?.id ?? null),
     enabled: enabled && Boolean(user),
+    refetchOnWindowFocus: live ? "always" : false,
     queryFn: ({ signal }) =>
       get<OpeningWatchView>(
         `activities/${encodeURIComponent(activityId)}/opening-watch`,
@@ -136,64 +187,77 @@ export function useSetOpeningWatch(activityId: string) {
       ),
     onMutate: (watching) => {
       const before = queryClient.getQueryData<OpeningWatchView>(key);
-      queryClient.setQueryData<OpeningWatchView>(key, {
-        openingWatch: { watching },
-      });
+      const mine = before?.openingWatch;
+      // None to set aside: the server's answer opens the way to add one.
+      if (mine && (!watching || mine.fit > 0)) {
+        const change = Number(watching) - mine.reserved;
+        queryClient.setQueryData<OpeningWatchView>(key, {
+          openingWatch: {
+            watching,
+            reserved: Number(watching),
+            free: mine.free - change,
+            fit: mine.fit - change,
+          },
+        });
+      }
       return { before };
     },
     onError: (_error, _watching, context) => {
       if (context?.before) queryClient.setQueryData(key, context.before);
     },
-    onSuccess: (view, watching) => {
-      const now = queryClient.getQueryData<OpeningWatchView>(key);
+    onSuccess: (view) => {
       queryClient.setQueryData(key, view);
-      offerMini(
-        view,
-        watching && now?.openingWatch?.watching !== false,
-        activityId,
-      );
+      if (view.short) askForNotices({ activityId, reserved: 1 });
+      else void moved(queryClient, user?.id, key);
     },
   });
 }
 
-/** 红包广场's 下一个红包开放时提醒我: null when this viewer cannot use it. */
-export function useSquareWatch(enabled = true) {
+/** 红包广场's 有新红包时通知我: null when this viewer cannot use it. */
+export function useSquareWatch(enabled = true, live = false) {
   const { user, ready } = useIdentity();
   return useQuery({
     queryKey: noticeKeys.square(user?.id ?? null),
     // Guests see how many, too.
     enabled: enabled && ready,
+    refetchOnWindowFocus: live ? "always" : false,
     queryFn: ({ signal }) => get<SquareWatchView>("square/watch", signal),
   });
 }
 
+/** This many 微通知 set aside for 红包广场 in all; 0 calls it off. */
 export function useSetSquareWatch() {
   const { user } = useIdentity();
   const put = usePut();
   const queryClient = useQueryClient();
   const key = noticeKeys.square(user?.id ?? null);
   return useMutation({
-    mutationFn: (watching: boolean) =>
-      put<SquareWatchView>("square/watch", { watching }),
-    onMutate: (watching) => {
+    mutationFn: (reserved: number) =>
+      put<SquareWatchView>("square/watch", { reserved }),
+    onMutate: (reserved) => {
       const before = queryClient.getQueryData<SquareWatchView>(key);
-      const was = before?.squareWatch?.watching ?? false;
-      queryClient.setQueryData<SquareWatchView>(key, {
-        squareWatch: { watching },
-        waiting: Math.max(
-          0,
-          (before?.waiting ?? 0) + (watching === was ? 0 : watching ? 1 : -1),
-        ),
-      });
+      const mine = before?.squareWatch;
+      const more = reserved - (mine?.reserved ?? 0);
+      // Too few to set aside: the server's answer opens the way to add some.
+      if (before && mine && more <= mine.free) {
+        const watching = reserved > 0;
+        queryClient.setQueryData<SquareWatchView>(key, {
+          squareWatch: { watching, reserved, free: mine.free - more },
+          waiting: Math.max(
+            0,
+            before.waiting + Number(watching) - Number(mine.watching),
+          ),
+        });
+      }
       return { before };
     },
-    onError: (_error, _watching, context) => {
+    onError: (_error, _reserved, context) => {
       if (context?.before) queryClient.setQueryData(key, context.before);
     },
-    onSuccess: (view, watching) => {
-      const now = queryClient.getQueryData<SquareWatchView>(key);
+    onSuccess: (view, reserved) => {
       queryClient.setQueryData(key, view);
-      offerMini(view, watching && now?.squareWatch?.watching !== false, null);
+      if (view.short) askForNotices({ activityId: null, reserved });
+      else void moved(queryClient, user?.id, key);
     },
   });
 }
@@ -229,7 +293,7 @@ export function useSaveNoticePace() {
   });
 }
 
-/** 社区小程序's 小程序通知 and 公告 (网站管理 → 设置). */
+/** 社区小程序's 微通知 and 公告 (网站管理 → 设置). */
 export function useMiniSettings() {
   return useQuery({
     queryKey: noticeKeys.mini,

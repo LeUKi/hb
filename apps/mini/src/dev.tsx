@@ -469,13 +469,17 @@ function tipRequest(endpoint: string, options?: { json?: unknown }) {
   return null;
 }
 
-// 公告 and 小程序通知 (extras.tsx), 首页 (home.tsx) and 测试页
+// 公告 and 微通知 (extras.tsx), 首页 (home.tsx) and 测试页
 // (test-page.tsx): permits kept here for the run.
 const permits: MiniTestView["permits"] = [];
 const sentTests: MiniTestView["sent"] = [];
 const setFor = new Set<string>();
 function extras(place: string): MiniExtras {
   const ready = permits.filter(({ state }) => state === "ready");
+  const free = ready.filter(({ reservedFor }) => reservedFor === null);
+  const kept = ready.filter(
+    ({ reservedFor }) => reservedFor === "square",
+  ).length;
   const ask = (
     what: MiniNoticeAsk["for"],
     title: string,
@@ -488,7 +492,7 @@ function extras(place: string): MiniExtras {
     title,
     button,
     done,
-    on: what.kind !== "any" && setFor.has(what.kind),
+    on: "id" in what && setFor.has(what.kind),
   });
   const activity = sample?.read.activity;
   const id = activity?.id ?? "";
@@ -497,20 +501,21 @@ function extras(place: string): MiniExtras {
       ? null
       : {
           ready: ready.length,
+          free: free.length,
           soonest: ready[0]?.expiresAt ?? null,
           asks:
             place === "home"
               ? [
                   ask(
                     { kind: "square" },
-                    "红包广场有新红包时提醒你",
-                    "提醒我一次",
-                    "已设提醒，下一个红包开放时私信你",
+                    `红包广场有新红包时通知你${kept ? `（已预留 ${kept} 条）` : ""}`,
+                    "增加 1 条",
+                    "",
                   ),
                   ask(
                     { kind: "any" },
-                    "多存一条，留给之后的提醒",
-                    "存一条",
+                    `可用的微通知（${free.length} 条）`,
+                    "增加 1 条",
                     "",
                   ),
                 ]
@@ -518,9 +523,9 @@ function extras(place: string): MiniExtras {
                 ? [
                     ask(
                       { kind: "opening", id },
-                      "红包开放时提醒你",
-                      "开放时提醒我",
-                      "已设提醒，开放时私信你",
+                      "红包开放时通知你",
+                      "开放时通知我",
+                      "已预留 1 条微通知，开放时私信你",
                     ),
                   ]
                 : activity?.draw
@@ -529,7 +534,7 @@ function extras(place: string): MiniExtras {
                         { kind: "draw", id },
                         "中奖了就私信你",
                         "中奖了告诉我",
-                        "已设提醒，中奖了会私信你",
+                        "中奖了会用微通知私信你",
                       ),
                     ]
                   : [],
@@ -550,7 +555,7 @@ function extras(place: string): MiniExtras {
 const homeSamples = new Map<string, NonNullable<typeof sample>>();
 /**
  * `?real`: five 红包 taken, four of them 代码判定, all over; nothing in
- * 红包广场, no 打赏卡, 小程序通知 off. Each opens as it was left, taken.
+ * 红包广场, no 打赏卡, 微通知 off. Each opens as it was left, taken.
  */
 function realHome(): MiniHome {
   const taken = [

@@ -1,4 +1,4 @@
-// 小程序通知, 公告 and the mini app's home (docs/mini-app-design.md §11,
+// 微通知, 公告 and the mini app's home (docs/mini-app-design.md §11,
 // §12): the permits people give in the 社区, how the outbox spends them
 // before any mail, 测试页, and what 红包站 tells the app beside its page.
 import { env } from "cloudflare:test";
@@ -15,7 +15,12 @@ import { createActivity, openActivity } from "../src/activities/service";
 import { app } from "../src/app";
 import { emailAssociatedData } from "../src/auth/oauth";
 import type { ApiBindings } from "../src/env";
-import { type MiniText, permitCount, sweepPermits } from "../src/notices/mini";
+import {
+  type MiniText,
+  permitCount,
+  spendSquare,
+  sweepPermits,
+} from "../src/notices/mini";
 import { handleNoticeBatch, notify } from "../src/notices/outbox";
 import type { Mail } from "../src/notices/smtp";
 import { createMerchant } from "../src/payments/merchants";
@@ -246,7 +251,7 @@ const statesOf = async (userId: string) =>
   ).results;
 
 describe("a permit", () => {
-  it("is taken only while 小程序通知 is on, and never for an address off the 社区", async () => {
+  it("is taken only while 微通知 is on, and never for an address off the 社区", async () => {
     const { externalId } = await person();
     const path = "/api/mini/permit?place=home";
     expect(await call(path, externalId, { json: permit() })).toMatchObject({
@@ -271,7 +276,7 @@ describe("a permit", () => {
       ).toMatchObject({ status: 400 });
   });
 
-  it("is kept sealed and once, sets the reminder, and is counted for its giver", async () => {
+  it("is kept sealed and once, sets the reminder, and is counted for its giver, who can add more", async () => {
     await settings(true);
     const { id, externalId } = await person();
     const before = await call<MiniExtras>(
@@ -295,8 +300,12 @@ describe("a permit", () => {
       body: {
         notices: {
           ready: 1,
+          free: 0,
           soonest: given.expiresAt,
-          asks: [{ on: true }, {}],
+          asks: [
+            { on: false, title: "红包广场有新红包时通知你（已预留 1 条）" },
+            { title: "可用的微通知（0 条）" },
+          ],
         },
       },
     });
@@ -378,7 +387,7 @@ describe("a notice", () => {
     await settings(true);
     const { id, externalId } = await person();
     const activityId = crypto.randomUUID();
-    await give(externalId, { expiresAt: Date.now() + 1_000_000 });
+    await give(externalId, { expiresAt: Date.now() + 10 * 86_400_000 });
     const own = await give(externalId, {
       for: { kind: "opening", id: activityId },
     });
@@ -390,7 +399,7 @@ describe("a notice", () => {
     expect(JSON.parse(sent.posts[0]?.body ?? "")).toEqual({
       params: {
         title: "你等的红包开放了",
-        text: "开放了。\n\n还能再收 1 条小程序通知。",
+        text: "开放了。\n\n已使用 1 条微通知，剩余 1 条。",
       },
       query: { hb: activityId },
     });
@@ -398,7 +407,7 @@ describe("a notice", () => {
     expect(await permitCount(bindings, id)).toMatchObject({ ready: 1 });
   });
 
-  it("is as before with 小程序通知 or its kind off, or no permit", async () => {
+  it("is as before with 微通知 or its kind off, or no permit", async () => {
     await settings(true);
     const { id, externalId } = await person();
     await give(externalId);
@@ -672,46 +681,116 @@ describe("a notice", () => {
     expect(await reserved(other.id)).toMatchObject({ reserved_for: "any" });
   });
 
-  it("still sets a reminder with all the permits one may keep", async () => {
+  it("is kept past the most one may keep free only for something named, and then to a limit", async () => {
     await settings(true);
     const { id, externalId } = await person();
     for (let index = 0; index < MINI_PERMIT_MAX; index += 1)
       await give(externalId);
     const path = "/api/mini/permit?place=home";
-    expect(await call(path, externalId, { json: permit() })).toMatchObject({
+    const full = {
       status: 409,
       body: { error: { code: "PERMITS_FULL" } },
+    };
+    expect(await call(path, externalId, { json: permit() })).toMatchObject(
+      full,
+    );
+    const square = permit({ for: { kind: "square" } });
+    const kept = await call<MiniExtras>(path, externalId, { json: square });
+    expect(kept.body.notices).toMatchObject({
+      ready: MINI_PERMIT_MAX + 1,
+      free: MINI_PERMIT_MAX,
     });
-    const kept = await call<MiniExtras>(path, externalId, {
-      json: permit({ for: { kind: "square" } }),
+    // Free ones are not offered any more.
+    expect(kept.body.notices?.asks).toMatchObject([
+      { for: { kind: "square" } },
+    ]);
+    for (let index = 1; index < MINI_PERMIT_MAX; index += 1)
+      await give(externalId, { for: { kind: "square" } });
+    const more = permit({ for: { kind: "square" } });
+    expect(await call(path, externalId, { json: more })).toMatchObject(full);
+    expect(await permitCount(bindings, id)).toMatchObject({
+      ready: 2 * MINI_PERMIT_MAX,
     });
-    expect(kept).toMatchObject({
-      status: 200,
-      body: { notices: { ready: MINI_PERMIT_MAX, asks: [{ on: true }] } },
-    });
-    expect(kept.body.notices?.asks).toHaveLength(1);
-    expect(
-      await env.DB.prepare("SELECT 1 FROM square_watchers WHERE user_id=?")
-        .bind(id)
-        .first(),
-    ).not.toBeNull();
   });
 
-  it("keeps one past the most one may keep, if none of those would tell it", async () => {
+  it("never goes by mail when it was asked for by 微通知, and says it did not reach them", async () => {
     await settings(true);
     const { id, externalId } = await person();
-    for (let index = 0; index < MINI_PERMIT_MAX; index += 1)
-      await give(externalId, {
-        for: { kind: "opening", id: crypto.randomUUID() },
+    await mail(id, externalId);
+    const only = async () => {
+      const activityId = crypto.randomUUID();
+      await notify(bindings, {
+        userId: id,
+        kind: "opening_watch",
+        key: `opening_watch:${activityId}:${id}`,
+        ...said("opening", activityId),
+        mini: { ...said("opening", activityId).mini, only: true },
       });
-    await give(externalId, { for: { kind: "square" } });
-    expect(await permitCount(bindings, id)).toMatchObject({
-      ready: MINI_PERMIT_MAX + 1,
+      return queued(id, activityId);
+    };
+    const none = await (await only()).run([taken()]);
+    expect(none).toMatchObject({ posts: [], mails: [] });
+    expect(none.row).toMatchObject({ status: "failed" });
+    // Refused for good: not mailed either.
+    await give(externalId);
+    const refused = await (await only()).run([
+      refusal(403, "NOTIFICATIONS_DISABLED"),
+    ]);
+    expect(refused).toMatchObject({ mails: [], row: { status: "failed" } });
+    // Busy: asked again for as long as a mail would be.
+    const busy = await only();
+    for (let index = 0; index < 4; index += 1)
+      expect(
+        (await busy.run([refusal(503, "NOTIFICATIONS_UNAVAILABLE")])).row,
+      ).toMatchObject({ status: "queued" });
+    expect(await busy.run([taken()])).toMatchObject({
+      mails: [],
+      row: { status: "sent", channel: "mini" },
     });
+  });
+
+  it("gives back one spent on a 广场 红包 whose notice did without it, and drops a wait whose last one lapsed", async () => {
+    await settings(true);
+    const { id, externalId } = await person();
     await give(externalId, { for: { kind: "square" } });
-    expect(await permitCount(bindings, id)).toMatchObject({
-      ready: MINI_PERMIT_MAX + 1,
+    const activityId = crypto.randomUUID();
+    expect(await spendSquare(bindings, activityId, [id])).toEqual([
+      { userId: id, mail: false, last: true },
+    ]);
+    // Two openings at once: the other finds nothing to spend.
+    expect(await spendSquare(bindings, crypto.randomUUID(), [id])).toEqual([]);
+    const key = `square_watch:${activityId}:${id}`;
+    await notify(bindings, {
+      userId: id,
+      kind: "square_watch",
+      key,
+      ...said("square", activityId),
     });
+    await sweepPermits(bindings, sweepAt());
+    expect(await reserved(id)).toMatchObject({
+      reserved_for: `square:${activityId}`,
+    });
+    await env.DB.prepare(
+      "UPDATE notifications SET status='failed' WHERE dedupe_key=?",
+    )
+      .bind(key)
+      .run();
+    await sweepPermits(bindings, sweepAt());
+    expect(await reserved(id)).toMatchObject({ reserved_for: "any" });
+
+    const other = await person();
+    await give(other.externalId, { for: { kind: "square" } });
+    const waits = () =>
+      env.DB.prepare("SELECT mail FROM square_watchers WHERE user_id=?")
+        .bind(other.id)
+        .first();
+    await sweepPermits(bindings, sweepAt());
+    expect(await waits()).toEqual({ mail: 0 });
+    await env.DB.prepare("UPDATE mini_permits SET expires_at=1 WHERE user_id=?")
+      .bind(other.id)
+      .run();
+    await sweepPermits(bindings, sweepAt());
+    expect(await waits()).toBeNull();
   });
 
   it("reaches the 站长 this way alone", async () => {
@@ -729,7 +808,7 @@ describe("a notice", () => {
 });
 
 describe("测试页", () => {
-  it("is the 站长's alone, works while 小程序通知 is off, and gives the 社区's answer as it came", async () => {
+  it("is the 站长's alone, works while 微通知 is off, and gives the 社区's answer as it came", async () => {
     if (
       !(await env.DB.prepare("SELECT 1 FROM users WHERE external_id=?")
         .bind(owner)

@@ -1,28 +1,41 @@
 import { expect, test } from "@playwright/test";
 import {
+  type MiniPool,
   type MiniSettings,
   NOTICE_CATEGORIES,
   type NoticeCategory,
   type NoticeSettingsView,
+  type SquareWatchView,
   type UpdateMiniSettingsInput,
 } from "../packages/contracts/src";
 import { mockSession, openApp, viewer } from "./support/app";
 
 // 私信通知's settings page (docs/notification-design.md §4).
 
-test("私信通知：关掉“领到的奖励发放失败”后发给服务器，还能看到小程序通知剩几条", async ({
+test("私信通知：关掉“领到的奖励发放失败”后发给服务器；微通知有几条、预留在哪都看得到，能退回", async ({
   page,
 }) => {
   await mockSession(page, viewer);
   const switches = Object.fromEntries(
     NOTICE_CATEGORIES.map((category) => [category, true]),
   ) as Record<NoticeCategory, boolean>;
+  const opening = {
+    for: { kind: "opening" as const, id: crypto.randomUUID() },
+    count: 1,
+    title: "周五摸鱼",
+  };
+  let mini: MiniPool = {
+    ready: 5,
+    free: 2,
+    soonest: Date.now() + 86_400_000,
+    reserved: [{ for: { kind: "square" }, count: 2, title: null }, opening],
+  };
   const view = (): NoticeSettingsView => ({
     availability: "ok",
     switches,
     groups: { judge: false, points: false },
     recent: [],
-    mini: { ready: 2, soonest: Date.now() + 86_400_000 },
+    mini,
   });
   const sent: { category: string; enabled: boolean }[] = [];
   await page.route("**/api/me/notifications**", (route) =>
@@ -37,8 +50,32 @@ test("私信通知：关掉“领到的奖励发放失败”后发给服务器�
     switches[category] = enabled;
     return route.fulfill({ json: view() });
   });
+  let released: unknown;
+  await page.route("**/api/me/notifications/release", (route) => {
+    released = route.request().postDataJSON();
+    mini = { ...mini, free: 4, reserved: [opening] };
+    return route.fulfill({ json: view() });
+  });
   await openApp(page, "/notifications");
-  await expect(page.getByText("小程序通知还能收 2 条")).toBeVisible();
+  const pool = page.locator("section", {
+    has: page.getByRole("heading", { name: "微通知" }),
+  });
+  const fact = (label: string) =>
+    pool.locator("dl > div", { hasText: label }).locator("dd");
+  await expect(fact("可用")).toHaveText("2 条");
+  await expect(fact("已预留")).toHaveText("3 条");
+  await expect(pool.getByRole("listitem")).toHaveText([
+    /红包广场有新红包\s*2 条/,
+    /“周五摸鱼”开放\s*1 条/,
+  ]);
+  await pool
+    .getByRole("listitem")
+    .first()
+    .getByRole("button", { name: "退回" })
+    .click();
+  await expect(fact("可用")).toHaveText("4 条");
+  await expect(pool.getByRole("listitem")).toHaveCount(1);
+  expect(released).toEqual({ for: { kind: "square" } });
   const claim = page.locator("section", {
     has: page.getByRole("heading", { name: "领红包" }),
   });
@@ -53,40 +90,68 @@ test("私信通知：关掉“领到的奖励发放失败”后发给服务器�
   expect(sent).toEqual([{ category: "payout_failed", enabled: false }]);
 });
 
-test("红包广场：设好提醒后问要不要改用小程序通知，“不用了”之后不再问", async ({
+test("红包广场：有新红包时通知我预留微通知，不够时引导去小程序增加，回来就设好", async ({
   page,
 }) => {
   await mockSession(page, viewer);
   await page.route("**/api/discovery/activities?**", (route) =>
     route.fulfill({ json: { total: 0, items: [], nextCursor: null } }),
   );
-  let watching = false;
+  // As the server counts them.
+  let free = 1;
+  let reserved = 0;
+  const asked: number[] = [];
   await page.route("**/api/square/watch", (route) => {
-    if (route.request().method() === "PUT")
-      watching = (route.request().postDataJSON() as { watching: boolean })
-        .watching;
+    let short = 0;
+    if (route.request().method() === "PUT") {
+      const wanted = (route.request().postDataJSON() as { reserved: number })
+        .reserved;
+      asked.push(wanted);
+      short = Math.max(0, wanted - reserved - free);
+      if (!short) {
+        free -= wanted - reserved;
+        reserved = wanted;
+      }
+    }
     return route.fulfill({
       json: {
-        squareWatch: { watching },
-        waiting: watching ? 1 : 0,
-        ...(watching ? { miniOffer: true } : {}),
-      },
+        squareWatch: { watching: reserved > 0, reserved, free },
+        waiting: 3 + Number(reserved > 0),
+        ...(short ? { short } : {}),
+      } satisfies SquareWatchView,
     });
   });
   await openApp(page, "/square");
-  const ask = page.getByRole("button", { name: "下一个红包开放时提醒我" });
-  await ask.click();
-  const dialog = page.getByRole("dialog", {
-    name: "提醒设好了，要不要改用小程序通知",
-  });
+  await expect(page.getByText("人在等新红包")).toBeVisible();
+  await page.getByRole("button", { name: "有新红包时通知我" }).click();
+  await expect(page.getByText("已预留 1 条，每个新红包用 1 条")).toBeVisible();
+
+  // None to spare: nothing is set, and the way to add one is shown.
+  await page.getByRole("button", { name: "再加 1 条" }).click();
+  const dialog = page.getByRole("dialog", { name: "还差 1 条微通知" });
   await expect(dialog).toBeVisible();
-  await dialog.getByRole("button", { name: "不用了" }).click();
+  await expect(
+    dialog.getByRole("button", { name: "打开小程序" }),
+  ).toBeVisible();
+  // Back without one: it stays.
+  const back = () =>
+    page.evaluate(() => window.dispatchEvent(new Event("visibilitychange")));
+  const read = page.waitForResponse("**/api/square/watch");
+  await back();
+  await read;
+  await expect(dialog).toBeVisible();
+  // Back with one more free: what was pressed is set, and it closes.
+  free = 1;
+  await back();
   await expect(dialog).toBeHidden();
-  // The reminder itself stays; set again, it is not asked again.
-  await page.getByRole("button", { name: "取消", exact: true }).click();
-  await ask.click();
-  await expect(page.getByText("已设提醒")).toBeVisible();
-  await expect(dialog).toBeHidden();
+  await expect(page.getByText("已预留 2 条，每个新红包用 1 条")).toBeVisible();
+  expect(asked).toEqual([1, 2, 2]);
+
+  await page.getByRole("button", { name: "退回", exact: true }).click();
+  await expect(
+    page.getByRole("button", { name: "有新红包时通知我" }),
+  ).toBeVisible();
+  expect(asked).toEqual([1, 2, 2, 0]);
 });
 
 test("社区小程序的设置：公告没填好会说明；别处刚改过时，没动过的跟着最新的，自己改的还在", async ({
@@ -142,7 +207,7 @@ test("社区小程序的设置：公告没填好会说明；别处刚改过时�
     return route.fulfill({ json: { settings } });
   });
   await openApp(page, "/admin/settings?part=mini");
-  const all = page.getByRole("switch", { name: "开放小程序通知" });
+  const all = page.getByRole("switch", { name: "开放微通知" });
   await expect(all).toHaveAttribute("aria-checked", "true");
   const section = page.locator("section", {
     has: page.getByRole("heading", { name: "社区小程序" }),

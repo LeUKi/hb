@@ -8,9 +8,9 @@ import { windowDialogsAtom } from "../../lib/store";
 import { CodeDialog } from "../hongbao/code-section";
 import { HumanCheckDialog } from "../hongbao/human-check-dialog";
 import { AnnouncementsDialog } from "../hongbao/judge-board";
-import { MiniOfferDialog } from "../hongbao/mini-offer-dialog";
 import { MyJudgmentsDialog } from "../hongbao/my-judgments";
 import { NoteDialog } from "../hongbao/note-dialog";
+import { NoticeShortDialog } from "../hongbao/notice-short-dialog";
 import { PagePermissionDialog } from "../hongbao/page-permission-dialog";
 import { RaiseListDialog } from "../hongbao/raise-list";
 import { RosterDialog } from "../hongbao/roster-dialog";
@@ -152,7 +152,7 @@ const Dialogs = memo(function Dialogs() {
       <ShareDialog />
       <HumanCheckDialog />
       <SelfClaimDialog />
-      <MiniOfferDialog />
+      <NoticeShortDialog />
       <PagePermissionDialog />
       <ScopeDialog />
       <UpdatePrompt />

@@ -1,13 +1,20 @@
 // 私信通知 (docs/notification-design.md): how a notice reads, the SMTP
 // talk with the 社区's mail server, the outbox with its queue and cron,
-// someone's switches, and 红包广场's 下一个红包开放时提醒我.
+// someone's switches, and the two reminders 微通知 are set aside for:
+// 红包广场's 有新红包时通知我 and 开放时通知我 on a timed 红包.
 import {
   createExecutionContext,
   env,
   waitOnExecutionContext,
 } from "cloudflare:test";
-import type { ClaimBlocked, NoticeAdminStats } from "@hb/contracts";
-import { afterEach, describe, expect, it } from "vitest";
+import type {
+  ClaimBlocked,
+  NoticeAdminStats,
+  NoticeSettingsView,
+  OpeningWatchView,
+  SquareWatchView,
+} from "@hb/contracts";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { createActivity, openActivity } from "../src/activities/service";
 import { app } from "../src/app";
 import { emailAssociatedData } from "../src/auth/oauth";
@@ -1231,12 +1238,61 @@ describe("私信通知 page", () => {
   });
 });
 
-describe("红包广场's 下一个红包开放时提醒我", () => {
+const DAY = 86_400_000;
+const mini = (on: boolean, off: string[] = []) =>
+  env.DB.prepare(
+    "UPDATE mini_settings SET notices_on=?,kinds_off=? WHERE id='global'",
+  )
+    .bind(Number(on), JSON.stringify(off))
+    .run();
+/** 可用 微通知 of theirs, one for each number of days they last. */
+async function permits(who: Person, ...days: number[]) {
+  const now = Date.now();
+  await env.DB.batch(
+    days.map((last) =>
+      env.DB.prepare(
+        `INSERT INTO mini_permits (id,user_id,token_hash,token_ciphertext,delivery_url,template,reserved_for,state,created_at,expires_at,updated_at)
+         VALUES (?1,?2,?1,'','https://linux.do/mini-app-api/x','message','any','ready',?3,?4,?3)`,
+      ).bind(`mp_${crypto.randomUUID()}`, who.id, now, now + last * DAY),
+    ),
+  );
+}
+/** What each of theirs is for, the soonest to lapse first. */
+const labels = async (who: Person) =>
+  (
+    await env.DB.prepare(
+      "SELECT reserved_for FROM mini_permits WHERE user_id=? AND state='ready' ORDER BY expires_at",
+    )
+      .bind(who.id)
+      .all<{ reserved_for: string }>()
+  ).results.map((row) => row.reserved_for);
+/** How their notices would go: the 微通知 words, and whether by that alone. */
+const minisOf = async (who: Person) =>
+  (
+    await env.DB.prepare(
+      "SELECT mini FROM notifications WHERE user_id=? ORDER BY created_at",
+    )
+      .bind(who.id)
+      .all<{ mini: string }>()
+  ).results.map(
+    (row) =>
+      JSON.parse(row.mini) as {
+        only?: true;
+        reservedFor: string;
+        text: string;
+      },
+  );
+
+beforeEach(() => mini(true));
+afterEach(() => mini(false));
+
+describe("红包广场's 有新红包时通知我", () => {
   const merchants = new Map<string, string>();
   async function squareHongbao(
     authorId: string,
     scope?: { levels: number[] },
     blocked?: ClaimBlocked,
+    before?: (id: string) => Promise<unknown>,
   ) {
     const local = bindings({ NOTICE_QUEUE: undefined });
     const input = merchants.has(authorId)
@@ -1253,38 +1309,86 @@ describe("红包广场's 下一个红包开放时提醒我", () => {
         ...(blocked ? { blocked } : {}),
       },
     });
+    await before?.(draft.id);
     return openActivity(local, draft.id, authorId, draft.version);
   }
+  const read = async (who?: Person) =>
+    (await call("GET", "/square/watch", who)).json as SquareWatchView;
+  const set = async (who: Person, reserved: number) =>
+    (await call("PUT", "/square/watch", who, { reserved }))
+      .json as SquareWatchView;
+  beforeEach(() => env.DB.prepare("DELETE FROM square_watchers").run());
 
-  it("tells once, then needs another press; a 红包 outside one's range does not use it up", async () => {
+  it("sets 微通知 aside, all that were asked for or none, the soonest to lapse first, and gives them back", async () => {
+    // One without a 隐私邮箱: no mail is needed.
+    const who = await person({ email: null });
+    expect(await read(who)).toEqual({
+      squareWatch: { watching: false, reserved: 0, free: 0 },
+      waiting: 0,
+    });
+    expect(await set(who, 1)).toEqual({
+      squareWatch: { watching: false, reserved: 0, free: 0 },
+      waiting: 0,
+      short: 1,
+    });
+    // One in its last day is too late to set aside.
+    await permits(who, 20, 0.5, 10);
+    expect(await set(who, 3)).toEqual({
+      squareWatch: { watching: false, reserved: 0, free: 2 },
+      waiting: 0,
+      short: 1,
+    });
+    expect(await labels(who)).toEqual(["any", "any", "any"]);
+    const once = {
+      squareWatch: { watching: true, reserved: 1, free: 1 },
+      waiting: 1,
+    };
+    expect(await set(who, 1)).toEqual(once);
+    expect(await labels(who)).toEqual(["any", "square", "any"]);
+    // Said twice, set once; a page from before 微通知 asks the same.
+    expect(await set(who, 1)).toEqual(once);
+    expect(
+      (await call("PUT", "/square/watch", who, { watching: true })).json,
+    ).toEqual(once);
+    expect(await set(who, 2)).toMatchObject({
+      squareWatch: { reserved: 2, free: 0 },
+    });
+    // Anyone sees how many wait, signed in or not.
+    expect(await read()).toEqual({ squareWatch: null, waiting: 1 });
+    const page = (await call("GET", "/me/notifications", who))
+      .json as NoticeSettingsView;
+    expect(page.mini).toMatchObject({
+      ready: 2,
+      free: 0,
+      reserved: [{ for: { kind: "square" }, count: 2, title: null }],
+    });
+    const back = (
+      await call("POST", "/me/notifications/release", who, {
+        for: { kind: "square" },
+      })
+    ).json as NoticeSettingsView;
+    expect(back.mini).toMatchObject({ ready: 2, free: 2, reserved: [] });
+    expect(await read(who)).toEqual({
+      squareWatch: { watching: false, reserved: 0, free: 2 },
+      waiting: 0,
+    });
+    // Each asked for by its own request, both land.
+    await Promise.all([set(who, 1), set(who, 2)]);
+    expect(await read(who)).toMatchObject({ squareWatch: { reserved: 2 } });
+  });
+
+  it("uses one for each new 红包 they may claim, and stops with the last", async () => {
     const author = await person();
     const watcher = await person();
     const newcomer = await person({ trustLevel: 0 });
-    const unreachable = await person({ email: null });
-    await env.DB.prepare("DELETE FROM square_watchers").run();
-    expect((await call("GET", "/square/watch", watcher)).json).toEqual({
-      squareWatch: { watching: false },
-      waiting: 0,
-    });
-    expect((await call("GET", "/square/watch", unreachable)).json).toEqual({
-      squareWatch: null,
-      waiting: 0,
-    });
-    for (const [index, who] of [watcher, newcomer].entries())
-      expect(
-        (await call("PUT", "/square/watch", who, { watching: true })).json,
-      ).toEqual({ squareWatch: { watching: true }, waiting: index + 1 });
-    // Anyone sees how many wait, signed in or not.
-    expect((await call("GET", "/square/watch")).json).toEqual({
-      squareWatch: null,
-      waiting: 2,
-    });
-    expect(
-      (await call("PUT", "/square/watch", unreachable, { watching: true }))
-        .status,
-    ).toBe(409);
+    await permits(author, 20);
+    await permits(watcher, 20, 10, 15);
+    await permits(newcomer, 20);
+    await set(author, 1);
+    await set(watcher, 2);
+    await set(newcomer, 1);
 
-    // Lv2 and up only: the newcomer (Lv0) waits on.
+    // Lv2 and up only: the newcomer (Lv0) waits on, and so does its sender.
     const first = await squareHongbao(author.id, { levels: [2, 3, 4] });
     expect(await noticesOf(watcher.id)).toEqual([
       expect.objectContaining({
@@ -1292,117 +1396,224 @@ describe("红包广场's 下一个红包开放时提醒我", () => {
         subject: "红包站：红包广场有新红包：《周五摸鱼》",
       }),
     ]);
+    expect(await minisOf(watcher)).toMatchObject([
+      { only: true, reservedFor: `square:${first.id}` },
+    ]);
+    expect((await minisOf(watcher))[0]?.text).not.toContain("用完了");
     expect(await noticesOf(newcomer.id)).toEqual([]);
-    expect((await call("GET", "/square/watch", watcher)).json).toEqual({
-      squareWatch: { watching: false },
-      waiting: 1,
-    });
-    expect((await call("GET", "/square/watch", newcomer)).json).toEqual({
-      squareWatch: { watching: true },
-      waiting: 1,
+    expect(await noticesOf(author.id)).toEqual([]);
+    expect(await labels(watcher)).toEqual([
+      `square:${first.id}`,
+      "square",
+      "any",
+    ]);
+    // The one on its way out is not counted any more.
+    expect(await read(watcher)).toEqual({
+      squareWatch: { watching: true, reserved: 1, free: 1 },
+      waiting: 3,
     });
 
-    // The next one: only the newcomer still waited.
+    // The next one is the watcher's last: what is free is not touched.
     await squareHongbao(author.id);
-    expect(await noticesOf(watcher.id)).toHaveLength(1);
+    expect(await noticesOf(watcher.id)).toHaveLength(2);
+    expect((await minisOf(watcher))[1]?.text).toContain("用完了");
     expect(await noticesOf(newcomer.id)).toHaveLength(1);
-    expect(first.id).toBeTruthy();
+    expect(await read(watcher)).toEqual({
+      squareWatch: { watching: false, reserved: 0, free: 1 },
+      waiting: 1,
+    });
+    await squareHongbao(author.id);
+    expect(await noticesOf(watcher.id)).toHaveLength(2);
   });
 
   // docs/claim-blocklist-design.md §1.
   it("passes over someone in its 黑名单, who waits for the next", async () => {
     const author = await person();
-    const watcher = await person();
     const barred = await person();
-    await env.DB.prepare("DELETE FROM square_watchers").run();
-    for (const who of [watcher, barred])
-      await call("PUT", "/square/watch", who, { watching: true });
+    await permits(barred, 20);
+    await set(barred, 1);
     await squareHongbao(author.id, undefined, [
       { username: barred.username, linuxDoId: null },
     ]);
-    expect(await noticesOf(watcher.id)).toHaveLength(1);
     expect(await noticesOf(barred.id)).toEqual([]);
-    expect((await call("GET", "/square/watch", barred)).json).toEqual({
-      squareWatch: { watching: true },
-      waiting: 1,
-    });
+    expect(await read(barred)).toMatchObject({ squareWatch: { reserved: 1 } });
     await squareHongbao(author.id);
     expect(await noticesOf(barred.id)).toHaveLength(1);
   });
+
+  it("tells those who set it before 微通知 once, by mail if none tells it", async () => {
+    const author = await person();
+    const without = await person();
+    const withSome = await person();
+    await permits(withSome, 20, 20);
+    // As the version before wrote them.
+    for (const who of [without, withSome])
+      await env.DB.prepare(
+        "INSERT INTO square_watchers (user_id,created_at) VALUES (?,?)",
+      )
+        .bind(who.id, Date.now())
+        .run();
+    await env.DB.prepare(
+      "UPDATE mini_permits SET reserved_for='square' WHERE user_id=?",
+    )
+      .bind(withSome.id)
+      .run();
+    expect(await read(without)).toMatchObject({
+      squareWatch: { watching: true, reserved: 0 },
+    });
+    await squareHongbao(author.id);
+    for (const who of [without, withSome]) {
+      expect(await noticesOf(who.id)).toHaveLength(1);
+      expect((await minisOf(who))[0]?.only).toBeUndefined();
+    }
+    await squareHongbao(author.id);
+    expect(await noticesOf(without.id)).toHaveLength(1);
+    expect(await noticesOf(withSome.id)).toHaveLength(1);
+    expect(await read()).toMatchObject({ waiting: 0 });
+  });
+
+  it("waits, its 微通知 kept, while the kind is off; and cannot be set then", async () => {
+    const author = await person();
+    const who = await person();
+    const other = await person();
+    await permits(who, 20);
+    await permits(other, 20);
+    await set(who, 1);
+    await mini(true, ["square"]);
+    expect(await read(other)).toMatchObject({ squareWatch: null });
+    expect(
+      (await call("PUT", "/square/watch", other, { reserved: 1 })).status,
+    ).toBe(409);
+    await squareHongbao(author.id);
+    expect(await noticesOf(who.id)).toEqual([]);
+    expect(await read(who)).toMatchObject({ squareWatch: { reserved: 1 } });
+    await mini(true);
+    await squareHongbao(author.id);
+    expect(await noticesOf(who.id)).toHaveLength(1);
+  });
+
+  it("does not use one for a 红包 whose opening tells them already", async () => {
+    const author = await person();
+    const who = await person();
+    await permits(who, 20, 20);
+    await set(who, 1);
+    const opened = await squareHongbao(
+      author.id,
+      undefined,
+      undefined,
+      async (id) => {
+        await env.DB.prepare(
+          "UPDATE activities SET scheduled_open_at=? WHERE id=?",
+        )
+          .bind(Date.now() + 3_600_000, id)
+          .run();
+        await call("PUT", `/activities/${id}/opening-watch`, who, {
+          watching: true,
+        });
+      },
+    );
+    expect(await noticesOf(who.id)).toEqual([
+      expect.objectContaining({ kind: "opening_watch" }),
+    ]);
+    expect((await labels(who)).sort()).toEqual([
+      `opening:${opened.id}`,
+      "square",
+    ]);
+  });
 });
 
-describe("开放时提醒我 on a timed 红包", () => {
-  it("still tells someone in its 黑名单, who asked for this one", async () => {
-    const author = await person();
-    const barred = await person();
+describe("开放时通知我 on a timed 红包", () => {
+  async function timed(author: Person, inMs: number, blocked?: ClaimBlocked) {
     const local = bindings({ NOTICE_QUEUE: undefined });
     const draft = await createActivity(local, author.id, {
       requestId: crypto.randomUUID(),
       activity: {
         ...(await simulatedLdcInput(local, author.id)),
         title: "定时摸鱼",
-        blocked: [{ username: barred.username, linuxDoId: null }],
+        ...(blocked ? { blocked } : {}),
       },
     });
-    await env.DB.prepare("UPDATE activities SET scheduled_open_at=? WHERE id=?")
-      .bind(Date.now() + 3_600_000, draft.id)
-      .run();
-    expect(
-      (
-        await call("PUT", `/activities/${draft.id}/opening-watch`, barred, {
-          watching: true,
-        })
-      ).json,
-    ).toEqual({ openingWatch: { watching: true } });
-    await openActivity(local, draft.id, author.id, draft.version);
+    const at = (ms: number | null) =>
+      env.DB.prepare("UPDATE activities SET scheduled_open_at=? WHERE id=?")
+        .bind(ms === null ? null : Date.now() + ms, draft.id)
+        .run();
+    await at(inMs);
+    return {
+      id: draft.id,
+      at,
+      open: () => openActivity(local, draft.id, author.id, draft.version),
+      read: async (who?: Person) =>
+        (await call("GET", `/activities/${draft.id}/opening-watch`, who))
+          .json as OpeningWatchView,
+      set: async (who: Person, watching = true) =>
+        (
+          await call("PUT", `/activities/${draft.id}/opening-watch`, who, {
+            watching,
+          })
+        ).json as OpeningWatchView,
+    };
+  }
+
+  it("still tells someone in its 黑名单, who asked for this one", async () => {
+    const author = await person();
+    const barred = await person();
+    await permits(barred, 20);
+    const draft = await timed(author, 3_600_000, [
+      { username: barred.username, linuxDoId: null },
+    ]);
+    expect(await draft.set(barred)).toMatchObject({
+      openingWatch: { watching: true },
+    });
+    await draft.open();
     expect(await noticesOf(barred.id)).toEqual([
       expect.objectContaining({ kind: "opening_watch" }),
     ]);
   });
 
-  it("is for others than its sender, tells each once when it opens, then lets them go", async () => {
+  it("is for others than its sender, for one 微通知, tells each once when it opens, then lets them go", async () => {
     const author = await person();
     const viewer = await person();
-    const local = bindings({ NOTICE_QUEUE: undefined });
-    const draft = await createActivity(local, author.id, {
-      requestId: crypto.randomUUID(),
-      activity: {
-        ...(await simulatedLdcInput(local, author.id)),
-        title: "定时摸鱼",
-      },
-    });
+    const draft = await timed(author, 3_600_000);
     // Not timed: nobody can ask yet.
-    expect(
-      (await call("GET", `/activities/${draft.id}/opening-watch`, viewer)).json,
-    ).toEqual({ openingWatch: null });
-    await env.DB.prepare("UPDATE activities SET scheduled_open_at=? WHERE id=?")
-      .bind(Date.now() + 3_600_000, draft.id)
-      .run();
-    expect(
-      (await call("GET", `/activities/${draft.id}/opening-watch`, author)).json,
-    ).toEqual({ openingWatch: null });
-    expect(
-      (await call("GET", `/activities/${draft.id}/opening-watch`, viewer)).json,
-    ).toEqual({ openingWatch: { watching: false } });
-    expect(
-      (
-        await call("PUT", `/activities/${draft.id}/opening-watch`, viewer, {
-          watching: true,
-        })
-      ).json,
-    ).toEqual({ openingWatch: { watching: true } });
+    await draft.at(null);
+    expect(await draft.read(viewer)).toEqual({ openingWatch: null });
+    await draft.at(3_600_000);
+    expect(await draft.read(author)).toEqual({ openingWatch: null });
+    expect(await draft.read()).toEqual({ openingWatch: null });
+    const none = { watching: false, reserved: 0, free: 0, fit: 0 };
+    expect(await draft.read(viewer)).toEqual({ openingWatch: none });
+    expect(await draft.set(viewer)).toEqual({ openingWatch: none, short: 1 });
+    await permits(viewer, 20, 20);
+    const one = { watching: true, reserved: 1, free: 1, fit: 1 };
+    expect(await draft.set(viewer)).toEqual({ openingWatch: one });
+    expect(await draft.set(viewer)).toEqual({ openingWatch: one });
+    // Off, it is back; and by /notifications the same.
+    expect(await draft.set(viewer, false)).toEqual({
+      openingWatch: { ...none, free: 2, fit: 2 },
+    });
+    await draft.set(viewer);
+    const page = (await call("GET", "/me/notifications", viewer))
+      .json as NoticeSettingsView;
+    expect(page.mini?.reserved).toEqual([
+      { for: { kind: "opening", id: draft.id }, count: 1, title: "定时摸鱼" },
+    ]);
+    await call("POST", "/me/notifications/release", viewer, {
+      for: { kind: "opening", id: draft.id },
+    });
+    expect(await draft.read(viewer)).toMatchObject({
+      openingWatch: { watching: false, free: 2 },
+    });
 
-    const current = await env.DB.prepare(
-      "SELECT version FROM activities WHERE id=?",
-    )
-      .bind(draft.id)
-      .first<{ version: number }>();
-    await openActivity(local, draft.id, author.id, current?.version ?? 0);
+    await draft.set(viewer);
+    await draft.open();
     expect(await noticesOf(viewer.id)).toEqual([
       expect.objectContaining({
         kind: "opening_watch",
         subject: "红包站：你等的《定时摸鱼》开放了",
       }),
+    ]);
+    expect(await minisOf(viewer)).toMatchObject([
+      { only: true, reservedFor: `opening:${draft.id}` },
     ]);
     expect(
       await env.DB.prepare(
@@ -1418,5 +1629,38 @@ describe("开放时提醒我 on a timed 红包", () => {
         })
       ).status,
     ).toBe(409);
+  });
+
+  it("sets aside one that lasts until it opens", async () => {
+    const author = await person();
+    const viewer = await person();
+    await permits(viewer, 5);
+    const draft = await timed(author, 10 * DAY);
+    expect(await draft.set(viewer)).toEqual({
+      openingWatch: { watching: false, reserved: 0, free: 1, fit: 0 },
+      short: 1,
+    });
+    await permits(viewer, 30, 12);
+    await draft.set(viewer);
+    expect(await labels(viewer)).toEqual(["any", `opening:${draft.id}`, "any"]);
+  });
+
+  it("is not offered while the kind is off; one set before 微通知 stays, by mail if need be", async () => {
+    const author = await person();
+    const viewer = await person();
+    const draft = await timed(author, 3_600_000);
+    await mini(true, ["opening"]);
+    expect(await draft.read(viewer)).toEqual({ openingWatch: null });
+    await env.DB.prepare(
+      "INSERT INTO opening_watchers (activity_id,user_id,created_at) VALUES (?,?,?)",
+    )
+      .bind(draft.id, viewer.id, Date.now())
+      .run();
+    expect(await draft.read(viewer)).toMatchObject({
+      openingWatch: { watching: true, reserved: 0 },
+    });
+    await draft.open();
+    expect(await noticesOf(viewer.id)).toHaveLength(1);
+    expect((await minisOf(viewer))[0]?.only).toBeUndefined();
   });
 });

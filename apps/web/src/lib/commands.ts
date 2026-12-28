@@ -215,6 +215,7 @@ export const commands: Command[] = [
       "通知",
       "私信",
       "提醒",
+      "微通知",
       "sixintongzhi",
       "sxtz",
       "tongzhi",
