@@ -738,8 +738,9 @@ export type PublicJudge = {
     notice?: JudgeNotice;
   };
   /**
-   * Its params from opening (§3): the ones everyone sees, as declared, and
-   * once it is over the secret ones too (marked).
+   * Its params from opening (§3): the ones everyone sees, as declared, of
+   * the secret tables and lists the rows shown so far (partial), and once
+   * it is over all of the secret ones too (marked).
    */
   params?: {
     param: ParamDeclaration;
@@ -1002,6 +1003,11 @@ export type JudgeRecordRow =
       moved?: { added: string; pending: string; settled: boolean };
       amount?: string;
       message?: string;
+      /**
+       * 先公开几行 (§7.1), in the timeline: up to which row it showed of
+       * each table or list it named, by the param's label.
+       */
+      reveal?: { label: string; rows: number }[];
       ends?: true;
       /** It failed, which paused the 红包: nothing of it counted. */
       failure?: CodeFailure["kind"];
@@ -1190,7 +1196,11 @@ export type HongbaoInfo =
       judge: { id: string; version: number } | null;
       /** judge.js's fingerprint; null for one not 代码判定. */
       fingerprint: string | null;
-      /** Those everyone sees now (结束后公开 once over); never a 密钥. */
+      /**
+       * Those everyone sees now; never a 密钥. 结束后公开 once over, but for
+       * the rows its code shows already of a table or list, more of them
+       * as it goes on (docs/judge-wake-design.md §7.1).
+       */
       params: Record<string, unknown>;
       /**
        * Its money (§13.7, 2026-11-02): "LDC", or "🐟" for a 🐟额红包; the
