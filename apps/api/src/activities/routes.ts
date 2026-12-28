@@ -44,7 +44,11 @@ import {
 import { resendClaimPayment } from "../payments/resend";
 import { activityObject, creationObject } from "../runtime/objects";
 import { assertExactOrigin } from "../security/http";
-import { attachedPagesOn, checkAttachedPage } from "./attached-page";
+import {
+  attachedPagesOn,
+  checkAttachedPage,
+  checkFormPage,
+} from "./attached-page";
 import {
   getClaimDetail,
   getCurrentClaim,
@@ -531,6 +535,8 @@ export const activityRoutes = new Hono<ApiContext>()
   // the form adds them; null when they have not been here.
   // 附带网页 (docs/attached-page-design.md §2.1): may this site show the
   // page in a frame, by its own headers; signed in, while the switch is on.
+  // `for=form`: a 判定器's page to fill its params on, which must answer
+  // with a 2xx too (docs/judge-wake-design.md §7.2).
   .get("/me/attached-page/check", async (c) => {
     const session = await requireAuth(c);
     if (!(await attachedPagesOn(c.env)))
@@ -541,7 +547,11 @@ export const activityRoutes = new Hono<ApiContext>()
     // (outbound-checks.ts, sweep 2026-11-21).
     await limitOutboundCheck(c.env, "page", session.user.id);
     c.header("Cache-Control", "no-store");
-    return c.json(await checkAttachedPage(c.env, url));
+    return c.json(
+      c.req.query("for") === "form"
+        ? await checkFormPage(c.env, url)
+        : await checkAttachedPage(c.env, url),
+    );
   })
   // A 个人令牌 may ask too (2026-12-18): a client checks who it is about to pay.
   .get("/people", async (c) => {

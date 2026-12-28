@@ -55,7 +55,16 @@ export function normalizePageUrl(value: string): string | null {
  * read now (X-Frame-Options, frame-ancestors): unknown when it could not
  * be read.
  */
-export type AttachedPageCheck = { embeddable: "yes" | "no" | "unknown" };
+export type AttachedPageCheck = {
+  embeddable: "yes" | "no" | "unknown";
+  /**
+   * Asked with `for=form` only (docs/judge-wake-design.md §7.2): why a
+   * 判定器's page to fill its params on cannot be used now, as opening
+   * would say it (no 。at its end), or null when it can. Held to more than
+   * a 附带网页: it must answer with a 2xx too.
+   */
+  problem?: string | null;
+};
 
 /** A 红包's page as its viewers get it; `autoOpen`: opened on entering (§2.7). */
 export type AttachedPage = { url: string; host: string; autoOpen?: true };

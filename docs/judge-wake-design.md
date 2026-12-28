@@ -167,6 +167,20 @@ export function wake({ state, params, now, hongbao, players }, tools) {
 
 表格的列多一种 `textarea`（能换行的长文字，默认最多 200 字，最多 1000），卡片里占整行；列数上限从 6 放宽到 8。整份参数还是最多 16 KB。
 
+### 7.2 用网页填参数：`form`（12-29 加）
+
+```js
+export const form = { page: "https://…/form", plain: true };
+```
+
+- `page` 是一个写死的 https 网址，规则和长度同附带网页（最多 500 个字），不能写 `{ param, path }`。`plain` 选填，写 `true` 的还能改用红包站的普通表单填。没写 `form` 的照旧。
+- 要有网页能填的参数：没有 `params`，或者只有密钥和地址（它们不给网页），部署不通过。`form` 里多写了别的、`page` 不对、`plain` 不是 `true`/`false`，也不通过。
+- 和别的声明一起存在这个版本上（`declarations.form`，`{ page, plain }` 或 `null`），红包用哪一版就是哪一版的。以前部署的版本里没有这一项，就是没有。
+- **网页挂了就不能开放**（`plain` 也一样）：开放、定时、改时间的时候，服务端自己请求一次这个网址，要回 2xx，而且允许嵌在红包站里；没等到 2xx 就再试一次，每次最多等 3 秒。跳转最多跟 5 次，每一处都要合附带网页的规则（不能跳到 http、IP 地址和本站）。不行就回 409 `JUDGE_FORM_PAGE`，写明是哪个网站；这时还没动钱。保存草稿不查。
+- **已经定时的，到点不再查**：定时的时候查过，之后参数就锁住了；到点那一刻网页挂着，红包照样开放。
+- 提前知道：`GET /api/me/attached-page/check?url=…&for=form` 用同一套检查，多回 `problem`（和开放时说的一样，没问题是 `null`）。普通附带网页不带 `for`，照旧只看能不能嵌：有的网站不理服务器的请求，浏览器里却打得开。
+- 站长关着附带网页时，填参数的网页也不显示，开放、定时时不查，上面的接口回 409 `PAGE_PAUSED`。
+
 ## 8 测试和模拟器
 
 - `tests.json` 的步骤多一种：`{ "wake": true, "at"?, "raise"?, "expect" }`，跑正在等的那一次。`at` 不写就是定的时间；写了是真正跑的时间，不能早于定的时间（试停机恢复以后）。没有在等的、或者一次提交的 `at` 已经到了定的时间却没先跑，这一步不通过。
@@ -179,7 +193,6 @@ export function wake({ state, params, now, hongbao, players }, tools) {
 ## 9 没做的
 
 - `judge()` 里写 `wakeAt`、`notify`（轮流行动）。
-- 用作者自己的网页填参数（`export const form`、`hb.form()`、`hb.setParams()`）：第二批。
 
 ## 10 发布和退回
 

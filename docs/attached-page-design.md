@@ -183,7 +183,7 @@
 - 红包页数据 `PublicActivity.page`：`{ url, host }` 或 `null`（没填、开关关着、被停用都是 `null`）。红包广场的卡片（`DiscoveryCard`，首页口令匹配到的也是）同样带它，一页只在有卡片带网页时读一次开关。红包作者的 `ManagedActivity.pageStopped`。
 - `GET /api/me/balance/hongbao` 多给 `page: true`（开关开着；`pageEnabled` 同义，留给以前的表单），表单据此显示这一项。
 - `POST /api/admin/activities/:id/stop-page`：站长停用（只停有附带网页、还没停用的）。
-- `GET /api/me/attached-page/check?url=…`：能附带网页的人用，返回 `{ embeddable: "yes" | "no" | "unknown" }`；跟随跳转（和网页窗口一样），只读返回头，不留内容。
+- `GET /api/me/attached-page/check?url=…`：能附带网页的人用，返回 `{ embeddable: "yes" | "no" | "unknown" }`；跟随跳转（和网页窗口一样），只读返回头，不留内容。加 `&for=form` 是查判定器填参数的网页，更严，见 [到点执行、微通知和封票](judge-wake-design.md)第 7.2 节。
 - 🐟额 PLUS 能做的事（`plus-features.ts`）里原来有一行“附带网页”，2026-10-30 放开后去掉。
 
 ## 5 文案

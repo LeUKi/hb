@@ -1143,6 +1143,59 @@ describe("wake() (docs/judge-wake-design.md)", () => {
     ).toEqual([]);
   });
 
+  it("declares a page of its own to fill the params on, held to its rules (§7.2)", async () => {
+    const params = [{ key: "word", label: "口令", type: "text" }];
+    const page = "https://example.com/form";
+    const read = (form: unknown, more: Record<string, unknown> = {}) =>
+      readDeclarations({ params, form, ...more });
+    expect(read({ page: " https://Example.com/form ", plain: true })).toEqual(
+      expect.objectContaining({ form: { page, plain: true }, problems: [] }),
+    );
+    expect(read({ page })).toMatchObject({ form: { page, plain: false } });
+    // None, and an answer from before it was asked for.
+    for (const none of [null, undefined])
+      expect(read(none)).toMatchObject({ form: null, problems: [] });
+    for (const [form, problems] of [
+      [page, ["form 要是 { page, plain }"]],
+      [[page], ["form 要是 { page, plain }"]],
+      [{ plain: true }, ["form.page：要是不空的字符串"]],
+      [
+        { page: "http://example.com/" },
+        ["form.page：只能用 https:// 开头的地址"],
+      ],
+      [
+        { page: `https://example.com/${"a".repeat(481)}` },
+        ["form.page：最多 500 个字"],
+      ],
+      [
+        { page: { param: "server" } },
+        ["form.page：要写死网址，不能用地址参数"],
+      ],
+      [{ page, plain: "true" }, ["form.plain 要是 true 或 false"]],
+      [{ page, title: "填" }, ["form 里不认识 title：只能写 page 和 plain"]],
+    ] as const)
+      expect(read(form)).toMatchObject({ form: null, problems });
+    expect(read(null, { unreadable: ["form"] }).problems).toEqual([
+      "form 转不成 JSON",
+    ]);
+    // Nothing to fill on it; params that are wrong say only that.
+    for (const empty of [null, []])
+      expect(read({ page }, { params: empty }).problems).toEqual([
+        "写了 form（用网页填参数）就要有 params",
+      ]);
+    expect(
+      read(
+        { page },
+        { params: [{ key: "server", label: "地址", type: "url" }] },
+      ).problems,
+    ).toEqual([
+      "form：params 里只有密钥和地址，它们不给网页填，要在红包站上填",
+    ]);
+    expect(read({ page }, { params: {} }).problems).toEqual([
+      "params 要是一个数组，每项是一个参数",
+    ]);
+  });
+
   const openedAt = Date.UTC(2026, 11, 28);
   const endsAt = openedAt + 24 * 60 * MINUTE;
   const start = (more: Partial<Parameters<typeof startScenario>[0]> = {}) =>

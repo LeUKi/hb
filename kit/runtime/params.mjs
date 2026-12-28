@@ -1464,6 +1464,32 @@ export function readMeta(value) {
 }
 
 /**
+ * judge.js's `form` export (docs/judge-wake-design.md §7.2), its author's
+ * own page to fill the params on: `{ form }` (null when none) or
+ * `{ problems }`. One fixed page, by the rules of meta.page.
+ */
+export function readForm(value) {
+  if (value === undefined || value === null) return { form: null };
+  if (!isObject(value)) return { problems: ["form 要是 { page, plain }"] };
+  const extra = unknownField(value, ["page", "plain"], "form 里");
+  if (extra) return { problems: [`${extra}：只能写 page 和 plain`] };
+  const problems = [];
+  const page = isObject(value.page)
+    ? "要写死网址，不能用地址参数"
+    : pageProblem(value.page);
+  if (page) problems.push(`form.page：${page}`);
+  if (value.plain !== undefined && typeof value.plain !== "boolean")
+    problems.push("form.plain 要是 true 或 false");
+  if (problems.length > 0) return { problems };
+  return {
+    form: {
+      page: new URL(value.page.trim()).href,
+      plain: value.plain === true,
+    },
+  };
+}
+
+/**
  * “范围（整数，1–100，默认 100）”: one line of npm run check's preview.
  * `params` and `network`, for what an 地址参数 is used for and where a 密钥
  * to one goes.
@@ -1551,10 +1577,10 @@ export function paramLine(item, { params = [], network = null } = {}) {
 
 /**
  * What main.mjs answered to { describe: true }, beside `network` (read by
- * readNetwork): `meta`, `params`, `hongbao`, `check` and, from protocol 4,
- * `setup`, each by its rules — `{ meta, params, hongbao, check, setup,
- * explain, wake, problems }`, problems one line each. An answer from an
- * earlier protocol has none of them.
+ * readNetwork): `meta`, `params`, `hongbao`, `form`, `check` and, from
+ * protocol 4, `setup`, each by its rules — `{ meta, params, hongbao, form,
+ * check, setup, explain, wake, problems }`, problems one line each. An
+ * answer from an earlier protocol has none of them.
  */
 export function readDeclarations(answer) {
   const unreadable = new Set(answer?.unreadable ?? []);
@@ -1572,7 +1598,8 @@ export function readDeclarations(answer) {
     return result;
   };
   const meta = read("meta", readMeta)?.meta ?? null;
-  const params = read("params", readParams)?.list ?? [];
+  const listed = read("params", readParams);
+  const params = listed?.list ?? [];
   if (typeof meta?.page === "object" && !unreadable.has("params")) {
     const problem = addressParamProblem(params, meta.page.param);
     if (problem) problems.push(`meta.page：${problem}`);
@@ -1585,6 +1612,19 @@ export function readDeclarations(answer) {
   )
     problems.push("写了 meta.sealed（封票）就不能联网：去掉 network");
   const hongbao = read("hongbao", readHongbaoRules)?.rules ?? null;
+  // A form page never gets a 密钥 or an 地址 (docs/judge-wake-design.md
+  // §7.2): with nothing else to fill it has nothing to do.
+  const form = read("form", readForm)?.form ?? null;
+  if (
+    form &&
+    listed &&
+    params.every((item) => item.type === "key" || item.type === "url")
+  )
+    problems.push(
+      params.length === 0
+        ? "写了 form（用网页填参数）就要有 params"
+        : "form：params 里只有密钥和地址，它们不给网页填，要在红包站上填",
+    );
   if (answer?.check === false) problems.push("check 要是一个函数");
   if (answer?.setup === false) problems.push("setup 要是一个函数");
   if (answer?.explain === false) problems.push("explain 要是一个函数");
@@ -1593,6 +1633,7 @@ export function readDeclarations(answer) {
     meta,
     params,
     hongbao,
+    form,
     check: answer?.check === true,
     setup: answer?.setup === true,
     explain: answer?.explain === true,

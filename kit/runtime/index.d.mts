@@ -548,6 +548,9 @@ export function hongbaoRuleProblems(
 export function readMeta(
   value: unknown,
 ): { meta: Meta | null } | { problems: string[] };
+export function readForm(
+  value: unknown,
+): { form: Declarations["form"] } | { problems: string[] };
 export function paramLine(
   item: ParamDeclaration,
   context?: {
@@ -570,6 +573,8 @@ export type Declarations = {
   meta: Meta | null;
   params: ParamDeclaration[];
   hongbao: HongbaoRules | null;
+  /** Its author's own page to fill the params on (docs/judge-wake-design.md §7.2). */
+  form: { page: string; plain: boolean } | null;
   check: boolean;
   /** Protocol 4: it exports setup(params, hongbao). */
   setup: boolean;

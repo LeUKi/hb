@@ -157,6 +157,7 @@ ${JUDGE}// ${crypto.randomUUID()}`;
       meta: { name: "猜数字" },
       params: [{ key: "answer", label: "答案", type: "text", secret: true }],
       hongbao: { count: { min: 1, max: 5 } },
+      form: null,
       check: false,
       setup: false,
       explain: false,
