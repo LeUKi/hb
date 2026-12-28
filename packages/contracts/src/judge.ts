@@ -1079,6 +1079,8 @@ export type JudgeRecordFacts = {
   /** Protocol 5 (§4.2): everyone's pending together, as "1.20". */
   pending?: string;
   failed: number;
+  /** 到点执行 that have run (docs/judge-wake-design.md §3). */
+  wakes: number;
 };
 
 /**

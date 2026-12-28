@@ -658,6 +658,9 @@ type Read = {
   refetch: () => Promise<unknown>;
 };
 
+/** What a list may gain: 提交, 出错 and 到点执行. */
+type Counted = "judged" | "failed" | "wakes";
+
 /**
  * 有 N 次新的提交 (§1.1): what came since the list was read, told over it
  * and put in when pressed. Counted from the facts, read every 15 s, as
@@ -675,16 +678,18 @@ function FreshNotice({
   query: Read;
   facts: { data: JudgeRecordFacts | undefined; refetch: Read["refetch"] };
   /** What the new ones are here; null: none that this list would have. */
-  labelOf: (more: { judged: number; failed: number }) => string | null;
+  labelOf: (more: Record<Counted, number>) => string | null;
 }) {
   const [reading, setReading] = useState(false);
   const reads = useRef(
-    new Map<
-      string,
-      { at: number; pages: number; judged: number; failed: number }
-    >(),
+    new Map<string, { at: number; pages: number } & Record<Counted, number>>(),
   );
-  const now = facts.data;
+  const now = facts.data && {
+    judged: facts.data.judged,
+    failed: facts.data.failed,
+    // Absent from a server of before it.
+    wakes: facts.data.wakes ?? 0,
+  };
   const at = query.dataUpdatedAt;
   const pages = query.data?.pages.length ?? 0;
   const last = reads.current.get(id);
@@ -693,7 +698,7 @@ function FreshNotice({
       id,
       last && pages > last.pages
         ? { ...last, at, pages }
-        : { at, pages, judged: now.judged, failed: now.failed },
+        : { at, pages, ...now },
     );
   const read = reads.current.get(id);
   const label =
@@ -701,6 +706,7 @@ function FreshNotice({
       ? labelOf({
           judged: now.judged - read.judged,
           failed: now.failed - read.failed,
+          wakes: now.wakes - read.wakes,
         })
       : null;
   return (
@@ -730,6 +736,9 @@ const submissions = ({ judged }: { judged: number }) =>
   judged > 0 ? `有 ${formatCount(judged)} 次新的提交` : null;
 const anyNew = ({ judged }: { judged: number }) =>
   judged > 0 ? "有新的提交" : null;
+/** 到点执行 is a row of 时间线 and moves 按人's amounts, as nobody's 提交. */
+const orWakes = (wakes: number, label: string | null) =>
+  wakes > 0 ? "有新的记录" : label;
 
 /** 按内容 (§1.3): what was typed, grouped and anonymous, as before. */
 function ContentList({
@@ -990,13 +999,16 @@ export function JudgeRecordsView({
                   id={`timeline-${filter}`}
                   query={timeline}
                   facts={facts}
-                  labelOf={({ judged, failed }) =>
+                  labelOf={({ judged, failed, wakes }) =>
                     filter === "failed"
                       ? failed > 0
                         ? `有 ${formatCount(failed)} 条新的出错记录`
                         : null
                       : filter === "all"
-                        ? submissions({ judged: judged + failed })
+                        ? orWakes(
+                            wakes,
+                            submissions({ judged: judged + failed }),
+                          )
                         : // How many of them this 筛选 would keep is unknown.
                           anyNew({ judged })
                   }
@@ -1059,8 +1071,11 @@ export function JudgeRecordsView({
                   query={people}
                   facts={facts}
                   labelOf={(more) =>
-                    // Whether any is of those found is not known.
-                    search.q ? anyNew(more) : submissions(more)
+                    orWakes(
+                      more.wakes,
+                      // Whether any is of those found is not known.
+                      search.q ? anyNew(more) : submissions(more),
+                    )
                   }
                 />
                 <ResultLoad
