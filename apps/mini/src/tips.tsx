@@ -387,6 +387,14 @@ function CardDetail({
     });
   }, [sdk]);
   const preview = previewOf(card, owner);
+  // The card itself, with who tipped on it: the preview knows of nobody and
+  // would say 还没有人打赏 over the very list below. Not read: the
+  // preview after all, without its lists.
+  const shown = useQuery({
+    queryKey: ["mini-tip-card", card.code, card.version],
+    queryFn: () => readTip(sdk, card.code),
+    staleTime: 15_000,
+  });
   return (
     <div className="hb-mini-page mx-auto grid max-w-[36rem] gap-3 px-4 pt-3 pb-8">
       <button
@@ -406,7 +414,16 @@ function CardDetail({
         </span>
       </div>
       <div className="overflow-x-auto">
-        <TipCardView card={preview} viewer={null} />
+        {shown.isPending ? (
+          <Sheen>
+            <TipCardView card={preview} viewer={null} />
+          </Sheen>
+        ) : (
+          <TipCardView
+            card={shown.data?.card ?? previewOf(card, owner, false)}
+            viewer={null}
+          />
+        )}
       </div>
       <CopyButton
         sdk={sdk}

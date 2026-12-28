@@ -20,6 +20,7 @@ import {
   type MiniHongbaoResponse,
   type MiniHopInput,
   type MiniLiveMessage,
+  type MiniNoticeAdd,
   type MiniNoticeAsk,
   type MiniTestInput,
   type MiniTestView,
@@ -552,6 +553,63 @@ function extras(place: string): MiniExtras {
     tester: true,
   };
 }
+/**
+ * 增加微通知 (`?page=notice&for=square|any|opening|draw`, `&n=` how many in
+ * all): `&closed` none can be added, `&off` 微通知 is off, `&practice` as on
+ * Stage, `&deny=` the 社区's no by its code, `&lose=` how many times 红包站
+ * does not answer as one is given to it.
+ */
+function noticeAdd(): MiniNoticeAdd | null {
+  if (query.has("off")) return null;
+  const what = query.get("for") ?? "any";
+  const title = sample?.read.activity.title ?? "周末红包";
+  const kept = permits.filter(({ reservedFor }) => reservedFor === what).length;
+  const missing = Math.max(0, Number(query.get("n") ?? 1) - kept);
+  const words = {
+    square: {
+      title: "红包广场有新红包时通知你",
+      lines: [
+        "有新红包开放时，社区会私信你，每个新红包用 1\u00a0条微通知。",
+        "按下面的按钮，社区会弹窗问你，同意一次就增加 1\u00a0条，30 天内有效。",
+      ],
+    },
+    opening: {
+      title: `“${title}”开放时通知你`,
+      lines: [
+        "红包一开放，社区就私信你，用 1\u00a0条微通知。",
+        "按下面的按钮，社区会弹窗问你，同意一次就增加 1\u00a0条，30 天内有效。",
+      ],
+    },
+  }[what] ?? {
+    title: "增加微通知",
+    lines: ["每条微通知能让社区私信你一次，30 天内有效。"],
+  };
+  if (query.has("closed"))
+    return {
+      ...words,
+      status: "这个红包已经开放了，不用再通知。",
+      missing: 0,
+      enough: null,
+      ask: null,
+    };
+  return {
+    ...words,
+    status: missing ? `还差 ${missing} 条` : `已预留 ${kept} 条`,
+    missing,
+    enough: "够了，可以关掉这个窗口，回到红包站。",
+    ask: {
+      for: { kind: what } as MiniNoticeAsk["for"],
+      template: "message",
+      reason: words.title,
+      title: words.title,
+      button: missing ? "增加 1 条" : "再加 1 条",
+      done: "",
+      on: false,
+    },
+    practice: query.has("practice"),
+  };
+}
+let losing = Number(query.get("lose") ?? 0);
 const homeSamples = new Map<string, NonNullable<typeof sample>>();
 /**
  * `?real`: five 红包 taken, four of them 代码判定, all over; nothing in
@@ -659,19 +717,31 @@ function noticeRequest(
   options?: { query?: Record<string, string>; json?: unknown },
 ) {
   if (endpoint === "home") return home();
-  if (endpoint === "extras") return extras(options?.query?.place ?? "home");
+  const place = options?.query?.place ?? "home";
+  const answer = () =>
+    place === "notice"
+      ? { ...extras("home"), add: noticeAdd() }
+      : extras(place);
+  if (endpoint === "extras") return answer();
   if (endpoint === "permit") {
-    const input = options?.json as { expiresAt: number; for: { kind: string } };
+    if (losing > 0) {
+      losing -= 1;
+      throw Object.assign(new Error("Timed out"), { code: "TIMEOUT" });
+    }
+    const input = options?.json as {
+      expiresAt?: number;
+      for: { kind: string };
+    };
     permits.push({
       id: `p${permits.length + 1}`,
       state: "ready",
       reservedFor: input.for.kind === "any" ? null : input.for.kind,
       lastCode: null,
       createdAt: Date.now(),
-      expiresAt: input.expiresAt,
+      expiresAt: input.expiresAt ?? Date.now() + 30 * 86_400_000,
     });
     setFor.add(input.for.kind);
-    return extras(options?.query?.place ?? "home");
+    return answer();
   }
   if (endpoint !== "test") return null;
   const input = options?.json as MiniTestInput;
@@ -842,6 +912,8 @@ const sdk: MiniSdk = {
   notifications: {
     request: async (_template, { reason }) => {
       await wait(200);
+      const no = query.get("deny");
+      if (no) throw Object.assign(new Error("Refused"), { code: no });
       if (!window.confirm(`允许“红包”给你发一条通知？\n${reason}`))
         throw Object.assign(new Error("Cancelled"), {
           code: "USER_CANCELLED",

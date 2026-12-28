@@ -95,7 +95,7 @@ export type MiniSdk = {
     removeItem(key: string): Promise<null>;
   };
   /**
-   * 小程序通知 (docs/mini-app-design.md §11): asks the person, in an action
+   * 微通知 (docs/mini-app-design.md §11): asks the person, in an action
    * of theirs, for one message later. The released app only.
    */
   readonly notifications?: {

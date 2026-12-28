@@ -3,7 +3,9 @@ import type {
   MiniBoardPlace,
   MiniExtras,
   MiniNoticeAsk,
+  MiniPermitInput,
 } from "@hb/contracts";
+import { formatCount } from "@hb/contracts";
 import {
   keepPreviousData,
   useQuery,
@@ -16,13 +18,13 @@ import { MorphLabel } from "../../web/src/components/ui/morph-label";
 import { radius, Squircle } from "../../web/src/components/ui/squircle";
 import { cn } from "../../web/src/lib/cn";
 import { haptic } from "../../web/src/lib/haptics";
-import { keepPermit, readExtras } from "./api";
+import { HongbaoError, keepPermit, readExtras } from "./api";
 import { Block } from "./block";
 import { OpenLink } from "./open-link";
 import type { MiniSdk, NoticePermit } from "./sdk";
 
 // What 红包站 adds to a page of the app (docs/mini-app-design.md §11): 公告,
-// which may lead to 红包站, and 小程序通知 — each press asks the 社区 once
+// which may lead to 红包站, and 微通知 — each press asks the 社区 once
 // and gets one message's permit, which 红包站 keeps and later spends.
 
 export type ExtrasSource = {
@@ -91,35 +93,112 @@ export function askPermit(
   });
 }
 
-/** Gives a permit to 红包站, with the name a first-timer's account takes. */
-export async function handOver(
+/** The name a first-timer's account takes. */
+export async function forumName(sdk: MiniSdk) {
+  const user = await sdk.user.getCurrent().catch(() => null);
+  return user
+    ? { forumUser: { username: user.username, name: user.name } }
+    : {};
+}
+
+/** A permit as 红包站 takes it. */
+export const permitInput = async (
+  sdk: MiniSdk,
+  ask: Pick<MiniNoticeAsk, "template" | "for">,
+  permit: NoticePermit,
+): Promise<MiniPermitInput> => ({
+  template: ask.template,
+  token: permit.token,
+  deliveryUrl: permit.deliveryUrl,
+  expiresAt: permit.expiresAt,
+  for: ask.for,
+  ...(await forumName(sdk)),
+});
+
+/** Gives a permit to 红包站. */
+export const handOver = async (
   sdk: MiniSdk,
   place: MiniBoardPlace,
   id: string | null,
   ask: Pick<MiniNoticeAsk, "template" | "for">,
   permit: NoticePermit,
-) {
-  const user = await sdk.user.getCurrent().catch(() => null);
-  return keepPermit(sdk, place, id, {
-    template: ask.template,
-    token: permit.token,
-    deliveryUrl: permit.deliveryUrl,
-    expiresAt: permit.expiresAt,
-    for: ask.for,
-    ...(user
-      ? { forumUser: { username: user.username, name: user.name } }
-      : {}),
-  });
-}
+) => keepPermit(sdk, place, id, await permitInput(sdk, ask, permit));
 
 /** Refusals that trying again does not change. */
-const NOT_THIS_VERSION = "这个版本还不能申请通知，正式版才可以。";
+const NOT_THIS_VERSION = "这个版本还不能增加微通知，正式版才可以。";
 const REFUSED: Record<string, string> = {
   NOTIFICATIONS_DISABLED:
-    "你在社区里关掉了这个小程序的通知，重新打开后才能申请。",
+    "你在社区里关掉了这个小程序的通知，重新打开后才能增加。",
   NOTIFICATION_PERMISSION_DENIED: NOT_THIS_VERSION,
   PERMISSION_DENIED: NOT_THIS_VERSION,
+  USER_ACTIVATION_REQUIRED: "社区没有收到这次点击，请再按一次。",
 };
+
+/**
+ * One press, one 条: the 社区 asks them, then `keep` gives what it gave to
+ * 红包站. One that 红包站 did not get is kept here, and the next press gives
+ * it again: they agreed to it already, and are not asked twice.
+ */
+export function useAdd<T>(
+  sdk: MiniSdk,
+  ask: Pick<MiniNoticeAsk, "template" | "reason" | "for">,
+  keep: (permit: NoticePermit) => Promise<T>,
+  took: (next: T) => void,
+) {
+  const [phase, setPhase] = useState<"asking" | "keeping" | null>(null);
+  const [problem, setProblem] = useState<string | null>(null);
+  const [held, setHeld] = useState<NoticePermit | null>(null);
+  const press = async () => {
+    if (phase) return;
+    setProblem(null);
+    let permit = held;
+    if (!permit) {
+      setPhase("asking");
+      try {
+        // Nothing awaited before this: the 社区 takes it only in the press.
+        permit = await askPermit(sdk, ask);
+      } catch (error) {
+        setPhase(null);
+        // Their own no is an answer, not a problem.
+        const code = codeOf(error);
+        if (code !== "USER_CANCELLED")
+          setProblem(REFUSED[code] ?? "社区没有答应这次申请，请稍后再试一次。");
+        return;
+      }
+    }
+    setPhase("keeping");
+    try {
+      const next = await keep(permit);
+      setHeld(null);
+      haptic("light");
+      took(next);
+    } catch (error) {
+      // A no from 红包站 stands; anything else (no answer, busy) may go better next time.
+      const no =
+        error instanceof HongbaoError &&
+        [400, 403, 404, 409, 413].includes(error.status);
+      setHeld(no ? null : permit);
+      setProblem(error instanceof Error ? error.message : "没有存上。");
+    } finally {
+      setPhase(null);
+    }
+  };
+  return { phase, problem, held: held !== null, press };
+}
+
+/** The button's words, at each point of a press. */
+export const addLabel = (
+  phase: "asking" | "keeping" | null,
+  held: boolean,
+  button: string,
+) =>
+  phase === "asking"
+    ? "等你同意…"
+    : phase === "keeping"
+      ? "正在增加…"
+      : held
+        ? "再试一次"
+        : button;
 
 function Ask({
   sdk,
@@ -134,36 +213,15 @@ function Ask({
   id: string | null;
   ask: MiniNoticeAsk;
   took: (next: MiniExtras) => void;
-  /** In a block titled 小程序通知: no bell before each, a smaller button. */
+  /** In a block titled 微通知: no bell before each, a smaller button. */
   plain?: boolean;
 }) {
-  const [busy, setBusy] = useState(false);
-  const [problem, setProblem] = useState<string | null>(null);
-  const press = () => {
-    if (busy) return;
-    setBusy(true);
-    setProblem(null);
-    askPermit(sdk, ask)
-      .then(
-        (permit) =>
-          handOver(sdk, place, id, ask, permit).then((next) => {
-            haptic("light");
-            took(next);
-          }),
-        (error: unknown) => {
-          // Their own no is an answer, not a problem.
-          const code = codeOf(error);
-          if (code !== "USER_CANCELLED")
-            setProblem(
-              REFUSED[code] ?? "社区没有答应这次申请，请稍后再试一次。",
-            );
-        },
-      )
-      .catch((error: unknown) =>
-        setProblem(error instanceof Error ? error.message : "没有存上。"),
-      )
-      .finally(() => setBusy(false));
-  };
+  const { phase, problem, held, press } = useAdd(
+    sdk,
+    ask,
+    (permit) => handOver(sdk, place, id, ask, permit),
+    took,
+  );
   return (
     <div className="grid gap-1" data-hb-part="notice-ask">
       <div className="flex min-h-9 items-center gap-2.5">
@@ -184,10 +242,10 @@ function Ask({
           <Button
             variant="secondary"
             size={plain ? "xs" : "sm"}
-            aria-disabled={busy || undefined}
-            onClick={press}
+            aria-disabled={phase !== null || undefined}
+            onClick={() => void press()}
           >
-            <MorphLabel>{busy ? "请稍等…" : ask.button}</MorphLabel>
+            <MorphLabel>{addLabel(phase, held, ask.button)}</MorphLabel>
           </Button>
         )}
       </div>
@@ -201,7 +259,7 @@ function Ask({
 }
 
 /**
- * What can be told to them about this 红包. Nothing while 小程序通知 is off
+ * What can be told to them about this 红包. Nothing while 微通知 is off
  * or the 社区 has none.
  */
 export function Notices({
@@ -252,9 +310,11 @@ export function HomeNotices({
   if (!notices?.asks.length || !canAsk(sdk)) return null;
   return (
     <Block
-      title="小程序通知"
+      title="微通知"
       aside={
-        <span className="text-xs text-ink-3">还能收 {notices.ready} 条</span>
+        <span className="text-xs text-ink-3">
+          共 {formatCount(notices.ready)} 条
+        </span>
       }
     >
       <div className="grid gap-1">
@@ -271,7 +331,7 @@ export function HomeNotices({
         ))}
       </div>
       <p className="text-xs text-ink-3">
-        每同意一次，30 天内能收到一条社区私信。
+        每条微通知能让社区私信你一次，30 天内有效。
       </p>
     </Block>
   );
@@ -321,7 +381,7 @@ export function Board({
   sdk: MiniSdk;
   items: MiniBoardItem[] | undefined;
   /**
-   * Under a 红包: grey as 小程序通知, not a 附言's gold, as these are 红包站's
+   * Under a 红包: grey as 微通知, not a 附言's gold, as these are 红包站's
    * words and not the sender's.
    */
   quiet?: boolean;

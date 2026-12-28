@@ -42,11 +42,11 @@ import { MyTips, useTipsHome } from "./tips";
 
 // The app's own page (docs/mini-app-design.md §12): on a wide frame a main
 // column, what can be claimed now and what one claimed, and beside it a
-// narrow one, 发红包, 我的打赏 and 小程序通知; else one column, 发红包 first.
+// narrow one, 发红包, 我的打赏 and 微通知; else one column, 发红包 first.
 // Each list is a short one, its whole on 红包站; a 红包 in it opens here.
 //
 // Only what is above can move what is below as it comes in: 发红包 is first
-// and there from the first frame, 小程序通知 (there or not) is last, and 公告
+// and there from the first frame, 微通知 (there or not) is last, and 公告
 // comes with the lists under it.
 //
 // It stays while a page opened from it is over it (stage.tsx): its parts come
@@ -466,7 +466,7 @@ export function Home({
             className="text-xs font-normal text-ink-3"
             onClick={onTest}
           >
-            通知测试页（只有站长能看到）
+            微通知测试页（只有站长能看到）
           </Button>
         )}
       </footer>

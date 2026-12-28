@@ -88,6 +88,7 @@ import { MAINTENANCE } from "../../web/src/lib/maintenance";
 import { inspectPassword } from "../../web/src/lib/password-rules";
 import { useRosterList } from "../../web/src/lib/roster";
 import { askSelfClaim } from "../../web/src/lib/self-claim";
+import type { NoticeFor } from "./api";
 import {
   claimHongbao,
   HongbaoError,
@@ -100,6 +101,7 @@ import { SiteMark } from "./block";
 import { Board, Notices, useExtras } from "./extras";
 import { Home } from "./home";
 import { withPushed } from "./live-merge";
+import { NoticePage } from "./notice-page";
 import { PointsCopyContext } from "./off-site/points";
 import { OwnLineContext } from "./off-site/use-payment-line";
 import { OpenLink, openOnSite, siteLink, sitePath } from "./open-link";
@@ -706,7 +708,7 @@ function Page({
     };
   }, [opensAt, live, read]);
 
-  // 公告 and 小程序通知 for it: again once they signed up. Not as it opens:
+  // 公告 and 微通知 for it: again once they signed up. Not as it opens:
   // everyone waiting would ask at once, just as they claim.
   const registered = Boolean(data?.participation.registration);
   // Their result (lib/claims.ts): the push that brings a draw's closes the
@@ -1159,6 +1161,15 @@ function SignInToSend() {
   );
 }
 
+/** The same, opened straight to 增加微通知 (`?page=notice`). */
+function SignInToAdd() {
+  return (
+    <Notice title="登录社区后就能增加微通知。">
+      没登录时，社区不让小程序连到红包站。登录以后，刷新这一页就能增加。
+    </Notice>
+  );
+}
+
 type Props = {
   sdk: MiniSdk;
   /** The 红包 the forum link names (`?hb=`), if any. */
@@ -1167,6 +1178,8 @@ type Props = {
   tip: string | null;
   /** 通知测试页 (`?page=test`) or 发红包 (`?page=send`), opened at once. */
   page: "test" | "send" | null;
+  /** 增加微通知 (`?page=notice`), opened at once, and what for. */
+  notice: NoticeFor | null;
   reduced: boolean;
 };
 const PropsContext = createContext<Props | null>(null);
@@ -1176,6 +1189,7 @@ type Place =
   | { to: "home" }
   | { to: "test" }
   | { to: "send" }
+  | { to: "notice"; target: NoticeFor }
   | { to: "tip"; code: string }
   /** `sent`: just sent here; its 小程序代码 is one step back. */
   | { to: "hongbao"; id: string; sent?: boolean };
@@ -1186,7 +1200,12 @@ const isHome = (place: Place) => place.to === "home";
 
 function Root() {
   const props = useContext(PropsContext);
-  const stage = useStage<Place>({ to: props?.page ?? "home" }, home);
+  const stage = useStage<Place>(
+    props?.notice
+      ? { to: "notice", target: props.notice }
+      : { to: props?.page ?? "home" },
+    home,
+  );
   const { open, back } = stage;
   // One's 红包 went out, on 发红包 or after leaving it: the home reads its
   // lists again.
@@ -1211,7 +1230,7 @@ function Root() {
   if (!props) return null;
   const { sdk, reduced } = props;
   if (props.tip) return <TipScreen sdk={sdk} code={props.tip} />;
-  if (props.id)
+  if (props.id && !props.notice)
     return (
       <Sheet>
         <Page sdk={sdk} id={props.id} reduced={reduced} />
@@ -1232,6 +1251,15 @@ function Root() {
         );
       case "test":
         return <TestPage sdk={sdk} onBack={back} />;
+      case "notice":
+        return (
+          <NoticePage
+            sdk={sdk}
+            target={place.target}
+            guest={<SignInToAdd />}
+            onBack={back}
+          />
+        );
       case "tip":
         return <CardPage sdk={sdk} code={place.code} onBack={back} />;
       case "send":
@@ -1302,6 +1330,7 @@ export function App({
   id,
   tip,
   page,
+  notice,
   mode,
   reduced,
   router,
@@ -1311,8 +1340,8 @@ export function App({
 }) {
   const info = useFrameInfo();
   const props = useMemo(
-    () => ({ sdk, id, tip, page, reduced }),
-    [sdk, id, tip, page, reduced],
+    () => ({ sdk, id, tip, page, notice, reduced }),
+    [sdk, id, tip, page, notice, reduced],
   );
   const [avatars] = useState(() => forumAvatars(sdk));
   // The 名单's lists (lib/roster.ts), read through the forum.

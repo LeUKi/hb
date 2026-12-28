@@ -10,6 +10,7 @@ import type {
   MiniHopInput,
   MiniLiveMessage,
   MiniPermitInput,
+  MiniPracticeInput,
   MiniRosterKind,
   MiniRosterPage,
   MiniSendInput,
@@ -23,6 +24,11 @@ import type {
   TipCardView,
   TipList,
   TipResult,
+} from "@hb/contracts";
+import {
+  MINI_NOTICE_COUNT_PARAM,
+  MINI_NOTICE_FOR_PARAM,
+  MINI_NOTICE_PAGE,
 } from "@hb/contracts";
 import { useEffect, useRef } from "react";
 import type { MiniSdk, MiniSocket } from "./sdk";
@@ -136,7 +142,7 @@ export const readRoster = (
 /** The app's own page: what they took part in, 红包广场 (§12). */
 export const readHome = (sdk: MiniSdk) => call<MiniHome>(sdk, "home", {});
 
-/** What 红包站 adds to a page: 公告, and 小程序通知 it can offer (§11). */
+/** What 红包站 adds to a page: 公告, and 微通知 it can offer (§11). */
 const at = (place: MiniBoardPlace, id: string | null) => ({
   place,
   ...(id ? { id } : {}),
@@ -153,6 +159,29 @@ export const keepPermit = (
   id: string | null,
   input: MiniPermitInput,
 ) => call<MiniExtras>(sdk, "permit", { query: at(place, id), json: input });
+
+/**
+ * 增加微通知 (§15): what for, as the address had it. 红包站 alone reads it,
+ * so what it comes to know later needs no new version of the app.
+ */
+export type NoticeFor = {
+  what: string;
+  id: string | null;
+  count: string | null;
+};
+const noticeAt = ({ what, id, count }: NoticeFor) => ({
+  place: MINI_NOTICE_PAGE,
+  [MINI_NOTICE_FOR_PARAM]: what,
+  ...(id ? { id } : {}),
+  ...(count ? { [MINI_NOTICE_COUNT_PARAM]: count } : {}),
+});
+export const readNotice = (sdk: MiniSdk, target: NoticeFor) =>
+  call<MiniExtras>(sdk, "extras", { query: noticeAt(target) });
+export const addNotice = (
+  sdk: MiniSdk,
+  target: NoticeFor,
+  input: MiniPermitInput | MiniPracticeInput,
+) => call<MiniExtras>(sdk, "permit", { query: noticeAt(target), json: input });
 
 export const askTest = (sdk: MiniSdk, input: MiniTestInput) =>
   call<MiniTestView>(sdk, "test", { json: input });

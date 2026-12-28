@@ -10,6 +10,15 @@ import { z } from "zod";
 export const MINI_NOTICE_VERSION = "0.3.0";
 /** Launch parameter: `?page=test` is 测试页, for the 站长 alone. */
 export const MINI_APP_PAGE_PARAM = "page";
+/**
+ * `?page=notice&for=square|any`, or `&for=opening|draw&hb=<红包>`: 增加微通知
+ * for one thing (docs/mini-app-design.md §15). `n`: how many they want set
+ * aside for it in all. No words in the address: a made-up link says nothing
+ * in 红包站's name.
+ */
+export const MINI_NOTICE_PAGE = "notice";
+export const MINI_NOTICE_FOR_PARAM = "for";
+export const MINI_NOTICE_COUNT_PARAM = "n";
 /** The manifest's template: a title and a text, whatever they say. */
 export const MINI_NOTICE_TEMPLATE = "message";
 /** Permits one person may have waiting at once. */
@@ -117,6 +126,32 @@ export type MiniBoardItem = {
   button: { label: string; to: string } | null;
 };
 
+/** 增加微通知's page, for one thing, in 红包站's words. */
+export type MiniNoticeAdd = {
+  title: string;
+  /** Why to add some, and how they are used. */
+  lines: string[];
+  /** How it stands, “还差 1 条”; or why none can be added. */
+  status: string;
+  /** 还差几条; 0: enough. */
+  missing: number;
+  /** Said once there are enough. */
+  enough: string | null;
+  /** Null: none can be added, as `status` says. */
+  ask: MiniNoticeAsk | null;
+  /**
+   * Stage: the 社区 gives a sandbox build no permits, so none is asked for
+   * and MiniPracticeInput is posted in its place.
+   */
+  practice?: boolean;
+};
+/** POST /api/mini/permit on Stage: 1 条 to practise with, never sent. */
+export type MiniPracticeInput = {
+  practice: true;
+  for: MiniPermitFor;
+  forumUser?: { username: string; name: string };
+};
+
 /**
  * GET /api/mini/extras?place=&id=: what 红包站 has to add to the page the
  * app shows (its home, or a 红包 by id), read once beside it. Not beside a
@@ -130,6 +165,8 @@ export type MiniExtras = {
   send: boolean;
   /** 测试页 is theirs to open. */
   tester: boolean;
+  /** `place=notice` alone; null while 微通知 is off. */
+  add?: MiniNoticeAdd | null;
 };
 
 const versionText = z

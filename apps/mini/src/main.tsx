@@ -2,6 +2,9 @@ import {
   MINI_APP_HONGBAO_PARAM,
   MINI_APP_PAGE_PARAM,
   MINI_APP_TIP_PARAM,
+  MINI_NOTICE_COUNT_PARAM,
+  MINI_NOTICE_FOR_PARAM,
+  MINI_NOTICE_PAGE,
 } from "@hb/contracts";
 import { flushSync } from "react-dom";
 import { createRoot } from "react-dom/client";
@@ -86,9 +89,17 @@ async function start() {
     // 打赏 (docs/tip-design.md §7): `?tip=<卡号>` names a 打赏卡.
     const tip = launch?.query[MINI_APP_TIP_PARAM]?.[0]?.trim() || null;
     // 通知测试页 (docs/mini-app-design.md §11): `?page=test`; 发红包 (§13):
-    // `?page=send`.
+    // `?page=send`; 增加微通知 (§15): `?page=notice&for=`, of the 红包 `hb`.
     const named = launch?.query[MINI_APP_PAGE_PARAM]?.[0];
     const page = named === "test" || named === "send" ? named : null;
+    const notice =
+      named === MINI_NOTICE_PAGE
+        ? {
+            what: launch?.query[MINI_NOTICE_FOR_PARAM]?.[0]?.trim() || "any",
+            id,
+            count: launch?.query[MINI_NOTICE_COUNT_PARAM]?.[0]?.trim() || null,
+          }
+        : null;
     // The site's parts read a router: one page in memory, loaded before
     // the first render so that render has it.
     const router = createMiniRouter();
@@ -113,6 +124,7 @@ async function start() {
           id={id}
           tip={tip}
           page={page}
+          notice={notice}
           mode={next.mode}
           reduced={next.reducedMotion}
           router={router}

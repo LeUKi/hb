@@ -16,7 +16,7 @@ import type { MiniSdk } from "./sdk";
 
 type Try = { id: number; text: string; good: boolean };
 
-const ASK = { template: MINI_NOTICE_TEMPLATE, reason: "测试小程序通知" };
+const ASK = { template: MINI_NOTICE_TEMPLATE, reason: "测试微通知" };
 const time = (at: number) =>
   new Date(at).toLocaleString("zh-CN", {
     month: "numeric",
