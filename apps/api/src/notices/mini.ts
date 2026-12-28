@@ -702,10 +702,16 @@ const LINK_OR_BRACKET =
 
 /**
  * Half-width brackets made full-width: the 社区 takes what is in them for a
- * formula, and shows it broken. Links stay as they are.
+ * formula, and shows it broken. Links stay as they are, but for [ ] in one:
+ * escaped, so it cannot be written as another link's words, naming a place
+ * it does not lead to.
  */
 export const wideBrackets = (text: string) =>
-  text.replace(LINK_OR_BRACKET, (found) => WIDE[found] ?? found);
+  text.replace(
+    LINK_OR_BRACKET,
+    (found) =>
+      WIDE[found] ?? found.replaceAll("[", "%5B").replaceAll("]", "%5D"),
+  );
 
 /** The words as the template takes them, and how many are left after this one. */
 async function payloadOf(env: ApiBindings, mini: MiniText, permit: Permit) {
@@ -1059,6 +1065,12 @@ export async function endSquareWaits(env: ApiBindings, now: number) {
 }
 
 /**
+ * How many kept for 判定器 go back at a time: a 红包 may have had 500 people
+ * set aside 20 each, and they may want them for the next one.
+ */
+const JUDGE_SWEEP = 5_000;
+
+/**
  * Permits a month past their time go. One held for a notice that ended
  * another way is let go of, unless it may have gone. One kept for what will
  * not come any more (its 红包 was deleted, not timed again, or put off until
@@ -1119,7 +1131,7 @@ export async function sweepPermits(env: ApiBindings, now: number) {
           AND NOT EXISTS(SELECT 1 FROM notifications n
             WHERE n.dedupe_key>=p.reserved_for||':'||p.user_id||':' AND n.dedupe_key<p.reserved_for||':'||p.user_id||';'
               AND n.status='queued')
-        LIMIT 500)`,
+        LIMIT ${JUDGE_SWEEP})`,
     ).bind(now),
     env.DB.prepare(
       `UPDATE mini_permits SET reserved_for='any',notice_id=NULL,updated_at=?1 WHERE id IN (

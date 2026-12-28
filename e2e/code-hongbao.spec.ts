@@ -1282,31 +1282,37 @@ test.describe("代码判定红包", () => {
     await expect(dialog.getByText("答案-1", { exact: true })).toBeVisible();
   });
 
-  test("封票（judge-wake §5）：红包页说一次连红包作者也看不到，指令框的提交规则和我的记录跟着改；结束后都照旧", async ({
+  test("封票（judge-wake §5）：红包页说一次不给红包作者看，指令框的提交规则和我的记录跟着改；结束后都照旧", async ({
     page,
   }) => {
     await mockSession(page, viewer);
     const state = await mockCodeHongbao(page, rejected(2));
-    state.judge = { ...state.judge, protocol: 5, sealed: true };
+    // Its code is out all along (一直公开): only the seed says it is over.
+    state.judge = {
+      ...state.judge,
+      protocol: 5,
+      sealed: true,
+      code: judgeCode,
+    };
     await mockLive(page);
     await openApp(page, path);
     const said = page.getByText(
-      "封票：红包结束前，连红包作者也看不到大家提交了什么。",
+      "封票：红包结束前，红包站不给红包作者看大家提交了什么。",
     );
     await expect(said).toHaveCount(1);
     await expect(said).toBeVisible();
     const mine = page.locator("[data-hb-part=my-judgments]");
-    await expect(mine.getByText("结束前只有你看得到")).toBeVisible();
+    await expect(mine.getByText("结束前不给红包作者看")).toBeVisible();
     await seal(page).click();
     await expect(
       page.locator("search").getByRole("button", { name: "提交规则" }),
     ).toHaveAccessibleDescription(
-      "原样提交：区分大小写，符号都算，首尾空格会去掉。这个红包封票：结束前，你提交了什么、判定器怎么回复，连红包作者也看不到。",
+      "原样提交：区分大小写，符号都算，首尾空格会去掉。这个红包封票：结束前，红包站不给红包作者看你提交了什么、判定器怎么回复。",
     );
     await page.keyboard.press("Escape");
 
     state.activity = { ...state.activity, status: "ended" };
-    state.judge = { ...state.judge, code: judgeCode, seed };
+    state.judge = { ...state.judge, seed };
     await openApp(page, path);
     await expect(mine.getByText("你和红包作者看得到")).toBeVisible();
     await expect(said).toHaveCount(0);

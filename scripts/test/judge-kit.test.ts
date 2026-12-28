@@ -2460,7 +2460,7 @@ export const judge = () => ({});`,
 
     const guess = await run(checkCommand, { dir: example });
     expect(guess.lines).toContain(
-      "✓ 封票：红包结束前，连红包作者也看不到大家提交了什么",
+      "✓ 封票：红包结束前，红包站不给红包作者看大家提交了什么",
     );
     expect(guess.lines).toContainEqual(
       expect.stringMatching(/^ {2}最慢一次到点执行 \d+ 毫秒$/),

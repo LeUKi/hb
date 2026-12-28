@@ -85,7 +85,7 @@ ${approachLines}
 - 到点执行（可选，分轮、到点揭晓的玩法）：导出 wake({ state, params, now, hongbao, players }, tools)，到了定好的时间网站跑一次，没有人提交也跑。时间由 setup 或上一次 wake 返回的 wakeAt（毫秒）定，不写就没有下一次；最早 1 分钟后，最晚截止前 1 分钟。players 是判定过、还没结算的人，每人 { id, username, pending, state }，state 是他的 player.state：各人选了什么连同第几轮放在那里，别堆进共用的 state。返回 { state, view, others, wakeAt, notices, reveal, end }，都可以不写；others 每项 { id, add, message, notify }，只能写 players 里的人，最多 ${LIMITS.wakeOthers} 项，message 最多 ${LIMITS.wakeMessageCharacters} 个字。CPU 最多 200 毫秒，不能联网；抛错、返回不对，红包马上暂停领取。
 - 微通知：wake 的 others 里写 notify: true，就把 message 用社区私信发给他，用掉他给这个红包预留的 1 条。setup、wake 返回的 notices（0–${LIMITS.notices}）是新来的人要先预留几条，条数不够的人参加不了：还会通知几次就写几条，能少就少。
 - 先公开几行：setup、wake 返回 reveal: { rounds: 2 }，revealAtEnd 的表格或列表 rounds 现在就公开前 2 行，只能越来越多。每一轮的题目、背景故事用它，别抄进 view；附带网页从 hb.ready() 的 hongbao.params.rounds 读。
-- 封票：meta 里写 sealed: true，红包结束以前连红包作者也看不到大家提交了什么；这时不能联网，meta.page 要写死网址，谁选了什么也别写进 view 和 announce。
+- 封票：meta 里写 sealed: true，红包结束以前，红包站不给红包作者看大家提交了什么；这时不能联网，meta.page 要写死网址，谁选了什么也别写进 view 和 announce。
 - 每次判定可能在不同的沙箱里，不要靠全局变量记东西；要记的放进 state。
 - 能用：Web 标准（完整的 crypto、Intl、TextEncoder、URL、atob、btoa 等）。Node 模块只能在文件开头静态 import，必须带 node: 前缀：${MODULES.join("、")}。
 - 不能用：别的 Node 模块、npm 包、import 别的文件、动态 import()、require、caches。console 的输出线上丢弃。
@@ -966,7 +966,7 @@ export function judge(submission, tools) {
             },
             {
               name: "meta.sealed",
-              note: "封票：meta 里写 sealed: true，红包结束以前连红包作者也看不到大家提交了什么，他自己也能下场。这时不能联网，meta.page 要写死网址；谁选了什么，代码也别写进 view 和 announce",
+              note: "封票：meta 里写 sealed: true，红包结束以前，红包站不给红包作者看大家提交了什么，他自己也能下场。这时不能联网，meta.page 要写死网址；谁选了什么，代码也别写进 view 和 announce",
             },
             {
               name: "测试",

@@ -775,7 +775,7 @@ function ContentList({
           {stats.data?.pages[0]?.sealed ? (
             <EmptyNote
               title="封票，结束后才看得到"
-              text="红包结束前，提交的内容不给任何人看。"
+              text="红包结束前，红包站不给你看大家提交了什么。"
             />
           ) : rows.length === 0 ? (
             <EmptyNote title="还没有人提交" />

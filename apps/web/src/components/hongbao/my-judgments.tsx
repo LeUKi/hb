@@ -462,7 +462,7 @@ function Privacy({ activityId }: { activityId: string }) {
   return (
     <span className="shrink-0 text-xs text-ink-3">
       {activity && sealedNow(activity)
-        ? "结束前只有你看得到"
+        ? "结束前不给红包作者看"
         : "你和红包作者看得到"}
     </span>
   );

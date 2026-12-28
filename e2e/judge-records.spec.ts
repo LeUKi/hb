@@ -780,7 +780,7 @@ test.describe("判定记录", () => {
     await expect(rows.nth(1)).not.toContainText("封票");
     await page.getByRole("button", { name: "按内容" }).click();
     await expect(
-      page.getByText("红包结束前，提交的内容不给任何人看。"),
+      page.getByText("红包结束前，红包站不给你看大家提交了什么。"),
     ).toBeVisible();
     await expect(page.getByText("还没有人提交")).toHaveCount(0);
   });

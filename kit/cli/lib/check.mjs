@@ -265,7 +265,7 @@ export async function checkCommand({ dir, print = console.log }) {
         // 封票 (docs/judge-wake-design.md §5): fixed as it opens.
         if (declared.meta?.sealed)
           print(
-            row(true, "封票：红包结束前，连红包作者也看不到大家提交了什么"),
+            row(true, "封票：红包结束前，红包站不给红包作者看大家提交了什么"),
           );
         shareRules = ["count", "minEach"].filter(
           (key) => declared.hongbao?.[key] !== undefined,

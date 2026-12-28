@@ -357,7 +357,7 @@ export function CodeEntry({
       <Reveal show={sealed}>
         <p className="flex items-start gap-1.5 px-3.5 pt-2 text-xs text-ink-3">
           <Lock className="mt-0.5 size-3.5 shrink-0" aria-hidden="true" />
-          封票：红包结束前，连红包作者也看不到大家提交了什么。
+          封票：红包结束前，红包站不给红包作者看大家提交了什么。
         </p>
       </Reveal>
     </section>
