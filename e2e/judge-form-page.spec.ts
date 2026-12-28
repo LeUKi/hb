@@ -406,7 +406,7 @@ test("两边是同一份：网页拿到普通表单里的值和前面填的金�
   await expect(inside(page).getByText("奖池 5 🐟")).toBeVisible();
   // None of the site's own fields beside it; what is not filled is said.
   await expect(page.locator("#hb-param-question")).toHaveCount(0);
-  const left = page.getByText("还有 1 处没填好。第一处：请填写题目");
+  const left = page.getByText("还没填好：请填写题目");
   await expect(left).toBeVisible();
 
   // Typed in the page, letter by letter.
@@ -467,7 +467,7 @@ test("前面改了金额，网页拿到新的；下一步拦住时停在网页�
   await toFill(page);
   await shownFrame(page);
   await next(page).click();
-  const left = page.getByText("还有 1 处没填好。第一处：请填写题目");
+  const left = page.getByText("还没填好：请填写题目");
   await expect(left).toHaveClass(/text-danger/);
   await expect(page.locator("#hb-params-page")).toBeFocused();
   await expect(page.locator("#hb-title")).toHaveCount(0);
@@ -502,7 +502,7 @@ test("hb.on(form)：选项带出来的、check() 后来说的会告诉网页，�
   await expect
     .poll(async () => (await told()).at(-1)?.problems)
     .toEqual([{ key: "tries", message: tooFew }]);
-  await expect(page.getByText(`第一处（每人几次）：${tooFew}`)).toBeVisible();
+  await expect(page.getByText(`还没填好（每人几次）：${tooFew}`)).toBeVisible();
   // Set along with it, that one stands.
   await setParams(frame, { level: "easy" });
   await setParams(frame, { level: "hard", bonus: 300 });
@@ -693,9 +693,7 @@ test("第一处写明是哪一项；结束后才公开的，问的时候和网�
   const frame = await shownFrame(page);
   await expect(known).toBeVisible();
   await setParams(frame, { answers: ["", "a"] });
-  await expect(
-    page.getByText("还有 1 处没填好。第一处（答案）：第 1 项是空的"),
-  ).toBeVisible();
+  await expect(page.getByText("还没填好（答案）：第 1 项是空的")).toBeVisible();
 });
 
 test("一下子改很多次：都收下，留最后写的，网站照样能点；多得不像话的才不收", async ({
@@ -1142,7 +1140,7 @@ test.describe("手指点", () => {
     // Not filled as the site knew it, till that press.
     await inside(page).locator("#question").fill("");
     await inside(page).locator("#bonus").tap();
-    await expect(page.getByText("第一处：请填写题目")).toBeVisible();
+    await expect(page.getByText("还没填好：请填写题目")).toBeVisible();
     await type(page, "这次走得掉？");
     await next(page).tap();
     await expect(page.locator("#hb-title")).toBeVisible();

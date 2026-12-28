@@ -37,7 +37,7 @@ const ANSWER_MS = 12_000;
 
 /**
  * As tall as a phone's screen between its bars, but for its own bar and the
- * line under it (还有几处没填好), so both show with it and the step around
+ * line under it (还没填好：…), so both show with it and the step around
  * still scrolls; no taller than a form needs on a desk.
  */
 const HEIGHT = "h-[clamp(22rem,calc(100svh-17rem),46rem)]";
@@ -205,12 +205,13 @@ export function ParamsPage({
           </Swap>
         </section>
       </Squircle>
-      {/* Its own fields say what is wrong as it likes; this always does. */}
+      {/* Its own fields say what is wrong as it likes; this always does. How
+          many is left to the page: a table is one here, and many cells there. */}
       <Reveal show={first !== undefined}>
         <p
           className={cn("px-1 text-sm", checked ? "text-danger" : "text-ink-2")}
         >
-          还有 {form.problems.length} 处没填好。第一处{which}：{first?.message}
+          还没填好{which}：{first?.message}
         </p>
       </Reveal>
       {hidden && accepted && (
