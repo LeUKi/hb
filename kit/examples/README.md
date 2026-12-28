@@ -15,6 +15,10 @@
 
 想在本地改一个：把它的 `judge.js` 和 `tests.json` 复制到开发包根目录（换掉原来的），再把 `judge.js` 里的 `import("../../judge")` 改成 `import("./judge")`（只影响编辑器里的类型提示）。参数怎么写见 `AGENTS.md` 的“参数”。
 
+## 到点执行的例子
+
+`timed-guess`（限时竞猜）：每轮押大小，到点掷骰子揭晓，押中的平分这一轮的奖金，用微通知告诉每个人结果、叫他回来押下一轮；几轮、一轮几分钟是参数，封票（结束前连红包作者也看不到谁押了什么）。`setup`、`judge`、`wake` 怎么分工，测试里怎么写到点执行的一步，都在里面。
+
 ## 带附带网页的例子
 
 判定器加一个网页（`page/index.html`），网页通过红包站的 SDK 读公开数据、替人提交。在开发包根目录运行 `npm run page -- examples/number-bomb`（或 `examples/scratch-card`），在本地的模拟器里看效果（宽屏、手机、多人三种布局）；`npm run page -- examples/number-bomb --shot` 不开窗口，截宽屏和手机五张图到 `shots/`，列出网页报错，给 AI 用。

@@ -5,7 +5,8 @@
 // only what matters to it; everything else takes the defaults below. From
 // protocol 5 (docs/multi-prize-design.md §6) a 红包 has no shares: a test
 // writes the pool, the people already playing (`players`) and expects
-// what each add, settle and own state came to.
+// what each add, settle and own state came to. A step may be a wake()
+// (docs/judge-wake-design.md §8), and a test may start from setup().
 import { sha256Text } from "./hash.mjs";
 import { defaultCount } from "./money.mjs";
 import { NETWORK_LIMITS, NETWORK_METHODS } from "./network.mjs";
@@ -16,13 +17,16 @@ import {
   raiseScenario,
   startScenario,
   unitFieldsOf,
+  wakeNext,
 } from "./scenario.mjs";
+import { setupSeed } from "./seeds.mjs";
 import {
   LEDGER_PROTOCOL,
   LIMITS,
   LINK,
   nestsDeeper,
   ownProblem,
+  wakeTime,
 } from "./verdict.mjs";
 
 /** A link parameter as a test writes it: null when none (or null) is fine. */
@@ -100,6 +104,10 @@ const toMs = (value) =>
     : typeof value === "number"
       ? value
       : Date.parse(value);
+
+/** A time as tests.json may write it, in 北京时间: a difference is read, then pasted. */
+export const timeText = (ms) =>
+  `${new Date(ms + 8 * HOUR).toISOString().slice(0, ms % 1000 === 0 ? 19 : 23)}+08:00`;
 
 /**
  * One object of tests.json or simulate.json that may have `param`: written
@@ -480,34 +488,75 @@ function ledgerExpectProblem(expect) {
     const param = linkProblem(value.param, `expect.${name}.`);
     if (param) return param;
   }
-  if (expect.people !== undefined) {
-    if (!isObject(expect.people))
-      return 'expect.people 要是一个对象：名字对应这个人判定后的样子，比如 { "小明": { "pending": 50 } }';
-    for (const [name, part] of Object.entries(expect.people)) {
-      const where = `expect.people 里的“${name}”`;
-      if (!isObject(part)) return `${where}要是一个对象`;
-      const more = only(
-        part,
-        [
-          "pending",
-          "settled",
-          "state",
-          "stateIncludes",
-          "view",
-          "viewIncludes",
-          "param",
-          "message",
-        ],
-        where,
-      );
-      if (more) return more;
-      if (part.message !== undefined && typeof part.message !== "string")
-        return `${where}的 message 要是字符串`;
-      const problem = partProblem(part, `${where}的 `);
-      if (problem) return problem;
-    }
+  return peopleProblem(expect.people) ?? sharedExpectProblem(expect);
+}
+
+/** expect.people: each one's part after it; `more` are keys only a wake()'s has. */
+function peopleProblem(people, more = []) {
+  if (people === undefined) return null;
+  if (!isObject(people))
+    return 'expect.people 要是一个对象：名字对应这个人判定后的样子，比如 { "小明": { "pending": 50 } }';
+  for (const [name, part] of Object.entries(people)) {
+    const where = `expect.people 里的“${name}”`;
+    if (!isObject(part)) return `${where}要是一个对象`;
+    const extra = only(
+      part,
+      [
+        "pending",
+        "settled",
+        "state",
+        "stateIncludes",
+        "view",
+        "viewIncludes",
+        "param",
+        "message",
+        ...more,
+      ],
+      where,
+    );
+    if (extra) return extra;
+    if (part.message !== undefined && typeof part.message !== "string")
+      return `${where}的 message 要是字符串`;
+    if (part.notify !== undefined && typeof part.notify !== "boolean")
+      return `${where}的 notify 要是 true 或 false`;
+    const problem = partProblem(part, `${where}的 `);
+    if (problem) return problem;
   }
-  return sharedExpectProblem(expect);
+  return null;
+}
+
+/** A wake()'s expect (docs/judge-wake-design.md §8; judge.d.ts WakeExpect). */
+function wakeExpectProblem(expect) {
+  if (!isObject(expect)) return "要有 expect";
+  const extra = only(
+    expect,
+    [
+      "state",
+      "stateIncludes",
+      "view",
+      "viewIncludes",
+      "end",
+      "wakeAt",
+      "notices",
+      "people",
+    ],
+    "到点执行的 expect 里",
+  );
+  if (extra) return extra;
+  if (expect.wakeAt !== undefined && expect.wakeAt !== null) {
+    const time = timeProblem(expect.wakeAt, "expect.wakeAt");
+    if (time) return `${time}；没有下一次写 null`;
+  }
+  if (
+    expect.notices !== undefined &&
+    (!isWhole(expect.notices) ||
+      expect.notices < 0 ||
+      expect.notices > LIMITS.notices)
+  )
+    return `expect.notices 要是 0–${LIMITS.notices} 的整数`;
+  return (
+    peopleProblem(expect.people, ["notify"]) ?? sharedExpectProblem(expect)
+  );
 }
 
 /** expect, one test's or one step's. */
@@ -590,8 +639,30 @@ function sharedExpectProblem(expect) {
   return null;
 }
 
+const raiseProblem = (raise) =>
+  raise !== undefined && (!isWhole(raise) || raise < 1)
+    ? "raise 要是正整数（分）"
+    : null;
+
+/** A step that is a wake() (docs/judge-wake-design.md §8). */
+function wakeStepProblem(step) {
+  if (step.wake !== true) return "wake 要是 true";
+  const given = ["who", "input", "level", "param", "link", "fetch"].filter(
+    (key) => Object.hasOwn(step, key),
+  );
+  if (given.length > 0)
+    return `到点执行没有提交的人，也不能联网：不写 ${given.join("、")}`;
+  return (
+    only(step, ["wake", "at", "raise", "expect"], "") ??
+    timeProblem(step.at, "at") ??
+    raiseProblem(step.raise) ??
+    wakeExpectProblem(step.expect)
+  );
+}
+
 function stepProblem(step, protocol) {
   if (!isObject(step)) return "要是一个对象";
+  if (isWakeStep(step, protocol)) return wakeStepProblem(step);
   const extra = only(
     step,
     [
@@ -615,9 +686,7 @@ function stepProblem(step, protocol) {
       ? "level 要是 0–4 或 null"
       : null) ??
     timeProblem(step.at, "at") ??
-    (step.raise !== undefined && (!isWhole(step.raise) || step.raise < 1)
-      ? "raise 要是正整数（分）"
-      : null) ??
+    raiseProblem(step.raise) ??
     (step.param === null ? "param 不写就是没有，不用写 null" : null) ??
     linkProblem(step.param, "") ??
     fetchProblem(step.fetch) ??
@@ -625,10 +694,31 @@ function stepProblem(step, protocol) {
   );
 }
 
+const isWakeStep = (step, protocol) =>
+  protocol >= LEDGER_PROTOCOL && isObject(step) && Object.hasOwn(step, "wake");
+
 const named = (value, key) =>
   isObject(value) && typeof value[key] === "string" && value[key].trim()
     ? `（${value[key]}）`
     : "";
+
+/** What says where a 红包 stands, never written with setup: true. */
+const BEFORE = ["state", "wakeAt", "claims", "players"];
+
+/** setup: true, or a waiting wake() (docs/judge-wake-design.md §8). */
+function startProblem(test) {
+  if (test.setup === undefined) return timeProblem(test.wakeAt, "wakeAt");
+  if (test.setup !== true) return "setup 要是 true，或者不写";
+  const given = [
+    ...BEFORE.filter((key) => Object.hasOwn(test, key)),
+    ...(isObject(test.hongbao) && Object.hasOwn(test.hongbao, "raised")
+      ? ["hongbao.raised"]
+      : []),
+  ];
+  return given.length > 0
+    ? `写了 setup: true 就是从刚开放开始：不写 ${given.join("、")}`
+    : null;
+}
 
 /** Whether one test is written the way tests.json says: its problem, or null. */
 function shapeProblem(test, protocol) {
@@ -650,6 +740,8 @@ function shapeProblem(test, protocol) {
   // Under param here, whichever name the file has (testUnderParam).
   if (multi && protocol >= LEDGER_PROTOCOL && Object.hasOwn(test, "param"))
     return "多步场景不写 param（旧名字 link）：写在每一步上";
+  if (!multi && protocol >= LEDGER_PROTOCOL && Object.hasOwn(test, "wakeAt"))
+    return "wakeAt 只写在多步场景上：到点执行是其中一步";
   const extra = only(
     test,
     [
@@ -660,9 +752,9 @@ function shapeProblem(test, protocol) {
       "state",
       "seed",
       "params",
-      ...(protocol >= LEDGER_PROTOCOL ? ["players"] : []),
+      ...(protocol >= LEDGER_PROTOCOL ? ["players", "setup"] : []),
       ...(multi
-        ? ["steps"]
+        ? ["steps", ...(protocol >= LEDGER_PROTOCOL ? ["wakeAt"] : [])]
         : [
             "input",
             "user",
@@ -681,6 +773,7 @@ function shapeProblem(test, protocol) {
     hongbaoProblem(test.hongbao, protocol) ??
     claimsProblem(test.claims) ??
     playersProblem(test.players) ??
+    startProblem(test) ??
     (test.state !== undefined && !writable(test.state)
       ? "state 要能转成 JSON"
       : null) ??
@@ -702,7 +795,8 @@ function shapeProblem(test, protocol) {
     return "steps 要是一个数组，至少一步";
   for (const [index, step] of test.steps.entries()) {
     const problem = stepProblem(step, protocol);
-    if (problem) return `第 ${index + 1} 步${named(step, "who")}：${problem}`;
+    if (problem)
+      return `第 ${index + 1} 步${isWakeStep(step, protocol) ? "（到点执行）" : named(step, "who")}：${problem}`;
   }
   return null;
 }
@@ -753,11 +847,12 @@ export function readTests(text, { protocol = LEDGER_PROTOCOL } = {}) {
     if (names.has(test.name))
       return { problem: `第 ${index + 1} 条测试：名字“${test.name}”重复了` };
     names.add(test.name);
-    judgments += multiStep(test) ? test.steps.length : 1;
+    judgments +=
+      (multiStep(test) ? test.steps.length : 1) + Number(test.setup === true);
   }
   if (judgments > LIMITS.tests)
     return {
-      problem: `所有测试加起来最多判定 ${LIMITS.tests} 次（多步的一步算一次），现在是 ${judgments} 次`,
+      problem: `所有测试加起来最多判定 ${LIMITS.tests} 次（多步的一步算一次${tests.some((test) => test.setup) ? "，setup: true 也算一次" : ""}），现在是 ${judgments} 次`,
     };
   // A test without its own params takes the file's (协议第三版).
   return {
@@ -771,7 +866,21 @@ export function readTests(text, { protocol = LEDGER_PROTOCOL } = {}) {
 }
 
 const multiStep = (test) => Array.isArray(test.steps);
-const stepName = (index, who) => `第 ${index + 1} 步（${who}）`;
+/** “第 2 步（小明）”, “第 3 步（到点执行）”. */
+export const stepName = (index, step) =>
+  `第 ${index + 1} 步（${step.wake ? "到点执行" : step.who}）`;
+
+const WINDOW =
+  "在开放和截止之间（不早于 hongbao.openedAt，早于 hongbao.endsAt）";
+const within = (hongbao, at) => at >= hongbao.openedAt && at < hongbao.endsAt;
+
+/** Why a step cannot be `at` then, after one at `previous` (none yet: undefined). */
+const stepTimeProblem = (hongbao, at, previous) =>
+  previous !== undefined && at < previous
+    ? "时间早于上一步，要按先后写"
+    : !within(hongbao, at)
+      ? `这一步的时间要${WINDOW}`
+      : null;
 
 /**
  * A number of claims: placeholders, each the even share, up to `until`.
@@ -843,7 +952,8 @@ function planOf(test, protocol) {
   const hongbao = {
     ...TEST_DEFAULTS.hongbao,
     ...test.hongbao,
-    openedAt: toMs(test.hongbao?.openedAt) ?? now - HOUR,
+    // `setup: true` starts as it opens: that is now.
+    openedAt: toMs(test.hongbao?.openedAt) ?? (test.setup ? now : now - HOUR),
     endsAt: toMs(test.hongbao?.endsAt) ?? now + DAY,
   };
   // Protocol 5: no shares; check() and setup() are told n and 0.01.
@@ -858,24 +968,45 @@ function planOf(test, protocol) {
     return fail("hongbao.raised 是总奖池里加注来的，要少于 hongbao.total");
   if (hongbao.endsAt <= hongbao.openedAt)
     return fail("hongbao.endsAt 要晚于 hongbao.openedAt");
-  const within = (at) => at >= hongbao.openedAt && at < hongbao.endsAt;
-  const window =
-    "在开放和截止之间（不早于 hongbao.openedAt，早于 hongbao.endsAt）";
+  // When a wake() is due, null for none waiting: within a minute of either
+  // end it would have been moved (wakeTime), so nothing waits there.
+  const wakeAt = toMs(test.wakeAt) ?? null;
+  if (
+    wakeAt !== null &&
+    wakeTime(wakeAt, { now: hongbao.openedAt, endsAt: hongbao.endsAt }) !==
+      wakeAt
+  )
+    return fail(
+      "wakeAt 要在开放 1 分钟以后、截止 1 分钟以前：线上只会在这段时间里跑",
+    );
+  // Each step's time; undefined from a wake() with none written until the
+  // next that has one, for it runs when it is due (runTest's to say).
   const times = [];
   if (!multi) {
-    if (!within(now)) return fail(`now 要${window}`);
+    if (!within(hongbao, now)) return fail(`now 要${WINDOW}`);
     times.push(now);
-  } else
+  } else {
+    let latest;
     for (const [index, step] of test.steps.entries()) {
+      const before = times[index - 1];
       const at =
-        toMs(step.at) ?? (index === 0 ? now : times[index - 1] + MINUTE);
-      if (index > 0 && at < times[index - 1])
-        return fail(`${stepName(index, step.who)}：时间早于上一步，要按先后写`);
-      if (!within(at))
-        return fail(`${stepName(index, step.who)}：这一步的时间要${window}`);
+        toMs(step.at) ??
+        (step.wake
+          ? undefined
+          : index === 0
+            ? now
+            : before === undefined
+              ? undefined
+              : before + MINUTE);
+      if (at !== undefined) {
+        const problem = stepTimeProblem(hongbao, at, latest);
+        if (problem) return fail(`${stepName(index, step)}：${problem}`);
+        latest = at;
+      }
       times.push(at);
     }
-  const start = times[0];
+  }
+  const start = times[0] ?? wakeAt ?? now;
   // Counted before a number becomes placeholders: "claims": 1e10 is a
   // test that cannot happen, not ten billion records.
   const written =
@@ -923,6 +1054,7 @@ function planOf(test, protocol) {
     hongbao,
     claims,
     state,
+    wakeAt,
     secret: test.seed ?? TEST_SEED,
   };
   // Protocol 5's players, numbered as steps' people are: judged once.
@@ -980,6 +1112,13 @@ function planOf(test, protocol) {
   return {
     ...plan,
     steps: test.steps.map((step, index) => {
+      if (step.wake)
+        return {
+          wake: true,
+          at: times[index],
+          ...(step.raise !== undefined ? { raise: step.raise } : {}),
+          expect: step.expect,
+        };
       let id = people.get(step.who);
       if (id === undefined) {
         id = numbered();
@@ -1182,8 +1321,14 @@ function ledgerDifferences(expect, reading, actual) {
         `player.param 应该是 ${paramText(player.param)}，实际是 ${paramText(actual.player.param ?? null)}`,
       );
   }
-  for (const [name, wanted] of Object.entries(expect.people ?? {})) {
-    const part = actual.people?.[name];
+  return [...found, ...peopleDifferences(expect.people, actual.people)];
+}
+
+/** Where those expect.people names differ from who they are now (peopleOf). */
+function peopleDifferences(expected = {}, people) {
+  const found = [];
+  for (const [name, wanted] of Object.entries(expected)) {
+    const part = people?.[name];
     if (!part) {
       found.push(`“${name}”没有在这个红包里玩过`);
       continue;
@@ -1193,8 +1338,40 @@ function ledgerDifferences(expect, reading, actual) {
       found.push(
         `给“${name}”的话应该是“${wanted.message}”，${part.message ? `实际是“${part.message}”` : "实际没有"}`,
       );
+    if (wanted.notify !== undefined && wanted.notify !== (part.notify === true))
+      found.push(
+        wanted.notify
+          ? `应该给“${name}”发微通知，实际没写 notify: true`
+          : `不应该给“${name}”发微通知，实际写了 notify: true`,
+      );
   }
   return found;
+}
+
+const wakeTimeText = (at) => (at === null ? "没有下一次" : timeText(at));
+
+/** Where a wake() differs from its expect (docs/judge-wake-design.md §8). */
+function wakeDifferences(expect, reading, scenario, people) {
+  const found = sharedDifferences(
+    expect,
+    reading,
+    scenario.state,
+    scenario.view,
+    scenario.ended,
+  );
+  if (expect.wakeAt !== undefined) {
+    const wanted = expect.wakeAt === null ? null : toMs(expect.wakeAt);
+    const next = scenario.wake?.dueAt ?? null;
+    if (wanted !== next)
+      found.push(
+        `下一次的时间（wakeAt）应该是 ${wakeTimeText(wanted)}，实际是 ${wakeTimeText(next)}`,
+      );
+  }
+  if (expect.notices !== undefined && expect.notices !== scenario.notices)
+    found.push(
+      `以后新来的人要预留的微通知（notices）应该是 ${expect.notices} 条，实际是 ${scenario.notices} 条`,
+    );
+  return [...found, ...peopleDifferences(expect.people, people)];
 }
 
 /** Every way a read answer differs from what was expected (§5 expect). */
@@ -1309,11 +1486,11 @@ function networkDifferences(answer) {
 }
 
 /**
- * Protocol 5: each person by name, as they are after a judgment — those
- * settled before the test as claims have them — and what `others` told
- * those it named.
+ * Protocol 5: each person by name, as they are after a judgment or a
+ * wake() — those settled before the test as claims have them — and what
+ * `others`, whose moves these are, told those it named.
  */
-function peopleOf(scenario, ledger) {
+function peopleOf(scenario, others) {
   const people = {};
   for (const claim of scenario.claims)
     people[claim.user.username] = {
@@ -1331,9 +1508,10 @@ function peopleOf(scenario, ledger) {
       view: person.view,
       param: person.param,
     };
-  for (const move of ledger.moves.slice(1))
-    if (move.message !== undefined)
-      people[move.username].message = move.message;
+  for (const { username, message, notify } of others) {
+    if (message !== undefined) people[username].message = message;
+    if (notify) people[username].notify = true;
+  }
   return people;
 }
 
@@ -1374,19 +1552,8 @@ function ledgerActual(scenario, judged) {
   };
 }
 
-/**
- * One submission of a test, as it went (judgeNext's result), on
- * `scenario` as it is after it.
- */
-function stepOutcome(step, judged, scenario) {
-  if ("refused" in judged)
-    return {
-      passed: false,
-      problem: REFUSALS[judged.refused],
-      ms: 0,
-    };
-  const { answer, ms, reading, submission } = judged;
-  const logs = answer.logs?.length ? { logs: answer.logs } : {};
+/** What the sandbox or its answer went wrong with, or null when it read well. */
+function failedOutcome({ answer, ms, reading }, logs) {
   if ("failure" in answer)
     return {
       passed: false,
@@ -1402,12 +1569,83 @@ function stepOutcome(step, judged, scenario) {
       ms,
       ...logs,
     };
+  return null;
+}
+
+/** One wake() of a test, as it went (wakeNext's result): stepOutcome's. */
+function wakeOutcome(step, ran, scenario) {
+  const { reading, answer, ms, ledger } = ran;
+  const logs = answer.logs?.length ? { logs: answer.logs } : {};
+  const failed = failedOutcome(ran, logs);
+  if (failed) return failed;
+  const people = peopleOf(scenario, ledger.moves);
+  // Those it wrote to or settled, named as expect.people names them.
+  const touched = new Set(
+    [...ledger.moves, ...ledger.settled].map((move) => move.username),
+  );
+  const found = wakeDifferences(step.expect, reading, scenario, people);
+  return {
+    passed: found.length === 0,
+    ...(found.length > 0 ? { problem: found.join("；") } : {}),
+    actual: {
+      state: scenario.state,
+      ...(scenario.view !== null ? { view: scenario.view } : {}),
+      ...(scenario.ended ? { end: true } : {}),
+      wakeAt: scenario.wake ? timeText(scenario.wake.dueAt) : null,
+      notices: scenario.notices,
+      ...(touched.size > 0
+        ? {
+            people: Object.fromEntries(
+              [...touched].map((name) => {
+                const { pending, settled, message, notify } = people[name];
+                return [
+                  name,
+                  {
+                    pending,
+                    settled,
+                    ...(message !== undefined ? { message } : {}),
+                    ...(notify ? { notify } : {}),
+                  },
+                ];
+              }),
+            ),
+          }
+        : {}),
+    },
+    ms,
+    ...logs,
+  };
+}
+
+/** Why there is no wake() to run at this step, in words. */
+function noWake(scenario, test) {
+  if (scenario.ended) return "红包已经结束了，不会再到点执行";
+  if (scenario.wakes === 0 && !test.setup)
+    return "没有在等的到点执行：测试上写 wakeAt（之前定下的时间），或者写 setup: true 从开放开始";
+  return `没有在等的到点执行：${scenario.wakes > 0 ? "上一次 wake" : "setup"} 没有写 wakeAt，或者那时离截止已经不到 2 分钟`;
+}
+
+/**
+ * One submission of a test, as it went (judgeNext's result), on
+ * `scenario` as it is after it.
+ */
+function stepOutcome(step, judged, scenario) {
+  if ("refused" in judged)
+    return {
+      passed: false,
+      problem: REFUSALS[judged.refused],
+      ms: 0,
+    };
+  const { answer, ms, reading, submission } = judged;
+  const logs = answer.logs?.length ? { logs: answer.logs } : {};
+  const failed = failedOutcome(judged, logs);
+  if (failed) return failed;
   if (judged.ledger) {
     const actual = ledgerActual(scenario, judged);
     const found = [
       ...ledgerDifferences(step.expect, reading, {
         ...actual,
-        people: peopleOf(scenario, judged.ledger),
+        people: peopleOf(scenario, judged.ledger.moves.slice(1)),
       }),
       ...sharedDifferences(
         step.expect,
@@ -1465,6 +1703,12 @@ function stepOutcome(step, judged, scenario) {
  * stop on code that will not load). With `twice`, everything the code
  * judged is judged again in the same order: `unstable` when an answer
  * differs, true randomness that no replay can match.
+ *
+ * `setup` and `wake` run what judge.js exports by those names, given only
+ * when it does (docs/judge-wake-design.md §8): a test that starts from the
+ * opening, and steps that run by themselves. `namesWakeAt`, that its source
+ * has the word (imports.mjs), makes setup() run for a code without wake(),
+ * so one that asks for a wake() nobody can run passes no test.
  */
 export async function runTest(
   test,
@@ -1476,6 +1720,9 @@ export async function runTest(
     protocol = LEDGER_PROTOCOL,
     points = false,
     raise = false,
+    setup,
+    wake,
+    namesWakeAt = false,
   } = {},
 ) {
   const plan = planOf(test, protocol);
@@ -1534,6 +1781,68 @@ export async function runTest(
       }
     }
   }
+  if (test.setup && !setup)
+    return fail("setup: true 只能用在导出了 setup 的判定器上");
+  /** Everything the code answered, and how to ask it again (`twice`). */
+  const asked = [];
+  let opened = null;
+  if (setup && (test.setup || (namesWakeAt && !wake))) {
+    const { title, total, count, minEach, openedAt, endsAt } = plan.hongbao;
+    const open = () =>
+      setup(
+        params ?? {},
+        {
+          title,
+          total,
+          count,
+          minEach,
+          openedAt,
+          endsAt,
+          ...unitFieldsOf(plan.hongbao.points),
+        },
+        { now: openedAt, seed: setupSeed(TEST_HONGBAO_ID, plan.secret) },
+      );
+    const answer = await open();
+    const failed = "failure" in answer;
+    if (!failed && !wake && answer.wakeAt !== null)
+      return fail(
+        "setup 写了 wakeAt，judge.js 却没有导出 wake：到了时间没有可跑的。加上 export function wake(input, tools)",
+      );
+    if (test.setup) {
+      const logs = answer.logs?.length ? { logs: answer.logs } : {};
+      if (failed)
+        return {
+          ...fail(
+            `setup 出错：${failureWords[answer.failure] ?? "出错"}：${answer.detail}`,
+          ),
+          ...logs,
+          failure: { kind: answer.failure, detail: answer.detail },
+        };
+      if (answer.unknown.length > 0)
+        return {
+          ...fail(`setup 返回了协议以外的字段：${answer.unknown.join("、")}`),
+          ...logs,
+        };
+      opened = answer;
+      const said = ({ state, view, wakeAt, notices }) => ({
+        state,
+        view,
+        wakeAt,
+        notices,
+      });
+      asked.push({
+        answer: said(answer),
+        again: async () => {
+          const second = await open();
+          return "failure" in second ? null : { answer: said(second) };
+        },
+      });
+    }
+  }
+  if (!wake && (plan.wakeAt !== null || plan.steps.some((step) => step.wake)))
+    return fail(
+      "到点执行（测试的 wakeAt、wake 的步骤）只能用在导出了 wake 的判定器上",
+    );
   const scenario = startScenario({
     hongbao: plan.hongbao,
     claims: plan.claims,
@@ -1543,38 +1852,90 @@ export async function runTest(
     secret: plan.secret,
     ...(params !== undefined ? { params } : {}),
     protocol,
+    wakeAt: plan.wakeAt,
+    ...(opened
+      ? {
+          ...(opened.state.keep ? {} : { state: opened.state.value }),
+          ...(opened.view.keep ? {} : { view: opened.view.value }),
+          wakeAt: opened.wakeAt,
+          notices: opened.notices,
+        }
+      : {}),
   });
+  const refuse = (problem) => ({ passed: false, problem, ms: 0 });
+  /** The wake() waiting, run when it is due or later. */
+  const wakeStep = async (step, previous) => {
+    const due = scenario.wake?.dueAt;
+    if (due === undefined) return refuse(noWake(scenario, test));
+    const at = step.at ?? due;
+    const problem =
+      at < due
+        ? `早于定的时间（${timeText(due)}）：线上只会晚，不会早`
+        : stepTimeProblem(plan.hongbao, at, previous);
+    if (problem) return { at, ...refuse(problem) };
+    if (step.raise) raiseScenario(scenario, step.raise);
+    const settled = scenario.claims.length;
+    const ran = await wakeNext(scenario, { at }, wake);
+    if ("answer" in ran.answer)
+      asked.push({
+        answer: ran.answer.answer,
+        again: async () => {
+          const second = await wake(ran.input, { seed: ran.seed, settled });
+          return "failure" in second ? null : { answer: second.answer };
+        },
+      });
+    return { at, ...wakeOutcome(step, ran, scenario) };
+  };
+  /** One submission, a minute after the step before it unless it says when. */
+  const submitStep = async (step, previous) => {
+    const at = step.at ?? previous + MINUTE;
+    const due = scenario.wake?.dueAt;
+    const problem =
+      stepTimeProblem(plan.hongbao, at, previous) ??
+      (due !== undefined && at >= due
+        ? `这时已经到了到点执行的时间（${timeText(due)}），线上会先跑它：前面先写一步 { "wake": true }`
+        : null);
+    if (problem) return { at, ...refuse(problem) };
+    if (step.raise && !scenario.ended) raiseScenario(scenario, step.raise);
+    const judged = await judgeNext(scenario, { ...step, at }, run);
+    if ("answer" in judged && "verdict" in judged.answer)
+      asked.push({
+        answer: judged.answer.verdict,
+        again: async () => {
+          const second = await run(judged.submission, judged.seeds, step.fetch);
+          return "failure" in second ? null : { answer: second.verdict };
+        },
+      });
+    return { at, ...stepOutcome(step, judged, scenario) };
+  };
   const steps = [];
-  const answered = [];
   let ms = 0;
   let failure;
+  let previous;
   for (const step of plan.steps) {
-    if (step.raise && !scenario.ended) raiseScenario(scenario, step.raise);
-    const judged = await judgeNext(scenario, step, run);
-    if ("answer" in judged && "verdict" in judged.answer)
-      answered.push({
-        submission: judged.submission,
-        seeds: judged.seeds,
-        answers: step.fetch,
-        verdict: judged.answer.verdict,
-      });
-    const { failure: failed, ...outcome } = stepOutcome(step, judged, scenario);
+    const { failure: failed, ...outcome } = await (step.wake
+      ? wakeStep(step, previous)
+      : submitStep(step, previous));
     ms += outcome.ms;
     failure = failed;
+    previous = outcome.at;
     steps.push({
-      ...(step.who !== undefined ? { who: step.who } : {}),
-      input: step.input,
-      at: step.at,
+      ...(step.wake
+        ? { wake: true }
+        : {
+            ...(step.who !== undefined ? { who: step.who } : {}),
+            input: step.input,
+          }),
       ...outcome,
     });
     if (!outcome.passed) break;
   }
   let unstable = false;
   if (twice && !failure)
-    for (const first of answered) {
-      const again = await run(first.submission, first.seeds, first.answers);
-      if ("failure" in again) break;
-      if (!sameJson(first.verdict, again.verdict)) {
+    for (const first of asked) {
+      const second = await first.again();
+      if (!second) break;
+      if (!sameJson(first.answer, second.answer)) {
         unstable = true;
         break;
       }
@@ -1592,7 +1953,7 @@ export async function runTest(
   return {
     passed: last.passed,
     ...(last.problem
-      ? { problem: `${stepName(steps.length - 1, last.who)}：${last.problem}` }
+      ? { problem: `${stepName(steps.length - 1, last)}：${last.problem}` }
       : {}),
     ...(last.actual ? { actual: last.actual } : {}),
     ms,

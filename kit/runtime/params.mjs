@@ -1376,16 +1376,20 @@ export function readMeta(value) {
   if (value === undefined || value === null) return { meta: null };
   if (!isObject(value))
     return {
-      problems: ["meta 要是 { name, description, page, points, raise }"],
+      problems: [
+        "meta 要是 { name, description, page, points, raise, sealed }",
+      ],
     };
   const extra = unknownField(
     value,
-    ["name", "description", "page", "points", "raise"],
+    ["name", "description", "page", "points", "raise", "sealed"],
     "meta 里",
   );
   if (extra)
     return {
-      problems: [`${extra}：只能写 name、description、page、points 和 raise`],
+      problems: [
+        `${extra}：只能写 name、description、page、points、raise 和 sealed`,
+      ],
     };
   const problems = [];
   const name = textProblem(value.name, META_LIMITS.name, "meta.name");
@@ -1410,11 +1414,20 @@ export function readMeta(value) {
   // 加注 (docs/raise-design.md §10): true, or not written.
   if (value.raise !== undefined && value.raise !== true)
     problems.push("meta.raise 要是 true，或者不写");
+  // 封票 (docs/judge-wake-design.md §5): true, or not written. Its page is
+  // written out: one its sender fills in would show them what others submit.
+  if (value.sealed !== undefined && value.sealed !== true)
+    problems.push("meta.sealed 要是 true，或者不写");
+  if (value.sealed === true && isObject(value.page))
+    problems.push(
+      "meta.page：写了 meta.sealed（封票），page 要写死网址，不能用地址参数",
+    );
   if (problems.length > 0) return { problems };
   return {
     meta: {
       ...(value.points === true ? { points: true } : {}),
       ...(value.raise === true ? { raise: true } : {}),
+      ...(value.sealed === true ? { sealed: true } : {}),
       name: value.name.trim(),
       ...(value.description !== undefined
         ? { description: value.description.trim() }
@@ -1523,8 +1536,8 @@ export function paramLine(item, { params = [], network = null } = {}) {
  * What main.mjs answered to { describe: true }, beside `network` (read by
  * readNetwork): `meta`, `params`, `hongbao`, `check` and, from protocol 4,
  * `setup`, each by its rules — `{ meta, params, hongbao, check, setup,
- * problems }`, problems one line each. An answer from an earlier protocol
- * has none of them.
+ * explain, wake, problems }`, problems one line each. An answer from an
+ * earlier protocol has none of them.
  */
 export function readDeclarations(answer) {
   const unreadable = new Set(answer?.unreadable ?? []);
@@ -1547,10 +1560,18 @@ export function readDeclarations(answer) {
     const problem = addressParamProblem(params, meta.page.param);
     if (problem) problems.push(`meta.page：${problem}`);
   }
+  // 封票 (docs/judge-wake-design.md §5): a server its judge asks would see
+  // what others submit before the end.
+  if (
+    meta?.sealed === true &&
+    (unreadable.has("network") || (answer?.network ?? null) !== null)
+  )
+    problems.push("写了 meta.sealed（封票）就不能联网：去掉 network");
   const hongbao = read("hongbao", readHongbaoRules)?.rules ?? null;
   if (answer?.check === false) problems.push("check 要是一个函数");
   if (answer?.setup === false) problems.push("setup 要是一个函数");
   if (answer?.explain === false) problems.push("explain 要是一个函数");
+  if (answer?.wake === false) problems.push("wake 要是一个函数");
   return {
     meta,
     params,
@@ -1558,6 +1579,7 @@ export function readDeclarations(answer) {
     check: answer?.check === true,
     setup: answer?.setup === true,
     explain: answer?.explain === true,
+    wake: answer?.wake === true,
     problems,
   };
 }

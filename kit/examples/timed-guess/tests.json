@@ -1,0 +1,276 @@
+{
+  "$schema": "../../tests.schema.json",
+  "params": {
+    "rounds": 2,
+    "minutes": 10
+  },
+  "tests": [
+    {
+      "name": "两轮：到点揭晓，押中的加钱，最后一轮揭晓后一起结算",
+      "setup": true,
+      "steps": [
+        {
+          "who": "小明",
+          "input": "大",
+          "expect": {
+            "message": "第 1 轮押了大，到点揭晓",
+            "player": {
+              "state": {
+                "round": 1,
+                "pick": "大"
+              }
+            },
+            "viewIncludes": {
+              "data": {
+                "round": 1,
+                "picked": 1
+              }
+            }
+          }
+        },
+        {
+          "who": "小红",
+          "input": "小",
+          "expect": {
+            "settled": null
+          }
+        },
+        {
+          "wake": true,
+          "expect": {
+            "stateIncludes": {
+              "round": 2,
+              "joined": 2,
+              "picked": 0
+            },
+            "viewIncludes": {
+              "data": {
+                "round": 2,
+                "dice": [3]
+              }
+            },
+            "wakeAt": "2026-10-24T12:20:00+08:00",
+            "notices": 1,
+            "end": false,
+            "people": {
+              "小明": {
+                "pending": 0,
+                "message": "第 1 轮开出 3 点，是小，你没押中。第 2 轮开始了",
+                "notify": true
+              },
+              "小红": {
+                "pending": 5000,
+                "message": "第 1 轮开出 3 点，是小，你押中了，加 50.00 LDC。第 2 轮开始了",
+                "notify": true
+              }
+            }
+          }
+        },
+        {
+          "who": "小明",
+          "input": "小",
+          "expect": {
+            "message": "第 2 轮押了小，到点揭晓"
+          }
+        },
+        {
+          "who": "小明",
+          "input": "大",
+          "expect": {
+            "message": "第 2 轮改押大，到点揭晓",
+            "viewIncludes": {
+              "data": {
+                "picked": 1
+              }
+            }
+          }
+        },
+        {
+          "wake": true,
+          "expect": {
+            "wakeAt": null,
+            "end": true,
+            "people": {
+              "小明": {
+                "settled": 5000
+              },
+              "小红": {
+                "settled": 5000,
+                "message": "第 2 轮开出 6 点，是大，你这轮没押。红包结束，待结算已经结算"
+              }
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "晚了半小时才揭晓：下一轮从揭晓时算起，还是 10 分钟",
+      "setup": true,
+      "steps": [
+        {
+          "who": "小明",
+          "input": "大",
+          "expect": {}
+        },
+        {
+          "wake": true,
+          "at": "2026-10-24T12:40:00+08:00",
+          "expect": {
+            "wakeAt": "2026-10-24T12:50:00+08:00"
+          }
+        }
+      ]
+    },
+    {
+      "name": "押中的不止一个：平分，除不尽的留给后面",
+      "state": {
+        "round": 1,
+        "at": 0,
+        "joined": 3,
+        "picked": 3,
+        "dice": []
+      },
+      "wakeAt": "2026-10-24T12:10:00+08:00",
+      "players": {
+        "小明": {
+          "state": {
+            "round": 1,
+            "pick": "小"
+          }
+        },
+        "小红": {
+          "state": {
+            "round": 1,
+            "pick": "小"
+          }
+        },
+        "小刚": {
+          "state": {
+            "round": 1,
+            "pick": "小"
+          }
+        },
+        "只输错过": {}
+      },
+      "steps": [
+        {
+          "wake": true,
+          "expect": {
+            "people": {
+              "小明": {
+                "pending": 1666
+              },
+              "小刚": {
+                "pending": 1666
+              },
+              "只输错过": {
+                "pending": 0,
+                "message": "",
+                "notify": false
+              }
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "三方积分红包：按最小单位算和显示",
+      "hongbao": {
+        "points": {
+          "name": "星星",
+          "unit": "星星",
+          "step": "1"
+        }
+      },
+      "state": {
+        "round": 1,
+        "at": 0,
+        "joined": 1,
+        "picked": 1,
+        "dice": []
+      },
+      "wakeAt": "2026-10-24T12:10:00+08:00",
+      "players": {
+        "小明": {
+          "state": {
+            "round": 1,
+            "pick": "小"
+          }
+        }
+      },
+      "steps": [
+        {
+          "wake": true,
+          "expect": {
+            "people": {
+              "小明": {
+                "pending": 5000,
+                "message": "第 1 轮开出 3 点，是小，你押中了，加 5000 星星。第 2 轮开始了"
+              }
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "揭晓前有人加注：这一轮的奖金跟着变多",
+      "state": {
+        "round": 1,
+        "at": 0,
+        "joined": 1,
+        "picked": 1,
+        "dice": []
+      },
+      "wakeAt": "2026-10-24T12:10:00+08:00",
+      "players": {
+        "小明": {
+          "state": {
+            "round": 1,
+            "pick": "小"
+          }
+        }
+      },
+      "steps": [
+        {
+          "wake": true,
+          "raise": 1000,
+          "expect": {
+            "people": {
+              "小明": {
+                "pending": 5500
+              }
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "只能押大或小",
+      "input": "中",
+      "state": {
+        "round": 1,
+        "at": 0,
+        "joined": 0,
+        "picked": 0,
+        "dice": []
+      },
+      "expect": {
+        "message": "请输入“大”或“小”"
+      }
+    },
+    {
+      "name": "满 500 个人以后不收新人",
+      "input": "大",
+      "state": {
+        "round": 1,
+        "at": 0,
+        "joined": 500,
+        "picked": 500,
+        "dice": []
+      },
+      "expect": {
+        "message": "已经有 500 个人在玩了"
+      }
+    }
+  ]
+}

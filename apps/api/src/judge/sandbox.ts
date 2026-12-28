@@ -3,12 +3,16 @@
 // no secrets (docs/programmable-hongbao-design.md §4, §7). Its network is
 // none, or for a 联网 红包 the gateway (gateway.ts, §9.7).
 import { JUDGE_PROTOCOL } from "@hb/contracts";
-import type { FetchAnswer, Submission } from "../../../../kit/judge";
+import type { FetchAnswer, Submission, WakeInput } from "../../../../kit/judge";
 import frozenV1 from "../../../../kit/runtime/frozen/v1.json";
 import frozenV2 from "../../../../kit/runtime/frozen/v2.json";
 import frozenV3 from "../../../../kit/runtime/frozen/v3.json";
 import frozenV4 from "../../../../kit/runtime/frozen/v4.json";
-import { NETWORK_LIMITS } from "../../../../kit/runtime/index.mjs";
+import {
+  LIMITS,
+  NETWORK_LIMITS,
+  sha256Text,
+} from "../../../../kit/runtime/index.mjs";
 import type { ApiBindings } from "../env";
 import runtime from "./runtime.generated.json";
 
@@ -22,6 +26,16 @@ const COMPATIBILITY_DATE = "2026-09-01";
 /** The sandbox is killed past about cpuMs + 2 s; the caller stops waiting first. */
 const CPU_MS = 50;
 export const JUDGE_WAIT_MS = 1000;
+/** wake() may go through everyone (docs/judge-wake-design.md §1). */
+const WAKE_CPU_MS = 200;
+export const WAKE_WAIT_MS = 3000;
+/**
+ * What of a wake()'s answer is read at most: main.mjs holds the answer to
+ * LIMITS.wakeBytes, but shares its isolate with judge.js. Its console
+ * output comes with it when kept.
+ */
+const WAKE_REPLY_BYTES = LIMITS.wakeBytes + 1024;
+const WAKE_LOG_BYTES = 3 * 1024 * 1024;
 /**
  * A 联网 judgment, all of it (§9.3). Its requests are waited for; the rest
  * of it still has JUDGE_WAIT_MS (session.ts's deadline).
@@ -107,6 +121,23 @@ export function sandboxId(
   return `judge:v${protocol}:${fingerprint}${networkedFor ? `:${networkedFor}` : ""}${fresh > 0 ? `:${fresh}` : ""}`;
 }
 
+let runtimeRelease: string | undefined;
+
+/**
+ * What the loader keeps an isolate by: its sandboxId and, on the current
+ * protocol, which runtime this release gives it. An isolate loaded before a
+ * release can still be handed out after it, and an older main.mjs takes a
+ * request it does not know (wake, docs/judge-wake-design.md §1) for a
+ * judgment and throws. Earlier protocols' runtimes are frozen and never
+ * change. 用量 stays by sandboxId, so the day of a release may have a few
+ * 份 more than it counts.
+ */
+function loaderId(id: string, protocol: number) {
+  if (protocol !== JUDGE_PROTOCOL) return id;
+  runtimeRelease ??= sha256Text(JSON.stringify(runtime)).slice(0, 8);
+  return `${id}@${runtimeRelease}`;
+}
+
 /**
  * The network a judgment has: none; a test's written answers (`mock`); or
  * out through `outbound`, the gateway made for this 红包 (`live`).
@@ -190,13 +221,17 @@ function judgeEntrypoint(
     JudgeRun,
     "code" | "fingerprint" | "fresh" | "protocol" | "network"
   >,
+  cpuMs = CPU_MS,
 ) {
   const protocol = run.protocol ?? JUDGE_PROTOCOL;
   const modules = runtimeModules[protocol];
   if (!modules) throw new Error(`No runtime for protocol ${protocol}`);
   const live = run.network?.mode === "live" ? run.network : null;
   return env.LOADER.get(
-    sandboxId(run.fingerprint, run.fresh, protocol, live?.activityId),
+    loaderId(
+      sandboxId(run.fingerprint, run.fresh, protocol, live?.activityId),
+      protocol,
+    ),
     async () => ({
       compatibilityDate: COMPATIBILITY_DATE,
       compatibilityFlags: ["nodejs_compat"],
@@ -204,7 +239,7 @@ function judgeEntrypoint(
       modules: { ...modules, "judge.js": run.code },
       globalOutbound: live ? live.outbound : null,
     }),
-  ).getEntrypoint(undefined, { limits: { cpuMs: CPU_MS } });
+  ).getEntrypoint(undefined, { limits: { cpuMs } });
 }
 
 /**
@@ -288,49 +323,97 @@ export async function describeJudge(
   }
 }
 
+/** A reply's text, or null once it is longer than `bytes`. */
+async function textWithin(response: Response, bytes: number) {
+  const reader = response.body?.getReader();
+  if (!reader) return "";
+  const decoder = new TextDecoder();
+  let text = "";
+  let length = 0;
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) return text + decoder.decode();
+    length += value.byteLength;
+    if (length > bytes) {
+      reader.cancel().catch(() => {});
+      return null;
+    }
+    text += decoder.decode(value, { stream: true });
+  }
+}
+
+/** What setup(), check(), explain() or wake() answered, or how it failed. */
+export type AskOutcome =
+  | { answer: unknown; logs?: string[] }
+  | {
+      failure: SandboxFailure;
+      detail: string;
+      logs?: string[];
+      /** As SandboxOutcome's: its sandbox can go on. */
+      hung?: true;
+    };
+
 /**
  * One request main.mjs answers with `{ answer }` once judge.js is loaded:
- * what it answered, or how it failed, cut off after JUDGE_WAIT_MS. `name`
- * says what timed out.
+ * what it answered, or how it failed, cut off after `waitMs`. `name` says
+ * what timed out; `loading` is runJudge's; `bytes` is the longest reply
+ * read, when it has a limit.
  */
 async function askJudge(
   env: ApiBindings,
   run: Pick<JudgeRun, "code" | "fingerprint" | "fresh" | "protocol">,
   body: Record<string, unknown>,
   name: string,
-): Promise<
-  { answer: unknown } | { failure: SandboxFailure; detail: string; hung?: true }
-> {
-  const request = judgeEntrypoint(env, run).fetch("http://judge/", {
-    method: "POST",
-    body: JSON.stringify(body),
-  });
+  {
+    waitMs = JUDGE_WAIT_MS,
+    cpuMs,
+    loading = true,
+    bytes,
+  }: {
+    waitMs?: number;
+    cpuMs?: number;
+    loading?: boolean;
+    bytes?: number;
+  } = {},
+): Promise<AskOutcome> {
+  const request = judgeEntrypoint(env, run, cpuMs)
+    .fetch("http://judge/", { method: "POST", body: JSON.stringify(body) })
+    .then((response) =>
+      bytes === undefined ? response.text() : textWithin(response, bytes),
+    );
   request.catch(() => {});
   let timer: ReturnType<typeof setTimeout> | undefined;
-  const late = new Promise<"late">((resolve) => {
-    timer = setTimeout(() => resolve("late"), JUDGE_WAIT_MS);
+  const late = new Promise<{ late: true }>((resolve) => {
+    timer = setTimeout(() => resolve({ late: true }), waitMs);
   });
   try {
-    const response = await Promise.race([request, late]);
-    if (response === "late")
+    const text = await Promise.race([request, late]);
+    if (text !== null && typeof text === "object")
       return {
         failure: "timeout",
-        detail: `${name} 超过 ${waitText(JUDGE_WAIT_MS)}没有返回`,
+        detail: `${name} 超过 ${waitText(waitMs)}没有返回`,
       };
-    const read = (await response.json()) as {
+    if (text === null)
+      return { failure: "invalid", detail: `${name} 返回的值太大` };
+    const read = JSON.parse(text) as {
       answer?: unknown;
       error?: { kind: SandboxFailure; detail: string };
+      logs?: string[];
     };
+    const logs = read.logs?.length ? { logs: read.logs } : {};
     if (read.error) {
       const kind = REPORTED.has(read.error.kind) ? read.error.kind : "invalid";
       return {
-        failure: kind,
+        // Checked code that stops loading is the platform's failure, as
+        // runJudge has it.
+        failure: kind === "load" && !loading ? "unavailable" : kind,
         detail: String(read.error.detail ?? "").slice(0, 500),
+        ...logs,
       };
     }
-    return { answer: read.answer ?? null };
+    return { answer: read.answer ?? null, ...logs };
   } catch (error) {
-    const outcome = classify(error, true);
+    const outcome = classify(error, loading);
     return "failure" in outcome
       ? {
           failure: outcome.failure,
@@ -375,9 +458,10 @@ export function explainParamsInJudge(
 }
 
 /**
- * setup(params, hongbao) once at opening (docs/judge-page-design.md §2,
- * protocol 4), at `now`, Math.random() drawn from `seed` (setupSeed): what
- * it answered (for readSetup), or how it failed.
+ * setup(params, hongbao, tools) once at opening (docs/judge-page-design.md
+ * §2, protocol 4), at `now`, Math.random() drawn from `seed` (setupSeed):
+ * what it answered (for readSetup), or how it failed. Its tools tell the
+ * time by `now` and write amounts by the 红包's `step`.
  */
 export function setupInJudge(
   env: ApiBindings,
@@ -385,6 +469,32 @@ export function setupInJudge(
   input: { params: unknown; hongbao: unknown; now: number; seed: string },
 ) {
   return askJudge(env, run, { setup: input }, "setup");
+}
+
+/**
+ * wake(input, tools) once, when it is due (docs/judge-wake-design.md §1),
+ * at `input.now`, tools.random and Math.random() drawn from `seed`
+ * (wakeSeed), `settled` people paid by then: what it answered (for
+ * readWake and wakeOthersProblem), or how it failed, as runJudge says it
+ * (`loading` is runJudge's). Its 判定器 is the one without 联网, a 联网
+ * 红包's too: wake() has no network.
+ */
+export function wakeInJudge(
+  env: ApiBindings,
+  run: Pick<
+    JudgeRun,
+    "code" | "fingerprint" | "fresh" | "protocol" | "capture"
+  >,
+  wake: { input: WakeInput; settled: number; seed: string },
+  loading = false,
+): Promise<AskOutcome> {
+  const capture = run.capture === true;
+  return askJudge(env, run, { wake, capture }, "wake", {
+    waitMs: WAKE_WAIT_MS,
+    cpuMs: WAKE_CPU_MS,
+    loading,
+    bytes: WAKE_REPLY_BYTES + (capture ? WAKE_LOG_BYTES : 0),
+  });
 }
 
 /**

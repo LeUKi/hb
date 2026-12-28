@@ -23,9 +23,23 @@ export function othersProblem(others, self, standing) {
 }
 
 /**
+ * Whom wake()'s `others` may name (docs/judge-wake-design.md §1): those in
+ * the `players` it was given, judged here and not settled. The first
+ * problem, in words, or null.
+ */
+export function wakeOthersProblem(others, players) {
+  const given = new Set(players.map((player) => player.id));
+  for (const [index, other] of others.entries())
+    if (!given.has(other.id))
+      return `wake 的 others 第 ${index + 1} 项（${other.id}）不在 players 里：没有在这个红包里被判定过，或者已经结算了`;
+  return null;
+}
+
+/**
  * One judgment's adds, moved (§2): the one judged first, then others in
  * the order written. Each is pulled so that pending stays at least 0 and
  * takes no more than is unclaimed; what is taken off goes back to it.
+ * wake()'s `others` move the same way, in the order written.
  * `moves` are `{ id, pending, add }`; the answer has each one's pending
  * after and what is unclaimed after. Nothing is paid here: settling moves
  * pending to paid, and leaves what is unclaimed as it is. `maxEach`, when

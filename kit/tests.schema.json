@@ -16,7 +16,7 @@
     },
     "tests": {
       "type": "array",
-      "description": "测试的数组。名字不能重复；所有测试加起来最多判定 200 次（多步的一步算一次）。",
+      "description": "测试的数组。名字不能重复；所有测试加起来最多判定 200 次（多步的一步算一次，到点执行和 setup: true 的 setup() 也各算一次）。",
       "minItems": 1,
       "maxItems": 200,
       "items": { "$ref": "#/$defs/test" }
@@ -57,6 +57,14 @@
         "state": {
           "description": "代码之前存的共用状态（任意 JSON），默认 null；最大 64 KB，最多嵌套 100 层"
         },
+        "setup": {
+          "description": "第五版：写 true 就从刚开放开始（hongbao.openedAt 不写就是 now），先跑一次 setup()：共用的 state、公开数据、第一次到点执行的时间和要预留的微通知都是它返回的（算一次判定）。这时不写 state、wakeAt、claims、players、hongbao.raised。",
+          "const": true
+        },
+        "wakeAt": {
+          "$ref": "#/$defs/time",
+          "description": "第五版：之前（setup() 或上一次 wake()）定下的到点执行的时间，和 state 一起写，只用在 steps 的测试里；要在开放 1 分钟以后、截止 1 分钟以前。从刚开放开始的写 setup: true，不写它"
+        },
         "seed": {
           "description": "种子（64 位小写十六进制）：tools.random 和 tools.userRandom 由它推出来。默认固定的测试种子",
           "type": "string",
@@ -85,11 +93,16 @@
         },
         "expect": { "$ref": "#/$defs/expect" },
         "steps": {
-          "description": "几个人依次提交。共用的状态、每个人的待结算和状态、已经结算的、奖池都像线上一样一步步往下传；hongbao、claims、players、state、seed 是第一步之前的样子。写了 steps 就不写 input、user、fetch、expect。",
+          "description": "几个人依次提交，或者到点执行（wake）。共用的状态、每个人的待结算和状态、已经结算的、奖池都像线上一样一步步往下传；hongbao、claims、players、state、wakeAt、seed 是第一步之前的样子。写了 steps 就不写 input、user、fetch、expect。",
           "type": "array",
           "minItems": 1,
           "maxItems": 200,
-          "items": { "$ref": "#/$defs/step" }
+          "items": {
+            "anyOf": [
+              { "$ref": "#/$defs/step" },
+              { "$ref": "#/$defs/wakeStep" }
+            ]
+          }
         },
         "share": {
           "description": "兼容旧代码的 share 由 claims 和 players 推出来，不能直接写",
@@ -97,7 +110,12 @@
         }
       },
       "oneOf": [
-        { "required": ["input", "expect"], "not": { "required": ["steps"] } },
+        {
+          "required": ["input", "expect"],
+          "not": {
+            "anyOf": [{ "required": ["steps"] }, { "required": ["wakeAt"] }]
+          }
+        },
         {
           "required": ["steps"],
           "not": {
@@ -112,7 +130,22 @@
           }
         }
       ],
-      "not": { "required": ["param", "link"] }
+      "allOf": [
+        { "not": { "required": ["param", "link"] } },
+        {
+          "if": { "required": ["setup"] },
+          "then": {
+            "not": {
+              "anyOf": [
+                { "required": ["state"] },
+                { "required": ["wakeAt"] },
+                { "required": ["claims"] },
+                { "required": ["players"] }
+              ]
+            }
+          }
+        }
+      ]
     },
     "time": {
       "description": "毫秒（整数），或带时区的 ISO 时间，比如 \"2026-10-24T12:00:00+08:00\"；不带时区的不认",
@@ -198,7 +231,7 @@
         "minEach": { "description": "第五版没有每份至少，不能写", "not": {} },
         "openedAt": {
           "$ref": "#/$defs/time",
-          "description": "开放的时间；默认 now 前 1 小时"
+          "description": "开放的时间；默认 now 前 1 小时，写了 setup: true 的默认就是 now"
         },
         "endsAt": {
           "$ref": "#/$defs/time",
@@ -358,6 +391,25 @@
         "expect": { "$ref": "#/$defs/expect" }
       },
       "not": { "required": ["param", "link"] }
+    },
+    "wakeStep": {
+      "description": "第五版：到点执行一次（wake()），跑正在等的那一次；没有在等的，这一步不通过。之后的提交到了定的时间，也要先写这一步。",
+      "type": "object",
+      "required": ["wake", "expect"],
+      "additionalProperties": false,
+      "properties": {
+        "wake": { "description": "写 true", "const": true },
+        "at": {
+          "$ref": "#/$defs/time",
+          "description": "真正跑的时间，默认就是定的时间；不能更早。写晚一些能试网站停机以后的样子"
+        },
+        "raise": {
+          "description": "这一步以前有人加注了多少分：总奖池和奖池还剩都多这么多。判定器要在 meta 里写 raise: true。",
+          "type": "integer",
+          "minimum": 1
+        },
+        "expect": { "$ref": "#/$defs/wakeExpect" }
+      }
     },
     "expect": {
       "description": "期望：写了才比，不一样的地方一起列出来（什么都不写，就只看能不能跑通）。代码返回协议以外的字段也算不通过。",
@@ -533,6 +585,99 @@
           },
           "then": { "not": { "required": ["amount"] } }
         }
+      ]
+    },
+    "wakeExpect": {
+      "description": "到点执行的期望：写了才比，不一样的地方一起列出来。代码返回协议以外的字段也算不通过。",
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "state": { "description": "这次以后共用的状态，整份比，键的顺序不算" },
+        "stateIncludes": {
+          "description": "这次以后共用的状态，只比写了的键，数组整个比",
+          "type": "object"
+        },
+        "view": {
+          "description": "这次以后的公开数据（summary、data），整份比；没有公开数据写 null",
+          "type": ["object", "null"]
+        },
+        "viewIncludes": {
+          "description": "这次以后的公开数据，只比写了的键，同 stateIncludes",
+          "type": "object"
+        },
+        "end": {
+          "description": "这次以后红包结束了没有（end 结束的，或者奖池被占满了）",
+          "type": "boolean"
+        },
+        "wakeAt": {
+          "description": "下一次到点执行的时间（处理过的，真正会跑的时间）；没有下一次写 null",
+          "anyOf": [{ "$ref": "#/$defs/time" }, { "type": "null" }]
+        },
+        "notices": {
+          "description": "这次以后新来的人要预留几条微通知",
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 20
+        },
+        "people": {
+          "description": "按名字（who、username）：这些人这次以后的样子",
+          "type": "object",
+          "additionalProperties": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "pending": {
+                "description": "这次以后的待结算（分）；结算以后是 0",
+                "type": "integer",
+                "minimum": 0
+              },
+              "settled": {
+                "description": "结算的金额（分），可以是 0；还没结算写 null",
+                "type": ["integer", "null"],
+                "minimum": 0
+              },
+              "state": { "description": "他的状态，整份比" },
+              "stateIncludes": {
+                "description": "他的状态，只比写了的键",
+                "type": "object"
+              },
+              "view": {
+                "description": "只给他看的数据，整份比；没有写 null",
+                "type": ["object", "null"]
+              },
+              "viewIncludes": {
+                "description": "只给他看的数据，只比写了的键",
+                "type": "object"
+              },
+              "param": {
+                "description": "他分享时带的链接参数；没有写 null",
+                "anyOf": [{ "$ref": "#/$defs/param" }, { "type": "null" }]
+              },
+              "link": {
+                "description": "旧名字，同 param",
+                "deprecated": true,
+                "anyOf": [{ "$ref": "#/$defs/param" }, { "type": "null" }]
+              },
+              "message": {
+                "description": "wake 这次写给他的话，逐字比；没写给他写 \"\"",
+                "type": "string"
+              },
+              "notify": {
+                "description": "有没有用微通知把这句话发给他（others 里的 notify: true）",
+                "type": "boolean"
+              }
+            },
+            "allOf": [
+              { "not": { "required": ["state", "stateIncludes"] } },
+              { "not": { "required": ["view", "viewIncludes"] } },
+              { "not": { "required": ["param", "link"] } }
+            ]
+          }
+        }
+      },
+      "allOf": [
+        { "not": { "required": ["state", "stateIncludes"] } },
+        { "not": { "required": ["view", "viewIncludes"] } }
       ]
     },
     "player": {

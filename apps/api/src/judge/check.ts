@@ -21,11 +21,15 @@ import {
   checkSource,
   keyLikeParams,
   keyNetworkProblems,
+  namesWakeAt,
   networkParamProblems,
   type RunCheck,
+  type RunSetup,
+  type RunWake,
   readCheckAnswer,
   readDeclarations,
   readNetwork,
+  readSetup,
   readTests,
   resolveNetwork,
   runTest,
@@ -36,14 +40,16 @@ import { transferAccess } from "../balance/transfers";
 import type { ApiBindings } from "../env";
 import { startOfBeijingDay } from "../runtime/day";
 import {
+  type AskOutcome,
   checkParamsInJudge,
   describeJudge,
   JUDGE_PROTOCOL,
   runJudge,
   type SandboxOutcome,
+  setupInJudge,
+  wakeInJudge,
   warmJudge,
 } from "./sandbox";
-import { sealedProblems } from "./sealed";
 import { readJudgeSettings } from "./settings";
 import { textDigest } from "./storage";
 import { overMonthlyLimit, usageStatement } from "./usage";
@@ -55,7 +61,13 @@ import { overMonthlyLimit, usageStatement } from "./usage";
 const SANDBOXES = 2;
 /** Runs a day per person, deploys and reruns alike: unshown, against abuse. */
 export const RUNS_PER_DAY = 50;
-/** Longer than the longest run: 200 judgments twice, each given up at 1 s. */
+/** A wake() that took longer than this in the tests may time out online: its CPU limit. */
+const WAKE_SLOW_MS = 200;
+/**
+ * Longer than the longest run: 200 judgments twice, each given up at 1 s.
+ * wake()s that wait near their 3 s may outlast it, which only lets the
+ * next run start: this one is on record from its beginning.
+ */
 const RUN_LEASE_MS = 8 * 60_000;
 
 /**
@@ -323,6 +335,7 @@ async function runChecks(
   let loadProblem: string | undefined;
   let unavailable = false;
   let slowestMs: number | null = null;
+  let slowestWakeMs = 0;
   // What each sandbox used went through, from its first use, for its 用量
   // row.
   const sandboxes = new Map<
@@ -400,9 +413,6 @@ async function runChecks(
       const { problems: wrong, ...read } = readDeclarations(described);
       declarations = read;
       declarationProblems.push(...wrong);
-      // 封票 (docs/judge-wake-design.md §5), unless the kit's check said so.
-      if (!wrong.some((problem) => problem.startsWith("meta.sealed")))
-        declarationProblems.push(...sealedProblems(read, network !== null));
       // 密钥 go only to an address it lists (docs/judge-key-design.md), and
       // a `{ param }` names an 地址参数 (docs/judge-address-design.md §3).
       if (!("problems" in declared)) {
@@ -457,38 +467,73 @@ async function runChecks(
       } else slowestMs = Math.max(slowestMs ?? 0, Date.now() - started);
       return outcome;
     };
-    // check(params, hongbao), once for the same params and numbers, in the
-    // sandbox in use: its timeouts count as a judgment's do.
+    /**
+     * check(), setup() or wake() in the sandbox in use: its timeouts count
+     * as a judgment's do.
+     */
+    const ask = async (
+      asked: (judge: {
+        code: string;
+        fingerprint: string;
+        fresh: number;
+      }) => Promise<AskOutcome>,
+    ): Promise<AskOutcome> => {
+      if (timeouts >= SANDBOXES)
+        return { failure: "timeout", detail: "前面超时，这条没跑" };
+      const usage = sandboxes.get(sandbox) ?? (await prepare(sandbox));
+      const outcome = await asked({
+        code: input.code,
+        fingerprint,
+        fresh: sandbox,
+      });
+      if ("failure" in outcome && outcome.failure === "timeout") {
+        timeouts += 1;
+        usage.timeouts += 1;
+        if (!outcome.hung && timeouts < SANDBOXES) {
+          usage.switches += 1;
+          sandbox += 1;
+        }
+      }
+      return outcome;
+    };
+    // check(params, hongbao), once for the same params and numbers.
     const checked = new Map<string, Awaited<ReturnType<RunCheck>>>();
     const check: RunCheck = async (params, hongbao) => {
       const key = JSON.stringify([params, hongbao]);
       const known = checked.get(key);
       if (known) return known;
-      let answer: Awaited<ReturnType<RunCheck>>;
-      if (timeouts >= SANDBOXES)
-        answer = { failure: "timeout", detail: "前面超时，这条没跑" };
-      else {
-        const usage = sandboxes.get(sandbox) ?? (await prepare(sandbox));
-        const outcome = await checkParamsInJudge(
-          env,
-          { code: input.code, fingerprint, fresh: sandbox },
-          { params, hongbao },
-        );
-        if ("failure" in outcome) {
-          if (outcome.failure === "timeout") {
-            timeouts += 1;
-            usage.timeouts += 1;
-            if (!outcome.hung && timeouts < SANDBOXES) {
-              usage.switches += 1;
-              sandbox += 1;
-            }
-          }
-          answer = { failure: outcome.failure, detail: outcome.detail };
-        } else answer = readCheckAnswer(outcome.answer, declarations.params);
-      }
+      const outcome = await ask((judge) =>
+        checkParamsInJudge(env, judge, { params, hongbao }),
+      );
+      const answer: Awaited<ReturnType<RunCheck>> =
+        "failure" in outcome
+          ? { failure: outcome.failure, detail: outcome.detail }
+          : readCheckAnswer(outcome.answer, declarations.params);
       checked.set(key, answer);
       return answer;
     };
+    // setup() and wake() of the tests that run them (docs/judge-wake-design.md §8).
+    const setup: RunSetup = async (params, hongbao, { now, seed }) => {
+      const outcome = await ask((judge) =>
+        setupInJudge(env, judge, { params, hongbao, now, seed }),
+      );
+      if ("failure" in outcome)
+        return { failure: outcome.failure, detail: outcome.detail };
+      const reading = readSetup(outcome.answer, JUDGE_PROTOCOL);
+      return "error" in reading
+        ? { failure: "invalid", detail: reading.error.detail }
+        : reading;
+    };
+    const wake: RunWake = async (wakeInput, { settled, seed }) => {
+      const started = Date.now();
+      const outcome = await ask((judge) =>
+        wakeInJudge(env, judge, { input: wakeInput, settled, seed }, true),
+      );
+      if (!("failure" in outcome && outcome.failure === "timeout"))
+        slowestWakeMs = Math.max(slowestWakeMs, Date.now() - started);
+      return outcome;
+    };
+    const wakeAtNamed = namesWakeAt(input.code);
     for (const test of read.tests) {
       if (loadProblem || unavailable) break;
       if (timeouts >= SANDBOXES) {
@@ -510,6 +555,9 @@ async function runChecks(
         points: declarations.meta?.points === true,
         raise: declarations.meta?.raise === true,
         ...(declarations.check ? { check } : {}),
+        ...(declarations.setup ? { setup } : {}),
+        ...(declarations.wake ? { wake } : {}),
+        namesWakeAt: wakeAtNamed,
       });
       const { failure } = result;
       if (failure?.kind === "load" || failure?.kind === "no-judge") {
@@ -532,6 +580,10 @@ async function runChecks(
       });
       if (result.unstable) unstable.push(test.name);
     }
+    if (slowestWakeMs > WAKE_SLOW_MS)
+      reminders.push(
+        `最慢一次到点执行 ${slowestWakeMs} 毫秒，超过 ${WAKE_SLOW_MS} 毫秒，线上可能超时`,
+      );
   }
   const passed =
     problems.length === 0 &&

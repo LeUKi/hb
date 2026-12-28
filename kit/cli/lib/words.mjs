@@ -1,5 +1,5 @@
 // How the commands say things: amounts, failures, console output.
-import { formatUnits } from "../../runtime/index.mjs";
+import { formatUnits, timeText } from "../../runtime/index.mjs";
 
 /**
  * On the site a judgment has 50 ms of CPU: slower than that here may time
@@ -7,6 +7,8 @@ import { formatUnits } from "../../runtime/index.mjs";
  * imports this, so taking it from sandbox ran before it was set.
  */
 export const SLOW_MS = 50;
+/** And a wake() 200 (docs/judge-wake-design.md §1). */
+export const WAKE_SLOW_MS = 200;
 
 /**
  * The 最小单位 amounts count in and their unit: 分 and LDC unless
@@ -31,6 +33,12 @@ export const yuan = (amount) => formatUnits(amount, amountStep);
 /** 123450 → "1,234.50": the same to read, as the site shows amounts. */
 export const shownYuan = (amount) =>
   yuan(amount).replace(/\B(?=(\d{3})+(?!\d))/g, ",");
+
+/** "2026-10-24 12:30", 北京时间, with seconds when there are any. */
+export const whenText = (ms) =>
+  timeText(ms)
+    .slice(0, ms % 60_000 === 0 ? 16 : 19)
+    .replace("T", " ");
 
 /** Why a share was pulled into its range (the site's 我的提交 says the same). */
 export const NOTE_WORDS = {
@@ -60,8 +68,10 @@ export const unloadable = (failure) =>
   failure === "load" || failure === "no-judge";
 
 export const isSlow = (ms) => ms > SLOW_MS;
+export const isSlowWake = (ms) => ms > WAKE_SLOW_MS;
 
 export const SLOW_NOTE = `标“慢”的判定超过 ${SLOW_MS} 毫秒：线上每次判定只有 ${SLOW_MS} 毫秒 CPU，可能超时`;
+export const SLOW_WAKE_NOTE = `标“慢”的到点执行超过 ${WAKE_SLOW_MS} 毫秒：线上每次只有 ${WAKE_SLOW_MS} 毫秒 CPU，可能超时`;
 
 /**
  * judge.js's top level, when it is slow: the site imports judge.js inside

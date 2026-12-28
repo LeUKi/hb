@@ -338,10 +338,11 @@ export type JudgeTestOutcome = {
   problem?: string;
   /**
    * What the code answered and what was paid: `amount` paid, `asked` the
-   * code's own number, `note` why they differ (null when they do not).
+   * code's own number, `note` why they differ (null when they do not). No
+   * `ok` when it stopped at a wake() (docs/judge-wake-design.md §8).
    */
   actual?: {
-    ok: boolean;
+    ok?: boolean;
     amount?: number;
     asked?: number;
     note?: JudgeNote | null;

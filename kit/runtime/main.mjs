@@ -10,20 +10,25 @@
 // { check: { params, hongbao, now } } runs check(params, hongbao) once;
 // { explain: { params, hongbao, now } } runs explain(params, hongbao) once,
 // as a sender fills the form (docs/judge-square-design.md §3.3);
-// { setup: { params, hongbao, now, seed } } runs setup(params, hongbao)
-// once, at opening, Math.random() drawn from `seed` (seeds.mjs).
+// { setup: { params, hongbao, now, seed } } runs setup(params, hongbao,
+// tools) once, at opening, Math.random() drawn from `seed` (seeds.mjs);
+// { wake: { input, settled, seed } } runs wake(input, tools) once, when it
+// is due (docs/judge-wake-design.md §1), `settled` people paid so far.
 // Fourth protocol: an answer's view.data is one level below its state.
 // Fifth (docs/multi-prize-design.md §3): submission.player is this
 // person's own; an answer's others[i].view.data is three below its state.
+
+import { NETWORK_REASONS } from "./network.mjs";
 import { begin, finish } from "./prelude.mjs";
 import { createRandom } from "./random.mjs";
-import { createTools } from "./tools.mjs";
+import { createSetupTools, createTools } from "./tools.mjs";
 import { LIMITS, nestsDeeper } from "./verdict.mjs";
 
 /** The exports a deploy reads, as data. */
 const DESCRIBED = ["network", "meta", "params", "hongbao"];
 /** check() has no submission to seed it: Math.random() is the same for all. */
 const CHECK_SEED = "0".repeat(64);
+const encoder = new TextEncoder();
 
 // The sender's code loads at the first judgment, so the prelude has always
 // fixed the time, Math.random() and console before any of its lines run.
@@ -60,7 +65,7 @@ function exported(code) {
       answer.unreadable.push(name);
     }
   }
-  for (const name of ["check", "setup", "explain"])
+  for (const name of ["check", "setup", "explain", "wake"])
     answer[name] =
       code[name] === undefined ? null : typeof code[name] === "function";
   return answer;
@@ -102,31 +107,66 @@ function tooDeep(answer, name) {
   return { kind: "invalid", detail: name ? `${name} 的 ${detail}` : detail };
 }
 
-/** setup(params, hongbao) once at opening: its answer, or how it failed. */
-async function runSetup(code, { params, hongbao, now, seed }, capture) {
-  if (typeof code.setup !== "function") return reply({ answer: null });
-  begin({ now, next: createRandom(seed).api.next, capture });
+/**
+ * setup() or wake() (`name`) once, called by `call`, with no one
+ * submitting and no network: its answer, at most `bytes` as JSON, or how
+ * it failed.
+ */
+async function runAlone(name, call, { bytes = Infinity, ...run }) {
+  begin(run);
   let answer;
   try {
-    answer = await code.setup(
-      structuredClone(params),
-      structuredClone(hongbao),
-    );
+    answer = await call();
   } catch (error) {
     const { logs } = finish();
     return reply({ error: { kind: "threw", detail: explain(error) }, logs });
   }
   const { logs } = finish();
-  const deep = tooDeep(answer, "setup");
+  const invalid = (detail) =>
+    reply({ error: { kind: "invalid", detail }, logs });
+  const deep = tooDeep(answer, name);
   if (deep) return reply({ error: deep, logs });
   try {
+    if (
+      bytes < Infinity &&
+      encoder.encode(JSON.stringify(answer ?? null)).length > bytes
+    )
+      return invalid(`${name} 返回的值超过 ${bytes / 1024 / 1024} MB`);
     return reply({ answer: answer ?? null, logs });
   } catch {
-    return reply({
-      error: { kind: "invalid", detail: "setup 返回的值转不成 JSON" },
-      logs,
-    });
+    return invalid(`${name} 返回的值转不成 JSON`);
   }
+}
+
+/** setup(params, hongbao, tools) once at opening: no one is paid yet. */
+function runSetup(code, { params, hongbao, now, seed }, capture) {
+  if (typeof code.setup !== "function") return reply({ answer: null });
+  const { tools, next } = createSetupTools(
+    { hongbao: { ...hongbao, unclaimed: hongbao?.total }, settled: 0, now },
+    seed,
+  );
+  return runAlone(
+    "setup",
+    () => code.setup(structuredClone(params), structuredClone(hongbao), tools),
+    { now, next, capture },
+  );
+}
+
+/** wake(input, tools) once, when it is due (docs/judge-wake-design.md §1). */
+function runWake(code, { input, settled, seed }, capture) {
+  if (typeof code.wake !== "function")
+    return reply({
+      error: { kind: "invalid", detail: "judge.js 没有导出 wake 函数" },
+    });
+  const { hongbao, now } = input;
+  const { tools, next } = createSetupTools({ hongbao, settled, now }, seed);
+  return runAlone("wake", () => code.wake(structuredClone(input), tools), {
+    now,
+    next,
+    capture,
+    why: NETWORK_REASONS.wake,
+    bytes: LIMITS.wakeBytes,
+  });
 }
 
 /**
@@ -168,6 +208,7 @@ export default {
       describe,
       check,
       setup,
+      wake,
       explain: explaining,
     } = await request.json();
     let code;
@@ -185,6 +226,7 @@ export default {
     if (check) return runOnParams(code, "check", check, capture);
     if (explaining) return runOnParams(code, "explain", explaining, capture);
     if (setup) return runSetup(code, setup, capture);
+    if (wake) return runWake(code, wake, capture);
     const { tools, next } = createTools(submission, seeds);
     begin({ now: submission.now, next, capture, network: network ?? null });
     let verdict;

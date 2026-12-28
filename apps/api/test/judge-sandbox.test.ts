@@ -1,18 +1,26 @@
 import { env } from "cloudflare:test";
 import { describe, expect, it } from "vitest";
-import type { Submission } from "../../../kit/judge";
+import type { Submission, WakeInput } from "../../../kit/judge";
+import frozenV4 from "../../../kit/runtime/frozen/v4.json";
 import {
   createRandom,
   readCheckAnswer,
   readDeclarations,
+  readSetup,
+  readWake,
+  setupSeed,
   sha256Text,
   submissionSeed,
   userSeed,
+  wakeSeed,
 } from "../../../kit/runtime/index.mjs";
 import {
   checkParamsInJudge,
   describeJudge,
   runJudge,
+  sandboxId,
+  setupInJudge,
+  wakeInJudge,
 } from "../src/judge/sandbox";
 
 const secret = "0123456789abcdef".repeat(4);
@@ -356,6 +364,7 @@ export function judge(submission) {
       check: true,
       setup: false,
       explain: false,
+      wake: false,
       problems: [],
     });
     const checked = await checkParamsInJudge(env, run, {
@@ -408,5 +417,258 @@ export function judge() { return { ok: false }; }`;
         { params: {}, hongbao: {} },
       ),
     ).toEqual({ failure: "threw", detail: "Error: 坏了" });
+  });
+});
+
+// 到点执行 (docs/judge-wake-design.md §1).
+describe("wake() in the judge sandbox", () => {
+  const input = (): WakeInput => {
+    const { hongbao, now } = submission();
+    return {
+      state: { round: 1 },
+      params: { rounds: 2 },
+      now,
+      hongbao: { ...hongbao, unclaimed: 9000, step: "0.5", unit: "星" },
+      players: [{ id: 7, username: "tester", pending: 1000, state: "是" }],
+    };
+  };
+  const seed = wakeSeed("hb-test", secret, 1);
+  const judging = "export function judge() { return {}; }";
+  const wake = (
+    code: string,
+    { capture, loading }: { capture?: boolean; loading?: boolean } = {},
+  ) =>
+    wakeInJudge(
+      env,
+      { code, fingerprint: sha256Text(code), capture },
+      { input: input(), settled: 1, seed },
+      loading,
+    );
+
+  it("gives wake() what it asks for, its tools and its time, and returns its answer", async () => {
+    const outcome = await wake(`${judging}
+export async function wake({ state, params, now, hongbao, players }, tools) {
+  return {
+    state: { round: state.round + 1, of: params.rounds, at: [now, Date.now(), new Date().getTime()] },
+    view: { data: [Math.random(), tools.random.next(), "userRandom" in tools] },
+    others: players.map(({ id, pending }) => ({
+      id,
+      add: tools.money.even(10),
+      message: tools.money.format(pending) + hongbao.unit + tools.time.parts().hour,
+      notify: true,
+    })),
+    wakeAt: now + 60000,
+  };
+}`);
+    const { now } = submission();
+    const stream = createRandom(seed).api;
+    expect(readWake("answer" in outcome ? outcome.answer : null)).toEqual({
+      state: { keep: false, value: { round: 2, of: 2, at: [now, now, now] } },
+      view: {
+        keep: false,
+        value: { data: [stream.next(), stream.next(), false] },
+      },
+      // 9000 unclaimed into 10, one of them paid.
+      others: [{ id: 7, add: 1000, message: "500.0星8", notify: true }],
+      wakeAt: now + 60_000,
+      notices: null,
+      end: false,
+      unknown: [],
+    });
+  });
+
+  it("has no network, whatever judge.js exports", async () => {
+    expect(
+      await wake(`export const network = ["https://example.com/"];
+${judging}
+export async function wake() {
+  try { await fetch("https://example.com/"); } catch (error) { return { state: error.message }; }
+  return { state: "open" };
+}`),
+    ).toEqual({
+      answer: { state: "联网失败：wake 不能联网，只有 judge 可以" },
+    });
+  });
+
+  it("tells each kind of failure apart, as a judgment's", async () => {
+    expect(
+      await wake(`${judging}
+export function wake() { throw new TypeError("坏了"); }`),
+    ).toEqual({ failure: "threw", detail: "TypeError: 坏了" });
+    expect(await wake(judging)).toEqual({
+      failure: "invalid",
+      detail: "judge.js 没有导出 wake 函数",
+    });
+    expect(
+      await wake(`${judging}
+export function wake() { return { state: 1n }; }`),
+    ).toEqual({ failure: "invalid", detail: "wake 返回的值转不成 JSON" });
+    expect(
+      await wake(`${judging}
+export function wake() { return { state: JSON.parse("[".repeat(5000) + "]".repeat(5000)) }; }`),
+    ).toEqual({
+      failure: "invalid",
+      detail: "wake 的 state 嵌套超过 100 层",
+    });
+    expect(
+      await wake(`${judging}
+export async function wake() { await new Promise(() => {}); }`),
+    ).toEqual({
+      failure: "timeout",
+      detail: "代码一直没有返回（在等一个永远不会完成的 Promise）",
+      hung: true,
+    });
+    // Code that loaded once, at its deploy: the platform's failure.
+    const broken = "export function judge( {";
+    expect(await wake(broken)).toMatchObject({ failure: "unavailable" });
+    expect(await wake(broken, { loading: true })).toMatchObject({
+      failure: "load",
+    });
+  });
+
+  it("answers at most 1 MB", async () => {
+    const answer = (characters: number) => `${judging}
+export function wake() { return { state: "x".repeat(${characters}) }; }`;
+    const room = 1024 * 1024 - JSON.stringify({ state: "" }).length;
+    const most = await wake(answer(room));
+    expect(
+      "answer" in most && (most.answer as { state: string }).state.length,
+    ).toBe(room);
+    expect(await wake(answer(room + 1))).toEqual({
+      failure: "invalid",
+      detail: "wake 返回的值超过 1 MB",
+    });
+    // Its code shares main.mjs's isolate: what the reply says is not enough.
+    expect(
+      await wake(`const whole = Response;
+globalThis.Response = class { constructor() { return new whole("x".repeat(2 * 1024 * 1024)); } };
+${judging}
+export function wake() { return {}; }`),
+    ).toEqual({ failure: "invalid", detail: "wake 返回的值太大" });
+  });
+
+  it("keeps console output only when asked", async () => {
+    const code = `${judging}
+export function wake({ players }) { console.log("到点", players.length); return {}; }`;
+    expect(await wake(code, { capture: true })).toEqual({
+      answer: {},
+      logs: ["到点 1"],
+    });
+    expect(await wake(code)).toEqual({ answer: {} });
+  });
+
+  it("has 200 ms of CPU and is waited for 3 seconds", async () => {
+    const limits: unknown[] = [];
+    const silent = {
+      LOADER: {
+        get: () => ({
+          getEntrypoint: (_: undefined, options: unknown) => {
+            limits.push(options);
+            return { fetch: () => new Promise<Response>(() => {}) };
+          },
+        }),
+      },
+    } as unknown as typeof env;
+    const started = performance.now();
+    expect(
+      await wakeInJudge(
+        silent,
+        { code: "", fingerprint: "silent" },
+        { input: input(), settled: 0, seed },
+      ),
+    ).toEqual({ failure: "timeout", detail: "wake 超过 3 秒没有返回" });
+    expect(performance.now() - started).toBeGreaterThan(2900);
+    expect(limits).toEqual([{ limits: { cpuMs: 200 } }]);
+  });
+
+  it("gives setup() its tools and the times of the 红包", async () => {
+    const code = `${judging}
+export function setup(params, hongbao, tools) {
+  return {
+    state: [hongbao.openedAt, hongbao.endsAt, tools.money.format(3), tools.money.even(4),
+      tools.time.parts().hour, tools.random.next(), Math.random(), "userRandom" in tools, "unclaimed" in hongbao],
+    wakeAt: params.at,
+    notices: 2,
+  };
+}`;
+    const { now, hongbao } = submission();
+    const { title, total, count, minEach, openedAt, endsAt } = hongbao;
+    const outcome = await setupInJudge(
+      env,
+      { code, fingerprint: sha256Text(code) },
+      {
+        params: { at: now + 600_000 },
+        hongbao: {
+          title,
+          total,
+          count,
+          minEach,
+          openedAt,
+          endsAt,
+          unit: "星",
+          step: "0.5",
+          points: null,
+        },
+        now,
+        seed: setupSeed("hb-test", secret),
+      },
+    );
+    const stream = createRandom(setupSeed("hb-test", secret)).api;
+    expect(readSetup("answer" in outcome ? outcome.answer : null)).toEqual({
+      state: {
+        keep: false,
+        value: [
+          openedAt,
+          endsAt,
+          "1.5",
+          2500,
+          8,
+          stream.next(),
+          stream.next(),
+          false,
+          false,
+        ],
+      },
+      view: { keep: true },
+      wakeAt: now + 600_000,
+      notices: 2,
+      unknown: [],
+    });
+  });
+
+  // An isolate loaded before a release may still be handed out after it.
+  it("loads the current protocol's code by this release's runtime too", async () => {
+    const loaded: { id: string; modules: unknown }[] = [];
+    const noting = {
+      LOADER: {
+        get: (
+          id: string,
+          code: () => Promise<{ modules: Record<string, unknown> }>,
+        ) => {
+          code().then(({ modules }) => loaded.push({ id, modules }));
+          return {
+            getEntrypoint: () => ({ fetch: async () => Response.json({}) }),
+          };
+        },
+      },
+    } as unknown as typeof env;
+    const run = { code: "", fingerprint: "noted" };
+    await wakeInJudge(noting, run, { input: input(), settled: 0, seed });
+    await runJudge(noting, { ...run, submission: submission(), seeds });
+    await runJudge(noting, {
+      ...run,
+      submission: submission(),
+      seeds,
+      protocol: 4,
+    });
+    const [woken, judged, frozen] = loaded;
+    expect(woken?.id).toMatch(/^judge:v5:noted@[0-9a-f]{8}$/);
+    expect(judged?.id).toBe(woken?.id);
+    // Frozen runtimes never change: their isolates are the 用量's own ID.
+    expect(frozen?.id).toBe(sandboxId("noted", 0, 4));
+    expect(frozen?.modules).toHaveProperty(
+      ["main.mjs", "js"],
+      frozenV4["main.mjs"],
+    );
   });
 });

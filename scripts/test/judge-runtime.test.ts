@@ -1,17 +1,21 @@
 import { createHash, createHmac, randomBytes } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
-import type { Submission } from "../../kit/judge";
+import type { JudgeRecords, Submission } from "../../kit/judge";
 import {
   base32Decode,
   checkSource,
   createRandom,
+  createSetupTools,
   createTools,
   crockford,
   evenAmount,
   formatAmount,
+  givenOf,
   hmacSha1,
   hmacSha256,
+  judgeNext,
+  LIMITS,
   linkOf,
   luckyAmount,
   moveMoney,
@@ -19,8 +23,12 @@ import {
   normalizeText,
   othersProblem,
   personalCode,
+  type RunWake,
+  raiseScenario,
+  readDeclarations,
   readSetup,
   readVerdict,
+  readWake,
   sameCode,
   scanImports,
   seedCommitment,
@@ -30,12 +38,18 @@ import {
   sha1,
   sha256,
   shareRange,
+  startScenario,
   submissionSeed,
+  submissionsOf,
   timeParts,
   timeWindow,
   totp,
   uncountedShares,
   userSeed,
+  wakeNext,
+  wakeOthersProblem,
+  wakeSeed,
+  wakeTime,
 } from "../../kit/runtime/index.mjs";
 import { seedStream as contractsSeedStream } from "../../packages/contracts/src/draw-proof";
 import { generateRandomAmounts } from "../../packages/contracts/src/random";
@@ -162,6 +176,10 @@ describe("seeds.mjs", () => {
     // setup()'s Math.random() at opening (protocol 4).
     expect(setupSeed("hb-1", secret)).toBe(
       sha(["hb.lafi.sh/judge/v1/setup", "hb-1", secret]),
+    );
+    // The third wake() (docs/judge-wake-design.md §1).
+    expect(wakeSeed("hb-1", secret, 3)).toBe(
+      sha(["hb.lafi.sh/judge/v1/wake", "hb-1", secret, "3"]),
     );
     expect(submissionSeed("hb-1", secret, 42, 3)).not.toBe(
       submissionSeed("hb-1", secret, 42, 4),
@@ -363,6 +381,25 @@ describe("tools.mjs", () => {
     expect(a.tools.time.parts().hour).toBe(8);
     expect(Object.isFrozen(a.tools)).toBe(true);
   });
+
+  it("gives setup() and wake() the same, without userRandom", () => {
+    const { hongbao, now } = submission();
+    const { tools, next } = createSetupTools(
+      { hongbao: { ...hongbao, step: "0.5" }, settled: 5, now },
+      seed,
+    );
+    const stream = createRandom(seed).api;
+    expect([tools.random.next(), next()]).toEqual([
+      stream.next(),
+      stream.next(),
+    ]);
+    expect(tools).not.toHaveProperty("userRandom");
+    // Shared out into n less those paid, as judge()'s.
+    expect(tools.money.even(10)).toBe(2000);
+    expect(tools.money.format(3)).toBe("1.5");
+    expect(tools.time.parts().hour).toBe(8);
+    expect(Object.isFrozen(tools)).toBe(true);
+  });
 });
 
 describe("verdict.mjs", () => {
@@ -473,6 +510,8 @@ describe("verdict.mjs", () => {
       expect(readSetup(raw)).toEqual({
         state: { keep: true },
         view: { keep: true },
+        wakeAt: null,
+        notices: null,
         unknown: [],
       });
     expect(
@@ -480,12 +519,40 @@ describe("verdict.mjs", () => {
     ).toEqual({
       state: { keep: false, value: { card: [1] } },
       view: { keep: false, value: { summary: "开局" } },
+      wakeAt: null,
+      notices: null,
       unknown: ["more"],
     });
     expect(readSetup([])).toHaveProperty("error.kind", "invalid");
     expect(readSetup({ view: { summary: 2 } })).toEqual({
       error: { kind: "invalid", detail: "setup 的 view.summary 要是字符串" },
     });
+  });
+
+  it("reads setup()'s wakeAt and notices from protocol 5 on", () => {
+    const waking = { wakeAt: 1_800_000_000_000, notices: 4 };
+    expect(readSetup(waking)).toMatchObject({ ...waking, unknown: [] });
+    expect(readSetup({ wakeAt: null, notices: 0 })).toMatchObject({
+      wakeAt: null,
+      notices: 0,
+    });
+    // Protocol 4 has neither: ignored, and listed for a warning.
+    expect(readSetup({ ...waking, notices: 99 }, 4)).toMatchObject({
+      wakeAt: null,
+      notices: null,
+      unknown: ["wakeAt", "notices"],
+    });
+    for (const wakeAt of [1.5, "2026-12-28", Number.NaN])
+      expect(readSetup({ wakeAt })).toEqual({
+        error: {
+          kind: "invalid",
+          detail: "setup 的 wakeAt 要是整数（毫秒），没有下一次写 null",
+        },
+      });
+    for (const notices of [-1, 21, 1.5, "3", null])
+      expect(readSetup({ notices })).toEqual({
+        error: { kind: "invalid", detail: "setup 的 notices 要是 0–20 的整数" },
+      });
   });
 
   it("calls anything else an error", () => {
@@ -893,6 +960,415 @@ describe("protocol 5 (docs/multi-prize-design.md §3)", () => {
     expect(uncountedShares("tools.money.even()")[0]?.message).toBe(
       "even() 没传 n：按总奖池分，每份约 1 LDC；要分成几份就写 even(10)",
     );
+  });
+});
+
+describe("wake() (docs/judge-wake-design.md)", () => {
+  const MINUTE = 60_000;
+
+  it("reads what it answers", () => {
+    expect(readWake({})).toEqual({
+      state: { keep: true },
+      view: { keep: true },
+      others: [],
+      wakeAt: null,
+      notices: null,
+      end: false,
+      unknown: [],
+    });
+    expect(
+      readWake({
+        state: { round: 2 },
+        view: null,
+        others: [
+          { id: 7, add: -50, message: " 第 1 题：\n你出局了 ", notify: true },
+          { id: 8, message: " " },
+        ],
+        wakeAt: 1_800_000_000_000,
+        notices: 3,
+        end: true,
+        announce: "没有动态",
+      }),
+    ).toEqual({
+      state: { keep: false, value: { round: 2 } },
+      view: { keep: false, value: null },
+      others: [
+        { id: 7, add: -50, message: "第 1 题： 你出局了", notify: true },
+        { id: 8, add: 0, message: undefined, notify: false },
+      ],
+      wakeAt: 1_800_000_000_000,
+      notices: 3,
+      end: true,
+      unknown: ["announce"],
+    });
+    const long = "字".repeat(LIMITS.wakeMessageCharacters);
+    const everyone = Array.from({ length: LIMITS.wakeOthers }, (_, index) => ({
+      id: index + 1,
+      message: long,
+    }));
+    expect(readWake({ others: everyone })).not.toHaveProperty("error");
+  });
+
+  it("calls anything else an error", () => {
+    const detail = (raw: unknown) => {
+      const reading = readWake(raw);
+      return "error" in reading ? reading.error.detail : null;
+    };
+    for (const [raw, said] of [
+      [null, "没有返回东西"],
+      [undefined, "没有返回东西"],
+      [[], "要是一个对象"],
+      [{ state: "字".repeat(30_000) }, "wake 的 state 超过 64 KB"],
+      [{ view: { more: 1 } }, "wake 的 view 只能有 summary 和 data"],
+      [{ others: {} }, "wake 的 others 要是一个数组"],
+      [
+        { others: Array.from({ length: 501 }, (_, id) => ({ id: id + 1 })) },
+        "wake 的 others 最多 500 个人",
+      ],
+      [{ others: [{ id: "7" }] }, "others 第 1 项的 id 要是 players 里的 id"],
+      [{ others: [{ id: 7 }, { id: 7 }] }, "others 里 7 写了两次"],
+      [
+        { others: [{ id: 7, settle: true, state: 1 }] },
+        "others 第 1 项只能有 id、add、message、notify，多了 settle、state",
+      ],
+      [{ others: [{ id: 7, add: 0.5 }] }, "others 第 1 项的 add 要是整数"],
+      [
+        { others: [{ id: 7, message: "字".repeat(201) }] },
+        "others 第 1 项的 message 超过 200 个字",
+      ],
+      [{ others: [{ id: 7, notify: 1 }] }, "notify 要是 true 或 false"],
+      [{ others: [{ id: 7, notify: true }] }, "就要写 message"],
+      [{ others: [{ id: 7, notify: true, message: "  " }] }, "就要写 message"],
+      [{ wakeAt: "明天" }, "wake 的 wakeAt 要是整数"],
+      [{ notices: 21 }, "wake 的 notices 要是 0–20 的整数"],
+      [{ end: 1 }, "wake 的 end 要是 true 或 false"],
+    ] as const)
+      expect(detail(raw)).toContain(said);
+  });
+
+  it("names who is not among its players", () => {
+    const players = [{ id: 7 }, { id: 8 }];
+    expect(wakeOthersProblem([], players)).toBeNull();
+    expect(wakeOthersProblem([{ id: 8 }, { id: 7 }], players)).toBeNull();
+    expect(wakeOthersProblem([{ id: 8 }, { id: 9 }], players)).toBe(
+      "wake 的 others 第 2 项（9）不在 players 里：没有在这个红包里被判定过，或者已经结算了",
+    );
+  });
+
+  it("runs at least a minute from now and a minute before the end (§2.1)", () => {
+    const now = Date.UTC(2026, 11, 28);
+    const endsAt = now + 60 * MINUTE;
+    const due = (asked: number | null | undefined, end = endsAt) =>
+      wakeTime(asked, { now, endsAt: end });
+    expect(due(now + 10 * MINUTE)).toBe(now + 10 * MINUTE);
+    for (const asked of [0, now - 1, now, now + MINUTE - 1, now + MINUTE])
+      expect(due(asked)).toBe(now + MINUTE);
+    for (const asked of [endsAt - MINUTE, endsAt - 1, endsAt + 1e9])
+      expect(due(asked)).toBe(endsAt - MINUTE);
+    // Two minutes left are enough for one more, less are not.
+    expect(due(now, now + 2 * MINUTE)).toBe(now + MINUTE);
+    expect(due(now + 1, now + 2 * MINUTE - 1)).toBeNull();
+    expect(due(null)).toBeNull();
+    expect(due(undefined)).toBeNull();
+  });
+
+  it("is declared, and 封票 is held to its rules (§1, §5)", () => {
+    const meta = { name: "少数决", page: "https://example.com/", sealed: true };
+    expect(readDeclarations({ meta, wake: true })).toMatchObject({
+      meta: { sealed: true },
+      wake: true,
+      problems: [],
+    });
+    expect(readDeclarations({ meta: { name: "少数决" } })).toMatchObject({
+      wake: false,
+      problems: [],
+    });
+    expect(readDeclarations({ wake: false }).problems).toEqual([
+      "wake 要是一个函数",
+    ]);
+    expect(
+      readDeclarations({ meta: { name: "少数决", sealed: false } }).problems,
+    ).toEqual(["meta.sealed 要是 true，或者不写"]);
+    expect(
+      readDeclarations({
+        meta: { ...meta, page: { param: "server" } },
+        params: [{ key: "server", label: "地址", type: "url" }],
+      }).problems,
+    ).toEqual([
+      "meta.page：写了 meta.sealed（封票），page 要写死网址，不能用地址参数",
+    ]);
+    for (const more of [
+      { network: ["https://api.example.com/"] },
+      { network: null, unreadable: ["network"] },
+    ])
+      expect(readDeclarations({ meta, ...more }).problems).toEqual([
+        "写了 meta.sealed（封票）就不能联网：去掉 network",
+      ]);
+    // Going online alone, or with wake(), is as it was.
+    expect(
+      readDeclarations({
+        meta: { name: "少数决" },
+        network: ["https://api.example.com/"],
+        wake: true,
+      }).problems,
+    ).toEqual([]);
+  });
+
+  const openedAt = Date.UTC(2026, 11, 28);
+  const endsAt = openedAt + 24 * 60 * MINUTE;
+  const start = (more: Partial<Parameters<typeof startScenario>[0]> = {}) =>
+    startScenario({
+      hongbao: { title: "少数决", total: 1000, openedAt, endsAt },
+      hongbaoId: "hb-1",
+      secret,
+      params: { rounds: 2 },
+      wakeAt: openedAt + 10 * MINUTE,
+      notices: 4,
+      ...more,
+    });
+  const person = (id: number, username: string) => ({
+    id,
+    username,
+    level: 2 as const,
+  });
+  const a = person(1, "a");
+  const b = person(2, "b");
+  const c = person(3, "c");
+  /** `user` submits at `at` minutes, judged as `verdict`. */
+  const submit = (
+    scenario: ReturnType<typeof start>,
+    user: ReturnType<typeof person>,
+    at: number,
+    verdict: unknown,
+  ) =>
+    judgeNext(
+      scenario,
+      { user, input: "是", at: openedAt + at * MINUTE },
+      async () => ({ verdict }),
+    );
+  const answering =
+    (answer: unknown): RunWake =>
+    async () => ({ answer });
+
+  it("is given everyone not settled and moves them as the site does", async () => {
+    const scenario = start();
+    expect(scenario.wake).toEqual({ n: 1, dueAt: openedAt + 10 * MINUTE });
+    await submit(scenario, b, 1, { add: 300, state: { votes: 1 } });
+    await submit(scenario, a, 2, {
+      add: 200,
+      player: { state: { vote: "是" } },
+    });
+    await submit(scenario, c, 3, { add: 100, settle: true });
+    // Known by the name of their latest judgment, in the place of the first.
+    await submit(scenario, person(2, "bb"), 4, {});
+    raiseScenario(scenario, 100);
+    let given: Parameters<RunWake> | null = null;
+    const ran = await wakeNext(scenario, {}, async (...args) => {
+      given = structuredClone(args);
+      return {
+        answer: {
+          state: { round: 2 },
+          view: { summary: "第 1 题揭晓" },
+          // Taken before given, in the order written: 0 is the least, and
+          // no more than what is unclaimed.
+          others: [
+            { id: 2, add: -900, message: "出局", notify: true },
+            { id: 1, add: 5000 },
+          ],
+          wakeAt: openedAt,
+          notices: 3,
+        },
+      };
+    });
+    expect(given).toEqual([
+      {
+        state: { votes: 1 },
+        params: { rounds: 2 },
+        now: openedAt + 10 * MINUTE,
+        hongbao: {
+          title: "少数决",
+          total: 1100,
+          raised: 100,
+          count: 11,
+          minEach: 1,
+          remaining: 1000,
+          remainingCount: 10,
+          unclaimed: 500,
+          openedAt,
+          endsAt,
+          unit: "LDC",
+          step: "0.01",
+          points: null,
+        },
+        players: [
+          { id: 2, username: "bb", pending: 300, state: null },
+          { id: 1, username: "a", pending: 200, state: { vote: "是" } },
+        ],
+      },
+      { seed: wakeSeed("hb-1", secret, 1), settled: 1 },
+    ]);
+    // The pool is taken up: the 红包 ends, and everyone is settled.
+    expect(ran).toMatchObject({
+      n: 1,
+      ledger: {
+        moves: [
+          {
+            id: 2,
+            username: "bb",
+            before: 300,
+            after: 0,
+            add: -900,
+            message: "出局",
+            notify: true,
+          },
+          { id: 1, before: 200, after: 1000, add: 5000, notify: false },
+        ],
+        settled: [
+          { id: 2, username: "bb", amount: 0 },
+          { id: 1, username: "a", amount: 1000 },
+        ],
+        ended: "empty",
+      },
+    });
+    expect(scenario).toMatchObject({
+      state: { round: 2 },
+      view: { summary: "第 1 题揭晓" },
+      notices: 3,
+      wakes: 1,
+      wake: null,
+      ended: true,
+      endedBy: "empty",
+      paid: 1100,
+    });
+    expect(await wakeNext(scenario, {}, answering({}))).toEqual({
+      refused: "ended",
+    });
+  });
+
+  it("keeps one waiting, from the time it really ran, until it asks for none", async () => {
+    const scenario = start();
+    await submit(scenario, a, 1, { add: 100 });
+    const due = openedAt + 10 * MINUTE;
+    expect(await wakeNext(scenario, { at: due - 1 }, answering({}))).toEqual({
+      refused: "early",
+    });
+    // The site was down for an hour: the next is a minute from then.
+    const at = due + 60 * MINUTE;
+    await wakeNext(scenario, { at }, answering({ wakeAt: due + MINUTE }));
+    expect(scenario.wake).toEqual({ n: 2, dueAt: at + MINUTE });
+    expect(scenario.notices).toBe(4);
+    await wakeNext(scenario, {}, answering({}));
+    expect(scenario).toMatchObject({ wakes: 2, wake: null, ended: false });
+    expect(await wakeNext(scenario, {}, answering({}))).toEqual({
+      refused: "none",
+    });
+    // None asked for at opening: none waits.
+    expect(start({ wakeAt: null })).toMatchObject({ wake: null, wakes: 0 });
+  });
+
+  it("settles everyone when it ends the 红包", async () => {
+    const scenario = start();
+    await submit(scenario, a, 1, { add: 100 });
+    const ran = await wakeNext(
+      scenario,
+      {},
+      answering({ others: [{ id: 1, add: 50 }], end: true, wakeAt: endsAt }),
+    );
+    expect(ran).toMatchObject({
+      ledger: {
+        settled: [{ id: 1, username: "a", amount: 150 }],
+        ended: "judge",
+      },
+    });
+    expect(scenario).toMatchObject({ wake: null, endedBy: "judge" });
+  });
+
+  it("moves nothing when it fails or answers wrong", async () => {
+    const scenario = start();
+    await submit(scenario, a, 1, { add: 100, settle: true });
+    const before = structuredClone(scenario);
+    expect(
+      await wakeNext(scenario, {}, async () => ({
+        failure: "threw",
+        detail: "Error: 坏了",
+      })),
+    ).toMatchObject({ answer: { failure: "threw" } });
+    expect(await wakeNext(scenario, {}, answering({ end: 1 }))).toHaveProperty(
+      "reading.error.kind",
+      "invalid",
+    );
+    // Settled: no longer one of its players.
+    expect(
+      await wakeNext(scenario, {}, answering({ others: [{ id: 1 }] })),
+    ).toHaveProperty(
+      "reading.error.detail",
+      expect.stringContaining("（1）不在 players 里"),
+    );
+    expect(scenario).toEqual(before);
+  });
+
+  it("goes between the judgments it ran between when they are replayed (§3)", () => {
+    const at = (minutes: number) => openedAt + minutes * MINUTE;
+    const judgment = (
+      user: ReturnType<typeof person>,
+      minutes: number,
+      attempts: number,
+      verdict: JudgeRecords["judgments"][number]["verdict"],
+    ) => ({
+      at: at(minutes),
+      title: "少数决",
+      user: { ...user, name: user.username, avatar: null, attempts },
+      input: "是",
+      verdict,
+    });
+    const records = {
+      protocol: 5,
+      hongbao: { id: "hb-1", total: 1000, openedAt, endsAt, seed: null },
+      params: {},
+      raises: [{ at: at(9), amount: 100 }],
+      wakes: [
+        {
+          n: 1,
+          dueAt: at(10),
+          at: at(10),
+          after: 1,
+          title: "少数决（二）",
+          answer: { state: { round: 2 }, others: [{ id: 1, add: 50 }] },
+        },
+        {
+          n: 2,
+          dueAt: at(30),
+          at: at(31),
+          after: 2,
+          title: "少数决（二）",
+          answer: { end: true },
+        },
+      ],
+      judgments: [
+        judgment(a, 1, 0, { add: 100, state: { round: 1 } }),
+        judgment(a, 20, 1, { add: 10 }),
+      ],
+    } as unknown as JudgeRecords;
+    const given = givenOf(records);
+    expect(
+      given.map((one) => ("wake" in one ? one.wake.n : "submission")),
+    ).toEqual(["submission", 1, "submission", 2]);
+    expect(given[1]).toMatchObject({
+      settled: 0,
+      input: {
+        now: at(10),
+        state: { round: 1 },
+        hongbao: { title: "少数决（二）", total: 1100, raised: 100 },
+        players: [{ id: 1, pending: 100 }],
+      },
+    });
+    expect(submissionsOf(records)[1]).toMatchObject({
+      state: { round: 2 },
+      player: { pending: 150 },
+    });
+    expect(given[3]).toMatchObject({
+      input: { now: at(31), players: [{ id: 1, pending: 160 }] },
+    });
   });
 });
 

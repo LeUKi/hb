@@ -129,11 +129,13 @@ describe("附带网页: a 判定器's meta.page", () => {
     });
     expect(readMeta({ name: "猜数字", url: "https://example.com" })).toEqual({
       problems: [
-        "meta 里不认识 url：只能写 name、description、page、points 和 raise",
+        "meta 里不认识 url：只能写 name、description、page、points、raise 和 sealed",
       ],
     });
     expect(readMeta("猜数字")).toEqual({
-      problems: ["meta 要是 { name, description, page, points, raise }"],
+      problems: [
+        "meta 要是 { name, description, page, points, raise, sealed }",
+      ],
     });
   });
 });

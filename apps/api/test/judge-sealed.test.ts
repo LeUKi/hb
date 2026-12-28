@@ -20,7 +20,7 @@ import {
   updateActivity,
 } from "../src/activities/service";
 import { app } from "../src/app";
-import { sealedProblems, sealedRecord } from "../src/judge/sealed";
+import { leaksSealed, sealedRecord } from "../src/judge/sealed";
 import { stopCodeActivity } from "../src/judge/stop";
 import { advanceAttemptCooldown } from "./advance-attempt-cooldown";
 import {
@@ -531,22 +531,15 @@ export const params = [{ key: "server", type: "url", label: "服务器" }];`,
         params: [],
         hongbao: null,
         check: false,
-      }) as Parameters<typeof sealedProblems>[0];
-    expect(sealedProblems(declared({ sealed: true }), true)).toEqual([
-      "meta.sealed：封票的判定器不能联网，不能同时导出 network",
-    ]);
+      }) as Parameters<typeof leaksSealed>[0];
+    const asked = { param: "server" };
+    expect(leaksSealed(declared({ sealed: true }), true)).toBe(true);
+    expect(leaksSealed(declared({ sealed: true, page: asked }), false)).toBe(
+      true,
+    );
     expect(
-      sealedProblems(
-        declared({ sealed: true, page: { param: "server" } }),
-        false,
-      ),
-    ).toEqual(["meta.sealed：封票的判定器，meta.page 要写死一个网址"]);
-    expect(
-      sealedProblems(declared({ sealed: true, page: "https://a.cn/" }), false),
-    ).toEqual([]);
-    expect(
-      sealedProblems(declared({ page: { param: "server" } }), true),
-    ).toEqual([]);
-    expect(sealedProblems(null, true)).toEqual([]);
+      leaksSealed(declared({ sealed: true, page: "https://a.cn/" }), false),
+    ).toBe(false);
+    expect(leaksSealed(declared({ page: asked }), true)).toBe(false);
   });
 });

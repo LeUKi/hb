@@ -35,7 +35,7 @@ import {
 import { keyNamesOf, missingKeys } from "./keys";
 import { declarationsFor, openingParams } from "./params";
 import { setupInJudge } from "./sandbox";
-import { sealedProblems } from "./sealed";
+import { leaksSealed } from "./sealed";
 import { judgeAuthorOf } from "./square";
 import { findJudgeRow, type JudgeRow, judgeData, readCode } from "./storage";
 import { usageStatement } from "./usage";
@@ -146,9 +146,8 @@ export async function codeOpeningBlocked(
       .first()) !== null;
   if (networked && !access.settings.networkEnabled)
     return "CODE_NETWORK_PAUSED";
-  if (sealed) {
-    if (sealedProblems(declarations, networked).length > 0)
-      return "JUDGE_SEALED_INVALID";
+  if (declarations && sealed) {
+    if (leaksSealed(declarations, networked)) return "JUDGE_SEALED_INVALID";
     if (!(await carriesSealedPage(env, row, declarations)))
       return "JUDGE_SEALED_PAGE";
   }
@@ -253,7 +252,7 @@ export async function openingSetup(
   );
   if ("failure" in outcome) throw setupFailedError(outcome.detail);
   if (outcome.answer === null && !declarations) return null;
-  const read = readSetup(outcome.answer);
+  const read = readSetup(outcome.answer, protocol);
   if ("error" in read) throw setupFailedError(read.error.detail);
   const view = read.view.keep ? undefined : read.view.value;
   const record = {

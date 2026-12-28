@@ -11,10 +11,12 @@ import type {
   ParamRef,
   Params,
   Random,
+  SetupTools,
   Submission,
   TestCase,
   Tools,
   View,
+  WakeInput,
 } from "../judge";
 
 export type Fill = (bytes: Uint8Array) => void;
@@ -54,6 +56,8 @@ export function userSeed(
   userId: number | string,
 ): string;
 export function setupSeed(hongbaoId: string, secret: string): string;
+/** wake()'s randomness, the 红包's n-th from 1 (docs/judge-wake-design.md §1). */
+export function wakeSeed(hongbaoId: string, secret: string, n: number): string;
 
 // money.mjs
 export interface Share {
@@ -106,6 +110,11 @@ export function othersProblem(
   self: number,
   standing: (id: number) => "unknown" | "settled" | "out" | null,
 ): string | null;
+/** That every one of wake()'s others is among the players it was given, or why not. */
+export function wakeOthersProblem(
+  others: readonly { id: number }[],
+  players: readonly { id: number }[],
+): string | null;
 export function moveMoney(
   unclaimed: number,
   moves: readonly { id: number; pending: number; add: number }[],
@@ -153,6 +162,18 @@ export function createTools(
   submission: Submission,
   seeds: { submission: string; user: string },
 ): { tools: Tools; next: () => number };
+/** setup()'s and wake()'s, with no one submitting; `settled` were paid. */
+export function createSetupTools(
+  context: {
+    hongbao: Pick<
+      Submission["hongbao"],
+      "total" | "count" | "unclaimed" | "step"
+    >;
+    settled: number;
+    now: number;
+  },
+  seed: string,
+): { tools: SetupTools; next: () => number };
 
 // verdict.mjs
 export const LIMITS: Readonly<{
@@ -166,6 +187,10 @@ export const LIMITS: Readonly<{
   playerStateBytes: number;
   playerViewBytes: number;
   others: number;
+  wakeOthers: number;
+  wakeMessageCharacters: number;
+  wakeBytes: number;
+  notices: number;
   inputCharacters: number;
   promptCharacters: number;
   tests: number;
@@ -243,11 +268,44 @@ export function linkOf(value: unknown): string | null;
 export function givenParam(
   value: string | null | undefined,
 ): Pick<Submission, "param" | "link">;
+/** What setup() and wake() ask of the site (docs/judge-wake-design.md §1). */
+export type WakingReading = {
+  /** When wake() is to run, as asked (wakeTime says when it does); null for none. */
+  wakeAt: number | null;
+  /** 微通知 a newcomer sets aside; null when not written. */
+  notices: number | null;
+};
+/** `wakeAt` and `notices` are read from protocol 5 (the default) on. */
 export function readSetup(
   raw: unknown,
+  protocol?: number,
 ):
   | { error: { kind: "invalid"; detail: string } }
-  | { state: StateChange; view: ViewChange; unknown: string[] };
+  | ({
+      state: StateChange;
+      view: ViewChange;
+      unknown: string[];
+    } & WakingReading);
+/** wake()'s answer, read (docs/judge-wake-design.md §1). */
+export type WakeReading = {
+  state: StateChange;
+  view: ViewChange;
+  /** Each among the players it was given, by wakeOthersProblem. */
+  others: { id: number; add: number; message?: string; notify: boolean }[];
+  end: boolean;
+  unknown: string[];
+} & WakingReading;
+export function readWake(
+  raw: unknown,
+): { error: { kind: "invalid"; detail: string } } | WakeReading;
+/**
+ * When a wake asked for at `asked` runs (§2.1): a minute from `now` at the
+ * soonest, a minute before `endsAt` at the latest; null for none.
+ */
+export function wakeTime(
+  asked: number | null | undefined,
+  options: { now: number; endsAt: number },
+): number | null;
 
 // imports.mjs
 export const ALLOWED_MODULES: readonly string[];
@@ -260,6 +318,8 @@ export function scanImports(
 export function checkSource(
   source: string,
 ): { line: number; message: string }[];
+/** Whether the source says wakeAt, comments aside. */
+export function namesWakeAt(source: string): boolean;
 /** Protocol 5: each even() or lucky() called without n. */
 export function uncountedShares(
   source: string,
@@ -279,6 +339,7 @@ export const NETWORK_METHODS: readonly ("GET" | "POST")[];
 export const NETWORK_REASONS: Readonly<
   Record<
     | "none"
+    | "wake"
     | "ended"
     | "tooMany"
     | "method"
@@ -491,6 +552,8 @@ export type Declarations = {
   setup: boolean;
   /** It exports explain(params, hongbao) (§3.3). */
   explain: boolean;
+  /** Protocol 5: it exports wake(input, tools) (docs/judge-wake-design.md §1). */
+  wake: boolean;
   problems: string[];
 };
 export function readDeclarations(answer: unknown): Declarations;
@@ -560,6 +623,15 @@ export type RunSandbox = (
   answers?: readonly FetchAnswer[],
 ) => Promise<SandboxAnswer>;
 export type Seeds = { submission: string; user: string };
+/** What the sandbox answered for one wake(). */
+export type WakeSandboxAnswer =
+  | { answer: unknown; logs?: string[] }
+  | { failure: SandboxFailureKind; detail: string; logs?: string[] };
+/** The sandbox: one wake(), `settled` people paid by then. */
+export type RunWake = (
+  input: WakeInput,
+  options: { seed: string; settled: number },
+) => Promise<WakeSandboxAnswer>;
 /** What the code answered, and what was paid. */
 export type TestActual = {
   ok: boolean;
@@ -588,13 +660,37 @@ export type TestActual = {
   announce?: string;
   end?: true;
 };
+/** What a wake() came to (docs/judge-wake-design.md §8), as its expect is written. */
+export type WakeActual = {
+  state: Json;
+  view?: View;
+  end?: true;
+  /** When the next runs, as tests.json may write it; null for none. */
+  wakeAt: string | null;
+  notices: number;
+  /** Those it wrote to or settled, by name. */
+  people?: {
+    [name: string]: {
+      pending: number;
+      settled: number | null;
+      message?: string;
+      notify?: true;
+    };
+  };
+  /** Never, so that a TestActual's can be read off either. */
+  player?: undefined;
+  others?: undefined;
+};
 export type StepRun = {
   who?: string;
-  input: string;
-  at: number;
+  /** What was submitted; a wake() has `wake` instead. */
+  input?: string;
+  wake?: true;
+  /** When it ran; none for a wake() with nothing waiting. */
+  at?: number;
   passed: boolean;
   problem?: string;
-  actual?: TestActual;
+  actual?: TestActual | WakeActual;
   ms: number;
   logs?: string[];
 };
@@ -602,7 +698,7 @@ export type TestRun = {
   passed: boolean;
   /** Every difference; for steps, the step that failed and who. */
   problem?: string;
-  actual?: TestActual;
+  actual?: TestActual | WakeActual;
   /** All its judgments, in milliseconds. */
   ms: number;
   /** A single test's console output. */
@@ -623,6 +719,24 @@ export type RunCheck = (
   | { invalid: string }
   | { failure: SandboxFailureKind; detail: string }
 >;
+/** setup() run once at the opening: as readSetup reads it, or how it failed. */
+export type RunSetup = (
+  params: Params,
+  hongbao: OpeningHongbao,
+  options: { now: number; seed: string },
+) => Promise<
+  | (Exclude<ReturnType<typeof readSetup>, { error: unknown }> & {
+      logs?: string[];
+    })
+  | { failure: SandboxFailureKind; detail: string; logs?: string[] }
+>;
+/** “第 2 步（小明）”, “第 3 步（到点执行）”. */
+export function stepName(
+  index: number,
+  step: { who?: string; wake?: true },
+): string;
+/** A time in 北京时间, as tests.json may write it. */
+export function timeText(ms: number): string;
 export function runTest(
   test: TestCase,
   run: RunSandbox,
@@ -640,6 +754,15 @@ export function runTest(
     points?: boolean;
     /** It declares meta.raise: a test may have 加注 (hongbao.raised, raise). */
     raise?: boolean;
+    /** It exports setup: a test may start from the opening (setup: true). */
+    setup?: RunSetup;
+    /** It exports wake: a test may have one waiting (wakeAt) and run it. */
+    wake?: RunWake;
+    /**
+     * Its source says wakeAt (namesWakeAt): without wake, setup() is run to
+     * see whether it asks for one, which passes no test.
+     */
+    namesWakeAt?: boolean;
   },
 ): Promise<TestRun>;
 
@@ -673,6 +796,21 @@ export type LedgerMoves = {
   settled: { id: number; username: string; amount: number }[];
   ended: "judge" | "empty" | null;
 };
+/** What one wake() moved (advanceWake). */
+export type WakeMoves = {
+  /** Its others, in the order written. */
+  moves: {
+    id: number;
+    username: string;
+    before: number;
+    after: number;
+    add: number;
+    message?: string;
+    notify: boolean;
+  }[];
+  settled: LedgerMoves["settled"];
+  ended: LedgerMoves["ended"];
+};
 export type Scenario = {
   /** Shares (count, minEach) before protocol 5 only. */
   hongbao: Pick<Submission["hongbao"], "total" | "openedAt" | "endsAt"> &
@@ -703,6 +841,11 @@ export type Scenario = {
   /** Protocol 5: everyone's pending, together. */
   pending?: number;
   endedBy?: "judge" | "empty" | "deadline" | null;
+  /** Protocol 5: how many times wake() ran, and the one waiting. */
+  wakes?: number;
+  wake?: { n: number; dueAt: number } | null;
+  /** Protocol 5: 微通知 a newcomer is asked to set aside. */
+  notices?: number;
 };
 /** A test's or simulate.json's 三方积分 (hongbao.points). */
 export type TestPoints = {
@@ -722,7 +865,7 @@ export function pointsProblem(points: unknown): string | null;
 export function startScenario(input: {
   hongbao: Scenario["hongbao"];
   claims?: Submission["claims"];
-  /** Protocol 5: people judged before and not settled. */
+  /** Protocol 5: people judged before and not settled, by when first judged. */
   players?: {
     user: { id: number; username: string };
     pending?: number;
@@ -738,7 +881,16 @@ export function startScenario(input: {
   secret?: string | null;
   params?: Params;
   protocol?: number;
+  /** As setup() answered them (readSetup): waiting from openedAt on. */
+  wakeAt?: number | null;
+  notices?: number | null;
 }): Scenario;
+/** The next wake(), asked for at `now`, as the site would have it wait. */
+export function scheduleWake(
+  scenario: Scenario,
+  asked: number | null,
+  now: number,
+): { n: number; dueAt: number } | null;
 export type Refusal = "ended" | "claimed" | "sold-out" | "settled";
 export function refusalOf(
   scenario: Scenario,
@@ -762,6 +914,35 @@ export function advanceLedger(
   reading: LedgerReading,
   at: number,
 ): LedgerMoves;
+/** What wake() is given at `now`. */
+export function nextWake(
+  scenario: Scenario,
+  next: { now: number; title?: string },
+): WakeInput;
+/** One wake()'s mark, its others checked (wakeOthersProblem). */
+export function advanceWake(
+  scenario: Scenario,
+  reading: WakeReading,
+  at: number,
+): WakeMoves;
+/** The wake() waiting, run at `at`, when it is due unless told. */
+export function wakeNext(
+  scenario: Scenario,
+  next: { at?: number; title?: string } | undefined,
+  run: RunWake,
+): Promise<
+  | { refused: "ended" | "none" | "early" }
+  | {
+      n: number;
+      dueAt: number;
+      input: WakeInput;
+      seed: string;
+      answer: WakeSandboxAnswer;
+      ms: number;
+      reading?: WakeReading | { error: { kind: "invalid"; detail: string } };
+      ledger?: WakeMoves;
+    }
+>;
 /** A 昵称 as the code gets it: at most 30 characters, a longer one cut and ending in …. */
 export function givenName(name: string): string;
 export function nextSubmission(
@@ -819,6 +1000,15 @@ export function unitsOfRecords(
   records: JudgeRecords,
 ): Pick<Submission["hongbao"], "unit" | "step" | "points">;
 export function submissionsOf(records: JudgeRecords): Submission[];
+/** What each judgment and each wake() was given, in the order they ran. */
+export function givenOf(records: JudgeRecords): (
+  | { submission: Submission }
+  | {
+      wake: NonNullable<JudgeRecords["wakes"]>[number];
+      input: WakeInput;
+      settled: number;
+    }
+)[];
 export function answersOf(
   judgment: JudgeRecords["judgments"][number],
 ): FetchAnswer[];

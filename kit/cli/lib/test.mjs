@@ -1,40 +1,55 @@
 // npm test (协议第 5 节, 四个命令的输出): judge.js's imports checked by the
 // site's rules first, then every test in tests.json, one line each, in the
 // local sandbox. `npm test -- 名字` runs only the tests whose names have it.
-import { checkSource, readTests, runTest } from "../../runtime/index.mjs";
+import {
+  checkSource,
+  namesWakeAt,
+  readTests,
+  runTest,
+  stepName,
+} from "../../runtime/index.mjs";
 import { readProjectFile } from "./files.mjs";
 import { openSandbox } from "./sandbox.mjs";
 import {
   failureText,
   isSlow,
+  isSlowWake,
   printLogs,
   SLOW_NOTE,
+  SLOW_WAKE_NOTE,
   say,
   shortJson,
   slowLoadNote,
   unloadable,
 } from "./words.mjs";
 
+const slowStep = (step) => (step.wake ? isSlowWake : isSlow)(step.ms);
+
 /** Steps that took too long, as "第 2、3 步". */
 function slowSteps(steps) {
   const slow = steps.flatMap((step, index) =>
-    isSlow(step.ms) ? [index + 1] : [],
+    slowStep(step) ? [index + 1] : [],
   );
   return slow.length > 0 ? `第 ${slow.join("、")} 步慢` : null;
 }
 
-/** What the passing line says in brackets, and whether anything was slow. */
+/** What the passing line says in brackets, and the notes on what was slow. */
 function timing(result) {
   if (!result.steps) {
     const slow = isSlow(result.ms);
-    return { text: `${result.ms} 毫秒${slow ? "，慢" : ""}`, slow };
+    return {
+      text: `${result.ms} 毫秒${slow ? "，慢" : ""}`,
+      notes: slow ? [SLOW_NOTE] : [],
+    };
   }
   const slow = slowSteps(result.steps);
   return {
     text: [`${result.steps.length} 步`, `${result.ms} 毫秒`, slow]
       .filter(Boolean)
       .join("，"),
-    slow: slow !== null,
+    notes: result.steps
+      .filter(slowStep)
+      .map((step) => (step.wake ? SLOW_WAKE_NOTE : SLOW_NOTE)),
   };
 }
 
@@ -42,7 +57,7 @@ function printOutput(print, result) {
   if (!result.steps) return printLogs(print, result.logs);
   for (const [index, step] of result.steps.entries()) {
     if (!step.logs?.length) continue;
-    print(`  第 ${index + 1} 步（${step.who}）`);
+    print(`  ${stepName(index, step)}`);
     printLogs(print, step.logs, "    ");
   }
 }
@@ -94,9 +109,12 @@ export async function testCommand({ dir, args = [], print = console.log }) {
     points: declarations.meta?.points === true,
     raise: declarations.meta?.raise === true,
     ...(declarations.check ? { check: sandbox.check } : {}),
+    ...(declarations.setup ? { setup: sandbox.setup } : {}),
+    ...(declarations.wake ? { wake: sandbox.wake } : {}),
+    namesWakeAt: namesWakeAt(code),
   };
   let passed = 0;
-  let slow = false;
+  const notes = new Set();
   let loaded = true;
   try {
     for (const [index, test] of tests.entries()) {
@@ -112,7 +130,7 @@ export async function testCommand({ dir, args = [], print = console.log }) {
       if (result.passed) {
         passed += 1;
         const took = timing(result);
-        slow ||= took.slow;
+        for (const note of took.notes) notes.add(note);
         print(`✓ ${test.name}（${took.text}）`);
       } else {
         say(print, `✗ ${test.name}：${result.problem}`);
@@ -123,7 +141,7 @@ export async function testCommand({ dir, args = [], print = console.log }) {
   } finally {
     await sandbox.close();
   }
-  if (slow) print(SLOW_NOTE);
+  for (const note of notes) print(note);
   const loadNote = loaded && slowLoadNote(sandbox.loadMs);
   if (loadNote) print(loadNote);
   print(`测试 ${passed} / ${tests.length} 通过`);

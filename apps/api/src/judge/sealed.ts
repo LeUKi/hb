@@ -99,22 +99,10 @@ export async function judgedInSealed(
 }
 
 /**
- * What a 封票 判定器 may not declare: its code going online, or a page
- * its sender picks, tells what was submitted. The kit's own check says the
- * page's; here for a deploy or an opening whatever checked it before.
+ * A 封票 判定器 whose code goes online, or whose page its sender picks,
+ * would tell what was submitted. The kit's own check says so to a deploy
+ * (kit/runtime/params.mjs); an opening asks here, whatever checked it.
  */
-export function sealedProblems(
-  declarations: JudgeDeclarations | null,
-  networked: boolean,
-) {
-  const meta = declarations?.meta;
-  if (!meta?.sealed) return [];
-  return [
-    ...(networked
-      ? ["meta.sealed：封票的判定器不能联网，不能同时导出 network"]
-      : []),
-    ...(meta.page !== undefined && typeof meta.page !== "string"
-      ? ["meta.sealed：封票的判定器，meta.page 要写死一个网址"]
-      : []),
-  ];
-}
+export const leaksSealed = ({ meta }: JudgeDeclarations, networked: boolean) =>
+  meta?.sealed === true &&
+  (networked || (meta.page !== undefined && typeof meta.page !== "string"));

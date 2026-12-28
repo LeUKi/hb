@@ -5,9 +5,9 @@
 // (协议第 9 节); with `live` it goes out from this computer through a
 // gateway holding the site's rules (gateway.mjs). Locally the CPU is not
 // limited, so each judgment is cut off by the clock instead: past 1 second
-// it is a timeout (going out with --live, past the site's 5), and workerd is
-// thrown away and started afresh, as the site moves to a new sandbox after
-// one.
+// it is a timeout (going out with --live, past the site's 5; wake(), past
+// 3), and workerd is thrown away and started afresh, as the site moves to a
+// new sandbox after one.
 import { readFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { pathToFileURL } from "node:url";
@@ -47,6 +47,8 @@ export const SANDBOX_MODULES = Object.freeze([
   "verdict.mjs",
 ]);
 export const TIMEOUT_MS = 1000;
+/** wake() has longer, as on the site (docs/judge-wake-design.md §1). */
+export const WAKE_TIMEOUT_MS = 3000;
 export { SLOW_MS } from "./words.mjs";
 
 const runtimeDir = new URL("../../runtime/", import.meta.url);
@@ -422,12 +424,10 @@ export async function openSandbox(
   }
 
   /**
-   * setup(params, hongbao) once (协议第四版), at `now`, Math.random() drawn
-   * from `seed`: `{ state, view, unknown, logs? }` as readSetup reads it,
-   * or `{ failure, detail, logs? }`. Null before the fourth protocol.
+   * setup() or wake() (`name`) once, with no one submitting: `{ answer,
+   * logs? }` or `{ failure, detail, logs? }`.
    */
-  async function setup(params, hongbao, { now, seed }) {
-    if (protocol < VIEW_PROTOCOL) return null;
+  async function askAlone(name, asked, waitMs) {
     if (hung)
       return {
         failure: "timeout",
@@ -436,26 +436,21 @@ export async function openSandbox(
     try {
       const body = await ask(
         runtime,
-        JSON.stringify({
-          setup: { params, hongbao, now, seed },
-          capture: true,
-        }),
+        JSON.stringify({ [name]: asked, capture: true }),
+        waitMs,
       );
       if (body === LATE) {
         await restart();
         return {
           failure: "timeout",
-          detail: `setup 超过 ${TIMEOUT_MS / 1000} 秒没有返回`,
+          detail: `${name} 超过 ${waitMs / 1000} 秒没有返回`,
         };
       }
       if (typeof body.host === "string") return failureOf(body.host);
       const logs = body.logs?.length ? { logs: body.logs } : {};
       if (body.error)
         return { failure: body.error.kind, detail: body.error.detail, ...logs };
-      const reading = readSetup(body.answer);
-      return "error" in reading
-        ? { failure: "invalid", detail: reading.error.detail, ...logs }
-        : { ...reading, ...logs };
+      return { answer: body.answer ?? null, ...logs };
     } catch (error) {
       await restart();
       return {
@@ -465,11 +460,40 @@ export async function openSandbox(
     }
   }
 
+  /**
+   * setup(params, hongbao, tools) once (协议第四版), at `now`, Math.random()
+   * drawn from `seed`: `{ state, view, wakeAt, notices, unknown, logs? }` as
+   * readSetup reads it, or `{ failure, detail, logs? }`. Null before the
+   * fourth protocol.
+   */
+  async function setup(params, hongbao, { now, seed }) {
+    if (protocol < VIEW_PROTOCOL) return null;
+    const { answer, ...asked } = await askAlone(
+      "setup",
+      { params, hongbao, now, seed },
+      TIMEOUT_MS,
+    );
+    if ("failure" in asked) return asked;
+    const reading = readSetup(answer, protocol);
+    return "error" in reading
+      ? { failure: "invalid", detail: reading.error.detail, ...asked }
+      : { ...reading, ...asked };
+  }
+
+  /**
+   * wake(input, tools) once (docs/judge-wake-design.md §1), `settled` people
+   * paid by then, its randomness drawn from `seed`: `{ answer, logs? }`, as
+   * wakeNext and runTest take it, or `{ failure, detail, logs? }`.
+   */
+  const wake = (input, { seed, settled }) =>
+    askAlone("wake", { input, settled, seed }, WAKE_TIMEOUT_MS);
+
   return {
     run,
     check,
     explain,
     setup,
+    wake,
     /** What judge.js exports as `network`: `{ list }` or `{ problems }`. */
     network,
     /** Its addresses with `params` filled in: null when none. */
@@ -478,7 +502,7 @@ export async function openSandbox(
     tokened,
     /** Those params, read as simulate.json may write them. */
     values,
-    /** 协议第三版: meta, params, hongbao and check, with their problems; 第四版's setup. */
+    /** 协议第三版: meta, params, hongbao and check, with their problems; 第四版's setup; 第五版's wake. */
     declarations,
     /** How many times workerd was started afresh after a timeout. */
     get restarts() {

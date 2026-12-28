@@ -160,6 +160,7 @@ ${JUDGE}// ${crypto.randomUUID()}`;
       check: false,
       setup: false,
       explain: false,
+      wake: false,
     });
     expect(detail.usable).toMatchObject({ n: 1 });
   });
