@@ -220,18 +220,31 @@ describe("判定器's form page: the check", () => {
     expect(asked).toHaveLength(1);
   });
 
-  it("follows its redirects only to where a page here may be", async () => {
+  it("follows its redirects only to where a page here may be, and wants it to end where it started", async () => {
     let asked = answering(
       status(302, { location: "/form/" }),
-      status(301, { location: "https://www.example.com/form" }),
+      status(301, { location: "https://login.example.com/form" }),
+      status(302, { location: "https://game.example.com/form/zh" }),
       status(200),
     );
     expect((await askCheck(PAGE)).body).toMatchObject({ problem: null });
     expect(asked).toEqual([
       PAGE,
       "https://game.example.com/form/",
-      "https://www.example.com/form",
+      "https://login.example.com/form",
+      "https://game.example.com/form/zh",
     ]);
+    // Up, but the form hears no page from another address than the one named.
+    asked = answering(
+      status(301, { location: "https://www.example.com/form" }),
+      status(200),
+    );
+    expect((await askCheck(PAGE)).body).toEqual({
+      embeddable: "yes",
+      problem:
+        "这个判定器填参数的网页 game.example.com 跳到了别的网站 www.example.com",
+    });
+    expect(asked).toHaveLength(2);
     for (const location of [
       "http://game.example.com/form",
       "https://127.0.0.1/",
@@ -322,6 +335,36 @@ describe("判定器's form page: opening", () => {
     });
     answering(status(200));
     expect((await open()).status).toBe(200);
+  });
+
+  it("asks so many times a minute a person, then not at all", async () => {
+    const asked = answering(status(404));
+    const { saved } = await draft();
+    const keys: string[] = [];
+    const limited = {
+      ...bindings,
+      OUTBOUND_CHECKS: {
+        limit: async ({ key }: { key: string }) => {
+          keys.push(key);
+          return { success: keys.length <= 1 };
+        },
+      },
+    };
+    await expect(
+      openActivity(limited, saved.id, author.id, saved.version),
+    ).rejects.toMatchObject({ code: "JUDGE_FORM_PAGE" });
+    expect(asked).toHaveLength(2);
+    await expect(
+      openActivity(limited, saved.id, author.id, saved.version),
+    ).rejects.toMatchObject({ status: 429, code: "RATE_LIMITED" });
+    await expect(
+      scheduleActivity(limited, saved.id, author.id, {
+        version: saved.version,
+        at: new Date(Date.now() + 3_600_000).toISOString(),
+      }),
+    ).rejects.toMatchObject({ status: 429 });
+    expect(asked).toHaveLength(2);
+    expect(keys).toEqual(Array(3).fill(`form:${author.id}`));
   });
 
   it("is timed, and timed again, only while it is up; at its time it opens all the same", async () => {

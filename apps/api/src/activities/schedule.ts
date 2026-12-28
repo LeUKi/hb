@@ -138,7 +138,11 @@ export async function scheduleActivity(
     if (rejected) throw paramsRejectedError(rejected);
     // The page its params are filled on: now, and not again at its time.
     if (judge)
-      await requireFormPage(env, await declarationsFor(env, authorId, judge));
+      await requireFormPage(
+        env,
+        authorId,
+        await declarationsFor(env, authorId, judge),
+      );
   }
   // Its 份 are taken now, of the week it opens in (§2 there).
   const taken =

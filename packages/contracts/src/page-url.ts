@@ -61,7 +61,7 @@ export type AttachedPageCheck = {
    * Asked with `for=form` only (docs/judge-wake-design.md §7.2): why a
    * 判定器's page to fill its params on cannot be used now, as opening
    * would say it (no 。at its end), or null when it can. Held to more than
-   * a 附带网页: it must answer with a 2xx too.
+   * a 附带网页: it must answer with a 2xx too, from the site it is named on.
    */
   problem?: string | null;
 };

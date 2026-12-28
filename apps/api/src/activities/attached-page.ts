@@ -157,11 +157,13 @@ const FORM_PAGE_TRIES = 2;
 const FORM_PAGE_REDIRECTS = 5;
 
 /**
- * A form page's own answer, only its headers kept; null when a redirect
- * leaves for an address no page here may have (http, an IP, this site), or
- * they do not end.
+ * A form page's own answer, only its headers kept, and where it was found;
+ * null when a redirect leaves for an address no page here may have (http, an
+ * IP, this site), or they do not end.
  */
-async function formPageAnswer(url: string): Promise<Response | null> {
+async function formPageAnswer(
+  url: string,
+): Promise<{ response: Response; at: URL } | null> {
   const signal = AbortSignal.timeout(FORM_PAGE_MS);
   let at: string | null = url;
   for (let hop = 0; at !== null && hop <= FORM_PAGE_REDIRECTS; hop += 1) {
@@ -171,7 +173,8 @@ async function formPageAnswer(url: string): Promise<Response | null> {
       signal,
     });
     await response.body?.cancel();
-    if (response.status < 300 || response.status >= 400) return response;
+    if (response.status < 300 || response.status >= 400)
+      return { response, at: new URL(at) };
     const next = response.headers.get("location");
     at = next === null ? null : normalizePageUrl(new URL(next, at).href);
   }
@@ -183,21 +186,28 @@ async function formPageAnswer(url: string): Promise<Response | null> {
  * read now: `problem` is why it cannot be used, null when it can. Stricter
  * than a 附带网页, which may refuse this server and still show in a browser:
  * without this page nobody can fill the params, so it must answer with a
- * 2xx. Asked once more before it counts as down.
+ * 2xx, from the very site it is named on: the form listens to no other
+ * (params-page-bridge.ts). Asked once more before it counts as down.
  */
 export async function checkFormPage(
   env: ApiBindings,
   url: string,
 ): Promise<AttachedPageCheck & { problem: string | null }> {
-  const page = `这个判定器填参数的网页 ${new URL(url).hostname}`;
+  const named = new URL(url);
+  const page = `这个判定器填参数的网页 ${named.hostname}`;
   for (let asked = 0; asked < FORM_PAGE_TRIES; asked += 1) {
     try {
       const answer = await formPageAnswer(url);
-      if (!answer?.ok) continue;
-      const embeddable = framingHere(env, answer.headers);
+      if (!answer?.response.ok) continue;
+      const embeddable = framingHere(env, answer.response.headers);
       return {
         embeddable,
-        problem: embeddable === "yes" ? null : `${page} 不允许嵌在红包站里`,
+        problem:
+          answer.at.origin !== named.origin
+            ? `${page} 跳到了别的网站 ${answer.at.hostname}`
+            : embeddable === "yes"
+              ? null
+              : `${page} 不允许嵌在红包站里`,
       };
     } catch {
       // No answer in time, or none at all.

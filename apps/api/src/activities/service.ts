@@ -1747,7 +1747,7 @@ export async function openActivity(
     // but not one whose time has come: it was up as it was timed, the params
     // are fixed since, and its sender may be asleep (judge-wake §7.2).
     if (timedTo === null)
-      await requireFormPage(env, opening?.declarations ?? null);
+      await requireFormPage(env, row.authorId, opening?.declarations ?? null);
   }
   if (coded && ldcRewardCount(checked.data) !== row.totalCount)
     invalidActivity("红包金额与库存不一致，无法开放");
