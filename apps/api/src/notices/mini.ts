@@ -1118,6 +1118,7 @@ export async function sweepPermits(env: ApiBindings, now: number) {
     ).bind(now),
     // What a 判定器 says at its times (docs/judge-wake-design.md §4): kept
     // until the last of it is written (notified_at) and out.
+    // `+`: by each one's keys, not every queued notice for each permit.
     env.DB.prepare(
       `UPDATE mini_permits SET reserved_for='any',notice_id=NULL,updated_at=?1 WHERE id IN (
         SELECT p.id FROM mini_permits p LEFT JOIN activities a ON a.id=substr(p.reserved_for,7)
@@ -1130,7 +1131,7 @@ export async function sweepPermits(env: ApiBindings, now: number) {
             WHERE w.activity_id=a.id AND w.ran_at IS NOT NULL AND w.notified_at IS NULL)
           AND NOT EXISTS(SELECT 1 FROM notifications n
             WHERE n.dedupe_key>=p.reserved_for||':'||p.user_id||':' AND n.dedupe_key<p.reserved_for||':'||p.user_id||';'
-              AND n.status='queued')
+              AND +n.status='queued')
         LIMIT ${JUDGE_SWEEP})`,
     ).bind(now),
     env.DB.prepare(

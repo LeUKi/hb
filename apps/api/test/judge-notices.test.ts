@@ -68,7 +68,11 @@ beforeAll(async () => {
   const admin = await actor();
   author = await actor();
   await settings({ hongbao_enabled: 1 });
-  await judgeSettings({ enabled: 1, daily_deploy_limit: 100 });
+  await judgeSettings({
+    enabled: 1,
+    daily_deploy_limit: 100,
+    daily_open_limit_plus: 100,
+  });
   await plus(author);
   await give(admin, author, "100.00");
   await check(author, GAME, TESTS);
@@ -310,6 +314,37 @@ async function run(
     }) as typeof fetch,
   );
   return posts;
+}
+
+/** How SQLite reads for each statement `asked` that looks at notices. */
+async function plansOf(asked: (within: ApiBindings) => Promise<unknown>) {
+  const seen = new Set<string>();
+  await asked({
+    ...bindings,
+    DB: new Proxy(env.DB, {
+      get(db, name) {
+        if (name === "prepare")
+          return (sql: string) => {
+            if (/\bnotifications [a-z]\b/.test(sql)) seen.add(sql);
+            return db.prepare(sql);
+          };
+        const value = Reflect.get(db, name);
+        return typeof value === "function" ? value.bind(db) : value;
+      },
+    }),
+  });
+  return Promise.all(
+    [...seen].map(async (sql) => {
+      const most = Math.max(
+        sql.split("?").length - 1 - (sql.match(/\?\d/g)?.length ?? 0),
+        ...[...sql.matchAll(/\?(\d+)/g)].map((found) => Number(found[1])),
+      );
+      const { results } = await env.DB.prepare(`EXPLAIN QUERY PLAN ${sql}`)
+        .bind(...Array.from({ length: most }, () => null))
+        .all<{ detail: string }>();
+      return results.map(({ detail }) => detail).join("\n");
+    }),
+  );
 }
 
 /** The mini app's page that adds them, as it shows for `query`. */
@@ -855,6 +890,23 @@ describe("what a 判定器 tells people at its times", () => {
 describe("微通知 kept for a 判定器", () => {
   /** A time the sweep acts at: every 15 minutes. */
   const sweepAt = () => Math.ceil((Date.now() + 120_000) / 900_000) * 900_000;
+
+  it("are looked at by each one's own keys, however many notices the site has queued", async () => {
+    const id = await open(1);
+    const person = await actor();
+    await joined(id, [person]);
+    await fill(person.id, `judge:${id}`, 1);
+    await wake(id, 1, [{ to: person, message: "天黑了" }]);
+    const plans = await plansOf(async (within) => {
+      await sendWakeNotices(within, id, 1);
+      await sweepPermits(within, sweepAt());
+    });
+    const ranges = plans.filter((plan) => plan.includes("dedupe_key>?"));
+    // What an earlier time had for them, and the sweep's.
+    expect(ranges).toHaveLength(2);
+    for (const plan of plans)
+      expect(plan).not.toContain("notifications_status_updated_idx");
+  });
 
   it("are 可用 again once the 红包 is over or they are done there, not while one of theirs is still to go", async () => {
     const id = await open(1);
