@@ -303,22 +303,51 @@ export function TextArea({
   invalid,
   className,
   rows = 4,
+  grow = false,
   ...props
-}: TextareaHTMLAttributes<HTMLTextAreaElement> & { invalid?: boolean }) {
+}: TextareaHTMLAttributes<HTMLTextAreaElement> & {
+  invalid?: boolean;
+  /** As tall as its text, from `rows` lines up, rather than dragged. */
+  grow?: boolean;
+}) {
   const note = useContext(FieldNote);
+  const field = (
+    <textarea
+      rows={rows}
+      className={cn(
+        "min-w-0 flex-1 bg-transparent text-base text-ink outline-none placeholder:text-ink-3",
+        grow
+          ? "col-start-1 row-start-1 resize-none overflow-hidden [overflow-wrap:anywhere]"
+          : "resize-y",
+      )}
+      aria-invalid={invalid || undefined}
+      aria-describedby={note}
+      {...props}
+    />
+  );
   return (
     <Squircle radius={radius.textarea}>
       <div
         className={cn("field items-stretch px-3.5 py-2.5", className)}
         data-invalid={invalid || undefined}
       >
-        <textarea
-          rows={rows}
-          className="min-w-0 flex-1 resize-y bg-transparent text-base text-ink outline-none placeholder:text-ink-3"
-          aria-invalid={invalid || undefined}
-          aria-describedby={note}
-          {...props}
-        />
+        {grow ? (
+          // The same text under it, unseen, holds the height: measured by
+          // hand, the page would shrink and jump for each letter typed.
+          <div className="grid min-w-0 flex-1 grid-cols-[minmax(0,1fr)]">
+            {field}
+            <span
+              aria-hidden="true"
+              className="invisible col-start-1 row-start-1 text-base [overflow-wrap:anywhere] whitespace-pre-wrap"
+            >
+              {/* A last line still empty is a line too. */}
+              {props.value}
+              {"\u200b"}
+            </span>
+          </div>
+        ) : (
+          field
+        )}
       </div>
     </Squircle>
   );

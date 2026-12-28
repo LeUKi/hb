@@ -10,7 +10,7 @@ import {
   Lock,
   X,
 } from "lucide-react";
-import { useEffect, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import {
   revealsAtEnd,
   shownParams,
@@ -97,7 +97,6 @@ function valueText(
   }
 }
 
-/** A list's or a table's entries, one line each. */
 /**
  * A money param as written: 分 in LDC, or whole 最小单位 of a 三方积分
  * (docs/third-party-points-design.md §10).
@@ -109,6 +108,18 @@ function moneyText(value: number, unit: AmountUnit) {
     : amountText(value * unit.step, unit);
 }
 
+type Table = Extract<JudgeParam, { type: "table" }>;
+type Column = Table["columns"][number];
+
+function cellText(column: Column, cell: unknown, unit: AmountUnit) {
+  return column.type === "money" && typeof cell === "number"
+    ? moneyText(cell, unit)
+    : column.type === "time" && typeof cell === "number"
+      ? openingLabel(cell)
+      : String(cell ?? "");
+}
+
+/** A list's or a table's entry on one line. */
 function entryText(
   param: JudgeParam,
   entry: unknown,
@@ -118,23 +129,161 @@ function entryText(
     return String(entry);
   const row = entry as Record<string, unknown>;
   return param.columns
-    .map((column) => {
-      const cell = row[column.key];
-      return `${column.label}：${
-        column.type === "money" && typeof cell === "number"
-          ? moneyText(cell, unit)
-          : column.type === "time" && typeof cell === "number"
-            ? openingLabel(cell)
-            : (cell ?? "")
-      }`;
-    })
+    .map(
+      (column) => `${column.label}：${cellText(column, row[column.key], unit)}`,
+    )
     .join(" · ");
+}
+
+/**
+ * A 多行文字 as written, line breaks and all. Past four lines it fades out
+ * and opens in place, as the code under it does.
+ */
+function LongText({ text }: { text: string }) {
+  const [open, setOpen] = useState(false);
+  const [cut, setCut] = useState(false);
+  const box = useRef<HTMLParagraphElement>(null);
+  // biome-ignore lint/correctness/useExhaustiveDependencies: measured again for another text, and as it folds.
+  useLayoutEffect(() => {
+    const element = box.current;
+    if (!element || open) return;
+    const measure = () =>
+      setCut(element.scrollHeight > element.clientHeight + 1);
+    measure();
+    // Its table still folded, it has no size until that opens.
+    const observer = new ResizeObserver(measure);
+    observer.observe(element);
+    return () => observer.disconnect();
+  }, [text, open]);
+  return (
+    <div className="grid justify-items-start gap-0.5">
+      <p
+        ref={box}
+        data-cut={(cut && !open) || undefined}
+        className={cn(
+          "hb-long-text min-w-0 [overflow-wrap:anywhere] whitespace-pre-line",
+          !open && "max-h-[4lh] overflow-hidden",
+        )}
+      >
+        {text}
+      </p>
+      {(cut || open) && (
+        <Button
+          variant="ghost"
+          size="xs"
+          className="-ml-2.5 gap-0.5 pr-1.5"
+          aria-expanded={open}
+          onClick={() => setOpen((value) => !value)}
+        >
+          {open ? "收起" : "展开全文"}
+          <ChevronDown
+            aria-hidden="true"
+            className={cn("transition-transform", open && "rotate-180")}
+          />
+        </Button>
+      )}
+    </div>
+  );
+}
+
+/**
+ * A row of a table with 多行文字 (docs/judge-wake-design.md §7.1), named as
+ * its card in the form is: each such text on lines of its own (none when it
+ * was left empty), the columns between them on one.
+ */
+function LongRow({
+  param,
+  row,
+  index,
+  unit,
+}: {
+  param: Table;
+  row: Record<string, unknown>;
+  index: number;
+  unit: AmountUnit;
+}) {
+  const parts: (Column | Column[])[] = [];
+  for (const column of param.columns) {
+    const last = parts.at(-1);
+    if (column.type === "textarea") parts.push(column);
+    else if (Array.isArray(last)) last.push(column);
+    else parts.push([column]);
+  }
+  return (
+    <li className="grid gap-1">
+      <span className="font-medium text-ink">
+        {param.label} {index + 1}
+      </span>
+      {parts.map((part) =>
+        Array.isArray(part) ? (
+          <p key={part[0]?.key} className="[overflow-wrap:anywhere]">
+            {part
+              .map(
+                (column) =>
+                  `${column.label}：${cellText(column, row[column.key], unit) || "未填"}`,
+              )
+              .join(" · ")}
+          </p>
+        ) : (
+          Boolean(row[part.key]) && (
+            <div key={part.key}>
+              <span className="text-xs text-ink-3">{part.label}</span>
+              <LongText text={String(row[part.key])} />
+            </div>
+          )
+        ),
+      )}
+    </li>
+  );
+}
+
+/** A list's or a table's entries, in order. */
+function Entries({
+  param,
+  entries,
+  unit,
+}: {
+  param: JudgeParam;
+  entries: unknown[];
+  unit: AmountUnit;
+}) {
+  // With 多行文字 among its columns, a row needs lines of its own.
+  const long =
+    param.type === "table" &&
+    param.columns.some((column) => column.type === "textarea");
+  return (
+    <ul
+      className={cn(
+        "mt-1 grid pl-4 text-ink-2",
+        long ? "gap-3 pb-2" : "gap-0.5",
+      )}
+    >
+      {entries.map((entry, index) =>
+        // Entries are whatever was filled: their place is them.
+        long ? (
+          <LongRow
+            // biome-ignore lint/suspicious/noArrayIndexKey: see above
+            key={index}
+            param={param}
+            row={entry as Record<string, unknown>}
+            index={index}
+            unit={unit}
+          />
+        ) : (
+          // biome-ignore lint/suspicious/noArrayIndexKey: see above
+          <li key={index}>{entryText(param, entry, unit)}</li>
+        ),
+      )}
+    </ul>
+  );
 }
 
 /**
  * 参数 (judge-square §3, §10): the params everyone sees from opening, a
  * line each, lists and tables by count with their entries a press away;
- * once over, the secret ones among them.
+ * once over, the secret ones among them. One shown in part so far
+ * (docs/judge-wake-design.md §7.1) says so; its rows grow where they are,
+ * whatever is open staying open.
  */
 function ParamsFact({
   params,
@@ -162,7 +311,7 @@ function ParamsFact({
     <div className="grid gap-1">
       <span className="text-xs text-ink-3">参数</span>
       <ul className="grid gap-0.5 text-sm text-ink">
-        {visible.map(({ param, value }) =>
+        {visible.map(({ param, value, partial }) =>
           (param.type === "list" || param.type === "table") &&
           Array.isArray(value) &&
           value.length > 0 ? (
@@ -170,14 +319,11 @@ function ParamsFact({
               <details>
                 <summary className="cursor-pointer">
                   {param.label}：{valueText(param, value, unit)}
+                  {partial && (
+                    <span className="text-ink-3"> · 其余的到时候公开</span>
+                  )}
                 </summary>
-                <ul className="mt-1 grid gap-0.5 pl-4 text-ink-2">
-                  {value.map((entry, index) => (
-                    // Entries are whatever was filled: their place is them.
-                    // biome-ignore lint/suspicious/noArrayIndexKey: see above
-                    <li key={index}>{entryText(param, entry, unit)}</li>
-                  ))}
-                </ul>
+                <Entries param={param} entries={value} unit={unit} />
               </details>
             </li>
           ) : (
@@ -402,7 +548,12 @@ function CodeBody({
   const lines = code ? code.split("\n").length : 0;
   const params = judge.params ?? [];
   const keys = judge.keys ?? [];
-  const sealedLater = judge.sealedParams && !judge.sealedParams.salt;
+  // Not those shown in part: they say themselves that more comes.
+  const sealedLater =
+    judge.sealedParams && !judge.sealedParams.salt
+      ? judge.sealedParams.count -
+        params.filter(({ partial }) => partial).length
+      : 0;
   return (
     <>
       <header className="grid gap-1 px-5 pt-4 pb-3">
@@ -441,15 +592,15 @@ function CodeBody({
         )}
       </header>
       <div className="view-scroll relative grid min-h-0 flex-1 grid-cols-[minmax(0,1fr)] content-start gap-5 overflow-y-auto overscroll-contain px-5 pb-5">
-        {(params.length > 0 || keys.length > 0 || sealedLater) && (
+        {(params.length > 0 || keys.length > 0 || sealedLater > 0) && (
           <div className="grid gap-1">
             {(params.length > 0 || keys.length > 0) && (
               <ParamsFact params={params} keys={keys} />
             )}
-            {sealedLater && judge.sealedParams && (
+            {sealedLater > 0 && (
               <p className="text-sm text-ink-2">
                 {params.length > 0 || keys.length > 0 ? "另有" : "有"}{" "}
-                {judge.sealedParams.count} 项参数结束后公开
+                {sealedLater} 项参数结束后公开
               </p>
             )}
           </div>

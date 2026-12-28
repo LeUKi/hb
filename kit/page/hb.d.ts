@@ -45,6 +45,12 @@ export interface HbHongbao {
    * 只用来显示：后端要用的从红包信息接口读，网页交上去的能被改
    */
   params: Record<string, unknown>;
+  /**
+   * params 里只公开了前几行的表格和列表的 key，比如 ["rounds"]（判定器用 reveal 先
+   * 公开的，其余的结束后公开）；没有这样的就不带。又公开几行时 hb.on("hongbao") 会
+   * 收到新的
+   */
+  partialParams?: string[];
 }
 
 /** 看的人：登录了只给昵称和头像地址（没有头像时 null），不给编号。 */

@@ -52,6 +52,11 @@ import { peopleOf } from "./page-people";
 function hongbaoOf(activity: PublicActivity, judged: number | null) {
   const quantity = activity.quantity;
   const money = sdkUnitOf(activity);
+  // Of its params, the tables and lists shown in part so far (reveal, docs/
+  // judge-wake-design.md §7.1); none, and the 红包 is told as ever.
+  const partial = (activity.judge?.params ?? [])
+    .filter((item) => item.partial)
+    .map(({ param }) => param.key);
   return {
     id: activity.id,
     title: activity.title,
@@ -98,6 +103,7 @@ function hongbaoOf(activity: PublicActivity, judged: number | null) {
         value,
       ]),
     ),
+    ...(partial.length > 0 ? { partialParams: partial } : {}),
   };
 }
 
