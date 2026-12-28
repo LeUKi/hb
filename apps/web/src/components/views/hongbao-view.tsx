@@ -28,6 +28,7 @@ import { JudgeBoard } from "../hongbao/judge-board";
 import { LiveViewers } from "../hongbao/live-viewers";
 import { MyJudgments } from "../hongbao/my-judgments";
 import { PageActions } from "../hongbao/page-actions";
+import { usePageTellsFirst } from "../hongbao/page-tells-first";
 import { PasswordSection } from "../hongbao/passwords";
 import { PlayAgain } from "../hongbao/play-again";
 import { RaiseDialog } from "../hongbao/raise-dialog";
@@ -119,7 +120,7 @@ export function HongbaoView({ id }: { id: string }) {
  * long 说明 open in their own dialogs; 分享 stays pinned under the avatar.
  */
 function HongbaoPage({
-  data,
+  data: live,
   running,
   articleRef,
   said,
@@ -140,6 +141,7 @@ function HongbaoPage({
   /** The skeleton before it was red (a 代码判定红包 not known as one yet). */
   fromRed: boolean;
 }) {
+  const { data, held } = usePageTellsFirst(live);
   const activity: HongbaoActivity = data.activity;
   const hongbao = useHongbao(data);
   // The card it was opened from has been growing into it (card-flight.ts).
@@ -257,6 +259,7 @@ function HongbaoPage({
             activity={activity}
             view={view}
             draft={activity.draft}
+            held={held}
             waits={
               view.ended ||
               Boolean(

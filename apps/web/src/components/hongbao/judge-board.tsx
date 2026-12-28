@@ -4,6 +4,7 @@ import { useRouter } from "@tanstack/react-router";
 import { useAtomValue } from "jotai";
 import { ChevronRight, X } from "lucide-react";
 import { AnimatePresence } from "motion/react";
+import { useRef } from "react";
 import type { PublicView } from "../../lib/hongbao";
 import { useAnnouncements } from "../../lib/judge";
 import {
@@ -123,6 +124,7 @@ export function JudgeBoard({
   view,
   draft = false,
   waits = false,
+  held = false,
 }: {
   activity: BoardActivity;
   view: PublicView;
@@ -130,9 +132,14 @@ export function JudgeBoard({
   draft?: boolean;
   /** Paused or over: its 判定器 will not run at the time it set. */
   waits?: boolean;
+  /** Its 附带网页 is telling what came of a time (page-tells-first.ts). */
+  held?: boolean;
 }) {
   const router = useRouter();
-  const board = useJudgeBoard(activity);
+  const live = useJudgeBoard(activity);
+  const before = useRef(live);
+  if (!held) before.current = live;
+  const board = held ? before.current : live;
   const summary = draft ? undefined : board.view?.summary;
   const total = draft ? 0 : board.total;
   const wakeAt = draft || waits ? undefined : activity.judge?.wakeAt;

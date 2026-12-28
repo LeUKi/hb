@@ -336,6 +336,7 @@ async function openGame(page: Page) {
   type Hb = {
     submit(input: string): Promise<unknown>;
     mine(): Promise<unknown>;
+    view(): Promise<unknown>;
   };
   return {
     submit: (input: string) =>
@@ -345,6 +346,8 @@ async function openGame(page: Page) {
       ),
     mine: () =>
       frame.evaluate(() => (window as unknown as { hb: Hb }).hb.mine()),
+    view: () =>
+      frame.evaluate(() => (window as unknown as { hb: Hb }).hb.view()),
   };
 }
 
@@ -809,6 +812,56 @@ test.describe("到点执行", () => {
     await page.keyboard.press("Escape");
     await expect(own).toContainText("待结算 0.00 LDC");
     await expect(own).not.toContainText("掉了一条命");
+  });
+
+  test("附带网页开着：到点以后让它先演，红包页晚几秒才说结果", async ({
+    page,
+  }) => {
+    const view = (summary: string) => ({
+      summary,
+      at: new Date().toISOString(),
+    });
+    const due = (seconds: number) =>
+      new Date(Date.now() + seconds * 1_000).toISOString();
+    const state = await mockWakeHongbao(page, {
+      ...joined(),
+      free: 0,
+      reserved: 2,
+    });
+    const reveal = (round: number) => {
+      state.judge = {
+        ...state.judge,
+        wakeAt: due(round === 1 ? 86_400 : 172_800),
+        view: view(`第 ${round + 1} 回合，现在 5 人在玩`),
+      };
+      if (state.standing)
+        state.standing = {
+          ...state.standing,
+          said: `第 ${round} 回合你掉了一条命`,
+        };
+    };
+    state.judge = {
+      ...state.judge,
+      wakeAt: due(14),
+      view: view("第 1 回合，现在 9 人在玩"),
+    };
+    const game = await openGame(page);
+    const own = page.locator("[data-hb-part=standing]");
+    const board = page.locator("[data-hb-part=judge-board]");
+    await expect(board).toContainText("第 1 回合，现在 9 人在玩");
+    await expect(board).toContainText("正在揭晓", { timeout: 20_000 });
+    reveal(1);
+    // The page has it as it comes; the 红包 page beside it says nothing yet.
+    await expect
+      .poll(() => game.view(), { timeout: 20_000, intervals: [100] })
+      .toMatchObject({ summary: "第 2 回合，现在 5 人在玩" });
+    await page.waitForTimeout(3_000);
+    await expect(board).toContainText("第 1 回合，现在 9 人在玩");
+    await expect(board).toContainText("正在揭晓");
+    await expect(own).not.toContainText("掉了一条命");
+    await expect(board).toContainText("第 2 回合，现在 5 人在玩");
+    await expect(board).toContainText("下次到点");
+    await expect(own).toContainText("第 1 回合你掉了一条命");
   });
 
   test("指令框开着时刷新：框还是给这个红包的，直接输 2A 就是提交；后退关掉、前进再开也一样", async ({

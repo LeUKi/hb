@@ -1,0 +1,60 @@
+import { useAtomValue } from "jotai";
+import { useEffect, useRef, useState } from "react";
+import { heldAtom, useAttachedPageOpener } from "../shell/attached-page-state";
+import type { HongbaoData } from "./use-hongbao";
+
+// 到点执行 with the 附带网页 open (docs/judge-wake-design.md §3): the page
+// plays out what came of it (a vote counted, a life lost), a few seconds
+// long, and the 红包 page right beside it had said the end at once.
+
+/** How long the page has it alone, from when the 红包 page knew. */
+const TELLS_MS = 7_000;
+/** Nothing came of the time: the 红包 page goes on as it is. */
+const WAITS_MS = 60_000;
+/** A clock a little slow: held a moment early, which nobody sees. */
+const EARLY_MS = 1_500;
+
+type Hold = { wakeAt: string; data: HongbaoData };
+
+/**
+ * The 红包's data as the 红包 page shows it: as it was at a time its code
+ * set, until the open page has told what came of it.
+ */
+export function usePageTellsFirst(live: HongbaoData) {
+  const { isOpen } = useAttachedPageOpener();
+  const { loaded } = useAtomValue(heldAtom);
+  const page = isOpen && loaded;
+  const wakeAt = live.activity.judge?.wakeAt;
+  const latest = useRef(live);
+  latest.current = live;
+  const [hold, setHold] = useState<Hold | null>(null);
+
+  // From its own time on, before anything is known: what comes of it
+  // arrives in parts (a push, the 红包, their own part), in any order.
+  useEffect(() => {
+    if (!page || !wakeAt) return;
+    const left = Date.parse(wakeAt) - Date.now();
+    // Past already: the page opened while it ran, or it runs late.
+    if (left <= 0) return;
+    const timer = setTimeout(
+      () => setHold({ wakeAt, data: latest.current }),
+      Math.max(0, left - EARLY_MS),
+    );
+    return () => clearTimeout(timer);
+  }, [page, wakeAt]);
+
+  const held =
+    page && hold?.data.activity.id === live.activity.id ? hold : null;
+  const ran = held !== null && held.wakeAt !== wakeAt;
+  useEffect(() => {
+    if (!hold) return;
+    if (!held) {
+      setHold(null);
+      return;
+    }
+    const timer = setTimeout(() => setHold(null), ran ? TELLS_MS : WAITS_MS);
+    return () => clearTimeout(timer);
+  }, [hold, held, ran]);
+
+  return { data: held?.data ?? live, held: held !== null };
+}
