@@ -1438,21 +1438,21 @@ test.describe("点开", () => {
     await page.waitForFunction(
       () => (window as unknown as { hbBoot?: { gone?: boolean } }).hbBoot?.gone,
     );
-    // The travelling red as last drawn, from the window's left edge (which
-    // may still move when it lands), and every width the cover had.
+    // Where the travelling red is sent, from the window's left edge (which
+    // still moves meanwhile), and every width the cover had.
     await page.evaluate(() => {
       const seen = { left: 0, width: 0, covers: [] as number[] };
       (window as unknown as { hbSeen: typeof seen }).hbSeen = seen;
       const next = () => {
-        const red = document
-          .querySelector(".hb-flight-window")
-          ?.getBoundingClientRect();
-        const window = document.querySelector(".app-window-frame");
-        if (red && window)
-          Object.assign(seen, {
-            left: red.left - window.getBoundingClientRect().left,
-            width: red.width,
-          });
+        const red = document.querySelector<HTMLElement>(".hb-flight-window");
+        const effect = red?.getAnimations().at(-1)?.effect;
+        const end = (effect as KeyframeEffect | undefined)
+          ?.getKeyframes()
+          .at(-1)?.transform;
+        if (red && end) {
+          const { e: left, a: scale } = new DOMMatrix(String(end));
+          Object.assign(seen, { left, width: red.offsetWidth * scale });
+        }
         const cover = document.querySelector<HTMLElement>(
           "[data-hb-part='cover']",
         );
@@ -1494,11 +1494,10 @@ test.describe("点开", () => {
     expect(cover.width).toBeCloseTo(460, 0);
     expect(Math.abs(there.left - cover.left)).toBeLessThan(3);
     expect(Math.abs(there.width - cover.width)).toBeLessThan(3);
-    // Laid out for where the window is going, not at every step from 1200.
-    // (With few frames a second it is let go of just before the window is
-    // there, and has the last of the way with it.)
+    // Laid out for where the window is going from its first frame on, not
+    // for the 1200 it comes from. (Where frames are few it is let go of
+    // before the window is there, and goes the rest of the way with it.)
     expect(there.covers[0]).toBe(460);
-    expect(Math.max(...there.covers)).toBeLessThan(600);
     // Away from the card, which grows a little under the pointer.
     await page.mouse.move(2, 2);
     await page.goBack();

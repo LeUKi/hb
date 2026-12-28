@@ -1244,6 +1244,8 @@ test.describe("附带网页", () => {
   test("宽屏：拖把手时红包皮跟着手：宽和窗口一样，高不落在内容后面，跨过 640 也是；拖到一半返回，不留下拖动", async ({
     page,
   }) => {
+    // 120 steps of the pointer, each drawn: long where frames are few.
+    test.slow();
     await page.setViewportSize({ width: 1440, height: 900 });
     await mockSession(page, viewer);
     await mock(page);

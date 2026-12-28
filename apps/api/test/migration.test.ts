@@ -1,5 +1,5 @@
 import { applyD1Migrations, type D1Migration, env } from "cloudflare:test";
-import { expect, it } from "vitest";
+import { expect, it, vi } from "vitest";
 import { getClaimDetail } from "../src/activities/claim-queries";
 import { attemptAssociatedData } from "../src/activities/claim-service";
 import { getManagedActivity } from "../src/activities/service";
@@ -13,6 +13,9 @@ import {
   encryptString,
   sha256Hex,
 } from "../src/security/crypto";
+
+// Each runs most of the migrations anew: 5 s on GitHub's machines.
+vi.setConfig({ testTimeout: 30_000 });
 
 async function resetLegacyDb(db: D1Database) {
   const objects = await db
