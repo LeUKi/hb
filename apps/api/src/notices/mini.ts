@@ -287,13 +287,24 @@ export type AskedActivity = {
   scheduledOpenAt: number | null;
   deadline: number | null;
   drawState: string | null;
+  config: string;
 };
 
-/** What tells of its draw has to last until then. */
-export const drawUntil = (
-  { deadline }: Pick<AskedActivity, "deadline">,
+/**
+ * What tells of its draw has to last until then: past its latest time. When
+ * that is further off than one got today lasts, any will do (now) where it
+ * is also drawn once it fills up, and none can (null) where it is not.
+ */
+export function drawUntil(
+  { deadline, config }: Pick<AskedActivity, "deadline" | "config">,
   now: number,
-) => Math.max(deadline ?? now, now) + OPENING_ROOM_MS;
+) {
+  const until = Math.max(deadline ?? now, now) + OPENING_ROOM_MS;
+  if (until < now + 30 * LAPSING_MS) return until;
+  const { money }: { money?: { participantLimit?: number | null } } =
+    JSON.parse(config);
+  return money?.participantLimit ? now : null;
+}
 
 /**
  * What the page they are on could tell them later, and what is set aside:
@@ -360,10 +371,13 @@ export async function miniNoticesOf(
         done: "已预留 1 条微通知，开放时私信你",
         on: (await reserved(`opening:${id}`)) > 0,
       });
+    const until = drawAhead(activity.drawState)
+      ? drawUntil(activity, now)
+      : null;
     if (
       settings.kinds.draw &&
       userId &&
-      drawAhead(activity.drawState) &&
+      until !== null &&
       // Not to one who turned 限时开奖中了 off on 红包站: it would not go.
       (await drawStanding(env, id, userId))?.told
     )
@@ -373,13 +387,7 @@ export async function miniNoticesOf(
         title: "中奖了就私信你",
         button: "中奖了告诉我",
         done: "中奖了会用微通知私信你",
-        on: await hasPermitFor(
-          env,
-          userId,
-          `draw:${id}`,
-          // Further off than one lasts, any will do for now.
-          Math.min(drawUntil(activity, now), now + 29 * LAPSING_MS),
-        ),
+        on: await hasPermitFor(env, userId, `draw:${id}`, until),
       });
   }
   return { ...count, asks };

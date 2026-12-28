@@ -203,6 +203,11 @@ export async function noticeAddOf(
         "你在红包站的“私信通知”里关掉了“限时开奖中了”，打开以后再来。",
       );
     const until = drawUntil(activity, now);
+    if (until === null)
+      return none(
+        [told],
+        "离开奖还有 30 天以上，今天增加的等不到那时候，过些天再来。",
+      );
     const { reserved, lasting, free, fit } = await stands(
       `draw:${activity.id}`,
       until,
@@ -214,12 +219,6 @@ export async function noticeAddOf(
         lasting ? "已预留 1 条" : `可用 ${fit} 条`,
         `中奖了会私信你，${CLOSE}`,
       );
-    // One got today would lapse before the draw.
-    if (until >= now + 30 * LAPSING_MS)
-      return none(
-        [told],
-        "离开奖还有 30 天以上，今天增加的等不到那时候，过些天再来。",
-      );
     const early = reserved + free;
     return page(
       { kind: "draw", id: activity.id },
@@ -227,7 +226,9 @@ export async function noticeAddOf(
       1,
       { kept: 0, usable: 0, free },
       "",
-      early ? `你已有的 ${early} 条在开奖前就会过期，这次用不上。` : "",
+      early
+        ? `你已有的 ${early} 条等不到最晚开奖时间就会过期，要再加 1 条。`
+        : "",
     );
   }
   return none([], "没有找到要通知的事，请回红包站重新打开。");

@@ -554,7 +554,7 @@ describe("the page that adds 微通知", () => {
   it("waits for a draw they signed up for, and any 可用 will do for its result", async () => {
     await settings(true);
     const { id: userId, externalId } = await person();
-    const drawIn = (days: number) =>
+    const drawIn = (days: number, participantLimit: number | null = null) =>
       hongbao({
         allocation: "random",
         money: {
@@ -562,7 +562,7 @@ describe("the page that adds 微通知", () => {
           algorithm: "double_mean_v1",
           totalAmount: "3.00",
           count: 3,
-          participantLimit: null,
+          participantLimit,
           countdownSeconds: days * 86_400,
           distributeFullPool: true,
         },
@@ -602,7 +602,7 @@ describe("the page that adds 微通知", () => {
     expect(shown.add).toMatchObject({
       status: "还差 1 条",
       lines: expect.arrayContaining([
-        "你已有的 1 条在开奖前就会过期，这次用不上。",
+        "你已有的 1 条等不到最晚开奖时间就会过期，要再加 1 条。",
       ]),
       missing: 1,
       ask: { for: { kind: "draw", id } },
@@ -614,12 +614,37 @@ describe("the page that adds 微通知", () => {
       enough: "中奖了会私信你，可以关掉这一页了。",
       ask: null,
     });
+    // One got today lapses before the latest time of these: the mini app
+    // offers none, unless filling up may bring the draw sooner.
     const far = await drawIn(31);
     await signUp(far);
+    const offered = async (id: string) =>
+      (
+        await call<MiniExtras>(
+          `/api/mini/extras?place=hongbao&id=${id}`,
+          externalId,
+        )
+      ).body.notices?.asks;
     expect((await page(`for=draw&id=${far}`, externalId)).add).toMatchObject({
       status: expect.stringMatching(/^离开奖还有 30 天以上/),
       ask: null,
     });
+    expect(await offered(far)).toEqual([]);
+    const fills = await drawIn(31, 50);
+    await signUp(fills);
+    expect((await page(`for=draw&id=${fills}`, externalId)).add).toMatchObject({
+      status: "可用 1 条",
+      ask: null,
+    });
+    expect(await offered(fills)).toMatchObject([{ on: true }]);
+    await env.DB.prepare("DELETE FROM mini_permits WHERE user_id=?")
+      .bind(userId)
+      .run();
+    expect((await page(`for=draw&id=${fills}`, externalId)).add).toMatchObject({
+      status: "还差 1 条",
+      ask: { for: { kind: "draw", id: fills } },
+    });
+    expect(await offered(fills)).toMatchObject([{ on: false }]);
   });
 
   it("offers no more to one who has the most", async () => {

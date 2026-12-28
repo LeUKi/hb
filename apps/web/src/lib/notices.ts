@@ -180,6 +180,9 @@ export function useSetNoticeSwitch() {
         ...view,
         ...(now && { mini: now.mini }),
       }));
+      // And is read again: more may have been added in the 小程序, and that
+      // read called off by the press.
+      void queryClient.invalidateQueries({ queryKey: key });
     },
   });
 }

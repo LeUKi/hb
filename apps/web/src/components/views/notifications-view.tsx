@@ -66,7 +66,7 @@ function Pool({ pool }: { pool: MiniPool }) {
   const add = useRef<HTMLAnchorElement>(null);
   const answered = release.data;
   useEffect(() => {
-    if (answered && focusLost()) add.current?.focus();
+    if (answered && focusLost()) add.current?.focus({ preventScroll: true });
   }, [answered]);
   return (
     <PageSection
@@ -151,9 +151,11 @@ function Notifications({ view }: { view: NoticeSettingsView }) {
     const others = (list: readonly NoticeCategory[]) =>
       list.filter((item) => item !== category);
     setFailed(others);
-    save
-      .mutateAsync({ category, enabled })
-      .catch(() => setFailed((list) => [...others(list), category]));
+    // Saved one after another: the last to answer is the latest press.
+    save.mutateAsync({ category, enabled }).then(
+      () => setFailed(others),
+      () => setFailed((list) => [...others(list), category]),
+    );
   };
   const shown = (group: NoticeGroup) =>
     group === "judge"

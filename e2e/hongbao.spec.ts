@@ -2590,9 +2590,29 @@ test.describe("红包页", () => {
     );
     await expect(dialog).toBeHidden();
     await expect(page.getByText("已预留 1 条，开放时私信你")).toBeVisible();
+    // The sentence closes and opens on one line: the row is as tall in
+    // every frame, and what is under it stays.
+    const heights = page
+      .locator("[data-hb-part=opening-watch] > span:first-child")
+      .evaluate(
+        (row) =>
+          new Promise<number[]>((done) => {
+            const seen = new Set<number>();
+            const from = performance.now();
+            const look = () => {
+              seen.add(Math.round(row.getBoundingClientRect().height));
+              if (performance.now() - from < 2_000) requestAnimationFrame(look);
+              else done([...seen]);
+            };
+            look();
+          }),
+      );
     await page.getByRole("button", { name: "取消预留" }).click();
     await expect(ask).toBeVisible();
     await expect(page.getByText("已取消，1 条恢复可用")).toBeVisible();
+    await ask.click();
+    await expect(page.getByText("已预留 1 条，开放时私信你")).toBeVisible();
+    expect(await heights).toHaveLength(1);
   });
 
   test("红包作者看定时开放的草稿：待开放，取消定时先确认，退回草稿；没开成的写原因", async ({

@@ -95,7 +95,7 @@ function OpeningWatch({ activityId }: { activityId: string }) {
             words, and the sentence opens or closes beside it. */}
         <span className="flex items-center justify-center gap-2">
           <RevealInline show={Boolean(mine?.watching)}>
-            <span className="inline-flex items-center gap-1.5 text-sm text-ink-2">
+            <span className="inline-flex items-center gap-1.5 text-sm whitespace-nowrap text-ink-2">
               <BellRing aria-hidden="true" className="size-4 text-gold-ink" />
               {mine?.watching && !mine.reserved
                 ? watchWords.openingOnce

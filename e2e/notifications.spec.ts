@@ -135,6 +135,8 @@ test("私信通知：关掉“领到的奖励发放失败”后发给服务器�
   // This press is also what comes back from the small window: the switch as
   // it was read before it does not show over what was saved.
   late = gate();
+  // Two more were added there.
+  mini = { ...mini, ready: 7, free: 7 };
   const asked = page.waitForRequest("**/api/me/notifications");
   await page.evaluate(() => window.dispatchEvent(new Event("focus")));
   await asked;
@@ -146,6 +148,7 @@ test("私信通知：关掉“领到的奖励发放失败”后发给服务器�
   late.open();
   await page.waitForTimeout(300);
   await expect(failed).toHaveAttribute("aria-checked", "false");
+  await expect(fact("可用")).toHaveText("7 条");
   // Two at once: the one that was not saved goes back alone.
   const other = claim.getByRole("switch").first();
   await expect(other).toHaveAttribute("aria-checked", "true");

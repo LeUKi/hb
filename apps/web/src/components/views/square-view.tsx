@@ -226,7 +226,7 @@ function SquareWatch() {
   useEffect(() => {
     if (watching !== false || !handOver.current) return;
     handOver.current = false;
-    if (focusLost()) add.current?.focus();
+    if (focusLost()) add.current?.focus({ preventScroll: true });
   }, [watching]);
   // A tap answers in place: its words say it is on its way, then the
   // sentence cross-fades and 取消预留 opens beside the same button; the
@@ -271,8 +271,13 @@ function SquareWatch() {
                   variant="quiet"
                   aria-disabled={off}
                   onClick={() => {
+                    if (busy !== null) return;
                     handOver.current = true;
-                    set(0);
+                    save.mutate(0, {
+                      onError: () => {
+                        handOver.current = false;
+                      },
+                    });
                   }}
                 >
                   {busy === 0
