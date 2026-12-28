@@ -213,6 +213,7 @@ type Ask =
   | { hb: 1; id: number; type: "fill"; text: string }
   | { hb: 1; id: number; type: "login" }
   | { hb: 1; id: number; type: "people" }
+  | { hb: 1; id: number; type: "form" }
   | { hb: 1; id: number; type: "mine"; next: string | null }
   | { hb: 1; id: number; type: "identity"; nonce?: string }
   | { hb: 1; id: number; type: "share"; text?: string };
@@ -225,7 +226,12 @@ function askOf(data: unknown): Ask | null {
   if (typeof data !== "object" || data === null) return null;
   const ask = data as Record<string, unknown>;
   if (ask.hb !== 1 || !Number.isSafeInteger(ask.id)) return null;
-  if (ask.type === "hello" || ask.type === "login" || ask.type === "people")
+  if (
+    ask.type === "hello" ||
+    ask.type === "login" ||
+    ask.type === "people" ||
+    ask.type === "form"
+  )
     return ask as Ask;
   // Longer than any answer could be: not worth reading.
   if (
@@ -389,6 +395,9 @@ export function usePageBridge(
       const reply = (answer: { value: unknown } | { error: object }) =>
         target.postMessage({ hb: 1, re: ask.id, ...answer }, origin);
       const state = now.current;
+      // hb.form(): beside a 红包 no params are filled (params-page-bridge.ts
+      // answers where they are, docs/judge-wake-design.md §7.2).
+      if (ask.type === "form") return reply({ value: null });
       if (ask.type === "hello") {
         // Before the 红包 is read, it knocks again.
         if (!state.hongbao) return;

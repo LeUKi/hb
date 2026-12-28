@@ -139,7 +139,7 @@ const sheetTop = (page: Page, up = false) =>
     .evaluate((bar) => Math.round(bar.getBoundingClientRect().top));
 
 test.describe("附带网页", () => {
-  test("不是代码判定的红包：网页接得上 SDK，hb.mine() 是空的，hb.submit() 拿到 not_code（judge-page §11.8），直接领的 hb.fill() 拿到 no_input（§11.11）", async ({
+  test("不是代码判定的红包：网页接得上 SDK，hb.mine() 是空的，hb.submit() 拿到 not_code（judge-page §11.8），直接领的 hb.fill() 拿到 no_input（§11.11）；hb.form() 是 null（judge-wake §7.2）", async ({
     page,
   }) => {
     await page.setViewportSize({ width: 1440, height: 900 });
@@ -171,6 +171,8 @@ test.describe("附带网页", () => {
         people(): Promise<unknown>;
         submit(input: string): Promise<unknown>;
         fill(text: string): Promise<unknown>;
+        form(): Promise<unknown>;
+        setParams(params: unknown): Promise<unknown>;
       };
     };
     expect(
@@ -193,6 +195,18 @@ test.describe("附带网页", () => {
         (window as unknown as PageWindow).hb.fill("答案"),
       ),
     ).toEqual({ filled: false, reason: "no_input" });
+    // Nobody fills a 判定器's params here.
+    expect(
+      await frame.evaluate(() => (window as unknown as PageWindow).hb.form()),
+    ).toBeNull();
+    expect(
+      await frame.evaluate(() =>
+        (window as unknown as PageWindow).hb.setParams({ level: "hard" }).then(
+          () => "taken",
+          (error: { code?: string }) => error.code,
+        ),
+      ),
+    ).toBe("not_filling");
   });
 
   test("hb.identity()（page-identity-design）：第一次先问“让这个网页知道你是谁？”，不允许拿到 denied；允许后拿到令牌，带上网页的 nonce，再要不再问；nonce 不合规矩直接报错", async ({
