@@ -3,11 +3,13 @@ import type {
   LedgerMoves,
   LedgerReading,
   Refusal,
+  RunWake,
   SandboxAnswer,
   Seeds,
   StateChange,
   VerdictReading,
   ViewChange,
+  wakeNext,
 } from "../runtime/index.mjs";
 
 /** The 红包 a run plays: shares (count, minEach) as protocol 5 tells check() and setup(). */
@@ -33,11 +35,14 @@ export const PROTOCOL: number;
 export const COMPATIBILITY_DATE: string;
 export const SANDBOX_MODULES: readonly string[];
 export const TIMEOUT_MS: number;
+export const WAKE_TIMEOUT_MS: number;
 export const SLOW_MS: number;
 export const TESTS_BYTES: number;
 
 export type Sandbox = {
   run(submission: Submission, seeds: Seeds): Promise<SandboxAnswer>;
+  /** wake() once (docs/judge-wake-design.md §1). */
+  wake: RunWake;
   /** How many times workerd was started afresh after a timeout. */
   readonly restarts: number;
   /** How long judge.js's top level took to run, or null if it never ended. */
@@ -107,8 +112,18 @@ export function simulateCommand(options: CommandOptions): Promise<{
     hongbaoId: string;
     seed: string;
     /** 协议第四版: setup()'s answer, when judge.js exports setup. */
-    setup?: { state: StateChange; view: ViewChange };
+    setup?: {
+      state: StateChange;
+      view: ViewChange;
+      wakeAt: number | null;
+      notices: number | null;
+    };
     judged: SimulatedSubmission[];
+    /** 第五版: each wake() that ran, after how many judgments that counted. */
+    wakes: (Exclude<
+      Awaited<ReturnType<typeof wakeNext>>,
+      { refused: unknown }
+    > & { after: number })[];
   };
 }>;
 

@@ -19,6 +19,7 @@ export {
   SANDBOX_MODULES,
   SLOW_MS,
   TIMEOUT_MS,
+  WAKE_TIMEOUT_MS,
 } from "./lib/sandbox.mjs";
 export { simulateCommand } from "./lib/simulate.mjs";
 export { readSimulation } from "./lib/simulation.mjs";

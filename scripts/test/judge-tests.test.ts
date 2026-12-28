@@ -1,7 +1,19 @@
 import { describe, expect, it } from "vitest";
-import type { Submission, TestCase, Tools } from "../../kit/judge";
+import type {
+  Judge as JudgeCode,
+  Setup,
+  Submission,
+  TestCase,
+  Tools,
+  Wake,
+} from "../../kit/judge";
 import {
+  createSetupTools,
   createTools,
+  namesWakeAt,
+  type RunSetup,
+  type RunWake,
+  readSetup,
   readTests,
   runTest,
   type SandboxAnswer,
@@ -1515,5 +1527,429 @@ describe("tests.json: protocol 5 (docs/multi-prize-design.md)", () => {
         "“小刚”没有在这个红包里玩过",
       ].join("；"),
     );
+  });
+});
+
+// 到点执行 (docs/judge-wake-design.md §8): a step that runs the wake()
+// waiting, and a test that starts from the opening.
+describe("tests.json: 到点执行", () => {
+  const NEW = 5;
+  const TEN = "2026-10-24T12:10:00+08:00";
+  const TWENTY = "2026-10-24T12:20:00+08:00";
+
+  /** Two rounds of 10 minutes; whoever said 中 gets 100, the last ends it. */
+  const setup: Setup = (_params, hongbao) => ({
+    state: { round: 1 },
+    view: { summary: "第 1 轮" },
+    wakeAt: hongbao.openedAt + 10 * MINUTE,
+    notices: 2,
+  });
+  const judge: JudgeCode = ({ input, state }) => ({
+    player: { state: { round: (state as { round: number }).round, input } },
+  });
+  const wake: Wake = ({ state, now, players }) => {
+    const { round } = state as { round: number };
+    const others = players.map((one) => {
+      const mine = one.state as { round: number; input: string };
+      const won = mine.round === round && mine.input === "中";
+      return {
+        id: one.id,
+        add: won ? 100 : 0,
+        ...(won ? { message: `第 ${round} 轮中了`, notify: true } : {}),
+      };
+    });
+    if (round === 2) return { others, end: true };
+    return {
+      others,
+      state: { round: 2 },
+      view: { summary: "第 2 轮" },
+      wakeAt: now + 10 * MINUTE,
+      notices: 1,
+    };
+  };
+
+  const runSetup =
+    (code: Setup): RunSetup =>
+    async (params, hongbao, { now, seed }) => {
+      const { tools } = createSetupTools(
+        { hongbao: { ...hongbao, unclaimed: hongbao.total }, settled: 0, now },
+        seed,
+      );
+      const reading = readSetup(await code(params, hongbao, tools));
+      if ("error" in reading)
+        return { failure: "invalid", detail: reading.error.detail };
+      return reading;
+    };
+  const runWake =
+    (code: Wake): RunWake =>
+    async (input, { settled, seed }) => {
+      const { hongbao, now } = input;
+      const { tools } = createSetupTools({ hongbao, settled, now }, seed);
+      try {
+        return {
+          answer: structuredClone(await code(structuredClone(input), tools)),
+        };
+      } catch (error) {
+        return { failure: "threw", detail: String(error) };
+      }
+    };
+
+  async function play(
+    test: Record<string, unknown>,
+    codes: {
+      setup?: Setup;
+      wake?: Wake | null;
+      judge?: JudgeCode;
+      twice?: boolean;
+    } = {},
+  ) {
+    const [only] = readTestsOrThrow(
+      JSON.stringify({ tests: [{ name: "两轮", ...test }] }),
+      NEW,
+    );
+    if (!only) throw new Error("No test");
+    const woken = codes.wake === undefined ? wake : codes.wake;
+    return runTest(only, sandbox(codes.judge ?? judge).run, {
+      protocol: NEW,
+      twice: codes.twice ?? false,
+      setup: runSetup(codes.setup ?? setup),
+      ...(woken ? { wake: runWake(woken) } : {}),
+      namesWakeAt: true,
+    });
+  }
+  const submits = (who: string, input: string, expected = {}) => ({
+    who,
+    input,
+    expect: expected,
+  });
+  const wakes = (expected = {}, more = {}) => ({
+    wake: true,
+    ...more,
+    expect: expected,
+  });
+
+  it("runs setup(), then each wake() when it is due, and carries on from it", async () => {
+    const result = await play(
+      {
+        setup: true,
+        steps: [
+          submits("小明", "中"),
+          submits("小红", "错"),
+          wakes({
+            state: { round: 2 },
+            viewIncludes: { summary: "第 2 轮" },
+            end: false,
+            wakeAt: TWENTY,
+            notices: 1,
+            people: {
+              小明: { pending: 100, message: "第 1 轮中了", notify: true },
+              小红: { pending: 0, message: "", notify: false },
+            },
+          }),
+          submits("小红", "中", { pending: 0 }),
+          wakes({
+            end: true,
+            wakeAt: null,
+            people: { 小明: { settled: 100 }, 小红: { settled: 100 } },
+          }),
+        ],
+      },
+      { twice: true },
+    );
+    expect(result.problem).toBeUndefined();
+    expect(result).toMatchObject({ passed: true });
+    expect(result.unstable).toBeUndefined();
+    expect(result.steps?.map(({ who, wake, at }) => [who ?? wake, at])).toEqual(
+      [
+        ["小明", NOW],
+        ["小红", NOW + MINUTE],
+        [true, NOW + 10 * MINUTE],
+        ["小红", NOW + 11 * MINUTE],
+        [true, NOW + 20 * MINUTE],
+      ],
+    );
+    expect(result.steps?.[2]?.actual).toEqual({
+      state: { round: 2 },
+      view: { summary: "第 2 轮" },
+      wakeAt: TWENTY,
+      notices: 1,
+      people: {
+        小明: {
+          pending: 100,
+          settled: null,
+          message: "第 1 轮中了",
+          notify: true,
+        },
+        小红: { pending: 0, settled: null },
+      },
+    });
+  });
+
+  it("starts from a wake() already waiting, later than it was due when `at` says", async () => {
+    const waiting = {
+      state: { round: 1 },
+      wakeAt: TEN,
+      players: { 小明: { state: { round: 1, input: "中" } } },
+    };
+    const result = await play({
+      ...waiting,
+      steps: [
+        wakes(
+          {
+            wakeAt: "2026-10-24T13:10:00+08:00",
+            people: { 小明: { pending: 100 } },
+          },
+          { at: "2026-10-24T13:00:00+08:00" },
+        ),
+      ],
+    });
+    expect(result.problem).toBeUndefined();
+    expect(result.passed).toBe(true);
+    const early = await play({
+      ...waiting,
+      steps: [wakes({}, { at: "2026-10-24T12:09:00+08:00" })],
+    });
+    expect(early.problem).toBe(
+      `第 1 步（到点执行）：早于定的时间（${TEN}）：线上只会晚，不会早`,
+    );
+  });
+
+  it("does not pass a submission past a wake() that did not run, or a wake() with none waiting", async () => {
+    const late = await play({
+      setup: true,
+      steps: [{ ...submits("小明", "中"), at: TEN }],
+    });
+    expect(late.problem).toBe(
+      `第 1 步（小明）：这时已经到了到点执行的时间（${TEN}），线上会先跑它：前面先写一步 { "wake": true }`,
+    );
+    const unwritten = await play({
+      state: { round: 1 },
+      steps: [wakes()],
+    });
+    expect(unwritten.problem).toBe(
+      "第 1 步（到点执行）：没有在等的到点执行：测试上写 wakeAt（之前定下的时间），或者写 setup: true 从开放开始",
+    );
+    const over = await play({
+      setup: true,
+      steps: [wakes(), wakes(), wakes()],
+    });
+    expect(over.problem).toBe(
+      "第 3 步（到点执行）：红包已经结束了，不会再到点执行",
+    );
+    const none = await play(
+      { setup: true, steps: [wakes(), wakes()] },
+      { wake: () => ({}) },
+    );
+    expect(none.problem).toBe(
+      "第 2 步（到点执行）：没有在等的到点执行：上一次 wake 没有写 wakeAt，或者那时离截止已经不到 2 分钟",
+    );
+  });
+
+  it("lists every way a wake() differs, and says how one failed", async () => {
+    const differs = await play({
+      setup: true,
+      steps: [
+        submits("小明", "中"),
+        submits("小红", "错"),
+        wakes({
+          stateIncludes: { round: 3 },
+          view: { summary: "第 3 轮" },
+          end: true,
+          wakeAt: null,
+          notices: 2,
+          people: {
+            小明: { pending: 50, message: "中了", notify: false },
+            小红: { notify: true },
+            小刚: {},
+          },
+        }),
+      ],
+    });
+    expect(differs.problem).toBe(
+      `第 3 步（到点执行）：${[
+        "state 里的 round 和 expect.stateIncludes 不一样",
+        "view 和 expect.view 不一样",
+        "应该结束红包，实际没结束",
+        `下一次的时间（wakeAt）应该是 没有下一次，实际是 ${TWENTY}`,
+        "以后新来的人要预留的微通知（notices）应该是 2 条，实际是 1 条",
+        "“小明”的待结算应该是 50，实际是 100",
+        "给“小明”的话应该是“中了”，实际是“第 1 轮中了”",
+        "不应该给“小明”发微通知，实际写了 notify: true",
+        "应该给“小红”发微通知，实际没写 notify: true",
+        "“小刚”没有在这个红包里玩过",
+      ].join("；")}`,
+    );
+    const steps = [wakes()];
+    const threw = await play(
+      { setup: true, steps },
+      {
+        wake: () => {
+          throw new Error("坏了");
+        },
+      },
+    );
+    expect(threw.problem).toContain("第 1 步（到点执行）：代码抛错：");
+    const wrong = await play(
+      { setup: true, steps },
+      { wake: () => ({ others: [{ id: 7, add: 1 }] }) },
+    );
+    expect(wrong.problem).toContain("第 1 步（到点执行）：返回不对：");
+    const extra = await play(
+      { setup: true, steps },
+      { wake: (() => ({ settle: true })) as unknown as Wake },
+    );
+    expect(extra.problem).toBe(
+      "第 1 步（到点执行）：代码返回了协议以外的字段：settle",
+    );
+  });
+
+  it("fails a judge.js whose setup() writes wakeAt without exporting wake", async () => {
+    const problem =
+      "setup 写了 wakeAt，judge.js 却没有导出 wake：到了时间没有可跑的。加上 export function wake(input, tools)";
+    const single = { input: "中", state: { round: 1 }, expect: {} };
+    expect((await play(single, { wake: null })).problem).toBe(problem);
+    // With wake, a test that says nothing of either is as it was.
+    expect((await play(single)).passed).toBe(true);
+    // One that only names it, or whose setup() fails, is let be.
+    expect(
+      (await play(single, { wake: null, setup: () => ({ state: 1 }) })).passed,
+    ).toBe(true);
+    expect(
+      (
+        await play(single, {
+          wake: null,
+          setup: () => ({ notices: 99 }),
+        })
+      ).passed,
+    ).toBe(true);
+    expect(namesWakeAt("return { wakeAt: 1 }")).toBe(true);
+    expect(namesWakeAt('return { "wakeAt": 1 }')).toBe(true);
+    expect(namesWakeAt("// wakeAt\nreturn {}")).toBe(false);
+    const step = await play(
+      { setup: true, steps: [wakes()] },
+      {
+        wake: null,
+        setup: () => ({}),
+      },
+    );
+    expect(step.problem).toBe(
+      "到点执行（测试的 wakeAt、wake 的步骤）只能用在导出了 wake 的判定器上",
+    );
+  });
+
+  it("starts a single submission from the opening too, and says when setup() failed", async () => {
+    const opened = await play({
+      setup: true,
+      input: "中",
+      expect: { player: { state: { round: 1, input: "中" } } },
+    });
+    expect(opened.problem).toBeUndefined();
+    const failed = await play(
+      { setup: true, input: "中", expect: {} },
+      { setup: () => ({ notices: 99 }) },
+    );
+    expect(failed.problem).toContain("setup 出错：返回不对：");
+  });
+
+  it("finds a wake() that answers differently the second time", async () => {
+    let times = 0;
+    const result = await play(
+      { setup: true, steps: [wakes()] },
+      {
+        twice: true,
+        wake: () => {
+          times += 1;
+          return { state: { times } };
+        },
+      },
+    );
+    expect(result).toMatchObject({ passed: true, unstable: true });
+    expect(times).toBe(2);
+  });
+
+  it("says what is wrong with how it is written", () => {
+    const steps = [wakes()];
+    for (const [test, problem] of [
+      [
+        { steps: [{ wake: true, who: "小明", expect: {} }] },
+        "第 1 步（到点执行）：到点执行没有提交的人，也不能联网：不写 who",
+      ],
+      [
+        { steps: [{ wake: 1, expect: {} }] },
+        "第 1 步（到点执行）：wake 要是 true",
+      ],
+      [{ steps: [{ wake: true }] }, "第 1 步（到点执行）：要有 expect"],
+      [
+        { steps: [wakes({ message: "x" })] },
+        "第 1 步（到点执行）：到点执行的 expect 里没有 message 这一项",
+      ],
+      [
+        { steps: [wakes({ people: { 小明: { notify: 1 } } })] },
+        "第 1 步（到点执行）：expect.people 里的“小明”的 notify 要是 true 或 false",
+      ],
+      [{ steps, setup: false }, "setup 要是 true，或者不写"],
+      [
+        { steps, setup: true, state: 1, claims: 2, hongbao: { raised: 1 } },
+        "写了 setup: true 就是从刚开放开始：不写 state、claims、hongbao.raised",
+      ],
+      [
+        { input: "x", expect: {}, wakeAt: TEN },
+        "wakeAt 只写在多步场景上：到点执行是其中一步",
+      ],
+    ] as const)
+      expect(problemOf({ tests: [{ name: "a", ...test }] }, NEW)).toBe(
+        `第 1 条测试（a）：${problem}`,
+      );
+    // None of it before protocol 5.
+    expect(problemOf({ tests: [{ name: "a", steps }] }, OLD)).toBe(
+      "第 1 条测试（a）：第 1 步：没有 wake 这一项",
+    );
+  });
+
+  it("counts a wake(), and setup(), as judgments", () => {
+    const many = (count: number, more = {}) => ({
+      tests: [{ name: "a", ...more, steps: Array(count).fill(wakes()) }],
+    });
+    expect(problemOf(many(200), NEW)).toBeNull();
+    expect(problemOf(many(201), NEW)).toBe(
+      "所有测试加起来最多判定 200 次（多步的一步算一次），现在是 201 次",
+    );
+    expect(problemOf(many(200, { setup: true }), NEW)).toBe(
+      "所有测试加起来最多判定 200 次（多步的一步算一次，setup: true 也算一次），现在是 201 次",
+    );
+  });
+
+  it("holds a wakeAt to when the site could run it", async () => {
+    const result = await play({
+      state: { round: 1 },
+      wakeAt: "2026-10-25T12:00:00+08:00",
+      steps: [wakes()],
+    });
+    expect(result.problem).toBe(
+      "wakeAt 要在开放 1 分钟以后、截止 1 分钟以前：线上只会在这段时间里跑",
+    );
+  });
+
+  it("adds a wake step's 加注 before it runs", async () => {
+    const [only] = readTestsOrThrow(
+      JSON.stringify({
+        tests: [
+          {
+            name: "加注",
+            state: { round: 1 },
+            wakeAt: TEN,
+            steps: [wakes({ state: 10500 }, { raise: 500 })],
+          },
+        ],
+      }),
+      NEW,
+    );
+    if (!only) throw new Error("No test");
+    const result = await runTest(only, sandbox(judge).run, {
+      protocol: NEW,
+      raise: true,
+      wake: runWake(({ hongbao }) => ({ state: hongbao.unclaimed })),
+    });
+    expect(result.problem).toBeUndefined();
   });
 });

@@ -318,6 +318,8 @@ export function scanImports(
 export function checkSource(
   source: string,
 ): { line: number; message: string }[];
+/** Whether the source says wakeAt, comments aside. */
+export function namesWakeAt(source: string): boolean;
 /** Protocol 5: each even() or lucky() called without n. */
 export function uncountedShares(
   source: string,
@@ -655,13 +657,37 @@ export type TestActual = {
   announce?: string;
   end?: true;
 };
+/** What a wake() came to (docs/judge-wake-design.md §8), as its expect is written. */
+export type WakeActual = {
+  state: Json;
+  view?: View;
+  end?: true;
+  /** When the next runs, as tests.json may write it; null for none. */
+  wakeAt: string | null;
+  notices: number;
+  /** Those it wrote to or settled, by name. */
+  people?: {
+    [name: string]: {
+      pending: number;
+      settled: number | null;
+      message?: string;
+      notify?: true;
+    };
+  };
+  /** Never, so that a TestActual's can be read off either. */
+  player?: undefined;
+  others?: undefined;
+};
 export type StepRun = {
   who?: string;
-  input: string;
-  at: number;
+  /** What was submitted; a wake() has `wake` instead. */
+  input?: string;
+  wake?: true;
+  /** When it ran; none for a wake() with nothing waiting. */
+  at?: number;
   passed: boolean;
   problem?: string;
-  actual?: TestActual;
+  actual?: TestActual | WakeActual;
   ms: number;
   logs?: string[];
 };
@@ -669,7 +695,7 @@ export type TestRun = {
   passed: boolean;
   /** Every difference; for steps, the step that failed and who. */
   problem?: string;
-  actual?: TestActual;
+  actual?: TestActual | WakeActual;
   /** All its judgments, in milliseconds. */
   ms: number;
   /** A single test's console output. */
@@ -691,6 +717,24 @@ export type RunCheck = (
   | { invalid: string }
   | { failure: SandboxFailureKind; detail: string }
 >;
+/** setup() run once at the opening: as readSetup reads it, or how it failed. */
+export type RunSetup = (
+  params: Params,
+  hongbao: OpeningHongbao,
+  options: { now: number; seed: string },
+) => Promise<
+  | (Exclude<ReturnType<typeof readSetup>, { error: unknown }> & {
+      logs?: string[];
+    })
+  | { failure: SandboxFailureKind; detail: string; logs?: string[] }
+>;
+/** “第 2 步（小明）”, “第 3 步（到点执行）”. */
+export function stepName(
+  index: number,
+  step: { who?: string; wake?: true },
+): string;
+/** A time in 北京时间, as tests.json may write it. */
+export function timeText(ms: number): string;
 export function runTest(
   test: TestCase,
   run: RunSandbox,
@@ -708,6 +752,15 @@ export function runTest(
     points?: boolean;
     /** It declares meta.raise: a test may have 加注 (hongbao.raised, raise). */
     raise?: boolean;
+    /** It exports setup: a test may start from the opening (setup: true). */
+    setup?: RunSetup;
+    /** It exports wake: a test may have one waiting (wakeAt) and run it. */
+    wake?: RunWake;
+    /**
+     * Its source says wakeAt (namesWakeAt): without wake, setup() is run to
+     * see whether it asks for one, which passes no test.
+     */
+    namesWakeAt?: boolean;
   },
 ): Promise<TestRun>;
 

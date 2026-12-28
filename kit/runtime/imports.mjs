@@ -281,6 +281,19 @@ export function uncountedShares(source) {
   return found;
 }
 
+/**
+ * Whether judge.js says wakeAt anywhere, comments aside: setup() may then
+ * ask for a wake(), which a code has to export (docs/judge-wake-design.md
+ * §1; testing.mjs runs setup() to see).
+ */
+export function namesWakeAt(source) {
+  return tokenize(source).some(
+    (token) =>
+      (token.type === "name" || token.type === "string") &&
+      token.value === "wakeAt",
+  );
+}
+
 function lineOf(source, at) {
   let line = 1;
   for (let i = 0; i < at; i += 1) if (source.charCodeAt(i) === 10) line += 1;

@@ -638,6 +638,121 @@ export function judge() { return { ok: false }; }
     ]);
   });
 
+  // docs/judge-wake-design.md §8: the deploy runs what npm test runs.
+  it("runs setup() and wake() in the tests as npm test does, and fails a wakeAt with no wake() to run it", async () => {
+    const setup = `export function setup(params, hongbao) {
+  return { state: { round: 1 }, wakeAt: hongbao.openedAt + 600000, notices: 2 };
+}
+export const judge = ({ input, state }) => ({ player: { state: { round: state.round, input } } });`;
+    const wake = `export function wake({ state, now, players }, tools) {
+  const others = players.map((one) => ({ id: one.id, add: 100, message: "第 " + state.round + " 轮", notify: true }));
+  if (state.round === 2) return { others, end: true };
+  return { state: { round: 2, dice: tools.random.int(1, 6) }, others, wakeAt: now + 600000, notices: 1 };
+}`;
+    const rounds = (added: number) =>
+      JSON.stringify({
+        tests: [
+          {
+            name: "两轮",
+            setup: true,
+            steps: [
+              { who: "小明", input: "大", expect: {} },
+              {
+                wake: true,
+                expect: {
+                  stateIncludes: { round: 2 },
+                  wakeAt: "2026-10-24T12:20:00+08:00",
+                  notices: 1,
+                  people: {
+                    小明: { pending: added, message: "第 1 轮", notify: true },
+                  },
+                },
+              },
+              {
+                wake: true,
+                expect: { end: true, people: { 小明: { settled: 200 } } },
+              },
+            ],
+          },
+        ],
+      });
+    const code = `// ${crypto.randomUUID()}\n`;
+    const passed = (
+      await check(author, `${code}${setup}\n${wake}`, rounds(100))
+    ).body.check;
+    expect(passed).toMatchObject({
+      passed: true,
+      unstable: [],
+      declarations: { setup: true, wake: true },
+      tests: [{ name: "两轮", passed: true }],
+    });
+    expect(passed.reminders).toBeUndefined();
+    const failed = (await check(author, `${code}${setup}\n${wake}`, rounds(50)))
+      .body.check;
+    expect(failed.passed).toBe(false);
+    expect(failed.tests[0]?.problem).toBe(
+      "第 2 步（到点执行）：“小明”的待结算应该是 50，实际是 100",
+    );
+    const unheard = (await check(author, `${code}${setup}`, WRONG_ONLY)).body
+      .check;
+    expect(unheard).toMatchObject({
+      passed: false,
+      tests: [
+        {
+          problem:
+            "setup 写了 wakeAt，judge.js 却没有导出 wake：到了时间没有可跑的。加上 export function wake(input, tools)",
+        },
+      ],
+    });
+  });
+
+  it("counts a wake()'s timeout as a judgment's: one fresh 判定器, then the rest unrun", async () => {
+    const wakes = (name: string) => ({
+      name,
+      state: { name },
+      wakeAt: "2026-10-24T12:10:00+08:00",
+      steps: [{ wake: true, expect: {} }],
+    });
+    const stopped = (
+      await check(
+        author,
+        `// ${crypto.randomUUID()}
+export const judge = () => ({});
+export const wake = () => new Promise(() => {});`,
+        JSON.stringify({ tests: [wakes("一"), wakes("二"), wakes("三")] }),
+      )
+    ).body.check;
+    expect(stopped.tests.map((test) => test.problem)).toEqual([
+      expect.stringContaining("第 1 步（到点执行）：超时："),
+      expect.stringContaining("第 1 步（到点执行）：超时："),
+      "前面超时，这条没跑",
+    ]);
+  });
+
+  // docs/judge-wake-design.md §5
+  it("refuses 封票 with a network, or with a page under an 地址参数", async () => {
+    for (const [exported, problem] of [
+      [
+        'export const meta = { name: "封票", sealed: true };\nexport const network = ["https://api.example.com/"];',
+        "写了 meta.sealed（封票）就不能联网：去掉 network",
+      ],
+      [
+        'export const meta = { name: "封票", sealed: true, page: { param: "server" } };\nexport const params = [{ key: "server", label: "服务", type: "url" }];',
+        "meta.page：写了 meta.sealed",
+      ],
+    ] as const) {
+      const refused = (
+        await check(
+          author,
+          `// ${crypto.randomUUID()}\n${exported}\nexport const judge = () => ({});`,
+          WRONG_ONLY,
+        )
+      ).body.check;
+      expect(refused.passed).toBe(false);
+      expect(refused.declarationProblems?.join("；")).toContain(problem);
+    }
+  });
+
   it("writes a 份 a day per 判定器: deploys, reruns and claims, on its sender, with its 红包", async () => {
     const code = unique();
     const opened = await open(code);

@@ -138,6 +138,7 @@ export function wake({ state, params, now, hongbao, players }, tools) {
 ## 8 测试和模拟器
 
 - `tests.json` 的步骤多一种：`{ "wake": true, "at"?, "raise"?, "expect" }`，跑正在等的那一次。`at` 不写就是定的时间；写了是真正跑的时间，不能早于定的时间（试停机恢复以后）。没有在等的、或者一次提交的 `at` 已经到了定的时间却没先跑，这一步不通过。
+- 从哪里开始等：测试上写 `setup: true`，先跑一次 `setup()`，`state`、公开数据、`wakeAt`、`notices` 都是它返回的（`openedAt` 不写就是 `now`，算一次判定）；或者和 `state` 一起写 `wakeAt`，就是之前定下的时间。没写这两样的测试照旧不跑 `setup()`，除非代码里写了 `wakeAt` 又没导出 `wake`：跑一次看它是不是真的要，要就不通过。
 - 模拟器到了时间自己跑，面板上有“跳到下一次”；通知写在日志里。
 - `npm run replay` 见第 3 节。
 

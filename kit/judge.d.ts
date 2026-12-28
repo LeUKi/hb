@@ -739,6 +739,12 @@ interface TestBase {
    * 也要过 check；默认用文件顶层的 params
    */
   params?: Params;
+  /**
+   * 第五版：写 true 就从刚开放开始（hongbao.openedAt 不写就是 now），先跑一次 setup()：
+   * 共用的 state、公开数据、第一次到点执行的时间和要预留的微通知都是它返回的（算一次
+   * 判定）。这时不写 state、wakeAt、claims、players、hongbao.raised
+   */
+  setup?: true;
 }
 
 /** 第五版：前面已经玩过、还没结算的一个人。 */
@@ -786,6 +792,11 @@ export interface SingleTest extends TestBase {
  */
 export interface StepsTest extends TestBase {
   steps: (TestStep | WakeStep)[];
+  /**
+   * 第五版：之前（setup() 或上一次 wake()）定下的到点执行的时间，和 state 一起写；从开放
+   * 开始的写 setup: true，不写它
+   */
+  wakeAt?: TestTime;
   input?: never;
   user?: never;
   expect?: never;
