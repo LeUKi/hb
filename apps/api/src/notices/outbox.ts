@@ -128,6 +128,26 @@ export async function enqueue(
   );
 }
 
+/** Each on the queue anew, for when its turn comes; false: none was put on. */
+async function putOff(
+  env: ApiBindings,
+  waits: { id: string; delay: number }[],
+) {
+  if (!waits.length) return true;
+  if (!env.NOTICE_QUEUE) return false;
+  try {
+    await env.NOTICE_QUEUE.sendBatch(
+      waits.map(({ id, delay }) => ({
+        body: { type: "notice.send", id } satisfies NoticeQueueMessage,
+        delaySeconds: delay,
+      })),
+    );
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 /**
  * Writes these notices (at most NOTIFY_CHUNK), each once by its key; its
  * RETURNING says which were new.
@@ -570,6 +590,8 @@ export async function handleNoticeBatch(
     if ("skip" in decision) finish(decision.id, "skipped", decision.skip);
 
   const retries: { id: string; delay: number }[] = [];
+  /** Not tried, their turn yet to come: put on the queue anew. */
+  const waits: { id: string; delay: number }[] = [];
   for (const row of rows) {
     const done = told.get(row.id);
     if (done === "sent") finish(row.id, "sent", null, Date.now(), "mini");
@@ -678,7 +700,7 @@ export async function handleNoticeBatch(
       if ("due" in outcome) {
         // Not tried, so no try counted: back on the queue when it is due.
         later.push({ id: outcome.id, due: outcome.due });
-        retries.push({ id: outcome.id, delay: delayUntil(outcome.due) });
+        waits.push({ id: outcome.id, delay: delayUntil(outcome.due) });
         continue;
       }
       const tried = (attempts.get(outcome.id) ?? 0) + 1;
@@ -720,6 +742,10 @@ export async function handleNoticeBatch(
       message.retry({ delaySeconds: 60 });
     return;
   }
+  // As messages of their own, this one done with: retried, a mail behind
+  // many others would use up the queue's tries by waiting alone, and then
+  // wait for the cron (sweepNotices).
+  if (!(await putOff(env, waits))) retries.push(...waits);
   const retried = new Map(retries.map((retry) => [retry.id, retry.delay]));
   for (const row of rows) {
     const message = messages.get(row.id);
