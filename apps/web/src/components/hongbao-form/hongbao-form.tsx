@@ -1,5 +1,6 @@
 import {
   formatCount,
+  type JudgeForm,
   type JudgeParamProblem,
   type ManagedActivity,
   normalizePageUrl,
@@ -21,7 +22,7 @@ import {
   useState,
 } from "react";
 import { flushSync } from "react-dom";
-import { useActivityWrites } from "../../lib/activities";
+import { useActivityWrites, useFormPageCheck } from "../../lib/activities";
 import { useBalanceFunding } from "../../lib/balance";
 import { cn } from "../../lib/cn";
 import { haptic } from "../../lib/haptics";
@@ -62,6 +63,7 @@ import {
 import {
   blockedFormOf,
   carriedPage,
+  cents,
   convertApplies,
   durationMs,
   emptyForm,
@@ -89,6 +91,9 @@ import {
   triedHongbao,
 } from "./judge-issues";
 import { takeKeptForm } from "./kept-form";
+import { siteFills } from "./page-params";
+import { PARAMS_PAGE } from "./params-page";
+import type { FormForPage } from "./params-page-bridge";
 import { useFormPoints, useFormUnit } from "./points-funding";
 import { sameJson } from "./same-json";
 import { ScheduleDialog, ScheduleLine } from "./schedule-fields";
@@ -125,6 +130,9 @@ const notice = {
   warning: "text-warning",
   danger: "text-danger",
 } as const;
+
+/** A param's field id: this and its key. */
+const PARAM_FIELD = "hb-param-";
 
 /** The quiet line on a step that leads to a group of 更多设置. */
 const quietLineOf: Partial<Record<SettingsGroup, string>> = {
@@ -483,6 +491,42 @@ export function HongbaoForm({
     said?.problems ?? [],
     formUnit,
   );
+  // 用网页填参数 (docs/judge-wake-design.md §7.2): its 判定器's own page in
+  // the params step. The site's fields instead once timed or opened, there
+  // being nothing to fill, and while the 站长 has pages off.
+  const pageForm: JudgeForm | null =
+    !fixed && (pagesOn || fundingRead.isPending)
+      ? (declarations?.form ?? null)
+      : null;
+  // 改用普通表单, for this form alone: another one starts with the page.
+  const [plainFor, setPlainFor] = useState<string | null>(null);
+  const pageShown =
+    pageForm !== null && !(pageForm.plain && plainFor === pageForm.page);
+  const pageCheck = useFormPageCheck(pagesOn ? (pageForm?.page ?? null) : null);
+  const pageProblem = (pageForm && pageCheck.data?.problem) ?? null;
+  const saidToPage: FormForPage = {
+    params: declarations?.params ?? [],
+    values: form.judge.params,
+    problems: judgeIssues
+      .filter((issue) => issue.field.startsWith(PARAM_FIELD))
+      .map(({ field, message }) => ({
+        key: field.slice(PARAM_FIELD.length),
+        message,
+      })),
+    version: usedN ?? null,
+    title: tried.title,
+    total: cents(form.judge.total),
+    unit: formUnit,
+    fish: form.funding === "balance",
+    opensAt: scheduleAt,
+    deadline: tried.deadline ?? null,
+  };
+  /** Its problem is shown at the page, which has the field. */
+  const onPage = (field: string) =>
+    pageShown &&
+    declarations?.params.some(
+      (item) => `${PARAM_FIELD}${item.key}` === field && !siteFills(item),
+    ) === true;
   // What check() said as they were filled shows at once (边填边查), its
   // own rules' problems once the step was checked, as ever.
   const liveParamErrors = (key: string) =>
@@ -642,11 +686,11 @@ export function HongbaoForm({
     // check()'s, from a later step: /new goes back to the params first.
     if (!editing && step === "params" && !onParams) {
       linear.back(placeOf(step) + 1);
-      window.setTimeout(() => jumpTo(field), 400);
+      window.setTimeout(() => jumpTo(onPage(field) ? PARAMS_PAGE : field), 400);
       return;
     }
     const group = groupOfField(field);
-    if (!group) jumpTo(field);
+    if (!group) jumpTo(onPage(field) ? PARAMS_PAGE : field);
     else if (fromList) openSheet(group, field);
     else jumpTo(quietLineOf[group] ?? field);
   };
@@ -1080,6 +1124,18 @@ export function HongbaoForm({
             network={borrowed ? borrowed.network : judge.network}
             tried={tried}
             usedN={usedN}
+            page={
+              pageForm && {
+                judgeForm: pageForm,
+                known: pagesOn,
+                shown: pageShown,
+                show: (page) => setPlainFor(page ? null : pageForm.page),
+                problem: pageProblem,
+                said: saidToPage,
+                checked: checked.has("params"),
+                onReload: () => void pageCheck.refetch(),
+              }
+            }
           />
         );
       case "claim":
@@ -1100,6 +1156,7 @@ export function HongbaoForm({
               scopeLine={scopeLine(form, !locked)}
               userId={user.id}
               sealed={sealed}
+              pageProblem={pageProblem}
               borrow={borrow}
               start={start}
               hint={
