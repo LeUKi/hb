@@ -254,7 +254,7 @@ export function useParamsPageBridge(
         const id = ++settles;
         const done = () => {
           window.clearTimeout(late);
-          settling = null;
+          if (settling?.id === id) settling = null;
           take.current();
           resolve();
         };
