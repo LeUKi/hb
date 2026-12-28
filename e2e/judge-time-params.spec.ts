@@ -473,6 +473,35 @@ test("时间接着往下排：前两个填好、离开那一格，后面空着�
   await expect(timeBox(page, 4)).toHaveValue(local(at + 4.5 * hour));
 });
 
+test("320 宽：揭晓时间不比同一张卡里的别的格子宽；用键盘删掉最后一张卡，焦点到前一张的删掉", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 320, height: 700 });
+  await mockJudge(page, story);
+  await toFill(page);
+  const right = async (label: string) => {
+    const box = await page.getByLabel(label).boundingBox();
+    if (!box) throw new Error(`${label} is not drawn`);
+    return box.x + box.width;
+  };
+  await timeBox(page, 4).fill(local(tomorrow(20)));
+  expect(await right("第 4 行的揭晓时间")).toBeLessThanOrEqual(
+    await right("第 4 行的题目"),
+  );
+
+  // Its button goes with it; an earlier one's is taken by the next card's.
+  const removal = (n: number) =>
+    page.getByRole("button", { name: `删掉回合 ${n}` });
+  await removal(4).focus();
+  await page.keyboard.press("Enter");
+  await expect(card(page, 4)).toHaveCount(0);
+  await expect(removal(3)).toBeFocused();
+  await removal(1).focus();
+  await page.keyboard.press("Enter");
+  await expect(card(page, 3)).toHaveCount(0);
+  await expect(removal(1)).toBeFocused();
+});
+
 test("比上一行早的时间在那一格下面写黄字，不拦", async ({ page }) => {
   const asked = await mockJudge(page, story);
   await toFill(page);

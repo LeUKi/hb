@@ -28,6 +28,7 @@ import {
 import { readAddress } from "../../../../../kit/runtime/network.mjs";
 import { shownParams } from "../../../../../kit/runtime/params.mjs";
 import { cn } from "../../lib/cn";
+import { focusLost } from "../../lib/focus";
 import { localInput, localTime } from "../../lib/local-time";
 import { durations, ease, useReducedMotionPref } from "../../lib/motion";
 import { inputAmount } from "../../lib/units";
@@ -201,7 +202,8 @@ function TimeInput({
       // Four digits of a year, no more: what the site takes.
       min="2000-01-01T00:00"
       max="2100-12-31T23:59"
-      className="w-fit"
+      // As wide as what it shows, and in a narrow card no wider than that.
+      className="w-fit max-w-full min-w-0"
       value={outside ? of(value) : text}
       disabled={disabled}
       invalid={invalid}
@@ -220,6 +222,33 @@ function TimeInput({
   );
 }
 
+/**
+ * The last row taken away takes the button pressed with it (an earlier
+ * one's goes to the row after): the keyboard goes on to the last one left,
+ * or to 加一行 with none.
+ */
+function useRowRemoval(count: number) {
+  const box = useRef<HTMLDivElement>(null);
+  const removed = useRef(false);
+  // biome-ignore lint/correctness/useExhaustiveDependencies: as the rows change in number.
+  useLayoutEffect(() => {
+    if (!removed.current) return;
+    removed.current = false;
+    if (!focusLost()) return;
+    const left = box.current?.querySelectorAll<HTMLElement>("[data-remove]");
+    (
+      left?.[left.length - 1] ??
+      box.current?.querySelector<HTMLElement>("[data-add]")
+    )?.focus();
+  }, [count]);
+  return {
+    box,
+    removing: () => {
+      removed.current = true;
+    },
+  };
+}
+
 /** One line of a list, or a table's rows: added and taken away. */
 function Rows({
   count,
@@ -236,8 +265,9 @@ function Rows({
   disabled: boolean;
   children: (index: number) => React.ReactNode;
 }) {
+  const { box, removing } = useRowRemoval(count);
   return (
-    <div className="grid gap-2">
+    <div ref={box} className="grid gap-2">
       {Array.from({ length: count }, (_, index) => (
         // Rows have no identity of their own: their place is it.
         // biome-ignore lint/suspicious/noArrayIndexKey: see above
@@ -247,8 +277,12 @@ function Rows({
             variant="ghost"
             size="icon-sm"
             aria-label={`删掉第 ${index + 1} 项`}
+            data-remove=""
             disabled={disabled}
-            onClick={() => remove(index)}
+            onClick={() => {
+              removing();
+              remove(index);
+            }}
           >
             <X />
           </Button>
@@ -270,7 +304,7 @@ function AddButton({
 }) {
   return (
     <div>
-      <Button size="xs" disabled={disabled} onClick={onClick}>
+      <Button size="xs" data-add="" disabled={disabled} onClick={onClick}>
         <Plus />
         {label}
       </Button>
@@ -502,8 +536,14 @@ function TableCards({
     const filled = withTimes(rows, time);
     if (filled.some((row, index) => row !== rows[index])) onChange(filled);
   };
+  const { box, removing } = useRowRemoval(rows.length);
   return (
-    <div id={id} tabIndex={-1} className="grid gap-2 outline-none">
+    <div
+      id={id}
+      ref={box}
+      tabIndex={-1}
+      className="grid grid-cols-[minmax(0,1fr)] gap-2 outline-none"
+    >
       {rows.map((row, index) => {
         const name = `${item.label} ${index + 1}`;
         return (
@@ -522,10 +562,12 @@ function TableCards({
                   variant="ghost"
                   size="icon-sm"
                   aria-label={`删掉${name}`}
+                  data-remove=""
                   disabled={disabled}
-                  onClick={() =>
-                    onChange(rows.filter((_, place) => place !== index))
-                  }
+                  onClick={() => {
+                    removing();
+                    onChange(rows.filter((_, place) => place !== index));
+                  }}
                 >
                   <X />
                 </Button>
