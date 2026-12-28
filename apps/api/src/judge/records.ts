@@ -23,6 +23,7 @@ import { FAILURES_TO_PAUSE } from "./claims";
 import { declarationsFor, judgedParams } from "./params";
 import { publicJudge } from "./public";
 import { fetchesOf, findJudgeRow, judgeData } from "./storage";
+import { wakesOf } from "./wake";
 
 export async function ownedCode(
   env: ApiBindings,
@@ -280,6 +281,9 @@ async function recordsOf(
             .bind(activity.id, activity.raiseCount)
             .all<{ at: number; amount: number }>()
         ).results;
+  // 到点执行 (docs/judge-wake-design.md §3): a replay runs each after as
+  // many judgments as it had before it.
+  const wakes = ledgered ? await wakesOf(env, activity.id, inSteps) : [];
   return {
     // The protocol it opened with: what a replay runs (§4.7).
     protocol: judge.protocol,
@@ -326,6 +330,7 @@ async function recordsOf(
     },
     ...(setup ? { setup } : {}),
     ...(raises.length > 0 ? { raises } : {}),
+    ...(wakes.length > 0 ? { wakes } : {}),
     judgments,
   };
 }

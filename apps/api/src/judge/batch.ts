@@ -31,7 +31,7 @@ import {
 } from "../activities/claim-service";
 import { ActivityError, activityNotFound } from "../activities/errors";
 import { requireHumanCheck } from "../activities/human-check";
-import { refreshActivityLifecycle } from "../activities/lifecycle";
+import { endedByCode, refreshActivityLifecycle } from "../activities/lifecycle";
 import { activityStatus } from "../activities/service";
 import { findActivity } from "../activities/storage";
 import type { ApiBindings } from "../env";
@@ -146,21 +146,26 @@ export async function judgeBatch(
     resumePendingActivityClaims(env, activityId),
     findActivity(env, activityId),
     findJudgeRow(env, activityId),
-    env.DB.prepare(
-      "SELECT 1 FROM code_judgments WHERE activity_id = ? AND ends = 1 LIMIT 1",
-    )
-      .bind(activityId)
-      .first(),
+    endedByCode(env, activityId),
     // What the pool holds (ledger.ts poolLeft), read without the 红包 first;
-    // and when its last 加注 was, which no judgment after it may be before.
+    // when its last 加注 and 到点执行 were, which no judgment after may be
+    // before; and when the next is due, which none judged first may be at
+    // (docs/judge-wake-design.md §2.2).
     env.DB.prepare(`SELECT (SELECT created_at FROM activity_raises WHERE activity_id = a.id ORDER BY seq DESC LIMIT 1) AS raisedAt,
+      (SELECT ran_at FROM judge_wakes WHERE activity_id = a.id AND ran_at IS NOT NULL ORDER BY n DESC LIMIT 1) AS ranAt,
+      (SELECT due_at FROM judge_wakes WHERE activity_id = a.id AND ran_at IS NULL AND failure IS NULL) AS dueAt,
       CASE WHEN a.funding = 'balance'
         THEN (SELECT remaining_minor FROM balance_locks WHERE activity_id = a.id AND purpose = 'activity' AND status = 'active')
         ELSE CAST(ROUND(CAST(json_extract(a.config, '$.money.totalAmount') AS REAL) * 100) AS INTEGER)
           - COALESCE((SELECT SUM(amount_minor) FROM reward_inventory WHERE activity_id = a.id), 0) END AS remaining
       FROM activities a WHERE a.id = ?`)
       .bind(activityId)
-      .first<{ raisedAt: number | null; remaining: number | null }>(),
+      .first<{
+        raisedAt: number | null;
+        ranAt: number | null;
+        dueAt: number | null;
+        remaining: number | null;
+      }>(),
     env.DB.prepare(
       "SELECT COALESCE(MAX(sequence) + 1, 0) AS count FROM code_judgments WHERE activity_id = ?",
     )
@@ -223,7 +228,7 @@ export async function judgeBatch(
   )
     return rest({ alone: true });
   if (row.pausedAt !== null || row.stoppedAt !== null)
-    return rest({ error: paused() });
+    return rest({ error: paused(row) });
   const network = networkOf(row);
   const [shared, code, secret, params] = await Promise.all([
     stateOf(env, row),
@@ -275,6 +280,13 @@ export async function judgeBatch(
   );
   const told = new Set<string>();
   let ended = false;
+  /** Of one judged now: before the 到点执行 that waits, after all before it. */
+  const judgedNow = () =>
+    Math.max(
+      held?.dueAt ? Math.min(Date.now(), held.dueAt - 1) : Date.now(),
+      held?.raisedAt ?? 0,
+      held?.ranAt ?? 0,
+    );
 
   // Judged and not yet written, and written.
   let statements: D1PreparedStatement[] = [];
@@ -398,7 +410,7 @@ export async function judgeBatch(
     const attempt = attemptsOf.get(item.userId) ?? 0;
     const submission = {
       input: item.input.input,
-      now: Math.max(Date.now(), held?.raisedAt ?? 0),
+      now: judgedNow(),
       user: {
         id: linuxDoId,
         username: account.username,

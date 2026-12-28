@@ -131,6 +131,12 @@ import {
   NetworkSession,
 } from "./judge/session";
 import { stopCodeActivity } from "./judge/stop";
+import {
+  runWake,
+  type WaitingWake,
+  type WakeOutcome,
+  waitingWake,
+} from "./judge/wake";
 import { noticePayoutStuck } from "./notices/events";
 import { linePlaces } from "./payments/line";
 import { flushPaymentOutbox, runMerchantCycle } from "./payments/scheduler";
@@ -250,7 +256,19 @@ const SLOW_REQUEST_MS = 60_000;
 const viewerKey = (userId: string | undefined) => userId?.slice(0, 8) ?? null;
 
 /** At most this many waiting on one 红包 (§3); more are asked to try later. */
-const CODE_QUEUE = 200;
+const CODE_QUEUE = 500;
+
+/**
+ * 到点执行 (docs/judge-wake-design.md §2): the 红包 whose wake() the alarm
+ * runs, and how many times running it failed for no fault of its code (or
+ * timed out), kept so that a restart loses neither.
+ */
+const WAKE_ACTIVITY = "wakeActivityId";
+const WAKE_FAILURES = "wakeFailures";
+/** One that may not run now is looked at again after this (§2.3). */
+const WAKE_AGAIN_MS = 60_000;
+/** Those who came before its time and are still let in: waited for so long (§2.2). */
+const WAKE_ARRIVALS_MS = 3_000;
 
 /** A 代码判定 submission in the queue, and once judged, its outcome. */
 type CodeTurn = {
@@ -319,6 +337,14 @@ export class ActivityDO extends DurableObject<ApiBindings> {
   private mutationTail: Promise<void> = Promise.resolve();
   /** 代码判定联网: the judgment under way's requests (judge/session.ts). */
   private judging: NetworkSession | null = null;
+  /** The 到点执行 that waits, as last read (null: none); read when asked. */
+  private waking: Promise<WaitingWake | null> | null = null;
+  /** The one under way, for the alarm and all who came after its time. */
+  private wakeRun: Promise<WakeOutcome> | null = null;
+  /** The alarm looks no sooner; after a failure (`failed`) nobody does. */
+  private wakeAgain = { at: 0, failed: false };
+  /** 代码判定 submissions being let in, each by when it came. */
+  private arriving = new Set<{ at: number; in: Promise<void> }>();
   /** Claims waiting their turn here, the one being judged among them. */
   private claimsWaiting = 0;
   /** A direct or 口令 claimant's latest request (claimInLine). */
@@ -1271,7 +1297,8 @@ export class ActivityDO extends DurableObject<ApiBindings> {
    * line, so several make theirs at once; then its place in the queue, told
    * to whoever sent it; its turn judges it with up to JUDGE_BATCH behind it.
    * One the batch could not take, an earlier protocol's, or a 联网 one is
-   * judged on its own, in line as before.
+   * judged on its own, in line as before. One that came after the time a
+   * 到点执行 waits for has it run first (docs/judge-wake-design.md §2.2).
    */
   private async claimCode(
     id: string,
@@ -1279,18 +1306,9 @@ export class ActivityDO extends DurableObject<ApiBindings> {
     input: Extract<ClaimActivityInput, { participationMode: "code" }>,
     humanVerified: boolean,
   ) {
-    // Its time has come and the alarm is not in yet: opened now, so the
-    // first to try is not told it is not open (§4).
     // When it came, before anything is read: how long it waits is told
     // from this (§3, 热点).
     const arrivedAt = Date.now();
-    const due = await findActivity(this.env, id);
-    if (
-      due?.openedAt === null &&
-      due.scheduledOpenAt !== null &&
-      due.scheduledOpenAt <= Date.now()
-    )
-      await this.serialize(() => this.runSchedule(id));
     const alone = () =>
       this.serialize(
         () =>
@@ -1301,34 +1319,40 @@ export class ActivityDO extends DurableObject<ApiBindings> {
         // Past its deadline this may be what ended it, before the alarm,
         // whatever its own answer.
       ).finally(() => this.ctx.waitUntil(this.settleOn(id)));
-    const admitted = await admitCodeClaim(
-      this.env,
-      id,
-      userId,
-      input,
-      humanVerified,
-      arrivedAt,
-    );
-    if ("alone" in admitted)
-      return this.claimed(id, userId, input, await alone());
-    const ahead = this.codeQueue.filter((turn) => !turn.taken).length;
-    if (ahead >= CODE_QUEUE)
-      throw new ActivityError(
-        429,
-        "CODE_BUSY",
-        "这个红包同时提交的人太多，请稍后再试。",
+    let place: { turn: CodeTurn; again: boolean } | null = null;
+    // Counted as on its way in until it has its place (wakeNow waits).
+    const letIn = this.arrive(arrivedAt);
+    try {
+      // Its time has come and the alarm is not in yet: opened now, so the
+      // first to try is not told it is not open (§4).
+      const due = await findActivity(this.env, id);
+      if (
+        due?.openedAt === null &&
+        due.scheduledOpenAt !== null &&
+        due.scheduledOpenAt <= Date.now()
+      )
+        await this.serialize(() => this.runSchedule(id));
+      const admitted = await admitCodeClaim(
+        this.env,
+        id,
+        userId,
+        input,
+        humanVerified,
+        arrivedAt,
       );
-    let answered: () => void = () => {};
-    const turn: CodeTurn = {
-      item: admitted.item,
-      taken: false,
-      answered: new Promise<void>((resolve) => {
-        answered = resolve;
-      }),
-      answer: () => answered(),
-    };
-    this.codeQueue.push(turn);
-    if (ahead > 0) this.tellQueued(userId, ahead);
+      if (!("answered" in admitted)) await this.wakeFirst(id, arrivedAt);
+      if ("item" in admitted) place = this.queueTurn(admitted.item);
+    } finally {
+      letIn();
+    }
+    if (!place) return this.claimed(id, userId, input, await alone());
+    const { turn } = place;
+    if (place.again) {
+      // Written by then: read back as any answered one sent again is.
+      await turn.answered;
+      if (turn.outcome && "error" in turn.outcome) throw turn.outcome.error;
+      return this.claimed(id, userId, input, await alone());
+    }
     await this.serialize(async () => {
       // Judged already, in the batch of one ahead of it.
       if (turn.taken) return;
@@ -1371,6 +1395,182 @@ export class ActivityDO extends DurableObject<ApiBindings> {
     );
   }
 
+  /**
+   * A submission's place in the queue, told to whoever sent it. One person
+   * has one waiting at a time (docs/judge-wake-design.md §2.2): the same
+   * one sent again (`again`) shares it, another is asked to come later.
+   */
+  private queueTurn(item: QueuedJudgment) {
+    const theirs = this.codeQueue.filter(
+      (turn) => turn.item.userId === item.userId,
+    );
+    const same = theirs.find(
+      (turn) => turn.item.input.submissionId === item.input.submissionId,
+    );
+    if (same) return { turn: same, again: true };
+    if (theirs.some((turn) => !turn.taken))
+      throw new ActivityError(429, "CODE_BUSY", "太快了，请稍后再试。");
+    const ahead = this.codeQueue.filter((turn) => !turn.taken).length;
+    if (ahead >= CODE_QUEUE)
+      throw new ActivityError(
+        429,
+        "CODE_BUSY",
+        "这个红包同时提交的人太多，请稍后再试。",
+      );
+    let answered: () => void = () => {};
+    const turn: CodeTurn = {
+      item,
+      taken: false,
+      answered: new Promise<void>((resolve) => {
+        answered = resolve;
+      }),
+      answer: () => answered(),
+    };
+    this.codeQueue.push(turn);
+    if (ahead > 0) this.tellQueued(item.userId, ahead);
+    return { turn, again: false };
+  }
+
+  /** Notes a submission on its way in, come at `at`; called once it is. */
+  private arrive(at: number) {
+    let letIn: () => void = () => {};
+    const arrival = {
+      at,
+      in: new Promise<void>((resolve) => {
+        letIn = resolve;
+      }),
+    };
+    this.arriving.add(arrival);
+    return () => {
+      this.arriving.delete(arrival);
+      letIn();
+    };
+  }
+
+  /** The 到点执行 this 红包 waits for, read once until something moves it. */
+  private wakeDue(id: string) {
+    if (this.waking) return this.waking;
+    const read = waitingWake(this.env, id);
+    this.waking = read;
+    read.catch(() => {
+      if (this.waking === read) this.waking = null;
+    });
+    return read;
+  }
+
+  /**
+   * A submission that came at or after the time a 到点执行 waits for: that
+   * runs first (docs/judge-wake-design.md §2.2). It could not: this one is
+   * asked to come again, not kept waiting; it paused the 红包: this one is
+   * told so where it is judged.
+   */
+  private async wakeFirst(id: string, arrivedAt: number) {
+    const wake = await this.wakeDue(id);
+    if (!wake || wake.dueAt > arrivedAt) return;
+    const { kind } = await this.wakeNow(id);
+    if (kind === "wait" || kind === "retry")
+      throw new ActivityError(503, "JUDGE_WAKING", "正在揭晓，请稍后再试。");
+  }
+
+  /** Runs what is due, once for everyone who asks meanwhile. */
+  private wakeNow(id: string) {
+    this.wakeRun ??= this.runDueWake(id).finally(() => {
+      this.wakeRun = null;
+    });
+    return this.wakeRun;
+  }
+
+  /**
+   * The 到点执行 itself (§2.2–§2.5): those who came before its time get
+   * their place first, then it takes its own in the line. Not run, it is
+   * tried again: a failure as a draw's is (drawRetryDelay), one that may
+   * not run now in a minute. Whatever came of it, the alarm is set for the
+   * next.
+   */
+  private async runDueWake(id: string): Promise<WakeOutcome> {
+    const wake = await this.wakeDue(id);
+    if (wake) {
+      if (Date.now() < wake.dueAt) {
+        await this.syncAlarm(wake.dueAt);
+        return { kind: "early", at: wake.dueAt };
+      }
+      if (this.wakeAgain.failed && Date.now() < this.wakeAgain.at) {
+        await this.syncAlarm(this.wakeAgain.at);
+        return { kind: "retry" };
+      }
+      const before = [...this.arriving]
+        .filter((arrival) => arrival.at < wake.dueAt)
+        .map((arrival) => arrival.in);
+      if (before.length > 0) {
+        let timer: ReturnType<typeof setTimeout> | undefined;
+        await Promise.race([
+          Promise.all(before),
+          new Promise((resolve) => {
+            timer = setTimeout(resolve, WAKE_ARRIVALS_MS);
+          }),
+        ]);
+        clearTimeout(timer);
+      }
+    }
+    return this.serialize(async () => {
+      const outcome: WakeOutcome = wake
+        ? await runWake(this.env, id, this.claimHooks(id)).catch((error) => {
+            console.error("activity_wake_failed", {
+              activityId: id,
+              errorName: error instanceof Error ? error.name : typeof error,
+            });
+            return { kind: "retry" as const };
+          })
+        : { kind: "none" };
+      if (outcome.kind === "retry") {
+        const failures =
+          ((await this.ctx.storage.get<number>(WAKE_FAILURES)) ?? 0) + 1;
+        await this.ctx.storage.put(WAKE_FAILURES, failures);
+        this.wakeAgain = {
+          at: Date.now() + drawRetryDelay(failures),
+          failed: true,
+        };
+      } else {
+        // `none` too: whatever still waits then is not asked over and over.
+        const later = outcome.kind === "wait" || outcome.kind === "none";
+        this.wakeAgain = {
+          at: later ? Date.now() + WAKE_AGAIN_MS : 0,
+          failed: false,
+        };
+        if ((await this.ctx.storage.get<number>(WAKE_FAILURES)) !== undefined)
+          await this.ctx.storage.delete(WAKE_FAILURES);
+      }
+      await this.armWake(id);
+      return outcome;
+    });
+  }
+
+  /**
+   * The alarm for what waits (§2.5): at its time, or when it is looked at
+   * again (wakeAgain). Every way it can come to wait goes through here:
+   * the opening, a run before it, a restart (scheduleDraw), the 5-minute
+   * sweep (refresh); and any other alarm that goes off sets it again.
+   */
+  private async armWake(id: string) {
+    this.waking = null;
+    let wake: WaitingWake | null;
+    try {
+      wake = await this.wakeDue(id);
+    } catch {
+      // Not known: looked at again soon.
+      await this.ctx.storage.put(WAKE_ACTIVITY, id);
+      return this.syncAlarm(Date.now() + DRAW_RETRY_MS);
+    }
+    const armed = await this.ctx.storage.get<string>(WAKE_ACTIVITY);
+    if (!wake) {
+      if (armed !== undefined)
+        await this.ctx.storage.delete([WAKE_ACTIVITY, WAKE_FAILURES]);
+      return;
+    }
+    if (armed !== id) await this.ctx.storage.put(WAKE_ACTIVITY, id);
+    await this.syncAlarm(Math.max(wake.dueAt, this.wakeAgain.at));
+  }
+
   /** Where a submission joined the queue, to whoever sent it (§3). */
   private tellQueued(
     userId: string,
@@ -1392,7 +1592,7 @@ export class ActivityDO extends DurableObject<ApiBindings> {
   /**
    * 代码判定: its code failed five times running, claims wait; a 联网 红包's
    * judgment goes out through the gateway; protocol 5: the others it moved
-   * read their part again.
+   * read their part again, and a 到点执行 is everyone's to see.
    */
   private claimHooks(id: string): JudgeHooks {
     return {
@@ -1402,6 +1602,7 @@ export class ActivityDO extends DurableObject<ApiBindings> {
         this.ctx.waitUntil(this.settleOn(id));
       },
       moved: (userIds) => this.tellMine(userIds),
+      woke: () => this.announce(id),
       network: {
         start: () => {
           this.judging = new NetworkSession();
@@ -1861,6 +2062,13 @@ export class ActivityDO extends DurableObject<ApiBindings> {
       await this.syncAlarm(due);
       return;
     }
+    // 代码判定 has no draw: only a 到点执行 to wait for.
+    if (
+      row?.participationMode === "code" &&
+      row.openedAt !== null &&
+      row.endedAt === null
+    )
+      return this.armWake(activityId);
     if (
       !row ||
       row.openedAt === null ||
@@ -1958,10 +2166,13 @@ export class ActivityDO extends DurableObject<ApiBindings> {
     await this.syncAlarm();
   }
 
-  /** The 红包's own alarm: a timed opening, a draw, or its deadline. */
+  /** The 红包's own alarm: a timed opening, a 到点执行, a draw, or its deadline. */
   private async activityAlarm() {
     const scheduled = await this.ctx.storage.get<string>("scheduledOpenId");
     if (scheduled) await this.serialize(() => this.runSchedule(scheduled));
+    // Due or not: this alarm is spent, and what waits sets its own again.
+    const waking = await this.ctx.storage.get<string>(WAKE_ACTIVITY);
+    if (waking) await this.wakeNow(waking);
     const id = await this.ctx.storage.get<string>("drawActivityId");
     if (!id) return this.deadlinePassed();
     await this.serialize(async () => {

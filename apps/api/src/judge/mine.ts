@@ -2,7 +2,8 @@
 // own judged submissions on a 代码判定红包, what they typed and what the code
 // said, to look back on, and once it is over what its requests got back
 // (联网, §9.4); on protocol 5 also others' judgments that moved them, whose
-// and what it told them. Never what anyone else typed.
+// and what it told them, and the 到点执行 that did (docs/judge-wake-design.md
+// §3). Never what anyone else typed.
 import {
   formatSignedAmount,
   type JudgeNote,
@@ -18,6 +19,9 @@ import { isOver } from "./public";
 import { fetchesOf } from "./storage";
 
 export const MY_JUDGMENTS_PAGE = 20;
+
+/** A 到点执行's place: after a judgment written at the same time. */
+const WAKE_POSITION = 99;
 
 /** Where a page ended: its time, place in the judgment and the row. */
 export type MyJudgmentCursor = { at: number; position: number; rowId: string };
@@ -53,11 +57,12 @@ export async function myJudgments(
   // player's judgments and moves sorted; it is read again after every
   // judgment (sweep 2026-11-21). The halves never share a row (position 0,
   // or above it); `judged_at <= ?3` only repeats what the cursor implies,
-  // so the index can seek to it.
+  // so the index can seek to it. A third is the 到点执行 that moved or
+  // spoke to them, off their own index too.
   const [found, total] = await Promise.all([
     env.DB.prepare(`SELECT * FROM (
         SELECT * FROM (SELECT j.submission_row_id AS rowId, 0 AS position, j.judged_at AS at, j.attempt,
-          NULL AS byName, j.paid_minor AS paid, j.note, j.message, e.ciphertext,
+          NULL AS wake, NULL AS byName, j.paid_minor AS paid, j.note, j.message, e.ciphertext,
           j.fetches_ciphertext AS fetchesCiphertext,
           m.before_minor AS moveBefore, m.after_minor AS moveAfter, m.settles AS moveSettles
         FROM code_judgments j JOIN attempt_events e ON e.submission_row_id = j.submission_row_id
@@ -67,13 +72,21 @@ export async function myJudgments(
         ORDER BY j.judged_at DESC, j.submission_row_id DESC LIMIT ?6)
         UNION ALL
         SELECT * FROM (SELECT m.submission_row_id, m.position, m.created_at, j.attempt,
-          COALESCE(NULLIF(u.display_name, ''), j.username), NULL, NULL, m.message, NULL, NULL,
+          NULL, COALESCE(NULLIF(u.display_name, ''), j.username), NULL, NULL, m.message, NULL, NULL,
           m.before_minor, m.after_minor, m.settles
         FROM code_judgment_moves m JOIN code_judgments j ON j.submission_row_id = m.submission_row_id
         LEFT JOIN users u ON u.id = j.user_id
         WHERE m.activity_id = ?1 AND m.user_id = ?2 AND m.position > 0
           AND (m.created_at, m.position, m.submission_row_id) < (?3, ?4, ?5)
         ORDER BY m.created_at DESC, m.position DESC, m.submission_row_id DESC LIMIT ?6)
+        UNION ALL
+        SELECT * FROM (SELECT 'wake-' || m.n, ${WAKE_POSITION}, m.created_at, NULL,
+          m.n, NULL, NULL, NULL, m.message, NULL, NULL,
+          m.before_minor, m.after_minor, 0
+        FROM judge_wake_moves m
+        WHERE m.activity_id = ?1 AND m.user_id = ?2 AND (m.after_minor <> m.before_minor OR m.message IS NOT NULL)
+          AND (m.created_at, ${WAKE_POSITION}, 'wake-' || m.n) < (?3, ?4, ?5)
+        ORDER BY m.n DESC LIMIT ?6)
       ) WHERE (at, position, rowId) < (?3, ?4, ?5)
       ORDER BY at DESC, position DESC, rowId DESC LIMIT ?6`)
       .bind(
@@ -88,7 +101,9 @@ export async function myJudgments(
         rowId: string;
         position: number;
         at: number;
-        attempt: number;
+        attempt: number | null;
+        /** Which 到点执行; null for a judgment. */
+        wake: number | null;
         byName: string | null;
         paid: number | null;
         note: JudgeNote | null;
@@ -105,7 +120,9 @@ export async function myJudgments(
     // off their own partial index (migration 0075).
     env.DB.prepare(
       `SELECT (SELECT COALESCE(MAX(attempt) + 1, 0) FROM code_judgments WHERE activity_id = ?1 AND user_id = ?2) AS attempts,
-        (SELECT COUNT(*) FROM code_judgment_moves WHERE activity_id = ?1 AND user_id = ?2 AND position > 0) AS moves`,
+        (SELECT COUNT(*) FROM code_judgment_moves WHERE activity_id = ?1 AND user_id = ?2 AND position > 0)
+          + (SELECT COUNT(*) FROM judge_wake_moves WHERE activity_id = ?1 AND user_id = ?2
+            AND (after_minor <> before_minor OR message IS NOT NULL)) AS moves`,
     )
       .bind(activityId, userId)
       .first<{ attempts: number; moves: number }>(),
@@ -140,16 +157,25 @@ export async function myJudgments(
         row.moveBefore !== null && row.moveAfter !== null
           ? movedOf(row.moveBefore, row.moveAfter, row.moveSettles === 1)
           : null;
+      if (row.wake !== null)
+        return {
+          attempt: row.wake,
+          at,
+          wake: true,
+          ...(row.message ? { message: row.message } : {}),
+          ...(row.moveBefore !== row.moveAfter ? moved : {}),
+        };
+      const attempt = (row.attempt ?? 0) + 1;
       if (row.byName !== null && moved)
         return {
-          attempt: row.attempt + 1,
+          attempt,
           at,
           by: { name: row.byName },
           ...(row.message ? { message: row.message } : {}),
           ...moved,
         };
       return {
-        attempt: row.attempt + 1,
+        attempt,
         at,
         input: await decryptString(
           row.ciphertext ?? "",

@@ -24,15 +24,18 @@ export function raisableMoney(row: ActivityRow): LdcMoney | null {
 /**
  * What a 代码判定红包's code says of 加注 (§10), by its own version: whether
  * it declares meta.raise, and whether claims run (neither paused nor
- * stopped). `lastJudgedAt`: its last judgment's, which a 加注 comes after.
+ * stopped). `last_judged_at`: its last judgment's or 到点执行's, whichever
+ * is later (docs/judge-wake-design.md §2.7): a 加注 comes after both.
  */
 export const judgeRaiseStatement = (env: ApiBindings, activityId: string) =>
   env.DB.prepare(`SELECT c.protocol>=5 AND EXISTS(SELECT 1 FROM judge_versions v
       WHERE v.judge_id=c.judge_id AND v.n=c.judge_version AND v.fingerprint=c.fingerprint
         AND json_extract(v.declarations,'$.meta.raise')=1) AS declared,
     c.paused_at IS NULL AND c.stopped_at IS NULL AS running,
-    COALESCE((SELECT judged_at FROM code_judgments WHERE activity_id=c.activity_id
-      ORDER BY sequence DESC LIMIT 1),0) AS last_judged_at
+    MAX(COALESCE((SELECT judged_at FROM code_judgments WHERE activity_id=c.activity_id
+      ORDER BY sequence DESC LIMIT 1),0),
+      COALESCE((SELECT ran_at FROM judge_wakes WHERE activity_id=c.activity_id AND ran_at IS NOT NULL
+      ORDER BY n DESC LIMIT 1),0)) AS last_judged_at
     FROM activity_code c WHERE c.activity_id=?`).bind(activityId);
 
 /** Whether its 判定器 says it takes 加注, paused or not. */

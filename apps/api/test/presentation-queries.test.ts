@@ -1944,9 +1944,10 @@ describe("D1 reads that would grow with the data (06 §12)", () => {
 
   it("finds 红包 due for the lifecycle sweep without reading every submission", async () => {
     await paid();
-    // The four 红包 themselves; not their 32 claims' submissions (it read 39).
+    // The four 红包 themselves; not their 32 claims' submissions (it read
+    // 39). One more looks for a 到点执行 an ended 红包 left waiting.
     const rows = await rowsReadDuring(() => sweepActivityLifecycle(bindings));
-    expect(rows).toBeLessThanOrEqual(8);
+    expect(rows).toBeLessThanOrEqual(9);
   }, 60_000);
 
   it("sweeps from the 红包 and payouts still open, not every one ever made (sweep 2026-11-21)", async () => {

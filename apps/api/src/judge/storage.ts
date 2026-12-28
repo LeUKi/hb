@@ -394,6 +394,8 @@ export async function sealSeedStatement(
   commitment: string,
   protocol: number,
   params: Record<string, unknown>,
+  /** 封票 (docs/judge-wake-design.md §5): fixed from here on. */
+  sealed = false,
 ) {
   const run = await env.DB.prepare(`SELECT k.network FROM activity_code c
       JOIN activities a ON a.id = c.activity_id
@@ -406,13 +408,14 @@ export async function sealSeedStatement(
     ? resolveNetwork(JSON.parse(run.network), params)
     : null;
   return env.DB.prepare(`UPDATE activity_code SET seed_commitment = ?1, seed_ciphertext = ?2,
-      protocol = ?4, network = ?5, updated_at = ${databaseNow}
+      protocol = ?4, network = ?5, sealed = ?6, updated_at = ${databaseNow}
     WHERE activity_id = ?3 AND seed_commitment IS NULL`).bind(
     commitment,
     await encryptString(secret, env, judgeData(activityId, "seed")),
     activityId,
     protocol,
     network ? JSON.stringify(network) : null,
+    Number(sealed),
   );
 }
 

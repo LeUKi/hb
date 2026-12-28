@@ -1,0 +1,1179 @@
+import {
+  env,
+  runDurableObjectAlarm,
+  runInDurableObject,
+} from "cloudflare:test";
+import type {
+  ActivityInput,
+  ActivityLiveMessage,
+  JudgeRecordRow,
+} from "@hb/contracts";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { givenOf } from "../../../kit/runtime/index.mjs";
+import { getCurrentClaim } from "../src/activities/claim-queries";
+import {
+  endActivity,
+  sweepActivityLifecycle,
+} from "../src/activities/lifecycle";
+import { raiseActivity } from "../src/activities/raise-service";
+import {
+  createActivity,
+  getManagedActivity,
+  getPublicActivity,
+} from "../src/activities/service";
+import { app } from "../src/app";
+import type { ApiBindings } from "../src/env";
+import { judgeBatch, type QueuedJudgment } from "../src/judge/batch";
+import { myJudgmentCursor, myJudgments } from "../src/judge/mine";
+import {
+  judgePerson,
+  judgeRecordFacts,
+  judgeTimeline,
+} from "../src/judge/record-views";
+import { judgeRecords } from "../src/judge/records";
+import { runWake } from "../src/judge/wake";
+import { judgeUnitOf, minorFromJudge, wakeForJudge } from "../src/points/judge";
+import { advanceAttemptCooldown } from "./advance-attempt-cooldown";
+import {
+  type Actor,
+  actor,
+  bindings,
+  check,
+  coded,
+  give,
+  judgeSettings,
+  origin,
+  plus,
+  settings,
+} from "./code-fixtures";
+
+// 到点执行 (docs/judge-wake-design.md §2, §3): a 红包's code runs by itself
+// when its time comes, in its Durable Object's line and by its alarm.
+
+const MINUTE = 60_000;
+
+/** Its judge() adds, settles, throws or says its `now`; the rest is given. */
+const game = ({
+  meta = "",
+  setup = "wakeAt: hongbao.openedAt + 120000, notices: 2",
+  wake = "return {};",
+}: {
+  meta?: string;
+  setup?: string;
+  wake?: string;
+} = {}) => `export const meta = { name: "到点", raise: true, ${meta} };
+export function setup(params, hongbao) {
+  return { state: { opened: [hongbao.openedAt, hongbao.endsAt] }, view: { summary: "等着" }, ${setup} };
+}
+export function judge(s) {
+  const [verb, arg] = s.input.split(" ");
+  if (verb === "boom") throw new Error("炸了");
+  if (verb === "add")
+    return { add: Number(arg), message: "加了", player: { state: { input: s.input } } };
+  if (verb === "cash") return { settle: true };
+  return { message: String(s.now) };
+}
+export async function wake(given, tools) {
+  const { state, now, hongbao, players } = given;
+  const id = (index) => players[index]?.id;
+  ${wake}
+}`;
+const TESTS = JSON.stringify({
+  tests: [{ name: "加", input: "add 10", expect: { pending: 10 } }],
+});
+
+let admin: Actor;
+let author: Actor;
+/** How far the clock is ahead of the machine's: alarms are run by hand. */
+let ahead = 0;
+const opened: string[] = [];
+
+beforeEach(async () => {
+  ahead = 0;
+  const real = Date.now.bind(Date);
+  vi.spyOn(Date, "now").mockImplementation(() => real() + ahead);
+  admin = await actor();
+  author = await actor();
+  await settings({ hongbao_enabled: 1, raise_enabled: 1 });
+  await judgeSettings({ enabled: 1 });
+  await plus(author);
+  await give(admin, author, "50.00");
+});
+
+afterEach(async () => {
+  for (const id of opened.splice(0))
+    await runInDurableObject(object(id), async (_instance, state) => {
+      await state.storage.deleteAlarm();
+    });
+  vi.restoreAllMocks();
+});
+
+const object = (id: string) =>
+  env.ACTIVITY_DO.get(env.ACTIVITY_DO.idFromName(id));
+
+const alarmAt = (id: string) =>
+  runInDurableObject(object(id), (_instance, state) =>
+    state.storage.getAlarm(),
+  );
+
+/** The alarm, as its time coming would run it. */
+const alarm = (id: string) => runDurableObjectAlarm(object(id));
+
+function post(user: Actor, path: string, body: unknown) {
+  return app.request(
+    `${origin}${path}`,
+    {
+      method: "POST",
+      headers: {
+        Origin: origin,
+        Cookie: user.cookie,
+        "X-CSRF-Token": user.csrf,
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify(body),
+    },
+    bindings,
+  );
+}
+
+/** Its code deployed into a 判定器 of its own, sent as a page does it. */
+async function draft(
+  parts: Parameters<typeof game>[0] = {},
+  extra: Partial<ActivityInput> = {},
+  totalAmount = "1.00",
+) {
+  const code = game(parts);
+  const { body } = await check(author, code, TESTS, { name: "到点" });
+  expect(body.check).toMatchObject({ passed: true });
+  return createActivity(bindings, author.id, {
+    requestId: crypto.randomUUID(),
+    activity: {
+      ...coded(
+        { totalAmount },
+        {
+          code,
+          tests: TESTS,
+          judgeId: body.check.judge?.id,
+          version: body.check.judge?.version,
+        },
+      ),
+      allowRaise: true,
+      ...extra,
+    } as ActivityInput,
+  });
+}
+
+async function open(...given: Parameters<typeof draft>) {
+  const saved = await draft(...given);
+  const response = await post(author, `/api/me/activities/${saved.id}/open`, {
+    version: saved.version,
+  });
+  expect(response.status).toBe(200);
+  opened.push(saved.id);
+  return saved.id;
+}
+
+/** A submission as its page sends it. */
+async function send(
+  id: string,
+  user: Actor,
+  input: string,
+  submissionId: string = crypto.randomUUID(),
+) {
+  await advanceAttemptCooldown(env.DB, user.id);
+  const response = await post(user, `/api/activities/${id}/claim`, {
+    submissionId,
+    participationMode: "code",
+    input,
+  });
+  return {
+    status: response.status,
+    body: (await response.json()) as Record<string, unknown> & {
+      message?: string;
+      error?: { code: string; message: string };
+    },
+  };
+}
+
+type Wake = {
+  n: number;
+  dueAt: number;
+  createdAt: number;
+  tries: number;
+  failure: string | null;
+  detail: string | null;
+  ranAt: number | null;
+  judgedBefore: number | null;
+  ends: number;
+};
+const wakes = async (id: string) =>
+  (
+    await env.DB.prepare(`SELECT n, due_at AS dueAt, created_at AS createdAt, tries, failure, failure_detail AS detail,
+        ran_at AS ranAt, judged_before AS judgedBefore, ends FROM judge_wakes WHERE activity_id = ? ORDER BY n`)
+      .bind(id)
+      .all<Wake>()
+  ).results;
+
+const part = (id: string, user: Actor) =>
+  env.DB.prepare(
+    "SELECT pending_minor AS pending, settled_minor AS settled FROM code_judge_people WHERE activity_id = ? AND user_id = ?",
+  )
+    .bind(id, user.id)
+    .first<{ pending: number; settled: number | null }>();
+
+const code = (id: string) =>
+  env.DB.prepare(
+    "SELECT notices, sealed, sandbox, paused_at AS pausedAt, pending_minor AS pending FROM activity_code WHERE activity_id = ?",
+  )
+    .bind(id)
+    .first<{
+      notices: number;
+      sealed: number;
+      sandbox: number;
+      pausedAt: number | null;
+      pending: number;
+    }>();
+
+const activityRow = (id: string) =>
+  env.DB.prepare(
+    "SELECT opened_at AS openedAt, deadline, ended_at AS endedAt, end_reason AS endReason FROM activities WHERE id = ?",
+  )
+    .bind(id)
+    .first<{
+      openedAt: number;
+      deadline: number;
+      endedAt: number | null;
+      endReason: string | null;
+    }>() as Promise<{
+    openedAt: number;
+    deadline: number;
+    endedAt: number | null;
+    endReason: string | null;
+  }>;
+
+/** The machine's sandboxes, but each wake() asked of them answered by `on`. */
+const loading = (on: () => Promise<Response>): ApiBindings => ({
+  ...bindings,
+  LOADER: {
+    get: (...args: Parameters<ApiBindings["LOADER"]["get"]>) => {
+      const worker = env.LOADER.get(...args);
+      return {
+        getEntrypoint: (...entry: Parameters<typeof worker.getEntrypoint>) => ({
+          fetch: (input: string, init: RequestInit) =>
+            String(init.body).startsWith('{"wake"')
+              ? on()
+              : worker.getEntrypoint(...entry).fetch(input, init),
+        }),
+      };
+    },
+  } as unknown as ApiBindings["LOADER"],
+});
+
+/** The 红包's object as if it had been deployed with `other`. */
+const within = (id: string, other: ApiBindings) =>
+  runInDurableObject(object(id), (instance) => {
+    (instance as unknown as { env: ApiBindings }).env = other;
+  });
+
+const publicJudge = async (id: string) =>
+  (await getPublicActivity(bindings, id)).judge;
+
+describe("opening with a 到点执行", () => {
+  it("waits for the first time setup() gave, its alarm set, and says so", async () => {
+    const id = await open();
+    const { openedAt, deadline } = await activityRow(id);
+    expect(await wakes(id)).toMatchObject([
+      { n: 1, dueAt: openedAt + 2 * MINUTE, createdAt: openedAt, ranAt: null },
+    ]);
+    expect(await code(id)).toMatchObject({ notices: 2, sealed: 0 });
+    expect(await alarmAt(id)).toBe(openedAt + 2 * MINUTE);
+    expect((await publicJudge(id))?.wakeAt).toBe(
+      new Date(openedAt + 2 * MINUTE).toISOString(),
+    );
+    // setup() was told the real opening and end, and is kept as it wrote.
+    const records = await judgeRecords(bindings, id, author.id);
+    expect(records.setup).toMatchObject({
+      at: openedAt,
+      state: { opened: [openedAt, deadline] },
+      wakeAt: openedAt + 2 * MINUTE,
+      notices: 2,
+    });
+    expect(records.wakes).toBeUndefined();
+  });
+
+  it("pulls the time in from both ends, and waits for none when none is given", async () => {
+    const soon = await open({ setup: "wakeAt: 5" });
+    const late = await open({ setup: "wakeAt: hongbao.endsAt + 5" });
+    const none = await open({ setup: "notices: 0" });
+    const first = await activityRow(soon);
+    expect((await wakes(soon))[0]?.dueAt).toBe(first.openedAt + MINUTE);
+    expect((await wakes(late))[0]?.dueAt).toBe(
+      (await activityRow(late)).deadline - MINUTE,
+    );
+    expect(await wakes(none)).toEqual([]);
+    expect(await alarmAt(none)).toBeNull();
+    expect((await publicJudge(none))?.wakeAt).toBeUndefined();
+  });
+
+  it("counts from the real opening of one opened by its time, its alarm going on to it", async () => {
+    const saved = await draft();
+    const at = new Date(Date.now() + 10 * MINUTE).toISOString();
+    const timed = await post(
+      author,
+      `/api/me/activities/${saved.id}/schedule`,
+      { version: saved.version, at },
+    );
+    expect(timed.status).toBe(200);
+    opened.push(saved.id);
+    expect(await wakes(saved.id)).toEqual([]);
+    ahead = 11 * MINUTE;
+    expect(await alarm(saved.id)).toBe(true);
+    const { openedAt } = await activityRow(saved.id);
+    expect(openedAt).toBeGreaterThan(Date.parse(at));
+    expect(await wakes(saved.id)).toMatchObject([
+      { n: 1, dueAt: openedAt + 2 * MINUTE },
+    ]);
+    expect(await alarmAt(saved.id)).toBe(openedAt + 2 * MINUTE);
+    ahead += 2 * MINUTE + 1_000;
+    expect(await alarm(saved.id)).toBe(true);
+    expect((await wakes(saved.id))[0]?.ranAt).not.toBeNull();
+  });
+
+  it("notes 封票 from opening on", async () => {
+    const id = await open({ meta: "sealed: true" });
+    expect(await code(id)).toMatchObject({ sealed: 1 });
+  });
+});
+
+describe("running it", () => {
+  it("is run by the alarm: money, words, the view and the next time at once, and pushed", async () => {
+    const id = await open({
+      wake: `return {
+        state: { given: { ...given, state: null }, seed: Math.random() },
+        view: { summary: "第一轮" },
+        others: [{ id: id(1), add: -5, message: "你输了" }, { id: id(0), add: 7, message: "你赢了" }, { id: id(2), message: "看着" }],
+        wakeAt: state.seed === undefined ? now + 600000 : null,
+        notices: 1,
+      };`,
+    });
+    const people = [await actor(), await actor(), await actor()] as const;
+    for (const [index, person] of people.entries())
+      await send(id, person, `add ${10 * (index + 1)}`);
+    const live = await app.request(
+      `${origin}/api/activities/${id}/live`,
+      {
+        headers: {
+          Upgrade: "websocket",
+          Origin: origin,
+          Cookie: people[0].cookie,
+        },
+      },
+      bindings,
+    );
+    const socket = live.webSocket;
+    if (!socket) throw new Error("no WebSocket");
+    const heard: ActivityLiveMessage[] = [];
+    socket.addEventListener("message", (event) => {
+      if (String(event.data) !== "pong")
+        heard.push(JSON.parse(String(event.data)));
+    });
+    socket.accept();
+    await vi.waitFor(() => expect(heard[0]?.type).toBe("activity"));
+    heard.length = 0;
+
+    ahead = 2 * MINUTE + 500;
+    expect(await alarm(id)).toBe(true);
+    const [ran, next] = await wakes(id);
+    expect(ran).toMatchObject({
+      n: 1,
+      judgedBefore: 3,
+      ends: 0,
+      failure: null,
+    });
+    expect(ran?.ranAt).toBeGreaterThanOrEqual(ran?.dueAt ?? Infinity);
+    expect(next).toMatchObject({
+      n: 2,
+      createdAt: ran?.ranAt,
+      dueAt: (ran?.ranAt ?? 0) + 10 * MINUTE,
+      ranAt: null,
+    });
+    expect(await alarmAt(id)).toBe(next?.dueAt);
+    expect(await part(id, people[0])).toEqual({ pending: 17, settled: null });
+    expect(await part(id, people[1])).toEqual({ pending: 15, settled: null });
+    expect(await part(id, people[2])).toEqual({ pending: 30, settled: null });
+    expect(await code(id)).toMatchObject({ notices: 1, pending: 62 });
+    const seen = await publicJudge(id);
+    expect(seen).toMatchObject({
+      view: { summary: "第一轮" },
+      unclaimed: "0.38",
+      judged: 3,
+      wakeAt: new Date(next?.dueAt ?? 0).toISOString(),
+    });
+    // Everyone's page has the new view; the one moved reads their part again.
+    await vi.waitFor(() => {
+      expect(heard.map((message) => message.type)).toContain("mine");
+      expect(JSON.stringify(heard)).toContain("第一轮");
+    });
+    socket.close();
+
+    // Usage: one run of it, on the sender's row.
+    expect(
+      await env.DB.prepare(
+        "SELECT SUM(tries) AS tries, SUM(claims) AS claims FROM judge_usage WHERE activity_id = ? OR (user_id = ? AND activity_id IS NULL)",
+      )
+        .bind(id, author.id)
+        .first(),
+    ).toEqual({ tries: 2, claims: 3 });
+
+    // The download: as written, and replayed to the very same input.
+    const records = await judgeRecords(bindings, id, author.id);
+    expect(records.wakes).toMatchObject([
+      {
+        n: 1,
+        dueAt: ran?.dueAt,
+        at: ran?.ranAt,
+        after: 3,
+        answer: {
+          view: { summary: "第一轮" },
+          others: [
+            { id: Number(people[1].externalId), add: -5, message: "你输了" },
+            { id: Number(people[0].externalId), add: 7, message: "你赢了" },
+            { id: Number(people[2].externalId), message: "看着" },
+          ],
+          wakeAt: next?.dueAt,
+          notices: 1,
+        },
+      },
+    ]);
+    const replayed = givenOf(records).flatMap((given) =>
+      "wake" in given ? [given.input] : [],
+    );
+    expect(replayed).toHaveLength(1);
+    const kept = records.wakes?.[0]?.answer.state as
+      | { given: unknown }
+      | undefined;
+    expect({ ...replayed[0], state: null }).toEqual(kept?.given);
+    expect(replayed[0]?.players).toMatchObject([
+      { pending: 10, state: { input: "add 10" } },
+      { pending: 20, state: { input: "add 20" } },
+      { pending: 30, state: { input: "add 30" } },
+    ]);
+
+    // The second time none is asked for: nothing waits, no alarm is left.
+    ahead = 13 * MINUTE;
+    expect(await alarm(id)).toBe(true);
+    expect(await wakes(id)).toHaveLength(2);
+    expect((await publicJudge(id))?.wakeAt).toBeUndefined();
+  });
+
+  it("does not run before its time, whatever else wakes the object", async () => {
+    const id = await open();
+    ahead = MINUTE;
+    expect(await alarm(id)).toBe(true);
+    expect((await wakes(id))[0]?.ranAt).toBeNull();
+    expect(await alarmAt(id)).toBe((await wakes(id))[0]?.dueAt);
+  });
+
+  it("takes off before it adds: a pool with nothing spare is dealt out anew", async () => {
+    const id = await open({
+      wake: `return { others: [{ id: id(0), add: -60 }, { id: id(1), add: 60 }, { id: id(2), add: 5 }] };`,
+    });
+    const people = [await actor(), await actor(), await actor()] as const;
+    await send(id, people[0], "add 60");
+    await send(id, people[1], "add 38");
+    await send(id, people[2], "add 1");
+    ahead = 2 * MINUTE + 100;
+    await alarm(id);
+    // 99 of 100 pending: 60 off, 60 on, and only 1 of the 5 still fits,
+    // which takes the pool: everyone is settled (exhausted).
+    expect(await part(id, people[0])).toEqual({ pending: 0, settled: 0 });
+    expect(await part(id, people[1])).toEqual({ pending: 0, settled: 98 });
+    expect(await part(id, people[2])).toEqual({ pending: 0, settled: 2 });
+    expect(await activityRow(id)).toMatchObject({ endReason: "exhausted" });
+    const moves = await env.DB.prepare(
+      "SELECT add_minor AS added, before_minor AS before, after_minor AS after FROM judge_wake_moves WHERE activity_id = ? ORDER BY position",
+    )
+      .bind(id)
+      .all();
+    expect(moves.results).toEqual([
+      { added: -60, before: 60, after: 0 },
+      { added: 60, before: 38, after: 98 },
+      { added: 5, before: 1, after: 2 },
+    ]);
+  });
+
+  it("ends the 红包 when it says so, everyone settled, the rest given back", async () => {
+    const id = await open({
+      wake: `return { others: [{ id: id(0), add: 20, message: "赢了" }], end: true, wakeAt: now + 600000 };`,
+    });
+    const [winner, other] = [await actor(), await actor()];
+    await send(id, winner, "add 10");
+    await send(id, other, "add 5");
+    ahead = 2 * MINUTE + 100;
+    await alarm(id);
+    expect(await activityRow(id)).toMatchObject({ endReason: "judge" });
+    expect(await wakes(id)).toMatchObject([{ n: 1, ends: 1 }]);
+    expect(await part(id, winner)).toEqual({ pending: 0, settled: 30 });
+    expect(await part(id, other)).toEqual({ pending: 0, settled: 5 });
+    expect(await publicJudge(id)).toMatchObject({ endedByCode: true });
+    expect(
+      await env.DB.prepare(
+        "SELECT remaining_minor AS remaining, status FROM balance_locks WHERE activity_id = ?",
+      )
+        .bind(id)
+        .first(),
+    ).toMatchObject({ remaining: 0 });
+    // What it told them last is 判定器的回复, though their judgment said more.
+    expect(await getCurrentClaim(bindings, id, winner.id)).toMatchObject({
+      amount: "0.30",
+      judge: { input: "add 10", message: "赢了", atEnd: true },
+    });
+    expect((await send(id, winner, "add 1")).body.result).not.toBe("judged");
+  });
+
+  it("ends one whose end was written and not gone through with", async () => {
+    const [claimed, swept] = [await open(), await open()];
+    ahead = 2 * MINUTE + 5;
+    const saidEnd = (id: string) =>
+      env.DB.prepare(
+        "UPDATE judge_wakes SET ran_at = ?, judged_before = 0, title = '到点', ends = 1 WHERE activity_id = ?",
+      )
+        .bind(Date.now(), id)
+        .run();
+    await saidEnd(claimed);
+    const late = await send(claimed, await actor(), "add 1");
+    expect(late.body.result).not.toBe("judged");
+    expect(await publicJudge(claimed)).toMatchObject({ endedByCode: true });
+    await saidEnd(swept);
+    await sweepActivityLifecycle(bindings);
+    expect(await activityRow(swept)).toMatchObject({ endReason: "judge" });
+  });
+});
+
+describe("its place among submissions (§2.2)", () => {
+  it("judges those from before its time first, as before it, and itself before those after", async () => {
+    const id = await open({
+      wake: "return { state: { saw: players.length } };",
+    });
+    const [early, late] = [await actor(), await actor()];
+    const due = (await wakes(id))[0]?.dueAt ?? 0;
+    expect((await send(id, early, "几点")).status).toBe(200);
+    // Come before its time, judged as it has passed.
+    ahead = 2 * MINUTE + 5;
+    const [item] = await queued([[early, "几点"]], due - 1);
+    const [judged] = await judgeBatch(bindings, id, item ? [item] : []);
+    expect(judged).toMatchObject({ result: { message: String(due - 1) } });
+    // The alarm lost: the first to come after its time runs it, then is
+    // judged at that time or later.
+    const after = await send(id, late, "几点");
+    expect(after.status).toBe(200);
+    const [ran] = await wakes(id);
+    expect(ran).toMatchObject({ n: 1, judgedBefore: 2 });
+    expect(Number(after.body.message)).toBeGreaterThanOrEqual(ran?.ranAt ?? 0);
+    const records = await judgeRecords(bindings, id, author.id);
+    expect(records.wakes?.[0]?.answer.state).toEqual({ saw: 1 });
+  });
+
+  it("waits for one still being let in, three seconds at most", async () => {
+    const id = await open();
+    const due = (await wakes(id))[0]?.dueAt ?? 0;
+    type Inside = {
+      arrive(at: number): () => void;
+      alarm(): Promise<void>;
+    };
+    ahead = 2 * MINUTE + 5;
+    const [held, letIn] = await runInDurableObject(
+      object(id),
+      async (instance) => {
+        const inside = instance as unknown as Inside;
+        const done = inside.arrive(due - 1);
+        inside.arrive(due);
+        const started = performance.now();
+        const run = inside.alarm();
+        await new Promise((resolve) => setTimeout(resolve, 400));
+        const before = (await wakes(id))[0]?.ranAt;
+        done();
+        await run;
+        return [performance.now() - started, before] as const;
+      },
+    );
+    expect(letIn).toBeNull();
+    expect(held).toBeLessThan(2_900);
+    expect((await wakes(id))[0]?.ranAt).not.toBeNull();
+  });
+
+  it("asks for another try when it cannot run now, and has it run in a minute", async () => {
+    const id = await open();
+    await send(id, await actor(), "add 5");
+    ahead = 2 * MINUTE + 5;
+    // Its sandbox cannot be had: not the code's fault.
+    await within(
+      id,
+      loading(() => Promise.reject(new Error("internal error"))),
+    );
+    const turned = await send(id, await actor(), "add 5");
+    expect(turned).toMatchObject({
+      status: 503,
+      body: {
+        error: { code: "JUDGE_WAKING", message: "正在揭晓，请稍后再试。" },
+      },
+    });
+    expect((await wakes(id))[0]).toMatchObject({ ranAt: null, tries: 0 });
+    // Tried again a few seconds on, not by every submission meanwhile.
+    expect((await send(id, await actor(), "add 5")).status).toBe(503);
+    expect(await alarm(id)).toBe(true);
+    expect((await wakes(id))[0]).toMatchObject({ ranAt: null, tries: 0 });
+    const again = ((await alarmAt(id)) ?? 0) - Date.now();
+    expect(again).toBeGreaterThan(1_000);
+    expect(again).toBeLessThanOrEqual(5_000);
+    await within(id, bindings);
+    ahead += 6_000;
+    expect(await alarm(id)).toBe(true);
+    expect((await wakes(id))[0]?.ranAt).not.toBeNull();
+  });
+
+  it("lets one person wait once at a time; the same submission sent twice is one", async () => {
+    const id = await open({ setup: "notices: 0" });
+    const person = await actor();
+    const same = crypto.randomUUID();
+    const [once, twice] = await Promise.all([
+      send(id, person, "add 5", same),
+      send(id, person, "add 5", same),
+    ]);
+    expect([once.status, twice.status]).toEqual([200, 200]);
+    expect(await part(id, person)).toEqual({ pending: 5, settled: null });
+    expect((await send(id, person, "add 5", same)).body).toMatchObject({
+      result: "judged",
+    });
+    expect(await part(id, person)).toEqual({ pending: 5, settled: null });
+    // Another of theirs while the first still waits its turn.
+    type Line = {
+      serialize(action: () => Promise<unknown>): Promise<unknown>;
+      claimCode(
+        id: string,
+        userId: string,
+        input: unknown,
+        humanVerified: boolean,
+      ): Promise<Response>;
+    };
+    await advanceAttemptCooldown(env.DB, person.id);
+    const outcomes = await runInDurableObject(object(id), async (instance) => {
+      const line = instance as unknown as Line;
+      let go: () => void = () => {};
+      const held = line.serialize(
+        () =>
+          new Promise<void>((resolve) => {
+            go = resolve;
+          }),
+      );
+      const ask = (input: string) =>
+        line
+          .claimCode(
+            id,
+            person.id,
+            {
+              submissionId: crypto.randomUUID(),
+              participationMode: "code",
+              input,
+            },
+            false,
+          )
+          .then(
+            (response) => response.status,
+            (error: { status: number; message: string }) => [
+              error.status,
+              error.message,
+            ],
+          );
+      const first = ask("add 1");
+      await new Promise((resolve) => setTimeout(resolve, 300));
+      const second = await ask("add 2");
+      go();
+      await held;
+      return [await first, second];
+    });
+    expect(outcomes).toEqual([200, [429, "太快了，请稍后再试。"]]);
+  });
+});
+
+describe("when it fails (§2.4)", () => {
+  it("pauses the 红包 at once on a throw, the reason kept and shown", async () => {
+    const id = await open({ wake: `throw new Error("算不出来");` });
+    const person = await actor();
+    await send(id, person, "add 10");
+    ahead = 2 * MINUTE + 5;
+    await alarm(id);
+    expect(await wakes(id)).toMatchObject([
+      { n: 1, ranAt: null, tries: 1, failure: "threw" },
+    ]);
+    expect((await wakes(id))[0]?.detail).toContain("算不出来");
+    expect((await code(id))?.pausedAt).not.toBeNull();
+    expect(await publicJudge(id)).toMatchObject({ paused: true });
+    expect((await publicJudge(id))?.wakeAt).toBeUndefined();
+    expect(await alarmAt(id)).toBeNull();
+    expect(await send(id, person, "add 1")).toMatchObject({
+      status: 409,
+      body: {
+        error: {
+          code: "CODE_PAUSED",
+          message: "判定器到点执行时出错，暂停领取。",
+        },
+      },
+    });
+    const timeline = await judgeTimeline(
+      bindings,
+      id,
+      author.id,
+      "failed",
+      null,
+    );
+    expect(timeline?.items).toMatchObject([
+      { kind: "wake", n: 1, people: 0, notified: 0, failure: "threw" },
+    ]);
+    expect(await judgeRecordFacts(bindings, id, author.id)).toMatchObject({
+      failed: 1,
+    });
+    // It may be ended by its sender, as one paused by its judgments.
+    const managed = await getManagedActivity(bindings, id, author.id);
+    await endActivity(bindings, id, author.id, managed.version);
+    expect(await part(id, person)).toEqual({ pending: 0, settled: 10 });
+  });
+
+  it.each([
+    ["nothing answered", "return;", "没有返回东西"],
+    [
+      "someone it was not given",
+      "return { others: [{ id: 1, add: 1 }] };",
+      "不在 players 里",
+    ],
+    [
+      "a 微通知 with no words",
+      "return { others: [{ id: id(0), notify: true }] };",
+      "message",
+    ],
+  ])("pauses it on %s", async (_name, wake, detail) => {
+    const id = await open({ wake });
+    await send(id, await actor(), "add 10");
+    ahead = 2 * MINUTE + 5;
+    expect(await runWake(bindings, id)).toEqual({ kind: "paused" });
+    const [failed] = await wakes(id);
+    expect(failed).toMatchObject({ failure: "invalid", ranAt: null });
+    expect(failed?.detail).toContain(detail);
+  });
+
+  it("gives a timeout five more tries, each in the next sandbox, then pauses", async () => {
+    const id = await open();
+    await send(id, await actor(), "add 10");
+    ahead = 2 * MINUTE + 5;
+    const stuck = loading(() => new Promise<Response>(() => {}));
+    expect(await runWake(stuck, id)).toEqual({ kind: "retry" });
+    expect(await code(id)).toMatchObject({ sandbox: 1, pausedAt: null });
+    expect((await wakes(id))[0]).toMatchObject({ tries: 1, failure: null });
+    // Cut short by the runtime itself: nothing is left running there.
+    const hung = loading(() =>
+      Promise.reject(new Error("The script will never generate a response.")),
+    );
+    await within(id, hung);
+    await object(id).fetch(
+      `https://activity.internal/internal/activities/${id}/refresh`,
+      { method: "POST" },
+    );
+    const waits: number[] = [];
+    for (let again = 0; again < 4; again += 1) {
+      expect(await alarm(id)).toBe(true);
+      const at = (await alarmAt(id)) ?? 0;
+      waits.push(Math.round((at - Date.now()) / 1_000));
+      ahead += at - Date.now() + 10;
+    }
+    expect(waits.map((wait, index) => wait / 2 ** index)).toEqual([
+      expect.closeTo(5, 0),
+      expect.closeTo(5, 0),
+      expect.closeTo(5, 0),
+      expect.closeTo(5, 0),
+    ]);
+    expect((await wakes(id))[0]).toMatchObject({ tries: 5, failure: null });
+    expect(await code(id)).toMatchObject({ sandbox: 1, pausedAt: null });
+    expect(await alarm(id)).toBe(true);
+    expect((await wakes(id))[0]).toMatchObject({
+      tries: 6,
+      failure: "timeout",
+    });
+    expect((await code(id))?.pausedAt).not.toBeNull();
+    expect(await alarmAt(id)).toBeNull();
+  }, 60_000);
+
+  it("waits, and does not fail, while the 红包 takes no claims", async () => {
+    const id = await open();
+    ahead = 2 * MINUTE + 5;
+    const closed = { ...bindings, MAINTENANCE_MODE: "true" };
+    expect(await runWake(closed, id)).toEqual({ kind: "wait" });
+    expect((await wakes(id))[0]).toMatchObject({ tries: 0, ranAt: null });
+    // The site's 领取 switched off: nobody may claim (admitClaim's checks).
+    const shut = loading(() => Promise.reject(new Error("never asked")));
+    const controls = (allowed: number) =>
+      env.DB.prepare(
+        "UPDATE platform_controls SET allow_real_claim = ?, version = version + 1 WHERE id = 'global'",
+      )
+        .bind(allowed)
+        .run();
+    await controls(0);
+    await within(id, { ...shut, APP_ENV: "production" } as ApiBindings);
+    expect(await alarm(id)).toBe(true);
+    expect((await wakes(id))[0]).toMatchObject({ tries: 0, ranAt: null });
+    const at = (await alarmAt(id)) ?? 0;
+    expect(at - Date.now()).toBeGreaterThan(50_000);
+    expect(at - Date.now()).toBeLessThanOrEqual(60_000);
+    await controls(1);
+    await within(id, bindings);
+    ahead += MINUTE;
+    expect(await alarm(id)).toBe(true);
+    expect((await wakes(id))[0]?.ranAt).not.toBeNull();
+  });
+
+  it("lets go of it past the deadline, and does not wake for it again", async () => {
+    const id = await open();
+    const { openedAt, deadline } = await activityRow(id);
+    ahead = deadline - openedAt + 5_000;
+    expect(await alarm(id)).toBe(true);
+    expect(await wakes(id)).toMatchObject([{ ranAt: null, tries: 0 }]);
+    expect(await alarmAt(id)).toBeNull();
+  });
+});
+
+describe("the 5-minute sweep (§2.5)", () => {
+  it("wakes one whose alarm was lost, and drops what an ended 红包 waited for", async () => {
+    // Its time long past and its object told nothing of it.
+    const lost = await open({ setup: "notices: 0" });
+    await env.DB.prepare(
+      "INSERT INTO judge_wakes (activity_id, n, due_at, created_at) VALUES (?, 1, ?, ?)",
+    )
+      .bind(lost, Date.now() - MINUTE, Date.now() - 3 * MINUTE)
+      .run();
+    expect(await alarmAt(lost)).toBeNull();
+    const over = await open();
+    const managed = await getManagedActivity(bindings, over, author.id);
+    await endActivity(bindings, over, author.id, managed.version);
+    expect(await wakes(over)).toHaveLength(1);
+    await sweepActivityLifecycle(bindings);
+    expect(await wakes(over)).toEqual([]);
+    // Armed for its time, which has passed: the alarm goes off at once.
+    await vi.waitFor(
+      async () => expect((await wakes(lost))[0]?.ranAt).not.toBeNull(),
+      { timeout: 10_000 },
+    );
+  });
+});
+
+describe("加注 beside it (§2.7)", () => {
+  it("comes after the last run, and the next run after it, both in the pool a replay counts", async () => {
+    const id = await open({
+      wake: `return { state: { total: hongbao.total, raised: hongbao.raised }, wakeAt: now + 60000 };`,
+    });
+    const helper = await actor();
+    await give(admin, helper, "10.00");
+    ahead = 2 * MINUTE + 5;
+    await alarm(id);
+    const [ran] = await wakes(id);
+    // The database's clock is behind this one's: the 加注 is told after it.
+    const raised = await raiseActivity(bindings, id, helper.id, {
+      requestId: crypto.randomUUID(),
+      kind: "amount",
+      amount: "2.00",
+    });
+    expect(raised.added).toBeTruthy();
+    const at = await env.DB.prepare(
+      "SELECT created_at FROM activity_raises WHERE activity_id = ?",
+    )
+      .bind(id)
+      .first<number>("created_at");
+    expect(at).toBeGreaterThan(ran?.ranAt ?? Infinity);
+    ahead += MINUTE + 5;
+    await alarm(id);
+    const records = await judgeRecords(bindings, id, author.id);
+    expect(records.wakes?.map((wake) => wake.answer.state)).toEqual([
+      { total: 100, raised: 0 },
+      { total: 300, raised: 200 },
+    ]);
+    expect(
+      givenOf(records).flatMap((given) =>
+        "wake" in given ? [given.input.hongbao.total] : [],
+      ),
+    ).toEqual([100, 300]);
+  });
+});
+
+describe("the records (§3)", () => {
+  it("has them in the 时间线, one person's record and 我的提交, each in its place", async () => {
+    const id = await open({
+      wake: `return { others: [{ id: id(0), add: 5, message: "加给你", notify: true }, { id: id(1), message: "看着" }], wakeAt: now + 60000 };`,
+    });
+    const [first, second] = [await actor(), await actor()];
+    await send(id, first, "add 10");
+    await send(id, second, "add 20");
+    ahead = 2 * MINUTE + 5;
+    await alarm(id);
+    // Told by 微通知: counted off the notice's own key.
+    await env.DB.prepare(`INSERT OR IGNORE INTO notifications (id, user_id, kind, dedupe_key, subject, body, status, created_at, updated_at)
+      VALUES (?, ?, 'judge_wake', ?, '到点', '加给你', 'sent', ?, ?)`)
+      .bind(
+        crypto.randomUUID(),
+        first.id,
+        `judge:${id}:${first.id}:1`,
+        Date.now(),
+        Date.now(),
+      )
+      .run();
+    await send(id, first, "add 1");
+    ahead += MINUTE + 5;
+    await alarm(id);
+    const kinds = (rows: JudgeRecordRow[] | undefined) =>
+      rows?.map((row) =>
+        row.kind === "wake" ? `wake ${row.n}` : `${row.kind}`,
+      );
+    const timeline = await judgeTimeline(bindings, id, author.id, "all", null);
+    expect(kinds(timeline?.items)).toEqual([
+      "wake 2",
+      "judged",
+      "wake 1",
+      "judged",
+      "judged",
+    ]);
+    expect(timeline?.items[2]).toMatchObject({
+      kind: "wake",
+      n: 1,
+      people: 1,
+      notified: 1,
+      others: [{ moved: { added: "0.05", pending: "0.15", settled: false } }],
+    });
+    expect(timeline?.nextCursor).toBeNull();
+    expect(
+      kinds(
+        (await judgeTimeline(bindings, id, author.id, "added", null))?.items,
+      ),
+    ).toEqual(["judged", "judged", "judged"]);
+    const person = await judgePerson(bindings, id, author.id, second.id, null);
+    expect(person?.items).toMatchObject([
+      { kind: "judged", attempt: 1 },
+      { kind: "wake", n: 1, message: "看着" },
+      { kind: "wake", n: 2, message: "看着" },
+    ]);
+    expect(person?.items[1]).not.toHaveProperty("moved");
+    expect(person?.items[1]).not.toHaveProperty("others");
+    expect(
+      (await judgePerson(bindings, id, author.id, first.id, null))?.items,
+    ).toMatchObject([
+      { kind: "judged", moved: { pending: "0.10" } },
+      {
+        kind: "wake",
+        n: 1,
+        message: "加给你",
+        moved: { added: "0.05", pending: "0.15", settled: false },
+      },
+      { kind: "judged", moved: { pending: "0.16" } },
+      { kind: "wake", n: 2, moved: { pending: "0.21" } },
+    ]);
+    const mine = await myJudgments(bindings, id, first.id, null);
+    expect(mine).toMatchObject({ total: 4, attempts: 2, nextCursor: null });
+    expect(mine.items).toMatchObject([
+      { wake: true, attempt: 2, message: "加给你", moved: { pending: "0.21" } },
+      { attempt: 2, input: "add 1" },
+      { wake: true, attempt: 1, moved: { added: "0.05", pending: "0.15" } },
+      { attempt: 1, input: "add 10" },
+    ]);
+    const watched = await myJudgments(bindings, id, second.id, null);
+    expect(watched.items[0]).toEqual({
+      wake: true,
+      attempt: 2,
+      at: expect.any(String),
+      message: "看着",
+    });
+  });
+
+  it("turns their pages past twenty, none lost and none twice", async () => {
+    const id = await open({
+      wake: `return { others: [{ id: id(0), message: "第" + (state.count ?? 1) }], state: { count: (state.count ?? 1) + 1 }, wakeAt: now };`,
+    });
+    const person = await actor();
+    await send(id, person, "add 1");
+    const total = 24;
+    for (let n = 1; n <= total; n += 1) {
+      ahead += (n === 1 ? 2 : 1) * MINUTE + 5;
+      expect(await runWake(bindings, id)).toMatchObject({ kind: "ran", n });
+    }
+    const pages = async (
+      page: (
+        cursor: string | null,
+      ) => Promise<{ items: unknown[]; nextCursor: string | null } | null>,
+    ) => {
+      const seen: unknown[] = [];
+      let cursor: string | null = null;
+      do {
+        const found: { items: unknown[]; nextCursor: string | null } | null =
+          await page(cursor);
+        seen.push(...(found?.items ?? []));
+        cursor = found?.nextCursor ?? null;
+      } while (cursor);
+      return seen as { n?: number; attempt?: number; wake?: true }[];
+    };
+    const up = Array.from({ length: total }, (_, index) => index + 1);
+    const down = [...up].reverse();
+    const timeline = await pages((cursor) =>
+      judgeTimeline(bindings, id, author.id, "all", cursor),
+    );
+    expect(timeline.map((row) => row.n)).toEqual([...down, undefined]);
+    const theirs = await pages((cursor) =>
+      judgePerson(bindings, id, author.id, person.id, cursor),
+    );
+    expect(theirs.map((row) => row.n)).toEqual([undefined, ...up]);
+    const mine = await pages((cursor) =>
+      myJudgments(
+        bindings,
+        id,
+        person.id,
+        cursor === null ? null : myJudgmentCursor(cursor),
+      ),
+    );
+    expect(mine.map((row) => (row.wake ? row.attempt : 0))).toEqual([
+      ...down,
+      0,
+    ]);
+  }, 60_000);
+});
+
+describe("三方积分 (points/judge.ts)", () => {
+  it("counts in the 最小单位 both ways", () => {
+    const unit = judgeUnitOf({
+      funding: "points",
+      config: JSON.stringify({
+        points: { name: "豆", unit: "豆", step: 100, host: "x.example.com" },
+      }),
+    });
+    const input = wakeForJudge(
+      {
+        hongbao: {
+          total: 5000,
+          raised: 0,
+          count: 50,
+          minEach: 1,
+          remaining: 5000,
+          remainingCount: 50,
+          unclaimed: 4700,
+        },
+        players: [{ pending: 300 }],
+      },
+      unit,
+    );
+    expect(input).toMatchObject({
+      hongbao: { total: 50, unclaimed: 47, unit: "豆", step: "1" },
+      players: [{ pending: 3 }],
+    });
+    expect(minorFromJudge(-3, unit)).toBe(-300);
+    expect(minorFromJudge(Number.MAX_SAFE_INTEGER, unit)).toBeNull();
+  });
+});
+
+/** Judged as the Durable Object queues them, by hand. */
+async function queued(
+  people: [Actor, string][],
+  arrivedAt = Date.now(),
+): Promise<QueuedJudgment[]> {
+  const items: QueuedJudgment[] = [];
+  for (const [person, input] of people) {
+    await advanceAttemptCooldown(env.DB, person.id);
+    items.push({
+      userId: person.id,
+      input: {
+        submissionId: crypto.randomUUID(),
+        participationMode: "code",
+        input,
+      },
+      fingerprint: "f".repeat(64),
+      admission: { testPermission: true, realActivityPermitted: true },
+      humanVerified: false,
+      arrivedAt,
+    });
+  }
+  return items;
+}
+
+describe("500 people in one 到点执行", () => {
+  it("moves, tells and notes them all in a handful of statements", async () => {
+    const id = await open(
+      {
+        wake: `return {
+          others: players.map((player, index) => ({ id: player.id, add: index % 2 ? 3 : -2, message: "第" + index + "位" + "字".repeat(190), notify: true })),
+          wakeAt: now + 60000,
+        };`,
+      },
+      {},
+      "20.00",
+    );
+    const now = Date.now();
+    const people = Array.from({ length: 500 }, (_, index) => ({
+      id: crypto.randomUUID(),
+      externalId: String(20_000_000 + index),
+    }));
+    await env.DB.prepare(`INSERT INTO users (id, external_id, username, display_name, trust_level, created_at, updated_at)
+      SELECT json_extract(value, '$.id'), json_extract(value, '$.externalId'), 'many_' || key, '第' || key, 2, ?1, ?1
+      FROM json_each(?2)`)
+      .bind(now, JSON.stringify(people))
+      .run();
+    for (let start = 0; start < people.length; start += 10) {
+      const batch = people
+        .slice(start, start + 10)
+        .map((person): [Actor, string] => [
+          { ...person, cookie: "", csrf: "" },
+          "add 2",
+        ]);
+      const outcomes = await judgeBatch(bindings, id, await queued(batch, now));
+      expect(outcomes.every((outcome) => "result" in outcome)).toBe(true);
+    }
+    ahead = 2 * MINUTE + 5;
+    const log = { prepared: 0, batches: [] as number[], longest: 0, ms: 0 };
+    const db = new Proxy(env.DB, {
+      get(target, key) {
+        if (key === "prepare")
+          return (sql: string) => {
+            log.prepared += 1;
+            log.longest = Math.max(log.longest, sql.length);
+            return target.prepare(sql);
+          };
+        if (key === "batch")
+          return async (list: D1PreparedStatement[]) => {
+            log.batches.push(list.length);
+            const started = performance.now();
+            const done = await target.batch(list);
+            log.ms = Math.max(log.ms, performance.now() - started);
+            return done;
+          };
+        const value = Reflect.get(target, key);
+        return typeof value === "function" ? value.bind(target) : value;
+      },
+    });
+    const started = performance.now();
+    expect(await runWake({ ...bindings, DB: db }, id)).toMatchObject({
+      kind: "ran",
+      n: 1,
+    });
+    const ms = performance.now() - started;
+    console.log(
+      `500 人的到点执行：共 ${Math.round(ms)} ms，写入 ${Math.round(log.ms)} ms，写入一批 ${log.batches.join("、")} 条，共准备 ${log.prepared} 条，最长 ${log.longest} 字符`,
+    );
+    expect(Math.max(...log.batches)).toBeLessThanOrEqual(8);
+    expect(log.longest).toBeLessThan(100_000);
+    const moved = await env.DB.prepare(
+      "SELECT COUNT(*) AS count, SUM(pending_minor) AS pending FROM code_judge_people WHERE activity_id = ?",
+    )
+      .bind(id)
+      .first<{ count: number; pending: number }>();
+    expect(moved).toEqual({ count: 500, pending: 250 * 5 });
+    expect(await code(id)).toMatchObject({ pending: 250 * 5 });
+    expect(
+      await env.DB.prepare(
+        "SELECT COUNT(*) AS count FROM judge_wake_moves WHERE activity_id = ? AND notify = 1",
+      )
+        .bind(id)
+        .first<number>("count"),
+    ).toBe(500);
+  }, 300_000);
+});
