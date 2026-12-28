@@ -1315,9 +1315,10 @@ test.describe("点开", () => {
   const code = "88888888-8888-4888-8888-888888888888";
   const codeOver = "99999999-9999-4999-8999-999999999999";
   const paged = "66666666-6666-4666-8666-666666666666";
+  const pagedToo = "55555555-5555-4555-8555-555555555555";
   const path = (id: string) => `/🧧/${encodeActivityEmoji(id)}`;
 
-  async function square(page: Page) {
+  async function square(page: Page, byItself = false) {
     await mockSession(page, null);
     const cards = [
       card(plain, "周末红包"),
@@ -1334,6 +1335,13 @@ test.describe("点开", () => {
         page: {
           url: "https://puzzle.example.com/today",
           host: "puzzle.example.com",
+        },
+      }),
+      card(pagedToo, "另一个网页", {
+        page: {
+          url: "https://maze.example.com/",
+          host: "maze.example.com",
+          ...(byItself ? { autoOpen: true } : {}),
         },
       }),
     ];
@@ -1485,6 +1493,139 @@ test.describe("点开", () => {
     const back = await seen();
     expect(Math.abs(back.left - card.x)).toBeLessThan(3);
     expect(Math.abs(back.width - card.width)).toBeLessThan(3);
+  });
+
+  /** Both 附带网页, their sites (let in or not), and the pages asked for. */
+  async function sites(page: Page, letIn: string[]) {
+    const asked: string[] = [];
+    await page.addInitScript(
+      (hosts) => localStorage.setItem("hb.page-sites", JSON.stringify(hosts)),
+      letIn,
+    );
+    for (const host of ["puzzle.example.com", "maze.example.com"])
+      await page.route(`https://${host}/**`, (route) => {
+        asked.push(host);
+        return route.fulfill({
+          contentType: "text/html; charset=utf-8",
+          body: "<!doctype html><title>网页</title>",
+        });
+      });
+    return asked;
+  }
+  /** Holds the reading of a 红包 until let go. */
+  async function heldRead(page: Page, id: string) {
+    let letGo = () => {};
+    const gone = new Promise<void>((resolve) => {
+      letGo = resolve;
+    });
+    await page.route(`**/api/activities/${id}`, async (route) => {
+      await gone;
+      return route.fallback();
+    });
+    return letGo;
+  }
+
+  test("一个附带网页还在跑，点开另一个红包：它的网页一次都不放进来，等看的人打开", async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await square(page);
+    const asked = await sites(page, ["puzzle.example.com"]);
+    // Every frame ever put in the page, however short.
+    await page.addInitScript(() => {
+      const put: string[] = [];
+      (window as unknown as { hbFrames: string[] }).hbFrames = put;
+      new MutationObserver((records) => {
+        for (const node of records.flatMap((record) => [...record.addedNodes]))
+          if (node instanceof HTMLElement)
+            for (const frame of node.matches("iframe")
+              ? [node]
+              : node.querySelectorAll("iframe"))
+              put.push(new URL((frame as HTMLIFrameElement).src).hostname);
+      }).observe(document, { childList: true, subtree: true });
+    });
+    await openApp(page, "/square");
+    await page.getByRole("button", { name: /看旁边的网页/ }).click();
+    await page.locator("#page-button").click();
+    await expect.poll(() => asked).toEqual(["puzzle.example.com"]);
+    await page.goBack();
+    await expectPath(page, "/square");
+    await landed(page);
+    await page.getByRole("button", { name: /另一个网页/ }).click();
+    await expectPath(page, path(pagedToo));
+    await landed(page);
+    await page.locator("#page-button").click();
+    await expect(
+      page.getByRole("region", { name: "打开附带网页？" }),
+    ).toContainText("maze.example.com");
+    expect(asked).toEqual(["puzzle.example.com"]);
+    expect(
+      await page.evaluate(
+        () => (window as unknown as { hbFrames: string[] }).hbFrames,
+      ),
+    ).toEqual(["puzzle.example.com"]);
+  });
+
+  test("红包还没读到就点了确认里的打开：读到以后才加载", async ({ page }) => {
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await square(page, true);
+    const asked = await sites(page, []);
+    const letGo = await heldRead(page, pagedToo);
+    await openApp(page, "/square");
+    await page.getByRole("button", { name: /另一个网页/ }).click();
+    const ask = page.getByRole("region", { name: "打开附带网页？" });
+    await ask.getByRole("button", { name: "打开" }).click();
+    await expect(ask).toHaveCount(0);
+    await page.waitForTimeout(400);
+    expect(asked).toEqual([]);
+    letGo();
+    await expect.poll(() => asked).toEqual(["maze.example.com"]);
+  });
+
+  test("手机：自动打开的附带网页，红包没读到就返回，再点开照样拉起抽屉", async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width: 390, height: 844 });
+    await square(page, true);
+    await sites(page, ["maze.example.com"]);
+    const letGo = await heldRead(page, pagedToo);
+    await openApp(page, "/square");
+    const its = page.getByRole("button", { name: /另一个网页/ });
+    await its.click();
+    await expectPath(page, path(pagedToo));
+    await page.goBack();
+    await expectPath(page, "/square");
+    await landed(page);
+    await its.click();
+    await expectPath(page, path(pagedToo));
+    letGo();
+    await expect(page.getByRole("button", { name: "收起" })).toBeVisible();
+  });
+
+  test("手机：拉满着抽屉返回，点开另一个红包只露出横栏，不加载它的网页", async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width: 390, height: 844 });
+    await square(page);
+    const asked = await sites(page, ["puzzle.example.com", "maze.example.com"]);
+    await openApp(page, "/square");
+    await page.getByRole("button", { name: /看旁边的网页/ }).click();
+    await page.getByRole("button", { name: /^上拉查看附带网页/ }).click();
+    await expect.poll(() => asked).toEqual(["puzzle.example.com"]);
+    await page.goBack();
+    await expectPath(page, "/square");
+    await landed(page);
+    await page.getByRole("button", { name: /另一个网页/ }).click();
+    await expectPath(page, path(pagedToo));
+    await landed(page);
+    await expect(
+      page.getByRole("button", {
+        name: "上拉查看附带网页：maze.example.com",
+      }),
+    ).toBeVisible();
+    await page.waitForTimeout(600);
+    await expect(page.getByRole("button", { name: "收起" })).toHaveCount(0);
+    expect(asked).toEqual(["puzzle.example.com"]);
   });
 
   test("半路返回也落回卡片", async ({ page }) => {

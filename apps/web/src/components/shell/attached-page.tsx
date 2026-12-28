@@ -460,7 +460,11 @@ const OWNER = "lafish";
  */
 function Page({ url, active }: { url: string; active: boolean }) {
   const reload = useAtomValue(reloadAtom);
-  const [{ forId, loaded, author, param }, setHeld] = useAtom(heldAtom);
+  const [held, setHeld] = useAtom(heldAtom);
+  const { forId, author, param } = held;
+  // What ran is the page last written down: on the way to another 红包's,
+  // `url` is already that one's, not yet opened.
+  const loaded = held.loaded && held.url === url;
   const store = useStore();
   const request = useSetAtom(requestAtom);
   const site = hostOf(url);
@@ -483,7 +487,8 @@ function Page({ url, active }: { url: string; active: boolean }) {
       shown={active}
       onOpen={() => {
         acceptSite(site);
-        setHeld((current) => ({ ...current, loaded: true }));
+        // Pressed before the 红包 has been read: loaded once it has (above).
+        setHeld((current) => ({ ...current, loaded: said }));
       }}
       onHide={() => {
         // The viewer closing it (§2.7).
@@ -1887,15 +1892,18 @@ export function AttachedPageLayout({ children }: { children: ReactNode }) {
     held = { ...kept, param };
   // In force from this very frame (the page coming is laid out by it), and
   // written down before it is painted.
+  // Another 红包 on a phone starts with its bar alone (§2.2).
   useLayoutEffect(() => {
-    if (held !== kept) setHeld(held);
+    if (held === kept) return;
+    if (held.forId !== kept.forId) pullSheet("peek");
+    setHeld(held);
   });
   // The sheet is pulled up once the 红包 itself has been read, not over the
-  // card on its way there.
+  // card on its way there. Left before that, it is when come back to.
   const pulls = useRef<string | null>(null);
   useLayoutEffect(() => {
     if (byItself && !wide) pulls.current = activityId;
-    if (pulls.current === null) return;
+    if (pulls.current === null || activityId === null) return;
     if (pulls.current !== activityId) pulls.current = null;
     else if (read !== undefined) {
       pulls.current = null;
