@@ -168,6 +168,8 @@ export type NoticeSettingsView = {
   recent: NoticeRecent[];
   /** 微通知: how many, and what they are set aside for; null while off. */
   mini: MiniPool | null;
+  /** 取消预留 was pressed: this many are 可用 again. */
+  released?: number;
 };
 
 /** The 站长's view of the outbox (/admin). */
@@ -209,6 +211,8 @@ export type OpeningWatchView = {
   } | null;
   /** Asked for and not set: this many 微通知 are missing. */
   short?: number;
+  /** Called off: this many are 可用 again. */
+  released?: number;
 };
 
 /**
@@ -229,6 +233,8 @@ export type SquareWatchView = {
   waiting: number;
   /** Asked for and not set: this many 微通知 are missing. */
   short?: number;
+  /** Called off: this many are 可用 again. */
+  released?: number;
 };
 
 /**

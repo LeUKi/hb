@@ -10,6 +10,15 @@ import { z } from "zod";
 export const MINI_NOTICE_VERSION = "0.3.0";
 /** Launch parameter: `?page=test` is 测试页, for the 站长 alone. */
 export const MINI_APP_PAGE_PARAM = "page";
+/**
+ * `?page=notice&for=…[&hb=…][&n=…]`: the page that adds 微通知, for what
+ * `for` names (a MiniPermitFor's kind), `n` to be set aside for it in all.
+ * The app passes them on as they are; a version from before it opens its
+ * home or that 红包.
+ */
+export const MINI_NOTICE_PAGE = "notice";
+export const MINI_NOTICE_FOR_PARAM = "for";
+export const MINI_NOTICE_COUNT_PARAM = "n";
 /** The manifest's template: a title and a text, whatever they say. */
 export const MINI_NOTICE_TEMPLATE = "message";
 /** Permits one person may have waiting at once. */
@@ -59,6 +68,16 @@ export const miniPermitSchema = z.strictObject({
 });
 export type MiniPermitInput = z.infer<typeof miniPermitSchema>;
 
+/**
+ * The same on Stage, where the 社区 gives a sandbox build no permits: one to
+ * practise with, never sent. The published site refuses it.
+ */
+export const miniPracticeSchema = z.strictObject({
+  practice: z.literal(true),
+  ...miniPermitSchema.pick({ for: true, forumUser: true }).shape,
+});
+export type MiniPracticeInput = z.infer<typeof miniPracticeSchema>;
+
 /** Something the app can offer to tell them, in 红包站's words. */
 export type MiniNoticeAsk = {
   for: MiniPermitFor;
@@ -100,6 +119,23 @@ export const releaseNoticesSchema = z.strictObject({
 
 export type MiniNotices = MiniPermitCount & { asks: MiniNoticeAsk[] };
 
+/** What the page that adds 微通知 says, every word of it 红包站's. */
+export type MiniNoticeAdd = {
+  title: string;
+  /** What they are for, and how it goes. */
+  lines: string[];
+  /** How things stand (“还差 1 条”), or why none can be added. */
+  status: string;
+  /** How many more it takes; 0: enough, or none can be added. */
+  missing: number;
+  /** Said once there are enough. */
+  enough: string | null;
+  /** The button; null: no more to add, `status` says why. */
+  ask: MiniNoticeAsk | null;
+  /** Stage: press gives one to practise with, without asking the 社区. */
+  practice: boolean;
+};
+
 /** Where a 公告 shows in the mini app. */
 export const MINI_BOARD_PLACES = ["home", "hongbao"] as const;
 export type MiniBoardPlace = (typeof MINI_BOARD_PLACES)[number];
@@ -119,12 +155,15 @@ export type MiniBoardItem = {
 
 /**
  * GET /api/mini/extras?place=&id=: what 红包站 has to add to the page the
- * app shows (its home, or a 红包 by id), read once beside it. Not beside a
+ * app shows (its home, or a 红包 by id), read once beside it; and
+ * `place=notice&for=&id=&n=`, the page that adds 微通知. Not beside a
  * 打赏卡: those sit on people's profiles, seen all day.
  */
 export type MiniExtras = {
   /** Null while 微通知 is off. */
   notices: MiniNotices | null;
+  /** For `place=notice` alone; null while 微通知 is off. */
+  add?: MiniNoticeAdd | null;
   board: MiniBoardItem[];
   /** 发红包 is open to them in the app; else it is on 红包站 alone. */
   send: boolean;

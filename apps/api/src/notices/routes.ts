@@ -41,8 +41,10 @@ import {
 import type { ApiBindings, ApiContext } from "../env";
 import {
   LAPSING_MS,
+  OPENING_ROOM_MS,
   poolOf,
   readMiniSettings,
+  releasedOf,
   releasePermits,
   reservePermits,
   setAside,
@@ -143,12 +145,6 @@ type TimedActivity = {
   openedAt: number | null;
   scheduledOpenAt: number | null;
 };
-
-/**
- * A 微通知 set aside for an opening lasts this long past it: its notice is
- * tried again for a while when the 社区 is busy.
- */
-const OPENING_ROOM_MS = 2 * 3_600_000;
 
 /**
  * 开放时通知我 as a timed 红包's page shows it: to a signed-in viewer other
@@ -276,7 +272,7 @@ export const noticeRoutes = new Hono<ApiContext>()
       throw new ActivityError(400, "INVALID_NOTICE_RELEASE", "提交内容不对。");
     const what = input.data.for;
     const userId = session.user.id;
-    await c.env.DB.batch([
+    const results = await c.env.DB.batch([
       releasePermits(c.env, userId, miniPermitForKey(what)),
       ...(what.kind === "square"
         ? [unwatchSquare(c.env, userId)]
@@ -284,7 +280,10 @@ export const noticeRoutes = new Hono<ApiContext>()
           ? [unwatchOpening(c.env, userId, what.id.toLowerCase())]
           : []),
     ]);
-    return c.json(await noticeSettingsOf(c.env, userId));
+    return c.json({
+      ...(await noticeSettingsOf(c.env, userId)),
+      released: releasedOf(results),
+    } satisfies NoticeSettingsView);
   })
   // 开放时通知我: whether this viewer can, and has.
   .get("/activities/:id/opening-watch", async (c) => {
@@ -320,11 +319,14 @@ export const noticeRoutes = new Hono<ApiContext>()
           : "这个红包现在不能设通知。",
       );
     const label = `opening:${activity.id}`;
+    let released: number | undefined;
     if (!reserved)
-      await c.env.DB.batch([
-        releasePermits(c.env, userId, label),
-        unwatchOpening(c.env, userId, activity.id),
-      ]);
+      released = releasedOf(
+        await c.env.DB.batch([
+          releasePermits(c.env, userId, label),
+          unwatchOpening(c.env, userId, activity.id),
+        ]),
+      );
     else if (!current.watching) {
       const now = Date.now();
       await c.env.DB.batch([
@@ -343,6 +345,7 @@ export const noticeRoutes = new Hono<ApiContext>()
     return c.json({
       openingWatch,
       ...(reserved && !openingWatch?.watching ? { short: 1 } : {}),
+      released,
     } satisfies OpeningWatchView);
   })
   // 红包广场's 有新红包时通知我: whether this viewer can, and has.
@@ -374,7 +377,7 @@ export const noticeRoutes = new Hono<ApiContext>()
         "红包广场的通知现在没有开放。",
       );
     const now = Date.now();
-    await c.env.DB.batch(
+    const results = await c.env.DB.batch(
       reserved
         ? [
             reservePermits(c.env, userId, "square", reserved, now, now),
@@ -396,6 +399,7 @@ export const noticeRoutes = new Hono<ApiContext>()
       ...(missing > 0
         ? { short: Math.max(1, missing - (squareWatch?.free ?? 0)) }
         : {}),
+      ...(reserved ? {} : { released: releasedOf(results) }),
     } satisfies SquareWatchView);
   })
   .get("/admin/notifications", async (c) => {
