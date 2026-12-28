@@ -183,6 +183,11 @@ export const form = { page: "https://…/form", plain: true };
 - 网页自己往浏览器历史里加了几条，点前面的步骤照样回得去，最多等 1 秒。
 - 提前知道：`GET /api/me/attached-page/check?url=…&for=form` 用同一套检查，多回 `problem`（和开放时说的一样，没问题是 `null`）。普通附带网页不带 `for`，照旧只看能不能嵌：有的网站不理服务器的请求，浏览器里却打得开。
 - 站长关着附带网页时，填参数的网页也不显示，开放、定时时不查，上面的接口回 409 `PAGE_PAUSED`。
+- **在表单里**：网页显示在填参数那一步。有 `plain` 的能换成普通表单，两边改的是同一份值；密钥和地址由红包站画在网页旁边。第一次打开先问他，和附带网页分开记。`check()` 说的问题两边都显示。
+- **SDK**：同一个 `/sdk/v1.js`，多了 `hb.form()`、`hb.setParams()` 和 `hb.on("form")`，返回什么写在 `kit/page/hb.d.ts`。消息是 `form`、`setParams` 两种请求和 `form` 一种推送，由表单自己的桥回答；这时不答 `hello`，所以 `hb.ready()` 和别的方法都用不了。红包页的桥对 `form` 回 `null`。
+- 网页调用过 `hb.form()` 才算接上，才显示：只加载出来的可能是旧网页或者报错页。12 秒没有就写没有接上，给“刷新”，有 `plain` 的再给“改用普通表单”。
+- `setParams` 收下的值整理成普通表单会存的样子（时间去掉秒，选项带着 `set` 的一起改），写法不对的整次不收。它只等声明的规则；`check()` 的结果由推送给。
+- **开发包**：`npm run check` 说的和部署时一样；`npm run page -- --form` 打开这一步，网页是 `page/form.html` 或 `--local` 的服务。整理值的写法和网站各有一份（`kit/cli/lib/form-params.mjs`、`apps/web/src/components/hongbao-form/page-params.ts`），改一处要改两处，`scripts/test/judge-form-kit.test.ts` 核对。
 
 ## 8 测试和模拟器
 
@@ -227,6 +232,7 @@ SQL 都在那个环境的 D1 上跑，时间是毫秒。
    ```
 
 4. 要发微通知时，站长在“社区小程序”里打开“判定器的通知”。
+5. `/sdk/v1.js` 在浏览器里缓存一小时：发布后的一小时里，有人拿到的还是没有 `hb.form()` 的旧文件，填参数的网页（7.2）会接不上。过了一小时再部署写了 `form` 的判定器。
 
 ### 10.2 退回到没有到点执行的版本
 

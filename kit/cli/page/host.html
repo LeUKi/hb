@@ -648,6 +648,8 @@
           log("网页请看的人登录（网站上这时会弹出登录卡片）");
           return reply({ value: { signedIn: false, opened: true } });
         }
+        // 用网页填参数 (docs/judge-wake-design.md §7.2) is another step: npm run page -- --form.
+        if (ask.type === "form") return reply({ value: null });
         if (ask.type === "people") return reply({ value: await api("/api/people") });
         if (ask.type === "mine") {
           if (who === config.guest) return reply({ value: null });

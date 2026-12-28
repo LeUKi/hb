@@ -3,6 +3,7 @@ import { createHash } from "node:crypto";
 import {
   cpSync,
   mkdtempSync,
+  readdirSync,
   readFileSync,
   rmSync,
   writeFileSync,
@@ -2195,23 +2196,28 @@ export async function judge({ user }) {
   // 2026-11-02: two players at once both started from the same state, and
   // the later write lost the other's (a dig gone from 矿洞夺宝's board).
   it("npm run page: the page gets the site's permissions, no more and no fewer", () => {
-    const site = readFileSync(
-      join(root, "apps/web/src/components/shell/attached-page.tsx"),
-      "utf8",
-    );
-    const host = readFileSync(join(root, "kit/cli/page/host.html"), "utf8");
+    // Wherever the site's frame has them (shell/attached-page.tsx, page-frame.tsx).
+    const shell = join(root, "apps/web/src/components/shell");
+    const site = readdirSync(shell)
+      .filter((file) => file.endsWith(".tsx"))
+      .map((file) => readFileSync(join(shell, file), "utf8"))
+      .join("\n");
     const listed = (name: string) =>
       [
         ...(site
           .match(new RegExp(`const ${name} = \\[([\\s\\S]*?)\\]\\.join`))?.[1]
           ?.matchAll(/^\s*"([a-z-]+)",/gm) ?? []),
       ].map((found) => found[1]);
-    const here = (name: string) =>
-      host.match(new RegExp(`const ${name} =\\s*"([^"]+)"`))?.[1];
     expect(listed("PAGE_SANDBOX").length).toBeGreaterThan(5);
-    expect(here("PAGE_SANDBOX")).toBe(listed("PAGE_SANDBOX").join(" "));
     expect(listed("PAGE_FEATURES").length).toBeGreaterThan(5);
-    expect(here("PAGE_FEATURES")).toBe(listed("PAGE_FEATURES").join("; "));
+    // The 红包 page's, and the form step's (docs/judge-wake-design.md §7.2).
+    for (const file of ["host.html", "form.html"]) {
+      const here = readFileSync(join(root, "kit/cli/page", file), "utf8");
+      const allowed = (name: string) =>
+        here.match(new RegExp(`const ${name} =\\s*"([^"]+)"`))?.[1];
+      expect(allowed("PAGE_SANDBOX")).toBe(listed("PAGE_SANDBOX").join(" "));
+      expect(allowed("PAGE_FEATURES")).toBe(listed("PAGE_FEATURES").join("; "));
+    }
   });
 
   it("npm run page: two submissions at once are judged one after the other, as on the site", async () => {

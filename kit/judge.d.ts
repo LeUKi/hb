@@ -488,6 +488,19 @@ export interface Meta {
   sealed?: true;
 }
 
+/**
+ * judge.js 可以导出 `form`：用网页填参数。发红包的人填参数那一步，看到的是 `page` 这个
+ * 网页（它用 SDK 的 hb.form()、hb.setParams() 读写参数，类型见 page/hb.d.ts），不是网站
+ * 照 `params` 画的表单。参数多、分回合的才值得写。密钥和地址还是在网站上填，check() 照样拦。
+ * 网页打不开，用这个判定器的红包就不能开放、不能定时。
+ */
+export interface Form {
+  /** 一个写死的 https 网址，规则同附带网页（最多 500 个字），不能写 { param, path } */
+  page: string;
+  /** 写 true：也能改用网站的普通表单，填的是同一份。默认 false，只有网页 */
+  plain?: boolean;
+}
+
 /** check() 说的一个问题：哪个参数、错在哪（最多 100 个字）。 */
 export interface ParamProblem {
   key: string;

@@ -2,7 +2,7 @@
 // records file, read with plain words when one is missing.
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
-import { keyTarget, sha256Text } from "../../runtime/index.mjs";
+import { checkSource, keyTarget, sha256Text } from "../../runtime/index.mjs";
 
 /** A problem to say and stop on: printed as it is, exit code 1. */
 export class KitError extends Error {}
@@ -25,6 +25,19 @@ export async function readText(path, label = path) {
 
 /** A file of the kit's own directory, by name. */
 export const readProjectFile = (dir, name) => readText(join(dir, name), name);
+
+/** judge.js in `dir`, its imports among those the site takes. */
+export async function readJudge(dir) {
+  const code = await readProjectFile(dir, "judge.js");
+  const problems = checkSource(code);
+  if (problems.length > 0)
+    throw new KitError(
+      problems
+        .map(({ line, message }) => `judge.js 第 ${line} 行：${message}`)
+        .join("\n"),
+    );
+  return code;
+}
 
 /**
  * 密钥 for going out with --live (docs/judge-key-design.md §5):

@@ -1,4 +1,4 @@
-import type { Submission } from "../judge";
+import type { ParamDeclaration, Submission } from "../judge";
 import type {
   LedgerMoves,
   LedgerReading,
@@ -70,6 +70,8 @@ export function defaultsReminders(declared: {
   meta: { page?: string; points?: boolean } | null;
   /** The declared params: money ones without meta.points, and more than 6. */
   params?: readonly { type: string }[];
+  /** With a page of its own to fill them on, many are no trouble. */
+  form?: object | null;
   hongbao: {
     humanCheck?: boolean;
     pageAutoOpen?: boolean;
@@ -154,20 +156,60 @@ export function startPage(options: {
   network: string[] | null;
   /** The service the page is passed through to (meta.page under an 地址参数, or --local), or null. */
   served: string | null;
+  /** judge.js's own page to fill the params on (`form`), or null. */
+  form: { page: string; plain: boolean } | null;
   /** --play: simulate.json's submissions, judged in order. */
   play(say?: Print): Promise<void>;
   close(): Promise<void>;
 }>;
+/**
+ * npm run page -- --form: the step where a sender fills the params, on the
+ * page judge.js's `form` names (docs/judge-wake-design.md §7.2): page/
+ * form.html here, or the service at `local`.
+ */
+export function startForm(options: {
+  root: string;
+  port?: number;
+  local?: string | null;
+  print?: Print;
+}): Promise<{
+  hostUrl: string;
+  pageUrl: string;
+  /** With `local`: where the page is on this computer. */
+  served: string | null;
+  /** Without: its file in page/. */
+  file: string | null;
+  /** The file its params came from, or null: the defaults. */
+  from: string | null;
+  close(): Promise<void>;
+}>;
+/**
+ * hb.setParams() there: what of the form changes, and whether a choice set
+ * others along with it; or why none is taken.
+ */
+export function paramsFromPage(
+  list: readonly ParamDeclaration[],
+  current: Record<string, unknown>,
+  given: unknown,
+  units: { unit: string; step: string },
+): { values: Record<string, unknown>; follows: boolean } | { problem: string };
+/** hb.form()'s values there. */
+export function valuesForPage(
+  list: readonly ParamDeclaration[],
+  values: Record<string, unknown>,
+): Record<string, unknown>;
 export function pageCommand(
   options: CommandOptions,
 ): Promise<{ exitCode: number }>;
 /**
- * npm run page --shot: the simulator in a browser no one sees, three shots
- * into `out` and what went wrong in the page; not 0 when something did.
+ * npm run page --shot: the simulator in a browser no one sees, five shots
+ * into `out` (with `form`, two of startForm's) and what went wrong in the
+ * page; not 0 when something did.
  */
 export function shotCommand(options: {
   root: string;
   out: string;
+  form?: boolean;
   play: boolean;
   live: boolean;
   print: Print;
