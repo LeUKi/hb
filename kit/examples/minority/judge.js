@@ -168,7 +168,7 @@ function show(state, params) {
   const n = state.round + 1;
   return {
     summary: now
-      ? `第 ${n}/${params.rounds.length} 回合，选人少的一边才安全：${now.question} ${pick(n, now)}，${clock(state.at)} 揭晓${state.moved === state.round ? "（站点停过机，推迟了）" : ""}。${alive ? `还有 ${alive} 人` : "等你来"}`
+      ? `第 ${n}/${params.rounds.length} 回合，选人少的一边才安全：${now.question} ${pick(n, now)}，${clock(state.at)} 揭晓${state.moved === state.round ? "（站点停过机，推迟了）" : ""}。${alive ? `现在 ${alive} 人在玩` : "等你来"}`
       : `结束了，${alive} 人走到最后`,
     data: {
       v: 1,
@@ -206,21 +206,36 @@ export function setup(params) {
 export function judge({ input, user, state, params }) {
   const n = state.round + 1;
   const now = params.rounds[state.round];
+  const me = state.people[user.id];
+  // 他又发了点什么，但这回合还没选：给他看的那句还是以前回合的，换成现在的。
+  const standing =
+    me && !me.chosen
+      ? {
+          player: {
+            view: {
+              summary: me.lives > 0 ? `第 ${n} 回合你还没选` : "你已经出局",
+              data: { id: user.id, round: state.round, choice: null },
+            },
+          },
+        }
+      : {};
   const said = /^(\d+)\s*(说?)\s*([AB])$/i.exec(input.normalize("NFKC"));
   if (!said)
     return {
+      ...standing,
       message: `${pick(n, now)}；想放话就发 ${n}说A`,
     };
   if (Number(said[1]) !== n)
-    return { message: `现在是第 ${n} 回合，发 ${n}A 或 ${n}B` };
+    return { ...standing, message: `现在是第 ${n} 回合，发 ${n}A 或 ${n}B` };
   const choice = said[3].toUpperCase();
-  const me = state.people[user.id];
 
   if (said[2]) {
-    if (!me || me.lives <= 0) return { message: "还活着的人才能放话" };
-    if (me.claim) return { message: "这回合已经放过话了" };
+    if (!me || me.lives <= 0)
+      return { ...standing, message: "还活着的人才能放话" };
+    if (me.claim) return { ...standing, message: "这回合已经放过话了" };
     me.claim = choice;
     return {
+      ...standing,
       state,
       view: show(state, params),
       message: `已经告诉大家你选“${choice === "A" ? now.a : now.b}”`,
@@ -240,7 +255,8 @@ export function judge({ input, user, state, params }) {
     message: `选好了，${clock(state.at)} 揭晓，之前可以改`,
   };
   if (me) {
-    if (me.lives <= 0) return { message: "你已经出局，可以接着看" };
+    if (me.lives <= 0)
+      return { ...standing, message: "你已经出局，可以接着看" };
     if (me.chosen) return mine;
     me.chosen = true;
     return { ...mine, state, view: show(state, params) };
