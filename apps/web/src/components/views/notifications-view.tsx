@@ -7,7 +7,7 @@ import {
   type NoticeGroup,
   type NoticeSettingsView,
 } from "@hb/contracts";
-import { Info } from "lucide-react";
+import { ArrowUpRight, Info } from "lucide-react";
 import {
   useNoticeSettings,
   useReleaseNotices,
@@ -62,8 +62,9 @@ function Pool({ pool }: { pool: MiniPool }) {
       title="微通知"
       description="每条能让社区私信你一次，30 天内有效。红包开放和红包广场有新红包只用微通知，限时开奖中了先用微通知，其他事发邮件。"
       action={
-        <ButtonLink small href={forumMiniAppUrl()}>
+        <ButtonLink small href={forumMiniAppUrl()} className="gap-1.5">
           增加
+          <ArrowUpRight aria-hidden="true" />
         </ButtonLink>
       }
     >
@@ -97,8 +98,7 @@ function Pool({ pool }: { pool: MiniPool }) {
                 </span>
                 <Button
                   size="xs"
-                  variant="ghost"
-                  className="-mr-2"
+                  variant="quiet"
                   aria-disabled={release.isPending || undefined}
                   onClick={() => !release.isPending && release.mutate(item.for)}
                 >
@@ -111,8 +111,10 @@ function Pool({ pool }: { pool: MiniPool }) {
             ))}
           </ul>
         )}
-        {reserved.length > 0 && (
-          <p className="text-xs text-ink-3">没用上的会自动恢复可用。</p>
+        {reserved.some((item) => item.for.kind !== "square") && (
+          <p className="text-xs text-ink-3">
+            为某个红包预留的，没用上会自动恢复可用。
+          </p>
         )}
         <WatchResult save={release} off />
       </Panel>

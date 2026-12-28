@@ -1,5 +1,6 @@
 import { formatCount, forumMiniAppUrl } from "@hb/contracts";
 import { useAtom } from "jotai";
+import { ArrowUpRight } from "lucide-react";
 import { useEffect, useRef } from "react";
 import { noticeShortAtom } from "../../lib/notice-short";
 import {
@@ -12,6 +13,11 @@ import {
 import { ConfirmDialog } from "../shell/confirm-dialog";
 import { Button } from "../ui/button";
 import { ButtonLink } from "../ui/button-link";
+
+/** The link it takes the place of had the focus: the keyboard stays here. */
+const standIn = (button: HTMLButtonElement | null) => {
+  if (document.activeElement === document.body) button?.focus();
+};
 
 /**
  * Too few 微通知 for what was just pressed (docs/notification-design.md
@@ -86,6 +92,7 @@ export function NoticeShortDialog() {
           </Button>
           {isPending || (isError && missing <= 0) ? (
             <Button
+              ref={standIn}
               variant="primary"
               aria-disabled={isPending || undefined}
               onClick={() => !isPending && set()}
@@ -98,19 +105,28 @@ export function NoticeShortDialog() {
               size="md"
               variant="primary"
               href={forumMiniAppUrl(activityId)}
+              className="gap-1.5"
             >
               打开小程序
+              <ArrowUpRight aria-hidden="true" />
             </ButtonLink>
           )}
         </>
       }
     >
       <div className="grid gap-2 text-sm text-ink-2">
-        <p>
-          {activityId === null
-            ? "在社区的“红包”小程序里增加：先点“启动应用”，再滑到最下面，点“红包广场有新红包时通知你”右边的“增加 1\u00a0条”，社区弹窗问你时同意。加好以后，这里会自动预留。"
-            : "在社区的“红包”小程序里增加：先点“启动应用”，再点这个红包下面的“开放时通知我”，社区弹窗问你时同意。加好以后，这里会自动预留。"}
-        </p>
+        {/* What there is in the 小程序 0.4.0: its 首页 for the 广场, the
+            红包's own page for its opening. */}
+        <ol className="grid list-decimal gap-1 pl-5">
+          <li>打开社区的“红包”小程序，点“启动应用”。</li>
+          {activityId === null ? (
+            <li>滑到最下面，“红包广场有新红包时通知你”右边点“增加 1 条”。</li>
+          ) : (
+            <li>在这个红包下面点“开放时通知我”。</li>
+          )}
+          <li>社区弹窗问你时，点同意。</li>
+        </ol>
+        <p>加好以后，这里会自动预留。</p>
         {mine && mine.free > usable && (
           <p>
             你可用的 {formatCount(mine.free)}{" "}

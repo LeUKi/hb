@@ -2565,6 +2565,7 @@ test.describe("红包页", () => {
             fit: Math.max(0, fit - Number(watching)),
           },
           ...(wanted && !watching ? { short: 1 } : {}),
+          ...(wanted ? {} : { released: 1 }),
         } satisfies OpeningWatchView,
       });
     });

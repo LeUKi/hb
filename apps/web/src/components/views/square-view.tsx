@@ -1,9 +1,7 @@
 import { formatCount, MINI_PERMIT_MAX } from "@hb/contracts";
 import { Bell, BellRing } from "lucide-react";
-import { motion } from "motion/react";
 import { useEffect } from "react";
 import { cn } from "../../lib/cn";
-import { durations, ease, useReducedMotionPref } from "../../lib/motion";
 import {
   useSetSquareWatch,
   useSquareWatch,
@@ -21,7 +19,7 @@ import { HongbaoCard } from "../hongbao/hongbao-card";
 import { WatchResult } from "../hongbao/watch-result";
 import { useOmniboxController } from "../omnibox/use-omnibox-controller";
 import { LazyListEnd, useQueryLazyList } from "../page/lazy-list";
-import { EmptyNote, Page, PageHeader } from "../page/page";
+import { Callout, EmptyNote, Page, PageHeader } from "../page/page";
 import {
   Bone,
   PageLoad,
@@ -35,7 +33,7 @@ import { useWindowInfo } from "../shell/window-info";
 import { Button } from "../ui/button";
 import { Segmented } from "../ui/field";
 import { RollingNumber } from "../ui/morph-label";
-import { Reveal, RevealInline, Swap } from "../ui/reveal";
+import { Reveal, Swap } from "../ui/reveal";
 import { radius } from "../ui/squircle";
 
 const filters: readonly SquareFilter[] = ["all", "upcoming", "active", "ended"];
@@ -199,7 +197,8 @@ function CardsSkeleton() {
 /**
  * 有新红包时通知我 (docs/notification-design.md §3.1): 微通知 set aside for
  * the 广场, one used by each new 红包 here, until they run out. How many
- * wait is for everyone; the button for whoever is signed in.
+ * wait is for everyone, a plain line to a guest; the 提示条 with the
+ * buttons is for whoever is signed in.
  */
 function SquareWatch() {
   // Read again on coming back: new 红包 use them up meanwhile.
@@ -211,82 +210,83 @@ function SquareWatch() {
   const busy = save.isPending ? save.variables : null;
   const set = (count: number | "more") => busy === null && save.mutate(count);
   const off = busy !== null || undefined;
-  const reduced = useReducedMotionPref();
-  // A tap answers in place: its words say it is on its way, then the button
-  // and the sentence cross-fade, the count (raised by the same tap) grows in
-  // and slides to where the new control ends, and what came of it opens on
-  // its own line, as on the 红包 page.
+  const count = (
+    <p className="text-ink-3 tabular-nums">
+      <RollingNumber value={formatCount(waiting)} /> {watchWords.waiting}
+    </p>
+  );
+  // A tap answers in place: its words say it is on its way, then the
+  // sentence and the buttons cross-fade; the count, raised by the same tap,
+  // rolls where it stands, and what came of it opens on a line under it.
   return (
     <Reveal show={mine !== null || waiting > 0}>
-      <div className="flex flex-col gap-1 px-1">
-        <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
-          {mine && (
+      {mine ? (
+        <Callout
+          icon={mine.watching ? BellRing : Bell}
+          title={
+            <Swap id={mine.watching ? "on" : "off"}>
+              {!mine.watching
+                ? watchWords.squareOff
+                : reserved
+                  ? watchWords.squareOn(reserved)
+                  : watchWords.squareOnce}
+            </Swap>
+          }
+          action={
             <Swap id={mine.watching ? "on" : "off"}>
               {mine.watching ? (
-                <span className="flex flex-wrap items-center gap-x-1 gap-y-1.5">
-                  <span className="inline-flex items-center gap-1.5 text-sm text-ink tabular-nums">
-                    <BellRing
-                      aria-hidden="true"
-                      className="size-4 shrink-0 text-gold-ink"
-                    />
-                    {reserved
-                      ? watchWords.squareOn(reserved)
-                      : watchWords.squareOnce}
-                  </span>
-                  {/* Together, on a line of their own on a phone. */}
-                  <span className="flex items-center">
-                    {reserved > 0 && reserved < MINI_PERMIT_MAX && (
-                      <Button
-                        size="xs"
-                        variant="ghost"
-                        aria-disabled={off}
-                        onClick={() => set("more")}
-                      >
-                        {busy === "more"
-                          ? watchWords.saving
-                          : watchWords.squareMore}
-                      </Button>
-                    )}
+                <span className="flex flex-wrap items-center gap-2">
+                  {reserved > 0 && reserved < MINI_PERMIT_MAX && (
                     <Button
-                      size="xs"
-                      variant="ghost"
+                      size="sm"
+                      variant="secondary"
                       aria-disabled={off}
-                      onClick={() => set(0)}
+                      onClick={() => set("more")}
                     >
-                      {busy === 0
-                        ? watchWords.releasing
-                        : reserved
-                          ? watchWords.release
-                          : watchWords.cancel}
+                      {busy === "more"
+                        ? watchWords.saving
+                        : watchWords.squareMore}
                     </Button>
-                  </span>
+                  )}
+                  <Button
+                    size="sm"
+                    variant="quiet"
+                    aria-disabled={off}
+                    onClick={() => set(0)}
+                  >
+                    {busy === 0
+                      ? watchWords.releasing
+                      : reserved
+                        ? watchWords.release
+                        : watchWords.cancel}
+                  </Button>
                 </span>
               ) : (
                 <Button
                   size="sm"
-                  variant="quiet"
+                  variant="secondary"
                   aria-disabled={off}
                   onClick={() => set(1)}
                 >
-                  <Bell aria-hidden="true" />
                   {busy === null ? watchWords.square : watchWords.saving}
                 </Button>
               )}
             </Swap>
-          )}
-          <RevealInline show={waiting > 0}>
-            <motion.span
-              layout={reduced ? false : "position"}
-              transition={{ duration: durations.slide, ease }}
-              className="text-sm whitespace-nowrap text-ink-3 tabular-nums"
-            >
-              <RollingNumber value={formatCount(waiting)} />{" "}
-              {watchWords.waiting}
-            </motion.span>
-          </RevealInline>
-        </div>
-        <WatchResult save={save} off={save.variables === 0} />
-      </div>
+          }
+        >
+          {/* A column, as Reveal needs. */}
+          <div className="flex flex-col">
+            <Reveal show={waiting > 0}>{count}</Reveal>
+            <WatchResult
+              save={save}
+              off={save.variables === 0}
+              on={mine.watching}
+            />
+          </div>
+        </Callout>
+      ) : (
+        <div className="px-1 text-sm">{count}</div>
+      )}
     </Reveal>
   );
 }

@@ -95,7 +95,7 @@ function OpeningWatch({ activityId }: { activityId: string }) {
         <Swap id={mine?.watching ? "on" : "off"} className="w-full">
           <div className="flex justify-center">
             {mine?.watching ? (
-              <span className="flex items-center gap-1">
+              <span className="flex items-center gap-2">
                 <span className="inline-flex items-center gap-1.5 text-sm text-ink-2">
                   <BellRing
                     aria-hidden="true"
@@ -107,7 +107,7 @@ function OpeningWatch({ activityId }: { activityId: string }) {
                 </span>
                 <Button
                   size="xs"
-                  variant="ghost"
+                  variant="quiet"
                   aria-disabled={save.isPending || undefined}
                   onClick={() => !save.isPending && save.mutate(false)}
                 >
@@ -131,7 +131,11 @@ function OpeningWatch({ activityId }: { activityId: string }) {
             )}
           </div>
         </Swap>
-        <WatchResult save={save} off={save.variables === false} />
+        <WatchResult
+          save={save}
+          off={save.variables === false}
+          on={mine?.watching}
+        />
       </div>
     </Reveal>
   );
