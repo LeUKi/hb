@@ -189,6 +189,7 @@ export const LIMITS: Readonly<{
   others: number;
   wakeOthers: number;
   wakeMessageCharacters: number;
+  wakes: number;
   wakeBytes: number;
   notices: number;
   inputCharacters: number;
