@@ -342,6 +342,130 @@ test("红包广场：有新红包时通知我预留微通知，不够时引导�
   await expect(said).toBeHidden();
 });
 
+test("私信通知：给红包广场预留微通知和广场页一样，能加、能取消，加到 20 条说明原因", async ({
+  page,
+}) => {
+  await mockSession(page, viewer);
+  // As the server counts them.
+  let free = 1;
+  let reserved = 0;
+  let closed = false;
+  let down = false;
+  const settings = (): NoticeSettingsView => ({
+    availability: "ok",
+    switches: Object.fromEntries(
+      NOTICE_CATEGORIES.map((category) => [category, true]),
+    ) as Record<NoticeCategory, boolean>,
+    groups: { judge: false, points: false },
+    recent: [],
+    mini: {
+      ready: free + reserved,
+      free,
+      soonest: null,
+      reserved: reserved
+        ? [{ for: { kind: "square" }, count: reserved, title: null }]
+        : [],
+    },
+  });
+  await page.route("**/api/me/notifications", (route) =>
+    route.fulfill({ json: settings() }),
+  );
+  await page.route("**/api/me/notifications/release", (route) => {
+    const released = reserved;
+    free += reserved;
+    reserved = 0;
+    return route.fulfill({ json: { ...settings(), released } });
+  });
+  const asked: number[] = [];
+  let answer = gate();
+  answer.open();
+  await page.route("**/api/square/watch", async (route) => {
+    let short = 0;
+    if (route.request().method() === "PUT") {
+      await answer.passed;
+      if (down) return route.fulfill({ status: 503, json: { error: {} } });
+      const wanted = (route.request().postDataJSON() as { reserved: number })
+        .reserved;
+      asked.push(wanted);
+      short = Math.max(0, wanted - reserved - free);
+      if (!short) {
+        free -= wanted - reserved;
+        reserved = wanted;
+      }
+    }
+    return route.fulfill({
+      json: {
+        squareWatch: closed ? null : { watching: reserved > 0, reserved, free },
+        waiting: 0,
+        ...(short ? { short } : {}),
+      } satisfies SquareWatchView,
+    });
+  });
+  await openApp(page, "/notifications");
+  const row = page
+    .getByRole("listitem")
+    .filter({ hasText: "红包广场有新红包" });
+  const first = row.getByRole("button", { name: "有新红包时通知我" });
+  const more = row.getByRole("button", { name: "再加 1 条" });
+  const release = row.getByRole("button", { name: "取消预留" });
+  // None set aside yet: the row is there to begin with.
+  await expect(first).toBeVisible();
+  await expect(release).toHaveCount(0);
+  answer = gate();
+  await first.click();
+  const saving = row.getByRole("button", { name: "正在预留…" });
+  await expect(saving).toHaveAttribute("aria-disabled", "true");
+  await saving.click({ force: true });
+  answer.open();
+  await expect(more).toBeVisible();
+  await expect(row).toContainText("1 条");
+  await expect(release).toBeVisible();
+  expect(asked).toEqual([1]);
+
+  // None to spare: the way to add one, and with it there it is set.
+  await more.click();
+  const dialog = page.getByRole("dialog", { name: "还差 1 条微通知" });
+  await expect(dialog).toBeVisible();
+  free = 1;
+  await page.evaluate(() => window.dispatchEvent(new Event("focus")));
+  await expect(dialog).toBeHidden();
+  await expect(row.getByText("2 条", { exact: true })).toBeVisible();
+  expect(asked).toEqual([1, 2, 2]);
+
+  free = 1;
+  down = true;
+  await more.click();
+  await expect(page.getByText("没有保存，请稍后再试。")).toBeVisible();
+  down = false;
+
+  // As many as there can be: why there is no 再加 1 条.
+  reserved = 19;
+  await page.evaluate(() => window.dispatchEvent(new Event("focus")));
+  await expect(row.getByText("19 条", { exact: true })).toBeVisible();
+  await expect(page.getByText("没有保存，请稍后再试。")).toBeHidden();
+  await more.click();
+  await expect(
+    row.getByText("最多预留 20 条，用掉一些后才能再加。"),
+  ).toBeVisible();
+  await expect(more).toBeHidden();
+
+  // 取消预留 is gone; the keyboard is on the button that sets it again.
+  await release.click();
+  await expect(page.getByText("已取消，20 条恢复可用")).toBeVisible();
+  await expect(first).toBeFocused();
+  await expect(release).toBeHidden();
+
+  // Not open: what is set aside can be called off, and that is all.
+  closed = true;
+  reserved = 2;
+  await page.evaluate(() => window.dispatchEvent(new Event("focus")));
+  await expect(release).toBeVisible();
+  await expect(more).toBeHidden();
+  reserved = 0;
+  await page.evaluate(() => window.dispatchEvent(new Event("focus")));
+  await expect(row).toHaveCount(0);
+});
+
 test("社区小程序的设置：公告没填好会说明；别处刚改过时，没动过的跟着最新的，自己改的还在", async ({
   page,
 }) => {

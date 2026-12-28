@@ -1,6 +1,7 @@
 import {
   formatCount,
   forumMiniNoticeUrl,
+  MINI_SQUARE_MAX,
   type MiniPool,
   NOTICE_GROUPS,
   NOTICE_SWITCHES,
@@ -11,11 +12,14 @@ import {
 import { ArrowUpRight, Info } from "lucide-react";
 import { AnimatePresence } from "motion/react";
 import { useEffect, useRef, useState } from "react";
+import { cn } from "../../lib/cn";
 import { focusLost } from "../../lib/focus";
 import {
   useNoticeSettings,
   useReleaseNotices,
   useSetNoticeSwitch,
+  useSetSquareWatch,
+  useSquareWatch,
   watchWords,
 } from "../../lib/notices";
 import { agoLabel, clockLabel, fullTime } from "../../lib/roster-time";
@@ -34,7 +38,7 @@ import { Button } from "../ui/button";
 import { ButtonLink } from "../ui/button-link";
 import { Switch } from "../ui/field";
 import { MorphLabel } from "../ui/morph-label";
-import { ListItem, Reveal } from "../ui/reveal";
+import { ListItem, Reveal, RevealInline } from "../ui/reveal";
 import { StatusChip } from "../ui/status-chip";
 
 /**
@@ -46,7 +50,13 @@ export function NotificationsView() {
   const settings = useNoticeSettings();
   return (
     <PageLoad load={queryLoad(settings)}>
-      {settings.data && <Notifications view={settings.data} />}
+      {settings.data && (
+        <Notifications
+          view={settings.data}
+          // The one asked for as it was saved will do.
+          onChanged={() => settings.refetch({ cancelRefetch: false })}
+        />
+      )}
     </PageLoad>
   );
 }
@@ -59,15 +69,55 @@ function reservedName({ for: what, title }: MiniPool["reserved"][number]) {
 }
 
 /** 微通知 (§3.1): how many, and each thing some are set aside for. */
-function Pool({ pool }: { pool: MiniPool }) {
+function Pool({
+  pool,
+  onChanged,
+}: {
+  pool: MiniPool;
+  /** Read again, what was just set aside counted in. */
+  onChanged: () => Promise<unknown>;
+}) {
   const release = useReleaseNotices();
-  const reserved = pool.reserved ?? [];
-  // A row goes with its 取消预留: the keyboard moves on to the way to add.
+  // 红包广场 is there to be added to as on /square, with none set aside too;
+  // null: not for this viewer, and what is set aside can only be called off.
+  const watch = useSquareWatch(true, "back").data?.squareWatch ?? null;
+  const save = useSetSquareWatch();
+  const kept =
+    pool.reserved?.find(({ for: what }) => what.kind === "square")?.count ?? 0;
+  // Set before 微通知, it is told once as it is.
+  const once = watch?.watching && !watch.reserved;
+  const reserved: MiniPool["reserved"] = [
+    ...(watch && !once && !kept
+      ? [{ for: { kind: "square" as const }, count: 0, title: null }]
+      : []),
+    ...(pool.reserved ?? []),
+  ];
+  // Until the counts here have it too.
+  const [adding, setAdding] = useState(false);
+  const busy = release.isPending || adding;
+  const addSquare = async () => {
+    if (busy) return;
+    release.reset();
+    setAdding(true);
+    try {
+      await save.mutateAsync(kept ? "more" : 1);
+      await onChanged();
+    } catch {
+      // Said under the rows.
+    } finally {
+      setAdding(false);
+    }
+  };
+  // A row goes with its 取消预留, or that button alone: the keyboard moves on
+  // to the way to add.
   const add = useRef<HTMLAnchorElement>(null);
+  const more = useRef<HTMLButtonElement>(null);
   const answered = release.data;
+  const square = release.variables?.kind === "square";
   useEffect(() => {
-    if (answered && focusLost()) add.current?.focus({ preventScroll: true });
-  }, [answered]);
+    if (answered && focusLost())
+      ((square && more.current) || add.current)?.focus({ preventScroll: true });
+  }, [answered, square]);
   return (
     <PageSection
       title="微通知"
@@ -104,28 +154,75 @@ function Pool({ pool }: { pool: MiniPool }) {
             <AnimatePresence initial={false}>
               {reserved.map((item) => (
                 <ListItem key={JSON.stringify(item.for)}>
-                  <div className="flex min-h-9 items-center gap-3">
+                  <div
+                    className={cn(
+                      "flex min-h-9 items-center gap-x-3",
+                      // Its two buttons go under the words on a phone.
+                      item.for.kind === "square" &&
+                        "flex-wrap gap-y-1.5 py-1 @wide/window:py-0",
+                    )}
+                  >
                     <span className="min-w-0 flex-1 text-sm text-ink [overflow-wrap:anywhere]">
                       {reservedName(item)}
                     </span>
-                    <span className="shrink-0 text-sm text-ink-2 tabular-nums">
-                      {formatCount(item.count)} 条
-                    </span>
-                    <Button
-                      size="xs"
-                      variant="quiet"
-                      aria-disabled={release.isPending || undefined}
-                      onClick={() =>
-                        !release.isPending && release.mutate(item.for)
-                      }
+                    {item.count > 0 && (
+                      <span className="shrink-0 text-sm text-ink-2 tabular-nums">
+                        {formatCount(item.count)} 条
+                      </span>
+                    )}
+                    <span
+                      className={cn(
+                        "flex shrink-0 items-center gap-2",
+                        item.for.kind === "square" &&
+                          watch &&
+                          "basis-full @wide/window:basis-auto",
+                      )}
                     >
-                      {release.isPending &&
-                      JSON.stringify(release.variables) ===
-                        JSON.stringify(item.for)
-                        ? watchWords.releasing
-                        : watchWords.release}
-                    </Button>
+                      {item.for.kind === "square" && watch && (
+                        <RevealInline show={kept < MINI_SQUARE_MAX}>
+                          <Button
+                            ref={more}
+                            size="xs"
+                            variant="secondary"
+                            aria-disabled={busy || undefined}
+                            onClick={() => void addSquare()}
+                          >
+                            {adding
+                              ? watchWords.saving
+                              : kept
+                                ? watchWords.squareMore
+                                : watchWords.square}
+                          </Button>
+                        </RevealInline>
+                      )}
+                      <RevealInline show={item.count > 0}>
+                        <Button
+                          size="xs"
+                          variant="quiet"
+                          aria-disabled={busy || undefined}
+                          onClick={() => {
+                            if (busy) return;
+                            save.reset();
+                            release.mutate(item.for);
+                          }}
+                        >
+                          {release.isPending &&
+                          JSON.stringify(release.variables) ===
+                            JSON.stringify(item.for)
+                            ? watchWords.releasing
+                            : watchWords.release}
+                        </Button>
+                      </RevealInline>
+                    </span>
                   </div>
+                  {item.for.kind === "square" && watch && (
+                    // Why 再加 1 条 is not there.
+                    <Reveal show={kept >= MINI_SQUARE_MAX}>
+                      <p className="pb-1 text-xs text-ink-3">
+                        {watchWords.squareMost}
+                      </p>
+                    </Reveal>
+                  )}
                 </ListItem>
               ))}
             </AnimatePresence>
@@ -137,12 +234,19 @@ function Pool({ pool }: { pool: MiniPool }) {
           </p>
         </Reveal>
         <WatchResult save={release} off />
+        <WatchResult save={save} off={false} now={kept} />
       </Panel>
     </PageSection>
   );
 }
 
-function Notifications({ view }: { view: NoticeSettingsView }) {
+function Notifications({
+  view,
+  onChanged,
+}: {
+  view: NoticeSettingsView;
+  onChanged: () => Promise<unknown>;
+}) {
   const save = useSetNoticeSwitch();
   // Each switch keeps word of its own: one pressed after it says nothing
   // of whether this one was saved.
@@ -186,7 +290,7 @@ function Notifications({ view }: { view: NoticeSettingsView }) {
           本站还没有你的隐私邮箱，在网站上用 LINUX DO 登录一次就有了。
         </Callout>
       )}
-      {view.mini && <Pool pool={view.mini} />}
+      {view.mini && <Pool pool={view.mini} onChanged={onChanged} />}
       {view.availability !== "owner" &&
         NOTICE_GROUPS.filter((group) => shown(group.id)).map((group) => (
           <PageSection key={group.id} title={group.title}>
