@@ -1434,7 +1434,12 @@ test.describe("点开", () => {
       }),
     );
     await openApp(page, "/square");
-    // The travelling red as last drawn, and every width the cover had.
+    // Until the loader has left, the 附带网页's window waits for it.
+    await page.waitForFunction(
+      () => (window as unknown as { hbBoot?: { gone?: boolean } }).hbBoot?.gone,
+    );
+    // The travelling red as last drawn, from the window's left edge (which
+    // may still move when it lands), and every width the cover had.
     await page.evaluate(() => {
       const seen = { left: 0, width: 0, covers: [] as number[] };
       (window as unknown as { hbSeen: typeof seen }).hbSeen = seen;
@@ -1442,7 +1447,12 @@ test.describe("点开", () => {
         const red = document
           .querySelector(".hb-flight-window")
           ?.getBoundingClientRect();
-        if (red) Object.assign(seen, { left: red.left, width: red.width });
+        const window = document.querySelector(".app-window-frame");
+        if (red && window)
+          Object.assign(seen, {
+            left: red.left - window.getBoundingClientRect().left,
+            width: red.width,
+          });
         const cover = document.querySelector<HTMLElement>(
           "[data-hb-part='cover']",
         );
@@ -1474,13 +1484,21 @@ test.describe("点开", () => {
     await expect
       .poll(async () => (await boxOf(frame)).width)
       .toBeCloseTo(460, 0);
-    const cover = await boxOf(page.locator("[data-hb-part='cover']"));
+    // Where a part is in the window.
+    const inside = async (part: Locator) => {
+      const [box, window] = [await boxOf(part), await boxOf(frame)];
+      return { left: box.x - window.x, width: box.width };
+    };
+    const cover = await inside(page.locator("[data-hb-part='cover']"));
     const there = await seen();
     expect(cover.width).toBeCloseTo(460, 0);
-    expect(Math.abs(there.left - cover.x)).toBeLessThan(3);
+    expect(Math.abs(there.left - cover.left)).toBeLessThan(3);
     expect(Math.abs(there.width - cover.width)).toBeLessThan(3);
-    // Laid out once, for where the window is going.
-    expect(there.covers).toEqual([460]);
+    // Laid out for where the window is going, not at every step from 1200.
+    // (With few frames a second it is let go of just before the window is
+    // there, and has the last of the way with it.)
+    expect(there.covers[0]).toBe(460);
+    expect(Math.max(...there.covers)).toBeLessThan(600);
     // Away from the card, which grows a little under the pointer.
     await page.mouse.move(2, 2);
     await page.goBack();
@@ -1489,9 +1507,9 @@ test.describe("点开", () => {
     await expect
       .poll(async () => (await boxOf(frame)).width)
       .toBeCloseTo(1200, 0);
-    const card = await boxOf(its.locator(".hb-card-cover"));
+    const card = await inside(its.locator(".hb-card-cover"));
     const back = await seen();
-    expect(Math.abs(back.left - card.x)).toBeLessThan(3);
+    expect(Math.abs(back.left - card.left)).toBeLessThan(3);
     expect(Math.abs(back.width - card.width)).toBeLessThan(3);
   });
 

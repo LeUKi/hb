@@ -1063,7 +1063,8 @@ test.describe("附带网页", () => {
     await mock(page);
     await openApp(page, path);
     await page.locator("#page-button").click();
-    await expect.poll(() => frameWidth(page)).toBeCloseTo(460, 0);
+    // All the way there: what follows is measured from it.
+    await expect.poll(() => frameWidth(page)).toBe(460);
     const frame = page.locator("iframe[title='puzzle.example.com 的网页']");
     await expect(
       page
