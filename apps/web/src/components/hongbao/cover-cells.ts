@@ -20,7 +20,7 @@ export type CoverCell = {
   unit?: string;
   full?: string;
   note?: string;
-  /** The end of the note that only wide windows have room for. */
+  /** The note in full, where only wide windows have room for it. */
   noteWide?: string;
   bar?: { share: number; label: string };
   steps?: number;
@@ -149,14 +149,15 @@ function quantityCell(
 
 /**
  * "截止 18:47", "开奖 明天 20:00", "截止 10月17日 02:02". A date further
- * than a day away keeps its clock for wide windows only: a phone's third
- * of the cover fits "截止 10月17日", and the countdown above has the rest.
+ * than a day away has its clock, and the year when not this one, in wide
+ * windows only: a phone's third of the cover fits "截止 10月17日", and the
+ * countdown above has the rest.
  */
 function momentNote(word: string, at: number) {
   const label = clockLabel(at);
-  const far = label.match(/^(\d+月\d+日)( \d\d:\d\d)$/);
-  return far
-    ? { note: `${word} ${far[1]}`, noteWide: far[2] }
+  const day = label.match(/^(?:\d+年)?(\d+月\d+日) \d\d:\d\d$/)?.[1];
+  return day
+    ? { note: `${word} ${day}`, noteWide: `${word} ${label}` }
     : { note: `${word} ${label}` };
 }
 

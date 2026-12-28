@@ -666,6 +666,32 @@ test.describe("代码判定红包", () => {
     await expect(challengers.nth(1)).toContainText("3 分钟前");
   });
 
+  test("截止在明年：手机上写月和日，不被切掉；宽的窗口连年份和几点都写", async ({
+    page,
+  }) => {
+    await mockSession(page, null);
+    const state = await mockCodeHongbao(page);
+    const year = new Date().getFullYear() + 1;
+    state.activity = {
+      ...state.activity,
+      deadlineAt: new Date(year, 11, 24, 23, 43).toISOString(),
+    };
+    await openApp(page, path);
+    const note = thirdRows(page).nth(2);
+    const reads = (text: string) =>
+      expect(note).toHaveText(text, { useInnerText: true });
+    await reads(`截止 ${year}年12月24日 23:43`);
+    for (const width of [390, 360, 320]) {
+      await page.setViewportSize({ width, height: 844 });
+      await reads("截止 12月24日");
+      await expect
+        .poll(() =>
+          note.evaluate((node) => node.scrollWidth <= node.clientWidth),
+        )
+        .toBe(true);
+    }
+  });
+
   test("登录后：已判定次数随推送的 judged 变化，不重读公开数据", async ({
     page,
   }) => {

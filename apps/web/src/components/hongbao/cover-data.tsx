@@ -159,9 +159,11 @@ function DataCell({
               <Steps filled={cell.steps} />
             ) : (
               <>
-                {cell.note}
+                <span className={cn(cell.noteWide && "@wide/window:hidden")}>
+                  {cell.note}
+                </span>
                 {cell.noteWide && (
-                  <span className="hidden whitespace-pre @wide/window:inline">
+                  <span className="hidden @wide/window:inline">
                     {cell.noteWide}
                   </span>
                 )}
