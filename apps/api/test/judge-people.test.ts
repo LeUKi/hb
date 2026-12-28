@@ -153,6 +153,26 @@ describe("参与名单 (hb.people)", () => {
       expect((await people(opened.id, after)).status, after).toBe(400);
   });
 
+  it("says which of them sent the 红包, once they take part", async () => {
+    const saved = await draft();
+    const opened = await openActivity(
+      bindings,
+      saved.id,
+      author.id,
+      saved.version,
+    );
+    const player = await actor();
+    await submit(opened.id, player);
+    expect((await people(opened.id)).body.items).toEqual([
+      expect.not.objectContaining({ sender: expect.anything() }),
+    ]);
+    await submit(opened.id, author);
+    expect((await people(opened.id)).body.items).toMatchObject([
+      { id: Number(player.externalId) },
+      { id: Number(author.externalId), sender: true },
+    ]);
+  });
+
   it("reads first judgments only, off their own index", async () => {
     const plan = await env.DB.prepare(
       `EXPLAIN QUERY PLAN SELECT j.sequence FROM code_judgments j INDEXED BY code_judgments_first_idx

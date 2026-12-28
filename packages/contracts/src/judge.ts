@@ -782,6 +782,8 @@ export type JudgeRosterPerson = {
   id: number;
   name: string;
   avatar: string | null;
+  /** Who sent the 红包, taking part in it. */
+  sender?: true;
 };
 export type JudgePeoplePage = {
   items: JudgeRosterPerson[];

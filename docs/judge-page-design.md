@@ -307,7 +307,7 @@ return {
 | `hb.on(名字, fn)` | `view`（公开数据变了）、`hongbao`（红包公开信息变了）、`announce`（新的一条动态 `{ n, at, user: { name, avatar }, text }`，几条同时来时从旧到新一条一条给）；返回取消订阅的函数 |
 | `hb.submit(input)` | 判定了：`{ judged: true, claimed: true, amount: "0.30", unit: "LDC", reply }` 或 `{ judged: true, claimed: false, reply }`（`reply` 是判定器的回复，没有就不带）；没判定：`{ judged: false, reason, seconds?, message? }` |
 | `hb.mine(next?)` | 自己的提交，新的在前，一次 20 条：`{ total, items: [{ n, at, input, claimed, amount?, reply? }], next }`，再读传 `next`；没登录时 null；不是代码判定红包时是空的（`total` 为 0，2026-10-30 补：原来会报错） |
-| `hb.people()` | 所有判定过的人 `[{ id, name, avatar }]`，按第一次被判定的先后（[judge-wake-design](judge-wake-design.md) §6，2026-12-28 起）；没登录也有，不是代码判定红包时是 `[]` |
+| `hb.people()` | 所有判定过的人 `[{ id, name, avatar }]`，按第一次被判定的先后（[judge-wake-design](judge-wake-design.md) §6，2026-12-28 起）；是发红包的人时有 `sender: true`；没登录也有，不是代码判定红包时是 `[]` |
 
 **没判定的原因**（`reason`）：
 

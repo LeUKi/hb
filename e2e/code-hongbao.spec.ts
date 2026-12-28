@@ -4958,7 +4958,7 @@ test.describe("附带网页 SDK（judge-page §3、§11.8）", () => {
     await mockGame(page, null);
     const people = [
       { id: 1, name: "先来的", avatar: "https://cdn.ldstatic.com/a.png" },
-      { id: 22, name: "第二位", avatar: null },
+      { id: 22, name: "第二位", avatar: null, sender: true as const },
       { id: 333, name: "第三位", avatar: null },
     ];
     const asked: (string | null)[] = [];

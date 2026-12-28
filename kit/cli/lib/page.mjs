@@ -622,13 +622,17 @@ async function openGame({ sandbox, plan, params, hostUrl, cooldown, print }) {
     };
   };
 
-  /** hb.people(): everyone judged here, by when they first were. */
+  /**
+   * hb.people(): everyone judged here, by when they first were. The sender
+   * takes part by being named so (AUTHOR) in simulate.json.
+   */
   game.people = () => {
     const judged = game.judgments.filter((item) => item.input !== undefined);
     return [...new Set(judged.map((item) => item.who))].map((who) => ({
       id: personId(who),
       name: who,
       avatar: avatarOf(who),
+      ...(who === AUTHOR ? { sender: true } : {}),
     }));
   };
 

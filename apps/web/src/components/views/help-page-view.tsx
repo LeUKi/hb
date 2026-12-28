@@ -173,7 +173,7 @@ const aiPrompt = (
    - await hb.fill(text) 把内容填进这个红包的指令框，不提交，所有红包都能用。
    - 代码判定红包才能用 await hb.submit(input)：替看的人提交一次，同一个红包第一次会先问他。
    - await hb.me()、hb.myView()、hb.mine(next) 是看的人自己的情况、判定器写给他的数据和他的记录；hb.now() 是校准过的时间；hb.login() 要在他点了按钮时调用。
-   - await hb.people() 是所有判定过的人 [{ id, name, avatar }]，按第一次被判定的先后，id 是 LINUX DO 数字 ID；选人、画座位用它。hb.on("hongbao") 收到新的 judged 时再调一次就有新来的人。
+   - await hb.people() 是所有判定过的人 [{ id, name, avatar }]，按第一次被判定的先后，id 是 LINUX DO 数字 ID；发红包的人自己参加了时，他那一项有 sender: true（没参加也能从 hongbao.sender 拿到他的昵称和头像）；选人、画座位用它。hb.on("hongbao") 收到新的 judged 时再调一次就有新来的人。
    - hb.me() 的 why 或 hb.submit() 的 reason 是 paused 时，红包暂停领取：判定器连续出错，或者红包作者的 LDC 商户余额不足；余额不足时 hb.submit() 带的 message 是原因，照着显示。
    - await hb.identity({ nonce }) 拿一个红包站签名的身份令牌，见第 8 条。
    - await hb.share({ text }) 在看的人点了按钮时请红包页弹出分享窗口：text 是一行字（最多 60 个字），放在分享内容的第一行。链接后面的 ?p= 由判定器定：它给这个人写 player.param（1–64 个字母、数字、- 或 _），他用红包页的「分享」或 hb.share() 分享时链接都带上 ?p=<param>；别人从这个链接打开、提交时，判定器从 submission.param 读到。分不分享由看的人自己定；没弹出时 reason 是 away、busy。

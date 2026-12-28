@@ -307,6 +307,11 @@ export interface HbPerson {
   name: string;
   /** 头像地址；没有头像时 null */
   avatar: string | null;
+  /**
+   * 他就是发这个红包的人（自己也参加了）；别人没有这个键。他没参加时不在名单里，
+   * 昵称和头像看 hongbao.sender，一直都有
+   */
+  sender?: true;
 }
 
 export interface Hb {

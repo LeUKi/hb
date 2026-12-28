@@ -120,7 +120,7 @@ export function wake({ state, params, now, hongbao, players }, tools) {
 
 ## 6 参与名单
 
-`hb.people()`：所有判定过的人，按第一次被判定的先后，`{ id, name, avatar }[]`，`id` 同 `submission.user.id`。接口 `GET /activities/:id/people?after=<cursor>`，一页 500 个，`cursor` 是他第一次判定的序号，顺序不会变，所以网页桥只补后面新来的。本来就是公开的（红包页的“参与”）。
+`hb.people()`：所有判定过的人，按第一次被判定的先后，`{ id, name, avatar }[]`，`id` 同 `submission.user.id`；红包作者自己参加了时，他那一项有 `sender: true`（他没参加时，昵称和头像在 `hongbao.sender` 里，一直都有）。接口 `GET /activities/:id/people?after=<cursor>`，一页 500 个，`cursor` 是他第一次判定的序号，顺序不会变，所以网页桥只补后面新来的。本来就是公开的（红包页的“参与”）。
 
 ## 7 参数表单：时间和卡片
 

@@ -39,17 +39,19 @@ export async function judgedPeople(
     activityNotFound();
   const { results } = await env.DB.prepare(
     `SELECT j.sequence, u.external_id AS externalId,
-        COALESCE(NULLIF(u.display_name, ''), u.username) AS name, u.avatar_url AS avatar
+        COALESCE(NULLIF(u.display_name, ''), u.username) AS name, u.avatar_url AS avatar,
+        j.user_id = ? AS sender
       FROM code_judgments j INDEXED BY code_judgments_first_idx JOIN users u ON u.id = j.user_id
       WHERE j.activity_id = ? AND j.attempt = 0 AND j.sequence > ?
       ORDER BY j.sequence LIMIT ?`,
   )
-    .bind(activityId, after, size + 1)
+    .bind(activity.authorId, activityId, after, size + 1)
     .all<{
       sequence: number;
       externalId: string;
       name: string;
       avatar: string | null;
+      sender: number;
     }>();
   const rows = results.slice(0, size);
   return {
@@ -57,6 +59,7 @@ export async function judgedPeople(
       id: Number(row.externalId),
       name: givenName(row.name),
       avatar: row.avatar,
+      ...(row.sender === 1 ? { sender: true as const } : {}),
     })),
     cursor: rows.at(-1)?.sequence ?? after,
     more: results.length > rows.length,
