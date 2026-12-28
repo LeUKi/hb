@@ -53,6 +53,7 @@ import {
 import { judgeBatch, type QueuedJudgment } from "./batch";
 import { poolLeft } from "./ledger";
 import { judgedParams } from "./params";
+import { FAILURES_TO_PAUSE, pausedByWake } from "./pause";
 import {
   JUDGE_WAIT_MS,
   NETWORK_WAIT_MS,
@@ -71,8 +72,6 @@ import { usageStatement } from "./usage";
 
 type CodeClaim = Extract<ClaimActivityInput, { participationMode: "code" }>;
 
-/** Failures in a row that pause claims (§3). */
-export const FAILURES_TO_PAUSE = 5;
 /** A 联网 红包's claims waiting at once, the one judged too (§9.3). */
 const NETWORK_WAITING = 3;
 export const SANDBOXES = 4;
@@ -273,12 +272,12 @@ export const failed = () =>
   );
 /** Why it takes none. A 到点执行 pauses it at once (judge-wake §2.4). */
 export const paused = (
-  row?: Pick<JudgeRow, "failuresInRow" | "stoppedAt"> | null,
+  row?: Pick<JudgeRow, "failuresInRow" | "pausedAt" | "stoppedAt"> | null,
 ) =>
   new ActivityError(
     409,
     "CODE_PAUSED",
-    row && row.stoppedAt === null && row.failuresInRow < FAILURES_TO_PAUSE
+    row && row.stoppedAt === null && pausedByWake(row)
       ? "判定器到点执行时出错，暂停领取。"
       : "判定器连续出错，暂停领取。",
   );

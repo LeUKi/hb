@@ -707,8 +707,12 @@ export type PublicJudge = {
   unclaimed?: string;
   /** Protocol 5: it has ended and is settling everyone (结算中). */
   settling?: true;
-  /** The code failed five judgments running: claims wait. */
+  /**
+   * Its code failed, so claims wait, and do not start again: five judgments
+   * running, or (pausedByWake) one 到点执行 (docs/judge-wake-design.md §2.4).
+   */
   paused?: true;
+  pausedByWake?: true;
   /** 站长 stopped it. */
   stopped?: true;
   /** Once it is over: the code and the seed, to check the fingerprints. */
@@ -1178,7 +1182,7 @@ export type HongbaoInfo =
   | {
       id: string;
       status: "active" | "ended";
-      /** The code failed five judgments running: claims wait. */
+      /** Its code failed (five judgments running, or a 到点执行): claims wait. */
       paused: boolean;
       /** Its sender's LINUX DO id. */
       sender: string;

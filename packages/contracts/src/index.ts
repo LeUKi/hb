@@ -1151,10 +1151,12 @@ export type ActivitySummary = {
   /** As PublicActivity's: running, and its claims wait for its merchant. */
   fundsPaused?: { stopAt: string | null };
   /**
-   * Running, and its claims wait for another reason: its code failed five
-   * times running, or its 三方积分 is paused or gone.
+   * Running, and its claims wait for another reason: its code failed, or
+   * its 三方积分 is paused or gone.
    */
   claimsPaused?: "judge" | "points";
+  /** "judge": one 到点执行 did, not five judgments running (judge-wake §2.4). */
+  claimsPausedByWake?: true;
   /**
    * Payments of its claims that are held up (no balance, the day's limit, a
    * refused 密钥, or over ten minutes old), for 我发的; absent when none.
@@ -1181,8 +1183,12 @@ export type ManagedActivity = ActivitySummary & {
   openingBlockedReason?: LdcOpeningBlockedReason;
   /** 代码判定: this code and these tests passed its sender's 部署. */
   judgePassed?: boolean;
-  /** 代码判定: its code failed five times running; it may end early. */
+  /**
+   * 代码判定: its code failed, five judgments running or (ByWake) one
+   * 到点执行 (docs/judge-wake-design.md §2.4); it may end early.
+   */
   judgePaused?: true;
+  judgePausedByWake?: true;
   /**
    * 封票 and not over (docs/judge-wake-design.md §5). `held`: someone but
    * its sender was judged and its code runs, so it cannot be ended early.

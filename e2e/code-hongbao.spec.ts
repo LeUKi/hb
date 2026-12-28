@@ -1674,6 +1674,30 @@ test.describe("代码判定红包", () => {
     expect(state.submissions).toEqual([]);
   });
 
+  test("因为到点执行出错而暂停（judge-wake §2.4）：红包皮和作者工具都说是它，作者从“看原因”到判定记录的出错", async ({
+    page,
+  }) => {
+    await mockSession(page, author);
+    const state = await mockCodeHongbao(page);
+    state.judge = { ...state.judge, paused: true, pausedByWake: true };
+    await mockLive(page);
+    await mockSenderReads(page);
+    await openApp(page, path);
+    await expect(seal(page)).toHaveAccessibleName(
+      "判定器到点执行时出错，暂停领取",
+    );
+    const tools = page.locator("[data-hb-part=author]");
+    await expect(
+      tools.getByText("判定器到点执行时出错，已暂停领取"),
+    ).toBeVisible();
+    await expect(page.getByText(/判定器连续出错/)).toHaveCount(0);
+    await expect(tools.getByRole("link", { name: "提前结束" })).toBeVisible();
+    const why = tools.getByRole("link", { name: "看原因" });
+    await expect(why).toHaveAttribute("href", `${path}/📊?filter=failed`);
+    await why.click();
+    await expect(page).toHaveURL(/\?filter=failed$/);
+  });
+
   test("已结束（没参与）：冷灰的红包皮和印章；代码和种子公开，和开放时一致", async ({
     page,
   }) => {

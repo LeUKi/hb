@@ -222,6 +222,10 @@ test("a sent row's last line says what matters most", () => {
   expect(note({ claimsPaused: "judge" }).text).toBe(
     "判定器连续出错，已暂停领取",
   );
+  // One 到点执行 paused it (judge-wake-design.md §2.4).
+  expect(note({ claimsPaused: "judge", claimsPausedByWake: true }).text).toBe(
+    "判定器到点执行时出错，已暂停领取",
+  );
   expect(note({ claimsPaused: "points", points: stars }).text).toBe(
     "星尘公益站暂时无法发放，恢复后可以继续领取",
   );

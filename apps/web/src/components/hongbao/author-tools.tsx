@@ -44,6 +44,10 @@ const failureKinds = {
   memory: "内存超了",
 } as const;
 
+/** 判定记录's 出错: every failure and why. */
+const failedRecordsPath = (id: string) =>
+  `${senderPagePath(id, "stats")}?filter=failed`;
+
 /**
  * 出错记录 (07 §6): the latest three failures and whose submission each was,
  * how near the pause is while it runs, and the way to all of them in 判定记录
@@ -61,12 +65,12 @@ function CodeFailures({
   const failures = useCodeFailures(user?.id ?? "", activity.id, true).data;
   if (!failures || failures.items.length === 0) return null;
   const { failuresInRow, failuresToPause } = failures;
-  const all = `${senderPagePath(activity.id, "stats")}?filter=failed`;
+  const all = failedRecordsPath(activity.id);
   return (
     <Panel className="grid gap-2 p-4">
       <div className="flex flex-wrap items-baseline justify-between gap-x-3">
         <h3 className="text-sm font-medium text-ink">出错记录</h3>
-        {!ended && failuresInRow > 0 && (
+        {!ended && failuresInRow > 0 && !activity.judge?.pausedByWake && (
           <span className="text-xs text-ink-3 tabular-nums">
             {activity.judge?.paused
               ? `已连续出错 ${failuresInRow} 次`
@@ -401,7 +405,11 @@ export function AuthorTools({
         <Callout
           tone="warning"
           icon={PauseCircle}
-          title="判定器连续出错，已暂停领取"
+          title={
+            activity.judge.pausedByWake
+              ? "判定器到点执行时出错，已暂停领取"
+              : "判定器连续出错，已暂停领取"
+          }
         >
           <span className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1">
             <span>
@@ -409,19 +417,32 @@ export function AuthorTools({
                 ? "开放后判定器不能换。提前结束后，剩下的退回你的🐟额。"
                 : "开放后判定器不能换。提前结束后，未领取的部分不再发放。"}
             </span>
-            <MoreLink
-              className="-ml-2.5"
-              href={senderPagePath(activity.id, "edit")}
-              onGo={() =>
-                void navigate({
-                  to: "/🧧/$code/📝",
-                  params: { code: activityCode(activity.id) },
-                  hash: "end-early",
-                })
-              }
-            >
-              提前结束
-            </MoreLink>
+            <span className="-ml-2.5 flex flex-wrap items-center gap-x-1">
+              {/* 出错记录 below has the judgments': a 到点执行 is nobody's,
+                  and only 判定记录 says why it failed. */}
+              {activity.judge.pausedByWake && (
+                <MoreLink
+                  href={failedRecordsPath(activity.id)}
+                  onGo={() =>
+                    void navigate({ href: failedRecordsPath(activity.id) })
+                  }
+                >
+                  看原因
+                </MoreLink>
+              )}
+              <MoreLink
+                href={senderPagePath(activity.id, "edit")}
+                onGo={() =>
+                  void navigate({
+                    to: "/🧧/$code/📝",
+                    params: { code: activityCode(activity.id) },
+                    hash: "end-early",
+                  })
+                }
+              >
+                提前结束
+              </MoreLink>
+            </span>
           </span>
         </Callout>
       )}

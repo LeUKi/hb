@@ -184,7 +184,7 @@ describe("how a 红包 ended", () => {
     expect(await rowOf(opened.id)).not.toHaveProperty("settling");
     // Its code failed five times running: claims wait (05 §13).
     await env.DB.prepare(
-      "UPDATE activity_code SET paused_at=? WHERE activity_id=?",
+      "UPDATE activity_code SET paused_at=?,failures_in_row=5 WHERE activity_id=?",
     )
       .bind(Date.now(), opened.id)
       .run();
@@ -192,6 +192,7 @@ describe("how a 红包 ended", () => {
       status: "active",
       claimsPaused: "judge",
     });
+    expect(await rowOf(opened.id)).not.toHaveProperty("claimsPausedByWake");
     await change(opened.id, { ended_at: Date.now(), end_reason: "manual" });
     expect(await rowOf(opened.id)).not.toHaveProperty("claimsPaused");
     expect(await rowOf(opened.id)).toMatchObject({

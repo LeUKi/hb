@@ -134,6 +134,8 @@ export type AdminActivityDetail = AdminActivityListItem & {
     fingerprint: string;
     failuresInRow: number;
     pausedAt: number | null;
+    /** One 到点执行 paused it (docs/judge-wake-design.md §2.4). */
+    pausedByWake?: true;
     stoppedAt: number | null;
     stoppedBy: string | null;
   };

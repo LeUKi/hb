@@ -708,7 +708,10 @@ describe("when it fails (§2.4)", () => {
     ]);
     expect((await wakes(id))[0]?.detail).toContain("算不出来");
     expect((await code(id))?.pausedAt).not.toBeNull();
-    expect(await publicJudge(id)).toMatchObject({ paused: true });
+    expect(await publicJudge(id)).toMatchObject({
+      paused: true,
+      pausedByWake: true,
+    });
     expect((await publicJudge(id))?.wakeAt).toBeUndefined();
     expect(await alarmAt(id)).toBeNull();
     expect(await send(id, person, "add 1")).toMatchObject({

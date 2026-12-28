@@ -59,6 +59,7 @@ export type SentRecord = {
   raise?: ActivitySummary["raise"];
   /** Running, but nobody can claim: its code failed, or its 三方积分 is off. */
   claimsPaused?: ActivitySummary["claimsPaused"];
+  claimsPausedByWake?: true;
   /** Payments of its claims that are held up. */
   openPayments?: number;
 };
@@ -117,6 +118,9 @@ export function sentRecordOf(
       : {}),
     ...(summary.raise ? { raise: summary.raise } : {}),
     ...(summary.claimsPaused ? { claimsPaused: summary.claimsPaused } : {}),
+    ...(summary.claimsPausedByWake
+      ? { claimsPausedByWake: summary.claimsPausedByWake }
+      : {}),
     ...(summary.openPayments ? { openPayments: summary.openPayments } : {}),
     // 定时开放 that did not open (scheduled-opening §5): said on its row.
     ...(summary.scheduleFailure

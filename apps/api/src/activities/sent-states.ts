@@ -122,6 +122,9 @@ export async function withSentStates(
         ? { fundsPaused: { stopAt: isoStop(stopAt) } }
         : {}),
       ...(paused ? { claimsPaused: paused } : {}),
+      ...(paused === "judge" && ledger?.pausedByWake
+        ? { claimsPausedByWake: true as const }
+        : {}),
       ...(waiting ? { openPayments: waiting } : {}),
     };
   });

@@ -32,6 +32,7 @@ import {
 import { dropKeysStatement } from "./keys";
 import { ledgerPool } from "./ledger";
 import { declarationsFor, revealedParams } from "./params";
+import { pausedByWake } from "./pause";
 import { noticeOf } from "./square";
 import {
   codeOf,
@@ -302,7 +303,10 @@ export async function publicJudge(
     ...(ledger ? { unclaimed: formatSignedAmount(ledger.unclaimed) } : {}),
     ...(ledger?.settling ? { settling: true as const } : {}),
     ...(judge.pausedAt !== null && activityStatus(row) === "active"
-      ? { paused: true as const }
+      ? {
+          paused: true as const,
+          ...(pausedByWake(judge) ? { pausedByWake: true as const } : {}),
+        }
       : {}),
     ...(judge.stoppedAt !== null ? { stopped: true as const } : {}),
     // 封票 (docs/judge-wake-design.md §5): said to everyone, over or not.
