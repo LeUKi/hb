@@ -41,7 +41,6 @@ import { type HongbaoData, useHongbao } from "../hongbao/use-hongbao";
 import { useHongbaoPageData } from "../hongbao/use-hongbao-data";
 import { RefreshContext, RefreshNotice } from "../page/page";
 import { LoadError, usePageLoad } from "../page/page-state";
-import { useWindowInfo } from "../shell/window-info";
 import { HongbaoIcon } from "../ui/hongbao-icon";
 import { Reveal } from "../ui/reveal";
 import { MessageView } from "./message-view";
@@ -179,7 +178,6 @@ function HongbaoPage({
   );
   // Back here: nothing left to go back to from 转入.
   useEffect(() => forgetRaiseReturn(activity.id), [activity.id]);
-  const { compact } = useWindowInfo();
   const { view, passwords, phase } = hongbao;
   const opened = phase === "open";
 
@@ -194,7 +192,7 @@ function HongbaoPage({
         opened ? "min-h-[calc(100cqh+var(--hb-reserve)+1rem)]" : "min-h-full",
         arriveFrom !== null && "hb-arrive",
       )}
-      style={sizeVars(compact)}
+      style={sizeVars}
       data-phase={phase}
       data-fly-page={activity.id}
       data-cover-pinned={opened || undefined}

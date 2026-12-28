@@ -33,6 +33,8 @@ import { ease } from "../../lib/motion";
 type Mode = "move" | "centre" | "scale" | "fade" | "swap" | "panel";
 
 export const MORPH_MS = 420;
+/** The same with the window's edge in the hand: it is not to be waited for. */
+const HAND_MS = 180;
 const EASING = `cubic-bezier(${ease.join(", ")})`;
 /** A measurement older than this is not the frame before (no resize ran). */
 const FRESH_MS = 160;
@@ -63,6 +65,12 @@ export function moveBegan(ms: number, bezier: Bezier) {
 }
 export function moveEnded() {
   move = null;
+}
+
+let inHand = false;
+/** The line between the 红包 window and the 附带网页 is taken, or let go. */
+export function dragged(on: boolean) {
+  inHand = on;
 }
 
 /**
@@ -101,7 +109,8 @@ function restOf([x1, y1, x2, y2]: Bezier, done: number): Bezier | null {
 /**
  * How a part that jumps now gets to its place: with the window's edge
  * while the window's width is being moved (`tied`: in the time the move
- * has left, along the rest of its easing), else in MORPH_MS.
+ * has left, along the rest of its easing), else in MORPH_MS (dragged by
+ * hand: HAND_MS).
  */
 export function morphTiming(now = performance.now()): {
   ms: number;
@@ -115,7 +124,7 @@ export function morphTiming(now = performance.now()): {
     // Crossed as the window was coming to rest: a short way of its own.
     if (left > -80) return { ms: 160, ease, tied: false };
   }
-  return { ms: MORPH_MS, ease, tied: false };
+  return { ms: inHand ? HAND_MS : MORPH_MS, ease, tied: false };
 }
 const css = (bezier: Bezier) => `cubic-bezier(${bezier.join(", ")})`;
 
@@ -123,14 +132,17 @@ const css = (bezier: Bezier) => `cubic-bezier(${bezier.join(", ")})`;
 export function morphPass(root: HTMLElement, key: string, reduced: boolean) {
   const now = performance.now();
   const modes = new Map<HTMLElement, Mode>();
+  // A page held to one size (held-frame.tsx) has nothing jumping in it.
+  const laidOut = (part: Element) => !part.closest("[data-held]");
   for (const part of root.querySelectorAll<HTMLElement>("[data-morph]"))
-    modes.set(part, part.dataset.morph as Mode);
+    if (laidOut(part)) modes.set(part, part.dataset.morph as Mode);
   for (const list of root.querySelectorAll<HTMLElement>(
     "[data-morph-children]",
   ))
-    for (const child of list.children)
-      if (child instanceof HTMLElement && !modes.has(child))
-        modes.set(child, list.dataset.morphChildren as Mode);
+    if (laidOut(list))
+      for (const child of list.children)
+        if (child instanceof HTMLElement && !modes.has(child))
+          modes.set(child, list.dataset.morphChildren as Mode);
   // Document order: a part's ancestors come before it.
   const parts = [...modes.keys()].sort((a, b) =>
     a.compareDocumentPosition(b) & Node.DOCUMENT_POSITION_FOLLOWING ? -1 : 1,
@@ -163,6 +175,10 @@ export function morphPass(root: HTMLElement, key: string, reduced: boolean) {
     if (!was) return undefined;
     let alongX = 0;
     let alongY = 0;
+    // A part as wide as the window grows with it, and so does its text
+    // where the type goes by the window.
+    let wider = 0;
+    let taller = 0;
     const first = lead?.rects.get(part);
     if (lead && first) {
       const span = before.frame.width - lead.frame.width;
@@ -172,12 +188,16 @@ export function morphPass(root: HTMLElement, key: string, reduced: boolean) {
         (was.top - before.frame.top - (first.top - lead.frame.top)) / span;
       if (x > -0.05 && x < 1.05) alongX = x;
       if (Math.abs(y) < 1) alongY = y;
+      const w = (was.width - first.width) / span;
+      const h = (was.height - first.height) / span;
+      if (w > -0.05 && w < 1.05) wider = w;
+      if (Math.abs(h) < 1) taller = h;
     }
     return {
       left: was.left + frame.left - before.frame.left + alongX * grown,
       top: was.top + frame.top - before.frame.top + alongY * grown,
-      width: was.width,
-      height: was.height,
+      width: was.width + wider * grown,
+      height: was.height + taller * grown,
     };
   };
   const starts = new Map<Element, Box>();

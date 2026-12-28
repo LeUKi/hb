@@ -58,16 +58,18 @@ function OpensIn({ at }: { at: number }) {
  * units: the browser follows a window being resized by itself, the page need
  * not render again in each of its frames.
  */
-export function sizeVars(compact: boolean) {
-  return {
-    // A tall window gets a tall big cover; a phone a little less, or the
-    // head floats in empty red. Content can make it taller, up to the window.
-    "--hb-cover": `clamp(432px, ${compact ? 60 : 68}cqh, 736px)`,
-    "--hb-curve": "clamp(36px, 6cqh, 64px)",
-    "--seal": "clamp(76px, 20cqw, 112px)",
-    "--hb-reserve": `${COVER_RESERVE}px`,
-  } as CSSProperties;
-}
+export const sizeVars = {
+  // A tall window gets a tall big cover (68% of it); a phone a little less
+  // (60%), or the head floats in empty red. From one to the other as the
+  // window widens, never at once: beside the 附带网页 the line between the two
+  // is dragged by hand, and the red goes with it. Content can make it
+  // taller, up to the window.
+  "--hb-cover":
+    "clamp(432px, clamp(60cqh, 60cqh + (100cqw - 32rem) * 0.25, 68cqh), 736px)",
+  "--hb-curve": "clamp(36px, 6cqh, 64px)",
+  "--seal": "clamp(76px, 20cqw, 112px)",
+  "--hb-reserve": `${COVER_RESERVE}px`,
+} as CSSProperties;
 
 function CooldownText() {
   const seconds = useCooldownSeconds();

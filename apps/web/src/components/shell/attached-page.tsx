@@ -8,7 +8,7 @@
 // behind a passing blur, the windows' widths moving. Full screen, the
 // page's window covers the whole page, the 红包 window still under it.
 
-import { withLinkParam } from "@hb/contracts";
+import { type AttachedPage, withLinkParam } from "@hb/contracts";
 import { useLocation, useRouter } from "@tanstack/react-router";
 import { atom, useAtom, useAtomValue, useSetAtom, useStore } from "jotai";
 import {
@@ -31,6 +31,7 @@ import {
   type MotionValue,
   motion,
   useDragControls,
+  useIsPresent,
   useMotionValue,
 } from "motion/react";
 import {
@@ -55,7 +56,10 @@ import {
   useLinkParam,
 } from "../../lib/activity-route";
 import { useBootGone } from "../../lib/boot";
-import { useCachedQueryData } from "../../lib/cached-query";
+import {
+  useCachedQueryData,
+  useCachedQueryFailed,
+} from "../../lib/cached-query";
 import {
   canFullscreen,
   enterFullscreen,
@@ -68,6 +72,7 @@ import { closeOverlay } from "../../lib/overlay";
 import { acceptSite, siteAccepted } from "../../lib/page-risk";
 import { useIdentity } from "../../lib/session";
 import { windowDialogsAtom } from "../../lib/store";
+import { liftedCard, whenLanded } from "../hongbao/card-flight";
 import { useOmniboxMode } from "../omnibox/state";
 import { Button } from "../ui/button";
 import { radius, Squircle, SquirclePlate, SquircleTop } from "../ui/squircle";
@@ -80,7 +85,8 @@ import {
   useMedia,
   WIDE,
 } from "./attached-page-state";
-import { moveBegan, moveEnded } from "./layout-morph";
+import { WindowToProvider } from "./held-frame";
+import { dragged, moveBegan, moveEnded } from "./layout-morph";
 import { clickOutsideDialogs } from "./outside-click";
 import { usePageBridge } from "./page-bridge";
 
@@ -203,19 +209,19 @@ function useSafeTop(height: number) {
 
 const hostOf = (url: string) => new URL(url).hostname;
 
-/**
- * The 红包 page's 附带网页 and its author's username, from what that page
- * has read (no read of its own): null without one, undefined until the
- * 红包 has been read.
- */
-function useCurrentPage(activityId: string | null) {
-  const userId = useIdentity().user?.id ?? null;
-  // Not as one of its readers: their options become the query's.
-  const activity = useCachedQueryData<PublicActivityDetail>(
-    activityId ? activityKeys.public(activityId, userId) : null,
-  )?.activity;
-  if (!activity) return undefined;
-  return activity.page
+type PageHere = {
+  url: string;
+  author: string;
+  title: string;
+  autoOpen: boolean;
+};
+
+const pageHereOf = (activity: {
+  page?: AttachedPage;
+  author: { username: string };
+  title: string;
+}): PageHere | null =>
+  activity.page
     ? {
         url: activity.page.url,
         author: activity.author.username,
@@ -223,6 +229,29 @@ function useCurrentPage(activityId: string | null) {
         autoOpen: activity.page.autoOpen === true,
       }
     : null;
+
+/**
+ * The 附带网页 of a 红包, from what its page has read (no read of its own):
+ * null without one, undefined until the 红包 has been read. `failed`: it
+ * could not be.
+ */
+function useReadPage(activityId: string | null) {
+  const userId = useIdentity().user?.id ?? null;
+  const key = activityId ? activityKeys.public(activityId, userId) : null;
+  // Not as one of its readers: their options become the query's.
+  const activity = useCachedQueryData<PublicActivityDetail>(key)?.activity;
+  const failed = useCachedQueryFailed(key);
+  return { page: activity && pageHereOf(activity), failed };
+}
+
+/**
+ * The same as its card in 红包广场 says, for the time the 红包 is being
+ * read: the window goes to its place as the card grows into the page
+ * (card-flight.ts), not once it has.
+ */
+function pageOnCard(activityId: string) {
+  const activity = liftedCard(activityId)?.activity;
+  return activity && pageHereOf(activity);
 }
 
 /** Opens by itself as its 红包 page is entered (§2.7), unless closed before. */
@@ -431,15 +460,18 @@ const OWNER = "lafish";
  */
 function Page({ url, active }: { url: string; active: boolean }) {
   const reload = useAtomValue(reloadAtom);
-  const [{ loaded, author, param }, setHeld] = useAtom(heldAtom);
+  const [{ forId, loaded, author, param }, setHeld] = useAtom(heldAtom);
   const store = useStore();
   const request = useSetAtom(requestAtom);
   const site = hostOf(url);
   const accepted = siteAccepted(site);
+  // Its window may be there on its card's word alone (pageOnCard); the site
+  // is only asked once the 红包 itself has said so.
+  const said = useReadPage(forId).page?.url === url;
   useEffect(() => {
-    if (active && !loaded && accepted)
+    if (active && said && !loaded && accepted)
       setHeld((current) => ({ ...current, loaded: true }));
-  }, [active, loaded, accepted, setHeld]);
+  }, [active, said, loaded, accepted, setHeld]);
   // Another 链接参数 is another start: the page reads it once, as it loads.
   if (loaded)
     return <PageFrame key={`${url}-${reload}-${param ?? ""}`} url={url} />;
@@ -1124,9 +1156,12 @@ function Divider({
   onDragging: (dragging: boolean) => void;
 }) {
   const start = useRef<{ x: number; width: number } | null>(null);
+  // Fading out, the drag it was in is over (Back pressed meanwhile).
+  const present = useIsPresent();
   const end = () => {
+    if (!start.current) return;
     start.current = null;
-    onDragging(false);
+    if (present) onDragging(false);
   };
   return (
     // biome-ignore lint/a11y/useSemanticElements: a window splitter (WAI-ARIA) is a focusable separator; <hr> can't be one
@@ -1145,7 +1180,7 @@ function Divider({
         onDragging(true);
       }}
       onPointerMove={(event) => {
-        if (!start.current) return;
+        if (!start.current || !present) return;
         onChange(start.current.width + event.clientX - start.current.x);
       }}
       onPointerUp={end}
@@ -1801,67 +1836,72 @@ function Sheet({
 export function AttachedPageLayout({ children }: { children: ReactNode }) {
   const activityId = useCurrentActivityId();
   const param = useLinkParam(activityId);
-  const page = useCurrentPage(activityId);
-  const [held, setHeld] = useAtom(heldAtom);
+  const [kept, setHeld] = useAtom(heldAtom);
   const reduced = useReducedMotionPref();
   const wide = useMedia(WIDE);
   const mid = useMedia("(min-width: 640px) and (min-height: 560px)");
   const roomy = useMedia("(min-width: 1024px) and (min-height: 560px)");
   const [vw, vh] = useViewport();
-  // A 红包's page takes its own (or none); other pages keep what is held.
-  // On a wide screen it opens again where this browser left it open.
-  const pageKnown = page !== undefined;
-  const pageUrl = page?.url ?? null;
-  const pageAuthor = page?.author ?? null;
-  const pageTitle = page?.title ?? null;
-  const pageAuto = page?.autoOpen === true;
+  const { page: read, failed } = useReadPage(activityId);
+  const card =
+    read === undefined && activityId !== null && kept.forId !== activityId
+      ? pageOnCard(activityId)
+      : undefined;
+  // One that could not be read has none, but for one still running.
+  const page = read !== undefined ? read : failed && !kept.loaded ? null : card;
   const store = useStore();
   const pullSheet = useSetAtom(sheetStopAtom);
-  useLayoutEffect(() => {
-    if (activityId === null) return;
-    const current = store.get(heldAtom);
-    // Its own 红包's page, come back to (from the dock) before the 红包 has
-    // been read again: what is held stays, still running. A link with
-    // another 链接参数 loads it again; one without leaves a page that runs
-    // as it is, and is what one not running starts with.
-    if (
-      current.forId === activityId &&
-      (current.url === pageUrl || !pageKnown)
-    ) {
-      if (param !== current.param && (param !== null || !held.loaded))
-        setHeld((now) => ({ ...now, param }));
-      return;
-    }
-    // 打开红包页时自动打开 (§2.7): beside it, or the sheet pulled up.
-    const byItself = pageUrl !== null && opensByItself(activityId, pageAuto);
-    setHeld({
+  // A 红包's page takes its own (or none); other pages keep what is held.
+  // Its own 红包's page, come back to (from the dock) before the 红包 has
+  // been read again: what is held stays, still running. A link with another
+  // 链接参数 loads it again; one without leaves a page that runs as it is,
+  // and is what one not running starts with.
+  let held = kept;
+  let byItself = false;
+  if (
+    activityId !== null &&
+    (kept.forId !== activityId ||
+      (page !== undefined && kept.url !== (page?.url ?? null)))
+  ) {
+    // 打开红包页时自动打开 (§2.7): beside it, or the sheet pulled up. On a
+    // wide screen it opens again where this browser left it open.
+    byItself = page ? opensByItself(activityId, page.autoOpen) : false;
+    held = {
       forId: activityId,
-      url: pageUrl,
+      url: page?.url ?? null,
       param,
-      author: pageAuthor,
-      title: pageTitle,
+      author: page?.author ?? null,
+      title: page?.title ?? null,
       open:
-        pageUrl !== null &&
+        Boolean(page) &&
         wide &&
         (rememberedOpen().includes(activityId) || byItself),
       loaded: false,
-      mainWidth: current.mainWidth,
-    });
-    if (byItself && !wide) pullSheet("full");
-  }, [
-    activityId,
-    param,
-    held.loaded,
-    pageKnown,
-    pageUrl,
-    pageAuthor,
-    pageTitle,
-    pageAuto,
-    wide,
-    setHeld,
-    store,
-    pullSheet,
-  ]);
+      mainWidth: kept.mainWidth,
+    };
+  } else if (
+    activityId !== null &&
+    param !== kept.param &&
+    (param !== null || !kept.loaded)
+  )
+    held = { ...kept, param };
+  // In force from this very frame (the page coming is laid out by it), and
+  // written down before it is painted.
+  useLayoutEffect(() => {
+    if (held !== kept) setHeld(held);
+  });
+  // The sheet is pulled up once the 红包 itself has been read, not over the
+  // card on its way there.
+  const pulls = useRef<string | null>(null);
+  useLayoutEffect(() => {
+    if (byItself && !wide) pulls.current = activityId;
+    if (pulls.current === null) return;
+    if (pulls.current !== activityId) pulls.current = null;
+    else if (read !== undefined) {
+      pulls.current = null;
+      if (read) pullSheet("full");
+    }
+  }, [byItself, wide, activityId, read, pullSheet]);
   const url = held.url;
   const onPage =
     url !== null && activityId !== null && held.forId === activityId;
@@ -1878,6 +1918,16 @@ export function AttachedPageLayout({ children }: { children: ReactNode }) {
   // left open) it was whole in one frame, the row too wide for the screen
   // and the 红包 window thrown to its left edge (filmed 2026-12-19).
   const [placed, setPlaced] = useState<string | null>(null);
+  // Learnt of only now, while the card is still growing into the 红包 page
+  // (the card did not say): the way there was measured without it, so it
+  // opens once the card is down.
+  const [waits, setWaits] = useState(false);
+  const learnt = held !== kept && url !== null && kept.forId === activityId;
+  useLayoutEffect(() => {
+    if (!learnt) return;
+    setWaits(true);
+    whenLanded(() => setWaits(false));
+  }, [learnt]);
   useEffect(() => {
     if (!wide || url === null) {
       setPlaced(null);
@@ -1898,7 +1948,9 @@ export function AttachedPageLayout({ children }: { children: ReactNode }) {
       window.clearTimeout(late);
     };
   }, [wide, url]);
-  const split = here && wide && held.open && placed === url;
+  // Open beside the 红包 window, or about to be.
+  const beside = here && wide && held.open && !waits;
+  const split = beside && placed === url;
   // A window whose page is let go while open (on to another 红包's page)
   // closes as any other does, then leaves; its page is gone at once.
   const [side, setSide] = useState({ url, author: held.author });
@@ -1942,8 +1994,11 @@ export function AttachedPageLayout({ children }: { children: ReactNode }) {
   const sideWidth = both - GAP - mainWidth;
   const sideIsNarrow = sideWidth < SIDE_MIN + 40;
 
-  // Each change of layout moves the widths behind a blur.
+  // Each change of layout moves the widths behind a blur: the page's window
+  // (tick), and the 红包 window (blurs) where its page stands there and is
+  // laid out anew all the way.
   const [tick, setTick] = useState(0);
+  const [blurs, setBlurs] = useState(0);
   const [moving, setMoving] = useState(false);
   const [lifting, setLifting] = useState(false);
   const [dragging, setDragging] = useState(false);
@@ -1981,18 +2036,38 @@ export function AttachedPageLayout({ children }: { children: ReactNode }) {
   const [fullTick, setFullTick] = useState(0);
   const setPageFull = useSetAtom(pageFullAtom);
   useEffect(() => setPageFull(full), [full, setPageFull]);
-  const [last, setLast] = useState({ split, sheetBelow, full, rail });
+  const still = beside === split && !moving && !lifting;
+  // The page shown came as the window set off, or while it was moving: it
+  // has the size it will have (held-frame.tsx), and what grows into it is
+  // there to be seen.
+  const [came, setCame] = useState(false);
+  const [last, setLast] = useState({
+    activityId,
+    split,
+    sheetBelow,
+    full,
+    rail,
+  });
+  const comes = last.activityId !== activityId;
+  if (comes !== came && (comes || still)) setCame(comes);
   if (
+    comes ||
     last.split !== split ||
     last.sheetBelow !== sheetBelow ||
     last.full !== full ||
     last.rail !== rail
   ) {
-    setLast({ split, sheetBelow, full, rail });
+    setLast({ activityId, split, sheetBelow, full, rail });
     if (!split && fullAsked) setFullAsked(false);
+    // Left while the line is dragged (Back): nobody lets go of it any more.
+    if (!split && dragging) {
+      setDragging(false);
+      setPull(0);
+    }
     if (!reduced) {
       if (last.split !== split) {
         setTick((count) => count + 1);
+        if (!comes && !came) setBlurs((count) => count + 1);
         setMoving(true);
       } else if (last.rail !== rail) {
         // The strip alone coming or going (closed with ×): the 红包 window
@@ -2005,6 +2080,9 @@ export function AttachedPageLayout({ children }: { children: ReactNode }) {
       if (last.sheetBelow !== sheetBelow) setLifting(true);
     }
   }
+  // Turned round halfway (Back as the page is still opening), the way back
+  // has its whole time too: cut short, the width would jump to its end.
+  // biome-ignore lint/correctness/useExhaustiveDependencies: each change of layout starts the wait anew.
   useEffect(() => {
     if (!moving && !lifting) return;
     const timer = window.setTimeout(() => {
@@ -2012,7 +2090,7 @@ export function AttachedPageLayout({ children }: { children: ReactNode }) {
       setLifting(false);
     }, MOVE_MS + 80);
     return () => window.clearTimeout(timer);
-  }, [moving, lifting]);
+  }, [moving, lifting, last, tick]);
   // 布局补间 goes with the move: what jumps in the 红包 window as its width
   // crosses a layout line is in place when its edge is (layout-morph.ts).
   // biome-ignore lint/correctness/useExhaustiveDependencies: each new width the window is sent to starts the move anew.
@@ -2021,9 +2099,14 @@ export function AttachedPageLayout({ children }: { children: ReactNode }) {
     moveBegan(MOVE_MS, MOVE_BEZIER);
     return moveEnded;
   }, [moving, split, rail]);
+  useLayoutEffect(() => {
+    dragged(dragging);
+    return () => dragged(false);
+  }, [dragging]);
   const change = (update: () => void) => {
     if (!reduced) {
       setTick((count) => count + 1);
+      setBlurs((count) => count + 1);
       setMoving(true);
     }
     update();
@@ -2063,6 +2146,7 @@ export function AttachedPageLayout({ children }: { children: ReactNode }) {
     } else if (held.open !== request.open) {
       if (!reduced) {
         setTick((count) => count + 1);
+        setBlurs((count) => count + 1);
         setMoving(true);
       }
       setHeld((current) => ({ ...current, open: request.open }));
@@ -2110,14 +2194,27 @@ export function AttachedPageLayout({ children }: { children: ReactNode }) {
       router.history.push(withLinkParam(activityPath(held.forId), held.param));
   };
 
+  const height = !above
+    ? null
+    : mid
+      ? `calc(100dvh - ${16 + SHEET_PEEK + 8}px)`
+      : `calc(100dvh - ${SHEET_PEEK - 20}px)`;
+  // Where the window is going (held-frame.tsx), its own size as
+  // app-window-frame has it.
+  const width = beside ? mainWidth : rail ? railMain : null;
+  const [ownWidth, ownHeight, ownPx] = roomy
+    ? [
+        "min(1200px, calc(100vw - 64px))",
+        "min(940px, calc(100dvh - 64px))",
+        Math.min(1200, desk),
+      ]
+    : mid
+      ? ["calc(100vw - 32px)", "calc(100dvh - 32px)", desk]
+      : ["100vw", "100dvh", vw];
   const frame: Frame = {
     width: split ? mainWidth : rail ? railMain : null,
-    height: !above
-      ? null
-      : mid
-        ? `calc(100dvh - ${16 + SHEET_PEEK + 8}px)`
-        : `calc(100dvh - ${SHEET_PEEK - 20}px)`,
-    tick,
+    height,
+    tick: blurs,
     moving: moving && !dragging,
     lifting,
     holding: dragging,
@@ -2128,7 +2225,14 @@ export function AttachedPageLayout({ children }: { children: ReactNode }) {
       <div
         className={`relative flex items-center justify-center ${above ? (mid ? "mt-4 self-start" : "self-start") : ""}`}
       >
-        {children}
+        <WindowToProvider
+          still={still}
+          width={width ?? ownWidth}
+          height={height ?? ownHeight}
+          px={width ?? ownPx}
+        >
+          {children}
+        </WindowToProvider>
         {wide && sideUrl !== null && (
           <SideWindow
             url={sideUrl}

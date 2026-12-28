@@ -9,6 +9,7 @@ import {
 import {
   box,
   copyOf,
+  layerOf,
   lettersOf,
   move,
   type Origin,
@@ -194,8 +195,8 @@ function film(
   const inner = cover?.firstElementChild;
   const seal = one('[data-hb-part="seal"]');
   const title = one('[data-fly="title"]');
-  const scroller = article.parentElement;
-  if (!frame || !cover || !inner || !seal || !title || !scroller) return false;
+  const layer = layerOf(article);
+  if (!frame || !cover || !inner || !seal || !title || !layer) return false;
   const origin = host.getBoundingClientRect();
   const red = rectOf(cover, origin);
   const coin = rectOf(seal, origin);
@@ -337,7 +338,7 @@ function film(
       ]);
 
   host.append(under, over);
-  scroller.style.zIndex = "2";
+  layer.style.zIndex = "2";
   const motion = new SpringMotion<Key>({
     f: 0,
     t: 0,
@@ -374,7 +375,7 @@ function film(
     light?.cancel();
     under.remove();
     over.remove();
-    scroller.style.removeProperty("z-index");
+    layer.style.removeProperty("z-index");
     if (running === mine) running = null;
   };
   const mine = {

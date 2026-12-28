@@ -1,4 +1,8 @@
-import { hashKey, useQueryClient } from "@tanstack/react-query";
+import {
+  hashKey,
+  type QueryClient,
+  useQueryClient,
+} from "@tanstack/react-query";
 import { useCallback, useSyncExternalStore } from "react";
 
 /**
@@ -8,6 +12,23 @@ import { useCallback, useSyncExternalStore } from "react";
  */
 export function useCachedQueryData<T>(
   key: readonly unknown[] | null,
+): T | undefined {
+  return useCached(key, (client, at) => client.getQueryData<T>(at));
+}
+
+/** The same query could not be read, and there is nothing of it to show. */
+export function useCachedQueryFailed(key: readonly unknown[] | null) {
+  return (
+    useCached(key, (client, at) => {
+      const state = client.getQueryState(at);
+      return state?.status === "error" && state.data === undefined;
+    }) ?? false
+  );
+}
+
+function useCached<T>(
+  key: readonly unknown[] | null,
+  read: (client: QueryClient, key: readonly unknown[]) => T,
 ): T | undefined {
   const client = useQueryClient();
   const hash = key ? hashKey(key) : null;
@@ -19,6 +40,6 @@ export function useCachedQueryData<T>(
     [client, hash],
   );
   return useSyncExternalStore(subscribe, () =>
-    key ? client.getQueryData<T>(key) : undefined,
+    key ? read(client, key) : undefined,
   );
 }

@@ -1,4 +1,4 @@
-import { expect, type Page, test } from "@playwright/test";
+import { expect, type Locator, type Page, test } from "@playwright/test";
 import {
   type AccountHistorySummary,
   type ActivityList,
@@ -1314,6 +1314,7 @@ test.describe("点开", () => {
   const plain = "77777777-7777-4777-8777-777777777777";
   const code = "88888888-8888-4888-8888-888888888888";
   const codeOver = "99999999-9999-4999-8999-999999999999";
+  const paged = "66666666-6666-4666-8666-666666666666";
   const path = (id: string) => `/🧧/${encodeActivityEmoji(id)}`;
 
   async function square(page: Page) {
@@ -1328,6 +1329,12 @@ test.describe("点开", () => {
         participationMode: "code",
         reward: { mode: "code", totalAmount: "20.00" },
         status: "ended",
+      }),
+      card(paged, "看旁边的网页", {
+        page: {
+          url: "https://puzzle.example.com/today",
+          host: "puzzle.example.com",
+        },
       }),
     ];
     await page.route("**/api/discovery/activities?**", (route) =>
@@ -1398,6 +1405,87 @@ test.describe("点开", () => {
       await landed(page);
       expect(await flights(page)).toBeGreaterThan(there);
     });
+
+  test("附带网页开着的红包：窗口一边收窄，红包皮一边长到收窄后的位置；返回时窗口变宽，它落回卡片", async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await square(page);
+    // Left open in this browser before, its site let in.
+    await page.addInitScript((id) => {
+      localStorage.setItem("hb.attached-page", JSON.stringify([id]));
+      localStorage.setItem(
+        "hb.page-sites",
+        JSON.stringify(["puzzle.example.com"]),
+      );
+    }, paged);
+    await page.route("https://puzzle.example.com/**", (route) =>
+      route.fulfill({
+        contentType: "text/html; charset=utf-8",
+        body: "<!doctype html><title>谜题</title>",
+      }),
+    );
+    await openApp(page, "/square");
+    // The travelling red as last drawn, and every width the cover had.
+    await page.evaluate(() => {
+      const seen = { left: 0, width: 0, covers: [] as number[] };
+      (window as unknown as { hbSeen: typeof seen }).hbSeen = seen;
+      const next = () => {
+        const red = document
+          .querySelector(".hb-flight-window")
+          ?.getBoundingClientRect();
+        if (red) Object.assign(seen, { left: red.left, width: red.width });
+        const cover = document.querySelector<HTMLElement>(
+          "[data-hb-part='cover']",
+        );
+        if (cover && !seen.covers.includes(cover.offsetWidth))
+          seen.covers.push(cover.offsetWidth);
+        requestAnimationFrame(next);
+      };
+      next();
+    });
+    const seen = () =>
+      page.evaluate(
+        () =>
+          (
+            window as unknown as {
+              hbSeen: { left: number; width: number; covers: number[] };
+            }
+          ).hbSeen,
+      );
+    const boxOf = async (part: Locator) => {
+      const box = await part.boundingBox();
+      if (!box) throw new Error("not there");
+      return box;
+    };
+    const its = page.locator(`[data-fly-card="${paged}"]`);
+    await its.click();
+    await expectPath(page, path(paged));
+    await landed(page);
+    const frame = page.locator(".app-window-frame");
+    await expect
+      .poll(async () => (await boxOf(frame)).width)
+      .toBeCloseTo(460, 0);
+    const cover = await boxOf(page.locator("[data-hb-part='cover']"));
+    const there = await seen();
+    expect(cover.width).toBeCloseTo(460, 0);
+    expect(Math.abs(there.left - cover.x)).toBeLessThan(3);
+    expect(Math.abs(there.width - cover.width)).toBeLessThan(3);
+    // Laid out once, for where the window is going.
+    expect(there.covers).toEqual([460]);
+    // Away from the card, which grows a little under the pointer.
+    await page.mouse.move(2, 2);
+    await page.goBack();
+    await expectPath(page, "/square");
+    await landed(page);
+    await expect
+      .poll(async () => (await boxOf(frame)).width)
+      .toBeCloseTo(1200, 0);
+    const card = await boxOf(its.locator(".hb-card-cover"));
+    const back = await seen();
+    expect(Math.abs(back.left - card.x)).toBeLessThan(3);
+    expect(Math.abs(back.width - card.width)).toBeLessThan(3);
+  });
 
   test("半路返回也落回卡片", async ({ page }) => {
     await square(page);

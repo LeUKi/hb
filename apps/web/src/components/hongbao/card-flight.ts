@@ -11,6 +11,7 @@ import {
   box,
   copyOf,
   type Letter,
+  layerOf,
   lettersOf,
   move,
   type Origin,
@@ -149,6 +150,15 @@ function lookOf(root: HTMLElement, origin: Origin): Look | null {
 }
 
 /**
+ * What a page's look is measured from: its own corner, which is the
+ * stage's, but for its going sideways with the red (cast).
+ */
+const cornerOf = (article: HTMLElement, host: HTMLElement) =>
+  (
+    article.closest<HTMLElement>("[data-view-frame]") ?? host
+  ).getBoundingClientRect();
+
+/**
  * The red of one that is over: what .hb-ended's filter makes of each colour
  * (saturate 0.18, brightness 0.92), worked out beforehand. As a filter it
  * would be worked out again in every frame of the way.
@@ -209,6 +219,8 @@ class Flight {
   private article: HTMLElement;
   /** What it scrolls in, over the red while it travels. */
   private scroller: HTMLElement | null;
+  /** The page as the stage holds it, scroller and all. */
+  private layer: HTMLElement | null;
   /** The card itself, its red hidden while this one is out. */
   private cardElement: HTMLElement | null = null;
   private to: "page" | "card";
@@ -234,6 +246,7 @@ class Flight {
     this.page = ends.page;
     this.article = article;
     this.scroller = article.parentElement;
+    this.layer = layerOf(article);
     this.real = real;
     this.to = from === "card" ? "page" : "card";
     const p = from === "card" ? 0 : 1;
@@ -377,6 +390,18 @@ class Flight {
       paint(card.ended, (p) => 1 - ramp(p, 0.05, 0.6));
     const grey = card.ended && page.ended;
 
+    // A page narrower than the list is (the 附带网页 beside it) may lie beside
+    // the card, not around it: what comes up on the red would stand out of
+    // it, so it goes sideways with the red's middle.
+    const aside =
+      card.left + card.width > page.left + page.width + 1
+        ? card.left + card.width / 2 - page.left - page.width / 2
+        : 0;
+    const drift = (v: Values<Key>) => aside * (1 - v.p);
+    // All of the page at once: it is cut off where it scrolls.
+    if (aside && this.layer)
+      parts.push([this.layer, (v) => ({ transform: move(drift(v), 0) })]);
+
     // The page's lines keep to the title they are above and below.
     const head = (v: Values<Key>) =>
       (card.title.top - page.title.top) * (1 - v.p) + v.head;
@@ -408,7 +433,7 @@ class Flight {
       if (!to) return;
       if (!from) {
         add(partOf(wordsAsDrawn(to.element), page.ended, code), (v) => ({
-          transform: move(to.left, to.top + head(v), 1),
+          transform: move(to.left + drift(v), to.top + head(v), 1),
           opacity: ramp(v.p, 0.6, 0.95) * known(v),
         }));
         return;
@@ -425,7 +450,7 @@ class Flight {
         // Not the same words on both: one fades into the other.
         const up = middle(from, 0) - middle(to, 0);
         // Beside the avatar both begin alike, and keep to it.
-        const over = beside ? from.left - to.left : 0;
+        const over = beside ? from.left - to.left : aside;
         for (const [end, shows] of [
           [from, (p: number) => 1 - ramp(p, 0, 0.35)],
           [to, (p: number) => ramp(p, 0.3, 0.75)],
@@ -511,7 +536,7 @@ class Flight {
         put(
           text,
           b.line,
-          () => b.left,
+          (v) => b.left + drift(v),
           (v) => rise(v) + low,
           () => 1,
           (p) => ramp(p, 0.4, 0.75),
@@ -665,7 +690,7 @@ class Flight {
 
   play() {
     this.article.dataset.flown = "";
-    if (this.scroller) this.scroller.style.zIndex = "2";
+    if (this.layer) this.layer.style.zIndex = "2";
     this.listen();
     const { motion } = this;
     void (
@@ -695,7 +720,7 @@ class Flight {
 
   /** The page is there: its stand-in, or itself (again). */
   arrive(article: HTMLElement, real: boolean) {
-    const page = lookOf(article, this.host.getBoundingClientRect());
+    const page = lookOf(article, cornerOf(article, this.host));
     if (!page) {
       this.end();
       return;
@@ -707,6 +732,7 @@ class Flight {
     if (article !== this.article) this.release();
     this.article = article;
     this.scroller = article.parentElement;
+    this.layer = layerOf(article);
     const fresh = real && !this.real;
     this.real = real;
     this.page = page;
@@ -747,7 +773,7 @@ class Flight {
         if (landed) this.landed();
       });
     article.dataset.flown = "";
-    if (this.scroller) this.scroller.style.zIndex = "2";
+    if (this.layer) this.layer.style.zIndex = "2";
     this.listen();
   }
 
@@ -785,11 +811,12 @@ class Flight {
 
   private release() {
     delete this.article.dataset.flown;
-    this.scroller?.style.removeProperty("z-index");
+    this.layer?.style.removeProperty("z-index");
   }
 
   end() {
     if (flight === this) flight = null;
+    touchdown();
     this.listening.abort();
     this.take(null);
     // A page on its way out keeps its red off: it fades without it.
@@ -807,6 +834,7 @@ class Flight {
   /** Gone elsewhere: out with the page it was on. */
   fade() {
     if (flight === this) flight = null;
+    touchdown();
     this.listening.abort();
     this.take(null);
     this.root
@@ -822,6 +850,19 @@ class Flight {
 }
 
 let flight: Flight | null = null;
+let landings: (() => void)[] = [];
+function touchdown() {
+  const waiting = landings;
+  landings = [];
+  for (const then of waiting) then();
+}
+
+/** Once nothing is on its way (now, if nothing is). */
+export function whenLanded(then: () => void) {
+  if (flight) landings.push(then);
+  else then();
+}
+
 /** The 红包 whose page is shown: another's is on its way out. */
 let shown: string | null = null;
 /** The card last opened, while its page is the one shown. */
@@ -894,8 +935,7 @@ export function pageArrived(id: string, article: HTMLElement) {
     }
     const card = lifted?.look;
     const element = lifted?.element ?? null;
-    const page =
-      host && card ? lookOf(article, host.getBoundingClientRect()) : null;
+    const page = host && card ? lookOf(article, cornerOf(article, host)) : null;
     if (lifted) lifted.look = null;
     if (!host || !card || !page) {
       delete article.dataset.flown;
@@ -957,7 +997,8 @@ export function stageMoved(
     if (article) standing(element?.closest(".view-scroll"));
     const origin = host?.getBoundingClientRect();
     const card = element && origin ? lookOf(element, origin) : null;
-    const page = article && origin ? lookOf(article, origin) : null;
+    const page =
+      host && article ? lookOf(article, cornerOf(article, host)) : null;
     if (
       !host ||
       !article ||

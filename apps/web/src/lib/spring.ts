@@ -85,6 +85,13 @@ export class SpringMotion<K extends string> {
   private playing: Animation[] = [];
   /** When the tracks began; null: with the next frame drawn. */
   private began: number | null = now();
+  /**
+   * When the frame they began with was drawn, as near as the page itself
+   * can tell: until the browser has said when (`began`), which it does
+   * between two tasks. Sent elsewhere before that, right behind the first
+   * frame, they would start over from rest on the screen.
+   */
+  private drawn: number | null = null;
   /** Seconds all of them take together. */
   private length = 0;
   private turn = 0;
@@ -105,7 +112,8 @@ export class SpringMotion<K extends string> {
   }
 
   private seconds() {
-    return this.began === null ? 0 : Math.max(0, (now() - this.began) / 1000);
+    const since = this.began ?? this.drawn;
+    return since === null ? 0 : Math.max(0, (now() - since) / 1000);
   }
 
   read(): Values<K> {
@@ -123,7 +131,8 @@ export class SpringMotion<K extends string> {
    */
   go(targets: Partial<Record<K, readonly [to: number, way: Way]>>) {
     const t = this.seconds();
-    const moving = this.began !== null && t < this.length;
+    const since = this.began ?? this.drawn;
+    const moving = since !== null && t < this.length;
     for (const key of this.keys(this.tracks)) {
       const track = this.tracks[key];
       const [at, speed] = trackAt(track, t);
@@ -160,7 +169,8 @@ export class SpringMotion<K extends string> {
     }
     // On its way already: from this moment exactly. From rest: with the
     // first frame that shows it, however long that one takes to be drawn.
-    this.began = moving ? now() : null;
+    this.began = moving ? Math.max(now(), since) : null;
+    this.drawn = null;
     return this.play();
   }
 
@@ -205,14 +215,28 @@ export class SpringMotion<K extends string> {
     for (const animation of before) animation.cancel();
     const first = this.playing[0];
     if (!first) return Promise.resolve(true);
-    if (this.began === null)
+    if (this.began === null) {
+      const waits = () => turn === this.turn && this.began === null;
+      const draws = () => {
+        if (waits()) this.drawn = performance.now();
+      };
+      requestAnimationFrame(() => {
+        draws();
+        // Once more behind the frame, which may take long.
+        const { port1, port2 } = new MessageChannel();
+        port1.onmessage = () => {
+          draws();
+          port1.close();
+        };
+        port2.postMessage(null);
+      });
       void first.ready.then(
         () => {
-          if (turn === this.turn && this.began === null)
-            this.began = Number(first.startTime ?? now());
+          if (waits()) this.began = Number(first.startTime ?? now());
         },
         () => {},
       );
+    }
     return first.finished.then(
       () => turn === this.turn,
       () => false,

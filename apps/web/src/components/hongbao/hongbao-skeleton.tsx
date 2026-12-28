@@ -36,7 +36,7 @@ export function HongbaoSkeleton({
     if (cover.current) onMeasure(cover.current.offsetHeight);
   });
   return (
-    <div className="flex min-h-full flex-col" style={sizeVars(compact)}>
+    <div className="flex min-h-full flex-col" style={sizeVars}>
       <p
         ref={status}
         role="status"

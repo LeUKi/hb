@@ -98,6 +98,12 @@ export function useCoverHeight({
     if (!inner) return;
     let live = inner.offsetHeight;
     let handled = Number.NEGATIVE_INFINITY;
+    // Drawn in this very frame: a motion value alone gets there in the
+    // next, and the red trailed its content by one as the window moved.
+    const draw = (to: number) => {
+      height.jump(to);
+      if (faceRef.current) faceRef.current.style.height = `${to}px`;
+    };
     const follow = surplus.on("change", (left) => {
       if (!height.isAnimating()) height.jump(live + left);
     });
@@ -128,7 +134,7 @@ export function useCoverHeight({
         });
         return;
       }
-      height.jump(live + surplus.get());
+      draw(live + surplus.get());
     });
     observer.observe(inner);
     return () => {
@@ -136,7 +142,7 @@ export function useCoverHeight({
       follow();
       drain.current?.stop();
     };
-  }, [height, surplus, innerRef]);
+  }, [height, surplus, innerRef, faceRef]);
 
   return { height, smallHeight };
 }

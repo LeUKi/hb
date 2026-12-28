@@ -1240,6 +1240,79 @@ test.describe("附带网页", () => {
     await expect.poll(() => frameWidth(page)).toBeCloseTo(1200, 0);
   });
 
+  test("宽屏：拖把手时红包皮跟着手：宽和窗口一样，高不落在内容后面，跨过 640 也是；拖到一半返回，不留下拖动", async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await mockSession(page, viewer);
+    await mock(page);
+    await openApp(page, "/help");
+    await page.evaluate((to) => {
+      const { __TSR_index: index } = history.state as { __TSR_index: number };
+      history.pushState({ __TSR_index: index + 1, key: "to" }, "", to);
+    }, path);
+    await page.locator("#page-button").click();
+    const handle = page.getByRole("separator");
+    await expect(handle).toBeVisible();
+    await expect.poll(() => frameWidth(page)).toBeCloseTo(460, 0);
+    const box = await handle.boundingBox();
+    if (!box) throw new Error("no handle");
+    const x = box.x + box.width / 2;
+    const y = box.y + box.height / 2;
+    await page.mouse.move(x, y);
+    await page.mouse.down();
+    // Each frame as it was drawn: how far the red is from the window's
+    // width and from its content's height.
+    await page.evaluate(() => {
+      const off = { frames: 0, wide: 0, tall: 0 };
+      (window as unknown as { hbOff: typeof off }).hbOff = off;
+      const box = (at: string) =>
+        document.querySelector(at)?.getBoundingClientRect() ?? new DOMRect();
+      const drawn = () => {
+        const cover = box("[data-hb-part='cover']");
+        const inside = box("[data-hb-part='cover'] > :first-child");
+        const frame = box(".app-window-frame");
+        off.frames += 1;
+        off.wide = Math.max(off.wide, Math.abs(cover.width - frame.width));
+        off.tall = Math.max(off.tall, Math.abs(cover.height - inside.height));
+      };
+      const next = () =>
+        requestAnimationFrame(() => {
+          const { port1, port2 } = new MessageChannel();
+          port1.onmessage = drawn;
+          port2.postMessage(null);
+          next();
+        });
+      next();
+    });
+    await page.mouse.move(x + 380, y, { steps: 40 });
+    await page.mouse.move(x + 60, y, { steps: 40 });
+    await page.mouse.move(x + 300, y, { steps: 40 });
+    const off = await page.evaluate(
+      () =>
+        (
+          window as unknown as {
+            hbOff: { frames: number; wide: number; tall: number };
+          }
+        ).hbOff,
+    );
+    expect(off.frames).toBeGreaterThan(10);
+    expect(off.wide).toBeLessThan(1);
+    // It was some 60 behind for 0.4 s at each crossing.
+    expect(off.tall).toBeLessThan(24);
+    // Back with the line still in the hand: the window whole again, and the
+    // next drag begins anew.
+    await page.goBack();
+    await page.mouse.move(x + 340, y, { steps: 5 });
+    await expect(handle).toHaveCount(0);
+    await expect.poll(() => frameWidth(page)).toBeCloseTo(1200, 0);
+    await page.mouse.up();
+    await page.goForward();
+    await expect(handle).toBeVisible();
+    await expect.poll(() => frameWidth(page)).toBeCloseTo(760, 0);
+    await expect(page.getByText("松手收起网页")).toHaveCount(0);
+  });
+
   test("没有附带网页的红包：没有按钮、标签，说明里只有文字", async ({
     page,
   }) => {

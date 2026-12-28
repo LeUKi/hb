@@ -45,6 +45,9 @@ function setWindowSize(width: number, height: number) {
   for (const listener of sizeListeners) listener(size);
 }
 
+/** Its size in this frame, for what is to keep it (held-frame.tsx). */
+export const windowSizeNow = () => size;
+
 /**
  * The window's exact size, new in every frame it is being resized: for the
  * layers shaped by it (WindowClip) alone.

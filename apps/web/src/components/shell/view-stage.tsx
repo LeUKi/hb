@@ -81,6 +81,7 @@ import { StatusView } from "../views/status-view";
 import { TipEditView } from "../views/tip-edit-view";
 import { TipCardPageView, TipReceiptView } from "../views/tip-page-view";
 import { TipsView } from "../views/tips-view";
+import { HeldFrame } from "./held-frame";
 import { WindowClip } from "./window-clip";
 
 type Leaf = ReturnType<typeof useLeaf>;
@@ -539,39 +540,41 @@ function ViewFrame({
     return () => element?.removeEventListener("scroll", update);
   }, [bleed, lacquer, present, setEdge]);
   return (
-    <motion.div
-      ref={scroller}
-      layoutScroll
-      className={`view-scroll min-h-0 scroll-pt-(--bar-h) overflow-y-auto overscroll-y-contain pr-(--safe-right) pl-(--safe-left) [grid-area:stack] ${
-        bleed ? "" : "pt-(--bar-h)"
-      }`}
-      style={{ pointerEvents: present ? "auto" : "none" }}
-      initial={
-        first || flown
-          ? false
-          : start
-            ? { opacity: 0 }
-            : { opacity: 0, y: reduced ? 0 : 8 }
-      }
-      animate={{
-        opacity: 1,
-        y: 0,
-        transition: {
-          // Its parts come up and fade in by themselves (.arrive): the frame
-          // only gets out of their way, or the two fades multiply and the
-          // window stands empty for a moment.
-          duration: reduced ? 0 : start ? durations.enter : durations.exit,
-          delay: reduced ? 0 : 0.04,
-          ease,
-        },
-      }}
-      exit={{
-        opacity: 0,
-        transition: { duration: reduced ? 0 : durations.exit },
-      }}
-    >
-      {children}
-    </motion.div>
+    <HeldFrame>
+      <motion.div
+        ref={scroller}
+        layoutScroll
+        className={`view-scroll min-h-0 scroll-pt-(--bar-h) overflow-y-auto overscroll-y-contain pr-(--safe-right) pl-(--safe-left) ${
+          bleed ? "" : "pt-(--bar-h)"
+        }`}
+        style={{ pointerEvents: present ? "auto" : "none" }}
+        initial={
+          first || flown
+            ? false
+            : start
+              ? { opacity: 0 }
+              : { opacity: 0, y: reduced ? 0 : 8 }
+        }
+        animate={{
+          opacity: 1,
+          y: 0,
+          transition: {
+            // Its parts come up and fade in by themselves (.arrive): the frame
+            // only gets out of their way, or the two fades multiply and the
+            // window stands empty for a moment.
+            duration: reduced ? 0 : start ? durations.enter : durations.exit,
+            delay: reduced ? 0 : 0.04,
+            ease,
+          },
+        }}
+        exit={{
+          opacity: 0,
+          transition: { duration: reduced ? 0 : durations.exit },
+        }}
+      >
+        {children}
+      </motion.div>
+    </HeldFrame>
   );
 }
 

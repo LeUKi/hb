@@ -119,6 +119,10 @@ export const reduced = () =>
 
 export const stage = () => document.getElementById("view");
 
+/** What lies in the stage beside what travels: the page, scroller and all. */
+export const layerOf = (article: HTMLElement) =>
+  article.closest<HTMLElement>("[data-view-frame]") ?? article.parentElement;
+
 /**
  * Its parts do not come up in turn (.arrive, .arrive-rows): where one thing
  * travels into its place, the rest is there or rides along with it.

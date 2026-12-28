@@ -44,7 +44,7 @@ const phone = { width: 390, height: 844 };
 async function arrive(page: Page, path: string) {
   await openApp(page, "/help");
   await page.evaluate((to) => {
-    document.querySelector("main > .view-scroll")?.setAttribute("data-old", "");
+    document.querySelector("main .view-scroll")?.setAttribute("data-old", "");
     const { __TSR_index: index } = history.state as { __TSR_index: number };
     // The key a page's place is kept by, as every entry of the router's has.
     history.pushState(
@@ -72,11 +72,11 @@ const entryIndex = (page: Page) =>
   page.evaluate(() => (history.state as { __TSR_index: number }).__TSR_index);
 const scrolled = (page: Page) =>
   page.evaluate(() =>
-    Math.round(document.querySelector("main > .view-scroll")?.scrollTop ?? -1),
+    Math.round(document.querySelector("main .view-scroll")?.scrollTop ?? -1),
   );
 const scrollTo = (page: Page, top: number) =>
   page.evaluate((to) => {
-    const scroller = document.querySelector("main > .view-scroll");
+    const scroller = document.querySelector("main .view-scroll");
     // As the reader does it, so the page takes it for theirs.
     scroller?.dispatchEvent(new WheelEvent("wheel", { bubbles: true }));
     scroller?.scrollTo({ top: to });

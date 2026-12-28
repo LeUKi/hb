@@ -3,7 +3,6 @@ import { cn } from "../../lib/cn";
 import { rosterOf } from "../../lib/hongbao";
 import type { SquareRecord } from "../../lib/records";
 import { Bone } from "../page/page-state";
-import { useWindowInfo } from "../shell/window-info";
 import { pageArrived } from "./card-flight";
 import { CoverData } from "./cover-data";
 import { CoverHead } from "./cover-head";
@@ -30,7 +29,6 @@ export function CardCover({
   sizes?: CSSProperties;
 }) {
   const { activity, view, joined } = record;
-  const { compact } = useWindowInfo();
   const article = useRef<HTMLDivElement>(null);
   useLayoutEffect(() => {
     if (article.current) pageArrived(activity.id, article.current);
@@ -52,7 +50,7 @@ export function CardCover({
         inert
         aria-hidden="true"
         className="relative flex min-h-full flex-col"
-        style={sizes ?? sizeVars(compact)}
+        style={sizes ?? sizeVars}
         data-fly-page={activity.id}
         data-stand-in=""
       >
