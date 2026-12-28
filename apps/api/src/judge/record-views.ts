@@ -17,11 +17,15 @@ import {
   type JudgeRecordPeopleSort,
   type JudgeRecordRow,
 } from "@hb/contracts";
+import type { RevealedRows } from "../../../../kit/runtime/index.mjs";
 import { attemptAssociatedData } from "../activities/claim-service";
+import type { ActivityRow } from "../activities/storage";
 import type { ApiBindings } from "../env";
 import { decryptString } from "../security/crypto";
+import { declarationsFor } from "./params";
 import { ownedCode } from "./records";
 import { sealedNow, sealedRecord } from "./sealed";
+import { findJudgeRow } from "./storage";
 
 export const JUDGE_RECORDS_PAGE = 20;
 
@@ -88,6 +92,8 @@ type WokeRow = {
   detail: string | null;
   /** The first ten it moved (OtherMove[] as JSON); null in one's own record. */
   others: string | null;
+  /** The rows it asked to show (先公开几行, §7.1), as JSON. */
+  reveal: string | null;
   /** In one person's record: what it did to them, and told them. */
   before: number | null;
   after: number | null;
@@ -174,7 +180,7 @@ const wokenRows = (
         FROM (SELECT COALESCE(NULLIF(u.display_name, ''), u.username) AS name, m.before_minor, m.after_minor
           FROM judge_wake_moves m JOIN users u ON u.id = m.user_id
           WHERE m.activity_id = w.activity_id AND m.n = w.n AND m.after_minor <> m.before_minor
-          ORDER BY m.position LIMIT 10)) AS others,
+          ORDER BY m.position LIMIT 10)) AS others, w.reveal,
         NULL AS before, NULL AS after, NULL AS message
       FROM judge_wakes w JOIN activity_code c ON c.activity_id = w.activity_id
       WHERE w.activity_id = ?1 AND w.n < ?2 AND ${failed ? "" : "(w.ran_at IS NOT NULL OR "}w.failure IS NOT NULL${failed ? "" : ")"}
@@ -192,7 +198,7 @@ const wokenFor = (
   after: number | null,
 ) =>
   env.DB.prepare(
-    `${WOKE}, NULL AS others, m.before_minor AS before, m.after_minor AS after, m.message
+    `${WOKE}, NULL AS others, NULL AS reveal, m.before_minor AS before, m.after_minor AS after, m.message
       FROM judge_wake_moves m JOIN judge_wakes w ON w.activity_id = m.activity_id AND w.n = m.n
       JOIN activity_code c ON c.activity_id = w.activity_id
       WHERE m.activity_id = ?1 AND m.user_id = ?2 AND m.n > ?3
@@ -289,7 +295,38 @@ const movedRow = (row: MovedRow): JudgeRecordRow => ({
   ...(row.message ? { message: row.message } : {}),
 });
 
-const wokeRow = (row: WokeRow): JudgeRecordRow => {
+type WakeRecord = Extract<JudgeRecordRow, { kind: "wake" }>;
+
+/**
+ * 先公开几行 (docs/judge-wake-design.md §7.1): up to which row each 到点执行
+ * here showed, by the param's label. More rows than there are is all of
+ * them, and those show by now. Nothing read when none of them showed any.
+ */
+async function revealsOf(
+  env: ApiBindings,
+  activity: ActivityRow,
+  rows: WokeRow[],
+): Promise<(row: WokeRow) => WakeRecord["reveal"]> {
+  if (rows.every((row) => row.reveal === null)) return () => undefined;
+  const judge = await findJudgeRow(env, activity.id);
+  const declared = judge
+    ? await declarationsFor(env, activity.authorId, judge)
+    : null;
+  const shown = JSON.parse(judge?.paramsShown ?? "{}") as RevealedRows;
+  return (row) => {
+    const asked = JSON.parse(row.reveal ?? "{}") as Record<string, number>;
+    const found = (declared?.params ?? []).flatMap(({ key, label }) => {
+      const upTo = Math.min(asked[key] ?? 0, shown[key]?.length ?? 0);
+      return upTo > 0 ? [{ label, rows: upTo }] : [];
+    });
+    return found.length > 0 ? found : undefined;
+  };
+}
+
+const wokeRow = (
+  row: WokeRow,
+  reveal?: WakeRecord["reveal"],
+): JudgeRecordRow => {
   const others = (JSON.parse(row.others ?? "[]") as OtherMove[]).map(
     (other): JudgeRecordOther => ({
       name: other.name,
@@ -308,6 +345,7 @@ const wokeRow = (row: WokeRow): JudgeRecordRow => {
       ? movedOf(row.before, row.after, false)
       : {}),
     ...(row.message ? { message: row.message } : {}),
+    ...(reveal ? { reveal } : {}),
     ...(row.ends === 1 ? { ends: true as const } : {}),
     ...(row.failure !== null
       ? { failure: row.failure, detail: row.detail ?? "" }
@@ -539,6 +577,11 @@ export async function judgeTimeline(
     "newest",
     (row) => row.sequence,
   );
+  const reveals = await revealsOf(
+    env,
+    activity,
+    merged.flatMap((item) => ("woke" in item ? [item.woke] : [])),
+  );
   // A person's 等级 for a failure: as a judgment of theirs here saw it.
   const levels = new Map(
     (judged?.results ?? []).map((row) => [row.userId, row.level]),
@@ -550,7 +593,7 @@ export async function judgeTimeline(
         : "moved" in item
           ? movedRow(item.moved)
           : "woke" in item
-            ? wokeRow(item.woke)
+            ? wokeRow(item.woke, reveals(item.woke))
             : failedRow(item.failed, levels.get(item.failed.userId) ?? null),
     ),
   );

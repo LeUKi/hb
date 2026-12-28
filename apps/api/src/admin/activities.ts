@@ -21,6 +21,7 @@ import { createDb } from "../db/client";
 import { activities } from "../db/schema";
 import type { ApiBindings } from "../env";
 import { withPoolLeft } from "../judge/ledger";
+import { pausedByWakeSql } from "../judge/pause";
 import { listedPaymentSql, listedStateSql } from "../payments/current";
 import {
   activityAuthor,
@@ -287,6 +288,7 @@ export async function activityDetail(
       (SELECT COUNT(*) FROM activity_passwords p WHERE p.activity_id=a.id) AS password_count,
       ${lifecycleSql} AS lifecycle,
       c.fingerprint AS code_fingerprint, c.failures_in_row AS code_failures, c.paused_at AS code_paused_at,
+      ${pausedByWakeSql("c")} AS code_paused_by_wake,
       c.stopped_at AS code_stopped_at, s.display_name AS code_stopped_by,
       json_extract(a.config,'$.pageUrl') AS page_url, a.page_stopped_at,
       ps.display_name AS page_stopped_by
@@ -355,6 +357,9 @@ export async function activityDetail(
               failuresInRow: asInt(row.code_failures),
               pausedAt:
                 row.code_paused_at === null ? null : asInt(row.code_paused_at),
+              ...(row.code_paused_by_wake === 1
+                ? { pausedByWake: true as const }
+                : {}),
               stoppedAt:
                 row.code_stopped_at === null
                   ? null

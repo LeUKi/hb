@@ -511,6 +511,24 @@ describe("activity image", () => {
         { ...coded, judge: { ...judge, paused: true } },
       ),
     ).toContain("判定器连续出错，暂停领取");
+    // One 到点执行 paused it, not five judgments (judge-wake-design.md §2.4).
+    expect(
+      image(
+        { kind: "public" },
+        { ...coded, judge: { ...judge, paused: true, pausedByWake: true } },
+      ),
+    ).toContain("判定器到点执行时出错，暂停领取");
+    expect(
+      renderActivityImage(
+        activityImageInput({
+          activity: activity(coded),
+          viewer: { kind: "public" },
+          renderedAt,
+          paused: true,
+          pausedByWake: true,
+        }),
+      ),
+    ).toContain("判定器到点执行时出错，暂停领取");
     expect(image({ kind: "public" }, coded)).toContain("剩余 2 份");
   });
 

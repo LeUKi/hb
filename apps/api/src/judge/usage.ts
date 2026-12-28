@@ -12,6 +12,7 @@ import {
 } from "@hb/contracts";
 import { activityListStatusCaseSql } from "../activities/history-query";
 import type { ApiBindings } from "../env";
+import { pausedByWakeSql } from "./pause";
 import { sandboxId } from "./sandbox";
 
 /** Dynamic Workers' allowance a month, and each past it (USD, 2026-06). */
@@ -223,7 +224,8 @@ export async function judgeUsageReport(
     // 出错暂停的: of the 红包 still running only (activities_running_idx),
     // so the read stays as small as they are, however many have ended.
     env.DB.prepare(`SELECT a.id, a.title, a.author_id AS userId, u.username, u.display_name AS displayName,
-        u.avatar_url AS avatarUrl, a.claimed_count AS claimed, a.total_count AS total, c.paused_at AS pausedAt
+        u.avatar_url AS avatarUrl, a.claimed_count AS claimed, a.total_count AS total, c.paused_at AS pausedAt,
+        ${pausedByWakeSql("c")} AS pausedByWake
       FROM activities a INDEXED BY activities_running_idx
       JOIN activity_code c ON c.activity_id = a.id JOIN users u ON u.id = a.author_id
       WHERE a.reward_type = 'ldc' AND a.deleted_at IS NULL AND a.opened_at IS NOT NULL AND a.ended_at IS NULL
@@ -259,6 +261,7 @@ export async function judgeUsageReport(
         author: authorOf(row),
       },
       pausedAt: Number(row.pausedAt),
+      ...(row.pausedByWake === 1 ? { pausedByWake: true as const } : {}),
       claimed: Number(row.claimed),
       total: Number(row.total),
     })),

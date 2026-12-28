@@ -71,6 +71,7 @@ import {
   paramsRejectedError,
   sealParamsStatement,
 } from "../judge/params";
+import { pausedByWake } from "../judge/pause";
 import { isOver, publicJudge } from "../judge/public";
 import { sealedInPlay, sealedNow } from "../judge/sealed";
 import { judgeAuthorOf, judgeSourceOf } from "../judge/square";
@@ -706,6 +707,9 @@ async function managed(
             judgeRow.judgeVersion,
           ).then((judgeSource) => (judgeSource ? { judgeSource } : {}))),
           ...(judgeRow.pausedAt !== null ? { judgePaused: true as const } : {}),
+          ...(pausedByWake(judgeRow)
+            ? { judgePausedByWake: true as const }
+            : {}),
           ...(judgeRow.sealed && !isOver(row)
             ? { judgeSealed: { held: await sealedInPlay(env, row.id) } }
             : {}),

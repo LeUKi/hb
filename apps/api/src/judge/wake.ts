@@ -10,6 +10,7 @@ import { type LdcActivityInput, maxEachOf } from "@hb/contracts";
 import type {
   Json,
   JudgeRecords,
+  Params,
   WakeAnswer,
   WakeInput,
   WakeOther,
@@ -17,7 +18,9 @@ import type {
 import {
   LEDGER_PROTOCOL,
   moveMoney,
+  type RevealedRows,
   readWake,
+  revealRows,
   type WakeReading,
   wakeOthersProblem,
   wakeSeed,
@@ -36,7 +39,7 @@ import { inMaintenanceMode } from "../runtime/maintenance-mode";
 import { decryptString, encryptString } from "../security/crypto";
 import { SANDBOXES, stateOf } from "./claims";
 import { ledgerHongbao, ownData, pendingTotal, poolLeft } from "./ledger";
-import { judgedParams } from "./params";
+import { declarationsFor, judgedParams } from "./params";
 import { wakeInJudge, warmJudge } from "./sandbox";
 import type { JudgeHooks } from "./session";
 import {
@@ -158,7 +161,7 @@ export async function wakesOf(
 ): Promise<NonNullable<JudgeRecords["wakes"]>> {
   const [ran, moves] = await Promise.all([
     env.DB.prepare(`SELECT n, due_at AS dueAt, ran_at AS at, judged_before AS after, title,
-        state_ciphertext AS stateCiphertext, view, wake_at AS wakeAt, notices, ends
+        state_ciphertext AS stateCiphertext, view, wake_at AS wakeAt, notices, reveal, ends
       FROM judge_wakes WHERE activity_id = ? AND ran_at IS NOT NULL ORDER BY n`)
       .bind(activityId)
       .all<{
@@ -171,6 +174,7 @@ export async function wakesOf(
         view: string | null;
         wakeAt: number | null;
         notices: number | null;
+        reveal: string | null;
         ends: number;
       }>(),
     env.DB.prepare(`SELECT m.n, u.external_id AS externalId, m.add_minor AS added, m.message, m.notify
@@ -222,6 +226,9 @@ export async function wakesOf(
           ...(theirs ? { others: theirs } : {}),
           ...(wake.wakeAt !== null ? { wakeAt: wake.wakeAt } : {}),
           ...(wake.notices !== null ? { notices: wake.notices } : {}),
+          ...(wake.reveal !== null
+            ? { reveal: JSON.parse(wake.reveal) as WakeAnswer["reveal"] }
+            : {}),
           ...(wake.ends === 1 ? { end: true } : {}),
         },
       };
@@ -239,6 +246,32 @@ async function takesClaims(env: ApiBindings, activity: ActivityRow) {
     if (error instanceof ActivityError) return false;
     throw error;
   }
+}
+
+/**
+ * 先公开几行 (§7.1): the rows shown from this wake on, never fewer than
+ * before; undefined when it said nothing of them.
+ */
+async function shownBy(
+  env: ApiBindings,
+  activity: ActivityRow,
+  row: JudgeRow,
+  params: Params,
+  asked: WakeReading["reveal"],
+): Promise<{ shown?: RevealedRows | null } | { invalid: string }> {
+  if (asked === null) return {};
+  const declarations = await declarationsFor(env, activity.authorId, row);
+  const revealed = revealRows(
+    declarations?.params ?? [],
+    params,
+    row.paramsShown === null
+      ? null
+      : (JSON.parse(row.paramsShown) as RevealedRows),
+    asked,
+  );
+  return "error" in revealed
+    ? { invalid: `wake 的 ${revealed.error}` }
+    : revealed;
 }
 
 /** wake()'s answer read and in 分, or what is wrong with it. */
@@ -319,10 +352,10 @@ async function recordWakeFailure(
 /**
  * What a wake writes (§2.6), in the order the guards ask for: its row, each
  * one it named, their pending — what is taken off first, so a pool with
- * nothing left can still be shared out anew — the shared state, view and
- * 微通知, then the next one to wait for or the end. The people go in as one
- * JSON list and are moved by one statement each way: 500 of them are as
- * many statements as one.
+ * nothing left can still be shared out anew — the shared state, view, rows
+ * shown and 微通知, then the next one to wait for or the end. The people go
+ * in as one JSON list and are moved by one statement each way: 500 of them
+ * are as many statements as one.
  */
 async function wakeStatements(
   env: ApiBindings,
@@ -331,6 +364,8 @@ async function wakeStatements(
     row: JudgeRow;
     wake: WaitingWake;
     reading: WakeReading;
+    /** The rows shown from here on (shownBy); as before when absent. */
+    shown?: RevealedRows | null;
     players: Player[];
     unclaimed: number;
     judgedBefore: number;
@@ -394,7 +429,7 @@ async function wakeStatements(
   const statements = [
     // Ran already (a run whose answer was lost): the guard refuses it all.
     env.DB.prepare(`UPDATE judge_wakes SET ran_at = ?, judged_before = ?, title = ?, state_ciphertext = ?,
-      view = ?, wake_at = ?, notices = ?, ends = ? WHERE activity_id = ? AND n = ?`).bind(
+      view = ?, wake_at = ?, notices = ?, reveal = ?, ends = ? WHERE activity_id = ? AND n = ?`).bind(
       now,
       input.judgedBefore,
       activity.title,
@@ -402,6 +437,7 @@ async function wakeStatements(
       view ? JSON.stringify(view.value) : null,
       reading.wakeAt,
       reading.notices,
+      reading.reveal === null ? null : JSON.stringify(reading.reveal),
       Number(reading.end),
       activityId,
       wake.n,
@@ -427,7 +463,7 @@ async function wakeStatements(
       view_summary = CASE WHEN ?3 THEN view_summary ELSE ?4 END,
       view_data = CASE WHEN ?3 THEN view_data ELSE ?5 END,
       view_at = CASE WHEN ?3 THEN view_at ELSE ?6 END,
-      notices = COALESCE(?7, notices), updated_at = ${databaseNow}
+      notices = COALESCE(?7, notices), params_shown = COALESCE(?9, params_shown), updated_at = ${databaseNow}
       WHERE activity_id = ?8`).bind(
       Number(stateText === null),
       stateCiphertext ?? null,
@@ -437,6 +473,7 @@ async function wakeStatements(
       now,
       reading.notices,
       activityId,
+      input.shown ? JSON.stringify(input.shown) : null,
     ),
     usageStatement(env, {
       now,
@@ -596,8 +633,13 @@ export async function runWake(
     (outcome.failure === "unavailable" || outcome.failure === "load")
   )
     return { kind: "retry" };
-  const read =
+  const heard =
     "failure" in outcome ? null : answered(outcome.answer, players, unit);
+  const rows =
+    heard && "reading" in heard
+      ? await shownBy(env, activity, row, params, heard.reading.reveal)
+      : {};
+  const read = "invalid" in rows ? rows : heard;
   if (!read || "invalid" in read) {
     const failed = await recordWakeFailure(env, activity, row, wake, {
       ...("failure" in outcome
@@ -624,6 +666,7 @@ export async function runWake(
     row,
     wake,
     reading: read.reading,
+    ...("shown" in rows ? { shown: rows.shown } : {}),
     players,
     unclaimed: remaining - pending,
     judgedBefore: facts.judged,

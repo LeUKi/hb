@@ -334,10 +334,12 @@ export function activityImageInput(input: {
   renderedAt: Date;
   timeZone?: string | null;
   /**
-   * 代码判定: its code failed five judgments running and claims wait, for
-   * a read without the page's `judge` (05 §13).
+   * 代码判定: its code failed five judgments running, or (pausedByWake)
+   * one 到点执行, and claims wait, for a read without the page's `judge`
+   * (05 §13).
    */
   paused?: boolean;
+  pausedByWake?: boolean;
   /** Its address carries a 链接参数. */
   param?: boolean;
 }): ActivityImageInput {
@@ -359,10 +361,13 @@ export function activityImageInput(input: {
       : DEFAULT_ACTIVITY_IMAGE_TIME_ZONE,
   };
   const paused = input.paused === true || activity.judge?.paused === true;
+  const pausedWhy =
+    input.pausedByWake === true || activity.judge?.pausedByWake === true
+      ? "判定器到点执行时出错，暂停领取"
+      : "判定器连续出错，暂停领取";
   const line = (text: string) => ({ kind: "line" as const, text });
   // What is left, or, while paused, that nothing can be taken (05 §13).
-  const running = () =>
-    line(paused ? "判定器连续出错，暂停领取" : remainingLine(activity));
+  const running = () => line(paused ? pausedWhy : remainingLine(activity));
   const open = { ...base, muted: false };
   const over = { ...base, muted: true, live: false };
   // Not open yet, for anyone: it changes when it opens (05 §6); timed, it

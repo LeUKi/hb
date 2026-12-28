@@ -46,13 +46,14 @@ export type AdminJudgeUsage = {
   /**
    * 出错暂停的红包: running 代码判定红包 whose 判定器 failed enough times
    * in a row that nobody can claim (docs/programmable-hongbao-design.md
-   * §3). They never start again by themselves: their author can end them,
+   * §3), or once in a 到点执行 (docs/judge-wake-design.md §2.4). They never start again by themselves: their author can end them,
    * the 站长 can 停用. The newest pause first, up to 20.
    */
   paused: {
     activity: { id: string; title: string; author: ActivityAuthor };
-    /** When claims paused. */
+    /** When claims paused, and whether a 到点执行 did it. */
     pausedAt: number;
+    pausedByWake?: true;
     /** 份 claimed so far, and in all. */
     claimed: number;
     total: number;

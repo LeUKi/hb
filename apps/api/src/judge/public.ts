@@ -32,6 +32,7 @@ import {
 import { dropKeysStatement } from "./keys";
 import { ledgerPool } from "./ledger";
 import { declarationsFor, revealedParams } from "./params";
+import { pausedByWake } from "./pause";
 import { noticeOf } from "./square";
 import {
   codeOf,
@@ -172,20 +173,29 @@ export async function judgedCount(env: ApiBindings, activityId: string) {
   return row?.count ?? 0;
 }
 
+const paramsOf = (text: string | null) =>
+  text === null ? null : (JSON.parse(text) as Record<string, unknown>);
+
 /**
- * Its params everyone sees now: from opening those not sealed, once it is
- * over the sealed ones too; never a 密钥 (they are in neither).
+ * Its params everyone sees now: from opening those not sealed, and of a
+ * sealed table or list the rows its code shows so far (`partial`,
+ * docs/judge-wake-design.md §7.1), kept in the clear beside them; once it
+ * is over the sealed ones whole; never a 密钥 (they are in none).
  */
 function shownParams(
   declarations: JudgeDeclarations | null,
-  shown: Record<string, unknown> | null,
+  judge: JudgeRow,
   out: { secret?: Record<string, unknown> } | null,
-) {
+): NonNullable<PublicJudge["params"]> {
+  const shown = paramsOf(judge.paramsPublic);
   if (!shown) return [];
+  const rows = out?.secret ? null : paramsOf(judge.paramsShown);
   return (declarations?.params ?? []).flatMap((param) => {
+    const { key } = param;
     const from = revealsAtEnd(param) ? out?.secret : shown;
-    return from && Object.hasOwn(from, param.key)
-      ? [{ param, value: from[param.key] }]
+    if (from && Object.hasOwn(from, key)) return [{ param, value: from[key] }];
+    return rows && Object.hasOwn(rows, key)
+      ? [{ param, value: rows[key], partial: true as const }]
       : [];
   });
 }
@@ -203,10 +213,6 @@ export async function backendJudge(env: ApiBindings, row: ActivityRow) {
       ? await declarationsFor(env, row.authorId, judge)
       : null;
   const out = await revealed(env, row, judge, declarations);
-  const shown =
-    judge.paramsPublic !== null
-      ? (JSON.parse(judge.paramsPublic) as Record<string, unknown>)
-      : null;
   return {
     judge: judge.judgeId
       ? { id: judge.judgeId, version: judge.judgeVersion ?? 0 }
@@ -214,7 +220,7 @@ export async function backendJudge(env: ApiBindings, row: ActivityRow) {
     fingerprint: judge.fingerprint,
     paused: judge.pausedAt !== null && activityStatus(row) === "active",
     params: Object.fromEntries(
-      shownParams(declarations, shown, out).map(({ param, value }) => [
+      shownParams(declarations, judge, out).map(({ param, value }) => [
         param.key,
         value,
       ]),
@@ -253,10 +259,7 @@ export async function publicJudge(
     (by?.always && row.openedAt !== null
       ? await codeOf(env, judge)
       : undefined);
-  const shown =
-    judge.paramsPublic !== null
-      ? (JSON.parse(judge.paramsPublic) as Record<string, unknown>)
-      : null;
+  const shown = paramsOf(judge.paramsPublic);
   const secrets = (declarations?.params ?? []).filter(revealsAtEnd);
   // 密钥 (docs/judge-key-design.md §4): that there are, never what; one to
   // an 地址参数 goes to the address filled in (judge-address §4).
@@ -290,7 +293,7 @@ export async function publicJudge(
           unclaimed: left,
           settling: row.endedAt !== null && judge.settledAt === null,
         };
-  const params = shownParams(declarations, shown, out);
+  const params = shownParams(declarations, judge, out);
   return {
     protocol: judge.protocol,
     prompt: judge.prompt,
@@ -302,7 +305,10 @@ export async function publicJudge(
     ...(ledger ? { unclaimed: formatSignedAmount(ledger.unclaimed) } : {}),
     ...(ledger?.settling ? { settling: true as const } : {}),
     ...(judge.pausedAt !== null && activityStatus(row) === "active"
-      ? { paused: true as const }
+      ? {
+          paused: true as const,
+          ...(pausedByWake(judge) ? { pausedByWake: true as const } : {}),
+        }
       : {}),
     ...(judge.stoppedAt !== null ? { stopped: true as const } : {}),
     // 封票 (docs/judge-wake-design.md §5): said to everyone, over or not.

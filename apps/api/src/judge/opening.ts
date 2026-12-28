@@ -15,6 +15,7 @@ import {
   defaultCount,
   LEDGER_PROTOCOL,
   readSetup,
+  revealRows,
   setupSeed,
   VIEW_PROTOCOL,
   wakeTime,
@@ -194,8 +195,9 @@ export function setupFailedError(detail: string) {
  * drawn from its seed, so a replay draws the same. What it answered goes
  * in after the opening's UPDATE, the seed sealed as `commitment`: the
  * first state, what everyone sees and, for the records, setup()'s answer
- * itself; for code that exports wake() (docs/judge-wake-design.md §1) also
- * how many 微通知 a newcomer sets aside and the first time it waits for.
+ * itself; the rows it shows already of what is 结束后公开 (docs/judge-wake-
+ * design.md §7.1); for code that exports wake() (§1) also how many 微通知 a
+ * newcomer sets aside and the first time it waits for.
  * Nothing for code without setup() or an earlier protocol. Code not
  * deployed into a 判定器 has no declarations: the sandbox is asked, and
  * says nothing (null) when there is no setup().
@@ -261,6 +263,13 @@ export async function openingSetup(
   if (outcome.answer === null && !declarations) return [];
   const read = readSetup(outcome.answer, protocol);
   if ("error" in read) throw setupFailedError(read.error.detail);
+  const revealed = revealRows(
+    declarations?.params ?? [],
+    input.params,
+    null,
+    read.reveal,
+  );
+  if ("error" in revealed) throw setupFailedError(`setup 的 ${revealed.error}`);
   const view = read.view.keep ? undefined : read.view.value;
   // Counted only for a version whose 部署 found its wake() (§1).
   const wakes = protocol >= LEDGER_PROTOCOL && declarations?.wake === true;
@@ -276,10 +285,11 @@ export async function openingSetup(
     // As written: when it runs is the row's, wakeTime's work.
     ...(wakes && read.wakeAt !== null ? { wakeAt: read.wakeAt } : {}),
     ...(notices === null ? {} : { notices }),
+    ...(read.reveal === null ? {} : { reveal: read.reveal }),
   };
   const opened =
     env.DB.prepare(`UPDATE activity_code SET state_ciphertext = ?1, view_summary = ?2, view_data = ?3,
-      view_at = ?4, setup_ciphertext = ?5, notices = COALESCE(?8, notices), updated_at = ${databaseNow}
+      view_at = ?4, setup_ciphertext = ?5, notices = COALESCE(?8, notices), params_shown = ?9, updated_at = ${databaseNow}
     WHERE activity_id = ?6 AND seed_commitment = ?7`).bind(
       read.state.keep
         ? null
@@ -299,6 +309,7 @@ export async function openingSetup(
       activity.id,
       input.commitment,
       notices,
+      revealed.shown === null ? null : JSON.stringify(revealed.shown),
     );
   return first === null
     ? [opened]

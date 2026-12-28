@@ -43,6 +43,7 @@ import {
   digestPassword,
   encryptString,
 } from "../security/crypto";
+import { pausedByWakeSql } from "./pause";
 import type { FetchRecord } from "./session";
 import { type JudgeRow, judgeData } from "./storage";
 import { usageStatement } from "./usage";
@@ -233,8 +234,9 @@ export type LedgerState = {
   left: number | null;
   /** 结算中: protocol 5, over, and not everyone settled yet (§2). */
   settling: boolean;
-  /** Its code failed five times running: claims wait. */
+  /** Its code failed: claims wait; and whether a 到点执行 did it. */
   paused: boolean;
+  pausedByWake: boolean;
 };
 
 /**
@@ -256,7 +258,7 @@ export async function ledgerStates(
         ELSE ${total} - COALESCE((SELECT SUM(amount_minor) FROM reward_inventory WHERE activity_id = a.id), 0)
           - c.pending_minor END) AS left,
       c.protocol >= 5 AND a.ended_at IS NOT NULL AND c.settled_at IS NULL AS settling,
-      c.paused_at IS NOT NULL AS paused
+      c.paused_at IS NOT NULL AS paused, ${pausedByWakeSql("c")} AS pausedByWake
     FROM activities a LEFT JOIN activity_code c ON c.activity_id = a.id
     WHERE a.id IN (SELECT value FROM json_each(?)) AND a.participation_mode = 'code'`)
     .bind(JSON.stringify(activityIds))
@@ -265,6 +267,7 @@ export async function ledgerStates(
       left: number | null;
       settling: number | null;
       paused: number;
+      pausedByWake: number | null;
     }>();
   return new Map(
     found.results.map((row) => [
@@ -273,6 +276,7 @@ export async function ledgerStates(
         left: row.left,
         settling: row.settling === 1,
         paused: row.paused === 1,
+        pausedByWake: row.pausedByWake === 1,
       },
     ]),
   );

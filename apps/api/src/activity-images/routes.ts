@@ -32,6 +32,7 @@ import { createDb } from "../db/client";
 import { activities, users } from "../db/schema";
 import type { ApiContext } from "../env";
 import { ledgerPool } from "../judge/ledger";
+import { pausedByWakeSql } from "../judge/pause";
 import { listedPaymentSql, listedStateSql } from "../payments/current";
 import { activityPointsOf } from "../points/funding";
 import { decryptString, encryptString } from "../security/crypto";
@@ -79,8 +80,9 @@ type ActivityImageActivityRow = Pick<
   quantityVisibility: "exact" | "fuzzy" | "availability" | "hidden";
   moneyMode: string | null;
   participantLimit: number | null;
-  /** 代码判定: when its code's failures paused claims. */
+  /** 代码判定: when its code's failures paused claims, and which did. */
   codePausedAt: number | null;
+  codePausedByWake: number | null;
 };
 
 type ActivityImageRow = {
@@ -201,6 +203,7 @@ async function renderImage(
         paused:
           activity.row.codePausedAt !== null &&
           activity.activity.status === "active",
+        pausedByWake: activity.row.codePausedByWake === 1,
         renderedAt: new Date(),
         timeZone,
         param,
@@ -274,6 +277,9 @@ async function readPublicActivity(env: ApiContext["Bindings"], id: string) {
       codePausedAt: sql<
         number | null
       >`(SELECT paused_at FROM activity_code WHERE activity_code.activity_id = ${activities.id})`,
+      codePausedByWake: sql<
+        number | null
+      >`(SELECT ${sql.raw(pausedByWakeSql("activity_code"))} FROM activity_code WHERE activity_code.activity_id = ${activities.id})`,
     })
     .from(activities)
     .where(

@@ -86,7 +86,8 @@ export function sealOf({
   const verb = isDraw ? "报名" : "领取";
   const cooldown =
     activity.participation === "direct" && !gate && cooling && !retry;
-  // 代码判定: its code failed five times running, claims wait (05 §13).
+  // 代码判定: its code failed, five judgments running or one 到点执行
+  // (docs/judge-wake-design.md §2.4), and claims wait (05 §13).
   const code = activity.participation === "code";
   // 商户余额不足 (docs/payout-stop-design.md §6): claims wait too.
   const fundsPaused = Boolean(activity.fundsPaused);
@@ -114,7 +115,9 @@ export function sealOf({
         : paused
           ? fundsPaused
             ? `红包作者的商户余额不足，暂停${verb}`
-            : "判定器连续出错，暂停领取"
+            : activity.judge?.pausedByWake
+              ? "判定器到点执行时出错，暂停领取"
+              : "判定器连续出错，暂停领取"
           : settledEmpty
             ? "已经结算了，没有领到"
             : spinning

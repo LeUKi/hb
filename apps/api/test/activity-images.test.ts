@@ -701,7 +701,7 @@ describe("activity image of a 代码判定红包", () => {
 
     // Five failures in a row: claims wait, and the image says so.
     await env.DB.prepare(
-      "UPDATE activity_code SET paused_at = ? WHERE activity_id = ?",
+      "UPDATE activity_code SET paused_at = ?, failures_in_row = 5 WHERE activity_id = ?",
     )
       .bind(Date.now(), activity.id)
       .run();

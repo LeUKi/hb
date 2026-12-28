@@ -488,7 +488,7 @@ function Detail({ row, onRoster }: { row: Row; onRoster: () => void }) {
       <Reveal show={running && Boolean(more?.code?.pausedAt)}>
         <Callout tone="warning" title="已暂停领取">
           {more?.code?.pausedAt &&
-            `判定器连续出错 ${more.code.failuresInRow} 次，${clockLabel(more.code.pausedAt)} 起不能领取。`}
+            `${more.code.pausedByWake ? "判定器到点执行时出错" : `判定器连续出错 ${more.code.failuresInRow} 次`}，${clockLabel(more.code.pausedAt)} 起不能领取。`}
         </Callout>
       </Reveal>
       <div className="grid gap-2">
@@ -643,6 +643,8 @@ function Detail({ row, onRoster }: { row: Row; onRoster: () => void }) {
                             <Moment at={detail.code.stoppedAt} /> 由{" "}
                             {detail.code.stoppedBy ?? "站长"} 停用
                           </>
+                        ) : detail.code.pausedByWake ? (
+                          "到点执行时出错"
                         ) : detail.code.failuresInRow > 0 ? (
                           `连续出错 ${detail.code.failuresInRow} 次`
                         ) : (

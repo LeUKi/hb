@@ -42,7 +42,6 @@ import {
 } from "../points/judge";
 import { assertAttemptAllowed } from "../runtime/attempt-cooldown";
 import {
-  FAILURES_TO_PAUSE,
   failed,
   failureKind,
   networkOf,
@@ -60,6 +59,7 @@ import {
   pendingTotal,
 } from "./ledger";
 import { judgedParams } from "./params";
+import { FAILURES_TO_PAUSE } from "./pause";
 import { JUDGE_WAIT_MS, NETWORK_WAIT_MS, runJudge } from "./sandbox";
 import type { FetchRecord, JudgeHooks } from "./session";
 import { codeOf, findJudgeRow, readSeed } from "./storage";
