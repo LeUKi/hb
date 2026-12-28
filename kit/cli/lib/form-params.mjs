@@ -53,8 +53,8 @@ export function valuesForPage(list, values) {
   );
 }
 
-/** An amount as typed in its box ("1.5"), in 最小单位; the text when it is none. */
-function amountOf(text, step) {
+/** Whether a text reads as an amount in its box ("1.5"). */
+function isAmount(text, step) {
   const plain = /^\d{1,3}([,，]\d{3})+(\.\d*)?$/u.test(text.trim())
     ? text.trim().replace(/[,，]/gu, "")
     : text.trim();
@@ -62,19 +62,22 @@ function amountOf(text, step) {
     /^(0|[1-9]\d{0,13})(?:\.(\d{1,2}))?$/.exec(plain) ?? [];
   // No more decimals than the unit has.
   if (!whole || fraction.length > (step.split(".")[1] ?? "").length)
-    return text;
+    return false;
   const units =
     Number(whole + fraction.padEnd(2, "0")) / Math.round(Number(step) * 100);
-  return Number.isSafeInteger(units) && units > 0 ? units : text;
+  return Number.isSafeInteger(units) && units > 0;
 }
 
-/** A text, whole number, amount or time as its field would leave it. */
+/**
+ * A text, whole number, amount or time as its field would leave it: none its
+ * field could not show again (改用普通表单).
+ */
 function scalarOf(item, value, name, { unit, step }) {
   if (value === null) return { value: null };
   const typed = typeof value === "string";
-  if (item.type === "integer" || item.type === "money") {
+  if (item.type === "integer" || item.type === "money")
     if (typed && value.trim() === "") return { value: null };
-    if (typed && item.type === "money") return { value: amountOf(value, step) };
+  if (item.type === "integer") {
     if (typed)
       return {
         value:
@@ -82,19 +85,33 @@ function scalarOf(item, value, name, { unit, step }) {
             ? Number(value)
             : value,
       };
-    if (Number.isSafeInteger(value)) return { value };
-    return {
-      problem:
-        item.type === "money"
-          ? `${name}是金额，要写整数：多少个 ${formatUnits(1, step)} ${unit}`
-          : `${name}要写整数`,
-    };
-  }
-  if (item.type === "time")
     return Number.isSafeInteger(value)
-      ? // To the minute, all its field can say.
-        { value: Math.floor(value / 60_000) * 60_000 }
-      : { problem: `${name}是时间，要写毫秒数` };
+      ? { value }
+      : { problem: `${name}要写整数` };
+  }
+  if (item.type === "money") {
+    const units = `多少个 ${formatUnits(1, step)} ${unit}`;
+    // "50" in the site's own box is 50 LDC, and 50 here 0.50: a box's text
+    // handed over as it is would be a hundred times what its page meant.
+    // Text that is no amount is what a sender left there, given back.
+    if (typed)
+      return isAmount(value, step)
+        ? { problem: `${name}是金额，要写数字，不能写文字：${units}` }
+        : { value };
+    if (!Number.isSafeInteger(value))
+      return { problem: `${name}是金额，要写整数：${units}` };
+    return Number.isSafeInteger(value * Math.round(Number(step) * 100))
+      ? { value }
+      : { problem: `${name}太大了` };
+  }
+  if (item.type === "time") {
+    if (!Number.isSafeInteger(value))
+      return { problem: `${name}是时间，要写毫秒数` };
+    if (value < PARAM_LIMITS.timeFrom || value >= PARAM_LIMITS.timeUntil)
+      return { problem: `${name}要在 2000–2100 年之间` };
+    // To the minute, all its field can say.
+    return { value: Math.floor(value / 60_000) * 60_000 };
+  }
   return typed ? { value } : { problem: `${name}要写文字` };
 }
 

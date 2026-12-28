@@ -3,6 +3,7 @@ import {
   formatUnitAmount,
   type JudgeParam,
 } from "@hb/contracts";
+import { PARAM_LIMITS } from "../../../../../kit/runtime/params.mjs";
 import { amountOf, integerOf, setBy } from "./params-fields";
 
 // What a 判定器's own page to fill its params on is given of them and what it
@@ -44,7 +45,10 @@ export function valuesForPage(params: readonly JudgeParam[], values: Values) {
 
 type Read = { value: unknown } | { problem: string };
 
-/** A text, whole number, amount or time as its field would leave it. */
+/**
+ * A text, whole number, amount or time as its field would leave it: none its
+ * field could not show again (改用普通表单).
+ */
 function scalarOf(
   item: JudgeParam | Column,
   value: unknown,
@@ -57,25 +61,33 @@ function scalarOf(
     case "integer":
     case "money": {
       if (typed && value.trim() === "") return { value: null };
-      // Text is what was typed in a box ("1.5" LDC); a number, what it holds.
+      if (item.type === "integer") {
+        if (typed) return { value: integerOf(value) };
+        return Number.isSafeInteger(value)
+          ? { value }
+          : { problem: `${name}要写整数` };
+      }
+      const units = `多少个 ${formatUnitAmount(unit.step, unit.step)} ${unit.unit}`;
+      // "50" in the site's own box is 50 LDC, and 50 here 0.50: a box's text
+      // handed over as it is would be a hundred times what its page meant.
+      // Text that is no amount is what a sender left there, given back.
       if (typed)
-        return {
-          value:
-            item.type === "money" ? amountOf(value, unit) : integerOf(value),
-        };
-      if (Number.isSafeInteger(value)) return { value };
-      return {
-        problem:
-          item.type === "money"
-            ? `${name}是金额，要写整数：多少个 ${formatUnitAmount(unit.step, unit.step)} ${unit.unit}`
-            : `${name}要写整数`,
-      };
+        return typeof amountOf(value, unit) === "number"
+          ? { problem: `${name}是金额，要写数字，不能写文字：${units}` }
+          : { value };
+      if (!Number.isSafeInteger(value))
+        return { problem: `${name}是金额，要写整数：${units}` };
+      return Number.isSafeInteger(Number(value) * unit.step)
+        ? { value }
+        : { problem: `${name}太大了` };
     }
     case "time":
-      return typeof value === "number" && Number.isSafeInteger(value)
-        ? // To the minute, all its field can say.
-          { value: Math.floor(value / 60_000) * 60_000 }
-        : { problem: `${name}是时间，要写毫秒数` };
+      if (typeof value !== "number" || !Number.isSafeInteger(value))
+        return { problem: `${name}是时间，要写毫秒数` };
+      if (value < PARAM_LIMITS.timeFrom || value >= PARAM_LIMITS.timeUntil)
+        return { problem: `${name}要在 2000–2100 年之间` };
+      // To the minute, all its field can say.
+      return { value: Math.floor(value / 60_000) * 60_000 };
     default:
       return typed ? { value } : { problem: `${name}要写文字` };
   }

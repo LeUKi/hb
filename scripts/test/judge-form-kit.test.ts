@@ -464,14 +464,26 @@ const GIVEN: [unknown, object][] = [
   [{ name: null }, { values: { name: null } }],
   [{ name: 1 }, { problem: "名字要写文字" }],
   [{ each: 150 }, { values: { each: 150 } }],
-  [{ each: "1.5" }, { values: { each: 150 } }],
-  [{ each: "1,234.50" }, { values: { each: 123_450 } }],
+  // A box's text: in LDC on the site, a hundred times what 150 is here.
+  [
+    { each: "1.5" },
+    { problem: "每人是金额，要写数字，不能写文字：多少个 0.01 LDC" },
+  ],
+  [
+    { each: "1,234.50" },
+    { problem: "每人是金额，要写数字，不能写文字：多少个 0.01 LDC" },
+  ],
+  // What a sender left in the plain form that is none, given back as it was.
   [{ each: "1,5" }, { values: { each: "1,5" } }],
   [{ each: "01" }, { values: { each: "01" } }],
   [{ each: "0" }, { values: { each: "0" } }],
   [{ each: "1.555" }, { values: { each: "1.555" } }],
   [{ each: 1.5 }, { problem: "每人是金额，要写整数：多少个 0.01 LDC" }],
-  [{ at: 90_001 }, { values: { at: 60_000 } }],
+  [{ each: Number.MAX_SAFE_INTEGER }, { values: { each: 2 ** 53 - 1 } }],
+  [{ at: NOW + 90_001 }, { values: { at: NOW + 60_000 } }],
+  // Its field cannot show these.
+  [{ at: Number.MAX_SAFE_INTEGER }, { problem: "开始要在 2000–2100 年之间" }],
+  [{ at: 1_793_000_000 }, { problem: "开始要在 2000–2100 年之间" }],
   [{ at: "2026-10-24" }, { problem: "开始是时间，要写毫秒数" }],
   [{ open: null }, { values: { open: false } }],
   [{ open: "yes" }, { problem: "公开是开关，要写 true 或 false" }],
@@ -480,8 +492,14 @@ const GIVEN: [unknown, object][] = [
   [{ words: "一" }, { problem: "词要写成数组" }],
   [{ words: [1] }, { problem: "词的每一项都要写文字" }],
   [
-    { rounds: [{ at: 61_000, prize: "2" }] },
-    { values: { rounds: [{ at: 60_000, prize: 200, question: null }] } },
+    { rounds: [{ at: NOW + 1_000, prize: 200 }] },
+    { values: { rounds: [{ at: NOW, prize: 200, question: null }] } },
+  ],
+  [
+    { rounds: [{ prize: "2" }] },
+    {
+      problem: "回合第 1 行的奖金是金额，要写数字，不能写文字：多少个 0.01 LDC",
+    },
   ],
   [{ rounds: [{ nope: 1 }] }, { problem: "回合第 1 行没有 nope 这一列" }],
   [{ rounds: [{}, 1] }, { problem: "回合第 2 行要写成 { 列的 key: 值 }" }],
@@ -514,14 +532,16 @@ describe("what a page is given and may set", () => {
 
   it("counts a 三方积分's amounts in its 最小单位", () => {
     const units = { unit: "分", step: "0.5" };
-    for (const [text, made] of [
-      ["1.5", 3],
-      ["1.2", "1.2"],
-      ["1.50", "1.50"],
+    for (const [each, made] of [
+      [3, { values: { each: 3 } }],
+      ["1.5", { problem: expect.stringContaining("多少个 0.5 分") }],
+      ["1.2", { values: { each: "1.2" } }],
+      ["1.50", { values: { each: "1.50" } }],
+      [Number.MAX_SAFE_INTEGER, { problem: "每人太大了" }],
     ])
-      expect(paramsFromPage(EACH, HELD, { each: text }, units)).toMatchObject({
-        values: { each: made },
-      });
+      expect(paramsFromPage(EACH, HELD, { each }, units)).toMatchObject(
+        made as object,
+      );
   });
 
   // The site's own (page-params.ts) and the simulator's are written twice:
@@ -544,7 +564,7 @@ describe("what a page is given and may set", () => {
       expect(theirs.paramsFromPage(EACH, HELD, given, LDC_UNIT)).toEqual(
         paramsFromPage(EACH, HELD, given, { unit: "LDC", step: "0.01" }),
       );
-    for (const each of ["1.5", "1.2", "1.50", "2", "0.5"])
+    for (const each of ["1.5", "1.2", "1.50", "2", "0.5", 3, 2 ** 53 - 1])
       expect(
         theirs.paramsFromPage(EACH, HELD, { each }, { unit: "分", step: 50 }),
       ).toEqual(
