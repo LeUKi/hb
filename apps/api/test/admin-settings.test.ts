@@ -80,7 +80,13 @@ const notice = {
   maxVersion: null,
   on: true,
 };
-const minis = { noticesOn: false, opening: true, draw: true, square: true };
+const minis = {
+  noticesOn: false,
+  opening: true,
+  draw: true,
+  square: true,
+  judge: false,
+};
 const pace = {
   anyGapSeconds: 20,
   samePersonGapSeconds: 20,
@@ -104,11 +110,17 @@ const shared = [
     path: "mini",
     code: "MINI_SETTINGS_CHANGED",
     change: {
-      kinds: { opening: true, draw: false, square: true },
+      kinds: { opening: true, draw: false, square: true, judge: true },
       board: [notice],
     },
     previous: { ...minis, sendOn: false, board: [] },
-    next: { ...minis, draw: false, sendOn: false, board: [notice] },
+    next: {
+      ...minis,
+      draw: false,
+      judge: true,
+      sendOn: false,
+      board: [notice],
+    },
   },
   {
     kind: "personal_token_settings",
@@ -375,7 +387,7 @@ describe("网站设置", () => {
     },
   );
 
-  it("leaves 在小程序里发红包 as it is when a page from before it saves", async () => {
+  it("leaves 在小程序里发红包 and 判定器的通知 as they are when a page from before them saves", async () => {
     const save = async (body: Record<string, unknown>) => {
       const { settings } = await read<{ settings: MiniSettings }>("mini");
       const { version, updatedAt: _, ...now } = settings;
@@ -396,6 +408,15 @@ describe("网站设置", () => {
     expect((await keptOf("mini_settings")).at(-1)).toMatchObject({
       previous: { sendOn: true, noticesOn: false },
       next: { sendOn: true, noticesOn: true },
+    });
+    const { kinds } = await save({
+      kinds: { opening: true, draw: true, square: true, judge: true },
+    });
+    expect(kinds.judge).toBe(true);
+    const { judge: _, ...older } = kinds;
+    expect((await save({ kinds: { ...older, draw: false } })).kinds).toEqual({
+      ...kinds,
+      draw: false,
     });
   });
 });

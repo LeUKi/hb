@@ -55,8 +55,8 @@ export type NoticeInput = {
 
 export type NoticeQueueMessage = { type: "notice.send"; id: string };
 
-/** Notices written by one statement. */
-const NOTIFY_CHUNK = 100;
+/** Notices written by one statement, and put on the queue at once. */
+export const NOTIFY_CHUNK = 100;
 /** A message is tried this many times before it is failed for good. */
 export const NOTICE_MAX_ATTEMPTS = 5;
 const RETRY_DELAYS_SECONDS = [60, 300, 900, 3600];
@@ -73,12 +73,14 @@ const STALE_MS = 10 * 60_000;
 /** The 社区's mailbox counts its allowance over any 24 hours (§2.1). */
 const LINUX_DO_WINDOW_MS = 86_400_000;
 /**
- * A run starts no mail after this long (sweep 2026-11-21): a queue consumer
- * is stopped at 15 minutes and its whole batch delivered again, and the
- * pace set in 网站管理 can keep 20 mails going for hours. The rest go back
- * on the queue for when their turn comes.
+ * A run starts no mail this long after it began on the mails: 微通知 wait
+ * behind it, one batch going at a time, and someone's 判定器 has just told
+ * them something (docs/judge-wake-design.md §4; 10 minutes before that). The
+ * pace set in 网站管理 can keep 20 mails going for hours, and a consumer is
+ * stopped at 15 minutes and its whole batch delivered again (sweep
+ * 2026-11-21): the rest go back on the queue for when their turn comes.
  */
-const SENDING_MS = 10 * 60_000;
+const SENDING_MS = 30_000;
 /** The longest a queue message can be put off. */
 const MAX_DELAY_SECONDS = 43_200;
 /** Bodies are cleared after this; rows stay for their keys. */
@@ -126,6 +128,37 @@ export async function enqueue(
 }
 
 /**
+ * Writes these notices (at most NOTIFY_CHUNK), each once by its key; its
+ * RETURNING says which were new.
+ */
+export function noticeStatement(
+  env: ApiBindings,
+  inputs: NoticeInput[],
+  now: number,
+) {
+  const rows = inputs.map((notice) => ({
+    id: `nt_${crypto.randomUUID()}`,
+    userId: notice.userId,
+    kind: notice.kind,
+    key: notice.key.slice(0, 300),
+    subject: notice.subject.slice(0, 200),
+    body: notice.body.slice(0, 4000),
+    mini: notice.mini ? JSON.stringify(notice.mini) : null,
+  }));
+  return env.DB.prepare(
+    `INSERT INTO notifications (id,user_id,kind,dedupe_key,subject,body,mini,status,attempts,created_at,updated_at)
+     SELECT json_extract(j.value,'$.id'),u.id,json_extract(j.value,'$.kind'),json_extract(j.value,'$.key'),
+       json_extract(j.value,'$.subject'),json_extract(j.value,'$.body'),json_extract(j.value,'$.mini'),'queued',0,?2,?2
+     FROM json_each(?1) j JOIN users u ON u.id=json_extract(j.value,'$.userId')
+     WHERE NOT (u.provider='linux_do' AND u.external_id IN (SELECT value FROM json_each(?3)))
+       OR (json_extract(j.value,'$.mini') IS NOT NULL
+         AND EXISTS(SELECT 1 FROM mini_permits p WHERE p.user_id=u.id AND p.state='ready' AND p.expires_at>?2))
+     ORDER BY j.key
+     ON CONFLICT(dedupe_key) DO NOTHING RETURNING id`,
+  ).bind(JSON.stringify(rows), now, adminIds(env));
+}
+
+/**
  * Writes these notices and queues them. Never throws: a notice is never
  * worth failing what it tells of.
  */
@@ -137,31 +170,13 @@ export async function notify(
   if (!inputs.length) return;
   try {
     const now = Date.now();
-    const admins = adminIds(env);
     // One statement a chunk (no batch): its RETURNING says which were new.
     for (let start = 0; start < inputs.length; start += NOTIFY_CHUNK) {
-      const rows = inputs.slice(start, start + NOTIFY_CHUNK).map((notice) => ({
-        id: `nt_${crypto.randomUUID()}`,
-        userId: notice.userId,
-        kind: notice.kind,
-        key: notice.key.slice(0, 300),
-        subject: notice.subject.slice(0, 200),
-        body: notice.body.slice(0, 4000),
-        mini: notice.mini ? JSON.stringify(notice.mini) : null,
-      }));
-      const inserted = await env.DB.prepare(
-        `INSERT INTO notifications (id,user_id,kind,dedupe_key,subject,body,mini,status,attempts,created_at,updated_at)
-         SELECT json_extract(j.value,'$.id'),u.id,json_extract(j.value,'$.kind'),json_extract(j.value,'$.key'),
-           json_extract(j.value,'$.subject'),json_extract(j.value,'$.body'),json_extract(j.value,'$.mini'),'queued',0,?2,?2
-         FROM json_each(?1) j JOIN users u ON u.id=json_extract(j.value,'$.userId')
-         WHERE NOT (u.provider='linux_do' AND u.external_id IN (SELECT value FROM json_each(?3)))
-           OR (json_extract(j.value,'$.mini') IS NOT NULL
-             AND EXISTS(SELECT 1 FROM mini_permits p WHERE p.user_id=u.id AND p.state='ready' AND p.expires_at>?2))
-         ORDER BY j.key
-         ON CONFLICT(dedupe_key) DO NOTHING RETURNING id`,
-      )
-        .bind(JSON.stringify(rows), now, admins)
-        .all<{ id: string }>();
+      const inserted = await noticeStatement(
+        env,
+        inputs.slice(start, start + NOTIFY_CHUNK),
+        now,
+      ).all<{ id: string }>();
       await enqueue(
         env,
         inserted.results.map((row) => row.id),
@@ -469,7 +484,6 @@ export async function handleNoticeBatch(
   sendOther: typeof sendByCloudflare = sendByCloudflare,
   miniFetch: typeof fetch = fetch,
 ) {
-  const stopAt = Date.now() + SENDING_MS;
   // 维护模式: nothing writes, so every message waits.
   if (inMaintenanceMode(env)) {
     for (const message of batch.messages) message.retry({ delaySeconds: 300 });
@@ -624,7 +638,8 @@ export async function handleNoticeBatch(
         lastAny,
       },
       {
-        stopAt,
+        // From here: a slow answer to a 微通知 leaves the mails their time.
+        stopAt: Date.now() + SENDING_MS,
         linuxDoLeft: Math.max(0, pace.linuxDoDailyCap - used.linuxDo),
         fallback: cloudflareFallback(
           mailer,

@@ -3,15 +3,18 @@ import {
   forumMiniNoticeUrl,
   MINI_SQUARE_MAX,
   type MiniPool,
+  type MiniReservedFor,
   NOTICE_GROUPS,
   NOTICE_SWITCHES,
   type NoticeCategory,
   type NoticeGroup,
   type NoticeSettingsView,
 } from "@hb/contracts";
+import { Link } from "@tanstack/react-router";
 import { ArrowUpRight, Info } from "lucide-react";
 import { AnimatePresence } from "motion/react";
 import { useEffect, useRef, useState } from "react";
+import { activityCode } from "../../lib/activity-route";
 import { cn } from "../../lib/cn";
 import { focusLost } from "../../lib/focus";
 import {
@@ -61,11 +64,30 @@ export function NotificationsView() {
   );
 }
 
-/** What is told with one of these, by the 红包's name. */
-function reservedName({ for: what, title }: MiniPool["reserved"][number]) {
+/** After the 红包's name: what of it is told with one of these. */
+const toldOf = {
+  opening: "开放",
+  draw: "开奖中了",
+  judge: "这个红包",
+} satisfies Record<Exclude<MiniReservedFor["kind"], "square">, string>;
+
+/** What is told with one of these, by the 红包's name, which leads to it. */
+function ReservedName({ for: what, title }: MiniPool["reserved"][number]) {
   if (what.kind === "square") return "红包广场有新红包";
-  const name = title ? `“${title}”` : "红包";
-  return what.kind === "opening" ? `${name}开放` : `${name}开奖中了`;
+  if (!title)
+    return what.kind === "judge" ? "一个红包" : `红包${toldOf[what.kind]}`;
+  return (
+    <>
+      <Link
+        to="/🧧/$code"
+        params={{ code: activityCode(what.id) }}
+        className="rounded-[4px] underline decoration-line-strong underline-offset-4 hover:decoration-current"
+      >
+        {`“${title}”`}
+      </Link>
+      {toldOf[what.kind]}
+    </>
+  );
 }
 
 /** 微通知 (§3.1): how many, and each thing some are set aside for. */
@@ -121,7 +143,7 @@ function Pool({
   return (
     <PageSection
       title="微通知"
-      description="每条能让社区私信你一次，30 天内有效。红包开放和红包广场有新红包只用微通知，限时开奖中了先用微通知，其他事发邮件。"
+      description="每条能让社区私信你一次，30 天内有效。红包开放、红包广场有新红包和判定器的通知只用微通知，限时开奖中了先用微通知，其他事发邮件。"
       action={
         <ButtonLink
           ref={add}
@@ -163,7 +185,7 @@ function Pool({
                     )}
                   >
                     <span className="min-w-0 flex-1 text-sm text-ink [overflow-wrap:anywhere]">
-                      {reservedName(item)}
+                      <ReservedName {...item} />
                     </span>
                     {item.count > 0 && (
                       <span className="shrink-0 text-sm text-ink-2 tabular-nums">

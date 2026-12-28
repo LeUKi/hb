@@ -9,6 +9,7 @@ import {
   JUDGE_LIMITS,
   type JudgeAnnouncement,
   type JudgeNote,
+  type JudgeNoticesNeeded,
   type JudgeSource,
   type JudgeView,
   judgeAnswerSchema,
@@ -1514,6 +1515,8 @@ export type ActivityError = {
   attemptCooldown?: AttemptCooldown;
   /** HUMAN_CHECK_REQUIRED: pass it, then send the same submission again. */
   humanCheck?: HumanCheckChallenge;
+  /** JUDGE_NOTICES: the same submission again, with `notices` they agree to. */
+  judgeNotices?: JudgeNoticesNeeded;
 };
 
 export const passwordSolveSchema = z.strictObject({

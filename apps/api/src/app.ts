@@ -24,6 +24,7 @@ import { discoveryRoutes } from "./discovery/routes";
 import type { ApiContext } from "./env";
 import { judgeRoutes } from "./judge/routes";
 import { miniCors, miniRoutes } from "./mini/routes";
+import { JudgeNoticesError } from "./notices/judge";
 import { noticeRoutes } from "./notices/routes";
 import { MerchantChangeConfirmationError } from "./payments/configuration";
 import { convertRoutes } from "./payments/convert-routes";
@@ -100,6 +101,9 @@ export const app = new Hono<ApiContext>()
         {
           ...(error instanceof AttemptCooldownError
             ? { attemptCooldown: error.attemptCooldown }
+            : {}),
+          ...(error instanceof JudgeNoticesError
+            ? { judgeNotices: error.judgeNotices }
             : {}),
           error: {
             code: error.code,

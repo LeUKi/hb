@@ -350,6 +350,23 @@ describe("SMTP to the 社区's mail server", () => {
     expect(opened).toBe(1);
   });
 
+  it("puts those it has no time for off to turns one after another, not all to the first of them", async () => {
+    const lastAny = Date.now();
+    expect(
+      await sendMails(
+        account,
+        ["a", "b", "c"].map((id) => mail(id, `${id}@privaterelay.linux.do`)),
+        async () => fakeServer(),
+        { anyGapMs: 20_000, samePersonGapMs: 0, lastAny },
+        { stopAt: lastAny + 1_000 },
+      ),
+    ).toEqual([
+      { id: "a", ok: false, due: lastAny + 20_000 },
+      { id: "b", ok: false, due: lastAny + 40_000 },
+      { id: "c", ok: false, due: lastAny + 60_000 },
+    ]);
+  });
+
   it("tells of each mail before the next one starts, and stops when told", async () => {
     const server = fakeServer();
     const told: [string, number][] = [];
@@ -863,9 +880,9 @@ describe("the outbox", () => {
         }));
       },
     );
-    // About 10 minutes a run: the queue stops a consumer at 15.
-    expect(stopAt - Date.now()).toBeGreaterThan(9 * 60_000);
-    expect(stopAt - Date.now()).toBeLessThanOrEqual(10 * 60_000);
+    // 30 seconds of mails a run: 微通知 wait behind it.
+    expect(stopAt - Date.now()).toBeGreaterThan(20_000);
+    expect(stopAt - Date.now()).toBeLessThanOrEqual(30_000);
     expect(await noticeById(id)).toMatchObject({
       status: "queued",
       attempts: 0,

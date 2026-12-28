@@ -24,6 +24,7 @@ import {
   reservePermits,
   spendSquare,
   sweepPermits,
+  wideBrackets,
 } from "../src/notices/mini";
 import { handleNoticeBatch, notify, sweepNotices } from "../src/notices/outbox";
 import type { Mail } from "../src/notices/smtp";
@@ -809,6 +810,42 @@ describe("a notice", () => {
     });
     expect(sent.row).toMatchObject({ status: "sent", channel: "mini" });
     expect(await permitCount(bindings, id)).toMatchObject({ ready: 1 });
+  });
+
+  it("makes half-width brackets full-width, which the 社区 takes for a formula, and leaves links as they are", async () => {
+    expect(wideBrackets("(1) [2] (（3)")).toBe("（1） ［2］ （（3）");
+    const link = "https://hb.lafi.sh/a_(b)?x[]=1&y=(2)";
+    for (const [said, shown] of [
+      [`看(${link})。`, `看（${link}）。`],
+      [`[${link}]`, `［${link}］`],
+      [`${link} (a)`, `${link} （a）`],
+      ["http://a.b/(c", "http://a.b/（c"],
+    ] as const)
+      expect(wideBrackets(said)).toBe(shown);
+
+    await settings(true);
+    const { id, externalId } = await person();
+    const activityId = crypto.randomUUID();
+    await give(externalId);
+    const key = `opening_watch:${activityId}:${id}`;
+    const words = said("opening", activityId);
+    await notify(bindings, {
+      userId: id,
+      kind: "opening_watch",
+      key,
+      ...words,
+      mini: { ...words.mini, text: "“甲(1)[2]”开放了。" },
+    });
+    const notice = await env.DB.prepare(
+      "SELECT id FROM notifications WHERE dedupe_key=?",
+    )
+      .bind(key)
+      .first<string>("id");
+    const { posts } = await runOf(notice ?? "")([taken()]);
+    expect(JSON.parse(posts[0]?.body ?? "")).toMatchObject({
+      params: { text: expect.stringContaining("“甲（1）［2］”开放了。") },
+      query: { hb: activityId },
+    });
   });
 
   it("uses the soonest to lapse of all they have, and what that one was kept for keeps as many", async () => {

@@ -636,3 +636,44 @@ export function squareEnding(env: ApiBindings, permitId: string): Notice {
     },
   };
 }
+
+/** What a 判定器 says, with whose 红包 it is before it, at most this long. */
+const JUDGE_TEXT = 200;
+
+/**
+ * 判定器的通知 (docs/judge-wake-design.md §4): what the 红包's 判定器 said to
+ * them at its time, for one 微通知 set aside for this 红包.
+ */
+export function judgeWake(
+  env: ApiBindings,
+  input: {
+    activityId: string;
+    title: string;
+    author: string;
+    message: string;
+  },
+): Notice {
+  const title = `你参加的${nameOf(input.title)}有新消息`;
+  const words = [...`@${input.author} 的红包：${input.message}`];
+  const text =
+    words.length > JUDGE_TEXT
+      ? `${words.slice(0, JUDGE_TEXT).join("")}…`
+      : words.join("");
+  return {
+    subject: subjectOf(title),
+    body: bodyOf(
+      [text],
+      { label: "去看看", url: hongbaoUrl(env, input.activityId) },
+      null,
+    ),
+    mini: {
+      kind: "judge",
+      reservedFor: `judge:${input.activityId}`,
+      held: true,
+      only: true,
+      title,
+      text,
+      query: opens(input.activityId),
+    },
+  };
+}

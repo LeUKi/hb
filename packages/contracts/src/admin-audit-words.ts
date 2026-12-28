@@ -101,6 +101,7 @@ export const ADMIN_SETTING_LABELS: Record<
     opening: "等的红包开放了",
     draw: "限时开奖中奖了",
     square: "红包广场有新红包",
+    judge: "判定器的通知",
     sendOn: "开放在小程序里发红包",
     board: "公告",
   },

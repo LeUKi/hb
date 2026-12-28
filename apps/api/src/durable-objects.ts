@@ -132,6 +132,7 @@ import {
 } from "./judge/session";
 import { stopCodeActivity } from "./judge/stop";
 import { noticePayoutStuck } from "./notices/events";
+import { JudgeNoticesError } from "./notices/judge";
 import { linePlaces } from "./payments/line";
 import { flushPaymentOutbox, runMerchantCycle } from "./payments/scheduler";
 import { isPointsPaymentId, wakePointsPayment } from "./points/payments";
@@ -272,6 +273,9 @@ function mutationError(error: unknown) {
           : {}),
         ...(error instanceof HumanCheckRequiredError
           ? { humanCheck: error.humanCheck }
+          : {}),
+        ...(error instanceof JudgeNoticesError
+          ? { judgeNotices: error.judgeNotices }
           : {}),
       },
       {

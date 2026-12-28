@@ -33,17 +33,24 @@ export const MINI_PERMIT_MAX = 500;
 export const MINI_SQUARE_MAX = 20;
 
 /** What can be sent this way; each has its own switch in 网站管理. */
-export const MINI_NOTICE_KINDS = ["opening", "draw", "square"] as const;
+export const MINI_NOTICE_KINDS = [
+  "opening",
+  "draw",
+  "square",
+  "judge",
+] as const;
 export type MiniNoticeKind = (typeof MINI_NOTICE_KINDS)[number];
 
 /**
  * What a permit can be set aside for (已预留): one timed 红包's opening, one
- * 限时开奖's result, or 红包广场's new 红包.
+ * 限时开奖's result, 红包广场's new 红包, or what one 红包's 判定器 says to
+ * them at its times (docs/judge-wake-design.md §4).
  */
 export const miniReservedForSchema = z.discriminatedUnion("kind", [
   z.strictObject({ kind: z.literal("square") }),
   z.strictObject({ kind: z.literal("opening"), id: z.uuid() }),
   z.strictObject({ kind: z.literal("draw"), id: z.uuid() }),
+  z.strictObject({ kind: z.literal("judge"), id: z.uuid() }),
 ]);
 export type MiniReservedFor = z.infer<typeof miniReservedForSchema>;
 /** One of those, or anything (可用). */
@@ -54,8 +61,8 @@ export const miniPermitForSchema = z.discriminatedUnion("kind", [
 export type MiniPermitFor = z.infer<typeof miniPermitForSchema>;
 
 /**
- * As it is kept: "any", "square", "opening:<红包>", "draw:<红包>"; and
- * "square:<红包>" once 红包广场's is spent on that 红包 and not yet sent.
+ * As it is kept: "any", "square", "opening:<红包>", "draw:<红包>",
+ * "judge:<红包>"; and "square:<红包>" once 红包广场's is spent on that 红包 and not yet sent.
  */
 export const miniPermitForKey = (what: MiniPermitFor) =>
   "id" in what ? `${what.kind}:${what.id.toLowerCase()}` : what.kind;
@@ -236,8 +243,9 @@ export const updateMiniSettingsSchema = z.strictObject({
     opening: z.boolean(),
     draw: z.boolean(),
     square: z.boolean(),
+    /** Left out by a page from before it, here and below: as it is. */
+    judge: z.boolean().optional(),
   }),
-  /** Left out by a page from before it: as it is. */
   sendOn: z.boolean().optional(),
   board: z.array(miniBoardEntrySchema).max(MINI_BOARD_MAX),
 });

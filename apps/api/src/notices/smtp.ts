@@ -305,6 +305,9 @@ export async function sendMails(
     const lastTo = new Map(pace.lastSent ?? []);
     let last = pace.lastAny ?? Number.NEGATIVE_INFINITY;
     let stopped = false;
+    // Put off so far: the next one's turn comes after theirs, so they do not
+    // all come back at once, most only to be put off again.
+    let later = 0;
     let linuxDoLeft = account
       ? (limits.linuxDoLeft ?? Number.POSITIVE_INFINITY)
       : 0;
@@ -323,7 +326,12 @@ export async function sendMails(
         Date.now(),
       );
       if (stopped || due > (limits.stopAt ?? Number.POSITIVE_INFINITY)) {
-        outcomes.set(mail.id, { id: mail.id, ok: false, due });
+        outcomes.set(mail.id, {
+          id: mail.id,
+          ok: false,
+          due: due + later * pace.anyGapMs,
+        });
+        later += 1;
         continue;
       }
       const wait = due - Date.now();

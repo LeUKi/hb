@@ -1,12 +1,13 @@
 import { z } from "zod";
+import type { JudgeNoticesNeeded } from "./judge";
 import { MINI_SQUARE_MAX, type MiniPool } from "./mini-notices";
 import { PAYOUT_FUNDS_WAIT_DAYS } from "./payments";
 
 // 私信通知 (docs/notification-design.md): mail to a user's 社区 隐私邮箱,
 // which the 社区 turns into a private message from the 站长's account.
-// Each kind below can be turned off on /notifications; 等的红包开放了 and
-// 红包广场有新红包 have no switch here: each is asked for where it is, and
-// goes by 微通知 alone, never by mail (§3.1).
+// Each kind below can be turned off on /notifications; 等的红包开放了,
+// 红包广场有新红包 and 判定器的通知 have no switch here: each is asked for
+// where it is, and goes by 微通知 alone, never by mail (§3.1).
 
 export const NOTICE_CATEGORIES = [
   "draw_won",
@@ -27,13 +28,15 @@ export const NOTICE_CATEGORIES = [
 export type NoticeCategory = (typeof NOTICE_CATEGORIES)[number];
 
 /**
- * Every kind a notice is written as: the switches, 等的红包开放了, and
- * 红包广场有新红包 (each its own button, a 微通知 set aside for it).
+ * Every kind a notice is written as: the switches, 等的红包开放了 and
+ * 红包广场有新红包 (each its own button, a 微通知 set aside for it), and what
+ * a 判定器 says at its times (docs/judge-wake-design.md §4).
  */
 export type NoticeKind =
   | NoticeCategory
   | "opening_watch"
   | "square_watch"
+  | "judge_wake"
   /** 小程序's 测试页 (docs/mini-app-design.md §11): the 站长's own. */
   | "mini_test";
 
@@ -235,6 +238,17 @@ export type SquareWatchView = {
   short?: number;
   /** Called off: this many are 可用 again. */
   released?: number;
+};
+
+/**
+ * GET /api/activities/:id/judge-notices (docs/judge-wake-design.md §4): the
+ * 微通知 this 红包 asks this viewer to set aside before their first
+ * submission, counted now, and all their 可用 (`free`, those that lapse too
+ * soon among them). Null when it asks none of them: signed out, judged here
+ * already, over, or 微通知 or this kind is off.
+ */
+export type JudgeNoticesView = {
+  judgeNotices: (JudgeNoticesNeeded & { free: number }) | null;
 };
 
 /**

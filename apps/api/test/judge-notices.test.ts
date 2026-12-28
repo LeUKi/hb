@@ -1,0 +1,983 @@
+// 判定器微通知 (docs/judge-wake-design.md §4): what a 红包 asks a newcomer to
+// set aside before their first submission is judged, and what its 判定器
+// tells people by them at its times. The wakes are written here as the engine
+// leaves them, under the triggers of 0099.
+import { env } from "cloudflare:test";
+import type {
+  ActivityInput,
+  JudgeNoticesView,
+  MiniExtras,
+  PublicActivity,
+} from "@hb/contracts";
+import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
+import { endActivity } from "../src/activities/lifecycle";
+import { createActivity, openActivity } from "../src/activities/service";
+import { findActivity } from "../src/activities/storage";
+import { app } from "../src/app";
+import type { ApiBindings } from "../src/env";
+import { judgeBatch, type QueuedJudgment } from "../src/judge/batch";
+import { admitCodeClaim } from "../src/judge/claims";
+import { sweepPermits } from "../src/notices/mini";
+import { handleNoticeBatch, NOTIFY_CHUNK } from "../src/notices/outbox";
+import { sendMissedWakeNotices, sendWakeNotices } from "../src/notices/wake";
+import { runMaintenance } from "../src/scheduled";
+import { encryptString } from "../src/security/crypto";
+import { advanceAttemptCooldown } from "./advance-attempt-cooldown";
+import {
+  type Actor,
+  actor,
+  check,
+  coded,
+  give,
+  judgeSettings,
+  origin,
+  plus,
+  settings,
+} from "./code-fixtures";
+import { type MiniForum, miniForum } from "./mini-fixtures";
+
+const DAY = 86_400_000;
+const GAME = `export function judge(s) {
+  if (s.input === "boom") throw new Error("炸了");
+  if (s.input === "leave") return { settle: true, message: "走了" };
+  return { add: 10, message: "记下了" };
+}`;
+const TESTS = JSON.stringify({
+  tests: [{ name: "加", input: "add", expect: { pending: 10 } }],
+});
+
+let mini: MiniForum;
+let bindings: ApiBindings;
+let author: Actor;
+/** What was put on the queue, in order. */
+let enqueued: string[] = [];
+
+beforeAll(async () => {
+  mini = await miniForum(
+    {
+      ...env,
+      NOTICE_QUEUE: {
+        sendBatch: async (messages: Iterable<{ body: { id: string } }>) => {
+          enqueued.push(...[...messages].map(({ body }) => body.id));
+        },
+      },
+    } as unknown as ApiBindings,
+    origin,
+  );
+  bindings = mini.bindings;
+  const admin = await actor();
+  author = await actor();
+  await settings({ hongbao_enabled: 1 });
+  await judgeSettings({ enabled: 1, daily_deploy_limit: 100 });
+  await plus(author);
+  await give(admin, author, "100.00");
+  await check(author, GAME, TESTS);
+  await switches(true);
+});
+
+/** 微通知 on or off, and the kinds turned off. */
+const switches = (on: boolean, off: string[] = []) =>
+  env.DB.prepare(
+    "UPDATE mini_settings SET notices_on=?,kinds_off=? WHERE id='global'",
+  )
+    .bind(on ? 1 : 0, JSON.stringify(off))
+    .run();
+
+afterEach(async () => {
+  vi.restoreAllMocks();
+  await switches(true);
+  enqueued = [];
+});
+
+/** One open that asks a newcomer for `notices`, as its setup() said. */
+async function open(notices: number, extra: Partial<ActivityInput> = {}) {
+  const saved = await createActivity(bindings, author.id, {
+    requestId: crypto.randomUUID(),
+    activity: {
+      ...coded({}, { code: GAME, tests: TESTS }),
+      title: "三国杀",
+      ...extra,
+    },
+  });
+  const opened = await openActivity(
+    bindings,
+    saved.id,
+    author.id,
+    saved.version,
+  );
+  await env.DB.prepare("UPDATE activity_code SET notices=? WHERE activity_id=?")
+    .bind(notices, opened.id)
+    .run();
+  return opened.id;
+}
+
+/** Ended early by its author. */
+async function end(id: string) {
+  const { version } = (await findActivity(bindings, id)) ?? { version: 0 };
+  await endActivity(bindings, id, author.id, version);
+}
+
+/** That many 微通知 for `label`, with so many days left. */
+async function fill(
+  userId: string,
+  label: string,
+  count: number,
+  { days = 30 } = {},
+) {
+  const token = await encryptString(
+    `token-${crypto.randomUUID()}`,
+    bindings,
+    `mini-permit:${userId}`,
+  );
+  await env.DB.prepare(
+    `WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i+1 FROM n WHERE i<?3)
+     INSERT INTO mini_permits (id,user_id,token_hash,token_ciphertext,delivery_url,template,reserved_for,state,created_at,expires_at,updated_at)
+     SELECT 'mp_'||lower(hex(randomblob(16))),?1,lower(hex(randomblob(32))),?6,'https://linux.do/mini-app-api/notification-deliveries','message',?2,'ready',?4,?5,?4 FROM n`,
+  )
+    .bind(userId, label, count, Date.now(), Date.now() + days * DAY, token)
+    .run();
+}
+
+/** How many of theirs are kept for each thing. */
+const kept = async (userId: string) =>
+  Object.fromEntries(
+    (
+      await env.DB.prepare(
+        "SELECT reserved_for AS label, COUNT(*) AS n FROM mini_permits WHERE user_id=? AND state='ready' GROUP BY 1",
+      )
+        .bind(userId)
+        .all<{ label: string; n: number }>()
+    ).results.map(({ label, n }) => [label, n]),
+  );
+
+const admit = (
+  id: string,
+  person: Actor,
+  input: string,
+  more: { notices?: number; submissionId?: string } = {},
+  humanVerified = false,
+) =>
+  admitCodeClaim(
+    bindings,
+    id,
+    person.id,
+    {
+      submissionId: crypto.randomUUID(),
+      participationMode: "code",
+      input,
+      ...more,
+    },
+    humanVerified,
+    Date.now(),
+  );
+
+async function itemOf(admitted: ReturnType<typeof admit>) {
+  const it = await admitted;
+  if (!("item" in it)) throw new Error("NOT_QUEUED");
+  return it.item as QueuedJudgment;
+}
+
+async function submit(
+  id: string,
+  person: Actor,
+  body: Record<string, unknown> = {},
+) {
+  const response = await app.request(
+    `${origin}/api/activities/${id}/claim`,
+    {
+      method: "POST",
+      headers: {
+        Origin: origin,
+        Cookie: person.cookie,
+        "X-CSRF-Token": person.csrf,
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify({
+        submissionId: crypto.randomUUID(),
+        participationMode: "code",
+        input: "add",
+        ...body,
+      }),
+    },
+    bindings,
+  );
+  return {
+    status: response.status,
+    body: (await response.json()) as Record<string, unknown>,
+  };
+}
+
+const ask = async <T>(path: string, person?: Actor) =>
+  (await (
+    await app.request(
+      `${origin}/api${path}`,
+      { headers: person ? { Cookie: person.cookie } : {} },
+      bindings,
+    )
+  ).json()) as T;
+
+/** People judged here before, each with nothing pending. */
+async function joined(id: string, people: Actor[]) {
+  await env.DB.batch(
+    people.map(({ id: userId }) =>
+      env.DB.prepare(
+        "INSERT INTO code_judge_people (activity_id,user_id,judged,claimed,first_at,last_at) VALUES (?1,?2,1,0,?3,?3)",
+      ).bind(id, userId, Date.now()),
+    ),
+  );
+}
+
+type Said = { to: Actor; message: string | null; notify?: boolean };
+
+/** The nth wake of a 红包, run `ago` ms ago, and what it said to whom. */
+async function wake(id: string, n: number, said: Said[], ago = 0) {
+  const ran = Date.now() - ago;
+  await env.DB.batch([
+    env.DB.prepare(
+      "INSERT INTO judge_wakes (activity_id,n,due_at,created_at) VALUES (?,?,?,?)",
+    ).bind(id, n, ran - 1, ran - 60_000),
+    env.DB.prepare(
+      `UPDATE judge_wakes SET ran_at=?1,title='到点',judged_before=(
+         SELECT COALESCE(MAX(sequence)+1,0) FROM code_judgments WHERE activity_id=?2)
+       WHERE activity_id=?2 AND n=?3`,
+    ).bind(ran, id, n),
+    ...said.map(({ to, message, notify = true }, position) =>
+      env.DB.prepare(
+        `INSERT INTO judge_wake_moves (activity_id,n,position,user_id,add_minor,before_minor,after_minor,message,notify,created_at)
+         VALUES (?,?,?,?,0,0,0,?,?,?)`,
+      ).bind(id, n, position, to.id, message, Number(notify), ran),
+    ),
+  ]);
+}
+
+const notified = (id: string, n: number) =>
+  env.DB.prepare(
+    "SELECT notified_at FROM judge_wakes WHERE activity_id=? AND n=?",
+  )
+    .bind(id, n)
+    .first<number | null>("notified_at");
+
+type Row = {
+  id: string;
+  user_id: string;
+  dedupe_key: string;
+  status: string;
+  reason: string | null;
+  kind: string;
+  mini: string;
+  attempts: number;
+};
+const rowsOf = async (id: string) =>
+  (
+    await env.DB.prepare(
+      "SELECT id,user_id,dedupe_key,status,reason,kind,mini,attempts FROM notifications WHERE dedupe_key LIKE ? ORDER BY rowid",
+    )
+      .bind(`judge:${id}:%`)
+      .all<Row>()
+  ).results;
+
+/** A run of the queue over one notice, the 社区 answering as `says`. */
+async function run(
+  noticeId: string,
+  says = () => new Response(null, { status: 202 }),
+) {
+  const posts: { params: { title: string; text: string }; query: unknown }[] =
+    [];
+  await handleNoticeBatch(
+    {
+      queue: "notices",
+      messages: [
+        {
+          id: noticeId,
+          timestamp: new Date(),
+          body: { type: "notice.send", id: noticeId },
+          attempts: 1,
+          ack: () => {},
+          retry: () => {},
+        },
+      ],
+      ackAll: () => {},
+      retryAll: () => {},
+    } as unknown as Parameters<typeof handleNoticeBatch>[0],
+    bindings,
+    async () => {
+      throw new Error("no mail for these");
+    },
+    undefined,
+    (async (_url: string, init: RequestInit) => {
+      posts.push(JSON.parse(String(init.body)));
+      return says();
+    }) as typeof fetch,
+  );
+  return posts;
+}
+
+describe("what a 红包 asks a newcomer to set aside", () => {
+  it("turns down a submission that agrees to none or has too few, says how many beside the error, and writes nothing", async () => {
+    const id = await open(4);
+    const person = await actor();
+    await fill(person.id, "any", 2);
+    await fill(person.id, "any", 3, { days: 6 });
+    // Fewer than 7 days left: no good for it.
+    expect(await submit(id, person, { notices: 4 })).toEqual({
+      status: 409,
+      body: {
+        error: {
+          code: "JUDGE_NOTICES",
+          message: "这个红包要先预留 4 条微通知，你还差 2 条。",
+        },
+        judgeNotices: { need: 4, usable: 2, missing: 2 },
+      },
+    });
+    await fill(person.id, "any", 2);
+    // Enough now, but nobody asked them.
+    expect(await submit(id, person)).toMatchObject({
+      status: 409,
+      body: {
+        error: {
+          code: "JUDGE_NOTICES",
+          message: "这个红包要先预留 4 条微通知，同意后才能提交。",
+        },
+        judgeNotices: { need: 4, usable: 4, missing: 0 },
+      },
+    });
+    // Asked for as many as it asked before 4: asked again.
+    expect(await submit(id, person, { notices: 2 })).toMatchObject({
+      status: 409,
+    });
+    expect(await kept(person.id)).toEqual({ any: 7 });
+    expect(
+      await env.DB.prepare(
+        "SELECT 1 FROM redemption_submissions WHERE activity_id=? AND user_id=?",
+      )
+        .bind(id, person.id)
+        .first(),
+    ).toBeNull();
+  });
+
+  it("sets them aside, all of them, with the submission that agrees, and asks no more once they are judged", async () => {
+    const id = await open(3);
+    const person = await actor();
+    await fill(person.id, "any", 5);
+    const first = await submit(id, person, { notices: 3 });
+    expect(first.status).toBe(200);
+    expect(await kept(person.id)).toEqual({ any: 2, [`judge:${id}`]: 3 });
+    // As they are used one by one, nobody is asked for more.
+    await env.DB.prepare(
+      "UPDATE mini_permits SET state='used' WHERE user_id=? AND reserved_for=?",
+    )
+      .bind(person.id, `judge:${id}`)
+      .run();
+    await advanceAttemptCooldown(env.DB, person.id);
+    expect((await submit(id, person)).status).toBe(200);
+    expect(await kept(person.id)).toEqual({ any: 2 });
+  });
+
+  it("takes those set aside before as they are: one more after calling some off, none asked again when all are there", async () => {
+    const id = await open(2);
+    const label = `judge:${id}`;
+    const person = await actor();
+    await fill(person.id, label, 1, { days: 3 });
+    await expect(admit(id, person, "add", { notices: 2 })).rejects.toThrow(
+      "你还差 1 条",
+    );
+    await fill(person.id, "any", 1);
+    await itemOf(admit(id, person, "add", { notices: 2 }));
+    expect(await kept(person.id)).toEqual({ [label]: 2 });
+    // An older page sends no `notices`: there is nothing left to agree to.
+    await itemOf(admit(id, person, "add"));
+    expect(await kept(person.id)).toEqual({ [label]: 2 });
+  });
+
+  it("asks its author too, when they take part", async () => {
+    const id = await open(1);
+    await expect(admit(id, author, "add")).rejects.toMatchObject({
+      code: "JUDGE_NOTICES",
+      judgeNotices: { need: 1, usable: 0, missing: 1 },
+    });
+  });
+
+  it("asks before the human check, whose answer would lapse meanwhile, and sets them aside only after it", async () => {
+    const id = await open(1, {
+      humanCheck: true,
+      humanCheckMethod: "turnstile",
+    });
+    const person = await actor();
+    await expect(admit(id, person, "add")).rejects.toMatchObject({
+      code: "JUDGE_NOTICES",
+    });
+    await fill(person.id, "any", 1);
+    await expect(
+      admit(id, person, "add", { notices: 1 }),
+    ).rejects.toMatchObject({
+      code: "HUMAN_CHECK_REQUIRED",
+    });
+    expect(await kept(person.id)).toEqual({ any: 1 });
+    await itemOf(admit(id, person, "add", { notices: 1 }, true));
+    expect(await kept(person.id)).toEqual({ [`judge:${id}`]: 1 });
+  });
+
+  it("asks nobody with 微通知 or this kind off, or of a 红包 that wants none", async () => {
+    const id = await open(2);
+    const other = await open(0);
+    const person = await actor();
+    await itemOf(admit(other, person, "add"));
+    for (const [on, off] of [
+      [false, []],
+      [true, ["judge"]],
+    ] as const) {
+      await switches(on, [...off]);
+      await itemOf(admit(id, person, "add"));
+      expect(await ask(`/activities/${id}/judge-notices`, person)).toEqual({
+        judgeNotices: null,
+      });
+      const shown = await ask<{ activity: PublicActivity }>(
+        `/activities/${id}`,
+        person,
+      );
+      expect(shown.activity.judge).toBeDefined();
+      expect(shown.activity.judge?.notices).toBeUndefined();
+    }
+  });
+
+  it("keeps them set aside when the submission then fails to be judged, and does not ask again for them", async () => {
+    const id = await open(2);
+    const person = await actor();
+    await fill(person.id, "any", 2);
+    const submissionId = crypto.randomUUID();
+    const item = await itemOf(
+      admit(id, person, "boom", { notices: 2, submissionId }),
+    );
+    // What they agreed to is no part of what the code sees or is kept.
+    expect(item.input).toEqual({
+      submissionId,
+      participationMode: "code",
+      input: "boom",
+    });
+    const [outcome] = await judgeBatch(bindings, id, [item]);
+    expect(outcome).toMatchObject({ error: { code: "JUDGE_FAILED" } });
+    expect(await kept(person.id)).toEqual({ [`judge:${id}`]: 2 });
+    await advanceAttemptCooldown(env.DB, person.id);
+    const next = await itemOf(admit(id, person, "add"));
+    expect(await judgeBatch(bindings, id, [next])).toMatchObject([
+      { result: { result: "judged" } },
+    ]);
+  });
+
+  it("answers the same submission again whether or not it says how many", async () => {
+    const id = await open(1);
+    const person = await actor();
+    await fill(person.id, "any", 1);
+    const submissionId = crypto.randomUUID();
+    const first = await submit(id, person, { notices: 1, submissionId });
+    expect(first.status).toBe(200);
+    expect(await submit(id, person, { submissionId })).toEqual({
+      status: 200,
+      body: { ...first.body, attemptCooldown: expect.any(Object) },
+    });
+  });
+
+  it("says how many to everyone while it is open, and where one stands to them alone", async () => {
+    const id = await open(3);
+    const person = await actor();
+    await fill(person.id, "any", 1);
+    await fill(person.id, "any", 2, { days: 2 });
+    const shown = await ask<{ activity: PublicActivity }>(`/activities/${id}`);
+    expect(shown.activity.judge?.notices).toBe(3);
+    const at = `/activities/${id}/judge-notices`;
+    expect(await ask<JudgeNoticesView>(at, person)).toEqual({
+      judgeNotices: { need: 3, usable: 1, missing: 2, free: 3 },
+    });
+    expect(await ask(at)).toEqual({ judgeNotices: null });
+    await joined(id, [person]);
+    expect(await ask(at, person)).toEqual({ judgeNotices: null });
+    await end(id);
+    const over = await ask<{ activity: PublicActivity }>(`/activities/${id}`);
+    expect(over.activity.judge?.notices).toBeUndefined();
+    expect(await ask(at, await actor())).toEqual({ judgeNotices: null });
+  });
+
+  it("explains on the mini app's page what they are for, how many are missing, and which lapse too soon", async () => {
+    const id = await open(3);
+    const person = await actor();
+    await fill(person.id, "any", 1);
+    await fill(person.id, "any", 2, { days: 2 });
+    const page = async (query: string) => {
+      const url = new URL(`/api/mini/extras?place=notice&${query}`, origin);
+      const token = await mini.token(url.pathname, {
+        sub: person.externalId,
+        version: "0.5.0",
+        query_keys: [...url.searchParams.keys()],
+      });
+      const answer = await app.request(
+        url.href,
+        {
+          headers: {
+            Origin: "https://linux.do",
+            Authorization: `Bearer ${token}`,
+          },
+        },
+        bindings,
+      );
+      return ((await answer.json()) as MiniExtras).add;
+    };
+    // `n` in the address is only what the page that opened it reckoned.
+    const add = await page(`for=judge&id=${id}&n=9`);
+    expect(add).toMatchObject({
+      missing: 2,
+      ask: {
+        for: { kind: "judge", id },
+        reason: "这个红包每次到点时通知你",
+      },
+    });
+    const words = JSON.stringify(add);
+    expect(words).toContain(
+      "“三国杀”每次到点，社区会私信你，每次用 1 条。参加前要先预留 3 条。",
+    );
+    expect(words).toContain(
+      "你可用的 3 条里有 2 条不到 7 天就会过期，这次用不上。",
+    );
+    await fill(person.id, "any", 2);
+    expect(JSON.stringify(await page(`for=judge&id=${id}&n=9`))).toContain(
+      "够了，回红包站就能提交。",
+    );
+    await joined(id, [person]);
+    expect(JSON.stringify(await page(`for=judge&id=${id}`))).toContain(
+      "你已经参加了，不用再预留。",
+    );
+    await switches(true, ["judge"]);
+    expect(JSON.stringify(await page(`for=judge&id=${id}`))).toContain(
+      "判定器的通知现在没有开放。",
+    );
+  });
+});
+
+describe("what a 判定器 tells people at its times", () => {
+  it("writes one for each it notifies who has a 微通知 set aside for this 红包, in the author's name, once", async () => {
+    const id = await open(1);
+    const label = `judge:${id}`;
+    const [told, quiet, bare, elsewhere] = [
+      await actor(),
+      await actor(),
+      await actor(),
+      await actor(),
+    ];
+    await joined(id, [told, quiet, bare, elsewhere]);
+    await fill(told.id, label, 1);
+    await fill(quiet.id, label, 1);
+    // 可用 is not asked for here, nor what is kept for something else.
+    await fill(bare.id, "any", 2);
+    await fill(elsewhere.id, `judge:${crypto.randomUUID()}`, 1);
+    await wake(id, 1, [
+      { to: told, message: "天黑了（第 2 夜）" },
+      { to: quiet, message: "你出局了", notify: false },
+      { to: bare, message: "天黑了" },
+      { to: elsewhere, message: "天黑了" },
+    ]);
+    await sendWakeNotices(bindings, id, 1);
+    const rows = await rowsOf(id);
+    expect(rows).toMatchObject([
+      {
+        user_id: told.id,
+        dedupe_key: `judge:${id}:${told.id}:1`,
+        status: "queued",
+        kind: "judge_wake",
+      },
+    ]);
+    expect(JSON.parse(rows[0]?.mini ?? "")).toEqual({
+      kind: "judge",
+      reservedFor: label,
+      held: true,
+      only: true,
+      title: "你参加的《三国杀》有新消息",
+      text: `@code_${author.id.slice(0, 8)} 的红包：天黑了（第 2 夜）`,
+      query: { hb: id },
+    });
+    expect(enqueued).toEqual([rows[0]?.id]);
+    const at = await notified(id, 1);
+    expect(at).toEqual(expect.any(Number));
+    // Again: nothing more.
+    await sendWakeNotices(bindings, id, 1);
+    expect(await rowsOf(id)).toEqual(rows);
+    expect(enqueued).toHaveLength(1);
+    expect(await notified(id, 1)).toBe(at);
+  });
+
+  it("cuts what is too long, and makes half-width brackets full-width as it goes out", async () => {
+    const id = await open(1);
+    const person = await actor();
+    await joined(id, [person]);
+    await fill(person.id, `judge:${id}`, 1);
+    await wake(id, 1, [{ to: person, message: `(a)[b]${"长".repeat(194)}` }]);
+    await sendWakeNotices(bindings, id, 1);
+    const [row] = await rowsOf(id);
+    const text = JSON.parse(row?.mini ?? "").text as string;
+    // 200 of it, then “…”.
+    expect([...text]).toHaveLength(201);
+    expect(text.endsWith("长…")).toBe(true);
+    const [post] = await run(row?.id ?? "");
+    expect(post?.query).toEqual({ hb: id });
+    expect(post?.params.text).toContain("的红包：（a）［b］长");
+    expect(post?.params.text).not.toMatch(/[()[\]]/);
+  });
+
+  it("goes by one kept for it alone, never a 可用 one; one that lapses sooner changes places with it", async () => {
+    const id = await open(1);
+    const label = `judge:${id}`;
+    const person = await actor();
+    await joined(id, [person]);
+    await fill(person.id, label, 1);
+    await fill(person.id, "any", 1, { days: 10 });
+    await wake(id, 1, [{ to: person, message: "天黑了" }]);
+    await sendWakeNotices(bindings, id, 1);
+    const [first] = await rowsOf(id);
+    expect(await run(first?.id ?? "")).toHaveLength(1);
+    expect(
+      (
+        await env.DB.prepare(
+          "SELECT state,expires_at-created_at AS lasts FROM mini_permits WHERE user_id=? ORDER BY expires_at",
+        )
+          .bind(person.id)
+          .all()
+      ).results,
+    ).toMatchObject([{ state: "used" }, { state: "ready" }]);
+    expect(await kept(person.id)).toEqual({ any: 1 });
+    // Called off between the writing and the sending: the 可用 one stays.
+    await fill(person.id, label, 1);
+    await wake(id, 2, [{ to: person, message: "天亮了" }]);
+    await sendWakeNotices(bindings, id, 2);
+    await env.DB.prepare(
+      "UPDATE mini_permits SET reserved_for='any' WHERE user_id=? AND reserved_for=?",
+    )
+      .bind(person.id, label)
+      .run();
+    const second = (await rowsOf(id))[1];
+    expect(await run(second?.id ?? "")).toEqual([]);
+    expect((await rowsOf(id))[1]).toMatchObject({ status: "failed" });
+    expect(await kept(person.id)).toEqual({ any: 2 });
+  });
+
+  it("is not told by a 可用 one when the 社区 will not take the one kept for it", async () => {
+    const id = await open(1);
+    const label = `judge:${id}`;
+    const person = await actor();
+    await joined(id, [person]);
+    await fill(person.id, label, 1);
+    await fill(person.id, "any", 2);
+    await wake(id, 1, [{ to: person, message: "天黑了" }]);
+    await sendWakeNotices(bindings, id, 1);
+    const [row] = await rowsOf(id);
+    const code = "NOTIFICATION_TOKEN_INVALID";
+    expect(
+      await run(row?.id ?? "", () =>
+        Response.json({ code, message: code }, { status: 410 }),
+      ),
+    ).toHaveLength(1);
+    expect(await rowsOf(id)).toMatchObject([{ status: "failed" }]);
+    expect(await kept(person.id)).toEqual({ any: 2 });
+  });
+
+  it("takes the place of what an earlier time had for them and nobody was asked to send", async () => {
+    const id = await open(2);
+    const label = `judge:${id}`;
+    const [waiting, asked, other] = [
+      await actor(),
+      await actor(),
+      await actor(),
+    ];
+    await joined(id, [waiting, asked, other]);
+    for (const { id: userId } of [waiting, asked, other])
+      await fill(userId, label, 2);
+    await wake(id, 1, [
+      { to: waiting, message: "天黑了" },
+      { to: asked, message: "天黑了" },
+      { to: other, message: "天黑了" },
+    ]);
+    await sendWakeNotices(bindings, id, 1);
+    // One is out to the 社区 now: a permit is held for it.
+    const out = (await rowsOf(id)).find(({ user_id }) => user_id === asked.id);
+    await env.DB.prepare(
+      `UPDATE mini_permits SET state='sending',notice_id=? WHERE id=(
+         SELECT id FROM mini_permits WHERE user_id=? LIMIT 1)`,
+    )
+      .bind(out?.id, asked.id)
+      .run();
+    await wake(id, 2, [
+      { to: waiting, message: "天亮了" },
+      { to: asked, message: "天亮了" },
+    ]);
+    await sendWakeNotices(bindings, id, 2);
+    const states = Object.fromEntries(
+      (await rowsOf(id)).map(({ dedupe_key, status, reason }) => [
+        dedupe_key.slice(label.length + 1),
+        reason ?? status,
+      ]),
+    );
+    expect(states).toEqual({
+      [`${waiting.id}:1`]: "replaced",
+      [`${asked.id}:1`]: "queued",
+      // Nothing newer for them.
+      [`${other.id}:1`]: "queued",
+      [`${waiting.id}:2`]: "queued",
+      [`${asked.id}:2`]: "queued",
+    });
+    // The one replaced asks nobody when its turn comes.
+    const [old] = await rowsOf(id);
+    if (old?.user_id === waiting.id) expect(await run(old.id)).toEqual([]);
+  });
+
+  it("writes none while 微通知 or this kind is off, and is done with all the same", async () => {
+    const id = await open(1);
+    const person = await actor();
+    await joined(id, [person]);
+    await fill(person.id, `judge:${id}`, 2);
+    await switches(true, ["judge"]);
+    await wake(id, 1, [{ to: person, message: "天黑了" }]);
+    await sendWakeNotices(bindings, id, 1);
+    expect(await notified(id, 1)).toEqual(expect.any(Number));
+    await switches(false);
+    await wake(id, 2, [{ to: person, message: "天亮了" }]);
+    await sendWakeNotices(bindings, id, 2);
+    expect(await notified(id, 2)).toEqual(expect.any(Number));
+    await switches(true);
+    await sendWakeNotices(bindings, id, 1);
+    await sendMissedWakeNotices(bindings, Date.now() + DAY);
+    expect(await rowsOf(id)).toEqual([]);
+  });
+
+  it("tells hundreds at once, put on the queue in the order they were written, by no fixed order", async () => {
+    const id = await open(1);
+    const some = NOTIFY_CHUNK * 2 + 5;
+    const ids = Array.from({ length: some }, () => crypto.randomUUID());
+    const now = Date.now();
+    for (const statement of [
+      `INSERT INTO users (id,provider,external_id,username,display_name,active,created_at,updated_at)
+       SELECT value,'linux_do','many_'||key,'many_'||key,'M',1,?2,?2 FROM json_each(?1)`,
+      `INSERT INTO code_judge_people (activity_id,user_id,judged,claimed,first_at,last_at) SELECT '${id}',value,1,0,?2,?2 FROM json_each(?1)`,
+      `INSERT INTO mini_permits (id,user_id,token_hash,token_ciphertext,delivery_url,template,reserved_for,state,created_at,expires_at,updated_at)
+       SELECT 'mp_'||lower(hex(randomblob(16))),value,lower(hex(randomblob(32))),'none','https://linux.do/x','message','judge:${id}','ready',?2,?2+2592000000,?2 FROM json_each(?1)`,
+    ])
+      await env.DB.prepare(statement).bind(JSON.stringify(ids), now).run();
+    await wake(id, 1, []);
+    await env.DB.prepare(
+      `INSERT INTO judge_wake_moves (activity_id,n,position,user_id,add_minor,before_minor,after_minor,message,notify,created_at)
+       SELECT ?1,1,key,value,0,0,0,'天黑了',1,(SELECT ran_at FROM judge_wakes WHERE activity_id=?1) FROM json_each(?2)`,
+    )
+      .bind(id, JSON.stringify(ids))
+      .run();
+    await sendWakeNotices(bindings, id, 1);
+    const rows = await rowsOf(id);
+    expect(rows).toHaveLength(some);
+    expect(rows.map((row) => row.id)).toEqual(enqueued);
+    const order = rows.map((row) => row.user_id);
+    expect([...order].sort()).toEqual([...ids].sort());
+    expect(order).not.toEqual(ids);
+  });
+
+  it("is made good by the cron when the run after a wake was cut short, each still told once", async () => {
+    const id = await open(1);
+    const [one, two] = [await actor(), await actor()];
+    await joined(id, [one, two]);
+    await fill(one.id, `judge:${id}`, 2);
+    await fill(two.id, `judge:${id}`, 2);
+    await wake(
+      id,
+      1,
+      [
+        { to: one, message: "天黑了" },
+        { to: two, message: "天黑了" },
+      ],
+      90_000,
+    );
+    // Its rows were being written as it stopped: one is there, never queued.
+    const broken = {
+      ...bindings,
+      NOTICE_QUEUE: {
+        sendBatch: async () => {
+          throw new Error("queue down");
+        },
+      },
+    } as unknown as ApiBindings;
+    const failed = vi.spyOn(console, "error").mockImplementation(() => {});
+    await sendWakeNotices(broken, id, 1);
+    expect(failed).toHaveBeenCalledWith(
+      "notice.wake_failed",
+      expect.objectContaining({ activityId: id, n: 1 }),
+    );
+    expect(await notified(id, 1)).toBeNull();
+    expect(await rowsOf(id)).toHaveLength(2);
+    // One that ran just now is left to whoever ran it.
+    await wake(id, 2, [{ to: two, message: "天亮了" }]);
+    await runMaintenance(bindings, Date.now());
+    expect(await notified(id, 1)).toEqual(expect.any(Number));
+    expect(await notified(id, 2)).toBeNull();
+    const rows = await rowsOf(id);
+    expect(rows).toHaveLength(2);
+    // Two is told by the later one alone, once it is seen to.
+    await sendWakeNotices(bindings, id, 2);
+    expect(
+      (await rowsOf(id)).filter(({ status }) => status === "queued"),
+    ).toMatchObject([
+      { dedupe_key: `judge:${id}:${one.id}:1` },
+      { dedupe_key: `judge:${id}:${two.id}:2` },
+    ]);
+    for (const row of rows) expect(enqueued).toContain(row.id);
+  });
+
+  it("does not tell of an earlier time what a later one has word on", async () => {
+    const id = await open(1);
+    const [one, two] = [await actor(), await actor()];
+    await joined(id, [one, two]);
+    await fill(one.id, `judge:${id}`, 2);
+    await fill(two.id, `judge:${id}`, 2);
+    await wake(
+      id,
+      1,
+      [
+        { to: one, message: "天黑了" },
+        { to: two, message: "天黑了" },
+      ],
+      5_000,
+    );
+    await wake(id, 2, [{ to: two, message: "天亮了" }]);
+    await sendWakeNotices(bindings, id, 2);
+    await sendWakeNotices(bindings, id, 1);
+    expect((await rowsOf(id)).map(({ dedupe_key }) => dedupe_key)).toEqual([
+      `judge:${id}:${two.id}:2`,
+      `judge:${id}:${one.id}:1`,
+    ]);
+  });
+});
+
+describe("微通知 kept for a 判定器", () => {
+  /** A time the sweep acts at: every 15 minutes. */
+  const sweepAt = () => Math.ceil((Date.now() + 120_000) / 900_000) * 900_000;
+
+  it("are 可用 again once the 红包 is over or they are done there, not while one of theirs is still to go", async () => {
+    const id = await open(1);
+    const label = `judge:${id}`;
+    const [playing, left, waiting] = [
+      await actor(),
+      await actor(),
+      await actor(),
+    ];
+    await joined(id, [playing, waiting]);
+    for (const person of [playing, left, waiting])
+      await fill(person.id, label, 2);
+    await judgeBatch(bindings, id, [await itemOf(admit(id, left, "leave"))]);
+    await wake(id, 1, [{ to: waiting, message: "天黑了" }]);
+    // The last of it still to be written: nobody's go back.
+    await end(id);
+    await sweepPermits(bindings, sweepAt());
+    for (const person of [playing, left, waiting])
+      expect(await kept(person.id)).toEqual({ [label]: 2 });
+    await sendWakeNotices(bindings, id, 1);
+    await sweepPermits(bindings, sweepAt());
+    expect(await kept(playing.id)).toEqual({ any: 2 });
+    expect(await kept(left.id)).toEqual({ any: 2 });
+    expect(await kept(waiting.id)).toEqual({ [label]: 2 });
+    const [row] = await rowsOf(id);
+    expect(await run(row?.id ?? "")).toHaveLength(1);
+    await sweepPermits(bindings, sweepAt());
+    expect(await kept(waiting.id)).toEqual({ any: 1 });
+  });
+
+  it("are 可用 again for whoever settled while it goes on, and stay for the rest", async () => {
+    const id = await open(1);
+    const label = `judge:${id}`;
+    const [playing, left] = [await actor(), await actor()];
+    for (const person of [playing, left]) await fill(person.id, label, 1);
+    await judgeBatch(bindings, id, [
+      await itemOf(admit(id, left, "leave")),
+      await itemOf(admit(id, playing, "add")),
+    ]);
+    await sweepPermits(bindings, sweepAt());
+    expect(await kept(left.id)).toEqual({ any: 1 });
+    expect(await kept(playing.id)).toEqual({ [label]: 1 });
+  });
+
+  it("are given back by 取消预留 like any other, listed with the 红包 they are for", async () => {
+    const id = await open(1);
+    const person = await actor();
+    await fill(person.id, `judge:${id}`, 2);
+    const listed = await ask<{ mini: { reserved: unknown[] } }>(
+      "/me/notifications",
+      person,
+    );
+    expect(JSON.stringify(listed)).toContain("三国杀");
+    const response = await app.request(
+      `${origin}/api/me/notifications/release`,
+      {
+        method: "POST",
+        headers: {
+          Origin: origin,
+          Cookie: person.cookie,
+          "X-CSRF-Token": person.csrf,
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify({ for: { kind: "judge", id } }),
+      },
+      bindings,
+    );
+    expect(response.status).toBe(200);
+    expect(await kept(person.id)).toEqual({ any: 2 });
+  });
+});
+
+describe("刚通知你的红包", () => {
+  it("is first on the mini app's home for a day, three at most, while the 红包 goes on", async () => {
+    const person = await actor();
+    const home = async () => {
+      const token = await mini.token("/api/mini/extras", {
+        sub: person.externalId,
+        version: "0.5.0",
+        query_keys: ["place"],
+      });
+      const answer = await app.request(
+        `${origin}/api/mini/extras?place=home`,
+        {
+          headers: {
+            Origin: "https://linux.do",
+            Authorization: `Bearer ${token}`,
+          },
+        },
+        bindings,
+      );
+      return ((await answer.json()) as MiniExtras).board;
+    };
+    expect(await home()).toEqual([]);
+    const all: string[] = [];
+    for (const title of ["甲", "乙", "丙", "丁"]) {
+      const id = await open(1, { title });
+      await joined(id, [person]);
+      await fill(person.id, `judge:${id}`, 1);
+      await wake(id, 1, [{ to: person, message: "天黑了" }]);
+      await sendWakeNotices(bindings, id, 1);
+      const [row] = await rowsOf(id);
+      await run(row?.id ?? "");
+      await env.DB.prepare("UPDATE notifications SET sent_at=? WHERE id=?")
+        .bind(Date.now() + all.length - 10_000, row?.id)
+        .run();
+      all.push(id);
+    }
+    const board = await home();
+    expect(board.map(({ text }) => text)).toEqual([
+      "刚通知你的红包：“丁”",
+      "刚通知你的红包：“丙”",
+      "刚通知你的红包：“乙”",
+    ]);
+    const to = board[0]?.button?.to ?? "";
+    expect(to).toMatch(/^\/[\x21-\x7e]+$/);
+    expect(decodeURIComponent(to)).toMatch(/^\/🧧\//u);
+    await end(all[3] ?? "");
+    await env.DB.prepare(
+      "UPDATE notifications SET created_at=created_at-?1,sent_at=sent_at-?1 WHERE dedupe_key LIKE ?2",
+    )
+      .bind(DAY, `judge:${all[2]}:%`)
+      .run();
+    expect((await home()).map(({ text }) => text)).toEqual([
+      "刚通知你的红包：“乙”",
+      "刚通知你的红包：“甲”",
+    ]);
+  });
+});

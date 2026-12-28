@@ -130,7 +130,12 @@ async function open(
   return openActivity(bindings, saved.id, author.id, saved.version);
 }
 
-async function claim(activityId: string, user: Actor, input: string) {
+async function claim(
+  activityId: string,
+  user: Actor,
+  input: string,
+  more: { notices?: number } = {},
+) {
   const response = await app.request(
     `${origin}/api/activities/${activityId}/claim`,
     {
@@ -145,6 +150,7 @@ async function claim(activityId: string, user: Actor, input: string) {
         submissionId: crypto.randomUUID(),
         participationMode: "code",
         input,
+        ...more,
       }),
     },
     bindings,
@@ -192,6 +198,43 @@ describe("代码判定联网", () => {
     );
     const list = (await mine.json()) as MyJudgmentList;
     expect(list.items[0]?.fetches).toBeUndefined();
+  });
+
+  it("asks a newcomer for the 微通知 the 红包 wants before its code asks anything outside (docs/judge-wake-design.md §4)", async () => {
+    const opened = await open();
+    await env.DB.batch([
+      env.DB.prepare(
+        "UPDATE activity_code SET notices=1 WHERE activity_id=?",
+      ).bind(opened.id),
+      env.DB.prepare(
+        "UPDATE mini_settings SET notices_on=1,kinds_off='[]' WHERE id='global'",
+      ),
+    ]);
+    const claimant = await actor();
+    expect(await claim(opened.id, claimant, "flag")).toMatchObject({
+      status: 409,
+      body: { judgeNotices: { need: 1, usable: 0, missing: 1 } },
+    });
+    expect(outside).toEqual([]);
+    const now = Date.now();
+    await env.DB.prepare(
+      `INSERT INTO mini_permits (id,user_id,token_hash,token_ciphertext,delivery_url,template,reserved_for,state,created_at,expires_at,updated_at)
+       VALUES ('mp_1',?1,'hash','none','https://linux.do/x','message','any','ready',?2,?3,?2)`,
+    )
+      .bind(claimant.id, now, now + 30 * 86_400_000)
+      .run();
+    expect(
+      await claim(opened.id, claimant, "flag", { notices: 1 }),
+    ).toMatchObject({ status: 200, body: { result: "judged" } });
+    expect(outside).toHaveLength(1);
+    expect(
+      await env.DB.prepare(
+        "SELECT reserved_for FROM mini_permits WHERE id='mp_1'",
+      ).first("reserved_for"),
+    ).toBe(`judge:${opened.id}`);
+    await env.DB.prepare(
+      "UPDATE mini_settings SET notices_on=0 WHERE id='global'",
+    ).run();
   });
 
   it("shows the claimant what came back once it is over, and gives the sender all of it", async () => {

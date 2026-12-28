@@ -6,6 +6,7 @@
 import {
   formatCount,
   isNoticeCategory,
+  type JudgeNoticesView,
   MINI_NOTICE_KINDS,
   type MiniNoticeKind,
   type MiniSettings,
@@ -39,6 +40,7 @@ import {
   requireProtectedMutation,
 } from "../auth/session";
 import type { ApiBindings, ApiContext } from "../env";
+import { judgeNoticesOf } from "./judge";
 import {
   LAPSING_MS,
   OPENING_ROOM_MS,
@@ -348,6 +350,19 @@ export const noticeRoutes = new Hono<ApiContext>()
       released,
     } satisfies OpeningWatchView);
   })
+  // 判定器的通知 (docs/judge-wake-design.md §4): what a 红包 asks this viewer
+  // to set aside before their first submission, as things stand now.
+  .get("/activities/:id/judge-notices", async (c) => {
+    const session = await getOptionalSession(c);
+    const now = await judgeNoticesOf(
+      c.env,
+      c.req.param("id"),
+      session?.user.id ?? null,
+    );
+    return c.json({
+      judgeNotices: now && { ...now.asked, free: now.free },
+    } satisfies JudgeNoticesView);
+  })
   // 红包广场's 有新红包时通知我: whether this viewer can, and has.
   .get("/square/watch", async (c) => {
     const session = await getOptionalSession(c);
@@ -465,7 +480,8 @@ export const noticeRoutes = new Hono<ApiContext>()
         input.error.issues[0]?.message ?? "设置无效",
       );
     const current = await readMiniSettings(c.env);
-    const { expectedVersion, noticesOn, kinds, board } = input.data;
+    const { expectedVersion, noticesOn, board } = input.data;
+    const kinds = { ...current.kinds, ...input.data.kinds };
     const sendOn = input.data.sendOn ?? current.sendOn;
     const saved = await saveKeptSettings(c.env, {
       table: "mini_settings",
