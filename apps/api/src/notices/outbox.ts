@@ -430,8 +430,15 @@ async function byMini(env: ApiBindings, rows: Row[], fetcher: typeof fetch) {
       console.error("notice.mini_failed", { id: row.id, error: String(error) });
     }
   };
-  for (let at = 0; at < candidates.length; at += MINI_AT_ONCE)
-    await Promise.all(candidates.slice(at, at + MINI_AT_ONCE).map(tell));
+  // One person's go one after another: a try may hold two of their permits.
+  const people = [...new Set(candidates.map((row) => row.user_id))];
+  for (let at = 0; at < people.length; at += MINI_AT_ONCE)
+    await Promise.all(
+      people.slice(at, at + MINI_AT_ONCE).map(async (userId) => {
+        for (const row of candidates)
+          if (row.user_id === userId) await tell(row);
+      }),
+    );
   return told;
 }
 

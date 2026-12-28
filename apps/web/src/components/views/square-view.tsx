@@ -1,7 +1,7 @@
 import { formatCount, MINI_PERMIT_MAX } from "@hb/contracts";
 import { Bell, BellRing } from "lucide-react";
 import { motion } from "motion/react";
-import { useEffect, useRef } from "react";
+import { useEffect } from "react";
 import { cn } from "../../lib/cn";
 import { durations, ease, useReducedMotionPref } from "../../lib/motion";
 import {
@@ -18,6 +18,7 @@ import { useIdentity } from "../../lib/session";
 import { useStillFirst } from "../../lib/still-first";
 import { liftCard } from "../hongbao/card-flight";
 import { HongbaoCard } from "../hongbao/hongbao-card";
+import { WatchResult } from "../hongbao/watch-result";
 import { useOmniboxController } from "../omnibox/use-omnibox-controller";
 import { LazyListEnd, useQueryLazyList } from "../page/lazy-list";
 import { EmptyNote, Page, PageHeader } from "../page/page";
@@ -202,26 +203,19 @@ function CardsSkeleton() {
  */
 function SquareWatch() {
   // Read again on coming back: new 红包 use them up meanwhile.
-  const watch = useSquareWatch(true, true);
+  const watch = useSquareWatch(true, "back");
   const save = useSetSquareWatch();
   const mine = watch.data?.squareWatch ?? null;
   const waiting = watch.data?.waiting ?? 0;
   const reserved = mine?.reserved ?? 0;
-  const set = (count: number) => !save.isPending && save.mutate(count);
-  const adding = useRef(false);
-  const more = async () => {
-    if (adding.current) return;
-    adding.current = true;
-    // One more than there are now, not than when this was read.
-    const { data } = await watch.refetch();
-    adding.current = false;
-    set((data?.squareWatch?.reserved ?? 0) + 1);
-  };
+  const busy = save.isPending ? save.variables : null;
+  const set = (count: number | "more") => busy === null && save.mutate(count);
+  const off = busy !== null || undefined;
   const reduced = useReducedMotionPref();
-  // A tap answers in place (sweep 2026-11-21): the button and the sentence
-  // cross-fade, the count (raised by the same tap) grows in and slides to
-  // where the new control ends, and the error opens on its own line, as on
-  // the 红包 page.
+  // A tap answers in place: its words say it is on its way, then the button
+  // and the sentence cross-fade, the count (raised by the same tap) grows in
+  // and slides to where the new control ends, and what came of it opens on
+  // its own line, as on the 红包 page.
   return (
     <Reveal show={mine !== null || waiting > 0}>
       <div className="flex flex-col gap-1 px-1">
@@ -245,20 +239,37 @@ function SquareWatch() {
                       <Button
                         size="xs"
                         variant="ghost"
-                        onClick={() => void more()}
+                        aria-disabled={off}
+                        onClick={() => set("more")}
                       >
-                        {watchWords.squareMore}
+                        {busy === "more"
+                          ? watchWords.saving
+                          : watchWords.squareMore}
                       </Button>
                     )}
-                    <Button size="xs" variant="ghost" onClick={() => set(0)}>
-                      {reserved ? watchWords.release : watchWords.cancel}
+                    <Button
+                      size="xs"
+                      variant="ghost"
+                      aria-disabled={off}
+                      onClick={() => set(0)}
+                    >
+                      {busy === 0
+                        ? watchWords.releasing
+                        : reserved
+                          ? watchWords.release
+                          : watchWords.cancel}
                     </Button>
                   </span>
                 </span>
               ) : (
-                <Button size="sm" variant="quiet" onClick={() => set(1)}>
+                <Button
+                  size="sm"
+                  variant="quiet"
+                  aria-disabled={off}
+                  onClick={() => set(1)}
+                >
                   <Bell aria-hidden="true" />
-                  {watchWords.square}
+                  {busy === null ? watchWords.square : watchWords.saving}
                 </Button>
               )}
             </Swap>
@@ -274,11 +285,7 @@ function SquareWatch() {
             </motion.span>
           </RevealInline>
         </div>
-        <Reveal show={save.isError}>
-          <p role="alert" className="text-sm text-danger">
-            {watchWords.failed}
-          </p>
-        </Reveal>
+        <WatchResult save={save} off={save.variables === 0} />
       </div>
     </Reveal>
   );

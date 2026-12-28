@@ -206,11 +206,17 @@ async function squareWatchOf(
   return row?.mail === 1 || on ? { watching, reserved, free } : null;
 }
 
-/** How many wait for 红包广场's next 红包: a number only, never who. */
+/**
+ * How many wait for 红包广场's next 红包 and will hear of it: a number only,
+ * never who.
+ */
 async function squareWaiting(env: ApiBindings) {
+  const on = await toldByMini(env, "square");
   const row = await env.DB.prepare(
-    "SELECT COUNT(*) AS waiting FROM square_watchers",
-  ).first<{ waiting: number }>();
+    "SELECT COUNT(*) AS waiting FROM square_watchers WHERE ? OR mail=1",
+  )
+    .bind(Number(on))
+    .first<{ waiting: number }>();
   return row?.waiting ?? 0;
 }
 
@@ -260,7 +266,7 @@ export const noticeRoutes = new Hono<ApiContext>()
       .run();
     return c.json(await noticeSettingsOf(c.env, session.user.id));
   })
-  // 退回: what was set aside is 可用 again, and what it was for is off.
+  // 取消预留: what was set aside is 可用 again, and what it was for is off.
   .post("/me/notifications/release", async (c) => {
     const session = await requireProtectedMutation(c);
     const input = releaseNoticesSchema.safeParse(
@@ -360,7 +366,8 @@ export const noticeRoutes = new Hono<ApiContext>()
       throw new ActivityError(400, "INVALID_SQUARE_WATCH", "设置无效");
     const { reserved } = input.data;
     const userId = session.user.id;
-    if (!(await squareWatchOf(c.env, userId)))
+    // With it off, one set before 微通知 can be called off, and that is all.
+    if (reserved && !(await toldByMini(c.env, "square")))
       throw new ActivityError(
         409,
         "SQUARE_WATCH_UNAVAILABLE",

@@ -1479,8 +1479,21 @@ describe("红包广场's 有新红包时通知我", () => {
     await permits(who, 20);
     await permits(other, 20);
     await set(who, 1);
+    // Set before 微通知: still told, so still counted.
+    const before = await person();
+    await env.DB.prepare(
+      "INSERT INTO square_watchers (user_id,created_at) VALUES (?,?)",
+    )
+      .bind(before.id, Date.now())
+      .run();
+    expect(await read()).toMatchObject({ waiting: 2 });
     await mini(true, ["square"]);
-    expect(await read(other)).toMatchObject({ squareWatch: null });
+    expect(await read(other)).toEqual({ squareWatch: null, waiting: 1 });
+    // It can be called off, and never made one that is not told.
+    expect(
+      (await call("PUT", "/square/watch", before, { reserved: 1 })).status,
+    ).toBe(409);
+    expect(await set(before, 0)).toEqual({ squareWatch: null, waiting: 0 });
     expect(
       (await call("PUT", "/square/watch", other, { reserved: 1 })).status,
     ).toBe(409);

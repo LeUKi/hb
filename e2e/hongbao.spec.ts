@@ -2575,15 +2575,23 @@ test.describe("红包页", () => {
     await expect(
       dialog.getByText("你可用的 2 条在红包开放前就会过期，这次用不上。"),
     ).toBeVisible();
-    // Back from the 社区小程序 with a new one.
+    // The 小程序 opens on this 红包, without the 社区's page around it.
+    await expect(
+      dialog.getByRole("link", { name: "打开小程序" }),
+    ).toHaveAttribute(
+      "href",
+      `https://linux.do/apps/01a19ba5-b9d2-766f-9fb9-b7eddc10e0c7?embed_mode=true&hb=${id}`,
+    );
+    // Back from it with a new one.
     fit = 1;
     await page.evaluate(() =>
       window.dispatchEvent(new Event("visibilitychange")),
     );
     await expect(dialog).toBeHidden();
     await expect(page.getByText("已预留 1 条，开放时私信你")).toBeVisible();
-    await page.getByRole("button", { name: "取消", exact: true }).click();
+    await page.getByRole("button", { name: "取消预留" }).click();
     await expect(ask).toBeVisible();
+    await expect(page.getByText("已取消，1 条恢复可用")).toBeVisible();
   });
 
   test("红包作者看定时开放的草稿：待开放，取消定时先确认，退回草稿；没开成的写原因", async ({

@@ -176,22 +176,23 @@ const attribute = (value: string) =>
     .replaceAll("<", "&lt;")
     .replaceAll(">", "&gt;");
 
-/** The mini app's own address in the 社区: its home, or one 红包 in it. */
+/**
+ * The mini app in the 社区 without the 社区's own page around it
+ * (embed_mode, as its 分享 writes it): its home, or one 红包 in it.
+ */
 export const forumMiniAppUrl = (activityId: string | null = null) =>
-  `${FORUM_ORIGIN}/apps/${FORUM_MINI_APP_ID}${activityId ? `?${MINI_APP_HONGBAO_PARAM}=${encodeURIComponent(activityId)}` : ""}`;
+  `${FORUM_ORIGIN}/apps/${FORUM_MINI_APP_ID}?embed_mode=true${activityId ? `&${MINI_APP_HONGBAO_PARAM}=${encodeURIComponent(activityId)}` : ""}`;
 
 /**
- * 社区小程序嵌入代码: the iframe the 社区 gives its apps to embed in a post
- * (as its own 分享 writes it, embed_mode), on this 红包, so it opens right
- * in the post.
+ * 社区小程序嵌入代码: the iframe the 社区 gives its apps to embed in a post,
+ * on this 红包, so it opens right in the post.
  */
 export function forumMiniAppEmbed(
   activityId: string,
   title: string,
   height: number,
 ) {
-  const src = `${FORUM_ORIGIN}/apps/${FORUM_MINI_APP_ID}?embed_mode=true&${MINI_APP_HONGBAO_PARAM}=${encodeURIComponent(activityId)}`;
-  return `<iframe src="${src}" title="${attribute(title)}" width="100%" height="${height}" frameborder="0" loading="lazy" referrerpolicy="no-referrer" allow="fullscreen; clipboard-write" allowfullscreen style="display:block;width:100%;border:0;"></iframe>`;
+  return `<iframe src="${forumMiniAppUrl(activityId)}" title="${attribute(title)}" width="100%" height="${height}" frameborder="0" loading="lazy" referrerpolicy="no-referrer" allow="fullscreen; clipboard-write" allowfullscreen style="display:block;width:100%;border:0;"></iframe>`;
 }
 
 /**

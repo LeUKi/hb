@@ -11,11 +11,12 @@ import {
 } from "../../lib/notices";
 import { ConfirmDialog } from "../shell/confirm-dialog";
 import { Button } from "../ui/button";
+import { ButtonLink } from "../ui/button-link";
 
 /**
  * Too few 微通知 for what was just pressed (docs/notification-design.md
  * §3.1): how to add them in the 社区小程序. It stays while they are there,
- * counts again as they come back, and with enough sets it and goes.
+ * counts again as they add some, and with enough sets it and goes.
  */
 export function NoticeShortDialog() {
   const [short, setShort] = useAtom(noticeShortAtom);
@@ -24,11 +25,14 @@ export function NoticeShortDialog() {
   if (short) last.current = short;
   const activityId = (short ?? last.current)?.activityId ?? null;
   const wanted = (short ?? last.current)?.reserved ?? 1;
-  const square = useSquareWatch(short !== null && activityId === null, true);
+  const square = useSquareWatch(
+    short !== null && activityId === null,
+    "beside",
+  );
   const opening = useOpeningWatch(
     activityId ?? "",
     short !== null && activityId !== null,
-    true,
+    "beside",
   );
   const saveSquare = useSetSquareWatch();
   const saveOpening = useSetOpeningWatch(activityId ?? "");
@@ -56,7 +60,6 @@ export function NoticeShortDialog() {
   act.current = { set, close };
   const { isPending, isError } = save;
   useEffect(() => {
-    // Shown as set already while it is saved: it goes once the answer is in.
     if (!short || isPending) return;
     if (done || gone) act.current.close();
     else if (missing <= 0 && !isError) act.current.set();
@@ -65,6 +68,7 @@ export function NoticeShortDialog() {
     <ConfirmDialog
       open={short !== null}
       onClose={close}
+      busy={isPending}
       title={`还差 ${formatCount(said.current)} 条微通知`}
       text={
         activityId === null
@@ -74,24 +78,29 @@ export function NoticeShortDialog() {
       error={isError ? watchWords.failed : null}
       actions={
         <>
-          <Button onClick={close}>取消</Button>
-          {isError && missing <= 0 ? (
-            <Button variant="primary" onClick={set}>
-              再试一次
-            </Button>
-          ) : (
+          <Button
+            aria-disabled={isPending || undefined}
+            onClick={() => !isPending && close()}
+          >
+            取消
+          </Button>
+          {isPending || (isError && missing <= 0) ? (
             <Button
               variant="primary"
-              onClick={() =>
-                window.open(
-                  forumMiniAppUrl(activityId),
-                  "_blank",
-                  "noopener,noreferrer",
-                )
-              }
+              aria-disabled={isPending || undefined}
+              onClick={() => !isPending && set()}
+            >
+              {isPending ? watchWords.saving : "再试一次"}
+            </Button>
+          ) : (
+            <ButtonLink
+              small
+              size="md"
+              variant="primary"
+              href={forumMiniAppUrl(activityId)}
             >
               打开小程序
-            </Button>
+            </ButtonLink>
           )}
         </>
       }
@@ -99,8 +108,8 @@ export function NoticeShortDialog() {
       <div className="grid gap-2 text-sm text-ink-2">
         <p>
           {activityId === null
-            ? "在社区的“红包”小程序里增加：滑到最下面，点“红包广场有新红包时通知你”右边的“增加 1\u00a0条”，社区弹窗问你时同意。回到这里就设好了。"
-            : "在社区的“红包”小程序里增加：在这个红包下面点“开放时通知我”，社区弹窗问你时同意。回到这里就设好了。"}
+            ? "在社区的“红包”小程序里增加：先点“启动应用”，再滑到最下面，点“红包广场有新红包时通知你”右边的“增加 1\u00a0条”，社区弹窗问你时同意。加好以后，这里会自动预留。"
+            : "在社区的“红包”小程序里增加：先点“启动应用”，再点这个红包下面的“开放时通知我”，社区弹窗问你时同意。加好以后，这里会自动预留。"}
         </p>
         {mine && mine.free > usable && (
           <p>

@@ -1,4 +1,4 @@
-import { expect, test } from "@playwright/test";
+import { expect, type Locator, type Page, test } from "@playwright/test";
 import {
   type MiniPool,
   type MiniSettings,
@@ -12,7 +12,28 @@ import { mockSession, openApp, viewer } from "./support/app";
 
 // 私信通知's settings page (docs/notification-design.md §4).
 
-test("私信通知：关掉“领到的奖励发放失败”后发给服务器；微通知有几条、预留在哪都看得到，能退回", async ({
+/** A server that answers only once it is let to. */
+function gate() {
+  let open = () => {};
+  const passed = new Promise<void>((resolve) => {
+    open = resolve;
+  });
+  return { passed, open };
+}
+
+/** What `press` opens. */
+async function opened(page: Page, press: () => Promise<void>) {
+  const [beside] = await Promise.all([
+    page.context().waitForEvent("page"),
+    press(),
+  ]);
+  const url = beside.url();
+  const opener = await beside.evaluate(() => window.opener);
+  await beside.close();
+  return { url, opener };
+}
+
+test("私信通知：关掉“领到的奖励发放失败”后发给服务器；微通知有几条、预留在哪都看得到，能取消预留", async ({
   page,
 }) => {
   await mockSession(page, viewer);
@@ -50,9 +71,11 @@ test("私信通知：关掉“领到的奖励发放失败”后发给服务器�
     switches[category] = enabled;
     return route.fulfill({ json: view() });
   });
-  let released: unknown;
-  await page.route("**/api/me/notifications/release", (route) => {
-    released = route.request().postDataJSON();
+  const released: unknown[] = [];
+  const answer = gate();
+  await page.route("**/api/me/notifications/release", async (route) => {
+    released.push(route.request().postDataJSON());
+    await answer.passed;
     mini = { ...mini, free: 4, reserved: [opening] };
     return route.fulfill({ json: view() });
   });
@@ -68,14 +91,20 @@ test("私信通知：关掉“领到的奖励发放失败”后发给服务器�
     /红包广场有新红包\s*2 条/,
     /“周五摸鱼”开放\s*1 条/,
   ]);
-  await pool
-    .getByRole("listitem")
-    .first()
-    .getByRole("button", { name: "退回" })
-    .click();
+  // Pressed again on its way, or another: one answer at a time.
+  const [first, second] = await pool.getByRole("listitem").all();
+  await first?.getByRole("button", { name: "取消预留" }).click();
+  const busy = first?.getByRole("button", { name: "正在取消…" });
+  await expect(busy as Locator).toHaveAttribute("aria-disabled", "true");
+  await busy?.click({ force: true });
+  await second
+    ?.getByRole("button", { name: "取消预留" })
+    .click({ force: true });
+  answer.open();
   await expect(fact("可用")).toHaveText("4 条");
   await expect(pool.getByRole("listitem")).toHaveCount(1);
-  expect(released).toEqual({ for: { kind: "square" } });
+  await expect(pool.getByText("已取消，2 条恢复可用")).toBeVisible();
+  expect(released).toEqual([{ for: { kind: "square" } }]);
   const claim = page.locator("section", {
     has: page.getByRole("heading", { name: "领红包" }),
   });
@@ -101,10 +130,18 @@ test("红包广场：有新红包时通知我预留微通知，不够时引导�
   let free = 1;
   let reserved = 0;
   let down = false;
+  let answer = gate();
+  answer.open();
   const asked: number[] = [];
-  await page.route("**/api/square/watch", (route) => {
+  await page
+    .context()
+    .route("https://linux.do/**", (route) =>
+      route.fulfill({ contentType: "text/html", body: "小程序" }),
+    );
+  await page.route("**/api/square/watch", async (route) => {
     let short = 0;
     if (route.request().method() === "PUT") {
+      await answer.passed;
       if (down) return route.fulfill({ status: 503, json: { error: {} } });
       const wanted = (route.request().postDataJSON() as { reserved: number })
         .reserved;
@@ -125,19 +162,44 @@ test("红包广场：有新红包时通知我预留微通知，不够时引导�
   });
   await openApp(page, "/square");
   await expect(page.getByText("人在等新红包")).toBeVisible();
+  answer = gate();
   await page.getByRole("button", { name: "有新红包时通知我" }).click();
+  const saving = page.getByRole("button", { name: "正在预留…" });
+  await expect(saving).toHaveAttribute("aria-disabled", "true");
+  await saving.click({ force: true });
+  answer.open();
   await expect(page.getByText("已预留 1 条，每个新红包用 1 条")).toBeVisible();
+  expect(asked).toEqual([1]);
 
   // None to spare: nothing is set, and the way to add one is shown.
   await page.getByRole("button", { name: "再加 1 条" }).click();
   const dialog = page.getByRole("dialog", { name: "还差 1 条微通知" });
   await expect(dialog).toBeVisible();
-  await expect(
-    dialog.getByRole("button", { name: "打开小程序" }),
-  ).toBeVisible();
+  // In a small window beside this one; where none may open, in a new tab.
+  const app =
+    "https://linux.do/apps/01a19ba5-b9d2-766f-9fb9-b7eddc10e0c7?embed_mode=true";
+  const link = dialog.getByRole("link", { name: "打开小程序" });
+  await page.evaluate(() => {
+    const open = window.open.bind(window);
+    window.open = (url, target, features) => {
+      document.documentElement.dataset.opened = features;
+      return open(url, target, features);
+    };
+  });
+  const small = await opened(page, () => link.click());
+  expect(small).toEqual({ url: app, opener: null });
+  await expect(page.locator("html")).toHaveAttribute(
+    "data-opened",
+    /^popup,width=460,/,
+  );
+  await page.evaluate(() => {
+    window.open = () => null;
+  });
+  const tab = await opened(page, () => link.click());
+  expect(tab).toEqual({ url: app, opener: null });
   // Back without one: it stays.
   const back = () =>
-    page.evaluate(() => window.dispatchEvent(new Event("visibilitychange")));
+    page.evaluate(() => window.dispatchEvent(new Event("focus")));
   const read = page.waitForResponse("**/api/square/watch");
   await back();
   await read;
@@ -156,25 +218,33 @@ test("红包广场：有新红包时通知我预留微通知，不够时引导�
   // A new 红包 used one meanwhile: one more is one more than what is left.
   reserved = 1;
   free = 5;
+  answer = gate();
   await page.getByRole("button", { name: "再加 1 条" }).click();
-  await expect.poll(() => asked).toEqual([1, 2, 2, 2]);
+  await expect(saving).toBeVisible();
+  // Nothing else goes until it is in.
+  const release = page.getByRole("button", { name: "取消预留" });
+  await expect(release).toHaveAttribute("aria-disabled", "true");
+  await release.click({ force: true });
+  answer.open();
+  await expect(page.getByRole("button", { name: "再加 1 条" })).toBeVisible();
   await expect(page.getByText("已预留 2 条，每个新红包用 1 条")).toBeVisible();
+  expect(asked).toEqual([1, 2, 2, 2]);
 
   // The next one short opens as new, with no word of the error before, and
-  // goes by itself once there is one more.
+  // goes by itself once there is one more, added on a phone beside this page.
   free = 0;
   await page.getByRole("button", { name: "再加 1 条" }).click();
   await expect(dialog).toBeVisible();
   await expect(dialog.getByText("没有保存，请稍后再试。")).toBeHidden();
   free = 1;
-  await back();
-  await expect(dialog).toBeHidden();
+  await expect(dialog).toBeHidden({ timeout: 15_000 });
   await expect(page.getByText("已预留 3 条，每个新红包用 1 条")).toBeVisible();
 
-  await page.getByRole("button", { name: "退回", exact: true }).click();
+  await release.click();
   await expect(
     page.getByRole("button", { name: "有新红包时通知我" }),
   ).toBeVisible();
+  await expect(page.getByText("已取消，3 条恢复可用")).toBeVisible();
   expect(asked).toEqual([1, 2, 2, 2, 3, 3, 0]);
 });
 

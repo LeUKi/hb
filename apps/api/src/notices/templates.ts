@@ -9,7 +9,7 @@ import {
   PAYOUT_FUNDS_WAIT_DAYS,
 } from "@hb/contracts";
 import type { ApiBindings } from "../env";
-import type { MiniText } from "./mini";
+import { type MiniText, SQUARE_USED_UP } from "./mini";
 import { bodyOf, nameOf, subjectOf, timeOf } from "./text";
 
 /** `mini`: the same said by the mini app (notices/mini.ts), where it can be. */
@@ -608,9 +608,7 @@ export function squareOpened(
       reservedFor: `square:${input.activityId}`,
       ...(input.mail ? {} : { only: true }),
       title,
-      text: input.last
-        ? `${text}\n\n你为红包广场预留的微通知用完了，想继续收，请回红包广场再预留。`
-        : text,
+      text: input.last ? `${text}\n\n${SQUARE_USED_UP}` : text,
       query: opens(input.activityId),
     },
   };

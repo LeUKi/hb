@@ -1,6 +1,7 @@
 import { ChevronRight } from "lucide-react";
 import type { MouseEvent, ReactNode } from "react";
 import { cn } from "../../lib/cn";
+import { openSmallWindow } from "../../lib/small-window";
 import {
   type ButtonSize,
   buttonHeight,
@@ -13,11 +14,13 @@ import { SquircleFill } from "./squircle";
 /**
  * A link that looks like a button. A real link, so modified clicks open a
  * new tab; a plain click goes through `onGo` (the app's own navigation).
- * Without `onGo` it leaves the site, in a new tab.
+ * Without `onGo` it leaves the site, in a new tab, or with `small` in a
+ * small window beside what this page says, if the browser lets it.
  */
 export function ButtonLink({
   href,
   onGo,
+  small = false,
   variant = "quiet",
   size = "sm",
   className,
@@ -27,6 +30,7 @@ export function ButtonLink({
 }: {
   href: string;
   onGo?: () => void;
+  small?: boolean;
   variant?: "primary" | "secondary" | "quiet" | "ghost";
   size?: ButtonSize;
   className?: string;
@@ -40,7 +44,6 @@ export function ButtonLink({
   const onClick = (event: MouseEvent<HTMLAnchorElement>) => {
     if (stopPropagation) event.stopPropagation();
     if (
-      !onGo ||
       event.metaKey ||
       event.ctrlKey ||
       event.shiftKey ||
@@ -48,8 +51,10 @@ export function ButtonLink({
       event.button !== 0
     )
       return;
-    event.preventDefault();
-    onGo();
+    if (onGo) {
+      event.preventDefault();
+      onGo();
+    } else if (small && openSmallWindow(href)) event.preventDefault();
   };
   return (
     <a

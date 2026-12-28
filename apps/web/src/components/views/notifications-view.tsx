@@ -15,6 +15,7 @@ import {
   watchWords,
 } from "../../lib/notices";
 import { agoLabel, clockLabel, fullTime } from "../../lib/roster-time";
+import { WatchResult } from "../hongbao/watch-result";
 import {
   Callout,
   EmptyNote,
@@ -29,7 +30,6 @@ import { Button } from "../ui/button";
 import { ButtonLink } from "../ui/button-link";
 import { Switch } from "../ui/field";
 import { MorphLabel } from "../ui/morph-label";
-import { Reveal } from "../ui/reveal";
 import { StatusChip } from "../ui/status-chip";
 
 /**
@@ -56,13 +56,18 @@ function reservedName({ for: what, title }: MiniPool["reserved"][number]) {
 /** 微通知 (§3.1): how many, and each thing some are set aside for. */
 function Pool({ pool }: { pool: MiniPool }) {
   const release = useReleaseNotices();
+  const reserved = pool.reserved ?? [];
   return (
     <PageSection
       title="微通知"
       description="每条能让社区私信你一次，30 天内有效。红包开放和红包广场有新红包只用微通知，限时开奖中了先用微通知，其他事发邮件。"
-      action={<ButtonLink href={forumMiniAppUrl()}>增加</ButtonLink>}
+      action={
+        <ButtonLink small href={forumMiniAppUrl()}>
+          增加
+        </ButtonLink>
+      }
     >
-      <Panel className="grid gap-4 p-5">
+      <Panel className="flex flex-col gap-4 p-5">
         <Facts
           className="@wide/window:grid-cols-3"
           items={[
@@ -77,9 +82,9 @@ function Pool({ pool }: { pool: MiniPool }) {
             },
           ]}
         />
-        {pool.reserved.length > 0 && (
+        {reserved.length > 0 && (
           <ul className="grid gap-1 border-t border-line pt-3">
-            {pool.reserved.map((item) => (
+            {reserved.map((item) => (
               <li
                 key={JSON.stringify(item.for)}
                 className="flex min-h-9 items-center gap-3"
@@ -94,19 +99,22 @@ function Pool({ pool }: { pool: MiniPool }) {
                   size="xs"
                   variant="ghost"
                   className="-mr-2"
+                  aria-disabled={release.isPending || undefined}
                   onClick={() => !release.isPending && release.mutate(item.for)}
                 >
-                  {watchWords.release}
+                  {release.isPending &&
+                  JSON.stringify(release.variables) === JSON.stringify(item.for)
+                    ? watchWords.releasing
+                    : watchWords.release}
                 </Button>
               </li>
             ))}
           </ul>
         )}
-        <Reveal show={release.isError}>
-          <p role="alert" className="text-sm text-danger">
-            {watchWords.failed}
-          </p>
-        </Reveal>
+        {reserved.length > 0 && (
+          <p className="text-xs text-ink-3">没用上的会自动恢复可用。</p>
+        )}
+        <WatchResult save={release} off />
       </Panel>
     </PageSection>
   );

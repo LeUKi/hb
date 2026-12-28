@@ -1,7 +1,8 @@
 // 私信通知 (docs/notification-design.md §4): someone's switches, what was
 // sent to them and their 微通知; and the two reminders that set those aside,
-// 开放时通知我 on a timed 红包 and 红包广场's 有新红包时通知我. Each flips at
-// once and goes back if it was not saved.
+// 开放时通知我 on a timed 红包 and 红包广场's 有新红包时通知我. A switch flips
+// at once and goes back if it was not saved; what counts 微通知 says 正在…
+// until the server has counted.
 import type {
   MiniReservedFor,
   MiniSettings,
@@ -22,13 +23,15 @@ import {
   useQuery,
   useQueryClient,
 } from "@tanstack/react-query";
+import { useEffect, useRef } from "react";
 import { readResponse } from "./activities";
 import { askForNotices } from "./notice-short";
 import { useIdentity } from "./session";
 
 /**
  * The 通知我 words, kept in one place: 微通知 are counted in 条, 预留 for
- * something and 退回 from it (docs/notification-design.md §3.1).
+ * something, and 可用 again once that is called off (docs/notification-
+ * design.md §3.1).
  */
 export const watchWords = {
   square: "有新红包时通知我",
@@ -41,7 +44,11 @@ export const watchWords = {
   openingOn: "已预留 1 条，开放时私信你",
   openingOnce: "已设提醒，开放时私信你",
   cancel: "取消",
-  release: "退回",
+  release: "取消预留",
+  saving: "正在预留…",
+  releasing: "正在取消…",
+  released: (count: number) =>
+    count > 0 ? `已取消，${formatCount(count)} 条恢复可用` : "已取消",
   /** After the number: “12 人在等新红包”. */
   waiting: "人在等新红包",
   squareJoin: (count: number) =>
@@ -86,16 +93,46 @@ function usePut(method: "PUT" | "PATCH" | "POST" = "PUT") {
     );
 }
 
+/**
+ * How a count is kept up with 微通知 added in the 社区小程序: read again each
+ * time they come back to this page (`back`), and while it is on screen too,
+ * as the app may be open beside it or on their phone (`beside`).
+ */
+type Live = "back" | "beside";
+const live = (how?: Live) => ({
+  refetchOnWindowFocus: how ? ("always" as const) : false,
+  refetchInterval: how === "beside" ? 5_000 : (false as const),
+});
+
+/**
+ * The 小程序 opens in a small window (small-window.ts), and this page is in
+ * sight all along: back from it, only the window's focus says so.
+ */
+function useReadOnBack(
+  on: boolean,
+  refetch: (options: { cancelRefetch: boolean }) => unknown,
+) {
+  const read = useRef(refetch);
+  read.current = refetch;
+  useEffect(() => {
+    if (!on) return;
+    const back = () => void read.current({ cancelRefetch: false });
+    window.addEventListener("focus", back);
+    return () => window.removeEventListener("focus", back);
+  }, [on]);
+}
+
 export function useNoticeSettings() {
   const { user } = useIdentity();
-  return useQuery({
+  const query = useQuery({
     queryKey: noticeKeys.settings(user?.id ?? ""),
     enabled: Boolean(user),
-    // Back from the 社区小程序, where 微通知 are added.
-    refetchOnWindowFocus: "always",
+    ...live("back"),
     queryFn: ({ signal }) =>
       get<NoticeSettingsView>("me/notifications", signal),
   });
+  useReadOnBack(Boolean(user), query.refetch);
+  return query;
 }
 
 export function useSetNoticeSwitch() {
@@ -125,53 +162,67 @@ export function useSetNoticeSwitch() {
   });
 }
 
-/** 微通知 moved: what else shows someone's count is read again. */
-const moved = (
+/**
+ * 微通知 moved, and this is what was answered: a count read before that
+ * never shows over it, and what else shows their count is read again.
+ */
+async function moved(
   queryClient: QueryClient,
   userId: string | undefined,
-  saved: QueryKey,
-) =>
-  queryClient.invalidateQueries({
-    queryKey: ["notices", userId],
-    predicate: ({ queryKey }) => queryKey.join() !== saved.join(),
-  });
+  key: QueryKey,
+  view: NoticeSettingsView | OpeningWatchView | SquareWatchView,
+) {
+  await queryClient.cancelQueries({ queryKey: key });
+  queryClient.setQueryData(key, view);
+  if (!("short" in view && view.short))
+    void queryClient.invalidateQueries({
+      queryKey: ["notices", userId],
+      predicate: ({ queryKey }) => queryKey.join() !== key.join(),
+    });
+}
 
-/** 退回: what was set aside for this is 可用 again. */
+/** How many are 可用 again, as counted before and after. */
+const freed = (before: number | undefined, after: number | undefined) =>
+  before === undefined || after === undefined ? 0 : after - before;
+
+/** 取消预留: what was set aside for this is 可用 again; how many. */
 export function useReleaseNotices() {
   const { user } = useIdentity();
   const post = usePut("POST");
   const queryClient = useQueryClient();
   const key = noticeKeys.settings(user?.id ?? "");
   return useMutation({
-    mutationFn: (what: MiniReservedFor) =>
-      post<NoticeSettingsView>("me/notifications/release", { for: what }),
-    onSuccess: (view) => {
-      queryClient.setQueryData(key, view);
-      void moved(queryClient, user?.id, key);
+    mutationFn: async (what: MiniReservedFor) => {
+      const before = queryClient.getQueryData<NoticeSettingsView>(key);
+      const view = await post<NoticeSettingsView>("me/notifications/release", {
+        for: what,
+      });
+      return { view, freed: freed(before?.mini?.free, view.mini?.free) };
     },
+    onSuccess: ({ view }) => moved(queryClient, user?.id, key, view),
   });
 }
 
-/**
- * 开放时通知我 on a timed 红包: null when this viewer cannot use it. `live`:
- * read again each time they come back to this page.
- */
+/** 开放时通知我 on a timed 红包: null when this viewer cannot use it. */
 export function useOpeningWatch(
   activityId: string,
   enabled: boolean,
-  live = false,
+  how?: Live,
 ) {
   const { user } = useIdentity();
-  return useQuery({
+  const on = enabled && Boolean(user);
+  const query = useQuery({
     queryKey: noticeKeys.opening(activityId, user?.id ?? null),
-    enabled: enabled && Boolean(user),
-    refetchOnWindowFocus: live ? "always" : false,
+    enabled: on,
+    ...live(how),
     queryFn: ({ signal }) =>
       get<OpeningWatchView>(
         `activities/${encodeURIComponent(activityId)}/opening-watch`,
         signal,
       ),
   });
+  useReadOnBack(on && how !== undefined, query.refetch);
+  return query;
 }
 
 export function useSetOpeningWatch(activityId: string) {
@@ -180,84 +231,68 @@ export function useSetOpeningWatch(activityId: string) {
   const queryClient = useQueryClient();
   const key = noticeKeys.opening(activityId, user?.id ?? null);
   return useMutation({
-    mutationFn: (watching: boolean) =>
-      put<OpeningWatchView>(
+    mutationFn: async (watching: boolean) => {
+      const before = queryClient.getQueryData<OpeningWatchView>(key);
+      const view = await put<OpeningWatchView>(
         `activities/${encodeURIComponent(activityId)}/opening-watch`,
         { reserved: Number(watching) },
-      ),
-    onMutate: (watching) => {
-      const before = queryClient.getQueryData<OpeningWatchView>(key);
-      const mine = before?.openingWatch;
-      // None to set aside: the server's answer opens the way to add one.
-      if (mine && (!watching || mine.fit > 0)) {
-        const change = Number(watching) - mine.reserved;
-        queryClient.setQueryData<OpeningWatchView>(key, {
-          openingWatch: {
-            watching,
-            reserved: Number(watching),
-            free: mine.free - change,
-            fit: mine.fit - change,
-          },
-        });
-      }
-      return { before };
+      );
+      return {
+        view,
+        freed: freed(before?.openingWatch?.free, view.openingWatch?.free),
+      };
     },
-    onError: (_error, _watching, context) => {
-      if (context?.before) queryClient.setQueryData(key, context.before);
-    },
-    onSuccess: (view) => {
-      queryClient.setQueryData(key, view);
+    onSuccess: async ({ view }) => {
+      await moved(queryClient, user?.id, key, view);
+      // None to set aside: the way to add one.
       if (view.short) askForNotices({ activityId, reserved: 1 });
-      else void moved(queryClient, user?.id, key);
     },
   });
 }
 
 /** 红包广场's 有新红包时通知我: null when this viewer cannot use it. */
-export function useSquareWatch(enabled = true, live = false) {
+export function useSquareWatch(enabled = true, how?: Live) {
   const { user, ready } = useIdentity();
-  return useQuery({
+  const on = enabled && ready;
+  const query = useQuery({
     queryKey: noticeKeys.square(user?.id ?? null),
     // Guests see how many, too.
-    enabled: enabled && ready,
-    refetchOnWindowFocus: live ? "always" : false,
+    enabled: on,
+    ...live(how),
     queryFn: ({ signal }) => get<SquareWatchView>("square/watch", signal),
   });
+  useReadOnBack(on && how !== undefined, query.refetch);
+  return query;
 }
 
-/** This many 微通知 set aside for 红包广场 in all; 0 calls it off. */
+/**
+ * This many 微通知 set aside for 红包广场 in all, or one more than there are
+ * by now (new 红包 use them up meanwhile); 0 calls it off.
+ */
 export function useSetSquareWatch() {
   const { user } = useIdentity();
   const put = usePut();
   const queryClient = useQueryClient();
   const key = noticeKeys.square(user?.id ?? null);
   return useMutation({
-    mutationFn: (reserved: number) =>
-      put<SquareWatchView>("square/watch", { reserved }),
-    onMutate: (reserved) => {
-      const before = queryClient.getQueryData<SquareWatchView>(key);
-      const mine = before?.squareWatch;
-      const more = reserved - (mine?.reserved ?? 0);
-      // Too few to set aside: the server's answer opens the way to add some.
-      if (before && mine && more <= mine.free) {
-        const watching = reserved > 0;
-        queryClient.setQueryData<SquareWatchView>(key, {
-          squareWatch: { watching, reserved, free: mine.free - more },
-          waiting: Math.max(
-            0,
-            before.waiting + Number(watching) - Number(mine.watching),
-          ),
-        });
-      }
-      return { before };
+    mutationFn: async (wanted: number | "more") => {
+      const before =
+        wanted === "more"
+          ? await get<SquareWatchView>("square/watch")
+          : queryClient.getQueryData<SquareWatchView>(key);
+      const reserved =
+        wanted === "more" ? (before?.squareWatch?.reserved ?? 0) + 1 : wanted;
+      const view = await put<SquareWatchView>("square/watch", { reserved });
+      return {
+        view,
+        reserved,
+        freed: freed(before?.squareWatch?.free, view.squareWatch?.free),
+      };
     },
-    onError: (_error, _reserved, context) => {
-      if (context?.before) queryClient.setQueryData(key, context.before);
-    },
-    onSuccess: (view, reserved) => {
-      queryClient.setQueryData(key, view);
+    onSuccess: async ({ view, reserved }) => {
+      await moved(queryClient, user?.id, key, view);
+      // Too few to set aside: the way to add some.
       if (view.short) askForNotices({ activityId: null, reserved });
-      else void moved(queryClient, user?.id, key);
     },
   });
 }

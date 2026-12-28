@@ -93,7 +93,7 @@ export type MiniPool = MiniPermitCount & {
   }[];
 };
 
-/** POST /api/me/notifications/release: 退回. */
+/** POST /api/me/notifications/release: 取消预留. */
 export const releaseNoticesSchema = z.strictObject({
   for: miniReservedForSchema,
 });

@@ -163,7 +163,7 @@ const said = (
   body: "开放了。\n",
   mini: {
     kind,
-    reservedFor: kind === "square" ? "square" : `${kind}:${id}`,
+    reservedFor: `${kind}:${id}`,
     title: "你等的红包开放了",
     text: "开放了。",
     query: { hb: id },
@@ -394,6 +394,20 @@ describe("a notice", () => {
     return given.token;
   };
 
+  const inDays = (days: number) => Date.now() + days * 86_400_000;
+  /** What each one still good is for, and the days it has left. */
+  const left = async (userId: string) =>
+    (
+      await env.DB.prepare(
+        "SELECT reserved_for, expires_at FROM mini_permits WHERE user_id=? AND state='ready' ORDER BY expires_at",
+      )
+        .bind(userId)
+        .all<{ reserved_for: string; expires_at: number }>()
+    ).results.map((row) => [
+      row.reserved_for,
+      Math.round((row.expires_at - Date.now()) / 86_400_000),
+    ]);
+
   it("goes by the mini app when a permit fits, with no mail, the one kept for it first", async () => {
     await settings(true);
     const { id, externalId } = await person();
@@ -423,7 +437,6 @@ describe("a notice", () => {
     await settings(true);
     const { id, externalId } = await person();
     const activityId = crypto.randomUUID();
-    const inDays = (days: number) => Date.now() + days * 86_400_000;
     await give(externalId, {
       for: { kind: "opening", id: activityId },
       expiresAt: inDays(30),
@@ -434,31 +447,20 @@ describe("a notice", () => {
     });
     // Free, and in its last day: not counted, and still good for this.
     const lapsing = await give(externalId, { expiresAt: inDays(0.5) });
-    const left = async () =>
-      (
-        await env.DB.prepare(
-          "SELECT reserved_for, expires_at FROM mini_permits WHERE user_id=? AND state='ready' ORDER BY expires_at",
-        )
-          .bind(id)
-          .all<{ reserved_for: string; expires_at: number }>()
-      ).results.map((row) => [
-        row.reserved_for,
-        Math.round((row.expires_at - Date.now()) / 86_400_000),
-      ]);
     const first = await (await queued(id, activityId)).run([taken()]);
     expect(first.posts).toMatchObject([{ auth: `Bearer ${lapsing}` }]);
-    expect(await left()).toEqual([
+    expect(await left(id)).toEqual([
       ["square", 5],
       ["any", 30],
     ]);
     // With only what is free to go by, the same.
     const second = await (await queued(id)).run([taken()]);
     expect(second.posts).toMatchObject([{ auth: `Bearer ${square}` }]);
-    expect(await left()).toEqual([["square", 30]]);
+    expect(await left(id)).toEqual([["square", 30]]);
     // What is kept for something else is never used up by this.
     const third = await (await queued(id)).run([taken()]);
     expect(third.posts).toEqual([]);
-    expect(await left()).toEqual([["square", 30]]);
+    expect(await left(id)).toEqual([["square", 30]]);
   });
 
   it("is as before with 微通知 or its kind off, or no permit", async () => {
@@ -701,13 +703,176 @@ describe("a notice", () => {
     expect(second.posts.map(({ auth }) => auth)).toEqual([`Bearer ${next}`]);
   });
 
+  it("goes by the one set aside for it when the soonest to lapse is refused", async () => {
+    await settings(true);
+    const token = "NOTIFICATION_TOKEN_INVALID";
+    const reminded = async (squares: number[], free: number[]) => {
+      const { id, externalId } = await person();
+      const activityId = crypto.randomUUID();
+      const own = await give(externalId, {
+        for: { kind: "opening", id: activityId },
+        expiresAt: inDays(28),
+      });
+      for (const days of squares)
+        await give(externalId, {
+          for: { kind: "square" },
+          expiresAt: inDays(days),
+        });
+      for (const days of free)
+        await give(externalId, { expiresAt: inDays(days) });
+      const { run } = await queued(id, activityId);
+      return {
+        id,
+        own: `Bearer ${own}`,
+        label: `opening:${activityId}`,
+        run,
+      };
+    };
+
+    // The 广场's was no good: it is the 广场 that goes without.
+    const bad = await reminded([5], []);
+    const first = await bad.run([refusal(410, token), taken()]);
+    expect(first.posts).toHaveLength(2);
+    expect(first.posts[1]?.auth).toBe(bad.own);
+    expect(first.row).toMatchObject({ status: "sent" });
+    expect(await left(bad.id)).toEqual([]);
+
+    // With a free one, that is kept for the 广场 instead.
+    const spare = await reminded([5], [20]);
+    const second = await spare.run([refusal(410, token), taken()]);
+    expect(second.posts[1]?.auth).toBe(spare.own);
+    expect(await left(spare.id)).toEqual([["square", 20]]);
+
+    // Refused, and still good: the 广场 keeps it.
+    const odd = await reminded([5], []);
+    const third = await odd.run([
+      refusal(422, "NOTIFICATION_INVALID_ARGUMENTS"),
+      taken(),
+    ]);
+    expect(third.posts[1]?.auth).toBe(odd.own);
+    expect(await left(odd.id)).toEqual([["square", 5]]);
+
+    // Busy: all is as it was until the next run, which begins anew.
+    const busy = await reminded([5], []);
+    await busy.run([refusal(503, "NOTIFICATIONS_UNAVAILABLE")]);
+    expect(await left(busy.id)).toEqual([
+      ["square", 5],
+      [busy.label, 28],
+    ]);
+    const later = await busy.run([refusal(410, token), taken()]);
+    expect(later.posts[1]?.auth).toBe(busy.own);
+    expect(later.row).toMatchObject({ status: "sent" });
+
+    // Notices turned off in the 社区: the same.
+    const off = await reminded([5], []);
+    const fourth = await off.run([refusal(403, "NOTIFICATIONS_DISABLED")]);
+    expect(fourth.posts).toHaveLength(1);
+    expect(await left(off.id)).toEqual([
+      ["square", 5],
+      [off.label, 28],
+    ]);
+
+    // However many others there are, its own is next.
+    const many = await reminded([4], [2, 3]);
+    const fifth = await many.run([refusal(410, token), taken()]);
+    expect(fifth.posts[1]?.auth).toBe(many.own);
+    expect(await left(many.id)).toEqual([
+      ["any", 3],
+      ["square", 4],
+    ]);
+
+    // Its own is no good either: the free ones, and never the 广场's.
+    const none = await reminded([4, 6], [9]);
+    const sixth = await none.run([
+      refusal(422, "NOTIFICATION_INVALID_ARGUMENTS"),
+      refusal(410, token),
+      taken(),
+    ]);
+    expect(sixth.posts).toHaveLength(3);
+    expect(sixth.row).toMatchObject({ status: "sent" });
+    expect(await left(none.id)).toEqual([
+      ["square", 4],
+      ["square", 6],
+    ]);
+  });
+
+  it("keeps as many for the 广场 whatever comes of a lost answer", async () => {
+    await settings(true);
+    const { id, externalId } = await person();
+    const activityId = crypto.randomUUID();
+    await give(externalId, {
+      for: { kind: "opening", id: activityId },
+      expiresAt: inDays(28),
+    });
+    const sooner = await give(externalId, {
+      for: { kind: "square" },
+      expiresAt: inDays(5),
+    });
+    const notice = await queued(id, activityId);
+    const lost = await notice.run([new Error("timeout")]);
+    expect(lost.posts.map(({ auth }) => auth)).toEqual([`Bearer ${sooner}`]);
+    expect(lost.posts[0]?.body).toContain("剩余 1 条");
+    expect(await left(id)).toEqual([["square", 28]]);
+    const again = await notice.run([
+      refusal(410, "NOTIFICATION_TOKEN_INVALID"),
+    ]);
+    expect(again.posts).toEqual(lost.posts);
+    expect(again.row).toMatchObject({ status: "sent", channel: "mini" });
+    expect(await left(id)).toEqual([["square", 28]]);
+  });
+
+  it("goes by a free one when the one spent on a 红包 is refused, or the next one kept for the 广场, and says so of the last", async () => {
+    await settings(true);
+    const square = { kind: "square" };
+    const told = async (squares: number[], free: number[]) => {
+      const { id, externalId } = await person();
+      for (const days of squares)
+        await give(externalId, { for: square, expiresAt: inDays(days) });
+      for (const days of free)
+        await give(externalId, { expiresAt: inDays(days) });
+      const activityId = crypto.randomUUID();
+      expect(await spendSquare(bindings, activityId, [id])).toHaveLength(1);
+      const key = `square_watch:${activityId}:${id}`;
+      await notify(bindings, {
+        userId: id,
+        kind: "square_watch",
+        key,
+        ...said("square", activityId),
+      });
+      const notice = await env.DB.prepare(
+        "SELECT id FROM notifications WHERE dedupe_key=?",
+      )
+        .bind(key)
+        .first<{ id: string }>();
+      const { posts } = await runOf(notice?.id ?? "")([
+        refusal(410, "NOTIFICATION_TOKEN_INVALID"),
+        taken(),
+      ]);
+      expect(posts).toHaveLength(2);
+      return { left: await left(id), says: posts[1]?.body };
+    };
+    const free = await told([5, 10], [20]);
+    expect(free.left).toEqual([["square", 10]]);
+    expect(free.says).not.toContain("用完了");
+    const next = await told([5, 10, 15], []);
+    expect(next.left).toEqual([["square", 15]]);
+    expect(next.says).not.toContain("用完了");
+    const last = await told([5, 10], []);
+    expect(last.left).toEqual([]);
+    expect(last.says).toContain("用完了");
+  });
+
   it("lets go of a permit whose notice ended another way, or whose 红包 will not open", async () => {
     await settings(true);
     const { id, externalId } = await person();
     await give(externalId);
     const notice = await queued(id);
-    await notice.run([refusal(503, "NOTIFICATIONS_UNAVAILABLE")]);
-    expect(await reserved(id)).toMatchObject({ state: "sending" });
+    // As a run that stopped before it posted leaves it.
+    await env.DB.prepare(
+      "UPDATE mini_permits SET state='sending',notice_id=? WHERE user_id=?",
+    )
+      .bind(notice.id, id)
+      .run();
     await env.DB.prepare("UPDATE notifications SET status='skipped' WHERE id=?")
       .bind(notice.id)
       .run();
@@ -912,7 +1077,6 @@ describe("a notice", () => {
 
   it("waits for the 广场 as long as there is one for it, and says so with the last before it lapses", async () => {
     await settings(true);
-    const inDays = (days: number) => Date.now() + days * 86_400_000;
     const keeps = await person();
     const ends = await person();
     const square = { kind: "square" };

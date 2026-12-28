@@ -41,6 +41,7 @@ import { Seal } from "./parts";
 import { useCoverHeight } from "./use-cover-height";
 import { COVER_RESERVE, scrollerOf, useCoverState } from "./use-cover-state";
 import type { Hongbao } from "./use-hongbao";
+import { WatchResult } from "./watch-result";
 
 /** “还有 02:13:05”, by the second, to a timed draft's opening. */
 function OpensIn({ at }: { at: number }) {
@@ -107,28 +108,30 @@ function OpeningWatch({ activityId }: { activityId: string }) {
                 <Button
                   size="xs"
                   variant="ghost"
-                  onClick={() => save.mutate(false)}
+                  aria-disabled={save.isPending || undefined}
+                  onClick={() => !save.isPending && save.mutate(false)}
                 >
-                  {watchWords.cancel}
+                  {save.isPending
+                    ? watchWords.releasing
+                    : mine.reserved
+                      ? watchWords.release
+                      : watchWords.cancel}
                 </Button>
               </span>
             ) : (
               <Button
                 size="sm"
                 variant="quiet"
+                aria-disabled={save.isPending || undefined}
                 onClick={() => !save.isPending && save.mutate(true)}
               >
                 <Bell aria-hidden="true" />
-                {watchWords.opening}
+                {save.isPending ? watchWords.saving : watchWords.opening}
               </Button>
             )}
           </div>
         </Swap>
-        <Reveal show={save.isError}>
-          <p role="alert" className="text-sm text-danger">
-            {watchWords.failed}
-          </p>
-        </Reveal>
+        <WatchResult save={save} off={save.variables === false} />
       </div>
     </Reveal>
   );
