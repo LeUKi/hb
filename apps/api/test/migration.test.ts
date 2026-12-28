@@ -1550,6 +1550,10 @@ it("0049 keeps a 代码判定红包's code and its 用量 as they were, with no 
     // 0054: everyone's pending, and when they were all settled.
     pending_minor: 0,
     settled_at: null,
+    // 0099: 封票, 微通知 and the rows shown so far (docs/judge-wake-design.md).
+    sealed: 0,
+    notices: 0,
+    params_shown: null,
   });
   expect(await db.prepare("SELECT * FROM judge_usage").first()).toEqual({
     ...usage,
@@ -1649,6 +1653,9 @@ it("0051 keeps a third-protocol 判定器, its 红包, judgments and 用量 as t
       setup_ciphertext: null,
       pending_minor: 0,
       settled_at: null,
+      sealed: 0,
+      notices: 0,
+      params_shown: null,
     },
     // 0056: 撤回 (judge-square §17).
     version: { ...kept.version, withdrawn_at: null },
