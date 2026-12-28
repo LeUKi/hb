@@ -569,6 +569,93 @@ describe("running it", () => {
   });
 });
 
+describe("prizes that do not come out even", () => {
+  /**
+   * As 少数决 pays: a round's 3% shared by everyone, then what is left by
+   * whoever is still there, each share rounded down.
+   */
+  const SHARES = `const share = (amount, people) => Math.floor(amount / people);
+    if (!state.round)
+      return {
+        state: { round: 1 },
+        others: players.map((one) => ({ id: one.id, add: share(Math.floor(hongbao.total * 0.03), players.length), message: "小奖" })),
+        wakeAt: now + 600000,
+      };
+    const last = players.slice(1);
+    return {
+      others: last.map((one) => ({ id: one.id, add: share(hongbao.unclaimed, last.length), message: "最终奖" })),
+      end: true,
+    };`;
+  const lockOf = (id: string) =>
+    env.DB.prepare(
+      "SELECT remaining_minor AS remaining FROM balance_locks WHERE activity_id = ?",
+    )
+      .bind(id)
+      .first<number>("remaining");
+  const balanceOf = async (user: Actor) =>
+    (await env.DB.prepare(
+      "SELECT available_minor AS available FROM balance_accounts WHERE user_id = ?",
+    )
+      .bind(user.id)
+      .first<number>("available")) ?? 0;
+
+  it.each([
+    // [total, players, the round's share each, then what each ends up with]
+    ["1.00", 5, 0, [0, 25, 25, 25, 25]],
+    ["1.00", 4, 0, [0, 33, 33, 33]],
+    ["1.00", 3, 1, [1, 49, 49]],
+    ["0.05", 8, 0, [0, 0, 0, 0, 0, 0, 0, 0]],
+  ])(
+    "of %s among %d: pending and the pool add up all along, and what is over goes back",
+    async (totalAmount, count, small, ends) => {
+      const total = Math.round(Number(totalAmount) * 100);
+      const before = await balanceOf(author);
+      const id = await open({ wake: SHARES }, {}, totalAmount);
+      expect(await balanceOf(author)).toBe(before - total);
+      const people: Actor[] = [];
+      for (let index = 0; index < count; index += 1) {
+        const person = await actor();
+        people.push(person);
+        await send(id, person, "看看");
+      }
+      const sum = (values: (number | null | undefined)[]) =>
+        values.reduce<number>((all, value) => all + (value ?? 0), 0);
+      const parts = () => Promise.all(people.map((each) => part(id, each)));
+
+      ahead = 2 * MINUTE + 5;
+      await alarm(id);
+      const waiting = await parts();
+      expect(waiting).toEqual(
+        people.map(() => ({ pending: small, settled: null })),
+      );
+      const pending = sum(waiting.map((each) => each?.pending));
+      expect((await code(id))?.pending).toBe(pending);
+      expect(await lockOf(id)).toBe(total);
+      expect((await publicJudge(id))?.unclaimed).toBe(
+        ((total - pending) / 100).toFixed(2),
+      );
+
+      ahead += 10 * MINUTE + 5;
+      await alarm(id);
+      expect(await activityRow(id)).toMatchObject({
+        endReason: expect.stringMatching(/^(judge|exhausted)$/),
+      });
+      const settled = await parts();
+      expect(settled).toEqual(
+        ends.map((amount) => ({ pending: 0, settled: amount })),
+      );
+      expect((await code(id))?.pending).toBe(0);
+      expect(await lockOf(id)).toBe(0);
+      // Each has theirs, the sender the rest: not one 分 more or less.
+      const got = await Promise.all(people.map(balanceOf));
+      expect(got).toEqual(ends);
+      expect((await balanceOf(author)) - (before - total)).toBe(
+        total - sum(got),
+      );
+    },
+  );
+});
+
 describe("its place among submissions (§2.2)", () => {
   it("judges those from before its time first, as before it, and itself before those after", async () => {
     const id = await open({
