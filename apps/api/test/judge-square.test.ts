@@ -15,7 +15,12 @@ import {
   updateActivity,
 } from "../src/activities/service";
 import { app } from "../src/app";
-import { getMyJudge, listMyJudges, tryMyJudge } from "../src/judge/judges";
+import {
+  getMyJudge,
+  listMyJudges,
+  tryMyJudge,
+  updateMyJudge,
+} from "../src/judge/judges";
 import {
   judgePage,
   refreshJudgeStats,
@@ -447,14 +452,22 @@ describe("another's 判定器 (§15.3)", () => {
       someone.id,
       draft.version,
     );
-    expect(
-      (await getPublicActivity(bindings, hongbao.id)).judge?.judge,
-    ).toMatchObject({
+    const source = async () =>
+      (await getPublicActivity(bindings, hongbao.id)).judge?.judge;
+    expect(await source()).toMatchObject({
       id: judge.id,
       version: 1,
       listed: true,
       featured: false,
     });
+    // Its 一句说明 too, for whoever has yet to take part; none is left out.
+    expect(await source()).not.toHaveProperty("description");
+    const words = { name: "猜数字", description: "猜中的领，猜错再来。" };
+    await updateMyJudge(bindings, author.id, judge.id, {
+      ...words,
+      codePublic: "always",
+    });
+    expect(await source()).toMatchObject(words);
     // Its title still changes once open; its 判定器 does not.
     const managed = await getManagedActivity(bindings, hongbao.id, someone.id);
     const renamed = await updateActivity(bindings, hongbao.id, someone.id, {

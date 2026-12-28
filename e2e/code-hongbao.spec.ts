@@ -1959,6 +1959,56 @@ test.describe("代码判定红包", () => {
     await expect(dialog.getByText("另有 1 项参数结束后公开")).toHaveCount(0);
   });
 
+  test("红包页的判定器一行写着它的一句说明，还没参加就看得到；弹窗里也有；没写的不占地方", async ({
+    page,
+  }) => {
+    await mockSession(page, viewer);
+    const state = await mockCodeHongbao(page);
+    const description =
+      "每回合两个选项，选的人少的那边留下，选多的那边掉一条命；两条命用完就出局，最后留下的平分大奖。";
+    const judge = {
+      id: "77777777-8888-4999-8aaa-bbbbbbbbbbbb",
+      name: "少数决",
+      version: 3,
+      author: { username: "author", displayName: "小满" },
+      listed: false,
+      featured: false,
+      bySiteOwner: false,
+      basedOn: null,
+    };
+    state.judge = { ...state.judge, judge: { ...judge, description } };
+    await page.setViewportSize({ width: 390, height: 844 });
+    await openApp(page, path);
+    const entry = page.locator("#code-entry");
+    const line = entry.getByText(description);
+    await expect(line).toBeVisible();
+    // Two lines at most, the rest in the dialog.
+    expect(
+      await line.evaluate(
+        (node) =>
+          node.clientHeight /
+          Number.parseFloat(getComputedStyle(node).lineHeight),
+      ),
+    ).toBeLessThanOrEqual(2.1);
+    await entry.click();
+    const dialog = page.getByRole("dialog", { name: "判定器「少数决」" });
+    await expect(dialog.getByText(description)).toBeVisible();
+    await page.keyboard.press("Escape");
+    // And in the 指令框, until they have taken part.
+    await seal(page).click();
+    const panel = page.locator(".glass-pop");
+    await expect(panel.getByText(description)).toBeVisible();
+    await omniboxInput(page).fill("1A");
+    await page.keyboard.press("Enter");
+    await expect(panel.getByRole("listitem")).toHaveCount(1);
+    await expect(panel.getByText(description)).toHaveCount(0);
+    state.judge = { ...state.judge, judge };
+    await openApp(page, path);
+    await expect(entry).toHaveText(
+      /^判定器「少数决」@author · 代码结束后公开$/,
+    );
+  });
+
   test("已结束（参与过）：我的记录照样留着，输入直接显示，没有眼睛", async ({
     page,
   }) => {

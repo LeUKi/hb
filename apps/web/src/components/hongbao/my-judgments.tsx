@@ -408,6 +408,13 @@ export function JudgmentRecord({ activityId }: { activityId: string }) {
           title={stateTitle(page.activity, page.view)}
         />
       )}
+      {/* What it judges, for whoever has yet to take part: its row on the
+          page is further down than 开. */}
+      {rows.length === 0 && activity?.judge?.judge?.description && (
+        <p className="px-2.5 text-sm break-words text-ink-2">
+          {activity.judge.judge.description}
+        </p>
+      )}
       {rows.length === 0 ? (
         <p className="px-2.5 pb-1 text-xs text-ink-3">
           提交后，你的昵称和判定次数会出现在参与名单里。

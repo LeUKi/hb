@@ -110,14 +110,14 @@ async function revealed(
 }
 
 /**
- * Its 判定器 (judge-square §10, §15.4): name, version and whose; whether
+ * Its 判定器 (judge-square §10, §15.4): name, 说明, version and whose; whether
  * it is in the 广场 (its page open to anyone) and 站长精选 — and whether
  * its author made its code public all along (§2 代码公开).
  */
 async function judgeOf(env: ApiBindings, judge: JudgeRow) {
   if (!judge.judgeId) return undefined;
   const row = await env.DB.prepare(
-    `SELECT j.name, j.code_public AS codePublic, u.username, u.display_name AS displayName,
+    `SELECT j.name, j.description, j.code_public AS codePublic, u.username, u.display_name AS displayName,
         u.provider, u.external_id AS externalId, bu.username AS basedOn,
         j.outdated_at AS outdatedAt, j.notice, j.notice_at AS noticeAt,
         (j.listed_at IS NOT NULL AND j.taken_down_at IS NULL) AS listed,
@@ -129,6 +129,7 @@ async function judgeOf(env: ApiBindings, judge: JudgeRow) {
     .bind(judge.judgeId)
     .first<{
       name: string;
+      description: string;
       codePublic: "ended" | "always";
       username: string;
       displayName: string;
@@ -146,6 +147,7 @@ async function judgeOf(env: ApiBindings, judge: JudgeRow) {
         shown: {
           id: judge.judgeId,
           name: row.name,
+          ...(row.description ? { description: row.description } : {}),
           version: judge.judgeVersion,
           author: { username: row.username, displayName: row.displayName },
           listed: row.listed === 1,

@@ -727,6 +727,8 @@ export type PublicJudge = {
   judge?: {
     id: string;
     name: string;
+    /** Its author's 一句说明: absent for none. */
+    description?: string;
     version: number | null;
     author: { username: string; displayName: string };
     /** In the 广场 (its page opens to anyone): the name is a link. */
