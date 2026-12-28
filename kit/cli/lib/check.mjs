@@ -12,6 +12,7 @@ import {
   keyLikeParams,
   keyNetworkProblems,
   LIMITS,
+  namesWakeAt,
   networkParamProblems,
   optionLines,
   paramLine,
@@ -28,9 +29,11 @@ import { openSandbox, SLOW_MS } from "./sandbox.mjs";
 import {
   failureText,
   isSlow,
+  isSlowWake,
   say,
   slowLoadNote,
   unloadable,
+  WAKE_SLOW_MS,
 } from "./words.mjs";
 
 /** The site takes tests.json up to this size (hb's JUDGE_LIMITS.testsBytes). */
@@ -45,11 +48,24 @@ async function runAll(code, tests) {
   const sandbox = await openSandbox(code);
   let timeouts = 0;
   let slowest = null;
+  let slowestWake = null;
   const run = async (submission, seeds, answers) => {
     const started = Date.now();
     const answer = await sandbox.run(submission, seeds, answers);
     if (answer.failure === "timeout") timeouts += 1;
     else slowest = Math.max(slowest ?? 0, Date.now() - started);
+    return answer;
+  };
+  const wake = async (input, options) => {
+    const started = Date.now();
+    const answer = await sandbox.wake(input, options);
+    if (answer.failure === "timeout") timeouts += 1;
+    else slowestWake = Math.max(slowestWake ?? 0, Date.now() - started);
+    return answer;
+  };
+  const setup = async (...asked) => {
+    const answer = await sandbox.setup(...asked);
+    if (answer.failure === "timeout") timeouts += 1;
     return answer;
   };
   const results = [];
@@ -67,6 +83,9 @@ async function runAll(code, tests) {
     points: declarations.meta?.points === true,
     raise: declarations.meta?.raise === true,
     ...(declarations.check ? { check: sandbox.check } : {}),
+    ...(declarations.setup ? { setup } : {}),
+    ...(declarations.wake ? { wake } : {}),
+    namesWakeAt: namesWakeAt(code),
   };
   try {
     for (const test of tests) {
@@ -122,6 +141,7 @@ async function runAll(code, tests) {
     leaked: [...leaked],
     loadProblem,
     slowest,
+    slowestWake,
     loadNote,
     network,
     declarations,
@@ -183,13 +203,14 @@ export async function checkCommand({ dir, print = console.log }) {
   let unstable = [];
   let leaked = [];
   let slowest = null;
+  let slowestWake = null;
   let loadNote = null;
   let shareRules = [];
   let defaults = [];
   if ("problem" in read) print(row(false, read.problem));
   else if (problems.length === 0) {
     const all = await runAll(code, read.tests);
-    ({ unstable, leaked, slowest, loadNote } = all);
+    ({ unstable, leaked, slowest, slowestWake, loadNote } = all);
     print(row(!all.loadProblem, "代码能加载、导出了 judge"));
     if (all.loadProblem) say(print, `  ${all.loadProblem}`, "    ");
     else {
@@ -236,6 +257,11 @@ export async function checkCommand({ dir, print = console.log }) {
               true,
               `附带网页：放在 ${page.param} 填的地址下${page.path ? `的 ${page.path}` : ""}`,
             ),
+          );
+        // 封票 (docs/judge-wake-design.md §5): fixed as it opens.
+        if (declared.meta?.sealed)
+          print(
+            row(true, "封票：红包结束前，连红包作者也看不到大家提交了什么"),
           );
         shareRules = ["count", "minEach"].filter(
           (key) => declared.hongbao?.[key] !== undefined,
@@ -318,6 +344,12 @@ export async function checkCommand({ dir, print = console.log }) {
       isSlow(slowest)
         ? `提醒：最慢一次 ${slowest} 毫秒，超过 ${SLOW_MS} 毫秒，线上可能超时`
         : `  最慢一次 ${slowest} 毫秒`,
+    );
+  if (slowestWake !== null)
+    print(
+      isSlowWake(slowestWake)
+        ? `提醒：最慢一次到点执行 ${slowestWake} 毫秒，超过 ${WAKE_SLOW_MS} 毫秒，线上可能超时`
+        : `  最慢一次到点执行 ${slowestWake} 毫秒`,
     );
   if (loadNote) print(loadNote);
   print(

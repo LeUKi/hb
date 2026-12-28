@@ -9,7 +9,9 @@
 // submission wrote (`fetch`); --live sends them out from this computer
 // (协议第 9 节). From the fourth protocol setup() opens it, and each
 // submission says what everyone then sees and its line in 动态
-// (docs/judge-page-design.md §2).
+// (docs/judge-page-design.md §2). A wake() waiting runs once a submission
+// comes at its time or later, and after the last one until the deadline,
+// its 微通知 among the lines (docs/judge-wake-design.md §8).
 import { resolve } from "node:path";
 import {
   checkSource,
@@ -23,6 +25,7 @@ import {
   TEST_HONGBAO_ID,
   unclaimedOf,
   unitFieldsOf,
+  wakeNext,
 } from "../../runtime/index.mjs";
 import {
   KitError,
@@ -46,15 +49,21 @@ import {
   amountsIn,
   failureText,
   isSlow,
+  isSlowWake,
   printLogs,
   SLOW_NOTE,
+  SLOW_WAKE_NOTE,
   say,
   shortJson,
   shownYuan,
   unloadable,
+  whenText,
 } from "./words.mjs";
 
 const HEX64 = /^[0-9a-f]{64}$/;
+/** wake() runs at most this often in one go: every minute for a week is no test. */
+export const WAKES = 500;
+export const WAKES_STOPPED = `到点执行已经跑了 ${WAKES} 次，后面的不跑了`;
 
 /** `--seed x` or `--seed=x`, `--live`, `--local http://127.0.0.1:8796`, and the file, if one is named. */
 function readArgs(args) {
@@ -155,6 +164,11 @@ export function printLedger(print, judged) {
     );
     own(move.username, reading.others[index]);
   }
+  printEnded(print, ledger);
+}
+
+/** That it ended the 红包, and those settled with it who are not above. */
+function printEnded(print, ledger) {
   if (!ledger.ended) return;
   const moved = new Set(ledger.moves.map((move) => move.id));
   const rest = settledText(
@@ -164,6 +178,86 @@ export function printLedger(print, judged) {
     print,
     `${ENDED[ledger.ended]}${rest ? `，还没结算的人一起结算：${rest}` : ""}`,
   );
+}
+
+/**
+ * The 微通知 each person set aside for this 红包 (docs/judge-wake-design.md
+ * §4): as many as it asked for when they were first judged, one used each
+ * time it tells them. Here everyone has enough, so nobody is asked.
+ */
+export function openNotices() {
+  const left = new Map();
+  return {
+    /** Someone about to be judged: what they set aside now, 0 after the first time. */
+    join(id, asked) {
+      if (left.has(id)) return 0;
+      left.set(id, asked);
+      return asked;
+    },
+    /** How many they still have. */
+    left: (id) => left.get(id) ?? 0,
+    /** One used, when they have one. */
+    use(id) {
+      const has = left.get(id) ?? 0;
+      if (has > 0) left.set(id, has - 1);
+      return has > 0;
+    },
+  };
+}
+
+/** What waits after setup() or a wake(), in a line each. */
+export function printWaiting(print, scenario, noticesBefore) {
+  if (scenario.wake) print(`  下次到点执行：${whenText(scenario.wake.dueAt)}`);
+  if (scenario.notices !== noticesBefore)
+    print(`  新来的人要预留 ${scenario.notices} 条微通知`);
+}
+
+/**
+ * One wake() (wakeNext's result) at `at`: its line, those it moved or
+ * spoke to, who was told by 微通知 and what, what everyone sees, and when
+ * the next is. False when it failed.
+ */
+export function printWake(
+  print,
+  ran,
+  { at, scenario, notices, noticesBefore },
+) {
+  const late = "answer" in ran.answer && isSlowWake(ran.ms);
+  const failed =
+    "failure" in ran.answer
+      ? failureText(ran.answer.failure, ran.answer.detail)
+      : "error" in ran.reading
+        ? `返回不对：${ran.reading.error.detail}`
+        : null;
+  say(
+    print,
+    `到点执行 · 第 ${ran.n} 次（${whenText(at)}）${failed ? `  出错：${failed}` : ""}${late ? `  慢（${ran.ms} 毫秒）` : ""}`,
+  );
+  printLogs(print, ran.answer.logs);
+  if (failed) return false;
+  const { ledger, reading } = ran;
+  printPublic(print, reading);
+  for (const move of ledger.moves) {
+    const settled = ledger.settled.find((person) => person.id === move.id);
+    const told =
+      move.message && !move.notify ? `  判定器对他说：${move.message}` : "";
+    say(
+      print,
+      `  ${move.username}：${moveText(move, settled?.amount)}${told}`,
+      "    ",
+    );
+    if (!move.notify) continue;
+    say(
+      print,
+      notices.use(move.id)
+        ? `  微通知给${move.username}（还剩 ${notices.left(move.id)} 条）：${move.message}`
+        : `  ${move.username}没有预留的微通知，不发，只在红包页上看得到：${move.message}`,
+      "    ",
+    );
+  }
+  printEnded(print, ledger);
+  printWaiting(print, scenario, noticesBefore);
+  return true;
 }
 
 /** What everyone sees now (协议第四版), in a line. */
@@ -235,6 +329,45 @@ export async function paramsOf(given, hongbao, sandbox) {
   }
   return read;
 }
+
+/** setup(params, hongbao, tools) at the opening of `hongbao`, as on the site. */
+export function openWith(sandbox, params, hongbao, seed) {
+  const { title, total, count, minEach, openedAt, endsAt } = hongbao;
+  return sandbox.setup(
+    params,
+    {
+      title,
+      total,
+      count,
+      minEach,
+      openedAt,
+      endsAt,
+      ...unitFieldsOf(hongbao.points),
+    },
+    { now: openedAt, seed: setupSeed(TEST_HONGBAO_ID, seed) },
+  );
+}
+
+/**
+ * The 红包 as setup() left it. Its wakeAt counts only for a code that
+ * exports wake (docs/judge-wake-design.md §1).
+ */
+export function scenarioOf({ hongbao, seed, params, opened, declarations }) {
+  return startScenario({
+    hongbao,
+    hongbaoId: TEST_HONGBAO_ID,
+    secret: seed,
+    params,
+    ...(opened && !opened.state.keep ? { state: opened.state.value } : {}),
+    ...(opened && !opened.view.keep ? { view: opened.view.value } : {}),
+    ...(opened && declarations.wake ? { wakeAt: opened.wakeAt } : {}),
+    ...(opened ? { notices: opened.notices } : {}),
+  });
+}
+
+/** Said when setup() asks for a wake() the code does not export. */
+export const NO_WAKE =
+  "提醒：setup 写了 wakeAt，judge.js 却没有导出 wake：到了时间不会跑，测试也不会通过";
 
 export async function simulateCommand({
   dir,
@@ -327,12 +460,7 @@ export async function simulateCommand({
     return { exitCode: 1 };
   }
   // 协议第四版: setup(params, hongbao) opens it, as on the site.
-  const { title, total, count, minEach } = hongbao;
-  const opened = await sandbox.setup(
-    params.values,
-    { title, total, count, minEach, ...unitFieldsOf(hongbao.points) },
-    { now: hongbao.openedAt, seed: setupSeed(TEST_HONGBAO_ID, seed) },
-  );
+  const opened = await openWith(sandbox, params.values, hongbao, seed);
   if (opened && "failure" in opened) {
     say(print, `✗ setup 出错：${failureText(opened.failure, opened.detail)}`);
     printLogs(print, opened.logs);
@@ -340,19 +468,21 @@ export async function simulateCommand({
     await close();
     return { exitCode: 1 };
   }
+  const scenario = scenarioOf({
+    hongbao,
+    seed,
+    params: params.values,
+    opened,
+    declarations,
+  });
+  const notices = openNotices();
   if (opened && declarations.setup) {
     print("开放时 setup");
     printLogs(print, opened.logs);
     printPublic(print, opened);
+    printWaiting(print, scenario, 0);
+    if (opened.wakeAt !== null && !declarations.wake) print(NO_WAKE);
   }
-  const scenario = startScenario({
-    hongbao,
-    hongbaoId: TEST_HONGBAO_ID,
-    secret: seed,
-    params: params.values,
-    ...(opened && !opened.state.keep ? { state: opened.state.value } : {}),
-    ...(opened && !opened.view.keep ? { view: opened.view.value } : {}),
-  });
   for (const line of localAddressLines(declarations.params, params.values))
     print(line);
   info = () =>
@@ -378,12 +508,42 @@ export async function simulateCommand({
           : `联网：${sandbox.addresses.join("、")}（请求拿 simulate.json 里写的 fetch 当返回；加 --live 真的发出去）`,
     );
   const judged = [];
+  const wakes = [];
+  /** How many judgments counted: a wake() ran after these (JudgeRecords). */
+  let after = 0;
   let failed = 0;
   let slow = false;
+  let slowWake = false;
+  let stopped = false;
+  /** Every wake() due by `at`; the site pauses a 红包 whose wake() fails. */
+  const wakeUntil = async (at) => {
+    while (!stopped && scenario.wake && scenario.wake.dueAt <= at) {
+      if (wakes.length === WAKES) {
+        print(WAKES_STOPPED);
+        scenario.wake = null;
+        return;
+      }
+      const { dueAt } = scenario.wake;
+      const noticesBefore = scenario.notices;
+      const ran = await wakeNext(scenario, {}, sandbox.wake);
+      wakes.push({ ...ran, after });
+      slowWake ||= "answer" in ran.answer && isSlowWake(ran.ms);
+      const how = { at: dueAt, scenario, notices, noticesBefore };
+      if (printWake(print, ran, how)) continue;
+      print("线上红包会在这里暂停领取，后面的没跑");
+      stopped = true;
+    }
+  };
   try {
     for (const [index, submission] of submissions.entries()) {
+      await wakeUntil(submission.at);
+      if (stopped) break;
       const result = await judgeNext(scenario, submission, sandbox.run);
       judged.push({ ...submission, ...result });
+      const reserved =
+        "refused" in result
+          ? 0
+          : notices.join(submission.user.id, scenario.notices);
       // A timeout says so already; slow is for answers that came.
       const late =
         "answer" in result && "verdict" in result.answer && isSlow(result.ms);
@@ -393,22 +553,27 @@ export async function simulateCommand({
         `第 ${index + 1} 次  ${submission.who}${submission.param ? `（从 ?p=${submission.param} 来）` : ""}  ${JSON.stringify(submission.input)}  ${outcome(result)}${late ? `  慢（${result.ms} 毫秒）` : ""}`,
       );
       if ("answer" in result) printLogs(print, result.answer.logs);
+      if (reserved > 0) print(`  预留 ${reserved} 条微通知`);
       if ("refused" in result) continue;
       if ("failure" in result.answer || "error" in result.reading) failed += 1;
       else {
+        after += 1;
         printPublic(print, result.reading);
         printLedger(print, result);
       }
       if ("failure" in result.answer && unloadable(result.answer.failure)) {
         if (index < submissions.length - 1)
           print("代码加载不了，后面的提交没跑");
+        stopped = true;
         break;
       }
     }
+    await wakeUntil(hongbao.endsAt);
   } finally {
     await close();
   }
   if (slow) print(SLOW_NOTE);
+  if (slowWake) print(SLOW_WAKE_NOTE);
   if (failed > 0) print(`出错 ${failed} 次：线上连续出错 5 次会暂停领取`);
   // The deadline: whoever is not settled by then is, as on the site.
   if (!scenario.ended) {
@@ -422,16 +587,24 @@ export async function simulateCommand({
     `发出 ${shownYuan(scenario.paid)} / 总奖池 ${shownYuan(hongbao.total)}，${scenario.claims.length} 人领到钱${left > 0 ? `，剩下的 ${shownYuan(left)} 退回` : ""}`,
   );
   return {
-    exitCode: failed > 0 ? 1 : 0,
+    exitCode: failed > 0 || stopped ? 1 : 0,
     simulation: {
       hongbao,
       hongbaoId: TEST_HONGBAO_ID,
       seed,
       // 协议第四版: what setup() answered, when judge.js has one.
       ...(opened && declarations.setup
-        ? { setup: { state: opened.state, view: opened.view } }
+        ? {
+            setup: {
+              state: opened.state,
+              view: opened.view,
+              wakeAt: opened.wakeAt,
+              notices: opened.notices,
+            },
+          }
         : {}),
       judged,
+      wakes,
     },
   };
 }

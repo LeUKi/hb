@@ -137,6 +137,7 @@
       <label id="count-label">人数 <select id="count"><option>2</option><option>3</option><option>4</option></select></label>
       <span class="grow"></span>
       <button type="button" class="quiet" id="raise" hidden>加注</button>
+      <button type="button" class="quiet" id="jump" hidden>跳到下一次</button>
       <button type="button" class="quiet" id="end">快进到截止</button>
       <button type="button" class="quiet" id="reset">重新开始</button>
     </div>
@@ -208,6 +209,19 @@
         box.textContent += `${line}\n`;
         box.scrollTop = box.scrollHeight;
         $("log-last").textContent = `日志：${line}`;
+      }
+
+      /** wake()s already in the log, by their number. */
+      let waked = 0;
+      /** What each wake() since did, and 跳到下一次 while one waits (docs/judge-wake-design.md §8). */
+      function logWakes() {
+        for (const ran of state.wakes) if (ran.n > waked) {
+          waked = ran.n;
+          log(ran.text);
+        }
+        const next = state.paused ? null : state.wake;
+        $("jump").hidden = !next;
+        $("jump").title = next ? `到点执行 · 第 ${next.n} 次：${next.when}` : "";
       }
 
       const time = (at) => new Date(at).toLocaleTimeString("zh-CN", { hour12: false });
@@ -301,6 +315,7 @@
           me.settled
             ? h("div", { class: "muted" }, me.claim ? `结算了 ${shown(me.claim.amount)} ${UNIT}` : "结算了，没有领到")
             : me.pending !== null && h("div", { class: "muted" }, `待结算 ${shown(me.pending)} ${UNIT} · 判定器结算或红包结束时发`),
+          seat.notices > 0 && h("div", { class: "muted" }, `给这个红包预留的微通知还剩 ${seat.notices} 条`),
         );
       }
 
@@ -335,7 +350,7 @@
             : h("ul", {}, seat.mine.items.slice(0, 5).map((item) =>
                 h("li", { class: `record${item.claimed ? " won" : ""}` },
                   h("div", { class: "head" },
-                    h("span", {}, `${item.by ? `${item.by}的第 ${item.n} 次` : `第 ${item.n} 次`} · ${time(item.at)}`),
+                    h("span", {}, `${item.wake ? `到点执行 · 第 ${item.n} 次` : item.by ? `${item.by}的第 ${item.n} 次` : `第 ${item.n} 次`} · ${time(item.at)}`),
                     h("b", {}, moveText(item))),
                   item.reply && h("div", { class: "reply" }, item.reply),
                   item.input && h("div", { class: "input" }, item.input),
@@ -354,6 +369,7 @@
 
       function captionOf(seat) {
         if (state.hongbao.status === "ended" || seat.me?.settled) return null;
+        if (state.paused) return "暂停领取：到点执行出错了，看日志";
         if (!seat.me?.signedIn) return "登录后参与";
         return seat.me.pending !== null ? "点「开」接着玩" : "点「开」，输入后提交，由判定器判定";
       }
@@ -507,6 +523,7 @@
           seat.me = { signedIn: false };
           seat.myView = null;
           seat.mine = null;
+          seat.notices = 0;
           return;
         }
         const [own, mine] = await Promise.all([
@@ -520,8 +537,8 @@
           name: seat.who,
           avatar: config.avatars?.[seat.who] ?? null,
           allowed: seat.allowed === true,
-          open: !ended && settled === null,
-          ...(ended ? { why: "ended" } : settled !== null ? { why: "already_claimed" } : {}),
+          open: !ended && settled === null && !state.paused,
+          ...(ended ? { why: "ended" } : settled !== null ? { why: "already_claimed" } : state.paused ? { why: "paused" } : {}),
           cooldownUntil: own?.cooldownUntil ?? null,
           claim: settled !== null && Number(settled) > 0 ? { amount: settled, unit: UNIT, payment: "paid" } : null,
           registered: false,
@@ -530,6 +547,7 @@
         };
         seat.myView = own?.myView ?? null;
         seat.ownParam = own?.param ?? null;
+        seat.notices = own?.notices ?? 0;
         seat.mine = mine;
       }
 
@@ -561,6 +579,7 @@
       /** After anything moved: everyone's 红包 window, everyone's page. */
       async function refreshAll() {
         state = await api("/api/state");
+        logWakes();
         await Promise.all(seats.map(refreshMe));
         for (const seat of seats) {
           render(seat);
@@ -572,6 +591,9 @@
       async function send(seat, input) {
         // 链接参数: the ?p= this person's 红包 page was opened with goes along.
         const answer = await api("/api/submit", { who: seat.who, input, param: seat.param ?? null });
+        // Those due ran before it.
+        state = answer.state;
+        logWakes();
         log(answer.line);
         for (const line of answer.logs ?? []) log(`    ${line}`);
         await refreshAll();
@@ -804,6 +826,7 @@
         });
       $("reset").addEventListener("click", async () => {
         await api("/api/reset", {});
+        waked = 0;
         $("log-lines").textContent = "";
         log("重新开始");
         build();
@@ -822,8 +845,18 @@
         }
         await refreshAll();
       });
+      $("jump").addEventListener("click", async () => {
+        try {
+          await api("/api/wake", {});
+        } catch (error) {
+          log(error.message);
+        }
+        await refreshAll();
+      });
       $("end").addEventListener("click", async () => {
         const answer = await api("/api/end", {});
+        state = answer.state;
+        logWakes();
         log(answer.settled.length > 0 ? `快进到截止：还没结算的人一起结算：${answer.settled.join("、")}` : "快进到截止");
         await refreshAll();
       });
@@ -831,8 +864,14 @@
         const row = document.querySelector(".phones");
         if (row) fit(row);
       });
+      let refreshing = false;
       setInterval(() => {
         if (!state) return;
+        // A wake() came due by itself: run and shown, as the site pushes it.
+        if (state.wake && !state.paused && now() >= state.wake.at && !refreshing) {
+          refreshing = true;
+          refreshAll().catch(() => {}).finally(() => { refreshing = false; });
+        }
         for (const seat of seats) {
           refreshButton(seat);
           const left = seat.coverSlot.querySelector("[data-left]");

@@ -6,23 +6,27 @@
 // got (第 9 节), compared on the requests, ok, the amount the code asked,
 // the reply and the state; from the fourth protocol setup() at opening
 // first, and each view, line in 动态 and end too; from the fifth, each add
-// and settle, what it wrote for the one judged (player) and for others. A
+// and settle, what it wrote for the one judged (player) and for others, and
+// each wake() where it ran between them (docs/judge-wake-design.md §3). A
 // 红包 runs the protocol it opened with: an earlier protocol's records
 // replay on its runtime, kept frozen.
 import { resolve } from "node:path";
 import {
   answersOf,
   defaultCount,
+  givenOf,
   LEDGER_PROTOCOL,
   paramsCommitment,
   readVerdict,
+  readWake,
   sameJson,
   seedCommitment,
   setupSeed,
   submissionSeed,
-  submissionsOf,
+  timeText,
   unitsOfRecords,
   userSeed,
+  wakeSeed,
 } from "../../runtime/index.mjs";
 import {
   fingerprintOf,
@@ -74,6 +78,19 @@ function recordsProblem(records) {
     (!isObject(setup) || !isWhole(setup.at) || typeof setup.title !== "string")
   )
     return "开放时 setup 的记录不全";
+  const { wakes } = records;
+  if (wakes !== undefined && (!ledger || !Array.isArray(wakes)))
+    return "到点执行的记录（wakes）不对";
+  for (const [index, wake] of (wakes ?? []).entries())
+    if (
+      !isWhole(wake?.n) ||
+      !isWhole(wake.dueAt) ||
+      !isWhole(wake.at) ||
+      !isWhole(wake.after) ||
+      typeof wake.title !== "string" ||
+      !isObject(wake.answer)
+    )
+      return `第 ${index + 1} 次到点执行的记录不全`;
   if (!Array.isArray(judgments)) return "缺 judgments";
   for (const [index, judgment] of judgments.entries()) {
     const { user, verdict } = judgment ?? {};
@@ -143,13 +160,46 @@ function changeDifferences(name, recorded, change, label = name) {
   return [];
 }
 
-/** setup()'s answer at opening against the recorded one (协议第四版). */
-function setupDifferences(recorded, opened) {
+const askedText = (at) => (at === null ? "没有下一次" : timeText(at));
+const noticesText = (count) => (count === null ? "没写" : `${count} 条`);
+
+/**
+ * Where the wakeAt and notices written differ (docs/judge-wake-design.md
+ * §1), as the code wrote them: null for none asked for, or not written.
+ */
+function wakingDifferences(was, now) {
+  const found = [];
+  if (was.wakeAt !== now.wakeAt)
+    found.push(
+      `wakeAt 记录是 ${askedText(was.wakeAt)}，重放是 ${askedText(now.wakeAt)}`,
+    );
+  if (was.notices !== now.notices)
+    found.push(
+      `notices 记录是 ${noticesText(was.notices)}，重放是 ${noticesText(now.notices)}`,
+    );
+  return found;
+}
+
+/**
+ * setup()'s answer at opening against the recorded one (协议第四版). What
+ * it asks for of wake() counts only for a code that exports it, and was
+ * not recorded before there was one (`wakes`).
+ */
+function setupDifferences(recorded, opened, wakes) {
   if ("failure" in opened)
     return [`重放时${failureText(opened.failure, opened.detail)}`];
   return [
     ...changeDifferences("state", recorded, opened.state),
     ...changeDifferences("view", recorded, opened.view),
+    ...(wakes
+      ? wakingDifferences(
+          {
+            wakeAt: recorded.wakeAt ?? null,
+            notices: recorded.notices ?? null,
+          },
+          opened,
+        )
+      : []),
   ];
 }
 
@@ -206,6 +256,44 @@ function ledgerDifferences(recorded, reading, share) {
     found.push(
       `动态 记录是${announced(was.announce)}，重放是${announced(reading.announce)}`,
     );
+  if (was.end !== reading.end)
+    found.push(
+      was.end ? "记录里结束了红包，重放没结束" : "记录里没结束红包，重放结束了",
+    );
+  return found;
+}
+
+/** One of a wake()'s others, comparable; "没有" past the end of the list. */
+const wakeOtherText = (other) =>
+  other === undefined
+    ? "没有"
+    : shortJson({ ...other, message: other.message ?? null }, 300);
+
+/**
+ * A wake()'s differences (docs/judge-wake-design.md §3): the recorded
+ * answer, read as the site read it, against the replay's. Its others may
+ * be 500: the first that differs is said.
+ */
+function wakeDifferences(recorded, reading) {
+  const was = readWake(recorded);
+  if ("error" in was) return [`记录里的返回读不了：${was.error.detail}`];
+  const found = [
+    ...changeDifferences("state", recorded, reading.state),
+    ...changeDifferences("view", recorded, reading.view),
+  ];
+  const others = Array.from(
+    { length: Math.max(was.others.length, reading.others.length) },
+    (_, index) => [
+      wakeOtherText(was.others[index]),
+      wakeOtherText(reading.others[index]),
+    ],
+  );
+  const first = others.findIndex(([then, now]) => then !== now);
+  if (first >= 0)
+    found.push(
+      `others 第 ${first + 1} 项 记录是 ${others[first][0]}，重放是 ${others[first][1]}`,
+    );
+  found.push(...wakingDifferences(was, reading));
   if (was.end !== reading.end)
     found.push(
       was.end ? "记录里结束了红包，重放没结束" : "记录里没结束红包，重放结束了",
@@ -312,49 +400,97 @@ export async function replayCommand({
     print("✓ 结束后公开的参数和封存值对得上");
   }
   const { setup } = records;
-  if (records.judgments.length === 0 && !setup) {
+  const wakes = records.wakes?.length ?? 0;
+  const nothing = records.judgments.length === 0 && wakes === 0;
+  if (nothing && !setup) {
     print("记录里还没有判定");
     return { exitCode: 0 };
   }
 
-  const submissions = submissionsOf(records);
+  const given = givenOf(records);
   const ledger = records.protocol >= LEDGER_PROTOCOL;
   const sandbox = await openSandbox(code, { protocol: records.protocol });
   let differing = 0;
   let replayed = 0;
   let setupDiffers = false;
+  /** Says how one went; false when the code will not load for the rest. */
+  const report = (label, found, answer, more) => {
+    replayed += 1;
+    if (found.length === 0) print(`${label} 一致`);
+    else {
+      differing += 1;
+      say(print, `${label} 不一致：${found.join("；")}`);
+    }
+    if (!("failure" in answer) || !unloadable(answer.failure)) return true;
+    if (more) print("代码加载不了，后面的判定没重放");
+    return false;
+  };
   try {
     // 协议第四版: what setup() answered at opening, with the same seed.
     if (setup) {
-      const opened = await sandbox.setup(
-        records.params ?? {},
-        {
-          title: setup.title,
-          total: hongbao.total,
-          // Protocol 5 tells setup() n and 0.01 (no shares).
-          count: ledger ? defaultCount(hongbao.total) : hongbao.count,
-          minEach: ledger ? 1 : hongbao.minEach,
-          // And its unit, as on the site (opening.ts hongbaoForJudge): a
-          // setup() that wrote hongbao.unit replayed as 不一致 without it
-          // (sweep 2026-11-21).
-          ...(ledger ? unitsOfRecords(records) : {}),
-        },
-        { now: setup.at, seed: setupSeed(hongbao.id, hongbao.seed) },
-      );
-      const found = opened
-        ? setupDifferences(setup, opened)
-        : ["重放的协议没有 setup"];
+      const numbers = {
+        title: setup.title,
+        total: hongbao.total,
+        // Protocol 5 tells setup() n and 0.01 (no shares).
+        count: ledger ? defaultCount(hongbao.total) : hongbao.count,
+        minEach: ledger ? 1 : hongbao.minEach,
+        // And its unit, as on the site (opening.ts hongbaoForJudge): a
+        // setup() that wrote hongbao.unit replayed as 不一致 without it
+        // (sweep 2026-11-21).
+        ...(ledger ? unitsOfRecords(records) : {}),
+      };
+      const open = async (times) => {
+        const opened = await sandbox.setup(
+          records.params ?? {},
+          { ...numbers, ...times },
+          { now: setup.at, seed: setupSeed(hongbao.id, hongbao.seed) },
+        );
+        return opened
+          ? setupDifferences(setup, opened, sandbox.declarations.wake)
+          : ["重放的协议没有 setup"];
+      };
+      const { openedAt, endsAt } = hongbao;
+      let found = await open(ledger ? { openedAt, endsAt } : {});
+      // Not told these when it opened before setup() was
+      // (docs/judge-wake-design.md §7): the records do not say which.
+      if (found.length > 0 && ledger) {
+        const before = await open({});
+        if (before.length === 0) found = before;
+      }
       setupDiffers = found.length > 0;
       if (!setupDiffers) print("开放时 setup 一致");
       else say(print, `开放时 setup 不一致：${found.join("；")}`);
-      if (records.judgments.length === 0) {
+      if (nothing) {
         print("记录里还没有判定");
         return { exitCode: Number(setupDiffers) };
       }
     }
-    for (const [index, submission] of submissions.entries()) {
+    let judged = 0;
+    for (const [index, one] of given.entries()) {
+      const more = index < given.length - 1;
+      if ("wake" in one) {
+        const { wake, input, settled } = one;
+        const answer = await sandbox.wake(input, {
+          seed: wakeSeed(hongbao.id, hongbao.seed, wake.n),
+          settled,
+        });
+        let found;
+        if ("failure" in answer)
+          found = [`重放时${failureText(answer.failure, answer.detail)}`];
+        else {
+          const reading = readWake(answer.answer);
+          found =
+            "error" in reading
+              ? [`重放时返回不对：${reading.error.detail}`]
+              : wakeDifferences(wake.answer, reading);
+        }
+        if (!report(`第 ${wake.n} 次到点执行`, found, answer, more)) break;
+        continue;
+      }
+      const { submission } = one;
       const { id, attempts } = submission.user;
-      const judgment = records.judgments[index];
+      const judgment = records.judgments[judged];
+      judged += 1;
       const answer = await sandbox.run(
         submission,
         {
@@ -363,7 +499,6 @@ export async function replayCommand({
         },
         answersOf(judgment),
       );
-      const label = `第 ${index + 1} 次判定`;
       const found = requestDifferences(judgment.fetches, answer);
       if ("failure" in answer)
         found.push(`重放时${failureText(answer.failure, answer.detail)}`);
@@ -381,29 +516,20 @@ export async function replayCommand({
               : differences(judgment.verdict, reading)),
         );
       }
-      replayed += 1;
-      if (found.length === 0) print(`${label} 一致`);
-      else {
-        differing += 1;
-        say(print, `${label} 不一致：${found.join("；")}`);
-      }
-      if ("failure" in answer && unloadable(answer.failure)) {
-        if (index < submissions.length - 1)
-          print("代码加载不了，后面的判定没重放");
-        break;
-      }
+      if (!report(`第 ${judged} 次判定`, found, answer, more)) break;
     }
   } finally {
     await sandbox.close();
   }
-  const total = submissions.length;
+  const total = given.length;
+  const all = `${records.judgments.length} 次判定${wakes > 0 ? `、${wakes} 次到点执行` : ""}`;
   if (replayed < total)
-    print(`重放了 ${replayed} / ${total} 次判定，${differing} 次不一致`);
+    print(
+      `重放了 ${replayed} / ${total} 次判定${wakes > 0 ? "和到点执行" : ""}，${differing} 次不一致`,
+    );
   else
     print(
-      differing === 0
-        ? `${total} 次判定全部一致`
-        : `${total} 次判定里 ${differing} 次不一致`,
+      differing === 0 ? `${all}全部一致` : `${all}里 ${differing} 次不一致`,
     );
   // A setup that differs is said above, and fails the replay.
   return {

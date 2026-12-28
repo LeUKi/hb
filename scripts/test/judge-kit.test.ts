@@ -25,7 +25,7 @@ import {
   TESTS_BYTES,
   testCommand,
 } from "../../kit/cli/index.mjs";
-import type { JudgeRecords } from "../../kit/judge";
+import type { JudgeRecords, WakeAnswer } from "../../kit/judge";
 import {
   allowedBy,
   hongbaoRuleProblems,
@@ -679,6 +679,9 @@ type Simulated = Pick<
   setup?: NonNullable<
     Awaited<ReturnType<typeof simulateCommand>>["simulation"]
   >["setup"];
+  wakes?: NonNullable<
+    Awaited<ReturnType<typeof simulateCommand>>["simulation"]
+  >["wakes"];
 };
 
 /**
@@ -761,10 +764,33 @@ function recordsOf(
             ...(simulated.setup.view.keep
               ? {}
               : { view: simulated.setup.view.value }),
+            ...(simulated.setup.wakeAt !== null
+              ? { wakeAt: simulated.setup.wakeAt }
+              : {}),
+            ...(simulated.setup.notices !== null
+              ? { notices: simulated.setup.notices }
+              : {}),
           },
         }
       : {}),
     judgments,
+    ...(simulated.wakes?.length
+      ? {
+          wakes: simulated.wakes.flatMap(
+            ({ n, dueAt, input, answer, after }) =>
+              "answer" in answer
+                ? {
+                    n,
+                    dueAt,
+                    at: input.now,
+                    after,
+                    title: hongbao.title,
+                    answer: answer.answer as WakeAnswer,
+                  }
+                : [],
+          ),
+        }
+      : {}),
   };
 }
 
@@ -1709,7 +1735,8 @@ describe("协议第四版：公开数据、动态和结束", () => {
 });
 
 // The six 判定器 of the first 站长精选 (docs/judge-square-design.md §9,
-// §15.5): each passes its own tests and its check, declarations and all.
+// §15.5), and 限时竞猜 (docs/judge-wake-design.md §8): each passes its own
+// tests and its check, declarations and all.
 describe("kit/examples", () => {
   const examples = [
     "guess-number",
@@ -1718,6 +1745,7 @@ describe("kit/examples", () => {
     "by-level",
     "first-correct",
     "timed-password",
+    "timed-guess",
   ];
   it.each(examples)("%s passes npm test and npm run check", async (name) => {
     const dir = join(kitDir, "examples", name);
@@ -2301,6 +2329,311 @@ export async function judge({ user }) {
       await page.close();
     }
   }, 40_000);
+});
+
+// 到点执行, 微通知 and 封票 in the five commands (docs/judge-wake-design.md
+// §8), on 限时竞猜: two rounds of 10 minutes, opened at 12:00.
+describe("到点执行、微通知和封票", () => {
+  const example = join(kitDir, "examples/timed-guess");
+  const GUESS = readFileSync(join(example, "judge.js"), "utf8");
+  const SIMULATION = JSON.parse(
+    readFileSync(join(example, "simulate.json"), "utf8"),
+  );
+  /** The example with its last wake() going wrong. */
+  const BROKEN = GUESS.replace(
+    "const dice = ",
+    'if (round === 2) throw new Error("坏了");\n  const dice = ',
+  );
+  const ONE = { tests: [{ name: "a", input: "大", expect: {} }] };
+
+  it("npm run simulate runs each wake() when it is due, and says who is told and what they have set aside", async () => {
+    const { lines, exitCode, simulation } = await run(simulateCommand, {
+      dir: example,
+    });
+    expect(lines.filter((line) => !line.includes("公开："))).toEqual([
+      "限时竞猜：总奖池 100.00",
+      expect.stringMatching(/^种子 /),
+      "开放时 setup",
+      "  下次到点执行：2026-10-24 12:10",
+      "  新来的人要预留 2 条微通知",
+      '第 1 次  小明  "大"  金额没变  代码的回复：第 1 轮押了大，到点揭晓',
+      "  预留 2 条微通知",
+      '第 2 次  小红  "小"  金额没变  代码的回复：第 1 轮押了小，到点揭晓',
+      "  预留 2 条微通知",
+      "到点执行 · 第 1 次（2026-10-24 12:10）",
+      "  小明：金额没变",
+      "  微通知给小明（还剩 1 条）：第 1 轮开出 3 点，是小，你没押中。第 2 轮开始了",
+      "  小红：+50.00 · 待结算 50.00",
+      "  微通知给小红（还剩 1 条）：第 1 轮开出 3 点，是小，你押中了，加 50.00 LDC。第 2 轮开始了",
+      "  下次到点执行：2026-10-24 12:20",
+      "  新来的人要预留 1 条微通知",
+      // After the first wake(): one round left, one 微通知.
+      '第 3 次  小刚  "小"  金额没变  代码的回复：第 2 轮押了小，到点揭晓',
+      "  预留 1 条微通知",
+      "到点执行 · 第 2 次（2026-10-24 12:20）",
+      "  小明：结算，没有领到",
+      "  微通知给小明（还剩 0 条）：第 2 轮开出 6 点，是大，你这轮没押。红包结束，待结算已经结算",
+      "  小红：结算 50.00",
+      "  微通知给小红（还剩 0 条）：第 2 轮开出 6 点，是大，你这轮没押。红包结束，待结算已经结算",
+      "  小刚：结算，没有领到",
+      "  微通知给小刚（还剩 0 条）：第 2 轮开出 6 点，是大，你没押中。红包结束，待结算已经结算",
+      "判定器结束了这个红包",
+      "发出 50.00 / 总奖池 100.00，1 人领到钱，剩下的 50.00 退回",
+    ]);
+    expect(exitCode).toBe(0);
+    expect(simulation?.wakes.map(({ n, after }) => [n, after])).toEqual([
+      [1, 2],
+      [2, 3],
+    ]);
+  }, 30_000);
+
+  it("npm run simulate stops where a wake() fails, and tells nobody out of 微通知", async () => {
+    const broken = await run(simulateCommand, {
+      dir: kit({ "judge.js": BROKEN, "simulate.json": SIMULATION }),
+    });
+    const at = broken.lines.findIndex((line) => line.includes("第 2 次（"));
+    expect(broken.lines.slice(at, at + 3)).toEqual([
+      "到点执行 · 第 2 次（2026-10-24 12:20）  出错：代码抛错：Error: 坏了",
+      "线上红包会在这里暂停领取，后面的没跑",
+      "到截止时间，还没结算的人一起结算：小红 50.00",
+    ]);
+    expect(broken.exitCode).toBe(1);
+
+    // Asks for none, and tells them all the same; setup() without wake().
+    const none = await run(simulateCommand, {
+      dir: kit({
+        "judge.js": `export function setup(_params, { openedAt }) {
+  return { wakeAt: openedAt + 60_000 };
+}
+export const judge = () => ({});
+export const wake = ({ players }) => ({
+  others: players.map(({ id }) => ({ id, message: "醒了", notify: true })),
+});`,
+        "simulate.json": {
+          submissions: [{ who: "小明", input: "a" }],
+          hongbao: { openedAt: TEST_DEFAULTS.now },
+        },
+      }),
+    });
+    expect(none.lines).toContain(
+      "  小明没有预留的微通知，不发，只在红包页上看得到：醒了",
+    );
+    const unheard = await run(simulateCommand, {
+      dir: kit({
+        "judge.js": `export function setup(_params, { openedAt }) {
+  return { wakeAt: openedAt + 60_000 };
+}
+export const judge = () => ({});`,
+        "simulate.json": { submissions: [{ who: "小明", input: "a" }] },
+      }),
+    });
+    expect(unheard.lines).toContain(
+      "提醒：setup 写了 wakeAt，judge.js 却没有导出 wake：到了时间不会跑，测试也不会通过",
+    );
+    expect(unheard.lines.join()).not.toContain("到点执行 · ");
+  }, 40_000);
+
+  it("npm test and npm run check fail a wakeAt nobody runs, and check says 封票 and what rules it out", async () => {
+    const unheard = kit({
+      "judge.js": `export function setup(_params, { openedAt }) {
+  return { wakeAt: openedAt + 60_000 };
+}
+export const judge = () => ({});`,
+      "tests.json": ONE,
+    });
+    const problem =
+      "setup 写了 wakeAt，judge.js 却没有导出 wake：到了时间没有可跑的。加上 export function wake(input, tools)";
+    const tested = await run(testCommand, { dir: unheard });
+    expect(tested.lines).toContain(`✗ a：${problem}`);
+    expect(tested.exitCode).toBe(1);
+    const checked = await run(checkCommand, { dir: unheard });
+    expect(checked.lines).toContain(`  a：${problem}`);
+    expect(checked.exitCode).toBe(1);
+
+    const guess = await run(checkCommand, { dir: example });
+    expect(guess.lines).toContain(
+      "✓ 封票：红包结束前，连红包作者也看不到大家提交了什么",
+    );
+    expect(guess.lines).toContainEqual(
+      expect.stringMatching(/^ {2}最慢一次到点执行 \d+ 毫秒$/),
+    );
+    for (const [code, why] of [
+      [
+        'export const meta = { name: "封", sealed: true };\nexport const network = ["https://api.example.com/"];',
+        "写了 meta.sealed（封票）就不能联网：去掉 network",
+      ],
+      [
+        'export const meta = { name: "封", sealed: true, page: { param: "server" } };\nexport const params = [{ key: "server", label: "服务", type: "url" }];',
+        "meta.page",
+      ],
+    ] as const) {
+      const sealed = kit({
+        "judge.js": `${code}\nexport const judge = () => ({});`,
+        "tests.json": ONE,
+      });
+      const refused = await run(checkCommand, { dir: sealed });
+      expect(refused.lines.join("\n")).toContain(why);
+      expect(refused.exitCode).toBe(1);
+      expect((await run(testCommand, { dir: sealed })).exitCode).toBe(1);
+    }
+  }, 60_000);
+
+  it("npm run replay runs each wake() again where it ran, and says where it differs", async () => {
+    const { simulation } = await run(simulateCommand, { dir: example });
+    if (!simulation) throw new Error("No simulation");
+    const records = {
+      ...recordsOf(simulation, GUESS),
+      params: SIMULATION.params,
+    };
+    const replay = (changed: unknown) =>
+      run(replayCommand, {
+        dir: example,
+        cwd: kit({ "judge-records-x.json": changed }),
+        args: ["judge-records-x.json"],
+      });
+    const same = await replay(records);
+    expect(same.lines.slice(2)).toEqual([
+      "开放时 setup 一致",
+      "第 1 次判定 一致",
+      "第 2 次判定 一致",
+      "第 1 次到点执行 一致",
+      "第 3 次判定 一致",
+      "第 2 次到点执行 一致",
+      "3 次判定、2 次到点执行全部一致",
+    ]);
+    expect(same.exitCode).toBe(0);
+
+    const [first, last] = records.wakes ?? [];
+    if (!first || !last || !records.setup) throw new Error("No wakes");
+    const [told, ...others] = first.answer.others ?? [];
+    if (!told) throw new Error("Nobody told");
+    const tampered = await replay({
+      ...records,
+      setup: { ...records.setup, notices: 5 },
+      wakes: [
+        {
+          ...first,
+          answer: {
+            ...first.answer,
+            others: [{ ...told, add: 7 }, ...others],
+            notices: 4,
+          },
+        },
+        last,
+      ],
+    });
+    expect(tampered.lines[2]).toBe(
+      "开放时 setup 不一致：notices 记录是 5 条，重放是 2 条",
+    );
+    expect(tampered.lines).toContainEqual(
+      expect.stringMatching(
+        /^第 1 次到点执行 不一致：others 第 1 项 记录是 .*"add":7.*，重放是 .*"add":0.*；notices 记录是 4 条，重放是 1 条$/,
+      ),
+    );
+    expect(tampered.exitCode).toBe(1);
+
+    await expect(
+      replay({ ...records, wakes: [{ ...first, after: "一" }] }),
+    ).rejects.toThrow("第 1 次到点执行的记录不全");
+  }, 60_000);
+
+  it("npm run page: a wake() runs at its time or on 跳到下一次, 微通知 in the log, and one that fails pauses it", async () => {
+    const play = async (code: string) => {
+      const dir = kit({ "judge.js": code, "simulate.json": SIMULATION });
+      cpSync(join(kitDir, "page"), join(dir, "page"), { recursive: true });
+      const printed: string[] = [];
+      const page = await startPage({
+        root: dir,
+        port: 0,
+        print: (line) => printed.push(line),
+      });
+      const ask = async (path: string, body?: unknown) =>
+        (
+          await fetch(
+            `${page.hostUrl}${path}`,
+            body === undefined
+              ? {}
+              : { method: "POST", body: JSON.stringify(body) },
+          )
+        ).json();
+      const who = encodeURIComponent("小红");
+      return { page, printed, ask, who };
+    };
+    const game = await play(GUESS);
+    try {
+      const { ask, who, printed } = game;
+      expect((await ask("/api/state")).wake).toEqual({
+        n: 1,
+        at: TEST_DEFAULTS.now + 600_000,
+        when: "2026-10-24 12:10",
+      });
+      const submitted = await ask("/api/submit", { who: "小红", input: "小" });
+      // hb.submit() never asks here; what they set aside is said.
+      expect(submitted.result.judged).toBe(true);
+      expect(submitted.line).toContain("预留 2 条微通知");
+      expect(await ask(`/api/me?who=${who}`)).toMatchObject({
+        pending: "0.00",
+        notices: 2,
+      });
+
+      const { state } = await ask("/api/wake", {});
+      expect(state.now).toBeGreaterThanOrEqual(TEST_DEFAULTS.now + 600_000);
+      expect(state.wakes).toEqual([
+        {
+          n: 1,
+          text: expect.stringContaining(
+            "微通知给小红（还剩 1 条）：第 1 轮开出 3 点",
+          ),
+        },
+      ]);
+      expect(printed).toContain(state.wakes[0].text);
+      expect(state.view.data.round).toBe(2);
+      expect(await ask(`/api/me?who=${who}`)).toMatchObject({
+        pending: "50.00",
+        notices: 1,
+      });
+      expect((await ask(`/api/mine?who=${who}`)).items).toEqual([
+        {
+          n: 1,
+          at: "2026-10-24T04:10:00.000Z",
+          wake: true,
+          claimed: false,
+          reply:
+            "第 1 轮开出 3 点，是小，你押中了，加 50.00 LDC。第 2 轮开始了",
+          added: "50.00",
+          pending: "50.00",
+          settled: false,
+        },
+        expect.objectContaining({ n: 1, input: "小" }),
+      ]);
+      // 快进到截止 runs those before it first: the last ends it.
+      const ended = await ask("/api/end", {});
+      expect(ended.state.wakes).toHaveLength(2);
+      expect(ended.state.endedBy).toBe("judge");
+      expect(await ask("/api/wake", {})).toEqual({
+        error: "没有等着的到点执行",
+      });
+      // 重新开始 waits for the first again.
+      const again = await ask("/api/reset", {});
+      expect(again.state).toMatchObject({ wake: { n: 1 }, wakes: [] });
+    } finally {
+      await game.page.close();
+    }
+
+    const broken = await play(BROKEN);
+    try {
+      const { ask } = broken;
+      await ask("/api/wake", {});
+      const { state } = await ask("/api/wake", {});
+      expect(state.paused).toBe(true);
+      expect(state.wakes[1].text).toContain("线上红包会在这里暂停领取");
+      const refused = await ask("/api/submit", { who: "小红", input: "小" });
+      expect(refused.result).toEqual({ judged: false, reason: "paused" });
+      expect((await ask("/api/wake", {})).error).toContain("红包暂停了");
+    } finally {
+      await broken.page.close();
+    }
+  }, 60_000);
 });
 
 // The simulator's time (docs/kit-simulator-design.md §2): the red packet's

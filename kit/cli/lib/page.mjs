@@ -7,7 +7,8 @@
 // address, passed through the second the same way. Submissions are
 // judged by judge.js as npm run simulate judges them (runtime/scenario.mjs):
 // setup() first, then state, each person's pending and the pool carried
-// forward.
+// forward. A wake() runs once the 红包's clock is at its time, before
+// whatever comes after it (docs/judge-wake-design.md §8).
 import { existsSync } from "node:fs";
 import { mkdir, readFile } from "node:fs/promises";
 import { createServer } from "node:http";
@@ -21,14 +22,13 @@ import {
   linkOf,
   pageOf,
   raiseScenario,
-  setupSeed,
   splitParams,
-  startScenario,
   TEST_DEFAULTS,
   TEST_HONGBAO_ID,
   TEST_SEED,
   unclaimedOf,
   unitFieldsOf,
+  wakeNext,
 } from "../../runtime/index.mjs";
 import {
   KitError,
@@ -44,7 +44,19 @@ import { INFO_PATH, localInfo, localSigner, SENDER_ID } from "./signer.mjs";
 /** One 加注 from the toolbar, in 最小单位: 10 🐟. */
 const RAISE = 1000;
 
-import { outcome, paidNow, paramsOf, printLedger } from "./simulate.mjs";
+import {
+  NO_WAKE,
+  openNotices,
+  openWith,
+  outcome,
+  paidNow,
+  paramsOf,
+  printLedger,
+  printWake,
+  scenarioOf,
+  WAKES,
+  WAKES_STOPPED,
+} from "./simulate.mjs";
 import { readSimulation } from "./simulation.mjs";
 import {
   amountsIn,
@@ -52,6 +64,7 @@ import {
   say,
   shownYuan,
   unitNow,
+  whenText,
   yuan,
 } from "./words.mjs";
 
@@ -232,34 +245,29 @@ function inputProblem(input) {
 
 /**
  * The 红包 played here: opened (setup) and played again from the start on
- * 重新开始. `print` gets each judgment's line as npm run simulate prints it.
+ * 重新开始. Each judgment's line, and each wake()'s, as npm run simulate
+ * prints it; `print` gets a wake()'s as it runs.
  */
-async function openGame({ sandbox, plan, params, hostUrl, cooldown }) {
+async function openGame({ sandbox, plan, params, hostUrl, cooldown, print }) {
   // 三方积分: every amount is so many 最小单位 (hongbao.points.step).
   amountsIn(plan.hongbao.points);
-  const { title, total, count, minEach } = plan.hongbao;
+  const { title } = plan.hongbao;
   /** Its 加注 (meta.raise), oldest first; null for a judge without it. */
   const raises = sandbox.declarations.meta?.raise === true ? [] : null;
-  const opened = await sandbox.setup(
-    params,
-    { title, total, count, minEach, ...unitFieldsOf(plan.hongbao.points) },
-    {
-      now: plan.hongbao.openedAt,
-      seed: setupSeed(TEST_HONGBAO_ID, plan.seed),
-    },
-  );
+  const opened = await openWith(sandbox, params, plan.hongbao, plan.seed);
   if (opened && "failure" in opened)
     throw new KitError(
       `setup 出错：${failureText(opened.failure, opened.detail)}`,
     );
-  const scenario = startScenario({
+  const scenario = scenarioOf({
     hongbao: plan.hongbao,
-    hongbaoId: TEST_HONGBAO_ID,
-    secret: plan.seed,
+    seed: plan.seed,
     params,
-    ...(opened && !opened.state.keep ? { state: opened.state.value } : {}),
-    ...(opened && !opened.view.keep ? { view: opened.view.value } : {}),
+    opened,
+    declarations: sandbox.declarations,
   });
+  if (opened?.wakeAt && !sandbox.declarations.wake) print(NO_WAKE);
+  const notices = openNotices();
   const started = Date.now();
   const game = {
     scenario,
@@ -268,6 +276,10 @@ async function openGame({ sandbox, plan, params, hostUrl, cooldown }) {
     /** Every judged submission, oldest first. */
     judgments: [],
     judged: 0,
+    /** What each wake() did, in words, oldest first: `{ n, text }`. */
+    wakes: [],
+    /** A wake() failed: the site pauses the 红包 (docs/judge-wake-design.md §2.7). */
+    paused: false,
     raises,
     /** Who submitted last when (this computer's clock). */
     last: new Map(),
@@ -321,6 +333,16 @@ async function openGame({ sandbox, plan, params, hostUrl, cooldown }) {
     // Newest first, as the 红包 page shows them.
     announcements: [...game.announcements].reverse().slice(0, 20),
     paid: yuan(scenario.paid),
+    /** When the next wake() runs, those that ran, and whether one failed. */
+    wake: scenario.wake
+      ? {
+          n: scenario.wake.n,
+          at: scenario.wake.dueAt,
+          when: whenText(scenario.wake.dueAt),
+        }
+      : null,
+    wakes: game.wakes,
+    paused: game.paused,
     /** The red packet's clock now (simulate.json's now, moving on). */
     now: game.clock(),
     /** And how far it is from this computer's, for hb.now(). */
@@ -350,9 +372,57 @@ async function openGame({ sandbox, plan, params, hostUrl, cooldown }) {
     return `${who} 加注了 ${shownYuan(amount)}，奖池现在 ${shownYuan(scenario.hongbao.total)}`;
   };
 
+  const tell = (n, text) => {
+    game.wakes.push({ n, text });
+    print(text);
+  };
+  /** One wake(), at its time: its lines, 我的记录 of those it moved or spoke to. */
+  const wakeNow = async () => {
+    const { dueAt } = scenario.wake;
+    const noticesBefore = scenario.notices;
+    const ran = await wakeNext(scenario, {}, sandbox.wake);
+    const lines = [];
+    const how = { at: dueAt, scenario, notices, noticesBefore };
+    const ok = printWake((line) => lines.push(line), ran, how);
+    if (ok) {
+      for (const move of ran.ledger.moves) {
+        const settled = settledIn(ran, move.id);
+        game.judgments.push({
+          who: move.username,
+          n: ran.n,
+          at: iso(dueAt),
+          wake: true,
+          claimed: Boolean(settled),
+          ...(settled ? { amount: yuan(settled) } : {}),
+          ...(move.message ? { reply: move.message } : {}),
+          ...movedOf(move, settled),
+        });
+      }
+      if (!ran.reading.view.keep) game.viewAt = dueAt;
+    } else {
+      game.paused = true;
+      lines.push("线上红包会在这里暂停领取：重新开始再试");
+    }
+    tell(ran.n, lines.join("\n"));
+  };
+  /** Every wake() due by now, before anything else happens. */
+  const wakeDue = async () => {
+    for (
+      let ran = 0;
+      !game.paused && scenario.wake && scenario.wake.dueAt <= game.clock();
+      ran += 1
+    ) {
+      if (ran === WAKES) {
+        tell(scenario.wake.n, WAKES_STOPPED);
+        scenario.wake = null;
+      } else await wakeNow();
+    }
+  };
+
   /** 快进到截止: the clock to the deadline, everyone left settled then. */
-  game.end = () => {
+  const endNow = async () => {
     game.skipped += Math.max(0, plan.hongbao.endsAt - game.clock());
+    await wakeDue();
     if (scenario.ended) return [];
     return endScenario(scenario, "deadline", plan.hongbao.endsAt).map(
       (person) => `${person.username} ${shownYuan(person.amount)}`,
@@ -379,6 +449,11 @@ async function openGame({ sandbox, plan, params, hostUrl, cooldown }) {
         line: `${who} 提交 ${JSON.stringify(input)}：冷却中，还要等 ${seconds} 秒`,
       };
     }
+    if (game.paused)
+      return {
+        result: { judged: false, reason: "paused" },
+        line: `${who} 提交 ${JSON.stringify(input)}：到点执行出错，红包暂停领取`,
+      };
     const at = game.clock();
     if (at >= plan.hongbao.endsAt)
       return {
@@ -394,6 +469,11 @@ async function openGame({ sandbox, plan, params, hostUrl, cooldown }) {
       avatar: avatarOf(who),
       level: TEST_DEFAULTS.user.level,
     };
+    // Set aside as they first submit; here everyone has enough, so
+    // hb.submit() never asks.
+    const reserved = scenario.ended
+      ? 0
+      : notices.join(user.id, scenario.notices);
     const judged = await judgeNext(
       scenario,
       // 链接参数: the ?p= of their 红包 page, as the site passes it on.
@@ -407,6 +487,7 @@ async function openGame({ sandbox, plan, params, hostUrl, cooldown }) {
       `${who}  ${JSON.stringify(input.trim())}  ${outcome(judged)}`,
       "  ",
     );
+    if (reserved > 0) say(print, `  预留 ${reserved} 条微通知`, "    ");
     const result = resultOf(judged);
     if (result.judged) {
       game.judged += 1;
@@ -415,8 +496,9 @@ async function openGame({ sandbox, plan, params, hostUrl, cooldown }) {
       const paid = paidNow(judged);
       const [self, ...others] = judged.ledger.moves;
       const n =
-        game.judgments.filter((item) => item.who === who && !item.by).length +
-        1;
+        game.judgments.filter(
+          (item) => item.who === who && !item.by && !item.wake,
+        ).length + 1;
       game.judgments.push({
         who,
         n,
@@ -460,11 +542,29 @@ async function openGame({ sandbox, plan, params, hostUrl, cooldown }) {
   // started from the same state, and the later one's write lost the other's
   // (2026-11-02, two players digging at once).
   let line = Promise.resolve();
-  game.submit = (who, input, param = null) => {
-    const turn = line.then(() => submitNow(who, input, param));
+  const inTurn = (act) => {
+    const turn = line.then(act);
     line = turn.catch(() => {});
     return turn;
   };
+  game.submit = (who, input, param = null) =>
+    inTurn(async () => {
+      await wakeDue();
+      return submitNow(who, input, param);
+    });
+  game.end = () => inTurn(endNow);
+  /** The 红包 as it is now, any wake() due run first. */
+  game.catchUp = () => inTurn(wakeDue);
+  /** 跳到下一次: the clock to the next wake()'s time, and that wake() run. */
+  game.jump = () =>
+    inTurn(async () => {
+      await wakeDue();
+      if (game.paused)
+        throw new KitError("到点执行出错，红包暂停了：重新开始再试");
+      if (!scenario.wake) throw new KitError("没有等着的到点执行");
+      game.skipped += Math.max(0, scenario.wake.dueAt - game.clock());
+      await wakeDue();
+    });
 
   /**
    * hb.me()'s part of protocol 5 and hb.myView(): this person's 待结算,
@@ -489,8 +589,11 @@ async function openGame({ sandbox, plan, params, hostUrl, cooldown }) {
         param: null,
         cooldownUntil,
       };
+    const left = notices.left(person.user.id);
     return {
       cooldownUntil,
+      /** 微通知 they set aside for this 红包 and have left, when any. */
+      ...(left > 0 ? { notices: left } : {}),
       // What the judge wrote as their player.param: 分享 carries it.
       param: person.param ?? null,
       pending: yuan(person.pending),
@@ -670,6 +773,7 @@ export async function startPage({
       params: params.values,
       hostUrl,
       cooldown,
+      print,
     });
   };
 
@@ -723,8 +827,10 @@ export async function startPage({
             "cache-control": "no-store",
           })
           .end(sdk);
-      if (request.method === "GET" && url.pathname === "/api/state")
+      if (request.method === "GET" && url.pathname === "/api/state") {
+        await game.catchUp();
         return json(response, game.state());
+      }
       if (request.method === "GET" && url.pathname === "/api/me")
         return json(response, game.me(url.searchParams.get("who")));
       if (request.method === "GET" && url.pathname === "/api/mine")
@@ -811,8 +917,12 @@ export async function startPage({
         print(line);
         return json(response, { line, state: game.state() });
       }
+      if (request.method === "POST" && url.pathname === "/api/wake") {
+        await game.jump();
+        return json(response, { state: game.state() });
+      }
       if (request.method === "POST" && url.pathname === "/api/end") {
-        const settled = game.end();
+        const settled = await game.end();
         print(
           settled.length > 0
             ? `快进到截止：还没结算的人一起结算：${settled.join("、")}`
@@ -929,10 +1039,21 @@ export async function startPage({
     network: sandbox.addresses,
     /** The service a page under an 地址参数 is passed through to. */
     served,
-    /** --play: simulate.json's submissions, judged in order. */
+    /**
+     * --play: simulate.json's submissions, judged in order, each after the
+     * wake()s due by its time.
+     */
     play: async (say = print) => {
-      for (const { who, input, param } of plan.submissions ?? []) {
+      let told = 0;
+      const tellWakes = () => {
+        for (const { text } of game.wakes.slice(told)) say(`  ${text}`);
+        told = game.wakes.length;
+      };
+      for (const { who, input, param, at } of plan.submissions ?? []) {
+        while (!game.paused && game.scenario.wake?.dueAt <= at)
+          await game.jump();
         const answer = await game.submit(who, input, param);
+        tellWakes();
         say(`  ${answer.line}`);
       }
     },
