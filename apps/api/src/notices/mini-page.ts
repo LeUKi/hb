@@ -1,0 +1,221 @@
+// The mini app's page that adds 微通知 (`?page=notice`): what they are for,
+// how many it still takes, and the button. Every word of it is 红包站's, so
+// a released version shows a new use as it is.
+
+import {
+  MINI_NOTICE_TEMPLATE,
+  MINI_PERMIT_MAX,
+  type MiniNoticeAdd,
+  type MiniPermitFor,
+  type MiniSettings,
+} from "@hb/contracts";
+import type { ApiBindings } from "../env";
+import {
+  type AskedActivity,
+  askReasons,
+  drawAhead,
+  drawStanding,
+  fullWords,
+  LAPSING_MS,
+  MINI_PERMIT_LIMIT,
+  OPENING_ROOM_MS,
+  permitCount,
+  setAside,
+} from "./mini";
+
+const TITLE = "增加微通知";
+const STAYS = "每条能让社区私信你一次，30 天内有效。";
+const HOW = "点下面的按钮，社区会弹窗问你，同意一次增加 1 条。";
+const HOW_PRACTICE =
+  "这里是练习：点一次直接增加 1 条，社区不会弹窗，也不会真的私信你。";
+const CLOSE = "可以关掉这一页了。";
+
+/** `n` as the address has it: that many set aside for it in all. */
+const wantedOf = (value: string | undefined) => {
+  const n = /^\d{1,3}$/.test(value ?? "") ? Number(value) : 1;
+  return Math.min(Math.max(n, 1), MINI_PERMIT_MAX);
+};
+
+export async function noticeAddOf(
+  env: ApiBindings,
+  settings: MiniSettings,
+  userId: string | null,
+  asked: {
+    /** `for`, `n` and the 红包 as the address names them: anyone's words. */
+    what: string | undefined;
+    n: string | undefined;
+    activity: (AskedActivity & { title: string }) | null;
+  },
+  practice: boolean,
+  now = Date.now(),
+): Promise<MiniNoticeAdd | null> {
+  if (!settings.noticesOn) return null;
+  const { what, activity } = asked;
+  /** None to add, and why; or all there already, and what comes of it. */
+  const none = (
+    lines: string[],
+    status: string,
+    enough: string | null = null,
+  ): MiniNoticeAdd => ({
+    title: TITLE,
+    lines,
+    status,
+    missing: 0,
+    enough,
+    ask: null,
+    practice,
+  });
+  /** `usable`: 可用 that would do; `free`: 可用 in all. */
+  const page = async (
+    target: MiniPermitFor,
+    told: string,
+    wanted: number,
+    stands: { kept: number; usable: number; free: number },
+    enough: string,
+    after = "",
+  ): Promise<MiniNoticeAdd> => {
+    const { kept, usable, free } = stands;
+    const missing = Math.max(0, wanted - kept - usable);
+    const count = userId ? await permitCount(env, userId, now) : null;
+    const full =
+      count && count.ready >= MINI_PERMIT_LIMIT
+        ? fullWords("all")
+        : target.kind === "any" && free >= MINI_PERMIT_MAX
+          ? fullWords("free")
+          : null;
+    if (full && missing) return none([told, STAYS], full);
+    const status = [
+      kept && `已预留 ${kept} 条`,
+      usable && `可用 ${usable} 条`,
+      missing && `还差 ${missing} 条`,
+    ].filter(Boolean);
+    return {
+      title: TITLE,
+      lines: [
+        told,
+        STAYS,
+        ...(after ? [after] : []),
+        ...(full ? [] : [practice ? HOW_PRACTICE : HOW]),
+      ],
+      status: status.join("，"),
+      missing,
+      enough: missing ? null : enough,
+      ask: full
+        ? null
+        : {
+            for: target,
+            template: MINI_NOTICE_TEMPLATE,
+            reason: askReasons[target.kind],
+            title: "",
+            button: missing ? "增加 1 条" : "再加 1 条",
+            done: "",
+            on: false,
+          },
+      practice,
+    };
+  };
+  const stands = (label: string, until = now) =>
+    userId
+      ? setAside(env, userId, label, until, now)
+      : { reserved: 0, free: 0, fit: 0 };
+
+  if (what === "any") {
+    const { free } = await stands("any");
+    return page(
+      { kind: "any" },
+      "你等的红包开放、红包广场有新红包、参加的开奖中奖时，社区会私信你，每次用 1 条。",
+      wantedOf(asked.n),
+      { kept: 0, usable: free, free },
+      `够了，${CLOSE}`,
+    );
+  }
+  if (what === "square") {
+    const told = "红包广场有新红包时，社区会私信你，每个新红包用 1 条。";
+    if (!settings.kinds.square)
+      return none([told], "红包广场的通知现在没有开放。");
+    const wanted = wantedOf(asked.n);
+    const { reserved, free } = await stands("square");
+    return page(
+      { kind: "square" },
+      told,
+      wanted,
+      { kept: reserved, usable: free, free },
+      reserved >= wanted ? `预留好了，${CLOSE}` : "够了，回红包站就能预留。",
+    );
+  }
+  if (what === "opening" || what === "draw") {
+    // One not open and without a time is its sender's alone: not named here.
+    if (
+      !activity ||
+      (activity.openedAt === null && activity.scheduledOpenAt === null)
+    )
+      return none([], "没有找到这个红包，请回红包站重新打开。");
+    const name = `“${activity.title}”`;
+    if (what === "opening") {
+      const told = `${name}开放时，社区会私信你，用 1 条。`;
+      if (activity.openedAt !== null || activity.scheduledOpenAt === null)
+        return none([], `${name}已经开放了，不用再等通知。`);
+      if (activity.authorId === userId)
+        return none([], "这是你自己发的红包，开放时不会通知你。");
+      if (!settings.kinds.opening)
+        return none([told], "红包开放的通知现在没有开放。");
+      const until = activity.scheduledOpenAt + OPENING_ROOM_MS;
+      const { reserved, free, fit } = await stands(
+        `opening:${activity.id}`,
+        until,
+      );
+      if (reserved) return none([told], "已预留 1 条", `预留好了，${CLOSE}`);
+      // One got today would lapse before it opens.
+      if (until >= now + 30 * LAPSING_MS)
+        return none(
+          [told],
+          "离开放还有 30 天以上，今天增加的等不到那时候，过些天再来。",
+        );
+      return page(
+        { kind: "opening", id: activity.id },
+        told,
+        1,
+        { kept: 0, usable: fit, free },
+        "够了，回红包站就能预留。",
+        free > fit
+          ? `你可用的 ${free} 条${fit ? `里有 ${free - fit} 条` : ""}在红包开放前就会过期，这次用不上。`
+          : "",
+      );
+    }
+    const told = `${name}开奖后，中奖了社区会私信你，用 1 条。`;
+    if (!drawAhead(activity.drawState))
+      return none(
+        [],
+        activity.drawState === null
+          ? `${name}不是限时开奖，不用等结果。`
+          : `${name}已经开奖了。`,
+      );
+    if (!settings.kinds.draw)
+      return none([told], "限时开奖的通知现在没有开放。");
+    const standing = userId
+      ? await drawStanding(env, activity.id, userId)
+      : null;
+    if (!standing) return none([told], "你还没有报名这个红包，先报名再来。");
+    if (!standing.told)
+      return none(
+        [told],
+        "你在红包站的“私信通知”里关掉了“限时开奖中了”，打开以后再来。",
+      );
+    const { reserved, free } = await stands(`draw:${activity.id}`);
+    // A free one does without being set aside: the result takes it.
+    return reserved || free
+      ? none(
+          [told],
+          reserved ? "已预留 1 条" : `可用 ${free} 条`,
+          `中奖了会私信你，${CLOSE}`,
+        )
+      : page(
+          { kind: "draw", id: activity.id },
+          told,
+          1,
+          { kept: 0, usable: 0, free },
+          "",
+        );
+  }
+  return none([], "没有找到要通知的事，请回红包站重新打开。");
+}

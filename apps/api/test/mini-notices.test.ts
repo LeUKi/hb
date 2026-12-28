@@ -18,6 +18,8 @@ import type { ApiBindings } from "../src/env";
 import {
   type MiniText,
   permitCount,
+  poolOf,
+  releasePermits,
   spendSquare,
   sweepPermits,
 } from "../src/notices/mini";
@@ -100,7 +102,7 @@ async function person(externalId = String(800_000 + ++count)) {
 async function call<T>(
   path: string,
   sub: string,
-  options: { json?: unknown; version?: string } = {},
+  options: { json?: unknown; version?: string; channel?: string } = {},
 ) {
   const url = new URL(path, origin);
   const method = options.json === undefined ? "GET" : "POST";
@@ -108,6 +110,7 @@ async function call<T>(
     sub,
     htm: method,
     version: options.version ?? "0.3.0",
+    channel: options.channel ?? "sandbox",
     query_keys: [...url.searchParams.keys()],
   });
   const response = await app.request(
@@ -195,16 +198,19 @@ async function queued(
         attempts: number;
       }>();
   const id = (await row())?.id ?? "";
-  const run = async (answers: (Response | Error)[]) => ({
+  const run = async (answers: Answer[]) => ({
     ...(await runOf(id)(answers)),
     row: await row(),
   });
   return { id, run, activityId };
 }
 
+/** What the 社区 says to one post, or what happens first while it is out. */
+type Answer = Response | Error | (() => Promise<Response | Error>);
+
 /** A run of the queue over one notice. */
 function runOf(id: string) {
-  return async (answers: (Response | Error)[]) => {
+  return async (answers: Answer[]) => {
     const posts: { url: string; auth: string | null; body: string }[] = [];
     const mails: Mail[] = [];
     await handleNoticeBatch(
@@ -240,7 +246,8 @@ function runOf(id: string) {
           auth: new Headers(init.headers).get("Authorization"),
           body: String(init.body),
         });
-        const answer = answers.shift() ?? new Error("nothing more to say");
+        const next = answers.shift() ?? new Error("nothing more to say");
+        const answer = typeof next === "function" ? await next() : next;
         if (answer instanceof Error) throw answer;
         return answer;
       }) as typeof fetch,
@@ -378,6 +385,292 @@ describe("a permit", () => {
         .bind(id)
         .first("reserved_for"),
     ).toBe("any");
+  });
+});
+
+describe("the page that adds 微通知", () => {
+  const page = async (
+    query: string,
+    who: string,
+    json?: Record<string, unknown>,
+  ) => {
+    const answer = await call<MiniExtras>(
+      `/api/mini/${json ? "permit" : "extras"}?place=notice&${query}`,
+      who,
+      { json },
+    );
+    return { ...answer, add: answer.body.add };
+  };
+  const timed = async (hours: number) => {
+    const id = await hongbao({}, false);
+    await env.DB.prepare("UPDATE activities SET scheduled_open_at=? WHERE id=?")
+      .bind(Date.now() + hours * 3_600_000, id)
+      .run();
+    return id;
+  };
+
+  it("says how many it still takes, counts what is set aside and 可用, and is told once there are enough", async () => {
+    const { externalId } = await person();
+    expect((await page("for=square", externalId)).add).toBeNull();
+    await settings(true);
+    const first = await page("for=square", externalId);
+    expect(first.body).toMatchObject({ notices: { asks: [] }, board: [] });
+    expect(first.add).toMatchObject({
+      status: "还差 1 条",
+      missing: 1,
+      enough: null,
+      ask: {
+        for: { kind: "square" },
+        template: "message",
+        button: "增加 1 条",
+      },
+    });
+    const ask = first.add?.ask;
+    const added = await page(
+      "for=square",
+      externalId,
+      permit({ for: ask?.for }),
+    );
+    expect(added.add).toMatchObject({
+      status: "已预留 1 条",
+      missing: 0,
+      enough: "预留好了，可以关掉这一页了。",
+      ask: { button: "再加 1 条" },
+    });
+    // One more than they have: 1 more, though one is set aside already.
+    expect((await page("for=square&n=2", externalId)).add).toMatchObject({
+      status: "已预留 1 条，还差 1 条",
+      missing: 1,
+    });
+    await page("for=any", externalId, permit());
+    expect((await page("for=square&n=2", externalId)).add).toMatchObject({
+      status: "已预留 1 条，可用 1 条",
+      missing: 0,
+      enough: "够了，回红包站就能预留。",
+    });
+    expect((await page("for=square&n=3", externalId)).add?.missing).toBe(1);
+    expect((await page("for=any&n=3", externalId)).add).toMatchObject({
+      status: "可用 1 条，还差 2 条",
+      missing: 2,
+    });
+    // Whatever the address says: 1 to 20.
+    for (const [n, missing] of [
+      ["0", 0],
+      ["-4", 0],
+      ["x", 0],
+      ["999", 18],
+      ["99999999", 0],
+    ] as const)
+      expect((await page(`for=square&n=${n}`, externalId)).add?.missing).toBe(
+        missing,
+      );
+  });
+
+  it("sets one aside for a timed 红包's opening, and says why it cannot", async () => {
+    await settings(true);
+    const { externalId } = await person();
+    const id = await timed(3);
+    const query = `for=opening&id=${id}`;
+    const shown = await page(`${query}&n=5`, externalId);
+    expect(shown.add).toMatchObject({
+      lines: [
+        "“小程序里的红包”开放时，社区会私信你，用 1 条。",
+        expect.any(String),
+        expect.any(String),
+      ],
+      missing: 1,
+      ask: { for: { kind: "opening", id } },
+    });
+    // One that lapses before it opens is no use for it.
+    const short = await page(
+      "for=any",
+      externalId,
+      permit({ expiresAt: Date.now() + 25 * 3_600_000 }),
+    );
+    expect(short.add?.missing).toBe(0);
+    const later = await timed(48);
+    expect(
+      (await page(`for=opening&id=${later}`, externalId)).add,
+    ).toMatchObject({
+      missing: 1,
+      lines: expect.arrayContaining([
+        "你可用的 1 条在红包开放前就会过期，这次用不上。",
+      ]),
+    });
+    const kept = await page(
+      query,
+      externalId,
+      permit({ for: shown.add?.ask?.for }),
+    );
+    expect(kept.add).toMatchObject({
+      status: "已预留 1 条",
+      missing: 0,
+      enough: "预留好了，可以关掉这一页了。",
+      ask: null,
+    });
+
+    const opened = await hongbao();
+    const drafted = await hongbao({}, false);
+    const author = (
+      await env.DB.prepare("SELECT external_id FROM users WHERE id=?")
+        .bind(authorId)
+        .first<{ external_id: string }>()
+    )?.external_id;
+    for (const [where, who, status] of [
+      [`for=opening&id=${opened}`, externalId, /已经开放了/],
+      // Its sender's alone: not named to anyone else.
+      [`for=opening&id=${drafted}`, externalId, /^没有找到这个红包/],
+      [
+        `for=opening&id=${crypto.randomUUID()}`,
+        externalId,
+        /^没有找到这个红包/,
+      ],
+      ["for=opening&id=nothing", externalId, /^没有找到这个红包/],
+      ["for=opening", externalId, /^没有找到这个红包/],
+      [`for=opening&id=${await timed(3)}`, author ?? "", /你自己发的/],
+      [`for=opening&id=${await timed(31 * 24)}`, externalId, /等不到那时候/],
+      [`for=draw&id=${opened}`, externalId, /不是限时开奖/],
+      [`for=game&id=${opened}`, externalId, /^没有找到要通知的事/],
+      ["for=", externalId, /^没有找到要通知的事/],
+    ] as const) {
+      const { status: code, add } = await page(where, who);
+      expect(code).toBe(200);
+      expect(add).toMatchObject({
+        status: expect.stringMatching(status),
+        missing: 0,
+        enough: null,
+        ask: null,
+      });
+    }
+    await settings(true, { off: ["opening", "square"] });
+    for (const where of ["for=square", `for=opening&id=${later}`])
+      expect((await page(where, externalId)).add).toMatchObject({
+        status: expect.stringMatching(/现在没有开放/),
+        ask: null,
+      });
+  });
+
+  it("waits for a draw they signed up for, and any 可用 will do for its result", async () => {
+    await settings(true);
+    const { id: userId, externalId } = await person();
+    const id = await hongbao({
+      allocation: "random",
+      money: {
+        mode: "timed_draw",
+        algorithm: "double_mean_v1",
+        totalAmount: "3.00",
+        count: 3,
+        participantLimit: null,
+        countdownSeconds: 86_400,
+        distributeFullPool: true,
+      },
+    });
+    const query = `for=draw&id=${id}`;
+    expect((await page(query, externalId)).add).toMatchObject({
+      status: "你还没有报名这个红包，先报名再来。",
+      ask: null,
+    });
+    await env.DB.prepare(
+      `INSERT INTO activity_registrations (id,activity_id,user_id,password_id,ordinal,recipient_id,registered_at)
+       SELECT ?1,?2,?3,p.id,1,'simulation:'||?4,?5 FROM activity_passwords p WHERE p.activity_id=?2`,
+    )
+      .bind(crypto.randomUUID(), id, userId, externalId, Date.now())
+      .run();
+    const shown = await page(query, externalId);
+    expect(shown.add).toMatchObject({
+      missing: 1,
+      ask: { for: { kind: "draw", id } },
+    });
+    expect(
+      (await page(query, externalId, permit({ for: shown.add?.ask?.for }))).add,
+    ).toMatchObject({
+      status: "已预留 1 条",
+      enough: "中奖了会私信你，可以关掉这一页了。",
+      ask: null,
+    });
+  });
+
+  it("offers no more to one who has the most", async () => {
+    await settings(true);
+    const { externalId } = await person();
+    for (let n = 0; n < MINI_PERMIT_MAX; n++)
+      await page("for=any", externalId, permit());
+    expect((await page("for=any", externalId)).add).toMatchObject({
+      status: "可用 20 条",
+      missing: 0,
+      enough: "够了，可以关掉这一页了。",
+      ask: null,
+    });
+    for (let n = 0; n < MINI_PERMIT_MAX; n++)
+      await page("for=square", externalId, permit({ for: { kind: "square" } }));
+    const id = await timed(24 * 28);
+    await env.DB.prepare(
+      "UPDATE mini_permits SET expires_at=? WHERE reserved_for='any' AND user_id=(SELECT id FROM users WHERE external_id=?)",
+    )
+      .bind(Date.now() + 5 * 86_400_000, externalId)
+      .run();
+    expect((await page(`for=opening&id=${id}`, externalId)).add).toMatchObject({
+      status: "最多有 40 条微通知，用掉一些再增加。",
+      missing: 0,
+      ask: null,
+    });
+  });
+
+  it("gives one to practise with on Stage alone, whatever the request says", async () => {
+    await settings(true);
+    const { id: userId, externalId } = await person();
+    expect((await page("for=square", externalId)).add?.practice).toBe(true);
+    const practice = { practice: true, for: { kind: "square" } };
+    const kept = await page("for=square", externalId, practice);
+    expect(kept).toMatchObject({
+      status: 200,
+      add: { status: "已预留 1 条", practice: true },
+    });
+    expect(await permitCount(bindings, userId)).toMatchObject({ ready: 1 });
+    expect(
+      await env.DB.prepare("SELECT 1 FROM square_watchers WHERE user_id=?")
+        .bind(userId)
+        .first(),
+    ).not.toBeNull();
+    // Counted as any other, and there is nothing in it to send.
+    expect(
+      (
+        await page("for=square", externalId, {
+          ...practice,
+          token: "theirs",
+        })
+      ).status,
+    ).toBe(400);
+
+    const stage = bindings;
+    bindings = { ...stage, MINI_APP_CHANNEL: "production" };
+    try {
+      for (const channel of ["production", "sandbox"]) {
+        const path = "/api/mini/permit?place=notice&for=square";
+        const refused = await call(path, externalId, {
+          json: practice,
+          channel,
+        });
+        expect(refused).toMatchObject({
+          status: 403,
+          body: {
+            error: {
+              code:
+                channel === "sandbox" ? "LOOK_ONLY" : "PRACTICE_ONLY_ON_STAGE",
+            },
+          },
+        });
+        const shown = await call<MiniExtras>(
+          "/api/mini/extras?place=notice&for=square",
+          externalId,
+          { channel },
+        );
+        expect(shown.body.add?.practice).toBe(false);
+      }
+    } finally {
+      bindings = stage;
+    }
+    expect(await permitCount(bindings, userId)).toMatchObject({ ready: 1 });
   });
 });
 
@@ -813,11 +1106,217 @@ describe("a notice", () => {
     expect(lost.posts.map(({ auth }) => auth)).toEqual([`Bearer ${sooner}`]);
     expect(lost.posts[0]?.body).toContain("剩余 1 条");
     expect(await left(id)).toEqual([["square", 28]]);
+    // A new 红包 there meanwhile uses the last: the one asked about again
+    // is not kept for it any more.
+    expect(await spendSquare(bindings, crypto.randomUUID(), [id])).toEqual([
+      { userId: id, mail: false, last: true },
+    ]);
     const again = await notice.run([
       refusal(410, "NOTIFICATION_TOKEN_INVALID"),
     ]);
     expect(again.posts).toEqual(lost.posts);
     expect(again.row).toMatchObject({ status: "sent", channel: "mini" });
+  });
+
+  it("changes nothing for what else 微通知 are kept for while it is on its way", async () => {
+    await settings(true);
+    const during = async (
+      what: (who: { id: string }) => Promise<unknown>,
+      kept: { kind: string; id?: string } = { kind: "square" },
+    ) => {
+      const { id, externalId } = await person();
+      const activityId = crypto.randomUUID();
+      await give(externalId, {
+        for: { kind: "opening", id: activityId },
+        expiresAt: inDays(28),
+      });
+      const sooner = await give(externalId, {
+        for: kept,
+        expiresAt: inDays(5),
+      });
+      const { run } = await queued(id, activityId);
+      let seen: unknown;
+      const sent = await run([
+        async () => {
+          seen = await what({ id });
+          return taken();
+        },
+      ]);
+      expect(sent.posts).toMatchObject([{ auth: `Bearer ${sooner}` }]);
+      expect(sent.row).toMatchObject({ status: "sent" });
+      return { id, seen };
+    };
+    const waits = (userId: string) =>
+      env.DB.prepare("SELECT mail FROM square_watchers WHERE user_id=?")
+        .bind(userId)
+        .first();
+
+    // The pages count it as it was.
+    const page = await during(({ id }) => poolOf(bindings, id));
+    expect(page.seen).toMatchObject({
+      ready: 1,
+      free: 0,
+      reserved: [{ for: { kind: "square" }, count: 1 }],
+    });
+    // The quarter hour's look: they wait on.
+    const swept = await during(() => sweepNotices(bindings, sweepAt()));
+    expect(await waits(swept.id)).toEqual({ mail: 0 });
+    expect(await left(swept.id)).toEqual([["square", 28]]);
+    // A new 红包 in the 广场: told, with the one that is there now.
+    const next = crypto.randomUUID();
+    const opened = await during(({ id }) => spendSquare(bindings, next, [id]));
+    expect(opened.seen).toMatchObject([{ last: true }]);
+    expect(await left(opened.id)).toEqual([[`square:${next}`, 28]]);
+    // Called off: it stays so.
+    const draw = { kind: "draw", id: crypto.randomUUID() };
+    const off = await during(
+      ({ id }) => releasePermits(bindings, id, `draw:${draw.id}`).run(),
+      draw,
+    );
+    expect(await left(off.id)).toEqual([["any", 28]]);
+  });
+
+  it("still has its own after a run that stopped before the first post", async () => {
+    await settings(true);
+    for (const refused of [
+      refusal(410, "NOTIFICATION_TOKEN_INVALID"),
+      refusal(422, "NOTIFICATION_INVALID"),
+    ]) {
+      const { id, externalId } = await person();
+      const activityId = crypto.randomUUID();
+      const own = await give(externalId, {
+        for: { kind: "opening", id: activityId },
+        expiresAt: inDays(28),
+      });
+      const sooner = await give(externalId, {
+        for: { kind: "square" },
+        expiresAt: inDays(5),
+      });
+      const { run } = await queued(id, activityId);
+      const whole = bindings;
+      const DB = new Proxy(env.DB, {
+        get(db, name) {
+          if (name === "prepare")
+            return (sql: string) => {
+              if (sql.startsWith("UPDATE mini_permits SET params=?"))
+                throw new Error("stopped");
+              return db.prepare(sql);
+            };
+          const value = Reflect.get(db, name);
+          return typeof value === "function" ? value.bind(db) : value;
+        },
+      });
+      bindings = { ...whole, DB };
+      const stopped = await run([]).finally(() => {
+        bindings = whole;
+      });
+      expect(stopped).toMatchObject({ posts: [], row: { status: "queued" } });
+      expect(await left(id)).toEqual([["square", 28]]);
+
+      const gone = refused.status === 410;
+      const again = await run([refused, taken()]);
+      expect(again).toMatchObject({
+        posts: [{ auth: `Bearer ${sooner}` }, { auth: `Bearer ${own}` }],
+        row: { status: "sent" },
+      });
+      expect(await left(id)).toEqual(gone ? [] : [["square", 5]]);
+    }
+  });
+
+  it("goes by another kept for the 广场 when a new 红包 there used the one it traded with", async () => {
+    await settings(true);
+    const { id, externalId } = await person();
+    const activityId = crypto.randomUUID();
+    await give(externalId, {
+      for: { kind: "opening", id: activityId },
+      expiresAt: inDays(10),
+    });
+    await give(externalId, { for: { kind: "square" }, expiresAt: inDays(5) });
+    const spare = await give(externalId, {
+      for: { kind: "square" },
+      expiresAt: inDays(20),
+    });
+    const { run } = await queued(id, activityId);
+    const next = crypto.randomUUID();
+    const sent = await run([
+      async () => {
+        await spendSquare(bindings, next, [id]);
+        return refusal(410, "NOTIFICATION_TOKEN_INVALID");
+      },
+      taken(),
+    ]);
+    expect(sent).toMatchObject({
+      posts: [{}, { auth: `Bearer ${spare}` }],
+      row: { status: "sent" },
+    });
+    expect(await left(id)).toEqual([[`square:${next}`, 10]]);
+  });
+
+  it("keeps them waiting for the 广场 while the last one kept for it is on its way", async () => {
+    await settings(true);
+    const { id, externalId } = await person();
+    for (const days of [5, 10])
+      await give(externalId, {
+        for: { kind: "square" },
+        expiresAt: inDays(days),
+      });
+    const waiting = () =>
+      env.DB.prepare("SELECT 1 FROM square_watchers WHERE user_id=?")
+        .bind(id)
+        .first();
+    const first = crypto.randomUUID();
+    expect(await spendSquare(bindings, first, [id])).toMatchObject([
+      { last: false },
+    ]);
+    const key = `square_watch:${first}:${id}`;
+    await notify(bindings, {
+      userId: id,
+      kind: "square_watch",
+      key,
+      ...said("square", first),
+    });
+    const noticeId = (
+      await env.DB.prepare("SELECT id FROM notifications WHERE dedupe_key=?")
+        .bind(key)
+        .first<{ id: string }>()
+    )?.id;
+    await runOf(noticeId ?? "")([
+      refusal(410, "NOTIFICATION_TOKEN_INVALID"),
+      async () => {
+        // Another opens, and the quarter hour's look comes by: none to spend,
+        // and none lost.
+        expect(await spendSquare(bindings, crypto.randomUUID(), [id])).toEqual(
+          [],
+        );
+        await sweepNotices(bindings, sweepAt());
+        expect(await waiting()).not.toBeNull();
+        return refusal(422, "NOTIFICATION_INVALID");
+      },
+    ]);
+    expect(await left(id)).toEqual([["square", 10]]);
+    expect(await waiting()).not.toBeNull();
+    expect(await spendSquare(bindings, crypto.randomUUID(), [id])).toEqual([
+      { userId: id, mail: false, last: true },
+    ]);
+    expect(await waiting()).toBeNull();
+  });
+
+  it("asks the same one again after a refusal that says nothing of it", async () => {
+    await settings(true);
+    const { id, externalId } = await person();
+    const activityId = crypto.randomUUID();
+    await give(externalId, {
+      for: { kind: "opening", id: activityId },
+      expiresAt: inDays(28),
+    });
+    const sooner = await give(externalId, {
+      for: { kind: "square" },
+      expiresAt: inDays(5),
+    });
+    const { run } = await queued(id, activityId);
+    await run([new Response("<html>", { status: 403 })]);
+    const again = await run([taken()]);
+    expect(again.posts).toMatchObject([{ auth: `Bearer ${sooner}` }]);
     expect(await left(id)).toEqual([["square", 28]]);
   });
 

@@ -7,9 +7,11 @@ import {
   MINI_HOME_SQUARE,
   MINI_HOP_MAX_CHARACTERS,
   MINI_HOP_TTL_MS,
+  MINI_NOTICE_COUNT_PARAM,
+  MINI_NOTICE_FOR_PARAM,
+  MINI_NOTICE_PAGE,
   MINI_PLACE_VERSION,
   MINI_POINTS_VERSION,
-  type MiniBoardPlace,
   type MiniExtras,
   type MiniHome,
   type MiniHongbaoResponse,
@@ -20,6 +22,7 @@ import {
   type MiniSendResult,
   type MiniTestView,
   miniPermitSchema,
+  miniPracticeSchema,
   miniSendOpenSchema,
   miniSendSchema,
   miniTestSchema,
@@ -52,11 +55,13 @@ import {
   boardOf,
   forumOriginOf as forumOrigin,
   keepPermit,
+  keepPractice,
   type MiniText,
   miniNoticesOf,
   readMiniSettings,
   sendByMini,
 } from "../notices/mini";
+import { noticeAddOf } from "../notices/mini-page";
 import { enqueue } from "../notices/outbox";
 import { CREDIT_ORIGIN } from "../payments/real-protocol";
 import { copyOf, readSystem } from "../points/systems";
@@ -887,48 +892,73 @@ miniRoutes.post(
 // 微通知 and 公告 (docs/mini-app-design.md §11): what 红包站 adds to the
 // page the app shows, the permits people give there, and 测试页.
 
-function placeOf(c: Context<ApiContext>): MiniBoardPlace {
+/** Pages of the app: those that show 公告, and the one that adds 微通知. */
+const MINI_PLACES = [...MINI_BOARD_PLACES, MINI_NOTICE_PAGE] as const;
+type MiniPlace = (typeof MINI_PLACES)[number];
+
+function placeOf(c: Context<ApiContext>): MiniPlace {
   const place = c.req.query("place");
-  const known = MINI_BOARD_PLACES.find((each) => each === place);
+  const known = MINI_PLACES.find((each) => each === place);
   if (!known) throw new ActivityError(400, "INVALID_PLACE", "页面不对。");
   return known;
 }
 
 async function extrasOf(
   c: Context<ApiContext>,
+  trust: MiniAppTrust,
   identity: PlatformIdentity,
-  place: MiniBoardPlace,
+  place: MiniPlace,
   user: SiteUser | null,
 ): Promise<MiniExtras> {
   const settings = await readMiniSettings(c.env);
   const tester = isAdministrator(c.env, "linux_do", identity.sub);
   const id = c.req.query("id") ?? "";
   const activity =
-    settings.noticesOn && place === "hongbao" && idPattern.test(id)
+    (settings.noticesOn && place !== "home" && idPattern.test(id)
       ? await findActivity(c.env, id.toLowerCase())
-      : null;
+      : null) ?? null;
+  const userId = user?.id ?? null;
   return {
     notices: settings.noticesOn
-      ? await miniNoticesOf(
-          c.env,
-          settings,
-          user?.id ?? null,
-          place,
-          activity ?? null,
-        )
+      ? await miniNoticesOf(c.env, settings, userId, place, activity)
       : null,
-    board: boardOf(settings, place, identity.version),
+    ...(place === MINI_NOTICE_PAGE
+      ? {
+          add: await noticeAddOf(
+            c.env,
+            settings,
+            userId,
+            {
+              what: c.req.query(MINI_NOTICE_FOR_PARAM),
+              n: c.req.query(MINI_NOTICE_COUNT_PARAM),
+              activity,
+            },
+            practises(trust),
+          ),
+        }
+      : {}),
+    board:
+      place === MINI_NOTICE_PAGE
+        ? []
+        : boardOf(settings, place, identity.version),
     send: sendingOn(settings, tester),
     tester,
   };
 }
+
+/**
+ * The 社区 gives a sandbox build no permits: on Stage, which takes those
+ * builds, the app keeps one to practise with instead. Never where the
+ * published app is taken, whatever a request says.
+ */
+const practises = (trust: MiniAppTrust) => trust.channel === "sandbox";
 
 miniRoutes.get("/mini/extras", async (c) => {
   const trust = await trustOf(c.env);
   const identity = await identityOf(c, trust);
   const user = await siteUserOf(c.env, identity);
   c.header("Cache-Control", "no-store");
-  return c.json(await extrasOf(c, identity, placeOf(c), user));
+  return c.json(await extrasOf(c, trust, identity, placeOf(c), user));
 });
 
 miniRoutes.get("/mini/home", async (c) => {
@@ -974,16 +1004,26 @@ miniRoutes.post(
     const settings = await readMiniSettings(c.env);
     if (!settings.noticesOn && !tester)
       throw new ActivityError(409, "MINI_NOTICES_OFF", "微通知还没开放。");
-    const parsed = miniPermitSchema.safeParse(
-      await c.req.json().catch(() => null),
-    );
+    const body: unknown = await c.req.json().catch(() => null);
+    const practice = miniPracticeSchema.safeParse(body);
+    if (practice.success && !practises(trust))
+      throw new ActivityError(
+        403,
+        "PRACTICE_ONLY_ON_STAGE",
+        "这里不能增加练习用的微通知。",
+      );
+    const parsed = practice.success
+      ? practice
+      : miniPermitSchema.safeParse(body);
     if (!parsed.success)
       throw new ActivityError(400, "INVALID_PERMIT", "社区给的凭证不对。");
     const user =
       (await siteUserOf(c.env, identity)) ??
       (await registerFromForum(c.env, identity, parsed.data.forumUser));
-    await keepPermit(c.env, user.id, parsed.data);
-    return c.json(await extrasOf(c, identity, place, user));
+    if ("practice" in parsed.data)
+      await keepPractice(c.env, user.id, parsed.data.for);
+    else await keepPermit(c.env, user.id, parsed.data);
+    return c.json(await extrasOf(c, trust, identity, place, user));
   },
 );
 

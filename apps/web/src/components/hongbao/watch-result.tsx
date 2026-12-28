@@ -1,3 +1,4 @@
+import { useEffect } from "react";
 import { watchWords } from "../../lib/notices";
 import { Reveal } from "../ui/reveal";
 
@@ -5,11 +6,19 @@ import { Reveal } from "../ui/reveal";
 export function WatchResult({
   save,
   off,
+  on = false,
 }: {
-  save: { isError: boolean; data?: { freed: number } };
+  save: { isError: boolean; data?: { released?: number }; reset: () => void };
   /** It called the wait off: how many 微通知 are 可用 again. */
   off: boolean;
+  /** They wait again, set in the 小程序 or another tab: that is over. */
+  on?: boolean;
 }) {
+  const said = off && save.data !== undefined;
+  const { reset } = save;
+  useEffect(() => {
+    if (said && on) reset();
+  }, [said, on, reset]);
   return (
     <>
       <Reveal show={save.isError}>
@@ -17,9 +26,9 @@ export function WatchResult({
           {watchWords.failed}
         </p>
       </Reveal>
-      <Reveal show={off && save.data !== undefined}>
+      <Reveal show={said && !on}>
         <p role="status" className="text-sm text-ink-3">
-          {watchWords.released(save.data?.freed ?? 0)}
+          {watchWords.released(save.data?.released ?? 0)}
         </p>
       </Reveal>
     </>

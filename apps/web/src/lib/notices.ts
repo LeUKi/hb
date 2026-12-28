@@ -35,6 +35,7 @@ import { useIdentity } from "./session";
  */
 export const watchWords = {
   square: "有新红包时通知我",
+  squareOff: "每个新红包用 1 条微通知",
   squareOn: (count: number) =>
     `已预留 ${formatCount(count)} 条，每个新红包用 1 条`,
   squareMore: "再加 1 条",
@@ -140,25 +141,42 @@ export function useSetNoticeSwitch() {
   const put = usePut();
   const queryClient = useQueryClient();
   const key = noticeKeys.settings(user?.id ?? "");
+  const saving = [...key, "switch"];
+  const show = (category: NoticeCategory, enabled: boolean) =>
+    queryClient.setQueryData<NoticeSettingsView>(
+      key,
+      (view) =>
+        view && {
+          ...view,
+          switches: { ...view.switches, [category]: enabled },
+        },
+    );
+  // One saved after another, so the last to answer knows of them all; the
+  // others leave what is shown alone.
+  const last = () => queryClient.isMutating({ mutationKey: saving }) === 1;
   return useMutation({
+    mutationKey: saving,
+    scope: { id: saving.join() },
     mutationFn: (input: { category: NoticeCategory; enabled: boolean }) =>
       put<NoticeSettingsView>(
         `me/notifications/${encodeURIComponent(input.category)}`,
         { enabled: input.enabled },
       ),
-    onMutate: ({ category, enabled }) => {
-      const before = queryClient.getQueryData<NoticeSettingsView>(key);
-      if (before)
-        queryClient.setQueryData<NoticeSettingsView>(key, {
-          ...before,
-          switches: { ...before.switches, [category]: enabled },
-        });
-      return { before };
+    onMutate: async ({ category, enabled }) => {
+      // Back from the small window by this very press: read before it is
+      // saved, the old switch would show over it.
+      await queryClient.cancelQueries({ queryKey: key });
+      show(category, enabled);
     },
-    onError: (_error, _input, context) => {
-      if (context?.before) queryClient.setQueryData(key, context.before);
+    onError: (_error, { category, enabled }) => {
+      show(category, !enabled);
+      if (last()) void queryClient.invalidateQueries({ queryKey: key });
     },
-    onSuccess: (view) => queryClient.setQueryData(key, view),
+    onSuccess: async (view) => {
+      if (!last()) return;
+      await queryClient.cancelQueries({ queryKey: key });
+      queryClient.setQueryData(key, view);
+    },
   });
 }
 
@@ -181,25 +199,16 @@ async function moved(
     });
 }
 
-/** How many are 可用 again, as counted before and after. */
-const freed = (before: number | undefined, after: number | undefined) =>
-  before === undefined || after === undefined ? 0 : after - before;
-
-/** 取消预留: what was set aside for this is 可用 again; how many. */
+/** 取消预留: what was set aside for this is 可用 again. */
 export function useReleaseNotices() {
   const { user } = useIdentity();
   const post = usePut("POST");
   const queryClient = useQueryClient();
   const key = noticeKeys.settings(user?.id ?? "");
   return useMutation({
-    mutationFn: async (what: MiniReservedFor) => {
-      const before = queryClient.getQueryData<NoticeSettingsView>(key);
-      const view = await post<NoticeSettingsView>("me/notifications/release", {
-        for: what,
-      });
-      return { view, freed: freed(before?.mini?.free, view.mini?.free) };
-    },
-    onSuccess: ({ view }) => moved(queryClient, user?.id, key, view),
+    mutationFn: (what: MiniReservedFor) =>
+      post<NoticeSettingsView>("me/notifications/release", { for: what }),
+    onSuccess: (view) => moved(queryClient, user?.id, key, view),
   });
 }
 
@@ -231,18 +240,12 @@ export function useSetOpeningWatch(activityId: string) {
   const queryClient = useQueryClient();
   const key = noticeKeys.opening(activityId, user?.id ?? null);
   return useMutation({
-    mutationFn: async (watching: boolean) => {
-      const before = queryClient.getQueryData<OpeningWatchView>(key);
-      const view = await put<OpeningWatchView>(
+    mutationFn: (watching: boolean) =>
+      put<OpeningWatchView>(
         `activities/${encodeURIComponent(activityId)}/opening-watch`,
         { reserved: Number(watching) },
-      );
-      return {
-        view,
-        freed: freed(before?.openingWatch?.free, view.openingWatch?.free),
-      };
-    },
-    onSuccess: async ({ view }) => {
+      ),
+    onSuccess: async (view) => {
       await moved(queryClient, user?.id, key, view);
       // None to set aside: the way to add one.
       if (view.short) askForNotices({ activityId, reserved: 1 });
@@ -276,20 +279,17 @@ export function useSetSquareWatch() {
   const key = noticeKeys.square(user?.id ?? null);
   return useMutation({
     mutationFn: async (wanted: number | "more") => {
-      const before =
-        wanted === "more"
-          ? await get<SquareWatchView>("square/watch")
-          : queryClient.getQueryData<SquareWatchView>(key);
       const reserved =
-        wanted === "more" ? (before?.squareWatch?.reserved ?? 0) + 1 : wanted;
-      const view = await put<SquareWatchView>("square/watch", { reserved });
+        wanted === "more"
+          ? ((await get<SquareWatchView>("square/watch")).squareWatch
+              ?.reserved ?? 0) + 1
+          : wanted;
       return {
-        view,
+        ...(await put<SquareWatchView>("square/watch", { reserved })),
         reserved,
-        freed: freed(before?.squareWatch?.free, view.squareWatch?.free),
       };
     },
-    onSuccess: async ({ view, reserved }) => {
+    onSuccess: async ({ reserved, ...view }) => {
       await moved(queryClient, user?.id, key, view);
       // Too few to set aside: the way to add some.
       if (view.short) askForNotices({ activityId: null, reserved });

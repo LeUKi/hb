@@ -565,48 +565,50 @@ function noticeAdd(): MiniNoticeAdd | null {
   const title = sample?.read.activity.title ?? "周末红包";
   const kept = permits.filter(({ reservedFor }) => reservedFor === what).length;
   const missing = Math.max(0, Number(query.get("n") ?? 1) - kept);
-  const words = {
-    square: {
-      title: "红包广场有新红包时通知你",
-      lines: [
-        "有新红包开放时，社区会私信你，每个新红包用 1\u00a0条微通知。",
-        "按下面的按钮，社区会弹窗问你，同意一次就增加 1\u00a0条，30 天内有效。",
-      ],
-    },
-    opening: {
-      title: `“${title}”开放时通知你`,
-      lines: [
-        "红包一开放，社区就私信你，用 1\u00a0条微通知。",
-        "按下面的按钮，社区会弹窗问你，同意一次就增加 1\u00a0条，30 天内有效。",
-      ],
-    },
-  }[what] ?? {
+  const practice = query.has("practice");
+  const told =
+    what === "opening"
+      ? `“${title}”开放时，社区会私信你，用 1 条。`
+      : what === "square"
+        ? "红包广场有新红包时，社区会私信你，每个新红包用 1 条。"
+        : "你等的红包开放、红包广场有新红包、参加的开奖中奖时，社区会私信你，每次用 1 条。";
+  const none = (status: string, enough: string | null): MiniNoticeAdd => ({
     title: "增加微通知",
-    lines: ["每条微通知能让社区私信你一次，30 天内有效。"],
-  };
+    lines: [told],
+    status,
+    missing: 0,
+    enough,
+    ask: null,
+    practice,
+  });
   if (query.has("closed"))
-    return {
-      ...words,
-      status: "这个红包已经开放了，不用再通知。",
-      missing: 0,
-      enough: null,
-      ask: null,
-    };
+    return none(`“${title}”已经开放了，不用再等通知。`, null);
+  if (what === "opening" && kept)
+    return none("已预留 1 条", "预留好了，可以关掉这一页了。");
   return {
-    ...words,
-    status: missing ? `还差 ${missing} 条` : `已预留 ${kept} 条`,
+    title: "增加微通知",
+    lines: [
+      told,
+      "每条能让社区私信你一次，30 天内有效。",
+      practice
+        ? "这里是练习：点一次直接增加 1 条，社区不会弹窗，也不会真的私信你。"
+        : "点下面的按钮，社区会弹窗问你，同意一次增加 1 条。",
+    ],
+    status: [kept && `已预留 ${kept} 条`, missing && `还差 ${missing} 条`]
+      .filter(Boolean)
+      .join("，"),
     missing,
-    enough: "够了，可以关掉这个窗口，回到红包站。",
+    enough: missing ? null : "预留好了，可以关掉这一页了。",
     ask: {
       for: { kind: what } as MiniNoticeAsk["for"],
       template: "message",
-      reason: words.title,
-      title: words.title,
+      reason: "红包广场有新红包时通知你",
+      title: "",
       button: missing ? "增加 1 条" : "再加 1 条",
       done: "",
       on: false,
     },
-    practice: query.has("practice"),
+    practice,
   };
 }
 let losing = Number(query.get("lose") ?? 0);

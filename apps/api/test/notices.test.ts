@@ -1368,6 +1368,7 @@ describe("红包广场's 有新红包时通知我", () => {
       })
     ).json as NoticeSettingsView;
     expect(back.mini).toMatchObject({ ready: 2, free: 2, reserved: [] });
+    expect(back.released).toBe(2);
     expect(await read(who)).toEqual({
       squareWatch: { watching: false, reserved: 0, free: 2 },
       waiting: 0,
@@ -1493,7 +1494,11 @@ describe("红包广场's 有新红包时通知我", () => {
     expect(
       (await call("PUT", "/square/watch", before, { reserved: 1 })).status,
     ).toBe(409);
-    expect(await set(before, 0)).toEqual({ squareWatch: null, waiting: 0 });
+    expect(await set(before, 0)).toEqual({
+      squareWatch: null,
+      waiting: 0,
+      released: 0,
+    });
     expect(
       (await call("PUT", "/square/watch", other, { reserved: 1 })).status,
     ).toBe(409);
@@ -1622,6 +1627,7 @@ describe("开放时通知我 on a timed 红包", () => {
     // Off, it is back; and by /notifications the same.
     expect(await draft.set(viewer, 0)).toEqual({
       openingWatch: { ...none, free: 2, fit: 2 },
+      released: 1,
     });
     await draft.set(viewer);
     const page = (await call("GET", "/me/notifications", viewer))

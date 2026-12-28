@@ -59,15 +59,27 @@ test("私信通知：关掉“领到的奖励发放失败”后发给服务器�
     mini,
   });
   const sent: { category: string; enabled: boolean }[] = [];
-  await page.route("**/api/me/notifications**", (route) =>
-    route.fulfill({ json: view() }),
-  );
-  await page.route("**/api/me/notifications/*", (route) => {
+  let refused: string | undefined;
+  // What a read is told is what was so when it was asked.
+  let late = gate();
+  late.open();
+  await page.route("**/api/me/notifications**", async (route) => {
+    const json = view();
+    await late.passed;
+    // Given up on meanwhile: nobody to tell.
+    await route.fulfill({ json }).catch(() => {});
+  });
+  const save = gate();
+  await page.route("**/api/me/notifications/*", async (route) => {
     const category = new URL(route.request().url()).pathname
       .split("/")
       .at(-1) as NoticeCategory;
     const { enabled } = route.request().postDataJSON() as { enabled: boolean };
     sent.push({ category, enabled });
+    if (category === refused) {
+      await save.passed;
+      return route.fulfill({ status: 503, json: { error: {} } });
+    }
     switches[category] = enabled;
     return route.fulfill({ json: view() });
   });
@@ -76,8 +88,9 @@ test("私信通知：关掉“领到的奖励发放失败”后发给服务器�
   await page.route("**/api/me/notifications/release", async (route) => {
     released.push(route.request().postDataJSON());
     await answer.passed;
-    mini = { ...mini, free: 4, reserved: [opening] };
-    return route.fulfill({ json: view() });
+    // One of these was added in the 小程序 since the page counted.
+    mini = { ...mini, free: 5, reserved: [opening] };
+    return route.fulfill({ json: { ...view(), released: 2 } });
   });
   await openApp(page, "/notifications");
   const pool = page.locator("section", {
@@ -101,7 +114,7 @@ test("私信通知：关掉“领到的奖励发放失败”后发给服务器�
     ?.getByRole("button", { name: "取消预留" })
     .click({ force: true });
   answer.open();
-  await expect(fact("可用")).toHaveText("4 条");
+  await expect(fact("可用")).toHaveText("5 条");
   await expect(pool.getByRole("listitem")).toHaveCount(1);
   await expect(pool.getByText("已取消，2 条恢复可用")).toBeVisible();
   expect(released).toEqual([{ for: { kind: "square" } }]);
@@ -114,9 +127,31 @@ test("私信通知：关掉“领到的奖励发放失败”后发给服务器�
   await expect(failed).toHaveAccessibleDescription(
     /；或者系统未能把这份奖励转入你的🐟额；或者 Credit 站拒绝了这笔付款。$/,
   );
+  // This press is also what comes back from the small window: the switch as
+  // it was read before it does not show over what was saved.
+  late = gate();
+  const asked = page.waitForRequest("**/api/me/notifications");
+  await page.evaluate(() => window.dispatchEvent(new Event("focus")));
+  await asked;
   await failed.click();
   await expect(failed).toHaveAttribute("aria-checked", "false");
-  expect(sent).toEqual([{ category: "payout_failed", enabled: false }]);
+  await expect
+    .poll(() => sent)
+    .toEqual([{ category: "payout_failed", enabled: false }]);
+  late.open();
+  await page.waitForTimeout(300);
+  await expect(failed).toHaveAttribute("aria-checked", "false");
+  // Two at once: the one that was not saved goes back alone.
+  const other = claim.getByRole("switch").first();
+  await expect(other).toHaveAttribute("aria-checked", "true");
+  refused = "payout_failed";
+  await failed.click();
+  await other.click();
+  await expect(failed).toHaveAttribute("aria-checked", "true");
+  save.open();
+  await expect(failed).toHaveAttribute("aria-checked", "false");
+  await expect.poll(() => sent.length).toBe(3);
+  await expect(other).toHaveAttribute("aria-checked", "false");
 });
 
 test("红包广场：有新红包时通知我预留微通知，不够时引导去小程序增加，回来就设好", async ({
@@ -140,6 +175,7 @@ test("红包广场：有新红包时通知我预留微通知，不够时引导�
     );
   await page.route("**/api/square/watch", async (route) => {
     let short = 0;
+    let released: number | undefined;
     if (route.request().method() === "PUT") {
       await answer.passed;
       if (down) return route.fulfill({ status: 503, json: { error: {} } });
@@ -147,6 +183,7 @@ test("红包广场：有新红包时通知我预留微通知，不够时引导�
         .reserved;
       asked.push(wanted);
       short = Math.max(0, wanted - reserved - free);
+      if (!wanted) released = reserved;
       if (!short) {
         free -= wanted - reserved;
         reserved = wanted;
@@ -157,6 +194,7 @@ test("红包广场：有新红包时通知我预留微通知，不够时引导�
         squareWatch: { watching: reserved > 0, reserved, free },
         waiting: 3 + Number(reserved > 0),
         ...(short ? { short } : {}),
+        released,
       } satisfies SquareWatchView,
     });
   });
@@ -209,8 +247,11 @@ test("红包广场：有新红包时通知我预留微通知，不够时引导�
   down = true;
   await back();
   await expect(dialog.getByText("没有保存，请稍后再试。")).toBeVisible();
+  // The link that had the focus is gone; the keyboard is still in there.
+  const retry = dialog.getByRole("button", { name: "再试一次" });
+  await expect(retry).toBeFocused();
   down = false;
-  await dialog.getByRole("button", { name: "再试一次" }).click();
+  await retry.click();
   await expect(dialog).toBeHidden();
   await expect(page.getByText("已预留 2 条，每个新红包用 1 条")).toBeVisible();
   expect(asked).toEqual([1, 2, 2]);
@@ -244,8 +285,21 @@ test("红包广场：有新红包时通知我预留微通知，不够时引导�
   await expect(
     page.getByRole("button", { name: "有新红包时通知我" }),
   ).toBeVisible();
-  await expect(page.getByText("已取消，3 条恢复可用")).toBeVisible();
+  const said = page.getByText("已取消，3 条恢复可用");
+  await expect(said).toBeVisible();
   expect(asked).toEqual([1, 2, 2, 2, 3, 3, 0]);
+  // Set again in the 小程序: that word goes.
+  reserved = 1;
+  await back();
+  await expect(page.getByText("已预留 1 条，每个新红包用 1 条")).toBeVisible();
+  await expect(said).toBeHidden();
+  // And stays gone when a new 红包 uses that one.
+  reserved = 0;
+  await back();
+  await expect(
+    page.getByRole("button", { name: "有新红包时通知我" }),
+  ).toBeVisible();
+  await expect(said).toBeHidden();
 });
 
 test("社区小程序的设置：公告没填好会说明；别处刚改过时，没动过的跟着最新的，自己改的还在", async ({

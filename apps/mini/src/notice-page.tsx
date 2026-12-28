@@ -186,7 +186,7 @@ function Press({ sdk, target, ask, took, done }: PressProps) {
   );
 }
 
-/** On Stage: nobody is asked, and what is added is never sent. */
+/** On Stage: nobody is asked, and what is added is never sent, as `lines` say. */
 function Practise({ sdk, target, ask, took, done }: PressProps) {
   const [busy, setBusy] = useState(false);
   const [problem, setProblem] = useState<string | null>(null);
@@ -210,18 +210,13 @@ function Practise({ sdk, target, ask, took, done }: PressProps) {
     }
   };
   return (
-    <>
-      <AddButton
-        busy={busy}
-        label={addLabel(busy ? "keeping" : null, false, ask.button)}
-        problem={problem}
-        done={done}
-        onPress={() => void press()}
-      />
-      <p className="text-xs text-ink-3">
-        这是测试站，增加的是练习用的微通知：社区不会弹窗问你，也不会真的发私信。
-      </p>
-    </>
+    <AddButton
+      busy={busy}
+      label={addLabel(busy ? "keeping" : null, false, ask.button)}
+      problem={problem}
+      done={done}
+      onPress={() => void press()}
+    />
   );
 }
 
@@ -258,13 +253,14 @@ function AddButton({
   );
 }
 
-/** As tall as what most often comes: a title, two lines, how it stands. */
+/** As tall as what most often comes: a title, three lines, how it stands. */
 function Reading() {
   return (
     <div role="status" aria-label="正在读取" className="grid gap-5">
       <div className="grid gap-2">
         <span className="loading-sheen h-7 w-3/5 rounded-[7px] bg-fill-2" />
         <span className="loading-sheen h-5 w-full rounded-[5px] bg-fill" />
+        <span className="loading-sheen h-5 w-3/5 rounded-[5px] bg-fill" />
         <span className="loading-sheen h-5 w-4/5 rounded-[5px] bg-fill" />
       </div>
       <span className="loading-sheen h-18 rounded-[16px] bg-fill" />

@@ -10,6 +10,7 @@
 import {
   FORUM_ORIGIN,
   MINI_NOTICE_KINDS,
+  type MINI_NOTICE_PAGE,
   MINI_NOTICE_TEMPLATE,
   MINI_PERMIT_MAX,
   type MiniBoardEntry,
@@ -19,6 +20,7 @@ import {
   type MiniNoticeKind,
   type MiniNotices,
   type MiniPermitCount,
+  type MiniPermitFor,
   type MiniPermitInput,
   type MiniPool,
   type MiniReservedFor,
@@ -103,6 +105,12 @@ export function boardOf(
 export const LAPSING_MS = 86_400_000;
 
 /**
+ * A 微通知 set aside for an opening lasts this long past it: its notice is
+ * tried again for a while when the 社区 is busy.
+ */
+export const OPENING_ROOM_MS = 2 * 3_600_000;
+
+/**
  * One condition on `p`, for every count of someone's 微通知 (`?1` them, `?2`
  * now): not lapsed, not a free one about to, and not spent already
  * ("square:<红包>": on its way out).
@@ -111,8 +119,8 @@ const COUNTED = `p.user_id=?1 AND p.state='ready' AND p.expires_at>?2
   AND (p.reserved_for<>'any' OR p.expires_at>?2+${LAPSING_MS})
   AND substr(p.reserved_for,1,7)<>'square:'`;
 
-/** The 社区 found nothing wrong with it when it last had it. */
-const SOUND = `COALESCE(last_code IN ('NOTIFICATIONS_DISABLED','NOTIFICATIONS_UNAVAILABLE','HTTP_429'),1)`;
+/** The 社区 found nothing wrong with it when it last had it (meaning). */
+const SOUND = `COALESCE(last_code IN ('NOTIFICATIONS_DISABLED','NOTIFICATIONS_UNAVAILABLE') OR substr(last_code,1,5)='HTTP_',1)`;
 
 /** Someone's 微通知: in all, 可用, and when the first of them lapses. */
 export async function permitCount(
@@ -181,8 +189,9 @@ export async function setAside(
 
 /**
  * 预留: `count` of theirs set aside for this in all, the soonest to lapse
- * first (one the 社区 would not take, last), of those that last past `until`. All that are missing or none: one
- * statement counts and takes, so two at once never take one twice.
+ * first (one the 社区 would not take, last), of those that last past `until`.
+ * All that are missing or none: one statement counts and takes, so two at
+ * once never take one twice.
  */
 export const reservePermits = (
   env: ApiBindings,
@@ -201,18 +210,28 @@ export const reservePermits = (
      WHERE id IN (SELECT id FROM fit, need WHERE fit.turn<=need.n AND (SELECT COUNT(*) FROM fit)>=need.n)`,
   ).bind(userId, now, label, count, until);
 
-/** 取消预留: what was set aside for this is good for anything again. */
+/**
+ * 取消预留: what was set aside for this is good for anything again. Each
+ * answers whether it is 可用 as counted (not in its last day).
+ */
 export const releasePermits = (
   env: ApiBindings,
   userId: string,
   label: string,
 ) =>
   env.DB.prepare(
-    "UPDATE mini_permits SET reserved_for='any', updated_at=? WHERE user_id=? AND reserved_for=? AND state='ready'",
+    `UPDATE mini_permits SET reserved_for='any', updated_at=?1 WHERE user_id=?2 AND reserved_for=?3 AND state='ready'
+     RETURNING expires_at>?1+${LAPSING_MS} AS free`,
   ).bind(Date.now(), userId, label);
 
+/** How many are 可用 again, of what a batch that begins with it answered. */
+export const releasedOf = ([released]: D1Result[]) =>
+  (released?.results as { free: number }[] | undefined)?.filter(
+    ({ free }) => free,
+  ).length ?? 0;
+
 /** Whether one would tell this: set aside for it, or good for anything. */
-async function hasPermitFor(
+export async function hasPermitFor(
   env: ApiBindings,
   userId: string,
   label: string,
@@ -234,7 +253,33 @@ export const releaseDraw = (env: ApiBindings, activityId: string) =>
     .bind(Date.now(), `draw:${activityId}`)
     .run();
 
-type AskedActivity = {
+/** What the 社区 shows as it asks them, for each thing one is for. */
+export const askReasons = {
+  square: "红包广场有新红包时通知你",
+  any: "你等的红包开放、参加的开奖中奖时通知你",
+  opening: "这个红包开放时通知你",
+  draw: "这个红包开奖后，中奖了就告诉你",
+} satisfies Record<MiniPermitFor["kind"], string>;
+
+/** Whether they signed up for this 限时开奖, and hear of it (their switch). */
+export const drawStanding = (
+  env: ApiBindings,
+  activityId: string,
+  userId: string,
+) =>
+  env.DB.prepare(
+    `SELECT NOT EXISTS(SELECT 1 FROM notification_settings
+        WHERE user_id=?2 AND category='draw_won' AND enabled=0) AS told
+      FROM activity_registrations WHERE activity_id=?1 AND user_id=?2`,
+  )
+    .bind(activityId, userId)
+    .first<{ told: number }>();
+
+/** Neither out yet nor without one: a draw to wait for. */
+export const drawAhead = (state: string | null) =>
+  state !== null && state !== "completed" && state !== "empty";
+
+export type AskedActivity = {
   id: string;
   authorId: string;
   openedAt: number | null;
@@ -250,7 +295,8 @@ export async function miniNoticesOf(
   env: ApiBindings,
   settings: MiniSettings,
   userId: string | null,
-  place: MiniBoardPlace,
+  /** The page that adds them has its own words (mini-page.ts): no asks. */
+  place: MiniBoardPlace | typeof MINI_NOTICE_PAGE,
   activity: AskedActivity | null,
 ): Promise<MiniNotices> {
   const now = Date.now();
@@ -271,7 +317,7 @@ export async function miniNoticesOf(
     const kept = await reserved("square");
     say({
       for: { kind: "square" },
-      reason: "红包广场有新红包时通知你",
+      reason: askReasons.square,
       title: `红包广场有新红包时通知你${kept ? `（已预留 ${kept} 条）` : ""}`,
       button: "增加 1 条",
       done: "",
@@ -285,7 +331,7 @@ export async function miniNoticesOf(
   )
     say({
       for: { kind: "any" },
-      reason: "你等的红包开放、参加的开奖中奖时通知你",
+      reason: askReasons.any,
       title: `可用的微通知（${count.free} 条）`,
       button: "增加 1 条",
       done: "",
@@ -300,7 +346,7 @@ export async function miniNoticesOf(
     )
       say({
         for: { kind: "opening", id },
-        reason: "这个红包开放时通知你",
+        reason: askReasons.opening,
         title: "红包开放时通知你",
         button: "开放时通知我",
         done: "已预留 1 条微通知，开放时私信你",
@@ -309,21 +355,13 @@ export async function miniNoticesOf(
     if (
       settings.kinds.draw &&
       userId &&
-      activity.drawState !== null &&
-      activity.drawState !== "completed" &&
-      activity.drawState !== "empty" &&
-      (await env.DB.prepare(
-        // Not to one who turned 限时开奖中了 off on 红包站: it would not go.
-        `SELECT 1 FROM activity_registrations WHERE activity_id=?1 AND user_id=?2
-          AND NOT EXISTS(SELECT 1 FROM notification_settings
-            WHERE user_id=?2 AND category='draw_won' AND enabled=0)`,
-      )
-        .bind(id, userId)
-        .first())
+      drawAhead(activity.drawState) &&
+      // Not to one who turned 限时开奖中了 off on 红包站: it would not go.
+      (await drawStanding(env, id, userId))?.told
     )
       say({
         for: { kind: "draw", id },
-        reason: "这个红包开奖后，中奖了就告诉你",
+        reason: askReasons.draw,
         title: "中奖了就私信你",
         button: "中奖了告诉我",
         done: "中奖了会用微通知私信你",
@@ -341,7 +379,12 @@ const PERMIT_MS = 31 * 86_400_000;
 /**
  * The most one may keep, whatever for; of the free ones, MINI_PERMIT_MAX.
  */
-const MINI_PERMIT_LIMIT = 2 * MINI_PERMIT_MAX;
+export const MINI_PERMIT_LIMIT = 2 * MINI_PERMIT_MAX;
+/** Said when they have the most: in all, or of the free ones. */
+export const fullWords = (what: "all" | "free") =>
+  what === "all"
+    ? `最多有 ${MINI_PERMIT_LIMIT} 条微通知，用掉一些再增加。`
+    : `最多有 ${MINI_PERMIT_MAX} 条可用的微通知，用掉一些再增加。`;
 
 /**
  * Keeps what the 社区 gave the app when they agreed. The address must be
@@ -366,20 +409,56 @@ export async function keepPermit(
     throw new ActivityError(400, "INVALID_PERMIT", "还不支持这种通知。");
   if (input.expiresAt <= now)
     throw new ActivityError(400, "INVALID_PERMIT", "这次同意已经过期了。");
-  const reservedFor = miniPermitForKey(input.for);
+  await keep(
+    env,
+    userId,
+    input.for,
+    {
+      hash: await sha256Hex(input.token),
+      ciphertext: await encryptString(input.token, env, aad(userId)),
+      url: url.href,
+      expiresAt: Math.min(input.expiresAt, now + PERMIT_MS),
+    },
+    now,
+  );
+}
+
+/**
+ * One to practise with, on Stage alone (the caller sees to that): counted,
+ * set aside and spent like any other, but with no token there is nothing to
+ * send (postPermit: UNREADABLE).
+ */
+export const keepPractice = async (
+  env: ApiBindings,
+  userId: string,
+  what: MiniPermitFor,
+  now = Date.now(),
+) =>
+  keep(
+    env,
+    userId,
+    what,
+    {
+      hash: await sha256Hex(`practice:${crypto.randomUUID()}`),
+      ciphertext: "practice",
+      url: `${forumOriginOf(env)}/mini-app-api/practice`,
+      expiresAt: now + 30 * LAPSING_MS,
+    },
+    now,
+  );
+
+async function keep(
+  env: ApiBindings,
+  userId: string,
+  what: MiniPermitFor,
+  permit: { hash: string; ciphertext: string; url: string; expiresAt: number },
+  now: number,
+) {
   const { ready, free } = await permitCount(env, userId, now);
   if (ready >= MINI_PERMIT_LIMIT)
-    throw new ActivityError(
-      409,
-      "PERMITS_FULL",
-      `最多有 ${MINI_PERMIT_LIMIT} 条微通知，用掉一些再增加。`,
-    );
-  if (input.for.kind === "any" && free >= MINI_PERMIT_MAX)
-    throw new ActivityError(
-      409,
-      "PERMITS_FULL",
-      `最多有 ${MINI_PERMIT_MAX} 条可用的微通知，用掉一些再增加。`,
-    );
+    throw new ActivityError(409, "PERMITS_FULL", fullWords("all"));
+  if (what.kind === "any" && free >= MINI_PERMIT_MAX)
+    throw new ActivityError(409, "PERMITS_FULL", fullWords("free"));
   const statements: D1PreparedStatement[] = [
     env.DB.prepare(
       `INSERT INTO mini_permits (id,user_id,token_hash,token_ciphertext,delivery_url,template,reserved_for,state,created_at,expires_at,updated_at)
@@ -387,21 +466,20 @@ export async function keepPermit(
     ).bind(
       `mp_${crypto.randomUUID()}`,
       userId,
-      await sha256Hex(input.token),
-      await encryptString(input.token, env, aad(userId)),
-      url.href,
-      input.template,
-      reservedFor,
+      permit.hash,
+      permit.ciphertext,
+      permit.url,
+      MINI_NOTICE_TEMPLATE,
+      miniPermitForKey(what),
       now,
-      Math.min(input.expiresAt, now + PERMIT_MS),
+      permit.expiresAt,
       now,
     ),
   ];
   // The same wish the button on 红包站 writes: it makes the notice.
-  if (input.for.kind === "square")
-    statements.push(watchSquare(env, userId, now));
-  if (input.for.kind === "opening")
-    statements.push(watchOpening(env, userId, input.for.id.toLowerCase(), now));
+  if (what.kind === "square") statements.push(watchSquare(env, userId, now));
+  if (what.kind === "opening")
+    statements.push(watchOpening(env, userId, what.id.toLowerCase(), now));
   await env.DB.batch(statements);
 }
 
@@ -441,31 +519,41 @@ export async function spendSquare(
   now = Date.now(),
 ) {
   const ids = JSON.stringify(userIds);
-  const [spent, gone] = await env.DB.batch<{ user_id: string; mail?: number }>([
+  const kept = `p.reserved_for='square' AND p.expires_at>?2`;
+  const [spent, gone, left] = await env.DB.batch<{
+    user_id: string;
+    mail?: number;
+  }>([
     env.DB.prepare(
-      `UPDATE mini_permits SET reserved_for='square:'||?1, updated_at=?2 WHERE id IN (
+      `UPDATE mini_permits SET reserved_for='square:'||?3, updated_at=?4 WHERE id IN (
         SELECT id FROM (
           SELECT p.id, ROW_NUMBER() OVER (PARTITION BY p.user_id ORDER BY NOT ${SOUND}, p.expires_at, p.id) AS turn
-          FROM mini_permits p WHERE p.user_id IN (SELECT value FROM json_each(?3))
-            AND p.reserved_for='square' AND p.state='ready' AND p.expires_at>?4)
+          FROM mini_permits p WHERE p.user_id IN (SELECT value FROM json_each(?1)) AND ${kept} AND p.state='ready')
         WHERE turn=1) RETURNING user_id`,
-    ).bind(activityId, now, ids, now + TIME_TO_ASK_MS),
+    ).bind(ids, now + TIME_TO_ASK_MS, activityId, now),
+    // One on its way for the 红包 before may yet come back: still waiting.
     env.DB.prepare(
       `DELETE FROM square_watchers WHERE user_id IN (SELECT value FROM json_each(?1))
         AND (mail=1 OR NOT EXISTS(SELECT 1 FROM mini_permits p WHERE p.user_id=square_watchers.user_id
-          AND p.reserved_for='square' AND p.state IN ('ready','sending') AND p.expires_at>?2))
+          AND ${kept} AND p.state IN ('ready','sending')))
        RETURNING user_id, mail`,
     ).bind(ids, now + TIME_TO_ASK_MS),
+    env.DB.prepare(
+      `SELECT DISTINCT p.user_id FROM mini_permits p
+       WHERE p.user_id IN (SELECT value FROM json_each(?1)) AND ${kept} AND p.state='ready'`,
+    ).bind(ids, now + TIME_TO_ASK_MS),
   ]);
-  const left = new Map(gone?.results.map((row) => [row.user_id, row.mail]));
   const told = new Set(spent?.results.map((row) => row.user_id));
-  for (const [userId, mail] of left) if (mail) told.add(userId);
-  return [...told].map((userId) => ({
+  const more = new Set(left?.results.map((row) => row.user_id));
+  const byMail = new Set(
+    gone?.results.filter((row) => row.mail).map((row) => row.user_id),
+  );
+  return [...new Set([...told, ...byMail])].map((userId) => ({
     userId,
     /** By mail if need be. */
-    mail: left.get(userId) === 1,
-    /** Theirs is off now, until they ask again. */
-    last: left.has(userId),
+    mail: byMail.has(userId),
+    /** None is left for the next one, until they ask again. */
+    last: byMail.has(userId) || !more.has(userId),
   }));
 }
 
@@ -563,29 +651,16 @@ const LOST = "LOST_";
 export const SQUARE_USED_UP =
   "你为红包广场预留的微通知用完了，想继续收，请回红包广场再预留。";
 
-/**
- * The words as the template takes them, and how many are left after this
- * one: with the one it stands in for, if it does.
- */
-async function payloadOf(
-  env: ApiBindings,
-  mini: MiniText,
-  permit: Permit,
-  standsFor: Permit | undefined,
-) {
+/** The words as the template takes them, and how many are left after this one. */
+async function payloadOf(env: ApiBindings, mini: MiniText, permit: Permit) {
   const lines = [mini.text];
   if (!mini.permitId) {
     const now = Date.now();
-    const { ready } = await permitCount(env, permit.user_id, now);
-    const counted =
-      standsFor &&
-      (permit.reserved_for !== "any" ||
-        standsFor.expires_at > now + LAPSING_MS);
-    const left = ready + Number(Boolean(counted));
+    const left = (await permitCount(env, permit.user_id, now)).ready;
     // The one spent on this 红包 (spendSquare) was no good, and this takes the
     // last kept for the ones after it.
     if (
-      (standsFor ?? permit).reserved_for === "square" &&
+      permit.reserved_for === "square" &&
       !(await setAside(env, permit.user_id, "square", now, now)).reserved
     )
       lines.push(SQUARE_USED_UP);
@@ -625,39 +700,46 @@ export const TIME_TO_ASK_MS = 10 * 60_000;
 /** The tries of a notice that is never mailed take this long in all. */
 const ASKING_MS = 90 * 60_000;
 
+/** The one it goes before: its id, and what it is kept for in its place. */
+type Swapped = { id: string; label: string };
+/** A permit held for a notice, and the one it goes before, if it does. */
+type Taken = { permit: Permit; swapped: Swapped | null };
+
 /**
- * The permits to try next, held for this notice, soonest to lapse first. One
- * that fits it: kept for it, or good for anything, or, for a 红包 in the
- * 广场, kept for the ones after it; those the 社区 would not take before,
- * last. At first (`standIn`) the soonest to lapse of all they have goes
- * before it, whatever that was kept for: sent, the one that fits takes its
- * place there (spent), which so keeps as many; refused, that one is next.
+ * The permit to try next, held for this notice: one that fits it (kept for
+ * it, or good for anything, or, for a 红包 in the 广场, kept for the ones
+ * after it); those the 社区 would not take before, last. At first
+ * (`soonest`) the soonest to lapse of all they have goes instead, whatever
+ * that was kept for, and the two trade places in the same statement: each
+ * thing has as many kept for it at every moment.
  */
-async function takePermits(
+async function takePermit(
   env: ApiBindings,
   noticeId: string,
   userId: string,
   mini: MiniText,
   tried: string[],
-  standIn: boolean,
+  soonest: boolean,
   now: number,
-) {
+): Promise<Taken | null> {
   const own = mini.reservedFor ?? "any";
   const usable = `user_id=?1 AND state='ready' AND expires_at>?2
     AND id NOT IN (SELECT value FROM json_each(?3))`;
   const { results } = await env.DB.prepare(
-    `WITH fit AS (SELECT id AS fit_id, expires_at AS fit_until, ${SOUND} AS fit_sound
+    `WITH fit AS (SELECT id AS fit_id, reserved_for AS fit_label, expires_at AS fit_until, ${SOUND} AS fit_sound
         FROM mini_permits WHERE ${usable}
         AND (CASE WHEN ?4 IS NULL THEN reserved_for IN (?5,?6,'any') ELSE id=?4 END)
         ORDER BY reserved_for<>?5, NOT ${SOUND}, reserved_for<>'any', expires_at LIMIT 1),
-      stand AS (SELECT id FROM mini_permits, fit
+      soon AS (SELECT id AS soon_id, reserved_for AS soon_label FROM mini_permits, fit
         WHERE ?7 AND ${usable} AND expires_at<fit_until AND expires_at>?9+${ASKING_MS}
           AND substr(reserved_for,1,7)<>'square:'
           AND ${SOUND} AND (fit_sound OR reserved_for='any')
         ORDER BY expires_at LIMIT 1)
-     UPDATE mini_permits SET state='sending',notice_id=?8,updated_at=?9
-     WHERE id IN (SELECT fit_id FROM fit UNION ALL SELECT id FROM stand)
-     RETURNING ${PERMIT}`,
+     UPDATE mini_permits SET state=took.state,reserved_for=took.label,notice_id=?8,updated_at=?9
+     FROM (SELECT COALESCE(soon_id,fit_id) AS id, 'sending' AS state, fit_label AS label FROM fit LEFT JOIN soon
+       UNION ALL SELECT fit_id, 'ready', soon_label FROM fit JOIN soon) AS took
+     WHERE mini_permits.id=took.id
+     RETURNING ${PERMIT},mini_permits.state`,
   )
     .bind(
       userId,
@@ -666,44 +748,59 @@ async function takePermits(
       mini.permitId ?? null,
       own,
       own.startsWith("square:") ? "square" : own,
-      Number(standIn && !mini.permitId),
+      Number(soonest && !mini.permitId),
       noticeId,
       now,
     )
-    .all<Permit>();
-  return results.sort((one, other) => one.expires_at - other.expires_at);
+    .all<Permit & { state: string }>();
+  const permit = results.find((row) => row.state === "sending");
+  const other = results.find((row) => row.state === "ready");
+  return permit
+    ? {
+        permit,
+        swapped: other ? { id: other.id, label: other.reserved_for } : null,
+      }
+    : null;
 }
 
-/** Those held for this notice and not sent are as they were. */
-const letGo = (env: ApiBindings, noticeId: string) =>
+/**
+ * It did not go: the two trade back, and the one it went before is next, now
+ * or in a later try. Used meanwhile for what it stood in for, another kept
+ * for that goes in its place; called off, there is nothing to trade.
+ */
+const tradeBack = (env: ApiBindings, permit: Permit, swapped: Swapped) =>
   env.DB.prepare(
-    `UPDATE mini_permits SET state='ready',params=NULL,notice_id=NULL,updated_at=?
-     WHERE notice_id=? AND state='sending'`,
-  )
-    .bind(Date.now(), noticeId)
-    .run();
+    `UPDATE mini_permits SET reserved_for=back.label,updated_at=?6,
+       notice_id=CASE id WHEN ?1 THEN notice_id END
+     FROM (WITH other AS (SELECT id AS other_id FROM mini_permits
+         WHERE user_id=?5 AND state='ready' AND reserved_for=?2 AND expires_at>?6
+           AND EXISTS(SELECT 1 FROM mini_permits WHERE id=?1 AND state='sending')
+         ORDER BY id<>?3, NOT ${SOUND}, expires_at LIMIT 1)
+       SELECT ?1 AS back_id, ?2 AS label FROM other UNION ALL SELECT other_id, ?4 FROM other) AS back
+     WHERE id=back_id`,
+  ).bind(
+    permit.id,
+    swapped.label,
+    swapped.id,
+    permit.reserved_for,
+    permit.user_id,
+    Date.now(),
+  );
 
-/** This one went, or may have: the one it stood in for takes its place. */
-const spent = (env: ApiBindings, noticeId: string, permitId: string) =>
-  env.DB.prepare(
-    `UPDATE mini_permits SET state='ready',notice_id=NULL,updated_at=?1,
-      reserved_for=(SELECT reserved_for FROM mini_permits WHERE id=?3)
-     WHERE notice_id=?2 AND state='sending' AND id<>?3`,
-  ).bind(Date.now(), noticeId, permitId);
-
-/** This one is no good: what it was kept for has a free one instead. */
-const passOn = (env: ApiBindings, permit: Permit) =>
+/** It is no good at all: what it was kept for has a free one instead. */
+const passOn = (env: ApiBindings, permit: Permit, swapped: Swapped) =>
   env.DB.prepare(
     `UPDATE mini_permits SET reserved_for=?2,updated_at=?4
      WHERE id=(SELECT id FROM mini_permits WHERE user_id=?1 AND state='ready' AND reserved_for='any'
-       AND expires_at>?3 AND ${SOUND} ORDER BY expires_at LIMIT 1)
-       AND EXISTS(SELECT 1 FROM mini_permits WHERE id=?5 AND state='sending')`,
+       AND id<>?6 AND expires_at>?3 AND ${SOUND} ORDER BY expires_at LIMIT 1)
+       AND EXISTS(SELECT 1 FROM mini_permits WHERE id=?5 AND state='sending' AND reserved_for=?2)`,
   ).bind(
     permit.user_id,
-    permit.reserved_for,
+    swapped.label,
     permit.expires_at,
     Date.now(),
     permit.id,
+    swapped.id,
   );
 
 export type MiniOutcome =
@@ -735,49 +832,63 @@ export async function sendByMini(
 ): Promise<MiniOutcome> {
   const { id, userId, mini } = notice;
   let answer: MiniAnswer | null = null;
-  // Held by an earlier try: those first, the one posted before the one it
-  // stands in for. Taken by the 社区 in a run that stopped before it wrote
-  // the notice down: done. Given up on without knowing: the mail's from then
-  // on, never another permit's.
-  const { results: earlier } = await env.DB.prepare(
+  // Held by an earlier try: that one first. Taken by the 社区 in a run that
+  // stopped before it wrote the notice down: done. Given up on without
+  // knowing: the mail's from then on, never another permit's.
+  const earlier = await env.DB.prepare(
     `SELECT ${PERMIT},state FROM mini_permits WHERE notice_id=?1
         AND (state IN ('sending','used') OR (state='dead' AND substr(last_code,1,${LOST.length})='${LOST}'))
-      ORDER BY CASE state WHEN 'used' THEN 0 WHEN 'dead' THEN 1 ELSE 2 END, params IS NULL, expires_at`,
+      ORDER BY CASE state WHEN 'used' THEN 0 WHEN 'dead' THEN 1 ELSE 2 END LIMIT 1`,
   )
     .bind(id)
-    .all<Permit & { state: string }>();
-  const first = earlier[0];
-  if (first?.state === "used")
+    .first<Permit & { state: string }>();
+  if (earlier?.state === "used")
     return { sent: true, answer: { status: 202, code: null } };
-  if (first?.state === "dead") return { sent: false, answer: null };
+  if (earlier?.state === "dead") return { sent: false, answer: null };
   // Posted, and never heard what of it: only this can already have gone.
-  const mayHaveGone = Boolean(first?.params) && first?.last_code === null;
+  const mayHaveGone = Boolean(earlier?.params) && earlier?.last_code === null;
+  // Held and never posted: the one it goes before is marked with the notice.
+  const before =
+    earlier && !mayHaveGone
+      ? await env.DB.prepare(
+          `SELECT id,reserved_for AS label FROM mini_permits
+           WHERE notice_id=? AND state='ready' ORDER BY updated_at DESC LIMIT 1`,
+        )
+          .bind(id)
+          .first<Swapped>()
+      : null;
   if (notice.heldOnly && !mayHaveGone) {
-    if (first) await letGo(env, id);
+    if (earlier)
+      await settle(
+        env,
+        earlier.id,
+        "ready",
+        earlier.last_code,
+        ...(before ? [tradeBack(env, earlier, before)] : []),
+      );
     return { sent: false, answer: null };
   }
-  let held: Permit[] = earlier;
+  let taken: Taken | null = earlier && { permit: earlier, swapped: before };
   const tried: string[] = [];
   while (tried.length < TRIES) {
-    if (!held.length)
-      held = await takePermits(
-        env,
-        id,
-        userId,
-        mini,
-        tried,
-        !tried.length,
-        Date.now(),
-      );
-    const permit = held.shift();
-    if (!permit) break;
+    taken ??= await takePermit(
+      env,
+      id,
+      userId,
+      mini,
+      tried,
+      !tried.length,
+      Date.now(),
+    );
+    if (!taken) break;
+    const { permit, swapped } = taken;
+    taken = null;
     // Only the first may be one an earlier try posted without an answer.
     const gone = mayHaveGone && !tried.length;
     tried.push(permit.id);
     // Written first: asked again, it must be the same words, and until the
     // answer is written too, it may have gone.
-    const payload =
-      permit.params ?? (await payloadOf(env, mini, permit, held[0]));
+    const payload = permit.params ?? (await payloadOf(env, mini, permit));
     if (!gone)
       await env.DB.prepare(
         "UPDATE mini_permits SET params=?,last_code=NULL WHERE id=?",
@@ -788,7 +899,7 @@ export async function sendByMini(
     const means = meaning(answer);
     const code = answer.code ?? `HTTP_${answer.status}`;
     if (means === "taken") {
-      await settle(env, permit.id, "used", null, spent(env, id, permit.id));
+      await settle(env, permit.id, "used", null);
       return { sent: true, answer };
     }
     console.warn("notice.mini_refused", { id, status: answer.status, code });
@@ -803,30 +914,26 @@ export async function sendByMini(
         permit.id,
         sent ? "used" : "dead",
         sent ? code : `${LOST}${code}`,
-        spent(env, id, permit.id),
       );
       return { sent, answer };
     }
     if (gone || means === "lost") {
       // Whatever it says now, an earlier post of it may have gone.
-      const over = spent(env, id, permit.id);
-      if (notice.last)
-        await settle(env, permit.id, "dead", `${LOST}${code}`, over);
-      else await over.run();
-      return notice.last ? { sent: false, answer } : { again: true, answer };
+      if (!notice.last) return { again: true, answer };
+      await settle(env, permit.id, "dead", `${LOST}${code}`);
+      return { sent: false, answer };
     }
-    if (means === "bad") {
-      const over =
-        held.length && permit.reserved_for !== "any"
-          ? [passOn(env, permit)]
-          : [];
-      await settle(env, permit.id, "dead", code, ...over);
-      continue;
-    }
-    await settle(env, permit.id, "ready", code);
-    if (means === "odd") continue;
+    const back = swapped ? [tradeBack(env, permit, swapped)] : [];
+    if (swapped && means === "bad") back.push(passOn(env, permit, swapped));
+    await settle(
+      env,
+      permit.id,
+      means === "bad" ? "dead" : "ready",
+      code,
+      ...back,
+    );
+    if (means === "bad" || means === "odd") continue;
     // Busy, or turned off: no other would go now. A later try takes anew.
-    await letGo(env, id);
     return means === "busy" && !notice.last
       ? { again: true, answer }
       : { sent: false, answer };
@@ -851,8 +958,9 @@ export async function endSquareWaits(env: ApiBindings, now: number) {
   if (!sweepNow(now)) return [];
   const { noticesOn, kinds } = await readMiniSettings(env);
   if (!noticesOn || !kinds.square) return [];
-  const lasting = `EXISTS(SELECT 1 FROM mini_permits l WHERE l.user_id=w.user_id
-    AND l.reserved_for='square' AND l.state='ready' AND l.expires_at>?1+${LAPSING_MS})`;
+  // One on its way may yet come back: seen to at the next turn.
+  const lasting = `EXISTS(SELECT 1 FROM mini_permits l WHERE l.user_id=w.user_id AND l.reserved_for='square'
+    AND (l.state='sending' OR l.state='ready' AND l.expires_at>?1+${LAPSING_MS}))`;
   const [, spent] = await env.DB.batch<{ id: string; user_id: string }>([
     env.DB.prepare(
       `UPDATE mini_permits SET reserved_for=swap.label,updated_at=?1 FROM (
@@ -949,11 +1057,12 @@ export async function sweepPermits(env: ApiBindings, now: number) {
     env.DB.prepare(
       `DELETE FROM opening_watchers WHERE mail=0 AND NOT EXISTS(SELECT 1 FROM mini_permits p
         WHERE p.user_id=opening_watchers.user_id AND p.reserved_for='opening:'||opening_watchers.activity_id
-          AND p.state IN ('ready','sending') AND p.expires_at>?)`,
+          AND p.state='ready' AND p.expires_at>?)`,
     ).bind(now),
     env.DB.prepare(
       `DELETE FROM square_watchers WHERE mail=0 AND NOT EXISTS(SELECT 1 FROM mini_permits p
-        WHERE p.user_id=square_watchers.user_id AND p.reserved_for='square' AND p.state IN ('ready','sending') AND p.expires_at>?)`,
+        WHERE p.user_id=square_watchers.user_id AND p.reserved_for='square'
+          AND p.state IN ('ready','sending') AND p.expires_at>?)`,
     ).bind(now),
   ]);
 }
