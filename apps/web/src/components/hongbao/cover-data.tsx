@@ -291,12 +291,15 @@ export function CoverData({
   onOpenRoster,
   motions,
   raise,
+  aside,
 }: {
   activity: HongbaoActivity;
   view: PublicView;
   roster: Roster;
   onOpenRoster: () => void;
   motions: CoverMotion;
+  /** Two 页面操作 hang down beside the small cover's line: it wraps clear of them. */
+  aside?: boolean;
   /** 加注 (docs/raise-design.md §3.1): the 红包 page's alone. */
   raise?: CoverRaise;
 }) {
@@ -315,7 +318,10 @@ export function CoverData({
       className={cn(
         "relative flex w-full",
         small
-          ? "flex-wrap items-center justify-center gap-x-6 gap-y-1 px-4"
+          ? cn(
+              "flex-wrap items-center justify-center gap-x-6 gap-y-1",
+              aside ? "px-13" : "px-4",
+            )
           : "flex-col items-center gap-3 @wide/window:gap-4",
       )}
       data-hb-part="stats"

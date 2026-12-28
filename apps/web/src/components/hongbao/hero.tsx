@@ -28,6 +28,7 @@ import { isApple } from "../../lib/platform";
 import { amountText, minorOf } from "../../lib/units";
 import { useCooldownSeconds } from "../omnibox/cooldown";
 import { omniboxElements } from "../omnibox/elements";
+import { useAttachedPageOpener } from "../shell/attached-page-state";
 import { MORPH_MS } from "../shell/layout-morph";
 import { useWindowInfo } from "../shell/window-info";
 import { Button } from "../ui/button";
@@ -435,6 +436,8 @@ export function HongbaoHero({
   fromRed?: boolean;
 }) {
   const { phase, mine, fresh, reveal, reduced } = hongbao;
+  const { compact } = useWindowInfo();
+  const { available: paged } = useAttachedPageOpener();
   const opened = phase === "open";
   // What there is to open: their own press, or a draw's result arriving on
   // the open page, the gold without the seal. One who signed up here and
@@ -601,6 +604,7 @@ export function HongbaoHero({
               onOpenRoster={hongbao.openRoster}
               motions={motions}
               raise={raise}
+              aside={compact && paged}
             />
           </div>
           <span

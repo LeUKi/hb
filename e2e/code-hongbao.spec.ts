@@ -2359,6 +2359,54 @@ test.describe("代码判定红包", () => {
       .toBeCloseTo(boxBox.y - 32, 0);
   });
 
+  test("红包皮收起后，一行数据让开右边的分享和附带网页", async ({ page }) => {
+    await mockSession(page, viewer);
+    const state = await mockCodeHongbao(page);
+    settleAtEnd(state);
+    state.activity = {
+      ...state.activity,
+      page: { url: "https://game.example.com/", host: "game.example.com" },
+    };
+    state.judge = { ...state.judge, endedByCode: true, code: judgeCode, seed };
+    for (const width of [460, 390]) {
+      await page.setViewportSize({ width, height: 860 });
+      await openApp(page, path);
+      await page
+        .locator(".view-scroll")
+        .first()
+        .evaluate((element) => {
+          element.scrollTop = 300;
+        });
+      await expect(page.locator('[data-cover="small"]')).toBeVisible();
+      const button = page.locator("#page-button");
+      await expect(button).toBeVisible();
+      // Each figure, once the cover has folded, ends before the buttons
+      // or stands under them.
+      await expect
+        .poll(async () => {
+          const beside = await button.boundingBox();
+          const cells = await page
+            .locator("[data-hb-part=stats] dd")
+            .evaluateAll((all) =>
+              all.map((one) => {
+                const { right, top, bottom } = one.getBoundingClientRect();
+                return { right, top, bottom };
+              }),
+            );
+          if (!beside || cells.length === 0) return "";
+          return cells.every(
+            ({ right, top, bottom }) =>
+              right <= beside.x ||
+              top >= beside.y + beside.height ||
+              bottom <= beside.y - 44,
+          )
+            ? "clear"
+            : JSON.stringify({ beside, cells });
+        })
+        .toBe("clear");
+    }
+  });
+
   test("站长停用：状态写已停用，印章下面写红包已被站长停用", async ({
     page,
   }) => {
