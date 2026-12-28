@@ -9,7 +9,11 @@ export function WatchResult({
   on = false,
   now,
 }: {
-  save: { isError: boolean; data?: { released?: number }; reset: () => void };
+  save: {
+    isError: boolean;
+    data?: { released?: number; short?: number };
+    reset: () => void;
+  };
   /** It called the wait off: how many 微通知 are 可用 again. */
   off: boolean;
   /** They wait again, set in the 小程序 or another tab: that is over. */

@@ -16,7 +16,9 @@ import { haptic } from "../../lib/haptics";
 import type { HongbaoActivity } from "../../lib/hongbao";
 import { ease, useReducedMotionPref } from "../../lib/motion";
 import {
+  useJudgeNotices,
   useOpeningWatch,
+  useSetJudgeNotice,
   useSetOpeningWatch,
   watchWords,
 } from "../../lib/notices";
@@ -133,6 +135,57 @@ function OpeningWatch({ activityId }: { activityId: string }) {
   );
 }
 
+/**
+ * 判定器微通知 (docs/judge-wake-design.md §4): someone judged here with none
+ * left set aside is not told of its next time, and may set one aside.
+ */
+function JudgeWatch({
+  activityId,
+  wakeAt,
+}: {
+  activityId: string;
+  wakeAt: string;
+}) {
+  // Read again on coming back: its last one may have called them here.
+  const { data, refetch } = useJudgeNotices(activityId, true, "back");
+  const save = useSetJudgeNotice(activityId);
+  const next = data?.next;
+  const on = Boolean(next?.reserved);
+  const read = useRef(refetch);
+  read.current = refetch;
+  // biome-ignore lint/correctness/useExhaustiveDependencies: each time that comes takes one.
+  useEffect(() => {
+    void read.current();
+  }, [wakeAt]);
+  return (
+    <Reveal show={next !== undefined && (!on || save.isSuccess)}>
+      <div
+        className="flex flex-col items-center gap-1"
+        data-hb-part="judge-watch"
+      >
+        <p className="flex items-center gap-1.5 text-sm text-ink-2">
+          {on && (
+            <BellRing aria-hidden="true" className="size-4 text-gold-ink" />
+          )}
+          {on ? watchWords.judgeOn : watchWords.judgeNone}
+        </p>
+        {!on && (
+          <Button
+            size="sm"
+            variant="quiet"
+            aria-disabled={save.isPending || undefined}
+            onClick={() => !save.isPending && save.mutate()}
+          >
+            <Bell aria-hidden="true" />
+            {save.isPending ? watchWords.saving : watchWords.judgeOne}
+          </Button>
+        )}
+        <WatchResult save={save} off={false} now={on} />
+      </div>
+    </Reveal>
+  );
+}
+
 /** Under the closed 红包: what the seal will do, and any result message. */
 function ActionHint({
   activity,
@@ -231,6 +284,13 @@ function ActionHint({
           </div>
         )}
       </Reveal>
+      {standing &&
+        !standing.settled &&
+        activity.judge?.wakeAt !== undefined &&
+        !embedded &&
+        phase === "closed" && (
+          <JudgeWatch activityId={activity.id} wakeAt={activity.judge.wakeAt} />
+        )}
       {/* 定时开放 (scheduled-opening §6): how long until it opens. */}
       {hongbao.draft &&
         !hongbao.author &&

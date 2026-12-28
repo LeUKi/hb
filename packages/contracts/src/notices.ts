@@ -246,10 +246,21 @@ export type SquareWatchView = {
  * submission, counted now, and all their 可用 (`free`, those that lapse too
  * soon among them). Null when it asks none of them: signed out, judged here
  * already, over, or 微通知 or this kind is off.
+ *
+ * `next`: judged here already and not settled, with a time still to come at
+ * which it tells people. How many are set aside for it (with none they will
+ * not be told), all their 可用, and how many of those last until then.
  */
 export type JudgeNoticesView = {
   judgeNotices: (JudgeNoticesNeeded & { free: number }) | null;
+  next?: { reserved: number; free: number; fit: number };
+  /** Asked for and not set aside: this many 微通知 are missing. */
+  short?: number;
 };
+/** PUT /api/activities/:id/judge-notices: one for its next time (`next`). */
+export const judgeNoticesInputSchema = z.strictObject({
+  reserved: z.literal(1),
+});
 
 /**
  * PUT /api/square/watch: at least this many 微通知 set aside, or 0 to call

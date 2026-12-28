@@ -8,7 +8,9 @@ import { ArrowUpRight } from "lucide-react";
 import { type ReactNode, useEffect, useRef } from "react";
 import { noticeShortAtom } from "../../lib/notice-short";
 import {
+  useJudgeNotices,
   useOpeningWatch,
+  useSetJudgeNotice,
   useSetOpeningWatch,
   useSetSquareWatch,
   useSquareWatch,
@@ -89,28 +91,36 @@ export function NoticeShortDialog() {
   if (short) last.current = short;
   const activityId = (short ?? last.current)?.activityId ?? null;
   const wanted = (short ?? last.current)?.reserved ?? 1;
-  const square = useSquareWatch(
-    short !== null && activityId === null,
-    "beside",
-  );
-  const opening = useOpeningWatch(
-    activityId ?? "",
-    short !== null && activityId !== null,
-    "beside",
-  );
+  const kind =
+    activityId === null
+      ? "square"
+      : (short ?? last.current)?.judge
+        ? "judge"
+        : "opening";
+  const on = (which: typeof kind) => short !== null && kind === which;
+  const square = useSquareWatch(on("square"), "beside");
+  const opening = useOpeningWatch(activityId ?? "", on("opening"), "beside");
+  const judge = useJudgeNotices(activityId ?? "", on("judge"));
   const saveSquare = useSetSquareWatch();
   const saveOpening = useSetOpeningWatch(activityId ?? "");
-  const save = activityId === null ? saveSquare : saveOpening;
-  const set = () =>
-    activityId === null ? saveSquare.mutate(wanted) : saveOpening.mutate(true);
-  const mine =
-    activityId === null ? square.data?.squareWatch : opening.data?.openingWatch;
-  // It opened meanwhile, or 微通知 was turned off: nothing to set.
+  const saveJudge = useSetJudgeNotice(activityId ?? "");
+  const save = { square: saveSquare, opening: saveOpening, judge: saveJudge }[
+    kind
+  ];
+  const set = {
+    square: () => saveSquare.mutate(wanted),
+    opening: () => saveOpening.mutate(true),
+    judge: () => saveJudge.mutate(),
+  }[kind];
+  const mine = {
+    square: square.data?.squareWatch,
+    opening: opening.data?.openingWatch,
+    judge: judge.data && (judge.data.next ?? null),
+  }[kind];
+  // It opened, or its last time came, meanwhile, or 微通知 was turned off:
+  // nothing to set.
   const gone = mine === null;
-  const usable =
-    (activityId === null
-      ? square.data?.squareWatch?.free
-      : opening.data?.openingWatch?.fit) ?? 0;
+  const usable = (mine && ("fit" in mine ? mine.fit : mine.free)) ?? 0;
   const missing = wanted - (mine?.reserved ?? 0) - usable;
   const done = (mine?.reserved ?? 0) >= wanted;
   // The count said, kept as it was while what was added is set aside.
@@ -135,9 +145,11 @@ export function NoticeShortDialog() {
       busy={isPending}
       title={`还差 ${formatCount(said.current)} 条微通知`}
       text={
-        activityId === null
-          ? "红包广场有新红包时，社区会私信你，每个新红包用 1\u00a0条。"
-          : "这个红包开放时，社区会私信你，用 1\u00a0条。"
+        {
+          square: "红包广场有新红包时，社区会私信你，每个新红包用 1\u00a0条。",
+          opening: "这个红包开放时，社区会私信你，用 1\u00a0条。",
+          judge: "下次到点时，社区会私信你，用 1\u00a0条。",
+        }[kind]
       }
       error={isError ? watchWords.failed : null}
       actions={
@@ -160,9 +172,7 @@ export function NoticeShortDialog() {
           ) : (
             <AddNoticesLink
               what={
-                activityId === null
-                  ? { kind: "square" }
-                  : { kind: "opening", id: activityId }
+                kind === "square" ? { kind } : { kind, id: activityId ?? "" }
               }
               count={wanted}
             >
@@ -175,8 +185,9 @@ export function NoticeShortDialog() {
       <AddNoticesSteps then="加好以后，这里会自动预留。">
         {mine && mine.free > usable && (
           <p>
-            你可用的 {formatCount(mine.free)}{" "}
-            条在红包开放前就会过期，这次用不上。
+            你可用的 {formatCount(mine.free)} 条在
+            {kind === "judge" ? "下次到点" : "红包开放"}
+            前就会过期，这次用不上。
           </p>
         )}
       </AddNoticesSteps>

@@ -312,6 +312,27 @@ async function run(
   return posts;
 }
 
+/** The mini app's page that adds them, as it shows for `query`. */
+async function addPage(person: Actor, query: string) {
+  const url = new URL(`/api/mini/extras?place=notice&${query}`, origin);
+  const token = await mini.token(url.pathname, {
+    sub: person.externalId,
+    version: "0.5.0",
+    query_keys: [...url.searchParams.keys()],
+  });
+  const answer = await app.request(
+    url.href,
+    {
+      headers: {
+        Origin: "https://linux.do",
+        Authorization: `Bearer ${token}`,
+      },
+    },
+    bindings,
+  );
+  return ((await answer.json()) as MiniExtras).add;
+}
+
 describe("what a 红包 asks a newcomer to set aside", () => {
   it("turns down a submission that agrees to none or has too few, says how many beside the error, and writes nothing", async () => {
     const id = await open(4);
@@ -502,27 +523,8 @@ describe("what a 红包 asks a newcomer to set aside", () => {
     const person = await actor();
     await fill(person.id, "any", 1);
     await fill(person.id, "any", 2, { days: 2 });
-    const page = async (query: string) => {
-      const url = new URL(`/api/mini/extras?place=notice&${query}`, origin);
-      const token = await mini.token(url.pathname, {
-        sub: person.externalId,
-        version: "0.5.0",
-        query_keys: [...url.searchParams.keys()],
-      });
-      const answer = await app.request(
-        url.href,
-        {
-          headers: {
-            Origin: "https://linux.do",
-            Authorization: `Bearer ${token}`,
-          },
-        },
-        bindings,
-      );
-      return ((await answer.json()) as MiniExtras).add;
-    };
     // `n` in the address is only what the page that opened it reckoned.
-    const add = await page(`for=judge&id=${id}&n=9`);
+    const add = await addPage(person, `for=judge&id=${id}&n=9`);
     expect(add).toMatchObject({
       missing: 2,
       ask: {
@@ -538,17 +540,18 @@ describe("what a 红包 asks a newcomer to set aside", () => {
       "你可用的 3 条里有 2 条不到 7 天就会过期，这次用不上。",
     );
     await fill(person.id, "any", 2);
-    expect(JSON.stringify(await page(`for=judge&id=${id}&n=9`))).toContain(
-      "够了，回红包站就能提交。",
-    );
+    expect(
+      JSON.stringify(await addPage(person, `for=judge&id=${id}&n=9`)),
+    ).toContain("够了，回红包站就能提交。");
     await joined(id, [person]);
-    expect(JSON.stringify(await page(`for=judge&id=${id}`))).toContain(
-      "你已经参加了，不用再预留。",
-    );
+    // Judged, and no time of its to come.
+    expect(
+      JSON.stringify(await addPage(person, `for=judge&id=${id}`)),
+    ).toContain("“三国杀”不会再通知你了，不用再预留。");
     await switches(true, ["judge"]);
-    expect(JSON.stringify(await page(`for=judge&id=${id}`))).toContain(
-      "判定器的通知现在没有开放。",
-    );
+    expect(
+      JSON.stringify(await addPage(person, `for=judge&id=${id}`)),
+    ).toContain("判定器的通知现在没有开放。");
   });
 });
 
@@ -921,6 +924,119 @@ describe("微通知 kept for a 判定器", () => {
     );
     expect(response.status).toBe(200);
     expect(await kept(person.id)).toEqual({ any: 2 });
+  });
+});
+
+describe("someone judged here with none left set aside", () => {
+  const put = async (id: string, person: Actor, body: unknown) => {
+    const response = await app.request(
+      `${origin}/api/activities/${id}/judge-notices`,
+      {
+        method: "PUT",
+        headers: {
+          Origin: origin,
+          Cookie: person.cookie,
+          "X-CSRF-Token": person.csrf,
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify(body),
+      },
+      bindings,
+    );
+    return {
+      status: response.status,
+      body: (await response.json()) as JudgeNoticesView,
+    };
+  };
+  const view = (id: string, person?: Actor) =>
+    ask<JudgeNoticesView>(`/activities/${id}/judge-notices`, person);
+  /** Its next time to come, `hours` from now. */
+  const next = (id: string, n: number, hours = 1) =>
+    env.DB.prepare(
+      "INSERT INTO judge_wakes (activity_id,n,due_at,created_at) VALUES (?,?,?,?)",
+    )
+      .bind(id, n, Date.now() + hours * 3_600_000, Date.now())
+      .run();
+
+  it("sees how it stands with the next time, and sets one aside for it", async () => {
+    const id = await open(2, {
+      deadline: { mode: "duration", value: 3, unit: "days" },
+    });
+    const [person, stranger] = [await actor(), await actor()];
+    await joined(id, [person]);
+    // No time to come: nothing to be told of.
+    expect(await view(id, person)).toEqual({ judgeNotices: null });
+    expect((await put(id, person, { reserved: 1 })).status).toBe(409);
+    await next(id, 1, 48);
+    const none = {
+      judgeNotices: null,
+      next: { reserved: 0, free: 0, fit: 0 },
+    };
+    expect(await view(id, person)).toEqual(none);
+    expect(await put(id, person, { reserved: 1 })).toEqual({
+      status: 200,
+      body: { ...none, short: 1 },
+    });
+    // One that lapses before that time will not do, and is left alone.
+    await fill(person.id, "any", 1, { days: 1.05 });
+    expect((await put(id, person, { reserved: 1 })).body).toEqual({
+      judgeNotices: null,
+      next: { reserved: 0, free: 1, fit: 0 },
+      short: 1,
+    });
+    // Less than 7 days left is enough: only that time is to come.
+    await fill(person.id, "any", 2, { days: 3 });
+    expect((await put(id, person, { reserved: 1 })).body).toEqual({
+      judgeNotices: null,
+      next: { reserved: 1, free: 2, fit: 1 },
+    });
+    // Pressed twice, one all the same.
+    await put(id, person, { reserved: 1 });
+    expect(await kept(person.id)).toEqual({ any: 2, [`judge:${id}`]: 1 });
+    expect((await put(id, person, { reserved: 2 })).status).toBe(400);
+    // Whoever has not submitted is asked for all of them, then.
+    expect(await view(id, stranger)).toMatchObject({
+      judgeNotices: { need: 2, usable: 0, missing: 2 },
+    });
+    expect((await put(id, stranger, { reserved: 1 })).status).toBe(409);
+    expect(await view(id)).toEqual({ judgeNotices: null });
+  });
+
+  it("is told so only where a time to come tells them something: not settled, and told before or newcomers asked", async () => {
+    const id = await open(0);
+    const [told, untold, done] = [await actor(), await actor(), await actor()];
+    await joined(id, [told, untold, done]);
+    await wake(id, 1, [
+      { to: told, message: "回来" },
+      { to: untold, message: "记一笔", notify: false },
+      { to: done, message: "回来" },
+    ]);
+    await judgeBatch(bindings, id, [await itemOf(admit(id, done, "leave"))]);
+    await next(id, 2);
+    expect(await view(id, told)).toHaveProperty("next");
+    for (const person of [untold, done])
+      expect(await view(id, person)).toEqual({ judgeNotices: null });
+    await switches(true, ["judge"]);
+    expect(await view(id, told)).toEqual({ judgeNotices: null });
+  });
+
+  it("adds one on the mini app's page, where it stays set aside", async () => {
+    const id = await open(2);
+    const person = await actor();
+    await joined(id, [person]);
+    await next(id, 1);
+    expect(await addPage(person, `for=judge&id=${id}&n=1`)).toMatchObject({
+      missing: 1,
+      ask: { for: { kind: "judge", id } },
+    });
+    await fill(person.id, "any", 1);
+    expect(
+      JSON.stringify(await addPage(person, `for=judge&id=${id}`)),
+    ).toContain("够了，回红包站点“预留 1 条”。");
+    await fill(person.id, `judge:${id}`, 1);
+    expect(
+      JSON.stringify(await addPage(person, `for=judge&id=${id}`)),
+    ).toContain("预留好了，下次到点会私信你。");
   });
 });
 

@@ -60,6 +60,10 @@ export const watchWords = {
   /** 判定器微通知 (docs/judge-wake-design.md §4), before they take part. */
   judge: (count: number) =>
     `第一次提交要预留 ${formatCount(count)} 条微通知，到点会用私信叫你回来`,
+  /** Judged there already, with none left set aside. */
+  judgeNone: "没有预留微通知，下次到点不会私信你",
+  judgeOn: "已预留 1 条，下次到点会私信你",
+  judgeOne: "预留 1 条",
 };
 
 export const noticeKeys = {
@@ -145,9 +149,14 @@ export function useNoticeSettings() {
 
 /**
  * What this 红包's 判定器 asks them to set aside before their first
- * submission (docs/judge-wake-design.md §4), counted again as they add some.
+ * submission (docs/judge-wake-design.md §4), or once judged there what they
+ * have for its next time (`next`), counted again as they add some.
  */
-export function useJudgeNotices(activityId: string, enabled: boolean) {
+export function useJudgeNotices(
+  activityId: string,
+  enabled: boolean,
+  how: Live = "beside",
+) {
   const { user } = useIdentity();
   const on = enabled && Boolean(user);
   const query = useQuery({
@@ -159,10 +168,30 @@ export function useJudgeNotices(activityId: string, enabled: boolean) {
       ),
     enabled: on,
     staleTime: 0,
-    ...live("beside"),
+    ...live(how),
   });
   useReadOnBack(on, query.refetch);
   return query;
+}
+
+/** One 微通知 set aside for the next time of a 判定器 they are playing. */
+export function useSetJudgeNotice(activityId: string) {
+  const { user } = useIdentity();
+  const put = usePut();
+  const queryClient = useQueryClient();
+  const key = noticeKeys.judge(activityId, user?.id ?? null);
+  return useMutation({
+    mutationFn: () =>
+      put<JudgeNoticesView>(
+        `activities/${encodeURIComponent(activityId)}/judge-notices`,
+        { reserved: 1 },
+      ),
+    onSuccess: async (view) => {
+      await moved(queryClient, user?.id, key, view);
+      // None to set aside: the way to add one.
+      if (view.short) askForNotices({ activityId, judge: true, reserved: 1 });
+    },
+  });
 }
 
 export function useSetNoticeSwitch() {
@@ -224,7 +253,11 @@ async function moved(
   queryClient: QueryClient,
   userId: string | undefined,
   key: QueryKey,
-  view: NoticeSettingsView | OpeningWatchView | SquareWatchView,
+  view:
+    | NoticeSettingsView
+    | OpeningWatchView
+    | SquareWatchView
+    | JudgeNoticesView,
 ) {
   await queryClient.cancelQueries({ queryKey: key });
   queryClient.setQueryData(key, view);

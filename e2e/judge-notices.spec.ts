@@ -192,9 +192,25 @@ async function mockWakeHongbao(page: Page, given: Partial<State> = {}) {
     if (rest === "/judge-notices") {
       state.reads += 1;
       const { asked } = needs();
+      const setting = request.method() === "PUT" && !state.reserved;
+      if (setting && state.free) {
+        state.free -= 1;
+        state.reserved += 1;
+      }
+      await state.hold;
       return route.fulfill({
         json: {
           judgeNotices: asked && { ...asked, free: state.free },
+          ...(own.length && state.judge.wakeAt
+            ? {
+                next: {
+                  reserved: state.reserved,
+                  free: state.free,
+                  fit: state.free,
+                },
+              }
+            : {}),
+          ...(setting && !state.reserved ? { short: 1 } : {}),
         } satisfies JudgeNoticesView,
       });
     }
@@ -433,6 +449,47 @@ test.describe("判定器微通知", () => {
     await expect(record(page)).toContainText("记下了：左");
     await expect(page.getByRole("dialog", { name: /微通知/ })).toHaveCount(0);
     expect(state.submissions).toHaveLength(1);
+  });
+
+  test("已经参加、一条都没预留：红包页说下次到点不会私信，点一次预留；没有能用的去小程序增加，加好自己预留", async ({
+    page,
+  }) => {
+    const joined: Partial<State> = {
+      standing: { pending: "0.00", settled: false, view: null, link: null },
+      judgments: [
+        { attempt: 1, at: minutesAgo(5), input: "左", message: "记下了" },
+      ],
+    };
+    const state = await mockWakeHongbao(page, { ...joined, free: 1 });
+    await openApp(page, path);
+    const watch = page.locator("[data-hb-part=judge-watch]");
+    await expect(watch).toContainText("没有预留微通知，下次到点不会私信你");
+    let go = () => {};
+    state.hold = new Promise((resolve) => {
+      go = resolve;
+    });
+    await watch.getByRole("button", { name: "预留 1 条" }).click();
+    await expect(watch.getByRole("button")).toHaveText("正在预留…");
+    go();
+    await expect(watch).toContainText("已预留 1 条，下次到点会私信你");
+    await expect(watch.getByRole("button")).toHaveCount(0);
+    // Set aside already as the page opens: nothing to say.
+    await openApp(page, path);
+    await expect(page.locator("[data-hb-part=standing]")).toBeVisible();
+    await expect(watch).toBeHidden();
+
+    state.reserved = 0;
+    await openApp(page, path);
+    await watch.getByRole("button", { name: "预留 1 条" }).click();
+    const dialog = page.getByRole("dialog", { name: "还差 1 条微通知" });
+    await expect(dialog).toContainText("下次到点时，社区会私信你，用 1 条。");
+    await expect(
+      dialog.getByRole("link", { name: "打开小程序" }),
+    ).toHaveAttribute("href", /for=judge/);
+    // Added in the 小程序, where it is set aside at once.
+    state.reserved = 1;
+    await expect(dialog).toBeHidden({ timeout: 10_000 });
+    await expect(watch).toContainText("已预留 1 条，下次到点会私信你");
   });
 
   test("判定器没要微通知：红包页不说，提交不问", async ({ page }) => {

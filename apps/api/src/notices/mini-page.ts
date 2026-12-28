@@ -12,7 +12,7 @@ import {
 } from "@hb/contracts";
 import type { ApiBindings } from "../env";
 import { findJudgeRow } from "../judge/storage";
-import { JUDGE_LASTING_MS, judgedHere } from "./judge";
+import { JUDGE_LASTING_MS, judgedHere, nextTold } from "./judge";
 import {
   type AskedActivity,
   askReasons,
@@ -249,10 +249,27 @@ export async function noticeAddOf(
     const each = `${name}每次到点，社区会私信你，每次用 1 条。`;
     if (!settings.kinds.judge)
       return none([each], "判定器的通知现在没有开放。");
+    if (userId && (await judgedHere(env, activity.id, userId))) {
+      const until = await nextTold(env, activity.id, userId);
+      if (until === null)
+        return none([], `${name}不会再通知你了，不用再预留。`);
+      const { reserved, free, fit } = await stands(
+        `judge:${activity.id}`,
+        until,
+      );
+      return page(
+        { kind: "judge", id: activity.id },
+        each,
+        1,
+        { kept: reserved, usable: fit },
+        reserved
+          ? "预留好了，下次到点会私信你。"
+          : "够了，回红包站点“预留 1 条”。",
+        free > fit ? "你可用的有几条等不到下次到点就会过期，这次用不上。" : "",
+      );
+    }
     const need = (await findJudgeRow(env, activity.id))?.notices ?? 0;
     if (!need) return none([], `${name}现在不用预留微通知。`);
-    if (userId && (await judgedHere(env, activity.id, userId)))
-      return none([each], "你已经参加了，不用再预留。");
     const { reserved, free, fit } = await stands(
       `judge:${activity.id}`,
       now + JUDGE_LASTING_MS,

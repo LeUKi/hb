@@ -6,7 +6,7 @@
 import {
   formatCount,
   isNoticeCategory,
-  type JudgeNoticesView,
+  judgeNoticesInputSchema,
   MINI_NOTICE_KINDS,
   type MiniNoticeKind,
   type MiniSettings,
@@ -354,14 +354,32 @@ export const noticeRoutes = new Hono<ApiContext>()
   // to set aside before their first submission, as things stand now.
   .get("/activities/:id/judge-notices", async (c) => {
     const session = await getOptionalSession(c);
-    const now = await judgeNoticesOf(
+    return c.json(
+      await judgeNoticesOf(c.env, c.req.param("id"), session?.user.id ?? null),
+    );
+  })
+  // One for its next time, for whoever takes part with none left: theirs
+  // lapsed, were called off, or are used up.
+  .put("/activities/:id/judge-notices", async (c) => {
+    const session = await requireProtectedMutation(c);
+    const input = judgeNoticesInputSchema.safeParse(
+      await c.req.json().catch(() => null),
+    );
+    if (!input.success)
+      throw new ActivityError(400, "INVALID_JUDGE_NOTICES", "设置无效");
+    const view = await judgeNoticesOf(
       c.env,
       c.req.param("id"),
-      session?.user.id ?? null,
+      session.user.id,
+      true,
     );
-    return c.json({
-      judgeNotices: now && { ...now.asked, free: now.free },
-    } satisfies JudgeNoticesView);
+    if (!view.next)
+      throw new ActivityError(
+        409,
+        "JUDGE_NOTICES_UNAVAILABLE",
+        "这个红包现在不用预留微通知。",
+      );
+    return c.json(view);
   })
   // 红包广场's 有新红包时通知我: whether this viewer can, and has.
   .get("/square/watch", async (c) => {

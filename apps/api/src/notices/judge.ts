@@ -4,13 +4,23 @@
 // there, or they cannot take part; with 微通知 or this kind off, nobody is
 // asked and nobody told.
 
-import { type JudgeNoticesNeeded, miniPermitForKey } from "@hb/contracts";
+import {
+  type JudgeNoticesNeeded,
+  type JudgeNoticesView,
+  miniPermitForKey,
+} from "@hb/contracts";
 import { ActivityError } from "../activities/errors";
 import { activityStatus } from "../activities/service";
 import { findActivity } from "../activities/storage";
 import type { ApiBindings } from "../env";
 import { findJudgeRow, type JudgeRow } from "../judge/storage";
-import { LAPSING_MS, readMiniSettings, reservePermits, setAside } from "./mini";
+import {
+  LAPSING_MS,
+  OPENING_ROOM_MS,
+  readMiniSettings,
+  reservePermits,
+  setAside,
+} from "./mini";
 
 /** One set aside for this has to be good for as long: its times are to come. */
 export const JUDGE_LASTING_MS = 7 * LAPSING_MS;
@@ -48,6 +58,28 @@ export const judgedHere = async (
   )
     .bind(activityId, userId)
     .first()) !== null;
+
+/**
+ * Until when a 微通知 has to last to tell someone judged here of its next
+ * time; null when it will tell them nothing more: settled, no time to come,
+ * or its 判定器 tells nobody. What a newcomer is asked for may be 0 by now,
+ * so having been told before counts too.
+ */
+export async function nextTold(
+  env: ApiBindings,
+  activityId: string,
+  userId: string,
+) {
+  const next = await env.DB.prepare(
+    `SELECT w.due_at AS at FROM judge_wakes w JOIN code_judge_people p ON p.activity_id=w.activity_id
+     WHERE w.activity_id=?1 AND w.ran_at IS NULL AND w.failure IS NULL AND p.user_id=?2 AND p.settled_at IS NULL
+       AND (EXISTS(SELECT 1 FROM activity_code c WHERE c.activity_id=?1 AND c.notices>0)
+         OR EXISTS(SELECT 1 FROM judge_wake_moves m WHERE m.activity_id=?1 AND m.user_id=?2 AND m.notify=1))`,
+  )
+    .bind(activityId, userId)
+    .first<{ at: number }>();
+  return next && next.at + OPENING_ROOM_MS;
+}
 
 /**
  * Where someone stands with `need`: those set aside for this 红包 already
@@ -122,26 +154,56 @@ export async function noticesToSetAside(
 
 /**
  * The same as a page asks before they submit, or counts again as they add
- * some: null when it asks none of them.
+ * some; and once judged here, where they stand with its next time. `set`:
+ * one for that is set aside first, if none is.
  */
 export async function judgeNoticesOf(
   env: ApiBindings,
   activityId: string,
   userId: string | null,
+  set = false,
   now = Date.now(),
-) {
-  const [activity, row] = await Promise.all([
+): Promise<JudgeNoticesView> {
+  const none = { judgeNotices: null };
+  const [activity, row, { noticesOn, kinds }] = await Promise.all([
     findActivity(env, activityId),
     findJudgeRow(env, activityId),
+    readMiniSettings(env),
   ]);
   if (
     !userId ||
     !row ||
     !activity ||
+    !noticesOn ||
+    !kinds.judge ||
     activityStatus(activity, now) !== "active"
   )
-    return null;
-  const need = await noticesAsked(env, row);
-  if (!need || (await judgedHere(env, activityId, userId))) return null;
-  return standing(env, activityId, userId, need, now);
+    return none;
+  if (!(await judgedHere(env, activityId, userId))) {
+    if (!row.notices) return none;
+    const { asked, free } = await standing(
+      env,
+      activityId,
+      userId,
+      row.notices,
+      now,
+    );
+    return { judgeNotices: { ...asked, free } };
+  }
+  const until = await nextTold(env, activityId, userId);
+  if (until === null) return none;
+  const label = miniPermitForKey({ kind: "judge", id: activityId });
+  if (set) await reservePermits(env, userId, label, 1, until, now).run();
+  const { reserved, free, fit } = await setAside(
+    env,
+    userId,
+    label,
+    until,
+    now,
+  );
+  return {
+    ...none,
+    next: { reserved, free, fit },
+    ...(set && !reserved ? { short: 1 } : {}),
+  };
 }
