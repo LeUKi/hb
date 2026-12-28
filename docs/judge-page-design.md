@@ -317,13 +317,14 @@ return {
 | `cooldown` | 冷却中，`seconds` 是还剩几秒 |
 | `busy` | 上一次提交还没有结果 |
 | `human_check` | 没完成或没通过人机验证 |
+| `notices` | 第一次提交要预留微通知，看的人关掉了弹窗，没有提交（[到点执行](judge-wake-design.md) 第 4 节；2026-12-28 起） |
 | `not_in_scope` | 不在领取范围，或在黑名单里（黑名单的多带 `message`，先显示它） |
 | `already_claimed` | 已经领到过（每人领一次） |
 | `not_open` | 还没开放 |
 | `ended` | 红包已结束 |
 | `paused` | 暂停领取：判定器连续出错，或红包作者的 LDC 商户余额不足（[余额不足终止](payout-stop-design.md) 第 6 节；2026-11-21 起）；余额不足时 `message` 是红包站说的原因 |
 | `judge_failed` | 判定器出错了，这次没有判定，可以再提交 |
-| `try_later` | 提交的人太多、太频繁，或判定暂时不可用 |
+| `try_later` | 提交的人太多、太频繁，或判定暂时不可用；判定器正在到点执行时 `message` 是原因（2026-12-28 起） |
 | `invalid_input` | 输入不合规则（空、超过 200 字、有换行），`message` 是原因 |
 | `unconfirmed` | 没收到回应，可能已经提交了，用 `hb.mine()` 看 |
 | `away` | 看的人不在这个红包页上（网页还开着，但没在显示） |

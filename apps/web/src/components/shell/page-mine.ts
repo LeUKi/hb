@@ -17,8 +17,13 @@ export function mineOf(
     items: list.items.map((item) => ({
       n: item.attempt,
       at: item.at,
-      // Protocol 5: someone else's judgment that moved them, whose.
-      ...(item.by ? { by: item.by.name } : { input: item.input ?? "" }),
+      // Protocol 5: someone else's judgment that moved them, whose; or 到点
+      // 执行, nobody's (docs/judge-wake-design.md §3).
+      ...(item.wake
+        ? { wake: true as const }
+        : item.by
+          ? { by: item.by.name }
+          : { input: item.input ?? "" }),
       claimed: item.amount !== undefined,
       ...(item.amount !== undefined
         ? { amount: money.amount(item.amount) }

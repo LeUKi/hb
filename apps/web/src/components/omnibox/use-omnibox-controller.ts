@@ -44,6 +44,7 @@ import {
 import { haptic, hapticForTone } from "../../lib/haptics";
 import { askHumanCheck, endHumanCheck } from "../../lib/human-check";
 import { myJudgmentsKey } from "../../lib/judge";
+import { askJudgeNotices, endJudgeNotices } from "../../lib/judge-notices";
 import { liveQueuedAtom } from "../../lib/live-state";
 import { maintenanceAtom } from "../../lib/maintenance";
 import { closeOverlay, openOverlay, switchOverlay } from "../../lib/overlay";
@@ -573,12 +574,6 @@ export function useOmniboxController() {
     [queryClient],
   );
 
-  /**
-   * Sends a claim; a 红包 whose sender asks for a human check answers
-   * HUMAN_CHECK_REQUIRED first (and once more if a token fails), so the
-   * same submission goes again with a Turnstile token from the dialog.
-   * Null: the dialog was closed, or the page moved on meanwhile.
-   */
   // 代码判定 (02 §4 判定中): the card of the one on its way is let go only
   // if it is still that one (another may have followed).
   const dropJudging = useCallback(
@@ -602,17 +597,44 @@ export function useOmniboxController() {
     [dropJudging, queryClient, store],
   );
 
-  const claimWithHumanCheck = useCallback(
+  /**
+   * Sends a claim; a 红包 whose sender asks for a human check answers
+   * HUMAN_CHECK_REQUIRED first (and once more if a token fails), so the
+   * same submission goes again with a Turnstile token from the dialog. One
+   * whose 判定器 calls people back answers JUDGE_NOTICES to someone's first
+   * (docs/judge-wake-design.md §4): it goes again with the 微通知 they set
+   * aside, `waits` told while they are asked. Which dialog, when it was
+   * closed or the page moved on meanwhile.
+   */
+  const claimWithChecks = useCallback(
     async (
       activityId: string,
       input: ClaimActivityInput,
       stale: () => boolean,
-    ) => {
+      waits: (asked: boolean) => void = () => {},
+    ): Promise<ClaimResult | "human_check" | "notices"> => {
       try {
         for (let round = 0; ; round += 1) {
           try {
             return await claim.mutateAsync({ id: activityId, input });
           } catch (error) {
+            const asked =
+              error instanceof ActivityRequestError &&
+              error.code === "JUDGE_NOTICES" &&
+              error.judgeNotices;
+            if (asked && input.participationMode === "code" && !stale()) {
+              // A human check already passed was for that sending alone.
+              endHumanCheck(store);
+              const { humanToken: _, notices: __, ...submission } = input;
+              waits(true);
+              if (!(await askJudgeNotices(store, { ...asked, activityId })))
+                return "notices";
+              if (stale()) return "notices";
+              waits(false);
+              input = { ...submission, notices: asked.need };
+              round = -1;
+              continue;
+            }
             if (
               !(error instanceof ActivityRequestError) ||
               error.code !== "HUMAN_CHECK_REQUIRED" ||
@@ -621,6 +643,7 @@ export function useOmniboxController() {
               stale()
             )
               throw error;
+            endJudgeNotices(store);
             const account = sessionUserOf(queryClient);
             const read = account
               ? queryClient.getQueryData<PublicActivityDetail>(
@@ -632,13 +655,14 @@ export function useOmniboxController() {
               author: read?.activity.author.username || null,
               again: round > 0,
             });
-            if (!token || stale()) return null;
+            if (!token || stale()) return "human_check";
             input = { ...input, humanToken: token };
           }
         }
       } finally {
-        // Passed, the dialog waited for this answer.
+        // Passed, or agreed, the dialog waited for this answer.
         endHumanCheck(store);
+        endJudgeNotices(store);
       }
     },
     [claim, queryClient, store],
@@ -737,7 +761,8 @@ export function useOmniboxController() {
       // at once, and comes back if the code never judges it.
       const typed = password ?? "";
       let judged = false;
-      if (code && "input" in input) {
+      const setJudging = () => {
+        if (!code || !("input" in input)) return;
         store.set(judgingAtom, {
           activityId,
           id: input.submissionId,
@@ -745,18 +770,34 @@ export function useOmniboxController() {
           at: Date.now(),
         });
         if (store.get(editDraftAtom) === typed) store.set(editDraftAtom, "");
-      }
+      };
+      const takeBack = () => {
+        dropJudging(input.submissionId);
+        if (!stale() && store.get(editDraftAtom) === "")
+          store.set(editDraftAtom, typed);
+      };
+      setJudging();
       const say = (message: OmniMessage) => {
         hapticForTone(message.tone);
         store.set(messageAtom, { activityId, ...message });
       };
       try {
-        const result = await claimWithHumanCheck(activityId, input, stale);
-        if (!result) {
+        const result = await claimWithChecks(
+          activityId,
+          input,
+          stale,
+          // Nothing is judged while they are asked: what they typed waits
+          // in the box.
+          (asked) => (asked ? takeBack() : setJudging()),
+        );
+        if (typeof result === "string") {
           if (!stale())
             say({
               tone: "neutral",
-              text: `没有完成人机验证，这次没有${verb}。`,
+              text:
+                result === "notices"
+                  ? "没有预留微通知，这次没有提交。"
+                  : `没有完成人机验证，这次没有${verb}。`,
             });
           return;
         }
@@ -863,6 +904,7 @@ export function useOmniboxController() {
           error instanceof ActivityRequestError &&
           (error.code === "JUDGE_FAILED" ||
             error.code === "JUDGE_UNAVAILABLE" ||
+            error.code === "JUDGE_WAKING" ||
             error.code === "CODE_PAUSED" ||
             error.code === "CODE_BUSY")
         ) {
@@ -957,15 +999,11 @@ export function useOmniboxController() {
           store.set(liveQueuedAtom, (queued) =>
             queued?.id === activityId ? null : queued,
           );
-        if (code) {
-          if (!judged) dropJudging(input.submissionId);
-          if (!judged && !stale() && store.get(editDraftAtom) === "")
-            store.set(editDraftAtom, typed);
-        }
+        if (code && !judged) takeBack();
       }
     },
     [
-      claimWithHumanCheck,
+      claimWithChecks,
       collapse,
       dropJudging,
       guard,
@@ -1051,16 +1089,23 @@ export function useOmniboxController() {
         activityId,
         token: input.submissionId,
       });
-      store.set(judgingAtom, {
-        activityId,
-        id: input.submissionId,
-        input: checked.data,
-        at: Date.now(),
-      });
+      const setJudging = () =>
+        store.set(judgingAtom, {
+          activityId,
+          id: input.submissionId,
+          input: checked.data,
+          at: Date.now(),
+        });
+      setJudging();
       let judged = false;
       try {
-        const result = await claimWithHumanCheck(activityId, input, stale);
-        if (!result) return notJudged("human_check");
+        const result = await claimWithChecks(
+          activityId,
+          input,
+          stale,
+          (asked) => (asked ? dropJudging(input.submissionId) : setJudging()),
+        );
+        if (typeof result === "string") return notJudged(result);
         if (
           result.result === "claimed" ||
           (result.result === "judged" && result.settled?.claim)
@@ -1157,6 +1202,10 @@ export function useOmniboxController() {
           case "JUDGE_UNAVAILABLE":
           case "CODE_BUSY":
             return notJudged("try_later");
+          // 到点执行 is running (docs/judge-wake-design.md §2.2): the
+          // server's words say so.
+          case "JUDGE_WAKING":
+            return notJudged("try_later", { message: error.message });
           // Submitted in another 红包 or tab a moment ago: the server knows
           // the seconds, this page did not (2026-12-22).
           case "CLAIM_RATE_LIMITED":
@@ -1189,7 +1238,7 @@ export function useOmniboxController() {
       }
     },
     [
-      claimWithHumanCheck,
+      claimWithChecks,
       dropJudging,
       openAccount,
       ownOf,

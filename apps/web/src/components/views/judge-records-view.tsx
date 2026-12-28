@@ -5,6 +5,7 @@ import {
   type JudgeNote,
   type JudgeRecordFacts,
   type JudgeRecordFilter,
+  type JudgeRecordOther,
   type JudgeRecordPeopleRow,
   type JudgeRecordPeopleSort,
   type JudgeRecordPerson,
@@ -12,7 +13,7 @@ import {
   LDC_UNIT,
   type ManagedActivity,
 } from "@hb/contracts";
-import { X } from "lucide-react";
+import { AlarmClock, X } from "lucide-react";
 import {
   createContext,
   type ReactNode,
@@ -32,7 +33,12 @@ import {
   useJudgeRecordFacts,
   useJudgeTimeline,
 } from "../../lib/judge";
-import { agoLabel, clockSeconds, fullTime } from "../../lib/roster-time";
+import {
+  agoLabel,
+  clockLabel,
+  clockSeconds,
+  fullTime,
+} from "../../lib/roster-time";
 import { amountText, shownAmount, unitOf } from "../../lib/units";
 import {
   type LazyList,
@@ -129,6 +135,9 @@ const failureKinds = {
   memory: "内存超了",
 } as const;
 
+/** 到点执行 this long after its time says when it was meant to be. */
+const WAKE_LATE_MS = 60_000;
+
 /** 判定器给 0.80，按上限发 0.50 (名单's words, 07 §6). */
 const pulledIn: Record<JudgeNote, string> = {
   cap: "按上限发",
@@ -170,11 +179,34 @@ function Who({
  * What a row came to, in few words at its right end: green is money that
  * went out, grey is nothing changed (multi-prize §4.2, 05 §3).
  */
-function Result({ row }: { row: JudgeRecordRow }) {
+function Result({
+  row,
+  inTimeline,
+}: {
+  row: JudgeRecordRow;
+  inTimeline: boolean;
+}) {
   const unit = useContext(UnitContext);
   if (row.kind === "failed")
     return (
       <span className="text-ink-3">出错 · {failureKinds[row.failure]}</span>
+    );
+  if (row.kind === "wake" && (row.failure || !row.moved))
+    return (
+      <span
+        className={cn(
+          "tabular-nums",
+          !row.failure && row.people > 0 && inTimeline
+            ? "text-ink-2"
+            : "text-ink-3",
+        )}
+      >
+        {row.failure
+          ? `出错 · ${failureKinds[row.failure]}`
+          : row.people > 0 && inTimeline
+            ? `改了 ${formatCount(row.people)} 人`
+            : "金额没变"}
+      </span>
     );
   const label = row.moved
     ? moveLabel(row.moved, row.amount, false, unit)
@@ -191,9 +223,91 @@ function Result({ row }: { row: JudgeRecordRow }) {
   );
 }
 
-/** What was typed and what the code said to it, or why it failed. */
-function RecordBody({ row }: { row: JudgeRecordRow }) {
+/** Whom a row moved or settled besides, with what: the first three. */
+function Others({
+  others,
+  count,
+  settled,
+}: {
+  others: JudgeRecordOther[];
+  /** How many in all: 到点执行 lists its first ten. */
+  count: number;
+  /** All of them were settled: said before, not at each name. */
+  settled: boolean;
+}) {
   const unit = useContext(UnitContext);
+  return others.slice(0, 3).map((other, index, shown) => (
+    // Breaks between people; a long name is cut, not its amount.
+    <span
+      // Two may have one name; the order is the judgment's.
+      // biome-ignore lint/suspicious/noArrayIndexKey: see above
+      key={index}
+      className="inline-flex max-w-full align-bottom"
+    >
+      <span className="truncate">{other.name}</span>
+      <span className="shrink-0 whitespace-pre">
+        {` ${otherLabel(other, unit, settled)}`}
+        {index < shown.length - 1 ? "、" : count > shown.length && " 等"}
+      </span>
+    </span>
+  ));
+}
+
+/**
+ * 到点执行 (docs/judge-wake-design.md §3): whom it moved, how many it told,
+ * whether it ended the 红包; or why it failed, which paused it. In one
+ * person's record, what it told them.
+ */
+function WakeBody({
+  row,
+  inTimeline,
+}: {
+  row: Extract<JudgeRecordRow, { kind: "wake" }>;
+  inTimeline: boolean;
+}) {
+  const others = row.others ?? [];
+  if (row.failure)
+    return (
+      <>
+        {row.detail && (
+          <p className="font-mono text-sm whitespace-pre-wrap [overflow-wrap:anywhere] text-ink-3">
+            {row.detail}
+          </p>
+        )}
+        <p className="text-sm text-ink-2">这次什么都没有改，红包暂停了领取。</p>
+      </>
+    );
+  return (
+    <>
+      {row.message && (
+        <p className="text-sm break-words text-ink-2">回复：{row.message}</p>
+      )}
+      {others.length > 0 && (
+        <p className="text-xs break-words text-ink-3 tabular-nums">
+          <Others others={others} count={row.people} settled={false} />
+        </p>
+      )}
+      {inTimeline && row.notified > 0 && (
+        <p className="text-xs text-ink-3 tabular-nums">
+          微通知 {formatCount(row.notified)} 人
+        </p>
+      )}
+      {row.ends && <p className="text-sm text-ink-2">判定器结束了这个红包</p>}
+    </>
+  );
+}
+
+/** What was typed and what the code said to it, or why it failed. */
+function RecordBody({
+  row,
+  inTimeline,
+}: {
+  row: JudgeRecordRow;
+  inTimeline: boolean;
+}) {
+  const unit = useContext(UnitContext);
+  if (row.kind === "wake")
+    return <WakeBody row={row} inTimeline={inTimeline} />;
   if (row.kind === "failed")
     return (
       <p className="font-mono text-sm whitespace-pre-wrap [overflow-wrap:anywhere] text-ink-3">
@@ -205,11 +319,15 @@ function RecordBody({ row }: { row: JudgeRecordRow }) {
   const allSettled = others.every((other) => other.moved.settled);
   return (
     <>
-      {row.kind === "judged" && (
-        <p className="font-mono text-sm break-all whitespace-pre-wrap text-ink">
-          {row.input}
-        </p>
-      )}
+      {row.kind === "judged" &&
+        (row.input === undefined ? (
+          // 封票 (judge-wake §5): nobody but them, until it ends.
+          <p className="text-sm text-ink-3">结束后可见</p>
+        ) : (
+          <p className="font-mono text-sm break-all whitespace-pre-wrap text-ink">
+            {row.input}
+          </p>
+        ))}
       {row.message && (
         <p className="text-sm break-words text-ink-2">回复：{row.message}</p>
       )}
@@ -231,23 +349,11 @@ function RecordBody({ row }: { row: JudgeRecordRow }) {
               {allSettled
                 ? `还结算了 ${formatCount(others.length)} 个人：`
                 : `还改了 ${formatCount(others.length)} 个人的金额：`}
-              {/* Breaks between people; a long name is cut, not its amount. */}
-              {others.slice(0, 3).map((other, index, shown) => (
-                <span
-                  // Two may have one name; the order is the judgment's.
-                  // biome-ignore lint/suspicious/noArrayIndexKey: see above
-                  key={index}
-                  className="inline-flex max-w-full align-bottom"
-                >
-                  <span className="truncate">{other.name}</span>
-                  <span className="shrink-0 whitespace-pre">
-                    {` ${otherLabel(other, unit, allSettled)}`}
-                    {index < shown.length - 1
-                      ? "、"
-                      : others.length > 3 && " 等"}
-                  </span>
-                </span>
-              ))}
+              <Others
+                others={others}
+                count={others.length}
+                settled={allSettled}
+              />
             </p>
           )}
           {row.ends && (
@@ -273,19 +379,40 @@ function RecordRow({
   onOpen?: (person: JudgeRecordPerson) => void;
 }) {
   const at = Date.parse(row.at);
+  const inTimeline = onOpen !== undefined;
+  const wake = row.kind === "wake" ? row : null;
+  // It ran late (paused, or the site was down): when it was meant to.
+  const due = wake ? Date.parse(wake.dueAt) : at;
   const when = (
     <>
       {row.kind === "moved"
         ? `${row.user.displayName}的第 ${row.attempt} 次 · `
         : row.kind === "judged"
           ? `第 ${row.attempt} 次 · `
-          : ""}
+          : wake && !inTimeline
+            ? `到点执行 · 第 ${wake.n} 次 · `
+            : ""}
       <span title={fullTime(at)}>{clockSeconds(at)}</span>
+      {wake && at - due >= WAKE_LATE_MS && (
+        <>
+          {" · "}
+          <span title={fullTime(due)} className="whitespace-nowrap">
+            定在 {clockLabel(due, at)}
+          </span>
+        </>
+      )}
     </>
   );
   return (
     <li className="grid grid-cols-[minmax(0,1fr)_auto] gap-x-3 gap-y-1 border-line border-b px-3 py-3 text-sm last:border-b-0 @wide/window:grid-cols-[minmax(0,auto)_auto_minmax(auto,1fr)]">
-      {onOpen ? (
+      {onOpen && row.kind === "wake" ? (
+        <span className="flex min-h-6 min-w-0 items-center gap-2 text-ink">
+          <span className="grid size-5 shrink-0 place-items-center text-ink-3">
+            <AlarmClock aria-hidden="true" className="size-4" />
+          </span>
+          到点执行 · 第 {row.n} 次
+        </span>
+      ) : onOpen && row.kind !== "wake" ? (
         <button
           type="button"
           onClick={() => onOpen(row.user)}
@@ -299,16 +426,18 @@ function RecordRow({
         </span>
       )}
       <span className="col-start-2 row-start-1 flex min-h-6 items-center justify-self-end whitespace-nowrap @wide/window:col-start-3">
-        <Result row={row} />
+        <Result row={row} inTimeline={inTimeline} />
       </span>
       <div className="col-span-full grid min-w-0 grid-cols-[minmax(0,1fr)] gap-1">
-        <RecordBody row={row} />
+        <RecordBody row={row} inTimeline={inTimeline} />
       </div>
       {onOpen && (
         <span className="col-span-full flex items-center text-xs text-ink-3 tabular-nums @wide/window:col-span-1 @wide/window:whitespace-nowrap @wide/window:col-start-2 @wide/window:row-start-1">
           <span>
             {when}
-            {row.user.level !== null && ` · 等级 ${row.user.level}`}
+            {row.kind !== "wake" &&
+              row.user.level !== null &&
+              ` · 等级 ${row.user.level}`}
           </span>
         </span>
       )}
@@ -335,7 +464,11 @@ function RecordList({
       >
         {rows.map((row) => (
           <RecordRow
-            key={`${row.kind}-${row.user.id}-${row.at}-${row.kind === "failed" ? row.detail : row.attempt}`}
+            key={
+              row.kind === "wake"
+                ? `wake-${row.n}`
+                : `${row.kind}-${row.user.id}-${row.at}-${row.kind === "failed" ? row.detail : row.attempt}`
+            }
             row={row}
             onOpen={onOpen}
           />

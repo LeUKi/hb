@@ -125,6 +125,35 @@ describe("hb.mine()", () => {
     ]);
   });
 
+  it("gives 到点执行 as nobody's submission (docs/judge-wake-design.md §3)", () => {
+    const told: MyJudgmentList = {
+      items: [
+        {
+          attempt: 2,
+          at: "2026-12-28T12:00:00.000Z",
+          wake: true,
+          message: "第 2 轮揭晓",
+          moved: { added: "0.30", pending: "0.50", settled: false },
+        },
+      ],
+      total: 1,
+      attempts: 0,
+      nextCursor: null,
+    };
+    expect(mineOf(told, sdkUnitOf({})).items).toEqual([
+      {
+        n: 2,
+        at: "2026-12-28T12:00:00.000Z",
+        wake: true,
+        claimed: false,
+        reply: "第 2 轮揭晓",
+        added: "0.30",
+        pending: "0.50",
+        settled: false,
+      },
+    ]);
+  });
+
   it("keeps two decimals for LDC", () => {
     const [first] = mineOf(list, sdkUnitOf({})).items;
     expect(first).toMatchObject({

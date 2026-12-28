@@ -68,14 +68,13 @@ export function NotificationsView() {
 const toldOf = {
   opening: "开放",
   draw: "开奖中了",
-  judge: "这个红包",
+  judge: "到点通知",
 } satisfies Record<Exclude<MiniReservedFor["kind"], "square">, string>;
 
 /** What is told with one of these, by the 红包's name, which leads to it. */
 function ReservedName({ for: what, title }: MiniPool["reserved"][number]) {
   if (what.kind === "square") return "红包广场有新红包";
-  if (!title)
-    return what.kind === "judge" ? "一个红包" : `红包${toldOf[what.kind]}`;
+  if (!title) return `红包${toldOf[what.kind]}`;
   return (
     <>
       <Link

@@ -100,6 +100,7 @@ export function wake({ state, params, now, hongbao, players }, tools) {
 - 用途标签 `judge:<红包 id>`，开关 `judge`。上线时开关是关的（0099 写进 `kinds_off`），发布后再打开。
 - **问条数在第一次提交时**：这个人在这个红包里还没被判定过，`activity_code.notices > 0`，而且微通知和 `judge` 开关都开着。提交里没带 `notices`（他同意预留几条），或者带的比要的少：回 409 `JUDGE_NOTICES`，带 `{ need, usable, missing }`。带够了就预留（`reservePermits`，全有或全无，只数至少还剩 7 天的），不够照样回 409。已经替这个红包预留过的算在内。`notices` 不算进提交的指纹，同一个 `submissionId` 补上它再发不算冲突。
 - 提交前页面先数一次：`GET /api/activities/:id/judge-notices` 回 `{ judgeNotices: { need, usable, missing, free } | null }`，`free` 是他全部可用的（不到 7 天的也算），`null` 是不用预留。409 里的在 `error` 旁边，叫 `judgeNotices`，没有 `free`。
+- **网站上**：`PublicJudge.notices` 有值时，“开”下面和指令框里先写“第一次提交要预留 N 条微通知，到点会用私信叫你回来”，判定过就不写了。收到 409，够的弹窗点一次“预留 N 条并提交”；不够的只能“去小程序增加”，页面每 5 秒读一次条数，够了自己预留并提交。关掉弹窗就是没提交，输入还在，`hb.submit()` 的 `reason` 是 `notices`。已经替这个红包预留过的不再问。
 - 开关关着：不问，直接收，之后也不发通知。
 - **发**：`wake()` 写完以后，给 `notify` 的人里手上还有这个红包预留的条数的，各写一行；没有的不写，不走邮件，不动用别的条数（`takePermit` 换用整个池子里最快到期的那条照旧，只是不退到 `any`）。键是 `judge:<红包>:<用户>:<n>`。同一个人还没发过的旧行标成 `skipped`，已经在问的不动。名单打乱顺序。写完记 `judge_wakes.notified_at`；没记上的由定时任务补。
 - 文字：“@红包作者 的红包：”加 `message`，超过 200 个字截断加“…”。**半角的 `( ) [ ]` 换成全角，所有通知都这样**：社区会把它们当成公式。

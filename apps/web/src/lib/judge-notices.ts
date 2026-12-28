@@ -1,0 +1,58 @@
+import type { JudgeNoticesNeeded } from "@hb/contracts";
+import { atom, type useStore } from "jotai";
+
+/**
+ * 判定器微通知 (docs/judge-wake-design.md §4): someone's first submission to
+ * a 红包 whose 判定器 tells people at its time, answered JUDGE_NOTICES. In
+ * JudgeNoticesDialog they agree to set those aside, or add the ones missing
+ * in the 社区小程序; the same submission then goes again.
+ */
+export type JudgeNoticesRequest = JudgeNoticesNeeded & {
+  activityId: string;
+  /** When it was answered: what is counted after may have more. */
+  at: number;
+  /** Agreed: the submission is on its way again, and the dialog waits. */
+  agreed: boolean;
+  /** True to set them aside and send it again, false once closed. */
+  resolve: (agree: boolean) => void;
+};
+
+export const judgeNoticesAtom = atom<JudgeNoticesRequest | null>(null);
+
+type Store = ReturnType<typeof useStore>;
+
+/**
+ * Opens the dialog (or counts anew in it, asked again) and waits: true once
+ * they agree or have enough, false if it was closed. Agreed, the dialog
+ * stays until endJudgeNotices.
+ */
+export function askJudgeNotices(
+  store: Store,
+  request: JudgeNoticesNeeded & { activityId: string },
+) {
+  store.get(judgeNoticesAtom)?.resolve(false);
+  return new Promise<boolean>((resolve) => {
+    let settled = false;
+    const current: JudgeNoticesRequest = {
+      ...request,
+      at: Date.now(),
+      agreed: false,
+      resolve: (agree) => {
+        if (settled) return;
+        settled = true;
+        store.set(
+          judgeNoticesAtom,
+          agree ? { ...current, agreed: true } : null,
+        );
+        resolve(agree);
+      },
+    };
+    store.set(judgeNoticesAtom, current);
+  });
+}
+
+/** The submission is answered (or given up): the dialog closes. */
+export function endJudgeNotices(store: Store) {
+  store.get(judgeNoticesAtom)?.resolve(false);
+  store.set(judgeNoticesAtom, null);
+}

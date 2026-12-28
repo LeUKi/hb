@@ -4,6 +4,7 @@
 // at once and goes back if it was not saved; what counts 微通知 says 正在…
 // until the server has counted.
 import type {
+  JudgeNoticesView,
   MiniReservedFor,
   MiniSettings,
   NoticeAdminStats,
@@ -56,12 +57,17 @@ export const watchWords = {
   squareJoin: (count: number) =>
     `现在有 ${formatCount(count)} 人在等新红包的通知，开放后能领的人会收到私信。`,
   failed: "没有保存，请稍后再试。",
+  /** 判定器微通知 (docs/judge-wake-design.md §4), before they take part. */
+  judge: (count: number) =>
+    `第一次提交要预留 ${formatCount(count)} 条微通知，到点会用私信叫你回来`,
 };
 
 export const noticeKeys = {
   settings: (userId: string) => ["notices", userId, "settings"] as const,
   opening: (activityId: string, userId: string | null) =>
     ["notices", userId ?? "guest", "opening", activityId] as const,
+  judge: (activityId: string, userId: string | null) =>
+    ["notices", userId ?? "guest", "judge", activityId] as const,
   square: (userId: string | null) =>
     ["notices", userId ?? "guest", "square"] as const,
   admin: ["notices", "admin"] as const,
@@ -134,6 +140,28 @@ export function useNoticeSettings() {
       get<NoticeSettingsView>("me/notifications", signal),
   });
   useReadOnBack(Boolean(user), query.refetch);
+  return query;
+}
+
+/**
+ * What this 红包's 判定器 asks them to set aside before their first
+ * submission (docs/judge-wake-design.md §4), counted again as they add some.
+ */
+export function useJudgeNotices(activityId: string, enabled: boolean) {
+  const { user } = useIdentity();
+  const on = enabled && Boolean(user);
+  const query = useQuery({
+    queryKey: noticeKeys.judge(activityId, user?.id ?? null),
+    queryFn: ({ signal }) =>
+      get<JudgeNoticesView>(
+        `activities/${encodeURIComponent(activityId)}/judge-notices`,
+        signal,
+      ),
+    enabled: on,
+    staleTime: 0,
+    ...live("beside"),
+  });
+  useReadOnBack(on, query.refetch);
   return query;
 }
 

@@ -205,7 +205,7 @@ test("给判定器预留的微通知：写着是哪个红包，点名字去红�
       has: page.getByRole("heading", { name: "微通知" }),
     })
     .getByRole("listitem");
-  await expect(row).toHaveText(/^“三国杀”这个红包\s*4 条/);
+  await expect(row).toHaveText(/^“三国杀”到点通知\s*4 条/);
   await expect(row.getByRole("link", { name: "“三国杀”" })).toHaveAttribute(
     "href",
     /^\/%F0%9F%A7%A7\/.+/,
@@ -574,6 +574,9 @@ test("社区小程序的设置：公告没填好会说明；别处刚改过时�
   const section = page.locator("section", {
     has: page.getByRole("heading", { name: "社区小程序" }),
   });
+  await expect(
+    section.getByRole("switch", { name: "判定器的通知" }),
+  ).toHaveAttribute("aria-checked", "false");
   await section.getByRole("button", { name: "加一条公告" }).click();
   const save = section.getByRole("button", { name: "保存设置" });
   await save.click();

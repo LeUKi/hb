@@ -1,0 +1,125 @@
+import { formatCount } from "@hb/contracts";
+import { useAtomValue } from "jotai";
+import { useEffect, useRef } from "react";
+import {
+  type JudgeNoticesRequest,
+  judgeNoticesAtom,
+} from "../../lib/judge-notices";
+import { useJudgeNotices, watchWords } from "../../lib/notices";
+import { ConfirmDialog } from "../shell/confirm-dialog";
+import { Button } from "../ui/button";
+import {
+  AddNoticesLink,
+  AddNoticesSteps,
+  standIn,
+} from "./notice-short-dialog";
+
+/**
+ * What the 红包 asks for as things stand: as its 409 said, then as the
+ * server counts it again while some are missing and they add them in the
+ * 小程序. Asked no more meanwhile (null: 微通知 was turned off, say), nothing
+ * is missing.
+ */
+function useNow(request: JudgeNoticesRequest | null) {
+  const asking = request !== null && request.missing > 0;
+  const { data, dataUpdatedAt } = useJudgeNotices(
+    request?.activityId ?? "",
+    asking,
+  );
+  if (!request) return null;
+  // Counted before this was answered: the answer is the newer word.
+  if (!asking || !data || dataUpdatedAt < request.at)
+    return { ...request, free: request.usable };
+  return data.judgeNotices ?? { ...request, missing: 0, free: request.usable };
+}
+
+/**
+ * 判定器微通知 (docs/judge-wake-design.md §4): before the first submission to
+ * a 红包 whose 判定器 calls people back, how many are set aside and why.
+ * With enough, one press sets them aside and submits; too few, the way to
+ * add them, as 红包广场's dialog shows it, and it submits by itself once
+ * there are enough. Closed, nothing is submitted.
+ */
+export function JudgeNoticesDialog() {
+  const request = useAtomValue(judgeNoticesAtom);
+  // Closing, it keeps showing what it showed as it fades.
+  const last = useRef(request);
+  if (request) last.current = request;
+  const shown = request ?? last.current;
+  const now = useNow(request);
+  const left = now?.missing ?? 0;
+  // The count said, kept as it was while it is on its way.
+  const said = useRef(1);
+  if (left > 0) said.current = left;
+  const lapsing = Math.max(0, (now?.free ?? 0) - (now?.usable ?? 0));
+  const enough = request !== null && request.missing > 0 && left <= 0;
+  useEffect(() => {
+    if (enough) request?.resolve(true);
+  }, [enough, request]);
+  const short = (shown?.missing ?? 0) > 0;
+  const sending = shown?.agreed === true;
+  const need = formatCount(shown?.need ?? 0);
+  const usable = formatCount(shown?.usable ?? 0);
+  const close = () => request?.resolve(false);
+  return (
+    <ConfirmDialog
+      open={request !== null}
+      onClose={close}
+      // Agreed, the submission is on its way: it closes on its answer.
+      busy={sending}
+      title={
+        short
+          ? `还差 ${formatCount(said.current)} 条微通知`
+          : `预留 ${need} 条微通知`
+      }
+      text={`${watchWords.judge(shown?.need ?? 0)}。${
+        short ? "不够就不能参加。" : ""
+      }`}
+      actions={
+        <>
+          <Button
+            aria-disabled={sending || undefined}
+            onClick={() => !sending && close()}
+          >
+            取消
+          </Button>
+          {short && !sending ? (
+            <AddNoticesLink
+              what={{ kind: "judge", id: shown?.activityId ?? "" }}
+              count={shown?.need ?? 1}
+            >
+              去小程序增加
+            </AddNoticesLink>
+          ) : (
+            <Button
+              ref={short ? standIn : undefined}
+              variant="primary"
+              aria-disabled={sending || undefined}
+              onClick={() => !sending && request?.resolve(true)}
+            >
+              {sending ? "正在提交…" : `预留 ${need} 条并提交`}
+            </Button>
+          )}
+        </>
+      }
+    >
+      {short ? (
+        <AddNoticesSteps
+          missing={said.current}
+          then="加够以后，这里会自动预留并提交。"
+        >
+          {lapsing > 0 && (
+            <p>你可用的有 {formatCount(lapsing)} 条快到期了，这次用不上。</p>
+          )}
+        </AddNoticesSteps>
+      ) : (
+        <div className="grid gap-2 text-sm text-ink-2">
+          <p>你有 {usable} 条能用。</p>
+          <p className="text-xs text-ink-3">
+            每条微通知能让社区私信你一次。没用上的，你结算以后或红包结束后恢复可用。
+          </p>
+        </div>
+      )}
+    </ConfirmDialog>
+  );
+}

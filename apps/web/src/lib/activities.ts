@@ -8,6 +8,7 @@ import type {
   DeleteActivityInput,
   EndActivityInput,
   HumanCheckChallenge,
+  JudgeNoticesNeeded,
   ManagedActivity,
   OpenActivityInput,
   PublicActivity,
@@ -36,6 +37,8 @@ export class ActivityRequestError extends Error {
     public readonly attemptCooldown?: AttemptCooldown | null,
     /** HUMAN_CHECK_REQUIRED: what the Turnstile widget needs. */
     public readonly humanCheck?: HumanCheckChallenge,
+    /** JUDGE_NOTICES: how many 微通知 it asks for, and how many there are. */
+    public readonly judgeNotices?: JudgeNoticesNeeded,
   ) {
     super(message);
   }
@@ -111,6 +114,7 @@ export async function readResponse<T>(response: Response): Promise<T> {
       (body as { attemptCooldown?: AttemptCooldown | null } | undefined)
         ?.attemptCooldown ?? null,
       body?.humanCheck,
+      body?.judgeNotices,
     );
   }
   noteMaintenance(false);

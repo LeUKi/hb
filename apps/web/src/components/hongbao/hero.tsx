@@ -174,6 +174,16 @@ function ActionHint({
           {pointsPrivacyLine(activity.points.host)}
         </p>
       )}
+      {/* 判定器微通知 (docs/judge-wake-design.md §4): what their first
+          submission sets aside, said before it; not once judged. */}
+      {activity.judge?.notices &&
+      !activity.draft &&
+      !standing &&
+      phase === "closed" ? (
+        <p className="text-xs text-ink-3" data-hb-part="judge-notices">
+          {watchWords.judge(activity.judge.notices)}
+        </p>
+      ) : null}
       {/* 排队 (docs/claim-capacity-design.md §3 第 1 期): their claim waits
           for its share. They may close the page; they may leave the line. */}
       <Reveal show={Boolean(hongbao.leaveQueue)}>
