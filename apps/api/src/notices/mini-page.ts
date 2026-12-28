@@ -11,6 +11,8 @@ import {
   type MiniSettings,
 } from "@hb/contracts";
 import type { ApiBindings } from "../env";
+import { findJudgeRow } from "../judge/storage";
+import { JUDGE_LASTING_MS, judgedHere } from "./judge";
 import {
   type AskedActivity,
   askReasons,
@@ -45,7 +47,9 @@ export async function noticeAddOf(
     /** `for`, `n` and the 红包 as the address names them: anyone's words. */
     what: string | undefined;
     n: string | undefined;
-    activity: (AskedActivity & { title: string }) | null;
+    activity:
+      | (AskedActivity & { title: string; endedAt: number | null })
+      | null;
   },
   practice: boolean,
   now = Date.now(),
@@ -228,6 +232,39 @@ export async function noticeAddOf(
       "",
       early
         ? `你已有的 ${early} 条等不到最晚开奖时间就会过期，要再加 1 条。`
+        : "",
+    );
+  }
+  if (what === "judge") {
+    // docs/judge-wake-design.md §4: how many is the 红包's to say, not the
+    // address's (`n`), which was right as the page was opened.
+    if (!activity || activity.openedAt === null)
+      return none([], "没有找到这个红包，请回红包站重新打开。");
+    const name = `“${activity.title}”`;
+    if (
+      activity.endedAt !== null ||
+      (activity.deadline !== null && activity.deadline <= now)
+    )
+      return none([], `${name}已经结束了。`);
+    const each = `${name}每次到点，社区会私信你，每次用 1 条。`;
+    if (!settings.kinds.judge)
+      return none([each], "判定器的通知现在没有开放。");
+    const need = (await findJudgeRow(env, activity.id))?.notices ?? 0;
+    if (!need) return none([], `${name}现在不用预留微通知。`);
+    if (userId && (await judgedHere(env, activity.id, userId)))
+      return none([each], "你已经参加了，不用再预留。");
+    const { reserved, free, fit } = await stands(
+      `judge:${activity.id}`,
+      now + JUDGE_LASTING_MS,
+    );
+    return page(
+      { kind: "judge", id: activity.id },
+      `${each}参加前要先预留 ${need} 条。`,
+      need,
+      { kept: reserved, usable: fit, free },
+      `${reserved >= need ? "预留好了" : "够了"}，回红包站就能提交。`,
+      free > fit
+        ? `你可用的 ${free} 条${fit ? `里有 ${free - fit} 条` : ""}不到 7 天就会过期，这次用不上。`
         : "",
     );
   }

@@ -3,7 +3,8 @@
 // permit (1 条): kept sealed here, free (可用) or set aside for one thing
 // (已预留), and spent by the outbox (outbox.ts) before any mail. The two
 // reminders people ask for (开放时通知我, 有新红包时通知我) set one aside as
-// they are asked for and go no other way; the other kinds fall back on mail.
+// they are asked for and go no other way, nor does what a 判定器 says at its
+// times (wake.ts, judge.ts); a draw's result falls back on mail.
 // The 站长 turns all of it on, kind by kind, and writes the app's 公告
 // (网站管理 → 设置).
 
@@ -45,6 +46,11 @@ export type MiniText = {
   reservedFor: string | null;
   /** Never by mail: told this way or not at all. */
   only?: true;
+  /**
+   * Only for one set aside for this, never one that is 可用 (takePermit),
+   * and only while the notice still waits: a later one may take its place.
+   */
+  held?: true;
   title: string;
   text: string;
   /** How the mini app opens from it. */
@@ -261,6 +267,7 @@ export const askReasons = {
   any: "你等的红包开放、参加的开奖中奖时通知你",
   opening: "这个红包开放时通知你",
   draw: "这个红包开奖后，中奖了就告诉你",
+  judge: "这个红包每次到点时通知你",
 } satisfies Record<MiniPermitFor["kind"], string>;
 
 /** Whether they signed up for this 限时开奖, and hear of it (their switch). */
@@ -683,6 +690,23 @@ const LOST = "LOST_";
 export const SQUARE_USED_UP =
   "你为红包广场预留的微通知用完了，想继续收，请回红包广场再预留。";
 
+const WIDE: Record<string, string> = {
+  "(": "（",
+  ")": "）",
+  "[": "［",
+  "]": "］",
+};
+/** A link as far as it goes, brackets in it only in pairs; or a bracket. */
+const LINK_OR_BRACKET =
+  /https?:\/\/(?:[\x21-\x27\x2a-\x5a\x5c\x5e-\x7e]|\([\x21-\x27\x2a-\x7e]*\)|\[[\x21-\x5a\x5e-\x7e]*\])+|[()[\]]/gu;
+
+/**
+ * Half-width brackets made full-width: the 社区 takes what is in them for a
+ * formula, and shows it broken. Links stay as they are.
+ */
+export const wideBrackets = (text: string) =>
+  text.replace(LINK_OR_BRACKET, (found) => WIDE[found] ?? found);
+
 /** The words as the template takes them, and how many are left after this one. */
 async function payloadOf(env: ApiBindings, mini: MiniText, permit: Permit) {
   const lines = [mini.text];
@@ -701,7 +725,7 @@ async function payloadOf(env: ApiBindings, mini: MiniText, permit: Permit) {
     );
   }
   return JSON.stringify({
-    params: { title: mini.title, text: lines.join("\n\n") },
+    params: { title: mini.title, text: wideBrackets(lines.join("\n\n")) },
     query: mini.query,
   });
 }
@@ -740,7 +764,8 @@ type Taken = { permit: Permit; swapped: Swapped | null };
 /**
  * The permit to try next, held for this notice: one that fits it (kept for
  * it, or good for anything, or, for a 红包 in the 广场, kept for the ones
- * after it); those the 社区 would not take before, last. At first
+ * after it; for a 判定器's, `held`, one kept for it alone); those the 社区
+ * would not take before, last. At first
  * (`soonest`) the soonest to lapse of all they have goes instead, whatever
  * that was kept for, and the two trade places in the same statement: each
  * thing has as many kept for it at every moment.
@@ -760,7 +785,9 @@ async function takePermit(
   const { results } = await env.DB.prepare(
     `WITH fit AS (SELECT id AS fit_id, reserved_for AS fit_label, expires_at AS fit_until, ${SOUND} AS fit_sound
         FROM mini_permits WHERE ${usable}
-        AND (CASE WHEN ?4 IS NULL THEN reserved_for IN (?5,?6,'any') ELSE id=?4 END)
+        AND (CASE WHEN ?4 IS NOT NULL THEN id=?4
+          WHEN ?10 THEN reserved_for=?5 AND EXISTS(SELECT 1 FROM notifications WHERE id=?8 AND status='queued')
+          ELSE reserved_for IN (?5,?6,'any') END)
         ORDER BY reserved_for<>?5, NOT ${SOUND}, reserved_for<>'any', expires_at LIMIT 1),
       soon AS (SELECT id AS soon_id, reserved_for AS soon_label FROM mini_permits, fit
         WHERE ?7 AND ${usable} AND expires_at<fit_until AND expires_at>?9+${ASKING_MS}
@@ -783,6 +810,7 @@ async function takePermit(
       Number(soonest && !mini.permitId),
       noticeId,
       now,
+      Number(mini.held === true),
     )
     .all<Permit & { state: string }>();
   const permit = results.find((row) => row.state === "sending");
@@ -1034,8 +1062,9 @@ export async function endSquareWaits(env: ApiBindings, now: number) {
  * Permits a month past their time go. One held for a notice that ended
  * another way is let go of, unless it may have gone. One kept for what will
  * not come any more (its 红包 was deleted, not timed again, or put off until
- * after it lapses; it was drawn; its reminder is gone) is good for anything
- * else, and whoever is left with none for a reminder waits no more.
+ * after it lapses; it was drawn; its reminder is gone; its 红包 is over, or
+ * for them) is good for anything else, and whoever is left with none for a
+ * reminder waits no more.
  */
 export async function sweepPermits(env: ApiBindings, now: number) {
   if (!sweepNow(now)) return;
@@ -1073,6 +1102,23 @@ export async function sweepPermits(env: ApiBindings, now: number) {
         WHERE p.reserved_for>='draw:' AND p.reserved_for<'draw;'
           AND p.state='ready' AND p.expires_at>?1
           AND (a.id IS NULL OR a.deleted_at IS NOT NULL OR a.draw_state IN ('completed','empty'))
+        LIMIT 500)`,
+    ).bind(now),
+    // What a 判定器 says at its times (docs/judge-wake-design.md §4): kept
+    // until the last of it is written (notified_at) and out.
+    env.DB.prepare(
+      `UPDATE mini_permits SET reserved_for='any',notice_id=NULL,updated_at=?1 WHERE id IN (
+        SELECT p.id FROM mini_permits p LEFT JOIN activities a ON a.id=substr(p.reserved_for,7)
+        WHERE p.reserved_for>='judge:' AND p.reserved_for<'judge;'
+          AND p.state='ready' AND p.expires_at>?1
+          AND (a.id IS NULL OR a.deleted_at IS NOT NULL OR a.ended_at IS NOT NULL
+            OR EXISTS(SELECT 1 FROM code_judge_people j
+              WHERE j.activity_id=a.id AND j.user_id=p.user_id AND j.settled_at IS NOT NULL))
+          AND NOT EXISTS(SELECT 1 FROM judge_wakes w
+            WHERE w.activity_id=a.id AND w.ran_at IS NOT NULL AND w.notified_at IS NULL)
+          AND NOT EXISTS(SELECT 1 FROM notifications n
+            WHERE n.dedupe_key>=p.reserved_for||':'||p.user_id||':' AND n.dedupe_key<p.reserved_for||':'||p.user_id||';'
+              AND n.status='queued')
         LIMIT 500)`,
     ).bind(now),
     env.DB.prepare(

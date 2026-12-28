@@ -63,6 +63,7 @@ import {
 } from "../notices/mini";
 import { noticeAddOf } from "../notices/mini-page";
 import { enqueue } from "../notices/outbox";
+import { justTold } from "../notices/wake";
 import { CREDIT_ORIGIN } from "../payments/real-protocol";
 import { copyOf, readSystem } from "../points/systems";
 import { activityObject } from "../runtime/objects";
@@ -940,7 +941,12 @@ async function extrasOf(
     board:
       place === MINI_NOTICE_PAGE
         ? []
-        : boardOf(settings, place, identity.version),
+        : [
+            ...(place === "home" && userId
+              ? await justTold(c.env, userId)
+              : []),
+            ...boardOf(settings, place, identity.version),
+          ],
     send: sendingOn(settings, tester),
     tester,
   };

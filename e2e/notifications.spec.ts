@@ -170,6 +170,51 @@ test("私信通知：关掉“领到的奖励发放失败”后发给服务器�
   await expect(other).not.toHaveAccessibleDescription("没有保存，请稍后再试。");
 });
 
+test("给判定器预留的微通知：写着是哪个红包，点名字去红包页，能取消预留", async ({
+  page,
+}) => {
+  await mockSession(page, viewer);
+  const id = "11111111-1111-4111-8111-111111111111";
+  let mini: MiniPool = {
+    ready: 4,
+    free: 0,
+    soonest: Date.now() + 86_400_000,
+    reserved: [{ for: { kind: "judge", id }, count: 4, title: "三国杀" }],
+  };
+  const view = (): NoticeSettingsView => ({
+    availability: "ok",
+    switches: Object.fromEntries(
+      NOTICE_CATEGORIES.map((category) => [category, true]),
+    ) as Record<NoticeCategory, boolean>,
+    groups: { judge: false, points: false },
+    recent: [],
+    mini,
+  });
+  await page.route("**/api/me/notifications", (route) =>
+    route.fulfill({ json: view() }),
+  );
+  let released: unknown;
+  await page.route("**/api/me/notifications/release", (route) => {
+    released = route.request().postDataJSON();
+    mini = { ...mini, free: 4, reserved: [] };
+    return route.fulfill({ json: { ...view(), released: 4 } });
+  });
+  await openApp(page, "/notifications");
+  const row = page
+    .locator("section", {
+      has: page.getByRole("heading", { name: "微通知" }),
+    })
+    .getByRole("listitem");
+  await expect(row).toHaveText(/^“三国杀”这个红包\s*4 条/);
+  await expect(row.getByRole("link", { name: "“三国杀”" })).toHaveAttribute(
+    "href",
+    /^\/%F0%9F%A7%A7\/.+/,
+  );
+  await row.getByRole("button", { name: "取消预留" }).click();
+  await expect(row).toHaveCount(0);
+  expect(released).toEqual({ for: { kind: "judge", id } });
+});
+
 test("红包广场：有新红包时通知我预留微通知，不够时引导去小程序增加，回来就设好", async ({
   page,
 }) => {
@@ -499,7 +544,7 @@ test("社区小程序的设置：公告没填好会说明；别处刚改过时�
   let settings: MiniSettings = {
     version: 4,
     noticesOn: true,
-    kinds: { opening: true, draw: true, square: true },
+    kinds: { opening: true, draw: true, square: true, judge: false },
     sendOn: false,
     board: [entry("a", "第一条")],
     updatedAt: new Date().toISOString(),
@@ -514,7 +559,12 @@ test("社区小程序的设置：公告没填好会说明；别处刚改过时�
           status: 409,
           json: { error: { code: "MINI_SETTINGS_CHANGED", message: "" } },
         });
-      settings = { ...settings, ...next, version: settings.version + 1 };
+      settings = {
+        ...settings,
+        ...next,
+        kinds: { ...settings.kinds, ...next.kinds },
+        version: settings.version + 1,
+      };
     }
     return route.fulfill({ json: { settings } });
   });
@@ -556,4 +606,19 @@ test("社区小程序的设置：公告没填好会说明；别处刚改过时�
   await save.click();
   await expect(section.getByText("已保存，马上生效")).toBeVisible();
   expect(settings.sendOn).toBe(true);
+
+  // 判定器的通知 starts off, a switch like the other kinds under 开放微通知.
+  await all.click();
+  const judges = section.getByRole("switch", { name: "判定器的通知" });
+  await expect(judges).toHaveAttribute("aria-checked", "false");
+  await expect(judges).toHaveAccessibleDescription(/只用微通知，不发邮件/);
+  await judges.click();
+  await save.click();
+  await expect(section.getByText("已保存，马上生效")).toBeVisible();
+  expect(settings.kinds).toEqual({
+    opening: true,
+    draw: true,
+    square: true,
+    judge: true,
+  });
 });

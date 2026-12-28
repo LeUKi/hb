@@ -22,6 +22,7 @@ import { activityStatus } from "../activities/service";
 import type { ActivityRow } from "../activities/storage";
 import { isAdministrator } from "../admin/authorization";
 import type { ApiBindings } from "../env";
+import { noticesAsked } from "../notices/judge";
 import {
   ANNOUNCEMENTS_ON_PAGE,
   announcementTotal,
@@ -234,7 +235,7 @@ export async function publicJudge(
       : null;
   // Protocol 4: 动态's count and latest lines (announcements.ts).
   const lines = judge.protocol >= 4 && row.openedAt !== null;
-  const [out, judged, by, total, latest] = await Promise.all([
+  const [out, judged, by, total, latest, notices] = await Promise.all([
     revealed(env, row, judge, declarations),
     judgedCount(env, row.id),
     judgeOf(env, judge),
@@ -242,6 +243,7 @@ export async function publicJudge(
     lines
       ? latestAnnouncements(env, row.id, ANNOUNCEMENTS_ON_PAGE)
       : ([] as JudgeAnnouncement[]),
+    activityStatus(row) === "active" ? noticesAsked(env, judge) : 0,
   ]);
   const view = row.openedAt !== null ? viewOf(judge) : undefined;
   // 一直公开 (§2): the code from opening on; the seed still waits.
@@ -313,5 +315,6 @@ export async function publicJudge(
     ...(view ? { view } : {}),
     ...(total > 0 ? { announcements: { total, latest } } : {}),
     ...(row.endReason === "judge" ? { endedByCode: true as const } : {}),
+    ...(notices > 0 ? { notices } : {}),
   };
 }

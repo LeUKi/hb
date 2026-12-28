@@ -8,6 +8,7 @@ import { sweepKeys } from "./judge/keys";
 import { refreshJudgeStats } from "./judge/square";
 import { pruneJudgeUsage } from "./judge/usage";
 import { sweepNotices } from "./notices/outbox";
+import { sendMissedWakeNotices } from "./notices/wake";
 import { settleEndedConversions } from "./payments/convert";
 import { sweepFundsWaits } from "./payments/funds-stop";
 import { sweepQuotaFailures } from "./payments/quota";
@@ -100,8 +101,15 @@ export async function runMaintenance(env: ApiBindings, scheduledAt: number) {
     { name: "judge_keys", run: () => sweepKeys(env, scheduledAt) },
     // 打赏's 兜底检查 (docs/tip-design.md §5): links still waiting.
     { name: "tips", run: () => sweepTips(env) },
-    // 私信通知 (docs/notification-design.md §2.3): left queued, old bodies.
-    { name: "notices", run: () => sweepNotices(env, scheduledAt) },
+    // 私信通知 (docs/notification-design.md §2.3): what a 判定器 said and was
+    // not written yet (docs/judge-wake-design.md §4), left queued, old bodies.
+    {
+      name: "notices",
+      run: async () => {
+        await sendMissedWakeNotices(env, scheduledAt);
+        await sweepNotices(env, scheduledAt);
+      },
+    },
   ];
   return runScheduledJobs(env.DB, scheduledAt, jobs);
 }

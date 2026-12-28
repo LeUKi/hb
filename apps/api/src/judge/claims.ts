@@ -39,6 +39,7 @@ import { requireHumanCheck } from "../activities/human-check";
 import { databaseNow, refreshActivityLifecycle } from "../activities/lifecycle";
 import { participationRequest } from "../activities/participation";
 import type { ApiBindings } from "../env";
+import { noticesToSetAside } from "../notices/judge";
 import { attemptWriteStatements } from "../runtime/attempt-cooldown";
 import {
   decryptString,
@@ -146,7 +147,8 @@ const tooMany = () =>
  * of this person alone, made before the 红包's queue so several make
  * theirs at once. `{ item }` waits for a batch (batch.ts); `{ alone }` is
  * judged on its own (claimByCode): an answer to an earlier submission, an
- * earlier protocol, 联网.
+ * earlier protocol, 联网. A newcomer's 微通知 are set aside here, and stay so
+ * when it then fails to be judged (docs/judge-wake-design.md §4).
  */
 export async function admitCodeClaim(
   env: ApiBindings,
@@ -173,15 +175,24 @@ export async function admitCodeClaim(
   );
   if ("row" in admission) return { alone: true };
   const row = await findJudgeRow(env, activityId);
-  if (!row?.seedCiphertext || row.protocol < LEDGER_PROTOCOL || networkOf(row))
+  if (!row?.seedCiphertext || row.protocol < LEDGER_PROTOCOL)
     return { alone: true };
+  // 联网: its own checks are made as it is judged; here for its 微通知 alone.
+  const online = networkOf(row) !== null;
+  if (online && row.notices === 0) return { alone: true };
   if (row.pausedAt !== null || row.stoppedAt !== null) throw paused();
+  // What they agreed to goes no further: no part of what is submitted. Asked
+  // before the human check, whose token would lapse as they add some.
+  const { notices, ...submitted } = input;
+  const setAside = await noticesToSetAside(env, row, userId, notices);
   // Every submission, before the code runs (§3).
   requireHumanCheck(env, admission.activity, humanVerified);
+  await setAside?.();
+  if (online) return { alone: true };
   return {
     item: {
       userId,
-      input,
+      input: submitted,
       fingerprint,
       admission: {
         testPermission: admission.testPermission,
