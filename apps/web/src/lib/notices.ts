@@ -175,7 +175,11 @@ export function useSetNoticeSwitch() {
     onSuccess: async (view) => {
       if (!last()) return;
       await queryClient.cancelQueries({ queryKey: key });
-      queryClient.setQueryData(key, view);
+      // 取消预留 may have been answered since this was: the count stays.
+      queryClient.setQueryData<NoticeSettingsView>(key, (now) => ({
+        ...view,
+        ...(now && { mini: now.mini }),
+      }));
     },
   });
 }
@@ -208,7 +212,15 @@ export function useReleaseNotices() {
   return useMutation({
     mutationFn: (what: MiniReservedFor) =>
       post<NoticeSettingsView>("me/notifications/release", { for: what }),
-    onSuccess: (view) => moved(queryClient, user?.id, key, view),
+    onSuccess: (view) => {
+      // A switch pressed meanwhile stays as it is shown: its own answer, or
+      // its error, is still to come.
+      const now = queryClient.getQueryData<NoticeSettingsView>(key);
+      return moved(queryClient, user?.id, key, {
+        ...view,
+        ...(now && { switches: now.switches }),
+      });
+    },
   });
 }
 

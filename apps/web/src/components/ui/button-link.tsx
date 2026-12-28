@@ -1,5 +1,5 @@
 import { ChevronRight } from "lucide-react";
-import type { MouseEvent, ReactNode } from "react";
+import type { MouseEvent, ReactNode, Ref } from "react";
 import { cn } from "../../lib/cn";
 import { openSmallWindow } from "../../lib/small-window";
 import {
@@ -39,6 +39,7 @@ export function ButtonLink({
   stopPropagation?: boolean;
   "aria-label"?: string;
   title?: string;
+  ref?: Ref<HTMLAnchorElement>;
 }) {
   const shape = useButtonShape(buttonRadius[size], buttonHeight[size]);
   const onClick = (event: MouseEvent<HTMLAnchorElement>) => {

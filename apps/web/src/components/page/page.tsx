@@ -478,7 +478,7 @@ export function Callout({
         action && "flex-1 basis-64 text-pretty",
       )}
     >
-      {title && <p className="font-medium">{title}</p>}
+      {title && <div className="font-medium">{title}</div>}
       {children && (
         <div className={title ? "text-ink-2" : undefined}>{children}</div>
       )}

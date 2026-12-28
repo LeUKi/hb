@@ -29,7 +29,7 @@ import { useWindowInfo } from "../shell/window-info";
 import { Button } from "../ui/button";
 import { ShortcutKbd } from "../ui/kbd";
 import { MorphLabel, RollingNumber, RollingText } from "../ui/morph-label";
-import { Reveal, Swap } from "../ui/reveal";
+import { Reveal, RevealInline } from "../ui/reveal";
 import { countdown, useNow } from "./clock";
 import { CoverData, type CoverRaise } from "./cover-data";
 import { CoverHead } from "./cover-head";
@@ -80,7 +80,8 @@ function CooldownText() {
 
 /** 开放时通知我: a 微通知 set aside to tell when this timed 红包 opens. */
 function OpeningWatch({ activityId }: { activityId: string }) {
-  const watch = useOpeningWatch(activityId, true);
+  // Read again on coming back: set or added in the 小程序 meanwhile.
+  const watch = useOpeningWatch(activityId, true, "back");
   const save = useSetOpeningWatch(activityId);
   const mine = watch.data?.openingWatch ?? null;
   return (
@@ -90,51 +91,40 @@ function OpeningWatch({ activityId }: { activityId: string }) {
         className="flex flex-col items-center gap-1"
         data-hb-part="opening-watch"
       >
-        {/* The tap answers in place: the button and the sentence cross-
-            fade, full width so each stays centred (sweep 2026-11-21). */}
-        <Swap id={mine?.watching ? "on" : "off"} className="w-full">
-          <div className="flex justify-center">
-            {mine?.watching ? (
-              <span className="flex items-center gap-2">
-                <span className="inline-flex items-center gap-1.5 text-sm text-ink-2">
-                  <BellRing
-                    aria-hidden="true"
-                    className="size-4 text-gold-ink"
-                  />
-                  {mine.reserved
-                    ? watchWords.openingOn
-                    : watchWords.openingOnce}
-                </span>
-                <Button
-                  size="xs"
-                  variant="quiet"
-                  aria-disabled={save.isPending || undefined}
-                  onClick={() => !save.isPending && save.mutate(false)}
-                >
-                  {save.isPending
-                    ? watchWords.releasing
-                    : mine.reserved
-                      ? watchWords.release
-                      : watchWords.cancel}
-                </Button>
-              </span>
-            ) : (
-              <Button
-                size="sm"
-                variant="quiet"
-                aria-disabled={save.isPending || undefined}
-                onClick={() => !save.isPending && save.mutate(true)}
-              >
-                <Bell aria-hidden="true" />
-                {save.isPending ? watchWords.saving : watchWords.opening}
-              </Button>
-            )}
-          </div>
-        </Swap>
+        {/* The tap answers in place: the same button takes the other
+            words, and the sentence opens or closes beside it. */}
+        <span className="flex items-center justify-center gap-2">
+          <RevealInline show={Boolean(mine?.watching)}>
+            <span className="inline-flex items-center gap-1.5 text-sm text-ink-2">
+              <BellRing aria-hidden="true" className="size-4 text-gold-ink" />
+              {mine?.watching && !mine.reserved
+                ? watchWords.openingOnce
+                : watchWords.openingOn}
+            </span>
+          </RevealInline>
+          <Button
+            size="sm"
+            variant="quiet"
+            aria-disabled={save.isPending || undefined}
+            onClick={() => !save.isPending && save.mutate(!mine?.watching)}
+          >
+            {!mine?.watching && <Bell aria-hidden="true" />}
+            {mine?.watching
+              ? save.isPending
+                ? watchWords.releasing
+                : mine.reserved
+                  ? watchWords.release
+                  : watchWords.cancel
+              : save.isPending
+                ? watchWords.saving
+                : watchWords.opening}
+          </Button>
+        </span>
         <WatchResult
           save={save}
           off={save.variables === false}
           on={mine?.watching}
+          now={mine?.watching}
         />
       </div>
     </Reveal>

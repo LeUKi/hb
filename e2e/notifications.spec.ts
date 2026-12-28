@@ -89,7 +89,7 @@ test("私信通知：关掉“领到的奖励发放失败”后发给服务器�
     released.push(route.request().postDataJSON());
     await answer.passed;
     // One of these was added in the 小程序 since the page counted.
-    mini = { ...mini, free: 5, reserved: [opening] };
+    mini = { ...mini, free: 5, reserved: released.length > 1 ? [] : [opening] };
     return route.fulfill({ json: { ...view(), released: 2 } });
   });
   await openApp(page, "/notifications");
@@ -118,6 +118,11 @@ test("私信通知：关掉“领到的奖励发放失败”后发给服务器�
   await expect(pool.getByRole("listitem")).toHaveCount(1);
   await expect(pool.getByText("已取消，2 条恢复可用")).toBeVisible();
   expect(released).toEqual([{ for: { kind: "square" } }]);
+  // The last row goes with the button that had the focus; the keyboard
+  // moves on.
+  await pool.getByRole("button", { name: "取消预留" }).click();
+  await expect(pool.getByRole("listitem")).toHaveCount(0);
+  await expect(pool.getByRole("link", { name: "增加" })).toBeFocused();
   const claim = page.locator("section", {
     has: page.getByRole("heading", { name: "领红包" }),
   });
@@ -152,6 +157,9 @@ test("私信通知：关掉“领到的奖励发放失败”后发给服务器�
   await expect(failed).toHaveAttribute("aria-checked", "false");
   await expect.poll(() => sent.length).toBe(3);
   await expect(other).toHaveAttribute("aria-checked", "false");
+  // And says so itself, though another was pressed and saved after it.
+  await expect(failed).toHaveAccessibleDescription("没有保存，请稍后再试。");
+  await expect(other).not.toHaveAccessibleDescription("没有保存，请稍后再试。");
 });
 
 test("红包广场：有新红包时通知我预留微通知，不够时引导去小程序增加，回来就设好", async ({
@@ -281,10 +289,27 @@ test("红包广场：有新红包时通知我预留微通知，不够时引导�
   await expect(dialog).toBeHidden({ timeout: 15_000 });
   await expect(page.getByText("已预留 3 条，每个新红包用 1 条")).toBeVisible();
 
+  // Not saved, it says so until what is set has changed.
+  down = true;
   await release.click();
+  const unsaved = page.getByText("没有保存，请稍后再试。");
+  await expect(unsaved).toBeVisible();
+  down = false;
+  reserved = 2;
+  free = 1;
+  await back();
+  await expect(page.getByText("已预留 2 条，每个新红包用 1 条")).toBeVisible();
+  await expect(unsaved).toBeHidden();
+  reserved = 3;
+  free = 0;
+  await back();
+  await expect(page.getByText("已预留 3 条，每个新红包用 1 条")).toBeVisible();
+
+  await release.click();
+  // 取消预留 is gone; the keyboard is on the button that sets it again.
   await expect(
     page.getByRole("button", { name: "有新红包时通知我" }),
-  ).toBeVisible();
+  ).toBeFocused();
   const said = page.getByText("已取消，3 条恢复可用");
   await expect(said).toBeVisible();
   expect(asked).toEqual([1, 2, 2, 2, 3, 3, 0]);

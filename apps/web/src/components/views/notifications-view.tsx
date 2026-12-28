@@ -4,10 +4,14 @@ import {
   type MiniPool,
   NOTICE_GROUPS,
   NOTICE_SWITCHES,
+  type NoticeCategory,
   type NoticeGroup,
   type NoticeSettingsView,
 } from "@hb/contracts";
 import { ArrowUpRight, Info } from "lucide-react";
+import { AnimatePresence } from "motion/react";
+import { useEffect, useRef, useState } from "react";
+import { focusLost } from "../../lib/focus";
 import {
   useNoticeSettings,
   useReleaseNotices,
@@ -30,6 +34,7 @@ import { Button } from "../ui/button";
 import { ButtonLink } from "../ui/button-link";
 import { Switch } from "../ui/field";
 import { MorphLabel } from "../ui/morph-label";
+import { ListItem, Reveal } from "../ui/reveal";
 import { StatusChip } from "../ui/status-chip";
 
 /**
@@ -57,12 +62,23 @@ function reservedName({ for: what, title }: MiniPool["reserved"][number]) {
 function Pool({ pool }: { pool: MiniPool }) {
   const release = useReleaseNotices();
   const reserved = pool.reserved ?? [];
+  // A row goes with its 取消预留: the keyboard moves on to the way to add.
+  const add = useRef<HTMLAnchorElement>(null);
+  const answered = release.data;
+  useEffect(() => {
+    if (answered && focusLost()) add.current?.focus();
+  }, [answered]);
   return (
     <PageSection
       title="微通知"
       description="每条能让社区私信你一次，30 天内有效。红包开放和红包广场有新红包只用微通知，限时开奖中了先用微通知，其他事发邮件。"
       action={
-        <ButtonLink small href={forumMiniAppUrl()} className="gap-1.5">
+        <ButtonLink
+          ref={add}
+          small
+          href={forumMiniAppUrl()}
+          className="gap-1.5"
+        >
           增加
           <ArrowUpRight aria-hidden="true" />
         </ButtonLink>
@@ -83,39 +99,43 @@ function Pool({ pool }: { pool: MiniPool }) {
             },
           ]}
         />
-        {reserved.length > 0 && (
-          <ul className="grid gap-1 border-t border-line pt-3">
-            {reserved.map((item) => (
-              <li
-                key={JSON.stringify(item.for)}
-                className="flex min-h-9 items-center gap-3"
-              >
-                <span className="min-w-0 flex-1 text-sm text-ink [overflow-wrap:anywhere]">
-                  {reservedName(item)}
-                </span>
-                <span className="shrink-0 text-sm text-ink-2 tabular-nums">
-                  {formatCount(item.count)} 条
-                </span>
-                <Button
-                  size="xs"
-                  variant="quiet"
-                  aria-disabled={release.isPending || undefined}
-                  onClick={() => !release.isPending && release.mutate(item.for)}
-                >
-                  {release.isPending &&
-                  JSON.stringify(release.variables) === JSON.stringify(item.for)
-                    ? watchWords.releasing
-                    : watchWords.release}
-                </Button>
-              </li>
-            ))}
+        <Reveal show={reserved.length > 0}>
+          <ul className="flex flex-col gap-1 border-t border-line pt-3">
+            <AnimatePresence initial={false}>
+              {reserved.map((item) => (
+                <ListItem key={JSON.stringify(item.for)}>
+                  <div className="flex min-h-9 items-center gap-3">
+                    <span className="min-w-0 flex-1 text-sm text-ink [overflow-wrap:anywhere]">
+                      {reservedName(item)}
+                    </span>
+                    <span className="shrink-0 text-sm text-ink-2 tabular-nums">
+                      {formatCount(item.count)} 条
+                    </span>
+                    <Button
+                      size="xs"
+                      variant="quiet"
+                      aria-disabled={release.isPending || undefined}
+                      onClick={() =>
+                        !release.isPending && release.mutate(item.for)
+                      }
+                    >
+                      {release.isPending &&
+                      JSON.stringify(release.variables) ===
+                        JSON.stringify(item.for)
+                        ? watchWords.releasing
+                        : watchWords.release}
+                    </Button>
+                  </div>
+                </ListItem>
+              ))}
+            </AnimatePresence>
           </ul>
-        )}
-        {reserved.some((item) => item.for.kind !== "square") && (
+        </Reveal>
+        <Reveal show={reserved.some((item) => item.for.kind !== "square")}>
           <p className="text-xs text-ink-3">
             为某个红包预留的，没用上会自动恢复可用。
           </p>
-        )}
+        </Reveal>
         <WatchResult save={release} off />
       </Panel>
     </PageSection>
@@ -124,6 +144,17 @@ function Pool({ pool }: { pool: MiniPool }) {
 
 function Notifications({ view }: { view: NoticeSettingsView }) {
   const save = useSetNoticeSwitch();
+  // Each switch keeps word of its own: one pressed after it says nothing
+  // of whether this one was saved.
+  const [failed, setFailed] = useState<readonly NoticeCategory[]>([]);
+  const press = (category: NoticeCategory, enabled: boolean) => {
+    const others = (list: readonly NoticeCategory[]) =>
+      list.filter((item) => item !== category);
+    setFailed(others);
+    save
+      .mutateAsync({ category, enabled })
+      .catch(() => setFailed((list) => [...others(list), category]));
+  };
   const shown = (group: NoticeGroup) =>
     group === "judge"
       ? view.groups.judge
@@ -164,13 +195,11 @@ function Notifications({ view }: { view: NoticeSettingsView }) {
                     key={item.id}
                     checked={view.switches[item.id]}
                     disabled={view.availability !== "ok"}
-                    onChange={(enabled) =>
-                      save.mutate({ category: item.id, enabled })
-                    }
+                    onChange={(enabled) => press(item.id, enabled)}
                     label={item.title}
                     description={
                       <MorphLabel fit={false}>
-                        {save.isError && save.variables?.category === item.id
+                        {failed.includes(item.id)
                           ? "没有保存，请稍后再试。"
                           : item.hint}
                       </MorphLabel>

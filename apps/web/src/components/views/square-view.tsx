@@ -1,7 +1,8 @@
 import { formatCount, MINI_PERMIT_MAX } from "@hb/contracts";
 import { Bell, BellRing } from "lucide-react";
-import { useEffect } from "react";
+import { useEffect, useRef } from "react";
 import { cn } from "../../lib/cn";
+import { focusLost } from "../../lib/focus";
 import {
   useSetSquareWatch,
   useSquareWatch,
@@ -33,7 +34,7 @@ import { useWindowInfo } from "../shell/window-info";
 import { Button } from "../ui/button";
 import { Segmented } from "../ui/field";
 import { RollingNumber } from "../ui/morph-label";
-import { Reveal, Swap } from "../ui/reveal";
+import { Reveal, RevealInline, Swap } from "../ui/reveal";
 import { radius } from "../ui/squircle";
 
 const filters: readonly SquareFilter[] = ["all", "upcoming", "active", "ended"];
@@ -215,9 +216,22 @@ function SquareWatch() {
       <RollingNumber value={formatCount(waiting)} /> {watchWords.waiting}
     </p>
   );
+  // There is room for one more.
+  const more = reserved > 0 && reserved < MINI_PERMIT_MAX;
+  // 取消预留 goes with what it called off: the keyboard moves to the button
+  // that sets it again.
+  const add = useRef<HTMLButtonElement>(null);
+  const handOver = useRef(false);
+  const watching = mine?.watching;
+  useEffect(() => {
+    if (watching !== false || !handOver.current) return;
+    handOver.current = false;
+    if (focusLost()) add.current?.focus();
+  }, [watching]);
   // A tap answers in place: its words say it is on its way, then the
-  // sentence and the buttons cross-fade; the count, raised by the same tap,
-  // rolls where it stands, and what came of it opens on a line under it.
+  // sentence cross-fades and 取消预留 opens beside the same button; the
+  // count, raised by the same tap, rolls where it stands, and what came of
+  // it opens on a line under it.
   return (
     <Reveal show={mine !== null || waiting > 0}>
       {mine ? (
@@ -232,46 +246,43 @@ function SquareWatch() {
                   : watchWords.squareOnce}
             </Swap>
           }
+          // Under the words on a phone, beside them in a wide window,
+          // whichever buttons there are.
           action={
-            <Swap id={mine.watching ? "on" : "off"}>
-              {mine.watching ? (
-                <span className="flex flex-wrap items-center gap-2">
-                  {reserved > 0 && reserved < MINI_PERMIT_MAX && (
-                    <Button
-                      size="sm"
-                      variant="secondary"
-                      aria-disabled={off}
-                      onClick={() => set("more")}
-                    >
-                      {busy === "more"
-                        ? watchWords.saving
-                        : watchWords.squareMore}
-                    </Button>
-                  )}
-                  <Button
-                    size="sm"
-                    variant="quiet"
-                    aria-disabled={off}
-                    onClick={() => set(0)}
-                  >
-                    {busy === 0
-                      ? watchWords.releasing
-                      : reserved
-                        ? watchWords.release
-                        : watchWords.cancel}
-                  </Button>
-                </span>
-              ) : (
+            <span className="flex basis-full items-center gap-2 @wide/window:basis-auto">
+              <RevealInline show={!mine.watching || more}>
                 <Button
+                  ref={add}
                   size="sm"
                   variant="secondary"
                   aria-disabled={off}
-                  onClick={() => set(1)}
+                  onClick={() => set(mine.watching ? "more" : 1)}
                 >
-                  {busy === null ? watchWords.square : watchWords.saving}
+                  {busy !== null && busy !== 0
+                    ? watchWords.saving
+                    : mine.watching
+                      ? watchWords.squareMore
+                      : watchWords.square}
                 </Button>
-              )}
-            </Swap>
+              </RevealInline>
+              <RevealInline show={mine.watching}>
+                <Button
+                  size="sm"
+                  variant="quiet"
+                  aria-disabled={off}
+                  onClick={() => {
+                    handOver.current = true;
+                    set(0);
+                  }}
+                >
+                  {busy === 0
+                    ? watchWords.releasing
+                    : reserved
+                      ? watchWords.release
+                      : watchWords.cancel}
+                </Button>
+              </RevealInline>
+            </span>
           }
         >
           {/* A column, as Reveal needs. */}
@@ -281,6 +292,7 @@ function SquareWatch() {
               save={save}
               off={save.variables === 0}
               on={mine.watching}
+              now={reserved}
             />
           </div>
         </Callout>
