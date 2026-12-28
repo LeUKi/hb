@@ -29,6 +29,7 @@ import {
 import {
   endSquareWaits,
   type MiniText,
+  practisesHere,
   readMiniSettings,
   sendByMini,
   sweepPermits,
@@ -394,7 +395,8 @@ const MINI_AT_ONCE = 5;
  * again later, leaves it to the mail, or, for one that is never mailed,
  * ended there (`none`: 测试页's; `failed`: a reminder they asked for, and
  * see on /notifications that it did not reach them). A kind turned off by
- * them, or 微通知 turned off, is left as it was.
+ * them, or 微通知 turned off, is left as it was. Whoever Stage may not
+ * write to is told by one to practise with alone, which reaches nobody.
  */
 async function byMini(env: ApiBindings, rows: Row[], fetcher: typeof fetch) {
   const told = new Map<string, "sent" | "again" | "mail" | "none" | "failed">();
@@ -412,10 +414,11 @@ async function byMini(env: ApiBindings, rows: Row[], fetcher: typeof fetch) {
       told.set(row.id, "again");
       return;
     }
+    const practice = !test && Boolean(allowed && !allowed.has(row.external_id));
     if (
       !test &&
       ((isNoticeCategory(row.kind) && row.enabled === 0) ||
-        (allowed && !allowed.has(row.external_id)))
+        (practice && !practisesHere(env)))
     )
       return;
     const on =
@@ -434,6 +437,7 @@ async function byMini(env: ApiBindings, rows: Row[], fetcher: typeof fetch) {
           mini,
           last: row.attempts >= (mailed ? MINI_TRIES : NOTICE_MAX_ATTEMPTS - 1),
           heldOnly: !on,
+          practice,
         },
         fetcher,
       );

@@ -504,10 +504,21 @@ export async function keepPermit(
   );
 }
 
+/** What one to practise with holds: no token, sealed, reads so. */
+const PRACTICE = "practice";
+
 /**
- * One to practise with, on Stage alone (the caller sees to that): counted,
- * set aside and spent like any other, but with no token there is nothing to
- * send (postPermit: UNREADABLE).
+ * Whether 微通知 to practise with are made and used here: on Stage and one's
+ * own machine, never on the published site, whatever a request says or a row
+ * holds (there one would be a token that cannot be read).
+ */
+export const practisesHere = (env: ApiBindings) =>
+  env.APP_ENV !== "production" && env.MINI_APP_CHANNEL?.trim() !== "production";
+
+/**
+ * One to practise with, on Stage alone (practisesHere; the caller sees to
+ * that): counted, set aside and spent like any other, but posted nowhere
+ * (postPermit).
  */
 export const keepPractice = async (
   env: ApiBindings,
@@ -521,7 +532,7 @@ export const keepPractice = async (
     what,
     {
       hash: await sha256Hex(`practice:${crypto.randomUUID()}`),
-      ciphertext: "practice",
+      ciphertext: PRACTICE,
       url: `${forumOriginOf(env)}/mini-app-api/practice`,
       expiresAt: now + 30 * LAPSING_MS,
     },
@@ -642,6 +653,9 @@ export async function spendSquare(
   }));
 }
 
+/** One to practise with, in SQL. */
+const PRACTISING = `token_ciphertext='${PRACTICE}'`;
+
 type Permit = {
   id: string;
   user_id: string;
@@ -668,6 +682,13 @@ export async function postPermit(
   payload: string,
   fetcher: typeof fetch = fetch,
 ): Promise<MiniAnswer> {
+  // One to practise with: used as if the 社区 had taken it.
+  if (permit.token_ciphertext === PRACTICE && practisesHere(env)) {
+    const { title } = (JSON.parse(payload) as { params: { title: string } })
+      .params;
+    console.log("notice.practice", { permit: permit.id, title });
+    return { status: 202, code: null };
+  }
   // Read again before it leaves: the token goes nowhere but to the 社区.
   if (new URL(permit.delivery_url).origin !== forumOriginOf(env))
     return { status: 0, code: "NOT_FORUM" };
@@ -827,10 +848,11 @@ async function takePermit(
   tried: string[],
   soonest: boolean,
   now: number,
+  practice: boolean,
 ): Promise<Taken | null> {
   const own = mini.reservedFor ?? "any";
   const usable = `user_id=?1 AND state='ready' AND expires_at>?2
-    AND id NOT IN (SELECT value FROM json_each(?3))`;
+    AND id NOT IN (SELECT value FROM json_each(?3))${practice ? ` AND ${PRACTISING}` : ""}`;
   const { results } = await env.DB.prepare(
     `WITH fit AS (SELECT id AS fit_id, reserved_for AS fit_label, expires_at AS fit_until, ${SOUND} AS fit_sound
         FROM mini_permits WHERE ${usable}
@@ -931,6 +953,7 @@ const TRIES = 3;
  * `last`: no later try, so an answer still lost leaves it to the mail.
  * `heldOnly`: 微通知 was turned off since: only what an earlier try
  * began is seen to its end, as the 社区 may have it already.
+ * `practice`: only by one to practise with, which reaches nobody.
  */
 export async function sendByMini(
   env: ApiBindings,
@@ -940,10 +963,11 @@ export async function sendByMini(
     mini: MiniText;
     last?: boolean;
     heldOnly?: boolean;
+    practice?: boolean;
   },
   fetcher: typeof fetch = fetch,
 ): Promise<MiniOutcome> {
-  const { id, userId, mini } = notice;
+  const { id, userId, mini, practice = false } = notice;
   let answer: MiniAnswer | null = null;
   // Held by an earlier try: that one first. Taken by the 社区 in a run that
   // stopped before it wrote the notice down: done. Given up on without
@@ -951,6 +975,7 @@ export async function sendByMini(
   const earlier = await env.DB.prepare(
     `SELECT ${PERMIT},state FROM mini_permits WHERE notice_id=?1
         AND (state IN ('sending','used') OR (state='dead' AND substr(last_code,1,${LOST.length})='${LOST}'))
+        ${practice ? `AND ${PRACTISING}` : ""}
       ORDER BY CASE state WHEN 'used' THEN 0 WHEN 'dead' THEN 1 ELSE 2 END LIMIT 1`,
   )
     .bind(id)
@@ -993,6 +1018,7 @@ export async function sendByMini(
       tried,
       !tried.length,
       Date.now(),
+      practice,
     );
     if (!taken) break;
     const { permit, swapped } = taken;

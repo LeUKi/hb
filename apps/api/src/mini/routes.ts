@@ -58,6 +58,7 @@ import {
   keepPractice,
   type MiniText,
   miniNoticesOf,
+  practisesHere,
   readMiniSettings,
   sendByMini,
 } from "../notices/mini";
@@ -934,7 +935,7 @@ async function extrasOf(
               n: c.req.query(MINI_NOTICE_COUNT_PARAM),
               activity,
             },
-            practises(trust),
+            practises(c.env, trust),
           ),
         }
       : {}),
@@ -957,7 +958,8 @@ async function extrasOf(
  * builds, the app keeps one to practise with instead. Never where the
  * published app is taken, whatever a request says.
  */
-const practises = (trust: MiniAppTrust) => trust.channel === "sandbox";
+const practises = (env: ApiBindings, trust: MiniAppTrust) =>
+  trust.channel === "sandbox" && practisesHere(env);
 
 miniRoutes.get("/mini/extras", async (c) => {
   const trust = await trustOf(c.env);
@@ -1012,7 +1014,7 @@ miniRoutes.post(
       throw new ActivityError(409, "MINI_NOTICES_OFF", "微通知还没开放。");
     const body: unknown = await c.req.json().catch(() => null);
     const practice = miniPracticeSchema.safeParse(body);
-    if (practice.success && !practises(trust))
+    if (practice.success && !practises(c.env, trust))
       throw new ActivityError(
         403,
         "PRACTICE_ONLY_ON_STAGE",

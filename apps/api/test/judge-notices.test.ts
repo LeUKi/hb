@@ -284,6 +284,7 @@ const rowsOf = async (id: string) =>
 async function run(
   noticeId: string,
   says = () => new Response(null, { status: 202 }),
+  within: Partial<ApiBindings> = {},
 ) {
   const posts: { params: { title: string; text: string }; query: unknown }[] =
     [];
@@ -303,7 +304,7 @@ async function run(
       ackAll: () => {},
       retryAll: () => {},
     } as unknown as Parameters<typeof handleNoticeBatch>[0],
-    bindings,
+    { ...bindings, ...within },
     async () => {
       throw new Error("no mail for these");
     },
@@ -314,6 +315,21 @@ async function run(
     }) as typeof fetch,
   );
   return posts;
+}
+
+/** That many as Stage gives them to practise with (keepPractice). */
+async function practise(
+  userId: string,
+  label: string,
+  count: number,
+  days = 30,
+) {
+  await fill(userId, label, count, { days });
+  await env.DB.prepare(
+    "UPDATE mini_permits SET token_ciphertext='practice' WHERE user_id=? AND reserved_for=?",
+  )
+    .bind(userId, label)
+    .run();
 }
 
 /** How SQLite reads for each statement `asked` that looks at notices. */
@@ -884,6 +900,95 @@ describe("what a 判定器 tells people at its times", () => {
       `judge:${id}:${two.id}:2`,
       `judge:${id}:${one.id}:1`,
     ]);
+  });
+});
+
+describe("微通知 to practise with, on Stage", () => {
+  const stage = { APP_ENV: "staging", MINI_APP_CHANNEL: "sandbox" };
+  const states = async (userId: string) =>
+    (
+      await env.DB.prepare(
+        "SELECT state,COUNT(*) AS n FROM mini_permits WHERE user_id=? GROUP BY 1 ORDER BY 1",
+      )
+        .bind(userId)
+        .all<{ state: string; n: number }>()
+    ).results.map(({ state, n }) => [state, n]);
+  /** One told at a time of a 红包 of its own. */
+  async function toldOne(count: number) {
+    const id = await open(1);
+    const person = await actor();
+    await joined(id, [person]);
+    await practise(person.id, `judge:${id}`, count);
+    await wake(id, 1, [{ to: person, message: "天黑了" }]);
+    await sendWakeNotices(bindings, id, 1);
+    const [row] = await rowsOf(id);
+    return { id, person, noticeId: row?.id ?? "" };
+  }
+
+  it("are used one a notice, which ends as sent with nothing posted, whether or not Stage may write to them", async () => {
+    const log = vi.spyOn(console, "log").mockImplementation(() => {});
+    const { id, person, noticeId } = await toldOne(4);
+    // Nobody is on Stage's list here, and a real one is not touched.
+    await fill(person.id, "any", 1, { days: 3 });
+    expect(await run(noticeId, undefined, stage)).toEqual([]);
+    expect(await rowsOf(id)).toMatchObject([
+      { status: "sent", reason: null, attempts: 1 },
+    ]);
+    expect(await states(person.id)).toEqual([
+      ["ready", 4],
+      ["used", 1],
+    ]);
+    expect(await kept(person.id)).toEqual({ any: 1, [`judge:${id}`]: 3 });
+    const said = log.mock.calls.filter(([what]) => what === "notice.practice");
+    expect(said).toEqual([
+      [
+        "notice.practice",
+        { permit: expect.any(String), title: "你参加的《三国杀》有新消息" },
+      ],
+    ]);
+    // Its second time takes the second.
+    await wake(id, 2, [{ to: person, message: "天亮了" }]);
+    await sendWakeNotices(bindings, id, 2);
+    const second = (await rowsOf(id))[1];
+    await run(second?.id ?? "", undefined, {
+      ...stage,
+      NOTICE_ALLOWED_LINUX_DO_IDS: person.externalId,
+    });
+    expect((await rowsOf(id))[1]).toMatchObject({ status: "sent" });
+    expect(await states(person.id)).toEqual([
+      ["ready", 3],
+      ["used", 2],
+    ]);
+  });
+
+  it("leave whoever Stage may not write to untold with none of them", async () => {
+    const id = await open(1);
+    const person = await actor();
+    await joined(id, [person]);
+    await fill(person.id, `judge:${id}`, 1);
+    await wake(id, 1, [{ to: person, message: "天黑了" }]);
+    await sendWakeNotices(bindings, id, 1);
+    const [row] = await rowsOf(id);
+    expect(await run(row?.id ?? "", undefined, stage)).toEqual([]);
+    expect(await rowsOf(id)).toMatchObject([{ status: "failed" }]);
+    expect(await kept(person.id)).toEqual({ [`judge:${id}`]: 1 });
+  });
+
+  it("tell nobody anything on the published site, where one is a token that cannot be read", async () => {
+    const log = vi.spyOn(console, "log").mockImplementation(() => {});
+    const published = { APP_ENV: "production", MINI_APP_CHANNEL: "production" };
+    // Either of the two says so.
+    for (const within of [
+      published,
+      { ...published, MINI_APP_CHANNEL: "sandbox" },
+      { ...published, APP_ENV: "local" },
+    ]) {
+      const { id, person, noticeId } = await toldOne(1);
+      expect(await run(noticeId, undefined, within)).toEqual([]);
+      expect(await rowsOf(id)).toMatchObject([{ status: "failed" }]);
+      expect(await states(person.id)).toEqual([["dead", 1]]);
+    }
+    expect(log).not.toHaveBeenCalledWith("notice.practice", expect.anything());
   });
 });
 
