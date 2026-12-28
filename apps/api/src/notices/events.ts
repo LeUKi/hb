@@ -16,6 +16,7 @@ import {
 } from "@hb/contracts";
 import type { ScopeViewer } from "../activities/claim-scope";
 import type { ApiBindings } from "../env";
+import { pausedByWakeSql } from "../judge/pause";
 import { heldByKeySql } from "../payments/credentials";
 import {
   CLAIM_REFUSALS_SQL,
@@ -448,6 +449,39 @@ export function noticeOpened(env: ApiBindings, activityId: string) {
     await env.DB.prepare("DELETE FROM opening_watchers WHERE activity_id=?")
       .bind(activityId)
       .run();
+  });
+}
+
+/**
+ * 判定器出错，暂停领取 (docs/programmable-hongbao-design.md §3, judge-wake
+ * §2.4): its sender, once a 红包, as it is paused for good.
+ */
+export function noticeJudgePaused(env: ApiBindings, activityId: string) {
+  return quietly("judge_paused", async () => {
+    const row = await env.DB.prepare(
+      `SELECT a.title, a.author_id AS authorId, a.funding, ${pausedByWakeSql("c")} AS byWake
+       FROM activities a JOIN activity_code c ON c.activity_id=a.id
+       WHERE a.id=? AND a.ended_at IS NULL AND c.paused_at IS NOT NULL AND c.stopped_at IS NULL`,
+    )
+      .bind(activityId)
+      .first<{
+        title: string;
+        authorId: string;
+        funding: string;
+        byWake: number;
+      }>();
+    if (!row) return;
+    await notify(env, {
+      userId: row.authorId,
+      kind: "judge_paused",
+      key: `judge_paused:${activityId}`,
+      ...notice.judgePaused(env, {
+        activityId,
+        title: row.title,
+        byWake: row.byWake === 1,
+        refunds: row.funding === "balance",
+      }),
+    });
   });
 }
 

@@ -264,6 +264,34 @@ export function scheduleFailed(
   };
 }
 
+/**
+ * 判定器出错，暂停领取: which failure it was, and that only its sender can
+ * do something about it. Never why: a 封票红包's reasons wait for its end.
+ */
+export function judgePaused(
+  env: ApiBindings,
+  input: {
+    activityId: string;
+    title: string;
+    byWake: boolean;
+    /** 🐟额红包: what is left goes back to it. */
+    refunds: boolean;
+  },
+): Notice {
+  const name = nameOf(input.title);
+  return {
+    subject: subjectOf(`${name}的判定器出错，暂停领取`),
+    body: bodyOf(
+      [
+        `你的${name}${input.byWake ? "到点执行时判定器出错" : "的判定器连续 5 次出错"}，已经暂停领取，不会自己恢复。`,
+        `你可以在红包页提前结束：待结算的照常发放，剩下的${input.refunds ? "退回你的🐟额" : "不再发放"}。`,
+      ],
+      { label: "去看看", url: hongbaoUrl(env, input.activityId) },
+      off(env),
+    ),
+  };
+}
+
 /** 红包被站长停用. */
 export function hongbaoStopped(
   env: ApiBindings,

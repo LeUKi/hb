@@ -42,6 +42,7 @@ import {
 } from "../points/judge";
 import { assertAttemptAllowed } from "../runtime/attempt-cooldown";
 import {
+  countsToPause,
   failed,
   failureKind,
   networkOf,
@@ -350,7 +351,11 @@ export async function judgeBatch(
     const moves = kind === "timeout" && !hung;
     judge = {
       ...judge,
-      failuresInRow: Math.min(judge.failuresInRow + 1, FAILURES_TO_PAUSE),
+      failuresInRow: Math.min(
+        judge.failuresInRow +
+          Number(countsToPause(judge, activity.authorId, item.userId)),
+        FAILURES_TO_PAUSE,
+      ),
       sandbox: moves ? (judge.sandbox + 1) % SANDBOXES : judge.sandbox,
     };
     outcomes[index] = { error: failed() };

@@ -346,6 +346,24 @@ describe("opening with a 到点执行", () => {
 });
 
 describe("running it", () => {
+  it("is run by the alarm's second try when a restart cut the first one short", async () => {
+    const id = await open({ wake: `return { state: "好了" };` });
+    await send(id, await actor(), "add 10");
+    // As the first try leaves it: its time taken, its turn not done.
+    await runInDurableObject(object(id), async (_instance, state) => {
+      await state.storage.put({ activityAlarm: 0, activityTurn: true });
+      await state.storage.setAlarm(Date.now() + MINUTE);
+    });
+    ahead = 2 * MINUTE + 5;
+    expect(await alarm(id)).toBe(true);
+    expect((await wakes(id))[0]?.ranAt).not.toBeNull();
+    expect(
+      await runInDurableObject(object(id), (_instance, state) =>
+        state.storage.get("activityTurn"),
+      ),
+    ).toBeUndefined();
+  });
+
   it("is run by the alarm: money, words, the view and the next time at once, and pushed", async () => {
     const id = await open({
       wake: `return {
@@ -714,6 +732,25 @@ describe("when it fails (§2.4)", () => {
     });
     expect((await publicJudge(id))?.wakeAt).toBeUndefined();
     expect(await alarmAt(id)).toBeNull();
+    // Its sender is told so once, and not why.
+    const told = await vi.waitFor(async () => {
+      const row = await env.DB.prepare(
+        "SELECT user_id AS userId, subject, body FROM notifications WHERE dedupe_key = ?",
+      )
+        .bind(`judge_paused:${id}`)
+        .first<{ userId: string; subject: string; body: string }>();
+      if (!row) throw new Error("NOT_TOLD");
+      return row;
+    });
+    expect(told).toMatchObject({
+      userId: author.id,
+      subject: expect.stringContaining("的判定器出错，暂停领取"),
+    });
+    // The mail's lines are folded.
+    expect(told.body.replaceAll("\n", "")).toContain(
+      "到点执行时判定器出错，已经暂停领取",
+    );
+    expect(told.body).not.toContain("算不出来");
     expect(await send(id, person, "add 1")).toMatchObject({
       status: 409,
       body: {

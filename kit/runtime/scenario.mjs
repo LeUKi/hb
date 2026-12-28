@@ -191,8 +191,9 @@ const ledgered = (scenario) => scenario.protocol >= LEDGER_PROTOCOL;
  * the site would run it (verdict.mjs wakeTime). `{ n, dueAt }`, or null.
  */
 export function scheduleWake(scenario, asked, now) {
-  const dueAt = wakeTime(asked, { now, endsAt: scenario.hongbao.endsAt });
-  scenario.wake = dueAt === null ? null : { n: scenario.wakes + 1, dueAt };
+  const n = scenario.wakes + 1;
+  const dueAt = wakeTime(asked, { now, endsAt: scenario.hongbao.endsAt, n });
+  scenario.wake = dueAt === null ? null : { n, dueAt };
   return scenario.wake;
 }
 

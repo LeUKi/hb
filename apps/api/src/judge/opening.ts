@@ -275,7 +275,7 @@ export async function openingSetup(
   const wakes = protocol >= LEDGER_PROTOCOL && declarations?.wake === true;
   const notices = wakes ? read.notices : null;
   const first = wakes
-    ? wakeTime(read.wakeAt, { now, endsAt: input.deadline })
+    ? wakeTime(read.wakeAt, { now, endsAt: input.deadline, n: 1 })
     : null;
   const record = {
     at: now,

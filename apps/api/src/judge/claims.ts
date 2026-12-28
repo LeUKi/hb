@@ -209,10 +209,22 @@ export async function admitCodeClaim(
 }
 
 /**
+ * Whether one that failed counts towards the pause. The sender's own in a
+ * 封票红包 does not (docs/judge-wake-design.md §5): paused, it is theirs to
+ * end early, which shows them what everyone submitted.
+ */
+export const countsToPause = (
+  row: Pick<JudgeRow, "sealed">,
+  sender: string,
+  userId: string,
+) => !row.sealed || userId !== sender;
+
+/**
  * The code failed this judgment: noted for its sender, and the fifth in a
  * row pauses claims. A timeout moves to the next sandbox, past one that
  * may still be stuck, unless the runtime cut it short (`hung`): then
- * nothing holds it. The sandbox was used all the same (用量记录).
+ * nothing holds it. The sandbox was used all the same (用量记录). Whether
+ * it paused them.
  */
 export async function recordFailure(
   env: ApiBindings,
@@ -229,6 +241,7 @@ export async function recordFailure(
 ) {
   const timeout = Number(kind === "timeout");
   const moves = Number(kind === "timeout" && !hung);
+  const counts = Number(countsToPause(row, sender, userId));
   await env.DB.batch([
     env.DB.prepare(`INSERT INTO code_failures (id, activity_id, user_id, kind, detail, created_at)
       VALUES (?, ?, ?, ?, ?, ${databaseNow})`).bind(
@@ -238,11 +251,13 @@ export async function recordFailure(
       kind,
       detail.slice(0, 500),
     ),
-    env.DB.prepare(`UPDATE activity_code SET failures_in_row = MIN(failures_in_row + 1, ?),
-      paused_at = CASE WHEN paused_at IS NULL AND failures_in_row + 1 >= ? THEN ${databaseNow} ELSE paused_at END,
+    env.DB.prepare(`UPDATE activity_code SET failures_in_row = MIN(failures_in_row + ?, ?),
+      paused_at = CASE WHEN paused_at IS NULL AND failures_in_row + ? >= ? THEN ${databaseNow} ELSE paused_at END,
       sandbox = CASE WHEN ? THEN (sandbox + 1) % ? ELSE sandbox END, updated_at = ${databaseNow}
       WHERE activity_id = ?`).bind(
+      counts,
       FAILURES_TO_PAUSE,
+      counts,
       FAILURES_TO_PAUSE,
       moves,
       SANDBOXES,
@@ -261,7 +276,7 @@ export async function recordFailure(
       fetches,
     }),
   ]);
-  return row.failuresInRow + 1 >= FAILURES_TO_PAUSE;
+  return counts === 1 && row.failuresInRow + 1 >= FAILURES_TO_PAUSE;
 }
 
 export const failed = () =>

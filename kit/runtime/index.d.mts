@@ -317,7 +317,7 @@ export function readWake(
  */
 export function wakeTime(
   asked: number | null | undefined,
-  options: { now: number; endsAt: number },
+  options: { now: number; endsAt: number; n: number },
 ): number | null;
 
 // imports.mjs

@@ -350,8 +350,12 @@ describe("封票", () => {
       message:
         "这个红包封票，已经有别人提交过，不能提前结束。判定器出错暂停了才可以。",
     });
+    // Its sender cannot make it fail until it pauses, to end it and look.
+    for (let index = 0; index < 6; index += 1)
+      await submit(opened.id, author, "错");
+    expect(await held(opened.id)).toEqual({ held: true });
     for (let index = 0; index < 5; index += 1)
-      await submit(opened.id, index % 2 ? one : author, "错");
+      await submit(opened.id, one, "错");
     expect(await held(opened.id)).toEqual({ held: false });
     expect(
       (

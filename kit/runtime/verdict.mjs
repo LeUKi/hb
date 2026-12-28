@@ -36,6 +36,8 @@ export const LIMITS = Object.freeze({
   /** People one wake() writes to, and each one's message (judge-wake §1). */
   wakeOthers: 500,
   wakeMessageCharacters: 200,
+  /** wake()s one 红包 runs (§2.1): its state is kept with each. */
+  wakes: 500,
   /** wake()'s whole answer as JSON. */
   wakeBytes: 1024 * 1024,
   /** 微通知 a newcomer may be asked to set aside (judge-wake §4). */
@@ -593,10 +595,11 @@ const WAKE_MARGIN_MS = 60_000;
 /**
  * When a wake asked for at `asked` runs (docs/judge-wake-design.md §2.1):
  * at least a minute from `now` and at most a minute before `endsAt`; null
- * when none was asked for, or the 红包 ends within two minutes.
+ * when none was asked for, the 红包 ends within two minutes, or this would be
+ * its `n`th past LIMITS.wakes.
  */
-export function wakeTime(asked, { now, endsAt }) {
-  if (asked === null || asked === undefined) return null;
+export function wakeTime(asked, { now, endsAt, n }) {
+  if (asked === null || asked === undefined || n > LIMITS.wakes) return null;
   const first = now + WAKE_MARGIN_MS;
   const last = endsAt - WAKE_MARGIN_MS;
   return first > last ? null : Math.min(last, Math.max(first, asked));

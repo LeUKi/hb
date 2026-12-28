@@ -1084,8 +1084,8 @@ describe("wake() (docs/judge-wake-design.md)", () => {
   it("runs at least a minute from now and a minute before the end (§2.1)", () => {
     const now = Date.UTC(2026, 11, 28);
     const endsAt = now + 60 * MINUTE;
-    const due = (asked: number | null | undefined, end = endsAt) =>
-      wakeTime(asked, { now, endsAt: end });
+    const due = (asked: number | null | undefined, end = endsAt, n = 1) =>
+      wakeTime(asked, { now, endsAt: end, n });
     expect(due(now + 10 * MINUTE)).toBe(now + 10 * MINUTE);
     for (const asked of [0, now - 1, now, now + MINUTE - 1, now + MINUTE])
       expect(due(asked)).toBe(now + MINUTE);
@@ -1096,6 +1096,9 @@ describe("wake() (docs/judge-wake-design.md)", () => {
     expect(due(now + 1, now + 2 * MINUTE - 1)).toBeNull();
     expect(due(null)).toBeNull();
     expect(due(undefined)).toBeNull();
+    // Each keeps its state: no more than so many.
+    expect(due(now, endsAt, LIMITS.wakes)).toBe(now + MINUTE);
+    expect(due(now, endsAt, LIMITS.wakes + 1)).toBeNull();
   });
 
   it("is declared, and 封票 is held to its rules (§1, §5)", () => {

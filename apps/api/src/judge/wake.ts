@@ -408,7 +408,11 @@ async function wakeStatements(
   const ended = reading.end ? "judge" : moved.unclaimed === 0 ? "empty" : null;
   const next = ended
     ? null
-    : wakeTime(reading.wakeAt, { now, endsAt: activity.deadline ?? 0 });
+    : wakeTime(reading.wakeAt, {
+        now,
+        endsAt: activity.deadline ?? 0,
+        n: wake.n + 1,
+      });
   const stateText = reading.state.keep
     ? null
     : JSON.stringify(reading.state.value);

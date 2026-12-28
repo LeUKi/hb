@@ -137,7 +137,7 @@ import {
   type WakeOutcome,
   waitingWake,
 } from "./judge/wake";
-import { noticePayoutStuck } from "./notices/events";
+import { noticeJudgePaused, noticePayoutStuck } from "./notices/events";
 import { JudgeNoticesError } from "./notices/judge";
 import { linePlaces } from "./payments/line";
 import { flushPaymentOutbox, runMerchantCycle } from "./payments/scheduler";
@@ -206,6 +206,11 @@ type LiveAttachment = {
  * alarm; one set for them before then may still wake the object early.
  */
 const ACTIVITY_ALARM = "activityAlarm";
+/**
+ * Held while the 红包's own turn runs (its time is 0 by then): cut short by
+ * a restart, the runtime's second try of the alarm takes that turn again.
+ */
+const ACTIVITY_TURN = "activityTurn";
 
 /**
  * A draw's recovery that throws is tried again 5 s on, then twice as long
@@ -1600,7 +1605,10 @@ export class ActivityDO extends DurableObject<ApiBindings> {
    */
   private claimHooks(id: string): JudgeHooks {
     return {
-      paused: () => this.announce(id),
+      paused: () => {
+        this.announce(id);
+        this.ctx.waitUntil(noticeJudgePaused(this.env, id));
+      },
       ended: () => {
         this.announce(id);
         this.ctx.waitUntil(this.settleOn(id));
@@ -2153,12 +2161,16 @@ export class ActivityDO extends DurableObject<ApiBindings> {
   async alarm() {
     const own = await this.ctx.storage.get<number>(ACTIVITY_ALARM);
     // Missing: set before ACTIVITY_ALARM was kept, so the 红包's own.
-    const ownTurn = own !== 0;
+    const ownTurn =
+      own !== 0 || (await this.ctx.storage.get(ACTIVITY_TURN)) === true;
     // 维护模式: a deadline or draw comes back once it is over (syncAlarm).
     if (ownTurn && inMaintenanceMode(this.env)) {
       if (!own) await this.ctx.storage.put(ACTIVITY_ALARM, Date.now());
     } else if (ownTurn) {
-      await this.ctx.storage.put(ACTIVITY_ALARM, 0);
+      await this.ctx.storage.put({
+        [ACTIVITY_ALARM]: 0,
+        [ACTIVITY_TURN]: true,
+      });
       try {
         await this.activityAlarm();
       } catch (error) {
@@ -2166,6 +2178,7 @@ export class ActivityDO extends DurableObject<ApiBindings> {
         await this.ctx.storage.put(ACTIVITY_ALARM, Date.now());
         throw error;
       }
+      await this.ctx.storage.delete(ACTIVITY_TURN);
     }
     await this.syncAlarm();
   }

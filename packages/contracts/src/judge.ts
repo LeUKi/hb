@@ -92,6 +92,8 @@ export const JUDGE_LIMITS = {
   /** wake()'s others (docs/judge-wake-design.md §1), and one's message. */
   wakeOthers: 500,
   wakeMessageCharacters: 200,
+  /** wake()s one 红包 runs. */
+  wakes: 500,
   /** 微通知 a 判定器 may ask a newcomer to set aside. */
   notices: 20,
 } as const;

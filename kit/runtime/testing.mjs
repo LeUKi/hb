@@ -985,8 +985,11 @@ function planOf(test, protocol) {
   const wakeAt = toMs(test.wakeAt) ?? null;
   if (
     wakeAt !== null &&
-    wakeTime(wakeAt, { now: hongbao.openedAt, endsAt: hongbao.endsAt }) !==
-      wakeAt
+    wakeTime(wakeAt, {
+      now: hongbao.openedAt,
+      endsAt: hongbao.endsAt,
+      n: 1,
+    }) !== wakeAt
   )
     return fail(
       "wakeAt 要在开放 1 分钟以后、截止 1 分钟以前：线上只会在这段时间里跑",
