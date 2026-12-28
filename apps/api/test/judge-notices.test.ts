@@ -1214,6 +1214,34 @@ describe("someone judged here with none left set aside", () => {
     });
   });
 
+  it("asks for none while one given today would lapse before the next time", async () => {
+    const person = await actor();
+    const off = async (days: number) => {
+      const id = await open(2, {
+        deadline: { mode: "duration", value: 60, unit: "days" },
+      });
+      await joined(id, [person]);
+      await next(id, 1, days * 24);
+      return id;
+    };
+    const far = await off(45);
+    expect(await view(far, person)).toEqual({ judgeNotices: null });
+    expect((await put(far, person, { reserved: 1 })).status).toBe(409);
+    expect(await addPage(person, `for=judge&id=${far}`)).toMatchObject({
+      missing: 0,
+      status: "离下次到点还有 30 天以上，今天增加的等不到那时候，过些天再来。",
+    });
+    const near = await off(25);
+    expect((await view(near, person)).next).toEqual({
+      reserved: 0,
+      free: 0,
+      fit: 0,
+    });
+    expect(await addPage(person, `for=judge&id=${near}`)).toMatchObject({
+      missing: 1,
+    });
+  });
+
   it("does not count the one that what it was just told is about to use", async () => {
     const id = await open(2);
     const label = `judge:${id}`;

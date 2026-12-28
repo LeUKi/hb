@@ -331,6 +331,8 @@ export function wake({ state, params, hongbao, players, now }, tools) {
     late ||
     now + GAP > lastChance ||
     state.round >= params.rounds.length ||
+    // 都出局了：还能加入也不再等人。
+    (living.length > 0 && left.length === 0) ||
     (state.round >= params.join && left.length <= params.finalists);
   // 一起出局的：这回合开始时还活着的人分最终奖。
   const heirs = new Set(left.length ? left : living);

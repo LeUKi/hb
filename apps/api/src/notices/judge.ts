@@ -21,6 +21,7 @@ import {
   reservePermits,
   setAside,
   setAsideForNext,
+  tooFarForNew,
 } from "./mini";
 
 /** One set aside for this has to be good for as long: its times are to come. */
@@ -199,6 +200,8 @@ export async function judgeNoticesOf(
       next: true,
     }).run();
   const next = await setAsideForNext(env, userId, label, until, now);
+  // One given today lapses before it: nothing to ask them for yet.
+  if (!next.reserved && !next.fit && tooFarForNew(until, now)) return none;
   return {
     ...none,
     next,

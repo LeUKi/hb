@@ -55,7 +55,12 @@ import { usageStatement } from "./usage";
 const WAKE_RETRIES = 5;
 
 /** The time a 红包 waits for: its nth, due at. */
-export type WaitingWake = { n: number; dueAt: number; tries: number };
+export type WaitingWake = {
+  n: number;
+  dueAt: number;
+  tries: number;
+  deadline: number;
+};
 
 /**
  * How one attempt came out. `none`: nothing waits here any more (it ran, it
@@ -77,7 +82,7 @@ export type WakeOutcome =
  * its deadline too, whether or not its end is written yet.
  */
 export function waitingWake(env: ApiBindings, activityId: string) {
-  return env.DB.prepare(`SELECT w.n, w.due_at AS dueAt, w.tries FROM judge_wakes w
+  return env.DB.prepare(`SELECT w.n, w.due_at AS dueAt, w.tries, a.deadline FROM judge_wakes w
       JOIN activities a ON a.id = w.activity_id JOIN activity_code c ON c.activity_id = w.activity_id
     WHERE w.activity_id = ? AND w.ran_at IS NULL AND w.failure IS NULL AND a.ended_at IS NULL
       AND a.deadline > ? AND c.paused_at IS NULL AND c.stopped_at IS NULL`)

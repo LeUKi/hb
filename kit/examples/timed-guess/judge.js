@@ -66,10 +66,10 @@ function viewOf(/** @type {Game} */ game, /** @type {number} */ rounds) {
  */
 export function check(params, hongbao) {
   const { rounds, minutes } = /** @type {Plan} */ (params);
-  // 到点执行最晚在截止前 1 分钟，再晚的会挤到一起。
+  // 到点执行最晚在截止前 1 分钟。每一轮从上一轮真的揭晓时算起，会一点点往后，多留 1 分钟。
   const last = hongbao.openedAt + rounds * minutes * MINUTE;
-  return last > hongbao.endsAt - MINUTE
-    ? [{ key: "minutes", message: "最后一轮要在红包截止前 1 分钟揭晓" }]
+  return last > hongbao.endsAt - 2 * MINUTE
+    ? [{ key: "minutes", message: "最后一轮至少要在红包截止前 2 分钟揭晓" }]
     : [];
 }
 

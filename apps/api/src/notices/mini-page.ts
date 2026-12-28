@@ -20,11 +20,11 @@ import {
   drawStanding,
   drawUntil,
   fullWords,
-  LAPSING_MS,
   OPENING_ROOM_MS,
   permitCount,
   setAside,
   setAsideForNext,
+  tooFarForNew,
 } from "./mini";
 
 const TITLE = "增加微通知";
@@ -172,7 +172,7 @@ export async function noticeAddOf(
       );
       if (reserved) return none([told], "已预留 1 条", `预留好了，${CLOSE}`);
       // One got today would lapse before it opens.
-      if (until >= now + 30 * LAPSING_MS)
+      if (tooFarForNew(until, now))
         return none(
           [told],
           "离开放还有 30 天以上，今天增加的等不到那时候，过些天再来。",
@@ -261,6 +261,11 @@ export async function noticeAddOf(
         until,
         now,
       );
+      if (!reserved && !fit && tooFarForNew(until, now))
+        return none(
+          [each],
+          "离下次到点还有 30 天以上，今天增加的等不到那时候，过些天再来。",
+        );
       return page(
         { kind: "judge", id: activity.id },
         each,

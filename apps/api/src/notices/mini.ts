@@ -110,6 +110,9 @@ export function boardOf(
 
 /** Free (可用), but in its last day: too late to set aside, not counted. */
 export const LAPSING_MS = 86_400_000;
+/** One added today lapses before `until`: 30 days is all the 社区 gives. */
+export const tooFarForNew = (until: number, now: number) =>
+  until >= now + 30 * LAPSING_MS;
 
 /**
  * A 微通知 set aside for an opening lasts this long past it: its notice is

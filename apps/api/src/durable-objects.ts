@@ -273,6 +273,8 @@ const WAKE_ACTIVITY = "wakeActivityId";
 const WAKE_FAILURES = "wakeFailures";
 /** One that may not run now is looked at again after this (§2.3). */
 const WAKE_AGAIN_MS = 60_000;
+/** The last look at one that waits, this long before the deadline. */
+const WAKE_LAST_LOOK_MS = 10_000;
 /** Those who came before its time and are still let in: waited for so long (§2.2). */
 const WAKE_ARRIVALS_MS = 3_000;
 
@@ -1493,8 +1495,9 @@ export class ActivityDO extends DurableObject<ApiBindings> {
    * The 到点执行 itself (§2.2–§2.5): those who came before its time get
    * their place first, then it takes its own in the line. Not run, it is
    * tried again: a failure as a draw's is (drawRetryDelay), one that may
-   * not run now in a minute. Whatever came of it, the alarm is set for the
-   * next.
+   * not run now in a minute, and either just before the deadline rather
+   * than past it, when it never would. Whatever came of it, the alarm is
+   * set for the next.
    */
   private async runDueWake(id: string): Promise<WakeOutcome> {
     const wake = await this.wakeDue(id);
@@ -1521,6 +1524,11 @@ export class ActivityDO extends DurableObject<ApiBindings> {
         clearTimeout(timer);
       }
     }
+    const after = (delay: number) => {
+      const now = Date.now();
+      const last = wake ? wake.deadline - WAKE_LAST_LOOK_MS : 0;
+      return now < last ? Math.min(now + delay, last) : now + delay;
+    };
     return this.serialize(async () => {
       const outcome: WakeOutcome = wake
         ? await runWake(this.env, id, this.claimHooks(id)).catch((error) => {
@@ -1536,14 +1544,14 @@ export class ActivityDO extends DurableObject<ApiBindings> {
           ((await this.ctx.storage.get<number>(WAKE_FAILURES)) ?? 0) + 1;
         await this.ctx.storage.put(WAKE_FAILURES, failures);
         this.wakeAgain = {
-          at: Date.now() + drawRetryDelay(failures),
+          at: after(drawRetryDelay(failures)),
           failed: true,
         };
       } else {
         // `none` too: whatever still waits then is not asked over and over.
         const later = outcome.kind === "wait" || outcome.kind === "none";
         this.wakeAgain = {
-          at: later ? Date.now() + WAKE_AGAIN_MS : 0,
+          at: later ? after(WAKE_AGAIN_MS) : 0,
           failed: false,
         };
         if ((await this.ctx.storage.get<number>(WAKE_FAILURES)) !== undefined)

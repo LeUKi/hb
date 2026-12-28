@@ -959,6 +959,31 @@ describe("when it fails (§2.4)", () => {
     expect((await wakes(id))[0]?.ranAt).not.toBeNull();
   });
 
+  it("looks once more just before the deadline, not past it", async () => {
+    const id = await open();
+    const { openedAt, deadline } = await activityRow(id);
+    // Due long ago and 40 s left: a minute on would be too late.
+    ahead = deadline - openedAt - 40_000;
+    const controls = (allowed: number) =>
+      env.DB.prepare(
+        "UPDATE platform_controls SET allow_real_claim = ?, version = version + 1 WHERE id = 'global'",
+      )
+        .bind(allowed)
+        .run();
+    await controls(0);
+    await within(id, { ...bindings, APP_ENV: "production" } as ApiBindings);
+    expect(await alarm(id)).toBe(true);
+    expect((await wakes(id))[0]).toMatchObject({ tries: 0, ranAt: null });
+    const left = deadline - ((await alarmAt(id)) ?? 0);
+    expect(left).toBeGreaterThan(5_000);
+    expect(left).toBeLessThanOrEqual(10_000);
+    await controls(1);
+    await within(id, bindings);
+    ahead += 31_000;
+    expect(await alarm(id)).toBe(true);
+    expect((await wakes(id))[0]?.ranAt).not.toBeNull();
+  });
+
   it("lets go of it past the deadline, and does not wake for it again", async () => {
     const id = await open();
     const { openedAt, deadline } = await activityRow(id);
