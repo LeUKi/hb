@@ -1,5 +1,6 @@
 import { createHash } from "node:crypto";
-import { expect, type Frame, type Page, test } from "@playwright/test";
+import { readFileSync } from "node:fs";
+import { devices, expect, type Frame, type Page, test } from "@playwright/test";
 import {
   emptyActivityInput,
   encodeActivityEmoji,
@@ -186,10 +187,17 @@ const formPage = (site: string) => `<!doctype html>
   hb.form().then((form) => form && draw(form));
   hb.on("form", (form) => { told.push(form); draw(form); });
   $("question").addEventListener("input", (event) => set({ question: event.target.value }));
-  $("bonus").addEventListener("input", (event) => set({ bonus: event.target.value }));
+  $("bonus").addEventListener("input", ({ target: { value } }) => set({ bonus: value === "" ? null : Math.round(Number(value) * 100) }));
   for (const button of document.querySelectorAll("[data-level]"))
     button.addEventListener("click", () => set({ level: button.dataset.level }).then(() => hb.form()).then(draw));
 </script></html>`;
+
+/** The same, handing its boxes over only as they are left (`change`). */
+const onLeaving = (site: string) =>
+  formPage(site).replaceAll(
+    'addEventListener("input"',
+    'addEventListener("change"',
+  );
 
 type Setup = {
   form?: JudgeForm | null;
@@ -494,7 +502,7 @@ test("hb.on(form)：选项带出来的、check() 后来说的会告诉网页，�
   await expect
     .poll(async () => (await told()).at(-1)?.problems)
     .toEqual([{ key: "tries", message: tooFew }]);
-  await expect(page.getByText(`第一处：${tooFew}`)).toBeVisible();
+  await expect(page.getByText(`第一处（每人几次）：${tooFew}`)).toBeVisible();
   // Set along with it, that one stands.
   await setParams(frame, { level: "easy" });
   await setParams(frame, { level: "hard", bonus: 300 });
@@ -515,7 +523,14 @@ test("hb.setParams 不收的说得出为什么，一项不对整次都不改", a
     [{ question: "好题", tries: true }, "每人几次要写整数"],
     [{ question: 5 }, "题目要写文字"],
     [{ bonus: 1.5 }, "首个答对加是金额，要写整数：多少个 0.01 LDC"],
+    // A box's text: 50 LDC in the plain form, not the 0.50 a page means by 50.
+    [
+      { bonus: "50" },
+      "首个答对加是金额，要写数字，不能写文字：多少个 0.01 LDC",
+    ],
     [{ closesAt: "明天" }, "公布时间是时间，要写毫秒数"],
+    // The plain form could not draw it.
+    [{ closesAt: Number.MAX_SAFE_INTEGER }, "公布时间要在 2000–2100 年之间"],
     [{ hints: "是" }, "给提示是开关，要写 true 或 false"],
     [{ rounds: "一行" }, "加时题要写成数组"],
     [{ rounds: [{ answer: "" }] }, "加时题第 1 行没有 answer 这一列"],
@@ -600,7 +615,7 @@ test("只是加载了、没调用 hb.form() 的网页不算：先一直是加载
   await expect(page.locator("#hb-param-question")).toBeVisible();
 });
 
-test("网页挂着：挑好判定器就说，参数那一步也说；草稿照样能存；刷新时再查一次", async ({
+test("网页挂着：挑好判定器就说，参数那一步也说；草稿照样能存；开那两步、网页接上了、刷新时都再查一次", async ({
   page,
 }) => {
   const down = `这个判定器填参数的网页 ${HOST} 现在打不开`;
@@ -610,11 +625,15 @@ test("网页挂着：挑好判定器就说，参数那一步也说；草稿照�
     page.locator("#hb-judge-picked").getByText(`${down}，先不能开放。`),
   ).toBeVisible();
   expect(seen.asked[0]).toBe(`?url=${encodeURIComponent(PAGE)}&for=form`);
+  expect(seen.asked).toHaveLength(1);
   await toParams(page);
   const said = page.getByText(
     `${down}，先不能开放。可以先存草稿，参数能改用普通表单填。`,
   );
   await expect(said).toBeVisible();
+  // Its step opened, and then the page worked here after all.
+  await shownFrame(page);
+  await expect.poll(() => seen.asked.length).toBeGreaterThan(1);
   await toPlain(page).click();
   await page.locator("#hb-param-question").fill("还在吗？");
   await next(page).click();
@@ -624,10 +643,88 @@ test("网页挂着：挑好判定器就说，参数那一步也说；草稿照�
   await page.getByRole("button", { name: /^第 4 步 参数/ }).click();
   await toPage(page).click();
   await expect(said).toBeVisible();
+  await shownFrame(page);
   seen.problem = null;
   await page.getByRole("button", { name: "刷新" }).click();
   await expect(said).toBeHidden();
   await shownFrame(page);
+
+  // Up again only by the time the page is opened: said no longer once it is.
+  seen.problem = down;
+  await page.goto("about:blank");
+  await openApp(page, `/new?judge=${JUDGE}`);
+  await expect(
+    page.locator("#hb-judge-picked").getByText(`${down}，先不能开放。`),
+  ).toBeVisible();
+  seen.problem = null;
+  await toParams(page);
+  await shownFrame(page);
+  await expect(said).toBeHidden();
+  await page.getByRole("button", { name: /^第 2 步 判定器/ }).click();
+  await expect(page.locator("#hb-judge-picked")).toBeVisible();
+  await expect(page.getByText(down)).toHaveCount(0);
+});
+
+test("第一处写明是哪一项；结束后才公开的，问的时候和网页下面都说这个网页看得到", async ({
+  page,
+}) => {
+  const list = (key: string, label: string): JudgeParam => ({
+    key,
+    label,
+    type: "list",
+    required: false,
+  });
+  await mock(page, {
+    accepted: false,
+    params: [
+      list("hints", "提示语"),
+      { ...list("answers", "答案"), revealAtEnd: true },
+    ],
+    html: (site) => formPage(site).replace("draw(form); });", "});"),
+  });
+  await toFill(page);
+  const ask = page.getByRole("region", { name: "打开填参数的网页？" });
+  await expect(ask).toContainText(
+    "还有这个红包的标题、金额、时间和参数，包括结束后才公开的“答案”。",
+  );
+  const known = page.getByText("“答案”结束后才公开，但这个网页现在就看得到。");
+  await expect(known).toHaveCount(0);
+  await ask.getByRole("button", { name: "打开" }).click();
+  const frame = await shownFrame(page);
+  await expect(known).toBeVisible();
+  await setParams(frame, { answers: ["", "a"] });
+  await expect(
+    page.getByText("还有 1 处没填好。第一处（答案）：第 1 项是空的"),
+  ).toBeVisible();
+});
+
+test("一下子改很多次：都收下，留最后写的，网站照样能点；多得不像话的才不收", async ({
+  page,
+}) => {
+  await mock(page);
+  await toFill(page);
+  const frame = await shownFrame(page);
+  const made = await frame.evaluate(async () => {
+    const { hb } = window as unknown as FormWindow;
+    const asks = Array.from({ length: 150 }, (_, index) =>
+      hb.setParams({ tries: index + 1, question: "滑到哪了？" }),
+    );
+    return (await Promise.all(asks)).at(-1);
+  });
+  expect(made).toEqual({ problems: [] });
+  expect((await formOf(frame))?.values.tries).toBe(150);
+  const codes = await frame.evaluate(async () => {
+    const { hb } = window as unknown as FormWindow;
+    const asks = Array.from({ length: 1000 }, () => hb.setParams({ tries: 7 }));
+    const answers = await Promise.allSettled(asks);
+    return answers.flatMap((answer) =>
+      answer.status === "rejected" ? [answer.reason.code] : [],
+    );
+  });
+  expect(new Set(codes)).toEqual(new Set(["busy"]));
+  expect((await formOf(frame))?.values.tries).toBe(7);
+  await toPlain(page).click();
+  await expect(page.locator("#hb-param-tries")).toHaveValue("7");
 });
 
 test("没写 plain 的只有网页；站长关着附带网页时用普通表单；没写 form 的照旧", async ({
@@ -744,9 +841,13 @@ const draft = (
   ...more,
 });
 
-async function mockDraft(page: Page, activity: ManagedActivity) {
+async function mockDraft(
+  page: Page,
+  activity: ManagedActivity,
+  answered?: () => Promise<void>,
+) {
   const sent: { activity: { judge?: Record<string, unknown> } }[] = [];
-  await page.route(`**/api/me/activities/${DRAFT}**`, (route) => {
+  await page.route(`**/api/me/activities/${DRAFT}**`, async (route) => {
     const { pathname } = new URL(route.request().url());
     if (pathname.endsWith("/claims"))
       return route.fulfill({ json: { items: [], nextCursor: null } });
@@ -755,6 +856,7 @@ async function mockDraft(page: Page, activity: ManagedActivity) {
     if (route.request().method() === "GET")
       return route.fulfill({ json: { activity } });
     sent.push(route.request().postDataJSON());
+    await answered?.();
     return route.fulfill({
       status: 400,
       json: { error: { code: "INVALID_REQUEST", message: "这次先不存。" } },
@@ -873,4 +975,176 @@ test("手机上网页占满那一步的宽，不出格，四周还留着能滑�
         document.documentElement.clientWidth,
     ),
   ).toBe(0);
+});
+
+test("开发包 AGENTS.md 里那个完整的网页：接着草稿排过的写，回车不会重排，每个字都交上来", async ({
+  page,
+}) => {
+  const agents = readFileSync("kit/AGENTS.md", "utf8");
+  const [, html = ""] =
+    /```html\n(<!doctype html>\n(?:(?!```)[\s\S])*hb\.setParams\((?:(?!```)[\s\S])*)```/.exec(
+      agents,
+    ) ?? [];
+  const seen = await mock(page, {
+    params: [
+      {
+        key: "rounds",
+        label: "回合",
+        type: "table",
+        minRows: 2,
+        maxRows: 10,
+        columns: [
+          { key: "at", label: "揭晓时间", type: "time" },
+          { key: "question", label: "题目", type: "text" },
+        ],
+      },
+    ],
+    html: (site) => html.replace("https://hb.lafi.sh/sdk", `${site}/sdk`),
+  });
+  const rounds = Array.from({ length: 6 }, (_, index) => ({
+    at: soon + index * 7 * HOUR,
+    question: `第 ${index + 1} 题`,
+  }));
+  const saved = draft(seen.declarations);
+  const { judge: filled } = saved.config;
+  if (!filled) throw new Error("NO_JUDGE");
+  const sent = await mockDraft(page, {
+    ...saved,
+    config: { ...saved.config, judge: { ...filled, params: { rounds } } },
+  });
+  await openApp(page, `/🧧/${encodeActivityEmoji(DRAFT)}/📝`);
+  await page.getByRole("button", { name: /^第 4 步 参数/ }).click();
+  await expect(inside(page).getByText("每回合问什么？")).toBeVisible();
+  await expect(inside(page).getByLabel("几回合")).toHaveValue("6");
+  await expect(inside(page).getByLabel("每隔几小时揭晓一次")).toHaveValue("7");
+  const box = inside(page).getByPlaceholder("题目").nth(1);
+  await box.fill("第二题改过");
+  await box.press("Enter");
+  await box.pressSequentially("了");
+  await page.getByRole("button", { name: "存草稿" }).first().click();
+  await expect.poll(() => sent.length).toBe(1);
+  expect(sent[0]?.activity.judge?.params).toEqual({
+    rounds: rounds.map((round, index) =>
+      index === 1 ? { ...round, question: "第二题改过了" } : round,
+    ),
+  });
+  // And its button does set them anew.
+  await inside(page).getByLabel("几回合").fill("3");
+  await inside(page).getByRole("button", { name: "排好时间" }).click();
+  await expect(inside(page).getByPlaceholder("题目")).toHaveCount(3);
+});
+
+test("保存的时候网页碰不到；这时它才交来的不丢，存完就进表单", async ({
+  page,
+}) => {
+  const seen = await mock(page);
+  let answer = () => {};
+  const answered = new Promise<void>((resolve) => {
+    answer = resolve;
+  });
+  const sent = await mockDraft(page, draft(seen.declarations), () => answered);
+  await openApp(page, `/🧧/${encodeActivityEmoji(DRAFT)}/📝`);
+  await page.getByRole("button", { name: /^第 4 步 参数/ }).click();
+  const frame = await shownFrame(page);
+  await page.getByRole("button", { name: "存草稿" }).first().click();
+  await expect.poll(() => sent.length).toBe(1);
+  await expect(element(page)).toHaveAttribute("inert");
+  let done = false;
+  const late = setParams(frame, { question: "存到一半想起来的" }).then(
+    (said) => {
+      done = true;
+      return said;
+    },
+  );
+  await page.waitForTimeout(200);
+  expect(done).toBe(false);
+  answer();
+  expect(await late).toEqual({ problems: [] });
+  await expect(element(page)).not.toHaveAttribute("inert");
+  await toPlain(page).click();
+  await expect(page.locator("#hb-param-question")).toHaveValue(
+    "存到一半想起来的",
+  );
+});
+
+test("判定器被站长撤下以后，用过它的草稿不再打开它的网页，也不查", async ({
+  page,
+}) => {
+  const seen = await mock(page);
+  const old = draft(seen.declarations);
+  await mockDraft(page, {
+    ...old,
+    ...(old.judgeSource && {
+      judgeSource: { ...old.judgeSource, takenDown: true },
+    }),
+  });
+  await openApp(page, `/🧧/${encodeActivityEmoji(DRAFT)}/📝`);
+  await page.getByRole("button", { name: /^第 4 步 参数/ }).click();
+  await expect(page.locator("#hb-param-question")).toHaveValue("以前写的题");
+  await expect(toPage(page)).toHaveCount(0);
+  await expect(page.locator("#hb-params-page")).toHaveCount(0);
+  expect([seen.loads, seen.asked.length]).toEqual([0, 0]);
+});
+
+test.describe("手指点", () => {
+  const { viewport, userAgent, deviceScaleFactor, isMobile, hasTouch } =
+    devices["Pixel 7"];
+  test.use({ viewport, userAgent, deviceScaleFactor, isMobile, hasTouch });
+
+  /** Typed in the page and left there: no change of it was handed over yet. */
+  const type = async (page: Page, text: string) => {
+    await shownFrame(page);
+    const box = inside(page).locator("#question");
+    await box.tap();
+    await box.fill("");
+    await box.pressSequentially(text);
+  };
+
+  test("在网页里刚打完字就点存草稿、保存并开放，存的是新写的", async ({
+    page,
+  }) => {
+    const seen = await mock(page, { html: onLeaving });
+    const sent = await mockDraft(page, draft(seen.declarations));
+    await openApp(page, `/🧧/${encodeActivityEmoji(DRAFT)}/📝`);
+    await page.getByRole("button", { name: /^第 4 步 参数/ }).tap();
+    for (const [index, name] of ["存草稿", "保存并开放"].entries()) {
+      await type(page, `第 ${index + 1} 次写的`);
+      await page.getByRole("button", { name }).first().tap();
+      await expect.poll(() => sent.length).toBe(index + 1);
+      expect(sent[index]?.activity.judge).toMatchObject({
+        params: { question: `第 ${index + 1} 次写的` },
+      });
+    }
+  });
+
+  test("刚打完字就换步骤、改用普通表单、刷新、点下一步，都不丢", async ({
+    page,
+  }) => {
+    const seen = await mock(page, { html: onLeaving });
+    await toFill(page);
+    await type(page, "普通表单里有吗？");
+    await toPlain(page).tap();
+    await expect(page.locator("#hb-param-question")).toHaveValue(
+      "普通表单里有吗？",
+    );
+    await toPage(page).tap();
+    await type(page, "刷新以后呢？");
+    await page.getByRole("button", { name: "刷新" }).tap();
+    await expect.poll(() => seen.loads).toBe(3);
+    await shownFrame(page);
+    await expect(inside(page).locator("#question")).toHaveValue("刷新以后呢？");
+    await type(page, "回头看一眼？");
+    await page.getByRole("button", { name: /^第 3 步 发多少/ }).tap();
+    await expect(page.locator("#hb-code-total")).toBeVisible();
+    await next(page).tap();
+    await shownFrame(page);
+    await expect(inside(page).locator("#question")).toHaveValue("回头看一眼？");
+    // Not filled as the site knew it, till that press.
+    await inside(page).locator("#question").fill("");
+    await inside(page).locator("#bonus").tap();
+    await expect(page.getByText("第一处：请填写题目")).toBeVisible();
+    await type(page, "这次走得掉？");
+    await next(page).tap();
+    await expect(page.locator("#hb-title")).toBeVisible();
+  });
 });

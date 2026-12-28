@@ -9,6 +9,7 @@ import {
   useRef,
   useState,
 } from "react";
+import { revealsAtEnd } from "../../../../../kit/runtime/params.mjs";
 import { cn } from "../../lib/cn";
 import { acceptSite, siteAccepted } from "../../lib/page-risk";
 import { Callout } from "../page/page";
@@ -17,6 +18,7 @@ import { PageMark, RiskWords } from "../shell/page-frame";
 import { Button } from "../ui/button";
 import { Reveal, Swap } from "../ui/reveal";
 import { radius, Squircle } from "../ui/squircle";
+import { siteFills } from "./page-params";
 import {
   type FormForPage,
   type SettlePage,
@@ -84,7 +86,7 @@ export function ParamsPage({
   settle: RefObject<SettlePage | null>;
   onChange: (values: Record<string, unknown>) => void;
   onPlain: () => void;
-  /** Its check is asked again, with 刷新. */
+  /** Its check is asked again: with 刷新, and as a page said to be down works. */
   onRecheck: () => void;
 }) {
   const site = hostOf(url);
@@ -97,6 +99,14 @@ export function ParamsPage({
     setLoads((count) => count + 1);
   };
   const [first] = form.problems;
+  // Written to stand under its own field, some do not say which it is.
+  const label = form.params.find((item) => item.key === first?.key)?.label;
+  const which = label && !first?.message.includes(label) ? `（${label}）` : "";
+  // 结束后公开: whoever wrote the page knows them before the 红包 ends.
+  const hidden = form.params
+    .filter((item) => revealsAtEnd(item) && !siteFills(item))
+    .map((item) => `“${item.label}”`)
+    .join("、");
   return (
     <div className="flex min-w-0 flex-col gap-3">
       <Reveal show={problem !== null}>
@@ -159,6 +169,9 @@ export function ParamsPage({
                     form={form}
                     frozen={frozen}
                     settle={settle}
+                    onAsked={() => {
+                      if (problem !== null) onRecheck();
+                    }}
                     onChange={onChange}
                     onReload={reload}
                     onPlain={plain ? onPlain : undefined}
@@ -175,7 +188,7 @@ export function ParamsPage({
                 <RiskWords
                   titleId={titleId}
                   title="打开填参数的网页？"
-                  what={`${site} 不是红包站的网页，${author ? `是判定器作者 @${author} 用来填参数的` : "是你的判定器用来填参数的"}。它能看到你的 IP 和浏览器信息，还有这个红包的标题、金额、时间和参数。`}
+                  what={`${site} 不是红包站的网页，${author ? `是判定器作者 @${author} 用来填参数的` : "是你的判定器用来填参数的"}。它能看到你的 IP 和浏览器信息，还有这个红包的标题、金额、时间和参数${hidden && `，包括结束后才公开的${hidden}`}。`}
                 >
                   <Button
                     variant="primary"
@@ -197,9 +210,14 @@ export function ParamsPage({
         <p
           className={cn("px-1 text-sm", checked ? "text-danger" : "text-ink-2")}
         >
-          还有 {form.problems.length} 处没填好。第一处：{first?.message}
+          还有 {form.problems.length} 处没填好。第一处{which}：{first?.message}
         </p>
       </Reveal>
+      {hidden && accepted && (
+        <p className="px-1 text-sm text-ink-2">
+          {hidden}结束后才公开，但这个网页现在就看得到。
+        </p>
+      )}
     </div>
   );
 }
@@ -225,6 +243,7 @@ function Frame({
   form,
   frozen,
   settle,
+  onAsked,
   onChange,
   onReload,
   onPlain,
@@ -233,6 +252,8 @@ function Frame({
   form: FormForPage;
   frozen: boolean;
   settle: RefObject<SettlePage | null>;
+  /** The first time it called hb.form(). */
+  onAsked: () => void;
   onChange: (values: Record<string, unknown>) => void;
   onReload: () => void;
   onPlain?: () => void;
@@ -244,7 +265,10 @@ function Frame({
     form,
     frozen,
     settle,
-    onAsked: () => setAsked(true),
+    onAsked: () => {
+      setAsked(true);
+      if (!asked) onAsked();
+    },
     onChange,
   });
   useEffect(() => {

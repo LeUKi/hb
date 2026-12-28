@@ -497,9 +497,13 @@ export function HongbaoForm({
   );
   // 用网页填参数 (docs/judge-wake-design.md §7.2): its 判定器's own page in
   // the params step. The site's fields instead once timed or opened, there
-  // being nothing to fill, and while the 站长 has pages off.
+  // being nothing to fill, and while the 站长 has pages off or took the
+  // 判定器 down, which is how one bad form page is stopped.
+  const takenDown = borrowed
+    ? borrowed.source.takenDown
+    : Boolean(judgeDetail.data?.takenDown);
   const pageForm: JudgeForm | null =
-    !fixed && (pagesOn || fundingRead.isPending)
+    !fixed && !takenDown && (pagesOn || fundingRead.isPending)
       ? (declarations?.form ?? null)
       : null;
   // 改用普通表单, for this form alone: another one starts with the page.
@@ -657,10 +661,17 @@ export function HongbaoForm({
       ? placeOf(openStep)
       : -1
     : linear.current - 1;
-  const onParams = order[currentIndex]?.id === "params";
+  const stepId = order[currentIndex]?.id;
+  const onParams = stepId === "params";
   useEffect(() => {
     if (onParams) setParamsReached(true);
   }, [onParams]);
+  // Said to be down a while ago: asked again as a step that says so opens.
+  // biome-ignore lint/correctness/useExhaustiveDependencies: as the step opens
+  useEffect(() => {
+    if (pageProblem && (stepId === "claim" || stepId === "params"))
+      void pageCheck.refetch();
+  }, [stepId]);
 
   // 更多设置: a history entry of its own; remounted per opening, so it
   // starts at the group (and field) it was opened for.
