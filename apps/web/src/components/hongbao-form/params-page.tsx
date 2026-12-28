@@ -3,6 +3,7 @@ import { AlertTriangle, LoaderCircle, RotateCw } from "lucide-react";
 import {
   Fragment,
   type ReactNode,
+  type RefObject,
   useEffect,
   useId,
   useRef,
@@ -16,7 +17,11 @@ import { PageMark, RiskWords } from "../shell/page-frame";
 import { Button } from "../ui/button";
 import { Reveal, Swap } from "../ui/reveal";
 import { radius, Squircle } from "../ui/squircle";
-import { type FormForPage, useParamsPageBridge } from "./params-page-bridge";
+import {
+  type FormForPage,
+  type SettlePage,
+  useParamsPageBridge,
+} from "./params-page-bridge";
 
 // 用网页填参数 (docs/judge-wake-design.md §7.2): a 判定器's own page in the
 // params step, in place of the site's fields or beside them (改用普通表单).
@@ -60,9 +65,10 @@ export function ParamsPage({
   form,
   frozen,
   checked,
+  settle,
   onChange,
   onPlain,
-  onReload,
+  onRecheck,
 }: {
   judgeForm: JudgeForm;
   /** Whether pages are shown at all is read (附带网页's switch): it is. */
@@ -75,18 +81,20 @@ export function ParamsPage({
   frozen: boolean;
   /** 下一步 or a save was pressed: what is still wrong shows in red. */
   checked: boolean;
+  settle: RefObject<SettlePage | null>;
   onChange: (values: Record<string, unknown>) => void;
   onPlain: () => void;
-  /** 刷新: its check is asked again with it. */
-  onReload: () => void;
+  /** Its check is asked again, with 刷新. */
+  onRecheck: () => void;
 }) {
   const site = hostOf(url);
   const [accepted, setAccepted] = useState(() => siteAccepted(site, "form"));
   const [loads, setLoads] = useState(0);
   const titleId = useId();
-  const reload = () => {
+  const reload = async () => {
+    onRecheck();
+    await settle.current?.();
     setLoads((count) => count + 1);
-    onReload();
   };
   const [first] = form.problems;
   return (
@@ -150,6 +158,7 @@ export function ParamsPage({
                     url={url}
                     form={form}
                     frozen={frozen}
+                    settle={settle}
                     onChange={onChange}
                     onReload={reload}
                     onPlain={plain ? onPlain : undefined}
@@ -215,6 +224,7 @@ function Frame({
   url,
   form,
   frozen,
+  settle,
   onChange,
   onReload,
   onPlain,
@@ -222,6 +232,7 @@ function Frame({
   url: string;
   form: FormForPage;
   frozen: boolean;
+  settle: RefObject<SettlePage | null>;
   onChange: (values: Record<string, unknown>) => void;
   onReload: () => void;
   onPlain?: () => void;
@@ -232,6 +243,7 @@ function Frame({
   useParamsPageBridge(frame, url, {
     form,
     frozen,
+    settle,
     onAsked: () => setAsked(true),
     onChange,
   });
@@ -249,7 +261,8 @@ function Frame({
           "absolute inset-0 size-full border-0",
           asked ? "bg-[#fff]" : "opacity-0",
         )}
-        inert={!asked}
+        // A fieldset's `disabled` does not reach into it: saving, this does.
+        inert={!asked || frozen}
         src={url}
         // Which site it is in, not which draft.
         referrerPolicy="strict-origin"

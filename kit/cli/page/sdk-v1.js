@@ -79,6 +79,16 @@
       else tell("form", message.value);
       return;
     }
+    // The form is about to be read, or this page to close: a box still being
+    // typed in hands over what it holds (`change` comes as it is left), and
+    // that is on its way before this is answered.
+    if (message.event === "settle") {
+      document.activeElement?.blur?.();
+      setTimeout(() => {
+        host.postMessage({ hb: 1, id: message.id, type: "settled" }, site);
+      });
+      return;
+    }
     if (!state) return;
     // How far the 红包 page's clock (the server's) is from this one.
     if (message.event === "clock") {

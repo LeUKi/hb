@@ -21,7 +21,14 @@ import {
   ListChecks,
   X,
 } from "lucide-react";
-import { type ReactNode, useEffect, useId, useRef, useState } from "react";
+import {
+  type ReactNode,
+  type RefObject,
+  useEffect,
+  useId,
+  useRef,
+  useState,
+} from "react";
 import { ActivityRequestError, refused } from "../../lib/activities";
 import { cn } from "../../lib/cn";
 import {
@@ -50,7 +57,7 @@ import { JudgeEntries, LoadingJudge, PickedJudge } from "./judge-picker";
 import { siteFills } from "./page-params";
 import { ParamsFields, ParamsUnitContext, paramsFor } from "./params-fields";
 import { ParamsPage, SwitchForm } from "./params-page";
-import type { FormForPage } from "./params-page-bridge";
+import type { FormForPage, SettlePage } from "./params-page-bridge";
 import { useFormUnit } from "./points-funding";
 import { testCount } from "./steps";
 import { TryJudge } from "./try-judge";
@@ -1269,7 +1276,8 @@ export function ParamsStep({
     problem: string | null;
     said: FormForPage;
     checked: boolean;
-    onReload: () => void;
+    settle: RefObject<SettlePage | null>;
+    onRecheck: () => void;
   } | null;
 }) {
   const formUnit = useFormUnit(form);
@@ -1295,6 +1303,7 @@ export function ParamsStep({
             form={page.said}
             frozen={frozen}
             checked={page.checked}
+            settle={page.settle}
             onChange={(values) =>
               update((current) => ({
                 ...current,
@@ -1305,7 +1314,7 @@ export function ParamsStep({
               }))
             }
             onPlain={() => page.show(false)}
-            onReload={page.onReload}
+            onRecheck={page.onRecheck}
           />
         ) : (
           <div className="flex justify-end">
