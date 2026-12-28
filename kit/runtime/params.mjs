@@ -20,6 +20,7 @@ export const PARAM_TYPES = Object.freeze([
   "textarea",
   "integer",
   "money",
+  "time",
   "switch",
   "choice",
   "list",
@@ -29,7 +30,7 @@ export const PARAM_TYPES = Object.freeze([
 ]);
 
 /** What a table's columns may be. */
-export const COLUMN_TYPES = Object.freeze(["text", "integer", "money"]);
+export const COLUMN_TYPES = Object.freeze(["text", "integer", "money", "time"]);
 
 export const PARAM_LIMITS = Object.freeze({
   params: 20,
@@ -62,6 +63,9 @@ export const PARAM_LIMITS = Object.freeze({
   urls: 3,
   /** meta.page's path after an 地址参数. */
   pagePathCharacters: 200,
+  /** 时间 (docs/judge-wake-design.md §7), in ms: 2000 to 2100. */
+  timeFrom: Date.UTC(2000, 0, 1),
+  timeUntil: Date.UTC(2101, 0, 1),
 });
 
 export const META_LIMITS = Object.freeze({
@@ -87,6 +91,7 @@ const TYPE_WORDS = {
   textarea: "多行文字",
   integer: "整数",
   money: "金额",
+  time: "时间",
   switch: "开关",
   choice: "选项",
   list: "列表",
@@ -150,6 +155,7 @@ const OWN = {
   textarea: ["maxLength"],
   integer: ["min", "max", "step"],
   money: ["min", "max"],
+  time: [],
   switch: [],
   choice: ["options"],
   list: ["minItems", "maxItems", "maxLength"],
@@ -215,6 +221,19 @@ function urlProblem(item) {
   if (item.default !== undefined)
     return "地址不能写 default，由发红包的人自己填";
   return null;
+}
+
+/**
+ * A 时间 (docs/judge-wake-design.md §7), an item or a column: when it may be
+ * is check()'s to say, and a date written in the code would soon be past.
+ * Its problem, or null.
+ */
+function timeProblem(item) {
+  if (item.type !== "time") return null;
+  if (item.default !== undefined)
+    return "时间不能写 default，由发红包的人自己填";
+  const limit = ["min", "max", "step"].find((key) => item[key] !== undefined);
+  return limit ? `时间不能写 ${limit}，先后、早晚写在 check 里` : null;
 }
 
 /** A value's own limits (text, integer or money): problem, or null. */
@@ -318,6 +337,8 @@ function columnsProblem(columns) {
     if (!isObject(column)) return `${where}要是一个对象`;
     if (!COLUMN_TYPES.includes(column.type))
       return `${where}的 type 只能是 ${COLUMN_TYPES.join("、")}`;
+    const time = timeProblem(column);
+    if (time) return `${where}：${time}`;
     const extra = unknownField(
       column,
       ["key", "label", "type", "required", ...OWN[column.type]],
@@ -342,6 +363,8 @@ function columnsProblem(columns) {
       limitsProblem(column, column.type);
     if (problem) return `${where}：${problem}`;
   }
+  if (columns.filter((column) => column.type === "time").length > 1)
+    return "columns 里的时间最多一列";
   return null;
 }
 
@@ -434,6 +457,8 @@ function itemProblem(item) {
   if (!isObject(item)) return "要是一个对象";
   if (!PARAM_TYPES.includes(item.type))
     return `type 只能是 ${PARAM_TYPES.join("、")}`;
+  const time = timeProblem(item);
+  if (time) return time;
   const extra = unknownField(item, [...SHARED, ...OWN[item.type]], "");
   if (extra) return extra;
   if (typeof item.key !== "string" || !KEY.test(item.key))
@@ -551,7 +576,9 @@ export function readParams(value) {
     keys.add(item.key);
     const kept = tidy(item);
     if (kept.default !== undefined) {
-      const checked = readValue(kept, kept.default, kept.label);
+      const checked = readValue(kept, kept.default, kept.label, {
+        blanks: true,
+      });
       if ("problem" in checked) {
         problems.push(`${where}：default 不在范围里`);
         continue;
@@ -586,8 +613,12 @@ export function readParams(value) {
         else if (!target) problems.push(`${where}：没有参数 ${key}`);
         else if (target.type === "key")
           problems.push(`${where}：不能改密钥 ${key}`);
+        else if (target.type === "time")
+          problems.push(`${where}：不能改时间 ${key}`);
         else {
-          const checked = readValue(target, value, target.label);
+          const checked = readValue(target, value, target.label, {
+            blanks: true,
+          });
           if ("problem" in checked)
             problems.push(`${where}：${checked.problem}`);
           // The option chosen to start with: the two starting values agree.
@@ -644,7 +675,7 @@ const isEmpty = (value) =>
   value === null ||
   (typeof value === "string" && value.trim() === "");
 
-/** A text, integer or money value (an item's or a column's), checked. */
+/** A text, integer, money or time value (an item's or a column's), checked. */
 function scalarOf(item, value, name) {
   if (item.type === "text" || item.type === "textarea") {
     if (typeof value !== "string") return { problem: `${name}要是文字` };
@@ -669,6 +700,14 @@ function scalarOf(item, value, name) {
       return { problem: `${name}要是 ${item.step} 的倍数` };
     return { value };
   }
+  if (item.type === "time") {
+    if (!isWhole(value)) return { problem: `${name}要是时间（毫秒整数）` };
+    if (value < PARAM_LIMITS.timeFrom || value >= PARAM_LIMITS.timeUntil)
+      return { problem: `${name}要在 2000–2100 年之间` };
+    if (value % 60_000 !== 0)
+      return { problem: `${name}要精确到分钟，秒和毫秒是 0` };
+    return { value };
+  }
   // money, in 分.
   if (!isWhole(value) || value <= 0)
     return { problem: `${name}要大于 0，最多两位小数` };
@@ -689,8 +728,10 @@ function emptyOf(item) {
 /**
  * One item's value: `{ value }` (as the code gets it) or `{ problem }`.
  * `local`: an 地址参数 may be the kit's http://localhost (readAddress).
+ * `blanks`: a table's cells may be null whatever the column asks, as in its
+ * default (docs/judge-wake-design.md §7): the sender fills them.
  */
-function readValue(item, given, name, { local = false } = {}) {
+function readValue(item, given, name, { local = false, blanks = false } = {}) {
   const required = item.required !== false;
   if (item.type === "switch") {
     if (given === undefined || given === null) return { value: false };
@@ -745,7 +786,10 @@ function readValue(item, given, name, { local = false } = {}) {
       for (const column of item.columns) {
         const cell = `第 ${index + 1} 行的${column.label}`;
         if (isEmpty(row[column.key])) {
-          if (column.required === false) {
+          if (
+            column.required === false ||
+            (blanks && row[column.key] === null)
+          ) {
             kept[column.key] = null;
             continue;
           }

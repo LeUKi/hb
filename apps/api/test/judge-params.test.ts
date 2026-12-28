@@ -3,7 +3,7 @@ import type { JudgeInput } from "@hb/contracts";
 import { beforeEach, describe, expect, it } from "vitest";
 import { paramsCommitment } from "../../../kit/runtime/index.mjs";
 import { claimActivity } from "../src/activities/claim-service";
-import { scheduleActivity } from "../src/activities/schedule";
+import { openScheduled, scheduleActivity } from "../src/activities/schedule";
 import {
   createActivity,
   getPublicActivity,
@@ -115,6 +115,116 @@ describe("判定器's params as it opens", () => {
       }),
       "JUDGE_PARAMS_REJECTED",
     );
+  });
+
+  it("asks check() about the time it opens at: now, or as timed, also once that time has come", async () => {
+    // docs/judge-wake-design.md §7. A first round, which closes when the
+    // 红包 opens or later, and before it ends.
+    const code = `export const params = [{
+  key: "rounds", label: "回合", type: "table", minRows: 1,
+  columns: [
+    { key: "question", label: "题目", type: "text" },
+    { key: "closesAt", label: "收答案到", type: "time" },
+  ],
+  default: [{ question: null, closesAt: null }],
+}];
+export function check(params, hongbao) {
+  const at = params.rounds[0].closesAt;
+  return at < hongbao.openedAt
+    ? [{ key: "rounds", message: "早于开放" }]
+    : at >= hongbao.endsAt
+      ? [{ key: "rounds", message: "晚于截止" }]
+      : [];
+}
+export function judge() {
+  return { ok: false, message: "不对" };
+}
+// ${crypto.randomUUID()}`;
+    const tests = JSON.stringify({
+      params: { rounds: [{ question: "几点", closesAt: 1792843200000 }] },
+      tests: [
+        {
+          name: "不对",
+          input: "7",
+          now: 1792843200000,
+          expect: { ok: false },
+        },
+      ],
+    });
+    const made = await check(author, code, tests, { name: "答题" });
+    expect(made.body.check.passed).toBe(true);
+    const drafted = (rounds?: unknown) =>
+      createActivity(bindings, author.id, {
+        requestId: crypto.randomUUID(),
+        activity: coded(
+          {},
+          {
+            code,
+            tests,
+            judgeId: made.body.check.judge?.id,
+            params: rounds ? { rounds } : {},
+          },
+        ),
+      });
+    const hour = 3_600_000;
+    const at = Math.ceil(Date.now() / hour) * hour + hour;
+    const time = (ms: number) => new Date(ms).toISOString();
+
+    // The default's empty cells are the sender's to fill.
+    const empty = await drafted();
+    await rejects(
+      openActivity(bindings, empty.id, author.id, empty.version),
+      "JUDGE_PARAMS_INVALID",
+    );
+
+    // Opened now, its default day: too late, or already past.
+    for (const [closesAt, message] of [
+      [at + 48 * hour, "晚于截止"],
+      [at - 3 * hour, "早于开放"],
+    ] as const) {
+      const saved = await drafted([{ question: "几点", closesAt }]);
+      await expect(
+        openActivity(bindings, saved.id, author.id, saved.version),
+      ).rejects.toMatchObject({
+        code: "JUDGE_PARAMS_REJECTED",
+        message: `参数没通过判定器的检查：${message}，草稿已保存。`,
+      });
+    }
+
+    // Timed: about the time it is timed to, and each it is changed to.
+    const saved = await drafted([{ question: "几点", closesAt: at }]);
+    await rejects(
+      scheduleActivity(bindings, saved.id, author.id, {
+        version: saved.version,
+        at: time(at + hour),
+      }),
+      "JUDGE_PARAMS_REJECTED",
+    );
+    const timed = await scheduleActivity(bindings, saved.id, author.id, {
+      version: saved.version,
+      at: time(at),
+    });
+    await rejects(
+      scheduleActivity(bindings, saved.id, author.id, {
+        version: timed.version,
+        at: time(at + hour),
+      }),
+      "JUDGE_PARAMS_REJECTED",
+    );
+
+    // That time come, a little late: still the time it was timed to, which
+    // is when the round closes, and not a moment after it.
+    const due = Math.floor(Date.now() / 60_000) * 60_000 - 60_000;
+    await env.DB.prepare(
+      `UPDATE activities SET scheduled_open_at = ?,
+         config = json_set(config, '$.judge.params.rounds[0].closesAt', ?)
+       WHERE id = ?`,
+    )
+      .bind(due, due, saved.id)
+      .run();
+    expect(await openScheduled(bindings, saved.id)).toEqual({
+      kind: "opened",
+    });
   });
 
   it("seals the secret ones, gives every judgment all of them, and publishes them once it is over", async () => {

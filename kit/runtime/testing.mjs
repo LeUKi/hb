@@ -1512,12 +1512,14 @@ export async function runTest(
     }
     params = read.values;
     if (check) {
-      const { title, total, count, minEach } = plan.hongbao;
+      const { title, total, count, minEach, openedAt, endsAt } = plan.hongbao;
       const checked = await check(params, {
         title,
         total,
         count,
         minEach,
+        openedAt,
+        endsAt,
         ...unitFieldsOf(plan.hongbao.points),
       });
       if ("failure" in checked)

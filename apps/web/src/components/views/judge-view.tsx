@@ -467,11 +467,12 @@ function Trying({
   // not wrong before anyone touched it.
   const [touched, setTouched] = useState<ReadonlySet<string>>(new Set());
   const read = paramValues(params, values);
-  const errorOf = (key: string) =>
+  const errorsOf = (key: string) =>
     touched.has(key) && "problems" in read
-      ? read.problems.find((problem) => (problem.key || params[0]?.key) === key)
-          ?.message
-      : undefined;
+      ? read.problems
+          .filter((problem) => (problem.key || params[0]?.key) === key)
+          .map((problem) => problem.message)
+      : [];
   const hongbao = declarations?.hongbao;
   const rules = ruleLines(hongbao);
   const page = carriedPage(declarations?.meta, values);
@@ -498,7 +499,7 @@ function Trying({
               <ParamsFields
                 params={params}
                 values={values}
-                errorOf={errorOf}
+                errorsOf={errorsOf}
                 locked={false}
                 idPrefix="hb-try-param-"
                 onChange={(key, value) => {

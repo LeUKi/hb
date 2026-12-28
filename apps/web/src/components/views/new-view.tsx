@@ -1,4 +1,4 @@
-import type { ManagedActivity } from "@hb/contracts";
+import type { JudgeParam, ManagedActivity } from "@hb/contracts";
 import { useSearch } from "@tanstack/react-router";
 import { useRef, useState } from "react";
 import { revealsAtEnd } from "../../../../../kit/runtime/params.mjs";
@@ -133,7 +133,7 @@ function CopyOf({
           ) : (
             <CopyForm
               activity={activity}
-              shown={new Set()}
+              shown={[]}
               user={user}
               csrfToken={csrfToken}
               link={link}
@@ -164,11 +164,9 @@ function CodedCopy({
   // (it once stayed blank for good after an error).
   if (!page.data && !page.missing)
     return <PageLoad load={page.load}>{null}</PageLoad>;
-  const shown = new Set(
-    (page.data?.activity.judge?.params ?? [])
-      .filter(({ param }) => !revealsAtEnd(param))
-      .map(({ param }) => param.key),
-  );
+  const shown = (page.data?.activity.judge?.params ?? [])
+    .map(({ param }) => param)
+    .filter((param) => !revealsAtEnd(param));
   return (
     <CopyForm
       activity={activity}
@@ -188,7 +186,7 @@ function CopyForm({
   link,
 }: {
   activity: ManagedActivity;
-  shown: ReadonlySet<string>;
+  shown: readonly JudgeParam[];
   user: SessionUser;
   csrfToken: string;
   link?: string;

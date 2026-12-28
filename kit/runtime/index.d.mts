@@ -5,6 +5,7 @@ import type {
   JudgeNote,
   JudgeRecords,
   Meta,
+  OpeningHongbao,
   ParamDeclaration,
   ParamProblem,
   ParamRef,
@@ -334,7 +335,7 @@ export function requestProblem(
 
 // params.mjs
 export const PARAM_TYPES: readonly ParamDeclaration["type"][];
-export const COLUMN_TYPES: readonly ("text" | "integer" | "money")[];
+export const COLUMN_TYPES: readonly ("text" | "integer" | "money" | "time")[];
 export const PARAM_LIMITS: Readonly<{
   params: number;
   keyCharacters: number;
@@ -359,6 +360,9 @@ export const PARAM_LIMITS: Readonly<{
   keyPrefixCharacters: number;
   urls: number;
   pagePathCharacters: number;
+  /** 时间 (docs/judge-wake-design.md §7), in ms: from this, before that. */
+  timeFrom: number;
+  timeUntil: number;
 }>;
 export const META_LIMITS: Readonly<{
   name: number;
@@ -613,10 +617,7 @@ export type TestRun = {
 /** check(params, hongbao) run once: what it said, or how it failed. */
 export type RunCheck = (
   params: Params,
-  hongbao: Pick<
-    Submission["hongbao"],
-    "title" | "total" | "count" | "minEach" | "unit" | "step" | "points"
-  >,
+  hongbao: OpeningHongbao,
 ) => Promise<
   | { problems: ParamProblem[] }
   | { invalid: string }

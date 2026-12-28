@@ -216,12 +216,14 @@ export async function paramsOf(given, hongbao, sandbox) {
     };
   }
   if (!declarations.check) return read;
-  const { title, total, count, minEach } = hongbao;
+  const { title, total, count, minEach, openedAt, endsAt } = hongbao;
   const checked = await sandbox.check(read.values, {
     title,
     total,
     count,
     minEach,
+    openedAt,
+    endsAt,
     ...unitFieldsOf(hongbao.points),
   });
   if ("failure" in checked)

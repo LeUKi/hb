@@ -84,12 +84,15 @@ export async function openingParams(
  * check(params, hongbao) once more as it opens (or is timed to): its first
  * problem, or the check's own failure, said as the form would; null when it
  * lets them through or has no check. A sandbox use like any (用量).
+ * `opening`: hongbao.openedAt and endsAt (docs/judge-wake-design.md §7) — a
+ * 定时开放's are of the time it is timed to, also as that time comes.
  */
 export async function paramsRejected(
   env: ApiBindings,
   activity: ActivityRow,
   judge: JudgeRow,
   config: LdcActivityInput,
+  opening: { openedAt: number; endsAt: number },
 ): Promise<string | null> {
   const { declarations, read } = await openingParams(
     env,
@@ -119,6 +122,8 @@ export async function paramsRejected(
           total: ldcTotalMinor(config),
           count: defaultCount(ldcTotalMinor(config)),
           minEach: 1,
+          openedAt: opening.openedAt,
+          endsAt: opening.endsAt,
         },
         judgeUnitOf(activity),
       ),

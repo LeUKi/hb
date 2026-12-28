@@ -20,6 +20,7 @@ import {
   type JudgeDeclarations,
   type JudgeHongbaoRules,
   type JudgeNetworkEntry,
+  type JudgeParam,
   type JudgeSource,
   type JudgeVersions,
   LDC_UNIT,
@@ -40,6 +41,7 @@ import {
 import { readAddress } from "../../../../../kit/runtime/network.mjs";
 import { pageOf } from "../../../../../kit/runtime/params.mjs";
 import { durationOfSeconds } from "../../lib/hongbao";
+import { localInput } from "../../lib/local-time";
 import { inspectPassword } from "../../lib/password-rules";
 import { amountText, inputAmount } from "../../lib/units";
 import { noVersions } from "./judge-versions";
@@ -277,11 +279,6 @@ export function switchTimeUnit(
   const next =
     unit === typed.unit ? { ...timing, ...typed } : withTimeUnit(timing, unit);
   return { timing: next, kept: { typed, put: next } };
-}
-
-function localInput(at: number) {
-  const date = new Date(at - new Date(at).getTimezoneOffset() * 60_000);
-  return date.toISOString().slice(0, 16);
 }
 
 /** A new 红包: 拼手气, empty amounts, one empty 口令, open for 24 hours. */
@@ -665,7 +662,12 @@ export function normalizeTopic(raw: string) {
 
 // ── Checks ────────────────────────────────────────────────────────────
 
-export type Issue = { field: string; message: string };
+export type Issue = {
+  field: string;
+  message: string;
+  /** What check() said: a draft saves with it (docs/judge-wake-design.md §7). */
+  checked?: true;
+};
 
 const bytes = (value: string) => new TextEncoder().encode(value).byteLength;
 
@@ -1091,20 +1093,26 @@ export function formOf(activity: ManagedActivity, now = Date.now()): FormState {
 /**
  * 再发一个同样的 (docs/play-again-design.md §2.2): a sent 红包 as a new
  * one's starting point. Not its 口令 (spent) nor a fixed time (passed);
- * of its 判定器's params only those everyone saw from opening (`shown`):
- * the ones 结束后公开 were told at the end. A 判定器 it was sent with is
+ * of its 判定器's params only those everyone saw from opening (`shown`),
+ * less their times (passed too): the ones 结束后公开 were told at the end. A
+ * 判定器 it was sent with is
  * picked afresh (/new?judge=), the version that passes now, so only what
  * is around it is kept here; code from before 判定器 is deployed again.
  */
 export function copyFormOf(
   activity: ManagedActivity,
-  shown: ReadonlySet<string>,
+  shown: readonly JudgeParam[],
   now = Date.now(),
 ): FormState {
   const base = emptyForm(now);
   const form = formOf(activity, now);
   const params = Object.fromEntries(
-    Object.entries(form.judge.params).filter(([key]) => shown.has(key)),
+    shown
+      .filter((item) => Object.hasOwn(form.judge.params, item.key))
+      .map((item) => [
+        item.key,
+        withoutTimes(item, form.judge.params[item.key]),
+      ]),
   );
   return {
     ...form,
@@ -1131,6 +1139,17 @@ export function copyFormOf(
               params,
             },
   };
+}
+
+/** A param's value with its times to fill in anew (judge-wake-design §7). */
+function withoutTimes(item: JudgeParam, value: unknown) {
+  if (item.type === "time") return null;
+  const time =
+    item.type === "table" &&
+    item.columns.find((column) => column.type === "time");
+  return time && Array.isArray(value)
+    ? value.map((row) => ({ ...row, [time.key]: null }))
+    : value;
 }
 
 /** The 判定器 a sent 红包 was sent with, to pick again for its copy. */

@@ -101,7 +101,7 @@ describe("黑名单 as 📝 sends it", () => {
   });
 
   it("keeps a copy's list on a new 红包, and says nothing without one", () => {
-    const copy = copyFormOf(saved([a], { status: "ended" }), new Set());
+    const copy = copyFormOf(saved([a], { status: "ended" }), []);
     expect(inputOf(copy, "").blocked).toEqual([a]);
     expect("blocked" in inputOf(formOf(saved(undefined)), "")).toBe(false);
   });

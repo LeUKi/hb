@@ -57,6 +57,7 @@ export function Field({
   aside,
   live = false,
   labelHidden = false,
+  noteAbove = false,
 }: {
   label: ReactNode;
   hint?: ReactNode;
@@ -72,6 +73,8 @@ export function Field({
    * control. `aside` then goes on the line under it.
    */
   labelHidden?: boolean;
+  /** The hint, or the error, over a control as long as a list of cards. */
+  noteAbove?: boolean;
 }) {
   const noteId = useId();
   const note = error || hint;
@@ -94,7 +97,10 @@ export function Field({
   // in a grid row, the control stays under its label instead of drifting
   // down.
   return (
-    <div className="flex flex-col gap-1.5">
+    <div
+      className={cn("flex flex-col gap-1.5", noteAbove && "scroll-mt-3")}
+      data-note-above={noteAbove || undefined}
+    >
       {labelHidden ? (
         <label htmlFor={htmlFor} className="sr-only">
           {label}
@@ -112,6 +118,7 @@ export function Field({
           {aside && <span className="text-xs text-ink-3">{aside}</span>}
         </div>
       )}
+      {noteAbove && noteLine}
       <FieldNote.Provider value={note ? noteId : undefined}>
         {children}
       </FieldNote.Provider>
@@ -127,7 +134,7 @@ export function Field({
           <span className="shrink-0 text-xs text-ink-3">{aside}</span>
         </div>
       ) : (
-        noteLine
+        !noteAbove && noteLine
       )}
     </div>
   );

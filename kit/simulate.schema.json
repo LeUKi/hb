@@ -21,7 +21,7 @@
       "pattern": "^[0-9a-f]{64}$"
     },
     "params": {
-      "description": "发红包时填的参数（协议第三版）：按 judge.js 的 params 声明校验，没写的项用 default；代码导出了 check 也要过 check。金额是整数分。",
+      "description": "发红包时填的参数（协议第三版）：按 judge.js 的 params 声明校验，没写的项用 default；代码导出了 check 也要过 check。金额是整数分，时间是毫秒整数（精确到分钟）。",
       "type": "object"
     },
     "submissions": {

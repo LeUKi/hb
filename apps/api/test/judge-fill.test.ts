@@ -134,6 +134,55 @@ describe("填表试算", () => {
     expect(usage?.rows).toBe(0);
   });
 
+  it("tells check() and explain() when it opens and ends, as filled in", async () => {
+    // docs/judge-wake-design.md §7: the time chosen, or now without one; the
+    // deadline a time, or so long after opening, or an older page's week.
+    const id = await deployed(`export function check(params, hongbao) {
+  return hongbao.title === "试"
+    ? [{ key: "at", message: hongbao.openedAt + "–" + hongbao.endsAt }]
+    : [];
+}
+export function explain(params, hongbao) {
+  return { summary: [hongbao.openedAt + "–" + hongbao.endsAt] };
+}
+export const params = [{ key: "at", label: "时间", type: "time", required: false }];
+${JUDGE}`);
+    const day = 86_400_000;
+    const opensAt = Date.now() + day;
+    const told = async (more: object) => {
+      const asked = { params: {}, hongbao: { ...hongbao, ...more } };
+      const filled = await fillMyParams(bindings, author.id, id, 1, asked);
+      const checked = await checkMyParams(bindings, author.id, id, 1, asked);
+      if ("failure" in filled || "failure" in checked)
+        throw new Error(JSON.stringify([filled, checked]));
+      const of = (text = "") => {
+        const [openedAt = 0, endsAt = 0] = text.split("–").map(Number);
+        return { openedAt, endsAt };
+      };
+      return [
+        of(filled.problems[0]?.message),
+        of(filled.explanation?.summary[0]),
+        of(checked.problems[0]?.message),
+      ];
+    };
+    for (const said of await told({ opensAt, deadline: { after: 60_000 } }))
+      expect(said).toEqual({ openedAt: opensAt, endsAt: opensAt + 60_000 });
+    for (const said of await told({ opensAt, deadline: { at: opensAt + day } }))
+      expect(said).toEqual({ openedAt: opensAt, endsAt: opensAt + day });
+    const from = Date.now();
+    for (const said of [
+      ...(await told({ deadline: { after: 60_000 } })).map((one) => ({
+        ...one,
+        open: 60_000,
+      })),
+      ...(await told({})).map((one) => ({ ...one, open: 7 * day })),
+    ]) {
+      expect(said.openedAt).toBeGreaterThanOrEqual(from);
+      expect(said.openedAt).toBeLessThanOrEqual(Date.now());
+      expect(said.endsAt).toBe(said.openedAt + said.open);
+    }
+  });
+
   it("holds a sender past their minute's share", async () => {
     const id = await deployed(`${PARAMS}${JUDGE}`);
     await rejects(

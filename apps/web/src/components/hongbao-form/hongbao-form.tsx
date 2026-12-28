@@ -81,6 +81,7 @@ import {
 } from "./form-state";
 import {
   declaredParams,
+  hasTimes,
   judgeIssuesOf,
   judgeRefusesPoints,
   judgeTakesRaises,
@@ -144,6 +145,14 @@ const codeHolds: Partial<Record<CodeOffer, string>> = {
   closed: "代码判定红包暂时关闭，请换一个玩法。",
   unknown: "没有确认到代码判定红包能不能发。刷新页面再试，或者换一个玩法。",
 };
+
+/**
+ * How long check()'s word stands before opening (docs/judge-wake-design.md
+ * §7): what it says of times goes with the clock.
+ */
+const CHECK_STANDS_MS = 60_000;
+const stillStands = (said: { at: number }) =>
+  Date.now() - said.at < CHECK_STANDS_MS;
 
 /** Where each 玩法's 份 are typed (fields.tsx). */
 const countFields: Partial<Record<FormState["mode"], string>> = {
@@ -428,10 +437,16 @@ export function HongbaoForm({
   const paramsCheck = useParamsCheck();
   const [checkedParams, setCheckedParams] = useState<{
     key: string;
+    at: number;
     problems: JudgeParamProblem[];
   } | null>(null);
   const formPoints = useFormPoints(form);
-  const tried = triedHongbao(form, declarations?.hongbao, formPoints);
+  const tried = triedHongbao(
+    form,
+    declarations?.hongbao,
+    formPoints,
+    scheduleAt,
+  );
   // What the code sees: hidden params (§3.2) are not in it, so a value
   // typed into one while it showed does not make these params new.
   const sentParams = declarations
@@ -439,34 +454,43 @@ export function HongbaoForm({
     : form.judge.params;
   const checkKey = JSON.stringify([sentParams, tried]);
   // 填表试算 (§3.3): check() and explain() asked as the params are filled,
-  // from their step on (after 发多少: the pool they hang on is known).
+  // from their step on (after 发多少: the pool they hang on is known); not
+  // once it is timed or opened (docs/judge-wake-design.md §7): they no longer
+  // change, and what was right then may be past.
   const [paramsReached, setParamsReached] = useState(editing);
   const fill = useParamsFill({
     judgeId: form.judge.judgeId,
     n: usedN,
-    declarations: coded && paramsReached ? declarations : null,
+    declarations: coded && paramsReached && !fixed ? declarations : null,
     params: declarations ? sentParams : {},
     hongbao: tried,
     checkKey,
   });
-  const liveChecked =
-    fill.answered?.key === checkKey ? fill.answered.problems : null;
+  // The last of the two that asked: as they were filled, or on a press.
+  const said = [fill.answered, fixed ? null : checkedParams]
+    .filter((answer) => answer?.key === checkKey)
+    .reduce<{ at: number; problems: JudgeParamProblem[] } | null>(
+      (last, answer) =>
+        answer && (!last || answer.at > last.at) ? answer : last,
+      null,
+    );
   // The pool's range counts the 三方积分's 最小单位, as its default does
   // (judge-issues.ts; sweep 2026-11-21).
   const formUnit = useFormUnit(form);
   const judgeIssues = judgeIssuesOf(
     form,
     declarations,
-    liveChecked ??
-      (checkedParams?.key === checkKey ? checkedParams.problems : []),
+    said?.problems ?? [],
     formUnit,
   );
   // What check() said as they were filled shows at once (边填边查), its
   // own rules' problems once the step was checked, as ever.
-  const liveParamError = (key: string) =>
-    liveChecked?.find(
-      (problem) => (problem.key || declarations?.params[0]?.key) === key,
-    )?.message;
+  const liveParamErrors = (key: string) =>
+    (said?.problems ?? [])
+      .filter(
+        (problem) => (problem.key || declarations?.params[0]?.key) === key,
+      )
+      .map((problem) => problem.message);
 
   // 发多少 as the 判定器 suggests (§4), in its 三方积分's 最小单位 (meta.
   // points): its default counts 最小单位, so 10000 is 100.00 LDC and, at
@@ -527,6 +551,15 @@ export function HongbaoForm({
     checked.has(stepOfField(field))
       ? issues.find((issue) => issue.field === field)?.message
       : undefined;
+  /** Every problem of a param: a table's cards list them all. */
+  const paramErrorsOf = (key: string) => {
+    const found = checked.has("params")
+      ? issues.filter((issue) => issue.field === `hb-param-${key}`)
+      : [];
+    return found.length > 0
+      ? found.map((issue) => issue.message)
+      : liveParamErrors(key);
+  };
   // In 更多设置 a problem shows as soon as it is made.
   const liveErrorOf: ErrorOf = (field) =>
     issues.find((issue) => issue.field === field)?.message;
@@ -544,8 +577,10 @@ export function HongbaoForm({
   const order = stepsOf(form.mode, hasParams);
   const placeOf = (step: StepId) => order.findIndex((item) => item.id === step);
   // The furthest step /new may show: every step before it is answered.
+  // What check() says shuts none (judge-wake §7): a draft saves with it.
+  const own = issues.filter((issue) => !issue.checked);
   const firstInvalid = order.findIndex(
-    (step) => stepIssues(issues, step.id).length > 0,
+    (step) => stepIssues(own, step.id).length > 0,
   );
   const openable = firstInvalid === -1 ? order.length : firstInvalid + 1;
   const linear = useLinearSteps(openable, !editing, order.length);
@@ -604,6 +639,12 @@ export function HongbaoForm({
   const showIssue = (field: string, fromList = false) => {
     const step = stepOfField(field);
     if (editing && openStep !== step) flushSync(() => setOpenStep(step));
+    // check()'s, from a later step: /new goes back to the params first.
+    if (!editing && step === "params" && !onParams) {
+      linear.back(placeOf(step) + 1);
+      window.setTimeout(() => jumpTo(field), 400);
+      return;
+    }
     const group = groupOfField(field);
     if (!group) jumpTo(field);
     else if (fromList) openSheet(group, field);
@@ -676,23 +717,29 @@ export function HongbaoForm({
       : undefined;
   /**
    * The params asked of the version's check() (§3 校验), when it has one:
-   * what it says shows under each; false when it found something.
+   * what it says shows under each; false when it found something. Not once
+   * it is timed or opened (docs/judge-wake-design.md §7).
    */
-  const paramsPassCheck = async () => {
+  const paramsPassCheck = async (opening = false) => {
     const judgeId = form.judge.judgeId;
     const n = usedN;
-    if (!coded || !declarations?.check || !judgeId || n === undefined)
+    if (!coded || fixed || !declarations?.check || !judgeId || n === undefined)
       return true;
     const key = checkKey;
-    // Asked already as they were filled: its word stands.
-    if (liveChecked) {
-      const [first] = liveChecked;
+    // Asked already as they were filled: its word stands — a minute only
+    // before opening, or when it found something: the times in it pass.
+    if (
+      said &&
+      (stillStands(said) || (!opening && said.problems.length === 0))
+    ) {
+      const [first] = said.problems;
       if (!first) return true;
       haptic("error");
       say(`参数没有通过判定器的检查：${first.message}`);
       showIssue(`hb-param-${first.key}`);
       return false;
     }
+    const at = Date.now();
     try {
       const answer = await paramsCheck.mutateAsync({
         judgeId,
@@ -709,7 +756,7 @@ export function HongbaoForm({
                 message: `判定器检查参数时出错：${answer.failure}`,
               },
             ];
-      setCheckedParams({ key, problems });
+      setCheckedParams({ key, at, problems });
       const [first] = problems;
       if (!first) return true;
       haptic("error");
@@ -721,6 +768,12 @@ export function HongbaoForm({
       return true;
     }
   };
+
+  /**
+   * The problems a press stops at: check()'s, once a minute old, are asked
+   * about again first (paramsPassCheck).
+   */
+  const blocking = () => (said && !stillStands(said) ? own : issues);
 
   // check() asked (§3 校验), or what is left of one's 份: 下一步 or
   // 保存并开放 says so till it answers.
@@ -745,7 +798,10 @@ export function HongbaoForm({
       return;
     }
     check([step]);
-    const problems = stepIssues(issues, step);
+    // Its times are held against when it opens, set after this step
+    // (judge-wake §7): what check() says of them stops the opening only.
+    const later = step === "params" && hasTimes(declarations?.params ?? []);
+    const problems = stepIssues(later ? own : blocking(), step);
     const first = problems[0];
     if (first) {
       haptic("error");
@@ -756,7 +812,7 @@ export function HongbaoForm({
     // Its params past check() too (§3 校验), before going on: on their
     // step, or on 发多少 for a 判定器 that declares none.
     const checksParams =
-      step === "params" ||
+      (step === "params" && !later) ||
       (step === "amount" && form.mode === "code" && !hasParams);
     if (checksParams && !(await paramsPassCheck())) return;
     setAnnounced(undefined);
@@ -772,10 +828,12 @@ export function HongbaoForm({
     // 重试原提交 sends what was sent, checked back then.
     if (!submit.retries(open)) {
       check(order.map((step) => step.id));
-      const first = issues[0];
+      // check()'s word holds an opening, not a draft (judge-wake §7).
+      const left = open ? blocking() : own;
+      const first = left[0];
       if (first) {
         haptic("error");
-        say(`还有 ${issues.length} 处要改。第一处：${first.message}`);
+        say(`还有 ${left.length} 处要改。第一处：${first.message}`);
         showIssue(first.field);
         return;
       }
@@ -797,7 +855,7 @@ export function HongbaoForm({
         return;
       }
       // And params its check() lets through (§3 校验); opening asks again.
-      if (open && (!(await paramsPassCheck()) || changed())) return;
+      if (open && (!(await paramsPassCheck(true)) || changed())) return;
       // More 份 than the week it opens in has: a draft saves without. Asked
       // again first: another tab may have freed some since this was read.
       if (open && shortShares) {
@@ -1016,9 +1074,7 @@ export function HongbaoForm({
             locked={locked}
             frozen={locks}
             declarations={declarations}
-            paramErrorOf={(key) =>
-              errorOf(`hb-param-${key}`) ?? liveParamError(key)
-            }
+            paramErrorsOf={paramErrorsOf}
             explanation={fill.explanation}
             explaining={fill.pending}
             network={borrowed ? borrowed.network : judge.network}
@@ -1176,54 +1232,55 @@ export function HongbaoForm({
         small={small}
       />
     );
+  // Problems, but not over a draft just saved with check()'s (judge-wake §7).
+  const barIssues =
+    allChecked && issues.length > 0 && submit.notice?.tone !== "success";
   // What the bar's left side says; a different kind fades in over the last
   // (the total changes in place as it is typed).
-  const barKind =
-    allChecked && issues.length > 0
-      ? "issues"
-      : submit.notice
-        ? `notice:${submit.notice.tone}`
-        : planned.total === null ||
-            (planned.shares === null && form.mode !== "code")
-          ? "mode"
-          : "total";
-  const barLeft =
-    allChecked && issues.length > 0 ? (
-      <button
-        type="button"
-        onClick={() => showIssue(issues[0]?.field ?? "", true)}
-        aria-label={`还有 ${issues.length} 处要改，跳到第一处`}
-        className="flex items-center gap-1 text-left text-sm font-medium whitespace-nowrap text-danger"
-      >
-        <AlertTriangle className="size-4 shrink-0" aria-hidden="true" />
-        {issues.length} 处要改
-        <ChevronRight className="size-4 shrink-0" aria-hidden="true" />
-      </button>
-    ) : submit.notice ? (
-      <p className={cn("line-clamp-2 text-xs", notice[submit.notice.tone])}>
-        {savedTick}
-        {submit.notice.text}
-      </p>
-    ) : planned.total === null ||
-      (planned.shares === null && form.mode !== "code") ? (
-      <span className="text-sm text-ink-2">{modeLabels[form.mode]}</span>
-    ) : (
-      <span className="grid min-w-0">
-        <span className="text-base font-semibold whitespace-nowrap text-ink tabular-nums">
-          <RollingNumber value={shownAmount(planned.total, formUnit).text} />
-          <span className="ml-1 text-xs font-medium text-ink-3">
-            {formUnit.unit}
-          </span>
-        </span>
-        {/* As wide as there is room, never what makes the bar two rows. */}
-        <span className="w-0 min-w-full truncate text-xs text-ink-3">
-          {modeLabels[form.mode]}
-          {/* Protocol 5: no shares, only the pool (multi-prize §4.2). */}
-          {planned.shares !== null &&
-            ` · ${formatCount(planned.shares)} ${form.mode === "timed_draw" ? "个名额" : "份"}`}
+  const barKind = barIssues
+    ? "issues"
+    : submit.notice
+      ? `notice:${submit.notice.tone}`
+      : planned.total === null ||
+          (planned.shares === null && form.mode !== "code")
+        ? "mode"
+        : "total";
+  const barLeft = barIssues ? (
+    <button
+      type="button"
+      onClick={() => showIssue(issues[0]?.field ?? "", true)}
+      aria-label={`还有 ${issues.length} 处要改，跳到第一处`}
+      className="flex items-center gap-1 text-left text-sm font-medium whitespace-nowrap text-danger"
+    >
+      <AlertTriangle className="size-4 shrink-0" aria-hidden="true" />
+      {issues.length} 处要改
+      <ChevronRight className="size-4 shrink-0" aria-hidden="true" />
+    </button>
+  ) : submit.notice ? (
+    <p className={cn("line-clamp-2 text-xs", notice[submit.notice.tone])}>
+      {savedTick}
+      {submit.notice.text}
+    </p>
+  ) : planned.total === null ||
+    (planned.shares === null && form.mode !== "code") ? (
+    <span className="text-sm text-ink-2">{modeLabels[form.mode]}</span>
+  ) : (
+    <span className="grid min-w-0">
+      <span className="text-base font-semibold whitespace-nowrap text-ink tabular-nums">
+        <RollingNumber value={shownAmount(planned.total, formUnit).text} />
+        <span className="ml-1 text-xs font-medium text-ink-3">
+          {formUnit.unit}
         </span>
       </span>
-    );
+      {/* As wide as there is room, never what makes the bar two rows. */}
+      <span className="w-0 min-w-full truncate text-xs text-ink-3">
+        {modeLabels[form.mode]}
+        {/* Protocol 5: no shares, only the pool (multi-prize §4.2). */}
+        {planned.shares !== null &&
+          ` · ${formatCount(planned.shares)} ${form.mode === "timed_draw" ? "个名额" : "份"}`}
+      </span>
+    </span>
+  );
 
   const visible = editing ? order : order.slice(0, linear.current);
   const mounted = useRef(false);

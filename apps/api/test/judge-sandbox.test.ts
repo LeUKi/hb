@@ -395,7 +395,7 @@ export function judge() { return { ok: false }; }`;
       readDeclarations("described" in describing ? describing.described : null)
         .problems,
     ).toEqual([
-      "params 第 1 项（a-b）：type 只能是 text、textarea、integer、money、switch、choice、list、table、key、url",
+      "params 第 1 项（a-b）：type 只能是 text、textarea、integer、money、time、switch、choice、list、table、key、url",
       "hongbao.count.min 不能大于 hongbao.count.max",
       "check 要是一个函数",
     ]);

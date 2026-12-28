@@ -13,7 +13,8 @@ import { useIdentity } from "../../lib/session";
 // 判定器's params, its check() and explain() are asked about them — a
 // choice or switch at once, typing after a pause; the same params never
 // twice; an answer to params since changed is dropped. Nothing is asked
-// while the site's own rules find something wrong (those show as ever).
+// while the site's own rules find something wrong (those show as ever), nor
+// once it is timed or opened (docs/judge-wake-design.md §7).
 
 /** How long typing rests before the params are asked about. */
 export const FILL_PAUSE_MS = 800;
@@ -21,6 +22,8 @@ export const FILL_PAUSE_MS = 800;
 /** What came back for one set of params (`key`, as the form's check key). */
 export type FillAnswer = {
   key: string;
+  /** When it was asked: times in it pass (judge-wake-design §7). */
+  at: number;
   problems: JudgeParamProblem[];
   explanation: JudgeExplanation | null;
 };
@@ -35,6 +38,7 @@ export function useParamsFill({
 }: {
   judgeId: string | null | undefined;
   n: number | undefined;
+  /** Null: nothing is asked, and nothing it said shows. */
   declarations: JudgeDeclarations | null;
   /** The params as sent (declared and shown ones). */
   params: Record<string, unknown>;
@@ -90,6 +94,7 @@ export function useParamsFill({
     setPending(true);
     const timer = window.setTimeout(
       async () => {
+        const at = Date.now();
         try {
           const answer = await fillParams(csrfToken, {
             judgeId,
@@ -102,6 +107,7 @@ export function useParamsFill({
             "failure" in answer
               ? {
                   key: checkKey,
+                  at,
                   problems: [
                     {
                       key: declarations.params[0]?.key ?? "",
@@ -110,7 +116,7 @@ export function useParamsFill({
                   ],
                   explanation: null,
                 }
-              : { key: checkKey, ...answer };
+              : { key: checkKey, at, ...answer };
           cache.current.set(scope, result);
           setAnswered(result);
         } catch {
@@ -129,16 +135,17 @@ export function useParamsFill({
   const wrong = new Set(
     "problems" in read ? read.problems.map((problem) => problem.key) : [],
   );
-  const shownExplanation = answered?.explanation
+  const said = declarations ? answered : null;
+  const shownExplanation = said?.explanation
     ? {
-        hints: withoutKeys(answered.explanation.hints, wrong),
-        warnings: withoutKeys(answered.explanation.warnings, wrong),
-        summary: answered.explanation.summary,
+        hints: withoutKeys(said.explanation.hints, wrong),
+        warnings: withoutKeys(said.explanation.warnings, wrong),
+        summary: said.explanation.summary,
       }
     : null;
   return {
     /** check()'s word on these very params, once it came. */
-    answered,
+    answered: said,
     explanation: shownExplanation,
     pending,
   };

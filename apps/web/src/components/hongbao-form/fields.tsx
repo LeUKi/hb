@@ -1249,11 +1249,13 @@ export function jumpTo(field: string) {
   // iOS Safari moves the page out of its keyboard's way only for a focus
   // that may scroll, and that focus would cut a smooth scroll short.
   const touch = matchMedia("(pointer: coarse)").matches;
-  element.scrollIntoView({
-    block: "center",
+  // Cards, which may be longer than the screen: what is wrong is over them.
+  const long = element.closest("[data-note-above]");
+  (long ?? element).scrollIntoView({
+    block: long ? "start" : "center",
     behavior: touch ? "auto" : scrollBehavior(),
   });
-  element.focus({ preventScroll: !touch });
+  element.focus({ preventScroll: !touch || long !== null });
 }
 
 /** Mark focus moved by the flow itself (a new step): no reveal on it. */
