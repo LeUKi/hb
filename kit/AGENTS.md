@@ -476,7 +476,7 @@ export function wake({ state: { round }, now, hongbao, players }, tools) {
 
 网页里加 `<script src="https://hb.lafi.sh/sdk/v1.js"></script>`，就有全局的 `hb`。每个方法的返回和每种原因写在 `page/hb.d.ts`。
 
-- `await hb.ready()`：`{ hongbao, viewer, theme }`。`hongbao` 有 `id`、`title`、`status`（`draft`、`active`、`ended`）、`unclaimed`（奖池还剩多少，比如 `"12.50"`）、`pool`（总奖池，含加注的）、`raised`（其中加注来的）、`unit`、`step`、`points`（同红包信息的）、`judged`、`params`（现在公开的参数，同红包页代码一节列出的；结束后公开的结束后才有，代码用 `reveal` 先公开的有那几行，密钥永远没有；只用来显示，后端要用的从红包信息接口读）、`sender`（发红包的人，`{ name, avatar }`：昵称和头像地址，没有头像时 `avatar` 是 `null`）等；`viewer` 是 `{ signedIn: true, name, avatar }` 或 `{ signedIn: false }`，只有昵称和头像；`param` 是红包页链接后面 `?p=` 的值，没有时 `null`，只用来显示（提交时红包站把它交给代码，见“链接参数”）。单独打开网页时它会报错。
+- `await hb.ready()`：`{ hongbao, viewer, theme }`。`hongbao` 有 `id`、`title`、`status`（`draft`、`active`、`ended`）、`unclaimed`（奖池还剩多少，比如 `"12.50"`）、`pool`（总奖池，含加注的）、`raised`（其中加注来的）、`unit`、`step`、`points`（同红包信息的）、`judged`、`params`（现在公开的参数，同红包页代码一节列出的；结束后公开的结束后才有，代码用 `reveal` 先公开的有那几行，这几项的 `key` 另外列在 `partialParams` 里；密钥永远没有；只用来显示，后端要用的从红包信息接口读）、`sender`（发红包的人，`{ name, avatar }`：昵称和头像地址，没有头像时 `avatar` 是 `null`）等；`viewer` 是 `{ signedIn: true, name, avatar }` 或 `{ signedIn: false }`，只有昵称和头像；`param` 是红包页链接后面 `?p=` 的值，没有时 `null`，只用来显示（提交时红包站把它交给代码，见“链接参数”）。单独打开网页时它会报错。
 - `await hb.view()`：公开数据 `{ summary, data, at }`，没有时 `null`。`hb.on("view" | "hongbao" | "announce" | "me" | "myView", fn)` 订阅变化，返回取消订阅的函数；`announce` 每次一条 `{ n, at, user: { name, avatar }, text }`。
 - `await hb.submit(input)`：替看的人提交一次，同一个红包第一次会先问他（和 `hb.identity()` 一起问）。判定了是 `{ judged: true, claimed, amount, unit, reply, added, pending, settled }`，这时 `hb.me()` 和 `hb.myView()` 已经是这次判定之后的，接着读就行；没判定是 `{ judged: false, reason, seconds, message }`，给玩的人看的话由网页自己写。
 - `await hb.fill(text)`：把内容填进指令框（换掉里面原来打的字），不提交，按提交的是看的人自己；所有红包都能用，直接领的红包没有指令框，回 `no_input`。
@@ -620,7 +620,7 @@ export async function claimsOf(request, kind) {
 ```
 
 - `status`：`active` 或 `ended`（到截止、奖池占满、提前结束、站长停用都是 `ended`）。草稿只有 `id`、`status`（`draft`）、`sender`、`page`、`pageAt`（后三样 2026-12-24 起有）：参数还会改，不给。没有这个红包是 404。
-- `paused`：判定器连续出错 5 次，领取暂停，这时判定器不判。红包作者的 LDC 商户余额不足时领取也会暂停，这里仍是 `false`：开局前网页先看 `hb.me()`，`why` 是 `paused` 就不要开局。
+- `paused`：判定器连续出错 5 次，或者到点执行出错，领取暂停，这时判定器不判。红包作者的 LDC 商户余额不足时领取也会暂停，这里仍是 `false`：开局前网页先看 `hb.me()`，`why` 是 `paused` 就不要开局。
 - `judge`：判定器和第几版，没有判定器时是 `null`；`fingerprint`：代码指纹（同红包页上的），不是代码判定时是 `null`。
 - `params`：现在公开的参数，同 `hongbao.params`：结束后公开的结束以后才有（代码用 `reveal` 先公开的有那几行），密钥永远没有。
 - `unit`（`LDC`，🐟额红包是 `🐟`，三方积分红包是积分的单位）、`step`（最小单位，LDC 和🐟是 `"0.01"`）、`points`（三方积分的名称、单位和发行方的域名，别的红包是 `null`）、`pool`（总奖池，含加注的）、`raised`（其中加注来的；2026-12-20 起有，红包没公开数量时是 `null`）、`unclaimed`（奖池还剩，第五版以前的红包是 `null`），金额按最小单位的小数位写（`"100.00"`，整数积分是 `"100"`）；`units` 是这几个数有多少个最小单位，判定器和凭证用的就是它。后端要按奖池做预算时读这里，不信网页交来的。

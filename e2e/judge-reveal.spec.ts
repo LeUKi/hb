@@ -207,7 +207,7 @@ async function openRounds(page: Page) {
   await openApp(page, path);
   await page.locator("#code-entry").click();
   const dialog = page.getByRole("dialog", { name: "判定器「少数决」" });
-  await dialog.getByText("回合：2 项 · 其余的到时候公开").click();
+  await dialog.getByText("回合：2 项 · 后面的到时候再公开").click();
   await expect(dialog.getByText("回合 1", { exact: true })).toBeVisible();
   return dialog;
 }
@@ -269,7 +269,9 @@ test("到点执行以后，新公开的一回合接在后面，打开的都还�
   hongbao.show(3);
   await expect(dialog.getByText("回合 3", { exact: true })).toBeVisible();
   await expect(dialog.getByText("他说桥断了。")).toBeVisible();
-  await expect(dialog.getByText("回合：3 项 · 其余的到时候公开")).toBeVisible();
+  await expect(
+    dialog.getByText("回合：3 项 · 后面的到时候再公开"),
+  ).toBeVisible();
   // The long story is still open, and the short one needs no 展开.
   await expect(dialog.getByRole("button", { name: "收起" })).toBeVisible();
   await expect(dialog.getByRole("button", { name: "展开全文" })).toHaveCount(0);
@@ -277,7 +279,7 @@ test("到点执行以后，新公开的一回合接在后面，打开的都还�
   hongbao.show(4, true);
   await expect(dialog.getByText("回合 4", { exact: true })).toBeVisible();
   await expect(dialog.getByText("回合：4 项", { exact: true })).toBeVisible();
-  await expect(dialog.getByText("其余的到时候公开")).toHaveCount(0);
+  await expect(dialog.getByText("后面的到时候再公开")).toHaveCount(0);
   await expect(dialog.getByText("项参数结束后公开")).toHaveCount(0);
   await expect(dialog.getByText("彩蛋：1 项")).toBeVisible();
   await expect(dialog.getByRole("button", { name: "收起" })).toBeVisible();

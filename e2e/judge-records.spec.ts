@@ -221,6 +221,7 @@ const rounds: JudgeRecordList["items"] = [
     dueAt: minutesAgo(25),
     people: 0,
     notified: 1,
+    reveal: [{ label: "回合", rows: 3 }],
   },
   {
     kind: "wake",
@@ -537,6 +538,7 @@ test.describe("判定记录", () => {
     await expect(rows.nth(1)).toContainText("到点执行 · 第 2 次");
     await expect(rows.nth(1)).toContainText("金额没变");
     await expect(rows.nth(1)).toContainText("微通知 1 人");
+    await expect(rows.nth(1)).toContainText("回合公开到第 3 项");
     await expect(rows.nth(1)).toContainText("定在");
     await expect(rows.nth(2)).toContainText("出错 · 抛错");
     await expect(rows.nth(2)).toContainText("rounds is not iterable");

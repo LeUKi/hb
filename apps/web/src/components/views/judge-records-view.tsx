@@ -292,6 +292,11 @@ function WakeBody({
           微通知 {formatCount(row.notified)} 人
         </p>
       )}
+      {row.reveal?.map(({ label, rows }) => (
+        <p key={label} className="text-xs text-ink-3 tabular-nums">
+          {label}公开到第 {formatCount(rows)} 项
+        </p>
+      ))}
       {row.ends && <p className="text-sm text-ink-2">判定器结束了这个红包</p>}
     </>
   );

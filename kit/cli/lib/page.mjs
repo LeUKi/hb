@@ -338,6 +338,10 @@ async function openGame({ sandbox, plan, params, hostUrl, cooldown, print }) {
         ended: ended(),
         shown: scenario.shown,
       }),
+      // Those shown only in part (docs/judge-wake-design.md §7.1).
+      ...(scenario.shown && !ended()
+        ? { partialParams: Object.keys(scenario.shown) }
+        : {}),
     },
     view: viewOf(),
     // Newest first, as the 红包 page shows them.

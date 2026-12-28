@@ -612,8 +612,13 @@ describe("the simulator and replay with reveal", () => {
         "公开参数 rounds 的前 2 行（共 3 行）",
       );
       expect((await paramsNow()).rounds).toEqual(VALUES.rounds.slice(0, 2));
+      // Which are shown only in part, as the site's page bridge says it.
+      const partial = async () =>
+        (await ask("/api/state")).hongbao.partialParams;
+      expect(await partial()).toEqual(["rounds"]);
       await ask("/api/end", {});
       expect(await paramsNow()).toEqual(VALUES);
+      expect(await partial()).toBeUndefined();
       // 重新开始: the first row alone again.
       await ask("/api/reset", {});
       expect((await paramsNow()).rounds).toHaveLength(1);

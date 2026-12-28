@@ -1945,7 +1945,7 @@ test.describe("判定器带的附带网页（judge-page §4、§11.9）", () => 
     await expect(field).toHaveAttribute("readonly", "");
     await expect(
       sheet.getByText(
-        "这个判定器封票：结束前，连你也看不到大家提交了什么。所以附带网页固定用判定器自带的，不能改。",
+        "这个判定器封票：结束前，红包站不给你看大家提交了什么。所以附带网页固定用判定器自带的，不能改。",
       ),
     ).toBeVisible();
     // Whether it opens by itself is still the sender's.
@@ -1968,7 +1968,7 @@ test.describe("判定器带的附带网页（judge-page §4、§11.9）", () => 
     await expect(field).toHaveAttribute("readonly", "");
     await expect(
       sheet.getByText(
-        "这个判定器封票：结束前，连你也看不到大家提交了什么。它没有自带网页，所以也不能附带别的网页。",
+        "这个判定器封票：结束前，红包站不给你看大家提交了什么。它没有自带网页，所以也不能附带别的网页。",
       ),
     ).toBeVisible();
     await sheet.getByRole("button", { name: "完成" }).click();
