@@ -2553,7 +2553,7 @@ test.describe("红包页", () => {
     await page.route(`**/api/activities/${id}/opening-watch`, (route) => {
       const wanted =
         route.request().method() === "PUT" &&
-        (route.request().postDataJSON() as { watching: boolean }).watching;
+        (route.request().postDataJSON() as { reserved: number }).reserved > 0;
       if (route.request().method() === "PUT")
         watching = wanted && (watching || fit > 0);
       return route.fulfill({

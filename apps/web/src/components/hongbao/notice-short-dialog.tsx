@@ -48,18 +48,19 @@ export function NoticeShortDialog() {
   // The count said, kept as it was while what was added is set aside.
   const said = useRef(1);
   if (short && missing > 0) said.current = missing;
-  const setting = useRef(set);
-  setting.current = set;
-  const { isPending, isError } = save;
-  useEffect(() => {
-    if (!short) return;
-    if (done || gone) setShort(null);
-    else if (missing <= 0 && !isPending && !isError) setting.current();
-  }, [short, done, gone, missing, isPending, isError, setShort]);
   const close = () => {
     setShort(null);
     save.reset();
   };
+  const act = useRef({ set, close });
+  act.current = { set, close };
+  const { isPending, isError } = save;
+  useEffect(() => {
+    // Shown as set already while it is saved: it goes once the answer is in.
+    if (!short || isPending) return;
+    if (done || gone) act.current.close();
+    else if (missing <= 0 && !isError) act.current.set();
+  }, [short, done, gone, missing, isPending, isError]);
   return (
     <ConfirmDialog
       open={short !== null}

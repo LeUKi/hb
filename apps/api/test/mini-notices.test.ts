@@ -21,7 +21,7 @@ import {
   spendSquare,
   sweepPermits,
 } from "../src/notices/mini";
-import { handleNoticeBatch, notify } from "../src/notices/outbox";
+import { handleNoticeBatch, notify, sweepNotices } from "../src/notices/outbox";
 import type { Mail } from "../src/notices/smtp";
 import { createMerchant } from "../src/payments/merchants";
 import { encryptString } from "../src/security/crypto";
@@ -171,7 +171,10 @@ const said = (
 });
 
 /** One queued notice for `userId`, and a run of the queue over it. */
-async function queued(userId: string, activityId = crypto.randomUUID()) {
+async function queued(
+  userId: string,
+  activityId: string = crypto.randomUUID(),
+) {
   const key = `opening_watch:${activityId}:${userId}`;
   await notify(bindings, {
     userId,
@@ -192,7 +195,16 @@ async function queued(userId: string, activityId = crypto.randomUUID()) {
         attempts: number;
       }>();
   const id = (await row())?.id ?? "";
-  const run = async (answers: (Response | Error)[]) => {
+  const run = async (answers: (Response | Error)[]) => ({
+    ...(await runOf(id)(answers)),
+    row: await row(),
+  });
+  return { id, run, activityId };
+}
+
+/** A run of the queue over one notice. */
+function runOf(id: string) {
+  return async (answers: (Response | Error)[]) => {
     const posts: { url: string; auth: string | null; body: string }[] = [];
     const mails: Mail[] = [];
     await handleNoticeBatch(
@@ -233,9 +245,8 @@ async function queued(userId: string, activityId = crypto.randomUUID()) {
         return answer;
       }) as typeof fetch,
     );
-    return { posts, mails, row: await row() };
+    return { posts, mails };
   };
-  return { id, run, activityId };
 }
 
 const refusal = (status: number, code: string) =>
@@ -387,10 +398,11 @@ describe("a notice", () => {
     await settings(true);
     const { id, externalId } = await person();
     const activityId = crypto.randomUUID();
-    await give(externalId, { expiresAt: Date.now() + 10 * 86_400_000 });
     const own = await give(externalId, {
       for: { kind: "opening", id: activityId },
+      expiresAt: Date.now() + 10 * 86_400_000,
     });
+    await give(externalId);
     const sent = await (await queued(id, activityId)).run([taken()]);
     expect(sent.mails).toEqual([]);
     expect(sent.posts).toMatchObject([
@@ -405,6 +417,48 @@ describe("a notice", () => {
     });
     expect(sent.row).toMatchObject({ status: "sent", channel: "mini" });
     expect(await permitCount(bindings, id)).toMatchObject({ ready: 1 });
+  });
+
+  it("uses the soonest to lapse of all they have, and what that one was kept for keeps as many", async () => {
+    await settings(true);
+    const { id, externalId } = await person();
+    const activityId = crypto.randomUUID();
+    const inDays = (days: number) => Date.now() + days * 86_400_000;
+    await give(externalId, {
+      for: { kind: "opening", id: activityId },
+      expiresAt: inDays(30),
+    });
+    const square = await give(externalId, {
+      for: { kind: "square" },
+      expiresAt: inDays(5),
+    });
+    // Free, and in its last day: not counted, and still good for this.
+    const lapsing = await give(externalId, { expiresAt: inDays(0.5) });
+    const left = async () =>
+      (
+        await env.DB.prepare(
+          "SELECT reserved_for, expires_at FROM mini_permits WHERE user_id=? AND state='ready' ORDER BY expires_at",
+        )
+          .bind(id)
+          .all<{ reserved_for: string; expires_at: number }>()
+      ).results.map((row) => [
+        row.reserved_for,
+        Math.round((row.expires_at - Date.now()) / 86_400_000),
+      ]);
+    const first = await (await queued(id, activityId)).run([taken()]);
+    expect(first.posts).toMatchObject([{ auth: `Bearer ${lapsing}` }]);
+    expect(await left()).toEqual([
+      ["square", 5],
+      ["any", 30],
+    ]);
+    // With only what is free to go by, the same.
+    const second = await (await queued(id)).run([taken()]);
+    expect(second.posts).toMatchObject([{ auth: `Bearer ${square}` }]);
+    expect(await left()).toEqual([["square", 30]]);
+    // What is kept for something else is never used up by this.
+    const third = await (await queued(id)).run([taken()]);
+    expect(third.posts).toEqual([]);
+    expect(await left()).toEqual([["square", 30]]);
   });
 
   it("is as before with 微通知 or its kind off, or no permit", async () => {
@@ -667,22 +721,85 @@ describe("a notice", () => {
     await env.DB.prepare("UPDATE activities SET scheduled_open_at=? WHERE id=?")
       .bind(Date.now() + 86_400_000, activityId)
       .run();
-    await give(other.externalId, { for: { kind: "opening", id: activityId } });
-    await sweepPermits(bindings, sweepAt());
-    expect(await reserved(other.id)).toMatchObject({
-      reserved_for: `opening:${activityId}`,
-    });
-    await env.DB.prepare(
-      "UPDATE activities SET scheduled_open_at=NULL WHERE id=?",
+    const label = `opening:${activityId}`;
+    const waits = () =>
+      env.DB.prepare(
+        "SELECT mail FROM opening_watchers WHERE user_id=? AND activity_id=?",
+      )
+        .bind(other.id, activityId)
+        .first();
+    const timed = (at: number | null, updatedAt = Date.now()) =>
+      env.DB.prepare(
+        "UPDATE activities SET scheduled_open_at=?,updated_at=? WHERE id=?",
+      )
+        .bind(at, updatedAt, activityId)
+        .run();
+    const ask = () =>
+      give(other.externalId, { for: { kind: "opening", id: activityId } });
+    const swept = async () => {
+      await sweepPermits(bindings, sweepAt());
+      return [
+        (await reserved(other.id))?.reserved_for,
+        (await waits()) !== null,
+      ];
+    };
+    await ask();
+    expect(await swept()).toEqual([label, true]);
+    // 取消定时 to change it: timed again within the hour, all is as it was.
+    await timed(null);
+    expect(await swept()).toEqual([label, true]);
+    await timed(null, Date.now() - 3_600_000);
+    expect(await swept()).toEqual(["any", false]);
+    // Put off until after it lapses.
+    await timed(Date.now() + 86_400_000);
+    await env.DB.prepare("DELETE FROM mini_permits WHERE user_id=?")
+      .bind(other.id)
+      .run();
+    await ask();
+    await timed(Date.now() + 29 * 86_400_000);
+    expect(await swept()).toEqual([label, true]);
+    await timed(Date.now() + 40 * 86_400_000);
+    expect(await swept()).toEqual(["any", false]);
+  });
+
+  it("keeps the one set aside for an opening while its notice is on the way", async () => {
+    await settings(true);
+    const { id, externalId } = await person();
+    const activityId = await hongbao({}, false);
+    await env.DB.prepare("UPDATE activities SET scheduled_open_at=? WHERE id=?")
+      .bind(Date.now() + 86_400_000, activityId)
+      .run();
+    await give(externalId, { for: { kind: "opening", id: activityId } });
+    const version = await env.DB.prepare(
+      "SELECT version FROM activities WHERE id=?",
     )
       .bind(activityId)
-      .run();
+      .first<number>("version");
+    await openActivity(bindings, activityId, authorId, version ?? 0);
     await sweepPermits(bindings, sweepAt());
-    expect(await reserved(other.id)).toMatchObject({ reserved_for: "any" });
+    expect(await reserved(id)).toMatchObject({
+      reserved_for: `opening:${activityId}`,
+    });
+    // 微通知 turned off before it went: not sent, and no failure.
+    await settings(true, { off: ["opening"] });
+    const { posts, row } = await (await queued(id, activityId)).run([taken()]);
+    expect(posts).toEqual([]);
+    expect(row).toMatchObject({ status: "skipped" });
+    await sweepPermits(bindings, sweepAt());
+    expect(await reserved(id)).toMatchObject({ reserved_for: "any" });
   });
 
   it("is kept past the most one may keep free only for something named, and then to a limit", async () => {
     await settings(true);
+    // What is set aside takes nothing from how many may be free.
+    const keen = await person();
+    for (let index = 0; index < MINI_PERMIT_MAX; index += 1)
+      await give(keen.externalId, { for: { kind: "square" } });
+    await give(keen.externalId);
+    expect(await permitCount(bindings, keen.id)).toMatchObject({
+      ready: MINI_PERMIT_MAX + 1,
+      free: 1,
+    });
     const { id, externalId } = await person();
     for (let index = 0; index < MINI_PERMIT_MAX; index += 1)
       await give(externalId);
@@ -791,6 +908,74 @@ describe("a notice", () => {
       .run();
     await sweepPermits(bindings, sweepAt());
     expect(await waits()).toBeNull();
+  });
+
+  it("waits for the 广场 as long as there is one for it, and says so with the last before it lapses", async () => {
+    await settings(true);
+    const inDays = (days: number) => Date.now() + days * 86_400_000;
+    const keeps = await person();
+    const ends = await person();
+    const square = { kind: "square" };
+    await give(keeps.externalId, { for: square, expiresAt: inDays(0.5) });
+    await give(keeps.externalId, { expiresAt: inDays(20) });
+    const last = await give(ends.externalId, {
+      for: square,
+      expiresAt: inDays(0.5),
+    });
+    await give(ends.externalId, { for: square, expiresAt: inDays(0.9) });
+    // One lapsing, and one that is not: nothing to say yet.
+    const later = await person();
+    await give(later.externalId, { for: square, expiresAt: inDays(0.5) });
+    await give(later.externalId, { for: square });
+    const labels = async (who: { id: string }) =>
+      (
+        await env.DB.prepare(
+          "SELECT reserved_for FROM mini_permits WHERE user_id=? ORDER BY expires_at",
+        )
+          .bind(who.id)
+          .all<{ reserved_for: string }>()
+      ).results.map((row) => row.reserved_for);
+    const waiting = async () =>
+      (
+        await env.DB.prepare(
+          "SELECT user_id FROM square_watchers WHERE user_id IN (?,?,?)",
+        )
+          .bind(keeps.id, ends.id, later.id)
+          .all<{ user_id: string }>()
+      ).results
+        .map((row) => row.user_id)
+        .sort();
+    const written = async () =>
+      (
+        await env.DB.prepare(
+          "SELECT id,user_id FROM notifications WHERE kind='square_watch' AND user_id IN (?,?,?)",
+        )
+          .bind(keeps.id, ends.id, later.id)
+          .all<{ id: string; user_id: string }>()
+      ).results;
+    // Not while the kind is off.
+    await settings(true, { off: ["square"] });
+    await sweepNotices(bindings, sweepAt());
+    expect(await waiting()).toHaveLength(3);
+    expect(await written()).toEqual([]);
+
+    await settings(true);
+    await sweepNotices(bindings, sweepAt());
+    expect(await waiting()).toEqual([keeps.id, later.id].sort());
+    expect(await labels(keeps)).toEqual(["any", "square"]);
+    expect(await labels(later)).toEqual(["square", "square"]);
+    const [notice, ...more] = await written();
+    expect(more).toEqual([]);
+    expect(notice?.user_id).toBe(ends.id);
+    // Once, whenever it is looked at again.
+    await sweepNotices(bindings, sweepAt());
+    expect(await written()).toHaveLength(1);
+    const sent = await runOf(notice?.id ?? "")([taken()]);
+    expect(sent.mails).toEqual([]);
+    expect(sent.posts).toMatchObject([{ auth: `Bearer ${last}` }]);
+    expect(JSON.parse(sent.posts[0]?.body ?? "")).toMatchObject({
+      params: { title: "还要继续收红包广场的新红包通知吗？" },
+    });
   });
 
   it("reaches the 站长 this way alone", async () => {

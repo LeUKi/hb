@@ -5,6 +5,7 @@ import {
   encodeActivityEmoji,
   formatCount,
   MINI_APP_HONGBAO_PARAM,
+  MINI_APP_PAGE_PARAM,
   PAYOUT_FUNDS_WAIT_DAYS,
 } from "@hb/contracts";
 import type { ApiBindings } from "../env";
@@ -611,6 +612,29 @@ export function squareOpened(
         ? `${text}\n\n你为红包广场预留的微通知用完了，想继续收，请回红包广场再预留。`
         : text,
       query: opens(input.activityId),
+    },
+  };
+}
+
+/** Their last 微通知 for the 广场 is about to lapse, and says so itself. */
+export function squareEnding(env: ApiBindings, permitId: string): Notice {
+  const title = "还要继续收红包广场的新红包通知吗？";
+  const text =
+    "你给红包广场预留的微通知一天内到期，先用它告诉你：以后有新红包不再通知你。想继续收，在小程序最下面给红包广场再增加 1 条。";
+  return {
+    subject: subjectOf(title),
+    body: bodyOf(
+      [text],
+      { label: "红包广场", url: `${originOf(env)}/square` },
+      null,
+    ),
+    mini: {
+      kind: "square",
+      reservedFor: `square:${permitId}`,
+      only: true,
+      title,
+      text,
+      query: { [MINI_APP_PAGE_PARAM]: "home" },
     },
   };
 }

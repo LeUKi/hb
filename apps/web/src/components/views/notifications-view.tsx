@@ -124,7 +124,11 @@ function Notifications({ view }: { view: NoticeSettingsView }) {
     <Page>
       <PageHeader
         title="私信通知"
-        description="和你有关的事，红包站会通过社区私信告诉你。私信标题以【邮件】开头，从站长的账号发出，不能回复。"
+        description={
+          view.mini
+            ? "和你有关的事，红包站会通过社区私信告诉你，私信不能回复。邮件转成的标题以【邮件】开头，从站长的账号发出；微通知的标题以【微应用】开头，社区直接发。"
+            : "和你有关的事，红包站会通过社区私信告诉你。私信标题以【邮件】开头，从站长的账号发出，不能回复。"
+        }
       />
       {view.availability === "owner" && (
         <Callout icon={Info}>

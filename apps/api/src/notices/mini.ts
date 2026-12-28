@@ -275,7 +275,11 @@ export async function miniNoticesOf(
       on: false,
     });
   }
-  if (place === "home" && count.ready < MINI_PERMIT_MAX)
+  if (
+    place === "home" &&
+    count.free < MINI_PERMIT_MAX &&
+    count.ready < MINI_PERMIT_LIMIT
+  )
     say({
       for: { kind: "any" },
       reason: "你等的红包开放、参加的开奖中奖时通知你",
@@ -332,8 +336,7 @@ const aad = (userId: string) => `mini-permit:${userId}`;
 const PERMIT_MS = 31 * 86_400_000;
 
 /**
- * The most one may keep, whatever for. MINI_PERMIT_MAX is where the app stops
- * offering free ones; one asked for by name (a 红包's opening) still fits.
+ * The most one may keep, whatever for; of the free ones, MINI_PERMIT_MAX.
  */
 const MINI_PERMIT_LIMIT = 2 * MINI_PERMIT_MAX;
 
@@ -361,13 +364,18 @@ export async function keepPermit(
   if (input.expiresAt <= now)
     throw new ActivityError(400, "INVALID_PERMIT", "这次同意已经过期了。");
   const reservedFor = miniPermitForKey(input.for);
-  const { ready } = await permitCount(env, userId, now);
-  const most = input.for.kind === "any" ? MINI_PERMIT_MAX : MINI_PERMIT_LIMIT;
-  if (ready >= most)
+  const { ready, free } = await permitCount(env, userId, now);
+  if (ready >= MINI_PERMIT_LIMIT)
     throw new ActivityError(
       409,
       "PERMITS_FULL",
-      `最多有 ${most} 条微通知，用掉一些再增加。`,
+      `最多有 ${MINI_PERMIT_LIMIT} 条微通知，用掉一些再增加。`,
+    );
+  if (input.for.kind === "any" && free >= MINI_PERMIT_MAX)
+    throw new ActivityError(
+      409,
+      "PERMITS_FULL",
+      `最多有 ${MINI_PERMIT_MAX} 条可用的微通知，用掉一些再增加。`,
     );
   const statements: D1PreparedStatement[] = [
     env.DB.prepare(
@@ -580,10 +588,14 @@ async function settle(
 /** Left at least this long, a permit outlasts the tries after a lost one. */
 export const TIME_TO_ASK_MS = 10 * 60_000;
 
+/** The 社区 found nothing wrong with it when it last had it. */
+const SOUND = `COALESCE(last_code IN ('NOTIFICATIONS_DISABLED','NOTIFICATIONS_UNAVAILABLE','HTTP_429'),1)`;
+
 /**
  * The next permit that fits, held for this notice: one kept for it before
  * one for anything, one the 社区 found nothing wrong with before one it
- * would not take.
+ * would not take. Of all they have, the soonest to lapse goes out: it trades
+ * places with the one that fits, so whatever it was kept for keeps as many.
  */
 async function takePermit(
   env: ApiBindings,
@@ -593,26 +605,35 @@ async function takePermit(
   tried: string[],
   now: number,
 ) {
-  return env.DB.prepare(
-    `UPDATE mini_permits SET state='sending',notice_id=?1,updated_at=?2 WHERE id=(
-       SELECT id FROM mini_permits WHERE user_id=?3 AND state='ready' AND expires_at>?7
-         AND (CASE WHEN ?4 IS NULL THEN reserved_for='any' OR reserved_for=?5 ELSE id=?4 END)
-         AND id NOT IN (SELECT value FROM json_each(?6))
-       ORDER BY reserved_for='any',
-         COALESCE(last_code NOT IN ('NOTIFICATIONS_DISABLED','NOTIFICATIONS_UNAVAILABLE','HTTP_429'),0),
-         expires_at LIMIT 1)
-     AND state='ready' RETURNING ${PERMIT}`,
-  )
-    .bind(
-      noticeId,
-      now,
-      userId,
-      mini.permitId ?? null,
-      mini.reservedFor,
-      JSON.stringify(tried),
-      mini.permitId ? now : now + TIME_TO_ASK_MS,
-    )
-    .first<Permit>();
+  const usable = `user_id=?1 AND state='ready' AND expires_at>?2
+    AND id NOT IN (SELECT value FROM json_each(?3))`;
+  const fits = `SELECT id, reserved_for, expires_at FROM mini_permits WHERE ${usable}
+    AND (CASE WHEN ?4 IS NULL THEN reserved_for='any' OR reserved_for=?5 ELSE id=?4 END)
+    ORDER BY reserved_for='any', NOT ${SOUND}, expires_at LIMIT 1`;
+  const binds = [
+    userId,
+    mini.permitId ? now : now + TIME_TO_ASK_MS,
+    JSON.stringify(tried),
+    mini.permitId ?? null,
+    mini.reservedFor,
+  ];
+  const [, held] = await env.DB.batch<Permit>([
+    env.DB.prepare(
+      `UPDATE mini_permits SET reserved_for=swap.label FROM (
+         WITH fit AS (${fits}),
+           soonest AS (SELECT id, reserved_for FROM mini_permits WHERE ${usable} AND ?4 IS NULL
+             AND substr(reserved_for,1,7)<>'square:' AND ${SOUND}
+             AND expires_at<(SELECT expires_at FROM fit) ORDER BY expires_at LIMIT 1)
+         SELECT fit.id AS id, soonest.reserved_for AS label FROM fit, soonest
+         UNION ALL SELECT soonest.id, fit.reserved_for FROM fit, soonest) AS swap
+       WHERE mini_permits.id=swap.id`,
+    ).bind(...binds),
+    env.DB.prepare(
+      `UPDATE mini_permits SET state='sending',notice_id=?6,updated_at=?7
+       WHERE id=(SELECT id FROM (${fits})) RETURNING ${PERMIT}`,
+    ).bind(...binds, noticeId, now),
+  ]);
+  return held?.results[0] ?? null;
 }
 
 export type MiniOutcome =
@@ -729,15 +750,64 @@ export async function sendByMini(
 
 /** The sweep's turn at the permits: once in this many minutes. */
 const SWEEP_MINUTES = 15;
+const sweepNow = (now: number) =>
+  Math.floor(now / 60_000) % SWEEP_MINUTES === 0;
+/** 取消定时 is how a timed 红包 is changed: timed again by then, all stays. */
+const RETIME_MS = 3_600_000;
+
+/**
+ * 有新红包时通知我 waits as long as there is a 微通知 for it. One in its last
+ * day trades places with a free one that lasts longer. With none of those,
+ * the wait would end without a word: the soonest is spent on saying so, and
+ * it ends. Whoever that is to be said to.
+ */
+export async function endSquareWaits(env: ApiBindings, now: number) {
+  if (!sweepNow(now)) return [];
+  const { noticesOn, kinds } = await readMiniSettings(env);
+  if (!noticesOn || !kinds.square) return [];
+  const lasting = `EXISTS(SELECT 1 FROM mini_permits l WHERE l.user_id=w.user_id
+    AND l.reserved_for='square' AND l.state='ready' AND l.expires_at>?1+${LAPSING_MS})`;
+  const [, spent] = await env.DB.batch<{ id: string; user_id: string }>([
+    env.DB.prepare(
+      `UPDATE mini_permits SET reserved_for=swap.label,updated_at=?1 FROM (
+         WITH short AS (SELECT id, user_id, ROW_NUMBER() OVER (PARTITION BY user_id ORDER BY expires_at, id) AS turn
+             FROM mini_permits WHERE reserved_for='square' AND state='ready'
+               AND expires_at>?1 AND expires_at<=?1+${LAPSING_MS}),
+           spare AS (SELECT id, user_id, ROW_NUMBER() OVER (PARTITION BY user_id ORDER BY expires_at, id) AS turn
+             FROM mini_permits WHERE reserved_for='any' AND state='ready' AND expires_at>?1+${LAPSING_MS}
+               AND user_id IN (SELECT user_id FROM short))
+         SELECT short.id AS id, 'any' AS label FROM short JOIN spare USING (user_id, turn)
+         UNION ALL SELECT spare.id, 'square' FROM short JOIN spare USING (user_id, turn)) AS swap
+       WHERE mini_permits.id=swap.id`,
+    ).bind(now),
+    env.DB.prepare(
+      `UPDATE mini_permits SET reserved_for='square:'||id,updated_at=?1 WHERE id IN (
+         SELECT id FROM (
+           SELECT p.id, ROW_NUMBER() OVER (PARTITION BY p.user_id ORDER BY p.expires_at, p.id) AS turn
+           FROM square_watchers w JOIN mini_permits p ON p.user_id=w.user_id
+           WHERE w.mail=0 AND NOT ${lasting}
+             AND p.reserved_for='square' AND p.state='ready' AND p.expires_at>?1+${TIME_TO_ASK_MS})
+         WHERE turn=1) RETURNING id,user_id`,
+    ).bind(now),
+    env.DB.prepare(
+      `DELETE FROM square_watchers AS w WHERE w.mail=0 AND NOT ${lasting}`,
+    ).bind(now),
+  ]);
+  return (spent?.results ?? []).map((row) => ({
+    userId: row.user_id,
+    permitId: row.id,
+  }));
+}
 
 /**
  * Permits a month past their time go. One held for a notice that ended
  * another way is let go of, unless it may have gone. One kept for what will
- * not come any more (its 红包 closed or was deleted before it opened or was
- * drawn, its reminder is gone) is good for anything else.
+ * not come any more (its 红包 was deleted, not timed again, or put off until
+ * after it lapses; it was drawn; its reminder is gone) is good for anything
+ * else, and whoever is left with none for a reminder waits no more.
  */
 export async function sweepPermits(env: ApiBindings, now: number) {
-  if (Math.floor(now / 60_000) % SWEEP_MINUTES !== 0) return;
+  if (!sweepNow(now)) return;
   await env.DB.batch([
     env.DB.prepare(
       "DELETE FROM mini_permits WHERE id IN (SELECT id FROM mini_permits WHERE expires_at<? LIMIT 500)",
@@ -758,11 +828,14 @@ export async function sweepPermits(env: ApiBindings, now: number) {
         WHERE p.reserved_for>='opening:' AND p.reserved_for<'opening;'
           AND p.state='ready' AND p.expires_at>?1 AND p.created_at<?2
           AND (a.id IS NULL OR a.deleted_at IS NOT NULL
-            OR (a.opened_at IS NULL AND a.scheduled_open_at IS NULL)
+            OR (a.opened_at IS NULL AND a.scheduled_open_at IS NULL AND a.updated_at<?3)
+            OR (a.opened_at IS NULL AND a.scheduled_open_at>=p.expires_at)
             OR NOT EXISTS(SELECT 1 FROM opening_watchers w
               WHERE w.user_id=p.user_id AND w.activity_id=substr(p.reserved_for,9)))
+          AND NOT EXISTS(SELECT 1 FROM notifications n
+            WHERE n.dedupe_key='opening_watch:'||substr(p.reserved_for,9)||':'||p.user_id AND n.status='queued')
         LIMIT 500)`,
-    ).bind(now, now - 60_000),
+    ).bind(now, now - 60_000, now - RETIME_MS),
     env.DB.prepare(
       `UPDATE mini_permits SET reserved_for='any',updated_at=?1 WHERE id IN (
         SELECT p.id FROM mini_permits p LEFT JOIN activities a ON a.id=substr(p.reserved_for,6)
@@ -787,7 +860,11 @@ export async function sweepPermits(env: ApiBindings, now: number) {
             WHERE n.dedupe_key='square_watch:'||substr(p.reserved_for,8)||':'||p.user_id AND n.status='queued')
         LIMIT 500)`,
     ).bind(now, now - 600_000),
-    // 有新红包时通知我 whose last 微通知 lapsed: they wait no more.
+    env.DB.prepare(
+      `DELETE FROM opening_watchers WHERE mail=0 AND NOT EXISTS(SELECT 1 FROM mini_permits p
+        WHERE p.user_id=opening_watchers.user_id AND p.reserved_for='opening:'||opening_watchers.activity_id
+          AND p.state='ready' AND p.expires_at>?)`,
+    ).bind(now),
     env.DB.prepare(
       `DELETE FROM square_watchers WHERE mail=0 AND NOT EXISTS(SELECT 1 FROM mini_permits p
         WHERE p.user_id=square_watchers.user_id AND p.reserved_for='square' AND p.state='ready' AND p.expires_at>?)`,

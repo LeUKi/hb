@@ -19,6 +19,7 @@ import {
   type NoticeRecent,
   type NoticeSettingsView,
   type OpeningWatchView,
+  openingWatchInputSchema,
   releaseNoticesSchema,
   type SquareWatchView,
   squareWatchInputSchema,
@@ -151,8 +152,8 @@ const OPENING_ROOM_MS = 2 * 3_600_000;
 
 /**
  * 开放时通知我 as a timed 红包's page shows it: to a signed-in viewer other
- * than its sender, while 微通知 tells of it. One set already always shows,
- * so it can be called off.
+ * than its sender, while 微通知 tells of it, or the mail does (set before
+ * 微通知). With it off, what is set aside shows on /notifications alone.
  */
 export async function openingWatchOf(
   env: ApiBindings,
@@ -184,12 +185,12 @@ export async function openingWatchOf(
   // One got today would lapse before it opens: not yet.
   const reachable =
     activity.scheduledOpenAt + OPENING_ROOM_MS < Date.now() + 30 * LAPSING_MS;
-  return watching || (on && reachable)
+  return row?.mail === 1 || (on && (watching || reachable))
     ? { watching, reserved, free, fit }
     : null;
 }
 
-/** 有新红包时通知我 in 红包广场: null while 微通知 does not tell of it. */
+/** 有新红包时通知我 in 红包广场, the same way. */
 async function squareWatchOf(
   env: ApiBindings,
   userId: string,
@@ -202,7 +203,7 @@ async function squareWatchOf(
     setAside(env, userId, "square", Date.now()),
   ]);
   const watching = row !== null && (row.mail === 1 || reserved > 0);
-  return watching || on ? { watching, reserved, free } : null;
+  return row?.mail === 1 || on ? { watching, reserved, free } : null;
 }
 
 /** How many wait for 红包广场's next 红包: a number only, never who. */
@@ -293,11 +294,12 @@ export const noticeRoutes = new Hono<ApiContext>()
   // answer says so), or off again and that 微通知 back.
   .put("/activities/:id/opening-watch", async (c) => {
     const session = await requireProtectedMutation(c);
-    const body = (await c.req.json().catch(() => null)) as {
-      watching?: unknown;
-    } | null;
-    if (typeof body?.watching !== "boolean")
+    const input = openingWatchInputSchema.safeParse(
+      await c.req.json().catch(() => null),
+    );
+    if (!input.success)
       throw new ActivityError(400, "INVALID_OPENING_WATCH", "设置无效");
+    const { reserved } = input.data;
     const activity = await findActivity(c.env, c.req.param("id"));
     if (!activity)
       throw new ActivityError(404, "ACTIVITY_NOT_FOUND", "红包不存在");
@@ -312,7 +314,7 @@ export const noticeRoutes = new Hono<ApiContext>()
           : "这个红包现在不能设通知。",
       );
     const label = `opening:${activity.id}`;
-    if (!body.watching)
+    if (!reserved)
       await c.env.DB.batch([
         releasePermits(c.env, userId, label),
         unwatchOpening(c.env, userId, activity.id),
@@ -334,7 +336,7 @@ export const noticeRoutes = new Hono<ApiContext>()
     const openingWatch = await openingWatchOf(c.env, activity, userId);
     return c.json({
       openingWatch,
-      ...(body.watching && !openingWatch?.watching ? { short: 1 } : {}),
+      ...(reserved && !openingWatch?.watching ? { short: 1 } : {}),
     } satisfies OpeningWatchView);
   })
   // 红包广场's 有新红包时通知我: whether this viewer can, and has.

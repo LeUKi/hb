@@ -100,10 +100,12 @@ test("红包广场：有新红包时通知我预留微通知，不够时引导�
   // As the server counts them.
   let free = 1;
   let reserved = 0;
+  let down = false;
   const asked: number[] = [];
   await page.route("**/api/square/watch", (route) => {
     let short = 0;
     if (route.request().method() === "PUT") {
+      if (down) return route.fulfill({ status: 503, json: { error: {} } });
       const wanted = (route.request().postDataJSON() as { reserved: number })
         .reserved;
       asked.push(wanted);
@@ -140,18 +142,40 @@ test("红包广场：有新红包时通知我预留微通知，不够时引导�
   await back();
   await read;
   await expect(dialog).toBeVisible();
-  // Back with one more free: what was pressed is set, and it closes.
+  // Back with one more free, and it cannot be saved: it stays and says so.
   free = 1;
+  down = true;
   await back();
+  await expect(dialog.getByText("没有保存，请稍后再试。")).toBeVisible();
+  down = false;
+  await dialog.getByRole("button", { name: "再试一次" }).click();
   await expect(dialog).toBeHidden();
   await expect(page.getByText("已预留 2 条，每个新红包用 1 条")).toBeVisible();
   expect(asked).toEqual([1, 2, 2]);
+
+  // A new 红包 used one meanwhile: one more is one more than what is left.
+  reserved = 1;
+  free = 5;
+  await page.getByRole("button", { name: "再加 1 条" }).click();
+  await expect.poll(() => asked).toEqual([1, 2, 2, 2]);
+  await expect(page.getByText("已预留 2 条，每个新红包用 1 条")).toBeVisible();
+
+  // The next one short opens as new, with no word of the error before, and
+  // goes by itself once there is one more.
+  free = 0;
+  await page.getByRole("button", { name: "再加 1 条" }).click();
+  await expect(dialog).toBeVisible();
+  await expect(dialog.getByText("没有保存，请稍后再试。")).toBeHidden();
+  free = 1;
+  await back();
+  await expect(dialog).toBeHidden();
+  await expect(page.getByText("已预留 3 条，每个新红包用 1 条")).toBeVisible();
 
   await page.getByRole("button", { name: "退回", exact: true }).click();
   await expect(
     page.getByRole("button", { name: "有新红包时通知我" }),
   ).toBeVisible();
-  expect(asked).toEqual([1, 2, 2, 0]);
+  expect(asked).toEqual([1, 2, 2, 2, 3, 3, 0]);
 });
 
 test("社区小程序的设置：公告没填好会说明；别处刚改过时，没动过的跟着最新的，自己改的还在", async ({

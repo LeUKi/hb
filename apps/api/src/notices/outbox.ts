@@ -27,6 +27,7 @@ import {
   sendByCloudflare,
 } from "./cloudflare";
 import {
+  endSquareWaits,
   type MiniText,
   readMiniSettings,
   sendByMini,
@@ -39,6 +40,7 @@ import {
   type SmtpAccount,
   sendMails,
 } from "./smtp";
+import { squareEnding } from "./templates";
 
 export type NoticeInput = {
   userId: string;
@@ -404,6 +406,8 @@ async function byMini(env: ApiBindings, rows: Row[], fetcher: typeof fetch) {
     const on =
       test ||
       (settings?.noticesOn && mini.kind !== null && settings.kinds[mini.kind]);
+    // Turned off since it was written: not sent, and not a failure.
+    if (!on && mini.only) told.set(row.id, "none");
     try {
       // With no mail to fall back on, it is asked for as long as a mail is.
       const mailed = !test && !mini.only && "send" in (await decide(env, row));
@@ -726,6 +730,15 @@ export async function sweepNotices(env: ApiBindings, now = Date.now()) {
   )
     .bind(cutoff - BODY_LOOKBACK_MS, cutoff)
     .run();
+  await notify(
+    env,
+    (await endSquareWaits(env, now)).map(({ userId, permitId }) => ({
+      userId,
+      kind: "square_watch" as const,
+      key: `square_watch:${permitId}:${userId}`,
+      ...squareEnding(env, permitId),
+    })),
+  );
   await sweepPermits(env, now);
   return ids.length;
 }

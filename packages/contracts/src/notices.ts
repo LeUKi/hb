@@ -233,14 +233,16 @@ export type SquareWatchView = {
 
 /**
  * PUT /api/square/watch: at least this many 微通知 set aside, or 0 to call
- * it off. `watching`: a page from before 微通知, for one or none.
+ * it off. A page from before 微通知 sends `watching` here and below: turned
+ * away, so it says nothing was saved rather than promise a mail.
  */
-export const squareWatchInputSchema = z.union([
-  z.strictObject({ reserved: z.number().int().min(0).max(MINI_PERMIT_MAX) }),
-  z
-    .strictObject({ watching: z.boolean() })
-    .transform(({ watching }) => ({ reserved: Number(watching) })),
-]);
+export const squareWatchInputSchema = z.strictObject({
+  reserved: z.number().int().min(0).max(MINI_PERMIT_MAX),
+});
+/** PUT /api/activities/:id/opening-watch: one, or none. */
+export const openingWatchInputSchema = z.strictObject({
+  reserved: z.number().int().min(0).max(1),
+});
 
 /**
  * 私信通知's pace and allowances (§2.3, §2.5), set in 网站管理 → 设置: the

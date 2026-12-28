@@ -183,7 +183,7 @@ export function useSetOpeningWatch(activityId: string) {
     mutationFn: (watching: boolean) =>
       put<OpeningWatchView>(
         `activities/${encodeURIComponent(activityId)}/opening-watch`,
-        { watching },
+        { reserved: Number(watching) },
       ),
     onMutate: (watching) => {
       const before = queryClient.getQueryData<OpeningWatchView>(key);

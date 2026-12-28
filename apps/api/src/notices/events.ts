@@ -401,7 +401,10 @@ export function noticeScheduleFailed(
   );
 }
 
-/** 等的红包开放了: everyone who asked, once; then they are let go. */
+/**
+ * 等的红包开放了: everyone who asked, once; then they are let go. With 微通知
+ * or this kind off, only what may go by mail does.
+ */
 export function noticeOpened(env: ApiBindings, activityId: string) {
   return quietly("opening_watch", async () => {
     // Most openings have nobody waiting: one small read, then nothing.
@@ -422,21 +425,25 @@ export function noticeOpened(env: ApiBindings, activityId: string) {
         opened_at: number | null;
         username: string;
       }>();
-    if (!users.length || !row || row.opened_at === null) return;
+    if (!row || row.opened_at === null) return;
+    const settings = await readMiniSettings(env);
+    const on = settings.noticesOn && settings.kinds.opening;
     await notify(
       env,
-      users.map((user) => ({
-        userId: user.user_id,
-        kind: "opening_watch" as const,
-        key: `opening_watch:${activityId}:${user.user_id}`,
-        ...notice.openingWatch(env, {
-          activityId,
-          title: row.title,
-          author: row.username,
-          deadline: row.deadline,
-          mail: user.mail === 1,
-        }),
-      })),
+      users
+        .filter((user) => on || user.mail === 1)
+        .map((user) => ({
+          userId: user.user_id,
+          kind: "opening_watch" as const,
+          key: `opening_watch:${activityId}:${user.user_id}`,
+          ...notice.openingWatch(env, {
+            activityId,
+            title: row.title,
+            author: row.username,
+            deadline: row.deadline,
+            mail: user.mail === 1,
+          }),
+        })),
     );
     await env.DB.prepare("DELETE FROM opening_watchers WHERE activity_id=?")
       .bind(activityId)

@@ -1,7 +1,7 @@
 import { formatCount, MINI_PERMIT_MAX } from "@hb/contracts";
 import { Bell, BellRing } from "lucide-react";
 import { motion } from "motion/react";
-import { useEffect } from "react";
+import { useEffect, useRef } from "react";
 import { cn } from "../../lib/cn";
 import { durations, ease, useReducedMotionPref } from "../../lib/motion";
 import {
@@ -201,12 +201,22 @@ function CardsSkeleton() {
  * wait is for everyone; the button for whoever is signed in.
  */
 function SquareWatch() {
-  const watch = useSquareWatch();
+  // Read again on coming back: new 红包 use them up meanwhile.
+  const watch = useSquareWatch(true, true);
   const save = useSetSquareWatch();
   const mine = watch.data?.squareWatch ?? null;
   const waiting = watch.data?.waiting ?? 0;
   const reserved = mine?.reserved ?? 0;
   const set = (count: number) => !save.isPending && save.mutate(count);
+  const adding = useRef(false);
+  const more = async () => {
+    if (adding.current) return;
+    adding.current = true;
+    // One more than there are now, not than when this was read.
+    const { data } = await watch.refetch();
+    adding.current = false;
+    set((data?.squareWatch?.reserved ?? 0) + 1);
+  };
   const reduced = useReducedMotionPref();
   // A tap answers in place (sweep 2026-11-21): the button and the sentence
   // cross-fade, the count (raised by the same tap) grows in and slides to
@@ -235,7 +245,7 @@ function SquareWatch() {
                       <Button
                         size="xs"
                         variant="ghost"
-                        onClick={() => set(reserved + 1)}
+                        onClick={() => void more()}
                       >
                         {watchWords.squareMore}
                       </Button>

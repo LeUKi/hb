@@ -1345,11 +1345,11 @@ describe("红包广场's 有新红包时通知我", () => {
     };
     expect(await set(who, 1)).toEqual(once);
     expect(await labels(who)).toEqual(["any", "square", "any"]);
-    // Said twice, set once; a page from before 微通知 asks the same.
+    // Said twice, set once; a page from before 微通知 is turned away.
     expect(await set(who, 1)).toEqual(once);
     expect(
-      (await call("PUT", "/square/watch", who, { watching: true })).json,
-    ).toEqual(once);
+      (await call("PUT", "/square/watch", who, { watching: true })).status,
+    ).toBe(400);
     expect(await set(who, 2)).toMatchObject({
       squareWatch: { reserved: 2, free: 0 },
     });
@@ -1486,31 +1486,34 @@ describe("红包广场's 有新红包时通知我", () => {
     ).toBe(409);
     await squareHongbao(author.id);
     expect(await noticesOf(who.id)).toEqual([]);
-    expect(await read(who)).toMatchObject({ squareWatch: { reserved: 1 } });
+    // Not promised here meanwhile; /notifications has what is set aside.
+    expect(await read(who)).toMatchObject({ squareWatch: null });
     await mini(true);
+    expect(await read(who)).toMatchObject({ squareWatch: { reserved: 1 } });
     await squareHongbao(author.id);
     expect(await noticesOf(who.id)).toHaveLength(1);
   });
 
-  it("does not use one for a 红包 whose opening tells them already", async () => {
+  it("does not use one for a 红包 whose opening tells them already, and does if that kind is off", async () => {
     const author = await person();
     const who = await person();
     await permits(who, 20, 20);
     await set(who, 1);
+    const waitFor = async (id: string) => {
+      await env.DB.prepare(
+        "UPDATE activities SET scheduled_open_at=? WHERE id=?",
+      )
+        .bind(Date.now() + 3_600_000, id)
+        .run();
+      await call("PUT", `/activities/${id}/opening-watch`, who, {
+        reserved: 1,
+      });
+    };
     const opened = await squareHongbao(
       author.id,
       undefined,
       undefined,
-      async (id) => {
-        await env.DB.prepare(
-          "UPDATE activities SET scheduled_open_at=? WHERE id=?",
-        )
-          .bind(Date.now() + 3_600_000, id)
-          .run();
-        await call("PUT", `/activities/${id}/opening-watch`, who, {
-          watching: true,
-        });
-      },
+      waitFor,
     );
     expect(await noticesOf(who.id)).toEqual([
       expect.objectContaining({ kind: "opening_watch" }),
@@ -1518,6 +1521,22 @@ describe("红包广场's 有新红包时通知我", () => {
     expect((await labels(who)).sort()).toEqual([
       `opening:${opened.id}`,
       "square",
+    ]);
+
+    await permits(who, 20);
+    const next = await squareHongbao(
+      author.id,
+      undefined,
+      undefined,
+      async (id) => {
+        await waitFor(id);
+        await mini(true, ["opening"]);
+      },
+    );
+    expect(await noticesOf(who.id)).toHaveLength(2);
+    expect(await minisOf(who)).toMatchObject([
+      { reservedFor: `opening:${opened.id}` },
+      { reservedFor: `square:${next.id}` },
     ]);
   });
 });
@@ -1545,10 +1564,10 @@ describe("开放时通知我 on a timed 红包", () => {
       read: async (who?: Person) =>
         (await call("GET", `/activities/${draft.id}/opening-watch`, who))
           .json as OpeningWatchView,
-      set: async (who: Person, watching = true) =>
+      set: async (who: Person, reserved = 1) =>
         (
           await call("PUT", `/activities/${draft.id}/opening-watch`, who, {
-            watching,
+            reserved,
           })
         ).json as OpeningWatchView,
     };
@@ -1588,7 +1607,7 @@ describe("开放时通知我 on a timed 红包", () => {
     expect(await draft.set(viewer)).toEqual({ openingWatch: one });
     expect(await draft.set(viewer)).toEqual({ openingWatch: one });
     // Off, it is back; and by /notifications the same.
-    expect(await draft.set(viewer, false)).toEqual({
+    expect(await draft.set(viewer, 0)).toEqual({
       openingWatch: { ...none, free: 2, fit: 2 },
     });
     await draft.set(viewer);
@@ -1625,7 +1644,7 @@ describe("开放时通知我 on a timed 红包", () => {
     expect(
       (
         await call("PUT", `/activities/${draft.id}/opening-watch`, viewer, {
-          watching: true,
+          reserved: 1,
         })
       ).status,
     ).toBe(409);
@@ -1645,12 +1664,16 @@ describe("开放时通知我 on a timed 红包", () => {
     expect(await labels(viewer)).toEqual(["any", `opening:${draft.id}`, "any"]);
   });
 
-  it("is not offered while the kind is off; one set before 微通知 stays, by mail if need be", async () => {
+  it("is not offered while the kind is off, nor said to be set; one set before 微通知 stays, by mail if need be", async () => {
     const author = await person();
     const viewer = await person();
+    const asked = await person();
     const draft = await timed(author, 3_600_000);
+    await permits(asked, 20);
+    await draft.set(asked);
     await mini(true, ["opening"]);
     expect(await draft.read(viewer)).toEqual({ openingWatch: null });
+    expect(await draft.read(asked)).toEqual({ openingWatch: null });
     await env.DB.prepare(
       "INSERT INTO opening_watchers (activity_id,user_id,created_at) VALUES (?,?,?)",
     )
@@ -1662,5 +1685,6 @@ describe("开放时通知我 on a timed 红包", () => {
     await draft.open();
     expect(await noticesOf(viewer.id)).toHaveLength(1);
     expect((await minisOf(viewer))[0]?.only).toBeUndefined();
+    expect(await noticesOf(asked.id)).toEqual([]);
   });
 });
