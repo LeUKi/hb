@@ -293,6 +293,10 @@ function SquareWatch() {
           {/* A column, as Reveal needs. */}
           <div className="flex flex-col">
             <Reveal show={waiting > 0}>{count}</Reveal>
+            {/* Why 再加 1 条 is not there. */}
+            <Reveal show={reserved >= MINI_PERMIT_MAX}>
+              <p className="text-ink-3">{watchWords.squareMost}</p>
+            </Reveal>
             <WatchResult
               save={save}
               off={save.variables === 0}

@@ -96,7 +96,7 @@ export async function noticeAddOf(
         told,
         STAYS,
         ...(after ? [after] : []),
-        ...(full ? [] : [practice ? HOW_PRACTICE : HOW]),
+        full ?? (practice ? HOW_PRACTICE : HOW),
       ],
       status: status.join("，"),
       missing,

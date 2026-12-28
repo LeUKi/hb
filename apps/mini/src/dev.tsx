@@ -501,44 +501,66 @@ function extras(place: string): MiniExtras {
     notices: real
       ? null
       : {
-          ready: ready.length,
-          free: free.length,
+          ready: query.has("full") ? 40 : ready.length,
+          free: query.has("full") ? 10 : free.length,
           soonest: ready[0]?.expiresAt ?? null,
+          // `&full`: the most one may keep, as 红包站 says it.
           asks:
-            place === "home"
+            place === "home" && query.has("full")
               ? [
-                  ask(
-                    { kind: "square" },
-                    `红包广场有新红包时通知你${kept ? `（已预留 ${kept} 条）` : ""}`,
-                    "增加 1 条",
-                    "",
-                  ),
-                  ask(
-                    { kind: "any" },
-                    `可用的微通知（${free.length} 条）`,
-                    "增加 1 条",
-                    "",
-                  ),
+                  {
+                    ...ask(
+                      { kind: "square" },
+                      "",
+                      "增加 1 条",
+                      "红包广场有新红包时通知你（已预留 30 条）",
+                    ),
+                    on: true,
+                  },
+                  {
+                    ...ask(
+                      { kind: "any" },
+                      "",
+                      "增加 1 条",
+                      "可用的微通知（10 条）。每人最多 40 条微通知，已经加满了，收到通知用掉一些后才能再增加。",
+                    ),
+                    on: true,
+                  },
                 ]
-              : activity?.status === "draft"
+              : place === "home"
                 ? [
                     ask(
-                      { kind: "opening", id },
-                      "红包开放时通知你",
-                      "开放时通知我",
-                      "已预留 1 条微通知，开放时私信你",
+                      { kind: "square" },
+                      `红包广场有新红包时通知你${kept ? `（已预留 ${kept} 条）` : ""}`,
+                      "增加 1 条",
+                      "",
+                    ),
+                    ask(
+                      { kind: "any" },
+                      `可用的微通知（${free.length} 条）`,
+                      "增加 1 条",
+                      "",
                     ),
                   ]
-                : activity?.draw
+                : activity?.status === "draft"
                   ? [
                       ask(
-                        { kind: "draw", id },
-                        "中奖了就私信你",
-                        "中奖了告诉我",
-                        "中奖了会用微通知私信你",
+                        { kind: "opening", id },
+                        "红包开放时通知你",
+                        "开放时通知我",
+                        "已预留 1 条微通知，开放时私信你",
                       ),
                     ]
-                  : [],
+                  : activity?.draw
+                    ? [
+                        ask(
+                          { kind: "draw", id },
+                          "中奖了就私信你",
+                          "中奖了告诉我",
+                          "中奖了会用微通知私信你",
+                        ),
+                      ]
+                    : [],
         },
     board: query.has("board")
       ? [

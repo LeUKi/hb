@@ -327,50 +327,57 @@ export async function miniNoticesOf(
     asks.push({ ...ask, template: MINI_NOTICE_TEMPLATE });
   const reserved = async (label: string) =>
     userId ? (await setAside(env, userId, label, now, now)).reserved : 0;
-  if (
-    place === "home" &&
-    settings.kinds.square &&
-    count.ready < MINI_PERMIT_LIMIT
-  ) {
+  // With no more to be had, a line stays without its button (`on`) and says
+  // so: an app out already draws nothing at all where there are no lines.
+  const full = count.ready >= MINI_PERMIT_LIMIT;
+  if (place === "home" && settings.kinds.square) {
     // Pressed again, one more: each new 红包 uses one.
     const kept = await reserved("square");
-    say({
-      for: { kind: "square" },
-      reason: askReasons.square,
-      title: `红包广场有新红包时通知你${kept ? `（已预留 ${kept} 条）` : ""}`,
-      button: "增加 1 条",
-      done: "",
-      on: false,
-    });
+    const title = `红包广场有新红包时通知你${kept ? `（已预留 ${kept} 条）` : ""}`;
+    if (!full || kept)
+      say({
+        for: { kind: "square" },
+        reason: askReasons.square,
+        title,
+        button: "增加 1 条",
+        done: full ? title : "",
+        on: full,
+      });
   }
-  if (
-    place === "home" &&
-    count.free < MINI_PERMIT_MAX &&
-    count.ready < MINI_PERMIT_LIMIT
-  )
+  if (place === "home") {
+    const most = full || count.free >= MINI_PERMIT_MAX;
+    const title = `可用的微通知（${count.free} 条）`;
     say({
       for: { kind: "any" },
       reason: askReasons.any,
-      title: `可用的微通知（${count.free} 条）`,
+      title,
       button: "增加 1 条",
-      done: "",
-      on: false,
+      done: most ? `${title}。${fullWords(full ? "all" : "free")}` : "",
+      on: most,
     });
+  }
   if (place === "hongbao" && activity && activity.authorId !== userId) {
     const id = activity.id;
     if (
       settings.kinds.opening &&
       activity.openedAt === null &&
       activity.scheduledOpenAt !== null
-    )
+    ) {
+      const kept = (await reserved(`opening:${id}`)) > 0;
       say({
         for: { kind: "opening", id },
         reason: askReasons.opening,
         title: "红包开放时通知你",
         button: "开放时通知我",
-        done: "已预留 1 条微通知，开放时私信你",
-        on: (await reserved(`opening:${id}`)) > 0,
+        done:
+          kept || !full
+            ? "已预留 1 条微通知，开放时私信你"
+            : count.free
+              ? `每人最多 ${MINI_PERMIT_LIMIT} 条微通知，已经加满了。想在开放时收到通知，请到红包站打开这个红包，用可用的条数预留。`
+              : fullWords("all"),
+        on: kept || full,
       });
+    }
     const until = drawAhead(activity.drawState)
       ? drawUntil(activity, now)
       : null;
@@ -380,15 +387,17 @@ export async function miniNoticesOf(
       until !== null &&
       // Not to one who turned 限时开奖中了 off on 红包站: it would not go.
       (await drawStanding(env, id, userId))?.told
-    )
+    ) {
+      const kept = await hasPermitFor(env, userId, `draw:${id}`, until);
       say({
         for: { kind: "draw", id },
         reason: askReasons.draw,
         title: "中奖了就私信你",
         button: "中奖了告诉我",
-        done: "中奖了会用微通知私信你",
-        on: await hasPermitFor(env, userId, `draw:${id}`, until),
+        done: kept || !full ? "中奖了会用微通知私信你" : fullWords("all"),
+        on: kept || full,
       });
+    }
   }
   return { ...count, asks };
 }
@@ -405,8 +414,8 @@ export const MINI_PERMIT_LIMIT = 2 * MINI_PERMIT_MAX;
 /** Said when they have the most: in all, or of the free ones. */
 export const fullWords = (what: "all" | "free") =>
   what === "all"
-    ? `最多有 ${MINI_PERMIT_LIMIT} 条微通知，用掉一些再增加。`
-    : `最多有 ${MINI_PERMIT_MAX} 条可用的微通知，用掉一些再增加。`;
+    ? `每人最多 ${MINI_PERMIT_LIMIT} 条微通知，已经加满了，收到通知用掉一些后才能再增加。`
+    : `可用的最多 ${MINI_PERMIT_MAX} 条，已经加满了，用掉或预留一些后才能再增加。`;
 
 /**
  * Keeps what the 社区 gave the app when they agreed. The address must be

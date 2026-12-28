@@ -326,6 +326,13 @@ test("红包广场：有新红包时通知我预留微通知，不够时引导�
   await back();
   await expect(page.getByText("已预留 1 条，每个新红包用 1 条")).toBeVisible();
   await expect(said).toBeHidden();
+  // As many as can be set aside here: why there is no 再加 1 条.
+  reserved = 30;
+  await back();
+  await expect(
+    page.getByText("在这里最多预留 20 条，用掉一些后才能再加。"),
+  ).toBeVisible();
+  await expect(page.getByRole("button", { name: "再加 1 条" })).toBeHidden();
   // And stays gone when a new 红包 uses that one.
   reserved = 0;
   await back();

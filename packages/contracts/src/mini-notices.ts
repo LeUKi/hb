@@ -86,7 +86,10 @@ export type MiniNoticeAsk = {
   reason: string;
   title: string;
   button: string;
-  /** They agreed already: said instead of the button. */
+  /**
+   * Said instead of the button once `on`: they agreed already, or have the
+   * most one may keep.
+   */
   done: string;
   on: boolean;
 };

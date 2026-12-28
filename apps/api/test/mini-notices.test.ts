@@ -656,6 +656,12 @@ describe("the page that adds 微通知", () => {
       status: "可用 20 条",
       missing: 0,
       enough: "够了，可以关掉这一页了。",
+      // Why there is no button.
+      lines: [
+        expect.any(String),
+        expect.any(String),
+        "可用的最多 20 条，已经加满了，用掉或预留一些后才能再增加。",
+      ],
       ask: null,
     });
     for (let n = 0; n < MINI_PERMIT_MAX; n++)
@@ -667,7 +673,8 @@ describe("the page that adds 微通知", () => {
       .bind(Date.now() + 5 * 86_400_000, externalId)
       .run();
     expect((await page(`for=opening&id=${id}`, externalId)).add).toMatchObject({
-      status: "最多有 40 条微通知，用掉一些再增加。",
+      status:
+        "每人最多 40 条微通知，已经加满了，收到通知用掉一些后才能再增加。",
       missing: 0,
       ask: null,
     });
@@ -1599,9 +1606,14 @@ describe("a notice", () => {
       ready: MINI_PERMIT_MAX + 1,
       free: MINI_PERMIT_MAX,
     });
-    // Free ones are not offered any more.
+    // Free ones are not offered any more, and it says why.
     expect(kept.body.notices?.asks).toMatchObject([
-      { for: { kind: "square" } },
+      { for: { kind: "square" }, on: false },
+      {
+        for: { kind: "any" },
+        done: "可用的微通知（20 条）。可用的最多 20 条，已经加满了，用掉或预留一些后才能再增加。",
+        on: true,
+      },
     ]);
     for (let index = 1; index < MINI_PERMIT_MAX; index += 1)
       await give(externalId, { for: { kind: "square" } });
@@ -1610,6 +1622,45 @@ describe("a notice", () => {
     expect(await permitCount(bindings, id)).toMatchObject({
       ready: 2 * MINI_PERMIT_MAX,
     });
+    // The home keeps its lines, or the app would draw no 微通知 at all.
+    const home = await call<MiniExtras>(
+      "/api/mini/extras?place=home",
+      externalId,
+    );
+    expect(home.body.notices).toMatchObject({
+      ready: 40,
+      asks: [
+        {
+          for: { kind: "square" },
+          done: "红包广场有新红包时通知你（已预留 20 条）",
+          on: true,
+        },
+        {
+          for: { kind: "any" },
+          done: "可用的微通知（20 条）。每人最多 40 条微通知，已经加满了，收到通知用掉一些后才能再增加。",
+          on: true,
+        },
+      ],
+    });
+    // Nor is one asked for that would be turned away.
+    const opening = await hongbao({}, false);
+    await env.DB.prepare("UPDATE activities SET scheduled_open_at=? WHERE id=?")
+      .bind(Date.now() + 86_400_000, opening)
+      .run();
+    expect(
+      (
+        await call<MiniExtras>(
+          `/api/mini/extras?place=hongbao&id=${opening}`,
+          externalId,
+        )
+      ).body.notices?.asks,
+    ).toMatchObject([
+      {
+        for: { kind: "opening" },
+        done: expect.stringContaining("请到红包站打开这个红包"),
+        on: true,
+      },
+    ]);
   });
 
   it("never goes by mail when it was asked for by 微通知, and says it did not reach them", async () => {
