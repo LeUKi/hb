@@ -181,6 +181,7 @@ function RosterContent({
       own={user && place ? ownRows(mine, user, place) : undefined}
       onClose={onClose}
       challengers={code ? challengers : undefined}
+      judged={judged > 0}
       proof={
         proof && (
           <DrawProofLine
