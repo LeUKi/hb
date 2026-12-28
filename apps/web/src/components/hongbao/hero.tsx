@@ -33,7 +33,7 @@ import { useWindowInfo } from "../shell/window-info";
 import { Button } from "../ui/button";
 import { ShortcutKbd } from "../ui/kbd";
 import { MorphLabel, RollingNumber, RollingText } from "../ui/morph-label";
-import { Reveal, RevealInline } from "../ui/reveal";
+import { Reveal, RevealInline, Swap } from "../ui/reveal";
 import { countdown, useNow } from "./clock";
 import { CoverData, type CoverRaise } from "./cover-data";
 import { CoverHead } from "./cover-head";
@@ -244,6 +244,10 @@ function ActionHint({
   // Paused by its own errors or stopped, no time of its comes any more.
   const { judge } = activity;
   const runs = Boolean(judge && !judge.paused && !judge.stopped);
+  // What only they see: what the last 到点执行 told them, until they submit
+  // again (docs/judge-wake-design.md §3); the code's own line for them is
+  // from their last submission, a round behind by then.
+  const own = standing?.said ?? standing?.view?.summary;
   return (
     <div
       className="flex flex-col items-center gap-1.5 px-6 text-center"
@@ -311,11 +315,16 @@ function ActionHint({
             className="grid justify-items-center gap-1"
             data-hb-part="standing"
           >
-            <Reveal show={Boolean(standing.view?.summary)}>
-              <p className="text-base break-words text-ink">
-                {standing.view?.summary}
-              </p>
-            </Reveal>
+            {/* Read out as a time changes it while they watch. */}
+            <div aria-live="polite">
+              <Reveal show={Boolean(own)}>
+                <Swap id={own ?? ""}>
+                  <p className="text-base break-words text-pretty text-ink">
+                    {own}
+                  </p>
+                </Swap>
+              </Reveal>
+            </div>
             {/* Its figure rolls as each judgment moves it. */}
             <p className="text-sm text-ink-2">
               <RollingText

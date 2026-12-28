@@ -1723,6 +1723,12 @@ export type MyStanding = {
    * §1): 分享 puts it after their link as ?p=; null for none.
    */
   link: string | null;
+  /**
+   * What the last 到点执行 that spoke to them said (docs/judge-wake-design.md
+   * §3), while it is newer than their last submission: `view` is then what
+   * that submission was told, which a 到点执行 cannot change.
+   */
+  said?: string;
 };
 /**
  * One's own part in a 代码判定红包 of protocol 5 on, with no claim of theirs
