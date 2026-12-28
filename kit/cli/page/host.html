@@ -620,6 +620,7 @@
           log("网页请看的人登录（网站上这时会弹出登录卡片）");
           return reply({ value: { signedIn: false, opened: true } });
         }
+        if (ask.type === "people") return reply({ value: await api("/api/people") });
         if (ask.type === "mine") {
           if (who === config.guest) return reply({ value: null });
           const next = typeof ask.next === "string" ? `&next=${encodeURIComponent(ask.next)}` : "";

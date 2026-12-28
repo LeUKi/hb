@@ -837,6 +837,7 @@ export function CodeStep({
   timeLine,
   scopeLine,
   userId,
+  sealed,
   borrow,
   start,
   hint,
@@ -855,6 +856,8 @@ export function CodeStep({
   timeLine: string;
   scopeLine: string;
   userId: string;
+  /** 封票 (docs/judge-wake-design.md §5): what its sender gives up, said. */
+  sealed: boolean;
   /** Another's 判定器 from the 广场 (§15.4): picked, 联网 asked first. */
   borrow: BorrowJudge;
   /**
@@ -1198,6 +1201,8 @@ export function CodeStep({
       <p className="text-xs text-ink-3">
         {locked ? "由" : "开放后由"}
         {named}判定每次提交，不能再换；结束后所有人都能看到代码。
+        {sealed &&
+          "这个判定器封票：结束前，你看不到别人提交了什么；有别人提交过以后，不能提前结束。"}
       </p>
     </div>
   );

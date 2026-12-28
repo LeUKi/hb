@@ -81,6 +81,10 @@ export const publicationMessages = {
     "这个判定器已被站长撤下，换一个判定器才能开放，草稿已保存。",
   JUDGE_VERSION_WITHDRAWN:
     "这一版判定器已经撤回了，换一个版本才能开放，草稿已保存。",
+  JUDGE_SEALED_PAGE:
+    "这个判定器封票，附带网页只能用判定器自带的那个，重新选一次判定器就好，草稿已保存。",
+  JUDGE_SEALED_INVALID:
+    "这个判定器封票，却还要联网，或者要发红包的人填网页，不能用来发红包，草稿已保存。",
   JUDGE_KEY_MISSING: "判定器要的密钥还没填，草稿已保存。",
   POINTS_HONGBAO_PAUSED: "三方积分红包暂时关闭，草稿已保存。",
   POINTS_NOT_ONLINE: "这个积分现在没有上线，草稿已保存。",

@@ -6,6 +6,7 @@ import { attemptAssociatedData } from "../activities/claim-service";
 import { ActivityError } from "../activities/errors";
 import { ownedActivity, passwordAssociatedData } from "../activities/storage";
 import type { ApiBindings } from "../env";
+import { sealedNow } from "../judge/sealed";
 import { decryptString } from "../security/crypto";
 
 type Aggregate = {
@@ -75,6 +76,9 @@ export async function getStatistics(
         : "红包开放之后才有人提交口令",
     );
   const after = parseCursor(cursor, activityId, filter);
+  // 封票 (docs/judge-wake-design.md §5): how many, not what, until it is
+  // over; no 筛选 or page of it says more.
+  const closed = await sealedNow(env, activity);
   // Over the texts already grouped: a filter reads the same attempts.
   const kept = {
     all: "",
@@ -145,7 +149,8 @@ export async function getStatistics(
   ]);
   if (!totals || !groups || !passwords)
     throw new Error("Statistics snapshot is incomplete");
-  const page = (groups.results as Aggregate[]).slice(0, 20);
+  const grouped = closed ? [] : (groups.results as Aggregate[]);
+  const page = grouped.slice(0, 20);
   const last = page.at(-1);
   const summary = totals.results[0] as Pick<
     ActivityStatistics,
@@ -191,8 +196,9 @@ export async function getStatistics(
         registrations: row.registrations,
       })),
     ),
+    ...(closed ? { sealed: true as const } : {}),
     nextCursor:
-      groups.results.length > 20 && last
+      grouped.length > 20 && last
         ? btoa(
             JSON.stringify({
               activityId,

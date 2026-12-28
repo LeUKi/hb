@@ -359,6 +359,12 @@ async function openGame({ sandbox, plan, params, hostUrl, cooldown }) {
     );
   };
 
+  /** submission.user.id: the same whoever asks. */
+  const personId = (who) => {
+    const index = plan.people.indexOf(who);
+    return FIRST_PERSON + (index < 0 ? plan.people.length : index);
+  };
+
   const submitNow = async (who, input, param) => {
     if (who === GUEST)
       return {
@@ -386,9 +392,8 @@ async function openGame({ sandbox, plan, params, hostUrl, cooldown }) {
         line: `${who} 提交 ${JSON.stringify(input)}：红包已到截止时间`,
       };
     game.last.set(who, Date.now());
-    const index = plan.people.indexOf(who);
     const user = {
-      id: FIRST_PERSON + (index < 0 ? plan.people.length : index),
+      id: personId(who),
       username: who,
       name: who,
       avatar: avatarOf(who),
@@ -502,6 +507,16 @@ async function openGame({ sandbox, plan, params, hostUrl, cooldown }) {
           }
         : null,
     };
+  };
+
+  /** hb.people(): everyone judged here, by when they first were. */
+  game.people = () => {
+    const judged = game.judgments.filter((item) => item.input !== undefined);
+    return [...new Set(judged.map((item) => item.who))].map((who) => ({
+      id: personId(who),
+      name: who,
+      avatar: avatarOf(who),
+    }));
   };
 
   game.mine = (who, next) => {
@@ -727,6 +742,8 @@ export async function startPage({
         return json(response, game.state());
       if (request.method === "GET" && url.pathname === "/api/me")
         return json(response, game.me(url.searchParams.get("who")));
+      if (request.method === "GET" && url.pathname === "/api/people")
+        return json(response, game.people());
       if (request.method === "GET" && url.pathname === "/api/mine")
         return json(
           response,

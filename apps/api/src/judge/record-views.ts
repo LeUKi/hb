@@ -2,7 +2,8 @@
 // sender only, along a timeline with the failed ones among them, person by
 // person (code_judge_people), and one person's whole record, others'
 // judgments that moved them too. What each typed is decrypted here as for
-// 我的提交 (mine.ts); none of it is public.
+// 我的提交 (mine.ts); none of it is public. A 封票红包 not over shows its
+// sender none of the others' (sealed.ts).
 import {
   formatAmount,
   formatSignedAmount,
@@ -20,6 +21,7 @@ import { attemptAssociatedData } from "../activities/claim-service";
 import type { ApiBindings } from "../env";
 import { decryptString } from "../security/crypto";
 import { ownedCode } from "./records";
+import { sealedNow, sealedRecord } from "./sealed";
 
 export const JUDGE_RECORDS_PAGE = 20;
 
@@ -364,7 +366,7 @@ export async function judgeTimeline(
   filter: JudgeRecordFilter,
   cursorText: string | null,
 ): Promise<JudgeRecordList | null> {
-  await ownedCode(env, activityId, authorId);
+  const activity = await ownedCode(env, activityId, authorId);
   const cursor = readCursor(cursorText);
   if (!cursor) return null;
   const page = JUDGE_RECORDS_PAGE;
@@ -373,7 +375,8 @@ export async function judgeTimeline(
     (filter === "all" || filter === "failed") && cursor.failed !== "done";
   const before =
     cursor.failed && cursor.failed !== "done" ? cursor.failed : null;
-  const [judged, failed] = await Promise.all([
+  const [closed, judged, failed] = await Promise.all([
+    sealedNow(env, activity),
     wantJudged
       ? env.DB.prepare(
           `${JUDGED} WHERE j.activity_id = ?1 AND j.sequence < ?2${KEPT[filter]}
@@ -421,7 +424,10 @@ export async function judgeTimeline(
           : failedRow(item.failed, levels.get(item.failed.userId) ?? null),
     ),
   );
-  return { items, nextCursor: writeCursor(next) };
+  return {
+    items: closed ? items.map((row) => sealedRecord(row, authorId)) : items,
+    nextCursor: writeCursor(next),
+  };
 }
 
 type PersonCursor = { value: number; at: number; userId: string };
@@ -540,13 +546,14 @@ export async function judgePerson(
   userId: string,
   cursorText: string | null,
 ): Promise<JudgeRecordList | null> {
-  await ownedCode(env, activityId, authorId);
+  const activity = await ownedCode(env, activityId, authorId);
   const cursor = readCursor(cursorText);
   if (!cursor) return null;
   const page = JUDGE_RECORDS_PAGE;
   const after =
     cursor.failed && cursor.failed !== "done" ? cursor.failed : null;
-  const [judged, failed, moved, person] = await Promise.all([
+  const [closed, judged, failed, moved, person] = await Promise.all([
+    sealedNow(env, activity),
     cursor.judged === "done"
       ? null
       : env.DB.prepare(
@@ -620,7 +627,9 @@ export async function judgePerson(
     ),
   );
   return {
-    items,
+    items: closed
+      ? items.map((row) => sealedRecord(row, authorId, userId))
+      : items,
     nextCursor: writeCursor(next),
     ...(person ? { person: peopleRow(person) } : {}),
   };

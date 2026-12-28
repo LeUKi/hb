@@ -10,7 +10,7 @@ import {
 } from "react";
 import { useCoverLook } from "../../lib/activity-facts";
 import { cn } from "../../lib/cn";
-import type { HongbaoActivity } from "../../lib/hongbao";
+import { type HongbaoActivity, sealedNow } from "../../lib/hongbao";
 import { useActivityLive } from "../../lib/live";
 import { openOverlay, switchOverlay } from "../../lib/overlay";
 import { raiseOpenAtom } from "../../lib/raise";
@@ -291,6 +291,7 @@ function HongbaoPage({
           <CodeEntry
             published={Boolean(activity.judge.code)}
             judge={activity.judge.judge}
+            sealed={sealedNow(activity)}
           />
         ) : (
           <PasswordSection

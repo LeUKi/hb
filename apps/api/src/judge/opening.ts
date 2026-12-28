@@ -9,6 +9,7 @@ import {
   type LdcActivityInput,
   type LdcOpeningBlockedReason,
   ldcTotalMinor,
+  normalizePageUrl,
 } from "@hb/contracts";
 import {
   defaultCount,
@@ -17,6 +18,7 @@ import {
   setupSeed,
   VIEW_PROTOCOL,
 } from "../../../../kit/runtime/index.mjs";
+import { attachedPagesOn } from "../activities/attached-page";
 import { ActivityError } from "../activities/errors";
 import { databaseNow } from "../activities/lifecycle";
 import type { ActivityRow } from "../activities/storage";
@@ -33,6 +35,7 @@ import {
 import { keyNamesOf, missingKeys } from "./keys";
 import { declarationsFor, openingParams } from "./params";
 import { setupInJudge } from "./sandbox";
+import { sealedProblems } from "./sealed";
 import { judgeAuthorOf } from "./square";
 import { findJudgeRow, type JudgeRow, judgeData, readCode } from "./storage";
 import { usageStatement } from "./usage";
@@ -57,6 +60,24 @@ export async function codeOpeningRun(
       judge.testsDigest,
     ),
   };
+}
+
+/**
+ * A 封票 one's 附带网页 is its 判定器's own (docs/judge-wake-design.md §5):
+ * whatever is typed goes through that page, so its sender does not pick
+ * it. None while the 站长 has pages off, as none can be saved then.
+ */
+async function carriesSealedPage(
+  env: ApiBindings,
+  row: ActivityRow,
+  declarations: JudgeDeclarations | null,
+) {
+  const page = declarations?.meta?.page;
+  const carried =
+    (JSON.parse(row.config) as { pageUrl?: string }).pageUrl ?? "";
+  // Saved as normalizePageUrl writes it, so it is compared as that.
+  const own = typeof page === "string" ? (normalizePageUrl(page) ?? "") : "";
+  return carried === own || (carried === "" && !(await attachedPagesOn(env)));
 }
 
 async function openedToday(env: ApiBindings, authorId: string) {
@@ -98,12 +119,8 @@ export async function codeOpeningBlocked(
   )
     return "JUDGE_VERSION_WITHDRAWN";
   // 密钥 its version needs, not filled yet (docs/judge-key-design.md §3).
-  if (
-    missingKeys(
-      await declarationsFor(env, row.authorId, judge),
-      await keyNamesOf(env, row.id),
-    ).length > 0
-  )
+  const declarations = await declarationsFor(env, row.authorId, judge);
+  if (missingKeys(declarations, await keyNamesOf(env, row.id)).length > 0)
     return "JUDGE_KEY_MISSING";
   const { runBy, protocol } = await codeOpeningRun(env, row.authorId, judge);
   const { fingerprint, testsDigest } = judge;
@@ -116,17 +133,25 @@ export async function codeOpeningBlocked(
       ? "JUDGE_RERUN_REQUIRED"
       : "JUDGE_CHECK_REQUIRED";
   }
-  // 联网 (§9.7): code that goes online opens only while it is on.
-  if (
-    !access.settings.networkEnabled &&
+  // 联网 (§9.7): code that goes online opens only while it is on; a 封票
+  // one never does (docs/judge-wake-design.md §5).
+  const sealed = declarations?.meta?.sealed === true;
+  const networked =
+    (sealed || !access.settings.networkEnabled) &&
     (await env.DB.prepare(
       `SELECT 1 FROM judge_checks WHERE user_id = ? AND protocol = ? AND fingerprint = ? AND tests_digest = ?
         AND passed = 1 AND network IS NOT NULL LIMIT 1`,
     )
       .bind(runBy, protocol, fingerprint, testsDigest)
-      .first())
-  )
+      .first()) !== null;
+  if (networked && !access.settings.networkEnabled)
     return "CODE_NETWORK_PAUSED";
+  if (sealed) {
+    if (sealedProblems(declarations, networked).length > 0)
+      return "JUDGE_SEALED_INVALID";
+    if (!(await carriesSealedPage(env, row, declarations)))
+      return "JUDGE_SEALED_PAGE";
+  }
   // Its params as its version declares them (judge-square §3); check()
   // runs as it opens (service.ts), not on every read.
   if ("problems" in (await openingParams(env, row.authorId, judge)).read)

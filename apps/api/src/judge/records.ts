@@ -22,6 +22,7 @@ import { decryptString } from "../security/crypto";
 import { FAILURES_TO_PAUSE } from "./claims";
 import { declarationsFor, judgedParams } from "./params";
 import { publicJudge } from "./public";
+import { SEALED_DETAIL, sealedNow } from "./sealed";
 import { fetchesOf, findJudgeRow, judgeData } from "./storage";
 
 export async function ownedCode(
@@ -96,8 +97,8 @@ export async function listFailures(
   activityId: string,
   authorId: string,
 ): Promise<CodeFailureList> {
-  await ownedCode(env, activityId, authorId);
-  const [failures, judge] = await Promise.all([
+  const activity = await ownedCode(env, activityId, authorId);
+  const [failures, judge, closed] = await Promise.all([
     env.DB.prepare(`SELECT f.kind, f.detail, f.created_at AS at, u.username, u.display_name AS displayName, u.avatar_url AS avatarUrl
       FROM code_failures f JOIN users u ON u.id = f.user_id
       WHERE f.activity_id = ? ORDER BY f.created_at DESC, f.id DESC LIMIT 50`)
@@ -111,12 +112,14 @@ export async function listFailures(
         avatarUrl: string | null;
       }>(),
     findJudgeRow(env, activityId),
+    sealedNow(env, activity),
   ]);
   return {
     items: failures.results.map((row) => ({
       at: new Date(row.at).toISOString(),
       kind: row.kind,
-      detail: row.detail,
+      // 封票 (docs/judge-wake-design.md §5): it may quote what was typed.
+      detail: closed ? SEALED_DETAIL : row.detail,
       user: {
         username: row.username,
         displayName: row.displayName,
@@ -330,11 +333,22 @@ async function recordsOf(
   };
 }
 
-/** 下载完整记录: every judgment as the code was given it. */
+/**
+ * 下载完整记录: every judgment as the code was given it; of a 封票红包 only
+ * once it is over (docs/judge-wake-design.md §5), as nearly all of it says
+ * what others submitted.
+ */
 export async function judgeRecords(
   env: ApiBindings,
   activityId: string,
   authorId: string,
 ) {
-  return recordsOf(env, await ownedCode(env, activityId, authorId));
+  const activity = await ownedCode(env, activityId, authorId);
+  if (await sealedNow(env, activity))
+    throw new ActivityError(
+      409,
+      "JUDGE_SEALED",
+      "这个红包封票，结束以后才能下载判定记录。",
+    );
+  return recordsOf(env, activity);
 }

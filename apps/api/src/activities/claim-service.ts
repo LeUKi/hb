@@ -17,6 +17,7 @@ import {
 } from "../db/schema";
 import type { ApiBindings } from "../env";
 import { judgedResult } from "../judge/ledger";
+import { judgedInSealed } from "../judge/sealed";
 import type { JudgeHooks } from "../judge/session";
 import { paymentBusinessNo } from "../payments/business-no";
 import { assertMerchantFunded } from "../payments/funds-stop";
@@ -359,7 +360,12 @@ export async function admitClaim(
   }
   await assertMerchantFunded(env, activity);
   // 领取范围: someone outside never reaches the 口令 or its cooldown.
-  checkInScope(activity, read.viewer);
+  try {
+    checkInScope(activity, read.viewer);
+  } catch (error) {
+    // Judged already in a 封票红包, they stay in (docs/judge-wake-design.md §5).
+    if (!(await judgedInSealed(env, activity, userId))) throw error;
+  }
   checkAttempt(read.attempt, "activity", continuation);
   return { activity, testPermission, realActivityPermitted };
 }

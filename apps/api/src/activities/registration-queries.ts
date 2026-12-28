@@ -24,6 +24,7 @@ import {
 } from "../db/schema";
 import type { ApiBindings } from "../env";
 import { ownStanding } from "../judge/ledger";
+import { judgedInSealed } from "../judge/sealed";
 import { currentPaymentSql } from "../payments/current";
 import { paymentLine } from "../payments/line";
 import { activityPointsOf } from "../points/funding";
@@ -290,7 +291,11 @@ export async function getCurrentParticipationForActivity(
       : null,
     ...(standing ? { standing } : {}),
     ...(waiting && !claim ? { waiting: { submissionId: waiting } } : {}),
-    ...(viewerBlocked(activity, viewer) ? { blocked: true as const } : {}),
+    // Judged already in a 封票红包, they stay in (docs/judge-wake-design.md §5).
+    ...(viewerBlocked(activity, viewer) &&
+    !(await judgedInSealed(env, activity, userId))
+      ? { blocked: true as const }
+      : {}),
   };
 }
 

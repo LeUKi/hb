@@ -59,6 +59,7 @@ import {
   withdrawMyJudgeVersion,
 } from "./judges";
 import { myJudgmentCursor, myJudgments } from "./mine";
+import { judgedPeople, readPeopleCursor } from "./people";
 import {
   judgePeople,
   judgePerson,
@@ -428,6 +429,31 @@ export const judgeRoutes = new Hono<ApiContext>()
           c.env,
           c.req.param("id"),
           c.req.valid("query").cursor,
+        ),
+      ),
+  )
+  // hb.people() (docs/judge-wake-design.md §6): the same people, the first
+  // judged first, 500 at a time.
+  .get(
+    "/activities/:id/people",
+    validator("query", (value) => {
+      const { after } = value;
+      const read =
+        after === undefined || typeof after === "string"
+          ? readPeopleCursor(after)
+          : null;
+      if (read === null)
+        throw new ActivityValidationError([
+          { path: "after", message: "分页位置无效" },
+        ]);
+      return { after: read };
+    }),
+    async (c) =>
+      c.json(
+        await judgedPeople(
+          c.env,
+          c.req.param("id"),
+          c.req.valid("query").after,
         ),
       ),
   )

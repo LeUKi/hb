@@ -90,7 +90,9 @@ function EndEarly({
             <p className="text-sm text-ink-2">
               {activity.judgePaused
                 ? "暂停后只能提前结束，或者等到截止时间。"
-                : "一旦有人领取或报名，就只能等它领完或到时间。"}
+                : activity.judgeSealed
+                  ? "这个红包封票：一旦有别人提交过，就只能等它领完或到时间。"
+                  : "一旦有人领取或报名，就只能等它领完或到时间。"}
             </p>
             <Button
               variant="danger"
@@ -215,13 +217,18 @@ function EditPage({
     archived: activity.status === "archived",
     scheduled,
   });
-  // Nobody in yet (production's rule): ending early takes nothing away.
+  // Nobody in yet (production's rule): ending early takes nothing away. A
+  // 封票 one not once another submitted (docs/judge-wake-design.md §5).
   const canEnd =
     !draft &&
     !view.endReason &&
+    !activity.judgeSealed?.held &&
     ((activity.claimedCount === 0 &&
       (activity.draw?.registeredCount ?? 0) === 0) ||
       activity.judgePaused === true);
+  const check = activity.judgeSealed
+    ? "领取前人机验证（封票，只能关掉）"
+    : "领取前人机验证";
   // Stays on the page after ending, to say so (and to hold focus).
   return (
     <Page>
@@ -241,10 +248,10 @@ function EditPage({
                     ? "开放前什么都能改；拿到链接的人能看到，还不能领。"
                     : `开放后还能改标题、关联帖子、加入红包广场、说明、数量展示${
                         converts
-                          ? "、领取前人机验证和对方没有 Credit 账户时改发到🐟额（只能打开）"
+                          ? `、${check}和对方没有 Credit 账户时改发到🐟额（只能打开）`
                           : raises
-                            ? "、领取前人机验证和允许加注"
-                            : "和领取前人机验证"
+                            ? `、${check}和允许加注`
+                            : `和${check}`
                       }${
                         activity.status !== "active"
                           ? ""

@@ -162,7 +162,9 @@ describe("判定记录", () => {
       items.map((item) =>
         item.kind === "judged"
           ? `${who(item.user.id)}#${item.attempt} ${item.input} ${item.claimed ? item.amount : "-"} ${item.message ?? ""}`
-          : `${who(item.user.id)} 出错 ${item.kind === "failed" ? item.failure : ""}`,
+          : item.kind === "failed"
+            ? `${who(item.user.id)} 出错 ${item.failure}`
+            : item.kind,
       ),
     ).toEqual([
       "乙#1 no 2 - 不对",
@@ -289,7 +291,7 @@ describe("判定记录", () => {
   const said = (row: JudgeRecordList["items"][number]) =>
     row.kind === "failed"
       ? "出错"
-      : `${row.kind === "moved" ? "别人" : row.input.split(" ")[0]} ${row.moved?.added} → ${row.moved?.pending}${row.moved?.settled ? " 结算" : ""}`;
+      : `${row.kind === "moved" ? "别人" : row.kind === "wake" ? "到点" : row.input?.split(" ")[0]} ${row.moved?.added} → ${row.moved?.pending}${row.moved?.settled ? " 结算" : ""}`;
 
   it("on protocol 5 filters by what was added, taken off and settled — by the one judged or for anyone — and tells whom else each one moved", async () => {
     const opened = await table();

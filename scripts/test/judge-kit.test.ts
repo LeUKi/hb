@@ -2023,6 +2023,14 @@ export async function judge({ user }) {
         ],
         next: null,
       });
+      // hb.people(): those judged only, not who was turned away.
+      expect(await (await fetch(`${page.hostUrl}/api/people`)).json()).toEqual([
+        {
+          id: expect.any(Number),
+          name: "小明",
+          avatar: expect.stringMatching(/^data:image/),
+        },
+      ]);
       // hb.me()'s 待结算 and hb.myView(), as the site gives them.
       expect(
         await (

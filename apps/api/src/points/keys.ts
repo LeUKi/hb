@@ -11,6 +11,7 @@ import { maskKey } from "./protocol";
 import {
   closeEndedDraws,
   endOpenStatements,
+  keepSealedOpen,
   type PointsSystemRow,
   pointsError,
   requireSystem,
@@ -204,6 +205,7 @@ export async function removeKey(
 ) {
   const existing = await readKey(env, systemId, userId);
   if (!existing) return { removed: false };
+  await keepSealedOpen(env, systemId, userId);
   const now = Date.now();
   await env.DB.batch([
     env.DB.prepare(

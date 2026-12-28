@@ -18,6 +18,7 @@ import {
   type JudgeChallengerList,
   type JudgeCheck,
   type JudgeParam,
+  type JudgePeoplePage,
   type JudgeVersions,
   type ManagedActivity,
   type MyJudgment,
@@ -453,6 +454,7 @@ async function mockSenderReads(
     draft,
     passed = !draft,
     judgeKeys,
+    more,
     failures = {
       items: [],
       failuresInRow: 0,
@@ -465,6 +467,8 @@ async function mockSenderReads(
     passed?: boolean;
     /** 密钥 kept (judge-key §3): their keys. */
     judgeKeys?: string[];
+    /** The rest of it as it stands. */
+    more?: Partial<ManagedActivity>;
     failures?: CodeFailureList;
   } = {},
 ) {
@@ -512,6 +516,7 @@ async function mockSenderReads(
           : {}),
       },
     },
+    ...more,
   };
   await page.route(`**/api/me/activities/${id}**`, (route) => {
     const rest = new URL(route.request().url()).pathname.slice(
@@ -1275,6 +1280,36 @@ test.describe("代码判定红包", () => {
       "20",
     ]);
     await expect(dialog.getByText("答案-1", { exact: true })).toBeVisible();
+  });
+
+  test("封票（judge-wake §5）：红包页说一次连红包作者也看不到，指令框的提交规则和我的记录跟着改；结束后都照旧", async ({
+    page,
+  }) => {
+    await mockSession(page, viewer);
+    const state = await mockCodeHongbao(page, rejected(2));
+    state.judge = { ...state.judge, protocol: 5, sealed: true };
+    await mockLive(page);
+    await openApp(page, path);
+    const said = page.getByText(
+      "封票：红包结束前，连红包作者也看不到大家提交了什么。",
+    );
+    await expect(said).toHaveCount(1);
+    await expect(said).toBeVisible();
+    const mine = page.locator("[data-hb-part=my-judgments]");
+    await expect(mine.getByText("结束前只有你看得到")).toBeVisible();
+    await seal(page).click();
+    await expect(
+      page.locator("search").getByRole("button", { name: "提交规则" }),
+    ).toHaveAccessibleDescription(
+      "原样提交：区分大小写，符号都算，首尾空格会去掉。这个红包封票：结束前，你提交了什么、判定器怎么回复，连红包作者也看不到。",
+    );
+    await page.keyboard.press("Escape");
+
+    state.activity = { ...state.activity, status: "ended" };
+    state.judge = { ...state.judge, code: judgeCode, seed };
+    await openApp(page, path);
+    await expect(mine.getByText("你和红包作者看得到")).toBeVisible();
+    await expect(said).toHaveCount(0);
   });
 
   test("用别人的判定器（judge-square §20）：判定器作者写了公告、标为过时，红包作者在自己的红包页上看到，领的人看不到", async ({
@@ -3762,6 +3797,44 @@ test.describe("发红包 · 代码判定", () => {
     await expect(dialog.getByRole("textbox")).toContainText("export function");
   });
 
+  test("编辑页（开放后，封票，judge-wake §5）：有别人提交过就没有提前结束；没打开的人机验证不能再打开；黑名单不影响提交过的人", async ({
+    page,
+  }) => {
+    await mockSession(page, author);
+    await mockCodeHongbao(page);
+    await mockNoMerchant(page);
+    await mockSenderReads(page, {
+      more: { claimedCount: 0, judgeSealed: { held: true } },
+    });
+    await openApp(page, `${path}/📝`);
+    await page.getByRole("button", { name: /更多设置/ }).click();
+    const sheet = page.getByRole("dialog", { name: "更多设置" });
+    const check = sheet.getByRole("switch", { name: "领取前人机验证" });
+    await expect(check).toBeDisabled();
+    await expect(check).toHaveAccessibleDescription(
+      "领取前要先通过人机验证，挡住抢红包的脚本。这个判定器封票，开放后只能关掉，不能再打开。",
+    );
+    await expect(
+      sheet.getByText(
+        "保存后马上生效。这个红包封票，已经提交过的人不受影响，还能继续提交。",
+      ),
+    ).toBeVisible();
+    await sheet.getByRole("button", { name: "完成" }).click();
+    await expect(page.getByRole("button", { name: "提前结束" })).toHaveCount(0);
+
+    // Nobody else in yet: it may still end, and says until when.
+    await mockSenderReads(page, {
+      more: { claimedCount: 0, judgeSealed: { held: false } },
+    });
+    await openApp(page, `${path}/📝`);
+    await expect(page.getByRole("button", { name: "提前结束" })).toBeVisible();
+    await expect(
+      page.getByText(
+        "这个红包封票：一旦有别人提交过，就只能等它领完或到时间。",
+      ),
+    ).toBeVisible();
+  });
+
   test("编辑页（开放后）：判定器卡锁住，只能展开代码，写开放后不能再换", async ({
     page,
   }) => {
@@ -4380,6 +4453,7 @@ test.describe("附带网页 SDK（judge-page §3、§11.8）", () => {
     view(): Promise<unknown>;
     on(kind: string, listener: (value: unknown) => void): () => void;
     submit(input: string): Promise<Record<string, unknown>>;
+    people(): Promise<unknown>;
     mine(next?: string | null): Promise<unknown>;
     identity(options?: { nonce?: string }): Promise<unknown>;
     me(): Promise<unknown>;
@@ -4876,6 +4950,39 @@ test.describe("附带网页 SDK（judge-page §3、§11.8）", () => {
     await expect(page.getByRole("dialog", { name: "登录" })).toBeVisible();
     await expect(allowDialog(page)).toBeHidden();
     expect(state.submissions).toEqual([]);
+  });
+
+  test("hb.people()（judge-wake §6）：没登录也有，按第一次被判定的先后，翻完每一页；再调只要后面新来的", async ({
+    page,
+  }) => {
+    await mockGame(page, null);
+    const people = [
+      { id: 1, name: "先来的", avatar: "https://cdn.ldstatic.com/a.png" },
+      { id: 22, name: "第二位", avatar: null },
+      { id: 333, name: "第三位", avatar: null },
+    ];
+    const asked: (string | null)[] = [];
+    await page.route(`**/api/activities/${id}/people**`, (route) => {
+      const after = new URL(route.request().url()).searchParams.get("after");
+      asked.push(after);
+      const from = Number(after ?? -1) + 1;
+      return route.fulfill({
+        json: {
+          items: people.slice(from, from + 2),
+          cursor: Math.min(from + 2, people.length) - 1,
+          more: from + 2 < people.length,
+        } satisfies JudgePeoplePage,
+      });
+    });
+    await openApp(page, path);
+    const frame = await openGame(page);
+    const read = () =>
+      frame.evaluate(() => (window as unknown as GameWindow).hb.people());
+    expect(await read()).toEqual(people);
+    expect(asked).toEqual([null, "1"]);
+    people.push({ id: 4444, name: "刚来的", avatar: null });
+    expect(await read()).toEqual(people);
+    expect(asked).toEqual([null, "1", "2"]);
   });
 
   test("推送：公开数据变了、来了新动态，网页的 hb.on 一条一条收到，从旧到新", async ({

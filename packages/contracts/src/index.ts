@@ -1183,6 +1183,11 @@ export type ManagedActivity = ActivitySummary & {
   judgePassed?: boolean;
   /** 代码判定: its code failed five times running; it may end early. */
   judgePaused?: true;
+  /**
+   * 封票 and not over (docs/judge-wake-design.md §5). `held`: someone but
+   * its sender was judged and its code runs, so it cannot be ended early.
+   */
+  judgeSealed?: { held: boolean };
   /** 代码判定 on 🐟额: its 判定器 takes 加注 (docs/raise-design.md §10). */
   judgeRaises?: true;
   /** 代码判定 with another's 判定器 (judge-square §15.4): whose, and how it stands. */
@@ -1777,8 +1782,15 @@ export type ActivityPayoutSummary = {
   registered: number | null;
 };
 export type AuthorClaim = Omit<ClaimDetail, "afterClaimInfo" | "judge"> & {
-  /** 代码判定: as the claimant's, with what the code asked when it was pulled in. */
-  judge?: NonNullable<ClaimDetail["judge"]> & { asked?: string };
+  /**
+   * 代码判定: as the claimant's, with what the code asked when it was pulled
+   * in. No input (nor message) while its 红包 is 封票 and has not ended
+   * (docs/judge-wake-design.md §5).
+   */
+  judge?: Omit<NonNullable<ClaimDetail["judge"]>, "input"> & {
+    input?: string;
+    asked?: string;
+  };
   claimant: ActivityAuthor;
   speedTitle?: RecipientSpeedTitle;
   /** Taken with a 个人令牌 (docs/personal-token-design.md §8). */
@@ -1879,6 +1891,8 @@ export type ActivityStatistics = {
   successfulClaims: number;
   registeredParticipants?: number;
   items: AttemptStatisticsRow[];
+  /** 封票 and not over (docs/judge-wake-design.md §5): items wait till then. */
+  sealed?: true;
   validPasswords: {
     password: string;
     successfulClaims: number;

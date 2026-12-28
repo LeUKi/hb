@@ -367,8 +367,10 @@ export async function judgeBatch(
       continue;
     }
     // Checked as they were let in, and here again: a 黑名单 saved while they
-    // waited counts (docs/claim-blocklist-design.md §6).
+    // waited counts (docs/claim-blocklist-design.md §6), but not in a 封票
+    // one for someone judged before (docs/judge-wake-design.md §5).
     if (
+      !(row.sealed && (attemptsOf.get(item.userId) ?? 0) > 0) &&
       viewerBlocked(activity, {
         external_id: account.externalId,
         username: account.username,

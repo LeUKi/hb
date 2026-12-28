@@ -43,6 +43,7 @@ import {
   type SandboxOutcome,
   warmJudge,
 } from "./sandbox";
+import { sealedProblems } from "./sealed";
 import { readJudgeSettings } from "./settings";
 import { textDigest } from "./storage";
 import { overMonthlyLimit, usageStatement } from "./usage";
@@ -399,6 +400,9 @@ async function runChecks(
       const { problems: wrong, ...read } = readDeclarations(described);
       declarations = read;
       declarationProblems.push(...wrong);
+      // 封票 (docs/judge-wake-design.md §5), unless the kit's check said so.
+      if (!wrong.some((problem) => problem.startsWith("meta.sealed")))
+        declarationProblems.push(...sealedProblems(read, network !== null));
       // 密钥 go only to an address it lists (docs/judge-key-design.md), and
       // a `{ param }` names an 地址参数 (docs/judge-address-design.md §3).
       if (!("problems" in declared)) {

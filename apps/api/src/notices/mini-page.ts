@@ -70,16 +70,16 @@ export async function noticeAddOf(
     ask: null,
     practice,
   });
-  /** `usable`: 可用 that would do; `free`: 可用 in all. */
+  /** `usable`: 可用 that would do. */
   const page = async (
     target: MiniPermitFor,
     told: string,
     wanted: number,
-    stands: { kept: number; usable: number; free: number },
+    stands: { kept: number; usable: number },
     enough: string,
     after = "",
   ): Promise<MiniNoticeAdd> => {
-    const { kept, usable, free } = stands;
+    const { kept, usable } = stands;
     const missing = Math.max(0, wanted - kept - usable);
     const count = userId ? await permitCount(env, userId, now) : null;
     const full =
@@ -130,7 +130,7 @@ export async function noticeAddOf(
       { kind: "any" },
       "你等的红包开放、红包广场有新红包、参加的开奖中奖时，社区会私信你，每次用 1 条。",
       wantedOf(asked.n, MINI_PERMIT_MAX),
-      { kept: 0, usable: free, free },
+      { kept: 0, usable: free },
       `够了，${CLOSE}`,
     );
   }
@@ -144,7 +144,7 @@ export async function noticeAddOf(
       { kind: "square" },
       told,
       wanted,
-      { kept: reserved, usable: free, free },
+      { kept: reserved, usable: free },
       reserved >= wanted ? `预留好了，${CLOSE}` : "够了，回红包站就能预留。",
     );
   }
@@ -180,7 +180,7 @@ export async function noticeAddOf(
         { kind: "opening", id: activity.id },
         told,
         1,
-        { kept: 0, usable: fit, free },
+        { kept: 0, usable: fit },
         "够了，回红包站就能预留。",
         free > fit
           ? `你可用的 ${free} 条${fit ? `里有 ${free - fit} 条` : ""}在红包开放前就会过期，这次用不上。`
@@ -228,7 +228,7 @@ export async function noticeAddOf(
       { kind: "draw", id: activity.id },
       told,
       1,
-      { kept: 0, usable: 0, free },
+      { kept: 0, usable: 0 },
       "",
       early
         ? `你已有的 ${early} 条等不到最晚开奖时间就会过期，要再加 1 条。`
@@ -261,7 +261,7 @@ export async function noticeAddOf(
       { kind: "judge", id: activity.id },
       `${each}参加前要先预留 ${need} 条。`,
       need,
-      { kept: reserved, usable: fit, free },
+      { kept: reserved, usable: fit },
       `${reserved >= need ? "预留好了" : "够了"}，回红包站就能提交。`,
       free > fit
         ? `你可用的 ${free} 条${fit ? `里有 ${free - fit} 条` : ""}不到 7 天就会过期，这次用不上。`

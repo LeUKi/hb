@@ -298,6 +298,8 @@ export async function publicJudge(
       ? { paused: true as const }
       : {}),
     ...(judge.stoppedAt !== null ? { stopped: true as const } : {}),
+    // 封票 (docs/judge-wake-design.md §5): said to everyone, over or not.
+    ...(judge.sealed ? { sealed: true as const } : {}),
     ...(code !== undefined ? { code } : {}),
     ...(out ? { seed: out.seed } : {}),
     ...(by ? { judge: by.shown } : {}),

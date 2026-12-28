@@ -298,6 +298,16 @@ export interface HbMyJudgment extends Partial<HbMoved> {
   reply?: string;
 }
 
+/** 参与名单里的一个人（hb.people()），同红包页的“参与”，谁都看得到。 */
+export interface HbPerson {
+  /** LINUX DO 数字 ID，同判定器的 submission.user.id */
+  id: number;
+  /** 昵称 */
+  name: string;
+  /** 头像地址；没有头像时 null */
+  avatar: string | null;
+}
+
 export interface Hb {
   version: 1;
   /** 等红包页接上；不在红包页里打开时报错（error.code 是 not_embedded）。 */
@@ -363,6 +373,12 @@ export interface Hb {
     items: HbMyJudgment[];
     next: string | null;
   } | null>;
+  /**
+   * 所有判定过的人，按第一次被判定的先后，已经在里面的人顺序不会变；看的人没登录
+   * 也有，不是代码判定红包时是 []。选人、画座位用它，不用让判定器把名单写进公开
+   * 数据。有人提交时 hb.on("hongbao") 会收到新的 judged，那时再调一次就有新来的人。
+   */
+  people(): Promise<HbPerson[]>;
 }
 
 declare global {

@@ -542,6 +542,21 @@ export const sendChaptersOf = (
           </>
         ),
       },
+      // source: docs/judge-wake-design.md §5, apps/api/src/judge/sealed.ts
+      {
+        id: "q-sealed",
+        q: "“封票”的判定器有什么不一样？",
+        a: (
+          <>
+            <p>
+              大家出的价、投的票要保密的玩法，判定器会封票：红包结束前，连你也看不到别人提交了什么、判定器怎么回复，判定记录里只有谁、什么时候、动了多少金额。结束后全都看得到，也能下载。
+            </p>
+            <p>
+              为了公平，中途也不能动它：附带网页固定用判定器自带的；有别人提交过以后不能提前结束，判定器连续出错、已暂停领取时才可以；人机验证开放后只能关；中途加进黑名单的人，已经提交过的还能继续。
+            </p>
+          </>
+        ),
+      },
       // source: docs/viewer-stats-design.md §1, §6; docs/redesign/07-pages.md §6–§8; apps/web/src/components/hongbao/sender-links.tsx
       {
         id: "q-stats",
