@@ -6,8 +6,10 @@ import {
 import { useAtom } from "jotai";
 import { ArrowUpRight } from "lucide-react";
 import { type ReactNode, useEffect, useRef } from "react";
+import { focusLost } from "../../lib/focus";
 import { noticeShortAtom } from "../../lib/notice-short";
 import {
+  judgeWatchId,
   useJudgeNotices,
   useOpeningWatch,
   useSetJudgeNotice,
@@ -142,13 +144,18 @@ export function NoticeShortDialog() {
     <ConfirmDialog
       open={short !== null}
       onClose={close}
+      // Set by now, 预留 1 条 has gone from under it: on to what it became.
+      onClosed={() => {
+        if (focusLost())
+          document.getElementById(judgeWatchId)?.focus({ preventScroll: true });
+      }}
       busy={isPending}
       title={`还差 ${formatCount(said.current)} 条微通知`}
       text={
         {
           square: "红包广场有新红包时，社区会私信你，每个新红包用 1\u00a0条。",
           opening: "这个红包开放时，社区会私信你，用 1\u00a0条。",
-          judge: "下次到点时，社区会私信你，用 1\u00a0条。",
+          judge: "下次有给你的消息时，社区会私信你，用 1\u00a0条。",
         }[kind]
       }
       error={isError ? watchWords.failed : null}
