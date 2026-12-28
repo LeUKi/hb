@@ -263,7 +263,7 @@ export const sendChaptersOf = (
           </>
         ),
       },
-      // source: docs/judge-square-design.md §6, §7, §8, §17
+      // source: docs/judge-square-design.md §6, §7, §8, §17; docs/judge-wake-design.md §7.2
       {
         id: "q-use-judge",
         q: "能用别人写的判定器吗？",
@@ -275,6 +275,9 @@ export const sendChaptersOf = (
             </p>
             <p>
               会联网的判定器，选中时会先提醒风险，只在你信任它的作者时用。作者在更新的判定器暂时选不了，作者用新版本开放过红包后就能用。
+            </p>
+            <p>
+              有的判定器让你在作者的网页里填参数，打开前会先问你；网页上方有“改用普通表单”的，也可以不用它。那个网页打不开时，红包先不能开放，可以存草稿。
             </p>
           </>
         ),
