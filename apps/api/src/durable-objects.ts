@@ -2162,6 +2162,12 @@ export class ActivityDO extends DurableObject<ApiBindings> {
   private async runSchedule(id: string) {
     const row = await findActivity(this.env, id);
     if (!row || row.openedAt !== null || row.scheduledOpenAt === null) {
+      // Opened by a run cut short before it got this far: what waits for the
+      // opening hears it from this one.
+      if (row && row.openedAt !== null) {
+        await this.scheduleDraw(id);
+        this.announce(id);
+      }
       await this.ctx.storage.delete("scheduledOpenId");
       return;
     }
@@ -2179,8 +2185,9 @@ export class ActivityDO extends DurableObject<ApiBindings> {
     const outcome = await openScheduled(this.env, id);
     if (outcome.kind === "retry" || outcome.kind === "early")
       return this.syncAlarm(outcome.at);
-    await this.ctx.storage.delete("scheduledOpenId");
     if (outcome.kind === "opened") await this.scheduleDraw(id);
+    // Last: until then this is what brings the next run back here.
+    await this.ctx.storage.delete("scheduledOpenId");
     // Opened, or back to a draft (scheduled-opening §5): pages waiting on
     // its time hear either from here, and do not poll for it.
     if (outcome.kind === "opened" || outcome.kind === "failed")

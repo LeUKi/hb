@@ -17,6 +17,7 @@ import {
   sweepActivityLifecycle,
 } from "../src/activities/lifecycle";
 import { raiseActivity } from "../src/activities/raise-service";
+import { openScheduled } from "../src/activities/schedule";
 import {
   createActivity,
   getManagedActivity,
@@ -171,6 +172,21 @@ async function open(...given: Parameters<typeof draft>) {
   });
   expect(response.status).toBe(200);
   opened.push(saved.id);
+  return saved.id;
+}
+
+/** A draft timed six minutes on, and the clock then moved to its time. */
+async function timed(...given: Parameters<typeof draft>) {
+  const saved = await draft(...given);
+  const at = Math.ceil((Date.now() + 6 * MINUTE) / MINUTE) * MINUTE;
+  const response = await post(
+    author,
+    `/api/me/activities/${saved.id}/schedule`,
+    { version: saved.version, at: new Date(at).toISOString() },
+  );
+  expect(response.status).toBe(200);
+  opened.push(saved.id);
+  ahead = at - Date.now() + 5;
   return saved.id;
 }
 
@@ -338,6 +354,69 @@ describe("opening with a 到点执行", () => {
     ahead += 2 * MINUTE + 1_000;
     expect(await alarm(saved.id)).toBe(true);
     expect((await wakes(saved.id))[0]?.ranAt).not.toBeNull();
+  });
+
+  it("has its alarm set after an opening cut short right after its write", async () => {
+    const id = await timed();
+    expect(await openScheduled(bindings, id)).toEqual({ kind: "opened" });
+    // The runtime's second try of the alarm that opened it.
+    await runInDurableObject(object(id), async (_instance, state) => {
+      expect(await state.storage.get("scheduledOpenId")).toBe(id);
+      await state.storage.put({ activityAlarm: 0, activityTurn: true });
+      await state.storage.setAlarm(Date.now() + MINUTE);
+    });
+    expect(await alarm(id)).toBe(true);
+    const [wake] = await wakes(id);
+    expect(wake).toMatchObject({ n: 1, ranAt: null });
+    expect(await alarmAt(id)).toBe(wake?.dueAt);
+  });
+
+  it("has its alarm set when D1 fails the first read after the opening's write", async () => {
+    const id = await timed();
+    let failed = 0;
+    const DB = new Proxy(env.DB, {
+      get(target, key) {
+        if (key === "prepare")
+          return (sql: string) => {
+            const statement = target.prepare(sql);
+            if (failed > 0 || !/^select .* from "activities"/i.test(sql))
+              return statement;
+            return new Proxy(statement, {
+              get(inner, name) {
+                const value = Reflect.get(inner, name);
+                if (typeof value !== "function") return value;
+                if (name !== "bind") return value.bind(inner);
+                return (...values: unknown[]) => {
+                  const bound = inner.bind(...values);
+                  const raw = bound.raw.bind(bound);
+                  bound.raw = (async (options: never) => {
+                    if (failed === 0 && (await activityRow(id)).openedAt) {
+                      failed += 1;
+                      throw new Error("D1_ERROR: Network connection lost.");
+                    }
+                    return raw(options);
+                  }) as typeof bound.raw;
+                  return bound;
+                };
+              },
+            });
+          };
+        const value = Reflect.get(target, key);
+        return typeof value === "function" ? value.bind(target) : value;
+      },
+    });
+    await within(id, { ...bindings, DB } as ApiBindings);
+    await alarm(id);
+    await within(id, bindings);
+    expect(failed).toBe(1);
+    const [wake] = await wakes(id);
+    expect(wake).toMatchObject({ n: 1, ranAt: null });
+    const next = (await alarmAt(id)) ?? Number.POSITIVE_INFINITY;
+    if (next < (wake?.dueAt ?? 0)) {
+      ahead += Math.max(0, next - Date.now()) + 10;
+      expect(await alarm(id)).toBe(true);
+    }
+    expect(await alarmAt(id)).toBe(wake?.dueAt);
   });
 
   it("notes 封票 from opening on", async () => {
