@@ -408,7 +408,7 @@ describe("its tries", () => {
     expect(each.retried).toEqual([{ id, delay: 60 }]);
   });
 
-  it("wait no gap after a 微通知, which is not a mail", async () => {
+  it("wait no gap for anyone after a 微通知, which is not a mail, only for its own reader", async () => {
     const person = await mailable();
     await env.DB.prepare(
       `INSERT INTO notifications (id,user_id,kind,dedupe_key,subject,body,status,attempts,created_at,updated_at,sent_at,channel)
@@ -431,6 +431,6 @@ describe("its tries", () => {
         }));
       },
     );
-    expect(seen).toEqual({ lastAny: undefined, people: 0 });
+    expect(seen).toEqual({ lastAny: undefined, people: 1 });
   });
 });

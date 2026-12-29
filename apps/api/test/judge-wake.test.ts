@@ -1289,6 +1289,18 @@ describe("the 5-minute sweep (§2.5)", () => {
       { timeout: 10_000 },
     );
   });
+
+  it("sets the lost alarm of one due before the next sweep, so it runs on time", async () => {
+    const id = await open();
+    const due = (await wakes(id))[0]?.dueAt;
+    await runInDurableObject(object(id), async (_instance, state) => {
+      await state.storage.put("activityAlarm", 0);
+      await state.storage.deleteAlarm();
+    });
+    await sweepActivityLifecycle(bindings);
+    expect(await alarmAt(id)).toBe(due);
+    expect((await wakes(id))[0]?.ranAt).toBeNull();
+  });
 });
 
 describe("加注 beside it (§2.7)", () => {
@@ -1315,6 +1327,87 @@ describe("加注 beside it (§2.7)", () => {
       .first<number>("at");
     expect(ran?.ranAt).not.toBeNull();
     expect(raisedAt).toBeGreaterThanOrEqual(ran?.ranAt ?? Infinity);
+  });
+
+  it("in line before its time and not reached by then, goes after it and those in time behind it", async () => {
+    const id = await open({
+      wake: "return { state: { saw: players.length } };",
+    });
+    const [person, raiser] = [await actor(), await actor()];
+    await give(admin, raiser, "10.00");
+    const due = (await wakes(id))[0]?.dueAt ?? 0;
+    // The database's clock goes along with the one here.
+    const DB = new Proxy(env.DB, {
+      get(target, key) {
+        if (key === "prepare")
+          return (sql: string) =>
+            target.prepare(
+              sql.replaceAll(
+                "julianday('now')",
+                `julianday('now','+${(ahead / 1000).toFixed(3)} seconds')`,
+              ),
+            );
+        const value = Reflect.get(target, key);
+        return typeof value === "function" ? value.bind(target) : value;
+      },
+    });
+    await within(id, { ...bindings, DB } as ApiBindings);
+    const said = await runInDurableObject(object(id), async (instance) => {
+      const inside = instance as unknown as {
+        serialize(action: () => Promise<void>): Promise<void>;
+        raiseInLine(id: string, input: unknown): Promise<Response>;
+        claimCode(
+          id: string,
+          userId: string,
+          input: unknown,
+          humanVerified: boolean,
+        ): Promise<Response>;
+        alarm(): Promise<void>;
+      };
+      const soon = () => new Promise((resolve) => setTimeout(resolve, 300));
+      let go: () => void = () => {};
+      const held = inside.serialize(
+        () =>
+          new Promise<void>((resolve) => {
+            go = resolve;
+          }),
+      );
+      const raised = inside.raiseInLine(id, {
+        userId: raiser.id,
+        requestId: crypto.randomUUID(),
+        kind: "amount",
+        amount: "1.00",
+      });
+      await soon();
+      const claimed = inside.claimCode(
+        id,
+        person.id,
+        {
+          submissionId: crypto.randomUUID(),
+          participationMode: "code",
+          input: "几点",
+        },
+        false,
+      );
+      await soon();
+      ahead = 2 * MINUTE + 5;
+      const run = inside.alarm();
+      await soon();
+      go();
+      await Promise.all([held, run]);
+      expect((await raised).status).toBe(200);
+      return ((await (await claimed).json()) as { message?: string }).message;
+    });
+    expect(Number(said)).toBeLessThan(due);
+    const [ran] = await wakes(id);
+    expect(ran).toMatchObject({ judgedBefore: 1 });
+    expect(
+      await env.DB.prepare(
+        "SELECT created_at AS at FROM activity_raises WHERE activity_id = ?",
+      )
+        .bind(id)
+        .first<number>("at"),
+    ).toBeGreaterThanOrEqual(ran?.ranAt ?? Infinity);
   });
 
   it("comes after the last run, and the next run after it, both in the pool a replay counts", async () => {

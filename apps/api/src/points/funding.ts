@@ -64,7 +64,8 @@ export async function stepOf(
 /**
  * At opening (and at a 定时开放's time, and before a 限时开奖's draw):
  * 额度 at least this 红包's pool plus what the sender's other open ones of
- * the system may still pay. Returns the reason it cannot, in words, or null.
+ * the system may still pay. Returns the reason it cannot, in words, or null;
+ * `passing` when the system did not answer: a 定时开放 asks again.
  */
 export async function pointsOpeningProblem(
   env: ApiBindings,
@@ -75,13 +76,13 @@ export async function pointsOpeningProblem(
     config: string;
   },
   options: { pool?: number } = {},
-) {
+): Promise<{ message: string; passing?: boolean } | null> {
   const settings = await readPointsSettings(env);
-  if (!settings.enabled) return "三方积分红包还没开放";
+  if (!settings.enabled) return { message: "三方积分红包还没开放" };
   const system = activity.pointsSystemId
     ? await readSystem(env, activity.pointsSystemId)
     : null;
-  if (system?.status !== "online") return "这个积分现在没有上线";
+  if (system?.status !== "online") return { message: "这个积分现在没有上线" };
   const pool =
     options.pool ??
     ldcTotalMinor(JSON.parse(activity.config) as LdcActivityInput);
@@ -90,16 +91,23 @@ export async function pointsOpeningProblem(
     committedElsewhere(env, activity.authorId, system.id, activity.id),
   ]);
   const unit = unitOfSystem(system);
-  if (balance.kind === "no_key") return `还没填你在 ${system.host} 的密钥`;
+  if (balance.kind === "no_key")
+    return { message: `还没填你在 ${system.host} 的密钥` };
   if (balance.kind === "key_invalid")
-    return `${system.host} 说你的密钥无效，请换一把`;
+    return { message: `${system.host} 说你的密钥无效，请换一把` };
   if (balance.kind === "unreachable")
-    return `暂时连不上 ${system.host}，查不到余额`;
+    return {
+      message: `暂时连不上 ${system.host}，查不到余额`,
+      passing: true,
+    };
   const needed = pool + elsewhere;
   if (balance.available < needed)
-    return elsewhere > 0
-      ? `余额不够：可用 ${formatAmountWithUnit(balance.available, unit)}，这个红包要 ${formatAmountWithUnit(pool, unit)}，你其他开放中的红包还要 ${formatAmountWithUnit(elsewhere, unit)}`
-      : `余额不够：可用 ${formatAmountWithUnit(balance.available, unit)}，这个红包要 ${formatAmountWithUnit(pool, unit)}`;
+    return {
+      message:
+        elsewhere > 0
+          ? `余额不够：可用 ${formatAmountWithUnit(balance.available, unit)}，这个红包要 ${formatAmountWithUnit(pool, unit)}，你其他开放中的红包还要 ${formatAmountWithUnit(elsewhere, unit)}`
+          : `余额不够：可用 ${formatAmountWithUnit(balance.available, unit)}，这个红包要 ${formatAmountWithUnit(pool, unit)}`,
+    };
   return null;
 }
 

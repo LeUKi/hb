@@ -280,6 +280,41 @@ describe("durable draw bulk publication", () => {
     });
   });
 
+  it("tells its winners though the answer to its write was lost", async () => {
+    const { activity, people } = await fixture(3);
+    let lost = false;
+    const DB = new Proxy(env.DB, {
+      get(db, name) {
+        if (name === "batch")
+          return async (statements: D1PreparedStatement[]) => {
+            const results = await db.batch(statements);
+            const state = await db
+              .prepare("SELECT draw_state FROM activities WHERE id=?")
+              .bind(activity.id)
+              .first<string>("draw_state");
+            if (state === "completed" && !lost) {
+              lost = true;
+              throw new Error("D1_ERROR: Network connection lost.");
+            }
+            return results;
+          };
+        const value = Reflect.get(db, name);
+        return typeof value === "function" ? value.bind(db) : value;
+      },
+    });
+    const told = () =>
+      env.DB.prepare(
+        "SELECT COUNT(*) AS n FROM notifications WHERE kind='draw_won' AND user_id IN (SELECT value FROM json_each(?))",
+      )
+        .bind(JSON.stringify(people.map(({ id }) => id)))
+        .first<number>("n");
+    await publishDrawPlan({ ...live, DB } as ApiBindings, activity.id);
+    expect(lost).toBe(true);
+    expect(await told()).toBe(3);
+    await publishDrawPlan(live, activity.id);
+    expect(await told()).toBe(3);
+  });
+
   it("settles admitted participants with intake stopped, then pays only through normal live policy and injected HTTP", async () => {
     const f = await fixture(1);
     const stopped: ApiBindings = {

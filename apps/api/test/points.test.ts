@@ -14,7 +14,7 @@ import {
   accountHistorySummary,
   listParticipations,
 } from "../src/activities/registration-queries";
-import { scheduleActivity } from "../src/activities/schedule";
+import { openScheduled, scheduleActivity } from "../src/activities/schedule";
 import {
   createActivity,
   getManagedActivity,
@@ -1206,6 +1206,26 @@ describe("三方积分红包", () => {
     expect(failedCalls.items.map((call) => call.result)).toContain(
       "no_recipient",
     );
+  });
+
+  it("opens at its time though the system does not answer for a moment", async () => {
+    await online();
+    const saved = await createActivity(bindings, sender.id, {
+      requestId: crypto.randomUUID(),
+      activity: points({ mode: "fixed", totalAmount: "30", count: 3 }),
+    });
+    await scheduleActivity(bindings, saved.id, sender.id, {
+      version: saved.version,
+      at: new Date(Date.now() + 10 * 60_000).toISOString(),
+    });
+    const real = Date.now.bind(Date);
+    vi.spyOn(Date, "now").mockImplementation(() => real() + 11 * 60_000);
+    issuer.down = true;
+    expect(await openScheduled(bindings, saved.id)).toMatchObject({
+      kind: "retry",
+    });
+    issuer.down = false;
+    expect(await openScheduled(bindings, saved.id)).toEqual({ kind: "opened" });
   });
 });
 

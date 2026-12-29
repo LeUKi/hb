@@ -453,8 +453,15 @@ export async function publishDrawPlan(env: ApiBindings, activityId: string) {
       return true;
     } catch (error) {
       const current = await findActivity(env, activityId);
-      if (current?.drawState === "completed" || current?.drawState === "empty")
+      if (
+        current?.drawState === "completed" ||
+        current?.drawState === "empty"
+      ) {
+        // Published, by this run with its answer lost or by another: told
+        // once all the same (its dedupe key).
+        await noticeDrawWon(env, activity, winners);
         return false;
+      }
       const changed = await env.DB.prepare(
         `SELECT COUNT(*) AS count FROM users u JOIN json_each(?) w ON u.id=json_extract(w.value,'$.userId') WHERE u.username!=json_extract(w.value,'$.recipientUsername')`,
       )

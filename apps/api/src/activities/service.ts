@@ -1696,7 +1696,11 @@ export async function openActivity(
     // asks again before its draw.
     const problem = await pointsOpeningProblem(env, row);
     if (problem)
-      throw new ActivityError(409, "POINTS_OPENING_REFUSED", problem);
+      throw new ActivityError(
+        409,
+        problem.passing ? "POINTS_UNREACHABLE" : "POINTS_OPENING_REFUSED",
+        problem.message,
+      );
   } else {
     const merchant = await ownedMerchant(
       env,

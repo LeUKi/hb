@@ -193,6 +193,9 @@ async function lostOpenings(env: ApiBindings) {
   return results.map(({ id }) => id);
 }
 
+/** How often the sweep runs (wrangler.jsonc crons). */
+const SWEEP_MS = 5 * 60_000;
+
 export async function sweepActivityLifecycle(env: ApiBindings) {
   await dropEndedWakes(env);
   let cursor = "";
@@ -204,8 +207,8 @@ export async function sweepActivityLifecycle(env: ApiBindings) {
     // look: the conditions after them are the ones used before and still
     // decide, and every row those conditions pass is a candidate (the 红包
     // running now cover the open cases: past the deadline, ended by its
-    // code, and a 到点执行 whose time has come with its alarm lost,
-    // docs/judge-wake-design.md §2.5). The settling set repeats
+    // code, and a 到点执行 whose time comes before the next sweep, its alarm
+    // lost, docs/judge-wake-design.md §2.5). The settling set repeats
     // activities_unfinished_draw_idx's own terms so that index serves it. D1
     // takes at most five terms in one compound SELECT, so the sets from
     // other tables sit in one subquery. A judgment or 到点执行 that ended a
@@ -228,11 +231,11 @@ export async function sweepActivityLifecycle(env: ApiBindings) {
         OR id IN (SELECT activity_id FROM redemption_submissions WHERE outcome = 'pending' AND purpose = 'claim')
         OR (ended_at IS NULL AND ${endedByCodeSql("activities.id")})
         OR (ended_at IS NULL AND id IN (SELECT w.activity_id FROM judge_wakes w JOIN activity_code c ON c.activity_id = w.activity_id
-          WHERE w.ran_at IS NULL AND w.failure IS NULL AND w.due_at <= ${databaseNow} AND c.paused_at IS NULL AND c.stopped_at IS NULL))
+          WHERE w.ran_at IS NULL AND w.failure IS NULL AND w.due_at <= ${databaseNow} + ?3 AND c.paused_at IS NULL AND c.stopped_at IS NULL))
         OR (ended_at IS NOT NULL AND id IN (SELECT activity_id FROM balance_locks WHERE purpose = 'activity' AND status = 'active'))
         OR (ended_at IS NOT NULL AND id IN (SELECT activity_id FROM activity_code WHERE protocol >= 5 AND settled_at IS NULL)))
       ORDER BY id LIMIT 50`)
-      .bind(cursor, ARCHIVE_DELAY_MS)
+      .bind(cursor, ARCHIVE_DELAY_MS, SWEEP_MS)
       .all<{ id: string }>();
     if (!page.results.length) break;
     processed += await refreshAll(

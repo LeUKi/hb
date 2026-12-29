@@ -86,7 +86,6 @@ const SENDING_MS = 30_000;
 const MAX_DELAY_SECONDS = 43_200;
 /** What a mail went out by: a 微通知 (`mini`) keeps no mail waiting. */
 const MAIL_CHANNELS: MailChannel[] = ["linux_do", "cloudflare"];
-const MAILED = MAIL_CHANNELS.map((channel) => `'${channel}'`).join(",");
 /** A message this early for its notice's next try is taken as in time. */
 const EARLY_MS = 10_000;
 /** Bodies are cleared after this; rows stay for their keys. */
@@ -659,8 +658,9 @@ export async function handleNoticeBatch(
     // did: the gap holds from one batch to the next as well.
     const [last, lastAny] = await Promise.all([
       env.DB.prepare(
-        `SELECT user_id, MAX(sent_at) AS at FROM notifications
-         WHERE user_id IN (SELECT value FROM json_each(?)) AND status='sent' AND channel IN (${MAILED}) GROUP BY user_id`,
+        // By their own rows: left to choose, SQLite walks every sent one.
+        `SELECT user_id, MAX(sent_at) AS at FROM notifications INDEXED BY notifications_user_created_idx
+         WHERE user_id IN (SELECT value FROM json_each(?)) AND status='sent' GROUP BY user_id`,
       )
         .bind(JSON.stringify([...new Set(mails.map((mail) => mail.userId))]))
         .all<{ user_id: string; at: number }>()

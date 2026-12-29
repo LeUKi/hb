@@ -1712,14 +1712,15 @@ export class ActivityDO extends DurableObject<ApiBindings> {
     const parsed = raiseInputSchema.safeParse(fields);
     if (!parsed.success || typeof userId !== "string")
       throw new ActivityError(400, "INVALID_REQUEST", "加注请求无效");
-    return this.afterOwn(this.raisers, userId, async () => {
-      // One that comes after a 到点执行's time goes after it: written before,
-      // those judged after it and before that would be past the time too.
-      // The 到点执行 cannot run: the 加注 does not wait for it.
-      const wake = await this.wakeDue(id).catch(() => null);
-      if (wake && wake.dueAt <= Date.now())
-        await this.wakeNow(id).catch(() => {});
-      return this.serialize(async () => {
+    const raised = (waits: boolean) =>
+      this.serialize(async () => {
+        // One whose turn comes after a 到点执行's time goes after it: written
+        // before, those who came in time and wait behind it would be judged
+        // as past the time (docs/judge-wake-design.md §2.2).
+        if (waits) {
+          const wake = await this.wakeDue(id).catch(() => null);
+          if (wake && wake.dueAt <= Date.now()) return null;
+        }
         const { raise, added, authorId } = await raiseActivity(
           this.env,
           id,
@@ -1738,6 +1739,12 @@ export class ActivityDO extends DurableObject<ApiBindings> {
           { headers: { "Cache-Control": "no-store" } },
         );
       });
+    return this.afterOwn(this.raisers, userId, async () => {
+      const response = await raised(true);
+      if (response) return response;
+      // It cannot run: the 加注 does not wait for it.
+      await this.wakeNow(id).catch(() => {});
+      return (await raised(false)) as Response;
     });
   }
 

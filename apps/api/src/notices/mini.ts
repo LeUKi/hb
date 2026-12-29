@@ -874,7 +874,7 @@ async function takePermit(
      UPDATE mini_permits SET state=took.state,reserved_for=took.label,notice_id=?8,updated_at=?9
      FROM (SELECT COALESCE(soon_id,fit_id) AS id, 'sending' AS state, fit_label AS label FROM fit LEFT JOIN soon
        UNION ALL SELECT fit_id, 'ready', soon_label FROM fit JOIN soon) AS took
-     WHERE mini_permits.id=took.id
+     WHERE mini_permits.id=took.id AND mini_permits.user_id=?1 AND mini_permits.state='ready'
      RETURNING ${PERMIT},mini_permits.state`,
   )
     .bind(

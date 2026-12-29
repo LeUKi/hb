@@ -513,9 +513,9 @@ export function wake({ state: { round }, now, hongbao, players }, tools) {
   const answer = tools.random.pick(["大", "小"]);
   const won = players.filter((one) => one.state?.round === round && one.state.pick === answer);
   const share = won.length > 0 ? Math.floor(hongbao.unclaimed / 2 / won.length) : 0;
-  const at = now + LENGTH;
-  // 网站停过机，剩下的时间可能不够再来一轮：截止前 1 分钟以后的到点执行不会来
-  const last = round === 3 || at > hongbao.endsAt - 60_000;
+  // 网站停过机，剩下的时间可能不够：到点执行最晚在截止前 1 分钟，下一轮短一点；不足 1 分钟就不开了
+  const at = Math.min(now + LENGTH, hongbao.endsAt - 60_000);
+  const last = round === 3 || at < now + 60_000;
   const then = last ? "红包结束了" : `第 ${round + 1} 轮 ${clock(at)} 前押大还是押小`;
   // 最多 500 项：样例里在 judge() 数着人数，满了不收新人。
   const others = players.map((one) => ({
