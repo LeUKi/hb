@@ -330,6 +330,13 @@ describe("opening with a 到点执行", () => {
     expect(await wakes(none)).toEqual([]);
     expect(await alarmAt(none)).toBeNull();
     expect((await publicJudge(none))?.wakeAt).toBeUndefined();
+    // With no time to come nobody is asked for any 微通知; what setup()
+    // wrote is kept as it wrote it.
+    const quiet = await open({ setup: "notices: 2" });
+    expect(await code(quiet)).toMatchObject({ notices: 0 });
+    expect(
+      (await judgeRecords(bindings, quiet, author.id)).setup,
+    ).toMatchObject({ notices: 2 });
   });
 
   it("counts from the real opening of one opened by its time, its alarm going on to it", async () => {

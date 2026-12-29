@@ -167,7 +167,7 @@ export type HbFillReason =
   | "already_claimed"
   /** 不在领取范围，或在黑名单里（hb.submit() 会带 message，先显示它） */
   | "not_in_scope"
-  /** 指令框正在提交，等有了结果再填 */
+  /** 指令框正在提交，等有了结果再填；或者刚被关掉，等一会儿再填 */
   | "busy"
   /** 超过 200 字或有换行，message 是原因 */
   | "invalid_input"
@@ -271,7 +271,7 @@ export type HbIdentityResult =
 export type HbShareReason =
   /** 看的人不在这个红包页上（网页还开着，但没在显示） */
   | "away"
-  /** 红包页上已经开着一个窗口（分享窗口、名单这类），等它关了再分享 */
+  /** 红包页上已经开着一个窗口（分享窗口、名单这类），或者刚被关掉，等一会儿再分享 */
   | "busy"
   /** text 不合规则（SDK 先查过，只有绕过 SDK 发的才会走到这里） */
   | "bad_text";

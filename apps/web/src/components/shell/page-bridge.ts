@@ -22,7 +22,7 @@ import {
 import { useCachedQueryData } from "../../lib/cached-query";
 import { liveJudgedAtom } from "../../lib/live-state";
 import { openOverlay } from "../../lib/overlay";
-import { PageQuiet } from "../../lib/page-asks";
+import { PageQuiet, sentSince } from "../../lib/page-asks";
 import { pageStanding } from "../../lib/page-standing";
 import {
   notFilled,
@@ -392,12 +392,17 @@ export function usePageBridge(
   const covered = useLocation({
     select: ({ state }) => Boolean(state.panel || state.omnibox),
   });
-  const over = useRef({ covered, asked: false, quiet: new PageQuiet() });
+  const over = useRef({
+    covered,
+    /** When it last asked for something, still open; null: it did not. */
+    asked: null as number | null,
+    quiet: new PageQuiet(),
+  });
   const looked = useRef((covered: boolean) => {
     const at = over.current;
-    if (at.covered && !covered && at.asked) {
-      at.asked = false;
-      at.quiet.hush();
+    if (at.covered && !covered && at.asked !== null) {
+      at.quiet.hush(sentSince(at.asked));
+      at.asked = null;
     }
     at.covered = covered;
     return covered;
@@ -429,7 +434,7 @@ export function usePageBridge(
         const { panel, omnibox } = state.router.state.location.state;
         if (looked.current(Boolean(panel || omnibox))) return false;
         const may = over.current.quiet.allows();
-        if (may) over.current.asked = true;
+        if (may) over.current.asked = Date.now();
         return may;
       };
       // hb.form(): beside a 红包 no params are filled (params-page-bridge.ts

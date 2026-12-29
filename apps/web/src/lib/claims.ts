@@ -25,6 +25,7 @@ import {
 } from "./auth";
 import { rereadJudgments } from "./judge";
 import { liveActivityAtom } from "./live-state";
+import { noteSent } from "./page-asks";
 import {
   canSkipDrawRefresh,
   claimDetailKey,
@@ -364,21 +365,24 @@ export function useClaimReward(userId: string, csrfToken: string) {
     // 震动反馈: the claim flow feels its own result.
     meta: { haptics: false },
     gcTime: 0,
-    onMutate: async ({ input }: { id: string; input: ClaimActivityInput }) => ({
-      identity: account.captureIdentity(),
-      ticket:
-        // 口令 only: what a 代码判定 claimant types is not a 口令 to keep.
-        activityToolsEnabled &&
-        input.participationMode !== "direct" &&
-        input.participationMode !== "code"
-          ? await beginAttempt(
-              userId,
-              input.password,
-              input.submissionId,
-              input.discoveryId,
-            )
-          : null,
-    }),
+    onMutate: async ({ input }: { id: string; input: ClaimActivityInput }) => {
+      noteSent();
+      return {
+        identity: account.captureIdentity(),
+        ticket:
+          // 口令 only: what a 代码判定 claimant types is not a 口令 to keep.
+          activityToolsEnabled &&
+          input.participationMode !== "direct" &&
+          input.participationMode !== "code"
+            ? await beginAttempt(
+                userId,
+                input.password,
+                input.submissionId,
+                input.discoveryId,
+              )
+            : null,
+      };
+    },
     mutationFn: async ({
       id,
       input,

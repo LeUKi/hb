@@ -350,6 +350,28 @@ describe("定时开放: its time", () => {
     expect(row?.schedule_failure).not.toMatch(/草稿/);
   });
 
+  it("goes back to a draft when nobody opened it for hours", async () => {
+    await give(admin, author, "5.00");
+    const saved = await draft(fish());
+    await scheduleActivity(bindings, saved.id, author.id, {
+      version: saved.version,
+      at: inMinutes(60),
+    });
+    await due(saved.id, 3 * 60 * minute + 1_000);
+    expect(await openScheduled(bindings, saved.id)).toEqual({ kind: "failed" });
+    const own = await request(`/api/me/activities/${saved.id}`, author);
+    expect(await own.json()).toMatchObject({
+      activity: {
+        status: "draft",
+        scheduleFailure: { reason: "网站出了问题，错过了开放时间" },
+      },
+    });
+    expect(await readAccount(bindings, author.id)).toMatchObject({
+      availableMinor: 500,
+      unclaimedMinor: 0,
+    });
+  });
+
   it("is opened by its Durable Object's alarm", async () => {
     const saved = await draft();
     const timed = await request(
@@ -542,6 +564,67 @@ describe("定时开放: its time", () => {
       { submissionId: crypto.randomUUID(), password: "定时口令2026" },
     );
     expect(await claimed.json()).toMatchObject({ result: "claimed" });
+  });
+
+  /** Its openings tried from now on, by the alarm or a claim. */
+  const tries = (id: string) =>
+    runInDurableObject(
+      env.ACTIVITY_DO.get(env.ACTIVITY_DO.idFromName(id)),
+      (instance) =>
+        vi.spyOn(
+          instance as unknown as { runSchedule(id: string): Promise<void> },
+          "runSchedule",
+        ),
+    );
+  const claims = async (id: string, count: number) =>
+    Promise.all(
+      (await Promise.all(Array.from({ length: count }, () => actor()))).map(
+        async (user) =>
+          (
+            await request(`/api/activities/${id}/claim`, user, "POST", {
+              submissionId: crypto.randomUUID(),
+              password: "定时口令2026",
+            })
+          ).json(),
+      ),
+    );
+
+  it("opens once for claims that come together", async () => {
+    const saved = await draft();
+    await scheduleActivity(bindings, saved.id, author.id, {
+      version: saved.version,
+      at: inMinutes(60),
+    });
+    await due(saved.id);
+    const tried = await tries(saved.id);
+    const answers = await claims(saved.id, 5);
+    expect(tried).toHaveBeenCalledTimes(1);
+    expect(
+      answers.filter(
+        (answer) => (answer as { result: string }).result === "claimed",
+      ),
+    ).toHaveLength(2);
+  });
+
+  it("is not tried again by each claim while it waits to be", async () => {
+    const sender = await actor();
+    const real = await createMerchant(bindings, sender.id, {
+      requestId: crypto.randomUUID(),
+      clientId: `scheduled_real_${crypto.randomUUID().replaceAll("-", "")}`,
+      label: "定时真实商户",
+      secret: "virtual-only-secret",
+      mode: "real",
+    });
+    const saved = await createActivity(bindings, sender.id, {
+      requestId: crypto.randomUUID(),
+      activity: input({ merchantId: real.id }),
+    });
+    await due(saved.id);
+    const tried = await tries(saved.id);
+    for (const count of [3, 2])
+      for (const answer of await claims(saved.id, count))
+        expect(answer).toMatchObject({ result: "draft" });
+    expect(tried).toHaveBeenCalledTimes(1);
   });
 });
 

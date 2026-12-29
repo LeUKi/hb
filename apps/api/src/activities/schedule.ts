@@ -71,6 +71,11 @@ const LEAD_GRACE_MS = 60_000;
  * failing us or a 三方积分 system not answering: tried until then (§5).
  */
 export const SCHEDULE_RETRY_MS = 10 * 60_000;
+/**
+ * Its alarm lost, it opens late rather than not (lifecycle.ts); by more than
+ * this, its sender has long gone another way: back to a draft (§4).
+ */
+const SCHEDULE_LATE_MS = 3 * 3_600_000;
 /** The merchant's credential is checked this long before its time (§3). */
 export const SCHEDULE_PRECHECK_MS = 5 * 60_000;
 /** Reasons that pass by themselves: tried again within the window. */
@@ -300,6 +305,10 @@ export async function openScheduled(
   const now = Date.now();
   if (row.scheduledOpenAt > now)
     return { kind: "early", at: row.scheduledOpenAt };
+  if (now > row.scheduledOpenAt + SCHEDULE_LATE_MS) {
+    await failSchedule(env, row, "网站出了问题，错过了开放时间");
+    return { kind: "failed" };
+  }
   const window = now < row.scheduledOpenAt + SCHEDULE_RETRY_MS;
   try {
     const check = await prepareActivityOpening(env, id, row.authorId);

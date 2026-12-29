@@ -592,9 +592,12 @@ export function HongbaoForm({
   });
   // Its amounts too: they count the unit's 最小单位, so what is typed is
   // read again in the unit picked, and the number shown stays.
+  // Not while its 三方积分 is not in the list: still being read, or paused
+  // since it was picked, when LDC only stands in for it.
   const paramsUnit = useRef<AmountUnit | null>(null);
+  const unitKnown = form.funding !== "points" || formPoints !== undefined;
   useEffect(() => {
-    if (formUnit.unit === "…") return;
+    if (!unitKnown) return;
     const before = paramsUnit.current;
     paramsUnit.current = formUnit;
     if (!before || before.step === formUnit.step || fixed || !declarations)

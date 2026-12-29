@@ -2434,6 +2434,17 @@ export const wake = ({ players }) => ({
     expect(none.lines).toContain(
       "  小明没有预留的微通知，不发，只在红包页上看得到：醒了",
     );
+    // Asks for some with no time to come: online nobody is asked for any.
+    const never = await run(simulateCommand, {
+      dir: kit({
+        "judge.js": `export const setup = () => ({ notices: 2 });
+export const judge = () => ({});
+export const wake = () => ({});`,
+        "simulate.json": { submissions: [{ who: "小明", input: "a" }] },
+      }),
+    });
+    expect(never.exitCode).toBe(0);
+    expect(never.lines.join("\n")).not.toContain("预留");
     // Out at the first of two: what is left of theirs is good for anything.
     const out = await run(simulateCommand, {
       dir: kit({

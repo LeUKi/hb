@@ -100,7 +100,7 @@ import {
   tellOpened,
   updateActivity,
 } from "./activities/service";
-import { findActivity } from "./activities/storage";
+import { type ActivityRow, findActivity } from "./activities/storage";
 import {
   publicViewerStats,
   type ViewerMinute,
@@ -345,6 +345,13 @@ type Allocated =
   | BatchAllocation
   | "cancelled"
   | { written: string; answered: Promise<Map<string, ClaimAnswer> | null> };
+
+/** A draft whose time to open has come (docs/scheduled-opening-design.md §4). */
+const openingDue = (row: ActivityRow | undefined) =>
+  row !== undefined &&
+  row.openedAt === null &&
+  row.scheduledOpenAt !== null &&
+  row.scheduledOpenAt <= Date.now();
 
 export class ActivityDO extends DurableObject<ApiBindings> {
   private mutationTail: Promise<void> = Promise.resolve();
@@ -1359,13 +1366,8 @@ export class ActivityDO extends DurableObject<ApiBindings> {
     try {
       // Its time has come and the alarm is not in yet: opened now, so the
       // first to try is not told it is not open (§4).
-      const due = await findActivity(this.env, id);
-      if (
-        due?.openedAt === null &&
-        due.scheduledOpenAt !== null &&
-        due.scheduledOpenAt <= Date.now()
-      )
-        await this.serialize(() => this.runSchedule(id));
+      if (openingDue(await findActivity(this.env, id)))
+        await this.serialize(() => this.openDue(id));
       const admitted = await admitCodeClaim(
         this.env,
         id,
@@ -1849,13 +1851,7 @@ export class ActivityDO extends DurableObject<ApiBindings> {
         if (await claimDecided(this.env, id, userId)) return null;
         // Its time has come and the alarm is not in yet: opened now, so
         // the first to try is not told it is not open (§4).
-        const due = await findActivity(this.env, id);
-        if (
-          due?.openedAt === null &&
-          due.scheduledOpenAt !== null &&
-          due.scheduledOpenAt <= Date.now()
-        )
-          await this.runSchedule(id);
+        await this.openDue(id);
         return { response: await answer() };
       } catch (error) {
         return { error };
@@ -2173,6 +2169,21 @@ export class ActivityDO extends DurableObject<ApiBindings> {
     await this.syncAlarm(precheck ? at - SCHEDULE_PRECHECK_MS : at);
   }
 
+  /** No sooner than this is an opening that did not come off tried again. */
+  private openAgainAt = 0;
+
+  /**
+   * A submission came at its time, before the alarm: opened now. Not by
+   * each of those behind it, nor again while it waits to be tried again:
+   * a try may take seconds, and they all wait in this line. Run inside
+   * `serialize`.
+   */
+  private async openDue(id: string) {
+    if (Date.now() < this.openAgainAt) return;
+    if (openingDue(await findActivity(this.env, id)))
+      await this.runSchedule(id);
+  }
+
   /**
    * A timed draft's moment: its credential checked a few minutes before,
    * then opened; a pause tried again, anything else ends its timing (§5).
@@ -2205,6 +2216,7 @@ export class ActivityDO extends DurableObject<ApiBindings> {
       return this.syncAlarm(row.scheduledOpenAt);
     }
     const outcome = await openScheduled(this.env, id);
+    this.openAgainAt = outcome.kind === "retry" ? outcome.at : 0;
     if (outcome.kind === "retry" || outcome.kind === "early")
       return this.syncAlarm(outcome.at);
     if (outcome.kind === "opened") await this.scheduleDraw(id);

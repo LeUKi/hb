@@ -59,6 +59,7 @@ import {
 const RAISE = 1000;
 
 import {
+  asked,
   NO_WAKE,
   openNotices,
   openWith,
@@ -486,7 +487,7 @@ async function openGame({ sandbox, plan, params, hostUrl, cooldown, print }) {
     // hb.submit() never asks.
     const reserved = scenario.ended
       ? 0
-      : notices.join(user.id, scenario.notices);
+      : notices.join(user.id, asked(scenario));
     const judged = await judgeNext(
       scenario,
       // 链接参数: the ?p= of their 红包 page, as the site passes it on.

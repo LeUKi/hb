@@ -314,14 +314,14 @@ export async function openingSetup(
   const first = wakes
     ? wakeTime(read.wakeAt, { now, endsAt: input.deadline, n: 1 })
     : null;
-  // With no time to come, none is ever sent: nobody is asked for any.
-  const notices = first ? read.notices : null;
+  const notices = wakes ? read.notices : null;
   const record = {
     at: now,
     title: activity.title,
     ...(read.state.keep ? {} : { state: read.state.value }),
     ...(read.view.keep ? {} : { view: read.view.value }),
-    // As written: when it runs is the row's, wakeTime's work.
+    // As written, for a replay to compare: when it runs and how many are
+    // asked for are the row's, wakeTime's work.
     ...(wakes && read.wakeAt !== null ? { wakeAt: read.wakeAt } : {}),
     ...(notices === null ? {} : { notices }),
     ...(read.reveal === null ? {} : { reveal: read.reveal }),
@@ -347,7 +347,8 @@ export async function openingSetup(
       ),
       activity.id,
       input.commitment,
-      notices,
+      // With no time to come, none is ever sent: nobody is asked for any.
+      first ? notices : null,
       revealed.shown === null ? null : JSON.stringify(revealed.shown),
     );
   return first === null

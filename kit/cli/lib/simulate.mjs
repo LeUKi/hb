@@ -226,11 +226,14 @@ export function shownLines({ shown, params }, before = null) {
     );
 }
 
+/** How many a newcomer sets aside: none with no wake() to come, as online. */
+export const asked = (scenario) => (scenario.wake ? scenario.notices : 0);
+
 /** What is public and what waits after setup() or a wake(), in a line each. */
 export function printWaiting(print, scenario, before) {
   for (const line of shownLines(scenario, before.shown)) print(`  ${line}`);
   if (scenario.wake) print(`  下次定时更新：${whenText(scenario.wake.dueAt)}`);
-  if (scenario.notices !== before.notices)
+  if (scenario.wake && scenario.notices !== before.notices)
     print(`  新来的人要预留 ${scenario.notices} 条微通知`);
 }
 
@@ -578,7 +581,7 @@ export async function simulateCommand({
       const reserved =
         "refused" in result
           ? 0
-          : notices.join(submission.user.id, scenario.notices);
+          : notices.join(submission.user.id, asked(scenario));
       // A timeout says so already; slow is for answers that came.
       const late =
         "answer" in result && "verdict" in result.answer && isSlow(result.ms);

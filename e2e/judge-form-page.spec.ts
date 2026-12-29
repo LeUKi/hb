@@ -1130,20 +1130,19 @@ test("开放前检查参数时，网页又交来一样的：照常开放；交�
   });
 });
 
-test("填好金额参数再换成三方积分：框里的数不变，按新的单位算", async ({
-  page,
-}) => {
-  await mock(page, {
-    form: null,
-    params: params.filter(({ key }) => ["bonus", "question"].includes(key)),
-  });
-  await page.route("**/api/points", (route) =>
-    route.fulfill({
+const STARS = "99999999-8888-4999-8aaa-bbbbbbbbbbbd";
+
+/** One 三方积分, 星星, whole ones only; listed while `online`. */
+async function mockStars(page: Page) {
+  const state = { online: true, reads: 0 };
+  await page.route("**/api/points", (route) => {
+    state.reads += 1;
+    return route.fulfill({
       json: {
         enabled: true,
         items: [
           {
-            id: "99999999-8888-4999-8aaa-bbbbbbbbbbbd",
+            id: STARS,
             name: "星星",
             unit: "星星",
             step: 100,
@@ -1158,10 +1157,21 @@ test("填好金额参数再换成三方积分：框里的数不变，按新的�
             insufficient: "",
             keyInvalid: "",
           },
-        ],
+        ].filter(() => state.online),
       },
-    }),
-  );
+    });
+  });
+  return state;
+}
+
+test("填好金额参数再换成三方积分：框里的数不变，按新的单位算", async ({
+  page,
+}) => {
+  await mock(page, {
+    form: null,
+    params: params.filter(({ key }) => ["bonus", "question"].includes(key)),
+  });
+  await mockStars(page);
   await openApp(page, `/new?judge=${JUDGE}`);
   await expect(page.getByText("@maker · 第 2 版")).toBeVisible();
   await next(page).click();
@@ -1184,6 +1194,57 @@ test("填好金额参数再换成三方积分：框里的数不变，按新的�
   await expect(page.locator("#hb-code-total")).toHaveValue("20");
   await next(page).click();
   await expect(bonus).toHaveValue("5");
+});
+
+test("编辑三方积分的草稿时这种积分暂停了：存下的金额参数不变", async ({
+  page,
+}) => {
+  await page.clock.install();
+  const seen = await mock(page, {
+    form: null,
+    params: params.filter(({ key }) => ["bonus", "question"].includes(key)),
+  });
+  const stars = await mockStars(page);
+  const saved = draft(seen.declarations);
+  const { judge } = saved.config;
+  if (!judge) throw new Error("NO_JUDGE");
+  const sent = await mockDraft(page, {
+    ...saved,
+    funding: "points",
+    config: {
+      ...saved.config,
+      funding: "points",
+      pointsSystemId: STARS,
+      money: { mode: "code", totalAmount: "20", count: 5, minEach: "1" },
+      judge: { ...judge, params: { bonus: 5, question: "以前写的题" } },
+    },
+  });
+  const save = async () => {
+    const before = sent.length;
+    await page.getByRole("button", { name: "存草稿" }).first().click();
+    await expect.poll(() => sent.length).toBe(before + 1);
+    return sent.at(-1)?.activity.judge?.params;
+  };
+  await openApp(page, `/🧧/${encodeActivityEmoji(DRAFT)}/📝`);
+  const amount = page.getByRole("button", { name: /^第 3 步 发多少/ });
+  await amount.click();
+  await expect(
+    page.getByRole("button", { name: /三方积分|更换/ }).first(),
+  ).toContainText("星星");
+  await page.locator("#hb-code-total").fill("30");
+  expect(await save()).toMatchObject({ bonus: 5 });
+  // Read again a while on, it is not in the list any more.
+  stars.online = false;
+  const { reads } = stars;
+  await page.getByRole("button", { name: /^第 4 步 参数/ }).click();
+  await expect(page.locator("#hb-code-total")).toHaveCount(0);
+  await page.clock.fastForward(61_000);
+  await amount.click();
+  await expect.poll(() => stars.reads).toBeGreaterThan(reads);
+  await expect(amount).toHaveAccessibleName(/30\.00 LDC/);
+  await page.getByRole("button", { name: /^第 4 步 参数/ }).click();
+  await page.locator("#hb-param-question").fill("改过的题");
+  expect(await save()).toEqual({ bonus: 5, question: "改过的题" });
 });
 
 test("再发一个同样的：原来的红包只读一次，表单开着不再读", async ({ page }) => {

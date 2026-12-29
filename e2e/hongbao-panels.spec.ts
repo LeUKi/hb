@@ -830,6 +830,7 @@ test.describe("发放情况", () => {
       tools.getByText("已发出 261.44 LDC，退回🐟额 238.56 LDC"),
     ).toBeVisible();
     // Nobody took any: the line is there all the same.
+    state.activity = { ...state.activity, rosterPreview: [] };
     state.payouts = summary({
       confirmed: { count: 0, amount: "0.00" },
       claimed: 0,

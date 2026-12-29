@@ -164,6 +164,7 @@ function JudgeWatch({
   const read = useRef(refetch);
   read.current = refetch;
   // Told of nothing (its 判定器 sends none): none of theirs is ever taken.
+  // It may begin to at any of its times, so each is looked at once.
   const told = useRef(false);
   told.current = next !== undefined;
   // Each time that comes takes one, a while after: whoever stays on the page
@@ -173,10 +174,13 @@ function JudgeWatch({
   useEffect(() => {
     if (counted.current === wakeAt) return;
     counted.current = wakeAt;
-    const timers = SPENT_READS_MS.map((ms) =>
+    const timers = SPENT_READS_MS.map((ms, index) =>
       window.setTimeout(
         () => {
-          if (told.current && document.visibilityState === "visible")
+          if (
+            (told.current || index === 0) &&
+            document.visibilityState === "visible"
+          )
             void read.current();
         },
         ms * (1 + Math.random() / 2),

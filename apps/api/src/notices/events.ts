@@ -787,11 +787,13 @@ export function noticeSquareOpened(env: ApiBindings, activityId: string) {
       env.DB.prepare(
         `SELECT w.user_id, w.mail, u.external_id, u.username, u.trust_level, u.profile_seen_at
          FROM square_watchers w JOIN users u ON u.id=w.user_id
-         WHERE w.user_id<>?1 AND NOT EXISTS(SELECT 1 FROM notifications n
+         WHERE w.user_id<>?1 AND w.created_at<=?3 AND NOT EXISTS(SELECT 1 FROM notifications n
            WHERE n.dedupe_key IN ('square_watch:'||?2||':'||w.user_id,'opening_watch:'||?2||':'||w.user_id))
          LIMIT 5000`,
       )
-        .bind(activity.author_id, activity.id)
+        // Told again some minutes on (an opening whose telling was cut
+        // short): not those who asked after it opened, for the next one.
+        .bind(activity.author_id, activity.id, activity.opened_at)
         .all<ScopeViewer & { user_id: string; mail: number }>(),
       readMiniSettings(env),
     ]);

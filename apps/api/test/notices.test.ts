@@ -20,6 +20,7 @@ import { app } from "../src/app";
 import { emailAssociatedData } from "../src/auth/oauth";
 import type { ApiBindings } from "../src/env";
 import { sendByCloudflare } from "../src/notices/cloudflare";
+import { noticeSquareOpened } from "../src/notices/events";
 import {
   handleNoticeBatch,
   noticeUsage,
@@ -1486,6 +1487,29 @@ describe("红包广场's 有新红包时通知我", () => {
     });
     await squareHongbao(author.id);
     expect(await noticesOf(watcher.id)).toHaveLength(2);
+  });
+
+  // An opening whose telling was cut short is told again some minutes on.
+  it("tells one again to those who waited by then, not to who asked after it opened", async () => {
+    const [author, before, after] = [
+      await person(),
+      await person(),
+      await person(),
+    ];
+    for (const who of [before, after]) await permits(who, 20);
+    await set(before, 1);
+    const opened = await squareHongbao(author.id);
+    expect(await noticesOf(before.id)).toHaveLength(1);
+    await env.DB.prepare(
+      "UPDATE activities SET opened_at=opened_at-60000 WHERE id=?",
+    )
+      .bind(opened.id)
+      .run();
+    await set(after, 1);
+    await noticeSquareOpened(bindings({ NOTICE_QUEUE: undefined }), opened.id);
+    expect(await noticesOf(before.id)).toHaveLength(1);
+    expect(await noticesOf(after.id)).toEqual([]);
+    expect(await read(after)).toMatchObject({ squareWatch: { reserved: 1 } });
   });
 
   // docs/claim-blocklist-design.md §1.

@@ -66,6 +66,8 @@ type State = {
   hold?: Promise<void>;
   /** What a judged claim adds, "0.00" unless set. */
   adds?: string;
+  /** The 判定器 has told no one a thing so far, nor said it will. */
+  quiet?: boolean;
   /** 定时更新 is running. */
   waking: boolean;
   /** Counts of what it asks of them, and reads of the 红包. */
@@ -227,7 +229,7 @@ async function mockWakeHongbao(page: Page, given: Partial<State> = {}) {
             free: state.free,
             fit: state.lasting,
           },
-          ...(own.length && state.judge.wakeAt
+          ...(own.length && state.judge.wakeAt && !state.quiet
             ? {
                 next: {
                   reserved: state.reserved,
@@ -559,6 +561,49 @@ test.describe("判定器微通知", () => {
     await expect.poll(() => state.reads).toBe(before + 4);
     await page.clock.fastForward(200_000);
     expect(state.reads).toBe(before + 4);
+  });
+
+  test("判定器一直没发过微通知：每次定时更新后只看一次；从某一次开始发了，马上写出来", async ({
+    page,
+  }) => {
+    await page.clock.install();
+    const state = await mockWakeHongbao(page, {
+      ...joined(),
+      free: 1,
+      quiet: true,
+    });
+    const wakeIn = (seconds: number) => {
+      state.judge = {
+        ...state.judge,
+        wakeAt: new Date(Date.now() + seconds * 1_000).toISOString(),
+      };
+    };
+    const pass = async (seconds: number) => {
+      const { pageReads } = state;
+      await page.clock.fastForward(seconds * 1_000);
+      await expect.poll(() => state.pageReads).toBeGreaterThan(pageReads);
+    };
+    wakeIn(20);
+    await openApp(page, path);
+    const watch = page.locator("[data-hb-part=judge-watch]");
+    await expect(page.locator("[data-hb-part=standing]")).toBeVisible();
+    wakeIn(300);
+    await pass(21);
+    const before = state.reads;
+    await page.clock.fastForward(4_000);
+    await expect.poll(() => state.reads).toBe(before + 1);
+    await page.clock.fastForward(100_000);
+    await page.clock.fastForward(40_000);
+    await page.waitForTimeout(300);
+    expect(state.reads).toBe(before + 1);
+    await expect(watch).toBeHidden();
+
+    state.quiet = false;
+    wakeIn(86_400);
+    await pass(160);
+    await page.clock.fastForward(4_000);
+    await expect(watch).toContainText(none);
+    await expect(watch.getByRole("button")).toHaveText("预留 1 条");
   });
 
   test("只用键盘预留 1 条：焦点到说明那一行，读屏听得到；从小程序加完弹窗自己关掉也一样", async ({
@@ -924,7 +969,19 @@ test.describe("定时更新", () => {
     await expect(record(page)).toContainText("记下了：2A");
     await page.keyboard.press("Escape");
     await expect(own).toContainText("0.50", { timeout: 5_000 });
+    // One more on its way takes the first one's place: what that came to
+    // stays.
+    let answer = () => {};
+    state.hold = new Promise((done) => {
+      answer = done;
+    });
+    await submit(page, "2B");
+    await expect.poll(() => state.submissions.length).toBe(2);
+    await page.waitForTimeout(400);
+    await expect(own).toContainText("0.50", { timeout: 1 });
+    answer();
   });
+
   test("附带网页开着：我的记录也等它演完，才多出定时更新那一行", async ({
     page,
   }) => {

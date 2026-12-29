@@ -23,6 +23,8 @@ type Hold = {
   data: HongbaoData;
   /** Their own submissions answered by then. */
   answered: number[];
+  /** One more was answered since: their own part is not held any more. */
+  own?: true;
 };
 
 /**
@@ -90,8 +92,14 @@ export function usePageTellsFirst(live: HongbaoData) {
   }, [hold, held, ran]);
 
   // What they sent themselves meanwhile was answered: their own part shows
-  // that, as 我的记录 does.
-  const own = held && answered.some((id) => !held.answered.includes(id));
+  // that, as 我的记录 does. Kept with the hold: the next one they send
+  // takes this answer's place in the cache.
+  const own =
+    held !== null &&
+    (held.own === true || answered.some((id) => !held.answered.includes(id)));
+  useEffect(() => {
+    if (own) setHold((hold) => hold && (hold.own ? hold : { ...hold, own }));
+  }, [own]);
   return {
     data: !held
       ? live

@@ -503,12 +503,14 @@ export function useHongbaoPageData(id: string) {
         (activity.raise?.count ?? 0) > 0) &&
       mayTakeTitle(participationQuery.data, claims.rows),
   });
-  // 发放情况 for its sender, once somebody took part (05 §3).
+  // 发放情况 for its sender, once somebody took part (05 §3), or once a
+  // 🐟额 one ended with nobody: all of it came back.
   const payouts = usePayoutSummary(userId ?? "", id, {
     enabled:
       author &&
       activity?.status !== "draft" &&
-      (activity?.rosterPreview?.length ?? 0) > 0,
+      ((activity?.rosterPreview?.length ?? 0) > 0 ||
+        (activity?.funding === "balance" && activity.status === "ended")),
     changed: `${activity?.status}|${activity?.draw?.state ?? ""}|${(
       activity?.rosterPreview ?? []
     )
