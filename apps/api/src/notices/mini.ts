@@ -247,7 +247,8 @@ export async function setAsideForNext(
  * first (one the 社区 would not take, last), of those that last past `until`.
  * All that are missing or none: one statement counts and takes, so two at
  * once never take one twice. `next`: only those there at a 判定器's next
- * time, `until`, count as set aside (keptForNext).
+ * time, `until`, count as set aside (keptForNext). `rather`: those that last
+ * past this, the 红包's next time, before those that do not.
  */
 export const reservePermits = (
   env: ApiBindings,
@@ -256,16 +257,16 @@ export const reservePermits = (
   count: number,
   until: number,
   now = Date.now(),
-  { next = false } = {},
+  { next = false, rather = 0 } = {},
 ) =>
   env.DB.prepare(
     `WITH counted AS (SELECT p.id, p.reserved_for, p.expires_at, p.last_code FROM mini_permits p WHERE ${COUNTED}),
       need AS (SELECT MAX(0,?4-${next ? keptForNext("?5") : "(SELECT COUNT(*) FROM counted WHERE reserved_for=?3)"}) AS n),
-      fit AS (SELECT id, ROW_NUMBER() OVER (ORDER BY NOT ${SOUND}, expires_at, id) AS turn
+      fit AS (SELECT id, ROW_NUMBER() OVER (ORDER BY expires_at<=?6, NOT ${SOUND}, expires_at, id) AS turn
         FROM counted WHERE reserved_for='any' AND expires_at>?5)
      UPDATE mini_permits SET reserved_for=?3, notice_id=NULL, updated_at=?2
      WHERE id IN (SELECT id FROM fit, need WHERE fit.turn<=need.n AND (SELECT COUNT(*) FROM fit)>=need.n)`,
-  ).bind(userId, now, label, count, until);
+  ).bind(userId, now, label, count, until, rather);
 
 /**
  * 取消预留: what was set aside for this is good for anything again. Each
@@ -1198,7 +1199,8 @@ export async function sweepPermits(env: ApiBindings, now: number) {
         LIMIT 500)`,
     ).bind(now),
     // What a 判定器 says at its times (docs/judge-wake-design.md §4): kept
-    // until the last of it is written (notified_at) and out.
+    // until the last of it is written (notified_at) and out. Paused or
+    // stopped, or with no time left to come, it says nothing more.
     // `+`: by each one's keys, not every queued notice for each permit.
     env.DB.prepare(
       `UPDATE mini_permits SET reserved_for='any',notice_id=NULL,updated_at=?1 WHERE id IN (
@@ -1207,7 +1209,12 @@ export async function sweepPermits(env: ApiBindings, now: number) {
           AND p.state='ready' AND p.expires_at>?1
           AND (a.id IS NULL OR a.deleted_at IS NOT NULL OR a.ended_at IS NOT NULL
             OR EXISTS(SELECT 1 FROM code_judge_people j
-              WHERE j.activity_id=a.id AND j.user_id=p.user_id AND j.settled_at IS NOT NULL))
+              WHERE j.activity_id=a.id AND j.user_id=p.user_id AND j.settled_at IS NOT NULL)
+            OR EXISTS(SELECT 1 FROM activity_code c WHERE c.activity_id=a.id
+              AND (c.paused_at IS NOT NULL OR c.stopped_at IS NOT NULL
+                OR (EXISTS(SELECT 1 FROM judge_wakes w WHERE w.activity_id=a.id)
+                  AND NOT EXISTS(SELECT 1 FROM judge_wakes w
+                    WHERE w.activity_id=a.id AND w.ran_at IS NULL AND w.failure IS NULL)))))
           AND NOT EXISTS(SELECT 1 FROM judge_wakes w
             WHERE w.activity_id=a.id AND w.ran_at IS NOT NULL AND w.notified_at IS NULL)
           AND NOT EXISTS(SELECT 1 FROM notifications n

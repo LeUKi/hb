@@ -561,7 +561,7 @@ describe("what a 红包 asks a newcomer to set aside", () => {
     expect(shown.activity.judge?.notices).toBe(3);
     const at = `/activities/${id}/judge-notices`;
     expect(await ask<JudgeNoticesView>(at, person)).toEqual({
-      judgeNotices: { need: 3, usable: 1, missing: 2, free: 3 },
+      judgeNotices: { need: 3, usable: 1, missing: 2, free: 3, fit: 1 },
     });
     expect(await ask(at)).toEqual({ judgeNotices: null });
     await joined(id, [person]);
@@ -1249,6 +1249,80 @@ describe("someone judged here with none left set aside", () => {
     });
     expect(await addPage(person, `for=judge&id=${near}`)).toMatchObject({
       missing: 1,
+    });
+  });
+
+  it("asks a newcomer for none that no time could use: the next too far off, or none left to come", async () => {
+    const far = await open(2, {
+      deadline: { mode: "duration", value: 60, unit: "days" },
+    });
+    await next(far, 1, 45 * 24);
+    const over = await open(2);
+    await wake(over, 1, []);
+    for (const id of [far, over]) {
+      const person = await actor();
+      expect(await view(id, person)).toEqual({ judgeNotices: null });
+      const shown = await ask<{ activity: PublicActivity }>(
+        `/activities/${id}`,
+      );
+      expect(shown.activity.judge).not.toHaveProperty("notices");
+      expect(await addPage(person, `for=judge&id=${id}`)).toMatchObject({
+        status: "“三国杀”现在不用预留微通知。",
+        ask: null,
+      });
+      expect((await submit(id, person)).status).toBe(200);
+    }
+  });
+
+  it("keeps a newcomer's that last past the next time before those that do not", async () => {
+    const id = await open(1, {
+      deadline: { mode: "duration", value: 25, unit: "days" },
+    });
+    await next(id, 1, 240);
+    const person = await actor();
+    await fill(person.id, "any", 1, { days: 8 });
+    await fill(person.id, "any", 1, { days: 29 });
+    expect((await submit(id, person, { notices: 1 })).status).toBe(200);
+    expect((await view(id, person)).next).toEqual({
+      reserved: 1,
+      free: 1,
+      fit: 0,
+    });
+  });
+
+  it("gives back what is set aside once nothing more is to be told: paused, or its last time over", async () => {
+    const sweep = () =>
+      sweepPermits(bindings, Math.ceil(Date.now() / 900_000) * 900_000);
+    const [paused, over, going] = [await open(2), await open(2), await open(2)];
+    const person = await actor();
+    for (const id of [paused, over, going]) {
+      await joined(id, [person]);
+      await fill(person.id, `judge:${id}`, 2);
+    }
+    await next(paused, 1);
+    await wake(over, 1, [{ to: person, message: "最后一次" }]);
+    await wake(going, 1, [{ to: person, message: "还有下次" }]);
+    await next(going, 2);
+    await env.DB.prepare(
+      "UPDATE activity_code SET paused_at=? WHERE activity_id=?",
+    )
+      .bind(Date.now(), paused)
+      .run();
+    await sweep();
+    // What the last time told is on its way first.
+    expect(await kept(person.id)).toEqual({
+      any: 2,
+      [`judge:${over}`]: 2,
+      [`judge:${going}`]: 2,
+    });
+    await sendWakeNotices(bindings, over, 1);
+    await sweep();
+    expect(await kept(person.id)).toMatchObject({ [`judge:${over}`]: 2 });
+    for (const row of await rowsOf(over)) await run(row.id);
+    await sweep();
+    expect(await kept(person.id)).toEqual({
+      any: 3,
+      [`judge:${going}`]: 2,
     });
   });
 

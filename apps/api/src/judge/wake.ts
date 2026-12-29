@@ -309,7 +309,8 @@ const refused = (error: unknown) =>
 
 /**
  * wake() failed: a timeout moves to the next sandbox and is tried again,
- * WAKE_RETRIES times, as is one whose answer the database refused
+ * WAKE_RETRIES times, as does one out of memory, which every 红包 of this
+ * code in that sandbox shares, and as is one whose answer the database refused
  * (`again`); the last of them, a throw or an answer that is not one pauses
  * the 红包 at once (§2.4), the reason kept with the wake.
  */
@@ -327,9 +328,11 @@ async function recordWakeFailure(
   },
 ): Promise<WakeOutcome> {
   const timeout = failure.kind === "timeout";
+  const full = failure.kind === "memory";
   // As recordFailure (claims.ts): one the runtime cut short holds nothing.
-  const moves = timeout && !failure.hung;
-  const pauses = !(timeout || failure.again) || wake.tries >= WAKE_RETRIES;
+  const moves = full || (timeout && !failure.hung);
+  const pauses =
+    !(timeout || full || failure.again) || wake.tries >= WAKE_RETRIES;
   await env.DB.batch([
     env.DB.prepare(`UPDATE judge_wakes SET tries = tries + 1, failure = ?, failure_detail = ?
       WHERE activity_id = ? AND n = ? AND ran_at IS NULL AND failure IS NULL`).bind(
@@ -356,7 +359,7 @@ async function recordWakeFailure(
       activityId: activity.id,
       tries: 1,
       timeouts: Number(timeout),
-      switches: Number(moves),
+      switches: Number(moves && timeout),
     }),
   ]);
   return { kind: pauses ? "paused" : "retry" };

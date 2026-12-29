@@ -1159,6 +1159,19 @@ describe("when it fails (§2.4)", () => {
     expect(await alarmAt(id)).toBeNull();
   }, 60_000);
 
+  it("gives one out of memory another sandbox: other 红包 of this code share it", async () => {
+    const id = await open();
+    await send(id, await actor(), "add 10");
+    ahead = 2 * MINUTE + 5;
+    const full = loading(() =>
+      Promise.reject(new Error("Worker exceeded memory limit.")),
+    );
+    expect(await runWake(full, id)).toEqual({ kind: "retry" });
+    expect(await code(id)).toMatchObject({ sandbox: 1, pausedAt: null });
+    expect((await wakes(id))[0]).toMatchObject({ tries: 1, failure: null });
+    expect(await runWake(bindings, id)).toMatchObject({ kind: "ran" });
+  });
+
   it("takes a summary a player's NUL begins, the character dropped", async () => {
     const id = await open({
       wake: "return { view: { summary: players[0].state.input.slice(6) + ' 赢了' }, end: true };",

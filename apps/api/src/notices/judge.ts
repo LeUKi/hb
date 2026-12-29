@@ -39,17 +39,43 @@ export class JudgeNoticesError extends ActivityError {
   }
 }
 
-type Asking = Pick<JudgeRow, "notices" | "pausedAt" | "stoppedAt">;
+type Asking = Pick<
+  JudgeRow,
+  "activityId" | "notices" | "pausedAt" | "stoppedAt"
+>;
 
-/** What it wants of a newcomer; 0 once paused or stopped: none can take part again. */
-export const noticesWanted = (row: Asking) =>
-  row.pausedAt === null && row.stoppedAt === null ? row.notices : 0;
+/**
+ * What it wants of a newcomer, and until when one lasts that its next time
+ * can use; 0 once paused or stopped (none can take part again), with no time
+ * left to come, or with the next so far off that one given today lapses
+ * before it: as it comes nearer, they are offered one for it (`next`).
+ */
+export async function noticesWanted(
+  env: ApiBindings,
+  row: Asking,
+  now = Date.now(),
+): Promise<{ need: number; next: number | null }> {
+  const none = { need: 0, next: null };
+  if (!row.notices || row.pausedAt !== null || row.stoppedAt !== null)
+    return none;
+  const wakes = await env.DB.prepare(
+    `SELECT (SELECT due_at FROM judge_wakes WHERE activity_id=?1 AND ran_at IS NULL AND failure IS NULL) AS due,
+      EXISTS(SELECT 1 FROM judge_wakes WHERE activity_id=?1) AS had`,
+  )
+    .bind(row.activityId)
+    .first<{ due: number | null; had: number }>();
+  const next = wakes?.due ? wakes.due + OPENING_ROOM_MS : null;
+  return (next === null && wakes?.had) ||
+    (next !== null && tooFarForNew(next, now))
+    ? none
+    : { need: row.notices, next };
+}
 
 /** How many it asks a newcomer for now; 0 while 微通知 or this kind is off too. */
 export async function noticesAsked(env: ApiBindings, row: Asking) {
-  if (noticesWanted(row) === 0) return 0;
+  if (row.notices === 0) return 0;
   const { noticesOn, kinds } = await readMiniSettings(env);
-  return noticesOn && kinds.judge ? row.notices : 0;
+  return noticesOn && kinds.judge ? (await noticesWanted(env, row)).need : 0;
 }
 
 /** Judged here before: asked of newcomers alone. */
@@ -111,6 +137,7 @@ async function standing(
     asked: { need, usable, missing: Math.max(0, need - usable) },
     reserved,
     free,
+    fit,
   };
 }
 
@@ -122,7 +149,7 @@ async function standing(
  */
 export async function noticesToSetAside(
   env: ApiBindings,
-  row: Asking & Pick<JudgeRow, "activityId">,
+  row: Asking,
   userId: string,
   agreed = 0,
 ): Promise<(() => Promise<void>) | null> {
@@ -145,6 +172,7 @@ export async function noticesToSetAside(
     throw new JudgeNoticesError(before.asked);
   return async () => {
     const now = Date.now();
+    const { next } = await noticesWanted(env, row, now);
     await reservePermits(
       env,
       userId,
@@ -152,6 +180,7 @@ export async function noticesToSetAside(
       need,
       now + JUDGE_LASTING_MS,
       now,
+      { rather: next ?? 0 },
     ).run();
     // Used or lapsed since they were counted: none was set aside.
     const { asked, done } = await check();
@@ -187,10 +216,16 @@ export async function judgeNoticesOf(
   )
     return none;
   if (!(await judgedHere(env, activityId, userId))) {
-    const need = noticesWanted(row);
+    const { need } = await noticesWanted(env, row, now);
     if (!need) return none;
-    const { asked, free } = await standing(env, activityId, userId, need, now);
-    return { judgeNotices: { ...asked, free } };
+    const { asked, free, fit } = await standing(
+      env,
+      activityId,
+      userId,
+      need,
+      now,
+    );
+    return { judgeNotices: { ...asked, free, fit } };
   }
   const until = await nextTold(env, activityId, userId);
   if (until === null) return none;

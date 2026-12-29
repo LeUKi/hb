@@ -311,10 +311,11 @@ export async function openingSetup(
   const view = read.view.keep ? undefined : read.view.value;
   // Counted only for a version whose 部署 found its wake() (§1).
   const wakes = protocol >= LEDGER_PROTOCOL && declarations?.wake === true;
-  const notices = wakes ? read.notices : null;
   const first = wakes
     ? wakeTime(read.wakeAt, { now, endsAt: input.deadline, n: 1 })
     : null;
+  // With no time to come, none is ever sent: nobody is asked for any.
+  const notices = first ? read.notices : null;
   const record = {
     at: now,
     title: activity.title,

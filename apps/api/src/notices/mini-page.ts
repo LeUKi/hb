@@ -278,7 +278,7 @@ export async function noticeAddOf(
       );
     }
     const row = await findJudgeRow(env, activity.id);
-    const need = row ? noticesWanted(row) : 0;
+    const { need } = row ? await noticesWanted(env, row, now) : { need: 0 };
     if (!need) return none([], `${name}现在不用预留微通知。`);
     const { reserved, free, fit } = await stands(
       `judge:${activity.id}`,

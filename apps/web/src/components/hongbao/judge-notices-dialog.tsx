@@ -29,8 +29,8 @@ function useNow(request: JudgeNoticesRequest | null) {
   if (!request) return null;
   // Counted before this was answered: the answer is the newer word.
   if (!asking || !data || dataUpdatedAt < request.at)
-    return { ...request, free: request.usable };
-  return data.judgeNotices ?? { ...request, missing: 0, free: request.usable };
+    return { ...request, free: 0, fit: 0 };
+  return data.judgeNotices ?? { ...request, missing: 0, free: 0, fit: 0 };
 }
 
 /**
@@ -51,7 +51,8 @@ export function JudgeNoticesDialog() {
   // The count said, kept as it was while it is on its way.
   const said = useRef(1);
   if (left > 0) said.current = left;
-  const lapsing = Math.max(0, (now?.free ?? 0) - (now?.usable ?? 0));
+  // Of their 可用, not of those set aside for this 红包 already.
+  const lapsing = Math.max(0, (now?.free ?? 0) - (now?.fit ?? 0));
   const enough = request !== null && request.missing > 0 && left <= 0;
   useEffect(() => {
     if (enough) request?.resolve(true);

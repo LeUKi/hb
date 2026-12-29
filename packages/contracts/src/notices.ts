@@ -261,7 +261,7 @@ export type SquareWatchView = {
  * until then.
  */
 export type JudgeNoticesView = {
-  judgeNotices: (JudgeNoticesNeeded & { free: number }) | null;
+  judgeNotices: (JudgeNoticesNeeded & { free: number; fit: number }) | null;
   next?: { reserved: number; free: number; fit: number };
   /** Asked for and not set aside: this many 微通知 are missing. */
   short?: number;
