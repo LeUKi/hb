@@ -86,6 +86,7 @@ import {
   openScheduled,
   precheckScheduled,
   SCHEDULE_PRECHECK_MS,
+  SCHEDULE_RETRY_MS,
   scheduleActivity,
 } from "./activities/schedule";
 import {
@@ -96,6 +97,7 @@ import {
   openActivity,
   prepareActivityOpening,
   projectActivitySummary,
+  tellOpened,
   updateActivity,
 } from "./activities/service";
 import { findActivity } from "./activities/storage";
@@ -1710,8 +1712,14 @@ export class ActivityDO extends DurableObject<ApiBindings> {
     const parsed = raiseInputSchema.safeParse(fields);
     if (!parsed.success || typeof userId !== "string")
       throw new ActivityError(400, "INVALID_REQUEST", "加注请求无效");
-    return this.afterOwn(this.raisers, userId, () =>
-      this.serialize(async () => {
+    return this.afterOwn(this.raisers, userId, async () => {
+      // One that comes after a 到点执行's time goes after it: written before,
+      // those judged after it and before that would be past the time too.
+      // The 到点执行 cannot run: the 加注 does not wait for it.
+      const wake = await this.wakeDue(id).catch(() => null);
+      if (wake && wake.dueAt <= Date.now())
+        await this.wakeNow(id).catch(() => {});
+      return this.serialize(async () => {
         const { raise, added, authorId } = await raiseActivity(
           this.env,
           id,
@@ -1729,8 +1737,8 @@ export class ActivityDO extends DurableObject<ApiBindings> {
           { raise },
           { headers: { "Cache-Control": "no-store" } },
         );
-      }),
-    );
+      });
+    });
   }
 
   /**
@@ -2167,6 +2175,9 @@ export class ActivityDO extends DurableObject<ApiBindings> {
       if (row && row.openedAt !== null) {
         await this.scheduleDraw(id);
         this.announce(id);
+        // The 广场 is told of a new 红包, not of one hours old by now.
+        if (Date.now() - row.openedAt < SCHEDULE_RETRY_MS)
+          await tellOpened(this.env, id);
       }
       await this.ctx.storage.delete("scheduledOpenId");
       return;

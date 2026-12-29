@@ -741,6 +741,8 @@ export async function postPermit(
  */
 function meaning({ status, code }: MiniAnswer) {
   if (status === 202) return "taken";
+  // Too many at once, whatever its code: more of them would not help.
+  if (status === 429) return "busy";
   if (code === "NOTIFICATIONS_DISABLED") return "off";
   if (code === "NOTIFICATIONS_UNAVAILABLE") return "busy";
   if (
@@ -900,7 +902,8 @@ async function takePermit(
 /**
  * It did not go: the two trade back, and the one it went before is next, now
  * or in a later try. Used meanwhile for what it stood in for, another kept
- * for that goes in its place; called off, there is nothing to trade.
+ * for that goes in its place, the longest-lasting, never one that lapses
+ * before this; called off, there is nothing to trade.
  */
 const tradeBack = (env: ApiBindings, permit: Permit, swapped: Swapped) =>
   env.DB.prepare(
@@ -908,8 +911,9 @@ const tradeBack = (env: ApiBindings, permit: Permit, swapped: Swapped) =>
        notice_id=CASE id WHEN ?1 THEN notice_id END
      FROM (WITH other AS (SELECT id AS other_id FROM mini_permits
          WHERE user_id=?5 AND state='ready' AND reserved_for=?2 AND expires_at>?6
+           AND (id=?3 OR expires_at>=(SELECT expires_at FROM mini_permits WHERE id=?1))
            AND EXISTS(SELECT 1 FROM mini_permits WHERE id=?1 AND state='sending')
-         ORDER BY id<>?3, NOT ${SOUND}, expires_at LIMIT 1)
+         ORDER BY id<>?3, NOT ${SOUND}, expires_at DESC LIMIT 1)
        SELECT ?1 AS back_id, ?2 AS label FROM other UNION ALL SELECT other_id, ?4 FROM other) AS back
      WHERE id=back_id`,
   ).bind(
@@ -1142,6 +1146,11 @@ export async function endSquareWaits(env: ApiBindings, now: number) {
  */
 const JUDGE_SWEEP = 5_000;
 
+/** Spent on a 广场's 红包 ten minutes ago, and no notice of it was written. */
+const UNTOLD = `p.reserved_for>='square:' AND p.reserved_for<'square;'
+  AND p.state='ready' AND p.expires_at>?1 AND p.updated_at<?2
+  AND NOT EXISTS(SELECT 1 FROM notifications n WHERE n.dedupe_key='square_watch:'||substr(p.reserved_for,8)||':'||p.user_id)`;
+
 /**
  * Permits a month past their time go. One held for a notice that ended
  * another way is let go of, unless it may have gone. One kept for what will
@@ -1213,7 +1222,17 @@ export async function sweepPermits(env: ApiBindings, now: number) {
           AND NOT EXISTS(SELECT 1 FROM square_watchers w WHERE w.user_id=p.user_id)
         LIMIT 500)`,
     ).bind(now, now - 60_000),
-    // Spent on a 红包 in 红包广场 (spendSquare), and its notice did without.
+    // Spent on a 红包 in 红包广场 (spendSquare) whose notice was never
+    // written: they wait on for the next, with what was to be spent.
+    env.DB.prepare(
+      `INSERT OR IGNORE INTO square_watchers (user_id,created_at,mail)
+       SELECT p.user_id,?1,0 FROM mini_permits p WHERE ${UNTOLD}`,
+    ).bind(now, now - 600_000),
+    env.DB.prepare(
+      `UPDATE mini_permits SET reserved_for='square',updated_at=?1 WHERE id IN (
+        SELECT p.id FROM mini_permits p WHERE ${UNTOLD})`,
+    ).bind(now, now - 600_000),
+    // Spent on one, and its notice did without.
     env.DB.prepare(
       `UPDATE mini_permits SET reserved_for='any',notice_id=NULL,updated_at=?1 WHERE id IN (
         SELECT p.id FROM mini_permits p WHERE p.reserved_for>='square:' AND p.reserved_for<'square;'

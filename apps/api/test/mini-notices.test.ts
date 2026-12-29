@@ -226,6 +226,12 @@ function runOf(id: string) {
   return async (answers: Answer[]) => {
     const posts: { url: string; auth: string | null; body: string }[] = [];
     const mails: Mail[] = [];
+    // Its message comes as its next try is due.
+    await env.DB.prepare(
+      "UPDATE notifications SET updated_at=MIN(updated_at,?) WHERE id=?",
+    )
+      .bind(Date.now(), id)
+      .run();
     await handleNoticeBatch(
       {
         queue: "notices",

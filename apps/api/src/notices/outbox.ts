@@ -84,6 +84,11 @@ const LINUX_DO_WINDOW_MS = 86_400_000;
 const SENDING_MS = 30_000;
 /** The longest a queue message can be put off. */
 const MAX_DELAY_SECONDS = 43_200;
+/** What a mail went out by: a 微通知 (`mini`) keeps no mail waiting. */
+const MAIL_CHANNELS: MailChannel[] = ["linux_do", "cloudflare"];
+const MAILED = MAIL_CHANNELS.map((channel) => `'${channel}'`).join(",");
+/** A message this early for its notice's next try is taken as in time. */
+const EARLY_MS = 10_000;
 /** Bodies are cleared after this; rows stay for their keys. */
 const BODY_KEPT_MS = 30 * 86_400_000;
 /**
@@ -181,34 +186,40 @@ export function noticeStatement(
 
 /**
  * Writes these notices and queues them. Never throws: a notice is never
- * worth failing what it tells of.
+ * worth failing what it tells of. True once every one of them is written:
+ * a chunk that cannot be is tried twice and does not stop the next, and
+ * what is written and not queued, the cron queues (sweepNotices).
  */
 export async function notify(
   env: ApiBindings,
   input: NoticeInput | NoticeInput[],
-) {
+): Promise<boolean> {
   const inputs = Array.isArray(input) ? input : [input];
-  if (!inputs.length) return;
-  try {
-    const now = Date.now();
-    // One statement a chunk (no batch): its RETURNING says which were new.
-    for (let start = 0; start < inputs.length; start += NOTIFY_CHUNK) {
-      const inserted = await noticeStatement(
-        env,
-        inputs.slice(start, start + NOTIFY_CHUNK),
-        now,
-      ).all<{ id: string }>();
-      await enqueue(
-        env,
-        inserted.results.map((row) => row.id),
-      );
-    }
-  } catch (error) {
+  const now = Date.now();
+  let all = true;
+  const failed = (error: unknown) =>
     console.error("notice.enqueue_failed", {
       kinds: [...new Set(inputs.map((notice) => notice.kind))],
       error: String(error),
     });
+  for (let start = 0; start < inputs.length; start += NOTIFY_CHUNK) {
+    const chunk = inputs.slice(start, start + NOTIFY_CHUNK);
+    // One statement a chunk (no batch): its RETURNING says which were new.
+    const write = () => noticeStatement(env, chunk, now).all<{ id: string }>();
+    try {
+      // The first written all the same, its answer lost: none is new to the
+      // second, and the cron queues them.
+      const inserted = await write().catch(write);
+      await enqueue(
+        env,
+        inserted.results.map((row) => row.id),
+      ).catch(failed);
+    } catch (error) {
+      all = false;
+      failed(error);
+    }
   }
+  return all;
 }
 
 export function isNoticeMessage(value: unknown): value is NoticeQueueMessage {
@@ -355,6 +366,8 @@ type Row = {
   body: string;
   mini: string | null;
   attempts: number;
+  /** When its next try is due (a queued row's updated_at). */
+  due: number;
   provider: string;
   external_id: string;
   email_ciphertext: string | null;
@@ -524,7 +537,7 @@ export async function handleNoticeBatch(
   try {
     rows = (
       await env.DB.prepare(
-        `SELECT n.id,n.user_id,n.kind,n.subject,n.body,n.mini,n.attempts,u.provider,u.external_id,u.email_ciphertext,s.enabled
+        `SELECT n.id,n.user_id,n.kind,n.subject,n.body,n.mini,n.attempts,n.updated_at AS due,u.provider,u.external_id,u.email_ciphertext,s.enabled
          FROM notifications n JOIN users u ON u.id=n.user_id
          LEFT JOIN notification_settings s ON s.user_id=n.user_id AND s.category=n.kind
          WHERE n.id IN (SELECT value FROM json_each(?)) AND n.status='queued'
@@ -538,6 +551,12 @@ export async function handleNoticeBatch(
       message.retry({ delaySeconds: 60 });
     return;
   }
+  // Tried already and not due again: another message of the same notice (the
+  // cron's, or one delivered twice). Its own comes at its time, or the cron
+  // sees to it; tried now, five of these would use up an hour's tries.
+  rows = rows.filter(
+    (row) => row.attempts === 0 || row.due <= Date.now() + EARLY_MS,
+  );
   // Already done (a second delivery), or gone.
   const found = new Set(rows.map((row) => row.id));
   for (const [id, message] of messages) if (!found.has(id)) message.ack();
@@ -620,7 +639,15 @@ export async function handleNoticeBatch(
     // Counted before the run (the queue runs one batch at a time). Not
     // known: the whole batch waits, as a mail sent over the allowance or
     // failed under it would both be wrong.
-    const used = await noticeUsage(env).catch(() => null);
+    // Written first, too: with a database that reads and does not write, a
+    // mail would go out again at every try, never noted as sent.
+    const used = await env.DB.prepare(
+      `UPDATE notifications SET updated_at=? WHERE id IN (SELECT value FROM json_each(?)) AND status='queued'`,
+    )
+      .bind(Date.now(), JSON.stringify(mails.map((mail) => mail.id)))
+      .run()
+      .then(() => noticeUsage(env))
+      .catch(() => null);
     if (!used) {
       // What the mini app told already is written down all the same.
       if (statements.length) await env.DB.batch(statements).catch(() => {});
@@ -633,17 +660,20 @@ export async function handleNoticeBatch(
     const [last, lastAny] = await Promise.all([
       env.DB.prepare(
         `SELECT user_id, MAX(sent_at) AS at FROM notifications
-         WHERE user_id IN (SELECT value FROM json_each(?)) AND status='sent' GROUP BY user_id`,
+         WHERE user_id IN (SELECT value FROM json_each(?)) AND status='sent' AND channel IN (${MAILED}) GROUP BY user_id`,
       )
         .bind(JSON.stringify([...new Set(mails.map((mail) => mail.userId))]))
         .all<{ user_id: string; at: number }>()
         .then((result) => result.results)
         .catch(() => []),
       env.DB.prepare(
-        `SELECT updated_at AS at FROM notifications WHERE status='sent' ORDER BY updated_at DESC LIMIT 1`,
+        `SELECT MAX(at) AS at FROM (${MAIL_CHANNELS.map(
+          (channel) =>
+            `SELECT MAX(sent_at) AS at FROM notifications WHERE channel='${channel}'`,
+        ).join(" UNION ALL ")})`,
       )
-        .first<{ at: number }>()
-        .then((row) => row?.at)
+        .first<{ at: number | null }>()
+        .then((row) => row?.at ?? undefined)
         .catch(() => undefined),
     ]);
     const lastAt = new Map(last.map((row) => [row.user_id, row.at]));

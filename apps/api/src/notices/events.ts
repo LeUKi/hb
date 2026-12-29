@@ -35,10 +35,12 @@ type ActivityLike = {
   config: string;
 };
 
-function quietly(name: string, work: () => Promise<void>) {
-  return work().catch((error) =>
-    console.error("notice.event_failed", { name, error: String(error) }),
-  );
+async function quietly(name: string, work: () => Promise<unknown>) {
+  try {
+    await work();
+  } catch (error) {
+    console.error("notice.event_failed", { name, error: String(error) });
+  }
 }
 
 /** LDC, 🐟, or the 三方积分 the 红包 was sent in. */
@@ -417,22 +419,24 @@ export function noticeOpened(env: ApiBindings, activityId: string) {
     const users = watchers.results;
     if (!users.length) return;
     const row = await env.DB.prepare(
-      `SELECT a.title, a.deadline, a.opened_at, u.username FROM activities a JOIN users u ON u.id=a.author_id WHERE a.id=?`,
+      `SELECT a.title, a.deadline, a.opened_at, a.ended_at, u.username FROM activities a JOIN users u ON u.id=a.author_id WHERE a.id=?`,
     )
       .bind(activityId)
       .first<{
         title: string;
         deadline: number | null;
         opened_at: number | null;
+        ended_at: number | null;
         username: string;
       }>();
     if (!row || row.opened_at === null) return;
     const settings = await readMiniSettings(env);
     const on = settings.noticesOn && settings.kinds.opening;
-    await notify(
+    const written = await notify(
       env,
+      // Over by the time it is made good: nothing to come back to.
       users
-        .filter((user) => on || user.mail === 1)
+        .filter((user) => row.ended_at === null && (on || user.mail === 1))
         .map((user) => ({
           userId: user.user_id,
           kind: "opening_watch" as const,
@@ -446,10 +450,36 @@ export function noticeOpened(env: ApiBindings, activityId: string) {
           }),
         })),
     );
+    // Not all of them: they wait on, and the cron tells the rest.
+    if (!written) return;
     await env.DB.prepare("DELETE FROM opening_watchers WHERE activity_id=?")
       .bind(activityId)
       .run();
   });
+}
+
+/** What is told as it happens is made good this long after it was not. */
+const MISSED_MS = 60_000;
+
+/**
+ * Cron: 红包 that opened, or were paused for good, and whose notice was cut
+ * short (a restart right after the write, or the database failing it).
+ */
+export async function sendMissedEvents(env: ApiBindings, now = Date.now()) {
+  const [opened, paused] = await env.DB.batch<{ id: string }>([
+    env.DB.prepare(
+      `SELECT DISTINCT a.id FROM opening_watchers w JOIN activities a ON a.id=w.activity_id
+       WHERE a.opened_at<? AND a.deleted_at IS NULL LIMIT 20`,
+    ).bind(now - MISSED_MS),
+    env.DB.prepare(
+      `SELECT a.id FROM activities a INDEXED BY activities_running_idx JOIN activity_code c ON c.activity_id=a.id
+       WHERE a.reward_type='ldc' AND a.deleted_at IS NULL AND a.opened_at IS NOT NULL AND a.ended_at IS NULL
+         AND c.stopped_at IS NULL AND c.paused_at<?1 AND c.paused_at>?1-86400000
+         AND NOT EXISTS(SELECT 1 FROM notifications n WHERE n.dedupe_key='judge_paused:'||a.id) LIMIT 20`,
+    ).bind(now - MISSED_MS),
+  ]);
+  for (const { id } of opened?.results ?? []) await noticeOpened(env, id);
+  for (const { id } of paused?.results ?? []) await noticeJudgePaused(env, id);
 }
 
 /**

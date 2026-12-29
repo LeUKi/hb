@@ -1560,6 +1560,15 @@ export async function updateActivity(
   return getManagedActivity(env, id, authorId);
 }
 
+/**
+ * 等的红包开放了 and 红包广场's 下一个红包 (docs/notification-design.md §3.1):
+ * however it opened. Each once: a repeat tells nobody twice.
+ */
+export async function tellOpened(env: ApiBindings, id: string) {
+  await noticeOpened(env, id);
+  await noticeSquareOpened(env, id);
+}
+
 export async function openActivity(
   env: ApiBindings,
   id: string,
@@ -1977,7 +1986,11 @@ export async function openActivity(
     ]);
   } catch (error) {
     const current = await ownedActivity(env, id, authorId);
-    if (current.openedAt !== null) return managed(env, current);
+    if (current.openedAt !== null) {
+      // This very opening, only its answer lost: told as below.
+      if (current.openedAt === now) await tellOpened(env, id);
+      return managed(env, current);
+    }
     if (current.version !== version) activityConflict();
     const blocked = await openingBlockedReason(env, current);
     if (blocked)
@@ -2011,9 +2024,6 @@ export async function openActivity(
       invalidActivity("开奖时间超出有效范围");
     throw error;
   }
-  // 等的红包开放了 and 红包广场's 下一个红包 (docs/notification-design.md
-  // §3.1): however it opened.
-  await noticeOpened(env, id);
-  await noticeSquareOpened(env, id);
+  await tellOpened(env, id);
   return getManagedActivity(env, id, authorId);
 }
