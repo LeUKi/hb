@@ -957,6 +957,8 @@ test.describe("定时更新", () => {
   test("没有实时推送的页面（没登录的人）放着不动，过了时间也马上读一次，还没揭晓就隔几秒再读", async ({
     page,
   }) => {
+    // 22 s until it is due, then two reads: past the usual 30 s on a busy machine.
+    test.setTimeout(60_000);
     const state = await mockWakeHongbao(page);
     const due = Date.now() + 22_000;
     state.judge = { ...state.judge, wakeAt: new Date(due).toISOString() };
