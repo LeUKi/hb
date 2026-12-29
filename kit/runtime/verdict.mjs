@@ -97,10 +97,18 @@ export function nestsDeeper(value, limit) {
   return false;
 }
 
-/** One line of text: whitespace runs made one space, ends trimmed, "" none. */
+/** Control characters that are no whitespace: nobody sees them. */
+// biome-ignore lint/suspicious/noControlCharactersInRegex: what it is for.
+const UNSEEN = /[\0-\x08\x0e-\x1f\x7f]/g;
+
+/**
+ * One line of text: whitespace runs made one space, ends trimmed, control
+ * characters dropped (the site's database counts a text up to its first
+ * NUL, and would refuse the whole answer), "" none.
+ */
 function line(raw, name, limit) {
   if (typeof raw !== "string") return { error: `${name} 要是字符串` };
-  const text = raw.replace(/\s+/g, " ").trim();
+  const text = raw.replace(UNSEEN, "").replace(/\s+/g, " ").trim();
   if ([...text].length > limit) return { error: `${name} 超过 ${limit} 个字` };
   return { value: text === "" ? undefined : text };
 }

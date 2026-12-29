@@ -142,6 +142,10 @@ export async function saveKey(
     );
   const now = Date.now();
   const existing = await readKey(env, systemId, userId);
+  // Another account's, over one that works: as good as taking it away
+  // (removeKey), since an empty one ends the 红包 it pays for.
+  if (existing?.status === "ok" && existing.account_id !== answer.accountId)
+    await keepSealedOpen(env, systemId, userId);
   const id = existing?.id ?? crypto.randomUUID();
   const version = (existing?.version ?? 0) + 1;
   const ciphertext = await encryptString(key, env, keyAad(id, version));

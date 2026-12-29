@@ -66,7 +66,7 @@ export function wake({ state, params, now, hongbao, players }, tools) {
 
 ### 2.4 失败
 
-- 沙箱不可用、数据库写失败：不算，按 `drawRetryDelay` 重试到截止。
+- 沙箱不可用、数据库写失败：不算，按 `drawRetryDelay` 重试到截止。数据库的约束不收（每次都会不收）按超时算：重试 5 次，第 6 次暂停，原因写明。
 - 超时：最多重试 5 次，第 6 次暂停红包。每次换一个沙箱（同 `recordFailure`）。
 - 抛错、返回值不合格：马上暂停红包，写进 `last_error`，通知红包作者（“判定器出错，暂停领取”，和连续 5 次判定出错同一种通知，一个红包一次；不写原因）。
 - 跑之前先 `warmJudge`。

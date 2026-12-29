@@ -162,12 +162,24 @@ function call(user: Actor | null, path: string, body?: unknown) {
 
 /** Deployed into a 判定器 of its own, listed in the 广场, and drafted. */
 async function draft(
-  parts: { setup?: string; wake?: string; params?: Filled } = {},
+  parts: {
+    setup?: string;
+    wake?: string;
+    params?: Filled;
+    /** Its rounds are the code's own default ones too. */
+    asDefault?: boolean;
+  } = {},
   extra: Partial<ActivityInput> = {},
 ) {
   const { setup = "reveal: { rounds: 1 }", wake = NEXT } = parts;
   const params = parts.params ?? paramsOf(4);
-  const code = game(setup, wake);
+  const plain = game(setup, wake);
+  const code = parts.asDefault
+    ? plain.replace(
+        "revealAtEnd: true, minRows",
+        `revealAtEnd: true, default: ${JSON.stringify(params.rounds)}, minRows`,
+      )
+    : plain;
   const tests = JSON.stringify({
     params: paramsOf(1),
     tests: [{ name: "加", input: "1", expect: { pending: 1 } }],
@@ -345,6 +357,23 @@ async function listen(id: string, user: Actor) {
 }
 
 describe("reveal", () => {
+  it("leaves out the declaration's own default rows with the rest of them", async () => {
+    const params = paramsOf(3);
+    const { id } = await open({ params, asDefault: true });
+    const [rounds] =
+      (await publicOf(id))?.params?.filter(
+        ({ param }) => param.key === "rounds",
+      ) ?? [];
+    expect(rounds).toMatchObject({
+      param: { label: "回合", type: "table" },
+      value: params.rounds.slice(0, 1),
+      partial: true,
+    });
+    expect(
+      saying(new Map([["它", JSON.stringify(rounds)]]), unshown(params, 1)),
+    ).toEqual([]);
+  });
+
   it("shows a row as it opens, one more each wake, never fewer, and all of it once over", async () => {
     const { id, params, judgeId } = await open({
       setup: "reveal: { rounds: 1, clues: 0 }",

@@ -1895,6 +1895,13 @@ export function judge(s, tools) {
     await expect(
       removeKey(bindings, sender.id, systemId),
     ).rejects.toMatchObject({ code: "JUDGE_SEALED" });
+    // Nor by another account's, which may be empty; its own again is fine.
+    const friend = await codeActor();
+    issuer.open(friend.externalId, "friend", 0, "empty-key");
+    await expect(
+      saveKey(bindings, sender.id, systemId, "empty-key"),
+    ).rejects.toMatchObject({ code: "JUDGE_SEALED" });
+    await saveKey(bindings, sender.id, systemId, "coder-key");
     expect(
       (await getManagedActivity(bindings, hongbao.id, sender.id)).status,
     ).toBe("active");

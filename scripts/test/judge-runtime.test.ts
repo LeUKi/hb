@@ -1451,6 +1451,19 @@ describe("wake() (docs/judge-wake-design.md)", () => {
     expect(given[3]).toMatchObject({
       input: { now: at(31), players: [{ id: 1, pending: 160 }] },
     });
+    // 每人上限 (docs/payout-cap-design.md §1): what goes over stays in the
+    // pool, as on the site.
+    const capped = {
+      ...records,
+      hongbao: { ...records.hongbao, maxEach: 120 },
+    };
+    expect(submissionsOf(capped)[1]).toMatchObject({
+      player: { pending: 120 },
+      hongbao: { unclaimed: 1100 - 120 },
+    });
+    expect(givenOf(capped)[3]).toMatchObject({
+      input: { players: [{ id: 1, pending: 120 }] },
+    });
   });
 });
 

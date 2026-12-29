@@ -1159,6 +1159,38 @@ describe("when it fails (§2.4)", () => {
     expect(await alarmAt(id)).toBeNull();
   }, 60_000);
 
+  it("takes a summary a player's NUL begins, the character dropped", async () => {
+    const id = await open({
+      wake: "return { view: { summary: players[0].state.input.slice(6) + ' 赢了' }, end: true };",
+    });
+    await send(id, await actor(), "add 1 \0小明");
+    ahead = 2 * MINUTE + 5;
+    expect(await runWake(bindings, id)).toMatchObject({ kind: "ran" });
+    expect((await publicJudge(id))?.view?.summary).toBe("小明 赢了");
+  });
+
+  it("gives an answer the database refuses five more tries, then pauses, and says why", async () => {
+    const id = await open({
+      // Within what is read of a view, and over what is kept of one: half a
+      // character is written as six.
+      wake: `return { view: { summary: "\\ud800".repeat(200), data: "a".repeat(16370) } };`,
+    });
+    ahead = 2 * MINUTE + 5;
+    const paused = vi.fn();
+    for (let tries = 1; tries <= 5; tries += 1) {
+      expect(await runWake(bindings, id, { paused })).toEqual({
+        kind: "retry",
+      });
+      expect(await wakes(id)).toMatchObject([{ tries, failure: null }]);
+    }
+    expect(await runWake(bindings, id, { paused })).toEqual({ kind: "paused" });
+    expect(paused).toHaveBeenCalledTimes(1);
+    expect(await wakes(id)).toMatchObject([
+      { failure: "invalid", detail: expect.stringContaining("没能写下") },
+    ]);
+    expect((await code(id))?.pausedAt).not.toBeNull();
+  });
+
   it("waits, and does not fail, while the 红包 takes no claims", async () => {
     const id = await open();
     ahead = 2 * MINUTE + 5;
@@ -1247,6 +1279,31 @@ describe("the 5-minute sweep (§2.5)", () => {
 });
 
 describe("加注 beside it (§2.7)", () => {
+  it("lets one that is due run first", async () => {
+    const id = await open();
+    const raiser = await actor();
+    await give(admin, raiser, "10.00");
+    ahead = 2 * MINUTE + 5;
+    // Its alarm not in yet.
+    await runInDurableObject(object(id), async (_instance, state) => {
+      await state.storage.deleteAlarm();
+    });
+    const response = await post(raiser, `/api/activities/${id}/raises`, {
+      requestId: crypto.randomUUID(),
+      kind: "amount",
+      amount: "1.00",
+    });
+    expect(response.status, await response.clone().text()).toBe(200);
+    const [ran] = await wakes(id);
+    const raisedAt = await env.DB.prepare(
+      "SELECT created_at AS at FROM activity_raises WHERE activity_id = ?",
+    )
+      .bind(id)
+      .first<number>("at");
+    expect(ran?.ranAt).not.toBeNull();
+    expect(raisedAt).toBeGreaterThanOrEqual(ran?.ranAt ?? Infinity);
+  });
+
   it("comes after the last run, and the next run after it, both in the pool a replay counts", async () => {
     const id = await open({
       wake: `return { state: { total: hongbao.total, raised: hongbao.raised }, wakeAt: now + 60000 };`,

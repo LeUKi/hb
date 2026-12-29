@@ -7,6 +7,7 @@ import {
   type JudgeNote,
   type LdcActivityInput,
   ldcTotalMinor,
+  maxEachOf,
 } from "@hb/contracts";
 import type { Json, JudgeRecords } from "../../../../kit/judge";
 import {
@@ -150,6 +151,7 @@ async function recordsOf(
   if (!judge?.seedCommitment || activity.openedAt === null)
     throw new ActivityError(404, "NOT_OPENED", "红包开放之后才有领取记录。");
   const config = JSON.parse(activity.config) as LdcActivityInput;
+  const maxEach = maxEachOf(config.money);
   // Protocol 5's amounts as the code saw and wrote them: a 三方积分红包's in
   // its 最小单位 (points/judge.ts; docs/third-party-points-design.md §10).
   // The ledger keeps them in 分, multiplied by the step on the way in, so
@@ -323,6 +325,9 @@ async function recordsOf(
             unit: unit.unit,
             step: stepText(unit.step),
             points: unit.points,
+            // 每人上限 (docs/payout-cap-design.md §1): a replay holds
+            // everyone's pending to it too.
+            ...(maxEach === null ? {} : { maxEach: inSteps(maxEach) }),
           }
         : {}),
       openedAt: activity.openedAt,

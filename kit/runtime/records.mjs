@@ -77,6 +77,7 @@ export function givenOf(records) {
       openedAt: hongbao.openedAt,
       endsAt: hongbao.endsAt,
       ...(ledgered ? { units: unitsOfRecords(records) } : {}),
+      ...(hongbao.maxEach !== undefined ? { maxEach: hongbao.maxEach } : {}),
     },
     hongbaoId: hongbao.id,
     secret: hongbao.seed,

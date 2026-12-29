@@ -301,10 +301,17 @@ function answered(
   return { reading: { ...read, others } };
 }
 
+/** The database's own rules refused it: it will again, not a lost link. */
+const refused = (error: unknown) =>
+  /SQLITE_CONSTRAINT|SQLITE_TOOBIG|constraint failed|too big/i.test(
+    String(error),
+  );
+
 /**
  * wake() failed: a timeout moves to the next sandbox and is tried again,
- * WAKE_RETRIES times; the last of them, a throw or an answer that is not
- * one pauses the 红包 at once (§2.4), the reason kept with the wake.
+ * WAKE_RETRIES times, as is one whose answer the database refused
+ * (`again`); the last of them, a throw or an answer that is not one pauses
+ * the 红包 at once (§2.4), the reason kept with the wake.
  */
 async function recordWakeFailure(
   env: ApiBindings,
@@ -316,12 +323,13 @@ async function recordWakeFailure(
     detail: string;
     hung: boolean;
     now: number;
+    again?: boolean;
   },
 ): Promise<WakeOutcome> {
   const timeout = failure.kind === "timeout";
   // As recordFailure (claims.ts): one the runtime cut short holds nothing.
   const moves = timeout && !failure.hung;
-  const pauses = !timeout || wake.tries >= WAKE_RETRIES;
+  const pauses = !(timeout || failure.again) || wake.tries >= WAKE_RETRIES;
   await env.DB.batch([
     env.DB.prepare(`UPDATE judge_wakes SET tries = tries + 1, failure = ?, failure_detail = ?
       WHERE activity_id = ? AND n = ? AND ran_at IS NULL AND failure IS NULL`).bind(
@@ -702,8 +710,18 @@ export async function runWake(
       activityId,
       n: wake.n,
       errorName: error instanceof Error ? error.name : typeof error,
+      refused: refused(error),
     });
-    return { kind: "retry" };
+    if (written?.ran !== 0 || !refused(error)) return { kind: "retry" };
+    const failed = await recordWakeFailure(env, activity, row, wake, {
+      kind: "invalid",
+      detail: `网站没能写下 wake 的结果：${String(error)}`,
+      hung: false,
+      now,
+      again: true,
+    });
+    if (failed.kind === "paused") hooks.paused?.();
+    return failed;
   }
   return told(env, activityId, { n: wake.n, ended }, hooks);
 }

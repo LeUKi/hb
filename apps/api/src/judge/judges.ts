@@ -32,7 +32,9 @@ import {
   paramValues,
   readCheckAnswer,
   readExplainAnswer,
+  readSetup,
   readVerdict,
+  setupSeed,
   startScenario,
   submissionSeed,
   userSeed,
@@ -48,10 +50,12 @@ import {
 import { decryptString, encryptString } from "../security/crypto";
 import { checkJudge, RUNS_PER_DAY, runsToday } from "./check";
 import {
+  askedTwice,
   checkParamsInJudge,
   explainParamsInJudge,
   JUDGE_PROTOCOL,
   runJudge,
+  setupInJudge,
 } from "./sandbox";
 import { publicVersionOf, updatingOf, usableByOthers } from "./square";
 import { judgeData, textDigest } from "./storage";
@@ -807,8 +811,9 @@ export async function fillMyParams(
 
 /**
  * 试一试 (§6): one judgment by a made-up claimant — level 2, their first
- * submission — on the 红包 as filled in, with these params: no money, no
- * record. A 联网 version's requests get no answer here.
+ * submission — on the 红包 as filled in, with these params, opened first
+ * when its code has a setup(): no money, no record. A 联网 version's
+ * requests get no answer here.
  */
 export async function tryMyJudge(
   env: ApiBindings,
@@ -834,21 +839,52 @@ export async function tryMyJudge(
     crypto.getRandomValues(new Uint8Array(32)),
     (byte) => byte.toString(16).padStart(2, "0"),
   ).join("");
+  const sandbox = {
+    code: await run.code(),
+    fingerprint: run.row.fingerprint,
+    fresh: 0,
+  };
+  const params = run.read.values;
+  // Opened as the form has it and tried at once; without setup(), an hour ago.
+  const opens = run.declarations?.setup === true;
+  const hongbao = {
+    ...triedHongbao(input.hongbao),
+    ...(opens
+      ? triedOpening(input.hongbao, now)
+      : { openedAt: now - 3_600_000, endsAt: now + 86_400_000 }),
+  };
+  let opened: ReturnType<typeof readSetup> | null = null;
+  if (opens) {
+    const outcome = await askedTwice(() =>
+      setupInJudge(env, sandbox, {
+        params,
+        hongbao: hongbaoForJudge(hongbao, unit),
+        now: hongbao.openedAt,
+        seed: setupSeed("try", secret),
+      }),
+    );
+    if ("failure" in outcome)
+      return {
+        failure: outcome.failure === "timeout" ? "timeout" : "error",
+        detail: outcome.detail,
+      };
+    opened = readSetup(outcome.answer, JUDGE_PROTOCOL);
+    if ("error" in opened)
+      return { failure: "error", detail: opened.error.detail };
+  }
   const scenario = startScenario({
-    hongbao: {
-      ...triedHongbao(input.hongbao),
-      openedAt: now - 3_600_000,
-      endsAt: now + 86_400_000,
-    },
+    hongbao,
+    ...(opened?.state.keep === false ? { state: opened.state.value } : {}),
+    ...(opened?.view.keep === false ? { view: opened.view.value } : {}),
     hongbaoId: "try",
     secret,
-    params: run.read.values,
+    params,
     protocol: JUDGE_PROTOCOL,
   });
   const user = { id: 10000, username: "tester", level: 2 as const };
   const submission = nextSubmission(scenario, {
     input: input.input,
-    now,
+    now: Math.max(now, hongbao.openedAt),
     user,
   });
   // A 三方积分's in its 最小单位, as on a real claim (judge/batch.ts).
@@ -856,8 +892,7 @@ export async function tryMyJudge(
   const outcome = await runJudge(
     env,
     {
-      code: await run.code(),
-      fingerprint: run.row.fingerprint,
+      ...sandbox,
       submission: judged,
       seeds: {
         submission: submissionSeed("try", secret, user.id, 0),

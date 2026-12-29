@@ -196,9 +196,11 @@ function shownParams(
     const { key } = param;
     const from = revealsAtEnd(param) ? out?.secret : shown;
     if (from && Object.hasOwn(from, key)) return [{ param, value: from[key] }];
-    return rows && Object.hasOwn(rows, key)
-      ? [{ param, value: rows[key], partial: true as const }]
-      : [];
+    if (!rows || !Object.hasOwn(rows, key)) return [];
+    // Its `default` may have the rows still to come: with the rest.
+    const declared = { ...param };
+    if ("default" in declared) delete declared.default;
+    return [{ param: declared, value: rows[key], partial: true as const }];
   });
 }
 

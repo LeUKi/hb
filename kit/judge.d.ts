@@ -1028,6 +1028,8 @@ export interface JudgeRecords {
     unit?: string;
     step?: string;
     points?: { name: string; unit: string; host: string } | null;
+    /** 商户直发的每人上限，和金额同一个单位；没有上限就没有这一项 */
+    maxEach?: number;
     openedAt: number;
     endsAt: number;
     /** judge.js 的 SHA-256 */

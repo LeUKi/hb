@@ -520,6 +520,50 @@ export function judge(submission, tools) {
     ).toBe(0);
   });
 
+  it("opens it first when the code has a setup(): judge() finds its state", async () => {
+    const code = `export function setup(params, { openedAt, endsAt }) {
+  if (params.answer === 1) throw new Error("开不了");
+  return { state: { round: 0, open: endsAt - openedAt } };
+}
+${GUESS.replace(
+  "submission, tools) {",
+  `$&
+  if (submission.input === "几")
+    return { ok: false, message: [submission.state.round, submission.state.open].join() };`,
+)}
+// ${crypto.randomUUID()}`;
+    const tests = JSON.stringify({
+      params: { answer: 7 },
+      tests: [
+        {
+          name: "猜中",
+          setup: true,
+          steps: [{ who: "甲", input: "7", expect: { ok: true } }],
+        },
+      ],
+    });
+    const made = await check(author, code, tests, { name: "回合" });
+    expect(made.body.check).toMatchObject({ passed: true });
+    const tried = async (answer: number) =>
+      (await (
+        await request(
+          `/api/me/judges/${made.body.check.judge?.id}/versions/1/try`,
+          author,
+          "POST",
+          {
+            params: { answer },
+            hongbao: { ...hongbao, deadline: { after: 600_000 } },
+            input: "几",
+          },
+        )
+      ).json()) as unknown;
+    expect(await tried(7)).toMatchObject({ judged: true, message: "0,600000" });
+    expect(await tried(1)).toMatchObject({
+      failure: "error",
+      detail: expect.stringContaining("开不了"),
+    });
+  });
+
   it("stops at the runs a day nobody is shown", async () => {
     const base = await deployed();
     const now = Date.now();

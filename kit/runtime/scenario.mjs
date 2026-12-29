@@ -106,7 +106,8 @@ export function pointsProblem(points) {
  * A 红包 before its first submission here: `hongbao` its fixed numbers
  * (title, total, count, minEach, openedAt, endsAt; from protocol 5 no
  * count or minEach, and raised, the 加注 its total has; a test's 三方积分 as
- * points, or a replay's unit, step and points as units), the claims already in, the code's state and its view
+ * points, or a replay's unit, step and points as units, and the most one
+ * person's pending may reach as maxEach), the claims already in, the code's state and its view
  * (protocol 4, null for none). `hongbaoId` and `secret` make each
  * submission's seeds; a replay before the seed is out has no secret.
  * `params`, from the third protocol, is submission.params (none before
@@ -483,6 +484,7 @@ export function advanceLedger(scenario, submission, reading, at) {
       pending: person.pending,
       add,
     })),
+    scenario.hongbao.maxEach,
   );
   const moves = writes.map((write, index) => {
     const { person } = write;
@@ -535,6 +537,7 @@ export function advanceWake(scenario, reading, at) {
       pending: people[index].pending,
       add,
     })),
+    scenario.hongbao.maxEach,
   );
   const moves = reading.others.map(({ id, add, message, notify }, index) => {
     const { before, after } = moved.moves[index];
