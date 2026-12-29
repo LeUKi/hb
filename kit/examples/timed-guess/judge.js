@@ -51,6 +51,13 @@ export const hongbao = {
  * @typedef {{ round: number, pick: "大" | "小" }} Pick
  */
 
+/** 私信里的时间，按北京时间：“10月24日 12:20”。 */
+function clock(/** @type {number} */ at) {
+  const day = new Date(at + 8 * 60 * MINUTE);
+  const two = (/** @type {number} */ value) => String(value).padStart(2, "0");
+  return `${day.getUTCMonth() + 1}月${day.getUTCDate()}日 ${two(day.getUTCHours())}:${two(day.getUTCMinutes())}`;
+}
+
 /** 公开的部分：第几轮、什么时候揭晓、几个人押了、开出过几点。 */
 function viewOf(/** @type {Game} */ game, /** @type {number} */ rounds) {
   const { round, at, picked, dice } = game;
@@ -128,6 +135,12 @@ export function wake({ state, params, now, hongbao, players }, tools) {
   };
   const won = joined.filter((one) => pickOf(one) === answer).length;
   const share = won > 0 ? Math.floor(hongbao.unclaimed / (left + 1) / won) : 0;
+  const at = now + minutes * MINUTE;
+  // 私信先写他怎么样了，再写几点以前要做什么，最后写这一轮开出几点。
+  const then =
+    left > 0
+      ? `第 ${round + 1} 轮 ${clock(at)} 前押：大还是小？`
+      : "红包结束，待结算已经结算。";
   const others = joined.map((one) => {
     const pick = pickOf(one);
     const said =
@@ -139,7 +152,7 @@ export function wake({ state, params, now, hongbao, players }, tools) {
     return {
       id: one.id,
       add: pick === answer ? share : 0,
-      message: `第 ${round} 轮开出 ${dice} 点，是${answer}，${said}。${left > 0 ? `第 ${round + 1} 轮开始了` : "红包结束，待结算已经结算"}`,
+      message: `${said}。${then}第 ${round} 轮开出 ${dice} 点，是${answer}。`,
       notify: true,
     };
   });
@@ -157,7 +170,7 @@ export function wake({ state, params, now, hongbao, players }, tools) {
   const next = {
     ...game,
     round: round + 1,
-    at: now + minutes * MINUTE,
+    at,
     picked: 0,
     dice: thrown,
   };

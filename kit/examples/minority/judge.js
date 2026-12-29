@@ -343,33 +343,42 @@ export function wake({ state, params, hongbao, players, now }, tools) {
   const next = done ? null : params.rounds[state.round];
   if (next) state.at = Math.max(next.at, now + GAP);
 
-  const result = late
+  // 私信整条最多 200 个字，超过的从后面截掉：先写他怎么样了，再写下一回合几点以前选什么，
+  // 两边的人数放最后。都写满，加上 20 个字的用户名也不到 200。怎么交（发 2A 还是 2B）
+  // 不写在这里：红包状态里有，见 show()；有附带网页的点一下就行。
+  const counts = late
     ? `第 ${n} 回合揭晓太晚，不算。`
-    : `第 ${n} 回合“${round.a}” ${a} 人，“${round.b}” ${b} 人。`;
+    : `${next ? "上回合" : "这回合"}“${round.a}” ${a} 人，“${round.b}” ${b} 人。`;
   const goOn = next
-    ? `第 ${n + 1} 回合：${next.question} ${pick(n + 1, next)}，${clock(state.at)} 前选。`
+    ? `第 ${n + 1} 回合 ${clock(state.at)} 前选：${next.question}`
     : "";
+  // 题目自己带标点就不再加。
+  const stop = /[\p{P}\p{S}]$/u.test(goOn) ? "" : "。";
   // 不写单位：从🐟额发的 LDC 红包，这里的单位是 🐟，页面别处写的是 LDC。
   const money = (amount) => tools.money.format(amount);
   const others = living.map((id) => {
     const { lives } = state.people[id];
-    const mine = safe.has(id)
-      ? prize
-        ? `你选对了，得小奖 ${money(prize)}。`
-        : "你安全。"
-      : (choices.has(id) ? "你" : "你没来，") +
-        (lives > 0 ? `掉了一条命，还剩 ${lives} 条。` : "出局了。");
-    const then = done
+    const mine = late
+      ? "这回合谁都没掉命。"
+      : safe.has(id)
+        ? prize
+          ? `你选对了，得小奖 ${money(prize)}。`
+          : winner
+            ? "你选对了，安全。"
+            : "这回合没有输赢，你安全。"
+        : (choices.has(id) ? "你选到人多的一边，" : "你没来，") +
+          (lives > 0 ? `掉了一条命，还剩 ${lives} 条。` : "出局了。");
+    const message = done
       ? heirs.has(id)
-        ? `结束了，你分到最终奖 ${money(final)}。`
-        : "结束了。"
+        ? `结束了，你分到最终奖 ${money(final)}。${mine}${left.length ? "" : "剩下的人一起出局，所以平分。"}`
+        : `${mine}这一局结束了。`
       : lives > 0
-        ? goOn
-        : "";
+        ? `${mine}${goOn}${stop}`
+        : mine;
     return {
       id: Number(id),
       add: (safe.has(id) ? prize : 0) + (done && heirs.has(id) ? final : 0),
-      message: result + mine + then,
+      message: message + counts,
       notify: true,
     };
   });

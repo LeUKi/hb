@@ -491,6 +491,8 @@ export function judge({ input, state, user, hongbao }) {
 ```js
 // 猜大小：每轮 10 分钟，到点掷骰子，押中的平分一半奖池，一共 3 轮。
 const LENGTH = 10 * 60_000;
+// 私信里的时间，按北京时间
+const clock = (at) => new Date(at + 8 * 3_600_000).toISOString().slice(11, 16);
 
 export function setup(params, { openedAt }) {
   const at = openedAt + LENGTH;
@@ -511,15 +513,17 @@ export function wake({ state: { round }, now, hongbao, players }, tools) {
   const answer = tools.random.pick(["大", "小"]);
   const won = players.filter((one) => one.state?.round === round && one.state.pick === answer);
   const share = won.length > 0 ? Math.floor(hongbao.unclaimed / 2 / won.length) : 0;
+  const at = now + LENGTH;
+  const then = round === 3 ? "红包结束了" : `第 ${round + 1} 轮 ${clock(at)} 前押大还是押小`;
   // 最多 500 项：样例里在 judge() 数着人数，满了不收新人。
   const others = players.map((one) => ({
     id: one.id,
     add: won.includes(one) ? share : 0,
-    message: `第 ${round} 轮开${answer}，${won.includes(one) ? "你押中了" : "你没押中"}`,
+    // 先写他怎么样了，再写几点以前要做什么，最后写结果
+    message: `${won.includes(one) ? `你押中了，加 ${tools.money.format(share)}` : "你没押中"}。${then}。第 ${round} 轮开${answer}`,
     notify: true,
   }));
   if (round === 3) return { others, view: { summary: `最后一轮开${answer}` }, end: true };
-  const at = now + LENGTH;
   return {
     others,
     state: { round: round + 1 },
@@ -543,7 +547,7 @@ export function wake({ state: { round }, now, hongbao, players }, tools) {
 **微通知：`notices` 和 `notify`**
 
 - `others` 里写 `notify: true`（要有 `message`），就把这句话用社区私信发给他，用掉他给这个红包预留的 1 条；没有预留的不发，也不发邮件。发没发，他在红包页上都看得到这句话。
-- 私信是“@红包作者 的红包：”加上这句话，整条最多 200 个字，多的截掉；下面网站会另起一行写上红包的网址，不算在这 200 个字里，自己不用写。私信里的网址点不了，他点私信里的“打开应用”或者复制网址回来。
+- 私信是“@红包作者 的红包：”加上这句话，整条最多 200 个字，多的从后面截掉，所以先写他怎么样了，再写几点以前要做什么，见“微通知要几条”；下面网站会另起一行写上红包的网址，不算在这 200 个字里，自己不用写。私信里的网址点不了，他点私信里的“打开应用”或者复制网址回来。
 - `notices`（0–20）是新来的人要先预留几条：开放时 `setup()` 定，`wake()` 能改以后新来的人的，不写不变。
 - **条数不够就参加不了**：第一次提交时网站弹窗问他预留，不够的要先去小程序增加，没有“直接参加”。真要叫他回来才用，能少就少。
 - 网站可能关着微通知，这时不问也不发：要紧的话也写进 `view`。
@@ -1066,7 +1070,12 @@ async function rate(env, photo, challenge) {
 ### 微通知要几条
 
 - **还会通知他几次，就要几条**：`setup()` 写一共几回合，揭晓以后写还剩几回合，不能再加入了写 0（不然只来看看的人也会被要求预留）。
-- 一回合只发一条，写全：结果、他怎么样了、下一题、发什么、几点以前。出局的人告诉他出局了，以后不再发。
+- 一回合只发一条，按这个先后写全：
+  1. **他怎么样了**：“你选对了，得小奖 0.50。”“你没来，掉了一条命，还剩 1 条。”最后一次先写他分到多少。
+  2. **几点以前要做什么**：“第 2 回合 10月25日 21:00 前选：先吃甜的还是咸的？”
+  3. **这回合的结果**：“上回合‘猫’ 6 人，‘狗’ 12 人。”太长被截掉的是最后这一句，不是截止时间。
+- 怎么交不用写进私信，比如“发 2A 选‘猫’”：有附带网页的，回来点一下就行；没有网页的写进 `view.summary`，他回到红包页就看得到。
+- 出局的人告诉他出局了，以后不再发。
 - 条数就是门槛，回合多了，来的人就少：在 `explain()` 里告诉发红包的人要几条。
 - 整条 200 个字里，前面的“@红包作者 的红包：”也算，自己写的留在 170 个字左右。例子把题目限在 40 个字、选项限在 14 个字，就是为了这个；背景故事只放网页。
 
@@ -1559,7 +1568,7 @@ export function judge({ player }, tools) {
 - **加了钱却一直不结算**：没问题，红包结束时会一起结算；但玩的人一直只看到待结算。规则里该结束的时候（机会用完、牌打完）写 `settle: true`。
 - **`even()`、`lucky()` 不传 n**：按每份约 1 LDC 分，大奖池会被分得很碎。要分成几份就传 n，最好做成参数。
 - **状态写太大**：`state` 最大 64 KB，别把每次的输入原样全存进去；只存要用的，比如计数、名单的一部分。
-- **分回合的玩法**，把大家的选择堆在共用的 `state`、把题目抄进 `view`、倒数到 0 就当揭晓了、微通知要得比会发的多：都见“回合制、能跨天的玩法”。
+- **分回合的玩法**，把大家的选择堆在共用的 `state`、把题目抄进 `view`、倒数到 0 就当揭晓了、微通知要得比会发的多、私信把截止时间写在最后：都见“回合制、能跨天的玩法”。
 - **靠全局变量记东西**：下一次判定可能在新的沙箱里，变量没了。要记的放进 `state`，或者从 `claims`、`user.attempts` 算出来。
 - **拼错返回的字段**：`mesage`、`ad` 会被忽略，测试里算不通过。
 - **`ok` 和 `add` 一起写、`ok: true` 不写 `amount`**，或者 `message` 超过 100 个字：都算出错。
