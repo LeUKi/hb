@@ -2564,6 +2564,7 @@ test.describe("红包页", () => {
             free: 2 + fit - Number(watching),
             fit: Math.max(0, fit - Number(watching)),
           },
+          waiting: 11 + Number(watching),
           ...(wanted && !watching ? { short: 1 } : {}),
           ...(wanted ? {} : { released: 1 }),
         } satisfies OpeningWatchView,
@@ -2571,6 +2572,9 @@ test.describe("红包页", () => {
     });
     await openApp(page, path);
     const ask = page.getByRole("button", { name: "开放时通知我" });
+    const waiting = page.locator("[data-hb-part=opening-waiting]");
+    await expect(waiting).toHaveText(/人会收到开放通知$/);
+    await expect(waiting.getByRole("img", { name: "11" })).toBeVisible();
     await ask.click();
     const dialog = page.getByRole("dialog", { name: "还差 1 条微通知" });
     await expect(
@@ -2591,6 +2595,8 @@ test.describe("红包页", () => {
     );
     await expect(dialog).toBeHidden();
     await expect(page.getByText("已预留 1 条，开放时私信你")).toBeVisible();
+    // They are one of those told now.
+    await expect(waiting.getByRole("img", { name: "12" })).toBeVisible();
     // The sentence closes and opens on one line: the row is as tall in
     // every frame, and what is under it stays.
     const heights = page
@@ -2611,9 +2617,36 @@ test.describe("红包页", () => {
     await page.getByRole("button", { name: "取消预留" }).click();
     await expect(ask).toBeVisible();
     await expect(page.getByText("已取消，1 条恢复可用")).toBeVisible();
+    await expect(waiting.getByRole("img", { name: "11" })).toBeVisible();
     await ask.click();
     await expect(page.getByText("已预留 1 条，开放时私信你")).toBeVisible();
     expect(await heights).toHaveLength(1);
+  });
+
+  test("没登录也看得到定时红包有多少人会收到开放通知，没有按钮；没人时不写", async ({
+    page,
+  }) => {
+    await mockSession(page, null);
+    const state = await mockHongbao(page);
+    state.activity = timed(state.activity, Date.now() + 2 * 3_600_000);
+    state.recipients = [];
+    let waiting = 1_234;
+    await page.route(`**/api/activities/${id}/opening-watch`, (route) =>
+      route.fulfill({
+        json: { openingWatch: null, waiting } satisfies OpeningWatchView,
+      }),
+    );
+    await openApp(page, path);
+    const line = page.locator("[data-hb-part=opening-waiting]");
+    await expect(line).toHaveText(/人会收到开放通知$/);
+    await expect(line.getByRole("img", { name: "1,234" })).toBeVisible();
+    await expect(
+      page.getByRole("button", { name: "开放时通知我" }),
+    ).toHaveCount(0);
+    // Everyone called it off meanwhile: read again on coming back.
+    waiting = 0;
+    await page.evaluate(() => window.dispatchEvent(new Event("focus")));
+    await expect(line).toHaveCount(0);
   });
 
   test("红包作者看定时开放的草稿：待开放，取消定时先确认，退回草稿；没开成的写原因", async ({
@@ -2653,6 +2686,11 @@ test.describe("红包页", () => {
     await page.route(`**/api/me/activities/${id}`, (route) =>
       route.fulfill({ json: { activity: managed } }),
     );
+    await page.route(`**/api/activities/${id}/opening-watch`, (route) =>
+      route.fulfill({
+        json: { openingWatch: null, waiting: 12 } satisfies OpeningWatchView,
+      }),
+    );
     const cancels: unknown[] = [];
     await page.route(`**/api/me/activities/${id}/schedule`, (route) => {
       cancels.push(route.request().postDataJSON());
@@ -2670,8 +2708,15 @@ test.describe("红包页", () => {
         "明天 20:00 自动开放。开放前，拿到链接的人能看到这一页，到点才能领取。",
       ),
     ).toBeVisible();
-    // The sender has no countdown under the seal: theirs is the note.
+    // The sender has no countdown under the seal: theirs is the note. How
+    // many will be told is there, and no button for them.
     await expect(page.getByText(/^还有 /)).toHaveCount(0);
+    const waiting = page.locator("[data-hb-part=opening-waiting]");
+    await expect(waiting).toHaveText(/人会收到开放通知$/);
+    await expect(waiting.getByRole("img", { name: "12" })).toBeVisible();
+    await expect(
+      page.getByRole("button", { name: "开放时通知我" }),
+    ).toHaveCount(0);
     await tools.getByRole("button", { name: "取消定时" }).click();
     const confirm = page.getByRole("dialog", { name: "取消定时？" });
     await expect(
@@ -2686,6 +2731,7 @@ test.describe("红包页", () => {
     expect(cancels).toEqual([{ version: 3, at: null }]);
     // A draft again: its usual note, and no timing.
     await expect(tools.getByText("待开放", { exact: true })).toHaveCount(0);
+    await expect(waiting).toHaveCount(0);
     await expect(
       page.getByRole("button", { name: "未开放" }),
     ).toHaveAccessibleDescription(

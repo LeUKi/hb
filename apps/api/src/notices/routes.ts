@@ -188,6 +188,21 @@ export async function openingWatchOf(
     : null;
 }
 
+/**
+ * How many will be told as this timed 红包 opens: a number only, never who.
+ * One row a person, whether a 微通知 or (set before those) a mail tells them.
+ */
+async function openingWaiting(env: ApiBindings, activity: TimedActivity) {
+  if (activity.openedAt !== null || activity.scheduledOpenAt === null) return 0;
+  const on = await toldByMini(env, "opening");
+  const row = await env.DB.prepare(
+    "SELECT COUNT(*) AS waiting FROM opening_watchers WHERE activity_id=? AND (? OR mail=1)",
+  )
+    .bind(activity.id, Number(on))
+    .first<{ waiting: number }>();
+  return row?.waiting ?? 0;
+}
+
 /** 有新红包时通知我 in 红包广场, the same way. */
 async function squareWatchOf(
   env: ApiBindings,
@@ -287,15 +302,17 @@ export const noticeRoutes = new Hono<ApiContext>()
       released: releasedOf(results),
     } satisfies NoticeSettingsView);
   })
-  // 开放时通知我: whether this viewer can, and has.
+  // 开放时通知我: whether this viewer can, and has, and how many have.
   .get("/activities/:id/opening-watch", async (c) => {
     const session = await getOptionalSession(c);
     const activity = await findActivity(c.env, c.req.param("id"));
-    return c.json({
-      openingWatch: activity
-        ? await openingWatchOf(c.env, activity, session?.user.id)
-        : null,
-    } satisfies OpeningWatchView);
+    const [openingWatch, waiting] = activity
+      ? await Promise.all([
+          openingWatchOf(c.env, activity, session?.user.id),
+          openingWaiting(c.env, activity),
+        ])
+      : [null, 0];
+    return c.json({ openingWatch, waiting } satisfies OpeningWatchView);
   })
   // On, a 微通知 set aside for it (none to spare: nothing is set, and the
   // answer says so), or off again and that 微通知 back.
@@ -343,9 +360,13 @@ export const noticeRoutes = new Hono<ApiContext>()
         watchOpening(c.env, userId, activity.id, now),
       ]);
     }
-    const openingWatch = await openingWatchOf(c.env, activity, userId);
+    const [openingWatch, waiting] = await Promise.all([
+      openingWatchOf(c.env, activity, userId),
+      openingWaiting(c.env, activity),
+    ]);
     return c.json({
       openingWatch,
+      waiting,
       ...(reserved && !openingWatch?.watching ? { short: 1 } : {}),
       released,
     } satisfies OpeningWatchView);

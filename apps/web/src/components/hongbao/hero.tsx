@@ -1,4 +1,4 @@
-import { pointsPrivacyLine } from "@hb/contracts";
+import { formatCount, pointsPrivacyLine } from "@hb/contracts";
 import { Bell, BellRing } from "lucide-react";
 import { AnimatePresence, motion, type Transition } from "motion/react";
 import {
@@ -134,6 +134,22 @@ function OpeningWatch({ activityId }: { activityId: string }) {
           now={mine?.watching}
         />
       </div>
+    </Reveal>
+  );
+}
+
+/** How many will be told as it opens: for guests and its sender too. */
+function OpeningWaiting({ activityId }: { activityId: string }) {
+  const waiting = useOpeningWatch(activityId, true, "back").data?.waiting ?? 0;
+  return (
+    <Reveal show={waiting > 0}>
+      <p
+        className="text-sm text-ink-3 tabular-nums"
+        data-hb-part="opening-waiting"
+      >
+        <RollingNumber value={formatCount(waiting)} />{" "}
+        {watchWords.openingWaiting}
+      </p>
     </Reveal>
   );
 }
@@ -362,6 +378,10 @@ function ActionHint({
         activity.scheduledOpenAt !== undefined &&
         !embedded &&
         phase === "closed" && <OpeningWatch activityId={activity.id} />}
+      {hongbao.draft &&
+        activity.scheduledOpenAt !== undefined &&
+        !embedded &&
+        phase === "closed" && <OpeningWaiting activityId={activity.id} />}
       {/* Said by the command box's own announcer (one for every result). */}
       {message && phase === "closed" && (
         <p

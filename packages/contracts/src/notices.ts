@@ -207,8 +207,9 @@ export type NoticeAdminStats = {
 };
 
 /**
- * 开放时通知我 (§3.1) on a timed 红包 not yet open: null when this viewer
- * cannot use it (signed out, its sender, or 微通知 is off).
+ * 开放时通知我 (§3.1) on a timed 红包 not yet open: this viewer's button
+ * (null when they cannot use it: signed out, its sender, or 微通知 is off),
+ * and how many will be told as it opens, shown to everyone.
  */
 export type OpeningWatchView = {
   openingWatch: {
@@ -219,6 +220,7 @@ export type OpeningWatchView = {
     free: number;
     fit: number;
   } | null;
+  waiting: number;
   /** Asked for and not set: this many 微通知 are missing. */
   short?: number;
   /** Called off: this many are 可用 again. */
