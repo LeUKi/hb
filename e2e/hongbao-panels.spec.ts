@@ -934,7 +934,10 @@ test.describe("发放情况", () => {
     const tools = page.locator("[data-hb-part=author]");
     await expect(tools.getByText("已领 23 / 50 份")).toBeVisible();
     await expect(tools.getByText("别人看不到这些数")).toBeVisible();
-    await expect(page.locator("[data-hb-part=hero]")).not.toContainText("23");
+    // Not a bare "23": the 截止 time there can be 13:23.
+    await expect(page.locator("[data-hb-part=hero]")).not.toContainText(
+      /23\s*(\/|份|人)/,
+    );
     const roster = await openRoster(page, /领取名单/);
     await expect(
       roster.getByRole("heading", { name: "领取名单", exact: true }),
