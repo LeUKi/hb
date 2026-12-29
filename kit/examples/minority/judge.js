@@ -297,7 +297,23 @@ export function wake({ state, params, hongbao, players, now }, tools) {
   if (late && now + GRACE <= lastChance) {
     state.at = now + GRACE;
     state.moved = state.round;
-    return { state, view: show(state, params), wakeAt: state.at };
+    return {
+      state,
+      view: show(state, params),
+      wakeAt: state.at,
+      // 每个人的那句话里还是原来的时间，也换掉；不发微通知，下次揭晓还要用。
+      others: players
+        .filter(({ id }) => state.people[id]?.lives > 0)
+        .map(({ id, state: his }) => {
+          const { a, b } = params.rounds[state.round];
+          const chosen =
+            his?.round === state.round && (his.choice === "A" ? a : b);
+          return {
+            id,
+            message: `第 ${state.round + 1} 回合推迟到 ${clock(state.at)} 揭晓。${chosen ? `你选的“${chosen}”还算数，之前可以改` : "你还没选，之前都能选"}。`,
+          };
+        }),
+    };
   }
 
   const n = state.round + 1;
