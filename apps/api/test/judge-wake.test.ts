@@ -680,6 +680,109 @@ describe("its place among submissions (§2.2)", () => {
     expect(records.wakes?.[0]?.answer.state).toEqual({ saw: 1 });
   });
 
+  // Up to 11 are written at once; one of them refused, each is judged alone.
+  it.each([
+    "one of them moved their own cooldown on elsewhere",
+    "D1 refuses the write once",
+  ] as const)("keeps those of one batch before it when %s", async (why) => {
+    const id = await open({
+      wake: "return { state: { saw: players.length } };",
+    });
+    const people = [await actor(), await actor()];
+    const due = (await wakes(id))[0]?.dueAt ?? 0;
+    const elsewhere = why.startsWith("one");
+    let spoil = true;
+    const DB = new Proxy(env.DB, {
+      get(target, key) {
+        if (key === "batch" && !elsewhere)
+          return async (statements: D1PreparedStatement[]) => {
+            if (spoil && statements.length > 8) {
+              spoil = false;
+              throw new Error("D1_ERROR: D1 DB is overloaded.");
+            }
+            return target.batch(statements);
+          };
+        const value = Reflect.get(target, key);
+        return typeof value === "function" ? value.bind(target) : value;
+      },
+    });
+    const LOADER = {
+      get: (...args: Parameters<ApiBindings["LOADER"]["get"]>) => {
+        const worker = env.LOADER.get(...args);
+        return {
+          getEntrypoint: (
+            ...entry: Parameters<typeof worker.getEntrypoint>
+          ) => ({
+            fetch: async (input: string, init: RequestInit) => {
+              if (elsewhere && spoil) {
+                spoil = false;
+                await env.DB.prepare(
+                  `INSERT INTO account_attempt_cooldowns (user_id, revision, origin, attempt_id, accepted_at, next_allowed_at)
+                   VALUES (?1, 1, 'activity', ?2, ?3, ?3 + 2000)`,
+                )
+                  .bind(people[0]?.id, crypto.randomUUID(), Date.now())
+                  .run();
+              }
+              return worker.getEntrypoint(...entry).fetch(input, init);
+            },
+          }),
+        };
+      },
+    } as unknown as ApiBindings["LOADER"];
+    await within(id, { ...bindings, DB, LOADER } as ApiBindings);
+    const said = await runInDurableObject(object(id), async (instance) => {
+      const inside = instance as unknown as {
+        serialize(action: () => Promise<void>): Promise<void>;
+        claimCode(
+          id: string,
+          userId: string,
+          input: unknown,
+          humanVerified: boolean,
+        ): Promise<Response>;
+        alarm(): Promise<void>;
+      };
+      const soon = () => new Promise((resolve) => setTimeout(resolve, 300));
+      let go: () => void = () => {};
+      const held = inside.serialize(
+        () =>
+          new Promise<void>((resolve) => {
+            go = resolve;
+          }),
+      );
+      // Both in line two minutes before the time; it comes, and its
+      // 到点执行 takes its place behind them.
+      const asked: Promise<string | undefined>[] = [];
+      for (const { id: userId } of people) {
+        const input = {
+          submissionId: crypto.randomUUID(),
+          participationMode: "code",
+          input: "几点",
+        };
+        asked.push(
+          inside.claimCode(id, userId, input, false).then(
+            async (response) =>
+              ((await response.json()) as { message?: string }).message,
+            (error: Error) => error.message,
+          ),
+        );
+        await soon();
+      }
+      ahead = 2 * MINUTE + 5;
+      const run = inside.alarm();
+      await soon();
+      go();
+      await Promise.all([held, run]);
+      return Promise.all(asked);
+    });
+    expect(spoil).toBe(false);
+    expect(Number(said[1])).toBeLessThan(due);
+    const [ran] = await wakes(id);
+    const { wakes: records } = await judgeRecords(bindings, id, author.id);
+    const judged = elsewhere ? 1 : 2;
+    expect(ran?.judgedBefore).toBe(judged);
+    expect(records?.[0]?.answer.state).toEqual({ saw: judged });
+  });
+
   it("waits for one still being let in, three seconds at most", async () => {
     const id = await open();
     const due = (await wakes(id))[0]?.dueAt ?? 0;

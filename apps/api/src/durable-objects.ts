@@ -1330,6 +1330,27 @@ export class ActivityDO extends DurableObject<ApiBindings> {
         // Past its deadline this may be what ended it, before the alarm,
         // whatever its own answer.
       ).finally(() => this.ctx.waitUntil(this.settleOn(id)));
+    /**
+     * One its batch left (`alone`): still in the batch's turn, never at the
+     * end of the line, where a 到点执行 come due meanwhile would run before
+     * someone who was here before its time (docs/judge-wake-design.md §2.2).
+     */
+    const left = async ({ item }: CodeTurn): Promise<BatchOutcome> => {
+      try {
+        const result = await claimActivity(
+          this.env,
+          id,
+          item.userId,
+          item.input,
+          undefined,
+          item.humanVerified,
+          { ...this.claimHooks(id), arrivedAt: item.arrivedAt },
+        );
+        return { result } as BatchOutcome;
+      } catch (error) {
+        return { error };
+      }
+    };
     let place: { turn: CodeTurn; again: boolean } | null = null;
     // Counted as on its way in until it has its place (wakeNow waits).
     const letIn = this.arrive(arrivedAt);
@@ -1389,21 +1410,27 @@ export class ActivityDO extends DurableObject<ApiBindings> {
       } catch (error) {
         outcomes = batch.map(() => ({ error }));
       }
-      for (const [index, each] of batch.entries()) {
-        each.outcome = outcomes[index] ?? { alone: true };
+      const settled = (each: CodeTurn, outcome: BatchOutcome) => {
+        each.outcome = outcome;
         each.answer();
+        this.codeQueue = this.codeQueue.filter((other) => other !== each);
+      };
+      const rest: CodeTurn[] = [];
+      for (const [index, each] of batch.entries()) {
+        const outcome = outcomes[index];
+        if (outcome && !("alone" in outcome)) settled(each, outcome);
+        else rest.push(each);
       }
-      this.codeQueue = this.codeQueue.filter((each) => !each.outcome);
+      for (const each of rest) settled(each, await left(each));
+      // As after one judged alone.
+      if (rest.length > 0) this.ctx.waitUntil(this.settleOn(id));
     });
     await turn.answered;
-    const outcome = turn.outcome ?? { alone: true };
-    if ("error" in outcome) throw outcome.error;
-    return this.claimed(
-      id,
-      userId,
-      input,
-      "result" in outcome ? outcome.result : await alone(),
-    );
+    const outcome = turn.outcome;
+    if (outcome && "result" in outcome)
+      return this.claimed(id, userId, input, outcome.result);
+    if (outcome && "error" in outcome) throw outcome.error;
+    throw new Error("A turn was answered without an outcome");
   }
 
   /**
