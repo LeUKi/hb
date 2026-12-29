@@ -130,7 +130,7 @@ describe("hb.mine()", () => {
     ]);
   });
 
-  it("gives 到点执行 as nobody's submission (docs/judge-wake-design.md §3)", () => {
+  it("gives 定时更新 as nobody's submission (docs/judge-wake-design.md §3)", () => {
     const told: MyJudgmentList = {
       items: [
         {

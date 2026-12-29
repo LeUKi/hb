@@ -466,7 +466,7 @@ async function openGame({ sandbox, plan, params, hostUrl, cooldown, print }) {
     if (game.paused)
       return {
         result: { judged: false, reason: "paused" },
-        line: `${who} 提交 ${JSON.stringify(input)}：到点执行出错，红包暂停领取`,
+        line: `${who} 提交 ${JSON.stringify(input)}：定时更新时出错，红包暂停领取`,
       };
     const at = game.clock();
     if (at >= plan.hongbao.endsAt)
@@ -577,8 +577,8 @@ async function openGame({ sandbox, plan, params, hostUrl, cooldown, print }) {
     inTurn(async () => {
       await wakeDue();
       if (game.paused)
-        throw new KitError("到点执行出错，红包暂停了：重新开始再试");
-      if (!scenario.wake) throw new KitError("没有等着的到点执行");
+        throw new KitError("定时更新时出错，红包暂停了：重新开始再试");
+      if (!scenario.wake) throw new KitError("没有等着的定时更新");
       game.until(scenario.wake.dueAt);
       await wakeDue();
     });
@@ -1255,8 +1255,8 @@ export async function shotCommand({
     else
       print(
         connected
-          ? "✓ 网页接上了红包站的 SDK"
-          : "提醒：网页没有接上红包站的 SDK（hb.ready() 没回来）。不用 SDK 的网页可以不管",
+          ? "✓ 网页连上了红包站的 SDK"
+          : "提醒：网页没有连上红包站的 SDK（hb.ready() 没回来）。不用 SDK 的网页可以不管",
       );
     const unique = [...new Set(problems)];
     if (unique.length === 0) print("✓ 网页没有报错，请求都加载成功");

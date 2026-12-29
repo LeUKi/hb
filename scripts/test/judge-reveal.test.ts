@@ -307,10 +307,10 @@ describe("tests.json with reveal", () => {
     });
     const shape = "要写成 { 参数的 key: 公开到第几行 }，比如 { rounds: 1 }";
     for (const [test, problem] of [
-      [wake(2), `第 1 步（到点执行）：expect.reveal ${shape}`],
+      [wake(2), `第 1 步（定时更新）：expect.reveal ${shape}`],
       [
         wake({ rounds: "2" }),
-        "第 1 步（到点执行）：expect.reveal 的 rounds 要是不小于 0 的整数",
+        "第 1 步（定时更新）：expect.reveal 的 rounds 要是不小于 0 的整数",
       ],
       [{ input: "a", expect: {}, reveal: [1] }, `reveal ${shape}`],
       [
@@ -373,7 +373,7 @@ describe("tests.json with reveal", () => {
     expect(lines.filter((line) => /^[✓✗]/.test(line))).toEqual([
       expect.stringMatching(/^✓ 从开放开始/),
       expect.stringMatching(/^✓ 从第 2 题开始/),
-      "✗ 不对：第 1 步（到点执行）：rounds 公开的行数（reveal）应该是 1，实际是 2；words 公开的行数（reveal）应该是 1，实际是 0",
+      "✗ 不对：第 1 步（定时更新）：rounds 公开的行数（reveal）应该是 1，实际是 2；words 公开的行数（reveal）应该是 1，实际是 0",
       "✗ 写错了参数：reveal 的 hint 要是结束后公开（revealAtEnd）的表格或列表",
     ]);
     expect(lines).toContainEqual(
@@ -407,7 +407,7 @@ describe("tests.json with reveal", () => {
     });
     expect(lines).toContain(`✗ 开放：setup 出错：返回不对：setup 的 ${said}`);
     expect(lines).toContain(
-      `✗ 到点：第 1 步（到点执行）：返回不对：wake 的 ${said}`,
+      `✗ 到点：第 1 步（定时更新）：返回不对：wake 的 ${said}`,
     );
     const simulated = await run(simulateCommand, {
       dir: kit({
@@ -470,15 +470,15 @@ describe("the simulator and replay with reveal", () => {
     const dir = kit({ "judge.js": JUDGE, "simulate.json": SIMULATION });
     const { lines, simulation } = await run(simulateCommand, { dir });
     expect(
-      lines.filter((line) => /setup|^到点执行|公开参数/.test(line)),
+      lines.filter((line) => /setup|^定时更新|公开参数/.test(line)),
     ).toEqual([
       "开放时 setup",
       "  公开参数 rounds 的前 1 行（共 3 行）",
-      expect.stringMatching(/^到点执行 · 第 1 次/),
+      expect.stringMatching(/^定时更新 · 第 1 次/),
       "  公开参数 rounds 的前 2 行（共 3 行）",
-      expect.stringMatching(/^到点执行 · 第 2 次/),
+      expect.stringMatching(/^定时更新 · 第 2 次/),
       "  公开参数 rounds 的全部 3 行",
-      expect.stringMatching(/^到点执行 · 第 3 次/),
+      expect.stringMatching(/^定时更新 · 第 3 次/),
     ]);
     expect(simulation?.setup?.reveal).toEqual({ rounds: 1 });
     if (!simulation) throw new Error("No simulation");
@@ -540,7 +540,7 @@ describe("the simulator and replay with reveal", () => {
       });
       return lines;
     };
-    expect((await replay()).at(-1)).toBe("1 次判定、3 次到点执行全部一致");
+    expect((await replay()).at(-1)).toBe("1 次判定、3 次定时更新全部一致");
 
     const forged = await replay({
       setup: { ...setup, reveal: { rounds: 2 } },
@@ -553,7 +553,7 @@ describe("the simulator and replay with reveal", () => {
       '开放时 setup 不一致：reveal 记录是 {"rounds":2}，重放是 {"rounds":1}',
     );
     expect(forged).toContain(
-      '第 1 次到点执行 不一致：reveal 记录是 {"rounds":3}，重放是 {"rounds":2}',
+      '第 1 次定时更新 不一致：reveal 记录是 {"rounds":3}，重放是 {"rounds":2}',
     );
     // One the code no longer writes; and a file that says nothing of it.
     const last = wakes.at(-1);
@@ -565,7 +565,7 @@ describe("the simulator and replay with reveal", () => {
       ],
     });
     expect(more).toContain(
-      '第 3 次到点执行 不一致：reveal 记录是 {"rounds":3}，重放没写',
+      '第 3 次定时更新 不一致：reveal 记录是 {"rounds":3}，重放没写',
     );
     const { reveal: _setup, ...bare } = setup;
     const { reveal: _wake, ...answer } = one.answer;
@@ -573,7 +573,7 @@ describe("the simulator and replay with reveal", () => {
       (
         await replay({ setup: bare, wakes: [{ ...one, answer }, ...others] })
       ).at(-1),
-    ).toBe("1 次判定、3 次到点执行全部一致");
+    ).toBe("1 次判定、3 次定时更新全部一致");
   }, 60_000);
 
   it("npm run page gives the page and 红包信息 the rows shown, the whole table once over", async () => {

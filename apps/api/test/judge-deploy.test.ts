@@ -691,7 +691,7 @@ export const judge = ({ input, state }) => ({ player: { state: { round: state.ro
       .body.check;
     expect(failed.passed).toBe(false);
     expect(failed.tests[0]?.problem).toBe(
-      "第 2 步（到点执行）：“小明”的待结算应该是 50，实际是 100",
+      "第 2 步（定时更新）：“小明”的待结算应该是 50，实际是 100",
     );
     const unheard = (await check(author, `${code}${setup}`, WRONG_ONLY)).body
       .check;
@@ -723,8 +723,8 @@ export const wake = () => new Promise(() => {});`,
       )
     ).body.check;
     expect(stopped.tests.map((test) => test.problem)).toEqual([
-      expect.stringContaining("第 1 步（到点执行）：超时："),
-      expect.stringContaining("第 1 步（到点执行）：超时："),
+      expect.stringContaining("第 1 步（定时更新）：超时："),
+      expect.stringContaining("第 1 步（定时更新）：超时："),
       "前面超时，这条没跑",
     ]);
   });
@@ -734,7 +734,7 @@ export const wake = () => new Promise(() => {});`,
     for (const [exported, problem] of [
       [
         'export const meta = { name: "封票", sealed: true };\nexport const network = ["https://api.example.com/"];',
-        "写了 meta.sealed（封票）就不能联网：去掉 network",
+        "写了 meta.sealed（结束前保密）就不能联网：去掉 network",
       ],
       [
         'export const meta = { name: "封票", sealed: true, page: { param: "server" } };\nexport const params = [{ key: "server", label: "服务", type: "url" }];',

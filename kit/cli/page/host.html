@@ -221,7 +221,7 @@
         }
         const next = state.paused ? null : state.wake;
         $("jump").hidden = !next;
-        $("jump").title = next ? `到点执行 · 第 ${next.n} 次：${next.when}` : "";
+        $("jump").title = next ? `定时更新 · 第 ${next.n} 次：${next.when}` : "";
       }
 
       const time = (at) => new Date(at).toLocaleTimeString("zh-CN", { hour12: false });
@@ -250,7 +250,7 @@
       /** One record's move, as the site's 我的记录 says it: “+0.50 → 1.20”. */
       function moveText(item) {
         if (item.settled) return item.claimed ? `结算 ${shown(item.amount)} ${UNIT}` : "结算，没有领到";
-        // 到点执行 that only spoke to them.
+        // 定时更新 that only spoke to them.
         if (item.added === undefined) return "";
         const added = Number(item.added);
         if (added === 0) return Number(item.pending) > 0 ? `待结算 ${shown(item.pending)} ${UNIT}` : "金额没变";
@@ -312,7 +312,7 @@
       function standingOf(seat) {
         const me = seat.me;
         if (!me?.signedIn || (me.pending === null && !seat.myView)) return null;
-        // What 到点执行 told them since they last submitted, else what the code wrote for them.
+        // What 定时更新 told them since they last submitted, else what the code wrote for them.
         const line = seat.said ?? seat.myView?.summary;
         return h("div", { class: "card" },
           line && h("div", { class: "big" }, line),
@@ -354,7 +354,7 @@
             : h("ul", {}, seat.mine.items.slice(0, 5).map((item) =>
                 h("li", { class: `record${item.claimed ? " won" : ""}` },
                   h("div", { class: "head" },
-                    h("span", {}, `${item.wake ? `到点执行 · 第 ${item.n} 次` : item.by ? `${item.by}的第 ${item.n} 次` : `第 ${item.n} 次`} · ${time(item.at)}`),
+                    h("span", {}, `${item.wake ? `定时更新 · 第 ${item.n} 次` : item.by ? `${item.by}的第 ${item.n} 次` : `第 ${item.n} 次`} · ${time(item.at)}`),
                     h("b", {}, moveText(item))),
                   item.reply && h("div", { class: "reply" }, item.reply),
                   item.input && h("div", { class: "input" }, item.input),
@@ -373,7 +373,7 @@
 
       function captionOf(seat) {
         if (state.hongbao.status === "ended" || seat.me?.settled) return null;
-        if (state.paused) return "暂停领取：到点执行出错了，看日志";
+        if (state.paused) return "暂停领取：定时更新时出错了，看日志";
         if (!seat.me?.signedIn) return "登录后参与";
         return seat.me.pending !== null ? "点「开」接着玩" : "点「开」，输入后提交，由判定器判定";
       }

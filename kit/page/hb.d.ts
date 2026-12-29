@@ -106,7 +106,7 @@ export type HbReason =
   /** 判定器出错了，这次没有判定，可以再提交 */
   | "judge_failed"
   /**
-   * 提交的人太多、太频繁，或判定暂时不可用；判定器正在到点执行（wake()）时
+   * 提交的人太多、太频繁，或判定暂时不可用；判定器正在定时更新（wake()）时
    * message 是原因，先显示它
    */
   | "try_later"
@@ -289,19 +289,19 @@ export interface HbMyView {
 
 /**
  * 看的人自己的一条记录：他的一次提交；别人的一次判定通过 others 改到了他（有 by，
- * 没有 input）；或者判定器到点执行改到了他、对他说了话（有 wake，没有 input）。
- * 到点执行只说了话、没动金额的，没有 added、pending、settled；它结束了红包的，结算
+ * 没有 input）；或者判定器定时更新改到了他、对他说了话（有 wake，没有 input）。
+ * 定时更新只说了话、没动金额的，没有 added、pending、settled；它结束了红包的，结算
  * 也不在这条里，领到多少看 hb.me() 的 claim。
  */
 export interface HbMyJudgment extends Partial<HbMoved> {
-  /** 第几次，从 1 起；by 时是那个人的第几次，wake 时是第几次到点 */
+  /** 第几次，从 1 起；by 时是那个人的第几次，wake 时是第几次定时更新 */
   n: number;
   at: string;
   /** 他提交的输入；by、wake 时没有 */
   input?: string;
   /** 别人的判定改到了他：那个人的昵称 */
   by?: string;
-  /** 判定器到点执行（wake()）改到了他，或者对他说了话 */
+  /** 判定器定时更新（wake()）改到了他，或者对他说了话 */
   wake?: true;
   /** 结算了，领到了钱 */
   claimed: boolean;
@@ -380,7 +380,7 @@ export interface HbForm {
 
 export interface Hb {
   version: 1;
-  /** 等红包页接上；不在红包页里打开时报错（error.code 是 not_embedded）。 */
+  /** 等连上红包页；不在红包页里打开时报错（error.code 是 not_embedded）。 */
   ready(): Promise<{
     hongbao: HbHongbao;
     viewer: HbViewer;
@@ -454,7 +454,7 @@ export interface Hb {
   /**
    * 用网页填参数（判定器的 `form`）时，发红包的人现在填的；别的时候（在红包页旁边、
    * 单独打开）是 null。网页一打开就要调用它：调用以后红包站才显示网页，约 12 秒
-   * 没有就写没有接上。这时 ready()、me()、submit() 这些都用不了。
+   * 没有就写“这个网页没有反应”。这时 ready()、me()、submit() 这些都用不了。
    */
   form(): Promise<HbForm | null>;
   /**

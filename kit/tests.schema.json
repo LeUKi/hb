@@ -16,7 +16,7 @@
     },
     "tests": {
       "type": "array",
-      "description": "测试的数组。名字不能重复；所有测试加起来最多判定 200 次（多步的一步算一次，到点执行和 setup: true 的 setup() 也各算一次）。",
+      "description": "测试的数组。名字不能重复；所有测试加起来最多判定 200 次（多步的一步算一次，定时更新和 setup: true 的 setup() 也各算一次）。",
       "minItems": 1,
       "maxItems": 200,
       "items": { "$ref": "#/$defs/test" }
@@ -58,12 +58,12 @@
           "description": "代码之前存的共用状态（任意 JSON），默认 null；最大 64 KB，最多嵌套 100 层"
         },
         "setup": {
-          "description": "第五版：写 true 就从刚开放开始（hongbao.openedAt 不写就是 now），先跑一次 setup()：共用的 state、公开数据、第一次到点执行的时间、要预留的微通知和先公开的行都是它返回的（算一次判定）。这时不写 state、wakeAt、reveal、claims、players、hongbao.raised。",
+          "description": "第五版：写 true 就从刚开放开始（hongbao.openedAt 不写就是 now），先跑一次 setup()：共用的 state、公开数据、第一次定时更新的时间、要预留的微通知和先公开的行都是它返回的（算一次判定）。这时不写 state、wakeAt、reveal、claims、players、hongbao.raised。",
           "const": true
         },
         "wakeAt": {
           "$ref": "#/$defs/time",
-          "description": "第五版：之前（setup() 或上一次 wake()）定下的到点执行的时间，和 state 一起写，只用在 steps 的测试里；要在开放 1 分钟以后、截止 1 分钟以前。从刚开放开始的写 setup: true，不写它"
+          "description": "第五版：之前（setup() 或上一次 wake()）定下的定时更新的时间，和 state 一起写，只用在 steps 的测试里；要在开放 1 分钟以后、截止 1 分钟以前。从刚开放开始的写 setup: true，不写它"
         },
         "reveal": {
           "$ref": "#/$defs/reveal",
@@ -97,7 +97,7 @@
         },
         "expect": { "$ref": "#/$defs/expect" },
         "steps": {
-          "description": "几个人依次提交，或者到点执行（wake）。共用的状态、每个人的待结算和状态、已经结算的、奖池都像线上一样一步步往下传；hongbao、claims、players、state、wakeAt、reveal、seed 是第一步之前的样子。写了 steps 就不写 input、user、fetch、expect。",
+          "description": "几个人依次提交，或者定时更新（wake）。共用的状态、每个人的待结算和状态、已经结算的、奖池都像线上一样一步步往下传；hongbao、claims、players、state、wakeAt、reveal、seed 是第一步之前的样子。写了 steps 就不写 input、user、fetch、expect。",
           "type": "array",
           "minItems": 1,
           "maxItems": 200,
@@ -403,7 +403,7 @@
       "not": { "required": ["param", "link"] }
     },
     "wakeStep": {
-      "description": "第五版：到点执行一次（wake()），跑正在等的那一次；没有在等的，这一步不通过。之后的提交到了定的时间，也要先写这一步。",
+      "description": "第五版：跑一次定时更新（wake()），跑正在等的那一次；没有在等的，这一步不通过。之后的提交到了定的时间，也要先写这一步。",
       "type": "object",
       "required": ["wake", "expect"],
       "additionalProperties": false,
@@ -598,7 +598,7 @@
       ]
     },
     "wakeExpect": {
-      "description": "到点执行的期望：写了才比，不一样的地方一起列出来。代码返回协议以外的字段也算不通过。",
+      "description": "定时更新的期望：写了才比，不一样的地方一起列出来。代码返回协议以外的字段也算不通过。",
       "type": "object",
       "additionalProperties": false,
       "properties": {
@@ -620,7 +620,7 @@
           "type": "boolean"
         },
         "wakeAt": {
-          "description": "下一次到点执行的时间（处理过的，真正会跑的时间）；没有下一次写 null",
+          "description": "下一次定时更新的时间（处理过的，真正会跑的时间）；没有下一次写 null",
           "anyOf": [{ "$ref": "#/$defs/time" }, { "type": "null" }]
         },
         "notices": {

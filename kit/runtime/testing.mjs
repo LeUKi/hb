@@ -543,7 +543,7 @@ function wakeExpectProblem(expect) {
       "reveal",
       "people",
     ],
-    "到点执行的 expect 里",
+    "定时更新的 expect 里",
   );
   if (extra) return extra;
   if (expect.wakeAt !== undefined && expect.wakeAt !== null) {
@@ -659,7 +659,7 @@ function wakeStepProblem(step) {
     (key) => Object.hasOwn(step, key),
   );
   if (given.length > 0)
-    return `到点执行没有提交的人，也不能联网：不写 ${given.join("、")}`;
+    return `定时更新没有提交的人，也不能联网：不写 ${given.join("、")}`;
   return (
     only(step, ["wake", "at", "raise", "expect"], "") ??
     timeProblem(step.at, "at") ??
@@ -753,7 +753,7 @@ function shapeProblem(test, protocol) {
   if (multi && protocol >= LEDGER_PROTOCOL && Object.hasOwn(test, "param"))
     return "多步场景不写 param（旧名字 link）：写在每一步上";
   if (!multi && protocol >= LEDGER_PROTOCOL && Object.hasOwn(test, "wakeAt"))
-    return "wakeAt 只写在多步场景上：到点执行是其中一步";
+    return "wakeAt 只写在多步场景上：定时更新是其中一步";
   const extra = only(
     test,
     [
@@ -808,7 +808,7 @@ function shapeProblem(test, protocol) {
   for (const [index, step] of test.steps.entries()) {
     const problem = stepProblem(step, protocol);
     if (problem)
-      return `第 ${index + 1} 步${isWakeStep(step, protocol) ? "（到点执行）" : named(step, "who")}：${problem}`;
+      return `第 ${index + 1} 步${isWakeStep(step, protocol) ? "（定时更新）" : named(step, "who")}：${problem}`;
   }
   return null;
 }
@@ -878,9 +878,9 @@ export function readTests(text, { protocol = LEDGER_PROTOCOL } = {}) {
 }
 
 const multiStep = (test) => Array.isArray(test.steps);
-/** “第 2 步（小明）”, “第 3 步（到点执行）”. */
+/** “第 2 步（小明）”, “第 3 步（定时更新）”. */
 export const stepName = (index, step) =>
-  `第 ${index + 1} 步（${step.wake ? "到点执行" : step.who}）`;
+  `第 ${index + 1} 步（${step.wake ? "定时更新" : step.who}）`;
 
 const WINDOW =
   "在开放和截止之间（不早于 hongbao.openedAt，早于 hongbao.endsAt）";
@@ -1645,10 +1645,10 @@ function wakeOutcome(step, ran, scenario) {
 
 /** Why there is no wake() to run at this step, in words. */
 function noWake(scenario, test) {
-  if (scenario.ended) return "红包已经结束了，不会再到点执行";
+  if (scenario.ended) return "红包已经结束了，不会再定时更新";
   if (scenario.wakes === 0 && !test.setup)
-    return "没有在等的到点执行：测试上写 wakeAt（之前定下的时间），或者写 setup: true 从开放开始";
-  return `没有在等的到点执行：${scenario.wakes > 0 ? "上一次 wake" : "setup"} 没有写 wakeAt，或者那时离截止已经不到 2 分钟`;
+    return "没有在等的定时更新：测试上写 wakeAt（之前定下的时间），或者写 setup: true 从开放开始";
+  return `没有在等的定时更新：${scenario.wakes > 0 ? "上一次 wake" : "setup"} 没有写 wakeAt，或者那时离截止已经不到 2 分钟`;
 }
 
 /**
@@ -1875,7 +1875,7 @@ export async function runTest(
   }
   if (!wake && (plan.wakeAt !== null || plan.steps.some((step) => step.wake)))
     return fail(
-      "到点执行（测试的 wakeAt、wake 的步骤）只能用在导出了 wake 的判定器上",
+      "定时更新（测试的 wakeAt、wake 的步骤）只能用在导出了 wake 的判定器上",
     );
   const { shown, error } = showing(opened ? opened.reveal : plan.reveal);
   if (error) return fail(error);
@@ -1931,7 +1931,7 @@ export async function runTest(
     const problem =
       stepTimeProblem(plan.hongbao, at, previous) ??
       (due !== undefined && at >= due
-        ? `这时已经到了到点执行的时间（${timeText(due)}），线上会先跑它：前面先写一步 { "wake": true }`
+        ? `这时已经到了定时更新的时间（${timeText(due)}），线上会先跑它：前面先写一步 { "wake": true }`
         : null);
     if (problem) return { at, ...refuse(problem) };
     if (step.raise && !scenario.ended) raiseScenario(scenario, step.raise);

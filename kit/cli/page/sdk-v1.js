@@ -112,7 +112,7 @@
   function knocking(type, times) {
     return new Promise((resolve, reject) => {
       if (host === window) {
-        reject(failure("not_embedded", "没有接上红包页：网页要在红包页里打开"));
+        reject(failure("not_embedded", "没有连上红包页：网页要在红包页里打开"));
         return;
       }
       const knocks = [];
@@ -121,7 +121,7 @@
         if (knocks.length >= times) {
           clearInterval(timer);
           for (const id of knocks) waiting.delete(id);
-          reject(failure("not_embedded", "没有接上红包页"));
+          reject(failure("not_embedded", "没有连上红包页"));
           return;
         }
         sequence += 1;

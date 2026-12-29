@@ -1437,7 +1437,7 @@ export function readMeta(value) {
     problems.push("meta.sealed 要是 true，或者不写");
   if (value.sealed === true && isObject(value.page))
     problems.push(
-      "meta.page：写了 meta.sealed（封票），page 要写死网址，不能用地址参数",
+      "meta.page：写了 meta.sealed（结束前保密），page 要写死网址，不能用地址参数",
     );
   if (problems.length > 0) return { problems };
   return {
@@ -1610,7 +1610,7 @@ export function readDeclarations(answer) {
     meta?.sealed === true &&
     (unreadable.has("network") || (answer?.network ?? null) !== null)
   )
-    problems.push("写了 meta.sealed（封票）就不能联网：去掉 network");
+    problems.push("写了 meta.sealed（结束前保密）就不能联网：去掉 network");
   const hongbao = read("hongbao", readHongbaoRules)?.rules ?? null;
   // A form page never gets a 密钥 or an 地址 (docs/judge-wake-design.md
   // §7.2): with nothing else to fill it has nothing to do.

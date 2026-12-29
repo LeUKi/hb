@@ -64,7 +64,7 @@ import {
 const HEX64 = /^[0-9a-f]{64}$/;
 /** wake() runs at most this often in one go: every minute for a week is no test. */
 export const WAKES = 500;
-export const WAKES_STOPPED = `到点执行已经跑了 ${WAKES} 次，后面的不跑了`;
+export const WAKES_STOPPED = `定时更新已经跑了 ${WAKES} 次，后面的不跑了`;
 
 /** `--seed x` or `--seed=x`, `--live`, `--local http://127.0.0.1:8796`, and the file, if one is named. */
 function readArgs(args) {
@@ -223,7 +223,7 @@ export function shownLines({ shown, params }, before = null) {
 /** What is public and what waits after setup() or a wake(), in a line each. */
 export function printWaiting(print, scenario, before) {
   for (const line of shownLines(scenario, before.shown)) print(`  ${line}`);
-  if (scenario.wake) print(`  下次到点执行：${whenText(scenario.wake.dueAt)}`);
+  if (scenario.wake) print(`  下次定时更新：${whenText(scenario.wake.dueAt)}`);
   if (scenario.notices !== before.notices)
     print(`  新来的人要预留 ${scenario.notices} 条微通知`);
 }
@@ -243,7 +243,7 @@ export function printWake(print, ran, { at, scenario, notices, before }) {
         : null;
   say(
     print,
-    `到点执行 · 第 ${ran.n} 次（${whenText(at)}）${failed ? `  出错：${failed}` : ""}${late ? `  慢（${ran.ms} 毫秒）` : ""}`,
+    `定时更新 · 第 ${ran.n} 次（${whenText(at)}）${failed ? `  出错：${failed}` : ""}${late ? `  慢（${ran.ms} 毫秒）` : ""}`,
   );
   printLogs(print, ran.answer.logs);
   if (failed) return false;

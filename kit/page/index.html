@@ -33,7 +33,7 @@
     <main>
       <div>
         <h1 id="title">猜暗号</h1>
-        <div class="muted" id="facts">正在接上红包页…</div>
+        <div class="muted" id="facts">正在连接红包页…</div>
       </div>
       <div class="panel" id="summary" hidden></div>
       <form id="form">
@@ -125,10 +125,10 @@
         $("mine-title").textContent = mine ? `我的记录 · ${mine.total} 条` : "我的记录（登录后看得到）";
         $("mine").replaceChildren(
           ...(mine?.items ?? []).map((item) => {
-            // 到点执行（wake）没有输入，只说话、没动金额时也没有待结算；
+            // 定时更新（wake）没有输入，只说话、没动金额时也没有待结算；
             // 别人的判定改到了他：by 是那个人，也没有输入。
             const what = item.wake
-              ? `到点执行 · 第 ${item.n} 次`
+              ? `定时更新 · 第 ${item.n} 次`
               : item.by
                 ? `${item.by}的第 ${item.n} 次`
                 : `第 ${item.n} 次「${item.input}」`;

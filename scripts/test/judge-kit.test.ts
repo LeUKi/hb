@@ -1736,7 +1736,7 @@ describe("协议第四版：公开数据、动态和结束", () => {
 });
 
 // The six 判定器 of the first 站长精选 (docs/judge-square-design.md §9,
-// §15.5), and the two with 到点执行, 限时竞猜 and 少数决
+// §15.5), and the two with 定时更新, 限时竞猜 and 少数决
 // (docs/judge-wake-design.md §8): each passes its own tests and its check,
 // declarations and all.
 describe("kit/examples", () => {
@@ -2347,9 +2347,9 @@ export async function judge({ user }) {
   }, 40_000);
 });
 
-// 到点执行, 微通知 and 封票 in the five commands (docs/judge-wake-design.md
+// 定时更新, 微通知 and 封票 in the five commands (docs/judge-wake-design.md
 // §8), on 限时竞猜: two rounds of 10 minutes, opened at 12:00.
-describe("到点执行、微通知和封票", () => {
+describe("定时更新、微通知和结束前保密", () => {
   const example = join(kitDir, "examples/timed-guess");
   const GUESS = readFileSync(join(example, "judge.js"), "utf8");
   const SIMULATION = JSON.parse(
@@ -2370,23 +2370,23 @@ describe("到点执行、微通知和封票", () => {
       "限时竞猜：总奖池 100.00",
       expect.stringMatching(/^种子 /),
       "开放时 setup",
-      "  下次到点执行：2026-10-24 12:10",
+      "  下次定时更新：2026-10-24 12:10",
       "  新来的人要预留 2 条微通知",
-      '第 1 次  小明  "大"  金额没变  代码的回复：第 1 轮押了大，到点揭晓',
+      '第 1 次  小明  "大"  金额没变  代码的回复：第 1 轮押了大，到时间揭晓',
       "  预留 2 条微通知",
-      '第 2 次  小红  "小"  金额没变  代码的回复：第 1 轮押了小，到点揭晓',
+      '第 2 次  小红  "小"  金额没变  代码的回复：第 1 轮押了小，到时间揭晓',
       "  预留 2 条微通知",
-      "到点执行 · 第 1 次（2026-10-24 12:10）",
+      "定时更新 · 第 1 次（2026-10-24 12:10）",
       "  小明：金额没变",
       "  微通知给小明（还剩 1 条）：你没押中。第 2 轮 10月24日 12:20 前押：大还是小？第 1 轮开出 3 点，是小。",
       "  小红：+50.00 · 待结算 50.00",
       "  微通知给小红（还剩 1 条）：你押中了，加 50.00 LDC。第 2 轮 10月24日 12:20 前押：大还是小？第 1 轮开出 3 点，是小。",
-      "  下次到点执行：2026-10-24 12:20",
+      "  下次定时更新：2026-10-24 12:20",
       "  新来的人要预留 1 条微通知",
       // After the first wake(): one round left, one 微通知.
-      '第 3 次  小刚  "小"  金额没变  代码的回复：第 2 轮押了小，到点揭晓',
+      '第 3 次  小刚  "小"  金额没变  代码的回复：第 2 轮押了小，到时间揭晓',
       "  预留 1 条微通知",
-      "到点执行 · 第 2 次（2026-10-24 12:20）",
+      "定时更新 · 第 2 次（2026-10-24 12:20）",
       "  小明：结算，没有领到",
       "  微通知给小明（还剩 0 条）：你这轮没押。红包结束，待结算已经结算。第 2 轮开出 6 点，是大。",
       "  小红：结算 50.00",
@@ -2409,7 +2409,7 @@ describe("到点执行、微通知和封票", () => {
     });
     const at = broken.lines.findIndex((line) => line.includes("第 2 次（"));
     expect(broken.lines.slice(at, at + 3)).toEqual([
-      "到点执行 · 第 2 次（2026-10-24 12:20）  出错：代码抛错：Error: 坏了",
+      "定时更新 · 第 2 次（2026-10-24 12:20）  出错：代码抛错：Error: 坏了",
       "线上红包会在这里暂停领取，后面的没跑",
       "到截止时间，还没结算的人一起结算：小红 50.00",
     ]);
@@ -2446,7 +2446,7 @@ export const judge = () => ({});`,
     expect(unheard.lines).toContain(
       "提醒：setup 写了 wakeAt，judge.js 却没有导出 wake：到了时间不会跑，测试也不会通过",
     );
-    expect(unheard.lines.join()).not.toContain("到点执行 · ");
+    expect(unheard.lines.join()).not.toContain("定时更新 · ");
   }, 40_000);
 
   it("npm test and npm run check fail a wakeAt nobody runs, and check says 封票 and what rules it out", async () => {
@@ -2468,15 +2468,15 @@ export const judge = () => ({});`,
 
     const guess = await run(checkCommand, { dir: example });
     expect(guess.lines).toContain(
-      "✓ 封票：红包结束前，红包站不给红包作者看大家提交了什么",
+      "✓ 结束前保密：红包结束前，红包站不给红包作者看大家提交了什么",
     );
     expect(guess.lines).toContainEqual(
-      expect.stringMatching(/^ {2}最慢一次到点执行 \d+ 毫秒$/),
+      expect.stringMatching(/^ {2}最慢一次定时更新（wake）\d+ 毫秒$/),
     );
     for (const [code, why] of [
       [
         'export const meta = { name: "封", sealed: true };\nexport const network = ["https://api.example.com/"];',
-        "写了 meta.sealed（封票）就不能联网：去掉 network",
+        "写了 meta.sealed（结束前保密）就不能联网：去掉 network",
       ],
       [
         'export const meta = { name: "封", sealed: true, page: { param: "server" } };\nexport const params = [{ key: "server", label: "服务", type: "url" }];',
@@ -2512,10 +2512,10 @@ export const judge = () => ({});`,
       "开放时 setup 一致",
       "第 1 次判定 一致",
       "第 2 次判定 一致",
-      "第 1 次到点执行 一致",
+      "第 1 次定时更新 一致",
       "第 3 次判定 一致",
-      "第 2 次到点执行 一致",
-      "3 次判定、2 次到点执行全部一致",
+      "第 2 次定时更新 一致",
+      "3 次判定、2 次定时更新全部一致",
     ]);
     expect(same.exitCode).toBe(0);
 
@@ -2543,14 +2543,14 @@ export const judge = () => ({});`,
     );
     expect(tampered.lines).toContainEqual(
       expect.stringMatching(
-        /^第 1 次到点执行 不一致：others 第 1 项 记录是 .*"add":7.*，重放是 .*"add":0.*；notices 记录是 4 条，重放是 1 条$/,
+        /^第 1 次定时更新 不一致：others 第 1 项 记录是 .*"add":7.*，重放是 .*"add":0.*；notices 记录是 4 条，重放是 1 条$/,
       ),
     );
     expect(tampered.exitCode).toBe(1);
 
     await expect(
       replay({ ...records, wakes: [{ ...first, after: "一" }] }),
-    ).rejects.toThrow("第 1 次到点执行的记录不全");
+    ).rejects.toThrow("第 1 次定时更新的记录不全");
   }, 60_000);
 
   it("npm run page: a wake() runs at its time or on 跳到下一次, 微通知 in the log, and one that fails pauses it", async () => {
@@ -2627,7 +2627,7 @@ export const judge = () => ({});`,
       expect(ended.state.wakes).toHaveLength(2);
       expect(ended.state.endedBy).toBe("judge");
       expect(await ask("/api/wake", {})).toEqual({
-        error: "没有等着的到点执行",
+        error: "没有等着的定时更新",
       });
       // 重新开始 waits for the first again.
       const again = await ask("/api/reset", {});
@@ -2762,7 +2762,7 @@ export const wake = () => ({});`,
     }
   }, 60_000);
 
-  it("the template page says a 到点执行 as one, with no input and no 待结算 it was not given", async () => {
+  it("the template page says a 定时更新 as one, with no input and no 待结算 it was not given", async () => {
     const dir = kit({ "judge.js": GUESS, "simulate.json": SIMULATION });
     cpSync(join(kitDir, "page"), join(dir, "page"), { recursive: true });
     const page = await startPage({
@@ -2789,7 +2789,7 @@ export const wake = () => ({});`,
       const mine = tab.frameLocator("iframe").locator("#mine");
       await expect
         .poll(() => mine.textContent(), { timeout: 10_000 })
-        .toContain("到点执行 · 第 1 次：你没押中。");
+        .toContain("定时更新 · 第 1 次：你没押中。");
       expect(await mine.textContent()).not.toContain("undefined");
     } finally {
       await browser?.close();
@@ -3724,7 +3724,7 @@ describe("npm run page --shot", () => {
       expect(readFileSync(join(out, file)).subarray(1, 4).toString()).toBe(
         "PNG",
       );
-    expect(lines).toContain("✓ 网页接上了红包站的 SDK");
+    expect(lines).toContain("✓ 网页连上了红包站的 SDK");
     expect(lines).toContain("✓ 网页没有报错，请求都加载成功");
     expect(lines.at(-1)).toBe("没有发现问题：看看五张图，宽屏和手机都对就行");
   }, 120_000);

@@ -36,7 +36,7 @@ const loginCode = `function openLogin() {
 }`;
 
 /**
- * 接上红包站的 SDK (docs/kit-guide-design.md §8): what each method is for.
+ * 接入红包站的 SDK (docs/kit-guide-design.md §8): what each method is for.
  * What each returns and why one fails is told once, in the kit.
  */
 const sdkMethods = [
@@ -172,15 +172,15 @@ const aiPrompt = (
 5. 想知道是哪个红包，读 document.referrer（红包页的地址）。
 6. 网页里不要收钱、交易，不要让人输账号密码。
 7. 附带网页可以接红包站的 SDK：页面里加 <script src="${origin}/sdk/v1.js"></script>，就有全局的 hb。每个方法的返回和没成功的原因，以开发包 AGENTS.md 的“SDK”（${KIT_AGENTS_URL}）和类型 page/hb.d.ts（${KIT_SDK_TYPES_URL}）为准，两个都是纯文本，能直接读；读不了就告诉我。
-   - await hb.ready() 是红包的公开信息和看的人，单独打开网页时报错；它的 param 是红包页链接后面 ?p= 的值（没有时 null），只用来显示：提交时红包站把它交给判定器（submission.param），谁都能改链接，只能当线索。hongbao.params 是现在公开的参数；分回合的玩法会把一张表一行行公开，这时它只有前几行，hongbao.partialParams 里列着它的 key，别当成全部，又公开几行时 hb.on("hongbao") 会收到。
+   - await hb.ready() 是红包的公开信息和看的人，单独打开网页时报错；它的 param 是红包页链接后面 ?p= 的值（没有时 null），只用来显示：提交时红包站把它交给判定器（submission.param），谁都能改链接，只能当线索。hongbao.params 是现在公开的参数；分回合的玩法会先公开一张表的前几行，这时它只有这几行，hongbao.partialParams 里列着它的 key，别当成全部，又公开几行时 hb.on("hongbao") 会收到。
    - await hb.view() 是判定器的公开数据，hb.on("view" | "hongbao" | "announce" | "me" | "myView", fn) 订阅变化，返回取消订阅的函数。
    - await hb.fill(text) 把内容填进这个红包的指令框，不提交，所有红包都能用。
    - 代码判定红包才能用 await hb.submit(input)：替看的人提交一次，同一个红包第一次会先问他。
    - await hb.me()、hb.myView()、hb.mine(next) 是看的人自己的情况、判定器写给他的数据和他的记录；hb.now() 是校准过的时间；hb.login() 要在他点了按钮时调用。
    - await hb.people() 是所有判定过的人 [{ id, name, avatar }]，按第一次被判定的先后，id 是 LINUX DO 数字 ID；发红包的人自己参加了时，他那一项有 sender: true（没参加也能从 hongbao.sender 拿到他的昵称和头像）；选人、画座位用它。hb.on("hongbao") 收到新的 judged 时再调一次就有新来的人。
    - hb.me() 的 why 或 hb.submit() 的 reason 是 paused 时，红包暂停领取：判定器出错，或者红包作者的 LDC 商户余额不足；余额不足时 hb.submit() 带的 message 是原因，照着显示。
-   - hb.submit() 的 reason 是 notices 时，没有提交：这个玩法第一次提交要预留几条微通知（到点用私信叫他回来），红包页弹窗问他，他关掉了。是他自己没参加，不是出错，写一句“还没参加，想好了再点”。弹窗开着时 hb.submit() 一直等着。
-   - 分回合、到点揭晓的玩法：用公开数据里的时间和 hb.now() 倒数，数到 0 写“正在揭晓”，等 hb.on("view") 收到新的再换，不要自己当作已经揭晓；网页重新显示出来时再读一次 hb.view()。想更热闹（谁在线、扔表情），网页连自己的后端，但没揭晓的选择绝不发给它，输赢和钱只认判定器。
+   - hb.submit() 的 reason 是 notices 时，没有提交：这个玩法第一次提交要预留几条微通知（有新消息时私信他，每次用 1 条），红包页弹窗问他，他关掉了。是他自己没参加，不是出错，写一句“还没参加，想好了再点”。弹窗开着时 hb.submit() 一直等着。
+   - 分回合、到时间揭晓的玩法：用公开数据里的时间和 hb.now() 倒数，数到 0 写“正在揭晓”，等 hb.on("view") 收到新的再换，不要自己当作已经揭晓；网页重新显示出来时再读一次 hb.view()。想更热闹（谁在线、扔表情），网页连自己的后端，但没揭晓的选择绝不发给它，输赢和钱只认判定器。
    - await hb.identity({ nonce }) 拿一个红包站签名的身份令牌，见第 8 条。
    - await hb.share({ text }) 在看的人点了按钮时请红包页弹出分享窗口：text 是一行字（最多 60 个字），放在分享内容的第一行。链接后面的 ?p= 由判定器定：它给这个人写 player.param（1–64 个字母、数字、- 或 _），他用红包页的「分享」或 hb.share() 分享时链接都带上 ?p=<param>；别人从这个链接打开、提交时，判定器从 submission.param 读到。分不分享由看的人自己定；没弹出时 reason 是 away、busy。
    - 判定器可以让发红包的人在网页上填参数（judge.js 的 form，见 ${origin}/help/code 的参数）。这个网页显示在发红包的表单里，不在红包页旁边：一打开就调用 await hb.form()，拿到 { values, problems, hongbao, version, theme }；await hb.setParams({ key: 值 }) 改，回 { problems }；hb.on("form", fn) 听别处的改动和判定器检查的结果。别的方法在那里都用不了；在红包页旁边 hb.form() 是 null。做法和一个完整的网页见 AGENTS.md 的“用网页填参数”。
@@ -191,7 +191,7 @@ const aiPrompt = (
    - 令牌放在内存里，用 Authorization: Bearer 请求头发给后端，不放进本地存储、网址和日志；过期（10 分钟）了再调一次 hb.identity()，不会再问他。
    - 后端用 jose 验：公钥 ${origin}/api/page-identity/keys（createRemoteJWKSet），算法 ES256，issuer ${origin}，audience 是网页自己的来源，clockTolerance 30 秒；再核对 payload.hongbao 是自己认的红包、payload.nonce 是刚发的并且只用一次。payload.sender 是发这个红包的人的 LINUX DO 数字 ID：发红包的人自己部署的服务只认它主人的红包时核对它；payload.judge、payload.judgeVersion 是代码判定红包的判定器编号和第几版：大家共用的后端只给自己的判定器用时核对它。判定器联网发来的请求不带这个令牌，带的是 X-Hb-Token（issuer ${origin}/judge，同一把公钥，见 ${origin}/help/code 的联网）。
    - 用 payload.sub（LINUX DO 数字 ID，和判定器的 submission.user.id 是同一个数）认人，不用用户名；数据按“红包编号 + 用户 ID”存。后端的跨域只放行网页自己的来源。
-   - 后端要红包的情况和玩法参数时，读红包信息 ${origin}/api/hongbao/<红包编号>：{ id, status（active、ended；草稿只有 id、status（draft）、sender、page、pageAt）, paused（判定器出错、领取暂停时是 true）, sender, judge（{ id, version } 或 null）, fingerprint, params（现在公开的参数）, unit（LDC、🐟 或三方积分的单位）, step（最小单位："0.01"、"1"…）, points（三方积分的名称、单位和发行方的域名，别的红包是 null）, pool（总奖池，含加注的；固定均分又没公开份数的红包不含）, raised（其中加注来的，没公开数量时是 null）, raises（最近 20 笔加注：谁加了多少；这个红包不能加注时是 null）, unclaimed（奖池还剩，第五版以前是 null；金额按最小单位的小数位写）, units（{ pool, raised, unclaimed }：多少个最小单位）, openedAt, deadlineAt（ISO，精确到毫秒；openedAt 就是判定器拿到的 submission.hongbao.openedAt）, page（红包带的附带网页的地址，没有时是 null；核对是不是你的网页、是哪一个地址用它，打开网页的人报来的地址能改）, pageAt（填上这个地址的时间；别人能抄走地址，几个红包带着同一个时，最早的是原来那个）, scope（领取范围，没有范围是 null：levels 是能领的信任等级，和令牌的 level 比；users 是指定的人，每项是 { username }，只有用户名，和令牌的 username 比，不分大小写；两样有一样对得上就能领；后端认人时就把范围以外的人挡住，不然名额和奖池预算会被他们占掉）}，谁都能读；参数开放后不变，可以缓存（只有判定器用 reveal 一行行公开的表格会多出几行），状态几十秒读一次。别信网页交来的参数，也别用本站别的接口（结构会改）。本地模拟器在它自己的 /api/hongbao/test 答。
+   - 后端要红包的情况和玩法参数时，读红包信息 ${origin}/api/hongbao/<红包编号>：{ id, status（active、ended；草稿只有 id、status（draft）、sender、page、pageAt）, paused（判定器出错、领取暂停时是 true）, sender, judge（{ id, version } 或 null）, fingerprint, params（现在公开的参数）, unit（LDC、🐟 或三方积分的单位）, step（最小单位："0.01"、"1"…）, points（三方积分的名称、单位和发行方的域名，别的红包是 null）, pool（总奖池，含加注的；固定均分又没公开份数的红包不含）, raised（其中加注来的，没公开数量时是 null）, raises（最近 20 笔加注：谁加了多少；这个红包不能加注时是 null）, unclaimed（奖池还剩，第五版以前是 null；金额按最小单位的小数位写）, units（{ pool, raised, unclaimed }：多少个最小单位）, openedAt, deadlineAt（ISO，精确到毫秒；openedAt 就是判定器拿到的 submission.hongbao.openedAt）, page（红包带的附带网页的地址，没有时是 null；核对是不是你的网页、是哪一个地址用它，打开网页的人报来的地址能改）, pageAt（填上这个地址的时间；别人能抄走地址，几个红包带着同一个时，最早的是原来那个）, scope（领取范围，没有范围是 null：levels 是能领的信任等级，和令牌的 level 比；users 是指定的人，每项是 { username }，只有用户名，和令牌的 username 比，不分大小写；两样有一样对得上就能领；后端认人时就把范围以外的人挡住，不然名额和奖池预算会被他们占掉）}，谁都能读；参数开放后不变，可以缓存（只有用 reveal 先公开前几行的表格，后来会多出几行），状态几十秒读一次。别信网页交来的参数，也别用本站别的接口（结构会改）。本地模拟器在它自己的 /api/hongbao/test 答。
    - 本地 npm run page 的模拟器签的令牌 iss 是模拟器的地址，上线后的后端只认 ${origin}。
    - 钱只经过判定器：后端算出的结果要由判定器核对才算数（联网问后端，或者验后端签的凭证）；令牌不能用来替他提交。
 9. 我的网站有自己的设置页（比如选难度、定口令）时，可以把人送到发红包页，内容先填好：${origin}/new?mode=random&participation=password&page=<附带网页>&title=<标题>#password=<口令>&beforeInfo=<红包说明>&afterClaimInfo=<领取后附言>&afterEndInfo=<结束说明>。每一项都要编码（用 URLSearchParams）；口令和说明一定写在 # 后面，浏览器不会把这一段发给服务器；mode 一定要写（random 拼手气、fixed 固定均分、custom 自定义金额、timed_draw 限时开奖），participation 是 password 或 direct（无需口令），别的可以不写，不合规则的当没写。金额、份数、截止时间和领取范围不能带。
@@ -375,13 +375,13 @@ export function HelpPageView() {
             （填上这个地址的时间，几个红包带着同一个地址时，最早的是原来那个）、
             <Code>scope</Code>
             （领取范围：能领的信任等级和指定的人，两样有一样对得上就能领，没有范围是
-            null；后端认人时就把范围以外的人挡住）。参数开放后不变，可以缓存（只有判定器一行行公开的表格会多出几行）。别信网页交来的参数，也别用本站别的接口，它们的结构会改。
+            null；后端认人时就把范围以外的人挡住）。参数开放后不变，可以缓存（只有先公开前几行的表格，后来会多出几行）。别信网页交来的参数，也别用本站别的接口，它们的结构会改。
           </p>
         </Panel>
       </PageSection>
       <PageSection
         id="sdk"
-        title="6. 接上红包站的 SDK"
+        title="6. 接入红包站的 SDK"
         description="附带网页可以读红包的公开数据、把内容填进指令框；代码判定红包的网页还能替看的人提交。"
       >
         <Block
@@ -420,7 +420,7 @@ export function HelpPageView() {
           </p>
           <p>
             <Code>hongbao.params</Code>{" "}
-            是现在公开的参数。分回合的玩法会把一张表一行行公开，这时它只有前几行，
+            是现在公开的参数。分回合的玩法会先公开一张表的前几行，这时它只有这几行，
             <Code>hongbao.partialParams</Code>{" "}
             里列着它的名字，别当成全部；又公开几行时，
             <Code>hb.on("hongbao")</Code> 会收到。倒数、揭晓怎么画，见

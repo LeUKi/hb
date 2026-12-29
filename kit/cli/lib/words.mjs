@@ -71,7 +71,7 @@ export const isSlow = (ms) => ms > SLOW_MS;
 export const isSlowWake = (ms) => ms > WAKE_SLOW_MS;
 
 export const SLOW_NOTE = `标“慢”的判定超过 ${SLOW_MS} 毫秒：线上每次判定只有 ${SLOW_MS} 毫秒 CPU，可能超时`;
-export const SLOW_WAKE_NOTE = `标“慢”的到点执行超过 ${WAKE_SLOW_MS} 毫秒：线上每次只有 ${WAKE_SLOW_MS} 毫秒 CPU，可能超时`;
+export const SLOW_WAKE_NOTE = `标“慢”的定时更新超过 ${WAKE_SLOW_MS} 毫秒：线上每次只有 ${WAKE_SLOW_MS} 毫秒 CPU，可能超时`;
 
 /**
  * judge.js's top level, when it is slow: the site imports judge.js inside
