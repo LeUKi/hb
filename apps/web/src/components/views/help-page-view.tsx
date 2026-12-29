@@ -183,7 +183,7 @@ const aiPrompt = (
    - 分回合、到时间揭晓的玩法：用公开数据里的时间和 hb.now() 倒数，数到 0 写“正在揭晓”，等 hb.on("view") 收到新的再换，不要自己当作已经揭晓；网页重新显示出来时再读一次 hb.view()。想更热闹（谁在线、扔表情），网页连自己的后端，但没揭晓的选择绝不发给它，输赢和钱只认判定器。
    - await hb.identity({ nonce }) 拿一个红包站签名的身份令牌，见第 8 条。
    - await hb.share({ text }) 在看的人点了按钮时请红包页弹出分享窗口：text 是一行字（最多 60 个字），放在分享内容的第一行。链接后面的 ?p= 由判定器定：它给这个人写 player.param（1–64 个字母、数字、- 或 _），他用红包页的「分享」或 hb.share() 分享时链接都带上 ?p=<param>；别人从这个链接打开、提交时，判定器从 submission.param 读到。分不分享由看的人自己定；没弹出时 reason 是 away、busy。
-   - 判定器可以让发红包的人在网页上填参数（judge.js 的 form，见 ${origin}/help/code 的参数）。这个网页显示在发红包的表单里，不在红包页旁边：一打开就调用 await hb.form()，拿到 { values, problems, hongbao, version, theme }；await hb.setParams({ key: 值 }) 改，回 { problems }；hb.on("form", fn) 听别处的改动和判定器检查的结果。别的方法在那里都用不了；在红包页旁边 hb.form() 是 null。做法和一个完整的网页见 AGENTS.md 的“用网页填参数”。
+   - 判定器可以让发红包的人在网页上填参数（judge.js 的 form，见 ${origin}/help/code 的参数）。这个网页在发红包填参数时用弹窗打开，不在红包页旁边：一打开就调用 await hb.form()，拿到 { values, problems, hongbao, version, theme }；await hb.setParams({ key: 值 }) 改，回 { problems }；hb.on("form", fn) 听别处的改动和判定器检查的结果。别的方法在那里都用不了；在红包页旁边 hb.form() 是 null。做法和一个完整的网页见 AGENTS.md 的“用网页填参数”。
    - 做不到：读红包站的 Cookie 和登录信息、看别人的输入、转账、发红包、改红包、绕过冷却和人机验证。
    - 开发包（npx degit LeUKi/hb/kit）里有网页模板 page/index.html、SDK 的类型 page/hb.d.ts、本地的模拟器（npm run page，宽屏、手机、多人三种布局；npm run page -- --shot 截宽屏和手机五张图、列出网页报错，改完网页跑一次）和数字炸弹、刮刮乐两个样例。
 8. 后端要知道是谁（存档、排行榜、防冒充）时，不用接 LINUX DO 登录，用 hb.identity()：

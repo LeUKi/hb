@@ -1161,7 +1161,7 @@ export function ParamsFields({
     <div className="@container/params flex flex-col gap-4">
       <div
         ref={grid}
-        className="relative grid gap-4 @min-[30rem]/params:grid-cols-2"
+        className="relative grid gap-4 empty:hidden @min-[30rem]/params:grid-cols-2"
       >
         <AnimatePresence initial={false} mode="popLayout">
           {visible.map((item) => {

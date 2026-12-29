@@ -7,6 +7,7 @@ import {
   normalizePageUrl,
 } from "@hb/contracts";
 import { useLocation, useRouter } from "@tanstack/react-router";
+import { useAtomValue } from "jotai";
 import {
   AlertTriangle,
   CalendarX2,
@@ -40,6 +41,7 @@ import {
   shortLine,
   shortOfShares,
 } from "../../lib/share-quota-plan";
+import { windowDialogsAtom } from "../../lib/store";
 import { inputAmount, shownAmount } from "../../lib/units";
 import { ShareQuotaLine, ShortOfSharesDialog } from "../quota/share-packs";
 import { LeaveGuard } from "../shell/leave-guard";
@@ -1007,6 +1009,15 @@ export function HongbaoForm({
     (field ?? heading.current ?? shut)?.focus({ preventScroll: true });
   };
   const shown = useRef(currentIndex);
+  // Back with a dialog of the step's own open (the 判定器's page): the title
+  // is out of reach until that has closed, and takes focus then.
+  const dialogs = useAtomValue(windowDialogsAtom);
+  const owed = useRef(false);
+  useLayoutEffect(() => {
+    if (dialogs > 0 || !owed.current) return;
+    owed.current = false;
+    heading.current?.focus({ preventScroll: true });
+  }, [dialogs]);
   useLayoutEffect(() => {
     if (shown.current === currentIndex) return;
     shown.current = currentIndex;
@@ -1014,6 +1025,7 @@ export function HongbaoForm({
     if (!editing) {
       markJumped();
       heading.current?.focus({ preventScroll: true });
+      owed.current = Boolean(heading.current?.closest("[inert]"));
     }
     const scroller = root.current?.closest<HTMLElement>(".view-scroll");
     const list = stack.current;

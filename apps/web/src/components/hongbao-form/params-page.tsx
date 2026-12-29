@@ -1,9 +1,11 @@
 import type { JudgeForm } from "@hb/contracts";
+import { useAtomValue } from "jotai";
 import { AlertTriangle, LoaderCircle, RotateCw } from "lucide-react";
 import {
   Fragment,
   type ReactNode,
   type RefObject,
+  useContext,
   useEffect,
   useId,
   useRef,
@@ -12,11 +14,13 @@ import {
 import { revealsAtEnd } from "../../../../../kit/runtime/params.mjs";
 import { cn } from "../../lib/cn";
 import { acceptSite, siteAccepted } from "../../lib/page-risk";
+import { windowDialogsAtom } from "../../lib/store";
 import { Callout } from "../page/page";
 import { PAGE_FEATURES, PAGE_SANDBOX } from "../shell/attached-page";
 import { PageMark, RiskWords } from "../shell/page-frame";
+import { WindowDialog } from "../shell/window-dialog";
 import { Button } from "../ui/button";
-import { Reveal, Swap } from "../ui/reveal";
+import { Reveal } from "../ui/reveal";
 import { radius, Squircle } from "../ui/squircle";
 import { siteFills } from "./page-params";
 import {
@@ -24,10 +28,14 @@ import {
   type SettlePage,
   useParamsPageBridge,
 } from "./params-page-bridge";
+import { StepLeaving } from "./step-stack";
 
-// 用网页填参数 (docs/judge-wake-design.md §7.2): a 判定器's own page in the
-// params step, in place of the site's fields or beside them (改用普通表单).
-// The values are the form's; the page only shows and sets them.
+// 用网页填参数 (docs/judge-wake-design.md §7.2): a 判定器's own page to fill
+// its params on, in place of the site's fields or beside them (改用普通表单).
+// In the step there is only a card for it; the page itself is in a window
+// over the form, with all the room there is: in the step it scrolled inside
+// what scrolls already, 600 px of it to be seen. The values are the form's;
+// the page only shows and sets them.
 
 /** Where a param's problem sends one while the page fills it. */
 export const PARAMS_PAGE = "hb-params-page";
@@ -35,16 +43,9 @@ export const PARAMS_PAGE = "hb-params-page";
 /** Long enough for a slow phone; a page that has not asked by then does not. */
 const ANSWER_MS = 12_000;
 
-/**
- * As tall as a phone's screen between its bars, but for its own bar and the
- * line under it (还没填好：…), so both show with it and the step around
- * still scrolls; no taller than a form needs on a desk.
- */
-const HEIGHT = "h-[clamp(22rem,calc(100svh-17rem),46rem)]";
-
 const hostOf = (url: string) => new URL(url).hostname;
 
-/** 改用普通表单 / 改用网页, at the same place in either. */
+/** 改用普通表单 / 改用网页. */
 export function SwitchForm({
   children,
   onClick,
@@ -56,6 +57,28 @@ export function SwitchForm({
     <Button size="xs" variant="quiet" className="shrink-0" onClick={onClick}>
       {children}
     </Button>
+  );
+}
+
+/**
+ * Whose page it is: its whole host, however long, as its end is what says so.
+ * Broken before a dot, so no line ends in a name it is not.
+ */
+function Site({ host }: { host: string }) {
+  return (
+    <span className="wrap-anywhere font-mono text-xs text-ink-3">
+      {host.split(".").map((part, index) => (
+        // biome-ignore lint/suspicious/noArrayIndexKey: never reordered
+        <Fragment key={index}>
+          {index > 0 && (
+            <>
+              <wbr />.
+            </>
+          )}
+          {part}
+        </Fragment>
+      ))}
+    </span>
   );
 }
 
@@ -91,13 +114,33 @@ export function ParamsPage({
 }) {
   const site = hostOf(url);
   const [accepted, setAccepted] = useState(() => siteAccepted(site, "form"));
+  const [open, setOpen] = useState(false);
   const [loads, setLoads] = useState(0);
+  const askId = useId();
   const titleId = useId();
+  const card = useRef<HTMLElement>(null);
+  const again = useRef<HTMLButtonElement>(null);
+  // Something asks over it (还有没保存的修改): it waits.
+  const covered = useAtomValue(windowDialogsAtom) > 1;
+  // Back, on a computer, goes to the step before with the window still open.
+  const leaving = useContext(StepLeaving);
+  /** 改用普通表单 pressed in the window: once it is closed. */
+  const toPlain = useRef(false);
   const reload = async () => {
     onRecheck();
     await settle.current?.();
     setLoads((count) => count + 1);
   };
+  const close = () => {
+    // Out of reach, a page is not told that its box lost focus.
+    void settle.current?.();
+    setOpen(false);
+  };
+  const latestClose = useRef(close);
+  latestClose.current = close;
+  useEffect(() => {
+    if (leaving) latestClose.current();
+  }, [leaving]);
   const [first] = form.problems;
   // Written to stand under its own field, some do not say which it is.
   const label = form.params.find((item) => item.key === first?.key)?.label;
@@ -117,92 +160,59 @@ export function ParamsPage({
       </Reveal>
       <Squircle radius={radius.card}>
         <section
+          ref={card}
           id={PARAMS_PAGE}
           aria-label="填参数的网页"
           tabIndex={-1}
           className="bg-fill outline-none"
         >
-          <div className="flex min-h-12 items-center gap-1 border-line border-b py-2 pr-2 pl-3">
-            <PageMark small />
-            {/* Whole, however long: its end is what says whose it is. Broken
-                before a dot, so no line ends in a name it is not. */}
-            <span className="min-w-0 flex-1 wrap-anywhere pl-1 font-mono text-xs text-ink-2">
-              {site.split(".").map((part, index) => (
-                // biome-ignore lint/suspicious/noArrayIndexKey: never reordered
-                <Fragment key={index}>
-                  {index > 0 && (
-                    <>
-                      <wbr />.
-                    </>
-                  )}
-                  {part}
-                </Fragment>
-              ))}
+          <div className="flex flex-wrap items-center gap-x-3 gap-y-2.5 p-3.5">
+            <span className="flex min-w-0 flex-1 basis-48 items-center gap-2.5">
+              <PageMark />
+              <span className="grid min-w-0">
+                <span className="text-base font-semibold text-ink">
+                  填参数的网页
+                </span>
+                <Site host={site} />
+              </span>
             </span>
-            {accepted && known && (
-              <Button
-                variant="ghost"
-                size="icon-xs"
-                aria-label="刷新"
-                title="刷新"
-                onClick={reload}
-              >
-                <RotateCw />
-              </Button>
-            )}
-            {plain && <SwitchForm onClick={onPlain}>改用普通表单</SwitchForm>}
-          </div>
-          <Swap id={accepted ? "page" : "ask"}>
-            {accepted ? (
-              // Drawn whole, then cut to the card's corners (the mask): cut
-              // apart, the white under a dark page would edge them.
-              <div
-                className={cn(
-                  "relative [mask-image:linear-gradient(#000,#000)]",
-                  HEIGHT,
-                )}
-              >
-                {known ? (
-                  <Frame
-                    key={`${url}-${loads}`}
-                    url={url}
-                    form={form}
-                    frozen={frozen}
-                    settle={settle}
-                    onAsked={() => {
-                      if (problem !== null) onRecheck();
-                    }}
-                    onChange={onChange}
-                    onReload={reload}
-                    onPlain={plain ? onPlain : undefined}
-                  />
-                ) : (
-                  <Loading />
-                )}
-              </div>
-            ) : (
-              <section
-                aria-labelledby={titleId}
-                className="grid place-items-center px-5 py-8"
-              >
-                <RiskWords
-                  titleId={titleId}
-                  title="打开填参数的网页？"
-                  what={`${site} 不是红包站的网页，${author ? `是判定器作者 @${author} 用来填参数的` : "是你的判定器用来填参数的"}。它能看到你的 IP 和浏览器信息，还有这个红包的标题、金额、时间和参数${hidden && `，包括结束后才公开的${hidden}`}。`}
+            <span className="ml-auto flex shrink-0 items-center gap-1.5">
+              {plain && <SwitchForm onClick={onPlain}>改用普通表单</SwitchForm>}
+              {accepted && (
+                <Button
+                  size="xs"
+                  variant="primary"
+                  aria-haspopup="dialog"
+                  onClick={() => setOpen(true)}
                 >
-                  <Button
-                    variant="primary"
-                    onClick={() => {
-                      acceptSite(site, "form");
-                      setAccepted(true);
-                    }}
-                  >
-                    打开
-                  </Button>
-                </RiskWords>
-              </section>
-            )}
-          </Swap>
+                  打开网页
+                </Button>
+              )}
+            </span>
+          </div>
+          <Reveal show={!accepted}>
+            <section
+              aria-labelledby={askId}
+              className="grid place-items-center border-line border-t px-5 py-8"
+            >
+              <RiskWords
+                titleId={askId}
+                title="打开填参数的网页？"
+                what={`${site} 不是红包站的网页，${author ? `是判定器作者 @${author} 用来填参数的` : "是你的判定器用来填参数的"}。它能看到你的 IP 和浏览器信息，还有这个红包的标题、金额、时间和参数${hidden && `，包括结束后才公开的${hidden}`}。`}
+              >
+                <Button
+                  variant="primary"
+                  onClick={() => {
+                    acceptSite(site, "form");
+                    setAccepted(true);
+                    setOpen(true);
+                  }}
+                >
+                  打开
+                </Button>
+              </RiskWords>
+            </section>
+          </Reveal>
         </section>
       </Squircle>
       {/* Its own fields say what is wrong as it likes; this always does. How
@@ -219,6 +229,73 @@ export function ParamsPage({
           {hidden}结束后才公开，但这个网页现在就看得到。
         </p>
       )}
+      <WindowDialog
+        page
+        open={open && !leaving}
+        inert={covered}
+        onClose={close}
+        onClosed={() => {
+          if (toPlain.current) onPlain();
+          // 打开, which opened it, went with its question.
+          else if (document.activeElement === document.body)
+            card.current?.focus({ preventScroll: true });
+        }}
+        labelledBy={titleId}
+        width="64rem"
+      >
+        <header className="flex min-h-14 shrink-0 items-center gap-1.5 border-line border-b py-2 pr-3 pl-4">
+          <PageMark />
+          <span className="grid min-w-0 flex-1 pl-2 leading-tight">
+            <h2 id={titleId} className="text-sm font-semibold text-ink">
+              填参数
+            </h2>
+            <Site host={site} />
+          </span>
+          <Button
+            ref={again}
+            variant="ghost"
+            size="icon-sm"
+            aria-label="刷新"
+            title="刷新"
+            onClick={reload}
+          >
+            <RotateCw />
+          </Button>
+          <Button size="sm" variant="primary" onClick={close}>
+            完成
+          </Button>
+        </header>
+        <div className="relative min-h-0 flex-1">
+          {known ? (
+            <Frame
+              key={`${url}-${loads}`}
+              url={url}
+              form={form}
+              frozen={frozen}
+              settle={settle}
+              onAsked={() => {
+                if (problem !== null) onRecheck();
+              }}
+              onChange={onChange}
+              onReload={() => {
+                // The button pressed goes with what it was in.
+                again.current?.focus({ preventScroll: true });
+                void reload();
+              }}
+              onPlain={
+                plain
+                  ? () => {
+                      toPlain.current = true;
+                      close();
+                    }
+                  : undefined
+              }
+            />
+          ) : (
+            <Loading />
+          )}
+        </div>
+      </WindowDialog>
     </div>
   );
 }

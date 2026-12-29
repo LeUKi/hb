@@ -5,7 +5,13 @@ import {
   motion,
   useIsPresent,
 } from "motion/react";
-import { type ReactNode, type Ref, useContext, useRef } from "react";
+import {
+  createContext,
+  type ReactNode,
+  type Ref,
+  useContext,
+  useRef,
+} from "react";
 import { cn } from "../../lib/cn";
 import { durations, ease, useReducedMotionPref } from "../../lib/motion";
 import { radius, Squircle, SquirclePlate } from "../ui/squircle";
@@ -16,6 +22,9 @@ import { useMorphHeight } from "./use-morph-height";
 /** A collapsed step's height; the next card covers its bottom 8px. */
 export const STRIP_HEIGHT = 56;
 export const OVERLAP = 8;
+
+/** In a step, or a form, that is going: what it has open closes with it. */
+export const StepLeaving = createContext(false);
 
 export type StepCardProps = {
   index: number;
@@ -69,6 +78,7 @@ export function StepCard({
   const lockedBy = useContext(LockedBy);
   const reduced = useReducedMotionPref();
   const present = useIsPresent();
+  const leaving = useContext(StepLeaving) || !present;
   const inner = useRef<HTMLDivElement>(null);
   const surface = useRef<HTMLDivElement>(null);
   const height = useMorphHeight({
@@ -149,6 +159,7 @@ export function StepCard({
     <motion.li
       className={cn("relative", !present && "overflow-hidden")}
       style={{ zIndex: open ? 2 : 1 }}
+      inert={!present}
       aria-current={current ? "step" : undefined}
       initial={{ opacity: 0, marginTop: 0 }}
       animate={{
@@ -218,7 +229,9 @@ export function StepCard({
             <AnimatePresence mode="popLayout" initial={false}>
               {open && (
                 <StepBody key="body" {...fadeIn}>
-                  {children}
+                  <StepLeaving.Provider value={leaving}>
+                    {children}
+                  </StepLeaving.Provider>
                 </StepBody>
               )}
             </AnimatePresence>
@@ -257,9 +270,12 @@ function StepBody({
  * short, not the form widened (minmax(0, 1fr)).
  */
 export function StepStack({ children }: { children: ReactNode }) {
+  const present = useIsPresent();
   return (
-    <ol className="step-stack grid grid-cols-[minmax(0,1fr)] [overflow-anchor:none]">
-      <AnimatePresence initial={false}>{children}</AnimatePresence>
-    </ol>
+    <StepLeaving.Provider value={!present}>
+      <ol className="step-stack grid grid-cols-[minmax(0,1fr)] [overflow-anchor:none]">
+        <AnimatePresence initial={false}>{children}</AnimatePresence>
+      </ol>
+    </StepLeaving.Provider>
   );
 }

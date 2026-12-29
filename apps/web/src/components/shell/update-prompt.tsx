@@ -68,7 +68,8 @@ export function UpdatePrompt() {
     const busy = () =>
       now.current.dialogs > 0 ||
       now.current.panel ||
-      document.querySelector('[role="dialog"]') !== null ||
+      // A page's window once closed is still there, inert (window-dialog.tsx).
+      document.querySelector('[role="dialog"]:not([inert])') !== null ||
       typing() ||
       hasUnsavedEdits() ||
       queryClient.isMutating() > 0;

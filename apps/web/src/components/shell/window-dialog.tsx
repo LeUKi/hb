@@ -14,6 +14,7 @@ import {
 import { createPortal } from "react-dom";
 import { useBackLayer } from "../../lib/back-layers";
 import { ease, useReducedMotionPref } from "../../lib/motion";
+import { SMOOTHING } from "../../lib/squircle-path";
 import { windowDialogsAtom } from "../../lib/store";
 import { radius, Squircle, SquirclePlate } from "../ui/squircle";
 import { dialogMotion, useGrowFrom } from "./grow-from";
@@ -41,6 +42,9 @@ const layers = [
   { scrim: "z-[60]", frame: "z-[70]" },
   { scrim: "z-[80]", frame: "z-[90]" },
 ] as const;
+
+/** A sheet's lower corners past the screen's edge: all a smoothed one spans. */
+const past = Math.ceil(radius.window * (1 + SMOOTHING));
 
 /**
  * Another kind of dialog's content (a 红包's panel): a window dialog opened
@@ -71,6 +75,7 @@ export function WindowDialog({
   nested = false,
   inert = false,
   back = "layer",
+  page = false,
   children,
 }: {
   open: boolean;
@@ -102,6 +107,13 @@ export function WindowDialog({
    * step back undoes), and for one nobody pressed to open.
    */
   back?: "layer" | "none";
+  /**
+   * Somebody else's page is in it (an iframe), which scrolls by itself: as
+   * large as the window lets it be, on a phone up from the bottom to half
+   * the 顶栏, as the 附带网页's sheet. Once opened, what is in it stays when
+   * it closes, out of sight and reach: dropped, the page would load anew.
+   */
+  page?: boolean;
   children: ReactNode;
 }) {
   // Opened from inside another dialog (a detail pane shown as one): drawn
@@ -131,8 +143,15 @@ export function WindowDialog({
   const latestFocus = useRef(initialFocus);
   latestFocus.current = initialFocus;
   const [host, setHost] = useState<HTMLElement | null>(null);
-  const { compact } = useWindowInfo();
+  const { compact, radius: corner } = useWindowInfo();
   const reduced = useReducedMotionPref();
+  // A page's own: a phone's sheet; and there while closed, once opened.
+  const sheet = page && corner === 0;
+  const [kept, setKept] = useState(false);
+  if (page && open && !kept) setKept(true);
+  const away = page && !open;
+  const latestAway = useRef(away);
+  latestAway.current = away;
   const panelRef = useRef<HTMLDivElement>(null);
   const scrimRef = useRef<HTMLDivElement>(null);
   const frameRef = useRef<HTMLDivElement>(null);
@@ -198,31 +217,29 @@ export function WindowDialog({
       onClose();
     },
   });
+  const faded = { opacity: 0, transition: { duration: reduced ? 0 : 0.12 } };
   const fade = {
     initial: { opacity: 0 },
-    animate: { opacity: 1 },
-    exit: { opacity: 0, transition: { duration: reduced ? 0 : 0.12 } },
+    animate: away ? faded : { opacity: 1 },
+    exit: faded,
     transition: { duration: reduced ? 0 : 0.18, ease },
+  };
+  const moves = dialogMotion(compact || sheet, reduced);
+  const gone = () => {
+    const target = returnTo.current;
+    if (target?.isConnected) target.focus({ preventScroll: true });
+    // What opened it is gone: focus is still in here, about to go too.
+    // Let go of it, so onClosed can tell.
+    const focused = document.activeElement;
+    if (focused instanceof HTMLElement && panelRef.current?.contains(focused))
+      focused.blur();
+    latestClosed.current?.();
   };
 
   if (!host) return null;
   return createPortal(
-    <AnimatePresence
-      onExitComplete={() => {
-        const target = returnTo.current;
-        if (target?.isConnected) target.focus({ preventScroll: true });
-        // What opened it is gone: focus is still in here, about to go too.
-        // Let go of it, so onClosed can tell.
-        const focused = document.activeElement;
-        if (
-          focused instanceof HTMLElement &&
-          panelRef.current?.contains(focused)
-        )
-          focused.blur();
-        latestClosed.current?.();
-      }}
-    >
-      {open && (
+    <AnimatePresence onExitComplete={gone}>
+      {(open || kept) && (
         <>
           <WindowClip key="scrim">
             <motion.div
@@ -230,9 +247,15 @@ export function WindowDialog({
               aria-hidden="true"
               className={`scrim absolute inset-0 ${layer.scrim}`}
               initial={{ opacity: 0 }}
-              animate={{ opacity: 1 }}
+              animate={{ opacity: away ? 0 : 1 }}
               exit={{ opacity: 0 }}
               transition={{ duration: reduced ? 0 : 0.22, ease }}
+              // The last of it to go: a page's stays, hidden.
+              onAnimationComplete={() => {
+                if (!latestAway.current) return;
+                setHidden(true);
+                gone();
+              }}
               onClick={cancel}
             />
           </WindowClip>
@@ -240,9 +263,11 @@ export function WindowDialog({
             ref={frameRef}
             key="frame"
             className={`pointer-events-none absolute inset-0 flex ${layer.frame} ${
-              compact
-                ? "items-end p-2 pr-[max(0.5rem,var(--safe-right))] pb-[max(0.5rem,var(--safe-bottom))] pl-[max(0.5rem,var(--safe-left))]"
-                : "items-center justify-center p-6 pr-[max(1.5rem,var(--safe-right))] pl-[max(1.5rem,var(--safe-left))]"
+              sheet
+                ? "items-end pt-[calc(var(--safe-top)+min(2rem,4cqh))]"
+                : compact
+                  ? "items-end p-2 pr-[max(0.5rem,var(--safe-right))] pb-[max(0.5rem,var(--safe-bottom))] pl-[max(0.5rem,var(--safe-left))]"
+                  : "items-center justify-center p-6 pr-[max(1.5rem,var(--safe-right))] pl-[max(1.5rem,var(--safe-left))]"
             }`}
           >
             <motion.div
@@ -251,7 +276,7 @@ export function WindowDialog({
               aria-modal="true"
               aria-labelledby={labelledBy}
               tabIndex={-1}
-              inert={inert || covers > 0}
+              inert={inert || covers > 0 || away}
               onAnimationEnd={(event) => {
                 if (event.animationName.startsWith("hb-dialog-nudge"))
                   event.currentTarget.classList.remove("hb-dialog-nudge");
@@ -265,10 +290,25 @@ export function WindowDialog({
                 }
               }}
               className={`pointer-events-auto relative flex w-full flex-col outline-none ${
-                compact ? "max-h-[85%]" : "max-h-[min(42rem,100%)]"
+                page
+                  ? "h-full"
+                  : compact
+                    ? "max-h-[85%]"
+                    : "max-h-[min(42rem,100%)]"
               }`}
-              style={compact ? undefined : { maxWidth: width }}
-              {...dialogMotion(compact, reduced)}
+              style={
+                sheet
+                  ? { height: `calc(100% + ${past}px)`, marginBottom: -past }
+                  : compact
+                    ? undefined
+                    : { maxWidth: width }
+              }
+              {...moves}
+              // Both ways of coming in: closed in one frame and opened in
+              // the other, the page's would keep what the first left it.
+              animate={
+                away ? moves.exit : page ? { y: 0, scale: 1 } : moves.animate
+              }
               // The window turning narrow or wide while it is open: from the
               // middle to the bottom (or back), its width tweened, its words
               // rewrapping, never stretched (布局补间).
@@ -276,12 +316,25 @@ export function WindowDialog({
             >
               <SquirclePlate
                 className="pop-plate"
-                radius={radius.pop}
+                radius={sheet ? radius.window : radius.pop}
                 {...fade}
               />
-              <Squircle radius={radius.pop}>
+              <Squircle radius={sheet ? radius.window : radius.pop}>
                 <motion.div
-                  className="glass-pop relative flex min-h-0 flex-1 flex-col overflow-y-auto"
+                  className={`glass-pop relative flex min-h-0 flex-1 flex-col ${
+                    page
+                      ? "overflow-hidden bg-white backdrop-filter-none"
+                      : "overflow-y-auto"
+                  }`}
+                  style={
+                    sheet
+                      ? {
+                          paddingLeft: "var(--safe-left)",
+                          paddingRight: "var(--safe-right)",
+                          paddingBottom: `calc(var(--safe-bottom) + ${past}px)`,
+                        }
+                      : undefined
+                  }
                   {...fade}
                 >
                   <InsideDialog.Provider value={within}>

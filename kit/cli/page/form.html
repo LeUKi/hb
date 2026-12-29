@@ -35,19 +35,19 @@
       .seg button { border: 0; background: transparent; padding: 4px 10px; border-radius: 7px; color: var(--ink-2); }
       .seg button[aria-pressed="true"] { background: #fff; color: var(--ink); box-shadow: 0 1px 2px rgb(0 0 0 / 0.08); }
       .quiet { border: 1px solid var(--line); background: #fff; border-radius: 8px; padding: 4px 10px; color: var(--ink); font-size: 13px; white-space: nowrap; }
-      #stage { display: flex; gap: 16px; justify-content: center; align-items: flex-start; padding: 16px 16px 64px; }
+      #stage { display: flex; flex-wrap: wrap; gap: 16px; justify-content: center; align-items: flex-start; padding: 16px 16px 64px; }
       .window { background: var(--glass); border-radius: 24px; overflow: hidden; box-shadow: 0 20px 60px rgb(40 0 10 / 0.35); }
-      /* 填参数的那一步：网页的大小照网站，宽屏 640 宽、最高 736，手机上是 390×844 的屏幕里剩下的。 */
-      #step { flex: none; width: 640px; display: flex; flex-direction: column; position: relative; z-index: 1; /* 盖住右边投下的影子 */ }
-      #step.phone { width: 358px; }
+      /* 填参数的弹窗：网页的大小照网站。宽屏 1024 宽、最高 833，窗口窄就跟着变窄；手机上是 390×844 的屏幕里剩下的。 */
+      #step { flex: none; width: min(1024px, calc(100vw - 112px)); display: flex; flex-direction: column; position: relative; z-index: 1; /* 盖住右边投下的影子 */ }
+      #step.phone { width: 390px; }
       .titlebar { height: 52px; flex: none; display: flex; align-items: center; gap: 10px; padding: 0 16px; border-bottom: 1px solid var(--line); }
       .titles { flex: 1; min-width: 0; display: grid; }
       .titles strong { font-size: 14px; }
       .titles span { font-size: 12px; color: var(--ink-3); font-family: ui-monospace, Menlo, monospace; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-      iframe { flex: none; width: 100%; height: clamp(352px, calc(100vh - 224px), 736px); border: 0; background: #fff; }
-      .phone iframe { height: 620px; }
+      iframe { flex: none; width: 100%; height: clamp(352px, calc(100vh - 171px), 833px); border: 0; background: #fff; }
+      .phone iframe { height: 753px; }
       #late { padding: 10px 16px; font-size: 13px; line-height: 1.6; color: var(--red-ink); border-bottom: 1px solid var(--line); }
-      #side { width: 380px; padding: 16px; display: grid; gap: 14px; font-size: 13px; }
+      #side { flex: 1 1 280px; max-width: 380px; padding: 16px; display: grid; gap: 14px; font-size: 13px; }
       #side h2 { margin: 0; font-size: 14px; }
       #side label { color: var(--ink-2); }
       #side input { margin-top: 4px; }
@@ -75,7 +75,7 @@
     <main id="stage">
       <div class="window" id="step">
         <div class="titlebar">
-          <div class="titles"><strong>参数</strong><span id="host"></span></div>
+          <div class="titles"><strong>填参数</strong><span id="host"></span></div>
           <button type="button" class="quiet" id="reload">刷新</button>
         </div>
         <div id="late" role="status" hidden>网页 12 秒没有调用 hb.form()：网站上这时不显示它，写“这个网页没有反应”。</div>

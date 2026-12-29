@@ -15,6 +15,7 @@ export function ConfirmDialog({
   onClosed,
   busy,
   back,
+  nested,
   title,
   text,
   children,
@@ -28,6 +29,8 @@ export function ConfirmDialog({
   busy?: boolean;
   /** See WindowDialog. */
   back?: "layer" | "none";
+  /** See WindowDialog. */
+  nested?: boolean;
   title: ReactNode;
   /** What will happen, in a sentence or two. */
   text: ReactNode;
@@ -47,6 +50,7 @@ export function ConfirmDialog({
       labelledBy={titleId}
       busy={busy}
       back={back}
+      nested={nested}
     >
       {/* The gap to the answers is half here, half in the foot: a box at
           the end keeps its focus ring. */}

@@ -489,7 +489,7 @@ export interface Meta {
 }
 
 /**
- * judge.js 可以导出 `form`：用网页填参数。发红包的人填参数那一步，看到的是 `page` 这个
+ * judge.js 可以导出 `form`：用网页填参数。发红包的人填参数那一步，点开的是 `page` 这个
  * 网页（它用 SDK 的 hb.form()、hb.setParams() 读写参数，类型见 page/hb.d.ts），不是网站
  * 照 `params` 画的表单。参数多、分回合的才值得写。密钥和地址还是在网站上填，check() 照样拦。
  * 网页打不开，用这个判定器的红包就不能开放、不能定时。

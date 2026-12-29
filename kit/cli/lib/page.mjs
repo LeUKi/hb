@@ -1147,16 +1147,16 @@ const PAGE_SHOTS = [
 const FORM_SHOTS = [
   {
     file: "form.png",
-    what: "宽屏，发红包时填参数的那一步",
-    size: { width: 1100, height: 900 },
+    what: "宽屏，发红包时填参数的网页",
+    size: { width: 1440, height: 900 },
     query: "layout=wide",
     part: null,
     connects: true,
   },
   {
     file: "form-phone.png",
-    what: "手机，填参数的那一步",
-    size: { width: 900, height: 900 },
+    what: "手机，填参数的网页",
+    size: { width: 900, height: 1000 },
     query: "layout=phone",
     part: "#step",
     connects: true,
