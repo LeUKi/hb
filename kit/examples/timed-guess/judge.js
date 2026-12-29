@@ -3,7 +3,8 @@
 // - setup() 定下第一轮的时间，judge() 只记下他押了什么，wake() 到点揭晓、加钱、
 //   开下一轮。谁押了什么放在他自己的 state 里，共用的 state 只放第几轮、几个人。
 // - 每次揭晓用一条微通知告诉每个人，所以还有几轮就要新来的人预留几条。
-// - 下一轮从揭晓时的 now 算起：网站停过机，每一轮也还是这么长。
+// - 下一轮从揭晓时的 now 算起：网站停过机，每一轮也还是这么长。剩下的时间不够
+//   再来一轮，这一轮就是最后一轮，没分出去的奖金都在这一轮分。
 // - 封票（sealed）：结束前连红包作者也看不到谁押了什么。
 // 金额都是整数，单位是分。
 
@@ -124,7 +125,9 @@ export function wake({ state, params, now, hongbao, players }, tools) {
   const { rounds, minutes } = /** @type {Plan} */ (params);
   const game = /** @type {Game} */ (state);
   const { round } = game;
-  const left = rounds - round;
+  const at = now + minutes * MINUTE;
+  // 到点执行最晚在截止前 1 分钟，排不进去的那一次不会来。
+  const left = at > hongbao.endsAt - MINUTE ? 0 : rounds - round;
   const dice = tools.random.int(1, 6);
   const answer = dice > 3 ? "大" : "小";
   // 只输错过、没押过的人也在 players 里，他们的 state 是 null。
@@ -135,7 +138,6 @@ export function wake({ state, params, now, hongbao, players }, tools) {
   };
   const won = joined.filter((one) => pickOf(one) === answer).length;
   const share = won > 0 ? Math.floor(hongbao.unclaimed / (left + 1) / won) : 0;
-  const at = now + minutes * MINUTE;
   // 私信先写他怎么样了，再写几点以前要做什么，最后写这一轮开出几点。
   const then =
     left > 0
@@ -161,7 +163,7 @@ export function wake({ state, params, now, hongbao, players }, tools) {
     return {
       others,
       view: {
-        summary: `${rounds} 轮都揭晓了，最后一轮是${answer}`,
+        summary: `${round} 轮都揭晓了，最后一轮是${answer}`,
         data: { round, rounds, at: null, picked: game.picked, dice: thrown },
       },
       end: true,

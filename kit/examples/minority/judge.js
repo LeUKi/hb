@@ -11,7 +11,7 @@ export const meta = {
 export const hongbao = {
   deadline: { value: 7, unit: "days" },
   prompt: "发回合数加 A 或 B，比如 1A，选好就算报名",
-  note: "每回合二选一，选到人少的一边才安全。选到人多的一边、或者没来，掉一条命；命掉光就出局。活到最后的人平分最终奖。\n一回合揭晓，下一回合同时开始，到时用微通知叫你回来。选的是哪边，揭晓以前谁都看不到；可以放话说自己选哪边，真假随你。",
+  note: "每回合二选一，选到人少的一边才安全。选到人多的一边、或者没来，掉一条命；命掉光就出局。活到最后的人平分最终奖。\n一回合揭晓，下一回合同时开始，到时用微通知叫你回来。选的是哪边，揭晓以前谁都看不到；可以放话说自己选哪边，真假随你。\n小奖先记在你的待结算里，红包结束时和最终奖一起发，中途出局也不收回。",
 };
 
 const round = {
@@ -130,11 +130,15 @@ export function check(params, { openedAt, endsAt, total }) {
 }
 
 export function explain(params, { total }) {
-  const share = Math.round((1 - prizesOf(params, total) / total) * 100);
+  const prizes = prizesOf(params, total);
+  const share = Math.round((1 - prizes / total) * 100);
   return {
     summary: [
       `一共 ${params.rounds.length} 回合，每人要预留 ${params.rounds.length} 条微通知`,
-      `最终奖约占总金额的 ${share}%，活到最后的人平分`,
+      // 小奖写多了，check() 会说；那时算不出最终奖。
+      ...(prizes < total
+        ? [`最终奖约占总金额的 ${share}%，活到最后的人平分`]
+        : []),
       // 假玩家模拟出来的，只是建议。
       params.lives === 1
         ? "1 条命淘汰得快：300 人玩 4 回合，最后大约剩 10 人"
@@ -166,16 +170,20 @@ function show(state, params) {
   const now = state.final ? undefined : params.rounds[state.round];
   const alive = livingIn(state).length;
   const n = state.round + 1;
+  // 最后一回合都出局了，最终奖由那回合开始时还活着的人平分。
+  const last = !alive && state.final?.people;
   return {
     summary: now
-      ? `第 ${n}/${params.rounds.length} 回合，选人少的一边才安全：${now.question} ${pick(n, now)}，${clock(state.at)} 揭晓${state.moved === state.round ? "（站点停过机，推迟了）" : ""}。${alive ? `现在 ${alive} 人在玩` : "等你来"}`
-      : `结束了，${alive} 人走到最后`,
+      ? `第 ${n}/${params.rounds.length} 回合，选人少的一边才安全：${now.question} ${pick(n, now)}，${clock(state.at)} 揭晓${state.moved === state.round ? "（推迟了）" : ""}。${alive ? `现在 ${alive} 人在玩` : "等你来"}${state.round >= params.join ? "，不能再加入了" : ""}`
+      : last
+        ? `结束了，剩下的 ${last} 人一起出局，平分最终奖`
+        : `结束了，${alive} 人走到最后`,
     data: {
       v: 1,
       round: state.round,
       times: params.rounds.map((round) => round.at),
       at: now ? state.at : null,
-      // 站点停过机，这回合推迟了。
+      // 站点停过机、或者那时领取暂停着，这回合推迟了。
       ...(now && state.moved === state.round ? { moved: true } : {}),
       past: state.past,
       final: state.final ?? null,
@@ -192,8 +200,17 @@ function show(state, params) {
   };
 }
 
-export function setup(params) {
-  const state = { round: 0, at: params.rounds[0].at, people: {}, past: [] };
+export function setup(params, { openedAt }) {
+  // 定时开放的红包可能晚几分钟才开，第 1 回合也要留够时间。
+  const planned = params.rounds[0].at;
+  const short = openedAt + GAP - planned > MINUTE;
+  const state = {
+    round: 0,
+    at: short ? openedAt + GAP : planned,
+    ...(short ? { moved: 0 } : {}),
+    people: {},
+    past: [],
+  };
   return {
     state,
     view: show(state, params),
@@ -207,6 +224,9 @@ export function judge({ input, user, state, params }) {
   const n = state.round + 1;
   const now = params.rounds[state.round];
   const me = state.people[user.id];
+  // 先说能不能玩：不然他照着提示发对了，才知道来晚了。
+  if (!me && state.round >= params.join)
+    return { message: "已经不能加入，可以看" };
   // 他又发了点什么，但这回合还没选：给他看的那句还是以前回合的，换成现在的。
   const standing =
     me && !me.chosen
@@ -219,6 +239,8 @@ export function judge({ input, user, state, params }) {
           },
         }
       : {};
+  if (me && me.lives <= 0)
+    return { ...standing, message: "你已经出局，可以接着看" };
   const said = /^(\d+)\s*(说?)\s*([AB])$/i.exec(input.normalize("NFKC"));
   if (!said)
     return {
@@ -230,8 +252,7 @@ export function judge({ input, user, state, params }) {
   const choice = said[3].toUpperCase();
 
   if (said[2]) {
-    if (!me || me.lives <= 0)
-      return { ...standing, message: "还活着的人才能放话" };
+    if (!me) return { message: "还活着的人才能放话" };
     if (me.claim) return { ...standing, message: "这回合已经放过话了" };
     me.claim = choice;
     return {
@@ -255,13 +276,10 @@ export function judge({ input, user, state, params }) {
     message: `选好了，${clock(state.at)} 揭晓，之前可以改`,
   };
   if (me) {
-    if (me.lives <= 0)
-      return { ...standing, message: "你已经出局，可以接着看" };
     if (me.chosen) return mine;
     me.chosen = true;
     return { ...mine, state, view: show(state, params) };
   }
-  if (state.round >= params.join) return { message: "已经不能加入，可以看" };
   if (Object.keys(state.people).length >= MOST_PEOPLE)
     return { message: "人满了，可以看", settle: true };
   state.people[user.id] = {

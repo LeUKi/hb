@@ -514,7 +514,9 @@ export function wake({ state: { round }, now, hongbao, players }, tools) {
   const won = players.filter((one) => one.state?.round === round && one.state.pick === answer);
   const share = won.length > 0 ? Math.floor(hongbao.unclaimed / 2 / won.length) : 0;
   const at = now + LENGTH;
-  const then = round === 3 ? "红包结束了" : `第 ${round + 1} 轮 ${clock(at)} 前押大还是押小`;
+  // 网站停过机，剩下的时间可能不够再来一轮：截止前 1 分钟以后的到点执行不会来
+  const last = round === 3 || at > hongbao.endsAt - 60_000;
+  const then = last ? "红包结束了" : `第 ${round + 1} 轮 ${clock(at)} 前押大还是押小`;
   // 最多 500 项：样例里在 judge() 数着人数，满了不收新人。
   const others = players.map((one) => ({
     id: one.id,
@@ -523,7 +525,7 @@ export function wake({ state: { round }, now, hongbao, players }, tools) {
     message: `${won.includes(one) ? `你押中了，加 ${tools.money.format(share)}` : "你没押中"}。${then}。第 ${round} 轮开${answer}`,
     notify: true,
   }));
-  if (round === 3) return { others, view: { summary: `最后一轮开${answer}` }, end: true };
+  if (last) return { others, view: { summary: `最后一轮开${answer}` }, end: true };
   return {
     others,
     state: { round: round + 1 },

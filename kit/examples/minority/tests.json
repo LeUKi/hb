@@ -265,6 +265,13 @@
         },
         {
           "who": "小李",
+          "input": "你好",
+          "expect": {
+            "message": "已经不能加入，可以看"
+          }
+        },
+        {
+          "who": "小李",
           "input": "3a",
           "expect": {
             "message": "已经不能加入，可以看"
@@ -533,6 +540,104 @@
               "小刚": {
                 "settled": 3333
               }
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "最后一起出局：说清楚是平分，不说 0 人走到最后；出局以后发什么都只说出局了",
+      "now": "2026-10-24T12:00:00+08:00",
+      "hongbao": {
+        "title": "少数决",
+        "total": 10000,
+        "endsAt": "2026-10-31T12:00:00+08:00"
+      },
+      "params": {
+        "rounds": [
+          {
+            "at": 1792846800000,
+            "question": "带猫还是带狗去荒岛？",
+            "background": "船要沉了，救生艇上只剩一个位置给它。\n选的人少的那边，才有船来接。",
+            "a": "猫",
+            "b": "狗",
+            "prize": null
+          },
+          {
+            "at": 1792933200000,
+            "question": "先吃甜的还是咸的？",
+            "background": null,
+            "a": "甜的",
+            "b": "咸的",
+            "prize": null
+          },
+          {
+            "at": 1793019600000,
+            "question": "左边的门还是右边的门？",
+            "background": null,
+            "a": "左边",
+            "b": "右边",
+            "prize": 100
+          },
+          {
+            "at": 1793106000000,
+            "question": "说真话还是骗人？",
+            "background": "最后一晚。\n大家都知道彼此说过什么。",
+            "a": "真话",
+            "b": "骗人",
+            "prize": null
+          }
+        ],
+        "lives": 1,
+        "join": 1,
+        "finalists": 1
+      },
+      "setup": true,
+      "steps": [
+        {
+          "who": "小明",
+          "input": "1A",
+          "expect": {}
+        },
+        {
+          "who": "小红",
+          "input": "1A",
+          "expect": {}
+        },
+        {
+          "who": "小刚",
+          "input": "1A",
+          "expect": {}
+        },
+        {
+          "who": "小李",
+          "input": "1B",
+          "expect": {}
+        },
+        {
+          "who": "小王",
+          "input": "1B",
+          "expect": {}
+        },
+        {
+          "wake": true,
+          "expect": {
+            "end": false
+          }
+        },
+        {
+          "who": "小明",
+          "input": "你好",
+          "expect": {
+            "message": "你已经出局，可以接着看"
+          }
+        },
+        {
+          "wake": true,
+          "expect": {
+            "end": true,
+            "viewIncludes": {
+              "summary": "结束了，剩下的 2 人一起出局，平分最终奖"
             }
           }
         }
