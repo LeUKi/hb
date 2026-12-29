@@ -82,12 +82,20 @@ export const watchWords = {
       : `已预留 ${formatCount(count)} 条，有新消息时私信你，每次用 1 条`,
   judgeOne: "预留 1 条",
   judgeMore: "再加 1 条",
-  /** More of them at once, as its 附带网页 asked (hb.reserve()). */
-  judgeAll: (count: number, kept: number) =>
+  /**
+   * Before setting them aside: what for, and what comes of not doing so.
+   * `kept`: its 附带网页 asked (hb.reserve()) and they take part already,
+   * with this many; else it is their first submission.
+   */
+  judgeAsk: (count: number, kept: number | undefined, short: boolean) =>
     `这个红包有新消息时私信你，每次用 1 条。${
-      kept
-        ? `加上已预留的 ${formatCount(kept)} 条，一共 ${formatCount(count)} 条。不多留也能接着玩，只是用完后就收不到私信了。`
-        : "不预留也能接着玩，只是收不到私信。"
+      kept === undefined
+        ? short
+          ? `参加要预留 ${formatCount(count)} 条，不够就不能参加。`
+          : "不预留就不能参加。"
+        : kept
+          ? `加上已预留的 ${formatCount(kept)} 条，一共 ${formatCount(count)} 条。不加也能接着玩，只是用完后就收不到私信了。`
+          : "不预留也能接着玩，只是收不到私信。"
     }`,
 };
 

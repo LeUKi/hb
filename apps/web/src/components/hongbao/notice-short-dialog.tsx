@@ -73,9 +73,7 @@ export function AddNoticesSteps({
       </ol>
       <p>{then}</p>
       {children}
-      <p className="text-xs text-ink-3">
-        每条微通知能让社区私信你一次，30 天内有效。
-      </p>
+      <p className="text-xs text-ink-3">增加的微通知 30 天内有效。</p>
     </div>
   );
 }

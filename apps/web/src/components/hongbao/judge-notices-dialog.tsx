@@ -86,6 +86,8 @@ export function JudgeNoticesDialog() {
   /** hb.reserve(): how many there are already; nothing is submitted. */
   const kept = shown?.kept;
   const alone = kept !== undefined;
+  // Some are set aside already: these come on top.
+  const set = kept ? "再预留" : "预留";
   const need = formatCount((shown?.need ?? 0) - (kept ?? 0));
   const settled = useSettledPress(request !== null);
   const usable = formatCount((shown?.usable ?? 0) - (kept ?? 0));
@@ -100,15 +102,13 @@ export function JudgeNoticesDialog() {
       title={
         short
           ? `还差 ${formatCount(said.current)} 条微通知`
-          : `预留 ${need} 条微通知`
+          : `${set} ${need} 条微通知`
       }
-      text={
-        alone
-          ? watchWords.judgeAll(shown?.need ?? 0, now?.kept ?? kept)
-          : `${watchWords.judge(shown?.need ?? 0)}。${
-              short ? "不够就不能参加。" : "不预留就不能参加。"
-            }`
-      }
+      text={watchWords.judgeAsk(
+        shown?.need ?? 0,
+        alone ? (now?.kept ?? kept) : undefined,
+        short,
+      )}
       error={sending ? null : shown?.error}
       actions={
         <>
@@ -129,6 +129,8 @@ export function JudgeNoticesDialog() {
             <Button
               ref={short ? standIn : undefined}
               variant="primary"
+              // Read first: nothing to press yet, and it looks so.
+              data-disabled={reading || undefined}
               {...(sending || reading
                 ? { "aria-disabled": true }
                 : settled(() => request?.resolve(true)))}
@@ -138,7 +140,7 @@ export function JudgeNoticesDialog() {
                   ? watchWords.saving
                   : reading
                     ? "正在读取…"
-                    : `预留 ${need} 条`
+                    : `${set} ${need} 条`
                 : sending
                   ? "正在提交…"
                   : `预留 ${need} 条并提交`}
@@ -162,11 +164,9 @@ export function JudgeNoticesDialog() {
       ) : (
         <div className="grid gap-2 text-sm text-ink-2">
           <p role="status">
-            {reading ? "正在看你有几条能用…" : `你有 ${usable} 条能用。`}
+            {reading ? "正在查你有几条可用…" : `你有 ${usable} 条可用。`}
           </p>
-          <p className="text-xs text-ink-3">
-            每条微通知能让社区私信你一次。没用上的，你结算以后或红包结束后恢复可用。
-          </p>
+          <p className="text-xs text-ink-3">没用上的，红包结束后还能用。</p>
         </div>
       )}
     </ConfirmDialog>

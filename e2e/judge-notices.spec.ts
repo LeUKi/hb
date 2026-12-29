@@ -393,8 +393,10 @@ test.describe("判定器微通知", () => {
     await expect(before).toHaveText(said);
     await submit(page, "左");
     const dialog = page.getByRole("dialog", { name: "预留 2 条微通知" });
-    await expect(dialog).toContainText(`${said}。`);
-    await expect(dialog).toContainText("你有 3 条能用。");
+    await expect(dialog).toContainText(
+      "这个红包有新消息时私信你，每次用 1 条。不预留就不能参加。",
+    );
+    await expect(dialog).toContainText("你有 3 条可用。");
     // Nothing is judged while they are asked: it waits in the box.
     expect(state.submissions).toHaveLength(1);
     expect(state.submissions[0]).not.toHaveProperty("notices");
@@ -435,7 +437,7 @@ test.describe("判定器微通知", () => {
     await submit(page, "左");
     const dialog = page.getByRole("dialog", { name: /还差 \d 条微通知/ });
     await expect(dialog).toHaveAccessibleName("还差 2 条微通知");
-    await expect(dialog).toContainText("不够就不能参加。");
+    await expect(dialog).toContainText("参加要预留 2 条，不够就不能参加。");
     await expect(dialog).toContainText("点同意，加够 2 条。");
     await expect(dialog).toContainText(
       "你可用的微通知里有 1 条不到 7 天就会过期，这次用不上。",
@@ -728,10 +730,17 @@ test.describe("判定器微通知", () => {
     // As many already: nothing is asked.
     expect(await game.reserve(1)).toEqual({ reserved: true, notices: 2 });
 
-    // One 可用, two missing of five.
+    // On top of those: 再预留.
+    const again = game.reserve(3);
+    const more = page.getByRole("dialog", { name: "再预留 1 条微通知" });
+    await expect(more).toContainText("加上已预留的 2 条，一共 3 条。");
+    await more.getByRole("button", { name: "再预留 1 条" }).click();
+    expect(await again).toEqual({ reserved: true, notices: 3 });
+
+    // None 可用, two missing of five.
     const filling = game.reserve(5);
     const short = page.getByRole("dialog", { name: "还差 2 条微通知" });
-    await expect(short).toContainText("加上已预留的 2 条，一共 5 条。");
+    await expect(short).toContainText("加上已预留的 3 条，一共 5 条。");
     await expect(short).toContainText("加够以后，这里会自动预留。");
     state.free = 3;
     expect(await filling).toEqual({ reserved: true, notices: 5 });
@@ -752,9 +761,10 @@ test.describe("判定器微通知", () => {
     });
     const asked = game.reserve(2);
     const dialog = page.getByRole("dialog", { name: "预留 2 条微通知" });
-    await expect(dialog).toContainText("正在看你有几条能用…");
+    await expect(dialog).toContainText("正在查你有几条可用…");
     await expect(dialog).toContainText("不预留也能接着玩，只是收不到私信。");
     const wait = dialog.getByRole("button", { name: "正在读取…" });
+    await expect(wait).toHaveAttribute("data-disabled", "true");
     await page.waitForTimeout(700);
     await wait.click({ force: true });
     // In its place by now, no longer sliding in.
@@ -780,7 +790,7 @@ test.describe("判定器微通知", () => {
     await expect(dialog).toBeVisible();
     read();
     state.hold = undefined;
-    await expect(dialog).toContainText("你有 3 条能用。");
+    await expect(dialog).toContainText("你有 3 条可用。");
     await expect(
       dialog.getByRole("button", { name: "预留 2 条" }),
     ).not.toHaveAttribute("aria-disabled", "true");
