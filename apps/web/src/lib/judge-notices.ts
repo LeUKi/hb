@@ -14,6 +14,8 @@ export type JudgeNoticesRequest = JudgeNoticesNeeded & {
   at: number;
   /** hb.reserve(): how many of `usable` are set aside for it already. */
   kept?: number;
+  /** hb.reserve(): what they have is still being read; nothing to agree to. */
+  reading?: boolean;
   /** The last try was not saved. */
   error?: string;
   /** Agreed: the submission is on its way again, and the dialog waits. */
@@ -34,7 +36,7 @@ type Store = ReturnType<typeof useStore>;
 export function askJudgeNotices(
   store: Store,
   request: JudgeNoticesNeeded &
-    Pick<JudgeNoticesRequest, "activityId" | "kept" | "error">,
+    Pick<JudgeNoticesRequest, "activityId" | "kept" | "reading" | "error">,
 ) {
   store.get(judgeNoticesAtom)?.resolve(false);
   return new Promise<boolean>((resolve) => {

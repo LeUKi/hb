@@ -70,6 +70,7 @@ export function WindowDialog({
   onClosed,
   labelledBy,
   busy = false,
+  firm = false,
   width = "28rem",
   initialFocus,
   nested = false,
@@ -87,6 +88,11 @@ export function WindowDialog({
   onClosed?: () => void;
   labelledBy: string;
   busy?: boolean;
+  /**
+   * It wants one of its answers: a click outside does not close it but shows
+   * so, as while busy. Esc, and back on a phone, still say no.
+   */
+  firm?: boolean;
   width?: string;
   /**
    * Where focus goes on opening, instead of the dialog itself (this runs
@@ -208,7 +214,11 @@ export function WindowDialog({
     if (busy) nudge(panelRef.current);
     else onClose();
   };
-  useOutsideClick(open, cancel);
+  const outside = () => {
+    if (firm) nudge(panelRef.current);
+    else cancel();
+  };
+  useOutsideClick(open, outside);
   useBackLayer(open && back === "layer", {
     busy,
     refuse: () => nudge(panelRef.current),
@@ -256,7 +266,7 @@ export function WindowDialog({
                 setHidden(true);
                 gone();
               }}
-              onClick={cancel}
+              onClick={outside}
             />
           </WindowClip>
           <div

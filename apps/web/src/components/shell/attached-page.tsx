@@ -66,6 +66,7 @@ import {
   useFullscreen,
   useFullscreenLeft,
 } from "../../lib/fullscreen";
+import { judgeNoticesAtom } from "../../lib/judge-notices";
 import { ease, useReducedMotionPref } from "../../lib/motion";
 import { closeOverlay } from "../../lib/overlay";
 import { acceptSite, siteAccepted } from "../../lib/page-risk";
@@ -820,6 +821,7 @@ function SideWindow({
   const reduced = useReducedMotionPref();
   const { loaded } = useAtomValue(heldAtom);
   const dialogOpen = useWindowDialogOpen();
+  const asked = useAtomValue(judgeNoticesAtom) !== null;
   const host = hostOf(url);
   const shown = open || rail;
   const openLabel = away
@@ -1050,6 +1052,21 @@ function SideWindow({
               </button>
             </div>
             <MorphVeil tick={veilTick} hold={frame.holding} />
+            {/* 预留微通知 is asked in the 红包 window beside it: dimmed, so
+                the eye goes there (2026-12-29: they kept pressing here). */}
+            <AnimatePresence>
+              {asked && (
+                <motion.div
+                  key="asked"
+                  aria-hidden="true"
+                  className="pointer-events-none absolute inset-0 z-[105] bg-[rgb(20_8_10/0.45)]"
+                  initial={{ opacity: 0 }}
+                  animate={{ opacity: 1 }}
+                  exit={{ opacity: 0 }}
+                  transition={{ duration: reduced ? 0 : 0.22, ease }}
+                />
+              )}
+            </AnimatePresence>
             {/* Dragged past its end: the whole window under a red blur. */}
             <AnimatePresence>
               {closing && (

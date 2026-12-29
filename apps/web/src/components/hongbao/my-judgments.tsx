@@ -114,23 +114,28 @@ function FetchAnswers({ answers }: { answers: JudgeFetchAnswer[] }) {
  * 1.20”, or what it settled with — or else 领到 or 没领到.
  */
 function resultOf(item: MyJudgment, unit: AmountUnit, short = false) {
+  if (isNews(item)) return null;
   if (!item.moved)
-    return item.amount
-      ? `领到 ${amountText(item.amount, unit)}`
-      : // 到点执行 only told them something: nothing was asked for.
-        item.wake
-        ? "金额没变"
-        : "没领到";
+    return item.amount ? `领到 ${amountText(item.amount, unit)}` : "没领到";
   return moveLabel(item.moved, item.amount, !short, unit);
 }
 
 /**
+ * 到点执行 only told them something, their amount as it was: news, not a
+ * judgment that came to nothing (2026-12-29: “20:50 为什么会有一次判定？”).
+ */
+const isNews = (item: MyJudgment) =>
+  Boolean(item.wake && !item.moved && !item.amount);
+
+/**
  * 第 N 次, or (protocol 5) whose judgment it was that moved them, or nobody's:
- * 到点执行 (docs/judge-wake-design.md §3).
+ * 到点执行 (docs/judge-wake-design.md §3), not numbered beside theirs.
  */
 const whoseOf = (item: MyJudgment) =>
   item.wake
-    ? `定时更新 · 第 ${item.attempt} 次`
+    ? isNews(item)
+      ? "新消息"
+      : "定时更新"
     : item.by
       ? `${item.by.name}的第 ${item.attempt} 次`
       : `第 ${item.attempt} 次`;
@@ -175,22 +180,24 @@ export function JudgmentRow({
               {/* The press's time, then the judgment's: its digits roll. */}
               {latest ? <RollingText text={label} /> : label}
             </span>
-            <span
-              className={cn(
-                "shrink-0 text-sm tabular-nums",
-                won
-                  ? "font-medium text-success"
-                  : changed
-                    ? "text-ink-2"
-                    : "text-ink-3",
-              )}
-            >
-              {latest ? (
-                <MorphLabel align="start">{result}</MorphLabel>
-              ) : (
-                result
-              )}
-            </span>
+            {result !== null && (
+              <span
+                className={cn(
+                  "shrink-0 text-sm tabular-nums",
+                  won
+                    ? "font-medium text-success"
+                    : changed
+                      ? "text-ink-2"
+                      : "text-ink-3",
+                )}
+              >
+                {latest ? (
+                  <MorphLabel align="start">{result}</MorphLabel>
+                ) : (
+                  result
+                )}
+              </span>
+            )}
           </div>
           <Reveal show={!pending && Boolean(item.message)}>
             <p className="text-base leading-snug break-words text-ink">
@@ -221,9 +228,11 @@ const hostsOf = (network: string[]) =>
 
 /** What a screen reader hears of a judgment as it comes in. */
 const spoken = (item: MyJudgment, unit: AmountUnit) =>
-  `${whoseOf(item)}：${resultOf(item, unit)}${
-    item.message ? `。判定器的回复：${item.message}` : ""
-  }`;
+  isNews(item)
+    ? `${whoseOf(item)}：${item.message ?? ""}`
+    : `${whoseOf(item)}：${resultOf(item, unit)}${
+        item.message ? `。判定器的回复：${item.message}` : ""
+      }`;
 
 /**
  * How many are judged before this submission (docs/programmable-hongbao-

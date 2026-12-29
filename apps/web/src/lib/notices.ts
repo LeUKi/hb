@@ -84,7 +84,11 @@ export const watchWords = {
   judgeMore: "再加 1 条",
   /** More of them at once, as its 附带网页 asked (hb.reserve()). */
   judgeAll: (count: number, kept: number) =>
-    `${kept ? `加上已预留的 ${formatCount(kept)} 条，一共 ${formatCount(count)} 条。` : ""}这个红包有新消息时私信你，每次用 1 条。`,
+    `这个红包有新消息时私信你，每次用 1 条。${
+      kept
+        ? `加上已预留的 ${formatCount(kept)} 条，一共 ${formatCount(count)} 条。不多留也能接着玩，只是用完后就收不到私信了。`
+        : "不预留也能接着玩，只是收不到私信。"
+    }`,
 };
 
 export const noticeKeys = {
@@ -228,7 +232,9 @@ export function useSetJudgeNotice(activityId: string) {
  * hb.reserve() (docs/judge-wake-design.md §4): a 附带网页 asks for `count`
  * set aside in all. As many already, nothing is asked; else they agree in
  * JudgeNoticesDialog, or add the ones missing in the 小程序 first. Closed,
- * nothing is set aside.
+ * nothing is set aside. It comes with the press, on what was last read of
+ * theirs, while that is read again (2026-12-29: half a second of nothing,
+ * and they pressed again).
  */
 export function useReserveForPage() {
   const { user } = useIdentity();
@@ -243,7 +249,27 @@ export function useReserveForPage() {
     const path = judgeNoticesPath(activityId);
     const key = noticeKeys.judge(activityId, user.id);
     try {
-      let view = await get<JudgeNoticesView>(path);
+      const reading = get<JudgeNoticesView>(path);
+      const had = queryClient.getQueryData<JudgeNoticesView>(key)?.next;
+      const first = await (had && had.reserved < count
+        ? Promise.race([
+            reading,
+            askJudgeNotices(store, {
+              activityId,
+              need: count,
+              usable: count,
+              missing: 0,
+              kept: had.reserved,
+              reading: true,
+            }),
+          ])
+        : reading);
+      // Closed before it was read.
+      if (typeof first === "boolean") {
+        reading.catch(() => {});
+        return notReserved("notices");
+      }
+      let view = first;
       let failed = false;
       for (;;) {
         const { next } = view;

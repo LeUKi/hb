@@ -14,6 +14,7 @@ export function ConfirmDialog({
   onClose,
   onClosed,
   busy,
+  firm,
   back,
   nested,
   title,
@@ -27,6 +28,8 @@ export function ConfirmDialog({
   onClosed?: () => void;
   /** Working: Esc and the scrim do not close it. */
   busy?: boolean;
+  /** See WindowDialog. */
+  firm?: boolean;
   /** See WindowDialog. */
   back?: "layer" | "none";
   /** See WindowDialog. */
@@ -49,6 +52,7 @@ export function ConfirmDialog({
       onClosed={onClosed}
       labelledBy={titleId}
       busy={busy}
+      firm={firm}
       back={back}
       nested={nested}
     >

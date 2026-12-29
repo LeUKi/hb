@@ -13,7 +13,7 @@ import {
   LDC_UNIT,
   type ManagedActivity,
 } from "@hb/contracts";
-import { AlarmClock, X } from "lucide-react";
+import { AlarmClock, BellRing, X } from "lucide-react";
 import {
   createContext,
   type ReactNode,
@@ -178,6 +178,21 @@ function Who({
 }
 
 /**
+ * 到点执行 that only told people something: no one's amount moved, nothing
+ * was shown or ended. It is not a judgment that came to nothing (2026-12-29:
+ * “20:50 为什么会有一次判定？”), so it says what it did: on the timeline how
+ * many it told by 微通知, in one person's record that they were told.
+ */
+function isNews(row: JudgeRecordRow, inTimeline: boolean) {
+  if (row.kind !== "wake" || row.failure || row.moved || row.amount)
+    return false;
+  if (!inTimeline) return Boolean(row.message);
+  return (
+    row.notified > 0 && row.people === 0 && !row.ends && !row.reveal?.length
+  );
+}
+
+/**
  * What a row came to, in few words at its right end: green is money that
  * went out, grey is nothing changed (multi-prize §4.2, 05 §3).
  */
@@ -189,6 +204,7 @@ function Result({
   inTimeline: boolean;
 }) {
   const unit = useContext(UnitContext);
+  if (isNews(row, inTimeline)) return null;
   if (row.kind === "failed")
     return (
       <span className="text-ink-3">出错 · {failureKinds[row.failure]}</span>
@@ -282,14 +298,14 @@ function WakeBody({
   return (
     <>
       {row.message && (
-        <p className="text-sm break-words text-ink-2">回复：{row.message}</p>
+        <p className="text-sm break-words text-ink-2">{row.message}</p>
       )}
       {others.length > 0 && (
         <p className="text-xs break-words text-ink-3 tabular-nums">
           <Others others={others} count={row.people} settled={false} />
         </p>
       )}
-      {inTimeline && row.notified > 0 && (
+      {inTimeline && row.notified > 0 && !isNews(row, true) && (
         <p className="text-xs text-ink-3 tabular-nums">
           微通知发给 {formatCount(row.notified)} 人
         </p>
@@ -388,6 +404,7 @@ function RecordRow({
   const at = Date.parse(row.at);
   const inTimeline = onOpen !== undefined;
   const wake = row.kind === "wake" ? row : null;
+  const news = isNews(row, inTimeline);
   // It ran late (paused, or the site was down): when it was meant to.
   const due = wake ? Date.parse(wake.dueAt) : at;
   const when = (
@@ -397,7 +414,7 @@ function RecordRow({
         : row.kind === "judged"
           ? `第 ${row.attempt} 次 · `
           : wake && !inTimeline
-            ? `定时更新 · 第 ${wake.n} 次 · `
+            ? `${news ? "新消息" : "定时更新"} · `
             : ""}
       <span title={fullTime(at)}>{clockSeconds(at)}</span>
       {wake && at - due >= WAKE_LATE_MS && (
@@ -415,9 +432,13 @@ function RecordRow({
       {onOpen && row.kind === "wake" ? (
         <span className="flex min-h-6 min-w-0 items-center gap-2 text-ink">
           <span className="grid size-5 shrink-0 place-items-center text-ink-3">
-            <AlarmClock aria-hidden="true" className="size-4" />
+            {news ? (
+              <BellRing aria-hidden="true" className="size-4" />
+            ) : (
+              <AlarmClock aria-hidden="true" className="size-4" />
+            )}
           </span>
-          定时更新 · 第 {row.n} 次
+          {news ? `给 ${formatCount(row.notified)} 人发了微通知` : "定时更新"}
         </span>
       ) : onOpen && row.kind !== "wake" ? (
         <button

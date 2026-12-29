@@ -204,7 +204,7 @@ const rounds: JudgeRecordList["items"] = [
   {
     kind: "wake",
     at: minutesAgo(1),
-    n: 3,
+    n: 4,
     dueAt: minutesAgo(1),
     people: 12,
     notified: 9,
@@ -217,11 +217,19 @@ const rounds: JudgeRecordList["items"] = [
   {
     kind: "wake",
     at: minutesAgo(10),
-    n: 2,
+    n: 3,
     dueAt: minutesAgo(25),
     people: 0,
     notified: 1,
     reveal: [{ label: "回合", rows: 3 }],
+  },
+  {
+    kind: "wake",
+    at: minutesAgo(20),
+    n: 2,
+    dueAt: minutesAgo(20),
+    people: 0,
+    notified: 5,
   },
   {
     kind: "wake",
@@ -534,8 +542,8 @@ test.describe("判定记录", () => {
     await mockRecords(page, { five: true, waking: true });
     await openApp(page, `/🧧/${code}/📊`);
     const rows = page.locator("main li");
-    await expect(rows).toHaveCount(4);
-    await expect(rows.nth(0)).toContainText("定时更新 · 第 3 次");
+    await expect(rows).toHaveCount(5);
+    await expect(rows.nth(0)).toContainText("定时更新");
     await expect(rows.nth(0)).toContainText("改了 12 人的金额");
     await expect(rows.nth(0)).toContainText(
       "小明 −0.20、小红 +0.10、阿飞 +0.10 等",
@@ -545,16 +553,20 @@ test.describe("判定记录", () => {
     await expect(rows.nth(0)).not.toContainText("原定");
     // Nobody's: nothing to open.
     await expect(rows.nth(0).getByRole("button")).toHaveCount(0);
-    await expect(rows.nth(1)).toContainText("定时更新 · 第 2 次");
+    await expect(rows.nth(1)).toContainText("定时更新");
     await expect(rows.nth(1)).toContainText("金额没变");
     await expect(rows.nth(1)).toContainText("微通知发给 1 人");
     await expect(rows.nth(1)).toContainText("回合已公开前 3 项");
     await expect(rows.nth(1)).toContainText("原定");
-    await expect(rows.nth(2)).toContainText("出错 · 代码报错");
-    await expect(rows.nth(2)).toContainText("rounds is not iterable");
-    await expect(rows.nth(2)).toContainText("红包暂停了领取");
-    await expect(rows.nth(2)).not.toContainText("微通知");
-    await expect(rows.nth(3)).toContainText("结束后才看得到");
+    // It only told people: that is what it says, not what did not change.
+    await expect(rows.nth(2)).toContainText("给 5 人发了微通知");
+    await expect(rows.nth(2)).not.toContainText("微通知发给");
+    await expect(rows.nth(2)).not.toContainText("金额没变");
+    await expect(rows.nth(3)).toContainText("出错 · 代码报错");
+    await expect(rows.nth(3)).toContainText("rounds is not iterable");
+    await expect(rows.nth(3)).toContainText("红包暂停了领取");
+    await expect(rows.nth(3)).not.toContainText("微通知");
+    await expect(rows.nth(4)).toContainText("结束后才看得到");
     expect(
       await page.evaluate(
         () =>
@@ -568,11 +580,13 @@ test.describe("判定记录", () => {
     const items = page.getByRole("dialog", { name: /小明/ }).locator("li");
     await expect(items).toHaveCount(3);
     await expect(items.nth(0)).toContainText("结束后才看得到");
-    await expect(items.nth(1)).toContainText("定时更新 · 第 2 次");
-    await expect(items.nth(1)).toContainText("金额没变");
-    await expect(items.nth(1)).toContainText("回复：别忘了选");
+    // Only told something: news, not a judgment that came to nothing.
+    await expect(items.nth(1)).toContainText("新消息 · ");
+    await expect(items.nth(1)).toContainText("别忘了选");
+    await expect(items.nth(1)).not.toContainText("金额没变");
+    await expect(items.nth(2)).toContainText("定时更新 · ");
     await expect(items.nth(2)).toContainText("−0.20 → 0.00");
-    await expect(items.nth(2)).toContainText("回复：第 3 轮揭晓：你出局了");
+    await expect(items.nth(2)).toContainText("第 3 轮揭晓：你出局了");
     // How many others were told is not his.
     await expect(items.nth(2)).not.toContainText("微通知");
   });

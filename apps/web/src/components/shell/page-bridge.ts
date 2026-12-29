@@ -586,7 +586,8 @@ export function usePageBridge(
         if (busy.current.reserve || busy.current.submit || panel || omnibox)
           return reply({ value: notReserved("busy") });
         const no = refused.current.reserve;
-        if (!no.allows()) return reply({ value: notReserved("notices") });
+        // Closed only just now: this one opened nothing, so nobody closed it.
+        if (!no.allows()) return reply({ value: notReserved("busy") });
         busy.current.reserve = true;
         try {
           const value = await state.reserveForPage(activityId, ask.count);

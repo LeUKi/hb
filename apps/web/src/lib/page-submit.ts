@@ -221,8 +221,10 @@ export const notShared = (reason: PageShareReason): PageShareResult => ({
 
 /**
  * Why `hb.reserve()` set nothing aside (docs/judge-wake-design.md §4):
- * closed (`notices`, as hb.submit() has it), nothing submitted there yet, or
- * nothing more to be told of (微通知 off, no time to come, settled, over).
+ * closed (`notices`, as hb.submit() has it), nothing submitted there yet,
+ * nothing more to be told of (微通知 off, no time to come, settled, over),
+ * or nobody was asked (`busy`: something else is open, or the last one was
+ * closed only just now).
  */
 export type PageReserveReason =
   | "notices"

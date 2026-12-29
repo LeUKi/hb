@@ -440,7 +440,7 @@ test.describe("判定器微通知", () => {
     await expect(dialog).toContainText(
       "你可用的微通知里有 1 条不到 7 天就会过期，这次用不上。",
     );
-    await expect(dialog.getByRole("button")).toHaveText(["取消"]);
+    await expect(dialog.getByRole("button")).toHaveText(["先不要"]);
     await expect(
       dialog.getByRole("link", { name: "去小程序增加" }),
     ).toHaveAttribute(
@@ -473,7 +473,7 @@ test.describe("判定器微通知", () => {
     await openApp(page, path);
     await submit(page, "左");
     const dialog = page.getByRole("dialog", { name: "预留 2 条微通知" });
-    await dialog.getByRole("button", { name: "取消" }).click();
+    await dialog.getByRole("button", { name: "先不要" }).click();
     await expect(dialog).toBeHidden();
     await expect(omniboxInput(page)).toHaveValue("左");
     await expect(
@@ -714,8 +714,10 @@ test.describe("判定器微通知", () => {
     await expect(dialog).toContainText(
       "这个红包有新消息时私信你，每次用 1 条。",
     );
-    await dialog.getByRole("button", { name: "取消" }).click();
+    await dialog.getByRole("button", { name: "先不要" }).click();
     expect(await closed).toEqual({ reserved: false, reason: "notices" });
+    // Closed only just now: nothing opens, and it is not said to be closed.
+    expect(await game.reserve(2)).toEqual({ reserved: false, reason: "busy" });
     expect(state.reserved).toBe(0);
 
     await page.waitForTimeout(800);
@@ -736,6 +738,56 @@ test.describe("判定器微通知", () => {
     await expect(short).toBeHidden();
     await expect.poll(() => game.me()).toMatchObject({ notices: 5 });
     expect(state.submissions).toHaveLength(0);
+  });
+
+  test("附带网页要预留，条数还在读：弹窗先出来，这时点了不算；点网页那一半不关，动一下；Esc 是先不要", async ({
+    page,
+  }) => {
+    const state = await mockWakeHongbao(page, { ...joined(), free: 3 });
+    const game = await openGame(page);
+    await expect.poll(() => game.me()).toMatchObject({ notices: 0 });
+    let read = () => {};
+    state.hold = new Promise((resolve) => {
+      read = resolve;
+    });
+    const asked = game.reserve(2);
+    const dialog = page.getByRole("dialog", { name: "预留 2 条微通知" });
+    await expect(dialog).toContainText("正在看你有几条能用…");
+    await expect(dialog).toContainText("不预留也能接着玩，只是收不到私信。");
+    const wait = dialog.getByRole("button", { name: "正在读取…" });
+    await page.waitForTimeout(700);
+    await wait.click({ force: true });
+    // In its place by now, no longer sliding in.
+    const frame = await page
+      .locator("iframe[title='game.example.com 的网页']")
+      .boundingBox();
+    if (!frame) throw new Error("GAME_FRAME_MISSING");
+    // Too short to be caught by looking: heard as it starts.
+    const heard = await dialog.evaluateHandle((element) => {
+      const names: string[] = [];
+      element.addEventListener("animationstart", (event) =>
+        names.push(event.animationName),
+      );
+      return names;
+    });
+    await page.mouse.click(
+      frame.x + frame.width / 2,
+      frame.y + frame.height / 2,
+    );
+    await expect
+      .poll(async () => (await heard.jsonValue()).join())
+      .toContain("hb-dialog-nudge");
+    await expect(dialog).toBeVisible();
+    read();
+    state.hold = undefined;
+    await expect(dialog).toContainText("你有 3 条能用。");
+    await expect(
+      dialog.getByRole("button", { name: "预留 2 条" }),
+    ).not.toHaveAttribute("aria-disabled", "true");
+    await dialog.press("Escape");
+    expect(await asked).toEqual({ reserved: false, reason: "notices" });
+    await expect(dialog).toBeHidden();
+    expect(state.reserved).toBe(0);
   });
 
   test("弹窗刚弹出来，窗口就变窄（旁边打开了网页）：弹窗照样到位，不停在半路", async ({
@@ -797,7 +849,7 @@ test.describe("判定器微通知", () => {
     const game = await openGame(page);
     const dialog = page.getByRole("dialog", { name: "预留 2 条微通知" });
     const closed = game.submit("左");
-    await dialog.getByRole("button", { name: "取消" }).click();
+    await dialog.getByRole("button", { name: "先不要" }).click();
     expect(await closed).toEqual({ judged: false, reason: "notices" });
     expect(state.reserved).toBe(0);
 
@@ -845,9 +897,9 @@ test.describe("判定器微通知", () => {
     await expect(dialog).toBeVisible();
     const link = dialog.getByRole("link", { name: "去小程序增加" });
     await expect(link).toBeInViewport({ ratio: 1 });
-    await expect(dialog.getByRole("button", { name: "取消" })).toBeInViewport({
-      ratio: 1,
-    });
+    await expect(dialog.getByRole("button", { name: "先不要" })).toBeInViewport(
+      { ratio: 1 },
+    );
     expect(
       await dialog.evaluate((node) => node.scrollWidth <= node.clientWidth),
     ).toBe(true);
@@ -910,11 +962,13 @@ test.describe("定时更新", () => {
     const rows = page
       .locator("[data-hb-part=my-judgments]")
       .getByRole("listitem");
-    await expect(rows.nth(0)).toContainText("定时更新 · 第 2 次");
+    await expect(rows.nth(0)).toContainText("定时更新 · ");
     await expect(rows.nth(0)).toContainText("+0.30 → 0.30");
     await expect(rows.nth(0)).toContainText("第 2 轮揭晓：你留下了");
-    await expect(rows.nth(1)).toContainText("定时更新 · 第 1 次");
-    await expect(rows.nth(1)).toContainText("金额没变");
+    // Only told something: news, not a judgment that came to nothing.
+    await expect(rows.nth(1)).toContainText("新消息 · ");
+    await expect(rows.nth(1)).toContainText("别忘了选");
+    await expect(rows.nth(1)).not.toContainText("金额没变");
     await expect(rows.nth(2)).toContainText("左");
     // Someone judged before is not told of what a first submission takes.
     await expect(page.getByText(said)).toHaveCount(0);

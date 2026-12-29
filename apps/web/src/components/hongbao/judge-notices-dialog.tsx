@@ -59,7 +59,9 @@ function useNow(request: JudgeNoticesRequest | null):
  * With enough, one press sets them aside and submits; too few, the way to
  * add them, as 红包广场's dialog shows it, and it submits by itself once
  * there are enough. Closed, nothing is submitted. Asked for by the 附带网页
- * (hb.reserve()), the same without a submission.
+ * (hb.reserve()), the same without a submission. A click beside it, on that
+ * page say, does not close it (2026-12-29: closed so again and again, never
+ * read): it wants one of its two answers.
  */
 export function JudgeNoticesDialog() {
   const request = useAtomValue(judgeNoticesAtom);
@@ -80,6 +82,7 @@ export function JudgeNoticesDialog() {
   }, [enough, request]);
   const short = (shown?.missing ?? 0) > 0;
   const sending = shown?.agreed === true;
+  const reading = shown?.reading === true;
   /** hb.reserve(): how many there are already; nothing is submitted. */
   const kept = shown?.kept;
   const alone = kept !== undefined;
@@ -93,6 +96,7 @@ export function JudgeNoticesDialog() {
       onClose={close}
       // Agreed, the submission is on its way: it closes on its answer.
       busy={sending}
+      firm
       title={
         short
           ? `还差 ${formatCount(said.current)} 条微通知`
@@ -102,7 +106,7 @@ export function JudgeNoticesDialog() {
         alone
           ? watchWords.judgeAll(shown?.need ?? 0, now?.kept ?? kept)
           : `${watchWords.judge(shown?.need ?? 0)}。${
-              short ? "不够就不能参加。" : ""
+              short ? "不够就不能参加。" : "不预留就不能参加。"
             }`
       }
       error={sending ? null : shown?.error}
@@ -112,7 +116,7 @@ export function JudgeNoticesDialog() {
             aria-disabled={sending || undefined}
             onClick={() => !sending && close()}
           >
-            取消
+            先不要
           </Button>
           {short && !sending ? (
             <AddNoticesLink
@@ -125,14 +129,16 @@ export function JudgeNoticesDialog() {
             <Button
               ref={short ? standIn : undefined}
               variant="primary"
-              {...(sending
+              {...(sending || reading
                 ? { "aria-disabled": true }
                 : settled(() => request?.resolve(true)))}
             >
               {alone
                 ? sending
                   ? watchWords.saving
-                  : `预留 ${need} 条`
+                  : reading
+                    ? "正在读取…"
+                    : `预留 ${need} 条`
                 : sending
                   ? "正在提交…"
                   : `预留 ${need} 条并提交`}
@@ -155,7 +161,9 @@ export function JudgeNoticesDialog() {
         </AddNoticesSteps>
       ) : (
         <div className="grid gap-2 text-sm text-ink-2">
-          <p>你有 {usable} 条能用。</p>
+          <p role="status">
+            {reading ? "正在看你有几条能用…" : `你有 ${usable} 条能用。`}
+          </p>
           <p className="text-xs text-ink-3">
             每条微通知能让社区私信你一次。没用上的，你结算以后或红包结束后恢复可用。
           </p>

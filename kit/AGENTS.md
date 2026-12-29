@@ -672,7 +672,7 @@ export async function wake({ state, now, hongbao, players }) {
 - `await hb.identity({ nonce })`：红包站签名的身份令牌，交给网页自己的后端验证，见“后端认人和读红包”。
 - `await hb.share({ text })`：在看的人点了按钮时请红包页弹出它的分享窗口，所有带附带网页的红包都能用；分不分享、分享到哪由看的人自己定。`text`（可选，一行字，最多 60 个字）放在分享内容的第一行。链接后面的 `?p=` 是代码给这个人写的 `player.param`，没写就不带，网页定不了它（见“链接参数”）。弹出了是 `{ shared: true }`，没弹出是 `{ shared: false, reason }`，`reason` 是 `away`（他没在看这个红包页）或 `busy`（红包页上开着别的窗口）。写错了报 `TypeError`，不在点击里调用报错（`error.code` 是 `no_gesture`）。
 - `await hb.form()`、`await hb.setParams({ … })`、`hb.on("form", fn)`：发红包的人用你的网页填参数时用，见“用网页填参数”。在红包页旁边 `hb.form()` 是 `null`。
-- `await hb.reserve(count)`：在看的人点了按钮时请他给这个红包预留微通知，一共留到 `count` 条（1–20，已经预留的算在内，只会变多）；玩法让人自己挑哪几次要提醒时用，见“让玩家自己挑提醒”。已经够了马上回；不够就弹窗，他点一次才预留，可用的不够时弹窗带他去小程序增加，加够了自己留好，网页一直等着就行。留好了是 `{ reserved: true, notices }`，没留是 `{ reserved: false, reason, message }`：`notices` 是他关掉了（一条都没多留），`not_joined` 是还没参加过（第一次提交时红包站自己会问），`unavailable` 是之后不会再通知他了，还有 `login`、`away`、`busy`、`error`。不在点击里调用报错（`error.code` 是 `no_gesture`）。`hb.me()` 的 `notices` 是他现在预留了几条；`null` 是之后不会再通知他，这时别放预留的按钮。
+- `await hb.reserve(count)`：在看的人点了按钮时请他给这个红包预留微通知，一共留到 `count` 条（1–20，已经预留的算在内，只会变多）；玩法让人自己挑哪几次要提醒时用，见“让玩家自己挑提醒”。已经够了马上回；不够就弹窗，他点一次才预留，可用的不够时弹窗带他去小程序增加，加够了自己留好，网页一直等着就行。留好了是 `{ reserved: true, notices }`，没留是 `{ reserved: false, reason, message }`：`notices` 是他关掉了（一条都没多留），`not_joined` 是还没参加过（第一次提交时红包站自己会问），`unavailable` 是之后不会再通知他了，`busy` 是这次没有弹窗（正开着别的弹窗，或者他刚关掉一个），请他再点一次，还有 `login`、`away`、`error`。不在点击里调用报错（`error.code` 是 `no_gesture`）。`hb.me()` 的 `notices` 是他现在预留了几条；`null` 是之后不会再通知他，这时别放预留的按钮。
 - 做不到：读红包站的 Cookie 和登录信息、看别人的输入、转账、发红包、改红包、绕过冷却和人机验证。
 - 样例：`examples/number-bomb`（数字炸弹）和 `examples/scratch-card`（刮刮乐），判定器和网页都有。
 
