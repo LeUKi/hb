@@ -1,4 +1,8 @@
-import { env, runDurableObjectAlarm } from "cloudflare:test";
+import {
+  env,
+  runDurableObjectAlarm,
+  runInDurableObject,
+} from "cloudflare:test";
 import {
   type ActivityInput,
   type DiscoveryList,
@@ -6,6 +10,7 @@ import {
 } from "@hb/contracts";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { deleteActivity } from "../src/activities/deletion";
+import { sweepActivityLifecycle } from "../src/activities/lifecycle";
 import {
   openScheduled,
   SCHEDULE_RETRY_MS,
@@ -359,6 +364,40 @@ describe("定时开放: its time", () => {
     expect(await runDurableObjectAlarm(stub)).toBe(true);
     const opened = await getPublicActivity(bindings, saved.id);
     expect(opened.status).toBe("active");
+  });
+
+  it("is opened by the 5-minute sweep when its alarm was given up on", async () => {
+    const saved = await draft();
+    const timed = await request(
+      `/api/me/activities/${saved.id}/schedule`,
+      author,
+      "POST",
+      { version: saved.version, at: inMinutes(60) },
+    );
+    expect(timed.status).toBe(200);
+    const stub = env.ACTIVITY_DO.get(env.ACTIVITY_DO.idFromName(saved.id));
+    // What the runtime leaves once an alarm has thrown six times.
+    const lost = () =>
+      runInDurableObject(stub, async (_instance, state) => {
+        await state.storage.put({
+          activityAlarm: Date.now(),
+          activityTurn: true,
+        });
+        await state.storage.deleteAlarm();
+      });
+    await lost();
+    await sweepActivityLifecycle(bindings);
+    expect(await runDurableObjectAlarm(stub)).toBe(false);
+    await due(saved.id, 61_000);
+    await sweepActivityLifecycle(bindings);
+    // Its alarm set for a time gone by: run by the runtime itself.
+    await vi.waitFor(
+      async () =>
+        expect((await getPublicActivity(bindings, saved.id)).status).toBe(
+          "active",
+        ),
+      { timeout: 4_000, interval: 50 },
+    );
   });
 
   it("has its waiters on the live channel, who hear it open; a draft not timed lets no one on", async () => {

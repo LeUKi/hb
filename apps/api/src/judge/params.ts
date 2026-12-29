@@ -23,7 +23,7 @@ import type { ActivityRow } from "../activities/storage";
 import type { ApiBindings } from "../env";
 import { hongbaoForJudge, judgeUnitOf } from "../points/judge";
 import { decryptString, encryptString } from "../security/crypto";
-import { checkParamsInJudge } from "./sandbox";
+import { askedTwice, checkParamsInJudge, mayPass } from "./sandbox";
 import { type JudgeRow, judgeData, readCode, readParams } from "./storage";
 import { usageStatement } from "./usage";
 
@@ -83,7 +83,8 @@ export async function openingParams(
 /**
  * check(params, hongbao) once more as it opens (or is timed to): its first
  * problem, or the check's own failure, said as the form would; null when it
- * lets them through or has no check. A sandbox use like any (用量).
+ * lets them through or has no check. A sandbox use like any (用量). Asked
+ * twice when it was not the check's own fault; then JUDGE_UNAVAILABLE.
  * `opening`: hongbao.openedAt and endsAt (docs/judge-wake-design.md §7) — a
  * 定时开放's are of the time it is timed to, also as that time comes.
  */
@@ -109,37 +110,50 @@ export async function paramsRejected(
     userId: activity.authorId,
     tries: 1,
   }).run();
-  const outcome = await checkParamsInJudge(
-    env,
-    { code, fingerprint: judge.fingerprint, fresh: 0 },
-    {
-      params: read.values,
-      // Protocol 5 has no shares: the compatible n and 0.01 (§3.5); a
-      // 三方积分红包's in its 最小单位 (points/judge.ts).
-      hongbao: hongbaoForJudge(
-        {
-          title: activity.title,
-          total: ldcTotalMinor(config),
-          count: defaultCount(ldcTotalMinor(config)),
-          minEach: 1,
-          openedAt: opening.openedAt,
-          endsAt: opening.endsAt,
-        },
-        judgeUnitOf(activity),
-      ),
-    },
+  const outcome = await askedTwice(() =>
+    checkParamsInJudge(
+      env,
+      { code, fingerprint: judge.fingerprint, fresh: 0 },
+      {
+        params: read.values,
+        // Protocol 5 has no shares: the compatible n and 0.01 (§3.5); a
+        // 三方积分红包's in its 最小单位 (points/judge.ts).
+        hongbao: hongbaoForJudge(
+          {
+            title: activity.title,
+            total: ldcTotalMinor(config),
+            count: defaultCount(ldcTotalMinor(config)),
+            minEach: 1,
+            openedAt: opening.openedAt,
+            endsAt: opening.endsAt,
+          },
+          judgeUnitOf(activity),
+        ),
+      },
+    ),
   );
-  if ("failure" in outcome) return `判定器检查参数时出错：${outcome.detail}`;
+  if ("failure" in outcome) {
+    const failed = `判定器检查参数时出错：${outcome.detail}`;
+    if (mayPass(outcome))
+      throw paramsRejectedError(failed, "JUDGE_UNAVAILABLE");
+    return failed;
+  }
   const answer = readCheckAnswer(outcome.answer, declarations.params);
   if ("invalid" in answer) return `判定器检查参数时出错：${answer.invalid}`;
   return answer.problems[0]?.message ?? null;
 }
 
-/** Opening refused for check()'s word on the params (§3 校验). */
-export function paramsRejectedError(message: string) {
+/**
+ * Opening refused for check()'s word on the params (§3 校验), or, as
+ * JUDGE_UNAVAILABLE, for want of one: a 定时开放 then tries again.
+ */
+export function paramsRejectedError(
+  message: string,
+  code: "JUDGE_PARAMS_REJECTED" | "JUDGE_UNAVAILABLE" = "JUDGE_PARAMS_REJECTED",
+) {
   return new ActivityError(
     409,
-    "JUDGE_PARAMS_REJECTED",
+    code,
     `参数没通过判定器的检查：${message}，草稿已保存。`,
   );
 }

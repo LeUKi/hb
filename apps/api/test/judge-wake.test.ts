@@ -419,6 +419,52 @@ describe("opening with a 到点执行", () => {
     expect(await alarmAt(id)).toBe(wake?.dueAt);
   });
 
+  it.each([
+    ["is out of reach", () => Promise.reject(new Error("Network lost."))],
+    ["does not answer", () => new Promise<Response>(() => {})],
+  ] as const)(
+    "opens at its time though the sandbox %s for a moment",
+    async (_, away) => {
+      const id = await timed();
+      let left = 1;
+      const other = {
+        ...bindings,
+        LOADER: {
+          get: (...args: Parameters<ApiBindings["LOADER"]["get"]>) => {
+            const worker = env.LOADER.get(...args);
+            return {
+              getEntrypoint: (
+                ...entry: Parameters<typeof worker.getEntrypoint>
+              ) => ({
+                fetch: (input: string, init: RequestInit) =>
+                  left-- > 0
+                    ? away()
+                    : worker.getEntrypoint(...entry).fetch(input, init),
+              }),
+            };
+          },
+        } as unknown as ApiBindings["LOADER"],
+      } as ApiBindings;
+      // Away for both its tries: tried again, as a paused site is.
+      left = 2;
+      expect(await openScheduled(other, id)).toMatchObject({ kind: "retry" });
+      expect(await wakes(id)).toEqual([]);
+      // For one: the second opens it.
+      left = 1;
+      expect(await openScheduled(other, id)).toEqual({ kind: "opened" });
+      expect(await wakes(id)).toMatchObject([{ n: 1, ranAt: null }]);
+    },
+    15_000,
+  );
+
+  it("ends the timing at once when setup() itself fails", async () => {
+    const id = await timed({
+      setup:
+        "...(params.x ? {} : { get wakeAt() { throw new Error('坏了'); } })",
+    });
+    expect(await openScheduled(bindings, id)).toEqual({ kind: "failed" });
+  });
+
   it("notes 封票 from opening on", async () => {
     const id = await open({ meta: "sealed: true" });
     expect(await code(id)).toMatchObject({ sealed: 1 });

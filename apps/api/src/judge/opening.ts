@@ -37,7 +37,7 @@ import {
 } from "./check";
 import { keyNamesOf, missingKeys } from "./keys";
 import { declarationsFor, openingParams } from "./params";
-import { setupInJudge } from "./sandbox";
+import { askedTwice, mayPass, setupInJudge } from "./sandbox";
 import { leaksSealed } from "./sealed";
 import { judgeAuthorOf } from "./square";
 import { findJudgeRow, type JudgeRow, judgeData, readCode } from "./storage";
@@ -206,11 +206,17 @@ export const CODE_OPENING_ALLOWED = `(participation_mode != 'code' OR (
 
 export const codeOpeningDay = () => startOfBeijingDay();
 
-/** Opening refused for setup()'s failure (docs/judge-page-design.md §2). */
-export function setupFailedError(detail: string) {
+/**
+ * Opening refused for setup()'s failure (docs/judge-page-design.md §2), or,
+ * as JUDGE_UNAVAILABLE, for want of its answer: a 定时开放 tries again.
+ */
+export function setupFailedError(
+  detail: string,
+  code: "JUDGE_SETUP_FAILED" | "JUDGE_UNAVAILABLE" = "JUDGE_SETUP_FAILED",
+) {
   return new ActivityError(
     409,
-    "JUDGE_SETUP_FAILED",
+    code,
     `判定器开放时出错：${detail}，草稿已保存。`,
   );
 }
@@ -255,37 +261,43 @@ export async function openingSetup(
     userId: activity.authorId,
     tries: 1,
   }).run();
-  const outcome = await setupInJudge(
-    env,
-    { code, fingerprint: judge.fingerprint, fresh: 0, protocol },
-    {
-      params: input.params,
-      // Protocol 5 has no shares: the compatible n and 0.01 (§3.5).
-      hongbao:
-        protocol >= LEDGER_PROTOCOL
-          ? // A 三方积分红包's in its 最小单位 (points/judge.ts).
-            hongbaoForJudge(
-              {
+  const outcome = await askedTwice(() =>
+    setupInJudge(
+      env,
+      { code, fingerprint: judge.fingerprint, fresh: 0, protocol },
+      {
+        params: input.params,
+        // Protocol 5 has no shares: the compatible n and 0.01 (§3.5).
+        hongbao:
+          protocol >= LEDGER_PROTOCOL
+            ? // A 三方积分红包's in its 最小单位 (points/judge.ts).
+              hongbaoForJudge(
+                {
+                  title: activity.title,
+                  total: ldcTotalMinor(input.config),
+                  count: defaultCount(ldcTotalMinor(input.config)),
+                  minEach: 1,
+                  openedAt: now,
+                  endsAt: input.deadline,
+                },
+                judgeUnitOf(activity),
+              )
+            : {
                 title: activity.title,
                 total: ldcTotalMinor(input.config),
-                count: defaultCount(ldcTotalMinor(input.config)),
-                minEach: 1,
-                openedAt: now,
-                endsAt: input.deadline,
+                count: activity.totalCount,
+                minEach: judge.minEachMinor,
               },
-              judgeUnitOf(activity),
-            )
-          : {
-              title: activity.title,
-              total: ldcTotalMinor(input.config),
-              count: activity.totalCount,
-              minEach: judge.minEachMinor,
-            },
-      now,
-      seed: setupSeed(activity.id, input.secret),
-    },
+        now,
+        seed: setupSeed(activity.id, input.secret),
+      },
+    ),
   );
-  if ("failure" in outcome) throw setupFailedError(outcome.detail);
+  if ("failure" in outcome)
+    throw setupFailedError(
+      outcome.detail,
+      mayPass(outcome) ? "JUDGE_UNAVAILABLE" : undefined,
+    );
   if (outcome.answer === null && !declarations) return [];
   const read = readSetup(outcome.answer, protocol);
   if ("error" in read) throw setupFailedError(read.error.detail);

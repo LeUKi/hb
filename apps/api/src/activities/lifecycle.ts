@@ -152,10 +152,51 @@ async function dropEndedWakes(env: ApiBindings) {
       AND EXISTS(SELECT 1 FROM activities WHERE id = judge_wakes.activity_id AND ended_at IS NOT NULL)`).run();
 }
 
+/** A 定时开放 this far past its time lost its alarm: opened by the sweep. */
+const SCHEDULE_LOST_MS = 60_000;
+
+/** Each 红包's own Durable Object brings it up to date; how many did. */
+async function refreshAll(env: ApiBindings, ids: string[]) {
+  let processed = 0;
+  // Bounded fan-out avoids turning an overdue batch into an unbounded subrequest burst.
+  for (let start = 0; start < ids.length; start += 5)
+    await Promise.all(
+      ids.slice(start, start + 5).map(async (id) => {
+        try {
+          const object = activityObject(env, id);
+          const response = await object.fetch(
+            `https://activity.internal/internal/activities/${id}/refresh`,
+            { method: "POST" },
+          );
+          await response.arrayBuffer();
+          if (!response.ok)
+            throw new Error("Activity lifecycle refresh failed");
+          processed++;
+        } catch {
+          console.error("activity_lifecycle_refresh_failed", {
+            activityId: id,
+          });
+        }
+      }),
+    );
+  return processed;
+}
+
+/** Timed drafts whose time went by (docs/scheduled-opening-design.md §4). */
+async function lostOpenings(env: ApiBindings) {
+  const { results } =
+    await env.DB.prepare(`SELECT id FROM activities INDEXED BY activities_scheduled_idx
+      WHERE scheduled_open_at IS NOT NULL AND scheduled_open_at <= ? AND opened_at IS NULL AND deleted_at IS NULL
+      ORDER BY scheduled_open_at LIMIT 50`)
+      .bind(Date.now() - SCHEDULE_LOST_MS)
+      .all<{ id: string }>();
+  return results.map(({ id }) => id);
+}
+
 export async function sweepActivityLifecycle(env: ApiBindings) {
   await dropEndedWakes(env);
   let cursor = "";
-  let processed = 0;
+  let processed = await refreshAll(env, await lostOpenings(env));
   for (;;) {
     // The candidates come first, each from its own index (migration 0074),
     // so a run reads the 红包 running now and those waiting to archive, not
@@ -194,29 +235,10 @@ export async function sweepActivityLifecycle(env: ApiBindings) {
       .bind(cursor, ARCHIVE_DELAY_MS)
       .all<{ id: string }>();
     if (!page.results.length) break;
-    // Bounded fan-out avoids turning an overdue batch into an unbounded subrequest burst.
-    for (let start = 0; start < page.results.length; start += 5) {
-      const batch = page.results.slice(start, start + 5);
-      await Promise.all(
-        batch.map(async ({ id }) => {
-          try {
-            const object = activityObject(env, id);
-            const response = await object.fetch(
-              `https://activity.internal/internal/activities/${id}/refresh`,
-              { method: "POST" },
-            );
-            await response.arrayBuffer();
-            if (!response.ok)
-              throw new Error("Activity lifecycle refresh failed");
-            processed++;
-          } catch {
-            console.error("activity_lifecycle_refresh_failed", {
-              activityId: id,
-            });
-          }
-        }),
-      );
-    }
+    processed += await refreshAll(
+      env,
+      page.results.map(({ id }) => id),
+    );
     cursor = page.results.at(-1)?.id ?? cursor;
   }
   return processed;

@@ -427,6 +427,24 @@ async function askJudge(
 }
 
 /**
+ * Whether what went wrong may well pass: the platform failed us, or no
+ * answer came in time (the wait counts the sandbox starting too). Code left
+ * waiting for good is its own fault.
+ */
+export const mayPass = (
+  outcome: object,
+): outcome is { failure: SandboxFailure; detail: string } =>
+  "failure" in outcome &&
+  (outcome.failure === "unavailable" || outcome.failure === "timeout") &&
+  !("hung" in outcome);
+
+/** Asked once more when what went wrong may pass, the sandbox up by now. */
+export async function askedTwice<T extends object>(ask: () => Promise<T>) {
+  const outcome = await ask();
+  return mayPass(outcome) ? ask() : outcome;
+}
+
+/**
  * check(params, hongbao) once (docs/judge-square-design.md §3 校验), in the
  * same 判定器 as its judgments: what it answered (for readCheckAnswer), or
  * how it failed.

@@ -66,7 +66,10 @@ import {
 
 /** A request's way: the page counts its 5 minutes from the press. */
 const LEAD_GRACE_MS = 60_000;
-/** A site paused (发布) or a credential check not back: tried until then (§5). */
+/**
+ * A site paused (发布), a credential check not back or the 判定器's sandbox
+ * failing us: tried until then (§5).
+ */
 export const SCHEDULE_RETRY_MS = 10 * 60_000;
 /** The merchant's credential is checked this long before its time (§3). */
 export const SCHEDULE_PRECHECK_MS = 5 * 60_000;
@@ -75,6 +78,7 @@ const PASSING = new Set([
   "REAL_LDC_NOT_ENABLED",
   "MERCHANT_CREDENTIALS_CHECKING",
   "MERCHANT_CREDENTIALS_UNAVAILABLE",
+  "JUDGE_UNAVAILABLE",
 ]);
 
 /** Times a draft, or takes its timing back (`at` null). */

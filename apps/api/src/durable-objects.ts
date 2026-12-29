@@ -2515,6 +2515,13 @@ export class ActivityDO extends DurableObject<ApiBindings> {
               (userId) => this.tellMine([userId]),
             );
             await this.scheduleDraw(id);
+            // A timed draft whose alarm was given up on (sweepActivityLifecycle).
+            if (
+              activity.openedAt === null &&
+              activity.scheduledOpenAt !== null &&
+              (await this.ctx.storage.getAlarm()) === null
+            )
+              await this.armSchedule(id);
             // Asked by every poll of a draw: pushed only if it moved it.
             if (
               this.ctx.getWebSockets(LIVE_TAG).length > 0 &&
