@@ -1,4 +1,3 @@
-import type { JudgeForm } from "@hb/contracts";
 import { useAtomValue } from "jotai";
 import { AlertTriangle, LoaderCircle, RotateCw } from "lucide-react";
 import {
@@ -31,7 +30,7 @@ import {
 import { StepLeaving } from "./step-stack";
 
 // 用网页填参数 (docs/judge-wake-design.md §7.2): a 判定器's own page to fill
-// its params on, in place of the site's fields or beside them (改用普通表单).
+// its params on, in place of the site's fields.
 // In the step there is only a card for it; the page itself is in a window
 // over the form, with all the room there is: in the step it scrolled inside
 // what scrolls already, 600 px of it to be seen. The values are the form's;
@@ -44,21 +43,6 @@ export const PARAMS_PAGE = "hb-params-page";
 const ANSWER_MS = 12_000;
 
 const hostOf = (url: string) => new URL(url).hostname;
-
-/** 改用普通表单 / 改用网页. */
-export function SwitchForm({
-  children,
-  onClick,
-}: {
-  children: ReactNode;
-  onClick: () => void;
-}) {
-  return (
-    <Button size="xs" variant="quiet" className="shrink-0" onClick={onClick}>
-      {children}
-    </Button>
-  );
-}
 
 /**
  * Whose page it is: its whole host, however long, as its end is what says so.
@@ -83,34 +67,48 @@ function Site({ host }: { host: string }) {
 }
 
 export function ParamsPage({
-  judgeForm: { page: url, plain },
+  url,
   known,
+  unread,
   author,
   problem,
+  silent,
+  onSilent,
   form,
   frozen,
   checked,
   settle,
   onChange,
-  onPlain,
   onRecheck,
+  rechecking,
+  uncheckable,
 }: {
-  judgeForm: JudgeForm;
+  url: string;
   /** Whether pages are shown at all is read (附带网页's switch): it is. */
   known: boolean;
+  /** That was asked, and not answered. */
+  unread: boolean;
   /** The 判定器's author, or null: one's own. */
   author: string | null;
   /** What opening would say of the page now (its check), or null. */
   problem: string | null;
+  /** Loaded here, and not a word from it in ANSWER_MS. */
+  silent: boolean;
+  onSilent: (silent: boolean) => void;
   form: FormForPage;
   frozen: boolean;
   /** 下一步 or a save was pressed: what is still wrong shows in red. */
   checked: boolean;
   settle: RefObject<SettlePage | null>;
   onChange: (values: Record<string, unknown>) => void;
-  onPlain: () => void;
-  /** Its check is asked again: with 刷新, and as a page said to be down works. */
-  onRecheck: () => void;
+  /**
+   * What is said of it is asked again: with 再查一次 and 刷新, and as a page
+   * said to be down works.
+   */
+  onRecheck: () => Promise<unknown>;
+  rechecking: boolean;
+  /** That failed: what `problem` says is from the time before. */
+  uncheckable: boolean;
 }) {
   const site = hostOf(url);
   const [accepted, setAccepted] = useState(() => siteAccepted(site, "form"));
@@ -124,10 +122,9 @@ export function ParamsPage({
   const covered = useAtomValue(windowDialogsAtom) > 1;
   // Back, on a computer, goes to the step before with the window still open.
   const leaving = useContext(StepLeaving);
-  /** 改用普通表单 pressed in the window: once it is closed. */
-  const toPlain = useRef(false);
   const reload = async () => {
-    onRecheck();
+    void onRecheck();
+    onSilent(false);
     await settle.current?.();
     setLoads((count) => count + 1);
   };
@@ -141,6 +138,32 @@ export function ParamsPage({
   useEffect(() => {
     if (leaving) latestClose.current();
   }, [leaving]);
+  // Pressed, and nothing changed: said, or it seems not to have been.
+  const [rechecked, setRechecked] = useState(false);
+  const recheckNow = async () => {
+    if (rechecking) return;
+    setRechecked(false);
+    await onRecheck();
+    setRechecked(true);
+  };
+  const recheckLine =
+    rechecked &&
+    !rechecking &&
+    (unread || uncheckable
+      ? "刚才没有查成，请过一会儿再试。"
+      : "刚才又查了一次，还是不行。");
+  // 再查一次 goes with what it was in, once there is nothing to say.
+  const recheck = useRef<HTMLButtonElement>(null);
+  const down = problem !== null || unread;
+  const wasDown = useRef(down);
+  useEffect(() => {
+    if (wasDown.current && !down) {
+      const { activeElement } = document;
+      if (activeElement && activeElement === recheck.current)
+        card.current?.focus({ preventScroll: true });
+    }
+    wasDown.current = down;
+  }, [down]);
   const [first] = form.problems;
   // Written to stand under its own field, some do not say which it is.
   const label = form.params.find((item) => item.key === first?.key)?.label;
@@ -152,10 +175,32 @@ export function ParamsPage({
     .join("、");
   return (
     <div className="flex min-w-0 flex-col gap-3">
-      <Reveal show={problem !== null}>
-        <Callout tone="danger" icon={AlertTriangle}>
-          {problem}，先不能开放。可以先存草稿
-          {plain && "，参数能改用普通表单填"}。
+      <Reveal show={down}>
+        <Callout
+          tone="danger"
+          icon={AlertTriangle}
+          action={
+            // Not disabled: a disabled button drops focus.
+            <Button
+              ref={recheck}
+              size="sm"
+              aria-disabled={rechecking || undefined}
+              onClick={() => void recheckNow()}
+            >
+              {rechecking ? "正在检查…" : "再查一次"}
+            </Button>
+          }
+        >
+          {unread
+            ? "没查到现在能不能打开这个网页。"
+            : `${problem}，先不能开放。`}
+          可以先存草稿，等网页好了再来，或者换一个判定器。
+          <span role="status">{recheckLine}</span>
+        </Callout>
+      </Reveal>
+      <Reveal show={silent && !down}>
+        <Callout tone="warning" icon={AlertTriangle}>
+          这个网页刚才没有反应。再打开试试；还不行，可以先存草稿，或者换一个判定器。
         </Callout>
       </Reveal>
       <Squircle radius={radius.card}>
@@ -176,19 +221,20 @@ export function ParamsPage({
                 <Site host={site} />
               </span>
             </span>
-            <span className="ml-auto flex shrink-0 items-center gap-1.5">
-              {plain && <SwitchForm onClick={onPlain}>改用普通表单</SwitchForm>}
-              {accepted && (
-                <Button
-                  size="xs"
-                  variant="primary"
-                  aria-haspopup="dialog"
-                  onClick={() => setOpen(true)}
-                >
-                  打开网页
-                </Button>
-              )}
-            </span>
+            {accepted && (
+              <Button
+                size="xs"
+                variant="primary"
+                className="ml-auto shrink-0"
+                aria-haspopup="dialog"
+                onClick={() => {
+                  if (silent) void reload();
+                  setOpen(true);
+                }}
+              >
+                打开网页
+              </Button>
+            )}
           </div>
           <Reveal show={!accepted}>
             <section
@@ -235,9 +281,8 @@ export function ParamsPage({
         inert={covered}
         onClose={close}
         onClosed={() => {
-          if (toPlain.current) onPlain();
           // 打开, which opened it, went with its question.
-          else if (document.activeElement === document.body)
+          if (document.activeElement === document.body)
             card.current?.focus({ preventScroll: true });
         }}
         labelledBy={titleId}
@@ -274,23 +319,30 @@ export function ParamsPage({
               frozen={frozen}
               settle={settle}
               onAsked={() => {
-                if (problem !== null) onRecheck();
+                onSilent(false);
+                if (problem !== null) void onRecheck();
               }}
+              silent={silent}
+              onSilent={() => onSilent(true)}
               onChange={onChange}
               onReload={() => {
                 // The button pressed goes with what it was in.
                 again.current?.focus({ preventScroll: true });
                 void reload();
               }}
-              onPlain={
-                plain
-                  ? () => {
-                      toPlain.current = true;
-                      close();
-                    }
-                  : undefined
-              }
             />
+          ) : unread ? (
+            <Stuck
+              action={rechecking ? "正在检查…" : "再查一次"}
+              onAction={() => {
+                // It goes with what it was in, once the page is there.
+                again.current?.focus({ preventScroll: true });
+                void recheckNow();
+              }}
+            >
+              <p>没查到现在能不能打开这个网页。</p>
+              {recheckLine && <p>{recheckLine}</p>}
+            </Stuck>
           ) : (
             <Loading />
           )}
@@ -311,6 +363,30 @@ function Loading() {
   );
 }
 
+/** In the page's place: why it is not there, and what may bring it. */
+function Stuck({
+  children,
+  action,
+  onAction,
+}: {
+  children: ReactNode;
+  action: string;
+  onAction: () => void;
+}) {
+  return (
+    <div className="absolute inset-x-0 top-0 grid justify-items-center px-6 pt-16">
+      <div className="grid max-w-sm justify-items-center gap-3 text-center">
+        <div role="status" className="grid gap-1 text-sm text-ink-2">
+          {children}
+        </div>
+        <Button size="sm" onClick={onAction}>
+          {action}
+        </Button>
+      </div>
+    </div>
+  );
+}
+
 /**
  * The page, out of sight and reach until it calls hb.form(): one that only
  * loaded may be an old one, or an error, and what is typed in it goes
@@ -322,9 +398,10 @@ function Frame({
   frozen,
   settle,
   onAsked,
+  silent,
+  onSilent,
   onChange,
   onReload,
-  onPlain,
 }: {
   url: string;
   form: FormForPage;
@@ -333,12 +410,13 @@ function Frame({
   /** The first time it called hb.form(). */
   onAsked: () => void;
   onChange: (values: Record<string, unknown>) => void;
+  /** It has not called it in ANSWER_MS. */
+  silent: boolean;
+  onSilent: () => void;
   onReload: () => void;
-  onPlain?: () => void;
 }) {
   const frame = useRef<HTMLIFrameElement>(null);
   const [asked, setAsked] = useState(false);
-  const [late, setLate] = useState(false);
   useParamsPageBridge(frame, url, {
     form,
     frozen,
@@ -349,9 +427,11 @@ function Frame({
     },
     onChange,
   });
+  const latestSilent = useRef(onSilent);
+  latestSilent.current = onSilent;
   useEffect(() => {
     if (asked) return;
-    const timer = window.setTimeout(() => setLate(true), ANSWER_MS);
+    const timer = window.setTimeout(() => latestSilent.current(), ANSWER_MS);
     return () => window.clearTimeout(timer);
   }, [asked]);
   return (
@@ -371,25 +451,12 @@ function Frame({
         allow={PAGE_FEATURES}
         sandbox={PAGE_SANDBOX}
       />
-      {!asked && !late && <Loading />}
-      {!asked && late && (
-        <div className="absolute inset-x-0 top-0 grid justify-items-center px-6 pt-16">
-          <div className="grid max-w-sm justify-items-center gap-3 text-center">
-            <p role="status" className="text-sm text-ink-2">
-              这个网页没有反应，可能打不开，也可能还没做好。
-            </p>
-            <div className="flex flex-wrap justify-center gap-2">
-              <Button size="sm" onClick={onReload}>
-                刷新
-              </Button>
-              {onPlain && (
-                <Button size="sm" onClick={onPlain}>
-                  改用普通表单
-                </Button>
-              )}
-            </div>
-          </div>
-        </div>
+      {!asked && !silent && <Loading />}
+      {!asked && silent && (
+        <Stuck action="刷新" onAction={onReload}>
+          <p>这个网页没有反应，可能打不开，也可能还没做好。</p>
+          <p>刷新试试；还不行，可以先存草稿，或者换一个判定器。</p>
+        </Stuck>
       )}
     </>
   );

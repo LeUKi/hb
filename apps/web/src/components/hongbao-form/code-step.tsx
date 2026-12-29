@@ -4,7 +4,6 @@ import {
   type JudgeCheck,
   type JudgeDeclarations,
   type JudgeExplanation,
-  type JudgeForm,
   type JudgeNetworkEntry,
   type JudgeParam,
   type JudgeTryInput,
@@ -56,7 +55,7 @@ import { CardButton, FilePicker, fromClipboard, JudgeCard } from "./judge-card";
 import { JudgeEntries, LoadingJudge, PickedJudge } from "./judge-picker";
 import { siteFills } from "./page-params";
 import { ParamsFields, ParamsUnitContext, paramsFor } from "./params-fields";
-import { ParamsPage, SwitchForm } from "./params-page";
+import { ParamsPage } from "./params-page";
 import type { FormForPage, SettlePage } from "./params-page-bridge";
 import { useFormUnit } from "./points-funding";
 import { testCount } from "./steps";
@@ -1269,22 +1268,23 @@ export function ParamsStep({
   usedN: number | undefined;
   /** Its 判定器's own page to fill them on (judge-wake §7.2); null: none. */
   page: {
-    judgeForm: JudgeForm;
+    url: string;
     known: boolean;
-    /** Shown now, not the site's fields (改用普通表单). */
-    shown: boolean;
-    show: (page: boolean) => void;
+    unread: boolean;
     problem: string | null;
+    silent: boolean;
+    onSilent: (silent: boolean) => void;
     said: FormForPage;
     checked: boolean;
     settle: RefObject<SettlePage | null>;
-    onRecheck: () => void;
+    onRecheck: () => Promise<unknown>;
+    rechecking: boolean;
+    uncheckable: boolean;
   } | null;
 }) {
   const formUnit = useFormUnit(form);
   const sessionUser = useSessionUser();
   const params = declarations?.params ?? [];
-  const onPage = page?.shown === true;
   // Under its page: what no page gets, and what explain() says.
   const besides =
     params.some(siteFills) ||
@@ -1293,44 +1293,43 @@ export function ParamsStep({
         Object.keys(explanation.warnings).length > 0));
   return (
     <div className="flex min-w-0 flex-col gap-5">
-      {page &&
-        (onPage ? (
-          <ParamsPage
-            key={page.judgeForm.page}
-            judgeForm={page.judgeForm}
-            known={page.known}
-            author={form.judge.borrowed?.source.author.username ?? null}
-            problem={page.problem}
-            form={page.said}
-            frozen={frozen}
-            checked={page.checked}
-            settle={page.settle}
-            onChange={(values) =>
-              update((current) => ({
-                ...current,
-                judge: {
-                  ...current.judge,
-                  params: { ...current.judge.params, ...values },
-                },
-              }))
-            }
-            onPlain={() => page.show(false)}
-            onRecheck={page.onRecheck}
-          />
-        ) : (
-          <div className="flex justify-end">
-            <SwitchForm onClick={() => page.show(true)}>改用网页</SwitchForm>
-          </div>
-        ))}
+      {page && (
+        <ParamsPage
+          key={page.url}
+          url={page.url}
+          known={page.known}
+          unread={page.unread}
+          author={form.judge.borrowed?.source.author.username ?? null}
+          problem={page.problem}
+          silent={page.silent}
+          onSilent={page.onSilent}
+          form={page.said}
+          frozen={frozen}
+          checked={page.checked}
+          settle={page.settle}
+          onChange={(values) =>
+            update((current) => ({
+              ...current,
+              judge: {
+                ...current.judge,
+                params: { ...current.judge.params, ...values },
+              },
+            }))
+          }
+          onRecheck={page.onRecheck}
+          rechecking={page.rechecking}
+          uncheckable={page.uncheckable}
+        />
+      )}
       <Reveal
-        show={params.length > 0 && (!onPage || besides)}
+        show={params.length > 0 && (page === null || besides)}
         className="min-w-0"
       >
         {/* 三方积分: money params in its 最小单位 (third-party-points §10). */}
         <ParamsUnitContext.Provider value={formUnit}>
           <ParamsFields
             params={params}
-            only={onPage ? siteFills : undefined}
+            only={page ? siteFills : undefined}
             values={form.judge.params}
             errorsOf={paramErrorsOf}
             explanation={explanation}

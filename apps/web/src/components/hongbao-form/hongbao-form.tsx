@@ -1,7 +1,6 @@
 import {
   type AmountUnit,
   formatCount,
-  type JudgeForm,
   type JudgeParamProblem,
   type ManagedActivity,
   normalizePageUrl,
@@ -500,22 +499,31 @@ export function HongbaoForm({
     formUnit,
   );
   // 用网页填参数 (docs/judge-wake-design.md §7.2): its 判定器's own page in
-  // the params step. The site's fields instead once timed or opened, there
-  // being nothing to fill, and while the 站长 has pages off or took the
-  // 判定器 down, which is how one bad form page is stopped.
+  // the params step, and the only way to fill them. The site's fields
+  // instead once timed or opened, there being nothing to fill, and while the
+  // 站长 has pages off or took the 判定器 down, which is how one bad form page
+  // is stopped.
   const takenDown = borrowed
     ? borrowed.source.takenDown
     : Boolean(judgeDetail.data?.takenDown);
-  const pageForm: JudgeForm | null =
-    !fixed && !takenDown && (pagesOn || fundingRead.isPending)
-      ? (declarations?.form ?? null)
+  const formPage =
+    !fixed && !takenDown && (pagesOn || !funding)
+      ? (declarations?.form?.page ?? null)
       : null;
-  // 改用普通表单, for this form alone: another one starts with the page.
-  const [plainFor, setPlainFor] = useState<string | null>(null);
-  const pageShown =
-    pageForm !== null && !(pageForm.plain && plainFor === pageForm.page);
-  const pageCheck = useFormPageCheck(pagesOn ? (pageForm?.page ?? null) : null);
-  const pageProblem = (pageForm && pageCheck.data?.problem) ?? null;
+  const pageCheck = useFormPageCheck(pagesOn ? formPage : null);
+  const pageProblem = (formPage && pageCheck.data?.problem) || null;
+  /** Whether pages are on was asked, and not answered yet. */
+  const pageUnread = !funding && fundingRead.errorUpdateCount > 0;
+  /** The page that loaded here, and never called hb.form(). */
+  const [silentPage, setSilentPage] = useState<string | null>(null);
+  const pageSilent = formPage !== null && silentPage === formPage;
+  // Nothing can be filled in while it is so, and nothing else fills it in:
+  // the params hold an opening then, but neither 下一步 nor a draft. Once
+  // so, a draft is not held again: it may be past that step.
+  const pageStuck =
+    formPage !== null && (pageProblem !== null || pageUnread || pageSilent);
+  const [stuckPage, setStuckPage] = useState<string | null>(null);
+  if (pageStuck && stuckPage !== formPage) setStuckPage(formPage);
   // What is typed in the page comes as a message, after the press that left
   // it: whatever reads the form, or takes the page away, waits for it first.
   const settlePage = useRef<SettlePage>(null);
@@ -554,7 +562,7 @@ export function HongbaoForm({
   };
   /** Its problem is shown at the page, which has the field. */
   const onPage = (field: string) =>
-    pageShown &&
+    formPage !== null &&
     declarations?.params.some(
       (item) => `${PARAM_FIELD}${item.key}` === field && !siteFills(item),
     ) === true;
@@ -675,8 +683,11 @@ export function HongbaoForm({
   // The furthest step /new may show: every step before it is answered.
   // What check() says shuts none (judge-wake §7): a draft saves with it.
   const own = issues.filter((issue) => !issue.checked);
+  // Nor what its page has not filled in, that page being stuck.
+  const pageless = own.filter((issue) => !onPage(issue.field));
+  const drafted = formPage !== null && stuckPage === formPage ? pageless : own;
   const firstInvalid = order.findIndex(
-    (step) => stepIssues(own, step.id).length > 0,
+    (step) => stepIssues(drafted, step.id).length > 0,
   );
   const openable = firstInvalid === -1 ? order.length : firstInvalid + 1;
   const linear = useLinearSteps(openable, !editing, order.length);
@@ -697,6 +708,15 @@ export function HongbaoForm({
     if (pageProblem && (stepId === "claim" || stepId === "params"))
       void pageCheck.refetch();
   }, [stepId]);
+  // Opening asks for itself, and may have been turned away for it: here, or
+  // on /new, which left what it said to this page.
+  const { notice: submitNotice } = submit;
+  const asksPage = formPage !== null && pagesOn;
+  // biome-ignore lint/correctness/useExhaustiveDependencies: as it is said
+  useEffect(() => {
+    if (asksPage && submitNotice && submitNotice.tone !== "success")
+      void pageCheck.refetch();
+  }, [submitNotice, asksPage]);
 
   // 更多设置: a history entry of its own; remounted per opening, so it
   // starts at the group (and field) it was opened for.
@@ -904,7 +924,11 @@ export function HongbaoForm({
     // Its times are held against when it opens, set after this step
     // (judge-wake §7): what check() says of them stops the opening only.
     const later = step === "params" && hasTimes(declarations?.params ?? []);
-    const problems = stepIssues(later ? own : blocking(), step);
+    const waits = step === "params" && pageStuck;
+    const problems = stepIssues(
+      waits ? pageless : later ? own : blocking(),
+      step,
+    );
     const first = problems[0];
     if (first) {
       haptic("error");
@@ -915,7 +939,7 @@ export function HongbaoForm({
     // Its params past check() too (§3 校验), before going on: on their
     // step, or on 发多少 for a 判定器 that declares none.
     const checksParams =
-      (step === "params" && !later) ||
+      (step === "params" && !later && !waits) ||
       (step === "amount" && form.mode === "code" && !hasParams);
     if (checksParams && !(await paramsPassCheck())) return;
     setAnnounced(undefined);
@@ -940,9 +964,11 @@ export function HongbaoForm({
     if (!submit.retries(open)) {
       check(order.map((step) => step.id));
       // check()'s word holds an opening, not a draft (judge-wake §7).
-      const left = open ? blocking() : own;
+      const left = open ? blocking() : drafted;
       const first = left[0];
       if (first) {
+        // What an earlier press came to gives way to what holds this one.
+        submit.setNotice(null);
         haptic("error");
         say(`还有 ${left.length} 处要改。第一处：${first.message}`);
         showIssue(first.field);
@@ -1208,18 +1234,24 @@ export function HongbaoForm({
             tried={tried}
             usedN={usedN}
             page={
-              pageForm && {
-                judgeForm: pageForm,
-                known: pagesOn,
-                shown: pageShown,
-                show: (page) =>
-                  afterPage(() => setPlainFor(page ? null : pageForm.page)),
-                problem: pageProblem,
-                said: saidToPage,
-                checked: checked.has("params"),
-                settle: settlePage,
-                onRecheck: () => void pageCheck.refetch(),
-              }
+              formPage === null
+                ? null
+                : {
+                    url: formPage,
+                    known: pagesOn,
+                    unread: pageUnread,
+                    problem: pageProblem,
+                    silent: pageSilent,
+                    onSilent: (silent) =>
+                      setSilentPage(silent ? formPage : null),
+                    said: saidToPage,
+                    checked: checked.has("params"),
+                    settle: settlePage,
+                    onRecheck: () =>
+                      (pagesOn ? pageCheck : fundingRead).refetch(),
+                    rechecking: (pagesOn ? pageCheck : fundingRead).isFetching,
+                    uncheckable: pageCheck.isError,
+                  }
             }
           />
         );
@@ -1375,9 +1407,15 @@ export function HongbaoForm({
         small={small}
       />
     );
-  // Problems, but not over a draft just saved with check()'s (judge-wake §7).
+  // Problems, but not over a draft just saved with check()'s (judge-wake §7),
+  // nor over why one was not that they do not hold.
   const barIssues =
-    allChecked && issues.length > 0 && submit.notice?.tone !== "success";
+    allChecked &&
+    issues.length > 0 &&
+    !(
+      submit.notice &&
+      (submit.notice.tone === "success" || drafted.length === 0)
+    );
   // What the bar's left side says; a different kind fades in over the last
   // (the total changes in place as it is typed).
   const barKind = barIssues
@@ -1505,11 +1543,14 @@ export function HongbaoForm({
                           : undefined,
                       formUnit,
                       declarations
-                        ? paramsLineOf(
-                            declarations,
-                            form.judge.params,
-                            formUnit,
-                          )
+                        ? // Passed, or saved, with its page stuck.
+                          stepIssues(own, "params").length > 0
+                          ? "还没填好"
+                          : paramsLineOf(
+                              declarations,
+                              form.judge.params,
+                              formUnit,
+                            )
                         : undefined,
                       settingLine,
                     )}

@@ -46,8 +46,9 @@ export const judgeNetworkSchema = z
 
 /**
  * judge.js's `form` (docs/judge-wake-design.md §7.2): its author's own page,
- * shown where a sender fills the params; `plain`: they may fill the site's
- * own form instead.
+ * the one place a sender fills the params. `plain` once offered the site's own
+ * fields beside it: still taken from a judge.js, and the site no longer reads
+ * it (2026-12-29).
  */
 export type JudgeForm = { page: string; plain: boolean };
 

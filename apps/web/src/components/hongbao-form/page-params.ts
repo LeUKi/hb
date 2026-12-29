@@ -9,7 +9,7 @@ import { amountOf, integerOf, setBy } from "./params-fields";
 // What a 判定器's own page to fill its params on is given of them and what it
 // may set (docs/judge-wake-design.md §7.2): the form holds the values as the
 // site's own fields leave them, and what a page sets is made the same, so
-// either form edits the other's.
+// the same rules read it, and those fields can show it once it is locked.
 
 type Values = Record<string, unknown>;
 type Table = Extract<JudgeParam, { type: "table" }>;
@@ -47,7 +47,7 @@ type Read = { value: unknown } | { problem: string };
 
 /**
  * A text, whole number, amount or time as its field would leave it: none its
- * field could not show again (改用普通表单).
+ * field could not show again (once timed or opened, it is what shows them).
  */
 function scalarOf(
   item: JudgeParam | Column,
@@ -139,7 +139,7 @@ function readOne(item: JudgeParam, value: unknown, unit: AmountUnit): Read {
 /**
  * What a page asked to set, made what the site's own fields would hold —
  * whether that is right is said by the same rules as ever — or why none of
- * it is taken. A choice changed sets the others it does in the plain form
+ * it is taken. A choice changed sets the others it does in those fields
  * (`follows`), but for those set along with it.
  */
 export function paramsFromPage(

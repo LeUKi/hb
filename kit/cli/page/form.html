@@ -1,7 +1,7 @@
 <!doctype html>
 <!--
   npm run page -- --form：发红包时填参数的那一步，参数在判定器自己的网页（judge.js 的 form）里填。
-  左边是网页，右边是这个红包和现在填的参数，在右边改就像在表单别处或者普通表单里改。网页通过 SDK
+  左边是网页，右边是这个红包和现在填的参数，在右边改是为了试网页听不听得到。网页通过 SDK
   发来的消息在这里回答，和网站上一样：只听这个 iframe、来源是网页的地址。
   地址参数：layout=wide|phone。
 -->
@@ -89,7 +89,7 @@
         <h2>现在的参数</h2>
         <textarea id="values" aria-label="现在的参数" spellcheck="false"></textarea>
         <div><button type="button" class="quiet" id="apply">改成这样</button> <span class="bad" id="wrong" role="alert"></span></div>
-        <div class="muted" id="plain"></div>
+        <div class="muted">网站上参数只在网页里填；在这里改只是为了试 hb.on("form")。</div>
         <h2>要改的</h2>
         <ul id="problems"></ul>
       </div>
@@ -216,7 +216,7 @@
         }
       });
 
-      // ---- the red packet and the plain form's side ----
+      // ---- the red packet and the side beside the page ----
 
       for (const id of ["title", "total", "opensAt", "endsAt"])
         $(id).addEventListener("change", async () => {
@@ -261,9 +261,6 @@
         });
 
       $("host").textContent = new URL(config.page).host;
-      $("plain").textContent = config.plain
-        ? "在这里改，就像发红包的人改用普通表单填：网页从 hb.on(\"form\") 听到。"
-        : "form 没写 plain: true，网站上只能在网页里填；在这里改只是为了试 hb.on(\"form\")。";
       arrange();
       api("/api/form").then((first) => {
         state = first;

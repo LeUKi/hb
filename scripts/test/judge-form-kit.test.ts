@@ -101,13 +101,17 @@ async function check(judge: string, params?: Record<string, unknown>) {
 }
 
 describe("npm run check", () => {
-  it("says the page a sender fills the params on, and whether the plain form is there too", async () => {
-    const both = await check(ROUNDS, SAMPLE);
-    expect(both.lines).toContain(`✓ 用网页填参数：${PAGE}（也能改用普通表单）`);
-    expect(both.lines.at(-1)).toBe("可以去网站部署了");
-    const only = await check(ROUNDS.replace(", plain: true", ""), SAMPLE);
-    expect(only.lines).toContain(`✓ 用网页填参数：${PAGE}`);
-    expect(only.exitCode).toBe(0);
+  it("says the page a sender fills the params on; a plain from before is no error, and may go", async () => {
+    const old = await check(ROUNDS, SAMPLE);
+    expect(old.lines).toContain(`✓ 用网页填参数：${PAGE}`);
+    expect(old.lines).toContain(
+      "提醒：form.plain 不起作用了：有网页就只用网页填，可以删掉",
+    );
+    expect(old.lines.at(-1)).toBe("可以去网站部署了");
+    const now = await check(ROUNDS.replace(", plain: true", ""), SAMPLE);
+    expect(now.lines).toContain(`✓ 用网页填参数：${PAGE}`);
+    expect(now.lines.join("\n")).not.toContain("form.plain");
+    expect(now.exitCode).toBe(0);
   }, 40_000);
 
   it("reminds of too many params only without such a page", async () => {
@@ -473,7 +477,7 @@ const GIVEN: [unknown, object][] = [
     { each: "1,234.50" },
     { problem: "每人是金额，要写数字，不能写文字：多少个 0.01 LDC" },
   ],
-  // What a sender left in the plain form that is none, given back as it was.
+  // Text that is no amount, given back as it was.
   [{ each: "1,5" }, { values: { each: "1,5" } }],
   [{ each: "01" }, { values: { each: "01" } }],
   [{ each: "0" }, { values: { each: "0" } }],

@@ -70,7 +70,7 @@ function isAmount(text, step) {
 
 /**
  * A text, whole number, amount or time as its field would leave it: none its
- * field could not show again (改用普通表单).
+ * field could not show again (once timed or opened, it is what shows them).
  */
 function scalarOf(item, value, name, { unit, step }) {
   if (value === null) return { value: null };

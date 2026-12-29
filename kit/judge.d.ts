@@ -500,7 +500,7 @@ export interface Form {
    * 停下的那个，跳到别的域名就接不上
    */
   page: string;
-  /** 写 true：也能改用网站的普通表单，填的是同一份。默认 false，只有网页 */
+  /** @deprecated 不起作用了：有网页就只用网页填。写着也不报错，可以删掉 */
   plain?: boolean;
 }
 

@@ -1470,9 +1470,9 @@ export function readMeta(value) {
  */
 export function readForm(value) {
   if (value === undefined || value === null) return { form: null };
-  if (!isObject(value)) return { problems: ["form 要是 { page, plain }"] };
+  if (!isObject(value)) return { problems: ["form 要是 { page }"] };
   const extra = unknownField(value, ["page", "plain"], "form 里");
-  if (extra) return { problems: [`${extra}：只能写 page 和 plain`] };
+  if (extra) return { problems: [`${extra}：只能写 page`] };
   const problems = [];
   const page = isObject(value.page)
     ? "要写死网址，不能用地址参数"

@@ -1169,8 +1169,8 @@ describe("wake() (docs/judge-wake-design.md)", () => {
     for (const none of [null, undefined])
       expect(read(none)).toMatchObject({ form: null, problems: [] });
     for (const [form, problems] of [
-      [page, ["form 要是 { page, plain }"]],
-      [[page], ["form 要是 { page, plain }"]],
+      [page, ["form 要是 { page }"]],
+      [[page], ["form 要是 { page }"]],
       [{ plain: true }, ["form.page：要是不空的字符串"]],
       [
         { page: "http://example.com/" },
@@ -1185,7 +1185,7 @@ describe("wake() (docs/judge-wake-design.md)", () => {
         ["form.page：要写死网址，不能用地址参数"],
       ],
       [{ page, plain: "true" }, ["form.plain 要是 true 或 false"]],
-      [{ page, title: "填" }, ["form 里不认识 title：只能写 page 和 plain"]],
+      [{ page, title: "填" }, ["form 里不认识 title：只能写 page"]],
     ] as const)
       expect(read(form)).toMatchObject({ form: null, problems });
     expect(read(null, { unreadable: ["form"] }).problems).toEqual([

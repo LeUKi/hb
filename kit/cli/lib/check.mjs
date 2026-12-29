@@ -273,12 +273,7 @@ export async function checkCommand({ dir, print = console.log }) {
           );
         // 用网页填参数 (§7.2): opening asks the page, this does not.
         if (declared.form)
-          print(
-            row(
-              true,
-              `用网页填参数：${declared.form.page}${declared.form.plain ? "（也能改用普通表单）" : ""}`,
-            ),
-          );
+          print(row(true, `用网页填参数：${declared.form.page}`));
         shareRules = ["count", "minEach"].filter(
           (key) => declared.hongbao?.[key] !== undefined,
         );
@@ -289,6 +284,9 @@ export async function checkCommand({ dir, print = console.log }) {
               `params（${key}）像是密钥：放密钥用 type: "key"，判定器代码读不到，也不会公开`,
           ),
           ...addressReminders(declared, network),
+          ...(declared.form?.plain
+            ? ["form.plain 不起作用了：有网页就只用网页填，可以删掉"]
+            : []),
         ];
         if (declared.params.length > 0) {
           print(row(true, "参数表单预览"));

@@ -37,10 +37,6 @@ const deployedAt = new Date(Date.now() - 3 * 3_600_000).toISOString();
 const member: MockUser = { ...viewer, balance: true, balancePlus: true };
 
 const HOUR = 3_600_000;
-const local = (at: number) =>
-  new Date(at - new Date(at).getTimezoneOffset() * 60_000)
-    .toISOString()
-    .slice(0, 16);
 /** An hour from now or so, to the minute. */
 const soon = Math.ceil(Date.now() / HOUR) * HOUR + HOUR;
 
@@ -231,6 +227,8 @@ async function mock(page: Page, setup: Setup = {}) {
     /** check()'s word on what is asked. */
     problems: (_: JudgeParamsFillInput) => [] as Said["problems"],
     problem,
+    /** Asked too often: no word on the page. */
+    limited: false,
   };
   // The SDK comes from this machine's dev server (hb.lafi.sh is not asked).
   await page.context().grantPermissions(["local-network-access"]);
@@ -253,6 +251,11 @@ async function mock(page: Page, setup: Setup = {}) {
   );
   await page.route("**/api/me/attached-page/check**", (route) => {
     seen.asked.push(new URL(route.request().url()).search);
+    if (seen.limited)
+      return route.fulfill({
+        status: 429,
+        json: { error: { code: "RATE_LIMITED", message: "太频繁了。" } },
+      });
     return route.fulfill({
       json: {
         embeddable: seen.problem ? "unknown" : "yes",
@@ -311,9 +314,6 @@ const next = (page: Page) =>
 const element = (page: Page) => page.locator(`iframe[title='${HOST} 的网页']`);
 const inside = (page: Page) =>
   page.frameLocator(`iframe[title='${HOST} 的网页']`);
-const toPlain = (page: Page) =>
-  page.getByRole("button", { name: "改用普通表单" });
-const toPage = (page: Page) => page.getByRole("button", { name: "改用网页" });
 
 /** The page's frame, once the site has shown it. */
 async function shownFrame(page: Page): Promise<Frame> {
@@ -394,7 +394,7 @@ test("第一次先问：写明是谁的、看得到什么，点打开才加载�
   await openFrame(page);
 });
 
-test("两边是同一份：网页拿到普通表单里的值和前面填的金额，改了普通表单里就有，换来换去不丢；存草稿带上", async ({
+test("网页拿到表单里的值和前面填的金额，改了存草稿就带上；换步骤回来还在；没有普通表单可换，以前写了 plain 的也一样", async ({
   page,
 }) => {
   const seen = await mock(page);
@@ -438,27 +438,18 @@ test("两边是同一份：网页拿到普通表单里的值和前面填的金�
   ).toEqual({ problems: [] });
 
   await done(page);
-  await toPlain(page).click();
-  await expect(element(page)).toHaveCount(0);
-  await expect(page.locator("#hb-param-question")).toHaveValue(
-    "月亮离我们多远？",
-  );
-  await expect(page.locator("#hb-param-bonus")).toHaveValue("2.50");
-  // To the minute, as its field says it.
-  await expect(page.locator("#hb-param-closesAt")).toHaveValue(local(soon));
-  await expect(page.getByLabel("第 1 行的题目")).toHaveValue("谁先笑？");
-  await expect(page.getByLabel("第 1 行的小奖")).toHaveValue("0.50");
-  await expect(page.getByLabel("第 2 行的小奖")).toHaveValue("");
-  await page.locator("#hb-param-question").fill("月亮有多大？");
-  await page.locator("#hb-param-tries").fill("5");
-
-  await toPage(page).click();
+  // `plain: true`, as mocked, once put 改用普通表单 here.
+  await expect(page.getByRole("button", { name: /改用/ })).toHaveCount(0);
+  await page.getByRole("button", { name: /^第 3 步 发多少/ }).click();
+  await expect(page.locator("#hb-code-total")).toBeVisible();
+  await next(page).click();
   const again = await openFrame(page);
   expect((await formOf(again))?.values).toEqual({
     level: "easy",
-    question: "月亮有多大？",
+    question: "月亮离我们多远？",
     bonus: 250,
-    tries: 5,
+    tries: 3,
+    // To the minute, as the site keeps it.
     closesAt: soon,
     hints: false,
     rounds: [
@@ -466,7 +457,9 @@ test("两边是同一份：网页拿到普通表单里的值和前面填的金�
       { question: "谁最高？", prize: null },
     ],
   });
-  await expect(inside(page).locator("#question")).toHaveValue("月亮有多大？");
+  await expect(inside(page).locator("#question")).toHaveValue(
+    "月亮离我们多远？",
+  );
   await done(page);
   await next(page).click();
   await expect(page.locator("#hb-title")).toBeVisible();
@@ -474,7 +467,12 @@ test("两边是同一份：网页拿到普通表单里的值和前面填的金�
   await expect.poll(() => seen.saved.length).toBe(1);
   expect(seen.saved[0]?.activity.judge).toMatchObject({
     judgeId: JUDGE,
-    params: { question: "月亮有多大？", bonus: 250, tries: 5, closesAt: soon },
+    params: {
+      question: "月亮离我们多远？",
+      bonus: 250,
+      tries: 3,
+      closesAt: soon,
+    },
   });
 });
 
@@ -513,7 +511,7 @@ test("hb.on(form)：选项带出来的、check() 后来说的会告诉网页，�
   await expect.poll(() => seen.fills.length).toBeGreaterThan(0);
   expect(await told()).toEqual([]);
 
-  // A choice sets others, as its button in the plain form would.
+  // A choice sets others, as its button in the site's own form would.
   await setParams(frame, { level: "hard" });
   await expect.poll(async () => (await told())[0]?.values.bonus).toBe(500);
   await expect
@@ -540,13 +538,13 @@ test("hb.setParams 不收的说得出为什么，一项不对整次都不改", a
     [{ question: "好题", tries: true }, "每人几次要写整数"],
     [{ question: 5 }, "题目要写文字"],
     [{ bonus: 1.5 }, "首个答对加是金额，要写整数：多少个 0.01 LDC"],
-    // A box's text: 50 LDC in the plain form, not the 0.50 a page means by 50.
+    // A box's text: 50 LDC in the site's own form, not the 0.50 a page means by 50.
     [
       { bonus: "50" },
       "首个答对加是金额，要写数字，不能写文字：多少个 0.01 LDC",
     ],
     [{ closesAt: "明天" }, "公布时间是时间，要写毫秒数"],
-    // The plain form could not draw it.
+    // The site's own form could not draw it.
     [{ closesAt: Number.MAX_SAFE_INTEGER }, "公布时间要在 2000–2100 年之间"],
     [{ hints: "是" }, "给提示是开关，要写 true 或 false"],
     [{ rounds: "一行" }, "加时题要写成数组"],
@@ -610,13 +608,17 @@ test("密钥和地址由红包站在网页下面问，网页从头到尾拿不�
   }
 });
 
-test("只是加载了、没调用 hb.form() 的网页不算：先一直是加载，12 秒后说没接上，能刷新、能改用普通表单", async ({
+test("只是加载了、没调用 hb.form() 的网页不算：先一直是加载，12 秒后说没有反应，能刷新；关掉后卡片上也说，再打开就重新加载", async ({
   page,
 }) => {
   // Waited out twice, 12 s each.
   test.setTimeout(60_000);
+  let up = false;
   const seen = await mock(page, {
-    html: () => "<!doctype html><title>旧页</title><h1>旧的网页</h1>",
+    html: (site) =>
+      up
+        ? formPage(site)
+        : "<!doctype html><title>旧页</title><h1>旧的网页</h1>",
   });
   await toFill(page);
   await openButton(page).click();
@@ -626,8 +628,14 @@ test("只是加载了、没调用 hb.form() 的网页不算：先一直是加载
   const silent = page.getByText(
     "这个网页没有反应，可能打不开，也可能还没做好。",
   );
+  const outside = page.getByText(
+    "这个网页刚才没有反应。再打开试试；还不行，可以先存草稿，或者换一个判定器。",
+  );
   await expect(silent).toBeHidden();
   await expect(silent).toBeVisible({ timeout: 15_000 });
+  await expect(
+    page.getByText("刷新试试；还不行，可以先存草稿，或者换一个判定器。"),
+  ).toBeVisible();
   const box = page.getByRole("dialog", { name: "填参数" });
   await box.getByRole("button", { name: "刷新" }).last().click();
   await expect.poll(() => seen.loads).toBe(2);
@@ -635,12 +643,18 @@ test("只是加载了、没调用 hb.form() 的网页不算：先一直是加载
   // The button pressed is gone: focus stays in the window, so Esc closes it.
   await expect(box.getByRole("button", { name: "刷新" }).first()).toBeFocused();
   await expect(silent).toBeVisible({ timeout: 15_000 });
-  await box.getByRole("button", { name: "改用普通表单" }).click();
-  await expect(box).toHaveCount(0);
-  await expect(page.locator("#hb-param-question")).toBeVisible();
+  await done(page);
+  await expect(outside).toBeVisible();
+  await expect(page.locator("#hb-param-question")).toHaveCount(0);
+  // Pressed again it is asked for again, not shown as it was.
+  up = true;
+  await openFrame(page);
+  expect(seen.loads).toBe(3);
+  await done(page);
+  await expect(outside).toBeHidden();
 });
 
-test("网页挂着：挑好判定器就说，参数那一步也说；草稿照样能存；开那两步、网页接上了、刷新时都再查一次", async ({
+test("网页挂着：挑好判定器就说，参数那一步也说，能再查一次；草稿照样能存；开那两步、网页接上了、刷新时都再查一次", async ({
   page,
 }) => {
   const down = `这个判定器填参数的网页 ${HOST} 现在打不开`;
@@ -653,21 +667,41 @@ test("网页挂着：挑好判定器就说，参数那一步也说；草稿照�
   expect(seen.asked).toHaveLength(1);
   await toParams(page);
   const said = page.getByText(
-    `${down}，先不能开放。可以先存草稿，参数能改用普通表单填。`,
+    `${down}，先不能开放。可以先存草稿，等网页好了再来，或者换一个判定器。`,
   );
   await expect(said).toBeVisible();
+  // Asked again: down still, then not to be asked, then down still.
+  const recheck = page.getByRole("button", { name: "再查一次" });
+  const asked = seen.asked.length;
+  await recheck.click();
+  await expect.poll(() => seen.asked.length).toBe(asked + 1);
+  await expect(recheck).toBeEnabled();
+  await expect(said).toBeVisible();
+  // Pressed with a key, it keeps the focus.
+  await expect(recheck).toBeFocused();
+  const still = page.getByText("刚才又查了一次，还是不行。");
+  await expect(still).toBeVisible();
+  const failed = page.getByText("刚才没有查成，请过一会儿再试。");
+  await expect(failed).toHaveCount(0);
+  seen.limited = true;
+  await recheck.click();
+  await expect(failed).toBeVisible();
+  await expect(said).toBeVisible();
+  seen.limited = false;
+  await recheck.click();
+  await expect(still).toBeVisible();
+  await expect(failed).toHaveCount(0);
+  const before = seen.asked.length;
   // Its step opened, and then the page worked here after all.
   await openFrame(page);
-  await expect.poll(() => seen.asked.length).toBeGreaterThan(1);
+  await expect.poll(() => seen.asked.length).toBeGreaterThan(before);
+  await inside(page).locator("#question").fill("还在吗？");
   await done(page);
-  await toPlain(page).click();
-  await page.locator("#hb-param-question").fill("还在吗？");
   await next(page).click();
   await page.getByRole("button", { name: "存草稿" }).first().click();
   await expect.poll(() => seen.saved.length).toBe(1);
 
   await page.getByRole("button", { name: /^第 4 步 参数/ }).click();
-  await toPage(page).click();
   await expect(said).toBeVisible();
   await openFrame(page);
   seen.problem = null;
@@ -688,6 +722,172 @@ test("网页挂着：挑好判定器就说，参数那一步也说；草稿照�
   await page.getByRole("button", { name: /^第 2 步 判定器/ }).click();
   await expect(page.locator("#hb-judge-picked")).toBeVisible();
   await expect(page.getByText(down)).toHaveCount(0);
+});
+
+test("网页打不开、参数还空着：照样能点下一步、存草稿；开放要拦，回到那张卡片；网页好了，再查一次就能填", async ({
+  page,
+}) => {
+  const down = `这个判定器填参数的网页 ${HOST} 现在打不开`;
+  const seen = await mock(page, {
+    problem: down,
+    params: [
+      ...params,
+      ...siteOnly.map((item) => ({ ...item, required: true })),
+    ],
+  });
+  await toFill(page);
+  const card = page.locator("#hb-params-page");
+  const said = page.getByText(`${down}，先不能开放。`);
+  await expect(said).toBeVisible();
+  await expect(page.getByText("还没填好：请填写题目")).toBeVisible();
+  // What the site itself asks holds it as ever.
+  await next(page).click();
+  await expect(page.locator("#hb-param-server")).toBeFocused();
+  await page.locator("#hb-param-server").fill(ADDRESS);
+  await page.locator("#hb-param-apiKey").fill(SECRET);
+  await next(page).click();
+  await expect(page.locator("#hb-title")).toBeVisible();
+  await page.getByRole("button", { name: "存草稿" }).first().click();
+  await expect.poll(() => seen.saved.length).toBe(1);
+  const sent = seen.saved[0]?.activity.judge?.params as Record<string, unknown>;
+  expect(sent).toMatchObject({ server: ADDRESS, tries: 3 });
+  expect(sent.question ?? null).toBeNull();
+
+  await page.getByRole("button", { name: "保存并开放" }).first().click();
+  await expect(
+    page.getByText(/还有 1 处要改。第一处：请填写题目/),
+  ).toBeAttached();
+  await expect(card).toBeFocused();
+  expect(seen.saved).toHaveLength(1);
+  const recheck = page.getByRole("button", { name: "再查一次" });
+  seen.problem = null;
+  await recheck.focus();
+  await page.keyboard.press("Enter");
+  await expect(said).toBeHidden();
+  // The button went with what it was in.
+  await expect(card).toBeFocused();
+  await next(page).click();
+  await expect(page.getByText("还没填好：请填写题目")).toHaveClass(
+    /text-danger/,
+  );
+  await expect(page.locator("#hb-title")).toHaveCount(0);
+  await openFrame(page);
+  await inside(page).locator("#question").fill("现在能填了？");
+  await done(page);
+  await next(page).click();
+  await expect(page.locator("#hb-title")).toBeVisible();
+});
+
+test("网站没说附带网页开没开：不换成红包站自己的字段，写清楚，再查一次就好", async ({
+  page,
+}) => {
+  await mock(page);
+  let fails = true;
+  await page.route("**/api/me/balance/hongbao", (route) =>
+    fails
+      ? route.fulfill({ status: 500, json: { error: {} } })
+      : route.fallback(),
+  );
+  await toFill(page);
+  const said = page.getByText(
+    "没查到现在能不能打开这个网页。可以先存草稿，等网页好了再来，或者换一个判定器。",
+  );
+  await expect(said).toBeVisible();
+  await expect(page.locator("#hb-param-question")).toHaveCount(0);
+  await openButton(page).click();
+  const box = page.getByRole("dialog", { name: "填参数" });
+  const recheck = box.getByRole("button", { name: "再查一次" });
+  await recheck.click();
+  await expect(box.getByText("刚才没有查成，请过一会儿再试。")).toBeVisible();
+  await expect(element(page)).toHaveCount(0);
+  fails = false;
+  await recheck.click();
+  const frame = await shownFrame(page);
+  // The button went with what it was in: Esc still closes the window.
+  await expect(box.getByRole("button", { name: "刷新" })).toBeFocused();
+  await setParams(frame, { question: "这下好了？" });
+  await done(page);
+  await expect(said).toBeHidden();
+  await next(page).click();
+  await expect(page.locator("#hb-title")).toBeVisible();
+});
+
+test("存或者开放没成，网页再查一次：这时挂了，回到参数那一步就看得到", async ({
+  page,
+}) => {
+  const down = `这个判定器填参数的网页 ${HOST} 现在打不开`;
+  const seen = await mock(page);
+  await toFill(page);
+  await setParams(await openFrame(page), { question: "还开着吗？" });
+  await done(page);
+  await next(page).click();
+  await expect(page.locator("#hb-title")).toBeVisible();
+  const asked = seen.asked.length;
+  seen.problem = down;
+  await page.getByRole("button", { name: "存草稿" }).first().click();
+  await expect.poll(() => seen.asked.length).toBe(asked + 1);
+  await page.getByRole("button", { name: /^第 4 步 参数/ }).click();
+  await expect(page.getByText(`${down}，先不能开放。`)).toBeVisible();
+});
+
+test("发红包时开放被拦，说是网页打不开：到了草稿的编辑页，参数那一步也写着", async ({
+  page,
+}) => {
+  const down = `这个判定器填参数的网页 ${HOST} 现在打不开`;
+  const seen = await mock(page);
+  const saved = draft(seen.declarations);
+  await mockDraft(page, saved);
+  await page.route("**/versions/2/check", (route) =>
+    route.fulfill({ json: { problems: [] } }),
+  );
+  await page.route("**/api/activities", (route) =>
+    route.request().method() === "POST"
+      ? route.fulfill({ status: 201, json: { activity: saved } })
+      : route.fallback(),
+  );
+  await page.route(`**/api/me/activities/${DRAFT}/open`, (route) => {
+    seen.problem = down;
+    return route.fulfill({
+      status: 409,
+      json: {
+        error: { code: "JUDGE_FORM_PAGE", message: `${down}，草稿已保存。` },
+      },
+    });
+  });
+  await toFill(page);
+  await setParams(await openFrame(page), { question: "还开着吗？" });
+  await done(page);
+  await next(page).click();
+  await page.getByRole("button", { name: "保存并开放" }).first().click();
+  await expect(
+    page.getByText(`开放没有完成：${down}，草稿已保存。`).first(),
+  ).toBeVisible();
+  // 发红包's own page is on its way out till then.
+  await expect(page.locator("[data-step-head='3']")).toHaveCount(1);
+  await page.getByRole("button", { name: /^第 4 步 参数/ }).click();
+  await expect(page.getByText(`${down}，先不能开放。`)).toBeVisible();
+});
+
+test("手机上：网页打不开、参数空着的草稿没存成，下面那条写的是为什么", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  const seen = await mock(page, {
+    problem: `这个判定器填参数的网页 ${HOST} 现在打不开`,
+  });
+  await toFill(page);
+  await next(page).click();
+  await page.getByRole("button", { name: "存草稿" }).first().click();
+  await expect.poll(() => seen.saved.length).toBe(1);
+  await expect(page.getByText("这次先不存。").first()).toBeVisible();
+  await expect(
+    page.getByRole("button", { name: /第 4 步 参数.*还没填好/ }),
+  ).toBeVisible();
+  // Held for the param now: that is what it says instead.
+  await page.getByRole("button", { name: "保存并开放" }).first().click();
+  await expect(
+    page.getByRole("button", { name: "还有 1 处要改，跳到第一处" }),
+  ).toBeVisible();
 });
 
 test("第一处写明是哪一项；结束后才公开的，问的时候和网页下面都说这个网页看得到", async ({
@@ -747,27 +947,17 @@ test("一下子改很多次：都收下，留最后写的，网站照样能点�
   expect(new Set(codes)).toEqual(new Set(["busy"]));
   expect((await formOf(frame))?.values.tries).toBe(7);
   await done(page);
-  await toPlain(page).click();
-  await expect(page.locator("#hb-param-tries")).toHaveValue("7");
+  await next(page).click();
+  await expect(page.locator("#hb-title")).toBeVisible();
 });
 
-test("没写 plain 的只有网页；站长关着附带网页时用普通表单；没写 form 的照旧", async ({
+test("站长关着附带网页时显示红包站自己的字段；没写 form 的照旧", async ({
   page,
 }) => {
-  await mock(page, { form: { page: PAGE, plain: false } });
-  await toFill(page);
-  await openFrame(page);
-  await expect(toPlain(page)).toHaveCount(0);
-
-  await page.unrouteAll();
-  const off = await mock(page, {
-    form: { page: PAGE, plain: false },
-    pages: false,
-  });
+  const off = await mock(page, { pages: false });
   await toFill(page);
   await expect(page.locator("#hb-param-question")).toBeVisible();
   await expect(page.locator("#hb-params-page")).toHaveCount(0);
-  await expect(toPage(page)).toHaveCount(0);
   expect(off.loads).toBe(0);
   expect(off.asked).toEqual([]);
 
@@ -775,7 +965,7 @@ test("没写 plain 的只有网页；站长关着附带网页时用普通表单�
   const none = await mock(page, { form: null });
   await toFill(page);
   await expect(page.locator("#hb-param-question")).toBeVisible();
-  await expect(toPage(page)).toHaveCount(0);
+  await expect(page.locator("#hb-params-page")).toHaveCount(0);
   expect(none.asked).toEqual([]);
 });
 
@@ -946,7 +1136,7 @@ async function mockDraft(
   return sent;
 }
 
-test("编辑草稿：网页拿到存过的，改了能存；定时以后参数锁着，用普通表单看，不打开网页", async ({
+test("编辑草稿：网页拿到存过的，改了能存；定时以后参数锁着，看红包站自己的字段，不打开网页", async ({
   page,
 }) => {
   const seen = await mock(page);
@@ -979,7 +1169,7 @@ test("编辑草稿：网页拿到存过的，改了能存；定时以后参数�
   await page.getByRole("button", { name: /^第 4 步 参数/ }).click();
   await expect(page.locator("#hb-param-question")).toBeDisabled();
   await expect(page.locator("#hb-param-question")).toHaveValue("以前写的题");
-  await expect(toPage(page)).toHaveCount(0);
+  await expect(page.locator("#hb-params-page")).toHaveCount(0);
   expect(seen.loads).toBe(loads);
 });
 
@@ -1263,10 +1453,11 @@ test("保存的时候网页碰不到；这时它才交来的不丢，存完就�
   answer();
   expect(await late).toEqual({ problems: [] });
   await expect(element(page)).not.toHaveAttribute("inert");
-  await toPlain(page).click();
-  await expect(page.locator("#hb-param-question")).toHaveValue(
-    "存到一半想起来的",
-  );
+  await page.getByRole("button", { name: "存草稿" }).first().click();
+  await expect.poll(() => sent.length).toBe(2);
+  expect(sent[1]?.activity.judge?.params).toMatchObject({
+    question: "存到一半想起来的",
+  });
 });
 
 test("判定器被站长撤下以后，用过它的草稿不再打开它的网页，也不查", async ({
@@ -1283,7 +1474,6 @@ test("判定器被站长撤下以后，用过它的草稿不再打开它的网�
   await openApp(page, `/🧧/${encodeActivityEmoji(DRAFT)}/📝`);
   await page.getByRole("button", { name: /^第 4 步 参数/ }).click();
   await expect(page.locator("#hb-param-question")).toHaveValue("以前写的题");
-  await expect(toPage(page)).toHaveCount(0);
   await expect(page.locator("#hb-params-page")).toHaveCount(0);
   expect([seen.loads, seen.asked.length]).toEqual([0, 0]);
 });
@@ -1510,21 +1700,12 @@ test.describe("手指点", () => {
     }
   });
 
-  test("刚打完字就换步骤、改用普通表单、刷新、点下一步，都不丢", async ({
-    page,
-  }) => {
+  test("刚打完字就换步骤、刷新、点下一步，都不丢", async ({ page }) => {
     const seen = await mock(page, { html: onLeaving });
     await toFill(page);
-    await type(page, "普通表单里有吗？");
-    await press(page, "完成");
-    await toPlain(page).tap();
-    await expect(page.locator("#hb-param-question")).toHaveValue(
-      "普通表单里有吗？",
-    );
-    await toPage(page).tap();
     await type(page, "刷新以后呢？");
     await press(page, "刷新");
-    await expect.poll(() => seen.loads).toBe(3);
+    await expect.poll(() => seen.loads).toBe(2);
     await shownFrame(page);
     await expect(inside(page).locator("#question")).toHaveValue("刷新以后呢？");
     await type(page, "回头看一眼？");

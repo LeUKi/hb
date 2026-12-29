@@ -96,8 +96,8 @@ async function openedToday(env: ApiBindings, authorId: string) {
 /**
  * A 判定器 with a page of its own to fill the params on (docs/judge-wake-
  * design.md §7.2) opens no 红包, and times none, while that page does not
- * answer or may not be shown here, `plain` or not. Asked only then: a read
- * and a save never call out. A refused opening can be sent again at once, so
+ * answer or may not be shown here. Asked only then: a read and a save never
+ * call out. A refused opening can be sent again at once, so
  * its author has only so many a minute. With the 站长's switch for pages off
  * the site shows none and asks none.
  */

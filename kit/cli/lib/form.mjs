@@ -218,7 +218,6 @@ export async function startForm({
                   ? `${pageOrigin}${served.slice(new URL(served).origin.length)}`
                   : `${pageOrigin}/${file.replace(/index\.html$/, "")}`,
                 page: declarations.form.page,
-                plain: declarations.form.plain,
                 from: sample.from,
                 labels: Object.fromEntries(
                   list.map((item) => [item.key, item.label]),
@@ -243,7 +242,7 @@ export async function startForm({
         state.values = { ...state.values, ...read.values };
         const now = await answer();
         const left = now.page.problems.length + now.site.length;
-        const line = `${by === "page" ? "网页" : "普通表单"}填了 ${Object.keys(params).join("、") || "0 项"}：${left > 0 ? `还有 ${left} 处要改` : "没有要改的"}`;
+        const line = `${by === "page" ? "网页" : "右边"}填了 ${Object.keys(params).join("、") || "0 项"}：${left > 0 ? `还有 ${left} 处要改` : "没有要改的"}`;
         print(line);
         return json(response, { ...now, follows: read.follows, line });
       }

@@ -431,7 +431,7 @@ export interface Hb {
   ): () => void;
   on(kind: "me", listener: (me: HbMe) => void): () => void;
   on(kind: "myView", listener: (myView: HbMyView | null) => void): () => void;
-  /** 参数或红包在别处改了（普通表单、金额、时间），或者 check() 有了结果。 */
+  /** 参数或红包在网页外面改了（金额、时间），或者 check() 有了结果。 */
   on(kind: "form", listener: (form: HbForm) => void): () => void;
   /** 看的人自己的情况，变了用 hb.on("me", fn) 订阅。 */
   me(): Promise<HbMe>;

@@ -313,12 +313,13 @@ export async function judge(submission) {
 参数平时由网站照 `params` 画成表单。也能换成你自己的网页：发红包的人在填参数的那一步点“打开网页”，它在一个大弹窗里打开：
 
 ```js
-export const form = { page: "https://game.example.com/form", plain: true };
+export const form = { page: "https://game.example.com/form" };
 ```
 
-- `page` 是一个写死的 https 网址，规则同附带网页（最多 500 个字，不能写 `{ param, path }`）。写了 `plain: true`，发红包的人能改用网站的普通表单，填的是同一份，换来换去不会丢；不写就只有网页。
+- `page` 是一个写死的 https 网址，规则同附带网页（最多 500 个字，不能写 `{ param, path }`）。
+- **写了 `form`，发红包的人就只在你的网页里填**，网站不再另外给一份表单（密钥和地址除外）。所以每一项都要在网页里填得了：网页没反应时，没有别的地方填，只能先存草稿。`params` 的 `label`、`hint` 照样要写好：判定器页的“参数和试一试”、定时和开放以后锁着看的参数，还有站长关着附带网页时，都是网站照它画的。以前的 `plain: true` 不起作用了，写着也不报错，可以删掉。
 - 值得做：参数多、分回合（一次排好十回合的时间），或者想让他边填边看玩家会看到什么。三五项参数不值得：`params` 加 `explain` 就够了，也不用一直管着一个网页。
-- **网页打不开，就不能开放，也不能定时**，写了 `plain: true` 也一样。网站的服务器会请求一次 `page`，要回 2xx，还要允许红包站嵌入（见“网页这边”）；要登录才能看、会拦服务器请求的网页都不行。草稿照样能存；已经定时的，到点照常开放。
+- **网页打不开，就不能开放，也不能定时**。网站的服务器会请求一次 `page`，要回 2xx，还要允许红包站嵌入（见“网页这边”）；要登录才能看、会拦服务器请求的网页都不行。草稿照样能存；已经定时的，到点照常开放。
 - **`page` 写最后停下的那个网址**：红包站只认 `page` 里的域名。写 `https://example.com/form`、打开却跳到 `https://www.example.com/form` 的接不上，也算打不开。同一个域名里跳转没关系。
 - **`check()` 照样拦**。网页只是替人填表，谁都能绕过它：规则都写在 `params` 和 `check()` 里，网页只显示 `problems`，别只在网页里查。
 - 密钥和地址不给网页，网页也不能写，网站把它们画在表单上；`params` 里只有这两种时不能写 `form`。写了 `revealAtEnd` 的照样给网页，网站会告诉他：这一项结束后才公开，但这个网页看得到。
@@ -337,7 +338,7 @@ export const form = { page: "https://game.example.com/form", plain: true };
   - `hongbao` 是 `{ title, total, unit, step, opensAt, endsAt }`，发红包的表单上别处填的：`total` 是总奖池，多少个最小单位，还没填是 `null`；`opensAt` 是 `null` 就是马上开放。截止时间在挑判定器那一步就定了，排时间要排在 `endsAt` 之前；标题和定时开放到最后一步才填：标题没填时，`title` 是你的 `hongbao.title`，没写就是“代码判定”，别拿它当网页的大标题。这些后面都还会变（写“开放后 24 小时截止”的，`endsAt` 跟着开放时间走）。
 - `await hb.setParams({ key: 值 })`：只写要改的，草稿由网站存。回 `{ problems }`；`check()` 要跑一下，它说的晚一点从 `hb.on("form")` 来。没有这个参数、写法不对、超过 16 KB 的，整次不收并抛错，`error.message` 是原因：这是网页写错了，写给你看的，给他看的话自己写。选项带 `set` 的，跟着改的参数也一起改。
   - **金额写数字，不写文字**。`<input>` 的 `value` 是文字，写的又是 LDC：`"50"` 不收，要先换算成多少个最小单位，`Math.round(Number(input.value) / Number(hongbao.step))`。
-- `hb.on("form", fn)`：在别处改了（普通表单、金额、时间），或者 `check()` 有了结果，`fn` 收到的同 `hb.form()`。
+- `hb.on("form", fn)`：在网页外面改了（金额、时间），或者 `check()` 有了结果，`fn` 收到的同 `hb.form()`。
 
 本地试：网页放在 `page/form.html`，运行 `npm run page -- --form`（见“五个命令”）。
 
@@ -1561,7 +1562,7 @@ export async function judge(submission, tools) {
 - `npm run check`：网站部署时同样的几行（import 都在清单里、代码能加载、导出了 judge、联网的写出白名单、测试 N / M 通过），每条测试跑两遍，结果不一样的提醒用了真随机，公开数据里出现保密参数的值也提醒；写了 `meta.sealed` 的、用网页填参数的各写一行；再写最慢的一次判定、最慢的一次定时更新、文件大小和代码指纹（和网站上展开代码时显示的一致）；最后 `可以去网站部署了` 或 `还不能开放`。
 - `npm run simulate`：一行一次提交：第几次、谁、输入、加减了多少和之后的待结算（比如“+0.50 · 待结算 1.20”，结算了写“结算 1.20”，什么都没加写“金额没变”）、代码的回复；`others` 改到的人、只给某人看的数据、公开数据（“公开：……”）、动态（“动态：……”）各跟一行；定时更新写“定时更新 · 第 1 次（2026-10-24 12:10）”，下面是动了谁的金额、微通知给谁写了什么（还剩几条）、多公开了哪几行、下次什么时候，每个人第一次提交时写预留几条，模拟里人人都够；结束了写“判定器结束了这个红包”或“奖池占满了，红包结束”和一起结算的人；最后到截止时间还没结算的人一起结算，写发出多少、几个人领到钱。`npm run simulate -- --seed 别的` 换一个种子，`npm run simulate -- 别的.json` 换一个文件，`npm run simulate -- --live` 让请求真的从这台电脑发出去（`--local http://127.0.0.1:8796` 是同样，只是带 `X-Hb-Token` 的请求改发到本机的服务，见“后端认人和读红包”的本地开发；照样只许白名单里的地址；发给发红包的人填的地址和 `{ url, token: true }` 的请求带模拟的 `X-Hb-Token`；跑的时候在 `http://127.0.0.1:8730` 放公钥和红包信息，端口被占用就换一个，开头写出来；见“后端认人和读红包”的本地开发）。
 - `npm run page`：模拟器。浏览器打开它写的地址（`http://127.0.0.1:8730`），布局和提示大致照网站：宽屏是左边红包窗口、右边网页窗口；手机是底部抽屉；多人是并排几个手机，每个是不同的人，一人提交其他人同步更新。红包窗口里有红包皮（说明里的按钮、奖池还剩、已判定次数）、“开”和指令框、红包状态、我的记录、待结算；判定器写了 `pageAutoOpen` 就一进来打开网页，第一次打开网页先确认，网页第一次提交或要身份时先问许可，都用网站上的原话。工具栏能换布局、换人、“快进到截止”（还没结算的人一起结算）、重新开始；有定时更新在等时多一个“跳到下一次”，时间跳到那时并且跑完，不点它到了时间也会跑。微通知不真的发，写在日志里：给谁、写了什么；`hb.submit()` 在这里不问预留，待结算下面写他还剩几条；`hb.reserve()` 照网站弹窗，点了就加上，这里人人都够。网页从另一个地址打开，能用什么、不能用什么也和线上一样；网页里的 `https://hb.lafi.sh/sdk/v1.js` 在本地自动换成模拟器的那一份。提交交给本地的 `judge.js` 跑，同 `npm run simulate`（先跑 setup，共用的 state、每个人的待结算、奖池接着往下算；红包和参数取 `simulate.json`）。时间也照 `simulate.json`：从它的 `now` 开始走（默认 2026-10-24 12:00），判定的 `at`、公开数据和动态的时间、截止、`cooldownUntil` 和网页里的 `hb.now()` 都在这条时间上，倒计时照常用 `hb.now()` 算。每个人第一次提交会问允不允许，选“没登录”能测 `login`。`npm run page -- examples/number-bomb` 打开一个样例；每人提交后要等 2 秒才能再交，同网站，`--cooldown 0` 关掉；`--param abc` 让红包页带着 `?p=abc` 打开，网页从 `hb.ready()` 的 `param` 读到，提交时交给代码当 `submission.param`（网页调 `hb.share()` 时模拟器写出要分享的链接，带的是代码给他写的 `player.param`；点“换一个人用这个链接打开”就换一个人带着它打开，多人布局里是下一个手机）；`--port` 换端口；`--live` 让联网的请求真的发出去（`X-Hb-Token` 用模拟器的钥匙签，`iss` 是模拟器的地址加 `/judge`）；`--local http://127.0.0.1:8796` 让判定器自己后端的请求和 `meta.page` 的网页都走本机的服务；模拟器也答红包信息（`/api/hongbao/test`，快进到截止以后是 `ended`）。`meta.page` 放在地址参数下时，打开的是 `simulate.json` 里填的那个地址上的网页（经模拟器转一道，换上模拟器的 SDK），不用 `page/`。改了网页刷新就行，改了 `judge.js` 要 Ctrl+C 再运行一次。
-  - `npm run page -- --form`：发红包时填参数的网页，打开的是 `judge.js` 的 `form` 写的那个，大小照网站的弹窗：本地放在 `page/form.html`（或 `page/form/index.html`），`--local` 换成本机服务上同一个路径。`hb.form()`、`hb.setParams()`、`hb.on("form")` 都照网站答，问题由 `params` 的声明和 `check()` 说。参数从 `simulate.json` 的 `params` 开始（没有就用 `tests.json` 顶层的，再没有就是默认值），里面的时间挪到今天；右边能改标题、总奖池、开放和截止时间，也能直接改参数，就像在表单别处和普通表单里改。加 `--shot` 截两张图：`form.png` 宽屏、`form-phone.png` 手机。
+  - `npm run page -- --form`：发红包时填参数的网页，打开的是 `judge.js` 的 `form` 写的那个，大小照网站的弹窗：本地放在 `page/form.html`（或 `page/form/index.html`），`--local` 换成本机服务上同一个路径。`hb.form()`、`hb.setParams()`、`hb.on("form")` 都照网站答，问题由 `params` 的声明和 `check()` 说。参数从 `simulate.json` 的 `params` 开始（没有就用 `tests.json` 顶层的，再没有就是默认值），里面的时间挪到今天；右边能改标题、总奖池、开放和截止时间，也能直接改参数，试网页听不听得到 `hb.on("form")`（网站上参数只在网页里填）。加 `--shot` 截两张图：`form.png` 宽屏、`form-phone.png` 手机。
   - `npm run page -- --shot`：给 AI 用的。不开浏览器窗口，在后台打开模拟器，截五张图存到 `shots/`（`wide.png` 宽屏网页打开、`wide-720.png` 1280×720 的屏幕网页打开、`phone.png` 手机抽屉露一条、`phone-open.png` 手机抽屉拉起、`phone-turned.png` 手机横过来抽屉拉起），再列出网页里的报错、加载失败的请求、连没连上 SDK；有问题时退出码不是 0。`--play` 先按 `simulate.json` 提交完再截。要一个浏览器：先找这台电脑的 Chrome，再找 Edge，再找 Playwright 下载过的 Chromium；都没有就照提示在开发包目录里运行 `npx playwright-core install chromium`（Linux 上加 `--with-deps`）；别用 `npx playwright`，它会另装一个版本，开发包的驱动找不到它的浏览器。
 - `npm run replay -- judge-records-xxx.json`：用网站上下载的完整记录逐条重放，先核对指纹和种子，再核对开放时的 setup；定时更新按记录里的先后插在判定之间，一样核对；联网的红包用记录里的返回，先比请求再比判定（第四版起还比公开数据、动态和结束，第五版起还比 `add`、`settle`、`player` 和 `others`，setup 和定时更新还比 `reveal`）。记录里的金额和 `hongbao.unit`、`step`、`points` 都是代码当时看到的（三方积分红包是多少个最小单位）。早先几版开放的红包用那一版的运行时重放。
 
