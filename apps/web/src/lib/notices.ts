@@ -46,6 +46,8 @@ export const watchWords = {
   opening: "开放时通知我",
   openingOn: "已预留 1 条，开放时私信你",
   openingOnce: "已设提醒，开放时私信你",
+  /** After the number: “12 人会收到开放通知”. */
+  openingWaiting: "人会收到开放通知",
   cancel: "取消",
   release: "取消预留",
   saving: "正在预留…",
@@ -296,16 +298,17 @@ export function useReleaseNotices() {
   });
 }
 
-/** 开放时通知我 on a timed 红包: null when this viewer cannot use it. */
+/** 开放时通知我 on a timed 红包 (null when they cannot use it), and how many. */
 export function useOpeningWatch(
   activityId: string,
   enabled: boolean,
   how?: Live,
 ) {
-  const { user } = useIdentity();
-  const on = enabled && Boolean(user);
+  const { user, ready } = useIdentity();
+  const on = enabled && ready;
   const query = useQuery({
     queryKey: noticeKeys.opening(activityId, user?.id ?? null),
+    // Guests and its sender see how many, too.
     enabled: on,
     ...live(how),
     queryFn: ({ signal }) =>

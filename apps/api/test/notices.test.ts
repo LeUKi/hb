@@ -21,6 +21,7 @@ import { emailAssociatedData } from "../src/auth/oauth";
 import type { ApiBindings } from "../src/env";
 import { sendByCloudflare } from "../src/notices/cloudflare";
 import { noticeSquareOpened } from "../src/notices/events";
+import { keepPractice } from "../src/notices/mini";
 import {
   handleNoticeBatch,
   noticeUsage,
@@ -1698,20 +1699,32 @@ describe("开放时通知我 on a timed 红包", () => {
     const draft = await timed(author, 3_600_000);
     // Not timed: nobody can ask yet.
     await draft.at(null);
-    expect(await draft.read(viewer)).toEqual({ openingWatch: null });
+    const nobody = { openingWatch: null, waiting: 0 };
+    expect(await draft.read(viewer)).toEqual(nobody);
     await draft.at(3_600_000);
-    expect(await draft.read(author)).toEqual({ openingWatch: null });
-    expect(await draft.read()).toEqual({ openingWatch: null });
+    expect(await draft.read(author)).toEqual(nobody);
+    expect(await draft.read()).toEqual(nobody);
     const none = { watching: false, reserved: 0, free: 0, fit: 0 };
-    expect(await draft.read(viewer)).toEqual({ openingWatch: none });
-    expect(await draft.set(viewer)).toEqual({ openingWatch: none, short: 1 });
+    expect(await draft.read(viewer)).toEqual({
+      openingWatch: none,
+      waiting: 0,
+    });
+    expect(await draft.set(viewer)).toEqual({
+      openingWatch: none,
+      waiting: 0,
+      short: 1,
+    });
     await permits(viewer, 20, 20);
-    const one = { watching: true, reserved: 1, free: 1, fit: 1 };
-    expect(await draft.set(viewer)).toEqual({ openingWatch: one });
-    expect(await draft.set(viewer)).toEqual({ openingWatch: one });
+    const one = {
+      openingWatch: { watching: true, reserved: 1, free: 1, fit: 1 },
+      waiting: 1,
+    };
+    expect(await draft.set(viewer)).toEqual(one);
+    expect(await draft.set(viewer)).toEqual(one);
     // Off, it is back; and by /notifications the same.
     expect(await draft.set(viewer, 0)).toEqual({
       openingWatch: { ...none, free: 2, fit: 2 },
+      waiting: 0,
       released: 1,
     });
     await draft.set(viewer);
@@ -1754,6 +1767,51 @@ describe("开放时通知我 on a timed 红包", () => {
     ).toBe(409);
   });
 
+  it("says to anyone how many will be told, each once, and to nobody who", async () => {
+    const author = await person();
+    const draft = await timed(author, 3_600_000);
+    const other = await timed(await person(), 3_600_000);
+    const [first, second, both] = [
+      await person(),
+      await person(),
+      await person(),
+    ];
+    // Set before 微通知, a mail is to tell them; one then sets a 微通知
+    // aside for it as well, in the 小程序.
+    const byMail = (who: Person) =>
+      env.DB.prepare(
+        "INSERT INTO opening_watchers (activity_id,user_id,created_at) VALUES (?,?,?)",
+      )
+        .bind(draft.id, who.id, Date.now())
+        .run();
+    await byMail(second);
+    await byMail(both);
+    await permits(first, 20);
+    await draft.set(first);
+    await keepPractice(bindings(), both.id, { kind: "opening", id: draft.id });
+    // For another 红包: not counted here.
+    await permits(second, 20);
+    await other.set(second);
+    const three = { openingWatch: null, waiting: 3 };
+    expect(await draft.read()).toEqual(three);
+    expect(await draft.read(author)).toEqual(three);
+    expect(await draft.read(await person())).toMatchObject({ waiting: 3 });
+    expect(await other.read()).toMatchObject({ waiting: 1 });
+    // With the kind off, only the mail still goes.
+    await mini(true, ["opening"]);
+    expect(await draft.read()).toMatchObject({ waiting: 1 });
+    await mini(true);
+    // 取消定时: nobody is told, until it is timed again.
+    await draft.at(null);
+    expect(await draft.read()).toMatchObject({ waiting: 0 });
+    await draft.at(7_200_000);
+    expect(await draft.read()).toMatchObject({ waiting: 3 });
+    await draft.open();
+    expect(await draft.read()).toMatchObject({ waiting: 0 });
+    for (const who of [first, second, both])
+      expect(await noticesOf(who.id)).toHaveLength(1);
+  });
+
   it("sets aside one that lasts until it opens", async () => {
     const author = await person();
     const viewer = await person();
@@ -1761,6 +1819,7 @@ describe("开放时通知我 on a timed 红包", () => {
     const draft = await timed(author, 10 * DAY);
     expect(await draft.set(viewer)).toEqual({
       openingWatch: { watching: false, reserved: 0, free: 1, fit: 0 },
+      waiting: 0,
       short: 1,
     });
     await permits(viewer, 30, 12);
@@ -1776,8 +1835,9 @@ describe("开放时通知我 on a timed 红包", () => {
     await permits(asked, 20);
     await draft.set(asked);
     await mini(true, ["opening"]);
-    expect(await draft.read(viewer)).toEqual({ openingWatch: null });
-    expect(await draft.read(asked)).toEqual({ openingWatch: null });
+    const off = { openingWatch: null, waiting: 0 };
+    expect(await draft.read(viewer)).toEqual(off);
+    expect(await draft.read(asked)).toEqual(off);
     await env.DB.prepare(
       "INSERT INTO opening_watchers (activity_id,user_id,created_at) VALUES (?,?,?)",
     )
@@ -1785,6 +1845,7 @@ describe("开放时通知我 on a timed 红包", () => {
       .run();
     expect(await draft.read(viewer)).toMatchObject({
       openingWatch: { watching: true, reserved: 0 },
+      waiting: 1,
     });
     await draft.open();
     expect(await noticesOf(viewer.id)).toHaveLength(1);
