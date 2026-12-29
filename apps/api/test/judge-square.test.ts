@@ -483,6 +483,14 @@ describe("another's 判定器 (§15.3)", () => {
     });
     // Protocol 5: what it added, settled at once ({ ok: true, amount }).
     expect(tried).toMatchObject({ judged: true, settled: true });
+    // Taken down, its words are no longer shown on others' 红包.
+    await env.DB.prepare(
+      "UPDATE judges SET listed_at = NULL, taken_down_at = ?, taken_down_reason = '抄袭', taken_down_by = ? WHERE id = ?",
+    )
+      .bind(Date.now(), author.id, judge.id)
+      .run();
+    expect(await source()).toMatchObject({ name: words.name, listed: false });
+    expect(await source()).not.toHaveProperty("description");
   });
 
   it("shows a 旧判定器 in the 广场, marked, and lets no one else use it until its author runs it on the new rules (multi-prize §3.6)", async () => {

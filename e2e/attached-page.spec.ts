@@ -291,7 +291,8 @@ test.describe("附带网页", () => {
     expect(await answer()).toEqual({ identified: false, reason: "denied" });
     expect(asked).toEqual([]);
     expect(await allowed()).toBe(false);
-    // Asked again; 允许 gives the token, the nonce signed in.
+    // Asked again, not at once (lib/page-asks.ts); 允许 gives the token, the nonce signed in.
+    await page.waitForTimeout(800);
     await identity("nonce-1234");
     await ask.getByRole("button", { name: "允许", exact: true }).click();
     expect(await answer()).toEqual({
@@ -1652,5 +1653,157 @@ test.describe("附带网页", () => {
     await dialog.getByRole("button", { name: "打开谜题" }).click();
     await expect(dialog).toHaveCount(0);
     await expect.poll(() => loads).toEqual([pageUrl]);
+  });
+
+  /** The page with the SDK, running `script`; opened, its frame handed back. */
+  async function openHostile(
+    page: Page,
+    script: string,
+    as: typeof viewer | null = viewer,
+  ) {
+    await page.context().grantPermissions(["local-network-access"]);
+    await mockSession(page, as);
+    await mock(page);
+    await page.route("https://puzzle.example.com/**", (route) =>
+      route.fulfill({
+        contentType: "text/html; charset=utf-8",
+        body: `<!doctype html><title>谜题</title><h1>今日第 3 题</h1><script src="${new URL(page.url()).origin}/sdk/v1.js"></script><script>${script}</script>`,
+      }),
+    );
+    await openApp(page, path);
+  }
+  const wide = { width: 1440, height: 900 };
+
+  test("网页一直要身份：点了不允许以后不再问，直到它停下来；网页收得起来", async ({
+    page,
+  }) => {
+    await page.setViewportSize(wide);
+    await openHostile(
+      page,
+      "window.loop=true;(async()=>{while(window.loop)await hb.identity()})()",
+    );
+    await page.locator("#page-button").click();
+    const ask = page.getByRole("dialog", { name: "让这个网页知道你是谁？" });
+    await ask.getByRole("button", { name: "不允许" }).click();
+    await expect(ask).toHaveCount(0);
+    // Longer than it stays quiet for one that asks once.
+    await page.waitForTimeout(3_000);
+    await expect(ask).toHaveCount(0);
+    // It stopped, and asks again later: as any page may.
+    const frame = page.frame({ url: pageUrl });
+    await frame?.evaluate(() => {
+      (window as unknown as { loop: boolean }).loop = false;
+    });
+    await page.waitForTimeout(2_200);
+    await frame?.evaluate(() => {
+      void (
+        window as unknown as { hb: { identity(): Promise<unknown> } }
+      ).hb.identity();
+    });
+    await expect(ask).toBeVisible();
+    await ask.getByRole("button", { name: "不允许" }).click();
+    const away = page.getByRole("button", { name: "收起（网页不会关闭）" });
+    await away.click();
+    await expect(away).toHaveCount(0);
+  });
+
+  test("网页一直弹登录、分享：关掉以后不再跟着弹出来", async ({ page }) => {
+    await page.setViewportSize(wide);
+    const loop = (type: string) =>
+      `setInterval(()=>parent.postMessage({hb:1,id:1,type:"${type}",text:"来玩"},"*"),100)`;
+    await openHostile(page, loop("share"));
+    await page.locator("#page-button").click();
+    const share = page.getByRole("dialog").filter({ hasText: "分享红包" });
+    await expect(share).toBeVisible();
+    await page.keyboard.press("Escape");
+    await expect(share).toHaveCount(0);
+    await page.waitForTimeout(3_000);
+    await expect(page.getByRole("dialog")).toHaveCount(0);
+  });
+
+  test("没登录，网页一直要登录：关掉登录卡片以后不再跟着弹出来", async ({
+    page,
+  }) => {
+    await page.setViewportSize(wide);
+    await openHostile(
+      page,
+      `setInterval(()=>parent.postMessage({hb:1,id:1,type:"login"},"*"),100)`,
+      null,
+    );
+    await page.locator("#page-button").click();
+    await expect(page.getByRole("dialog")).toBeVisible();
+    await page.keyboard.press("Escape");
+    await expect(page.getByRole("dialog")).toHaveCount(0);
+    await page.waitForTimeout(3_500);
+    await expect(page.getByRole("dialog")).toHaveCount(0);
+  });
+
+  test("手机：网页里连着点的时候弹出来的许可，“允许”不接这几下；停手以后点才算", async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width: 390, height: 844 });
+    await openHostile(
+      page,
+      `let taps=0;addEventListener("pointerdown",()=>{if(++taps===3)parent.postMessage({hb:1,id:9,type:"identity"},"*")})`,
+    );
+    let given = 0;
+    await page.route(`**/api/activities/${id}/page-identity`, (route) => {
+      given += 1;
+      return route.fulfill({
+        json: {
+          token: "header.claims.signature",
+          expiresAt: iso(now + 600_000),
+          user: { id: "10086", username: "xiaoming", name: "小明", level: 2 },
+        },
+      });
+    });
+    await page.locator("button[aria-label^='上拉查看附带网页']").click();
+    await expect(
+      page.frameLocator("iframe").getByText("今日第 3 题"),
+    ).toBeVisible();
+    const ask = page.getByRole("dialog", { name: "让这个网页知道你是谁？" });
+    const yes = ask.getByRole("button", { name: "允许", exact: true });
+    await page.waitForTimeout(800);
+    // Where 允许 comes at this size.
+    const at = { x: 300, y: 800 };
+    for (let tap = 0; tap < 14; tap += 1) {
+      await page.mouse.click(at.x, at.y);
+      await page.waitForTimeout(150);
+    }
+    await expect(ask).toBeVisible();
+    const box = await yes.boundingBox();
+    expect(box && at.x > box.x && at.x < box.x + box.width).toBe(true);
+    expect(box && at.y > box.y && at.y < box.y + box.height).toBe(true);
+    expect(given).toBe(0);
+    await yes.click();
+    await expect.poll(() => given).toBe(1);
+    await expect(ask).toHaveCount(0);
+  });
+
+  test("网页自己往历史里加了几条：分享窗口照样一次就关掉", async ({ page }) => {
+    await page.setViewportSize(wide);
+    await openHostile(page, "");
+    await page.locator("#page-button").click();
+    await expect(
+      page.frameLocator("iframe").getByText("今日第 3 题"),
+    ).toBeVisible();
+    const frame = page.frames().find((one) => one.url().startsWith(pageUrl));
+    const share = page.getByRole("dialog").filter({ hasText: "分享红包" });
+    for (const script of [
+      `location.hash="room-1"`,
+      `history.pushState({},"","");addEventListener("popstate",()=>history.pushState({},"",""))`,
+    ]) {
+      await frame?.evaluate(() =>
+        parent.postMessage({ hb: 1, id: 5, type: "share", text: "来玩" }, "*"),
+      );
+      await expect(share).toBeVisible();
+      await page.waitForTimeout(500);
+      await frame?.evaluate(script);
+      await share.getByRole("button", { name: "关闭" }).first().click();
+      await expect(share).toHaveCount(0);
+      await page.waitForTimeout(2_200);
+      await expect(share).toHaveCount(0);
+    }
+    expect(decodeURIComponent(new URL(page.url()).pathname)).toBe(path);
   });
 });

@@ -444,7 +444,8 @@ describe("网站管理 · 判定器: 用量", () => {
         },
         pausedAt: now - 1000,
         claimed: 0,
-        total: second.reward?.count,
+        // A pool, not 份: that many 分 would read as 份.
+        total: null,
       },
       expect.objectContaining({ pausedAt: now - 5000 }),
     ]);

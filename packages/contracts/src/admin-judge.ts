@@ -54,9 +54,9 @@ export type AdminJudgeUsage = {
     /** When claims paused, and whether a 到点执行 did it. */
     pausedAt: number;
     pausedByWake?: true;
-    /** 份 claimed so far, and in all. */
+    /** 份 claimed so far, and in all: null from protocol 5 on, a pool. */
     claimed: number;
-    total: number;
+    total: number | null;
   }[];
   /** 部署最多的人: new versions deployed this month, and 份 on them. */
   people: { user: ActivityAuthor; deploys: number; rows: number }[];

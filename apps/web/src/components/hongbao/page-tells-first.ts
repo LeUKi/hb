@@ -1,5 +1,7 @@
+import { useMutationState } from "@tanstack/react-query";
 import { useAtomValue } from "jotai";
 import { useEffect, useRef, useState } from "react";
+import { claimMutationKey } from "../../lib/claims";
 import { heldAtom, useAttachedPageOpener } from "../shell/attached-page-state";
 import type { HongbaoData } from "./use-hongbao";
 
@@ -16,7 +18,12 @@ const EARLY_MS = 1_500;
 /** The longest setTimeout waits; a longer one it would run at once. */
 const LONGEST_WAIT = 2 ** 31 - 1;
 
-type Hold = { wakeAt: string; data: HongbaoData };
+type Hold = {
+  wakeAt: string;
+  data: HongbaoData;
+  /** Their own submissions answered by then. */
+  answered: number[];
+};
 
 /**
  * The 红包's data as the 红包 page shows it: as it was at a time its code
@@ -33,6 +40,18 @@ export function usePageTellsFirst(live: HongbaoData) {
   const halted = judge?.wakeAt !== wakeAt;
   const latest = useRef(live);
   latest.current = live;
+  const answered = useMutationState({
+    filters: {
+      mutationKey: claimMutationKey,
+      status: "success",
+      predicate: ({ state }) =>
+        (state.variables as { id?: unknown } | undefined)?.id ===
+        live.activity.id,
+    },
+    select: ({ mutationId }) => mutationId,
+  });
+  const latestAnswered = useRef(answered);
+  latestAnswered.current = answered;
   const [hold, setHold] = useState<Hold | null>(null);
 
   // From its own time on, before anything is known: what comes of it
@@ -44,7 +63,12 @@ export function usePageTellsFirst(live: HongbaoData) {
     // weeks away, and no page is open that long.
     if (left <= 0 || left > LONGEST_WAIT) return;
     const timer = setTimeout(
-      () => setHold({ wakeAt, data: latest.current }),
+      () =>
+        setHold({
+          wakeAt,
+          data: latest.current,
+          answered: latestAnswered.current,
+        }),
       Math.max(0, left - EARLY_MS),
     );
     return () => clearTimeout(timer);
@@ -65,8 +89,15 @@ export function usePageTellsFirst(live: HongbaoData) {
     return () => clearTimeout(timer);
   }, [hold, held, ran]);
 
+  // What they sent themselves meanwhile was answered: their own part shows
+  // that, as 我的记录 does.
+  const own = held && answered.some((id) => !held.answered.includes(id));
   return {
-    data: held?.data ?? live,
+    data: !held
+      ? live
+      : own
+        ? { ...held.data, mine: live.mine, standing: live.standing }
+        : held.data,
     held: held !== null,
     /** The time held for: what came of it is not told beside the page. */
     since: held ? Date.parse(held.wakeAt) : null,

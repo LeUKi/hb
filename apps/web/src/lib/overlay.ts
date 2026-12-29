@@ -79,11 +79,18 @@ export function openOverlay(router: Router, overlay: Overlay) {
   });
 }
 
+/** A step back in history has been taken by then. */
+const BACK_MS = 300;
+
 /**
  * Close by going back when the overlay entry sits right after the entry it
  * was opened from; otherwise (e.g. after a reload) drop the state in place so
  * closing never leaves the site. `inPlace`: nobody pressed anything, the
  * page just stays where it is.
+ *
+ * A 附带网页 puts entries of its own in this same history (pushState, #):
+ * going back then takes one of those and the overlay stays, so a moment
+ * later it is dropped in place all the same.
  */
 export function closeOverlay(router: Router, inPlace = false) {
   const { href, state } = router.history.location;
@@ -106,6 +113,10 @@ export function closeOverlay(router: Router, inPlace = false) {
     pageIndex(state) === overlayBase + 1
   ) {
     router.history.back();
+    window.setTimeout(() => {
+      if (router.history.location.state.__TSR_key === __TSR_key)
+        closeOverlay(router, true);
+    }, BACK_MS);
   } else {
     router.history.replace(href, rest);
   }

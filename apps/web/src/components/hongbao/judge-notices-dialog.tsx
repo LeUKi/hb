@@ -6,6 +6,7 @@ import {
   judgeNoticesAtom,
 } from "../../lib/judge-notices";
 import { useJudgeNotices, watchWords } from "../../lib/notices";
+import { useSettledPress } from "../../lib/use-settled-press";
 import { ConfirmDialog } from "../shell/confirm-dialog";
 import { Button } from "../ui/button";
 import {
@@ -60,6 +61,7 @@ export function JudgeNoticesDialog() {
   const short = (shown?.missing ?? 0) > 0;
   const sending = shown?.agreed === true;
   const need = formatCount(shown?.need ?? 0);
+  const settled = useSettledPress(request !== null);
   const usable = formatCount(shown?.usable ?? 0);
   const close = () => request?.resolve(false);
   return (
@@ -95,8 +97,9 @@ export function JudgeNoticesDialog() {
             <Button
               ref={short ? standIn : undefined}
               variant="primary"
-              aria-disabled={sending || undefined}
-              onClick={() => !sending && request?.resolve(true)}
+              {...(sending
+                ? { "aria-disabled": true }
+                : settled(() => request?.resolve(true)))}
             >
               {sending ? "正在提交…" : `预留 ${need} 条并提交`}
             </Button>

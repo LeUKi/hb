@@ -166,6 +166,7 @@ function Settings({
           <Field
             label="一句说明（选填）"
             htmlFor="judge-description"
+            hint="参加的人也看得到。"
             error={descriptionError}
             aside={counter(description, JUDGE_NAME_LIMITS.description)}
           >

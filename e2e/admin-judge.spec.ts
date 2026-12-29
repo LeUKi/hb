@@ -347,7 +347,9 @@ test.describe("网站管理 · 判定器", () => {
     await expect(figures).toContainText("今天3 份");
     await expect(figures).toContainText("本月估算费用约 $0.05");
     await expect(figures).toContainText("多用的 24 份 × $0.002");
-    await expect(figures).toContainText("领取时判定340 次其中超时 2 次");
+    await expect(figures).toContainText(
+      "领取时判定340 次超时 2 次，包括定时更新的",
+    );
     await expect(figures).toContainText("部署新版本12 次");
     await expect(
       section.getByText(

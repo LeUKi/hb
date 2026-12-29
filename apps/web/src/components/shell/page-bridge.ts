@@ -6,7 +6,7 @@ import {
   PAGE_SHARE_TEXT_MAX,
   type PublicActivity,
 } from "@hb/contracts";
-import { useRouter } from "@tanstack/react-router";
+import { useLocation, useRouter } from "@tanstack/react-router";
 import { useAtomValue } from "jotai";
 import { type RefObject, useEffect, useMemo, useRef } from "react";
 import {
@@ -22,12 +22,15 @@ import {
 import { useCachedQueryData } from "../../lib/cached-query";
 import { liveJudgedAtom } from "../../lib/live-state";
 import { openOverlay } from "../../lib/overlay";
+import { PageQuiet } from "../../lib/page-asks";
 import { pageStanding } from "../../lib/page-standing";
 import {
   notFilled,
   notIdentified,
   notJudged,
   notShared,
+  type PageSubmitReason,
+  type PageSubmitResult,
   pageAllowed,
   pageAllowsAtom,
 } from "../../lib/page-submit";
@@ -218,6 +221,9 @@ type Ask =
   | { hb: 1; id: number; type: "identity"; nonce?: string }
   | { hb: 1; id: number; type: "share"; text?: string };
 
+/** Not judged because the visitor closed what they were asked. */
+const CLOSED = new Set<PageSubmitReason>(["denied", "notices", "human_check"]);
+
 /** Absent, or a string no longer than `max`: worth reading. */
 const optionalText = (value: unknown, max: number) =>
   value === undefined || (typeof value === "string" && value.length <= max);
@@ -381,8 +387,31 @@ export function usePageBridge(
     myView: string;
     clock: number;
   } | null>(null);
-  /** hb.login(): once in a few seconds at most, whatever the page asks. */
-  const loginAt = useRef(0);
+  // What it opened over the window and the visitor closed, and what they
+  // said no to: neither comes back at once (lib/page-asks.ts).
+  const covered = useLocation({
+    select: ({ state }) => Boolean(state.panel || state.omnibox),
+  });
+  const over = useRef({ covered, asked: false, quiet: new PageQuiet() });
+  const looked = useRef((covered: boolean) => {
+    const at = over.current;
+    if (at.covered && !covered && at.asked) {
+      at.asked = false;
+      at.quiet.hush();
+    }
+    at.covered = covered;
+    return covered;
+  });
+  useEffect(() => {
+    looked.current(covered);
+  }, [covered]);
+  const refused = useRef({
+    submit: {
+      quiet: new PageQuiet(),
+      answer: notJudged("denied") as PageSubmitResult,
+    },
+    identity: new PageQuiet(),
+  });
   const busy = useRef({ submit: false, mine: false, identity: false });
 
   useEffect(() => {
@@ -395,6 +424,14 @@ export function usePageBridge(
       const reply = (answer: { value: unknown } | { error: object }) =>
         target.postMessage({ hb: 1, re: ask.id, ...answer }, origin);
       const state = now.current;
+      /** Whether it may open something over the window now. */
+      const opens = () => {
+        const { panel, omnibox } = state.router.state.location.state;
+        if (looked.current(Boolean(panel || omnibox))) return false;
+        const may = over.current.quiet.allows();
+        if (may) over.current.asked = true;
+        return may;
+      };
       // hb.form(): beside a 红包 no params are filled (params-page-bridge.ts
       // answers where they are, docs/judge-wake-design.md §7.2).
       if (ask.type === "form") return reply({ value: null });
@@ -433,45 +470,49 @@ export function usePageBridge(
       }
       if (ask.type === "login") {
         if (state.user) return reply({ value: { signedIn: true } });
-        const at = Date.now();
-        const open = state.onPage && at - loginAt.current > 3_000;
-        if (open) {
-          loginAt.current = at;
-          state.openAccount();
-        }
+        const open = state.onPage && opens();
+        if (open) state.openAccount();
         return reply({ value: { signedIn: false, opened: open } });
       }
       if (ask.type === "submit") {
         if (!state.onPage) return reply({ value: notJudged("away") });
         if (busy.current.submit) return reply({ value: notJudged("busy") });
+        if (!state.user && !opens())
+          return reply({ value: notJudged("login") });
+        const no = refused.current.submit;
+        if (!no.quiet.allows()) return reply({ value: no.answer });
         busy.current.submit = true;
         try {
-          reply({
-            value: await state.submitForPage(
-              activityId,
-              ask.input,
-              origin,
-              param,
-            ),
-          });
+          const value = await state.submitForPage(
+            activityId,
+            ask.input,
+            origin,
+            param,
+          );
+          if (!value.judged && CLOSED.has(value.reason)) {
+            no.answer = value;
+            no.quiet.hush();
+          }
+          reply({ value });
         } finally {
           busy.current.submit = false;
         }
         return;
       }
-      if (ask.type === "fill")
-        return reply({
-          value: state.onPage
-            ? state.fillForPage(activityId, ask.text)
-            : notFilled("away"),
-        });
+      if (ask.type === "fill") {
+        if (!state.onPage) return reply({ value: notFilled("away") });
+        // Into the box as it is open; opened for it otherwise.
+        if (!state.router.state.location.state.omnibox && !opens())
+          return reply({ value: notFilled(state.user ? "busy" : "login") });
+        return reply({ value: state.fillForPage(activityId, ask.text) });
+      }
       if (ask.type === "share") {
         if (!state.onPage) return reply({ value: notShared("away") });
         const line = shareLineOf(ask.text);
         if (line === null) return reply({ value: notShared("bad_text") });
-        // Something is open over the window already (a dialog, 分享 itself).
-        if (state.router.state.location.state.panel)
-          return reply({ value: notShared("busy") });
+        // Something is open over the window already (a dialog, 分享 itself),
+        // or it was closed only just now.
+        if (!opens()) return reply({ value: notShared("busy") });
         openOverlay(state.router, {
           panel: "share",
           share: line !== undefined ? { text: line } : {},
@@ -482,11 +523,18 @@ export function usePageBridge(
         if (!state.onPage) return reply({ value: notIdentified("away") });
         if (busy.current.identity)
           return reply({ value: notIdentified("busy") });
+        if (!refused.current.identity.allows())
+          return reply({ value: notIdentified("denied") });
         busy.current.identity = true;
         try {
-          reply({
-            value: await state.identityForPage(activityId, origin, ask.nonce),
-          });
+          const value = await state.identityForPage(
+            activityId,
+            origin,
+            ask.nonce,
+          );
+          if (!value.identified && value.reason === "denied")
+            refused.current.identity.hush();
+          reply({ value });
         } finally {
           busy.current.identity = false;
         }

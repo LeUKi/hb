@@ -514,6 +514,7 @@ export function JudgeNameFields({
         <Field
           label="一句说明（选填）"
           htmlFor="hb-judge-description"
+          hint="参加的人也看得到。"
           error={errorOf("hb-judge-description")}
           aside={counter(form.judge.description, JUDGE_NAME_LIMITS.description)}
         >

@@ -237,20 +237,23 @@ export function judge({ input, state: { round } }) {
   };
 }
 
-export function wake({ state: { round }, params, now, players }) {
+export function wake({ state: { round }, params, now, hongbao, players }) {
   const side = (pick) =>
     players.filter(({ state }) => state?.round === round && state.pick === pick);
   const [a, b] = [side("A"), side("B")];
   const won = a.length > b.length ? a : b.length > a.length ? b : [];
-  const last = round === params.rounds.length;
+  // 奖池快没了：不够每人 0.50 就平分剩下的，也不再开下一回合
+  const add = Math.min(50, Math.floor(hongbao.unclaimed / (won.length || 1)));
+  const left = hongbao.unclaimed - add * won.length;
+  const last = round === params.rounds.length || left < 50;
   const then = last
     ? "红包结束了"
     : \`第 \${round + 1} 回合 \${clock(now + 600_000)} 前选“\${params.rounds[round].question}”\`;
   const others = players.map((one) => ({
     id: one.id,
-    add: won.includes(one) ? 50 : 0,
+    add: won.includes(one) ? add : 0,
     // 先写他怎么样了，再写几点以前要做什么，最后写结果
-    message: \`\${won.includes(one) ? "你选对了，加 0.50" : "你没选对"}。\${then}。第 \${round} 回合 A \${a.length} 人，B \${b.length} 人\`,
+    message: \`\${won.includes(one) ? \`你选对了，加 \${(add / 100).toFixed(2)}\` : "你没选对"}。\${then}。第 \${round} 回合 A \${a.length} 人，B \${b.length} 人\`,
     notify: true,
   }));
   if (last) return { others, end: true };

@@ -105,7 +105,7 @@ function others({ thisMonth }: AdminJudgeUsage) {
   return [
     [thisMonth.reruns, "重新跑测试", "次"],
     [thisMonth.fetches, "联网请求", "次"],
-    [thisMonth.tries, "检查参数和试一试", "次"],
+    [thisMonth.tries, "检查参数、试一试和定时更新", "次"],
     [thisMonth.fills, "填表试算", "次"],
     [thisMonth.switches, "超时后换一处重新判定", "次"],
   ]
@@ -204,7 +204,7 @@ function Usage({ usage }: { usage: AdminJudgeUsage }) {
               value: `${formatCount(thisMonth.claims)} 次`,
               note:
                 thisMonth.timeouts > 0
-                  ? `其中超时 ${formatCount(thisMonth.timeouts)} 次`
+                  ? `超时 ${formatCount(thisMonth.timeouts)} 次，包括定时更新的`
                   : undefined,
             },
             {
@@ -244,8 +244,11 @@ function Paused({ paused }: { paused: AdminJudgeUsage["paused"] }) {
                 {activity.title}
               </span>
               <span className="truncate text-xs text-ink-3">
-                {activity.author.displayName} · 领了 {formatCount(claimed)}/
-                {formatCount(total)} 份{pausedByWake && " · 到点执行时出错"}
+                {activity.author.displayName} ·{" "}
+                {total === null
+                  ? `${formatCount(claimed)} 人领到`
+                  : `领了 ${formatCount(claimed)}/${formatCount(total)} 份`}
+                {pausedByWake && " · 到点执行时出错"}
               </span>
             </span>
             <span

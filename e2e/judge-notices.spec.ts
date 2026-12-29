@@ -64,6 +64,8 @@ type State = {
   submissions: Submission[];
   /** While set, a claim that is judged waits for it. */
   hold?: Promise<void>;
+  /** What a judged claim adds, "0.00" unless set. */
+  adds?: string;
   /** 到点执行 is running. */
   waking: boolean;
   /** Counts of what it asks of them, and reads of the 红包. */
@@ -264,9 +266,10 @@ async function mockWakeHongbao(page: Page, given: Partial<State> = {}) {
     }
     await state.hold;
     const attempt = own.length + 1;
-    const moved = { added: "0.00", pending: "0.00" };
+    const added = state.adds ?? "0.00";
+    const moved = { added, pending: added };
     state.standing = {
-      pending: "0.00",
+      pending: added,
       settled: false,
       view: null,
       link: null,
@@ -625,6 +628,8 @@ test.describe("判定器微通知", () => {
     expect(await closed).toEqual({ judged: false, reason: "notices" });
     expect(state.reserved).toBe(0);
 
+    // Not in the same moment: that would be a page asking in a loop.
+    await page.waitForTimeout(800);
     state.waking = true;
     expect(await game.submit("左")).toEqual({
       judged: false,
@@ -891,6 +896,31 @@ test.describe("到点执行", () => {
     await expect(own).toContainText("第 1 回合你掉了一条命");
   });
 
+  test("附带网页开着、等它先演的时候自己提交了：待结算马上跟着变，不等", async ({
+    page,
+  }) => {
+    const state = await mockWakeHongbao(page, {
+      ...joined(),
+      free: 0,
+      reserved: 2,
+      adds: "0.50",
+    });
+    state.judge = {
+      ...state.judge,
+      wakeAt: new Date(Date.now() + 14_000).toISOString(),
+    };
+    await openGame(page);
+    const own = page.locator("[data-hb-part=standing]");
+    await expect(own).toContainText("0.00");
+    await expect(page.locator("[data-hb-part=judge-board]")).toContainText(
+      "正在揭晓",
+      { timeout: 20_000 },
+    );
+    await submit(page, "2A");
+    await expect(record(page)).toContainText("记下了：2A");
+    await page.keyboard.press("Escape");
+    await expect(own).toContainText("0.50", { timeout: 5_000 });
+  });
   test("附带网页开着：我的记录也等它演完，才多出到点执行那一行", async ({
     page,
   }) => {

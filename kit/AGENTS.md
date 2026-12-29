@@ -616,6 +616,7 @@ export function wake({ state: { round }, now, hongbao, players }, tools) {
 - 用 `hb.on(...)` 订阅变化，不要自己轮询。
 - 先按手机设计：手机上网页在底部抽屉里（拉起后上面只留约 32 像素），宽屏上网页窗口最窄约 360 像素。
 - 单独打开网页（不在红包页里）时 `hb.ready()` 会报错，显示一段说明，告诉他去红包页玩。
+- 网页里换画面不要用 `history.pushState`，也不要改 `#`：每多一条历史，按返回就要多按一次。要记在地址里用 `history.replaceState`。
 - 网页的规则同附带网页：https、不带端口，不能放收钱、交易或让人输账号密码的东西。
 - 网页要允许红包站嵌入：返回头加 `Content-Security-Policy: frame-ancestors 'self' https://hb.lafi.sh`（已经有 CSP 的，把这一项加进去），不要发 `X-Frame-Options`。静态托管一般不用改；自己的服务和它前面的代理常常默认加上 `X-Frame-Options`，要去掉。
 - 网页能用脚本、表单、自己的 Cookie 和存储、新窗口、提示框、下载、全屏、写剪贴板、自动播放、系统分享、屏幕常亮、手柄、动作和方向传感器；不能用摄像头、麦克风、定位、支付、读剪贴板，也不能把整个红包页跳走。要拍照用 `<input type="file" accept="image/*" capture>`，不要用 `getUserMedia()`。

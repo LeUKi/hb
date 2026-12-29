@@ -117,7 +117,7 @@ async function revealed(
 async function judgeOf(env: ApiBindings, judge: JudgeRow) {
   if (!judge.judgeId) return undefined;
   const row = await env.DB.prepare(
-    `SELECT j.name, j.description, j.code_public AS codePublic, u.username, u.display_name AS displayName,
+    `SELECT j.name, CASE WHEN j.taken_down_at IS NULL THEN j.description ELSE '' END AS description, j.code_public AS codePublic, u.username, u.display_name AS displayName,
         u.provider, u.external_id AS externalId, bu.username AS basedOn,
         j.outdated_at AS outdatedAt, j.notice, j.notice_at AS noticeAt,
         (j.listed_at IS NOT NULL AND j.taken_down_at IS NULL) AS listed,
