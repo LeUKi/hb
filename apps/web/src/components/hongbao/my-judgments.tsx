@@ -494,30 +494,42 @@ function Privacy({ activityId }: { activityId: string }) {
  * what they typed and what the code said, and others' judgments that moved
  * them, newest first, theirs only. The page keeps the latest three; 全部 N
  * 条 opens the rest. What was typed shows as typed
- * (2026-10-25: to look back on it; a 口令 still hides, 05 §9).
+ * (2026-10-25: to look back on it; a 口令 still hides, 05 §9). `untold`:
+ * the 附带网页 is telling what came of this time (page-tells-first.ts), and
+ * its row waits for that.
  */
-export function MyJudgments({ activityId }: { activityId: string }) {
+export function MyJudgments({
+  activityId,
+  untold = null,
+}: {
+  activityId: string;
+  untold?: number | null;
+}) {
   const user = useSessionUser();
   const router = useRouter();
   const query = useMyJudgments(user?.id ?? "", activityId);
   const first = query.data?.pages[0];
+  const items = (first?.items ?? []).filter(
+    (item) => !(item.wake && untold !== null && Date.parse(item.at) >= untold),
+  );
+  const total = first ? first.total - (first.items.length - items.length) : 0;
   // On its way (from the box, or the 附带网页 with the box closed, judge-
   // page §11.3): on top already, as in the box's record.
   const { ours, pending, rows } = useOursOnTop(
     activityId,
     first?.attempts,
-    first?.items ?? [],
+    items,
   );
   // The first submission (or the record read in) opens the section in
   // place, and what is under it slides; signing out closes it the same way
   // (Reveal keeps the last section while it closes; sweep 2026-11-21).
   return (
-    <Reveal show={Boolean(user && first && (first.total > 0 || ours))}>
+    <Reveal show={Boolean(user && first && (total > 0 || ours))}>
       {first && (
         <section className="grid gap-2" data-hb-part="my-judgments">
           <div className="flex min-h-9 items-center justify-between gap-3">
             <h2 className="text-sm font-medium text-ink-3">
-              <RollingText text={`我的记录 · ${formatCount(first.total)} 条`} />
+              <RollingText text={`我的记录 · ${formatCount(total)} 条`} />
             </h2>
             <span className="flex items-center">
               <Privacy activityId={activityId} />
@@ -534,7 +546,7 @@ export function MyJudgments({ activityId }: { activityId: string }) {
               ))}
             </AnimatePresence>
           </ul>
-          {first.total > ON_PAGE && (
+          {total > ON_PAGE && (
             <Button
               id="judgments-all"
               variant="ghost"
@@ -543,7 +555,7 @@ export function MyJudgments({ activityId }: { activityId: string }) {
               className="gap-0.5 justify-self-center pr-1.5"
               onClick={() => switchOverlay(router, { panel: "judgments" })}
             >
-              全部 {formatCount(first.total)} 条
+              全部 {formatCount(total)} 条
               <ChevronRight aria-hidden="true" />
             </Button>
           )}

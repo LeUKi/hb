@@ -220,7 +220,11 @@ async function mockWakeHongbao(page: Page, given: Partial<State> = {}) {
       await state.hold;
       return route.fulfill({
         json: {
-          judgeNotices: asked && { ...asked, free: state.free },
+          judgeNotices: asked && {
+            ...asked,
+            free: state.free,
+            fit: state.lasting,
+          },
           ...(own.length && state.judge.wakeAt
             ? {
                 next: {
@@ -420,14 +424,14 @@ test.describe("判定器微通知", () => {
     );
     const back = () =>
       page.evaluate(() => window.dispatchEvent(new Event("focus")));
-    state.free += 1;
-    state.lasting += 1;
+    // Added there for this 红包, each is set aside for it at once.
+    state.reserved += 1;
     await back();
     await expect(dialog).toHaveAccessibleName("还差 1 条微通知");
+    await expect(dialog).toContainText("你可用的有 1 条快到期了，这次用不上。");
     expect(state.submissions).toHaveLength(1);
     // The next on a phone beside this page: read while it is in sight.
-    state.free += 1;
-    state.lasting += 1;
+    state.reserved += 1;
     await expect(dialog).toBeHidden({ timeout: 15_000 });
     await expect(record(page)).toContainText("记下了：左");
     expect(state.submissions).toHaveLength(2);
@@ -885,6 +889,115 @@ test.describe("到点执行", () => {
     await expect(board).toContainText("第 2 回合，现在 5 人在玩");
     await expect(board).toContainText("下次到点");
     await expect(own).toContainText("第 1 回合你掉了一条命");
+  });
+
+  test("附带网页开着：我的记录也等它演完，才多出到点执行那一行", async ({
+    page,
+  }) => {
+    const sockets: { send(message: string): void }[] = [];
+    await page.routeWebSocket(/\/api\/activities\/[^/]+\/live$/, (ws) => {
+      sockets.push(ws);
+      ws.onMessage((message) => {
+        if (message === "ping") ws.send("pong");
+      });
+    });
+    const wakeAt = Date.now() + 25_000;
+    const state = await mockWakeHongbao(page, {
+      ...joined(),
+      free: 0,
+      reserved: 2,
+    });
+    state.judge = { ...state.judge, wakeAt: new Date(wakeAt).toISOString() };
+    await openGame(page);
+    const board = page.locator("[data-hb-part=judge-board]");
+    const records = page.locator("[data-hb-part=my-judgments]");
+    await expect(records).toContainText("我的记录 · 1 条");
+    await expect(board).toContainText("正在揭晓", { timeout: 40_000 });
+    state.judge = {
+      ...state.judge,
+      wakeAt: new Date(wakeAt + 86_400_000).toISOString(),
+    };
+    state.judgments.unshift({
+      attempt: 1,
+      at: new Date().toISOString(),
+      wake: true,
+      message: "你掉了一条命，还剩 1 条",
+    });
+    const read = page.waitForResponse(/\/judgments/);
+    for (const ws of sockets) ws.send(JSON.stringify({ type: "mine" }));
+    await read;
+    await page.waitForTimeout(1_500);
+    await expect(records).toContainText("我的记录 · 1 条");
+    await expect(records).not.toContainText("掉了一条命");
+    await expect(records).toContainText("你掉了一条命，还剩 1 条", {
+      timeout: 15_000,
+    });
+    await expect(records).toContainText("我的记录 · 2 条");
+  });
+
+  test("附带网页开着但红包暂停了：过了时间也照常更新，不等网页", async ({
+    page,
+  }) => {
+    const sockets: { send(message: string): void }[] = [];
+    await page.routeWebSocket(/\/api\/activities\/[^/]+\/live$/, (ws) => {
+      sockets.push(ws);
+      ws.onMessage((message) => {
+        if (message === "ping") ws.send("pong");
+      });
+    });
+    const wakeAt = Date.now() + 10_000;
+    const state = await mockWakeHongbao(page, {
+      ...joined(),
+      free: 0,
+      reserved: 2,
+    });
+    state.judge = {
+      ...state.judge,
+      paused: true,
+      wakeAt: new Date(wakeAt).toISOString(),
+    };
+    await openGame(page);
+    const own = page.locator("[data-hb-part=standing]");
+    await expect(own).toBeVisible();
+    await page.waitForTimeout(Math.max(0, wakeAt - Date.now()) + 500);
+    if (state.standing)
+      state.standing = { ...state.standing, said: "暂停时改过" };
+    for (const ws of sockets) ws.send(JSON.stringify({ type: "mine" }));
+    await expect(own).toContainText("暂停时改过", { timeout: 5_000 });
+  });
+
+  test("没收到答复就重试，这回先问微通知，关掉：没有要确认的提交，能改了再交", async ({
+    page,
+  }) => {
+    const state = await mockWakeHongbao(page);
+    let lost = false;
+    await page.route(`**/api/activities/${id}/claim`, async (route) => {
+      if (lost) return route.fallback();
+      lost = true;
+      return route.abort("connectionreset");
+    });
+    await openApp(page, path);
+    await submit(page, "左");
+    await expect.poll(() => lost).toBe(true);
+    await page.keyboard.press("Escape");
+    const seal = page.locator("[data-hb-part=seal] button");
+    await seal.click();
+    const dialog = page.getByRole("dialog");
+    await expect(dialog).toContainText("预留 2 条微通知");
+    await page.keyboard.press("Escape");
+    await expect(dialog).toHaveCount(0);
+    await expect(
+      page.getByText("没有预留微通知，这次没有提交。").first(),
+    ).toBeVisible();
+    const first = state.submissions[0]?.submissionId;
+    if (!(await omniboxInput(page).isVisible())) await seal.click();
+    await expect(omniboxInput(page)).toBeEditable();
+    await omniboxInput(page).fill("右");
+    await omniboxInput(page).press("Enter");
+    await dialog.getByRole("button", { name: "预留 2 条并提交" }).click();
+    await expect.poll(() => state.judgments.length).toBe(1);
+    expect(state.judgments[0]?.input).toBe("右");
+    expect(state.submissions.at(-1)?.submissionId).not.toBe(first);
   });
 
   test("指令框开着时刷新：框还是给这个红包的，直接输 2A 就是提交；后退关掉、前进再开也一样", async ({

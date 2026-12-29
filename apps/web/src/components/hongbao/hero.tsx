@@ -163,6 +163,9 @@ function JudgeWatch({
   const on = Boolean(next?.reserved);
   const read = useRef(refetch);
   read.current = refetch;
+  // Told of nothing (its 判定器 sends none): none of theirs is ever taken.
+  const told = useRef(false);
+  told.current = next !== undefined;
   // Each time that comes takes one, a while after: whoever stays on the page
   // is told once theirs is gone. Every open page learns of the time at once,
   // so each reads at its own moment.
@@ -173,7 +176,8 @@ function JudgeWatch({
     const timers = SPENT_READS_MS.map((ms) =>
       window.setTimeout(
         () => {
-          if (document.visibilityState === "visible") void read.current();
+          if (told.current && document.visibilityState === "visible")
+            void read.current();
         },
         ms * (1 + Math.random() / 2),
       ),

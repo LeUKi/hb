@@ -1084,6 +1084,131 @@ test("判定器被站长撤下以后，用过它的草稿不再打开它的网�
   expect([seen.loads, seen.asked.length]).toEqual([0, 0]);
 });
 
+test("开放前检查参数时，网页又交来一样的：照常开放；交来别的：不开放，说一声", async ({
+  page,
+}) => {
+  const seen = await mock(page);
+  const sent = await mockDraft(page, draft(seen.declarations));
+  let asked = 0;
+  let answer = () => {};
+  // What was filled is still being asked about as the press comes.
+  let filling = false;
+  await page.route("**/versions/2/fill", async (route) => {
+    if (filling) await new Promise((done) => setTimeout(done, 20_000));
+    await route.fallback().catch(() => {});
+  });
+  await page.route("**/versions/2/check", async (route) => {
+    asked += 1;
+    await new Promise<void>((done) => {
+      answer = done;
+    });
+    await route.fulfill({ json: { problems: [] } });
+  });
+  await openApp(page, `/🧧/${encodeActivityEmoji(DRAFT)}/📝`);
+  await page.getByRole("button", { name: /^第 4 步 参数/ }).click();
+  const frame = await shownFrame(page);
+  filling = true;
+  await setParams(frame, { question: "先写的" });
+  const open = page.getByRole("button", { name: "保存并开放" }).first();
+  await open.click();
+  await expect.poll(() => asked).toBeGreaterThan(0);
+  await setParams(frame, { question: "检查时改的" });
+  answer();
+  await expect(
+    page.getByText("刚刚有改动，这次没有开放，请再点一次。").first(),
+  ).toBeAttached();
+  expect(sent).toHaveLength(0);
+
+  const before = asked;
+  await open.click();
+  await expect.poll(() => asked).toBeGreaterThan(before);
+  await setParams(frame, { question: "检查时改的" });
+  answer();
+  await expect.poll(() => sent.length).toBe(1);
+  expect(sent[0]?.activity.judge).toMatchObject({
+    params: { question: "检查时改的" },
+  });
+});
+
+test("填好金额参数再换成三方积分：框里的数不变，按新的单位算", async ({
+  page,
+}) => {
+  await mock(page, {
+    form: null,
+    params: params.filter(({ key }) => ["bonus", "question"].includes(key)),
+  });
+  await page.route("**/api/points", (route) =>
+    route.fulfill({
+      json: {
+        enabled: true,
+        items: [
+          {
+            id: "99999999-8888-4999-8aaa-bbbbbbbbbbbd",
+            name: "星星",
+            unit: "星星",
+            step: 100,
+            issuerName: "星星乐园",
+            host: "stars.example.com",
+            status: "online",
+            intro: "",
+            keyGuide: "",
+            noRecipient: "",
+            arrival: "",
+            notAllowed: "",
+            insufficient: "",
+            keyInvalid: "",
+          },
+        ],
+      },
+    }),
+  );
+  await openApp(page, `/new?judge=${JUDGE}`);
+  await expect(page.getByText("@maker · 第 2 版")).toBeVisible();
+  await next(page).click();
+  await page.locator("#hb-code-total").fill("20");
+  await next(page).click();
+  const bonus = page.locator("#hb-param-bonus");
+  await bonus.fill("5");
+  await page.locator("#hb-param-question").fill("题目");
+  await page.getByRole("button", { name: /^第 3 步 发多少/ }).click();
+  await page
+    .getByRole("button", { name: /三方积分/ })
+    .first()
+    .click();
+  const dialog = page.getByRole("dialog");
+  await dialog
+    .getByRole("button", { name: /星星/ })
+    .or(dialog.getByRole("radio", { name: /星星/ }))
+    .first()
+    .click();
+  await expect(page.locator("#hb-code-total")).toHaveValue("20");
+  await next(page).click();
+  await expect(bonus).toHaveValue("5");
+});
+
+test("再发一个同样的：原来的红包只读一次，表单开着不再读", async ({ page }) => {
+  const seen = await mock(page, { form: null });
+  await mockDraft(
+    page,
+    draft(seen.declarations, {
+      status: "active",
+      openedAt: deployedAt,
+      deadlineAt: new Date(Date.now() + 86_400_000).toISOString(),
+    } as Partial<ManagedActivity>),
+  );
+  const reads: string[] = [];
+  page.on("request", (request) => {
+    const url = new URL(request.url());
+    if (url.pathname.includes(DRAFT)) reads.push(url.pathname);
+  });
+  await openApp(page, `/new?from=${DRAFT}`);
+  await expect(next(page)).toBeVisible();
+  await page.waitForTimeout(1_000);
+  const before = reads.length;
+  await page.waitForTimeout(15_000);
+  expect(reads.slice(before)).toEqual([]);
+});
+
 test.describe("手指点", () => {
   const { viewport, userAgent, deviceScaleFactor, isMobile, hasTouch } =
     devices["Pixel 7"];

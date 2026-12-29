@@ -808,6 +808,13 @@ export function useOmniboxController() {
           (asked) => (asked ? takeBack() : setJudging()),
         );
         if (typeof result === "string") {
+          // Asked for 微通知, so not judged before either (a replay is
+          // answered first): nothing is left to try again.
+          if (result === "notices")
+            store.set(
+              unconfirmedAtom,
+              withClaim(store.get(unconfirmedAtom), activityId, null),
+            );
           if (!stale())
             say({
               tone: "neutral",

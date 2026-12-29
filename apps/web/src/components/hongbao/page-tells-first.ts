@@ -26,7 +26,11 @@ export function usePageTellsFirst(live: HongbaoData) {
   const { isOpen } = useAttachedPageOpener();
   const { loaded } = useAtomValue(heldAtom);
   const page = isOpen && loaded;
-  const wakeAt = live.activity.judge?.wakeAt;
+  const { judge, fundsPaused } = live.activity;
+  // Paused or stopped, no time runs: nothing for the page to tell.
+  const wakeAt =
+    judge?.paused || judge?.stopped || fundsPaused ? undefined : judge?.wakeAt;
+  const halted = judge?.wakeAt !== wakeAt;
   const latest = useRef(live);
   latest.current = live;
   const [hold, setHold] = useState<Hold | null>(null);
@@ -47,7 +51,9 @@ export function usePageTellsFirst(live: HongbaoData) {
   }, [page, wakeAt]);
 
   const held =
-    page && hold?.data.activity.id === live.activity.id ? hold : null;
+    page && !halted && hold?.data.activity.id === live.activity.id
+      ? hold
+      : null;
   const ran = held !== null && held.wakeAt !== wakeAt;
   useEffect(() => {
     if (!hold) return;
@@ -59,5 +65,10 @@ export function usePageTellsFirst(live: HongbaoData) {
     return () => clearTimeout(timer);
   }, [hold, held, ran]);
 
-  return { data: held?.data ?? live, held: held !== null };
+  return {
+    data: held?.data ?? live,
+    held: held !== null,
+    /** The time held for: what came of it is not told beside the page. */
+    since: held ? Date.parse(held.wakeAt) : null,
+  };
 }

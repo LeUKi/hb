@@ -1,4 +1,5 @@
 import {
+  type AmountUnit,
   formatCount,
   type JudgeForm,
   type JudgeParamProblem,
@@ -92,6 +93,7 @@ import {
 } from "./judge-issues";
 import { takeKeptForm } from "./kept-form";
 import { siteFills } from "./page-params";
+import { paramsInUnit } from "./params-fields";
 import { PARAMS_PAGE } from "./params-page";
 import type { FormForPage, SettlePage } from "./params-page-bridge";
 import { useFormPoints, useFormUnit } from "./points-funding";
@@ -588,6 +590,24 @@ export function HongbaoForm({
         : current,
     );
   });
+  // Its amounts too: they count the unit's 最小单位, so what is typed is
+  // read again in the unit picked, and the number shown stays.
+  const paramsUnit = useRef<AmountUnit | null>(null);
+  useEffect(() => {
+    if (formUnit.unit === "…") return;
+    const before = paramsUnit.current;
+    paramsUnit.current = formUnit;
+    if (!before || before.step === formUnit.step || fixed || !declarations)
+      return;
+    const { params } = declarations;
+    update((current) => ({
+      ...current,
+      judge: {
+        ...current.judge,
+        params: paramsInUnit(params, current.judge.params, before, formUnit),
+      },
+    }));
+  });
   const issues = [
     ...issuesOf(
       withDefaultTitle(form),
@@ -900,9 +920,17 @@ export function HongbaoForm({
 
   const save = async (open: boolean) => {
     if (submit.idle(open) || checking) return;
-    const changed = () =>
-      latestForm.current.form !== form ||
-      latestForm.current.scheduleAt !== scheduleAt;
+    // By what it says: a 判定器's own page may set again what it set before.
+    const changed = () => {
+      if (
+        latestForm.current.scheduleAt === scheduleAt &&
+        sameJson(latestForm.current.form, form)
+      )
+        return false;
+      haptic("error");
+      say("刚刚有改动，这次没有开放，请再点一次。");
+      return true;
+    };
     // 重试原提交 sends what was sent, checked back then.
     if (!submit.retries(open)) {
       check(order.map((step) => step.id));

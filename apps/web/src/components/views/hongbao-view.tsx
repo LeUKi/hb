@@ -141,7 +141,7 @@ function HongbaoPage({
   /** The skeleton before it was red (a 代码判定红包 not known as one yet). */
   fromRed: boolean;
 }) {
-  const { data, held } = usePageTellsFirst(live);
+  const { data, held, since } = usePageTellsFirst(live);
   const activity: HongbaoActivity = data.activity;
   const hongbao = useHongbao(data);
   // The card it was opened from has been growing into it (card-flight.ts).
@@ -288,7 +288,7 @@ function HongbaoPage({
         {/* What a claimant typed and what the code said (05 §3); its
             sender's too once they tried it (自领, docs/self-claim-design.md). */}
         {activity.judge && !activity.draft && (
-          <MyJudgments activityId={activity.id} />
+          <MyJudgments activityId={activity.id} untold={since} />
         )}
         {/* 代码判定红包 has its code where others have their 口令 (05 §9). */}
         {activity.judge ? (

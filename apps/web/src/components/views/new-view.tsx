@@ -1,6 +1,6 @@
 import type { JudgeParam, ManagedActivity } from "@hb/contracts";
 import { useSearch } from "@tanstack/react-router";
-import { useRef, useState } from "react";
+import { useLayoutEffect, useRef, useState } from "react";
 import { revealsAtEnd } from "../../../../../kit/runtime/params.mjs";
 import { useManagedActivity } from "../../lib/activities";
 import {
@@ -159,14 +159,9 @@ function CodedCopy({
   csrfToken: string;
   link?: string;
 }) {
-  const page = useHongbaoPageData(activity.id);
-  // Its page's read under way, or failed: the sheen, or the error with 重试
-  // (it once stayed blank for good after an error).
-  if (!page.data && !page.missing)
-    return <PageLoad load={page.load}>{null}</PageLoad>;
-  const shown = (page.data?.activity.judge?.params ?? [])
-    .map(({ param }) => param)
-    .filter((param) => !revealsAtEnd(param));
+  const [shown, setShown] = useState<readonly JudgeParam[] | null>(null);
+  // Read once, then left alone: a running 红包's page goes on reading.
+  if (!shown) return <CopiedParams id={activity.id} onRead={setShown} />;
   return (
     <CopyForm
       activity={activity}
@@ -176,6 +171,29 @@ function CodedCopy({
       link={link}
     />
   );
+}
+
+function CopiedParams({
+  id,
+  onRead,
+}: {
+  id: string;
+  onRead: (params: readonly JudgeParam[]) => void;
+}) {
+  const { data, missing, load } = useHongbaoPageData(id);
+  const read = Boolean(data) || missing;
+  const params = data?.activity.judge?.params;
+  useLayoutEffect(() => {
+    if (read)
+      onRead(
+        (params ?? [])
+          .map(({ param }) => param)
+          .filter((param) => !revealsAtEnd(param)),
+      );
+  }, [read, params, onRead]);
+  // Its page's read under way, or failed: the sheen, or the error with 重试
+  // (it once stayed blank for good after an error).
+  return read ? null : <PageLoad load={load}>{null}</PageLoad>;
 }
 
 function CopyForm({

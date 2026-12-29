@@ -47,6 +47,7 @@ import { radius, Squircle } from "../ui/squircle";
 import { counter } from "./fields";
 import { hasTimes } from "./judge-issues";
 import { earlyWords, nextTime, timesSet, withTimes } from "./row-times";
+import { sameJson } from "./same-json";
 
 // 判定器的参数 (docs/judge-square-design.md §3, §14.4): the form its code
 // declares, drawn by the site. Values are kept as the code gets them —
@@ -106,6 +107,50 @@ function shown(
   if (type === "money" && Number.isSafeInteger(value))
     return inputAmount(Number(value) * unit.step, unit.step);
   return String(value);
+}
+
+/**
+ * The amounts filled in for one unit, for a 红包 now paid in another:
+ * the numbers shown stay as they are. One its 判定器 gives by default counts
+ * 最小单位 whatever the unit, and stays too.
+ */
+export function paramsInUnit(
+  declared: readonly JudgeParam[],
+  values: Record<string, unknown>,
+  from: AmountUnit,
+  to: AmountUnit,
+) {
+  const again = (value: unknown) => {
+    if (value === undefined || value === null) return value;
+    const minor = Number.isSafeInteger(value) ? Number(value) * from.step : NaN;
+    // Not a whole number of the new unit's: as typed, which its field says.
+    return minor % to.step === 0
+      ? minor / to.step
+      : amountOf(shown(value, "money", from), to);
+  };
+  const next = { ...values };
+  for (const item of declared) {
+    const value = values[item.key];
+    if (
+      value === undefined ||
+      ("default" in item && sameJson(value, item.default))
+    )
+      continue;
+    if (item.type === "money") next[item.key] = again(value);
+    else if (item.type === "table" && Array.isArray(value)) {
+      const money = item.columns.filter(({ type }) => type === "money");
+      if (money.length > 0)
+        next[item.key] = value.map((row: Record<string, unknown>) => ({
+          ...row,
+          ...Object.fromEntries(
+            money
+              .filter(({ key }) => key in row)
+              .map(({ key }) => [key, again(row[key])]),
+          ),
+        }));
+    }
+  }
+  return next;
 }
 
 /**
