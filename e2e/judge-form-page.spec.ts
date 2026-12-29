@@ -603,7 +603,7 @@ test("只是加载了、没调用 hb.form() 的网页不算：先一直是加载
   await expect(page.getByLabel("正在加载")).toBeVisible();
   await expect(element(page)).toHaveAttribute("inert");
   const silent = page.getByText(
-    "网页没有接上红包站，可能打不开，也可能还没写好填参数。",
+    "这个网页没有反应，可能打不开，也可能还没做好。",
   );
   await expect(silent).toBeHidden();
   await expect(silent).toBeVisible({ timeout: 15_000 });

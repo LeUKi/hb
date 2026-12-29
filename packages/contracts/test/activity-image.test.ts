@@ -517,7 +517,7 @@ describe("activity image", () => {
         { kind: "public" },
         { ...coded, judge: { ...judge, paused: true, pausedByWake: true } },
       ),
-    ).toContain("判定器到点执行时出错，暂停领取");
+    ).toContain("判定器出错，暂停领取");
     expect(
       renderActivityImage(
         activityImageInput({
@@ -528,7 +528,7 @@ describe("activity image", () => {
           pausedByWake: true,
         }),
       ),
-    ).toContain("判定器到点执行时出错，暂停领取");
+    ).toContain("判定器出错，暂停领取");
     expect(image({ kind: "public" }, coded)).toContain("剩余 2 份");
   });
 

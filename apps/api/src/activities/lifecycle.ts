@@ -73,7 +73,7 @@ function sealedStays(): never {
   throw new ActivityError(
     409,
     "JUDGE_SEALED",
-    "这个红包封票，已经有别人提交过，不能提前结束。判定器出错暂停了才可以。",
+    "已经有别人提交过，大家的提交在结束前保密，所以不能提前结束。判定器出错、暂停领取以后才可以。",
   );
 }
 

@@ -1480,7 +1480,11 @@ export class ActivityDO extends DurableObject<ApiBindings> {
     if (!wake || wake.dueAt > arrivedAt) return;
     const { kind } = await this.wakeNow(id);
     if (kind === "wait" || kind === "retry")
-      throw new ActivityError(503, "JUDGE_WAKING", "正在揭晓，请稍后再试。");
+      throw new ActivityError(
+        503,
+        "JUDGE_WAKING",
+        "时间到了，红包正在更新，请稍后再提交。",
+      );
   }
 
   /** Runs what is due, once for everyone who asks meanwhile. */

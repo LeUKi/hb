@@ -293,7 +293,7 @@ export const paused = (
     409,
     "CODE_PAUSED",
     row && row.stoppedAt === null && pausedByWake(row)
-      ? "判定器到点执行时出错，暂停领取。"
+      ? "判定器出错，暂停领取。"
       : "判定器连续出错，暂停领取。",
   );
 

@@ -282,7 +282,10 @@ function ActionHint({
       !activity.draft &&
       !standing &&
       phase === "closed" ? (
-        <p className="text-sm text-ink-2" data-hb-part="judge-notices">
+        <p
+          className="text-sm text-balance text-ink-2"
+          data-hb-part="judge-notices"
+        >
           {watchWords.judge(judge.notices)}
         </p>
       ) : null}

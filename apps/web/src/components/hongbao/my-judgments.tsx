@@ -130,7 +130,7 @@ function resultOf(item: MyJudgment, unit: AmountUnit, short = false) {
  */
 const whoseOf = (item: MyJudgment) =>
   item.wake
-    ? `到点执行 · 第 ${item.attempt} 次`
+    ? `定时更新 · 第 ${item.attempt} 次`
     : item.by
       ? `${item.by.name}的第 ${item.attempt} 次`
       : `第 ${item.attempt} 次`;

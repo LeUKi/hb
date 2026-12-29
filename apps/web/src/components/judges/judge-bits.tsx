@@ -181,7 +181,7 @@ export function JudgeHelpLinks({ className }: { className?: string }) {
 
 /** 结束后公开 (docs/judge-key-design.md §0): what the tag says on its hint. */
 export const REVEAL_HINT =
-  "红包进行中不公开，结束后公开，谁都能核对它开放后没被换过。判定器的回复会不会透露它，要看代码怎么写。";
+  "红包结束后才全部公开，谁都能核对它开放后没被换过。结束前会不会先公开一部分、判定器的回复会不会透露它，要看代码怎么写。";
 
 /** An 地址参数's name, as the code wrote it. */
 export const addressLabel = (params: readonly JudgeParam[], key: string) =>

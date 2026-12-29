@@ -68,7 +68,7 @@ export function NotificationsView() {
 const toldOf = {
   opening: "开放",
   draw: "开奖中了",
-  judge: "到点通知",
+  judge: "有新消息时通知",
 } satisfies Record<Exclude<MiniReservedFor["kind"], "square">, string>;
 
 /** What is told with one of these, by the 红包's name, which leads to it. */
@@ -142,7 +142,7 @@ function Pool({
   return (
     <PageSection
       title="微通知"
-      description="每条能让社区私信你一次，30 天内有效。红包开放、红包广场有新红包和判定器的通知只用微通知，限时开奖中了先用微通知，其他事发邮件。"
+      description="每条能让社区私信你一次，30 天内有效。红包开放、红包广场有新红包、参加的红包有新消息，只用微通知；限时开奖中了先用微通知，其他事发邮件。"
       action={
         <ButtonLink
           ref={add}

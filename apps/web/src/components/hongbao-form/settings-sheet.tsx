@@ -517,9 +517,7 @@ export function SettingsSheet({
               <Switch
                 label="领取前人机验证"
                 description={`领取前要先通过人机验证，挡住抢红包的脚本。${
-                  sealed
-                    ? "这个判定器封票，开放后只能关掉，不能再打开。"
-                    : "开放后也能改。"
+                  sealed ? "开放后只能关掉，不能再打开。" : "开放后也能改。"
                 }${humanCheckSuggested ? "这个判定器建议打开。" : ""}`}
                 checked={form.humanCheck}
                 disabled={sealed && savedCheck === null}
@@ -665,11 +663,11 @@ export function SettingsSheet({
                     pageStopped ? (
                       "站长停用了这个网页，红包页上不再显示。"
                     ) : sealed && form.page === "" ? (
-                      "这个判定器封票：结束前，红包站不给你看大家提交了什么。它没有自带网页，所以也不能附带别的网页。"
+                      "这个判定器会让大家的提交在结束前保密，附带网页只能用它自带的；它没有，所以这里不能填。"
                     ) : (
                       <>
                         {sealed
-                          ? "这个判定器封票：结束前，红包站不给你看大家提交了什么。所以附带网页固定用判定器自带的，不能改。"
+                          ? "这个判定器会让大家的提交在结束前保密，所以附带网页只能用它自带的，不能改。"
                           : pageLocked
                             ? pageLockNote
                             : `${

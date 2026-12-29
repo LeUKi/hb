@@ -164,7 +164,7 @@ const stillStands = (said: { at: number }) =>
 
 /** What waits on the page that fills the params, for its own words. */
 type Press = "next" | "draft" | "open";
-const PAGE_WAIT = "正在取网页里填的…";
+const PAGE_WAIT = "正在读取参数…";
 
 /** Where each 玩法's 份 are typed (fields.tsx). */
 const countFields: Partial<Record<FormState["mode"], string>> = {

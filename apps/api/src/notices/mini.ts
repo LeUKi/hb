@@ -316,7 +316,7 @@ export const askReasons = {
   any: "你等的红包开放、参加的开奖中奖时通知你",
   opening: "这个红包开放时通知你",
   draw: "这个红包开奖后，中奖了就告诉你",
-  judge: "这个红包每次到点时通知你",
+  judge: "这个红包有新消息时通知你",
 } satisfies Record<MiniPermitFor["kind"], string>;
 
 /** Whether they signed up for this 限时开奖, and hear of it (their switch). */

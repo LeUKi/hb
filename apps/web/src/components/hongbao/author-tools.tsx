@@ -407,7 +407,7 @@ export function AuthorTools({
           icon={PauseCircle}
           title={
             activity.judge.pausedByWake
-              ? "判定器到点执行时出错，已暂停领取"
+              ? "判定器定时更新红包时出错，已暂停领取"
               : "判定器连续出错，已暂停领取"
           }
         >

@@ -205,7 +205,7 @@ test("给判定器预留的微通知：写着是哪个红包，点名字去红�
       has: page.getByRole("heading", { name: "微通知" }),
     })
     .getByRole("listitem");
-  await expect(row).toHaveText(/^“三国杀”到点通知\s*4 条/);
+  await expect(row).toHaveText(/^“三国杀”有新消息时通知\s*4 条/);
   await expect(row.getByRole("link", { name: "“三国杀”" })).toHaveAttribute(
     "href",
     /^\/%F0%9F%A7%A7\/.+/,

@@ -353,7 +353,7 @@ export async function judgeRecords(
     throw new ActivityError(
       409,
       "JUDGE_SEALED",
-      "这个红包封票，结束以后才能下载判定记录。",
+      "大家的提交在结束前保密，红包结束后才能下载判定记录。",
     );
   return recordsOf(env, activity);
 }

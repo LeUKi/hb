@@ -247,9 +247,9 @@ export async function noticeAddOf(
       (activity.deadline !== null && activity.deadline <= now)
     )
       return none([], `${name}已经结束了。`);
-    const each = `${name}每次到点，社区会私信你，每次用 1 条。`;
+    const each = `${name}有新消息时，社区会私信你，每次用 1 条。`;
     if (!settings.kinds.judge)
-      return none([each], "判定器的通知现在没有开放。");
+      return none([each], "新消息的通知暂时关闭，不用预留。");
     if (userId && (await judgedHere(env, activity.id, userId))) {
       const until = await nextTold(env, activity.id, userId);
       if (until === null)
@@ -264,7 +264,7 @@ export async function noticeAddOf(
       if (!reserved && !fit && tooFarForNew(until, now))
         return none(
           [each],
-          "离下次到点还有 30 天以上，今天增加的等不到那时候，过些天再来。",
+          "离下次更新还有 30 天以上，今天增加的到那时已经过期，过些天再来。",
         );
       return page(
         { kind: "judge", id: activity.id },
@@ -272,9 +272,9 @@ export async function noticeAddOf(
         1,
         { kept: reserved, usable: fit },
         reserved
-          ? "预留好了，下次到点有你的消息时会私信你。"
+          ? "预留好了，有新消息时会私信你。"
           : "够了，回红包站点“预留 1 条”。",
-        free > fit ? "你可用的有几条等不到下次到点就会过期，这次用不上。" : "",
+        free > fit ? "你可用的有几条在下次更新前就会过期，这次用不上。" : "",
       );
     }
     const row = await findJudgeRow(env, activity.id);

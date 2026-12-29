@@ -155,7 +155,7 @@ export function NoticeShortDialog() {
         {
           square: "红包广场有新红包时，社区会私信你，每个新红包用 1\u00a0条。",
           opening: "这个红包开放时，社区会私信你，用 1\u00a0条。",
-          judge: "下次有给你的消息时，社区会私信你，用 1\u00a0条。",
+          judge: "这个红包有新消息时，社区会私信你，用 1\u00a0条。",
         }[kind]
       }
       error={isError ? watchWords.failed : null}
@@ -193,7 +193,7 @@ export function NoticeShortDialog() {
         {mine && mine.free > usable && (
           <p>
             你可用的 {formatCount(mine.free)} 条在
-            {kind === "judge" ? "下次到点" : "红包开放"}
+            {kind === "judge" ? "下次更新" : "红包开放"}
             前就会过期，这次用不上。
           </p>
         )}

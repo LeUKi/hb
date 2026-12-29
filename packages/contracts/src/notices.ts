@@ -98,7 +98,7 @@ export const NOTICE_SWITCHES: {
     id: "judge_paused",
     group: "send",
     title: "判定器出错，暂停领取",
-    hint: "你的红包的判定器连续 5 次出错，或者到点执行时出错，红包暂停领取。一个红包只提醒一次。",
+    hint: "你的红包的判定器连续 5 次出错，或者定时更新时出错，红包暂停领取。一个红包只提醒一次。",
   },
   {
     id: "hongbao_stopped",

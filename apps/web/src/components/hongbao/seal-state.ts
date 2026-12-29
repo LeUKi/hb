@@ -116,7 +116,7 @@ export function sealOf({
           ? fundsPaused
             ? `红包作者的商户余额不足，暂停${verb}`
             : activity.judge?.pausedByWake
-              ? "判定器到点执行时出错，暂停领取"
+              ? "判定器出错，暂停领取"
               : "判定器连续出错，暂停领取"
           : settledEmpty
             ? "已经结算了，没有领到"

@@ -58,7 +58,7 @@ export const helpQuestions: Record<string, Record<string, string>> = {
     share: "怎么分享？",
     edit: "开放后还能改什么？",
     "end-early": "怎么提前结束，剩下的怎么办？",
-    sealed: "“封票”的判定器有什么不一样？",
+    sealed: "“大家的提交在结束前保密”是什么意思？",
     stats: "在看人数、尝试统计、付款记录在哪看？",
     "funds-paused": "发放暂停、余额不足是怎么回事？",
     "daily-quota": "提示每日额度用完了",

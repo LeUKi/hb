@@ -577,7 +577,7 @@ export async function keepSealedOpen(
     pointsError(
       409,
       "JUDGE_SEALED",
-      `你的红包「${open.title}」封票，已经有别人提交过，要等它结束。`,
+      `你的红包「${open.title}」已经有别人提交过，大家的提交在结束前保密，所以不能提前结束，要等它结束。`,
     );
 }
 

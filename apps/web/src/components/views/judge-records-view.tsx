@@ -204,7 +204,7 @@ function Result({
         {row.failure
           ? `出错 · ${failureKinds[row.failure]}`
           : row.people > 0 && inTimeline
-            ? `改了 ${formatCount(row.people)} 人`
+            ? `改了 ${formatCount(row.people)} 人的金额`
             : "金额没变"}
       </span>
     );
@@ -289,12 +289,12 @@ function WakeBody({
       )}
       {inTimeline && row.notified > 0 && (
         <p className="text-xs text-ink-3 tabular-nums">
-          微通知 {formatCount(row.notified)} 人
+          微通知发给 {formatCount(row.notified)} 人
         </p>
       )}
       {row.reveal?.map(({ label, rows }) => (
         <p key={label} className="text-xs text-ink-3 tabular-nums">
-          {label}公开到第 {formatCount(rows)} 项
+          {label}已公开前 {formatCount(rows)} 项
         </p>
       ))}
       {row.ends && <p className="text-sm text-ink-2">判定器结束了这个红包</p>}
@@ -327,7 +327,7 @@ function RecordBody({
       {row.kind === "judged" &&
         (row.input === undefined ? (
           // Another's, of a 封票 one (docs/judge-wake-design.md §5).
-          <p className="text-sm text-ink-3">封票，结束后才看得到</p>
+          <p className="text-sm text-ink-3">结束后才看得到</p>
         ) : (
           <p className="font-mono text-sm break-all whitespace-pre-wrap text-ink">
             {row.input}
@@ -395,14 +395,14 @@ function RecordRow({
         : row.kind === "judged"
           ? `第 ${row.attempt} 次 · `
           : wake && !inTimeline
-            ? `到点执行 · 第 ${wake.n} 次 · `
+            ? `定时更新 · 第 ${wake.n} 次 · `
             : ""}
       <span title={fullTime(at)}>{clockSeconds(at)}</span>
       {wake && at - due >= WAKE_LATE_MS && (
         <>
           {" · "}
           <span title={fullTime(due)} className="whitespace-nowrap">
-            定在 {clockLabel(due, at)}
+            原定 {clockLabel(due, at)}
           </span>
         </>
       )}
@@ -415,7 +415,7 @@ function RecordRow({
           <span className="grid size-5 shrink-0 place-items-center text-ink-3">
             <AlarmClock aria-hidden="true" className="size-4" />
           </span>
-          到点执行 · 第 {row.n} 次
+          定时更新 · 第 {row.n} 次
         </span>
       ) : onOpen && row.kind !== "wake" ? (
         <button
@@ -788,7 +788,7 @@ function ContentList({
         >
           {stats.data?.pages[0]?.sealed ? (
             <EmptyNote
-              title="封票，结束后才看得到"
+              title="结束后才看得到"
               text="红包结束前，红包站不给你看大家提交了什么。"
             />
           ) : rows.length === 0 ? (
@@ -908,7 +908,7 @@ export function JudgeRecordsView({
               title="判定记录"
               description={
                 activity.judgeSealed
-                  ? "每一次提交和判定器的判定，只有你看得到。这个红包封票：别人提交了什么、判定器怎么回复，结束后才看得到。"
+                  ? "每一次提交和判定器的判定，只有你看得到。别人提交了什么、判定器怎么回复，结束后才看得到。"
                   : "每一次提交和判定器的判定，只有你看得到。"
               }
             />
