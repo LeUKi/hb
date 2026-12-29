@@ -776,7 +776,7 @@ test.describe("判定器微通知", () => {
     const heard = await dialog.evaluateHandle((element) => {
       const names: string[] = [];
       element.addEventListener("animationstart", (event) =>
-        names.push(event.animationName),
+        names.push((event as AnimationEvent).animationName),
       );
       return names;
     });
