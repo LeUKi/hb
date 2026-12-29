@@ -510,7 +510,7 @@ function PageRisk({
         <RiskWords
           titleId={titleId}
           title="打开附带网页？"
-          what={`${site} 不是红包站的网页${author ? `，是 @${author} 附带的` : ""}。它能看到你的 IP 和浏览器信息。`}
+          what={`${site} 不是红包站的网页${author ? `，是 @${author} 附带的` : ""}。它能看到你的 IP 和浏览器信息；你登录了的话，还能认出你是哪个 LINUX DO 用户。`}
         >
           <Button onClick={onHide}>收起</Button>
           <Button variant="primary" onClick={onOpen}>

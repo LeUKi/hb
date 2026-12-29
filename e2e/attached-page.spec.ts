@@ -1023,7 +1023,7 @@ test.describe("附带网页", () => {
     // Not a dialog over the 红包 window: it stays usable beside it.
     await expect(page.getByRole("dialog")).toHaveCount(0);
     await expect(ask).toContainText(
-      "puzzle.example.com 不是红包站的网页，是 @xiaoman 附带的。它能看到你的 IP 和浏览器信息。不要在里面付款、转账或做任何交易；发现违规推广，请联系站长 @lafish。",
+      "puzzle.example.com 不是红包站的网页，是 @xiaoman 附带的。它能看到你的 IP 和浏览器信息；你登录了的话，还能认出你是哪个 LINUX DO 用户。不要在里面付款、转账或做任何交易；发现违规推广，请联系站长 @lafish。",
     );
     await expect(ask).toContainText("确认后，这个网站下次直接打开。");
     await expect(ask.getByRole("link", { name: "@lafish" })).toHaveAttribute(
