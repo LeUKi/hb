@@ -622,7 +622,16 @@
         {
           "wake": true,
           "expect": {
-            "end": false
+            "end": false,
+            "people": {
+              "小明": {
+                "notify": true,
+                "last": true
+              },
+              "小李": {
+                "last": false
+              }
+            }
           }
         },
         {

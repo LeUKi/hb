@@ -521,7 +521,7 @@ export function advanceLedger(scenario, submission, reading, at) {
  * when written; everyone settled once it ended the 红包 or nothing is left
  * unclaimed, or else the next one waiting. `others` (wakeOthersProblem) and
  * `reveal` (revealRows) were checked. What moved, as advanceLedger says it,
- * each with `notify`.
+ * each with `notify` and `last`.
  */
 export function advanceWake(scenario, reading, at) {
   scenario.wakes += 1;
@@ -539,7 +539,8 @@ export function advanceWake(scenario, reading, at) {
     })),
     scenario.hongbao.maxEach,
   );
-  const moves = reading.others.map(({ id, add, message, notify }, index) => {
+  const moves = reading.others.map((other, index) => {
+    const { id, add, message, notify, last } = other;
     const { before, after } = moved.moves[index];
     const person = people[index];
     person.pending = after;
@@ -552,6 +553,7 @@ export function advanceWake(scenario, reading, at) {
       add,
       ...(message !== undefined ? { message } : {}),
       notify,
+      last,
     };
   });
   const ended = reading.end ? "judge" : moved.unclaimed === 0 ? "empty" : null;

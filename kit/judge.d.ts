@@ -639,6 +639,8 @@ export interface WakeOther {
   message?: string;
   /** true：把 message 用微通知私信发给他，用掉他给这个红包预留的 1 条；没有预留的不发 */
   notify?: boolean;
+  /** true：以后不再通知他了（比如他出局了），他给这个红包预留的、没用上的会恢复可用 */
+  last?: boolean;
 }
 
 /** wake() 返回的，都可以不写。 */
@@ -891,7 +893,11 @@ export interface WakeExpect {
   reveal?: Record<string, number>;
   /** 按名字：这些人这次以后的样子，message 是这次写给他的话（没写给他写 ""） */
   people?: {
-    [name: string]: TestPart & { message?: string; notify?: boolean };
+    [name: string]: TestPart & {
+      message?: string;
+      notify?: boolean;
+      last?: boolean;
+    };
   };
 }
 

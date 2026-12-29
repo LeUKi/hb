@@ -58,7 +58,7 @@ const OTHER_KEYS = ["id", "add", "settle", "state", "view", "param", "message"];
 const SETUP_KEYS = new Set(["state", "view"]);
 const SETUP_KEYS_V5 = new Set([...SETUP_KEYS, "wakeAt", "notices", "reveal"]);
 const WAKE_KEYS = new Set([...SETUP_KEYS_V5, "others", "end"]);
-const WAKE_OTHER_KEYS = ["id", "add", "message", "notify"];
+const WAKE_OTHER_KEYS = ["id", "add", "message", "notify", "last"];
 
 /**
  * 链接参数 (hb's docs/liebian-design.md §1): what a 红包 link carries after
@@ -516,8 +516,9 @@ export function readSetup(raw, protocol = LEDGER_PROTOCOL) {
 
 /**
  * wake()'s `others` (docs/judge-wake-design.md §1): each `{ id, add,
- * message, notify }`, or `{ error }`. Whether each is one of the `players`
- * it was given is the ledger's to say (ledger.mjs wakeOthersProblem).
+ * message, notify, last }`, or `{ error }`. Whether each is one of the
+ * `players` it was given is the ledger's to say (ledger.mjs
+ * wakeOthersProblem).
  */
 function readWakeOthers(raw) {
   if (raw === undefined) return { value: [] };
@@ -554,14 +555,16 @@ function readWakeOthers(raw) {
       if ("error" in read) return read;
       message = read.value;
     }
-    if (item.notify !== undefined && typeof item.notify !== "boolean")
-      return { error: `${where}的 notify 要是 true 或 false` };
+    for (const key of ["notify", "last"])
+      if (item[key] !== undefined && typeof item[key] !== "boolean")
+        return { error: `${where}的 ${key} 要是 true 或 false` };
     const notify = item.notify === true;
     if (notify && message === undefined)
       return {
         error: `${where}写了 notify: true，就要写 message：通知里发的是它`,
       };
-    value.push({ id: item.id, add: add.value, message, notify });
+    const last = item.last === true;
+    value.push({ id: item.id, add: add.value, message, notify, last });
   }
   return { value };
 }

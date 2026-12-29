@@ -1555,7 +1555,9 @@ describe("tests.json: 到点执行", () => {
       return {
         id: one.id,
         add: won ? 100 : 0,
-        ...(won ? { message: `第 ${round} 轮中了`, notify: true } : {}),
+        ...(won
+          ? { message: `第 ${round} 轮中了`, notify: true }
+          : { last: true }),
       };
     });
     if (round === 2) return { others, end: true };
@@ -1642,8 +1644,13 @@ describe("tests.json: 到点执行", () => {
             wakeAt: TWENTY,
             notices: 1,
             people: {
-              小明: { pending: 100, message: "第 1 轮中了", notify: true },
-              小红: { pending: 0, message: "", notify: false },
+              小明: {
+                pending: 100,
+                message: "第 1 轮中了",
+                notify: true,
+                last: false,
+              },
+              小红: { pending: 0, message: "", notify: false, last: true },
             },
           }),
           submits("小红", "中", { pending: 0 }),
@@ -1680,7 +1687,7 @@ describe("tests.json: 到点执行", () => {
           message: "第 1 轮中了",
           notify: true,
         },
-        小红: { pending: 0, settled: null },
+        小红: { pending: 0, settled: null, last: true },
       },
     });
   });
@@ -1758,8 +1765,8 @@ describe("tests.json: 到点执行", () => {
           wakeAt: null,
           notices: 2,
           people: {
-            小明: { pending: 50, message: "中了", notify: false },
-            小红: { notify: true },
+            小明: { pending: 50, message: "中了", notify: false, last: true },
+            小红: { notify: true, last: false },
             小刚: {},
           },
         }),
@@ -1775,7 +1782,9 @@ describe("tests.json: 到点执行", () => {
         "“小明”的待结算应该是 50，实际是 100",
         "给“小明”的话应该是“中了”，实际是“第 1 轮中了”",
         "不应该给“小明”发微通知，实际写了 notify: true",
+        "以后应该不再通知“小明”，实际没写 last: true",
         "应该给“小红”发微通知，实际没写 notify: true",
+        "以后还应该通知“小红”，实际写了 last: true",
         "“小刚”没有在这个红包里玩过",
       ].join("；")}`,
     );

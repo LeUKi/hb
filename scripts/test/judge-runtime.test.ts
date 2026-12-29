@@ -1004,7 +1004,13 @@ describe("wake() (docs/judge-wake-design.md)", () => {
         state: { round: 2 },
         view: null,
         others: [
-          { id: 7, add: -50, message: " 第 1 题：\n你出局了 ", notify: true },
+          {
+            id: 7,
+            add: -50,
+            message: " 第 1 题：\n你出局了 ",
+            notify: true,
+            last: true,
+          },
           { id: 8, message: " " },
         ],
         wakeAt: 1_800_000_000_000,
@@ -1017,8 +1023,14 @@ describe("wake() (docs/judge-wake-design.md)", () => {
       state: { keep: false, value: { round: 2 } },
       view: { keep: false, value: null },
       others: [
-        { id: 7, add: -50, message: "第 1 题： 你出局了", notify: true },
-        { id: 8, add: 0, message: undefined, notify: false },
+        {
+          id: 7,
+          add: -50,
+          message: "第 1 题： 你出局了",
+          notify: true,
+          last: true,
+        },
+        { id: 8, add: 0, message: undefined, notify: false, last: false },
       ],
       wakeAt: 1_800_000_000_000,
       notices: 3,
@@ -1054,7 +1066,7 @@ describe("wake() (docs/judge-wake-design.md)", () => {
       [{ others: [{ id: 7 }, { id: 7 }] }, "others 里 7 写了两次"],
       [
         { others: [{ id: 7, settle: true, state: 1 }] },
-        "others 第 1 项只能有 id、add、message、notify，多了 settle、state",
+        "others 第 1 项只能有 id、add、message、notify、last，多了 settle、state",
       ],
       [{ others: [{ id: 7, add: 0.5 }] }, "others 第 1 项的 add 要是整数"],
       [
@@ -1062,6 +1074,7 @@ describe("wake() (docs/judge-wake-design.md)", () => {
         "others 第 1 项的 message 超过 200 个字",
       ],
       [{ others: [{ id: 7, notify: 1 }] }, "notify 要是 true 或 false"],
+      [{ others: [{ id: 7, last: 0 }] }, "last 要是 true 或 false"],
       [{ others: [{ id: 7, notify: true }] }, "就要写 message"],
       [{ others: [{ id: 7, notify: true, message: "  " }] }, "就要写 message"],
       [{ wakeAt: "明天" }, "wake 的 wakeAt 要是整数"],
@@ -1254,7 +1267,7 @@ describe("wake() (docs/judge-wake-design.md)", () => {
           // Taken before given, in the order written: 0 is the least, and
           // no more than what is unclaimed.
           others: [
-            { id: 2, add: -900, message: "出局", notify: true },
+            { id: 2, add: -900, message: "出局", notify: true, last: true },
             { id: 1, add: 5000 },
           ],
           wakeAt: openedAt,
@@ -1302,8 +1315,16 @@ describe("wake() (docs/judge-wake-design.md)", () => {
             add: -900,
             message: "出局",
             notify: true,
+            last: true,
           },
-          { id: 1, before: 200, after: 1000, add: 5000, notify: false },
+          {
+            id: 1,
+            before: 200,
+            after: 1000,
+            add: 5000,
+            notify: false,
+            last: false,
+          },
         ],
         settled: [
           { id: 2, username: "bb", amount: 0 },

@@ -3112,6 +3112,8 @@ export const judgeWakeMoves = sqliteTable(
     message: text("message"),
     /** To be told by 微通知, if they have one set aside for it (§4). */
     notify: integer("notify", { mode: "boolean" }).notNull().default(false),
+    /** The last they are told, unless notified again: the rest set aside go back. */
+    last: integer("last", { mode: "boolean" }).notNull().default(false),
     /** The wake's ran_at. */
     createdAt: integer("created_at").notNull(),
   },

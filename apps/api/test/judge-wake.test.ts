@@ -1450,7 +1450,7 @@ describe("加注 beside it (§2.7)", () => {
 describe("the records (§3)", () => {
   it("has them in the 时间线, one person's record and 我的提交, each in its place", async () => {
     const id = await open({
-      wake: `return { others: [{ id: id(0), add: 5, message: "加给你", notify: true }, { id: id(1), message: "看着" }], wakeAt: now + 60000 };`,
+      wake: `return { others: [{ id: id(0), add: 5, message: "加给你", notify: true }, { id: id(1), message: "看着", last: true }], wakeAt: now + 60000 };`,
     });
     const [first, second] = [await actor(), await actor()];
     await send(id, first, "add 10");
@@ -1537,6 +1537,11 @@ describe("the records (§3)", () => {
       at: expect.any(String),
       message: "看着",
     });
+    const { wakes: records } = await judgeRecords(bindings, id, author.id);
+    expect(records?.[0]?.answer.others).toEqual([
+      { id: Number(first.externalId), add: 5, message: "加给你", notify: true },
+      { id: Number(second.externalId), message: "看着", last: true },
+    ]);
   });
 
   it("gives each in their own part what a 到点执行 last told them, until they submit again", async () => {

@@ -149,6 +149,12 @@ const SPOKEN_FOR = `(EXISTS(SELECT 1 FROM notifications n
       AND m.user_id=?1 AND m.notify=1
       AND NOT EXISTS(SELECT 1 FROM notifications n WHERE n.dedupe_key=?3||':'||?1||':'||m.n)))`;
 
+/** A 判定器 said it was the last this one hears of (`last`), and has not told them since. */
+export const toldLast = (activity: string, user: string) =>
+  `EXISTS(SELECT 1 FROM judge_wake_moves l WHERE l.activity_id=${activity} AND l.user_id=${user} AND l.last=1
+    AND NOT EXISTS(SELECT 1 FROM judge_wake_moves t
+      WHERE t.activity_id=l.activity_id AND t.user_id=l.user_id AND t.n>l.n AND t.notify=1))`;
+
 /**
  * How many kept for `?3` are there at its next time: they last until then,
  * and what is said before (SPOKEN_FOR) leaves them, going by the soonest to
@@ -1200,7 +1206,8 @@ export async function sweepPermits(env: ApiBindings, now: number) {
     ).bind(now),
     // What a 判定器 says at its times (docs/judge-wake-design.md §4): kept
     // until the last of it is written (notified_at) and out. Paused or
-    // stopped, or with no time left to come, it says nothing more.
+    // stopped, or with no time left to come, it says nothing more; nor to
+    // one settled, or told so.
     // `+`: by each one's keys, not every queued notice for each permit.
     env.DB.prepare(
       `UPDATE mini_permits SET reserved_for='any',notice_id=NULL,updated_at=?1 WHERE id IN (
@@ -1210,6 +1217,7 @@ export async function sweepPermits(env: ApiBindings, now: number) {
           AND (a.id IS NULL OR a.deleted_at IS NOT NULL OR a.ended_at IS NOT NULL
             OR EXISTS(SELECT 1 FROM code_judge_people j
               WHERE j.activity_id=a.id AND j.user_id=p.user_id AND j.settled_at IS NOT NULL)
+            OR ${toldLast("a.id", "p.user_id")}
             OR EXISTS(SELECT 1 FROM activity_code c WHERE c.activity_id=a.id
               AND (c.paused_at IS NOT NULL OR c.stopped_at IS NOT NULL
                 OR (EXISTS(SELECT 1 FROM judge_wakes w WHERE w.activity_id=a.id)

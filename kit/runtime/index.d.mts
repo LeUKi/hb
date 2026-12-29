@@ -305,7 +305,13 @@ export type WakeReading = {
   state: StateChange;
   view: ViewChange;
   /** Each among the players it was given, by wakeOthersProblem. */
-  others: { id: number; add: number; message?: string; notify: boolean }[];
+  others: {
+    id: number;
+    add: number;
+    message?: string;
+    notify: boolean;
+    last: boolean;
+  }[];
   end: boolean;
   unknown: string[];
 } & WakingReading;
@@ -841,6 +847,7 @@ export type WakeMoves = {
     add: number;
     message?: string;
     notify: boolean;
+    last: boolean;
   }[];
   settled: LedgerMoves["settled"];
   ended: LedgerMoves["ended"];

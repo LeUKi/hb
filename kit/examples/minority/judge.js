@@ -398,6 +398,8 @@ export function wake({ state, params, hongbao, players, now }, tools) {
       add: (safe.has(id) ? prize : 0) + (done && heirs.has(id) ? final : 0),
       message: message + counts,
       notify: true,
+      // 出局了就不再叫他，他多预留的微通知不用等到红包结束。
+      ...(!done && lives <= 0 ? { last: true } : {}),
     };
   });
   return {

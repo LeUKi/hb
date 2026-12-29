@@ -1,0 +1,1 @@
+ALTER TABLE `judge_wake_moves` ADD `last` integer DEFAULT false NOT NULL;

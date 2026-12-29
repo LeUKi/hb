@@ -20,7 +20,7 @@ export function setup(params, hongbao, tools) {
 export function wake({ state, params, now, hongbao, players }, tools) {
   return {
     state, view,                        // 写了就整个换掉，同 judge()
-    others: [{ id, add, message, notify: true }], // 每人最多一项，最多 500 项
+    others: [{ id, add, message, notify: true, last: true }], // 每人最多一项，最多 500 项
     wakeAt: next,                       // 下一次；不写或 null 就没有下一次
     notices: 3,                         // 以后新来的人要预留几条；不写不变
     reveal: { rounds: 2 },              // 结束后公开的表格，现在公开前几行（7.1）
@@ -32,7 +32,7 @@ export function wake({ state, params, now, hongbao, players }, tools) {
 - 类型以 `kit/judge.d.ts` 为准（`Setup`、`Wake`、`WakeInput`、`WakeAnswer`、`WakeOther`）。
 - `now` 是真正开始跑的时间，不是定的时间。
 - `players`：判定过、还没结算的人，按第一次被判定的先后。已经结算的不在里面（写给他们算出错）。
-- `others` 里一项只有 `id`、`add`、`message`（最多 200 个字）、`notify`。第一版不能写 `settle`、`state`、`view`、`param`：每个人自己的状态由他下一次提交或 `judge()` 改。`notify: true` 必须有 `message`。
+- `others` 里一项只有 `id`、`add`、`message`（最多 200 个字）、`notify`、`last`（以后不再通知他，见第 4 节）。第一版不能写 `settle`、`state`、`view`、`param`：每个人自己的状态由他下一次提交或 `judge()` 改。`notify: true` 必须有 `message`。
 - `tools` 和 `judge()` 的一样，没有 `userRandom`；`Math.random()`、`tools.random` 来自这个红包的种子和第几次（`seeds.mjs` 的 `wakeSeed`），能重放。`setup()` 现在也拿得到 `tools`（同样没有 `userRandom`）。
 - `wake()` 不能联网：同时导出 `wake` 和 `network` 的代码，`judge()` 照样能联网，`wake()` 里 `fetch` 用不了。`meta.sealed` 和 `network` 不能一起写。
 - 沙箱：一次最多 200 ms CPU、等 3 秒；算一次沙箱使用。返回值最大 1 MB，`state`、`view` 的上限不变。
@@ -115,7 +115,7 @@ export function wake({ state, params, now, hongbao, players }, tools) {
 - **发**：`wake()` 写完以后，给 `notify` 的人里手上还有这个红包预留的条数的，各写一行；没有的不写，不走邮件，不动用别的条数（`takePermit` 换用整个池子里最快到期的那条照旧，只是不退到 `any`）。键是 `judge:<红包>:<用户>:<n>`。同一个人还没发过的旧行标成 `skipped`，已经在问的不动。名单打乱顺序。写完记 `judge_wakes.notified_at`；没记上的由定时任务补。
 - 文字：“@红包作者 的红包：”加 `message`，超过 200 个字截断加“…”。下面单独一行是红包的网址，不算在 200 个字里，也不截断：社区里点不了，给人复制用。**半角的 `( ) [ ]` 换成全角，所有通知都这样**：社区会把它们当成公式。
 - 速度：`SENDING_MS` 从 10 分钟改成 30 秒，从开始发邮件算起（微通知在前面，先发完），没轮到的邮件按间隔一封排一封地放回队列；`max_concurrency` 还是 1。
-- 放回：红包结束、暂停、停用，或者再没有下一次到点，或者他结算了，而且没有还在排队的通知，15 分钟一次的扫描放回；“取消预留”照旧能用。
+- 放回：红包结束、暂停、停用，或者再没有下一次到点，或者他结算了、判定器说了不再通知他（`last: true`，记在 `judge_wake_moves.last`，之后又写 `notify` 就不算），而且没有还在排队的通知，15 分钟一次的扫描放回；“取消预留”照旧能用。
 - 小程序“增加微通知”页多一种用途：`?page=notice&for=judge&hb=<红包 id>&n=<他全部可用的 + 还差的>`。还差几条由红包站按 `activity_code.notices` 重新算，不看 `n`。
 - “打开应用”只能打开小程序首页（社区会丢掉 `?hb=`）：`/mini/extras?place=home` 最上面给他加“刚通知你的红包”，按钮去红包页。最近一天通知过、还没结束的，最多 3 个。
 

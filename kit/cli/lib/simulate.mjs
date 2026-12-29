@@ -203,6 +203,12 @@ export function openNotices() {
       if (has > 0) left.set(id, has - 1);
       return has > 0;
     },
+    /** All of theirs good for anything again: how many. */
+    free(id) {
+      const freed = left.get(id) ?? 0;
+      left.set(id, 0);
+      return freed;
+    },
   };
 }
 
@@ -258,14 +264,17 @@ export function printWake(print, ran, { at, scenario, notices, before }) {
       `  ${move.username}：${moveText(move, settled?.amount)}${told}`,
       "    ",
     );
-    if (!move.notify) continue;
-    say(
-      print,
-      notices.use(move.id)
-        ? `  微通知给${move.username}（还剩 ${notices.left(move.id)} 条）：${move.message}`
-        : `  ${move.username}没有预留的微通知，不发，只在红包页上看得到：${move.message}`,
-      "    ",
-    );
+    if (move.notify)
+      say(
+        print,
+        notices.use(move.id)
+          ? `  微通知给${move.username}（还剩 ${notices.left(move.id)} 条）：${move.message}`
+          : `  ${move.username}没有预留的微通知，不发，只在红包页上看得到：${move.message}`,
+        "    ",
+      );
+    const freed = move.last ? notices.free(move.id) : 0;
+    if (freed)
+      print(`  以后不再通知${move.username}，他没用上的 ${freed} 条恢复可用`);
   }
   printEnded(print, ledger);
   printWaiting(print, scenario, before);

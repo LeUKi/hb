@@ -182,7 +182,7 @@ export async function wakesOf(
         reveal: string | null;
         ends: number;
       }>(),
-    env.DB.prepare(`SELECT m.n, u.external_id AS externalId, m.add_minor AS added, m.message, m.notify
+    env.DB.prepare(`SELECT m.n, u.external_id AS externalId, m.add_minor AS added, m.message, m.notify, m.last
       FROM judge_wake_moves m JOIN users u ON u.id = m.user_id WHERE m.activity_id = ? ORDER BY m.n, m.position`)
       .bind(activityId)
       .all<{
@@ -191,6 +191,7 @@ export async function wakesOf(
         added: number;
         message: string | null;
         notify: number;
+        last: number;
       }>(),
   ]);
   const others = new Map<number, WakeOther[]>();
@@ -202,6 +203,7 @@ export async function wakesOf(
         ...(move.added !== 0 ? { add: inSteps(move.added) } : {}),
         ...(move.message !== null ? { message: move.message } : {}),
         ...(move.notify === 1 ? { notify: true } : {}),
+        ...(move.last === 1 ? { last: true } : {}),
       },
     ]);
   return Promise.all(
@@ -419,6 +421,7 @@ async function wakeStatements(
       moved.moves[index]?.after ?? 0,
       message,
       Number(other.notify && message !== null),
+      Number(other.last),
     ];
   });
   const ended = reading.end ? "judge" : moved.unclaimed === 0 ? "empty" : null;
@@ -465,9 +468,9 @@ async function wakeStatements(
     ...(moves.length > 0
       ? [
           env.DB.prepare(`INSERT INTO judge_wake_moves
-            (activity_id, n, position, user_id, add_minor, before_minor, after_minor, message, notify, created_at)
+            (activity_id, n, position, user_id, add_minor, before_minor, after_minor, message, notify, last, created_at)
             SELECT ?1, ?2, key, json_extract(value, '$[0]'), json_extract(value, '$[1]'), json_extract(value, '$[2]'),
-              json_extract(value, '$[3]'), json_extract(value, '$[4]'), json_extract(value, '$[5]'), ?3
+              json_extract(value, '$[3]'), json_extract(value, '$[4]'), json_extract(value, '$[5]'), json_extract(value, '$[6]'), ?3
             FROM json_each(?4)`).bind(
             activityId,
             wake.n,

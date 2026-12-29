@@ -82,8 +82,8 @@ ${approachLines}
 - 钱怎么算：先加减这次提交的人，再按顺序加减 others 里的人，然后结算说了要结算的人。待结算扣到 0 为止（结算前一分钱都不发）；加的不超过 hongbao.unclaimed，超出的部分加不上；扣掉的钱回到奖池。结算每人只有一次，金额是他那时的待结算，是 0 就不发，他也不能再提交。hongbao.unclaimed 变成 0 的那一刻红包马上结束；红包结束时（奖池占满、到截止时间、代码 end、发红包的人提前结束），还没结算的人由红包站一起结算，然后未发放的部分照提前结束的规则退回。玩的人只看得到自己的待结算，名单只列已经结算的人；想要比分榜，用公开数据和动态自己做。
 - 结算过的人和领取范围以外的人走不到代码（红包作者自己也能玩，结算时不付款，钱留在奖池）。平台不限提交次数，要限次数就按 user.attempts 自己拒绝，并在 message 里说清楚；规则里该结束的时候（机会用完、牌打完）写 settle: true。平台的尝试间隔代码改不了，代码可以更严（在 player.state 里记上次的时间）。轮到某人却不动，等下一个人提交时，代码按 now 判断超时、替他处理；要到了时间自己跑，用下面的 wake。
 - 开放时的样子（可选）：导出 setup(params, hongbao, tools)，开放时跑一次，返回 { state, view }，是最开始的共用 state 和公开数据；hongbao 是 { title, total, count, minEach, openedAt, endsAt }（count、minEach 是上面的兼容值）。里面的 Math.random() 来自开放时封存的种子，结束后能核对；出错红包就开放不了。
-- 到点执行（可选，分回合、到点揭晓的玩法）：导出 wake({ state, params, now, hongbao, players }, tools)，到了定好的时间网站跑一次，没有人提交也跑。时间由 setup 或上一次 wake 返回的 wakeAt（毫秒）定，不写就没有下一次；最早 1 分钟后，最晚截止前 1 分钟。players 是判定过、还没结算的人，每人 { id, username, pending, state }，state 是他的 player.state。返回 { state, view, others, wakeAt, notices, reveal, end }，都可以不写；others 每项 { id, add, message, notify }，只能写 players 里的人，最多 ${LIMITS.wakeOthers} 项，message 最多 ${LIMITS.wakeMessageCharacters} 个字。CPU 最多 200 毫秒，不能联网；改不了各人的 player.state、player.view，也不能只给一个人结算，要结束就写 end。抛错、返回不对，红包马上暂停领取，恢复不了，所以每种情况都写测试。
-- 微通知：wake 的 others 里写 notify: true，就把 message 用社区私信发给他，用掉他给这个红包预留的 1 条。setup、wake 返回的 notices（0–${LIMITS.notices}）是新来的人要先预留几条，条数不够的人参加不了：还会通知他几次就写几条，不能再加入了写 0。私信前面有“@红包作者 的红包：”，整条最多 200 个字，多的从后面截掉，message 留在 170 个字左右；下面网站会另起一行写上红包的网址，不用自己写。先写他怎么样了（“你选对了，得小奖 0.50。”），再写几点以前要做什么（“第 2 回合 10月25日 21:00 前选：……”），最后写这回合的结果。
+- 到点执行（可选，分回合、到点揭晓的玩法）：导出 wake({ state, params, now, hongbao, players }, tools)，到了定好的时间网站跑一次，没有人提交也跑。时间由 setup 或上一次 wake 返回的 wakeAt（毫秒）定，不写就没有下一次；最早 1 分钟后，最晚截止前 1 分钟。players 是判定过、还没结算的人，每人 { id, username, pending, state }，state 是他的 player.state。返回 { state, view, others, wakeAt, notices, reveal, end }，都可以不写；others 每项 { id, add, message, notify, last }，只能写 players 里的人，最多 ${LIMITS.wakeOthers} 项，message 最多 ${LIMITS.wakeMessageCharacters} 个字。CPU 最多 200 毫秒，不能联网；改不了各人的 player.state、player.view，也不能只给一个人结算，要结束就写 end。抛错、返回不对，红包马上暂停领取，恢复不了，所以每种情况都写测试。
+- 微通知：wake 的 others 里写 notify: true，就把 message 用社区私信发给他，用掉他给这个红包预留的 1 条；以后不再通知他了（比如他出局了）就写 last: true，他没用上的会恢复可用。setup、wake 返回的 notices（0–${LIMITS.notices}）是新来的人要先预留几条，条数不够的人参加不了：还会通知他几次就写几条，不能再加入了写 0。私信前面有“@红包作者 的红包：”，整条最多 200 个字，多的从后面截掉，message 留在 170 个字左右；下面网站会另起一行写上红包的网址，不用自己写。先写他怎么样了（“你选对了，得小奖 0.50。”），再写几点以前要做什么（“第 2 回合 10月25日 21:00 前选：……”），最后写这回合的结果。
 - 逐回合公开：setup、wake 返回 reveal: { rounds: 2 }，revealAtEnd 的表格或列表 rounds 现在就公开前 2 行，只能越来越多。每回合的题目（text 列）、背景故事（textarea 列）、揭晓时间（time 列）写在一张表里，一回合一行，别抄进 view；附带网页从 hb.ready() 的 hongbao.params.rounds 读，只有前几行时 hongbao.partialParams 里有它的 key。
 - 封票：meta 里写 sealed: true，红包结束以前，红包站不给红包作者看大家提交了什么；这时不能联网，meta.page 要写死网址，谁选了什么也别写进 view 和 announce。
 - 怎么拼成一局分回合、能跨天的玩法（照开发包的 examples/minority 改，细节在 AGENTS.md 的“回合制、能跨天的玩法”）：揭晓就是下一回合的开始，只有一个时间；没揭晓的选择只放他的 player.state，连同是第几回合，view 里只写他选了没有；两次揭晓至少隔 10 分钟（几百条私信要发好几分钟），最后一次到截止留 1 小时，一局最好 7 天以内，用 check 拦住；now 比定的晚很多就先给大家补几分钟再揭晓，下一次不早于 now 加 10 分钟；平分向下取整，零头归最终奖；一样多、没人来、一起出局都要想好；view.data 最大 16 KB，一个人写成一小段文字，名字和头像让网页用 hb.people() 拿，最多收 500 人。网页想更热闹，可以连自己的后端（一个 Cloudflare Worker，每个红包一个 Durable Object），但没揭晓的选择绝不发给它，输赢和钱只认判定器。
@@ -999,11 +999,11 @@ export function judge(submission, tools) {
             },
             {
               name: "others",
-              note: `这里每项是 { id, add, message, notify }，只能写 players 里的人，最多 ${LIMITS.wakeOthers} 项，message 最多 ${LIMITS.wakeMessageCharacters} 个字。人可能更多的，在 judge 里数着人数，满了不收新人`,
+              note: `这里每项是 { id, add, message, notify, last }，只能写 players 里的人，最多 ${LIMITS.wakeOthers} 项，message 最多 ${LIMITS.wakeMessageCharacters} 个字。人可能更多的，在 judge 里数着人数，满了不收新人`,
             },
             {
-              name: "notify、notices",
-              note: `微通知：notify: true 把 message 用社区私信发给他，用掉他给这个红包预留的 1 条。notices（0–${LIMITS.notices}）是新来的人要先预留几条，setup 和 wake 都能写。第一次提交时网站弹窗问他，条数不够就参加不了，能少就少`,
+              name: "notify、last、notices",
+              note: `微通知：notify: true 把 message 用社区私信发给他，用掉他给这个红包预留的 1 条。last: true 是以后不再通知他了（比如他出局了），他没用上的会恢复可用。notices（0–${LIMITS.notices}）是新来的人要先预留几条，setup 和 wake 都能写。第一次提交时网站弹窗问他，条数不够就参加不了，能少就少`,
             },
             {
               name: "reveal",
@@ -1020,8 +1020,8 @@ export function judge(submission, tools) {
                   测试上写 <Code>setup: true</Code> 从刚开放开始，或者和 state
                   一起写之前定下的 <Code>wakeAt</Code>、<Code>reveal</Code>
                   。到点执行是一步 <Code>{"{ wake: true, expect }"}</Code>
-                  ：expect 能写 state、view、end、people（多一个
-                  notify），还有这次以后的 wakeAt、notices 和
+                  ：expect 能写 state、view、end、people（多 notify 和
+                  last），还有这次以后的 wakeAt、notices 和
                   reveal（一共公开了几行）
                 </>
               ),

@@ -679,6 +679,10 @@
               "notify": {
                 "description": "有没有用微通知把这句话发给他（others 里的 notify: true）",
                 "type": "boolean"
+              },
+              "last": {
+                "description": "以后是不是不再通知他了（others 里的 last: true）",
+                "type": "boolean"
               }
             },
             "allOf": [

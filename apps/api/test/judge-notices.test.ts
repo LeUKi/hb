@@ -237,7 +237,12 @@ async function joined(id: string, people: Actor[]) {
   );
 }
 
-type Said = { to: Actor; message: string | null; notify?: boolean };
+type Said = {
+  to: Actor;
+  message: string | null;
+  notify?: boolean;
+  last?: boolean;
+};
 
 /** The nth wake of a 红包, run `ago` ms ago, and what it said to whom. */
 async function wake(id: string, n: number, said: Said[], ago = 0) {
@@ -251,11 +256,20 @@ async function wake(id: string, n: number, said: Said[], ago = 0) {
          SELECT COALESCE(MAX(sequence)+1,0) FROM code_judgments WHERE activity_id=?2)
        WHERE activity_id=?2 AND n=?3`,
     ).bind(ran, id, n),
-    ...said.map(({ to, message, notify = true }, position) =>
+    ...said.map(({ to, message, notify = true, last = false }, position) =>
       env.DB.prepare(
-        `INSERT INTO judge_wake_moves (activity_id,n,position,user_id,add_minor,before_minor,after_minor,message,notify,created_at)
-         VALUES (?,?,?,?,0,0,0,?,?,?)`,
-      ).bind(id, n, position, to.id, message, Number(notify), ran),
+        `INSERT INTO judge_wake_moves (activity_id,n,position,user_id,add_minor,before_minor,after_minor,message,notify,last,created_at)
+         VALUES (?,?,?,?,0,0,0,?,?,?,?)`,
+      ).bind(
+        id,
+        n,
+        position,
+        to.id,
+        message,
+        Number(notify),
+        Number(last),
+        ran,
+      ),
     ),
   ]);
 }
@@ -1026,10 +1040,10 @@ describe("微通知 to practise with, on Stage", () => {
   });
 });
 
-describe("微通知 kept for a 判定器", () => {
-  /** A time the sweep acts at: every 15 minutes. */
-  const sweepAt = () => Math.ceil((Date.now() + 120_000) / 900_000) * 900_000;
+/** A time the sweep acts at: every 15 minutes. */
+const sweepAt = () => Math.ceil((Date.now() + 120_000) / 900_000) * 900_000;
 
+describe("微通知 kept for a 判定器", () => {
   it("are looked at by each one's own keys, however many notices the site has queued", async () => {
     const id = await open(1);
     const person = await actor();
@@ -1312,6 +1326,37 @@ describe("someone judged here with none left set aside", () => {
       free: 1,
       fit: 0,
     });
+  });
+
+  it("asks nothing of whoever was told it was the last, and gives back what is left of theirs, until it tells them again", async () => {
+    const id = await open(3);
+    const label = `judge:${id}`;
+    const [out, playing] = [await actor(), await actor()];
+    await joined(id, [out, playing]);
+    for (const person of [out, playing]) await fill(person.id, label, 3);
+    await wake(id, 1, [
+      { to: out, message: "你出局了", last: true },
+      { to: playing, message: "下一回合" },
+    ]);
+    await next(id, 2);
+    // Still to be told of it.
+    await sweepPermits(bindings, sweepAt());
+    expect(await kept(out.id)).toEqual({ [label]: 3 });
+    await sendWakeNotices(bindings, id, 1);
+    for (const row of await rowsOf(id)) await run(row.id);
+    await sweepPermits(bindings, sweepAt());
+    expect(await kept(out.id)).toEqual({ any: 2 });
+    expect(await kept(playing.id)).toEqual({ [label]: 2 });
+    // Not told of the next time, nor asked to set one aside for it.
+    expect(await view(id, out)).toEqual({ judgeNotices: null });
+    expect(await view(id, playing)).toHaveProperty("next");
+    expect((await put(id, out, { reserved: 1 })).status).toBe(409);
+    const revived = await open(3);
+    await joined(revived, [out]);
+    await wake(revived, 1, [{ to: out, message: "你出局了", last: true }]);
+    await wake(revived, 2, [{ to: out, message: "你复活了" }]);
+    await next(revived, 3);
+    expect(await view(revived, out)).toHaveProperty("next");
   });
 
   it("gives back what is set aside once nothing more is to be told: paused, or its last time over", async () => {

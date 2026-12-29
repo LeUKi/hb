@@ -666,6 +666,13 @@
       "when": 1798467615096,
       "tag": "0099_judge_wakes",
       "breakpoints": true
+    },
+    {
+      "idx": 100,
+      "version": "6",
+      "when": 1798517017994,
+      "tag": "0100_judge_wake_last",
+      "breakpoints": true
     }
   ]
 }

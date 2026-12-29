@@ -2434,6 +2434,33 @@ export const wake = ({ players }) => ({
     expect(none.lines).toContain(
       "  小明没有预留的微通知，不发，只在红包页上看得到：醒了",
     );
+    // Out at the first of two: what is left of theirs is good for anything.
+    const out = await run(simulateCommand, {
+      dir: kit({
+        "judge.js": `export function setup(_params, { openedAt }) {
+  return { wakeAt: openedAt + 60_000, notices: 3 };
+}
+export const judge = () => ({});
+export const wake = ({ players, now, state }) => ({
+  others: state ? [] : players.map(({ id }) => ({ id, message: "你出局了", notify: true, last: true })),
+  ...(state ? {} : { state: 1, wakeAt: now + 60_000 }),
+});`,
+        "simulate.json": {
+          submissions: [{ who: "小明", input: "a" }],
+          hongbao: { openedAt: TEST_DEFAULTS.now },
+        },
+      }),
+    });
+    expect(
+      out.lines.filter(
+        (line) => line.includes("微通知") || line.includes("恢复"),
+      ),
+    ).toEqual(
+      expect.arrayContaining([
+        "  微通知给小明（还剩 2 条）：你出局了",
+        "  以后不再通知小明，他没用上的 2 条恢复可用",
+      ]),
+    );
     const unheard = await run(simulateCommand, {
       dir: kit({
         "judge.js": `export function setup(_params, { openedAt }) {

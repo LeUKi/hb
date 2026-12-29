@@ -540,7 +540,7 @@ export function wake({ state: { round }, now, hongbao, players }, tools) {
 
 - 到了定好的时间网站跑一次，没有人提交也跑。时间由 `setup()` 或上一次 `wake()` 返回的 `wakeAt`（毫秒）定，`judge()` 里不能定；同时只有一次等着，不写就没有下一次，一个红包最多跑 500 次。离现在不到 1 分钟的，1 分钟后跑；晚于截止前 1 分钟的，截止前 1 分钟跑；离截止已经不到 2 分钟的不跑了。写了 `wakeAt` 就要导出 `wake`，不然测试不通过。
 - 收到 `{ state, params, now, hongbao, players }`：`state`、`params`、`hongbao` 同 `submission` 的；`players` 是判定过、还没结算的人，按第一次被判定的先后，每人 `{ id, username, pending, state }`，`state` 是他的 `player.state`。`now` 是真正开始跑的时间，网站停过机时比定的晚。
-- 返回 `{ state, view, others, wakeAt, notices, reveal, end }`，都可以不写。`state`、`view`、`end` 同 `judge()` 的；`others` 每项 `{ id, add, message, notify }`，只能写 `players` 里的人，每人最多一项，一次最多 500 项，`message` 最多 200 个字。
+- 返回 `{ state, view, others, wakeAt, notices, reveal, end }`，都可以不写。`state`、`view`、`end` 同 `judge()` 的；`others` 每项 `{ id, add, message, notify, last }`，只能写 `players` 里的人，每人最多一项，一次最多 500 项，`message` 最多 200 个字。
 - `wake()` 改不了每个人的 `player.state` 和 `player.view`，也不能只给一个人结算：到了该结束的时候写 `end: true`，所有人一起结算。
 - `tools` 同 `judge()` 的，只是没有 `userRandom`（`setup()` 也拿得到）；随机数来自封存的种子，能重放。`wake()` 里不能联网。
 - 到点以后才来的提交，网站先跑完 `wake()` 再判定，代码不用自己比时间；还没跑完的，请他稍后再交。
@@ -549,6 +549,7 @@ export function wake({ state: { round }, now, hongbao, players }, tools) {
 **微通知：`notices` 和 `notify`**
 
 - `others` 里写 `notify: true`（要有 `message`），就把这句话用社区私信发给他，用掉他给这个红包预留的 1 条；没有预留的不发，也不发邮件。发没发，他在红包页上都看得到这句话。
+- 以后不会再通知他了（比如他出局了，红包还没结束），在他那项里写 `last: true`：他给这个红包预留的、没用上的，一刻钟内恢复可用，不用等到红包结束。可以和 `notify: true` 一起写，这一条照样发。
 - 私信是“@红包作者 的红包：”加上这句话，整条最多 200 个字，多的从后面截掉，所以先写他怎么样了，再写几点以前要做什么，见“微通知要几条”；下面网站会另起一行写上红包的网址，不算在这 200 个字里，自己不用写。私信里的网址点不了，他点私信里的“打开应用”或者复制网址回来。
 - `notices`（0–20）是新来的人要先预留几条：开放时 `setup()` 定，`wake()` 能改以后新来的人的，不写不变。
 - **条数不够就参加不了**：第一次提交时网站弹窗问他预留，不够的要先去小程序增加，没有“直接参加”。真要叫他回来才用，能少就少。
@@ -1471,7 +1472,7 @@ export async function judge(submission, tools) {
 - `state`（这次判定以后的共用状态，整份比，键的顺序不算）或 `stateIncludes`（只比写了的键，数组整个比），只能写一个。
 - `view`（这次判定以后的公开数据，整份比，没有写 `null`）或 `viewIncludes`（只比写了的键），只能写一个；`announce`（这次的动态，逐字比，没有写 `""`）；`end`（这次以后红包结束了没有：`end` 结束的，或者奖池占满了）。
 - 以前的 `asked`、`note` 没有了：代码给的写 `add`，加上以后的待结算写 `pending`。
-- 到点执行的一步：`state` 或 `stateIncludes`、`view` 或 `viewIncludes`、`end`、`people`（多一个 `notify`：有没有用微通知发给他），还有 `wakeAt`（下一次真正会跑的时间，没有写 `null`）、`notices`（以后新来的人要预留几条）和 `reveal`（这次以后一共公开了几行，`{ "rounds": 2 }`，只比写了的）。
+- 到点执行的一步：`state` 或 `stateIncludes`、`view` 或 `viewIncludes`、`end`、`people`（多两个，`notify`：有没有用微通知发给他；`last`：以后是不是不再通知他了），还有 `wakeAt`（下一次真正会跑的时间，没有写 `null`）、`notices`（以后新来的人要预留几条）和 `reveal`（这次以后一共公开了几行，`{ "rounds": 2 }`，只比写了的）。
 - 代码返回协议以外的字段也算不通过。
 
 测试不通过时，`npm test` 会写出 `实际：{ … }`，字段和 `expect` 一一对应，照着改。

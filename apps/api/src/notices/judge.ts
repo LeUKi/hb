@@ -21,6 +21,7 @@ import {
   reservePermits,
   setAside,
   setAsideForNext,
+  toldLast,
   tooFarForNew,
 } from "./mini";
 
@@ -110,8 +111,9 @@ export const judgedHere = async (
 /**
  * Until when a 微通知 has to last to tell someone judged here of its next
  * time; null when it will tell them nothing more: settled, no time to come
- * (paused or stopped, none will), or its 判定器 tells nobody. What a newcomer
- * is asked for may be 0 by now, so having been told before counts too.
+ * (paused or stopped, none will), or its 判定器 tells nobody, or not them any
+ * more (toldLast). What a newcomer is asked for may be 0 by now, so having
+ * been told before counts too.
  */
 export async function nextTold(
   env: ApiBindings,
@@ -124,7 +126,8 @@ export async function nextTold(
      WHERE w.activity_id=?1 AND w.ran_at IS NULL AND w.failure IS NULL AND p.user_id=?2 AND p.settled_at IS NULL
        AND c.paused_at IS NULL AND c.stopped_at IS NULL
        AND (c.notices>0
-         OR EXISTS(SELECT 1 FROM judge_wake_moves m WHERE m.activity_id=?1 AND m.user_id=?2 AND m.notify=1))`,
+         OR EXISTS(SELECT 1 FROM judge_wake_moves m WHERE m.activity_id=?1 AND m.user_id=?2 AND m.notify=1))
+       AND NOT ${toldLast("?1", "?2")}`,
   )
     .bind(activityId, userId)
     .first<{ at: number }>();

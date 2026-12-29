@@ -519,8 +519,9 @@ function peopleProblem(people, more = []) {
     if (extra) return extra;
     if (part.message !== undefined && typeof part.message !== "string")
       return `${where}的 message 要是字符串`;
-    if (part.notify !== undefined && typeof part.notify !== "boolean")
-      return `${where}的 notify 要是 true 或 false`;
+    for (const key of ["notify", "last"])
+      if (part[key] !== undefined && typeof part[key] !== "boolean")
+        return `${where}的 ${key} 要是 true 或 false`;
     const problem = partProblem(part, `${where}的 `);
     if (problem) return problem;
   }
@@ -563,7 +564,8 @@ function wakeExpectProblem(expect) {
       : revealProblem(expect.reveal, "expect.reveal");
   if (reveal) return reveal;
   return (
-    peopleProblem(expect.people, ["notify"]) ?? sharedExpectProblem(expect)
+    peopleProblem(expect.people, ["notify", "last"]) ??
+    sharedExpectProblem(expect)
   );
 }
 
@@ -1360,6 +1362,12 @@ function peopleDifferences(expected = {}, people) {
           ? `应该给“${name}”发微通知，实际没写 notify: true`
           : `不应该给“${name}”发微通知，实际写了 notify: true`,
       );
+    if (wanted.last !== undefined && wanted.last !== (part.last === true))
+      found.push(
+        wanted.last
+          ? `以后应该不再通知“${name}”，实际没写 last: true`
+          : `以后还应该通知“${name}”，实际写了 last: true`,
+      );
   }
   return found;
 }
@@ -1529,9 +1537,10 @@ function peopleOf(scenario, others) {
       view: person.view,
       param: person.param,
     };
-  for (const { username, message, notify } of others) {
+  for (const { username, message, notify, last } of others) {
     if (message !== undefined) people[username].message = message;
     if (notify) people[username].notify = true;
+    if (last) people[username].last = true;
   }
   return people;
 }
@@ -1623,7 +1632,8 @@ function wakeOutcome(step, ran, scenario) {
         ? {
             people: Object.fromEntries(
               [...touched].map((name) => {
-                const { pending, settled, message, notify } = people[name];
+                const { pending, settled, message, notify, last } =
+                  people[name];
                 return [
                   name,
                   {
@@ -1631,6 +1641,7 @@ function wakeOutcome(step, ran, scenario) {
                     settled,
                     ...(message !== undefined ? { message } : {}),
                     ...(notify ? { notify } : {}),
+                    ...(last ? { last } : {}),
                   },
                 ];
               }),
