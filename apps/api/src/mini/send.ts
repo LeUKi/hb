@@ -57,7 +57,7 @@ import {
 } from "../runtime/controls";
 import { activityObject, creationObject } from "../runtime/objects";
 
-const NOT_OPEN = "红包站暂时没有开放发 LDC 红包。";
+const NOT_OPEN = "暂时不能发红包。";
 
 // ── 从哪发 ────────────────────────────────────────────────────────────
 
@@ -408,7 +408,7 @@ const onSite: MiniSendOptions["more"] = {
     {
       icon: "code",
       title: "代码判定",
-      text: "谁领多少，代码说了算",
+      text: "由判定器决定谁领多少",
       to: "/new?mode=code",
     },
   ],

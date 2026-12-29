@@ -104,7 +104,7 @@ export const NOTICE_SWITCHES: {
     id: "hongbao_stopped",
     group: "send",
     title: "红包被站长停用",
-    hint: "站长停用了你的红包，剩下的退回了🐟额。",
+    hint: "站长停用了你的红包。🐟额红包剩下的会退回你的🐟额。",
   },
   {
     id: "points_hongbao_ended",
@@ -146,7 +146,7 @@ export const NOTICE_SWITCHES: {
     id: "points_breaker",
     group: "points",
     title: "接口连不上",
-    hint: "你添加的积分的接口连续没有回复，积分分发暂停了。一次故障只提醒一次。",
+    hint: "你添加的积分的接口连续 5 次没有回复，积分发放暂停了。一次故障只提醒一次。",
   },
 ];
 

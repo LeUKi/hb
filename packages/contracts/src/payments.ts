@@ -42,7 +42,7 @@ export const moneySchema = z
     const [whole, decimal = ""] = value.split(".");
     const cents = BigInt(whole ?? "0") * 100n + BigInt(decimal.padEnd(2, "0"));
     return cents > 0n && cents <= BigInt(Number.MAX_SAFE_INTEGER);
-  }, "金额须大于零且不超过安全整数范围");
+  }, "金额要大于 0，也不能太大");
 export function amountToMinor(value: string): number {
   const parsed = moneySchema.parse(value);
   const [whole, decimal = ""] = parsed.split(".");

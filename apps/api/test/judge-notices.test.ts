@@ -1205,7 +1205,7 @@ describe("someone judged here with none left set aside", () => {
     expect(await addPage(person, `for=judge&id=${id}`)).toMatchObject({
       status: "可用 1 条",
       missing: 0,
-      enough: "够了，回红包站点“预留 1 条”。",
+      enough: "够了，回红包页点“预留 1 条”。",
     });
     // Pressed twice at once: one more all the same.
     const [first] = await Promise.all([
@@ -1352,7 +1352,7 @@ describe("someone judged here with none left set aside", () => {
     await fill(person.id, "any", 1);
     expect(
       JSON.stringify(await addPage(person, `for=judge&id=${id}`)),
-    ).toContain("够了，回红包站点“预留 1 条”。");
+    ).toContain("够了，回红包页点“预留 1 条”。");
     await fill(person.id, `judge:${id}`, 1);
     expect(
       JSON.stringify(await addPage(person, `for=judge&id=${id}`)),

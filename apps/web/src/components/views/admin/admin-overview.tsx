@@ -218,7 +218,7 @@ function remindersOf({ reminders }: Overview): Matter[] {
     reminders.conversionsRefused > 0 && {
       key: "conversions",
       title: `${formatCount(reminders.conversionsRefused)} 笔奖励没能转入🐟额`,
-      note: "最近 7 天里被 Credit 拒绝的，已经按发放失败结束。",
+      note: "最近 7 天里被 Credit 站拒绝的，已经按发放失败结束。",
       icon: Undo2,
       to: "/admin/payments" as const,
       search: { anomaly: "conversion_refused" },

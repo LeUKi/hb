@@ -126,9 +126,9 @@ export function quotaNote(resumeAt?: string) {
 export function paymentAttemptOutcome(outcome: string) {
   const labels: Record<string, string> = {
     started: "进行中",
-    succeeded: "已收到有效响应",
-    rejected: "请求未通过",
-    unknown: "结果尚未明确",
+    succeeded: "成功",
+    rejected: "没通过",
+    unknown: "结果不明",
   };
   return labels[outcome] ?? "等待核对";
 }
@@ -143,13 +143,13 @@ export function paymentReason(
 ) {
   if (!reason) return null;
   const labels: Record<string, string> = {
-    unknown: "付款结果尚未明确，正在核对原订单。",
+    unknown: "付款结果不明，正在核对原订单。",
     funds: "LDC 商户余额不足，奖励暂未发放，系统将自动重试。",
     quota:
       "今日在 Credit 站的发放额度已用完，系统将于明天 0 点后自动继续发放。",
     credentials:
       "商户的 Client ID 或密钥未通过检查，发放已暂停，等待红包作者更新。",
-    conflict: "订单信息冲突，需要检查原订单。",
+    conflict: "订单信息对不上，要核对原订单。",
     query_unavailable: "暂时查不到订单状态，系统会继续核对。",
     query_delayed: "订单查询有延迟，系统会继续核对。",
     checking_not_found: "暂时没查到这笔订单，系统会继续核对。",
@@ -355,9 +355,7 @@ export function convertedPayment(payment: Pick<MerchantPayment, "conversion">) {
 }
 
 export function paymentNextAction(action: MerchantPaymentDetail["nextAction"]) {
-  return { query: "核对原订单", send: "等待按计划发送", none: "无待执行操作" }[
-    action
-  ];
+  return { query: "核对原订单", send: "等待发送", none: "暂时没有" }[action];
 }
 
 export function paymentOrderEvidence(

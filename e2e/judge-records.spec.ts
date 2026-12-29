@@ -479,7 +479,7 @@ test.describe("判定记录", () => {
     await expect(rows.nth(0)).toContainText("判定器给 0.80，按上限发 0.50");
     await expect(rows.nth(0)).toContainText("回复：猜对了");
     await expect(rows.nth(0)).toContainText("动态：小红猜中了");
-    await expect(rows.nth(1)).toContainText("出错 · 抛错");
+    await expect(rows.nth(1)).toContainText("出错 · 代码报错");
     await expect(rows.nth(1)).toContainText("炸了");
     await expect(rows.nth(2)).toContainText("没领到");
     await page.getByRole("button", { name: "出错", exact: true }).click();
@@ -542,7 +542,7 @@ test.describe("判定记录", () => {
     await expect(rows.nth(1)).toContainText("微通知发给 1 人");
     await expect(rows.nth(1)).toContainText("回合已公开前 3 项");
     await expect(rows.nth(1)).toContainText("原定");
-    await expect(rows.nth(2)).toContainText("出错 · 抛错");
+    await expect(rows.nth(2)).toContainText("出错 · 代码报错");
     await expect(rows.nth(2)).toContainText("rounds is not iterable");
     await expect(rows.nth(2)).toContainText("红包暂停了领取");
     await expect(rows.nth(2)).not.toContainText("微通知");

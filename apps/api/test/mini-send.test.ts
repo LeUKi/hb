@@ -375,7 +375,7 @@ describe("while 网站管理 has it off", () => {
     const user = await sender();
     const out = form();
     expect((await send(user, out)).body.state).toBe("opened");
-    const refusal = refusing("REAL_LDC_NOT_ENABLED", "暂时不能开放新红包");
+    const refusal = refusing("REAL_LDC_NOT_ENABLED", "这类红包暂时不能开放");
     const waits = form();
     expect((await send(user, waits, refusal)).body.state).toBe("draft");
     const { body: draft } = await send(user, form(), refusal);

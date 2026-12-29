@@ -302,7 +302,7 @@ function TooLate({ hop }: { hop: Hop }) {
   return (
     <MagicLayout
       route="still"
-      title="这次打开已经过时"
+      title="没有自动打开"
       text={`${whatOf(hop)}，是 ${ago}在社区小程序里点的。`}
       note={`${broughtBy(hop) ?? ""}超过 10 分钟就不再自动打开。还要的话点“仍然打开”，或者回社区再点一次。`}
       actions={

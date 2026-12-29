@@ -92,14 +92,20 @@ export function useActivityOpening(userId: string, csrfToken: string) {
           activity.config.rewardType === "ldc" &&
           current.config.merchantId !== activity.config.merchantId)
       )
-        throw new Error("红包已修改，请检查配置后重新开放。");
+        throw new Error(
+          "这个红包刚在别处改过。草稿已保存，请刷新页面，看过再开放。",
+        );
       if (current.openedAt) {
         if (current.version !== activity.version + 1)
-          throw new Error("红包已修改，请检查配置后重新开放。");
+          throw new Error(
+            "这个红包刚在别处改过。草稿已保存，请刷新页面，看过再开放。",
+          );
         return current;
       }
       if (current.version !== activity.version)
-        throw new Error("红包已修改，请检查配置后重新开放。");
+        throw new Error(
+          "这个红包刚在别处改过。草稿已保存，请刷新页面，看过再开放。",
+        );
       return current;
     };
     async function remember(opened: ManagedActivity) {

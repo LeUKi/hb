@@ -187,7 +187,7 @@ const options = (): MiniSendOptions => ({
       {
         icon: "code",
         title: "代码判定",
-        text: "谁领多少，代码说了算",
+        text: "由判定器决定谁领多少",
         to: "/new?mode=code",
       },
     ],
@@ -310,7 +310,7 @@ export function sendRequest(
   if (variant === "checking") result.state = variant;
   if (variant === "draft" || variant === "lostopen") {
     result.state = "draft";
-    result.reason = "暂时不能开放新红包，草稿已保存。";
+    result.reason = "这类红包暂时不能开放，草稿已保存。";
   }
   asked = 0;
   sent.set(result.id, result);

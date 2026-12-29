@@ -70,7 +70,7 @@ export function coverTags(activity: HongbaoActivity) {
             ? [
                 {
                   text: "联网",
-                  hint: `判定时会请求这些地址：${activity.judge.network.join("、")}。判定结果取决于对方的回答，开放后对方的回答可能变化，本站无法核对。`,
+                  hint: `判定时，判定器会访问这些网址：${activity.judge.network.join("、")}。判定结果取决于这些网站的回复；红包开放后它们的回复也可能变，本站没法核对。`,
                 },
               ]
             : []),

@@ -151,7 +151,7 @@ const quietLineOf: Partial<Record<SettingsGroup, string>> = {
 const codeHolds: Partial<Record<CodeOffer, string>> = {
   checking: "正在确认代码判定红包能不能发，请稍等。",
   closed: "代码判定红包暂时关闭，请换一个玩法。",
-  unknown: "没有确认到代码判定红包能不能发。刷新页面再试，或者换一个玩法。",
+  unknown: "没查到现在能不能发代码判定红包。刷新页面再试，或者换一个玩法。",
 };
 
 /**

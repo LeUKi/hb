@@ -77,7 +77,7 @@ function Topup({ user, id }: { user: SessionUser; id: string }) {
       setError(
         failureText(
           failure,
-          "网络或服务出了问题，还没打开 Credit 站。再按一次去 Credit 站确认，还是这一笔，不会重复付款。",
+          "网络或服务出了问题，还没打开 Credit 站。再点一次“去 Credit 站确认”，还是这一笔，不会重复付款。",
         ),
       );
     }
@@ -127,7 +127,7 @@ function Topup({ user, id }: { user: SessionUser; id: string }) {
                   : mismatch
                     ? "Credit 站的回复和这笔转入对不上，站长会核对。先不要再付一次。"
                     : topup.status === "unpaid"
-                      ? `没有查到这笔转入。在 Credit 站付过的，点重新查询${canAgain ? "；没付过的，重新转入一笔就行" : ""}。`
+                      ? `没有查到这笔转入。在 Credit 站付过的，点“重新查询”${canAgain ? "；没付过的，重新转入一笔就行" : ""}。`
                       : query.isFetching
                         ? "正在向 Credit 站确认…"
                         : "等你在 Credit 站确认。"}

@@ -22,7 +22,7 @@ import { useKeptOnceRequest } from "./transfer";
 
 /** No answer, or 500 and up: whether it went is not known. */
 const returnUnsureText =
-  "没有收到结果，这笔可能已经退回给对方了。再按一次退回会告诉你结果，不会重复退。";
+  "没有收到结果，这笔可能已经退回给对方了。再点一次“退回”就知道结果，不会重复退。";
 
 /**
  * 退回 (docs/balance-design.md §16): a 转账 one received, back to the one

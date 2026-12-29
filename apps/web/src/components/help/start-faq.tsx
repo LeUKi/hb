@@ -136,7 +136,7 @@ export const startFaq: HelpChapter[] = [
             <p>
               <Code>npm test</Code> 跑测试，<Code>npm run check</Code>{" "}
               照网站的规则查一遍，<Code>npm run simulate</Code>{" "}
-              让几个人依次来领。带附带网页的运行 <Code>npm run page</Code>
+              让几个人依次来领。有附带网页的运行 <Code>npm run page</Code>
               ，在本地的模拟器里看宽屏、手机和多人三种布局。
             </p>
             <p>
@@ -153,7 +153,7 @@ export const startFaq: HelpChapter[] = [
         a: (
           <>
             <p>
-              在判定器广场按<HelpLink to="/judges/new">“自己写一个”</HelpLink>
+              在判定器广场点<HelpLink to="/judges/new">“自己写一个”</HelpLink>
               ，起个名字，贴上 judge.js 和
               tests.json，点“部署并跑测试”。测试全过以后，在它的判定器页点“用它发红包”，或者发红包时在第
               2 步从判定器广场的“我的”里挑它。
@@ -172,7 +172,7 @@ export const startFaq: HelpChapter[] = [
         a: (
           <>
             <p>
-              默认开放时只公布代码的指纹，红包结束后公开代码，谁都能核对没有换过。在判定器页点“编辑”，“代码公开”可以改成“一直公开”，改了就改不回来。tests.json
+              开放时默认只公布代码的指纹，红包结束后公开代码，谁都能核对没有换过。在判定器页点“编辑”，“代码公开”可以改成“一直公开”，改了就改不回来。tests.json
               不公开。
             </p>
             <p>

@@ -131,7 +131,7 @@ const REFUSED: Record<string, string> = {
     "你在社区里关掉了这个小程序的通知，重新打开后才能增加。",
   NOTIFICATION_PERMISSION_DENIED: NOT_THIS_VERSION,
   PERMISSION_DENIED: NOT_THIS_VERSION,
-  USER_ACTIVATION_REQUIRED: "社区没有收到这次点击，请再按一次。",
+  USER_ACTIVATION_REQUIRED: "社区没有收到这次点击，请再点一次。",
 };
 
 /**

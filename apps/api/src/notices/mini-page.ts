@@ -137,8 +137,7 @@ export async function noticeAddOf(
   }
   if (what === "square") {
     const told = "红包广场有新红包时，社区会私信你，每个新红包用 1 条。";
-    if (!settings.kinds.square)
-      return none([told], "红包广场的通知现在没有开放。");
+    if (!settings.kinds.square) return none([told], "红包广场的通知暂时关闭。");
     const wanted = wantedOf(asked.n, MINI_SQUARE_MAX);
     const { reserved, free } = await stands("square");
     return page(
@@ -164,7 +163,7 @@ export async function noticeAddOf(
       if (activity.authorId === userId)
         return none([], "这是你自己发的红包，开放时不会通知你。");
       if (!settings.kinds.opening)
-        return none([told], "红包开放的通知现在没有开放。");
+        return none([told], "红包开放的通知暂时关闭。");
       const until = activity.scheduledOpenAt + OPENING_ROOM_MS;
       const { reserved, free, fit } = await stands(
         `opening:${activity.id}`,
@@ -175,7 +174,7 @@ export async function noticeAddOf(
       if (tooFarForNew(until, now))
         return none(
           [told],
-          "离开放还有 30 天以上，今天增加的等不到那时候，过些天再来。",
+          "离开放还有 30 天以上，今天增加的到那时已经过期，过些天再来。",
         );
       return page(
         { kind: "opening", id: activity.id },
@@ -196,8 +195,7 @@ export async function noticeAddOf(
           ? `${name}不是限时开奖，不用等结果。`
           : `${name}已经开奖了。`,
       );
-    if (!settings.kinds.draw)
-      return none([told], "限时开奖的通知现在没有开放。");
+    if (!settings.kinds.draw) return none([told], "限时开奖的通知暂时关闭。");
     const standing = userId
       ? await drawStanding(env, activity.id, userId)
       : null;
@@ -211,7 +209,7 @@ export async function noticeAddOf(
     if (until === null)
       return none(
         [told],
-        "离开奖还有 30 天以上，今天增加的等不到那时候，过些天再来。",
+        "离开奖还有 30 天以上，今天增加的到那时已经过期，过些天再来。",
       );
     const { reserved, lasting, free, fit } = await stands(
       `draw:${activity.id}`,
@@ -232,7 +230,7 @@ export async function noticeAddOf(
       { kept: 0, usable: 0 },
       "",
       early
-        ? `你已有的 ${early} 条等不到最晚开奖时间就会过期，要再加 1 条。`
+        ? `你已有的 ${early} 条在最晚开奖时间前就会过期，要再加 1 条。`
         : "",
     );
   }
@@ -273,7 +271,7 @@ export async function noticeAddOf(
         { kept: reserved, usable: fit },
         reserved
           ? "预留好了，有新消息时会私信你。"
-          : "够了，回红包站点“预留 1 条”。",
+          : "够了，回红包页点“预留 1 条”。",
         free > fit ? "你可用的有几条在下次更新前就会过期，这次用不上。" : "",
       );
     }

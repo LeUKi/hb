@@ -4636,7 +4636,7 @@ test.describe("发红包 · 代码判定", () => {
     await openApp(page, "/judges?tab=mine");
     await expect(page.getByText("还没有判定器")).toBeVisible();
     await expect(
-      page.getByText("按右上的“自己写一个”，部署以后就在这里。"),
+      page.getByText("点右上的“自己写一个”，部署以后就在这里。"),
     ).toBeVisible();
     await openApp(page, `/judges/${GUESS_ID}`);
     await expect(
@@ -4994,7 +4994,7 @@ test.describe("附带网页 SDK（judge-page §3、§11.8）", () => {
     const dialog = allowDialog(page);
     await expect(dialog).toBeVisible();
     await expect(dialog).toContainText(
-      "game.example.com 会知道你的用户名、ID 和信任等级，并能替你提交输入；提交的内容和结果会出现在你的“我的记录”里，冷却和人机验证照旧。只对这个红包有效。",
+      "game.example.com 会知道你的用户名、ID 和信任等级，并能替你提交；提交的内容和结果会出现在你的“我的记录”里，提交间隔和人机验证照旧。只对这个红包有效。",
     );
     expect(state.submissions).toEqual([]);
     await dialog.getByRole("button", { name: "允许", exact: true }).click();

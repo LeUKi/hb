@@ -129,9 +129,9 @@ const filterOptions = (
 ];
 
 const failureKinds = {
-  threw: "抛错",
+  threw: "代码报错",
   timeout: "超时",
-  invalid: "返回不对",
+  invalid: "结果不合规定",
   memory: "内存超了",
 } as const;
 

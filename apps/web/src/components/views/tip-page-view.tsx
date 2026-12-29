@@ -286,7 +286,7 @@ export function TipReceiptView({ code, id }: { code: string; id: string }) {
           <PageSection title="这笔打赏">
             <InfoList
               items={[
-                { label: "付法", value: tipMethodName[receipt.method] },
+                { label: "付款方式", value: tipMethodName[receipt.method] },
                 // Its tipper and its card's owner read it; nobody else is
                 // told even that there is one.
                 ...(tip?.message && (mine || owns)

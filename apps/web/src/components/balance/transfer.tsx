@@ -314,9 +314,12 @@ export function useKeptOnceRequest<I extends { requestId: string }>(
 
 /** No answer, or 500 and up: whether it went is not known. */
 const transferUnsureText =
-  "没有收到结果，这笔可能已经转给对方了。再按一次确认转账会告诉你结果，不会重复转。";
+  "没有收到结果，这笔可能已经转给对方了。再点一次“确认转账”就知道结果，不会重复转。";
+/** The same on the form, whose button is 转账: 确认转账 comes after it. */
+const transferUnsureFormText =
+  "没有收到结果，这笔可能已经转给对方了。点“转账”再确认一次就知道结果，不会重复转。";
 const checkoutUnsureText =
-  "没有收到结果，这笔付款可能已经下单。再按一次去 Credit 站确认，会接着用这一笔，不会重复下单。";
+  "没有收到结果，这笔付款可能已经下单。再点一次“去 Credit 站确认”，会接着用这一笔，不会重复下单。";
 
 const creditBlockText = {
   WITHDRAW_DISABLED: "转出暂停中",
@@ -555,7 +558,13 @@ export function TransferDialog({
         </span>
       }
       text="收款人要来过本站。"
-      error={confirming ? null : ((checkout ? error : null) ?? unsureNote)}
+      error={
+        confirming
+          ? null
+          : checkout
+            ? (error ?? unsureNote)
+            : unsureNote && transferUnsureFormText
+      }
       actions={
         done ? (
           <>

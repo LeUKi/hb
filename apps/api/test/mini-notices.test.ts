@@ -541,7 +541,7 @@ describe("the page that adds 微通知", () => {
       ["for=opening&id=nothing", externalId, /^没有找到这个红包/],
       ["for=opening", externalId, /^没有找到这个红包/],
       [`for=opening&id=${await timed(3)}`, author ?? "", /你自己发的/],
-      [`for=opening&id=${await timed(31 * 24)}`, externalId, /等不到那时候/],
+      [`for=opening&id=${await timed(31 * 24)}`, externalId, /到那时已经过期/],
       [`for=draw&id=${opened}`, externalId, /不是限时开奖/],
       [`for=game&id=${opened}`, externalId, /^没有找到要通知的事/],
       ["for=", externalId, /^没有找到要通知的事/],
@@ -558,7 +558,7 @@ describe("the page that adds 微通知", () => {
     await settings(true, { off: ["opening", "square"] });
     for (const where of ["for=square", `for=opening&id=${later}`])
       expect((await page(where, externalId)).add).toMatchObject({
-        status: expect.stringMatching(/现在没有开放/),
+        status: expect.stringMatching(/暂时关闭/),
         ask: null,
       });
   });
@@ -614,7 +614,7 @@ describe("the page that adds 微通知", () => {
     expect(shown.add).toMatchObject({
       status: "还差 1 条",
       lines: expect.arrayContaining([
-        "你已有的 1 条等不到最晚开奖时间就会过期，要再加 1 条。",
+        "你已有的 1 条在最晚开奖时间前就会过期，要再加 1 条。",
       ]),
       missing: 1,
       ask: { for: { kind: "draw", id } },

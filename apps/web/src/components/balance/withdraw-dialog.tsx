@@ -19,7 +19,7 @@ import { useKeptOnceRequest } from "./transfer";
 
 /** No answer, or 500 and up: whether it went is not known. */
 const withdrawUnsureText =
-  "没有收到结果，这笔转出可能已经申请好了。再按一次转出会告诉你结果，不会重复转出。";
+  "没有收到结果，这笔转出可能已经申请好了。再点一次“转出”就知道结果，不会重复转出。";
 
 /**
  * 转出: how much leaves 🐟额, in 🐟 (docs/balance-design.md §5.1). What

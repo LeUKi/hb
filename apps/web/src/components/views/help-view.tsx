@@ -151,7 +151,7 @@ export function HelpView() {
         title="帮助"
         description={
           compact ? (
-            "点地址条打开输入框，以 / 开头输入命令。"
+            "点页面顶部的“/help”打开输入框，以 / 开头输入命令。"
           ) : (
             <span className="inline-flex flex-wrap items-center gap-1.5">
               随时按 <ShortcutKbd /> 打开输入框，按 <Kbd>/</Kbd> 直接输入命令。

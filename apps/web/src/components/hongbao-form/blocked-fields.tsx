@@ -85,8 +85,8 @@ export function BlockedFields({
       <Reveal show={named > 0}>
         <p className="text-xs text-warning">
           {draw
-            ? `“指定的人”里有 ${named} 人也在黑名单里，这些人不能报名。红包页上的报名范围仍然写着他们。`
-            : `“指定的人”里有 ${named} 人也在黑名单里，这些人不能领。红包页上的领取范围仍然写着他们。`}
+            ? `“指定的人”里有 ${named} 人也在黑名单里，这些人不能报名，但名字还留在红包页的报名范围里。`
+            : `“指定的人”里有 ${named} 人也在黑名单里，这些人不能领，但名字还留在红包页的领取范围里。`}
         </p>
       </Reveal>
       {opened && !over && by === "opened" && (

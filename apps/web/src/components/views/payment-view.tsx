@@ -512,7 +512,7 @@ function StateNoteBody({
       <Callout
         tone="warning"
         icon={Clock3}
-        title={reason ?? "付款结果尚未明确，正在核对原订单。"}
+        title={reason ?? "付款结果不明，正在核对原订单。"}
       >
         查清之前不会重新发送，不会重复付款
         {nextAt ? `；下次核对约在 ${nextAt}` : ""}。

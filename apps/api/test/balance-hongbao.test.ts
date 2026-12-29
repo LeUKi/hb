@@ -481,7 +481,7 @@ describe("🐟额红包 on Stage", () => {
         author.id,
         saved.version,
       ),
-    ).rejects.toThrow(/平台暂未开放/);
+    ).rejects.toThrow(/这类红包暂时不能开放/);
     const opened = await openActivity(
       stage,
       saved.id,

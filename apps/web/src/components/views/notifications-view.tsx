@@ -294,7 +294,7 @@ function Notifications({
         title="私信通知"
         description={
           view.mini
-            ? "和你有关的事，红包站会通过社区私信告诉你，私信不能回复。邮件转成的标题以【邮件】开头，从站长的账号发出；微通知的标题以【微应用】开头，社区直接发。"
+            ? "和你有关的事，红包站会通过社区私信告诉你，私信不能回复。用邮件发的，标题以【邮件】开头，从站长的账号发出；用微通知发的，标题以【微应用】开头，由社区直接发。"
             : "和你有关的事，红包站会通过社区私信告诉你。私信标题以【邮件】开头，从站长的账号发出，不能回复。"
         }
       />
@@ -339,8 +339,8 @@ function Notifications({
         ))}
       {view.availability !== "owner" && (
         <p className="px-1 text-sm text-ink-3">
-          红包上的“{watchWords.opening}”和红包广场上的“{watchWords.square}
-          ”在那两处设置，这里没有开关。
+          红包开放和红包广场的通知另外设置：在红包页点“{watchWords.opening}
+          ”，在红包广场点“{watchWords.square}”。
         </p>
       )}
       {(view.availability !== "owner" || view.recent.length > 0) && (

@@ -1857,14 +1857,14 @@ test.describe("判定器带的附带网页（judge-page §4、§11.9）", () => 
     );
   });
 
-  test("广场的卡上写带附带网页，判定器页参数下面一行地址，新标签页打开", async ({
+  test("广场的卡上写有附带网页，判定器页参数下面一行地址，新标签页打开", async ({
     page,
   }) => {
     await mockCarried(page, member);
     await openApp(page, "/judges");
     const card = page.getByRole("article").filter({ hasText: "猜数字" });
     await expect(
-      card.getByRole("button", { name: "带附带网页" }),
+      card.getByRole("button", { name: "有附带网页" }),
     ).toHaveAccessibleDescription(
       "用它发红包时，红包会带上这个判定器的附带网页。",
     );

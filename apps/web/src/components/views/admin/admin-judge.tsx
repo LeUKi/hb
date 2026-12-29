@@ -106,8 +106,8 @@ function others({ thisMonth }: AdminJudgeUsage) {
     [thisMonth.reruns, "重新跑测试", "次"],
     [thisMonth.fetches, "联网请求", "次"],
     [thisMonth.tries, "检查参数和试一试", "次"],
-    [thisMonth.fills, "填表试算", "次"],
-    [thisMonth.switches, "超时后换一处重新判定", "次"],
+    [thisMonth.fills, "填参数时自动检查", "次"],
+    [thisMonth.switches, "超时后换一处运行", "次"],
   ]
     .filter(([count]) => Number(count) > 0)
     .map(

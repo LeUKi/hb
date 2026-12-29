@@ -423,7 +423,7 @@ test.describe("网站管理", () => {
     ).toBeVisible();
     await expect(
       dialog.getByText(
-        /以他名义生成的通用链接还能用，要停就去“邀请”里停。要再开通，得由你按他的用户名重新邀请，通用链接不行。原因会显示给他。/,
+        /以对方名义生成的通用链接还能用，要停就去“邀请”里停。要再开通，得由你按用户名重新邀请，通用链接不行。原因会显示给对方。/,
       ),
     ).toBeVisible();
     const press = dialog.getByRole("button", { name: "取消 PLUS" });

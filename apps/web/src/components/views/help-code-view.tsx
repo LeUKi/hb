@@ -1301,7 +1301,7 @@ export function judge(submission, tools) {
         <Panel className="grid gap-1.5 px-4 py-3 text-sm text-ink-2">
           <p>
             每次判定 CPU 最多 50
-            毫秒。抛错、超时、返回不对都算出错：这次没有判定，什么都不加减，也不算被判定过一次；领的人看到“判定器出错了，这次没有判定，可以再提交一次。”，你在出错记录里看到原因。返回不对是指：add
+            毫秒。抛错、超时、返回不对都算出错：这次没有判定，什么都不加减，也不算被判定过一次；领的人看到“判定器出错了，这次没有判定，可以再提交一次。”，你在出错记录里看到原因（那里写成“代码报错”“超时”“结果不合规定”）。返回不对是指：add
             不是整数，settle 不是 true 或 false，ok 和 add 一起写，ok: true 不写
             amount，others 写了不能写的人，message 超过{" "}
             {JUDGE_LIMITS.messageCharacters} 个字，state 转不成

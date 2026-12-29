@@ -308,7 +308,9 @@ test.describe("🐟额", () => {
     const bubble = page.getByRole("dialog", { name: "🐟额 PLUS，还没开通" });
     await expect(bubble.getByText("你现在能")).toBeVisible();
     await expect(bubble.getByText("开通后多出")).toBeVisible();
-    await expect(bubble.getByText("要已开通的人邀请才能开通。")).toBeVisible();
+    await expect(
+      bubble.getByText("要由已经开通的人邀请才能开通。"),
+    ).toBeVisible();
     await expect(bubble.getByText("接入网站或程序")).toHaveCount(0);
     await expect(
       bubble.getByRole("button", { name: /邀请别人开通/ }),
@@ -346,7 +348,9 @@ test.describe("🐟额", () => {
         exact: true,
       }),
     ).toBeVisible();
-    await expect(bubble.getByText(/还没开通|要已开通的人邀请/)).toHaveCount(0);
+    await expect(bubble.getByText(/还没开通|要由已经开通的人邀请/)).toHaveCount(
+      0,
+    );
   });
 
   test("PLUS 被站长取消的人：原因写满 200 个字，手机上气泡不出屏幕，在里面滚到最后，方向键也行", async ({
@@ -1554,7 +1558,7 @@ test.describe("🐟额", () => {
     await dialog.getByLabel("备注").fill("多转了");
     await confirm.click();
     const unsure =
-      "没有收到结果，这笔可能已经退回给对方了。再按一次退回会告诉你结果，不会重复退。";
+      "没有收到结果，这笔可能已经退回给对方了。再点一次“退回”就知道结果，不会重复退。";
     await expect(dialog.getByText(unsure)).toBeVisible();
     // Closed and opened again, it is still the one to ask about.
     await dialog.getByRole("button", { name: "返回" }).click();
@@ -1883,7 +1887,9 @@ test.describe("🐟额", () => {
     await expect(
       page.getByText("本站暂停了付款，恢复后会自动继续发。").first(),
     ).toBeVisible({ timeout: 10_000 });
-    await expect(page.getByText(/平台今天的额度用完了/).first()).toBeVisible({
+    await expect(
+      page.getByText(/本站今天能发出的额度用完了/).first(),
+    ).toBeVisible({
       timeout: 10_000,
     });
     await expect(page.getByText("已发放", { exact: true }).first()).toBeVisible(
@@ -1957,7 +1963,7 @@ test.describe("🐟额", () => {
     await expect.poll(() => reads).toBeGreaterThan(before);
     await send.click();
     const unsure =
-      "没有收到结果，这笔转出可能已经申请好了。再按一次转出会告诉你结果，不会重复转出。";
+      "没有收到结果，这笔转出可能已经申请好了。再点一次“转出”就知道结果，不会重复转出。";
     await expect(dialog.getByText(unsure)).toBeVisible();
     await send.click();
     await expect.poll(() => asked.length).toBe(3);
@@ -2158,7 +2164,7 @@ test.describe("🐟额", () => {
     const again = confirm.getByRole("button", { name: "确认转账" });
     await again.click();
     const unsure =
-      "没有收到结果，这笔可能已经转给对方了。再按一次确认转账会告诉你结果，不会重复转。";
+      "没有收到结果，这笔可能已经转给对方了。再点一次“确认转账”就知道结果，不会重复转。";
     await expect(confirm.getByText(unsure)).toBeVisible();
     await expect(dialog.getByText("可用 0.34 🐟").first()).toBeAttached();
     await again.click();
@@ -2200,7 +2206,7 @@ test.describe("🐟额", () => {
     await amount.fill("10");
     await send.click();
     const unsure =
-      "没有收到结果，这笔转出可能已经申请好了。再按一次转出会告诉你结果，不会重复转出。";
+      "没有收到结果，这笔转出可能已经申请好了。再点一次“转出”就知道结果，不会重复转出。";
     await expect(dialog.getByText(unsure)).toBeVisible();
     await dialog.getByRole("button", { name: "返回" }).click();
     await expect(dialog).toBeHidden();
@@ -2240,7 +2246,7 @@ test.describe("🐟额", () => {
     await dialog.getByLabel("Credit 扣除").fill("100");
     await send.click();
     const unsure =
-      "没有收到结果，这笔转入可能已经下单。再按一次去 Credit 站确认，会接着用这一笔，不会重复下单。";
+      "没有收到结果，这笔转入可能已经下单。再点一次“去 Credit 站确认”，会接着用这一笔，不会重复下单。";
     await expect(dialog.getByText(unsure)).toBeVisible();
     await dialog.getByRole("button", { name: "返回" }).click();
     await expect(dialog).toBeHidden();
@@ -2329,7 +2335,7 @@ test.describe("🐟额", () => {
     });
     await confirm.getByRole("button", { name: "确认转账" }).click();
     const unsure =
-      "没有收到结果，这笔可能已经转给对方了。再按一次确认转账会告诉你结果，不会重复转。";
+      "没有收到结果，这笔可能已经转给对方了。再点一次“确认转账”就知道结果，不会重复转。";
     await expect(confirm.getByText(unsure)).toBeVisible();
     await confirm.getByRole("button", { name: "返回" }).click();
     await expect(confirm).toBeHidden();
@@ -2339,7 +2345,12 @@ test.describe("🐟额", () => {
     await expect(dialog.getByLabel("收款人")).toHaveValue("Friend");
     await expect(dialog.getByLabel("数量")).toHaveValue("12");
     await expect(dialog.getByLabel("备注")).toHaveValue("午饭钱");
-    await expect(dialog.getByText(unsure)).toBeVisible();
+    // The form's own button is 转账: 确认转账 comes after it.
+    await expect(
+      dialog.getByText(
+        "没有收到结果，这笔可能已经转给对方了。点“转账”再确认一次就知道结果，不会重复转。",
+      ),
+    ).toBeVisible();
     await dialog.getByRole("button", { name: "转账", exact: true }).click();
     await confirm.getByRole("button", { name: "确认转账" }).click();
     await expect(dialog.getByText("已转给 @Friend 12.00 🐟。")).toBeVisible();
@@ -2409,7 +2420,7 @@ test.describe("🐟额", () => {
     const send = dialog.getByRole("button", { name: "去 Credit 站确认" });
     await send.click();
     const unsure =
-      "没有收到结果，这笔付款可能已经下单。再按一次去 Credit 站确认，会接着用这一笔，不会重复下单。";
+      "没有收到结果，这笔付款可能已经下单。再点一次“去 Credit 站确认”，会接着用这一笔，不会重复下单。";
     await expect(dialog.getByText(unsure)).toBeVisible();
     await dialog.getByRole("button", { name: "返回" }).click();
     await expect(dialog).toBeHidden();
@@ -2706,7 +2717,7 @@ test.describe("🐟额", () => {
     await openApp(page, `/balance/${topupId}`);
     await expect(
       page.getByText(
-        "没有查到这笔转入。在 Credit 站付过的，点重新查询；没付过的，重新转入一笔就行。",
+        "没有查到这笔转入。在 Credit 站付过的，点“重新查询”；没付过的，重新转入一笔就行。",
       ),
     ).toBeVisible();
     let answer = () => {};
