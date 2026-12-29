@@ -195,16 +195,25 @@ test("a sent row's last line says what matters most", () => {
   const now = new Date(2026, 11, 26, 20, 0).getTime();
   const at = iso(new Date(2026, 11, 28, 21, 23).getTime());
   const opened = iso(new Date(2026, 11, 26, 9, 5).getTime());
-  const note = (extra: Partial<ActivitySummary>, over?: ActivityEndReason) =>
-    sentNote(
-      over
-        ? sentRecordOf(
-            ended(over, 5 * hour, { openedAt: opened, ...extra }),
-            author,
-          )
-        : open({ openedAt: opened, deadlineAt: at, ...extra }),
-      now,
-    );
+  const note = (extra: Partial<ActivitySummary>, over?: ActivityEndReason) => {
+    // Whether its deadline is over goes by the clock: it says `now` too, or
+    // this fails from the 28th on.
+    const clock = Date.now;
+    Date.now = () => now;
+    try {
+      return sentNote(
+        over
+          ? sentRecordOf(
+              ended(over, 5 * hour, { openedAt: opened, ...extra }),
+              author,
+            )
+          : open({ openedAt: opened, deadlineAt: at, ...extra }),
+        now,
+      );
+    } finally {
+      Date.now = clock;
+    }
+  };
   expect(note({}).text).toBe("09:05 开放 · 截止 12月28日 21:23");
   expect(note({ openPayments: 3 })).toMatchObject({
     lead: "3 笔付款卡住了",
