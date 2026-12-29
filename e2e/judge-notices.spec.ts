@@ -435,7 +435,9 @@ test.describe("判定器微通知", () => {
     state.reserved += 1;
     await back();
     await expect(dialog).toHaveAccessibleName("还差 1 条微通知");
-    await expect(dialog).toContainText("你可用的有 1 条快到期了，这次用不上。");
+    await expect(dialog).toContainText(
+      "你可用的微通知里有 1 条不到 7 天就会过期，这次用不上。",
+    );
     expect(state.submissions).toHaveLength(1);
     // The next on a phone beside this page: read while it is in sight.
     state.reserved += 1;
