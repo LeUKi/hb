@@ -959,6 +959,16 @@ test.describe("附带网页", () => {
     });
     const clicks = () =>
       inner.evaluate(() => Number(document.body.dataset.clicks ?? 0));
+    // It opens from its edge: there to be clicked once it is that wide.
+    await expect
+      .poll(async () => {
+        const { x, y } = await middle();
+        return page.evaluate(
+          ([x, y]) => document.elementFromPoint(x, y)?.tagName,
+          [x, y] as const,
+        );
+      })
+      .toBe("IFRAME");
     // A window dialog (分享), then a 红包 panel (参与名单).
     for (const open of [
       () => page.getByRole("button", { name: "分享" }).click(),
