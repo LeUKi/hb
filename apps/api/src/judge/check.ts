@@ -604,7 +604,7 @@ async function runChecks(
       unavailable = true;
     if (slowestWakeMs > WAKE_SLOW_MS)
       reminders.push(
-        `最慢一次到点执行 ${slowestWakeMs} 毫秒，超过 ${WAKE_SLOW_MS} 毫秒，线上可能超时`,
+        `最慢一次定时更新（wake）${slowestWakeMs} 毫秒，超过 ${WAKE_SLOW_MS} 毫秒，线上可能超时`,
       );
   }
   const passed =

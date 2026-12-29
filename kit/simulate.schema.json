@@ -1,7 +1,7 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "title": "simulate.json",
-  "description": "npm run simulate 用的：一个红包，和依次来提交的人。共用的状态、每个人的待结算和状态、已经结算的、奖池都像线上一样往下传；定好的到点执行（wake）在后面的提交之前到时间就跑，提交完的接着跑到截止；最后到截止时间，还没结算的人一起结算。随机数用固定的种子，同一份文件每次结果一样；npm run simulate -- --seed 别的 换一个。",
+  "description": "npm run simulate 用的：一个红包，和依次来提交的人。共用的状态、每个人的待结算和状态、已经结算的、奖池都像线上一样往下传；定时更新（wake）在后面的提交之前到时间就跑，提交完的接着跑到截止；最后到截止时间，还没结算的人一起结算。随机数用固定的种子，同一份文件每次结果一样；npm run simulate -- --seed 别的 换一个。",
   "type": "object",
   "required": ["submissions"],
   "additionalProperties": false,

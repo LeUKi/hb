@@ -487,7 +487,7 @@ test.describe("判定记录", () => {
     await expect(rows.nth(0)).toContainText("判定器给 0.80，按上限发 0.50");
     await expect(rows.nth(0)).toContainText("回复：猜对了");
     await expect(rows.nth(0)).toContainText("动态：小红猜中了");
-    await expect(rows.nth(1)).toContainText("出错 · 抛错");
+    await expect(rows.nth(1)).toContainText("出错 · 代码报错");
     await expect(rows.nth(1)).toContainText("炸了");
     await expect(rows.nth(2)).toContainText("没领到");
     await page.getByRole("button", { name: "出错", exact: true }).click();
@@ -527,7 +527,7 @@ test.describe("判定记录", () => {
     await expect(page.getByText("1 次 · 1 人")).toBeVisible();
   });
 
-  test("到点执行是一行：改了谁、通知了几个人、结束了红包、晚了多久、为什么出错；封票时输入写结束后才看得到；一个人的记录里也有", async ({
+  test("定时更新是一行：改了谁、通知了几个人、结束了红包、晚了多久、为什么出错；结束前保密时输入写结束后才看得到；一个人的记录里也有", async ({
     page,
   }) => {
     await page.setViewportSize({ width: 390, height: 844 });
@@ -535,26 +535,26 @@ test.describe("判定记录", () => {
     await openApp(page, `/🧧/${code}/📊`);
     const rows = page.locator("main li");
     await expect(rows).toHaveCount(4);
-    await expect(rows.nth(0)).toContainText("到点执行 · 第 3 次");
-    await expect(rows.nth(0)).toContainText("改了 12 人");
+    await expect(rows.nth(0)).toContainText("定时更新 · 第 3 次");
+    await expect(rows.nth(0)).toContainText("改了 12 人的金额");
     await expect(rows.nth(0)).toContainText(
       "小明 −0.20、小红 +0.10、阿飞 +0.10 等",
     );
-    await expect(rows.nth(0)).toContainText("微通知 9 人");
+    await expect(rows.nth(0)).toContainText("微通知发给 9 人");
     await expect(rows.nth(0)).toContainText("判定器结束了这个红包");
-    await expect(rows.nth(0)).not.toContainText("定在");
+    await expect(rows.nth(0)).not.toContainText("原定");
     // Nobody's: nothing to open.
     await expect(rows.nth(0).getByRole("button")).toHaveCount(0);
-    await expect(rows.nth(1)).toContainText("到点执行 · 第 2 次");
+    await expect(rows.nth(1)).toContainText("定时更新 · 第 2 次");
     await expect(rows.nth(1)).toContainText("金额没变");
-    await expect(rows.nth(1)).toContainText("微通知 1 人");
-    await expect(rows.nth(1)).toContainText("回合公开到第 3 项");
-    await expect(rows.nth(1)).toContainText("定在");
-    await expect(rows.nth(2)).toContainText("出错 · 抛错");
+    await expect(rows.nth(1)).toContainText("微通知发给 1 人");
+    await expect(rows.nth(1)).toContainText("回合已公开前 3 项");
+    await expect(rows.nth(1)).toContainText("原定");
+    await expect(rows.nth(2)).toContainText("出错 · 代码报错");
     await expect(rows.nth(2)).toContainText("rounds is not iterable");
     await expect(rows.nth(2)).toContainText("红包暂停了领取");
     await expect(rows.nth(2)).not.toContainText("微通知");
-    await expect(rows.nth(3)).toContainText("封票，结束后才看得到");
+    await expect(rows.nth(3)).toContainText("结束后才看得到");
     expect(
       await page.evaluate(
         () =>
@@ -567,8 +567,8 @@ test.describe("判定记录", () => {
     await page.getByRole("button", { name: /小明/ }).first().click();
     const items = page.getByRole("dialog", { name: /小明/ }).locator("li");
     await expect(items).toHaveCount(3);
-    await expect(items.nth(0)).toContainText("封票，结束后才看得到");
-    await expect(items.nth(1)).toContainText("到点执行 · 第 2 次");
+    await expect(items.nth(0)).toContainText("结束后才看得到");
+    await expect(items.nth(1)).toContainText("定时更新 · 第 2 次");
     await expect(items.nth(1)).toContainText("金额没变");
     await expect(items.nth(1)).toContainText("回复：别忘了选");
     await expect(items.nth(2)).toContainText("−0.20 → 0.00");
@@ -612,7 +612,7 @@ test.describe("判定记录", () => {
     );
   });
 
-  test("到点执行跑完、没有人提交：时间线和按人也说有新的记录，点了读最新的；只看出错和按内容不说", async ({
+  test("定时更新跑完、没有人提交：时间线和按人也说有新的记录，点了读最新的；只看出错和按内容不说", async ({
     page,
   }) => {
     const { asked, setFacts } = await mockRecords(page, { waking: true });
@@ -816,23 +816,23 @@ test.describe("判定记录", () => {
     await expect(page.getByRole("searchbox")).toHaveCount(0);
   });
 
-  test("封票（judge-wake §5）：结束前别人的那几行没有输入，写结束后才看得到；自己的照常；按内容一样", async ({
+  test("结束前保密（judge-wake §5）：结束前别人的那几行没有输入，写结束后才看得到；自己的照常；按内容一样", async ({
     page,
   }) => {
     await mockRecords(page, { sealed: true });
     await openApp(page, `/🧧/${code}/📊`);
     await expect(
       page.getByText(
-        "每一次提交和判定器的判定，只有你看得到。这个红包封票：别人提交了什么、判定器怎么回复，结束后才看得到。",
+        "每一次提交和判定器的判定，只有你看得到。别人提交了什么、判定器怎么回复，结束后才看得到。",
       ),
     ).toBeVisible();
     const rows = page.locator("main li");
     await expect(rows).toHaveCount(2);
     await expect(rows.nth(0)).toContainText("小红");
     await expect(rows.nth(0)).toContainText("+0.40 → 1.20");
-    await expect(rows.nth(0)).toContainText("封票，结束后才看得到");
+    await expect(rows.nth(0)).toContainText("结束后才看得到");
     await expect(rows.nth(1)).toContainText("我出的");
-    await expect(rows.nth(1)).not.toContainText("封票");
+    await expect(rows.nth(1)).not.toContainText("结束后才看得到");
     await page.getByRole("button", { name: "按内容" }).click();
     await expect(
       page.getByText("红包结束前，红包站不给你看大家提交了什么。"),

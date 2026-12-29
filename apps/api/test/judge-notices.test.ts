@@ -621,12 +621,12 @@ describe("what a 红包 asks a newcomer to set aside", () => {
       missing: 2,
       ask: {
         for: { kind: "judge", id },
-        reason: "这个红包每次到点时通知你",
+        reason: "这个红包有新消息时通知你",
       },
     });
     const words = JSON.stringify(add);
     expect(words).toContain(
-      "“三国杀”每次到点，社区会私信你，每次用 1 条。参加前要先预留 3 条。",
+      "“三国杀”有新消息时，社区会私信你，每次用 1 条。参加前要先预留 3 条。",
     );
     expect(words).toContain(
       "你可用的 3 条里有 2 条不到 7 天就会过期，这次用不上。",
@@ -643,7 +643,7 @@ describe("what a 红包 asks a newcomer to set aside", () => {
     await switches(true, ["judge"]);
     expect(
       JSON.stringify(await addPage(person, `for=judge&id=${id}`)),
-    ).toContain("判定器的通知现在没有开放。");
+    ).toContain("新消息的通知暂时关闭，不用预留。");
   });
 });
 
@@ -1243,7 +1243,7 @@ describe("someone judged here with none left set aside", () => {
     expect(await addPage(person, `for=judge&id=${id}`)).toMatchObject({
       status: "可用 1 条",
       missing: 0,
-      enough: "够了，回红包站点“预留 1 条”。",
+      enough: "够了，回红包页点“预留 1 条”。",
     });
     // Pressed twice at once: one more all the same.
     const [first] = await Promise.all([
@@ -1258,7 +1258,7 @@ describe("someone judged here with none left set aside", () => {
     expect(await addPage(person, `for=judge&id=${id}`)).toMatchObject({
       status: "已预留 1 条",
       missing: 0,
-      enough: "预留好了，下次到点有你的消息时会私信你。",
+      enough: "预留好了，有新消息时会私信你。",
     });
   });
 
@@ -1277,7 +1277,8 @@ describe("someone judged here with none left set aside", () => {
     expect((await put(far, person, { reserved: 1 })).status).toBe(409);
     expect(await addPage(person, `for=judge&id=${far}`)).toMatchObject({
       missing: 0,
-      status: "离下次到点还有 30 天以上，今天增加的等不到那时候，过些天再来。",
+      status:
+        "离下次更新还有 30 天以上，今天增加的到那时已经过期，过些天再来。",
     });
     const near = await off(25);
     expect((await view(near, person)).next).toEqual({
@@ -1494,11 +1495,11 @@ describe("someone judged here with none left set aside", () => {
     await fill(person.id, "any", 1);
     expect(
       JSON.stringify(await addPage(person, `for=judge&id=${id}`)),
-    ).toContain("够了，回红包站点“预留 1 条”。");
+    ).toContain("够了，回红包页点“预留 1 条”。");
     await fill(person.id, `judge:${id}`, 1);
     expect(
       JSON.stringify(await addPage(person, `for=judge&id=${id}`)),
-    ).toContain("预留好了，下次到点有你的消息时会私信你。");
+    ).toContain("预留好了，有新消息时会私信你。");
   });
 });
 

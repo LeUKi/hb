@@ -299,7 +299,7 @@ function Frame({
         <div className="absolute inset-x-0 top-0 grid justify-items-center px-6 pt-16">
           <div className="grid max-w-sm justify-items-center gap-3 text-center">
             <p role="status" className="text-sm text-ink-2">
-              网页没有接上红包站，可能打不开，也可能还没写好填参数。
+              这个网页没有反应，可能打不开，也可能还没做好。
             </p>
             <div className="flex flex-wrap justify-center gap-2">
               <Button size="sm" onClick={onReload}>

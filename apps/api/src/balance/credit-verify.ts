@@ -175,7 +175,7 @@ export async function creditVerifyView(
 }
 
 const BLOCKED: Record<CreditVerifyBlock, [ContentfulStatusCode, string]> = {
-  off: [409, "验证 LINUX DO Credit 账户现在没有开放。"],
+  off: [409, "LINUX DO Credit 账户的验证暂时关闭。"],
   owner: [403, "站长不能验证：Credit 不能付款给自己。"],
   paid: [409, "你在本站收到过 LDC，你的 Credit 账户没问题，不用验证。"],
   verified: [409, "你的 Credit 账户已经验证过了。"],

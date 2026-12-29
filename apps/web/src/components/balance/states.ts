@@ -165,8 +165,8 @@ export function withdrawalWaitText(withdrawal: BalanceWithdrawal) {
   switch (withdrawal.wait) {
     case "quota":
       return withdrawal.resumeAt
-        ? `平台今天的额度用完了，${clockLabel(withdrawal.resumeAt)} 后继续发。`
-        : "平台今天的额度用完了，0 点后继续发。";
+        ? `本站今天能发出的额度用完了，${clockLabel(withdrawal.resumeAt)} 后继续发。`
+        : "本站今天能发出的额度用完了，0 点后继续发。";
     case "funds":
       return "本站的 LDC 暂时不够，站长补足后继续发。";
     case "credentials":

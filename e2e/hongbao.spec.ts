@@ -2522,7 +2522,7 @@ test.describe("红包页", () => {
     ).toBeVisible();
     const tag = page.getByRole("button", { name: "未开放" });
     await expect(tag).toHaveAccessibleDescription(
-      "到点自动开放。金额和份数已经定了，不会再改。",
+      "到点自动开放。奖励已经定了，红包作者取消定时才能改。",
     );
     // Under the seal: when, then how long; the seal says when too.
     const seal = page.getByRole("button", {

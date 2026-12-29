@@ -949,7 +949,10 @@ describe("its place among submissions (§2.2)", () => {
     expect(turned).toMatchObject({
       status: 503,
       body: {
-        error: { code: "JUDGE_WAKING", message: "正在揭晓，请稍后再试。" },
+        error: {
+          code: "JUDGE_WAKING",
+          message: "时间到了，红包正在更新，请稍后再提交。",
+        },
       },
     });
     expect((await wakes(id))[0]).toMatchObject({ ranAt: null, tries: 0 });
@@ -1064,7 +1067,7 @@ describe("when it fails (§2.4)", () => {
     });
     // The mail's lines are folded.
     expect(told.body.replaceAll("\n", "")).toContain(
-      "到点执行时判定器出错，已经暂停领取",
+      "的判定器定时更新红包时出错，已经暂停领取",
     );
     expect(told.body).not.toContain("算不出来");
     expect(await send(id, person, "add 1")).toMatchObject({
@@ -1072,7 +1075,7 @@ describe("when it fails (§2.4)", () => {
       body: {
         error: {
           code: "CODE_PAUSED",
-          message: "判定器到点执行时出错，暂停领取。",
+          message: "判定器出错，暂停领取。",
         },
       },
     });
@@ -1763,7 +1766,7 @@ describe("500 people in one 到点执行", () => {
     });
     const ms = performance.now() - started;
     console.log(
-      `500 人的到点执行：共 ${Math.round(ms)} ms，写入 ${Math.round(log.ms)} ms，写入一批 ${log.batches.join("、")} 条，共准备 ${log.prepared} 条，最长 ${log.longest} 字符`,
+      `500 人的定时更新：共 ${Math.round(ms)} ms，写入 ${Math.round(log.ms)} ms，写入一批 ${log.batches.join("、")} 条，共准备 ${log.prepared} 条，最长 ${log.longest} 字符`,
     );
     expect(Math.max(...log.batches)).toBeLessThanOrEqual(8);
     expect(log.longest).toBeLessThan(100_000);

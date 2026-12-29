@@ -90,7 +90,7 @@ export const raiseInputSchema = z
       amounts.reduce((sum, each) => sum + BigInt(amountToMinor(each)), 0n) >
         BigInt(Number.MAX_SAFE_INTEGER)
     )
-      refuse("amounts", "总金额超出安全整数范围");
+      refuse("amounts", "总金额太大了");
   });
 export type RaiseInput = z.infer<typeof raiseInputSchema>;
 

@@ -407,7 +407,7 @@ export const noticeRoutes = new Hono<ApiContext>()
       throw new ActivityError(
         409,
         "SQUARE_WATCH_UNAVAILABLE",
-        "红包广场的通知现在没有开放。",
+        "红包广场的通知暂时关闭。",
       );
     const now = Date.now();
     const results = await c.env.DB.batch(

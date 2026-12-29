@@ -709,7 +709,7 @@ test.describe("付款记录", () => {
     await expect(
       page.getByText(/^最近一次尝试仍未成功。商户余额不足，补足后自动继续/),
     ).toBeVisible();
-    await expect(page.getByText("分发请求 10 次")).toBeVisible();
+    await expect(page.getByText("发送 10 次")).toBeVisible();
     await expect(
       page.getByText("商户余额不足。每次发送前都先查过原订单，没有重复付款。"),
     ).toBeVisible();
@@ -962,7 +962,7 @@ test.describe("付款记录", () => {
     await page.getByLabel("原来的密钥").fill("local-test-only");
     await page.getByRole("button", { name: "保存密钥" }).click();
     await expect(
-      page.getByText("付款结果尚未明确，正在核对原订单。").first(),
+      page.getByText("付款结果不明，正在核对原订单。").first(),
     ).toBeVisible();
     await expect(page.getByLabel("原来的密钥")).toBeHidden();
     expect(sent[0]).toMatchObject({ version: 3, secret: "local-test-only" });

@@ -52,11 +52,11 @@ export async function publicationEligibility(
 
 export const publicationMessages = {
   TIMED_DRAW_NOT_ENABLED: "限时开奖尚未启用，草稿已保存。",
-  REAL_LDC_NOT_ENABLED: "平台暂未开放真实 LDC 红包，草稿已保存。",
+  REAL_LDC_NOT_ENABLED: "这类红包暂时不能开放，草稿已保存。",
   MERCHANT_NEEDED: "还没有配置 LDC 商户，草稿已保存。",
   MERCHANT_FUNDS_PAUSED:
     "你的 LDC 商户余额不足，奖励发放已暂停；补足后系统将自动恢复发放，恢复后才能开放新红包。草稿已保存。",
-  MERCHANT_LEGACY: "此红包关联历史商户，请在草稿中重新绑定当前商户。",
+  MERCHANT_LEGACY: "这个红包选的是历史商户，要换成当前商户。",
   MERCHANT_CREDENTIALS_UNVERIFIED:
     "商户的密钥最近没有查过，查过才能开放，草稿已保存。",
   MERCHANT_CREDENTIALS_CHECKING:
@@ -82,9 +82,9 @@ export const publicationMessages = {
   JUDGE_VERSION_WITHDRAWN:
     "这一版判定器已经撤回了，换一个版本才能开放，草稿已保存。",
   JUDGE_SEALED_PAGE:
-    "这个判定器封票，附带网页只能用判定器自带的那个，重新选一次判定器就好，草稿已保存。",
+    "这个判定器会让大家的提交在结束前保密，附带网页只能用它自带的，重新选一次判定器就好，草稿已保存。",
   JUDGE_SEALED_INVALID:
-    "这个判定器封票，却还要联网，或者要发红包的人填网页，不能用来发红包，草稿已保存。",
+    "这个判定器要让大家的提交在结束前保密，却会联网，或者附带网页的地址要你来填，可能泄露，不能用来发红包，草稿已保存。",
   JUDGE_KEY_MISSING: "判定器要的密钥还没填，草稿已保存。",
   POINTS_HONGBAO_PAUSED: "三方积分红包暂时关闭，草稿已保存。",
   POINTS_NOT_ONLINE: "这个积分现在没有上线，草稿已保存。",

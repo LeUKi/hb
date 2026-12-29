@@ -597,7 +597,7 @@ function OwnerAdjustDialog({
   const adjust = useOwnerAdjustment(user.id);
   const add = direction === "add";
   const verb = add ? "补加" : "扣回";
-  const unsureText = `没有收到结果，这次${verb}可能已经完成了。再按一次${verb}会告诉你结果，不会重复${verb}。`;
+  const unsureText = `没有收到结果，这次${verb}可能已经完成了。再点一次“${verb}”就知道结果，不会重复${verb}。`;
   const minor = typedMinor(typed);
   const ask = { direction, amount: typedAmount(typed) };
   // A 扣回 is held by 可用 before the cap: that is the bound it meets. Not
@@ -638,7 +638,7 @@ function OwnerAdjustDialog({
       text={
         add
           ? "不付款，只在账上给你记🐟。大家领了你的🐟额红包、再转出时，才从平台应用付出去，所以平台应用里要留够 LDC。"
-          : "扣掉不用的🐟，代存合计跟着变少。发出未领的要等红包结束退回可用后才能扣。"
+          : "扣掉不用的🐟，网站管理里“替大家存着”的数跟着变少。发出未领的要等红包结束退回可用后才能扣。"
       }
       // Opened again on the one whose outcome is unknown: said again.
       error={error ?? (!busy && once.unsure(ask) ? unsureText : null)}

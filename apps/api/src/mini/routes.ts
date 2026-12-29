@@ -446,7 +446,7 @@ miniRoutes.post(
         } | null;
         if (body?.error?.code === "NOT_IN_SCOPE")
           throw signInFirst(
-            "这个红包限信任等级或指定的人，要先到红包站用 LINUX DO 登录一次。",
+            "这个红包只有部分人能参加。先到红包站用 LINUX DO 登录一次，才知道你能不能参加。",
           );
       }
       return response;

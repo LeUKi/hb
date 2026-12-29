@@ -57,7 +57,7 @@ const judgeEndpoints = [
   ["GET /judges/{id}/activities", "用它的红包"],
   ["POST /judge/check", "部署并跑测试"],
   ["POST /me/judges/{id}/versions/{n}/check", "检查填的参数"],
-  ["POST /me/judges/{id}/versions/{n}/fill", "填表试算"],
+  ["POST /me/judges/{id}/versions/{n}/fill", "填参数时自动检查"],
   ["POST /me/judges/{id}/versions/{n}/try", "试一试，不发钱、不留记录"],
   ["POST /me/judges/{id}/versions/{n}/withdraw", "撤回没开放过红包的最新版"],
 ] as const;
@@ -92,7 +92,7 @@ const errors = [
     "这件事令牌做不了，比如新建、停用令牌，只能在网页上",
   ],
   ["PERSONAL_TOKENS_PAUSED", "403", "站长暂时停用了所有个人令牌"],
-  ["TOKEN_CLAIMS_OFF", "403", "发红包的人关了“允许用令牌领”"],
+  ["TOKEN_CLAIMS_OFF", "403", "红包作者关了“允许用令牌领”"],
   ["HUMAN_CHECK_REQUIRED", "403", "这个红包要人机验证，只能在网页上领"],
   ["RATE_LIMITED", "429", "太频繁，带 Retry-After"],
   ["CLAIM_RATE_LIMITED", "429", "离上一次提交太近，带 Retry-After"],
@@ -254,7 +254,7 @@ for claim in page["items"]:
         </p>
         <p className="px-1 text-sm text-ink-2">
           代码判定红包每判定一次都返回 <Code>judged</Code>：<Code>message</Code>{" "}
-          是代码的回复，<Code>moved.added</Code> 是这次加减的，
+          是判定器的回复，<Code>moved.added</Code> 是这次加减的，
           <Code>moved.pending</Code> 是这次以后的待结算；这次结算了才有{" "}
           <Code>settled</Code>
           ，领到了在 <Code>settled.claim</Code>，结算 0 时是 <Code>null</Code>
@@ -285,7 +285,7 @@ for claim in page["items"]:
           返回 <Code>result</Code>：<Code>none</Code> 没找到、
           <Code>single</Code> 找到一个（领取的结果在 <Code>claimResult</Code>
           ）、<Code>multiple</Code> 找到几个（在 <Code>items</Code>
-          ，再到那个红包领）。发红包的人关了“允许用令牌领”的红包，带令牌找不到。
+          ，再到那个红包领）。红包作者关了“允许用令牌领”的红包，带令牌找不到。
         </p>
       </PageSection>
       <PageSection
@@ -308,14 +308,14 @@ for claim in page["items"]:
           <Code>check.judge.version</Code> 是第几版。
         </p>
         <p className="px-1 text-sm text-ink-2">
-          检查参数、填表试算和试一试的请求体是{" "}
+          “检查填的参数”“填参数时自动检查”“试一试”这三个接口的请求体是{" "}
           <Code>{'{ "params": {…}, "hongbao": { "title", "total" } }'}</Code>，
           <Code>total</Code> 是总额，单位是分；试一试再加 <Code>input</Code>
           ，就是要试的那次提交。部署、重跑测试、检查参数和试一试合起来，每人每天最多
           50 次。
         </p>
         <p className="px-1 text-sm text-ink-2">
-          已经在广场里的判定器（站长精选的除外），新版本测试全过后会显示“在更新”，别人暂时不能选它发新红包，到你用新版本开放一个红包为止。部署错了可以撤回这一版。
+          已经在广场里的判定器（站长精选的除外），新版本测试全过后会显示“作者正在更新，暂时用不了”，别人不能选它发新红包，到你用新版本开放一个红包为止。部署错了可以撤回这一版。
         </p>
         <p className="px-1 text-sm text-ink-2">
           用自己的判定器发红包时，默认选测试通过的最新一版，用令牌部署的也算。令牌泄露了，先停用它，再检查判定器的版本。

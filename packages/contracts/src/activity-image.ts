@@ -363,7 +363,7 @@ export function activityImageInput(input: {
   const paused = input.paused === true || activity.judge?.paused === true;
   const pausedWhy =
     input.pausedByWake === true || activity.judge?.pausedByWake === true
-      ? "判定器到点执行时出错，暂停领取"
+      ? "判定器出错，暂停领取"
       : "判定器连续出错，暂停领取";
   const line = (text: string) => ({ kind: "line" as const, text });
   // What is left, or, while paused, that nothing can be taken (05 §13).

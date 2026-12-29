@@ -1857,14 +1857,14 @@ test.describe("判定器带的附带网页（judge-page §4、§11.9）", () => 
     );
   });
 
-  test("广场的卡上写带附带网页，判定器页参数下面一行地址，新标签页打开", async ({
+  test("广场的卡上写有附带网页，判定器页参数下面一行地址，新标签页打开", async ({
     page,
   }) => {
     await mockCarried(page, member);
     await openApp(page, "/judges");
     const card = page.getByRole("article").filter({ hasText: "猜数字" });
     await expect(
-      card.getByRole("button", { name: "带附带网页" }),
+      card.getByRole("button", { name: "有附带网页" }),
     ).toHaveAccessibleDescription(
       "用它发红包时，红包会带上这个判定器的附带网页。",
     );
@@ -1922,7 +1922,7 @@ test.describe("判定器带的附带网页（judge-page §4、§11.9）", () => 
     );
   });
 
-  test("封票的判定器（judge-wake §5）：附带网页固定是它自带的，不能改，写清为什么；第 2 步先说清结束前看不到、不能提前结束", async ({
+  test("结束前保密的判定器（judge-wake §5）：附带网页固定是它自带的，不能改，写清为什么；第 2 步先说清结束前看不到、不能提前结束", async ({
     page,
   }) => {
     const asked = await mockCarried(page, member, {
@@ -1932,7 +1932,7 @@ test.describe("判定器带的附带网页（judge-page §4、§11.9）", () => 
     await openApp(page, `/new?judge=${GUESS}`);
     await expect(
       page.getByText(
-        "这个判定器封票：结束前，你看不到别人提交了什么；有别人提交过以后，不能提前结束。",
+        "这个判定器会让大家的提交在结束前保密，红包站不给你看；有别人提交过以后，不能提前结束。",
       ),
     ).toBeVisible();
     await toParams(page);
@@ -1945,7 +1945,7 @@ test.describe("判定器带的附带网页（judge-page §4、§11.9）", () => 
     await expect(field).toHaveAttribute("readonly", "");
     await expect(
       sheet.getByText(
-        "这个判定器封票：结束前，红包站不给你看大家提交了什么。所以附带网页固定用判定器自带的，不能改。",
+        "这个判定器会让大家的提交在结束前保密，所以附带网页只能用它自带的，不能改。",
       ),
     ).toBeVisible();
     // Whether it opens by itself is still the sender's.
@@ -1956,7 +1956,7 @@ test.describe("判定器带的附带网页（judge-page §4、§11.9）", () => 
     expect((await saveDraft(page, 1, asked)).pageUrl).toBe(carried);
   });
 
-  test("封票的判定器没有自带网页（judge-wake §5）：附带网页空着，不能填，写清为什么", async ({
+  test("结束前保密的判定器没有自带网页（judge-wake §5）：附带网页空着，不能填，写清为什么", async ({
     page,
   }) => {
     const asked = await mockCarried(page, member, { sealed: true });
@@ -1968,7 +1968,7 @@ test.describe("判定器带的附带网页（judge-page §4、§11.9）", () => 
     await expect(field).toHaveAttribute("readonly", "");
     await expect(
       sheet.getByText(
-        "这个判定器封票：结束前，红包站不给你看大家提交了什么。它没有自带网页，所以也不能附带别的网页。",
+        "这个判定器会让大家的提交在结束前保密，附带网页只能用它自带的；它没有，所以这里不能填。",
       ),
     ).toBeVisible();
     await sheet.getByRole("button", { name: "完成" }).click();

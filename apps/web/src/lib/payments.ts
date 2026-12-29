@@ -500,7 +500,7 @@ export function paymentAttempts(
           ? payment.externalOrderId
             ? `已在 Credit 站下单，Credit 订单号 ${payment.externalOrderId}`
             : "已在 Credit 站下单"
-          : "订单已返回"
+          : "查到了订单"
         : many && checked === sends - 1
           ? `${why && !why.endsWith("。") ? `${why}。` : why}每次发送前都先查过原订单，没有重复付款。`
           : why;
@@ -513,7 +513,7 @@ export function paymentAttempts(
       until: many ? Date.parse(last.startedAt) : null,
       action:
         first.operation === "send"
-          ? `分发请求${many ? ` ${sends} 次` : ""}`
+          ? `发送${many ? ` ${sends} 次` : ""}`
           : "订单查询",
       result: paymentAttemptOutcome(first.outcome),
       note: [note, status].filter(Boolean).join(" · "),

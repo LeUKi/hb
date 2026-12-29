@@ -64,7 +64,7 @@ async function readMerchantUpdateResponse(response: Response) {
         isChangeImpactResponse(error)
       ) {
         throw new MerchantChangeConfirmationError(
-          "付款影响范围已变化，请重新确认后保存。",
+          "进行中的红包或付款刚刚有变化，请看过上面的数字再确认。",
           error,
         );
       }

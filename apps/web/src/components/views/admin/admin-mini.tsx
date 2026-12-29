@@ -31,7 +31,7 @@ const kindWords: Record<MiniNoticeKind, { label: string; hint: string }> = {
   },
   judge: {
     label: "判定器的通知",
-    hint: "参加红包前先预留几条，判定器每次到点时发给他。关着时不用预留，也不发。只用微通知，不发邮件",
+    hint: "为代码判定红包预留了微通知的人，红包有新消息时收到。关着时不用预留，也不发。只用微通知，不发邮件",
   },
 };
 

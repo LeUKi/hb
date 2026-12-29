@@ -113,7 +113,10 @@ export function JudgeNoticesDialog() {
           then="加够以后，这里会自动预留并提交。"
         >
           {lapsing > 0 && (
-            <p>你可用的有 {formatCount(lapsing)} 条快到期了，这次用不上。</p>
+            <p>
+              你可用的微通知里有 {formatCount(lapsing)} 条不到 7
+              天就会过期，这次用不上。
+            </p>
           )}
         </AddNoticesSteps>
       ) : (

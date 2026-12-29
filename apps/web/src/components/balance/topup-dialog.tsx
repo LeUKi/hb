@@ -20,7 +20,7 @@ import { useKeptOnceRequest } from "./transfer";
 
 /** No answer, or 500 and up: whether it went is not known. */
 const topupUnsureText =
-  "没有收到结果，这笔转入可能已经下单。再按一次去 Credit 站确认，会接着用这一笔，不会重复下单。";
+  "没有收到结果，这笔转入可能已经下单。再点一次“去 Credit 站确认”，会接着用这一笔，不会重复下单。";
 
 /**
  * 转入: two boxes side by side, what Credit takes and what arrives; either

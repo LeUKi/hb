@@ -340,7 +340,7 @@ export const ldcMoneySchema = z.discriminatedUnion("mode", [
         ctx.addIssue({
           code: "custom",
           path: ["amounts"],
-          message: "总金额超出安全整数范围",
+          message: "总金额太大了",
         });
     }),
   z

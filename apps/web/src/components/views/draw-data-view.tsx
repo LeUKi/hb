@@ -465,7 +465,7 @@ function DrawPage({ data }: { data: DrawData }) {
             : stage === "waiting"
               ? `名单已冻结，正在等 ${roundText(drand.round)}随机数。`
               : stage === "drawing"
-                ? "已取到随机数，中奖名单已经算出，正在创建付款。"
+                ? "已取到随机数，正在出结果。"
                 : undrawn
                   ? "没有开奖：红包在开奖前就结束了。"
                   : null

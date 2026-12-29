@@ -434,9 +434,7 @@ test.describe("网站管理", () => {
     }
     await page.getByRole("button", { name: /小青/ }).click();
     const pane = page.getByRole("complementary", { name: "详情" });
-    await expect(
-      pane.getByText("等待按计划发送", { exact: true }),
-    ).toBeVisible();
+    await expect(pane.getByText("等待发送", { exact: true })).toBeVisible();
     await expect(pane.getByText(/核对原订单/)).toHaveCount(0);
 
     // 筛选's 清除 leaves the strip over the list where it is.

@@ -354,7 +354,7 @@ test.describe("黑名单：发红包的人", () => {
     }
     // Named in its range, which is fixed by now: said, not refused.
     await expect(blocked).toContainText(
-      "“指定的人”里有 1 人也在黑名单里，这些人不能领。红包页上的领取范围仍然写着他们。",
+      "“指定的人”里有 1 人也在黑名单里，这些人不能领，但名字还留在红包页的领取范围里。",
     );
     await sheet.getByRole("button", { name: "完成" }).click();
     await expect(sheet).toBeHidden();

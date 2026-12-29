@@ -1530,9 +1530,9 @@ describe("tests.json: protocol 5 (docs/multi-prize-design.md)", () => {
   });
 });
 
-// 到点执行 (docs/judge-wake-design.md §8): a step that runs the wake()
+// 定时更新 (docs/judge-wake-design.md §8): a step that runs the wake()
 // waiting, and a test that starts from the opening.
-describe("tests.json: 到点执行", () => {
+describe("tests.json: 定时更新", () => {
   const NEW = 5;
   const TEN = "2026-10-24T12:10:00+08:00";
   const TWENTY = "2026-10-24T12:20:00+08:00";
@@ -1717,7 +1717,7 @@ describe("tests.json: 到点执行", () => {
       steps: [wakes({}, { at: "2026-10-24T12:09:00+08:00" })],
     });
     expect(early.problem).toBe(
-      `第 1 步（到点执行）：早于定的时间（${TEN}）：线上只会晚，不会早`,
+      `第 1 步（定时更新）：早于定的时间（${TEN}）：线上只会晚，不会早`,
     );
   });
 
@@ -1727,28 +1727,28 @@ describe("tests.json: 到点执行", () => {
       steps: [{ ...submits("小明", "中"), at: TEN }],
     });
     expect(late.problem).toBe(
-      `第 1 步（小明）：这时已经到了到点执行的时间（${TEN}），线上会先跑它：前面先写一步 { "wake": true }`,
+      `第 1 步（小明）：这时已经到了定时更新的时间（${TEN}），线上会先跑它：前面先写一步 { "wake": true }`,
     );
     const unwritten = await play({
       state: { round: 1 },
       steps: [wakes()],
     });
     expect(unwritten.problem).toBe(
-      "第 1 步（到点执行）：没有在等的到点执行：测试上写 wakeAt（之前定下的时间），或者写 setup: true 从开放开始",
+      "第 1 步（定时更新）：没有在等的定时更新：测试上写 wakeAt（之前定下的时间），或者写 setup: true 从开放开始",
     );
     const over = await play({
       setup: true,
       steps: [wakes(), wakes(), wakes()],
     });
     expect(over.problem).toBe(
-      "第 3 步（到点执行）：红包已经结束了，不会再到点执行",
+      "第 3 步（定时更新）：红包已经结束了，不会再定时更新",
     );
     const none = await play(
       { setup: true, steps: [wakes(), wakes()] },
       { wake: () => ({}) },
     );
     expect(none.problem).toBe(
-      "第 2 步（到点执行）：没有在等的到点执行：上一次 wake 没有写 wakeAt，或者那时离截止已经不到 2 分钟",
+      "第 2 步（定时更新）：没有在等的定时更新：上一次 wake 没有写 wakeAt，或者那时离截止已经不到 2 分钟",
     );
   });
 
@@ -1773,7 +1773,7 @@ describe("tests.json: 到点执行", () => {
       ],
     });
     expect(differs.problem).toBe(
-      `第 3 步（到点执行）：${[
+      `第 3 步（定时更新）：${[
         "state 里的 round 和 expect.stateIncludes 不一样",
         "view 和 expect.view 不一样",
         "应该结束红包，实际没结束",
@@ -1797,18 +1797,18 @@ describe("tests.json: 到点执行", () => {
         },
       },
     );
-    expect(threw.problem).toContain("第 1 步（到点执行）：代码抛错：");
+    expect(threw.problem).toContain("第 1 步（定时更新）：代码抛错：");
     const wrong = await play(
       { setup: true, steps },
       { wake: () => ({ others: [{ id: 7, add: 1 }] }) },
     );
-    expect(wrong.problem).toContain("第 1 步（到点执行）：返回不对：");
+    expect(wrong.problem).toContain("第 1 步（定时更新）：返回不对：");
     const extra = await play(
       { setup: true, steps },
       { wake: (() => ({ settle: true })) as unknown as Wake },
     );
     expect(extra.problem).toBe(
-      "第 1 步（到点执行）：代码返回了协议以外的字段：settle",
+      "第 1 步（定时更新）：代码返回了协议以外的字段：settle",
     );
   });
 
@@ -1842,7 +1842,7 @@ describe("tests.json: 到点执行", () => {
       },
     );
     expect(step.problem).toBe(
-      "到点执行（测试的 wakeAt、wake 的步骤）只能用在导出了 wake 的判定器上",
+      "定时更新（测试的 wakeAt、wake 的步骤）只能用在导出了 wake 的判定器上",
     );
   });
 
@@ -1881,20 +1881,20 @@ describe("tests.json: 到点执行", () => {
     for (const [test, problem] of [
       [
         { steps: [{ wake: true, who: "小明", expect: {} }] },
-        "第 1 步（到点执行）：到点执行没有提交的人，也不能联网：不写 who",
+        "第 1 步（定时更新）：定时更新没有提交的人，也不能联网：不写 who",
       ],
       [
         { steps: [{ wake: 1, expect: {} }] },
-        "第 1 步（到点执行）：wake 要是 true",
+        "第 1 步（定时更新）：wake 要是 true",
       ],
-      [{ steps: [{ wake: true }] }, "第 1 步（到点执行）：要有 expect"],
+      [{ steps: [{ wake: true }] }, "第 1 步（定时更新）：要有 expect"],
       [
         { steps: [wakes({ message: "x" })] },
-        "第 1 步（到点执行）：到点执行的 expect 里没有 message 这一项",
+        "第 1 步（定时更新）：定时更新的 expect 里没有 message 这一项",
       ],
       [
         { steps: [wakes({ people: { 小明: { notify: 1 } } })] },
-        "第 1 步（到点执行）：expect.people 里的“小明”的 notify 要是 true 或 false",
+        "第 1 步（定时更新）：expect.people 里的“小明”的 notify 要是 true 或 false",
       ],
       [{ steps, setup: false }, "setup 要是 true，或者不写"],
       [
@@ -1903,7 +1903,7 @@ describe("tests.json: 到点执行", () => {
       ],
       [
         { input: "x", expect: {}, wakeAt: TEN },
-        "wakeAt 只写在多步场景上：到点执行是其中一步",
+        "wakeAt 只写在多步场景上：定时更新是其中一步",
       ],
     ] as const)
       expect(problemOf({ tests: [{ name: "a", ...test }] }, NEW)).toBe(

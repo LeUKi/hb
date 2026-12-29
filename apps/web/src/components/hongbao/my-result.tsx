@@ -1249,7 +1249,7 @@ export function MyResult({
               {activity.fish
                 ? "这份已退回你的🐟额。"
                 : points
-                  ? `自领的奖励不发放，仍在你在 ${points.host} 的账户中。`
+                  ? `自领的奖励不发放，仍在你的 ${points.host} 账户中。`
                   : "自领的奖励不发放，金额仍在你的 LDC 商户中。"}
             </p>
           ) : /* A 🐟额红包's share is in 🐟额 already: nothing to follow

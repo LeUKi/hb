@@ -243,12 +243,12 @@ function MyTips({ user }: { user: SessionUser }) {
                   ]}
                 />
                 <Segmented
-                  label="付法"
+                  label="付款方式"
                   size="sm"
                   value={method}
                   onChange={setMethod}
                   options={[
-                    { value: "all", label: "全部付法" },
+                    { value: "all", label: "全部付款方式" },
                     { value: "checkout", label: "Credit 站" },
                     { value: "balance", label: "🐟额" },
                   ]}

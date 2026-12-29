@@ -770,7 +770,7 @@ export type RunSetup = (
     })
   | { failure: SandboxFailureKind; detail: string; logs?: string[] }
 >;
-/** “第 2 步（小明）”, “第 3 步（到点执行）”. */
+/** “第 2 步（小明）”, “第 3 步（定时更新）”. */
 export function stepName(
   index: number,
   step: { who?: string; wake?: true },

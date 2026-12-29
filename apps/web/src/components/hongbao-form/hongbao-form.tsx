@@ -153,7 +153,7 @@ const quietLineOf: Partial<Record<SettingsGroup, string>> = {
 const codeHolds: Partial<Record<CodeOffer, string>> = {
   checking: "正在确认代码判定红包能不能发，请稍等。",
   closed: "代码判定红包暂时关闭，请换一个玩法。",
-  unknown: "没有确认到代码判定红包能不能发。刷新页面再试，或者换一个玩法。",
+  unknown: "没查到现在能不能发代码判定红包。刷新页面再试，或者换一个玩法。",
 };
 
 /**
@@ -166,7 +166,7 @@ const stillStands = (said: { at: number }) =>
 
 /** What waits on the page that fills the params, for its own words. */
 type Press = "next" | "draft" | "open";
-const PAGE_WAIT = "正在取网页里填的…";
+const PAGE_WAIT = "正在读取参数…";
 
 /** Where each 玩法's 份 are typed (fields.tsx). */
 const countFields: Partial<Record<FormState["mode"], string>> = {

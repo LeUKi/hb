@@ -1340,7 +1340,7 @@ test.describe("代码判定红包", () => {
     await expect(dialog.getByText("答案-1", { exact: true })).toBeVisible();
   });
 
-  test("封票（judge-wake §5）：红包页说一次不给红包作者看，指令框的提交规则和我的记录跟着改；结束后都照旧", async ({
+  test("结束前保密（judge-wake §5）：红包页说一次不给红包作者看，指令框的提交规则和我的记录跟着改；结束后都照旧", async ({
     page,
   }) => {
     await mockSession(page, viewer);
@@ -1355,7 +1355,7 @@ test.describe("代码判定红包", () => {
     await mockLive(page);
     await openApp(page, path);
     const said = page.getByText(
-      "封票：红包结束前，红包站不给红包作者看大家提交了什么。",
+      "红包结束前，红包站不给红包作者看大家提交了什么。",
     );
     await expect(said).toHaveCount(1);
     await expect(said).toBeVisible();
@@ -1365,7 +1365,7 @@ test.describe("代码判定红包", () => {
     await expect(
       page.locator("search").getByRole("button", { name: "提交规则" }),
     ).toHaveAccessibleDescription(
-      "原样提交：区分大小写，符号都算，首尾空格会去掉。这个红包封票：结束前，红包站不给红包作者看你提交了什么、判定器怎么回复。",
+      "原样提交：区分大小写，符号都算，首尾空格会去掉。红包结束前，红包站不给红包作者看你提交了什么、判定器怎么回复。",
     );
     await page.keyboard.press("Escape");
 
@@ -1384,7 +1384,7 @@ test.describe("代码判定红包", () => {
     await expect(mine.getByText("只有你看得到")).toBeVisible();
   });
 
-  test("实况连不上时，到点执行改了他的那部分，我的记录也跟着读，不留着旧的一条", async ({
+  test("实况连不上时，定时更新改了自己的那部分，我的记录也跟着读，不留着旧的一条", async ({
     page,
   }) => {
     await mockSession(page, viewer);
@@ -1428,7 +1428,7 @@ test.describe("代码判定红包", () => {
     });
   });
 
-  test("开着指令框时到点执行结束了红包：不再请他提交", async ({ page }) => {
+  test("开着指令框时，定时更新结束了红包：不再请他提交", async ({ page }) => {
     await mockSession(page, viewer);
     const state = await mockCodeHongbao(page);
     state.judge = { ...state.judge, protocol: 5, unclaimed: "1.00" };
@@ -1848,7 +1848,7 @@ test.describe("代码判定红包", () => {
     expect(state.submissions).toEqual([]);
   });
 
-  test("因为到点执行出错而暂停（judge-wake §2.4）：红包皮和作者工具都说是它，作者从“看原因”到判定记录的出错", async ({
+  test("因为定时更新出错而暂停（judge-wake §2.4）：红包皮和作者工具都说是它，作者从“看原因”到判定记录的出错", async ({
     page,
   }) => {
     await mockSession(page, author);
@@ -1857,12 +1857,10 @@ test.describe("代码判定红包", () => {
     await mockLive(page);
     await mockSenderReads(page);
     await openApp(page, path);
-    await expect(seal(page)).toHaveAccessibleName(
-      "判定器到点执行时出错，暂停领取",
-    );
+    await expect(seal(page)).toHaveAccessibleName("判定器出错，暂停领取");
     const tools = page.locator("[data-hb-part=author]");
     await expect(
-      tools.getByText("判定器到点执行时出错，已暂停领取"),
+      tools.getByText("判定器定时更新红包时出错，已暂停领取"),
     ).toBeVisible();
     await expect(page.getByText(/判定器连续出错/)).toHaveCount(0);
     await expect(tools.getByRole("link", { name: "提前结束" })).toBeVisible();
@@ -4096,7 +4094,7 @@ test.describe("发红包 · 代码判定", () => {
     await expect(dialog.getByRole("textbox")).toContainText("export function");
   });
 
-  test("编辑页（开放后，封票，judge-wake §5）：有别人提交过就没有提前结束；没打开的人机验证不能再打开；黑名单不影响提交过的人", async ({
+  test("编辑页（开放后，结束前保密，judge-wake §5）：有别人提交过就没有提前结束；没打开的人机验证不能再打开；黑名单不影响提交过的人", async ({
     page,
   }) => {
     await mockSession(page, author);
@@ -4111,12 +4109,10 @@ test.describe("发红包 · 代码判定", () => {
     const check = sheet.getByRole("switch", { name: "领取前人机验证" });
     await expect(check).toBeDisabled();
     await expect(check).toHaveAccessibleDescription(
-      "领取前要先通过人机验证，挡住抢红包的脚本。这个判定器封票，开放后只能关掉，不能再打开。",
+      "领取前要先通过人机验证，挡住抢红包的脚本。开放后只能关掉，不能再打开。",
     );
     await expect(
-      sheet.getByText(
-        "保存后马上生效。这个红包封票，已经提交过的人不受影响，还能继续提交。",
-      ),
+      sheet.getByText("保存后马上生效。已经提交过的人不受影响，还能继续提交。"),
     ).toBeVisible();
     await sheet.getByRole("button", { name: "完成" }).click();
     await expect(page.getByRole("button", { name: "提前结束" })).toHaveCount(0);
@@ -4128,9 +4124,7 @@ test.describe("发红包 · 代码判定", () => {
     await openApp(page, `${path}/📝`);
     await expect(page.getByRole("button", { name: "提前结束" })).toBeVisible();
     await expect(
-      page.getByText(
-        "这个红包封票：一旦有别人提交过，就只能等它领完或到时间。",
-      ),
+      page.getByText("一旦有别人提交过，就只能等它领完或到时间。"),
     ).toBeVisible();
   });
 
@@ -4415,7 +4409,7 @@ test.describe("发红包 · 代码判定", () => {
     await expect(page.locator("#hb-param-max")).toHaveValue("100");
     const tag = page.getByRole("button", { name: "结束后公开" });
     await expect(tag).toHaveAccessibleDescription(
-      "红包进行中不公开，结束后公开，谁都能核对它开放后没被换过。判定器的回复会不会透露它，要看代码怎么写。",
+      "红包结束后才全部公开，谁都能核对它开放后没被换过。结束前会不会先公开一部分、判定器的回复会不会透露它，要看代码怎么写。",
     );
     // 下一步: its own rules first, then its check().
     await page.getByRole("button", { name: "下一步" }).first().click();
@@ -4752,7 +4746,7 @@ test.describe("发红包 · 代码判定", () => {
     await openApp(page, "/judges?tab=mine");
     await expect(page.getByText("还没有判定器")).toBeVisible();
     await expect(
-      page.getByText("按右上的“自己写一个”，部署以后就在这里。"),
+      page.getByText("点右上的“自己写一个”，部署以后就在这里。"),
     ).toBeVisible();
     await openApp(page, `/judges/${GUESS_ID}`);
     await expect(
@@ -5110,7 +5104,7 @@ test.describe("附带网页 SDK（judge-page §3、§11.8）", () => {
     const dialog = allowDialog(page);
     await expect(dialog).toBeVisible();
     await expect(dialog).toContainText(
-      "game.example.com 会知道你的用户名、ID 和信任等级，并能替你提交输入；提交的内容和结果会出现在你的“我的记录”里，冷却和人机验证照旧。只对这个红包有效。",
+      "game.example.com 会知道你的用户名、ID 和信任等级，并能替你提交；提交的内容和结果会出现在你的“我的记录”里，提交间隔和人机验证照旧。只对这个红包有效。",
     );
     expect(state.submissions).toEqual([]);
     await dialog.getByRole("button", { name: "允许", exact: true }).click();

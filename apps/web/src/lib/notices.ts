@@ -59,14 +59,14 @@ export const watchWords = {
   failed: "没有保存，请稍后再试。",
   /** 判定器微通知 (docs/judge-wake-design.md §4), before they take part. */
   judge: (count: number) =>
-    `第一次提交要预留 ${formatCount(count)} 条微通知，到点会用私信叫你回来`,
+    `参加要先预留 ${formatCount(count)} 条微通知，有新消息时私信你，每次用 1 条`,
   /**
    * Judged there already, with none left set aside. Whether the next time
    * has anything for them is the code's to say (one who is out, say), so
    * nothing is promised.
    */
-  judgeNone: "没有预留微通知，下次有给你的消息时不会私信你",
-  judgeOn: "已预留 1 条，下次有给你的消息时会私信你",
+  judgeNone: "没有预留微通知，有新消息时不会私信你",
+  judgeOn: "已预留 1 条，有新消息时私信你",
   judgeOne: "预留 1 条",
 };
 

@@ -12,7 +12,7 @@ import { mockSession, openApp, viewer } from "./support/app";
 
 // 先公开几行 (docs/judge-wake-design.md §7.1) on the web, against a mocked
 // API: a 结束后公开 table shown a round at a time, on the 红包 page's list
-// and to its 附带网页, as 到点执行 shows more of it.
+// and to its 附带网页, as 定时更新 shows more of it.
 
 const id = "71717171-7272-4737-8848-595959595959";
 const path = `/🧧/${encodeActivityEmoji(id)}`;
@@ -185,7 +185,7 @@ async function mockRounds(page: Page, { live = false } = {}) {
   });
   let seq = 1;
   return {
-    /** 到点执行 ran: this many shown now, or it is over; told if live. */
+    /** 定时更新 ran: this many shown now, or it is over; told if live. */
     show(n: number, ended = false) {
       state.judge = judgeAt(n, ended);
       state.ended = ended;
@@ -207,7 +207,7 @@ async function openRounds(page: Page) {
   await openApp(page, path);
   await page.locator("#code-entry").click();
   const dialog = page.getByRole("dialog", { name: "判定器「少数决」" });
-  await dialog.getByText("回合：2 项 · 后面的到时候再公开").click();
+  await dialog.getByText("回合：2 项 · 后面的还没公开").click();
   await expect(dialog.getByText("回合 1", { exact: true })).toBeVisible();
   return dialog;
 }
@@ -259,7 +259,7 @@ for (const [name, viewport] of [
     ).toBe(0);
   });
 
-test("到点执行以后，新公开的一回合接在后面，打开的都还开着；结束后全部公开，不再写其余的", async ({
+test("定时更新以后，新公开的一回合接在后面，打开的都还开着；结束后全部公开，不再写其余的", async ({
   page,
 }) => {
   const hongbao = await mockRounds(page, { live: true });
@@ -269,9 +269,7 @@ test("到点执行以后，新公开的一回合接在后面，打开的都还�
   hongbao.show(3);
   await expect(dialog.getByText("回合 3", { exact: true })).toBeVisible();
   await expect(dialog.getByText("他说桥断了。")).toBeVisible();
-  await expect(
-    dialog.getByText("回合：3 项 · 后面的到时候再公开"),
-  ).toBeVisible();
+  await expect(dialog.getByText("回合：3 项 · 后面的还没公开")).toBeVisible();
   // The long story is still open, and the short one needs no 展开.
   await expect(dialog.getByRole("button", { name: "收起" })).toBeVisible();
   await expect(dialog.getByRole("button", { name: "展开全文" })).toHaveCount(0);
@@ -279,7 +277,7 @@ test("到点执行以后，新公开的一回合接在后面，打开的都还�
   hongbao.show(4, true);
   await expect(dialog.getByText("回合 4", { exact: true })).toBeVisible();
   await expect(dialog.getByText("回合：4 项", { exact: true })).toBeVisible();
-  await expect(dialog.getByText("后面的到时候再公开")).toHaveCount(0);
+  await expect(dialog.getByText("后面的还没公开")).toHaveCount(0);
   await expect(dialog.getByText("项参数结束后公开")).toHaveCount(0);
   await expect(dialog.getByText("彩蛋：1 项")).toBeVisible();
   await expect(dialog.getByRole("button", { name: "收起" })).toBeVisible();
@@ -296,7 +294,7 @@ test("没接上实时推送，页面自己再读时也跟上，不收起打开�
   await expect(dialog.getByRole("button", { name: "收起" })).toBeVisible();
 });
 
-test("附带网页从 hongbao.params 拿到公开了的几回合，知道不是全部；到点执行以后收到新的，网页不重新打开", async ({
+test("附带网页从 hongbao.params 拿到公开了的几回合，知道不是全部；定时更新以后收到新的，网页不重新打开", async ({
   page,
 }) => {
   const hongbao = await mockRounds(page, { live: true });

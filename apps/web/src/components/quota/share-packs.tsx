@@ -39,7 +39,7 @@ import { ShareBar } from "../ui/share-bar";
 // Nothing of its own: the lines, cards and bar the site has.
 
 const unsureText =
-  "没有收到结果，可能已经买好了。再按一次会告诉你结果，不会重复扣。";
+  "没有收到结果，可能已经买好了。再点一次就知道结果，不会重复扣。";
 
 /** The line over the form's fields or buttons; its button opens the window. */
 export function ShareQuotaLine({

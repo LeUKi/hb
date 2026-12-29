@@ -165,9 +165,7 @@ function CodeLines({ activity }: { activity: HongbaoActivity }) {
       iconClass="text-gold-mark"
       title="用同样的玩法发一个红包"
       note={
-        asks
-          ? "填几个参数就能发，不用写代码"
-          : "不用写代码，填好金额和份数就能发"
+        asks ? "填几个参数就能发，不用写代码" : "不用写代码，填好总奖池就能发"
       }
       action={<UseJudgeButton judgeId={judge.id} />}
     />
@@ -247,7 +245,7 @@ function HongbaoSquareLine() {
 function AuthorLine({ activity }: { activity: HongbaoActivity }) {
   const note =
     activity.participation === "code"
-      ? "照这个红包填好，结束后公开的参数要重新填"
+      ? "照这个红包填好，参数里的时间、密钥和结束后公开的参数要重新填"
       : activity.participation === "password"
         ? "照这个红包填好，口令要重新写"
         : "照这个红包填好，改改就能发";

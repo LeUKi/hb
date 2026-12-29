@@ -178,7 +178,7 @@ export function ModeStep({
                     codeOffer === "closed"
                       ? "暂时关闭"
                       : codeOffer === "unknown"
-                        ? "没有确认到能不能发，刷新再试"
+                        ? "没查到能不能发，刷新再试"
                         : undefined
                   }
                   onPick={() => onPick(option.value)}

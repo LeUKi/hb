@@ -76,8 +76,8 @@ function NextWake({ at }: { at: number }) {
   return (
     <p className="text-sm text-ink-2 tabular-nums">
       {at > now
-        ? `下次到点 ${openingLabel(at, now)} · 还有 ${countdown(Math.max(1000, at - now))}`
-        : "已到点，正在揭晓…"}
+        ? `下次更新 ${openingLabel(at, now)} · 还有 ${countdown(Math.max(1000, at - now))}`
+        : "时间到了，正在更新…"}
     </p>
   );
 }

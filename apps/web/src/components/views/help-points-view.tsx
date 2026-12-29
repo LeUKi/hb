@@ -36,7 +36,7 @@ const queryAnswer = `{ "result": "ok", "trade_no": "你那边的单号", "amount
 const transferResults = [
   ["ok", "转好了。同一个 out_trade_no 再来，回同一笔，不能再转一次"],
   ["insufficient", "余额不够"],
-  ["no_recipient", "找不到收款人：他在你那边没有账户"],
+  ["no_recipient", "找不到收款人：对方在你那边没有账户"],
   ["not_allowed", "你的规则不允许（比如这个人被限制）"],
   ["key_invalid", "密钥无效或已收回"],
   ["bad_request", "参数不对（比如数量不是最小单位的整数倍）"],
@@ -86,12 +86,12 @@ const handling = [
 
 const aiPrompt = (
   origin: string,
-) => `我要把自己网站的积分接进“lafish的红包站”（${origin}）的三方积分：别人发红包时从他在我网站的账户里扣，领到的直接进领取者在我网站的账户。请帮我在我的网站上实现红包站要的三个接口。
+) => `我要把自己网站的积分接进“lafish的红包站”（${origin}）的三方积分：别人发红包时，积分从红包作者在我网站的账户里扣，领到的直接进领取者在我网站的账户。请帮我在我的网站上实现红包站要的三个接口。
 
 说明文档：${origin}/help/points （网页要用浏览器打开，直接抓取读不到内容；下面是要点）
 
 1. 我提供一个接口地址（https，比如 https://我的网站/hb），三个接口都在它下面：POST /balance、/transfer、/query。请求和回复都是 JSON（UTF-8）。
-2. 请求头：Authorization: Bearer <密钥>、Content-Type: application/json、Hb-Points-Protocol: 1。密钥是我网站发给用户的，一个用户一把（或几把），能随时收回；红包站用红包作者自己的密钥，从他的账户扣。
+2. 请求头：Authorization: Bearer <密钥>、Content-Type: application/json、Hb-Points-Protocol: 1。密钥是我网站发给用户的，一个用户一把（或几把），能随时收回；红包站用红包作者自己的密钥，从红包作者的账户扣。
 3. 红包站只看回复 JSON 里的 result，不看 HTTP 状态码。${seconds} 秒内回复，不超过 ${kb} KB，不跳转（3xx）。
 4. 人一律按 LINUX DO 数字 ID 认，用户名只用来显示。我网站的用户要绑定 LINUX DO 数字 ID。
 5. 数量一律是“整数分”的字符串（"10000" 是 100 积分）。我的积分最小单位是多少（比如整数积分就是 100 分），红包站发的每一笔都是它的整数倍；不是整数倍的回 bad_request。
@@ -103,7 +103,7 @@ const aiPrompt = (
    - 扣款、入账和记单号在一个事务里做，同一个单号不能被并发转两次。
 8. POST /query，请求体 { "out_trade_no" }：有这笔回 { "result": "ok", "trade_no", "amount", "to": { "id" } }，没有回 { "result": "not_found" }，密钥不对回 key_invalid。只查这把密钥的账户发出的单。
 9. 写完以后在红包站的设置页跑“接口测试”（11 步，真实花掉 1 个最小单位），全部通过才能提交审核。
-10. 还要做：让用户在我的网站上生成、查看、收回给红包站用的密钥；告诉他怎么拿到密钥（这段说明我会写进红包站的设置页）。
+10. 还要做：让用户在我的网站上生成、查看、收回给红包站用的密钥；告诉用户怎么拿到密钥（这段说明我会写进红包站的设置页）。
 
 我的网站：（在这里写技术栈、积分怎么存、用户怎么绑定 LINUX DO）`;
 
@@ -240,7 +240,7 @@ export function HelpPointsView() {
       <PageSection
         id="transfer"
         title="4. 发放"
-        description="有人领到时，红包站用红包作者的密钥调一次，从他的账户转给领取者。"
+        description="有人领到时，红包站用红包作者的密钥调一次，从红包作者的账户转给领取者。"
       >
         <Block
           label="POST {接口地址}/transfer"
@@ -298,8 +298,8 @@ export function HelpPointsView() {
         <Panel className={text}>
           <p>
             每一步都查：https、不跳转、{seconds} 秒内、不超过 {kb} KB、JSON
-            格式对。每一步发了什么、回了什么都列出来，密钥打码。自检期间测试账户不要有别的进出，不然第
-            7 步对不上；两次自检至少隔 {POINTS_LIMITS.selfTestCooldownMs / 1000}{" "}
+            格式对。每一步发了什么、回了什么都列出来，密钥打码。测试期间测试账户不要有别的进出，不然第
+            7 步对不上；两次测试至少隔 {POINTS_LIMITS.selfTestCooldownMs / 1000}{" "}
             秒。
           </p>
         </Panel>
@@ -322,7 +322,7 @@ export function HelpPointsView() {
       <PageSection id="keys" title="8. 密钥和说明文字">
         <Panel className={text}>
           <p>
-            密钥是你的网站发给用户的。谁能用你的积分发红包、一次最多发多少，都由你决定：不想让谁发，就不给他密钥，或者在发放时回{" "}
+            密钥是你的网站发给用户的。谁能用你的积分发红包、一次最多发多少，都由你决定：不想让谁发，就不给对方密钥，或者在发放时回{" "}
             <Code>not_allowed</Code>。收回密钥以后，用它开放的红包下一次发放会回{" "}
             <Code>key_invalid</Code>
             ，红包随即结束。红包站加密保存密钥，只用来调你的接口。
@@ -330,7 +330,7 @@ export function HelpPointsView() {
           <p>
             这些说明文字由你写，在设置页每一项旁边能看到它在红包站上的样子：介绍、怎么拿到密钥（支持
             Markdown
-            和链接，不显示图片）、领取者还没开户时（告诉他怎么开户）、到账后、不能发给他时，以及余额不够、密钥失效时给红包作者的说明。改过的说明文字站长能看到改动记录。
+            和链接，不显示图片）、领取者还没开户时（告诉对方怎么开户）、到账后、不让发给领取者时，以及余额不够、密钥失效时给红包作者的说明。改过的说明文字站长能看到改动记录。
           </p>
         </Panel>
       </PageSection>

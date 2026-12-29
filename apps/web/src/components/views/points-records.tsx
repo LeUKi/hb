@@ -293,7 +293,7 @@ function SearchResults({ systemId, unit, paused, q }: Props & { q: string }) {
 
 const causes: { value: PayoutCause; label: string }[] = [
   { value: "no_recipient", label: "找不到收款人" },
-  { value: "not_allowed", label: "不允许" },
+  { value: "not_allowed", label: "不让发" },
   { value: "issuer", label: "接口出错" },
   { value: "other", label: "其他" },
 ];

@@ -107,7 +107,7 @@ const docs = [
   {
     to: "/help/page",
     label: "附带网页 · 接入说明",
-    note: "把自己的网站嵌进红包页、沿用网站的登录、接上 SDK",
+    note: "把自己的网站嵌进红包页、沿用网站的登录、接入 SDK",
   },
 ] as const;
 

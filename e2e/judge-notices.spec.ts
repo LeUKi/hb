@@ -23,16 +23,16 @@ import {
   viewer,
 } from "./support/app";
 
-// 到点执行 and 判定器微通知 (docs/judge-wake-design.md §3, §4) on the web,
+// 定时更新 and 判定器微通知 (docs/judge-wake-design.md §3, §4) on the web,
 // against a mocked API that counts someone's 微通知 as the server does: what
 // a first submission asks for, and how it goes again once they are there.
 
 const id = "61616161-6262-4737-8848-595959595959";
 const path = `/🧧/${encodeActivityEmoji(id)}`;
 const title = "少数决";
-const said = "第一次提交要预留 2 条微通知，到点会用私信叫你回来";
-const none = "没有预留微通知，下次有给你的消息时不会私信你";
-const one = "已预留 1 条，下次有给你的消息时会私信你";
+const said = "参加要先预留 2 条微通知，有新消息时私信你，每次用 1 条";
+const none = "没有预留微通知，有新消息时不会私信你";
+const one = "已预留 1 条，有新消息时私信你";
 const gameUrl = "https://game.example.com/play";
 /** Taken part: judged once, their 待结算 still open. */
 const joined = (): Partial<State> => ({
@@ -66,14 +66,14 @@ type State = {
   hold?: Promise<void>;
   /** What a judged claim adds, "0.00" unless set. */
   adds?: string;
-  /** 到点执行 is running. */
+  /** 定时更新 is running. */
   waking: boolean;
   /** Counts of what it asks of them, and reads of the 红包. */
   reads: number;
   pageReads: number;
 };
 
-const waking = "正在揭晓，请稍后再试。";
+const waking = "时间到了，红包正在更新，请稍后再提交。";
 
 async function mockWakeHongbao(page: Page, given: Partial<State> = {}) {
   const state: State = {
@@ -417,7 +417,9 @@ test.describe("判定器微通知", () => {
     await expect(dialog).toHaveAccessibleName("还差 2 条微通知");
     await expect(dialog).toContainText("不够就不能参加。");
     await expect(dialog).toContainText("点同意，加够 2 条。");
-    await expect(dialog).toContainText("你可用的有 1 条快到期了，这次用不上。");
+    await expect(dialog).toContainText(
+      "你可用的微通知里有 1 条不到 7 天就会过期，这次用不上。",
+    );
     await expect(dialog.getByRole("button")).toHaveText(["取消"]);
     await expect(
       dialog.getByRole("link", { name: "去小程序增加" }),
@@ -481,7 +483,7 @@ test.describe("判定器微通知", () => {
     expect(state.submissions).toHaveLength(1);
   });
 
-  test("已经参加、一条都没预留：红包页说下次到点不会私信，点一次预留；没有能用的去小程序增加，加好自己预留", async ({
+  test("已经参加、一条都没预留：红包页说有新消息时不会私信，点一次预留；没有能用的去小程序增加，加好自己预留", async ({
     page,
   }) => {
     const state = await mockWakeHongbao(page, { ...joined(), free: 1 });
@@ -507,7 +509,7 @@ test.describe("判定器微通知", () => {
     await watch.getByRole("button", { name: "预留 1 条" }).click();
     const dialog = page.getByRole("dialog", { name: "还差 1 条微通知" });
     await expect(dialog).toContainText(
-      "下次有给你的消息时，社区会私信你，用 1 条。",
+      "这个红包有新消息时，社区会私信你，用 1 条。",
     );
     await expect(
       dialog.getByRole("link", { name: "打开小程序" }),
@@ -591,7 +593,7 @@ test.describe("判定器微通知", () => {
     state.judge = { ...state.judge, paused: true, pausedByWake: true };
     await openApp(page, path);
     const hint = page.locator("[data-hb-part=hint]");
-    await expect(hint).toContainText("判定器到点执行时出错，暂停领取");
+    await expect(hint).toContainText("判定器出错，暂停领取");
     await expect(page.getByText(/预留/)).toHaveCount(0);
     Object.assign(state, joined());
     await openApp(page, path);
@@ -611,7 +613,7 @@ test.describe("判定器微通知", () => {
     expect(state.reads).toBe(0);
   });
 
-  test("附带网页：关掉时 hb.submit() 拿到 notices，预留了就判定；到点执行时是 try_later 和原因", async ({
+  test("附带网页：关掉时 hb.submit() 拿到 notices，预留了就判定；定时更新时是 try_later 和原因", async ({
     page,
   }) => {
     const state = await mockWakeHongbao(page);
@@ -642,7 +644,7 @@ test.describe("判定器微通知", () => {
     await dialog.getByRole("button", { name: "预留 2 条并提交" }).click();
     expect(await judged).toMatchObject({ judged: true, reply: "记下了：左" });
     await expect(dialog).toBeHidden();
-    // 到点执行 among hb.mine(): nobody's submission.
+    // 定时更新 among hb.mine(): nobody's submission.
     expect(await game.mine()).toMatchObject({
       total: 2,
       items: [
@@ -652,13 +654,13 @@ test.describe("判定器微通知", () => {
     });
   });
 
-  test("通知页：替判定器预留的写着是哪个红包的到点通知，能取消预留", async ({
+  test("通知页：替判定器预留的写着是哪个红包有新消息时通知，能取消预留", async ({
     page,
   }) => {
     await mockWakeHongbao(page, { free: 3, reserved: 4 });
     await openApp(page, "/notifications");
     const row = page.getByRole("listitem").filter({ hasText: title });
-    await expect(row).toContainText("“少数决”到点通知");
+    await expect(row).toContainText("“少数决”有新消息时通知");
     await expect(row).toContainText("4 条");
     await expect(row.getByRole("button", { name: /取消预留/ })).toBeVisible();
   });
@@ -681,8 +683,8 @@ test.describe("判定器微通知", () => {
   });
 });
 
-test.describe("到点执行", () => {
-  test("正在揭晓时提交：说稍后再试，输入还在，没有要确认的提交", async ({
+test.describe("定时更新", () => {
+  test("正在更新时提交：说稍后再试，输入还在，没有要确认的提交", async ({
     page,
   }) => {
     const state = await mockWakeHongbao(page, { waking: true });
@@ -701,7 +703,7 @@ test.describe("到点执行", () => {
     );
   });
 
-  test("红包状态里写下次到点，过了时间说正在揭晓，跑完换成下一次；我的记录里到点执行是一行", async ({
+  test("红包状态里写下次更新，过了时间说正在更新，跑完换成下一次；我的记录里定时更新是一行", async ({
     page,
   }) => {
     await page.clock.install();
@@ -733,27 +735,27 @@ test.describe("到点执行", () => {
     await openApp(page, path);
     const board = page.locator("[data-hb-part=judge-board]");
     await expect(board).toContainText("红包状态");
-    await expect(board).toContainText(/下次到点 .+ · 还有 00:00:\d\d/);
+    await expect(board).toContainText(/下次更新 .+ · 还有 00:00:\d\d/);
     const rows = page
       .locator("[data-hb-part=my-judgments]")
       .getByRole("listitem");
-    await expect(rows.nth(0)).toContainText("到点执行 · 第 2 次");
+    await expect(rows.nth(0)).toContainText("定时更新 · 第 2 次");
     await expect(rows.nth(0)).toContainText("+0.30 → 0.30");
     await expect(rows.nth(0)).toContainText("第 2 轮揭晓：你留下了");
-    await expect(rows.nth(1)).toContainText("到点执行 · 第 1 次");
+    await expect(rows.nth(1)).toContainText("定时更新 · 第 1 次");
     await expect(rows.nth(1)).toContainText("金额没变");
     await expect(rows.nth(2)).toContainText("左");
     // Someone judged before is not told of what a first submission takes.
     await expect(page.getByText(said)).toHaveCount(0);
 
     await page.clock.fastForward(56_000);
-    await expect(board).toContainText("已到点，正在揭晓…");
+    await expect(board).toContainText("时间到了，正在更新…");
     state.judge = {
       ...state.judge,
       wakeAt: new Date(Date.now() + 2 * 86_400_000).toISOString(),
     };
     await page.clock.fastForward(31_000);
-    await expect(board).toContainText(/下次到点 .+ · 还有 1天/);
+    await expect(board).toContainText(/下次更新 .+ · 还有 1天/);
   });
 
   test("实时推送开着的页面，过了时间自己读一次下次什么时候", async ({
@@ -771,7 +773,7 @@ test.describe("到点执行", () => {
     };
     await openApp(page, path);
     const board = page.locator("[data-hb-part=judge-board]");
-    await expect(board).toContainText("下次到点");
+    await expect(board).toContainText("下次更新");
     const before = state.pageReads;
     state.judge = {
       ...state.judge,
@@ -789,9 +791,11 @@ test.describe("到点执行", () => {
     state.judge = { ...state.judge, wakeAt: new Date(due).toISOString() };
     await openApp(page, path);
     const board = page.locator("[data-hb-part=judge-board]");
-    await expect(board).toContainText("下次到点");
+    await expect(board).toContainText("下次更新");
     // Nobody at the page: by then it is read every 30 s.
-    await expect(board).toContainText("已到点，正在揭晓…", { timeout: 30_000 });
+    await expect(board).toContainText("时间到了，正在更新…", {
+      timeout: 30_000,
+    });
     const before = state.pageReads;
     // It runs late: the first read is of before it.
     await expect
@@ -804,16 +808,16 @@ test.describe("到点执行", () => {
     await expect(board).toContainText(/还有 1天/, { timeout: 8_000 });
   });
 
-  test("暂停领取时不写下次到点", async ({ page }) => {
+  test("暂停领取时不写下次更新", async ({ page }) => {
     const state = await mockWakeHongbao(page);
     await openApp(page, path);
     const board = page.locator("[data-hb-part=judge-board]");
-    await expect(board).toContainText("下次到点");
+    await expect(board).toContainText("下次更新");
     state.judge = { ...state.judge, paused: true };
     await expect(board).toBeHidden({ timeout: 15_000 });
   });
 
-  test("揭晓以后，首屏先说到点执行对他说的，不再是上一次的选择；再提交就换成新的", async ({
+  test("揭晓以后，首屏先说定时更新对他说的，不再是上一次的选择；再提交就换成新的", async ({
     page,
   }) => {
     const state = await mockWakeHongbao(page, {
@@ -881,7 +885,7 @@ test.describe("到点执行", () => {
     const own = page.locator("[data-hb-part=standing]");
     const board = page.locator("[data-hb-part=judge-board]");
     await expect(board).toContainText("第 1 回合，现在 9 人在玩");
-    await expect(board).toContainText("正在揭晓", { timeout: 20_000 });
+    await expect(board).toContainText("正在更新", { timeout: 20_000 });
     reveal(1);
     // The page has it as it comes; the 红包 page beside it says nothing yet.
     await expect
@@ -889,10 +893,10 @@ test.describe("到点执行", () => {
       .toMatchObject({ summary: "第 2 回合，现在 5 人在玩" });
     await page.waitForTimeout(3_000);
     await expect(board).toContainText("第 1 回合，现在 9 人在玩");
-    await expect(board).toContainText("正在揭晓");
+    await expect(board).toContainText("正在更新");
     await expect(own).not.toContainText("掉了一条命");
     await expect(board).toContainText("第 2 回合，现在 5 人在玩");
-    await expect(board).toContainText("下次到点");
+    await expect(board).toContainText("下次更新");
     await expect(own).toContainText("第 1 回合你掉了一条命");
   });
 
@@ -913,7 +917,7 @@ test.describe("到点执行", () => {
     const own = page.locator("[data-hb-part=standing]");
     await expect(own).toContainText("0.00");
     await expect(page.locator("[data-hb-part=judge-board]")).toContainText(
-      "正在揭晓",
+      "正在更新",
       { timeout: 20_000 },
     );
     await submit(page, "2A");
@@ -921,7 +925,7 @@ test.describe("到点执行", () => {
     await page.keyboard.press("Escape");
     await expect(own).toContainText("0.50", { timeout: 5_000 });
   });
-  test("附带网页开着：我的记录也等它演完，才多出到点执行那一行", async ({
+  test("附带网页开着：我的记录也等它演完，才多出定时更新那一行", async ({
     page,
   }) => {
     const sockets: { send(message: string): void }[] = [];
@@ -942,7 +946,7 @@ test.describe("到点执行", () => {
     const board = page.locator("[data-hb-part=judge-board]");
     const records = page.locator("[data-hb-part=my-judgments]");
     await expect(records).toContainText("我的记录 · 1 条");
-    await expect(board).toContainText("正在揭晓", { timeout: 40_000 });
+    await expect(board).toContainText("正在更新", { timeout: 40_000 });
     state.judge = {
       ...state.judge,
       wakeAt: new Date(wakeAt + 86_400_000).toISOString(),

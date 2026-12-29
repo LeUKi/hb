@@ -38,9 +38,9 @@ import { PayoutLine } from "./payout-line";
 import { SenderLinks } from "./sender-links";
 
 const failureKinds = {
-  threw: "抛错",
+  threw: "代码报错",
   timeout: "超时",
-  invalid: "返回不对",
+  invalid: "结果不合规定",
   memory: "内存超了",
 } as const;
 
@@ -104,7 +104,7 @@ function CodeFailures({
       </ul>
       <span className="-mr-1.5 -mb-1 justify-self-end">
         <MoreLink href={all} onGo={() => void navigate({ href: all })}>
-          看全部出错
+          看全部出错记录
         </MoreLink>
       </span>
     </Panel>
@@ -407,7 +407,7 @@ export function AuthorTools({
           icon={PauseCircle}
           title={
             activity.judge.pausedByWake
-              ? "判定器到点执行时出错，已暂停领取"
+              ? "判定器定时更新红包时出错，已暂停领取"
               : "判定器连续出错，已暂停领取"
           }
         >

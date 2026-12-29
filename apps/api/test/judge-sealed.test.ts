@@ -190,7 +190,7 @@ describe("封票", () => {
     expect(timeline[0]).toMatchObject({
       kind: "failed",
       failure: "threw",
-      detail: "封票，红包结束后才能看到具体原因。",
+      detail: "红包结束后才看得到具体原因。",
     });
     expect(timeline[1]).toMatchObject({
       user: { id: author.id },
@@ -233,9 +233,7 @@ describe("封票", () => {
     const failures = await get<CodeFailureList>(
       `/me/activities/${opened.id}/code-failures`,
     );
-    expect(failures.body.items[0]?.detail).toBe(
-      "封票，红包结束后才能看到具体原因。",
-    );
+    expect(failures.body.items[0]?.detail).toBe("红包结束后才看得到具体原因。");
   });
 
   it("says what is closed: 下载 waits for the end, 按内容 only counts, 参与名单 has no 输入", async () => {
@@ -251,7 +249,7 @@ describe("封票", () => {
       body: {
         error: {
           code: "JUDGE_SEALED",
-          message: "这个红包封票，结束以后才能下载判定记录。",
+          message: "大家的提交在结束前保密，红包结束后才能下载判定记录。",
         },
       },
     });
@@ -312,11 +310,11 @@ describe("封票", () => {
     expect(sealedRecord(wake, "author", "someone")).toEqual({
       ...wake,
       message: undefined,
-      detail: "封票，红包结束后才能看到具体原因。",
+      detail: "红包结束后才看得到具体原因。",
     });
     expect(sealedRecord(wake, "author", "author")).toMatchObject({
       message: "他出了 7",
-      detail: "封票，红包结束后才能看到具体原因。",
+      detail: "红包结束后才看得到具体原因。",
     });
   });
 
@@ -348,7 +346,7 @@ describe("封票", () => {
     ).rejects.toMatchObject({
       code: "JUDGE_SEALED",
       message:
-        "这个红包封票，已经有别人提交过，不能提前结束。判定器出错暂停了才可以。",
+        "已经有别人提交过，大家的提交在结束前保密，所以不能提前结束。判定器出错、暂停领取以后才可以。",
     });
     // Its sender cannot make it fail until it pauses, to end it and look.
     for (let index = 0; index < 6; index += 1)
@@ -420,7 +418,7 @@ describe("封票", () => {
         activity: { ...barred.config, humanCheck: true },
       }),
     ).rejects.toMatchObject({
-      message: "这个红包封票，开放后不能再打开人机验证，也不能换一种",
+      message: "这个红包开放后不能再打开人机验证，也不能换一种",
     });
     // In a 红包 that is not 封票 both are as they were.
     const plain = await open(false);

@@ -32,7 +32,10 @@ import { fishText } from "../ui/fish";
 import { Swap } from "../ui/reveal";
 
 const unsureText =
-  "没有收到结果，这笔加注可能已经加上了。再按一次确认加注会告诉你结果，不会重复扣。";
+  "没有收到结果，这笔加注可能已经加上了。再点一次“确认加注”就知道结果，不会重复扣。";
+/** The same on the form, whose button is 加注: 确认加注 comes after it. */
+const unsureFormText =
+  "没有收到结果，这笔加注可能已经加上了。点“加注”再确认一次就知道结果，不会重复扣。";
 
 /**
  * The numbers moved meanwhile: the confirmation closes, and what the server
@@ -186,7 +189,7 @@ export function RaiseDialog({
       busy={busy}
       title="加注"
       text={<About activity={activity} facts={facts} />}
-      error={confirming ? null : unsure}
+      error={confirming || !unsure ? null : unsureFormText}
       actions={
         <>
           <Button onClick={onClose}>取消</Button>

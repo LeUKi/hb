@@ -353,7 +353,7 @@ test.describe("网站管理 · 判定器", () => {
     await expect(figures).toContainText("部署新版本12 次");
     await expect(
       section.getByText(
-        "本月还有：重新跑测试 1,205 次、超时后换一处重新判定 1 次。",
+        "本月还有：重新跑测试 1,205 次、超时后换一处运行 1 次。",
       ),
     ).toBeVisible();
     // None stopped on errors: nothing says so.

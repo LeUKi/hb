@@ -6,7 +6,7 @@
  * 参数（meta、params、hongbao、check）见 docs/judge-square-design.md 第 3、4 节，
  * 公开数据（view、announce、end、setup）见 docs/judge-page-design.md 第 2 节，
  * 待结算和结算（add、settle、player、others）见 docs/multi-prize-design.md 第 3 节，
- * 到点执行、微通知和封票（wake、notices、sealed）见 docs/judge-wake-design.md。
+ * 定时更新、微通知和结束前保密（wake、notices、sealed）见 docs/judge-wake-design.md。
  *
  * 一句话规则：每个人在一个红包里最后只结算一次。每次判定，判定器说给他加或减多少；
  * 判定器说“结算”，或者红包结束，他那时的待结算一次发给他。没有份数，只有总奖池。
@@ -481,7 +481,7 @@ export interface Meta {
    */
   raise?: true;
   /**
-   * 封票，写 true：红包结束以前，红包站不给红包作者看大家提交了什么（只看得到谁、什么
+   * 结束前保密，写 true：红包结束以前，红包站不给红包作者看大家提交了什么（只看得到谁、什么
    * 时候），所以作者自己也能参加。开放以后不变，所有人都看得到这一句。这时 page
    * 必须是写死的网址，不能联网（network），也不能提前结束红包（有别人玩过以后）。
    */
@@ -778,7 +778,7 @@ interface TestBase {
   params?: Params;
   /**
    * 第五版：写 true 就从刚开放开始（hongbao.openedAt 不写就是 now），先跑一次 setup()：
-   * 共用的 state、公开数据、第一次到点执行的时间、要预留的微通知和先公开的行都是它返回的
+   * 共用的 state、公开数据、第一次定时更新的时间、要预留的微通知和先公开的行都是它返回的
    * （算一次判定）。这时不写 state、wakeAt、reveal、claims、players、hongbao.raised
    */
   setup?: true;
@@ -832,7 +832,7 @@ export interface SingleTest extends TestBase {
 export interface StepsTest extends TestBase {
   steps: (TestStep | WakeStep)[];
   /**
-   * 第五版：之前（setup() 或上一次 wake()）定下的到点执行的时间，和 state 一起写；从开放
+   * 第五版：之前（setup() 或上一次 wake()）定下的定时更新的时间，和 state 一起写；从开放
    * 开始的写 setup: true，不写它
    */
   wakeAt?: TestTime;
@@ -860,7 +860,7 @@ export interface TestStep {
   expect: TestExpect;
 }
 
-/** 第五版：到点执行一次（wake()），跑正在等的那一次；没有在等的，这一步不通过。 */
+/** 第五版：跑一次定时更新（wake()），跑正在等的那一次；没有在等的，这一步不通过。 */
 export interface WakeStep {
   wake: true;
   /**
@@ -875,7 +875,7 @@ export interface WakeStep {
   input?: never;
 }
 
-/** 到点执行的期望：写了才比。 */
+/** 定时更新的期望：写了才比。 */
 export interface WakeExpect {
   /** 整份比 */
   state?: Json;
@@ -1063,7 +1063,7 @@ export interface JudgeRecords {
    * 判定，总奖池里有这一笔
    */
   raises?: { at: number; amount: number }[];
-  /** 第五版：到点执行，按先后；没有跑过就没有 */
+  /** 第五版：定时更新，按先后；没有跑过就没有 */
   wakes?: {
     /** 第几次，从 1 */
     n: number;

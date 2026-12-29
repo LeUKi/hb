@@ -68,7 +68,7 @@ export function NotificationsView() {
 const toldOf = {
   opening: "开放",
   draw: "开奖中了",
-  judge: "到点通知",
+  judge: "有新消息时通知",
 } satisfies Record<Exclude<MiniReservedFor["kind"], "square">, string>;
 
 /** What is told with one of these, by the 红包's name, which leads to it. */
@@ -142,7 +142,7 @@ function Pool({
   return (
     <PageSection
       title="微通知"
-      description="每条能让社区私信你一次，30 天内有效。红包开放、红包广场有新红包和判定器的通知只用微通知，限时开奖中了先用微通知，其他事发邮件。"
+      description="每条能让社区私信你一次，30 天内有效。红包开放、红包广场有新红包、参加的红包有新消息，只用微通知；限时开奖中了先用微通知，其他事发邮件。"
       action={
         <ButtonLink
           ref={add}
@@ -294,7 +294,7 @@ function Notifications({
         title="私信通知"
         description={
           view.mini
-            ? "和你有关的事，红包站会通过社区私信告诉你，私信不能回复。邮件转成的标题以【邮件】开头，从站长的账号发出；微通知的标题以【微应用】开头，社区直接发。"
+            ? "和你有关的事，红包站会通过社区私信告诉你，私信不能回复。用邮件发的，标题以【邮件】开头，从站长的账号发出；用微通知发的，标题以【微应用】开头，由社区直接发。"
             : "和你有关的事，红包站会通过社区私信告诉你。私信标题以【邮件】开头，从站长的账号发出，不能回复。"
         }
       />
@@ -339,8 +339,8 @@ function Notifications({
         ))}
       {view.availability !== "owner" && (
         <p className="px-1 text-sm text-ink-3">
-          红包上的“{watchWords.opening}”和红包广场上的“{watchWords.square}
-          ”在那两处设置，这里没有开关。
+          红包开放和红包广场的通知另外设置：在红包页点“{watchWords.opening}
+          ”，在红包广场点“{watchWords.square}”。
         </p>
       )}
       {(view.availability !== "owner" || view.recent.length > 0) && (

@@ -81,7 +81,7 @@ export const OLD_JUDGE_HINT =
   "按旧规则（有份数）写的判定器，要按新规则重新跑一遍测试才能发新红包。";
 
 /**
- * 过时, 精选, 联网, 带附带网页 and 旧判定器, each explaining itself (§20,
+ * 过时, 精选, 联网, 有附带网页 and 旧判定器, each explaining itself (§20,
  * §15.4; judge-page §11.3; multi-prize §3.6).
  */
 export function JudgeTags({ judge }: { judge: SquareJudge }) {
@@ -143,7 +143,7 @@ export function JudgeTags({ judge }: { judge: SquareJudge }) {
             className={cn(tagClass, "gap-1 bg-fill-2 text-ink-2")}
           >
             <Globe className="size-3" aria-hidden="true" />
-            带附带网页
+            有附带网页
           </TagHint>
         </Squircle>
       )}
@@ -181,7 +181,7 @@ export function JudgeHelpLinks({ className }: { className?: string }) {
 
 /** 结束后公开 (docs/judge-key-design.md §0): what the tag says on its hint. */
 export const REVEAL_HINT =
-  "红包进行中不公开，结束后公开，谁都能核对它开放后没被换过。判定器的回复会不会透露它，要看代码怎么写。";
+  "红包结束后才全部公开，谁都能核对它开放后没被换过。结束前会不会先公开一部分、判定器的回复会不会透露它，要看代码怎么写。";
 
 /** An 地址参数's name, as the code wrote it. */
 export const addressLabel = (params: readonly JudgeParam[], key: string) =>

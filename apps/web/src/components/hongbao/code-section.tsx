@@ -320,7 +320,7 @@ function ParamsFact({
                 <summary className="cursor-pointer">
                   {param.label}：{valueText(param, value, unit)}
                   {partial && (
-                    <span className="text-ink-3"> · 后面的到时候再公开</span>
+                    <span className="text-ink-3"> · 后面的还没公开</span>
                   )}
                 </summary>
                 <Entries param={param} entries={value} unit={unit} />
@@ -511,7 +511,7 @@ export function CodeEntry({
       <Reveal show={sealed}>
         <p className="flex items-start gap-1.5 px-3.5 pt-2 text-xs text-ink-3">
           <Lock className="mt-0.5 size-3.5 shrink-0" aria-hidden="true" />
-          封票：红包结束前，红包站不给红包作者看大家提交了什么。
+          红包结束前，红包站不给红包作者看大家提交了什么。
         </p>
       </Reveal>
     </section>

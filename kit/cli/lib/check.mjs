@@ -266,7 +266,10 @@ export async function checkCommand({ dir, print = console.log }) {
         // 封票 (docs/judge-wake-design.md §5): fixed as it opens.
         if (declared.meta?.sealed)
           print(
-            row(true, "封票：红包结束前，红包站不给红包作者看大家提交了什么"),
+            row(
+              true,
+              "结束前保密：红包结束前，红包站不给红包作者看大家提交了什么",
+            ),
           );
         // 用网页填参数 (§7.2): opening asks the page, this does not.
         if (declared.form)
@@ -361,8 +364,8 @@ export async function checkCommand({ dir, print = console.log }) {
   if (slowestWake !== null)
     print(
       isSlowWake(slowestWake)
-        ? `提醒：最慢一次到点执行 ${slowestWake} 毫秒，超过 ${WAKE_SLOW_MS} 毫秒，线上可能超时`
-        : `  最慢一次到点执行 ${slowestWake} 毫秒`,
+        ? `提醒：最慢一次定时更新（wake）${slowestWake} 毫秒，超过 ${WAKE_SLOW_MS} 毫秒，线上可能超时`
+        : `  最慢一次定时更新（wake）${slowestWake} 毫秒`,
     );
   if (loadNote) print(loadNote);
   print(

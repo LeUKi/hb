@@ -1,11 +1,11 @@
-// 限时竞猜：一轮押一次大小，到点掷骰子揭晓（1–3 小，4–6 大），押中的平分这一轮
+// 限时竞猜：一轮押一次大小，到时间掷骰子揭晓（1–3 小，4–6 大），押中的平分这一轮
 // 的奖金，最后一轮揭晓后红包结束，大家的待结算一起发。
-// - setup() 定下第一轮的时间，judge() 只记下他押了什么，wake() 到点揭晓、加钱、
+// - setup() 定下第一轮的时间，judge() 只记下他押了什么，wake() 到时间揭晓、加钱、
 //   开下一轮。谁押了什么放在他自己的 state 里，共用的 state 只放第几轮、几个人。
 // - 每次揭晓用一条微通知告诉每个人，所以还有几轮就要新来的人预留几条。
 // - 下一轮从揭晓时的 now 算起：网站停过机，每一轮也还是这么长，只有最后一轮可能
 //   短一点。剩下的时间不够再来一轮，这一轮就是最后一轮，没分出去的奖金都在这一轮分。
-// - 封票（sealed）：结束前连红包作者也看不到谁押了什么。
+// - 结束前保密（sealed）：红包结束前，红包站不给红包作者看谁押了什么。
 // 金额都是整数，单位是分。
 
 const MINUTE = 60_000;
@@ -14,7 +14,7 @@ const MOST = 500;
 
 export const meta = {
   name: "限时竞猜",
-  description: "每轮押大小，到点掷骰子揭晓，押中的平分这一轮的奖金",
+  description: "每轮押大小，到时间掷骰子揭晓，押中的平分这一轮的奖金",
   sealed: true,
   // 每次揭晓都按那时没被占的奖池算：三方积分红包能用，开放以后能加注。
   points: true,
@@ -74,7 +74,7 @@ function viewOf(/** @type {Game} */ game, /** @type {number} */ rounds) {
  */
 export function check(params, hongbao) {
   const { rounds, minutes } = /** @type {Plan} */ (params);
-  // 到点执行最晚在截止前 1 分钟。每一轮从上一轮真的揭晓时算起，会一点点往后，多留 1 分钟。
+  // 定时更新最晚在截止前 1 分钟。每一轮从上一轮真的揭晓时算起，会一点点往后，多留 1 分钟。
   const last = hongbao.openedAt + rounds * minutes * MINUTE;
   return last > hongbao.endsAt - 2 * MINUTE
     ? [{ key: "minutes", message: "最后一轮至少要在红包截止前 2 分钟揭晓" }]
@@ -113,7 +113,7 @@ export function judge(submission) {
     picked: game.picked + (again ? 0 : 1),
   };
   return {
-    message: `第 ${game.round} 轮${again ? "改押" : "押了"}${input}，到点揭晓`,
+    message: `第 ${game.round} 轮${again ? "改押" : "押了"}${input}，到时间揭晓`,
     player: { state: { round: game.round, pick: input } },
     state: next,
     view: viewOf(next, Number(params.rounds)),

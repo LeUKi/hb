@@ -696,8 +696,8 @@ describe("a payment tried again and again", () => {
     expect(rows[1]).toMatchObject({
       at: Date.parse(at(1)),
       until: Date.parse(at(91)),
-      action: "分发请求 10 次",
-      result: "请求未通过",
+      action: "发送 10 次",
+      result: "没通过",
       note: "商户余额不足。每次发送前都先查过原订单，没有重复付款。",
     });
     // 网站管理 keeps another HTTP status apart, and the full words.
@@ -706,9 +706,9 @@ describe("a payment tried again and again", () => {
     });
     expect(admin.map((row) => row.action)).toEqual([
       "订单查询",
-      "分发请求",
+      "发送",
       "订单查询",
-      "分发请求 9 次",
+      "发送 9 次",
     ]);
     expect(admin[3]?.note).toBe(
       "LDC 商户余额不足，奖励暂未发放，系统将自动重试。每次发送前都先查过原订单，没有重复付款。 · HTTP 400",
@@ -720,7 +720,7 @@ describe("a payment tried again and again", () => {
     const attempts = tries(3).filter((one) => one.id !== "q2");
     const rows = paymentAttempts(payment({ attempts }));
     expect(rows.at(-1)).toMatchObject({
-      action: "分发请求 3 次",
+      action: "发送 3 次",
       note: "商户余额不足",
     });
   });
@@ -743,11 +743,11 @@ describe("a payment tried again and again", () => {
       }),
     );
     expect(rows.map((row) => [row.action, row.note])).toEqual([
-      ["分发请求", "商户余额不足"],
+      ["发送", "商户余额不足"],
       ["订单查询", "Credit 站太久没有回应"],
-      ["分发请求", "商户余额不足"],
-      ["分发请求", "请求太频繁"],
-      ["分发请求", "已在 Credit 站下单，Credit 订单号 42"],
+      ["发送", "商户余额不足"],
+      ["发送", "请求太频繁"],
+      ["发送", "已在 Credit 站下单，Credit 订单号 42"],
     ]);
   });
 

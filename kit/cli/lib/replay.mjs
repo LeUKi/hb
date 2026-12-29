@@ -80,7 +80,7 @@ function recordsProblem(records) {
     return "开放时 setup 的记录不全";
   const { wakes } = records;
   if (wakes !== undefined && (!ledger || !Array.isArray(wakes)))
-    return "到点执行的记录（wakes）不对";
+    return "定时更新的记录（wakes）不对";
   for (const [index, wake] of (wakes ?? []).entries())
     if (
       !isWhole(wake?.n) ||
@@ -90,7 +90,7 @@ function recordsProblem(records) {
       typeof wake.title !== "string" ||
       !isObject(wake.answer)
     )
-      return `第 ${index + 1} 次到点执行的记录不全`;
+      return `第 ${index + 1} 次定时更新的记录不全`;
   if (!Array.isArray(judgments)) return "缺 judgments";
   for (const [index, judgment] of judgments.entries()) {
     const { user, verdict } = judgment ?? {};
@@ -501,7 +501,7 @@ export async function replayCommand({
               ? [`重放时返回不对：${reading.error.detail}`]
               : wakeDifferences(wake.answer, reading);
         }
-        if (!report(`第 ${wake.n} 次到点执行`, found, answer, more)) break;
+        if (!report(`第 ${wake.n} 次定时更新`, found, answer, more)) break;
         continue;
       }
       const { submission } = one;
@@ -539,10 +539,10 @@ export async function replayCommand({
     await sandbox.close();
   }
   const total = given.length;
-  const all = `${records.judgments.length} 次判定${wakes > 0 ? `、${wakes} 次到点执行` : ""}`;
+  const all = `${records.judgments.length} 次判定${wakes > 0 ? `、${wakes} 次定时更新` : ""}`;
   if (replayed < total)
     print(
-      `重放了 ${replayed} / ${total} 次判定${wakes > 0 ? "和到点执行" : ""}，${differing} 次不一致`,
+      `重放了 ${replayed} / ${total} 次判定${wakes > 0 ? "和定时更新" : ""}，${differing} 次不一致`,
     );
   else
     print(

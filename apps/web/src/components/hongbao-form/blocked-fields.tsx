@@ -37,7 +37,7 @@ const runningNote = (mode: FormState["mode"], sealed: boolean) =>
     ? "保存后马上生效。已经报名的人照常参加开奖。"
     : mode === "code"
       ? sealed
-        ? "保存后马上生效。这个红包封票，已经提交过的人不受影响，还能继续提交。"
+        ? "保存后马上生效。已经提交过的人不受影响，还能继续提交。"
         : "保存后马上生效。已经领到的和待结算的照常发放。"
       : "保存后马上生效。已经领到的人不受影响。";
 
@@ -85,8 +85,8 @@ export function BlockedFields({
       <Reveal show={named > 0}>
         <p className="text-xs text-warning">
           {draw
-            ? `“指定的人”里有 ${named} 人也在黑名单里，这些人不能报名。红包页上的报名范围仍然写着他们。`
-            : `“指定的人”里有 ${named} 人也在黑名单里，这些人不能领。红包页上的领取范围仍然写着他们。`}
+            ? `“指定的人”里有 ${named} 人也在黑名单里，这些人不能报名，但名字还留在红包页的报名范围里。`
+            : `“指定的人”里有 ${named} 人也在黑名单里，这些人不能领，但名字还留在红包页的领取范围里。`}
         </p>
       </Reveal>
       {opened && !over && by === "opened" && (

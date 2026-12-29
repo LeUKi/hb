@@ -73,7 +73,7 @@ function EndEarly({
         done
           ? undefined
           : activity.judgePaused
-            ? `${activity.judgePausedByWake ? "判定器到点执行时出错，已暂停领取（原因见判定记录）" : "判定器连续出错，已暂停领取"}，所以现在可以提前结束。已经领到的不受影响，待结算的照常发放，${activity.config.funding === "balance" ? "剩下的退回你的🐟额" : "未领取的部分不再发放"}。结束后不能重新开放。`
+            ? `${activity.judgePausedByWake ? "判定器定时更新红包时出错，已暂停领取（原因见判定记录）" : "判定器连续出错，已暂停领取"}，所以现在可以提前结束。已经领到的不受影响，待结算的照常发放，${activity.config.funding === "balance" ? "剩下的退回你的🐟额" : "未领取的部分不再发放"}。结束后不能重新开放。`
             : "还没有人领取或报名，所以现在可以提前结束。结束后不能再领取或报名，也不能重新开放。"
       }
     >
@@ -91,7 +91,7 @@ function EndEarly({
               {activity.judgePaused
                 ? "暂停后只能提前结束，或者等到截止时间。"
                 : activity.judgeSealed
-                  ? "这个红包封票：一旦有别人提交过，就只能等它领完或到时间。"
+                  ? "一旦有别人提交过，就只能等它领完或到时间。"
                   : "一旦有人领取或报名，就只能等它领完或到时间。"}
             </p>
             <Button
@@ -227,7 +227,7 @@ function EditPage({
       (activity.draw?.registeredCount ?? 0) === 0) ||
       activity.judgePaused === true);
   const check = activity.judgeSealed
-    ? "领取前人机验证（封票，只能关掉）"
+    ? "领取前人机验证（只能关掉）"
     : "领取前人机验证";
   // Stays on the page after ending, to say so (and to hold focus).
   return (

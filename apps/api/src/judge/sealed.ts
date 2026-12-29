@@ -9,7 +9,7 @@ import { isOver } from "./public";
 import { findJudgeRow } from "./storage";
 
 /** In place of a failure's own words while it is closed. */
-export const SEALED_DETAIL = "封票，红包结束后才能看到具体原因。";
+export const SEALED_DETAIL = "红包结束后才看得到具体原因。";
 
 /**
  * Closed to its sender now. Over is what reveals the code and the seed

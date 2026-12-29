@@ -1321,7 +1321,7 @@ export async function updateActivity(
     row.openedAt !== null &&
     (await sealedNow(env, row))
   )
-    invalidActivity("这个红包封票，开放后不能再打开人机验证，也不能换一种");
+    invalidActivity("这个红包开放后不能再打开人机验证，也不能换一种");
   // 附带网页 is fixed from opening until it is over, and for good once the
   // 站长 stopped it (docs/attached-page-design.md §1).
   if (

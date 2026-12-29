@@ -558,9 +558,13 @@ describe("reveal", () => {
     expect(saying(places, unshown(params, 1))).toEqual([]);
     expect(
       [...places].flatMap(([place, said]) =>
-        said.includes("判定器到点执行时出错，暂停领取") ? [place] : [],
+        said.includes("判定器出错，暂停领取") ? [place] : [],
       ),
-    ).toEqual([expect.stringContaining(encodeURIComponent("🖼️.svg"))]);
+    ).toEqual([
+      expect.stringContaining(encodeURIComponent("🖼️.svg")),
+      // The subject of its sender's mail; its body says which failure it was.
+      "通知",
+    ]);
 
     // Its sender: why, in 判定记录, and which of the two everywhere else.
     const failed = await judgeTimeline(bindings, id, author.id, "failed", null);
@@ -613,7 +617,11 @@ describe("reveal", () => {
     expect(
       usage.paused.find(({ activity }) => activity.id === id),
     ).not.toHaveProperty("pausedByWake");
-    expect(saying(places, ["pausedByWake", "到点执行时出错"])).toEqual([]);
+    expect(saying(places, ["pausedByWake"])).toEqual([]);
+    // The picture says which of the two it was.
+    expect(saying(places, ["判定器连续出错，暂停领取"])).toEqual([
+      expect.stringContaining(encodeURIComponent("🖼️.svg")),
+    ]);
   }, 60_000);
 
   it("keeps ten rounds of 300 characters in bounds, and a judgment neither writes nor pushes them again", async () => {

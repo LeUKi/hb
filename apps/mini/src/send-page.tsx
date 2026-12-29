@@ -451,7 +451,7 @@ function Fields({
             {form.mode === "fixed" ? "，每份一样多" : "，每份随机"}。
             {source.key === "merchant"
               ? "有人领取时才从你的商户付。"
-              : "发出后先从你的🐟额里留出来，没领完的会退回。"}
+              : "发出时就锁住🐟额，没领完的结束后退回。"}
           </p>
         ) : null}
         {refused && (

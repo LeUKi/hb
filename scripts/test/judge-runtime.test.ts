@@ -1137,14 +1137,14 @@ describe("wake() (docs/judge-wake-design.md)", () => {
         params: [{ key: "server", label: "地址", type: "url" }],
       }).problems,
     ).toEqual([
-      "meta.page：写了 meta.sealed（封票），page 要写死网址，不能用地址参数",
+      "meta.page：写了 meta.sealed（结束前保密），page 要写死网址，不能用地址参数",
     ]);
     for (const more of [
       { network: ["https://api.example.com/"] },
       { network: null, unreadable: ["network"] },
     ])
       expect(readDeclarations({ meta, ...more }).problems).toEqual([
-        "写了 meta.sealed（封票）就不能联网：去掉 network",
+        "写了 meta.sealed（结束前保密）就不能联网：去掉 network",
       ]);
     // Going online alone, or with wake(), is as it was.
     expect(

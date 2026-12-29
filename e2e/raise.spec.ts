@@ -237,7 +237,10 @@ async function liveChannel(page: Page) {
 }
 
 const unsureText =
-  "没有收到结果，这笔加注可能已经加上了。再按一次确认加注会告诉你结果，不会重复扣。";
+  "没有收到结果，这笔加注可能已经加上了。再点一次“确认加注”就知道结果，不会重复扣。";
+/** The same on the form, whose button is 加注. */
+const unsureFormText =
+  "没有收到结果，这笔加注可能已经加上了。点“加注”再确认一次就知道结果，不会重复扣。";
 /** 加注名单's entry, beside the 名单入口 (docs/raise-design.md §3.1). */
 const listEntry = (page: Page) => page.locator("#raise-list-entry");
 const listDialog = (page: Page) =>
@@ -760,7 +763,7 @@ test.describe("确认加注", () => {
     await expect(page.getByRole("dialog")).toHaveCount(0);
     await openDialog(page);
     await expect(dialog(page).getByLabel("每份加多少")).toHaveValue("1.00");
-    await expect(dialog(page).getByText(unsureText)).toBeVisible();
+    await expect(dialog(page).getByText(unsureFormText)).toBeVisible();
     await submit(page).click();
     await confirm.getByRole("button", { name: "确认加注" }).click();
     await expect(page.getByRole("dialog")).toHaveCount(0);
@@ -851,7 +854,7 @@ test.describe("确认加注", () => {
       await expect(page.getByRole("dialog")).toHaveCount(0);
       // 加注 stays for it, though this 红包 may take no more.
       await openDialog(page);
-      await expect(dialog(page).getByText(unsureText)).toBeVisible();
+      await expect(dialog(page).getByText(unsureFormText)).toBeVisible();
       await expect(submit(page)).not.toHaveAttribute("aria-disabled", "true");
       await submit(page).click();
       await confirm.getByRole("button", { name: "确认加注" }).click();
