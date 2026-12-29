@@ -53,12 +53,14 @@ export function ownNumbers(
 /** 🐟额: a share is there as it is taken, and the rest comes back. */
 function fishWords(activity: HongbaoActivity, payouts: ActivityPayoutSummary) {
   const { confirmed, left } = payouts;
-  const given = amountText(confirmed.amount, activity.unit);
-  if (!left || Number(left.amount) === 0) return `已发出 ${given}`;
+  const given = confirmed.count
+    ? `已发出 ${amountText(confirmed.amount, activity.unit)}`
+    : "没有发出";
+  if (!left || Number(left.amount) === 0) return given;
   const rest = amountText(left.amount, activity.unit);
   return left.returned
-    ? `已发出 ${given}，退回🐟额 ${rest}`
-    : `已发出 ${given}，还剩 ${rest}`;
+    ? `${given}，退回🐟额 ${rest}`
+    : `${given}，还剩 ${rest}`;
 }
 
 /** So many of its payouts, and the way to them. */
@@ -141,7 +143,8 @@ function Payouts({
 /**
  * 发放情况 in the sender's toolbar, under its buttons (05 §3): how much of
  * the 红包 reached people, and for a 模糊 one the numbers only they see.
- * Nothing until somebody took part; grey of the same height until read.
+ * Nothing until somebody took part, or the end gave a 🐟额 one back whole;
+ * grey of the same height until read.
  */
 export function PayoutLine({
   activity,
@@ -156,7 +159,8 @@ export function PayoutLine({
   const own = ownNumbers(activity, view, payouts);
   // Only their own share was taken, or a draw has not drawn yet: none.
   const paid = payouts
-    ? payouts.confirmed.count + payouts.open.count + payouts.failed.count > 0
+    ? payouts.confirmed.count + payouts.open.count + payouts.failed.count > 0 ||
+      (payouts.left?.returned === true && Number(payouts.left.amount) > 0)
     : payouts === null && (!view.draw || view.draw.state === "completed");
   return (
     <Reveal show={own !== null || paid}>

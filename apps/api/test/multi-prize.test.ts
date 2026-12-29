@@ -497,6 +497,28 @@ describe("能赢好几次 (protocol 5)", () => {
     });
   });
 
+  it("still says what was left once a 🐟额 one is over and gave it back", async () => {
+    const opened = await open();
+    const player = await actor();
+    await submit(opened.id, player, "add 30");
+    expect((await getPublicActivity(bindings, opened.id)).quantity).toEqual({
+      mode: "pool",
+      left: "0.70",
+    });
+    await env.DB.prepare("UPDATE activities SET deadline = ? WHERE id = ?")
+      .bind(Date.now() - 1000, opened.id)
+      .run();
+    await refreshActivityLifecycle(bindings, opened.id);
+    expect(await part(opened.id, player)).toMatchObject({ settled: 30 });
+    expect(await readAccount(bindings, author.id)).toMatchObject({
+      lockedMinor: 0,
+    });
+    const page = await getPublicActivity(bindings, opened.id);
+    expect(page.status).toBe("ended");
+    expect(page.quantity).toEqual({ mode: "pool", left: "0.70" });
+    expect(page.judge?.unclaimed).toBe("0.70");
+  });
+
   it("may not end early once someone has won some", async () => {
     const opened = await open();
     await submit(opened.id, await actor(), "add 10");

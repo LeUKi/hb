@@ -320,16 +320,21 @@ export function usePublicActivity(
   /**
    * How often to read it again, from what was read last; false: not at all
    * (pushed instead, or nothing left to change). Coming back to the page
-   * reads it again only while it polls.
+   * reads it again only while it polls. One that is not there (deleted, or
+   * no such 红包) is not asked for again.
    */
   poll: (activity: PublicActivity | undefined) => number | false = () => 5_000,
 ) {
   const client = useQueryClient();
+  const missing = (error: unknown) =>
+    error instanceof ActivityRequestError && error.status === 404;
   const query = useQuery({
     ...publicActivityQuery(client, id, userId),
     enabled,
     refetchInterval: (query) =>
-      enabled ? poll(query.state.data?.activity) : false,
+      enabled && !missing(query.state.error)
+        ? poll(query.state.data?.activity)
+        : false,
     refetchIntervalInBackground: false,
     refetchOnWindowFocus: false,
   });
@@ -337,7 +342,8 @@ export function usePublicActivity(
     () => query.refetch({ cancelRefetch: false }),
     [query.refetch],
   );
-  const polling = enabled && poll(query.data?.activity) !== false;
+  const polling =
+    enabled && !missing(query.error) && poll(query.data?.activity) !== false;
   useMountedPageFocusRefresh(
     useCallback(() => (polling ? refetch() : undefined), [polling, refetch]),
   );

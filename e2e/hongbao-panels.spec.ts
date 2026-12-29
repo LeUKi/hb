@@ -829,6 +829,16 @@ test.describe("发放情况", () => {
     await expect(
       tools.getByText("已发出 261.44 LDC，退回🐟额 238.56 LDC"),
     ).toBeVisible();
+    // Nobody took any: the line is there all the same.
+    state.payouts = summary({
+      confirmed: { count: 0, amount: "0.00" },
+      claimed: 0,
+      left: { amount: "500.00", returned: true },
+    });
+    await page.reload();
+    await expect(
+      tools.getByText("没有发出，退回🐟额 500.00 LDC"),
+    ).toBeVisible();
   });
 
   test("领完以后余额才不够：红包页照样写有几份没发、到什么时候终止", async ({

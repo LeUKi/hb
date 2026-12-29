@@ -23,6 +23,7 @@ import {
   sessionScope,
   useAccountSession,
 } from "./auth";
+import { rereadJudgments } from "./judge";
 import { liveActivityAtom } from "./live-state";
 import {
   canSkipDrawRefresh,
@@ -107,6 +108,7 @@ export function useCurrentParticipation(
       state.drawRead = false;
       const request = { full, scope: requestScope };
       state.request = request;
+      const began = Date.now();
       try {
         const result = await readResponse<ActivityParticipationResponse>(
           await fetch(
@@ -121,6 +123,14 @@ export function useCurrentParticipation(
             sessionScope(client.getQueryData<SessionResponse>(sessionQueryKey))
         )
           throw new DOMException("请求已失效", "AbortError");
+        // 代码判定: moved or spoken to since (a 到点执行, someone else's
+        // turn), and nobody pushed it: 我的记录 has a line it lacks.
+        const before = client.getQueryData<ParticipationCache>(key)?.standing;
+        if (
+          before &&
+          JSON.stringify(before) !== JSON.stringify(result.standing)
+        )
+          rereadJudgments(client, userId, activityId, began);
         return {
           ...result,
           readSessionScope: requestScope,

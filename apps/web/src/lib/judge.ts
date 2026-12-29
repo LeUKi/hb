@@ -610,6 +610,19 @@ export function otherLabel(
 export const myJudgmentsKey = (userId: string, activityId: string) =>
   ["claim-private", userId, "judgments", activityId] as const;
 
+/** Reads 我的记录 again, unless it was asked since `began`. */
+export function rereadJudgments(
+  client: QueryClient,
+  userId: string,
+  activityId: string,
+  began: number,
+) {
+  const queryKey = myJudgmentsKey(userId, activityId);
+  const read = client.getQueryState(queryKey);
+  if (read && read.fetchStatus !== "fetching" && read.dataUpdatedAt < began)
+    void client.invalidateQueries({ queryKey });
+}
+
 /**
  * 我的记录 (05 §3): the viewer's own judged submissions and (protocol 5)
  * others' judgments that moved them, newest first, twenty a page. Read

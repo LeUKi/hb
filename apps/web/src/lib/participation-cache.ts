@@ -53,6 +53,8 @@ export function participationRefresh(
   drawState?: DrawSummary["state"],
 ) {
   if (claimRefresh(data?.claim)) return 15_000;
+  // 代码判定, still in play: a 到点执行 or someone else's turn moves them.
+  if (data?.standing?.settled === false) return 15_000;
   return registrationRefresh(data, drawState);
 }
 

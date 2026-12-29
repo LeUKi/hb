@@ -481,10 +481,15 @@ export function JudgmentRecord({ activityId }: { activityId: string }) {
 function Privacy({ activityId }: { activityId: string }) {
   // As the page has read it: this shows with someone's first submission, and
   // useHongbaoPageData would read the 红包 again before that is answered.
-  const sealed = useActivityFacts(activityId)?.code?.sealed;
+  const facts = useActivityFacts(activityId);
+  const user = useSessionUser();
   return (
     <span className="shrink-0 text-xs text-ink-3">
-      {sealed ? "结束前不给红包作者看" : "你和红包作者看得到"}
+      {facts && facts.authorUsername === user?.username
+        ? "只有你看得到"
+        : facts?.code?.sealed
+          ? "结束前不给红包作者看"
+          : "你和红包作者看得到"}
     </span>
   );
 }

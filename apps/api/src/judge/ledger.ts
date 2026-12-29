@@ -258,14 +258,16 @@ export async function ledgerStates(
 ): Promise<Map<string, LedgerState>> {
   if (activityIds.length === 0) return new Map();
   const total = `CAST(ROUND(CAST(json_extract(a.config, '$.money.totalAmount') AS REAL) * 100) AS INTEGER)`;
+  const untaken = `${total} + a.raised_minor
+            - COALESCE((SELECT SUM(amount_minor) FROM reward_inventory WHERE activity_id = a.id), 0)`;
   const found = await env.DB.prepare(`SELECT a.id, MAX(0, CASE
         WHEN a.opened_at IS NULL THEN ${total}
         WHEN COALESCE(c.protocol, 0) < 5 THEN NULL
+        -- Over, its lock has given back what is left: that is what it was.
         WHEN a.funding = 'balance'
-          THEN COALESCE((SELECT remaining_minor FROM balance_locks WHERE activity_id = a.id AND purpose = 'activity' AND status = 'active'), 0)
+          THEN COALESCE((SELECT remaining_minor FROM balance_locks WHERE activity_id = a.id AND purpose = 'activity' AND status = 'active'), ${untaken})
             - c.pending_minor
-        ELSE ${total} - COALESCE((SELECT SUM(amount_minor) FROM reward_inventory WHERE activity_id = a.id), 0)
-          - c.pending_minor END) AS left,
+        ELSE ${untaken} - c.pending_minor END) AS left,
       c.protocol >= 5 AND a.ended_at IS NOT NULL AND c.settled_at IS NULL AS settling,
       c.paused_at IS NOT NULL AS paused, ${pausedByWakeSql("c")} AS pausedByWake
     FROM activities a LEFT JOIN activity_code c ON c.activity_id = a.id

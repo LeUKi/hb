@@ -946,10 +946,15 @@ export function Omnibox() {
       !(commandMode && !activeItem) &&
       // An expanded box with nothing to run (a 口令 that cannot be fixed).
       !(expanded && scheme.kind === "password" && !activeItem));
-  const actionDisabled = pending || (usesCooldown && cooling && !retryRow);
+  // A 到点执行 may end it with the box open: nothing more to submit.
+  const codeOver = codeScope && scopeFacts?.code?.over === true;
+  const actionDisabled =
+    pending || ((codeOver || (usesCooldown && cooling)) && !retryRow);
 
   const placeholder = codeScope
-    ? scopeFacts?.code?.prompt || "输入要提交的内容"
+    ? codeOver
+      ? "红包已结束"
+      : scopeFacts?.code?.prompt || "输入要提交的内容"
     : scope?.purpose === "verify" && scoped
       ? "输入其他口令"
       : scoped

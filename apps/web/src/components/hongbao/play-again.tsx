@@ -46,7 +46,10 @@ export function PlayAgain({
   const { user } = useIdentity();
   const code = activity.participation === "code";
   // Tried its code without a share: taken part as well.
-  const judgments = useMyJudgments(code && user ? user.id : "", activity.id);
+  const judgments = useMyJudgments(
+    code && user && !activity.draft ? user.id : "",
+    activity.id,
+  );
   const judged = (judgments.data?.pages[0]?.total ?? 0) > 0;
   if (embedded) return null;
   // Taking part, the first judgment's read and the end all come while the

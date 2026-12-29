@@ -1374,6 +1374,116 @@ test.describe("代码判定红包", () => {
     await openApp(page, path);
     await expect(mine.getByText("你和红包作者看得到")).toBeVisible();
     await expect(said).toHaveCount(0);
+
+    // Their own 红包: nobody else sees these.
+    state.activity = { ...state.activity, status: "active" };
+    state.judge = { ...state.judge, seed: undefined };
+    await mockSession(page, author);
+    await mockSenderReads(page);
+    await openApp(page, path);
+    await expect(mine.getByText("只有你看得到")).toBeVisible();
+  });
+
+  test("实况连不上时，到点执行改了他的那部分，我的记录也跟着读，不留着旧的一条", async ({
+    page,
+  }) => {
+    await mockSession(page, viewer);
+    const now = new Date().toISOString();
+    const state = await mockCodeHongbao(page, [
+      {
+        attempt: 1,
+        at: now,
+        input: "1A",
+        message: "选好了",
+        moved: { added: "0.00", pending: "0.00", settled: false },
+      },
+    ]);
+    state.judge = { ...state.judge, protocol: 5, unclaimed: "1.00" };
+    state.standing = {
+      pending: "0.00",
+      settled: false,
+      view: null,
+      link: null,
+    };
+    await page.routeWebSocket(/\/api\/activities\/[^/]+\/live$/, (ws) =>
+      ws.close(),
+    );
+    await openApp(page, path);
+    const mine = page.locator("[data-hb-part=my-judgments]");
+    await expect(mine.getByRole("heading")).toHaveText("我的记录 · 1 条");
+    state.standing = {
+      ...state.standing,
+      pending: "0.30",
+      said: "你选对了，得小奖 0.30。",
+    };
+    state.judgments.unshift({
+      wake: true,
+      attempt: 1,
+      at: now,
+      message: "你选对了，得小奖 0.30。",
+      moved: { added: "0.30", pending: "0.30", settled: false },
+    });
+    await expect(mine.getByRole("heading")).toHaveText("我的记录 · 2 条", {
+      timeout: 20_000,
+    });
+  });
+
+  test("开着指令框时到点执行结束了红包：不再请他提交", async ({ page }) => {
+    await mockSession(page, viewer);
+    const state = await mockCodeHongbao(page);
+    state.judge = { ...state.judge, protocol: 5, unclaimed: "1.00" };
+    const sockets = await mockLive(page);
+    await openApp(page, path);
+    await seal(page).click();
+    const box = page.locator("search");
+    await omniboxInput(page).fill("1A");
+    const send = box.getByRole("button", { name: "领取", exact: true });
+    await expect(send).toBeEnabled();
+    state.activity = { ...state.activity, status: "ended" };
+    sockets[0]?.send(
+      JSON.stringify({ type: "activity", activity: publicRead(state) }),
+    );
+    await expect(send).toBeDisabled();
+    await omniboxInput(page).fill("");
+    await expect(box.getByText("红包已结束", { exact: true })).toBeVisible();
+  });
+
+  test("定时草稿（别人）：标签只说奖池，不说份数；不去读还没有的我的记录；删了以后不再一直问", async ({
+    page,
+  }) => {
+    await mockSession(page, viewer);
+    const state = await mockCodeHongbao(page);
+    state.activity = {
+      ...state.activity,
+      status: "draft",
+      openedAt: null,
+      deadlineAt: null,
+      scheduledOpenAt: new Date(Date.now() + 3_600_000).toISOString(),
+      draftDeadline: { mode: "duration", value: 1, unit: "days" },
+    };
+    state.recipients = [];
+    await page.routeWebSocket(/\/api\/activities\/[^/]+\/live$/, (ws) =>
+      ws.close(),
+    );
+    await openApp(page, path);
+    await expect(
+      page.getByRole("button", { name: "未开放" }),
+    ).toHaveAccessibleDescription("到点自动开放。奖池已经定了，不会再改。");
+    expect(state.judgmentReads).toEqual([]);
+    let asked = 0;
+    await page.route(`**/api/activities/${id}`, (route) => {
+      asked += 1;
+      return route.fulfill({
+        status: 404,
+        json: { error: { code: "NOT_FOUND", message: "红包不存在。" } },
+      });
+    });
+    await expect(page.getByText("未找到红包", { exact: true })).toBeVisible({
+      timeout: 40_000,
+    });
+    const before = asked;
+    await page.waitForTimeout(17_000);
+    expect(asked).toBe(before);
   });
 
   test("用别人的判定器（judge-square §20）：判定器作者写了公告、标为过时，红包作者在自己的红包页上看到，领的人看不到", async ({

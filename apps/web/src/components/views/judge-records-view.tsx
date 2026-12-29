@@ -17,7 +17,9 @@ import { AlarmClock, X } from "lucide-react";
 import {
   createContext,
   type ReactNode,
+  useCallback,
   useContext,
+  useEffect,
   useId,
   useRef,
   useState,
@@ -665,13 +667,15 @@ type Counted = "judged" | "failed" | "wakes";
  * 有 N 次新的提交 (§1.1): what came since the list was read, told over it
  * and put in when pressed. Counted from the facts, read every 15 s, as
  * they were when the list was read; its next batch coming in is no new
- * reading, and each 筛选 keeps its own.
+ * reading, and each 筛选 keeps its own. Over a list with nothing in it yet
+ * there is no place to keep: what comes is read at once.
  */
 function FreshNotice({
   id,
   query,
   facts,
   labelOf,
+  empty,
 }: {
   /** The list as its query knows it: the 筛选 with the tab. */
   id: string;
@@ -679,6 +683,8 @@ function FreshNotice({
   facts: { data: JudgeRecordFacts | undefined; refetch: Read["refetch"] };
   /** What the new ones are here; null: none that this list would have. */
   labelOf: (more: Record<Counted, number>) => string | null;
+  /** Nobody has submitted, as this list was read. */
+  empty: boolean;
 }) {
   const [reading, setReading] = useState(false);
   const reads = useRef(
@@ -709,21 +715,28 @@ function FreshNotice({
           wakes: now.wakes - read.wakes,
         })
       : null;
+  const { refetch } = query;
+  const { refetch: refetchFacts } = facts;
+  const reread = useCallback(() => {
+    setReading(true);
+    // The count first, so what is read after it is not told of again.
+    void refetchFacts()
+      .then(() => refetch())
+      .finally(() => setReading(false));
+  }, [refetch, refetchFacts]);
+  const first = empty && label !== null;
+  useEffect(() => {
+    if (first) reread();
+  }, [first, reread]);
   return (
-    <Reveal show={label !== null}>
+    <Reveal show={label !== null && !empty}>
       <Button
         variant="quiet"
         size="sm"
         className="w-fit"
         aria-disabled={reading || undefined}
         onClick={() => {
-          if (reading) return;
-          setReading(true);
-          // The count first, so what is read after it is not told of again.
-          void facts
-            .refetch()
-            .then(() => query.refetch())
-            .finally(() => setReading(false));
+          if (!reading) reread();
         }}
       >
         {reading ? "正在读取…" : label}
@@ -781,6 +794,9 @@ function ContentList({
           query={stats}
           facts={facts}
           labelOf={submissions}
+          empty={
+            stats.isSuccess && rows.length === 0 && !stats.data.pages[0]?.sealed
+          }
         />
         <ResultLoad
           id="content"
@@ -1012,6 +1028,9 @@ export function JudgeRecordsView({
                         : // How many of them this 筛选 would keep is unknown.
                           anyNew({ judged })
                   }
+                  empty={
+                    timeline.isSuccess && rows.length === 0 && filter === "all"
+                  }
                 />
                 {/* Those the end settled are no judgment's (§1.1). */}
                 <Reveal
@@ -1076,6 +1095,9 @@ export function JudgeRecordsView({
                       // Whether any is of those found is not known.
                       search.q ? anyNew(more) : submissions(more),
                     )
+                  }
+                  empty={
+                    people.isSuccess && peopleRows.length === 0 && !search.q
                   }
                 />
                 <ResultLoad

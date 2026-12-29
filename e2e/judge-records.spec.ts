@@ -300,15 +300,23 @@ async function mockRecords(
     ended = false,
     waking = false,
     sealed = false,
+    fresh = false,
   }: {
     five?: boolean;
     ended?: boolean;
     waking?: boolean;
     sealed?: boolean;
+    /** Opened a moment ago: nobody has submitted, until setFacts. */
+    fresh?: boolean;
   } = {},
 ) {
   const asked: string[] = [];
-  let facts = five || sealed ? tableFacts : oldFacts;
+  let facts =
+    five || sealed
+      ? tableFacts
+      : fresh
+        ? { ...oldFacts, judged: 0, failed: 0, people: 0 }
+        : oldFacts;
   const rows = waking ? rounds : sealed ? closed : five ? table : timeline;
   await mockSession(page, author);
   await page.route(`**/api/activities/${id}`, (route) =>
@@ -351,7 +359,7 @@ async function mockRecords(
   await page.route(`**/api/me/activities/${id}/judge-timeline**`, (route) => {
     const filter = new URL(route.request().url()).searchParams.get("filter");
     asked.push(`timeline:${filter}`);
-    const items = rows.filter((item) =>
+    const items = (facts.judged ? rows : []).filter((item) =>
       filter === "failed"
         ? item.kind === "failed"
         : filter === "claimed" || filter === "settled"
@@ -586,6 +594,22 @@ test.describe("判定记录", () => {
       .poll(() => asked.filter((item) => item === "timeline:all").length)
       .toBeGreaterThan(before);
     await expect(fresh).toBeHidden();
+  });
+
+  test("还没有人提交时开着：有人提交就自己读出来，不留着“还没有人提交”等人点", async ({
+    page,
+  }) => {
+    const { setFacts } = await mockRecords(page, { fresh: true });
+    await page.clock.install();
+    await openApp(page, `/🧧/${code}/📊`);
+    await expect(page.getByText("还没有人提交")).toBeVisible();
+    setFacts(oldFacts);
+    await page.clock.runFor(16_000);
+    await expect(page.locator("main li")).toHaveCount(3);
+    await expect(page.getByText("还没有人提交")).toHaveCount(0);
+    await expect(page.getByRole("button", { name: /次新的提交$/ })).toHaveCount(
+      0,
+    );
   });
 
   test("到点执行跑完、没有人提交：时间线和按人也说有新的记录，点了读最新的；只看出错和按内容不说", async ({

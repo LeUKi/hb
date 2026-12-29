@@ -2,6 +2,7 @@ import { type QueryClient, useQueryClient } from "@tanstack/react-query";
 import { activityKeys, type PublicActivityDetail } from "./activities";
 import { useCachedQueryData } from "./cached-query";
 import { sealedNow } from "./hongbao";
+import { publicSettled } from "./live-state";
 import { useSessionUser } from "./session";
 
 /** What the shell says about a 红包 it names (scope chip, address, hints). */
@@ -17,9 +18,9 @@ export type ActivityFacts = {
   authorUsername: string;
   /**
    * 代码判定红包: what its sender wrote above the box (02 §4), and whether
-   * it is 封票 and not over (docs/judge-wake-design.md §5).
+   * it is 封票 and not over (docs/judge-wake-design.md §5), or over.
    */
-  code?: { prompt: string; sealed: boolean };
+  code?: { prompt: string; sealed: boolean; over: boolean };
 };
 
 /**
@@ -45,6 +46,7 @@ export function useActivityFacts(id: string | null): ActivityFacts | null {
           code: {
             prompt: activity.judge.prompt,
             sealed: sealedNow(activity),
+            over: publicSettled(activity),
           },
         }
       : {}),

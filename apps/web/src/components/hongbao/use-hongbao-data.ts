@@ -396,6 +396,10 @@ export function useHongbaoPageData(id: string) {
       : 0,
   );
   const running = Boolean(activity) && !settled;
+  // Deleted while it was open here, too: what was read of it stays.
+  const missing =
+    publicQuery.error instanceof ActivityRequestError &&
+    (publicQuery.error.status === 404 || publicQuery.error.status === 403);
   const author = Boolean(activity && user && activity.author.id === user.id);
   const managedQuery = useManagedActivity(
     userId ?? "",
@@ -411,7 +415,7 @@ export function useHongbaoPageData(id: string) {
   const participationQuery = useCurrentParticipation(
     userId ?? "",
     id,
-    Boolean(userId && (activity || publicQuery.isPending)),
+    Boolean(userId && (activity || publicQuery.isPending) && !missing),
     activity?.draw?.state,
     live,
   );
@@ -520,9 +524,6 @@ export function useHongbaoPageData(id: string) {
     if (!before && settled && passwordsEnabled) void refetchPasswords();
   }, [settled, passwordsEnabled, refetchPasswords]);
 
-  const missing =
-    publicQuery.error instanceof ActivityRequestError &&
-    (publicQuery.error.status === 404 || publicQuery.error.status === 403);
   const managed = managedQuery.data?.activity ?? null;
   const ready = Boolean(activity) && (!author || managed !== null);
   let data: HongbaoData | null = null;
