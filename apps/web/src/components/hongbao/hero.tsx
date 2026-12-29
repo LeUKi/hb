@@ -300,9 +300,11 @@ function ActionHint({
       )}
       {/* 判定器微通知 (docs/judge-wake-design.md §4): what their first
           submission sets aside, a condition of taking part, said before
-          it; not once judged, nor while nobody can. */}
+          it; not once judged, nor while nobody can, nor in the mini app,
+          where they cannot. */}
       {judge?.notices &&
       runs &&
+      !embedded &&
       !activity.draft &&
       !standing &&
       phase === "closed" ? (
