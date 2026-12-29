@@ -6,6 +6,7 @@ import {
   type HongbaoActivity,
   type PublicView,
   type RosterRow,
+  sealedNow,
 } from "../../lib/hongbao";
 import type { useChallengers } from "../../lib/judge";
 import { pointsSenderWords } from "../../lib/points-words";
@@ -77,17 +78,17 @@ function metaLine(activity: HongbaoActivity, view: PublicView) {
  * The line above the sender's own 名单: what the rows show only them, and
  * for a 🐟额红包 that every share went into 🐟额, said once here rather
  * than on every row (2026-12-02). 报名名单 has no payments: nothing to say
- * there but the 口令.
+ * there but the 口令, nor of the 输入 of one kept from its sender until it is
+ * over.
  */
 function senderNote(
-  participation: HongbaoActivity["participation"],
-  fish: boolean,
+  { participation, fish, judge }: HongbaoActivity,
   kind: RosterKind,
 ) {
   const typed =
     participation === "password"
       ? "口令"
-      : participation === "code"
+      : participation === "code" && !sealedNow({ judge })
         ? "输入"
         : "";
   if (kind === "registrations")
@@ -258,9 +259,7 @@ export function RosterPanel({
   const note = data.author
     ? [
         ownNote(activity, data.payouts),
-        challenging
-          ? null
-          : senderNote(activity.participation, activity.fish, kind),
+        challenging ? null : senderNote(activity, kind),
       ]
         .filter(Boolean)
         .join("")

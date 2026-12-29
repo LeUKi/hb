@@ -2593,8 +2593,16 @@ test.describe("发红包：带着玩法打开", () => {
 // 发出 (docs/redesign/05 §12b): the form becomes the letter, the cover comes
 // down over it, and 分享 opens by itself, once.
 test.describe("发出", () => {
-  /** mockCreate, and a server that opens what was saved. */
-  async function mockSend(page: Page, refuse = false) {
+  /**
+   * mockCreate, and a server that opens what was saved. `lost`: it opened,
+   * and more happened to it, but no answer came; to the first `unread`
+   * reads after it neither.
+   */
+  async function mockSend(
+    page: Page,
+    refuse = false,
+    { lost = false, unread = 0 } = {},
+  ) {
     let opened: ManagedActivity | null = null;
     const sent = await mockCreate(page);
     await page.route(`**/api/me/merchants/${merchantId}`, (route) =>
@@ -2610,15 +2618,23 @@ test.describe("发出", () => {
       opened = {
         ...managed(input),
         status: "active",
-        version: 2,
+        version: lost ? 5 : 2,
         openedAt: new Date().toISOString(),
         deadlineAt: new Date(Date.now() + 3_600_000).toISOString(),
       };
+      return lost
+        ? route.abort()
+        : route.fulfill({ json: { activity: opened } });
+    });
+    let failing = unread;
+    await page.route(`**/api/me/activities/${createdId}`, (route) => {
+      if (!opened) return route.fallback();
+      if (failing > 0) {
+        failing -= 1;
+        return route.abort();
+      }
       return route.fulfill({ json: { activity: opened } });
     });
-    await page.route(`**/api/me/activities/${createdId}`, (route) =>
-      opened ? route.fulfill({ json: { activity: opened } }) : route.fallback(),
-    );
     // Its sender's own reads: a real 401 would clear the page as signed out.
     await page.route(`**/api/activities/${createdId}/participation`, (route) =>
       route.fulfill({ json: { claim: null, registration: null } }),
@@ -2719,6 +2735,33 @@ test.describe("发出", () => {
     await page.goBack();
     await expectPath(page, "/new");
     await expect(page.getByRole("dialog")).toHaveCount(0);
+  });
+
+  test("开放了但没收到回答，读到时版本已经又变了：照样当开放了", async ({
+    page,
+  }) => {
+    await mockSend(page, false, { lost: true });
+    await filled(page);
+    await send(page);
+    await expect(share(page)).toBeVisible();
+    await expectPath(page, path);
+    await expect(page.getByText("开放没有完成")).toHaveCount(0);
+  });
+
+  test("开放和之后的读取都没收到回答：说可能已经开放了，不说草稿还在", async ({
+    page,
+  }) => {
+    await mockSend(page, false, { lost: true, unread: 1 });
+    await filled(page);
+    await send(page);
+    await expect(
+      page
+        .getByText(
+          "没有收到回答，可能已经开放了。请刷新看看，还没开放就再点一次。",
+        )
+        .last(),
+    ).toBeVisible();
+    await expect(page.getByText("草稿已保存")).toHaveCount(0);
   });
 
   test("点一下直接到分享，那一下不点到页面上的东西", async ({ page }) => {

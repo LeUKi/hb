@@ -5,6 +5,7 @@ import { api } from "../api";
 import {
   ActivityRequestError,
   activityKeys,
+  failureText,
   publicActivityQuery,
   readResponse,
   refused,
@@ -12,6 +13,13 @@ import {
 import { type SessionResponse, sessionIdentity, sessionQueryKey } from "./auth";
 
 export type OpeningPhase = "idle" | "checking" | "opening";
+
+/** Neither the opening nor the read after it was answered: it may be open. */
+export class OpeningUnknown extends Error {
+  constructor() {
+    super("没有收到回答，可能已经开放了。请刷新看看，还没开放就再点一次。");
+  }
+}
 
 function waitForCheck(signal: AbortSignal) {
   return new Promise<void>((resolve, reject) => {
@@ -86,6 +94,9 @@ export function useActivityOpening(userId: string, csrfToken: string) {
       );
       assertActive();
       const current = result.activity;
+      // Open is open, whatever moved it since: a 定时更新, its end, another
+      // window. Its page says the rest.
+      if (current.openedAt) return current;
       if (
         current.config.rewardType !== activity.config.rewardType ||
         (current.config.rewardType === "ldc" &&
@@ -95,13 +106,6 @@ export function useActivityOpening(userId: string, csrfToken: string) {
         throw new Error(
           "这个红包刚在别处改过。草稿已保存，请刷新页面，看过再开放。",
         );
-      if (current.openedAt) {
-        if (current.version !== activity.version + 1)
-          throw new Error(
-            "这个红包刚在别处改过。草稿已保存，请刷新页面，看过再开放。",
-          );
-        return current;
-      }
       if (current.version !== activity.version)
         throw new Error(
           "这个红包刚在别处改过。草稿已保存，请刷新页面，看过再开放。",
@@ -162,7 +166,12 @@ export function useActivityOpening(userId: string, csrfToken: string) {
             error.code !== "MERCHANT_CREDENTIALS_CHECKING"
           ) {
             if (!refused(error)) {
-              const current = await readActivity();
+              const current = await readActivity().catch((failure) => {
+                assertActive();
+                throw failureText(failure, "") === ""
+                  ? new OpeningUnknown()
+                  : failure;
+              });
               if (current.openedAt) return await remember(current);
             }
             throw error;

@@ -18,7 +18,7 @@ import {
   refused,
   useActivityWrites,
 } from "../../lib/activities";
-import { useActivityOpening } from "../../lib/activity-opening";
+import { OpeningUnknown, useActivityOpening } from "../../lib/activity-opening";
 import { activityCode } from "../../lib/activity-route";
 import { hapticForTone } from "../../lib/haptics";
 import { useCurrentMerchant } from "../../lib/merchants";
@@ -314,7 +314,10 @@ export function useSubmit({
         // The draft is saved either way: said once (07 §1, 没有完成).
         const note: Notice = {
           tone: "danger",
-          text: `开放没有完成：${reason}${reason.includes("草稿已保存") ? "" : "草稿已保存，可以再试一次。"}`,
+          text:
+            error instanceof OpeningUnknown
+              ? error.message
+              : `开放没有完成：${reason}${reason.includes("草稿已保存") ? "" : "草稿已保存，可以再试一次。"}`,
         };
         if (activity) settle(note, pending.form, saved);
         else goTo(saved, "edit", note);

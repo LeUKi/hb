@@ -320,7 +320,7 @@ function ParamsFact({
                 <summary className="cursor-pointer">
                   {param.label}：{valueText(param, value, unit)}
                   {partial && (
-                    <span className="text-ink-3"> · 后面的还没公开</span>
+                    <span className="text-ink-3"> · 整份在红包结束后公开</span>
                   )}
                 </summary>
                 <Entries param={param} entries={value} unit={unit} />

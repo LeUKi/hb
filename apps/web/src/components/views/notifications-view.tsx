@@ -337,7 +337,8 @@ function Notifications({
             </Panel>
           </PageSection>
         ))}
-      {view.availability !== "owner" && (
+      {/* 微通知 only: nowhere to set them while those are off. */}
+      {view.mini && view.availability !== "owner" && (
         <p className="px-1 text-sm text-ink-3">
           红包开放和红包广场的通知另外设置：在红包页点“{watchWords.opening}
           ”，在红包广场点“{watchWords.square}”。

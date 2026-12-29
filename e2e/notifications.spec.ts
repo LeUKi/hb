@@ -215,6 +215,35 @@ test("给判定器预留的微通知：写着是哪个红包，点名字去红�
   expect(released).toEqual({ for: { kind: "judge", id } });
 });
 
+test("微通知整体关着：不叫人去设只用微通知的那两种；开着才说", async ({
+  page,
+}) => {
+  await mockSession(page, viewer);
+  let mini: MiniPool | null = null;
+  await page.route("**/api/me/notifications**", (route) =>
+    route.fulfill({
+      json: {
+        availability: "ok",
+        switches: Object.fromEntries(
+          NOTICE_CATEGORIES.map((category) => [category, true]),
+        ) as Record<NoticeCategory, boolean>,
+        groups: { judge: false, points: false },
+        recent: [],
+        mini,
+      } satisfies NoticeSettingsView,
+    }),
+  );
+  await openApp(page, "/notifications");
+  await expect(
+    page.getByRole("switch", { name: "领到的奖励发放失败" }),
+  ).toBeVisible();
+  const said = page.getByText(/红包开放和红包广场的通知另外设置/);
+  await expect(said).toHaveCount(0);
+  mini = { ready: 0, free: 0, soonest: null, reserved: [] };
+  await page.reload();
+  await expect(said).toBeVisible();
+});
+
 test("红包广场：有新红包时通知我预留微通知，不够时引导去小程序增加，回来就设好", async ({
   page,
 }) => {

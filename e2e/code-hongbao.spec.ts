@@ -1382,6 +1382,11 @@ test.describe("代码判定红包", () => {
     await mockSenderReads(page);
     await openApp(page, path);
     await expect(mine.getByText("只有你看得到")).toBeVisible();
+    // And the list does not promise their 输入 meanwhile.
+    await page.locator("#roster-entry").click();
+    const roster = page.getByRole("dialog", { name: "参与名单" });
+    await expect(roster.getByText(/^这是你发的红包/)).toBeVisible();
+    await expect(roster.getByText(/多显示输入/)).toHaveCount(0);
   });
 
   test("实况连不上时，定时更新改了自己的那部分，我的记录也跟着读，不留着旧的一条", async ({
@@ -1468,7 +1473,9 @@ test.describe("代码判定红包", () => {
     await openApp(page, path);
     await expect(
       page.getByRole("button", { name: "未开放" }),
-    ).toHaveAccessibleDescription("到点自动开放。奖池已经定了，不会再改。");
+    ).toHaveAccessibleDescription(
+      "到点自动开放。奖励已经定了，红包作者取消定时才能改。",
+    );
     expect(state.judgmentReads).toEqual([]);
     let asked = 0;
     await page.route(`**/api/activities/${id}`, (route) => {
@@ -5439,6 +5446,17 @@ test.describe("代码判定红包 · 接着玩", () => {
     const line = page.locator('[data-hb-line="same-judge"]');
     await expect(line).toContainText("用同样的玩法发一个红包");
     await expect(line).toContainText("填几个参数就能发，不用写代码");
+    // A 密钥 alone is one to fill too; none at all, only the pool.
+    state.judge = {
+      ...state.judge,
+      params: [],
+      keys: [{ label: "AI 密钥", to: "https://api.openai.com/v1/" }],
+    };
+    await page.reload();
+    await expect(line).toContainText("填几个参数就能发，不用写代码");
+    state.judge = { ...state.judge, keys: undefined };
+    await page.reload();
+    await expect(line).toContainText("不用写代码，填好总奖池就能发");
     await expect(
       line.getByRole("link", { name: "用它发红包" }),
     ).toHaveAttribute("href", `/new?judge=${named.id}`);

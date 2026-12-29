@@ -157,6 +157,7 @@ function CodeLines({ activity }: { activity: HongbaoActivity }) {
   const usable = useJudgeUsable(judge);
   const asks =
     (activity.judge?.params?.length ?? 0) > 0 ||
+    (activity.judge?.keys?.length ?? 0) > 0 ||
     (activity.judge?.sealedParams?.count ?? 0) > 0;
   return judge && usable ? (
     <Line
