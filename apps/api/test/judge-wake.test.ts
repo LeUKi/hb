@@ -34,7 +34,12 @@ import {
 } from "../src/judge/record-views";
 import { judgeRecords } from "../src/judge/records";
 import { runWake } from "../src/judge/wake";
-import { judgeUnitOf, minorFromJudge, wakeForJudge } from "../src/points/judge";
+import {
+  judgeUnitOf,
+  minorFromJudge,
+  readingFromJudge,
+  wakeForJudge,
+} from "../src/points/judge";
 import { advanceAttemptCooldown } from "./advance-attempt-cooldown";
 import {
   type Actor,
@@ -1685,6 +1690,21 @@ describe("三方积分 (points/judge.ts)", () => {
     });
     expect(minorFromJudge(-3, unit)).toBe(-300);
     expect(minorFromJudge(Number.MAX_SAFE_INTEGER, unit)).toBeNull();
+    const reading = { add: 2, others: [{ id: 7, add: -3 }] };
+    expect(readingFromJudge(reading, unit)).toEqual({
+      add: 200,
+      others: [{ id: 7, add: -300 }],
+    });
+    // A fault of the code's, not of the site's: counted, and its sender told.
+    const add = Number.MAX_SAFE_INTEGER;
+    expect(readingFromJudge({ ...reading, add }, unit)).toEqual({
+      error: { kind: "invalid", detail: "add 太大" },
+    });
+    expect(
+      readingFromJudge({ add: 1, others: [{ id: 7, add }] }, unit),
+    ).toEqual({
+      error: { kind: "invalid", detail: "others 第 1 项（7）的 add 太大" },
+    });
   });
 });
 

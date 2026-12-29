@@ -468,7 +468,8 @@ const MISSED_MS = 60_000;
 export async function sendMissedEvents(env: ApiBindings, now = Date.now()) {
   const [opened, paused] = await env.DB.batch<{ id: string }>([
     env.DB.prepare(
-      `SELECT DISTINCT a.id FROM opening_watchers w JOIN activities a ON a.id=w.activity_id
+      // CROSS JOIN: from the few who wait, not through every 红包 there is.
+      `SELECT DISTINCT a.id FROM opening_watchers w CROSS JOIN activities a ON a.id=w.activity_id
        WHERE a.opened_at<? AND a.deleted_at IS NULL LIMIT 20`,
     ).bind(now - MISSED_MS),
     env.DB.prepare(
@@ -762,7 +763,8 @@ export function noticePointsBreaker(
  * 红包广场's 有新红包时通知我: a 红包 in the 广场 just opened. Those waiting
  * who may claim it are told, for one 微通知 each (mini.ts spendSquare); the
  * rest wait for the next. Its sender's own opening never uses theirs up, nor
- * does one whose opening they are told of already (开放时通知我).
+ * does one whose opening they are told of already (开放时通知我), or will be:
+ * waiting for it still, as its notice could not be written (sendMissedEvents).
  */
 export function noticeSquareOpened(env: ApiBindings, activityId: string) {
   return quietly("square_watch", async () => {
@@ -789,6 +791,7 @@ export function noticeSquareOpened(env: ApiBindings, activityId: string) {
          FROM square_watchers w JOIN users u ON u.id=w.user_id
          WHERE w.user_id<>?1 AND w.created_at<=?3 AND NOT EXISTS(SELECT 1 FROM notifications n
            WHERE n.dedupe_key IN ('square_watch:'||?2||':'||w.user_id,'opening_watch:'||?2||':'||w.user_id))
+           AND NOT EXISTS(SELECT 1 FROM opening_watchers o WHERE o.activity_id=?2 AND o.user_id=w.user_id)
          LIMIT 5000`,
       )
         // Told again some minutes on (an opening whose telling was cut

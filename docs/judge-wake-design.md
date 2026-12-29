@@ -298,3 +298,21 @@ SQL 都在那个环境的 D1 上跑，时间是毫秒。
 
    它们不会定时更新，提交也没有保密，救不回来：告诉红包作者，停用以后重新发一个。
 7. **退回期间部署的判定器版本**没有记下它导出了 `wake`（第 1 节），请作者重新部署一次。
+
+### 10.3 退回到不认识 `last` 的版本（0100 以前）
+
+旧版把 `others` 里的 `last` 当成写错，那个红包下次定时更新就会暂停，换回新版也不恢复。表不用动。退回以前，先看新版上线以后部署、正在用的判定器（代码是加密的，查不出写没写 `last`；`used` 是 1 的已经写过）：
+
+```sql
+SELECT a.id, a.title, v.judge_id, v.n,
+  EXISTS(SELECT 1 FROM judge_wake_moves m WHERE m.activity_id=a.id AND m.last=1) AS used,
+  datetime(w.due_at/1000,'unixepoch','+8 hours') AS due_beijing
+FROM judge_wakes w JOIN activities a ON a.id=w.activity_id
+JOIN activity_code c ON c.activity_id=a.id
+JOIN judge_versions v ON v.judge_id=c.judge_id AND v.n=c.judge_version
+WHERE w.ran_at IS NULL AND w.failure IS NULL AND a.ended_at IS NULL
+  AND v.deployed_at >= :新版上线的时间
+ORDER BY w.due_at;
+```
+
+有的话，等它们结束再退；等不了，就在旧版的 `kit/runtime/verdict.mjs` 里让 `WAKE_OTHER_KEYS` 多收一个 `last`（收下不用），重新生成 `runtime.generated.json`，退回到这一版。

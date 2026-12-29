@@ -350,6 +350,49 @@ describe("定时开放: its time", () => {
     expect(row?.schedule_failure).not.toMatch(/草稿/);
   });
 
+  it("tells its sender it did not open though the answer to that write was lost", async () => {
+    await give(admin, author, "5.00");
+    const saved = await draft(fish());
+    await scheduleActivity(bindings, saved.id, author.id, {
+      version: saved.version,
+      at: inMinutes(60),
+    });
+    await due(saved.id);
+    await settings({ hongbao_enabled: 0 });
+    let lost = false;
+    const DB = new Proxy(env.DB, {
+      get(db, name) {
+        const value = Reflect.get(db, name);
+        if (name === "batch")
+          return async (statements: D1PreparedStatement[]) => {
+            const results = await db.batch(statements);
+            const failed = await db
+              .prepare("SELECT schedule_failed_at FROM activities WHERE id = ?")
+              .bind(saved.id)
+              .first("schedule_failed_at");
+            if (lost || failed === null) return results;
+            lost = true;
+            throw new Error("D1_ERROR: network connection lost");
+          };
+        return typeof value === "function" ? value.bind(db) : value;
+      },
+    });
+    expect(await openScheduled({ ...bindings, DB }, saved.id)).toEqual({
+      kind: "failed",
+    });
+    expect(lost).toBe(true);
+    expect(
+      await env.DB.prepare(
+        "SELECT COUNT(*) AS n FROM notifications WHERE user_id = ? AND kind = 'schedule_failed'",
+      )
+        .bind(author.id)
+        .first("n"),
+    ).toBe(1);
+    expect(await readAccount(bindings, author.id)).toMatchObject({
+      availableMinor: 500,
+    });
+  });
+
   it("goes back to a draft when nobody opened it for hours", async () => {
     await give(admin, author, "5.00");
     const saved = await draft(fish());
@@ -413,6 +456,27 @@ describe("定时开放: its time", () => {
     await due(saved.id, 61_000);
     await sweepActivityLifecycle(bindings);
     // Its alarm set for a time gone by: run by the runtime itself.
+    await vi.waitFor(
+      async () =>
+        expect((await getPublicActivity(bindings, saved.id)).status).toBe(
+          "active",
+        ),
+      { timeout: 4_000, interval: 50 },
+    );
+  });
+
+  it("is opened by the sweep when its alarm is still for the later time it had", async () => {
+    const saved = await draft();
+    const timed = await request(
+      `/api/me/activities/${saved.id}/schedule`,
+      author,
+      "POST",
+      { version: saved.version, at: inMinutes(60) },
+    );
+    expect(timed.status).toBe(200);
+    // Moved nearer in the database alone, the alarm's own write cut short.
+    await due(saved.id, 61_000);
+    await sweepActivityLifecycle(bindings);
     await vi.waitFor(
       async () =>
         expect((await getPublicActivity(bindings, saved.id)).status).toBe(

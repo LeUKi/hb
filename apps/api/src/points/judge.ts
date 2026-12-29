@@ -136,25 +136,34 @@ export function submissionForJudge<
   };
 }
 
-/** The code's answer back in 分: its adds, its own and others', times the step. */
+/**
+ * The code's answer back in 分: its adds, its own and others', times the
+ * step; one too large to be counted in 分 is no answer, as in wake()'s.
+ */
 export function readingFromJudge<
-  R extends { add: number; others: { add: number }[] },
->(reading: R, unit: JudgeUnit): R {
+  R extends { add: number; others: { id: number; add: number }[] },
+>(
+  reading: R,
+  unit: JudgeUnit,
+): R | { error: { kind: "invalid"; detail: string } } {
   if (unit.step === 1) return reading;
-  const scaled = (value: number) => {
-    const minor = value * unit.step;
-    if (!Number.isSafeInteger(minor))
-      throw new Error("A judged amount is out of range");
-    return minor;
-  };
-  return {
-    ...reading,
-    add: scaled(reading.add),
-    others: reading.others.map((other) => ({
-      ...other,
-      add: scaled(other.add),
-    })),
-  };
+  const add = minorFromJudge(reading.add, unit);
+  const others = reading.others.map((other) => ({
+    ...other,
+    add: minorFromJudge(other.add, unit),
+  }));
+  const over = others.findIndex((other) => other.add === null);
+  if (add === null || over >= 0)
+    return {
+      error: {
+        kind: "invalid",
+        detail:
+          add === null
+            ? "add 太大"
+            : `others 第 ${over + 1} 项（${others[over]?.id}）的 add 太大`,
+      },
+    };
+  return { ...reading, add, others };
 }
 
 /** wake()'s input for the code (docs/judge-wake-design.md §1): its amounts in steps. */

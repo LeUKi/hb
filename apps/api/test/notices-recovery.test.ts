@@ -1,4 +1,5 @@
 import { env } from "cloudflare:test";
+import { emptyActivityInput } from "@hb/contracts";
 import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { createActivity, openActivity } from "../src/activities/service";
 import { emailAssociatedData } from "../src/auth/oauth";
@@ -125,6 +126,13 @@ const watch = (id: string, userId: string) =>
     .bind(id, userId, Date.now())
     .run();
 
+const watchSquare = (userId: string) =>
+  env.DB.prepare(
+    "INSERT INTO square_watchers (user_id,created_at,mail) VALUES (?,?,0)",
+  )
+    .bind(userId, Date.now() - MINUTE)
+    .run();
+
 function delivery(ids: string[]) {
   const acked: string[] = [];
   const retried: { id: string; delay?: number }[] = [];
@@ -176,6 +184,33 @@ const failing = (fails: (sql: string) => boolean) =>
       return typeof value === "function" ? value.bind(target) : value;
     },
   });
+
+/** The database, the answer to this one's opening lost once written. */
+function losing(id: string) {
+  let lost = false;
+  const DB = new Proxy(env.DB, {
+    get(db, name) {
+      const value = Reflect.get(db, name);
+      if (name === "batch")
+        return async (statements: D1PreparedStatement[]) => {
+          const results = await db.batch(statements);
+          if (
+            !lost &&
+            (await db
+              .prepare("SELECT opened_at FROM activities WHERE id=?")
+              .bind(id)
+              .first("opened_at")) !== null
+          ) {
+            lost = true;
+            throw new Error("D1_ERROR: network connection lost");
+          }
+          return results;
+        };
+      return typeof value === "function" ? value.bind(db) : value;
+    },
+  });
+  return { DB, lost: () => lost };
+}
 
 /** Someone the 社区 can mail. */
 async function mailable() {
@@ -266,30 +301,9 @@ describe("an opening nobody was told of", () => {
     const [saved, person] = [await draft(), await actor()];
     await fill(person.id, `opening:${saved.id}`);
     await watch(saved.id, person.id);
-    let lost = false;
-    const DB = new Proxy(env.DB, {
-      get(db, name) {
-        const value = Reflect.get(db, name);
-        if (name === "batch")
-          return async (statements: D1PreparedStatement[]) => {
-            const results = await db.batch(statements);
-            if (
-              !lost &&
-              (await db
-                .prepare("SELECT opened_at FROM activities WHERE id=?")
-                .bind(saved.id)
-                .first("opened_at")) !== null
-            ) {
-              lost = true;
-              throw new Error("D1_ERROR: network connection lost");
-            }
-            return results;
-          };
-        return typeof value === "function" ? value.bind(db) : value;
-      },
-    });
+    const { DB, lost } = losing(saved.id);
     await openActivity({ ...bindings, DB }, saved.id, author.id, saved.version);
-    expect(lost).toBe(true);
+    expect(lost()).toBe(true);
     expect(await statusOf(`opening_watch:${saved.id}:${person.id}`)).toBe(
       "queued",
     );
@@ -312,6 +326,65 @@ describe("an opening nobody was told of", () => {
     expect(await statusOf(key)).toBe("queued");
     expect(await waiting(saved.id)).toBe(0);
     expect(await kept(person.id)).toEqual([`opening:${saved.id}`]);
+  });
+
+  it("is told once to who waits for it and for the 广场's next, their notice late", async () => {
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    const [saved, person] = [await draft(), await actor()];
+    await fill(person.id, `opening:${saved.id}`);
+    await fill(person.id, "square");
+    await watch(saved.id, person.id);
+    await watchSquare(person.id);
+    // Written neither time; the 广场's right after would be.
+    let left = 2;
+    const DB = failing(
+      (sql) => sql.startsWith("INSERT INTO notifications") && left-- > 0,
+    );
+    await openActivity({ ...bindings, DB }, saved.id, author.id, saved.version);
+    expect(await waiting(saved.id)).toBe(1);
+    await sendMissedEvents(bindings, Date.now() + 2 * MINUTE);
+    expect(await statusOf(`opening_watch:${saved.id}:${person.id}`)).toBe(
+      "queued",
+    );
+    expect(await statusOf(`square_watch:${saved.id}:${person.id}`)).toBeNull();
+    expect(await kept(person.id)).toEqual([`opening:${saved.id}`, "square"]);
+    await env.DB.prepare("DELETE FROM square_watchers").run();
+  });
+
+  it("is told of in the 广场 though the answer to a 限时开奖's opening was lost", async () => {
+    const saved = await createActivity(bindings, author.id, {
+      requestId: crypto.randomUUID(),
+      activity: {
+        ...emptyActivityInput(),
+        title: "开奖",
+        rewardType: "ldc",
+        funding: "balance",
+        merchantId: "",
+        participationMode: "password",
+        passwords: ["暗号2026"],
+        forceDedicated: true,
+        joinSquare: true,
+        allocation: "random",
+        money: {
+          mode: "timed_draw",
+          totalAmount: "1.00",
+          count: 2,
+          participantLimit: null,
+          countdownSeconds: 600,
+          algorithm: "double_mean_v1",
+          distributeFullPool: true,
+        },
+      },
+    });
+    const person = await actor();
+    await fill(person.id, "square");
+    await watchSquare(person.id);
+    const { DB, lost } = losing(saved.id);
+    await openActivity({ ...bindings, DB }, saved.id, author.id, saved.version);
+    expect(lost()).toBe(true);
+    expect(await statusOf(`square_watch:${saved.id}:${person.id}`)).toBe(
+      "queued",
+    );
   });
 
   it("keeps the 广场's 微通知 for the next 红包 when no notice was written for it", async () => {

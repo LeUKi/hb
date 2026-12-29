@@ -1991,8 +1991,9 @@ export async function openActivity(
   } catch (error) {
     const current = await ownedActivity(env, id, authorId);
     if (current.openedAt !== null) {
-      // This very opening, only its answer lost: told as below.
-      if (current.openedAt === now) await tellOpened(env, id);
+      // A draft as this began: this very opening, only its answer lost, or
+      // one at the same moment. Told as below, once either way.
+      await tellOpened(env, id);
       return managed(env, current);
     }
     if (current.version !== version) activityConflict();

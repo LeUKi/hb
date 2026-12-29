@@ -344,7 +344,7 @@ async function failSchedule(
   row: ActivityRow,
   reason: string,
 ) {
-  const [ended] = await env.DB.batch([
+  const ending = env.DB.batch([
     env.DB.prepare(`UPDATE activities SET version = version + 1,
       scheduled_open_at = NULL, schedule_failed_at = ${databaseNow}, schedule_failure = ?, updated_at = ${databaseNow}
       WHERE id = ? AND opened_at IS NULL AND scheduled_open_at IS NOT NULL`).bind(
@@ -354,9 +354,22 @@ async function failSchedule(
     releaseStatement(env, row.id),
     untakeStatement(env, row.id, { drafted: true }),
   ]);
+  const ended = await ending.then(
+    ([written]) => (written?.meta.changes ?? 0) > 0,
+    async (error) => {
+      // Written all the same, only its answer lost: said as it would be.
+      const now = await findActivity(env, row.id);
+      if (
+        now?.openedAt !== null ||
+        now.scheduledOpenAt !== null ||
+        now.version !== row.version + 1
+      )
+        throw error;
+      return true;
+    },
+  );
   // 定时开放没开成 (docs/notification-design.md §3.2): its sender, once.
-  if ((ended?.meta.changes ?? 0) > 0)
-    await noticeScheduleFailed(env, row, reason);
+  if (ended) await noticeScheduleFailed(env, row, reason);
 }
 
 /** A few minutes before (§3): its merchant's credential, checked now. */
