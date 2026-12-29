@@ -116,6 +116,11 @@ async function open(notices: number, extra: Partial<ActivityInput> = {}) {
   return opened.id;
 }
 
+/** Longer than a 微通知 has to last. */
+const TEN_DAYS: Partial<ActivityInput> = {
+  deadline: { mode: "duration", value: 10, unit: "days" },
+};
+
 /** Ended early by its author. */
 async function end(id: string) {
   const { version } = (await findActivity(bindings, id)) ?? { version: 0 };
@@ -389,7 +394,7 @@ async function addPage(person: Actor, query: string) {
 
 describe("what a 红包 asks a newcomer to set aside", () => {
   it("turns down a submission that agrees to none or has too few, says how many beside the error, and writes nothing", async () => {
-    const id = await open(4);
+    const id = await open(4, TEN_DAYS);
     const person = await actor();
     await fill(person.id, "any", 2);
     await fill(person.id, "any", 3, { days: 6 });
@@ -428,6 +433,25 @@ describe("what a 红包 asks a newcomer to set aside", () => {
         .bind(id, person.id)
         .first(),
     ).toBeNull();
+  });
+
+  it("takes those that last to its end when that is sooner than 7 days", async () => {
+    const id = await open(2, {
+      deadline: { mode: "duration", value: 3, unit: "days" },
+    });
+    const person = await actor();
+    await fill(person.id, "any", 1, { days: 2 });
+    await fill(person.id, "any", 1, { days: 4 });
+    expect(await submit(id, person, { notices: 2 })).toMatchObject({
+      status: 409,
+      body: { judgeNotices: { need: 2, usable: 1, missing: 1 } },
+    });
+    expect(
+      JSON.stringify(await addPage(person, `for=judge&id=${id}`)),
+    ).toContain("你可用的 2 条里有 1 条等不到红包结束就会过期，这次用不上。");
+    await fill(person.id, "any", 1, { days: 4 });
+    expect((await submit(id, person, { notices: 2 })).status).toBe(200);
+    expect(await kept(person.id)).toEqual({ any: 1, [`judge:${id}`]: 2 });
   });
 
   it("sets them aside, all of them, with the submission that agrees, and asks no more once they are judged", async () => {
@@ -553,7 +577,7 @@ describe("what a 红包 asks a newcomer to set aside", () => {
   });
 
   it("says how many to everyone while it is open, and where one stands to them alone", async () => {
-    const id = await open(3);
+    const id = await open(3, TEN_DAYS);
     const person = await actor();
     await fill(person.id, "any", 1);
     await fill(person.id, "any", 2, { days: 2 });
@@ -573,7 +597,7 @@ describe("what a 红包 asks a newcomer to set aside", () => {
   });
 
   it("explains on the mini app's page what they are for, how many are missing, and which lapse too soon", async () => {
-    const id = await open(3);
+    const id = await open(3, TEN_DAYS);
     const person = await actor();
     await fill(person.id, "any", 1);
     await fill(person.id, "any", 2, { days: 2 });

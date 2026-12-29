@@ -278,12 +278,11 @@ export async function noticeAddOf(
       );
     }
     const row = await findJudgeRow(env, activity.id);
-    const { need } = row ? await noticesWanted(env, row, now) : { need: 0 };
+    const { need, until } = row
+      ? await noticesWanted(env, row, now)
+      : { need: 0, until: now };
     if (!need) return none([], `${name}现在不用预留微通知。`);
-    const { reserved, free, fit } = await stands(
-      `judge:${activity.id}`,
-      now + JUDGE_LASTING_MS,
-    );
+    const { reserved, free, fit } = await stands(`judge:${activity.id}`, until);
     return page(
       { kind: "judge", id: activity.id },
       `${each}参加前要先预留 ${need} 条。`,
@@ -291,7 +290,7 @@ export async function noticeAddOf(
       { kept: reserved, usable: fit },
       `${reserved >= need ? "预留好了" : "够了"}，回红包站就能提交。`,
       free > fit
-        ? `你可用的 ${free} 条${fit ? `里有 ${free - fit} 条` : ""}不到 7 天就会过期，这次用不上。`
+        ? `你可用的 ${free} 条${fit ? `里有 ${free - fit} 条` : ""}${until < now + JUDGE_LASTING_MS ? "等不到红包结束" : "不到 7 天"}就会过期，这次用不上。`
         : "",
     );
   }

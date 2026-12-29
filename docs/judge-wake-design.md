@@ -103,8 +103,8 @@ export function wake({ state, params, now, hongbao, players }, tools) {
 ## 4 微通知
 
 - 用途标签 `judge:<红包 id>`，开关 `judge`。上线时开关是关的（0099 写进 `kinds_off`），发布后再打开。
-- **问条数在第一次提交时**：这个人在这个红包里还没被判定过，`activity_code.notices > 0`，而且微通知和 `judge` 开关都开着。提交里没带 `notices`（他同意预留几条），或者带的比要的少：回 409 `JUDGE_NOTICES`，带 `{ need, usable, missing }`。带够了就预留（`reservePermits`，全有或全无，只数至少还剩 7 天的），不够照样回 409。已经替这个红包预留过的算在内。`notices` 不算进提交的指纹，同一个 `submissionId` 补上它再发不算冲突。
-- 提交前页面先数一次：`GET /api/activities/:id/judge-notices` 回 `{ judgeNotices: { need, usable, missing, free, fit } | null }`，`free` 是他全部可用的（不到 7 天的也算），`fit` 是其中够 7 天的，`null` 是不用预留。409 里的在 `error` 旁边，叫 `judgeNotices`，没有 `free`。
+- **问条数在第一次提交时**：这个人在这个红包里还没被判定过，`activity_code.notices > 0`，而且微通知和 `judge` 开关都开着。提交里没带 `notices`（他同意预留几条），或者带的比要的少：回 409 `JUDGE_NOTICES`，带 `{ need, usable, missing }`。带够了就预留（`reservePermits`，全有或全无，只数至少还剩 7 天的；红包 7 天以内就结束的，能用到结束后 2 小时就算，2026-12-29），不够照样回 409。已经替这个红包预留过的算在内。`notices` 不算进提交的指纹，同一个 `submissionId` 补上它再发不算冲突。
+- 提交前页面先数一次：`GET /api/activities/:id/judge-notices` 回 `{ judgeNotices: { need, usable, missing, free, fit } | null }`，`free` 是他全部可用的（不够久的也算），`fit` 是其中够久的，`null` 是不用预留。409 里的在 `error` 旁边，叫 `judgeNotices`，没有 `free`。
 - **网站上**：`PublicJudge.notices` 有值时，“开”下面和指令框里先写“第一次提交要预留 N 条微通知，到点会用私信叫你回来”，判定过就不写了。收到 409，够的弹窗点一次“预留 N 条并提交”；不够的只能“去小程序增加”，页面每 5 秒读一次条数，够了自己预留并提交。关掉弹窗就是没提交，输入还在，`hb.submit()` 的 `reason` 是 `notices`。已经替这个红包预留过的不再问。
 - 开关关着：不问，直接收，之后也不发通知。
 - 红包暂停或停用着、没有下一次到点了、或者下一次在 30 天以后（今天给的条数等不到）：不说要预留几条，新来的不问，参加过的也不给 `next`。
