@@ -89,7 +89,7 @@ export function JudgeNoticesDialog() {
   // Some are set aside already: these come on top.
   const set = kept ? "再预留" : "预留";
   const need = formatCount((shown?.need ?? 0) - (kept ?? 0));
-  const settled = useSettledPress(request !== null);
+  const [agree, settled] = useSettledPress(request !== null);
   const usable = formatCount((shown?.usable ?? 0) - (kept ?? 0));
   const close = () => request?.resolve(false);
   return (
@@ -127,7 +127,7 @@ export function JudgeNoticesDialog() {
             </AddNoticesLink>
           ) : (
             <Button
-              ref={short ? standIn : undefined}
+              ref={short ? standIn : agree}
               variant="primary"
               // Read first: nothing to press yet, and it looks so.
               data-disabled={reading || undefined}

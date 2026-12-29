@@ -30,7 +30,7 @@ export function SelfClaimDialog() {
   // Closing, it keeps showing what it showed as it fades.
   const last = useRef(request);
   if (request) last.current = request;
-  const settled = useSettledPress(request !== null);
+  const [agree, settled] = useSettledPress(request !== null);
   const [title, text, go] = words[(request ?? last.current)?.kind ?? "share"];
   return (
     <ConfirmDialog
@@ -41,7 +41,11 @@ export function SelfClaimDialog() {
       actions={
         <>
           <Button onClick={() => request?.resolve(false)}>返回</Button>
-          <Button variant="primary" {...settled(() => request?.resolve(true))}>
+          <Button
+            ref={agree}
+            variant="primary"
+            {...settled(() => request?.resolve(true))}
+          >
             {go}
           </Button>
         </>

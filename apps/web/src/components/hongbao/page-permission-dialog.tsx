@@ -17,7 +17,7 @@ export function PagePermissionDialog() {
   if (request) last.current = request;
   const shown = request ?? last.current;
   const site = shown?.site ?? "";
-  const settled = useSettledPress(request !== null);
+  const [agree, settled] = useSettledPress(request !== null);
   return (
     <ConfirmDialog
       open={request !== null}
@@ -35,7 +35,11 @@ export function PagePermissionDialog() {
       actions={
         <>
           <Button onClick={() => request?.resolve(false)}>不允许</Button>
-          <Button variant="primary" {...settled(() => request?.resolve(true))}>
+          <Button
+            ref={agree}
+            variant="primary"
+            {...settled(() => request?.resolve(true))}
+          >
             允许
           </Button>
         </>

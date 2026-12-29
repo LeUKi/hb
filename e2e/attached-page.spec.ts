@@ -1750,47 +1750,57 @@ test.describe("附带网页", () => {
     await expect(page.getByRole("dialog")).toHaveCount(0);
   });
 
-  test("手机：网页里连着点的时候弹出来的许可，“允许”不接这几下；停手以后点才算", async ({
-    page,
-  }) => {
-    await page.setViewportSize({ width: 390, height: 844 });
-    await openHostile(
+  for (const [speed, slow] of [
+    ["", 1],
+    ["很慢的", 6],
+  ] as const)
+    test(`${speed}手机：网页里连着点的时候弹出来的许可，“允许”不接这几下；停手以后点才算`, async ({
       page,
-      `let taps=0;addEventListener("pointerdown",()=>{if(++taps===3)parent.postMessage({hb:1,id:9,type:"identity"},"*")})`,
-    );
-    let given = 0;
-    await page.route(`**/api/activities/${id}/page-identity`, (route) => {
-      given += 1;
-      return route.fulfill({
-        json: {
-          token: "header.claims.signature",
-          expiresAt: iso(now + 600_000),
-          user: { id: "10086", username: "xiaoming", name: "小明", level: 2 },
-        },
+    }) => {
+      await page.setViewportSize({ width: 390, height: 844 });
+      await openHostile(
+        page,
+        `let taps=0;addEventListener("pointerdown",()=>{if(++taps===3)parent.postMessage({hb:1,id:9,type:"identity"},"*")})`,
+      );
+      let given = 0;
+      await page.route(`**/api/activities/${id}/page-identity`, (route) => {
+        given += 1;
+        return route.fulfill({
+          json: {
+            token: "header.claims.signature",
+            expiresAt: iso(now + 600_000),
+            user: { id: "10086", username: "xiaoming", name: "小明", level: 2 },
+          },
+        });
       });
+      await page.locator("button[aria-label^='上拉查看附带网页']").click();
+      await expect(
+        page.frameLocator("iframe").getByText("今日第 3 题"),
+      ).toBeVisible();
+      const ask = page.getByRole("dialog", { name: "让这个网页知道你是谁？" });
+      const yes = ask.getByRole("button", { name: "允许", exact: true });
+      await page.waitForTimeout(800);
+      // A busy or an old phone: the dialog is long on its way up, and 允许
+      // came under the finger ready (2026-12-29).
+      const phone = await page.context().newCDPSession(page);
+      await phone.send("Emulation.setCPUThrottlingRate", { rate: slow });
+      // Where 允许 comes at this size.
+      const at = { x: 300, y: 800 };
+      for (let tap = 0; tap < 14; tap += 1) {
+        await page.mouse.click(at.x, at.y);
+        await page.waitForTimeout(150);
+      }
+      await expect(ask).toBeVisible();
+      const box = await yes.boundingBox();
+      expect(box && at.x > box.x && at.x < box.x + box.width).toBe(true);
+      expect(box && at.y > box.y && at.y < box.y + box.height).toBe(true);
+      expect(given).toBe(0);
+      // No more taps for a moment: this one is for it.
+      await page.waitForTimeout(700);
+      await yes.click();
+      await expect.poll(() => given).toBe(1);
+      await expect(ask).toHaveCount(0);
     });
-    await page.locator("button[aria-label^='上拉查看附带网页']").click();
-    await expect(
-      page.frameLocator("iframe").getByText("今日第 3 题"),
-    ).toBeVisible();
-    const ask = page.getByRole("dialog", { name: "让这个网页知道你是谁？" });
-    const yes = ask.getByRole("button", { name: "允许", exact: true });
-    await page.waitForTimeout(800);
-    // Where 允许 comes at this size.
-    const at = { x: 300, y: 800 };
-    for (let tap = 0; tap < 14; tap += 1) {
-      await page.mouse.click(at.x, at.y);
-      await page.waitForTimeout(150);
-    }
-    await expect(ask).toBeVisible();
-    const box = await yes.boundingBox();
-    expect(box && at.x > box.x && at.x < box.x + box.width).toBe(true);
-    expect(box && at.y > box.y && at.y < box.y + box.height).toBe(true);
-    expect(given).toBe(0);
-    await yes.click();
-    await expect.poll(() => given).toBe(1);
-    await expect(ask).toHaveCount(0);
-  });
 
   test("网页自己往历史里加了几条：分享窗口照样一次就关掉", async ({ page }) => {
     await page.setViewportSize(wide);
