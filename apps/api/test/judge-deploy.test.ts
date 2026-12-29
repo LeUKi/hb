@@ -462,7 +462,7 @@ describe("代码判定红包: 部署", () => {
     );
     expect(await offer.json()).toMatchObject({ code: { deploysLeft: 9 } });
     // Left to its end, the same run is finished once and stays so.
-    expect((await running).passed).toBe(false);
+    expect((await running).check.passed).toBe(false);
     expect(await runsOf(author)).toEqual([
       { kind: "deploy", passed: 0, finishedAt: expect.any(Number) },
     ]);
@@ -555,7 +555,7 @@ export function judge() { return { ok: false }; }
         };
       },
     } as unknown as ApiBindings["LOADER"];
-    const result = await checkJudge(
+    const { check: result } = await checkJudge(
       { ...bindings, DB: slowDb, LOADER: loader },
       author.id,
       { code: unique(), tests: TESTS },
@@ -751,6 +751,102 @@ export const wake = () => new Promise(() => {});`,
       expect(refused.passed).toBe(false);
       expect(refused.declarationProblems?.join("；")).toContain(problem);
     }
+  });
+
+  it("keeps what a version declares when its code runs again and says nothing: broken tests, or no answer in time", async () => {
+    const code = unique(`export const meta = { name: "到点", sealed: true };
+export const params = [{ key: "rounds", type: "table", label: "回合", revealAtEnd: true,
+  columns: [{ key: "q", type: "text", label: "题目" }] }];
+export function setup(params, hongbao) {
+  return { state: {}, wakeAt: hongbao.openedAt + 600000, reveal: { rounds: 1 } };
+}
+export function judge() { return { add: 5 }; }
+export function wake() { return { reveal: { rounds: 2 } }; }
+`);
+    const tests = JSON.stringify({
+      params: { rounds: [{ q: "一" }, { q: "二" }] },
+      tests: [{ name: "加", input: "x", expect: { pending: 5 } }],
+    });
+    const first = (await check(author, code, tests, { name: "到点" })).body
+      .check;
+    expect(first, JSON.stringify(first)).toMatchObject({ passed: true });
+    const { id, version } = first.judge as { id: string; version: number };
+    const said = () =>
+      env.DB.prepare(
+        "SELECT declarations FROM judge_versions WHERE judge_id = ? AND n = ?",
+      )
+        .bind(id, version)
+        .first<string>("declarations");
+    const kept = await said();
+    expect(JSON.parse(kept ?? "null")).toMatchObject({
+      meta: { sealed: true },
+      setup: true,
+      wake: true,
+    });
+    // Not JSON, and a step that is none: the code is never asked.
+    for (const broken of [
+      "{ oops",
+      JSON.stringify({ tests: [{ name: "加", inputs: "x", expect: {} }] }),
+    ]) {
+      const again = (await check(author, code, broken, { id })).body.check;
+      expect(again).toMatchObject({
+        passed: false,
+        testsProblem: expect.any(String),
+        judge: { version },
+        // The page goes on with the version's own params.
+        declarations: { meta: { sealed: true } },
+      });
+      expect(await said()).toBe(kept);
+    }
+    // The sandbox does not say in time, whatever the tests then come to:
+    // the platform's trouble, not a version without params or 封票.
+    const slow: ApiBindings = {
+      ...bindings,
+      LOADER: {
+        get: (...args: Parameters<ApiBindings["LOADER"]["get"]>) => {
+          const worker = env.LOADER.get(...args);
+          return {
+            getEntrypoint: (
+              ...entry: Parameters<typeof worker.getEntrypoint>
+            ) => {
+              const target = worker.getEntrypoint(...entry);
+              return {
+                fetch: (url: string, init: RequestInit) =>
+                  init.body === '{"describe":true}'
+                    ? new Promise<Response>(() => {})
+                    : target.fetch(url, init),
+              };
+            },
+          };
+        },
+      } as unknown as ApiBindings["LOADER"],
+    };
+    for (const target of [{ id }, { name: "新的" }]) {
+      const answer = await app.request(
+        `${origin}/api/judge/check`,
+        {
+          method: "POST",
+          headers: {
+            Origin: origin,
+            Cookie: author.cookie,
+            "X-CSRF-Token": author.csrf,
+            "Content-Type": "application/json",
+          },
+          body: JSON.stringify({
+            code: "id" in target ? code : unique(),
+            tests: "id" in target ? tests : TESTS,
+            judge: target,
+          }),
+        },
+        slow,
+      );
+      expect(answer.status, await answer.clone().text()).toBe(503);
+      expect(await said()).toBe(kept);
+    }
+    // Asked again and answering, all is as it was.
+    const well = (await check(author, code, tests, { id })).body.check;
+    expect(well).toMatchObject({ passed: true, judge: { version } });
+    expect(await said()).toBe(kept);
   });
 
   it("writes a 份 a day per 判定器: deploys, reruns and claims, on its sender, with its 红包", async () => {

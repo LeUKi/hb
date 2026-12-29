@@ -224,7 +224,7 @@ export async function deployJudge(
     target && !existing && "basedOn" in target && target.basedOn
       ? await copiedFrom(env, target.basedOn, userId)
       : null;
-  const check = await checkJudge(env, userId, {
+  const { check, described } = await checkJudge(env, userId, {
     code: input.code,
     tests: input.tests,
   });
@@ -270,8 +270,21 @@ export async function deployJudge(
     check.network && !check.networkProblems
       ? JSON.stringify(check.network)
       : null;
+  // Never asked (tests.json could not be read): nothing is known of a new
+  // version, and one deployed before stays what it said it was. 红包 that
+  // run on it live by that: their params, 封票, setup() and wake().
   const declarations =
-    check.protocol >= 3 ? JSON.stringify(check.declarations) : null;
+    check.protocol >= 3 && described
+      ? JSON.stringify(check.declarations)
+      : null;
+  const said =
+    known !== null && !described
+      ? await env.DB.prepare(
+          "SELECT declarations FROM judge_versions WHERE judge_id = ? AND n = ?",
+        )
+          .bind(judgeId, known)
+          .first<string | null>("declarations")
+      : null;
   const tests = await encryptString(
     input.tests,
     env,
@@ -306,12 +319,14 @@ export async function deployJudge(
         ]
       : []),
     known !== null
-      ? env.DB.prepare(`UPDATE judge_versions SET protocol = ?, tests_ciphertext = ?, tests_digest = ?,
-          passed = ?, declarations = ?, network = ?, checked_at = ? WHERE judge_id = ? AND n = ?`).bind(
+      ? env.DB.prepare(`UPDATE judge_versions SET protocol = ?1, tests_ciphertext = ?2, tests_digest = ?3,
+          passed = ?4, declarations = CASE WHEN ?5 THEN ?6 ELSE declarations END,
+          network = CASE WHEN ?5 THEN ?7 ELSE network END, checked_at = ?8 WHERE judge_id = ?9 AND n = ?10`).bind(
           check.protocol,
           tests,
           check.testsDigest,
           Number(check.passed),
+          Number(described),
           declarations,
           network,
           now,
@@ -337,6 +352,7 @@ export async function deployJudge(
   ]);
   return {
     ...check,
+    ...(said ? { declarations: JSON.parse(said) as JudgeDeclarations } : {}),
     judge: {
       id: judgeId,
       name,

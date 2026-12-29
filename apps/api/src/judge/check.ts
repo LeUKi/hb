@@ -250,11 +250,17 @@ async function leaseRun(env: ApiBindings, userId: string) {
   return token;
 }
 
+/**
+ * One run. `described`: the code itself was asked what it declares and said
+ * so. Otherwise (its tests.json could not be read, say) the declarations
+ * here are empty for want of an answer, not the code's word: deployJudge
+ * keeps none of them.
+ */
 export async function checkJudge(
   env: ApiBindings,
   userId: string,
   input: JudgeCheckInput,
-): Promise<JudgeCheck> {
+): Promise<{ check: JudgeCheck; described: boolean }> {
   const { settings, deployLimit } = await requireCodeHongbao(env, userId);
   const lease = await leaseRun(env, userId);
   try {
@@ -277,7 +283,7 @@ async function runChecks(
   settings: JudgeSettings,
   /** This person's a day: PLUS's or everyone's (§5 次数). */
   deployLimit: number,
-): Promise<JudgeCheck> {
+): Promise<{ check: JudgeCheck; described: boolean }> {
   const [fingerprint, testsDigest] = await Promise.all([
     textDigest(input.code),
     textDigest(input.tests),
@@ -355,6 +361,9 @@ async function runChecks(
     hongbao: null,
     check: false,
   };
+  let said = false;
+  /** Asked twice what it declares, it gave no answer in time. */
+  let silent = false;
   const declarationProblems: string[] = [];
   const reminders: string[] = [];
   /**
@@ -379,11 +388,13 @@ async function runChecks(
   };
   if (problems.length === 0 && "tests" in read && read.tests.length > 0) {
     await prepare(0);
-    const describing = await describeJudge(env, {
-      code: input.code,
-      fingerprint,
-      fresh: 0,
-    });
+    const describe = () =>
+      describeJudge(env, { code: input.code, fingerprint, fresh: 0 });
+    let describing = await describe();
+    // No answer in time: once more, the sandbox up by now.
+    if ("described" in describing && !describing.described)
+      describing = await describe();
+    silent = "described" in describing && !describing.described;
     // Code that will not load says so before any test: a test's params
     // would otherwise be held to declarations it never made. One that
     // timed out or answered wrongly goes on, and its tests say so.
@@ -396,6 +407,7 @@ async function runChecks(
     }
     const described = "described" in describing ? describing.described : null;
     if (described) {
+      said = true;
       const unreadable = Array.isArray(described.unreadable)
         ? described.unreadable
         : [];
@@ -580,6 +592,16 @@ async function runChecks(
       });
       if (result.unstable) unstable.push(test.name);
     }
+    // It ran, but never said what it declares: its tests were held to
+    // nothing, and a pass would keep a version whose params and 封票 nobody
+    // knows. Code that fails or hangs has its tests say so.
+    if (
+      !said &&
+      !loadProblem &&
+      timeouts === 0 &&
+      (silent || tests.every((test) => test.passed))
+    )
+      unavailable = true;
     if (slowestWakeMs > WAKE_SLOW_MS)
       reminders.push(
         `最慢一次到点执行 ${slowestWakeMs} 毫秒，超过 ${WAKE_SLOW_MS} 毫秒，线上可能超时`,
@@ -625,7 +647,7 @@ async function runChecks(
     ),
     ...usage,
   ]);
-  return {
+  const check: JudgeCheck = {
     fingerprint,
     testsDigest,
     protocol: JUDGE_PROTOCOL,
@@ -648,4 +670,5 @@ async function runChecks(
       deployLimit - used.deploys - Number(kind === "deploy"),
     ),
   };
+  return { check, described: said };
 }
