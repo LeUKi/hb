@@ -530,10 +530,16 @@ function TableCards({
   // do: a time cleared since stays empty. And only as one leaves the field:
   // while it is typed it is another time at each digit (20:03 before 20:30).
   const said = useRef(false);
-  const arrive = () => {
+  const visited = useRef<number | null>(null);
+  const arrive = (index: number) => {
+    // A focus sent again with no blur between is the same visit: what was
+    // typed since is not what they said as one came to it.
+    if (visited.current === index) return;
+    visited.current = index;
     said.current = time !== undefined && timesSet(rows, time);
   };
   const leave = () => {
+    visited.current = null;
     if (time === undefined || said.current || !timesSet(rows, time)) return;
     said.current = true;
     const filled = withTimes(rows, time);
@@ -603,7 +609,7 @@ function TableCards({
                             ? earlyWords(rows, index, time)
                             : null
                         }
-                        onEnter={arrive}
+                        onEnter={() => arrive(index)}
                         onLeave={leave}
                         onChange={(cell) =>
                           onChange(

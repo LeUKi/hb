@@ -439,6 +439,8 @@ test("时间接着往下排：前两个填好、离开那一格，后面空着�
   await timeBox(page, 2).fill(local(at + hour));
   // Not while it is still typed: 21:00 may be on its way to 21:30.
   await expect(timeBox(page, 3)).toHaveValue("");
+  // A focus sent again with no blur between is still the same visit.
+  await timeBox(page, 2).dispatchEvent("focusin");
   await timeBox(page, 2).fill(local(at + 1.5 * hour));
   await card(page, 2).getByLabel("第 2 行的题目").focus();
   await expect(timeBox(page, 3)).toHaveValue(local(at + 3 * hour));
