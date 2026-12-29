@@ -188,6 +188,9 @@ function printEnded(print, ledger) {
  */
 export function openNotices() {
   const left = new Map();
+  /** Told before, and told it was the last (`last`), until told again. */
+  const told = new Set();
+  const out = new Set();
   return {
     /** Someone about to be judged: what they set aside now, 0 after the first time. */
     join(id, asked) {
@@ -199,15 +202,25 @@ export function openNotices() {
     left: (id) => left.get(id) ?? 0,
     /** One used, when they have one. */
     use(id) {
+      told.add(id);
+      out.delete(id);
       const has = left.get(id) ?? 0;
       if (has > 0) left.set(id, has - 1);
       return has > 0;
     },
     /** All of theirs good for anything again: how many. */
     free(id) {
+      out.add(id);
       const freed = left.get(id) ?? 0;
       left.set(id, 0);
       return freed;
+    },
+    /** Whether a time to come tells them anything, `asked` of a newcomer. */
+    hears: (id, asked) => (asked > 0 || told.has(id)) && !out.has(id),
+    /** hb.reserve(): this many in all, never fewer than there are. */
+    reserve(id, count) {
+      left.set(id, Math.max(left.get(id) ?? 0, count));
+      return left.get(id);
     },
   };
 }
@@ -236,6 +249,15 @@ export function printWaiting(print, scenario, before) {
   if (scenario.wake && scenario.notices !== before.notices)
     print(`  新来的人要预留 ${scenario.notices} 条微通知`);
 }
+
+/**
+ * What the site does with a wake() that failed (docs/judge-wake-design.md
+ * §2.4): one that may have gone online is tried again first.
+ */
+export const wakeStops = (ran, { addresses }) =>
+  addresses && !unloadable(ran.answer.failure)
+    ? "线上连过网的会再试 5 次，还不行就在这里暂停领取"
+    : "线上红包会在这里暂停领取";
 
 /**
  * One wake() (wakeNext's result) at `at`: its line, those it moved or
@@ -561,14 +583,18 @@ export async function simulateCommand({
         scenario.wake = null;
         return;
       }
-      const { dueAt } = scenario.wake;
+      const { n, dueAt } = scenario.wake;
       const before = standing(scenario);
-      const ran = await wakeNext(scenario, {}, sandbox.wake);
+      const ran = await wakeNext(
+        scenario,
+        { fetch: read.plan.wakeFetch(n) },
+        sandbox.wake,
+      );
       wakes.push({ ...ran, after });
       slowWake ||= "answer" in ran.answer && isSlowWake(ran.ms);
       const how = { at: dueAt, scenario, notices, before };
       if (printWake(print, ran, how)) continue;
-      print("线上红包会在这里暂停领取，后面的没跑");
+      print(`${wakeStops(ran, sandbox)}，后面的没跑`);
       stopped = true;
     }
   };

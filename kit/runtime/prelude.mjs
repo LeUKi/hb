@@ -81,8 +81,6 @@ for (const name of [
 const realFetch = globalThis.fetch.bind(globalThis);
 /** During judge(): null, or `{ list, mode, answers, used, requests }`. */
 let net = null;
-/** Why there is none, for fetch() to say. */
-let offline = NETWORK_REASONS.none;
 let judging = false;
 const decoder = new TextDecoder();
 const encoder = new TextEncoder();
@@ -124,7 +122,8 @@ function answered(answer) {
 
 async function judgeFetch(input, init) {
   if (!judging) throw networkError(NETWORK_REASONS.ended);
-  if (net === null || net.list === null) throw networkError(offline);
+  if (net === null || net.list === null)
+    throw networkError(NETWORK_REASONS.none);
   const request = new Request(input, init);
   const method = request.method.toUpperCase();
   const address = request.url;
@@ -194,15 +193,9 @@ for (
  * Before judge(): the time, Math.random()'s stream, whether to keep console
  * output, and the network: null, or the list judge.js exports (null when it
  * exports none) with the mode — `mock` answering from `answers` (a
- * test's), `live` going out. `why` is what fetch() says without one.
+ * test's), `live` going out.
  */
-export function begin({
-  now,
-  next,
-  capture,
-  network = null,
-  why = NETWORK_REASONS.none,
-}) {
+export function begin({ now, next, capture, network = null }) {
   pinned = now;
   random = next;
   sink = capture ? [] : null;
@@ -216,7 +209,6 @@ export function begin({
           used: new Set(),
           requests: [],
         };
-  offline = why;
   judging = true;
 }
 

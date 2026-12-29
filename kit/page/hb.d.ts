@@ -220,6 +220,12 @@ export type HbMe =
        * 红包结束时还没结算的人一起结算，几秒内 hb.on("me") 告诉网页
        */
       settled: boolean;
+      /**
+       * 代码判定红包：他给这个红包预留了几条微通知（能用到下次更新的），0 是有新消息
+       * 时不会私信他。判定器之后不会再通知他了（没参加过、结算了、没有下次更新、
+       * 微通知关着）是 null，这时别请他预留。他一共有几条网页看不到
+       */
+      notices: number | null;
     };
 
 /** hb.identity() 没拿到令牌的原因。 */
@@ -266,6 +272,28 @@ export type HbIdentityResult =
       };
     }
   | { identified: false; reason: HbIdentityReason; message?: string };
+
+/** hb.reserve() 没预留的原因。 */
+export type HbReserveReason =
+  /** 他关掉了弹窗（没预留，或者还不够）：一条都没多留。是他自己不要，不是出错 */
+  | "notices"
+  /** 还没参加过：第一次提交时红包页会自己问，不用网页管 */
+  | "not_joined"
+  /** 这个红包之后不会再通知他了（hb.me() 的 notices 是 null），或者微通知关着 */
+  | "unavailable"
+  /** 没登录 */
+  | "login"
+  /** 红包页上开着别的窗口，或者正在提交、上一次还没回来 */
+  | "busy"
+  /** 看的人不在这个红包页上（网页还开着，但没在显示） */
+  | "away"
+  /** 别的错，message 是原因 */
+  | "error";
+
+/** hb.reserve() 的结果；notices 是现在给这个红包一共预留了几条。 */
+export type HbReserveResult =
+  | { reserved: true; notices: number }
+  | { reserved: false; reason: HbReserveReason; message?: string };
 
 /** hb.share() 没弹出分享窗口的原因。 */
 export type HbShareReason =
@@ -439,6 +467,13 @@ export interface Hb {
    * 放在分享内容的第一行；写错了报 TypeError。
    */
   share(options?: { text?: string }): Promise<HbShareResult>;
+  /**
+   * 请红包页让看的人给这个红包预留微通知，一共留到 count 条（1–20 的整数，已经预留的
+   * 算在内，只会变多）。要在他点了网页里的按钮时调用，否则报错（error.code 是
+   * no_gesture）；先参加过才行。已经够了直接回；不够就弹窗，他点一次才预留，
+   * 条数不够的在弹窗里去小程序增加，够了自己预留。弹窗开着时一直等着。
+   */
+  reserve(count: number): Promise<HbReserveResult>;
   /** 看的人自己的记录（他的提交和别人的判定改到他的），新的在前，一次 20 条；没登录时 null。 */
   mine(next?: string | null): Promise<{
     total: number;

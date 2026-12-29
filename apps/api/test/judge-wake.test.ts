@@ -33,6 +33,7 @@ import {
   judgeTimeline,
 } from "../src/judge/record-views";
 import { judgeRecords } from "../src/judge/records";
+import { NetworkSession } from "../src/judge/session";
 import { runWake } from "../src/judge/wake";
 import {
   judgeUnitOf,
@@ -64,11 +65,15 @@ const game = ({
   meta = "",
   setup = "wakeAt: hongbao.openedAt + 120000, notices: 2",
   wake = "return {};",
+  network = "",
 }: {
   meta?: string;
   setup?: string;
   wake?: string;
+  /** 联网: the address it exports. */
+  network?: string;
 } = {}) => `export const meta = { name: "到点", raise: true, ${meta} };
+${network && `export const network = [${JSON.stringify(network)}];`}
 export function setup(params, hongbao) {
   return { state: { opened: [hongbao.openedAt, hongbao.endsAt] }, view: { summary: "等着" }, ${setup} };
 }
@@ -148,9 +153,10 @@ async function draft(
   parts: Parameters<typeof game>[0] = {},
   extra: Partial<ActivityInput> = {},
   totalAmount = "1.00",
+  tests = TESTS,
 ) {
   const code = game(parts);
-  const { body } = await check(author, code, TESTS, { name: "到点" });
+  const { body } = await check(author, code, tests, { name: "到点" });
   expect(body.check).toMatchObject({ passed: true });
   return createActivity(bindings, author.id, {
     requestId: crypto.randomUUID(),
@@ -159,7 +165,7 @@ async function draft(
         { totalAmount },
         {
           code,
-          tests: TESTS,
+          tests,
           judgeId: body.check.judge?.id,
           version: body.check.judge?.version,
         },
@@ -1279,6 +1285,240 @@ describe("when it fails (§2.4)", () => {
     expect(await alarm(id)).toBe(true);
     expect(await wakes(id)).toMatchObject([{ ranAt: null, tries: 0 }]);
     expect(await alarmAt(id)).toBeNull();
+  });
+});
+
+// As a judgment's (code-network.test.ts): through the gateway, and kept.
+describe("asking what came out (联网, §1)", () => {
+  const API = "https://api.example.com/draw/";
+  const DRAW = {
+    network: API,
+    wake: `const response = await fetch("${API}now", { method: "POST", body: JSON.stringify(players.length) });
+  const { winner, add } = await response.json();
+  return { state: { status: response.status }, others: [{ id: winner, add, message: "中了" }], end: true };`,
+  };
+  const DRAWN = JSON.stringify({
+    tests: [
+      {
+        name: "开奖",
+        now: "2026-10-24T12:00:00+08:00",
+        wakeAt: "2026-10-24T12:02:00+08:00",
+        steps: [
+          { who: "a", input: "add 10", expect: { pending: 10 } },
+          {
+            wake: true,
+            fetch: [
+              {
+                url: `${API}now`,
+                method: "POST",
+                json: { winner: 10001, add: 5 },
+              },
+            ],
+            expect: {
+              people: { a: { settled: 15, message: "中了" } },
+              end: true,
+            },
+          },
+        ],
+      },
+    ],
+  });
+  const internet = globalThis.fetch;
+  let outside: {
+    method: string;
+    url: string;
+    body: string;
+    from: string | null;
+  }[] = [];
+  let answer: () => Response | Promise<Response>;
+
+  beforeEach(async () => {
+    await judgeSettings({ enabled: 1, network_enabled: 1 });
+    outside = [];
+    answer = () => new Response("", { status: 500 });
+    globalThis.fetch = (async (
+      input: RequestInfo | URL,
+      init?: RequestInit,
+    ) => {
+      const request = new Request(input, init);
+      if (!request.url.startsWith(API)) return internet(input, init);
+      outside.push({
+        method: request.method,
+        url: request.url,
+        body: await request.clone().text(),
+        from: request.headers.get("x-hb-hongbao"),
+      });
+      return answer();
+    }) as typeof fetch;
+  });
+  afterEach(() => {
+    globalThis.fetch = internet;
+  });
+  const draw = (wake = DRAW.wake, tests = TESTS) =>
+    open({ ...DRAW, wake }, {}, "1.00", tests);
+  const usage = (id: string) =>
+    env.DB.prepare(
+      "SELECT SUM(fetches) AS fetches, SUM(tries) AS tries, MIN(networked) AS networked, COUNT(*) AS days FROM judge_usage WHERE activity_id = ? AND networked = 1",
+    )
+      .bind(id)
+      .first();
+
+  it("asks its address by the alarm, pays by the answer, and keeps both for a replay", async () => {
+    const id = await draw(DRAW.wake, DRAWN);
+    const [one, two] = [await actor(), await actor()];
+    await send(id, one, "add 10");
+    await send(id, two, "add 20");
+    const winner = Number(
+      await env.DB.prepare("SELECT external_id AS id FROM users WHERE id = ?")
+        .bind(two.id)
+        .first("id"),
+    );
+    answer = () => Response.json({ winner, add: 7 }, { status: 201 });
+    ahead = 2 * MINUTE + 5;
+    await alarm(id);
+    expect(outside).toEqual([
+      { method: "POST", url: `${API}now`, body: "2", from: id },
+    ]);
+    expect(await wakes(id)).toMatchObject([{ n: 1, ends: 1, tries: 0 }]);
+    expect(await part(id, one)).toMatchObject({ settled: 10 });
+    expect(await part(id, two)).toMatchObject({ settled: 27 });
+    const kept = await env.DB.prepare(
+      "SELECT fetches_ciphertext AS f FROM judge_wakes WHERE activity_id = ?",
+    )
+      .bind(id)
+      .first<string>("f");
+    expect(kept).toBeTruthy();
+    expect(kept).not.toContain("winner");
+    const records = await judgeRecords(bindings, id, author.id);
+    expect(records.wakes).toMatchObject([
+      {
+        n: 1,
+        answer: { state: { status: 201 }, end: true },
+        fetches: [
+          {
+            method: "POST",
+            url: `${API}now`,
+            body: "2",
+            status: 201,
+            response: JSON.stringify({ winner, add: 7 }),
+          },
+        ],
+      },
+    ]);
+    expect(await usage(id)).toMatchObject({ networked: 1, fetches: 1 });
+    // What it asked is as fixed as what it answered.
+    await expect(
+      env.DB.prepare(
+        "UPDATE judge_wakes SET fetches_ciphertext = 'x', notified_at = COALESCE(notified_at, 1) WHERE activity_id = ?",
+      )
+        .bind(id)
+        .run(),
+    ).rejects.toThrow("immutable_judge_wake");
+  });
+
+  it("tries one that failed after asking five more times in the same sandbox, then pauses", async () => {
+    const id = await draw();
+    await send(id, await actor(), "add 10");
+    ahead = 2 * MINUTE + 5;
+    // Through its object, which alone has the gateway; past each wait.
+    for (let tries = 1; tries <= 5; tries += 1) {
+      await alarm(id);
+      expect(await wakes(id)).toMatchObject([
+        { tries, ranAt: null, failure: null },
+      ]);
+      expect(await code(id)).toMatchObject({ pausedAt: null, sandbox: 0 });
+      ahead += 5 * MINUTE;
+    }
+    expect(outside).toHaveLength(5);
+    await alarm(id);
+    expect(outside).toHaveLength(6);
+    expect(await wakes(id)).toMatchObject([
+      { tries: 6, ranAt: null, failure: "threw" },
+    ]);
+    expect((await code(id))?.pausedAt).not.toBeNull();
+    expect(await usage(id)).toMatchObject({ fetches: 6 });
+  });
+
+  it("goes on with the answer once the address gives one", async () => {
+    const id = await draw(
+      `const response = await fetch("${API}now");
+  return { state: await response.json(), others: [{ id: id(0), add: 3 }] };`,
+    );
+    const person = await actor();
+    await send(id, person, "add 10");
+    ahead = 2 * MINUTE + 5;
+    await alarm(id);
+    expect(await wakes(id)).toMatchObject([{ tries: 1, ranAt: null }]);
+    answer = () => Response.json({ out: 6 });
+    ahead += MINUTE;
+    await alarm(id);
+    expect(await wakes(id)).toMatchObject([
+      { tries: 1, ranAt: expect.any(Number), failure: null },
+    ]);
+    expect(await part(id, person)).toMatchObject({ pending: 13 });
+    // Only what the run that counted asked.
+    const records = await judgeRecords(bindings, id, author.id);
+    expect(records.wakes?.[0]?.fetches).toMatchObject([
+      { status: 200, response: JSON.stringify({ out: 6 }) },
+    ]);
+  });
+
+  it("lets the code catch it and come back later", async () => {
+    const id =
+      await draw(`try { await fetch("${API}now"); throw new Error("没开"); }
+  catch { return { wakeAt: now + 60_000 }; }`);
+    await send(id, await actor(), "add 10");
+    ahead = 2 * MINUTE + 5;
+    await alarm(id);
+    const [first, second] = await wakes(id);
+    expect(first).toMatchObject({ n: 1, tries: 0, failure: null });
+    expect(second).toMatchObject({
+      n: 2,
+      dueAt: (first?.ranAt ?? 0) + MINUTE,
+      ranAt: null,
+    });
+  });
+
+  it("pauses at once one that throws before asking anything, or asks off its list", async () => {
+    for (const wake of [
+      `throw new Error("算不出来");`,
+      `await fetch("https://api.example.com/other");`,
+    ]) {
+      const id = await draw(wake);
+      await send(id, await actor(), "add 10");
+      ahead = 2 * MINUTE + 5;
+      await alarm(id);
+      expect(await wakes(id)).toMatchObject([{ tries: 1, failure: "threw" }]);
+      expect((await code(id))?.pausedAt).not.toBeNull();
+      ahead = 0;
+    }
+    expect(outside).toHaveLength(0);
+  });
+
+  it("counts nothing when the gateway itself failed, or there is none", async () => {
+    const id = await draw(`return { state: "没联网" };`);
+    ahead = 2 * MINUTE + 5;
+    expect(await runWake(bindings, id)).toEqual({ kind: "retry" });
+    const ended = vi.fn();
+    expect(
+      await runWake(bindings, id, {
+        network: {
+          start: () => {
+            const session = new NetworkSession();
+            const begun = session.begin();
+            if ("index" in begun) session.fail(begun.index);
+            return session;
+          },
+          end: ended,
+          outbound: () => null as unknown as Fetcher,
+          waiting: () => 0,
+        },
+      }),
+    ).toEqual({ kind: "retry" });
+    expect(ended).toHaveBeenCalledTimes(1);
+    expect(await wakes(id)).toMatchObject([
+      { tries: 0, ranAt: null, failure: null },
+    ]);
   });
 });
 

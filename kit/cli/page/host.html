@@ -506,6 +506,29 @@
         build();
       }
 
+      /** hb.reserve(): asked as the site does; here everyone has enough 微通知. */
+      async function reserveAsked(seat, count) {
+        const not = (reason) => {
+          log(`${seat.who} 的网页请他预留到 ${count} 条微通知：网页拿到 ${reason}`);
+          return { reserved: false, reason };
+        };
+        if (seat.who === config.guest) return not("login");
+        if (seat.me?.pending == null) return not("not_joined");
+        if (seat.me.notices === null) return not("unavailable");
+        if (seat.pending || seat.el.querySelector(".dialog")) return not("busy");
+        const kept = seat.me.notices;
+        if (kept >= count) return { reserved: true, notices: kept };
+        const agreed = await dialog(seat, `预留 ${count - kept} 条微通知`,
+          `${kept ? `加上已预留的 ${kept} 条，一共 ${count} 条。` : ""}这个红包有新消息时私信你，每次用 1 条。（模拟器里每个人都有够用的；网站上不够的在这里去小程序增加）`,
+          [["取消", false], [`预留 ${count - kept} 条`, true, true]]);
+        if (!agreed) return not("notices");
+        const { notices } = await api("/api/reserve", { who: seat.who, count });
+        await refreshAll();
+        if (notices === null) return not("unavailable");
+        log(`${seat.who} 预留了微通知，一共 ${notices} 条`);
+        return { reserved: true, notices };
+      }
+
       /** 让这个网页知道你是谁、替你提交？ once per person here, as the site asks once per 红包. */
       async function allow(seat) {
         if (seat.allowed) return true;
@@ -549,6 +572,7 @@
           registered: false,
           pending: own?.pending ?? null,
           settled: settled !== null,
+          notices: own?.notices ?? null,
         };
         seat.myView = own?.myView ?? null;
         seat.ownParam = own?.param ?? null;
@@ -641,6 +665,10 @@
           reply({ value: { shared: true } });
           shareAsked(seat, text || null);
           return;
+        }
+        if (ask.type === "reserve") {
+          if (!Number.isInteger(ask.count) || ask.count < 1 || ask.count > 20) return;
+          return reply({ value: await reserveAsked(seat, ask.count) });
         }
         if (ask.type === "login") {
           if (who !== config.guest) return reply({ value: { signedIn: true } });

@@ -9,13 +9,13 @@ export const NETWORK_LIMITS = Object.freeze({
   entries: 3,
   /** Characters in one prefix. */
   entryCharacters: 200,
-  /** Requests in one judgment. */
+  /** Requests in one judgment, or one wake() (docs/judge-wake-design.md §1). */
   requests: 3,
   requestBytes: 16 * 1024,
   responseBytes: 64 * 1024,
   /** One request, from sending it to the end of its answer. */
   requestMs: 10_000,
-  /** A judgment with network, all of it, on the site. */
+  /** A judgment or wake() with network, all of it, on the site. */
   judgmentMs: 15_000,
 });
 
@@ -41,10 +41,8 @@ export function networkError(reason) {
 
 export const NETWORK_REASONS = Object.freeze({
   none: "这个红包没有联网（judge.js 没有导出 network）",
-  // docs/judge-wake-design.md §1: a judge that goes online too.
-  wake: "wake 不能联网，只有 judge 可以",
-  ended: "fetch 只能在 judge 运行时用（判定结束以后也不行）",
-  tooMany: `这次判定已经发了 ${NETWORK_LIMITS.requests} 个请求`,
+  ended: "fetch 只能在 judge、wake 运行时用（跑完以后也不行）",
+  tooMany: `这次已经发了 ${NETWORK_LIMITS.requests} 个请求`,
   method: `只能用 ${NETWORK_METHODS.join(" 和 ")}`,
   requestTooBig: `请求体超过 ${kb(NETWORK_LIMITS.requestBytes)}`,
   responseTooBig: `返回超过 ${kb(NETWORK_LIMITS.responseBytes)}`,

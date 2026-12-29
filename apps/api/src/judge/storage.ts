@@ -419,7 +419,10 @@ export async function sealSeedStatement(
   );
 }
 
-/** A judgment's requests and answers (联网, §9.4), as the gateway kept them. */
+/**
+ * The requests and answers of a judgment, or of a 定时更新 (its `rowId` is
+ * wakeFetches's), as the gateway kept them (联网, §9.4).
+ */
 export async function fetchesOf(
   env: ApiBindings,
   activityId: string,

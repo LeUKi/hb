@@ -2075,6 +2075,8 @@ export async function judge({ user }) {
         myView: null,
         // What the judge wrote as their player.param (liebian-design §1).
         param: null,
+        // No 定时更新 to come tells them anything.
+        notices: null,
         // The simulator counts the cooldown down (docs/kit-simulator-design.md).
         cooldownUntil: expect.any(Number),
       });
@@ -2089,6 +2091,7 @@ export async function judge({ user }) {
         settled: null,
         myView: null,
         param: null,
+        notices: null,
         cooldownUntil: null,
       });
       expect(lines).toContain(
@@ -2686,6 +2689,239 @@ export const judge = () => ({});`,
       expect((await ask("/api/wake", {})).error).toContain("红包暂停了");
     } finally {
       await broken.page.close();
+    }
+  }, 60_000);
+
+  /** Every 10 minutes asks its own server what came out; twice, then the end. */
+  const LEDGER = "https://api.example.com/ledger";
+  const ASKING = `export const network = [{ url: "${LEDGER}", token: true }];
+export const setup = (_params, { openedAt }) => ({
+  state: 1, view: { summary: "第 1 回合" }, wakeAt: openedAt + 600_000, notices: 1,
+});
+export const judge = () => ({});
+export async function wake({ state: round, players, now }) {
+  let won;
+  try {
+    won = (await (await fetch("${LEDGER}?round=" + round)).json()).won;
+  } catch (error) {
+    return { view: { summary: error.message }, wakeAt: now + 60_000 };
+  }
+  const others = players.filter(({ username }) => username === won).map(({ id }) => ({ id, add: 100 }));
+  return round === 2 ? { others, end: true } : { others, state: 2, wakeAt: now + 600_000 };
+}`;
+  const came = (round: number, won: string) => ({
+    url: `${LEDGER}?round=${round}`,
+    json: { won },
+  });
+  const down = (round: number) => ({
+    url: `${LEDGER}?round=${round}`,
+    error: "unreachable",
+  });
+
+  it("tests and simulates a wake() that goes online, from the answers written for it", async () => {
+    const step = (more: object, expected: object) => ({
+      wake: true,
+      ...more,
+      expect: expected,
+    });
+    const opened = {
+      setup: true,
+      steps: [{ who: "小明", input: "a", expect: {} }] as object[],
+    };
+    const dir = kit({
+      "judge.js": ASKING,
+      "tests.json": {
+        tests: [
+          {
+            name: "连不上再试",
+            ...opened,
+            steps: [
+              ...opened.steps,
+              step(
+                { fetch: [down(1)] },
+                { viewIncludes: { summary: "联网失败：连不上对方" }, state: 1 },
+              ),
+              step(
+                { fetch: [came(1, "小明")] },
+                { state: 2, people: { 小明: { pending: 100 } } },
+              ),
+            ],
+          },
+          {
+            name: "没写返回",
+            ...opened,
+            steps: [...opened.steps, step({}, { state: 2 })],
+          },
+          {
+            name: "多写了",
+            ...opened,
+            steps: [
+              ...opened.steps,
+              step({ fetch: [came(1, "小明"), came(2, "小明")] }, {}),
+            ],
+          },
+        ],
+      },
+      "simulate.json": {
+        hongbao: { openedAt: TEST_DEFAULTS.now },
+        submissions: [{ who: "小明", input: "a" }],
+        wakes: [
+          { fetch: [came(1, "小明")] },
+          { fetch: [down(2)] },
+          { fetch: [came(2, "小明")] },
+        ],
+      },
+    });
+    const tested = await run(testCommand, { dir });
+    expect(tested.lines[0]).toMatch(/^✓ 连不上再试/);
+    expect(tested.lines[1]).toBe(
+      `✗ 没写返回：第 2 步（定时更新）：state 和 expect.state 不一样；有请求没写返回：GET ${LEDGER}?round=1`,
+    );
+    expect(tested.lines[3]).toBe(
+      `✗ 多写了：第 2 步（定时更新）：写了的返回没用上：GET ${LEDGER}?round=2`,
+    );
+    expect(tested.exitCode).toBe(1);
+
+    // check is given the answers too, both runs of each.
+    const checked = await run(checkCommand, { dir });
+    expect(checked.lines).toContain("✗ 测试 1 / 3 通过");
+    expect(checked.lines.join("\n")).not.toContain("连不上再试");
+    expect(checked.unstable).toEqual([]);
+
+    const simulated = await run(simulateCommand, { dir });
+    const lines = simulated.lines.filter((line) =>
+      /定时更新 ·|公开：|小明/.test(line),
+    );
+    expect(lines).toEqual([
+      "  公开：第 1 回合",
+      '第 1 次  小明  "a"  金额没变',
+      "定时更新 · 第 1 次（2026-10-24 12:10）",
+      "  小明：+1.00 · 待结算 1.00",
+      "定时更新 · 第 2 次（2026-10-24 12:20）",
+      "  公开：联网失败：连不上对方",
+      "定时更新 · 第 3 次（2026-10-24 12:21）",
+      "  小明：+1.00 · 结算 2.00",
+    ]);
+    expect(simulated.exitCode).toBe(0);
+
+    // Not caught: online it is tried again before the 红包 is paused.
+    const thrown = await run(simulateCommand, {
+      dir: kit({
+        "judge.js": ASKING.replace(
+          "return { view",
+          "throw error;\n    return { view",
+        ),
+        "simulate.json": {
+          hongbao: { openedAt: TEST_DEFAULTS.now },
+          submissions: [{ who: "小明", input: "a" }],
+          wakes: [{ fetch: [down(1)] }],
+        },
+      }),
+    });
+    expect(thrown.lines).toContain(
+      "线上连过网的会再试 5 次，还不行就在这里暂停领取，后面的没跑",
+    );
+    expect(thrown.exitCode).toBe(1);
+
+    // Answers written wrong are said before anything runs.
+    for (const [wakes, problem] of [
+      [{}, "wakes 要是一个数组"],
+      [[{ who: "小明" }], "wakes 第 1 项：没有 who 这一项"],
+      [[{}, { fetch: [{}] }], "wakes 第 2 项：fetch 第 1 个"],
+    ] as const) {
+      const wrong = await run(simulateCommand, {
+        dir: kit({
+          "judge.js": ASKING,
+          "simulate.json": {
+            submissions: [{ who: "小明", input: "a" }],
+            wakes,
+          },
+        }),
+      });
+      expect(wrong.lines.join("\n")).toContain(problem);
+      expect(wrong.exitCode).toBe(1);
+    }
+  }, 60_000);
+
+  it("replays a wake() that went online with the answers the site got, and says where the requests differ", async () => {
+    const dir = kit({
+      "judge.js": ASKING,
+      "simulate.json": {
+        hongbao: { openedAt: TEST_DEFAULTS.now },
+        submissions: [{ who: "小明", input: "a" }],
+        wakes: [{ fetch: [came(1, "小明")] }, { fetch: [came(2, "小红")] }],
+      },
+    });
+    const { simulation } = await run(simulateCommand, { dir });
+    if (!simulation) throw new Error("No simulation");
+    const records = recordsOf(simulation, ASKING);
+    const asked = (round: number, won: string) => ({
+      method: "GET" as const,
+      url: `${LEDGER}?round=${round}`,
+      status: 200,
+      contentType: "application/json",
+      response: JSON.stringify({ won }),
+      ms: 5,
+    });
+    const [first, second] = records.wakes ?? [];
+    if (!first || !second) throw new Error("No wakes");
+    first.fetches = [asked(1, "小明")];
+    second.fetches = [asked(2, "小红")];
+    const replay = () =>
+      run(replayCommand, {
+        dir,
+        cwd: kit({ "judge-records-x.json": records }),
+        args: ["judge-records-x.json"],
+      });
+    expect((await replay()).lines.slice(-4)).toEqual([
+      "第 1 次判定 一致",
+      "第 1 次定时更新 一致",
+      "第 2 次定时更新 一致",
+      "1 次判定、2 次定时更新全部一致",
+    ]);
+    second.fetches = [asked(3, "小红")];
+    const differing = await replay();
+    expect(differing.lines).toContainEqual(
+      expect.stringContaining(
+        `第 2 次定时更新 不一致：第 1 个请求 记录是 GET ${LEDGER}?round=3，重放是 GET ${LEDGER}?round=2`,
+      ),
+    );
+    expect(differing.exitCode).toBe(1);
+  }, 60_000);
+
+  it("npm run page: hb.reserve() keeps as many in all as agreed to, only for whom a 定时更新 to come may tell", async () => {
+    const dir = kit({ "judge.js": GUESS, "simulate.json": SIMULATION });
+    cpSync(join(kitDir, "page"), join(dir, "page"), { recursive: true });
+    const page = await startPage({ root: dir, port: 0, print: () => {} });
+    const ask = async (path: string, body?: unknown) =>
+      (
+        await fetch(
+          `${page.hostUrl}${path}`,
+          body === undefined
+            ? {}
+            : { method: "POST", body: JSON.stringify(body) },
+        )
+      ).json();
+    const reserve = (count: unknown) =>
+      ask("/api/reserve", { who: "小红", count });
+    const notices = async () =>
+      (await ask(`/api/me?who=${encodeURIComponent("小红")}`)).notices;
+    try {
+      expect(await notices()).toBeNull();
+      expect(await reserve(5)).toEqual({ notices: null });
+      await ask("/api/submit", { who: "小红", input: "小" });
+      expect(await notices()).toBe(2);
+      expect(await reserve(5)).toEqual({ notices: 5 });
+      // In all, and never fewer.
+      expect(await reserve(3)).toEqual({ notices: 5 });
+      await ask("/api/wake", {});
+      expect(await notices()).toBe(4);
+      // The last one ends it: nothing more to be told.
+      await ask("/api/wake", {});
+      expect(await notices()).toBeNull();
+      expect(await reserve(5)).toEqual({ notices: null });
+    } finally {
+      await page.close();
     }
   }, 60_000);
 

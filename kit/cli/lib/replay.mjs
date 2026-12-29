@@ -487,19 +487,21 @@ export async function replayCommand({
       const more = index < given.length - 1;
       if ("wake" in one) {
         const { wake, input, settled } = one;
-        const answer = await sandbox.wake(input, {
-          seed: wakeSeed(hongbao.id, hongbao.seed, wake.n),
-          settled,
-        });
-        let found;
+        const answer = await sandbox.wake(
+          input,
+          { seed: wakeSeed(hongbao.id, hongbao.seed, wake.n), settled },
+          answersOf(wake),
+        );
+        const found = requestDifferences(wake.fetches, answer);
         if ("failure" in answer)
-          found = [`重放时${failureText(answer.failure, answer.detail)}`];
+          found.push(`重放时${failureText(answer.failure, answer.detail)}`);
         else {
           const reading = readWake(answer.answer);
-          found =
-            "error" in reading
+          found.push(
+            ...("error" in reading
               ? [`重放时返回不对：${reading.error.detail}`]
-              : wakeDifferences(wake.answer, reading);
+              : wakeDifferences(wake.answer, reading)),
+          );
         }
         if (!report(`第 ${wake.n} 次定时更新`, found, answer, more)) break;
         continue;

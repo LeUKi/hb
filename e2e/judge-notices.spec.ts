@@ -32,7 +32,9 @@ const path = `/🧧/${encodeActivityEmoji(id)}`;
 const title = "少数决";
 const said = "参加要先预留 2 条微通知，有新消息时私信你，每次用 1 条";
 const none = "没有预留微通知，有新消息时不会私信你";
-const one = "已预留 1 条，有新消息时私信你";
+const some = (count: number) =>
+  `已预留 ${count} 条，有新消息时私信你，每次用 1 条`;
+const one = some(1);
 const gameUrl = "https://game.example.com/play";
 /** Taken part: judged once, their 待结算 still open. */
 const joined = (): Partial<State> => ({
@@ -216,11 +218,17 @@ async function mockWakeHongbao(page: Page, given: Partial<State> = {}) {
     if (rest === "/judge-notices") {
       state.reads += 1;
       const { asked } = needs();
-      const setting = request.method() === "PUT" && !state.reserved;
-      if (setting && state.free) {
-        state.free -= 1;
-        state.reserved += 1;
+      // As many as asked for in all: all that are missing or none.
+      const wanted =
+        request.method() === "PUT"
+          ? (request.postDataJSON() as { reserved: number }).reserved
+          : 0;
+      const short = wanted - state.reserved;
+      if (short > 0 && short <= state.free) {
+        state.free -= short;
+        state.reserved += short;
       }
+      const missing = Math.max(0, wanted - state.reserved);
       await state.hold;
       return route.fulfill({
         json: {
@@ -235,10 +243,11 @@ async function mockWakeHongbao(page: Page, given: Partial<State> = {}) {
                   reserved: state.reserved,
                   free: state.free,
                   fit: state.free,
+                  more: state.free,
                 },
               }
             : {}),
-          ...(setting && !state.reserved ? { short: 1 } : {}),
+          ...(missing ? { short: missing - state.free } : {}),
         } satisfies JudgeNoticesView,
       });
     }
@@ -346,6 +355,8 @@ async function openGame(page: Page) {
     submit(input: string): Promise<unknown>;
     mine(): Promise<unknown>;
     view(): Promise<unknown>;
+    me(): Promise<unknown>;
+    reserve(count: number): Promise<unknown>;
   };
   return {
     submit: (input: string) =>
@@ -357,6 +368,13 @@ async function openGame(page: Page) {
       frame.evaluate(() => (window as unknown as { hb: Hb }).hb.mine()),
     view: () =>
       frame.evaluate(() => (window as unknown as { hb: Hb }).hb.view()),
+    me: () => frame.evaluate(() => (window as unknown as { hb: Hb }).hb.me()),
+    // As from a press in the page: Playwright's evaluate has one.
+    reserve: (count: number) =>
+      frame.evaluate(
+        (wanted) => (window as unknown as { hb: Hb }).hb.reserve(wanted),
+        count,
+      ),
   };
 }
 
@@ -502,11 +520,7 @@ test.describe("判定器微通知", () => {
     await expect(watch.getByRole("button")).toHaveText("正在预留…");
     go();
     await expect(watch).toContainText(one);
-    await expect(watch.getByRole("button")).toHaveCount(0);
-    // Set aside already as the page opens: nothing to say.
-    await openApp(page, path);
-    await expect(page.locator("[data-hb-part=standing]")).toBeVisible();
-    await expect(watch).toBeHidden();
+    await expect(watch.getByRole("button")).toHaveText("再加 1 条");
 
     state.reserved = 0;
     await openApp(page, path);
@@ -539,8 +553,7 @@ test.describe("判定器微通知", () => {
     };
     await openApp(page, path);
     const watch = page.locator("[data-hb-part=judge-watch]");
-    await expect(page.locator("[data-hb-part=standing]")).toBeVisible();
-    await expect(watch).toBeHidden();
+    await expect(watch).toContainText(one);
     // Its time came: the page has the next one before the message is sent.
     state.judge = {
       ...state.judge,
@@ -552,11 +565,12 @@ test.describe("判定器微通知", () => {
     const before = state.reads;
     await page.clock.fastForward(4_000);
     await expect.poll(() => state.reads).toBe(before + 1);
-    await expect(watch).toBeHidden();
+    await expect(watch).toContainText(one);
     state.reserved = 0;
     await page.clock.fastForward(12_000);
     await expect(watch).toContainText(none);
-    await expect(watch.getByRole("button")).toHaveText("预留 1 条");
+    // The clock is held, and with it the old words on their way out.
+    await expect(watch.getByRole("button")).toContainText("预留 1 条");
     // A few times, and no more until the next.
     await page.clock.fastForward(60_000);
     await page.clock.fastForward(80_000);
@@ -608,10 +622,10 @@ test.describe("判定器微通知", () => {
     await expect(watch.getByRole("button")).toHaveText("预留 1 条");
   });
 
-  test("只用键盘预留 1 条：焦点到说明那一行，读屏听得到；从小程序加完弹窗自己关掉也一样", async ({
+  test("只用键盘预留：焦点留在按钮上，能接着加，读屏听得到变成几条；从小程序加完弹窗自己关掉也一样", async ({
     page,
   }) => {
-    const state = await mockWakeHongbao(page, { ...joined(), free: 1 });
+    const state = await mockWakeHongbao(page, { ...joined(), free: 2 });
     await openApp(page, path);
     const watch = page.locator("[data-hb-part=judge-watch]");
     const line = watch.getByRole("status").filter({ hasText: /预留/ });
@@ -619,8 +633,13 @@ test.describe("判定器微通知", () => {
     await watch.getByRole("button", { name: "预留 1 条" }).focus();
     await page.keyboard.press("Enter");
     await expect(line).toHaveText(one);
-    await expect(line).toBeFocused();
+    const more = watch.getByRole("button", { name: "再加 1 条" });
+    await expect(more).toBeFocused();
+    await page.keyboard.press("Enter");
+    await expect(line).toHaveText(some(2));
+    await expect(more).toBeFocused();
 
+    state.free = 0;
     state.reserved = 0;
     await openApp(page, path);
     await watch.getByRole("button", { name: "预留 1 条" }).focus();
@@ -630,7 +649,112 @@ test.describe("判定器微通知", () => {
     state.reserved = 1;
     await expect(dialog).toBeHidden({ timeout: 10_000 });
     await expect(line).toHaveText(one);
-    await expect(line).toBeFocused();
+    await expect(more).toBeFocused();
+  });
+
+  test("想多留几条：一条条加，按下去时按钮说正在预留；够 20 条就不能再加；不够的去小程序，写一共要几条", async ({
+    page,
+  }) => {
+    const state = await mockWakeHongbao(page, {
+      ...joined(),
+      free: 1,
+      reserved: 18,
+    });
+    await openApp(page, path);
+    const watch = page.locator("[data-hb-part=judge-watch]");
+    await expect(watch).toContainText(some(18));
+    const more = watch.getByRole("button");
+    let go = () => {};
+    state.hold = new Promise((resolve) => {
+      go = resolve;
+    });
+    await more.click();
+    await expect(more).toHaveText("正在预留…");
+    await expect(more).toHaveAttribute("aria-disabled", "true");
+    go();
+    await expect(watch).toContainText(some(19));
+
+    await more.click();
+    const dialog = page.getByRole("dialog", { name: "还差 1 条微通知" });
+    await expect(
+      dialog.getByRole("link", { name: "打开小程序" }),
+    ).toHaveAttribute("href", /for=judge.*n%3D20|for%3Djudge.*n%3D20|n=20/);
+    state.free = 1;
+    await expect(dialog).toBeHidden({ timeout: 10_000 });
+    await expect(watch).toContainText("已预留 20 条，最多这么多");
+    await expect(more).toHaveAttribute("aria-disabled", "true");
+    const { reads } = state;
+    await more.click({ force: true });
+    await page.waitForTimeout(300);
+    expect(state.reads).toBe(reads);
+  });
+
+  test("附带网页要预留，还没参加过：不问，回 not_joined", async ({ page }) => {
+    const state = await mockWakeHongbao(page, { free: 3 });
+    const game = await openGame(page);
+    expect(await game.reserve(2)).toEqual({
+      reserved: false,
+      reason: "not_joined",
+    });
+    expect(await game.me()).toMatchObject({ notices: null });
+    await expect(page.getByRole("dialog", { name: /微通知/ })).toBeHidden();
+    expect(state.reserved).toBe(0);
+  });
+
+  test("附带网页要多留几条：够就弹窗点一次；关掉就是没预留；不够去小程序加，够了自己预留；hb.me() 看得到几条", async ({
+    page,
+  }) => {
+    const state = await mockWakeHongbao(page, { ...joined(), free: 3 });
+    const game = await openGame(page);
+    await expect
+      .poll(() => game.me())
+      .toMatchObject({ pending: "0.00", notices: 0 });
+    const dialog = page.getByRole("dialog", { name: "预留 2 条微通知" });
+    const closed = game.reserve(2);
+    await expect(dialog).toContainText(
+      "这个红包有新消息时私信你，每次用 1 条。",
+    );
+    await dialog.getByRole("button", { name: "取消" }).click();
+    expect(await closed).toEqual({ reserved: false, reason: "notices" });
+    expect(state.reserved).toBe(0);
+
+    await page.waitForTimeout(800);
+    const agreed = game.reserve(2);
+    await dialog.getByRole("button", { name: "预留 2 条" }).click();
+    expect(await agreed).toEqual({ reserved: true, notices: 2 });
+    await expect.poll(() => game.me()).toMatchObject({ notices: 2 });
+    // As many already: nothing is asked.
+    expect(await game.reserve(1)).toEqual({ reserved: true, notices: 2 });
+
+    // One 可用, two missing of five.
+    const filling = game.reserve(5);
+    const short = page.getByRole("dialog", { name: "还差 2 条微通知" });
+    await expect(short).toContainText("加上已预留的 2 条，一共 5 条。");
+    await expect(short).toContainText("加够以后，这里会自动预留。");
+    state.free = 3;
+    expect(await filling).toEqual({ reserved: true, notices: 5 });
+    await expect(short).toBeHidden();
+    await expect.poll(() => game.me()).toMatchObject({ notices: 5 });
+    expect(state.submissions).toHaveLength(0);
+  });
+
+  test("弹窗刚弹出来，窗口就变窄（旁边打开了网页）：弹窗照样到位，不停在半路", async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width: 1280, height: 860 });
+    await mockWakeHongbao(page, { free: 3 });
+    await openApp(page, path);
+    await submit(page, "左");
+    const dialog = page.getByRole("dialog", { name: "预留 2 条微通知" });
+    await dialog.waitFor({ state: "attached" });
+    await page.setViewportSize({ width: 390, height: 844 });
+    await expect(dialog).toHaveCSS("transform", "none");
+    await expect
+      .poll(async () => {
+        const box = await dialog.boundingBox();
+        return box && [box.x, box.width];
+      })
+      .toEqual([8, 374]);
   });
 
   test("判定器暂停了：不说第一次提交要预留，也不劝参加了的再预留", async ({

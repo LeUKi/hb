@@ -56,9 +56,9 @@ async function runAll(code, tests) {
     else slowest = Math.max(slowest ?? 0, Date.now() - started);
     return answer;
   };
-  const wake = async (input, options) => {
+  const wake = async (input, options, answers) => {
     const started = Date.now();
-    const answer = await sandbox.wake(input, options);
+    const answer = await sandbox.wake(input, options, answers);
     if (answer.failure === "timeout") timeouts += 1;
     else slowestWake = Math.max(slowestWake ?? 0, Date.now() - started);
     return answer;

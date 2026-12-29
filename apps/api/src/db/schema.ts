@@ -3053,6 +3053,8 @@ export const judgeWakes = sqliteTable(
     ends: integer("ends", { mode: "boolean" }).notNull().default(false),
     /** Its 微通知 are written (§4), or it had none to write. */
     notifiedAt: integer("notified_at"),
+    /** 联网 (§1): the requests it sent and what came back (encrypted JSON). */
+    fetchesCiphertext: text("fetches_ciphertext"),
   },
   (table) => [
     primaryKey({ columns: [table.activityId, table.n] }),

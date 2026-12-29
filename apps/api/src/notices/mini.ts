@@ -231,30 +231,35 @@ export async function setAside(
   return row ?? { reserved: 0, lasting: 0, free: 0, fit: 0 };
 }
 
-/** The same for a 判定器's next time, at `until`: `reserved` as keptForNext has it. */
+/**
+ * The same for a 判定器's times to come: `reserved` as keptForNext has it,
+ * `fit` those that last past the next one, `more` past `lasting`, as every one
+ * after the first has to.
+ */
 export async function setAsideForNext(
   env: ApiBindings,
   userId: string,
   label: string,
-  until: number,
+  { until, lasting }: { until: number; lasting: number },
   now = Date.now(),
 ) {
   const row = await env.DB.prepare(
-    `SELECT ${keptForNext("?4")} AS reserved, COUNT(*) AS free, COALESCE(SUM(p.expires_at>?4),0) AS fit
+    `SELECT ${keptForNext("?4")} AS reserved, COUNT(*) AS free, COALESCE(SUM(p.expires_at>?4),0) AS fit,
+       COALESCE(SUM(p.expires_at>?5),0) AS more
      FROM mini_permits p WHERE ${COUNTED} AND p.reserved_for='any'`,
   )
-    .bind(userId, now, label, until)
-    .first<{ reserved: number; free: number; fit: number }>();
-  return row ?? { reserved: 0, free: 0, fit: 0 };
+    .bind(userId, now, label, until, lasting)
+    .first<{ reserved: number; free: number; fit: number; more: number }>();
+  return row ?? { reserved: 0, free: 0, fit: 0, more: 0 };
 }
 
 /**
  * 预留: `count` of theirs set aside for this in all, the soonest to lapse
  * first (one the 社区 would not take, last), of those that last past `until`.
  * All that are missing or none: one statement counts and takes, so two at
- * once never take one twice. `next`: only those there at a 判定器's next
- * time, `until`, count as set aside (keptForNext). `rather`: those that last
- * past this, the 红包's next time, before those that do not.
+ * once never take one twice. `rather`: those that last past this, the 红包's
+ * next time, before those that do not. `next`: only those there at that time
+ * count as set aside (keptForNext).
  */
 export const reservePermits = (
   env: ApiBindings,
@@ -267,7 +272,7 @@ export const reservePermits = (
 ) =>
   env.DB.prepare(
     `WITH counted AS (SELECT p.id, p.reserved_for, p.expires_at, p.last_code FROM mini_permits p WHERE ${COUNTED}),
-      need AS (SELECT MAX(0,?4-${next ? keptForNext("?5") : "(SELECT COUNT(*) FROM counted WHERE reserved_for=?3)"}) AS n),
+      need AS (SELECT MAX(0,?4-${next ? keptForNext("?6") : "(SELECT COUNT(*) FROM counted WHERE reserved_for=?3)"}) AS n),
       fit AS (SELECT id, ROW_NUMBER() OVER (ORDER BY expires_at<=?6, NOT ${SOUND}, expires_at, id) AS turn
         FROM counted WHERE reserved_for='any' AND expires_at>?5)
      UPDATE mini_permits SET reserved_for=?3, notice_id=NULL, updated_at=?2

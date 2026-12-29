@@ -18,11 +18,11 @@ import {
 import { LEDGER_PROTOCOL, readVerdict, readWake } from "./verdict.mjs";
 
 /**
- * What a judgment's requests got (协议第 9 节), as a test writes its answers
+ * What a judgment's requests, or a wake()'s, got (协议第 9 节), as a test writes its answers
  * (`fetch`): so a replay answers them as the site's gateway did.
  */
-export function answersOf(judgment) {
-  return (judgment.fetches ?? []).map((asked) =>
+export function answersOf(ran) {
+  return (ran.fetches ?? []).map((asked) =>
     asked.error
       ? { url: asked.url, method: asked.method, error: asked.error }
       : {

@@ -123,6 +123,17 @@ async function ask(runtime, body, waitMs = TIMEOUT_MS) {
   }
 }
 
+/**
+ * What an answer says beside itself: its console output, and what the code
+ * asked of the network, when there is something to say.
+ */
+const saidBy = (body) => ({
+  ...(body.logs?.length ? { logs: body.logs } : {}),
+  ...(body.requests?.length || body.unused?.length
+    ? { requests: body.requests ?? [], unused: body.unused ?? [] }
+    : {}),
+});
+
 const described = (answer) =>
   answer && answer !== LATE && typeof answer.host !== "string" ? answer : null;
 
@@ -266,12 +277,16 @@ export async function openSandbox(
     await first.dispose().catch(() => {});
   }
   // Written answers come back at once: waiting buys no time, as on the
-  // site, where the clock stops while a request is out. Going out, the
-  // judgment has the site's 5 seconds in all.
-  const waitMs =
+  // site, where the clock stops while a request is out. Going out, a
+  // judgment or a wake() has the site's 15 seconds in all.
+  const waitFor = (ms) =>
+    live && addresses ? Math.max(ms, NETWORK_LIMITS.judgmentMs) : ms;
+  const waitMs = waitFor(TIMEOUT_MS);
+  /** The network of a run with these params, its requests given `answers`. */
+  const networkFor = (values, answers) =>
     live && addresses
-      ? Math.max(TIMEOUT_MS, NETWORK_LIMITS.judgmentMs)
-      : TIMEOUT_MS;
+      ? { list: addresses, mode: "live" }
+      : { list: resolveNetwork(list, values), mode: "mock", answers };
 
   // A judgment that will not end keeps workerd busy: start a new one.
   const restart = async () => {
@@ -296,14 +311,7 @@ export async function openSandbox(
           submission,
           seeds,
           capture: true,
-          network:
-            live && addresses
-              ? { list: addresses, mode: "live" }
-              : {
-                  list: resolveNetwork(list, submission.params),
-                  mode: "mock",
-                  answers,
-                },
+          network: networkFor(submission.params, answers),
         }),
         waitMs,
       );
@@ -315,20 +323,14 @@ export async function openSandbox(
         };
       }
       if (typeof body.host === "string") return failureOf(body.host);
-      const logs = body.logs?.length ? { logs: body.logs } : {};
-      // What the code asked of the network, when there is something to say.
-      const asked =
-        body.requests?.length || body.unused?.length
-          ? { requests: body.requests ?? [], unused: body.unused ?? [] }
-          : {};
+      const said = saidBy(body);
       if (body.error)
         return {
           failure: body.error.kind,
           detail: body.error.detail,
-          ...logs,
-          ...asked,
+          ...said,
         };
-      return { verdict: body.verdict, ...logs, ...asked };
+      return { verdict: body.verdict, ...said };
     } catch (error) {
       // workerd itself went away: start it again for the next judgment.
       await restart();
@@ -425,9 +427,10 @@ export async function openSandbox(
 
   /**
    * setup() or wake() (`name`) once, with no one submitting: `{ answer,
-   * logs? }` or `{ failure, detail, logs? }`.
+   * logs? }` or `{ failure, detail, logs? }`; what a wake() asked of its
+   * `network` with it, as run() says it.
    */
-  async function askAlone(name, asked, waitMs) {
+  async function askAlone(name, asked, waitMs, network) {
     if (hung)
       return {
         failure: "timeout",
@@ -436,7 +439,7 @@ export async function openSandbox(
     try {
       const body = await ask(
         runtime,
-        JSON.stringify({ [name]: asked, capture: true }),
+        JSON.stringify({ [name]: asked, capture: true, network }),
         waitMs,
       );
       if (body === LATE) {
@@ -447,10 +450,10 @@ export async function openSandbox(
         };
       }
       if (typeof body.host === "string") return failureOf(body.host);
-      const logs = body.logs?.length ? { logs: body.logs } : {};
+      const said = saidBy(body);
       if (body.error)
-        return { failure: body.error.kind, detail: body.error.detail, ...logs };
-      return { answer: body.answer ?? null, ...logs };
+        return { failure: body.error.kind, detail: body.error.detail, ...said };
+      return { answer: body.answer ?? null, ...said };
     } catch (error) {
       await restart();
       return {
@@ -483,10 +486,16 @@ export async function openSandbox(
   /**
    * wake(input, tools) once (docs/judge-wake-design.md §1), `settled` people
    * paid by then, its randomness drawn from `seed`: `{ answer, logs? }`, as
-   * wakeNext and runTest take it, or `{ failure, detail, logs? }`.
+   * wakeNext and runTest take it, or `{ failure, detail, logs? }`. Its
+   * fetch() gets `answers`, or with `live` goes out, as run()'s.
    */
-  const wake = (input, { seed, settled }) =>
-    askAlone("wake", { input, settled, seed }, WAKE_TIMEOUT_MS);
+  const wake = (input, { seed, settled }, answers = []) =>
+    askAlone(
+      "wake",
+      { input, settled, seed },
+      waitFor(WAKE_TIMEOUT_MS),
+      networkFor(input.params, answers),
+    );
 
   return {
     run,

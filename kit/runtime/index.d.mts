@@ -660,13 +660,19 @@ export type RunSandbox = (
 ) => Promise<SandboxAnswer>;
 export type Seeds = { submission: string; user: string };
 /** What the sandbox answered for one wake(). */
-export type WakeSandboxAnswer =
+export type WakeSandboxAnswer = (
   | { answer: unknown; logs?: string[] }
-  | { failure: SandboxFailureKind; detail: string; logs?: string[] };
-/** The sandbox: one wake(), `settled` people paid by then. */
+  | { failure: SandboxFailureKind; detail: string; logs?: string[] }
+) &
+  AskedNetwork;
+/**
+ * The sandbox: one wake(), `settled` people paid by then, its requests
+ * answered from `answers`.
+ */
 export type RunWake = (
   input: WakeInput,
   options: { seed: string; settled: number },
+  answers?: readonly FetchAnswer[],
 ) => Promise<WakeSandboxAnswer>;
 /** What the code answered, and what was paid. */
 export type TestActual = {
@@ -981,7 +987,9 @@ export function advanceWake(
 /** The wake() waiting, run at `at`, when it is due unless told. */
 export function wakeNext(
   scenario: Scenario,
-  next: { at?: number; title?: string } | undefined,
+  next:
+    | { at?: number; title?: string; fetch?: readonly FetchAnswer[] }
+    | undefined,
   run: RunWake,
 ): Promise<
   | { refused: "ended" | "none" | "early" }
@@ -1063,5 +1071,7 @@ export function givenOf(records: JudgeRecords): (
     }
 )[];
 export function answersOf(
-  judgment: JudgeRecords["judgments"][number],
+  ran:
+    | JudgeRecords["judgments"][number]
+    | NonNullable<JudgeRecords["wakes"]>[number],
 ): FetchAnswer[];

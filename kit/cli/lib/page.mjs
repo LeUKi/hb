@@ -73,6 +73,7 @@ import {
   standing,
   WAKES,
   WAKES_STOPPED,
+  wakeStops,
 } from "./simulate.mjs";
 import { readSimulation } from "./simulation.mjs";
 import {
@@ -384,9 +385,10 @@ async function openGame({ sandbox, plan, params, hostUrl, cooldown, print }) {
   };
   /** One wake(), at its time: its lines, 我的记录 of those it moved or spoke to. */
   const wakeNow = async () => {
-    const { dueAt } = scenario.wake;
+    const { n, dueAt } = scenario.wake;
     const before = standing(scenario);
-    const ran = await wakeNext(scenario, {}, sandbox.wake);
+    const fetch = plan.wakeFetch?.(n);
+    const ran = await wakeNext(scenario, { fetch }, sandbox.wake);
     const lines = [];
     const how = { at: dueAt, scenario, notices, before };
     const ok = printWake((line) => lines.push(line), ran, how);
@@ -410,7 +412,7 @@ async function openGame({ sandbox, plan, params, hostUrl, cooldown, print }) {
       if (!ran.reading.view.keep) game.viewAt = dueAt;
     } else {
       game.paused = true;
-      lines.push("线上红包会在这里暂停领取：重新开始再试");
+      lines.push(`${wakeStops(ran, sandbox)}：重新开始再试`);
     }
     tell(ran.n, lines.join("\n"));
   };
@@ -596,6 +598,23 @@ async function openGame({ sandbox, plan, params, hostUrl, cooldown, print }) {
     return last?.wake ? (last.reply ?? null) : null;
   };
 
+  /** Whether a 定时更新 to come may tell this person anything (hb.me().notices). */
+  const hears = (person) =>
+    !ended() &&
+    !game.paused &&
+    person.settled === null &&
+    scenario.wake !== null &&
+    notices.hears(person.user.id, scenario.notices);
+
+  /** hb.reserve(), once agreed to: here everyone has enough. */
+  game.reserve = (who, count) => {
+    const person = [...scenario.people.values()].find(
+      (item) => item.user.username === who,
+    );
+    if (!person || !hears(person)) return null;
+    return notices.reserve(person.user.id, count);
+  };
+
   /**
    * hb.me()'s part of protocol 5 and hb.myView(): this person's 待结算,
    * whether they were settled and with what, and what only they see.
@@ -617,15 +636,15 @@ async function openGame({ sandbox, plan, params, hostUrl, cooldown, print }) {
         settled: null,
         myView: null,
         param: null,
+        notices: null,
         cooldownUntil,
       };
-    const left = notices.left(person.user.id);
     const said = saidTo(who);
     return {
       cooldownUntil,
       ...(said ? { said } : {}),
-      /** 微通知 they set aside for this 红包 and have left, when any. */
-      ...(left > 0 ? { notices: left } : {}),
+      /** 微通知 they have set aside for this 红包; null when none is to come. */
+      notices: hears(person) ? notices.left(person.user.id) : null,
       // What the judge wrote as their player.param: 分享 carries it.
       param: person.param ?? null,
       pending: yuan(person.pending),
@@ -841,6 +860,12 @@ export async function startPage({
           ...identity,
           expiresAt: iso(Date.parse(identity.expiresAt) + game.offset()),
         });
+      }
+      if (request.method === "POST" && url.pathname === "/api/reserve") {
+        const { who, count } = await bodyOf(request);
+        const kept = Number.isInteger(count) ? game.reserve(who, count) : null;
+        if (kept !== null) print(`${who} 预留微通知，一共 ${kept} 条`);
+        return json(response, { notices: kept });
       }
       if (request.method === "POST" && url.pathname === "/api/raise") {
         const { who, amount } = await bodyOf(request);

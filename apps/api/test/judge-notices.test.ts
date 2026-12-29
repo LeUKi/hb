@@ -1175,7 +1175,7 @@ describe("someone judged here with none left set aside", () => {
     await next(id, 1, 48);
     const none = {
       judgeNotices: null,
-      next: { reserved: 0, free: 0, fit: 0 },
+      next: { reserved: 0, free: 0, fit: 0, more: 0 },
     };
     expect(await view(id, person)).toEqual(none);
     expect(await put(id, person, { reserved: 1 })).toEqual({
@@ -1186,19 +1186,20 @@ describe("someone judged here with none left set aside", () => {
     await fill(person.id, "any", 1, { days: 1.05 });
     expect((await put(id, person, { reserved: 1 })).body).toEqual({
       judgeNotices: null,
-      next: { reserved: 0, free: 1, fit: 0 },
+      next: { reserved: 0, free: 1, fit: 0, more: 0 },
       short: 1,
     });
     // Less than 7 days left is enough: only that time is to come.
     await fill(person.id, "any", 2, { days: 3 });
     expect((await put(id, person, { reserved: 1 })).body).toEqual({
       judgeNotices: null,
-      next: { reserved: 1, free: 2, fit: 1 },
+      next: { reserved: 1, free: 2, fit: 1, more: 0 },
     });
     // Pressed twice, one all the same.
     await put(id, person, { reserved: 1 });
     expect(await kept(person.id)).toEqual({ any: 2, [`judge:${id}`]: 1 });
-    expect((await put(id, person, { reserved: 2 })).status).toBe(400);
+    for (const reserved of [0, 1.5, 21])
+      expect((await put(id, person, { reserved })).status).toBe(400);
     // Whoever has not submitted is asked for all of them, then.
     expect(await view(id, stranger)).toMatchObject({
       judgeNotices: { need: 2, usable: 0, missing: 2 },
@@ -1225,6 +1226,76 @@ describe("someone judged here with none left set aside", () => {
     expect(await view(id, told)).toEqual({ judgeNotices: null });
   });
 
+  it("sets aside as many in all as they want, those that last, all that are missing or none", async () => {
+    const id = await open(2, {
+      deadline: { mode: "duration", value: 25, unit: "days" },
+    });
+    const label = `judge:${id}`;
+    const person = await actor();
+    await joined(id, [person]);
+    await next(id, 1, 48);
+    // One for the next time may lapse soon after it: not so the ones after.
+    await fill(person.id, "any", 1, { days: 3 });
+    await fill(person.id, "any", 1, { days: 20 });
+    const before = {
+      judgeNotices: null,
+      next: { reserved: 0, free: 2, fit: 2, more: 1 },
+    };
+    expect(await view(id, person)).toEqual(before);
+    expect((await put(id, person, { reserved: 3 })).body).toEqual({
+      ...before,
+      short: 2,
+    });
+    expect(await kept(person.id)).toEqual({ any: 2 });
+    const page = (n: number) =>
+      addPage(person, `for=judge&id=${id}&n=${n}`) as Promise<{
+        missing: number;
+      }>;
+    expect((await page(3)).missing).toBe(2);
+    expect((await page(1)).missing).toBe(0);
+    // The first is for the next time alone, and takes the sooner to lapse.
+    await put(id, person, { reserved: 1 });
+    await fill(person.id, "any", 1, { days: 20 });
+    expect((await page(3)).missing).toBe(0);
+    // Pressed twice at once: three in all.
+    await Promise.all([
+      put(id, person, { reserved: 3 }),
+      put(id, person, { reserved: 3 }),
+    ]);
+    expect(await kept(person.id)).toEqual({ [label]: 3 });
+    expect(await page(3)).toMatchObject({
+      status: "已预留 3 条",
+      missing: 0,
+      enough: "预留好了，有新消息时会私信你。",
+    });
+    // Fewer than there are changes nothing.
+    expect((await put(id, person, { reserved: 1 })).body.next).toMatchObject({
+      reserved: 3,
+    });
+    expect(await kept(person.id)).toEqual({ [label]: 3 });
+  });
+
+  it("takes those that last to the end where the 红包 is over within a week", async () => {
+    const id = await open(2, {
+      deadline: { mode: "duration", value: 2, unit: "days" },
+    });
+    const person = await actor();
+    await joined(id, [person]);
+    await next(id, 1, 5);
+    await fill(person.id, "any", 1, { days: 1.5 });
+    await fill(person.id, "any", 2, { days: 3 });
+    expect((await view(id, person)).next).toEqual({
+      reserved: 0,
+      free: 3,
+      fit: 3,
+      more: 2,
+    });
+    expect((await put(id, person, { reserved: 2 })).body.next).toMatchObject({
+      reserved: 2,
+      free: 1,
+    });
+  });
+
   it("does not count one that lapses before the next time, and sets aside one that lasts", async () => {
     const id = await open(2, {
       deadline: { mode: "duration", value: 25, unit: "days" },
@@ -1239,11 +1310,12 @@ describe("someone judged here with none left set aside", () => {
       reserved: 0,
       free: 1,
       fit: 1,
+      more: 1,
     });
     expect(await addPage(person, `for=judge&id=${id}`)).toMatchObject({
       status: "可用 1 条",
       missing: 0,
-      enough: "够了，回红包页点“预留 1 条”。",
+      enough: "够了，回红包页就能预留。",
     });
     // Pressed twice at once: one more all the same.
     const [first] = await Promise.all([
@@ -1252,7 +1324,7 @@ describe("someone judged here with none left set aside", () => {
     ]);
     expect(first.body).toEqual({
       judgeNotices: null,
-      next: { reserved: 1, free: 0, fit: 0 },
+      next: { reserved: 1, free: 0, fit: 0, more: 0 },
     });
     expect(await kept(person.id)).toEqual({ [label]: 2 });
     expect(await addPage(person, `for=judge&id=${id}`)).toMatchObject({
@@ -1285,6 +1357,7 @@ describe("someone judged here with none left set aside", () => {
       reserved: 0,
       free: 0,
       fit: 0,
+      more: 0,
     });
     expect(await addPage(person, `for=judge&id=${near}`)).toMatchObject({
       missing: 1,
@@ -1326,6 +1399,7 @@ describe("someone judged here with none left set aside", () => {
       reserved: 1,
       free: 1,
       fit: 0,
+      more: 0,
     });
   });
 
@@ -1404,7 +1478,7 @@ describe("someone judged here with none left set aside", () => {
     await fill(person.id, label, 1);
     await wake(id, 1, [{ to: person, message: "天黑了" }]);
     await next(id, 2);
-    const used = { reserved: 0, free: 0, fit: 0 };
+    const used = { reserved: 0, free: 0, fit: 0, more: 0 };
     // Its time has come and the pages read again: nothing written yet.
     expect((await view(id, person)).next).toEqual(used);
     await sendWakeNotices(bindings, id, 1);
@@ -1418,7 +1492,7 @@ describe("someone judged here with none left set aside", () => {
       short: 1,
     });
     await fill(person.id, "any", 2);
-    const one = { reserved: 1, free: 1, fit: 1 };
+    const one = { reserved: 1, free: 1, fit: 1, more: 1 };
     for (const _ of [1, 2])
       expect((await put(id, person, { reserved: 1 })).body.next).toEqual(one);
     expect(await kept(person.id)).toEqual({ any: 1, [label]: 2 });
@@ -1440,7 +1514,7 @@ describe("someone judged here with none left set aside", () => {
     await wake(id, 1, [{ to: person, message: "天黑了" }]);
     await next(id, 2, 240);
     await sendWakeNotices(bindings, id, 1);
-    const one = { reserved: 1, free: 0, fit: 0 };
+    const one = { reserved: 1, free: 0, fit: 0, more: 0 };
     expect((await view(id, person)).next).toEqual(one);
     const [row] = await rowsOf(id);
     await run(row?.id ?? "");
@@ -1495,7 +1569,7 @@ describe("someone judged here with none left set aside", () => {
     await fill(person.id, "any", 1);
     expect(
       JSON.stringify(await addPage(person, `for=judge&id=${id}`)),
-    ).toContain("够了，回红包页点“预留 1 条”。");
+    ).toContain("够了，回红包页就能预留。");
     await fill(person.id, `judge:${id}`, 1);
     expect(
       JSON.stringify(await addPage(person, `for=judge&id=${id}`)),

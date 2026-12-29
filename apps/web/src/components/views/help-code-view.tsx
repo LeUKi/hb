@@ -82,15 +82,15 @@ ${approachLines}
 - 钱怎么算：先加减这次提交的人，再按顺序加减 others 里的人，然后结算说了要结算的人。待结算扣到 0 为止（结算前一分钱都不发）；加的不超过 hongbao.unclaimed，超出的部分加不上；扣掉的钱回到奖池。结算每人只有一次，金额是他那时的待结算，是 0 就不发，他也不能再提交。hongbao.unclaimed 变成 0 的那一刻红包马上结束；红包结束时（奖池占满、到截止时间、代码 end、发红包的人提前结束），还没结算的人由红包站一起结算，然后未发放的部分照提前结束的规则退回。玩的人只看得到自己的待结算，名单只列已经结算的人；想要比分榜，用公开数据和动态自己做。
 - 结算过的人和领取范围以外的人走不到代码（红包作者自己也能玩，结算时不付款，钱留在奖池）。平台不限提交次数，要限次数就按 user.attempts 自己拒绝，并在 message 里说清楚；规则里该结束的时候（机会用完、牌打完）写 settle: true。平台的尝试间隔代码改不了，代码可以更严（在 player.state 里记上次的时间）。轮到某人却不动，等下一个人提交时，代码按 now 判断超时、替他处理；要到了时间自己跑，用下面的 wake。
 - 开放时的样子（可选）：导出 setup(params, hongbao, tools)，开放时跑一次，返回 { state, view }，是最开始的共用 state 和公开数据；hongbao 是 { title, total, count, minEach, openedAt, endsAt }（count、minEach 是上面的兼容值）。里面的 Math.random() 来自开放时封存的种子，结束后能核对；出错红包就开放不了。
-- 定时更新（wake，可选，分回合、到时间一起揭晓的玩法）：导出 wake({ state, params, now, hongbao, players }, tools)，到了定好的时间网站跑一次，没有人提交也跑。时间由 setup 或上一次 wake 返回的 wakeAt（毫秒）定，不写就没有下一次；最早 1 分钟后，最晚截止前 1 分钟。players 是判定过、还没结算的人，每人 { id, username, pending, state }，state 是他的 player.state。返回 { state, view, others, wakeAt, notices, reveal, end }，都可以不写；others 每项 { id, add, message, notify, last }，只能写 players 里的人，最多 ${LIMITS.wakeOthers} 项，message 最多 ${LIMITS.wakeMessageCharacters} 个字。CPU 最多 200 毫秒，不能联网；改不了各人的 player.state、player.view，也不能只给一个人结算，要结束就写 end。抛错、返回不对，红包马上暂停领取，恢复不了，所以每种情况都写测试。
-- 微通知：wake 的 others 里写 notify: true，就把 message 用社区私信发给他，用掉他给这个红包预留的 1 条；以后不再通知他了（比如他出局了）就写 last: true，他没用上的会恢复可用。setup、wake 返回的 notices（0–${LIMITS.notices}）是新来的人要先预留几条，条数不够的人参加不了：还会通知他几次就写几条，不能再加入了写 0。私信前面有“@红包作者 的红包：”，整条最多 200 个字，多的从后面截掉，message 留在 170 个字左右；下面网站会另起一行写上红包的网址，不用自己写。先写他怎么样了（“你选对了，得小奖 0.50。”），再写几点以前要做什么（“第 2 回合 10月25日 21:00 前选：……”），最后写这回合的结果。
+- 定时更新（wake，可选，分回合、到时间一起揭晓的玩法）：导出 wake({ state, params, now, hongbao, players }, tools)，到了定好的时间网站跑一次，没有人提交也跑。时间由 setup 或上一次 wake 返回的 wakeAt（毫秒）定，不写就没有下一次；最早 1 分钟后，最晚截止前 1 分钟。players 是判定过、还没结算的人，每人 { id, username, pending, state }，state 是他的 player.state。返回 { state, view, others, wakeAt, notices, reveal, end }，都可以不写；others 每项 { id, add, message, notify, last }，只能写 players 里的人，最多 ${LIMITS.wakeOthers} 项，message 最多 ${LIMITS.wakeMessageCharacters} 个字。CPU 最多 200 毫秒；改不了各人的 player.state、player.view，也不能只给一个人结算，要结束就写 end。抛错、返回不对，红包马上暂停领取，恢复不了，所以每种情况都写测试。导出了 network 的，wake 里也能 fetch（比如到点去自己的后端取总账），限制同 judge；失败要接住，回 { wakeAt: now + 60_000 } 过一会儿再来，没接住的只再试 5 次就暂停；重试会把请求再发一遍，对方要能重复收；取结果的那一次离截止留 3 小时以上。
+- 微通知：wake 的 others 里写 notify: true，就把 message 用社区私信发给他，用掉他给这个红包预留的 1 条；以后不再通知他了（比如他出局了）就写 last: true，他没用上的会恢复可用。setup、wake 返回的 notices（0–${LIMITS.notices}）是新来的人要先预留几条，条数不够的人参加不了：还会通知他几次就写几条，不能再加入了写 0。回合很多的只要最要紧的几条，别的让他自己挑：网页列出场次让他勾，先 await hb.reserve(一共几条)，回了 reserved: true 再 hb.submit 交给判定器记进 player.state，wake 只给勾了的人写 notify。私信前面有“@红包作者 的红包：”，整条最多 200 个字，多的从后面截掉，message 留在 170 个字左右；下面网站会另起一行写上红包的网址，不用自己写。先写他怎么样了（“你选对了，得小奖 0.50。”），再写几点以前要做什么（“第 2 回合 10月25日 21:00 前选：……”），最后写这回合的结果。
 - 先公开前几行（reveal）：setup、wake 返回 reveal: { rounds: 2 }，revealAtEnd 的表格或列表 rounds 现在就公开前 2 行，只能越来越多。每回合的题目（text 列）、背景故事（textarea 列）、揭晓时间（time 列）写在一张表里，一回合一行，别抄进 view；附带网页从 hb.ready() 的 hongbao.params.rounds 读，只有前几行时 hongbao.partialParams 里有它的 key。
 - 结束前保密（meta.sealed）：meta 里写 sealed: true，红包结束以前，红包站不给红包作者看大家提交了什么；这时不能联网，meta.page 要写死网址，谁选了什么也别写进 view 和 announce。
 - 怎么拼成一局分回合、能跨天的玩法（照开发包的 examples/minority 改，细节在 AGENTS.md 的“回合制、能跨天的玩法”）：揭晓就是下一回合的开始，只有一个时间；没揭晓的选择只放他的 player.state，连同是第几回合，view 里只写他选了没有；两次揭晓至少隔 10 分钟（几百条私信要发好几分钟），最后一次到截止留 1 小时，一局最好 7 天以内，用 check 拦住；now 比定的晚很多就先给大家补几分钟再揭晓，下一次不早于 now 加 10 分钟；平分向下取整，零头归最终奖；一样多、没人来、一起出局都要想好；view.data 最大 16 KB，一个人写成一小段文字，名字和头像让网页用 hb.people() 拿，最多收 500 人。网页想更热闹，可以连自己的后端（一个 Cloudflare Worker，每个红包一个 Durable Object），但没揭晓的选择绝不发给它，输赢和钱只认判定器。
 - 每次判定可能在不同的沙箱里，不要靠全局变量记东西；要记的放进 state。
 - 能用：Web 标准（完整的 crypto、Intl、TextEncoder、URL、atob、btoa 等）。Node 模块只能在文件开头静态 import，必须带 node: 前缀：${MODULES.join("、")}。
 - 不能用：别的 Node 模块、npm 包、import 别的文件、动态 import()、require、caches。console 的输出线上丢弃。
-- 联网（可选）：judge.js 导出 network，列出能请求的地址前缀，最多 3 个，比如 export const network = ["https://api.example.com/hongbao/"]；写法是 https:// 加完整域名和路径，不带端口、? 和 #，不能是 IP、linux.do 和本站；也能写 { param: "server" }，是发红包的人在地址参数 server 填的地址，开放时定下；自己的后端写成 { url: "https://…", token: true }。发给 { param } 和 token: true 的地址的请求带红包站签的 X-Hb-Token（JWT，ES256，1 分钟：iss ${origin}/judge、aud 对方的来源、hongbao、sender、judge、judgeVersion），对方验它就知道请求来自哪个红包；写成字符串的地址不带。不导出就不联网，fetch 会失败。判定里直接用 fetch()：每次判定最多 3 个请求，只许 GET 和 POST，请求体最大 16 KB，单个请求 10 秒，返回最大 64 KB，不跟随跳转；等请求的时间不算进 50 毫秒，整次判定最多 15 秒；不行时 fetch() 抛 TypeError（“联网失败：…”），可以接住。领的人可以绕过本站直接请求你的接口，要防就让接口只认 X-Hb-Token（别把令牌写在代码里：红包结束后代码公开）。红包结束后，领的人能看到自己那几次判定的返回内容。
+- 联网（可选）：judge.js 导出 network，列出能请求的地址前缀，最多 3 个，比如 export const network = ["https://api.example.com/hongbao/"]；写法是 https:// 加完整域名和路径，不带端口、? 和 #，不能是 IP、linux.do 和本站；也能写 { param: "server" }，是发红包的人在地址参数 server 填的地址，开放时定下；自己的后端写成 { url: "https://…", token: true }。发给 { param } 和 token: true 的地址的请求带红包站签的 X-Hb-Token（JWT，ES256，1 分钟：iss ${origin}/judge、aud 对方的来源、hongbao、sender、judge、judgeVersion），对方验它就知道请求来自哪个红包；写成字符串的地址不带。不导出就不联网，fetch 会失败。judge 和 wake 里直接用 fetch()：每次最多 3 个请求，只许 GET 和 POST，请求体最大 16 KB，单个请求 10 秒，返回最大 64 KB，不跟随跳转；等请求的时间不算进 50 毫秒，整次判定最多 15 秒；不行时 fetch() 抛 TypeError（“联网失败：…”），可以接住。领的人可以绕过本站直接请求你的接口，要防就让接口只认 X-Hb-Token（别把令牌写在代码里：红包结束后代码公开）。红包结束后，领的人能看到自己那几次判定的返回内容。
 - 参数（可选）：会变的东西（答案、范围、次数、几个人能领、题目）写成参数，发红包的人在网站上填，判定时在 submission.params 里。export const params = [ … ]，最多 20 项，每项 { key（字母、数字、下划线）, label（最多 20 个字）, hint（最多 60 个字）, guide（https 链接，表单上显示“怎么填 ↗”）, type, default, required（默认 true）, revealAtEnd（默认 false） } 加上类型自己的限制。type：text（单行，minLength、maxLength ≤ 200）、textarea（多行，maxLength ≤ 2000）、integer（min、max、step）、money（整数分，min ≥ 1、max）、time（日期和时间，毫秒整数，精确到分钟，2000–2100 年，表单上按设备的时区选；不能写 default、min、max，先后、早晚写在 check 里）、switch、choice（options：2–20 个 { value, label, hint, set }；选项联动：set 是选了这一项时把别的参数改成的值，比如 { bombs: 3, max: 50 }，hint 是选了这一项时的说明）、list（一行一个，minItems、maxItems ≤ 100、maxLength）、table（columns：1–8 列 { key, label, type: text | textarea | integer | money | time, required }，textarea 默认最多 200 个字、最多写到 1000，time 最多一列，minRows、maxRows ≤ 100；三列以上，或者有 time、textarea 列的，表单上一行画成一张卡片，标题是 label 加序号；default 里的格子可以是 null，留给发红包的人填）、url（地址：发红包的人填一个 https 地址，比如他自己部署的服务，规则同 network 的地址，代码收到的以 / 结尾，公开，最多 3 项，不能写 default 和 revealAtEnd；network、密钥的 to 和 meta.page 写 { param: key } 指向它）。网站按声明校验；没填的选填项，开关是 false，列表和表格是 []，其他是 null。revealAtEnd 的参数（旧写法 secret）开放时只公布封存值，结束后公开，代码读得到，放答案、谜底。密钥：{ key, label, hint, type: "key", to, header, prefix }，发红包的人自己填（比如 AI 服务的），代码读不到（submission.params 里没有），永远不公开；代码请求 to 开头的地址（要在 network 里；to 写 { param: "server" } 就只发给发红包的人在地址参数 server 填的地址）时，本站把它加进请求头 header（默认 Authorization），值是 prefix（默认 "Bearer "）加密钥；最多 3 项。要发红包的人的密钥就用它，别放进普通参数。任何一项（密钥和地址除外）可以写 when: { param, is }：前面一项选项选的是 is 里的值时才显示（开关写 is: true 或 false），藏起来的不用填，代码收到 null。几项合起来的检查写 export function check(params, hongbao)，返回 [{ key, message }]，没问题返回 []；hongbao 同 setup 的（还没开放时 openedAt 是选好的定时开放时间，没选就是现在）。边填边看的说明写 export function explain(params, hongbao)，返回 { hints: { key: 一句话 }, warnings: { key: 黄字提醒，不拦 }, summary: [最多 3 行] }，每句最多 60 个字，金额按 hongbao.step 写。要排好多回合、填的东西很多时，可以让他在你自己的网页上填：export const form = { page: "https://…/form", plain: true }，page 是写死的 https 网址，plain: true 时也能改用普通表单。网页用 SDK 的 await hb.form() 读现在填的（{ values, problems, hongbao }，一打开就要调用），await hb.setParams({ key: 值 }) 改，hb.on("form", fn) 听别处的改动；金额是多少个最小单位的整数，时间是毫秒，没填的是 null。规则照旧写在 check 里，网页只显示 problems。网页打不开时红包不能开放、不能定时；密钥和地址不给网页。完整的一页照开发包 AGENTS.md 的“用网页填参数”写，npm run page -- --form 在本地试。export const hongbao = { total: { min, max, default }, deadline: { value, unit }, prompt, humanCheck, pageAutoOpen, title, note } 给“发多少”设默认值和范围（金额是整数分；meta.points 的判定器用在三方积分红包上时是多少个最小单位），prompt 是领取提示（最多 ${JUDGE_LIMITS.promptCharacters} 个字），humanCheck 建议打开领取前人机验证（默认别写，见要点第 2 条），pageAutoOpen 建议打开红包页时自动打开附带网页（带网页的都写上），title、note 是红包标题（最多 100 个字）和说明（最多 2000 个字，一个回车就换行，[文字](#附带网页) 是打开附带网页的按钮，带网页的第一行就放它）的默认值；没有份数，要几个人能领就做成参数。export const meta = { name, description, page, points, raise, sealed } 是判定器的名字（最多 20 个字）、说明（最多 60 个字）、能不能用在三方积分红包上（points: true；这时所有金额都是多少个最小单位，hongbao.unit、step、points 说是什么积分，给人看的金额用 tools.money.format()，测试和模拟在 hongbao 里写 points 按三方积分红包跑；不写的只能用在 LDC 和🐟红包上）、开放以后能不能加注（raise: true；🐟额红包里有人加注时 hongbao.total、unclaimed 中途变大，所以每次都要按这次拿到的数算；加没加过注，不能影响一个人能不能领、领多少）和带的附带网页（page，https，规则同附带网页，用它发红包时替发红包的人填好；放在发红包的人自己的服务上时写 { param: "server", path: "play/" }，跟着他填的地址填好；怎么接见 ${origin}/help/page；网页要让人选人，用 hb.people() 拿判定过的人的 id、昵称和头像；开发包里有网页模板 page/index.html、本地的模拟器 npm run page（npm run page -- --shot 截图给 AI 看）和数字炸弹、刮刮乐两个带网页的样例）。
 - 随机数用 tools.random（这一次提交的，Math.random() 也是它）或 tools.userRandom（这个人固定的，提交几次都一样）。都能复现：红包结束后公开种子，谁都能核对。crypto.getRandomValues 是真随机，能用但没法核对。
 - tools 全是同步的：
@@ -108,7 +108,7 @@ tests.json 是一个对象 { "tests": [ … ] }，只是数据：
 - 只能写线上可能出现的情况：now 在开放和截止之间；已领的按先后、不早于开放、不晚于 now；已领的加上 players 的待结算要少于总奖池；已领的人不重复，提交的人和 players 里的人都不在已领的里面；state 不超过 64 KB、嵌套不超过 100 层，players 每人的 state、view.data 不超过 4 KB。不然这条测试不通过。
 - 联网的代码，测试里写 fetch：这次判定的请求拿到的返回，最多 3 个，每个 { url, method（默认 GET）, status（默认 200）, headers, json 或 text }，或者 { url, method, error: "timeout" | "unreachable" | "too-big" }。请求按方法和完整地址对上；有请求没写返回、写了没用上，这条测试都不通过。测试从不真的联网。
 - 要测靠状态往下传的玩法，不写 input，写 steps，几个人依次提交：每一步 { who, input, expect }，可选 level（默认 2）、at（默认上一步往后 1 分钟，第一步是 now）、fetch、param（这次的 submission.param，单条测试也能写）、raise（这一步以前有人加注了多少分，要 meta.raise: true）。同一个 who 是同一个人；共用的状态、每个人的待结算和状态、已经结算的、每人被判定过几次、奖池都像线上一样一步步往下传。已经结算的人、或者红包已经结束了还提交，这一步不通过。
-- 定时更新：测试上写 setup: true 从刚开放开始，先跑 setup（这时不写 state、claims、players），或者和 state 一起写之前定下的 wakeAt、reveal；{ wake: true, expect } 是一步，跑正在等的那一次。它的 expect 写 state、view、end、people（多一个 notify），还有这次以后的 wakeAt（没有下一次写 null）、notices 和 reveal（一共公开了几行）。
+- 定时更新：测试上写 setup: true 从刚开放开始，先跑 setup（这时不写 state、claims、players），或者和 state 一起写之前定下的 wakeAt、reveal；{ wake: true, expect } 是一步，跑正在等的那一次，要联网的也写 fetch。它的 expect 写 state、view、end、people（多一个 notify），还有这次以后的 wakeAt（没有下一次写 null）、notices 和 reveal（一共公开了几行）。
 - expect 写了才比（什么都不写就只看能不能跑通）：add（代码给提交的人的）、settle（代码有没有说给他结算）、pending（他这次以后的待结算，结算以后是 0）、settled（他结算的金额，可以是 0，还没结算写 null）、player（他这次以后的 state、view，写了哪项那项整份比）或 playerIncludes（只比写了的键）、people（按名字，这些人这次以后的 pending、settled、state 或 stateIncludes、view 或 viewIncludes，和 others 这次写给他的 message，没写给他写 ""）、message（逐字）或 messageIncludes（含这几个字）、state（共用的状态，整份，键的顺序不算）或 stateIncludes（只比写了的键，数组整个比）、view（这次以后的公开数据，整份，没有写 null）或 viewIncludes（只比写了的键）、announce（这次的动态，逐字，没有写 ""）、end（这次以后红包结束了没有：end 结束的，或者奖池占满了）。ok、amount 是简写：这次有没有给他结算并且领到钱（结算 0 不算）、领到多少。add 是代码给的数，实际加上的看 pending。代码返回协议以外的字段也算不通过。
 - 声明了参数的代码：tests.json 顶层写 params，是每条测试默认用的一份，测试自己也能写 params，没写的项用 default；每条测试的参数都要过声明的校验和 check。要覆盖几组不同的参数。地址参数写一个地址（比如 https://example.com/），fetch 按它写。
 - 所有测试加起来最多判定 ${JUDGE_LIMITS.tests} 次（多步的一步算一次）。
@@ -732,7 +732,7 @@ export async function judge(submission) {
             },
             {
               name: "fetch()",
-              note: "判定里直接用。每次判定最多 3 个请求，只许 GET 和 POST，请求体最大 16 KB；单个请求 10 秒，返回最大 64 KB，不跟随跳转。等请求的时间不算进 50 毫秒的计算时间，整次判定最多 15 秒。同一个红包同时最多 3 个提交在判或在排，再多的要稍后再试。",
+              note: "judge 和 wake 里直接用。每次判定最多 3 个请求，只许 GET 和 POST，请求体最大 16 KB；单个请求 10 秒，返回最大 64 KB，不跟随跳转。等请求的时间不算进 50 毫秒的计算时间，整次判定最多 15 秒。同一个红包同时最多 3 个提交在判或在排，再多的要稍后再试。",
             },
             {
               name: "失败",
@@ -990,7 +990,22 @@ export function judge(submission, tools) {
                   ，都可以不写。改不了各人的
                   player.state，也不能只给一个人结算，要结束就写 end。CPU 最多
                   200
-                  毫秒，不能联网，随机数能重放。抛错、返回不对，红包马上暂停领取，恢复不了，所以每种情况都写测试
+                  毫秒，随机数能重放。抛错、返回不对，红包马上暂停领取，恢复不了，所以每种情况都写测试
+                </>
+              ),
+            },
+            {
+              name: "wake 里联网",
+              note: (
+                <>
+                  导出了 <Code>network</Code> 的，wake 里也能{" "}
+                  <Code>fetch()</Code>
+                  ，限制同<See to="network">联网</See>
+                  ：结果在你自己的服务上，到了时间自己去取，不用等谁来提交。失败要接住，返回{" "}
+                  <Code>{"{ wakeAt: now + 60_000 }"}</Code>
+                  ，1 分钟后再来；没接住的只再试 5
+                  次，还不行红包就暂停。重试会把请求再发一遍，你的服务要能重复收。取结果的那一次离截止留
+                  3 小时以上
                 </>
               ),
             },
@@ -1004,7 +1019,7 @@ export function judge(submission, tools) {
             },
             {
               name: "notify、last、notices",
-              note: `微通知：notify: true 把 message 用社区私信发给他，用掉他给这个红包预留的 1 条。last: true 是以后不再通知他了（比如他出局了），他没用上的会恢复可用。notices（0–${LIMITS.notices}）是新来的人要先预留几条，setup 和 wake 都能写。第一次提交时网站弹窗问他，条数不够就参加不了，能少就少`,
+              note: `微通知：notify: true 把 message 用社区私信发给他，用掉他给这个红包预留的 1 条。last: true 是以后不再通知他了（比如他出局了），他没用上的会恢复可用。notices（0–${LIMITS.notices}）是新来的人要先预留几条，setup 和 wake 都能写。第一次提交时网站弹窗问他，条数不够就参加不了，能少就少。参加以后他能在红包页上再加，附带网页也能用 hb.reserve() 请他留到几条`,
             },
             {
               name: "reveal",
@@ -1021,9 +1036,9 @@ export function judge(submission, tools) {
                   测试上写 <Code>setup: true</Code> 从刚开放开始，或者和 state
                   一起写之前定下的 <Code>wakeAt</Code>、<Code>reveal</Code>
                   。定时更新是一步 <Code>{"{ wake: true, expect }"}</Code>
-                  ：expect 能写 state、view、end、people（多 notify 和
-                  last），还有这次以后的 wakeAt、notices 和
-                  reveal（一共公开了几行）
+                  ，要联网的也写 <Code>fetch</Code>：expect 能写
+                  state、view、end、people（多 notify 和 last），还有这次以后的
+                  wakeAt、notices 和 reveal（一共公开了几行）
                 </>
               ),
             },

@@ -199,7 +199,7 @@
       await ready();
       return state.view;
     },
-    /** 看的人自己的情况：能不能参加、冷却到什么时候、领到多少、待结算。 */
+    /** 看的人自己的情况：能不能参加、冷却到什么时候、领到多少、待结算、给这个红包预留了几条微通知。 */
     async me() {
       await ready();
       return state.me;
@@ -293,6 +293,21 @@
         throw new TypeError("hb.share：text 要是一行字，最多 60 个字");
       await ready();
       return ask("share", text !== undefined ? { text } : {});
+    },
+    /**
+     * 请红包页让看的人给这个红包预留微通知，一共留到 count 条（1–20，已经预留的算在内）；
+     * 要在他点了网页里的按钮时调用，先参加过才行。够了直接回；不够就弹窗，他点了才预留。
+     */
+    async reserve(count) {
+      if (!Number.isInteger(count) || count < 1 || count > 20)
+        throw new TypeError("hb.reserve：条数要是 1–20 的整数");
+      if (navigator.userActivation && !navigator.userActivation.isActive)
+        throw failure(
+          "no_gesture",
+          "hb.reserve 要在看的人点了网页里的按钮时调用",
+        );
+      await ready();
+      return ask("reserve", { count });
     },
     /** 看的人自己的记录（他的提交和别人的判定改到他的），新的在前，一次 20 条；没登录时 null。 */
     async mine(next) {

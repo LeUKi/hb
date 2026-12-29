@@ -37,13 +37,19 @@ import { judgeUnitOf, minorFromJudge, wakeForJudge } from "../points/judge";
 import { readPlatformControls } from "../runtime/controls";
 import { inMaintenanceMode } from "../runtime/maintenance-mode";
 import { decryptString, encryptString } from "../security/crypto";
-import { SANDBOXES, stateOf } from "./claims";
+import { networkOf, SANDBOXES, stateOf } from "./claims";
 import { ledgerHongbao, ownData, pendingTotal, poolLeft } from "./ledger";
 import { declarationsFor, judgedParams } from "./params";
-import { wakeInJudge, warmJudge } from "./sandbox";
-import type { JudgeHooks } from "./session";
+import {
+  NETWORK_WAIT_MS,
+  WAKE_WAIT_MS,
+  wakeInJudge,
+  warmJudge,
+} from "./sandbox";
+import type { FetchRecord, JudgeHooks } from "./session";
 import {
   codeOf,
+  fetchesOf,
   findJudgeRow,
   type JudgeRow,
   judgeData,
@@ -104,6 +110,9 @@ export function wakeStatement(
 /** Where a wake's own copy of the shared state is sealed, for the records. */
 export const wakeData = (activityId: string, n: number) =>
   `${judgeData(activityId, "state")}:wake:${n}`;
+
+/** A wake's requests are sealed as a judgment's (fetchesOf), by this. */
+const wakeFetches = (n: number) => `wake:${n}`;
 
 type Player = {
   userId: string;
@@ -166,7 +175,8 @@ export async function wakesOf(
 ): Promise<NonNullable<JudgeRecords["wakes"]>> {
   const [ran, moves] = await Promise.all([
     env.DB.prepare(`SELECT n, due_at AS dueAt, ran_at AS at, judged_before AS after, title,
-        state_ciphertext AS stateCiphertext, view, wake_at AS wakeAt, notices, reveal, ends
+        state_ciphertext AS stateCiphertext, view, wake_at AS wakeAt, notices, reveal, ends,
+        fetches_ciphertext AS fetchesCiphertext
       FROM judge_wakes WHERE activity_id = ? AND ran_at IS NOT NULL ORDER BY n`)
       .bind(activityId)
       .all<{
@@ -181,6 +191,7 @@ export async function wakesOf(
         notices: number | null;
         reveal: string | null;
         ends: number;
+        fetchesCiphertext: string | null;
       }>(),
     env.DB.prepare(`SELECT m.n, u.external_id AS externalId, m.add_minor AS added, m.message, m.notify, m.last
       FROM judge_wake_moves m JOIN users u ON u.id = m.user_id WHERE m.activity_id = ? ORDER BY m.n, m.position`)
@@ -209,6 +220,12 @@ export async function wakesOf(
   return Promise.all(
     ran.results.map(async (wake) => {
       const theirs = others.get(wake.n);
+      const fetches = await fetchesOf(
+        env,
+        activityId,
+        wakeFetches(wake.n),
+        wake.fetchesCiphertext,
+      );
       return {
         n: wake.n,
         dueAt: wake.dueAt,
@@ -238,6 +255,7 @@ export async function wakesOf(
             : {}),
           ...(wake.ends === 1 ? { end: true } : {}),
         },
+        ...(fetches.length > 0 ? { fetches } : {}),
       };
     }),
   );
@@ -313,8 +331,9 @@ const refused = (error: unknown) =>
  * wake() failed: a timeout moves to the next sandbox and is tried again,
  * WAKE_RETRIES times, as does one out of memory, which every 红包 of this
  * code in that sandbox shares, and as is one whose answer the database refused
- * (`again`); the last of them, a throw or an answer that is not one pauses
- * the 红包 at once (§2.4), the reason kept with the wake.
+ * or that had gone online (`again`): what it asked may answer next time. The
+ * last of them, a throw or an answer that is not one pauses the 红包 at once
+ * (§2.4), the reason kept with the wake.
  */
 async function recordWakeFailure(
   env: ApiBindings,
@@ -327,6 +346,8 @@ async function recordWakeFailure(
     hung: boolean;
     now: number;
     again?: boolean;
+    /** 联网: the requests it sent out. */
+    fetches: number;
   },
 ): Promise<WakeOutcome> {
   const timeout = failure.kind === "timeout";
@@ -357,11 +378,13 @@ async function recordWakeFailure(
       fingerprint: row.fingerprint,
       fresh: row.sandbox,
       protocol: row.protocol,
+      networked: row.network !== null,
       userId: activity.authorId,
       activityId: activity.id,
       tries: 1,
       timeouts: Number(timeout),
       switches: Number(moves && timeout),
+      fetches: failure.fetches,
     }),
   ]);
   return { kind: pauses ? "paused" : "retry" };
@@ -388,9 +411,11 @@ async function wakeStatements(
     unclaimed: number;
     judgedBefore: number;
     now: number;
+    /** 联网: its requests, as the gateway kept them. */
+    fetches: FetchRecord[];
   },
 ) {
-  const { activity, row, wake, reading, now } = input;
+  const { activity, row, wake, reading, now, fetches } = input;
   const activityId = activity.id;
   const byId = new Map(input.players.map((player) => [player.id, player]));
   const named = reading.others.map((other) => {
@@ -436,12 +461,16 @@ async function wakeStatements(
     ? null
     : JSON.stringify(reading.state.value);
   const view = reading.view.keep ? null : reading.view;
-  const [stateCiphertext, wakeState] = await Promise.all(
-    [judgeData(activityId, "state"), wakeData(activityId, wake.n)].map(
-      (data) =>
-        stateText === null ? null : encryptString(stateText, env, data),
+  const seal = (text: string | null, data: string) =>
+    text === null ? null : encryptString(text, env, data);
+  const [stateCiphertext, wakeState, fetchesCiphertext] = await Promise.all([
+    seal(stateText, judgeData(activityId, "state")),
+    seal(stateText, wakeData(activityId, wake.n)),
+    seal(
+      fetches.length === 0 ? null : JSON.stringify(fetches),
+      `${judgeData(activityId, "fetches")}:${wakeFetches(wake.n)}`,
     ),
-  );
+  ]);
   const movePeople = (way: "<" | ">") =>
     env.DB.prepare(`UPDATE code_judge_people SET pending_minor = m.after_minor FROM judge_wake_moves m
       WHERE m.activity_id = ?1 AND m.n = ?2 AND m.after_minor ${way} m.before_minor
@@ -452,16 +481,18 @@ async function wakeStatements(
   const statements = [
     // Ran already (a run whose answer was lost): the guard refuses it all.
     env.DB.prepare(`UPDATE judge_wakes SET ran_at = ?, judged_before = ?, title = ?, state_ciphertext = ?,
-      view = ?, wake_at = ?, notices = ?, reveal = ?, ends = ? WHERE activity_id = ? AND n = ?`).bind(
+      view = ?, wake_at = ?, notices = ?, reveal = ?, ends = ?, fetches_ciphertext = ?
+      WHERE activity_id = ? AND n = ?`).bind(
       now,
       input.judgedBefore,
       activity.title,
-      wakeState ?? null,
+      wakeState,
       view ? JSON.stringify(view.value) : null,
       reading.wakeAt,
       reading.notices,
       reading.reveal === null ? null : JSON.stringify(reading.reveal),
       Number(reading.end),
+      fetchesCiphertext,
       activityId,
       wake.n,
     ),
@@ -489,7 +520,7 @@ async function wakeStatements(
       notices = COALESCE(?7, notices), params_shown = COALESCE(?9, params_shown), updated_at = ${databaseNow}
       WHERE activity_id = ?8`).bind(
       Number(stateText === null),
-      stateCiphertext ?? null,
+      stateCiphertext,
       Number(view === null),
       view?.value?.summary ?? null,
       view?.value?.data === undefined ? null : JSON.stringify(view.value.data),
@@ -503,9 +534,11 @@ async function wakeStatements(
       fingerprint: row.fingerprint,
       fresh: row.sandbox,
       protocol: row.protocol,
+      networked: row.network !== null,
       userId: activity.authorId,
       activityId,
       tries: 1,
+      fetches: fetches.length,
     }),
     ...(next === null
       ? []
@@ -566,7 +599,8 @@ async function told(
  * Runs the wake this 红包 waits for, if it is due and may run now, and
  * writes what it answered. In the 红包's line (its Durable Object), never
  * beside a judgment or a 加注: `now` is no earlier than the last of either
- * (§2.2). Throws only when it could not even be looked at.
+ * (§2.2). A 联网 红包's goes out as its judgments do (claims.ts), its
+ * requests kept with it. Throws only when it could not even be looked at.
  */
 export async function runWake(
   env: ApiBindings,
@@ -588,6 +622,9 @@ export async function runWake(
     return { kind: "none" };
   if (Date.now() < wake.dueAt) return { kind: "early", at: wake.dueAt };
   if (!(await takesClaims(env, activity))) return { kind: "wait" };
+  const network = networkOf(row);
+  const online = network ? hooks.network : undefined;
+  if (network && !online) return { kind: "retry" };
 
   const [facts, remaining, pending, players, state, code, secret, params] =
     await Promise.all([
@@ -631,6 +668,16 @@ export async function runWake(
     fingerprint: row.fingerprint,
     fresh: row.sandbox,
     protocol: row.protocol,
+    ...(network && online
+      ? {
+          network: {
+            mode: "live" as const,
+            list: network,
+            activityId,
+            outbound: online.outbound(activityId, network),
+          },
+        }
+      : {}),
   };
   const input = {
     state,
@@ -645,12 +692,31 @@ export async function runWake(
     })),
   } as WakeInput;
   await warmJudge(env, run);
-  const outcome = await wakeInJudge(env, run, {
-    input: wakeForJudge(input, unit),
-    // Paid so far: as many as have a share (settlementStatements).
-    settled: activity.claimedCount,
-    seed: wakeSeed(activityId, secret, wake.n),
-  });
+  const session = online?.start();
+  let fetches: FetchRecord[] = [];
+  let outcome: Awaited<ReturnType<typeof wakeInJudge>>;
+  try {
+    outcome = await wakeInJudge(
+      env,
+      {
+        ...run,
+        ...(session
+          ? { timer: session.deadline(WAKE_WAIT_MS, NETWORK_WAIT_MS) }
+          : {}),
+      },
+      {
+        input: wakeForJudge(input, unit),
+        // Paid so far: as many as have a share (settlementStatements).
+        settled: activity.claimedCount,
+        seed: wakeSeed(activityId, secret, wake.n),
+      },
+    );
+    if (session) fetches = await session.close();
+  } finally {
+    online?.end();
+  }
+  // The gateway failed on one of its requests: it counts for nothing.
+  if (session?.broken) return { kind: "retry" };
   if (
     "failure" in outcome &&
     (outcome.failure === "unavailable" || outcome.failure === "load")
@@ -680,6 +746,8 @@ export async function runWake(
             hung: false,
           }),
       now,
+      again: fetches.length > 0,
+      fetches: fetches.length,
     });
     if (failed.kind === "paused") hooks.paused?.();
     return failed;
@@ -694,6 +762,7 @@ export async function runWake(
     unclaimed: remaining - pending,
     judgedBefore: facts.judged,
     now,
+    fetches,
   });
   try {
     await env.DB.batch(statements);
@@ -725,6 +794,7 @@ export async function runWake(
       hung: false,
       now,
       again: true,
+      fetches: fetches.length,
     });
     if (failed.kind === "paused") hooks.paused?.();
     return failed;

@@ -643,13 +643,13 @@ export async function judgeNext(
 
 /**
  * The wake() waiting, run at `at` (when it is due unless told; later is the
- * site back from being down) by `run` (the sandbox, given the input and
- * `{ seed, settled }`: `{ answer }` or `{ failure, detail }`), and the 红包
- * moved on. `{ refused }` when there is none to run: "ended", "none"
+ * site back from being down) by `run` (the sandbox, given the input,
+ * `{ seed, settled }` and `fetch`, the answers its requests get: `{ answer }`
+ * or `{ failure, detail }`), and the 红包 moved on. `{ refused }` when there is none to run: "ended", "none"
  * waiting, or "early", not due yet. A failure or an answer that does not
  * follow the protocol moves nothing: the site pauses the 红包 there.
  */
-export async function wakeNext(scenario, { at, title } = {}, run) {
+export async function wakeNext(scenario, { at, title, fetch } = {}, run) {
   if (scenario.ended) return { refused: "ended" };
   if (!scenario.wake) return { refused: "none" };
   const { n, dueAt } = scenario.wake;
@@ -658,7 +658,8 @@ export async function wakeNext(scenario, { at, title } = {}, run) {
   const input = nextWake(scenario, { now, title });
   const seed = wakeSeed(scenario.hongbaoId, scenario.secret, n);
   const started = Date.now();
-  const answer = await run(input, { seed, settled: scenario.claims.length });
+  const settled = scenario.claims.length;
+  const answer = await run(input, { seed, settled }, fetch);
   const ran = { n, dueAt, input, seed, answer, ms: Date.now() - started };
   if ("failure" in answer) return ran;
   const reading = readWake(answer.answer);

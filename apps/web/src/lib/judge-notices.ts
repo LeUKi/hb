@@ -5,12 +5,17 @@ import { atom, type useStore } from "jotai";
  * 判定器微通知 (docs/judge-wake-design.md §4): someone's first submission to
  * a 红包 whose 判定器 tells people at its time, answered JUDGE_NOTICES. In
  * JudgeNoticesDialog they agree to set those aside, or add the ones missing
- * in the 社区小程序; the same submission then goes again.
+ * in the 社区小程序; the same submission then goes again. Or its 附带网页
+ * asks for more of them (`kept`, hb.reserve()): set aside, and that is all.
  */
 export type JudgeNoticesRequest = JudgeNoticesNeeded & {
   activityId: string;
   /** When it was answered: what is counted after may have more. */
   at: number;
+  /** hb.reserve(): how many of `usable` are set aside for it already. */
+  kept?: number;
+  /** The last try was not saved. */
+  error?: string;
   /** Agreed: the submission is on its way again, and the dialog waits. */
   agreed: boolean;
   /** True to set them aside and send it again, false once closed. */
@@ -28,7 +33,8 @@ type Store = ReturnType<typeof useStore>;
  */
 export function askJudgeNotices(
   store: Store,
-  request: JudgeNoticesNeeded & { activityId: string },
+  request: JudgeNoticesNeeded &
+    Pick<JudgeNoticesRequest, "activityId" | "kept" | "error">,
 ) {
   store.get(judgeNoticesAtom)?.resolve(false);
   return new Promise<boolean>((resolve) => {

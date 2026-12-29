@@ -219,6 +219,34 @@ export const notShared = (reason: PageShareReason): PageShareResult => ({
   reason,
 });
 
+/**
+ * Why `hb.reserve()` set nothing aside (docs/judge-wake-design.md §4):
+ * closed (`notices`, as hb.submit() has it), nothing submitted there yet, or
+ * nothing more to be told of (微通知 off, no time to come, settled, over).
+ */
+export type PageReserveReason =
+  | "notices"
+  | "not_joined"
+  | "unavailable"
+  | "login"
+  | "away"
+  | "busy"
+  | "error";
+
+/** `notices`: how many are set aside for this 红包 now, in all. */
+export type PageReserveResult =
+  | { reserved: true; notices: number }
+  | { reserved: false; reason: PageReserveReason; message?: string };
+
+export const notReserved = (
+  reason: PageReserveReason,
+  message?: string,
+): PageReserveResult => ({
+  reserved: false,
+  reason,
+  ...(message ? { message } : {}),
+});
+
 /** Why `hb.identity()` gave no token (docs/page-identity-design.md §4). */
 export type PageIdentityReason =
   | "login"

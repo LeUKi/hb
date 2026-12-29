@@ -1,15 +1,14 @@
 import {
   formatCount,
   forumMiniNoticeUrl,
+  judgeNoticesFit,
   type MiniPermitFor,
 } from "@hb/contracts";
 import { useAtom } from "jotai";
 import { ArrowUpRight } from "lucide-react";
 import { type ReactNode, useEffect, useRef } from "react";
-import { focusLost } from "../../lib/focus";
 import { noticeShortAtom } from "../../lib/notice-short";
 import {
-  judgeWatchId,
   useJudgeNotices,
   useOpeningWatch,
   useSetJudgeNotice,
@@ -112,7 +111,7 @@ export function NoticeShortDialog() {
   const set = {
     square: () => saveSquare.mutate(wanted),
     opening: () => saveOpening.mutate(true),
-    judge: () => saveJudge.mutate(),
+    judge: () => saveJudge.mutate(wanted),
   }[kind];
   const mine = {
     square: square.data?.squareWatch,
@@ -122,7 +121,14 @@ export function NoticeShortDialog() {
   // It opened, or its last time came, meanwhile, or 微通知 was turned off:
   // nothing to set.
   const gone = mine === null;
-  const usable = (mine && ("fit" in mine ? mine.fit : mine.free)) ?? 0;
+  const usable =
+    (mine &&
+      ("more" in mine
+        ? judgeNoticesFit(mine, wanted)
+        : "fit" in mine
+          ? mine.fit
+          : mine.free)) ??
+    0;
   const missing = wanted - (mine?.reserved ?? 0) - usable;
   const done = (mine?.reserved ?? 0) >= wanted;
   // The count said, kept as it was while what was added is set aside.
@@ -144,11 +150,6 @@ export function NoticeShortDialog() {
     <ConfirmDialog
       open={short !== null}
       onClose={close}
-      // Set by now, 预留 1 条 has gone from under it: on to what it became.
-      onClosed={() => {
-        if (focusLost())
-          document.getElementById(judgeWatchId)?.focus({ preventScroll: true });
-      }}
       busy={isPending}
       title={`还差 ${formatCount(said.current)} 条微通知`}
       text={
@@ -192,9 +193,14 @@ export function NoticeShortDialog() {
       <AddNoticesSteps then="加好以后，这里会自动预留。">
         {mine && mine.free > usable && (
           <p>
-            你可用的 {formatCount(mine.free)} 条在
-            {kind === "judge" ? "下次更新" : "红包开放"}
-            前就会过期，这次用不上。
+            你可用的 {formatCount(mine.free)} 条
+            {usable > 0 && `里有 ${formatCount(mine.free - usable)} 条`}
+            {kind !== "judge"
+              ? "在红包开放前就会过期"
+              : wanted > 1
+                ? "快过期了"
+                : "在下次更新前就会过期"}
+            ，这次用不上。
           </p>
         )}
       </AddNoticesSteps>

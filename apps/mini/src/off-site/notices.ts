@@ -2,7 +2,6 @@
 // and a 判定器's 微通知 need a session on 红包站, and the 红包 page leaves them
 // out here (lib/embedded.ts), words and all. Nothing here reaches the network.
 export const watchWords = {};
-export const judgeWatchId = "judge-watch";
 
 export function useOpeningWatch(): never {
   throw new Error("开放时通知我要到红包站。");

@@ -16,7 +16,12 @@ import type {
   UpdateMiniSettingsInput,
   UpdateNoticePaceInput,
 } from "@hb/contracts";
-import { formatCount, MINI_SQUARE_MAX } from "@hb/contracts";
+import {
+  formatCount,
+  JUDGE_NOTICES_MAX,
+  judgeNoticesFit,
+  MINI_SQUARE_MAX,
+} from "@hb/contracts";
 import {
   type QueryClient,
   type QueryKey,
@@ -24,9 +29,12 @@ import {
   useQuery,
   useQueryClient,
 } from "@tanstack/react-query";
+import { useStore } from "jotai";
 import { useEffect, useRef } from "react";
-import { readResponse } from "./activities";
+import { ActivityRequestError, readResponse } from "./activities";
+import { askJudgeNotices, endJudgeNotices } from "./judge-notices";
 import { askForNotices } from "./notice-short";
+import { notReserved, type PageReserveResult } from "./page-submit";
 import { useIdentity } from "./session";
 
 /**
@@ -68,12 +76,16 @@ export const watchWords = {
    * nothing is promised.
    */
   judgeNone: "没有预留微通知，有新消息时不会私信你",
-  judgeOn: "已预留 1 条，有新消息时私信你",
+  judgeOn: (count: number) =>
+    count >= JUDGE_NOTICES_MAX
+      ? `已预留 ${formatCount(count)} 条，最多这么多，每条新消息用 1 条`
+      : `已预留 ${formatCount(count)} 条，有新消息时私信你，每次用 1 条`,
   judgeOne: "预留 1 条",
+  judgeMore: "再加 1 条",
+  /** More of them at once, as its 附带网页 asked (hb.reserve()). */
+  judgeAll: (count: number, kept: number) =>
+    `${kept ? `加上已预留的 ${formatCount(kept)} 条，一共 ${formatCount(count)} 条。` : ""}这个红包有新消息时私信你，每次用 1 条。`,
 };
-
-/** The line on the 红包 page that says judgeNone or judgeOn. */
-export const judgeWatchId = "judge-watch";
 
 export const noticeKeys = {
   settings: (userId: string) => ["notices", userId, "settings"] as const,
@@ -156,6 +168,9 @@ export function useNoticeSettings() {
   return query;
 }
 
+const judgeNoticesPath = (activityId: string) =>
+  `activities/${encodeURIComponent(activityId)}/judge-notices`;
+
 /**
  * What this 红包's 判定器 asks them to set aside before their first
  * submission (docs/judge-wake-design.md §4), or once judged there what they
@@ -171,10 +186,7 @@ export function useJudgeNotices(
   const query = useQuery({
     queryKey: noticeKeys.judge(activityId, user?.id ?? null),
     queryFn: ({ signal }) =>
-      get<JudgeNoticesView>(
-        `activities/${encodeURIComponent(activityId)}/judge-notices`,
-        signal,
-      ),
+      get<JudgeNoticesView>(judgeNoticesPath(activityId), signal),
     enabled: on,
     staleTime: 0,
     ...live(how),
@@ -183,24 +195,94 @@ export function useJudgeNotices(
   return query;
 }
 
-/** One 微通知 set aside for the next time of a 判定器 they are playing. */
+/**
+ * This many 微通知 set aside in all for the times to come of a 判定器 they are
+ * playing, or one more than there are by now (its messages use them up).
+ */
 export function useSetJudgeNotice(activityId: string) {
   const { user } = useIdentity();
   const put = usePut();
   const queryClient = useQueryClient();
   const key = noticeKeys.judge(activityId, user?.id ?? null);
   return useMutation({
-    mutationFn: () =>
-      put<JudgeNoticesView>(
-        `activities/${encodeURIComponent(activityId)}/judge-notices`,
-        { reserved: 1 },
-      ),
-    onSuccess: async (view) => {
+    mutationFn: async (wanted: number | "more") => {
+      const path = judgeNoticesPath(activityId);
+      const reserved =
+        wanted === "more"
+          ? Math.min(
+              ((await get<JudgeNoticesView>(path)).next?.reserved ?? 0) + 1,
+              JUDGE_NOTICES_MAX,
+            )
+          : wanted;
+      return { ...(await put<JudgeNoticesView>(path, { reserved })), reserved };
+    },
+    onSuccess: async ({ reserved, ...view }) => {
       await moved(queryClient, user?.id, key, view);
-      // None to set aside: the way to add one.
-      if (view.short) askForNotices({ activityId, judge: true, reserved: 1 });
+      // Too few to set aside: the way to add some.
+      if (view.short) askForNotices({ activityId, judge: true, reserved });
     },
   });
+}
+
+/**
+ * hb.reserve() (docs/judge-wake-design.md §4): a 附带网页 asks for `count`
+ * set aside in all. As many already, nothing is asked; else they agree in
+ * JudgeNoticesDialog, or add the ones missing in the 小程序 first. Closed,
+ * nothing is set aside.
+ */
+export function useReserveForPage() {
+  const { user } = useIdentity();
+  const put = usePut();
+  const queryClient = useQueryClient();
+  const store = useStore();
+  return async (
+    activityId: string,
+    count: number,
+  ): Promise<PageReserveResult> => {
+    if (!user) return notReserved("login");
+    const path = judgeNoticesPath(activityId);
+    const key = noticeKeys.judge(activityId, user.id);
+    try {
+      let view = await get<JudgeNoticesView>(path);
+      let failed = false;
+      for (;;) {
+        const { next } = view;
+        if (!next)
+          return notReserved(view.judgeNotices ? "not_joined" : "unavailable");
+        await moved(queryClient, user.id, key, view);
+        if (next.reserved >= count)
+          return { reserved: true, notices: next.reserved };
+        const usable = next.reserved + judgeNoticesFit(next, count);
+        const agreed = await askJudgeNotices(store, {
+          activityId,
+          need: count,
+          usable,
+          missing: Math.max(0, count - usable),
+          kept: next.reserved,
+          ...(failed && { error: watchWords.failed }),
+        });
+        if (!agreed) return notReserved("notices");
+        try {
+          view = await put<JudgeNoticesView>(path, { reserved: count });
+          failed = false;
+        } catch (error) {
+          if (error instanceof ActivityRequestError && error.status < 500)
+            throw error;
+          failed = true;
+        }
+      }
+    } catch (error) {
+      if (!(error instanceof ActivityRequestError))
+        return notReserved("error", "没有连上红包站，请稍后再试");
+      return error.status === 401
+        ? notReserved("login")
+        : error.code === "JUDGE_NOTICES_UNAVAILABLE"
+          ? notReserved("unavailable")
+          : notReserved("error", error.message);
+    } finally {
+      endJudgeNotices(store);
+    }
+  };
 }
 
 export function useSetNoticeSwitch() {

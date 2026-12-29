@@ -319,7 +319,7 @@ export async function judge(submission) {
       [1, 2, 3, 4].map((n) => `${API}${n}`).join(" "),
     );
     expect(String(four.body.message)).toBe(
-      "200|200|200|联网失败：这次判定已经发了 3 个请求",
+      "200|200|200|联网失败：这次已经发了 3 个请求",
     );
     expect(outside).toHaveLength(3);
   });

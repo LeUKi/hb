@@ -29,6 +29,22 @@
       "type": "array",
       "minItems": 1,
       "items": { "$ref": "#/$defs/submission" }
+    },
+    "wakes": {
+      "description": "定时更新（wake）联网时拿到的返回，按先后：第 1 项给第 1 次。没写的那几次，请求都算没写返回；加 --live 时不用它，真的发出去",
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "fetch": {
+            "description": "这一次的请求拿到的返回，最多 3 个",
+            "type": "array",
+            "maxItems": 3,
+            "items": { "$ref": "#/$defs/fetchAnswer" }
+          }
+        }
+      }
     }
   },
   "$defs": {

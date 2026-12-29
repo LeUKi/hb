@@ -1,7 +1,8 @@
 // simulate.json (协议第 5 节): a 红包, the params it was sent with (协议第三
 // 版) and the submissions made to it, in
 // order, each written like a step of a multi-step test in tests.json (with
-// the answers its requests get, `fetch`), only without expect. Unlike a
+// the answers its requests get, `fetch`), only without expect; `wakes`, the
+// answers each 定时更新's requests get, the first one's first. Unlike a
 // step, someone already settled or a submission after the 红包 ended is no
 // mistake here: npm run simulate says 已结算 or 已结束, as the site would
 // turn them away. The 红包 and the times follow tests.json's rules and
@@ -113,6 +114,11 @@ function submissionProblem(item) {
   return timeProblem(item.at, "at") ?? fetchProblem(item.fetch);
 }
 
+function wakeProblem(item) {
+  if (!isObject(item)) return "要是一个对象";
+  return extraKey(item, ["fetch"], "") ?? fetchProblem(item.fetch);
+}
+
 const named = (item) =>
   isObject(item) && typeof item.who === "string" && item.who.trim()
     ? `（${item.who}）`
@@ -137,7 +143,7 @@ export function readSimulation(text, file = "simulate.json") {
   const fail = (problem) => ({ problem });
   const extra = extraKey(
     data,
-    ["$schema", "now", "hongbao", "seed", "params", "submissions"],
+    ["$schema", "now", "hongbao", "seed", "params", "submissions", "wakes"],
     `${file} 里`,
   );
   if (extra) return fail(extra);
@@ -161,6 +167,15 @@ export function readSimulation(text, file = "simulate.json") {
     const problem = submissionProblem(item);
     if (problem)
       return fail(`第 ${index + 1} 次提交${named(item)}：${problem}`);
+  }
+
+  if (data.wakes !== undefined && !Array.isArray(data.wakes))
+    return fail(
+      'wakes 要是一个数组，按先后写每次定时更新的返回：[ { "fetch": [ … ] } ]',
+    );
+  for (const [index, item] of (data.wakes ?? []).entries()) {
+    const problem = wakeProblem(item);
+    if (problem) return fail(`wakes 第 ${index + 1} 项：${problem}`);
   }
 
   const now = toMs(data.now) ?? TEST_DEFAULTS.now;
@@ -209,6 +224,8 @@ export function readSimulation(text, file = "simulate.json") {
       // Checked against judge.js's params once it is loaded.
       params: data.params ?? {},
       submissions,
+      /** The nth 定时更新's answers, from 1. */
+      wakeFetch: (n) => data.wakes?.[n - 1]?.fetch ?? [],
     },
   };
 }

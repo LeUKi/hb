@@ -1881,7 +1881,7 @@ describe("tests.json: 定时更新", () => {
     for (const [test, problem] of [
       [
         { steps: [{ wake: true, who: "小明", expect: {} }] },
-        "第 1 步（定时更新）：定时更新没有提交的人，也不能联网：不写 who",
+        "第 1 步（定时更新）：定时更新没有提交的人：不写 who",
       ],
       [
         { steps: [{ wake: 1, expect: {} }] },

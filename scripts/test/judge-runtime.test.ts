@@ -1301,6 +1301,8 @@ describe("wake() (docs/judge-wake-design.md)", () => {
         ],
       },
       { seed: wakeSeed("hb-1", secret, 1), settled: 1 },
+      // No answers written for its requests (联网).
+      undefined,
     ]);
     // The pool is taken up: the 红包 ends, and everyone is settled.
     expect(ran).toMatchObject({

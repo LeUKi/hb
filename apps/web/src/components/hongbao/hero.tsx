@@ -1,4 +1,8 @@
-import { formatCount, pointsPrivacyLine } from "@hb/contracts";
+import {
+  formatCount,
+  JUDGE_NOTICES_MAX,
+  pointsPrivacyLine,
+} from "@hb/contracts";
 import { Bell, BellRing } from "lucide-react";
 import { AnimatePresence, motion, type Transition } from "motion/react";
 import {
@@ -12,12 +16,10 @@ import {
 } from "react";
 import { cn } from "../../lib/cn";
 import { useEmbedded } from "../../lib/embedded";
-import { focusLost } from "../../lib/focus";
 import { haptic } from "../../lib/haptics";
 import type { HongbaoActivity } from "../../lib/hongbao";
 import { ease, useReducedMotionPref } from "../../lib/motion";
 import {
-  judgeWatchId,
   useJudgeNotices,
   useOpeningWatch,
   useSetJudgeNotice,
@@ -161,8 +163,9 @@ function OpeningWaiting({ activityId }: { activityId: string }) {
 const SPENT_READS_MS = [2_000, 10_000, 30_000, 90_000];
 
 /**
- * 判定器微通知 (docs/judge-wake-design.md §4): someone judged here with none
- * left set aside is not told of its next time, and may set one aside.
+ * 判定器微通知 (docs/judge-wake-design.md §4): how many someone judged here
+ * has set aside for its times to come, and one more; with none left they are
+ * not told of the next.
  */
 function JudgeWatch({
   activityId,
@@ -173,10 +176,10 @@ function JudgeWatch({
 }) {
   // Read again on coming back: its last one may have called them here.
   const { data, refetch } = useJudgeNotices(activityId, true, "back");
-  const line = useRef<HTMLParagraphElement>(null);
   const save = useSetJudgeNotice(activityId);
   const next = data?.next;
-  const on = Boolean(next?.reserved);
+  const kept = next?.reserved ?? 0;
+  const still = save.isPending || kept >= JUDGE_NOTICES_MAX;
   const read = useRef(refetch);
   read.current = refetch;
   // Told of nothing (its 判定器 sends none): none of theirs is ever taken.
@@ -206,45 +209,39 @@ function JudgeWatch({
       for (const timer of timers) window.clearTimeout(timer);
     };
   }, [wakeAt]);
-  // Pressed, 预留 1 条 goes: the keyboard is on the line it turned into.
-  const set = on && save.isSuccess;
-  useLayoutEffect(() => {
-    if (set && focusLost()) line.current?.focus({ preventScroll: true });
-  }, [set]);
   return (
-    <Reveal show={next !== undefined && (!on || save.isSuccess)}>
+    <Reveal show={next !== undefined}>
       <div
         className="flex flex-col items-center gap-1"
         data-hb-part="judge-watch"
       >
         {/* There before the press, so what it turns into is read out. */}
         <p
-          id={judgeWatchId}
-          ref={line}
           role="status"
-          tabIndex={-1}
-          className="flex items-center gap-1.5 text-sm text-ink-2 outline-none"
+          className="flex items-center gap-1.5 text-sm text-ink-2"
         >
-          {on && (
+          {kept > 0 && (
             <BellRing
               aria-hidden="true"
               className="size-4 shrink-0 text-gold-ink"
             />
           )}
-          {on ? watchWords.judgeOn : watchWords.judgeNone}
+          {kept > 0 ? watchWords.judgeOn(kept) : watchWords.judgeNone}
         </p>
-        {!on && (
-          <Button
-            size="sm"
-            variant="quiet"
-            aria-disabled={save.isPending || undefined}
-            onClick={() => !save.isPending && save.mutate()}
-          >
-            <Bell aria-hidden="true" />
-            {save.isPending ? watchWords.saving : watchWords.judgeOne}
-          </Button>
-        )}
-        <WatchResult save={save} off={false} now={on} />
+        <Button
+          size="sm"
+          variant="quiet"
+          aria-disabled={still || undefined}
+          onClick={() => !still && save.mutate("more")}
+        >
+          {kept === 0 && <Bell aria-hidden="true" />}
+          {save.isPending
+            ? watchWords.saving
+            : kept > 0
+              ? watchWords.judgeMore
+              : watchWords.judgeOne}
+        </Button>
+        <WatchResult save={save} off={false} now={kept} />
       </div>
     </Reveal>
   );

@@ -20,7 +20,6 @@
 // Fifth (docs/multi-prize-design.md §3): submission.player is this
 // person's own; an answer's others[i].view.data is three below its state.
 
-import { NETWORK_REASONS } from "./network.mjs";
 import { begin, finish } from "./prelude.mjs";
 import { createRandom } from "./random.mjs";
 import { createSetupTools, createTools } from "./tools.mjs";
@@ -111,8 +110,7 @@ function tooDeep(answer, name) {
 
 /**
  * setup() or wake() (`name`) once, called by `call`, with no one
- * submitting and no network: its answer, at most `bytes` as JSON, or how
- * it failed.
+ * submitting: its answer, at most `bytes` as JSON, or how it failed.
  */
 async function runAlone(name, call, { bytes = Infinity, ...run }) {
   begin(run);
@@ -120,21 +118,21 @@ async function runAlone(name, call, { bytes = Infinity, ...run }) {
   try {
     answer = await call();
   } catch (error) {
-    const { logs } = finish();
-    return reply({ error: { kind: "threw", detail: explain(error) }, logs });
+    const said = finish();
+    return reply({ error: { kind: "threw", detail: explain(error) }, ...said });
   }
-  const { logs } = finish();
+  const said = finish();
   const invalid = (detail) =>
-    reply({ error: { kind: "invalid", detail }, logs });
+    reply({ error: { kind: "invalid", detail }, ...said });
   const deep = tooDeep(answer, name);
-  if (deep) return reply({ error: deep, logs });
+  if (deep) return reply({ error: deep, ...said });
   try {
     if (
       bytes < Infinity &&
       encoder.encode(JSON.stringify(answer ?? null)).length > bytes
     )
       return invalid(`${name} 返回的值超过 ${bytes / 1024 / 1024} MB`);
-    return reply({ answer: answer ?? null, logs });
+    return reply({ answer: answer ?? null, ...said });
   } catch {
     return invalid(`${name} 返回的值转不成 JSON`);
   }
@@ -154,8 +152,11 @@ function runSetup(code, { params, hongbao, now, seed }, capture) {
   );
 }
 
-/** wake(input, tools) once, when it is due (docs/judge-wake-design.md §1). */
-function runWake(code, { input, settled, seed }, capture) {
+/**
+ * wake(input, tools) once, when it is due (docs/judge-wake-design.md §1),
+ * its fetch() as judge()'s.
+ */
+function runWake(code, { input, settled, seed }, capture, network) {
   if (typeof code.wake !== "function")
     return reply({
       error: { kind: "invalid", detail: "judge.js 没有导出 wake 函数" },
@@ -166,7 +167,7 @@ function runWake(code, { input, settled, seed }, capture) {
     now,
     next,
     capture,
-    why: NETWORK_REASONS.wake,
+    network,
     bytes: LIMITS.wakeBytes,
   });
 }
@@ -228,7 +229,7 @@ export default {
     if (check) return runOnParams(code, "check", check, capture);
     if (explaining) return runOnParams(code, "explain", explaining, capture);
     if (setup) return runSetup(code, setup, capture);
-    if (wake) return runWake(code, wake, capture);
+    if (wake) return runWake(code, wake, capture, network ?? null);
     const { tools, next } = createTools(submission, seeds);
     begin({ now: submission.now, next, capture, network: network ?? null });
     let verdict;

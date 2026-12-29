@@ -536,10 +536,24 @@ async function runChecks(
         ? { failure: "invalid", detail: reading.error.detail }
         : reading;
     };
-    const wake: RunWake = async (wakeInput, { settled, seed }) => {
+    const wake: RunWake = async (
+      wakeInput,
+      { settled, seed },
+      answers = [],
+    ) => {
       const started = Date.now();
+      const mock = {
+        mode: "mock" as const,
+        list: resolveNetwork(network, wakeInput.params),
+        answers,
+      };
       const outcome = await ask((judge) =>
-        wakeInJudge(env, judge, { input: wakeInput, settled, seed }, true),
+        wakeInJudge(
+          env,
+          { ...judge, network: mock },
+          { input: wakeInput, settled, seed },
+          true,
+        ),
       );
       if (!("failure" in outcome && outcome.failure === "timeout"))
         slowestWakeMs = Math.max(slowestWakeMs, Date.now() - started);

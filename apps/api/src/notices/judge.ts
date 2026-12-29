@@ -7,6 +7,7 @@
 import {
   type JudgeNoticesNeeded,
   type JudgeNoticesView,
+  judgeNoticesFit,
   miniPermitForKey,
 } from "@hb/contracts";
 import { ActivityError } from "../activities/errors";
@@ -110,19 +111,22 @@ export const judgedHere = async (
 
 /**
  * Until when a 微通知 has to last to tell someone judged here of its next
- * time; null when it will tell them nothing more: settled, no time to come
- * (paused or stopped, none will), or its 判定器 tells nobody, or not them any
- * more (toldLast). What a newcomer is asked for may be 0 by now, so having
+ * time (`until`), and when they want more than one, each of them, for times
+ * not known yet (`lasting`: JUDGE_LASTING_MS, or to the end of a 红包 that is
+ * over sooner). Null when it will tell them nothing more: settled, no time to
+ * come (paused or stopped, none will), or its 判定器 tells nobody, or not them
+ * any more (toldLast). What a newcomer is asked for may be 0 by now, so having
  * been told before counts too.
  */
 export async function nextTold(
   env: ApiBindings,
   activityId: string,
   userId: string,
+  now = Date.now(),
 ) {
   const next = await env.DB.prepare(
-    `SELECT w.due_at AS at FROM judge_wakes w JOIN code_judge_people p ON p.activity_id=w.activity_id
-       JOIN activity_code c ON c.activity_id=w.activity_id
+    `SELECT w.due_at AS at, a.deadline FROM judge_wakes w JOIN code_judge_people p ON p.activity_id=w.activity_id
+       JOIN activity_code c ON c.activity_id=w.activity_id JOIN activities a ON a.id=w.activity_id
      WHERE w.activity_id=?1 AND w.ran_at IS NULL AND w.failure IS NULL AND p.user_id=?2 AND p.settled_at IS NULL
        AND c.paused_at IS NULL AND c.stopped_at IS NULL
        AND (c.notices>0
@@ -130,8 +134,14 @@ export async function nextTold(
        AND NOT ${toldLast("?1", "?2")}`,
   )
     .bind(activityId, userId)
-    .first<{ at: number }>();
-  return next && next.at + OPENING_ROOM_MS;
+    .first<{ at: number; deadline: number | null }>();
+  if (!next) return null;
+  const until = next.at + OPENING_ROOM_MS;
+  const end = (next.deadline ?? Number.POSITIVE_INFINITY) + OPENING_ROOM_MS;
+  return {
+    until,
+    lasting: Math.max(until, Math.min(now + JUDGE_LASTING_MS, end)),
+  };
 }
 
 /**
@@ -212,13 +222,13 @@ export async function noticesToSetAside(
 /**
  * The same as a page asks before they submit, or counts again as they add
  * some; and once judged here, where they stand with its next time. `set`:
- * one for that is set aside first, if none is.
+ * that many are set aside in all first, all that are missing or none.
  */
 export async function judgeNoticesOf(
   env: ApiBindings,
   activityId: string,
   userId: string | null,
-  set = false,
+  set = 0,
   now = Date.now(),
 ): Promise<JudgeNoticesView> {
   const none = { judgeNotices: null };
@@ -248,19 +258,28 @@ export async function judgeNoticesOf(
     );
     return { judgeNotices: { ...asked, free, fit } };
   }
-  const until = await nextTold(env, activityId, userId);
-  if (until === null) return none;
+  const told = await nextTold(env, activityId, userId, now);
+  if (!told) return none;
   const label = miniPermitForKey({ kind: "judge", id: activityId });
   if (set)
-    await reservePermits(env, userId, label, 1, until, now, {
-      next: true,
-    }).run();
-  const next = await setAsideForNext(env, userId, label, until, now);
+    await reservePermits(
+      env,
+      userId,
+      label,
+      set,
+      set > 1 ? told.lasting : told.until,
+      now,
+      { next: true, rather: told.until },
+    ).run();
+  const next = await setAsideForNext(env, userId, label, told, now);
   // One given today lapses before it: nothing to ask them for yet.
-  if (!next.reserved && !next.fit && tooFarForNew(until, now)) return none;
+  if (!next.reserved && !next.fit && tooFarForNew(told.until, now)) return none;
+  const missing = set - next.reserved;
   return {
     ...none,
     next,
-    ...(set && !next.reserved ? { short: 1 } : {}),
+    ...(missing > 0
+      ? { short: Math.max(1, missing - judgeNoticesFit(next, set)) }
+      : {}),
   };
 }

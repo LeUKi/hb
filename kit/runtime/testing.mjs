@@ -352,7 +352,7 @@ export function fetchProblem(list) {
   if (list === undefined) return null;
   if (!Array.isArray(list)) return "fetch 要是一个数组，每个是一个请求的返回";
   if (list.length > NETWORK_LIMITS.requests)
-    return `fetch 最多写 ${NETWORK_LIMITS.requests} 个：一次判定最多发 ${NETWORK_LIMITS.requests} 个请求`;
+    return `fetch 最多写 ${NETWORK_LIMITS.requests} 个：一次判定或定时更新最多发 ${NETWORK_LIMITS.requests} 个请求`;
   for (const [index, answer] of list.entries()) {
     const where = `fetch 第 ${index + 1} 个`;
     if (!isObject(answer)) return `${where}要是一个对象`;
@@ -657,15 +657,15 @@ const raiseProblem = (raise) =>
 /** A step that is a wake() (docs/judge-wake-design.md §8). */
 function wakeStepProblem(step) {
   if (step.wake !== true) return "wake 要是 true";
-  const given = ["who", "input", "level", "param", "link", "fetch"].filter(
-    (key) => Object.hasOwn(step, key),
+  const given = ["who", "input", "level", "param", "link"].filter((key) =>
+    Object.hasOwn(step, key),
   );
-  if (given.length > 0)
-    return `定时更新没有提交的人，也不能联网：不写 ${given.join("、")}`;
+  if (given.length > 0) return `定时更新没有提交的人：不写 ${given.join("、")}`;
   return (
-    only(step, ["wake", "at", "raise", "expect"], "") ??
+    only(step, ["wake", "at", "raise", "fetch", "expect"], "") ??
     timeProblem(step.at, "at") ??
     raiseProblem(step.raise) ??
+    fetchProblem(step.fetch) ??
     wakeExpectProblem(step.expect)
   );
 }
@@ -1135,6 +1135,7 @@ function planOf(test, protocol) {
           wake: true,
           at: times[index],
           ...(step.raise !== undefined ? { raise: step.raise } : {}),
+          fetch: step.fetch ?? [],
           expect: step.expect,
         };
       let id = people.get(step.who);
@@ -1617,7 +1618,10 @@ function wakeOutcome(step, ran, scenario) {
   const touched = new Set(
     [...ledger.moves, ...ledger.settled].map((move) => move.username),
   );
-  const found = wakeDifferences(step.expect, reading, scenario, people);
+  const found = [
+    ...wakeDifferences(step.expect, reading, scenario, people),
+    ...networkDifferences(answer),
+  ];
   return {
     passed: found.length === 0,
     ...(found.length > 0 ? { problem: found.join("；") } : {}),
@@ -1924,12 +1928,17 @@ export async function runTest(
     if (problem) return { at, ...refuse(problem) };
     if (step.raise) raiseScenario(scenario, step.raise);
     const settled = scenario.claims.length;
-    const ran = await wakeNext(scenario, { at }, wake);
+    const { fetch } = step;
+    const ran = await wakeNext(scenario, { at, fetch }, wake);
     if ("answer" in ran.answer)
       asked.push({
         answer: ran.answer.answer,
         again: async () => {
-          const second = await wake(ran.input, { seed: ran.seed, settled });
+          const second = await wake(
+            ran.input,
+            { seed: ran.seed, settled },
+            fetch,
+          );
           return "failure" in second ? null : { answer: second.answer };
         },
       });

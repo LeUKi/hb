@@ -1,4 +1,4 @@
-import { formatCount } from "@hb/contracts";
+import { formatCount, judgeNoticesFit } from "@hb/contracts";
 import { useAtomValue } from "jotai";
 import { useEffect, useRef } from "react";
 import {
@@ -21,7 +21,12 @@ import {
  * 小程序. Asked no more meanwhile (null: 微通知 was turned off, say), nothing
  * is missing.
  */
-function useNow(request: JudgeNoticesRequest | null) {
+function useNow(request: JudgeNoticesRequest | null):
+  | (Pick<JudgeNoticesRequest, "need" | "usable" | "missing" | "kept"> & {
+      free: number;
+      fit: number;
+    })
+  | null {
   const asking = request !== null && request.missing > 0;
   const { data, dataUpdatedAt } = useJudgeNotices(
     request?.activityId ?? "",
@@ -31,6 +36,20 @@ function useNow(request: JudgeNoticesRequest | null) {
   // Counted before this was answered: the answer is the newer word.
   if (!asking || !data || dataUpdatedAt < request.at)
     return { ...request, free: 0, fit: 0 };
+  if (request.kept !== undefined) {
+    const { next } = data;
+    if (!next) return { ...request, missing: 0, free: 0, fit: 0 };
+    const fit = judgeNoticesFit(next, request.need);
+    const usable = next.reserved + fit;
+    return {
+      ...request,
+      kept: next.reserved,
+      usable,
+      missing: Math.max(0, request.need - usable),
+      free: next.free,
+      fit,
+    };
+  }
   return data.judgeNotices ?? { ...request, missing: 0, free: 0, fit: 0 };
 }
 
@@ -39,7 +58,8 @@ function useNow(request: JudgeNoticesRequest | null) {
  * a 红包 whose 判定器 calls people back, how many are set aside and why.
  * With enough, one press sets them aside and submits; too few, the way to
  * add them, as 红包广场's dialog shows it, and it submits by itself once
- * there are enough. Closed, nothing is submitted.
+ * there are enough. Closed, nothing is submitted. Asked for by the 附带网页
+ * (hb.reserve()), the same without a submission.
  */
 export function JudgeNoticesDialog() {
   const request = useAtomValue(judgeNoticesAtom);
@@ -60,9 +80,12 @@ export function JudgeNoticesDialog() {
   }, [enough, request]);
   const short = (shown?.missing ?? 0) > 0;
   const sending = shown?.agreed === true;
-  const need = formatCount(shown?.need ?? 0);
+  /** hb.reserve(): how many there are already; nothing is submitted. */
+  const kept = shown?.kept;
+  const alone = kept !== undefined;
+  const need = formatCount((shown?.need ?? 0) - (kept ?? 0));
   const settled = useSettledPress(request !== null);
-  const usable = formatCount(shown?.usable ?? 0);
+  const usable = formatCount((shown?.usable ?? 0) - (kept ?? 0));
   const close = () => request?.resolve(false);
   return (
     <ConfirmDialog
@@ -75,9 +98,14 @@ export function JudgeNoticesDialog() {
           ? `还差 ${formatCount(said.current)} 条微通知`
           : `预留 ${need} 条微通知`
       }
-      text={`${watchWords.judge(shown?.need ?? 0)}。${
-        short ? "不够就不能参加。" : ""
-      }`}
+      text={
+        alone
+          ? watchWords.judgeAll(shown?.need ?? 0, now?.kept ?? kept)
+          : `${watchWords.judge(shown?.need ?? 0)}。${
+              short ? "不够就不能参加。" : ""
+            }`
+      }
+      error={sending ? null : shown?.error}
       actions={
         <>
           <Button
@@ -101,7 +129,13 @@ export function JudgeNoticesDialog() {
                 ? { "aria-disabled": true }
                 : settled(() => request?.resolve(true)))}
             >
-              {sending ? "正在提交…" : `预留 ${need} 条并提交`}
+              {alone
+                ? sending
+                  ? watchWords.saving
+                  : `预留 ${need} 条`
+                : sending
+                  ? "正在提交…"
+                  : `预留 ${need} 条并提交`}
             </Button>
           )}
         </>
@@ -110,12 +144,12 @@ export function JudgeNoticesDialog() {
       {short ? (
         <AddNoticesSteps
           missing={said.current}
-          then="加够以后，这里会自动预留并提交。"
+          then={`加够以后，这里会自动预留${alone ? "" : "并提交"}。`}
         >
           {lapsing > 0 && (
             <p>
-              你可用的微通知里有 {formatCount(lapsing)} 条不到 7
-              天就会过期，这次用不上。
+              你可用的微通知里有 {formatCount(lapsing)} 条
+              {alone ? "快过期了" : "不到 7 天就会过期"}，这次用不上。
             </p>
           )}
         </AddNoticesSteps>

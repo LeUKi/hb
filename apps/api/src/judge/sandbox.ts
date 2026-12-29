@@ -37,8 +37,9 @@ export const WAKE_WAIT_MS = 3000;
 const WAKE_REPLY_BYTES = LIMITS.wakeBytes + 1024;
 const WAKE_LOG_BYTES = 3 * 1024 * 1024;
 /**
- * A 联网 judgment, all of it (§9.3). Its requests are waited for; the rest
- * of it still has JUDGE_WAIT_MS (session.ts's deadline).
+ * A 联网 judgment or wake(), all of it (§9.3). Its requests are waited for;
+ * the rest of it still has JUDGE_WAIT_MS, or WAKE_WAIT_MS (session.ts's
+ * deadline).
  */
 export const NETWORK_WAIT_MS = NETWORK_LIMITS.judgmentMs;
 
@@ -151,6 +152,23 @@ export type JudgeNetwork =
       outbound: Fetcher;
     };
 
+/** The network a run has, as main.mjs is told it. */
+const networkBody = (network?: JudgeNetwork) =>
+  !network
+    ? null
+    : network.mode === "mock"
+      ? { list: network.list, mode: "mock", answers: network.answers }
+      : { list: network.list, mode: "live" };
+
+/**
+ * A test's requests (written answers only: a claim's or a 定时更新's are the
+ * gateway's to keep, where the code cannot reach).
+ */
+const askedOf = (network: JudgeNetwork | undefined, body: Asked): Asked =>
+  network?.mode === "mock" && (body.requests?.length || body.unused?.length)
+    ? { requests: body.requests ?? [], unused: body.unused ?? [] }
+    : {};
+
 export type JudgeRun = {
   code: string;
   fingerprint: string;
@@ -165,8 +183,8 @@ export type JudgeRun = {
   protocol?: number;
   network?: JudgeNetwork;
   /**
-   * When to give up, if not after `waitMs`: a 联网 judgment's clock, which
-   * stops while a request is out (session.ts).
+   * When to give up, if not after `waitMs`: a 联网 judgment's or wake()'s
+   * clock, which stops while a request is out (session.ts).
    */
   timer?: { late: Promise<"compute" | "total">; stop: () => void };
 };
@@ -248,11 +266,15 @@ function judgeEntrypoint(
  * read starts the Dynamic Worker, an empty one imports judge.js — so the
  * start and judge.js's top level are not timed as a judgment (最慢). The
  * same Worker ID on the same day: no further 份 (§7). What they answer the
- * judgments say again; each is waited on JUDGE_WAIT_MS at most.
+ * judgments say again; each is waited on JUDGE_WAIT_MS at most. A 联网
+ * 红包's own sandbox (`network`) for its 定时更新; code loading asks nothing.
  */
 export async function warmJudge(
   env: ApiBindings,
-  run: Pick<JudgeRun, "code" | "fingerprint" | "fresh">,
+  run: Pick<
+    JudgeRun,
+    "code" | "fingerprint" | "fresh" | "protocol" | "network"
+  >,
 ) {
   const entrypoint = judgeEntrypoint(env, run);
   for (const body of ["", "{}"]) {
@@ -343,7 +365,7 @@ async function textWithin(response: Response, bytes: number) {
 }
 
 /** What setup(), check(), explain() or wake() answered, or how it failed. */
-export type AskOutcome =
+export type AskOutcome = (
   | { answer: unknown; logs?: string[] }
   | {
       failure: SandboxFailure;
@@ -351,17 +373,22 @@ export type AskOutcome =
       logs?: string[];
       /** As SandboxOutcome's: its sandbox can go on. */
       hung?: true;
-    };
+    }
+) &
+  Asked;
 
 /**
  * One request main.mjs answers with `{ answer }` once judge.js is loaded:
- * what it answered, or how it failed, cut off after `waitMs`. `name` says
- * what timed out; `loading` is runJudge's; `bytes` is the longest reply
- * read, when it has a limit.
+ * what it answered, or how it failed, cut off after `waitMs`, or by the
+ * run's own `timer` (runJudge's). `name` says what timed out; `loading` is
+ * runJudge's; `bytes` is the longest reply read, when it has a limit.
  */
 async function askJudge(
   env: ApiBindings,
-  run: Pick<JudgeRun, "code" | "fingerprint" | "fresh" | "protocol">,
+  run: Pick<
+    JudgeRun,
+    "code" | "fingerprint" | "fresh" | "protocol" | "network" | "timer"
+  >,
   body: Record<string, unknown>,
   name: string,
   {
@@ -383,15 +410,20 @@ async function askJudge(
     );
   request.catch(() => {});
   let timer: ReturnType<typeof setTimeout> | undefined;
-  const late = new Promise<{ late: true }>((resolve) => {
-    timer = setTimeout(() => resolve({ late: true }), waitMs);
-  });
+  const late = run.timer
+    ? run.timer.late.then((late) => ({ late }))
+    : new Promise<{ late: "all" }>((resolve) => {
+        timer = setTimeout(() => resolve({ late: "all" }), waitMs);
+      });
   try {
     const text = await Promise.race([request, late]);
     if (text !== null && typeof text === "object")
       return {
         failure: "timeout",
-        detail: `${name} 超过 ${waitText(waitMs)}没有返回`,
+        detail:
+          text.late === "compute"
+            ? `除了等网络，${name} 超过 ${waitText(waitMs)}没有返回`
+            : `${name} 超过 ${waitText(text.late === "total" ? NETWORK_WAIT_MS : waitMs)}没有返回`,
       };
     if (text === null)
       return { failure: "invalid", detail: `${name} 返回的值太大` };
@@ -399,8 +431,11 @@ async function askJudge(
       answer?: unknown;
       error?: { kind: SandboxFailure; detail: string };
       logs?: string[];
+    } & Asked;
+    const said = {
+      ...(read.logs?.length ? { logs: read.logs } : {}),
+      ...askedOf(run.network, read),
     };
-    const logs = read.logs?.length ? { logs: read.logs } : {};
     if (read.error) {
       const kind = REPORTED.has(read.error.kind) ? read.error.kind : "invalid";
       return {
@@ -408,10 +443,10 @@ async function askJudge(
         // runJudge has it.
         failure: kind === "load" && !loading ? "unavailable" : kind,
         detail: String(read.error.detail ?? "").slice(0, 500),
-        ...logs,
+        ...said,
       };
     }
-    return { answer: read.answer ?? null, ...logs };
+    return { answer: read.answer ?? null, ...said };
   } catch (error) {
     const outcome = classify(error, loading);
     return "failure" in outcome
@@ -423,6 +458,7 @@ async function askJudge(
       : { failure: "unavailable", detail: `${name} 没有返回` };
   } finally {
     clearTimeout(timer);
+    run.timer?.stop();
   }
 }
 
@@ -494,20 +530,27 @@ export function setupInJudge(
  * at `input.now`, tools.random and Math.random() drawn from `seed`
  * (wakeSeed), `settled` people paid by then: what it answered (for
  * readWake and wakeOthersProblem), or how it failed, as runJudge says it
- * (`loading` is runJudge's). Its 判定器 is the one without 联网, a 联网
- * 红包's too: wake() has no network.
+ * (`loading` is runJudge's). Its `network` and `timer` are a judgment's: a
+ * 联网 红包's wake() goes out as its judge() does, in the same 判定器.
  */
 export function wakeInJudge(
   env: ApiBindings,
   run: Pick<
     JudgeRun,
-    "code" | "fingerprint" | "fresh" | "protocol" | "capture"
+    | "code"
+    | "fingerprint"
+    | "fresh"
+    | "protocol"
+    | "capture"
+    | "network"
+    | "timer"
   >,
   wake: { input: WakeInput; settled: number; seed: string },
   loading = false,
 ): Promise<AskOutcome> {
   const capture = run.capture === true;
-  return askJudge(env, run, { wake, capture }, "wake", {
+  const body = { wake, capture, network: networkBody(run.network) };
+  return askJudge(env, run, body, "wake", {
     waitMs: WAKE_WAIT_MS,
     cpuMs: WAKE_CPU_MS,
     loading,
@@ -527,18 +570,13 @@ export async function runJudge(
   const waitMs =
     run.waitMs ??
     (run.network?.mode === "live" ? NETWORK_WAIT_MS : JUDGE_WAIT_MS);
-  const { network } = run;
   const request = judgeEntrypoint(env, run).fetch("http://judge/", {
     method: "POST",
     body: JSON.stringify({
       submission: run.submission,
       seeds: run.seeds,
       capture: run.capture === true,
-      network: !network
-        ? null
-        : network.mode === "mock"
-          ? { list: network.list, mode: "mock", answers: network.answers }
-          : { list: network.list, mode: "live" },
+      network: networkBody(run.network),
     }),
   });
   // A judgment given up on still ends (or is killed) later: nothing waits.
@@ -571,12 +609,7 @@ export async function runJudge(
       error?: { kind: SandboxFailure; detail: string };
       logs?: string[];
     } & Asked;
-    // A test's requests (written answers only: a claim's are the gateway's
-    // to keep, where the code cannot reach).
-    const asked: Asked =
-      network?.mode === "mock" && (body.requests?.length || body.unused?.length)
-        ? { requests: body.requests ?? [], unused: body.unused ?? [] }
-        : {};
+    const asked = askedOf(run.network, body);
     if (body.error) {
       // judge.js shares main.mjs's isolate and can forge its answer: a kind
       // main.mjs never reports (a timeout, the platform failing) is the

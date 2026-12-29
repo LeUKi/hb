@@ -418,6 +418,12 @@
           "type": "integer",
           "minimum": 1
         },
+        "fetch": {
+          "description": "这一次的请求拿到的返回（联网，协议第 9 节），最多 3 个",
+          "type": "array",
+          "maxItems": 3,
+          "items": { "$ref": "#/$defs/fetchAnswer" }
+        },
         "expect": { "$ref": "#/$defs/wakeExpect" }
       }
     },

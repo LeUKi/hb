@@ -36,8 +36,8 @@ export function wake({ state, params, now, hongbao, players }, tools) {
 - `players`：判定过、还没结算的人，按第一次被判定的先后。已经结算的不在里面（写给他们算出错）。
 - `others` 里一项只有 `id`、`add`、`message`（最多 200 个字）、`notify`、`last`（以后不再通知他，见第 4 节）。第一版不能写 `settle`、`state`、`view`、`param`：每个人自己的状态由他下一次提交或 `judge()` 改。`notify: true` 必须有 `message`。
 - `tools` 和 `judge()` 的一样，没有 `userRandom`；`Math.random()`、`tools.random` 来自这个红包的种子和第几次（`seeds.mjs` 的 `wakeSeed`），能重放。`setup()` 现在也拿得到 `tools`（同样没有 `userRandom`）。
-- `wake()` 不能联网：同时导出 `wake` 和 `network` 的代码，`judge()` 照样能联网，`wake()` 里 `fetch` 用不了。`meta.sealed` 和 `network` 不能一起写。
-- 沙箱：一次最多 200 ms CPU、等 3 秒；算一次沙箱使用。返回值最大 1 MB，`state`、`view` 的上限不变。
+- **`wake()` 能联网**（2026-12-29 加，第一版不能）：同时导出 `wake` 和 `network` 的代码，`wake()` 里也能 `fetch`，规则和 `judge()` 一样（一次最多 3 个请求，每个 10 秒，返回最大 64 KB，只能去 `network` 里的地址，`token: true` 的带 `X-Hb-Token`）。为的是结果在作者自己的服务上、到点又没有人在线的玩法。`meta.sealed` 和 `network` 照旧不能一起写。
+- 沙箱：一次最多 200 ms CPU、等 3 秒；联网的最多 15 秒，等请求的时间不算进那 3 秒。算一次沙箱使用。返回值最大 1 MB，`state`、`view` 的上限不变。
 - 代码写了 `wakeAt` 却没导出 `wake`，部署时的测试不通过。**只有部署时记下“导出了 `wake`”（`declarations.wake`）的版本，`wakeAt` 才算数**；以前部署的版本重新部署一次才行。
 
 ## 2 定时更新
@@ -70,7 +70,10 @@ export function wake({ state, params, now, hongbao, players }, tools) {
 
 - 沙箱不可用、数据库写失败：不算，按 `drawRetryDelay` 重试到截止。数据库的约束不收（每次都会不收）按超时算：重试 5 次，第 6 次暂停，原因写明。
 - 超时、内存不够：最多重试 5 次，第 6 次暂停红包。每次换一个沙箱（超时同 `recordFailure`）。内存是同一份代码的红包在一个沙箱里合用的，一次不够不一定是它自己用的。
-- 抛错、返回值不合格：马上暂停红包，写进 `last_error`，通知红包作者（“判定器出错，暂停领取”，和连续 5 次判定出错同一种通知，一个红包一次；不写原因）。
+- **这次发过请求的**，抛错、返回值不合格也按超时算：重试 5 次，第 6 次暂停。没接住的“连不上”、对方回了一半的数据，过一会儿可能就好了，不该一次就让整局停住。间隔是 5、10、20、40、80 秒，前后不到 3 分钟，所以开发文档还是要作者自己接住，回 `{ wakeAt: now + 60_000 }`。
+- 红包站自己的网关出错（`session.broken`）不算次数，和沙箱不可用一样重试到截止；代码接住了、返回了东西也不算数。
+- 每次重试从头跑，请求再发一遍：对方要能重复收。没跑成的请求不留记录，只有写成功的那一次存着。
+- 其余的抛错、返回值不合格：马上暂停红包，写进 `last_error`，通知红包作者（“判定器出错，暂停领取”，和连续 5 次判定出错同一种通知，一个红包一次；不写原因）。
 - 跑之前先 `warmJudge`。
 - 是哪一种暂停：定时更新出错不算进 `failures_in_row`，所以暂停了而连续出错不到 5 次的就是它（`judge/pause.ts`）。接口在 `paused` 旁边多给 `pausedByWake: true`（红包页、发出的红包、编辑页、站长页），给领的人写“判定器出错，暂停领取”，给红包作者和站长写“判定器定时更新红包时出错，已暂停领取”，不写“判定器连续出错”。红包作者从红包页的“看原因”到判定记录的“出错”看原因；写了 `sealed` 的红包结束以前看不到原因（第 5 节）。
 - 这两种暂停都不会恢复，只能提前结束或由站长停用，还在等的那一次就不跑了。会恢复的是别的原因：商户余额不足、积分系统关着、站长关了领取、维护模式。恢复以后最多 1 分钟就跑还在等的那一次，有人先提交就在判定他之前跑，晚了多少看 `now`。
@@ -90,6 +93,7 @@ export function wake({ state, params, now, hongbao, players }, tools) {
 - `judge_wakes`：一个红包的第 `n` 次（从 1）。`ran_at` 为空就是在等，同时最多一行（唯一索引）。`judged_before` 是跑之前有过几次判定，重放靠它排先后。`wake_at`、`notices` 是代码写的原样，下一行的 `due_at` 是处理过的。
 - `judge_wake_moves`：这一次里的一个人。`add_minor` 是代码写的（换算成分），`before_minor`、`after_minor` 是实际的。
 - `activity_code.sealed`、`activity_code.notices`。
+- `judge_wakes.fetches_ciphertext`（0101）：这一次的请求和返回，和 `code_judgments` 的一样加密，还在等的那一行必须是空的，写完不能改。只加列，旧版 API 不认识它也照常读写。
 - 触发器和 `code_judgments`、`code_judgment_moves` 的一样严：开放着、没结束、没暂停、没停用、第五版、早于截止；写完不能改、不能删。加注不能早于最近一次 `ran_at`。
 
 ## 3 记录
@@ -99,7 +103,7 @@ export function wake({ state, params, now, hongbao, players }, tools) {
 - **红包页上“判定器的回复”**：判定器最后对他说的那一句，定时更新说的也算。结算的金额、`hb.me()` 跟着变，`hooks.moved` 照旧推送。实现是 `standing.said`：定时更新最后对他说的，只在它比他最近一次提交新的时候才有；他再提交过（放话、写错回合也算），就回到判定器给他存的 `player.view`，所以判定器在这类回答里也要把 `player.view` 写成现在的情况。
 - **附带网页先演**：附带网页开着（宽屏在旁边，手机上拉起来）时，到了定好的时间，红包页先停在更新前的样子，写“时间到了，正在更新…”；网站拿到结果 7 秒后才一起更新，把悬念留给网页的动画。推给网页的数据不等，网页收着或没打开时红包页马上更新。实现是 `page-tells-first.ts`。
 - **定时更新跑过几次**：红包作者看的判定概况多一个 `wakes`。
-- **下载和重放**：`JudgeRecords.wakes`，`setup` 里多 `wakeAt`、`notices`。`npm run replay` 按 `after` 插在判定之间。
+- **下载和重放**：`JudgeRecords.wakes`，`setup` 里多 `wakeAt`、`notices`。`npm run replay` 按 `after` 插在判定之间。联网的那几次多 `fetches`，写法同判定的，重放时先比请求再比返回值。网站上的“我的记录”和判定记录里不显示定时更新的请求，只在下载里有。
 - **沙箱使用**：算一次，记在红包作者名下。
 
 ## 4 微通知
@@ -113,7 +117,13 @@ export function wake({ state, params, now, hongbao, players }, tools) {
 - 第一次提交预留时，先留能用到下一次更新的，再留快到期的。
 - `next.reserved` 只数能留到下次更新的，再减去已经在排队、马上要用掉的那一条。
 - 演练用的（`practice`，正式站不能有）和真的一样，一次通知用掉 1 条、记成已发，但什么都不发给社区。
-- **已经参加、但一条都没预留的**（自己取消了、过期了、用完了，或者参加时开关关着）：还有下次更新、他没结算、而且这个判定器会通知他（`notices > 0`，或者通知过他），同一个接口多回 `next: { reserved, free, fit }`。红包页在他的待结算下面写“没有预留微通知，有新消息时不会私信你”，旁边“预留 1 条”（`PUT` 同一个地址，`{ reserved: 1 }`）；没有能用的就去小程序增加。小程序那一页也一样，不再说“你已经参加了，不用再预留”。
+- **已经参加的**：还有下次更新、他没结算、而且这个判定器会通知他（`notices > 0`，或者通知过他），同一个接口多回 `next: { reserved, free, fit, more }`。红包页在他的待结算下面写“已预留 2 条，有新消息时私信你，每次用 1 条”和“再加 1 条”；一条都没有的（自己取消了、过期了、用完了，或者参加时开关关着）写“没有预留微通知，有新消息时不会私信你”和“预留 1 条”。没有能用的就去小程序增加。小程序那一页也一样。
+  - `PUT` 同一个地址，`{ reserved: n }`（1–20）：**一共留到 n 条，不是再加 n 条**（2026-12-29 加，以前只能写 1）。连点两次、断了重发都不会多留。全有或全无，不够的回 `short`，还差几条。只加不减，要退用“取消预留”，全部退回。
+  - 只要 1 条时，能用到下次更新的就行（`fit` 数的是这种）；要 2 条以上时不知道后面几次在什么时候，每条都要至少还剩 7 天，7 天以内就结束的红包能用到结束后 2 小时就算（`more`）。两个数哪个管用由 `judgeNoticesFit` 定，网站、小程序和接口共用。
+  - 先留能用到下次更新的，再留快到期的。
+- **附带网页请他预留**：`hb.reserve(n)`（2026-12-29 加），n 也是一共几条。弹同一个弹窗，人点了才留，不够的在弹窗里去小程序增加，够了自己留好。回 `{ reserved: true, notices }` 或 `{ reserved: false, reason }`。和 `hb.share()` 一样要在点击里调用；关掉以后马上再请只回 `notices`，不弹（先 0.7 秒，再 3 秒、10 秒，和别的弹窗一样）。没参加过的回 `not_joined`：第一次提交时网站自己会问。
+- **`hb.me().notices`**：他给**这个红包**预留了几条，`null` 是之后不会再通知他。他一共有几条不给网页。
+- `wake()` 的 `players` 里不给每人还剩几条：私信是后来一条条发的，那时的数可能变了；条数还得另外存，不然重放对不上。让玩家自己挑哪几次提醒的，照 `kit/AGENTS.md` 的“让玩家自己挑提醒”，判定器不用知道条数。
 - **发**：`wake()` 写完以后，给 `notify` 的人里手上还有这个红包预留的条数的，各写一行；没有的不写，不走邮件，不动用别的条数（`takePermit` 换用整个池子里最快到期的那条照旧，只是不退到 `any`）。键是 `judge:<红包>:<用户>:<n>`。同一个人还没发过的旧行标成 `skipped`，已经在问的不动。名单打乱顺序。写完记 `judge_wakes.notified_at`；没记上的由定时任务补。
 - 文字：“@红包作者 的红包：”加 `message`，超过 200 个字截断加“…”。下面单独一行是红包的网址，不算在 200 个字里，也不截断：社区里点不了，给人复制用。**半角的 `( ) [ ]` 换成全角，所有通知都这样**：社区会把它们当成公式。
 - 速度：`SENDING_MS` 从 10 分钟改成 30 秒，从开始发邮件算起（微通知在前面，先发完），没轮到的邮件按间隔一封排一封地放回队列；`max_concurrency` 还是 1。
@@ -202,6 +212,7 @@ export const form = { page: "https://…/form", plain: true };
 - `tests.json` 的步骤多一种：`{ "wake": true, "at"?, "raise"?, "expect" }`，跑正在等的那一次。`at` 不写就是定的时间；写了是真正跑的时间，不能早于定的时间（试停机恢复以后）。没有在等的、或者一次提交的 `at` 已经到了定的时间却没先跑，这一步不通过。
 - 从哪里开始等：测试上写 `setup: true`，先跑一次 `setup()`，`state`、公开数据、`wakeAt`、`notices` 都是它返回的（`openedAt` 不写就是 `now`，算一次判定）；或者和 `state` 一起写 `wakeAt`，就是之前定下的时间。没写这两样的测试照旧不跑 `setup()`，除非代码里写了 `wakeAt` 又没导出 `wake`：跑一次看它是不是真的要，要就不通过。
 - `reveal`：`setup: true` 的从 `setup()` 写的开始，不然测试上写 `reveal: { rounds: 1 }`（之前已经公开到第几行）；定时更新的 `expect.reveal` 比这次以后一共公开了几行。写了不能写的参数，这一步算返回不对，同线上。
+- 联网的定时更新在那一步上写 `fetch`，同判定的一步；`simulate.json` 写在顶层的 `wakes`，第几项就是第几次。模拟器的 `hb.reserve()` 照网站弹窗，人人都够。
 - 模拟器到了时间自己跑，面板上有“跳到下一次”；通知和多公开了哪几行写在日志里，网页的 `params` 和红包信息跟着变。
 - `npm run replay` 见第 3 节。
 - 样例是开发包的 `examples/timed-guess`（限时竞猜）和 `examples/minority`（少数决）；怎么拼成一局、容易错在哪，写在 `kit/AGENTS.md` 的“回合制、能跨天的玩法”，不在这里重复。
@@ -318,3 +329,22 @@ ORDER BY w.due_at;
 ```
 
 有的话，等它们结束再退；等不了，就在旧版的 `kit/runtime/verdict.mjs` 里让 `WAKE_OTHER_KEYS` 多收一个 `last`（收下不用），重新生成 `runtime.generated.json`，退回到这一版。
+
+### 10.4 退回到定时更新不能联网的版本（0101 以前）
+
+表不用动。旧版里 `wake()` 的 `fetch` 会抛错：代码接住了的，会一直说“还没取到”，换回新版就好；没接住的，红包马上暂停，换回新版也不恢复。网页里旧的 `/sdk/v1.js` 没有 `hb.reserve`，调用会报错。退回以前先看哪些进行中的红包两样都有：
+
+```sql
+SELECT a.id, a.title, v.judge_id, v.n,
+  EXISTS(SELECT 1 FROM judge_wakes r WHERE r.activity_id=a.id AND r.fetches_ciphertext IS NOT NULL) AS used,
+  datetime(w.due_at/1000,'unixepoch','+8 hours') AS due_beijing,
+  datetime(a.deadline/1000,'unixepoch','+8 hours') AS deadline_beijing
+FROM judge_wakes w JOIN activities a ON a.id=w.activity_id
+JOIN activity_code c ON c.activity_id=a.id
+JOIN judge_versions v ON v.judge_id=c.judge_id AND v.n=c.judge_version
+WHERE w.ran_at IS NULL AND w.failure IS NULL AND a.ended_at IS NULL
+  AND json_extract(v.declarations,'$.wake')=1 AND c.network IS NOT NULL
+ORDER BY w.due_at;
+```
+
+有的话，等它们结束再退。

@@ -3,6 +3,8 @@
 // a released version shows a new use as it is.
 
 import {
+  JUDGE_NOTICES_MAX,
+  judgeNoticesFit,
   MINI_NOTICE_TEMPLATE,
   MINI_PERMIT_MAX,
   MINI_SQUARE_MAX,
@@ -235,8 +237,9 @@ export async function noticeAddOf(
     );
   }
   if (what === "judge") {
-    // docs/judge-wake-design.md §4: how many is the 红包's to say, not the
-    // address's (`n`), which was right as the page was opened.
+    // docs/judge-wake-design.md §4: how many a newcomer needs is the 红包's to
+    // say, not the address's (`n`), which was right as the page was opened;
+    // someone taking part, theirs.
     if (!activity || activity.openedAt === null)
       return none([], "没有找到这个红包，请回红包站重新打开。");
     const name = `“${activity.title}”`;
@@ -249,30 +252,34 @@ export async function noticeAddOf(
     if (!settings.kinds.judge)
       return none([each], "新消息的通知暂时关闭，不用预留。");
     if (userId && (await judgedHere(env, activity.id, userId))) {
-      const until = await nextTold(env, activity.id, userId);
-      if (until === null)
-        return none([], `${name}不会再通知你了，不用再预留。`);
-      const { reserved, free, fit } = await setAsideForNext(
+      const next = await nextTold(env, activity.id, userId, now);
+      if (!next) return none([], `${name}不会再通知你了，不用再预留。`);
+      const stand = await setAsideForNext(
         env,
         userId,
         `judge:${activity.id}`,
-        until,
+        next,
         now,
       );
-      if (!reserved && !fit && tooFarForNew(until, now))
+      const { reserved, free } = stand;
+      if (!reserved && !stand.fit && tooFarForNew(next.until, now))
         return none(
           [each],
           "离下次更新还有 30 天以上，今天增加的到那时已经过期，过些天再来。",
         );
+      const wanted = wantedOf(asked.n, JUDGE_NOTICES_MAX);
+      const fit = judgeNoticesFit(stand, wanted);
       return page(
         { kind: "judge", id: activity.id },
         each,
-        1,
+        wanted,
         { kept: reserved, usable: fit },
-        reserved
+        reserved >= wanted
           ? "预留好了，有新消息时会私信你。"
-          : "够了，回红包页点“预留 1 条”。",
-        free > fit ? "你可用的有几条在下次更新前就会过期，这次用不上。" : "",
+          : "够了，回红包页就能预留。",
+        free > fit
+          ? `你可用的有几条${wanted > 1 ? "快过期了" : "在下次更新前就会过期"}，这次用不上。`
+          : "",
       );
     }
     const row = await findJudgeRow(env, activity.id);

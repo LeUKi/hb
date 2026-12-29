@@ -264,14 +264,25 @@ export type SquareWatchView = {
  */
 export type JudgeNoticesView = {
   judgeNotices: (JudgeNoticesNeeded & { free: number; fit: number }) | null;
-  next?: { reserved: number; free: number; fit: number };
+  next?: { reserved: number; free: number; fit: number; more: number };
   /** Asked for and not set aside: this many 微通知 are missing. */
   short?: number;
 };
-/** PUT /api/activities/:id/judge-notices: one for its next time (`next`). */
+/** The most set aside for one 红包's 判定器, as many as it may ask for. */
+export const JUDGE_NOTICES_MAX = 20;
+/**
+ * PUT /api/activities/:id/judge-notices: at least this many set aside for it
+ * in all, by someone judged there. Never fewer than there are: 取消预留 gives
+ * them back.
+ */
 export const judgeNoticesInputSchema = z.strictObject({
-  reserved: z.literal(1),
+  reserved: z.number().int().min(1).max(JUDGE_NOTICES_MAX),
 });
+/** Of what is 可用, how many will do to have `wanted` set aside in all. */
+export const judgeNoticesFit = (
+  next: NonNullable<JudgeNoticesView["next"]>,
+  wanted: number,
+) => (wanted > 1 ? next.more : next.fit);
 
 /**
  * PUT /api/square/watch: at least this many 微通知 set aside, or 0 to call

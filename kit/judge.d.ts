@@ -663,8 +663,11 @@ export interface WakeAnswer {
 
 /**
  * 第五版：judge.js 可以导出 `wake(input, tools)`，到了 wakeAt 网站跑一次（算一次沙箱
- * 使用），没有提交的人。一次最多 200 ms CPU；不能联网。Math.random() 来自红包的种子和
- * 第几次，能重放。抛错或返回值不合格，红包马上暂停。
+ * 使用），没有提交的人。一次最多 200 ms CPU。Math.random() 来自红包的种子和第几次，
+ * 能重放。抛错或返回值不合格，红包马上暂停。
+ * 导出了 network 就能在这里用 fetch()，限制和 judge() 一样：比如到点取结果来发钱。这一次
+ * 联网以后才抛错的，隔几秒到一分多钟再试，最多再试 5 次，还不行才暂停；每次重试都从头跑，
+ * 请求也重新发。对方可能更久不通，就接住错误，返回 { wakeAt: now + 60_000 } 过一会儿再来。
  */
 export type Wake = (
   input: WakeInput,
@@ -679,7 +682,7 @@ export type Wake = (
  * X-Hb-Token（JWT：iss 是 https://hb.lafi.sh/judge，aud 是对方的来源，hongbao、
  * sender、judge、judgeVersion），对方验它就知道请求来自哪个红包、谁发的、哪个判定器；你自己的后端也要它，就写成
  * { url: "https://你的后端/", token: true }。写成字符串的地址不带。
- * 判定里直接用 fetch()：每次判定最多 3 个请求，只许 GET 和 POST，请求体最大 16 KB，
+ * judge() 和 wake() 里直接用 fetch()：每次最多 3 个请求，只许 GET 和 POST，请求体最大 16 KB，
  * 单个请求 10 秒、返回最大 64 KB，不跟随跳转；不行时 fetch() 抛 TypeError（“联网失败：…”）。
  * 代码结束后公开，写在里面的令牌也会公开；红包结束后，领的人能看到自己那几次判定的返回内容。
  */
@@ -870,6 +873,8 @@ export interface WakeStep {
   at?: TestTime;
   /** 同 TestStep.raise */
   raise?: number;
+  /** 这一次的请求拿到的返回，最多 3 个 */
+  fetch?: FetchAnswer[];
   expect: WakeExpect;
   who?: never;
   input?: never;
@@ -1003,6 +1008,19 @@ export type TestExpect = {
     end?: boolean;
   };
 
+/** 记录里的一个请求和拿到的返回；返回按 UTF-8 文本记。 */
+export interface RecordedFetch {
+  method: "GET" | "POST";
+  url: string;
+  body?: string;
+  status?: number;
+  contentType?: string;
+  response?: string;
+  /** 失败：超时、连不上、返回超过 64 KB */
+  error?: "timeout" | "unreachable" | "too-big";
+  ms: number;
+}
+
 /**
  * 红包作者下载的完整领取记录（网站上“下载完整记录”）：每次判定交给代码的
  * 输入和那时的情况，加上代码的回答；npm run replay 拿它逐条重放核对。
@@ -1077,6 +1095,8 @@ export interface JudgeRecords {
     title: string;
     /** 代码的回答，写了什么就有什么 */
     answer: WakeAnswer;
+    /** 联网：这一次发出的请求和拿到的返回，按先后 */
+    fetches?: RecordedFetch[];
   }[];
   /** 按判定的先后 */
   judgments: {
@@ -1114,17 +1134,7 @@ export interface JudgeRecords {
     note?: "floor" | "cap" | "last";
     /** 第四版以前：这一份领到的时间；没领成（比如到点结束了）就没有 */
     claimedAt?: number;
-    /** 联网（第二版）：这次判定发出的请求和拿到的返回，按先后；返回按 UTF-8 文本记 */
-    fetches?: {
-      method: "GET" | "POST";
-      url: string;
-      body?: string;
-      status?: number;
-      contentType?: string;
-      response?: string;
-      /** 失败：超时、连不上、返回超过 64 KB */
-      error?: "timeout" | "unreachable" | "too-big";
-      ms: number;
-    }[];
+    /** 联网（第二版）：这次判定发出的请求和拿到的返回，按先后 */
+    fetches?: RecordedFetch[];
   }[];
 }

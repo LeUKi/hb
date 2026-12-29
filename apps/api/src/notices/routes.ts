@@ -379,8 +379,8 @@ export const noticeRoutes = new Hono<ApiContext>()
       await judgeNoticesOf(c.env, c.req.param("id"), session?.user.id ?? null),
     );
   })
-  // One for its next time, for whoever takes part with none left: theirs
-  // lapsed, were called off, or are used up.
+  // That many set aside for its times to come, for whoever takes part: theirs
+  // lapsed, were called off or are used up, or they want to be told more often.
   .put("/activities/:id/judge-notices", async (c) => {
     const session = await requireProtectedMutation(c);
     const input = judgeNoticesInputSchema.safeParse(
@@ -392,7 +392,7 @@ export const noticeRoutes = new Hono<ApiContext>()
       c.env,
       c.req.param("id"),
       session.user.id,
-      true,
+      input.data.reserved,
     );
     if (!view.next)
       throw new ActivityError(

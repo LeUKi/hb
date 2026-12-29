@@ -1,5 +1,6 @@
 // A 联网 judgment's requests (docs/programmable-hongbao-design.md §9.3,
-// §9.4), kept by the 红包's Durable Object while the judgment runs: the
+// §9.4), or a 定时更新's (docs/judge-wake-design.md §1: a judgment below is
+// either), kept by the 红包's Durable Object while the judgment runs: the
 // gateway asks it before each request (one under way, at most three) and
 // gives it each record after. Only what the gateway says goes in, never
 // what the sandbox says: the code shares the sandbox and could say anything.
@@ -74,7 +75,7 @@ export class NetworkSession {
 
   /**
    * The judgment's timer: late once `budgetMs` of it passed with no
-   * request out (the 300 ms every judgment has), or `capMs` of it in all.
+   * request out (what one without 联网 has), or `capMs` of it in all.
    */
   deadline(budgetMs: number, capMs: number) {
     this.budget = budgetMs;

@@ -1,5 +1,7 @@
 import {
+  JUDGE_NOTICES_MAX,
   type JudgeAnnouncement,
+  type JudgeNoticesView,
   type JudgeView,
   type MyJudgmentList,
   PAGE_IDENTITY_NONCE,
@@ -21,6 +23,7 @@ import {
 } from "../../lib/attempt-cooldown";
 import { useCachedQueryData } from "../../lib/cached-query";
 import { liveJudgedAtom } from "../../lib/live-state";
+import { noticeKeys, useReserveForPage } from "../../lib/notices";
 import { openOverlay } from "../../lib/overlay";
 import { PageQuiet, sentSince } from "../../lib/page-asks";
 import { pageStanding } from "../../lib/page-standing";
@@ -28,6 +31,7 @@ import {
   notFilled,
   notIdentified,
   notJudged,
+  notReserved,
   notShared,
   type PageSubmitReason,
   type PageSubmitResult,
@@ -126,6 +130,7 @@ function meOf(
   participation: ParticipationCache | undefined,
   cooldownUntil: number | null,
   allowed: boolean,
+  notices: number | null,
 ) {
   if (!user) return { signedIn: false as const };
   const standing = activity
@@ -166,6 +171,9 @@ function meOf(
         ? money.amount(participation.standing.pending)
         : null,
     settled: participation?.standing?.settled === true,
+    // 判定器微通知 (docs/judge-wake-design.md §4): how many are set aside for
+    // this 红包, never how many they have; null when nothing is to be told.
+    notices,
   };
 }
 
@@ -219,7 +227,8 @@ type Ask =
   | { hb: 1; id: number; type: "form" }
   | { hb: 1; id: number; type: "mine"; next: string | null }
   | { hb: 1; id: number; type: "identity"; nonce?: string }
-  | { hb: 1; id: number; type: "share"; text?: string };
+  | { hb: 1; id: number; type: "share"; text?: string }
+  | { hb: 1; id: number; type: "reserve"; count: number };
 
 /** Not judged because the visitor closed what they were asked. */
 const CLOSED = new Set<PageSubmitReason>(["denied", "notices", "human_check"]);
@@ -265,6 +274,13 @@ function askOf(data: unknown): Ask | null {
   )
     return ask as Ask;
   if (ask.type === "share" && optionalText(ask.text, 1000)) return ask as Ask;
+  if (
+    ask.type === "reserve" &&
+    Number.isInteger(ask.count) &&
+    Number(ask.count) >= 1 &&
+    Number(ask.count) <= JUDGE_NOTICES_MAX
+  )
+    return ask as Ask;
   return null;
 }
 
@@ -287,7 +303,7 @@ function shareLineOf(text: string | undefined): string | undefined | null {
  * (any 红包); the viewer's own record; everyone judged; their standing
  * (hb.me()) and the server's clock, pushed as they move; the login card,
  * asked for; a token saying who they are, for the page's own server (any
- * 红包, allowed first).
+ * 红包, allowed first); 微通知 set aside for its 判定器's times.
  */
 export function usePageBridge(
   frame: RefObject<HTMLIFrameElement | null>,
@@ -329,12 +345,18 @@ export function usePageBridge(
       Boolean(user && activityId && pageAllowed(user.id, activityId, origin)),
     [user, activityId, origin, allows],
   );
+  // As the 红包 page counts them (hero.tsx JudgeWatch), not read again here.
+  const set = useCachedQueryData<JudgeNoticesView>(
+    activityId && user ? noticeKeys.judge(activityId, user.id) : null,
+  );
+  const reserveForPage = useReserveForPage();
   const me = meOf(
     activity,
     user,
     participation,
     cooling && cooldown ? cooldown.nextAllowedAt : null,
     allowed,
+    set?.next?.reserved ?? null,
   );
   const myView = user ? myViewOf(participation) : null;
   // How far the server's clock is from this one (hb.now()): known once
@@ -355,6 +377,7 @@ export function usePageBridge(
     submitForPage,
     fillForPage,
     identityForPage,
+    reserveForPage,
     openAccount,
     router,
     me,
@@ -371,6 +394,7 @@ export function usePageBridge(
     submitForPage,
     fillForPage,
     identityForPage,
+    reserveForPage,
     openAccount,
     router,
     me,
@@ -416,8 +440,14 @@ export function usePageBridge(
       answer: notJudged("denied") as PageSubmitResult,
     },
     identity: new PageQuiet(),
+    reserve: new PageQuiet(),
   });
-  const busy = useRef({ submit: false, mine: false, identity: false });
+  const busy = useRef({
+    submit: false,
+    mine: false,
+    identity: false,
+    reserve: false,
+  });
 
   useEffect(() => {
     if (activityId === null) return;
@@ -481,7 +511,8 @@ export function usePageBridge(
       }
       if (ask.type === "submit") {
         if (!state.onPage) return reply({ value: notJudged("away") });
-        if (busy.current.submit) return reply({ value: notJudged("busy") });
+        if (busy.current.submit || busy.current.reserve)
+          return reply({ value: notJudged("busy") });
         if (!state.user && !opens())
           return reply({ value: notJudged("login") });
         const no = refused.current.submit;
@@ -542,6 +573,27 @@ export function usePageBridge(
           reply({ value });
         } finally {
           busy.current.identity = false;
+        }
+        return;
+      }
+      if (ask.type === "reserve") {
+        if (!state.onPage) return reply({ value: notReserved("away") });
+        if (!state.me.signedIn) return reply({ value: notReserved("login") });
+        if (state.me.pending === null)
+          return reply({ value: notReserved("not_joined") });
+        // One question over the window at a time.
+        const { panel, omnibox } = state.router.state.location.state;
+        if (busy.current.reserve || busy.current.submit || panel || omnibox)
+          return reply({ value: notReserved("busy") });
+        const no = refused.current.reserve;
+        if (!no.allows()) return reply({ value: notReserved("notices") });
+        busy.current.reserve = true;
+        try {
+          const value = await state.reserveForPage(activityId, ask.count);
+          if (!value.reserved && value.reason === "notices") no.hush();
+          reply({ value });
+        } finally {
+          busy.current.reserve = false;
         }
         return;
       }

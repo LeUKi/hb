@@ -1,5 +1,5 @@
 import { env } from "cloudflare:test";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import type { Submission, WakeInput } from "../../../kit/judge";
 import frozenV4 from "../../../kit/runtime/frozen/v4.json";
 import {
@@ -437,11 +437,19 @@ describe("wake() in the judge sandbox", () => {
   const judging = "export function judge() { return {}; }";
   const wake = (
     code: string,
-    { capture, loading }: { capture?: boolean; loading?: boolean } = {},
+    {
+      capture,
+      loading,
+      network,
+    }: {
+      capture?: boolean;
+      loading?: boolean;
+      network?: Parameters<typeof wakeInJudge>[1]["network"];
+    } = {},
   ) =>
     wakeInJudge(
       env,
-      { code, fingerprint: sha256Text(code), capture },
+      { code, fingerprint: sha256Text(code), capture, network },
       { input: input(), settled: 1, seed },
       loading,
     );
@@ -481,17 +489,62 @@ export async function wake({ state, params, now, hongbao, players }, tools) {
     });
   });
 
-  it("has no network, whatever judge.js exports", async () => {
-    expect(
-      await wake(`export const network = ["https://example.com/"];
+  it("asks as judge() does, and only when it is given a network", async () => {
+    const asking = `export const network = ["https://example.com/"];
 ${judging}
 export async function wake() {
-  try { await fetch("https://example.com/"); } catch (error) { return { state: error.message }; }
-  return { state: "open" };
-}`),
+  const said = [];
+  for (const path of ["draw", "late"])
+    try {
+      const response = await fetch("https://example.com/" + path);
+      said.push(await response.json());
+    } catch (error) { said.push(error.message); }
+  return { state: said };
+}`;
+    const none = "联网失败：这个红包没有联网（judge.js 没有导出 network）";
+    expect(await wake(asking)).toEqual({ answer: { state: [none, none] } });
+    expect(
+      await wake(asking, {
+        network: {
+          mode: "mock",
+          list: ["https://example.com/"],
+          answers: [
+            { url: "https://example.com/draw", json: { out: 6 } },
+            { url: "https://example.com/other", json: 1 },
+          ],
+        },
+      }),
     ).toEqual({
-      answer: { state: "联网失败：wake 不能联网，只有 judge 可以" },
+      answer: { state: [{ out: 6 }, expect.stringContaining("联网失败：")] },
+      requests: [
+        { method: "GET", url: "https://example.com/draw" },
+        { method: "GET", url: "https://example.com/late", unanswered: true },
+      ],
+      unused: [{ method: "GET", url: "https://example.com/other" }],
     });
+  });
+
+  it("is given up on by its own clock when it has one", async () => {
+    const endless = `${judging}
+export async function wake() { await new Promise((resolve) => setTimeout(resolve, 60_000)); }`;
+    for (const [late, detail] of [
+      ["compute", "除了等网络，wake 超过 3 秒没有返回"],
+      ["total", "wake 超过 15 秒没有返回"],
+    ] as const) {
+      const stop = vi.fn();
+      expect(
+        await wakeInJudge(
+          env,
+          {
+            code: endless,
+            fingerprint: sha256Text(endless),
+            timer: { late: Promise.resolve(late), stop },
+          },
+          { input: input(), settled: 1, seed },
+        ),
+      ).toEqual({ failure: "timeout", detail });
+      expect(stop).toHaveBeenCalledTimes(1);
+    }
   });
 
   it("tells each kind of failure apart, as a judgment's", async () => {
