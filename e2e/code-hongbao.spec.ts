@@ -1456,6 +1456,8 @@ test.describe("代码判定红包", () => {
   test("定时草稿（别人）：标签只说奖池，不说份数；不去读还没有的我的记录；删了以后不再一直问", async ({
     page,
   }) => {
+    // Read every 15 s, and one more such wait after it is gone.
+    test.setTimeout(75_000);
     await mockSession(page, viewer);
     const state = await mockCodeHongbao(page);
     state.activity = {

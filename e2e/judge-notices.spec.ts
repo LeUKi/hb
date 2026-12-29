@@ -994,7 +994,7 @@ test.describe("定时更新", () => {
         if (message === "ping") ws.send("pong");
       });
     });
-    const wakeAt = Date.now() + 25_000;
+    const wakeAt = Date.now() + 12_000;
     const state = await mockWakeHongbao(page, {
       ...joined(),
       free: 0,
@@ -1005,7 +1005,7 @@ test.describe("定时更新", () => {
     const board = page.locator("[data-hb-part=judge-board]");
     const records = page.locator("[data-hb-part=my-judgments]");
     await expect(records).toContainText("我的记录 · 1 条");
-    await expect(board).toContainText("正在更新", { timeout: 40_000 });
+    await expect(board).toContainText("正在更新", { timeout: 20_000 });
     state.judge = {
       ...state.judge,
       wakeAt: new Date(wakeAt + 86_400_000).toISOString(),
@@ -1026,6 +1026,45 @@ test.describe("定时更新", () => {
       timeout: 15_000,
     });
     await expect(records).toContainText("我的记录 · 2 条");
+  });
+
+  test("附带网页开着、最后一次更新就结束了：等它先演的时候，已判定几次不倒退", async ({
+    page,
+  }) => {
+    const sockets: { send(message: string): void }[] = [];
+    await page.routeWebSocket(/\/api\/activities\/[^/]+\/live$/, (ws) => {
+      sockets.push(ws);
+      ws.onMessage((message) => {
+        if (message === "ping") ws.send("pong");
+      });
+    });
+    const state = await mockWakeHongbao(page, {
+      ...joined(),
+      free: 0,
+      reserved: 2,
+    });
+    state.judge = {
+      ...state.judge,
+      wakeAt: new Date(Date.now() + 14_000).toISOString(),
+    };
+    await openGame(page);
+    const stats = page.locator("[data-hb-part=stats]");
+    const board = page.locator("[data-hb-part=judge-board]");
+    await expect(stats).toContainText(/已判定\s*7\s*次/);
+    for (const ws of sockets)
+      ws.send(JSON.stringify({ type: "judged", count: 9 }));
+    await expect(stats).toContainText(/已判定\s*9\s*次/);
+    await expect(board).toContainText("正在更新", { timeout: 20_000 });
+    const { wakeAt: _ran, ...rest } = state.judge;
+    state.judge = { ...rest, judged: 9 };
+    state.ended = "judge";
+    const reads = state.pageReads;
+    await expect
+      .poll(() => state.pageReads, { timeout: 20_000 })
+      .toBeGreaterThan(reads);
+    await page.waitForTimeout(1_500);
+    await expect(board).toContainText("正在更新");
+    await expect(stats).toContainText(/已判定\s*9\s*次/, { timeout: 1 });
   });
 
   test("附带网页开着但红包暂停了：过了时间也照常更新，不等网页", async ({

@@ -1,6 +1,6 @@
 import { useMutationState } from "@tanstack/react-query";
 import { useAtomValue } from "jotai";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { claimMutationKey } from "../../lib/claims";
 import { heldAtom, useAttachedPageOpener } from "../shell/attached-page-state";
 import type { HongbaoData } from "./use-hongbao";
@@ -100,12 +100,25 @@ export function usePageTellsFirst(live: HongbaoData) {
   useEffect(() => {
     if (own) setHold((hold) => hold && (hold.own ? hold : { ...hold, own }));
   }, [own]);
+  // 已判定 N 次 goes on: it tells nothing of what came of the time. Once the
+  // 红包 is over the count pushed is gone (lib/live.ts), and the read held
+  // here, older than that, would take it back.
+  const before = held?.data;
+  const judged = judge?.judged;
+  const data = useMemo(() => {
+    if (!before?.activity.judge || judged === undefined) return before;
+    const { activity } = before;
+    return {
+      ...before,
+      activity: { ...activity, judge: { ...activity.judge, judged } },
+    } as HongbaoData;
+  }, [before, judged]);
   return {
-    data: !held
+    data: !data
       ? live
       : own
-        ? { ...held.data, mine: live.mine, standing: live.standing }
-        : held.data,
+        ? { ...data, mine: live.mine, standing: live.standing }
+        : data,
     held: held !== null,
     /** The time held for: what came of it is not told beside the page. */
     since: held ? Date.parse(held.wakeAt) : null,
