@@ -5206,7 +5206,7 @@ test.describe("附带网页 SDK（judge-page §3、§11.8）", () => {
     });
   });
 
-  test("不允许：这次不提交、网页拿到 denied，下次再问；输入不合规则不问；离开红包页后网页还开着也不能提交", async ({
+  test("不允许：这次不提交、网页拿到 denied，过一会儿再问；输入不合规则不问；离开红包页后网页还开着也不能提交", async ({
     page,
   }) => {
     const { state } = await mockGame(page);
@@ -5221,6 +5221,8 @@ test.describe("附带网页 SDK（judge-page §3、§11.8）", () => {
       await dialog.getByRole("button", { name: "不允许" }).click();
       expect(await denied).toEqual({ judged: false, reason: "denied" });
       await expect(dialog).toBeHidden();
+      // Not again at once: 0.7 s, then 3 s (lib/page-asks.ts).
+      await page.waitForTimeout(round === 0 ? 800 : 3_100);
     }
     expect(
       await frame.evaluate(() =>
