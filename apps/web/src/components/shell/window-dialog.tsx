@@ -304,11 +304,7 @@ export function WindowDialog({
                     : { maxWidth: width }
               }
               {...moves}
-              // Both ways of coming in: closed in one frame and opened in
-              // the other, the page's would keep what the first left it.
-              animate={
-                away ? moves.exit : page ? { y: 0, scale: 1 } : moves.animate
-              }
+              animate={away ? moves.exit : moves.animate}
               // The window turning narrow or wide while it is open: from the
               // middle to the bottom (or back), its width tweened, its words
               // rewrapping, never stretched (布局补间).

@@ -44,7 +44,9 @@ export function useGrowFrom(
 export function dialogMotion(compact: boolean, reduced: boolean) {
   return {
     initial: compact ? { y: reduced ? 0 : 48 } : { scale: reduced ? 1 : 0.9 },
-    animate: compact ? { y: 0 } : { scale: 1 },
+    // Both, whichever way it came in: the window turning narrow (a page
+    // opening beside it) or wide on the way would leave the other as it was.
+    animate: { y: 0, scale: 1 },
     exit: {
       ...(compact ? { y: reduced ? 0 : 28 } : { scale: reduced ? 1 : 0.95 }),
       transition: { duration: reduced ? 0 : 0.14, ease },
