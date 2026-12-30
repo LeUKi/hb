@@ -100,9 +100,11 @@ export type PointsBalance =
   | {
       kind: "ok";
       available: number;
-      /** What one's other open 红包 of the system may still pay: opening
-       * needs 可用 to cover it and the new one's pool (sweep 2026-11-21). */
+      /** What one's other 红包 of the system, open or ended, may still pay:
+       * opening needs 可用 to cover it and the new one's pool. */
       committed: number;
+      /** The part of it that may be out of 可用 already, or come to less. */
+      unsure: number;
       accountId: string;
       accountUsername: string;
       key: PointsKeyView | null;

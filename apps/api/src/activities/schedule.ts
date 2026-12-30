@@ -56,6 +56,7 @@ import {
   openingTake,
   openMsFrom,
   prepareActivityOpening,
+  SOON_KNOWN,
 } from "./service";
 import {
   type ActivityRow,
@@ -68,7 +69,8 @@ import {
 const LEAD_GRACE_MS = 60_000;
 /**
  * A site paused (发布), a credential check not back, the 判定器's sandbox
- * failing us or a 三方积分 system not answering: tried until then (§5).
+ * failing us, a 三方积分 system not answering, or 额度 short only by payouts
+ * not known yet (points/funding.ts): tried until then (§5).
  */
 export const SCHEDULE_RETRY_MS = 10 * 60_000;
 /**
@@ -274,10 +276,14 @@ async function takeBack(env: ApiBindings, row: ActivityRow) {
   return getManagedActivity(env, row.id, row.authorId);
 }
 
-/** An opening's message as a reason (§5): without its “草稿已保存”. */
+/**
+ * An opening's message as a reason (§5): without its “草稿已保存”, and without
+ * asking to try again soon, as it is read for as long as the draft stays.
+ */
 export function scheduleFailureReason(message: string) {
   return (
     message
+      .replace(SOON_KNOWN, "")
       .replace(/[，,]?\s*草稿已(保存|保留)[^。]*。?$/u, "")
       .replace(/。$/u, "") || "开放没有成功"
   );

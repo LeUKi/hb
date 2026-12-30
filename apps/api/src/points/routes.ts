@@ -391,18 +391,24 @@ export const pointsRoutes = new Hono<ApiContext>()
     // which payouts keep to: so many a minute a person (outbound-checks.ts,
     // sweep 2026-11-21).
     await limitOutboundCheck(c.env, "balance", session.user.id);
-    // What the sender's other open 红包 of this system may still pay, as
-    // opening counts it (pointsOpeningProblem), so the form's line says
-    // 不够 before 保存并开放 does. The form asks only for a new 红包 or an
-    // unopened draft, which committedElsewhere never counts: nothing to
-    // leave out (sweep 2026-11-21 R3-SEND-5).
-    const [result, committed] = await Promise.all([
-      availableNow(c.env, session.user.id, row),
-      committedElsewhere(c.env, session.user.id, row.id, ""),
-    ]);
+    // What the sender's other 红包 of this system may still pay, open or
+    // ended, as opening counts it and in its order (pointsOpeningProblem),
+    // so the form's line says 不够 before 保存并开放 does. The form asks only
+    // for a new 红包 or an unopened draft, which committedElsewhere never
+    // counts: nothing to leave out (sweep 2026-11-21 R3-SEND-5). `unsure`
+    // apart, so a page says 不够 only where it is.
+    const committed = await committedElsewhere(
+      c.env,
+      session.user.id,
+      row.id,
+      "",
+    );
+    const result = await availableNow(c.env, session.user.id, row);
     return c.json({
       ...result,
-      ...(result.kind === "ok" ? { committed } : {}),
+      ...(result.kind === "ok"
+        ? { committed: committed.total, unsure: committed.unsure }
+        : {}),
       key: keyView(await readKey(c.env, row.id, session.user.id)),
     });
   })

@@ -1,7 +1,8 @@
 // A 三方积分红包's money (docs/third-party-points-design.md §5 §8): chosen
 // while the site switch is on and its system online, every amount a whole
 // number of the system's 最小单位; at opening, the sender's key saved and
-// 额度 enough for this 红包 and what the sender's others may still pay.
+// 额度 enough for this 红包 and what the sender's others, open or ended, may
+// still pay.
 import {
   type AmountUnit,
   formatAmountWithUnit,
@@ -62,10 +63,12 @@ export async function stepOf(
 }
 
 /**
- * At opening (and at a 定时开放's time, and before a 限时开奖's draw):
- * 额度 at least this 红包's pool plus what the sender's other open ones of
- * the system may still pay. Returns the reason it cannot, in words, or null;
- * `passing` when the system did not answer: a 定时开放 asks again.
+ * At opening (and at a 定时开放's time): 额度 at least this 红包's pool plus
+ * what the sender's others of the system may still pay, those that have
+ * ended too. Returns the reason it cannot, in words, or null; `passing` when
+ * it may pass by itself, so a 定时开放 asks again: the system did not answer,
+ * or only what is not known yet makes it short (`unsure`: committedElsewhere's,
+ * or a payout done while 额度 was asked).
  */
 export async function pointsOpeningProblem(
   env: ApiBindings,
@@ -76,7 +79,7 @@ export async function pointsOpeningProblem(
     config: string;
   },
   options: { pool?: number } = {},
-): Promise<{ message: string; passing?: boolean } | null> {
+): Promise<{ message: string; passing?: true; unsure?: true } | null> {
   const settings = await readPointsSettings(env);
   if (!settings.enabled) return { message: "三方积分红包还没开放" };
   const system = activity.pointsSystemId
@@ -86,10 +89,15 @@ export async function pointsOpeningProblem(
   const pool =
     options.pool ??
     ldcTotalMinor(JSON.parse(activity.config) as LdcActivityInput);
-  const [balance, elsewhere] = await Promise.all([
-    availableNow(env, activity.authorId, system),
-    committedElsewhere(env, activity.authorId, system.id, activity.id),
-  ]);
+  // What the others need, then 额度: a payout done between the two counts
+  // twice, never not at all.
+  const elsewhere = await committedElsewhere(
+    env,
+    activity.authorId,
+    system.id,
+    activity.id,
+  );
+  const balance = await availableNow(env, activity.authorId, system);
   const unit = unitOfSystem(system);
   if (balance.kind === "no_key")
     return { message: `还没填你在 ${system.host} 的密钥` };
@@ -100,15 +108,22 @@ export async function pointsOpeningProblem(
       message: `暂时连不上 ${system.host}，查不到余额`,
       passing: true,
     };
-  const needed = pool + elsewhere;
-  if (balance.available < needed)
-    return {
-      message:
-        elsewhere > 0
-          ? `余额不够：可用 ${formatAmountWithUnit(balance.available, unit)}，这个红包要 ${formatAmountWithUnit(pool, unit)}，你其他开放中的红包还要 ${formatAmountWithUnit(elsewhere, unit)}`
-          : `余额不够：可用 ${formatAmountWithUnit(balance.available, unit)}，这个红包要 ${formatAmountWithUnit(pool, unit)}`,
-    };
-  return null;
+  if (balance.available >= pool + elsewhere.total) return null;
+  const short = `余额不够：可用 ${formatAmountWithUnit(balance.available, unit)}，这个红包要 ${formatAmountWithUnit(pool, unit)}`;
+  if (elsewhere.total === 0) return { message: short };
+  const message = `${short}，你其他红包还要发 ${formatAmountWithUnit(elsewhere.total, unit)}`;
+  // Read again, without what was paid while 额度 was asked. Enough by this
+  // one is no yes, only worth asking again: one sent after 额度 was read and
+  // done by now is in neither.
+  const now = await committedElsewhere(
+    env,
+    activity.authorId,
+    system.id,
+    activity.id,
+  );
+  return balance.available >= pool + now.total - now.unsure
+    ? { message, passing: true, unsure: true }
+    : { message };
 }
 
 /** What blocks opening that needs no call (the management view, §5). */
@@ -128,9 +143,13 @@ export async function pointsBlockedReason(
 }
 
 /**
- * Before a 限时开奖's draw (§5): the prizes it would pay against 额度 now.
- * Only a sure no stops it (额度不够, a bad or missing key); an issuer that
- * does not answer does not cost the registrants their draw.
+ * Before a 限时开奖's draw (§5): the prizes it would pay against 额度 now,
+ * with what the sender's others have still to pay. Only a sure no stops it
+ * (额度不够, a bad or missing key); an issuer that does not answer does not
+ * cost the registrants their draw, nor does what may have left 额度 already,
+ * a payout waiting for its 重新发送, another draw closed and not made yet, or
+ * what nobody claimed of one just past its deadline (committedElsewhere's
+ * unsure).
  */
 export async function pointsDrawStop(
   env: ApiBindings,
@@ -142,13 +161,18 @@ export async function pointsDrawStop(
     : null;
   if (!system || system.status === "retired") return "retired" as const;
   if (prizes <= 0) return null;
-  const [balance, elsewhere] = await Promise.all([
-    availableNow(env, activity.authorId, system),
-    committedElsewhere(env, activity.authorId, system.id, activity.id),
-  ]);
+  // 额度, then what the others need: one paid between the two is in neither.
+  const balance = await availableNow(env, activity.authorId, system);
   if (balance.kind === "no_key") return "key_removed" as const;
   if (balance.kind === "key_invalid") return "key_invalid" as const;
-  if (balance.kind === "ok" && balance.available < prizes + elsewhere)
+  if (balance.kind !== "ok") return null;
+  const elsewhere = await committedElsewhere(
+    env,
+    activity.authorId,
+    system.id,
+    activity.id,
+  );
+  if (balance.available < prizes + elsewhere.total - elsewhere.unsure)
     return "insufficient" as const;
   return null;
 }

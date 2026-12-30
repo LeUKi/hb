@@ -112,6 +112,65 @@ function managed(input: CreateActivityInput["activity"]): ManagedActivity {
   };
 }
 
+const starsId = "eeeeeeee-1111-4222-8333-000000000001";
+
+/** 星星 to send, its key filled in, with so much 可用. */
+async function mockStars(
+  page: Page,
+  balance: { available: number; committed: number; unsure: number },
+) {
+  const id = starsId;
+  await mockSession(page, { ...viewer, balance: true });
+  await mockMerchants(page, [], {
+    enabled: true,
+    available: true,
+    availableMinor: 1234,
+  });
+  await page.route("**/api/points", (route) =>
+    route.fulfill({
+      json: {
+        enabled: true,
+        items: [
+          {
+            id,
+            name: "星星",
+            unit: "星星",
+            step: 100,
+            issuerName: "星星乐园",
+            host: "stars.example.com",
+            status: "online",
+            intro: "",
+            keyGuide: "",
+            noRecipient: "",
+            arrival: "",
+            notAllowed: "",
+            insufficient: "",
+            keyInvalid: "",
+          },
+        ],
+      },
+    }),
+  );
+  const key = {
+    accountId: "9",
+    accountUsername: "viewer",
+    status: "ok",
+    checkedAt: Date.now(),
+    updatedAt: Date.now(),
+  };
+  await page.route(`**/api/me/points/${id}/balance`, (route) =>
+    route.fulfill({
+      json: {
+        kind: "ok",
+        ...balance,
+        accountId: "9",
+        accountUsername: "viewer",
+        key,
+      },
+    }),
+  );
+}
+
 /** Answers creates (the first `fail` of them with a 503); records them. */
 async function mockCreate(page: Page, fail = 0) {
   const sent: CreateActivityInput[] = [];
@@ -2073,59 +2132,9 @@ test.describe("发红包", () => {
   test("三方积分详情页的“用它发红包”：/new?points= 打开就选好这种积分，有🐟额也不换成🐟额", async ({
     page,
   }) => {
-    const id = "eeeeeeee-1111-4222-8333-000000000001";
-    await mockSession(page, { ...viewer, balance: true });
-    await mockMerchants(page, [], {
-      enabled: true,
-      available: true,
-      availableMinor: 1234,
-    });
-    await page.route("**/api/points", (route) =>
-      route.fulfill({
-        json: {
-          enabled: true,
-          items: [
-            {
-              id,
-              name: "星星",
-              unit: "星星",
-              step: 100,
-              issuerName: "星星乐园",
-              host: "stars.example.com",
-              status: "online",
-              intro: "",
-              keyGuide: "",
-              noRecipient: "",
-              arrival: "",
-              notAllowed: "",
-              insufficient: "",
-              keyInvalid: "",
-            },
-          ],
-        },
-      }),
-    );
-    const key = {
-      accountId: "9",
-      accountUsername: "viewer",
-      status: "ok",
-      checkedAt: Date.now(),
-      updatedAt: Date.now(),
-    };
-    await page.route(`**/api/me/points/${id}/balance`, (route) =>
-      route.fulfill({
-        json: {
-          kind: "ok",
-          available: 1234_00,
-          committed: 0,
-          accountId: "9",
-          accountUsername: "viewer",
-          key,
-        },
-      }),
-    );
+    await mockStars(page, { available: 1234_00, committed: 0, unsure: 0 });
     const sent = await mockCreate(page);
-    await openApp(page, `/new?points=${id}`);
+    await openApp(page, `/new?points=${starsId}`);
     await page
       .getByRole("button", { name: /拼手气/ })
       .first()
@@ -2146,8 +2155,36 @@ test.describe("发红包", () => {
     await expect.poll(() => sent.length).toBe(1);
     expect(sent[0]?.activity).toMatchObject({
       funding: "points",
-      pointsSystemId: id,
+      pointsSystemId: starsId,
     });
+  });
+
+  test("三方积分不够发：别的红包还要发多少；只差在还没确定的，说请稍后再试", async ({
+    page,
+  }) => {
+    await mockStars(page, {
+      available: 60_00,
+      committed: 40_00,
+      unsure: 30_00,
+    });
+    await openApp(page, `/new?points=${starsId}`);
+    await page
+      .getByRole("button", { name: /拼手气/ })
+      .first()
+      .click();
+    await page.locator("#hb-random-count").fill("3");
+    await page.locator("#hb-random-total").fill("20");
+    await expect(
+      shown(page, "可用 60 星星，将从 @viewer 的账户扣"),
+    ).toBeVisible();
+    await page.locator("#hb-random-total").fill("50");
+    await expect(
+      shown(page, "可用 60 星星，你其他红包还有 40 星星没发完，请稍后再试"),
+    ).toBeVisible();
+    await page.locator("#hb-random-total").fill("51");
+    await expect(
+      shown(page, "可用 60 星星，你其他红包还要发 40 星星，不够发这个红包"),
+    ).toBeVisible();
   });
 
   test("还没有商户：发多少里一行提示，配置商户在叠层窗口里；草稿照样存", async ({

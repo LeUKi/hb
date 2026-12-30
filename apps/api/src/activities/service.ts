@@ -1569,6 +1569,12 @@ export async function tellOpened(env: ApiBindings, id: string) {
   await noticeSquareOpened(env, id);
 }
 
+/**
+ * Before 余额不够 that is not sure yet: what to do is wait, not top up. First,
+ * as a phone shows two lines of it.
+ */
+export const SOON_KNOWN = "你有红包还没发完，请稍后再试。";
+
 export async function openActivity(
   env: ApiBindings,
   id: string,
@@ -1692,14 +1698,14 @@ export async function openActivity(
       );
   } else if (row.funding === "points") {
     // 三方积分 (docs/third-party-points-design.md §5): 额度 enough for this
-    // and what the sender's other open ones may still pay. A timed draw
-    // asks again before its draw.
+    // and what the sender's others may still pay, ended ones not paid out
+    // too. A timed draw asks again before its draw.
     const problem = await pointsOpeningProblem(env, row);
     if (problem)
       throw new ActivityError(
         409,
         problem.passing ? "POINTS_UNREACHABLE" : "POINTS_OPENING_REFUSED",
-        problem.message,
+        `${problem.unsure ? SOON_KNOWN : ""}${problem.message}。`,
       );
   } else {
     const merchant = await ownedMerchant(

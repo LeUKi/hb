@@ -262,42 +262,104 @@ export async function availableNow(
   return { kind: "unreachable" as const };
 }
 
+/** What a sender's other 红包 of a system may still take from their 额度. */
+export type Committed = {
+  /** The most it can be. */
+  total: number;
+  /**
+   * The part of it that may be out of 额度 already, or come to less: a send
+   * not answered yet, a payout waiting for its 重新发送, the prizes of a
+   * 限时开奖 closed but not drawn, and what nobody has claimed of one past
+   * its deadline whose end is not written down yet.
+   */
+  unsure: number;
+};
+
 /**
- * What the sender's other open 红包 of this system may still pay (§5):
- * their pools less what was paid, refused for good, or claimed by the
- * sender (自领 pays nothing). A pool is counted as opening counts this
- * one's (ldcTotalMinor): 自定义金额 keeps its rows, not a totalAmount, and
- * read from SQL counted as nothing, so one 额度 opened twice (sweep
- * 2026-11-21).
+ * What the sender's other 红包 of this system may still pay (§5), an open one
+ * and one that has ended alike. Ending pays nothing: what its people have
+ * coming is settled after (judge/ledger.ts settleEnded) and goes out at the
+ * issuer's calls a second, so 额度 it was opened with stays its own until
+ * then. Counted only while open, that same 额度 opened another 红包, whose
+ * claims then left the first one's people unpaid for good (stopStatements).
+ *
+ * - Open: its pool, less what the sender claimed (自领 pays nothing) and the
+ *   payouts that take nothing any more. A pool is counted as opening counts
+ *   this one's (ldcTotalMinor): 自定义金额 keeps its rows, not a totalAmount,
+ *   and read from SQL counted as nothing, so one 额度 opened twice (sweep
+ *   2026-11-21). So until its end is written down, up to 5 minutes past its
+ *   deadline (activities/lifecycle.ts): a 到点执行 begun before it may still
+ *   give the rest away.
+ * - Ended: the payouts not done, the pending its code has not settled, and
+ *   the pool of a 限时开奖 with sign-ups not drawn yet.
+ * - Stopped (额度不够, its key or its system gone): only what is being sent
+ *   this moment. The rest of it fails without a call.
+ *
+ * A payout may still take 额度 while it waits, is being sent, or waits for
+ * its 重新发送. 结果不明 and its last query only ask: never sent again.
  */
 export async function committedElsewhere(
   env: ApiBindings,
   userId: string,
   systemId: string,
   exceptActivityId: string,
-) {
+): Promise<Committed> {
+  const mayTake = `p.activity_id=a.id AND p.status IN ('pending','sending','held')
+    AND p.reason IS NOT 'final_query' AND (p.status<>'held' OR p.resend_until>?4)
+    AND (a.points_stop_reason IS NULL OR p.status='sending')`;
+  const undrawn = `a.ended_at IS NOT NULL AND a.points_stop_reason IS NULL
+    AND a.registered_count>0 AND COALESCE(a.draw_state,'') IN ('waiting','settling')`;
   const rows = await env.DB.prepare(
-    `SELECT a.id, a.config,
-       COALESCE((SELECT SUM(p.amount_minor) FROM points_payments p
-         WHERE p.activity_id=a.id AND p.status IN ('confirmed','failed')),0) AS settled,
-       COALESCE((SELECT SUM(r.amount_minor) FROM claims c
-         JOIN reward_inventory r ON r.id=c.inventory_id AND r.activity_id=c.activity_id
-         WHERE c.activity_id=a.id AND c.user_id=a.author_id),0) AS own
+    `SELECT a.ended_at IS NULL AS open, a.ended_at IS NULL AND a.deadline<=?4 AS overdue,
+       ${undrawn} AS undrawn,
+       CASE WHEN a.ended_at IS NULL OR (${undrawn}) THEN a.config END AS config,
+       COALESCE((SELECT SUM(p.amount_minor) FROM points_payments p WHERE ${mayTake}),0) AS waiting,
+       COALESCE((SELECT SUM(p.amount_minor) FROM points_payments p WHERE ${mayTake}
+         AND (p.status<>'pending' OR p.query_first=1)),0) AS unanswered,
+       CASE WHEN a.ended_at IS NULL THEN
+         COALESCE((SELECT SUM(p.amount_minor) FROM points_payments p WHERE p.activity_id=a.id),0)
+         ELSE 0 END AS made,
+       CASE WHEN a.ended_at IS NULL THEN
+         COALESCE((SELECT SUM(r.amount_minor) FROM claims c
+           JOIN reward_inventory r ON r.id=c.inventory_id AND r.activity_id=c.activity_id
+           WHERE c.activity_id=a.id AND c.user_id=a.author_id),0)
+         ELSE 0 END AS own,
+       CASE WHEN (a.ended_at IS NOT NULL OR a.deadline<=?4) AND a.points_stop_reason IS NULL
+           AND EXISTS(SELECT 1 FROM activity_code c
+             WHERE c.activity_id=a.id AND c.protocol>=5 AND c.settled_at IS NULL) THEN
+         COALESCE((SELECT SUM(j.pending_minor) FROM code_judge_people j
+           WHERE j.activity_id=a.id AND j.settled_at IS NULL AND j.user_id<>a.author_id),0)
+         ELSE 0 END AS unsettled
      FROM activities a
      WHERE a.author_id=?1 AND a.points_system_id=?2 AND a.funding='points' AND a.id<>?3
-       AND a.opened_at IS NOT NULL AND a.ended_at IS NULL AND a.deleted_at IS NULL`,
+       AND a.opened_at IS NOT NULL AND a.deleted_at IS NULL`,
   )
-    .bind(userId, systemId, exceptActivityId)
-    .all<{ id: string; config: string; settled: number; own: number }>();
-  return rows.results.reduce(
-    (sum, row) =>
-      sum +
-      Math.max(
-        0,
-        ldcTotalMinor(JSON.parse(row.config) as LdcActivityInput) -
-          row.settled -
-          row.own,
-      ),
-    0,
-  );
+    .bind(userId, systemId, exceptActivityId, Date.now())
+    .all<{
+      open: number;
+      overdue: number | null;
+      undrawn: number;
+      /** Only where its pool counts. */
+      config: string | null;
+      waiting: number;
+      unanswered: number;
+      made: number;
+      own: number;
+      unsettled: number;
+    }>();
+  const committed = { total: 0, unsure: 0 };
+  for (const row of rows.results) {
+    const pool = row.config
+      ? ldcTotalMinor(JSON.parse(row.config) as LdcActivityInput)
+      : 0;
+    const coming = row.waiting + row.unsettled;
+    const left = row.open
+      ? Math.max(0, pool - row.own - (row.made - row.waiting))
+      : pool + coming;
+    committed.total += left;
+    committed.unsure +=
+      row.unanswered +
+      (row.undrawn || row.overdue ? Math.max(0, left - coming) : 0);
+  }
+  return committed;
 }

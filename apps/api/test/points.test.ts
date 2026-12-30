@@ -8,6 +8,7 @@ import {
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { claimActivity } from "../src/activities/claim-service";
 import { refreshTimedDraw } from "../src/activities/draw-service";
+import { refreshActivityLifecycle } from "../src/activities/lifecycle";
 import { liveWaiting } from "../src/activities/live";
 import { payoutSummary } from "../src/activities/payout-summary";
 import { activityProofData } from "../src/activities/random-proof";
@@ -39,7 +40,13 @@ import {
   requeryPayout,
 } from "../src/points/admin";
 import { listPointsEvents } from "../src/points/events";
-import { listMyKeys, removeKey, saveKey } from "../src/points/keys";
+import { pointsDrawStop } from "../src/points/funding";
+import {
+  committedElsewhere,
+  listMyKeys,
+  removeKey,
+  saveKey,
+} from "../src/points/keys";
 import {
   type PointsPaymentRow,
   pointsPaymentView,
@@ -130,6 +137,8 @@ class Issuer {
   accounts = new Map<string, { username: string; available: number }>();
   orders = new Map<string, { tradeNo: string; amount: number; to: string }>();
   calls: string[] = [];
+  /** Done while a call is on its way, before it is answered. */
+  meanwhile?: (path: string) => Promise<unknown>;
   open(id: string, username: string, available: number, key?: string) {
     this.accounts.set(id, { username, available });
     if (key) this.keys.set(key, id);
@@ -195,6 +204,7 @@ class Issuer {
       "",
     );
     const body = (await request.json()) as Record<string, unknown>;
+    await this.meanwhile?.(path);
     return Response.json(this.answer(path, key, body));
   };
 }
@@ -347,6 +357,15 @@ function wakes() {
   );
 }
 const woken = () => wakes().flat();
+
+/** What the sender's others of the system may still pay. */
+const owed = (from: string = sender.id, except = "") =>
+  committedElsewhere(bindings, from, systemId, except);
+
+const setAvailable = (available: number) => {
+  const account = issuer.accounts.get(sender.externalId);
+  if (account) account.available = available;
+};
 
 /** Ends a 红包 as its deadline does, before anything is done about it. */
 const over = (activityId: string) =>
@@ -626,7 +645,7 @@ describe("三方积分红包", () => {
     await expect(
       openActivity(bindings, saved.id, sender.id, saved.version),
     ).rejects.toThrow(
-      "余额不够：可用 100 星星，这个红包要 100 星星，你其他开放中的红包还要 100 星星",
+      "余额不够：可用 100 星星，这个红包要 100 星星，你其他红包还要发 100 星星",
     );
   });
 
@@ -1038,7 +1057,11 @@ describe("三方积分红包", () => {
       committed: 0,
     });
     // An open one counts; an unopened draft (what the form edits) does not.
-    await opened({ mode: "fixed", totalAmount: "30", count: 3 });
+    const hongbao = await opened({
+      mode: "fixed",
+      totalAmount: "30",
+      count: 3,
+    });
     await createActivity(bindings, sender.id, {
       requestId: crypto.randomUUID(),
       activity: points({ mode: "fixed", totalAmount: "50", count: 5 }),
@@ -1047,6 +1070,7 @@ describe("三方积分红包", () => {
       kind: "ok",
       available: 10000,
       committed: 3000,
+      unsure: 0,
     });
     // The same sum opening refuses on: 71 星星 more is over 100 by 1.
     const saved = await createActivity(bindings, sender.id, {
@@ -1055,7 +1079,13 @@ describe("三方积分红包", () => {
     });
     await expect(
       openActivity(bindings, saved.id, sender.id, saved.version),
-    ).rejects.toThrow("你其他开放中的红包还要 30 星星");
+    ).rejects.toThrow("你其他红包还要发 30 星星");
+    // One sent and not answered may be out of 可用 already.
+    const person = await actor();
+    issuer.open(person.externalId, person.username, 0);
+    const sending = await claim(hongbao.id, person);
+    await setPayout(sending.claim.payment?.id ?? "", { status: "sending" });
+    expect(await balance()).toMatchObject({ committed: 3000, unsure: 1000 });
     // Without a key there is no 额度, and nothing to weigh it against.
     await removeKey(bindings, sender.id, systemId);
     const keyless = await balance();
@@ -1882,6 +1912,312 @@ describe("站长端：操作记录和发放质量 (§17)", () => {
   });
 });
 
+describe("结束了、还没发完的也占着额度 (§5, 2026-12-30)", () => {
+  /** A 红包 of three 20 星星, two claimed and not sent, then over. */
+  async function endedWithTwo() {
+    const hongbao = await opened({
+      mode: "fixed",
+      totalAmount: "60",
+      count: 3,
+    });
+    const ids: string[] = [];
+    for (let i = 0; i < 2; i += 1) {
+      const person = await actor();
+      issuer.open(person.externalId, person.username, 0);
+      ids.push((await claim(hongbao.id, person)).claim.payment?.id ?? "");
+    }
+    expect(await owed()).toEqual({ total: 6000, unsure: 0 });
+    await over(hongbao.id);
+    return { hongbao, ids: ids as [string, string] };
+  }
+  const draft = (totalAmount: string) =>
+    createActivity(bindings, sender.id, {
+      requestId: crypto.randomUUID(),
+      activity: points({ mode: "fixed", totalAmount, count: 1 }),
+    });
+  /** A draft whose 定时开放 is due now. */
+  async function due(totalAmount: string) {
+    const next = await draft(totalAmount);
+    const timed = await scheduleActivity(bindings, next.id, sender.id, {
+      version: next.version,
+      at: new Date(Date.now() + 3_600_000).toISOString(),
+    });
+    expect(timed.scheduledOpenAt).not.toBeNull();
+    await env.DB.prepare("UPDATE activities SET scheduled_open_at=? WHERE id=?")
+      .bind(Date.now() - 1, next.id)
+      .run();
+    return next;
+  }
+
+  const failure = (activityId: string) =>
+    env.DB.prepare("SELECT schedule_failure FROM activities WHERE id=?")
+      .bind(activityId)
+      .first("schedule_failure");
+
+  it("keeps it for the claims of an ended one, so the next cannot open on it and leave them unpaid", async () => {
+    await online();
+    const { ids } = await endedWithTwo();
+    // What nobody claimed is free again; the two claims are not.
+    expect(await owed()).toEqual({ total: 4000, unsure: 0 });
+    const next = await draft("61");
+    await expect(
+      openActivity(bindings, next.id, sender.id, next.version),
+    ).rejects.toMatchObject({
+      code: "POINTS_OPENING_REFUSED",
+      message:
+        "余额不够：可用 100 星星，这个红包要 61 星星，你其他红包还要发 40 星星。",
+    });
+    // Paid, they are out of 额度 and out of the count, both.
+    for (const id of ids) expect(await run(id)).toBe("confirmed");
+    expect(await owed()).toEqual({ total: 0, unsure: 0 });
+    const fits = await draft("60");
+    expect(
+      (await openActivity(bindings, fits.id, sender.id, fits.version)).status,
+    ).toBe("active");
+  });
+
+  it("counts only payouts that may still take 额度, those that may not or have already as unsure", async () => {
+    await online();
+    const { hongbao, ids } = await endedWithTwo();
+    const [first, second] = ids;
+    const total = async (change: Record<string, string | number | null>) => {
+      await setPayout(first, {
+        status: "pending",
+        reason: null,
+        query_first: 0,
+        resend_until: null,
+        ...change,
+      });
+      const { total, unsure } = await owed();
+      // The second waits throughout, for sure.
+      return [total - 2000, unsure];
+    };
+    expect(await total({})).toEqual([2000, 0]);
+    expect(await total({ status: "sending" })).toEqual([2000, 2000]);
+    // No answer yet: it may have gone through.
+    expect(await total({ query_first: 1, misses: 1 })).toEqual([2000, 2000]);
+    // Asked about only, or not known for good: never sent again.
+    expect(await total({ query_first: 1, reason: "final_query" })).toEqual([
+      0, 0,
+    ]);
+    expect(await total({ status: "unknown", reason: "network" })).toEqual([
+      0, 0,
+    ]);
+    // 重新发送 while it may still be asked for, which it may never be.
+    const held = { status: "held", reason: "no_recipient" };
+    expect(await total({ ...held, resend_until: Date.now() + 60_000 })).toEqual(
+      [2000, 2000],
+    );
+    expect(await total({ ...held, resend_until: Date.now() - 1 })).toEqual([
+      0, 0,
+    ]);
+    // Stopped for good: nothing of it is sent any more but what already is.
+    await total({ status: "sending" });
+    await env.DB.prepare(
+      "UPDATE activities SET points_stop_reason='insufficient' WHERE id=?",
+    )
+      .bind(hongbao.id)
+      .run();
+    expect(await owed()).toEqual({ total: 2000, unsure: 2000 });
+    await setPayout(first, { status: "confirmed", trade_no: "T-first" });
+    expect(await owed()).toEqual({ total: 0, unsure: 0 });
+    expect((await payoutById(second))?.status).toBe("pending");
+  });
+
+  it("does the same for an open one: its 结果不明 no longer holds any", async () => {
+    await online();
+    const hongbao = await opened({
+      mode: "fixed",
+      totalAmount: "60",
+      count: 3,
+    });
+    const person = await actor();
+    issuer.open(person.externalId, person.username, 0);
+    const id = (await claim(hongbao.id, person)).claim.payment?.id ?? "";
+    await setPayout(id, { status: "sending" });
+    expect(await owed()).toEqual({ total: 6000, unsure: 2000 });
+    await setPayout(id, { status: "unknown", reason: "network" });
+    expect(await owed()).toEqual({ total: 4000, unsure: 0 });
+  });
+
+  it("asks a 定时开放 again while only what is being sent makes it short, and opens once that is known", async () => {
+    await online();
+    const { ids } = await endedWithTwo();
+    const next = await due("60");
+    // Both are gone from 额度, their answers not in yet: 60 left for 60.
+    for (const id of ids) await setPayout(id, { status: "sending" });
+    setAvailable(6000);
+    expect(await openScheduled(bindings, next.id)).toMatchObject({
+      kind: "retry",
+    });
+    // Whoever opens one by hand is told to wait, not to top up.
+    const byHand = await draft("60");
+    await expect(
+      openActivity(bindings, byHand.id, sender.id, byHand.version),
+    ).rejects.toMatchObject({
+      code: "POINTS_UNREACHABLE",
+      message:
+        "你有红包还没发完，请稍后再试。余额不够：可用 60 星星，这个红包要 60 星星，你其他红包还要发 40 星星。",
+    });
+    // Ten minutes of that, and it is a draft again: read long after, its
+    // reason does not say to try again soon.
+    const late = await due("60");
+    vi.spyOn(Date, "now").mockReturnValue(Date.now() + 11 * 60_000);
+    expect(await openScheduled(bindings, late.id)).toEqual({ kind: "failed" });
+    vi.mocked(Date.now).mockRestore();
+    expect(await failure(late.id)).toBe(
+      "余额不够：可用 60 星星，这个红包要 60 星星，你其他红包还要发 40 星星",
+    );
+    for (const id of ids)
+      await setPayout(id, {
+        status: "confirmed",
+        trade_no: `T-${id}`,
+        next_run_at: null,
+      });
+    expect(await openScheduled(bindings, next.id)).toEqual({ kind: "opened" });
+  });
+
+  it("asks a 定时开放 again when a payout is done while 额度 is asked: it is in both numbers", async () => {
+    await online();
+    const { ids } = await endedWithTwo();
+    const [first] = ids;
+    const next = await due("60");
+    issuer.meanwhile = async (path) => {
+      if (path !== "balance") return;
+      issuer.meanwhile = undefined;
+      expect(await run(first)).toBe("confirmed");
+    };
+    // 80 left, 60 to open with and 20 to pay still, 40 when it was counted.
+    expect(await openScheduled(bindings, next.id)).toMatchObject({
+      kind: "retry",
+    });
+    expect(await openScheduled(bindings, next.id)).toEqual({ kind: "opened" });
+  });
+
+  /** Past its deadline, its end not written down: nobody looked at it. */
+  const overdue = (activityId: string) =>
+    env.DB.prepare(
+      "UPDATE activities SET deadline=?1,version=version+1 WHERE id=?2",
+    )
+      .bind(Date.now() - 1, activityId)
+      .run();
+
+  it("is not sure of what nobody claimed past the deadline until the end is written down", async () => {
+    await online();
+    const hongbao = await opened({
+      mode: "fixed",
+      totalAmount: "60",
+      count: 3,
+    });
+    const person = await actor();
+    issuer.open(person.externalId, person.username, 0);
+    await claim(hongbao.id, person);
+    expect(await owed()).toEqual({ total: 6000, unsure: 0 });
+    const next = await due("80");
+    await overdue(hongbao.id);
+    // The one claimed is sure. The rest most likely goes to nobody.
+    expect(await owed()).toEqual({ total: 6000, unsure: 4000 });
+    expect(await openScheduled(bindings, next.id)).toMatchObject({
+      kind: "retry",
+    });
+    // Its page, or the 5-minute sweep.
+    await refreshActivityLifecycle(bindings, hongbao.id);
+    expect(await owed()).toEqual({ total: 2000, unsure: 0 });
+    expect(await openScheduled(bindings, next.id)).toEqual({ kind: "opened" });
+  });
+
+  it("takes a 定时开放 back to a draft when payouts waiting make it short for sure", async () => {
+    await online();
+    await endedWithTwo();
+    const next = await due("61");
+    expect(await openScheduled(bindings, next.id)).toEqual({ kind: "failed" });
+    expect(await failure(next.id)).toBe(
+      "余额不够：可用 100 星星，这个红包要 61 星星，你其他红包还要发 40 星星",
+    );
+  });
+
+  it("counts a 限时开奖 closed and not drawn: to open another, not to stop another's draw", async () => {
+    await online();
+    const draw = await opened(TIMED);
+    const entrant = await actor();
+    issuer.open(entrant.externalId, entrant.username, 0);
+    await claim(draw.id, entrant);
+    expect(await owed()).toEqual({ total: 5000, unsure: 0 });
+    // Its time passed, not closed yet.
+    vi.spyOn(Date, "now").mockReturnValue(Date.now() + 2 * 86_400_000);
+    expect(await owed()).toEqual({ total: 5000, unsure: 5000 });
+    vi.mocked(Date.now).mockRestore();
+    await env.DB.prepare(
+      "UPDATE activities SET ended_at=?1,end_reason='expired',draw_state='settling',version=version+1 WHERE id=?2",
+    )
+      .bind(Date.now(), draw.id)
+      .run();
+    expect(await owed()).toEqual({ total: 5000, unsure: 5000 });
+    const next = await draft("51");
+    await expect(
+      openActivity(bindings, next.id, sender.id, next.version),
+    ).rejects.toThrow("你其他红包还要发 50 星星");
+    // Another draw of the same sender's, due at the same moment.
+    const other = {
+      id: "another",
+      authorId: sender.id,
+      pointsSystemId: systemId,
+    };
+    expect(await pointsDrawStop(bindings, other, 10_000)).toBeNull();
+    expect(await pointsDrawStop(bindings, other, 10_001)).toBe("insufficient");
+    // Stopped, it draws nothing.
+    const stop = (reason: string | null) =>
+      env.DB.prepare("UPDATE activities SET points_stop_reason=? WHERE id=?")
+        .bind(reason, draw.id)
+        .run();
+    await stop("key_removed");
+    expect(await owed()).toEqual({ total: 0, unsure: 0 });
+    await stop(null);
+    // Nobody signed up: nothing to draw, nothing to pay.
+    await env.DB.prepare("UPDATE activities SET registered_count=0 WHERE id=?")
+      .bind(draw.id)
+      .run();
+    expect(await owed()).toEqual({ total: 0, unsure: 0 });
+  });
+
+  it("stops a draw only when it is sure to be short: not by what is being sent", async () => {
+    await online();
+    const { ids } = await endedWithTwo();
+    const draw = {
+      id: "a-draw",
+      authorId: sender.id,
+      pointsSystemId: systemId,
+    };
+    expect(await pointsDrawStop(bindings, draw, 6000)).toBeNull();
+    // Two of 20 wait: 60 is all it may promise.
+    expect(await pointsDrawStop(bindings, draw, 6100)).toBe("insufficient");
+    // Both gone from 额度, the answers not in: still 60, not 20.
+    for (const id of ids) await setPayout(id, { status: "sending" });
+    setAvailable(6000);
+    expect(await pointsDrawStop(bindings, draw, 6000)).toBeNull();
+    // Nor by those with no account there, who may never have it sent again.
+    for (const id of ids)
+      await setPayout(id, {
+        status: "held",
+        reason: "no_recipient",
+        resend_until: Date.now() + 60_000,
+      });
+    expect(await pointsDrawStop(bindings, draw, 6000)).toBeNull();
+    expect(await pointsDrawStop(bindings, draw, 6100)).toBe("insufficient");
+    issuer.down = true;
+    expect(await pointsDrawStop(bindings, draw, 6100)).toBeNull();
+  });
+
+  it("reads one's own 红包 by index, not every payout", async () => {
+    await online();
+    await endedWithTwo();
+    const [sql, ...others] = await preparing(() => owed());
+    expect(others).toEqual([]);
+    const plan = await planOf(sql, sender.id, systemId, "", Date.now());
+    expect(plan.filter((step) => step.startsWith("SCAN"))).toEqual([]);
+  });
+});
+
 describe("一次叫醒很多笔 (§12, 2026-12-30)", () => {
   /** A 红包 claimed by so many, none sent. */
   async function claimed(count: number) {
@@ -2057,8 +2393,10 @@ describe("一次叫醒很多笔 (§12, 2026-12-30)", () => {
       issuer.open(person.externalId, person.username, 0);
       await claim(draw.id, person);
     }
+    expect(await owed()).toEqual({ total: 5000, unsure: 5000 });
     vi.mocked(env.PAYMENT_QUEUE.sendBatch).mockClear();
     await refreshTimedDraw(bindings, draw.id);
+    expect(await owed()).toEqual({ total: 5000, unsure: 0 });
     expect(
       await env.DB.prepare("SELECT draw_state FROM activities WHERE id=?")
         .bind(draw.id)
@@ -2151,6 +2489,75 @@ export function judge(s, tools) {
         .all<{ id: string; status: string }>()
     ).results;
 
+  it("holds 额度 for whoever it has not settled or paid once it is over, and pays them all, woken together (§5 §12)", async () => {
+    await online();
+    const sender = await codedSender();
+    const game = await openedGame(sender, "61");
+    await crowd(game.id, 60);
+    // The sender's own pending pays nothing (自领).
+    await env.DB.prepare(
+      `INSERT INTO code_judge_people (activity_id,user_id,judged,claimed,first_at,last_at,pending_minor)
+        VALUES (?1,?2,1,0,?3,?3,100)`,
+    )
+      .bind(game.id, sender.id, Date.now())
+      .run();
+    await env.DB.prepare("UPDATE points_systems SET rate=25 WHERE id=?")
+      .bind(systemId)
+      .run();
+    expect(await owed(sender.id)).toEqual({ total: 6100, unsure: 0 });
+    // Past its deadline and not ended yet, a 到点执行 still at work may give
+    // the rest away: held, but not for sure.
+    await env.DB.prepare(
+      "UPDATE activities SET deadline=?1,version=version+1 WHERE id=?2",
+    )
+      .bind(Date.now() - 1, game.id)
+      .run();
+    expect(await owed(sender.id)).toEqual({ total: 6100, unsure: 100 });
+    await over(game.id);
+    // Over, nobody settled yet; then settled, nobody paid yet.
+    expect(await owed(sender.id)).toEqual({ total: 6000, unsure: 0 });
+    const stop = (reason: string | null) =>
+      env.DB.prepare("UPDATE activities SET points_stop_reason=? WHERE id=?")
+        .bind(reason, game.id)
+        .run();
+    await stop("key_removed");
+    expect(await owed(sender.id)).toEqual({ total: 0, unsure: 0 });
+    await stop(null);
+    const next = await createActivity(bindings, sender.id, {
+      requestId: crypto.randomUUID(),
+      activity: points({ mode: "fixed", totalAmount: "100", count: 2 }),
+    });
+    const open = () => openActivity(bindings, next.id, sender.id, next.version);
+    const refusal =
+      "余额不够：可用 100 星星，这个红包要 100 星星，你其他红包还要发 60 星星";
+    await expect(open()).rejects.toThrow(refusal);
+    vi.mocked(env.PAYMENT_QUEUE.sendBatch).mockClear();
+    expect(await settleEnded(bindings, game.id)).toBe(true);
+    expect(await owed(sender.id)).toEqual({ total: 6000, unsure: 0 });
+    await expect(open()).rejects.toThrow(refusal);
+    // Woken once, all of them, 25 a second.
+    expect(wakes()).toHaveLength(1);
+    expect(woken().map((one) => one.delay)).toEqual(
+      Array.from({ length: 60 }, (_, index) => Math.floor(index / 25)),
+    );
+    const written = await payouts(game.id);
+    expect(new Set(woken().map((one) => one.id))).toEqual(
+      new Set(written.map((one) => one.id)),
+    );
+    // Nothing is left to settle, so nothing is woken again.
+    expect(await settleEnded(bindings, game.id)).toBe(true);
+    expect(wakes()).toHaveLength(1);
+    await env.DB.prepare("UPDATE points_systems SET rate=100 WHERE id=?")
+      .bind(systemId)
+      .run();
+    for (const { id } of written) expect(await run(id)).toBe("confirmed");
+    expect(await owed(sender.id)).toEqual({ total: 0, unsure: 0 });
+    // Out of 额度 by now: 40 left.
+    await expect(open()).rejects.toThrow(
+      "余额不够：可用 40 星星，这个红包要 100 星星",
+    );
+  }, 60_000);
+
   it("wakes them once the last is settled, however many calls that takes, a hundred a message", async () => {
     await online();
     const sender = await codedSender();
@@ -2160,6 +2567,8 @@ export function judge(s, tools) {
     await over(game.id);
     vi.mocked(env.PAYMENT_QUEUE.sendBatch).mockClear();
     expect(await settleEnded(bindings, game.id)).toBe(false);
+    // Those settled and those not are one sum.
+    expect(await owed(sender.id)).toEqual({ total: 23_000, unsure: 0 });
     expect(wakes()).toEqual([]);
     expect(await settleEnded(bindings, game.id)).toBe(true);
     expect(wakes().map((batch) => batch.length)).toEqual([100, 100, 30]);

@@ -213,13 +213,14 @@ const headings = (page: Page) =>
   page.getByRole("heading", { level: 2 }).allTextContents();
 
 test.describe("三方积分详情页", () => {
-  test("填过密钥：最上面是可用多少、开放中的红包还要发多少；用它发红包时已经选好", async ({
+  test("填过密钥：最上面是可用多少、红包还要发多少；用它发红包时已经选好", async ({
     page,
   }) => {
     await mockDetail(page, system(1), key(), {
       kind: "ok",
       available: 1234_00,
       committed: 300_00,
+      unsure: 0,
       accountId: "9",
       accountUsername: "viewer",
       key: key(),
@@ -229,7 +230,7 @@ test.describe("三方积分详情页", () => {
       .locator("section")
       .filter({ has: page.getByRole("heading", { name: "我的密钥" }) });
     await expect(mine).toContainText("1,234");
-    await expect(mine).toContainText("你开放中的红包还要发 300 星星");
+    await expect(mine).toContainText("你的红包还要发 300 星星");
     await expect(mine).toContainText("从 @viewer 的账户扣");
     expect((await headings(page)).slice(0, 2)).toEqual([
       "我的密钥",
@@ -276,21 +277,38 @@ test.describe("三方积分详情页", () => {
     await expect(page.getByRole("link", { name: "用它发红包" })).toHaveCount(0);
   });
 
-  test("可用的不够发开放中的红包：说红包会提前结束；密钥已经在别处删掉的，当没填", async ({
+  test("可用的不够发还要发的：说红包会提前结束、不会补发；密钥已经在别处删掉的，当没填", async ({
     page,
   }) => {
     await mockDetail(page, system(1), key(), {
       kind: "ok",
       available: 100_00,
       committed: 300_00,
+      unsure: 0,
       accountId: "9",
       accountUsername: "viewer",
       key: key(),
     });
     await openApp(page, `/points/${idOf(1)}`);
     await expect(
-      page.getByText("现在的余额不够。余额用完后，这些红包会提前结束。"),
+      page.getByText(
+        "现在的余额不够。余额用完后，还没发出的不会补发，开放中的红包也会提前结束。",
+      ),
     ).toBeVisible();
+    // Short only by what may have been taken already: no warning.
+    await page.unrouteAll();
+    await mockDetail(page, system(1), key(), {
+      kind: "ok",
+      available: 100_00,
+      committed: 300_00,
+      unsure: 200_00,
+      accountId: "9",
+      accountUsername: "viewer",
+      key: key(),
+    });
+    await openApp(page, `/points/${idOf(1)}`);
+    await expect(page.getByText("你的红包还要发 300 星星")).toBeVisible();
+    await expect(page.getByText("现在的余额不够")).toHaveCount(0);
     await page.unrouteAll();
     await mockDetail(page, system(1), key(), { kind: "no_key", key: null });
     await openApp(page, `/points/${idOf(1)}`);
@@ -309,6 +327,7 @@ test.describe("三方积分详情页", () => {
         kind: "ok",
         available: 1234_00,
         committed: 0,
+        unsure: 0,
         accountId: "9",
         accountUsername: "viewer",
         key: key(),

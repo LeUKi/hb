@@ -133,7 +133,7 @@ function useKeyBalance(id: string, enabled: boolean) {
   };
 }
 
-/** 可用, what one's open 红包 still need of it, and whose account it is. */
+/** 可用, what one's 红包 may still pay from it, and whose account it is. */
 function KeyBalance({
   system,
   balance: { data, isError },
@@ -174,10 +174,10 @@ function KeyBalance({
                 part={data.available > 0 ? data.committed / data.available : 1}
               />
               <p className="text-xs text-ink-3 tabular-nums">
-                你开放中的红包还要发 {amountText(data.committed, unit)}
-                {data.committed > data.available && (
+                你的红包还要发 {amountText(data.committed, unit)}
+                {data.committed - data.unsure > data.available && (
                   <span className="text-warning">
-                    ，现在的余额不够。余额用完后，这些红包会提前结束。
+                    ，现在的余额不够。余额用完后，还没发出的不会补发，开放中的红包也会提前结束。
                   </span>
                 )}
               </p>
