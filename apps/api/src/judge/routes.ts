@@ -577,8 +577,8 @@ export const judgeRoutes = new Hono<ApiContext>()
   // 网站管理 · 判定器 (redesign/07 §10).
   // 判定器广场's 精选 and 撤下 (docs/judge-square-design.md §9, §15.4).
   .get("/admin/judge/curation", async (c) => {
-    await requireAdmin(c);
-    return c.json(await judgeCuration(c.env));
+    const session = await requireAdmin(c);
+    return c.json(await judgeCuration(c.env, session.user.id));
   })
   .post(
     "/admin/judges/:id/take-down",
@@ -605,7 +605,7 @@ export const judgeRoutes = new Hono<ApiContext>()
     async (c) => {
       const session = await requireAdminMutation(c);
       await featureJudge(c.env, session.user.id, c.req.valid("json"));
-      return c.json(await judgeCuration(c.env));
+      return c.json(await judgeCuration(c.env, session.user.id));
     },
   )
   .put(
@@ -619,13 +619,13 @@ export const judgeRoutes = new Hono<ApiContext>()
         c.req.param("id"),
         c.req.valid("json"),
       );
-      return c.json(await judgeCuration(c.env));
+      return c.json(await judgeCuration(c.env, session.user.id));
     },
   )
   .delete("/admin/judge/features/:id", async (c) => {
     const session = await requireAdminMutation(c);
     await unfeatureJudge(c.env, session.user.id, c.req.param("id"));
-    return c.json(await judgeCuration(c.env));
+    return c.json(await judgeCuration(c.env, session.user.id));
   })
   .get("/admin/judge/settings", async (c) => {
     await requireAdmin(c);

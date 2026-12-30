@@ -123,6 +123,8 @@ export const ADMIN_JUDGE_MOVES: Record<
   unfeature: "移出精选",
   move: "精选排序",
   version: "精选换版本",
+  pin: "精选固定版本",
+  follow: "精选自动用最新版",
 };
 
 /** 施工中 (docs/roadmap-design.md §4): the 站长's move, in the tab's words. */

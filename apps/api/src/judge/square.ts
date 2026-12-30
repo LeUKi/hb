@@ -1,8 +1,8 @@
 // 判定器广场 (docs/judge-square-design.md §8, §15): 判定器 their authors
-// put in it, each with its numbers and the version others use — the one
-// 站长精选 has, else the newest that passed on protocol 3 or later and
-// opened a 红包. Anyone may look; a 判定器 out of it opens only to its
-// author, the 站长, and whoever has a 红包 with it.
+// put in it, each with its numbers and the version others use — the newest
+// that passed and opened a 红包, or the one 站长精选 is pinned at (§23).
+// Anyone may look; a 判定器 out of it opens only to its author, the 站长,
+// and whoever has a 红包 with it.
 import {
   JUDGE_OLDEST_PROTOCOL,
   type JudgeDeclarations,
@@ -22,12 +22,15 @@ import type { ApiBindings } from "../env";
 import { decryptString } from "../security/crypto";
 import { ownJudge, versionData } from "./judges";
 import { readJudgeSettings } from "./settings";
+import {
+  COUNTED,
+  featuredVersionSql,
+  featureVersionSql,
+  openedVersionSql,
+} from "./version-sql";
 
 /** Cards a page of 大家做的. */
 const PAGE_SIZE = 20;
-
-/** 红包 that count (§15.3): opened, and not stopped by the 站长. */
-const COUNTED = `a.opened_at IS NOT NULL AND c.stopped_at IS NULL`;
 
 /**
  * The version others use: newest that passed and opened a 红包 that counts,
@@ -45,8 +48,8 @@ const PUBLIC_N = (judge: string) => {
 /**
  * 在更新 (§17): the newest version its author deployed — passed on the
  * protocol 红包 open on, not withdrawn — when it is newer than the one
- * others use; they wait until it opens a 红包. Not for 站长精选, which
- * keeps the version chosen.
+ * others use; they wait until it opens a 红包. Not for 站长精选: others
+ * keep the version it has until then (§23).
  */
 const UPDATING_N = (judge: string) => `(SELECT CASE
   WHEN EXISTS(SELECT 1 FROM judge_features uf WHERE uf.judge_id = ${judge}) THEN NULL
@@ -77,7 +80,7 @@ export async function refreshJudgeStats(env: ApiBindings, now = Date.now()) {
 /** The version others use now, read live (a page, picking, opening). */
 export async function publicVersionOf(env: ApiBindings, judgeId: string) {
   const row = await env.DB.prepare(
-    `SELECT COALESCE((SELECT f.n FROM judge_features f WHERE f.judge_id = ?1), ${PUBLIC_N("?1")}) AS n`,
+    `SELECT COALESCE(${featuredVersionSql("?1")}, ${PUBLIC_N("?1")}) AS n`,
   )
     .bind(judgeId)
     .first<{ n: number | null }>();
@@ -243,8 +246,12 @@ export async function listSquareJudges(
     readBalanceSettings(env),
   ]);
   if (query.tab === "featured") {
+    // The version each has now worked out once, not at each of a card's
+    // columns that read it.
     const rows = (
-      await env.DB.prepare(`SELECT ${CARD("f.n")} FROM judge_features f JOIN judges j ON j.id = f.judge_id
+      await env.DB.prepare(`WITH f AS MATERIALIZED (SELECT g.judge_id, g.position, g.created_at,
+          ${featureVersionSql("g")} AS n FROM judge_features g)
+        SELECT ${CARD("f.n")} FROM f JOIN judges j ON j.id = f.judge_id
         ${CARD_JOINS} WHERE ${IN_SQUARE} ORDER BY f.position, f.created_at`).all<CardRow>()
     ).results;
     return {
@@ -318,7 +325,7 @@ type PageRow = CardRow & {
  */
 async function visibleJudge(env: ApiBindings, judgeId: string, viewer: Viewer) {
   const row = await env.DB.prepare(`SELECT ${CARD(
-    "COALESCE((SELECT f.n FROM judge_features f WHERE f.judge_id = j.id), s.public_n)",
+    `COALESCE(${featuredVersionSql("j.id")}, s.public_n)`,
   )}, j.author_id AS authorId, j.code_public AS codePublic, j.listed_at AS listedAt,
       j.taken_down_at AS takenDownAt, j.taken_down_reason AS takenDownReason
     FROM judges j ${CARD_JOINS} WHERE j.id = ?1`)
@@ -567,19 +574,8 @@ export async function setMyJudgeNotice(
 }
 
 /**
- * SQL: judge_versions row `v` passed on a protocol 红包 still open on
- * (JUDGE_OLDEST_PROTOCOL on), and opened a 红包 that counts: others may
- * use it. The 精选's “作者有第 N 版” goes by the same rule, so a version it
- * offers is one it takes.
- */
-export const openedVersionSql = (v: string) => `${v}.passed = 1
-  AND ${v}.protocol >= ${JUDGE_OLDEST_PROTOCOL}
-  AND EXISTS(SELECT 1 FROM activity_code c JOIN activities a ON a.id = c.activity_id
-    WHERE c.judge_id = ${v}.judge_id AND c.judge_version = ${v}.n AND ${COUNTED})`;
-
-/**
  * Whether others may use this version (§15.3): openedVersionSql, or the
- * 精选 one (opened or not, on a protocol 红包 still open on).
+ * one 精选 has now (opened or not, on a protocol 红包 still open on).
  */
 export async function usableByOthers(
   env: ApiBindings,
@@ -589,9 +585,9 @@ export async function usableByOthers(
   return Boolean(
     await env.DB.prepare(
       `SELECT 1 FROM judge_versions v WHERE v.judge_id = ?1 AND v.n = ?2
-        AND ((v.passed = 1 AND v.protocol >= ${JUDGE_OLDEST_PROTOCOL}
-            AND EXISTS(SELECT 1 FROM judge_features f WHERE f.judge_id = v.judge_id AND f.n = v.n))
-          OR (${openedVersionSql("v")}))`,
+        AND ((${openedVersionSql("v")})
+          OR (v.passed = 1 AND v.protocol >= ${JUDGE_OLDEST_PROTOCOL}
+            AND v.n = ${featuredVersionSql("v.judge_id")}))`,
     )
       .bind(judgeId, n)
       .first(),

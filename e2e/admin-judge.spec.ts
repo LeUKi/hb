@@ -707,7 +707,7 @@ test.describe("网站管理 · 判定器", () => {
     expect(settings.sent.at(-1)).toMatchObject({ networkEnabled: true });
   });
 
-  test("精选：上移、下移、移出，作者有新版本时换成新版本；按编号或地址查找后选一版选入；已撤下的能恢复", async ({
+  test("精选：上移、下移、移出；默认自动用最新版，能固定在一版、再改回来；按编号或地址查找后选入；已撤下的能恢复", async ({
     page,
   }) => {
     await mockSettings(page);
@@ -727,14 +727,20 @@ test.describe("网站管理 · 判定器", () => {
       bySiteOwner: false,
       basedOn: null,
       n,
+      pinned: false,
       newer: null,
+      waiting: null,
+      versions: Array.from({ length: n }, (_, index) => n - index),
       listed: true,
       ...patch,
     });
     let curation: AdminJudgeCuration = {
       features: [
-        feature(GUESS, "猜数字", 3, { newer: 4 }),
+        feature(GUESS, "猜数字", 3, { waiting: 4 }),
         feature(ANSWER, "答题", 1, {
+          pinned: true,
+          newer: 2,
+          versions: [2, 1],
           bySiteOwner: true,
           basedOn: "quizzer",
         }),
@@ -769,6 +775,23 @@ test.describe("网站管理 · 判定器", () => {
           curation = { ...curation, takenDown: [] };
           return route.fulfill({ json: { ok: true } });
         }
+        const body = sent.at(-1)?.body as { n?: number; follow?: true };
+        if (request.method() === "PUT" && (body.n || body.follow))
+          curation = {
+            ...curation,
+            features: curation.features.map((row) =>
+              !path.endsWith(row.judgeId)
+                ? row
+                : body.follow
+                  ? {
+                      ...row,
+                      pinned: false,
+                      n: row.newer ?? row.n,
+                      newer: null,
+                    }
+                  : { ...row, n: body.n ?? row.n, pinned: true, waiting: null },
+            ),
+          };
         return route.fulfill({ json: curation });
       },
     );
@@ -799,18 +822,65 @@ test.describe("网站管理 · 判定器", () => {
     );
     await openApp(page, "/admin/judge?part=square");
     const featured = page.getByRole("region", { name: "精选" });
-    await expect(featured).toContainText("发红包第 2 步显示前 6 个。");
+    await expect(featured).toContainText(
+      "作者用新版开放过一个红包后，这里自动换成新版；不想跟着换的，可以固定在某一版。",
+    );
     // The name on a line of its own, whose it is under it.
     await expect(featured.getByText("猜数字", { exact: true })).toBeVisible();
-    await expect(featured).toContainText("@maker · 第 3 版");
-    await expect(featured).toContainText("@maker · 第 1 版 · 基于 @quizzer");
-    await expect(featured).toContainText("作者有第 4 版");
+    await expect(featured).toContainText("@maker · 第 3 版 · 自动用最新版");
+    await expect(featured).toContainText(
+      "作者用第 4 版开放一个红包后，这里自动换成第 4 版。",
+    );
+    await expect(featured).toContainText(
+      "@maker · 固定在第 1 版 · 基于 @quizzer",
+    );
+    await expect(featured).toContainText("作者有更新的第 2 版");
     // Nowhere to move the first up or the last down: gray, not only inert.
     const nowhere = featured.locator(".btn[data-disabled]");
     await expect(nowhere).toHaveText(["上移", "下移"]);
-    await featured.getByRole("button", { name: "换成第 4 版" }).click();
-    await expect.poll(() => sent.at(-1)?.body).toEqual({ n: 4 });
-    expect(sent.at(-1)?.path).toBe(`/api/admin/judge/features/${GUESS}`);
+    // 换版本 opens a row's versions, where it is now chosen; one that broke
+    // goes back to the one before in a press.
+    const row = (name: string) =>
+      featured.getByRole("listitem").filter({ hasText: name });
+    const choose = async (name: string, version: string) => {
+      const change = row(name).getByRole("button", { name: "换版本" });
+      await expect(change).toHaveAttribute("aria-expanded", "false");
+      await change.click();
+      const versions = row(name).getByRole("group", { name: "版本" });
+      await versions.getByRole("button", { name: version }).click();
+      // Saved: it closes, and the row says it.
+      await expect(versions).toHaveCount(0);
+    };
+    await row("猜数字").getByRole("button", { name: "换版本" }).click();
+    const versions = row("猜数字").getByRole("group", { name: "版本" });
+    await expect(versions.getByRole("button")).toHaveText([
+      "自动用最新版",
+      "第 3 版",
+      "第 2 版",
+      "第 1 版",
+    ]);
+    await expect(
+      versions.getByRole("button", { name: "自动用最新版" }),
+    ).toHaveAttribute("aria-pressed", "true");
+    // Where it is already: closed, nothing sent.
+    await versions.getByRole("button", { name: "自动用最新版" }).click();
+    await expect(versions).toHaveCount(0);
+    expect(sent).toHaveLength(0);
+    await choose("猜数字", "第 2 版");
+    expect(sent.at(-1)).toMatchObject({
+      path: `/api/admin/judge/features/${GUESS}`,
+      body: { n: 2 },
+    });
+    await expect(row("猜数字")).toContainText("@maker · 固定在第 2 版");
+    await choose("答题", "自动用最新版");
+    expect(sent.at(-1)).toMatchObject({
+      path: `/api/admin/judge/features/${ANSWER}`,
+      body: { follow: true },
+    });
+    await expect(row("答题")).toContainText(
+      "@maker · 第 2 版 · 自动用最新版 · 基于 @quizzer",
+    );
+    await expect(featured).not.toContainText("作者有更新的");
     await featured.getByRole("button", { name: "下移" }).first().click();
     await expect.poll(() => sent.at(-1)?.body).toEqual({ move: "down" });
     // Clicked twice: sent once.
@@ -825,7 +895,20 @@ test.describe("网站管理 · 判定器", () => {
       .fill(`https://hb.lafi.sh/judges/${QUIZ}`);
     await featured.getByRole("button", { name: "查找" }).click();
     await expect(featured).toContainText("每日一题 · @maker");
-    await featured.getByRole("button", { name: "第 1 版" }).click();
+    // On the newest by itself unless a version is picked.
+    const choice = featured.getByRole("group", { name: "版本" });
+    await expect(
+      choice.getByRole("button", { name: "自动用最新版" }),
+    ).toHaveAttribute("aria-pressed", "true");
+    await featured.getByRole("button", { name: "选入" }).click();
+    await expect.poll(() => sent.at(-1)?.body).toEqual({ judgeId: QUIZ });
+    // In: the card closes and the box is empty for the next.
+    await expect(choice).toHaveCount(0);
+    await featured
+      .getByRole("textbox", { name: "判定器的编号或地址" })
+      .fill(QUIZ);
+    await featured.getByRole("button", { name: "查找" }).click();
+    await choice.getByRole("button", { name: "第 1 版" }).click();
     await featured.getByRole("button", { name: "选入" }).click();
     await expect.poll(() => sent.at(-1)?.body).toEqual({ judgeId: QUIZ, n: 1 });
     await featured
@@ -912,7 +995,11 @@ test.describe("网站管理 · 判定器", () => {
       .fill(id);
     await featured.getByRole("button", { name: "查找" }).click();
     const choice = featured.getByRole("group", { name: "版本" });
-    await expect(choice.getByRole("button")).toHaveText(["第 3 版", "第 1 版"]);
+    await expect(choice.getByRole("button")).toHaveText([
+      "自动用最新版",
+      "第 3 版",
+      "第 1 版",
+    ]);
     // With none left, it says so instead of a button nobody can press.
     versions = [version(4, true, at)];
     await featured.getByRole("button", { name: "查找" }).click();
@@ -930,7 +1017,10 @@ test.describe("网站管理 · 判定器", () => {
       bySiteOwner: false,
       basedOn: null,
       n: 1,
+      pinned: false,
       newer: null,
+      waiting: null,
+      versions: [1],
       listed: true,
     });
     const removed = (judgeId: string, name: string) => ({

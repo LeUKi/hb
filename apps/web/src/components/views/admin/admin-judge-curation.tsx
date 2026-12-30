@@ -23,10 +23,11 @@ import { ListItem, Reveal, Swap } from "../../ui/reveal";
 import { DetailPart } from "./admin-frame";
 
 // 网站管理 · 判定器 · 精选 and 已撤下 (docs/judge-square-design.md §9,
-// §15.4): the 站长精选 in order — 上移, 下移, 移出, 换成第 N 版 — and
-// one more by its 编号 or address; those taken down, with 恢复. While a
-// change is on its way the pressed button says 正在保存… and the others
-// wait; rows slide, open and close as the list changes.
+// §15.4, §23): the 站长精选 in order — 上移, 下移, 移出, each on its
+// author's newest version by itself or pinned at one — and one more by its
+// 编号 or address; those taken down, with 恢复. While a change is on its
+// way the pressed button says 正在保存… and the others wait; rows slide,
+// open and close as the list changes.
 
 const UUID = /[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/i;
 
@@ -35,15 +36,28 @@ const failed = (failure: unknown) =>
     ? failure.message
     : "保存没有完成：网络或服务出了问题。可以再试一次。";
 
-/** @作者 · 第 3 版 (· 基于 @作者 for the 站长's copy), under its name. */
+/**
+ * @作者 · 第 3 版 · 自动用最新版, or @作者 · 固定在第 3 版 (· 基于 @作者 for
+ * the 站长's copy), under its name.
+ */
 function featureLine(feature: AdminJudgeFeature) {
+  const version = `第\u00a0${feature.n}\u00a0版`;
   return [
     `@${feature.author.username}`,
-    `第\u00a0${feature.n}\u00a0版`,
+    ...(feature.pinned ? [`固定在${version}`] : [version, "自动用最新版"]),
     feature.bySiteOwner && feature.basedOn ? `基于 @${feature.basedOn}` : null,
   ]
     .filter(Boolean)
     .join(" · ");
+}
+
+/** What newer version there is, and what it waits for (§23); null for none. */
+function newerLine(feature: AdminJudgeFeature) {
+  if (feature.waiting !== null)
+    return `作者用第\u00a0${feature.waiting}\u00a0版开放一个红包后，这里自动换成第\u00a0${feature.waiting}\u00a0版。`;
+  if (feature.newer !== null)
+    return `作者有更新的第\u00a0${feature.newer}\u00a0版`;
+  return null;
 }
 
 /** Whether `action` is the change on its way (its pressed button). */
@@ -57,7 +71,56 @@ const sameAction = (
   ("move" in pending ? pending.move : null) ===
     ("move" in action ? action.move : null);
 
-/** 选入: find one by its 编号 or address, pick its version, put it in. */
+/** 自动用最新版, before the versions it may be pinned at. */
+const NEWEST = "newest";
+
+/** 版本: 自动用最新版, or 固定 at one of these. */
+function VersionChoice({
+  versions,
+  value,
+  disabled = false,
+  onChange,
+}: {
+  versions: number[];
+  value: string;
+  disabled?: boolean;
+  onChange: (value: string) => void;
+}) {
+  return (
+    <Segmented
+      label="版本"
+      size="sm"
+      value={value}
+      disabled={disabled}
+      onChange={onChange}
+      options={[
+        { value: NEWEST, label: "自动用最新版" },
+        ...versions.map((version) => ({
+          value: String(version),
+          label: `第 ${version} 版`,
+        })),
+      ]}
+    />
+  );
+}
+
+/** The version a change on its way asks for this 判定器 (null: not one). */
+const versionOf = (
+  pending: JudgeCurationAction | undefined,
+  judgeId: string,
+) =>
+  pending?.judgeId !== judgeId
+    ? null
+    : pending.kind === "pin"
+      ? String(pending.n)
+      : pending.kind === "follow"
+        ? NEWEST
+        : null;
+
+/**
+ * 选入: find one by its 编号 or address and put it in, on its author's
+ * newest version by itself unless one is picked.
+ */
 function AddFeature() {
   const write = useJudgeCurationWrites();
   const inputId = useId();
@@ -66,7 +129,7 @@ function AddFeature() {
     page: JudgePage;
     versions: number[];
   } | null>(null);
-  const [n, setN] = useState<number | null>(null);
+  const [choice, setChoice] = useState(NEWEST);
   const [looking, setLooking] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const adding = write.isPending && write.variables?.kind === "feature";
@@ -103,7 +166,7 @@ function AddFeature() {
             .map((version) => version.n)
         : page.versions.map((version) => version.n);
       setFound({ page, versions });
-      setN(versions[0] ?? null);
+      setChoice(NEWEST);
     } catch (failure) {
       setFound(null);
       setError(
@@ -146,19 +209,14 @@ function AddFeature() {
               <span className="min-w-0 flex-1 text-sm text-ink">
                 {found.page.name} · @{found.page.author.username}
               </span>
-              {n === null ? (
+              {found.versions.length === 0 ? (
                 <span className="text-sm text-ink-3">没有能选入的版本</span>
               ) : (
                 <>
-                  <Segmented
-                    label="版本"
-                    size="sm"
-                    value={String(n)}
-                    onChange={(value) => setN(Number(value))}
-                    options={found.versions.map((version) => ({
-                      value: String(version),
-                      label: `第 ${version} 版`,
-                    }))}
+                  <VersionChoice
+                    versions={found.versions}
+                    value={choice}
+                    onChange={setChoice}
                   />
                   <Button
                     variant="primary"
@@ -170,7 +228,11 @@ function AddFeature() {
                       sent.current = true;
                       setError(null);
                       write.mutate(
-                        { kind: "feature", judgeId: found.page.id, n },
+                        {
+                          kind: "feature",
+                          judgeId: found.page.id,
+                          ...(choice === NEWEST ? {} : { n: Number(choice) }),
+                        },
                         {
                           onSuccess: () => {
                             setFound(null);
@@ -214,11 +276,15 @@ function Features({
   const pending = write.isPending ? write.variables : undefined;
   // As in AddFeature: 移出 clicked twice is one change.
   const sent = useRef(false);
-  const run = (action: JudgeCurationAction) => {
+  // The row whose versions are open to choose from (换版本).
+  const [choosing, setChoosing] = useState<string | null>(null);
+  const choicesId = useId();
+  const run = (action: JudgeCurationAction, onDone?: () => void) => {
     if (sent.current || write.isPending) return;
     sent.current = true;
     setError(null);
     write.mutate(action, {
+      onSuccess: onDone,
       onError: (failure) => setError(failed(failure)),
       onSettled: () => {
         sent.current = false;
@@ -244,6 +310,31 @@ function Features({
       </Button>
     );
   };
+  const choose = ({ judgeId, n, pinned }: AdminJudgeFeature, value: string) => {
+    const close = () => setChoosing(null);
+    if (value === (pinned ? String(n) : NEWEST)) close();
+    else if (value === NEWEST) run({ kind: "follow", judgeId }, close);
+    else run({ kind: "pin", judgeId, n: Number(value) }, close);
+  };
+  /** 换版本: opens its versions under the row, and says when one is saving. */
+  const changing = ({ judgeId }: AdminJudgeFeature) => {
+    const mine = versionOf(pending, judgeId) !== null;
+    return (
+      <Button
+        size="xs"
+        aria-expanded={choosing === judgeId}
+        aria-controls={`${choicesId}-${judgeId}`}
+        aria-disabled={write.isPending || undefined}
+        data-disabled={(write.isPending && !mine) || undefined}
+        onClick={() => {
+          if (!write.isPending)
+            setChoosing((open) => (open === judgeId ? null : judgeId));
+        }}
+      >
+        {mine ? "正在保存…" : "换版本"}
+      </Button>
+    );
+  };
   const last = data.features.length - 1;
   return (
     <ol className="flex flex-col">
@@ -254,60 +345,59 @@ function Features({
             layout
             className="border-line border-b last:border-b-0"
           >
-            <div className="grid gap-2 py-3">
-              <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
-                <span className="grid min-w-0 flex-1 basis-48 gap-0.5">
-                  <Link
-                    to="/judges/$judgeId"
-                    params={{ judgeId: feature.judgeId }}
-                    className="group grid gap-0.5 [overflow-wrap:anywhere]"
-                  >
-                    <span className="text-sm text-ink group-hover:underline">
-                      {feature.name}
-                    </span>
-                    <span className="text-xs text-ink-3">
-                      {featureLine(feature)}
-                    </span>
-                  </Link>
-                  {!feature.listed && (
-                    <span className="text-xs text-ink-3">
-                      不在广场里，暂时不显示
-                    </span>
-                  )}
-                </span>
-                <span className="flex shrink-0 gap-1.5">
-                  {press(
-                    { kind: "move", judgeId: feature.judgeId, move: "up" },
-                    "上移",
-                    index === 0,
-                  )}
-                  {press(
-                    { kind: "move", judgeId: feature.judgeId, move: "down" },
-                    "下移",
-                    index === last,
-                  )}
-                  {press(
-                    { kind: "unfeature", judgeId: feature.judgeId },
-                    "移出",
-                  )}
-                </span>
-              </div>
-              {feature.newer !== null && (
-                <div className="flex flex-wrap items-center gap-3 text-sm text-ink-2">
-                  <span className="min-w-0 flex-1">
-                    作者有第 {feature.newer} 版
+            <div className="flex flex-wrap items-center gap-x-3 gap-y-2 py-3">
+              <span className="grid min-w-0 flex-1 basis-48 gap-0.5">
+                <Link
+                  to="/judges/$judgeId"
+                  params={{ judgeId: feature.judgeId }}
+                  className="group grid gap-0.5 [overflow-wrap:anywhere]"
+                >
+                  <span className="text-sm text-ink group-hover:underline">
+                    {feature.name}
                   </span>
-                  {press(
-                    {
-                      kind: "version",
-                      judgeId: feature.judgeId,
-                      n: feature.newer,
-                    },
-                    `换成第 ${feature.newer} 版`,
-                  )}
-                </div>
-              )}
+                  <span className="text-xs text-ink-3">
+                    {featureLine(feature)}
+                  </span>
+                </Link>
+                {newerLine(feature) && (
+                  <span className="text-xs text-ink-2">
+                    {newerLine(feature)}
+                  </span>
+                )}
+                {!feature.listed && (
+                  <span className="text-xs text-ink-3">
+                    不在广场里，暂时不显示
+                  </span>
+                )}
+              </span>
+              <span className="flex max-w-full shrink-0 flex-wrap gap-1.5">
+                {press(
+                  { kind: "move", judgeId: feature.judgeId, move: "up" },
+                  "上移",
+                  index === 0,
+                )}
+                {press(
+                  { kind: "move", judgeId: feature.judgeId, move: "down" },
+                  "下移",
+                  index === last,
+                )}
+                {press({ kind: "unfeature", judgeId: feature.judgeId }, "移出")}
+                {changing(feature)}
+              </span>
             </div>
+            <Reveal show={choosing === feature.judgeId}>
+              <div id={`${choicesId}-${feature.judgeId}`} className="pb-3">
+                <VersionChoice
+                  versions={feature.versions}
+                  value={
+                    versionOf(pending, feature.judgeId) ??
+                    (feature.pinned ? String(feature.n) : NEWEST)
+                  }
+                  disabled={write.isPending}
+                  onChange={(value) => choose(feature, value)}
+                />
+              </div>
+            </Reveal>
           </ListItem>
         ))}
       </AnimatePresence>
@@ -326,7 +416,7 @@ export function JudgeCuration() {
       <PageSection
         id="judge-features"
         title="精选"
-        description="发红包第 2 步显示前 6 个。"
+        description="作者用新版开放过一个红包后，这里自动换成新版；不想跟着换的，可以固定在某一版。"
       >
         {/* Its frame from the start: bars while it reads, then the list,
             or a note when there is none (07 §1 空状态). */}

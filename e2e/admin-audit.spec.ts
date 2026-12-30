@@ -170,6 +170,11 @@ const entries = () => [
     judge: { ...judge, action: "take_down", reason: "抄袭" },
   }),
   entry("judge_square", 1, { judge: { ...judge, action: "move", n: 2 } }),
+  entry("judge_square", 1, { judge: { ...judge, action: "feature" } }),
+  entry("judge_square", 1, { judge: { ...judge, action: "feature", n: 5 } }),
+  entry("judge_square", 1, { judge: { ...judge, action: "version", n: 6 } }),
+  entry("judge_square", 1, { judge: { ...judge, action: "pin", n: 7 } }),
+  entry("judge_square", 1, { judge: { ...judge, action: "follow" } }),
   entry("roadmap", 5, {
     roadmap: {
       id: itemId,
@@ -254,6 +259,11 @@ test.describe("网站管理 · 操作记录", () => {
       ["冒充别人收款", "/admin/users?id=owner-1"],
       ["撤下判定器「猜数字」", `/judges/${judgeId}`],
       ["判定器「猜数字」在精选里移到第 2 位", `/judges/${judgeId}`],
+      ["判定器「猜数字」选入精选，自动用最新版", `/judges/${judgeId}`],
+      ["判定器「猜数字」选入精选，第 5 版", `/judges/${judgeId}`],
+      ["判定器「猜数字」的精选换成第 6 版", `/judges/${judgeId}`],
+      ["判定器「猜数字」的精选固定在第 7 版", `/judges/${judgeId}`],
+      ["判定器「猜数字」的精选改成自动用最新版", `/judges/${judgeId}`],
       // Merged since: the one it went into.
       ["「深色模式」标为「夜间模式」的重复", `/admin/roadmap?id=${targetId}`],
       ["首页 8 秒 → 5 秒", "/admin/settings?part=claim"],

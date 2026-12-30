@@ -392,6 +392,76 @@ async function mockSquare(page: Page, user: MockUser | null) {
 
 const member: MockUser = { ...viewer, balance: true, balancePlus: true };
 
+/**
+ * 部署并跑测试 puts in 第 2 版, its tests passed; `updating`: whether others
+ * wait for it (在更新, §17) or not (精选, §23).
+ */
+async function deploysSecond(
+  page: Page,
+  state: Awaited<ReturnType<typeof mockSquare>>["state"],
+  updating: 2 | null,
+) {
+  await page.route("**/api/judge/check", (route) => {
+    const body = route.request().postDataJSON();
+    const deployed = {
+      n: 2,
+      fingerprint: sha256(body.code),
+      at: new Date().toISOString(),
+      testsDigest: sha256(body.tests),
+      passed: true,
+      protocol: JUDGE_PROTOCOL,
+    };
+    state.mine = {
+      ...state.mine,
+      updating,
+      withdrawable: 2,
+      latest: { n: 2, deployedAt, passed: true },
+      usable: { n: 2, declarations: null, network: null },
+      versions: [mineVersion(2, 0), ...state.mine.versions],
+    };
+    return route.fulfill({
+      json: {
+        check: {
+          fingerprint: deployed.fingerprint,
+          testsDigest: deployed.testsDigest,
+          protocol: JUDGE_PROTOCOL,
+          passed: true,
+          network: null,
+          problems: [],
+          tests: [{ name: "答对", passed: true, ms: 3 }],
+          unstable: [],
+          slowestMs: 3,
+          checkedAt: deployed.at,
+          kind: "deploy",
+          deploysLeft: 6,
+          declarations: {
+            meta: null,
+            params: [],
+            hongbao: null,
+            check: false,
+          },
+          judge: {
+            id: MINE,
+            name: "我的猜谜",
+            description: "",
+            version: 2,
+            versions: { next: 3, versions: [deployed] },
+          },
+        } satisfies JudgeCheck,
+      },
+    });
+  });
+}
+
+/** 第 2 版 written and deployed on one's own 判定器's page. */
+async function deploySecond(page: Page) {
+  const code = page.getByRole("textbox", { name: /^judge\.js/ });
+  await code.click();
+  await page.keyboard.press("End");
+  await page.keyboard.insertText("\n// 第 2 版");
+  await page.getByRole("button", { name: "部署并跑测试" }).click();
+}
+
 test.describe("判定器广场", () => {
   test("游客：一进来是大家做的，能按用得最多排；站长精选另一个页签；卡上写作者、数据和标签；没有我的", async ({
     page,
@@ -1106,6 +1176,93 @@ test.describe("判定器广场", () => {
     await expect(withdrawButton).toHaveCount(0);
   });
 
+  test("自己的判定器页：在站长精选里，新部署的一版没开过红包时，写别人照样用哪一版、怎么换过去；固定的只写固定在哪一版（§23）", async ({
+    page,
+  }) => {
+    const { state } = await mockSquare(page, member);
+    const inFeatures = {
+      ...mineDetail(),
+      listed: true,
+      featured: 2,
+      publicN: 2,
+      latest: { n: 3, deployedAt, passed: true },
+      usable: { n: 3, declarations: null, network: null },
+      versions: [mineVersion(3, 0), mineVersion(2, 1), mineVersion(1, 1)],
+    };
+    state.mine = inFeatures;
+    await openApp(page, `/judges/${MINE}/edit`);
+    await expect(
+      page.getByText(
+        "站长精选了它，用的是第 2 版；你用第 3 版开放一个红包后，自动换成第 3 版。",
+      ),
+    ).toBeVisible();
+    await expect(
+      page.getByText(
+        "部署以后，别人照样用第 2 版；你用新版本开放一个红包后，精选自动换成新版本。",
+      ),
+    ).toBeVisible();
+    // Opened: the newest is the one others use, and nothing waits.
+    state.mine = {
+      ...inFeatures,
+      featured: 3,
+      publicN: 3,
+      versions: [mineVersion(3, 1), mineVersion(2, 1), mineVersion(1, 1)],
+    };
+    await openApp(page, `/judges/${MINE}/edit`);
+    await expect(
+      page.getByText("站长精选了它，用的是第 3 版。", { exact: true }),
+    ).toBeVisible();
+    state.mine = { ...inFeatures, pinned: true };
+    await openApp(page, `/judges/${MINE}/edit`);
+    await expect(
+      page.getByText("站长精选了它，固定用第 2 版。", { exact: true }),
+    ).toBeVisible();
+    await expect(page.getByText(/^部署以后，别人/)).toHaveCount(0);
+  });
+
+  for (const [name, patch, says] of [
+    [
+      "写别人照样用哪一版",
+      {},
+      "第 2 版只有你能用，别人照样用第 1 版。你用第 2 版开放一个红包后，精选自动换成这一版。",
+    ],
+    [
+      "精选的那一版只在旧规则上测试过，写别人暂时用不了",
+      { versions: [{ ...mineVersion(1, 1), protocol: 4 }] },
+      "第 2 版只有你能用。别人暂时用不了这个判定器，你用第 2 版开放一个红包后就恢复。",
+    ],
+    [
+      "已撤下，不写别人怎么用，也不让去发红包",
+      {
+        listed: false,
+        takenDown: { at: deployedAt, reason: "答案写在代码里" },
+      },
+      null,
+    ],
+  ] as [string, Partial<MyJudgeDetail>, string | null][])
+    test(`自己的判定器页：在站长精选里，部署好新的一版：${name}（§23）`, async ({
+      page,
+    }) => {
+      const { state } = await mockSquare(page, member);
+      state.mine = {
+        ...mineDetail(),
+        listed: true,
+        featured: 1,
+        publicN: 1,
+        versions: [mineVersion(1, 1)],
+        ...patch,
+      };
+      await deploysSecond(page, state, null);
+      await openApp(page, `/judges/${MINE}/edit`);
+      await deploySecond(page);
+      await expect(page.getByText(/第 2 版 · /).first()).toBeVisible();
+      if (says) await expect(page.getByText(says)).toBeVisible();
+      else await expect(page.getByText(/只有你能用|别人照样用/)).toHaveCount(0);
+      await expect(
+        page.getByRole("link", { name: "用第 2 版发红包" }),
+      ).toHaveCount(says ? 1 : 0);
+    });
+
   test("自己的判定器页：在广场里时部署按钮上写部署后别人要等；部署好了写第 N 版只有你能用，能直接用它发红包（§17）", async ({
     page,
   }) => {
@@ -1116,56 +1273,7 @@ test.describe("判定器广场", () => {
       publicN: 1,
       versions: [mineVersion(1, 1)],
     };
-    await page.route("**/api/judge/check", (route) => {
-      const body = route.request().postDataJSON();
-      const deployed = {
-        n: 2,
-        fingerprint: sha256(body.code),
-        at: new Date().toISOString(),
-        testsDigest: sha256(body.tests),
-        passed: true,
-        protocol: JUDGE_PROTOCOL,
-      };
-      state.mine = {
-        ...state.mine,
-        updating: 2,
-        withdrawable: 2,
-        latest: { n: 2, deployedAt, passed: true },
-        usable: { n: 2, declarations: null, network: null },
-        versions: [mineVersion(2, 0), mineVersion(1, 1)],
-      };
-      return route.fulfill({
-        json: {
-          check: {
-            fingerprint: deployed.fingerprint,
-            testsDigest: deployed.testsDigest,
-            protocol: JUDGE_PROTOCOL,
-            passed: true,
-            network: null,
-            problems: [],
-            tests: [{ name: "答对", passed: true, ms: 3 }],
-            unstable: [],
-            slowestMs: 3,
-            checkedAt: deployed.at,
-            kind: "deploy",
-            deploysLeft: 6,
-            declarations: {
-              meta: null,
-              params: [],
-              hongbao: null,
-              check: false,
-            },
-            judge: {
-              id: MINE,
-              name: "我的猜谜",
-              description: "",
-              version: 2,
-              versions: { next: 3, versions: [deployed] },
-            },
-          } satisfies JudgeCheck,
-        },
-      });
-    });
+    await deploysSecond(page, state, 2);
     await openApp(page, `/judges/${MINE}/edit`);
     await expect(
       page.getByText(
@@ -1174,11 +1282,7 @@ test.describe("判定器广场", () => {
     ).toBeVisible();
     // Its versions talk to no server and no page: nothing to keep working.
     await expect(page.getByText(/改服务器或附带网页时/)).toHaveCount(0);
-    const code = page.getByRole("textbox", { name: /^judge\.js/ });
-    await code.click();
-    await page.keyboard.press("End");
-    await page.keyboard.insertText("\n// 第 2 版");
-    await page.getByRole("button", { name: "部署并跑测试" }).click();
+    await deploySecond(page);
     await expect(
       page.getByText(
         "第 2 版只有你能用。别人暂时用不了这个判定器，你用第 2 版开放一个红包后就恢复。",

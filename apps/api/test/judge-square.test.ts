@@ -655,14 +655,15 @@ describe("在更新 and 撤回 (§17)", () => {
     ).toMatchObject({ version: 2 });
   });
 
-  it("leaves 站长精选 on the version chosen while its author updates", async () => {
+  it("leaves 站长精选 on the version before while its author updates, and moves it on once the newest opened a 红包 (§23)", async () => {
     const judge = await shared();
     await env.DB.prepare(
       "INSERT INTO judge_features (judge_id, n, position, created_by, created_at, updated_at) VALUES (?, 1, 0, ?, ?, ?)",
     )
       .bind(judge.id, admin.id, Date.now(), Date.now())
       .run();
-    await check(author, unique(), TESTS, { id: judge.id });
+    const second = unique();
+    await check(author, second, TESTS, { id: judge.id });
     const featured = await get<SquareJudgeList>("/judges");
     const card = featured.body.items.find((item) => item.id === judge.id);
     expect(card?.featured).toBe(true);
@@ -670,9 +671,31 @@ describe("在更新 and 撤回 (§17)", () => {
     expect((await getMyJudge(bindings, author.id, judge.id)).updating).toBe(
       null,
     );
-    expect((await borrow(judge.id, await sender())).config.judge).toMatchObject(
-      { version: 1 },
-    );
+    const keeper = await sender();
+    const kept = await borrow(judge.id, keeper);
+    expect(kept.config.judge).toMatchObject({ version: 1 });
+    // 第 2 版 is not others' yet, asked for by hand either.
+    await expect(borrow(judge.id, await sender(), 2)).rejects.toMatchObject({
+      code: "JUDGE_NOT_FOUND",
+    });
+    await opened({ id: judge.id, code: second });
+    expect(
+      (await borrow(judge.id, await sender(), 2)).config.judge,
+    ).toMatchObject({ version: 2 });
+    // Picked before: kept on 第 1 版, told of 第 2 版, and it opens.
+    expect(
+      (await getManagedActivity(bindings, kept.id, keeper.id)).judgeSource,
+    ).toMatchObject({ featured: true, newer: 2 });
+    await openActivity(bindings, kept.id, keeper.id, kept.version);
+    // The 联网 switch goes by the version it has now.
+    await env.DB.prepare(
+      "UPDATE judge_versions SET network = ? WHERE judge_id = ? AND n = 2",
+    )
+      .bind(JSON.stringify(["https://example.com"]), judge.id)
+      .run();
+    expect(
+      (await get<SquareJudgeList>("/judges")).body.items.map((item) => item.id),
+    ).not.toContain(judge.id);
   });
 
   it("takes back only the newest that passed, one step at most; a withdrawn version opens nothing and is not deployed again", async () => {

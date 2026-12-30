@@ -60,6 +60,7 @@ import {
 import { publicVersionOf, updatingOf, usableByOthers } from "./square";
 import { judgeData, textDigest } from "./storage";
 import { usageStatement } from "./usage";
+import { featuredVersionSql } from "./version-sql";
 
 /** What each encrypted part of a version is bound to. */
 export const versionData = (
@@ -382,6 +383,7 @@ type ListedJudge = JudgeRecord & {
   stat_claimed: number | null;
   stat_public_n: number | null;
   featured_n: number | null;
+  featured_pinned: number | null;
 };
 
 const SUMMARY = `SELECT j.*, ${OPENED} AS opened,
@@ -391,7 +393,7 @@ const SUMMARY = `SELECT j.*, ${OPENED} AS opened,
     (SELECT n FROM judge_versions WHERE judge_id = j.id AND passed = 1 AND withdrawn_at IS NULL
       ORDER BY n DESC LIMIT 1) AS usable_n,
     s.hongbao AS stat_hongbao, s.judged AS stat_judged, s.claimed AS stat_claimed,
-    s.public_n AS stat_public_n, f.n AS featured_n
+    s.public_n AS stat_public_n, ${featuredVersionSql("j.id")} AS featured_n, f.pinned AS featured_pinned
   FROM judges j LEFT JOIN judge_stats s ON s.judge_id = j.id LEFT JOIN judge_features f ON f.judge_id = j.id`;
 
 async function summaryOf(env: ApiBindings, row: ListedJudge): Promise<MyJudge> {
@@ -439,6 +441,7 @@ async function summaryOf(env: ApiBindings, row: ListedJudge): Promise<MyJudge> {
         ? { at: iso(row.taken_down_at), reason: row.taken_down_reason }
         : null,
     featured: row.featured_n,
+    ...(row.featured_pinned === 1 ? { pinned: true as const } : {}),
     outdated: row.outdated_at !== null,
     notice:
       row.notice !== null && row.notice_at !== null

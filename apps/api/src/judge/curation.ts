@@ -1,7 +1,8 @@
 // The 站长's hand on the 判定器广场 (docs/judge-square-design.md §8, §9,
-// §15.4): 撤下 with a reason its author reads, 恢复, and 站长精选 — a
-// version of a 判定器 in the 广场 its author lets be chosen (or the 站长's
-// own), in the 站长's order. Every change is written down for 操作记录.
+// §15.4, §23): 撤下 with a reason its author reads, 恢复, and 站长精选 —
+// 判定器 in the 广场 their authors let be chosen (or the 站长's own), in the
+// 站长's order, each on its author's newest version by itself or pinned at
+// one. Every change is written down for 操作记录.
 import {
   type AdminJudgeCuration,
   JUDGE_OLDEST_PROTOCOL,
@@ -13,7 +14,13 @@ import { ActivityError } from "../activities/errors";
 import { isAdministrator } from "../admin/authorization";
 import type { ApiBindings } from "../env";
 import { noticeJudgeWithdrawn } from "../notices/events";
-import { openedVersionSql, usableByOthers } from "./square";
+import { usableByOthers } from "./square";
+import {
+  featureVersionSql,
+  openedVersionSql,
+  pinnableVersionsSql,
+  waitingVersionSql,
+} from "./version-sql";
 
 type Action =
   | "take_down"
@@ -21,7 +28,8 @@ type Action =
   | "feature"
   | "unfeature"
   | "move"
-  | "version";
+  | "pin"
+  | "follow";
 
 type JudgeState = {
   id: string;
@@ -181,11 +189,34 @@ async function featurableVersion(
     );
 }
 
+/**
+ * The version a 精选 that follows starts from (§23): the newest others may
+ * use; of the 站长's own with none yet, the newest that passed.
+ */
+async function startingVersion(
+  env: ApiBindings,
+  judge: JudgeState,
+  adminId: string,
+) {
+  const row = await env.DB.prepare(
+    `SELECT MAX(v.n) AS passed, MAX(CASE WHEN ${openedVersionSql("v")} THEN v.n END) AS opened
+      FROM judge_versions v WHERE v.judge_id = ? AND v.passed = 1 AND v.protocol >= ?
+        AND v.withdrawn_at IS NULL`,
+  )
+    .bind(judge.id, JUDGE_OLDEST_PROTOCOL)
+    .first<{ passed: number | null; opened: number | null }>();
+  const n =
+    row?.opened ?? (judge.author_id === adminId ? row?.passed : null) ?? null;
+  if (n === null)
+    throw new ActivityError(409, "JUDGE_VERSION_UNUSABLE", "没有能选入的版本");
+  return n;
+}
+
 function alreadyFeatured(): never {
   throw new ActivityError(409, "JUDGE_FEATURED", "已经在精选里了");
 }
 
-/** 选入精选 (§9): last in the order. */
+/** 选入精选 (§9, §23): last in the order; pinned when a version is named. */
 export async function featureJudge(
   env: ApiBindings,
   adminId: string,
@@ -205,14 +236,16 @@ export async function featureJudge(
       .first()
   )
     alreadyFeatured();
-  await featurableVersion(env, judge, adminId, input.n);
+  if (input.n !== undefined)
+    await featurableVersion(env, judge, adminId, input.n);
+  const n = input.n ?? (await startingVersion(env, judge, adminId));
   const now = Date.now();
   const put = await env.DB.batch([
     env.DB.prepare(
-      `INSERT INTO judge_features (judge_id, n, position, created_by, created_at, updated_at)
-        SELECT ?1, ?2, (SELECT COALESCE(MAX(position) + 1, 0) FROM judge_features), ?3, ?4, ?4
+      `INSERT INTO judge_features (judge_id, n, pinned, position, created_by, created_at, updated_at)
+        SELECT ?1, ?2, ?5, (SELECT COALESCE(MAX(position) + 1, 0) FROM judge_features), ?3, ?4, ?4
         WHERE NOT EXISTS(SELECT 1 FROM judge_features WHERE judge_id = ?1)`,
-    ).bind(judge.id, input.n, adminId, now),
+    ).bind(judge.id, n, adminId, now, Number(input.n !== undefined)),
     changeIfDone(env, {
       actorId: adminId,
       judge,
@@ -245,7 +278,10 @@ export async function unfeatureJudge(
   ]);
 }
 
-/** 上移, 下移 (swapping places with its neighbour), or 换成第 N 版. */
+/**
+ * 上移, 下移 (swapping places with its neighbour), 固定 at a version, or
+ * 自动用最新版 again (§23).
+ */
 export async function changeFeature(
   env: ApiBindings,
   adminId: string,
@@ -264,15 +300,24 @@ export async function changeFeature(
     await featurableVersion(env, judge, adminId, change.n);
     await env.DB.batch([
       env.DB.prepare(
-        "UPDATE judge_features SET n = ?1, updated_at = ?2 WHERE judge_id = ?3 AND n <> ?1",
+        "UPDATE judge_features SET n = ?1, pinned = 1, updated_at = ?2 WHERE judge_id = ?3 AND (n <> ?1 OR pinned = 0)",
       ).bind(change.n, now, judgeId),
       changeIfDone(env, {
         actorId: adminId,
         judge,
-        action: "version",
+        action: "pin",
         n: change.n,
         at: now,
       }),
+    ]);
+    return;
+  }
+  if ("follow" in change) {
+    await env.DB.batch([
+      env.DB.prepare(
+        "UPDATE judge_features SET pinned = 0, updated_at = ?1 WHERE judge_id = ?2 AND pinned = 1",
+      ).bind(now, judgeId),
+      changeIfDone(env, { actorId: adminId, judge, action: "follow", at: now }),
     ]);
     return;
   }
@@ -310,30 +355,43 @@ type PersonColumns = {
   externalId: string;
 };
 
-/** 精选 in its order and 已撤下, newest first (网站管理 › 判定器). */
+/**
+ * 精选 in its order and 已撤下, newest first (网站管理 › 判定器), as this
+ * 站长 may change them.
+ */
 export async function judgeCuration(
   env: ApiBindings,
+  adminId: string,
 ): Promise<AdminJudgeCuration> {
   const [features, takenDown] = await Promise.all([
-    env.DB.prepare(`SELECT f.judge_id AS judgeId, f.n, j.name,
+    env.DB.prepare(`WITH f AS MATERIALIZED (SELECT g.judge_id, g.pinned, g.position, g.created_at,
+          ${featureVersionSql("g")} AS n FROM judge_features g)
+      SELECT f.judge_id AS judgeId, f.n, f.pinned, j.name,
         (j.listed_at IS NOT NULL AND j.taken_down_at IS NULL) AS listed,
         u.username, u.display_name AS displayName, u.avatar_url AS avatarUrl,
         u.provider, u.external_id AS externalId, bu.username AS basedOn,
-        (SELECT MAX(v.n) FROM judge_versions v
-          WHERE v.judge_id = f.judge_id AND v.n > f.n AND ${openedVersionSql("v")}) AS newer
-      FROM judge_features f JOIN judges j ON j.id = f.judge_id JOIN users u ON u.id = j.author_id
+        CASE WHEN f.pinned = 1 THEN (SELECT MAX(v.n) FROM judge_versions v
+          WHERE v.judge_id = f.judge_id AND v.n > f.n AND ${openedVersionSql("v")}) END AS newer,
+        CASE WHEN f.pinned = 0 THEN ${waitingVersionSql("f", "f.n")} END AS waiting,
+        ${pinnableVersionsSql("f", "f.n", "j.author_id = ?1")} AS versions
+      FROM f JOIN judges j ON j.id = f.judge_id JOIN users u ON u.id = j.author_id
         LEFT JOIN judges b ON b.id = j.based_on_judge_id LEFT JOIN users bu ON bu.id = b.author_id
-      ORDER BY f.position, f.created_at`).all<
-      PersonColumns & {
-        judgeId: string;
-        n: number;
-        name: string;
-        listed: number;
-        basedOn: string | null;
-        /** The newest others may use (精选 aside): 作者有第 N 版. */
-        newer: number | null;
-      }
-    >(),
+      ORDER BY f.position, f.created_at`)
+      .bind(adminId)
+      .all<
+        PersonColumns & {
+          judgeId: string;
+          n: number;
+          pinned: number;
+          name: string;
+          listed: number;
+          basedOn: string | null;
+          newer: number | null;
+          waiting: number | null;
+          /** A JSON list. */
+          versions: string;
+        }
+      >(),
     env.DB.prepare(`SELECT j.id AS judgeId, j.name, j.taken_down_reason AS reason,
         j.taken_down_at AS at, u.username, u.display_name AS displayName, u.avatar_url AS avatarUrl,
         u.provider, u.external_id AS externalId
@@ -360,7 +418,10 @@ export async function judgeCuration(
       bySiteOwner: isAdministrator(env, row.provider, row.externalId),
       basedOn: row.basedOn,
       n: row.n,
+      pinned: row.pinned === 1,
       newer: row.newer,
+      waiting: row.waiting,
+      versions: (JSON.parse(row.versions) as number[]).sort((a, b) => b - a),
       listed: row.listed === 1,
     })),
     takenDown: takenDown.results.map((row) => ({

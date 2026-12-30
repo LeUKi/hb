@@ -519,9 +519,11 @@ export function useJudgeCuration() {
 }
 
 export type JudgeCurationAction =
-  | { kind: "feature"; judgeId: string; n: number }
+  /** Pinned at `n`; without it, on its author's newest by itself. */
+  | { kind: "feature"; judgeId: string; n?: number }
   | { kind: "move"; judgeId: string; move: "up" | "down" }
-  | { kind: "version"; judgeId: string; n: number }
+  | { kind: "pin"; judgeId: string; n: number }
+  | { kind: "follow"; judgeId: string }
   | { kind: "unfeature"; judgeId: string }
   | { kind: "takeDown"; judgeId: string; reason: string }
   | { kind: "restore"; judgeId: string };
@@ -543,17 +545,19 @@ export function useJudgeCurationWrites() {
           ? ["POST", "judge/features", { judgeId: action.judgeId, n: action.n }]
           : action.kind === "move"
             ? ["PUT", `judge/features/${id}`, { move: action.move }]
-            : action.kind === "version"
+            : action.kind === "pin"
               ? ["PUT", `judge/features/${id}`, { n: action.n }]
-              : action.kind === "unfeature"
-                ? ["DELETE", `judge/features/${id}`, undefined]
-                : action.kind === "takeDown"
-                  ? [
-                      "POST",
-                      `judges/${id}/take-down`,
-                      { reason: action.reason },
-                    ]
-                  : ["POST", `judges/${id}/restore`, undefined];
+              : action.kind === "follow"
+                ? ["PUT", `judge/features/${id}`, { follow: true }]
+                : action.kind === "unfeature"
+                  ? ["DELETE", `judge/features/${id}`, undefined]
+                  : action.kind === "takeDown"
+                    ? [
+                        "POST",
+                        `judges/${id}/take-down`,
+                        { reason: action.reason },
+                      ]
+                    : ["POST", `judges/${id}/restore`, undefined];
       return readResponse<AdminJudgeCuration | { ok: true }>(
         await fetch(`/api/admin/${path}`, {
           method,

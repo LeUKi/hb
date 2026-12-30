@@ -2435,7 +2435,9 @@ export const judgeStats = sqliteTable(
 );
 
 /**
- * 站长精选 (§9): one version of a 判定器 in the 广场, in the 站长's order.
+ * 站长精选 (§9, §23): a 判定器 in the 广场, in the 站长's order. It keeps to
+ * its author's newest version that opened a 红包 by itself, `n` the one it
+ * started from; pinned, it stays at `n`.
  */
 export const judgeFeatures = sqliteTable(
   "judge_features",
@@ -2444,6 +2446,7 @@ export const judgeFeatures = sqliteTable(
       .primaryKey()
       .references(() => judges.id),
     n: integer("n").notNull(),
+    pinned: integer("pinned", { mode: "boolean" }).notNull().default(false),
     position: integer("position").notNull(),
     createdBy: text("created_by")
       .notNull()
@@ -2456,7 +2459,8 @@ export const judgeFeatures = sqliteTable(
 
 /**
  * The 站长's changes to the 广场 (§9, §15.4 操作记录): 撤下, 恢复, and
- * 精选 put in, taken out, moved or moved on to another version.
+ * 精选 put in, taken out, moved, pinned at a version or on the newest by
+ * itself again (`version`, until 0102: moved on to another by hand).
  */
 export const judgeSquareChanges = sqliteTable(
   "judge_square_changes",
@@ -2469,7 +2473,16 @@ export const judgeSquareChanges = sqliteTable(
       .notNull()
       .references(() => judges.id),
     action: text("action", {
-      enum: ["take_down", "restore", "feature", "unfeature", "move", "version"],
+      enum: [
+        "take_down",
+        "restore",
+        "feature",
+        "unfeature",
+        "move",
+        "version",
+        "pin",
+        "follow",
+      ],
     }).notNull(),
     /** The 判定器's name then; the reason, the version, the place. */
     name: text("name").notNull(),

@@ -473,8 +473,10 @@ export type MyJudge = {
   featurable: boolean;
   /** 站长撤下: when, and why. */
   takenDown: { at: string; reason: string } | null;
-  /** The version 站长精选 has, if it has one. */
+  /** The version 站长精选 has now, if it is in it (§9, §23). */
   featured: number | null;
+  /** 站长精选 is pinned at that version, not on the newest (§23). */
+  pinned?: true;
   /** 过时 and 公告 (§20), as its author set them. */
   outdated: boolean;
   notice: JudgeNotice | null;
@@ -1148,17 +1150,18 @@ export const judgeTakeDownSchema = z.strictObject({
 });
 export type JudgeTakeDownInput = z.infer<typeof judgeTakeDownSchema>;
 
-/** 选入精选 (§9): which version of which 判定器. */
+/** 选入精选 (§9, §23): which 判定器; pinned at version `n`, else on its newest. */
 export const judgeFeatureSchema = z.strictObject({
   judgeId: z.uuid(),
-  n: z.number().int().positive(),
+  n: z.number().int().positive().optional(),
 });
 export type JudgeFeatureInput = z.infer<typeof judgeFeatureSchema>;
 
-/** 上移, 下移 and 换成第 N 版 on a 精选 row. */
+/** 上移, 下移, 固定 at version `n` and 自动用最新版 on a 精选 row. */
 export const judgeFeatureChangeSchema = z.union([
   z.strictObject({ move: z.enum(["up", "down"]) }),
   z.strictObject({ n: z.number().int().positive() }),
+  z.strictObject({ follow: z.literal(true) }),
 ]);
 export type JudgeFeatureChange = z.infer<typeof judgeFeatureChangeSchema>;
 
@@ -1169,9 +1172,18 @@ export type AdminJudgeFeature = {
   author: JudgePerson;
   bySiteOwner: boolean;
   basedOn: string | null;
+  /** The version it has now: the one pinned, or the newest it follows. */
   n: number;
-  /** A newer version others may use: 作者有第 N 版. */
+  pinned: boolean;
+  /** Pinned: a newer version it would have by following. */
   newer: number | null;
+  /**
+   * Following: its author's newer version that passed and has not opened a
+   * 红包 yet, which it moves on to once one opens.
+   */
+  waiting: number | null;
+  /** The versions it may be pinned at, newest first. */
+  versions: number[];
   /** Out of the 广场 (its author left it, or it was taken down): not shown. */
   listed: boolean;
 };

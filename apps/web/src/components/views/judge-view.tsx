@@ -741,12 +741,11 @@ function DeployForm({
     (deploy.status === "new" || deploy.rerun);
   useEffect(() => onChanged(changed), [changed, onChanged]);
   // 在更新 (§17): others wait for a new version to open a 红包 — said
-  // before a deploy, and after one, with the way back.
-  const othersUse =
-    judge.listed &&
-    !judge.takenDown &&
-    judge.featured === null &&
-    judge.publicN !== null;
+  // before a deploy, and after one, with the way back. In 精选 (§23) they
+  // keep the one it has until then.
+  const inSquare = judge.listed && !judge.takenDown;
+  const kept = featureUsable(judge);
+  const othersUse = inSquare && !judge.pinned && judge.publicN !== null;
   // A version some 红包 opened with talks to a server or a page of the
   // author's: those keep running it while the server and page change.
   const reachesOut = judge.versions.some(
@@ -759,7 +758,11 @@ function DeployForm({
       ? deploy.version.n
       : null;
   const waiting =
-    deployed !== null && judge.updating === deployed ? deployed : null;
+    deployed !== null &&
+    inSquare &&
+    (judge.updating === deployed || featureWaiting(judge) === deployed)
+      ? deployed
+      : null;
   return (
     <div className="grid min-w-0 grid-cols-[minmax(0,1fr)] gap-5">
       <JudgeWriter
@@ -775,7 +778,9 @@ function DeployForm({
             <div className="grid gap-1.5 text-sm text-ink-2">
               {othersUse && (
                 <p>
-                  部署以后，别人要等你用新版本开放一个红包，才能再用这个判定器。
+                  {kept
+                    ? `部署以后，别人照样用第 ${judge.featured} 版；你用新版本开放一个红包后，精选自动换成新版本。`
+                    : "部署以后，别人要等你用新版本开放一个红包，才能再用这个判定器。"}
                 </p>
               )}
               {reachesOut && (
@@ -792,8 +797,9 @@ function DeployForm({
           <Callout tone="neutral">
             <span className="flex flex-wrap items-center gap-x-3 gap-y-2">
               <span className="min-w-0 flex-1">
-                第 {waiting} 版只有你能用。别人暂时用不了这个判定器，你用第{" "}
-                {waiting} 版开放一个红包后就恢复。
+                {kept
+                  ? `第 ${waiting} 版只有你能用，别人照样用第 ${judge.featured} 版。你用第 ${waiting} 版开放一个红包后，精选自动换成这一版。`
+                  : `第 ${waiting} 版只有你能用。别人暂时用不了这个判定器，你用第 ${waiting} 版开放一个红包后就恢复。`}
               </span>
               <ButtonLink
                 size="xs"
@@ -1043,14 +1049,43 @@ function JudgePage({
 }
 
 /**
+ * In 精选 on the newest by itself (§23): one's newer version that has not
+ * opened a 红包, which it moves on to once one opens; null when none.
+ */
+function featureWaiting({ featured, pinned, usable }: MyJudgeDetail) {
+  return featured !== null &&
+    !pinned &&
+    usable &&
+    !usable.old &&
+    usable.n > featured
+    ? usable.n
+    : null;
+}
+
+/**
+ * In 精选, on a version others may still use: not one that passed only on
+ * rules no 红包 opens on any more, nor one whose tests run again failed.
+ */
+function featureUsable({ featured, versions }: MyJudgeDetail) {
+  const has = versions.find((version) => version.n === featured);
+  return Boolean(has?.passed && has.protocol >= JUDGE_OLDEST_PROTOCOL);
+}
+
+/**
  * Where it stands in the 广场, under its title (§17): which version others
  * use, or that they wait for the newest one to open a 红包.
  */
 function standingOf(judge: MyJudgeDetail) {
   if (!judge.listed || judge.takenDown) return null;
-  if (judge.featured !== null) return `站长精选了第 ${judge.featured} 版。`;
-  if (judge.updating !== null)
-    return `别人暂时用不了：你用第 ${judge.updating} 版开放一个红包后，别人就能用这一版。`;
+  const waiting = featureWaiting(judge);
+  if (judge.pinned) return `站长精选了它，固定用第 ${judge.featured} 版。`;
+  if (waiting !== null && featureUsable(judge))
+    return `站长精选了它，用的是第 ${judge.featured} 版；你用第 ${waiting} 版开放一个红包后，自动换成第 ${waiting} 版。`;
+  const next = waiting ?? judge.updating;
+  if (next !== null)
+    return `别人暂时用不了：你用第 ${next} 版开放一个红包后，别人就能用这一版。`;
+  if (judge.featured !== null)
+    return `站长精选了它，用的是第 ${judge.featured} 版。`;
   if (judge.publicN !== null) return `别人用的是第 ${judge.publicN} 版。`;
   return "还没有开放过红包的版本，广场上暂时看不到它。";
 }

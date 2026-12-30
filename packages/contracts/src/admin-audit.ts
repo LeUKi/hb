@@ -155,9 +155,14 @@ export type AdminAuditEntry = {
       | "feature"
       | "unfeature"
       | "move"
-      | "version";
+      | "version"
+      | "pin"
+      | "follow";
     reason: string | null;
-    /** feature, version: which 版; move: which place it moved to. */
+    /**
+     * feature, version, pin: which 版 (a feature on the newest by itself has
+     * none); move: which place it moved to.
+     */
     n: number | null;
   };
   /** roadmap: what was done to which 施工中 item (its title then). */

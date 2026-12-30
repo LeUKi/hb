@@ -156,9 +156,16 @@ export function auditWords(entry: AdminAuditEntry): AuditWords {
     const { name = "", action = "feature", reason, n } = entry.judge ?? {};
     const what = ADMIN_JUDGE_MOVES[action];
     if (action === "feature")
-      return sentence(`判定器「${name}」${what}，第 ${n ?? ""} 版`);
+      return sentence(
+        `判定器「${name}」${what}，${n ? `第 ${n} 版` : "自动用最新版"}`,
+      );
+    // Until 2026-12-30 each 版 was moved on to by hand.
     if (action === "version")
       return sentence(`判定器「${name}」的精选换成第 ${n ?? ""} 版`);
+    if (action === "pin")
+      return sentence(`判定器「${name}」的精选固定在第 ${n ?? ""} 版`);
+    if (action === "follow")
+      return sentence(`判定器「${name}」的精选改成自动用最新版`);
     // Where to is kept from 2026-12-26 on; older ones only say it moved.
     if (action === "move")
       return sentence(
