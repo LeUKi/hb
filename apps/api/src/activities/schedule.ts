@@ -323,8 +323,12 @@ export async function openScheduled(
     return { kind: "opened" };
   } catch (error) {
     if (error instanceof ActivityError) {
-      // Changed meanwhile (a 说明 edited): read again at once.
-      if (error.code === "ACTIVITY_VERSION_CONFLICT")
+      // Changed meanwhile (a 说明 edited): read again at once. Or others of
+      // its author's kept opening first, each at the same moment.
+      if (
+        error.code === "ACTIVITY_VERSION_CONFLICT" ||
+        error.code === "POINTS_OPENING_BUSY"
+      )
         return { kind: "retry", at: now + 1_000 };
       if (PASSING.has(error.code) && window)
         return {

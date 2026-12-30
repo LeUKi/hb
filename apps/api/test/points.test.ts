@@ -2218,6 +2218,156 @@ describe("结束了、还没发完的也占着额度 (§5, 2026-12-30)", () => {
   });
 });
 
+describe("同一刻开放的两个 (§5, 2026-12-31)", () => {
+  const draft = (totalAmount: string) =>
+    createActivity(bindings, sender.id, {
+      requestId: crypto.randomUUID(),
+      activity: points({ mode: "fixed", totalAmount, count: 1 }),
+    });
+  type Draft = Awaited<ReturnType<typeof draft>>;
+  const open = ({ id, version }: Draft) =>
+    openActivity(bindings, id, sender.id, version);
+  const running = async (...drafts: Draft[]) =>
+    (
+      await env.DB.prepare(
+        `SELECT COUNT(*) AS n FROM activities WHERE opened_at IS NOT NULL
+          AND id IN (SELECT value FROM json_each(?))`,
+      )
+        .bind(JSON.stringify(drafts.map(({ id }) => id)))
+        .first<{ n: number }>()
+    )?.n;
+  /** 额度 is answered only once this many ask: each has seen no other open. */
+  function together(count: number) {
+    let asking = 0;
+    let all = () => {};
+    const met = new Promise<void>((resolve) => {
+      all = resolve;
+    });
+    issuer.calls = [];
+    issuer.meanwhile = async (path) => {
+      if (path !== "balance") return;
+      asking += 1;
+      if (asking >= count) all();
+      await met;
+    };
+  }
+  const asked = () => issuer.calls.filter((path) => path === "balance").length;
+
+  it("opens only one of two that 额度 covers one of", async () => {
+    await online();
+    const drafts = [await draft("60"), await draft("60")] as const;
+    together(2);
+    const answers = await Promise.allSettled(drafts.map(open));
+    expect(await running(...drafts)).toBe(1);
+    expect(answers.filter(({ status }) => status === "fulfilled").length).toBe(
+      1,
+    );
+    expect(answers.find(({ status }) => status === "rejected")).toMatchObject({
+      reason: {
+        code: "POINTS_OPENING_REFUSED",
+        message:
+          "余额不够：可用 100 星星，这个红包要 60 星星，你其他红包还要发 60 星星。",
+      },
+    });
+    expect(asked()).toBe(3);
+  });
+
+  it("opens both when it covers both, 额度 asked again for the later one", async () => {
+    await online();
+    const drafts = [await draft("60"), await draft("40")] as const;
+    together(2);
+    await Promise.all(drafts.map(open));
+    expect(await running(...drafts)).toBe(2);
+    expect(asked()).toBe(3);
+    expect(await owed()).toEqual({ total: 10_000, unsure: 0 });
+  });
+
+  it("does so for two 定时开放 of the same minute: the other is a draft again, told why", async () => {
+    await online();
+    const drafts = [await draft("60"), await draft("70")] as const;
+    for (const { id, version } of drafts)
+      await scheduleActivity(bindings, id, sender.id, {
+        version,
+        at: new Date(Date.now() + 3_600_000).toISOString(),
+      });
+    await env.DB.prepare(
+      "UPDATE activities SET scheduled_open_at=? WHERE id IN (?,?)",
+    )
+      .bind(Date.now() - 1, ...drafts.map(({ id }) => id))
+      .run();
+    together(2);
+    const outcomes = await Promise.all(
+      drafts.map(({ id }) => openScheduled(bindings, id)),
+    );
+    expect(outcomes.map(({ kind }) => kind).sort()).toEqual([
+      "failed",
+      "opened",
+    ]);
+    const lost = drafts[outcomes.findIndex(({ kind }) => kind === "failed")];
+    expect(
+      await env.DB.prepare("SELECT schedule_failure FROM activities WHERE id=?")
+        .bind(lost?.id)
+        .first("schedule_failure"),
+    ).toMatch(/^余额不够：可用 100 星星，.+你其他红包还要发 [67]0 星星$/);
+  });
+
+  it("does not begin again without end while others keep opening; a 定时开放 comes back in a second", async () => {
+    await online();
+    const others = await Promise.all(
+      Array.from({ length: 10 }, () => draft("1")),
+    );
+    const last = await draft("10");
+    const each = async (path: string) => {
+      const next = path === "balance" && others.shift();
+      if (!next) return;
+      issuer.meanwhile = undefined;
+      await open(next);
+      issuer.meanwhile = each;
+    };
+    issuer.meanwhile = each;
+    await expect(open(last)).rejects.toMatchObject({
+      status: 409,
+      code: "POINTS_OPENING_BUSY",
+      message: "你有别的红包正在同时开放。草稿已保存，可以再试一次。",
+    });
+    expect(others).toHaveLength(5);
+    await env.DB.prepare("UPDATE activities SET scheduled_open_at=? WHERE id=?")
+      .bind(Date.now() - 1, last.id)
+      .run();
+    const again = await openScheduled(bindings, last.id);
+    expect(again).toEqual({ kind: "retry", at: expect.any(Number) });
+    expect("at" in again && again.at - Date.now()).toBeLessThanOrEqual(1000);
+    expect(others).toEqual([]);
+    expect(await openScheduled(bindings, last.id)).toEqual({ kind: "opened" });
+  });
+
+  it("is not held up by another person's, nor by one's own of another 积分", async () => {
+    await online();
+    const mine = await draft("60");
+    const stars = systemId;
+    systemId = await systemNamed("金币");
+    await online();
+    const coins = await draft("60");
+    systemId = stars;
+    const other = await actor();
+    issuer.open(other.externalId, other.username, 100_00, "other-key");
+    await saveKey(bindings, other.id, systemId, "other-key");
+    const theirs = await createActivity(bindings, other.id, {
+      requestId: crypto.randomUUID(),
+      activity: points({ mode: "fixed", totalAmount: "60", count: 1 }),
+    });
+    issuer.calls = [];
+    issuer.meanwhile = async (path) => {
+      if (path !== "balance") return;
+      issuer.meanwhile = undefined;
+      await open(coins);
+      await openActivity(bindings, theirs.id, other.id, theirs.version);
+    };
+    await open(mine);
+    expect(asked()).toBe(3);
+  });
+});
+
 describe("一次叫醒很多笔 (§12, 2026-12-30)", () => {
   /** A 红包 claimed by so many, none sent. */
   async function claimed(count: number) {

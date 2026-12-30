@@ -126,6 +126,39 @@ export async function pointsOpeningProblem(
     : { message };
 }
 
+/**
+ * How many 红包 of a system a sender has opened, over and deleted ones too:
+ * it only grows, so the same number means none opened in between.
+ */
+const OPENED_SO_FAR = `(SELECT COUNT(*) FROM activities INDEXED BY activities_author_created_idx
+  WHERE author_id=? AND points_system_id=? AND opened_at IS NOT NULL)`;
+
+type PointsSender = { authorId: string; pointsSystemId: string | null };
+
+/** Read before pointsOpeningProblem, for the opening's own write to keep to. */
+export async function openedSoFar(env: ApiBindings, sender: PointsSender) {
+  const opened = await env.DB.prepare(`SELECT ${OPENED_SO_FAR} AS opened`)
+    .bind(sender.authorId, sender.pointsSystemId)
+    .first<number>("opened");
+  return Number(opened);
+}
+
+/**
+ * In the opening's batch, before it: fails the batch when another of the
+ * sender's opened since `opened` was read, so was not in what 额度 was asked
+ * to cover. Two at one moment (定时开放 of the same minute) each saw only
+ * itself, both opened on one 额度, and the claims past it were never paid.
+ */
+export function noneOpenedSince(
+  env: ApiBindings,
+  sender: PointsSender,
+  opened: number,
+) {
+  return env.DB.prepare(
+    `SELECT json(CASE WHEN ${OPENED_SO_FAR}=? THEN '{}' ELSE '' END) AS points_opened_guard`,
+  ).bind(sender.authorId, sender.pointsSystemId, opened);
+}
+
 /** What blocks opening that needs no call (the management view, §5). */
 export async function pointsBlockedReason(
   env: ApiBindings,

@@ -100,6 +100,8 @@ import {
 } from "../payments/verification";
 import {
   activityPointsOf,
+  noneOpenedSince,
+  openedSoFar,
   pointsBlockedReason,
   pointsOpeningProblem,
   requirePointsFunding,
@@ -1575,6 +1577,12 @@ export async function tellOpened(env: ApiBindings, id: string) {
  */
 export const SOON_KNOWN = "你有红包还没发完，请稍后再试。";
 
+/**
+ * Times an opening is begun again as another of its sender's 三方积分红包
+ * opened meanwhile: one of so many at one moment opens each time.
+ */
+const OPENING_ROUNDS = 5;
+
 export async function openActivity(
   env: ApiBindings,
   id: string,
@@ -1582,7 +1590,8 @@ export async function openActivity(
   version: number,
   executionPolicy?: ActivityExecutionPolicy,
   openingExpectation?: { merchantId?: string; credentialVersion?: number },
-) {
+  round = 1,
+): Promise<ManagedActivity> {
   const row = await ownedActivity(env, id, authorId);
   if (row.openedAt !== null) return managed(env, row);
   if (timedDrawMoney(row) && env.LDC_TIMED_DRAW_ENABLED !== "true")
@@ -1669,6 +1678,7 @@ export async function openActivity(
   const balance = row.funding === "balance";
   // Timed, it locked its 🐟 then: opening keeps that lock (scheduled-opening §3).
   const held = balance && (await holdsBalance(env, id));
+  const opened = row.funding === "points" ? await openedSoFar(env, row) : null;
   if (balance) {
     if (row.paymentMode !== balancePaymentMode(env))
       invalidActivity("红包付款模式与环境不一致，无法开放");
@@ -1699,7 +1709,8 @@ export async function openActivity(
   } else if (row.funding === "points") {
     // 三方积分 (docs/third-party-points-design.md §5): 额度 enough for this
     // and what the sender's others may still pay, ended ones not paid out
-    // too. A timed draw asks again before its draw.
+    // too, as long as no other opens before this one is written (`opened`).
+    // A timed draw asks again before its draw.
     const problem = await pointsOpeningProblem(env, row);
     if (problem)
       throw new ActivityError(
@@ -1923,6 +1934,7 @@ export async function openActivity(
   try {
     await env.DB.batch([
       activityWriteGuard(env.DB, id, authorId, version),
+      ...(opened === null ? [] : [noneOpenedSince(env, row, opened)]),
       ...(sealed?.before ?? []),
       ...taken,
       // 代码判定's params and seed are sealed now; the opening checks the
@@ -2003,6 +2015,24 @@ export async function openActivity(
       return managed(env, current);
     }
     if (current.version !== version) activityConflict();
+    // Another of the sender's opened since: 额度 is asked again, for it too.
+    if (opened !== null && (await openedSoFar(env, row)) !== opened) {
+      if (round >= OPENING_ROUNDS)
+        throw new ActivityError(
+          409,
+          "POINTS_OPENING_BUSY",
+          "你有别的红包正在同时开放。草稿已保存，可以再试一次。",
+        );
+      return openActivity(
+        env,
+        id,
+        authorId,
+        version,
+        executionPolicy,
+        openingExpectation,
+        round + 1,
+      );
+    }
     const blocked = await openingBlockedReason(env, current);
     if (blocked)
       throw new ActivityError(
