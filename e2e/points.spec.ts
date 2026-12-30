@@ -556,6 +556,47 @@ test.describe("三方积分的设置页", () => {
     ).toHaveAttribute("data-disabled", "true");
   });
 
+  test("接口测试：红包站自己中途出错的写没有跑完，不写没通过", async ({
+    page,
+  }) => {
+    const draft = system(1, { status: "draft", onlineAt: null, passed: false });
+    await mockEdit(page, { ...draft, hasTestKey: true } as typeof draft);
+    const step = (n: number, ok: boolean) => ({
+      n,
+      title: `第 ${n} 件`,
+      ok,
+      sent: "",
+      got: "",
+      ms: 200,
+    });
+    const runs = [
+      [step(1, true), step(2, true)],
+      [],
+      [step(1, true), step(2, false)],
+    ];
+    await page.route("**/api/me/points/*/self-test", (route) =>
+      route.fulfill({
+        json: {
+          test: { id: "t", passed: false, steps: runs.shift() },
+          system: draft,
+        },
+      }),
+    );
+    await openApp(page, `/points/${idOf(1)}/edit`);
+    await page.getByLabel("测试收款人的 LINUX DO ID").fill("1024");
+    const start = page.getByRole("button", { name: "开始测试" });
+    const cut = page.getByText("最近一次：没有跑完，请稍后再测");
+    await start.click();
+    await expect(cut).toBeVisible();
+    await expect(page.getByText("2. 第 2 件")).toBeVisible();
+    // Broken off before its first step was done.
+    await start.click();
+    await expect(page.getByText("2. 第 2 件")).toHaveCount(0);
+    await expect(cut).toBeVisible();
+    await start.click();
+    await expect(page.getByText("最近一次：没通过")).toBeVisible();
+  });
+
   test("站长暂停的写怎么恢复；已下架的没有表单和接口测试", async ({ page }) => {
     await mockEdit(
       page,

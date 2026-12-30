@@ -6,6 +6,7 @@ import { ActivityError } from "../activities/errors";
 import type { ApiBindings } from "../env";
 import { startOfBeijingDay } from "../runtime/day";
 import { pointsEventIfChanged } from "./events";
+import { ASKING } from "./issuer";
 import { wakePointsPayment } from "./payments";
 import { listSelfTests } from "./self-test";
 import {
@@ -43,7 +44,7 @@ export async function adminOverview(env: ApiBindings) {
         `SELECT system_id,kind,COUNT(*) AS calls,
           SUM(CASE WHEN result LIKE 'missed:%' THEN 0 ELSE 1 END) AS answered,
           CAST(AVG(ms) AS INTEGER) AS ms
-         FROM points_calls WHERE at>=? GROUP BY +system_id,kind`,
+         FROM points_calls WHERE at>=? AND result<>'${ASKING}' GROUP BY +system_id,kind`,
       )
         .bind(since)
         .all<CallStats>(),

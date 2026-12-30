@@ -38,6 +38,7 @@ import {
   VIA_HEADER,
   VIA_WRITTEN_HEADER,
 } from "./activities/claim-service";
+import { drawAskAgainAt } from "./activities/draw-service";
 import { ActivityError, activityNotFound } from "./activities/errors";
 import { HumanCheckRequiredError } from "./activities/human-check";
 import { endActivity, refreshActivityLifecycle } from "./activities/lifecycle";
@@ -2154,7 +2155,12 @@ export class ActivityDO extends DurableObject<ApiBindings> {
     const roundRetry = await drawRetryAt(this.env, row);
     const due =
       row.drawState === "settling"
-        ? Math.max(Date.now() + 100, roundRetry ?? 0)
+        ? Math.max(
+            Date.now() + 100,
+            roundRetry ?? 0,
+            // A 三方积分 one, for its turn to ask 额度 (activities/draw-service.ts).
+            drawAskAgainAt(activityId) ?? 0,
+          )
         : Math.max(
             Date.now() + 100,
             Math.min(row.deadline ?? Date.now(), Date.now() + 86_400_000),

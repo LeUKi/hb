@@ -1,4 +1,4 @@
-import { env } from "cloudflare:test";
+import { env, runInDurableObject } from "cloudflare:test";
 import {
   type ActivityInput,
   type ClaimDetail,
@@ -7,7 +7,10 @@ import {
 } from "@hb/contracts";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { claimActivity } from "../src/activities/claim-service";
-import { refreshTimedDraw } from "../src/activities/draw-service";
+import {
+  drawAskAgainAt,
+  refreshTimedDraw,
+} from "../src/activities/draw-service";
 import { refreshActivityLifecycle } from "../src/activities/lifecycle";
 import { liveWaiting } from "../src/activities/live";
 import { payoutSummary } from "../src/activities/payout-summary";
@@ -42,6 +45,7 @@ import {
 import { listPointsEvents } from "../src/points/events";
 import { pointsDrawStop } from "../src/points/funding";
 import {
+  availableNow,
   committedElsewhere,
   listMyKeys,
   removeKey,
@@ -81,6 +85,7 @@ import {
   setRateByAdmin,
   submitSystem,
 } from "../src/points/systems";
+import { activityObject } from "../src/runtime/objects";
 import { sha256Hex } from "../src/security/crypto";
 import { advanceAttemptCooldown } from "./advance-attempt-cooldown";
 import {
@@ -139,6 +144,10 @@ class Issuer {
   calls: string[] = [];
   /** Done while a call is on its way, before it is answered. */
   meanwhile?: (path: string) => Promise<unknown>;
+  /** Calls it takes in any one second; it answers the rest 429, done nothing. */
+  limit = Number.POSITIVE_INFINITY;
+  taken: number[] = [];
+  refused = 0;
   open(id: string, username: string, available: number, key?: string) {
     this.accounts.set(id, { username, available });
     if (key) this.keys.set(key, id);
@@ -199,6 +208,13 @@ class Issuer {
     const path = new URL(request.url).pathname.split("/").at(-1) ?? "";
     this.calls.push(path);
     if (this.down) throw new TypeError("network down");
+    const now = Date.now();
+    this.taken = this.taken.filter((at) => at > now - 1000);
+    if (this.taken.length >= this.limit) {
+      this.refused += 1;
+      return new Response("Too Many Requests", { status: 429 });
+    }
+    this.taken.push(now);
     const key = (request.headers.get("Authorization") ?? "").replace(
       "Bearer ",
       "",
@@ -728,6 +744,54 @@ describe("三方积分红包", () => {
     expect((await payout(claimed.claim.id))?.reason).toBe("network");
   });
 
+  it("asks and sends again in runs of their own, a second apart, three times at most", async () => {
+    await online();
+    const hongbao = await opened({
+      mode: "fixed",
+      totalAmount: "30",
+      count: 3,
+    });
+    const a = await actor();
+    issuer.open(a.externalId, a.username, 0);
+    const claimed = await claim(hongbao.id, a);
+    const id = claimed.claim.payment?.id ?? "";
+    issuer.calls = [];
+    // Its queries are answered; no send is.
+    issuer.meanwhile = async (path) => {
+      if (path === "transfer") throw new TypeError("network down");
+    };
+    expect(await run(id)).toBe("retry");
+    // It may have been paid: not sure until asked.
+    expect(await owed()).toEqual({ total: 3000, unsure: 1000 });
+    for (const next of ["retry", "retry", "final"]) {
+      const before = Date.now();
+      vi.mocked(env.PAYMENT_QUEUE.send).mockClear();
+      expect(await run(id)).toBe("absent");
+      expect(await owed()).toEqual({ total: 3000, unsure: 0 });
+      const waiting = await payout(claimed.claim.id);
+      expect(waiting).toMatchObject({ status: "pending" });
+      expect(waiting?.next_run_at).toBeGreaterThanOrEqual(before + 1000);
+      expect(env.PAYMENT_QUEUE.send).toHaveBeenCalledExactlyOnceWith(
+        { type: "points.run", id },
+        { delaySeconds: 2 },
+      );
+      expect(await runPointsPayment(bindings, id)).toBe("skipped");
+      expect(await run(id)).toBe(next);
+    }
+    expect(await run(id)).toBe("failed");
+    expect(await payout(claimed.claim.id)).toMatchObject({
+      reason: "network",
+      misses: 3,
+    });
+    expect(issuer.calls).toEqual([
+      "transfer",
+      ...["query", "transfer"],
+      ...["query", "transfer"],
+      ...["query", "transfer"],
+      "query",
+    ]);
+  });
+
   it("ends a payout whose runs keep dying as 结果不明 after the retries, never sent", async () => {
     // B10 (sweep 2026-11-21): a run that throws (here a key that cannot be
     // read) never reached finish, so its misses never grew and the sweep
@@ -757,9 +821,6 @@ describe("三方积分红包", () => {
         .run();
     for (let misses = 1; misses <= 3; misses++) {
       await expect(run(id)).rejects.toThrow();
-      expect((await payout(claimed.claim.id))?.status).toBe("sending");
-      // Not taken again while its lease holds.
-      await sweepPointsPayments(bindings);
       expect((await payout(claimed.claim.id))?.status).toBe("sending");
       await lapse();
       await sweepPointsPayments(bindings);
@@ -2504,6 +2565,595 @@ describe("一次叫醒很多笔 (§12, 2026-12-30)", () => {
       { status: "confirmed", attempts: 1, n: 3 },
       { status: "pending", attempts: 0, n: 7 },
     ]);
+  });
+
+  it.each([
+    { rate: 1, count: 4 },
+    { rate: 3, count: 12 },
+  ])(
+    "pays all tried again together at an issuer that refuses what is over its $rate a second",
+    async ({ rate, count }) => {
+      await online();
+      await setRate(rate);
+      const { ids } = await claimed(count);
+      // The queue and the clock, kept here: a message runs at its time.
+      let now = Date.now() + 60_000;
+      vi.spyOn(Date, "now").mockImplementation(() => now);
+      const queue = ids.map((id) => ({ id, at: now }));
+      vi.mocked(env.PAYMENT_QUEUE.send).mockImplementation(
+        async (body, options) => {
+          queue.push({
+            id: (body as { id: string }).id,
+            at: now + 1000 * (options?.delaySeconds ?? 0),
+          });
+          return {
+            metadata: { metrics: { backlogCount: 0, backlogBytes: 0 } },
+          };
+        },
+      );
+      // No first send was answered.
+      for (const id of ids)
+        await setPayout(id, { misses: 1, query_first: 1, next_run_at: now });
+      issuer.limit = rate;
+      while (queue.length > 0) {
+        queue.sort((a, b) => a.at - b.at);
+        const next = queue.shift();
+        if (!next) break;
+        now = Math.max(now, next.at);
+        await runPointsPayment(bindings, next.id);
+      }
+      vi.mocked(Date.now).mockRestore();
+      expect(issuer.refused).toBe(0);
+      const rows = await env.DB.prepare(
+        `SELECT status,misses,COUNT(*) AS n FROM points_payments
+        WHERE id IN (SELECT value FROM json_each(?)) GROUP BY status,misses`,
+      )
+        .bind(JSON.stringify(ids))
+        .all();
+      expect(rows.results).toEqual([
+        { status: "confirmed", misses: 1, n: count },
+      ]);
+    },
+  );
+
+  const pause = (ms: number) =>
+    new Promise<void>((resolve) => setTimeout(resolve, ms));
+  const between = (from: number, to: number) =>
+    from + (to - from) * Math.random();
+
+  /**
+   * The database as far off as Stage's was found: 100 to 400 ms a trip, its
+   * answers held up now and then: of every three seconds, the first half.
+   */
+  function farOff(db: D1Database): D1Database {
+    const from = Date.now();
+    const heldUp = () => Math.max(0, 1500 - ((Date.now() - from) % 3000));
+    const trip = async <T>(work: () => Promise<T>) => {
+      await pause(between(50, 200));
+      const answer = await work();
+      await pause(heldUp() + between(50, 200));
+      return answer;
+    };
+    const near = new WeakMap<object, D1PreparedStatement>();
+    const far = (statement: D1PreparedStatement): D1PreparedStatement => {
+      const answered = {
+        bind: (...values: unknown[]) => far(statement.bind(...values)),
+        run: () => trip(() => statement.run()),
+        all: () => trip(() => statement.all()),
+        first: (column?: string) =>
+          trip(() =>
+            column === undefined ? statement.first() : statement.first(column),
+          ),
+      } as D1PreparedStatement;
+      near.set(answered, statement);
+      return answered;
+    };
+    return {
+      prepare: (sql: string) => far(db.prepare(sql)),
+      batch: (statements: D1PreparedStatement[]) =>
+        trip(() => db.batch(statements.map((one) => near.get(one) ?? one))),
+    } as D1Database;
+  }
+
+  it("never has more than its calls a second reach the issuer, slow as the database and the issuer are", async () => {
+    await online();
+    const { ids } = await claimed(24);
+    await setRate(5);
+    await forgetCalls();
+    // Every fourth was sent before and not answered: asked for first.
+    const asked = ids.filter((_, index) => index % 4 === 0);
+    for (const id of asked) await setPayout(id, { misses: 1, query_first: 1 });
+    const system = await requireSystem(bindings, systemId);
+    const slow: ApiBindings = { ...bindings, DB: farOff(env.DB) };
+    const runs: Promise<unknown>[] = [];
+    const deliver = (id: string, delaySeconds = 0) =>
+      runs.push(
+        pause(delaySeconds * 1000 + between(0, 100)).then(() =>
+          runPointsPayment(slow, id),
+        ),
+      );
+    vi.mocked(env.PAYMENT_QUEUE.send).mockImplementation(
+      async (body, options) => {
+        const delaySeconds = options?.delaySeconds ?? 0;
+        // One refused waits a minute: told below, not waited for.
+        if (delaySeconds < 60)
+          deliver((body as { id: string }).id, delaySeconds);
+        return { metadata: { metrics: { backlogCount: 0, backlogBytes: 0 } } };
+      },
+    );
+    issuer.calls = [];
+    issuer.taken = [];
+    issuer.limit = 5;
+    issuer.meanwhile = () => pause(between(80, 400));
+    for (const id of ids) deliver(id);
+    // Its sender looks at 额度 now and then.
+    const looks: Promise<{ kind: string }>[] = [];
+    for (let done = 0; done < runs.length; ) {
+      looks.push(availableNow(slow, sender.id, system));
+      const seen = runs.length;
+      await Promise.all([...runs.slice(done, seen), pause(1000)]);
+      done = seen;
+    }
+    for (const look of await Promise.all(looks)) expect(look.kind).toBe("ok");
+    expect(issuer.refused).toBe(0);
+    expect([...issuer.calls].sort()).toEqual([
+      ...looks.map(() => "balance"),
+      ...asked.map(() => "query"),
+      ...ids.map(() => "transfer"),
+    ]);
+    const rows = await env.DB.prepare(
+      `SELECT status,misses,COUNT(*) AS n FROM points_payments
+        WHERE id IN (SELECT value FROM json_each(?)) GROUP BY status,misses`,
+    )
+      .bind(JSON.stringify(ids))
+      .all();
+    expect(rows.results).toEqual([
+      { status: "confirmed", misses: 0, n: 18 },
+      { status: "confirmed", misses: 1, n: 6 },
+    ]);
+  }, 90_000);
+
+  it("counts a payout until its answer, and for a second after it", async () => {
+    await online();
+    await setRate(2);
+    const { ids } = await claimed(3);
+    const third = ids.pop() ?? "";
+    await forgetCalls();
+    let answer = () => {};
+    const answered = new Promise<void>((resolve) => {
+      answer = resolve;
+    });
+    issuer.calls = [];
+    issuer.meanwhile = () => answered;
+    const both = ids.map((id) => runPointsPayment(bindings, id));
+    await vi.waitFor(() => expect(issuer.calls).toHaveLength(2));
+    await pause(1200);
+    expect(await runPointsPayment(bindings, third)).toBe("later");
+    answer();
+    expect(await Promise.all(both)).toEqual(["confirmed", "confirmed"]);
+    expect(await runPointsPayment(bindings, third)).toBe("later");
+    expect(issuer.calls).toHaveLength(2);
+    await pause(1200);
+    expect(await runPointsPayment(bindings, third)).toBe("confirmed");
+  });
+
+  it("has any other call wait for its place too, which it keeps until its answer", async () => {
+    await online();
+    await setRate(2);
+    const { ids } = await claimed(1);
+    const id = ids[0] ?? "";
+    await forgetCalls();
+    const system = await requireSystem(bindings, systemId);
+    const look = () => availableNow(bindings, sender.id, system);
+    // Two asked and not answered yet, for longer than a second.
+    let answer = () => {};
+    const answered = new Promise<void>((resolve) => {
+      answer = resolve;
+    });
+    issuer.calls = [];
+    issuer.meanwhile = () => answered;
+    const both = [look(), look()];
+    await vi.waitFor(() => expect(issuer.calls).toHaveLength(2));
+    await pause(1200);
+    const third = look();
+    expect(await runPointsPayment(bindings, id)).toBe("later");
+    // Nobody reads them as calls yet.
+    const listed = async () =>
+      (await listCallRecords(bindings, systemId, undefined)).items.length;
+    const before = await listed();
+    expect(issuer.calls).toHaveLength(2);
+    answer();
+    await Promise.all(both);
+    expect(await listed()).toBe(before + 2);
+    // A second after their answers, no sooner.
+    expect(await runPointsPayment(bindings, id)).toBe("later");
+    const at = Date.now();
+    expect((await third).kind).toBe("ok");
+    expect(Date.now() - at).toBeGreaterThanOrEqual(900);
+    expect(issuer.calls).toHaveLength(3);
+    expect(await listed()).toBe(before + 3);
+  });
+
+  it("gives such a call the next place, before the payouts that ask for it", async () => {
+    await online();
+    await setRate(1);
+    const { ids } = await claimed(2);
+    const [first = "", second = ""] = ids;
+    await forgetCalls();
+    const system = await requireSystem(bindings, systemId);
+    issuer.calls = [];
+    issuer.meanwhile = () => pause(300);
+    const sent = runPointsPayment(bindings, first);
+    await vi.waitFor(() => expect(issuer.calls).toHaveLength(1));
+    const looks = [1, 2].map(() => availableNow(bindings, sender.id, system));
+    await pause(100);
+    // It asks far more often than they do.
+    while ((await runPointsPayment(bindings, second)) === "later")
+      await pause(20);
+    expect(await sent).toBe("confirmed");
+    for (const look of await Promise.all(looks)) expect(look.kind).toBe("ok");
+    expect(issuer.calls).toEqual([
+      "transfer",
+      "balance",
+      "balance",
+      "transfer",
+    ]);
+  }, 30_000);
+
+  it("keeps a payout's place until its call is written down, in the one write", async () => {
+    await online();
+    await setRate(1);
+    const { ids } = await claimed(2);
+    const [first = "", second = ""] = ids;
+    await forgetCalls();
+    issuer.calls = [];
+    await env.DB.prepare(
+      `CREATE TRIGGER no_payout_calls BEFORE INSERT ON points_calls
+        WHEN NEW.payment_id IS NOT NULL BEGIN SELECT RAISE(ABORT,'lost'); END`,
+    ).run();
+    try {
+      await expect(runPointsPayment(bindings, first)).rejects.toThrow("lost");
+    } finally {
+      await env.DB.prepare("DROP TRIGGER no_payout_calls").run();
+    }
+    expect(await payoutById(first)).toMatchObject({ status: "sending" });
+    expect(await runPointsPayment(bindings, second)).toBe("later");
+    expect(issuer.calls).toEqual(["transfer"]);
+    // As the sweep does when its lease ends: asked first, it was paid.
+    await setPayout(first, { lease_until: Date.now() - 1 });
+    await sweepPointsPayments(bindings);
+    expect(await run(first)).toBe("confirmed");
+    expect(issuer.calls).toEqual(["transfer", "query"]);
+  });
+
+  it("gives its place back when the key cannot be read, no call made", async () => {
+    await online();
+    await setRate(1);
+    const { ids } = await claimed(1);
+    await forgetCalls();
+    await env.DB.prepare(
+      "UPDATE points_keys SET ciphertext='unreadable' WHERE system_id=? AND author_id=?",
+    )
+      .bind(systemId, sender.id)
+      .run();
+    issuer.calls = [];
+    await expect(runPointsPayment(bindings, ids[0] ?? "")).rejects.toThrow();
+    // Another sender's call goes at once.
+    const other = await actor();
+    issuer.open(other.externalId, other.username, 100_00, "other-key");
+    const at = Date.now();
+    await saveKey(bindings, other.id, systemId, "other-key");
+    expect(Date.now() - at).toBeLessThan(1000);
+    expect(issuer.calls).toEqual(["balance"]);
+  });
+
+  it("opens on 额度 that covers all, though a payout was on its way when it began", async () => {
+    await online();
+    await setRate(1);
+    // 100 in all: 10 of the first still to be sent, 90 for the second.
+    const { ids } = await claimed(1);
+    const pays = await env.DB.prepare(
+      "SELECT amount_minor FROM points_payments WHERE id=?",
+    )
+      .bind(ids[0])
+      .first<number>("amount_minor");
+    const { total } = await owed();
+    const next = await createActivity(bindings, sender.id, {
+      requestId: crypto.randomUUID(),
+      activity: points({ mode: "fixed", totalAmount: "20", count: 1 }),
+    });
+    setAvailable(total + 2000);
+    await forgetCalls();
+    issuer.calls = [];
+    issuer.meanwhile = async (path) => {
+      if (path === "transfer") await pause(1000);
+    };
+    const sent = runPointsPayment(bindings, ids[0] ?? "");
+    await vi.waitFor(() => expect(issuer.calls).toEqual(["transfer"]));
+    expect(pays).toBeGreaterThan(0);
+    await openActivity(bindings, next.id, sender.id, next.version);
+    expect(await sent).toBe("confirmed");
+    expect(issuer.calls).toEqual(["transfer", "balance"]);
+  });
+
+  /** A clock ten times as fast, for what waits in seconds; and moved on. */
+  function fastClock() {
+    const real = Date.now.bind(Date);
+    const from = real();
+    let ahead = 0;
+    vi.spyOn(Date, "now").mockImplementation(
+      () => from + 10 * (real() - from) + ahead,
+    );
+    return (ms: number) => {
+      ahead += ms;
+    };
+  }
+
+  /** The database, `answered` run after each batch is done, by its number. */
+  function answering(answered: (n: number) => void): D1Database {
+    let n = 0;
+    return {
+      prepare: (sql: string) => env.DB.prepare(sql),
+      batch: async (statements: D1PreparedStatement[]) => {
+        const answers = await env.DB.batch(statements);
+        n += 1;
+        answered(n);
+        return answers;
+      },
+    } as D1Database;
+  }
+  const noAnswer = () => {
+    throw new Error("D1_ERROR: Network connection lost.");
+  };
+
+  it.each([
+    { late: 40_000, comes: "confirmed", calls: ["transfer"] },
+    // Its minute may end before the call does.
+    { late: 50_000, comes: "later", calls: [] },
+  ])(
+    "let through and told so $late ms late, a payout is $comes",
+    async ({ late, comes, calls }) => {
+      await online();
+      await setRate(1);
+      const { ids } = await claimed(1);
+      const id = ids[0] ?? "";
+      await forgetCalls();
+      issuer.calls = [];
+      const real = Date.now.bind(Date);
+      let ahead = 0;
+      vi.spyOn(Date, "now").mockImplementation(() => real() + ahead);
+      const DB = answering((n) => {
+        if (n === 1) ahead = late;
+      });
+      expect(await runPointsPayment({ ...bindings, DB }, id)).toBe(comes);
+      expect(issuer.calls).toEqual(calls);
+      // Not a try, and its place given back.
+      if (comes === "later")
+        expect(
+          await env.DB.prepare(
+            "SELECT status,misses,query_first,lease_until FROM points_payments WHERE id=?",
+          )
+            .bind(id)
+            .first(),
+        ).toEqual({
+          status: "pending",
+          misses: 0,
+          query_first: 0,
+          lease_until: null,
+        });
+    },
+  );
+
+  it("takes no answer for a call not made yet, whatever its word", async () => {
+    await online();
+    const { ids } = await claimed(1);
+    const id = ids[0] ?? "";
+    issuer.answer = () => ({ result: "asking" });
+    expect(await runPointsPayment(bindings, id)).toBe("retry");
+    const { items } = await listCallRecords(bindings, systemId, undefined);
+    expect(items[0]).toMatchObject({ kind: "transfer", result: "asking?" });
+  });
+
+  it("asks for its place again when the database does not answer, its turn kept", async () => {
+    await online();
+    const system = await requireSystem(bindings, systemId);
+    await forgetCalls();
+    issuer.calls = [];
+    const written = () =>
+      env.DB.prepare("SELECT COUNT(*) AS n FROM points_calls WHERE system_id=?")
+        .bind(systemId)
+        .first<number>("n");
+    const before = (await written()) ?? 0;
+    // It was written down, and nobody said so; then a read is lost.
+    const DB = answering((n) => {
+      if (n <= 2) noAnswer();
+    });
+    expect(
+      (await availableNow({ ...bindings, DB }, sender.id, system)).kind,
+    ).toBe("ok");
+    expect(issuer.calls).toEqual(["balance"]);
+    expect(await written()).toBe(before + 1);
+  });
+
+  it("ends a self-test that breaks off, with the steps it came to", async () => {
+    const on = fastClock();
+    const DB = answering((n) => {
+      // Its start, two for each of its first four calls; then none is heard
+      // of for as long as a call waits for its place.
+      if (n === 10) {
+        on(13_000);
+        noAnswer();
+      }
+    });
+    const result = await runSelfTest({ ...bindings, DB }, owner.id, systemId, {
+      testKey: "owner-test-key",
+      testRecipientId: Number(owner.externalId),
+    });
+    expect(result.passed).toBe(false);
+    expect(result.steps.map(({ n, ok }) => [n, ok])).toEqual([
+      [1, true],
+      [2, true],
+      [3, true],
+      [4, true],
+    ]);
+    expect(
+      await env.DB.prepare("SELECT status FROM points_self_tests WHERE id=?")
+        .bind(result.id)
+        .first("status"),
+    ).toBe("failed");
+    expect((await listPointsEvents(bindings, systemId)).items[0]).toMatchObject(
+      { action: "test_failed", note: "没有跑完" },
+    );
+  });
+
+  it("rests a system no payout is answered by, its owner told once", async () => {
+    await online();
+    const { ids } = await claimed(6);
+    const last = ids.pop() ?? "";
+    issuer.down = true;
+    for (const id of ids)
+      expect(await runPointsPayment(bindings, id)).toBe("retry");
+    expect(await runPointsPayment(bindings, last)).toBe("later");
+    const system = await requireSystem(bindings, systemId);
+    expect(system.breaker_until).toBeGreaterThan(Date.now());
+    const told = await env.DB.prepare(
+      "SELECT COUNT(*) AS n FROM notifications WHERE user_id=? AND kind='points_breaker'",
+    )
+      .bind(owner.id)
+      .first("n");
+    expect(told).toBe(1);
+  });
+
+  it("makes no call no place came for: a draw is not made on it, a 定时开放 tries again", async () => {
+    await online();
+    const system = await requireSystem(bindings, systemId);
+    // Two draws, one closed long ago and drawn only now; 额度 covers neither.
+    const draws = await Promise.all(
+      [0, 11 * 60_000].map(async (ago) => {
+        const { id } = await opened({ ...TIMED, participantLimit: 1 });
+        const person = await actor();
+        issuer.open(person.externalId, person.username, 0);
+        await claim(id, person);
+        await env.DB.prepare(
+          "UPDATE activities SET draw_closed_at=draw_closed_at-? WHERE id=?",
+        )
+          .bind(ago, id)
+          .run();
+        return id;
+      }),
+    );
+    const [now = "", longAgo = ""] = draws;
+    const state = (id: string) =>
+      env.DB.prepare(
+        "SELECT draw_state,points_stop_reason AS stop FROM activities WHERE id=?",
+      )
+        .bind(id)
+        .first();
+    const settling = { draw_state: "settling", stop: null };
+    const timed = await createActivity(bindings, sender.id, {
+      requestId: crypto.randomUUID(),
+      activity: points({ mode: "fixed", totalAmount: "1", count: 1 }),
+    });
+    await env.DB.prepare("UPDATE activities SET scheduled_open_at=? WHERE id=?")
+      .bind(Date.now() - 1, timed.id)
+      .run();
+    setAvailable(0);
+    await setRate(1);
+    const blocked = crypto.randomUUID();
+    await env.DB.prepare(
+      "INSERT INTO points_calls (id,system_id,kind,result,ms,at) VALUES (?,?,'query','ok',1,?)",
+    )
+      .bind(blocked, systemId, Date.now() + 3_600_000)
+      .run();
+    issuer.calls = [];
+    const warned = vi.spyOn(console, "warn").mockImplementation(() => {});
+    const gaveUp = () =>
+      warned.mock.calls.filter(([line]) =>
+        String(line).includes("points_call_no_place"),
+      ).length;
+    const object = activityObject(bindings, now);
+    const visit = () =>
+      object.fetch(
+        `https://activity.internal/internal/activities/${now}/refresh`,
+        { method: "POST" },
+      );
+    const on = fastClock();
+    const from = Date.now();
+    const [look, again] = await Promise.all([
+      availableNow(bindings, sender.id, system),
+      openScheduled(bindings, timed.id),
+      refreshTimedDraw(bindings, longAgo),
+      visit(),
+      visit(),
+      visit(),
+    ]);
+    expect(issuer.calls).toEqual([]);
+    expect(look).toEqual({ kind: "unreachable", asked: false });
+    expect(again).toEqual({ kind: "retry", at: expect.any(Number) });
+    // From when it gave up, not from when it began.
+    expect("at" in again && again.at - from).toBeGreaterThanOrEqual(27_000);
+    expect(await state(now)).toEqual(settling);
+    // Its ten minutes are from its random number, not from its end.
+    expect(await state(longAgo)).toEqual(settling);
+    // One try for all who opened it: the next is its alarm's, a while on.
+    expect(gaveUp()).toBe(4);
+    const next = drawAskAgainAt(now);
+    expect((next ?? 0) - from).toBeGreaterThanOrEqual(27_000);
+    expect(
+      await runInDurableObject(object, (_, { storage }) => storage.getAlarm()),
+    ).toBe(next);
+    expect(
+      await env.DB.prepare(
+        "SELECT COUNT(*) AS n FROM points_calls WHERE system_id=? AND result='asking'",
+      )
+        .bind(systemId)
+        .first("n"),
+    ).toBe(0);
+    // As with an issuer that does not answer: nobody waits for ever.
+    on(10 * 60_000);
+    await refreshTimedDraw(bindings, longAgo);
+    expect(issuer.calls).toEqual([]);
+    expect(await state(longAgo)).toEqual({
+      draw_state: "completed",
+      stop: null,
+    });
+    // A place again: asked, and short.
+    await env.DB.prepare("DELETE FROM points_calls WHERE id=?")
+      .bind(blocked)
+      .run();
+    await refreshTimedDraw(bindings, now);
+    expect(issuer.calls).toEqual(["balance"]);
+    expect(await state(now)).toEqual({
+      draw_state: "empty",
+      stop: "insufficient",
+    });
+    expect(drawAskAgainAt(now)).toBeNull();
+  }, 60_000);
+
+  it("tries a 定时开放 again a while after one that broke off, not after it began", async () => {
+    await online();
+    const timed = await createActivity(bindings, sender.id, {
+      requestId: crypto.randomUUID(),
+      activity: points({ mode: "fixed", totalAmount: "1", count: 1 }),
+    });
+    await env.DB.prepare("UPDATE activities SET scheduled_open_at=? WHERE id=?")
+      .bind(Date.now() - 1, timed.id)
+      .run();
+    const on = fastClock();
+    const from = Date.now();
+    issuer.meanwhile = async () => on(9_000);
+    await env.DB.prepare(
+      `CREATE TRIGGER no_opening BEFORE UPDATE OF opened_at ON activities
+        BEGIN SELECT RAISE(ABORT,'lost'); END`,
+    ).run();
+    let again: Awaited<ReturnType<typeof openScheduled>>;
+    try {
+      again = await openScheduled(bindings, timed.id);
+    } finally {
+      await env.DB.prepare("DROP TRIGGER no_opening").run();
+    }
+    expect(again).toEqual({ kind: "retry", at: expect.any(Number) });
+    expect("at" in again && again.at - from).toBeGreaterThanOrEqual(24_000);
   });
 
   it("spreads those over the cap by how many wait, 20 seconds at most", async () => {

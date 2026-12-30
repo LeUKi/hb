@@ -31,6 +31,7 @@ import {
 import { listPointsEvents } from "./events";
 import {
   availableNow,
+  type Committed,
   committedElsewhere,
   keyView,
   listMyKeys,
@@ -370,6 +371,8 @@ export const pointsRoutes = new Hono<ApiContext>()
     json(keySchema, "INVALID_POINTS_KEY"),
     async (c) => {
       const session = await requireProtectedMutation(c);
+      // Calls the issuer, before payouts do, as 额度 below does.
+      await limitOutboundCheck(c.env, "balance", session.user.id);
       return c.json(
         await saveKey(
           c.env,
@@ -397,13 +400,17 @@ export const pointsRoutes = new Hono<ApiContext>()
     // for a new 红包 or an unopened draft, which committedElsewhere never
     // counts: nothing to leave out (sweep 2026-11-21 R3-SEND-5). `unsure`
     // apart, so a page says 不够 only where it is.
-    const committed = await committedElsewhere(
-      c.env,
-      session.user.id,
-      row.id,
-      "",
-    );
-    const result = await availableNow(c.env, session.user.id, row);
+    let committed: Committed = { total: 0, unsure: 0 };
+    const result = await availableNow(c.env, session.user.id, row, {
+      placed: async () => {
+        committed = await committedElsewhere(
+          c.env,
+          session.user.id,
+          row.id,
+          "",
+        );
+      },
+    });
     return c.json({
       ...result,
       ...(result.kind === "ok"

@@ -320,6 +320,44 @@ test.describe("网站管理", () => {
     await expect(page.getByText("添加的人 @stars_owner")).toBeVisible();
   });
 
+  test("三方积分 · 接口测试记录：停在哪一步；红包站自己中途出错的写没有跑完", async ({
+    page,
+  }) => {
+    await mockSession(page, admin);
+    const system = pointsSystem({ status: "draft", passed: false });
+    const run = (id: string, ...steps: boolean[]) => ({
+      id,
+      endpointVersion: 1,
+      baseUrl: system.baseUrl,
+      step: 100,
+      status: "failed",
+      steps: steps.map((ok, index) => ({
+        n: index + 1,
+        title: `第 ${index + 1} 件`,
+        ok,
+        sent: "",
+        got: "",
+        ms: 200,
+      })),
+      startedAt: Date.now() - 60_000,
+      finishedAt: Date.now() - 50_000,
+    });
+    await page.route(`**/api/admin/points/${system.id}`, (route) =>
+      route.fulfill({
+        json: {
+          system,
+          tests: [run("t3", true, false), run("t2", true, true), run("t1")],
+          changes: [],
+        },
+      }),
+    );
+    await openApp(page, `/admin/points/${system.id}/tests`);
+    const rows = page.getByRole("button", { name: /stars\.example\.com/ });
+    await expect(rows.nth(0)).toContainText("停在第 2 步：第 2 件");
+    await expect(rows.nth(1)).toContainText("没有跑完，做到第 2 步");
+    await expect(rows.nth(2)).toContainText(/没有跑完(?!，)/);
+  });
+
   test("三方积分 · 发放记录：发红包的人一页，近 7 天发得多的在前，写密钥是否有效（§17）", async ({
     page,
   }) => {

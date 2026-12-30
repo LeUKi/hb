@@ -3,7 +3,8 @@
 // with no queued waits. A business answer ends the payout at once; 额度不够
 // and 密钥无效 end the 红包 too and stop the rest of its payouts without a
 // call. Only a send that got no answer is tried again, at most three times
-// (1, 5, 30 minutes), each time asking first whether the order is there.
+// (1, 5, 30 minutes), each time asking first whether the order is there: one
+// run asks, and when it is not there the next one, a second on, sends.
 // Many at once (a 红包 settled as it ended, a draw) are woken together, at
 // the issuer's calls a second (wakePointsPayments).
 import {
@@ -16,9 +17,17 @@ import type { ApiBindings } from "../env";
 import { noticePointsEnded } from "../notices/events";
 import { returnStatement } from "../quota/shares";
 import { activityObject } from "../runtime/objects";
-import { issuerQuery, issuerTransfer, pointsTradeNo } from "./issuer";
-import { keySecret, readKey } from "./keys";
-import { deliverable, type PointsSystemRow, readSystem } from "./systems";
+import {
+  COUNTED_MS,
+  callsNow,
+  issuerQuery,
+  issuerTransfer,
+  PLACE_MS,
+  pointsTradeNo,
+  SEND_BY_MS,
+} from "./issuer";
+import { keySecret, type PointsKeyRow } from "./keys";
+import { deliverable, type PointsSystemRow } from "./systems";
 
 export type PointsPaymentRow = {
   id: string;
@@ -277,6 +286,8 @@ type Outcome =
     }
   | { status: "held" }
   | { status: "unknown"; reason: string }
+  /** Asked, and the issuer has no such order: sent by a run of its own. */
+  | { status: "absent"; delayMs: number }
   | { status: "retry"; delayMs: number }
   | { status: "final"; delayMs: number }
   | { status: "later"; delayMs: number };
@@ -284,28 +295,50 @@ type Outcome =
 /** Over the cap, the longest a payout stays away before it asks again. */
 const BUSY_SPREAD_SECONDS = 20;
 
-/** Run one payout: due, leased, one send (a query first after a miss). */
+/**
+ * Run one payout: due, leased, one call to the issuer: a send, or after a
+ * miss a query, which leaves the send to the next run.
+ */
 export async function runPointsPayment(env: ApiBindings, id: string) {
   const now = Date.now();
   const token = crypto.randomUUID();
   // The issuer's own cap on calls a second (§6, rate), asked in the lease's
   // own write: writes go one after another, so of ten run at the same moment
-  // only as many go as it lets. A call is written down once answered, so
-  // those begun this second and not answered yet count too. A payout is let
-  // through once, and one tried again asks first and then sends: two calls.
-  const leased = await env.DB.prepare(
-    `UPDATE points_payments SET status='sending',lease_token=?1,lease_until=?2,
-      attempts=attempts+1,updated_at=?3
-     WHERE id=?4 AND status='pending' AND (next_run_at IS NULL OR next_run_at<=?3)
-       AND (SELECT COUNT(*) FROM points_calls c
-           WHERE c.system_id=points_payments.system_id AND c.at>?3-1000)
-         +(SELECT COUNT(*) FROM points_payments s
-           WHERE s.system_id=points_payments.system_id AND s.status='sending' AND s.updated_at>?3-1000)
-         <(SELECT rate FROM points_systems ps WHERE ps.id=points_payments.system_id)`,
-  )
-    .bind(token, now + 60_000, now, id)
-    .run();
-  if (!leased.meta.changes) {
+  // only as many go as it lets, and each counts until a second after its
+  // answer (callsNow). A payout let through makes one call: the query and
+  // the send of one tried again each have their own turn, or an issuer that
+  // refuses what is over its calls a second (429, no answer to us) refuses
+  // the send every time, until the tries run out and it is never paid.
+  // What the call needs is read along with it: a place is held from here,
+  // and reads of their own, one after another, held it for nothing.
+  const held = "p.id=?1 AND p.lease_token=?2";
+  const [leased, payments, activities, systems, keys] = await env.DB.batch([
+    env.DB.prepare(
+      `UPDATE points_payments SET status='sending',lease_token=?1,lease_until=?2,
+        attempts=attempts+1,updated_at=?3
+       WHERE id=?4 AND status='pending' AND (next_run_at IS NULL OR next_run_at<=?3)
+         AND ${callsNow("points_payments.system_id", "?3")}
+           <(SELECT rate FROM points_systems ps WHERE ps.id=points_payments.system_id)`,
+    ).bind(token, now + PLACE_MS, now, id),
+    env.DB.prepare(`SELECT p.* FROM points_payments p WHERE ${held}`).bind(
+      id,
+      token,
+    ),
+    env.DB.prepare(
+      `SELECT a.title,a.points_stop_reason FROM points_payments p
+        JOIN activities a ON a.id=p.activity_id WHERE ${held}`,
+    ).bind(id, token),
+    env.DB.prepare(
+      `SELECT ps.* FROM points_payments p
+        JOIN points_systems ps ON ps.id=p.system_id WHERE ${held}`,
+    ).bind(id, token),
+    env.DB.prepare(
+      `SELECT k.* FROM points_payments p JOIN points_keys k
+        ON k.system_id=p.system_id AND k.author_id=p.author_id AND k.removed_at IS NULL
+       WHERE ${held}`,
+    ).bind(id, token),
+  ]);
+  if (!leased?.meta.changes) {
     // Over the cap, still waiting: again in a second or two, or, with many
     // waiting, somewhere in the time they take up to 20 seconds, so they do
     // not all come back together. Untouched: no lease, no try counted, no
@@ -332,33 +365,35 @@ export async function runPointsPayment(env: ApiBindings, id: string) {
     });
     return "later" as const;
   }
-  const row = await env.DB.prepare("SELECT * FROM points_payments WHERE id=?")
-    .bind(id)
-    .first<PointsPaymentRow>();
+  const row = payments?.results[0] as PointsPaymentRow | undefined;
   if (!row) return "skipped" as const;
-  const outcome = await attempt(env, row);
-  await finish(env, row, token, outcome);
+  const calls: D1PreparedStatement[] = [];
+  const outcome = await attempt(env, row, calls, now, {
+    activity: activities?.results[0] as Attempted["activity"],
+    system: systems?.results[0] as Attempted["system"],
+    key: keys?.results[0] as Attempted["key"],
+  });
+  await finish(env, row, token, outcome, calls);
   return outcome.status;
 }
+
+/** As they were when the payout was let through. */
+type Attempted = {
+  activity?: { title: string; points_stop_reason: string | null };
+  system?: PointsSystemRow;
+  key?: PointsKeyRow;
+};
 
 async function attempt(
   env: ApiBindings,
   row: PointsPaymentRow,
+  calls: D1PreparedStatement[],
+  leasedAt: number,
+  { activity, system, key }: Attempted,
 ): Promise<Outcome> {
-  const activity = await env.DB.prepare(
-    "SELECT title,ended_at,end_reason,points_stop_reason FROM activities WHERE id=?",
-  )
-    .bind(row.activity_id)
-    .first<{
-      title: string;
-      ended_at: number | null;
-      end_reason: string | null;
-      points_stop_reason: string | null;
-    }>();
   // Stopped by an earlier 额度不够 or 密钥无效, or the key gone: not sent.
   if (activity?.points_stop_reason)
     return { status: "failed", reason: "stopped" };
-  const system = await readSystem(env, row.system_id);
   if (!system || system.status === "retired")
     return { status: "failed", reason: "retired" };
   if (!deliverable(system)) {
@@ -369,11 +404,24 @@ async function attempt(
         : POINTS_LIMITS.breakerPauseMs;
     return { status: "later", delayMs: Math.max(30_000, until) };
   }
-  const key = await readKey(env, row.system_id, row.author_id);
   if (!key) return { status: "failed", reason: "key_removed" };
-  const secret = await keySecret(env, key);
+  const secret = await keySecret(env, key).catch(async (error: unknown) => {
+    // No call is made, so its place is given back at once: a few of these
+    // would keep every other payout of the system waiting out their leases.
+    // The run still ends here, for the sweep to count as a miss.
+    await env.DB.prepare(
+      "UPDATE points_payments SET lease_until=? WHERE id=? AND lease_token=?",
+    )
+      .bind(Date.now(), row.id, row.lease_token)
+      .run();
+    throw error;
+  });
+  // Told so late that it was let through that its place, its lease, may end
+  // before its call does: no call, and let through anew.
+  if (Date.now() - leasedAt >= SEND_BY_MS)
+    return { status: "later", delayMs: 1000 };
   const target = { id: system.id, baseUrl: system.base_url };
-  const options = { paymentId: row.id, counts: true };
+  const options = { payout: { id: row.id, rows: calls } };
 
   if (row.query_first === 1) {
     const last = row.reason === "final_query";
@@ -393,7 +441,8 @@ async function attempt(
         ? { status: "failed", reason: "network" }
         : { status: "unknown", reason: "network" };
     if (found.kind !== "not_found") return missed(row);
-    // Not there: sent again under the same number below.
+    // Not there: sent again under the same number, in a turn of its own.
+    return { status: "absent", delayMs: COUNTED_MS };
   }
   const sent = await issuerTransfer(
     env,
@@ -456,6 +505,7 @@ async function finish(
   row: PointsPaymentRow,
   token: string,
   outcome: Outcome,
+  calls: D1PreparedStatement[],
 ) {
   const now = Date.now();
   const lease = "id=? AND lease_token=?";
@@ -497,6 +547,14 @@ async function finish(
           lease_token=NULL,lease_until=NULL,updated_at=? WHERE ${lease}`,
       ).bind(outcome.reason, now, row.id, token),
     );
+  else if (outcome.status === "absent")
+    // Nothing left 额度 yet, and the next run need not ask again.
+    statements.push(
+      env.DB.prepare(
+        `UPDATE points_payments SET status='pending',query_first=0,next_run_at=?,
+          lease_token=NULL,lease_until=NULL,updated_at=? WHERE ${lease}`,
+      ).bind(now + outcome.delayMs, now, row.id, token),
+    );
   else if (outcome.status === "retry")
     statements.push(
       env.DB.prepare(
@@ -518,7 +576,9 @@ async function finish(
           lease_until=NULL,updated_at=? WHERE ${lease}`,
       ).bind(now + outcome.delayMs, now, row.id, token),
     );
-  const results = await env.DB.batch(statements);
+  // Its call's row in the write that ends its lease: counted all along, once
+  // (callsNow).
+  const results = await env.DB.batch([...statements, ...calls]);
   // 三方积分红包提前结束 (docs/notification-design.md §3.3): its sender, once.
   if (
     stopAt !== null &&
@@ -528,6 +588,7 @@ async function finish(
   )
     await noticePointsEnded(env, [row.activity_id], outcome.stop);
   const waiting =
+    outcome.status === "absent" ||
     outcome.status === "retry" ||
     outcome.status === "final" ||
     outcome.status === "later";
@@ -539,6 +600,8 @@ async function finish(
     ).catch(() => {
       // The sweep finds it when it is due.
     });
+  // Still 核对中 to its page: nothing to tell.
+  if (outcome.status === "absent") return;
   if (!waiting)
     console.info(
       JSON.stringify({

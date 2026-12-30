@@ -6,7 +6,7 @@
 import { type LdcActivityInput, ldcTotalMinor } from "@hb/contracts";
 import type { ApiBindings } from "../env";
 import { decryptString, encryptString } from "../security/crypto";
-import { issuerBalance } from "./issuer";
+import { type IssuerCallOptions, issuerBalance } from "./issuer";
 import { maskKey } from "./protocol";
 import {
   closeEndedDraws,
@@ -226,6 +226,7 @@ export async function availableNow(
   env: ApiBindings,
   userId: string,
   system: PointsSystemRow,
+  options: Pick<IssuerCallOptions, "placed"> = {},
 ) {
   const row = await readKey(env, system.id, userId);
   if (!row) return { kind: "no_key" as const };
@@ -234,6 +235,7 @@ export async function availableNow(
     env,
     { id: system.id, baseUrl: system.base_url },
     secret,
+    options,
   );
   const now = Date.now();
   if (answer.kind === "ok" || answer.kind === "key_invalid")
@@ -259,7 +261,13 @@ export async function availableNow(
       accountUsername: answer.accountUsername,
     };
   if (answer.kind === "key_invalid") return { kind: "key_invalid" as const };
-  return { kind: "unreachable" as const };
+  return {
+    kind: "unreachable" as const,
+    // Never asked: it says nothing about the issuer.
+    ...(answer.kind === "missed" && answer.miss === "no_place"
+      ? { asked: false as const }
+      : {}),
+  };
 }
 
 /** What a sender's other 红包 of a system may still take from their 额度. */

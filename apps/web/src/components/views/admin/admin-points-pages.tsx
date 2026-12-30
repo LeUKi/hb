@@ -161,10 +161,13 @@ function testResult(test: SelfTestRun): { text: string; tone: ChipTone } {
   if (test.status === "passed") return { text: "全部通过", tone: "success" };
   if (test.status === "failed") {
     const last = test.steps.at(-1);
-    return {
-      text: last ? `停在第 ${last.n} 步：${last.title}` : "没有通过",
-      tone: "danger",
-    };
+    // None failed: it broke off on this side.
+    if (!last || last.ok)
+      return {
+        text: last ? `没有跑完，做到第 ${last.n} 步` : "没有跑完",
+        tone: "warning",
+      };
+    return { text: `停在第 ${last.n} 步：${last.title}`, tone: "danger" };
   }
   return { text: "进行中", tone: "neutral" };
 }

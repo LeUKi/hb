@@ -11,6 +11,7 @@
 import { ActivityError } from "../activities/errors";
 import type { ApiBindings } from "../env";
 import { BEIJING_OFFSET_MS, startOfBeijingDay } from "../runtime/day";
+import { ASKING } from "./issuer";
 
 const DAY_MS = 86_400_000;
 
@@ -458,7 +459,7 @@ export async function listCallRecords(
   const rows = await env.DB.prepare(
     `SELECT c.rowid AS rid,c.id,c.kind,c.result,c.http_status,c.ms,c.at,p.out_trade_no
       FROM (SELECT rowid AS rid FROM points_calls WHERE system_id=?1 AND at<=?2
-        AND NOT (at=?2 AND rowid>=?4)
+        AND NOT (at=?2 AND rowid>=?4) AND result<>'${ASKING}'
         ${problems ? "AND at>=?5 AND result!='ok'" : ""}
         ORDER BY at DESC, rowid DESC LIMIT ?3) picked
       JOIN points_calls c ON c.rowid=picked.rid
@@ -559,7 +560,7 @@ export async function pointsTrend(env: ApiBindings, systemId: string) {
     ).bind(systemId, from, BEIJING_OFFSET_MS),
     env.DB.prepare(
       `SELECT CAST((at+?3)/86400000 AS INTEGER) AS day, CAST(AVG(ms) AS INTEGER) AS ms, COUNT(*) AS n
-        FROM points_calls WHERE system_id=?1 AND at>=?2 AND kind='transfer'
+        FROM points_calls WHERE system_id=?1 AND at>=?2 AND kind='transfer' AND result<>'${ASKING}'
         GROUP BY day`,
     ).bind(systemId, from, BEIJING_OFFSET_MS),
   ]);

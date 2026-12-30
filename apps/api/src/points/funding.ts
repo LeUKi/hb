@@ -12,7 +12,12 @@ import {
 } from "@hb/contracts";
 import { ActivityError } from "../activities/errors";
 import type { ApiBindings } from "../env";
-import { availableNow, committedElsewhere, readKey } from "./keys";
+import {
+  availableNow,
+  type Committed,
+  committedElsewhere,
+  readKey,
+} from "./keys";
 import {
   type PointsSystemRow,
   readPointsSettings,
@@ -90,14 +95,19 @@ export async function pointsOpeningProblem(
     options.pool ??
     ldcTotalMinor(JSON.parse(activity.config) as LdcActivityInput);
   // What the others need, then 额度: a payout done between the two counts
-  // twice, never not at all.
-  const elsewhere = await committedElsewhere(
-    env,
-    activity.authorId,
-    system.id,
-    activity.id,
-  );
-  const balance = await availableNow(env, activity.authorId, system);
+  // twice, never not at all. Read when the call has its place: what is paid
+  // while it waits for one is not between them.
+  let elsewhere: Committed = { total: 0, unsure: 0 };
+  const balance = await availableNow(env, activity.authorId, system, {
+    placed: async () => {
+      elsewhere = await committedElsewhere(
+        env,
+        activity.authorId,
+        system.id,
+        activity.id,
+      );
+    },
+  });
   const unit = unitOfSystem(system);
   if (balance.kind === "no_key")
     return { message: `还没填你在 ${system.host} 的密钥` };
@@ -182,7 +192,7 @@ export async function pointsBlockedReason(
  * cost the registrants their draw, nor does what may have left 额度 already,
  * a payout waiting for its 重新发送, another draw closed and not made yet, or
  * what nobody claimed of one just past its deadline (committedElsewhere's
- * unsure).
+ * unsure). `not_asked`: no place came for the call, so ask again.
  */
 export async function pointsDrawStop(
   env: ApiBindings,
@@ -198,7 +208,8 @@ export async function pointsDrawStop(
   const balance = await availableNow(env, activity.authorId, system);
   if (balance.kind === "no_key") return "key_removed" as const;
   if (balance.kind === "key_invalid") return "key_invalid" as const;
-  if (balance.kind !== "ok") return null;
+  if (balance.kind !== "ok")
+    return balance.asked === false ? ("not_asked" as const) : null;
   const elsewhere = await committedElsewhere(
     env,
     activity.authorId,

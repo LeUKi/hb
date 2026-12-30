@@ -322,6 +322,8 @@ export async function openScheduled(
     await openActivity(env, id, row.authorId, row.version);
     return { kind: "opened" };
   } catch (error) {
+    // From here, not from its start: a try may take longer than the wait,
+    // and one past already has everyone who asks try it again (§4).
     if (error instanceof ActivityError) {
       // Changed meanwhile (a 说明 edited): read again at once. Or others of
       // its author's kept opening first, each at the same moment.
@@ -329,11 +331,13 @@ export async function openScheduled(
         error.code === "ACTIVITY_VERSION_CONFLICT" ||
         error.code === "POINTS_OPENING_BUSY"
       )
-        return { kind: "retry", at: now + 1_000 };
+        return { kind: "retry", at: Date.now() + 1_000 };
       if (PASSING.has(error.code) && window)
         return {
           kind: "retry",
-          at: now + (error.code === "REAL_LDC_NOT_ENABLED" ? 60_000 : 15_000),
+          at:
+            Date.now() +
+            (error.code === "REAL_LDC_NOT_ENABLED" ? 60_000 : 15_000),
         };
       await failSchedule(env, row, scheduleFailureReason(error.message));
       return { kind: "failed" };
@@ -342,7 +346,7 @@ export async function openScheduled(
       activityId: id,
       errorName: error instanceof Error ? error.name : typeof error,
     });
-    if (window) return { kind: "retry", at: now + 15_000 };
+    if (window) return { kind: "retry", at: Date.now() + 15_000 };
     await failSchedule(env, row, "网络或服务出了问题");
     return { kind: "failed" };
   }

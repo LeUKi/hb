@@ -18,7 +18,9 @@ export type PointsMiss =
   | "network"
   | "redirect"
   | "too_large"
-  | "invalid";
+  | "invalid"
+  /** Not made: no place among the system's calls a second (issuer.ts). */
+  | "no_place";
 
 export type PointsCall =
   | {

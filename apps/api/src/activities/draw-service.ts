@@ -16,7 +16,11 @@ import { pointsPaymentId, wakeActivityPoints } from "../points/payments";
 import { returnStatement } from "../quota/shares";
 import { drawMoney, timedDrawMoney } from "./draw-storage";
 import { databaseNow } from "./lifecycle";
-import { drawRandomness, RANDOM_VERSION } from "./random-proof";
+import {
+  drawRandomness,
+  findRandomProof,
+  RANDOM_VERSION,
+} from "./random-proof";
 import { type ActivityRow, findActivity, type InventoryRow } from "./storage";
 
 type Winner = {
@@ -88,6 +92,21 @@ export async function closeDueDraw(env: ApiBindings, activityId: string) {
     .run();
 }
 
+/** A 三方积分 draw waits this long for 额度 to be asked at all. */
+const DRAW_ASK_MS = 10 * 60_000;
+/**
+ * And this long after a try no place came for (points/issuer.ts). A try
+ * takes seconds, and everyone who opens the 红包 would make their own, one
+ * after another, in its object's line.
+ */
+const DRAW_ASK_AGAIN_MS = 15_000;
+const askAgainAt = new Map<string, number>();
+
+/** When a draw 额度 was not asked for is tried again (null: not waiting). */
+export function drawAskAgainAt(activityId: string) {
+  return askAgainAt.get(activityId) ?? null;
+}
+
 export async function saveDrawPlan(env: ApiBindings, activityId: string) {
   const existing = await loadPlan(env, activityId);
   if (existing) return existing;
@@ -104,6 +123,7 @@ export async function saveDrawPlan(env: ApiBindings, activityId: string) {
       .run();
     return null;
   }
+  if (Date.now() < (askAgainAt.get(activityId) ?? 0)) return null;
   const money = drawMoney(activity);
   if (!money) throw new Error("Drawing activity has no timed configuration");
   const count = Math.min(activity.registeredCount, money.count);
@@ -173,7 +193,20 @@ export async function saveDrawPlan(env: ApiBindings, activityId: string) {
       .filter((winner) => winner.userId !== activity.authorId)
       .reduce((sum, winner) => sum + winner.amountMinor, 0);
     const stop = await pointsDrawStop(env, activity, prizes);
-    if (stop) {
+    askAgainAt.delete(activityId);
+    if (stop === "not_asked") {
+      // Still 开奖中, so asked again (scheduleDraw), for so long from when it
+      // first could be: its random number may come long after it closed.
+      const since =
+        (await findRandomProof(env, activityId))?.fetchedAt ??
+        activity.drawClosedAt ??
+        0;
+      const now = Date.now();
+      if (now < since + DRAW_ASK_MS) {
+        askAgainAt.set(activityId, now + DRAW_ASK_AGAIN_MS);
+        return null;
+      }
+    } else if (stop) {
       const ended =
         await env.DB.prepare(`UPDATE activities SET draw_state='empty',draw_published_at=${databaseNow},
         end_reason='points',points_stop_reason=?,version=version+1,updated_at=${databaseNow}

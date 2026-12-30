@@ -45,6 +45,7 @@ function shown(call: PointsCall) {
         redirect: `跳转 ${call.httpStatus ?? ""}`,
         too_large: "回复超过 64 KB",
         invalid: "不是带 result 的 JSON",
+        no_place: "“每秒最多调用”已经用满，没轮到这一次，请稍后再测",
       }[call.miss]
     }）`;
   const text = JSON.stringify(call.body);
@@ -126,7 +127,19 @@ export async function runSelfTest(
   if (!claimed[0]?.meta.changes)
     pointsError(429, "POINTS_TEST_COOLDOWN", "两次测试之间至少隔 30 秒");
 
-  const steps = await runSteps(env, row, key, String(input.testRecipientId));
+  // One that breaks off ends too, with the steps it came to (没有跑完).
+  const steps: SelfTestStep[] = [];
+  await runSteps(env, row, key, String(input.testRecipientId), steps).catch(
+    (error: unknown) => {
+      console.error(
+        JSON.stringify({
+          event: "points_self_test_failed",
+          systemId,
+          error: String(error),
+        }),
+      );
+    },
+  );
   const passed =
     steps.length > 0 &&
     steps.every((step) => step.ok) &&
@@ -179,10 +192,10 @@ async function runSteps(
   row: PointsSystemRow,
   key: string,
   recipientId: string,
+  steps: SelfTestStep[],
 ) {
   const target = { id: row.id, baseUrl: row.base_url };
   const step = row.step;
-  const steps: SelfTestStep[] = [];
   const masked = maskKey(key);
   const add = (item: SelfTestStep) => {
     steps.push(item);
@@ -211,7 +224,7 @@ async function runSteps(
       ms: first.call.ms,
     })
   )
-    return steps;
+    return;
 
   // 2 The test key's account and 额度.
   const balance = await issuerBalance(env, target, key);
@@ -226,7 +239,7 @@ async function runSteps(
     }) ||
     balance.kind !== "ok"
   )
-    return steps;
+    return;
   const before = balance.available;
   const selfPay = balance.accountId === recipientId;
 
@@ -243,7 +256,7 @@ async function runSteps(
       ms: third.call.ms,
     })
   )
-    return steps;
+    return;
 
   // 4 One 最小单位 to the test recipient.
   const tradeNo = `hbt_${hex(16)}`;
@@ -267,7 +280,7 @@ async function runSteps(
     }) ||
     fourth.kind !== "ok"
   )
-    return steps;
+    return;
   const issuerNo = fourth.tradeNo;
 
   // 5 The order is found as it was made.
@@ -286,7 +299,7 @@ async function runSteps(
       ms: fifth.call.ms,
     })
   )
-    return steps;
+    return;
 
   // 6 The same order again is the same order, not a second one.
   const sixth = await issuerTransfer(env, target, key, order(tradeNo, step));
@@ -300,7 +313,7 @@ async function runSteps(
       ms: sixth.call.ms,
     })
   )
-    return steps;
+    return;
 
   // 7 额度 went down once (not at all when paying oneself).
   const seventh = await issuerBalance(env, target, key);
@@ -321,7 +334,7 @@ async function runSteps(
           : undefined,
     })
   )
-    return steps;
+    return;
 
   // 8 The order number cannot carry another amount.
   const eighth = await issuerTransfer(
@@ -340,7 +353,7 @@ async function runSteps(
       ms: eighth.call.ms,
     })
   )
-    return steps;
+    return;
 
   // 9 Nobody there: no_recipient, and no order made.
   const nobody = String(
@@ -367,7 +380,7 @@ async function runSteps(
       ms: ninth.call.ms + (ninthQuery?.call.ms ?? 0),
     })
   )
-    return steps;
+    return;
 
   // 10 This site's largest amount: refused, and no order made.
   const huge = `hbt_${hex(16)}`;
@@ -389,7 +402,7 @@ async function runSteps(
       ms: tenth.call.ms + (tenthQuery?.call.ms ?? 0),
     })
   )
-    return steps;
+    return;
 
   // 11 Not a whole number of steps: refused (only when the step is above 0.01).
   if (step === 1) {
@@ -401,7 +414,7 @@ async function runSteps(
       got: "",
       ms: 0,
     });
-    return steps;
+    return;
   }
   const odd = `hbt_${hex(16)}`;
   const eleventh = await issuerTransfer(env, target, key, order(odd, step + 1));
@@ -413,7 +426,6 @@ async function runSteps(
     got: shown(eleventh.call),
     ms: eleventh.call.ms,
   });
-  return steps;
 }
 
 export async function listSelfTests(env: ApiBindings, systemId: string) {

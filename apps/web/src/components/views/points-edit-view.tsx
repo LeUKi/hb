@@ -1202,7 +1202,8 @@ function SelfTest({
         </div>
         <Reveal show={run.isPending}>
           <p className="loading-sheen text-sm text-ink-2">
-            正在依次调用你的接口，每一步最多等 10 秒。
+            正在依次调用你的接口，每次最多等 10
+            秒回复。“每秒最多调用”用满时，还要先等一会儿。
           </p>
         </Reveal>
         {error && (
@@ -1213,7 +1214,11 @@ function SelfTest({
         {latest && !run.isPending && (
           <ol className="grid gap-2">
             <li className="text-sm font-medium text-ink">
-              {latest.passed ? "最近一次：全部通过" : "最近一次：没通过"}
+              {latest.passed
+                ? "最近一次：全部通过"
+                : latest.steps.every((step) => step.ok)
+                  ? "最近一次：没有跑完，请稍后再测"
+                  : "最近一次：没通过"}
             </li>
             {latest.steps.map((step) => (
               <StepRow key={step.n} step={step} />
