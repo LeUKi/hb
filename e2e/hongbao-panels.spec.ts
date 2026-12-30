@@ -902,13 +902,14 @@ test.describe("发放情况", () => {
         held: { count: 5, amount: "61.20", stopAt },
       }),
     });
-    const until = waits(new Date(Date.now() + 2 * 86_400_000).toISOString());
+    // A date, not 明天, and with its year when that is the next one's.
+    const until = waits(new Date(Date.now() + 3 * 86_400_000).toISOString());
     const state = await mockPanels(page, { who: author, ...until });
     await openApp(page, path);
     const tools = page.locator("[data-hb-part=author]");
     await expect(
       tools.getByText(
-        /未发放的奖励全部发出后，领取自动恢复。系统将自动重试至 \d+月\d+日 \d\d:\d\d；届时仍未成功，未发放的奖励将终止发放，红包也将结束。$/,
+        /未发放的奖励全部发出后，领取自动恢复。系统将自动重试至 (\d+年)?\d+月\d+日 \d\d:\d\d；届时仍未成功，未发放的奖励将终止发放，红包也将结束。$/,
       ),
     ).toBeVisible();
     const over = waits(null);

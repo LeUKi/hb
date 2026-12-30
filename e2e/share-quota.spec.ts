@@ -552,17 +552,17 @@ test.describe("发放份数额度", () => {
   test("账号资料：额度包 3 天内到期，写出哪天和多少份", async ({ page }) => {
     await mockSession(page, withFish);
     await mockAccount(page);
+    const now = Date.now();
     const pack = (id: string, left: number, days: number) => ({
       id,
       shares: 1000,
       left,
-      expiresAt: new Date(Date.now() + days * DAY).toISOString(),
+      expiresAt: new Date(now + days * DAY).toISOString(),
     });
     const quota = await mockQuota(page, {
       packs: [pack("a", 300, 2), pack("b", 100, 2), pack("c", 100, 11)],
     });
-    const day = new Date(Date.now() + 2 * DAY);
-    const date = `${day.getMonth() + 1} 月 ${day.getDate()} 日`;
+    const date = dayOf(now + 2 * DAY);
     const panel = page.getByRole("region", { name: "红包", exact: true });
     await openApp(page, "/me");
     await expect(panel).toContainText(
