@@ -62,7 +62,7 @@ export function MyKeySection({
           ? closed
             ? "三方积分红包暂时关闭，现在不能用它发红包。"
             : undefined
-          : `这个积分${statusWords[system.status]}，现在换不了密钥；不用了可以删掉。`
+          : `这个积分${statusWords[system.status]}，现在换不了密钥；发放都有结果以后，不用了可以删掉。`
       }
     >
       <Panel className="flex flex-col gap-4 p-4 text-sm text-ink-2">
@@ -226,7 +226,7 @@ function RemoveKeyDialog({
       onClosed={() => remove.reset()}
       busy={remove.isPending}
       title={`删掉你在 ${host} 的密钥`}
-      text="用它发的进行中红包将立即结束，尚未发放的奖励将终止发放。"
+      text="用它发的进行中红包将立即结束，尚未发放的奖励将终止发放。还没收到回复的发放会查不了单，要等站长核对。"
       error={error}
       actions={
         <>

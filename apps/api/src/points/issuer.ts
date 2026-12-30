@@ -156,7 +156,7 @@ async function record(
       env.DB.prepare(
         `INSERT INTO points_events (id,system_id,at,actor,actor_id,action,note)
          SELECT ?1,id,?2,'system',NULL,'breaker_end',NULL FROM points_systems
-         WHERE id=?3 AND breaker_noticed_at IS NOT NULL`,
+         WHERE id=?3 AND breaker_noticed_at IS NOT NULL AND status<>'retired'`,
       ).bind(crypto.randomUUID(), now, target.id),
     );
   const breakerAt = statements.length;
@@ -172,7 +172,7 @@ async function record(
               missed_in_row=CASE WHEN missed_in_row+1>=?2 THEN 0 ELSE missed_in_row+1 END,
               breaker_until=CASE WHEN missed_in_row+1>=?2 THEN ?3 ELSE breaker_until END,
               breaker_noticed_at=CASE WHEN missed_in_row+1>=?2 AND breaker_noticed_at IS NULL THEN ?4 ELSE breaker_noticed_at END
-             WHERE id=?1 RETURNING breaker_noticed_at`,
+             WHERE id=?1 AND status='online' RETURNING breaker_noticed_at`,
           ).bind(
             target.id,
             POINTS_LIMITS.breakerMisses,

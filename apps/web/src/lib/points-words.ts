@@ -47,7 +47,7 @@ export function pointsSenderWords(
   system: { name: string; host: string },
 ) {
   if (payment.status === "reconciling")
-    return `${system.host} 刚才没有回复，稍后会再试。`;
+    return `${system.host} 刚才没有回复，稍后会查这一笔有没有发出。`;
   if (payment.status !== "attention" && payment.status !== "failed")
     return null;
   switch (payment.reason) {

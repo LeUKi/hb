@@ -629,6 +629,49 @@ test.describe("网站管理", () => {
     await expect(refused.getByRole("button")).toHaveCount(0);
   });
 
+  for (const [status, reason, words] of [
+    // No key to ask with: said, not put on the issuer.
+    [
+      "unknown",
+      "key_removed",
+      "红包作者的密钥删了或失效了，现在查不了单。请拿本站单号去问发行方；积分还在线的，也可以等红包作者填好同一个账户的密钥再查。",
+    ],
+    [
+      "unknown",
+      "retired",
+      "这种积分下架前改过接口地址或最小单位，还没重新审核，查不了单。请拿本站单号去问发行方。",
+    ],
+    ["unknown", "network", "又查了一次，对方还是没有给出结果。"],
+    // Its 红包 stopped since: asked all the same.
+    ["failed", "stopped", "查过了，对方没有这一笔，已经记为发放失败。"],
+  ] as const)
+    test(`三方积分 · 发放记录：再查一次，结果是 ${status}（${reason}）`, async ({
+      page,
+    }) => {
+      await mockSession(page, admin);
+      const system = pointsSystem({ attention: 1 });
+      await page.route(`**/api/admin/points/${system.id}`, (route) =>
+        route.fulfill({ json: { system, tests: [], changes: [] } }),
+      );
+      await page.route(`**/api/admin/points/${system.id}/records*`, (route) =>
+        route.fulfill({
+          json: new URL(route.request().url()).searchParams.has("q")
+            ? { items: [payoutRow({ status, reason })] }
+            : {
+                totals: { today: noTotals(), week: noTotals() },
+                attention: [payoutRow()],
+              },
+        }),
+      );
+      await page.route("**/api/admin/points/payouts/*/requery", (route) =>
+        route.fulfill({ json: { ok: true } }),
+      );
+      await openApp(page, `/admin/points/${system.id}/records`);
+      const row = page.getByRole("listitem").filter({ hasText: "pp1001_1" });
+      await row.getByRole("button", { name: "再查一次" }).click();
+      await expect(row).toContainText(words, { timeout: 8_000 });
+    });
+
   test("三方积分：带着红包编号来，直接到它的发放记录；没有的说清楚", async ({
     page,
   }) => {

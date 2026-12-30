@@ -179,10 +179,18 @@ export function PointsDetail({ row }: { row: AdminPointsRow }) {
             ),
           },
           { label: "最小单位", value: amountText(row.step, unit) },
-          {
-            label: "接口测试",
-            value: row.passed ? "当前接口地址已通过" : "当前接口地址没通过",
-          },
+          // 下架 may leave its address marked untried (points/systems.ts
+          // retireSystem); its tests are listed on their own page.
+          ...(row.status === "retired"
+            ? []
+            : [
+                {
+                  label: "接口测试",
+                  value: row.passed
+                    ? "当前接口地址已通过"
+                    : "当前接口地址没通过",
+                },
+              ]),
           {
             label: "上线",
             value: row.onlineAt ? clockLabel(row.onlineAt) : "还没上线",

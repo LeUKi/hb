@@ -54,7 +54,7 @@ function payoutNext(payout: PayoutRecord, paused: boolean) {
       if (payout.reason === "final_query")
         return "还要最后查一次单：查到了就是已发放，没有这一笔就是发放失败，还是没有回复就是结果不明。";
       if (payout.misses > 0)
-        return `上一次没有收到你的接口的回复，会自动再试。`;
+        return "上一次没有收到你的接口的回复，会自动查单。";
       return payout.status === "pending" ? "还没有发出，会自动发放。" : null;
     case "held":
       return `领取者还没在你的网站开户。${PAYMENT_RESEND_MINUTES} 分钟内开好户，领取者可以重新发送一次；过了时间就不再发。`;

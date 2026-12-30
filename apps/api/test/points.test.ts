@@ -84,6 +84,7 @@ import {
   reviewSystem,
   setRateByAdmin,
   submitSystem,
+  updateSystem,
 } from "../src/points/systems";
 import { activityObject } from "../src/runtime/objects";
 import { sha256Hex } from "../src/security/crypto";
@@ -2458,6 +2459,236 @@ describe("没拿到回复的一笔 (§5 §8, 2026-12-31)", () => {
     ];
     return { hongbao, first, second };
   }
+  const has = (user: Actor) => issuer.accounts.get(user.externalId)?.available;
+  const rowOf = (id: string) =>
+    env.DB.prepare("SELECT * FROM points_payments WHERE id=?")
+      .bind(id)
+      .first<PointsPaymentRow>();
+  const stopOf = (id: string) =>
+    env.DB.prepare("SELECT points_stop_reason FROM activities WHERE id=?")
+      .bind(id)
+      .first<string>("points_stop_reason");
+  /** Sent, and the answer lost: `paid` if the issuer made it all the same. */
+  async function unanswered(id: string, paid: boolean) {
+    if (paid) issuer.lost = true;
+    else issuer.down = true;
+    expect(await run(id)).toBe("retry");
+    issuer.lost = false;
+    issuer.down = false;
+    issuer.calls = [];
+  }
+
+  it.each([
+    { paid: true, status: "confirmed", reason: null, got: 2000 },
+    { paid: false, status: "failed", reason: "stopped", got: 0 },
+  ])(
+    "asks before it settles one whose 红包 额度 stopped since (paid: $paid)",
+    async ({ paid, status, reason, got }) => {
+      await online();
+      const { hongbao, first, second } = await claimed(3);
+      await unanswered(first.id, paid);
+      const waiting = await rowOf(first.id);
+      setAvailable(500);
+      expect(await run(second.id)).toBe("failed");
+      expect(await stopOf(hongbao.id)).toBe("insufficient");
+      // As it was, for its own time; the third is not sent, without a call.
+      expect(await rowOf(first.id)).toEqual(waiting);
+      expect(
+        (
+          await env.DB.prepare(
+            "SELECT status,reason FROM points_payments WHERE activity_id=? AND id NOT IN (?,?)",
+          )
+            .bind(hongbao.id, first.id, second.id)
+            .all()
+        ).results,
+      ).toEqual([{ status: "failed", reason: "stopped" }]);
+      issuer.calls = [];
+      // There is 额度 again: still not sent a second time.
+      setAvailable(10_000);
+      expect(await run(first.id)).toBe(status);
+      expect(await rowOf(first.id)).toMatchObject({ status, reason });
+      expect(issuer.calls).toEqual(["query"]);
+      expect(has(first.user)).toBe(got);
+    },
+  );
+
+  it("asks a stopped one as often as any, then leaves it 结果不明", async () => {
+    await online();
+    const { first, second } = await claimed();
+    await unanswered(first.id, true);
+    setAvailable(500);
+    expect(await run(second.id)).toBe("failed");
+    issuer.down = true;
+    issuer.calls = [];
+    for (const next of ["retry", "retry", "final", "unknown"])
+      expect(await run(first.id)).toBe(next);
+    expect(await rowOf(first.id)).toMatchObject({
+      status: "unknown",
+      reason: "network",
+      done_at: null,
+    });
+    expect(issuer.calls).toEqual(["query", "query", "query", "query"]);
+    // 再查一次 asks, stopped or not.
+    issuer.down = false;
+    await requeryPayout(bindings, first.id, admin.id);
+    expect(await run(first.id)).toBe("confirmed");
+    expect(has(first.user)).toBe(2000);
+  });
+
+  it("sends one again that is not there where its 红包 had ended before the 额度 ran short", async () => {
+    await online();
+    const { hongbao, first, second } = await claimed();
+    await unanswered(first.id, false);
+    await over(hongbao.id);
+    setAvailable(500);
+    expect(await run(second.id)).toBe("failed");
+    setAvailable(10_000);
+    expect(await run(first.id)).toBe("absent");
+    expect(await run(first.id)).toBe("confirmed");
+    expect(has(first.user)).toBe(2000);
+  });
+
+  it("leaves one 结果不明 when its key is gone, and asks once the same account has one again", async () => {
+    await online();
+    const { hongbao, first, second } = await claimed();
+    await unanswered(first.id, true);
+    await removeKey(bindings, sender.id, systemId);
+    expect(await stopOf(hongbao.id)).toBe("key_removed");
+    expect(await run(first.id)).toBe("unknown");
+    expect(await run(second.id)).toBe("failed");
+    expect(await rowOf(first.id)).toMatchObject({
+      status: "unknown",
+      reason: "key_removed",
+      next_run_at: null,
+    });
+    expect(issuer.calls).toEqual([]);
+    await requeryPayout(bindings, first.id, admin.id);
+    expect(await run(first.id)).toBe("unknown");
+    // Another account's is no use to it (§8).
+    issuer.open("77", "other", 10_000, "other-key");
+    await expect(
+      saveKey(bindings, sender.id, systemId, "other-key"),
+    ).rejects.toMatchObject({ code: "POINTS_KEY_ACCOUNT" });
+    issuer.keys.set("sender-key-2", sender.externalId);
+    await saveKey(bindings, sender.id, systemId, "sender-key-2");
+    await requeryPayout(bindings, first.id, admin.id);
+    expect(await run(first.id)).toBe("confirmed");
+    expect(has(first.user)).toBe(2000);
+    expect(issuer.calls.filter((path) => path === "transfer")).toEqual([]);
+    // Nothing is waited for now.
+    await saveKey(bindings, sender.id, systemId, "other-key");
+  });
+
+  it("leaves one 结果不明 when its key is turned down, and ends the 红包", async () => {
+    await online();
+    const { hongbao, first, second } = await claimed();
+    await unanswered(first.id, true);
+    issuer.keys.delete("sender-key");
+    expect(await run(first.id)).toBe("unknown");
+    expect(await rowOf(first.id)).toMatchObject({
+      status: "unknown",
+      reason: "key_invalid",
+      done_at: null,
+    });
+    expect(await stopOf(hongbao.id)).toBe("key_invalid");
+    expect(await rowOf(second.id)).toMatchObject({
+      status: "failed",
+      reason: "stopped",
+    });
+    expect(issuer.calls).toEqual(["query"]);
+    // Its sender is told, once.
+    const told = await env.DB.prepare(
+      "SELECT COUNT(*) AS n FROM notifications WHERE user_id=? AND kind='points_hongbao_ended'",
+    )
+      .bind(sender.id)
+      .first<number>("n");
+    expect(told).toBe(1);
+  });
+
+  it("asks where the system is 下架, with nothing said of a pause", async () => {
+    await online();
+    const { first, second } = await claimed(3);
+    await unanswered(first.id, true);
+    await unanswered(second.id, false);
+    await retireSystem(bindings, admin.id, systemId, true);
+    issuer.down = true;
+    await env.DB.prepare("UPDATE points_systems SET missed_in_row=4 WHERE id=?")
+      .bind(systemId)
+      .run();
+    expect(await run(first.id)).toBe("retry");
+    expect((await requireSystem(bindings, systemId)).breaker_until).toBeNull();
+    // Nor that it is over, of one it had before.
+    await env.DB.prepare(
+      "UPDATE points_systems SET breaker_noticed_at=1 WHERE id=?",
+    )
+      .bind(systemId)
+      .run();
+    issuer.down = false;
+    issuer.calls = [];
+    expect(await run(first.id)).toBe("confirmed");
+    expect(
+      (await listPointsEvents(bindings, systemId)).items.map(
+        ({ action }) => action,
+      ),
+    ).not.toContain("breaker_end");
+    expect(await run(second.id)).toBe("failed");
+    expect(await rowOf(second.id)).toMatchObject({ reason: "stopped" });
+    expect(issuer.calls).toEqual(["query", "query"]);
+  });
+
+  it("asks nothing at an address changed and not reviewed before 下架", async () => {
+    await online();
+    const { first, second } = await claimed();
+    await unanswered(first.id, true);
+    await pauseSystem(bindings, owner.id, systemId, false);
+    const moved = await requireSystem(bindings, systemId);
+    await updateSystem(
+      bindings,
+      owner.id,
+      systemId,
+      {
+        name: moved.name,
+        unit: moved.unit,
+        step: moved.step,
+        issuerName: moved.issuer_name,
+        baseUrl: "https://stars.test/moved/",
+        intro: "",
+        keyGuide: "",
+        noRecipient: "",
+        arrival: "",
+        notAllowed: "",
+        insufficient: "",
+        keyInvalid: "",
+        rate: moved.rate,
+      },
+      moved.version,
+    );
+    expect(await run(first.id)).toBe("later");
+    // Tried by its owner, reviewed by nobody.
+    await env.DB.prepare(
+      "UPDATE points_systems SET passed_endpoint_version=endpoint_version WHERE id=?",
+    )
+      .bind(systemId)
+      .run();
+    await retireSystem(bindings, owner.id, systemId, false);
+    expect(await run(first.id)).toBe("unknown");
+    expect(await rowOf(first.id)).toMatchObject({ reason: "retired" });
+    expect(await run(second.id)).toBe("failed");
+    // Nor by 再查一次.
+    await requeryPayout(bindings, first.id, admin.id);
+    expect(await run(first.id)).toBe("unknown");
+    expect(issuer.calls).toEqual([]);
+  });
+
+  it("does not wait for a paused system to say one with no key cannot be asked about", async () => {
+    await online();
+    const { first } = await claimed();
+    await unanswered(first.id, true);
+    await removeKey(bindings, sender.id, systemId);
+    await pauseSystem(bindings, admin.id, systemId, true);
+    expect(await run(first.id)).toBe("unknown");
+    expect(issuer.calls).toEqual([]);
+  });
 
   /** Another account at the issuer, with a key of its own. */
   const another = () => issuer.open("77", "other", 10_000, "other-key");

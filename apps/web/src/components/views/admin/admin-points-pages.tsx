@@ -267,12 +267,16 @@ function Config({
           ...(reviewed
             ? []
             : [
-                {
-                  label: "接口测试",
-                  value: system.passed
-                    ? "当前接口地址已通过"
-                    : "当前接口地址没通过",
-                },
+                ...(system.status === "retired"
+                  ? []
+                  : [
+                      {
+                        label: "接口测试",
+                        value: system.passed
+                          ? "当前接口地址已通过"
+                          : "当前接口地址没通过",
+                      },
+                    ]),
                 {
                   label: "提交审核",
                   value: system.submittedAt

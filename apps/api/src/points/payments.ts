@@ -27,7 +27,7 @@ import {
   SEND_BY_MS,
 } from "./issuer";
 import { keySecret, type PointsKeyRow } from "./keys";
-import { deliverable, type PointsSystemRow } from "./systems";
+import { deliverable, endpointKept, type PointsSystemRow } from "./systems";
 
 export type PointsPaymentRow = {
   id: string;
@@ -253,7 +253,8 @@ async function tellPage(
 
 /**
  * 额度不够 or 密钥无效 (§5): the 红包 ends now, and every payout of it not
- * yet sent is not sent, without a call.
+ * yet sent is not sent, without a call. One sent with no answer may be paid:
+ * it stays, for its next run to ask first (attempt).
  */
 function stopStatements(
   env: ApiBindings,
@@ -272,20 +273,19 @@ function stopStatements(
     env.DB.prepare(
       `UPDATE points_payments SET status='failed',reason='stopped',next_run_at=NULL,
         lease_token=NULL,lease_until=NULL,done_at=?1,updated_at=?1
-       WHERE activity_id=?2 AND status='pending'`,
+       WHERE activity_id=?2 AND status='pending' AND query_first=0`,
     ).bind(now, activityId),
   ];
 }
 
+/** An answer that ends the 红包 too (stopStatements). */
+type Stop = "insufficient" | "key_invalid";
+
 type Outcome =
   | { status: "confirmed"; tradeNo: string }
-  | {
-      status: "failed";
-      reason: string;
-      stop?: "insufficient" | "key_invalid";
-    }
+  | { status: "failed"; reason: string; stop?: Stop }
   | { status: "held" }
-  | { status: "unknown"; reason: string }
+  | { status: "unknown"; reason: string; stop?: Stop }
   /** Asked, and the issuer has no such order: sent by a run of its own. */
   | { status: "absent"; delayMs: number }
   | { status: "retry"; delayMs: number }
@@ -391,12 +391,21 @@ async function attempt(
   leasedAt: number,
   { activity, system, key }: Attempted,
 ): Promise<Outcome> {
-  // Stopped by an earlier 额度不够 or 密钥无效, or the key gone: not sent.
-  if (activity?.points_stop_reason)
-    return { status: "failed", reason: "stopped" };
-  if (!system || system.status === "retired")
-    return { status: "failed", reason: "retired" };
-  if (!deliverable(system)) {
+  // Stopped by an earlier 额度不够 or 密钥无效, or the key or the system
+  // gone: not sent. One sent before with no answer is asked about first all
+  // the same, as it may be paid; what cannot be asked about is 结果不明, never
+  // 未发出 (§5).
+  const asks = row.query_first === 1;
+  const stopped = activity?.points_stop_reason
+    ? "stopped"
+    : !system || system.status === "retired"
+      ? "retired"
+      : null;
+  if (stopped && !asks) return { status: "failed", reason: stopped };
+  if (!system || (system.status === "retired" && !endpointKept(system)))
+    return { status: "unknown", reason: "retired" };
+  if (asks && !key) return { status: "unknown", reason: "key_removed" };
+  if (system.status !== "retired" && !deliverable(system)) {
     // Paused or resting after misses: it waits for that, not for answers.
     const until =
       system.status === "online" && system.breaker_until
@@ -423,7 +432,7 @@ async function attempt(
   const target = { id: system.id, baseUrl: system.base_url };
   const options = { payout: { id: row.id, rows: calls } };
 
-  if (row.query_first === 1) {
+  if (asks) {
     const last = row.reason === "final_query";
     const found = await issuerQuery(
       env,
@@ -433,14 +442,15 @@ async function attempt(
       options,
     );
     if (found.kind === "ok") return confirmedOrOdd(row, found);
+    // It says nothing about the order.
     if (found.kind === "key_invalid")
-      return { status: "failed", reason: "key_invalid", stop: "key_invalid" };
-    // After the third: not there is 未发出; no answer is 结果不明.
-    if (last)
-      return found.kind === "not_found"
-        ? { status: "failed", reason: "network" }
-        : { status: "unknown", reason: "network" };
-    if (found.kind !== "not_found") return missed(row);
+      return { status: "unknown", reason: "key_invalid", stop: "key_invalid" };
+    // After the third: not there is 未发出; no answer is 结果不明. Once
+    // stopped it is not sent again, so not there is 未发出 at once.
+    if (found.kind === "not_found" && (stopped || last))
+      return { status: "failed", reason: stopped ?? "network" };
+    if (found.kind !== "not_found")
+      return last ? { status: "unknown", reason: "network" } : missed(row);
     // Not there: sent again under the same number, in a turn of its own.
     return { status: "absent", delayMs: COUNTED_MS };
   }
@@ -519,12 +529,19 @@ async function finish(
           lease_token=NULL,lease_until=NULL,done_at=?,updated_at=? WHERE ${lease}`,
       ).bind(outcome.tradeNo, now, now, row.id, token),
     );
-  else if (outcome.status === "failed") {
+  else if (outcome.status === "failed" || outcome.status === "unknown") {
     statements.push(
       env.DB.prepare(
-        `UPDATE points_payments SET status='failed',reason=?,next_run_at=NULL,
+        `UPDATE points_payments SET status=?,reason=?,next_run_at=NULL,
           lease_token=NULL,lease_until=NULL,done_at=?,updated_at=? WHERE ${lease}`,
-      ).bind(outcome.reason, now, now, row.id, token),
+      ).bind(
+        outcome.status,
+        outcome.reason,
+        outcome.status === "failed" ? now : null,
+        now,
+        row.id,
+        token,
+      ),
     );
     if (outcome.stop) {
       stopAt = statements.length;
@@ -539,13 +556,6 @@ async function finish(
         `UPDATE points_payments SET status='held',reason='no_recipient',next_run_at=NULL,
           resend_until=?,lease_token=NULL,lease_until=NULL,updated_at=? WHERE ${lease}`,
       ).bind(now + PAYMENT_RESEND_WINDOW_MS, now, row.id, token),
-    );
-  else if (outcome.status === "unknown")
-    statements.push(
-      env.DB.prepare(
-        `UPDATE points_payments SET status='unknown',reason=?,next_run_at=NULL,
-          lease_token=NULL,lease_until=NULL,updated_at=? WHERE ${lease}`,
-      ).bind(outcome.reason, now, row.id, token),
     );
   else if (outcome.status === "absent")
     // Nothing left 额度 yet, and the next run need not ask again.
@@ -582,7 +592,7 @@ async function finish(
   // 三方积分红包提前结束 (docs/notification-design.md §3.3): its sender, once.
   if (
     stopAt !== null &&
-    outcome.status === "failed" &&
+    (outcome.status === "failed" || outcome.status === "unknown") &&
     outcome.stop &&
     (results[stopAt]?.meta.changes ?? 0) > 0
   )

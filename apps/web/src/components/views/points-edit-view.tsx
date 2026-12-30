@@ -1073,7 +1073,13 @@ function StatusPart({ system }: { system: PointsOwnerView }) {
         onClose={() => setRetiring(false)}
         busy={busy}
         title={`下架「${system.name}」`}
-        text="下架后不能再用它发红包，进行中的红包将立即结束，尚未发放的奖励将终止发放。下架不能撤回。"
+        // Only the address it was on line with is asked after (points/
+        // systems.ts endpointKept): a change of it makes a draft.
+        text={`下架后不能再用它发红包，进行中的红包将立即结束，尚未发放的奖励将终止发放。${
+          system.status === "online" || system.status === "paused"
+            ? "没拿到回复的发放还会来查单，接口请再保留一小时。"
+            : ""
+        }下架不能撤回。`}
         error={pressed === "retire" ? failed("下架") : null}
         actions={
           <>

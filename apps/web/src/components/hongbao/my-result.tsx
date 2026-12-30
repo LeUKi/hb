@@ -804,7 +804,7 @@ function PointsPaymentNote({
       : payment.status === "attention"
         ? pointsFailureWords("unknown", system)
         : payment.status === "reconciling"
-          ? `${points.host} 刚才没有回复，稍后会再试。`
+          ? `${points.host} 刚才没有回复，稍后会查这一笔有没有发出。`
           : `正在发到你在 ${points.host} 的账户。`;
   return text ? <p className="text-sm text-ink-2">{text}</p> : null;
 }

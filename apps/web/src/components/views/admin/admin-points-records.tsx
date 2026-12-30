@@ -947,9 +947,18 @@ function settledWords({ state, payout }: SettledPayout) {
     return "还没有查到结果，系统会接着查。稍后刷新再看。";
   if (state === "marked") return "";
   if (payout.status === "confirmed") return "查到了，对方已经给领取者到账。";
+  // Not asked at all, or not answered about it (points/payments.ts attempt).
+  if (
+    payout.status === "unknown" &&
+    (payout.reason === "key_removed" || payout.reason === "key_invalid")
+  )
+    return "红包作者的密钥删了或失效了，现在查不了单。请拿本站单号去问发行方；积分还在线的，也可以等红包作者填好同一个账户的密钥再查。";
+  if (payout.status === "unknown" && payout.reason === "retired")
+    return "这种积分下架前改过接口地址或最小单位，还没重新审核，查不了单。请拿本站单号去问发行方。";
   if (payout.status === "unknown") return "又查了一次，对方还是没有给出结果。";
-  // The last query found no such order (points/payments.ts: network).
-  if (payout.status === "failed" && payout.reason === "network")
+  // It only asks: 发放失败 is that the issuer has no such order, whatever
+  // the 红包 came to since.
+  if (payout.status === "failed" && payout.reason !== "admin")
     return "查过了，对方没有这一笔，已经记为发放失败。";
   return "";
 }

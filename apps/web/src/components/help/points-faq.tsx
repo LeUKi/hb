@@ -116,7 +116,7 @@ export const pointsFaq: HelpChapter[] = [
             <ul className="grid gap-1.5">
               <li>
                 <b className={label}>insufficient、key_invalid</b>
-                ：余额不够或密钥无效。这一份发放失败，红包立即结束，红包作者看到你写的提醒。
+                ：余额不够或密钥无效。发放时回这两个，这一份发放失败，红包立即结束，红包作者看到你写的提醒。
               </li>
               <li>
                 <b className={label}>no_recipient</b>

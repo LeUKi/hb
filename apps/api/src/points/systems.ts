@@ -133,6 +133,14 @@ export function deliverable(row: PointsSystemRow, now = Date.now()) {
   );
 }
 
+/**
+ * Whether a 下架 system's address is the one it was last on line with:
+ * where a payout sent before may still be asked about.
+ */
+export function endpointKept(row: PointsSystemRow) {
+  return row.passed_endpoint_version === row.endpoint_version;
+}
+
 export async function readPointsSettings(env: ApiBindings) {
   const row = await env.DB.prepare(
     "SELECT enabled,version,updated_at FROM points_settings WHERE id='global'",
@@ -629,7 +637,11 @@ export async function retireSystem(
     .all<{ id: string; author_id: string }>();
   const [retired] = await env.DB.batch([
     env.DB.prepare(
+      // An address (or 最小单位) changed and not reviewed since is marked
+      // untried for good: what has no answer is not asked about there
+      // (endpointKept).
       `UPDATE points_systems SET status='retired',retired_at=?1,paused_by=?2,
+        endpoint_version=endpoint_version+(status IN ('draft','reviewing')),
         version=version+1,updated_at=?1 WHERE id=?3 AND status<>'retired'`,
     ).bind(now, admin ? "admin" : "owner", id),
     pointsEventIfChanged(env, {
