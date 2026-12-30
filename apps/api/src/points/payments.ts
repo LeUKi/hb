@@ -4,6 +4,8 @@
 // and 密钥无效 end the 红包 too and stop the rest of its payouts without a
 // call. Only a send that got no answer is tried again, at most three times
 // (1, 5, 30 minutes), each time asking first whether the order is there.
+// Many at once (a 红包 settled as it ended, a draw) are woken together, at
+// the issuer's calls a second (wakePointsPayments).
 import {
   PAYMENT_RESEND_WINDOW_MS,
   type PaymentView,
@@ -169,6 +171,54 @@ export async function wakePointsPayment(
   );
 }
 
+/** Messages one sendBatch takes (Queues). */
+const QUEUE_BATCH = 100;
+
+/**
+ * Ask the queue to run many payouts, each system's at its calls a second:
+ * so many now, as many more a second on, and so on, not all at once. The cap
+ * (runPointsPayment) still turns some back for a few seconds, as it counts a
+ * call from its answer. Each one's time is written down first
+ * (next_run_at), so the 5-minute sweep leaves alone what is on its way and
+ * sends again what its time passed by; one asked for twice runs once, at
+ * the time given last. Those no longer waiting, or waiting for a later try,
+ * are left as they are.
+ */
+export async function wakePointsPayments(env: ApiBindings, ids: string[]) {
+  if (ids.length === 0) return;
+  const now = Date.now();
+  // CROSS JOIN keeps the order: each asked looked up by its id. Left to
+  // choose, SQLite walks every payout waiting on the site and the whole list
+  // for each.
+  const timed = await env.DB.prepare(
+    `UPDATE points_payments SET next_run_at=?1+1000*due.wait
+     FROM (SELECT p.id AS id,
+         (ROW_NUMBER() OVER (PARTITION BY p.system_id ORDER BY p.next_run_at,p.id)-1)/s.rate AS wait
+       FROM json_each(?2) asked CROSS JOIN points_payments p ON p.id=asked.value
+         JOIN points_systems s ON s.id=p.system_id
+       WHERE p.status='pending' AND (p.next_run_at IS NULL OR p.next_run_at<=?1)) AS due
+     WHERE points_payments.id=due.id
+     RETURNING id,next_run_at`,
+  )
+    .bind(now, JSON.stringify(ids))
+    .all<{ id: string; next_run_at: number }>();
+  const waiting = timed.results.sort((a, b) => a.next_run_at - b.next_run_at);
+  for (let from = 0; from < waiting.length; from += QUEUE_BATCH)
+    try {
+      await env.PAYMENT_QUEUE.sendBatch(
+        waiting.slice(from, from + QUEUE_BATCH).map(({ id, next_run_at }) => ({
+          body: { type: "points.run", id },
+          ...(next_run_at > now
+            ? { delaySeconds: Math.ceil((next_run_at - now) / 1000) }
+            : {}),
+        })),
+      );
+    } catch {
+      // The sweep finds them once their time has passed.
+      console.error("points_wake_failed", { from });
+    }
+}
+
 /** Tell the 红包's page: its claimant's and author's parts, and whether it ended. */
 async function tellPage(
   env: ApiBindings,
@@ -231,38 +281,57 @@ type Outcome =
   | { status: "final"; delayMs: number }
   | { status: "later"; delayMs: number };
 
+/** Over the cap, the longest a payout stays away before it asks again. */
+const BUSY_SPREAD_SECONDS = 20;
+
 /** Run one payout: due, leased, one send (a query first after a miss). */
 export async function runPointsPayment(env: ApiBindings, id: string) {
   const now = Date.now();
-  // The issuer's own cap on calls a second (§6, rate): over it, this
-  // payout waits a second or two, untouched (no lease, no try counted, no
-  // word to the page). Counted from the calls kept, so roughly: two runs
-  // at the same moment may both go.
-  const busy = await env.DB.prepare(
-    `SELECT ps.rate AS rate,
-      (SELECT COUNT(*) FROM points_calls c WHERE c.system_id=ps.id AND c.at>?2) AS recent
-     FROM points_payments p JOIN points_systems ps ON ps.id=p.system_id
-     WHERE p.id=?1 AND p.status='pending' AND (p.next_run_at IS NULL OR p.next_run_at<=?3)`,
-  )
-    .bind(id, now - 1000, now)
-    .first<{ rate: number; recent: number }>();
-  if (busy && busy.recent >= busy.rate) {
-    await wakePointsPayment(env, id, 1 + Math.floor(Math.random() * 2)).catch(
-      () => {
-        // The sweep finds it when it is due.
-      },
-    );
-    return "later" as const;
-  }
   const token = crypto.randomUUID();
+  // The issuer's own cap on calls a second (§6, rate), asked in the lease's
+  // own write: writes go one after another, so of ten run at the same moment
+  // only as many go as it lets. A call is written down once answered, so
+  // those begun this second and not answered yet count too. A payout is let
+  // through once, and one tried again asks first and then sends: two calls.
   const leased = await env.DB.prepare(
     `UPDATE points_payments SET status='sending',lease_token=?1,lease_until=?2,
       attempts=attempts+1,updated_at=?3
-     WHERE id=?4 AND status='pending' AND (next_run_at IS NULL OR next_run_at<=?3)`,
+     WHERE id=?4 AND status='pending' AND (next_run_at IS NULL OR next_run_at<=?3)
+       AND (SELECT COUNT(*) FROM points_calls c
+           WHERE c.system_id=points_payments.system_id AND c.at>?3-1000)
+         +(SELECT COUNT(*) FROM points_payments s
+           WHERE s.system_id=points_payments.system_id AND s.status='sending' AND s.updated_at>?3-1000)
+         <(SELECT rate FROM points_systems ps WHERE ps.id=points_payments.system_id)`,
   )
     .bind(token, now + 60_000, now, id)
     .run();
-  if (!leased.meta.changes) return "skipped" as const;
+  if (!leased.meta.changes) {
+    // Over the cap, still waiting: again in a second or two, or, with many
+    // waiting, somewhere in the time they take up to 20 seconds, so they do
+    // not all come back together. Untouched: no lease, no try counted, no
+    // word to the page.
+    const busy = await env.DB.prepare(
+      `SELECT ps.rate AS rate,(SELECT COUNT(*) FROM points_payments w
+         WHERE w.system_id=p.system_id AND w.status='pending') AS waiting
+       FROM points_payments p JOIN points_systems ps ON ps.id=p.system_id
+       WHERE p.id=?1 AND p.status='pending' AND (p.next_run_at IS NULL OR p.next_run_at<=?2)`,
+    )
+      .bind(id, now)
+      .first<{ rate: number; waiting: number }>();
+    if (!busy) return "skipped" as const;
+    const spread = Math.min(
+      BUSY_SPREAD_SECONDS,
+      Math.max(2, Math.ceil(busy.waiting / busy.rate)),
+    );
+    await wakePointsPayment(
+      env,
+      id,
+      1 + Math.floor(Math.random() * spread),
+    ).catch(() => {
+      // The sweep finds it when it is due.
+    });
+    return "later" as const;
+  }
   const row = await env.DB.prepare("SELECT * FROM points_payments WHERE id=?")
     .bind(id)
     .first<PointsPaymentRow>();
@@ -488,6 +557,9 @@ async function finish(
   );
 }
 
+/** Payouts a sweep wakes, of every system. */
+const SWEEP_LIMIT = 500;
+
 /**
  * The 5-minute sweep (§13): payouts due whose message was lost, leases
  * that outlived a run (no answer is known: ask first), and 找不到收款人
@@ -549,25 +621,34 @@ export async function sweepPointsPayments(env: ApiBindings) {
   }
   const due = await env.DB.prepare(
     `SELECT id FROM points_payments WHERE status='pending' AND next_run_at<=?
-      ORDER BY next_run_at LIMIT 50`,
+      ORDER BY next_run_at LIMIT ${SWEEP_LIMIT}`,
   )
     .bind(now)
     .all<{ id: string }>();
-  for (const item of due.results)
-    await wakePointsPayment(env, item.id).catch(() => {});
+  await wakePointsPayments(
+    env,
+    due.results.map((item) => item.id),
+  ).catch(() => {
+    console.error("points_sweep_wake_failed");
+  });
   return due.results.length;
 }
 
-/** The payouts of a 红包 waiting now: after a draw, its winners'. */
+/**
+ * The payouts of a 红包 waiting now, all of them: its winners' after a draw,
+ * everyone's once it has settled as it ended (judge/ledger.ts settleEnded).
+ */
 export async function wakeActivityPoints(env: ApiBindings, activityId: string) {
   const due = await env.DB.prepare(
     `SELECT id FROM points_payments WHERE activity_id=? AND status='pending'
-      AND (next_run_at IS NULL OR next_run_at<=?) LIMIT 1000`,
+      AND (next_run_at IS NULL OR next_run_at<=?)`,
   )
     .bind(activityId, Date.now())
     .all<{ id: string }>();
-  for (const item of due.results)
-    await wakePointsPayment(env, item.id).catch(() => {});
+  await wakePointsPayments(
+    env,
+    due.results.map((item) => item.id),
+  );
 }
 
 /** 重新发送 (§9): once, within five minutes of 找不到收款人. */

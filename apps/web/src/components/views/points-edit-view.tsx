@@ -394,7 +394,7 @@ function Editor({
                 <Field
                   label="每秒最多调用"
                   htmlFor="pt-rate"
-                  hint={`红包站每秒最多调你的接口这么多次（1 到 ${POINTS_LIMITS.rateMax}），多出来的发放等一两秒再发。随时可以改`}
+                  hint={`红包站每秒最多调你的接口这么多次（1 到 ${POINTS_LIMITS.rateMax}），多出来的发放排队再发。随时可以改`}
                   error={
                     config.rate < 1 || config.rate > POINTS_LIMITS.rateMax
                       ? `填 1 到 ${POINTS_LIMITS.rateMax}`

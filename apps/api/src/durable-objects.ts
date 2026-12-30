@@ -143,7 +143,11 @@ import { noticeJudgePaused, noticePayoutStuck } from "./notices/events";
 import { JudgeNoticesError } from "./notices/judge";
 import { linePlaces } from "./payments/line";
 import { flushPaymentOutbox, runMerchantCycle } from "./payments/scheduler";
-import { isPointsPaymentId, wakePointsPayment } from "./points/payments";
+import {
+  isPointsPaymentId,
+  wakePointsPayment,
+  wakePointsPayments,
+} from "./points/payments";
 import {
   AttemptCooldownError,
   readAttemptCooldown,
@@ -1644,7 +1648,8 @@ export class ActivityDO extends DurableObject<ApiBindings> {
   /**
    * 代码判定: its code failed five times running, claims wait; a 联网 红包's
    * judgment goes out through the gateway; protocol 5: the others it moved
-   * read their part again, and a 到点执行 is everyone's to see.
+   * read their part again, those it settled in 三方积分 are paid, and a
+   * 到点执行 is everyone's to see.
    */
   private claimHooks(id: string): JudgeHooks {
     return {
@@ -1657,6 +1662,13 @@ export class ActivityDO extends DurableObject<ApiBindings> {
         this.ctx.waitUntil(this.settleOn(id));
       },
       moved: (userIds) => this.tellMine(userIds),
+      paid: (paymentIds) =>
+        this.ctx.waitUntil(
+          wakePointsPayments(this.env, paymentIds).catch(() => {
+            // The 5-minute sweep sends them when the wake fails.
+            console.error("points_settle_wake_failed", { activityId: id });
+          }),
+        ),
       woke: () => this.announce(id),
       network: {
         start: () => {

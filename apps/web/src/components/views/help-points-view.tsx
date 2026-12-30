@@ -312,7 +312,7 @@ export function HelpPointsView() {
             {POINTS_LIMITS.breakerPauseMs / 60_000}{" "}
             分钟，期间来领的先拦下。红包站每秒最多调你的接口多少次，在设置页的“每秒最多调用”里设（默认{" "}
             {POINTS_LIMITS.rateDefault}，最多 {POINTS_LIMITS.rateMax}
-            ），多出来的发放等一两秒再发。
+            ），多出来的发放排队再发。
           </p>
           <p>
             开放红包时查一次余额：要够这个红包的总额，加上同一把密钥下其他开放中红包尚未发放的部分。领取时直接从红包作者的账户扣，没有预扣，也没有要退的。

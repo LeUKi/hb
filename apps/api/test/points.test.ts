@@ -7,6 +7,7 @@ import {
 } from "@hb/contracts";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { claimActivity } from "../src/activities/claim-service";
+import { refreshTimedDraw } from "../src/activities/draw-service";
 import { liveWaiting } from "../src/activities/live";
 import { payoutSummary } from "../src/activities/payout-summary";
 import { activityProofData } from "../src/activities/random-proof";
@@ -27,6 +28,7 @@ import { cancelMembership } from "../src/balance/invites";
 import { createDb } from "../src/db/client";
 import { sessions, users } from "../src/db/schema";
 import type { ApiBindings } from "../src/env";
+import { settleEnded } from "../src/judge/ledger";
 import { judgeRecords } from "../src/judge/records";
 import {
   adminOverview,
@@ -44,6 +46,8 @@ import {
   resendPointsPayment,
   runPointsPayment,
   sweepPointsPayments,
+  wakeActivityPoints,
+  wakePointsPayments,
 } from "../src/points/payments";
 import {
   attentionPayouts,
@@ -89,9 +93,13 @@ const origin = "https://hb.example.com";
 const bindings: ApiBindings = { ...env, APP_ORIGIN: origin };
 type Actor = { id: string; externalId: string; username: string };
 
+/** One after another, past code-fixtures.ts's: of so many drawn at random, two
+ * come out the same now and then. */
+let nextExternalId = 2_000_000;
+
 async function actor(): Promise<Actor> {
   const id = crypto.randomUUID();
-  const externalId = String(800_000 + Math.floor(Math.random() * 1_000_000));
+  const externalId = String(nextExternalId++);
   const username = `p_${id.slice(0, 8)}`;
   const now = new Date();
   const db = createDb(env.DB);
@@ -196,18 +204,21 @@ let owner: Actor;
 let admin: Actor;
 let sender: Actor;
 let systemId: string;
-const realFetch = globalThis.fetch;
+/** test/setup.ts's: only the stand-in drand node answers. */
+let guardedFetch: typeof fetch;
 
 beforeEach(async () => {
   issuer = new Issuer();
+  guardedFetch = globalThis.fetch;
   globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
     const url = new Request(input, init).url;
     if (url.startsWith("https://stars.test/")) return issuer.fetch(input, init);
-    return realFetch(input, init);
+    return guardedFetch(input, init);
   }) as typeof fetch;
-  vi.spyOn(env.PAYMENT_QUEUE, "send").mockResolvedValue({
-    metadata: { metrics: { backlogCount: 0, backlogBytes: 0 } },
-  } as never);
+  for (const method of ["send", "sendBatch"] as const)
+    vi.spyOn(env.PAYMENT_QUEUE, method).mockResolvedValue({
+      metadata: { metrics: { backlogCount: 0, backlogBytes: 0 } },
+    } as never);
   owner = await actor();
   admin = await actor();
   sender = await actor();
@@ -222,8 +233,15 @@ beforeEach(async () => {
   await env.DB.prepare(
     "UPDATE points_systems SET status='retired' WHERE status<>'retired'",
   ).run();
+  systemId = await systemNamed("星星");
+  issuer.open(owner.externalId, owner.username, 1_000_00, "owner-test-key");
+  issuer.open(sender.externalId, sender.username, 100_00, "sender-key");
+});
+
+/** One of the owner's, answered by the stand-in; its id. */
+async function systemNamed(name: string) {
   const system = await createSystem(bindings, owner.id, {
-    name: "星星",
+    name,
     unit: "星星",
     step: 100,
     issuerName: "星星小站",
@@ -237,13 +255,11 @@ beforeEach(async () => {
     keyInvalid: "",
     rate: 100,
   });
-  systemId = system.id;
-  issuer.open(owner.externalId, owner.username, 1_000_00, "owner-test-key");
-  issuer.open(sender.externalId, sender.username, 100_00, "sender-key");
-});
+  return system.id;
+}
 
 afterEach(() => {
-  globalThis.fetch = realFetch;
+  globalThis.fetch = guardedFetch;
   vi.restoreAllMocks();
 });
 
@@ -308,6 +324,11 @@ async function payout(claimId: string) {
     }>();
 }
 
+const payoutById = (id: string) =>
+  env.DB.prepare("SELECT status,next_run_at FROM points_payments WHERE id=?")
+    .bind(id)
+    .first<{ status: string; next_run_at: number | null }>();
+
 /** Run a payout as if its time had come. */
 async function run(id: string) {
   await env.DB.prepare("UPDATE points_payments SET next_run_at=? WHERE id=?")
@@ -315,6 +336,67 @@ async function run(id: string) {
     .run();
   return runPointsPayment(bindings, id);
 }
+
+/** The payouts woken together so far, each with its delay, a call at a time. */
+function wakes() {
+  return vi.mocked(env.PAYMENT_QUEUE.sendBatch).mock.calls.map(([messages]) =>
+    [...messages].map(({ body, delaySeconds }) => ({
+      id: (body as { id: string }).id,
+      delay: delaySeconds ?? 0,
+    })),
+  );
+}
+const woken = () => wakes().flat();
+
+/** Ends a 红包 as its deadline does, before anything is done about it. */
+const over = (activityId: string) =>
+  env.DB.prepare(
+    "UPDATE activities SET ended_at=?1,end_reason='expired',version=version+1 WHERE id=?2",
+  )
+    .bind(Date.now(), activityId)
+    .run();
+
+const setPayout = (
+  id: string,
+  change: Record<string, string | number | null>,
+) =>
+  env.DB.prepare(
+    `UPDATE points_payments SET ${Object.keys(change)
+      .map((key) => `${key}=?`)
+      .join(",")} WHERE id=?`,
+  )
+    .bind(...Object.values(change), id)
+    .run();
+
+/** The statements prepared while it runs. */
+async function preparing(work: () => Promise<unknown>) {
+  const prepare = env.DB.prepare.bind(env.DB);
+  const asked: string[] = [];
+  vi.spyOn(env.DB, "prepare").mockImplementation((sql) => {
+    asked.push(sql);
+    return prepare(sql);
+  });
+  await work();
+  vi.mocked(env.DB.prepare).mockRestore();
+  return asked;
+}
+
+const planOf = async (sql: string | undefined, ...values: unknown[]) =>
+  (
+    await env.DB.prepare(`EXPLAIN QUERY PLAN ${sql}`)
+      .bind(...values)
+      .all<{ detail: string }>()
+  ).results.map(({ detail }) => detail);
+
+const TIMED = {
+  mode: "timed_draw",
+  algorithm: "double_mean_v1",
+  totalAmount: "50",
+  count: 5,
+  participantLimit: null,
+  countdownSeconds: 86_400,
+  distributeFullPool: true,
+} as const;
 
 describe("接入自检 (§4)", () => {
   it("passes an issuer keeping to the protocol, spending one 最小单位", async () => {
@@ -686,12 +768,9 @@ describe("三方积分红包", () => {
       reason: "unknown",
     });
     // Not sent again: no run takes it, the sweep wakes it no more.
-    const send = vi.mocked(env.PAYMENT_QUEUE.send);
-    send.mockClear();
+    vi.mocked(env.PAYMENT_QUEUE.sendBatch).mockClear();
     await sweepPointsPayments(bindings);
-    expect(
-      send.mock.calls.filter(([body]) => (body as { id?: string }).id === id),
-    ).toEqual([]);
+    expect(woken().filter((one) => one.id === id)).toEqual([]);
     expect(await runPointsPayment(bindings, id)).toBe("skipped");
     expect(issuer.calls.length).toBe(calls);
     expect(issuer.accounts.get(a.externalId)?.available).toBe(0);
@@ -1803,12 +1882,200 @@ describe("站长端：操作记录和发放质量 (§17)", () => {
   });
 });
 
+describe("一次叫醒很多笔 (§12, 2026-12-30)", () => {
+  /** A 红包 claimed by so many, none sent. */
+  async function claimed(count: number) {
+    const hongbao = await opened({
+      mode: "fixed",
+      totalAmount: String(count),
+      count,
+    });
+    const ids: string[] = [];
+    for (let i = 0; i < count; i += 1) {
+      const person = await actor();
+      issuer.open(person.externalId, person.username, 0);
+      ids.push((await claim(hongbao.id, person)).claim.payment?.id ?? "");
+    }
+    return { hongbao, ids };
+  }
+  const setRate = (rate: number) =>
+    env.DB.prepare("UPDATE points_systems SET rate=? WHERE id=?")
+      .bind(rate, systemId)
+      .run();
+  const forgetCalls = () =>
+    env.DB.prepare("UPDATE points_calls SET at=at-2000 WHERE system_id=?")
+      .bind(systemId)
+      .run();
+  const transfers = () =>
+    issuer.calls.filter((path) => path === "transfer").length;
+
+  it("spaces them at the issuer's calls a second, and the sweep leaves them alone until their time", async () => {
+    await online();
+    await setRate(3);
+    const { hongbao, ids } = await claimed(8);
+    const before = Date.now();
+    await wakeActivityPoints(bindings, hongbao.id);
+    expect(woken().map((one) => one.delay)).toEqual([0, 0, 0, 1, 1, 1, 2, 2]);
+    expect(new Set(woken().map((one) => one.id))).toEqual(new Set(ids));
+    for (const { id, delay } of woken())
+      expect((await payoutById(id))?.next_run_at ?? 0).toBeGreaterThanOrEqual(
+        before + delay * 1000,
+      );
+    // Not before its time, by a message of an earlier wake.
+    const late = woken().at(-1)?.id ?? "";
+    expect(await runPointsPayment(bindings, late)).toBe("skipped");
+    // The three whose time is now were sent for: the sweep may again, not
+    // the other five.
+    const swept = async () => {
+      vi.mocked(env.PAYMENT_QUEUE.sendBatch).mockClear();
+      await sweepPointsPayments(bindings);
+      return woken().filter((one) => ids.includes(one.id)).length;
+    };
+    expect(await swept()).toBe(3);
+    // Their messages lost, it sends them once their time has passed.
+    await env.DB.prepare(
+      "UPDATE points_payments SET next_run_at=next_run_at-5000 WHERE activity_id=?",
+    )
+      .bind(hongbao.id)
+      .run();
+    expect(await swept()).toBe(8);
+  });
+
+  it("wakes only what waits now: not one done, being sent, or waiting for a later try", async () => {
+    await online();
+    const { ids } = await claimed(5);
+    const [done, sending, later, held, now] = ids as [
+      string,
+      string,
+      string,
+      string,
+      string,
+    ];
+    expect(await run(done)).toBe("confirmed");
+    await setPayout(sending, { status: "sending" });
+    const at = Date.now() + 60_000;
+    await setPayout(later, { next_run_at: at, misses: 1, query_first: 1 });
+    await setPayout(held, { status: "held", next_run_at: null });
+    await wakePointsPayments(bindings, [...ids, "pp_nobody"]);
+    expect(woken()).toEqual([{ id: now, delay: 0 }]);
+    expect((await payoutById(later))?.next_run_at).toBe(at);
+    vi.mocked(env.PAYMENT_QUEUE.sendBatch).mockClear();
+    await wakePointsPayments(bindings, []);
+    expect(wakes()).toEqual([]);
+  });
+
+  it("spaces each system's by its own", async () => {
+    await online();
+    await setRate(1);
+    const stars = await claimed(2);
+    systemId = await systemNamed("金币");
+    await online();
+    await setRate(1);
+    const coins = await claimed(2);
+    vi.mocked(env.PAYMENT_QUEUE.sendBatch).mockClear();
+    await wakePointsPayments(bindings, [...stars.ids, ...coins.ids]);
+    for (const { ids } of [stars, coins])
+      expect(
+        woken()
+          .filter((one) => ids.includes(one.id))
+          .map((one) => one.delay),
+      ).toEqual([0, 1]);
+  });
+
+  it("looks each up by its id, not among all that wait on the site", async () => {
+    await online();
+    const { ids } = await claimed(2);
+    const [sql] = await preparing(() => wakePointsPayments(bindings, ids));
+    const plan = await planOf(sql, Date.now(), JSON.stringify(ids));
+    expect(plan.filter((step) => /^SEARCH p /.test(step))).toEqual([
+      expect.stringContaining("(id=?)"),
+    ]);
+    expect(
+      plan.filter((step) => /^SCAN (p|points_payments)\b/.test(step)),
+    ).toEqual([]);
+  });
+
+  it("lets only its calls a second through when many run at one moment", async () => {
+    await online();
+    await setRate(3);
+    const { ids } = await claimed(10);
+    await forgetCalls();
+    const sent = transfers();
+    const answers = await Promise.all(
+      ids.map((id) => runPointsPayment(bindings, id)),
+    );
+    expect(answers.filter((answer) => answer === "confirmed")).toHaveLength(3);
+    expect(answers.filter((answer) => answer === "later")).toHaveLength(7);
+    expect(transfers() - sent).toBe(3);
+    // The seven wait as they were.
+    const rows = await env.DB.prepare(
+      `SELECT status,attempts,COUNT(*) AS n FROM points_payments
+        WHERE id IN (SELECT value FROM json_each(?)) GROUP BY status,attempts`,
+    )
+      .bind(JSON.stringify(ids))
+      .all();
+    expect(rows.results).toEqual([
+      { status: "confirmed", attempts: 1, n: 3 },
+      { status: "pending", attempts: 0, n: 7 },
+    ]);
+  });
+
+  it("spreads those over the cap by how many wait, 20 seconds at most", async () => {
+    await online();
+    await setRate(1);
+    const { ids } = await claimed(30);
+    const send = vi.mocked(env.PAYMENT_QUEUE.send);
+    const delays = async (random: number) => {
+      vi.spyOn(Math, "random").mockReturnValue(random);
+      send.mockClear();
+      expect(await runPointsPayment(bindings, ids[0] ?? "")).toBe("later");
+      vi.mocked(Math.random).mockRestore();
+      return send.mock.calls.map(([, options]) => options?.delaySeconds);
+    };
+    // The self-test's and the key's calls, this second.
+    await env.DB.prepare("UPDATE points_calls SET at=?1 WHERE system_id=?2")
+      .bind(Date.now() + 5000, systemId)
+      .run();
+    expect(await delays(0)).toEqual([1]);
+    expect(await delays(0.999)).toEqual([20]);
+    // Few waiting: a second or two, as ever.
+    await env.DB.prepare(
+      "UPDATE points_payments SET status='unknown' WHERE system_id=?1 AND id<>?2",
+    )
+      .bind(systemId, ids[0])
+      .run();
+    expect(await delays(0.999)).toEqual([2]);
+  }, 60_000);
+
+  it("wakes a draw's winners together", async () => {
+    await online();
+    await setRate(2);
+    // Full, it closes by itself.
+    const draw = await opened({ ...TIMED, participantLimit: 5 });
+    for (let i = 0; i < 5; i += 1) {
+      const person = await actor();
+      issuer.open(person.externalId, person.username, 0);
+      await claim(draw.id, person);
+    }
+    vi.mocked(env.PAYMENT_QUEUE.sendBatch).mockClear();
+    await refreshTimedDraw(bindings, draw.id);
+    expect(
+      await env.DB.prepare("SELECT draw_state FROM activities WHERE id=?")
+        .bind(draw.id)
+        .first("draw_state"),
+    ).toBe("completed");
+    expect(woken().map((one) => one.delay)).toEqual([0, 0, 1, 1, 2]);
+  });
+});
+
 describe("代码判定的三方积分红包 (§10)", () => {
   const GAME = `export const meta = { name: "星星游戏", points: true };
 export function judge(s, tools) {
   const [verb, arg] = s.input.split(" ");
   if (verb === "add") return { add: Number(arg) };
   if (verb === "cash") return { settle: true };
+  if (verb === "both") return { settle: true, others: [{ id: Number(arg), settle: true }] };
+  if (verb === "some") return { add: 1, others: arg.split(",").map((id, index) => (index % 2 ? { id: Number(id), settle: true } : { id: Number(id), add: 1 })) };
   if (verb === "show")
     return { message: [s.hongbao.total, s.hongbao.unclaimed, s.hongbao.step, s.hongbao.unit, s.player.pending, tools.money.format(s.player.pending)].join("/") };
   return {};
@@ -1834,6 +2101,223 @@ export function judge(s, tools) {
       pointsSystemId: systemId,
     };
   }
+
+  /** One of theirs opened, for `totalAmount`. */
+  async function openedGame(from: { id: string }, totalAmount: string) {
+    const deployed = (
+      await check(from as never, GAME, TESTS, {
+        name: `游戏${crypto.randomUUID().slice(0, 6)}`,
+      })
+    ).body.check;
+    const activity = input(GAME, deployed.judge?.id ?? "");
+    if (activity.rewardType !== "ldc" || activity.money.mode !== "code")
+      throw new Error("Not a 代码判定红包");
+    const saved = await createActivity(bindings, from.id, {
+      requestId: crypto.randomUUID(),
+      activity: { ...activity, money: { ...activity.money, totalAmount } },
+    });
+    return openActivity(bindings, saved.id, from.id, saved.version);
+  }
+
+  /** So many people judged there, 1 星星 pending each; their user ids. */
+  async function crowd(activityId: string, count: number) {
+    const now = Date.now();
+    const first = 30_000_000 + Math.floor(Math.random() * 1_000_000_000);
+    const people = Array.from({ length: count }, (_, index) => ({
+      id: crypto.randomUUID(),
+      externalId: String(first + index),
+    }));
+    const list = JSON.stringify(people);
+    await env.DB.batch([
+      env.DB.prepare(`INSERT INTO users (id,external_id,username,display_name,trust_level,created_at,updated_at)
+        SELECT json_extract(value,'$.id'),json_extract(value,'$.externalId'),'c_'||json_extract(value,'$.externalId'),'P',2,?1,?1
+        FROM json_each(?2)`).bind(now, list),
+      env.DB.prepare(`INSERT INTO code_judge_people (activity_id,user_id,judged,claimed,first_at,last_at,pending_minor)
+        SELECT ?3,json_extract(value,'$.id'),1,0,?1+key,?1+key,100 FROM json_each(?2)`).bind(
+        now - 600_000,
+        list,
+        activityId,
+      ),
+    ]);
+    for (const { externalId } of people) issuer.open(externalId, "c", 0);
+    return people;
+  }
+  const payouts = async (activityId: string) =>
+    (
+      await env.DB.prepare(
+        `SELECT p.id AS id,p.status AS status FROM points_payments p WHERE p.activity_id=? ORDER BY p.next_run_at,p.id`,
+      )
+        .bind(activityId)
+        .all<{ id: string; status: string }>()
+    ).results;
+
+  it("wakes them once the last is settled, however many calls that takes, a hundred a message", async () => {
+    await online();
+    const sender = await codedSender();
+    issuer.open(sender.externalId, "coder", 300_00, "coder-key");
+    const game = await openedGame(sender, "230");
+    await crowd(game.id, 230);
+    await over(game.id);
+    vi.mocked(env.PAYMENT_QUEUE.sendBatch).mockClear();
+    expect(await settleEnded(bindings, game.id)).toBe(false);
+    expect(wakes()).toEqual([]);
+    expect(await settleEnded(bindings, game.id)).toBe(true);
+    expect(wakes().map((batch) => batch.length)).toEqual([100, 100, 30]);
+    expect(new Set(woken().map((one) => one.id)).size).toBe(230);
+    expect(woken().map((one) => one.delay)).toEqual(
+      Array.from({ length: 230 }, (_, index) => Math.floor(index / 100)),
+    );
+  }, 60_000);
+
+  it("settles all the same when the queue or the wake fails, and the sweep wakes those it left", async () => {
+    await online();
+    const sender = await codedSender();
+    issuer.open(sender.externalId, "coder", 300_00, "coder-key");
+    const game = await openedGame(sender, "120");
+    await crowd(game.id, 120);
+    await over(game.id);
+    const send = vi.mocked(env.PAYMENT_QUEUE.sendBatch);
+    send.mockClear();
+    send.mockRejectedValueOnce(new Error("queue"));
+    expect(await settleEnded(bindings, game.id)).toBe(true);
+    // The second hundred is asked for though the first was refused.
+    expect(wakes().map((batch) => batch.length)).toEqual([100, 20]);
+    await env.DB.prepare(
+      "UPDATE points_payments SET next_run_at=next_run_at-60000 WHERE activity_id=?",
+    )
+      .bind(game.id)
+      .run();
+    send.mockClear();
+    await sweepPointsPayments(bindings);
+    const written = new Set((await payouts(game.id)).map((one) => one.id));
+    expect(woken().filter((one) => written.has(one.id))).toHaveLength(120);
+
+    const other = await openedGame(sender, "5");
+    await crowd(other.id, 5);
+    await over(other.id);
+    const prepare = env.DB.prepare.bind(env.DB);
+    vi.spyOn(env.DB, "prepare").mockImplementation((sql) => {
+      if (sql.startsWith("UPDATE points_payments SET next_run_at"))
+        throw new Error("D1 busy");
+      return prepare(sql);
+    });
+    expect(await settleEnded(bindings, other.id)).toBe(true);
+    vi.mocked(env.DB.prepare).mockRestore();
+    expect(await payouts(other.id)).toHaveLength(5);
+  }, 60_000);
+
+  /** Plays there, keeping what `paid` is told of. */
+  const player = (activityId: string, paid: string[][]) =>
+    async function play(user: { id: string }, text: string) {
+      const result = await claimActivity(
+        bindings,
+        activityId,
+        user.id,
+        {
+          submissionId: crypto.randomUUID(),
+          participationMode: "code",
+          input: text,
+        },
+        undefined,
+        false,
+        { paid: (ids) => paid.push(ids) },
+      );
+      await advanceAttemptCooldown(env.DB, user.id);
+      return result as { settled?: { claim: ClaimDetail } };
+    };
+
+  it("has those of a judgment's others it settled paid, the one judged and the rest not settled", async () => {
+    await online();
+    const sender = await codedSender();
+    const game = await openedGame(sender, "50");
+    const paid: string[][] = [];
+    const play = player(game.id, paid);
+    const judged = await codeActor();
+    const others = [];
+    for (let i = 0; i < 4; i += 1) others.push(await codeActor());
+    for (const one of [judged, ...others]) await play(one, "add 2");
+    await play(judged, `some ${others.map((one) => one.externalId).join(",")}`);
+    const settled = await env.DB.prepare(
+      `SELECT p.id AS id,p.recipient_user_id AS user FROM points_payments p WHERE p.activity_id=?`,
+    )
+      .bind(game.id)
+      .all<{ id: string; user: string }>();
+    expect(new Set(settled.results.map((one) => one.user))).toEqual(
+      new Set([others[1]?.id, others[3]?.id]),
+    );
+    expect(paid.map((ids) => new Set(ids))).toEqual([
+      new Set(settled.results.map((one) => one.id)),
+    ]);
+  });
+
+  it("wakes both by way of the 红包's own object: the one judged and the one settled with them", async () => {
+    await online();
+    const sender = await codedSender();
+    const game = await openedGame(sender, "10");
+    const [first, second] = [await codeActor(), await codeActor()];
+    const say = async (who: typeof first, text: string) => {
+      const reply = await app.request(
+        `${origin}/api/activities/${game.id}/claim`,
+        {
+          method: "POST",
+          headers: {
+            Cookie: who.cookie,
+            Origin: origin,
+            "Content-Type": "application/json",
+            "X-CSRF-Token": who.csrf,
+          },
+          body: JSON.stringify({
+            submissionId: crypto.randomUUID(),
+            participationMode: "code",
+            input: text,
+          }),
+        },
+        bindings,
+      );
+      expect(reply.status).toBe(200);
+      await advanceAttemptCooldown(env.DB, who.id);
+    };
+    await say(first, "add 3");
+    await say(second, "add 2");
+    const { send, sendBatch } = env.PAYMENT_QUEUE;
+    vi.mocked(send).mockClear();
+    vi.mocked(sendBatch).mockClear();
+    await say(second, `both ${first.externalId}`);
+    const written = (await payouts(game.id)).map((one) => one.id);
+    expect(written).toHaveLength(2);
+    // After the answer, on the object's own time.
+    await vi.waitFor(() =>
+      expect(
+        new Set([
+          ...vi
+            .mocked(send)
+            .mock.calls.map(([body]) => (body as { id: string }).id),
+          ...woken().map((one) => one.id),
+        ]),
+      ).toEqual(new Set(written)),
+    );
+  });
+
+  it("has a judgment's others it settled paid too, not only the one judged", async () => {
+    await online();
+    const sender = await codedSender();
+    const game = await openedGame(sender, "10");
+    const [first, second] = [await codeActor(), await codeActor()];
+    const paid: string[][] = [];
+    const play = player(game.id, paid);
+    await play(first, "add 3");
+    await play(second, "add 2");
+    expect(paid).toEqual([]);
+    // Their own alone: told with the answer, not here.
+    const own = await play(second, `both ${first.externalId}`);
+    const mine = own.settled?.claim.payment?.id;
+    expect(mine).toMatch(/^pp_/);
+    const others = (await payouts(game.id))
+      .map((one) => one.id)
+      .filter((id) => id !== mine);
+    expect(others).toHaveLength(1);
+    expect(paid).toEqual([others]);
+  });
 
   it("counts in 最小单位 for a judge that declares meta.points, and pays in 分", async () => {
     await online();

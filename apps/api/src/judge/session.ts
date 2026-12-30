@@ -42,6 +42,8 @@ export type JudgeHooks = {
   ended?: () => void;
   /** Protocol 5: the others a judgment moved (docs/multi-prize-design.md §4.3). */
   moved?: (userIds: string[]) => void;
+  /** Protocol 5: 三方积分 payouts of others a judgment settled, to wake. */
+  paid?: (paymentIds: string[]) => void;
   /** 到点执行 was written (docs/judge-wake-design.md §2): everyone's pages. */
   woke?: () => void;
   network?: {

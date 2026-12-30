@@ -646,6 +646,16 @@ export async function judgeBatch(
     }
   }
   if (told.size > 0) hooks.moved?.([...told]);
+  // Each one judged has their own payout with their answer (a claim's way);
+  // whoever else was settled on the way has theirs woken here.
+  const payouts = written.flatMap((judged) =>
+    judged.parts.settled.flatMap((person) =>
+      person.pointsId && person.userId !== judged.userId
+        ? [person.pointsId]
+        : [],
+    ),
+  );
+  if (payouts.length > 0) hooks.paid?.(payouts);
   await Promise.all(
     written.map(async (judged) => {
       // The one that ended it may have been settled by the end itself.

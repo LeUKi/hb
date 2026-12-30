@@ -32,6 +32,7 @@ import { type ActivityRow, findActivity } from "../activities/storage";
 import { refundStatement } from "../balance/hongbao";
 import type { ApiBindings } from "../env";
 import { flushPaymentOutbox } from "../payments/scheduler";
+import { pointsPaymentId, wakeActivityPoints } from "../points/payments";
 import { attemptWriteStatements } from "../runtime/attempt-cooldown";
 import {
   allowsRealClaim,
@@ -385,7 +386,8 @@ export function ledgerHongbao(
  * claim when it is not 0 — its share next in line, the way it reaches them
  * (🐟额 or a payment, shareStatements) — and their part marked settled at
  * `at`. `claimId` is the claim made, or null for 0; `paymentId`, the
- * 商户's payment made with it, if one was.
+ * 商户's payment made with it, and `pointsId`, the 三方积分 payout, if one
+ * was.
  */
 export async function settlementStatements(
   env: ApiBindings,
@@ -406,21 +408,28 @@ export async function settlementStatements(
     return {
       claimId: null,
       paymentId: null,
+      pointsId: null,
       statements: [settle(null)],
       merchantVersion: null,
     };
   const claimId = crypto.randomUUID();
   const inventoryId = crypto.randomUUID();
   const taskId = crypto.randomUUID();
+  const pointsId =
+    activity.funding === "points" && activity.authorId !== person.userId
+      ? pointsPaymentId()
+      : null;
   const way = await shareStatements(env, activity, {
     claimId,
     taskId,
     userId: person.userId,
     inventoryId,
     amountMinor: person.amount,
+    ...(pointsId ? { pointsPaymentId: pointsId } : {}),
   });
   return {
     claimId,
+    pointsId,
     paymentId:
       activity.funding === "merchant" && activity.authorId !== person.userId
         ? taskId
@@ -493,7 +502,7 @@ export async function settleEnded(env: ApiBindings, activityId: string) {
         .bind(activityId, SETTLE_PAGE)
         .all<{ userId: string; pending: number }>();
     if (page.results.length === 0) {
-      await env.DB.batch([
+      const [done] = await env.DB.batch([
         env.DB.prepare(`UPDATE activity_code SET settled_at = ${databaseNow}, updated_at = ${databaseNow}
           WHERE activity_id = ? AND settled_at IS NULL
             AND NOT EXISTS(SELECT 1 FROM code_judge_people WHERE activity_id = ? AND settled_at IS NULL)`).bind(
@@ -502,6 +511,13 @@ export async function settleEnded(env: ApiBindings, activityId: string) {
         ),
         refundStatement(env, activityId),
       ]);
+      // Everyone's 三方积分 payout is written: woken together, once, by
+      // whichever call marked it settled. The 5-minute sweep sends what a
+      // lost wake leaves.
+      if (activity.funding === "points" && (done?.meta.changes ?? 0) > 0)
+        await wakeActivityPoints(env, activityId).catch(() => {
+          console.error("activity_settle_wake_failed", { activityId });
+        });
       return true;
     }
     if (
@@ -523,8 +539,7 @@ export async function settleEnded(env: ApiBindings, activityId: string) {
     }
     await env.DB.batch(statements);
     // One of the page's wakes its 商户, which goes on to the rest itself,
-    // one at a time. 三方积分's go out with the 5-minute sweep, which also
-    // sends what a lost wake leaves.
+    // one at a time. 三方积分's are woken once everyone is settled (above).
     if (paymentId)
       await flushPaymentOutbox(env, paymentId).catch(() => {
         console.error("activity_settle_wake_failed", { activityId });
@@ -960,19 +975,22 @@ export async function ledgerJudgmentStatements(
       view: write.view,
       param: write.param,
     })),
-    /** Whoever it settled, with what, and the claim when it paid. */
-    settled: writes.flatMap((write, index) =>
-      write.settle
-        ? [
-            {
-              userId: write.userId,
-              amount: moved.moves[index]?.after ?? 0,
-              claimId:
-                settling[writes.slice(0, index).filter((w) => w.settle).length]
-                  ?.claimId ?? null,
-            },
-          ]
-        : [],
-    ),
+    /**
+     * Whoever it settled, with what, and the claim when it paid (its
+     * 三方积分 payout too, when that is how).
+     */
+    settled: writes.flatMap((write, index) => {
+      if (!write.settle) return [];
+      const settlement =
+        settling[writes.slice(0, index).filter((w) => w.settle).length];
+      return [
+        {
+          userId: write.userId,
+          amount: moved.moves[index]?.after ?? 0,
+          claimId: settlement?.claimId ?? null,
+          pointsId: settlement?.pointsId ?? null,
+        },
+      ];
+    }),
   };
 }
