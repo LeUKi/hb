@@ -57,7 +57,7 @@ export const pointsFaq: HelpChapter[] = [
               </li>
               <li>
                 <b className={label}>发放</b>（<Code>/transfer</Code>
-                ）：从这把密钥的账户转给领取者；同一个单号只能转一次。
+                ）：从这把密钥的账户转给领取者；同一个单号在你整个网站里只能转一次。
               </li>
               <li>
                 <b className={label}>查单</b>（<Code>/query</Code>

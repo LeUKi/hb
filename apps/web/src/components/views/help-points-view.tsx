@@ -98,10 +98,10 @@ const aiPrompt = (
 6. POST /balance，请求体 {}：回 { "result": "ok", "account": { "id": LINUX DO 数字 ID, "username" }, "available": "可用，整数分" }；密钥不对回 { "result": "key_invalid" }。
 7. POST /transfer，请求体 { "out_trade_no", "to": { "id", "username" }, "amount", "remark" }（out_trade_no 最多 ${POINTS_LIMITS.outTradeNoMax} 个字符，只有字母、数字、_、-；remark 最多 ${POINTS_LIMITS.remarkMax} 个字，是“红包站 · 红包标题”）：
    - 转好了回 { "result": "ok", "trade_no": 我的单号, "amount", "to": { "id" } }；
-   - 同一个 out_trade_no 再来：收款人和数量一样，回同一笔 ok，绝不再转；不一样回 conflict；
+   - 同一个 out_trade_no 再来：收款人和数量一样，回同一笔 ok，绝不再转；不一样回 conflict。单号在我整个网站里只能用一次，不按账户分开记，换一个账户拿同一个单号来也一样；
    - 其他结果：insufficient（余额不够）、no_recipient（收款人在我这边没有账户）、not_allowed（我的规则不允许）、key_invalid、bad_request、conflict。除了 ok，其他回复都必须保证没有建单、没有转。
    - 扣款、入账和记单号在一个事务里做，同一个单号不能被并发转两次。
-8. POST /query，请求体 { "out_trade_no" }：有这笔回 { "result": "ok", "trade_no", "amount", "to": { "id" } }，没有回 { "result": "not_found" }，密钥不对回 key_invalid。只查这把密钥的账户发出的单。
+8. POST /query，请求体 { "out_trade_no" }：有这笔回 { "result": "ok", "trade_no", "amount", "to": { "id" } }，没有回 { "result": "not_found" }，密钥不对回 key_invalid。只查这把密钥的账户发出的单；同一个账户换了新密钥，也要查得到旧密钥发出的。
 9. 写完以后在红包站的设置页跑“接口测试”（11 步，真实花掉 1 个最小单位），全部通过才能提交审核。
 10. 还要做：让用户在我的网站上生成、查看、收回给红包站用的密钥；告诉用户怎么拿到密钥（这段说明我会写进红包站的设置页）。
 
@@ -262,6 +262,12 @@ export function HelpPointsView() {
             ：没拿到回复时红包站会用原单号重发。扣款、入账和记单号放在一个事务里。
           </p>
           <p>
+            <strong className="font-medium text-ink">
+              单号在你的整个网站里只能用一次，不按账户分开记。
+            </strong>
+            换一把密钥、换一个账户拿同一个单号来，也按上面的办，不能再转一次。
+          </p>
+          <p>
             <Code>remark</Code> 是“红包站 · 红包标题”，最多{" "}
             {POINTS_LIMITS.remarkMax} 个字。
           </p>
@@ -280,7 +286,8 @@ export function HelpPointsView() {
         />
         <Panel className={text}>
           <p>
-            只查这把密钥的账户发出的单。密钥不对回 <Code>key_invalid</Code>。
+            只查这把密钥的账户发出的单；同一个账户换了新密钥，也要查得到旧密钥发出的。密钥不对回{" "}
+            <Code>key_invalid</Code>。
           </p>
         </Panel>
       </PageSection>

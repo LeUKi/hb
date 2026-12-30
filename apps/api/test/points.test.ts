@@ -140,10 +140,15 @@ class Issuer {
   down = false;
   keys = new Map<string, string>();
   accounts = new Map<string, { username: string; available: number }>();
-  orders = new Map<string, { tradeNo: string; amount: number; to: string }>();
+  orders = new Map<
+    string,
+    { from: string; tradeNo: string; amount: number; to: string }
+  >();
   calls: string[] = [];
   /** Done while a call is on its way, before it is answered. */
   meanwhile?: (path: string) => Promise<unknown>;
+  /** Its answers to a transfer get lost: made, and nobody is told. */
+  lost = false;
   /** Calls it takes in any one second; it answers the rest 429, done nothing. */
   limit = Number.POSITIVE_INFINITY;
   taken: number[] = [];
@@ -165,8 +170,9 @@ class Issuer {
       };
     const no = String(body.out_trade_no);
     if (path === "query") {
+      // Only what this key's account sent (§3).
       const order = this.orders.get(no);
-      return order
+      return order?.from === owner
         ? {
             result: "ok",
             trade_no: order.tradeNo,
@@ -195,7 +201,7 @@ class Issuer {
     account.available -= amount;
     recipient.available += amount;
     const tradeNo = `S${this.orders.size + 1}`;
-    this.orders.set(no, { tradeNo, amount, to });
+    this.orders.set(no, { from: owner, tradeNo, amount, to });
     return {
       result: "ok",
       trade_no: tradeNo,
@@ -221,7 +227,9 @@ class Issuer {
     );
     const body = (await request.json()) as Record<string, unknown>;
     await this.meanwhile?.(path);
-    return Response.json(this.answer(path, key, body));
+    const answer = this.answer(path, key, body);
+    if (this.lost && path === "transfer") throw new TypeError("answer lost");
+    return Response.json(answer);
   };
 }
 
@@ -2427,6 +2435,173 @@ describe("同一刻开放的两个 (§5, 2026-12-31)", () => {
     await open(mine);
     expect(asked()).toBe(3);
   });
+});
+
+describe("没拿到回复的一笔 (§5 §8, 2026-12-31)", () => {
+  /** A 红包 of 80, claimed by so many, 20 each, not all; none sent. */
+  async function claimed(count = 2) {
+    const hongbao = await opened({
+      mode: "fixed",
+      totalAmount: "80",
+      count: 4,
+    });
+    const people: { id: string; user: Actor }[] = [];
+    for (let i = 0; i < count; i += 1) {
+      const user = await actor();
+      issuer.open(user.externalId, user.username, 0);
+      const { claim: made } = await claim(hongbao.id, user);
+      people.push({ id: made.payment?.id ?? "", user });
+    }
+    const [first, second] = people as [
+      (typeof people)[number],
+      (typeof people)[number],
+    ];
+    return { hongbao, first, second };
+  }
+
+  /** Another account at the issuer, with a key of its own. */
+  const another = () => issuer.open("77", "other", 10_000, "other-key");
+  const account = async () =>
+    (await listMyKeys(bindings, sender.id))[0]?.key.accountUsername;
+
+  it.each([
+    [{ status: "sending" }, true],
+    [{ query_first: 1, misses: 1 }, true],
+    [{ query_first: 1, reason: "final_query" }, true],
+    [{ status: "unknown", reason: "network" }, true],
+    // Never sent, not sent, or known: whose account it was is all the same.
+    [{}, false],
+    [{ status: "held", reason: "no_recipient" }, false],
+    [{ status: "failed", reason: "not_allowed" }, false],
+    [{ status: "confirmed", trade_no: "S0" }, false],
+  ] as const)("keeps the key to its account: %o, %s", async (change, kept) => {
+    await online();
+    another();
+    const { first } = await claimed(1);
+    if (Object.keys(change).length) await setPayout(first.id, change);
+    const until =
+      "status" in change && change.status === "unknown"
+        ? "等站长核对完，才能换成别的账户的密钥。"
+        : "等有了结果，才能换成别的账户的密钥。";
+    const which = `你有 1 笔发放还不确定 stars.test 有没有收到，只有原来的账户 @${sender.username} 查得到`;
+    const swap = () => saveKey(bindings, sender.id, systemId, "other-key");
+    if (kept) {
+      await expect(swap()).rejects.toMatchObject({
+        status: 409,
+        code: "POINTS_KEY_ACCOUNT",
+        message: `${which}。${until}`,
+      });
+      expect(await account()).toBe(sender.username);
+      // Nor by way of taking it away first.
+      await removeKey(bindings, sender.id, systemId);
+      await expect(swap()).rejects.toMatchObject({
+        message: until.startsWith("等站长")
+          ? `${which}，而它的密钥已经删掉。等站长核对完，才能换成别的账户的密钥；填回 @${sender.username} 的密钥，站长就能再查一次。`
+          : `${which}，而它的密钥已经删掉。请先填一把 @${sender.username} 的密钥，${until}`,
+      });
+      expect(await account()).toBeUndefined();
+      // The same account's goes on, new or in place of the last.
+      for (const key of ["sender-key-2", "sender-key-3"]) {
+        issuer.keys.set(key, sender.externalId);
+        await saveKey(bindings, sender.id, systemId, key);
+      }
+      expect(await account()).toBe(sender.username);
+    } else {
+      await swap();
+      expect(await account()).toBe("other");
+    }
+  });
+
+  it("goes by the last account, not one before it", async () => {
+    await online();
+    another();
+    await removeKey(bindings, sender.id, systemId);
+    await saveKey(bindings, sender.id, systemId, "other-key");
+    // Both filled in at the same moment: still the later one.
+    await env.DB.prepare(
+      "UPDATE points_keys SET created_at=1 WHERE system_id=?",
+    )
+      .bind(systemId)
+      .run();
+    const { first } = await claimed(1);
+    await setPayout(first.id, { query_first: 1, misses: 1 });
+    await removeKey(bindings, sender.id, systemId);
+    await expect(
+      saveKey(bindings, sender.id, systemId, "sender-key"),
+    ).rejects.toMatchObject({ code: "POINTS_KEY_ACCOUNT" });
+    await saveKey(bindings, sender.id, systemId, "other-key");
+  });
+
+  it("says how many wait, and how many of them for the 站长", async () => {
+    await online();
+    another();
+    const { first, second } = await claimed(3);
+    await setPayout(first.id, { status: "unknown", reason: "network" });
+    await setPayout(second.id, { query_first: 1, misses: 1 });
+    await env.DB.prepare(
+      "UPDATE points_keys SET status='invalid' WHERE system_id=? AND author_id=?",
+    )
+      .bind(systemId, sender.id)
+      .run();
+    await expect(
+      saveKey(bindings, sender.id, systemId, "other-key"),
+    ).rejects.toMatchObject({
+      message: `你有 2 笔发放还不确定 stars.test 有没有收到，只有原来的账户 @${sender.username} 查得到，而它的密钥已经失效。请先填一把 @${sender.username} 的密钥，等都有了结果（其中 1 笔要站长核对），才能换成别的账户的密钥。`,
+    });
+  });
+
+  it("is not another sender's, nor another system's, to wait for", async () => {
+    await online();
+    another();
+    const { first } = await claimed(1);
+    await setPayout(first.id, { query_first: 1 });
+    const someone = await actor();
+    issuer.open(someone.externalId, someone.username, 0, "someone-key");
+    await saveKey(bindings, someone.id, systemId, "someone-key");
+    await saveKey(bindings, someone.id, systemId, "other-key");
+    systemId = await systemNamed("金币");
+    await online();
+    await saveKey(bindings, sender.id, systemId, "other-key");
+  });
+
+  it.each(["changed", "filled in again"])(
+    "asks in the write itself: a payout let through just before a key is %s",
+    async (how) => {
+      await online();
+      another();
+      const { hongbao, first } = await claimed(1);
+      await over(hongbao.id);
+      if (how !== "changed") await removeKey(bindings, sender.id, systemId);
+      const write =
+        how === "changed"
+          ? "UPDATE points_keys SET version"
+          : "INSERT INTO points_keys";
+      let runs = 0;
+      const DB = {
+        batch: (statements: D1PreparedStatement[]) => env.DB.batch(statements),
+        prepare: (sql: string) => {
+          const statement = env.DB.prepare(sql);
+          if (!sql.startsWith(write)) return statement;
+          return {
+            bind: (...values: unknown[]) => ({
+              run: async () => {
+                runs += 1;
+                await setPayout(first.id, { status: "sending" });
+                return statement.bind(...values).run();
+              },
+            }),
+          };
+        },
+      } as unknown as D1Database;
+      await expect(
+        saveKey({ ...bindings, DB }, sender.id, systemId, "other-key"),
+      ).rejects.toMatchObject({ code: "POINTS_KEY_ACCOUNT" });
+      expect(runs).toBe(1);
+      expect(await account()).toBe(
+        how === "changed" ? sender.username : undefined,
+      );
+    },
+  );
 });
 
 describe("一次叫醒很多笔 (§12, 2026-12-30)", () => {

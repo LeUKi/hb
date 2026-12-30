@@ -110,6 +110,79 @@ export async function listMyKeys(env: ApiBindings, userId: string) {
   }));
 }
 
+/**
+ * A sender's payouts of a system whose answer is not known: being sent, to
+ * be asked about, or 结果不明. Only the account that sent one finds it (§3
+ * 查单), so until they are settled the key stays that account's: asked with
+ * another's, the issuer has no such order, and it is sent a second time, or
+ * written down as 未发出 though it is paid.
+ */
+const unansweredSql = (system: string, author: string) =>
+  `FROM points_payments w WHERE w.system_id=${system} AND w.author_id=${author}
+    AND w.status IN ('pending','sending','unknown') AND (w.status<>'pending' OR w.query_first=1)`;
+
+/** Whose account sent them: the last key's, a removed one's too. */
+const lastKeySql = (columns: string, system: string, author: string) =>
+  `SELECT ${columns} FROM points_keys k WHERE k.system_id=${system} AND k.author_id=${author}
+    ORDER BY k.created_at DESC,k.rowid DESC LIMIT 1`;
+
+/** Why the write in saveKey did not take: another account's too early, or changed since. */
+async function keyNotSaved(
+  env: ApiBindings,
+  system: PointsSystemRow,
+  userId: string,
+  accountId: string,
+): Promise<never> {
+  const last = await env.DB.prepare(
+    lastKeySql(
+      `k.account_id,k.account_username,k.status,k.removed_at,
+        (SELECT COUNT(*) ${unansweredSql("?1", "?2")}) AS unanswered,
+        (SELECT COUNT(*) ${unansweredSql("?1", "?2")} AND w.status='unknown') AS unknown`,
+      "?1",
+      "?2",
+    ),
+  )
+    .bind(system.id, userId)
+    .first<
+      Pick<
+        PointsKeyRow,
+        "account_id" | "account_username" | "status" | "removed_at"
+      > & { unanswered: number; unknown: number }
+    >();
+  if (!last || last.account_id === accountId || last.unanswered === 0)
+    pointsError(409, "POINTS_KEY_CONFLICT", "密钥刚被改过，请刷新后重试");
+  const account = `@${last.account_username ?? "?"}`;
+  // With no key that works, waiting alone brings no answer; the 站长 may
+  // settle what is 结果不明 without one.
+  const gone =
+    last.removed_at !== null
+      ? "删掉"
+      : last.status === "invalid"
+        ? "失效"
+        : null;
+  const until =
+    last.unknown === 0
+      ? "等有了结果"
+      : last.unknown === last.unanswered
+        ? "等站长核对完"
+        : `等都有了结果（其中 ${last.unknown} 笔要站长核对）`;
+  return pointsError(
+    409,
+    "POINTS_KEY_ACCOUNT",
+    `你有 ${last.unanswered} 笔发放还不确定 ${system.host} 有没有收到，只有原来的账户 ${account} 查得到${
+      gone ? `，而它的密钥已经${gone}` : ""
+    }。${
+      gone && last.unknown < last.unanswered
+        ? `请先填一把 ${account} 的密钥，`
+        : ""
+    }${until}，才能换成别的账户的密钥${
+      gone && last.unknown === last.unanswered
+        ? `；填回 ${account} 的密钥，站长就能再查一次`
+        : ""
+    }。`,
+  );
+}
+
 function usable(system: PointsSystemRow) {
   if (system.status !== "online")
     pointsError(409, "POINTS_NOT_ONLINE", "这个积分现在没有上线");
@@ -149,10 +222,15 @@ export async function saveKey(
   const id = existing?.id ?? crypto.randomUUID();
   const version = (existing?.version ?? 0) + 1;
   const ciphertext = await encryptString(key, env, keyAad(id, version));
-  if (existing) {
-    const result = await env.DB.prepare(
+  // Another account's waits for the answers (unansweredSql): asked in the
+  // write itself, as a payout may be let through at any moment.
+  let saved: D1Result;
+  if (existing)
+    saved = await env.DB.prepare(
       `UPDATE points_keys SET version=?1,ciphertext=?2,account_id=?3,account_username=?4,
-        status='ok',checked_at=?5,updated_at=?5 WHERE id=?6 AND version=?7 AND removed_at IS NULL`,
+        status='ok',checked_at=?5,updated_at=?5 WHERE id=?6 AND version=?7 AND removed_at IS NULL
+        AND (account_id IS ?3
+          OR NOT EXISTS(SELECT 1 ${unansweredSql("points_keys.system_id", "points_keys.author_id")}))`,
     )
       .bind(
         version,
@@ -164,13 +242,13 @@ export async function saveKey(
         existing.version,
       )
       .run();
-    if (!result.meta.changes)
-      pointsError(409, "POINTS_KEY_CONFLICT", "密钥刚被改过，请刷新后重试");
-  } else {
-    await env.DB.prepare(
+  else
+    saved = await env.DB.prepare(
       `INSERT INTO points_keys (id,system_id,author_id,version,ciphertext,account_id,
         account_username,status,checked_at,created_at,updated_at)
-       VALUES (?1,?2,?3,?4,?5,?6,?7,'ok',?8,?8,?8)`,
+       SELECT ?1,?2,?3,?4,?5,?6,?7,'ok',?8,?8,?8
+       WHERE ?6 IS (${lastKeySql("k.account_id", "?2", "?3")})
+         OR NOT EXISTS(SELECT 1 ${unansweredSql("?2", "?3")})`,
     )
       .bind(
         id,
@@ -186,7 +264,8 @@ export async function saveKey(
       .catch(() =>
         pointsError(409, "POINTS_KEY_CONFLICT", "密钥刚被改过，请刷新后重试"),
       );
-  }
+  if (!saved.meta.changes)
+    await keyNotSaved(env, system, userId, answer.accountId);
   console.info(
     JSON.stringify({
       event: "points_key_saved",

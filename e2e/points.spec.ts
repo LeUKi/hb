@@ -240,6 +240,35 @@ test.describe("三方积分详情页", () => {
     await expect(page).toHaveURL(new RegExp(`/new\\?points=${idOf(1)}`));
   });
 
+  test("还有发放没拿到回复，换另一个账户的密钥：弹窗里写明为什么，填的还在", async ({
+    page,
+  }) => {
+    await mockDetail(page, system(1), key(), {
+      kind: "ok",
+      available: 1234_00,
+      committed: 0,
+      unsure: 0,
+      accountId: "9",
+      accountUsername: "viewer",
+      key: key(),
+    });
+    const why =
+      "你有 2 笔发放还不确定 stars.example.com 有没有收到，只有原来的账户 @viewer 查得到。等有了结果，才能换成别的账户的密钥。";
+    await page.route("**/api/me/points/*/key", (route) =>
+      route.fulfill({
+        status: 409,
+        json: { error: { code: "POINTS_KEY_ACCOUNT", message: why } },
+      }),
+    );
+    await openApp(page, `/points/${idOf(1)}`);
+    await page.getByRole("button", { name: "换密钥" }).click();
+    const dialog = page.getByRole("dialog");
+    await dialog.getByLabel("密钥").fill("another-account-key");
+    await dialog.getByRole("button", { name: "保存" }).click();
+    await expect(dialog).toContainText(`保存没有完成：${why}`);
+    await expect(dialog.getByLabel("密钥")).toHaveValue("another-account-key");
+  });
+
   test("没填密钥：先写怎么领到，再是填密钥，不问余额", async ({ page }) => {
     const asked = await mockDetail(page, system(1), null);
     await openApp(page, `/points/${idOf(1)}`);
