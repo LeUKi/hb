@@ -300,12 +300,18 @@ export async function publicJudge(
   // its sender filled in marked (docs/judge-address-design.md §7).
   const network =
     judge.network !== null ? (JSON.parse(judge.network) as string[]) : null;
+  const hooks = hooksOf(judge);
+  const backend = hooks?.backend ?? null;
   const filled = addressParams(declarations?.params ?? [])
     .map((item) => shown?.[item.key])
     .filter(
       (value): value is string =>
         typeof value === "string" && (network?.includes(value) ?? false),
     );
+  // The site that pushes to it (docs/judge-hooks-design.md §3), said as
+  // those are; from an 地址参数, it is its sender's too.
+  if (backend !== null && typeof declarations?.hooks?.backend === "object")
+    filled.push(backend);
   // Protocol 5: what the pool has left, and whether it is settling; and
   // when its wake() runs next (docs/judge-wake-design.md §2).
   const [left, nextRun] =
@@ -320,12 +326,12 @@ export async function publicJudge(
           settling: row.endedAt !== null && judge.settledAt === null,
         };
   const params = shownParams(declarations, judge, out);
-  const hooks = hooksOf(judge);
   return {
     protocol: judge.protocol,
     prompt: judge.prompt,
     fingerprint: judge.fingerprint,
     ...(network ? { network } : {}),
+    ...(backend !== null ? { backend } : {}),
     ...(filled.length > 0 ? { networkFilled: filled } : {}),
     seedCommitment: judge.seedCommitment,
     judged,

@@ -40,6 +40,34 @@ function scopeHint(scope: PublicClaimScope, verb: "领" | "报名") {
   return `只有 ${names} 能${verb}。`;
 }
 
+/**
+ * Each site a 代码判定红包 has to do with (联网): the addresses its code asks,
+ * and the one whose 事件 it takes (docs/judge-hooks-design.md §3), once when
+ * it asks that very site.
+ */
+export function onlineSites({
+  network = [],
+  backend,
+}: {
+  network?: string[];
+  backend?: string;
+}) {
+  const sites = network.map((address) => ({
+    address,
+    pushes: address === `${backend}/`,
+  }));
+  return backend === undefined || sites.some(({ pushes }) => pushes)
+    ? sites
+    : [...sites, { address: backend, pushes: true }];
+}
+
+function onlineHint(judge: { network?: string[]; backend?: string }) {
+  const site = judge.backend && new URL(judge.backend).hostname;
+  if (!judge.network)
+    return `判定器按 ${site} 推送到这个红包的结果判定，本站没法核对推送的内容对不对。`;
+  return `判定时，判定器会访问这些网址：${judge.network.join("、")}。判定结果取决于这些网站的回复；红包开放后它们的回复也可能变，本站没法核对。${site ? `${site} 还会推送结果到这个红包，也一样没法核对。` : ""}`;
+}
+
 export function coverTags(activity: HongbaoActivity) {
   const verb = activity.mode === "timed_draw" ? "报名" : "领取";
   const split = activity.split;
@@ -66,13 +94,8 @@ export function coverTags(activity: HongbaoActivity) {
     ...(activity.mode === "code"
       ? [
           playTag,
-          ...(activity.judge?.network
-            ? [
-                {
-                  text: "联网",
-                  hint: `判定时，判定器会访问这些网址：${activity.judge.network.join("、")}。判定结果取决于这些网站的回复；红包开放后它们的回复也可能变，本站没法核对。`,
-                },
-              ]
+          ...(activity.judge?.network || activity.judge?.backend
+            ? [{ text: "联网", hint: onlineHint(activity.judge) }]
             : []),
         ]
       : [

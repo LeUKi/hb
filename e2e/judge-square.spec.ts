@@ -5,6 +5,7 @@ import {
   JUDGE_PROTOCOL,
   type JudgeBackend,
   type JudgeCheck,
+  type JudgeHooks,
   type JudgePage,
   type MyJudgeDetail,
   type MyJudgeVersion,
@@ -205,6 +206,8 @@ async function mockSquare(page: Page, user: MockUser | null) {
       mine = next;
     },
     backends: [] as JudgeBackend[],
+    /** 联网问答 takes a backend's 事件 instead of asking an address. */
+    hooks: null as JudgeHooks | null,
   };
   await mockSession(page, user);
   await page.route("**/api/me/balance/hongbao", (route) =>
@@ -242,8 +245,16 @@ async function mockSquare(page: Page, user: MockUser | null) {
               n: 1,
               fingerprint: sha256("networked"),
               deployedAt,
-              declarations: null,
-              network: ["https://api.example.com/hb/"],
+              declarations: state.hooks
+                ? {
+                    meta: null,
+                    params: [],
+                    hongbao: null,
+                    check: false,
+                    hooks: state.hooks,
+                  }
+                : null,
+              network: state.hooks ? null : ["https://api.example.com/hb/"],
               code: "export const network = ['https://api.example.com/hb/'];",
             },
           } satisfies JudgePage,
@@ -509,7 +520,7 @@ test.describe("判定器广场", () => {
     await expect(
       online.getByRole("button", { name: "联网" }),
     ).toHaveAccessibleDescription(
-      "会把领的人提交的内容发到别的服务器，由对方决定发不发、发多少。",
+      "会把领的人提交的内容发到别的服务器，或者按别的服务器推送的结果判定，由对方决定发不发、发多少。",
     );
     await page.getByRole("button", { name: "用得最多" }).click();
     await expect.poll(() => asked.lists.at(-1)).toContain("sort=used");
@@ -1693,6 +1704,48 @@ test.describe("判定器广场", () => {
       judgeId: NETWORKED,
       version: 1,
       networkAck: ["https://api.example.com/hb/"],
+    });
+  });
+
+  test("收后端推送的判定器：判定器页和确认窗口写明是哪个网站，确认过的记进草稿", async ({
+    page,
+  }) => {
+    const { asked, state } = await mockSquare(page, member);
+    state.hooks = {
+      names: ["onUserSubmit", "onBackendEvent"],
+      backend: "https://game.example.com",
+      only: [],
+    };
+    await openApp(page, `/judges/${NETWORKED}`);
+    const section = page.locator("section", {
+      has: page.getByRole("heading", { name: "联网", exact: true }),
+    });
+    await expect(section.getByRole("listitem")).toHaveText([
+      "https://game.example.com · 会推送结果到红包",
+    ]);
+    await expect(section).toContainText(
+      "判定器按这个网站推送的结果判定，由对方的服务器决定发不发、发多少，对方随时能改。",
+    );
+    await shot(page, "judge-backend-page");
+    await page
+      .getByRole("link", { name: "用它发红包", exact: true })
+      .first()
+      .click();
+    const ask = page.getByRole("dialog", { name: "这个判定器会联网" });
+    await expect(ask).toContainText(
+      "它会按 https://game.example.com 推送的结果判定。那不是本站，也不是你的服务器。",
+    );
+    await shot(page, "judge-backend-ask");
+    await ask.getByRole("button", { name: "我知道，继续用" }).click();
+    await expect(page.getByText("@maker · 第 1 版")).toBeVisible();
+    await page.locator("#hb-code-prompt").click();
+    await page.keyboard.press("Enter");
+    await page.locator("#hb-code-total").fill("1.00");
+    await page.keyboard.press("Enter");
+    await page.getByRole("button", { name: "存草稿" }).first().click();
+    await expect.poll(() => asked.saved.length).toBe(1);
+    expect(asked.saved[0]?.activity.judge).toMatchObject({
+      networkAck: ["https://game.example.com"],
     });
   });
 

@@ -297,8 +297,11 @@ export const judgeInputSchema = z.strictObject({
    * nor read back.
    */
   version: z.number().int().positive().optional(),
-  /** 联网 (§7): the addresses its sender confirmed (这个判定器会联网). */
-  networkAck: z.array(z.string().max(200)).max(3).optional(),
+  /**
+   * 联网 (§7): the addresses its sender confirmed (这个判定器会联网), and
+   * the site that pushes to it (docs/judge-hooks-design.md §3).
+   */
+  networkAck: z.array(z.string().max(200)).max(4).optional(),
 });
 export type JudgeInput = z.infer<typeof judgeInputSchema>;
 
@@ -552,7 +555,7 @@ export type SquareJudge = {
   featured: boolean;
   /** Made by the 站长: with basedOn, a 精选 改进后选入 (§9). */
   bySiteOwner: boolean;
-  /** The version others use goes online (§7). */
+  /** The version others use goes online (§7), or takes a backend's 事件. */
   network: boolean;
   /**
    * The 附带网页 the version others use carries (meta.page, docs/judge-
@@ -737,7 +740,12 @@ export type PublicJudge = {
    * (docs/judge-address-design.md §7); absent without network.
    */
   network?: string[];
-  /** Those of them its sender filled in (地址参数). */
+  /**
+   * The site whose 事件 it takes (docs/judge-hooks-design.md §3), an 地址参数
+   * filled in; absent without one.
+   */
+  backend?: string;
+  /** Those of them its sender filled in (地址参数), `backend` too. */
   networkFilled?: string[];
   /** Published at opening (null on a draft). */
   seedCommitment: string | null;

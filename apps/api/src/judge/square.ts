@@ -124,6 +124,14 @@ type CardRow = {
   lastOpenedAt: number | null;
 };
 
+/**
+ * Whether a version asks addresses (联网), or takes what a backend pushes
+ * (docs/judge-hooks-design.md §3): one switch for both, as at its opening.
+ */
+const GOES_ONLINE = (judgeId: string, n: string) =>
+  `EXISTS(SELECT 1 FROM judge_versions nv WHERE nv.judge_id = ${judgeId} AND nv.n = ${n}
+    AND (nv.network IS NOT NULL OR json_extract(nv.declarations, '$.hooks.backend') IS NOT NULL))`;
+
 /** A card's columns; `version` the expression for the version others use. */
 const CARD = (version: string) => `j.id, j.name, j.description,
   u.username, u.display_name AS displayName, u.avatar_url AS avatarUrl,
@@ -131,8 +139,7 @@ const CARD = (version: string) => `j.id, j.name, j.description,
   bu.avatar_url AS basedOnAvatarUrl,
   (b.listed_at IS NOT NULL AND b.taken_down_at IS NULL) AS basedOnListed,
   EXISTS(SELECT 1 FROM judge_features ff WHERE ff.judge_id = j.id) AS featured,
-  EXISTS(SELECT 1 FROM judge_versions nv WHERE nv.judge_id = j.id AND nv.n = ${version}
-    AND nv.network IS NOT NULL) AS network,
+  ${GOES_ONLINE("j.id", version)} AS network,
   (SELECT json_extract(pv.declarations, '$.meta.page') FROM judge_versions pv
     WHERE pv.judge_id = j.id AND pv.n = ${version}) AS page,
   (SELECT ov.protocol < ${JUDGE_OLDEST_PROTOCOL} FROM judge_versions ov
@@ -284,7 +291,7 @@ export async function listSquareJudges(
       CROSS JOIN judges j ON j.id = s.judge_id JOIN users u ON u.id = j.author_id
       LEFT JOIN judges b ON b.id = j.based_on_judge_id LEFT JOIN users bu ON bu.id = b.author_id
       WHERE ${IN_SQUARE} AND s.public_n IS NOT NULL ${after}
-        ${networkEnabled ? "" : "AND NOT EXISTS(SELECT 1 FROM judge_versions nv WHERE nv.judge_id = j.id AND nv.n = s.public_n AND nv.network IS NOT NULL)"}
+        ${networkEnabled ? "" : `AND NOT ${GOES_ONLINE("j.id", "s.public_n")}`}
       ORDER BY ${order} LIMIT ${PAGE_SIZE + 1}`);
   const rows = (
     await (cursor

@@ -18,6 +18,7 @@ import { HongbaoCard } from "../hongbao/hongbao-card";
 import { RestoreDialog, TakeDownDialog } from "../judges/curation-dialogs";
 import {
   addressLabel,
+  backendOf,
   dayLabel,
   JudgeSource,
   JudgeTags,
@@ -545,6 +546,7 @@ export function PublicJudgePage({
   const { compact } = useWindowInfo();
   const version = judge.version;
   const params = version?.declarations?.params ?? [];
+  const backend = backendOf(version?.declarations);
   const rules = ruleLines(version?.declarations?.hongbao);
   // Its 说明 to start with (judge-square §4.1): whole, on its hint.
   const note = version?.declarations?.hongbao?.note;
@@ -818,11 +820,11 @@ export function PublicJudgePage({
           )}
         </PageSection>
       )}
-      {version?.network && (
+      {(version?.network || backend) && (
         <PageSection title="联网">
           <Panel className="grid gap-2 p-4">
             <ul className="grid gap-0.5">
-              {version.network.map((entry) => (
+              {(version?.network ?? []).map((entry) => (
                 <li
                   key={networkWords(entry, params)}
                   className={cn(
@@ -833,9 +835,19 @@ export function PublicJudgePage({
                   {networkWords(entry, params)}
                 </li>
               ))}
+              {backend && (
+                <li className="text-sm break-all text-ink">
+                  <span className={backend.site ? "font-mono" : undefined}>
+                    {backend.words}
+                  </span>
+                  <span className="text-ink-3"> · 会推送结果到红包</span>
+                </li>
+              )}
             </ul>
             <p className="text-sm text-ink-2">
-              领的人提交的内容会发到这些地址，由对方的服务器决定发不发、发多少，对方随时能改。
+              {version?.network
+                ? "领的人提交的内容会发到这些地址，由对方的服务器决定发不发、发多少，对方随时能改。"
+                : "判定器按这个网站推送的结果判定，由对方的服务器决定发不发、发多少，对方随时能改。"}
             </p>
           </Panel>
         </PageSection>

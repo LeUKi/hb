@@ -36,7 +36,12 @@ import { ParamsFields, paramsFor } from "../hongbao-form/params-fields";
 import { TryJudge } from "../hongbao-form/try-judge";
 import { useJudgeDeploy } from "../hongbao-form/use-judge-deploy";
 import { JudgeBackendsSection } from "../judges/judge-backends";
-import { JudgeHelpLinks, networkWords, statsLine } from "../judges/judge-bits";
+import {
+  backendOf,
+  JudgeHelpLinks,
+  networkWords,
+  statsLine,
+} from "../judges/judge-bits";
 import { NoticeSettings } from "../judges/judge-notice";
 import { useOmniboxController } from "../omnibox/use-omnibox-controller";
 import { Callout, Page, PageHeader, PageSection, Panel } from "../page/page";
@@ -645,6 +650,7 @@ function Versions({
   const [shown, setShown] = useState<MyJudgeVersion | null>(null);
   if (opened && opened !== shown) setShown(opened);
   const detail = useMyJudgeVersion(userId, judgeId, shown?.n ?? null);
+  const shownBackend = backendOf(shown?.declarations);
   return (
     <>
       <VersionsPanel
@@ -671,15 +677,24 @@ function Versions({
         fingerprint={shown?.fingerprint}
         code={detail}
         extra={
-          shown?.network && (
-            <p className="text-sm break-all text-ink">
-              联网：
-              {shown.network
-                .map((entry) =>
-                  networkWords(entry, shown.declarations?.params ?? []),
-                )
-                .join("、")}
-            </p>
+          shown && (
+            <>
+              {shown.network && (
+                <p className="text-sm break-all text-ink">
+                  联网：
+                  {shown.network
+                    .map((entry) =>
+                      networkWords(entry, shown.declarations?.params ?? []),
+                    )
+                    .join("、")}
+                </p>
+              )}
+              {shownBackend && (
+                <p className="text-sm break-all text-ink">
+                  后端：{shownBackend.words}
+                </p>
+              )}
+            </>
           )
         }
       />
@@ -752,7 +767,11 @@ function DeployForm({
   const reachesOut = judge.versions.some(
     (version) =>
       version.opened > 0 &&
-      Boolean(version.network?.length || version.declarations?.meta?.page),
+      Boolean(
+        version.network?.length ||
+          version.declarations?.meta?.page ||
+          version.declarations?.hooks?.backend,
+      ),
   );
   const deployed =
     deploy.result?.check && deploy.ready && deploy.version

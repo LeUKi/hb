@@ -2205,6 +2205,39 @@ test.describe("代码判定红包", () => {
     ).toBeVisible();
   });
 
+  test("收后端推送的红包：代码弹窗写明哪个网站会推送结果，也访问它的只列一次", async ({
+    page,
+  }) => {
+    await mockSession(page, viewer);
+    const state = await mockCodeHongbao(page);
+    state.judge = { ...state.judge, backend: "https://game.example.com" };
+    await mockLive(page);
+    await openApp(page, path);
+    await page.locator("#code-entry").click();
+    const dialog = page.getByRole("dialog", { name: "判定器" });
+    const sites = dialog.getByRole("listitem");
+    await expect(sites).toHaveText([
+      "https://game.example.com · 会推送结果到这个红包",
+    ]);
+    await expect(dialog).toContainText(
+      "判定器不访问别的网站，不会把你的输入发出去；它按这个网站推送的内容判定，本站没法核对推送的内容对不对。",
+    );
+    await shot(page, "code-backend");
+    await page.keyboard.press("Escape");
+    await expect(dialog).toHaveCount(0);
+    state.judge = {
+      ...state.judge,
+      network: ["https://game.example.com/"],
+    };
+    await openApp(page, path);
+    await page.locator("#code-entry").click();
+    await expect(sites).toHaveText([
+      "https://game.example.com/ · 会推送结果到这个红包",
+    ]);
+    await expect(dialog).toContainText("推送来的结果也一样。");
+    await shot(page, "code-backend-asks");
+  });
+
   test("已结束（联网，参与过）：我的记录里展开看得到每个请求的返回，看不到请求", async ({
     page,
   }) => {

@@ -38,7 +38,7 @@ import {
   useMyJudges,
 } from "../../lib/judge";
 import { useSessionUser } from "../../lib/session";
-import { networkWords, writtenAddress } from "../judges/judge-bits";
+import { backendOf, networkWords, writtenAddress } from "../judges/judge-bits";
 import { SquarePicker } from "../judges/square-picker";
 import { Callout } from "../page/page";
 import { WindowDialog } from "../shell/window-dialog";
@@ -279,40 +279,64 @@ function CheckResult({ check }: { check: JudgeCheck }) {
 /**
  * 联网 (docs/programmable-hongbao-design.md §9.5): the addresses the code
  * may ask, read from it by its deploy, and what that means for whom; an
- * 地址参数 in words (docs/judge-address-design.md §4).
+ * 地址参数 in words (docs/judge-address-design.md §4); and the site whose
+ * 事件 it takes (docs/judge-hooks-design.md §3).
  */
 function NetworkNote({
   network,
+  backend,
   params,
 }: {
   network: JudgeNetworkEntry[];
+  backend: ReturnType<typeof backendOf>;
   params: readonly JudgeParam[];
 }) {
   return (
     // A fill box: the callout's squircle (04 §8; sweep 2026-11-21).
     <Squircle radius={radius.callout}>
       <div className="grid gap-1.5 bg-fill px-3.5 py-3">
-        <p className="text-sm text-ink">
-          联网：
-          {network.map((entry, index) => (
-            <span key={networkWords(entry, params)}>
-              {index > 0 && "、"}
-              {writtenAddress(entry) !== null ? (
-                <span className="font-mono break-all">
-                  {writtenAddress(entry)}
-                </span>
-              ) : (
-                networkWords(entry, params)
-              )}
+        {network.length > 0 && (
+          <p className="text-sm text-ink">
+            联网：
+            {network.map((entry, index) => (
+              <span key={networkWords(entry, params)}>
+                {index > 0 && "、"}
+                {writtenAddress(entry) !== null ? (
+                  <span className="font-mono break-all">
+                    {writtenAddress(entry)}
+                  </span>
+                ) : (
+                  networkWords(entry, params)
+                )}
+              </span>
+            ))}
+          </p>
+        )}
+        {backend && (
+          <p className="text-sm text-ink">
+            后端：
+            <span className={backend.site ? "font-mono break-all" : undefined}>
+              {backend.words}
             </span>
-          ))}
-        </p>
+          </p>
+        )}
         <ul className="grid gap-1 text-xs text-ink-2">
-          <li>领的人提交的内容可能被发到这些地址。</li>
-          <li>代码公开后，写在代码里的令牌谁都能看到，到时记得把它作废。</li>
-          <li>
-            红包结束后，领的人能看到自己那几次判定的返回内容，别在返回里放不想公开的东西。
-          </li>
+          {network.length > 0 && (
+            <>
+              <li>领的人提交的内容可能被发到这些地址。</li>
+              <li>
+                代码公开后，写在代码里的令牌谁都能看到，到时记得把它作废。
+              </li>
+              <li>
+                红包结束后，领的人能看到自己那几次判定的返回内容，别在返回里放不想公开的东西。
+              </li>
+            </>
+          )}
+          {backend && (
+            <li>
+              后端推送的事件会改金额。签名用的私钥泄露了，要马上换掉，也能在编辑判定器里停用这个后端。
+            </li>
+          )}
         </ul>
       </div>
     </Squircle>
@@ -348,6 +372,7 @@ function DeployArea({
   gated: boolean;
 }) {
   const check = judge.result?.check;
+  const backend = backendOf(check?.declarations);
   const used = judge.deploysLeft === 0;
   // A version whose run failed takes no second deploy: a new one does.
   const failed = Boolean(judge.version) && judge.result?.passed === false;
@@ -369,10 +394,11 @@ function DeployArea({
       <Reveal show={Boolean(check)}>
         {check && <CheckResult check={check} />}
       </Reveal>
-      <Reveal show={Boolean(judge.network)}>
-        {judge.network && (
+      <Reveal show={Boolean(judge.network || backend)}>
+        {(judge.network || backend) && (
           <NetworkNote
-            network={judge.network}
+            network={judge.network ?? []}
+            backend={backend}
             params={check?.declarations.params ?? []}
           />
         )}

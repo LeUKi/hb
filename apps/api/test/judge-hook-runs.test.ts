@@ -187,6 +187,16 @@ describe("开放", () => {
     ).toEqual({ ...none, pageOnly: true });
   });
 
+  it("names the site whose 事件 it takes, as its 联网", async () => {
+    const id = await open({
+      more: 'export const backend = "https://game.example.com";\nexport const onBackendUserEvent = onUserSubmit;',
+    });
+    const { judge } = await getPublicActivity(bindings, id);
+    expect(judge?.backend).toBe("https://game.example.com");
+    expect(judge?.network).toBeUndefined();
+    expect(judge?.networkFilled).toBeUndefined();
+  });
+
   it("is refused for what it threw, a time nothing would run at, or a level that keeps it to the 站长", async () => {
     for (const [parts, words] of [
       [{ open: "throw new Error('没准备好');" }, "没准备好"],

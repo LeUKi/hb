@@ -3,7 +3,7 @@ import { useState } from "react";
 import { fixedAddresses } from "../../../../../kit/runtime/network.mjs";
 import { refused } from "../../lib/activities";
 import { fetchJudgePage } from "../../lib/judge";
-import { addressLabel } from "../judges/judge-bits";
+import { addressLabel, backendOf } from "../judges/judge-bits";
 import { noticeWords } from "../judges/judge-notice";
 import { ConfirmDialog } from "../shell/confirm-dialog";
 import { Button } from "../ui/button";
@@ -15,7 +15,8 @@ import { paramsFor } from "./params-fields";
 // §15.4): the version others use, read from its page, put in as the
 // form's — no deploy — after 这个判定器会联网 is answered when it goes
 // online to addresses not confirmed yet: those written in its code, not an
-// 地址参数, which its sender fills in (docs/judge-address-design.md §4).
+// 地址参数, which its sender fills in (docs/judge-address-design.md §4). The
+// site whose 事件 it takes (docs/judge-hooks-design.md §3) is asked about too.
 
 /** The same addresses, whatever their order. */
 const sameAddresses = (left: string[], right: string[] | null) =>
@@ -29,12 +30,35 @@ export type BorrowOutcome =
   | { cancelled: true }
   | { failed: true };
 
+/** Where what is submitted goes, and whose results it goes by; "" for none. */
+function sendsWords({
+  network,
+  filled,
+  backend,
+}: {
+  network: string[];
+  filled: string[];
+  backend: string | null;
+}) {
+  const does = [
+    network.length > 0 && `把领的人提交的内容发到 ${network.join("、")}`,
+    backend &&
+      (network.includes(`${backend}/`)
+        ? "按那里推送的结果判定"
+        : `按 ${backend} 推送的结果判定`),
+  ].filter(Boolean);
+  if (does.length === 0) return "";
+  return `它会${does.join("，也会")}。那不是本站，也不是你的服务器。${filled.length ? `也会发到你自己填的${filled.join("、")}。` : ""}`;
+}
+
 export function useBorrowJudge() {
   const [asking, setAsking] = useState<{
     page: JudgePage;
     network: string[];
     /** Its 地址参数 it also asks, by name. */
     filled: string[];
+    /** The site that pushes to it, written in its code. */
+    backend: string | null;
     answer: (go: boolean) => void;
   } | null>(null);
   const [busy, setBusy] = useState(false);
@@ -79,9 +103,10 @@ export function useBorrowJudge() {
         return { failed: true };
       }
       const network = version.network;
-      const fixed = network ? fixedAddresses(network) : null;
-      const online =
-        fixed !== null && fixed.length > 0 && !sameAddresses(fixed, acked);
+      const backend = backendOf(version.declarations)?.site ?? null;
+      const asked = network ? fixedAddresses(network) : [];
+      const fixed = backend === null ? asked : [...asked, backend];
+      const online = fixed.length > 0 && !sameAddresses(fixed, acked);
       // 过时 and 公告 (judge-square §20): its author's words, every pick.
       if (online || page.outdated || page.notice) {
         const params = version.declarations?.params ?? [];
@@ -93,8 +118,9 @@ export function useBorrowJudge() {
         const go = await new Promise<boolean>((resolve) =>
           setAsking({
             page,
-            network: online && fixed ? fixed : [],
+            network: online ? asked : [],
             filled,
+            backend: online ? backend : null,
             answer: resolve,
           }),
         );
@@ -129,7 +155,7 @@ export function useBorrowJudge() {
                 },
                 declarations: version.declarations,
                 network,
-                networkAck: fixed && fixed.length > 0 ? fixed : null,
+                networkAck: fixed.length > 0 ? fixed : null,
               },
             },
           },
@@ -155,10 +181,8 @@ export function useBorrowJudge() {
         notice: asking.page.notice,
       })
     : null;
-  const online = (asking?.network.length ?? 0) > 0;
-  const sendsTo = asking
-    ? `它会把领的人提交的内容发到 ${asking.network.join("、")}。那不是本站，也不是你的服务器。${asking.filled.length ? `也会发到你自己填的${asking.filled.join("、")}。` : ""}`
-    : "";
+  const sendsTo = asking ? sendsWords(asking) : "";
+  const online = sendsTo !== "";
   const risk = asking && (
     <>
       <p>

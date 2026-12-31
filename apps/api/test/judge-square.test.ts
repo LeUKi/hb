@@ -254,10 +254,23 @@ describe("判定器广场", () => {
     )
       .bind(first.id)
       .run();
+    // One that takes a backend's 事件 goes by the same switch and tag
+    // (docs/judge-hooks-design.md §3).
+    await env.DB.prepare(
+      `UPDATE judge_versions SET declarations =
+        json_set(COALESCE(declarations, '{}'), '$.hooks', json('{"backend":"https://game.example.com"}'))
+       WHERE judge_id = ?`,
+    )
+      .bind(second.id)
+      .run();
+    const online = async () =>
+      (await get<SquareJudgeList>("/judges")).body.items
+        .filter((item) => [first.id, second.id].includes(item.id))
+        .map((item) => item.network);
+    await judgeSettings({ network_enabled: 1 });
+    expect(await online()).toEqual([true, true]);
     await judgeSettings({ network_enabled: 0 });
-    expect(
-      (await get<SquareJudgeList>("/judges")).body.items.map((item) => item.id),
-    ).not.toContain(first.id);
+    expect(await online()).toEqual([]);
   });
 
   it("is made with its settings on its first deploy (§16.1): in the 广场 is public for good, 结束后公开 and out of it by default", async () => {

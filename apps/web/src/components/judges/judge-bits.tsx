@@ -1,4 +1,5 @@
 import type {
+  JudgeDeclarations,
   JudgeNetworkEntry,
   JudgeParam,
   JudgeStats,
@@ -129,7 +130,7 @@ export function JudgeTags({ judge }: { judge: SquareJudge }) {
       {judge.network && (
         <Squircle radius={radius.tag}>
           <TagHint
-            hint="会把领的人提交的内容发到别的服务器，由对方决定发不发、发多少。"
+            hint="会把领的人提交的内容发到别的服务器，或者按别的服务器推送的结果判定，由对方决定发不发、发多少。"
             className={cn(tagClass, "bg-warning-soft text-warning")}
           >
             联网
@@ -217,6 +218,22 @@ export function networkWords(
   if (typeof entry === "string") return entry;
   if ("url" in entry) return entry.url;
   return `发红包的人填的${addressLabel(params, entry.param)}`;
+}
+
+/**
+ * The site whose 事件 a 判定器 takes (docs/judge-hooks-design.md §3) as
+ * written (`site`), or null and the 地址参数 its sender fills in, in words;
+ * null for one that takes none.
+ */
+export function backendOf(declarations: JudgeDeclarations | null | undefined) {
+  const backend = declarations?.hooks?.backend ?? null;
+  if (backend === null) return null;
+  return typeof backend === "string"
+    ? { site: backend, words: backend }
+    : {
+        site: null,
+        words: `发红包的人填的${addressLabel(declarations?.params ?? [], backend.param)}`,
+      };
 }
 
 /** 密钥 (docs/judge-key-design.md §3): what its tag says on its hint. */

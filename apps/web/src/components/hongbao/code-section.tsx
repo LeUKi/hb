@@ -17,6 +17,7 @@ import {
   sortedJson,
 } from "../../../../../kit/runtime/params.mjs";
 import { cn } from "../../lib/cn";
+import { onlineSites } from "../../lib/cover-tags";
 import { textDigest } from "../../lib/judge";
 import { switchOverlay } from "../../lib/overlay";
 import { openingLabel } from "../../lib/roster-time";
@@ -616,13 +617,17 @@ function CodeBody({
             )}
           </div>
         )}
-        {judge.network ? (
+        {judge.network || judge.backend ? (
           <div className="grid gap-1">
             <span className="text-xs text-ink-3">联网</span>
             <ul className="grid gap-0.5">
-              {judge.network.map((address) => (
+              {onlineSites(judge).map(({ address, pushes }) => (
                 <li key={address} className="text-sm break-all text-ink">
                   <span className="font-mono">{address}</span>
+                  {/* Its 事件 (docs/judge-hooks-design.md §3). */}
+                  {pushes && (
+                    <span className="text-ink-3"> · 会推送结果到这个红包</span>
+                  )}
                   {/* 地址参数 (docs/judge-address-design.md §5). */}
                   {judge.networkFilled?.includes(address) && (
                     <span className="text-ink-3"> · 发红包的人填的</span>
@@ -631,8 +636,9 @@ function CodeBody({
               ))}
             </ul>
             <p className="text-xs text-ink-3">
-              判定时，判定器会访问这些网址，可能把你的数字
-              ID、用户名、昵称、头像、等级和输入发给这些网站。判定结果取决于这些网站的回复；红包开放后它们的回复也可能变，本站没法核对。
+              {judge.network
+                ? `判定时，判定器会访问这些网址，可能把你的数字 ID、用户名、昵称、头像、等级和输入发给这些网站。判定结果取决于这些网站的回复；红包开放后它们的回复也可能变，本站没法核对。${judge.backend ? "推送来的结果也一样。" : ""}`
+                : "判定器不访问别的网站，不会把你的输入发出去；它按这个网站推送的内容判定，本站没法核对推送的内容对不对。"}
             </p>
           </div>
         ) : (
