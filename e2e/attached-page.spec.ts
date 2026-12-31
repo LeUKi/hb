@@ -1786,10 +1786,30 @@ test.describe("附带网页", () => {
       await phone.send("Emulation.setCPUThrottlingRate", { rate: slow });
       // Where 允许 comes at this size.
       const at = { x: 300, y: 800 };
-      for (let tap = 0; tap < 14; tap += 1) {
-        await page.mouse.click(at.x, at.y);
-        await page.waitForTimeout(150);
-      }
+      // On the finger's own time, not once the page has answered the last
+      // (page.mouse waits for it): a slow one would space them out until
+      // each is a press of its own.
+      const taps: Promise<unknown>[] = [];
+      let tapping = true;
+      const finger = (async () => {
+        while (tapping) {
+          for (const type of ["mousePressed", "mouseReleased"] as const)
+            taps.push(
+              phone.send("Input.dispatchMouseEvent", {
+                type,
+                ...at,
+                button: "left",
+                clickCount: 1,
+              }),
+            );
+          await new Promise((next) => setTimeout(next, 150));
+        }
+      })();
+      await expect(ask).toBeVisible({ timeout: 15_000 });
+      await page.waitForTimeout(2_000);
+      tapping = false;
+      await finger;
+      await Promise.all(taps);
       await expect(ask).toBeVisible();
       const box = await yes.boundingBox();
       expect(box && at.x > box.x && at.x < box.x + box.width).toBe(true);

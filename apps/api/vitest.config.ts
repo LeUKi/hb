@@ -58,6 +58,9 @@ export default defineConfig({
     // Each file starts an isolated Workers runtime and applies every migration.
     // Keep concurrent fixtures bounded as the integration suite grows.
     maxWorkers: 4,
+    // A test takes up to 3 s here; GitHub's slower machines, half as fast
+    // some days, need more than the 5 s it has by default.
+    testTimeout: 15_000,
     include: ["test/**/*.test.ts"],
     setupFiles: ["./test/setup.ts"],
   },
