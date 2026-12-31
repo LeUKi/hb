@@ -63,11 +63,12 @@ describe("操作记录's 类型", () => {
   });
 
   it("reads groups and kinds, commas between; all for none; null for a word it does not know", () => {
-    expect(adminAuditKindsOf(undefined)).toHaveLength(21);
-    expect(adminAuditKindsOf("all")).toHaveLength(21);
+    expect(adminAuditKindsOf(undefined)).toHaveLength(22);
+    expect(adminAuditKindsOf("all")).toHaveLength(22);
     expect(adminAuditKindsOf("stops,code_stop,points")).toEqual([
       "code_stop",
       "page_stop",
+      "backend_stop",
       "tip_stop",
       "token_stop",
       "payment_pause",
