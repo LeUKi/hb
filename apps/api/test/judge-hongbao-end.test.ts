@@ -462,6 +462,76 @@ describe("执行不了", () => {
     await done(id);
   });
 
+  /** Its sandbox does `fault` in place of running it, `times` times over. */
+  const faulty = (fault: () => Promise<Response>, times: number) => {
+    const seen = { asked: 0, sandboxes: new Set<string>() };
+    const LOADER = {
+      get: (name: string, load: () => Promise<WorkerLoaderWorkerCode>) => ({
+        getEntrypoint: (entry?: string, options?: object) => ({
+          fetch: async (url: string, init: { body: string }) => {
+            if (init.body.includes('"onHongbaoEnd"')) {
+              seen.asked += 1;
+              seen.sandboxes.add(name);
+              if (seen.asked <= times) return fault();
+            }
+            return env.LOADER.get(name, load)
+              .getEntrypoint(entry, options)
+              .fetch(url, init as RequestInit);
+          },
+        }),
+      }),
+    } as unknown as WorkerLoader;
+    return { seen, LOADER };
+  };
+  const outOfMemory = () =>
+    Promise.reject<Response>(new Error("Worker exceeded memory limit."));
+
+  it.each([
+    ["memory", outOfMemory],
+    ["time", () => new Promise<Response>(() => {})],
+  ] as const)(
+    "is run again in another sandbox once one is out of %s",
+    async (_what, fault) => {
+      const user = await actor();
+      const id = await opened(GIVES);
+      await join(id, user);
+      const { LOADER, seen } = faulty(fault, 1);
+      await pastDeadline(id);
+      expect(await runWake({ ...bindings, LOADER }, id)).toEqual({
+        kind: "retry",
+      });
+      await waits(id);
+      expect(await runWake({ ...bindings, LOADER }, id)).toMatchObject({
+        kind: "ran",
+      });
+      expect(seen.sandboxes.size).toBe(2);
+      await done(id);
+      expect(await amounts(id)).toEqual([5]);
+      expect(await failures(id)).toEqual([]);
+    },
+    30_000,
+  );
+
+  it("is given up after ten minutes of running out of memory, and says so", async () => {
+    const user = await actor();
+    const id = await opened(GIVES);
+    await join(id, user);
+    await submit(id, user, "add 7");
+    const site = { ...bindings, ...faulty(outOfMemory, 100) };
+    await pastDeadline(id);
+    expect(await runWake(site, id)).toEqual({ kind: "retry" });
+    clock.ahead += 9 * MINUTE;
+    expect(await runWake(site, id)).toEqual({ kind: "retry" });
+    await waits(id);
+    clock.ahead += MINUTE;
+    expect(await runWake(site, id)).toEqual({ kind: "failed" });
+    expect(await failures(id)).toMatchObject([
+      { hook: "onHongbaoEnd", kind: "memory", paused: 0 },
+    ]);
+    await done(id);
+    expect(await amounts(id)).toEqual([7]);
+  });
+
   it("runs after 维护模式, whose time is not counted", async () => {
     const user = await actor();
     const id = await opened(ASKS, { online: ASKED });
@@ -664,6 +734,94 @@ describe("等着的时候", () => {
       run_n: 1,
       body_ciphertext: null,
     });
+  });
+
+  it.each([
+    ["as it is read", "SELECT MAX(n) FROM judge_wakes"],
+    ["as it is asked whether it may run", "run_bytes AS runBytes"],
+  ])("is handed one its deadline came before %s", async (_when, sql) => {
+    const site = await server();
+    const user = await actor();
+    const id = await open(
+      listens(
+        site,
+        {
+          more: "export function onHongbaoEnd({ events, players }) { return { players: events.map(() => ({ id: players[0].id, add: 60 })) }; }",
+        },
+        "return { players: [{ id: players[0].id, add: 60 }] };",
+      ),
+      {},
+      "1.00",
+      ending(),
+    );
+    await join(id, user);
+    await hold(id, true);
+    await push(site, id, { id: "a", type: "full" });
+    await hold(id, false);
+    const { deadline } = await activityRow(id);
+    let passed = false;
+    const DB = new Proxy(env.DB, {
+      get(target, key) {
+        if (key === "prepare")
+          return (asked: string) => {
+            if (!passed && asked.includes(sql)) {
+              passed = true;
+              clock.ahead += deadline - Date.now() + 1;
+            }
+            return target.prepare(asked);
+          };
+        const value = Reflect.get(target, key);
+        return typeof value === "function" ? value.bind(target) : value;
+      },
+    });
+    // Its end is next, and at once.
+    expect(await runWake({ ...bindings, DB }, id)).toEqual({
+      kind: "early",
+      at: deadline,
+    });
+    expect(passed).toBe(true);
+    clock.ahead = 0;
+    await toDeadline(id);
+    await done(id);
+    expect(await amounts(id)).toEqual([60]);
+    expect(await ask(site, id, "a")).toMatchObject({
+      status: 200,
+      body: { status: "done" },
+    });
+  });
+
+  it("is not handed what a push of people's items had not come to, which says so", async () => {
+    const site = await server();
+    const [one, two] = [await actor(), await actor()];
+    const id = await open(
+      listens(site, {
+        more: "export function onHongbaoEnd({ events }) { return { state: events }; }",
+      }),
+      {},
+      "1.00",
+      ending(),
+    );
+    await join(id, one);
+    await join(id, two);
+    await hold(id, true);
+    await push(site, id, {
+      id: "a",
+      users: [one, two].map((user) => ({ id: uid(user), input: "add 3" })),
+    });
+    await ends(id);
+    await hold(id, false);
+    await done(id);
+    expect(await stateOf(id)).toEqual([]);
+    await vi.waitFor(async () => {
+      await alarm(id);
+      expect(await ask(site, id, "a")).toMatchObject({
+        status: 200,
+        body: { hongbao: { status: "ended" } },
+      });
+    });
+    const { results } = (await ask(site, id, "a")).body;
+    expect(results).toHaveLength(2);
+    for (const { result } of results ?? []) expect(result).not.toBe("done");
   });
 });
 

@@ -214,7 +214,26 @@ async function tryEnding(
     recordEndFailure(env, hongbao, { ...failure, ...used }, hooks);
   const invalid = (detail: string) =>
     failing({ kind: "invalid", detail, hung: false });
-  if (ran.failure) return failing(ran.failure);
+  if (ran.failure) {
+    const { kind, hung } = ran.failure;
+    const givenUp = Date.now() - firstAt >= END_GIVEN_UP_MS;
+    // Out of memory, or of time without being cut short for going round in
+    // circles: another sandbox may well do it, as onHongbaoTimer is given one.
+    if (givenUp || !(kind === "memory" || (kind === "timeout" && !hung)))
+      return failing(ran.failure);
+    const timeout = Number(kind === "timeout");
+    await env.DB.batch([
+      env.DB.prepare(
+        "UPDATE activity_code SET sandbox = (sandbox + 1) % ? WHERE activity_id = ?",
+      ).bind(SANDBOXES, activityId),
+      usedStatement(env, hongbao, {
+        ...used,
+        timeouts: timeout,
+        switches: timeout,
+      }),
+    ]);
+    return { kind: "retry" };
+  }
   const reading = readHookAnswer(ran.answer, HOOK, { canRetry });
   if ("error" in reading) return invalid(reading.error.detail);
   if (reading.retryAfter !== null) {

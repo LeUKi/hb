@@ -1063,12 +1063,17 @@ export async function runDueHook(
       : null,
   ]);
   const { room, n, now, judgedBefore } = entered;
-  if (now >= (activity.deadline ?? 0)) return { kind: "none" };
+  // Past its deadline while it was read: what is left is its end's, at once.
+  const deadline = activity.deadline ?? 0;
+  if (now >= deadline) return { kind: "early", at: deadline };
   const run = await dueNow(env, room, activityId, now, event);
   if (!run) return { kind: "none" };
   if (run.event) {
     const going = await mayRun(env, { activityId, ...run.event });
     if (going.go === "wait") return { kind: "wait" };
+    // The event waits as it is, for its end to be told of (endedEvents).
+    if (going.go === "over" && going.outcome === "ended")
+      return { kind: "early", at: deadline };
     if (going.go === "over") {
       await finishEventStatement(env, activityId, run.event.id, {
         outcome: going.outcome,
