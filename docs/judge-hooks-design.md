@@ -149,7 +149,7 @@
 **退回旧版以前**：先把“判定器新写法”调成“关”，再查有没有没结算完的新写法红包，有就等它们走完：
 
 ```sql
-SELECT a.id, a.status, a.deadline FROM activities a JOIN activity_code c ON c.activity_id = a.id
+SELECT a.id, a.title, a.deadline, a.ended_at FROM activities a JOIN activity_code c ON c.activity_id = a.id
 WHERE c.hooks IS NOT NULL AND a.opened_at IS NOT NULL AND c.settled_at IS NULL;
 ```
 
