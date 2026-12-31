@@ -21,6 +21,7 @@ import { backendStopped } from "./backend-stops";
 import type { BatchOutcome, QueuedJudgment } from "./batch";
 import { endWaitsSql } from "./ending";
 import { FAILURES_TO_PAUSE } from "./pause";
+import { refused } from "./run-outcome";
 import { hooksOf, judgeData } from "./storage";
 import { PUSHED_BYTES, weigh } from "./timers";
 
@@ -36,8 +37,10 @@ export const EVENT_LIMITS = {
   runBytes: PUSHED_BYTES,
   /** Failures one after another that stop the rest of one. */
   failuresInRow: 5,
-  /** Tries of one the database would not write, before it is left. */
+  /** Tries of one the database refused to write, before it is left. */
   tries: 3,
+  /** The same of one it could not write for a reason of its own: half an hour. */
+  waits: 12,
   /** Asked about for so long after the 红包 ends. */
   keptMs: 7 * 24 * 60 * 60_000,
 } as const;
@@ -306,8 +309,9 @@ export type PushedItem = {
   id: number;
   userId: string;
   input: string;
-  /** Tried and left undone, for no fault of its code. */
+  /** Tried and left undone, for no fault of its code: refused, or not even. */
   tries: number;
+  waits: number;
 };
 
 /** A push of people's items under way in its 红包's Durable Object. */
@@ -409,7 +413,15 @@ export async function loadPush(
     else if (!person) results.push([index, id, "not_joined"]);
     else if (person.settled) results.push([index, id, "settled"]);
     else if (person.active !== 1) results.push([index, id, "unable"]);
-    else todo.push({ index, id, userId: person.userId, input, tries: 0 });
+    else
+      todo.push({
+        index,
+        id,
+        userId: person.userId,
+        input,
+        tries: 0,
+        waits: 0,
+      });
   }
   const opened = row.hooks === null ? null : hooksOf({ hooks: row.hooks });
   return {
@@ -451,8 +463,42 @@ export const queuedItem = (
   event: { id: push.id, counted: push.counted },
 });
 
+const noted = (
+  push: Push,
+  item: PushedItem,
+  code: ItemCode,
+  rowId?: string,
+) => {
+  push.stalls = 0;
+  push.results.push([
+    item.index,
+    item.id,
+    code,
+    ...(rowId === undefined ? ([] as const) : ([rowId] as const)),
+  ]);
+};
+
 /**
- * Notes what became of an item judged in a batch. One that got nowhere for
+ * An item that was written though its answer was lost: noted, and never
+ * judged once more. Throws when the database cannot say.
+ */
+export async function foundItem(
+  env: ApiBindings,
+  push: Push,
+  item: PushedItem,
+) {
+  const written = await env.DB.prepare(
+    "SELECT id FROM redemption_submissions WHERE user_id = ? AND submission_id = ?",
+  )
+    .bind(item.userId, submissionIdOf(push.activityId, push.id, item.index))
+    .first<{ id: string }>();
+  if (written) noted(push, item, "done", written.id);
+  return written !== null;
+}
+
+/**
+ * Notes what became of an item judged in a batch: whether it was done, which
+ * its own answer cannot tell of one written before. One that got nowhere for
  * no fault of its code has its turn again, in its old place.
  */
 export async function noteItem(
@@ -460,28 +506,23 @@ export async function noteItem(
   push: Push,
   item: PushedItem,
   outcome: BatchOutcome,
-) {
+): Promise<boolean> {
   const note = (code: ItemCode, rowId?: string) => {
-    push.stalls = 0;
-    push.results.push([
-      item.index,
-      item.id,
-      code,
-      ...(rowId === undefined ? ([] as const) : ([rowId] as const)),
-    ]);
+    noted(push, item, code, rowId);
+    return code === "done";
   };
   const again = () => {
     push.todo.push(item);
     push.todo.sort((one, other) => one.index - other.index);
+    return false;
   };
   if ("result" in outcome) {
     push.failedInRow = 0;
     return note("done", outcome.rowId);
   }
-  const code =
-    "error" in outcome && outcome.error instanceof ActivityError
-      ? outcome.error.code
-      : null;
+  if (await foundItem(env, push, item)) return true;
+  const error = "error" in outcome ? outcome.error : null;
+  const code = error instanceof ActivityError ? error.code : null;
   switch (code) {
     case "JUDGE_FAILED":
       push.failedInRow += 1;
@@ -502,24 +543,19 @@ export async function noteItem(
     default:
       return note("unable");
   }
-  // Written after all, its answer lost.
-  const written = await env.DB.prepare(
-    "SELECT id FROM redemption_submissions WHERE user_id = ? AND submission_id = ?",
-  )
-    .bind(item.userId, submissionIdOf(push.activityId, push.id, item.index))
-    .first<{ id: string }>();
-  if (written) return note("done", written.id);
-  item.tries += 1;
-  if (item.tries >= EVENT_LIMITS.tries) {
+  // Out of the database's reach for a while is no refusal of this one.
+  if (error === null || refused(error)) item.tries += 1;
+  else item.waits += 1;
+  if (item.tries >= EVENT_LIMITS.tries || item.waits >= EVENT_LIMITS.waits) {
     console.error("judge_event_item_unable", {
       activityId: push.activityId,
       index: item.index,
-      error: String("error" in outcome ? outcome.error : "alone").slice(0, 200),
+      error: String(error ?? "alone").slice(0, 200),
     });
     return note("unable");
   }
   push.stalls += 1;
-  again();
+  return again();
 }
 
 export type Going =
@@ -723,6 +759,8 @@ const OUTCOME_WORDS: Record<EventOutcome, string | null> = {
   key: "签它的那把公钥撤下了，没做完的不再执行。",
   full: "这个红包的执行记录存满了，没做完的不再执行。",
 };
+/** People's items stopped by failures in a row: those before them stand. */
+const STOPPED_AT_FAILURES = `判定器连着 ${EVENT_LIMITS.failuresInRow} 条报错，后面的没有执行。前面做完的已经算数，不要整批重发：改好数据，只把 results 里 failed 和 skipped 的换一个编号推送。`;
 const ITEM_WORDS: Partial<Record<ItemCode, string>> = {
   not_joined: "还没参加这个红包",
   settled: "已经结算了",
@@ -748,7 +786,8 @@ export async function eventStatus(
         e.arrived_at AS arrivedAt, e.finished_at AS finishedAt, c.paused_at AS pausedAt, c.stopped_at AS stoppedAt,
         c.failures_in_row AS failuresInRow, c.run_bytes AS runBytes,
         (e.outcome = 'ended' AND e.kind = 'hongbao' AND e.body_ciphertext IS NOT NULL
-          AND ${endWaitsSql("a", "c", databaseNow)}) AS atEnd
+          AND ${endWaitsSql("a", "c", databaseNow)}) AS atEnd,
+        (e.outcome IS NOT NULL AND e.kind = 'users' AND e.body_ciphertext IS NOT NULL) AS closing
       FROM judge_events e JOIN activity_code c ON c.activity_id = e.activity_id JOIN activities a ON a.id = e.activity_id
       WHERE e.activity_id = ? AND e.id = ?`)
       .bind(activityId, eventId)
@@ -768,18 +807,27 @@ export async function eventStatus(
         runBytes: number;
         /** The end came first: onHongbaoEnd is still to be told of it. */
         atEnd: number | null;
+        /** Cut short, and which of its items were done is not all in yet. */
+        closing: number;
       }>(),
   ]);
   if (!activity || !row) return null;
-  if (row.atEnd === 1) Object.assign(row, { outcome: null, finishedAt: null });
+  if (row.atEnd === 1 || row.closing === 1)
+    Object.assign(row, { outcome: null, finishedAt: null });
   const { step } = judgeUnitOf(activity);
   const units = (minor: number) => minor / step;
   const results = resultsOf(row.results);
   let status: "queued" | "running" | "waiting" | "done" | "failed" | "stopped";
   let message = row.outcome ? OUTCOME_WORDS[row.outcome] : null;
+  if (row.outcome === "failed" && row.kind === "users")
+    message = STOPPED_AT_FAILURES;
   if (row.atEnd === 1) {
     status = "queued";
     message = "红包结束了，会交给 onHongbaoEnd 一起处理。";
+  } else if (row.closing === 1) {
+    // None of them is said not to have run before that is known.
+    status = "running";
+    message = "停下了，正在核对做到了哪里。";
   } else if (row.outcome === null) {
     status = row.kind === "users" && results.length > 0 ? "running" : "queued";
     try {

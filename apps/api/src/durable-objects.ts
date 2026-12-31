@@ -147,6 +147,7 @@ import {
   EventBusyError,
   type EventOutcome,
   finishPush,
+  foundItem,
   loadPush,
   mayRun,
   noteItem,
@@ -1552,15 +1553,24 @@ export class ActivityDO extends DurableObject<ApiBindings> {
     }
     for (const each of rest) settled(each, await this.judgeLeft(id, each.item));
     if (push && pushed.length > 0)
-      await this.pushedOn(
-        id,
-        push,
-        pushed.map((item, index) => ({
-          item,
-          queued: items[turns.length + index] as QueuedJudgment,
-          outcome: outcomes[turns.length + index] ?? { alone: true },
-        })),
-      );
+      try {
+        await this.pushedOn(
+          id,
+          push,
+          pushed.map((item, index) => ({
+            item,
+            queued: items[turns.length + index] as QueuedJudgment,
+            outcome: outcomes[turns.length + index] ?? { alone: true },
+          })),
+        );
+      } catch (error) {
+        // Whether they were judged could not be asked: no submission's answer
+        // fails for that, and the push is read anew (allOf).
+        console.error("judge_event_items_lost", {
+          activityId: id,
+          errorName: error instanceof Error ? error.name : typeof error,
+        });
+      }
     // As after one judged alone.
     if (rest.length > 0) this.ctx.waitUntil(this.settleOn(id));
   }
@@ -1608,8 +1618,13 @@ export class ActivityDO extends DurableObject<ApiBindings> {
     let paymentId: string | undefined;
     for (const { item, queued, outcome: together } of judged) {
       let outcome = together;
-      // Its batch left it: on its own, as judgeLeft has a submission.
-      if ("alone" in outcome)
+      // Its batch left it: on its own, as judgeLeft has a submission, unless
+      // that was written and only its answer lost.
+      if ("alone" in outcome) {
+        if (await foundItem(this.env, push, item)) {
+          people.push(item.userId);
+          continue;
+        }
         [outcome = together] = await judgeBatch(
           this.env,
           id,
@@ -1617,10 +1632,10 @@ export class ActivityDO extends DurableObject<ApiBindings> {
           this.claimHooks(id),
           { single: true },
         ).catch((error): BatchOutcome[] => [{ error }]);
-      await noteItem(this.env, push, item, outcome);
-      if (!("result" in outcome)) continue;
-      people.push(item.userId);
-      if (outcome.paymentId === undefined) continue;
+      }
+      if (await noteItem(this.env, push, item, outcome))
+        people.push(item.userId);
+      if (!("result" in outcome) || outcome.paymentId === undefined) continue;
       paymentId ??= outcome.paymentId;
       this.announceLine(id, item.userId);
     }
@@ -1744,7 +1759,11 @@ export class ActivityDO extends DurableObject<ApiBindings> {
         push.admission = going.admission;
         const { stalls } = push;
         await this.syncAlarm(Date.now() + EVENT_LOOK_MS);
-        await this.serialize(() => this.judgeTurn(id, null));
+        const whole = await this.serialize(async () => {
+          await this.judgeTurn(id, null);
+          return this.allOf(push);
+        });
+        if (!whole) return Date.now() + DRAW_RETRY_MS;
         await savePush(this.env, push);
         if (push.stalls > stalls)
           return Date.now() + drawRetryDelay(push.stalls);
@@ -1755,10 +1774,24 @@ export class ActivityDO extends DurableObject<ApiBindings> {
     }
     // Behind the last of them that did.
     return this.serialize(async () => {
+      if (!this.allOf(push)) return Date.now() + DRAW_RETRY_MS;
       if (outcome === "done" && push.todo.length > 0) return Date.now();
       await finishPush(this.env, push, outcome);
       return null;
     });
+  }
+
+  /**
+   * Whether every item of a push is noted or still to be judged; asked in the
+   * line, where none is on its way from one to the other. Some are neither
+   * when the database could not say what became of them (judgeTurn): then it
+   * is dropped here, to be read anew (loadPush), which finds those written.
+   */
+  private allOf(push: Push) {
+    if (push.results.length + push.todo.length === push.total) return true;
+    push.admission = null;
+    if (this.push === push) this.push = null;
+    return false;
   }
 
   /**

@@ -1,6 +1,7 @@
 import { env, runInDurableObject } from "cloudflare:test";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { app } from "../src/app";
+import type { ApiBindings } from "../src/env";
 import { judgeBatch } from "../src/judge/batch";
 import {
   loadPush,
@@ -516,6 +517,8 @@ describe("针对玩家的事件", () => {
     expect(done).toMatchObject({
       status: "failed",
       reason: "failed",
+      // Those done stand: what is pushed again is not all of it.
+      message: expect.stringContaining("前面做完的已经算数"),
       hongbao: { failuresInRow: 1, paused: false },
     });
     // One batch had each of them once: the next was not begun.
@@ -639,6 +642,230 @@ const thumbprint = async (site: Server) =>
       y: site.key.jwk.y,
     }),
   );
+
+/** What its object meets on the way to the database. */
+type Line = {
+  down: boolean;
+  /**
+   * Goes down as the `at`th batch from now is begun, or right after its
+   * writes went in; or stays, only the answer to those writes lost.
+   */
+  goes: "before" | "after" | "answer" | null;
+  at: number;
+  /** Refuses what a judgment writes, for a reason of its own. */
+  busy: boolean;
+  /** Loses the answer to one statement with this in it. */
+  loses: string | null;
+};
+async function lineOf(id: string, given: Partial<Line> = {}) {
+  const line: Line = {
+    down: false,
+    goes: null,
+    at: 1,
+    busy: false,
+    loses: null,
+    ...given,
+  };
+  const { DB, ...rest } = bindings;
+  const lost = () => new Error("D1_ERROR: Network connection lost.");
+  const inner = new WeakMap<
+    object,
+    { real: D1PreparedStatement; sql: string }
+  >();
+  const statement = (real: D1PreparedStatement, sql: string) => {
+    const made = new Proxy(real, {
+      get(target, key) {
+        if (key === "bind")
+          return (...values: unknown[]) =>
+            statement(target.bind(...values), sql);
+        const value = Reflect.get(target, key, target);
+        if (typeof value !== "function") return value;
+        return async (...args: unknown[]) => {
+          if (
+            line.goes === "before" &&
+            sql.startsWith("SELECT COALESCE(MAX(sequence) + 1, 0) AS count")
+          ) {
+            line.at -= 1;
+            if (line.at === 0) Object.assign(line, { goes: null, down: true });
+          }
+          if (line.down) throw lost();
+          if (line.loses !== null && sql.includes(line.loses)) {
+            line.loses = null;
+            throw lost();
+          }
+          return value.apply(target, args);
+        };
+      },
+    });
+    inner.set(made, { real, sql });
+    return made;
+  };
+  const db = new Proxy(DB, {
+    get(target, key) {
+      if (key === "prepare")
+        return (sql: string) => statement(target.prepare(sql), sql);
+      if (key === "batch")
+        return async (statements: D1PreparedStatement[]) => {
+          if (line.down) throw lost();
+          const judges = statements.some((each) =>
+            inner.get(each)?.sql.includes("INSERT INTO code_judgments"),
+          );
+          if (judges && line.busy)
+            throw new Error("D1_ERROR: D1 DB is overloaded.");
+          const answer = await target.batch(
+            statements.map((each) => inner.get(each)?.real ?? each),
+          );
+          if (!judges || (line.goes !== "after" && line.goes !== "answer"))
+            return answer;
+          line.at -= 1;
+          if (line.at > 0) return answer;
+          line.down = line.goes === "after";
+          line.goes = null;
+          throw lost();
+        };
+      const value = Reflect.get(target, key, target);
+      return typeof value === "function" ? value.bind(target) : value;
+    },
+  });
+  await runInDurableObject(object(id), (instance) => {
+    (instance as unknown as { env: ApiBindings }).env = { ...rest, DB: db };
+  });
+  return line;
+}
+/** Until its object has gone as far as it gets with what was pushed. */
+const goneOn = (id: string) =>
+  vi.waitFor(async () =>
+    expect(
+      await runInDurableObject(
+        object(id),
+        (instance) => (instance as unknown as { pushing: unknown }).pushing,
+      ),
+    ).toBeNull(),
+  );
+
+describe("数据库断一下", () => {
+  const PAYS_ONCE = {
+    does: [
+      `(() => {
+        if (player.state?.paid) throw new Error("发过了");
+        return { players: [{ id: player.id, add: 5, state: { paid: true } }] };
+      })()`,
+    ],
+  };
+
+  it.each([
+    { goes: "before", how: "gone before the second batch wrote anything" },
+    { goes: "after", how: "gone once the second batch was written" },
+    { goes: "answer", how: "losing only its answer to the second batch" },
+  ] as const)(
+    "does each once and says so, the database $how",
+    async ({ goes }) => {
+      const site = await server();
+      const { id, players } = await opened(site, 12, PAYS_ONCE);
+      const line = await lineOf(id, { goes, at: 2 });
+      await push(site, id, {
+        id: "a",
+        users: players.map((player) => ({ id: uid(player), input: "do 0" })),
+      });
+      await goneOn(id);
+      if (goes !== "answer") {
+        // Two of them are not known of yet: it is not over.
+        expect(line.down).toBe(true);
+        expect(await ask(site, id, "a")).toMatchObject({
+          status: 202,
+          body: { status: "running", done: 10, total: 12 },
+        });
+        line.down = false;
+        clock.ahead += 6_000;
+        await alarm(id);
+      }
+      const { results, ...done } = await over(site, id, "a");
+      expect(line.goes).toBeNull();
+      expect(done).toMatchObject({ status: "done", done: 12, total: 12 });
+      expect(results).toMatchObject(
+        players.map((_, index) => ({ index, result: "done", added: 5 })),
+      );
+      expect((await people(id)).map(({ pending }) => pending)).toEqual(
+        players.map(() => 5),
+      );
+      expect(await code(id)).toMatchObject({
+        failures_in_row: 0,
+        paused_at: null,
+      });
+    },
+  );
+
+  it("tries one for as long as the database is busy, and does it then", async () => {
+    const site = await server();
+    const { id, players } = await opened(site);
+    const line = await lineOf(id, { busy: true });
+    await push(site, id, {
+      id: "a",
+      users: [{ id: uid(players[0] as Actor), input: "add 10" }],
+    });
+    for (let minute = 0; minute < 5; minute += 1) {
+      await goneOn(id);
+      expect(await row(id, "a")).toMatchObject({ outcome: null });
+      clock.ahead += MINUTE;
+      await alarm(id);
+    }
+    line.busy = false;
+    await goneOn(id);
+    clock.ahead += 5 * MINUTE;
+    await alarm(id);
+    expect(await over(site, id, "a")).toMatchObject({
+      status: "done",
+      results: [{ index: 0, result: "done", added: 10 }],
+    });
+    expect(await people(id)).toMatchObject([{ pending: 10 }]);
+  });
+
+  it("does not say one was left out before it is known, its 红包's end coming first", async () => {
+    const site = await server();
+    const { id, players } = await opened(site, 3);
+    await receiveEvent(
+      bindings,
+      id,
+      {
+        id: "a",
+        kind: "users",
+        users: players.map((player, index) => ({
+          id: uid(player),
+          input: ["add 3", "end", "add 3"][index] as string,
+        })),
+        origin: site.at,
+        key: await thumbprint(site),
+        digest: "d",
+      },
+      Date.now(),
+    );
+    // Two were judged, the second ending it, and it was not written down yet.
+    const under = await loadPush(bindings, id);
+    if (!under) throw new Error("Not there");
+    const going = await mayRun(bindings, under);
+    if (going.go !== "on") throw new Error(going.go);
+    await judgeBatch(
+      bindings,
+      id,
+      under.todo
+        .slice(0, 2)
+        .map((item) => queuedItem(under, item, going.admission)),
+    );
+    expect((await activityRow(id)).endedAt).not.toBeNull();
+    const between = await ask(site, id, "a");
+    expect(between).toMatchObject({
+      status: 202,
+      body: { status: "running", message: expect.stringContaining("核对") },
+    });
+    expect(between.body.results).toEqual([]);
+    await restarted(id);
+    expect((await over(site, id, "a")).results).toMatchObject([
+      { index: 0, result: "done", added: 3 },
+      { index: 1, result: "done" },
+      { index: 2, result: "settled" },
+    ]);
+  });
+});
 
 describe("针对整个红包的事件", () => {
   const PAYS = `if (event.type === "boom") throw new Error("炸了");
@@ -923,6 +1150,32 @@ describe("和大家排在一起", () => {
       "onBackendUserEvent",
     ]);
     expect(hooks).toHaveLength(15);
+  });
+
+  it("answers who submits beside one, though what became of that one is not known", async () => {
+    const site = await server();
+    const { id, players } = await opened(site, 2);
+    const [one, two] = players as [Actor, Actor];
+    const line = await lineOf(id);
+    const [sent] = await heldUp(id, async () => {
+      await push(site, id, {
+        id: "a",
+        users: [{ id: uid(one), input: "boom" }],
+      });
+      const answer = submit(id, two, "add 5");
+      await scheduler.wait(200);
+      line.loses = "SELECT id FROM redemption_submissions WHERE user_id = ?";
+      return [answer] as const;
+    });
+    expect((await sent).status).toBe(200);
+    await goneOn(id);
+    expect(line.loses).toBeNull();
+    clock.ahead += 6_000;
+    await alarm(id);
+    expect(await over(site, id, "a")).toMatchObject({
+      results: [{ index: 0, result: "failed" }],
+    });
+    expect(await people(id)).toMatchObject([{ pending: 0 }, { pending: 5 }]);
   });
 
   it("is done before a time that came after it", async () => {
