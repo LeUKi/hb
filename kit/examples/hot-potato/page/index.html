@@ -30,7 +30,7 @@
       .people button:not(:disabled):hover { background: #ffe9c7; }
       .face { width: 40px; height: 40px; border-radius: 50%; display: grid; place-items: center; background: #eadfd2; font-weight: 600; object-fit: cover; }
       .name { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 13px; }
-      .left { font: 600 13px/1 ui-monospace, "SF Mono", Menlo, monospace; color: #c8571f; }
+      .left { min-height: 13px; font: 600 13px/1 ui-monospace, "SF Mono", Menlo, monospace; color: #c8571f; }
       .reminder { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 12px 14px; border: 0; border-radius: 12px; background: #fff; box-shadow: inset 0 0 0 1px #eadfd2; text-align: left; }
       ul { margin: 6px 0 0; padding: 0; list-style: none; display: grid; gap: 4px; font-size: 14px; color: #5c4f43; }
     </style>
@@ -132,6 +132,21 @@
           node.textContent = `${node.id ? "" : "🥔 "}${left(Number(node.dataset.at))}`;
       }
 
+      /** 头像只做一次：每次重画都换新的 img，会闪。 */
+      const faces = new Map();
+      function faceOf({ id, avatar, name }) {
+        if (!faces.has(id)) {
+          const face = document.createElement(avatar ? "img" : "span");
+          face.className = "face";
+          if (avatar) {
+            face.src = avatar;
+            face.alt = "";
+          } else face.textContent = name.slice(0, 1);
+          faces.set(id, face);
+        }
+        return faces.get(id);
+      }
+
       function drawPeople(canThrow) {
         $("people").replaceChildren(
           ...people.map((person) => {
@@ -139,19 +154,13 @@
             const cell = document.createElement("button");
             cell.className = at ? "holds" : "";
             cell.disabled = !canThrow || Boolean(at);
-            const face = document.createElement(person.avatar ? "img" : "span");
-            face.className = "face";
-            if (person.avatar) {
-              face.src = person.avatar;
-              face.alt = "";
-            } else face.textContent = person.name.slice(0, 1);
             const name = document.createElement("span");
             name.className = "name";
             name.textContent = person.name;
             const under = document.createElement("span");
             under.className = "left";
             if (at) under.dataset.at = at;
-            cell.append(face, name, under);
+            cell.append(faceOf(person), name, under);
             cell.addEventListener("click", () => act(() => hb.submit(String(person.id))));
             return cell;
           }),
@@ -205,7 +214,10 @@
         draw();
       }
       function showMe(next) {
+        const had = myPotato();
         me = next;
+        // 山芋刚到手上：卡片里上一次的回复过时了。
+        if (!had && myPotato()) say("");
         draw();
         drawReminders();
       }
