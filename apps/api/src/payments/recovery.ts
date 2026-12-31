@@ -12,6 +12,15 @@ import {
   type PaymentAdapter,
   type PaymentTaskRow,
 } from "./adapter";
+import {
+  ASIDE_RESEND_MS,
+  asidePayments,
+  asideSql,
+  mayStandAside,
+  roomAside,
+  setAsideSql,
+  standsAsideSql,
+} from "./aside";
 import { settleConversionQuietly } from "./convert";
 import {
   credentialRejectionStatement,
@@ -41,7 +50,12 @@ import {
   usablePaymentRetryGrant,
   withdrawalPaymentIdentitySql,
 } from "./policy";
-import { quotaOpenSql, quotaRefusalStatement, quotaResumeOf } from "./quota";
+import {
+  quotaCloses,
+  quotaOpenSql,
+  quotaRefusalStatement,
+  quotaResumeOf,
+} from "./quota";
 import { paymentRemark } from "./remark";
 import type { CycleResult } from "./scheduler";
 
@@ -140,9 +154,29 @@ async function refusedWithNoOrder(env: ApiBindings, task: PaymentTaskRow) {
   );
 }
 
-function queryWait(task: PaymentTaskRow, count: number, now: number) {
-  return now - task.createdAt >= 86_400_000 ? 1_800_000 : backoff(count);
+/**
+ * How long until the next lookup, the `count`th in a row. One that holds
+ * its merchant's line counts from its last send, and however old it is the
+ * payments behind wait for the answer; one standing aside keeps nobody.
+ */
+function queryWait(
+  task: PaymentTaskRow,
+  count: number,
+  now: number,
+  beside: boolean,
+) {
+  const holds = isOrdinaryPayment(task) && !beside;
+  return !holds && now - task.createdAt >= 86_400_000
+    ? 1_800_000
+    : backoff(count);
 }
+
+/**
+ * Its lookups are counted from each send, however many went before: the
+ * line waits for what came of this one.
+ */
+const lookupsCountAnew = (task: PaymentTaskRow, operation: Operation) =>
+  operation === "send" && isOrdinaryPayment(task);
 
 function queryDue(task: PaymentTaskRow) {
   return Math.max(
@@ -307,7 +341,8 @@ async function diagnostic(
 }
 
 /**
- * SQL: from a merchant's open payments alone, oldest first. Left to choose,
+ * SQL: from a merchant's line alone, oldest first: its open payments but
+ * those standing aside (aside.ts). Left to choose,
  * SQLite goes through payment_tasks_merchant_time_idx, which holds the
  * finished ones too: a merchant with 33,000 of them read them all for every
  * payment it sent (2026-12-22). The index is partial, so the query must name
@@ -315,8 +350,10 @@ async function diagnostic(
  */
 const OPEN_PAYMENTS_SQL = `payment_tasks p INDEXED BY payment_tasks_merchant_active_order_idx
      JOIN merchants m ON m.id=p.merchant_id
-     WHERE p.merchant_id=? AND p.status IN ('pending','waiting','reconciling','sending')`;
+     WHERE p.merchant_id=? AND p.status IN ('pending','waiting','reconciling','sending')
+       AND p.set_aside_at IS NULL`;
 
+/** The payment the merchant is at, or else the next in its line. */
 async function selectTask(env: ApiBindings, merchant: MerchantRow) {
   if (merchant.activeTaskId) return loadTask(env, merchant.activeTaskId);
   const policy = runtimeRealPolicy(env);
@@ -410,10 +447,15 @@ async function permitsRecoverySend(
   );
 }
 
+/**
+ * What is next for a payment, and when. `held`: another payment holds its
+ * merchant's line, so it is looked up and not sent meanwhile (aside.ts).
+ */
 async function operationForTask(
   env: ApiBindings,
   task: PaymentTaskRow,
   now: number,
+  held = false,
 ) {
   if (
     task.status === "confirmed" ||
@@ -425,7 +467,7 @@ async function operationForTask(
     return { operation: "send" as const, due: task.nextRunAt };
   }
   const currentCredential =
-    task.nextAction === "send"
+    task.nextAction === "send" && !held
       ? await env.DB.prepare(
           "SELECT credential_version FROM merchants WHERE id=?",
         )
@@ -511,6 +553,77 @@ async function probeDue(
   return probe.nextRunAt;
 }
 
+/**
+ * Whether `task` is only to be looked up for now, a send of it due or not:
+ * another payment holds the merchant's line, or it stands aside (aside.ts)
+ * and the day's limit keeps back a payment of this much.
+ */
+const onlyLookedUp = (
+  merchant: MerchantRow,
+  task: PaymentTaskRow,
+  now: number,
+) =>
+  merchant.activeTaskId !== task.id &&
+  (merchant.activeTaskId !== null ||
+    (task.setAsideAt !== null &&
+      quotaCloses(merchant, task.amountMinor, now) > 0));
+
+/**
+ * What is next for the payments standing aside (aside.ts), the soonest
+ * first; `by`: of those only what may be due by then. One is looked up
+ * whatever the merchant is at. Sent again, it may leave its result unknown
+ * once more and then holds the line itself, so that waits until no other
+ * does, and for what the day's limit lets go.
+ */
+async function asideSteps(
+  env: ApiBindings,
+  merchant: MerchantRow,
+  now: number,
+  by = Number.MAX_SAFE_INTEGER,
+): Promise<{ task: PaymentTaskRow; due: number }[]> {
+  const rows = await env.DB.prepare(
+    `SELECT p.id FROM ${asidePayments("p")} WHERE p.merchant_id=?1 AND ${asideSql("p")} AND p.id IS NOT ?2
+      AND (COALESCE(p.next_query_at,p.next_run_at)<=?3 OR (p.next_action='send' AND p.next_send_at<=?3))`,
+  )
+    .bind(merchant.id, merchant.activeTaskId, by)
+    .all<{ id: string }>();
+  const steps: { task: PaymentTaskRow; due: number }[] = [];
+  for (const { id } of rows.results) {
+    const task = await loadTask(env, id);
+    const next =
+      task &&
+      (await operationForTask(
+        env,
+        task,
+        now,
+        onlyLookedUp(merchant, task, now),
+      ));
+    if (
+      next &&
+      (next.operation === "send" ||
+        (await realQueryDecision(env, task)).allowed)
+    )
+      steps.push({ task, due: next.due });
+  }
+  return steps.sort((a, b) => a.due - b.due);
+}
+
+/**
+ * The payment to go on with: the one the merchant is at when it is due,
+ * else one standing aside that is, else the next in the line.
+ */
+async function nextTask(env: ApiBindings, merchant: MerchantRow, now: number) {
+  const [aside] = await asideSteps(env, merchant, now, now);
+  const task = await selectTask(env, merchant);
+  if (!aside || aside.due > now) return task;
+  if (task && merchant.activeTaskId === task.id) {
+    if (task.status === "confirmed") return task;
+    const own = await operationForTask(env, task, now);
+    if (own && own.due <= now) return task;
+  }
+  return aside.task;
+}
+
 export async function realMerchantNextDue(
   env: ApiBindings,
   merchantId: string,
@@ -523,6 +636,19 @@ export async function realMerchantNextDue(
   if (!merchant) return null;
   if (merchant.leaseUntil && merchant.leaseUntil > Date.now())
     return merchant.leaseUntil;
+  const line = await lineDue(env, merchant);
+  const now = Date.now();
+  if (line !== null && line <= now) return line;
+  const [aside] = await asideSteps(env, merchant, now);
+  if (!aside) return line;
+  return line === null ? aside.due : Math.min(line, aside.due);
+}
+
+/** When the merchant's line goes on, those standing aside left out. */
+async function lineDue(
+  env: ApiBindings,
+  merchant: MerchantRow,
+): Promise<number | null> {
   const task = await selectTask(env, merchant);
   // Nothing it may try today: what the day's limit keeps back goes as the
   // day turns for it (quota.ts).
@@ -550,17 +676,28 @@ export async function realMerchantNextDue(
   return selection.due;
 }
 
+/**
+ * The payment a lease is for: its attempt has the lease's token. It is the
+ * one the merchant is at, or one standing aside, looked up beside it.
+ */
+async function leasedTaskId(env: ApiBindings, merchant: MerchantRow) {
+  const row = await env.DB.prepare(
+    `SELECT a.task_id AS id FROM payment_attempts a WHERE a.token=?1 AND a.task_id IN (
+      SELECT ?2 UNION ALL SELECT p.id FROM ${asidePayments("p")} WHERE p.merchant_id=?3 AND ${asideSql("p")}) LIMIT 1`,
+  )
+    .bind(merchant.leaseToken, merchant.activeTaskId, merchant.id)
+    .first<{ id: string }>();
+  return row?.id ?? merchant.activeTaskId;
+}
+
 async function recoverExpiredLease(
   env: ApiBindings,
   merchant: MerchantRow,
   now: number,
 ) {
-  if (
-    !merchant.activeTaskId ||
-    !merchant.leaseToken ||
-    (merchant.leaseUntil ?? Infinity) > now
-  )
-    return;
+  if (!merchant.leaseToken || (merchant.leaseUntil ?? Infinity) > now) return;
+  // Null: nothing of it is left to put right, and the turn is given back.
+  const taskId = await leasedTaskId(env, merchant);
   await env.DB.batch([
     env.DB.prepare(`UPDATE payment_tasks SET status='reconciling',unknown_outcome=MAX(unknown_outcome,EXISTS(SELECT 1 FROM payment_attempts x WHERE x.task_id=payment_tasks.id AND x.token=? AND x.operation='send' AND x.outcome='started')),reason='interrupted',next_action='query',next_query_at=MAX(?,COALESCE(next_query_at,0),COALESCE(query_retry_after_at,0)),next_run_at=MAX(?,COALESCE(next_query_at,0),COALESCE(query_retry_after_at,0)),queried_recovery_version=NULL,recovery_version=recovery_version+1,updated_at=?
       WHERE id=? AND status IN ('sending','reconciling') AND EXISTS(SELECT 1 FROM merchants WHERE id=? AND lease_token=? AND lease_until<=?)`).bind(
@@ -568,63 +705,78 @@ async function recoverExpiredLease(
       now,
       now,
       now,
-      merchant.activeTaskId,
+      taskId,
       merchant.id,
       merchant.leaseToken,
       now,
     ),
     env.DB.prepare(
       `UPDATE payment_duplicate_probes SET status='reconciling',reason='interrupted',next_run_at=?,updated_at=? WHERE task_id=? AND permit_consumed_at IS NOT NULL AND status IN ('sending','reconciling','awaiting_evidence') AND EXISTS(SELECT 1 FROM merchants WHERE id=? AND lease_token=? AND lease_until<=?)`,
-    ).bind(
-      now,
-      now,
-      merchant.activeTaskId,
-      merchant.id,
-      merchant.leaseToken,
-      now,
-    ),
+    ).bind(now, now, taskId, merchant.id, merchant.leaseToken, now),
     env.DB.prepare(
       `UPDATE payment_attempts SET outcome='unknown',reason='interrupted',finished_at=? WHERE task_id=? AND token=? AND outcome='started' AND EXISTS(SELECT 1 FROM merchants WHERE id=? AND lease_token=? AND lease_until<=?)`,
     ).bind(
       now,
-      merchant.activeTaskId,
+      taskId,
       merchant.leaseToken,
       merchant.id,
       merchant.leaseToken,
       now,
     ),
     env.DB.prepare(
-      "UPDATE merchants SET lease_token=NULL,lease_until=NULL,paused_reason='unknown' WHERE id=? AND lease_token=? AND lease_until<=?",
-    ).bind(merchant.id, merchant.leaseToken, now),
+      "UPDATE merchants SET lease_token=NULL,lease_until=NULL,paused_reason=CASE WHEN active_task_id=? THEN 'unknown' ELSE paused_reason END WHERE id=? AND lease_token=? AND lease_until<=?",
+    ).bind(taskId, merchant.id, merchant.leaseToken, now),
   ]);
   console.info(
     JSON.stringify({
       event: "ldc_payment_interrupted",
-      taskId: merchant.activeTaskId,
+      taskId,
       merchantId: merchant.id,
       reason: "interrupted",
     }),
   );
 }
 
+/**
+ * Takes the merchant's one turn, which every request to Credit needs. For a
+ * payment in its line, that is where the merchant is from now on. `beside`:
+ * a lookup of one standing aside, which leaves where it is, and
+ * `updated_at`, by which a line that stands still is told, as they are.
+ * A turn that ran out is first given back by recoverExpiredLease, which
+ * notes that its payment's result is unknown: one still there belongs to a
+ * request begun since the merchant was read, and is never taken over.
+ */
 function leaseStatement(
   env: ApiBindings,
   merchant: MerchantRow,
   task: PaymentTaskRow,
   token: string,
   now: number,
+  beside = false,
 ) {
-  return env.DB.prepare(`UPDATE merchants SET version=CASE WHEN (lease_until IS NULL OR lease_until<=?) AND (active_task_id IS NULL OR active_task_id=?) THEN version ELSE NULL END,
+  // From this moment, not from when the cycle began to read.
+  const until = Date.now() + LEASE_MS;
+  if (beside)
+    return env.DB.prepare(
+      "UPDATE merchants SET version=CASE WHEN lease_token IS NULL THEN version ELSE NULL END,lease_token=?,lease_until=? WHERE id=?",
+    ).bind(token, until, merchant.id);
+  return env.DB.prepare(`UPDATE merchants SET version=CASE WHEN lease_token IS NULL AND (active_task_id IS NULL OR active_task_id=?) THEN version ELSE NULL END,
     active_task_id=?,lease_token=?,lease_until=?,updated_at=? WHERE id=?`).bind(
-    now,
     task.id,
     task.id,
     token,
-    now + LEASE_MS,
+    until,
     now,
     merchant.id,
   );
 }
+
+/**
+ * Whether a batch fell because leaseStatement did not get the turn. By the
+ * time that is read, the one it went to may have given it back.
+ */
+const turnTaken = (error: unknown) =>
+  String(error).includes("merchants.version");
 
 function correctionSnapshotGuard(
   taskId: string,
@@ -659,6 +811,7 @@ async function beginAttempt(
   now: number,
   correction: PaymentUsernameCorrectionRow | null,
   sendTask: EffectivePaymentTaskRow,
+  beside: boolean,
 ) {
   const decision =
     operation === "send"
@@ -680,7 +833,8 @@ async function beginAttempt(
     if (isOrdinaryPayment(task)) return false;
     throw new Error("REAL_LDC_CREDENTIALS_NOT_VERIFIED");
   }
-  const statements = [leaseStatement(env, merchant, task, token, now)];
+  const statements = [leaseStatement(env, merchant, task, token, now, beside)];
+  const countsAnew = lookupsCountAnew(task, operation);
   let sendGuard = "";
   const guardValues: (number | string)[] = [];
   if (
@@ -740,7 +894,7 @@ async function beginAttempt(
   guardValues.push(...identitySnapshot.values);
   statements.push(
     env.DB.prepare(`UPDATE payment_tasks SET amount_minor=CASE WHEN status=? AND recovery_version=? AND attempt_count=? AND reconciliation_count=? ${sendGuard} THEN amount_minor ELSE NULL END,
-      status=?,first_send_at=CASE WHEN source IN ('claim','withdrawal') AND ?=1 THEN COALESCE(first_send_at,?) ELSE first_send_at END,next_action='query',recovery_version=recovery_version+1,attempt_count=attempt_count+?,reconciliation_count=reconciliation_count+?,send_backoff_count=send_backoff_count+?,next_send_at=CASE WHEN ?=1 THEN ? ELSE next_send_at END,query_backoff_count=query_backoff_count+?,next_query_at=MAX(?,COALESCE(query_retry_after_at,0)),updated_at=? WHERE id=?`).bind(
+      status=?,first_send_at=CASE WHEN source IN ('claim','withdrawal') AND ?=1 THEN COALESCE(first_send_at,?) ELSE first_send_at END,next_action='query',recovery_version=recovery_version+1,attempt_count=attempt_count+?,reconciliation_count=reconciliation_count+?,send_backoff_count=send_backoff_count+?,next_send_at=CASE WHEN ?=1 THEN ? ELSE next_send_at END,query_backoff_count=CASE WHEN ?=1 THEN 0 ELSE query_backoff_count+? END,next_query_at=MAX(?,COALESCE(query_retry_after_at,0)),set_aside_at=CASE WHEN ?=1 THEN NULL ELSE set_aside_at END,updated_at=? WHERE id=?`).bind(
       task.status,
       task.recoveryVersion,
       task.attemptCount,
@@ -754,8 +908,14 @@ async function beginAttempt(
       Number(operation === "send"),
       Number(operation === "send"),
       now + backoff(task.sendBackoffCount + 1, "send"),
+      Number(countsAnew),
       Number(operation === "query"),
-      now + queryWait(task, task.queryBackoffCount + 1, now),
+      now +
+        (countsAnew
+          ? backoff(1)
+          : queryWait(task, task.queryBackoffCount + 1, now, beside)),
+      // Sent again, its result may be unknown once more: it holds the line.
+      Number(operation === "send"),
       now,
       task.id,
     ),
@@ -776,10 +936,20 @@ async function beginAttempt(
       sendTask.identityCorrectionVersion ?? 0,
     ),
   );
+  // The turn was free, so nobody waits for an earlier lookup of it any more.
+  // One can be left open by the API before 0104 alone, which does not know
+  // of lookups beside the line; it would keep the payment from being ended.
+  if (operation === "query" && isOrdinaryPayment(task))
+    statements.push(
+      env.DB.prepare(
+        "UPDATE payment_attempts SET outcome='unknown',reason='interrupted',finished_at=? WHERE task_id=? AND operation='query' AND outcome='started' AND token<>?",
+      ).bind(now, task.id, token),
+    );
   try {
     await env.DB.batch(statements);
     return true;
   } catch (error) {
+    if (turnTaken(error)) return false;
     const currentTask = await loadTask(env, task.id);
     const currentMerchant = await createDb(env.DB)
       .select()
@@ -789,7 +959,8 @@ async function beginAttempt(
     if (
       currentTask?.recoveryVersion !== task.recoveryVersion ||
       (currentMerchant?.leaseToken && currentMerchant.leaseToken !== token) ||
-      (currentMerchant?.activeTaskId &&
+      (!beside &&
+        currentMerchant?.activeTaskId &&
         currentMerchant.activeTaskId !== task.id)
     )
       return false;
@@ -828,6 +999,7 @@ async function finishAttempt(
   attemptStartedAt: number,
   result: AdapterResult,
   requestTask: PaymentTaskRow,
+  beside: boolean,
 ) {
   const now = Date.now();
   let status: PaymentTaskRow["status"] = "reconciling";
@@ -840,12 +1012,19 @@ async function finishAttempt(
   let acknowledgedAt = task.sendAcknowledgedAt;
   let sendBlock = task.sendBlockReason;
   let nextSend = task.nextSendAt;
-  let nextQuery = now + queryWait(task, task.queryBackoffCount + 1, now);
+  const countsAnew = lookupsCountAnew(task, operation);
+  let nextQuery =
+    now +
+    (countsAnew
+      ? backoff(1)
+      : queryWait(task, task.queryBackoffCount + 1, now, beside));
   let queryRetryAfter = task.queryRetryAfterAt;
   let nextAction: PaymentTaskRow["nextAction"] = "query";
   let outcome = "unknown";
   let sendBackoff = task.sendBackoffCount;
-  let queryBackoff = task.queryBackoffCount;
+  let queryBackoff = countsAnew ? 0 : task.queryBackoffCount;
+  /** 400 in unknown words: when it is sent again; undefined for the rest. */
+  let refusalRetryAt: number | null | undefined;
   const noOrderEvidence =
     operation === "send" &&
     result.noOrderEvidence === "protocol_rejection_v1" &&
@@ -905,9 +1084,6 @@ async function finishAttempt(
       sendBlock = result.reason;
       nextSend = null;
       outcome = "rejected";
-      // Looked up soon, to settle the earlier send (refusedWithNoOrder).
-      if (unknown && noOrderEvidence && endsPayment(task, sendBlock))
-        nextQuery = now + backoff(1);
     } else if (
       result.kind === "conflict" ||
       result.kind === "confirmed" ||
@@ -1032,10 +1208,22 @@ async function finishAttempt(
         // Refused in unknown words, and still no order: the same 业务号
         // again, at its time (UNKNOWN_REFUSAL_RETRY_MS).
         const at = await unknownRefusalRetryAt(env, task.id);
+        refusalRetryAt = at;
         if (at !== null && at <= now) sendBlock = null;
         else if (at !== null) nextQuery = Math.min(nextQuery, at);
       }
       if (
+        isOrdinaryPayment(task) &&
+        !beside &&
+        nextSend !== null &&
+        nextSend - now > ASIDE_RESEND_MS &&
+        (result.kind !== "not_found" || !(await roomAside(env, merchant.id)))
+      ) {
+        // Long until it goes again, and the line waits: Credit did not
+        // answer, or as many stand aside as may. Asked again meanwhile, so
+        // that the payments behind go on as soon as it can stand aside.
+        nextQuery = Math.min(nextQuery, nextSend);
+      } else if (
         (await permitsRecoverySend(env, task, now)) &&
         !hasOrder(task) &&
         observedAt === null &&
@@ -1099,13 +1287,38 @@ async function finishAttempt(
     status !== "confirmed" &&
     status !== "failed" &&
     (unknown || status !== "attention");
+  // Standing aside (aside.ts): from a lookup Credit answered with no such
+  // order, through every later one beside the line that leaves it unknown.
+  const aside =
+    operation === "query" &&
+    status === "reconciling" &&
+    unknown &&
+    isOrdinaryPayment(task) &&
+    (beside ||
+      (result.kind === "not_found" &&
+        !hasOrder(task) &&
+        observedAt === null &&
+        orderEvidence === null &&
+        mayStandAside(
+          sendBlock,
+          nextAction === "send"
+            ? nextSend
+            : sendBlock !== null
+              ? (refusalRetryAt ?? nextSend)
+              : // Kept back for now with every other (暂停付款, the key not
+                // checked), or for good: made for an app it no longer has.
+                requestTask.clientId === merchant.clientId
+                ? now
+                : null,
+          now,
+        )));
   const rejectedCredentials =
     (result.kind === "waiting" && result.reason === "credentials") ||
     (result.kind === "unknown" &&
       result.reason === "credentials" &&
       result.httpStatus !== undefined);
   const saved = await env.DB.batch([
-    env.DB.prepare(`UPDATE payment_tasks SET amount_minor=CASE WHEN recovery_version=? THEN amount_minor ELSE NULL END,status=?,reason=?,unknown_outcome=?,external_order_id=?,send_acknowledged_at=?,order_observed_at=?,order_evidence=?,send_block_reason=?,next_action=?,next_send_at=?,next_query_at=?,query_retry_after_at=?,send_backoff_count=?,query_backoff_count=?,queried_send_count=?,queried_recovery_version=?,next_run_at=?,updated_at=?,confirmed_at=?
+    env.DB.prepare(`UPDATE payment_tasks SET amount_minor=CASE WHEN recovery_version=? THEN amount_minor ELSE NULL END,status=?,reason=?,unknown_outcome=?,external_order_id=?,send_acknowledged_at=?,order_observed_at=?,order_evidence=?,send_block_reason=?,next_action=?,next_send_at=?,next_query_at=?,query_retry_after_at=?,send_backoff_count=?,query_backoff_count=?,queried_send_count=?,queried_recovery_version=?,next_run_at=?,set_aside_at=${setAsideSql},updated_at=?,confirmed_at=?
       WHERE id=? AND EXISTS(SELECT 1 FROM merchants WHERE id=? AND lease_token=?)`).bind(
       task.recoveryVersion + 1,
       status,
@@ -1125,6 +1338,8 @@ async function finishAttempt(
       operation === "query" ? task.attemptCount : null,
       operation === "query" ? task.recoveryVersion + 1 : null,
       nextRunAt,
+      Number(aside),
+      now,
       now,
       status === "confirmed" ? now : null,
       task.id,
@@ -1169,15 +1384,29 @@ async function finishAttempt(
           ),
         ]
       : []),
-    env.DB.prepare(
-      "UPDATE merchants SET active_task_id=?,lease_token=NULL,lease_until=NULL,paused_reason=?,updated_at=? WHERE id=? AND lease_token=?",
-    ).bind(
-      retain ? task.id : null,
-      retain ? reason || "unknown" : null,
-      now,
-      merchant.id,
-      token,
-    ),
+    beside
+      ? // Where the merchant is stays as it was, but for one with an order
+        // that does not match: it holds the line, unless another does already.
+        env.DB.prepare(
+          `UPDATE merchants SET lease_token=NULL,lease_until=NULL${retain && !aside ? ",paused_reason=CASE WHEN active_task_id IS NULL THEN ?3 ELSE paused_reason END,active_task_id=COALESCE(active_task_id,?4),updated_at=?5" : ""}
+            WHERE id=?1 AND lease_token=?2`,
+        ).bind(
+          merchant.id,
+          token,
+          ...(retain && !aside ? [reason || "unknown", task.id, now] : []),
+        )
+      : env.DB.prepare(
+          `UPDATE merchants SET active_task_id=CASE WHEN ${standsAsideSql} THEN NULL ELSE ? END,lease_token=NULL,lease_until=NULL,
+            paused_reason=CASE WHEN ${standsAsideSql} THEN NULL ELSE ? END,updated_at=? WHERE id=? AND lease_token=?`,
+        ).bind(
+          task.id,
+          retain ? task.id : null,
+          task.id,
+          retain ? reason || "unknown" : null,
+          now,
+          merchant.id,
+          token,
+        ),
     // A 转出's own end, with its payment's (balance/withdrawal-settlement.ts).
     ...(task.source === "withdrawal"
       ? withdrawalSettlementStatements(env, task.id, now)
@@ -1491,8 +1720,12 @@ export async function runRealMerchantCycle(
     .get();
   if (!merchant) return { processed: false, nextRunAt: null };
   await synchronizeMerchantPaymentIdentities(env, merchant);
-  const task = await selectTask(env, merchant);
-  if (!task) return { processed: false, nextRunAt: null };
+  const task = await nextTask(env, merchant, now);
+  if (!task)
+    return {
+      processed: false,
+      nextRunAt: await realMerchantNextDue(env, merchantId),
+    };
   if (
     task.merchantId !== merchantId ||
     !(await merchantOwnsClientId(env, merchantId, task.clientId)) ||
@@ -1513,7 +1746,26 @@ export async function runRealMerchantCycle(
       ? runProbe(env, merchant, task, probe, adapter)
       : { processed: false, nextRunAt: null };
   }
-  const selected = await operationForTask(env, task, now);
+  if (task.status === "failed" && merchant.activeTaskId === task.id) {
+    // Ended by hand, and the merchant left at it: the API before 0104 does
+    // so when a lookup beside the line has the turn at that moment.
+    await env.DB.prepare(
+      `UPDATE merchants SET active_task_id=NULL,paused_reason=NULL WHERE id=? AND active_task_id=?
+        AND EXISTS(SELECT 1 FROM payment_tasks p WHERE p.id=merchants.active_task_id AND p.status='failed')`,
+    )
+      .bind(merchant.id, task.id)
+      .run();
+    return {
+      processed: false,
+      nextRunAt: await realMerchantNextDue(env, merchantId),
+    };
+  }
+  const selected = await operationForTask(
+    env,
+    task,
+    now,
+    onlyLookedUp(merchant, task, now),
+  );
   if (!selected || selected.due > now)
     return {
       processed: false,
@@ -1524,7 +1776,11 @@ export async function runRealMerchantCycle(
       selected.operation === "send"
         ? await realSendDecision(env, task)
         : await realQueryDecision(env, task);
-    if (!decision.allowed) return { processed: false, nextRunAt: null };
+    if (!decision.allowed)
+      return {
+        processed: false,
+        nextRunAt: await realMerchantNextDue(env, merchantId),
+      };
     if (
       selected.operation === "send" &&
       task.firstSendAt === null &&
@@ -1576,6 +1832,12 @@ export async function runRealMerchantCycle(
   }
   const token = crypto.randomUUID();
   const attemptId = crypto.randomUUID();
+  // An active one may still say it stands aside: the API before 0104, gone
+  // back to, sends one again without a word there.
+  const beside =
+    selected.operation === "query" &&
+    task.setAsideAt !== null &&
+    merchant.activeTaskId !== task.id;
   if (
     !(await beginAttempt(
       env,
@@ -1588,6 +1850,7 @@ export async function runRealMerchantCycle(
       now,
       correction,
       sendTask,
+      beside,
     ))
   )
     return {
@@ -1611,6 +1874,7 @@ export async function runRealMerchantCycle(
     now,
     result,
     sendTask,
+    beside,
   );
   const after = await env.DB.prepare(
     "SELECT status,reason FROM payment_tasks WHERE id=?",

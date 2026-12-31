@@ -148,16 +148,20 @@ export const stopLabels: Record<
 
 /**
  * How a merchant stands, as its chip says it: its stop; nothing left in its
- * line, only what went wrong; real payments switched off for the whole site
- * (`sending`); or its payments go out one by one.
+ * line, only what went wrong or has no known result; real payments switched
+ * off for the whole site (`sending`); or its payments go out one by one.
  */
 export function merchantLabel(
   {
     stop,
     open,
     attention,
+    aside,
     mode,
-  }: Pick<AdminMerchantListItem, "stop" | "open" | "attention" | "mode">,
+  }: Pick<
+    AdminMerchantListItem,
+    "stop" | "open" | "attention" | "aside" | "mode"
+  >,
   sending: boolean,
 ): {
   text: string;
@@ -166,6 +170,7 @@ export function merchantLabel(
   if (!stop) {
     if (open > 0 && open === attention)
       return { text: PAYMENT_LABELS.attention, tone: "danger" };
+    if (open > 0 && open === attention + aside) return stopLabels.unknown;
     if (mode === "real" && !sending)
       return { text: "付款关着", tone: "neutral" };
     return { text: "正常发放", tone: "success" };
@@ -344,7 +349,7 @@ export function holdNote(
     case "unknown":
       return {
         title: "前面一笔结果不明",
-        text: `${platform ? "平台应用" : "同一个商户"}一次只发一笔。前面那笔有了结果，后面的才会接着发。`,
+        text: `${platform ? "平台应用" : "同一个商户"}一次只发一笔。在 Credit 站查清楚前面那笔以后，后面的会接着发。`,
       };
     case "off":
       return {

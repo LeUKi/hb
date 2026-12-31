@@ -58,6 +58,7 @@ function realTask(overrides: Partial<PaymentTaskRow> = {}): PaymentTaskRow {
     recoveryPolicy: null,
     parameterDigest: null,
     firstSendAt: null,
+    setAsideAt: null,
     ...overrides,
   };
 }

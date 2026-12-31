@@ -135,7 +135,8 @@ export async function fundsHolds(
  * 暂停付款 was on nothing was tried and nobody was told, and with that time
  * counted a first refusal after a long pause would end it all within the
  * hour, unsaid (review 2026-12-27). A wait that had begun keeps its start.
- * Its sender is told once; a wait with nothing left to send is dropped;
+ * Its sender is told once; a wait with nothing left to send is dropped (one
+ * standing aside waits for no funds: aside.ts);
  * pages open on its 红包 hear each wait begin and end; and a wait three
  * days old stops, but not while payments are held (sendingSince), nor
  * where Credit has paid since they went on and not said 余额不足 again: a
@@ -149,7 +150,7 @@ export async function sweepFundsWaits(env: ApiBindings, now = Date.now()) {
           SELECT c.updated_at FROM platform_controls c WHERE c.id='global' AND ?2=1),0))
         FROM payment_tasks t
         WHERE t.merchant_id=merchants.id AND t.source='claim'
-          AND t.status IN ('pending','sending','reconciling','waiting')),?1)
+          AND t.status IN ('pending','sending','reconciling','waiting') AND t.set_aside_at IS NULL),?1)
       WHERE id IN (SELECT DISTINCT merchant_id FROM payment_tasks
           WHERE status='waiting' AND reason='funds' AND source='claim')
         AND kind='author' AND funds_wait_since IS NULL
@@ -172,7 +173,7 @@ export async function sweepFundsWaits(env: ApiBindings, now = Date.now()) {
     `UPDATE merchants SET funds_wait_since=NULL
       WHERE funds_wait_since IS NOT NULL AND NOT EXISTS(SELECT 1 FROM payment_tasks t
         WHERE t.merchant_id=merchants.id AND t.source='claim'
-          AND t.status IN ('pending','sending','reconciling','waiting'))
+          AND t.status IN ('pending','sending','reconciling','waiting') AND t.set_aside_at IS NULL)
       RETURNING id`,
   ).all<{ id: string }>();
   await announceFundsChange(env, [

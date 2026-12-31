@@ -57,6 +57,7 @@ function itemFrom(
     },
     open: asInt(row.waiting) + asInt(row.attention),
     attention: asInt(row.attention),
+    aside: state?.aside ?? 0,
     oldestAt: row.oldestAt,
     stop: state?.stop ?? null,
   };

@@ -34,16 +34,18 @@ const NEW_REQUEST_MS = 7 * 86_400_000;
 export const OVERVIEW_QUERIES = {
   /**
    * The payments still in line, from the index of just those, and what
-   * holds their merchants. Bound: now, overdue before.
+   * holds their merchants, which is not what one standing aside waits for.
+   * Bound: now, overdue before.
    */
   line: `SELECT COALESCE(SUM(q.payments),0) AS payments,
       COALESCE(SUM(q.overdue),0) AS overdue,MIN(q.overdueSince) AS overdueSince,
-      COUNT(CASE WHEN m.funds_wait_since IS NOT NULL THEN 1 END) AS fundsMerchants,
-      COALESCE(SUM(CASE WHEN m.funds_wait_since IS NOT NULL THEN q.payments END),0) AS fundsPayments,
-      MIN(m.funds_wait_since) AS fundsSince,
-      COUNT(CASE WHEN m.funds_wait_since IS NULL AND m.quota_until>?1 THEN 1 END) AS quotaMerchants,
-      COALESCE(SUM(CASE WHEN m.funds_wait_since IS NULL AND m.quota_until>?1 THEN q.payments END),0) AS quotaPayments
+      COUNT(CASE WHEN q.waiting>0 AND m.funds_wait_since IS NOT NULL THEN 1 END) AS fundsMerchants,
+      COALESCE(SUM(CASE WHEN m.funds_wait_since IS NOT NULL THEN q.waiting END),0) AS fundsPayments,
+      MIN(CASE WHEN q.waiting>0 THEN m.funds_wait_since END) AS fundsSince,
+      COUNT(CASE WHEN q.waiting>0 AND m.funds_wait_since IS NULL AND m.quota_until>?1 THEN 1 END) AS quotaMerchants,
+      COALESCE(SUM(CASE WHEN m.funds_wait_since IS NULL AND m.quota_until>?1 THEN q.waiting END),0) AS quotaPayments
     FROM (SELECT p.merchant_id,COUNT(*) AS payments,
+        COUNT(CASE WHEN p.set_aside_at IS NULL THEN 1 END) AS waiting,
         COUNT(CASE WHEN ${paymentOverdueSql("?2")} THEN 1 END) AS overdue,
         MIN(CASE WHEN ${paymentOverdueSql("?2")} THEN p.created_at END) AS overdueSince
       FROM payment_tasks p INDEXED BY payment_tasks_merchant_active_order_idx

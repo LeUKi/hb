@@ -9,12 +9,14 @@ import type {
   WithdrawalFailure,
 } from "@hb/contracts";
 import {
+  ASIDE_MAX,
   CREDIT_VERIFY,
   topupTail,
   WITHDRAWAL_RELEASE_WAIT_MS,
 } from "@hb/contracts";
 import { type BindValue, contains, rowsWithTotal } from "../admin/query";
 import type { ApiBindings } from "../env";
+import { asidePayments, asideSql } from "../payments/aside";
 import { heldByQuota, type QuotaHold, quotaHolds } from "../payments/quota";
 import { platformControlsStatement } from "../runtime/controls";
 import { topupNeedsLook, withdrawalNeedsLook } from "./admin-attention";
@@ -228,7 +230,7 @@ export async function adminTopupDetail(env: ApiBindings, id: string) {
 const WITHDRAWAL_WITH_USER = `SELECT w.*,${USER},
     p.id AS task_id,p.status AS task_status,p.reason AS task_reason,p.unknown_outcome AS task_unknown,
     p.external_order_id AS task_order,p.next_send_at AS task_next_send,p.next_run_at AS task_next_run,
-    p.merchant_id AS task_merchant,p.amount_minor AS task_amount,${STANDSTILL} AS task_standstill,
+    p.merchant_id AS task_merchant,p.amount_minor AS task_amount,p.set_aside_at AS task_aside,${STANDSTILL} AS task_standstill,
     b.id AS transfer_id,COALESCE(v.user_id,b.to_user_id,w.user_id) AS recipient_user_id,
     r.id AS verified_id,r.username AS verified_username,r.display_name AS verified_display_name,r.avatar_url AS verified_avatar_url
   FROM balance_withdrawals w JOIN users u ON u.id=w.user_id
@@ -304,6 +306,8 @@ function adminWithdrawalItem(
     stuck: row.task_standstill != null,
     /** And 结束这笔转出 can end it. */
     endable: row.task_standstill === "end",
+    /** Its result unknown, the 转出 behind it go on all the same. */
+    aside: row.task_aside != null,
   };
 }
 
@@ -381,7 +385,9 @@ export async function adminWithdrawalDetail(env: ApiBindings, id: string) {
       FROM payment_attempts WHERE task_id=? ORDER BY started_at DESC,id DESC LIMIT 20`,
     ).bind(taskId),
     env.DB.prepare(
-      `SELECT p.send_block_reason AS refusal,${LAST_SENT} AS at FROM payment_tasks p WHERE p.id=?`,
+      `SELECT p.send_block_reason AS refusal,p.first_send_at AS firstAt,${LAST_SENT} AS at,
+        (SELECT COUNT(*) FROM ${asidePayments("x")} WHERE x.merchant_id=p.merchant_id AND ${asideSql("x")}) AS aside
+      FROM payment_tasks p WHERE p.id=?`,
     ).bind(taskId),
     env.DB.prepare(
       `SELECT r.created_at AS at,r.reason,u.username FROM balance_withdrawal_releases r
@@ -391,15 +397,27 @@ export async function adminWithdrawalDetail(env: ApiBindings, id: string) {
   const item = adminWithdrawalItem(row, await holdsOf(env, [row]));
   const last = sent?.results[0];
   const release = ended?.results[0];
+  const answered = attempts?.results.find((one) => one.outcome !== "started");
   return {
     ...item,
     recipientId: row.recipient_id,
     clientId: row.client_id,
-    /** 结束这笔转出: what Credit refused it for, and from when it can. */
+    /** It would stand aside, but as many as may do already: the rest wait. */
+    asideFull:
+      item.stuck &&
+      !item.aside &&
+      answered?.operation === "query" &&
+      answered.reason === "checking_not_found" &&
+      Number(last?.aside) >= ASIDE_MAX,
+    /**
+     * 结束这笔转出: what Credit refused it for, when it was first sent, to
+     * look for it there, and from when it can.
+     */
     release:
       item.endable && last
         ? {
             refusal: String(last.refusal) as WithdrawalFailure | "http",
+            firstSentAt: Number(last.firstAt),
             readyAt: Number(last.at) + WITHDRAWAL_RELEASE_WAIT_MS,
           }
         : null,

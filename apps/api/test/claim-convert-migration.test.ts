@@ -157,6 +157,7 @@ describe("the migration itself", () => {
         ...row,
         conversion_id: null,
         superseded_at: null,
+        set_aside_at: null,
       })),
     );
     expect(

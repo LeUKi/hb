@@ -691,6 +691,7 @@ it("upgrades populated simulated LDC payment data from 0008 through acceptance m
       recovery_policy: null,
       parameter_digest: null,
       first_send_at: null,
+      set_aside_at: null,
       next_action: "send",
       next_send_at: null,
       next_query_at: null,
@@ -1082,6 +1083,7 @@ it("selects one preferred current merchant while preserving legacy credentials a
       // 0081: one payment to a claim, none of them converted.
       conversion_id: null,
       superseded_at: null,
+      set_aside_at: null,
     })),
   );
   expect(

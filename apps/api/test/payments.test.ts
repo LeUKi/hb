@@ -290,6 +290,54 @@ describe("durable simulated payments", () => {
     expect((await task(f.taskId)).status).toBe("confirmed");
     expect(await orders()).toBe(1);
   });
+  // 让到一边 (docs/payout-line-design.md §6).
+  it("goes on past one with no order found that is sent again only minutes later", async () => {
+    const f = await fixture(2, "query_delayed");
+    const otherTask = await f.claim(await user());
+    await runMerchantCycle(env, f.merchant.id);
+    const active = async () =>
+      env.DB.prepare(
+        "SELECT active_task_id,paused_reason FROM merchants WHERE id=?",
+      )
+        .bind(f.merchant.id)
+        .first();
+    expect(await active()).toMatchObject({ active_task_id: f.taskId });
+    // Sent so often by now that its next time is minutes off.
+    await env.DB.prepare("UPDATE payment_tasks SET attempt_count=12 WHERE id=?")
+      .bind(f.taskId)
+      .run();
+    await due(f.taskId);
+    await runMerchantCycle(env, f.merchant.id);
+    expect(await task(f.taskId)).toMatchObject({
+      status: "pending",
+      unknownOutcome: true,
+      setAsideAt: expect.any(Number),
+    });
+    expect(await active()).toEqual({
+      active_task_id: null,
+      paused_reason: null,
+    });
+    await scenario(f.merchant.id, "normal");
+    await runMerchantCycle(env, f.merchant.id);
+    expect((await task(otherTask)).status).toBe("confirmed");
+    // On a day whose limit holds it, it is not woken for.
+    await env.DB.batch([
+      env.DB.prepare("UPDATE payment_tasks SET next_run_at=0 WHERE id=?").bind(
+        f.taskId,
+      ),
+      env.DB.prepare(
+        "UPDATE merchants SET quota_until=?,quota_below=1,quota_refusals=9 WHERE id=?",
+      ).bind(Date.now() + 3_600_000, f.merchant.id),
+    ]);
+    expect(await sweepPayments(env)).toBe(0);
+    await due(f.taskId);
+    await runMerchantCycle(env, f.merchant.id);
+    expect(await task(f.taskId)).toMatchObject({
+      status: "confirmed",
+      setAsideAt: null,
+    });
+    expect(await orders()).toBe(2);
+  });
   it("unavailable query remains reconciling without dropping the obligation", async () => {
     const f = await fixture(1, "query_unavailable");
     await runMerchantCycle(env, f.merchant.id);

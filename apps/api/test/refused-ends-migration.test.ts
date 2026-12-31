@@ -244,8 +244,11 @@ async function copyInto(db: D1Database) {
   ])
     for (const row of (
       await env.DB.prepare(`SELECT * FROM ${table}`).all<Row>()
-    ).results)
+    ).results) {
+      // 0104 has it; the site then did not.
+      if (table === "payment_tasks") delete row.set_aside_at;
       copies.push(statement(db, table, row));
+    }
   await db.batch([
     ...guards.map(({ name }) => db.prepare(`DROP TRIGGER "${name}"`)),
     ...copies,

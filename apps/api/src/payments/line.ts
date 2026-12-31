@@ -5,8 +5,9 @@
 // payment leaves the line (durable-objects.ts tellLine). Never counted down
 // on a page: a payment moves more than once, and one sent again goes back
 // to the front.
-import { PAYMENT_LINE_MAX, type PaymentLine } from "@hb/contracts";
+import { ASIDE_MAX, PAYMENT_LINE_MAX, type PaymentLine } from "@hb/contracts";
 import type { ApiBindings } from "../env";
+import { asidePayments, asideSql } from "./aside";
 
 /** The open payments of a line, as the partial index has them, word for word. */
 const line = (alias: string) =>
@@ -33,16 +34,17 @@ const held = (now: number) =>
 
 /**
  * SQL: merchant `m`'s line stands still, so a place comes to no time. Its
- * first payment waits for the author's key (while it is looked up, too, as
- * `reconciling`), or is looked up over and over, or neither it nor the
- * merchant was touched for STALLED_MS, or the payment it stopped at is the
- * 站长's to look at (that one is in no line any more). One the day's limit
- * refused goes first once the day is over: that line moves.
+ * first payment, those standing aside (aside.ts) left out, waits for the
+ * author's key (while it is looked up, too, as `reconciling`), or is looked
+ * up over and over, or neither it nor the merchant was touched for
+ * STALLED_MS, or the payment it stopped at is the 站长's to look at (that
+ * one is in no line any more). One the day's limit refused goes first once
+ * the day is over: that line moves.
  */
 const stalled = (now: number) => {
   const before = Math.floor(now - STALLED_MS);
   return `(EXISTS(SELECT 1 FROM (SELECT f.status,f.reason,f.send_block_reason,f.query_backoff_count,f.updated_at
-        FROM ${line("f")} WHERE f.merchant_id=m.id AND ${open("f")} ORDER BY f.created_at,f.id LIMIT 1) first
+        FROM ${line("f")} WHERE f.merchant_id=m.id AND ${open("f")} AND f.set_aside_at IS NULL ORDER BY f.created_at,f.id LIMIT 1) first
       WHERE (first.status='waiting' AND first.reason IS NOT 'quota')
         OR first.send_block_reason='credentials'
         OR (first.status='reconciling' AND first.query_backoff_count>=${STALLED_LOOKUPS})
@@ -53,15 +55,18 @@ const stalled = (now: number) => {
 /**
  * One payment's place (paymentLine). Counted in two ranges, each exact in
  * the index: a draw's payments all have the same moment, and compared as
- * one pair every one of them would be read.
+ * one pair every one of them would be read. The few standing aside
+ * (aside.ts) hold nobody up, and are taken off by an index of their own.
  */
-const aheadSql = `(SELECT COUNT(*) FROM (
+const aheadSql = `MIN(${PAYMENT_LINE_MAX},(SELECT COUNT(*) FROM (
         SELECT 1 FROM ${line("q")} WHERE q.merchant_id=p.merchant_id AND ${open("q")}
           AND q.created_at<p.created_at
         UNION ALL
         SELECT 1 FROM ${line("q")} WHERE q.merchant_id=p.merchant_id AND ${open("q")}
           AND q.created_at=p.created_at AND q.id<p.id
-        LIMIT ${PAYMENT_LINE_MAX}))`;
+        LIMIT ${PAYMENT_LINE_MAX + ASIDE_MAX}))
+      -(SELECT COUNT(*) FROM ${asidePayments("s")} WHERE s.merchant_id=p.merchant_id AND ${asideSql("s")}
+          AND (s.created_at,s.id)<(p.created_at,p.id)))`;
 
 /** How many of its merchant's open payments go before this one, held or not. */
 export async function paymentsAhead(env: ApiBindings, paymentId: string) {
@@ -77,7 +82,7 @@ export const paymentLineSql = (now: number) =>
   `SELECT ${aheadSql} AS ahead,
       ${stalled(now)} AS stalled
     FROM payment_tasks p JOIN merchants m ON m.id=p.merchant_id
-    WHERE p.id=? AND p.status='pending' AND NOT ${held(now)}`;
+    WHERE p.id=? AND p.status='pending' AND p.set_aside_at IS NULL AND NOT ${held(now)}`;
 
 /** Where this payment stands now; null once it waits for more than its turn. */
 export async function paymentLine(
@@ -120,7 +125,7 @@ export async function linePlaces(
     env.DB.prepare(
       `SELECT p.status,c.activity_id AS activityId,c.user_id AS userId
         FROM ${line("p")} LEFT JOIN claims c ON c.id=p.claim_id
-        WHERE p.merchant_id=(${merchant}) AND ${open("p")}
+        WHERE p.merchant_id=(${merchant}) AND ${open("p")} AND p.set_aside_at IS NULL
         ORDER BY p.created_at,p.id LIMIT ${PAYMENT_LINE_MAX}`,
     ).bind(activityId),
   ]);

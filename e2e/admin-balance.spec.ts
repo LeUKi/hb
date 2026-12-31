@@ -77,6 +77,8 @@ function withdrawal(extra: Record<string, unknown> = {}) {
     // Whether the site sends it no more by itself, and may be ended.
     stuck: false,
     endable: false,
+    // Whether the ones behind it go on without it.
+    aside: false,
   };
 }
 
@@ -135,7 +137,7 @@ const days: AdminBalanceDay[] = Array.from({ length: 30 }, (_, index) => ({
 
 type Row = ReturnType<typeof topupItem>;
 type Out = ReturnType<typeof withdrawal>;
-type Release = { refusal: string; readyAt: number };
+type Release = { refusal: string; firstSentAt: number; readyAt: number };
 type Released = { at: number; reason: string; username: string };
 
 /** 🐟额's reads: `state` can be changed while the page is open. */
@@ -164,6 +166,8 @@ async function mockBalance(
     checks: [] as unknown[],
     withdrawals: [withdrawal()] as Out[],
     release: null as Release | null,
+    /** As many as may stand aside already: the one read here holds the line. */
+    asideFull: false,
     /** A 转出 read on its own waits for this. */
     detailHeld: null as Promise<void> | null,
     released: null as Released | null,
@@ -336,6 +340,7 @@ async function mockBalance(
             recipientId: "1002",
             clientId: "platform-app",
             attempts: [],
+            asideFull: state.asideFull,
             release: state.release,
             released: state.released,
           },
@@ -664,8 +669,12 @@ test("要处理：查不到结果的转出，写了原因也勾了才能结束�
 }) => {
   const { state, count, writes } = await mockBalance(page);
   state.topups = [];
-  state.withdrawals = [refusedWithdrawal()];
-  state.release = { refusal: "recipient", readyAt: Date.now() - 60_000 };
+  state.withdrawals = [{ ...refusedWithdrawal(), aside: true }];
+  state.release = {
+    refusal: "recipient",
+    firstSentAt: Date.now() - 2 * hour,
+    readyAt: Date.now() - 60_000,
+  };
   await openApp(page, "/admin/balance");
   const row = page.getByRole("button", { name: /小满/ });
   await expect(row).toContainText("发不出去，要你来结束");
@@ -674,7 +683,7 @@ test("要处理：查不到结果的转出，写了原因也勾了才能结束�
   const detail = page.getByRole("complementary", { name: "详情" });
   await expect(
     detail.getByText(
-      "第一次发送没有收到结果，后来 Credit 站拒绝了：Credit 站里找不到这个账户（没登录过 Credit 站，或者改过用户名）。本站一直查不到这笔订单，🐟还锁着，后面的转出也都在等它。",
+      "第一次发送没有收到结果，后来 Credit 站拒绝了：Credit 站里找不到这个账户（没登录过 Credit 站，或者改过用户名）。本站一直查不到这笔订单，🐟还锁着，后面的转出不用等它。",
     ),
   ).toBeVisible();
   await expect(detail.getByText(/不用处理/)).toHaveCount(0);
@@ -687,7 +696,10 @@ test("要处理：查不到结果的转出，写了原因也勾了才能结束�
     ),
   ).toBeVisible();
   await expect(dialog.getByText(/结束以后就等于付了两次/)).toBeVisible();
-  await expect(dialog.getByText("hb.lafi.sh_out_1")).toBeVisible();
+  // What to look for there: it is searched by user.
+  await expect(dialog.getByText("xiaoman", { exact: true })).toBeVisible();
+  await expect(dialog.getByText("44.00 LDC")).toBeVisible();
+  await expect(dialog.getByText("第一次发送")).toBeVisible();
   const end = dialog.getByRole("button", { name: "结束并退回🐟" });
   const tick = dialog.getByRole("checkbox", {
     name: "我在 Credit 站查过，没有这笔订单",
@@ -751,13 +763,19 @@ test("结束转出：没成就说为什么，写的还在；查到了订单，�
 }) => {
   const { state } = await mockBalance(page);
   state.withdrawals = [refusedWithdrawal()];
-  state.release = { refusal: "http", readyAt: Date.now() - 60_000 };
+  state.asideFull = true;
+  state.release = {
+    refusal: "http",
+    firstSentAt: Date.now() - 2 * hour,
+    readyAt: Date.now() - 60_000,
+  };
   await openApp(page, `/admin/balance?status=withdrawals&id=${withdrawalId}`);
   const detail = page.getByRole("complementary", { name: "详情" });
-  // Refused in words the site cannot read.
+  // Refused in words the site cannot read, and the fourth of its kind: the
+  // ones behind it wait.
   await expect(
     detail.getByText(
-      "Credit 站拒绝了，但它说的话本站看不懂。本站一直查不到这笔订单，🐟还锁着，后面的转出也都在等它。",
+      "Credit 站拒绝了，但它说的话本站看不懂。本站一直查不到这笔订单，🐟还锁着，后面的转出也都在等它。已经有 3 笔结果不明的转出在查，再多一笔就先停下。其中一笔有了结果，或者被你结束了，后面的就会接着发。",
     ),
   ).toBeVisible();
   await detail.getByRole("button", { name: "结束这笔转出" }).click();
@@ -802,9 +820,17 @@ test("结束转出：离上次发送不满一小时先按不了，到点自己�
   const { state } = await mockBalance(page);
   state.withdrawals = [
     refusedWithdrawal(),
-    { ...refusedWithdrawal({ id: secondWithdrawalId }), endable: false },
+    {
+      ...refusedWithdrawal({ id: secondWithdrawalId }),
+      endable: false,
+      aside: true,
+    },
   ];
-  state.release = { refusal: "recipient", readyAt: Date.now() + 5_000 };
+  state.release = {
+    refusal: "recipient",
+    firstSentAt: Date.now() - 2 * hour,
+    readyAt: Date.now() + 5_000,
+  };
   await openApp(page, `/admin/balance?status=withdrawals&id=${withdrawalId}`);
   const detail = page.getByRole("complementary", { name: "详情" });
   const button = detail.getByRole("button", { name: "结束这笔转出" });
@@ -822,7 +848,7 @@ test("结束转出：离上次发送不满一小时先按不了，到点自己�
   await page.getByRole("button", { name: /发不出去，要你去查/ }).click();
   await expect(
     detail.getByText(
-      "Credit 站的回复本站看不懂，本站不会自己再发，后面的转出也都在等它。去 Credit 站后台用本站业务号查一下。",
+      "Credit 站的回复本站看不懂，本站不会自己再发，后面的转出不用等它。去 Credit 站后台查收款人的订单，对照时间和到账数量。",
     ),
   ).toBeVisible();
   await expect(button).toHaveCount(0);
@@ -834,7 +860,11 @@ test("结束转出：满一小时以后先重读了详情、秒还没走到，�
   await page.clock.install();
   const { state, count } = await mockBalance(page);
   state.withdrawals = [refusedWithdrawal()];
-  state.release = { refusal: "recipient", readyAt: Date.now() + hour };
+  state.release = {
+    refusal: "recipient",
+    firstSentAt: Date.now() - 2 * hour,
+    readyAt: Date.now() + hour,
+  };
   await openApp(page, `/admin/balance?status=withdrawals&id=${withdrawalId}`);
   const detail = page.getByRole("complementary", { name: "详情" });
   const button = detail.getByRole("button", { name: "结束这笔转出" });
@@ -875,10 +905,15 @@ test("手机上：结束转出填了一半换看另一笔，不会带过去", as
     refusedWithdrawal({
       id: secondWithdrawalId,
       businessNo: "hb.lafi.sh_out_2",
+      creditMinor: 8_800,
       createdAt: Date.now() - 2 * hour,
     }),
   ];
-  state.release = { refusal: "recipient", readyAt: Date.now() - 60_000 };
+  state.release = {
+    refusal: "recipient",
+    firstSentAt: Date.now() - 2 * hour,
+    readyAt: Date.now() - 60_000,
+  };
   await openApp(page, "/admin/balance?status=withdrawals");
   const rows = page
     .getByRole("main")
@@ -898,7 +933,7 @@ test("手机上：结束转出填了一半换看另一笔，不会带过去", as
   await expect(detail.getByText("hb.lafi.sh_out_2")).toBeVisible();
   await expect(dialog).toHaveCount(0);
   await detail.getByRole("button", { name: "结束这笔转出" }).click();
-  await expect(dialog.getByText("hb.lafi.sh_out_2")).toBeVisible();
+  await expect(dialog.getByText("88.00 LDC")).toBeVisible();
   await expect(dialog.getByRole("checkbox")).not.toBeChecked();
   await expect(dialog.getByLabel("原因")).toHaveValue("");
 });

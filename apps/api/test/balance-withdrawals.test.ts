@@ -113,8 +113,17 @@ const refusals = {
   words: "没有见过的说法",
 } as const;
 type Refusal = keyof typeof refusals;
-/** `forbidden`: a 403. `credentials`: the app's key, as `lookup` has it. */
-type Distribute = "ok" | "timeout" | "forbidden" | "credentials" | Refusal;
+/**
+ * `lost`: the order is made and nobody hears of it. `forbidden`: a 403.
+ * `credentials`: the app's key, as `lookup` has it.
+ */
+type Distribute =
+  | "ok"
+  | "lost"
+  | "timeout"
+  | "forbidden"
+  | "credentials"
+  | Refusal;
 type Lookup = "ok" | "timeout" | "throttled" | "credentials";
 
 /** Credit's distribute and order query, the platform app's key checked. */
@@ -153,14 +162,25 @@ function fakeCredit() {
         return json({ error_msg: "认证失败", data: null }, 401);
       if (next === "forbidden")
         return json({ error_msg: refusals.words, data: null }, 403);
-      if (next !== "ok")
+      if (next !== "ok" && next !== "lost")
         return json({ error_msg: refusals[next], data: null }, 400);
+      // Its own database has one order at most for a 业务号.
+      if (orders.has(String(body.out_trade_no)))
+        return json(
+          {
+            error_msg:
+              'ERROR: duplicate key value violates unique constraint "idx_orders_client_merchant_order" (SQLSTATE 23505)',
+            data: null,
+          },
+          400,
+        );
       const order = {
         outTradeNo: String(body.out_trade_no),
         money: String(body.amount),
         tradeNo: `credit_${orders.size + 1}`,
       };
       orders.set(order.outTradeNo, order);
+      if (next === "lost") throw new Error("timeout");
       return json({
         error_msg: "",
         data: { out_trade_no: order.outTradeNo, trade_no: order.tradeNo },
@@ -298,14 +318,18 @@ async function task(withdrawalId: string) {
     }>();
 }
 
-/** The platform app's payment cycle, its next step due now. */
-async function cycle(platformId: string) {
+/**
+ * The platform app's payment cycle, the next step of its line due now.
+ * `aside`: that of those standing aside instead, which go first when due.
+ */
+async function cycle(platformId: string, aside = false) {
   await env.DB.prepare(
     `UPDATE payment_tasks SET next_run_at=0,next_query_at=CASE WHEN next_query_at IS NULL THEN NULL ELSE 0 END,
       next_send_at=CASE WHEN next_send_at IS NULL THEN NULL ELSE 0 END
-    WHERE merchant_id=? AND status IN ('pending','sending','reconciling','waiting')`,
+    WHERE merchant_id=? AND status IN ('pending','sending','reconciling','waiting')
+      AND (set_aside_at IS NOT NULL)=?`,
   )
-    .bind(platformId)
+    .bind(platformId, Number(aside))
     .run();
   return runMerchantCycle(bindings(), platformId);
 }
@@ -1068,138 +1092,155 @@ describe("转出 while real payments are paused", () => {
   });
 });
 
-describe("结束这笔转出", () => {
-  type Opened = Awaited<ReturnType<typeof openWithdrawals>>;
-  const HOUR = 3_600_000;
-  const NOT_NOW = "这笔转出现在不能结束。";
+type Opened = Awaited<ReturnType<typeof openWithdrawals>>;
+const HOUR = 3_600_000;
+const NOT_NOW = "这笔转出现在不能结束。";
 
-  const ask = async (
-    { tester, settingsVersion }: Pick<Opened, "tester" | "settingsVersion">,
-    amount = "10.00",
-  ) => {
-    const asked = await call("POST", "/me/balance/withdrawals", tester, {
-      requestId: crypto.randomUUID(),
-      settingsVersion,
-      by: "debit",
-      amount,
-    });
-    expect(asked.status).toBe(200);
-    return (asked.json as WithdrawalJson).withdrawal;
-  };
-  const taskIdOf = async (withdrawalId: string) =>
-    (await task(withdrawalId))?.id ?? "";
-  /** As if its sends and lookups so far had been that much earlier. */
-  const later = async (withdrawalId: string, ms = HOUR) => {
-    await env.DB.prepare(
-      "UPDATE payment_attempts SET started_at=started_at-?1,finished_at=finished_at-?1 WHERE task_id=?2",
-    )
-      .bind(ms, await taskIdOf(withdrawalId))
-      .run();
-  };
-  /** Sent with no answer, not found, sent again and refused for good. */
-  const refused = async (
-    { credit, platformId }: Pick<Opened, "credit" | "platformId">,
-    refusal: Refusal = "recipient",
-  ) => {
-    credit.next("timeout");
-    await cycle(platformId);
-    credit.next(refusal);
-    await cycle(platformId);
-    await cycle(platformId);
-  };
-  /** Refused this many times in words the site does not know. */
-  const refusedInWords = async (
-    { credit, platformId }: Pick<Opened, "credit" | "platformId">,
-    withdrawalId: string,
-    times: number,
-  ) => {
-    credit.next("words");
-    await cycle(platformId);
-    for (let round = 1; round < times; round++) {
-      await later(withdrawalId, 3 * HOUR);
-      await cycle(platformId);
-      await cycle(platformId);
-    }
-  };
-  const release = (
-    who: Actor,
-    id: string,
-    body: unknown = { reason: "后台没有这笔订单", checked: true },
-  ) => call("POST", `/admin/balance/withdrawals/${id}/release`, who, body);
-  type Failure = { error: { code: string; message: string } };
-  const messageOf = (result: { json: never }) =>
-    (result.json as Failure).error.message;
-  type Detail = {
-    withdrawal: WithdrawalJson["withdrawal"];
-    stuck: boolean;
-    endable: boolean;
-    release: { refusal: string; readyAt: number } | null;
-    released: { at: number; reason: string; username: string } | null;
-  };
-  const detail = async (admin: Actor, id: string) =>
-    (await call("GET", `/admin/balance/withdrawals/${id}`, admin))
-      .json as Detail;
-  /** Everything ending it would move. */
-  const books = async (withdrawalId: string) => {
-    const [payment, own, lock, entries, releases, merchant] =
-      await env.DB.batch<Record<string, unknown>>([
-        env.DB.prepare(
-          "SELECT status,unknown_outcome,send_block_reason,attempt_count FROM payment_tasks WHERE withdrawal_id=?",
-        ).bind(withdrawalId),
-        env.DB.prepare(
-          "SELECT status,failure_reason FROM balance_withdrawals WHERE id=?",
-        ).bind(withdrawalId),
-        env.DB.prepare(
-          "SELECT status,remaining_minor FROM balance_locks WHERE withdrawal_id=?",
-        ).bind(withdrawalId),
-        env.DB.prepare(
-          `SELECT e.user_id,e.kind,e.available_delta_minor AS available,e.locked_delta_minor AS locked FROM balance_entries e
-          JOIN balance_locks l ON l.id=e.lock_id WHERE l.withdrawal_id=? ORDER BY e.created_at,e.kind`,
-        ).bind(withdrawalId),
-        env.DB.prepare(
-          "SELECT refusal,reason FROM balance_withdrawal_releases WHERE withdrawal_id=?",
-        ).bind(withdrawalId),
-        env.DB.prepare(
-          "SELECT active_task_id FROM merchants WHERE id=(SELECT merchant_id FROM balance_withdrawals WHERE id=?)",
-        ).bind(withdrawalId),
-      ]);
-    return {
-      payment: payment?.results[0],
-      withdrawal: own?.results[0],
-      lock: lock?.results[0],
-      entries: entries?.results,
-      releases: releases?.results,
-      active: merchant?.results[0]?.active_task_id,
-    };
-  };
-  const clean = async (admin: Actor) =>
-    expect(
-      (await call("GET", "/admin/balance/ledger-check", admin)).json,
-    ).toMatchObject({ count: 0, parts: [] });
-
-  const objects: ReturnType<typeof merchantObject>[] = [];
-  /** The platform app's own object, sending for real as production does. */
-  const live = async () => {
-    const stub = merchantObject(bindings(), CLIENT_ID);
-    objects.push(stub);
-    await runInDurableObject(stub, (instance) => {
-      (instance as unknown as { env: ApiBindings }).env = bindings();
-    });
-    return stub;
-  };
-  const opened = async () => {
-    const all = await openWithdrawals();
-    return { ...all, object: await live() };
-  };
-
-  afterEach(async () => {
-    for (const stub of objects.splice(0))
-      await runInDurableObject(stub, (_instance, state) =>
-        state.storage.deleteAlarm(),
-      );
+const ask = async (
+  { tester, settingsVersion }: Pick<Opened, "tester" | "settingsVersion">,
+  amount = "10.00",
+) => {
+  const asked = await call("POST", "/me/balance/withdrawals", tester, {
+    requestId: crypto.randomUUID(),
+    settingsVersion,
+    by: "debit",
+    amount,
   });
+  expect(asked.status).toBe(200);
+  return (asked.json as WithdrawalJson).withdrawal;
+};
+const taskIdOf = async (withdrawalId: string) =>
+  (await task(withdrawalId))?.id ?? "";
+/** As if its sends and lookups so far had been that much earlier. */
+const later = async (withdrawalId: string, ms = HOUR) => {
+  await env.DB.prepare(
+    "UPDATE payment_attempts SET started_at=started_at-?1,finished_at=finished_at-?1 WHERE task_id=?2",
+  )
+    .bind(ms, await taskIdOf(withdrawalId))
+    .run();
+};
+/** Sent with no answer, not found, sent again and refused for good. */
+const refused = async (
+  { credit, platformId }: Pick<Opened, "credit" | "platformId">,
+  refusal: Refusal = "recipient",
+) => {
+  credit.next("timeout");
+  await cycle(platformId);
+  credit.next(refusal);
+  await cycle(platformId);
+  await cycle(platformId);
+};
+const standsAside = async (withdrawalId: string) =>
+  (await env.DB.prepare(
+    "SELECT set_aside_at FROM payment_tasks WHERE withdrawal_id=?",
+  )
+    .bind(withdrawalId)
+    .first<number>("set_aside_at")) !== null;
+/** Refused this many times in words the site does not know. */
+const refusedInWords = async (
+  { credit, platformId }: Pick<Opened, "credit" | "platformId">,
+  withdrawalId: string,
+  times: number,
+) => {
+  credit.next("words");
+  await cycle(platformId);
+  for (let round = 1; round < times; round++) {
+    await later(withdrawalId, 3 * HOUR);
+    // Looked up, then sent again, aside or not by then.
+    for (let step = 0; step < 2; step++)
+      await cycle(platformId, await standsAside(withdrawalId));
+  }
+};
+const release = (
+  who: Actor,
+  id: string,
+  body: unknown = { reason: "后台没有这笔订单", checked: true },
+) => call("POST", `/admin/balance/withdrawals/${id}/release`, who, body);
+type Failure = { error: { code: string; message: string } };
+const messageOf = (result: { json: never }) =>
+  (result.json as Failure).error.message;
+type Detail = {
+  withdrawal: WithdrawalJson["withdrawal"];
+  stuck: boolean;
+  endable: boolean;
+  aside: boolean;
+  asideFull: boolean;
+  release: { refusal: string; firstSentAt: number; readyAt: number } | null;
+  released: { at: number; reason: string; username: string } | null;
+};
+const detail = async (admin: Actor, id: string) =>
+  (await call("GET", `/admin/balance/withdrawals/${id}`, admin)).json as Detail;
+/** 结束这笔转出 waits twelve seconds for its turn: here it does not. */
+const hurry = () => {
+  const wait = globalThis.setTimeout;
+  return vi
+    .spyOn(globalThis, "setTimeout")
+    .mockImplementation(((run: () => void, ms?: number) =>
+      wait(run, ms === 500 ? 0 : ms)) as typeof setTimeout);
+};
+/** Everything ending it would move. */
+const books = async (withdrawalId: string) => {
+  const [payment, own, lock, entries, releases, merchant] = await env.DB.batch<
+    Record<string, unknown>
+  >([
+    env.DB.prepare(
+      "SELECT status,unknown_outcome,send_block_reason,attempt_count FROM payment_tasks WHERE withdrawal_id=?",
+    ).bind(withdrawalId),
+    env.DB.prepare(
+      "SELECT status,failure_reason FROM balance_withdrawals WHERE id=?",
+    ).bind(withdrawalId),
+    env.DB.prepare(
+      "SELECT status,remaining_minor FROM balance_locks WHERE withdrawal_id=?",
+    ).bind(withdrawalId),
+    env.DB.prepare(
+      `SELECT e.user_id,e.kind,e.available_delta_minor AS available,e.locked_delta_minor AS locked FROM balance_entries e
+        JOIN balance_locks l ON l.id=e.lock_id WHERE l.withdrawal_id=? ORDER BY e.created_at,e.kind`,
+    ).bind(withdrawalId),
+    env.DB.prepare(
+      "SELECT refusal,reason FROM balance_withdrawal_releases WHERE withdrawal_id=?",
+    ).bind(withdrawalId),
+    env.DB.prepare(
+      "SELECT active_task_id FROM merchants WHERE id=(SELECT merchant_id FROM balance_withdrawals WHERE id=?)",
+    ).bind(withdrawalId),
+  ]);
+  return {
+    payment: payment?.results[0],
+    withdrawal: own?.results[0],
+    lock: lock?.results[0],
+    entries: entries?.results,
+    releases: releases?.results,
+    active: merchant?.results[0]?.active_task_id,
+  };
+};
+const clean = async (admin: Actor) =>
+  expect(
+    (await call("GET", "/admin/balance/ledger-check", admin)).json,
+  ).toMatchObject({ count: 0, parts: [] });
 
-  it("gives the 🐟 back an hour after the last send, and the line goes on", async () => {
+const objects: ReturnType<typeof merchantObject>[] = [];
+/** The platform app's own object, sending for real as production does. */
+const live = async () => {
+  const stub = merchantObject(bindings(), CLIENT_ID);
+  objects.push(stub);
+  await runInDurableObject(stub, (instance) => {
+    (instance as unknown as { env: ApiBindings }).env = bindings();
+  });
+  return stub;
+};
+const opened = async () => {
+  const all = await openWithdrawals();
+  return { ...all, object: await live() };
+};
+
+afterEach(async () => {
+  for (const stub of objects.splice(0))
+    await runInDurableObject(stub, (_instance, state) =>
+      state.storage.deleteAlarm(),
+    );
+});
+
+describe("结束这笔转出", () => {
+  it("gives the 🐟 back an hour after the last send, the line having gone on without it", async () => {
     const all = await opened();
     const { admin, tester, credit, platformId } = all;
     const withdrawal = await ask(all);
@@ -1210,15 +1251,21 @@ describe("结束这笔转出", () => {
       send_block_reason: "recipient",
       unknown_outcome: 1,
     });
-    // Looked up for ever, and all behind it waits.
+    // Looked up for ever, beside the line (让到一边).
     credit.next("ok");
-    for (let round = 0; round < 3; round++) await cycle(platformId);
-    expect(credit.sent).toHaveLength(2);
+    for (let round = 0; round < 5; round++) await cycle(platformId);
+    expect(credit.sent.map((body) => body.out_trade_no)).toEqual([
+      withdrawal.businessNo,
+      withdrawal.businessNo,
+      behind.businessNo,
+    ]);
+    expect((await task(behind.id))?.status).toBe("confirmed");
     const before = await detail(admin, withdrawal.id);
     expect(before).toMatchObject({
       withdrawal: { status: "sending", wait: "checking" },
       stuck: true,
       endable: true,
+      aside: true,
       release: { refusal: "recipient" },
       released: null,
     });
@@ -1273,7 +1320,7 @@ describe("结束这笔转出", () => {
       releases: [{ refusal: "recipient", reason: "后台没有这笔订单" }],
       active: null,
     });
-    expect(await account(tester.id)).toEqual({ available: 4500, locked: 500 });
+    expect(await account(tester.id)).toEqual({ available: 4500, locked: 0 });
     await clean(admin);
     const read = await call(
       "GET",
@@ -1285,14 +1332,7 @@ describe("结束这笔转出", () => {
       failure: "recipient",
       wait: null,
     });
-
-    // The one behind it, by the timer.
-    expect(await sweepPayments(bindings())).toBeGreaterThan(0);
-    expect(credit.sent.map((body) => body.out_trade_no)).toEqual([
-      withdrawal.businessNo,
-      withdrawal.businessNo,
-      behind.businessNo,
-    ]);
+    expect(credit.sent).toHaveLength(3);
   });
 
   it.each(["self_payment", "configuration", "validation"] as const)(
@@ -1457,7 +1497,7 @@ describe("结束这笔转出", () => {
     expect(await account(tester.id)).toEqual({ available: 4000, locked: 1000 });
   });
 
-  it("moves nothing when the lookup has no answer, or another one is running", async () => {
+  it("moves nothing when the lookup has no answer, or another payment does not let it have its turn", async () => {
     const all = await opened();
     const { admin, tester, credit, platformId } = all;
     const withdrawal = await ask(all);
@@ -1487,9 +1527,13 @@ describe("结束这笔转出", () => {
       .bind(Date.now() + 30_000, platformId)
       .run();
     const asked = credit.asked.length;
+    const hurried = hurry();
     const busy = await release(admin, withdrawal.id);
     expect(busy.status).toBe(409);
-    expect(messageOf(busy)).toBe("正在查这笔订单，等一下再试一次。");
+    expect(messageOf(busy)).toBe(
+      "正在发别的转出，还没轮到查这一笔。等一下再试一次。",
+    );
+    hurried.mockRestore();
     expect(credit.asked).toHaveLength(asked);
     await env.DB.prepare(
       "UPDATE merchants SET lease_token=NULL,lease_until=NULL WHERE id=?",
@@ -1627,7 +1671,7 @@ describe("结束这笔转出", () => {
 
   it("falls whole when something moved since its lookup, and answers with the ended one when only the answer was lost", async () => {
     const all = await opened();
-    const { admin, tester, platformId } = all;
+    const { admin, tester } = all;
     const withdrawal = await ask(all);
     await refused(all);
     await later(withdrawal.id);
@@ -1654,14 +1698,28 @@ describe("结束这笔转出", () => {
         for (const spy of spies) spy.mockRestore();
       };
     };
-    const lease = (token: string | null) =>
-      env.DB.prepare("UPDATE merchants SET lease_token=? WHERE id=?")
-        .bind(token, platformId)
+    // Another press's lookup of it, begun and then answered.
+    const taskId = await taskIdOf(withdrawal.id);
+    const begin = async () => {
+      const id = crypto.randomUUID();
+      await env.DB.prepare(
+        "INSERT INTO payment_attempts (id,task_id,token,operation,purpose,outcome,credential_version,started_at) VALUES (?,?,'other','query','recovery','started',1,?)",
+      )
+        .bind(id, taskId, Date.now())
         .run();
+      return () =>
+        env.DB.prepare(
+          "UPDATE payment_attempts SET outcome='unknown',reason='checking_not_found',http_status=404,finished_at=? WHERE id=?",
+        )
+          .bind(Date.now(), id)
+          .run();
+    };
 
     let fell = "";
+    let answered: () => Promise<unknown> = async () => undefined;
+    const hurried = hurry();
     const taken = around(async (go) => {
-      await lease("other");
+      answered = await begin();
       return go().catch((error) => {
         fell = String(error);
         throw error;
@@ -1669,30 +1727,33 @@ describe("结束这笔转出", () => {
     });
     const pressed = await release(admin, withdrawal.id);
     taken();
+    hurried.mockRestore();
     expect(fell).toContain("withdrawal cannot be released");
     expect(pressed.status).toBe(409);
     expect(messageOf(pressed)).toBe("正在查这笔订单，等一下再试一次。");
-    await lease(null);
-    expect(await books(withdrawal.id)).toEqual(held);
+    await answered();
+    // The lookup of its own before it let the line go on.
+    const still = { ...held, active: null };
+    expect(await books(withdrawal.id)).toEqual(still);
 
     // In its way at that moment only, as another press's lookup is: it can
     // still be ended, and is not told that it cannot.
     fell = "";
     const between = around(async (go) => {
-      await lease("other");
+      const over = await begin();
       return go()
         .catch((error) => {
           fell = String(error);
           throw error;
         })
-        .finally(() => lease(null));
+        .finally(over);
     });
     const beaten = await release(admin, withdrawal.id);
     between();
     expect(fell).toContain("withdrawal cannot be released");
     expect(beaten.status).toBe(409);
     expect(messageOf(beaten)).toBe("正在查这笔订单，等一下再试一次。");
-    expect(await books(withdrawal.id)).toEqual(held);
+    expect(await books(withdrawal.id)).toEqual(still);
 
     const lost = around(async (go) => {
       await go();
@@ -1785,10 +1846,14 @@ describe("结束这笔转出", () => {
     expect(messageOf(third)).toBe(NOT_NOW);
 
     // The fourth try is its last (UNKNOWN_REFUSAL_RETRY_MS).
+    const steps = async (count: number) => {
+      for (let round = 0; round < count; round++)
+        await cycle(platformId, await standsAside(withdrawal.id));
+    };
     await later(withdrawal.id, 3 * HOUR);
-    for (let round = 0; round < 2; round++) await cycle(platformId);
+    await steps(2);
     await later(withdrawal.id, 3 * HOUR);
-    for (let round = 0; round < 3; round++) await cycle(platformId);
+    await steps(3);
     expect(credit.sent).toHaveLength(4);
     expect(await detail(admin, withdrawal.id)).toMatchObject({
       stuck: true,
@@ -1971,6 +2036,461 @@ describe("结束这笔转出", () => {
   );
 });
 
+describe("让到一边", () => {
+  /** One step of the line at its own times, nothing made due by hand. */
+  const step = (platformId: string) => runMerchantCycle(bindings(), platformId);
+  const statusOf = (id: string) =>
+    env.DB.prepare("SELECT status FROM balance_withdrawals WHERE id=?")
+      .bind(id)
+      .first<string>("status");
+
+  /** Runs this after the lookup of 结束这笔转出, right before it ends it. */
+  const asItEnds = (run: () => Promise<unknown>) => {
+    const batch = env.DB.batch.bind(env.DB);
+    const prepare = env.DB.prepare.bind(env.DB);
+    let ends = false;
+    const reads = vi
+      .spyOn(env.DB, "prepare")
+      .mockImplementation((sql: string) => {
+        ends ||= sql.startsWith("INSERT INTO balance_withdrawal_releases");
+        return prepare(sql);
+      });
+    const writes = vi.spyOn(env.DB, "batch").mockImplementation((async (
+      statements: D1PreparedStatement[],
+    ) => {
+      if (ends) {
+        ends = false;
+        await run();
+      }
+      return batch(statements);
+    }) as never);
+    return () => {
+      reads.mockRestore();
+      writes.mockRestore();
+    };
+  };
+
+  // 2026-12-31 13:05: one 转出 stood for five hours before fifteen others.
+  it("lets the ones behind go on past one with no answer that Credit then refused", async () => {
+    const all = await openWithdrawals();
+    const { credit, platformId } = all;
+    const first = await ask(all);
+    const behind = [await ask(all, "5.00"), await ask(all, "6.00")];
+    credit.next("timeout");
+    await cycle(platformId);
+    await cycle(platformId);
+    credit.next("recipient");
+    await cycle(platformId);
+    expect(credit.sent.map((body) => body.out_trade_no)).toEqual([
+      first.businessNo,
+      first.businessNo,
+    ]);
+    expect(await task(first.id)).toMatchObject({
+      status: "reconciling",
+      send_block_reason: "recipient",
+      unknown_outcome: 1,
+    });
+
+    // Looked up once more, and Credit has no such order.
+    credit.next("ok");
+    await cycle(platformId);
+    expect(credit.sent).toHaveLength(2);
+    await step(platformId);
+    expect(credit.sent.at(2)).toMatchObject({
+      out_trade_no: behind[0]?.businessNo,
+    });
+    for (let round = 0; round < 8; round++) await cycle(platformId);
+    for (const { id } of behind) expect(await statusOf(id)).toBe("sent");
+    // It is itself neither sent again nor over.
+    expect(credit.sent).toHaveLength(4);
+    expect(await statusOf(first.id)).toBe("sending");
+  });
+
+  it("is 已发放 when its order turns up after all, its 🐟 taken once", async () => {
+    const all = await openWithdrawals();
+    const { admin, tester, credit, platformId } = all;
+    const first = await ask(all);
+    await refused(all);
+    await cycle(platformId);
+    expect((await detail(admin, first.id)).aside).toBe(true);
+    credit.next("ok");
+    credit.orders.set(first.businessNo, {
+      outTradeNo: first.businessNo,
+      money: "10.00",
+      tradeNo: "credit_late",
+    });
+    await cycle(platformId, true);
+    expect(await statusOf(first.id)).toBe("sent");
+    expect(credit.sent).toHaveLength(2);
+    expect(await account(tester.id)).toEqual({ available: 4000, locked: 0 });
+    expect(await books(first.id)).toMatchObject({
+      lock: { status: "spent", remaining_minor: 0 },
+      active: null,
+    });
+    await clean(admin);
+  });
+
+  it("can be ended while the next one is on its way: that one is paid, this one's 🐟 go back once", async () => {
+    const all = await opened();
+    const { admin, tester, credit, platformId } = all;
+    const first = await ask(all);
+    const behind = await ask(all, "5.00");
+    await refused(all);
+    await cycle(platformId);
+    credit.next("ok");
+    await later(first.id);
+    await env.DB.prepare(
+      "UPDATE payment_tasks SET next_query_at=?1,next_run_at=?1 WHERE withdrawal_id=?2",
+    )
+      .bind(Date.now() + HOUR, first.id)
+      .run();
+    // The one behind: sent, and its own lookup is out when 结束 is pressed.
+    let answer = () => {};
+    credit.hold(
+      new Promise((resolve) => {
+        answer = resolve;
+      }),
+    );
+    expect((await step(platformId)).processed).toBe(true);
+    await env.DB.prepare(
+      "UPDATE payment_tasks SET next_query_at=0,next_run_at=0 WHERE withdrawal_id=?",
+    )
+      .bind(behind.id)
+      .run();
+    const asked = credit.asked.length;
+    const going = step(platformId);
+    await vi.waitFor(() => expect(credit.asked).toHaveLength(asked + 1));
+    expect(credit.asked.at(-1)).toBe(behind.businessNo);
+    const presses = [release(admin, first.id), release(admin, first.id)];
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    expect(await statusOf(first.id)).toBe("sending");
+    answer();
+    await going;
+    for (const pressed of await Promise.all(presses)) {
+      expect(pressed.status).toBe(200);
+      expect(pressed.json).toMatchObject({ withdrawal: { status: "failed" } });
+    }
+    expect(await statusOf(behind.id)).toBe("sent");
+    const after = await books(first.id);
+    expect(after).toMatchObject({
+      payment: { status: "failed", attempt_count: 2 },
+      lock: { status: "released", remaining_minor: 0 },
+      releases: [{ refusal: "recipient" }],
+      active: null,
+    });
+    expect(after.entries).toHaveLength(2);
+    expect(await standsAside(first.id)).toBe(false);
+    expect(await account(tester.id)).toEqual({ available: 4500, locked: 0 });
+    await clean(admin);
+    for (let round = 0; round < 4; round++) await cycle(platformId);
+    expect(credit.sent).toHaveLength(3);
+    expect(await books(first.id)).toEqual(after);
+  });
+
+  it("is ended beside another payment's lease, which it leaves as it was", async () => {
+    const all = await opened();
+    const { admin, tester, platformId } = all;
+    const first = await ask(all);
+    const behind = await ask(all, "5.00");
+    await refused(all);
+    await cycle(platformId);
+    await later(first.id);
+    // The one behind took its turn between the lookup and the end.
+    const until = Date.now() + 30_000;
+    const behindId = await taskIdOf(behind.id);
+    const over = asItEnds(() =>
+      env.DB.prepare(
+        "UPDATE merchants SET lease_token='behind',lease_until=?,active_task_id=? WHERE id=?",
+      )
+        .bind(until, behindId, platformId)
+        .run(),
+    );
+    const pressed = await release(admin, first.id);
+    over();
+    expect(pressed.status).toBe(200);
+    expect(await account(tester.id)).toEqual({ available: 4500, locked: 500 });
+    expect(
+      await env.DB.prepare(
+        "SELECT lease_token,lease_until,active_task_id FROM merchants WHERE id=?",
+      )
+        .bind(platformId)
+        .first(),
+    ).toEqual({
+      lease_token: "behind",
+      lease_until: until,
+      active_task_id: await taskIdOf(behind.id),
+    });
+  });
+
+  it("goes on after another payment's step, for twelve seconds at most, and says whose turn it was", async () => {
+    const all = await opened();
+    const { admin, tester, credit, platformId } = all;
+    const first = await ask(all);
+    await refused(all);
+    await later(first.id);
+    const held = await books(first.id);
+    const get = env.MERCHANT_DO.get.bind(env.MERCHANT_DO);
+    type Stub = ReturnType<typeof get>;
+    const clock = Date.now.bind(Date);
+    let skew = 0;
+    const time = vi.spyOn(Date, "now").mockImplementation(() => clock() + skew);
+    // Each wake is a step of another payment's, and takes seven seconds.
+    const another = () =>
+      ({
+        fetch: async () => {
+          skew += 7_000;
+          return Response.json({ processed: true, nextRunAt: null });
+        },
+      }) as unknown as Stub;
+    const spy = vi.spyOn(env.MERCHANT_DO, "get").mockImplementation(another);
+    const asked = credit.asked.length;
+    const busy = await release(admin, first.id);
+    expect(busy.status).toBe(409);
+    expect(messageOf(busy)).toBe(
+      "正在发别的转出，还没轮到查这一笔。等一下再试一次。",
+    );
+    expect(spy).toHaveBeenCalledTimes(2);
+    expect(credit.asked).toHaveLength(asked);
+    expect(await books(first.id)).toEqual(held);
+    expect(await account(tester.id)).toEqual({ available: 4000, locked: 1000 });
+
+    // One such step, and the next is its own.
+    spy.mockReset();
+    spy.mockImplementation((id) => get(id)).mockImplementationOnce(another);
+    const done = await release(admin, first.id);
+    expect(done.status).toBe(200);
+    expect(credit.asked.length).toBeGreaterThan(asked);
+    expect(await account(tester.id)).toEqual({ available: 5000, locked: 0 });
+    spy.mockRestore();
+    time.mockRestore();
+    expect(platformId).toBeTruthy();
+  });
+
+  it("asks again when another payment's turn is over by the time it looks, and says so when Credit does not answer", async () => {
+    const all = await opened();
+    const { admin, credit, platformId } = all;
+    const first = await ask(all);
+    await ask(all, "5.00");
+    await refused(all);
+    await cycle(platformId);
+    await later(first.id);
+    const get = env.MERCHANT_DO.get.bind(env.MERCHANT_DO);
+    type Stub = ReturnType<typeof get>;
+    // Its own lookup has no answer, and the next payment has the turn at once.
+    credit.lookup("timeout");
+    const spy = vi.spyOn(env.MERCHANT_DO, "get");
+    spy.mockImplementationOnce(
+      (id) =>
+        ({
+          fetch: async (url: string, init: RequestInit) => {
+            const response = await get(id).fetch(url, init);
+            await env.DB.prepare(
+              "UPDATE merchants SET lease_token='behind',lease_until=? WHERE id=?",
+            )
+              .bind(Date.now() + 30_000, platformId)
+              .run();
+            return response;
+          },
+        }) as unknown as Stub,
+    );
+    const lost = await release(admin, first.id);
+    expect(lost.status).toBe(409);
+    expect(messageOf(lost)).toBe(
+      "没有连上 Credit 站，这次没查成，🐟还锁着。可以再试一次。",
+    );
+    await env.DB.prepare(
+      "UPDATE merchants SET lease_token=NULL,lease_until=NULL WHERE id=?",
+    )
+      .bind(platformId)
+      .run();
+    // Turned away by a turn that ended just then: one more try is its own.
+    credit.lookup("ok");
+    spy.mockImplementationOnce(
+      () =>
+        ({
+          fetch: async () =>
+            Response.json({ processed: false, nextRunAt: null }),
+        }) as unknown as Stub,
+    );
+    expect((await release(admin, first.id)).status).toBe(200);
+    spy.mockRestore();
+  });
+
+  it("holds the line from the fourth on, and goes on once that one is ended, or one before it", async () => {
+    const all = await opened();
+    const { admin, tester, credit, platformId } = all;
+    const held = [];
+    for (let index = 0; index < 5; index++)
+      held.push(await ask(all, `${index + 2}.00`));
+    const last = await ask(all, "9.00");
+    credit.next("forbidden");
+    for (let round = 0; round < 16; round++) await cycle(platformId);
+    expect(credit.sent).toHaveLength(4);
+    for (const [index, { id }] of held.slice(0, 4).entries())
+      expect(await detail(admin, id)).toMatchObject({
+        stuck: true,
+        endable: false,
+        aside: index < 3,
+        asideFull: index === 3,
+      });
+    const active = async () =>
+      env.DB.prepare("SELECT active_task_id FROM merchants WHERE id=?")
+        .bind(platformId)
+        .first<string>("active_task_id");
+    const [first, , , fourth, fifth] = held;
+    expect(await active()).toBe(await taskIdOf(fourth?.id ?? ""));
+    // With no answer since, it waits for that, room or not.
+    const newest = async (reason: string) =>
+      env.DB.prepare(
+        `UPDATE payment_attempts SET reason=?1 WHERE id=(SELECT id FROM payment_attempts
+          WHERE task_id=?2 ORDER BY started_at DESC,id DESC LIMIT 1)`,
+      )
+        .bind(reason, await taskIdOf(fourth?.id ?? ""))
+        .run();
+    const full = async () => (await detail(admin, fourth?.id ?? "")).asideFull;
+    await newest("timeout");
+    expect(await full()).toBe(false);
+    await newest("checking_not_found");
+    expect(await full()).toBe(true);
+
+    // As 站长 can end them: refused in unknown words, four times each.
+    const refuseFourTimes = async (id: string) => {
+      const taskId = await taskIdOf(id);
+      await env.DB.prepare(
+        "UPDATE payment_attempts SET http_status=400 WHERE task_id=? AND operation='send'",
+      )
+        .bind(taskId)
+        .run();
+      for (let index = 0; index < 3; index++)
+        await env.DB.prepare(
+          "INSERT INTO payment_attempts (id,task_id,token,operation,purpose,outcome,reason,http_status,credential_version,started_at,finished_at) VALUES (?,?,?,'send','recovery','unknown','http',400,1,1,1)",
+        )
+          .bind(crypto.randomUUID(), taskId, crypto.randomUUID())
+          .run();
+      await later(id, 24 * HOUR);
+    };
+    // One standing aside, beside the fourth: the line is still the fourth's
+    // until its own next lookup, which now has room.
+    await refuseFourTimes(first?.id ?? "");
+    expect((await release(admin, first?.id ?? "")).status).toBe(200);
+    expect(await active()).toBe(await taskIdOf(fourth?.id ?? ""));
+    expect(await full()).toBe(false);
+    for (let round = 0; round < 4; round++) await cycle(platformId);
+    expect((await detail(admin, fourth?.id ?? "")).aside).toBe(true);
+    // The fifth holds it now: ended itself, the last one goes.
+    expect(await active()).toBe(await taskIdOf(fifth?.id ?? ""));
+    credit.next("ok");
+    await refuseFourTimes(fifth?.id ?? "");
+    // Also while one standing aside is looked up beside it at that moment.
+    const over = asItEnds(() =>
+      env.DB.prepare(
+        "UPDATE merchants SET lease_token='beside',lease_until=? WHERE id=?",
+      )
+        .bind(Date.now() + 30_000, platformId)
+        .run(),
+    );
+    expect((await release(admin, fifth?.id ?? "")).status).toBe(200);
+    over();
+    expect(await active()).toBeNull();
+    expect(
+      (
+        await env.DB.prepare(
+          "UPDATE merchants SET lease_token=NULL,lease_until=NULL WHERE id=? AND lease_token='beside'",
+        )
+          .bind(platformId)
+          .run()
+      ).meta.changes,
+    ).toBe(1);
+    for (let round = 0; round < 8; round++) await cycle(platformId);
+    expect(await statusOf(last.id)).toBe("sent");
+    expect(credit.sent).toHaveLength(6);
+    // 3 + 4 + 5 still locked, 9 gone, 2 and 6 back.
+    expect(await account(tester.id)).toEqual({ available: 2900, locked: 1200 });
+    await clean(admin);
+  });
+
+  // Whatever Credit answers, and whenever 结束 is pressed.
+  it.each([1, 2, 3])(
+    "takes the 🐟 of each once when it was paid, and gives them back once when it was not (%i)",
+    async (seed) => {
+      let state = seed * 1_103_515_245;
+      const random = () => {
+        // mulberry32
+        state = (state + 0x6d2b79f5) | 0;
+        let t = Math.imul(state ^ (state >>> 15), 1 | state);
+        t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+        return ((t ^ (t >>> 14)) >>> 0) / 4_294_967_296;
+      };
+      const pick = <T>(from: readonly T[]) =>
+        from[Math.floor(random() * from.length)] as T;
+      const all = await opened();
+      const { admin, tester, credit, platformId } = all;
+      const asked: WithdrawalJson["withdrawal"][] = [];
+      for (let index = 0; index < 12; index++)
+        asked.push(await ask(all, `${(index % 4) + 1}.00`));
+      const hurried = hurry();
+      /** What it is at was sent before. */
+      const waitsForAnswer = async (id: string) =>
+        (await env.DB.prepare("SELECT active_task_id FROM merchants WHERE id=?")
+          .bind(id)
+          .first("active_task_id")) !== null;
+      let ended = 0;
+      const checked = async () => {
+        let locked = 0;
+        let gone = 0;
+        for (const withdrawal of asked) {
+          const own = await books(withdrawal.id);
+          const paid = credit.orders.has(withdrawal.businessNo);
+          const minor = withdrawal.debitMinor;
+          const status = (own.withdrawal as { status: string }).status;
+          if (status === "sent") {
+            expect(paid).toBe(true);
+            gone += minor;
+          } else if (status === "sending") locked += minor;
+          else
+            expect({ status, paid }).toEqual({ status: "failed", paid: false });
+          expect(own.entries).toHaveLength(status === "sending" ? 1 : 2);
+        }
+        expect(await account(tester.id)).toEqual({
+          available: 5000 - locked - gone,
+          locked,
+        });
+      };
+      for (let round = 0; round < 150; round++) {
+        const open = [];
+        for (const { id } of asked)
+          if ((await statusOf(id)) === "sending") open.push(id);
+        if (!open.length) break;
+        // Not one refused at its first send, which is 未发出 at once: that
+        // leaves nothing unknown.
+        credit.next(
+          pick(["ok", "lost", "timeout", "timeout", "words", "forbidden"]),
+        );
+        if (await waitsForAnswer(platformId))
+          credit.next(pick(["recipient", "recipient", "timeout", "ok"]));
+        credit.lookup(pick(["ok", "ok", "ok", "timeout"]));
+        await cycle(platformId, random() < 0.3);
+        const id = pick(open);
+        await later(id, 3 * HOUR);
+        if (random() < 0.4) {
+          const pressed = await Promise.all([
+            release(admin, id),
+            ...(random() < 0.5 ? [cycle(platformId, random() < 0.5)] : []),
+          ]);
+          if (pressed[0].status === 200) ended++;
+          else expect(pressed[0].status).toBe(409);
+        }
+        if (round % 10 === 0) await checked();
+      }
+      await checked();
+      hurried.mockRestore();
+      expect(ended).toBeGreaterThan(0);
+      await clean(admin);
+    },
+    60_000,
+  );
+});
+
 describe("migration 0089", () => {
   const { TEST_MIGRATIONS } = env as typeof env & {
     TEST_MIGRATIONS: D1Migration[];
@@ -1983,9 +2503,20 @@ describe("migration 0089", () => {
   it("asks for the hour the page says", () => {
     const [, wait] =
       /a\.operation='send'\)<=NEW\.created_at-(\d+)/.exec(
-        written("0089", "balance_withdrawal_releases_insert_valid"),
+        written("0104", "balance_withdrawal_releases_insert_valid"),
       ) ?? [];
     expect(Number(wait)).toBe(WITHDRAWAL_RELEASE_WAIT_MS);
+  });
+
+  it("ends one by the same rules since 0104, but for a lease that may be another payment's", () => {
+    const name = "balance_withdrawal_releases_insert_valid";
+    const [before, after] = [written("0089", name), written("0104", name)];
+    expect(before).toContain("AND m.lease_token IS NULL");
+    expect(after).toBe(
+      before
+        .replace("    AND m.lease_token IS NULL\n", "")
+        .replace("  JOIN merchants m ON m.id=p.merchant_id\n", ""),
+    );
   });
 
   it("guards real payments as 0081 did, but for a 转出 the 站长 ended", () => {
