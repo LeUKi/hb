@@ -997,8 +997,9 @@ export function CodeStep({
     }
   };
   /**
-   * Another's from the 广场 (§15.4), or one's own met there: the version
-   * others use, 联网 asked first; the same one again keeps its answer.
+   * Another's from the 广场 (§15.4): the version others use, 联网 asked
+   * first; the same one again keeps its answer. One's own met there: its
+   * newest that passed, as from 我的, whichever others use.
    */
   const pickOther = async (
     judgeId: string,
@@ -1021,9 +1022,10 @@ export function CodeStep({
         return true;
       }
       if ("own" in outcome) {
+        // As it stands now: 我的 here may be older than its last deploy.
         const own =
-          usable.find((item) => item.id === judgeId) ??
-          (await fetchMyJudge(judgeId).catch(() => null));
+          (await fetchMyJudge(judgeId).catch(() => null)) ??
+          usable.find((item) => item.id === judgeId);
         if (own) return await pick(own, commit);
       }
       return false;

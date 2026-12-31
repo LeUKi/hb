@@ -7,8 +7,17 @@ import { JUDGE_OLDEST_PROTOCOL } from "@hb/contracts";
 export const COUNTED = `a.opened_at IS NOT NULL AND c.stopped_at IS NULL`;
 
 /** SQL: judge_versions row `v` passed on a protocol 红包 still open on. */
-const passedSql = (v: string) =>
+export const passedSql = (v: string) =>
   `${v}.passed = 1 AND ${v}.protocol >= ${JUDGE_OLDEST_PROTOCOL}`;
+
+/**
+ * SQL: the version of a 判定器 (its id an expression) its author opens a
+ * 红包 with: the newest that passed, not withdrawn — one on a protocol 红包
+ * still open on first, else a 旧判定器's, whose tests run again before.
+ */
+export const authorVersionSql = (judge: string) =>
+  `(SELECT av.n FROM judge_versions av WHERE av.judge_id = ${judge} AND av.passed = 1 AND av.withdrawn_at IS NULL
+    ORDER BY av.protocol >= ${JUDGE_OLDEST_PROTOCOL} DESC, av.n DESC LIMIT 1)`;
 
 /** SQL: judge_versions row `v` opened a 红包 that counts. */
 const openedSql = (v: string) =>

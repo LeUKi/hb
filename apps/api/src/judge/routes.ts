@@ -173,16 +173,18 @@ export const judgeRoutes = new Hono<ApiContext>()
       });
     },
   )
-  // 判定器广场 (docs/judge-square-design.md §8, §15): anyone may look.
+  // 判定器广场 (docs/judge-square-design.md §8, §15): anyone may look; one's
+  // own is marked.
   .get("/judges", async (c) => {
+    const session = await getOptionalActor(c);
     const tab = c.req.query("tab") === "all" ? "all" : "featured";
     const sort = c.req.query("sort") === "used" ? "used" : "recent";
     return c.json(
-      await listSquareJudges(c.env, {
-        tab,
-        sort,
-        cursor: c.req.query("cursor") || undefined,
-      }),
+      await listSquareJudges(
+        c.env,
+        { tab, sort, cursor: c.req.query("cursor") || undefined },
+        session?.user.id,
+      ),
     );
   })
   .get("/judges/:id", async (c) => {

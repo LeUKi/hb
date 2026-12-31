@@ -27,14 +27,14 @@
 - **附带网页认人**：`POST /api/activities/:id/page-identity`（[page-identity-design](page-identity-design.md)），终端客户端也能进附带网页的游戏。
 - **按用户名找人**（2026-12-18 加）：`GET /api/people?username=`、`GET /api/people/batch?username=…&username=…`（一次最多 100 个），和“领取范围 → 指定的人”用的是同一个：返回来过本站的人的数字 ID、用户名、昵称和头像，没来过的查不到。给客户端在付 LDC 前核对收款人用。算读取的次数，批量查一次算一次。
 - **写判定器**（2026-12-18 加）：在自己的编辑器里写，用命令行部署、跑测试。只碰自己的判定器：
-  - 看：`GET /api/me/judges`、`/api/me/judges/:id`、`/api/me/judges/:id/versions/:n`（代码和测试）；`/api/judges/:id`、`/api/judges/:id/versions/:n`、`/api/judges/:id/activities` 带令牌时按本人看，没进广场的自己的判定器也看得到。
+  - 看：`GET /api/me/judges`、`/api/me/judges/:id`、`/api/me/judges/:id/versions/:n`（代码和测试）；`/api/judges/:id`、`/api/judges/:id/versions/:n`、`/api/judges/:id/activities` 带令牌时按本人看，没进广场的自己的判定器也看得到；`/api/judges`（判定器广场）带令牌时，自己的判定器多一项 `uses`。
   - 部署和跑测试：`POST /api/judge/check`；新建的是“结束后公开”、不进广场。
   - 试：`POST /api/me/judges/:id/versions/:n/check`、`…/fill`、`…/try`。
   - 撤回：`POST /api/me/judges/:id/versions/:n/withdraw`，和网页上一样只能撤回没开放过红包的最新版。
 
 写判定器能放开，是因为令牌不能让别人用上新代码：新版本要等本人在网页上用它开放一个红包，别人才用得到；已经开放的红包用的是当时那一版。
 
-对别人有一样影响，和在网页上部署相同：已经在广场里的判定器（站长精选的除外）部署了测试全过的新版本，就显示“在更新”，别人暂时不能选它发新红包，直到本人用新版本开放红包或者撤回（[judge-square-design](judge-square-design.md) §17）。撤回也能用令牌做；只能退回一步，连着部署了几版时，撤回最新的一版不一定就恢复。
+对别人没有影响，和在网页上部署相同：已经在广场里的判定器部署了新版本，别人照样用原来那一版，直到本人用新版本开放一个红包（2026-12-31 起；原来一部署别人就不能选它了，见 [judge-square-design](judge-square-design.md) §17）。撤回也能用令牌做，只能退回一步。
 
 谁能部署、每天能部署和试跑几次，和网页上合在一起算，没有多给。
 

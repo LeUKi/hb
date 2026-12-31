@@ -57,10 +57,10 @@ import {
   runJudge,
   setupInJudge,
 } from "./sandbox";
-import { publicVersionOf, updatingOf, usableByOthers } from "./square";
+import { publicVersionOf, updatingOf, usableByOthers, usesOf } from "./square";
 import { judgeData, textDigest } from "./storage";
 import { usageStatement } from "./usage";
-import { featuredVersionSql } from "./version-sql";
+import { authorVersionSql, featuredVersionSql } from "./version-sql";
 
 /** What each encrypted part of a version is bound to. */
 export const versionData = (
@@ -377,6 +377,7 @@ type ListedJudge = JudgeRecord & {
   latest_n: number | null;
   latest_at: number | null;
   latest_passed: number | null;
+  latest_protocol: number | null;
   usable_n: number | null;
   stat_hongbao: number | null;
   stat_judged: number | null;
@@ -390,8 +391,8 @@ const SUMMARY = `SELECT j.*, ${OPENED} AS opened,
     (SELECT n FROM judge_versions WHERE judge_id = j.id ORDER BY n DESC LIMIT 1) AS latest_n,
     (SELECT deployed_at FROM judge_versions WHERE judge_id = j.id ORDER BY n DESC LIMIT 1) AS latest_at,
     (SELECT passed FROM judge_versions WHERE judge_id = j.id ORDER BY n DESC LIMIT 1) AS latest_passed,
-    (SELECT n FROM judge_versions WHERE judge_id = j.id AND passed = 1 AND withdrawn_at IS NULL
-      ORDER BY n DESC LIMIT 1) AS usable_n,
+    (SELECT protocol FROM judge_versions WHERE judge_id = j.id ORDER BY n DESC LIMIT 1) AS latest_protocol,
+    ${authorVersionSql("j.id")} AS usable_n,
     s.hongbao AS stat_hongbao, s.judged AS stat_judged, s.claimed AS stat_claimed,
     s.public_n AS stat_public_n, ${featuredVersionSql("j.id")} AS featured_n, f.pinned AS featured_pinned
   FROM judges j LEFT JOIN judge_stats s ON s.judge_id = j.id LEFT JOIN judge_features f ON f.judge_id = j.id`;
@@ -421,6 +422,10 @@ async function summaryOf(env: ApiBindings, row: ListedJudge): Promise<MyJudge> {
             n: row.latest_n,
             deployedAt: iso(row.latest_at),
             passed: row.latest_passed === 1,
+            ...(row.latest_passed === 1 &&
+            (row.latest_protocol ?? 0) < JUDGE_OLDEST_PROTOCOL
+              ? { old: true as const }
+              : {}),
           },
     usable:
       row.usable_n === null || !usable
@@ -455,19 +460,21 @@ async function summaryOf(env: ApiBindings, row: ListedJudge): Promise<MyJudge> {
   };
 }
 
+/** In the 广场 now: what others have of it is worked out (`uses`). */
+const inSquare = (row: ListedJudge) =>
+  row.listed_at !== null && row.taken_down_at === null;
+
 /**
- * Whether others may be waiting for its newest version (在更新, §17), told
- * from what the row has: only then is it worked out live, which reads its
- * versions and their 红包. The numbers are a run behind a 红包 just opened
+ * Whether others may not be on the version its author uses (§17), told from
+ * what the row has: only then is it worked out live, which reads its versions
+ * and their 红包. The numbers are a run behind a 红包 just opened
  * (judge_stats), so they rule out, never in.
  */
-const mayUpdate = (row: ListedJudge) =>
-  row.listed_at !== null &&
-  row.taken_down_at === null &&
-  row.featured_n === null &&
-  row.opened > 0 &&
+const mayDiffer = (row: ListedJudge, judge: MyJudge) =>
+  inSquare(row) &&
   row.usable_n !== null &&
-  row.usable_n > (row.stat_public_n ?? 0);
+  (judge.usable?.old === true ||
+    row.usable_n !== (row.featured_n ?? row.stat_public_n));
 
 /** 我的判定器 (§1 认得出来): the newest first, with their sender's 红包 moved over. */
 export async function listMyJudges(
@@ -484,11 +491,10 @@ export async function listMyJudges(
   ).results;
   return Promise.all(
     rows.map(async (row) => {
-      const [judge, updating] = await Promise.all([
-        summaryOf(env, row),
-        mayUpdate(row) ? updatingOf(env, row.id) : null,
-      ]);
-      return updating === null ? judge : { ...judge, updating };
+      const judge = await summaryOf(env, row);
+      return mayDiffer(row, judge)
+        ? { ...judge, uses: await usesOf(env, row.id) }
+        : judge;
     }),
   );
 }
@@ -514,13 +520,15 @@ export async function getMyJudge(
       .bind(judgeId)
       .all<VersionRecord & { opened: number }>()
   ).results;
-  const [publicN, updating, withdrawable] = await Promise.all([
+  const [publicN, updating, withdrawable, uses] = await Promise.all([
     publicVersionOf(env, judgeId),
     updatingOf(env, judgeId),
     withdrawableOf(env, judgeId),
+    inSquare(row) ? usesOf(env, judgeId) : undefined,
   ]);
   return {
     ...(await summaryOf(env, row)),
+    ...(uses ? { uses } : {}),
     publicN,
     updating,
     withdrawable,

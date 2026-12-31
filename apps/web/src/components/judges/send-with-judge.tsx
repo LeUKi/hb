@@ -20,10 +20,13 @@ export const sendWithJudgePath = (judgeId: string) =>
 export function SendWithJudge({
   judgeId,
   signedIn,
+  n,
   share = true,
 }: {
   judgeId: string;
   signedIn: boolean;
+  /** One's own newer than what others use (§17): the button names it. */
+  n?: number;
   /**
    * Others can use it, so its link is worth passing on; one's own that
    * only they can use is a plain button (a link would lead others nowhere).
@@ -39,6 +42,7 @@ export function SendWithJudge({
     return () => window.clearTimeout(timer);
   }, [copied]);
   const path = sendWithJudgePath(judgeId);
+  const words = n ? `用第 ${n} 版发红包` : "用它发红包";
   if (!share)
     return (
       <ButtonLink
@@ -46,7 +50,7 @@ export function SendWithJudge({
         href={path}
         onGo={() => void navigate({ to: "/new", search: { judge: judgeId } })}
       >
-        用它发红包
+        {words}
       </ButtonLink>
     );
   const copy = () => {
@@ -82,7 +86,7 @@ export function SendWithJudge({
             ? "已复制"
             : copied === "failed"
               ? "复制失败"
-              : "用它发红包",
+              : words,
         ]}
       </SplitButton>
       <span role="status" className="sr-only">

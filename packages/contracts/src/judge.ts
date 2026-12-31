@@ -441,6 +441,22 @@ export type MyJudgeVersion = {
   withdrawnAt: string | null;
 };
 
+/**
+ * One's own 判定器 in the 广场 beside what others have (docs/judge-square-
+ * design.md §17): `mine`, the newest version its author may open a 红包 with;
+ * `others`, the one others use, null while there is none they may.
+ */
+export type OwnJudgeUse = {
+  mine: number | null;
+  others: number | null;
+  /** `mine` is null for a 旧判定器's tests to run again on the new rules. */
+  old?: true;
+  /** No version of it opened a 红包 yet: the 广场 does not show it. */
+  unseen?: true;
+  /** 站长精选 is pinned (§23): others stay on it, whatever its author opens. */
+  pinned?: true;
+};
+
 /** A sender's own 判定器, as 我的判定器 lists it. */
 export type MyJudge = {
   id: string;
@@ -449,11 +465,16 @@ export type MyJudge = {
   codePublic: "ended" | "always";
   createdAt: string;
   updatedAt: string;
-  /** The last version deployed. */
-  latest: { n: number; deployedAt: string; passed: boolean } | null;
+  /** The last version deployed; `old`, passed only on the old rules. */
+  latest: {
+    n: number;
+    deployedAt: string;
+    passed: boolean;
+    old?: true;
+  } | null;
   /**
-   * The newest version a 红包 can open with now: tests passed on the
-   * current protocol, not withdrawn.
+   * What its author opens a 红包 with: the newest version that passed and is
+   * not withdrawn, on the current protocol while it has one.
    */
   usable: {
     n: number;
@@ -480,8 +501,11 @@ export type MyJudge = {
   /** 过时 and 公告 (§20), as its author set them. */
   outdated: boolean;
   notice: JudgeNotice | null;
-  /** 在更新 (§17): the newer version others wait for; absent when none is. */
-  updating?: number | null;
+  /**
+   * In the 广场, beside what others have (§17); absent out of it, and in
+   * the list when both use the same version.
+   */
+  uses?: OwnJudgeUse;
   /** Its numbers, as the 广场 shows them (§8). */
   stats: JudgeStats;
 };
@@ -491,8 +515,9 @@ export type MyJudgeDetail = MyJudge & {
   /** The version others use in the 广场 (§15.3), if any. */
   publicN: number | null;
   /**
-   * 在更新 (§17): a newer version than publicN that has not opened a 红包
-   * yet; others wait for it. Null when none, or 站长精选 has it.
+   * 在更新 (§17): publicN is a 旧判定器's, not usable, and others wait for
+   * this newer version to open a 红包. Null while they may use publicN, and
+   * where 站长精选 is pinned.
    */
   updating: number | null;
   /** The version 撤回 takes back (§17), if any. */
@@ -524,6 +549,11 @@ export type SquareJudge = {
   featured: boolean;
   /** Made by the 站长: with basedOn, a 精选 改进后选入 (§9). */
   bySiteOwner: boolean;
+  /**
+   * The reader's own (§17): what keeps others off it (`old`, `updating`)
+   * does not keep them. Absent when it is another's, or out of the 广场.
+   */
+  uses?: OwnJudgeUse;
   /** The version others use goes online (§7). */
   network: boolean;
   /**
@@ -539,8 +569,9 @@ export type SquareJudge = {
    */
   old?: true;
   /**
-   * 在更新 (§17): its author deployed this newer version and has not opened
-   * a 红包 with it yet; others wait for it. Absent when not, and for 站长精选.
+   * 在更新 (§17): others may not use the version it has (`old`), and wait
+   * for its author to open a 红包 with this newer one. Absent while they may
+   * use the one it has, and where 站长精选 is pinned.
    */
   updating?: number;
   /** 过时 (§20): its author no longer keeps it up. */
