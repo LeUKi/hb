@@ -112,6 +112,8 @@ function paymentFrom(
       status: String(row.status),
       reason: row.reason === null ? null : String(row.reason),
       unknownOutcome: row.unknown_outcome === 1,
+      aside: row.set_aside_at !== null,
+      otherApp: row.own_app !== 1,
       amountMinor: asInt(row.amount_minor),
     },
     states.get(String(row.merchant_id)),
@@ -427,7 +429,7 @@ export async function listPayments(
 /** The rows of the payments whose ids `found` reads: their names joined on. */
 const itemSql = (
   found: string,
-) => `SELECT p.id,p.source,p.mode,p.status,p.reason,p.unknown_outcome,
+) => `SELECT p.id,p.source,p.mode,p.status,p.reason,p.unknown_outcome,p.set_aside_at,p.client_id=m.client_id AS own_app,
     p.amount_minor,p.business_no,p.external_order_id,p.merchant_id,m.label AS merchant_label,
     p.recipient_id,p.recipient_username,u.id AS recipient_user_id,u.username AS current_recipient_username,
     u.display_name AS current_recipient_display_name,u.avatar_url AS current_recipient_avatar_url,
@@ -460,7 +462,7 @@ export async function paymentDetail(
 ): Promise<AdminPaymentDetailResponse> {
   const cursor = parseCursor(attemptsCursor);
   const [payment, attempts] = await env.DB.batch([
-    env.DB.prepare(`SELECT p.id,p.source,p.claim_id,p.acceptance_id,p.withdrawal_id,p.mode,p.status,p.reason,p.unknown_outcome,
+    env.DB.prepare(`SELECT p.id,p.source,p.claim_id,p.acceptance_id,p.withdrawal_id,p.mode,p.status,p.reason,p.unknown_outcome,p.set_aside_at,p.client_id=m.client_id AS own_app,
       p.amount_minor,p.business_no,p.external_order_id,p.merchant_id,m.label AS merchant_label,
       m.client_id AS merchant_client_id,
       p.recipient_id,p.recipient_username,u.id AS recipient_user_id,u.username AS current_recipient_username,

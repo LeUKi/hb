@@ -503,6 +503,7 @@ test.describe("网站管理", () => {
       author,
       open: 5,
       attention: 0,
+      aside: 0,
       oldestAt: Date.now() - 3 * hour,
       stop: null,
       ...extra,
@@ -526,12 +527,18 @@ test.describe("网站管理", () => {
       open: 2,
       attention: 2,
     });
+    const unclear = merchant({
+      id: "bbbbbbbb-1111-4222-8333-777777777777",
+      label: "小青的集市应用",
+      open: 2,
+      aside: 2,
+    });
     let sending = true;
     await answer(
       page,
       "merchants",
       (): AdminMerchantList => ({
-        items: [short, moving, wrong],
+        items: [short, moving, wrong, unclear],
         more: false,
         sending,
         readAt: Date.now(),
@@ -543,6 +550,7 @@ test.describe("网站管理", () => {
       (): AdminMerchantDetailResponse => ({
         merchant: {
           ...short,
+          aside: 1,
           openAmount: "1234.50",
           people: 4,
           activities: [{ id: activityId, title: "周末红包", count: 5 }],
@@ -575,10 +583,16 @@ test.describe("网站管理", () => {
     await expect(
       page.getByRole("button", { name: /小蓝的集市应用/ }),
     ).toContainText("发放异常");
+    await expect(
+      page.getByRole("button", { name: /小青的集市应用/ }),
+    ).toContainText("结果不明");
 
     await row.click();
     const pane = page.getByRole("complementary", { name: "详情" });
     await expect(pane.getByText("1,234.50 LDC，发给 4 个人")).toBeVisible();
+    await expect(
+      pane.getByText("1 笔，还在查，后面的付款不用等它"),
+    ).toBeVisible();
     await expect(pane.getByText(/^还能等 (1天23|2天0)小时$/)).toBeVisible();
     await pane.getByRole("link", { name: "没发完的付款" }).click();
     await expect

@@ -41,6 +41,23 @@ export function quotaResumeAt(now: number) {
 type QuotaDay = { quotaUntil: number | null };
 
 /**
+ * Until when the day's limit keeps back a payment of this much (what
+ * quotaOpenSql says of one not refused itself); 0 when it may go now.
+ */
+export function quotaCloses(
+  merchant: QuotaDay & { quotaBelow: number | null; quotaRefusals: number },
+  amountMinor: number,
+  now: number,
+) {
+  const until = merchant.quotaUntil ?? 0;
+  return until > now &&
+    (merchant.quotaRefusals > QUOTA_MORE_TRIES ||
+      amountMinor >= (merchant.quotaBelow ?? 0))
+    ? until
+    : 0;
+}
+
+/**
  * The day's limit refused one of this merchant's payments: when it sends
  * again. Every payment refused the same day resumes at the same time.
  */

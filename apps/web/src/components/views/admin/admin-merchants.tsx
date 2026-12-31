@@ -1,5 +1,5 @@
 import type { AdminMerchantListItem, AdminMerchantStop } from "@hb/contracts";
-import { formatCount } from "@hb/contracts";
+import { ASIDE_MAX, formatCount } from "@hb/contracts";
 import { useNavigate } from "@tanstack/react-router";
 import { AlertTriangle, Clock3 } from "lucide-react";
 import type { ReactNode } from "react";
@@ -111,6 +111,15 @@ function RowBody({
   );
 }
 
+/** The ones with their result unknown, and what they mean for the rest. */
+function asideNote({ stop, aside }: AdminMerchantListItem) {
+  const count = `${formatCount(aside)} 笔`;
+  if (stop?.by === "credentials") return `${count}，换好密钥以后接着查`;
+  if (stop?.by === "unknown" && aside >= ASIDE_MAX)
+    return `${count}，还在查。再多一笔就先停下，后面的付款在等最前面那笔`;
+  return `${count}，还在查，后面的付款不用等它`;
+}
+
 /** Its stop in a sentence; for its balance, how much of the wait is left. */
 function StopNote({
   merchant,
@@ -124,6 +133,8 @@ function StopNote({
   const { title, text } = holdNote(
     stop,
     merchant.kind === "platform" ? "withdrawal" : "claim",
+    // Nothing is left to send, only to look up.
+    stop.by === "credentials" && stop.paymentId === null,
   );
   const front = stop.paymentId;
   const now = Date.now();
@@ -224,6 +235,14 @@ function Detail({
                       {
                         label: "发放异常",
                         value: `${formatCount(detail.attention)} 笔`,
+                      },
+                    ]
+                  : []),
+                ...(detail.aside > 0
+                  ? [
+                      {
+                        label: "结果不明",
+                        value: asideNote(detail),
                       },
                     ]
                   : []),

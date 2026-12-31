@@ -116,7 +116,7 @@ export function noticePayoutStuck(env: ApiBindings, taskId: string) {
     const row = await env.DB.prepare(
       `SELECT a.id AS activity_id, a.title, a.author_id,
         (SELECT COUNT(*) FROM payment_tasks q JOIN claims d ON d.id=q.claim_id
-          WHERE d.activity_id=a.id AND q.source='claim' AND q.status IN ('pending','sending','reconciling','waiting')) AS waiting
+          WHERE d.activity_id=a.id AND q.source='claim' AND q.status IN ('pending','sending','reconciling','waiting') AND q.set_aside_at IS NULL) AS waiting
        FROM payment_tasks p JOIN claims c ON c.id=p.claim_id
        JOIN activities a ON a.id=c.activity_id
        JOIN merchants m ON m.id=p.merchant_id
@@ -159,6 +159,7 @@ export function noticePayoutWaiting(
         FROM merchants m JOIN payment_tasks t ON t.merchant_id=m.id
         WHERE m.id=? AND m.kind='author' AND t.source='claim'
           AND t.status IN ('pending','sending','reconciling','waiting')
+          AND t.set_aside_at IS NULL
         GROUP BY m.author_id`,
     )
       .bind(merchantId)

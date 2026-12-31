@@ -1094,6 +1094,11 @@ export const paymentTasks = sqliteTable(
     recoveryVersion: integer("recovery_version").notNull().default(0),
     queriedRecoveryVersion: integer("queried_recovery_version"),
     queryRetryAfterAt: integer("query_retry_after_at"),
+    /**
+     * Since when it no longer holds up its merchant's line, its result still
+     * unknown (payments/aside.ts); null for every other payment.
+     */
+    setAsideAt: integer("set_aside_at"),
   },
   (table) => [
     /** A claim has one payment that counts; see payments/current.ts. */
@@ -1124,6 +1129,13 @@ export const paymentTasks = sqliteTable(
       .on(table.merchantId, table.createdAt, table.id)
       .where(
         sql`${table.status} IN ('pending','waiting','reconciling','sending')`,
+      ),
+    // The few set aside (payments/aside.ts), which every step of a line asks
+    // for: nothing is read where there are none.
+    index("payment_tasks_merchant_aside_idx")
+      .on(table.merchantId, table.createdAt, table.id)
+      .where(
+        sql`${table.setAsideAt} IS NOT NULL AND ${table.status} IN ('pending','waiting','reconciling','sending')`,
       ),
     // A merchant's open payments under another Client ID than its own
     // (payments/identity.ts): found without walking all of its open ones.

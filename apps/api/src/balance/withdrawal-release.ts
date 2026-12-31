@@ -1,11 +1,11 @@
 // 结束这笔转出 (docs/balance-design.md §5.3): a 转出 whose result can never
 // be found. A send of it had no clear answer, Credit has refused it since,
-// and no lookup finds an order: the queue does not send it again, looks it
-// up for ever, and every payment of the platform app waits behind it. Once
+// and no lookup finds an order: the queue does not send it again and looks
+// it up for ever, beside the line (payments/aside.ts) or in its way. Once
 // the 站长 has looked in Credit's own back office, it ends here and its 🐟
 // go back. No other 转出 ends with a send unanswered, so each condition is
 // asked twice: here, to say why not, and by the database in the batch that
-// does it (0089, balance_withdrawal_releases_insert_valid). Any doubt moves
+// does it (0104, balance_withdrawal_releases_insert_valid). Any doubt moves
 // nothing.
 import { WITHDRAWAL_RELEASE_WAIT_MS } from "@hb/contracts";
 import type { ApiBindings } from "../env";
@@ -55,6 +55,7 @@ type State = {
   ordered: number;
   lastSentAt: number | null;
   retryAfterAt: number | null;
+  /** The platform app is asking Credit something, about this one or another. */
   leased: number;
   /** Its newest attempt, a lookup or a send. */
   attemptId: string | null;
@@ -69,7 +70,7 @@ function readState(env: ApiBindings, withdrawalId: string) {
     `SELECT p.id AS taskId,p.merchant_id AS merchantId,
       EXISTS(SELECT 1 FROM balance_withdrawal_releases r WHERE r.withdrawal_id=w.id) AS released,
       ${STANDSTILL} AS standstill,${ORDERED} AS ordered,${LAST_SENT} AS lastSentAt,
-      p.query_retry_after_at AS retryAfterAt,m.lease_token IS NOT NULL AS leased,
+      p.query_retry_after_at AS retryAfterAt,m.lease_token IS NOT NULL AND m.lease_until>? AS leased,
       q.id AS attemptId,q.id IS NOT NULL AND q.finished_at IS NULL AS running,
       q.operation='query' AND q.outcome='unknown' AND q.reason='checking_not_found' AND q.http_status=404 AS notFound,
       q.operation='query' AND q.reason='credentials' AND q.http_status=400 AS keyRefused
@@ -79,7 +80,7 @@ function readState(env: ApiBindings, withdrawalId: string) {
       WHERE a.task_id=p.id ORDER BY a.started_at DESC,a.id DESC LIMIT 1)
     WHERE w.id=?`,
   )
-    .bind(withdrawalId)
+    .bind(Date.now(), withdrawalId)
     .first<State>();
 }
 
@@ -88,6 +89,8 @@ const refuse = (code: string, message: string) =>
 
 const refuseThis = () => refuse("NOT_ENDABLE", "这笔转出现在不能结束。");
 const refuseBusy = () => refuse("BUSY", "正在查这笔订单，等一下再试一次。");
+const refuseTurn = () =>
+  refuse("BUSY", "正在发别的转出，还没轮到查这一笔。等一下再试一次。");
 
 /** A time in Beijing as the page's clockLabel says it: "18:47", "明天 00:10". */
 function clockWords(at: number) {
@@ -100,31 +103,65 @@ function clockWords(at: number) {
     : `${local.getUTCMonth() + 1}月${local.getUTCDate()}日 ${clock}`;
 }
 
-/** A lookup under way may be another press's: how long it is waited for. */
+/**
+ * A lookup under way may be another press's, and another payment may have
+ * the platform app's turn: how long either is waited for. The step begun
+ * last may take as long as one request to Credit on top.
+ */
 const LOOK_AGAIN_MS = 500;
 const LOOKS = 24;
 
 async function restingState(env: ApiBindings, withdrawalId: string) {
   let state = await readState(env, withdrawalId);
   for (let look = 0; state?.running && look < LOOKS; look++) {
-    await new Promise((resolve) => setTimeout(resolve, LOOK_AGAIN_MS));
+    await pause();
     state = await readState(env, withdrawalId);
   }
   return state;
 }
 
-/** Asks Credit once more, by the queue's own way: it holds the lease. */
-async function lookUp(env: ApiBindings, state: State) {
+const pause = () =>
+  new Promise((resolve) => setTimeout(resolve, LOOK_AGAIN_MS));
+
+/**
+ * Asks Credit once more, by the queue's own way: it holds the lease. A wake
+ * takes one step of the queue, which may be another payment's: the next is
+ * this one's, as it is due before the rest of the line. True when it was not
+ * asked about, others having had the turn.
+ */
+async function lookUp(env: ApiBindings, withdrawalId: string, state: State) {
+  let others = false;
   const now = Date.now();
   // Due a minute ago: the merchant's object may run on another clock.
-  await env.DB.prepare(
+  const due = await env.DB.prepare(
     `UPDATE payment_tasks SET next_query_at=?1,next_run_at=?1
     WHERE id=?2 AND source='withdrawal' AND status='reconciling' AND COALESCE(query_retry_after_at,0)<=?3`,
   )
     .bind(now - 60_000, state.taskId, now)
     .run();
+  // Credit asked for a wait, or it is in the queue no more: said below.
+  if (!due.meta.changes) return false;
   try {
-    await wakePayment(env, state.taskId);
+    // Woken in a row with nothing done and nobody's turn: the one it was
+    // turned away for may have ended just then, so twice.
+    let idle = 0;
+    for (
+      let look = 0;
+      look < LOOKS && Date.now() < now + LOOKS * LOOK_AGAIN_MS;
+      look++
+    ) {
+      const stepped = await wakePayment(env, state.taskId);
+      const after = await readState(env, withdrawalId);
+      const own =
+        after?.attemptId !== state.attemptId ||
+        (state.running === 1 && after?.running === 0);
+      if (own || !after || after.released) return false;
+      if (stepped || after.leased) others = true;
+      idle = stepped || after.leased || after.running ? 0 : idle + 1;
+      // Credit cannot be asked from here.
+      if (idle > 1) break;
+      if (after.leased || after.running) await pause();
+    }
   } catch {
     // Nothing new was found out: said as that below.
     console.error(
@@ -134,14 +171,15 @@ async function lookUp(env: ApiBindings, state: State) {
       }),
     );
   }
+  return others;
 }
 
 /** Refuses, saying why, unless a lookup since `before` found no order. */
-function requireNotFound(before: State, state: State | null) {
+function requireNotFound(before: State, state: State | null, others = false) {
   if (!state) return refuseThis();
   if (state.ordered)
     return refuse("ORDER_FOUND", "刚查到了这笔订单，不能结束。");
-  if (state.leased || state.running) return refuseBusy();
+  if (state.running) return refuseBusy();
   if (state.standstill !== "end") return refuseThis();
   // Answered since the press, whichever press or timer asked.
   const fresh = state.attemptId !== before.attemptId || before.running === 1;
@@ -158,6 +196,7 @@ function requireNotFound(before: State, state: State | null) {
     const clock = clockWords(Math.ceil(until / 60_000) * 60_000);
     return refuse("WAIT", `Credit 站要求等一等，${clock} 以后再试。`);
   }
+  if (!fresh && (state.leased || others)) return refuseTurn();
   return refuse(
     "LOOKUP_FAILED",
     "没有连上 Credit 站，这次没查成，🐟还锁着。可以再试一次。",
@@ -187,10 +226,14 @@ export async function releaseWithdrawal(
       `离上次发送还不到一小时，${clockWords(readyAt)} 以后再来。`,
     );
 
-  await lookUp(env, before);
+  const others = await lookUp(env, withdrawalId, before);
   const found = await restingState(env, withdrawalId);
   if (found?.released) return;
-  const { taskId, merchantId, attemptId } = requireNotFound(before, found);
+  const { taskId, merchantId, attemptId } = requireNotFound(
+    before,
+    found,
+    others,
+  );
 
   const now = Date.now();
   try {
@@ -202,14 +245,16 @@ export async function releaseWithdrawal(
       ).bind(attemptId, actorUserId, reason, now, taskId, withdrawalId),
       env.DB.prepare(
         `UPDATE payment_tasks SET status='failed',unknown_outcome=0,reason=send_block_reason,next_action='none',
-          next_send_at=NULL,next_query_at=NULL,recovery_version=recovery_version+1,updated_at=?
+          next_send_at=NULL,next_query_at=NULL,set_aside_at=NULL,recovery_version=recovery_version+1,updated_at=?
         WHERE id=? AND status='reconciling'
           AND EXISTS(SELECT 1 FROM balance_withdrawal_releases r WHERE r.task_id=payment_tasks.id)`,
       ).bind(now, taskId),
-      // The line behind it goes on, with the timer's next run.
+      // The line behind it goes on, with the timer's next run. A lease held
+      // now is another payment's: this one has nothing under way (the
+      // trigger), and that one, looked up beside the line, moves nothing.
       env.DB.prepare(
         `UPDATE merchants SET active_task_id=NULL,paused_reason=NULL,updated_at=?
-        WHERE id=? AND active_task_id=? AND lease_token IS NULL
+        WHERE id=? AND active_task_id=?
           AND EXISTS(SELECT 1 FROM payment_tasks p WHERE p.id=merchants.active_task_id AND p.status='failed')`,
       ).bind(now, merchantId, taskId),
       ...withdrawalSettlementStatements(env, taskId, now),

@@ -270,6 +270,14 @@ export const confirmTopupSchema = z.strictObject({
  */
 export const WITHDRAWAL_RELEASE_WAIT_MS = 3_600_000;
 
+/**
+ * As many payments of one merchant's with their result unknown may stand
+ * aside at a time while the line goes on (api: payments/aside.ts). More at
+ * once is something wrong with Credit or the merchant, so the next one
+ * holds the line for someone to look.
+ */
+export const ASIDE_MAX = 3;
+
 /** 结束这笔转出: why, and that the 站长 found no such order at Credit. */
 export const releaseWithdrawalSchema = z.strictObject({
   reason: z

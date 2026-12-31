@@ -1,5 +1,6 @@
 import {
   ADMIN_WITHDRAWAL_SLOW_MS,
+  ASIDE_MAX,
   releaseWithdrawalSchema,
   type WithdrawalWait,
 } from "@hb/contracts";
@@ -199,24 +200,30 @@ export function WithdrawalRowBody({ item }: { item: AdminWithdrawalItem }) {
 /** Why it does not go out, and the way to end it once that is possible. */
 function StuckText({
   release,
+  aside,
+  asideFull,
   onEnd,
-}: {
-  release: AdminWithdrawalDetail["release"];
+}: Pick<AdminWithdrawalDetail, "release" | "aside" | "asideFull"> & {
   onEnd: () => void;
 }) {
   // Told by the clock itself, not by the last tick: anything that draws this
   // again just after `readyAt` stops the ticks before the one that would say so.
   const early = release !== null && Date.now() < release.readyAt;
   useNow(early ? 1000 : null);
+  const behind = aside ? "后面的转出不用等它" : "后面的转出也都在等它";
+  // Why this one holds up the rest, and others like it do not.
+  const full = asideFull
+    ? `已经有 ${ASIDE_MAX} 笔结果不明的转出在查，再多一笔就先停下。其中一笔有了结果，或者被你结束了，后面的就会接着发。`
+    : "";
   if (!release)
-    return "Credit 站的回复本站看不懂，本站不会自己再发，后面的转出也都在等它。去 Credit 站后台用本站业务号查一下。";
+    return `Credit 站的回复本站看不懂，本站不会自己再发，${behind}。${full}去 Credit 站后台查收款人的订单，对照时间和到账数量。`;
   return (
     <>
       <p>
         {release.refusal === "http"
           ? unreadText
           : `第一次发送没有收到结果，后来 Credit 站拒绝了：${failureText[release.refusal]}`}
-        。本站一直查不到这笔订单，🐟还锁着，后面的转出也都在等它。
+        。本站一直查不到这笔订单，🐟还锁着，{behind}。{full}
       </p>
       <div className="mt-2.5 flex flex-wrap items-center gap-x-3 gap-y-1.5">
         <Button
@@ -241,14 +248,15 @@ function StuckText({
  * 结束这笔转出: the site looks it up once more and gives the 🐟 back
  * (api: balance/withdrawal-release.ts). What only the 站长 can see is
  * whether Credit's own back office has the order, so the tick is asked for.
+ * That one is searched by user, not by 业务号.
  */
 function ReleaseDialog({
-  item: { withdrawal, user },
+  item: { withdrawal, user, release },
   open,
   onClose,
   onClosed,
 }: {
-  item: AdminWithdrawalItem;
+  item: AdminWithdrawalDetail;
   open: boolean;
   onClose: () => void;
   onClosed: () => void;
@@ -329,17 +337,38 @@ function ReleaseDialog({
     >
       <p className="text-sm text-ink">
         先去 Credit
-        站后台，用下面的本站业务号查一下，确认没有这笔订单。要是其实已经付了，结束以后就等于付了两次，本站也不会再查它。
+        站后台查收款人的订单，对照时间和到账数量，确认没有这一笔。要是其实已经付了，结束以后就等于付了两次，本站也不会再查它。
       </p>
-      <div className="grid gap-1 text-sm">
-        <p className="font-medium text-ink">本站业务号</p>
-        <span className="flex items-center gap-1">
-          <span className="min-w-0 font-mono text-xs [overflow-wrap:anywhere] text-ink">
-            {withdrawal.businessNo}
-          </span>
-          <CopyButton value={withdrawal.businessNo} label="本站业务号" />
-        </span>
-      </div>
+      <DetailRows
+        rows={[
+          {
+            label: "收款人",
+            value: (
+              <span className="flex items-center gap-1">
+                <span className="min-w-0 [overflow-wrap:anywhere]">
+                  {withdrawal.recipientUsername}
+                </span>
+                <CopyButton
+                  value={withdrawal.recipientUsername}
+                  label="收款人的用户名"
+                />
+              </span>
+            ),
+          },
+          ...(release
+            ? [
+                {
+                  label: "第一次发送",
+                  value: clockSeconds(release.firstSentAt),
+                },
+              ]
+            : []),
+          {
+            label: "预计到账",
+            value: `${fishText(withdrawal.creditMinor)} LDC`,
+          },
+        ]}
+      />
       <div className="flex flex-col gap-1.5">
         <label className="flex items-center gap-2 text-sm text-ink">
           <input
@@ -399,6 +428,8 @@ export function WithdrawalDetail({
                 {data.stuck ? (
                   <StuckText
                     release={data.release}
+                    aside={data.aside}
+                    asideFull={data.asideFull}
                     onEnd={() => setEnding(true)}
                   />
                 ) : (

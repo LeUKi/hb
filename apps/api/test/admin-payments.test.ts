@@ -527,6 +527,8 @@ describe("付款 for the 站长", () => {
           status: "pending",
           reason: null,
           unknownOutcome: false,
+          aside: false,
+          otherApp: false,
           amountMinor: 100,
         },
         state && { ...state, sending: true },

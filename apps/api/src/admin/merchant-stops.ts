@@ -5,6 +5,7 @@
 import type { AdminMerchantStop, AdminPaymentHold } from "@hb/contracts";
 import { QUOTA_MORE_TRIES } from "@hb/contracts";
 import type { ApiBindings } from "../env";
+import { asidePayments, asideSql } from "../payments/aside";
 import { fundsStopOf } from "../payments/funds-stop";
 import { heldByQuota, type QuotaHold } from "../payments/quota";
 import {
@@ -41,12 +42,16 @@ type StateRow = {
   frontSentAt: number | null;
   frontUpdatedAt: number | null;
   frontDueAt: number | null;
+  aside: number;
+  asideByKey: number;
 };
 
 export type MerchantState = {
   stop: AdminMerchantStop | null;
   /** The payment that goes, or is held, first. */
   frontId: string | null;
+  /** How many stand aside, their results unknown (payments/aside.ts). */
+  aside: number;
   quota: QuotaHold | undefined;
   /** Its payments go out at all (the site's switches). */
   sending: boolean;
@@ -65,14 +70,17 @@ function stopOf(row: StateRow, sending: boolean, now: number) {
     ...rest,
   });
   // The author's key: what the front one stopped at, or its own check.
+  // Without it those standing aside cannot be looked up either, but for one
+  // made for an app the merchant no longer has: that one's own key is kept.
   if (
-    front &&
-    (row.frontBlock === "credentials" ||
-      (row.frontStatus === "waiting" &&
-        row.frontReason?.startsWith("credential")) ||
-      row.keyStatus === "rejected")
+    row.frontBlock === "credentials" ||
+    (row.frontStatus === "waiting" &&
+      row.frontReason?.startsWith("credential")) ||
+    (row.keyStatus === "rejected" && (front || row.asideByKey))
   )
     return stop("credentials");
+  // Only such ones are left, which wait for nothing below.
+  if (!front && row.aside) return null;
   if (
     row.frontUnknown === 1 &&
     (row.frontStatus === "attention" ||
@@ -112,7 +120,8 @@ function stopOf(row: StateRow, sending: boolean, now: number) {
 /**
  * How these merchants stand now: two or three rows each, by key. The front
  * payment is the one the merchant is at, else the first in its line, as the
- * sender picks them (payments/recovery.ts selectTask).
+ * sender picks them (payments/recovery.ts selectTask); one standing aside
+ * is neither.
  */
 export async function merchantStates(
   env: ApiBindings,
@@ -128,13 +137,15 @@ export async function merchantStates(
         k.verification_status AS keyStatus,
         f.id AS frontId,f.status AS frontStatus,f.reason AS frontReason,f.send_block_reason AS frontBlock,
         f.unknown_outcome AS frontUnknown,f.first_send_at AS frontSentAt,
-        f.updated_at AS frontUpdatedAt,f.next_run_at AS frontDueAt
+        f.updated_at AS frontUpdatedAt,f.next_run_at AS frontDueAt,
+        (SELECT COUNT(*) FROM ${asidePayments("s")} WHERE s.merchant_id=m.id AND ${asideSql("s")}) AS aside,
+        (SELECT COUNT(*) FROM ${asidePayments("s")} WHERE s.merchant_id=m.id AND ${asideSql("s")} AND s.client_id=m.client_id) AS asideByKey
       FROM merchants m
       LEFT JOIN merchant_credentials k ON k.merchant_id=m.id AND k.version=m.credential_version
       LEFT JOIN payment_tasks f ON f.id=COALESCE(
         (SELECT x.id FROM payment_tasks x WHERE x.id=m.active_task_id AND x.status NOT IN ('confirmed','failed')),
         (SELECT q.id FROM payment_tasks q INDEXED BY payment_tasks_merchant_active_order_idx
-          WHERE q.merchant_id=m.id AND q.status IN ${LINE_STATES_SQL}
+          WHERE q.merchant_id=m.id AND q.status IN ${LINE_STATES_SQL} AND q.set_aside_at IS NULL
           ORDER BY q.created_at,q.id LIMIT 1))
       WHERE m.id IN (SELECT value FROM json_each(?))`,
     )
@@ -152,6 +163,7 @@ export async function merchantStates(
         {
           stop: stopOf(row, sending, now),
           frontId: row.frontId,
+          aside: row.aside,
           quota:
             row.quotaUntil !== null && row.quotaUntil > now
               ? {
@@ -172,15 +184,19 @@ type HeldPayment = {
   status: string;
   reason: string | null;
   unknownOutcome: boolean;
+  aside: boolean;
+  /** Made for an app its merchant no longer has. */
+  otherApp: boolean;
   amountMinor: number;
 };
 
 /**
  * What an unfinished payment waits for; undefined when it is simply on its
- * way, or over, or for the 站长 to look at (its own reason says why). The
- * balance and the day's limit keep back what is still to be sent: neither
- * one going out now, nor one that may have gone out already, which is
- * looked up all the same and never ended for want of funds (funds-stop.ts).
+ * way, or over, or for the 站长 to look at (its own reason says why), or
+ * stands aside: of its merchant's only the key keeps that one. The balance
+ * and the day's limit keep back what is still to be sent: neither one going
+ * out now, nor one that may have gone out already, which is looked up all
+ * the same and never ended for want of funds (funds-stop.ts).
  */
 export function paymentHold(
   payment: HeldPayment,
@@ -188,6 +204,7 @@ export function paymentHold(
 ): AdminPaymentHold | undefined {
   if (
     !state ||
+    (payment.aside && (state.stop?.by !== "credentials" || payment.otherApp)) ||
     payment.status === "confirmed" ||
     payment.status === "failed" ||
     payment.status === "attention"

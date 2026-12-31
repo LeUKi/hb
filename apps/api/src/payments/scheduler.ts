@@ -15,6 +15,12 @@ import {
   type PaymentAdapterFactory,
   type PaymentTaskRow,
 } from "./adapter";
+import {
+  ASIDE_RESEND_MS,
+  asideSql,
+  setAsideSql,
+  standsAsideSql,
+} from "./aside";
 import { settleConversionQuietly } from "./convert";
 import { endsPayment } from "./current";
 import {
@@ -294,7 +300,7 @@ export async function runMerchantCycle(
       ),
       env.DB.prepare(`UPDATE payment_tasks SET amount_minor=CASE WHEN status=? AND next_run_at<=? AND attempt_count=? AND reconciliation_count=? AND unknown_outcome=?
         THEN amount_minor ELSE NULL END,
-        status=?,attempt_count=attempt_count+?,reconciliation_count=reconciliation_count+?,updated_at=? WHERE id=?`).bind(
+        status=?,attempt_count=attempt_count+?,reconciliation_count=reconciliation_count+?,set_aside_at=NULL,updated_at=? WHERE id=?`).bind(
         task.status,
         now,
         task.attemptCount,
@@ -438,8 +444,14 @@ export async function runMerchantCycle(
     unknownOutcome = true;
   }
   const finishedAt = Date.now();
+  // Looked up with no order found, and sent again only later: the line goes
+  // on meanwhile (aside.ts). It is taken up again when it is due.
+  const aside =
+    operation === "query" &&
+    (status as string) === "pending" &&
+    nextRunAt - finishedAt > ASIDE_RESEND_MS;
   const saved = await env.DB.batch([
-    env.DB.prepare(`UPDATE payment_tasks SET status=?,reason=?,send_block_reason=?,unknown_outcome=?,external_order_id=COALESCE(?,external_order_id),next_run_at=?,updated_at=?,confirmed_at=?
+    env.DB.prepare(`UPDATE payment_tasks SET status=?,reason=?,send_block_reason=?,unknown_outcome=?,external_order_id=COALESCE(?,external_order_id),next_run_at=?,set_aside_at=${setAsideSql},updated_at=?,confirmed_at=?
       WHERE id=? AND EXISTS(SELECT 1 FROM merchants WHERE id=? AND lease_token=?)`).bind(
       status,
       reason,
@@ -447,6 +459,8 @@ export async function runMerchantCycle(
       Number(unknownOutcome),
       externalOrderId,
       nextRunAt,
+      Number(aside),
+      finishedAt,
       finishedAt,
       (status as string) === "confirmed" ? finishedAt : null,
       task.id,
@@ -477,9 +491,11 @@ export async function runMerchantCycle(
         ]
       : []),
     env.DB.prepare(
-      `UPDATE merchants SET active_task_id=?,lease_token=NULL,lease_until=NULL,paused_reason=?,updated_at=? WHERE id=? AND lease_token=?`,
+      `UPDATE merchants SET active_task_id=CASE WHEN ${standsAsideSql} THEN NULL ELSE ? END,lease_token=NULL,lease_until=NULL,paused_reason=CASE WHEN ${standsAsideSql} THEN NULL ELSE ? END,updated_at=? WHERE id=? AND lease_token=?`,
     ).bind(
+      task.id,
       retainActive ? task.id : null,
+      task.id,
       turnedDown ? null : reason,
       finishedAt,
       merchantId,
@@ -518,17 +534,21 @@ export async function runMerchantCycle(
   };
 }
 
+/**
+ * One step of the queue of this payment's merchant, its own or another's.
+ * False: nothing was asked of Credit.
+ */
 export async function wakePayment(env: ApiBindings, taskId: string) {
   let task = await loadTask(env, taskId);
-  if (!task) return;
-  if (task.mode === "simulation" && !simulatesPayments(env)) return;
+  if (!task) return false;
+  if (task.mode === "simulation" && !simulatesPayments(env)) return false;
   if (task.status === "confirmed") {
     const probe = await env.DB.prepare(
       "SELECT task_id FROM payment_duplicate_probes WHERE task_id=? AND (status IN ('pending','sending','reconciling') OR (status='awaiting_evidence' AND protocol_verified_at IS NULL))",
     )
       .bind(taskId)
       .first();
-    if (!probe) return;
+    if (!probe) return false;
   }
   if (task.mode === "real") {
     if (task.source === "claim") {
@@ -540,13 +560,13 @@ export async function wakePayment(env: ApiBindings, taskId: string) {
       if (merchant) {
         await synchronizeMerchantPaymentIdentities(env, merchant);
         task = await loadTask(env, taskId);
-        if (!task) return;
+        if (!task) return false;
       }
     }
     const decision = needsRealQuery(task)
       ? await realQueryDecision(env, task)
       : await realSendDecision(env, task);
-    if (!decision.allowed) return;
+    if (!decision.allowed) return false;
   }
   const stub = merchantObject(env, task.clientId);
   const response = await stub.fetch(
@@ -557,8 +577,11 @@ export async function wakePayment(env: ApiBindings, taskId: string) {
       body: JSON.stringify({ merchantId: task.merchantId }),
     },
   );
-  await response.arrayBuffer();
-  if (!response.ok) throw new Error("Merchant wake failed");
+  if (!response.ok) {
+    await response.arrayBuffer();
+    throw new Error("Merchant wake failed");
+  }
+  return (await response.json<CycleResult>()).processed;
 }
 
 export async function flushPaymentOutbox(env: ApiBindings, taskId?: string) {
@@ -591,6 +614,7 @@ export async function sweepPayments(env: ApiBindings) {
   // On a day the limit refused one of its payments, a merchant is woken
   // only for what it may still try (quota.ts): no wake for one waiting on
   // the day to turn, or too big for what is left; from then on they are due.
+  // The limit does not keep back a lookup of one standing aside (aside.ts).
   // Each branch reads only what is due (sweep 2026-11-21, B4): open payments
   // through payment_tasks_due_idx; a confirmed one's duplicate probe through
   // payment_duplicate_probes_due_idx, then its payment by id. The + keeps
@@ -600,7 +624,8 @@ export async function sweepPayments(env: ApiBindings) {
     `SELECT DISTINCT m.id,m.client_id,m.recovery_scanned_at
       FROM payment_tasks p JOIN merchants m ON m.id=p.merchant_id
       LEFT JOIN payment_acceptances a ON a.id=p.acceptance_id
-      WHERE ((p.status IN ('pending','waiting','reconciling','sending') AND p.next_run_at<=? AND ${quotaOpenSql("p", "m", now)})
+      WHERE ((p.status IN ('pending','waiting','reconciling','sending') AND p.next_run_at<=?
+          AND ((${quotaOpenSql("p", "m", now)}) OR (${asideSql("p")} AND p.status='reconciling')))
         OR (+p.status='confirmed' AND p.id IN (SELECT d.task_id FROM payment_duplicate_probes d
           WHERE (d.status IN ('pending','sending','reconciling') OR (d.status='awaiting_evidence' AND d.protocol_verified_at IS NULL)) AND d.next_run_at<=?)))
         AND (${runnable.condition})

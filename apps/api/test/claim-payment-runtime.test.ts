@@ -947,7 +947,7 @@ describe("ordinary real claim payments", () => {
               (JSON.parse(String(init.body)) as { merchantId: string })
                 .merchantId,
             );
-            return new Response(null, { status: 200 });
+            return Response.json({ processed: true, nextRunAt: null });
           },
         }) as unknown as ReturnType<typeof env.MERCHANT_DO.get>,
     );

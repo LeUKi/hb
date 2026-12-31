@@ -19,6 +19,8 @@ export type AdminMerchantListItem = {
   open: number;
   /** Of those, the ones for the 站长 to look at (发放异常). */
   attention: number;
+  /** Of those, the ones whose result is unknown and that hold up no other. */
+  aside: number;
   /** When the earliest of them was made. */
   oldestAt: number | null;
   /** Null: they go out one after another. */
