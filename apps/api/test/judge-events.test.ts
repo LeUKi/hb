@@ -961,6 +961,53 @@ describe("和大家排在一起", () => {
     ]);
   });
 
+  it("does not hold a time up with one that came after it", async () => {
+    const site = await server();
+    const { id, players } = await opened(site, 2, {
+      open: "return { state: [], timer: hongbao.openedAt + 90000 };",
+      join: "return {};",
+      timer: "return { state: [players.map((one) => one.pending)] };",
+    });
+    const due = Number(await alarmAt(id));
+    clock.ahead += due - Date.now() - 5_000;
+    const [one, two] = players as [Actor, Actor];
+    // The next comes as the one before it is over, and nothing else is yet.
+    let go: () => void = () => {};
+    const next = new Promise<void>((resolve) => {
+      go = resolve;
+    });
+    await runInDurableObject(object(id), (instance) => {
+      const its = instance as unknown as {
+        runPush: (id: string, push: { id: string }) => Promise<number | null>;
+      };
+      const runPush = its.runPush.bind(instance);
+      its.runPush = async (of, push) => {
+        const again = await runPush(of, push);
+        if (push.id === "a") await next;
+        return again;
+      };
+    });
+    const [waking] = await heldUp(id, async () => {
+      await push(site, id, {
+        id: "a",
+        users: [{ id: uid(one), input: "add 1" }],
+      });
+      clock.ahead += 6_000;
+      const woken = alarm(id);
+      await scheduler.wait(200);
+      return [woken] as const;
+    });
+    await over(site, id, "a");
+    await push(site, id, {
+      id: "b",
+      users: [{ id: uid(two), input: "add 2" }],
+    });
+    go();
+    expect(await over(site, id, "b")).toMatchObject({ status: "done" });
+    await waking;
+    expect(await stateOf(id)).toEqual([[1, 0]]);
+  });
+
   it("has a submission after one about the whole 红包 wait for it", async () => {
     const site = await server();
     const { id, players } = await opened(

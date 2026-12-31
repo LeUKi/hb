@@ -457,6 +457,8 @@ export class ActivityDO extends DurableObject<ApiBindings> {
   private push: Push | null = null;
   private pushing: Promise<void> | null = null;
   private pushAgain = false;
+  /** What is due and waits for those pushed `before` it (pushedBefore). */
+  private waitsForPush: { before: number; go: () => void } | null = null;
   /** One being taken in: a submission come after it sees it first. */
   private receiving: Promise<void> = Promise.resolve();
   /** A change waiting to go out on the live channel (live.ts). */
@@ -1686,6 +1688,9 @@ export class ActivityDO extends DurableObject<ApiBindings> {
    */
   private async runPush(id: string, push: Push): Promise<number | null> {
     await this.ctx.storage.put(EVENT_ACTIVITY, id);
+    // Come after what waits for those before it: that goes first, not this.
+    if (this.waitsForPush && push.arrivedAt >= this.waitsForPush.before)
+      this.waitsForPush.go();
     if (!push.over)
       try {
         await this.wakeFirst(id, push.arrivedAt, Number.POSITIVE_INFINITY);
@@ -1902,13 +1907,26 @@ export class ActivityDO extends DurableObject<ApiBindings> {
 
   /** What a backend pushed before `wake`'s time is judged first (§3). */
   private async pushedBefore(id: string, wake: WaitingWake) {
-    const push = await waitingPush(this.env, id).catch(() => null);
-    if (!push || push.arrivedAt >= wake.dueAt || !this.pushing) return;
-    const until = Math.min(
-      wake.dueAt + WAKE_PUSHED_MS,
-      wake.deadline - WAKE_LAST_LOOK_MS,
-    );
-    await within(this.pushing, until - Date.now(), null);
+    let go = () => {};
+    const later = new Promise<void>((resolve) => {
+      go = resolve;
+    });
+    this.waitsForPush = { before: wake.dueAt, go };
+    try {
+      const push = await waitingPush(this.env, id).catch(() => null);
+      if (!push || push.arrivedAt >= wake.dueAt || !this.pushing) return;
+      const until = Math.min(
+        wake.dueAt + WAKE_PUSHED_MS,
+        wake.deadline - WAKE_LAST_LOOK_MS,
+      );
+      await within(
+        Promise.race([this.pushing, later]),
+        until - Date.now(),
+        null,
+      );
+    } finally {
+      this.waitsForPush = null;
+    }
   }
 
   /**
