@@ -763,6 +763,13 @@ function DeployForm({
   const uses =
     judge.uses && !judge.uses.unseen && !judge.uses.pinned ? judge.uses : null;
   const kept = uses?.others ?? null;
+  // Held (judge-hooks §9), opening one with hooks moves nobody on.
+  const beforeWords =
+    uses &&
+    (kept !== null
+      ? `部署以后，别人照样用第 ${kept} 版。${uses.held ? "" : "你用新版本开放一个红包后，别人也换到新版本。"}`
+      : !uses.held &&
+        "部署以后，别人要等你用新版本开放一个红包，才能用这个判定器。");
   // A version some 红包 opened with talks to a server or a page of the
   // author's: those keep running it while the server and page change.
   const reachesOut = judge.versions.some(
@@ -793,15 +800,9 @@ function DeployForm({
         judge={deploy}
         gated={false}
         beforeDeploy={
-          (uses || reachesOut) && (
+          (beforeWords || reachesOut) && (
             <div className="grid gap-1.5 text-sm text-ink-2">
-              {uses && (
-                <p>
-                  {kept !== null
-                    ? `部署以后，别人照样用第 ${kept} 版。你用新版本开放一个红包后，别人也换到新版本。`
-                    : "部署以后，别人要等你用新版本开放一个红包，才能用这个判定器。"}
-                </p>
-              )}
+              {beforeWords && <p>{beforeWords}</p>}
               {reachesOut && (
                 <p>
                   开放过的红包会一直用它们开放时的那一版。改服务器或附带网页时，要让旧版也照样能用，不然那些红包会领不到。
@@ -816,9 +817,11 @@ function DeployForm({
           <Callout tone="neutral">
             <span className="flex flex-wrap items-center gap-x-3 gap-y-2">
               <span className="min-w-0 flex-1">
-                {kept !== null
-                  ? `第 ${waiting} 版只有你能用，别人照样用第 ${kept} 版。你用第 ${waiting} 版开放一个红包后，别人也换到第 ${waiting} 版。`
-                  : `第 ${waiting} 版只有你能用，别人暂时用不了这个判定器。你用第 ${waiting} 版开放一个红包后，别人也能用。`}
+                {uses?.held
+                  ? ownUseWords(uses)
+                  : kept !== null
+                    ? `第 ${waiting} 版只有你能用，别人照样用第 ${kept} 版。你用第 ${waiting} 版开放一个红包后，别人也换到第 ${waiting} 版。`
+                    : `第 ${waiting} 版只有你能用，别人暂时用不了这个判定器。你用第 ${waiting} 版开放一个红包后，别人也能用。`}
               </span>
               <ButtonLink
                 size="xs"

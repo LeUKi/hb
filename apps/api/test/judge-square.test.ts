@@ -855,18 +855,54 @@ describe("在更新 and 撤回 (§17)", () => {
     });
     const deployed = await check(author, second, tests, { id: judge.id });
     expect(deployed.body.check).toMatchObject({ passed: true });
+    const mine = async () =>
+      (await listMyJudges(bindings, author.id)).find(
+        (item) => item.id === judge.id,
+      );
     const of = async () => {
-      const { publicN, updating } = await getMyJudge(
+      const { publicN, usable, uses } = await getMyJudge(
         bindings,
         author.id,
         judge.id,
       );
-      return { publicN, updating };
+      return { publicN, usable: usable?.n, uses };
     };
-    expect(await of()).toEqual({ publicN: 1, updating: 2 });
-    // Not one they wait for either, while it is nobody else's to open.
+    const waiting = { publicN: 1, usable: 2, uses: { mine: 2, others: 1 } };
+    expect(await of()).toEqual(waiting);
+    // Its author may not open it either then: theirs is the one before too.
+    const closed = { publicN: 1, usable: 1, uses: { mine: 1, others: 1 } };
+    for (const level of [0, 1]) {
+      await judgeSettings({ hooks_level: level });
+      expect(await of()).toEqual(closed);
+      expect((await mine())?.latest).toMatchObject({ n: 2, held: true });
+    }
+    // The 站长 may from level 1, and is told why others stay.
+    const owner = async (usage: "current" | "legacy") =>
+      env.DB.prepare(
+        "UPDATE merchants SET usage_status = ? WHERE author_id = ? AND kind = 'platform'",
+      )
+        .bind(usage, author.id)
+        .run();
+    await env.DB.prepare(`INSERT INTO merchants (id, author_id, request_id, request_digest, client_id, label, mode, kind, created_at, updated_at)
+      VALUES (?, ?, ?, 'digest', '1', '平台应用', 'real', 'platform', ?, ?)`)
+      .bind(
+        crypto.randomUUID(),
+        author.id,
+        crypto.randomUUID(),
+        Date.now(),
+        Date.now(),
+      )
+      .run();
+    await owner("current");
+    expect(await of()).toEqual({
+      ...waiting,
+      uses: { ...waiting.uses, held: true },
+    });
+    expect((await mine())?.latest?.held).toBeUndefined();
+    await judgeSettings({ hooks_level: 0 });
+    expect(await of()).toEqual(closed);
     await judgeSettings({ hooks_level: 1 });
-    expect(await of()).toEqual({ publicN: 1, updating: null });
+    await owner("legacy");
     await judgeSettings({ hooks_level: 3 });
     const draft = await createActivity(bindings, author.id, {
       requestId: crypto.randomUUID(),
@@ -877,7 +913,7 @@ describe("在更新 and 撤回 (§17)", () => {
     });
     await openActivity(bindings, draft.id, author.id, draft.version);
     await judgeSettings({ hooks_level: 1 });
-    expect(await of()).toEqual({ publicN: 1, updating: null });
+    expect(await of()).toEqual(closed);
     await expect(borrow(judge.id, await sender(), 2)).rejects.toMatchObject({
       code: "JUDGE_NOT_FOUND",
     });
@@ -890,9 +926,13 @@ describe("在更新 and 撤回 (§17)", () => {
     )
       .bind(judge.id, admin.id, Date.now(), Date.now())
       .run();
-    expect(await of()).toEqual({ publicN: 1, updating: null });
+    expect(await of()).toEqual(closed);
     await judgeSettings({ hooks_level: 2 });
-    expect(await of()).toEqual({ publicN: 2, updating: null });
+    expect(await of()).toEqual({
+      publicN: 2,
+      usable: 2,
+      uses: { mine: 2, others: 2 },
+    });
     expect(
       (await borrow(judge.id, await sender(), 2)).config.judge,
     ).toMatchObject({ version: 2 });

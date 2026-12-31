@@ -62,7 +62,11 @@ import {
 import { publicVersionOf, updatingOf, usableByOthers, usesOf } from "./square";
 import { judgeData, textDigest } from "./storage";
 import { usageStatement } from "./usage";
-import { authorVersionSql, featuredVersionSql } from "./version-sql";
+import {
+  authorVersionSql,
+  featuredVersionSql,
+  openToAuthorSql,
+} from "./version-sql";
 
 /** What each encrypted part of a version is bound to. */
 export const versionData = (
@@ -380,6 +384,7 @@ type ListedJudge = JudgeRecord & {
   latest_at: number | null;
   latest_passed: number | null;
   latest_protocol: number | null;
+  latest_held: number | null;
   usable_n: number | null;
   stat_hongbao: number | null;
   stat_judged: number | null;
@@ -394,6 +399,7 @@ const SUMMARY = `SELECT j.*, ${OPENED} AS opened,
     (SELECT deployed_at FROM judge_versions WHERE judge_id = j.id ORDER BY n DESC LIMIT 1) AS latest_at,
     (SELECT passed FROM judge_versions WHERE judge_id = j.id ORDER BY n DESC LIMIT 1) AS latest_passed,
     (SELECT protocol FROM judge_versions WHERE judge_id = j.id ORDER BY n DESC LIMIT 1) AS latest_protocol,
+    (SELECT NOT ${openToAuthorSql("lv")} FROM judge_versions lv WHERE lv.judge_id = j.id ORDER BY lv.n DESC LIMIT 1) AS latest_held,
     ${authorVersionSql("j.id")} AS usable_n,
     s.hongbao AS stat_hongbao, s.judged AS stat_judged, s.claimed AS stat_claimed,
     s.public_n AS stat_public_n, ${featuredVersionSql("j.id")} AS featured_n, f.pinned AS featured_pinned
@@ -427,6 +433,9 @@ async function summaryOf(env: ApiBindings, row: ListedJudge): Promise<MyJudge> {
             ...(row.latest_passed === 1 &&
             (row.latest_protocol ?? 0) < JUDGE_OLDEST_PROTOCOL
               ? { old: true as const }
+              : {}),
+            ...(row.latest_passed === 1 && row.latest_held === 1
+              ? { held: true as const }
               : {}),
           },
     usable:
@@ -476,6 +485,8 @@ const mayDiffer = (row: ListedJudge, judge: MyJudge) =>
   inSquare(row) &&
   row.usable_n !== null &&
   (judge.usable?.old === true ||
+    // 判定器新写法 (judge-hooks §9) may keep it from others alone.
+    judge.usable?.declarations?.hooks !== undefined ||
     row.usable_n !== (row.featured_n ?? row.stat_public_n));
 
 /** 我的判定器 (§1 认得出来): the newest first, with their sender's 红包 moved over. */

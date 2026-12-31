@@ -58,7 +58,13 @@ function standingOf(judge: MyJudge): { text: string; tone: ChipTone } | null {
 
 /** Why 发红包 takes an older version than the last one deployed. */
 const passedOver = (latest: NonNullable<MyJudge["latest"]>) =>
-  latest.old ? "是按旧规则写的" : latest.passed ? "已撤回" : "测试没过";
+  latest.old
+    ? "是按旧规则写的"
+    : latest.held
+      ? "用的新写法还没有开放"
+      : latest.passed
+        ? "已撤回"
+        : "测试没过";
 
 /**
  * 第 3 版 · 开放过 2 个红包; when 发红包 takes an older one, why:

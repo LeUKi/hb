@@ -486,6 +486,12 @@ export type OwnJudgeUse = {
   unseen?: true;
   /** 站长精选 is pinned (§23): others stay on it, whatever its author opens. */
   pinned?: true;
+  /**
+   * `mine` is written with hooks, and 判定器新写法 lets only the 站长 open
+   * those (docs/judge-hooks-design.md §9): others stay where they are till
+   * it is raised. With `mine` null, its author may not open it either.
+   */
+  held?: true;
 };
 
 /** A sender's own 判定器, as 我的判定器 lists it. */
@@ -496,16 +502,22 @@ export type MyJudge = {
   codePublic: "ended" | "always";
   createdAt: string;
   updatedAt: string;
-  /** The last version deployed; `old`, passed only on the old rules. */
+  /**
+   * The last version deployed; `old`, passed only on the old rules; `held`,
+   * written with hooks its author may not open now (docs/judge-hooks-design.
+   * md §9).
+   */
   latest: {
     n: number;
     deployedAt: string;
     passed: boolean;
     old?: true;
+    held?: true;
   } | null;
   /**
    * What its author opens a 红包 with: the newest version that passed and is
-   * not withdrawn, on the current protocol while it has one.
+   * not withdrawn, on the current protocol, and as 判定器新写法 lets them,
+   * while it has one.
    */
   usable: {
     n: number;

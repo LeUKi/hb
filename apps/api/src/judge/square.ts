@@ -29,6 +29,7 @@ import {
   featuredVersionSql,
   featureVersionSql,
   openedVersionSql,
+  openToAuthorSql,
   openToOthersSql,
   passedSql,
 } from "./version-sql";
@@ -117,6 +118,8 @@ export async function usesOf(
       EXISTS(SELECT 1 FROM judge_versions kv WHERE kv.judge_id = ?1 AND kv.n = p.n AND ${passedSql("kv")}) AS usable,
       a.n AS mine,
       EXISTS(SELECT 1 FROM judge_versions ov WHERE ov.judge_id = ?1 AND ov.n = a.n AND ov.protocol < ${JUDGE_OLDEST_PROTOCOL}) AS old,
+      EXISTS(SELECT 1 FROM judge_versions cv WHERE cv.judge_id = ?1 AND cv.n = a.n AND NOT ${openToAuthorSql("cv")}) AS closed,
+      EXISTS(SELECT 1 FROM judge_versions hv WHERE hv.judge_id = ?1 AND hv.n = a.n AND NOT ${openToOthersSql("hv")}) AS held,
       EXISTS(SELECT 1 FROM judge_features pf WHERE pf.judge_id = ?1 AND pf.pinned = 1) AS pinned
     FROM (SELECT COALESCE(${featuredVersionSql("?1")}, ${PUBLIC_N("?1")}) AS n) p,
       (SELECT ${authorVersionSql("?1")} AS n) a`,
@@ -127,14 +130,17 @@ export async function usesOf(
       usable: number;
       mine: number | null;
       old: number;
+      closed: number;
+      held: number;
       pinned: number;
     }>();
   return {
-    mine: row?.old === 1 ? null : (row?.mine ?? null),
+    mine: row?.old === 1 || row?.closed === 1 ? null : (row?.mine ?? null),
     others: row?.usable === 1 ? row.publicN : null,
     ...(row?.old === 1 ? { old: true as const } : {}),
     ...(row?.publicN == null ? { unseen: true as const } : {}),
     ...(row?.pinned === 1 ? { pinned: true as const } : {}),
+    ...(row?.held === 1 && row.old !== 1 ? { held: true as const } : {}),
   };
 }
 
