@@ -766,7 +766,7 @@ const OUTCOME_WORDS: Record<EventOutcome, string | null> = {
   full: "这个红包的执行记录存满了，没做完的不再执行。",
 };
 /** People's items stopped by failures in a row: those before them stand. */
-const STOPPED_AT_FAILURES = `判定器连着 ${EVENT_LIMITS.failuresInRow} 条报错，后面的没有执行。前面做完的已经算数，不要整批重发：改好数据，只把 results 里 failed 和 skipped 的换一个编号推送。`;
+const STOPPED_AT_FAILURES = `判定器连着 ${EVENT_LIMITS.failuresInRow} 条报错，后面的没有执行。前面做完的已经算数，不要整批重发：改好数据，只把 results 里 failed、unable 和 skipped 的换一个编号推送。`;
 const ITEM_WORDS: Partial<Record<ItemCode, string>> = {
   not_joined: "还没参加这个红包",
   settled: "已经结算了",

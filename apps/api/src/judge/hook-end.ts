@@ -251,8 +251,8 @@ async function tryEnding(
   if (ran.failure) {
     const { kind, hung } = ran.failure;
     const givenUp = Date.now() - firstAt >= END_GIVEN_UP_MS;
-    // Out of memory, or of time without being cut short for going round in
-    // circles: another sandbox may well do it, as onHongbaoTimer is given one.
+    // Out of memory, or of time, but for one that waits for what never comes:
+    // another sandbox may well do it, as onHongbaoTimer is given one.
     if (givenUp || !(kind === "memory" || (kind === "timeout" && !hung)))
       return failing(ran.failure);
     const timeout = Number(kind === "timeout");
