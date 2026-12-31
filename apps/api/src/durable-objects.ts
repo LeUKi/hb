@@ -156,6 +156,7 @@ import { stopCodeActivity } from "./judge/stop";
 import { runWake, type WaitingWake, waitingWake } from "./judge/wake";
 import { noticeJudgePaused, noticePayoutStuck } from "./notices/events";
 import { JudgeNoticesError } from "./notices/judge";
+import { nextReminder, sendReminders } from "./notices/reminders";
 import { sendSubmissionNotices } from "./notices/wake";
 import { linePlaces } from "./payments/line";
 import { flushPaymentOutbox, runMerchantCycle } from "./payments/scheduler";
@@ -295,6 +296,10 @@ const WAKE_ACTIVITY = "wakeActivityId";
 const WAKE_FAILURES = "wakeFailures";
 /** 维护模式 kept it from running meanwhile (judge/hook-end.ts). */
 const WAKE_HELD = "wakeHeld";
+/** The 红包 whose reminders the alarm sends (notices/reminders.ts). */
+const REMIND_ACTIVITY = "remindActivityId";
+/** Reminders that could not be sent are tried again this long after. */
+const REMIND_AGAIN_MS = 60_000;
 /** One that may not run now is looked at again after this (§2.3). */
 const WAKE_AGAIN_MS = 60_000;
 /**
@@ -421,6 +426,8 @@ export class ActivityDO extends DurableObject<ApiBindings> {
   private wakeRun: Promise<WakeOutcome> | null = null;
   /** The alarm looks no sooner; after a failure (`failed`) nobody does. */
   private wakeAgain = { at: 0, failed: false };
+  /** The alarm looks at the reminders no sooner: they could not be sent. */
+  private remindAgain = 0;
   /** 代码判定 submissions being let in, each by when it came. */
   private arriving = new Set<{ at: number; in: Promise<void> }>();
   /** Claims waiting their turn here, the one being judged among them. */
@@ -1908,9 +1915,14 @@ export class ActivityDO extends DurableObject<ApiBindings> {
    * The alarm for what waits (§2.5): at its time, or when it is looked at
    * again (wakeAgain). Every way it can come to wait goes through here:
    * the opening, a run before it, a restart (scheduleDraw), the 5-minute
-   * sweep (refresh); and any other alarm that goes off sets it again.
+   * sweep (refresh); and any other alarm that goes off sets it again. The
+   * same goes for its reminders.
    */
   private async armWake(id: string) {
+    await Promise.all([this.armRun(id), this.armReminder(id)]);
+  }
+
+  private async armRun(id: string) {
     this.waking = null;
     let wake: WaitingWake | null;
     try {
@@ -1928,6 +1940,37 @@ export class ActivityDO extends DurableObject<ApiBindings> {
     }
     if (armed !== id) await this.ctx.storage.put(WAKE_ACTIVITY, id);
     await this.syncAlarm(Math.max(wake.dueAt, this.wakeAgain.at));
+  }
+
+  /**
+   * The alarm for the next reminder someone turned on (judge-hooks §5):
+   * beside what waits to run, whose turn in the line it never takes.
+   */
+  private async armReminder(id: string) {
+    const at = await nextReminder(this.env, id).catch(
+      // Not known: looked at again soon.
+      () => Date.now() + DRAW_RETRY_MS,
+    );
+    if (at !== null) {
+      await this.ctx.storage.put(REMIND_ACTIVITY, id);
+      await this.syncAlarm(Math.max(at, this.remindAgain));
+    } else if ((await this.ctx.storage.get(REMIND_ACTIVITY)) !== undefined)
+      await this.ctx.storage.delete(REMIND_ACTIVITY);
+  }
+
+  /** Sends those that are due; one that cannot go now is tried again. */
+  private async remind(id: string) {
+    try {
+      await sendReminders(this.env, id);
+      this.remindAgain = 0;
+    } catch (error) {
+      console.error("notice.reminder_failed", {
+        activityId: id,
+        error: String(error),
+      });
+      this.remindAgain = Date.now() + REMIND_AGAIN_MS;
+    }
+    await this.armReminder(id);
   }
 
   /** Where a submission joined the queue, to whoever sent it (§3). */
@@ -2601,8 +2644,11 @@ export class ActivityDO extends DurableObject<ApiBindings> {
       await this.syncAlarm(Date.now() + EVENT_LOOK_MS);
     }
     // Due or not: this alarm is spent, and what waits sets its own again.
+    const reminding = await this.ctx.storage.get<string>(REMIND_ACTIVITY);
+    const reminded = reminding ? this.remind(reminding) : null;
     const waking = await this.ctx.storage.get<string>(WAKE_ACTIVITY);
     if (waking) await this.wakeNow(waking);
+    await reminded;
     const id = await this.ctx.storage.get<string>("drawActivityId");
     if (!id) return this.deadlinePassed();
     await this.serialize(async () => {
@@ -2783,6 +2829,21 @@ export class ActivityDO extends DurableObject<ApiBindings> {
       } catch (error) {
         return mutationError(error);
       }
+    }
+
+    // Someone turned a reminder on (notices/routes.ts): it is sent from here.
+    const reminding = /^\/internal\/activities\/([a-f0-9-]{36})\/remind$/i.exec(
+      url.pathname,
+    );
+    if (reminding && request.method === "POST") {
+      const id = reminding[1] ?? "";
+      if (!this.ctx.id.equals(this.env.ACTIVITY_DO.idFromName(id)))
+        return Response.json(
+          { error: { code: "INVALID_OBJECT", message: "红包标识不匹配" } },
+          { status: 400 },
+        );
+      await this.armReminder(id);
+      return new Response(null, { status: 204 });
     }
 
     // 取消排队: outside the line, which it leaves.

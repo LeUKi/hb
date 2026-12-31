@@ -31,7 +31,7 @@ import type { BatchFacts, Judging } from "./judging";
 import { judgmentStatements, type LedgerWrite } from "./ledger";
 import { hookInJudge } from "./sandbox";
 import { hooksOf, type JudgeRow, networkOf, type OpenedHooks } from "./storage";
-import { timerStatements } from "./timers";
+import { soonestFirst, timerStatements } from "./timers";
 
 /** onUserJoin's own words for why someone may not take part. */
 export const joinRefused = (why: string) =>
@@ -159,7 +159,14 @@ export function hookJudging(
     networkFor: (item) => networkFor(row, opened, item.input, item.source),
     own: (userId) => {
       const part = partOf(userId);
-      return { view: (part?.view ?? null) as never, link: part?.param ?? null };
+      return {
+        view: (part?.view ?? null) as never,
+        link: part?.param ?? null,
+        // Settled, none of them waits any more.
+        ...(part && timed.has(userId)
+          ? { timers: part.settled === null ? soonestFirst(part.timers) : [] }
+          : {}),
+      };
     },
     reclaim: (claims) => {
       scenario.claims = claimsInUnits(claims, unit);

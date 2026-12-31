@@ -118,8 +118,13 @@ export type Judging = {
       answer: unknown,
     ): Promise<{ invalid: string } | { refused: string } | Answered>;
   };
-  /** What only they see, and their 链接参数, once judged. */
-  own(userId: string): Pick<Own, "view" | "link">;
+  /**
+   * What only they see, and their 链接参数, once judged; their own times to
+   * come, when this one changed them.
+   */
+  own(
+    userId: string,
+  ): Pick<Own, "view" | "link"> & { timers?: { key: string; at: number }[] };
   /** The claims read again: someone else was paid, whose input is theirs. */
   reclaim(claims: Claims): void;
   /**

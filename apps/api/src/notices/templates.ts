@@ -676,22 +676,12 @@ export function squareEnding(env: ApiBindings, permitId: string): Notice {
  */
 const JUDGE_TEXT = 200;
 
-/**
- * 判定器的通知 (docs/judge-wake-design.md §4): what the 红包's 判定器 said to
- * them at its time, for one 微通知 set aside for this 红包. Its address is a
- * line of its own, to copy: the 社区 makes no link of it, and its own button
- * opens the mini app at home (justTold).
- */
-export function judgeWake(
+/** Said of a 红包 by its 判定器, for one 微通知 set aside for that 红包. */
+function judgeNotice(
   env: ApiBindings,
-  input: {
-    activityId: string;
-    title: string;
-    author: string;
-    message: string;
-  },
+  input: { activityId: string; author: string; message: string },
+  title: string,
 ): Notice {
-  const title = `你参加的${nameOf(input.title)}有新消息`;
   const words = [...`@${input.author} 的红包：${input.message}`];
   const text =
     words.length > JUDGE_TEXT
@@ -712,3 +702,33 @@ export function judgeWake(
     },
   };
 }
+
+/**
+ * 判定器的通知 (docs/judge-wake-design.md §4): what the 红包's 判定器 said to
+ * them at its time. Its address is a line of its own, to copy: the 社区 makes
+ * no link of it, and its own button opens the mini app at home (justTold).
+ */
+export const judgeWake = (
+  env: ApiBindings,
+  input: {
+    activityId: string;
+    title: string;
+    author: string;
+    message: string;
+  },
+) => judgeNotice(env, input, `你参加的${nameOf(input.title)}有新消息`);
+
+/**
+ * A reminder of the 红包 they turned on, at its time (docs/judge-hooks-design.md
+ * §5): `about` is the title they chose it by.
+ */
+export const judgeReminder = (
+  env: ApiBindings,
+  input: {
+    activityId: string;
+    title: string;
+    author: string;
+    about: string;
+    message: string;
+  },
+) => judgeNotice(env, input, `你参加的${nameOf(input.title)}：${input.about}`);

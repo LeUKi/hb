@@ -11,6 +11,7 @@ import { refreshJudgeStats } from "./judge/square";
 import { pruneJudgeUsage } from "./judge/usage";
 import { sendMissedEvents } from "./notices/events";
 import { sweepNotices } from "./notices/outbox";
+import { sendMissedReminders } from "./notices/reminders";
 import { sendMissedWakeNotices } from "./notices/wake";
 import { settleEndedConversions } from "./payments/convert";
 import { sweepFundsWaits } from "./payments/funds-stop";
@@ -109,12 +110,14 @@ export async function runMaintenance(env: ApiBindings, scheduledAt: number) {
     // 打赏's 兜底检查 (docs/tip-design.md §5): links still waiting.
     { name: "tips", run: () => sweepTips(env) },
     // 私信通知 (docs/notification-design.md §2.3): what a 判定器 said and was
-    // not written yet (docs/judge-wake-design.md §4), an opening or a pause
-    // nobody heard of, left queued, old bodies.
+    // not written yet (docs/judge-wake-design.md §4), reminders past their
+    // time (judge-hooks §5), an opening or a pause nobody heard of, left
+    // queued, old bodies.
     {
       name: "notices",
       run: async () => {
         await sendMissedWakeNotices(env, scheduledAt);
+        await sendMissedReminders(env, scheduledAt);
         await sendMissedEvents(env, scheduledAt);
         await sweepNotices(env, scheduledAt);
       },

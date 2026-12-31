@@ -18,6 +18,14 @@ export const PUSHED_ITEM_BYTES = 3 * 1024;
 const RUNS_ALWAYS = 500;
 const RUN_SMALL = 64 * 1024;
 
+/** Someone's times to come, in the order they come. */
+export const soonestFirst = <T extends { key: string; at: number }>(
+  timers: readonly T[],
+) =>
+  [...timers].sort(
+    (a, b) => a.at - b.at || (a.key < b.key ? -1 : a.key > b.key ? 1 : 0),
+  );
+
 const encoder = new TextEncoder();
 /** What a text is stored as, in bytes. */
 export const weigh = (text: string | null) =>

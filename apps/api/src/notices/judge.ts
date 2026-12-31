@@ -117,14 +117,18 @@ export const judgedHere = async (
     .bind(activityId, userId)
     .first()) !== null;
 
+/** A reminder still to come that `?2` could have (reminders.ts). */
+const OFFERED = `EXISTS(SELECT 1 FROM judge_timers r
+  WHERE r.activity_id=?1 AND r.user_id=?2 AND r.kind='reminder')`;
+
 /**
  * Until when a 微通知 has to last to tell someone judged here of its next
  * time (`until`), and when they want more than one, each of them, for times
  * not known yet (`lasting`: JUDGE_LASTING_MS, or to the end of a 红包 that is
  * over sooner). Null when it will tell them nothing more: settled, no time to
  * come (paused or stopped, none will), or its 判定器 tells nobody, or not them
- * any more (toldLast). What a newcomer is asked for may be 0 by now, so having
- * been told before counts too. With hooks it may tell them something with no
+ * any more (toldLast), and offers them no reminder. What a newcomer is asked
+ * for may be 0 by now, so having been told before counts too. With hooks it may tell them something with no
  * time to come at all: then, or with the next too far off, both are the same.
  */
 export async function nextTold(
@@ -142,8 +146,9 @@ export async function nextTold(
      WHERE p.activity_id=?1 AND p.user_id=?2 AND p.settled_at IS NULL AND a.ended_at IS NULL
        AND c.paused_at IS NULL AND c.stopped_at IS NULL
        AND (c.notices>0 OR p.notice IS NOT NULL
-         OR EXISTS(SELECT 1 FROM judge_wake_moves m WHERE m.activity_id=?1 AND m.user_id=?2 AND m.notify=1))
-       AND NOT ${toldLast("?1", "?2")}`,
+         OR EXISTS(SELECT 1 FROM judge_wake_moves m WHERE m.activity_id=?1 AND m.user_id=?2 AND m.notify=1)
+         OR ${OFFERED})
+       AND (NOT ${toldLast("?1", "?2")} OR ${OFFERED})`,
   )
     .bind(activityId, userId)
     .first<{ at: number | null; deadline: number | null; hooks: number }>();

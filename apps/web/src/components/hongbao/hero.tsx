@@ -1,6 +1,7 @@
 import {
   formatCount,
   JUDGE_NOTICES_MAX,
+  type MyStanding,
   pointsPrivacyLine,
 } from "@hb/contracts";
 import { Bell, BellRing } from "lucide-react";
@@ -27,6 +28,7 @@ import {
   watchWords,
 } from "../../lib/notices";
 import { isApple } from "../../lib/platform";
+import { openingLabel } from "../../lib/roster-time";
 import { amountText, minorOf } from "../../lib/units";
 import { useCooldownSeconds } from "../omnibox/cooldown";
 import { omniboxElements } from "../omnibox/elements";
@@ -156,6 +158,24 @@ function OpeningWaiting({ activityId }: { activityId: string }) {
   );
 }
 
+/** Past its time by this, a run that said nothing of them took it. */
+const OWN_NEXT_LATE_MS = 60_000;
+
+/**
+ * When the 判定器 next runs for them alone (onUserTimer, docs/judge-hooks-
+ * design.md §5): theirs to see, not to change.
+ */
+function OwnNext({ at }: { at: number }) {
+  const now = useNow(1000);
+  return at + OWN_NEXT_LATE_MS > now ? (
+    <p className="text-sm text-ink-2 tabular-nums" data-hb-part="own-next">
+      {at > now
+        ? `你的下次更新 ${openingLabel(at, now)} · 还有 ${countdown(Math.max(1000, at - now))}`
+        : "时间到了，正在更新…"}
+    </p>
+  ) : null;
+}
+
 /**
  * How long after a time has come what is set aside is counted again: the
  * private messages go out in the seconds after it, and take theirs.
@@ -170,9 +190,13 @@ const SPENT_READS_MS = [2_000, 10_000, 30_000, 90_000];
 function JudgeWatch({
   activityId,
   wakeAt,
+  standing,
 }: {
   activityId: string;
-  wakeAt: string;
+  /** With hooks, none is to come yet, or it is nobody else's to see. */
+  wakeAt: string | undefined;
+  /** With hooks: their own, as it was last read. */
+  standing: MyStanding | undefined;
 }) {
   // Read again on coming back: its last one may have called them here.
   const { data, refetch } = useJudgeNotices(activityId, true, "back");
@@ -209,6 +233,18 @@ function JudgeWatch({
       for (const timer of timers) window.clearTimeout(timer);
     };
   }, [wakeAt]);
+  // With hooks, what only concerns them may take one too, or offer them a
+  // reminder: read once more after each.
+  const heard = useRef(standing);
+  useEffect(() => {
+    if (heard.current === standing) return;
+    heard.current = standing;
+    const timer = window.setTimeout(
+      () => void read.current(),
+      SPENT_READS_MS[0],
+    );
+    return () => window.clearTimeout(timer);
+  }, [standing]);
   return (
     <Reveal show={next !== undefined}>
       <div
@@ -361,16 +397,23 @@ function ActionHint({
               {minorOf(standing.pending) !== 0 &&
                 "，判定器结算或红包结束时发给你"}
             </p>
+            {runs && standing.timers?.[0] && (
+              <OwnNext at={standing.timers[0].at} />
+            )}
           </div>
         )}
       </Reveal>
       {standing &&
         !standing.settled &&
         runs &&
-        judge?.wakeAt !== undefined &&
+        (judge?.wakeAt !== undefined || judge?.hooks) &&
         !embedded &&
         phase === "closed" && (
-          <JudgeWatch activityId={activity.id} wakeAt={judge.wakeAt} />
+          <JudgeWatch
+            activityId={activity.id}
+            wakeAt={judge.wakeAt}
+            standing={judge.hooks && standing}
+          />
         )}
       {/* 定时开放 (scheduled-opening §6): how long until it opens. */}
       {hongbao.draft &&

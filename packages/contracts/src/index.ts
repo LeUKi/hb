@@ -1690,6 +1690,8 @@ export type ClaimResult = (
       view: MyStanding["view"];
       /** Their 链接参数 after it, as MyStanding's (docs/liebian-design.md §1). */
       link?: MyStanding["link"];
+      /** Their own times to come after it, when it changed them. */
+      timers?: NonNullable<MyStanding["timers"]>;
     }
 ) & { attemptCooldown?: AttemptCooldown; passwordMatched?: boolean | null };
 export type ClaimList = { items: ClaimSummary[]; nextCursor: string | null };
@@ -1739,6 +1741,12 @@ export type MyStanding = {
    * that submission was told, which a 到点执行 cannot change.
    */
   said?: string;
+  /**
+   * Their own times to come (docs/judge-hooks-design.md §5): what the code
+   * named each and when onUserTimer runs for it, the soonest first; absent
+   * for none.
+   */
+  timers?: { key: string; at: number }[];
 };
 /**
  * One's own part in a 代码判定红包 of protocol 5 on, with no claim of theirs

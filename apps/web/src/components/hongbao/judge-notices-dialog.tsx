@@ -1,11 +1,15 @@
-import { formatCount, judgeNoticesFit } from "@hb/contracts";
+import { formatCount, JUDGE_NOTICES_MAX, judgeNoticesFit } from "@hb/contracts";
 import { useAtomValue } from "jotai";
 import { useEffect, useRef } from "react";
 import {
   type JudgeNoticesRequest,
   judgeNoticesAtom,
 } from "../../lib/judge-notices";
-import { useJudgeNotices, watchWords } from "../../lib/notices";
+import {
+  useJudgeNotices,
+  useReminderNotices,
+  watchWords,
+} from "../../lib/notices";
 import { useSettledPress } from "../../lib/use-settled-press";
 import { ConfirmDialog } from "../shell/confirm-dialog";
 import { Button } from "../ui/button";
@@ -28,11 +32,34 @@ function useNow(request: JudgeNoticesRequest | null):
     })
   | null {
   const asking = request !== null && request.missing > 0;
+  const reminder = request?.reminder;
   const { data, dataUpdatedAt } = useJudgeNotices(
     request?.activityId ?? "",
-    asking,
+    asking && !reminder,
+  );
+  const reminded = useReminderNotices(
+    request?.activityId ?? "",
+    reminder?.key ?? "",
+    asking && reminder !== undefined,
   );
   if (!request) return null;
+  if (reminder) {
+    // Not offered any more: tried again, it is told so.
+    const view = reminded.data;
+    if (!asking || !view || reminded.dataUpdatedAt < request.at)
+      return { ...request, free: 0, fit: 0 };
+    const { next, need = request.need } = view;
+    if (!next) return { ...request, missing: 0, free: 0, fit: 0 };
+    const usable = next.reserved + next.fit;
+    return {
+      need,
+      kept: next.reserved,
+      usable,
+      missing: Math.max(0, need - usable),
+      free: next.free,
+      fit: next.fit,
+    };
+  }
   // Counted before this was answered: the answer is the newer word.
   if (!asking || !data || dataUpdatedAt < request.at)
     return { ...request, free: 0, fit: 0 };
@@ -59,7 +86,8 @@ function useNow(request: JudgeNoticesRequest | null):
  * With enough, one press sets them aside and submits; too few, the way to
  * add them, as 红包广场's dialog shows it, and it submits by itself once
  * there are enough. Closed, nothing is submitted. Asked for by the 附带网页
- * (hb.reserve()), the same without a submission. A click beside it, on that
+ * (hb.reserve()), or for a reminder it turns on (hb.remind()), the same
+ * without a submission. A click beside it, on that
  * page say, does not close it (2026-12-29: closed so again and again, never
  * read): it wants one of its two answers.
  */
@@ -86,9 +114,12 @@ export function JudgeNoticesDialog() {
   /** hb.reserve(): how many there are already; nothing is submitted. */
   const kept = shown?.kept;
   const alone = kept !== undefined;
+  const reminder = shown?.reminder;
+  // One more turned on, or one more missing, since it was asked.
+  const wanted = now?.need ?? shown?.need ?? 0;
   // Some are set aside already: these come on top.
   const set = kept ? "再预留" : "预留";
-  const need = formatCount((shown?.need ?? 0) - (kept ?? 0));
+  const need = formatCount(wanted - (kept ?? 0));
   const [agree, settled] = useSettledPress(request !== null);
   const usable = formatCount((shown?.usable ?? 0) - (kept ?? 0));
   const close = () => request?.resolve(false);
@@ -104,11 +135,15 @@ export function JudgeNoticesDialog() {
           ? `还差 ${formatCount(said.current)} 条微通知`
           : `${set} ${need} 条微通知`
       }
-      text={watchWords.judgeAsk(
-        shown?.need ?? 0,
-        alone ? (now?.kept ?? kept) : undefined,
-        short,
-      )}
+      text={
+        reminder
+          ? watchWords.remind(reminder.title, wanted, now?.kept ?? kept ?? 0)
+          : watchWords.judgeAsk(
+              wanted,
+              alone ? (now?.kept ?? kept) : undefined,
+              short,
+            )
+      }
       error={sending ? null : shown?.error}
       actions={
         <>
@@ -121,7 +156,12 @@ export function JudgeNoticesDialog() {
           {short && !sending ? (
             <AddNoticesLink
               what={{ kind: "judge", id: shown?.activityId ?? "" }}
-              count={shown?.need ?? 1}
+              // Those of theirs that will not last to it do not count here.
+              count={
+                reminder
+                  ? Math.min(JUDGE_NOTICES_MAX, wanted + lapsing)
+                  : wanted || 1
+              }
             >
               去小程序增加
             </AddNoticesLink>
@@ -140,7 +180,7 @@ export function JudgeNoticesDialog() {
                   ? watchWords.saving
                   : reading
                     ? "正在读取…"
-                    : `${set} ${need} 条`
+                    : `${set} ${need} 条${reminder ? "并打开" : ""}`
                 : sending
                   ? "正在提交…"
                   : `预留 ${need} 条并提交`}
@@ -152,12 +192,21 @@ export function JudgeNoticesDialog() {
       {short ? (
         <AddNoticesSteps
           missing={said.current}
-          then={`加够以后，这里会自动预留${alone ? "" : "并提交"}。`}
+          then={
+            reminder
+              ? "加够以后，这里会自动预留，打开提醒。"
+              : `加够以后，这里会自动预留${alone ? "" : "并提交"}。`
+          }
         >
           {lapsing > 0 && (
             <p>
               你可用的微通知里有 {formatCount(lapsing)} 条
-              {alone ? "快过期了" : "不到 7 天就会过期"}，这次用不上。
+              {reminder
+                ? "在提醒发出前就会过期"
+                : alone
+                  ? "快过期了"
+                  : "不到 7 天就会过期"}
+              ，这次用不上。
             </p>
           )}
         </AddNoticesSteps>

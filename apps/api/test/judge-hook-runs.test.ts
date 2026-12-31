@@ -818,6 +818,45 @@ describe("定时", () => {
     ).toBeUndefined();
   });
 
+  it("tells of 501 people's of one minute in two runs, one right after the other", async () => {
+    const users = await Promise.all(Array.from({ length: 501 }, () => actor()));
+    const id = await open({
+      open: `return { state: [] };`,
+      join: `return { players: [{ id: player.id, timers: { hatch: hongbao.openedAt + 30 * 60000 } }] };`,
+      timer: null,
+      more: `export function onUserTimer({ timers, state }) {
+        return { state: [...state, timers.length], players: timers.map(({ player }) => ({ id: player.id, message: "孵出来了" })) };
+      }`,
+    });
+    for (let start = 0; start < users.length; start += 50)
+      await Promise.all(
+        users.slice(start, start + 50).map((user) => join(id, user)),
+      );
+    const { openedAt } = await activityRow(id);
+    expect(await timers(id)).toHaveLength(501);
+    await pass(id, openedAt + 30 * MINUTE);
+    expect(await alarmAt(id)).toBeLessThanOrEqual(Date.now() + 1000);
+    await alarm(id);
+    expect(await stateOf(id)).toEqual([500, 1]);
+    expect(await timers(id)).toEqual([]);
+  }, 120_000);
+
+  it("runs no one's past the deadline, though it was moved up over them", async () => {
+    const user = await actor();
+    const id = await open({
+      open: null,
+      join: `return { players: [{ id: player.id, timers: { hatch: hongbao.endsAt - 60000, never: hongbao.endsAt + 60000 } }] };`,
+      timer: null,
+      more: "export function onUserTimer() { return { state: 'ran' }; }",
+    });
+    await join(id, user);
+    expect((await timers(id)).map(({ key }) => key)).toEqual(["hatch"]);
+    const { deadline } = await activityRow(id);
+    clock.ahead += deadline - Date.now() + 1;
+    expect(await runWake(bindings, id)).toMatchObject({ kind: "none" });
+    expect(await stateOf(id)).toBeNull();
+  });
+
   it("sets its alarm for a time a submission asked for, and runs it before whoever comes after", async () => {
     const [user, other] = [await actor(), await actor()];
     const at = minute(Date.now() + 2 * MINUTE);

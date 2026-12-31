@@ -199,7 +199,7 @@
       await ready();
       return state.view;
     },
-    /** 看的人自己的情况：能不能参加、冷却到什么时候、领到多少、待结算、给这个红包预留了几条微通知。 */
+    /** 看的人自己的情况：能不能参加、冷却到什么时候、领到多少、待结算、给这个红包预留了几条微通知、判定器给他定的下次更新。 */
     async me() {
       await ready();
       return state.me;
@@ -323,6 +323,40 @@
         );
       await ready();
       return ask("reserve", { count });
+    },
+    /**
+     * 判定器给看的人写的、还没到时间的提醒（player.reminders）：
+     * [{ key, at, title, message, on }]，早的在前；on 是他打开了没有。没有、没参加、没登录都是 []。
+     */
+    async reminders() {
+      await ready();
+      // As hb.join(): a 红包 page opened before the site had them.
+      return typeof state.hongbao.joins === "boolean"
+        ? ask("reminders", {})
+        : [];
+    },
+    /**
+     * 替看的人打开或关掉一条提醒；要在他点了网页里的按钮时调用。打开的到时间私信他，用 1 条微通知：
+     * 预留的够就直接打开，不够就弹窗，他点了才预留。
+     */
+    async remind(key, on = true) {
+      if (typeof key !== "string" || !key || typeof on !== "boolean")
+        throw new TypeError(
+          "hb.remind：要写成 hb.remind(提醒的 key, true 或 false)",
+        );
+      if (navigator.userActivation && !navigator.userActivation.isActive)
+        throw failure(
+          "no_gesture",
+          "hb.remind 要在看的人点了网页里的按钮时调用",
+        );
+      await ready();
+      if (typeof state.hongbao.joins !== "boolean")
+        return {
+          saved: false,
+          reason: "error",
+          message: "红包页要刷新一下才能打开提醒",
+        };
+      return ask("remind", { key, on });
     },
     /** 看的人自己的记录（他的提交和别人的判定改到他的），新的在前，一次 20 条；没登录时 null。 */
     async mine(next) {

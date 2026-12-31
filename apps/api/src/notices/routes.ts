@@ -22,6 +22,7 @@ import {
   type OpeningWatchView,
   openingWatchInputSchema,
   releaseNoticesSchema,
+  reminderInputSchema,
   type SquareWatchView,
   squareWatchInputSchema,
   updateMiniSettingsSchema,
@@ -40,6 +41,7 @@ import {
   requireProtectedMutation,
 } from "../auth/session";
 import type { ApiBindings, ApiContext } from "../env";
+import { activityObject } from "../runtime/objects";
 import { judgeNoticesOf } from "./judge";
 import {
   LAPSING_MS,
@@ -54,6 +56,12 @@ import {
   watchSquare,
 } from "./mini";
 import { noticeAdminStats, readNoticePace } from "./outbox";
+import {
+  myReminders,
+  reminderOffStatement,
+  remindersOf,
+  turnReminder,
+} from "./reminders";
 
 const RECENT_MS = 30 * 86_400_000;
 
@@ -79,7 +87,12 @@ export async function noticeSettingsOf(
   now = Date.now(),
 ): Promise<NoticeSettingsView> {
   const miniOn = (await readMiniSettings(env)).noticesOn;
-  const mini = miniOn ? await poolOf(env, userId, now) : null;
+  const [mini, reminders] = miniOn
+    ? await Promise.all([
+        poolOf(env, userId, now),
+        myReminders(env, userId, now),
+      ])
+    : [null, []];
   const [user, settings, recent, groups] = await env.DB.batch([
     env.DB.prepare(
       "SELECT provider, external_id, email_ciphertext IS NOT NULL AS has_email FROM users WHERE id=?",
@@ -116,6 +129,7 @@ export async function noticeSettingsOf(
     ),
     switches,
     mini,
+    reminders,
     groups: { judge: Boolean(seen?.judge), points: Boolean(seen?.points) },
     recent: (
       (recent?.results ?? []) as {
@@ -240,6 +254,16 @@ const unwatchOpening = (env: ApiBindings, userId: string, activityId: string) =>
     "DELETE FROM opening_watchers WHERE activity_id=? AND user_id=?",
   ).bind(activityId, userId);
 
+/** The 红包's alarm for a reminder just turned on; missed, the cron's. */
+const armReminders = async (env: ApiBindings, activityId: string) => {
+  await activityObject(env, activityId)
+    .fetch(
+      `https://activity.internal/internal/activities/${encodeURIComponent(activityId)}/remind`,
+      { method: "POST" },
+    )
+    .catch(() => {});
+};
+
 /** 私信通知's settings as 操作记录 keeps them, both sides of a save alike. */
 const keptPace = (pace: Omit<NoticePace, "version" | "updatedAt">) => ({
   anyGapSeconds: pace.anyGapSeconds,
@@ -295,7 +319,9 @@ export const noticeRoutes = new Hono<ApiContext>()
         ? [unwatchSquare(c.env, userId)]
         : what.kind === "opening"
           ? [unwatchOpening(c.env, userId, what.id.toLowerCase())]
-          : []),
+          : what.kind === "judge"
+            ? [reminderOffStatement(c.env, what.id.toLowerCase(), userId)]
+            : []),
     ]);
     return c.json({
       ...(await noticeSettingsOf(c.env, userId)),
@@ -400,6 +426,39 @@ export const noticeRoutes = new Hono<ApiContext>()
         "JUDGE_NOTICES_UNAVAILABLE",
         "这个红包现在不用预留微通知。",
       );
+    return c.json(view);
+  })
+  // The reminders a 红包's 判定器 offers this viewer (docs/judge-hooks-design.md
+  // §5), and with `?key=` what turning that one on takes.
+  .get("/activities/:id/reminders", async (c) => {
+    const session = await getOptionalSession(c);
+    return c.json(
+      await remindersOf(
+        c.env,
+        c.req.param("id"),
+        session?.user.id ?? null,
+        c.req.query("key"),
+      ),
+    );
+  })
+  // One of them on or off. Its 红包 sends it at its time by its own alarm.
+  .put("/activities/:id/reminders/:key", async (c) => {
+    const session = await requireProtectedMutation(c);
+    const input = reminderInputSchema.safeParse(
+      await c.req.json().catch(() => null),
+    );
+    if (!input.success)
+      throw new ActivityError(400, "INVALID_REMINDER", "设置无效");
+    const id = c.req.param("id");
+    const view = await turnReminder(
+      c.env,
+      id,
+      session.user.id,
+      c.req.param("key"),
+      input.data,
+    );
+    if (input.data.on && view.need === undefined)
+      c.executionCtx.waitUntil(armReminders(c.env, id));
     return c.json(view);
   })
   // 红包广场's 有新红包时通知我: whether this viewer can, and has.

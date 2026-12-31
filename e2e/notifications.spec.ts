@@ -2,13 +2,15 @@ import { expect, type Locator, type Page, test } from "@playwright/test";
 import {
   type MiniPool,
   type MiniSettings,
+  type MyReminder,
   NOTICE_CATEGORIES,
   type NoticeCategory,
   type NoticeSettingsView,
+  type RemindersView,
   type SquareWatchView,
   type UpdateMiniSettingsInput,
 } from "../packages/contracts/src";
-import { mockSession, openApp, viewer } from "./support/app";
+import { mockSession, openApp, reloadApp, shot, viewer } from "./support/app";
 
 // 私信通知's settings page (docs/notification-design.md §4).
 
@@ -56,6 +58,7 @@ test("私信通知：关掉“领到的奖励发放失败”后发给服务器�
     switches,
     groups: { judge: false, points: false },
     recent: [],
+    reminders: [],
     mini,
   });
   const sent: { category: string; enabled: boolean }[] = [];
@@ -188,6 +191,7 @@ test("给判定器预留的微通知：写着是哪个红包，点名字去红�
     ) as Record<NoticeCategory, boolean>,
     groups: { judge: false, points: false },
     recent: [],
+    reminders: [],
     mini,
   });
   await page.route("**/api/me/notifications", (route) =>
@@ -229,6 +233,7 @@ test("微通知整体关着：不叫人去设只用微通知的那两种；开�
         ) as Record<NoticeCategory, boolean>,
         groups: { judge: false, points: false },
         recent: [],
+        reminders: [],
         mini,
       } satisfies NoticeSettingsView,
     }),
@@ -432,6 +437,7 @@ test("私信通知：给红包广场预留微通知和广场页一样，能加�
     ) as Record<NoticeCategory, boolean>,
     groups: { judge: false, points: false },
     recent: [],
+    reminders: [],
     mini: {
       ready: free + reserved,
       free,
@@ -653,4 +659,110 @@ test("社区小程序的设置：公告没填好会说明；别处刚改过时�
     square: true,
     judge: true,
   });
+});
+
+test("打开的提醒：写着哪个红包、什么时候发；关掉后还在，能再打开；没保存就退回来", async ({
+  page,
+}) => {
+  await mockSession(page, viewer);
+  const activityId = crypto.randomUUID();
+  const at = Date.now() + 40 * 86_400_000;
+  const all: MyReminder[] = [
+    { key: "energy", at, title: "体力回满", activityId, hongbao: "矿洞夺宝" },
+    {
+      key: "last",
+      at: at + 3_600_000,
+      title: "最后一天",
+      activityId,
+      hongbao: "矿洞夺宝",
+    },
+  ];
+  const on = new Set(["energy", "last"]);
+  let fails = false;
+  const sent: unknown[] = [];
+  await page.route("**/api/me/notifications", (route) =>
+    route.fulfill({
+      json: {
+        availability: "ok",
+        switches: Object.fromEntries(
+          NOTICE_CATEGORIES.map((category) => [category, true]),
+        ) as Record<NoticeCategory, boolean>,
+        groups: { judge: false, points: false },
+        recent: [],
+        reminders: all.filter(({ key }) => on.has(key)),
+        mini: {
+          ready: 2,
+          free: 0,
+          soonest: at,
+          reserved: [
+            {
+              for: { kind: "judge", id: activityId },
+              count: 2,
+              title: "矿洞夺宝",
+            },
+          ],
+        },
+      } satisfies NoticeSettingsView,
+    }),
+  );
+  await page.route(
+    `**/api/activities/${activityId}/reminders/*`,
+    async (route) => {
+      const key = new URL(route.request().url()).pathname.split("/").at(-1);
+      const body = route.request().postDataJSON() as { on: boolean };
+      sent.push({ key, ...body });
+      if (fails || !key)
+        return route.fulfill({
+          status: 503,
+          json: { error: { code: "REMINDER_BUSY", message: "没有打开" } },
+        });
+      if (body.on) on.add(key);
+      else on.delete(key);
+      return route.fulfill({
+        json: {
+          reminders: all.map(({ key, at, title }) => ({
+            key,
+            at,
+            title,
+            message: "可以再挖了。",
+            on: on.has(key),
+          })),
+        } satisfies RemindersView,
+      });
+    },
+  );
+  await openApp(page, "/notifications");
+  const list = page.getByRole("region", { name: "打开的提醒" });
+  const energy = list.getByRole("switch", { name: "体力回满" });
+  const last = list.getByRole("switch", { name: "最后一天" });
+  await expect(energy).toBeChecked();
+  await expect(last).toBeChecked();
+  await expect(energy).toHaveAccessibleDescription(
+    /^(\d+年)?\d+月\d+日 \d\d:\d\d · 矿洞夺宝$/,
+  );
+  await expect(list.getByRole("link", { name: "矿洞夺宝" })).toHaveCount(2);
+  await shot(page, "reminders");
+
+  await energy.click();
+  await expect(energy).not.toBeChecked();
+  await expect.poll(() => sent).toEqual([{ key: "energy", on: false }]);
+  await expect(last).toBeChecked();
+  await energy.click();
+  await expect(energy).toBeChecked();
+  await expect
+    .poll(() => sent.at(-1))
+    .toEqual({ key: "energy", on: true, reserve: true });
+
+  fails = true;
+  await last.click();
+  await expect(last).toHaveAccessibleDescription("没有保存，请稍后再试。");
+  await expect(last).toBeChecked();
+
+  // Off, it is gone once the page is read anew.
+  fails = false;
+  await energy.click();
+  await expect.poll(() => on.has("energy")).toBe(false);
+  await reloadApp(page);
+  await expect(last).toBeChecked();
+  await expect(energy).toHaveCount(0);
 });

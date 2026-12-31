@@ -3,6 +3,7 @@ import type {
   ClaimDetail,
   ClaimResult,
   DrawSummary,
+  MyStanding,
 } from "@hb/contracts";
 import type { QueryClient } from "@tanstack/react-query";
 import { type SessionResponse, sessionQueryKey, sessionScope } from "./auth";
@@ -102,6 +103,15 @@ function sameKey(left: readonly unknown[], right: readonly unknown[]) {
   );
 }
 
+/** Their own times to come after a judgment: as it answered, or as before. */
+const timersAfter = (
+  before: MyStanding["timers"],
+  after: MyStanding["timers"],
+) => {
+  const timers = after ?? before;
+  return timers?.length ? { timers } : {};
+};
+
 /**
  * 代码判定, protocol 5 (docs/multi-prize-design.md §4.1): a judgment's 待结算,
  * settlement and what only they see show at once, before the 附带网页 hears
@@ -135,6 +145,10 @@ async function syncStanding(
           result.link === undefined
             ? (previous.standing?.link ?? null)
             : result.link,
+        // Settled, none of them is to come.
+        ...(result.settled
+          ? {}
+          : timersAfter(previous.standing?.timers, result.timers)),
       },
     });
   if (claim) client.setQueryData(claimDetailKey(userId, claim.id), { claim });

@@ -255,6 +255,28 @@ export const notReserved = (
   ...(message ? { message } : {}),
 });
 
+/**
+ * Why `hb.remind()` changed nothing (docs/judge-hooks-design.md §5): as
+ * `hb.reserve()`; `notices` says how many 微通知 are missing. `gone`: that
+ * reminder is not there any more, or its time has passed.
+ */
+export type PageRemindReason = PageReserveReason | "gone";
+
+/** `on`: whether it is turned on now. */
+export type PageRemindResult =
+  | { saved: true; on: boolean }
+  | {
+      saved: false;
+      reason: PageRemindReason;
+      missing?: number;
+      message?: string;
+    };
+
+export const notReminded = (
+  reason: PageRemindReason,
+  more: { missing?: number; message?: string } = {},
+): PageRemindResult => ({ saved: false, reason, ...more });
+
 /** Why `hb.identity()` gave no token (docs/page-identity-design.md §4). */
 export type PageIdentityReason =
   | "login"

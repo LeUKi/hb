@@ -360,6 +360,7 @@ export async function publicJudge(
     ...(row.endReason === "judge" ? { endedByCode: true as const } : {}),
     ...(notices > 0 ? { notices } : {}),
     ...(nextRun !== null ? { wakeAt: new Date(nextRun).toISOString() } : {}),
+    ...(hooks ? { hooks: true as const } : {}),
     ...(hooks?.names.includes("onUserJoin")
       ? {
           joins: true as const,

@@ -231,8 +231,8 @@ export async function justTold(
   // written at most a few hours before that.
   const { results } = await env.DB.prepare(
     `SELECT a.id, a.title, MAX(COALESCE(n.sent_at,n.updated_at)) AS at
-     FROM notifications n JOIN activities a ON a.id=substr(n.dedupe_key,7,36)
-     WHERE n.user_id=?1 AND n.created_at>=?2-${JUST_TOLD_MS} AND n.kind='judge_wake'
+     FROM notifications n JOIN activities a ON a.id=substr(n.dedupe_key,instr(n.dedupe_key,':')+1,36)
+     WHERE n.user_id=?1 AND n.created_at>=?2-${JUST_TOLD_MS} AND n.kind IN ('judge_wake','judge_reminder')
        AND (n.status='sent' OR (n.status='queued' AND EXISTS(SELECT 1 FROM mini_permits p WHERE p.notice_id=n.id AND p.state='used')))
        AND COALESCE(n.sent_at,n.updated_at)>=?2
        AND a.ended_at IS NULL AND a.deleted_at IS NULL

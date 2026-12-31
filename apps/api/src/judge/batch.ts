@@ -293,6 +293,8 @@ export async function judgeBatch(
     view: Own["view"];
     /** Their 链接参数 once it is judged, for 分享 (liebian-design §1). */
     link: Own["link"];
+    /** Their own times to come, when it changed them (judge-hooks §5). */
+    timers?: { key: string; at: number }[];
   }[] = [];
   const written: typeof unwritten = [];
   /** Writes what is judged; false when the database refused it all. */
@@ -612,6 +614,7 @@ export async function judgeBatch(
             : {}),
           view: judged.view,
           link: judged.link,
+          ...(judged.timers ? { timers: judged.timers } : {}),
         },
       };
     }),

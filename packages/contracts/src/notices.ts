@@ -38,6 +38,8 @@ export type NoticeKind =
   | "opening_watch"
   | "square_watch"
   | "judge_wake"
+  /** A reminder they turned on (docs/judge-hooks-design.md §5). */
+  | "judge_reminder"
   /** 小程序's 测试页 (docs/mini-app-design.md §11): the 站长's own. */
   | "mini_test";
 
@@ -178,9 +180,49 @@ export type NoticeSettingsView = {
   recent: NoticeRecent[];
   /** 微通知: how many, and what they are set aside for; null while off. */
   mini: MiniPool | null;
+  /** The reminders of 红包 they turned on and still to come, soonest first. */
+  reminders: MyReminder[];
   /** 取消预留 was pressed: this many are 可用 again. */
   released?: number;
 };
+
+/**
+ * A reminder a 红包's 判定器 offers someone (docs/judge-hooks-design.md §5):
+ * told by one 微通知 set aside for that 红包, and only once they turned it on.
+ */
+export type JudgeReminder = {
+  /** What the code named it: one a person in a 红包. */
+  key: string;
+  at: number;
+  title: string;
+  message: string;
+  on: boolean;
+};
+/** The same on /notifications: with whose 红包 it is, always turned on. */
+export type MyReminder = Pick<JudgeReminder, "key" | "at" | "title"> & {
+  activityId: string;
+  /** The 红包's. */
+  hongbao: string;
+};
+
+/**
+ * GET /api/activities/:id/reminders: theirs still to come, soonest first; of
+ * someone signed out or not playing there, none. With `?key=`, and as PUT
+ * /api/activities/:id/reminders/:key is answered, where they stand with that
+ * one: `need` 微通知 set aside in all to have it on beside those that are,
+ * `next` as JudgeNoticesView has it (`reserved` only those that do for them).
+ */
+export type RemindersView = {
+  reminders: JudgeReminder[];
+  need?: number;
+  next?: NonNullable<JudgeNoticesView["next"]>;
+};
+/** `reserve`: set aside what is missing first, all of it or none. */
+export const reminderInputSchema = z.strictObject({
+  on: z.boolean(),
+  reserve: z.boolean().optional(),
+});
+export type ReminderInput = z.infer<typeof reminderInputSchema>;
 
 /** The 站长's view of the outbox (/admin). */
 export type NoticeAdminStats = {

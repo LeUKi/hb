@@ -760,6 +760,7 @@ export async function settleAndTell(
   activity: ActivityRow,
   { n, ended, settles }: { n: number; ended: boolean; settles: boolean },
   hooks: JudgeHooks,
+  due: DueRow[] = [],
 ): Promise<WakeOutcome> {
   if (settles)
     try {
@@ -775,7 +776,13 @@ export async function settleAndTell(
       });
       return { kind: "retry" };
     }
-  return told(env, activity.id, { n, ended }, hooks);
+  return told(
+    env,
+    activity.id,
+    { n, ended },
+    hooks,
+    due.flatMap(({ userId }) => (userId ? [userId] : [])),
+  );
 }
 
 /**
@@ -1069,5 +1076,5 @@ export async function runDueHook(
     });
   // Its answer lost: gone on with as it was written.
   const came = wrote.written === true ? { ended, settles } : wrote.written;
-  return settleAndTell(env, activity, { n, ...came }, hooks);
+  return settleAndTell(env, activity, { n, ...came }, hooks, run.rows);
 }

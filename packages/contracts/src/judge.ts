@@ -824,6 +824,11 @@ export type PublicJudge = {
    */
   notices?: number;
   /**
+   * Written with hooks (docs/judge-hooks-design.md): it may tell someone
+   * something, or offer them a reminder, with no `wakeAt` to come.
+   */
+  hooks?: true;
+  /**
    * 参加 (docs/judge-hooks-design.md §2): its code exports onUserJoin, so
    * someone new takes part first, with nothing typed.
    */

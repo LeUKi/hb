@@ -12,6 +12,7 @@ import type {
   NoticePace,
   NoticeSettingsView,
   OpeningWatchView,
+  RemindersView,
   SquareWatchView,
   UpdateMiniSettingsInput,
   UpdateNoticePaceInput,
@@ -34,7 +35,12 @@ import { useEffect, useRef } from "react";
 import { ActivityRequestError, readResponse } from "./activities";
 import { askJudgeNotices, endJudgeNotices } from "./judge-notices";
 import { askForNotices } from "./notice-short";
-import { notReserved, type PageReserveResult } from "./page-submit";
+import {
+  notReminded,
+  notReserved,
+  type PageRemindResult,
+  type PageReserveResult,
+} from "./page-submit";
 import { useIdentity } from "./session";
 
 /**
@@ -97,6 +103,14 @@ export const watchWords = {
           ? `加上已预留的 ${formatCount(kept)} 条，一共 ${formatCount(count)} 条。不加也能接着玩，只是用完后就收不到私信了。`
           : "不预留也能接着玩，只是收不到私信。"
     }`,
+  /**
+   * One of the reminders a 红包 offers them (docs/judge-hooks-design.md §5):
+   * `count` with it on beside those that are, `kept` set aside for them.
+   */
+  remind: (title: string, count: number, kept: number) =>
+    count > 1
+      ? `打开“${title}”的提醒，到时间会私信你。连它一共 ${formatCount(count)} 条提醒，每条用 1 条微通知，已预留 ${formatCount(kept)} 条。`
+      : `打开“${title}”的提醒，到时间会私信你，用 1 条。`,
 };
 
 export const noticeKeys = {
@@ -105,6 +119,8 @@ export const noticeKeys = {
     ["notices", userId ?? "guest", "opening", activityId] as const,
   judge: (activityId: string, userId: string | null) =>
     ["notices", userId ?? "guest", "judge", activityId] as const,
+  reminder: (activityId: string, userId: string | null, key: string) =>
+    ["notices", userId ?? "guest", "reminder", activityId, key] as const,
   square: (userId: string | null) =>
     ["notices", userId ?? "guest", "square"] as const,
   admin: ["notices", "admin"] as const,
@@ -317,6 +333,148 @@ export function useReserveForPage() {
       endJudgeNotices(store);
     }
   };
+}
+
+const remindersPath = (activityId: string) =>
+  `activities/${encodeURIComponent(activityId)}/reminders`;
+
+/** The reminders this 红包 offers them (hb.reminders()), as of now. */
+export const readReminders = async (activityId: string) =>
+  (await get<RemindersView>(remindersPath(activityId))).reminders;
+
+/** Where they stand with turning one on, counted again as they add some. */
+export function useReminderNotices(
+  activityId: string,
+  key: string,
+  enabled: boolean,
+) {
+  const { user } = useIdentity();
+  const on = enabled && Boolean(user);
+  const query = useQuery({
+    queryKey: noticeKeys.reminder(activityId, user?.id ?? null, key),
+    queryFn: ({ signal }) =>
+      get<RemindersView>(
+        `${remindersPath(activityId)}?key=${encodeURIComponent(key)}`,
+        signal,
+      ),
+    enabled: on,
+    staleTime: 0,
+    ...live("beside"),
+  });
+  useReadOnBack(on, query.refetch);
+  return query;
+}
+
+/**
+ * hb.remind() (docs/judge-hooks-design.md §5): a 附带网页 turns one of their
+ * reminders on or off. On takes a 微通知 for it: with too few set aside, they
+ * agree in JudgeNoticesDialog, or add the ones missing in the 小程序 first.
+ */
+export function useRemindForPage() {
+  const { user } = useIdentity();
+  const put = usePut();
+  const queryClient = useQueryClient();
+  const store = useStore();
+  return async (
+    activityId: string,
+    key: string,
+    on: boolean,
+  ): Promise<PageRemindResult> => {
+    if (!user) return notReminded("login");
+    const path = `${remindersPath(activityId)}/${encodeURIComponent(key)}`;
+    let failed = false;
+    let last: { need: number; missing: number; usable: number } | null = null;
+    try {
+      for (;;) {
+        let view: RemindersView | null = null;
+        try {
+          view = await put<RemindersView>(path, {
+            on,
+            ...(last && { reserve: true }),
+          });
+        } catch (error) {
+          // Agreed to already: asked again in the dialog, not given up on.
+          if (
+            !last ||
+            (error instanceof ActivityRequestError && error.status < 500)
+          )
+            throw error;
+          failed = true;
+        }
+        const next = view?.next;
+        if (view && (!on || !next)) {
+          void queryClient.invalidateQueries({
+            queryKey: ["notices", user.id],
+          });
+          return { saved: true, on };
+        }
+        const need: number = view?.need ?? last?.need ?? 1;
+        const kept: number = next?.reserved ?? need - (last?.missing ?? 1);
+        const usable: number = next ? kept + next.fit : (last?.usable ?? need);
+        last = { need, missing: need - kept, usable };
+        const agreed = await askJudgeNotices(store, {
+          activityId,
+          need,
+          usable,
+          missing: Math.max(0, need - usable),
+          kept,
+          reminder: {
+            key,
+            title: view?.reminders.find((one) => one.key === key)?.title ?? key,
+          },
+          ...(failed && { error: watchWords.failed }),
+        });
+        failed = false;
+        if (!agreed) return notReminded("notices", { missing: last.missing });
+      }
+    } catch (error) {
+      if (!(error instanceof ActivityRequestError))
+        return notReminded("error", {
+          message: "没有连上红包站，请稍后再试",
+        });
+      return error.status === 401
+        ? notReminded("login")
+        : error.code === "REMINDER_NOT_FOUND"
+          ? notReminded("gone")
+          : notReminded(
+              error.code === "REMINDER_UNAVAILABLE" ? "unavailable" : "error",
+              { message: error.message },
+            );
+    } finally {
+      endJudgeNotices(store);
+    }
+  };
+}
+
+/** One of theirs on /notifications: off, or on again before it is read anew. */
+export function useSetReminder() {
+  const put = usePut();
+  const { user } = useIdentity();
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: async ({
+      activityId,
+      key,
+      on,
+    }: {
+      activityId: string;
+      key: string;
+      on: boolean;
+    }) => {
+      const view = await put<RemindersView>(
+        `${remindersPath(activityId)}/${encodeURIComponent(key)}`,
+        { on, ...(on && { reserve: true }) },
+      );
+      if (on && view.next) throw new Error("NOTICES_SHORT");
+    },
+    onSuccess: () => {
+      void queryClient.invalidateQueries({
+        queryKey: ["notices", user?.id],
+        predicate: ({ queryKey }) =>
+          queryKey.join() !== noticeKeys.settings(user?.id ?? "").join(),
+      });
+    },
+  });
 }
 
 export function useSetNoticeSwitch() {

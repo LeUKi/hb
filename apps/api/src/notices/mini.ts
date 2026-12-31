@@ -143,7 +143,7 @@ export const TIME_TO_ASK_MS = 10 * 60_000;
  * (docs/judge-hooks-design.md §7). One at most: a later one takes
  * its place (wake.ts).
  */
-const SPOKEN_FOR = `(EXISTS(SELECT 1 FROM notifications n
+const SAID = `(EXISTS(SELECT 1 FROM notifications n
     WHERE n.dedupe_key>=?3||':'||?1||':' AND n.dedupe_key<?3||':'||?1||';' AND +n.status='queued'
       AND NOT EXISTS(SELECT 1 FROM mini_permits h WHERE h.notice_id=n.id AND h.state<>'ready'))
   OR EXISTS(SELECT 1 FROM judge_wakes w JOIN judge_wake_moves m ON m.activity_id=w.activity_id AND m.n=w.n
@@ -153,6 +153,11 @@ const SPOKEN_FOR = `(EXISTS(SELECT 1 FROM notifications n
   OR EXISTS(SELECT 1 FROM judge_notices_due d JOIN code_judgment_moves m ON m.submission_row_id=d.submission_row_id
     WHERE d.activity_id=substr(?3,7) AND m.user_id=?1 AND m.notify=1
       AND NOT EXISTS(SELECT 1 FROM notifications n WHERE n.dedupe_key=?3||':'||?1||':'||m.submission_row_id)))`;
+
+/** That, and each reminder of theirs on its way out (reminders.ts). */
+const SPOKEN_FOR = `(${SAID}+(SELECT COUNT(*) FROM notifications n
+    WHERE n.dedupe_key>='remind:'||substr(?3,7)||':'||?1||':' AND n.dedupe_key<'remind:'||substr(?3,7)||':'||?1||';' AND +n.status='queued'
+      AND NOT EXISTS(SELECT 1 FROM mini_permits h WHERE h.notice_id=n.id AND h.state<>'ready')))`;
 
 /**
  * A 判定器 said it was the last this one hears of (`last`), and has not told
@@ -172,8 +177,8 @@ export const toldLast = (activity: string, user: string) =>
  * lapse that the 社区 would take.
  */
 const keptForNext = (until: string) =>
-  `(SELECT MAX(0,COALESCE(SUM(p.expires_at>${until}),0)-(${SPOKEN_FOR}
-      AND NOT COALESCE(SUM(p.expires_at<=${until} AND p.expires_at>?2+${TIME_TO_ASK_MS} AND ${SOUND}),0)))
+  `(SELECT MAX(0,COALESCE(SUM(p.expires_at>${until}),0)-MAX(0,${SPOKEN_FOR}
+      -COALESCE(SUM(p.expires_at<=${until} AND p.expires_at>?2+${TIME_TO_ASK_MS} AND ${SOUND}),0)))
     FROM mini_permits p WHERE ${COUNTED} AND p.reserved_for=?3)`;
 
 /** Someone's 微通知: in all, 可用, and when the first of them lapses. */
@@ -262,6 +267,39 @@ export async function setAsideForNext(
     .bind(userId, now, label, until, lasting)
     .first<{ reserved: number; free: number; fit: number; more: number }>();
   return row ?? { reserved: 0, free: 0, fit: 0, more: 0 };
+}
+
+/**
+ * Until when each of theirs lasts, the soonest to lapse first: those set
+ * aside for this, less those what is said to them now will take (SPOKEN_FOR,
+ * the soonest the 社区 would), and those 可用. `all`: how many are set aside
+ * for it, those too.
+ */
+export async function lastingOf(
+  env: ApiBindings,
+  userId: string,
+  label: string,
+  now = Date.now(),
+) {
+  const { results } = await env.DB.prepare(
+    `SELECT p.reserved_for=?3 AS kept, p.expires_at AS until, ${SOUND} AS sound, ${SPOKEN_FOR} AS spoken
+     FROM mini_permits p WHERE ${COUNTED} AND p.reserved_for IN (?3,'any') ORDER BY p.expires_at,p.id`,
+  )
+    .bind(userId, now, label)
+    .all<{ kept: number; until: number; sound: number; spoken: number }>();
+  let spoken = results[0]?.spoken ?? 0;
+  const mine = results.filter(({ kept }) => kept);
+  return {
+    all: mine.length,
+    kept: mine
+      .filter(({ until, sound }) => {
+        const goes = spoken > 0 && sound && until > now + TIME_TO_ASK_MS;
+        if (goes) spoken -= 1;
+        return !goes;
+      })
+      .map(({ until }) => until),
+    free: results.filter(({ kept }) => !kept).map(({ until }) => until),
+  };
 }
 
 /**
@@ -1223,7 +1261,7 @@ export async function sweepPermits(env: ApiBindings, now: number) {
     // What a 判定器 says at its times (docs/judge-wake-design.md §4): kept
     // until the last of it is written (notified_at) and out. Paused or
     // stopped, or with no time left to come, it says nothing more; nor to
-    // one settled, or told so. With hooks anything may still have it say
+    // one settled, or told so with no reminder turned on. With hooks anything may still have it say
     // something until the end, unless it is stopped (judge-hooks §7), and
     // so may onHongbaoEnd past it, until it has run (§8).
     // `+`: by each one's keys, not every queued notice for each permit.
@@ -1237,7 +1275,9 @@ export async function sweepPermits(env: ApiBindings, now: number) {
               WHERE c.activity_id=a.id AND ${endWaitsSql("a", "c", "?1")}))
             OR EXISTS(SELECT 1 FROM code_judge_people j
               WHERE j.activity_id=a.id AND j.user_id=p.user_id AND j.settled_at IS NOT NULL)
-            OR ${toldLast("a.id", "p.user_id")}
+            OR (${toldLast("a.id", "p.user_id")}
+              AND NOT EXISTS(SELECT 1 FROM judge_timers t WHERE t.activity_id=a.id AND t.user_id=p.user_id
+                AND t.kind='reminder' AND t.enabled=1))
             OR EXISTS(SELECT 1 FROM activity_code c WHERE c.activity_id=a.id
               AND (c.stopped_at IS NOT NULL
                 OR (c.hooks IS NULL AND (c.paused_at IS NOT NULL

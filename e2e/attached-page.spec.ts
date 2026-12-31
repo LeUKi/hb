@@ -540,6 +540,8 @@ test.describe("附带网页", () => {
       settled: false,
       // It keeps no 微通知 for this 红包 (judge-wake §4).
       notices: null,
+      // Nor a time of their own (judge-hooks §5).
+      timers: [],
     });
     const skew = await frame.evaluate(
       () => (window as unknown as PageWindow).hb.now() - Date.now(),

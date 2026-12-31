@@ -4,6 +4,7 @@ import {
   MINI_SQUARE_MAX,
   type MiniPool,
   type MiniReservedFor,
+  type MyReminder,
   NOTICE_GROUPS,
   NOTICE_SWITCHES,
   type NoticeCategory,
@@ -21,11 +22,17 @@ import {
   useNoticeSettings,
   useReleaseNotices,
   useSetNoticeSwitch,
+  useSetReminder,
   useSetSquareWatch,
   useSquareWatch,
   watchWords,
 } from "../../lib/notices";
-import { agoLabel, clockLabel, fullTime } from "../../lib/roster-time";
+import {
+  agoLabel,
+  clockLabel,
+  fullTime,
+  openingLabel,
+} from "../../lib/roster-time";
 import { WatchResult } from "../hongbao/watch-result";
 import {
   Callout,
@@ -261,6 +268,87 @@ function Pool({
   );
 }
 
+const reminderId = ({ activityId, key }: MyReminder) => `${activityId} ${key}`;
+
+/**
+ * The reminders of 红包 they turned on (docs/judge-hooks-design.md §5), each
+ * to turn off here. One turned off stays, to turn on again, until the page
+ * is left.
+ */
+function Reminders({ list }: { list: MyReminder[] }) {
+  const save = useSetReminder();
+  const [known, setKnown] = useState(list);
+  const [off, setOff] = useState<ReadonlySet<string>>(new Set());
+  const [failed, setFailed] = useState<ReadonlySet<string>>(new Set());
+  const here = new Set(list.map(reminderId));
+  const shown = [
+    ...list,
+    ...known.filter((one) => {
+      const id = reminderId(one);
+      return off.has(id) && !here.has(id);
+    }),
+  ].sort((a, b) => a.at - b.at || (reminderId(a) < reminderId(b) ? -1 : 1));
+  if (shown.length === 0) return null;
+  const mark = (id: string, inIt: boolean) => (set: ReadonlySet<string>) => {
+    const next = new Set(set);
+    if (inIt) next.add(id);
+    else next.delete(id);
+    return next;
+  };
+  const press = (one: MyReminder, on: boolean) => {
+    const id = reminderId(one);
+    setKnown(shown);
+    setOff(mark(id, !on));
+    setFailed(mark(id, false));
+    save
+      .mutateAsync({ activityId: one.activityId, key: one.key, on })
+      .catch(() => {
+        setOff(mark(id, on));
+        setFailed(mark(id, true));
+      });
+  };
+  return (
+    <PageSection
+      id="reminders"
+      title="打开的提醒"
+      description="你在附带网页里打开的，到时间私信你，每条用 1 条微通知。"
+    >
+      <Panel className="grid gap-4 p-5">
+        {shown.map((one) => {
+          const id = reminderId(one);
+          return (
+            <Switch
+              key={id}
+              checked={!off.has(id)}
+              onChange={(on) => press(one, on)}
+              label={one.title}
+              description={
+                failed.has(id) ? (
+                  "没有保存，请稍后再试。"
+                ) : (
+                  <>
+                    <time dateTime={new Date(one.at).toISOString()}>
+                      {openingLabel(one.at)}
+                    </time>
+                    {" · "}
+                    <Link
+                      to="/🧧/$code"
+                      params={{ code: activityCode(one.activityId) }}
+                      className="rounded-[4px] underline decoration-line-strong underline-offset-4 hover:decoration-current"
+                    >
+                      {one.hongbao}
+                    </Link>
+                  </>
+                )
+              }
+            />
+          );
+        })}
+      </Panel>
+    </PageSection>
+  );
+}
+
 function Notifications({
   view,
   onChanged,
@@ -312,6 +400,7 @@ function Notifications({
         </Callout>
       )}
       {view.mini && <Pool pool={view.mini} onChanged={onChanged} />}
+      {view.mini && <Reminders list={view.reminders} />}
       {view.availability !== "owner" &&
         NOTICE_GROUPS.filter((group) => shown(group.id)).map((group) => (
           <PageSection key={group.id} title={group.title}>

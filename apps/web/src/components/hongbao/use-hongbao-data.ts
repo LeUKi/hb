@@ -111,6 +111,8 @@ const DRAW_RECHECK_MS = 3_000;
  */
 const WAKE_READ_MS = 2_000 + Math.random() * 6_000;
 const WAKE_POLL_MS = 60_000;
+/** Someone's own time is only theirs to wait for: looked at so long. */
+const OWN_POLL_FOR_MS = 5 * WAKE_POLL_MS;
 /**
  * Off it (a guest) that read is how the page hears of it at all: this past
  * its time, then every POLL_MS until DUE_POLL_FOR_MS past, run late or not;
@@ -440,6 +442,32 @@ export function useHongbaoPageData(id: string) {
     );
     return () => clearTimeout(timer);
   }, [unread, userId, id, client]);
+  // Their own times (onUserTimer, docs/judge-hooks-design.md §5): what came of
+  // one is pushed to them, and read a while past it, then now and again, in
+  // case it was not.
+  const ownDue =
+    settled || activity?.judge?.paused || activity?.judge?.stopped
+      ? undefined
+      : participationQuery.data?.standing?.timers?.[0]?.at;
+  useEffect(() => {
+    if (ownDue === undefined || !userId) return;
+    let timer: ReturnType<typeof setTimeout>;
+    const read = () => {
+      void client.invalidateQueries({
+        queryKey: participationKey(userId, id),
+        exact: true,
+      });
+      wait();
+    };
+    const wait = () => {
+      const left = ownDue + WAKE_READ_MS - Date.now();
+      if (left > DAY_MS) timer = setTimeout(wait, DAY_MS);
+      else if (left > -OWN_POLL_FOR_MS)
+        timer = setTimeout(read, left > 0 ? left : WAKE_POLL_MS);
+    };
+    wait();
+    return () => clearTimeout(timer);
+  }, [ownDue, userId, id, client]);
   // A draft shows no 口令 to others: they are read once it opens. Only a
   // 口令红包 has any: a 代码判定 or 直接领取 one always answered none, read
   // every 15 s by each guest, after each submission and at the end

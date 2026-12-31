@@ -91,11 +91,14 @@ export async function told(
   activityId: string,
   ran: { n: number; ended: boolean },
   hooks: JudgeHooks,
+  /** Whose own times it ran for: they wait no more, moved or not. */
+  due: string[] = [],
 ): Promise<WakeOutcome> {
   if (ran.ended) await settleAll(env, activityId, hooks);
   hooks.woke?.();
   const moved = await movedBy(env, activityId, ran.n).catch(() => []);
-  if (moved.length > 0) hooks.moved?.(moved);
+  const people = [...new Set([...moved, ...due])];
+  if (people.length > 0) hooks.moved?.(people);
   try {
     await sendWakeNotices(env, activityId, ran.n);
   } catch {

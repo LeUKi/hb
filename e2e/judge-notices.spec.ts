@@ -7,6 +7,7 @@ import {
   type JudgeChallengerList,
   type JudgeNoticesNeeded,
   type JudgeNoticesView,
+  type JudgeReminder,
   type MyJudgment,
   type MyJudgmentList,
   type MyStanding,
@@ -14,12 +15,15 @@ import {
   type NoticeSettingsView,
   type PublicActivity,
   type PublicJudge,
+  type ReminderInput,
+  type RemindersView,
 } from "../packages/contracts/src";
 import {
   mockSession,
   omniboxInput,
   openApp,
   reloadApp,
+  shot,
   viewer,
 } from "./support/app";
 
@@ -70,6 +74,8 @@ type State = {
   adds?: string;
   /** The 判定器 has told no one a thing so far, nor said it will. */
   quiet?: boolean;
+  /** Those the 判定器 offers them, to turn on in the 附带网页. */
+  reminders: JudgeReminder[];
   /** 定时更新 is running. */
   waking: boolean;
   /** Counts of what it asks of them, and reads of the 红包. */
@@ -97,6 +103,7 @@ async function mockWakeHongbao(page: Page, given: Partial<State> = {}) {
     standing: null,
     judgments: [],
     submissions: [],
+    reminders: [],
     waking: false,
     reads: 0,
     pageReads: 0,
@@ -139,6 +146,7 @@ async function mockWakeHongbao(page: Page, given: Partial<State> = {}) {
         ) as NoticeSettingsView["switches"],
         groups: { judge: false, points: false },
         recent: [],
+        reminders: [],
         mini: {
           ready: state.free + state.reserved,
           free: state.free,
@@ -251,6 +259,51 @@ async function mockWakeHongbao(page: Page, given: Partial<State> = {}) {
         } satisfies JudgeNoticesView,
       });
     }
+    if (rest.startsWith("/reminders")) {
+      const key =
+        decodeURIComponent(rest.slice("/reminders/".length)) ||
+        new URL(request.url()).searchParams.get("key");
+      const one = state.reminders.find((reminder) => reminder.key === key);
+      // One set aside for each that is on; the rest of them is for the next.
+      const need = state.reminders.filter(({ on }) => on).length + 1;
+      let asks = key !== null;
+      if (request.method() === "PUT") {
+        const { on, reserve } = request.postDataJSON() as ReminderInput;
+        asks = on;
+        if (!one)
+          return route.fulfill({
+            status: 404,
+            json: {
+              error: {
+                code: "REMINDER_NOT_FOUND",
+                message: "这条提醒已经没有了，可能过了时间。",
+              },
+            },
+          });
+        const missing = Math.max(0, need - state.reserved);
+        if (on && !one.on && reserve && missing <= state.free) {
+          state.free -= missing;
+          state.reserved += missing;
+        }
+        if (!on || state.reserved >= need) one.on = on;
+      }
+      return route.fulfill({
+        json: {
+          reminders: state.reminders,
+          ...(one && !one.on && asks
+            ? {
+                need,
+                next: {
+                  reserved: Math.min(need, state.reserved),
+                  free: state.free,
+                  fit: state.free,
+                  more: state.free,
+                },
+              }
+            : {}),
+        } satisfies RemindersView,
+      });
+    }
     if (rest !== "/claim")
       return route.fulfill({ status: 404, json: { error: {} } });
     const body = request.postDataJSON() as Submission;
@@ -357,6 +410,8 @@ async function openGame(page: Page) {
     view(): Promise<unknown>;
     me(): Promise<unknown>;
     reserve(count: number): Promise<unknown>;
+    reminders(): Promise<unknown>;
+    remind(key: string, on?: boolean): Promise<unknown>;
   };
   return {
     submit: (input: string) =>
@@ -374,6 +429,14 @@ async function openGame(page: Page) {
       frame.evaluate(
         (wanted) => (window as unknown as { hb: Hb }).hb.reserve(wanted),
         count,
+      ),
+    reminders: () =>
+      frame.evaluate(() => (window as unknown as { hb: Hb }).hb.reminders()),
+    remind: (key: string, on = true) =>
+      frame.evaluate(
+        ([name, turn]) =>
+          (window as unknown as { hb: Hb }).hb.remind(name, turn),
+        [key, on] as const,
       ),
   };
 }
@@ -691,14 +754,21 @@ test.describe("判定器微通知", () => {
     expect(state.reads).toBe(reads);
   });
 
-  test("附带网页要预留，还没参加过：不问，回 not_joined", async ({ page }) => {
+  test("附带网页要预留或打开提醒，还没参加过：不问，回 not_joined", async ({
+    page,
+  }) => {
     const state = await mockWakeHongbao(page, { free: 3 });
     const game = await openGame(page);
     expect(await game.reserve(2)).toEqual({
       reserved: false,
       reason: "not_joined",
     });
-    expect(await game.me()).toMatchObject({ notices: null });
+    expect(await game.reminders()).toEqual([]);
+    expect(await game.remind("last")).toEqual({
+      saved: false,
+      reason: "not_joined",
+    });
+    expect(await game.me()).toMatchObject({ notices: null, timers: [] });
     await expect(page.getByRole("dialog", { name: /微通知/ })).toBeHidden();
     expect(state.reserved).toBe(0);
   });
@@ -747,6 +817,135 @@ test.describe("判定器微通知", () => {
     await expect(short).toBeHidden();
     await expect.poll(() => game.me()).toMatchObject({ notices: 5 });
     expect(state.submissions).toHaveLength(0);
+  });
+
+  const lastDay = {
+    key: "last",
+    at: Date.now() + 3 * 3_600_000,
+    title: "最后一天",
+    message: "还剩 3 次挖矿没用。",
+    on: false,
+  };
+
+  test("附带网页打开一条提醒：要预留就弹窗点一次；关掉弹窗就没打开；不够去小程序加，够了自己打开；预留过的直接打开", async ({
+    page,
+  }) => {
+    const state = await mockWakeHongbao(page, { ...joined(), free: 1 });
+    state.judge = { ...state.judge, hooks: true, joins: true };
+    delete state.judge.wakeAt;
+    const early = {
+      key: "early",
+      at: lastDay.at - 3_600_000,
+      title: "体力回满",
+      message: "体力满了，可以再挖。",
+      on: false,
+    };
+    state.reminders = [early, { ...lastDay }];
+    const game = await openGame(page);
+    await expect.poll(() => game.me()).toMatchObject({ pending: "0.00" });
+    expect(await game.reminders()).toEqual([early, lastDay]);
+
+    const dialog = page.getByRole("dialog", { name: "预留 1 条微通知" });
+    const closed = game.remind("last");
+    await expect(dialog).toContainText(
+      "打开“最后一天”的提醒，到时间会私信你，用 1 条。",
+    );
+    await expect(dialog).toContainText("你有 1 条可用。");
+    await page.waitForTimeout(400);
+    await shot(page, "remind-ask");
+    await dialog.getByRole("button", { name: "先不要" }).click();
+    expect(await closed).toEqual({
+      saved: false,
+      reason: "notices",
+      missing: 1,
+    });
+    expect(state.reserved).toBe(0);
+
+    await page.waitForTimeout(800);
+    const agreed = game.remind("last");
+    await dialog.getByRole("button", { name: "预留 1 条并打开" }).click();
+    expect(await agreed).toEqual({ saved: true, on: true });
+    await expect(dialog).toBeHidden();
+    expect(state.reserved).toBe(1);
+
+    // One more takes one more, and none is left: on as soon as it is there.
+    const filling = game.remind("early");
+    const short = page.getByRole("dialog", { name: "还差 1 条微通知" });
+    await expect(short).toContainText(
+      "打开“体力回满”的提醒，到时间会私信你。连它一共 2 条提醒，每条用 1 条微通知，已预留 1 条。",
+    );
+    await expect(short).toContainText("加够以后，这里会自动预留，打开提醒。");
+    await expect(
+      short.getByRole("link", { name: "去小程序增加" }),
+    ).toHaveAttribute("href", /&for=judge&n=2$/);
+    await page.waitForTimeout(400);
+    await shot(page, "remind-short");
+    state.free = 1;
+    expect(await filling).toEqual({ saved: true, on: true });
+    await expect(short).toBeHidden();
+    expect(state.reminders.map(({ on }) => on)).toEqual([true, true]);
+
+    // Off, what it had stays set aside: on again, nothing is asked.
+    expect(await game.remind("early", false)).toEqual({
+      saved: true,
+      on: false,
+    });
+    expect(await game.remind("early")).toEqual({ saved: true, on: true });
+    expect(await game.remind("gone")).toEqual({
+      saved: false,
+      reason: "gone",
+    });
+  });
+
+  test("判定器给自己定的时间：红包页写“你的下次更新”，附带网页从 hb.me() 拿到", async ({
+    page,
+  }) => {
+    const at = Date.now() + 2 * 3_600_000;
+    const state = await mockWakeHongbao(page, joined());
+    state.judge = { ...state.judge, hooks: true };
+    delete state.judge.wakeAt;
+    if (!state.standing) throw new Error("STANDING_MISSING");
+    state.standing.timers = [
+      { key: "energy", at },
+      { key: "late", at: at + 3_600_000 },
+    ];
+    const game = await openGame(page);
+    await expect
+      .poll(() => game.me())
+      .toMatchObject({
+        timers: [
+          { key: "energy", at },
+          { key: "late", at: at + 3_600_000 },
+        ],
+      });
+    const own = page.locator("[data-hb-part=own-next]");
+    await expect(own).toContainText(/你的下次更新 .+ · 还有 0[12]:\d\d:\d\d/);
+    await expect(page.getByText(none)).toHaveCount(0);
+    await page.waitForTimeout(1200);
+    await shot(page, "own-next");
+  });
+
+  test("你的下次更新到了说正在更新，过后自己读一次，换成再下一次", async ({
+    page,
+  }) => {
+    await page.clock.install();
+    const state = await mockWakeHongbao(page, joined());
+    state.judge = { ...state.judge, hooks: true };
+    delete state.judge.wakeAt;
+    const timers = [{ key: "energy", at: Date.now() + 60_000 }];
+    if (state.standing) state.standing = { ...state.standing, timers };
+    await openApp(page, path);
+    const own = page.locator("[data-hb-part=own-next]");
+    await expect(own).toContainText(/你的下次更新 .+ · 还有 00:/);
+    await page.clock.fastForward(60_000);
+    await expect(own).toContainText("时间到了，正在更新…");
+    if (state.standing)
+      state.standing = {
+        ...state.standing,
+        timers: [{ key: "energy", at: Date.now() + 3 * 3_600_000 }],
+      };
+    await page.clock.fastForward(70_000);
+    await expect(own).toContainText(/你的下次更新 .+ · 还有 02:/);
   });
 
   test("附带网页要预留，条数还在读：弹窗先出来，这时点了不算；点网页那一半不关，动一下；Esc 是先不要", async ({

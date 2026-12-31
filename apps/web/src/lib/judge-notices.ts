@@ -6,7 +6,8 @@ import { atom, type useStore } from "jotai";
  * a 红包 whose 判定器 tells people at its time, answered JUDGE_NOTICES. In
  * JudgeNoticesDialog they agree to set those aside, or add the ones missing
  * in the 社区小程序; the same submission then goes again. Or its 附带网页
- * asks for more of them (`kept`, hb.reserve()): set aside, and that is all.
+ * asks for more of them (`kept`, hb.reserve()): set aside, and that is all;
+ * or for what a reminder takes (hb.remind()), which is then turned on.
  */
 export type JudgeNoticesRequest = JudgeNoticesNeeded & {
   activityId: string;
@@ -14,6 +15,8 @@ export type JudgeNoticesRequest = JudgeNoticesNeeded & {
   at: number;
   /** hb.reserve(): how many of `usable` are set aside for it already. */
   kept?: number;
+  /** hb.remind(): the reminder they are for; nothing else about it is told. */
+  reminder?: { key: string; title: string };
   /** hb.reserve(): what they have is still being read; nothing to agree to. */
   reading?: boolean;
   /** The last try was not saved. */
@@ -36,7 +39,10 @@ type Store = ReturnType<typeof useStore>;
 export function askJudgeNotices(
   store: Store,
   request: JudgeNoticesNeeded &
-    Pick<JudgeNoticesRequest, "activityId" | "kept" | "reading" | "error">,
+    Pick<
+      JudgeNoticesRequest,
+      "activityId" | "kept" | "reminder" | "reading" | "error"
+    >,
 ) {
   store.get(judgeNoticesAtom)?.resolve(false);
   return new Promise<boolean>((resolve) => {

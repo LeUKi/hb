@@ -23,7 +23,12 @@ import {
 } from "../../lib/attempt-cooldown";
 import { useCachedQueryData } from "../../lib/cached-query";
 import { liveJudgedAtom } from "../../lib/live-state";
-import { noticeKeys, useReserveForPage } from "../../lib/notices";
+import {
+  noticeKeys,
+  readReminders,
+  useRemindForPage,
+  useReserveForPage,
+} from "../../lib/notices";
 import { openOverlay } from "../../lib/overlay";
 import { PageQuiet, sentSince } from "../../lib/page-asks";
 import { pageStanding } from "../../lib/page-standing";
@@ -31,6 +36,7 @@ import {
   notFilled,
   notIdentified,
   notJudged,
+  notReminded,
   notReserved,
   notShared,
   type PageSubmitReason,
@@ -178,6 +184,9 @@ function meOf(
     // 判定器微通知 (docs/judge-wake-design.md §4): how many are set aside for
     // this 红包, never how many they have; null when nothing is to be told.
     notices,
+    // When the 判定器 next runs for them alone (docs/judge-hooks-design.md
+    // §5), soonest first.
+    timers: participation?.standing?.timers ?? [],
   };
 }
 
@@ -233,7 +242,9 @@ type Ask =
   | { hb: 1; id: number; type: "mine"; next: string | null }
   | { hb: 1; id: number; type: "identity"; nonce?: string }
   | { hb: 1; id: number; type: "share"; text?: string }
-  | { hb: 1; id: number; type: "reserve"; count: number };
+  | { hb: 1; id: number; type: "reserve"; count: number }
+  | { hb: 1; id: number; type: "reminders" }
+  | { hb: 1; id: number; type: "remind"; key: string; on: boolean };
 
 /** Not judged because the visitor closed what they were asked. */
 const CLOSED = new Set<PageSubmitReason>(["denied", "notices", "human_check"]);
@@ -251,6 +262,7 @@ function askOf(data: unknown): Ask | null {
     ask.type === "join" ||
     ask.type === "login" ||
     ask.type === "people" ||
+    ask.type === "reminders" ||
     ask.type === "form"
   )
     return ask as Ask;
@@ -287,6 +299,13 @@ function askOf(data: unknown): Ask | null {
     Number(ask.count) <= JUDGE_NOTICES_MAX
   )
     return ask as Ask;
+  if (
+    ask.type === "remind" &&
+    typeof ask.key === "string" &&
+    ask.key.length <= 64 &&
+    typeof ask.on === "boolean"
+  )
+    return ask as Ask;
   return null;
 }
 
@@ -309,8 +328,9 @@ function shareLineOf(text: string | undefined): string | undefined | null {
  * (any 红包); the viewer's own record; everyone judged; their standing
  * (hb.me()) and the server's clock, pushed as they move; the login card,
  * asked for; a token saying who they are, for the page's own server (any
- * 红包, allowed first); 微通知 set aside for its 判定器's times. True once
- * the page has said hello.
+ * 红包, allowed first); 微通知 set aside for its 判定器's times, and the
+ * reminders it offers them, each turned on or off. True once the page has
+ * said hello.
  */
 export function usePageBridge(
   frame: RefObject<HTMLIFrameElement | null>,
@@ -357,6 +377,7 @@ export function usePageBridge(
     activityId && user ? noticeKeys.judge(activityId, user.id) : null,
   );
   const reserveForPage = useReserveForPage();
+  const remindForPage = useRemindForPage();
   const me = meOf(
     activity,
     user,
@@ -385,6 +406,7 @@ export function usePageBridge(
     fillForPage,
     identityForPage,
     reserveForPage,
+    remindForPage,
     openAccount,
     router,
     me,
@@ -402,6 +424,7 @@ export function usePageBridge(
     fillForPage,
     identityForPage,
     reserveForPage,
+    remindForPage,
     openAccount,
     router,
     me,
@@ -585,27 +608,44 @@ export function usePageBridge(
         }
         return;
       }
-      if (ask.type === "reserve") {
-        if (!state.onPage) return reply({ value: notReserved("away") });
-        if (!state.me.signedIn) return reply({ value: notReserved("login") });
-        if (state.me.pending === null)
-          return reply({ value: notReserved("not_joined") });
+      if (ask.type === "reserve" || ask.type === "remind") {
+        const refuse = (reason: "away" | "login" | "not_joined" | "busy") =>
+          reply({
+            value:
+              ask.type === "remind" ? notReminded(reason) : notReserved(reason),
+          });
+        if (!state.onPage) return refuse("away");
+        if (!state.me.signedIn) return refuse("login");
+        if (state.me.pending === null) return refuse("not_joined");
         // One question over the window at a time.
         const { panel, omnibox } = state.router.state.location.state;
         if (busy.current.reserve || busy.current.submit || panel || omnibox)
-          return reply({ value: notReserved("busy") });
+          return refuse("busy");
         const no = refused.current.reserve;
         // Closed only just now: this one opened nothing, so nobody closed it.
-        if (!no.allows()) return reply({ value: notReserved("busy") });
+        if (!no.allows()) return refuse("busy");
         busy.current.reserve = true;
         try {
-          const value = await state.reserveForPage(activityId, ask.count);
-          if (!value.reserved && value.reason === "notices") no.hush();
+          const value =
+            ask.type === "remind"
+              ? await state.remindForPage(activityId, ask.key, ask.on)
+              : await state.reserveForPage(activityId, ask.count);
+          if ("reason" in value && value.reason === "notices") no.hush();
           reply({ value });
         } finally {
           busy.current.reserve = false;
         }
         return;
+      }
+      if (ask.type === "reminders") {
+        // Nobody else's, and none before they take part.
+        if (!state.me.signedIn || state.me.pending === null)
+          return reply({ value: [] });
+        try {
+          return reply({ value: await readReminders(activityId) });
+        } catch (error) {
+          return reply({ error: notRead(error) });
+        }
       }
       if (ask.type === "people") {
         // Signed in or not: the 红包 page shows them to anyone (judge-wake §6).

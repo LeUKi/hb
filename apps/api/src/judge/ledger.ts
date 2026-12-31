@@ -49,7 +49,7 @@ import type { BatchFacts } from "./judging";
 import { pausedByWakeSql } from "./pause";
 import type { FetchRecord } from "./session";
 import { type JudgeRow, judgeData } from "./storage";
-import { PUSHED_ITEM_BYTES, weigh } from "./timers";
+import { PUSHED_ITEM_BYTES, soonestFirst, weigh } from "./timers";
 import { usageStatement } from "./usage";
 
 /** Where a person's own state and view are sealed: theirs alone. */
@@ -101,8 +101,9 @@ export async function ownPart(
  * Their own part as they see it (§3.4, §4.1): pending, settled, their view
  * — never the code's own state — and what a 到点执行 has told them since they
  * last submitted (docs/judge-wake-design.md §3), told apart by the place in
- * the line, as both may have the same time. Null before their first judgment,
- * or on a 红包 before protocol 5.
+ * the line, as both may have the same time; and their own times to come
+ * (docs/judge-hooks-design.md §5). Null before their first judgment, or on a
+ * 红包 before protocol 5.
  */
 export async function ownStanding(
   env: ApiBindings,
@@ -116,7 +117,9 @@ export async function ownStanding(
         WHERE m.activity_id = p.activity_id AND m.user_id = p.user_id AND m.message IS NOT NULL
           AND w.judged_before > (SELECT j.sequence FROM code_judgments j
             WHERE j.activity_id = p.activity_id AND j.user_id = p.user_id AND j.attempt = p.judged - 1)
-        ORDER BY m.n DESC LIMIT 1) AS said
+        ORDER BY m.n DESC LIMIT 1) AS said,
+      (SELECT json_group_array(json_object('key', t.key, 'at', t.due_at)) FROM judge_timers t
+        WHERE t.activity_id = p.activity_id AND t.user_id = p.user_id AND t.kind = 'user') AS timers
       FROM code_judge_people p JOIN activity_code c ON c.activity_id = p.activity_id AND c.protocol >= 5
       WHERE p.activity_id = ? AND p.user_id = ?`,
   )
@@ -127,14 +130,19 @@ export async function ownStanding(
       ownView: string | null;
       link: string | null;
       said: string | null;
+      timers: string;
     }>();
   if (!row) return null;
+  const timers = soonestFirst(
+    JSON.parse(row.timers) as { key: string; at: number }[],
+  );
   return {
     pending: formatSignedAmount(row.pending),
     settled: row.settledAt !== null,
     view: await ownViewOf(env, activityId, userId, row.ownView),
     link: row.link,
     ...(row.said !== null ? { said: row.said } : {}),
+    ...(timers.length > 0 ? { timers } : {}),
   };
 }
 
