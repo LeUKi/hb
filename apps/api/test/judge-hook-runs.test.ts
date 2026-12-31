@@ -1,5 +1,5 @@
 import { env } from "cloudflare:test";
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import type { HookRecords } from "../../../kit/judge";
 import { SOURCE_HEADER } from "../src/activities/claim-service";
 import { getPublicActivity } from "../src/activities/service";
@@ -8,6 +8,7 @@ import { judgeData } from "../src/judge/storage";
 import { runWake } from "../src/judge/wake";
 import { base64UrlDecode, decryptString } from "../src/security/crypto";
 import { advanceAttemptCooldown } from "./advance-attempt-cooldown";
+import { hold, letGo } from "./backend-fixtures";
 import {
   type Actor,
   actor,
@@ -52,6 +53,7 @@ import {
 // opened, joined, submitted to, its timers run.
 
 hookStage();
+afterEach(letGo);
 
 /** What onUserSubmit was given of it, by one that says so. */
 const given = (answer: Answer) =>
@@ -903,6 +905,46 @@ describe("定时", () => {
       ),
     ).toMatchObject({ state: "ran" });
     expect(await runs(id)).toMatchObject([{ judgedBefore: 4, dueAt: at }]);
+  });
+
+  it("waits for as long as no claims are taken, then runs once with the time it was due", async () => {
+    const user = await actor();
+    const id = await open({
+      join: "return { players: [{ id: player.id, timers: { hatch: now + 60000 } }] };",
+      more: `export const onUserTimer = ({ timers }) => ({
+        players: timers.map(({ player }) => ({ id: player.id, add: 3 })),
+      });`,
+    });
+    expect((await join(id, user)).status).toBe(200);
+    const due = Math.max(...(await timers(id)).map(({ dueAt }) => dueAt));
+    await hold(id, true);
+    await pass(id, due);
+    // Held: both are due, neither runs, and it looks again within a minute.
+    expect(await runs(id)).toEqual([]);
+    expect(await timers(id)).toHaveLength(2);
+    expect(await alarmAt(id)).toBeLessThanOrEqual(Date.now() + MINUTE);
+    clock.ahead += 3 * MINUTE;
+    await alarm(id);
+    expect(await runs(id)).toEqual([]);
+
+    await hold(id, false);
+    clock.ahead += MINUTE;
+    await alarm(id);
+    // The 红包's own right after, on the next alarm.
+    expect(await alarmAt(id)).toBeLessThanOrEqual(Date.now() + 1000);
+    await alarm(id);
+    const ran = await runs(id);
+    expect(ran.map(({ hook }) => hook)).toEqual([
+      "onUserTimer",
+      "onHongbaoTimer",
+    ]);
+    for (const { dueAt, ranAt } of ran) {
+      expect(Number(dueAt)).toBeLessThanOrEqual(due);
+      expect(Number(ranAt)).toBeGreaterThanOrEqual(due + 4 * MINUTE);
+    }
+    expect(await people(id)).toMatchObject([{ pending: 3 }]);
+    await alarm(id);
+    expect(await runs(id)).toHaveLength(2);
   });
 
   it("ends the 红包 when it says so, or has given all of it, everyone settled", async () => {

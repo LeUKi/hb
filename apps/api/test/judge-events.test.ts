@@ -695,6 +695,38 @@ describe("针对整个红包的事件", () => {
     });
   });
 
+  it("runs one pushed several times at the same moment once", async () => {
+    const site = await server();
+    const { id } = await opened(
+      site,
+      1,
+      {},
+      "return { state: [...state, event.id], players: [{ id: players[0].id, add: 2 }] };",
+    );
+    const answers = await Promise.all(
+      Array.from({ length: 5 }, () => push(site, id, { id: "a", type: "t" })),
+    );
+    // Kept by the first; the rest are told of that same one.
+    for (const { status, body } of answers) {
+      expect([200, 202]).toContain(status);
+      expect(body).toMatchObject({ id: "a" });
+    }
+    expect(await over(site, id, "a")).toMatchObject({ status: "done" });
+    expect((await stateOf(id)).slice(1)).toEqual(["a"]);
+    expect(await people(id)).toMatchObject([{ pending: 2 }]);
+    // They count as one of the ten a minute.
+    for (let n = 1; n <= 9; n += 1) {
+      expect((await push(site, id, { id: `${n}`, type: "t" })).status).toBe(
+        202,
+      );
+      await over(site, id, `${n}`);
+    }
+    expect(problem(await push(site, id, { id: "10", type: "t" }))).toEqual({
+      status: 429,
+      code: "EVENT_BUSY",
+    });
+  });
+
   it("rolls one back that fails, never tried again, five pausing the 红包", async () => {
     const site = await server();
     const { id } = await opened(site, 1, {}, PAYS);
