@@ -417,7 +417,7 @@ miniRoutes.post(
       `https://activity.internal/internal/activities/${encodeURIComponent(id)}/claim`,
       {
         method: "POST",
-        // Its share, written in the 红包's line, says so (claims.via).
+        // Its share or sign-up, written in the 红包's line, says so.
         headers: { "Content-Type": "application/json", [VIA_HEADER]: "mini" },
         body: JSON.stringify({
           userId: user.id,
@@ -452,9 +452,10 @@ miniRoutes.post(
       return response;
     }
     const result = (await response.json()) as ClaimResult;
-    // Taken here: the claim (or the sign-up a draw's prize comes from)
-    // says so (claims.via, activity_registrations.via); one whose share was
-    // written in the line says so already.
+    // Taken here: the claim says so (claims.via); one whose share was
+    // written in the line does already. A sign-up is only ever marked as it
+    // is written (VIA_HEADER): it does not change after, and marking it here
+    // answered every one of them with an error (until 2026-12-31).
     if (
       result.result === "claimed" &&
       response.headers.get(VIA_WRITTEN_HEADER) !== "mini"
@@ -463,12 +464,6 @@ miniRoutes.post(
         "UPDATE claims SET via='mini' WHERE id=? AND user_id=?",
       )
         .bind(result.claim.id, user.id)
-        .run();
-    else if (result.result === "registered")
-      await c.env.DB.prepare(
-        "UPDATE activity_registrations SET via='mini' WHERE id=? AND user_id=?",
-      )
-        .bind(result.registration.id, user.id)
         .run();
     return c.json(await withForumAvatars(c.env, result));
   },

@@ -1,7 +1,7 @@
 import { env } from "cloudflare:test";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { HookRecords } from "../../../kit/judge";
-import { SOURCE_HEADER } from "../src/activities/claim-service";
+import { VIA_HEADER } from "../src/activities/claim-service";
 import { getPublicActivity } from "../src/activities/service";
 import { tryMyJudge } from "../src/judge/judges";
 import { judgeData } from "../src/judge/storage";
@@ -369,7 +369,7 @@ describe("参加、提交", () => {
         method: "POST",
         headers: {
           "Content-Type": "application/json",
-          [SOURCE_HEADER]: "token",
+          [VIA_HEADER]: "token",
         },
         body: JSON.stringify({
           userId: user.id,

@@ -15,6 +15,8 @@
 // --funding  fish: a 🐟额红包 (default); merchant: a simulated merchant's,
 //            the way production's 商户直发 goes (Stage's
 //            STAGE_SIMULATED_PAYMENTS, apps/api/src/runtime/controls.ts)
+// --draw     a 限时开奖 instead: each reads their part, as its page does, and
+//            signs up; it draws --shares winners two minutes after the last
 // --out      a JSON file for every claim's record
 import { writeFileSync } from "node:fs";
 import { parseArgs } from "node:util";
@@ -26,6 +28,7 @@ const { values } = parseArgs({
     seconds: { type: "string", default: "60" },
     shares: { type: "string" },
     funding: { type: "string", default: "fish" },
+    draw: { type: "boolean", default: false },
     out: { type: "string" },
   },
 });
@@ -40,6 +43,7 @@ if (!(people >= 1 && people <= 998 && seconds > 0 && shares >= 1))
 const merchant = values.funding === "merchant";
 if (!merchant && values.funding !== "fish")
   throw new Error("--funding fish or merchant");
+const draw = values.draw === true;
 const run = `r${Date.now().toString(36)}`;
 
 type Account = { id: string; username: string; session: string; csrf: string };
@@ -127,7 +131,14 @@ const created = await as(author, "POST", "/api/activities", {
       : { funding: "balance", merchantId: "" }),
     participationMode: "direct",
     money: {
-      mode: "random",
+      ...(draw
+        ? {
+            mode: "timed_draw",
+            participantLimit: null,
+            countdownSeconds: Math.ceil(seconds) + 120,
+            distributeFullPool: true,
+          }
+        : { mode: "random" }),
       totalAmount: total,
       count: shares,
       algorithm: "double_mean_v1",
@@ -165,6 +176,10 @@ const records: Record[] = await Promise.all(
     // Spread evenly over the time, each a little off.
     const at = ((index + Math.random()) / people) * seconds * 1000;
     await new Promise((resolve) => setTimeout(resolve, at));
+    if (draw)
+      await as(account, "GET", `/api/activities/${activity.id}/participation`)
+        .then((response) => response.arrayBuffer())
+        .catch(() => {});
     const begin = performance.now();
     let status = 0;
     let result = "network";
@@ -200,7 +215,7 @@ const times = records.map((r) => r.ms).sort((a, b) => a - b);
 const outcomes: { [result: string]: number } = {};
 for (const r of records) outcomes[r.result] = (outcomes[r.result] ?? 0) + 1;
 const claimedEnds = records
-  .filter((r) => r.result === "claimed")
+  .filter((r) => r.result === (draw ? "registered" : "claimed"))
   .map((r) => r.at + r.ms)
   .sort((a, b) => a - b);
 const perTen: number[] = [];
@@ -216,6 +231,7 @@ const read = (await (
 const summary = {
   run,
   funding: merchant ? "merchant" : "fish",
+  draw,
   activityId: activity.id,
   people,
   seconds,

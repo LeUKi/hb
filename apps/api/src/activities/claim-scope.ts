@@ -217,7 +217,7 @@ export type ScopeViewer = {
   profile_seen_at: number | null;
 };
 
-/** The read behind assertInScope, to be made alone or in a batch. */
+/** What checkInScope goes by, to be read alone or in a batch. */
 export function scopeViewerStatement(env: ApiBindings, userId: string) {
   return env.DB.prepare(
     "SELECT external_id, username, trust_level, profile_seen_at FROM users WHERE id = ?",
@@ -225,19 +225,6 @@ export function scopeViewerStatement(env: ApiBindings, userId: string) {
 }
 
 /** Before the 口令, the attempt and its cooldown: someone outside is turned away. */
-export async function assertInScope(
-  env: ApiBindings,
-  row: ActivityRow,
-  userId: string,
-) {
-  if (!scopeOf(row) && blockedOf(row).length === 0) return;
-  checkInScope(
-    row,
-    await scopeViewerStatement(env, userId).first<ScopeViewer>(),
-  );
-}
-
-/** assertInScope on what scopeViewerStatement read. */
 export function checkInScope(
   row: ActivityRow,
   viewer: ScopeViewer | null | undefined,

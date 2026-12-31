@@ -403,9 +403,10 @@ export function refuseTokenPublishing(session: AuthenticatedSession) {
 }
 
 /**
- * A claim made with a 个人令牌 says so (claims.via, activity_registrations.via;
- * the 名单 marks it, §8): written after, as the 社区小程序's are when its
- * line did not. A 限时开奖's prize takes its sign-up's mark when drawn.
+ * A claim made with a 个人令牌 says so (claims.via; the 名单 marks it, §8):
+ * written after, as the 社区小程序's are when its line did not. A sign-up
+ * cannot be: it is written saying so (VIA_HEADER, activity_registrations.via),
+ * and a 限时开奖's prize takes its mark when drawn.
  */
 export async function markTokenClaim(
   env: ApiBindings,
@@ -423,12 +424,6 @@ export async function markTokenClaim(
       "UPDATE claims SET via='token' WHERE id=? AND user_id=? AND via IS NULL",
     )
       .bind(claimId, userId)
-      .run();
-  else if (result.result === "registered")
-    await env.DB.prepare(
-      "UPDATE activity_registrations SET via='token' WHERE id=? AND user_id=? AND via IS NULL",
-    )
-      .bind(result.registration.id, userId)
       .run();
 }
 

@@ -648,7 +648,7 @@ function randomIndex(length: number) {
   return (bytes[0] ?? 0) % length;
 }
 
-export async function paymentRecipient(
+async function paymentRecipient(
   env: ApiBindings,
   userId: string,
   mode: "simulation" | "real",
@@ -664,7 +664,7 @@ export async function paymentRecipient(
 }
 
 /** paymentRecipient on the account read already. */
-function recipientOf(
+export function recipientOf(
   user: { externalId: string; username: string } | null | undefined,
   mode: "simulation" | "real",
 ) {
@@ -841,19 +841,25 @@ export async function completeClaimSubmission(
   return allocated === "allocated" ? claimAnswer(env, admitted) : allocated;
 }
 
+/** Where a claim or a sign-up was sent from, when not a page here. */
+export type ClaimVia = "mini" | "token";
+
 /**
- * A claim from the 社区小程序 (mini/routes.ts) to its 红包's DO, which
- * writes its share saying so (claims.via) and answers with
- * VIA_WRITTEN_HEADER when it did; otherwise the route marks it after.
+ * A claim or sign-up from the 社区小程序 (mini/routes.ts) or with a
+ * 个人令牌, to its 红包's DO. A sign-up is written saying so
+ * (activity_registrations.via): it never changes once written, so nothing
+ * can mark it after. The 小程序's claim is too (claims.via), answered with
+ * VIA_WRITTEN_HEADER when it was; otherwise its route marks it after. A
+ * 判定器 with hooks is told of "token" (docs/judge-hooks-design.md §2).
  */
 export const VIA_HEADER = "X-Hb-Via";
 export const VIA_WRITTEN_HEADER = "X-Hb-Via-Written";
 
-/**
- * "token" on a claim sent with a 个人令牌, which a 判定器 with hooks is told
- * (docs/judge-hooks-design.md §2).
- */
-export const SOURCE_HEADER = "X-Hb-Source";
+/** VIA_HEADER's word, or undefined for any other. */
+export function claimViaOf(headers: Headers): ClaimVia | undefined {
+  const via = headers.get(VIA_HEADER);
+  return via === "mini" || via === "token" ? via : undefined;
+}
 
 /** At most this many shares are written in one turn of a 红包's line. */
 export const CLAIM_BATCH = 20;
@@ -1537,9 +1543,9 @@ export async function claimDecided(
  * already, over, a wrong 口令, sent before) finished, and only its share
  * is handed out in the line (completeClaimSubmission, as for one an
  * interruption left pending). What it reads is read once, in one batch
- * (readClaimContext). Null for what goes the whole way in the line: a
- * 代码判定 claim, a 红包 not open yet (a timed opening opens there) or a
- * timed draw.
+ * (readClaimContext). "draw" for an open 限时开奖, whose sign-ups go their own
+ * way (registration-service.ts). Null for what goes the whole way in the
+ * line: a 代码判定 claim or a 红包 not open yet (a timed opening opens there).
  */
 export async function admitActivityClaim(
   env: ApiBindings,
@@ -1558,15 +1564,13 @@ export async function admitActivityClaim(
     request,
   );
   const { activity } = context;
+  if (!activity || activity.openedAt === null) return null;
   if (
-    !activity ||
-    activity.openedAt === null ||
     activity.drawState !== null ||
     context.previous?.purpose === "register" ||
-    (activity.rewardType === "ldc" &&
-      JSON.parse(activity.config).money?.mode === "timed_draw")
+    JSON.parse(activity.config).money?.mode === "timed_draw"
   )
-    return null;
+    return "draw";
   // Only a lifecycle behind its clock (past its deadline and not marked
   // ended, or due to be archived) has anything to write: written first,
   // and then read again. One running, or marked already, has none.
@@ -1609,6 +1613,8 @@ export async function claimActivity(
   humanVerified = false,
   /** 代码判定: told when its code's failures pause it; 联网 (session.ts). */
   hooks: JudgeHooks = {},
+  /** Where it was sent from: a draw's sign-up is written saying so. */
+  via?: ClaimVia,
 ) {
   await refreshActivityLifecycle(env, activityId);
   const activity = await findActivity(env, activityId);
@@ -1627,6 +1633,7 @@ export async function claimActivity(
       input,
       executionPolicy,
       humanVerified,
+      via,
     );
   }
   if (input.participationMode === "code") {

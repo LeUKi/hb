@@ -193,6 +193,27 @@ async function registrationDetailsBatch(
   );
 }
 
+/** Several sign-ups' details in one read, by their ids: for the server's own. */
+export async function registrationDetailsOf(env: ApiBindings, ids: string[]) {
+  return registrationDetailsBatch(
+    env,
+    await createDb(env.DB)
+      .select({ entry: activityRegistrations, activity: activities })
+      .from(activityRegistrations)
+      .innerJoin(
+        activities,
+        eq(activities.id, activityRegistrations.activityId),
+      )
+      .where(
+        and(
+          inArray(activityRegistrations.id, ids),
+          eq(activities.rewardType, "ldc"),
+          isNull(activities.deletedAt),
+        ),
+      ),
+  );
+}
+
 export async function getRegistrationDetail(
   env: ApiBindings,
   id: string,

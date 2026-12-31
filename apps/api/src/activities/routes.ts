@@ -57,7 +57,8 @@ import {
   listUserClaims,
 } from "./claim-queries";
 import { findPeople, findPerson } from "./claim-scope";
-import { SOURCE_HEADER } from "./claim-service";
+import { VIA_HEADER } from "./claim-service";
+import { drawBehind } from "./draw-storage";
 import { ActivityError, activityNotFound } from "./errors";
 import { humanCheckOf, passesHumanCheck } from "./human-check";
 import { LIVE_USER_HEADER } from "./live";
@@ -355,11 +356,11 @@ export const activityRoutes = new Hono<ApiContext>()
     const activity = await findActivity(c.env, id);
     // A draft too (05 §5): nobody has taken part in it yet.
     if (!activity) activityNotFound();
-    const object = activityObject(c.env, id);
-    await object.fetch(
-      `https://activity.internal/internal/activities/${id}/refresh`,
-      { method: "POST" },
-    );
+    if (drawBehind(activity))
+      await activityObject(c.env, id).fetch(
+        `https://activity.internal/internal/activities/${id}/refresh`,
+        { method: "POST" },
+      );
     return c.json({
       registration: await getCurrentRegistration(c.env, id, session.user.id),
     });
@@ -516,9 +517,10 @@ export const activityRoutes = new Hono<ApiContext>()
           method: "POST",
           headers: {
             "Content-Type": "application/json",
-            ...(session.personalTokenId === undefined
-              ? {}
-              : { [SOURCE_HEADER]: "token" }),
+            // A 限时开奖's sign-up is written saying so (§8), and a 判定器 told.
+            ...(session.personalTokenId !== undefined
+              ? { [VIA_HEADER]: "token" }
+              : {}),
           },
           body: JSON.stringify({
             userId: session.user.id,

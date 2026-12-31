@@ -427,6 +427,63 @@ describe("个人令牌能做的事", () => {
     expect(tooSoon.status).toBe(429);
   });
 
+  // Until 2026-12-31 both were written and then answered with an error: the
+  // mark was made after, and a sign-up never changes once written.
+  it("signs up for a 限时开奖, on its page or by its 口令, and the sign-up says so", async () => {
+    const money: LdcActivityInput["money"] = {
+      mode: "timed_draw",
+      algorithm: "double_mean_v1",
+      totalAmount: "2.00",
+      count: 2,
+      participantLimit: null,
+      countdownSeconds: 600,
+      distributeFullPool: true,
+    };
+    const { token } = await newToken(alice);
+    const direct = await opened(ldc({ allocation: "random", money }));
+    const signed = await call("POST", `/api/activities/${direct.id}/claim`, {
+      token,
+      body: { submissionId: crypto.randomUUID(), participationMode: "direct" },
+    });
+    expect(signed.status).toBe(200);
+    expect((signed.body as unknown as ClaimResult).result).toBe("registered");
+
+    const { token: owners } = await newToken(owner);
+    const password = `开奖口令${crypto.randomUUID().slice(0, 8)}`;
+    const secret = await opened(
+      ldc({
+        allocation: "random",
+        money,
+        participationMode: "password",
+        passwords: [password],
+      }),
+    );
+    const redeemed = await call("POST", "/api/redemptions", {
+      token: owners,
+      body: { submissionId: crypto.randomUUID(), password },
+    });
+    expect(redeemed.status).toBe(200);
+    expect(redeemed.body.claimResult).toMatchObject({ result: "registered" });
+
+    // With the cookie, no mark.
+    await call("POST", `/api/activities/${direct.id}/claim`, {
+      user: owner,
+      body: { submissionId: crypto.randomUUID(), participationMode: "direct" },
+    });
+    const { results } = await env.DB.prepare(
+      "SELECT activity_id AS id, user_id AS userId, via FROM activity_registrations WHERE activity_id IN (?,?)",
+    )
+      .bind(direct.id, secret.id)
+      .all();
+    expect(results).toHaveLength(2);
+    expect(results).toEqual(
+      expect.arrayContaining([
+        { id: direct.id, userId: alice.id, via: "token" },
+        { id: secret.id, userId: owner.id, via: "token" },
+      ]),
+    );
+  });
+
   it("does not skip a human check", async () => {
     const activity = await opened(ldc({ humanCheck: true }));
     const { token } = await newToken(alice);
