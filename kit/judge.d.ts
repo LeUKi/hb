@@ -977,7 +977,7 @@ export type TestTime = number | string;
  * 所有测试加起来最多判定 200 次（多步的一步算一次）。
  */
 export interface TestFile {
-  /** 写 "./tests.schema.json"，编辑器就能补全、标错 */
+  /** 写 "./tests.schema.json"（用事件处理函数写的，"./tests.hooks.schema.json"），编辑器就能补全、标错 */
   $schema?: string;
   /** 每条测试默认用的参数（测试自己写了 params 就用自己的） */
   params?: Params;

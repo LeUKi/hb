@@ -1,0 +1,211 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "simulate.json（用事件处理函数写的判定器）",
+  "description": "npm run simulate 用的：一个红包，和依次发生的事。从开放开始，到时间的定时在后面的步骤之前执行，最后到截止时间结束。随机数用固定的种子，同一份文件每次结果一样；npm run simulate -- --seed 别的 换一个。",
+  "type": "object",
+  "required": ["steps"],
+  "additionalProperties": false,
+  "properties": {
+    "$schema": {
+      "type": "string",
+      "description": "写 \"./simulate.hooks.schema.json\"，编辑器就能补全、标错"
+    },
+    "now": {
+      "$ref": "tests.schema.json#/$defs/time",
+      "description": "开放的时间；默认 2026-10-24 12:00（北京时间）"
+    },
+    "hongbao": {
+      "$ref": "tests.schema.json#/$defs/hongbao",
+      "description": "红包的样子。默认：测试红包、总奖池 10000、now 开放、now 后 1 天截止"
+    },
+    "seed": {
+      "description": "种子（64 位小写十六进制），默认固定的测试种子；--seed 能临时换一个",
+      "type": "string",
+      "pattern": "^[0-9a-f]{64}$"
+    },
+    "params": {
+      "description": "发红包时填的参数，没写的项用 default。金额是整数分，时间是毫秒整数（精确到分钟）",
+      "type": "object"
+    },
+    "steps": {
+      "description": "依次发生的事，写法同 tests.json 的一步，只是没有 expect。定时到时间自己执行，不用写；定时要联网的，写一步 { \"hook\": \"onHongbaoTimer\", \"fetch\": [...] } 给它返回。已经结算的人又来提交、没参加就提交，不算错，照实写出来。onHongbaoEnd 写在最后，一步给一次执行的返回。",
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "$ref": "#/$defs/step"
+      }
+    }
+  },
+  "$defs": {
+    "step": {
+      "description": "一步",
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "hook": {
+          "description": "执行哪个事件处理函数，judge.js 里要有；不写就是 onUserSubmit",
+          "enum": [
+            "onUserJoin",
+            "onUserSubmit",
+            "onUserTimer",
+            "onHongbaoTimer",
+            "onHongbaoRaise",
+            "onHongbaoEnd",
+            "onBackendUserEvent",
+            "onBackendEvent"
+          ],
+          "default": "onUserSubmit"
+        },
+        "who": {
+          "$ref": "tests.schema.json#/$defs/username",
+          "description": "谁提交的（onUserJoin、onUserSubmit、onBackendUserEvent 要写）：同一个名字是同一个人，id 按第一次出现的先后从 10001 编"
+        },
+        "level": {
+          "$ref": "tests.schema.json#/$defs/level"
+        },
+        "input": {
+          "$ref": "tests.schema.json#/$defs/input",
+          "description": "提交的内容，onUserSubmit 和 onBackendUserEvent 要写：一行，去掉首尾空白以后 1–200 个字"
+        },
+        "param": {
+          "$ref": "tests.schema.json#/$defs/param",
+          "description": "链接参数：从带 ?p= 的链接打开红包页时写上"
+        },
+        "source": {
+          "description": "从哪里提交的：viewer 是红包页或附带网页（默认），token 是开放接口的密钥",
+          "enum": ["viewer", "token"],
+          "default": "viewer"
+        },
+        "at": {
+          "$ref": "tests.schema.json#/$defs/time",
+          "description": "这一步的时间，要按先后写，在开放和截止之间；默认上一步往后 1 分钟。定时的不用写，到时间自己执行"
+        },
+        "raise": {
+          "description": "judge.js 没写 onHongbaoRaise 时用：这一步以前有人加注了多少（分）",
+          "type": "integer",
+          "minimum": 1
+        },
+        "raises": {
+          "description": "onHongbaoRaise 的：这一分钟里的加注，谁加了多少（分）",
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "type": "object",
+            "required": ["who", "amount"],
+            "additionalProperties": false,
+            "properties": {
+              "who": {
+                "$ref": "tests.schema.json#/$defs/username"
+              },
+              "amount": {
+                "type": "integer",
+                "minimum": 1
+              }
+            }
+          }
+        },
+        "event": {
+          "$ref": "tests.hooks.schema.json#/$defs/event",
+          "description": "onBackendEvent 的事件"
+        },
+        "reason": {
+          "description": "onHongbaoEnd 的：怎么结束的，deadline 是到了截止时间（默认），sender 是红包作者提前结束，还没有人领到钱时才行",
+          "enum": ["deadline", "sender"],
+          "default": "deadline"
+        },
+        "events": {
+          "description": "onHongbaoEnd 的：红包结束时还没来得及执行的后端事件",
+          "type": "array",
+          "items": {
+            "$ref": "tests.hooks.schema.json#/$defs/event"
+          }
+        },
+        "fetch": {
+          "description": "这一步的请求拿到的返回，最多 3 个",
+          "type": "array",
+          "maxItems": 3,
+          "items": {
+            "$ref": "tests.schema.json#/$defs/fetchAnswer"
+          }
+        }
+      },
+      "allOf": [
+        {
+          "if": {
+            "not": {
+              "required": ["hook"]
+            }
+          },
+          "then": {
+            "required": ["who", "input"]
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "hook": {
+                "const": "onUserSubmit"
+              }
+            },
+            "required": ["hook"]
+          },
+          "then": {
+            "required": ["who", "input"]
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "hook": {
+                "const": "onUserJoin"
+              }
+            },
+            "required": ["hook"]
+          },
+          "then": {
+            "required": ["who"]
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "hook": {
+                "const": "onBackendUserEvent"
+              }
+            },
+            "required": ["hook"]
+          },
+          "then": {
+            "required": ["who", "input"]
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "hook": {
+                "const": "onBackendEvent"
+              }
+            },
+            "required": ["hook"]
+          },
+          "then": {
+            "required": ["event"]
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "hook": {
+                "const": "onHongbaoRaise"
+              }
+            },
+            "required": ["hook"]
+          },
+          "then": {
+            "required": ["raises"]
+          }
+        }
+      ]
+    }
+  }
+}
