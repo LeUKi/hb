@@ -1,0 +1,21 @@
+{
+  "$schema": "../../simulate.hooks.schema.json",
+  "hongbao": {
+    "title": "烫手山芋",
+    "openedAt": "2026-10-24T12:00:00+08:00",
+    "endsAt": "2026-10-24T14:00:00+08:00"
+  },
+  "params": { "seats": 5, "hold": 10, "potatoes": 1 },
+  "steps": [
+    { "hook": "onUserJoin", "who": "小明" },
+    { "hook": "onUserJoin", "who": "小红" },
+    { "hook": "onUserJoin", "who": "小刚" },
+    { "who": "小红", "input": "小刚", "at": "2026-10-24T12:08:00+08:00" },
+    {
+      "hook": "onHongbaoRaise",
+      "raises": [{ "who": "小李", "amount": 1000 }],
+      "at": "2026-10-24T12:10:00+08:00"
+    },
+    { "hook": "onUserJoin", "who": "小美", "at": "2026-10-24T12:30:00+08:00" }
+  ]
+}

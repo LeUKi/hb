@@ -158,10 +158,14 @@ export function startPage(options: {
   live?: boolean;
   /** --local: the service on this computer that answers the judge's { url, token: true } addresses and its meta.page. */
   local?: string | null;
+  /** --shot: a judge with a backend and no page/ has nothing to shoot. */
+  shot?: boolean;
   print?: Print;
 }): Promise<{
   hostUrl: string;
   pageUrl: string;
+  /** Whether there is a 附带网页: a judge with a backend may do without. */
+  paged: boolean;
   network: string[] | null;
   /** The service the page is passed through to (meta.page under an 地址参数, or --local), or null. */
   served: string | null;

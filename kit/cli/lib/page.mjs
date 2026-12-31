@@ -152,6 +152,15 @@ function planOf(text, hooks) {
   return { ...read.plan, people: people.length > 0 ? people : DEFAULT_PEOPLE };
 }
 
+/** A push in one line: turned down and why, or what became of its items. */
+function pushedLine({ status, body }) {
+  if (body.error?.message) return `没收（${status}）：${body.error.message}`;
+  if (body.status === "failed") return `判定器报错：${body.error}`;
+  if (!body.total) return body.ends ? "红包结束了" : "执行了";
+  const done = body.results.filter(({ result }) => result === "done").length;
+  return `${body.total} 条，判定了 ${done} 条`;
+}
+
 /**
  * Starts both servers for the kit at `root` (judge.js, simulate.json,
  * page/): `{ hostUrl, pageUrl, close }`, or a KitError said as it is.
@@ -163,6 +172,7 @@ export async function startPage({
   param = null,
   live = false,
   local = null,
+  shot = false,
   print = console.log,
 }) {
   const code = await readJudge(root);
@@ -188,6 +198,9 @@ export async function startPage({
   /** The backend it takes events from, and what that pushed before. */
   let backend = null;
   const pushed = new Map();
+  /** What the pushes did, for the window's 日志; it asks for those since. */
+  const pushLines = [];
+  let paged = true;
   const reopen = async () => {
     const open = sandbox.style === "hooks" ? openHookPlay : openGame;
     game = await open({
@@ -226,12 +239,17 @@ export async function startPage({
               "__CONFIG__",
               JSON.stringify({
                 hostUrl,
-                pageUrl: served
-                  ? `${pageOrigin}${new URL(served).pathname}`
-                  : `${pageOrigin}/`,
+                /** null: no 附带网页. */
+                pageUrl: !paged
+                  ? null
+                  : served
+                    ? `${pageOrigin}${new URL(served).pathname}`
+                    : `${pageOrigin}/`,
                 pageOrigin,
                 people: [...plan.people, GUEST],
                 guest: GUEST,
+                /** A backend pushes: what it did comes by asking. */
+                pushes: backend !== null,
                 cooldown,
                 param,
                 // What the toolbar's 加注 puts in; null for a judge without it.
@@ -270,6 +288,11 @@ export async function startPage({
       }
       if (request.method === "GET" && url.pathname === "/api/me")
         return json(response, game.me(url.searchParams.get("who")));
+      if (request.method === "GET" && url.pathname === "/api/pushes")
+        return json(
+          response,
+          pushLines.slice(Number(url.searchParams.get("from"))),
+        );
       if (request.method === "GET" && url.pathname === "/api/people")
         return json(response, game.people());
       if (request.method === "GET" && url.pathname === "/api/mine")
@@ -361,6 +384,7 @@ export async function startPage({
             print,
           },
         );
+        pushLines.push(`后端推送：${pushedLine(answer)}`);
         return json(response, answer.body, answer.status);
       }
       if (request.method === "POST" && url.pathname === "/api/identity") {
@@ -503,8 +527,11 @@ export async function startPage({
     await fail(
       `meta.page 放在地址参数 ${pageRef.param} 下：simulate.json 的 params 里要填 ${pageRef.param}`,
     );
-  if (!served && !existsSync(join(folder, "index.html")))
-    await fail("找不到 page/index.html");
+  if (!served && !existsSync(join(folder, "index.html"))) {
+    // A judge played in the 红包 page alone, its backend pushing: no window.
+    paged = !backend || pageRef !== undefined;
+    if (paged || shot) await fail("找不到 page/index.html");
+  }
 
   try {
     await reopen();
@@ -517,6 +544,8 @@ export async function startPage({
   return {
     hostUrl,
     pageUrl: pageOrigin,
+    /** Whether there is a 附带网页 to show. */
+    paged,
     network: sandbox.addresses,
     /** The service a page under an 地址参数 is passed through to. */
     served,
@@ -598,9 +627,11 @@ export async function pageCommand({
   const page = await startPage({ root, ...options, print });
   print(`模拟器：${page.hostUrl}`);
   print(
-    page.served
-      ? `网页：${page.served}（经 ${page.pageUrl} 打开；身份令牌的 aud 是 ${new URL(page.served).origin}，sender 是 ${SENDER_ID}，红包信息在 ${page.hostUrl}${INFO_PATH}）`
-      : `网页：${options.folder ? `${options.folder.replace(/\/$/, "")}/` : ""}page/index.html（从 ${page.pageUrl} 打开）`,
+    !page.paged
+      ? "网页：没有（没有 page/index.html，只在红包页上玩）"
+      : page.served
+        ? `网页：${page.served}（经 ${page.pageUrl} 打开；身份令牌的 aud 是 ${new URL(page.served).origin}，sender 是 ${SENDER_ID}，红包信息在 ${page.hostUrl}${INFO_PATH}）`
+        : `网页：${options.folder ? `${options.folder.replace(/\/$/, "")}/` : ""}page/index.html（从 ${page.pageUrl} 打开）`,
   );
   if (page.network)
     print(
@@ -776,7 +807,14 @@ export async function shotCommand({
 }) {
   const page = await (form
     ? startForm({ root, port: 0, local, print: () => {} })
-    : startPage({ root, port: 0, live, local, print: () => {} }));
+    : startPage({
+        root,
+        port: 0,
+        live,
+        local,
+        shot: true,
+        print: () => {},
+      }));
   let browser;
   try {
     if (play && !form) {

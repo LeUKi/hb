@@ -474,6 +474,7 @@
       }
 
       function openPage(seat) {
+        if (!config.pageUrl) return;
         seat.pageOpen = true;
         layoutPage(seat);
       }
@@ -857,7 +858,7 @@
           h("div", { class: "top" },
             h("div", { class: "logo" }),
             h("div", { class: "address" }, "/🧧/…"),
-            kind === "wide" && seat.toggle,
+            kind === "wide" && config.pageUrl && seat.toggle,
             seat.avatar),
           seat.scroll,
         );
@@ -869,7 +870,7 @@
               h("button", { type: "button", class: "quiet", onclick: () => reloadPage(seat) }, "刷新"),
               h("button", { type: "button", class: "quiet", onclick: () => closePage(seat) }, "隐藏")),
             seat.pageBody);
-          seat.pageClosed = h("div", { class: "page-closed" }, "网页窗口收起了：点红包窗口上的“附带网页”，或说明里的按钮打开");
+          seat.pageClosed = h("div", { class: "page-closed" }, config.pageUrl ? "网页窗口收起了：点红包窗口上的“附带网页”，或说明里的按钮打开" : "没有附带网页：只在红包页上玩");
           seat.el = h("div", { class: "desk" }, hbWindow, seat.pageWindow, seat.pageClosed);
         } else {
           seat.scrim = h("div", { class: "scrim", hidden: true, onclick: () => closePage(seat) });
@@ -880,7 +881,7 @@
           seat.sheetTitle = h("div", { class: "titlebar", hidden: true }, h("div", { class: "globe" }, "🌐"), titles(),
             h("button", { type: "button", class: "quiet", onclick: () => closePage(seat) }, "收起"));
           seat.sheet = h("div", { class: "sheet" }, h("div", { class: "handle" }), seat.peek, seat.sheetTitle, seat.pageBody);
-          seat.el = h("div", { class: turned ? "phone-screen turned" : "phone-screen" }, hbWindow, seat.scrim, seat.sheet);
+          seat.el = h("div", { class: turned ? "phone-screen turned" : "phone-screen" }, hbWindow, seat.scrim, config.pageUrl && seat.sheet);
         }
         return seat;
       }
@@ -986,6 +987,16 @@
         if (row) fit(row);
       });
       let refreshing = false;
+      // What a backend pushed isn't this window's doing: asked for, then shown.
+      let pushes = 0;
+      if (config.pushes)
+        setInterval(async () => {
+          const lines = await api(`/api/pushes?from=${pushes}`).catch(() => []);
+          if (lines.length === 0) return;
+          pushes += lines.length;
+          for (const line of lines) log(line);
+          await refreshAll();
+        }, 1000);
       setInterval(() => {
         if (!state) return;
         // A wake() came due by itself: run and shown, as the site pushes it.

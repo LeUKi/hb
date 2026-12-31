@@ -1,0 +1,67 @@
+{
+  "$schema": "../../simulate.hooks.schema.json",
+  "hongbao": {
+    "title": "帖子里猜数字",
+    "endsAt": "2026-10-24T14:00:00+08:00"
+  },
+  "params": {
+    "max": 20,
+    "tries": 3,
+    "winners": 2
+  },
+  "steps": [
+    {
+      "hook": "onUserJoin",
+      "who": "小明"
+    },
+    {
+      "hook": "onUserJoin",
+      "who": "小红"
+    },
+    {
+      "who": "小明",
+      "input": "10"
+    },
+    {
+      "hook": "onBackendUserEvent",
+      "who": "小红",
+      "input": "10"
+    },
+    {
+      "hook": "onBackendUserEvent",
+      "who": "小刚",
+      "input": "7"
+    },
+    {
+      "hook": "onBackendUserEvent",
+      "who": "小红",
+      "input": "15"
+    },
+    {
+      "hook": "onHongbaoEnd",
+      "fetch": [
+        {
+          "url": "https://guess.example.com/api/late",
+          "error": "timeout"
+        }
+      ]
+    },
+    {
+      "hook": "onHongbaoEnd",
+      "fetch": [
+        {
+          "url": "https://guess.example.com/api/late",
+          "json": {
+            "done": true,
+            "guesses": [
+              {
+                "id": 10001,
+                "input": "14"
+              }
+            ]
+          }
+        }
+      ]
+    }
+  ]
+}

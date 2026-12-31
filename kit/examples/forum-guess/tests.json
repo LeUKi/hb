@@ -1,0 +1,383 @@
+{
+  "$schema": "../../tests.hooks.schema.json",
+  "params": {
+    "max": 100,
+    "tries": 2,
+    "winners": 2
+  },
+  "tests": [
+    {
+      "name": "开放时抽一个数，写明有几份",
+      "open": true,
+      "seed": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "expectOpen": {
+        "view": {
+          "summary": "还有 2 份"
+        }
+      },
+      "steps": [
+        {
+          "hook": "onUserJoin",
+          "who": "小明",
+          "expect": {}
+        }
+      ]
+    },
+    {
+      "name": "先参加：告诉能猜几次",
+      "hongbao": {
+        "endsAt": "2026-10-24T14:00:00+08:00"
+      },
+      "state": {
+        "answer": 50,
+        "left": 2
+      },
+      "steps": [
+        {
+          "hook": "onUserJoin",
+          "who": "小明",
+          "expect": {
+            "player": {
+              "message": "参加了，能猜 2 次，在帖子里回复也算",
+              "state": {
+                "tries": 0
+              }
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "在红包页猜和在帖子里回复一样判：猜大了、猜中了",
+      "hongbao": {
+        "endsAt": "2026-10-24T14:00:00+08:00"
+      },
+      "state": {
+        "answer": 50,
+        "left": 2
+      },
+      "steps": [
+        {
+          "hook": "onUserJoin",
+          "who": "小明",
+          "expect": {}
+        },
+        {
+          "hook": "onUserJoin",
+          "who": "小红",
+          "expect": {}
+        },
+        {
+          "who": "小明",
+          "input": "60",
+          "expect": {
+            "player": {
+              "message": "60 大了，还能猜 1 次"
+            }
+          }
+        },
+        {
+          "hook": "onBackendUserEvent",
+          "who": "小红",
+          "input": "50",
+          "expect": {
+            "player": {
+              "settled": 5000,
+              "message": "猜中了，就是 50",
+              "announce": "猜中了"
+            },
+            "viewIncludes": {
+              "summary": "还有 1 份"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "最后一份拿走剩下的，奖池空了红包结束",
+      "hongbao": {
+        "total": 999,
+        "endsAt": "2026-10-24T14:00:00+08:00"
+      },
+      "state": {
+        "answer": 50,
+        "left": 2
+      },
+      "steps": [
+        {
+          "hook": "onUserJoin",
+          "who": "小明",
+          "expect": {}
+        },
+        {
+          "hook": "onUserJoin",
+          "who": "小红",
+          "expect": {}
+        },
+        {
+          "who": "小明",
+          "input": "50",
+          "expect": {
+            "player": {
+              "settled": 499
+            }
+          }
+        },
+        {
+          "who": "小红",
+          "input": "50",
+          "expect": {
+            "player": {
+              "settled": 500
+            },
+            "end": true
+          }
+        }
+      ]
+    },
+    {
+      "name": "次数用完、写的不是数",
+      "hongbao": {
+        "endsAt": "2026-10-24T14:00:00+08:00"
+      },
+      "state": {
+        "answer": 50,
+        "left": 2
+      },
+      "steps": [
+        {
+          "hook": "onUserJoin",
+          "who": "小明",
+          "expect": {}
+        },
+        {
+          "who": "小明",
+          "input": "五十",
+          "expect": {
+            "player": {
+              "message": "猜 1 到 100 之间的整数",
+              "state": {
+                "tries": 0
+              }
+            }
+          }
+        },
+        {
+          "who": "小明",
+          "input": "1",
+          "expect": {}
+        },
+        {
+          "hook": "onBackendUserEvent",
+          "who": "小明",
+          "input": "2",
+          "expect": {
+            "player": {
+              "message": "2 小了，还能猜 0 次"
+            }
+          }
+        },
+        {
+          "who": "小明",
+          "input": "50",
+          "expect": {
+            "player": {
+              "message": "次数用完了"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "帖子关了：后端推送一个事件，红包结束",
+      "hongbao": {
+        "endsAt": "2026-10-24T14:00:00+08:00"
+      },
+      "state": {
+        "answer": 50,
+        "left": 2
+      },
+      "steps": [
+        {
+          "hook": "onUserJoin",
+          "who": "小明",
+          "expect": {}
+        },
+        {
+          "hook": "onBackendEvent",
+          "event": {
+            "id": "closed",
+            "type": "closed"
+          },
+          "expect": {
+            "viewIncludes": {
+              "summary": "帖子关了，答案是 50"
+            },
+            "end": true
+          }
+        }
+      ]
+    },
+    {
+      "name": "到截止时间：没来得及推送的回复也算，一个人两条按先后",
+      "hongbao": {
+        "endsAt": "2026-10-24T14:00:00+08:00"
+      },
+      "state": {
+        "answer": 50,
+        "left": 2
+      },
+      "steps": [
+        {
+          "hook": "onUserJoin",
+          "who": "小明",
+          "expect": {}
+        },
+        {
+          "hook": "onUserJoin",
+          "who": "小红",
+          "expect": {}
+        },
+        {
+          "hook": "onHongbaoEnd",
+          "fetch": [
+            {
+              "url": "https://guess.example.com/api/late",
+              "json": {
+                "done": true,
+                "guesses": [
+                  {
+                    "id": 10001,
+                    "input": "40"
+                  },
+                  {
+                    "id": 10002,
+                    "input": "60"
+                  },
+                  {
+                    "id": 10001,
+                    "input": "50"
+                  },
+                  {
+                    "id": 10003,
+                    "input": "50"
+                  }
+                ]
+              }
+            }
+          ],
+          "expect": {
+            "people": {
+              "小明": {
+                "add": 5000,
+                "message": "猜中了，就是 50"
+              },
+              "小红": {
+                "message": "60 大了，还能猜 1 次"
+              }
+            },
+            "viewIncludes": {
+              "summary": "答案是 50"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "到截止时间，后端没回答：30 秒后再问",
+      "hongbao": {
+        "endsAt": "2026-10-24T14:00:00+08:00"
+      },
+      "state": {
+        "answer": 50,
+        "left": 2
+      },
+      "steps": [
+        {
+          "hook": "onUserJoin",
+          "who": "小明",
+          "expect": {}
+        },
+        {
+          "hook": "onHongbaoEnd",
+          "fetch": [
+            {
+              "url": "https://guess.example.com/api/late",
+              "error": "timeout"
+            }
+          ],
+          "expect": {
+            "retryAfter": 30
+          }
+        }
+      ]
+    },
+    {
+      "name": "到截止时间，后端出错、还没推送完：也是 30 秒后再问",
+      "hongbao": {
+        "endsAt": "2026-10-24T14:00:00+08:00"
+      },
+      "state": {
+        "answer": 50,
+        "left": 2
+      },
+      "steps": [
+        {
+          "hook": "onUserJoin",
+          "who": "小明",
+          "expect": {}
+        },
+        {
+          "hook": "onHongbaoEnd",
+          "fetch": [
+            {
+              "url": "https://guess.example.com/api/late",
+              "status": 500
+            }
+          ],
+          "expect": {
+            "retryAfter": 30
+          }
+        },
+        {
+          "hook": "onHongbaoEnd",
+          "fetch": [
+            {
+              "url": "https://guess.example.com/api/late",
+              "json": {
+                "done": false
+              }
+            }
+          ],
+          "expect": {
+            "retryAfter": 30
+          }
+        },
+        {
+          "hook": "onHongbaoEnd",
+          "fetch": [
+            {
+              "url": "https://guess.example.com/api/late",
+              "json": {
+                "done": true,
+                "guesses": [
+                  {
+                    "id": 10001,
+                    "input": "50"
+                  }
+                ]
+              }
+            }
+          ],
+          "expect": {
+            "people": {
+              "小明": {
+                "add": 5000
+              }
+            }
+          }
+        }
+      ]
+    }
+  ]
+}

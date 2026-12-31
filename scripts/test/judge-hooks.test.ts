@@ -11,6 +11,7 @@ import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { pathToFileURL } from "node:url";
 import { afterAll, describe, expect, it } from "vitest";
 import {
   type CommandOptions,
@@ -56,6 +57,7 @@ import {
 // tests.json, and the kit's commands on it.
 
 const fixtures = join(import.meta.dirname, "fixtures/judge-hooks");
+const kitDir = join(import.meta.dirname, "../../kit");
 const MINUTE = 60_000;
 const NOON = Date.parse("2026-10-24T12:00:00+08:00");
 const END = NOON + 24 * 60 * MINUTE;
@@ -1532,4 +1534,83 @@ describe("npm run page with hooks", () => {
       server.close();
     }
   }, 30_000);
+
+  // examples/forum-guess: its service/push.mjs is what a backend takes as it
+  // is, and its 红包 has no 附带网页.
+  it("plays a judge without a page, its backend pushing with the kit's push.mjs", async () => {
+    const example = join(kitDir, "examples/forum-guess");
+    const { hongbaoPush, makeKey, publicKeys, readSiteToken } = await import(
+      pathToFileURL(join(example, "service/push.mjs")).href
+    );
+    const keys = [await makeKey(), await makeKey()];
+    expect(JSON.stringify(publicKeys(keys))).not.toContain('"d"');
+    let site = "";
+    let local = "";
+    let refused = 1;
+    const asked: unknown[] = [];
+    const server = createServer(async (request, response) => {
+      const at = new URL(request.url ?? "/", "http://x").pathname;
+      response.setHeader("content-type", "application/json");
+      if (at === "/.well-known/hb-keys.json") {
+        // Broken once: pushed again by itself.
+        const answer = refused-- > 0 ? {} : publicKeys(keys);
+        return response.end(JSON.stringify(answer));
+      }
+      const token = request.headers["x-hb-token"];
+      asked.push(await readSiteToken(token, { site, self: local }));
+      asked.push(await readSiteToken(token, { site, self: "https://x.com" }));
+      const guesses = [{ id: 10001, input: "14" }];
+      response.end(JSON.stringify({ done: true, guesses }));
+    });
+    await new Promise<void>((up) => server.listen(0, "127.0.0.1", () => up()));
+    local = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+    const { page, ask, of } = await play(example, { local });
+    site = page.hostUrl;
+    const { deliver } = hongbaoPush({
+      keys,
+      backend: "https://guess.example.com",
+      site,
+    });
+    try {
+      expect(page.paged).toBe(false);
+      expect(await (await fetch(site)).text()).toContain('"pageUrl":null');
+      for (const who of ["小明", "小红"]) await ask("/api/join", { who });
+      const users = [
+        { id: 10002, input: "14" },
+        { id: 10003, input: "14" },
+      ];
+      expect(await deliver("test", { id: "a", users })).toMatchObject({
+        status: "done",
+        results: [
+          {
+            id: 10002,
+            result: "done",
+            settled: 5000,
+            message: "猜中了，就是 14",
+          },
+          { id: 10003, result: "not_joined" },
+        ],
+      });
+      // What a push did, for the window's 日志: the one turned down too.
+      const lines = await ask("/api/pushes?from=0");
+      expect(lines).toHaveLength(2);
+      expect(lines[0]).toContain("没收（503）");
+      expect(lines[1]).toBe("后端推送：2 条，判定了 1 条");
+      await expect(
+        deliver("test", { id: "a", type: "closed" }),
+      ).rejects.toMatchObject({ status: 409, code: "EVENT_CHANGED" });
+      await ask("/api/end", {});
+      expect(asked).toEqual([
+        expect.objectContaining({ hongbao: "test", iss: `${site}/judge` }),
+        null,
+      ]);
+      expect((await of("/api/me", "小明")).settled).toBe("50.00");
+      await expect(
+        deliver("test", { id: "b", type: "closed" }),
+      ).rejects.toMatchObject({ code: "ACTIVITY_ENDED" });
+    } finally {
+      await page.close();
+      server.close();
+    }
+  }, 40_000);
 });

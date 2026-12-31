@@ -1,0 +1,245 @@
+<!doctype html>
+<!--
+  烫手山芋的附带网页：谁拿着山芋、还有多久炸；山芋在自己手上时，点一个人就扔给他。
+  名单用 hb.people()，谁拿着用判定器的公开数据（view.data.holders），自己的倒数用
+  hb.me().timers，参加用 hb.join()，扔用 hb.submit(编号)，提醒用 hb.reminders() 和
+  hb.remind()。本地看：npm run page -- examples/hot-potato
+-->
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>烫手山芋</title>
+    <script src="https://hb.lafi.sh/sdk/v1.js"></script>
+    <style>
+      body { margin: 0; padding: 20px 16px; font-family: system-ui, -apple-system, "PingFang SC", sans-serif; color: #241a12; background: #fbf6ef; }
+      main { max-width: 560px; margin: 0 auto; display: grid; gap: 16px; }
+      h1 { margin: 0; font-size: 22px; }
+      button { font: inherit; color: inherit; cursor: pointer; }
+      button:disabled { cursor: default; }
+      .muted { color: #8f8072; font-size: 13px; }
+      .mine { display: grid; gap: 10px; padding: 16px; border-radius: 14px; background: #fff; box-shadow: inset 0 0 0 1px #eadfd2; }
+      .mine.hot { background: #ffe9c7; box-shadow: inset 0 0 0 2px #e0852f; }
+      .now { font-size: 17px; font-weight: 600; }
+      .count { font: 700 34px/1 ui-monospace, "SF Mono", Menlo, monospace; color: #c8571f; }
+      .main { padding: 12px; border: 0; border-radius: 10px; font-weight: 600; color: #fff; background: #c8571f; }
+      .main:disabled { opacity: 0.5; }
+      .people { display: grid; grid-template-columns: repeat(auto-fill, minmax(84px, 1fr)); gap: 8px; }
+      .people button { position: relative; min-width: 0; padding: 10px 6px; display: grid; justify-items: center; gap: 6px; border: 0; border-radius: 12px; background: #fff; box-shadow: inset 0 0 0 1px #eadfd2; }
+      .people button.holds { box-shadow: inset 0 0 0 2px #e0852f; }
+      .people button:not(:disabled):hover { background: #ffe9c7; }
+      .face { width: 40px; height: 40px; border-radius: 50%; display: grid; place-items: center; background: #eadfd2; font-weight: 600; object-fit: cover; }
+      .name { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 13px; }
+      .left { font: 600 13px/1 ui-monospace, "SF Mono", Menlo, monospace; color: #c8571f; }
+      .reminder { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 12px 14px; border: 0; border-radius: 12px; background: #fff; box-shadow: inset 0 0 0 1px #eadfd2; text-align: left; }
+      ul { margin: 6px 0 0; padding: 0; list-style: none; display: grid; gap: 4px; font-size: 14px; color: #5c4f43; }
+    </style>
+  </head>
+  <body>
+    <main>
+      <div>
+        <h1 id="title">烫手山芋</h1>
+        <div class="muted" id="facts">正在连接红包页…</div>
+      </div>
+      <section class="mine" id="mine">
+        <div class="now" id="now">山芋到了你手上，在时间到以前扔给别人。</div>
+        <div class="count" id="count" hidden></div>
+        <div class="muted" id="said" role="status"></div>
+        <button type="button" class="main" id="join" hidden>参加</button>
+      </section>
+      <section class="people" id="people"></section>
+      <section id="reminders" style="display: grid; gap: 8px"></section>
+      <section>
+        <div class="muted">动态</div>
+        <ul id="lines"></ul>
+      </section>
+    </main>
+    <script>
+      const $ = (id) => document.getElementById(id);
+      let hongbao = null;
+      let me = null;
+      let people = [];
+      let holders = new Map();
+      let busy = false;
+
+      const reasons = {
+        denied: "你没允许这个网页替你提交。",
+        login: "请先在红包页上登录。",
+        busy: "上一次还没有结果。",
+        notices: "要预留微通知才能参加，山芋到你手上才叫得到你。",
+        human_check: "没有通过人机验证。",
+        not_joined: "先点「参加」。",
+        already_joined: "你已经参加了。",
+        already_claimed: "你已经结算了。",
+        ended: "红包已结束。",
+        not_open: "红包还没开放。",
+        judge_failed: "判定器出错了，这次不算，可以再试一次。",
+        try_later: "人太多，稍后再试。",
+        unconfirmed: "没收到结果，等一下看看动态。",
+        away: "回到红包页再试。",
+      };
+      const say = (text) => {
+        $("said").textContent = text;
+      };
+      const failed = (result) =>
+        result.reason === "cooldown"
+          ? `${result.seconds} 秒后再试。`
+          : (result.message ?? reasons[result.reason] ?? "没有成功。");
+      const left = (at) => {
+        const seconds = Math.max(0, Math.ceil((at - hb.now()) / 1000));
+        return `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, "0")}`;
+      };
+
+      /** 自己拿着山芋时几点炸；没拿着是 undefined。 */
+      const myPotato = () =>
+        me?.signedIn && me.timers.find(({ key }) => key === "potato")?.at;
+
+      function draw() {
+        if (!hongbao) return;
+        if (hongbao.status === "ended") say("");
+        $("title").textContent = hongbao.title;
+        $("facts").textContent = [
+          `${people.length} 人参加`,
+          hongbao.unclaimed === null ? "" : `奖池还剩 ${hongbao.unclaimed} ${hongbao.unit}`,
+          hongbao.status === "ended" ? "已结束" : "",
+        ]
+          .filter(Boolean)
+          .join(" · ");
+        const open = hongbao.status === "active";
+        const at = myPotato();
+        const joined = me?.signedIn && me.joined;
+        $("mine").classList.toggle("hot", open && Boolean(at));
+        $("count").hidden = !open || !at;
+        $("count").dataset.at = at || 0;
+        $("join").hidden = !open || joined;
+        $("join").disabled = busy;
+        $("now").textContent = !open
+          ? me?.claim
+            ? `你领到 ${me.claim.amount} ${me.claim.unit}`
+            : "红包已结束"
+          : at
+            ? "山芋在你手上，点一个人扔过去"
+            : joined
+              ? `你有 ${me.pending} ${hongbao.unit} 待结算，山芋不在你手上`
+              : "参加就先记一份，没被炸过的人最后平分剩下的";
+        drawPeople(open && Boolean(at) && !busy);
+        tick();
+      }
+
+      /** 每秒只改倒数的字，不重画按钮：重画的那一下正好点着，点就丢了。 */
+      function tick() {
+        for (const node of document.querySelectorAll("[data-at]"))
+          node.textContent = `${node.id ? "" : "🥔 "}${left(Number(node.dataset.at))}`;
+      }
+
+      function drawPeople(canThrow) {
+        $("people").replaceChildren(
+          ...people.map((person) => {
+            const at = holders.get(person.id);
+            const cell = document.createElement("button");
+            cell.className = at ? "holds" : "";
+            cell.disabled = !canThrow || Boolean(at);
+            const face = document.createElement(person.avatar ? "img" : "span");
+            face.className = "face";
+            if (person.avatar) {
+              face.src = person.avatar;
+              face.alt = "";
+            } else face.textContent = person.name.slice(0, 1);
+            const name = document.createElement("span");
+            name.className = "name";
+            name.textContent = person.name;
+            const under = document.createElement("span");
+            under.className = "left";
+            if (at) under.dataset.at = at;
+            cell.append(face, name, under);
+            cell.addEventListener("click", () => act(() => hb.submit(String(person.id))));
+            return cell;
+          }),
+        );
+      }
+
+      /** 参加和扔都走这里：一次只做一件，回复写在卡片里。 */
+      async function act(run) {
+        busy = true;
+        draw();
+        say("正在提交…");
+        try {
+          const result = await run();
+          say(result.judged ? (result.reply ?? "") : failed(result));
+        } finally {
+          busy = false;
+          draw();
+        }
+      }
+
+      /** 判定器写给他的提醒：打开了的，到时间私信他。 */
+      async function drawReminders() {
+        const list = await hb.reminders();
+        $("reminders").replaceChildren(
+          ...list.map(({ key, title, on }) => {
+            const row = document.createElement("button");
+            row.className = "reminder";
+            row.setAttribute("aria-pressed", String(on));
+            const name = document.createElement("span");
+            name.textContent = `${title}私信我`;
+            const state = document.createElement("span");
+            state.className = "muted";
+            state.textContent = on ? "已打开，点一下关掉" : "用 1 条微通知";
+            row.append(name, state);
+            row.addEventListener("click", async () => {
+              const result = await hb.remind(key, !on);
+              if (!result.saved && result.reason !== "notices") say(failed(result));
+              await drawReminders();
+            });
+            return row;
+          }),
+        );
+      }
+
+      async function showPeople() {
+        people = await hb.people();
+        draw();
+      }
+      function showView(view) {
+        holders = new Map((view?.data?.holders ?? []).map(({ id, at }) => [id, at]));
+        draw();
+      }
+      function showMe(next) {
+        me = next;
+        draw();
+        drawReminders();
+      }
+
+      $("join").addEventListener("click", () => act(() => hb.join()));
+
+      if (!window.hb) {
+        $("facts").textContent = "没有加载到红包站的 SDK，刷新试试。";
+      } else {
+        hb.ready().then(
+          async (ready) => {
+            hongbao = ready.hongbao;
+            showView(await hb.view());
+            showMe(await hb.me());
+            await showPeople();
+            hb.on("view", showView);
+            hb.on("me", showMe);
+            hb.on("hongbao", (next) => {
+              hongbao = next;
+              showPeople();
+            });
+            hb.on("announce", ({ user, text }) => {
+              const line = document.createElement("li");
+              line.textContent = `${user.name} ${text}`;
+              $("lines").prepend(line);
+              while ($("lines").children.length > 8) $("lines").lastChild.remove();
+            });
+            setInterval(tick, 1000);
+          },
+          () => {
+            $("facts").textContent = "这是红包的附带网页，要在红包页里打开才能玩。";
+          },
+        );
+      }
+    </script>
+  </body>
+</html>

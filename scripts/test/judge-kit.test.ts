@@ -1736,8 +1736,9 @@ describe("协议第四版：公开数据、动态和结束", () => {
 });
 
 // The six 判定器 of the first 站长精选 (docs/judge-square-design.md §9,
-// §15.5), and the two with 定时更新, 限时竞猜 and 少数决
-// (docs/judge-wake-design.md §8): each passes its own tests and its check,
+// §15.5), the two with 定时更新, 限时竞猜 and 少数决
+// (docs/judge-wake-design.md §8), and 帖子里猜数字, with a backend
+// (docs/judge-hooks-design.md §3): each passes its own tests and its check,
 // declarations and all.
 describe("kit/examples", () => {
   const examples = [
@@ -1749,6 +1750,7 @@ describe("kit/examples", () => {
     "timed-password",
     "timed-guess",
     "minority",
+    "forum-guess",
   ];
   it.each(examples)("%s passes npm test and npm run check", async (name) => {
     const dir = join(kitDir, "examples", name);
@@ -1853,10 +1855,10 @@ describe("hongbaoRuleProblems", () => {
   });
 });
 
-// 附带网页 (docs/judge-page-design.md §11.10): the two samples with a page,
+// 附带网页 (docs/judge-page-design.md §11.10): the samples with a page,
 // the SDK the kit serves, and npm run page's simulator.
 describe("附带网页", () => {
-  it.each(["number-bomb", "scratch-card"])(
+  it.each(["number-bomb", "scratch-card", "hot-potato"])(
     "examples/%s passes npm test and npm run check, and has a page",
     async (name) => {
       const dir = join(kitDir, "examples", name);
@@ -3329,9 +3331,15 @@ describe("开发文档的要点", () => {
   });
 
   it("the examples do as the key points say: no 人机验证, the page ones open by themselves with their button first", () => {
-    for (const name of ["by-level", "number-bomb", "scratch-card"])
+    for (const name of [
+      "by-level",
+      "number-bomb",
+      "scratch-card",
+      "hot-potato",
+      "forum-guess",
+    ])
       expect(read(`kit/examples/${name}/judge.js`)).not.toContain("humanCheck");
-    for (const name of ["number-bomb", "scratch-card"]) {
+    for (const name of ["number-bomb", "scratch-card", "hot-potato"]) {
       const code = read(`kit/examples/${name}/judge.js`);
       expect(code).toContain("pageAutoOpen: true");
       expect(code).toMatch(/note: "\[[^\]]+\]\(#附带网页\)\\n/);

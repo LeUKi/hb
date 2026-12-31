@@ -1,0 +1,352 @@
+{
+  "$schema": "../../tests.hooks.schema.json",
+  "params": {
+    "seats": 4,
+    "hold": 10,
+    "potatoes": 1
+  },
+  "tests": [
+    {
+      "name": "从开放到第一个山芋：第二个人来了才发，10 分钟后炸",
+      "open": true,
+      "expectOpen": {
+        "view": {
+          "summary": "等人来接山芋",
+          "data": {
+            "v": 1,
+            "holders": []
+          }
+        },
+        "notices": 3
+      },
+      "steps": [
+        {
+          "hook": "onUserJoin",
+          "who": "小明",
+          "expect": {
+            "player": {
+              "pending": 1250,
+              "message": "参加了，山芋随时会扔到你手上",
+              "reminders": ["end"],
+              "timers": {
+                "potato": null
+              }
+            }
+          }
+        },
+        {
+          "hook": "onUserJoin",
+          "who": "小红",
+          "at": "2026-10-24T12:01:30+08:00",
+          "expect": {
+            "player": {
+              "pending": 1250,
+              "message": "你一来就接到了山芋，12:12 以前扔给别人，不然会炸",
+              "notify": true,
+              "timers": {
+                "potato": "2026-10-24T12:12:00+08:00"
+              }
+            },
+            "viewIncludes": {
+              "summary": "山芋在 小红 手上"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "扔给别人：自己的倒数取消，对方的从头算",
+      "steps": [
+        {
+          "hook": "onUserJoin",
+          "who": "小明",
+          "expect": {}
+        },
+        {
+          "hook": "onUserJoin",
+          "who": "小红",
+          "expect": {}
+        },
+        {
+          "who": "小明",
+          "input": "小红",
+          "expect": {
+            "player": {
+              "message": "山芋不在你手上"
+            }
+          }
+        },
+        {
+          "who": "小红",
+          "input": "小刚",
+          "expect": {
+            "player": {
+              "message": "没有这个人，写别人的昵称"
+            }
+          }
+        },
+        {
+          "who": "小红",
+          "input": "@小明",
+          "at": "2026-10-24T12:06:00+08:00",
+          "expect": {
+            "player": {
+              "timers": {
+                "potato": null
+              },
+              "announce": "把山芋扔给了 小明"
+            },
+            "people": {
+              "小明": {
+                "message": "小红 把山芋扔给你了，12:16 以前扔给别人，不然会炸",
+                "notify": true,
+                "timers": {
+                  "potato": "2026-10-24T12:16:00+08:00"
+                }
+              }
+            }
+          }
+        }
+      ],
+      "open": true
+    },
+    {
+      "name": "没扔出去：扣一半，落到下一个人手上",
+      "open": true,
+      "steps": [
+        {
+          "hook": "onUserJoin",
+          "who": "小明",
+          "expect": {}
+        },
+        {
+          "hook": "onUserJoin",
+          "who": "小红",
+          "expect": {}
+        },
+        {
+          "hook": "onUserTimer",
+          "expect": {
+            "people": {
+              "小红": {
+                "add": -625,
+                "pending": 625,
+                "state": {
+                  "burnt": 1
+                },
+                "message": "山芋炸了，扣掉你待结算的一半",
+                "timers": {
+                  "potato": null
+                }
+              },
+              "小明": {
+                "pending": 1250,
+                "messageIncludes": "炸完落到了你手上"
+              }
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "两个山芋同一分钟炸，一次执行都算完",
+      "params": {
+        "seats": 4,
+        "hold": 10,
+        "potatoes": 2
+      },
+      "open": true,
+      "steps": [
+        {
+          "hook": "onUserJoin",
+          "who": "小明",
+          "at": "2026-10-24T12:00:10+08:00",
+          "expect": {}
+        },
+        {
+          "hook": "onUserJoin",
+          "who": "小红",
+          "at": "2026-10-24T12:00:20+08:00",
+          "expect": {}
+        },
+        {
+          "hook": "onUserJoin",
+          "who": "小刚",
+          "at": "2026-10-24T12:00:30+08:00",
+          "expect": {}
+        },
+        {
+          "hook": "onUserTimer",
+          "expect": {
+            "people": {
+              "小红": {
+                "state": {
+                  "burnt": 1
+                }
+              },
+              "小刚": {
+                "state": {
+                  "burnt": 1
+                }
+              },
+              "小明": {
+                "messageIncludes": "炸完落到了你手上"
+              }
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "有人加注：拿着山芋的多 1 分钟，两笔多 2 分钟",
+      "open": true,
+      "steps": [
+        {
+          "hook": "onUserJoin",
+          "who": "小明",
+          "expect": {}
+        },
+        {
+          "hook": "onUserJoin",
+          "who": "小红",
+          "at": "2026-10-24T12:02:00+08:00",
+          "expect": {}
+        },
+        {
+          "hook": "onHongbaoRaise",
+          "at": "2026-10-24T12:05:00+08:00",
+          "raises": [
+            {
+              "who": "小李",
+              "amount": 500
+            },
+            {
+              "who": "小王",
+              "amount": 200
+            }
+          ],
+          "expect": {
+            "people": {
+              "小红": {
+                "message": "小李 等 2 笔加注，多给你 2 分钟，12:14 以前扔给别人，不然会炸",
+                "notify": false,
+                "timers": {
+                  "potato": "2026-10-24T12:14:00+08:00"
+                }
+              }
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "人满了：不让参加",
+      "params": {
+        "seats": 2,
+        "hold": 10,
+        "potatoes": 1
+      },
+      "open": true,
+      "steps": [
+        {
+          "hook": "onUserJoin",
+          "who": "小明",
+          "expect": {}
+        },
+        {
+          "hook": "onUserJoin",
+          "who": "小红",
+          "expect": {}
+        },
+        {
+          "hook": "onUserJoin",
+          "who": "小刚",
+          "expect": {
+            "refuse": "2 个人满了"
+          }
+        }
+      ]
+    },
+    {
+      "name": "到截止时间：没被炸过的平分剩下的，被炸过的只拿自己那份",
+      "open": true,
+      "steps": [
+        {
+          "hook": "onUserJoin",
+          "who": "小明",
+          "expect": {}
+        },
+        {
+          "hook": "onUserJoin",
+          "who": "小红",
+          "expect": {}
+        },
+        {
+          "hook": "onUserTimer",
+          "expect": {
+            "people": {
+              "小明": {
+                "messageIncludes": "来不及炸，放心拿着",
+                "timers": {
+                  "potato": null
+                }
+              }
+            }
+          }
+        },
+        {
+          "hook": "onHongbaoEnd",
+          "expect": {
+            "people": {
+              "小明": {
+                "add": 8125,
+                "message": "一次都没被炸，平分剩下的"
+              }
+            }
+          }
+        }
+      ],
+      "hongbao": {
+        "endsAt": "2026-10-24T12:20:00+08:00"
+      }
+    },
+    {
+      "name": "没有人来，结束时什么都不分",
+      "open": true,
+      "steps": [
+        {
+          "hook": "onHongbaoEnd",
+          "expect": {
+            "stateIncludes": {
+              "holders": {}
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "三方积分红包：按最小单位算",
+      "hongbao": {
+        "total": 1000,
+        "points": {
+          "name": "星光积分",
+          "unit": "星光",
+          "step": "1",
+          "host": "points.example.com"
+        }
+      },
+      "open": true,
+      "steps": [
+        {
+          "hook": "onUserJoin",
+          "who": "小明",
+          "expect": {
+            "player": {
+              "pending": 125
+            }
+          }
+        }
+      ]
+    }
+  ]
+}
