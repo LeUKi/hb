@@ -405,9 +405,14 @@ it("answers a backend however many others ask from the same address", async () =
       },
     },
   } as ApiBindings;
-  const from = async (address: string, token: string | null, body: string) => {
+  const from = async (
+    address: string,
+    token: string | null,
+    body: string,
+    to = id,
+  ) => {
     const { status } = await app.request(
-      `${origin}/api/hongbao/${id}/events`,
+      `${origin}/api/hongbao/${to}/events`,
       {
         method: "POST",
         headers: {
@@ -433,6 +438,10 @@ it("answers a backend however many others ask from the same address", async () =
   // Whoever signs with a key that is not its backend's is one of those.
   expect(await from("2001:db8::1", strangers, event("a"))).toBe(429);
   expect(await from("2001:db8::2", strangers, event("a"))).toBe(401);
+  // What is no 红包's number is not counted, nor does it count for one.
+  for (const to of [`${id}:signed`, `${id}%3Asigned`, `${id}:signed`, "x"])
+    expect(await from("2001:db8::1", strangers, event("a"), to)).toBe(404);
+  expect([...counts.keys()].filter((key) => !key.endsWith(id))).toEqual([]);
   // Its backend has so many of its own.
   expect(await from("2001:db8::1", await own("a"), event("a"))).toBe(202);
   await over(site, id, "a");

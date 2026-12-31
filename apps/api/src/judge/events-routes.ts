@@ -29,12 +29,11 @@ const HONGBAO_ID = /^[a-f0-9-]{36}$/;
 
 /** The backend an opened 红包 takes events from, and the hooks it has. */
 async function backendOf(c: EventContext, activityId: string) {
-  const row = HONGBAO_ID.test(activityId)
-    ? await c.env.DB.prepare(`SELECT c.hooks FROM activities a LEFT JOIN activity_code c ON c.activity_id = a.id
-        WHERE a.id = ? AND a.opened_at IS NOT NULL AND a.deleted_at IS NULL`)
-        .bind(activityId)
-        .first<{ hooks: string | null }>()
-    : null;
+  const row =
+    await c.env.DB.prepare(`SELECT c.hooks FROM activities a LEFT JOIN activity_code c ON c.activity_id = a.id
+      WHERE a.id = ? AND a.opened_at IS NOT NULL AND a.deleted_at IS NULL`)
+      .bind(activityId)
+      .first<{ hooks: string | null }>();
   if (!row) activityNotFound();
   const opened = hooksOf(row);
   if (!opened?.backend)
@@ -53,9 +52,11 @@ const siteOf = (c: EventContext) =>
  * Who asks, before anything they sent is read: so many a minute from one
  * address for one 红包, those its backend signed counted apart. Every server
  * on Workers comes from the same address, so past what others sent from there
- * one with a token is still told by its signature; one without is not.
+ * one with a token is still told by its signature; one without is not. Only
+ * what is a 红包's number is counted by it, so that no two counts are one.
  */
 async function caller(c: EventContext, activityId: string) {
+  if (!HONGBAO_ID.test(activityId)) activityNotFound();
   const address = c.req.header("CF-Connecting-IP") ?? "";
   const takes = async (key: string) =>
     (await c.env.BACKEND_CALLS?.limit({ key }))?.success ?? true;
