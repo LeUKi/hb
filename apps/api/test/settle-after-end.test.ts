@@ -322,12 +322,21 @@ describe("结算中 with more than one call settles", () => {
     });
     const opened = await open({ funding: "merchant", merchantId: merchant.id });
     await players(opened.id, 205);
+    const prepare = vi.spyOn(env.DB, "prepare");
     await endsIn(opened.id, 500);
     await watch(opened.id, await actor());
     await vi.waitFor(
       async () => expect(await standing(opened.id)).toMatchObject({ done: 1 }),
       { timeout: 15_000, interval: 200 },
     );
+    // Whom a page pays is read once for all of it: one at a time, 180 people
+    // took 17 s where the database is far (2026-12-31).
+    const read = prepare.mock.calls.filter(([sql]) =>
+      /external_id[^(]* FROM users\b/.test(sql),
+    ).length;
+    prepare.mockRestore();
+    expect(read).toBeGreaterThan(0);
+    expect(read).toBeLessThan(30);
     expect(
       await env.DB.prepare(`SELECT COUNT(*) AS payments, COUNT(DISTINCT t.claim_id) AS claims,
           COUNT(DISTINCT t.recipient_id) AS people, SUM(t.amount_minor) AS amount
