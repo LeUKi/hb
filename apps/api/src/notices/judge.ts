@@ -15,6 +15,7 @@ import { activityStatus } from "../activities/service";
 import { findActivity } from "../activities/storage";
 import type { ApiBindings } from "../env";
 import { findJudgeRow, type JudgeRow } from "../judge/storage";
+import { nextDueSql, runsFullSql } from "../judge/timers";
 import {
   LAPSING_MS,
   OPENING_ROOM_MS,
@@ -54,6 +55,8 @@ type Asking = Pick<
  * use (`next`), and until when each has to (`until`); 0 once paused or stopped (none can take part again), with no time
  * left to come, or with the next so far off that one given today lapses
  * before it: as it comes nearer, they are offered one for it (`next`).
+ * With hooks what is asked does not wait for a time: any run may tell them
+ * something until the end (docs/judge-hooks-design.md §7).
  */
 export async function noticesWanted(
   env: ApiBindings,
@@ -64,24 +67,29 @@ export async function noticesWanted(
   if (!row.notices || row.pausedAt !== null || row.stoppedAt !== null)
     return none;
   const wakes = await env.DB.prepare(
-    `SELECT (SELECT due_at FROM judge_wakes WHERE activity_id=?1 AND ran_at IS NULL AND failure IS NULL) AS due,
+    `SELECT ${nextDueSql("?1")} AS due,
       EXISTS(SELECT 1 FROM judge_wakes WHERE activity_id=?1) AS had,
+      (SELECT hooks IS NOT NULL FROM activity_code WHERE activity_id=?1) AS hooks,
       (SELECT deadline FROM activities WHERE id=?1) AS deadline`,
   )
     .bind(row.activityId)
-    .first<{ due: number | null; had: number; deadline: number | null }>();
+    .first<{
+      due: number | null;
+      had: number;
+      hooks: number | null;
+      deadline: number | null;
+    }>();
   const next = wakes?.due ? wakes.due + OPENING_ROOM_MS : null;
-  return (next === null && wakes?.had) ||
-    (next !== null && tooFarForNew(next, now))
-    ? none
-    : {
-        need: row.notices,
-        next,
-        until: Math.min(
-          none.until,
-          (wakes?.deadline ?? Number.POSITIVE_INFINITY) + OPENING_ROOM_MS,
-        ),
-      };
+  const far = next !== null && tooFarForNew(next, now);
+  if (!wakes?.hooks && (far || (next === null && wakes?.had))) return none;
+  return {
+    need: row.notices,
+    next: far ? null : next,
+    until: Math.min(
+      none.until,
+      (wakes?.deadline ?? Number.POSITIVE_INFINITY) + OPENING_ROOM_MS,
+    ),
+  };
 }
 
 /** The same, or null: nothing asked for, 微通知 or this kind being off too. */
@@ -116,7 +124,8 @@ export const judgedHere = async (
  * over sooner). Null when it will tell them nothing more: settled, no time to
  * come (paused or stopped, none will), or its 判定器 tells nobody, or not them
  * any more (toldLast). What a newcomer is asked for may be 0 by now, so having
- * been told before counts too.
+ * been told before counts too. With hooks it may tell them something with no
+ * time to come at all: then, or with the next too far off, both are the same.
  */
 export async function nextTold(
   env: ApiBindings,
@@ -125,23 +134,27 @@ export async function nextTold(
   now = Date.now(),
 ) {
   const next = await env.DB.prepare(
-    `SELECT w.due_at AS at, a.deadline FROM judge_wakes w JOIN code_judge_people p ON p.activity_id=w.activity_id
-       JOIN activity_code c ON c.activity_id=w.activity_id JOIN activities a ON a.id=w.activity_id
-     WHERE w.activity_id=?1 AND w.ran_at IS NULL AND w.failure IS NULL AND p.user_id=?2 AND p.settled_at IS NULL
+    `SELECT COALESCE((SELECT due_at FROM judge_wakes WHERE activity_id=?1 AND ran_at IS NULL AND failure IS NULL),
+         (SELECT MIN(due_at) FROM judge_timers WHERE activity_id=?1 AND enabled=1 AND user_id IN ('',?2)
+           AND (kind='reminder' OR ${runsFullSql("?1")}=0))) AS at,
+       a.deadline, c.hooks IS NOT NULL AS hooks
+     FROM code_judge_people p JOIN activity_code c ON c.activity_id=p.activity_id JOIN activities a ON a.id=p.activity_id
+     WHERE p.activity_id=?1 AND p.user_id=?2 AND p.settled_at IS NULL AND a.ended_at IS NULL
        AND c.paused_at IS NULL AND c.stopped_at IS NULL
-       AND (c.notices>0
+       AND (c.notices>0 OR p.notice IS NOT NULL
          OR EXISTS(SELECT 1 FROM judge_wake_moves m WHERE m.activity_id=?1 AND m.user_id=?2 AND m.notify=1))
        AND NOT ${toldLast("?1", "?2")}`,
   )
     .bind(activityId, userId)
-    .first<{ at: number; deadline: number | null }>();
-  if (!next) return null;
-  const until = next.at + OPENING_ROOM_MS;
+    .first<{ at: number | null; deadline: number | null; hooks: number }>();
+  if (!next || (next.at === null && !next.hooks)) return null;
   const end = (next.deadline ?? Number.POSITIVE_INFINITY) + OPENING_ROOM_MS;
-  return {
-    until,
-    lasting: Math.max(until, Math.min(now + JUDGE_LASTING_MS, end)),
-  };
+  const lasting = Math.min(now + JUDGE_LASTING_MS, end);
+  const until =
+    next.at === null || (next.hooks && tooFarForNew(next.at, now))
+      ? lasting
+      : next.at + OPENING_ROOM_MS;
+  return { until, lasting: Math.max(until, lasting) };
 }
 
 /**
@@ -218,6 +231,23 @@ export async function noticesToSetAside(
     if (!done) throw new JudgeNoticesError(asked);
   };
 }
+
+/**
+ * Those turned away as they joined (docs/judge-hooks-design.md §2): what they
+ * had set aside for it is good for anything again. Not of one who is in it.
+ */
+export const returnNotices = (
+  env: ApiBindings,
+  activityId: string,
+  userIds: string[],
+) =>
+  env.DB.prepare(
+    `UPDATE mini_permits SET reserved_for='any',notice_id=NULL,updated_at=?3
+     WHERE user_id IN (SELECT value FROM json_each(?2)) AND reserved_for='judge:'||?1 AND state='ready'
+       AND NOT EXISTS(SELECT 1 FROM code_judge_people p WHERE p.activity_id=?1 AND p.user_id=mini_permits.user_id)`,
+  )
+    .bind(activityId, JSON.stringify(userIds), Date.now())
+    .run();
 
 /**
  * The same as a page asks before they submit, or counts again as they add

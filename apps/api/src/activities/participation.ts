@@ -34,8 +34,9 @@ export async function participationRequest(
     return {
       mode: "code",
       fingerprint: await digestPassword(
-        // Its link parameter too, when there is one (liebian-design §1).
-        `code-${purpose}-request:${activityId}:${input.input}${input.link ? `\n${input.link}` : ""}`,
+        // Its link parameter too, when there is one (liebian-design §1);
+        // 参加 (judge-hooks-design §2) has nothing typed and says so.
+        `code-${input.join ? "join" : purpose}-request:${activityId}:${input.input}${input.link ? `\n${input.link}` : ""}`,
         env.PASSWORD_DIGEST_KEY,
       ),
       passwordDigest: null,

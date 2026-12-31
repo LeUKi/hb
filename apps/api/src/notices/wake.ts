@@ -26,6 +26,41 @@ function shuffled<T>(items: T[]) {
   return all;
 }
 
+/** Whom one run, or one submission, has something for, and what. */
+type Telling = {
+  activityId: string;
+  title: string;
+  author: string;
+  /** Which it is: the end of each one's key, and code_judge_people.notice. */
+  key: string;
+  /** SQL of `user_id, message`, each it is to notify; ?1 the 红包, ?2 `key`. */
+  moves: string;
+  /** SQL for whoever of them (`t`) is left to a newer word of it. */
+  newer: string;
+};
+
+const OF_WAKE = {
+  moves: `SELECT user_id, message FROM judge_wake_moves
+    WHERE activity_id=?1 AND n=CAST(?2 AS INTEGER) AND notify=1`,
+  newer: `EXISTS(SELECT 1 FROM judge_wake_moves l
+    WHERE l.activity_id=?1 AND l.user_id=t.user_id AND l.n>CAST(?2 AS INTEGER) AND l.notify=1)
+    OR ${newerWord()}`,
+};
+
+/** With hooks (docs/judge-hooks-design.md §7) a submission may tell them too. */
+const OF_SUBMISSION = {
+  moves: `SELECT m.user_id, COALESCE(m.message,j.message) AS message FROM code_judgment_moves m
+    JOIN code_judgments j ON j.submission_row_id=m.submission_row_id
+    WHERE m.activity_id=?1 AND m.submission_row_id=?2 AND m.notify=1`,
+  newer: newerWord(),
+};
+
+/** With hooks the newest of all, a submission's or a run's, is kept. */
+function newerWord() {
+  return `EXISTS(SELECT 1 FROM code_judge_people q
+    WHERE q.activity_id=?1 AND q.user_id=t.user_id AND q.notice<>?2)`;
+}
+
 /**
  * The 微通知 of a 红包's nth wake, once it is written. Any number of times
  * comes to the same, `notified_at` last. Never throws: one that failed is
@@ -45,8 +80,8 @@ export async function sendWakeNotices(
       .bind(activityId, n)
       .first<{ title: string; author: string }>();
     if (!wake) return;
-    const { noticesOn, kinds } = await readMiniSettings(env);
-    if (noticesOn && kinds.judge) await tell(env, activityId, n, wake);
+    // Text: a number is bound as 1.0.
+    await tell(env, { activityId, ...wake, key: String(n), ...OF_WAKE });
     await env.DB.prepare(
       `UPDATE judge_wakes SET notified_at=?
        WHERE activity_id=? AND n=? AND ran_at IS NOT NULL AND notified_at IS NULL`,
@@ -62,33 +97,59 @@ export async function sendWakeNotices(
   }
 }
 
+/**
+ * The same of submissions, once they are written: those among these that
+ * have something to tell someone (judge_notices_due, taken off last).
+ */
+export async function sendSubmissionNotices(
+  env: ApiBindings,
+  submissionRowIds: string[],
+): Promise<void> {
+  try {
+    const { results } = await env.DB.prepare(
+      `SELECT d.submission_row_id AS key, d.activity_id AS activityId, a.title, u.username AS author
+       FROM judge_notices_due d JOIN activities a ON a.id=d.activity_id JOIN users u ON u.id=a.author_id
+       WHERE d.submission_row_id IN (SELECT value FROM json_each(?)) ORDER BY d.created_at, d.rowid`,
+    )
+      .bind(JSON.stringify(submissionRowIds))
+      .all<Omit<Telling, "moves" | "newer">>();
+    for (const due of results) {
+      await tell(env, { ...due, ...OF_SUBMISSION });
+      await env.DB.prepare(
+        "DELETE FROM judge_notices_due WHERE submission_row_id=?",
+      )
+        .bind(due.key)
+        .run();
+    }
+  } catch (error) {
+    console.error("notice.submission_failed", { error: String(error) });
+  }
+}
+
 async function tell(
   env: ApiBindings,
-  activityId: string,
-  n: number,
-  { title, author }: { title: string; author: string },
+  { activityId, title, author, key, moves, newer }: Telling,
 ) {
+  const { noticesOn, kinds } = await readMiniSettings(env);
+  if (!noticesOn || !kinds.judge) return;
   const now = Date.now();
-  // Not one a later wake has something for: that is the newer word.
   const people = await env.DB.prepare(
-    `SELECT m.user_id AS userId, m.message FROM judge_wake_moves m
-     WHERE m.activity_id=?1 AND m.n=?2 AND m.notify=1
-       AND EXISTS(SELECT 1 FROM mini_permits p WHERE p.user_id=m.user_id AND p.state='ready'
-         AND p.reserved_for='judge:'||?1 AND p.expires_at>?3)
-       AND NOT EXISTS(SELECT 1 FROM judge_wake_moves l
-         WHERE l.activity_id=?1 AND l.user_id=m.user_id AND l.n>?2 AND l.notify=1)`,
+    `SELECT t.user_id AS userId, t.message FROM (${moves}) t
+     WHERE NOT (${newer})
+       AND EXISTS(SELECT 1 FROM mini_permits p WHERE p.user_id=t.user_id AND p.state='ready'
+         AND p.reserved_for='judge:'||?1 AND p.expires_at>?3)`,
   )
-    .bind(activityId, n, now + TIME_TO_ASK_MS)
+    .bind(activityId, key, now + TIME_TO_ASK_MS)
     .all<{ userId: string; message: string }>();
   const notices = shuffled(people.results).map(({ userId, message }) => ({
     userId,
     kind: "judge_wake" as const,
-    key: `judge:${activityId}:${userId}:${n}`,
+    key: `judge:${activityId}:${userId}:${key}`,
     ...judgeWake(env, { activityId, title, author, message }),
   }));
   if (!notices.length) return;
   const statements = [
-    // What an earlier wake had for them and nobody was asked to send: this
+    // What an earlier one had for them and nobody was asked to send: this
     // takes its place. One a permit is held for (or went by) is left.
     // `+`: by each one's keys, not every queued notice of the site for each.
     env.DB.prepare(
@@ -100,8 +161,7 @@ async function tell(
     ).bind(
       JSON.stringify(notices.map(({ userId }) => userId)),
       activityId,
-      // Text: a number is bound as 1.0.
-      String(n),
+      key,
       now,
     ),
   ];
@@ -112,32 +172,47 @@ async function tell(
   await env.DB.batch(statements);
   // Those written by a run cut short before this are put on now too.
   const waiting = await env.DB.prepare(
-    `SELECT o.id FROM judge_wake_moves m
-     JOIN notifications o ON o.dedupe_key='judge:'||m.activity_id||':'||m.user_id||':'||m.n
-     WHERE m.activity_id=? AND m.n=? AND m.notify=1 AND o.status='queued' AND o.attempts=0
+    `SELECT o.id FROM (${moves}) t
+     JOIN notifications o ON o.dedupe_key='judge:'||?1||':'||t.user_id||':'||?2
+     WHERE o.status='queued' AND o.attempts=0
      ORDER BY o.rowid`,
   )
-    .bind(activityId, n)
+    .bind(activityId, key)
     .all<{ id: string }>();
   const ids = waiting.results.map(({ id }) => id);
   for (let start = 0; start < ids.length; start += NOTIFY_CHUNK)
     await enqueue(env, ids.slice(start, start + NOTIFY_CHUNK));
 }
 
-/** Cron: wakes that ran and whose 微通知 were not seen to, the oldest first. */
+/**
+ * Cron: wakes that ran, and submissions written, whose 微通知 were not seen
+ * to, the oldest first.
+ */
 export async function sendMissedWakeNotices(
   env: ApiBindings,
   now = Date.now(),
 ): Promise<number> {
-  const missed = await env.DB.prepare(
-    `SELECT activity_id AS activityId, n FROM judge_wakes
-     WHERE ran_at IS NOT NULL AND notified_at IS NULL AND ran_at<? ORDER BY ran_at, n LIMIT 50`,
-  )
-    .bind(now - MISSED_MS)
-    .all<{ activityId: string; n: number }>();
+  const [missed, submitted] = await Promise.all([
+    env.DB.prepare(
+      `SELECT activity_id AS activityId, n FROM judge_wakes
+       WHERE ran_at IS NOT NULL AND notified_at IS NULL AND ran_at<? ORDER BY ran_at, n LIMIT 50`,
+    )
+      .bind(now - MISSED_MS)
+      .all<{ activityId: string; n: number }>(),
+    env.DB.prepare(
+      `SELECT submission_row_id AS id FROM judge_notices_due WHERE created_at<? ORDER BY created_at, activity_id LIMIT 50`,
+    )
+      .bind(now - MISSED_MS)
+      .all<{ id: string }>(),
+  ]);
   for (const { activityId, n } of missed.results)
     await sendWakeNotices(env, activityId, n);
-  return missed.results.length;
+  if (submitted.results.length > 0)
+    await sendSubmissionNotices(
+      env,
+      submitted.results.map(({ id }) => id),
+    );
+  return missed.results.length + submitted.results.length;
 }
 
 /**

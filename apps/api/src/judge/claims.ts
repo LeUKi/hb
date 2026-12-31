@@ -51,6 +51,7 @@ import {
   encryptString,
 } from "../security/crypto";
 import { judgeBatch, type QueuedJudgment } from "./batch";
+import { assertHookTakes, networkFor } from "./hook-judging";
 import { poolLeft } from "./ledger";
 import { judgedParams } from "./params";
 import { FAILURES_TO_PAUSE, pausedByWake } from "./pause";
@@ -64,6 +65,7 @@ import type { FetchRecord, JudgeHooks } from "./session";
 import {
   codeOf,
   findJudgeRow,
+  hooksOf,
   type JudgeRow,
   judgeData,
   readSeed,
@@ -75,10 +77,6 @@ type CodeClaim = Extract<ClaimActivityInput, { participationMode: "code" }>;
 /** A 联网 红包's claims waiting at once, the one judged too (§9.3). */
 const NETWORK_WAITING = 3;
 export const SANDBOXES = 4;
-
-/** A 红包's addresses (activity_code.network), or null without network. */
-export const networkOf = (row: JudgeRow) =>
-  row.network === null ? null : (JSON.parse(row.network) as string[]);
 
 /** Decrypted once per isolate: claimed inputs never change. */
 const claimedInputs = new Map<string, string>();
@@ -161,6 +159,7 @@ export async function admitCodeClaim(
   input: CodeClaim,
   humanVerified: boolean,
   arrivedAt: number,
+  source?: "token",
 ): Promise<{ item: QueuedJudgment } | { alone: true; answered?: true }> {
   const { fingerprint } = await participationRequest(
     env,
@@ -181,8 +180,9 @@ export async function admitCodeClaim(
   const row = await findJudgeRow(env, activityId);
   if (!row?.seedCiphertext || row.protocol < LEDGER_PROTOCOL)
     return { alone: true };
+  await assertHookTakes(env, row, userId, input);
   // 联网: its own checks are made as it is judged; here for its 微通知 alone.
-  const online = networkOf(row) !== null;
+  const online = networkFor(row, hooksOf(row), input) !== null;
   if (online && row.notices === 0) return { alone: true };
   if (row.pausedAt !== null || row.stoppedAt !== null) throw paused(row);
   // What they agreed to goes no further: no part of what is submitted. Asked
@@ -204,6 +204,7 @@ export async function admitCodeClaim(
       },
       humanVerified,
       arrivedAt,
+      source,
     },
   };
 }
@@ -340,9 +341,10 @@ export async function claimByCode(
   const row = await findJudgeRow(env, activityId);
   if (!row?.seedCiphertext) throw new Error("代码判定红包 has no sealed code");
   if (row.pausedAt !== null || row.stoppedAt !== null) throw paused(row);
+  await assertHookTakes(env, row, userId, input);
   // Every submission, before the code runs (§3).
   requireHumanCheck(env, activity, humanVerified);
-  const network = networkOf(row);
+  const network = networkFor(row, hooksOf(row), input);
   // A 联网 judgment goes out through the gateway, which only the 红包's
   // Durable Object has.
   const online = network ? hooks.network : undefined;
@@ -368,6 +370,7 @@ export async function claimByCode(
           admission,
           humanVerified,
           arrivedAt,
+          source: hooks.source,
         },
       ],
       hooks,

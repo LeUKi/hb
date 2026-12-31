@@ -623,35 +623,87 @@ export type LedgerJudgment = {
 const sealed = (env: ApiBindings, value: Json, data: string) =>
   encryptString(JSON.stringify(value), env, data);
 
+/** One person a judgment writes to, the one judged first. */
+export type LedgerWrite = LedgerReading["player"] & {
+  userId: string;
+  /** Theirs before it, in 分. */
+  pending: number;
+  add: number;
+  settle: boolean;
+  /** An other's; the one judged has it on the judgment. */
+  message?: string | undefined;
+  /** 新写法 (docs/judge-hooks-design.md §7): sent as a 微通知 too. */
+  notify?: boolean;
+  last?: boolean;
+};
+
+/** What a judgment, however its code is written, comes to in the ledger. */
+export type JudgmentWrite = {
+  activity: ActivityRow;
+  row: JudgeRow;
+  admission: Pick<Admitted, "testPermission" | "realActivityPermitted">;
+  userId: string;
+  submissionId: string;
+  fingerprint: string;
+  /** When it reached the 红包: the submission's created_at. */
+  arrivedAt: number;
+  /** What was typed, "" for 参加. */
+  input: string;
+  /** Its 链接参数, null for none. */
+  link: string | null;
+  now: number;
+  title: string;
+  /** The one judged, as the code was told. */
+  user: {
+    attempts: number;
+    username: string;
+    name: string | null;
+    avatar: string | null;
+    level: number | null;
+  };
+  sequence: number;
+  fetches: FetchRecord[];
+  networked: boolean;
+  writes: LedgerWrite[];
+  /** What of each add moved (moveMoney), in the same order. */
+  moves: { before: number; after: number }[];
+  state: LedgerReading["state"];
+  view: LedgerReading["view"];
+  message?: string | undefined;
+  announce?: string | undefined;
+  /** The code asked for the end; `ended` whatever ended it. */
+  end: boolean;
+  ended: "judge" | "empty" | null;
+  /** What it wrote besides the shared state and view, for the records. */
+  ledger: Json;
+  /** 新写法: the hook that ran and what only it may write. */
+  hook?: {
+    name: "onUserJoin" | "onUserSubmit" | "onBackendUserEvent";
+    /** activity_code.notices from here on; null: as before. */
+    notices: number | null;
+    /** activity_code.params_shown from here on; null: as before. */
+    shown: string | null;
+    /** The 时间表's rows it wrote, after the people and before anyone settles. */
+    timers: D1PreparedStatement[];
+  };
+};
+
 /**
- * A protocol 5 judgment's batch (§2, §3.2), not yet written: the submission
- * and its input, the judgment with what it wrote (ledger_ciphertext), each
- * person it moved (code_judgment_moves, written before their pending
- * moves), the one judged's part and the others' (pending as ledger.mjs
- * moves it, own state and view as written), the shared state and view,
- * its line in 动态, 用量, then whoever it settles, the one judged first;
- * and when it ends the 红包 (end, or the pool taken), the end, last.
- * Several of one 红包 go in one batch (batch.ts), each as it would on its
- * own. What moved and settled comes back, for the answer, for telling the
- * others, and for the next one judged after it.
+ * A protocol 5 judgment's batch (§2, §3.2), not yet written, from what its
+ * judge() answered: its adds moved as kit/runtime/ledger.mjs has it.
  */
 export async function ledgerJudgmentStatements(
   env: ApiBindings,
   judgment: LedgerJudgment,
 ) {
-  const { activity, row, submission, reading, userId, people } = judgment;
-  const activityId = activity.id;
-  const unclaimed = submission.hongbao.unclaimed;
-  const writes = [
+  const { activity, submission, reading, userId, people, input } = judgment;
+  const writes: LedgerWrite[] = [
     {
       userId,
       pending: submission.player.pending,
       add: reading.add,
       settle: reading.settle,
-      state: reading.player.state,
-      view: reading.player.view,
-      param: reading.player.param,
-      message: undefined as string | undefined,
+      ...reading.player,
     },
     ...reading.others.map((other, index) => {
       const person = people[index];
@@ -673,7 +725,7 @@ export async function ledgerJudgmentStatements(
     (JSON.parse(activity.config) as LdcActivityInput).money,
   );
   const moved = moveMoney(
-    unclaimed,
+    submission.hongbao.unclaimed,
     writes.map((write, index) => ({
       id: index,
       pending: write.pending,
@@ -681,38 +733,89 @@ export async function ledgerJudgmentStatements(
     })),
     maxEach ?? undefined,
   );
-  const ended = reading.end ? "judge" : moved.unclaimed === 0 ? "empty" : null;
-  const now = submission.now;
+  return judgmentStatements(env, {
+    activity,
+    row: judgment.row,
+    admission: judgment.admission,
+    userId,
+    submissionId: input.submissionId,
+    fingerprint: judgment.fingerprint,
+    arrivedAt: judgment.arrivedAt,
+    input: input.input,
+    link: submission.param ?? null,
+    now: submission.now,
+    title: submission.hongbao.title,
+    user: submission.user,
+    sequence: judgment.sequence,
+    fetches: judgment.fetches,
+    networked: judgment.networked,
+    writes,
+    moves: moved.moves,
+    state: reading.state,
+    view: reading.view,
+    message: reading.message,
+    announce: reading.announce,
+    end: reading.end,
+    ended: reading.end ? "judge" : moved.unclaimed === 0 ? "empty" : null,
+    // The records call the 链接参数 link, whichever name the code wrote.
+    ledger: {
+      add: reading.add,
+      settle: reading.settle,
+      shorthand: reading.shorthand,
+      player: ownWritten(reading.player),
+      others: reading.others.map((other) => ({
+        id: other.id,
+        add: other.add,
+        settle: other.settle,
+        ...ownWritten(other),
+        ...(other.message !== undefined ? { message: other.message } : {}),
+      })),
+    } as Json,
+  });
+}
+
+/**
+ * code_judge_people's notice and told_last after a run or a submission, by
+ * its `key` there; null: as they were.
+ */
+export const toldBy = (
+  write: { notify?: boolean; last?: boolean } | undefined,
+  key: string,
+): [notice: string | null, toldLast: 0 | 1 | null] => [
+  write?.notify ? key : null,
+  write?.last ? 1 : write?.notify ? 0 : null,
+];
+
+/** Someone's own state, view and 链接参数, those that were written. */
+export const ownWritten = (own: LedgerReading["player"]) => ({
+  ...(own.state.keep ? {} : { state: own.state.value }),
+  ...(own.view.keep ? {} : { view: own.view.value }),
+  ...(own.param.keep ? {} : { link: own.param.value }),
+});
+
+/**
+ * A judgment's batch: the submission and its input, the judgment with what
+ * it wrote (ledger_ciphertext), each person it moved (code_judgment_moves,
+ * written before their pending moves), the one judged's part and the
+ * others' (pending as moved, own state and view as written), the shared
+ * state and view, its line in 动态, 用量, then whoever it settles, the one
+ * judged first; and when it ends the 红包 (end, or the pool taken), the end,
+ * last. Several of one 红包 go in one batch (batch.ts), each as it would on
+ * its own. What moved and settled comes back, for the answer, for telling
+ * the others, and for the next one judged after it.
+ */
+export async function judgmentStatements(
+  env: ApiBindings,
+  judgment: JudgmentWrite,
+) {
+  const { activity, row, userId, writes, moves, now, ended, user, hook } =
+    judgment;
+  const activityId = activity.id;
   const rowId = crypto.randomUUID();
-  const stateText = reading.state.keep
+  const stateText = judgment.state.keep
     ? null
-    : JSON.stringify(reading.state.value);
-  const view = reading.view.keep ? null : reading.view;
-  // What it wrote besides the shared state and view, for the records,
-  // which call the 链接参数 link, whichever name the code wrote.
-  const ledgerText = {
-    add: reading.add,
-    settle: reading.settle,
-    shorthand: reading.shorthand,
-    player: {
-      ...(reading.player.state.keep
-        ? {}
-        : { state: reading.player.state.value }),
-      ...(reading.player.view.keep ? {} : { view: reading.player.view.value }),
-      ...(reading.player.param.keep
-        ? {}
-        : { link: reading.player.param.value }),
-    },
-    others: reading.others.map((other) => ({
-      id: other.id,
-      add: other.add,
-      settle: other.settle,
-      ...(other.state.keep ? {} : { state: other.state.value }),
-      ...(other.view.keep ? {} : { view: other.view.value }),
-      ...(other.param.keep ? {} : { link: other.param.value }),
-      ...(other.message !== undefined ? { message: other.message } : {}),
-    })),
-  };
+    : JSON.stringify(judgment.state.value);
+  const view = judgment.view.keep ? null : judgment.view;
   const [
     inputCiphertext,
     digest,
@@ -723,11 +826,11 @@ export async function ledgerJudgmentStatements(
     owns,
   ] = await Promise.all([
     encryptString(
-      judgment.input.input,
+      judgment.input,
       env,
       attemptAssociatedData(activityId, rowId),
     ),
-    digestPassword(judgment.input.input, env.PASSWORD_DIGEST_KEY),
+    digestPassword(judgment.input, env.PASSWORD_DIGEST_KEY),
     stateText === null
       ? null
       : encryptString(stateText, env, judgeData(activityId, "state")),
@@ -745,11 +848,7 @@ export async function ledgerJudgmentStatements(
           env,
           `${judgeData(activityId, "fetches")}:${rowId}`,
         ),
-    sealed(
-      env,
-      ledgerText as Json,
-      `${judgeData(activityId, "ledger")}:${rowId}`,
-    ),
+    sealed(env, judgment.ledger, `${judgeData(activityId, "ledger")}:${rowId}`),
     Promise.all(
       writes.map(async (write) => ({
         state: write.state.keep
@@ -775,7 +874,7 @@ export async function ledgerJudgmentStatements(
   const settling: Awaited<ReturnType<typeof settlementStatements>>[] = [];
   for (const [index, write] of writes.entries()) {
     if (!write.settle) continue;
-    const after = moved.moves[index]?.after ?? 0;
+    const after = moves[index]?.after ?? 0;
     settling.push(
       await settlementStatements(env, activity, {
         userId: write.userId,
@@ -787,7 +886,7 @@ export async function ledgerJudgmentStatements(
   // The one judged settled with money now: this attempt won it, as a
   // claim's attempt does (尝试统计, 第 N 次领到, the roster).
   const selfClaim =
-    writes[0]?.settle && (moved.moves[0]?.after ?? 0) > 0
+    writes[0]?.settle && (moves[0]?.after ?? 0) > 0
       ? (settling[0]?.claimId ?? null)
       : null;
   const ownState = (index: number) => owns[index]?.state;
@@ -808,7 +907,7 @@ export async function ledgerJudgmentStatements(
       rowId,
       activityId,
       userId,
-      judgment.input.submissionId,
+      judgment.submissionId,
       judgment.fingerprint,
       judgment.arrivedAt,
     ),
@@ -822,63 +921,68 @@ export async function ledgerJudgmentStatements(
       rowId,
     ),
     env.DB.prepare(`INSERT INTO code_judgments
-      (submission_row_id, activity_id, user_id, sequence, attempt, title, username, level, ok, asked_minor, paid_minor, note, message, state_ciphertext, fetches_ciphertext, judged_at, view, ends, ledger_ciphertext, link, display_name, avatar_url)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, 0, NULL, NULL, NULL, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`).bind(
+      (submission_row_id, activity_id, user_id, sequence, attempt, title, username, level, ok, asked_minor, paid_minor, note, message, state_ciphertext, fetches_ciphertext, judged_at, view, ends, ledger_ciphertext, link, display_name, avatar_url, hook)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, 0, NULL, NULL, NULL, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`).bind(
       rowId,
       activityId,
       userId,
       judgment.sequence,
-      submission.user.attempts,
-      submission.hongbao.title,
-      submission.user.username,
-      submission.user.level,
-      reading.message ?? null,
+      user.attempts,
+      judgment.title,
+      user.username,
+      user.level,
+      judgment.message ?? null,
       judgmentState,
       fetchesCiphertext,
       now,
       view ? JSON.stringify(view.value) : null,
-      Number(reading.end),
+      Number(judgment.end),
       ledgerCiphertext,
-      submission.param ?? null,
-      submission.user.name,
-      submission.user.avatar,
+      judgment.link,
+      user.name,
+      user.avatar,
+      hook?.name ?? null,
     ),
     // Each one moved, before their pending moves (the guard reads it).
     ...writes.map((write, index) =>
       env.DB.prepare(`INSERT INTO code_judgment_moves
-        (submission_row_id, position, activity_id, user_id, add_minor, before_minor, after_minor, settles, message, created_at)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`).bind(
+        (submission_row_id, position, activity_id, user_id, add_minor, before_minor, after_minor, settles, message, created_at, notify, last)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`).bind(
         rowId,
         index,
         activityId,
         write.userId,
         write.add,
-        moved.moves[index]?.before ?? 0,
-        moved.moves[index]?.after ?? 0,
+        moves[index]?.before ?? 0,
+        moves[index]?.after ?? 0,
         Number(write.settle),
         index > 0 ? (write.message ?? null) : null,
         now,
+        Number(write.notify === true),
+        Number(write.last === true),
       ),
     ),
     // The one judged: counted, their pending and own state and view.
     env.DB.prepare(`INSERT INTO code_judge_people
-      (activity_id, user_id, judged, claimed, paid_minor, first_at, last_at, pending_minor, own_state_ciphertext, own_view_ciphertext, link)
-      VALUES (?1, ?2, 1, 0, NULL, ?3, ?3, ?4, ?6, ?8, ?10)
+      (activity_id, user_id, judged, claimed, paid_minor, first_at, last_at, pending_minor, own_state_ciphertext, own_view_ciphertext, link, notice, told_last)
+      VALUES (?1, ?2, 1, 0, NULL, ?3, ?3, ?4, ?6, ?8, ?10, ?11, COALESCE(?12, 0))
       ON CONFLICT (activity_id, user_id) DO UPDATE SET judged = judged + 1,
         last_at = MAX(last_at, excluded.last_at), pending_minor = ?4,
         own_state_ciphertext = CASE WHEN ?5 THEN own_state_ciphertext ELSE ?6 END,
         own_view_ciphertext = CASE WHEN ?7 THEN own_view_ciphertext ELSE ?8 END,
-        link = CASE WHEN ?9 THEN link ELSE ?10 END`).bind(
+        link = CASE WHEN ?9 THEN link ELSE ?10 END,
+        notice = COALESCE(?11, notice), told_last = COALESCE(?12, told_last)`).bind(
       activityId,
       userId,
       now,
-      moved.moves[0]?.after ?? 0,
+      moves[0]?.after ?? 0,
       Number(self?.state === undefined),
       self?.state ?? null,
       Number(self?.view === undefined),
       self?.view ?? null,
       Number(ownLink(0) === undefined),
       ownLink(0) ?? null,
+      ...toldBy(writes[0], rowId),
     ),
     // Those its others named: their pending and own state and view.
     ...writes.slice(1).map((write, offset) => {
@@ -886,15 +990,17 @@ export async function ledgerJudgmentStatements(
       return env.DB.prepare(`UPDATE code_judge_people SET pending_minor = ?,
           own_state_ciphertext = CASE WHEN ? THEN own_state_ciphertext ELSE ? END,
           own_view_ciphertext = CASE WHEN ? THEN own_view_ciphertext ELSE ? END,
-          link = CASE WHEN ? THEN link ELSE ? END
+          link = CASE WHEN ? THEN link ELSE ? END,
+          notice = COALESCE(?, notice), told_last = COALESCE(?, told_last)
         WHERE activity_id = ? AND user_id = ? AND settled_at IS NULL AND pending_minor = ?`).bind(
-        moved.moves[index]?.after ?? 0,
+        moves[index]?.after ?? 0,
         Number(ownState(index) === undefined),
         ownState(index) ?? null,
         Number(ownView(index) === undefined),
         ownView(index) ?? null,
         Number(ownLink(index) === undefined),
         ownLink(index) ?? null,
+        ...toldBy(write, rowId),
         activityId,
         write.userId,
         write.pending,
@@ -904,7 +1010,8 @@ export async function ledgerJudgmentStatements(
       state_ciphertext = CASE WHEN ?1 THEN state_ciphertext ELSE ?2 END,
       view_summary = CASE WHEN ?3 THEN view_summary ELSE ?4 END,
       view_data = CASE WHEN ?3 THEN view_data ELSE ?5 END,
-      view_at = CASE WHEN ?3 THEN view_at ELSE ?6 END, updated_at = ${databaseNow}
+      view_at = CASE WHEN ?3 THEN view_at ELSE ?6 END,
+${hook?.shown ? " params_shown = ?9," : ""} notices = COALESCE(?8, notices), updated_at = ${databaseNow}
       WHERE activity_id = ?7`).bind(
       Number(stateText === null),
       stateCiphertext,
@@ -913,10 +1020,12 @@ export async function ledgerJudgmentStatements(
       view?.value?.data === undefined ? null : JSON.stringify(view.value.data),
       now,
       activityId,
+      hook?.notices ?? null,
+      ...(hook?.shown ? [hook.shown] : []),
     ),
     // 动态: the last line plus one, as activity_announcements_insert_guard
     // reads it, instead of counting every line (sweep 2026-11-21).
-    ...(reading.announce !== undefined
+    ...(judgment.announce !== undefined
       ? [
           env.DB.prepare(`INSERT INTO activity_announcements
             (activity_id, n, user_id, submission_row_id, text, created_at)
@@ -924,7 +1033,7 @@ export async function ledgerJudgmentStatements(
             activityId,
             userId,
             rowId,
-            reading.announce,
+            judgment.announce,
             now,
           ),
         ]
@@ -940,6 +1049,15 @@ export async function ledgerJudgmentStatements(
       claims: 1,
       fetches: judgment.fetches.length,
     }),
+    ...(hook?.timers ?? []),
+    // Those it tells by 微通知 are told once it is written (notices/wake.ts).
+    ...(writes.some((write) => write.notify)
+      ? [
+          env.DB.prepare(
+            "INSERT INTO judge_notices_due (submission_row_id, activity_id, created_at) VALUES (?, ?, ?)",
+          ).bind(rowId, activityId, now),
+        ]
+      : []),
     ...settling.flatMap((settlement) => settlement.statements),
     ...(selfClaim
       ? [
@@ -963,13 +1081,15 @@ export async function ledgerJudgmentStatements(
     statements,
     rowId,
     ended,
+    /** Whether it has a 微通知 for anyone (judge_notices_due). */
+    tells: writes.some((write) => write.notify),
     /** Those it moved besides the one judged, to tell. */
     others: writes.slice(1).map((write) => write.userId),
     /** Each one moved, the one judged first: pending before and after. */
     moves: writes.map((write, index) => ({
       userId: write.userId,
-      before: moved.moves[index]?.before ?? 0,
-      after: moved.moves[index]?.after ?? 0,
+      before: moves[index]?.before ?? 0,
+      after: moves[index]?.after ?? 0,
       settles: write.settle,
       state: write.state,
       view: write.view,
@@ -986,7 +1106,7 @@ export async function ledgerJudgmentStatements(
       return [
         {
           userId: write.userId,
-          amount: moved.moves[index]?.after ?? 0,
+          amount: moves[index]?.after ?? 0,
           claimId: settlement?.claimId ?? null,
           pointsId: settlement?.pointsId ?? null,
         },

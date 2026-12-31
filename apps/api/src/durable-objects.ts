@@ -34,6 +34,7 @@ import {
   pendingClaimsOf,
   resultOfSubmission,
   resumePendingActivityClaims,
+  SOURCE_HEADER,
   type SubmissionRow,
   VIA_HEADER,
   VIA_WRITTEN_HEADER,
@@ -142,6 +143,7 @@ import {
 } from "./judge/wake";
 import { noticeJudgePaused, noticePayoutStuck } from "./notices/events";
 import { JudgeNoticesError } from "./notices/judge";
+import { sendSubmissionNotices } from "./notices/wake";
 import { linePlaces } from "./payments/line";
 import { flushPaymentOutbox, runMerchantCycle } from "./payments/scheduler";
 import {
@@ -1330,6 +1332,7 @@ export class ActivityDO extends DurableObject<ApiBindings> {
     userId: string,
     input: Extract<ClaimActivityInput, { participationMode: "code" }>,
     humanVerified: boolean,
+    source?: "token",
   ) {
     // When it came, before anything is read: how long it waits is told
     // from this (§3, 热点).
@@ -1340,6 +1343,7 @@ export class ActivityDO extends DurableObject<ApiBindings> {
           claimActivity(this.env, id, userId, input, undefined, humanVerified, {
             ...this.claimHooks(id),
             arrivedAt,
+            source,
           }),
         // Past its deadline this may be what ended it, before the alarm,
         // whatever its own answer.
@@ -1358,7 +1362,11 @@ export class ActivityDO extends DurableObject<ApiBindings> {
           item.input,
           undefined,
           item.humanVerified,
-          { ...this.claimHooks(id), arrivedAt: item.arrivedAt },
+          {
+            ...this.claimHooks(id),
+            arrivedAt: item.arrivedAt,
+            source: item.source,
+          },
         );
         return { result } as BatchOutcome;
       } catch (error) {
@@ -1380,6 +1388,7 @@ export class ActivityDO extends DurableObject<ApiBindings> {
         input,
         humanVerified,
         arrivedAt,
+        source,
       );
       if (!("answered" in admitted)) await this.wakeFirst(id, arrivedAt);
       if ("item" in admitted) place = this.queueTurn(admitted.item);
@@ -1671,6 +1680,12 @@ export class ActivityDO extends DurableObject<ApiBindings> {
           }),
         ),
       woke: () => this.announce(id),
+      timed: (shown) => {
+        this.ctx.waitUntil(this.armWake(id));
+        if (shown) this.announce(id);
+      },
+      told: (submissionRowIds) =>
+        this.ctx.waitUntil(sendSubmissionNotices(this.env, submissionRowIds)),
       network: {
         start: () => {
           this.judging = new NetworkSession();
@@ -2528,7 +2543,15 @@ export class ActivityDO extends DurableObject<ApiBindings> {
         }
         return (
           parsed.data.participationMode === "code"
-            ? this.claimCode(id, userId, parsed.data, humanVerified === true)
+            ? this.claimCode(
+                id,
+                userId,
+                parsed.data,
+                humanVerified === true,
+                request.headers.get(SOURCE_HEADER) === "token"
+                  ? "token"
+                  : undefined,
+              )
             : this.claimInLine(
                 id,
                 userId,

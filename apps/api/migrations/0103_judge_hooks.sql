@@ -69,6 +69,10 @@ ALTER TABLE `code_judgment_moves` ADD `last` integer DEFAULT false NOT NULL CHEC
 --> statement-breakpoint
 ALTER TABLE `code_judgments` ADD `hook` text CHECK(`hook` IS NULL OR `hook` IN ('onUserJoin','onUserSubmit','onBackendUserEvent'));
 --> statement-breakpoint
+ALTER TABLE `code_judge_people` ADD `notice` text CHECK(`notice` IS NULL OR length(`notice`) BETWEEN 1 AND 36);
+--> statement-breakpoint
+ALTER TABLE `code_judge_people` ADD `told_last` integer DEFAULT false NOT NULL CHECK(`told_last` IN (0,1));
+--> statement-breakpoint
 ALTER TABLE `judge_checks` ADD `hooks` text;
 --> statement-breakpoint
 ALTER TABLE `judge_settings` ADD `hooks_level` integer DEFAULT 0 NOT NULL CHECK(typeof(`hooks_level`)='integer' AND `hooks_level` BETWEEN 0 AND 3);

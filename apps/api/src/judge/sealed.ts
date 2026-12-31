@@ -79,10 +79,11 @@ export async function sealedInPlay(env: ApiBindings, activityId: string) {
 }
 
 /**
- * Judged before in a 封票红包: a 黑名单 or a level changed since keeps no
- * one out halfway. Asked only of someone about to be turned away.
+ * Judged before in a 封票红包, or in one written with hooks: a 黑名单 or a
+ * level changed since keeps no one out halfway. Asked only of someone about
+ * to be turned away.
  */
-export async function judgedInSealed(
+export async function staysIn(
   env: ApiBindings,
   activity: ActivityRow,
   userId: string,
@@ -91,7 +92,7 @@ export async function judgedInSealed(
   return (
     (await env.DB.prepare(
       `SELECT 1 FROM activity_code c JOIN code_judge_people p ON p.activity_id = c.activity_id
-        WHERE c.activity_id = ? AND c.sealed = 1 AND p.user_id = ?`,
+        WHERE c.activity_id = ? AND (c.sealed = 1 OR c.hooks IS NOT NULL) AND p.user_id = ?`,
     )
       .bind(activity.id, userId)
       .first()) !== null

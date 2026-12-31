@@ -13,16 +13,8 @@ import {
   type ClaimResult,
   formatSignedAmount,
 } from "@hb/contracts";
-import type { Json, Submission } from "../../../../kit/judge";
-import {
-  givenName,
-  givenParam,
-  LEDGER_PROTOCOL,
-  othersProblem,
-  readVerdict,
-  submissionSeed,
-  userSeed,
-} from "../../../../kit/runtime/index.mjs";
+import type { Json } from "../../../../kit/judge";
+import { LEDGER_PROTOCOL } from "../../../../kit/runtime/index.mjs";
 import { getClaimDetail } from "../activities/claim-queries";
 import { claimBlockedError, viewerBlocked } from "../activities/claim-scope";
 import {
@@ -35,35 +27,37 @@ import { endedByCode, refreshActivityLifecycle } from "../activities/lifecycle";
 import { activityStatus } from "../activities/service";
 import { findActivity } from "../activities/storage";
 import type { ApiBindings } from "../env";
+import { returnNotices } from "../notices/judge";
 import {
-  judgeUnitOf,
-  readingFromJudge,
-  submissionForJudge,
-} from "../points/judge";
-import { assertAttemptAllowed } from "../runtime/attempt-cooldown";
+  assertAttemptAllowed,
+  attemptWriteStatements,
+} from "../runtime/attempt-cooldown";
 import {
   countsToPause,
   failed,
   failureKind,
-  networkOf,
   paused,
   recordFailure,
   SANDBOXES,
   stateOf,
 } from "./claims";
+import { hookJudging, joinRefused } from "./hook-judging";
 import {
-  judgedResult,
-  ledgerClaimsOf,
-  ledgerHongbao,
-  ledgerJudgmentStatements,
-  ownPart,
-  pendingTotal,
-} from "./ledger";
+  type Account,
+  type Judging,
+  type Own,
+  type Parts,
+  type Ran,
+  verdictJudging,
+} from "./judging";
+import { judgedResult, ledgerClaimsOf, ownPart, pendingTotal } from "./ledger";
 import { judgedParams } from "./params";
 import { FAILURES_TO_PAUSE } from "./pause";
-import { JUDGE_WAIT_MS, NETWORK_WAIT_MS, runJudge } from "./sandbox";
+import { JUDGE_WAIT_MS, NETWORK_WAIT_MS } from "./sandbox";
 import type { FetchRecord, JudgeHooks } from "./session";
-import { codeOf, findJudgeRow, readSeed } from "./storage";
+import { codeOf, findJudgeRow, hooksOf, networkOf, readSeed } from "./storage";
+import { nextDueSql } from "./timers";
+import { usageStatement } from "./usage";
 
 type CodeClaim = Extract<ClaimActivityInput, { participationMode: "code" }>;
 
@@ -79,6 +73,8 @@ export type QueuedJudgment = {
   humanVerified: boolean;
   /** When it reached the 红包 (JudgeHooks.arrivedAt). */
   arrivedAt: number;
+  /** What sent it: absent, their browser (docs/judge-hooks-design.md §2). */
+  source?: "token" | undefined;
 };
 
 export type BatchOutcome =
@@ -86,21 +82,6 @@ export type BatchOutcome =
   | { error: unknown }
   /** Not judged here: to be judged on its own (claims.ts claimByCode). */
   | { alone: true };
-
-type Person = {
-  externalId: string;
-  pending: number;
-  settled: boolean;
-};
-
-type Own = {
-  pending: number;
-  settled: boolean;
-  state: Json;
-  view: Submission["player"]["view"];
-  /** 链接参数 the code wrote for them (player.param); null for none. */
-  link: string | null;
-};
 
 const unavailable = () =>
   new ActivityError(503, "JUDGE_UNAVAILABLE", "暂时领不了，请稍后再试。");
@@ -154,7 +135,7 @@ export async function judgeBatch(
     // (docs/judge-wake-design.md §2.2).
     env.DB.prepare(`SELECT (SELECT created_at FROM activity_raises WHERE activity_id = a.id ORDER BY seq DESC LIMIT 1) AS raisedAt,
       (SELECT ran_at FROM judge_wakes WHERE activity_id = a.id AND ran_at IS NOT NULL ORDER BY n DESC LIMIT 1) AS ranAt,
-      (SELECT due_at FROM judge_wakes WHERE activity_id = a.id AND ran_at IS NULL AND failure IS NULL) AS dueAt,
+      ${nextDueSql("a.id")} AS dueAt,
       CASE WHEN a.funding = 'balance'
         THEN (SELECT remaining_minor FROM balance_locks WHERE activity_id = a.id AND purpose = 'activity' AND status = 'active')
         ELSE CAST(ROUND(CAST(json_extract(a.config, '$.money.totalAmount') AS REAL) * 100) AS INTEGER)
@@ -189,14 +170,7 @@ export async function judgeBatch(
           avatar_url AS avatar, trust_level AS level FROM users
         WHERE id IN (SELECT value FROM json_each(?))`)
       .bind(JSON.stringify(users))
-      .all<{
-        id: string;
-        externalId: string;
-        username: string;
-        name: string;
-        avatar: string | null;
-        level: number | null;
-      }>(),
+      .all<Account>(),
     // Each one's next attempt: the last plus one (the 0055 guard), one index
     // seek per person; a GROUP BY read every judgment they made. One with
     // none comes back as 0, as attemptsOf reads a missing one (sweep 2026-11-21).
@@ -230,56 +204,46 @@ export async function judgeBatch(
     return rest({ alone: true });
   if (row.pausedAt !== null || row.stoppedAt !== null)
     return rest({ error: paused(row) });
-  const network = networkOf(row);
   const [shared, code, secret, params] = await Promise.all([
     stateOf(env, row),
     codeOf(env, row),
     readSeed(env, row),
     judgedParams(env, row),
   ]);
+  const facts = {
+    activity,
+    code,
+    secret,
+    params,
+    state: shared as Json,
+    left,
+    pending,
+    claims,
+    people: people.results,
+    owns: new Map<string, Own>(
+      users.flatMap((userId, index) => {
+        const own = owns[index];
+        return own ? [[userId, own] as const] : [];
+      }),
+    ),
+    attempts: new Map(
+      attempts.results.map((each) => [each.userId, Number(each.count)]),
+    ),
+  };
+  const opened = hooksOf(row);
+  const judging: Judging = opened
+    ? hookJudging(env, row, opened, facts)
+    : verdictJudging(env, networkOf(row), facts);
 
-  // 三方积分 (docs/third-party-points-design.md §10): the code counts in
-  // 最小单位; LDC and 🐟 in 分 as before (step 1).
-  const unit = judgeUnitOf(activity);
   // What each judgment leaves for the next.
   let judge = { ...row };
-  let state = shared as Json;
   let next = sequence;
-  let unclaimedLeft = left;
-  let pendingAll = pending;
-  let settledClaims = claims;
-  const byUser = new Map<string, Person>(
-    people.results.map((person) => [
-      person.userId,
-      {
-        externalId: person.externalId,
-        pending: person.pending,
-        settled: person.settled === 1,
-      },
-    ]),
-  );
-  const userOf = new Map(
-    [...byUser].map(([userId, person]) => [Number(person.externalId), userId]),
-  );
   const accountOf = new Map(
     accounts.results.map((account) => [account.id, account]),
   );
-  const attemptsOf = new Map(
-    attempts.results.map((row) => [row.userId, Number(row.count)]),
-  );
-  const ownOf = new Map<string, Own>(
-    users.map((userId, index) => [
-      userId,
-      owns[index] ?? {
-        pending: 0,
-        settled: false,
-        state: null,
-        view: null,
-        link: null,
-      },
-    ]),
-  );
   const told = new Set<string>();
+  /** Turned away as they joined: the 微通知 set aside for it are theirs again. */
+  const unjoined: string[] = [];
   let ended = false;
   /** Of one judged now: before the 到点执行 that waits, after all before it. */
   const judgedNow = () =>
@@ -295,7 +259,7 @@ export async function judgeBatch(
     index: number;
     userId: string;
     message?: string;
-    parts: Awaited<ReturnType<typeof ledgerJudgmentStatements>>;
+    parts: Parts;
     /** What only they see once it is judged, for their answer (§4.4). */
     view: Own["view"];
     /** Their 链接参数 once it is judged, for 分享 (liebian-design §1). */
@@ -373,21 +337,20 @@ export async function judgeBatch(
       outcomes[index] = { error: cooldown };
       continue;
     }
-    const own = ownOf.get(item.userId);
     const account = accountOf.get(item.userId);
-    if (!own || !account) {
+    if (!account) {
       outcomes[index] = { error: new Error("A judged person has no account") };
       continue;
     }
-    if (own.settled) {
+    if (judging.settled(item.userId)) {
       outcomes[index] = { error: settledAlready() };
       continue;
     }
     // Checked as they were let in, and here again: a 黑名单 saved while they
     // waited counts (docs/claim-blocklist-design.md §6), but not in a 封票
-    // one for someone judged before (docs/judge-wake-design.md §5).
+    // one or one with hooks for someone judged before (sealed.ts staysIn).
     if (
-      !(row.sealed && (attemptsOf.get(item.userId) ?? 0) > 0) &&
+      !((row.sealed || opened) && judging.attempts(item.userId) > 0) &&
       viewerBlocked(activity, {
         external_id: account.externalId,
         username: account.username,
@@ -396,73 +359,45 @@ export async function judgeBatch(
       outcomes[index] = { error: claimBlockedError(activity) };
       continue;
     }
+    const away = judging.turnedAway(item);
+    if (away) {
+      outcomes[index] = { error: away };
+      if (item.input.join) unjoined.push(item.userId);
+      continue;
+    }
     try {
       requireHumanCheck(env, activity, item.humanVerified);
     } catch (error) {
       outcomes[index] = { error };
       continue;
     }
+    const network = judging.networkFor(item);
     const online = network ? hooks.network : undefined;
     if (network && !online) {
       outcomes[index] = { error: unavailable() };
       continue;
     }
-    const { hongbao, share } = ledgerHongbao(
-      activity,
-      unclaimedLeft,
-      pendingAll,
-      settledClaims.length,
-    );
-    const linuxDoId = Number(account.externalId);
-    const attempt = attemptsOf.get(item.userId) ?? 0;
-    const submission = {
-      input: item.input.input,
-      now: judgedNow(),
-      user: {
-        id: linuxDoId,
-        username: account.username,
-        name: givenName(account.name),
-        avatar: account.avatar,
-        level: (account.level ?? null) as Submission["user"]["level"],
-        attempts: attempt,
-      },
-      hongbao,
-      share,
-      claims: settledClaims,
-      state,
-      params,
-      player: { pending: own.pending, state: own.state, view: own.view },
-      // 链接参数 (docs/liebian-design.md §1): the ?p= it was sent from.
-      ...givenParam(item.input.link),
-    } as Submission;
+    const now = judgedNow();
+    const asked = judging.ask({ item, account, now, row: judge });
     // 联网 (only ever one on its own): its requests kept as the gateway
     // saw them; one the gateway failed on makes it count for nothing.
     const session = online?.start();
     let fetches: FetchRecord[] = [];
-    let outcome: Awaited<ReturnType<typeof runJudge>>;
+    let outcome: Ran;
     try {
-      outcome = await runJudge(env, {
-        code,
-        fingerprint: judge.fingerprint,
-        submission: submissionForJudge(submission, unit),
-        seeds: {
-          submission: submissionSeed(activityId, secret, linuxDoId, attempt),
-          user: userSeed(activityId, secret, linuxDoId),
-        },
-        fresh: judge.sandbox,
-        protocol: judge.protocol,
-        ...(network && online && session
+      outcome = await asked.run(
+        network && online && session
           ? {
               network: {
-                mode: "live" as const,
+                mode: "live",
                 list: network,
                 activityId,
                 outbound: online.outbound(activityId, network),
               },
               timer: session.deadline(JUDGE_WAIT_MS, NETWORK_WAIT_MS),
             }
-          : {}),
-      });
+          : null,
+      );
       if (session) {
         fetches = await session.close();
         if (session.broken) throw unavailable();
@@ -473,21 +408,36 @@ export async function judgeBatch(
     } finally {
       online?.end();
     }
-    if ("failure" in outcome) {
-      // Not the code's fault: nothing counts, nothing is noted.
-      if (outcome.failure === "unavailable") {
-        outcomes[index] = { error: unavailable() };
-        continue;
-      }
-      const after = await failing(
-        index,
-        item,
-        failureKind(outcome.failure === "load" ? "threw" : outcome.failure),
-        outcome.detail,
-        submission.now,
-        outcome.hung ?? false,
-        fetches.length,
-      );
+    // Not the code's fault: nothing counts, nothing is noted.
+    if ("failure" in outcome && outcome.failure === "unavailable") {
+      outcomes[index] = { error: unavailable() };
+      continue;
+    }
+    const read = "failure" in outcome ? null : await asked.read(outcome.answer);
+    if (!read || "invalid" in read || "failure" in outcome) {
+      const after = await ("failure" in outcome
+        ? failing(
+            index,
+            item,
+            failureKind(
+              outcome.failure === "load" || outcome.failure === "unavailable"
+                ? "threw"
+                : outcome.failure,
+            ),
+            outcome.detail,
+            now,
+            outcome.hung ?? false,
+            fetches.length,
+          )
+        : failing(
+            index,
+            item,
+            "invalid",
+            read && "invalid" in read ? read.invalid : "",
+            now,
+            false,
+            fetches.length,
+          ));
       if (after === "stop") break;
       if (after === "paused") {
         pauseAfter(index);
@@ -495,145 +445,61 @@ export async function judgeBatch(
       }
       continue;
     }
-    const answered = readVerdict(
-      outcome.verdict,
-      submissionForJudge(submission, unit).share,
-      judge.protocol,
-    );
-    const read =
-      "add" in answered ? readingFromJudge(answered, unit) : answered;
-    let invalid: string | null = null;
-    let named: { userId: string; externalId: string; pending: number }[] = [];
-    if ("error" in read) invalid = read.error.detail;
-    else if (!("add" in read)) invalid = "判定结果不是第 5 版的写法";
-    else {
-      // Whom its others name: judged here and not settled (ledger.mjs othersProblem).
-      const problem = othersProblem(read.others, linuxDoId, (id) => {
-        const userId = userOf.get(id);
-        const person = userId ? byUser.get(userId) : undefined;
-        if (!person) return "unknown";
-        return person.settled ? "settled" : null;
-      });
-      if (problem) invalid = problem;
-      else
-        named = read.others.map((other) => {
-          const userId = userOf.get(other.id) ?? "";
-          const person = byUser.get(userId);
-          if (!person) throw new Error("A named other has no part");
-          return {
-            userId,
-            externalId: person.externalId,
-            pending: person.pending,
-          };
-        });
-    }
-    if (invalid !== null || !("add" in read)) {
-      const after = await failing(
-        index,
-        item,
-        "invalid",
-        invalid ?? "",
-        submission.now,
-        false,
-        fetches.length,
+    judge = { ...judge, failuresInRow: 0 };
+    // onUserJoin said no: nobody joined, and it was no failure. Only their
+    // attempt interval and the 用量 are written.
+    if ("refused" in read) {
+      statements.push(
+        ...attemptWriteStatements(
+          env,
+          item.userId,
+          "activity",
+          crypto.randomUUID(),
+        ),
+        env.DB.prepare(
+          "UPDATE activity_code SET failures_in_row = 0 WHERE activity_id = ? AND failures_in_row > 0",
+        ).bind(activityId),
+        usageStatement(env, {
+          now,
+          fingerprint: judge.fingerprint,
+          fresh: judge.sandbox,
+          protocol: judge.protocol,
+          networked: network !== null,
+          userId: activity.authorId,
+          activityId,
+          tries: 1,
+          fetches: fetches.length,
+        }),
       );
-      if (after === "stop") break;
-      if (after === "paused") {
-        pauseAfter(index);
-        break;
-      }
+      outcomes[index] = { error: joinRefused(read.refused) };
+      unjoined.push(item.userId);
       continue;
     }
-    const parts = await ledgerJudgmentStatements(env, {
-      activity,
-      row: judge,
-      admission: item.admission,
-      userId: item.userId,
-      input: item.input,
-      fingerprint: item.fingerprint,
-      arrivedAt: item.arrivedAt,
-      submission,
-      reading: read,
-      people: named.map((person) => ({ ...person, settledAt: null })),
-      sequence: next,
-      fetches,
-      networked: network !== null,
-    });
+    const parts = await read.write({ sequence: next, fetches });
     statements.push(...parts.statements);
-    const judged: (typeof unwritten)[number] = {
+    unwritten.push({
       index,
       userId: item.userId,
       ...(read.message ? { message: read.message } : {}),
       parts,
-      view: null,
-      link: null,
-    };
-    unwritten.push(judged);
-
-    // What it leaves for the next one judged.
+      ...judging.own(item.userId),
+    });
     next += 1;
-    attemptsOf.set(item.userId, attempt + 1);
-    judge = { ...judge, failuresInRow: 0 };
-    if (!read.state.keep) state = read.state.value as Json;
-    if (!byUser.has(item.userId)) {
-      byUser.set(item.userId, {
-        externalId: account.externalId,
-        pending: 0,
-        settled: false,
-      });
-      userOf.set(linuxDoId, item.userId);
-    }
-    for (const move of parts.moves) {
-      pendingAll += move.after - move.before;
-      const person = byUser.get(move.userId);
-      if (person) person.pending = move.after;
-      const theirs = ownOf.get(move.userId);
-      if (theirs) {
-        theirs.pending = move.after;
-        if (!move.state.keep) theirs.state = move.state.value as Json;
-        if (!move.view.keep)
-          theirs.view = move.view.value as Submission["player"]["view"];
-        if (!move.param.keep) theirs.link = move.param.value;
-      }
-    }
-    judged.view = ownOf.get(item.userId)?.view ?? null;
-    judged.link = ownOf.get(item.userId)?.link ?? null;
-    let othersPaid = false;
-    for (const settled of parts.settled) {
-      pendingAll -= settled.amount;
-      unclaimedLeft -= settled.amount;
-      const person = byUser.get(settled.userId);
-      if (person) {
-        person.pending = 0;
-        person.settled = true;
-      }
-      const theirs = ownOf.get(settled.userId);
-      if (theirs) {
-        theirs.pending = 0;
-        theirs.settled = true;
-      }
-      if (settled.amount === 0) continue;
-      if (settled.userId === item.userId)
-        settledClaims = [
-          ...settledClaims,
-          {
-            user: { id: linuxDoId, username: account.username },
-            amount: settled.amount,
-            input: item.input.input,
-            at: submission.now,
-          },
-        ];
-      else othersPaid = true;
-    }
     for (const userId of parts.others) told.add(userId);
     if (parts.ended) ended = true;
     // Someone else paid: their last input is theirs to read, as claims go.
-    else if (othersPaid) {
+    else if (
+      parts.settled.some(
+        ({ userId, amount }) => userId !== item.userId && amount > 0,
+      )
+    ) {
       if (!(await flush())) break;
-      settledClaims = await ledgerClaimsOf(env, activityId);
+      judging.reclaim(await ledgerClaimsOf(env, activityId));
     }
   }
   await flush();
+  if (unjoined.length > 0 && row.notices > 0)
+    await returnNotices(env, activityId, unjoined);
 
   // It ended the 红包: everyone not settled now is, as 结算中 (§2).
   const ender = written.find((judged) => judged.parts.ended);
@@ -646,6 +512,12 @@ export async function judgeBatch(
     }
   }
   if (told.size > 0) hooks.moved?.([...told]);
+  if (judging.timed && written.length > 0)
+    hooks.timed?.(judging.timed === "shown");
+  const telling = written.flatMap((judged) =>
+    judged.parts.tells ? [judged.parts.rowId] : [],
+  );
+  if (telling.length > 0) hooks.told?.(telling);
   // Each one judged has their own payout with their answer (a claim's way);
   // whoever else was settled on the way has theirs woken here.
   const payouts = written.flatMap((judged) =>

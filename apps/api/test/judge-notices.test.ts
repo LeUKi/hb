@@ -18,6 +18,7 @@ import { app } from "../src/app";
 import type { ApiBindings } from "../src/env";
 import { judgeBatch, type QueuedJudgment } from "../src/judge/batch";
 import { admitCodeClaim } from "../src/judge/claims";
+import { nextTold } from "../src/notices/judge";
 import { sweepPermits } from "../src/notices/mini";
 import { handleNoticeBatch, NOTIFY_CHUNK } from "../src/notices/outbox";
 import { sendMissedWakeNotices, sendWakeNotices } from "../src/notices/wake";
@@ -405,6 +406,159 @@ async function addPage(person: Actor, query: string) {
   );
   return ((await answer.json()) as MiniExtras).add;
 }
+
+/** One written with hooks: 参加 first, then whatever is sent, `tell` telling. */
+const HOOKS = `export function onHongbaoOpen() { return { notices: 2 }; }
+export function onUserJoin({ state }) { return state ? { refuse: "人满了" } : {}; }
+export function onUserSubmit({ input, player }) {
+  if (input === "full") return { state: "满" };
+  const [what, id] = input.split(" ");
+  const said = { id: id ? Number(id) : player.id, message: what + "！", notify: what !== "last", last: what !== "tell" };
+  return { players: [said] };
+}
+`;
+async function openHooks() {
+  await judgeSettings({ hooks_level: 3 });
+  const tests = JSON.stringify({
+    tests: [
+      { name: "参加", hook: "onUserJoin", expect: { player: { pending: 0 } } },
+    ],
+  });
+  const { body } = await check(author, HOOKS, tests);
+  expect(
+    [
+      body.check.declarationProblems ?? [],
+      body.check.testsProblem ?? body.check.loadProblem ?? [],
+      body.check.tests.map((test) => test.problem ?? []),
+    ].flat(2),
+  ).toEqual([]);
+  const saved = await createActivity(bindings, author.id, {
+    requestId: crypto.randomUUID(),
+    activity: {
+      ...coded({}, { code: HOOKS, tests }),
+      title: "三国杀",
+      ...TEN_DAYS,
+    },
+  });
+  await openActivity(bindings, saved.id, author.id, saved.version);
+  return saved.id;
+}
+const joining = { join: true, input: undefined };
+
+describe("a 红包 written with hooks (docs/judge-hooks-design.md §7)", () => {
+  it("asks for them as they join, and never for a time to come", async () => {
+    const id = await openHooks();
+    const person = await actor();
+    expect(await submit(id, person, joining)).toMatchObject({
+      status: 409,
+      body: { error: { code: "JUDGE_NOTICES" }, judgeNotices: { need: 2 } },
+    });
+    await fill(person.id, "any", 3);
+    // Turned away for not having joined: nothing is set aside for that.
+    expect(await submit(id, person, { notices: 2 })).toMatchObject({
+      body: { error: { code: "NOT_JOINED" } },
+    });
+    expect(await kept(person.id)).toEqual({ any: 3 });
+    expect((await submit(id, person, { ...joining, notices: 2 })).status).toBe(
+      200,
+    );
+    expect(await kept(person.id)).toEqual({ any: 1, [`judge:${id}`]: 2 });
+    // No timer waits, and a run may tell them something all the same.
+    expect(await nextTold(bindings, id, person.id)).toMatchObject({
+      until: expect.any(Number),
+    });
+    await sweepPermits(bindings, sweepAt());
+    expect(await kept(person.id)).toEqual({ any: 1, [`judge:${id}`]: 2 });
+    await end(id);
+    await sweepPermits(bindings, sweepAt());
+    expect(await kept(person.id)).toEqual({ any: 3 });
+  });
+
+  it("gives them back to someone onUserJoin turns away", async () => {
+    const id = await openHooks();
+    const [one, late] = [await actor(), await actor()];
+    await fill(one.id, "any", 2);
+    await fill(late.id, "any", 2);
+    await submit(id, one, { ...joining, notices: 2 });
+    await advanceAttemptCooldown(env.DB, one.id);
+    await submit(id, one, { input: "full" });
+    expect(await submit(id, late, { ...joining, notices: 2 })).toMatchObject({
+      status: 409,
+      body: { error: { code: "JOIN_REFUSED", message: "人满了" } },
+    });
+    expect(await kept(late.id)).toEqual({ any: 2 });
+    expect(await kept(one.id)).toEqual({ [`judge:${id}`]: 2 });
+  });
+
+  it("tells whom a submission says to, the newest alone, and no one after `last`", async () => {
+    const id = await openHooks();
+    const [one, two] = [await actor(), await actor()];
+    for (const person of [one, two]) {
+      await fill(person.id, "any", 2);
+      await submit(id, person, { ...joining, notices: 2 });
+    }
+    const due = () =>
+      env.DB.prepare(
+        "SELECT submission_row_id AS id FROM judge_notices_due WHERE activity_id=? ORDER BY created_at, rowid",
+      )
+        .bind(id)
+        .all<{ id: string }>();
+    const says = async (input: string) => {
+      await advanceAttemptCooldown(env.DB, one.id);
+      const { body } = await submit(id, one, { input });
+      expect(body.error).toBeUndefined();
+    };
+    await says(`tell ${two.externalId}`);
+    await vi.waitFor(async () => expect(await rowsOf(id)).toHaveLength(1));
+    const [first] = await rowsOf(id);
+    expect(first).toMatchObject({ user_id: two.id, status: "queued" });
+    expect((await due()).results).toEqual([]);
+    // One after it has something newer: that takes its place.
+    await says(`over ${two.externalId}`);
+    await vi.waitFor(async () => expect(await rowsOf(id)).toHaveLength(2));
+    expect((await rowsOf(id)).map(({ status }) => status)).toEqual([
+      "skipped",
+      "queued",
+    ]);
+    expect(await nextTold(bindings, id, two.id)).toBeNull();
+    expect(await nextTold(bindings, id, one.id)).not.toBeNull();
+    const [, last] = await rowsOf(id);
+    const [post] = await run(String(last?.id));
+    expect(post?.params.text).toContain("over！");
+    // Told so, what is left of theirs is let go of, and no one else's.
+    await sweepPermits(bindings, sweepAt());
+    expect(await kept(two.id)).toEqual({ any: 1 });
+    expect(await kept(one.id)).toEqual({ [`judge:${id}`]: 2 });
+  });
+
+  it("is made good by the cron when nobody saw to a submission's", async () => {
+    const id = await openHooks();
+    const one = await actor();
+    await fill(one.id, "any", 2);
+    await submit(id, one, { ...joining, notices: 2 });
+    await advanceAttemptCooldown(env.DB, one.id);
+    await switches(false);
+    await submit(id, one, { input: "tell" });
+    await switches(true);
+    await env.DB.prepare(
+      `INSERT OR REPLACE INTO judge_notices_due (submission_row_id,activity_id,created_at)
+       SELECT submission_row_id, activity_id, ? FROM code_judgments WHERE activity_id=? AND hook='onUserSubmit'`,
+    )
+      .bind(Date.now() - 90_000, id)
+      .run();
+    await runMaintenance(bindings, Date.now());
+    expect(await rowsOf(id)).toMatchObject([
+      { user_id: one.id, status: "queued" },
+    ]);
+    expect(
+      await env.DB.prepare(
+        "SELECT COUNT(*) AS n FROM judge_notices_due WHERE activity_id=?",
+      )
+        .bind(id)
+        .first("n"),
+    ).toBe(0);
+  });
+});
 
 describe("what a 红包 asks a newcomer to set aside", () => {
   it("turns down a submission that agrees to none or has too few, says how many beside the error, and writes nothing", async () => {

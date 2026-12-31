@@ -2937,6 +2937,15 @@ export const codeJudgePeople = sqliteTable(
      * their 分享 carries as ?p=; null for none.
      */
     link: text("link"),
+    /**
+     * 新写法 (docs/judge-hooks-design.md §7): the last run that has a 微通知
+     * for them, by its number, or the submission by its id; and whether one
+     * said it was the last they hear of (`last`), with none after it.
+     */
+    notice: text("notice"),
+    toldLast: integer("told_last", { mode: "boolean" })
+      .notNull()
+      .default(false),
   },
   (table) => [
     primaryKey({ columns: [table.activityId, table.userId] }),

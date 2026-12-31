@@ -17,7 +17,7 @@ import {
 } from "../db/schema";
 import type { ApiBindings } from "../env";
 import { judgedResult } from "../judge/ledger";
-import { judgedInSealed } from "../judge/sealed";
+import { staysIn } from "../judge/sealed";
 import type { JudgeHooks } from "../judge/session";
 import { paymentBusinessNo } from "../payments/business-no";
 import { assertMerchantFunded } from "../payments/funds-stop";
@@ -383,8 +383,9 @@ export async function admitClaim(
   try {
     checkInScope(activity, read.viewer);
   } catch (error) {
-    // Judged already in a 封票红包, they stay in (docs/judge-wake-design.md §5).
-    if (!(await judgedInSealed(env, activity, userId))) throw error;
+    // Judged already in a 封票红包 (docs/judge-wake-design.md §5) or one with
+    // hooks, they stay in.
+    if (!(await staysIn(env, activity, userId))) throw error;
   }
   checkAttempt(read.attempt, "activity", continuation);
   return { activity, ...permitted };
@@ -847,6 +848,12 @@ export async function completeClaimSubmission(
  */
 export const VIA_HEADER = "X-Hb-Via";
 export const VIA_WRITTEN_HEADER = "X-Hb-Via-Written";
+
+/**
+ * "token" on a claim sent with a 个人令牌, which a 判定器 with hooks is told
+ * (docs/judge-hooks-design.md §2).
+ */
+export const SOURCE_HEADER = "X-Hb-Source";
 
 /** At most this many shares are written in one turn of a 红包's line. */
 export const CLAIM_BATCH = 20;

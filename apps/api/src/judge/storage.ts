@@ -403,6 +403,10 @@ export type OpeningExports = {
   hooks: OpenedHooks | null;
 };
 
+/** A 红包's addresses (activity_code.network), or null without network. */
+export const networkOf = (row: Pick<JudgeRow, "network">) =>
+  row.network === null ? null : (JSON.parse(row.network) as string[]);
+
 export const hooksOf = (row: Pick<JudgeRow, "hooks">) =>
   row.hooks === null ? null : (JSON.parse(row.hooks) as OpenedHooks);
 

@@ -1559,22 +1559,32 @@ export const claimActivitySchema = z.union([
     participationMode: z.literal("direct"),
     humanToken: humanTokenSchema,
   }),
-  z.strictObject({
-    submissionId: z.uuid(),
-    participationMode: z.literal("code"),
-    input: judgeAnswerSchema,
-    /**
-     * 链接参数 (docs/liebian-design.md §1): the ?p= of the 红包 page it was
-     * sent from, for the code as submission.param.
-     */
-    link: z.string().regex(PAGE_LINK_PARAM).optional(),
-    /**
-     * 微通知 they agreed to set aside for this 红包 (docs/judge-wake-design.md
-     * §4), with their first submission; no part of what is submitted.
-     */
-    notices: z.number().int().min(1).max(JUDGE_LIMITS.notices).optional(),
-    humanToken: humanTokenSchema,
-  }),
+  z
+    .strictObject({
+      submissionId: z.uuid(),
+      participationMode: z.literal("code"),
+      input: judgeAnswerSchema.or(z.literal("")).default(""),
+      /**
+       * 参加 (docs/judge-hooks-design.md §2): taking part in a 红包 whose
+       * code exports onUserJoin, with nothing typed.
+       */
+      join: z.literal(true).optional(),
+      /**
+       * 链接参数 (docs/liebian-design.md §1): the ?p= of the 红包 page it was
+       * sent from, for the code as submission.param.
+       */
+      link: z.string().regex(PAGE_LINK_PARAM).optional(),
+      /**
+       * 微通知 they agreed to set aside for this 红包 (docs/judge-wake-design.md
+       * §4), with their first submission; no part of what is submitted.
+       */
+      notices: z.number().int().min(1).max(JUDGE_LIMITS.notices).optional(),
+      humanToken: humanTokenSchema,
+    })
+    .refine(({ input, join }) => (input === "") === (join === true), {
+      path: ["input"],
+      message: `请输入 1–${JUDGE_LIMITS.inputCharacters} 个字`,
+    }),
 ]);
 export const endActivitySchema = z.strictObject({
   version: z.number().int().positive(),

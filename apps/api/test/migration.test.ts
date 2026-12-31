@@ -27,6 +27,7 @@ async function resetLegacyDb(db: D1Database) {
   const tableOrder = [
     // 🐟额 and 加注 (0029 on): before the claims, 红包 and people they name.
     "balance_entries",
+    "balance_locks",
     "balance_adjustments",
     "balance_accounts",
     "activity_raises",

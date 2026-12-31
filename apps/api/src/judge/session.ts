@@ -46,6 +46,15 @@ export type JudgeHooks = {
   paid?: (paymentIds: string[]) => void;
   /** 到点执行 was written (docs/judge-wake-design.md §2): everyone's pages. */
   woke?: () => void;
+  /**
+   * 新写法: a judgment changed what is still to come (judge/timers.ts);
+   * `shown`: the 红包's own next run, which everyone's pages show.
+   */
+  timed?: (shown: boolean) => void;
+  /** 新写法: submissions with 微通知 to send, once they are written. */
+  told?: (submissionRowIds: string[]) => void;
+  /** 新写法: sent with a 个人令牌, not from their browser. */
+  source?: "token" | undefined;
   network?: {
     start(): NetworkSession;
     end(): void;

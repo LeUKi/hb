@@ -37,7 +37,7 @@ import { judgeUnitOf, minorFromJudge, wakeForJudge } from "../points/judge";
 import { readPlatformControls } from "../runtime/controls";
 import { inMaintenanceMode } from "../runtime/maintenance-mode";
 import { decryptString, encryptString } from "../security/crypto";
-import { networkOf, SANDBOXES, stateOf } from "./claims";
+import { SANDBOXES, stateOf } from "./claims";
 import { ledgerHongbao, ownData, pendingTotal, poolLeft } from "./ledger";
 import { declarationsFor, judgedParams } from "./params";
 import {
@@ -53,6 +53,7 @@ import {
   findJudgeRow,
   type JudgeRow,
   judgeData,
+  networkOf,
   readSeed,
 } from "./storage";
 import { usageStatement } from "./usage";

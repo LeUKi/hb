@@ -138,7 +138,8 @@ export const TIME_TO_ASK_MS = 10 * 60_000;
 /**
  * Whether a 判定器 has something for `?1` that will take one kept for `?3`
  * and has not yet: queued, the 社区 not asked, or still to be written after
- * its 到点执行 (docs/judge-wake-design.md §4). One at most: a later one takes
+ * its 到点执行 (docs/judge-wake-design.md §4) or the submission it is of
+ * (docs/judge-hooks-design.md §7). One at most: a later one takes
  * its place (wake.ts).
  */
 const SPOKEN_FOR = `(EXISTS(SELECT 1 FROM notifications n
@@ -147,13 +148,22 @@ const SPOKEN_FOR = `(EXISTS(SELECT 1 FROM notifications n
   OR EXISTS(SELECT 1 FROM judge_wakes w JOIN judge_wake_moves m ON m.activity_id=w.activity_id AND m.n=w.n
     WHERE w.activity_id=substr(?3,7) AND w.ran_at IS NOT NULL AND w.notified_at IS NULL
       AND m.user_id=?1 AND m.notify=1
-      AND NOT EXISTS(SELECT 1 FROM notifications n WHERE n.dedupe_key=?3||':'||?1||':'||m.n)))`;
+      AND NOT EXISTS(SELECT 1 FROM notifications n WHERE n.dedupe_key=?3||':'||?1||':'||m.n))
+  OR EXISTS(SELECT 1 FROM judge_notices_due d JOIN code_judgment_moves m ON m.submission_row_id=d.submission_row_id
+    WHERE d.activity_id=substr(?3,7) AND m.user_id=?1 AND m.notify=1
+      AND NOT EXISTS(SELECT 1 FROM notifications n WHERE n.dedupe_key=?3||':'||?1||':'||m.submission_row_id)))`;
 
-/** A 判定器 said it was the last this one hears of (`last`), and has not told them since. */
+/**
+ * A 判定器 said it was the last this one hears of (`last`), and has not told
+ * them since: read from its runs, or with hooks, whose submissions may say
+ * so too, from what is kept of each (code_judge_people.told_last).
+ */
 export const toldLast = (activity: string, user: string) =>
-  `EXISTS(SELECT 1 FROM judge_wake_moves l WHERE l.activity_id=${activity} AND l.user_id=${user} AND l.last=1
-    AND NOT EXISTS(SELECT 1 FROM judge_wake_moves t
-      WHERE t.activity_id=l.activity_id AND t.user_id=l.user_id AND t.n>l.n AND t.notify=1))`;
+  `(EXISTS(SELECT 1 FROM code_judge_people q WHERE q.activity_id=${activity} AND q.user_id=${user} AND q.told_last=1)
+  OR EXISTS(SELECT 1 FROM judge_wake_moves l JOIN activity_code k ON k.activity_id=l.activity_id
+    WHERE l.activity_id=${activity} AND l.user_id=${user} AND l.last=1 AND k.hooks IS NULL
+      AND NOT EXISTS(SELECT 1 FROM judge_wake_moves t
+        WHERE t.activity_id=l.activity_id AND t.user_id=l.user_id AND t.n>l.n AND t.notify=1)))`;
 
 /**
  * How many kept for `?3` are there at its next time: they last until then,
@@ -1212,7 +1222,8 @@ export async function sweepPermits(env: ApiBindings, now: number) {
     // What a 判定器 says at its times (docs/judge-wake-design.md §4): kept
     // until the last of it is written (notified_at) and out. Paused or
     // stopped, or with no time left to come, it says nothing more; nor to
-    // one settled, or told so.
+    // one settled, or told so. With hooks anything may still have it say
+    // something until the end, unless it is stopped (judge-hooks §7).
     // `+`: by each one's keys, not every queued notice for each permit.
     env.DB.prepare(
       `UPDATE mini_permits SET reserved_for='any',notice_id=NULL,updated_at=?1 WHERE id IN (
@@ -1224,12 +1235,14 @@ export async function sweepPermits(env: ApiBindings, now: number) {
               WHERE j.activity_id=a.id AND j.user_id=p.user_id AND j.settled_at IS NOT NULL)
             OR ${toldLast("a.id", "p.user_id")}
             OR EXISTS(SELECT 1 FROM activity_code c WHERE c.activity_id=a.id
-              AND (c.paused_at IS NOT NULL OR c.stopped_at IS NOT NULL
-                OR (EXISTS(SELECT 1 FROM judge_wakes w WHERE w.activity_id=a.id)
-                  AND NOT EXISTS(SELECT 1 FROM judge_wakes w
-                    WHERE w.activity_id=a.id AND w.ran_at IS NULL AND w.failure IS NULL)))))
+              AND (c.stopped_at IS NOT NULL
+                OR (c.hooks IS NULL AND (c.paused_at IS NOT NULL
+                  OR (EXISTS(SELECT 1 FROM judge_wakes w WHERE w.activity_id=a.id)
+                    AND NOT EXISTS(SELECT 1 FROM judge_wakes w
+                      WHERE w.activity_id=a.id AND w.ran_at IS NULL AND w.failure IS NULL)))))))
           AND NOT EXISTS(SELECT 1 FROM judge_wakes w
             WHERE w.activity_id=a.id AND w.ran_at IS NOT NULL AND w.notified_at IS NULL)
+          AND NOT EXISTS(SELECT 1 FROM judge_notices_due d WHERE d.activity_id=a.id)
           AND NOT EXISTS(SELECT 1 FROM notifications n
             WHERE n.dedupe_key>=p.reserved_for||':'||p.user_id||':' AND n.dedupe_key<p.reserved_for||':'||p.user_id||';'
               AND +n.status='queued')

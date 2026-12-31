@@ -5,6 +5,7 @@ import {
 } from "cloudflare:test";
 import type { ActivityInput } from "@hb/contracts";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { SOURCE_HEADER } from "../src/activities/claim-service";
 import { createActivity, getPublicActivity } from "../src/activities/service";
 import { app } from "../src/app";
 import { type JudgeRow, judgeData } from "../src/judge/storage";
@@ -34,6 +35,7 @@ const game = ({
   open = "return { state: { joined: 0 }, view: { summary: '等人' }, notices: 2, timer: hongbao.openedAt + 90000 };",
   join = "return { state: { joined: state.joined + 1 }, players: [{ id: player.id, state: { joinedAt: now }, message: '进来了', announce: '进来了' }] };",
   timer = "return {};",
+  does = [],
   more = "",
 }: {
   meta?: string;
@@ -41,6 +43,8 @@ const game = ({
   open?: string | null;
   join?: string | null;
   timer?: string | null;
+  /** onUserSubmit's answer to "do <n>", JS, one after another. */
+  does?: string[];
   /** Other exports. */
   more?: string;
 } = {}) => `export const meta = { name: "钩子", raise: true, ${meta} };
@@ -53,9 +57,9 @@ export function onUserSubmit(given) {
   if (verb === "boom") throw new Error("炸了");
   if (verb === "add") return mine({ add: Number(rest[0]), message: "加了", state: { last: input } });
   if (verb === "cash") return mine({ settle: true, message: "拿走了" });
-  if (verb === "do") return JSON.parse(rest.join(" "));
+  if (verb === "do") return [${does.map((answer) => `() => (${answer})`).join(", ")}][Number(rest[0])]();
   if (verb === "end") return { end: true };
-  return mine({ message: JSON.stringify({ now, attempts: player.attempts, pending: player.pending, own: player.state, input, param, source, unclaimed: hongbao.unclaimed, state }).slice(0, 100) });
+  return mine({ view: { summary: "收到", data: { now, player, input, param, source, unclaimed: hongbao.unclaimed, state } } });
 }
 ${timer === null ? "" : `export function onHongbaoTimer({ now, players, state, hongbao }) { ${timer} }`}
 ${more}
@@ -216,6 +220,99 @@ const opening = async (id: string) =>
     ),
   );
 
+type Answer = {
+  status: number;
+  error?: { code: string; message: string };
+  body: Record<string, unknown>;
+};
+
+async function claim(
+  id: string,
+  user: Actor,
+  body: Record<string, unknown>,
+): Promise<Answer> {
+  const submissionId = String(body.submissionId ?? crypto.randomUUID());
+  await advanceAttemptCooldown(env.DB, user.id, submissionId);
+  const response = await post(user, `/api/activities/${id}/claim`, {
+    participationMode: "code",
+    ...body,
+    submissionId,
+  });
+  const answer = (await response.json()) as Record<string, unknown>;
+  return {
+    status: response.status,
+    body: answer,
+    ...(answer.error ? { error: answer.error as Answer["error"] } : {}),
+  };
+}
+const join = (id: string, user: Actor, more: Record<string, unknown> = {}) =>
+  claim(id, user, { join: true, ...more });
+const submit = (
+  id: string,
+  user: Actor,
+  input: string,
+  more: Record<string, unknown> = {},
+) => claim(id, user, { input, ...more });
+/** What onUserSubmit was given of it, by one that says so. */
+const given = (answer: Answer) =>
+  (answer.body.view as { data: Record<string, unknown> }).data;
+const said = (answer: Answer) => ({
+  status: answer.status,
+  code: answer.error?.code,
+});
+const uid = (user: Actor) => Number(user.externalId);
+
+const people = async (id: string) =>
+  (
+    await env.DB.prepare(
+      "SELECT user_id AS userId, judged, pending_minor AS pending, settled_minor AS settled, link, notice, told_last AS toldLast FROM code_judge_people WHERE activity_id = ? ORDER BY first_at, rowid",
+    )
+      .bind(id)
+      .all()
+  ).results;
+/** What each submission is kept with, in the order they were judged. */
+const judged = async (id: string) =>
+  Promise.all(
+    (
+      await env.DB.prepare(
+        "SELECT submission_row_id AS rowId, user_id AS userId, attempt, hook, state_ciphertext AS state, ledger_ciphertext AS ledger, message FROM code_judgments WHERE activity_id = ? ORDER BY sequence",
+      )
+        .bind(id)
+        .all<{
+          rowId: string;
+          userId: string;
+          attempt: number;
+          hook: string | null;
+          state: string | null;
+          ledger: string;
+          message: string | null;
+        }>()
+    ).results.map(async ({ rowId, state, ledger, ...row }) => ({
+      ...row,
+      state:
+        state === null
+          ? undefined
+          : JSON.parse(
+              await decryptString(
+                state,
+                env,
+                `${judgeData(id, "state")}:${rowId}`,
+              ),
+            ),
+      ledger: JSON.parse(
+        await decryptString(ledger, env, `${judgeData(id, "ledger")}:${rowId}`),
+      ),
+    })),
+  );
+const stateOf = async (id: string) => {
+  const kept = (await code(id)).state_ciphertext;
+  return kept === null
+    ? null
+    : JSON.parse(
+        await decryptString(String(kept), env, judgeData(id, "state")),
+      );
+};
+
 /** Up to the whole minute a time asked for comes due at. */
 const minute = (at: number) => Math.ceil(at / MINUTE) * MINUTE;
 
@@ -314,5 +411,363 @@ describe("开放", () => {
     });
     await judgeSettings({ hooks_level: 2 });
     expect((await opens(saved)).status).toBe(200);
+  });
+});
+
+describe("参加、提交", () => {
+  it("joins once by onUserJoin, and only then takes what they type", async () => {
+    const id = await open();
+    const user = await actor();
+    expect(said(await submit(id, user, "你好"))).toEqual({
+      status: 409,
+      code: "NOT_JOINED",
+    });
+    expect(await people(id)).toEqual([]);
+    const joined = await join(id, user);
+    expect(joined).toMatchObject({
+      status: 200,
+      body: {
+        result: "judged",
+        message: "进来了",
+        moved: { added: "0.00", pending: "0.00" },
+      },
+    });
+    expect(said(await join(id, user))).toEqual({
+      status: 409,
+      code: "ALREADY_JOINED",
+    });
+    const next = await submit(id, user, "你好", { link: "abc" });
+    expect(given(next)).toEqual({
+      now: expect.any(Number),
+      player: {
+        id: uid(user),
+        username: expect.any(String),
+        name: expect.any(String),
+        avatar: null,
+        level: 2,
+        attempts: 1,
+        pending: 0,
+        state: { joinedAt: expect.any(Number) },
+      },
+      input: "你好",
+      param: "abc",
+      source: "viewer",
+      unclaimed: 100,
+      state: { joined: 1 },
+    });
+    expect(await stateOf(id)).toEqual({ joined: 1 });
+    const [first, second] = await judged(id);
+    expect(first).toEqual({
+      userId: user.id,
+      attempt: 0,
+      hook: "onUserJoin",
+      message: "进来了",
+      state: { joined: 1 },
+      ledger: {
+        add: 0,
+        settle: false,
+        shorthand: false,
+        source: "viewer",
+        player: { state: { joinedAt: expect.any(Number) } },
+        others: [],
+      },
+    });
+    expect(second).toMatchObject({
+      attempt: 1,
+      hook: "onUserSubmit",
+      state: undefined,
+    });
+    expect(await people(id)).toMatchObject([
+      { userId: user.id, judged: 2, pending: 0, notice: null, toldLast: 0 },
+    ]);
+    const { results } = await env.DB.prepare(
+      "SELECT text FROM activity_announcements WHERE activity_id = ?",
+    )
+      .bind(id)
+      .all();
+    expect(results).toEqual([{ text: "进来了" }]);
+  });
+
+  it("answers the same 参加 sent again, and never takes it for a submission", async () => {
+    const id = await open();
+    const user = await actor();
+    const submissionId = crypto.randomUUID();
+    const first = await join(id, user, { submissionId });
+    const again = await join(id, user, { submissionId });
+    const { attemptCooldown: _, ...body } = first.body;
+    expect(again).toMatchObject({ status: 200, body });
+    expect(
+      said(await submit(id, user, "你好", { submissionId })),
+    ).toMatchObject({ status: 409 });
+    expect(await judged(id)).toHaveLength(1);
+    // Neither, or both, is no request at all.
+    for (const wrong of [{}, { join: true, input: "你好" }, { input: "" }])
+      expect((await claim(id, user, wrong)).status).toBe(400);
+  });
+
+  it("needs no 参加 where the code has none", async () => {
+    const id = await open({ open: "return { state: '共享' };", join: null });
+    expect(given(await submit(id, await actor(), "x"))).toMatchObject({
+      player: { attempts: 0, pending: 0, state: null },
+      input: "x",
+      param: null,
+      state: "共享",
+    });
+    // Sent with a 个人令牌, it says so (routes.ts), and nothing else can.
+    const user = await actor();
+    await advanceAttemptCooldown(env.DB, user.id);
+    const sent = await object(id).fetch(
+      `https://activity.internal/internal/activities/${id}/claim`,
+      {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          [SOURCE_HEADER]: "token",
+        },
+        body: JSON.stringify({
+          userId: user.id,
+          participationMode: "code",
+          submissionId: crypto.randomUUID(),
+          input: "x",
+        }),
+      },
+    );
+    expect(
+      ((await sent.json()) as { view: { data: unknown } }).view.data,
+    ).toMatchObject({ source: "token" });
+    // Nothing to join here, so nothing is asked of them first.
+    expect(said(await join(id, await actor()))).toEqual({
+      status: 409,
+      code: "JOIN_UNUSED",
+    });
+    expect((await judged(id)).map(({ ledger }) => ledger.source)).toEqual([
+      "viewer",
+      "token",
+    ]);
+  });
+
+  it("keeps whom onUserJoin refuses out of it: no one joined, nothing failed", async () => {
+    const id = await open({
+      join: "return state.joined >= 1 ? { refuse: '人满了' } : { state: { joined: state.joined + 1 } };",
+    });
+    await join(id, await actor());
+    const late = await actor();
+    const refused = await join(id, late);
+    expect(refused.status).toBe(409);
+    expect(refused.error).toEqual({ code: "JOIN_REFUSED", message: "人满了" });
+    expect(await people(id)).toHaveLength(1);
+    expect(await judged(id)).toHaveLength(1);
+    expect(await code(id)).toMatchObject({ failures_in_row: 0 });
+    const { results } = await env.DB.prepare(
+      "SELECT 1 FROM redemption_submissions WHERE activity_id = ? AND user_id = ?",
+    )
+      .bind(id, late.id)
+      .all();
+    expect(results).toEqual([]);
+    // It took their turn all the same: 2 seconds before the next.
+    const soon = await post(late, `/api/activities/${id}/claim`, {
+      participationMode: "code",
+      join: true,
+      submissionId: crypto.randomUUID(),
+    });
+    expect(soon.status).toBe(429);
+  });
+
+  it("moves, settles and ends as judge() does, in units of the code's", async () => {
+    const [one, two] = [await actor(), await actor()];
+    const id = await open({
+      does: [
+        `{ players: [
+          { id: ${uid(one)}, add: -10, view: { summary: "少了" }, param: "p1" },
+          { id: ${uid(two)}, add: 25, state: 1, message: "给你" },
+        ] }`,
+      ],
+    });
+    await join(id, one);
+    await join(id, two);
+    expect((await submit(id, one, "add 30")).body).toMatchObject({
+      moved: { added: "0.30", pending: "0.30" },
+    });
+    const passed = await submit(id, one, "do 0");
+    expect(passed.body).toMatchObject({
+      moved: { added: "-0.10", pending: "0.20" },
+      view: { summary: "少了" },
+      link: "p1",
+    });
+    expect(await people(id)).toMatchObject([
+      { pending: 20, link: "p1" },
+      { pending: 25 },
+    ]);
+    expect((await judged(id)).at(-1)?.ledger).toEqual({
+      add: -10,
+      settle: false,
+      shorthand: false,
+      source: "viewer",
+      player: { view: { summary: "少了" }, link: "p1" },
+      others: [
+        { id: uid(two), add: 25, settle: false, state: 1, message: "给你" },
+      ],
+    });
+    expect((await submit(id, two, "cash")).body).toMatchObject({
+      settled: { claim: { amount: "0.25" } },
+    });
+    // Theirs already: answered with it, and nothing is judged.
+    const before = (await judged(id)).length;
+    expect((await submit(id, two, "再来")).status).toBe(200);
+    expect(await judged(id)).toHaveLength(before);
+    expect((await submit(id, one, "end")).body).toMatchObject({
+      settled: { claim: { amount: "0.20" } },
+    });
+    expect(await activityRow(id)).toMatchObject({ endReason: "judge" });
+    expect(await timers(id)).toEqual([]);
+  });
+
+  it("keeps the times and reminders a submission sets, and runs none of someone settled", async () => {
+    const [one, two] = [await actor(), await actor()];
+    const at = Date.now() + 10 * MINUTE;
+    const id = await open({
+      more: "export function onUserTimer() { return {}; }",
+      open: null,
+      join: "return {};",
+      does: [
+        `{ timer: ${at}, players: [
+          {
+            id: ${uid(one)},
+            timers: { hatch: ${at + 1}, feed: ${at + MINUTE} },
+            reminders: [{ key: "r1", at: ${at + 2 * MINUTE}, title: "开打", message: "来" }],
+          },
+          { id: ${uid(two)}, timers: { hatch: ${at} } },
+        ] }`,
+        `{ timer: null, players: [{
+          id: ${uid(one)},
+          timers: { hatch: null },
+          reminders: [
+            { key: "r1", at: ${at + 3 * MINUTE}, title: "改了", message: "来" },
+            { key: "r2", at: ${at + 3 * MINUTE}, title: "新的", message: "来" },
+          ],
+        }] }`,
+      ],
+    });
+    await join(id, one);
+    await join(id, two);
+    expect((await submit(id, one, "do 0")).error).toBeUndefined();
+    const own = (key: string, dueAt: number, user = one) => ({
+      userId: user.id,
+      kind: "user",
+      key,
+      dueAt,
+      enabled: 1,
+    });
+    const rows = await timers(id);
+    expect(rows).toHaveLength(5);
+    expect(rows).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ kind: "hongbao", dueAt: minute(at) }),
+        expect.objectContaining(own("hatch", minute(at + 1))),
+        expect.objectContaining(own("feed", minute(at + MINUTE))),
+        expect.objectContaining(own("hatch", minute(at), two)),
+        expect.objectContaining({
+          userId: one.id,
+          kind: "reminder",
+          key: "r1",
+          title: "开打",
+          message: "来",
+          enabled: 0,
+        }),
+      ]),
+    );
+    // One turned on stays on, whatever is written over it.
+    await env.DB.prepare(
+      "UPDATE judge_timers SET enabled = 1 WHERE activity_id = ? AND key = 'r1'",
+    )
+      .bind(id)
+      .run();
+    await submit(id, one, "do 1");
+    expect(
+      (await timers(id))
+        .filter((row) => row.userId !== two.id)
+        .map((row) => [row.kind, row.key, row.title, row.enabled]),
+    ).toEqual([
+      ["reminder", "r1", "改了", 1],
+      ["reminder", "r2", "新的", 0],
+      ["user", "feed", null, 1],
+    ]);
+    await submit(id, one, "cash");
+    expect(await timers(id)).toMatchObject([own("hatch", minute(at), two)]);
+  });
+
+  it("counts what its answer may not say as a failure, and pauses after five", async () => {
+    const user = await actor();
+    const id = await open({
+      does: [
+        "{ players: [{ id: 424242424, add: 1 }] }",
+        "{ players: [{ id: player.id, timers: { a: now + 60000 } }] }",
+        "{ ok: true, amount: 5 }",
+        "{ players: [{ id: player.id, add: 1e300 }] }",
+      ],
+    });
+    await join(id, user);
+    for (const nth of [0, 1, 2, 3])
+      expect(said(await submit(id, user, `do ${nth}`))).toEqual({
+        status: 503,
+        code: "JUDGE_FAILED",
+      });
+    const { results } = await env.DB.prepare(
+      "SELECT kind, detail FROM code_failures WHERE activity_id = ? ORDER BY rowid",
+    )
+      .bind(id)
+      .all<{ kind: string; detail: string }>();
+    expect(results.map(({ kind }) => kind)).toEqual(Array(4).fill("invalid"));
+    expect(results[0]?.detail).toContain("424242424");
+    expect(results[1]?.detail).toContain("onUserTimer");
+    expect(said(await submit(id, user, "boom"))).toEqual({
+      status: 503,
+      code: "JUDGE_FAILED",
+    });
+    expect(said(await submit(id, user, "你好"))).toEqual({
+      status: 409,
+      code: "CODE_PAUSED",
+    });
+    expect(said(await join(id, await actor()))).toEqual({
+      status: 409,
+      code: "CODE_PAUSED",
+    });
+  });
+
+  it("judges several at once one after another, each on what the last left", async () => {
+    const id = await open();
+    const users = await Promise.all(Array.from({ length: 6 }, () => actor()));
+    const joins = await Promise.all(users.map((user) => join(id, user)));
+    expect(joins.map(({ status }) => status)).toEqual(Array(6).fill(200));
+    expect(await stateOf(id)).toEqual({ joined: 6 });
+    const adds = await Promise.all(
+      users.map((user) => submit(id, user, "add 20")),
+    );
+    expect(adds.map(({ body }) => body.result)).toEqual([
+      ...Array(5).fill("judged"),
+      "ended",
+    ]);
+    expect(await activityRow(id)).toMatchObject({ endReason: "exhausted" });
+  });
+
+  it("lets one put on the 黑名单 after they joined go on, and no one new", async () => {
+    const id = await open();
+    const [user, other] = [await actor(), await actor()];
+    await join(id, user);
+    await env.DB.prepare(
+      "UPDATE activities SET config = json_set(config, '$.blocked', json(?)) WHERE id = ?",
+    )
+      .bind(
+        JSON.stringify(
+          [user, other].map((each) => ({
+            linuxDoId: each.externalId,
+            username: `u${uid(each)}`,
+          })),
+        ),
+        id,
+      )
+      .run();
+    expect((await submit(id, user, "add 5")).status).toBe(200);
+    expect(said(await join(id, other))).toMatchObject({ status: 403 });
   });
 });
