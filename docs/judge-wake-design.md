@@ -4,6 +4,8 @@
 
 回合制的玩法（第一个是少数决）要做到三件事：到了时间自己揭晓、用私信叫大家回来、揭晓前连红包作者也看不到别人选了什么。再加上参数表单里能填时间、网页能画出所有参与者的头像。**第五版协议不变，都是只加不改**，已经写好的判定器照旧。
 
+2026-12-31 起判定器多一种写法，每个人能有自己的定时，见[事件处理函数](judge-hooks-design.md)。这份写的是 `judge`、`wake` 那种写法，它们一直能用。
+
 相关文档：[判定器协议的补充](judge-protocol-additions.md)第 4 节（这份取代它）、[多人和待结算](multi-prize-design.md)、[公开数据和 SDK](judge-page-design.md)、[通知](notification-design.md)第 3.1 节、[判定记录](judge-records-design.md)、[加注](raise-design.md)。
 
 用户已经定的：微通知条数不够就**不能参加**（没有“直接参加”）；判定器的通知**绝不走邮件**；先不做轮流行动（`judge()` 里还不能写 `wakeAt`、`notify`）。
