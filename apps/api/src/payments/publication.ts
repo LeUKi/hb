@@ -83,6 +83,8 @@ export const publicationMessages = {
     "这一版判定器已经撤回了，换一个版本才能开放，草稿已保存。",
   JUDGE_HOOKS_CLOSED:
     "这个判定器用的新写法还没有开放给大家，换一个判定器才能开放，草稿已保存。",
+  JUDGE_BACKEND_STOPPED:
+    "这个判定器要用到的网站已经被停用，换一个判定器才能开放，草稿已保存。",
   JUDGE_SEALED_PAGE:
     "这个判定器会让大家的提交在结束前保密，附带网页只能用它自带的，重新选一次判定器就好，草稿已保存。",
   JUDGE_SEALED_INVALID:

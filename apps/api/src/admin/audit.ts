@@ -1,5 +1,6 @@
 import {
   ADMIN_AUDIT_KIND_LABELS,
+  ADMIN_BACKEND_MOVES,
   ADMIN_BALANCE_MOVES,
   ADMIN_JUDGE_MOVES,
   ADMIN_ROADMAP_MOVES,
@@ -237,6 +238,7 @@ type Source = {
     | "before"
     | "after"
     | "activity"
+    | "backend"
     | "tipCard"
     | "balance"
     | "token"
@@ -465,6 +467,31 @@ const SOURCES: Source[] = [
     values: (row) => ({
       ...nothing,
       activity: { id: String(row.id), title: String(row.title) },
+    }),
+  },
+  // 停用后端 (docs/judge-hooks-design.md §3): the 站长's, not an author's for
+  // their own 判定器. One row has every move there is of it.
+  {
+    type: "backend_stop",
+    columns: "c.origin,c.action,c.reason",
+    table: `(SELECT id,stopped_by_user_id AS actor_user_id,stopped_at AS created_at,${NO_VERSIONS},origin,reason,
+        CASE WHEN hongbao_stopped_at=stopped_at THEN 'stop_with_hongbao' ELSE 'stop' END AS action
+      FROM judge_backend_stops WHERE judge_id=''
+      UNION ALL SELECT id||'_hongbao',hongbao_stopped_by_user_id,hongbao_stopped_at,${NO_VERSIONS},origin,reason,'stop_hongbao'
+      FROM judge_backend_stops WHERE hongbao_stopped_at IS NOT NULL AND hongbao_stopped_at>stopped_at
+      UNION ALL SELECT id||'_lift',lifted_by_user_id,lifted_at,${NO_VERSIONS},origin,NULL,'lift'
+      FROM judge_backend_stops WHERE judge_id='' AND lifted_at IS NOT NULL)`,
+    search: (q) =>
+      wordSearch(q, ["c.origin", "c.reason"], "c.id", ADMIN_BACKEND_MOVES),
+    values: (row) => ({
+      ...nothing,
+      backend: {
+        origin: String(row.origin),
+        action: String(row.action) as NonNullable<
+          AdminAuditEntry["backend"]
+        >["action"],
+        reason: text(row.reason),
+      },
     }),
   },
   // 判定器广场's 撤下, 恢复 and 精选 (judge-square §15.4).

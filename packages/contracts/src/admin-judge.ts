@@ -74,3 +74,29 @@ export type AdminJudgeUsage = {
     judgments: number;
   }[];
 };
+
+/** 网站管理 · 判定器's 后端 (docs/judge-hooks-design.md §3). */
+export type AdminJudgeBackends = {
+  readAt: number;
+  /** Sites 还在进行的红包 use, those of the most 红包 first, up to 100. */
+  inUse: {
+    origin: string;
+    /** It pushes 事件 to some of them. */
+    pushes: boolean;
+    hongbao: number;
+    /** The 判定器 they are of, up to 3, and how many in all. */
+    judges: { id: string; name: string }[];
+    judgeCount: number;
+  }[];
+  /** 停用了的, the newest first. */
+  stopped: {
+    id: string;
+    origin: string;
+    reason: string | null;
+    stoppedAt: number;
+    /** When the 红包 that use it were stopped too; null: they go on. */
+    hongbaoStoppedAt: number | null;
+    /** 还在进行的红包 that use it. */
+    hongbao: number;
+  }[];
+};

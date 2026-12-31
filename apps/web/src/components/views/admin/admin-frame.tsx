@@ -99,7 +99,7 @@ const tabs: Tab[] = [
   {
     to: "/admin/judge",
     label: "判定器",
-    description: "代码判定红包的用量、判定器广场和设置。",
+    description: "代码判定红包的用量、判定器广场、后端和设置。",
     refreshable: true,
   },
   {

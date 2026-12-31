@@ -132,7 +132,11 @@ CREATE TABLE `judge_backend_stops` (
 --> statement-breakpoint
 CREATE UNIQUE INDEX `judge_backend_stops_active_unique` ON `judge_backend_stops` (`origin`,`judge_id`) WHERE "judge_backend_stops"."lifted_at" IS NULL;
 --> statement-breakpoint
-CREATE INDEX `judge_backend_stops_time_idx` ON `judge_backend_stops` (`stopped_at`);
+CREATE INDEX `judge_backend_stops_admin_idx` ON `judge_backend_stops` (`stopped_at`) WHERE "judge_backend_stops"."judge_id" = '';
+--> statement-breakpoint
+CREATE INDEX `judge_backend_stops_hongbao_idx` ON `judge_backend_stops` (`hongbao_stopped_at`) WHERE "judge_backend_stops"."hongbao_stopped_at" IS NOT NULL;
+--> statement-breakpoint
+CREATE INDEX `judge_backend_stops_lifted_idx` ON `judge_backend_stops` (`lifted_at`) WHERE "judge_backend_stops"."judge_id" = '' AND "judge_backend_stops"."lifted_at" IS NOT NULL;
 --> statement-breakpoint
 ALTER TABLE `code_failures` ADD `hook` text;
 --> statement-breakpoint

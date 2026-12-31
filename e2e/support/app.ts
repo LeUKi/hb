@@ -229,3 +229,9 @@ export async function setInArial(page: Page) {
   });
   await page.evaluate(() => document.fonts.ready);
 }
+
+/** With SHOT=<folder>: what the page looks like here, for a look at it. */
+export async function shot(page: Page, name: string) {
+  if (process.env.SHOT)
+    await page.screenshot({ path: `${process.env.SHOT}/${name}.png` });
+}

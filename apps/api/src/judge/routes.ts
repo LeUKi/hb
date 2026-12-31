@@ -4,6 +4,8 @@
 // (redesign/07 §10).
 import {
   ACTIVITY_LIMITS,
+  adminJudgeBackendStopSchema,
+  judgeBackendStopSchema,
   judgeCheckInputSchema,
   judgeFeatureChangeSchema,
   judgeFeatureSchema,
@@ -38,6 +40,16 @@ import { listJudgeActivities } from "../discovery/service";
 import type { ApiContext } from "../env";
 import { activityObject } from "../runtime/objects";
 import { listAnnouncements } from "./announcements";
+import {
+  adminBackends,
+  judgeBackends,
+  liftBackend,
+  liftOwnBackend,
+  stopBackend,
+  stopBackendHongbao,
+  stopLeftHongbao,
+  stopOwnBackend,
+} from "./backend-admin";
 import { listChallengers, readChallengerCursor } from "./challengers";
 import {
   changeFeature,
@@ -261,6 +273,31 @@ export const judgeRoutes = new Hono<ApiContext>()
       judge: await getMyJudge(c.env, session.user.id, c.req.param("id")),
     });
   })
+  // 后端 (docs/judge-hooks-design.md §3): the sites it uses; its author
+  // stops one for it, whoever's 红包 it is in.
+  .get("/me/judges/:id/backends", async (c) => {
+    const session = await requireActor(c);
+    return c.json({
+      items: await judgeBackends(c.env, session.user.id, c.req.param("id")),
+    });
+  })
+  .post(
+    "/me/judges/:id/backends/:move{stop|lift}",
+    validator("json", parsedWith(judgeBackendStopSchema)),
+    async (c) => {
+      const session = await requireActorMutation(c);
+      const change =
+        c.req.param("move") === "stop" ? stopOwnBackend : liftOwnBackend;
+      return c.json({
+        items: await change(
+          c.env,
+          session.user.id,
+          c.req.param("id"),
+          c.req.valid("json").origin,
+        ),
+      });
+    },
+  )
   // One version's code and tests: 查看代码, or picking it for a draft.
   .get("/me/judges/:id/versions/:n", async (c) => {
     const session = await requireActor(c);
@@ -664,6 +701,33 @@ export const judgeRoutes = new Hono<ApiContext>()
       });
     },
   )
+  // 后端 (docs/judge-hooks-design.md §3): the sites 判定器 use, and 停用.
+  .get("/admin/judge/backends", async (c) => {
+    await requireAdmin(c);
+    return c.json(await adminBackends(c.env));
+  })
+  .post(
+    "/admin/judge/backends",
+    validator("json", parsedWith(adminJudgeBackendStopSchema)),
+    async (c) => {
+      const session = await requireAdminMutation(c);
+      const stop = c.req.valid("json");
+      await stopBackend(c.env, session.user.id, stop);
+      if (stop.hongbao) c.executionCtx.waitUntil(stopLeftHongbao(c.env));
+      return c.json(await adminBackends(c.env));
+    },
+  )
+  .post("/admin/judge/backends/:id/stop-hongbao", async (c) => {
+    const session = await requireAdminMutation(c);
+    await stopBackendHongbao(c.env, session.user.id, c.req.param("id"));
+    c.executionCtx.waitUntil(stopLeftHongbao(c.env));
+    return c.json(await adminBackends(c.env));
+  })
+  .post("/admin/judge/backends/:id/lift", async (c) => {
+    const session = await requireAdminMutation(c);
+    await liftBackend(c.env, session.user.id, { id: c.req.param("id") });
+    return c.json(await adminBackends(c.env));
+  })
   .get("/admin/judge/usage", async (c) => {
     await requireAdmin(c);
     return c.json(

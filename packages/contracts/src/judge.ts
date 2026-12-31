@@ -1200,6 +1200,66 @@ export const judgeTakeDownSchema = z.strictObject({
 });
 export type JudgeTakeDownInput = z.infer<typeof judgeTakeDownSchema>;
 
+/**
+ * 停用后端 (docs/judge-hooks-design.md §3): a site a 判定器 listens to or
+ * asks, by its address alone ("https://game.example.com").
+ */
+const backendOriginSchema = z
+  .string()
+  .trim()
+  .max(300)
+  .transform((value, context) => {
+    let url: URL | null = null;
+    try {
+      url = new URL(value);
+    } catch {}
+    if (
+      url?.protocol === "https:" &&
+      url.port === "" &&
+      url.username === "" &&
+      url.password === ""
+    )
+      return url.origin;
+    context.addIssue({
+      code: "custom",
+      message: "要写 https:// 开头的网址，比如 https://game.example.com",
+    });
+    return z.NEVER;
+  });
+
+export const JUDGE_BACKEND_REASON = 100;
+
+/** By the 判定器's author, for their own only. */
+export const judgeBackendStopSchema = z.strictObject({
+  origin: backendOriginSchema,
+});
+
+/** By the 站长, for every 判定器; `hongbao`: the 红包 that use it too. */
+export const adminJudgeBackendStopSchema = z.strictObject({
+  origin: backendOriginSchema,
+  reason: z
+    .string()
+    .trim()
+    .refine((value) => value !== "", "请写原因")
+    .refine(
+      (value) => characters(value) <= JUDGE_BACKEND_REASON,
+      `原因最多 ${JUDGE_BACKEND_REASON} 个字`,
+    ),
+  hongbao: z.boolean(),
+});
+export type AdminJudgeBackendStop = z.infer<typeof adminJudgeBackendStopSchema>;
+
+/** A site a 判定器 of one's own uses, as its author sees and stops it. */
+export type JudgeBackend = {
+  origin: string;
+  /** It pushes 事件 to them (`backend`), not only answers (`network`). */
+  pushes: boolean;
+  /** 还在进行的红包 of this 判定器 that use it. */
+  hongbao: number;
+  /** 停用: by the 站长 (with why), or by its author, who may lift it. */
+  stopped: { by: "site" | "author"; at: string; reason: string | null } | null;
+};
+
 /** 选入精选 (§9, §23): which 判定器; pinned at version `n`, else on its newest. */
 export const judgeFeatureSchema = z.strictObject({
   judgeId: z.uuid(),

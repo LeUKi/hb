@@ -202,6 +202,8 @@ export type LdcOpeningBlockedReason =
    * sender may open one.
    */
   | "JUDGE_HOOKS_CLOSED"
+  /** 停用后端 (docs/judge-hooks-design.md §3): a site it uses is stopped. */
+  | "JUDGE_BACKEND_STOPPED"
   /** 封票 (docs/judge-wake-design.md §5): its 附带网页 is not its 判定器's. */
   | "JUDGE_SEALED_PAGE"
   /** 封票: its version goes online, or has its sender fill the page in. */

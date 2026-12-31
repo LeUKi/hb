@@ -3,6 +3,7 @@ import { sweepActivityLifecycle } from "./activities/lifecycle";
 import { checkLedgerWhenDue } from "./balance/admin-ledger";
 import { settleEndedWithdrawals } from "./balance/withdrawal-settlement";
 import type { ApiBindings } from "./env";
+import { stopLeftHongbao } from "./judge/backend-admin";
 import { pruneEvents } from "./judge/events";
 import { migrateJudgesOf } from "./judge/judges";
 import { sweepKeys } from "./judge/keys";
@@ -97,6 +98,8 @@ export async function runMaintenance(env: ApiBindings, scheduledAt: number) {
     { name: "judge_usage", run: () => pruneJudgeUsage(env, scheduledAt) },
     // 红包 sent before 判定器, moved over a few at a time (judge-square §14.3).
     { name: "judge_migration", run: () => migrateJudgesOf(env) },
+    // 红包 to be stopped with a 后端 the 站长 stopped (backend-admin.ts).
+    { name: "judge_backends", run: () => stopLeftHongbao(env) },
     // 后端推送事件's results are kept 7 days after the 红包 (events.ts).
     { name: "judge_events", run: () => pruneEvents(env, scheduledAt) },
     // 判定器广场's numbers (judge-square §15.2), at most a run behind.

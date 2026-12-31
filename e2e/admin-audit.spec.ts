@@ -122,6 +122,13 @@ const entries = () => [
     id: activityId,
     activity: { id: activityId, title: "猜灯谜" },
   }),
+  entry("backend_stop", 0, {
+    backend: {
+      origin: "https://game.example.com",
+      action: "stop_with_hongbao",
+      reason: "乱改结果",
+    },
+  }),
   entry("tip_stop", 1, {
     tipCard: {
       code: "ABC",
@@ -256,6 +263,10 @@ test.describe("网站管理 · 操作记录", () => {
     for (const [text, href] of [
       ["停用代码判定红包「猜灯谜」", `/admin/activities?id=${activityId}`],
       ["停用红包「猜灯谜」的附带网页", `/admin/activities?id=${activityId}`],
+      [
+        "停用后端和用到它的红包：https://game.example.com",
+        "/admin/judge?part=backends",
+      ],
       ["冒充别人收款", "/admin/users?id=owner-1"],
       ["撤下判定器「猜数字」", `/judges/${judgeId}`],
       ["判定器「猜数字」在精选里移到第 2 位", `/judges/${judgeId}`],

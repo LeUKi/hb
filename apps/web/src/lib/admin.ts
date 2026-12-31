@@ -3,6 +3,8 @@ import {
   type AdminActivityListItem,
   type AdminAuditEntry,
   type AdminCursorList,
+  type AdminJudgeBackendStop,
+  type AdminJudgeBackends,
   type AdminJudgeCuration,
   type AdminJudgeUsage,
   type AdminOverview,
@@ -589,5 +591,69 @@ export function useJudgeCurationWrites() {
         queryClient.invalidateQueries({ queryKey: ["judge-square"] }),
       ]);
     },
+  });
+}
+
+/** 判定器's 后端 (docs/judge-hooks-design.md §3): in use, and stopped. */
+export function useAdminJudgeBackends() {
+  const identity = useAdminIdentity();
+  return useQuery({
+    queryKey: adminKey(identity, "judge", "backends"),
+    queryFn: ({ signal }) =>
+      readAdmin<AdminJudgeBackends>("judge/backends", {}, signal),
+    retry: false,
+  });
+}
+
+export type JudgeBackendAction =
+  | { kind: "stop"; stop: AdminJudgeBackendStop }
+  /** The 红包 that use one stopped without them. */
+  | { kind: "stopHongbao"; id: string }
+  | { kind: "lift"; id: string };
+
+/**
+ * 停用, 停用红包 and 恢复: each answers the lists as they now are. The 红包
+ * stop one after another behind it, so 红包 and 概览 are read again too.
+ */
+export function useAdminJudgeBackendWrites() {
+  const identity = useAdminIdentity();
+  const { csrfToken } = useIdentity();
+  const queryClient = useQueryClient();
+  const queryKey = adminKey(identity, "judge", "backends");
+  return useMutation({
+    mutationFn: async (action: JudgeBackendAction) => {
+      const path =
+        action.kind === "stop"
+          ? "judge/backends"
+          : `judge/backends/${encodeURIComponent(action.id)}/${action.kind === "lift" ? "lift" : "stop-hongbao"}`;
+      return readResponse<AdminJudgeBackends>(
+        await fetch(`/api/admin/${path}`, {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            "X-CSRF-Token": csrfToken ?? "",
+          },
+          ...(action.kind === "stop"
+            ? { body: JSON.stringify(action.stop) }
+            : {}),
+          cache: "no-store",
+        }),
+      );
+    },
+    onSuccess: async (answer) => {
+      for (const rest of [
+        ["audit"],
+        ["activities"],
+        ["overview"],
+        ["judge", "usage"],
+      ])
+        void queryClient.invalidateQueries({
+          queryKey: adminKey(identity, ...rest),
+        });
+      await queryClient.cancelQueries({ queryKey });
+      queryClient.setQueryData(queryKey, answer);
+    },
+    // Changed by someone else meanwhile: what it now is.
+    onError: () => void queryClient.invalidateQueries({ queryKey }),
   });
 }

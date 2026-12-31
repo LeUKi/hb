@@ -28,6 +28,7 @@ import { Segmented } from "../../ui/segmented";
 import { radius, Squircle } from "../../ui/squircle";
 import { type ChipTone, StatusChip } from "../../ui/status-chip";
 import { AdminFrame, DetailPart } from "./admin-frame";
+import { JudgeBackends } from "./admin-judge-backends";
 import { JudgeCuration } from "./admin-judge-curation";
 import {
   RecentChanges,
@@ -42,9 +43,10 @@ import {
 } from "./admin-settings-form";
 
 // 网站管理 · 判定器 (redesign/07 §10, docs/programmable-hongbao-design.md
-// §5, §7), in three parts by the address (`?part=`): 用量, which has the
+// §5, §7), in four parts by the address (`?part=`): 用量, which has the
 // 红包 stopped on errors first, what the Dynamic Workers cost and who uses
 // them; 判定器广场, its 精选 and 已撤下 (docs/judge-square-design.md §15.4);
+// 后端, the sites in use and 停用 (docs/judge-hooks-design.md §3);
 // and 设置, whose draft stays while the others are looked at.
 
 /** "10月25日", from a UTC day ("2026-10-25"). */
@@ -509,7 +511,7 @@ function JudgeSettingsSection({ data }: { data: JudgeSettingsResponse }) {
   );
 }
 
-const PARTS = ["usage", "square", "settings"] as const;
+const PARTS = ["usage", "square", "backends", "settings"] as const;
 type Part = (typeof PARTS)[number];
 const partOf = (value: string | undefined): Part =>
   PARTS.find((part) => part === value) ?? "usage";
@@ -589,6 +591,7 @@ export function AdminJudge({ search }: { search: AdminSearch }) {
             options={[
               { value: "usage", label: "用量" },
               { value: "square", label: "判定器广场" },
+              { value: "backends", label: "后端" },
               {
                 value: "settings",
                 label: unsaved ? "设置（没保存）" : "设置",
@@ -610,12 +613,12 @@ export function AdminJudge({ search }: { search: AdminSearch }) {
             </Callout>
           )}
           {part !== "settings" && (
-            <Swap id={part} place={part === "usage" ? 0 : 1}>
+            <Swap id={part} place={PARTS.indexOf(part)}>
               {part === "usage" ? (
                 <UsagePart />
               ) : (
                 <div className="grid gap-6 @wide/window:gap-8">
-                  <JudgeCuration />
+                  {part === "square" ? <JudgeCuration /> : <JudgeBackends />}
                 </div>
               )}
             </Swap>

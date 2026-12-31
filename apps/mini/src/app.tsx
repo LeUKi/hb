@@ -960,6 +960,8 @@ function Page({
     openNote: () => setNoteOpen(true),
     mine,
     standing: null,
+    // 代码判定 is played on the site (lib/judge-entry.ts).
+    entry: null,
     phase: seal.phase,
     fresh,
     reveal,

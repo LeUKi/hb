@@ -2,6 +2,7 @@ import type {
   CodeFailureList,
   DiscoveryList,
   JudgeAnnouncementList,
+  JudgeBackend,
   JudgeChallengerList,
   JudgeCheck,
   JudgeCheckInput,
@@ -348,6 +349,62 @@ export function useSetJudgeListing(userId: string, judgeId: string) {
       });
       void queryClient.invalidateQueries({ queryKey: judgeSquareKey });
     },
+  });
+}
+
+const judgeBackendsKey = (userId: string, judgeId: string) =>
+  [...myJudgeKey(userId, judgeId), "backends"] as const;
+
+/** 后端 (docs/judge-hooks-design.md §3): the sites one of mine uses. */
+export function useJudgeBackends(userId: string, judgeId: string) {
+  return useQuery({
+    queryKey: judgeBackendsKey(userId, judgeId),
+    queryFn: async ({ signal }) =>
+      (
+        await readResponse<{ items: JudgeBackend[] }>(
+          await api.api.me.judges[":id"].backends.$get(
+            { param: { id: judgeId } },
+            { init: { signal, cache: "no-store" } },
+          ),
+        )
+      ).items,
+  });
+}
+
+/** 停用 and 恢复 of one, for this 判定器 alone. */
+export function useSetJudgeBackend(userId: string, judgeId: string) {
+  const queryClient = useQueryClient();
+  const { csrfToken } = useIdentity();
+  const queryKey = judgeBackendsKey(userId, judgeId);
+  return useMutation({
+    mutationFn: async ({
+      move,
+      origin,
+    }: {
+      move: "stop" | "lift";
+      origin: string;
+    }) =>
+      (
+        await readResponse<{ items: JudgeBackend[] }>(
+          await fetch(
+            `/api/me/judges/${encodeURIComponent(judgeId)}/backends/${move}`,
+            {
+              method: "POST",
+              headers: {
+                "Content-Type": "application/json",
+                "X-CSRF-Token": csrfToken ?? "",
+              },
+              body: JSON.stringify({ origin }),
+              cache: "no-store",
+            },
+          ),
+        )
+      ).items,
+    onSuccess: async (items) => {
+      await queryClient.cancelQueries({ queryKey });
+      queryClient.setQueryData(queryKey, items);
+    },
+    onError: () => void queryClient.invalidateQueries({ queryKey }),
   });
 }
 

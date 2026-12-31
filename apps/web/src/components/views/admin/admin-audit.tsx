@@ -144,6 +144,8 @@ function placeOf(entry: AdminAuditEntry): {
       return entry.activity
         ? { to: "/admin/activities", search: { id: entry.activity.id } }
         : null;
+    case "backend_stop":
+      return { to: "/admin/judge", search: { part: "backends" } };
     case "tip_stop":
       return entry.tipCard
         ? { to: "/admin/users", search: { id: entry.tipCard.ownerId } }

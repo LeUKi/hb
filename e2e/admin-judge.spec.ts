@@ -3,6 +3,7 @@ import {
   type AdminActivityDetail,
   type AdminActivityListItem,
   type AdminCursorList,
+  type AdminJudgeBackends,
   type AdminJudgeCuration,
   type AdminJudgeFeature,
   type AdminJudgeUsage,
@@ -17,6 +18,7 @@ import {
   type MockUser,
   mockSession,
   openApp,
+  shot,
   shown,
   viewer,
 } from "./support/app";
@@ -325,7 +327,7 @@ test.describe("网站管理 · 判定器", () => {
     ]);
     await expect(page).toHaveTitle(/网站管理 · 判定器/);
     await expect(
-      page.getByText("代码判定红包的用量、判定器广场和设置。"),
+      page.getByText("代码判定红包的用量、判定器广场、后端和设置。"),
     ).toBeVisible();
     // The part's name is on the control over it: its heading is for a
     // screen reader only.
@@ -1109,5 +1111,172 @@ test.describe("网站管理 · 判定器", () => {
     await removed.getByRole("button", { name: "恢复" }).last().click();
     await expect(restore).toBeVisible();
     await expect(restore.getByRole("alert")).toHaveCount(0);
+  });
+
+  /** 后端's API: 停用 moves a site to 已停用, 恢复 takes it off. */
+  async function mockBackends(page: Page) {
+    const game = {
+      origin: "https://game.example.com",
+      pushes: true,
+      hongbao: 3,
+      judges: [
+        { id: "one", name: "矿洞夺宝" },
+        { id: "two", name: "抢地盘" },
+      ],
+      judgeCount: 4,
+    };
+    let answered: AdminJudgeBackends = {
+      readAt: Date.now(),
+      inUse: [
+        game,
+        {
+          origin: "https://quiz.example.com",
+          pushes: false,
+          hongbao: 1,
+          judges: [{ id: "three", name: "答题" }],
+          judgeCount: 1,
+        },
+      ],
+      stopped: [],
+    };
+    const sent: { path: string; body: unknown }[] = [];
+    await page.route("**/api/admin/judge/backends**", (route) => {
+      const { pathname } = new URL(route.request().url());
+      if (route.request().method() === "POST") {
+        const body = route.request().postDataJSON();
+        sent.push({ path: pathname.slice("/api/admin".length), body });
+        const [stop] = answered.stopped;
+        answered = pathname.endsWith("/lift")
+          ? { ...answered, inUse: [game, ...answered.inUse], stopped: [] }
+          : pathname.endsWith("/stop-hongbao") && stop
+            ? {
+                ...answered,
+                stopped: [{ ...stop, hongbaoStoppedAt: Date.now() }],
+              }
+            : {
+                ...answered,
+                inUse: answered.inUse.filter(
+                  ({ origin }) => origin !== body.origin,
+                ),
+                stopped: [
+                  {
+                    id: "stop-1",
+                    origin: body.origin,
+                    reason: body.reason,
+                    stoppedAt: Date.now(),
+                    hongbaoStoppedAt: body.hongbao ? Date.now() : null,
+                    hongbao: 3,
+                  },
+                ],
+              };
+      }
+      return route.fulfill({ json: answered });
+    });
+    return sent;
+  }
+
+  test("后端：停用要写原因，可以连用到它的红包一起停；停用后能再停红包、能恢复", async ({
+    page,
+  }) => {
+    await mockSettings(page);
+    const sent = await mockBackends(page);
+    await openApp(page, "/admin/judge");
+    await page.getByRole("button", { name: "后端", exact: true }).click();
+    await expect(page).toHaveURL(/part=backends/);
+    const used = page.getByRole("region", { name: "正在用的后端" });
+    await expect(used.getByRole("listitem")).toHaveText([
+      /https:\/\/game\.example\.com3 个红包 · 矿洞夺宝、抢地盘 等 4 个判定器 · 会推送事件/,
+      /https:\/\/quiz\.example\.com1 个红包 · 答题停用/,
+    ]);
+    await shot(page, "admin-backends");
+    await used
+      .getByRole("button", { name: "停用 https://game.example.com" })
+      .click();
+    const dialog = page.getByRole("dialog", { name: "停用这个后端？" });
+    await expect(dialog).toContainText("https://game.example.com");
+    // Not without why.
+    await dialog.getByRole("button", { name: "停用", exact: true }).click();
+    await expect(dialog).toContainText("请写原因");
+    expect(sent).toEqual([]);
+    await dialog.getByRole("textbox", { name: "原因" }).fill("乱改结果");
+    await shot(page, "admin-backends-stop");
+    await expect(
+      dialog.getByRole("switch", { name: "把用到它的 3 个红包也停用" }),
+    ).not.toBeChecked();
+    await dialog.getByRole("button", { name: "停用", exact: true }).click();
+    await expect(dialog).toHaveCount(0);
+    expect(sent.pop()).toEqual({
+      path: "/judge/backends",
+      body: {
+        origin: "https://game.example.com",
+        reason: "乱改结果",
+        hongbao: false,
+      },
+    });
+    await expect(used.getByRole("listitem")).toHaveCount(1);
+    const stopped = page.getByRole("region", { name: "已停用" });
+    await expect(stopped).toContainText("停用，原因：乱改结果");
+    await expect(stopped).toContainText("还有 3 个进行中的红包用到它");
+    await shot(page, "admin-backends-stopped");
+    // The 红包 later on: asked again, and then only 恢复 is left.
+    await stopped
+      .getByRole("button", {
+        name: "把用到 https://game.example.com 的红包也停用",
+      })
+      .click();
+    const those = page.getByRole("dialog", {
+      name: "把用到它的 3 个红包也停用？",
+    });
+    await those.getByRole("button", { name: "停用", exact: true }).click();
+    await expect(those).toHaveCount(0);
+    expect(sent.pop()?.path).toBe("/judge/backends/stop-1/stop-hongbao");
+    await expect(stopped).toContainText("用到它的红包正在停用，还剩 3 个");
+    await expect(stopped.getByRole("button")).toHaveCount(1);
+    await stopped
+      .getByRole("button", { name: "恢复 https://game.example.com" })
+      .click();
+    const lift = page.getByRole("dialog", { name: "恢复这个后端？" });
+    await lift.getByRole("button", { name: "恢复", exact: true }).click();
+    await expect(lift).toHaveCount(0);
+    expect(sent.pop()?.path).toBe("/judge/backends/stop-1/lift");
+    await expect(stopped).toHaveCount(0);
+    await expect(used.getByRole("listitem")).toHaveCount(2);
+  });
+
+  test("后端：没有红包用到的，填网址也能先停用；网址写错当场说", async ({
+    page,
+  }) => {
+    await mockSettings(page);
+    const sent = await mockBackends(page);
+    await openApp(page, "/admin/judge?part=backends");
+    const used = page.getByRole("region", { name: "正在用的后端" });
+    const address = used.getByRole("textbox", { name: "停用别的后端" });
+    await address.fill("game.example.com");
+    await address.press("Enter");
+    await expect(used).toContainText("要写 https:// 开头的网址");
+    // One in use, by an address of its own: its 红包 can go with it.
+    await address.fill("https://game.example.com/api/run");
+    await address.press("Enter");
+    const dialog = page.getByRole("dialog", { name: "停用这个后端？" });
+    await expect(dialog.getByRole("switch")).toHaveCount(1);
+    await dialog.getByRole("button", { name: "返回" }).click();
+    await expect(dialog).toHaveCount(0);
+    await address.fill("https://bad.example.com");
+    await address.press("Enter");
+    await expect(dialog).toContainText("https://bad.example.com");
+    await expect(dialog.getByRole("switch")).toHaveCount(0);
+    await dialog.getByRole("textbox", { name: "原因" }).fill("冒充别的游戏");
+    await dialog.getByRole("textbox", { name: "原因" }).press("Enter");
+    await expect(dialog).toHaveCount(0);
+    expect(sent).toEqual([
+      {
+        path: "/judge/backends",
+        body: {
+          origin: "https://bad.example.com",
+          reason: "冒充别的游戏",
+          hongbao: false,
+        },
+      },
+    ]);
   });
 });

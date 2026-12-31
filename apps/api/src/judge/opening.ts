@@ -29,6 +29,7 @@ import type { ApiBindings } from "../env";
 import { hongbaoForJudge, judgeUnitOf } from "../points/judge";
 import { startOfBeijingDay } from "../runtime/day";
 import { encryptString } from "../security/crypto";
+import { anyStopped, sitesOf } from "./backend-stops";
 import {
   codeHongbaoAccess,
   openingProtocol,
@@ -47,6 +48,7 @@ import {
   type JudgeRow,
   judgeData,
   type OpenedHooks,
+  openingExports,
   readCode,
 } from "./storage";
 import { usageStatement } from "./usage";
@@ -194,8 +196,26 @@ export async function codeOpeningBlocked(
   }
   // Its params as its version declares them (judge-square §3); check()
   // runs as it opens (service.ts), not on every read.
-  if ("problems" in (await openingParams(env, row.authorId, judge)).read)
-    return "JUDGE_PARAMS_INVALID";
+  const { read } = await openingParams(env, row.authorId, judge);
+  if ("problems" in read) return "JUDGE_PARAMS_INVALID";
+  // 停用后端 (docs/judge-hooks-design.md §3): none opens to listen to a site
+  // that is stopped, or to ask it.
+  if (networked) {
+    const { network, hooks } = await openingExports(
+      env,
+      row.id,
+      protocol,
+      read.values,
+    );
+    if (
+      await anyStopped(
+        env,
+        judge.judgeId,
+        sitesOf(network, hooks?.backend ?? null),
+      )
+    )
+      return "JUDGE_BACKEND_STOPPED";
+  }
   if ((await openedToday(env, row.authorId)) >= access.openLimit)
     return "CODE_HONGBAO_DAILY_LIMIT";
   return undefined;

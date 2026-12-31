@@ -34,6 +34,7 @@ import {
   mockSession,
   omniboxInput,
   openApp,
+  shot,
   shown,
   toParams,
   viewer,
@@ -5057,10 +5058,6 @@ test.describe("附带网页 SDK（judge-page §3、§11.8）", () => {
     return game;
   }
   const own = (page: Page) => page.locator('[data-hb-part="my-judgments"]');
-  const shot = async (page: Page, name: string) => {
-    if (process.env.SHOT)
-      await page.screenshot({ path: `${process.env.SHOT}/${name}.png` });
-  };
 
   test("先参加（judge-hooks §2）：没参加过的人点「开」就参加，不弹输入框，⌘K 里也没有这个红包；参加以后再点才是输入", async ({
     page,

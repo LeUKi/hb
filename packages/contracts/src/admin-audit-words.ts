@@ -14,6 +14,7 @@ export const ADMIN_AUDIT_KIND_LABELS: Record<AdminAuditKind, string> = {
   balance_settings: "🐟额设置",
   code_stop: "停用红包",
   page_stop: "停用附带网页",
+  backend_stop: "停用后端",
   judge_settings: "判定器设置",
   share_quota_settings: "发放份数",
   platform_app: "平台应用",
@@ -134,6 +135,17 @@ export const ADMIN_JUDGE_MOVES: Record<
   version: "精选换版本",
   pin: "精选固定版本",
   follow: "精选自动用最新版",
+};
+
+/** 停用后端 (docs/judge-hooks-design.md §3): what the 站长 did. */
+export const ADMIN_BACKEND_MOVES: Record<
+  NonNullable<AdminAuditEntry["backend"]>["action"],
+  string
+> = {
+  stop: "停用后端",
+  stop_with_hongbao: "停用后端和用到它的红包",
+  stop_hongbao: "把用到这个后端的红包也停用",
+  lift: "恢复后端",
 };
 
 /** 施工中 (docs/roadmap-design.md §4): the 站长's move, in the tab's words. */

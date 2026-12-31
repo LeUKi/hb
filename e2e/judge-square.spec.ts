@@ -3,6 +3,7 @@ import { expect, type Page, test } from "@playwright/test";
 import {
   type DiscoveryCard,
   JUDGE_PROTOCOL,
+  type JudgeBackend,
   type JudgeCheck,
   type JudgePage,
   type MyJudgeDetail,
@@ -13,6 +14,7 @@ import {
   type MockUser,
   mockSession,
   openApp,
+  shot,
   toParams,
   viewer,
 } from "./support/app";
@@ -190,6 +192,7 @@ async function mockSquare(page: Page, user: MockUser | null) {
     lists: [] as string[],
     listings: [] as { listed: boolean; featurable: boolean }[],
     notices: [] as { notice: string; outdated: boolean }[],
+    backends: [] as string[],
     deploys: [] as Record<string, unknown>[],
     saved: [] as { activity: { judge?: Record<string, unknown> } }[],
   };
@@ -201,6 +204,7 @@ async function mockSquare(page: Page, user: MockUser | null) {
     set mine(next) {
       mine = next;
     },
+    backends: [] as JudgeBackend[],
   };
   await mockSession(page, user);
   await page.route("**/api/me/balance/hongbao", (route) =>
@@ -311,6 +315,29 @@ async function mockSquare(page: Page, user: MockUser | null) {
           : null,
       };
       return route.fulfill({ json: { judge: mine } });
+    }
+    if (rest.startsWith(`/${MINE}/backends`)) {
+      if (route.request().method() === "POST") {
+        const move = rest.split("/").at(-1);
+        const { origin } = route.request().postDataJSON();
+        asked.backends.push(`${move} ${origin}`);
+        state.backends = state.backends.map((site) =>
+          site.origin === origin
+            ? {
+                ...site,
+                stopped:
+                  move === "stop"
+                    ? {
+                        by: "author",
+                        at: new Date().toISOString(),
+                        reason: null,
+                      }
+                    : null,
+              }
+            : site,
+        );
+      }
+      return route.fulfill({ json: { items: state.backends } });
     }
     if (rest === `/${MINE}`) return route.fulfill({ json: { judge: mine } });
     if (rest === `/${COPIED}`)
@@ -954,6 +981,53 @@ test.describe("判定器广场", () => {
     if (!label || !column || !cell) throw new Error("NO_BOX");
     expect(column.y).toBeGreaterThanOrEqual(label.y + label.height);
     expect(cell.y).toBeGreaterThanOrEqual(column.y + column.height);
+  });
+
+  test("编辑页：用到后端的写出是哪些网站；自己停用、恢复，站长停用的只写原因", async ({
+    page,
+  }) => {
+    const { asked, state } = await mockSquare(page, member);
+    state.backends = [
+      {
+        origin: "https://game.example.com",
+        pushes: true,
+        hongbao: 2,
+        stopped: null,
+      },
+      {
+        origin: "https://old.example.com",
+        pushes: false,
+        hongbao: 0,
+        stopped: { by: "site", at: deployedAt, reason: "乱改结果" },
+      },
+    ];
+    await openApp(page, `/judges/${MINE}/edit`);
+    const section = page.getByRole("region", { name: "后端" });
+    const rows = section.getByRole("listitem");
+    await expect(rows).toHaveCount(2);
+    await expect(rows.first()).toContainText(
+      "2 个进行中的红包在用 · 会推送事件",
+    );
+    await expect(rows.last()).toContainText("现在没有红包在用");
+    await expect(rows.last()).toContainText("站长停用了它，原因：乱改结果");
+    await expect(rows.last().getByRole("button")).toHaveCount(0);
+    await rows.last().scrollIntoViewIfNeeded();
+    await shot(page, "judge-backends");
+    await rows.first().getByRole("button", { name: /^停用/ }).click();
+    const stop = page.getByRole("dialog", { name: "停用这个后端？" });
+    await expect(stop).toContainText("https://game.example.com");
+    await stop.getByRole("button", { name: "停用", exact: true }).click();
+    await expect(stop).toHaveCount(0);
+    await expect(rows.first()).toContainText("已停用");
+    await rows.first().getByRole("button", { name: /^恢复/ }).click();
+    const lift = page.getByRole("dialog", { name: "恢复这个后端？" });
+    await lift.getByRole("button", { name: "恢复", exact: true }).click();
+    await expect(lift).toHaveCount(0);
+    await expect(rows.first()).not.toContainText("已停用");
+    expect(asked.backends).toEqual([
+      "stop https://game.example.com",
+      "lift https://game.example.com",
+    ]);
   });
 
   test("编辑页：版本多时先露三版，别人在用的那一版和能撤回的那一版总在", async ({

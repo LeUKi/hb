@@ -35,6 +35,7 @@ import {
 import { ParamsFields, paramsFor } from "../hongbao-form/params-fields";
 import { TryJudge } from "../hongbao-form/try-judge";
 import { useJudgeDeploy } from "../hongbao-form/use-judge-deploy";
+import { JudgeBackendsSection } from "../judges/judge-backends";
 import { JudgeHelpLinks, networkWords, statsLine } from "../judges/judge-bits";
 import { NoticeSettings } from "../judges/judge-notice";
 import { useOmniboxController } from "../omnibox/use-omnibox-controller";
@@ -979,6 +980,7 @@ function JudgePage({
       <PageSection title="判定器广场">
         <SquareSettings judge={judge} userId={user.id} />
       </PageSection>
+      <JudgeBackendsSection judgeId={judge.id} userId={user.id} />
       <TryVersion judge={judge} />
       <PageSection title="版本">
         <Versions

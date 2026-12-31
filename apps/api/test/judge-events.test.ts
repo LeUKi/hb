@@ -1,8 +1,6 @@
 import { env, runInDurableObject } from "cloudflare:test";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { app } from "../src/app";
-import type { ApiBindings } from "../src/env";
-import { KEYS_PATH } from "../src/judge/backend-auth";
 import { judgeBatch } from "../src/judge/batch";
 import {
   loadPush,
@@ -12,7 +10,24 @@ import {
   readEventBody,
   receiveEvent,
 } from "../src/judge/events";
-import { base64UrlEncode } from "../src/security/crypto";
+import {
+  ask,
+  digest,
+  hold,
+  letGo,
+  listens,
+  opened,
+  over,
+  problem,
+  push,
+  restarted,
+  row,
+  type Server,
+  send,
+  server,
+  signed,
+  told,
+} from "./backend-fixtures";
 import { type Actor, actor, bindings, origin } from "./code-fixtures";
 import {
   activityRow,
@@ -24,7 +39,6 @@ import {
   draft,
   game,
   hookStage,
-  join,
   MINUTE,
   object,
   open,
@@ -40,194 +54,7 @@ import {
 // pushes, from its token to what became of it.
 
 hookStage();
-afterEach(() => {
-  held = false;
-});
-
-const utf8 = new TextEncoder();
-const encoded = (value: unknown) =>
-  base64UrlEncode(utf8.encode(JSON.stringify(value)));
-const digest = async (text: string) =>
-  base64UrlEncode(
-    new Uint8Array(await crypto.subtle.digest("SHA-256", utf8.encode(text))),
-  );
-
-type Server = Awaited<ReturnType<typeof server>>;
-
-/** A 玩法's server: a site of its own, with a key it signs with. */
-async function server() {
-  const at = `https://mine-${crypto.randomUUID().slice(0, 8)}.example.com`;
-  const newKey = async (kid: string) => {
-    const pair = (await crypto.subtle.generateKey(
-      { name: "ECDSA", namedCurve: "P-256" },
-      true,
-      ["sign", "verify"],
-    )) as CryptoKeyPair;
-    const { kty, crv, x, y } = (await crypto.subtle.exportKey(
-      "jwk",
-      pair.publicKey,
-    )) as JsonWebKey;
-    return { pair, jwk: { kty, crv, x, y, kid, use: "sig" } };
-  };
-  const first = await newKey("1");
-  const site = {
-    at,
-    key: first,
-    newKey,
-    asked: 0,
-    /** What its keys' address answers. */
-    keys: (): Response => Response.json({ keys: [first.jwk] }),
-  };
-  vi.spyOn(globalThis, "fetch").mockImplementation(async (input) => {
-    const url = input instanceof Request ? input.url : String(input);
-    if (url !== `${at}${KEYS_PATH}`) throw new Error(`Unexpected ${url}`);
-    site.asked += 1;
-    return site.keys();
-  });
-  return site;
-}
-
-async function signed(
-  { at, key }: Server,
-  id: string,
-  eventId: string,
-  body: string | null,
-  change: Record<string, unknown> = {},
-  head: Record<string, unknown> = {},
-) {
-  const now = Math.floor(Date.now() / 1000);
-  const signing = `${encoded({ alg: "ES256", typ: "JWT", kid: key.jwk.kid, ...head })}.${encoded(
-    {
-      iss: at,
-      aud: origin,
-      hongbao: id,
-      jti: eventId,
-      iat: now,
-      exp: now + 60,
-      ...(body === null ? {} : { body: await digest(body) }),
-      ...change,
-    },
-  )}`;
-  const signature = await crypto.subtle.sign(
-    { name: "ECDSA", hash: "SHA-256" },
-    key.pair.privateKey,
-    utf8.encode(signing),
-  );
-  return `${signing}.${base64UrlEncode(new Uint8Array(signature))}`;
-}
-
-type Told = {
-  status: number;
-  retryAfter: string | null;
-  body: Record<string, unknown> & {
-    status?: string;
-    results?: Record<string, unknown>[];
-    error?: { code: string; message: string };
-  };
-};
-const told = async (response: Response): Promise<Told> => ({
-  status: response.status,
-  retryAfter: response.headers.get("Retry-After"),
-  body: await response.json(),
-});
-const send = async (id: string, token: string | null, body: string) =>
-  told(
-    await app.request(
-      `${origin}/api/hongbao/${id}/events`,
-      {
-        method: "POST",
-        headers: token === null ? {} : { Authorization: `Bearer ${token}` },
-        body,
-      },
-      site_(),
-    ),
-  );
-/** Pushes one, as its server does. */
-async function push(
-  site: Server,
-  id: string,
-  event: { id: string } & Record<string, unknown>,
-) {
-  const body = JSON.stringify(event);
-  return send(id, await signed(site, id, event.id, body), body);
-}
-const ask = async (site: Server, id: string, eventId: string) =>
-  told(
-    await app.request(
-      `${origin}/api/hongbao/${id}/events/${eventId}`,
-      {
-        headers: {
-          Authorization: `Bearer ${await signed(site, id, eventId, null)}`,
-        },
-      },
-      site_(),
-    ),
-  );
-/** Asked until it is over, as its server would. */
-async function over(site: Server, id: string, eventId: string) {
-  for (let tries = 0; tries < 200; tries += 1) {
-    const answer = await ask(site, id, eventId);
-    if (answer.status !== 202) return answer.body;
-    await scheduler.wait(50);
-  }
-  throw new Error("Still not over");
-}
-const code_ = (answer: Told) => ({
-  status: answer.status,
-  code: answer.body.error?.code,
-});
-
-const listens = (
-  site: { at: string },
-  parts: NonNullable<Parameters<typeof game>[0]> = {},
-  event = "return {};",
-) => ({
-  open: "return { state: [] };",
-  join: "return { state: [...state, player.id] };",
-  ...parts,
-  more: `export const backend = ${JSON.stringify(site.at)};
-export const onBackendUserEvent = onUserSubmit;
-export function onBackendEvent({ now, event, players, state, hongbao }) { ${event} }
-${parts.more ?? ""}`,
-});
-/** One opened that listens to `site`, `count` people taking part in it. */
-async function opened(
-  site: { at: string },
-  count = 1,
-  parts?: Parameters<typeof listens>[1],
-  event?: string,
-) {
-  const id = await open(listens(site, parts, event));
-  const players: Actor[] = [];
-  for (let n = 0; n < count; n += 1) {
-    const player = await actor();
-    expect((await join(id, player)).status).toBe(200);
-    players.push(player);
-  }
-  return { id, players };
-}
-/** What the site runs with: `held`, so that no claims are let in for a while. */
-let held = false;
-const site_ = (): ApiBindings =>
-  held ? { ...bindings, APP_ENV: "production" } : bindings;
-async function hold(id: string, on: boolean) {
-  held = on;
-  await runInDurableObject(object(id), (instance) => {
-    (instance as unknown as { env: ApiBindings }).env = site_();
-  });
-}
-/** The Durable Object started again right after an event was kept. */
-async function restarted(id: string) {
-  await runInDurableObject(object(id), async (_instance, state) => {
-    await state.storage.put("eventActivityId", id);
-    await state.storage.setAlarm(Date.now() + 30_000);
-  });
-  await alarm(id);
-}
-const row = (id: string, eventId: string) =>
-  env.DB.prepare("SELECT * FROM judge_events WHERE activity_id = ? AND id = ?")
-    .bind(id, eventId)
-    .first<Record<string, unknown>>() as Promise<Record<string, unknown>>;
+afterEach(letGo);
 
 describe("签名", () => {
   it("takes only a token its own backend signed for this event and body", async () => {
@@ -236,7 +63,7 @@ describe("签名", () => {
     const body = JSON.stringify({ id: "a", type: "t" });
     const refused = async (token: string | null, why: string) => {
       const answer = await send(id, token, body);
-      expect(code_(answer)).toEqual({
+      expect(problem(answer)).toEqual({
         status: 401,
         code: "BACKEND_UNAUTHORIZED",
       });
@@ -308,7 +135,7 @@ describe("签名", () => {
         ),
       );
     // 404: signed right, and never pushed.
-    expect(code_(await ask(site.key))).toEqual({
+    expect(problem(await ask(site.key))).toEqual({
       status: 404,
       code: "EVENT_NOT_FOUND",
     });
@@ -335,7 +162,7 @@ describe("签名", () => {
     const { id } = await opened(site, 0);
     const refused = async (why: string) => {
       const answer = await ask(site, id, "a");
-      expect(code_(answer)).toEqual({
+      expect(problem(answer)).toEqual({
         status: 503,
         code: "BACKEND_KEYS_UNREACHABLE",
       });
@@ -420,7 +247,7 @@ describe("收件", () => {
       ...event,
       users: [{ id: uid(players[0] as Actor), input: "add 11" }],
     });
-    expect(code_(changed)).toEqual({ status: 409, code: "EVENT_CHANGED" });
+    expect(problem(changed)).toEqual({ status: 409, code: "EVENT_CHANGED" });
     // What it said is kept no longer than it waits.
     expect(await row(id, "hb-1")).toMatchObject({
       body_ciphertext: null,
@@ -462,7 +289,7 @@ describe("收件", () => {
       await over(site, id, `${n}`);
     }
     const eleventh = await push(site, id, { id: "11", type: "t" });
-    expect(code_(eleventh)).toEqual({ status: 429, code: "EVENT_BUSY" });
+    expect(problem(eleventh)).toEqual({ status: 429, code: "EVENT_BUSY" });
     expect(eleventh.body.error?.message).toContain("每分钟最多推送 10 次");
     const wait = Number(eleventh.retryAfter);
     expect(wait).toBeGreaterThan(30);
@@ -475,12 +302,12 @@ describe("收件", () => {
   it("takes none for a 红包 that does not listen, is over, or is full", async () => {
     const site = await server();
     const deaf = await open();
-    expect(code_(await push(site, deaf, { id: "a", type: "t" }))).toEqual({
+    expect(problem(await push(site, deaf, { id: "a", type: "t" }))).toEqual({
       status: 400,
       code: "BACKEND_UNDECLARED",
     });
     expect(
-      code_(await push(site, crypto.randomUUID(), { id: "a", type: "t" })),
+      problem(await push(site, crypto.randomUUID(), { id: "a", type: "t" })),
     ).toEqual({ status: 404, code: "ACTIVITY_NOT_FOUND" });
     const unopened = await draft(listens(site));
     expect((await push(site, unopened.id, { id: "a", type: "t" })).status).toBe(
@@ -491,7 +318,7 @@ describe("收件", () => {
       more: `export const backend = ${JSON.stringify(site.at)};\nexport const onBackendUserEvent = onUserSubmit;`,
     });
     const other = await push(site, half, { id: "a", type: "t" });
-    expect(code_(other)).toEqual({ status: 400, code: "BACKEND_UNDECLARED" });
+    expect(problem(other)).toEqual({ status: 400, code: "BACKEND_UNDECLARED" });
     expect(other.body.error?.message).toContain("onBackendEvent");
 
     const { id } = await opened(site, 0);
@@ -500,7 +327,7 @@ describe("收件", () => {
     )
       .bind(24 * 1024 * 1024, id)
       .run();
-    expect(code_(await push(site, id, { id: "a", type: "t" }))).toEqual({
+    expect(problem(await push(site, id, { id: "a", type: "t" }))).toEqual({
       status: 409,
       code: "RUNS_FULL",
     });
@@ -714,7 +541,7 @@ describe("针对玩家的事件", () => {
       await over(site, id, name);
     }
     expect((await code(id)).paused_at).not.toBeNull();
-    expect(code_(await push(site, id, { id: "f", type: "t" }))).toEqual({
+    expect(problem(await push(site, id, { id: "f", type: "t" }))).toEqual({
       status: 409,
       code: "CODE_PAUSED",
     });
@@ -1138,7 +965,7 @@ describe("收拾", () => {
     expect(await row(id, "a")).not.toBeNull();
     await pruneEvents(bindings, Date.now() + 8 * 24 * 60 * MINUTE);
     expect(await row(id, "a")).toBeNull();
-    expect(code_(await ask(site, id, "a"))).toEqual({
+    expect(problem(await ask(site, id, "a"))).toEqual({
       status: 404,
       code: "EVENT_NOT_FOUND",
     });

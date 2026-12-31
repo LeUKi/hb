@@ -1,4 +1,5 @@
 import {
+  ADMIN_BACKEND_MOVES,
   ADMIN_BALANCE_MOVES,
   ADMIN_JUDGE_MOVES,
   ADMIN_ROADMAP_MOVES,
@@ -178,6 +179,11 @@ export function auditWords(entry: AdminAuditEntry): AuditWords {
     return action === "unfeature"
       ? sentence(`判定器「${name}」${what}`)
       : sentence(`${what}判定器「${name}」`, reason);
+  }
+  // 停用后端 (docs/judge-hooks-design.md §3).
+  if (entry.type === "backend_stop") {
+    const { origin = "", action = "stop", reason = null } = entry.backend ?? {};
+    return sentence(`${ADMIN_BACKEND_MOVES[action]}：${origin}`, reason);
   }
   if (entry.type === "roadmap") {
     const { title = "", action = "edit", reason } = entry.roadmap ?? {};

@@ -6472,12 +6472,29 @@
           "isUnique": true,
           "where": "\"judge_backend_stops\".\"lifted_at\" IS NULL"
         },
-        "judge_backend_stops_time_idx": {
-          "name": "judge_backend_stops_time_idx",
+        "judge_backend_stops_admin_idx": {
+          "name": "judge_backend_stops_admin_idx",
           "columns": [
             "stopped_at"
           ],
-          "isUnique": false
+          "isUnique": false,
+          "where": "\"judge_backend_stops\".\"judge_id\" = ''"
+        },
+        "judge_backend_stops_hongbao_idx": {
+          "name": "judge_backend_stops_hongbao_idx",
+          "columns": [
+            "hongbao_stopped_at"
+          ],
+          "isUnique": false,
+          "where": "\"judge_backend_stops\".\"hongbao_stopped_at\" IS NOT NULL"
+        },
+        "judge_backend_stops_lifted_idx": {
+          "name": "judge_backend_stops_lifted_idx",
+          "columns": [
+            "lifted_at"
+          ],
+          "isUnique": false,
+          "where": "\"judge_backend_stops\".\"judge_id\" = '' AND \"judge_backend_stops\".\"lifted_at\" IS NOT NULL"
         }
       },
       "foreignKeys": {

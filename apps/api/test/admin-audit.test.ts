@@ -860,6 +860,7 @@ describe("操作记录", () => {
       plus_cancel: "balance_member_ends_time_idx",
       code_stop: "activity_code_stopped_idx",
       page_stop: "activities_page_stopped_idx",
+      backend_stop: "judge_backend_stops_admin_idx",
       judge_square: "judge_square_changes_time_idx",
       roadmap: "roadmap_changes_time_idx",
       points: "points_events_admin_time_idx",

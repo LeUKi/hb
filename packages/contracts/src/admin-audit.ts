@@ -9,6 +9,8 @@ export const adminAuditTypeSchema = z.enum([
   "code_stop",
   /** 站长 stopped a 红包's 附带网页 (docs/attached-page-design.md). */
   "page_stop",
+  /** 站长 stopped a 后端, or lifted it (docs/judge-hooks-design.md §3). */
+  "backend_stop",
   /** 判定器设置 (redesign/07 §10). */
   "judge_settings",
   /** 发放份数's settings (docs/send-quota-design.md §6). */
@@ -67,7 +69,14 @@ export const ADMIN_AUDIT_GROUPS = {
     "personal_token_settings",
     "points_settings",
   ],
-  stops: ["code_stop", "page_stop", "tip_stop", "token_stop", "payment_pause"],
+  stops: [
+    "code_stop",
+    "page_stop",
+    "backend_stop",
+    "tip_stop",
+    "token_stop",
+    "payment_pause",
+  ],
   balance: [
     "balance_adjustment",
     "topup_confirm",
@@ -139,6 +148,13 @@ export type AdminAuditEntry = {
     ownerId: string;
     ownerName: string;
     name: string;
+    reason: string | null;
+  };
+  /** backend_stop: which site, what was done, and why. */
+  backend?: {
+    origin: string;
+    /** `stop_hongbao`: the 红包 that use it, some time after it itself. */
+    action: "stop" | "stop_with_hongbao" | "stop_hongbao" | "lift";
     reason: string | null;
   };
   /** payment_pause: why. */

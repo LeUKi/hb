@@ -3466,7 +3466,7 @@ export const judgeBackendStops = sqliteTable(
     id: text("id").primaryKey(),
     origin: text("origin").notNull(),
     judgeId: text("judge_id").notNull().default(""),
-    /** The 站长's words, for whoever pushes from it and the 判定器's authors. */
+    /** The 站长's words, which the authors of the 判定器 it was used by read. */
     reason: text("reason"),
     stoppedAt: integer("stopped_at").notNull(),
     stoppedByUserId: text("stopped_by_user_id")
@@ -3483,7 +3483,16 @@ export const judgeBackendStops = sqliteTable(
     uniqueIndex("judge_backend_stops_active_unique")
       .on(table.origin, table.judgeId)
       .where(sql`${table.liftedAt} IS NULL`),
-    index("judge_backend_stops_time_idx").on(table.stoppedAt),
+    // 操作记录 (admin/audit.ts): each move the 站长 made, by when.
+    index("judge_backend_stops_admin_idx")
+      .on(table.stoppedAt)
+      .where(sql`${table.judgeId} = ''`),
+    index("judge_backend_stops_hongbao_idx")
+      .on(table.hongbaoStoppedAt)
+      .where(sql`${table.hongbaoStoppedAt} IS NOT NULL`),
+    index("judge_backend_stops_lifted_idx")
+      .on(table.liftedAt)
+      .where(sql`${table.judgeId} = '' AND ${table.liftedAt} IS NOT NULL`),
     check(
       "judge_backend_stops_shape",
       sql`(${table.reason} IS NULL OR length(${table.reason}) BETWEEN 1 AND 400) AND typeof(${table.stoppedAt}) = 'integer'
