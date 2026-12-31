@@ -59,6 +59,7 @@ export const ADMIN_JOBS = {
   credentials: "商户密钥检查",
   identity: "过期登录清理",
   judge_usage: "判定器旧用量清理",
+  judge_events: "后端推送旧结果清理",
   judge_migration: "旧红包迁到判定器",
   judge_stats: "判定器广场的统计",
   judge_keys: "判定器密钥清理",

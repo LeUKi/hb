@@ -19,7 +19,9 @@ export const WAKE_RETRIES = 5;
  * failed, the 红包 is over, paused or stopped). `early`: not due before
  * `at`. `wait`: the 红包 takes no claims now (§2.3), looked at again in a
  * minute. `retry`: not the code's fault, or a timeout with tries left
- * (§2.4). `paused`: this failure paused the 红包.
+ * (§2.4). `paused`: this failure paused the 红包. `failed`: what a backend
+ * pushed came to nothing (docs/judge-hooks-design.md §6), and is not tried
+ * again; whatever else is due goes on.
  */
 export type WakeOutcome =
   | { kind: "none" }
@@ -27,6 +29,7 @@ export type WakeOutcome =
   | { kind: "wait" }
   | { kind: "retry" }
   | { kind: "paused" }
+  | { kind: "failed" }
   | { kind: "ran"; n: number; ended: boolean };
 
 /** Where a wake's own copy of the shared state is sealed, for the records. */

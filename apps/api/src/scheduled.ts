@@ -3,6 +3,7 @@ import { sweepActivityLifecycle } from "./activities/lifecycle";
 import { checkLedgerWhenDue } from "./balance/admin-ledger";
 import { settleEndedWithdrawals } from "./balance/withdrawal-settlement";
 import type { ApiBindings } from "./env";
+import { pruneEvents } from "./judge/events";
 import { migrateJudgesOf } from "./judge/judges";
 import { sweepKeys } from "./judge/keys";
 import { refreshJudgeStats } from "./judge/square";
@@ -96,6 +97,8 @@ export async function runMaintenance(env: ApiBindings, scheduledAt: number) {
     { name: "judge_usage", run: () => pruneJudgeUsage(env, scheduledAt) },
     // 红包 sent before 判定器, moved over a few at a time (judge-square §14.3).
     { name: "judge_migration", run: () => migrateJudgesOf(env) },
+    // 后端推送事件's results are kept 7 days after the 红包 (events.ts).
+    { name: "judge_events", run: () => pruneEvents(env, scheduledAt) },
     // 判定器广场's numbers (judge-square §15.2), at most a run behind.
     { name: "judge_stats", run: () => refreshJudgeStats(env, scheduledAt) },
     // 密钥 let go once their 红包 is over (docs/judge-key-design.md §1).

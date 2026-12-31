@@ -229,14 +229,17 @@ function expectProblem(expect, hook) {
     : revealProblem(expect.reveal, "expect.reveal");
 }
 
+/** An event's id, as the site takes it (apps/api/src/judge/events.ts). */
+const EVENT_ID = /^[A-Za-z0-9._-]{1,64}$/;
+
 function eventProblem(event, where) {
   if (!isObject(event))
     return `${where} 要写成 { "type": "round.finished", "data": { … } }`;
   const extra = only(event, ["id", "type", "data"], `${where} 里`);
   if (extra) return extra;
   if (!isText(event.type, 64)) return `${where}.type 要是 1–64 个字`;
-  if (event.id !== undefined && !isText(event.id, 64))
-    return `${where}.id 要是 1–64 个字`;
+  if (event.id !== undefined && !EVENT_ID.test(event.id))
+    return `${where}.id 要是 1–64 个字母、数字、点、下划线或短横线`;
   if (event.data !== undefined && !writable(event.data))
     return `${where}.data 要能转成 JSON`;
   return null;

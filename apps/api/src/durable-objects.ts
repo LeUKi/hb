@@ -126,8 +126,24 @@ import {
   JUDGE_BATCH,
   judgeBatch,
   type QueuedJudgment,
+  type SentJudgment,
 } from "./judge/batch";
 import { admitCodeClaim } from "./judge/claims";
+import {
+  EVENT_LIMITS,
+  EventBusyError,
+  type EventOutcome,
+  finishPush,
+  loadPush,
+  mayRun,
+  noteItem,
+  type Push,
+  type PushedItem,
+  queuedItem,
+  receiveEvent,
+  savePush,
+  waitingPush,
+} from "./judge/events";
 import { isSettling, pendingTotal, settlingPaused } from "./judge/ledger";
 import type { WakeOutcome } from "./judge/run-outcome";
 import {
@@ -288,9 +304,38 @@ const WAKE_LAST_LOOK_MS = 10_000;
 /** Those who came before its time and are still let in: waited for so long (§2.2). */
 const WAKE_ARRIVALS_MS = 3_000;
 
+/**
+ * 后端推送 (docs/judge-hooks-design.md §3): the 红包 one is under way in, kept
+ * so that a restart goes on with it; looked after by the alarm so often.
+ */
+const EVENT_ACTIVITY = "eventActivityId";
+const EVENT_LOOK_MS = 30_000;
+/** Places of a batch kept for what a backend pushed, however many wait. */
+const PUSHED_PLACES = 2;
+/** A 到点执行 waits so long for what was pushed before its time. */
+const WAKE_PUSHED_MS = 3 * 60_000;
+/** And a submission after that time so long for both, then comes again. */
+const WAKE_PATIENCE_MS = 10_000;
+
+/** What `promise` comes to, or `late` once `ms` have gone by. */
+async function within<T, L>(promise: Promise<T>, ms: number, late: L) {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    return await Promise.race([
+      promise,
+      new Promise<L>((resolve) => {
+        timer = setTimeout(() => resolve(late), Math.max(0, ms));
+      }),
+    ]);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 /** A 代码判定 submission in the queue, and once judged, its outcome. */
 type CodeTurn = {
-  item: QueuedJudgment;
+  /** Its person's own: what a backend pushed waits elsewhere (Push). */
+  item: SentJudgment;
   taken: boolean;
   outcome?: BatchOutcome;
   answered: Promise<void>;
@@ -312,12 +357,14 @@ function mutationError(error: unknown) {
         ...(error instanceof JudgeNoticesError
           ? { judgeNotices: error.judgeNotices }
           : {}),
+        ...(error instanceof EventBusyError ? { waiting: error.waiting } : {}),
       },
       {
         status: error.status,
         headers: {
           "Cache-Control": "no-store",
-          ...(error instanceof AttemptCooldownError
+          ...(error instanceof AttemptCooldownError ||
+          error instanceof EventBusyError
             ? { "Retry-After": String(error.retryAfter) }
             : {}),
         },
@@ -396,6 +443,12 @@ export class ActivityDO extends DurableObject<ApiBindings> {
    * and those behind it (judge/batch.ts).
    */
   private codeQueue: CodeTurn[] = [];
+  /** 后端推送: the people's items under way here, and the loop on them. */
+  private push: Push | null = null;
+  private pushing: Promise<void> | null = null;
+  private pushAgain = false;
+  /** One being taken in: a submission come after it sees it first. */
+  private receiving: Promise<void> = Promise.resolve();
   /** A change waiting to go out on the live channel (live.ts). */
   private liveTimer: ReturnType<typeof setTimeout> | null = null;
   private livePushedAt = 0;
@@ -1349,31 +1402,6 @@ export class ActivityDO extends DurableObject<ApiBindings> {
         // Past its deadline this may be what ended it, before the alarm,
         // whatever its own answer.
       ).finally(() => this.ctx.waitUntil(this.settleOn(id)));
-    /**
-     * One its batch left (`alone`): still in the batch's turn, never at the
-     * end of the line, where a 到点执行 come due meanwhile would run before
-     * someone who was here before its time (docs/judge-wake-design.md §2.2).
-     */
-    const left = async ({ item }: CodeTurn): Promise<BatchOutcome> => {
-      try {
-        const result = await claimActivity(
-          this.env,
-          id,
-          item.userId,
-          item.input,
-          undefined,
-          item.humanVerified,
-          {
-            ...this.claimHooks(id),
-            arrivedAt: item.arrivedAt,
-            source: item.source,
-          },
-        );
-        return { result } as BatchOutcome;
-      } catch (error) {
-        return { error };
-      }
-    };
     let place: { turn: CodeTurn; again: boolean } | null = null;
     // Counted as on its way in until it has its place (wakeNow waits).
     const letIn = this.arrive(arrivedAt);
@@ -1404,45 +1432,9 @@ export class ActivityDO extends DurableObject<ApiBindings> {
       if (turn.outcome && "error" in turn.outcome) throw turn.outcome.error;
       return this.claimed(id, userId, input, await alone());
     }
+    // Judged already, in the batch of one ahead of it: nothing left to do.
     await this.serialize(async () => {
-      // Judged already, in the batch of one ahead of it.
-      if (turn.taken) return;
-      const batch = [turn];
-      turn.taken = true;
-      const people = new Set([turn.item.userId]);
-      for (const behind of this.codeQueue) {
-        if (batch.length >= JUDGE_BATCH) break;
-        // One person once a batch: a second turn waits for the next.
-        if (behind.taken || people.has(behind.item.userId)) continue;
-        behind.taken = true;
-        people.add(behind.item.userId);
-        batch.push(behind);
-      }
-      let outcomes: BatchOutcome[];
-      try {
-        outcomes = await judgeBatch(
-          this.env,
-          id,
-          batch.map((each) => each.item),
-          this.claimHooks(id),
-        );
-      } catch (error) {
-        outcomes = batch.map(() => ({ error }));
-      }
-      const settled = (each: CodeTurn, outcome: BatchOutcome) => {
-        each.outcome = outcome;
-        each.answer();
-        this.codeQueue = this.codeQueue.filter((other) => other !== each);
-      };
-      const rest: CodeTurn[] = [];
-      for (const [index, each] of batch.entries()) {
-        const outcome = outcomes[index];
-        if (outcome && !("alone" in outcome)) settled(each, outcome);
-        else rest.push(each);
-      }
-      for (const each of rest) settled(each, await left(each));
-      // As after one judged alone.
-      if (rest.length > 0) this.ctx.waitUntil(this.settleOn(id));
+      if (!turn.taken) await this.judgeTurn(id, turn);
     });
     await turn.answered;
     const outcome = turn.outcome;
@@ -1453,11 +1445,282 @@ export class ActivityDO extends DurableObject<ApiBindings> {
   }
 
   /**
+   * One batch, in the line: `first` and those behind it, then what a backend
+   * pushed in the places left, at least PUSHED_PLACES of them (docs/judge-
+   * hooks-design.md §3). One person once a batch: a second turn, or a second
+   * item, waits for the next.
+   */
+  private async judgeTurn(id: string, first: CodeTurn | null) {
+    const push = this.push;
+    const admission = push?.admission ?? null;
+    // Those that ask online go one at a time, with nobody else's.
+    const alone = first === null && push?.networked === true;
+    const pushes =
+      push && admission && push.todo.length > 0 && (alone || !push.networked);
+    const turns: CodeTurn[] = [];
+    const pushed: PushedItem[] = [];
+    const people = new Set<string>();
+    if (!alone)
+      for (const turn of first ? [first, ...this.codeQueue] : this.codeQueue) {
+        if (turns.length >= JUDGE_BATCH - (pushes ? PUSHED_PLACES : 0)) break;
+        if (turn.taken || people.has(turn.item.userId)) continue;
+        turn.taken = true;
+        people.add(turn.item.userId);
+        turns.push(turn);
+      }
+    if (push && pushes) {
+      for (const item of push.todo) {
+        if (turns.length + pushed.length >= (alone ? 1 : JUDGE_BATCH)) break;
+        if (people.has(item.userId)) continue;
+        people.add(item.userId);
+        pushed.push(item);
+      }
+      push.todo = push.todo.filter((item) => !pushed.includes(item));
+    }
+    if (turns.length + pushed.length === 0) return;
+    const items = [
+      ...turns.map(({ item }) => item),
+      ...(push && admission
+        ? pushed.map((item) => queuedItem(push, item, admission))
+        : []),
+    ];
+    let outcomes: BatchOutcome[];
+    try {
+      outcomes = await judgeBatch(
+        this.env,
+        id,
+        items,
+        this.claimHooks(id),
+        alone ? { single: true } : {},
+      );
+    } catch (error) {
+      outcomes = items.map(() => ({ error }));
+    }
+    const settled = (each: CodeTurn, outcome: BatchOutcome) => {
+      each.outcome = outcome;
+      each.answer();
+      this.codeQueue = this.codeQueue.filter((other) => other !== each);
+    };
+    const rest: CodeTurn[] = [];
+    for (const [index, each] of turns.entries()) {
+      const outcome = outcomes[index];
+      if (outcome && !("alone" in outcome)) settled(each, outcome);
+      else rest.push(each);
+    }
+    for (const each of rest) settled(each, await this.judgeLeft(id, each.item));
+    if (push && pushed.length > 0)
+      await this.pushedOn(
+        id,
+        push,
+        pushed.map((item, index) => ({
+          item,
+          queued: items[turns.length + index] as QueuedJudgment,
+          outcome: outcomes[turns.length + index] ?? { alone: true },
+        })),
+      );
+    // As after one judged alone.
+    if (rest.length > 0) this.ctx.waitUntil(this.settleOn(id));
+  }
+
+  /**
+   * One its batch left (`alone`): still in the batch's turn, never at the
+   * end of the line, where a 到点执行 come due meanwhile would run before
+   * someone who was here before its time (docs/judge-wake-design.md §2.2).
+   */
+  private async judgeLeft(
+    id: string,
+    item: CodeTurn["item"],
+  ): Promise<BatchOutcome> {
+    try {
+      const result = await claimActivity(
+        this.env,
+        id,
+        item.userId,
+        item.input,
+        undefined,
+        item.humanVerified,
+        {
+          ...this.claimHooks(id),
+          arrivedAt: item.arrivedAt,
+          source: item.source,
+        },
+      );
+      return { result } as BatchOutcome;
+    } catch (error) {
+      return { error };
+    }
+  }
+
+  /** What a backend pushed was judged: noted, and told as claimed() tells. */
+  private async pushedOn(
+    id: string,
+    push: Push,
+    judged: {
+      item: PushedItem;
+      queued: QueuedJudgment;
+      outcome: BatchOutcome;
+    }[],
+  ) {
+    const people: string[] = [];
+    let paymentId: string | undefined;
+    for (const { item, queued, outcome: together } of judged) {
+      let outcome = together;
+      // Its batch left it: on its own, as judgeLeft has a submission.
+      if ("alone" in outcome)
+        [outcome = together] = await judgeBatch(
+          this.env,
+          id,
+          [queued],
+          this.claimHooks(id),
+          { single: true },
+        ).catch((error): BatchOutcome[] => [{ error }]);
+      await noteItem(this.env, push, item, outcome);
+      if (!("result" in outcome)) continue;
+      people.push(item.userId);
+      if (outcome.paymentId === undefined) continue;
+      paymentId ??= outcome.paymentId;
+      this.announceLine(id, item.userId);
+    }
+    if (people.length > 0) {
+      this.announceJudged(id);
+      this.tellMine(people);
+    }
+    // One wakes its 商户, which goes on to the rest itself.
+    if (paymentId !== undefined)
+      this.ctx.waitUntil(
+        flushPaymentOutbox(this.env, paymentId).catch(() => {
+          console.error("payment_claim_wake_failed", { activityId: id });
+        }),
+      );
+  }
+
+  /**
+   * Takes in what a 红包's backend pushed (judge/events.ts receiveEvent), one
+   * at a time: it has the time it came at, so what was due or submitted
+   * before that goes first. Kept for the alarm before it is written, so that
+   * a restart right after goes on with it.
+   */
+  private async receive(id: string, event: Parameters<typeof receiveEvent>[2]) {
+    const arrivedAt = Date.now();
+    const letIn = this.arrive(arrivedAt);
+    const before = this.receiving;
+    const received = (async () => {
+      await before;
+      await this.ctx.storage.put(EVENT_ACTIVITY, id);
+      await this.syncAlarm(Date.now() + EVENT_LOOK_MS);
+      const { known } = await receiveEvent(this.env, id, event, arrivedAt);
+      // Read again with it in: whoever submits from here on waits for it.
+      this.waking = null;
+      return known;
+    })();
+    this.receiving = received.then(
+      () => {},
+      () => {},
+    );
+    try {
+      if (await received) return;
+    } finally {
+      letIn();
+    }
+    this.ctx.waitUntil(
+      event.kind === "users"
+        ? this.drive(id)
+        : this.armWake(id).then(async () => {
+            await this.wakeNow(id);
+          }),
+    );
+  }
+
+  /** Goes on with what a backend pushed, one loop however often it is asked. */
+  private drive(id: string): Promise<void> {
+    this.pushAgain = true;
+    this.pushing ??= (async () => {
+      try {
+        while (this.pushAgain) {
+          this.pushAgain = false;
+          await this.runPushes(id);
+        }
+      } catch (error) {
+        console.error("judge_event_failed", {
+          activityId: id,
+          errorName: error instanceof Error ? error.name : typeof error,
+        });
+        await this.syncAlarm(Date.now() + DRAW_RETRY_MS);
+      } finally {
+        this.pushing = null;
+      }
+    })();
+    return this.pushing;
+  }
+
+  /** Every push of people's items there is, until one has to wait. */
+  private async runPushes(id: string) {
+    for (;;) {
+      this.push ??= await loadPush(this.env, id);
+      if (!this.push) break;
+      const again = await this.runPush(id, this.push);
+      if (again !== null) return this.syncAlarm(again);
+      this.push = null;
+    }
+    // Read before it goes: most alarms find none.
+    if ((await this.ctx.storage.get<string>(EVENT_ACTIVITY)) !== undefined)
+      await this.ctx.storage.delete(EVENT_ACTIVITY);
+    // A 到点执行 whose time came meanwhile waited for this.
+    await this.armWake(id);
+  }
+
+  /**
+   * Judges a push a batch at a time, each its own turn in the line, asking
+   * before each whether it still may. Null once it is over and told so;
+   * else when to go on with it.
+   */
+  private async runPush(id: string, push: Push): Promise<number | null> {
+    await this.ctx.storage.put(EVENT_ACTIVITY, id);
+    if (!push.over)
+      try {
+        await this.wakeFirst(id, push.arrivedAt, Number.POSITIVE_INFINITY);
+      } catch {
+        return Math.max(this.wakeAgain.at, Date.now() + DRAW_RETRY_MS);
+      }
+    let outcome: EventOutcome = push.over ? "ended" : "done";
+    try {
+      while (!push.over && push.todo.length > 0) {
+        if (push.failedInRow >= EVENT_LIMITS.failuresInRow) {
+          outcome = "failed";
+          break;
+        }
+        const going = await mayRun(this.env, push);
+        if (going.go === "wait") return Date.now() + WAKE_AGAIN_MS;
+        if (going.go === "over") {
+          outcome = going.outcome;
+          break;
+        }
+        push.admission = going.admission;
+        const { stalls } = push;
+        await this.syncAlarm(Date.now() + EVENT_LOOK_MS);
+        await this.serialize(() => this.judgeTurn(id, null));
+        await savePush(this.env, push);
+        if (push.stalls > stalls)
+          return Date.now() + drawRetryDelay(push.stalls);
+      }
+    } finally {
+      // Submissions' own batches take none of it from here on.
+      push.admission = null;
+    }
+    // Behind the last of them that did.
+    return this.serialize(async () => {
+      if (outcome === "done" && push.todo.length > 0) return Date.now();
+      await finishPush(this.env, push, outcome);
+      return null;
+    });
+  }
+
+  /**
    * A submission's place in the queue, told to whoever sent it. One person
    * has one waiting at a time (docs/judge-wake-design.md §2.2): the same
    * one sent again (`again`) shares it, another is asked to come later.
    */
-  private queueTurn(item: QueuedJudgment) {
+  private queueTurn(item: SentJudgment) {
     const theirs = this.codeQueue.filter(
       (turn) => turn.item.userId === item.userId,
     );
@@ -1521,18 +1784,27 @@ export class ActivityDO extends DurableObject<ApiBindings> {
    * asked to come again, not kept waiting; it paused the 红包: this one is
    * told so where it is judged. With hooks several may be due by then.
    */
-  private async wakeFirst(id: string, arrivedAt: number) {
+  private async wakeFirst(
+    id: string,
+    arrivedAt: number,
+    /** How long one held up by a push is waited for. */
+    patience = WAKE_PATIENCE_MS,
+  ) {
+    await this.receiving;
     for (let run = 0; run < WAKE_RUNS_FIRST; run += 1) {
       const wake = await this.wakeDue(id);
       if (!wake || wake.dueAt > arrivedAt) return;
-      const { kind } = await this.wakeNow(id);
+      const running = this.wakeNow(id);
+      const { kind } = await (this.pushing && Number.isFinite(patience)
+        ? within(running, patience, { kind: "wait" as const })
+        : running);
       if (kind === "wait" || kind === "retry")
         throw new ActivityError(
           503,
           "JUDGE_WAKING",
           "时间到了，红包正在更新，请稍后再提交。",
         );
-      if (kind !== "ran") return;
+      if (kind !== "ran" && kind !== "failed") return;
     }
   }
 
@@ -1566,16 +1838,9 @@ export class ActivityDO extends DurableObject<ApiBindings> {
       const before = [...this.arriving]
         .filter((arrival) => arrival.at < wake.dueAt)
         .map((arrival) => arrival.in);
-      if (before.length > 0) {
-        let timer: ReturnType<typeof setTimeout> | undefined;
-        await Promise.race([
-          Promise.all(before),
-          new Promise((resolve) => {
-            timer = setTimeout(resolve, WAKE_ARRIVALS_MS);
-          }),
-        ]);
-        clearTimeout(timer);
-      }
+      if (before.length > 0)
+        await within(Promise.all(before), WAKE_ARRIVALS_MS, null);
+      if (this.pushing) await this.pushedBefore(id, wake);
     }
     const after = (delay: number) => {
       const now = Date.now();
@@ -1613,6 +1878,17 @@ export class ActivityDO extends DurableObject<ApiBindings> {
       await this.armWake(id);
       return outcome;
     });
+  }
+
+  /** What a backend pushed before `wake`'s time is judged first (§3). */
+  private async pushedBefore(id: string, wake: WaitingWake) {
+    const push = await waitingPush(this.env, id).catch(() => null);
+    if (!push || push.arrivedAt >= wake.dueAt || !this.pushing) return;
+    const until = Math.min(
+      wake.dueAt + WAKE_PUSHED_MS,
+      wake.deadline - WAKE_LAST_LOOK_MS,
+    );
+    await within(this.pushing, until - Date.now(), null);
   }
 
   /**
@@ -2300,6 +2576,12 @@ export class ActivityDO extends DurableObject<ApiBindings> {
   private async activityAlarm() {
     const scheduled = await this.ctx.storage.get<string>("scheduledOpenId");
     if (scheduled) await this.serialize(() => this.runSchedule(scheduled));
+    // What a backend pushed goes on by itself; looked after meanwhile.
+    const pushed = await this.ctx.storage.get<string>(EVENT_ACTIVITY);
+    if (pushed) {
+      this.ctx.waitUntil(this.drive(pushed));
+      await this.syncAlarm(Date.now() + EVENT_LOOK_MS);
+    }
     // Due or not: this alarm is spent, and what waits sets its own again.
     const waking = await this.ctx.storage.get<string>(WAKE_ACTIVITY);
     if (waking) await this.wakeNow(waking);
@@ -2465,6 +2747,26 @@ export class ActivityDO extends DurableObject<ApiBindings> {
     if (fetching && request.method === "POST")
       return this.judgeFetch(fetching[1] ?? "", request);
 
+    // 后端推送 (judge/events-routes.ts, which checked who): its answer waits
+    // for no turn in the line.
+    const pushing = /^\/internal\/activities\/([a-f0-9-]{36})\/events$/i.exec(
+      url.pathname,
+    );
+    if (pushing && request.method === "POST") {
+      const id = pushing[1] ?? "";
+      if (!this.ctx.id.equals(this.env.ACTIVITY_DO.idFromName(id)))
+        return Response.json(
+          { error: { code: "INVALID_OBJECT", message: "红包标识不匹配" } },
+          { status: 400 },
+        );
+      try {
+        await this.receive(id, await request.json());
+        return new Response(null, { status: 204 });
+      } catch (error) {
+        return mutationError(error);
+      }
+    }
+
     // 取消排队: outside the line, which it leaves.
     const leaving =
       /^\/internal\/activities\/([a-f0-9-]{36})\/claim\/cancel$/i.exec(
@@ -2594,6 +2896,13 @@ export class ActivityDO extends DurableObject<ApiBindings> {
               (userId) => this.tellMine([userId]),
             );
             await this.scheduleDraw(id);
+            // A push whose alarm was lost, or that its end cut short.
+            if (
+              activity.participationMode === "code" &&
+              !this.pushing &&
+              (await waitingPush(this.env, id))
+            )
+              this.ctx.waitUntil(this.drive(id));
             // A timed draft whose alarm was given up on (sweepActivityLifecycle),
             // or is still of a later time it had before; not one about to be
             // tried again.

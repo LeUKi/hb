@@ -3167,7 +3167,8 @@ export const judgeWakes = sqliteTable(
             AND ${table.givenCiphertext} IS NULL AND ${table.ledgerCiphertext} IS NULL AND ${table.bytes} = 0)
           OR (${table.hook} IS NOT NULL AND ${table.hook} IN ('onUserTimer','onHongbaoTimer','onHongbaoRaise','onHongbaoEnd','onBackendEvent')
             AND typeof(${table.ranAt}) = 'integer' AND ${table.createdAt} = ${table.ranAt} AND ${table.ledgerCiphertext} IS NOT NULL
-            AND typeof(${table.bytes}) = 'integer' AND ${table.bytes} >= 1))
+            AND typeof(${table.bytes}) = 'integer' AND ${table.bytes} >= 1
+            AND (${table.hook} = 'onBackendEvent') = (${table.eventId} IS NOT NULL)))
         AND typeof(${table.tries}) = 'integer' AND ${table.tries} >= 0
         AND ((${table.failure} IS NULL) = (${table.failureDetail} IS NULL))
         AND ${table.ends} IN (0, 1)
@@ -3352,6 +3353,147 @@ export const judgeNoticesDue = sqliteTable(
   ],
 );
 
+/**
+ * What a 红包's backend pushed to it (docs/judge-hooks-design.md §3, §6):
+ * kept as it came before it is answered, then run in the 红包's own line, one
+ * event at a time. `users`: each item a submission for someone who takes
+ * part (onBackendUserEvent), written as any other is; `hongbao`: one run
+ * (onBackendEvent), a row of judge_wakes. Gone 7 days after the 红包 ends.
+ */
+export const judgeEvents = sqliteTable(
+  "judge_events",
+  {
+    activityId: text("activity_id")
+      .notNull()
+      .references(() => activities.id),
+    /** The backend's own id for it: one that comes twice runs once. */
+    id: text("id").notNull(),
+    /** From 1, in the order they came. */
+    seq: integer("seq").notNull(),
+    kind: text("kind", { enum: ["users", "hongbao"] }).notNull(),
+    /** Of a hongbao one, what the backend calls it. */
+    type: text("type"),
+    /** The backend, and which of its keys signed it (RFC 7638 thumbprint). */
+    origin: text("origin").notNull(),
+    key: text("key").notNull(),
+    /** Of the body as it was signed (base64url SHA-256). */
+    digest: text("digest").notNull(),
+    /** What it says (encrypted JSON), until it is done. */
+    bodyCiphertext: text("body_ciphertext"),
+    items: integer("items").notNull(),
+    /**
+     * What became of a users one's items so far (JSON): `[index, id, code]`
+     * each, and of one that was judged its submission's row.
+     */
+    results: text("results"),
+    /** The run of a hongbao one (judge_wakes.n). */
+    runN: integer("run_n"),
+    /** Null while it waits or runs. */
+    outcome: text("outcome", {
+      enum: ["done", "failed", "ended", "paused", "stopped", "key", "full"],
+    }),
+    /** Why its code failed it. */
+    detail: text("detail"),
+    arrivedAt: integer("arrived_at").notNull(),
+    finishedAt: integer("finished_at"),
+  },
+  (table) => [
+    primaryKey({ columns: [table.activityId, table.id] }),
+    uniqueIndex("judge_events_seq_unique").on(table.activityId, table.seq),
+    // One at a time; and the five-minute sweep's: those not done.
+    uniqueIndex("judge_events_waiting_unique")
+      .on(table.activityId)
+      .where(sql`${table.finishedAt} IS NULL`),
+    // People's items still to be judged, or their results to be written.
+    index("judge_events_items_idx")
+      .on(table.activityId)
+      .where(
+        sql`${table.kind} = 'users' AND ${table.bodyCiphertext} IS NOT NULL`,
+      ),
+    index("judge_events_finished_idx").on(table.finishedAt),
+    check(
+      "judge_events_shape",
+      sql`length(${table.id}) BETWEEN 1 AND 64 AND ${table.id} NOT GLOB '*[^A-Za-z0-9._-]*'
+        AND typeof(${table.seq}) = 'integer' AND ${table.seq} >= 1
+        AND ${table.kind} IN ('users','hongbao') AND (${table.kind} = 'hongbao') = (${table.type} IS NOT NULL)
+        AND typeof(${table.items}) = 'integer' AND ${table.items} BETWEEN 1 AND 500
+        AND (${table.kind} = 'users' OR (${table.items} = 1 AND ${table.results} IS NULL))
+        AND (${table.runN} IS NULL OR (${table.kind} = 'hongbao' AND ${table.outcome} IS NOT NULL AND ${table.outcome} = 'done'))
+        AND (${table.outcome} IS NULL OR ${table.outcome} IN ('done','failed','ended','paused','stopped','key','full'))
+        AND (${table.outcome} IS NULL) = (${table.finishedAt} IS NULL)
+        AND (${table.detail} IS NULL OR length(${table.detail}) <= 500)
+        AND typeof(${table.arrivedAt}) = 'integer' AND (${table.finishedAt} IS NULL OR typeof(${table.finishedAt}) = 'integer')`,
+    ),
+  ],
+);
+
+/**
+ * The public keys each backend publishes at /.well-known/hb-keys.json, as
+ * last read (docs/judge-hooks-design.md §3): what it signs with is checked by
+ * them, never by any older than five minutes when something comes in.
+ */
+export const judgeBackendKeys = sqliteTable(
+  "judge_backend_keys",
+  {
+    origin: text("origin").primaryKey(),
+    /** `[{ kid, x, y, thumbprint }]`; null while none were ever read. */
+    keys: text("keys"),
+    fetchedAt: integer("fetched_at"),
+    /** The last try, and what went wrong with it. */
+    triedAt: integer("tried_at").notNull(),
+    failure: text("failure"),
+    /** When none of those before was among those read. */
+    replacedAt: integer("replaced_at"),
+  },
+  (table) => [
+    check(
+      "judge_backend_keys_shape",
+      sql`(${table.keys} IS NULL) = (${table.fetchedAt} IS NULL) AND (${table.keys} IS NULL OR json_valid(${table.keys}))
+        AND typeof(${table.triedAt}) = 'integer'`,
+    ),
+  ],
+);
+
+/**
+ * 停用的后端: nothing it pushes is taken, and no 判定器 reaches it. By the
+ * 站长 for every 判定器 (judge_id empty), by a 判定器's author for their own.
+ * The 站长 may stop every 红包 that uses it too (hongbao_stopped_at), then or
+ * later; those left over are the maintenance task's (backend-stops.ts).
+ */
+export const judgeBackendStops = sqliteTable(
+  "judge_backend_stops",
+  {
+    id: text("id").primaryKey(),
+    origin: text("origin").notNull(),
+    judgeId: text("judge_id").notNull().default(""),
+    /** The 站长's words, for whoever pushes from it and the 判定器's authors. */
+    reason: text("reason"),
+    stoppedAt: integer("stopped_at").notNull(),
+    stoppedByUserId: text("stopped_by_user_id")
+      .notNull()
+      .references(() => users.id),
+    hongbaoStoppedAt: integer("hongbao_stopped_at"),
+    hongbaoStoppedByUserId: text("hongbao_stopped_by_user_id").references(
+      () => users.id,
+    ),
+    liftedAt: integer("lifted_at"),
+    liftedByUserId: text("lifted_by_user_id").references(() => users.id),
+  },
+  (table) => [
+    uniqueIndex("judge_backend_stops_active_unique")
+      .on(table.origin, table.judgeId)
+      .where(sql`${table.liftedAt} IS NULL`),
+    index("judge_backend_stops_time_idx").on(table.stoppedAt),
+    check(
+      "judge_backend_stops_shape",
+      sql`(${table.reason} IS NULL OR length(${table.reason}) BETWEEN 1 AND 400) AND typeof(${table.stoppedAt}) = 'integer'
+        AND (${table.hongbaoStoppedAt} IS NULL OR (${table.judgeId} = '' AND typeof(${table.hongbaoStoppedAt}) = 'integer'))
+        AND (${table.hongbaoStoppedAt} IS NULL) = (${table.hongbaoStoppedByUserId} IS NULL)
+        AND (${table.liftedAt} IS NULL OR typeof(${table.liftedAt}) = 'integer') AND (${table.liftedAt} IS NULL) = (${table.liftedByUserId} IS NULL)`,
+    ),
+  ],
+);
+
 /** A judgment the code failed: for its sender, who is told after five in a row. */
 export const codeFailures = sqliteTable(
   "code_failures",
@@ -3368,6 +3510,10 @@ export const codeFailures = sqliteTable(
     }).notNull(),
     detail: text("detail").notNull(),
     createdAt: integer("created_at").notNull(),
+    /** The hook that failed them; null for judge(). */
+    hook: text("hook"),
+    /** The backend's event it was one of (judge_events), its own id. */
+    eventId: text("event_id"),
   },
   (table) => [
     index("code_failures_activity_time_idx").on(

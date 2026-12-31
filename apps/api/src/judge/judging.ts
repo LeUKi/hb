@@ -24,6 +24,7 @@ import {
   type judgmentStatements,
   ledgerHongbao,
   ledgerJudgmentStatements,
+  type Payee,
 } from "./ledger";
 import { type JudgeNetwork, type JudgeRun, runJudge } from "./sandbox";
 import type { FetchRecord } from "./session";
@@ -72,6 +73,11 @@ export type BatchFacts = {
   /** Those the batch judges: their own parts and next attempts. */
   owns: Map<string, Own>;
   attempts: Map<string, number>;
+  /**
+   * How someone judged here is paid (shareStatements), read once for the
+   * batch; undefined for anyone else, read as they are settled.
+   */
+  payee(userId: string): Promise<Payee | undefined>;
 };
 
 /** One submission about to be judged. */

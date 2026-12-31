@@ -1961,13 +1961,8 @@ it("0103 rebuilds 到点执行 and 动态 with every row, and takes a wake()'s w
     db,
     testEnv.TEST_MIGRATIONS.filter((migration) => migration.name < "0103"),
   );
-  // Opening and judging have guards of their own; this is about what 0103
-  // makes again.
-  for (const name of [
-    "activities_participation_open_guard",
-    "redemption_submissions_mode_insert_guard",
-  ])
-    await db.prepare(`DROP TRIGGER ${name}`).run();
+  // Opening has guards of its own; this is about what 0103 makes again.
+  await db.prepare("DROP TRIGGER activities_participation_open_guard").run();
   const minute = 60_000;
   const start = Math.floor(Date.now() / minute) * minute;
   const [old, hooked] = [crypto.randomUUID(), crypto.randomUUID()];
@@ -2005,6 +2000,12 @@ it("0103 rebuilds 到点执行 and 动态 with every row, and takes a wake()'s w
       .run();
   await open(old);
   const judged = (id: string, hook: string | null) => [
+    db
+      .prepare(
+        `INSERT INTO account_attempt_cooldowns(user_id,revision,origin,attempt_id,accepted_at,next_allowed_at)
+          VALUES(?,1,'activity',?,?,?) ON CONFLICT(user_id) DO UPDATE SET revision=revision+1,attempt_id=excluded.attempt_id`,
+      )
+      .bind(player, `row-${id}`, start, start),
     db
       .prepare(
         `INSERT INTO redemption_submissions(id,activity_id,user_id,submission_id,fingerprint,purpose,participation_mode,outcome,

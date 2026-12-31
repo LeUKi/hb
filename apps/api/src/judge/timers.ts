@@ -11,8 +11,17 @@ import type { ApiBindings } from "../env";
  * its last was past RUN_SMALL.
  */
 export const RUN_BYTES = 32 * 1024 * 1024;
+/** 后端推送 stops earlier, leaving the rest to its timers and 加注. */
+export const PUSHED_BYTES = 24 * 1024 * 1024;
+/** What each item of a push counts for at least. */
+export const PUSHED_ITEM_BYTES = 3 * 1024;
 const RUNS_ALWAYS = 500;
 const RUN_SMALL = 64 * 1024;
+
+const encoder = new TextEncoder();
+/** What a text is stored as, in bytes. */
+export const weigh = (text: string | null) =>
+  text === null ? 0 : encoder.encode(text).length;
 
 /** Whether the 执行记录 of `id`'s 红包 are full: its timers wait for nothing. */
 export const runsFullSql = (id: string) =>

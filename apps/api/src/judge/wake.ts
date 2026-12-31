@@ -33,6 +33,7 @@ import type { ApiBindings } from "../env";
 import { judgeUnitOf, minorFromJudge, wakeForJudge } from "../points/judge";
 import { decryptString, encryptString } from "../security/crypto";
 import { SANDBOXES, stateOf } from "./claims";
+import { waitingEventSql } from "./events";
 import { runDueHook } from "./hook-run";
 import { ledgerHongbao, ownData, pendingTotal, poolLeft } from "./ledger";
 import { declarationsFor, judgedParams } from "./params";
@@ -76,8 +77,9 @@ export type WaitingWake = {
 /**
  * What waits in a 红包 that can still run it; null when nothing does: past
  * its deadline too, whether or not its end is written yet. Written with
- * hooks: the first of its 时间表, or, at once, whom its last run settled and
- * who are not paid yet (hook-run.ts).
+ * hooks: the first of its 时间表 or what its backend pushed (from when that
+ * came), or, at once, whom its last run settled and who are not paid yet
+ * (hook-run.ts).
  */
 export async function waitingWake(
   env: ApiBindings,
@@ -85,7 +87,9 @@ export async function waitingWake(
 ): Promise<WaitingWake | null> {
   const row =
     await env.DB.prepare(`SELECT w.n, COALESCE(w.tries, 0) AS tries, a.deadline,
-        CASE WHEN c.settling_run IS NOT NULL THEN 0 WHEN c.hooks IS NOT NULL THEN ${firstTimerSql("a.id")} ELSE w.due_at END AS dueAt
+        CASE WHEN c.settling_run IS NOT NULL THEN 0 WHEN c.hooks IS NOT NULL
+          THEN (SELECT MIN(at) FROM (SELECT ${firstTimerSql("a.id")} AS at UNION ALL SELECT ${waitingEventSql("a.id")}))
+          ELSE w.due_at END AS dueAt
       FROM activities a JOIN activity_code c ON c.activity_id = a.id
       LEFT JOIN judge_wakes w ON w.activity_id = a.id AND w.ran_at IS NULL AND w.failure IS NULL
     WHERE a.id = ? AND a.ended_at IS NULL AND a.deadline > ? AND c.paused_at IS NULL AND c.stopped_at IS NULL`)

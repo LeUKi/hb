@@ -102,6 +102,11 @@
       "name": "OUTBOUND_CHECKS",
       "namespace_id": "1007",
       "simple": { "limit": 20, "period": 60 }
+    },
+    {
+      "name": "BACKEND_CALLS",
+      "namespace_id": "1009",
+      "simple": { "limit": 120, "period": 60 }
     }
   ],
   "services": [{ "binding": "CAP", "service": "hb-cap" }],

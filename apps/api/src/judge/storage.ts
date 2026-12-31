@@ -62,7 +62,8 @@ export const judgeData = (
     | "setup"
     | "ledger"
     | "player"
-    | "keys",
+    | "keys"
+    | "event",
 ) => `judge:${activityId}:${part}`;
 
 /** The fingerprint (judge.js) and the tests' digest: SHA-256 of the text. */

@@ -1,280 +1,50 @@
-import {
-  env,
-  runDurableObjectAlarm,
-  runInDurableObject,
-} from "cloudflare:test";
-import type { ActivityInput } from "@hb/contracts";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { env } from "cloudflare:test";
+import { describe, expect, it, vi } from "vitest";
 import { SOURCE_HEADER } from "../src/activities/claim-service";
-import { createActivity, getPublicActivity } from "../src/activities/service";
-import { app } from "../src/app";
+import { getPublicActivity } from "../src/activities/service";
 import { tryMyJudge } from "../src/judge/judges";
 import { judgeData } from "../src/judge/storage";
 import { runWake } from "../src/judge/wake";
 import { decryptString } from "../src/security/crypto";
 import { advanceAttemptCooldown } from "./advance-attempt-cooldown";
+import { actor, bindings, check, judgeSettings } from "./code-fixtures";
 import {
-  type Actor,
-  actor,
-  bindings,
-  check,
-  coded,
-  give,
-  judgeSettings,
-  origin,
-  plus,
-  settings,
-} from "./code-fixtures";
+  type Answer,
+  activityRow,
+  alarm,
+  alarmAt,
+  author,
+  claim,
+  clock,
+  code,
+  draft,
+  game,
+  hookStage,
+  join,
+  MINUTE,
+  minute,
+  object,
+  open,
+  opening,
+  opens,
+  people,
+  post,
+  said,
+  stateOf,
+  submit,
+  TESTS,
+  timers,
+  uid,
+} from "./hook-fixtures";
 
 // A 红包 whose judge.js is written with hooks (docs/judge-hooks-design.md):
 // opened, joined, submitted to, its timers run.
 
-const MINUTE = 60_000;
+hookStage();
 
-/** What the code does as it opens; the rest of it is given. */
-const game = ({
-  meta = "",
-  open = "return { state: { joined: 0 }, view: { summary: '等人' }, notices: 2, timer: hongbao.openedAt + 90000 };",
-  join = "return { state: { joined: state.joined + 1 }, players: [{ id: player.id, state: { joinedAt: now }, message: '进来了', announce: '进来了' }] };",
-  timer = "return {};",
-  does = [],
-  submit = true,
-  more = "",
-}: {
-  meta?: string;
-  /** Null: without onHongbaoOpen. */
-  open?: string | null;
-  join?: string | null;
-  timer?: string | null;
-  /** onUserSubmit's answer to "do <n>", JS, one after another. */
-  does?: string[];
-  /** False: without onUserSubmit. */
-  submit?: boolean;
-  /** Other exports. */
-  more?: string;
-} = {}) => `export const meta = { name: "钩子", raise: true, ${meta} };
-${open === null ? "" : `export function onHongbaoOpen({ now, params, hongbao, state, claims }) { ${open} }`}
-${join === null ? "" : `export function onUserJoin({ now, player, input, hongbao, state }) { ${join} }`}
-${submit ? "export " : ""}function onUserSubmit(given) {
-  const { now, player, input, param, source, hongbao, state } = given;
-  const [verb, ...rest] = input.split(" ");
-  const mine = (write) => ({ players: [{ id: player.id, ...write }] });
-  if (verb === "boom") throw new Error("炸了");
-  if (verb === "add") return mine({ add: Number(rest[0]), message: "加了", state: { last: input } });
-  if (verb === "cash") return mine({ settle: true, message: "拿走了" });
-  if (verb === "do") return [${does.map((answer) => `() => (${answer})`).join(", ")}][Number(rest[0])]();
-  if (verb === "end") return { end: true };
-  return mine({ view: { summary: "收到", data: { now, player, input, param, source, unclaimed: hongbao.unclaimed, state } } });
-}
-${timer === null ? "" : `export function onHongbaoTimer({ now, players, state, hongbao }) { ${timer} }`}
-${more}
-`;
-
-let admin: Actor;
-let author: Actor;
-/** How far the clock is ahead of the machine's: alarms are run by hand. */
-let ahead = 0;
-const opened: string[] = [];
-
-beforeEach(async () => {
-  ahead = 0;
-  const real = Date.now.bind(Date);
-  vi.spyOn(Date, "now").mockImplementation(() => real() + ahead);
-  admin = await actor();
-  author = await actor();
-  await settings({ hongbao_enabled: 1, raise_enabled: 1 });
-  await judgeSettings({
-    enabled: 1,
-    hooks_level: 3,
-    network_enabled: 1,
-    daily_deploy_limit_plus: 100,
-    daily_open_limit_plus: 100,
-  });
-  await plus(author);
-  await give(admin, author, "50.00");
-});
-
-afterEach(async () => {
-  for (const id of opened.splice(0))
-    await runInDurableObject(object(id), async (_instance, state) => {
-      await state.storage.deleteAlarm();
-    });
-  vi.restoreAllMocks();
-});
-
-const object = (id: string) =>
-  env.ACTIVITY_DO.get(env.ACTIVITY_DO.idFromName(id));
-const alarmAt = (id: string) =>
-  runInDurableObject(object(id), (_instance, state) =>
-    state.storage.getAlarm(),
-  );
-/** The alarm, as its time coming would run it. */
-const alarm = (id: string) => runDurableObjectAlarm(object(id));
-
-function post(user: Actor, path: string, body: unknown) {
-  return app.request(
-    `${origin}${path}`,
-    {
-      method: "POST",
-      headers: {
-        Origin: origin,
-        Cookie: user.cookie,
-        "X-CSRF-Token": user.csrf,
-        "Content-Type": "application/json",
-      },
-      body: JSON.stringify(body),
-    },
-    bindings,
-  );
-}
-
-const TESTS = JSON.stringify({
-  tests: [
-    {
-      name: "加",
-      hook: "onUserSubmit",
-      who: "小明",
-      input: "add 10",
-      players: { 小明: {} },
-      expect: { player: { pending: 10 } },
-    },
-  ],
-});
-
-async function draft(
-  parts: Parameters<typeof game>[0] = {},
-  extra: Partial<ActivityInput> = {},
-  totalAmount = "1.00",
-  tests = TESTS,
-) {
-  const code = game(parts);
-  const { body } = await check(author, code, tests, { name: "钩子" });
-  expect(
-    [
-      body.check.declarationProblems ?? [],
-      body.check.testsProblem ?? body.check.loadProblem ?? [],
-      body.check.tests.map((test) => test.problem ?? []),
-    ].flat(2),
-  ).toEqual([]);
-  expect(body.check).toMatchObject({ passed: true });
-  return createActivity(bindings, author.id, {
-    requestId: crypto.randomUUID(),
-    activity: {
-      ...coded(
-        { totalAmount },
-        {
-          code,
-          tests,
-          judgeId: body.check.judge?.id,
-          version: body.check.judge?.version,
-        },
-      ),
-      allowRaise: true,
-      ...extra,
-    } as ActivityInput,
-  });
-}
-
-const opens = (saved: { id: string; version: number }) =>
-  post(author, `/api/me/activities/${saved.id}/open`, {
-    version: saved.version,
-  });
-
-async function open(...given: Parameters<typeof draft>) {
-  const saved = await draft(...given);
-  const response = await opens(saved);
-  expect(response.status).toBe(200);
-  opened.push(saved.id);
-  return saved.id;
-}
-
-const code = (id: string) =>
-  env.DB.prepare("SELECT * FROM activity_code WHERE activity_id = ?")
-    .bind(id)
-    .first<Record<string, unknown>>() as Promise<Record<string, unknown>>;
-const activityRow = (id: string) =>
-  env.DB.prepare(
-    "SELECT opened_at AS openedAt, deadline, ended_at AS endedAt, end_reason AS endReason FROM activities WHERE id = ?",
-  )
-    .bind(id)
-    .first<{
-      openedAt: number;
-      deadline: number;
-      endedAt: number | null;
-      endReason: string | null;
-    }>() as Promise<{
-    openedAt: number;
-    deadline: number;
-    endedAt: number | null;
-    endReason: string | null;
-  }>;
-const timers = async (id: string) =>
-  (
-    await env.DB.prepare(
-      "SELECT user_id AS userId, kind, key, due_at AS dueAt, tries, title, message, enabled FROM judge_timers WHERE activity_id = ? ORDER BY kind, user_id, due_at",
-    )
-      .bind(id)
-      .all()
-  ).results;
-const opening = async (id: string) =>
-  JSON.parse(
-    await decryptString(
-      String((await code(id)).setup_ciphertext),
-      env,
-      judgeData(id, "setup"),
-    ),
-  );
-
-type Answer = {
-  status: number;
-  error?: { code: string; message: string };
-  body: Record<string, unknown>;
-};
-
-async function claim(
-  id: string,
-  user: Actor,
-  body: Record<string, unknown>,
-): Promise<Answer> {
-  const submissionId = String(body.submissionId ?? crypto.randomUUID());
-  await advanceAttemptCooldown(env.DB, user.id, submissionId);
-  const response = await post(user, `/api/activities/${id}/claim`, {
-    participationMode: "code",
-    ...body,
-    submissionId,
-  });
-  const answer = (await response.json()) as Record<string, unknown>;
-  return {
-    status: response.status,
-    body: answer,
-    ...(answer.error ? { error: answer.error as Answer["error"] } : {}),
-  };
-}
-const join = (id: string, user: Actor, more: Record<string, unknown> = {}) =>
-  claim(id, user, { join: true, ...more });
-const submit = (
-  id: string,
-  user: Actor,
-  input: string,
-  more: Record<string, unknown> = {},
-) => claim(id, user, { input, ...more });
 /** What onUserSubmit was given of it, by one that says so. */
 const given = (answer: Answer) =>
   (answer.body.view as { data: Record<string, unknown> }).data;
-const said = (answer: Answer) => ({
-  status: answer.status,
-  code: answer.error?.code,
-});
-const uid = (user: Actor) => Number(user.externalId);
-
-const people = async (id: string) =>
-  (
-    await env.DB.prepare(
-      "SELECT user_id AS userId, judged, pending_minor AS pending, settled_minor AS settled, link, notice, told_last AS toldLast FROM code_judge_people WHERE activity_id = ? ORDER BY first_at, rowid",
-    )
-      .bind(id)
-      .all()
-  ).results;
 /** What each submission is kept with, in the order they were judged. */
 const judged = async (id: string) =>
   Promise.all(
@@ -309,17 +79,6 @@ const judged = async (id: string) =>
       ),
     })),
   );
-const stateOf = async (id: string) => {
-  const kept = (await code(id)).state_ciphertext;
-  return kept === null
-    ? null
-    : JSON.parse(
-        await decryptString(String(kept), env, judgeData(id, "state")),
-      );
-};
-
-/** Up to the whole minute a time asked for comes due at. */
-const minute = (at: number) => Math.ceil(at / MINUTE) * MINUTE;
 
 describe("开放", () => {
   it("runs onHongbaoOpen once: its state, view, 微通知 and first time", async () => {
@@ -391,10 +150,7 @@ describe("开放", () => {
 
   it("tells the 红包 page whether they join first, and only its page plays it", async () => {
     const shown = async (...given: Parameters<typeof draft>) => {
-      const { judge } = await getPublicActivity(
-        bindings,
-        await open(...given),
-      );
+      const { judge } = await getPublicActivity(bindings, await open(...given));
       const { joins, joinOnly, pageOnly } = judge ?? {};
       return { joins, joinOnly, pageOnly };
     };
@@ -844,7 +600,7 @@ const runMoves = async (id: string) =>
   ).results;
 /** The clock to the minute `at` comes due at, and its alarm run. */
 async function pass(id: string, at: number) {
-  ahead += Math.max(0, minute(at) - Date.now());
+  clock.ahead += Math.max(0, minute(at) - Date.now());
   await alarm(id);
 }
 
@@ -972,7 +728,7 @@ describe("定时", () => {
       new Date(at).toISOString(),
     );
     // Late: what came due meanwhile is one run.
-    ahead += at - Date.now() + 1;
+    clock.ahead += at - Date.now() + 1;
     await alarm(id);
     expect(await runs(id)).toMatchObject([
       {
@@ -1050,7 +806,7 @@ describe("定时", () => {
     expect(await timers(id)).toEqual([]);
     await submit(id, user, "do 0");
     // Past it, its alarm not yet gone off: whoever comes now comes after.
-    ahead += at - Date.now() + 5;
+    clock.ahead += at - Date.now() + 5;
     expect(
       given(
         await submit(id, other, "x").then(async (answer) => {
@@ -1210,7 +966,7 @@ describe("定时", () => {
     await join(id, one);
     await join(id, two);
     const { openedAt } = await activityRow(id);
-    ahead += minute(openedAt + 90_000) - Date.now();
+    clock.ahead += minute(openedAt + 90_000) - Date.now();
     // Its own batch goes in; the one that pays them is lost.
     let batches = 0;
     const DB = new Proxy(env.DB, {
@@ -1273,7 +1029,7 @@ describe("定时", () => {
     expect(
       (await getPublicActivity(bindings, id)).judge?.wakeAt,
     ).toBeUndefined();
-    ahead += 5 * MINUTE;
+    clock.ahead += 5 * MINUTE;
     await alarm(id);
     expect(await runs(id)).toHaveLength(1);
     expect((await submit(id, user, "add 5")).status).toBe(200);

@@ -13,6 +13,7 @@ import {
 } from "../../../../kit/runtime/index.mjs";
 import { ActivityError } from "../activities/errors";
 import type { ApiBindings } from "../env";
+import type { QueuedJudgment } from "./batch";
 import {
   claimsInUnits,
   hongbaoRecord,
@@ -51,9 +52,16 @@ const turnedAwayFor = {
   ended: () => new ActivityError(409, "ACTIVITY_ENDED", "红包已经结束了。"),
 };
 
-/** The hook a submission runs. */
-export const hookFor = (input: { join?: true | undefined }) =>
-  input.join ? ("onUserJoin" as const) : ("onUserSubmit" as const);
+/** The hook a submission runs, by what sent it. */
+export const hookFor = (
+  input: { join?: true | undefined },
+  source?: QueuedJudgment["source"],
+) =>
+  source === "backend"
+    ? ("onBackendUserEvent" as const)
+    : input.join
+      ? ("onUserJoin" as const)
+      : ("onUserSubmit" as const);
 
 /**
  * A submission no hook of this 红包 takes: 参加 where there is nothing to
@@ -62,8 +70,9 @@ export const hookFor = (input: { join?: true | undefined }) =>
 export function hookMissing(
   opened: OpenedHooks | null,
   input: { join?: true | undefined },
+  source?: QueuedJudgment["source"],
 ) {
-  const hook = hookFor(input);
+  const hook = hookFor(input, source);
   if (opened ? opened.names.includes(hook) : !input.join) return null;
   return input.join
     ? new ActivityError(409, "JOIN_UNUSED", "这个红包不用先参加，直接提交。")
@@ -75,7 +84,9 @@ export const networkFor = (
   row: JudgeRow,
   opened: OpenedHooks | null,
   input: { join?: true | undefined },
-) => (opened ? (opened.network?.[hookFor(input)] ?? null) : networkOf(row));
+  source?: QueuedJudgment["source"],
+) =>
+  opened ? (opened.network?.[hookFor(input, source)] ?? null) : networkOf(row);
 
 /**
  * What is known of a submission before it waits its turn, or has any 微通知
@@ -135,17 +146,17 @@ export function hookJudging(
     attempts: (userId) => partOf(userId)?.attempts ?? 0,
     settled: (userId) => (partOf(userId)?.settled ?? null) !== null,
     turnedAway: (item) => {
-      const missing = hookMissing(opened, item.input);
+      const missing = hookMissing(opened, item.input, item.source);
       if (missing) return missing;
       // Someone not in it yet has no number here, and none has 0.
       const why = hookRefusal(
         scenario,
-        hookFor(item.input),
+        hookFor(item.input, item.source),
         idOf.get(item.userId) ?? 0,
       );
       return why ? turnedAwayFor[why]() : null;
     },
-    networkFor: (item) => networkFor(row, opened, item.input),
+    networkFor: (item) => networkFor(row, opened, item.input, item.source),
     own: (userId) => {
       const part = partOf(userId);
       return { view: (part?.view ?? null) as never, link: part?.param ?? null };
@@ -154,15 +165,20 @@ export function hookJudging(
       scenario.claims = claimsInUnits(claims, unit);
     },
     ask: ({ item, account, now, row: current }) => {
-      const hook = hookFor(item.input);
+      const hook = hookFor(item.input, item.source);
+      const user = {
+        id: Number(account.externalId),
+        username: account.username,
+        name: account.name,
+        avatar: account.avatar,
+        level: account.level as never,
+      };
+      // What a backend pushes says only who: the rest is theirs in the room
+      // (submitInput), which was not read into it.
+      const part = partOf(item.userId);
+      if (part && item.source === "backend") part.user = user;
       const asked = submitInput(scenario, {
-        user: {
-          id: Number(account.externalId),
-          username: account.username,
-          name: account.name,
-          avatar: account.avatar,
-          level: account.level as never,
-        },
+        user,
         input: item.input.input,
         param: item.input.link ?? null,
         source: item.source ?? "viewer",
@@ -263,6 +279,8 @@ export function hookJudging(
                 submissionId: item.input.submissionId,
                 fingerprint: item.fingerprint,
                 arrivedAt: item.arrivedAt,
+                pushed: item.source === "backend",
+                payee: facts.payee,
                 input: item.input.input,
                 link: asked.param,
                 now,
@@ -286,6 +304,7 @@ export function hookJudging(
                   ...self,
                   shorthand: false,
                   source: asked.source,
+                  ...(item.event ? { event: item.event.id } : {}),
                   player: {
                     ...(ownState === undefined ? {} : { state: ownState }),
                     ...(view === undefined ? {} : { view }),

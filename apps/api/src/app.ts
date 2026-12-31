@@ -22,6 +22,7 @@ import { openRoutes } from "./balance/open-routes";
 import { balanceRoutes } from "./balance/routes";
 import { discoveryRoutes } from "./discovery/routes";
 import type { ApiContext } from "./env";
+import { eventRoutes } from "./judge/events-routes";
 import { judgeRoutes } from "./judge/routes";
 import { miniCors, miniRoutes } from "./mini/routes";
 import { JudgeNoticesError } from "./notices/judge";
@@ -159,6 +160,8 @@ export type AppType = typeof app;
 // these with plain fetch.
 (app as unknown as Hono<ApiContext>).route("/api", pageIdentityRoutes);
 (app as unknown as Hono<ApiContext>).route("/api", hongbaoInfoRoutes);
+// 后端推送事件 (docs/judge-hooks-design.md §3), for such a server too.
+(app as unknown as Hono<ApiContext>).route("/api", eventRoutes);
 // 社区小程序 (docs/mini-app-design.md §7), the same way.
 (app as unknown as Hono<ApiContext>).route("/api", miniRoutes);
 // 取消排队 (docs/claim-capacity-design.md §3 第 1 期), the same way.

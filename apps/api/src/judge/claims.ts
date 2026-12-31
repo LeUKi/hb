@@ -50,7 +50,7 @@ import {
   digestPassword,
   encryptString,
 } from "../security/crypto";
-import { judgeBatch, type QueuedJudgment } from "./batch";
+import { judgeBatch, type SentJudgment } from "./batch";
 import { assertHookTakes, networkFor } from "./hook-judging";
 import { poolLeft } from "./ledger";
 import { judgedParams } from "./params";
@@ -160,7 +160,7 @@ export async function admitCodeClaim(
   humanVerified: boolean,
   arrivedAt: number,
   source?: "token",
-): Promise<{ item: QueuedJudgment } | { alone: true; answered?: true }> {
+): Promise<{ item: SentJudgment } | { alone: true; answered?: true }> {
   const { fingerprint } = await participationRequest(
     env,
     activityId,
@@ -232,25 +232,39 @@ export async function recordFailure(
   row: JudgeRow,
   sender: string,
   userId: string,
-  kind: "threw" | "timeout" | "invalid" | "memory",
-  detail: string,
-  /** When the judgment began: its 份's day. */
-  now: number,
-  hung = false,
-  /** 联网: the requests it sent out. */
-  fetches = 0,
+  failure: {
+    kind: "threw" | "timeout" | "invalid" | "memory";
+    detail: string;
+    /** When the judgment began: its 份's day. */
+    now: number;
+    hung?: boolean;
+    /** 联网: the requests it sent out. */
+    fetches?: number;
+  },
+  /** 新写法 (docs/judge-hooks-design.md §6): what ran, and for what. */
+  hook?: {
+    name: string;
+    networked: boolean;
+    /** 后端推送: the event it was one of. */
+    eventId: string | null;
+    /** Whether it counts: once for all the failures of one event. */
+    counts: boolean;
+  },
 ) {
+  const { kind, detail, now, hung = false, fetches = 0 } = failure;
   const timeout = Number(kind === "timeout");
   const moves = Number(kind === "timeout" && !hung);
-  const counts = Number(countsToPause(row, sender, userId));
+  const counts = Number(hook?.counts ?? countsToPause(row, sender, userId));
   await env.DB.batch([
-    env.DB.prepare(`INSERT INTO code_failures (id, activity_id, user_id, kind, detail, created_at)
-      VALUES (?, ?, ?, ?, ?, ${databaseNow})`).bind(
+    env.DB.prepare(`INSERT INTO code_failures (id, activity_id, user_id, kind, detail, created_at, hook, event_id)
+      VALUES (?, ?, ?, ?, ?, ${databaseNow}, ?, ?)`).bind(
       crypto.randomUUID(),
       row.activityId,
       userId,
       kind,
       detail.slice(0, 500),
+      hook?.name ?? null,
+      hook?.eventId ?? null,
     ),
     env.DB.prepare(`UPDATE activity_code SET failures_in_row = MIN(failures_in_row + ?, ?),
       paused_at = CASE WHEN paused_at IS NULL AND failures_in_row + ? >= ? THEN ${databaseNow} ELSE paused_at END,
@@ -269,7 +283,7 @@ export async function recordFailure(
       fingerprint: row.fingerprint,
       fresh: row.sandbox,
       protocol: row.protocol,
-      networked: row.network !== null,
+      networked: hook?.networked ?? row.network !== null,
       userId: sender,
       activityId: row.activityId,
       timeouts: timeout,
@@ -523,17 +537,13 @@ export async function claimByCode(
       outcome.failure === "load" ? "threw" : outcome.failure,
     );
     if (
-      await recordFailure(
-        env,
-        row,
-        activity.authorId,
-        userId,
+      await recordFailure(env, row, activity.authorId, userId, {
         kind,
-        outcome.detail,
-        submission.now,
-        outcome.hung,
-        fetches.length,
-      )
+        detail: outcome.detail,
+        now: submission.now,
+        hung: outcome.hung ?? false,
+        fetches: fetches.length,
+      })
     )
       hooks.paused?.();
     throw failed();
@@ -542,17 +552,12 @@ export async function claimByCode(
   const read = readVerdict(outcome.verdict, share, row.protocol);
   if ("error" in read) {
     if (
-      await recordFailure(
-        env,
-        row,
-        activity.authorId,
-        userId,
-        "invalid",
-        read.error.detail,
-        submission.now,
-        false,
-        fetches.length,
-      )
+      await recordFailure(env, row, activity.authorId, userId, {
+        kind: "invalid",
+        detail: read.error.detail,
+        now: submission.now,
+        fetches: fetches.length,
+      })
     )
       hooks.paused?.();
     throw failed();

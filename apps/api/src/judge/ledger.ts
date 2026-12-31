@@ -44,9 +44,11 @@ import {
   digestPassword,
   encryptString,
 } from "../security/crypto";
+import type { BatchFacts } from "./judging";
 import { pausedByWakeSql } from "./pause";
 import type { FetchRecord } from "./session";
 import { type JudgeRow, judgeData } from "./storage";
+import { PUSHED_ITEM_BYTES, weigh } from "./timers";
 import { usageStatement } from "./usage";
 
 /** Where a person's own state and view are sealed: theirs alone. */
@@ -393,7 +395,7 @@ export async function settlementStatements(
   env: ApiBindings,
   activity: ActivityRow,
   person: { userId: string; amount: number; at: number },
-  known?: Parameters<typeof shareStatements>[3],
+  known?: Payee,
 ) {
   const settle = (claimId: string | null) =>
     env.DB.prepare(`UPDATE code_judge_people SET settled_at = ?, settled_minor = pending_minor, claim_id = ?,
@@ -484,6 +486,22 @@ export async function settlingPaused(env: ApiBindings, activity: ActivityRow) {
   );
 }
 
+/** What paying someone takes (shareStatements), read already. */
+export type Payee = NonNullable<Parameters<typeof shareStatements>[3]>;
+
+/** The 商户 a 红包's shares are paid from; null for one paid otherwise. */
+export async function merchantOf(
+  env: ApiBindings,
+  activity: ActivityRow,
+): Promise<Payee["merchant"]> {
+  if (activity.funding !== "merchant") return null;
+  return env.DB.prepare(
+    "SELECT client_id, version FROM merchants WHERE id = ? AND author_id = ? AND mode = ?",
+  )
+    .bind(activity.merchantId, activity.authorId, activity.paymentMode)
+    .first<{ client_id: string; version: number }>();
+}
+
 /** People settled a batch at a time, and batches a call. */
 const SETTLE_PAGE = 20;
 const SETTLE_ROUNDS = 10;
@@ -510,17 +528,7 @@ async function settlePage(
         )
           .bind(JSON.stringify(paid.map(({ userId }) => userId)))
           .all<{ id: string; externalId: string; username: string }>(),
-        activity.funding === "merchant"
-          ? env.DB.prepare(
-              "SELECT client_id, version FROM merchants WHERE id = ? AND author_id = ? AND mode = ?",
-            )
-              .bind(
-                activity.merchantId,
-                activity.authorId,
-                activity.paymentMode,
-              )
-              .first<{ client_id: string; version: number }>()
-          : null,
+        merchantOf(env, activity),
       ])
     : [null, null];
   const accountOf = new Map(accounts?.results.map((user) => [user.id, user]));
@@ -748,6 +756,11 @@ export type JudgmentWrite = {
   fingerprint: string;
   /** When it reached the 红包: the submission's created_at. */
   arrivedAt: number;
+  /**
+   * 后端推送: no attempt of theirs, so no interval before their next; what
+   * it writes counts for the 红包's 执行记录 (docs/judge-hooks-design.md §6).
+   */
+  pushed?: boolean;
   /** What was typed, "" for 参加. */
   input: string;
   /** Its 链接参数, null for none. */
@@ -777,6 +790,8 @@ export type JudgmentWrite = {
   ended: "judge" | "empty" | null;
   /** What it wrote besides the shared state and view, for the records. */
   ledger: Json;
+  /** How someone is paid, when the batch has read it already. */
+  payee?: BatchFacts["payee"];
   /** 新写法: the hook that ran and what only it may write. */
   hook?: {
     name: "onUserJoin" | "onUserSubmit" | "onBackendUserEvent";
@@ -977,11 +992,12 @@ export async function judgmentStatements(
     if (!write.settle) continue;
     const after = moves[index]?.after ?? 0;
     settling.push(
-      await settlementStatements(env, activity, {
-        userId: write.userId,
-        amount: after,
-        at: now,
-      }),
+      await settlementStatements(
+        env,
+        activity,
+        { userId: write.userId, amount: after, at: now },
+        after > 0 ? await judgment.payee?.(write.userId) : undefined,
+      ),
     );
   }
   // The one judged settled with money now: this attempt won it, as a
@@ -999,8 +1015,20 @@ export async function judgmentStatements(
     return param && !param.keep ? param.value : undefined;
   };
   const self = owns[0];
+  // Beside its rows, what grows with what its code keeps.
+  const pushedBytes = Math.max(
+    PUSHED_ITEM_BYTES,
+    [
+      judgmentState,
+      fetchesCiphertext,
+      ledgerCiphertext,
+      view ? JSON.stringify(view.value) : null,
+    ].reduce((sum, text) => sum + weigh(text), 0),
+  );
   const statements = [
-    ...attemptWriteStatements(env, userId, "activity", rowId),
+    ...(judgment.pushed
+      ? []
+      : attemptWriteStatements(env, userId, "activity", rowId)),
     claimGuardStatement(env, activity, "code", userId, judgment.admission),
     env.DB.prepare(`INSERT INTO redemption_submissions
       (id, activity_id, user_id, submission_id, fingerprint, purpose, participation_mode, outcome, matched_password_id, created_at, validated_at, finished_at)
@@ -1112,7 +1140,8 @@ export async function judgmentStatements(
       view_summary = CASE WHEN ?3 THEN view_summary ELSE ?4 END,
       view_data = CASE WHEN ?3 THEN view_data ELSE ?5 END,
       view_at = CASE WHEN ?3 THEN view_at ELSE ?6 END,
-${hook?.shown ? " params_shown = ?9," : ""} notices = COALESCE(?8, notices), updated_at = ${databaseNow}
+${hook?.shown ? " params_shown = ?9," : ""}${judgment.pushed ? ` run_bytes = run_bytes + ${pushedBytes},` : ""}
+      notices = COALESCE(?8, notices), updated_at = ${databaseNow}
       WHERE activity_id = ?7`).bind(
       Number(stateText === null),
       stateCiphertext,
@@ -1210,6 +1239,7 @@ ${hook?.shown ? " params_shown = ?9," : ""} notices = COALESCE(?8, notices), upd
           amount: moves[index]?.after ?? 0,
           claimId: settlement?.claimId ?? null,
           pointsId: settlement?.pointsId ?? null,
+          paymentId: settlement?.paymentId ?? null,
         },
       ];
     }),

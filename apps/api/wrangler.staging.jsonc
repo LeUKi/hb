@@ -128,6 +128,11 @@
       "name": "OUTBOUND_CHECKS",
       "namespace_id": "1107",
       "simple": { "limit": 20, "period": 60 }
+    },
+    {
+      "name": "BACKEND_CALLS",
+      "namespace_id": "1109",
+      "simple": { "limit": 120, "period": 60 }
     }
   ],
   "analytics_engine_datasets": [

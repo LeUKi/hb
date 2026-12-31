@@ -2,7 +2,8 @@
 -- hooks. A 红包 opened with one keeps what it exports (activity_code.hooks),
 -- what is still to run or say (judge_timers), and its runs besides
 -- submissions in judge_wakes and judge_wake_moves, which are made again with
--- room for them, as activity_announcements is for the 动态 of a run. Nothing
+-- room for them, as activity_announcements is for the 动态 of a run. What its
+-- backend pushes is kept in judge_events. Nothing
 -- already there changes: hooks is null for every 红包 so far, and the API
 -- before this writes these tables as it did. hooks_level starts at 0, off.
 CREATE TABLE `judge_notices_due` (
@@ -58,6 +59,84 @@ CREATE TABLE `judge_timers` (
 CREATE INDEX `judge_timers_next_idx` ON `judge_timers` (`activity_id`,`due_at`) WHERE "judge_timers"."enabled" = 1;
 --> statement-breakpoint
 CREATE INDEX `judge_timers_due_idx` ON `judge_timers` (`due_at`,`activity_id`) WHERE "judge_timers"."enabled" = 1;
+--> statement-breakpoint
+CREATE TABLE `judge_events` (
+	`activity_id` text NOT NULL,
+	`id` text NOT NULL,
+	`seq` integer NOT NULL,
+	`kind` text NOT NULL,
+	`type` text,
+	`origin` text NOT NULL,
+	`key` text NOT NULL,
+	`digest` text NOT NULL,
+	`body_ciphertext` text,
+	`items` integer NOT NULL,
+	`results` text,
+	`run_n` integer,
+	`outcome` text,
+	`detail` text,
+	`arrived_at` integer NOT NULL,
+	`finished_at` integer,
+	PRIMARY KEY(`activity_id`, `id`),
+	FOREIGN KEY (`activity_id`) REFERENCES `activities`(`id`) ON UPDATE no action ON DELETE no action,
+	CONSTRAINT "judge_events_shape" CHECK(length("judge_events"."id") BETWEEN 1 AND 64 AND "judge_events"."id" NOT GLOB '*[^A-Za-z0-9._-]*'
+        AND typeof("judge_events"."seq") = 'integer' AND "judge_events"."seq" >= 1
+        AND "judge_events"."kind" IN ('users','hongbao') AND ("judge_events"."kind" = 'hongbao') = ("judge_events"."type" IS NOT NULL)
+        AND typeof("judge_events"."items") = 'integer' AND "judge_events"."items" BETWEEN 1 AND 500
+        AND ("judge_events"."kind" = 'users' OR ("judge_events"."items" = 1 AND "judge_events"."results" IS NULL))
+        AND ("judge_events"."run_n" IS NULL OR ("judge_events"."kind" = 'hongbao' AND "judge_events"."outcome" IS NOT NULL AND "judge_events"."outcome" = 'done'))
+        AND ("judge_events"."outcome" IS NULL OR "judge_events"."outcome" IN ('done','failed','ended','paused','stopped','key','full'))
+        AND ("judge_events"."outcome" IS NULL) = ("judge_events"."finished_at" IS NULL)
+        AND ("judge_events"."detail" IS NULL OR length("judge_events"."detail") <= 500)
+        AND typeof("judge_events"."arrived_at") = 'integer' AND ("judge_events"."finished_at" IS NULL OR typeof("judge_events"."finished_at") = 'integer'))
+);
+--> statement-breakpoint
+CREATE UNIQUE INDEX `judge_events_seq_unique` ON `judge_events` (`activity_id`,`seq`);
+--> statement-breakpoint
+CREATE UNIQUE INDEX `judge_events_waiting_unique` ON `judge_events` (`activity_id`) WHERE "judge_events"."finished_at" IS NULL;
+--> statement-breakpoint
+CREATE INDEX `judge_events_items_idx` ON `judge_events` (`activity_id`) WHERE "judge_events"."kind" = 'users' AND "judge_events"."body_ciphertext" IS NOT NULL;
+--> statement-breakpoint
+CREATE INDEX `judge_events_finished_idx` ON `judge_events` (`finished_at`);
+--> statement-breakpoint
+CREATE TABLE `judge_backend_keys` (
+	`origin` text PRIMARY KEY NOT NULL,
+	`keys` text,
+	`fetched_at` integer,
+	`tried_at` integer NOT NULL,
+	`failure` text,
+	`replaced_at` integer,
+	CONSTRAINT "judge_backend_keys_shape" CHECK(("judge_backend_keys"."keys" IS NULL) = ("judge_backend_keys"."fetched_at" IS NULL) AND ("judge_backend_keys"."keys" IS NULL OR json_valid("judge_backend_keys"."keys"))
+        AND typeof("judge_backend_keys"."tried_at") = 'integer')
+);
+--> statement-breakpoint
+CREATE TABLE `judge_backend_stops` (
+	`id` text PRIMARY KEY NOT NULL,
+	`origin` text NOT NULL,
+	`judge_id` text DEFAULT '' NOT NULL,
+	`reason` text,
+	`stopped_at` integer NOT NULL,
+	`stopped_by_user_id` text NOT NULL,
+	`hongbao_stopped_at` integer,
+	`hongbao_stopped_by_user_id` text,
+	`lifted_at` integer,
+	`lifted_by_user_id` text,
+	FOREIGN KEY (`stopped_by_user_id`) REFERENCES `users`(`id`) ON UPDATE no action ON DELETE no action,
+	FOREIGN KEY (`hongbao_stopped_by_user_id`) REFERENCES `users`(`id`) ON UPDATE no action ON DELETE no action,
+	FOREIGN KEY (`lifted_by_user_id`) REFERENCES `users`(`id`) ON UPDATE no action ON DELETE no action,
+	CONSTRAINT "judge_backend_stops_shape" CHECK(("judge_backend_stops"."reason" IS NULL OR length("judge_backend_stops"."reason") BETWEEN 1 AND 400) AND typeof("judge_backend_stops"."stopped_at") = 'integer'
+        AND ("judge_backend_stops"."hongbao_stopped_at" IS NULL OR ("judge_backend_stops"."judge_id" = '' AND typeof("judge_backend_stops"."hongbao_stopped_at") = 'integer'))
+        AND ("judge_backend_stops"."hongbao_stopped_at" IS NULL) = ("judge_backend_stops"."hongbao_stopped_by_user_id" IS NULL)
+        AND ("judge_backend_stops"."lifted_at" IS NULL OR typeof("judge_backend_stops"."lifted_at") = 'integer') AND ("judge_backend_stops"."lifted_at" IS NULL) = ("judge_backend_stops"."lifted_by_user_id" IS NULL))
+);
+--> statement-breakpoint
+CREATE UNIQUE INDEX `judge_backend_stops_active_unique` ON `judge_backend_stops` (`origin`,`judge_id`) WHERE "judge_backend_stops"."lifted_at" IS NULL;
+--> statement-breakpoint
+CREATE INDEX `judge_backend_stops_time_idx` ON `judge_backend_stops` (`stopped_at`);
+--> statement-breakpoint
+ALTER TABLE `code_failures` ADD `hook` text;
+--> statement-breakpoint
+ALTER TABLE `code_failures` ADD `event_id` text;
 --> statement-breakpoint
 ALTER TABLE `activity_code` ADD `hooks` text;
 --> statement-breakpoint
@@ -123,7 +202,8 @@ CREATE TABLE `judge_wakes` (
             AND "judge_wakes"."given_ciphertext" IS NULL AND "judge_wakes"."ledger_ciphertext" IS NULL AND "judge_wakes"."bytes" = 0)
           OR ("judge_wakes"."hook" IS NOT NULL AND "judge_wakes"."hook" IN ('onUserTimer','onHongbaoTimer','onHongbaoRaise','onHongbaoEnd','onBackendEvent')
             AND typeof("judge_wakes"."ran_at") = 'integer' AND "judge_wakes"."created_at" = "judge_wakes"."ran_at" AND "judge_wakes"."ledger_ciphertext" IS NOT NULL
-            AND typeof("judge_wakes"."bytes") = 'integer' AND "judge_wakes"."bytes" >= 1))
+            AND typeof("judge_wakes"."bytes") = 'integer' AND "judge_wakes"."bytes" >= 1
+            AND ("judge_wakes"."hook" = 'onBackendEvent') = ("judge_wakes"."event_id" IS NOT NULL)))
         AND typeof("judge_wakes"."tries") = 'integer' AND "judge_wakes"."tries" >= 0
         AND (("judge_wakes"."failure" IS NULL) = ("judge_wakes"."failure_detail" IS NULL))
         AND "judge_wakes"."ends" IN (0, 1)
@@ -244,9 +324,11 @@ WHEN NEW.hooks IS NOT OLD.hooks AND (OLD.hooks IS NOT NULL OR NEW.protocol<5 OR 
 BEGIN SELECT RAISE(ABORT,'immutable_judge_check'); END;
 --> statement-breakpoint
 -- A judgment by a hook in a 红包 that opened with one, by judge() elsewhere;
--- none while whom a run settled wait to be paid.
+-- by onBackendUserEvent what its backend pushed, and nothing else; none while
+-- whom a run settled wait to be paid.
 CREATE TRIGGER code_judgments_hook_guard BEFORE INSERT ON code_judgments
 WHEN (NEW.hook IS NULL) IS NOT (SELECT c.hooks IS NULL FROM activity_code c WHERE c.activity_id=NEW.activity_id)
+ OR (NEW.hook IS 'onBackendUserEvent') IS NOT (SELECT substr(submission_id,1,6)='event:' FROM redemption_submissions WHERE id=NEW.submission_row_id)
  OR EXISTS(SELECT 1 FROM activity_code WHERE activity_id=NEW.activity_id AND settling_run IS NOT NULL)
 BEGIN SELECT RAISE(ABORT,'invalid_code_judgment'); END;
 --> statement-breakpoint
@@ -376,3 +458,70 @@ BEGIN SELECT RAISE(ABORT,'immutable_judge_run_failure'); END;
 --> statement-breakpoint
 CREATE TRIGGER judge_run_failures_no_delete BEFORE DELETE ON judge_run_failures
 BEGIN SELECT RAISE(ABORT,'immutable_judge_run_failure'); END;
+--> statement-breakpoint
+-- 后端推送: only what the backend the 红包 opened with may push, while it is
+-- open and takes submissions; numbered as it comes, one waiting at a time.
+CREATE TRIGGER judge_events_insert_guard BEFORE INSERT ON judge_events
+WHEN NEW.outcome IS NOT NULL OR NEW.results IS NOT NULL OR NEW.body_ciphertext IS NULL
+ OR NEW.seq IS NOT (SELECT COALESCE(MAX(seq)+1,1) FROM judge_events WHERE activity_id=NEW.activity_id)
+ OR NOT EXISTS(SELECT 1 FROM activities a JOIN activity_code c ON c.activity_id=a.id
+   WHERE a.id=NEW.activity_id AND a.opened_at IS NOT NULL AND a.ended_at IS NULL AND NEW.arrived_at<a.deadline
+     AND c.paused_at IS NULL AND c.stopped_at IS NULL AND json_extract(c.hooks,'$.backend')=NEW.origin
+     AND EXISTS(SELECT 1 FROM json_each(c.hooks,'$.names') WHERE value=CASE NEW.kind WHEN 'users' THEN 'onBackendUserEvent' ELSE 'onBackendEvent' END))
+BEGIN SELECT RAISE(ABORT,'invalid_judge_event'); END;
+--> statement-breakpoint
+-- What came stays as it came. Done, it stays done; one the end of its 红包
+-- cut short may still turn out to have been done just then.
+CREATE TRIGGER judge_events_update_guard BEFORE UPDATE ON judge_events
+WHEN NEW.activity_id IS NOT OLD.activity_id OR NEW.id IS NOT OLD.id OR NEW.seq IS NOT OLD.seq
+ OR NEW.kind IS NOT OLD.kind OR NEW.type IS NOT OLD.type OR NEW.origin IS NOT OLD.origin OR NEW.key IS NOT OLD.key
+ OR NEW.digest IS NOT OLD.digest OR NEW.items IS NOT OLD.items OR NEW.arrived_at IS NOT OLD.arrived_at
+ OR (NEW.body_ciphertext IS NOT NULL AND NEW.body_ciphertext IS NOT OLD.body_ciphertext)
+ OR (NEW.body_ciphertext IS NULL AND NEW.outcome IS NULL)
+ OR (NEW.results IS NOT NULL AND NOT json_valid(NEW.results)) OR (OLD.results IS NOT NULL AND NEW.results IS NULL)
+ OR (OLD.outcome IS NOT NULL AND (NEW.finished_at IS NOT OLD.finished_at
+   OR (NEW.outcome IS NOT OLD.outcome AND NOT (OLD.outcome IN ('ended','paused') AND OLD.kind='users' AND NEW.outcome IS 'done'))))
+BEGIN SELECT RAISE(ABORT,'immutable_judge_event'); END;
+--> statement-breakpoint
+CREATE TRIGGER judge_events_delete_guard BEFORE DELETE ON judge_events
+WHEN EXISTS(SELECT 1 FROM activities WHERE id=OLD.activity_id AND ended_at IS NULL)
+BEGIN SELECT RAISE(ABORT,'immutable_judge_event'); END;
+--> statement-breakpoint
+-- Nothing pushed runs any more once its 红包 is over, or its code failed so
+-- often that it takes no more submissions.
+CREATE TRIGGER activities_ended_events AFTER UPDATE OF ended_at ON activities
+WHEN OLD.ended_at IS NULL AND NEW.ended_at IS NOT NULL AND NEW.participation_mode='code'
+BEGIN UPDATE judge_events SET outcome='ended', finished_at=NEW.ended_at WHERE activity_id=NEW.id AND finished_at IS NULL; END;
+--> statement-breakpoint
+CREATE TRIGGER activity_code_paused_events AFTER UPDATE OF paused_at ON activity_code
+WHEN OLD.paused_at IS NULL AND NEW.paused_at IS NOT NULL
+BEGIN UPDATE judge_events SET outcome='paused', finished_at=NEW.paused_at WHERE activity_id=NEW.activity_id AND finished_at IS NULL; END;
+--> statement-breakpoint
+CREATE TRIGGER judge_backend_stops_update_guard BEFORE UPDATE ON judge_backend_stops
+WHEN NEW.id IS NOT OLD.id OR NEW.origin IS NOT OLD.origin OR NEW.judge_id IS NOT OLD.judge_id
+ OR NEW.stopped_at IS NOT OLD.stopped_at OR NEW.stopped_by_user_id IS NOT OLD.stopped_by_user_id
+ OR NEW.reason IS NOT OLD.reason OR OLD.lifted_at IS NOT NULL
+ OR (OLD.hongbao_stopped_at IS NOT NULL AND (NEW.hongbao_stopped_at IS NOT OLD.hongbao_stopped_at
+   OR NEW.hongbao_stopped_by_user_id IS NOT OLD.hongbao_stopped_by_user_id))
+BEGIN SELECT RAISE(ABORT,'immutable_judge_backend_stop'); END;
+--> statement-breakpoint
+CREATE TRIGGER judge_backend_stops_no_delete BEFORE DELETE ON judge_backend_stops
+BEGIN SELECT RAISE(ABORT,'immutable_judge_backend_stop'); END;
+--> statement-breakpoint
+-- As 0040 has it; but what a backend pushed for someone is no attempt of
+-- theirs, and leaves no interval before their next.
+DROP TRIGGER redemption_submissions_mode_insert_guard;
+--> statement-breakpoint
+CREATE TRIGGER redemption_submissions_mode_insert_guard BEFORE INSERT ON redemption_submissions
+WHEN NEW.participation_mode NOT IN ('password','direct','code')
+ OR NOT EXISTS(SELECT 1 FROM activities WHERE id=NEW.activity_id AND participation_mode=NEW.participation_mode)
+ OR (NEW.participation_mode='direct' AND (NEW.purpose NOT IN ('claim','register') OR NEW.matched_password_id IS NOT NULL OR NEW.outcome IN ('incorrect','solved')))
+ OR (NEW.participation_mode='direct' AND NEW.outcome='pending' AND NOT EXISTS(SELECT 1 FROM account_attempt_cooldowns c WHERE c.user_id=NEW.user_id AND c.attempt_id=NEW.id AND c.origin='activity'))
+ OR (NEW.participation_mode='code' AND (NEW.purpose!='claim' OR NEW.matched_password_id IS NOT NULL OR NEW.outcome IN ('solved','registered','already_registered')))
+ OR (NEW.participation_mode='code' AND NEW.outcome IN ('pending','incorrect') AND (NEW.validated_at IS NULL
+   OR NOT CASE WHEN substr(NEW.submission_id,1,6)='event:' THEN EXISTS(SELECT 1 FROM judge_events e
+       WHERE e.activity_id=NEW.activity_id AND e.kind='users' AND e.finished_at IS NULL
+         AND substr(NEW.submission_id,1,length(e.activity_id)+length(e.id)+8)='event:'||e.activity_id||':'||e.id||':')
+     ELSE EXISTS(SELECT 1 FROM account_attempt_cooldowns c WHERE c.user_id=NEW.user_id AND c.attempt_id=NEW.id AND c.origin='activity') END))
+ OR (NEW.matched_password_id IS NOT NULL AND NOT EXISTS(SELECT 1 FROM activity_passwords WHERE id=NEW.matched_password_id AND activity_id=NEW.activity_id))
+BEGIN SELECT RAISE(ABORT,'invalid_submission_participation'); END;

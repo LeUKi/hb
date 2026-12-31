@@ -41,7 +41,7 @@ import {
   SANDBOXES,
   stateOf,
 } from "./claims";
-import { hookJudging, joinRefused } from "./hook-judging";
+import { hookFor, hookJudging, joinRefused } from "./hook-judging";
 import {
   type Account,
   type Judging,
@@ -50,7 +50,13 @@ import {
   type Ran,
   verdictJudging,
 } from "./judging";
-import { judgedResult, ledgerClaimsOf, ownPart, pendingTotal } from "./ledger";
+import {
+  judgedResult,
+  ledgerClaimsOf,
+  merchantOf,
+  ownPart,
+  pendingTotal,
+} from "./ledger";
 import { judgedParams } from "./params";
 import { FAILURES_TO_PAUSE } from "./pause";
 import { JUDGE_WAIT_MS, NETWORK_WAIT_MS } from "./sandbox";
@@ -74,11 +80,24 @@ export type QueuedJudgment = {
   /** When it reached the 红包 (JudgeHooks.arrivedAt). */
   arrivedAt: number;
   /** What sent it: absent, their browser (docs/judge-hooks-design.md §2). */
-  source?: "token" | undefined;
+  source?: "token" | "backend" | undefined;
+  /** 后端推送 (events.ts): the event it is one of. */
+  event?: PushedBy | undefined;
 };
 
+/** One its person sent themselves (their browser, or their 个人令牌). */
+export type SentJudgment = QueuedJudgment & { source?: "token" | undefined };
+
+/** The event an item came in, and whether one of its failures counted yet. */
+export type PushedBy = { id: string; counted: { value: boolean } };
+
 export type BatchOutcome =
-  | { result: Extract<ClaimResult, { result: "judged" }> }
+  | {
+      result: Extract<ClaimResult, { result: "judged" }>;
+      rowId: string;
+      /** 后端推送: the payment that settled them, to wake. */
+      paymentId?: string;
+    }
   | { error: unknown }
   /** Not judged here: to be judged on its own (claims.ts claimByCode). */
   | { alone: true };
@@ -181,16 +200,23 @@ export async function judgeBatch(
     Promise.all(users.map((userId) => ownPart(env, activityId, userId))),
     // Since they were let in, one may have submitted somewhere else.
     Promise.all(
-      users.map((userId) =>
-        assertAttemptAllowed(env, userId, "activity").then(
-          () => null,
-          (error: unknown) => error,
-        ),
+      // What a backend pushed for them is no attempt of theirs.
+      items.map(({ userId, source }) =>
+        source === "backend"
+          ? null
+          : assertAttemptAllowed(env, userId, "activity").then(
+              () => null,
+              (error: unknown) => error,
+            ),
       ),
     ),
   ]);
   if (!activity) activityNotFound();
   if (!row?.seedCiphertext) throw new Error("代码判定红包 has no sealed code");
+  const accountOf = new Map(
+    accounts.results.map((account) => [account.id, account]),
+  );
+  let merchant: ReturnType<typeof merchantOf> | null = null;
   const left = held?.remaining ?? null;
   // Ended, ending, or not one for here: each answered on its own.
   if (
@@ -229,6 +255,12 @@ export async function judgeBatch(
     attempts: new Map(
       attempts.results.map((each) => [each.userId, Number(each.count)]),
     ),
+    payee: async (userId: string) => {
+      const user = accountOf.get(userId);
+      if (!user) return undefined;
+      merchant ??= merchantOf(env, activity);
+      return { user, merchant: await merchant };
+    },
   };
   const opened = hooksOf(row);
   const judging: Judging = opened
@@ -238,9 +270,6 @@ export async function judgeBatch(
   // What each judgment leaves for the next.
   let judge = { ...row };
   let next = sequence;
-  const accountOf = new Map(
-    accounts.results.map((account) => [account.id, account]),
-  );
   const told = new Set<string>();
   /** Turned away as they joined: the 微通知 set aside for it are theirs again. */
   const unjoined: string[] = [];
@@ -301,23 +330,30 @@ export async function judgeBatch(
     fetches: number,
   ) => {
     if (!(await flush())) return "stop" as const;
+    const counts =
+      countsToPause(judge, activity.authorId, item.userId) &&
+      item.event?.counted.value !== true;
     const pausedNow = await recordFailure(
       env,
       judge,
       activity.authorId,
       item.userId,
-      kind,
-      detail,
-      now,
-      hung,
-      fetches,
+      { kind, detail, now, hung, fetches },
+      opened
+        ? {
+            name: hookFor(item.input, item.source),
+            networked: judging.networkFor(item) !== null,
+            eventId: item.event?.id ?? null,
+            counts,
+          }
+        : undefined,
     );
+    if (item.event) item.event.counted.value = true;
     const moves = kind === "timeout" && !hung;
     judge = {
       ...judge,
       failuresInRow: Math.min(
-        judge.failuresInRow +
-          Number(countsToPause(judge, activity.authorId, item.userId)),
+        judge.failuresInRow + Number(counts),
         FAILURES_TO_PAUSE,
       ),
       sandbox: moves ? (judge.sandbox + 1) % SANDBOXES : judge.sandbox,
@@ -520,9 +556,11 @@ export async function judgeBatch(
   if (telling.length > 0) hooks.told?.(telling);
   // Each one judged has their own payout with their answer (a claim's way);
   // whoever else was settled on the way has theirs woken here.
+  const isPushed = (index: number) => items[index]?.source === "backend";
   const payouts = written.flatMap((judged) =>
     judged.parts.settled.flatMap((person) =>
-      person.pointsId && person.userId !== judged.userId
+      person.pointsId &&
+      (person.userId !== judged.userId || isPushed(judged.index))
         ? [person.pointsId]
         : [],
     ),
@@ -534,6 +572,7 @@ export async function judgeBatch(
       if (judged === ender) {
         outcomes[judged.index] = {
           result: await judgedResult(env, judged.parts.rowId, judged.userId),
+          rowId: judged.parts.rowId,
         };
         return;
       }
@@ -541,7 +580,13 @@ export async function judgeBatch(
       const settled = judged.parts.settled.find(
         (person) => person.userId === judged.userId,
       );
+      // Nobody waits for a pushed one's answer: how it is paid will do.
+      const pushed = isPushed(judged.index);
       outcomes[judged.index] = {
+        rowId: judged.parts.rowId,
+        ...(pushed && settled?.paymentId
+          ? { paymentId: settled.paymentId }
+          : {}),
         result: {
           result: "judged",
           ...(judged.message ? { message: judged.message } : {}),
@@ -553,7 +598,7 @@ export async function judgeBatch(
             ? {
                 settled: {
                   claim:
-                    settled.claimId === null
+                    settled.claimId === null || pushed
                       ? null
                       : await getClaimDetail(
                           env,

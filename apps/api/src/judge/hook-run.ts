@@ -23,6 +23,12 @@ import type { ApiBindings } from "../env";
 import { decryptString, encryptString } from "../security/crypto";
 import { failureKind, SANDBOXES, stateOf } from "./claims";
 import {
+  finishEventStatement,
+  type HongbaoEvent,
+  mayRun,
+  waitingHongbaoEvent,
+} from "./events";
+import {
   type HookRoom,
   hongbaoRecord,
   hookRoom,
@@ -43,6 +49,7 @@ import {
   toldBy,
 } from "./ledger";
 import { judgedParams } from "./params";
+import { FAILURES_TO_PAUSE } from "./pause";
 import {
   refused,
   told,
@@ -65,7 +72,7 @@ import {
   type OpenedHooks,
   readSeed,
 } from "./storage";
-import { timerStatements } from "./timers";
+import { timerStatements, weigh } from "./timers";
 import { usageStatement } from "./usage";
 
 /** The 红包 a hook runs for, as it was just read. */
@@ -76,7 +83,10 @@ export type HookedHongbao = {
 };
 
 /** The hooks that run by themselves, everyone who takes part given to them. */
-type AloneHook = Extract<HookName, "onUserTimer" | "onHongbaoTimer">;
+type AloneHook = Extract<
+  HookName,
+  "onUserTimer" | "onHongbaoTimer" | "onBackendEvent"
+>;
 
 /** A row of the 时间表 that is due. */
 type DueRow = {
@@ -87,16 +97,16 @@ type DueRow = {
   tries: number;
 };
 
+/** Where what a run was told besides is sealed, for the records. */
+export const givenData = (activityId: string, n: number) =>
+  `${judgeData(activityId, "event")}:${wakeFetches(n)}`;
+
 /** What a run weighs at least (§6), and what each one it writes to adds. */
 const RUN_FLOOR = 1024;
 const PERSON_FLOOR = 100;
 
 /** One bound list's size at most: D1 takes 2 MB. */
 const LIST_BYTES = 1024 * 1024;
-
-const encoder = new TextEncoder();
-const weigh = (text: string | null) =>
-  text === null ? 0 : encoder.encode(text).length;
 
 /** `items` as JSON lists, none larger than LIST_BYTES (but for one item's). */
 function listsOf(items: unknown[]) {
@@ -210,22 +220,34 @@ type Alone = {
   more: Record<string, unknown>;
   /** The same as the records keep it. */
   record: Record<string, unknown>;
+  /** 后端推送: the event it is about, over once it is written. */
+  event?: HongbaoEvent;
 };
+
+/** The event as its hook is given it (kit/judge.d.ts BackendEvent). */
+const eventInput = ({ id, type, arrivedAt, data }: HongbaoEvent) => ({
+  id,
+  type,
+  at: arrivedAt,
+  data,
+});
 
 /**
  * What is due at `now`: people's timers and the 红包's own by the time each
- * waits for, people's first when it is the same (kit/runtime nextTimer).
+ * waits for, people's first when it is the same (kit/runtime nextTimer);
+ * what its backend pushed (`event`) after those due by then, before the rest.
  */
 async function dueNow(
   env: ApiBindings,
   { scenario, userOf }: HookRoom,
   activityId: string,
   now: number,
+  event: HongbaoEvent | null,
 ): Promise<Alone | null> {
   const { results } =
     await env.DB.prepare(`SELECT user_id AS userId, kind, key, due_at AS dueAt, tries FROM judge_timers
       WHERE activity_id = ? AND enabled = 1 AND kind <> 'reminder' AND due_at <= ? ORDER BY due_at, key`)
-      .bind(activityId, now)
+      .bind(activityId, Math.min(now, event?.arrivedAt ?? now))
       .all<DueRow>();
   const theirs = new Map<string, DueRow[]>();
   scenario.timer = null;
@@ -239,7 +261,17 @@ async function dueNow(
       person.timers = due.map(({ key, dueAt }) => ({ key, at: dueAt }));
   }
   const next = nextTimer(scenario, now);
-  if (!next) return null;
+  if (!next)
+    return event
+      ? {
+          hook: "onBackendEvent",
+          dueAt: event.arrivedAt,
+          rows: [],
+          more: { event: eventInput(event) },
+          record: {},
+          event,
+        }
+      : null;
   if (next.hook === "onHongbaoTimer")
     return {
       hook: next.hook,
@@ -343,6 +375,64 @@ async function recordRunFailure(
 }
 
 /**
+ * What a backend pushed failed: rolled back, told to it, and not tried again
+ * by itself. It counts with the failures of submissions, the fifth in a row
+ * pausing the 红包 (claims.ts recordFailure).
+ */
+async function recordEventFailure(
+  env: ApiBindings,
+  { activity, row }: HookedHongbao,
+  { hook }: Alone,
+  event: HongbaoEvent,
+  failure: Parameters<typeof recordRunFailure>[3],
+): Promise<WakeOutcome> {
+  const timeout = failure.kind === "timeout";
+  const moves = failure.kind === "memory" || (timeout && !failure.hung);
+  const pauses = row.failuresInRow + 1 >= FAILURES_TO_PAUSE;
+  await env.DB.batch([
+    // Told as failed, before the pause ends whatever waits.
+    finishEventStatement(env, activity.id, event.id, {
+      outcome: "failed",
+      detail: failure.detail,
+    }),
+    env.DB.prepare(`INSERT INTO judge_run_failures (id, activity_id, hook, event_id, kind, detail, paused, created_at)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?)`).bind(
+      crypto.randomUUID(),
+      activity.id,
+      hook,
+      event.id,
+      failure.kind,
+      failure.detail.slice(0, 500),
+      Number(pauses),
+      failure.now,
+    ),
+    env.DB.prepare(`UPDATE activity_code SET failures_in_row = MIN(failures_in_row + 1, ?1),
+      paused_at = CASE WHEN paused_at IS NULL AND failures_in_row + 1 >= ?1 THEN ${databaseNow} ELSE paused_at END,
+      sandbox = CASE WHEN ?2 THEN (sandbox + 1) % ?3 ELSE sandbox END, updated_at = ${databaseNow}
+      WHERE activity_id = ?4`).bind(
+      FAILURES_TO_PAUSE,
+      Number(moves),
+      SANDBOXES,
+      activity.id,
+    ),
+    usageStatement(env, {
+      now: failure.now,
+      fingerprint: row.fingerprint,
+      fresh: row.sandbox,
+      protocol: row.protocol,
+      networked: failure.networked,
+      userId: activity.authorId,
+      activityId: activity.id,
+      tries: 1,
+      timeouts: Number(timeout),
+      switches: Number(moves && timeout),
+      fetches: failure.fetches,
+    }),
+  ]);
+  return { kind: pauses ? "paused" : "failed" };
+}
+
+/**
  * What a run writes, in the order the guards ask for, once advanceHook moved
  * the room on by its answer. People go in as lists: 500 of them are as many
  * statements as one. Whom it settles is noted (settling_run), and paid after.
@@ -438,32 +528,46 @@ async function runStatements(
       };
     }),
   );
-  const [stateCiphertext, runState, fetchesCiphertext, ledgerCiphertext] =
-    await Promise.all([
-      stateText === null
-        ? null
-        : encryptString(stateText, env, judgeData(activityId, "state")),
-      stateText === null
-        ? null
-        : encryptString(stateText, env, wakeData(activityId, n)),
-      fetches.length === 0
-        ? null
-        : encryptString(
-            JSON.stringify(fetches),
-            env,
-            `${judgeData(activityId, "fetches")}:${wakeFetches(n)}`,
-          ),
-      encryptString(
-        JSON.stringify({
-          ...run.record,
-          players: people.map(({ record }) => record),
-          ...hongbaoRecord(reading),
-          ...(same ? { sameState: true } : {}),
-        }),
-        env,
-        `${judgeData(activityId, "ledger")}:${wakeFetches(n)}`,
-      ),
-    ]);
+  const [
+    stateCiphertext,
+    runState,
+    fetchesCiphertext,
+    ledgerCiphertext,
+    givenCiphertext,
+  ] = await Promise.all([
+    stateText === null
+      ? null
+      : encryptString(stateText, env, judgeData(activityId, "state")),
+    stateText === null
+      ? null
+      : encryptString(stateText, env, wakeData(activityId, n)),
+    fetches.length === 0
+      ? null
+      : encryptString(
+          JSON.stringify(fetches),
+          env,
+          `${judgeData(activityId, "fetches")}:${wakeFetches(n)}`,
+        ),
+    encryptString(
+      JSON.stringify({
+        ...run.record,
+        players: people.map(({ record }) => record),
+        ...hongbaoRecord(reading),
+        ...(same ? { sameState: true } : {}),
+      }),
+      env,
+      `${judgeData(activityId, "ledger")}:${wakeFetches(n)}`,
+    ),
+    // Its own copy: the event's goes once it is done, and with it a while
+    // after the 红包 ends.
+    run.event === undefined
+      ? null
+      : encryptString(
+          JSON.stringify({ event: eventInput(run.event) }),
+          env,
+          givenData(activityId, n),
+        ),
+  ]);
   const moveLists = listsOf(people.map(({ move }) => move));
   const ownLists = listsOf(
     people.flatMap(({ own }) => (Object.keys(own).length > 1 ? [own] : [])),
@@ -471,10 +575,13 @@ async function runStatements(
   const bytes =
     Math.max(
       RUN_FLOOR,
-      [runState, viewText, fetchesCiphertext, ledgerCiphertext].reduce(
-        (sum, text) => sum + weigh(text),
-        0,
-      ),
+      [
+        runState,
+        viewText,
+        fetchesCiphertext,
+        ledgerCiphertext,
+        givenCiphertext,
+      ].reduce((sum, text) => sum + weigh(text), 0),
     ) +
     Math.max(
       PERSON_FLOOR * people.length,
@@ -493,8 +600,9 @@ async function runStatements(
   const statements = [
     // Ran already (a run whose answer was lost): the guard refuses it all.
     env.DB.prepare(`INSERT INTO judge_wakes (activity_id, n, hook, due_at, created_at, ran_at, judged_before, title,
-        state_ciphertext, view, notices, reveal, ends, fetches_ciphertext, ledger_ciphertext, bytes, notified_at)
-      VALUES (?1, ?2, ?3, ?4, ?5, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16)`).bind(
+        state_ciphertext, view, notices, reveal, ends, fetches_ciphertext, ledger_ciphertext, bytes, notified_at,
+        event_id, given_ciphertext)
+      VALUES (?1, ?2, ?3, ?4, ?5, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18)`).bind(
       activityId,
       n,
       run.hook,
@@ -511,6 +619,8 @@ async function runStatements(
       ledgerCiphertext,
       bytes,
       people.some(({ notify }) => notify) ? null : now,
+      run.event?.id ?? null,
+      givenCiphertext,
     ),
     ...moveLists.map((list) =>
       env.DB.prepare(`INSERT INTO judge_wake_moves
@@ -546,7 +656,7 @@ async function runStatements(
       view_data = CASE WHEN ?3 THEN view_data ELSE ?5 END,
       view_at = CASE WHEN ?3 THEN view_at ELSE ?6 END,
       notices = COALESCE(?7, notices), params_shown = COALESCE(?9, params_shown), run_bytes = run_bytes + ?10,
-      ${settles ? `settling_run = ${n}, ` : ""}updated_at = ${databaseNow}
+      ${settles ? `settling_run = ${n}, ` : ""}${run.event ? "failures_in_row = 0, " : ""}updated_at = ${databaseNow}
       WHERE activity_id = ?8`).bind(
       Number(stateText === null),
       stateCiphertext,
@@ -594,6 +704,14 @@ async function runStatements(
           ).bind(activityId, rowKeys(run.rows)),
         ]
       : []),
+    ...(run.event
+      ? [
+          finishEventStatement(env, activityId, run.event.id, {
+            outcome: "done",
+            runN: n,
+          }),
+        ]
+      : []),
     ...(changes ? timerStatements(env, activityId, changes, now) : []),
     // It ended the 红包: the end, last; everyone settles as 结算中.
     ...(over
@@ -638,8 +756,9 @@ async function settleAndTell(
 }
 
 /**
- * Runs what is due in a 红包's 时间表 (runWake, which looked whether it may
- * run now), one hook once: what is still due after it runs next, at once.
+ * Runs what is due in a 红包's 时间表, or what its backend pushed (runWake,
+ * which looked whether it may run now), one hook once: what is still due
+ * after it runs next, at once.
  * Throws only when it could not even be looked at.
  */
 export async function runDueHook(
@@ -673,7 +792,7 @@ export async function runDueHook(
   if (!last) throw new Error("A 红包 has no last run to read");
   const now = Math.max(Date.now(), last.raisedAt, last.judgedAt, last.ranAt);
   if (now >= (activity.deadline ?? 0)) return { kind: "none" };
-  const [left, pending, state, code, secret, params, claims] =
+  const [left, pending, state, code, secret, params, claims, event] =
     await Promise.all([
       poolLeft(env, activity),
       pendingTotal(env, activityId),
@@ -682,6 +801,9 @@ export async function runDueHook(
       readSeed(env, row),
       judgedParams(env, row),
       ledgerClaimsOf(env, activityId),
+      opened.names.includes("onBackendEvent")
+        ? waitingHongbaoEvent(env, activityId)
+        : null,
     ]);
   if (left === null) throw new Error("A 红包's run is missing its pool");
   const room = hookRoom({
@@ -696,9 +818,19 @@ export async function runDueHook(
   });
   const { scenario, unit } = room;
   await seatEveryone(env, room, activityId);
-  const run = await dueNow(env, room, activityId, now);
+  const run = await dueNow(env, room, activityId, now, event);
   if (!run) return { kind: "none" };
   const { hook } = run;
+  if (run.event) {
+    const going = await mayRun(env, { activityId, ...run.event });
+    if (going.go === "wait") return { kind: "wait" };
+    if (going.go === "over") {
+      await finishEventStatement(env, activityId, run.event.id, {
+        outcome: going.outcome,
+      }).run();
+      return { kind: "failed" };
+    }
+  }
 
   const network = opened.network?.[hook] ?? null;
   const online = network ? hooks.network : undefined;
@@ -755,13 +887,16 @@ export async function runDueHook(
       "kind" | "detail" | "hung" | "again"
     >,
   ) => {
-    const failed = await recordRunFailure(env, hongbao, run, {
+    const noted = {
       again: fetches.length > 0,
       ...failure,
       now,
       fetches: fetches.length,
       networked: network !== null,
-    });
+    };
+    const failed = run.event
+      ? await recordEventFailure(env, hongbao, run, run.event, noted)
+      : await recordRunFailure(env, hongbao, run, noted);
     if (failed.kind === "paused") hooks.paused?.();
     return failed;
   };

@@ -134,6 +134,7 @@ describe("一批一起写", () => {
     // Each answer has what only they see after it (multi-prize §4.4).
     expect(outcomes).toEqual([
       {
+        rowId: expect.any(String),
         result: {
           result: "judged",
           moved: { added: "0.10", pending: "0.10" },
@@ -145,6 +146,7 @@ describe("一批一起写", () => {
         error: expect.objectContaining({ code: "JUDGE_FAILED" }),
       },
       {
+        rowId: expect.any(String),
         result: {
           result: "judged",
           moved: { added: "0.20", pending: "0.20" },
@@ -154,6 +156,7 @@ describe("一批一起写", () => {
         },
       },
       {
+        rowId: expect.any(String),
         result: {
           result: "judged",
           moved: { added: "0.07", pending: "0.07" },
@@ -274,7 +277,10 @@ describe("一批一起写", () => {
     ]);
     await block(opened.id, barred);
     expect(await judgeBatch(bindings, opened.id, items)).toEqual([
-      { result: expect.objectContaining({ result: "judged" }) },
+      {
+        result: expect.objectContaining({ result: "judged" }),
+        rowId: expect.any(String),
+      },
       {
         error: expect.objectContaining({
           status: 403,
@@ -282,7 +288,10 @@ describe("一批一起写", () => {
           message: "你在这个红包的黑名单里，不能领取。",
         }),
       },
-      { result: expect.objectContaining({ result: "judged" }) },
+      {
+        result: expect.objectContaining({ result: "judged" }),
+        rowId: expect.any(String),
+      },
     ]);
     expect(await part(opened.id, first)).toMatchObject({ pending: 1 });
     expect(await part(opened.id, barred)).toBeNull();

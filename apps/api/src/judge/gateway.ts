@@ -13,13 +13,14 @@ import {
   requestProblem,
 } from "../../../../kit/runtime/index.mjs";
 import type { ApiBindings } from "../env";
+import { backendStopped } from "./backend-stops";
 import { outgoingHeaders } from "./outgoing";
 import type { FetchRecord } from "./session";
 
 /** Fixed by the 红包's 判定器 when it is made (sandbox.ts). */
 export type GatewayProps = { activityId: string; network: string[] };
 
-const USER_AGENT = "hb.lafi.sh-judge (+https://hb.lafi.sh/help/code)";
+export const USER_AGENT = "hb.lafi.sh-judge (+https://hb.lafi.sh/help/code)";
 
 /** Turned down: why, for the sandbox's fetch() to throw (prelude.mjs). */
 const refuse = (reason: string) =>
@@ -29,8 +30,11 @@ const refuse = (reason: string) =>
   });
 
 /** The answer's body, up to the limit; null past it. */
-async function readUpTo(response: Response, limit: number) {
-  const reader = response.body?.getReader();
+export async function readUpTo(
+  { body: sent }: Pick<Response, "body">,
+  limit: number,
+) {
+  const reader = sent?.getReader();
   if (!reader) return new Uint8Array(0);
   const parts: Uint8Array[] = [];
   let size = 0;
@@ -120,18 +124,27 @@ export async function gatewayFetch(
     // 密钥 (docs/judge-key-design.md §1), each to its own address only, and
     // the site's token (docs/judge-address-design.md §12): never in the
     // record (it keeps no request headers).
-    for (const [name, value] of await outgoingHeaders(
-      env,
-      props.activityId,
-      request.url,
-    ))
-      headers.set(name, value);
+    const [outgoing, stopped] = await Promise.all([
+      outgoingHeaders(env, props.activityId, request.url),
+      backendStopped(env, props.activityId, new URL(request.url).origin),
+    ]);
+    for (const [name, value] of outgoing) headers.set(name, value);
     const base: FetchRecord = {
       method: method as FetchRecord["method"],
       url: request.url,
       ...(body.length > 0 ? { body: new TextDecoder().decode(body) } : {}),
       ms: 0,
     };
+    // 停用后端 (docs/judge-hooks-design.md §3): its code finds nobody there,
+    // here as in a replay.
+    if (stopped) {
+      await session(env, props.activityId, {
+        op: "finish",
+        index,
+        record: { ...base, error: "unreachable" },
+      });
+      return refuse(NETWORK_REASONS.unreachable);
+    }
     let response: Response;
     try {
       response = await send(request.url, {

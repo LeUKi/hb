@@ -208,8 +208,8 @@ export async function sweepActivityLifecycle(env: ApiBindings) {
     // decide, and every row those conditions pass is a candidate (the 红包
     // running now cover the open cases: past the deadline, ended by its
     // code, a 到点执行 or a timer whose time comes before the next sweep, its
-    // alarm lost (docs/judge-wake-design.md §2.5), and whom a run settled not
-    // all paid). The settling set repeats
+    // alarm lost (docs/judge-wake-design.md §2.5), whom a run settled not
+    // all paid, and what a backend pushed (docs/judge-hooks-design.md §3)). The settling set repeats
     // activities_unfinished_draw_idx's own terms so that index serves it. D1
     // takes at most five terms in one compound SELECT, so the sets from
     // other tables sit in one subquery. A judgment or 到点执行 that ended a
@@ -225,7 +225,8 @@ export async function sweepActivityLifecycle(env: ApiBindings) {
         UNION SELECT activity_id FROM (
           SELECT activity_id FROM redemption_submissions WHERE outcome = 'pending' AND purpose = 'claim'
           UNION SELECT activity_id FROM balance_locks WHERE purpose = 'activity' AND status = 'active'
-          UNION SELECT activity_id FROM activity_code WHERE protocol >= 5 AND settled_at IS NULL))
+          UNION SELECT activity_id FROM activity_code WHERE protocol >= 5 AND settled_at IS NULL
+          UNION SELECT activity_id FROM judge_events WHERE kind = 'users' AND body_ciphertext IS NOT NULL))
       AND id > ?1 AND reward_type = 'ldc' AND deleted_at IS NULL AND opened_at IS NOT NULL AND
       ((ended_at IS NULL AND deadline <= ${databaseNow}) OR (ended_at IS NOT NULL AND archived_at IS NULL AND ended_at + ?2 <= ${databaseNow})
         OR draw_state='settling'
@@ -236,6 +237,8 @@ export async function sweepActivityLifecycle(env: ApiBindings) {
         OR (ended_at IS NULL AND id IN (SELECT t.activity_id FROM judge_timers t JOIN activity_code c ON c.activity_id = t.activity_id
           WHERE t.enabled = 1 AND t.kind <> 'reminder' AND t.due_at <= ${databaseNow} + ?3 AND c.paused_at IS NULL AND c.stopped_at IS NULL))
         OR (ended_at IS NULL AND id IN (SELECT activity_id FROM activity_code WHERE settling_run IS NOT NULL))
+        OR id IN (SELECT activity_id FROM judge_events WHERE kind = 'users' AND body_ciphertext IS NOT NULL)
+        OR (ended_at IS NULL AND id IN (SELECT activity_id FROM judge_events WHERE finished_at IS NULL))
         OR (ended_at IS NOT NULL AND id IN (SELECT activity_id FROM balance_locks WHERE purpose = 'activity' AND status = 'active'))
         OR (ended_at IS NOT NULL AND id IN (SELECT activity_id FROM activity_code WHERE protocol >= 5 AND settled_at IS NULL)))
       ORDER BY id LIMIT 50`)
