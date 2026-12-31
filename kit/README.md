@@ -31,7 +31,7 @@ npm test
 
 - `judge.js`、`tests.json`、`simulate.json`：模板，一个能跑通的示例玩法（猜暗号），改成你自己的。
 - `page/index.html`、`page/hb.d.ts`：附带网页的模板（接好了红包站的 SDK）和 SDK 的类型。不需要网页就不用管它。填参数的网页（`judge.js` 的 `form`）放在 `page/form.html`。
-- `examples/`：十一个能跑通的例子，清单见 `examples/README.md`。分回合、隔几小时或隔天揭晓的玩法照着 `minority` 改，要实时操作的游戏照着 `game-service` 改。
+- `examples/`：十三个能跑通的例子，清单见 `examples/README.md`。分回合、隔几小时或隔天揭晓的玩法照着 `minority` 改，要实时操作的游戏照着 `game-service` 改，每个人自己倒数的照着 `hot-potato` 改，后端要主动推送结果的照着 `forum-guess` 改。
 - `tests.schema.json`、`simulate.schema.json`：两个 JSON 的格式，编辑器据此补全、标错。
 - `judge.d.ts`、`modules.d.ts`、`jsconfig.json`：类型。`tools` 和能用的 Node 模块，编辑器和 AI 都看得到。
 - `AGENTS.md`：完整的规则、最佳做法（带网页的玩法、认人、自有后端、热闹的玩法、回合制、中大型游戏、上线前）和常见错误，给 AI 也给人看。开头的“要点”和 `.claude/skills/`、`.cursor/rules/` 里的是同一段：AI 一定会先读到它。

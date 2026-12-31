@@ -50,4 +50,6 @@ npm run page -- examples/game-service
 3. 把判定器编号写进 `JUDGE_ID`，重启服务。用这个判定器发一个小红包，自己玩一遍。
 4. 测试环境和正式各跑一份，各用各的 `PAGE`、`JUDGE_ID`、数据和私钥（测试环境的 `SITE` 是测试站的地址）。换版本前备份 `DB`。
 
+想让服务主动把结果推送给红包站、不用每个人来领，要把 `judge.js` 换成事件处理函数的写法（分步开放），见 `AGENTS.md` 的“事件处理函数”；签名和推送的代码在 `examples/forum-guess/service/push.mjs`，能直接用。
+
 换玩法时改 `service/game.ts`、`service/hub.ts` 和 `page/index.html`，参数改 `judge.js` 的 `params` 和 `service/hongbao.ts` 的 `settingsOf`，两边一起改。

@@ -43,7 +43,7 @@ const aiPrompt = (
 - 本地开发包：${KIT_URL} ，用 npx degit LeUKi/hb/kit 我的红包 取到本地，里面有能跑通的模板、npm test 和 npm run check。
 - 开发包里写给 AI 的完整说明 AGENTS.md（纯文本，能直接读）：${KIT_AGENTS_URL}
 - 开发文档：${origin}/help/code （网页要用浏览器打开，直接抓取读不到内容）
-- 附带网页、认人和自有后端的做法：AGENTS.md 的“选做法”“带网页的玩法”“后端认人和读红包”“自有后端”“发红包的人自己部署的服务”“热闹的玩法”“回合制、能跨天的玩法”“中大型游戏”“做游戏的经验”，接入说明 ${origin}/help/page
+- 附带网页、认人和自有后端的做法：AGENTS.md 的“选做法”“带网页的玩法”“后端认人和读红包”“自有后端”“发红包的人自己部署的服务”“热闹的玩法”“回合制、能跨天的玩法”“事件处理函数”“中大型游戏”“做游戏的经验”，接入说明 ${origin}/help/page
 
 要点（先读）：
 ${keyPoints}
@@ -258,6 +258,35 @@ export function wake({ state: { round }, params, now, hongbao, players }) {
   }));
   if (last) return { others, end: true };
   return { others, ...start(round + 1, now, params) };
+}`;
+
+const HOOKS_EXAMPLE = `export const meta = { name: "押大小" };
+
+export function onHongbaoOpen({ hongbao }) {
+  // 截止前 10 分钟执行 onHongbaoTimer
+  return { timer: hongbao.endsAt - 600_000 };
+}
+
+export function onUserJoin({ player }) {
+  return { players: [{ id: player.id, message: "参加了，写“大”或“小”" }] };
+}
+
+export function onUserSubmit({ player, input }) {
+  if (input !== "大" && input !== "小")
+    return { players: [{ id: player.id, message: "只能写“大”或“小”" }] };
+  const mine = { state: { side: input }, message: \`押了\${input}\` };
+  return { players: [{ id: player.id, ...mine }] };
+}
+
+export function onHongbaoTimer({ players, hongbao }, { random }) {
+  const side = random.pick(["大", "小"]);
+  const right = players.filter(({ state }) => state?.side === side);
+  const add = Math.floor(hongbao.unclaimed / Math.max(right.length, 1));
+  return {
+    view: { summary: \`开了\${side}\` },
+    players: right.map(({ id }) => ({ id, add, message: "押中了" })),
+    end: true,
+  };
 }`;
 
 const TESTS = `{
@@ -1111,6 +1140,117 @@ export function judge(submission, tools) {
                   >
                     认出看的人
                   </a>
+                </>
+              ),
+            },
+          ]}
+        />
+      </PageSection>
+      <PageSection
+        id="events"
+        title="事件处理函数"
+        description={
+          <>
+            judge.js
+            的另一种写法，在分步开放：发生一件事，本站就执行对应的那个函数。每个人要有自己的倒数、点「开」先参加、结束时把剩下的分掉，或者自己的后端要主动推送结果，才需要它；别的玩法照旧写
+            judge()，两种写法会一直都能用。还没开放给你时，部署会直接说。完整的规则和两份能直接改的模板在
+            <KitLink href={`${KIT_AGENTS_PAGE_URL}#事件处理函数`}>
+              AGENTS.md 的“事件处理函数”
+            </KitLink>
+            。
+          </>
+        }
+      >
+        <Block label="judge.js" code={HOOKS_EXAMPLE} />
+        <Fields
+          items={[
+            {
+              name: "玩家的事",
+              note: (
+                <>
+                  <Code>onUserJoin</Code>{" "}
+                  有人参加：点「开」就是，不用输入，能返回{" "}
+                  <Code>{'{ refuse: "人满了" }'}</Code> 拒绝；
+                  <Code>onUserSubmit</Code> 参加过的人提交；
+                  <Code>onUserTimer</Code> 给某个人定的时间到了
+                </>
+              ),
+            },
+            {
+              name: "红包的事",
+              note: (
+                <>
+                  <Code>onHongbaoOpen</Code> 开放；<Code>onHongbaoTimer</Code>{" "}
+                  给整个红包定的时间到了；<Code>onHongbaoRaise</Code> 有人加注；
+                  <Code>onHongbaoEnd</Code>{" "}
+                  到截止时间或者红包作者提前结束，结算以前执行一次
+                </>
+              ),
+            },
+            {
+              name: "后端的事",
+              note: (
+                <>
+                  <Code>onBackendUserEvent</Code> 你的后端替参加过的人提交，要写{" "}
+                  <Code>export const onBackendUserEvent = onUserSubmit</Code>；
+                  <Code>onBackendEvent</Code> 你的后端推送一件关于整个红包的事
+                </>
+              ),
+            },
+            {
+              name: "收到什么",
+              note: (
+                <>
+                  都是 <Code>(input, tools)</Code>。每个都有
+                  now、params、hongbao、state、claims；有人提交的多 player 和
+                  input，别的多 players（参加过、还没结算的人）
+                </>
+              ),
+            },
+            {
+              name: "返回什么",
+              note: (
+                <>
+                  <Code>
+                    {"{ players, state, view, timer, notices, reveal, end }"}
+                  </Code>
+                  ，都可以不写。players
+                  每人一项，提交的人自己也写在里面：add、settle、state、view、message、notify、timers、reminders、announce。先算扣的，再算加的
+                </>
+              ),
+            },
+            {
+              name: "timer 和 timers",
+              note: "定时往后取到整分钟，最快 1 分钟以后，每人最多 5 个；比截止时间还晚的不执行。reminders 只发私信、不执行代码，要玩家自己在附带网页上打开",
+            },
+            {
+              name: "onHongbaoEnd",
+              note: "任何时候的待结算都要能直接发出去：它报错时不会再来一次，本站按已经记好的待结算发钱。联网失败要接住，返回 { retryAfter: 30 }，30 秒后再执行，从第一次起 3 分钟以内有效",
+            },
+            {
+              name: "后端推送",
+              note: (
+                <>
+                  <Code>export const backend</Code>{" "}
+                  写后端的域名；后端用自己的私钥给每个事件签名，公钥放在{" "}
+                  <Code>/.well-known/hb-keys.json</Code>
+                  。签名、发送、等结果、重试的代码能直接拿去用：
+                  <KitLink href={`${KIT_URL}/examples/forum-guess`}>
+                    examples/forum-guess
+                  </KitLink>
+                </>
+              ),
+            },
+            {
+              name: "meta.pageOnly",
+              note: "锁住输入框：点「开」直接打开附带网页，参加由网页调 hb.join()",
+            },
+            {
+              name: "联网的 only",
+              note: (
+                <>
+                  <Code>{'{ url, token: true, only: ["onHongbaoEnd"] }'}</Code>
+                  ：只让列出的函数联网。提交时也联网的，要一个一个判定，人多了就排队
                 </>
               ),
             },

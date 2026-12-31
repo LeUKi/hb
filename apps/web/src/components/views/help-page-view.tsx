@@ -54,6 +54,10 @@ const sdkMethods = [
     "替看的人提交一次，只有代码判定红包能用；同一个红包第一次会先问他，照样有冷却和人机验证",
   ],
   [
+    "hb.join()",
+    "替看的人参加，不用输入；判定器要先参加才能提交时用（hongbao.joins 是 true），第一次也会先问",
+  ],
+  [
     "hb.me()、hb.myView()、hb.mine()",
     "看的人自己的情况、判定器写给他的数据、他的记录",
   ],
@@ -71,6 +75,10 @@ const sdkMethods = [
   [
     "hb.reserve(count)",
     "请看的人给这个红包预留微通知，一共留到 count 条；参加过才行，要在他点了按钮时调用",
+  ],
+  [
+    "hb.reminders()、hb.remind(key)",
+    "判定器给看的人写好的提醒，让人自己挑哪几条到时间要收私信；打开要在他点了按钮时调用",
   ],
   [
     "hb.form()、hb.setParams()",
@@ -179,7 +187,7 @@ const aiPrompt = (
    - await hb.ready() 是红包的公开信息和看的人，单独打开网页时报错；它的 param 是红包页链接后面 ?p= 的值（没有时 null），只用来显示：提交时红包站把它交给判定器（submission.param），谁都能改链接，只能当线索。hongbao.params 是现在公开的参数；分回合的玩法会先公开一张表的前几行，这时它只有这几行，hongbao.partialParams 里列着它的 key，别当成全部，又公开几行时 hb.on("hongbao") 会收到。
    - await hb.view() 是判定器的公开数据，hb.on("view" | "hongbao" | "announce" | "me" | "myView", fn) 订阅变化，返回取消订阅的函数。
    - await hb.fill(text) 把内容填进这个红包的指令框，不提交，所有红包都能用。
-   - 代码判定红包才能用 await hb.submit(input)：替看的人提交一次，同一个红包第一次会先问他。
+   - 代码判定红包才能用 await hb.submit(input)：替看的人提交一次，同一个红包第一次会先问他。hongbao.joins 是 true 的要先参加：hb.me() 的 joined 是 false 就先调 await hb.join()，不用输入，返回和 hb.submit() 一样；reason 是 refused 时判定器没让参加，显示 message。
    - await hb.me()、hb.myView()、hb.mine(next) 是看的人自己的情况、判定器写给他的数据和他的记录；hb.now() 是校准过的时间；hb.login() 要在他点了按钮时调用。
    - await hb.people() 是所有判定过的人 [{ id, name, avatar }]，按第一次被判定的先后，id 是 LINUX DO 数字 ID；发红包的人自己参加了时，他那一项有 sender: true（没参加也能从 hongbao.sender 拿到他的昵称和头像）；选人、画座位用它。hb.on("hongbao") 收到新的 judged 时再调一次就有新来的人。
    - hb.me() 的 why 或 hb.submit() 的 reason 是 paused 时，红包暂停领取：判定器出错，或者红包作者的 LDC 商户余额不足；余额不足时 hb.submit() 带的 message 是原因，照着显示。
@@ -188,6 +196,7 @@ const aiPrompt = (
    - await hb.identity({ nonce }) 拿一个红包站签名的身份令牌，见第 8 条。
    - await hb.share({ text }) 在看的人点了按钮时请红包页弹出分享窗口：text 是一行字（最多 60 个字），放在分享内容的第一行。链接后面的 ?p= 由判定器定：它给这个人写 player.param（1–64 个字母、数字、- 或 _），他用红包页的「分享」或 hb.share() 分享时链接都带上 ?p=<param>；别人从这个链接打开、提交时，判定器从 submission.param 读到。分不分享由看的人自己定；没弹出时 reason 是 away、busy。
    - await hb.reserve(count) 在看的人点了按钮时请他给这个红包预留微通知（有新消息时私信他，每次用 1 条），一共留到 count 条（1–20，已经预留的算在内）；让人自己挑哪几场要提醒时用。够了马上回，不够红包页弹窗，他点了才留。留好了是 { reserved: true, notices }，再用 hb.submit() 把勾了哪几场交给判定器；reserved 是 false 时别交，reason 是 notices 就是他关掉了。hb.me() 的 notices 是他现在预留了几条，null 是之后不会再通知他，这时别放预留的按钮。
+   - await hb.reminders() 是判定器给他写好的提醒 [{ key, at, title, message, on }]，在他点了按钮时用 await hb.remind(key, on) 打开或关掉，打开一条用 1 条微通知，不够时红包页会弹窗。
    - 判定器可以让发红包的人在网页上填参数（judge.js 的 form，见 ${origin}/help/code 的参数）。这个网页在发红包填参数时用弹窗打开，不在红包页旁边：一打开就调用 await hb.form()，拿到 { values, problems, hongbao, version, theme }；await hb.setParams({ key: 值 }) 改，回 { problems }；hb.on("form", fn) 听别处的改动和判定器检查的结果。别的方法在那里都用不了；在红包页旁边 hb.form() 是 null。做法和一个完整的网页见 AGENTS.md 的“用网页填参数”。
    - 做不到：读红包站的 Cookie 和登录信息、看别人的输入、转账、发红包、改红包、绕过冷却和人机验证。
    - 开发包（npx degit LeUKi/hb/kit）里有网页模板 page/index.html、SDK 的类型 page/hb.d.ts、本地的模拟器（npm run page，宽屏、手机、多人三种布局；npm run page -- --shot 截宽屏和手机五张图、列出网页报错，改完网页跑一次）和数字炸弹、刮刮乐两个样例。

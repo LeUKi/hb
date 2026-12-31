@@ -1614,3 +1614,86 @@ describe("npm run page with hooks", () => {
     }
   }, 40_000);
 });
+
+// AGENTS.md “事件处理函数”: what an AI copies from it runs as it stands.
+describe("the kit's own words on hooks", () => {
+  const agents = readFileSync(join(kitDir, "AGENTS.md"), "utf8");
+  /** The code block after a `<!-- … -->` of the section. */
+  const block = (mark: string) => {
+    const start = agents.indexOf(`<!-- ${mark} -->`);
+    const code = /```\w+\n([\s\S]*?)```/.exec(agents.slice(start))?.[1];
+    if (start < 0 || !code) throw new Error(`NO_BLOCK ${mark}`);
+    return code;
+  };
+  const checked = async (code: string, tests: unknown) => {
+    const files = {
+      "judge.js": code,
+      "tests.json": typeof tests === "string" ? tests : { tests },
+    };
+    const { text } = await run(checkCommand, kit(null, files));
+    return text
+      .split("\n")
+      .filter((line) => /^✗|网站部署了$|不能开放$/.test(line));
+  };
+  const deployable = ["可以去网站部署了"];
+
+  it("the one without a backend", async () => {
+    const steps = [
+      { hook: "onUserJoin", who: "小明", expect: {} },
+      { hook: "onUserJoin", who: "小红", expect: {} },
+      { who: "小明", input: "中", expect: { player: { state: null } } },
+      { who: "小明", input: "大", expect: {} },
+      { who: "小红", input: "小", expect: {} },
+      { hook: "onHongbaoTimer", expect: { end: true } },
+    ];
+    expect(
+      await checked(block("模板：没有后端"), [
+        { name: "押", open: true, steps },
+      ]),
+    ).toEqual(deployable);
+  });
+
+  it("the one with a backend", async () => {
+    const url = "https://game.example.com/api/result";
+    const players = { 小明: { pending: 100 }, 小红: {} };
+    const scores = { 10001: 320, 10002: 50, 10009: 70 };
+    const added = { 小明: { add: 220 }, 小红: { add: 50 } };
+    const end = (fetch: object, expect: object) => ({
+      hook: "onHongbaoEnd",
+      fetch: [{ url, ...fetch }],
+      expect,
+    });
+    expect(
+      await checked(block("模板：有后端"), [
+        { name: "参加", hook: "onUserJoin", who: "小明", expect: {} },
+        {
+          name: "推送",
+          players,
+          hook: "onBackendEvent",
+          event: { type: "game.finished", data: { scores } },
+          expect: { people: { 小明: { settled: 320 } }, end: true },
+        },
+        {
+          name: "结束",
+          players,
+          ...end({ json: { done: true, scores } }, { people: added }),
+        },
+        {
+          name: "超时",
+          players,
+          ...end({ error: "timeout" }, { retryAfter: 30 }),
+        },
+        { name: "出错", players, ...end({ status: 500 }, { retryAfter: 30 }) },
+      ]),
+    ).toEqual(deployable);
+  });
+
+  it("the tests.json", async () => {
+    const example = join(kitDir, "examples/hot-potato/judge.js");
+    const code = readFileSync(example, "utf8");
+    // Every rule of the example isn't in it: its own tests are.
+    expect(
+      await checked(code, block("例子：测试 examples/hot-potato")),
+    ).toEqual(deployable);
+  });
+});

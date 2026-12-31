@@ -20,4 +20,5 @@ alwaysApply: false
 11. 金额都按奖池和参数算、代码里没写死金额的，`meta` 写上 `points: true`，三方积分红包也能用。这时所有金额都是多少个最小单位：显示用 `tools.money.format()`，网页和服务按红包信息的 `step`、`unit` 写，不要写死“LDC”；测试里加一条三方积分红包的。每次都按这次拿到的 `hongbao.total`、`hongbao.unclaimed` 算的，再写上 `raise: true`，🐟额红包开放以后就能加注（见 AGENTS.md 的“加注”）。
 12. 几个人一起玩、比谁得得多的游戏，推荐做排行榜：这个红包里谁得了多少，“已领”和“还没领”分开写，放在开始页和结束页上。
 13. 写完跑 `npm test` 和 `npm run check`，带网页的再跑 `npm run page -- --shot` 看宽屏和手机的截图；照输出改，“提醒”也要看；不删测试凑数。
+14. `judge.js` 有两种写法，一份代码只用一种。一般用 `judge()`、`wake()`、`setup()`。玩法要每个人自己的倒数、点「开」先参加、红包结束时把剩下的分掉，或者自己的后端要主动推送结果，用事件处理函数写（`onUserJoin`、`onUserSubmit`、`onUserTimer`、`onHongbaoEnd`、`onBackendEvent` 等九个），照 `AGENTS.md` 的“事件处理函数”做，能跑的样例在 `examples/hot-potato`（没有后端）和 `examples/forum-guess`（有后端）。这种写法在分步开放，先告诉红包作者：还没开放给他时，部署会直接说。
 <!-- 要点到这里 -->

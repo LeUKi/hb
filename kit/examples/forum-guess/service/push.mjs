@@ -26,7 +26,7 @@ const sleep = (ms) => new Promise((done) => setTimeout(done, ms));
 
 /**
  * 一把新钥匙（JWK）。里面的 d 是私钥：存成密钥，不要提交进仓库、不要打印在日志里。
- * 换钥匙时把新的放在列表最前面，旧的留 10 分钟再去掉。
+ * 换钥匙时把新的放在列表最前面；用旧的签过的推送都有了结果，再去掉旧的。
  */
 export async function makeKey() {
   const pair = await crypto.subtle.generateKey(ALGORITHM, true, [

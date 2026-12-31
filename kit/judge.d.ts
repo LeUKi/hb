@@ -941,6 +941,7 @@ export type HookNetwork = readonly (
  * { url: "https://你的后端/", token: true }。写成字符串的地址不带。
  * judge() 和 wake() 里直接用 fetch()：每次最多 3 个请求，只许 GET 和 POST，请求体最大 16 KB，
  * 单个请求 10 秒、返回最大 64 KB，不跟随跳转；不行时 fetch() 抛 TypeError（“联网失败：…”）。
+ * 事件处理函数里返回最大 256 KB，最后一个请求最多等到这次执行结束前 2 秒（见 HookNetwork 的 only）。
  * 代码结束后公开，写在里面的令牌也会公开；红包结束后，领的人能看到自己那几次判定的返回内容。
  */
 export type Network = readonly (
