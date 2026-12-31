@@ -1036,6 +1036,31 @@ export async function judgmentStatements(
       view ? JSON.stringify(view.value) : null,
     ].reduce((sum, text) => sum + weigh(text), 0),
   );
+  // Those its others named: their pending and own state and view.
+  const others = writes.slice(1).map((write, offset) => {
+    const index = offset + 1;
+    return {
+      takes: (moves[index]?.after ?? 0) < (moves[index]?.before ?? 0),
+      statement: env.DB.prepare(`UPDATE code_judge_people SET pending_minor = ?,
+          own_state_ciphertext = CASE WHEN ? THEN own_state_ciphertext ELSE ? END,
+          own_view_ciphertext = CASE WHEN ? THEN own_view_ciphertext ELSE ? END,
+          link = CASE WHEN ? THEN link ELSE ? END,
+          notice = COALESCE(?, notice), told_last = COALESCE(?, told_last)
+        WHERE activity_id = ? AND user_id = ? AND settled_at IS NULL AND pending_minor = ?`).bind(
+        moves[index]?.after ?? 0,
+        Number(ownState(index) === undefined),
+        ownState(index) ?? null,
+        Number(ownView(index) === undefined),
+        ownView(index) ?? null,
+        Number(ownLink(index) === undefined),
+        ownLink(index) ?? null,
+        ...toldBy(write, rowId),
+        activityId,
+        write.userId,
+        write.pending,
+      ),
+    };
+  });
   const statements = [
     ...(judgment.pushed
       ? []
@@ -1102,6 +1127,9 @@ export async function judgmentStatements(
         Number(write.last === true),
       ),
     ),
+    // What is taken goes in first, as it is worked out: the pool is checked
+    // again at each of these, and what one gives another may be all of it.
+    ...others.filter(({ takes }) => takes).map(({ statement }) => statement),
     // The one judged: counted, their pending and own state and view.
     env.DB.prepare(`INSERT INTO code_judge_people
       (activity_id, user_id, judged, claimed, paid_minor, first_at, last_at, pending_minor, own_state_ciphertext, own_view_ciphertext, link, notice, told_last)
@@ -1124,28 +1152,7 @@ export async function judgmentStatements(
       ownLink(0) ?? null,
       ...toldBy(writes[0], rowId),
     ),
-    // Those its others named: their pending and own state and view.
-    ...writes.slice(1).map((write, offset) => {
-      const index = offset + 1;
-      return env.DB.prepare(`UPDATE code_judge_people SET pending_minor = ?,
-          own_state_ciphertext = CASE WHEN ? THEN own_state_ciphertext ELSE ? END,
-          own_view_ciphertext = CASE WHEN ? THEN own_view_ciphertext ELSE ? END,
-          link = CASE WHEN ? THEN link ELSE ? END,
-          notice = COALESCE(?, notice), told_last = COALESCE(?, told_last)
-        WHERE activity_id = ? AND user_id = ? AND settled_at IS NULL AND pending_minor = ?`).bind(
-        moves[index]?.after ?? 0,
-        Number(ownState(index) === undefined),
-        ownState(index) ?? null,
-        Number(ownView(index) === undefined),
-        ownView(index) ?? null,
-        Number(ownLink(index) === undefined),
-        ownLink(index) ?? null,
-        ...toldBy(write, rowId),
-        activityId,
-        write.userId,
-        write.pending,
-      );
-    }),
+    ...others.filter(({ takes }) => !takes).map(({ statement }) => statement),
     env.DB.prepare(`UPDATE activity_code SET failures_in_row = 0,
       state_ciphertext = CASE WHEN ?1 THEN state_ciphertext ELSE ?2 END,
       view_summary = CASE WHEN ?3 THEN view_summary ELSE ?4 END,

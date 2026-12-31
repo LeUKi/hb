@@ -470,6 +470,23 @@ describe("参加、提交", () => {
     expect(await timers(id)).toEqual([]);
   });
 
+  it("gives one what it takes from another, though less than that is left", async () => {
+    const [one, two] = [await actor(), await actor()];
+    const id = await open({
+      does: [
+        `{ players: [{ id: player.id, add: 50 }, { id: ${uid(one)}, add: -50 }] }`,
+      ],
+    });
+    await join(id, one);
+    await join(id, two);
+    await submit(id, one, "add 90");
+    expect((await submit(id, two, "do 0")).body).toMatchObject({
+      moved: { added: "0.50", pending: "0.50" },
+    });
+    expect(await people(id)).toMatchObject([{ pending: 40 }, { pending: 50 }]);
+    expect(await code(id)).toMatchObject({ pending_minor: 90 });
+  });
+
   it("keeps the times and reminders a submission sets, and runs none of someone settled", async () => {
     const [one, two] = [await actor(), await actor()];
     const at = Date.now() + 10 * MINUTE;
