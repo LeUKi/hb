@@ -245,6 +245,21 @@
       await ready();
       return ask("submit", { input });
     },
+    /**
+     * 替看的人参加，不用输入：判定器写了 onUserJoin 的红包（hongbao.joins 是 true），
+     * 参加过才能提交。第一次会先问他允不允许；结果和 hb.submit 的一样。
+     */
+    async join() {
+      await ready();
+      // A 红包 page opened before this site had 参加 would never answer.
+      if (typeof state.hongbao.joins !== "boolean")
+        return {
+          judged: false,
+          reason: "error",
+          message: "红包页要刷新一下才能参加",
+        };
+      return ask("join", {});
+    },
     /** 把内容填进这个红包的指令框，不提交；所有红包都能用。 */
     async fill(text) {
       if (typeof text !== "string")

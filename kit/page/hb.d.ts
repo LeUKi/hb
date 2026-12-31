@@ -10,6 +10,8 @@ export interface HbHongbao {
   url: string;
   /** 是不是代码判定红包（只有它能提交） */
   code: boolean;
+  /** 要先参加才能提交（判定器写了 onUserJoin）：没参加过的人（hb.me() 的 joined）先调 hb.join() */
+  joins: boolean;
   /** draft 未开放，active 进行中，ended 已结束 */
   status: "draft" | "active" | "ended";
   /** 判定器用 end 结束了它 */
@@ -95,6 +97,12 @@ export type HbReason =
   | "notices"
   /** 不在领取范围，或在黑名单里（hb.submit() 会带 message，先显示它） */
   | "not_in_scope"
+  /** 还没参加（判定器写了 onUserJoin）：先调 hb.join()，参加了再提交 */
+  | "not_joined"
+  /** hb.join()：已经参加过了，可以直接提交 */
+  | "already_joined"
+  /** hb.join()：判定器不让他参加，或者参加的人满了，message 是原因，先显示它 */
+  | "refused"
   /** 已经领到过或已经结算了 */
   | "already_claimed"
   /** 还没开放 */
@@ -131,7 +139,7 @@ export interface HbMoved {
   settled: boolean;
 }
 
-/** hb.submit() 的结果。 */
+/** hb.submit() 和 hb.join() 的结果。 */
 export type HbSubmitResult =
   | ({
       judged: true;
@@ -153,8 +161,13 @@ export type HbSubmitResult =
 
 /** hb.fill() 没填进去的原因。 */
 export type HbFillReason =
-  /** 直接领的红包不用输入，点红包上的「开」就领（限时开奖点「报」就报名） */
+  /**
+   * 不用输入：直接领的红包点「开」就领（限时开奖点「报」就报名）；只能在网页里玩的
+   * （meta.pageOnly）没有指令框
+   */
   | "no_input"
+  /** 还没参加（判定器写了 onUserJoin）：点「开」或调 hb.join()，参加了才有指令框 */
+  | "not_joined"
   /** 没登录：红包页弹出了登录卡片 */
   | "login"
   /** 还没开放 */
@@ -213,6 +226,8 @@ export type HbMe =
       } | null;
       /** 限时开奖：已经报了名 */
       registered: boolean;
+      /** 代码判定红包：参加过了（判定过他，hb.join() 那一次也算） */
+      joined: boolean;
       /** 代码判定红包：待结算，比如 "1.20"；还没被判定过、别的红包时 null */
       pending: string | null;
       /**
@@ -449,6 +464,12 @@ export interface Hb {
   login(): Promise<{ signedIn: true } | { signedIn: false; opened: boolean }>;
   /** 替看的人提交一次，只有代码判定红包能用；同一个红包第一次会先问他允不允许。 */
   submit(input: string): Promise<HbSubmitResult>;
+  /**
+   * 替看的人参加，不用输入：判定器写了 onUserJoin 的红包（hongbao.joins 是 true）用它，
+   * 参加过（hb.me() 的 joined）才能 submit。同一个红包第一次会先问他允不允许，要预留微通知
+   * 的也在这时问；它算他的第 1 次提交，提交间隔照算。
+   */
+  join(): Promise<HbSubmitResult>;
   /**
    * 把内容填进这个红包的指令框（和点红包打开的一样），不提交，按提交的是看的人
    * 自己；所有红包都能用。text 可以是空的，最多 200 个字，不能有换行。

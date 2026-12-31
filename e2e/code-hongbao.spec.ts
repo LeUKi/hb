@@ -146,7 +146,9 @@ type CodeState = {
   /** 我的记录, newest first. */
   judgments: MyJudgment[];
   /** What each claim sent. */
-  submissions: { participationMode?: string; input?: string }[];
+  submissions: { participationMode?: string; input?: string; join?: true }[];
+  /** onUserJoin's words for keeping them out. */
+  refuseJoin?: string;
   /** The cursor of each read of 我的记录 (null: the first page). */
   judgmentReads: (string | null)[];
   /** While set, reads of 我的记录 wait for it. */
@@ -328,8 +330,24 @@ async function mockCodeHongbao(page: Page, judgments: MyJudgment[] = []) {
       const body = request.postDataJSON() as {
         participationMode?: string;
         input?: string;
+        join?: true;
       };
       state.submissions.push(body);
+      // 参加 (docs/judge-hooks-design.md §2), with nothing typed.
+      if (state.judge.joins && Boolean(body.join) === Boolean(state.standing))
+        return route.fulfill({
+          status: 409,
+          json: {
+            error: body.join
+              ? { code: "ALREADY_JOINED", message: "你已经参加这个红包了。" }
+              : { code: "NOT_JOINED", message: "先参加这个红包，才能提交。" },
+          },
+        });
+      if (body.join && state.refuseJoin)
+        return route.fulfill({
+          status: 409,
+          json: { error: { code: "JOIN_REFUSED", message: state.refuseJoin } },
+        });
       const attempt = state.judgments.filter((item) => !item.by).length + 1;
       const at = new Date().toISOString();
       state.judge = { ...state.judge, judged: state.judge.judged + 1 };
@@ -342,27 +360,29 @@ async function mockCodeHongbao(page: Page, judgments: MyJudgment[] = []) {
       };
       // Protocol 5 (multi-prize §2): each adds 0.20 to their 待结算.
       if (state.judge.protocol >= 5) {
-        const pending = (Number(state.standing?.pending ?? "0") + 0.2).toFixed(
-          2,
-        );
+        const added = body.join ? 0 : 0.2;
+        const said = body.join ? "进来了" : "抽到一张";
+        const pending = (
+          Number(state.standing?.pending ?? "0") + added
+        ).toFixed(2);
         state.standing = {
           pending,
           settled: false,
           view: { summary: `抽了 ${attempt} 张牌` },
           link: null,
         };
-        const moved = { added: "0.20", pending };
+        const moved = { added: added.toFixed(2), pending };
         state.judgments.unshift({
           attempt,
           at,
           input: body.input ?? "",
-          message: "抽到一张",
+          message: said,
           moved: { ...moved, settled: false },
         });
         return route.fulfill({
           json: {
             result: "judged",
-            message: "抽到一张",
+            message: said,
             moved,
             view: state.standing.view,
             attemptCooldown,
@@ -4772,6 +4792,8 @@ test.describe("附带网页 SDK（judge-page §3、§11.8）", () => {
     view(): Promise<unknown>;
     on(kind: string, listener: (value: unknown) => void): () => void;
     submit(input: string): Promise<Record<string, unknown>>;
+    join(): Promise<Record<string, unknown>>;
+    fill(text: string): Promise<unknown>;
     people(): Promise<unknown>;
     mine(next?: string | null): Promise<unknown>;
     identity(options?: { nonce?: string }): Promise<unknown>;
@@ -5012,6 +5034,209 @@ test.describe("附带网页 SDK（judge-page §3、§11.8）", () => {
     expect(signed).toBe(1);
   });
 
+  /** Written with 事件处理函数 (docs/judge-hooks-design.md §2). */
+  async function mockHooks(page: Page, judge: Partial<PublicJudge>) {
+    const game = await mockGame(page);
+    const { state } = game;
+    state.activity = {
+      ...state.activity,
+      quantity: { mode: "pool", left: "1.00" },
+      reward: { mode: "code", totalAmount: "1.00" },
+    };
+    state.judge = {
+      ...state.judge,
+      protocol: 5,
+      unclaimed: "1.00",
+      joins: true,
+      ...judge,
+    };
+    await page.addInitScript(
+      ([key]) => localStorage.setItem("hb.page-submit", JSON.stringify([key])),
+      [`${viewer.id} ${id} https://game.example.com`],
+    );
+    return game;
+  }
+  const own = (page: Page) => page.locator('[data-hb-part="my-judgments"]');
+  const shot = async (page: Page, name: string) => {
+    if (process.env.SHOT)
+      await page.screenshot({ path: `${process.env.SHOT}/${name}.png` });
+  };
+
+  test("先参加（judge-hooks §2）：没参加过的人点「开」就参加，不弹输入框，⌘K 里也没有这个红包；参加以后再点才是输入", async ({
+    page,
+  }) => {
+    const { state } = await mockHooks(page, {});
+    await openApp(page, path);
+    await expect(shown(page, "点「开」参加")).toBeVisible();
+    await shot(page, "join-before");
+    // Nothing to type for it yet: the box looks things up instead.
+    await page.keyboard.press("ControlOrMeta+K");
+    await expect(omniboxInput(page)).toBeFocused();
+    await expect(page.locator("[data-scope-tag]")).toHaveCount(0);
+    await page.keyboard.press("Escape");
+    await expect(page.getByText("或按")).toHaveCount(0);
+    const seal = page.getByRole("button", { name: "参加", exact: true });
+    await seal.click();
+    await expect(own(page)).toContainText("进来了");
+    await expect(own(page)).toContainText("已参加");
+    await expect(own(page)).not.toContainText("第 1 次");
+    expect(state.submissions).toMatchObject([
+      { participationMode: "code", join: true },
+    ]);
+    await expect(shown(page, "点「开」接着玩")).toBeVisible();
+    await shot(page, "join-after");
+    await page.getByRole("button", { name: "输入后提交" }).click();
+    await expect(page.locator('[data-scope-tag="code"]')).toBeVisible();
+    await omniboxInput(page).fill("再抽");
+    await page.waitForTimeout(2_100);
+    await page.keyboard.press("Enter");
+    await expect.poll(() => state.submissions.length).toBe(2);
+    expect(state.submissions[1]).toMatchObject({ input: "再抽" });
+    expect(state.submissions[1]).not.toHaveProperty("join");
+  });
+
+  test("先参加：判定器不让参加时写它说的原因，还能再点", async ({ page }) => {
+    const { state } = await mockHooks(page, {});
+    state.refuseJoin = "人满了";
+    await openApp(page, path);
+    await page.getByRole("button", { name: "参加", exact: true }).click();
+    await expect(page.locator("#view").getByText("人满了")).toBeVisible();
+    await expect(own(page)).toHaveCount(0);
+    await expect(
+      page.getByRole("button", { name: "参加", exact: true }),
+    ).toBeVisible();
+  });
+
+  test("hb.join()（judge-hooks §2）：没参加过时 hb.submit() 是 not_joined、hb.fill() 是 not_joined；参加以后 hb.me().joined 是 true，再调是 already_joined", async ({
+    page,
+  }) => {
+    const { state } = await mockHooks(page, {});
+    await openApp(page, path);
+    const frame = await openGame(page);
+    const call = (name: "submit" | "join" | "fill" | "me", text = "再抽") =>
+      frame.evaluate(
+        ([name, text]) =>
+          (window as unknown as GameWindow).hb[name as "submit"](text ?? ""),
+        [name, text],
+      );
+    const cooled = () => page.waitForTimeout(2_100);
+    expect(await call("me")).toMatchObject({ joined: false, pending: null });
+    expect(
+      await frame.evaluate(() => (window as unknown as GameWindow).hb.ready()),
+    ).toMatchObject({ hongbao: { joins: true } });
+    expect(await call("submit")).toEqual({
+      judged: false,
+      reason: "not_joined",
+    });
+    expect(await call("fill")).toEqual({ filled: false, reason: "not_joined" });
+    state.refuseJoin = "人满了";
+    expect(await call("join")).toEqual({
+      judged: false,
+      reason: "refused",
+      message: "人满了",
+    });
+    state.refuseJoin = undefined;
+    expect(await call("join")).toEqual({
+      judged: true,
+      claimed: false,
+      reply: "进来了",
+      added: "0.00",
+      pending: "0.00",
+      settled: false,
+    });
+    expect(await call("me")).toMatchObject({ joined: true, pending: "0.00" });
+    await cooled();
+    expect(await call("join")).toEqual({
+      judged: false,
+      reason: "already_joined",
+    });
+    await cooled();
+    expect(await call("submit")).toMatchObject({ judged: true, added: "0.20" });
+  });
+
+  test("只能在网页里玩（judge-hooks §3）：点「开」直接打开附带网页，已经开着就跳过去；没有输入框，hb.fill() 是 no_input；网页被停用了照旧输入", async ({
+    page,
+  }) => {
+    const { state } = await mockHooks(page, { pageOnly: true });
+    await openApp(page, path);
+    await expect(shown(page, "点「开」，在网页里玩")).toBeVisible();
+    await shot(page, "page-only");
+    const seal = page.getByRole("button", {
+      name: "打开附带网页",
+      exact: true,
+    });
+    await seal.first().click();
+    await expect(
+      page.frameLocator(gameFrame).getByRole("heading", { name: "猜数字" }),
+    ).toBeVisible();
+    expect(state.submissions).toHaveLength(0);
+    const frame = page.frame({ url: gameUrl });
+    await frame?.waitForFunction(() => "hb" in window);
+    expect(
+      await frame?.evaluate(() =>
+        (window as unknown as GameWindow).hb.fill("50"),
+      ),
+    ).toEqual({ filled: false, reason: "no_input" });
+    await seal.first().click();
+    await expect(page.locator(gameFrame)).toBeFocused();
+    await expect(shown(page, "点「开」，在网页里玩")).toBeVisible();
+    await shot(page, "page-only-open");
+    // Joined through it: still nothing to type here.
+    await frame?.evaluate(() => (window as unknown as GameWindow).hb.join());
+    await expect(shown(page, "点「开」，在网页里玩")).toBeVisible();
+    // The keys are the page's while it has them.
+    await page.getByRole("button", { name: `红包「${title}」` }).click();
+    await expect(omniboxInput(page)).toBeFocused();
+    await expect(page.locator("[data-scope-tag]")).toHaveCount(0);
+    // 站长 stopped the page: as if it were not written.
+    const { page: _, ...without } = state.activity;
+    state.activity = without;
+    await page.reload();
+    await expect(shown(page, "点「开」接着玩")).toBeVisible();
+  });
+
+  test("只能在网页里玩：网页 10 秒没有反应就写出来，给一个刷新；后来连上了自己消失", async ({
+    page,
+  }) => {
+    test.setTimeout(60_000);
+    await mockHooks(page, { pageOnly: true });
+    let loads = 0;
+    await page.context().route("https://game.example.com/**", (route) => {
+      loads += 1;
+      return route.fulfill({
+        contentType: "text/html; charset=utf-8",
+        body: `<!doctype html><title>猜数字</title><h1>猜数字</h1><script>window.start=()=>{const s=document.createElement("script");s.src="${new URL(page.url()).origin}/sdk/v1.js";s.onload=()=>hb.ready();document.body.append(s)}</script>`,
+      });
+    });
+    await openApp(page, path);
+    await page
+      .getByRole("button", { name: "打开附带网页", exact: true })
+      .first()
+      .click();
+    await expect(
+      page.frameLocator(gameFrame).getByRole("heading", { name: "猜数字" }),
+    ).toBeVisible();
+    const silent = page.getByRole("status").filter({ hasText: "网页没有反应" });
+    await page.waitForTimeout(5_000);
+    await expect(silent).toHaveCount(0);
+    await expect(silent).toBeVisible({ timeout: 10_000 });
+    await page.waitForTimeout(500);
+    await shot(page, "page-silent");
+    await page
+      .locator("div")
+      .filter({ has: silent })
+      .getByRole("button", { name: "刷新" })
+      .last()
+      .click();
+    await expect.poll(() => loads).toBe(2);
+    await expect(silent).toHaveCount(0);
+    await expect(silent).toBeVisible({ timeout: 15_000 });
+    await page.frame({ url: gameUrl })?.evaluate(() => {
+      (window as unknown as { start(): void }).start();
+    });
+    await expect(silent).toHaveCount(0);
+  });
+
   // multi-prize §4.4: a page that redraws from hb.myView() as soon as its
   // answer is in (矿洞夺宝, 2026-11-02) waited a read for its own result.
   test("第五版：hb.submit() 回来时，hb.myView() 和 hb.me() 已经是这次判定之后的，不等重读自己的那部分", async ({
@@ -5067,6 +5292,7 @@ test.describe("附带网页 SDK（judge-page §3、§11.8）", () => {
         title,
         url: expect.stringContaining(path),
         code: true,
+        joins: false,
         status: "active",
         endedByCode: false,
         unit: "🐟",

@@ -115,6 +115,14 @@ function FetchAnswers({ answers }: { answers: JudgeFetchAnswer[] }) {
  */
 function resultOf(item: MyJudgment, unit: AmountUnit, short = false) {
   if (isNews(item)) return null;
+  // Taking part moves nothing most times: that they are in is what it came to.
+  if (
+    isJoin(item) &&
+    item.moved &&
+    !item.moved.settled &&
+    Number(item.moved.added) === 0
+  )
+    return "已参加";
   if (!item.moved)
     return item.amount ? `领到 ${amountText(item.amount, unit)}` : "没领到";
   return moveLabel(item.moved, item.amount, !short, unit);
@@ -127,9 +135,12 @@ function resultOf(item: MyJudgment, unit: AmountUnit, short = false) {
 const isNews = (item: MyJudgment) =>
   Boolean(item.wake && !item.moved && !item.amount);
 
+const isJoin = (item: MyJudgment) => item.input === "" && !item.by;
+
 /**
  * 第 N 次, or (protocol 5) whose judgment it was that moved them, or nobody's:
- * 到点执行 (docs/judge-wake-design.md §3), not numbered beside theirs.
+ * 到点执行 (docs/judge-wake-design.md §3), not numbered beside theirs. The
+ * one with nothing typed is their 参加 (docs/judge-hooks-design.md §2).
  */
 const whoseOf = (item: MyJudgment) =>
   item.wake
@@ -138,7 +149,9 @@ const whoseOf = (item: MyJudgment) =>
       : "定时更新"
     : item.by
       ? `${item.by.name}的第 ${item.attempt} 次`
-      : `第 ${item.attempt} 次`;
+      : isJoin(item)
+        ? "参加"
+        : `第 ${item.attempt} 次`;
 
 /** One key from 正在判定… to its result: the same row turns. */
 const keyOf = (item: MyJudgment) =>
@@ -162,7 +175,11 @@ export function JudgmentRow({
   const won = Boolean(item.amount);
   const label = `${whoseOf(item)} · ${clockSeconds(Date.parse(item.at))}`;
   const unit = useAtomValue(activeUnitAtom);
-  const result = pending ? "正在判定…" : resultOf(item, unit, !latest);
+  const result = pending
+    ? isJoin(item)
+      ? "正在参加…"
+      : "正在判定…"
+    : resultOf(item, unit, !latest);
   const changed =
     item.moved && !item.moved.settled && Number(item.moved.added) !== 0;
   return (
@@ -207,7 +224,7 @@ export function JudgmentRow({
           {item.note && (
             <p className="text-sm text-ink-2">{notes[item.note]}</p>
           )}
-          {item.input !== undefined && (
+          {item.input && (
             <p className="font-mono text-xs break-all whitespace-pre-wrap text-ink-3">
               {item.input}
             </p>

@@ -393,6 +393,8 @@ export type OpenedHooks = {
   names: HookName[];
   backend: string | null;
   network: Partial<Record<HookName, string[]>> | null;
+  /** meta.pageOnly: played in its 附带网页 alone. */
+  pageOnly?: true;
 };
 
 /** What an opening takes of the run its code opens with. */
@@ -437,13 +439,16 @@ export async function openingExports(
     : null;
   const network = list ? resolveNetwork(list, params) : null;
   if (!run?.hooks) return { network, hooks: null };
-  const { names, backend, only } = JSON.parse(run.hooks) as JudgeHooks;
+  const { names, backend, only, pageOnly } = JSON.parse(
+    run.hooks,
+  ) as JudgeHooks;
   return {
     network,
     hooks: {
       names,
       backend: resolveBackend(backend, params),
       network: resolveHookNetwork(list, only, names, params),
+      ...(pageOnly ? { pageOnly } : {}),
     },
   };
 }

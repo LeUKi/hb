@@ -85,7 +85,12 @@ export function readHookDeclarations(answer) {
           ...(names.includes("onHongbaoRaise") ? { raise: true } : {}),
         }
       : null,
-    hooks: { names, backend, only: "only" in read ? read.only : [] },
+    hooks: {
+      names,
+      backend,
+      only: "only" in read ? read.only : [],
+      ...(pageOnly === true ? { pageOnly: true } : {}),
+    },
     network,
     networkProblems: "problems" in read ? read.problems : [],
     problems,

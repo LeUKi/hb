@@ -58,12 +58,13 @@ export type JudgeForm = { page: string; plain: boolean };
  * What a judge.js written with hooks exports of them
  * (docs/judge-hooks-design.md §3): their names; the site that may push to
  * it, a `{ param }` an 地址参数 its sender fills in; and for each entry of
- * its `network` the hooks that may ask it, null for all.
+ * its `network` the hooks that may ask it, null for all; and meta.pageOnly.
  */
 export type JudgeHooks = {
   names: HookName[];
   backend: string | { param: string } | null;
   only: (HookName[] | null)[];
+  pageOnly?: true;
 };
 
 /** What a v3 judge.js exports besides judge, as its deploy read it. */
@@ -822,6 +823,19 @@ export type PublicJudge = {
    * stopped.
    */
   notices?: number;
+  /**
+   * 参加 (docs/judge-hooks-design.md §2): its code exports onUserJoin, so
+   * someone new takes part first, with nothing typed.
+   */
+  joins?: true;
+  /** That is all of it: its code exports no onUserSubmit. */
+  joinOnly?: true;
+  /**
+   * meta.pageOnly (§3): played in its 附带网页 alone. 开 opens that, and
+   * nothing here asks for anything to be typed; without a page to open
+   * (none, or stopped) as if it were not written.
+   */
+  pageOnly?: true;
 };
 
 /**

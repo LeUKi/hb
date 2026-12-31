@@ -10,7 +10,7 @@ import {
 } from "@hb/contracts";
 import { useLocation, useRouter } from "@tanstack/react-router";
 import { useAtomValue } from "jotai";
-import { type RefObject, useEffect, useMemo, useRef } from "react";
+import { type RefObject, useEffect, useMemo, useRef, useState } from "react";
 import {
   activityKeys,
   type PublicActivityDetail,
@@ -69,6 +69,8 @@ function hongbaoOf(activity: PublicActivity, judged: number | null) {
     title: activity.title,
     url: `${window.location.origin}${activityPath(activity.id)}`,
     code: activity.participationMode === "code",
+    // 参加 comes first (hb.join(), docs/judge-hooks-design.md §2).
+    joins: activity.judge?.joins === true,
     status: activity.status === "archived" ? "ended" : activity.status,
     endedByCode: activity.judge?.endedByCode === true,
     unit: money.unit,
@@ -165,6 +167,8 @@ function meOf(
         }
       : null,
     registered: Boolean(participation?.registration),
+    // Judged once, their 参加 (hb.join()) among that; 代码判定 only.
+    joined: participation?.standing != null,
     // Protocol 5 (multi-prize §4.4): 待结算 once judged, and settled or not.
     pending:
       participation?.standing?.pending != null
@@ -221,6 +225,7 @@ const notRead = (error: unknown) => ({
 type Ask =
   | { hb: 1; id: number; type: "hello" }
   | { hb: 1; id: number; type: "submit"; input: string }
+  | { hb: 1; id: number; type: "join" }
   | { hb: 1; id: number; type: "fill"; text: string }
   | { hb: 1; id: number; type: "login" }
   | { hb: 1; id: number; type: "people" }
@@ -243,6 +248,7 @@ function askOf(data: unknown): Ask | null {
   if (ask.hb !== 1 || !Number.isSafeInteger(ask.id)) return null;
   if (
     ask.type === "hello" ||
+    ask.type === "join" ||
     ask.type === "login" ||
     ask.type === "people" ||
     ask.type === "form"
@@ -299,11 +305,12 @@ function shareLineOf(text: string | undefined): string | undefined | null {
 /**
  * Answers the page in `frame` (at `url`, the 附带网页 of `activityId`):
  * hello with the 红包 as it is, then its changes pushed; a submission
- * while its 红包 page is the one shown, one at a time; text for the box
+ * (or 参加) while its 红包 page is the one shown, one at a time; text for the box
  * (any 红包); the viewer's own record; everyone judged; their standing
  * (hb.me()) and the server's clock, pushed as they move; the login card,
  * asked for; a token saying who they are, for the page's own server (any
- * 红包, allowed first); 微通知 set aside for its 判定器's times.
+ * 红包, allowed first); 微通知 set aside for its 判定器's times. True once
+ * the page has said hello.
  */
 export function usePageBridge(
   frame: RefObject<HTMLIFrameElement | null>,
@@ -402,6 +409,7 @@ export function usePageBridge(
     clock,
     money,
   };
+  const [greeted, setGreeted] = useState(false);
   /** Said hello: what it has been sent, to push only what changed. */
   const link = useRef<{
     view: string;
@@ -481,6 +489,7 @@ export function usePageBridge(
           myView: JSON.stringify(state.myView),
           clock: state.clock,
         };
+        setGreeted(true);
         reply({
           value: {
             hongbao: state.hongbao,
@@ -509,7 +518,7 @@ export function usePageBridge(
         if (open) state.openAccount();
         return reply({ value: { signedIn: false, opened: open } });
       }
-      if (ask.type === "submit") {
+      if (ask.type === "submit" || ask.type === "join") {
         if (!state.onPage) return reply({ value: notJudged("away") });
         if (busy.current.submit || busy.current.reserve)
           return reply({ value: notJudged("busy") });
@@ -521,7 +530,7 @@ export function usePageBridge(
         try {
           const value = await state.submitForPage(
             activityId,
-            ask.input,
+            ask.type === "join" ? null : ask.input,
             origin,
             param,
           );
@@ -667,4 +676,5 @@ export function usePageBridge(
       push("announce", fresh.map(lineOf));
     }
   }, [viewText, hongbaoText, meText, myViewText, clock, lines, frame, origin]);
+  return greeted;
 }

@@ -38,6 +38,7 @@ const game = ({
   join = "return { state: { joined: state.joined + 1 }, players: [{ id: player.id, state: { joinedAt: now }, message: '进来了', announce: '进来了' }] };",
   timer = "return {};",
   does = [],
+  submit = true,
   more = "",
 }: {
   meta?: string;
@@ -47,12 +48,14 @@ const game = ({
   timer?: string | null;
   /** onUserSubmit's answer to "do <n>", JS, one after another. */
   does?: string[];
+  /** False: without onUserSubmit. */
+  submit?: boolean;
   /** Other exports. */
   more?: string;
 } = {}) => `export const meta = { name: "钩子", raise: true, ${meta} };
 ${open === null ? "" : `export function onHongbaoOpen({ now, params, hongbao, state, claims }) { ${open} }`}
 ${join === null ? "" : `export function onUserJoin({ now, player, input, hongbao, state }) { ${join} }`}
-export function onUserSubmit(given) {
+${submit ? "export " : ""}function onUserSubmit(given) {
   const { now, player, input, param, source, hongbao, state } = given;
   const [verb, ...rest] = input.split(" ");
   const mine = (write) => ({ players: [{ id: player.id, ...write }] });
@@ -384,6 +387,42 @@ describe("开放", () => {
     expect(row.setup_ciphertext).toBeNull();
     expect(row.state_ciphertext).toBeNull();
     expect(JSON.parse(String(row.hooks)).names).not.toContain("onHongbaoOpen");
+  });
+
+  it("tells the 红包 page whether they join first, and only its page plays it", async () => {
+    const shown = async (...given: Parameters<typeof draft>) => {
+      const { judge } = await getPublicActivity(
+        bindings,
+        await open(...given),
+      );
+      const { joins, joinOnly, pageOnly } = judge ?? {};
+      return { joins, joinOnly, pageOnly };
+    };
+    const none = { joins: undefined, joinOnly: undefined, pageOnly: undefined };
+    expect(await shown({ join: null })).toEqual(none);
+    expect(await shown()).toEqual({ ...none, joins: true });
+    const JOIN = JSON.stringify({
+      tests: [
+        {
+          name: "参加",
+          hook: "onUserJoin",
+          who: "小明",
+          state: { joined: 0 },
+          expect: { player: { message: "进来了" } },
+        },
+      ],
+    });
+    expect(await shown({ submit: false }, {}, "1.00", JOIN)).toEqual({
+      ...none,
+      joins: true,
+      joinOnly: true,
+    });
+    expect(
+      await shown({
+        join: null,
+        meta: 'page: "https://game.example.com/", pageOnly: true,',
+      }),
+    ).toEqual({ ...none, pageOnly: true });
   });
 
   it("is refused for what it threw, a time nothing would run at, or a level that keeps it to the 站长", async () => {

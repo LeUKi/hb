@@ -8,6 +8,7 @@ import {
   type Mine,
   type PublicView,
 } from "../../lib/hongbao";
+import { judgeEntry } from "../../lib/judge-entry";
 import { openingLabel } from "../../lib/roster-time";
 import { sealGlyphs } from "../../lib/seal";
 import { amountText } from "../../lib/units";
@@ -84,8 +85,17 @@ export function sealOf({
           ? seal.draw
           : seal.open;
   const verb = isDraw ? "报名" : "领取";
+  // 代码判定: opens its page, takes part, or types (lib/judge-entry.ts).
+  const entry =
+    activity.participation === "code"
+      ? judgeEntry(activity.judge, Boolean(activity.page), standing !== null)
+      : null;
+  // What one press sends, with nothing typed, waits it out on the seal.
   const cooldown =
-    activity.participation === "direct" && !gate && cooling && !retry;
+    (activity.participation === "direct" || entry === "join") &&
+    !gate &&
+    cooling &&
+    !retry;
   // 代码判定: its code failed, five judgments running or one 到点执行
   // (docs/judge-wake-design.md §2.4), and claims wait (05 §13).
   const code = activity.participation === "code";
@@ -100,7 +110,7 @@ export function sealOf({
       ? "muted"
       : spinning
         ? "pending"
-        : cooldown || draft || paused || settledEmpty
+        : cooldown || draft || paused || settledEmpty || entry === "done"
           ? "disabled"
           : "idle";
   const hint =
@@ -122,7 +132,9 @@ export function sealOf({
             ? "已经结算了，没有领到"
             : spinning
               ? code
-                ? "正在判定…"
+                ? entry === "join"
+                  ? "正在参加…"
+                  : "正在判定…"
                 : queue && queue.ahead > 0
                   ? `排队中，前面还有 ${formatCount(queue.ahead)} 人${
                       queue.seconds ? `，大约 ${queue.seconds} 秒` : ""
@@ -132,29 +144,41 @@ export function sealOf({
                     : "正在确认…"
               : gate === "login"
                 ? `登录后${verb}`
-                : retry
-                  ? `点「${glyph}」重试原提交`
-                  : code && standing
-                    ? `点「${glyph}」接着玩`
-                    : code
-                      ? `点「${glyph}」，输入后提交，由判定器判定`
-                      : activity.participation === "password"
-                        ? `点「${glyph}」，输入口令${verb}`
-                        : `点「${glyph}」${verb}`;
+                : entry === "page"
+                  ? `点「${glyph}」，在网页里玩`
+                  : retry
+                    ? `点「${glyph}」重试原提交`
+                    : entry === "join"
+                      ? `点「${glyph}」参加`
+                      : entry === "done"
+                        ? "已经参加了，等判定器结算"
+                        : code && standing
+                          ? `点「${glyph}」接着玩`
+                          : code
+                            ? `点「${glyph}」，输入后提交，由判定器判定`
+                            : activity.participation === "password"
+                              ? `点「${glyph}」，输入口令${verb}`
+                              : `点「${glyph}」${verb}`;
   const sealLabel =
     phase === "ended" || draft || paused || settledEmpty
       ? hint
       : gate === "login"
         ? "登录"
-        : retry
-          ? "重试原提交"
-          : code
-            ? "输入后提交"
-            : activity.participation === "password"
-              ? `输入口令${verb}`
-              : isDraw
-                ? "报名"
-                : "领取红包";
+        : entry === "page"
+          ? "打开附带网页"
+          : retry
+            ? "重试原提交"
+            : entry === "join"
+              ? "参加"
+              : entry === "done"
+                ? hint
+                : code
+                  ? "输入后提交"
+                  : activity.participation === "password"
+                    ? `输入口令${verb}`
+                    : isDraw
+                      ? "报名"
+                      : "领取红包";
   const announcement = !mine
     ? ""
     : mine.kind === "claimed"
@@ -172,6 +196,7 @@ export function sealOf({
     glyph,
     cooldown,
     code,
+    entry,
     paused,
     settledEmpty,
     sealState,

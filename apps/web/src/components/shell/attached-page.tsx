@@ -215,12 +215,18 @@ type PageHere = {
   author: string;
   title: string;
   autoOpen: boolean;
+  /** The 红包 is played in it alone (meta.pageOnly). */
+  only: boolean;
 };
+
+/** A page with the SDK says hello as it starts: this long is no answer. */
+const GREET_MS = 10_000;
 
 const pageHereOf = (activity: {
   page?: AttachedPage;
   author: { username: string };
   title: string;
+  judge?: { pageOnly?: true };
 }): PageHere | null =>
   activity.page
     ? {
@@ -228,6 +234,7 @@ const pageHereOf = (activity: {
         author: activity.author.username,
         title: activity.title,
         autoOpen: activity.page.autoOpen === true,
+        only: activity.judge?.pageOnly === true,
       }
     : null;
 
@@ -533,7 +540,17 @@ function PageFrame({ url }: { url: string }) {
   const host = hostOf(url);
   const frame = useRef<HTMLIFrameElement>(null);
   const { forId, param } = useAtomValue(heldAtom);
-  usePageBridge(frame, url, forId, param);
+  const greeted = usePageBridge(frame, url, forId, param);
+  const setReload = useSetAtom(reloadAtom);
+  // Played in it alone (meta.pageOnly): said when it does nothing, as there
+  // is no box to go on with instead (docs/judge-hooks-design.md §3).
+  const needed = useReadPage(forId).page?.only === true;
+  const [late, setLate] = useState(false);
+  useEffect(() => {
+    if (greeted) return;
+    const timer = window.setTimeout(() => setLate(true), GREET_MS);
+    return () => window.clearTimeout(timer);
+  }, [greeted]);
   return (
     <>
       {!ready && (
@@ -546,6 +563,7 @@ function PageFrame({ url }: { url: string }) {
       )}
       <iframe
         ref={frame}
+        data-attached-frame=""
         title={`${host} 的网页`}
         className={`absolute inset-0 size-full border-0 ${ready ? "bg-[#fff]" : ""}`}
         src={url}
@@ -554,7 +572,43 @@ function PageFrame({ url }: { url: string }) {
         allow={PAGE_FEATURES}
         sandbox={PAGE_SANDBOX}
       />
+      <Silent
+        show={needed && late && !greeted}
+        onReload={() => setReload((count) => count + 1)}
+      />
     </>
+  );
+}
+
+/**
+ * 网页没有反应, over the page's foot: it may yet come (this goes by itself
+ * then), or be one that says nothing to this page and works all the same.
+ */
+function Silent({ show, onReload }: { show: boolean; onReload: () => void }) {
+  const reduced = useReducedMotionPref();
+  return (
+    <AnimatePresence>
+      {show && (
+        <motion.div
+          className="pointer-events-none absolute inset-x-0 bottom-0 grid justify-items-center p-4"
+          initial={{ opacity: 0, y: reduced ? 0 : 12 }}
+          animate={{ opacity: 1, y: 0 }}
+          exit={{ opacity: 0, y: reduced ? 0 : 12 }}
+          transition={{ duration: 0.26, ease }}
+        >
+          <Squircle radius={radius.card}>
+            <div className="pointer-events-auto flex items-center gap-3 bg-raised py-2.5 pr-2.5 pl-4 raised">
+              <p role="status" className="text-sm text-ink">
+                网页没有反应
+              </p>
+              <Button size="sm" onClick={onReload}>
+                刷新
+              </Button>
+            </div>
+          </Squircle>
+        </motion.div>
+      )}
+    </AnimatePresence>
   );
 }
 
@@ -2138,7 +2192,9 @@ export function AttachedPageLayout({ children }: { children: ReactNode }) {
         setMoving(true);
       }
       setHeld((current) => ({ ...current, open: request.open }));
-    }
+    } else if (request.open)
+      // There already, beside the 红包: on to it.
+      document.querySelector<HTMLElement>("[data-attached-frame]")?.focus();
   }, [
     request,
     onPage,

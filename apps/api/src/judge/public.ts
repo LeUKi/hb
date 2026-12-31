@@ -37,6 +37,7 @@ import { noticeOf } from "./square";
 import {
   codeOf,
   findJudgeRow,
+  hooksOf,
   type JudgeRow,
   readSeed,
   textDigest,
@@ -312,6 +313,7 @@ export async function publicJudge(
           settling: row.endedAt !== null && judge.settledAt === null,
         };
   const params = shownParams(declarations, judge, out);
+  const hooks = hooksOf(judge);
   return {
     protocol: judge.protocol,
     prompt: judge.prompt,
@@ -351,5 +353,14 @@ export async function publicJudge(
     ...(row.endReason === "judge" ? { endedByCode: true as const } : {}),
     ...(notices > 0 ? { notices } : {}),
     ...(nextRun !== null ? { wakeAt: new Date(nextRun).toISOString() } : {}),
+    ...(hooks?.names.includes("onUserJoin")
+      ? {
+          joins: true as const,
+          ...(hooks.names.includes("onUserSubmit")
+            ? {}
+            : { joinOnly: true as const }),
+        }
+      : {}),
+    ...(hooks?.pageOnly ? { pageOnly: true as const } : {}),
   };
 }

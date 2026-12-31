@@ -534,6 +534,7 @@ test.describe("附带网页", () => {
       cooldownUntil: null,
       claim: null,
       registered: false,
+      joined: false,
       // Not a 红包 one wins at several times (multi-prize §4.4).
       pending: null,
       settled: false,

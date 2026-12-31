@@ -34,6 +34,7 @@ import {
   useOmniboxMode,
 } from "../omnibox/state";
 import { useOmniboxController } from "../omnibox/use-omnibox-controller";
+import { useAttachedPageOpener } from "../shell/attached-page-state";
 import { useDrawStep } from "./clock";
 import { sealOf, useDrawMoments } from "./seal-state";
 
@@ -141,6 +142,7 @@ export function useHongbao(data: HongbaoData) {
     glyph,
     cooldown,
     code,
+    entry,
     paused,
     sealState,
     sealLabel,
@@ -224,8 +226,10 @@ export function useHongbao(data: HongbaoData) {
     else if (humanCheckAhead) loadTurnstile().catch(() => {});
   }, [humanCheckAhead]);
 
+  const attached = useAttachedPageOpener();
   const press = () => {
     if (phase !== "closed" || spinning || draft || paused) return;
+    if (entry === "done") return;
     if (gate) {
       haptic("light");
       controller.openAccount();
@@ -252,6 +256,12 @@ export function useHongbao(data: HongbaoData) {
       showScope({ activityId: activity.id });
       return;
     }
+    // Played in its page alone: 开 goes there (attached-page.tsx).
+    if (entry === "page") {
+      haptic("light");
+      attached.open();
+      return;
+    }
     if (pendingRetry) {
       haptic("light");
       setClaiming(true);
@@ -260,7 +270,7 @@ export function useHongbao(data: HongbaoData) {
         .finally(() => setClaiming(false));
       return;
     }
-    if (activity.participation === "password" || code) {
+    if (activity.participation === "password" || (code && entry !== "join")) {
       haptic("light");
       controller.expand({ id: activity.id, purpose: code ? "code" : "claim" });
       return;
@@ -269,7 +279,7 @@ export function useHongbao(data: HongbaoData) {
     haptic("light");
     setClaiming(true);
     void controller
-      .redeemIn(activity.id, null)
+      .redeemIn(activity.id, null, { code })
       .finally(() => setClaiming(false));
   };
 
@@ -334,6 +344,8 @@ export function useHongbao(data: HongbaoData) {
     draft,
     isDraw,
     glyph,
+    /** 代码判定: what 开 does next (lib/judge-entry.ts); null elsewhere. */
+    entry,
     sealState,
     sealLabel,
     hint,

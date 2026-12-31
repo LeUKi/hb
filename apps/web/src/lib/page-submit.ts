@@ -132,6 +132,10 @@ export type PageSubmitReason =
   /** 判定器微通知 not set aside (docs/judge-wake-design.md §4). */
   | "notices"
   | "not_in_scope"
+  /** 参加 (docs/judge-hooks-design.md §2): first, done, or not let in. */
+  | "not_joined"
+  | "already_joined"
+  | "refused"
   | "already_claimed"
   | "not_open"
   | "ended"
@@ -186,6 +190,8 @@ export type PageFillReason =
   | "paused"
   | "already_claimed"
   | "not_in_scope"
+  /** 参加 comes first: nothing is typed for it. */
+  | "not_joined"
   | "busy"
   | "invalid_input"
   | "away";

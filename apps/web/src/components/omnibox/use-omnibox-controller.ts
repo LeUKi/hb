@@ -44,6 +44,7 @@ import {
 import { haptic, hapticForTone } from "../../lib/haptics";
 import { askHumanCheck, endHumanCheck } from "../../lib/human-check";
 import { myJudgmentsKey } from "../../lib/judge";
+import { judgeEntry } from "../../lib/judge-entry";
 import { askJudgeNotices, endJudgeNotices } from "../../lib/judge-notices";
 import { liveQueuedAtom } from "../../lib/live-state";
 import { maintenanceAtom } from "../../lib/maintenance";
@@ -171,9 +172,15 @@ export function useScopeOffer(activityId: string | null): ScopeOffer {
   if (activity.author.id === user.id) return null;
   // 代码判定: submit to its code until taken part; nothing to verify after.
   // Paused (its code failing, or 商户余额不足), as the seal says: nothing
-  // to submit (sweep 2026-11-21, F5).
+  // to submit (sweep 2026-11-21, F5). Nor where nothing is typed: played in
+  // its page alone, or not taken part in yet (lib/judge-entry.ts).
   if (activity.participationMode === "code")
     return participation?.claim ||
+      judgeEntry(
+        activity.judge,
+        Boolean(activity.page),
+        participation?.standing != null,
+      ) !== "type" ||
       activity.judge?.paused ||
       activity.fundsPaused ||
       (deadline && Date.parse(deadline) <= Date.now())
@@ -619,6 +626,24 @@ export function useOmniboxController() {
   );
 
   /**
+   * Taken part already, in another tab or as an answer was lost: where they
+   * stand is read again, so 开 says what comes next.
+   */
+  const noteJoined = useCallback(
+    (userId: string, activityId: string, error: unknown) => {
+      if (
+        error instanceof ActivityRequestError &&
+        (error.code === "ALREADY_JOINED" || error.code === "NOT_JOINED")
+      )
+        void queryClient.invalidateQueries({
+          queryKey: participationKey(userId, activityId),
+          exact: true,
+        });
+    },
+    [queryClient],
+  );
+
+  /**
    * Sends a claim; a 红包 whose sender asks for a human check answers
    * HUMAN_CHECK_REQUIRED first (and once more if a token fails), so the
    * same submission goes again with a Turnstile token from the dialog. One
@@ -692,7 +717,7 @@ export function useOmniboxController() {
   /**
    * 领取 or 报名 inside one 红包: with a 口令, or none for a 红包 that needs
    * none, or (`code`) what is typed for a 代码判定红包's code to judge, sent
-   * as it is. A submission whose answer was lost is sent again as it was
+   * as it is, null to take part (参加). A submission whose answer was lost is sent again as it was
    * (重试原提交); a lookup's single match continues with the lookup's own
    * submission. Only a new attempt waits for the cooldown.
    */
@@ -721,7 +746,9 @@ export function useOmniboxController() {
           ? {
               participationMode: "code",
               submissionId: previous.submissionId,
-              input: password ?? "",
+              ...(password === null
+                ? { input: "", join: true as const }
+                : { input: password }),
               ...(link ? { link } : {}),
             }
           : password === null
@@ -732,7 +759,15 @@ export function useOmniboxController() {
             : { submissionId: previous.submissionId, password };
       else {
         if (attemptCooldownRemainingMs(account.id) > 0) return;
-        if (code) {
+        if (code && password === null)
+          input = {
+            participationMode: "code",
+            submissionId: crypto.randomUUID(),
+            input: "",
+            join: true,
+            ...(link ? { link } : {}),
+          };
+        else if (code) {
           // One line, 1–200 字, ends trimmed (02 §4): said in the box.
           const checked = judgeAnswerSchema.safeParse(password ?? "");
           if (!checked.success) {
@@ -1015,6 +1050,7 @@ export function useOmniboxController() {
           unconfirmedAtom,
           withClaim(store.get(unconfirmedAtom), activityId, null),
         );
+        noteJoined(account.id, activityId, error);
         say({ tone: "warning", text: error.message });
       } finally {
         store.set(pendingAtom, false);
@@ -1031,6 +1067,7 @@ export function useOmniboxController() {
       collapse,
       dropJudging,
       guard,
+      noteJoined,
       ownOf,
       queryClient,
       router,
@@ -1042,7 +1079,8 @@ export function useOmniboxController() {
 
   /**
    * 网页替你提交 (docs/judge-page-design.md §3.3, §11.8): `hb.submit()` from
-   * a 代码判定红包's 附带网页, asked once per 红包 and site, then sent as
+   * a 代码判定红包's 附带网页, or `hb.join()` (null: 参加, docs/judge-hooks-
+   * design.md §2), asked once per 红包 and site, then sent as
    * the box sends it — cooldown, human check, 自领 — its card on top of 我的
    * 提交. The page gets the outcome to word itself; the box's text and
    * message stay as they were, and a lost answer is not kept to retry (the
@@ -1051,7 +1089,7 @@ export function useOmniboxController() {
   const submitForPage = useCallback(
     async (
       activityId: string,
-      typed: string,
+      typed: string | null,
       origin: string,
       link: string | null,
     ): Promise<PageSubmitResult> => {
@@ -1064,7 +1102,10 @@ export function useOmniboxController() {
         activityKeys.public(activityId, account.id),
       )?.activity;
       if (activity?.participationMode !== "code") return notJudged("not_code");
-      const checked = judgeAnswerSchema.safeParse(typed);
+      const checked =
+        typed === null
+          ? { success: true as const, data: "" }
+          : judgeAnswerSchema.safeParse(typed);
       if (!checked.success)
         return notJudged("invalid_input", {
           message: checked.error.issues[0]?.message ?? "请检查输入",
@@ -1102,6 +1143,7 @@ export function useOmniboxController() {
         participationMode: "code",
         submissionId: crypto.randomUUID(),
         input: checked.data,
+        ...(typed === null ? { join: true as const } : {}),
         ...(link ? { link } : {}),
       };
       const href = router.history.location.href;
@@ -1251,6 +1293,16 @@ export function useOmniboxController() {
           // Protocol 5: settled already, with or without money.
           case "CODE_SETTLED":
             return notJudged("already_claimed");
+          // 参加: not yet, already, or the code (or 5000 people) said no.
+          case "NOT_JOINED":
+            noteJoined(account.id, activityId, error);
+            return notJudged("not_joined");
+          case "ALREADY_JOINED":
+            noteJoined(account.id, activityId, error);
+            return notJudged("already_joined");
+          case "JOIN_REFUSED":
+          case "JOIN_FULL":
+            return notJudged("refused", { message: error.message });
         }
         if (error.status === 429) return notJudged("try_later");
         if (error.status === 401) return notJudged("login");
@@ -1264,6 +1316,7 @@ export function useOmniboxController() {
     [
       claimWithChecks,
       dropJudging,
+      noteJoined,
       openAccount,
       ownOf,
       queryClient,
@@ -1288,22 +1341,32 @@ export function useOmniboxController() {
       const activity = queryClient.getQueryData<PublicActivityDetail>(
         activityKeys.public(activityId, account?.id ?? null),
       )?.activity;
-      if (activity?.participationMode === "direct")
+      // Nothing is typed here, or (meta.pageOnly) only in the page itself.
+      if (
+        activity?.participationMode === "direct" ||
+        (activity?.judge?.pageOnly && activity.page)
+      )
         return notFilled("no_input");
       if (!account) {
         if (!store.get(maintenanceAtom)) openAccount();
         return notFilled("login");
       }
       if (!activity) return notFilled("away");
-      const standing = pageStanding(
-        activity,
-        account,
-        queryClient.getQueryData<ParticipationCache>(
-          participationKey(account.id, activityId),
-        ),
+      const participation = queryClient.getQueryData<ParticipationCache>(
+        participationKey(account.id, activityId),
       );
-      if (standing) return notFilled(standing);
       const code = activity.participationMode === "code";
+      const entry = code
+        ? judgeEntry(
+            activity.judge,
+            Boolean(activity.page),
+            participation?.standing != null,
+          )
+        : "type";
+      if (entry === "done") return notFilled("no_input");
+      const standing = pageStanding(activity, account, participation);
+      if (standing) return notFilled(standing);
+      if (entry === "join") return notFilled("not_joined");
       if (store.get(pendingAtom)) return notFilled("busy");
       expand({ id: activityId, purpose: code ? "code" : "claim" }, text);
       return { filled: true };

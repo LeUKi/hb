@@ -411,6 +411,7 @@ function ActionHint({
           !embedded &&
           phase === "closed" &&
           activity.participation !== "direct" &&
+          (hongbao.entry === null || hongbao.entry === "type") &&
           hongbao.sealState === "idle" &&
           !hongbao.gate &&
           !hongbao.author &&
