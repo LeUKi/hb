@@ -24,6 +24,7 @@
   - `hongbao`：红包编号，同 `hb.ready()` 的 `hongbao.id`；
   - `sender`：发这个红包的人的 LINUX DO 数字 ID（2026-11-01 加，发红包的人自己部署的服务只认它主人的红包，见 [judge-address-design](judge-address-design.md) 第 6 节）；
   - `judge`、`judgeVersion`：代码判定红包的判定器编号和第几版，没有判定器的红包没有（2026-11-02 加，大家共用的后端只给自己的判定器用，见 judge-address-design 第 13.1 节）；
+  - `joined`：看的人参加了没有，`true` 或 `false`；只有要先参加的红包有（判定器写了 `onUserJoin`，见 [judge-hooks-design](judge-hooks-design.md) 第 2 节）。后端只让参加过的人玩时核对它：没参加的人赢了，判定器也发不到他。参加以后再拿的令牌就是 `true`；
   - `iat`、`exp`：签发和过期时间（秒），有效 10 分钟；
   - `jti`：令牌自己的随机编号；
   - `nonce`：网页带来的一次性随机串，原样签进去（没带就没有）。8–128 个字符，只能是字母、数字和 `-_.~`。

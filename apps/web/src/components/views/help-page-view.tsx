@@ -194,7 +194,7 @@ const aiPrompt = (
 8. 后端要知道是谁（存档、排行榜、防冒充）时，不用接 LINUX DO 登录，用 hb.identity()：
    - 在看的人点“开始”这类按钮时再要；后端可以先发一个一次性的 nonce（8–128 个字母、数字或 -_.~），网页带着它要令牌。
    - 令牌放在内存里，用 Authorization: Bearer 请求头发给后端，不放进本地存储、网址和日志；过期（10 分钟）了再调一次 hb.identity()，不会再问他。
-   - 后端用 jose 验：公钥 ${origin}/api/page-identity/keys（createRemoteJWKSet），算法 ES256，issuer ${origin}，audience 是网页自己的来源，clockTolerance 30 秒；再核对 payload.hongbao 是自己认的红包、payload.nonce 是刚发的并且只用一次。payload.sender 是发这个红包的人的 LINUX DO 数字 ID：发红包的人自己部署的服务只认它主人的红包时核对它；payload.judge、payload.judgeVersion 是代码判定红包的判定器编号和第几版：大家共用的后端只给自己的判定器用时核对它。判定器联网发来的请求不带这个令牌，带的是 X-Hb-Token（issuer ${origin}/judge，同一把公钥，见 ${origin}/help/code 的联网）。
+   - 后端用 jose 验：公钥 ${origin}/api/page-identity/keys（createRemoteJWKSet），算法 ES256，issuer ${origin}，audience 是网页自己的来源，clockTolerance 30 秒；再核对 payload.hongbao 是自己认的红包、payload.nonce 是刚发的并且只用一次。payload.sender 是发这个红包的人的 LINUX DO 数字 ID：发红包的人自己部署的服务只认它主人的红包时核对它；payload.judge、payload.judgeVersion 是代码判定红包的判定器编号和第几版：大家共用的后端只给自己的判定器用时核对它；payload.joined 是看的人参加了没有，只有要先参加的红包（hb.ready() 的 hongbao.joins 是 true）有，后端只让参加过的人玩时核对它。判定器联网发来的请求不带这个令牌，带的是 X-Hb-Token（issuer ${origin}/judge，同一把公钥，见 ${origin}/help/code 的联网）。
    - 用 payload.sub（LINUX DO 数字 ID，和判定器的 submission.user.id 是同一个数）认人，不用用户名；数据按“红包编号 + 用户 ID”存。后端的跨域只放行网页自己的来源。
    - 后端要红包的情况和玩法参数时，读红包信息 ${origin}/api/hongbao/<红包编号>：{ id, status（active、ended；草稿只有 id、status（draft）、sender、page、pageAt）, paused（判定器出错、领取暂停时是 true）, sender, judge（{ id, version } 或 null）, fingerprint, params（现在公开的参数）, unit（LDC、🐟 或三方积分的单位）, step（最小单位："0.01"、"1"…）, points（三方积分的名称、单位和发行方的域名，别的红包是 null）, pool（总奖池，含加注的；固定均分又没公开份数的红包不含）, raised（其中加注来的，没公开数量时是 null）, raises（最近 20 笔加注：谁加了多少；这个红包不能加注时是 null）, unclaimed（奖池还剩，第五版以前是 null；金额按最小单位的小数位写）, units（{ pool, raised, unclaimed }：多少个最小单位）, openedAt, deadlineAt（ISO，精确到毫秒；openedAt 就是判定器拿到的 submission.hongbao.openedAt）, page（红包带的附带网页的地址，没有时是 null；核对是不是你的网页、是哪一个地址用它，打开网页的人报来的地址能改）, pageAt（填上这个地址的时间；别人能抄走地址，几个红包带着同一个时，最早的是原来那个）, scope（领取范围，没有范围是 null：levels 是能领的信任等级，和令牌的 level 比；users 是指定的人，每项是 { username }，只有用户名，和令牌的 username 比，不分大小写；两样有一样对得上就能领；后端认人时就把范围以外的人挡住，不然名额和奖池预算会被他们占掉）}，谁都能读；参数开放后不变，可以缓存（只有用 reveal 先公开前几行的表格，后来会多出几行），状态几十秒读一次。别信网页交来的参数，也别用本站别的接口（结构会改）。本地模拟器在它自己的 /api/hongbao/test 答。
    - 本地 npm run page 的模拟器签的令牌 iss 是模拟器的地址，上线后的后端只认 ${origin}。
@@ -280,6 +280,7 @@ export function HelpPageView() {
             （红包编号，同 <Code>hongbao.id</Code>）、<Code>sender</Code>
             （发红包的人的 LINUX DO 数字 ID）、<Code>judge</Code> 和{" "}
             <Code>judgeVersion</Code>（代码判定红包的判定器编号和第几版）、
+            <Code>joined</Code>（看的人参加了没有，只有要先参加的红包有）、
             <Code>aud</Code>
             （你网页的来源）、<Code>iss</Code>（{origin}）、<Code>exp</Code>
             、你发的 <Code>nonce</Code>。

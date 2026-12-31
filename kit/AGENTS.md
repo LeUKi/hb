@@ -736,6 +736,7 @@ location.href = `https://hb.lafi.sh/new?${query}#${rest}`;
 | 别的 | `iat`、`exp`、`jti`，你带的 `nonce` | `iat`、`exp`、`jti` |
 
 - 不是代码判定的红包（比如带网页的口令红包）没有 `judge` 和 `judgeVersion`。
+- 要先参加的红包（判定器写了 `onUserJoin`），网页的令牌里还有 `joined`：看的人参加了没有，`true` 或 `false`。后端只让参加过的人玩：没参加的人赢了，判定器也发不到他。`hb.join()` 以后再拿的令牌就是 `true`。
 - `hb.identity()` 拿到是 `{ identified: true, token, expiresAt, user: { id, username, name, level, avatar } }`；没拿到是 `{ identified: false, reason, message }`，`reason` 有 `login`（没登录）、`denied`（他不允许）、`away`、`busy`、`unavailable`、`error`。`user` 只用来先显示。
 
 ### 后端验令牌

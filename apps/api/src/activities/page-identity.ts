@@ -167,16 +167,20 @@ export async function signPageIdentity(
     // (docs/judge-address-design.md §6), and its 判定器, for a server that
     // serves only its own (§13.1).
     env.DB.prepare(
-      `SELECT u.external_id AS id, c.judge_id AS judge, c.judge_version AS judgeVersion
+      `SELECT u.external_id AS id, c.judge_id AS judge, c.judge_version AS judgeVersion,
+          CASE WHEN EXISTS(SELECT 1 FROM json_each(c.hooks, '$.names') WHERE value = 'onUserJoin')
+            THEN EXISTS(SELECT 1 FROM code_judge_people p WHERE p.activity_id = a.id AND p.user_id = ?2) END AS joined
         FROM activities a JOIN users u ON u.id = a.author_id
           LEFT JOIN activity_code c ON c.activity_id = a.id
-        WHERE a.id = ?`,
+        WHERE a.id = ?1`,
     )
-      .bind(input.activityId)
+      .bind(input.activityId, input.userId)
       .first<{
         id: string;
         judge: string | null;
         judgeVersion: number | null;
+        /** Null where nobody joins first (no onUserJoin). */
+        joined: number | null;
       }>(),
   ]);
   if (!row) activityNotFound();
@@ -223,6 +227,11 @@ export async function signPageIdentity(
     hongbao: row.id,
     ...(sender ? { sender: String(sender.id) } : {}),
     ...judgeClaims(sender),
+    // For a server that lets only those who joined play: what someone wins
+    // who did not could not be given them (docs/judge-hooks-design.md §2).
+    ...(sender && sender.joined !== null
+      ? { joined: sender.joined === 1 }
+      : {}),
     iat: issuedAt,
     exp: expires,
     jti: crypto.randomUUID(),

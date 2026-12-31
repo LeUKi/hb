@@ -264,7 +264,9 @@ export type HbIdentityReason =
  * 要核对 iss（https://hb.lafi.sh）、aud（你网页的来源）、exp、hongbao（红包
  * 编号）和你发的 nonce。令牌里的 sender 是发这个红包的人的 LINUX DO 数字 ID：
  * 发红包的人自己部署的服务只认自己的红包时核对它；judge、judgeVersion 是代码判定
- * 红包的判定器编号和第几版：大家共用的后端只给自己的判定器用时核对它。后端要红包的
+ * 红包的判定器编号和第几版：大家共用的后端只给自己的判定器用时核对它。要先参加的红包
+ * （hongbao.joins）还有 joined，他参加了没有：后端只让参加过的人玩时核对它，没参加的人
+ * 赢了也发不到，hb.join() 之后再拿的令牌就是 true。后端要红包的
  * 状态和玩法参数，读 https://hb.lafi.sh/api/hongbao/<红包编号>（见 AGENTS.md 的
  * “后端认人和读红包”）。user 只是方便网页先显示。
  */

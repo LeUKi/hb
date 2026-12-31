@@ -5,9 +5,15 @@ import { getPublicActivity } from "../src/activities/service";
 import { tryMyJudge } from "../src/judge/judges";
 import { judgeData } from "../src/judge/storage";
 import { runWake } from "../src/judge/wake";
-import { decryptString } from "../src/security/crypto";
+import { base64UrlDecode, decryptString } from "../src/security/crypto";
 import { advanceAttemptCooldown } from "./advance-attempt-cooldown";
-import { actor, bindings, check, judgeSettings } from "./code-fixtures";
+import {
+  actor,
+  bindings,
+  check,
+  judgeSettings,
+  settings,
+} from "./code-fixtures";
 import {
   type Answer,
   activityRow,
@@ -283,6 +289,33 @@ describe("参加、提交", () => {
       .bind(id)
       .all();
     expect(results).toEqual([{ text: "进来了" }]);
+  });
+
+  it("has the page's token say whether its viewer joined, where they have to", async () => {
+    await settings({
+      hongbao_enabled: 1,
+      raise_enabled: 1,
+      page_enabled: 1,
+    });
+    const page = { pageUrl: "https://game.example.com/" };
+    const user = await actor();
+    const token = async (id: string) => {
+      const response = await post(
+        user,
+        `/api/activities/${id}/page-identity`,
+        {},
+      );
+      const { token } = (await response.json()) as { token: string };
+      return JSON.parse(
+        new TextDecoder().decode(base64UrlDecode(token.split(".")[1] ?? "")),
+      );
+    };
+    const id = await open({}, page);
+    expect(await token(id)).toMatchObject({ hongbao: id, joined: false });
+    await join(id, user);
+    expect(await token(id)).toMatchObject({ joined: true });
+    const other = await open({ join: null }, page);
+    expect(await token(other)).not.toHaveProperty("joined");
   });
 
   it("answers the same 参加 sent again, and never takes it for a submission", async () => {
