@@ -43,6 +43,7 @@ import {
   allowsRealOpening,
   readPlatformControls,
   stageBalanceHongbao,
+  timedDrawsOpen,
 } from "../runtime/controls";
 import { timedDrawMoney } from "./draw-storage";
 import { ActivityError, activityConflict } from "./errors";
@@ -210,7 +211,7 @@ async function scheduleBlocked(
   row: ActivityRow,
   held: boolean,
 ): Promise<LdcOpeningBlockedReason | undefined> {
-  if (timedDrawMoney(row) && env.LDC_TIMED_DRAW_ENABLED !== "true")
+  if (timedDrawMoney(row) && !timedDrawsOpen(env, row.funding))
     return "TIMED_DRAW_NOT_ENABLED";
   // 商户直发 saved before its sender had a merchant: that first.
   if (row.funding === "merchant" && !row.merchantId) return "MERCHANT_NEEDED";

@@ -448,7 +448,7 @@ ActivityDO按活动串行协调，D1条件和约束承担跨重启正确性。�
 
 GET /api/activities/:id/registration返回本人报名状态；GET /api/me/participations合并普通领取及开奖报名且去重；GET /api/me/activities/:id/registrations为作者分页查询。旧claim接口与ID含义保留，POST claim根据活动类型返回registered/already_registered或原领取结果。draw投影不公开持久方案，模糊数量隐藏人数和上限，名单关闭不返回报名者资料。报名口令与邮箱等私有数据保持no-store与身份切换清理。
 
-LDC_TIMED_DRAW_ENABLED仅控制新限时活动开放；关闭不丢弃已经接纳的报名、开奖方案或付款。Stage保持此开关false及真实资金关闭，本地完整运行器使用隔离数据库和测试上游。具体迁移、容量故障测试与部署证据见实施记录。
+LDC_TIMED_DRAW_ENABLED仅控制新限时活动开放；关闭不丢弃已经接纳的报名、开奖方案或付款。Stage保持此开关false及真实资金关闭；12-31起Stage的🐟额限时开奖例外，可以开放和报名（timedDrawsOpen，🐟额是站内记账，用来压测报名），商户直发和三方积分的照旧不能开。本地完整运行器使用隔离数据库和测试上游。具体迁移、容量故障测试与部署证据见实施记录。
 
 0019历史发布快照（本轮0020之前）：两环境均20项迁移，生产timed开关为true、三个stop=false、持久控制version6许可为1，Stage仍disabled。该批生产关闭兼容基线及最终启用候选的运行源码相同，仅生产四项环境开关不同；候选和准确产物已归档。0020产生配置／更正记录后须使用本轮新兼容候选，不能复用这一旧基线。
 

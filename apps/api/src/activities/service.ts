@@ -121,6 +121,7 @@ import {
   readPlatformControls,
   simulatesPayments,
   stageBalanceHongbao,
+  timedDrawsOpen,
 } from "../runtime/controls";
 import { digestPassword } from "../security/crypto";
 import {
@@ -567,7 +568,7 @@ async function fundingBlockedReason(
   row: ActivityRow,
 ): Promise<LdcOpeningBlockedReason | undefined> {
   if (row.funding === "balance") {
-    if (timedDrawMoney(row) && env.LDC_TIMED_DRAW_ENABLED !== "true")
+    if (timedDrawMoney(row) && !timedDrawsOpen(env, row.funding))
       return "TIMED_DRAW_NOT_ENABLED";
     if (
       row.paymentMode === "real" &&
@@ -591,7 +592,7 @@ async function fundingBlockedReason(
   // 三方积分: what can be told without asking the issuer; 额度 is asked
   // when it opens (docs/third-party-points-design.md §5).
   if (row.funding === "points") {
-    if (timedDrawMoney(row) && env.LDC_TIMED_DRAW_ENABLED !== "true")
+    if (timedDrawMoney(row) && !timedDrawsOpen(env, row.funding))
       return "TIMED_DRAW_NOT_ENABLED";
     return (
       (await pointsBlockedReason(env, row)) ??
@@ -603,7 +604,7 @@ async function fundingBlockedReason(
   }
   // 商户直发 saved before its sender had a merchant (07 发多少).
   if (!row.merchantId) return "MERCHANT_NEEDED";
-  if (timedDrawMoney(row) && env.LDC_TIMED_DRAW_ENABLED !== "true")
+  if (timedDrawMoney(row) && !timedDrawsOpen(env, row.funding))
     return "TIMED_DRAW_NOT_ENABLED";
   const merchant = await ownedMerchant(env, row.merchantId, row.authorId);
   return (
@@ -622,7 +623,7 @@ export async function prepareActivityOpening(
   authorId: string,
 ) {
   const row = await ownedActivity(env, id, authorId);
-  if (timedDrawMoney(row) && env.LDC_TIMED_DRAW_ENABLED !== "true") return null;
+  if (timedDrawMoney(row) && !timedDrawsOpen(env, row.funding)) return null;
   if (row.openedAt !== null || row.paymentMode !== "real" || !row.merchantId)
     return null;
   const merchant = await ownedMerchant(env, row.merchantId, authorId);
@@ -1595,7 +1596,7 @@ export async function openActivity(
 ): Promise<ManagedActivity> {
   const row = await ownedActivity(env, id, authorId);
   if (row.openedAt !== null) return managed(env, row);
-  if (timedDrawMoney(row) && env.LDC_TIMED_DRAW_ENABLED !== "true")
+  if (timedDrawMoney(row) && !timedDrawsOpen(env, row.funding))
     throw new ActivityError(
       409,
       "TIMED_DRAW_NOT_ENABLED",

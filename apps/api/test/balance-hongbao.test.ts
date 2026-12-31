@@ -31,6 +31,7 @@ import {
 import { createDb } from "../src/db/client";
 import { sessions, users } from "../src/db/schema";
 import type { ApiBindings } from "../src/env";
+import { timedDrawsOpen } from "../src/runtime/controls";
 import { sha256Hex } from "../src/security/crypto";
 import { advanceAttemptCooldown } from "./advance-attempt-cooldown";
 import * as convert from "./claim-convert-fixtures";
@@ -496,6 +497,45 @@ describe("🐟额红包 on Stage", () => {
     });
     expect(result.result).toBe("claimed");
     expect((await readAccount(stage, claimer.id)).availableMinor).toBe(100);
+  });
+
+  it("opens and draws a 限时开奖 of 🐟额 there, its switch off; nowhere else, and no other funding", async () => {
+    const shut: ApiBindings = { ...stage, LDC_TIMED_DRAW_ENABLED: "false" };
+    const production: ApiBindings = { ...shut, APP_ENV: "production" };
+    for (const funding of ["merchant", "points", null])
+      expect(timedDrawsOpen(shut, funding)).toBe(false);
+    await give(author, "5.00");
+    const saved = await createActivity(shut, author.id, {
+      requestId: crypto.randomUUID(),
+      activity: fish(
+        {
+          mode: "timed_draw",
+          algorithm: "double_mean_v1",
+          totalAmount: "2.00",
+          count: 1,
+          participantLimit: 1,
+          countdownSeconds: 86400,
+          distributeFullPool: true,
+        },
+        { deadline: { mode: "duration" } },
+      ),
+    });
+    await expect(
+      openActivity(production, saved.id, author.id, saved.version),
+    ).rejects.toMatchObject({ code: "TIMED_DRAW_NOT_ENABLED" });
+    const opened = await openActivity(shut, saved.id, author.id, saved.version);
+    const entrant = await actor();
+    const entry = {
+      submissionId: crypto.randomUUID(),
+      password: "FishPassword",
+    };
+    await expect(
+      registerForDraw(production, opened.id, entrant.id, entry),
+    ).rejects.toMatchObject({ code: "REAL_LDC_CLAIMS_PAUSED" });
+    const signed = await registerForDraw(shut, opened.id, entrant.id, entry);
+    expect(signed.result).toBe("registered");
+    expect(await refreshTimedDraw(shut, opened.id)).toBe(true);
+    expect((await readAccount(shut, entrant.id)).availableMinor).toBe(200);
   });
 });
 

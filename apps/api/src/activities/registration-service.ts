@@ -30,6 +30,7 @@ import {
   type PlatformControls,
   platformControlsStatement,
   simulatesPayments,
+  stageBalanceHongbao,
 } from "../runtime/controls";
 import { encryptString } from "../security/crypto";
 import {
@@ -152,7 +153,10 @@ function realPermission(
   controls: PlatformControls,
   executionPolicy?: ActivityExecutionPolicy,
 ) {
-  const testPermission = permitsRealActivity(activity.id, executionPolicy);
+  // Stage's 🐟额红包 are let through as a test's would be (controls.ts).
+  const testPermission =
+    permitsRealActivity(activity.id, executionPolicy) ||
+    stageBalanceHongbao(env, activity.funding);
   return {
     testPermission,
     realPermitted:

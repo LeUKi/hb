@@ -65,6 +65,21 @@ export function stageBalanceHongbao(
   return env.APP_ENV === "staging" && funding === "balance";
 }
 
+/**
+ * Whether a new 限时开奖 of this funding opens here. Stage keeps
+ * LDC_TIMED_DRAW_ENABLED "false" (scripts/lib/environments.ts holds it to
+ * that); its 🐟额 ones open all the same, like its other 🐟额红包, for the
+ * load test of the sign-ups (scripts/claim-load-test.ts --draw).
+ */
+export function timedDrawsOpen(
+  env: ApiBindings,
+  funding: string | null | undefined,
+) {
+  return (
+    env.LDC_TIMED_DRAW_ENABLED === "true" || stageBalanceHongbao(env, funding)
+  );
+}
+
 /** Real Credit calls of any kind (🐟额 转入 too): production, live network. */
 export function reachesCredit(env: ApiBindings) {
   return live(env);
