@@ -241,6 +241,11 @@ export type HbMe =
        * 微通知关着）是 null，这时别请他预留。他一共有几条网页看不到
        */
       notices: number | null;
+      /**
+       * 代码判定红包：判定器给他一个人定的下次更新（返回里的 player.timers，到时间执行
+       * onUserTimer），早的在前；at 是服务器时间，毫秒，同 hb.now()。没有是 []
+       */
+      timers: { key: string; at: number }[];
     };
 
 /** hb.identity() 没拿到令牌的原因。 */
@@ -312,6 +317,37 @@ export type HbReserveResult =
   | { reserved: true; notices: number }
   | { reserved: false; reason: HbReserveReason; message?: string };
 
+/** 判定器给看的人写的一条提醒（返回里的 player.reminders），还没到时间的。 */
+export interface HbReminder {
+  key: string;
+  /** 什么时候私信他：服务器时间，毫秒，同 hb.now() */
+  at: number;
+  /** 这条提醒叫什么，写在按钮上给他认的 */
+  title: string;
+  /** 到时间私信他的话 */
+  message: string;
+  /** 他打开了没有；没打开的到时间不会私信他 */
+  on: boolean;
+}
+
+/** hb.remind() 没打开（或没关掉）的原因。 */
+export type HbRemindReason =
+  /** 他关掉了预留微通知的弹窗：没有打开，missing 是还差几条。是他自己不要，不是出错 */
+  | "notices"
+  /** 这条提醒已经没有了：判定器改掉了，或者过了它的时间。重新调 hb.reminders() */
+  | "gone"
+  | Exclude<HbReserveReason, "notices">;
+
+/** hb.remind() 的结果；on 是现在打开了没有。 */
+export type HbRemindResult =
+  | { saved: true; on: boolean }
+  | {
+      saved: false;
+      reason: HbRemindReason;
+      missing?: number;
+      message?: string;
+    };
+
 /** hb.share() 没弹出分享窗口的原因。 */
 export type HbShareReason =
   /** 看的人不在这个红包页上（网页还开着，但没在显示） */
@@ -342,11 +378,13 @@ export interface HbMyJudgment extends Partial<HbMoved> {
   /** 第几次，从 1 起；by 时是那个人的第几次，wake 时是第几次定时更新 */
   n: number;
   at: string;
-  /** 他提交的输入；by、wake 时没有 */
+  /** 他提交的输入，参加那一次是空的；by、wake 时没有 */
   input?: string;
+  /** 他提交的，但是由判定器的后端推送来的（onBackendUserEvent）；自己提交的没有 */
+  source?: "backend";
   /** 别人的判定改到了他：那个人的昵称 */
   by?: string;
-  /** 判定器定时更新（wake()）改到了他，或者对他说了话 */
+  /** 不是谁提交的：定时更新、加注、后端推送给整个红包的事件改到了他，或者对他说了话 */
   wake?: true;
   /** 结算了，领到了钱 */
   claimed: boolean;
@@ -497,6 +535,17 @@ export interface Hb {
    * 条数不够的在弹窗里去小程序增加，够了自己预留。弹窗开着时一直等着。
    */
   reserve(count: number): Promise<HbReserveResult>;
+  /**
+   * 判定器给看的人写的、还没到时间的提醒，早的在前。没有、没参加、没登录都是 []。
+   * hb.on("me") 或 hb.on("myView") 变了以后再调一次：提醒是跟着判定改的。
+   */
+  reminders(): Promise<HbReminder[]>;
+  /**
+   * 替看的人打开（默认）或关掉一条提醒。要在他点了网页里的按钮时调用，否则报错
+   * （error.code 是 no_gesture）。打开的到时间私信他，用 1 条微通知：预留的够就直接打开，
+   * 不够就弹窗，他点了才预留，弹窗开着时一直等着。
+   */
+  remind(key: string, on?: boolean): Promise<HbRemindResult>;
   /** 看的人自己的记录（他的提交和别人的判定改到他的），新的在前，一次 20 条；没登录时 null。 */
   mine(next?: string | null): Promise<{
     total: number;

@@ -221,7 +221,7 @@
         }
         const next = state.paused ? null : state.wake;
         $("jump").hidden = !next;
-        $("jump").title = next ? `定时更新 · 第 ${next.n} 次：${next.when}` : "";
+        $("jump").title = next ? next.text : "";
       }
 
       const time = (at) => new Date(at).toLocaleTimeString("zh-CN", { hour12: false });
@@ -252,6 +252,7 @@
         if (item.settled) return item.claimed ? `结算 ${shown(item.amount)} ${UNIT}` : "结算，没有领到";
         // 定时更新 that only spoke to them.
         if (item.added === undefined) return "";
+        if (item.input === "" && Number(item.added) === 0) return "已参加";
         const added = Number(item.added);
         if (added === 0) return Number(item.pending) > 0 ? `待结算 ${shown(item.pending)} ${UNIT}` : "金额没变";
         return `${added > 0 ? "+" : "−"}${shown(item.added.replace("-", ""))} → ${shown(item.pending)}`;
@@ -260,6 +261,8 @@
       /** What the box says when it was not judged, in the site's words. */
       const notJudged = {
         login: "请先登录。",
+        not_joined: "要先参加：点「开」就参加了。",
+        already_joined: "已经参加过了。",
         ended: "红包已结束。",
         already_claimed: "你已领过这个红包。",
         judge_failed: "判定器出错了，这次没有判定，可以再提交一次。",
@@ -268,6 +271,24 @@
         paused: "暂停领取。",
         busy: "上一次还没有结果。",
       };
+
+      /**
+       * How they go on, as on the site (lib/judge-entry.ts): in the page alone
+       * (meta.pageOnly), by 参加 first (onUserJoin), nothing more, or the box.
+       */
+      function entryOf(seat) {
+        if (config.pageOnly) return "page";
+        if (state.hongbao.joins && !seat.me?.joined) return "join";
+        return config.joinOnly ? "done" : "type";
+      }
+
+      /** One record's name: whose doing it was. */
+      function whoseOf(item) {
+        if (item.wake) return item.run ? (item.added === undefined ? "新消息" : item.run) : `定时更新 · 第 ${item.n} 次`;
+        if (item.by) return `${item.by}的第 ${item.n} 次`;
+        if (item.input === "") return "参加";
+        return `第 ${item.n} 次${item.source === "backend" ? " · 由后端提交" : ""}`;
+      }
 
       // ---- the 红包 window ----
 
@@ -312,6 +333,8 @@
       function standingOf(seat) {
         const me = seat.me;
         if (!me?.signedIn || (me.pending === null && !seat.myView)) return null;
+        // Their own timer (onUserTimer), as the site shows it to them alone.
+        const next = me.timers[0]?.at;
         // What 定时更新 told them since they last submitted, else what the code wrote for them.
         const line = seat.said ?? seat.myView?.summary;
         return h("div", { class: "card" },
@@ -319,6 +342,7 @@
           me.settled
             ? h("div", { class: "muted" }, me.claim ? `结算了 ${shown(me.claim.amount)} ${UNIT}` : "结算了，没有领到")
             : me.pending !== null && h("div", { class: "muted" }, `待结算 ${shown(me.pending)} ${UNIT} · 判定器结算或红包结束时发`),
+          next && me.open && h("div", { class: "muted" }, `你的下次更新 ${time(next)}`),
           seat.notices > 0 && h("div", { class: "muted" }, `给这个红包预留的微通知还剩 ${seat.notices} 条`),
         );
       }
@@ -354,7 +378,7 @@
             : h("ul", {}, seat.mine.items.slice(0, 5).map((item) =>
                 h("li", { class: `record${item.claimed ? " won" : ""}` },
                   h("div", { class: "head" },
-                    h("span", {}, `${item.wake ? `定时更新 · 第 ${item.n} 次` : item.by ? `${item.by}的第 ${item.n} 次` : `第 ${item.n} 次`} · ${time(item.at)}`),
+                    h("span", {}, `${whoseOf(item)} · ${time(item.at)}`),
                     h("b", {}, moveText(item))),
                   item.reply && h("div", { class: "reply" }, item.reply),
                   item.input && h("div", { class: "input" }, item.input),
@@ -375,6 +399,10 @@
         if (state.hongbao.status === "ended" || seat.me?.settled) return null;
         if (state.paused) return "暂停领取：定时更新时出错了，看日志";
         if (!seat.me?.signedIn) return "登录后参与";
+        const entry = entryOf(seat);
+        if (entry === "page") return "点「开」，在网页里玩";
+        if (entry === "join") return seat.pending ? "正在参加…" : "点「开」参加";
+        if (entry === "done") return "已经参加了，等判定器结算";
         return seat.me.pending !== null ? "点「开」接着玩" : "点「开」，输入后提交，由判定器判定";
       }
 
@@ -383,7 +411,7 @@
         const top = seat.scroll.scrollTop;
         seat.coverSlot.replaceChildren(coverOf(seat), endedOf() ?? "", standingOf(seat) ?? "");
         const caption = captionOf(seat);
-        seat.seal.disabled = state.hongbao.status === "ended" || Boolean(seat.me?.settled);
+        seat.seal.disabled = state.hongbao.status === "ended" || Boolean(seat.me?.settled) || entryOf(seat) === "done" || (seat.pending && entryOf(seat) === "join");
         seat.caption.textContent = caption ?? "";
         seat.caption.hidden = !caption;
         seat.belowSlot.replaceChildren(boardOf() ?? "", recordsOf(seat) ?? "", linesOf() ?? "");
@@ -529,6 +557,29 @@
         return { reserved: true, notices };
       }
 
+      /** hb.remind(): one of their reminders on or off, asked as the site does. */
+      async function remindAsked(seat, key, on) {
+        const not = (reason, more) => {
+          log(`${seat.who} 的网页${on ? "打开" : "关掉"}提醒 ${key}：网页拿到 ${reason}`);
+          return { saved: false, reason, ...more };
+        };
+        if (seat.who === config.guest) return not("login");
+        if (seat.me?.pending == null) return not("not_joined");
+        if (seat.pending || seat.el.querySelector(".dialog")) return not("busy");
+        const ask = { who: seat.who, key, on };
+        let answer = await api("/api/remind", ask);
+        if (answer.need) {
+          const { need, kept, title } = answer;
+          const agreed = await dialog(seat, `预留 ${need - kept} 条微通知`,
+            `打开“${title}”的提醒，到时间会私信你${need > 1 ? `。连它一共 ${need} 条提醒，每条用 1 条微通知，已预留 ${kept} 条。` : "，用 1 条。"}（模拟器里每个人都有够用的；网站上不够的在这里去小程序增加）`,
+            [["先不要", false], [`预留 ${need - kept} 条`, true, true]]);
+          if (!agreed) return not("notices", { missing: need - kept });
+          answer = await api("/api/remind", { ...ask, reserve: true });
+        }
+        await refreshAll();
+        return answer.saved ? answer : not(answer.reason);
+      }
+
       /** 让这个网页知道你是谁、替你提交？ once per person here, as the site asks once per 红包. */
       async function allow(seat) {
         if (seat.allowed) return true;
@@ -570,9 +621,12 @@
           cooldownUntil: own?.cooldownUntil ?? null,
           claim: settled !== null && Number(settled) > 0 ? { amount: settled, unit: UNIT, payment: "paid" } : null,
           registered: false,
+          // Judged once is in, where nobody takes part first.
+          joined: own?.joined ?? own?.pending != null,
           pending: own?.pending ?? null,
           settled: settled !== null,
           notices: own?.notices ?? null,
+          timers: settled === null ? (own?.timers ?? []) : [],
         };
         seat.myView = own?.myView ?? null;
         seat.ownParam = own?.param ?? null;
@@ -617,10 +671,14 @@
         }
       }
 
-      /** Judged by the local judge.js, as a submission from the box or the page. */
+      /**
+       * Judged by the local judge.js, as a submission from the box or the page;
+       * `input` null is their 参加, with nothing typed.
+       */
       async function send(seat, input) {
         // 链接参数: the ?p= this person's 红包 page was opened with goes along.
-        const answer = await api("/api/submit", { who: seat.who, input, param: seat.param ?? null });
+        const { who, param = null } = seat;
+        const answer = await (input === null ? api("/api/join", { who, param }) : api("/api/submit", { who, input, param }));
         // Those due ran before it.
         state = answer.state;
         logWakes();
@@ -670,6 +728,12 @@
           if (!Number.isInteger(ask.count) || ask.count < 1 || ask.count > 20) return;
           return reply({ value: await reserveAsked(seat, ask.count) });
         }
+        if (ask.type === "reminders")
+          return reply({ value: who === config.guest ? [] : await api(`/api/reminders?who=${encodeURIComponent(who)}`) });
+        if (ask.type === "remind") {
+          if (typeof ask.key !== "string" || typeof ask.on !== "boolean") return;
+          return reply({ value: await remindAsked(seat, ask.key, ask.on) });
+        }
         if (ask.type === "login") {
           if (who !== config.guest) return reply({ value: { signedIn: true } });
           dialog(seat, "登录", "这是模拟器：在上面的“玩家”里换一个人，就是登录了。", [["知道了", true, true]]);
@@ -682,7 +746,9 @@
         if (ask.type === "mine") {
           if (who === config.guest) return reply({ value: null });
           const next = typeof ask.next === "string" ? `&next=${encodeURIComponent(ask.next)}` : "";
-          return reply({ value: await api(`/api/mine?who=${encodeURIComponent(who)}${next}`) });
+          const mine = await api(`/api/mine?who=${encodeURIComponent(who)}${next}`);
+          // `run` is the simulator's own, for its 我的记录.
+          return reply({ value: { ...mine, items: mine.items.map(({ run: _run, ...item }) => item) } });
         }
         if (ask.type === "fill" && typeof ask.text === "string") return reply({ value: fill(seat, ask.text) });
         if (ask.type === "identity") {
@@ -696,7 +762,8 @@
           log(`网页拿到 ${who} 的身份令牌（公钥在 ${config.hostUrl}/api/page-identity/keys）`);
           return reply({ value: { identified: true, ...identity } });
         }
-        if (ask.type !== "submit" || typeof ask.input !== "string") return;
+        const input = ask.type === "join" ? null : ask.input;
+        if (ask.type !== "join" && (ask.type !== "submit" || typeof input !== "string")) return;
         if (seat.pending) return reply({ value: { judged: false, reason: "busy" } });
         if (who === config.guest) return reply({ value: { judged: false, reason: "login" } });
         seat.pending = true;
@@ -706,7 +773,7 @@
             log(`${who} 没允许网页替他提交：网页拿到 denied`);
             return reply({ value: { judged: false, reason: "denied" } });
           }
-          reply({ value: await send(seat, ask.input) });
+          reply({ value: await send(seat, input) });
         } catch (error) {
           log(`出错：${error.message}`);
           reply({ value: { judged: false, reason: "error", message: error.message } });
@@ -722,10 +789,14 @@
           log(`网页想把 ${JSON.stringify(text)} 填进指令框：拿到 ${reason}${message ? `（${message}）` : ""}`);
           return { filled: false, reason, ...(message ? { message } : {}) };
         };
+        // In the page alone, or nothing after 参加: no box to fill.
+        if (config.pageOnly || config.joinOnly) return not("no_input");
         if ([...text].length > 200) return not("invalid_input", "最多 200 个字");
         if (/[\r\n]/.test(text)) return not("invalid_input", "不能有换行");
         if (seat.who === config.guest) return not("login", "网站上这时会弹出登录卡片");
         if (state.hongbao.status === "ended") return not("ended");
+        if (seat.me?.settled) return not("already_claimed");
+        if (entryOf(seat) === "join") return not("not_joined");
         if (seat.pending) return not("busy");
         seat.boxSlot.hidden = false;
         seat.input.value = text;
@@ -736,38 +807,51 @@
 
       // ---- building the screen ----
 
+      /** 开: the page, their 参加, or the box, whichever they go on by. */
+      function press(seat) {
+        const entry = entryOf(seat);
+        if (entry === "page") return openPage(seat);
+        if (entry === "join") return sendTyped(seat, null);
+        seat.boxSlot.hidden = false;
+        seat.input.focus();
+      }
+
+      /** What they send themselves, its trouble said under the seal. */
+      async function sendTyped(seat, input) {
+        if (seat.pending) return;
+        seat.pending = true;
+        seat.message = null;
+        render(seat);
+        try {
+          const result = await send(seat, input);
+          if (result.judged) seat.input.value = "";
+          else if (result.reason !== "cooldown")
+            seat.message = result.message ?? notJudged[result.reason] ?? "没有提交。";
+        } catch (error) {
+          seat.message = `出错：${error.message}`;
+        } finally {
+          seat.pending = false;
+          render(seat);
+        }
+      }
+
       function seatOf(who, kind) {
         const seat = { who, kind, param: linkParam, me: null, myView: null, mine: null, link: null, allowed: false, accepted: acceptedBefore, pageOpen: false, iframe: null, pending: false, message: null, noteOpen: false };
         seat.avatar = h("div", { class: "avatar" });
         seat.coverSlot = h("div", { class: "stack" });
-        seat.seal = h("button", { type: "button", class: "seal", "aria-label": "开", onclick: () => { seat.boxSlot.hidden = false; seat.input.focus(); } }, "开");
+        seat.seal = h("button", { type: "button", class: "seal", "aria-label": "开", onclick: () => press(seat) }, "开");
         seat.caption = h("div", { class: "caption" });
         seat.input = h("input", { "aria-label": "指令框", placeholder: config.hongbao.prompt || "输入后提交", autocomplete: "off" });
         seat.submit = h("button", { type: "submit", class: "lacquer" }, "领取");
         seat.say = h("div", { class: "say", role: "status" });
         seat.boxSlot = h("div", { class: "box", hidden: true },
-          h("form", { onsubmit: async (event) => {
+          h("form", { onsubmit: (event) => {
             event.preventDefault();
-            if (seat.pending) return;
-            seat.pending = true;
-            seat.message = null;
-            render(seat);
-            try {
-              const result = await send(seat, seat.input.value);
-              if (result.judged) seat.input.value = "";
-              else if (result.reason !== "cooldown")
-                seat.message = result.message ?? notJudged[result.reason] ?? "没有提交。";
-            } catch (error) {
-              seat.message = `出错：${error.message}`;
-            } finally {
-              seat.pending = false;
-              render(seat);
-            }
+            sendTyped(seat, seat.input.value);
           } }, seat.input, seat.submit),
-          seat.say,
         );
         seat.belowSlot = h("div", { class: "stack" });
-        seat.scroll = h("div", { class: "scroll" }, seat.coverSlot, seat.seal, seat.caption, seat.boxSlot, seat.belowSlot);
+        seat.scroll = h("div", { class: "scroll" }, seat.coverSlot, seat.seal, seat.caption, seat.boxSlot, seat.say, seat.belowSlot);
         seat.toggle = h("button", { type: "button", class: "page-toggle", onclick: () => (seat.pageOpen ? closePage(seat) : openPage(seat)) }, "🌐 附带网页");
         const hbWindow = h("div", { class: "window hb-window" },
           h("div", { class: "top" },

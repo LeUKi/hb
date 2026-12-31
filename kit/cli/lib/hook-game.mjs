@@ -291,9 +291,9 @@ export function openHookGame({ hongbao, seed, values, sandbox, print }) {
   /**
    * It is over, by its deadline or its sender: onHongbaoEnd, asked again
    * for as long as it wants to be and may, `answersOf(n)` what the nth has
-   * (`{ fetch, events, at }`); then everyone is settled.
+   * (`{ fetch, events, at }`), `ran` told of each; then everyone is settled.
    */
-  async function end(reason, at, answersOf = () => ({})) {
+  async function end(reason, at, { answersOf, ran: told }) {
     const settled = closeHookScenario(scenario, reason, at);
     if (settled) {
       const text = settledText(settled);
@@ -304,7 +304,11 @@ export function openHookGame({ hongbao, seed, values, sandbox, print }) {
     }
     let now = at;
     for (let count = 0; ; count += 1) {
-      const { events = [], fetch = [], at: later } = answersOf(count) ?? {};
+      const {
+        events = [],
+        fetch = [],
+        at: later,
+      } = (await answersOf(count)) ?? {};
       const ran = await run("onHongbaoEnd", {
         at: Math.max(now, later ?? now),
         fetch,
@@ -316,6 +320,7 @@ export function openHookGame({ hongbao, seed, values, sandbox, print }) {
           data: event.data ?? null,
         })),
       });
+      told?.(ran);
       if (ran.problem) {
         print("线上会马上按已经记下的待结算结算，不再执行 onHongbaoEnd");
         const rest = settledText(endHookScenario(scenario, reason, ran.at));
@@ -435,7 +440,8 @@ export async function playSteps({
     return stopped();
   if (!scenario.ended) {
     const at = reason === "sender" ? first.at : hongbao.endsAt;
-    if (!(await game.end(reason, at, (n) => ends[n]))) game.failed += 1;
+    if (!(await game.end(reason, at, { answersOf: (n) => ends[n] })))
+      game.failed += 1;
   }
   if (game.slow) print(SLOW_HOOK_NOTE);
   if (game.failed > 0)

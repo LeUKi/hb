@@ -2620,9 +2620,8 @@ export const judge = () => ({});`,
     try {
       const { ask, who, printed } = game;
       expect((await ask("/api/state")).wake).toEqual({
-        n: 1,
         at: TEST_DEFAULTS.now + 600_000,
-        when: "2026-10-24 12:10",
+        text: "定时更新 · 第 1 次：2026-10-24 12:10",
       });
       const submitted = await ask("/api/submit", { who: "小红", input: "小" });
       // hb.submit() never asks here; what they set aside is said.
@@ -2672,7 +2671,10 @@ export const judge = () => ({});`,
       });
       // 重新开始 waits for the first again.
       const again = await ask("/api/reset", {});
-      expect(again.state).toMatchObject({ wake: { n: 1 }, wakes: [] });
+      expect(again.state).toMatchObject({
+        wake: { text: expect.stringContaining("第 1 次") },
+        wakes: [],
+      });
     } finally {
       await game.page.close();
     }

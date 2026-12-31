@@ -35,7 +35,7 @@ export async function localSigner() {
     /** For the gateway, which signs in workerd: never leaves this computer. */
     key: { kid, jwk: await crypto.subtle.exportKey("jwk", privateKey) },
     /** A viewer's token for the page (ten minutes), as the site's. */
-    async identity({ iss, aud, user, hongbao, sender, nonce }) {
+    async identity({ iss, aud, user, hongbao, sender, nonce, joined }) {
       const issuedAt = Math.floor(Date.now() / 1000);
       const expires = issuedAt + 600;
       const signing = `${part({ alg: "ES256", typ: "JWT", kid })}.${part({
@@ -50,6 +50,7 @@ export async function localSigner() {
         sender,
         judge: LOCAL_JUDGE.id,
         judgeVersion: LOCAL_JUDGE.version,
+        ...(joined === undefined ? {} : { joined }),
         iat: issuedAt,
         exp: expires,
         jti: crypto.randomUUID(),

@@ -1,11 +1,14 @@
 import { createHash } from "node:crypto";
 import {
   cpSync,
+  mkdirSync,
   mkdtempSync,
   readFileSync,
   rmSync,
   writeFileSync,
 } from "node:fs";
+import { createServer } from "node:http";
+import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, describe, expect, it } from "vitest";
@@ -15,6 +18,7 @@ import {
   openSandbox,
   replayCommand,
   simulateCommand,
+  startPage,
   testCommand,
 } from "../../kit/cli/index.mjs";
 import type { HookName, HookRecords, RecordedFetch } from "../../kit/judge";
@@ -1219,5 +1223,313 @@ describe("npm run replay, a judge.js written with hooks", () => {
     expect(text).toContain("第 8 次（onHongbaoEnd） 一致");
     expect(text).toContain("8 次执行全部一致");
     expect(exitCode).toBe(0);
+  }, 30_000);
+});
+
+describe("npm run page with hooks", () => {
+  /** The simulator on this kit; `ask` its /api. */
+  const play = async (
+    dir: string,
+    options: Omit<Parameters<typeof startPage>[0], "root"> = {},
+  ) => {
+    const printed: string[] = [];
+    const page = await startPage({
+      root: dir,
+      port: 0,
+      print: (line) => printed.push(line),
+      ...options,
+    });
+    const ask = async (path: string, body?: unknown) =>
+      (
+        await fetch(
+          `${page.hostUrl}${path}`,
+          body === undefined
+            ? {}
+            : { method: "POST", body: JSON.stringify(body) },
+        )
+      ).json();
+    const of = (path: string, who: string) =>
+      ask(`${path}?who=${encodeURIComponent(who)}`);
+    return { page, printed, ask, of };
+  };
+
+  it("lets people join, throws the potato, and runs what is due", async () => {
+    const dir = kit("potato");
+    mkdirSync(join(dir, "page"));
+    writeFileSync(join(dir, "page/index.html"), "<!doctype html>");
+    const { page, printed, ask, of } = await play(dir);
+    try {
+      expect((await ask("/api/state")).hongbao.joins).toBe(true);
+      expect((await ask("/api/state")).view.summary).toBe("山芋还没给人");
+      // Nothing is taken from one who is not in.
+      const early = await ask("/api/submit", { who: "小明", input: "小红" });
+      expect(early.result).toEqual({ judged: false, reason: "not_joined" });
+      expect(await of("/api/me", "小明")).toMatchObject({
+        joined: false,
+        pending: null,
+        timers: [],
+      });
+      for (const who of ["小明", "小红"])
+        expect((await ask("/api/join", { who })).result).toEqual({
+          judged: true,
+          claimed: false,
+          added: "1.00",
+          pending: "1.00",
+          settled: false,
+        });
+      expect((await ask("/api/join", { who: "小明" })).result.reason).toBe(
+        "already_joined",
+      );
+      expect(
+        (await ask("/api/people")).map(({ name }: { name: string }) => name),
+      ).toEqual(["小明", "小红"]);
+      expect((await of("/api/mine", "小明")).items).toMatchObject([
+        { n: 1, input: "", added: "1.00" },
+      ]);
+
+      // A reminder, on with what taking part set aside.
+      const [reminder] = await of("/api/reminders", "小明");
+      expect(reminder).toMatchObject({
+        key: "last",
+        title: "最后一小时",
+        on: false,
+      });
+      const remind = { who: "小明", key: "last", on: true };
+      expect(await ask("/api/remind", remind)).toEqual({
+        saved: true,
+        on: true,
+      });
+      expect((await of("/api/reminders", "小明"))[0].on).toBe(true);
+      expect(await ask("/api/remind", { ...remind, key: "other" })).toEqual({
+        saved: false,
+        reason: "gone",
+      });
+
+      // 跳到下一次: the 红包's timer gives it to someone, their own takes it.
+      const first = (await ask("/api/wake", {})).state;
+      expect(first.view.summary).toBe("第 1 轮");
+      expect(first.wake.text).toMatch(/^小[明红]的定时：/);
+      const holder = first.wake.text.slice(0, 2);
+      const { timers } = await of("/api/me", holder);
+      expect(timers).toEqual([{ key: "boom", at: first.wake.at }]);
+      // 加注: they keep it longer.
+      const raised = await ask("/api/raise", { who: "小李", amount: 1000 });
+      expect(raised.line).toContain("小李 加注，多拿一会儿");
+      expect((await of("/api/me", holder)).timers[0].at).toBeGreaterThan(
+        first.wake.at,
+      );
+      const boom = (await ask("/api/wake", {})).state;
+      expect(boom.view.summary).toBe("炸了");
+      expect((await of("/api/me", holder)).pending).toBe("0.50");
+      expect((await of("/api/mine", holder)).items[0]).toMatchObject({
+        wake: true,
+        run: "定时更新",
+        reply: "炸了",
+        added: "-0.50",
+      });
+      // Too few are left: it ends, and the reminder is not sent any more.
+      const over = (await ask("/api/wake", {})).state;
+      expect(over.hongbao.status).toBe("ended");
+      expect(over.paid).toBe("1.50");
+      expect(over.wake).toBeNull();
+      expect(await of("/api/reminders", "小明")).toEqual([]);
+      expect(printed.join("\n")).not.toContain("山芋快凉了");
+
+      // 重新开始, and 快进到截止 from there.
+      await ask("/api/reset", {});
+      await ask("/api/join", { who: "小明" });
+      await ask("/api/remind", remind);
+      const ended = await ask("/api/end", {});
+      expect(ended.state.endedBy).toBe("judge");
+      expect(ended.state.settled).toEqual([{ name: "小明", amount: "1.00" }]);
+    } finally {
+      await page.close();
+    }
+  }, 30_000);
+
+  it("asks for the 微通知 a reminder takes, and sends it at its time", async () => {
+    const dir = kit("potato", {
+      "judge.js": codeOf("potato")
+        .replace("notices: 2", "notices: 0")
+        .replace("now + 60 * MINUTE", "now + 5 * MINUTE"),
+    });
+    mkdirSync(join(dir, "page"));
+    writeFileSync(join(dir, "page/index.html"), "<!doctype html>");
+    const { page, ask, of } = await play(dir);
+    try {
+      await ask("/api/join", { who: "小明" });
+      const remind = { who: "小明", key: "last", on: true };
+      expect(await ask("/api/remind", remind)).toEqual({
+        need: 1,
+        kept: 0,
+        title: "最后一小时",
+      });
+      expect((await of("/api/reminders", "小明"))[0].on).toBe(false);
+      expect(await ask("/api/remind", { ...remind, reserve: true })).toEqual({
+        saved: true,
+        on: true,
+      });
+      const { state } = await ask("/api/wake", {});
+      expect(state.wakes.at(-1).text).toMatch(
+        /^提醒 小明（.*，微通知还剩 0 条）：山芋快凉了$/,
+      );
+      expect(await of("/api/reminders", "小明")).toEqual([]);
+    } finally {
+      await page.close();
+    }
+  }, 30_000);
+
+  it("plays simulate.json's steps up to its end", async () => {
+    const dir = kit("potato");
+    mkdirSync(join(dir, "page"));
+    writeFileSync(join(dir, "page/index.html"), "<!doctype html>");
+    const { page, ask } = await play(dir);
+    try {
+      const said: string[] = [];
+      await page.play((line) => said.push(line));
+      const text = said.join("\n");
+      expect(text).toContain("小李 加注");
+      expect(text).toContain("第 1 轮");
+      const state = await ask("/api/state");
+      expect(state.hongbao.raised).toBe("12.00");
+      expect(state.hongbao.status).toBe("active");
+    } finally {
+      await page.close();
+    }
+  }, 30_000);
+
+  it("takes what a backend on this computer pushes, signed as online", async () => {
+    const dir = kit("mine");
+    const pair = await crypto.subtle.generateKey(
+      { name: "ECDSA", namedCurve: "P-256" },
+      true,
+      ["sign", "verify"],
+    );
+    const { x, y } = await crypto.subtle.exportKey("jwk", pair.publicKey);
+    let done = false;
+    const server = createServer((request, response) => {
+      const at = new URL(request.url ?? "/", "http://x").pathname;
+      response.setHeader("content-type", "application/json");
+      if (at === "/.well-known/hb-keys.json")
+        response.end(
+          JSON.stringify({
+            keys: [{ kty: "EC", crv: "P-256", x, y, kid: "a", use: "sig" }],
+          }),
+        );
+      else {
+        response.end(JSON.stringify({ done, people: { 10001: 70 } }));
+        done = true;
+      }
+    });
+    await new Promise<void>((up) => server.listen(0, "127.0.0.1", () => up()));
+    const local = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+    const { page, ask, of } = await play(dir, { local });
+    const part = (value: unknown) =>
+      Buffer.from(JSON.stringify(value)).toString("base64url");
+    const push = async (
+      event: { id: string } & Record<string, unknown>,
+      change: Record<string, unknown> = {},
+    ) => {
+      const body = JSON.stringify(event);
+      const now = Math.floor(Date.now() / 1000);
+      const signing = `${part({ alg: "ES256", kid: "a" })}.${part({
+        iss: "https://mine.example.com",
+        aud: page.hostUrl,
+        hongbao: "test",
+        jti: event.id,
+        iat: now,
+        exp: now + 60,
+        body: createHash("sha256").update(body).digest("base64url"),
+        ...change,
+      })}`;
+      const signature = await crypto.subtle.sign(
+        { name: "ECDSA", hash: "SHA-256" },
+        pair.privateKey,
+        new TextEncoder().encode(signing),
+      );
+      const response = await fetch(page.events ?? "", {
+        method: "POST",
+        headers: {
+          authorization: `Bearer ${signing}.${Buffer.from(signature).toString("base64url")}`,
+        },
+        body,
+      });
+      return { status: response.status, answer: await response.json() };
+    };
+    try {
+      expect(page.events).toBe(`${page.hostUrl}/api/hongbao/test/events`);
+      const html = await (await fetch(page.hostUrl)).text();
+      expect(html).toContain('"pageOnly":true');
+      for (const who of ["小明", "小红"]) await ask("/api/join", { who });
+      const { token } = await ask("/api/identity", { who: "小明" });
+      const claims = (token: string) =>
+        JSON.parse(
+          Buffer.from(token.split(".")[1] ?? "", "base64url").toString(),
+        );
+      expect(claims(token).joined).toBe(true);
+      const other = await ask("/api/identity", { who: "小刚" });
+      expect(claims(other.token).joined).toBe(false);
+
+      // Refused: another site's, a changed body, one not signed.
+      const users = [
+        { id: 10002, input: "120" },
+        { id: 10009, input: "50" },
+      ];
+      expect(
+        await push({ id: "a", users }, { iss: "https://other.example.com" }),
+      ).toMatchObject({
+        status: 401,
+        answer: { error: { code: "BACKEND_UNAUTHORIZED" } },
+      });
+      expect((await push({ id: "a", users }, { body: "x" })).status).toBe(401);
+      expect((await push({ id: "a", users: [] })).status).toBe(400);
+
+      const pushed = await push({ id: "a", users });
+      expect(pushed.status).toBe(200);
+      expect(pushed.answer).toMatchObject({
+        id: "a",
+        status: "done",
+        done: 2,
+        total: 2,
+        results: [
+          {
+            index: 0,
+            id: 10002,
+            result: "done",
+            added: 120,
+            pending: 0,
+            settled: 120,
+            message: "补发到账",
+          },
+          { index: 1, id: 10009, result: "not_joined" },
+        ],
+      });
+      // Again: answered as before, and nothing done twice.
+      expect((await push({ id: "a", users })).answer).toEqual(pushed.answer);
+      expect((await push({ id: "a", type: "closed" })).answer.error.code).toBe(
+        "EVENT_CHANGED",
+      );
+      expect((await of("/api/mine", "小红")).items[0]).toMatchObject({
+        input: "120",
+        source: "backend",
+        amount: "1.20",
+      });
+
+      // The whole 红包's: it ends, asking the backend again for the rest.
+      const { hongbao } = await ask("/api/state");
+      const total = Math.round(Number(hongbao.pool) * 100);
+      const closed = await push({ id: "b", type: "closed", data: { total } });
+      expect(closed.answer).toMatchObject({
+        status: "done",
+        ends: true,
+        results: [],
+      });
+      expect((await push({ id: "c", type: "closed" })).answer.error.code).toBe(
+        "ACTIVITY_ENDED",
+      );
+    } finally {
+      await page.close();
+      server.close();
+    }
   }, 30_000);
 });

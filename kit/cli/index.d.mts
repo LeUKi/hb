@@ -165,9 +165,11 @@ export function startPage(options: {
   network: string[] | null;
   /** The service the page is passed through to (meta.page under an 地址参数, or --local), or null. */
   served: string | null;
+  /** Where the backend judge.js declares pushes its events to, or null. */
+  events: string | null;
   /** judge.js's own page to fill the params on (`form`), or null. */
   form: { page: string; plain: boolean } | null;
-  /** --play: simulate.json's submissions, judged in order. */
+  /** --play: simulate.json's submissions (or steps, up to its end), in order. */
   play(say?: Print): Promise<void>;
   close(): Promise<void>;
 }>;
